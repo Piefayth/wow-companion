@@ -434,7 +434,7 @@ WC.Jobs.Model = getModel
 
 
 -- Chat's job actions and the window's controller legend: WindowKeys.lua binds the keys
--- (square cancels the newest live message via CancelNewest/CancelLabel, triangle opens
+-- (held square cancels the newest live message on release, triangle opens
 -- ConvMenu.More) in free play and combat alike; this file draws the footer legend from
 -- WC.Window.KeyPrompts(window) whenever the active tab or its prompts change.
 local function newest(state)
@@ -455,8 +455,42 @@ local function sendable()
 	local job = newest("queued")
 	if job and not job.sending and model:Running(job.slot) then return job end
 end
-function WC.Jobs.CancelNewest() cancel(newest()) end
-function WC.Jobs.CancelLabel() return newest() and "Cancel" or nil end
+-- A hold belongs to the message and action shown at button-down. A
+-- pickup, a new clip or a finished reply must not inherit that press.
+local cancelHold
+function WC.Jobs.ResetCancel()
+	if not cancelHold then return end
+	cancelHold = nil
+	WC.Send("LEGEND_HOLD", nil)
+end
+local function cancelTarget()
+	local job = newest()
+	if cancelHold and (job ~= cancelHold.job or job.state ~= cancelHold.state or job.slot ~= cancelHold.slot) then
+		WC.Jobs.ResetCancel()
+	end
+	return job
+end
+function WC.Jobs.CancelPress(down)
+	local job = cancelTarget()
+	if down then
+		if not job or cancelHold then return end
+		cancelHold = { job = job, slot = job.slot, state = job.state, at = GetTime(), need = WC.HOLD }
+		WC.Send("LEGEND_HOLD", WC.HOLD)
+	elseif cancelHold then
+		local ready = WC.Style.Held(cancelHold, GetTime())
+		WC.Jobs.ResetCancel()
+		if ready then cancel(job) end
+	end
+end
+function WC.Jobs.CancelPrompt()
+	if not cancelTarget() then return end
+	local full = cancelHold and WC.Style.Held(cancelHold, GetTime())
+	return { "PAD3", full and WC.Style.RELEASE or "Hold to cancel", true,
+		lit = full, rest = full and "Hold to cancel" or nil }
+end
+WC.Module("JobCancel"):On("JOBS_CHANGED", function()
+	if cancelHold then cancelTarget() end
+end)
 function WC.Jobs.Sendable() return sendable() ~= nil end
 function WC.Jobs.SendNow()
 	local job = sendable()
@@ -531,8 +565,7 @@ legendUpdate = function()
 end
 WC.Module("JobsKeys"):On("COMBAT_CHANGED", function() lastKeys = nil end)
 
--- a press being held on a tool page or panel (the bus's LEGEND_HOLD, its seconds;
--- nil at the release): the legend's press-and-hold ring fills meanwhile (Style.Legend's Hold)
+-- The focused page sends its hold duration, then nil on release or interruption.
 WC.Module("LegendHold"):On("LEGEND_HOLD", function(seconds)
 	local frame = WC.Companion.built()
 	local legend = frame and frame.jobsLegend

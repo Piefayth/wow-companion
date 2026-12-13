@@ -302,6 +302,7 @@ function WowCompanion_ViewSlot() return K.viewSlot end
 
 function WowCompanion_SetConversation(slot)
 	local previous = K.viewSlot
+	if previous ~= (slot or "") and WC.Jobs then WC.Jobs.ResetCancel() end
 	if K.logWindow then K.logWindow.messages:SavePosition(previous) end
 	K.viewSlot = slot or ""
 	local frame = logFrame()

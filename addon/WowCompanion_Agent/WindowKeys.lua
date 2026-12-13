@@ -118,15 +118,11 @@ local chat = { pad = {
 		local s = w.messages.scroll
 		s:SetVerticalScroll(math.max(0, math.min(s:GetVerticalScrollRange(), s:GetVerticalScroll() + pixels)))
 	end,
-	square = function()
-		if WC.Jobs and WC.Jobs.CancelNewest then WC.Jobs.CancelNewest() end
-	end,
-	squareLabel = function()
-		return WC.Jobs and WC.Jobs.CancelLabel and WC.Jobs.CancelLabel() or nil
-	end,
 	menu = true,
 	prompts = function()
-		return { { "DIRPADHORIZONTAL", "Conversation" } }
+		local prompts = { { "DIRPADHORIZONTAL", "Conversation" } }
+		if WC.Jobs and WC.Jobs.CancelPrompt then prompts[2] = WC.Jobs.CancelPrompt() end
+		return prompts
 	end,
 } }
 
@@ -148,6 +144,7 @@ local function page(w)
 end
 
 local function clearHeld(keepShoulder)
+	if WC.Jobs and WC.Jobs.ResetCancel then WC.Jobs.ResetCancel() end
 	if not keepShoulder then K.held, K.spoiled = nil, nil end
 	K.scrolling, K.moving, K.moveWait = nil, nil, nil
 	K.armed, K.pendingPress = nil, nil
@@ -455,16 +452,22 @@ WC.AfterCombat(function()
 		-- Standing term: Circle is always Back in combat; Minus tap closes the window.
 		if not WC.InCombat() and not InCombatLockdown() then WC.HidePanel(w) end
 	end)
-	squareBtn = secureClickBtn("WCWinSquare", "down", function(_, _, down)
-		if not down then return end
+	squareBtn = secureClickBtn("WCWinSquare", "both", function(_, _, down)
 		local w = built()
-		if not activeFocus(w) then return end
-		if WC.ConvMenu and WC.ConvMenu.Open() then return WC.ConvMenu.Close() end
+		if not activeFocus(w) then return clearHeld() end
+		local menu = WC.ConvMenu and WC.ConvMenu.Open()
 		local _, pad = page(w)
+		if pad == chat.pad and not menu and WC.Jobs and WC.Jobs.CancelPress then
+			return WC.Jobs.CancelPress(down)
+		end
+		if WC.Jobs and WC.Jobs.ResetCancel then WC.Jobs.ResetCancel() end
+		if not down then return end
+		if menu then return WC.ConvMenu.Close() end
 		if pad and pad.square then pad.square() end
 	end)
 	triBtn = secureClickBtn("WCWinTriangle", "down", function(_, _, down)
 		if not down then return end
+		if WC.Jobs and WC.Jobs.ResetCancel then WC.Jobs.ResetCancel() end
 		local w = built()
 		local root = focusedRoot(w)
 		if not root then return end

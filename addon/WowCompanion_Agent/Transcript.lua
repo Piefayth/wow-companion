@@ -101,15 +101,28 @@ local function give(pool, part)
 	table.insert(pool, part)
 end
 
+local function roll(t, track, distance, limit)
+	if t.ledger and t.ledger ~= track then t.ledger:SetPoint("TOPLEFT", 0, 0) end
+	t.ledger = track
+	if not track then
+		t.history:Jump(0)
+		return
+	end
+	local offset = math.min(limit, distance + t.history:Get())
+	t.history:Shift(offset-t.history:Get())
+	t.history:To(0)
+	track:SetPoint("TOPLEFT", 0, -offset)
+end
+
 local function closeDrawer(t, live)
 	if live.drawer then
 		local f = live.drawer
-		t.motion:Roll(nil)
+		roll(t, nil)
 		for i, fs in ipairs(f.lines) do
-			t.motion:Finish(fs)
-			t.motion:Finish(f.times[i])
+			t.motion:Release(fs)
+			t.motion:Release(f.times[i])
 		end
-		t.motion:Finish(f.thought)
+		t.motion:Release(f.thought)
 		f.total, f.shown, f.round, f.full, f.elapsed, f.depth = nil, nil, nil, nil, nil, nil
 		give(t.pool.drawer, f)
 		live.drawer = nil
@@ -143,7 +156,7 @@ end
 -- a flowed row's extra lines and its links, given back before it flows again
 local function releaseFlow(t, row)
 	for _, part in ipairs(row.parts or {}) do
-		t.motion:Finish(part)
+		t.motion:Release(part)
 		give(t.pool.text, part)
 	end
 	for _, b in ipairs(row.links or {}) do b.link = nil give(t.pool.link, b) end
@@ -160,8 +173,8 @@ local function release(t, row)
 		t.draftClip:Hide()
 	end
 	releaseCancel(t, row)
-	t.motion:Finish(row.fs)
-	if row.marker then t.motion:Finish(row.marker) end
+	t.motion:Release(row.fs)
+	if row.marker then t.motion:Release(row.marker) end
 	releaseFlow(t, row)
 	for _, part in ipairs({ { row.fs, row.ink and row.ink.strings or pool.text }, { row.marker, pool.text }, { row.band, pool.band },
 		{ row.turn, pool.turn }, { row.divider, pool.divider }, { row.quoteBar, pool.quote },
@@ -427,17 +440,14 @@ end
 -- The seam belongs to the last turn. The inlay fills the remaining
 -- viewport, including the space revealed as a scrolling page comes to fit.
 local HALF_GAP = math.floor(TURN_GAP / 2)
-function Transcript:FitContent(offset)
+function Transcript:FitContent()
 	local extra = self.extra or 0
 	local bottom = self.height + extra
 	local view = self.scroll:GetHeight() or 0
-	-- Interpolating only height would first scroll, then fold the bottom
-	-- edge (or the reverse). Keep room for the moving viewport until it
-	-- reaches the top. The paper, pending speech and seam end at bottom.
-	local slack = offset and offset > 0 and math.max(0, view + offset - bottom) or 0
+	self.scroller:Commit(bottom)
+	local slack = self.scroller:Slack()
 	self.paper:SetHeight(self.revealed or self.height + HALF_GAP)
 	self.ink:SetHeight(math.max(1, self.height + HALF_GAP - (self.revealed or 0)))
-	self.content:SetHeight(math.max(1, bottom + slack))
 	if self.slack ~= slack then
 		self.slack = slack
 		self.seam:SetPoint("LEFT", self.content, "BOTTOMLEFT", 0, slack - HALF_GAP)
@@ -449,11 +459,10 @@ function Transcript:FitContent(offset)
 		foot:SetPoint("TOPLEFT", self.content, "TOPLEFT", 0, -self.height)
 		foot:SetPoint("TOPRIGHT", self.content, "TOPRIGHT", 0, -self.height)
 	end
-	self.scroll:UpdateScrollChildRect()
 
-	local occupied = #self.rows > 0 or extra > 0
+	local occupied = #self.rows > 0 or extra > 0 or (self.pending or 0) > 0
 	self.empty:SetShown(not occupied)
-	local edge = occupied and bottom + HALF_GAP - (offset or 0) or 0
+	local edge = occupied and self.scroller:VisualHeight() + HALF_GAP - self.scroller:VisualScroll() or 0
 	local gap = view - edge
 	local width = (self.scroll:GetWidth() or 0) - WC.ScrollBar.WIDTH
 	local close = occupied and width > 0 and gap >= self.seam:GetHeight() / 2
@@ -506,7 +515,16 @@ local function newTranscript(parent)
 	t.shade:SetTexture([[Interface\Common\ShadowOverlay-Top]])
 	t.shade:SetAlpha(0.7)
 	t.shade:Hide()
-	t.motion = WC.AnswerMotion(content, scroll)
+	t.motion = WC.Motion.Group(content, { onCommit = function() t:Paint() end })
+	local travel = { mode="ease", curve="carry", duration=.18 }
+	local fold = { mode="ease", curve="smooth", duration=.32 }
+	t.base, t.suffix = t.motion:Track(travel), t.motion:Track(travel)
+	t.headline, t.speech = t.motion:Track(travel), t.motion:Track(travel)
+	t.depth, t.history = t.motion:Track(fold), t.motion:Track(travel)
+	t.handoff, t.reveal = t.motion:Track(fold), t.motion:Track(fold)
+	t.fades = t.motion:Ink()
+	t.scroller = t.motion:Scroll(scroll, content, travel)
+	scroll:SetScript("OnScrollRangeChanged", function() t.scroller:RangeChanged() end)
 	scroll:EnableMouse(true)
 	scroll:SetScript("OnMouseUp", function(_, button)
 		if button == "RightButton" and WC.Mouse() then WC.Window.Menu() end
@@ -535,9 +553,9 @@ function Transcript:Width()
 end
 
 local function revealRow(t, row)
-	t.motion:Reveal(row.fs)
-	if row.marker then t.motion:Reveal(row.marker) end
-	for _, part in ipairs(row.parts or {}) do t.motion:Reveal(part) end
+	t.fades:Reveal(row.fs, nil, false, row)
+	if row.marker then t.fades:Reveal(row.marker, nil, false, row) end
+	for _, part in ipairs(row.parts or {}) do t.fades:Reveal(part, nil, false, row) end
 end
 
 -- A single-line status can trade width with its step count without
@@ -577,6 +595,7 @@ function Transcript:Place(row, y, width)
 		-- the backing starts halfway into the gap above, so turns meet edge to edge; the first at the
 		-- transcript's top, so nothing under the turns frames them
 		local top = self.turnBand and turnTop + math.floor((y - turnTop) / 2) or 0
+		row.targetTop = top
 		positionBand(self, row, top)
 		-- centred on the boundary with the turn above; none above the first
 		row.divider:ClearAllPoints()
@@ -632,9 +651,9 @@ function Transcript:Place(row, y, width)
 	if self.turnBand then
 		self.turnBand:SetHeight(y + height + HALF_GAP - self.turnTop)
 	end
-	row.y, row.bottom = y, y + height
+	row.targetY, row.targetBottom = y, y + height
+	row.y, row.bottom = row.targetY, row.targetBottom
 	if row.part == "body" then
-		row.extent = row.bottom
 		self.draftClip:SetPoint("TOPLEFT", self.content, "TOPLEFT", 0, -y)
 		self.draftClip:SetSize(width, math.max(1, height))
 		self.draftClip:Show()
@@ -700,7 +719,7 @@ end
 -- work entry leaves its index to the next chronological row.
 local function anchor(t)
 	local y = t.scroll:GetVerticalScroll()
-	if t.motion:AtEnd() then return { bottom = true } end
+	if t.scroller:AtEnd() then return { bottom = true } end
 	for i, row in ipairs(t.rows) do
 		if row.bottom and row.bottom > y then return { row = row, index = i, offset = y - row.y } end
 	end
@@ -718,134 +737,127 @@ local function retire(t, old)
 	t.ink:SetAlpha(1)
 end
 
--- Only the edited turn changes size. Later turns keep their dimensions
--- and translate by exactly the same distance as its bottom edge.
-local function shiftBelow(t, tail, dy)
-	if dy == 0 or tail == #t.rows then return end
-	for i = tail + 1, #t.rows do
-		local row = t.rows[i]
-		row.y, row.bottom = row.y + dy, row.bottom + dy
-		if row.turn then positionBand(t, row, row.turnTop + dy) end
+-- A measurement owns target coordinates until the next edit. Only the
+-- presentation changes on a frame. The drawer has one extent regardless
+-- of its line count; later turns translate with that single boundary.
+local function layoutMoving(t)
+	return not (t.base:Settled() and t.depth:Settled() and t.suffix:Settled()
+		and t.speech:Settled() and t.headline:Settled() and t.handoff:Settled()
+		and t.reveal:Settled())
+end
+
+function Transcript:Paint()
+	local edit = self.edit
+	if self.ledger then
+		self.ledger:SetPoint("TOPLEFT", 0, -self.history:Get())
+		if self.history:Settled() and self.history:Get() == 0 then self.ledger = nil end
 	end
-	t.turnTop = t.turnTop + dy
+	if not edit then
+		if self.scroller:NeedsCommit() then self:FitContent() end
+		return
+	end
+	local boundary = self.base:Get() + self.depth:Get()
+	local height = boundary + self.suffix:Get()
+	local moving = layoutMoving(self)
+	self.height, self.extra = height, self.speech:Get()
+	local line = edit.row
+	if line and line.bounds then
+		line.bottom = boundary
+		line.bounds(self, line, self.headline:Get(), self.depth:Get(), not moving)
+	end
+	if edit.band then edit.band:SetHeight(math.max(1, boundary + HALF_GAP - edit.top)) end
+	local shift = boundary - edit.edge
+	for i = edit.tail+1, #self.rows do
+		local row = self.rows[i]
+		row.y, row.bottom = row.targetY + shift, row.targetBottom + shift
+		if row.turn then positionBand(self, row, row.targetTop + shift) end
+	end
+	local old = self.outgoing
+	if old then
+		self.revealed = self.reveal:Get()
+		self.ink:SetPoint("TOPLEFT", self.content, "TOPLEFT", 0, -self.revealed)
+		self.ink:SetPoint("TOPRIGHT", self.content, "TOPRIGHT", 0, -self.revealed)
+		local y = math.max(edit.body, self.revealed) + old.line.gap
+		old.line.fs:SetPoint("TOPLEFT", self.content, "TOPLEFT", PAD_X, -y)
+		self.ink:SetAlpha(self.handoff:Get())
+	end
+	self:FitContent()
+	if not moving then
+		self.edit = nil
+		self.paper:SetClipsChildren(false)
+		self.ink:SetClipsChildren(false)
+		self.draftClip:SetClipsChildren(false)
+		if old then retire(self, old) end
+	end
 end
 
-local function between(start, finish, p)
-	if p == 1 then return finish end
-	return start + (finish - start) * p
-end
-
--- One clock moves the backing, text boundary, scroll range and inlay.
--- The final text and the retiring activity share that space without overlap.
 local function commitLayout(t, at, goal, instant, before, tail, band, top, priorEdge)
-	local scroll, from = t.scroll, t.height
-	local pending, extra = t.pending or 0, t.extra or 0
-	local last = t.rows[tail]
-	local edge = last and last.bottom
-	local target = last and last.bounds and last.y
-	local drawer = target and last.live.drawer
-	local depthFrom = drawer and drawer.depth or 0
-	local depthTo = drawer and last.live.expanded and STATUS_GAP + drawer.full or 0
-	local old = at.outgoing
-	local active = t.motion.resize
-	local offset = scroll:GetVerticalScroll()
-	-- Measuring a new string does not imply a new destination. Reapply
-	-- the visible geometry after Place without restarting the easing.
-	if active then
-		if active.row == last and active.goal == goal and active.target == target
-			and active.top == top and active.edge == edge and active.depth == depthTo and active.pending == pending then
-			return t.motion:Repaint()
-		end
-		-- A width change can rewrap every earlier turn. Translate their
-		-- height change out of the visible coordinates of this turn.
-		if active.row == last and target and priorEdge then
-			local shift = top - active.top
-			before, priorEdge = before + shift, priorEdge + shift
-			from, offset = from + shift, math.max(0, offset + shift)
-		end
-		t.motion:StopResize()
-		instant = false
+	local last, active = t.rows[tail], t.edit
+	local edge = last and last.targetBottom or goal
+	local line = last and last.bounds and last
+	local drawer = line and line.live.drawer
+	local depth = drawer and line.live.expanded and STATUS_GAP + drawer.full or 0
+	local priorDepth = drawer and drawer.depth or 0
+	local old = at.outgoing or t.outgoing
+	local shift = active and active.row == last and line and top - active.top or 0
+	local now = instant and not active or not t.scroll:IsVisible() or (at.index and at.index > tail)
+	local pending = t.pending or 0
+	local fold = depth ~= priorDepth
+	local duration = (old or fold) and .32 or .18
+	local edit = { row=last, tail=tail, edge=edge, top=top, band=band, goal=goal }
+	t.edit = edit
+	if not active or active.row ~= last then
+		local start = line and priorEdge or t.height
+		t.base:Jump(start - priorDepth)
+		t.depth:Jump(priorDepth)
+		t.suffix:Jump(t.height - start)
+		t.headline:Jump(before or (line and line.targetY) or 0)
+	elseif shift ~= 0 then
+		t.base:Shift(shift)
+		t.headline:Shift(shift)
 	end
-	-- A new turn below the old edge has no previous size. An edit
-	-- wholly above the reading anchor must not drag the reader.
-	local origin = target and priorEdge or edge and edge + from - goal
-	local move = not instant and band and scroll:IsVisible() and origin >= top
-		and not (at.index and at.index > tail)
-		and (old or from ~= goal or extra ~= pending or target and before and before ~= target)
-	if old and move then
+	if at.outgoing then
 		t.outgoing, at.outgoing = old, nil
 		t.draftClip:SetShown(old.body.bottom > goal)
 		t.draftClip:SetClipsChildren(true)
-	else
-		old = nil
+		edit.body = old.body.bottom
+		t.handoff:Jump(1)
+		t.handoff:To(0,now)
+		t.reveal:Jump(math.min(edit.body,goal))
+	elseif old then
+		local delta = top - active.top
+		edit.body = active.body + delta
+		t.reveal:Shift(delta)
+		t.base:Shift(delta)
+		shift = delta
 	end
-	if move then
-		t.paper:SetClipsChildren(true)
-		t.ink:SetClipsChildren(true)
-		local previous = 0
-		t.height = from
-		local body = old and from - (old.line.bottom - old.body.bottom)
-		t.motion:Resize(function(p, follow)
-			-- Consume only this frame's share of the remaining travel.
-			-- A new endpoint during the fade cannot move an already painted frame.
-			local step = (p - previous) / (1 - previous)
-			previous = p
-			if old then
-				local shift = t.turnTop - top
-				top, goal = t.turnTop, t.rows[#t.rows].bottom
-				body, offset = body + shift, math.max(0, offset + shift)
-				local reveal = t.revealed and t.revealed + shift or math.min(body, goal)
-				t.revealed = between(reveal, goal, step)
-				t.ink:SetPoint("TOPLEFT", t.content, "TOPLEFT", 0, -t.revealed)
-				t.ink:SetPoint("TOPRIGHT", t.content, "TOPRIGHT", 0, -t.revealed)
-				local y = math.max(body, t.revealed) + old.line.gap
-				old.line.fs:SetPoint("TOPLEFT", t.content, "TOPLEFT", PAD_X, -y)
-				t.ink:SetAlpha(1 - p)
-				t.height = t.height + shift
-			end
-			t.height = between(t.height, goal, step)
-			pending = t.pending or 0
-			t.extra = between(t.extra or 0, pending, step)
-			local boundary = old and t.height or between(origin, edge, p)
-			if not old and tail < #t.rows then
-				shiftBelow(t, tail, goal + (boundary - edge) - t.rows[#t.rows].bottom)
-			end
-			if target then
-				last.bottom = boundary
-				last.bounds(t, last, before or target, target, p, between(depthFrom, depthTo, p))
-			end
-			band:SetHeight(boundary + HALF_GAP - top)
-			if follow then
-				local finish = math.max(0, goal + pending - scroll:GetHeight())
-				offset = between(offset, finish, step)
-			end
-			t:FitContent(follow and offset)
-			return offset
-		end, at.bottom, function()
-			t.paper:SetClipsChildren(false)
-			t.ink:SetClipsChildren(false)
-			t.draftClip:SetClipsChildren(false)
-			if old then retire(t, old) end
-		end, { duration = old and 0.32, row = last, goal = goal, target = target,
-			top = top, edge = edge, depth = depthTo, pending = pending,
-			travel = goal + pending - from - extra, velocity = active and active.velocity })
+	if old then t.reveal:To(goal,now) end
+	t.base.duration = old and .32 or .18
+	t.base:To(edge-depth,now)
+	t.depth:To(depth,now)
+	t.suffix:To(goal-edge,now)
+	t.speech:To(pending,now)
+	if line then t.headline:To(line.targetY,now) end
+	local sc = t.scroller
+	if at.bottom then
+		sc:PinBottom(now)
 	else
-		t.height, t.extra = goal, pending
-		if target then last.bounds(t, last, target, target, 1) end
-		t:FitContent()
-		if at.bottom then t.motion:Follow(instant) end
-	end
-	if not at.bottom then
 		local row = at.row
 		if row and row.released then row = t.rows[at.index] end
-		local pos = row and row.y + at.offset or at.y or goal
-		scroll:SetVerticalScroll(math.max(0, math.min(scroll:GetVerticalScrollRange(), pos)))
+		local y = row and row.targetY + at.offset or at.y or goal
+		sc:PinAnchor(function() return y end)
 	end
+	sc:SetTarget(goal+pending,{instant=now or not at.bottom,shift=shift,duration=duration})
+	if layoutMoving(t) then
+		t.paper:SetClipsChildren(true)
+		t.ink:SetClipsChildren(true)
+	end
+	t.motion:Flush()
 end
 
 local function placeFrom(t, first, width, at, instant)
 	local tail = #t.rows
-	local active = t.motion.resize
+	local active = t.edit
 	if active and active.row and active.row.bounds then
 		-- Rewrapping history or appending a queued turn must not finish
 		-- the active drawer. Its turn still owns the moving boundary.
@@ -863,27 +875,20 @@ local function placeFrom(t, first, width, at, instant)
 	local last = t.rows[tail]
 	local before, priorEdge = last and last.y, last and last.bottom
 	local prior = t.rows[first - 1]
-	local y = prior and (prior.extent or prior.bottom) or PAD_TOP
+	local y = prior and prior.targetBottom or PAD_TOP
 	t.turnBand = nil
 	for i = first - 1, 1, -1 do
 		local row = t.rows[i]
-		if row.turn then t.turnBand, t.turnTop = row.turn, row.turnTop break end
+		if row.turn then t.turnBand, t.turnTop = row.turn, row.targetTop break end
 	end
 	local band, top = t.turnBand, t.turnTop
 	for i = first, #t.rows do
 		local row = t.rows[i]
 		y = t:Place(row, y, width)
 		if i == tail then band, top = t.turnBand, t.turnTop end
-		if row ~= last and row.bounds then row.bounds(t, row, row.y, row.y, 1) end
+		if row ~= last and row.bounds then row.bounds(t, row, row.targetY, nil, true) end
 	end
-	if t.outgoing then
-		if instant then fitText(t.outgoing.line, width) end
-		t.motion:Repaint()
-		if not at.bottom and at.row then
-			t.scroll:SetVerticalScroll(math.max(0, math.min(t.scroll:GetVerticalScrollRange(), at.row.y + at.offset)))
-		end
-		return
-	end
+	if t.outgoing and instant then fitText(t.outgoing.line, width) end
 	commitLayout(t, at, y, instant, before, tail, band, top, priorEdge)
 end
 
@@ -911,12 +916,9 @@ function Transcript:Layout(at)
 	if self.live and WC.Jobs then WC.Jobs.PaintPreview(self.live.slot) end
 end
 
--- flow (optional): the row's words, flowed by Flow so its links are buttons.
--- owner (optional): this row begins a turn, on that owner's backing. Made
--- here, before the row is placed: an appended row is placed at once, and a
--- backing added after that stretched the turn before it instead.
+-- Rows describe content. The batch measures and moves the whole edit once.
 function Transcript:Row(font, text, indent, gap, r, g, b, owner, flow, part)
-	if not self.batching or owner and self.outgoing then self.motion:StopResize(true) end
+	if owner and self.outgoing then self.motion:Settle() end
 	local oneLine = part == "head" or part == "line"
 	local ink = part == "body" and self.draftClip or part == "line" and self.ink
 	local fs = fontString(self, font, ink)
@@ -945,15 +947,6 @@ function Transcript:Row(font, text, indent, gap, r, g, b, owner, flow, part)
 	end
 	self.gap = nil
 	self.rows[#self.rows + 1] = row
-	-- appended rows are placed alone; only a resize walks them all
-	local width = not self.holding and not self.batching and self:Width()
-	if width then
-		local following = self.motion:AtEnd()
-		self.height = self:Place(row, self.height, width)
-		self:FitContent()
-		if following then self.motion:Follow() end
-		if self.jobsGhosts and WC.Jobs and WC.Jobs.Refresh then WC.Jobs.Refresh() end
-	end
 	return row
 end
 
@@ -1063,8 +1056,13 @@ function Transcript:Add(entry)
 	local who, text = entry.who or "claude", entry.text or ""
 	local continued, at, job = entry.continued, entry.at, entry.job
 	local voice = WHO[who]
-	local edit = (continued or not voice) and not self.batching and not self.holding
+	local edit = not self.batching and not self.holding
 	if edit then self:Batch(true) end
+	-- Sending starts a fresh follow. Replaying the same entry during
+	-- a conversation switch must leave the saved reading anchor alone.
+	if who == "you" and not continued and self.batching then
+		self.batching.bottom, self.batching.index = true, nil
+	end
 	if not continued then
 		self.code = false
 		if voice then
@@ -1097,8 +1095,8 @@ function Transcript:Add(entry)
 	for i = first, #self.rows do
 		local row = self.rows[i]
 		row.entry, row.part = entry, i - first
-		if not self.holding and who == "claude" and not (self.batching and self.batching.unchanged) then
-			if self.batching then row.enter = true else revealRow(self, row) end
+		if not self.holding and who ~= "you" and not self.batching.unchanged then
+			row.enter = true
 		end
 	end
 	-- Trim complete turns so the pool never reuses part of a live entry.
@@ -1123,27 +1121,29 @@ end
 
 -- The headline divides two regions within the displayed row. Clip the
 -- text above it and the step history below it to their available room.
-local function activityBounds(t, line, from, goal, p, depth)
+local function activityBounds(t, line, y, depth, settled)
 	local live = line.live
 	local body, drawer = live.body, live.drawer
-	line.y = between(from, goal, p)
+	line.y = y
 	body.bottom = line.y - line.gap
 	line.fs:SetPoint("TOPLEFT", t.content, "TOPLEFT", PAD_X, -line.y)
 	t.draftClip:SetHeight(math.max(1, body.bottom - body.y))
-	t.draftClip:SetClipsChildren(p < 1)
+	t.draftClip:SetClipsChildren(not settled)
 	if drawer then
-		if not live.expanded and p == 1 then return closeDrawer(t, live) end
-		-- Keep the drawer in local coordinates. The two rules and the
-		-- one-line thought must disappear before their padding runs out.
+		if not live.expanded and settled then return closeDrawer(t, live) end
+		-- Only the aperture changes. The text and its timestamps ride
+		-- with the headline, even when the clip is smaller than a line.
 		drawer.depth = depth or STATUS_GAP + drawer.full
 		local room = drawer.depth - STATUS_GAP
-		drawer:SetAlpha(math.max(0, math.min(1, room / (2 * STATUS_GAP))))
+		drawer:SetAlpha(math.max(0, math.min(1, (room - 1) / (2 * STATUS_GAP - 1))))
 		drawer:SetHeight(math.max(1, room))
 		drawer.clip:SetHeight(math.max(1, room - 2 * (STATUS_GAP - BLEED)))
 	end
 end
 
 function Transcript:AddLive(header, text)
+	local edit = not self.batching and not self.holding
+	if edit then self:Batch(true) end
 	local head = self:Row(HEAD_FONT, header, 0, TURN_GAP, nil, nil, nil, "claude", nil, "head")
 	-- Keep activity below the answer. Expanding it cannot displace the
 	-- paragraphs already being read. An empty draft takes no space.
@@ -1151,6 +1151,7 @@ function Transcript:AddLive(header, text)
 	local line = self:Row(NOTE_FONT, text, 0, STATUS_GAP, 0.66, 0.70, 0.76, nil, nil, "line")
 	local live = { head = head, line = line, body = body }
 	self.live, line.live, line.bounds = live, live, activityBounds
+	if edit then self:Batch(false) end
 	return live
 end
 
@@ -1275,13 +1276,9 @@ local function drawer(t, pitch)
 		f.thought = note(f.clip, "LEFT")
 		f.thought:SetPoint("TOPLEFT", 0, -BLEED)
 		f.thought:SetPoint("TOPRIGHT", 0, -BLEED)
-		-- Keep the history at its measured size while the clip grows down.
-		f.stack = WC.ChildFrame("Frame", f.clip, true)
-		f.stack:SetPoint("TOPLEFT")
-		f.stack:SetPoint("TOPRIGHT")
-		f.track = WC.ChildFrame("Frame", f.stack, true)
-		f.track:SetPoint("BOTTOMLEFT")
-		f.track:SetHeight(BUFFER * pitch)
+		-- Size this stack to the measured steps, never to the moving clip.
+		f.track = WC.ChildFrame("Frame", f.clip, true)
+		f.track:SetPoint("TOPLEFT")
 		f.lines, f.times = {}, {}
 		-- The stream sends newest first. Keep that order in memory,
 		-- drawing from the bottom so the extra rows leave above the clip.
@@ -1361,9 +1358,9 @@ local function paintDetails(t, live)
 	f.thought:SetShown(shown == 0)
 	if shown == 0 then
 		f.thought:SetText(statusText(0, thought))
-		t.motion:Reveal(f.thought, before)
+		if f.total then t.fades:Reveal(f.thought, before, false, live) end
 	end
-	f.stack:SetShown(shown > 0)
+	f.track:SetShown(shown > 0)
 	local continuing = f.total and f.round == v.round and total >= f.total
 	local added = continuing and total - f.total or total
 	for i, fs in ipairs(f.lines) do
@@ -1384,28 +1381,32 @@ local function paintDetails(t, live)
 				text = badge .. "  " .. text .. (step.child and (" · " .. step.child) or "")
 			end
 			fs:SetText((step.tool == 6 and "    " or "") .. statusText(stale and 0 or step.status, text))
-			if step.tool == 6 then
-				t.motion:Reveal(fs, previous)
-			elseif i <= added then
-				t.motion:Reveal(fs)
-				t.motion:Reveal(stamp)
+			local key = step.id or total - i
+			if not continuing then
+				t.motion:Release(fs)
+				t.motion:Release(stamp)
+			end
+			t.motion:Bind(fs, key)
+			t.motion:Bind(stamp, key)
+			if continuing and step.tool == 6 then
+				t.fades:Reveal(fs, previous)
+			elseif continuing and i <= added then
+				t.fades:Reveal(fs)
+				t.fades:Reveal(stamp)
 			end
 		end
 	end
 	-- A pinned helper must stay put when a parent tool enters the drawer.
 	local displaced = continuing and added - (shown - f.shown) or 0
 	if not continuing or current and current.active_helpers > 0 then
-		t.motion:Roll(nil)
+		roll(t, nil)
 	elseif displaced > 0 and f:IsVisible() then
-		t.motion:Roll(f.track, displaced * pitch, (BUFFER - shown) * pitch)
+		roll(t, f.track, displaced * pitch, (BUFFER - shown) * pitch)
 	end
 	f.total, f.shown, f.round, f.elapsed = total, shown, v.round, nil
 	helperTimes(live)
-	local full = 2 * STATUS_GAP + math.max(1, shown) * pitch - STEP_GAP
-	if f.full ~= full then
-		f.full = full
-		f.stack:SetHeight(full - 2 * (STATUS_GAP - BLEED))
-	end
+	f.full = 2 * STATUS_GAP + math.max(1, shown) * pitch - STEP_GAP
+	f.track:SetHeight(f.full - 2 * (STATUS_GAP - BLEED))
 end
 
 local function reflow(t, first, at)
@@ -1428,7 +1429,8 @@ function Transcript:ToggleDetails(live)
 	local at = anchor(self)
 	live.expanded = not live.expanded
 	-- During a fold, history moves with the headline, never against it.
-	if self.motion.roll then self.motion.roll.paused = not live.expanded end
+	if self.ledger and not live.expanded then self.history:Jump(self.history:Get()) end
+	if self.ledger and live.expanded then self.history:To(0) end
 	paintDetails(self, live)
 	reflow(self, live.line, at)
 end
@@ -1460,7 +1462,7 @@ function Transcript:SetLive(live, detail, header, text, omitted, view, details)
 		live.body.fs:SetText(formatDraft(live, text) .. (omitted and "…" or ""))
 		live.body.fixed = text == "" and 0 or nil
 		live.body.gap = text == "" and 0 or 3
-		self.motion:Reveal(live.body.fs, before, true)
+		self.fades:Reveal(live.body.fs, before, true, live.body)
 		live.omitted = omitted
 	end
 	reflow(self, bodyChanged and live.body or live.line, at)
@@ -1470,7 +1472,7 @@ function Transcript:EndLive(live, text, answered)
 	if self.live ~= live then return end
 	local own = not self.batching
 	if own then self:Batch(true) end
-	self.motion:StopResize()
+	self.edit = nil
 	local outgoing = answered and not own and self.rows[#self.rows] == live.line
 		and live.line.bottom and self.scroll:IsVisible()
 	if outgoing then

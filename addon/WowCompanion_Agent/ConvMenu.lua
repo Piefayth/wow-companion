@@ -26,6 +26,26 @@ if not K.menu then
 	K.catcher:Hide()
 end
 local menu, catcher = K.menu, K.catcher
+-- The outer joints extend past the rim. Clip just the rows, keeping
+-- their selection, chevrons and hits in the same moving coordinate space.
+if not K.motion then
+	K.clip = WC.ChildFrame("Frame", menu, true)
+	K.clip:SetPoint("TOPLEFT", RIM, -RIM)
+	K.page = WC.ChildFrame("Frame", K.clip, true)
+	K.page:SetPoint("TOPLEFT", -RIM, RIM)
+	K.motion = WC.Motion.Group(menu, { order = 30 })
+	local travel = { mode = "ease", curve = "carry", duration = .15 }
+	K.width, K.height = K.motion:Track(travel), K.motion:Track(travel)
+	K.swap = K.motion:Swap({ travel = 10, place = function(f, x)
+		f:SetPoint("TOPLEFT", x - RIM, RIM)
+	end })
+end
+local page = K.page
+K.motion:OnCommit(function(group)
+	if not group:CanMove(menu) then return end
+	menu:SetSize(K.width:Get(), K.height:Get())
+	K.clip:SetClipsChildren(not (K.width:Settled() and K.height:Settled() and K.swap:Settled()))
+end)
 if not K.art then
 local function piece(name, layer, sub)
 	local t = menu:CreateTexture(nil, layer or "BORDER", nil, sub)
@@ -92,7 +112,7 @@ band:SetPoint("TOPLEFT", rule, "BOTTOMLEFT")
 band:SetPoint("BOTTOMRIGHT", -RIM, RIM)
 local body = menu:CreateTexture(nil, "BACKGROUND")
 WC.Style.Stone(body, "you", 0.72)
-local lit = menu:CreateTexture(nil, "BACKGROUND", nil, 2)
+local lit = page:CreateTexture(nil, "BACKGROUND", nil, 2)
 WC.Style.Stone(lit, "claude")
 -- every page's legend (WC.Style.Legend), at the band's right
 local legendFoot = CreateFrame("Frame", nil, menu)
@@ -146,8 +166,22 @@ local function close()
 		w:SetAttribute("menuOpen", false)
 	end
 end
+local direction
+local function navigate(fn, dir)
+	stopHold()
+	direction = dir
+	local ok, err = pcall(fn)
+	direction = nil
+	if not ok then error(err, 0) end
+end
 local function back()
-	if K.back then K.back() else close() end
+	if K.back then navigate(K.back, -1) else close() end
+end
+local function choose(entry)
+	if entry[2] == back then return back() end
+	if entry.sub then return navigate(entry[2], 1) end
+	close()
+	if not entry.secure then entry[2]() end
 end
 catcher:SetScript("OnMouseDown", function(_, button)
 	if button == "RightButton" then back() else close() end
@@ -240,8 +274,7 @@ local function padCrossDown()
 		K.armedEntry = entry
 		return "armed"
 	end
-	close()
-	entry[2]()
+	choose(entry)
 	return "plain"
 end
 local function padCrossUp()
@@ -283,8 +316,7 @@ local function pickMouse(down)
 		stopHold()
 		if not full then return end
 	elseif not down then return end
-	close()
-	if not entry.secure then entry[2]() end
+	choose(entry)
 end
 
 -- a row under the mouse is the one chosen; a click picks it, a right click
@@ -293,7 +325,7 @@ end
 menu.hits = menu.hits or {}
 -- made as a list first needs it, in a fight too: WC.ChildFrame
 local function hit(i)
-	local b = WC.ChildFrame("Button", menu, true)
+	local b = WC.ChildFrame("Button", page, true)
 	menu.hits[i] = b
 	b:SetPoint("TOPLEFT", menu.rows[i], "TOPLEFT")
 	b:SetPoint("BOTTOMRIGHT", menu.subs[i], "BOTTOMRIGHT")
@@ -323,10 +355,11 @@ end
 -- list: { { name, fn, off = why() }, ... }; the drawer level with `row`, the pad its own
 -- until a pick or back. Works in combat too: combat-blocked entries dim and drop out of selection.
 local function show(list, row, owner, parent, selected)
+	local opening = not menu:IsShown()
 	local mouse = WC.Mouse()
 	if mouse then
 		list = { unpack(list) }
-		list[#list + 1] = { parent and "Back" or "Close", parent or function() end }
+		list[#list + 1] = { parent and "Back" or "Close", back }
 	end
 	local window = WC.Companion.built()
 	local panel = _G.WowCompanionPanel
@@ -340,13 +373,11 @@ local function show(list, row, owner, parent, selected)
 	end
 	local rightPad = -RIM - PAD - (hasSub and SUB_W or 0)
 	for i = #menu.rows + 1, #menu.list do
-		local text = menu:CreateFontString(nil, "OVERLAY", WC.Style.FONT.row)
+		local text = page:CreateFontString(nil, "OVERLAY", WC.Style.FONT.row)
 		text:SetHeight(ROW)
-		text:SetPoint("TOPLEFT", RIM + PAD + 10, -RIM - PAD - (i - 1) * ROW)
-		text:SetPoint("TOPRIGHT", rightPad, -RIM - PAD - (i - 1) * ROW)
 		text:SetJustifyH("LEFT")
 		menu.rows[i] = text
-		local sub = menu:CreateFontString(nil, "OVERLAY", WC.Style.FONT.row)
+		local sub = page:CreateFontString(nil, "OVERLAY", WC.Style.FONT.row)
 		sub:SetHeight(ROW)
 		sub:SetWidth(SUB_W)
 		sub:SetPoint("TOPRIGHT", -RIM - PAD, -RIM - PAD - (i - 1) * ROW)
@@ -374,7 +405,16 @@ local function show(list, row, owner, parent, selected)
 		menu.rows[i]:SetText(nameOf(entry))
 		wide = math.max(wide, menu.rows[i]:GetUnboundedStringWidth() + 2 * (RIM + PAD) + 10 + (hasSub and SUB_W or 0))
 	end
-	menu:SetSize(math.max(W, wide), RIM + PAD + #menu.list * ROW + PAD + footH + RIM)
+	local width, height = math.max(W, wide), 2 * (RIM + PAD) + #menu.list * ROW + footH
+	page:SetSize(width, height)
+	K.clip:SetPoint("BOTTOMRIGHT", -RIM, footH + RIM)
+	K.width:To(width, opening)
+	K.height:To(height, opening)
+	if not opening and direction then
+		K.motion:Bind(page, list)
+		K.swap:Nudge(page, direction)
+	end
+	K.motion:Flush()
 	menu:SetScale(window:GetEffectiveScale() / UIParent:GetEffectiveScale())
 	-- over both Companion windows (their NineSlice/FrameGlow sit at 500+); in mouse mode float above everything
 	if mouse then
@@ -394,13 +434,13 @@ local function show(list, row, owner, parent, selected)
 		menu:SetFrameStrata(window:GetFrameStrata())
 		menu:SetFrameLevel(topLevel + 30)
 	end
-	menu:ClearAllPoints()
 	menu:SetClampedToScreen(true)
-	if mouse then
+	if opening then menu:ClearAllPoints() end
+	if mouse and opening then
 		local cx, cy = GetCursorPosition()
 		local scale = menu:GetEffectiveScale()
 		menu:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", cx / scale, cy / scale)
-	else
+	elseif not mouse then
 		menu:SetPoint("LEFT", window, "RIGHT", -RIM, 0)
 		menu:SetPoint("TOP", row, "TOP", 0, RIM + PAD)
 	end

@@ -339,6 +339,8 @@ def test_style_typing_convmenu_and_bags_mode():
     luagame.gate(lua)
     lua.execute(open(os.path.join(CORE, "Background.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(CORE, "Style.lua"), encoding="utf-8").read())
+    lua.execute("WC.Perf = { Wrap = function(_, fn) return fn end }")
+    lua.execute(open(os.path.join(CORE, "Motion.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(AGENT, "ConvMenu.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(SCBAGS, "Open.lua"), encoding="utf-8").read())
     lua.execute(r"""
