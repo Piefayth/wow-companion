@@ -255,6 +255,38 @@ HEARTBEAT_WANT = "\n".join([
 ])
 
 
+REJOIN = r"""
+local id = time()*1000
+local job = {slot="", state="running", lead=id, attempt=1, since=id-30000, text="thinking",
+    reply={round=0,revision=4,text="Already visible"},
+    details={round=0,revision=3,total_steps=1,steps={{status=1,secs=0,tool=1,label="Reading"}}}}
+WowCompanionAgentDB.jobModel = {jobs={[id]=job}}
+local window = CreateFrame("Frame", "WowCompanionLog")
+local t = WC.Transcript.newTranscript(window)
+window.messages = t
+WC.Companion.window = function() return window end
+WC.Companion.built = WC.Companion.window
+WC.Companion.compacting = function() return false end
+WC.Jobs.Refresh()
+local live = t.live
+assert(live.body.fs:GetText()=="Already visible" and not live.view)
+assert(live.line.fs:GetText():find(WC.Link.UNHEARD) and not live.head.cancel:IsEnabled())
+live.toggle:OnClick("LeftButton")
+assert(live.drawer.times[1]:GetText():find("Last seen"))
+HEARD=true
+WC.Jobs.Mail({{slot="",job=id,state="running",lead=id,attempt=1}})
+assert(t.live==live and live.body.fs:GetText()=="Already visible" and not live.view)
+WC.Jobs.Preview({kind=1,slot="",lead=id,attempt=1,round=0,revision=5,offset=0,total=7,text="new"})
+assert(live.body.fs:GetText()=="Already visible")
+WC.Jobs.Preview({kind=1,slot="",lead=id,attempt=1,round=0,revision=5,offset=3,total=7,text=" text"})
+assert(live.body.fs:GetText()=="new text")
+WC.Jobs.Mail({{slot="",job=id,state="running",lead=id,attempt=2}})
+assert(live.body.fs:GetText()=="" and not live.toggle and not live.drawer)
+local saved=WowCompanionAgentDB.jobModel.jobs[id]
+assert(not saved.reply and not saved.details)
+"""
+
+
 DETAILS = r"""
 local window = CreateFrame("Frame", "WowCompanionLog")
 local t = WC.Transcript.newTranscript(window)
@@ -375,6 +407,13 @@ for i,want in ipairs({"|A:common-icon-forwardarrow:12:12|a","|A:common-icon-redx
 end
 assert(f.lines[1]:GetText():find("Reading ||T",1,true) and f.times[1]:GetText():find("Live"))
 assert(f.times[2]:GetText():find("4s") and f.times[3]:GetText():find("2s"))
+WC.Jobs.Preview(nil)
+assert(body.fs:GetText()=="draft" and live.drawer==f and not live.view)
+assert(f.times[1]:GetText():find("Last seen"))
+local saved=WowCompanionAgentDB.jobModel.jobs[10]
+assert(saved.reply.text=="draft" and saved.details.total_steps==3 and not saved.details.caption)
+activity({a,c,b},0,"Planning |H","Planning |H")
+assert(f.times[1]:GetText():find("Live"))
 draft("draft extended")
 choose("Hide activity details")
 assert(f:IsVisible() and body.y==y and body.fs:GetText()=="draft extended")
@@ -908,6 +947,7 @@ def main():
         failed += 1
     jobs = [JOBS_GAME] + [open(os.path.join(AGENT, name), encoding="utf-8").read() for name in ("JobsModel.lua", "Jobs.lua")]
     jobs.insert(1, open(os.path.join(LINK, "Strip.lua"), encoding="utf-8").read())
+    window(jobs).execute(REJOIN)
     got = window(jobs).execute(HEARTBEAT)
     if got != HEARTBEAT_WANT:
         print("FAIL a running job as the heartbeat comes and goes:\n%s\nwanted:\n%s" % (got, HEARTBEAT_WANT))

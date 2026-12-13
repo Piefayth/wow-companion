@@ -187,11 +187,11 @@ function WC.Jobs.PaintPreview(slot)
 	local v = getModel() and model.views[slot]
 	local leader = model:Job(live.lead)
 	local details = leader and not leader.cancel and leader.details
-	local draft = model.drafts[slot]
-	local body = draft and draft.chatDraft or ""
+	local reply = leader and leader.reply
+	local body = reply and reply.text or ""
 	if not v or live.status then
 		caption(slot, nil)
-		t:SetLive(live, live.status or live.fallback, live.header, body, draft and draft.omitted, nil, details)
+		t:SetLive(live, live.status or live.fallback, live.header, body, reply and reply.omitted, nil, details)
 		return
 	end
 	local age = WC.Jobs.Age(live.since)
@@ -200,7 +200,7 @@ function WC.Jobs.PaintPreview(slot)
 	if v.total_steps > 0 then parts[#parts + 1] = v.total_steps .. (v.total_steps == 1 and " step" or " steps") end
 	if v.active_helpers > 0 then parts[#parts + 1] = v.active_helpers .. (v.active_helpers == 1 and " helper" or " helpers") end
 	local detail = v.detail ~= "" and v.detail or v.caption
-	t:SetLive(live, detail, table.concat(parts, "  ·  "), body, draft and draft.omitted, v, details)
+	t:SetLive(live, detail, table.concat(parts, "  ·  "), body, reply and reply.omitted, v, details)
 	caption(slot, v.caption)
 end
 

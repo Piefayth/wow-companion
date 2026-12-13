@@ -3,7 +3,7 @@
 -- under Lua 5.1 against thousands of random schedules (delivery reordered,
 -- repeated, dropped) and checks its invariants (needs lupa). Jobs.lua draws from it.
 --
--- Only Mail advances jobs. A font can update a known leader's unsaved view.
+-- Only Mail advances jobs. A stream only paints a known leader's reply.
 -- The design (docs/proposals/ledger.md, conversation-sync.md):
 -- * Job states are a join-semilattice: hearing < queued < running < an end,
 --   the first end wins. A message's state is taken only when it ranks higher.
@@ -48,7 +48,12 @@ function M.new(deps)
 			m.jobs[id] = { id = id, slot = e.slot or "", state = e.state, asked = e.asked, at = deps.now(),
 				since = e.since, text = e.text, lead = e.lead, attempt = e.attempt,
 				mailRound = e.mailRound, mailRevision = e.mailRevision }
-			if e.state == "running" then m.running = m.running + 1 end
+			if e.state == "running" then
+				m.running = m.running + 1
+				if id == e.lead and e.attempt then
+					m.jobs[id].reply, m.jobs[id].details = e.reply, e.details
+				end
+			end
 		end
 	end
 	if deps.demand then deps.demand(m.running > 0) end
@@ -64,10 +69,15 @@ function M:changed()
 	if self.deps.changed then self.deps.changed() end
 end
 
+-- Keep only what can be read as history. A reload cannot restore a live
+-- headline, control, panel, or a prefix to append wire deltas to.
 function M:save(job)
+	local d = job.details
 	self.store.jobs[job.id] = { slot = job.slot, state = job.state, asked = job.asked or nil,
 		since = job.since, text = job.text, lead = job.lead, attempt = job.attempt,
-		mailRound = job.mailRound, mailRevision = job.mailRevision }
+		mailRound = job.mailRound, mailRevision = job.mailRevision, reply = job.reply,
+		details = d and d.total_steps > 0 and { round = d.round, revision = d.revision,
+			total_steps = d.total_steps, steps = d.steps } or nil }
 end
 
 -- the one way a job's state changes
@@ -103,7 +113,11 @@ local function newer(view, round, revision)
 end
 
 function M:Drop(job, promoting)
-	job.details = nil
+	if job.id ~= job.lead then return end
+	if job.reply or job.details then
+		job.reply, job.details = nil, nil
+		self:save(job)
+	end
 	local slot = job.slot
 	local view = self.views[slot]
 	if view and view.lead == job.lead and view.attempt == job.attempt then self.views[slot] = nil end
@@ -142,10 +156,13 @@ function M:Preview(view)
 		self.deps.panel(slot, view.spec)
 		return true
 	end
-	if view.round < math.max(job.mailRound or 0, job.round or 0, draft.round or 0) then return false end
+	local reply = job.reply
+	if view.round < math.max(job.mailRound or 0, job.round or 0, draft.round or 0,
+		reply and reply.round or 0, job.details and job.details.round or 0) then return false end
 	if view.kind == 1 then
-		if draft.round == view.round and view.revision < draft.revision then return false end
-		local text = draft.round == view.round and (draft.pending or draft.chatDraft) or ""
+		if draft.round == view.round and view.revision < draft.revision
+			or reply and reply.round == view.round and view.revision < reply.revision then return false end
+		local text = draft.round == view.round and draft.prefix or ""
 		if view.offset > 0 then
 			if view.offset < #text then return false end
 			if view.offset > #text or draft.gap then
@@ -157,23 +174,24 @@ function M:Preview(view)
 		else
 			-- A new round's draft can arrive before its activity snapshot.
 			if job.round and view.round > job.round then self.views[slot] = nil end
-			if draft.round ~= view.round then draft.chatDraft = nil end
 			text = ""
 		end
 		draft.round, draft.revision, draft.gap = view.round, view.revision, nil
 		text = text .. view.text
+		draft.prefix = text
 		self.drafts[slot] = draft
-		-- A resnapshot must not collapse an already visible answer.
-		if draft.chatDraft and #text < #draft.chatDraft and #text < view.total then
-			draft.pending = text
-			return false
-		end
-		draft.pending, draft.chatDraft, draft.omitted = nil, text, view.omitted
+		-- Stream extensions immediately. Rebuild a replacement off screen
+		-- until it covers the visible reply or is complete in its own right.
+		if reply and reply.round == view.round and #text < view.total
+			and text:sub(1, #reply.text) ~= reply.text then return false end
+		job.reply = { round = view.round, revision = view.revision, text = text, omitted = view.omitted }
+		self:save(job)
 		return true
 	end
 	if not newer(view, job.round, job.revision)
-		or view.round == job.mailRound and view.revision < job.mailRevision then return false end
-	if draft.round and view.round > draft.round then draft.pending, draft.chatDraft, draft.omitted = nil, nil, nil end
+		or view.round == job.mailRound and view.revision < job.mailRevision
+		or job.details and view.round == job.details.round and view.revision < job.details.revision then return false end
+	if reply and view.round > reply.round then job.reply = nil end
 	job.round, job.revision = view.round, view.revision
 	self.views[slot] = view
 	-- The headline expires when Mail overtakes a preview. The last set
@@ -181,6 +199,7 @@ function M:Preview(view)
 	if (view.total_steps or 0) > 0 or (not job.details and (view.thought or "") ~= "") then
 		job.details = view
 	end
+	self:save(job)
 	return true
 end
 
@@ -205,8 +224,8 @@ function M:merge(entry, slot)
 			or not newer(entry, job.mailRound, job.mailRevision) then return end
 		job.mailRound, job.mailRevision = entry.round, entry.revision
 		if newer(entry, job.round, job.revision) then self.views[slot] = nil end
-		local draft = self.drafts[slot]
-		if draft and draft.round and entry.round > draft.round then draft.pending, draft.chatDraft, draft.omitted = nil, nil, nil end
+		if job.reply and entry.round > job.reply.round then job.reply = nil end
+		self:save(job)
 	end
 	return job
 end
@@ -408,8 +427,8 @@ end
 -- What a conversation is doing, for the board, the list and the work line:
 -- the clip being heard longest (a job), and the work: { since, text, ids }
 -- over its running jobs (one run takes the queued ones together), or nil.
--- While the companion is not heard: no clip, and the work is { ids, away = true }
--- over its hearing and running jobs, with no seconds and no words.
+-- While unheard, identity still locates the last readable reply, but
+-- no clip, running clock or live progress is reported.
 function M:Work(slot)
 	slot = slot or ""
 	if not self:Heard() then
@@ -418,6 +437,7 @@ function M:Work(slot)
 			if not job.closing and job.slot == slot and (job.state == "hearing" or job.state == "running") then
 				away = away or { ids = {}, away = true }
 				away.ids[#away.ids + 1] = job.id
+				if job.id == job.lead then away.lead = job.id end
 			end
 		end
 		if away then table.sort(away.ids) end

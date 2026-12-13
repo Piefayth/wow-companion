@@ -83,8 +83,8 @@ impl Join {
             && crate::game::identity(&self.addons) == crate::game::Identity::Single { pid: self.pid, created: self.created }
     }
 
-    // Stamp each Mail render, not the long-lived cursor. Link rejects a
-    // different stamp until reload without invalidating the writer.
+    // Check the installation at render time. Bump v for incompatible
+    // changes to the stream envelope or records, not for UI edits.
     fn lua(&self) -> Option<String> {
         let build = crate::context::stream_build(&self.addons).ok()?;
         Some(format!("stream = {{ v = 2, build = {}, generation = {}, capacity = {}, next_slot = {}, next_seq = {} }}, ",

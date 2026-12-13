@@ -300,11 +300,11 @@ class Channel(unittest.TestCase):
                 panel=function(_,v) panel=v end})
             model:Mail({{job=42,state="running",slot="",lead=42,attempt=1}})
             for _,v in ipairs(views) do assert(model:Preview(v)) end
-            assert(model.views[""].caption=="Hi" and model.drafts[""].chatDraft==expected)
+            assert(model.views[""].caption=="Hi" and model:Job(42).reply.text==expected)
             assert(panel.title=="Live" and panel.sections[1].rows[1].n==42 and #panel.sections[2].entries[1].label==1500)
-            assert(not model.store.jobs[42].chatDraft and not model.store.jobs[42].panelDraft)
+            assert(model.store.jobs[42].reply.text==expected and not model.store.jobs[42].panelDraft)
             model:Apply({slot="",list={{job=42,state="failed"}}})
-            assert(not panel and not next(model.drafts))
+            assert(not panel and not next(model.drafts) and not model.store.jobs[42].reply)
         """)
 
     def test_panel_gap_clear_and_resync(self):
@@ -517,7 +517,7 @@ class Channel(unittest.TestCase):
             local wrong=ad(2,2)
             wrong.generation=2
             assert(not WC.Stream.Join(wrong,7))
-            wrong.generation=1 wrong.build="wrong"
+            wrong.generation=1 wrong.build=""
             assert(not WC.Stream.Join(wrong,8))
             assert(not WC.Stream.Join(ad(12,3),9))
             bg="0" IsWindowFocused=nil
@@ -527,34 +527,38 @@ class Channel(unittest.TestCase):
     def test_install_then_reload_keeps_the_process_cursor(self):
         old = runtime()
         old.globals().files[1] = packet()
+        old.globals().files[2] = packet(2, 2, raw=ONE + chat(b"before reload"))
         old.execute(b"""
             assert(start(1,1)) calibrated()
             play(true) play(true) drain(1)
             assert(#views==1 and WowCompanionLinkDB.stream.spent==1)
             local newer=ad(2,2)
             newer.build="update"
-            assert(not WC.Stream.Join(newer,2))
-            assert(WC.Stream.State().reason=="unavailable" and not WC.Stream.State().armed)
+            assert(WC.Stream.Join(newer,2))
+            play(true) play(true) drain(2)
+            assert(#views==2 and views[2].text=="before reload" and clears==0)
         """)
         # A new Lua session has only the saved spent floor, not the old watch.
         new = runtime()
         new.globals().floor = old.globals().WowCompanionLinkDB.stream.spent
-        new.globals().files[2] = packet(2, 2, raw=ONE + chat(b"new draft"))
+        new.globals().files[3] = packet(3, 3, raw=ONE + chat(b"new draft"))
         new.execute(b"""
             WowCompanion_Build="update"
             WowCompanionLinkDB.stream={generation=1,spent=floor}
-            WC.Stream.Bootstrap(false,ad(2,2))
+            WC.Stream.Bootstrap(false,ad(3,3))
             WC.Send("STREAM_DEMAND",true)
-            assert(not WC.Stream.Join(ad(2,2),1))
-            local spent=ad(1,1)
+            local wrong=ad(3,3)
+            wrong.build="update" wrong.v=3
+            assert(not WC.Stream.Join(wrong,1) and WC.Stream.State().reason=="unavailable")
+            local spent=ad(2,2)
             spent.build="update"
             assert(not WC.Stream.Join(spent,2) and WC.Stream.State().reason=="spent")
-            local fresh=ad(2,2)
+            local fresh=ad(3,3)
             fresh.build="update"
             assert(WC.Stream.Join(fresh,3)) calibrated()
-            play(true) play(true) drain(2)
+            play(true) play(true) drain(3)
             assert(#binds==1 and #views==1 and views[1].text=="new draft")
-            assert(WowCompanionLinkDB.stream.spent==2 and WC.Stream.State().next_slot==3)
+            assert(WowCompanionLinkDB.stream.spent==3 and WC.Stream.State().next_slot==4)
         """)
 
     def test_wrap_exhaustion_and_floors(self):
