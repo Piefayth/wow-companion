@@ -1,0 +1,86 @@
+"""Run the keyboard's real history through Home, Recent and item detail."""
+from pathlib import Path
+
+from harness_compendium import CORE, setup
+
+
+def main():
+    lua, _ = setup(17, plant=True)
+    core = Path(CORE)
+    lua.execute((core / "Pages.lua").read_bytes())
+    lua.execute((core.parent / "Harvest_Checklist/Provide.lua").read_bytes())
+    lua.execute("""
+        C = HarvestChecklist
+        U, L, P = C.BookUI, C.BookListModel, C.BookPlaces
+        BOOKPAGE:Show()
+        BOOKPAGE:GetScript("OnShow")(BOOKPAGE)
+        U.shift:SetSize(968,612)
+        U.preview:SetSize(500,500)
+        U.scroll:SetHeight(500)
+        for i=1,100 do TICK(.6) end
+        local doors = {}
+        for _, r in ipairs(L.homeItems({}).items) do
+            if r.dest then doors[#doors+1] = r end
+        end
+        for i, name in ipairs({"Nearby","Session","Browse","Recent"}) do assert(doors[i].name==name) end
+        recent = doors[4].dest.place
+        assert(WC.Pages.FromPlace(recent)=="compendium:recent")
+        assert(L.of({place=recent}).items[1].note:find("Keyboard"))
+        KB = {}
+        SimpleControllerKeyboard = {Links=function(kind) return KB.ChatLinks(kind) end}
+        WC.Use = function(cap) return PROVIDED[cap] end
+    """)
+    lua.execute((core.parent / "SimpleController_Keyboard/ChatLinks.lua").read_bytes(), "Keyboard", lua.globals().KB)
+    lua.execute((core / "Providers/ChatLinks.lua").read_bytes())
+    lua.execute("""
+        local frame = FRAMES[#FRAMES]
+        local function post(text, who)
+            frame:GetScript("OnEvent")(frame,"CHAT_MSG_GUILD",text,who)
+        end
+        assert(L.of({place=recent}).items[2].note:find("No item"))
+        local a = "|cff00ff00|Hitem:42::::::1|h[First]|h|r"
+        local b = "|cff00ff00|Hitem:42::::::2|h[Second]|h|r"
+        post(a, "One")
+        post(b, "Two")
+        post(a, "Three")
+        post("|cff00ff00|Hquest:4|h[Quest]|h|r","Four")
+        local ready = false
+        WC.Style.ItemTip = function(link)
+            if not ready then return {} end
+            local name = link:find("42::::::1") and "First" or "Second"
+            return {{left=name}}
+        end
+        U.push(recent)
+        assert(U.model.count==2 and #U.stops==2)
+        local first, second = U.items[U.stops[1]], U.items[U.stops[2]]
+        assert(first.name=="First" and first.right=="Three" and first.key~=second.key)
+        assert(WC.Row.Address(second)=="item:42::::::2" and C.BookFormat.askedItems[42])
+        local page = assert(WC.Pages.Resolve("compendium:recent"))
+        assert(page.title=="Recent" and WC.Row.Address(page.items[2])=="item:42::::::2")
+        ready = true
+        C.BookList.choose(2)
+        assert(U.recordTip.left[1]:GetText()=="Second")
+        local row = U.painted[2]
+        function GameTooltip:SetHyperlink(link) self.link = link end
+        C.BookList.rowTip(row)
+        assert(GameTooltip.link==b)
+        local inserted
+        WC.ChatLink=function(link) inserted=link return true end
+        row:GetScript("OnClick")(row,"LeftButton")
+        assert(inserted==b)
+        post(b, "Five")
+        C.BookRedraw()
+        assert(U.items[U.stops[2]].name=="Second")
+        U.cross.Plain(U.items[U.stops[2]])
+        assert(C.BookSet()=="thing" and P.name(C.BookNav:Top().place)=="Second")
+        assert(U.model.items[2].tip[1].left=="Second")
+        U.pop()
+        assert(C.BookSet()=="recent" and U.items[U.stops[1]].right=="Five")
+        U.pop()
+        assert(C.BookSet()=="home")
+    """)
+    print("Recent: keyboard history, variants, preview, mouse, open and back passed.")
+
+
+if __name__ == "__main__":
+    main()

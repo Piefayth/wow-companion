@@ -8,8 +8,9 @@ standalone; with it loaded, our addons do more:
   the player means among the people the game can see; resolve before a whisper's chat
   line. Dictated whispers are resolved the same way.
 - **Links seen in chat**, every kind: the keyboard keeps the last 40, each once, through
-  reloads; `SimpleControllerKeyboard.Links(kind)` (nil: all; "item", "trade",
-  "quest"...) gives them newest first (link, data, kind, label, from, where, at).
+  reloads. Compendium Home > Recent reads item links through `WC.Use("chatLinks").recent("item")`.
+  The provider uses `SimpleControllerKeyboard.Links(kind)` (nil: all; "item", "trade",
+  "quest"...), newest first (link, data, kind, label, from, where, at).
   `WCShowLink(n)` / `WowCompanion_ShowItem(n)` opens the item viewer on the nth item
   linked (1 = newest).
 - **Profession links** ([Tailoring], [Enchanting]) from other players: offer a `press`

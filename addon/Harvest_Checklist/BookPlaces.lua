@@ -12,9 +12,9 @@ function P.home() return { id = "home", kind = "home" } end
 function P.list(set, arg, name) return { id = "list:" .. set .. ":" .. tostring(arg or ""), kind = "list", set = set, arg = arg, name = name } end
 function P.spells() return P.list("spells", nil, "Spells") end
 local records = { npc = true, object = true, quest = true, item = true, recipe = true, spell = true }
-function P.thing(key)
+function P.thing(key, to)
 	local subject = key:match("^([^:]+):%d+$")
-	return { id = "thing:" .. key, kind = "thing", key = key, record = records[subject] }
+	return { id = "thing:" .. key, kind = "thing", key = key, to = to, record = records[subject] }
 end
 function P.spell(id) return P.thing("spell:" .. id) end
 function P.spellName(id, info, packed)
@@ -213,7 +213,7 @@ function P.name(place)
 	if place.kind == "home" then return "Home" end
 	if place.kind == "chart" then return "Prices" end
 	if place.kind == "link" then return place.name end
-	if place.kind == "thing" then return P.thingName(place.key) end
+	if place.kind == "thing" then return place.name or P.thingName(place.key) end
 	if place.kind == "map" then return "Map" end
 	return place.name or "List"
 end

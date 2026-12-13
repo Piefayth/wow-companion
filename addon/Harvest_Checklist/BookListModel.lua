@@ -496,7 +496,7 @@ local function findRows(ent, out)
 	if FX.n == 0 then out[#out + 1] = { note = whole and "0 matches" or "None so far", key = "note" } end
 	if (FX.top.count or 0) > #FX.top then page(1, "Next results") end
 end
-function List.sectionsOf(key, links)
+function List.sectionsOf(key, links, variant)
 	local e, side, id = P.thingOf(key)
 	if e then return Entity.sections(e) end
 	if side == "spell" then return Spell.sections(id) end
@@ -504,7 +504,7 @@ function List.sectionsOf(key, links)
 		local rows = Spell.ofCreature(id)
 		if #rows > 0 then return { { part = "spells", label = "Spells", rows = rows } } end
 	end
-	if side == "item" then return Item.itemSections(id, links) end
+	if side == "item" then return Item.itemSections(id, links, variant) end
 	if side == "quest" then return Zone.questSections(id) end
 	if side == "instance" then return Zone.instanceSections(id) end
 	if side == "encounter" then return Zone.encounterSections(id) end
@@ -537,7 +537,7 @@ local function thingList(ent)
 	local key = ent.place.key
 	local out = {}
 	-- (nil while what it is made of is made: the page's status says so)
-	local sections = List.sectionsOf(key, ent.links)
+	local sections = List.sectionsOf(key, ent.links, ent.place.to)
 	if not sections then return out, true end
 	for _, s in ipairs(sections) do
 		local part = s.part or s.way
@@ -616,6 +616,7 @@ function List.homeItems(ent)
 	out[#out + 1] = { key = "home:session", name = "Session", dest = WC.Row.Place(P.list("session", nil, "Session")), icon = [[Interface\Icons\INV_Misc_PocketWatch_01]],
 		right = join("   ", sessionAge(), sessionWorth) }
 	out[#out + 1] = { key = "home:browse", name = "Browse", dest = WC.Row.Place(P.list("browse", nil, "Browse")), icon = [[Interface\Icons\INV_Misc_Book_09]], right = "" }
+	out[#out + 1] = WC.Row.Door { key = "home:recent", name = "Recent", dest = WC.Row.Place(P.list("recent", nil, "Recent")), icon = [[Interface\Icons\INV_Misc_Note_01]] }
 	local function door(key, name, place, filter, right)
 		place.filter = filter
 		out[#out+1] = WC.Row.Door { key = "home:" .. key, name = name, dest = WC.Row.Place(place), right = right }
@@ -705,6 +706,32 @@ end
 L.reader("market", { words = "Reading the market", pending = MK.pending, progress = MK.progress,
 	work = function(ent) return MK.work(ent.place, ent.filter, List.marketRow) end })
 
+-- Read on entry, not on Home or on every repaint. A new post must not move
+-- the selection while someone is reading. Keep the posted variant intact.
+local function recentRows(ent)
+	if not ent.order or ent.reorder then
+		local chat = WC.Use("chatLinks")
+		if not (chat and chat.recent) then
+			return { { key = "missing", note = "Chat links need Simple Controller: Keyboard." } }
+		end
+		ent.order = chat.recent("item")
+		if not ent.order then return { { key = "unavailable", note = "Could not read chat links." } } end
+	end
+	local rows = { { key = "head:chat", heading = "Items linked in chat" } }
+	for _, e in ipairs(ent.order) do
+		local id = tonumber(e.data:match("^item:(%d+)"))
+		if id and id > 0 then
+			local name = e.label:sub(2, -2)
+			local place = P.thing("item:" .. id, e.data)
+			place.name = name
+			rows[#rows + 1] = { key = e.link, name = name, icon = R.ItemIcon(id) or Fmt.NO_ICON,
+				right = e.from, link = { item = id, hyperlink = e.link }, dest = WC.Row.Place(place) }
+		end
+	end
+	if #rows == 1 then rows[2] = { key = "empty", note = "No item links seen in chat yet." } end
+	return rows
+end
+
 local function model(ent)
 	local place = ent.place
 	if place.kind == "map" then
@@ -767,6 +794,8 @@ local function model(ent)
 		end
 	elseif set == "profession" then
 		items, waiting = List.professionTrainers(ent, place.arg)
+	elseif set == "recent" then
+		items = recentRows(ent)
 	elseif set == "browse" then
 		local items = {
 			{ key = "browse:services", name = "Services", right = "", icon = [[Interface\Icons\INV_Misc_Map_01]], dest = WC.Row.Place(P.list("services", nil, "Services")) },

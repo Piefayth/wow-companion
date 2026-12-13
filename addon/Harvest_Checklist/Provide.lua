@@ -675,7 +675,7 @@ WC.Provide("compendium", "Compendium", {
 if WC.Pages and WC.Pages.Register then
 	local S = WC.Style
 	local LIST_TITLES = {
-		nearby = "Nearby", todo = "To do", zones = "Zones",
+		nearby = "Nearby", recent = "Recent", todo = "To do", zones = "Zones",
 		recipes = "Professions", spells = "Spells", market = "Market", haul = "Haul",
 	}
 	local CHART_SPANS = {
@@ -691,7 +691,7 @@ if WC.Pages and WC.Pages.Register then
 
 	local function placeFromParsed(parsed)
 		if parsed.kind == "thing" then
-			return P.thing(parsed.sub == "item" and parsed.itemID and ("item:" .. parsed.itemID) or parsed.raw)
+			return P.thing(parsed.sub == "item" and parsed.itemID and ("item:" .. parsed.itemID) or parsed.raw, parsed.link)
 		end
 		if parsed.kind == "zone" then
 			local z = parsed.arg
