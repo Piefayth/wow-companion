@@ -186,6 +186,30 @@ local function zoneName(map)
 end
 
 WC.Provide("nav", "Compendium", {
+	-- A spot must match its exact centre. A named subject with one
+	-- standing destination may instead be resolved anew, centre and
+	-- contact together. Never move a height onto the old coordinates.
+	spotApproach = function(pin, named)
+		if not C.Ready() then return false end
+		local e = entity(pin.npc and "npc" or "object", pin.npc or pin.object)
+		if not e then return end
+		local p, pending = Store.placeOf(e, pin.map)
+		if pending then Store.wake(); return false end
+		if not p or p.reference then return end
+		local m, match = C.Map(pin.map)
+		local anchors = Store.anchors(p, pin.map, e, pin.service)
+		for _, a in ipairs(anchors) do
+			if a.spot and a.x/m.w*100 == pin.x and a.y/m.h*100 == pin.y then
+				if match then return end
+				match = a
+			end
+		end
+		if match then return match.surfaces, match.visits end
+		local only = anchors[1]
+		if named and only and not anchors[2] and only.spot and only.surfaces then
+			return only.surfaces, only.visits, {x=only.x/m.w*100, y=only.y/m.h*100, radius=only.r}
+		end
+	end,
 	-- This character's actual flight-master charts, once the journal is read.
 	-- Never substitute another character's chart or a world-map taxi icon.
 	flightCharts = function()

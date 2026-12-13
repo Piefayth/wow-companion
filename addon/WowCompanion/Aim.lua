@@ -28,13 +28,40 @@ local function draw(points)
 	local nav, pins = WC.Use("nav"), WC.Use("pins")
 	local first = points and points[1]
 	if first then
-		if nav and nav.aim then nav.aim(first.map, first.x, first.y, first.label, first) end
-		if pins and pins.set then
+		local function mark()
+			if not (pins and pins.set) then return end
 			local marks = {}
 			for _,p in ipairs(points) do
 				if not p.locationKind or p.locationKind=="spot" then marks[#marks+1]=p end
 			end
 			if #marks>0 then pins.set(LAYER,marks) elseif pins.clear then pins.clear(LAYER) end
+		end
+		if not (nav and nav.aim) then return mark() end
+		-- Incomplete saved spots can predate publication of the journal.
+		-- A new selection cancels the pending lookup, even for the same NPC.
+		local target = WowCompanionAimDB.target
+		local function direct()
+			if WowCompanionAimDB.target ~= target then return true end
+			if (first.npc or first.object) and (not first.locationKind or first.locationKind=="spot")
+				and not (first.surfaces or first.world or first.z or first.p or first.observation)
+				and nav.spotApproach then
+				local named = target and target.key == (first.npc and "npc:"..first.npc or "object:"..first.object)
+				local surfaces, visits, centre = nav.spotApproach(first, named)
+				if surfaces == false then return false end
+				first.surfaces, first.visits = surfaces, visits
+				if centre then
+					first.x, first.y, first.radius = centre.x, centre.y, centre.radius
+					first.locationKind = "spot"
+				end
+			end
+			nav.aim(first.map, first.x, first.y, first.label, first)
+			mark()
+			return true
+		end
+		if not direct() then
+			if nav.release then nav.release() end
+			if pins and pins.clear then pins.clear(LAYER) end
+			WC.Background(direct)
 		end
 	else
 		if nav and nav.release then nav.release() end
