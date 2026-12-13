@@ -1,4 +1,4 @@
-"""Duet: alternative silhouettes above one shared foot, covered by the last turn.
+"""Plume: six movements above the shared Duet foot. Compare corners at native scale.
 python -I tools/guard.py tools/art/chat_depth.py target/depth
 """
 import sys
@@ -14,59 +14,91 @@ ART = Path(__file__).resolve().parents[2]/'addon/WowCompanion/Art'
 DEPTH, GAP, BAND = 672, 182, 46
 
 
-def plume(a):
-    stem = curve(0,0, 7,149, -3,267, 29,312)
-    lower = curve(*stem[35],25,169,111,158,109,117)
-    upper = curve(*stem[46],18,226,58,213,57,264)
-    brow = curve(*lower[42],110,147,131,72,166,85)
-    a.line(scroll(stem,10,-1.14),3.8,1.9)
-    a.line(scroll(lower,23,-1.28),4,2)
-    a.line(scroll(upper,17,1.18),3.1,1.9)
-    a.line(scroll(brow,12,1.09),2.8,1.85)
-    a.leaf(curve(*lower[26],56,175,82,163,109,200),11)
-    a.leaf(curve(*lower[49],108,151,122,118,159,144),9)
-    a.leaf(curve(*upper[38],51,237,74,218,74,187),9)
-    a.leaf(curve(*stem[65],32,303,54,278,81,305),7)
-    a.leaf(curve(*stem[67],15,314,5,340,0,378),8)
-    a.leaf(curve(*brow[44],144,99,160,124,207,104),8)
+def branch(a, root, points, radius, width, turns=1.2):
+    lead = curve(*root,*points)
+    a.line(scroll(lead,abs(radius),np.sign(radius)*turns),width,1.9)
+    return lead
 
 
-def sweep(a):
-    spine = curve(0,264, 38,99,175,200,177,91)
-    tail = curve(*spine[22],58,189,25,114,65,115)
-    spur = curve(*spine[39],143,145,88,91,125,80)
-    reed = curve(0,0, -2,138, 15,157, 0,340)
-    a.line(scroll(spine,19,-1.16),3.9,2)
-    a.line(scroll(tail,15,1.18),3,1.9)
-    a.line(scroll(spur,12,1.16),3,1.9)
-    a.line(reed,3,2)
-    a.leaf(curve(*spine[16],33,225,17,265,41,285),9)
-    a.leaf(curve(*spine[23],54,184,29,239,74,248),9)
-    a.leaf(curve(*spine[34],87,164,97,205,129,199),10)
-    a.leaf(curve(*spine[49],155,185,161,150,202,157),9)
-    a.leaf(curve(*spine[71],176,90,201,109,225,72),9)
-    a.leaf(curve(*reed[66],25,295,7,316,0,375),7)
+def leaf(a, root, *points, w=9):
+    a.leaf(curve(*root,*points),w)
 
 
-def trail(a,side):
-    reach = curve(0,0, -13,203,81,146,122,141)
-    bough = curve(*reach[24],19,208,93,166,69,224)
-    a.line(scroll(reach,26,-1.25),4,2)
-    a.line(scroll(bough,18,1.22),3.5,1.9)
-    a.leaf(curve(*reach[52],72,168,83,188,113,186),10)
-    a.leaf(curve(*reach[75],163,140,140,75,196,79),11)
-    a.leaf(curve(*reach[66],163,164,175,102,221,124),8)
-    if side:
-        tip = curve(*bough[21],21,228,0,244,0,315)
-        a.line(tip,3,2)
-        a.leaf(curve(*tip[44],12,253,34,251,48,292),8)
-        a.leaf(curve(*bough[54],80,194,94,231,125,238),7)
-    else:
-        tip = curve(*bough[18],0,229,14,303,34,321)
-        a.line(scroll(tip,12,-1.1),3,1.85)
-        a.leaf(curve(*tip[37],17,266,83,250,64,283),9)
-        a.leaf(curve(*tip[50],8,312,5,359,0,408),8)
-        a.leaf(curve(*tip[73],31,346,10,325,23,362),7)
+def rise(a):
+    stem = branch(a,(0,0),(7,149,-3,267,29,312),-10,3.8)
+    b = branch(a,stem[31],(26,188,94,112,121,159),21,4)
+    u = branch(a,stem[41],(14,230,60,205,65,263),17,3.1)
+    t = branch(a,b[37],(125,121,122,65,170,88),13,2.9)
+    leaf(a,stem[67],15,314,5,340,0,378,w=8)
+    leaf(a,stem[65],32,303,54,278,81,305,w=7)
+    leaf(a,u[36],68,236,78,197,108,216)
+    leaf(a,b[30],64,169,34,180,71,205,w=10)
+    leaf(a,b[64],135,140,140,179,168,165)
+    leaf(a,t[35],162,139,177,104,213,133,w=8)
+
+
+def bow(a):
+    stem = branch(a,(0,0),(7,149,-1,260,27,318),-11,3.8)
+    b = branch(a,stem[26],(36,204,131,177,112,111),-23,4)
+    u = branch(a,stem[42],(25,283,92,262,70,218),-16,3.1)
+    t = branch(a,b[49],(135,151,137,79,177,93),12,2.8)
+    leaf(a,stem[67],19,322,4,337,0,378,w=8)
+    leaf(a,stem[61],30,306,51,269,90,301,w=7)
+    leaf(a,u[43],80,255,83,222,118,220)
+    leaf(a,b[37],88,183,108,157,145,196,w=10)
+    leaf(a,b[21],45,166,25,185,52,200,w=7)
+    leaf(a,t[30],154,143,170,112,217,133,w=8)
+
+
+def ripple(a):
+    stem = branch(a,(0,0),(27,109,-19,274,30,320),-11,3.8)
+    b = branch(a,stem[38],(44,210,125,136,106,106),-22,4)
+    u = branch(a,stem[48],(35,203,85,226,61,262),17,3.1)
+    t = branch(a,b[38],(129,160,144,78,175,101),13,2.8)
+    leaf(a,stem[68],18,319,5,354,0,378,w=8)
+    leaf(a,stem[65],26,307,66,265,85,308,w=7)
+    leaf(a,u[38],75,225,67,186,108,199)
+    leaf(a,b[36],93,177,91,142,146,180,w=10)
+    leaf(a,b[19],33,190,40,198,61,207,w=7)
+    leaf(a,t[49],155,124,192,145,217,119,w=8)
+
+
+def openwork(a):
+    stem = branch(a,(0,0),(8,173,-1,257,33,310),-11,3.8)
+    b = branch(a,stem[27],(58,191,118,103,166,123),17,4)
+    u = branch(a,stem[37],(31,253,83,205,79,248),18,3.1)
+    t = branch(a,b[29],(96,135,142,90,113,83),-14,2.8)
+    leaf(a,stem[68],14,316,8,344,0,378,w=8)
+    leaf(a,stem[62],45,284,48,267,78,297,w=7)
+    leaf(a,u[54],99,227,90,199,129,207)
+    leaf(a,b[29],77,164,55,185,89,185,w=10)
+    leaf(a,b[45],127,136,122,175,169,169)
+    leaf(a,b[62],168,122,175,87,219,103,w=8)
+
+
+def returnwing(a):
+    stem = branch(a,(0,0),(9,129,-6,255,35,315),-11,3.8)
+    b = branch(a,stem[39],(31,143,120,185,115,109),-22,4)
+    u = branch(a,stem[53],(23,209,78,207,62,255),16,3.1)
+    t = branch(a,b[46],(137,163,146,86,180,111),13,2.8)
+    leaf(a,stem[68],24,326,2,351,0,378,w=8)
+    leaf(a,stem[60],43,291,71,263,89,308,w=7)
+    leaf(a,u[46],80,221,83,177,114,194)
+    leaf(a,b[31],48,171,66,194,35,205,w=10)
+    leaf(a,b[45],102,164,133,148,149,181)
+    leaf(a,t[38],160,128,171,163,205,142,w=8)
+
+
+def quiet(a):
+    stem = branch(a,(0,0),(5,160,-1,265,28,307),-11,3.8)
+    b = branch(a,stem[29],(41,185,116,164,112,112),-23,4)
+    u = branch(a,stem[42],(31,229,69,204,66,254),17,3.1)
+    leaf(a,stem[68],14,320,4,345,0,378,w=8)
+    leaf(a,stem[64],24,292,54,274,85,300,w=7)
+    leaf(a,u[44],68,228,77,190,104,204)
+    leaf(a,b[32],68,164,70,183,110,186,w=10)
+    leaf(a,b[51],137,146,137,80,186,85,w=10)
+    leaf(a,b[58],157,138,168,99,213,124,w=8)
 
 
 class Motif(art.Inlay):
@@ -84,13 +116,8 @@ class Motif(art.Inlay):
 
 def duet(design,foot):
     sides = art.Inlay()
-    if design is trail:
-        design(sides,True)
-        sides.paths = [p * [-1,1]+[W,0] for p in sides.paths]
-        design(sides,False)
-    else:
-        design(sides)
-        sides.both()
+    design(sides)
+    sides.both()
     sides.lay(.67,(1,1.03,1.07))
     sides.canvas.alpha_composite(foot)
     return sides
@@ -136,8 +163,18 @@ if __name__ == '__main__':
     dest.mkdir(parents=True,exist_ok=True)
     art.SS, art.H = 3, 424
     foot = base()
-    for design in (plume,sweep,trail):
+    sheet = Image.new('RGBA',(W,art.H))
+    label = ImageFont.truetype('C:/Windows/Fonts/arial.ttf',22)
+    for i,design in enumerate((rise,bow,ripple,openwork,returnwing,quiet)):
         a = duet(design,foot)
         assert not a.paths and a.canvas.getbbox()[1] > 0
-        for gap in (DEPTH,GAP):
-            draw(a,gap).save(dest/f'{design.__name__}{gap}.png')
+        full = draw(a,DEPTH)
+        full.save(dest/f'{design.__name__}.png')
+        draw(a,GAP).save(dest/f'{design.__name__}_short.png')
+        corner = full.crop((0,DEPTH-art.H,W//3,DEPTH))
+        pen = ImageDraw.Draw(corner)
+        pen.line((0,0,0,art.H),fill=(94,73,52))
+        pen.text((W//3-24,28),str(i+1),fill=(185,157,126),font=label,anchor='ra')
+        sheet.paste(corner,(i%3*(W//3),0))
+        if i%3 == 2:
+            sheet.save(dest/f'branches{i//3+1}.png')
