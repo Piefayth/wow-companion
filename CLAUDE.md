@@ -13,8 +13,8 @@ looks odd, its story is there.
 - **Get information from the API first** (the player's standing rule): Lua in a `lua` step,
   and the export after a reload. **Screenshots may read what our own code or an addon puts on
   screen**, to skip a reload: draw the data in a frame of ours, take the shot
-  (`tools/shot.ps1`), `Read` it. Reading the player's screen for anything else needs their
-  explicit ask. Looking never becomes acting for them.
+  with `take_screenshot`, then `Read` the returned PNG. Reading the player's screen for
+  anything else needs their explicit ask. Looking never becomes acting for them.
 - **A replacement removes what it replaces, in the same change** (the player's rule): the old
   path, its bindings, settings, fallbacks and notes. Before saying done, search for the old
   path's names and check the build against what was agreed, not only that the new path works.

@@ -35,6 +35,4 @@ in this one (`UI-Character-ScrollBar` does not; check an atlas with
 
 To add a piece: decide which rect it belongs to and anchor it to that rect's
 points. To change the bar's width, change ScrollBar.lua's `WIDTH`; nothing else
-moves on its own. Check the result at full resolution (`ImageGrab.grab()` after
-`SetProcessDPIAware()`, not tools/shot.ps1, which halves the screen), around
-every edge the change touches.
+moves on its own. Use `take_screenshot` with `crop:"window"` to check every affected edge at full resolution.

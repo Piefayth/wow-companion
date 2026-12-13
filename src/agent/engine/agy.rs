@@ -615,6 +615,7 @@ mod tests {
             ("recipe_lookup",json!({"mode":"uses","query":1})), ("creature_combat",json!({"query":1})),
             ("market_query",json!({"mode":"board"})), ("economy_plan",json!({"mode":"crafts"})),
             ("journal_query",json!({"action":"show","of":"money"})), ("game_read",json!({"mode":"character"})),
+            ("take_screenshot",json!({"crop":"window","name":"UI-test_1"})),
             ("nav_tool",json!({"action":"aim","npc":1})), ("errand_tool",json!({"action":"route","plan":"town"})),
             ("cvar_tool",json!({"action":"get","name":"uiScale"})), ("pickup_followups",json!({"ticket":"42"})),
         ] {
@@ -625,6 +626,7 @@ mod tests {
         }
         for args in [json!(null), json!([]), json!({"ServerName":"wow_companion","ToolName":"nav_tool"}),
             json!({"ServerName":"wow_companion","ToolName":"game_read","Arguments":{"mode":"lua","code":"SetCVar('x',1)"}}),
+            json!({"ServerName":"wow_companion","ToolName":"take_screenshot","Arguments":{"name":"../outside"}}),
             json!({"ServerName":"wow_companion","ToolName":7}),
             json!({"ServerName":"wow_companion","ToolName":"item_info","Arguments":{"items":["--help"]}}),
             json!({"ServerName":"wow_companion","ToolName":"compendium_lookup","Arguments":{"id":-1}}),

@@ -1,6 +1,6 @@
 //! The same field lists describe a tool and compile a call to argv. Only
 //! literals here select a script, subcommand, separator or option.
-use super::Tool;
+use super::{LIMIT, Tool, result, run_tool};
 use serde_json::{Map, Value, json};
 use std::{io::{self, BufRead, Read, Write}, sync::mpsc, time::Duration};
 use wow_companion_settings::{self as settings, platform};
@@ -267,10 +267,8 @@ pub(super) fn call(script: &str, args: Vec<String>) -> io::Result<String> {
     let seconds = if matches!(script, "plan.py" | "crafts.py") { 60 } else { 30 };
     let mut command = settings::tool(script, &[]);
     command.args(args);
-    run(&command, Duration::from_secs(seconds))
+    run_tool(&command, Duration::from_secs(seconds))
 }
-
-const LIMIT: usize = 64 * 1024;
 
 // The stdio server processes one request at a time. Keep one journal reader
 // for its lifetime. A timeout or broken pipe retires that reader and its cache.
@@ -318,29 +316,9 @@ fn harvest(args: Vec<String>) -> io::Result<String> {
     })
 }
 
-fn run(command: &std::process::Command, timeout: Duration) -> io::Result<String> {
-    let (code, bytes) = platform::capture(command, timeout, LIMIT as u64 + 1,
-        crate::runs::EACH_GB << 30, crate::runs::TOTAL_GB << 30)?;
-    result(code, &bytes)
-}
-
-fn result(code: u32, bytes: &[u8]) -> io::Result<String> {
-    let mut text = String::from_utf8_lossy(bytes);
-    if bytes.len() > LIMIT {
-        const TAIL: &str = "\n[truncated]";
-        let mut end = LIMIT - TAIL.len();
-        while !text.is_char_boundary(end) { end -= 1; }
-        text = format!("{}{TAIL}", &text[..end]).into();
-    }
-    let mut text = text.trim_end().to_owned();
-    if code == 0 { return Ok(text) }
-    if text.is_empty() { text = format!("Tool exited with code {code}"); }
-    Err(io::Error::other(text))
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{Tool, argv, run};
+    use super::{Tool, argv, run_tool};
     use serde_json::{Value, json};
     use std::{io, time::Duration};
 
@@ -378,7 +356,7 @@ mod tests {
         command.args(["-I","tools/guard.py","-m","timeit","-n","1","import time; time.sleep(30)"])
             .current_dir(wow_companion_settings::home());
         let start = std::time::Instant::now();
-        let err = run(&command, Duration::from_secs(1)).unwrap_err();
+        let err = run_tool(&command, Duration::from_secs(1)).unwrap_err();
         assert_eq!(err.kind(),io::ErrorKind::TimedOut);
         assert!(start.elapsed() < Duration::from_secs(5));
     }

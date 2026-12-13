@@ -31,10 +31,16 @@ fn tools_are_discoverable_and_reject_invalid_arguments_without_a_launch() {
     let (mut child, mut request) = rpc(cmd);
     let list = request("tools/list", json!({}));
     let tools = list["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 16);
+    assert_eq!(tools.len(), 17);
+    let shot = tools.iter().find(|t| t["name"] == "take_screenshot").unwrap();
+    assert!(shot["description"].as_str().unwrap().contains("Looking never becomes acting."));
+    let props = &shot["inputSchema"]["properties"];
+    assert_eq!(props["crop"]["default"], "full");
+    assert_eq!(props["crop"]["enum"], json!(["window","full"]));
+    assert_eq!(props["name"]["pattern"], "^[A-Za-z0-9_-]{1,48}$");
     for name in ["panel_draft","chat_draft","compendium_lookup","compendium_search","item_info",
         "harvest_query","recipe_lookup","creature_combat","market_query","economy_plan","journal_query",
-        "game_read","nav_tool","errand_tool","cvar_tool","pickup_followups"] {
+        "game_read","nav_tool","errand_tool","cvar_tool","pickup_followups","take_screenshot"] {
         let tool = tools.iter().find(|t| t["name"] == name).unwrap();
         let schema = &tool["inputSchema"];
         assert_eq!(schema["type"], "object");
@@ -45,6 +51,10 @@ fn tools_are_discoverable_and_reject_invalid_arguments_without_a_launch() {
         }
     }
     for (name, arguments) in [
+        ("take_screenshot",json!({"crop":"desktop"})), ("take_screenshot",json!({"crop":null})),
+        ("take_screenshot",json!({"name":"../file"})), ("take_screenshot",json!({"name":""})),
+        ("take_screenshot",json!({"name":"x".repeat(49)})), ("take_screenshot",json!({"name":"a;b"})),
+        ("take_screenshot",json!({"name":false})), ("take_screenshot",json!({"path":"out.png"})),
         ("item_info",json!({"items":[]})), ("item_info",json!({"items":[" --help"]})),
         ("item_info",json!({"mode":"compare","current":[1],"proposed":["--"]})),
         ("item_info",json!({"mode":"pack","items":[1]})),
@@ -68,6 +78,40 @@ fn tools_are_discoverable_and_reject_invalid_arguments_without_a_launch() {
     assert_eq!(request("ping",json!({})),json!({}));
     drop(request);
     assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn screenshot_propagates_capture_failures_without_reading_a_players_screen() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/mcp shots {}", std::process::id()));
+    for dir in ["agent","addon/WowCompanion","tools"] {
+        fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    fs::write(root.join("agent/rules.md"), "").unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_wow-companion"));
+    cmd.env("LOCALAPPDATA", &root).env("WOW_COMPANION_SOURCE_EXE",root.join("wow-companion.exe"));
+    let (mut child, mut call) = start(cmd);
+    let script = root.join("tools/shot.ps1");
+    for (args, why) in [(json!({}),"WoW is not running"), (json!({"crop":"full","name":"x".repeat(48)}),"WoW is minimized")] {
+        fs::write(&script, format!("param([string]$OutFile)\nWrite-Output '{why}'\nexit 1")).unwrap();
+        let r = call("take_screenshot",args);
+        assert_eq!(r["isError"],true,"{r}");
+        assert_eq!(r["content"][0]["text"],why);
+    }
+    fs::write(&script, r#"param([string]$OutFile)
+        Add-Type -AssemblyName System.Drawing
+        New-Item -ItemType Directory -Force (Split-Path -Parent $OutFile) | Out-Null
+        $image = New-Object System.Drawing.Bitmap 4,3
+        $image.Save($OutFile, [System.Drawing.Imaging.ImageFormat]::Png)"#).unwrap();
+    let r = call("take_screenshot",json!({"name":"UI_test-1"}));
+    assert_eq!(r["isError"],false,"{r}");
+    let path = std::path::Path::new(r["content"][0]["text"].as_str().unwrap());
+    assert_eq!(path.parent().unwrap(),root.join("wow-companion/shots"));
+    assert!(path.file_name().unwrap().to_str().unwrap().starts_with("UI_test-1-"));
+    assert_eq!(path.extension().unwrap(),"png");
+    assert!(fs::read(path).unwrap().starts_with(b"\x89PNG"));
+    drop(call);
+    assert!(child.wait().unwrap().success());
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -378,6 +422,7 @@ fn live_calls_recheck_ownership_and_pick_up_only_the_ticketed_prefix() {
         assert_eq!(call("pickup_followups",pickup.clone())["isError"],true);
         if env == "WOW_COMPANION_SLOT" && value.is_none() {
             for (tool,args) in [
+                ("take_screenshot",json!({"crop":"window"})),
                 ("game_read",json!({"mode":"look","items":[25]})),
                 ("game_read",json!({"mode":"lua","code":"return GetMoney()"})),
                 ("nav_tool",json!({"action":"find","name":"Inn"})),
