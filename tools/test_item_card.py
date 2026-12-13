@@ -14,10 +14,13 @@ local lines = {
     { leftText="Bound", type=20 },
     { leftText="138 Armor" },
     { leftText="Equip: Improves your chance to get a critical strike by 1.0%.", leftColor=green },
+    { leftText="Equip: Increases damage and healing done by magical spells and effects by up to 47.", leftColor=green },
+    { leftText="Equip: Your spells pierce 13 Magical Resistance.", leftColor=green },
     { leftText="Regalia (2/4)" },
     { leftText="  Belt", leftColor=green }, { leftText="  Boots", leftColor=green },
     { leftText="  Robe", leftColor=grey }, { leftText="  Gloves", leftColor=grey },
     { leftText="(2) Set: Active", leftColor=green },
+    { leftText="(3) Set: Reduces cooldown on your Evocation by 1 minute.", leftColor=grey },
     { leftText="(4) Set: Inactive", leftColor=grey },
     { leftText="Requires Level 60", leftColor=red },
     { leftText="Appearance" },
@@ -61,6 +64,35 @@ local b=read(200)
 assert(b["Sell Price  132173c"].y>b["Requires Level 60"].y)
 local c=read(105)
 assert(c.Belt.x==c.Gloves.x and c.Gloves.y>c.Boots.y)
+-- One unit of glyph rounding at window scale changes which words fit.
+-- Reuse the same card: the old root probe saw two lines but the card drew three.
+block:EachText(function(fs)
+    local height=fs.GetStringHeight
+    function fs:GetStringHeight()
+        if self.w > 0 and self.wraps then
+            return math.ceil(#self.text * 6 / math.max(1,self.w-1)) * 12
+        end
+        return height(self)
+    end
+end)
+local scrollFits=true
+for w=185,480 do
+    local high=block:Set(tip,0,0,w)
+    local rects={}
+    block:EachText(function(f)
+        if not f.shown then return end
+        local p=f.points[1]
+        local x,y=p[2],-p[3]
+        local r,b=x+f.w,y+f:GetStringHeight()
+        for _,q in ipairs(rects) do
+            assert(x>=q.r or r<=q.x or y>=q.b or b<=q.y,
+                ("%d: %s overlaps %s"):format(w,f.text,q.text))
+        end
+        rects[#rects+1]={x=x,y=y,r=r,b=b,text=f.text}
+    end)
+    scrollFits=scrollFits and high==block.box:GetHeight()
+end
+assert(scrollFits, "scroll extent must use displayed height")
 local arrivals=WC.Kept("ItemNames").arrivals
 local function update(id)
     arrivals.scripts.OnEvent(arrivals, "TOOLTIP_DATA_UPDATE", id)

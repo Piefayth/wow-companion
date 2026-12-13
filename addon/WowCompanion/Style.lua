@@ -1029,9 +1029,9 @@ function Style.ItemTip(link)
 	itemRoles(lines)
 	return lines
 end
--- A measured layout belongs to one read of the tooltip. Drawing and scrolling use the
--- same widths, including the narrowest wrap that still costs the original line count.
-local layouts = setmetatable({}, { __mode = "k" })
+-- Measure on the card at its final scale. A preflight for a scrolling list
+-- uses a single font string on that list, never the root UI's font metrics.
+local probes = setmetatable({}, { __mode = "k" })
 local WHITE, BONUS, THRESHOLD = {1,1,1}, {.74,.74,.74}, {.87,.87,.87}
 local function formatTip(fs, face, text, width, spacing)
 	fs:SetFontObject(face)
@@ -1043,26 +1043,25 @@ end
 local function balance(fs, width)
 	local high = fs:GetStringHeight()
 	fs:SetWidth(0)
-	if fs:GetStringHeight() == high then return width end
 	local lo, hi = 1, width
-	while lo < hi do
-		local mid = math.floor((lo + hi) / 2)
-		fs:SetWidth(mid)
-		if fs:GetStringHeight() == high then hi = mid else lo = mid + 1 end
+	if fs:GetStringHeight() ~= high then
+		while lo < hi do
+			local mid = math.floor((lo + hi) / 2)
+			fs:SetWidth(mid)
+			if fs:GetStringHeight() == high then hi = mid else lo = mid + 1 end
+		end
 	end
-	return hi
+	fs:SetWidth(hi)
 end
-local function layout(lines, w)
-	local plan = layouts[lines]
-	if plan and plan.w == w and plan.compact == lines.compact then return plan end
-	plan = { w = w, compact = lines.compact, high = 0, least = 0 }
-	if #lines == 0 then return plan end
-	layouts[lines] = plan
-	if not K.tipProbe then
-		K.tipProbe = CreateFrame("Frame"):CreateFontString(nil, "OVERLAY", Style.FONT.row)
-		K.tipProbe:Hide()
+local function layout(lines, w, owner, block)
+	if #lines == 0 then return 0, 0 end
+	local probe = probes[owner]
+	if not probe then
+		probe = Style.Font(owner, Style.FONT.row)
+		probe:Hide()
+		probes[owner] = probe
 	end
-	local probe = K.tipProbe
+	local a, b, least = 0, 0, nil
 	local item = lines.item
 	local pad = item and 14 or 0
 	local width = math.max(1, math.floor(w - 2 * pad))
@@ -1072,24 +1071,42 @@ local function layout(lines, w)
 		formatTip(probe, row, text, nil, spacing)
 		return math.ceil(probe:GetStringWidth())
 	end
+	local function place(fs, x, y)
+		fs:ClearAllPoints()
+		fs:SetPoint("TOPLEFT", pad+x, -y)
+	end
 	local function add(text, x, y, wide, colour, right, face, wrap)
 		face = face or row
-		local gap = face == row and spacing or 0
-		formatTip(probe, face, text, wide, gap)
-		local h = math.ceil(probe:GetStringHeight())
-		if wrap then wide = balance(probe, wide) end
-		plan[#plan+1] = { text=text, x=x+pad, y=y, width=wide, colour=colour or ink,
-			right=right, face=face, spacing=gap }
-		return h
+		local fs = probe
+		if block then
+			if right then b=b+1 else a=a+1 end
+			local pool, index = right and block.right or block.left, right and b or a
+			fs = pool[index] or Style.Font(owner, face)
+			pool[index] = fs
+			place(fs, x, y)
+		end
+		formatTip(fs, face, text, wide, face == row and spacing or 0)
+		fs:SetJustifyH(right and "RIGHT" or "LEFT")
+		if block then
+			fs:SetTextColor(unpack(colour or ink))
+			fs:Show()
+		end
+		if wrap then balance(fs, wide) end
+		return math.ceil(fs:GetStringHeight())
 	end
 	local from = TIP_ICON + TIP_GAP
 	local wide = math.max(1, width - from)
-	local head = add(lines[1].left, from, 0, wide, lines[1].colour, false, lines.compact and row or Style.FONT.title)
-	if lines.kind then head = head + 2 + add(lines.kind, from, head+2, wide, Style.BRONZE, false, Style.FONT.caption) end
 	local top = item and 12 or 0
-	local rise = top + math.max(0, (TIP_ICON - head) / 2)
-	for _, word in ipairs(plan) do word.y = word.y + rise end
-	plan.iconX, plan.iconY = pad+TIP_ICON/2, top+TIP_ICON/2
+	local title = add(lines[1].left, from, top, wide, lines[1].colour, false, lines.compact and row or Style.FONT.title)
+	local head = title
+	if lines.kind then head = title + 2 + add(lines.kind, from, top+title+2, wide, Style.BRONZE, false, Style.FONT.caption) end
+	if block then
+		local rise = top + math.max(0, (TIP_ICON - head) / 2)
+		place(block.left[1], from, rise)
+		if lines.kind then place(block.left[2], from, rise+title+2) end
+		block.icon:ClearAllPoints()
+		block.icon:SetPoint("CENTER", owner, "TOPLEFT", pad+TIP_ICON/2, -top-TIP_ICON/2)
+	end
 	local y = top + math.max(TIP_ICON, head)
 	local function pair(l)
 		local rw = length(l.right)
@@ -1146,12 +1163,18 @@ local function layout(lines, w)
 				if l.binding then gap = 6 end
 			end
 		end
-		if i >= 3 and plan.least == 0 then plan.least = y end
+		if i >= 3 and not least then least = y end
 		i = i + 1
 	end
 	if price or #requirements > 0 then
-		plan.rule = y + 8
-		y = plan.rule + 20
+		if block then
+			local rule = owner.rule
+			rule:ClearAllPoints()
+			rule:SetPoint("TOPLEFT", 10, -y-8)
+			rule:SetWidth(math.max(1, w-20))
+			rule:Show()
+		end
+		y = y + 28
 		local pw = price and length(price)
 		local first = requirements[1]
 		local beside = first and pw and length(first.left) + 16 + pw <= width
@@ -1166,14 +1189,15 @@ local function layout(lines, w)
 			y = y + add(price, 0, y, width, WHITE, true)
 		end
 	end
-	plan.high = y + (item and 12 or 0)
-	if plan.least == 0 then plan.least = plan.high end
-	return plan
+	local high = y + (item and 12 or 0)
+	return high, least or high
 end
-function Style.TipHeight(lines, w) return layout(lines, w).high end
-function Style.TipLeast(lines, w) return layout(lines, w).least end
+function Style.TipHeight(lines, w, owner)
+	return layout(lines, w, owner or UIParent)
+end
 function Style.TipBlock(owner)
 	local block = { left = {}, right = {} }
+	local function hide(fs) fs:Hide() end
 	local function card()
 		local box = WC.ChildFrame("Frame", owner, true)
 		local stone = box:CreateTexture(nil, "BACKGROUND")
@@ -1190,49 +1214,37 @@ function Style.TipBlock(owner)
 	end
 	function block:Set(lines, x, top, w, room)
 		self:Hide()
-		if #lines == 0 then return end
-		local plan = layout(lines, w)
+		if #lines == 0 then return 0 end
 		local box = self.box or card()
 		self.box = box
-		box:ClearAllPoints()
-		local scale = room and math.min(1, room / plan.high) or 1
-		box:SetScale(scale)
-		box:SetPoint("TOPLEFT", owner, "TOPLEFT", (x + w*(1-scale)/2)/scale, top/scale)
-		box:SetSize(w, plan.high)
+		self.icon = self.icon or box:CreateTexture(nil, "ARTWORK")
+		local scale, high, limit = 1, nil, room
+		-- A fixed preview can change font metrics when scaled. Refit only if the
+		-- measured height grows; each pass must strictly increase the line budget.
+		repeat
+			box:SetScale(scale)
+			box:ClearAllPoints()
+			box:SetPoint("TOPLEFT", owner, "TOPLEFT", (x + w*(1-scale)/2)/scale, top/scale)
+			box:SetWidth(w)
+			box.rule:Hide()
+			high = layout(lines, w, box, self)
+			if not limit or high <= limit then break end
+			limit, scale = high, room/high
+			self:EachText(hide)
+		until false
+		box:SetHeight(high)
 		self.item = lines.item
 		WC.TrackItemTip(box, lines)
 		box.hair:SetShown(lines.item)
 		box.stone:SetShown(not not lines.item)
-		box.rule:SetShown(plan.rule ~= nil)
-		if plan.rule then
-			box.rule:ClearAllPoints()
-			box.rule:SetPoint("TOPLEFT", 10, -plan.rule)
-			box.rule:SetWidth(math.max(1, w-20))
-		end
-		self.icon = self.icon or box:CreateTexture(nil, "ARTWORK")
-		self.icon:ClearAllPoints()
-		self.icon:SetPoint("CENTER", box, "TOPLEFT", plan.iconX, -plan.iconY)
 		Style.Icon(box, self.icon, lines.icon, false, TIP_ICON)
-		local a,b = 0,0
-		for _, word in ipairs(plan) do
-			if word.right then b=b+1 else a=a+1 end
-			local pool, index = word.right and self.right or self.left, word.right and b or a
-			local fs = pool[index] or Style.Font(box, word.face)
-			pool[index] = fs
-			fs:ClearAllPoints()
-			fs:SetPoint("TOPLEFT", word.x, -word.y)
-			formatTip(fs, word.face, word.text, word.width, word.spacing)
-			fs:SetJustifyH(word.right and "RIGHT" or "LEFT")
-			fs:SetTextColor(unpack(word.colour))
-			fs:Show()
-		end
 		box:Show()
+		return high * scale
 	end
 	function block:EachText(visit)
 		for _,fs in ipairs(self.left) do visit(fs) end
 		for _,fs in ipairs(self.right) do visit(fs) end
 	end
-	local function hide(fs) fs:Hide() end
 	function block:Hide()
 		self:EachText(hide)
 		self.item = nil

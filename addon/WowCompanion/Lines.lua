@@ -177,8 +177,8 @@ function WC.Lines(parent)
 		for c = 1, 2 do
 			local lines = l.tips[c] or {}
 			if #lines > 0 then
-				f.tipBlocks[c]:Set(lines, x + (c - 1) * (colW + TIPS_GAP), y - headH, colW)
-				tall = math.max(tall, S.TipHeight(lines, colW))
+				local height = f.tipBlocks[c]:Set(lines, x + (c - 1) * (colW + TIPS_GAP), y - headH, colW)
+				tall = math.max(tall, height)
 			else
 				f.tipBlocks[c]:Hide()
 			end

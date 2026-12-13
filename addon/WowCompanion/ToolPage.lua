@@ -152,9 +152,8 @@ function WC.ToolPage(p, home, name, messages, events)
 		itemArea:ClearAllPoints()
 		itemArea:SetPoint("TOPLEFT", detail, "TOPLEFT", 0, y)
 		itemArea:SetSize(self.detailWidth, high)
-		itemPage:SetHeight(S.TipHeight(lines, width))
 		itemArea:Show()
-		tipBlock:Set(lines, 0, 0, width)
+		itemPage:SetHeight(tipBlock:Set(lines, 0, 0, width))
 		if itemLaid ~= self.itemTip then itemArea:SetVerticalScroll(0) end
 		itemHost:Overflow()
 		itemLaid = self.itemTip
@@ -187,10 +186,10 @@ function WC.ToolPage(p, home, name, messages, events)
 		local high
 		if self.itemLines then
 			local width = itemHost:Width(self.detailWidth)
-			local whole = S.TipHeight(self.itemLines, width)
+			local whole, least = S.TipHeight(self.itemLines, width, itemPage)
 			local gap = (#list > 0 or charted) and ITEM_GAP or 0
 			high = math.min(whole, spare - gap)
-			if high < S.TipLeast(self.itemLines, width) then
+			if high < least then
 				high = nil
 			else
 				foot = foot - gap
