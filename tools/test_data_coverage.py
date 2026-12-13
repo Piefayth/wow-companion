@@ -836,7 +836,7 @@ end
 -- the zones whose own lists the journal holds (their flight points, points of interest, graveyards,
 -- dungeon entrances: a zone's list shows them)
 for _, field in ipairs({ "taxis", "pois", "graveyards", "entrances" }) do
-	for m in pairs(C.BookStore.book[field] or {}) do places[#places + 1] = P.list("zone", m) end
+	for m in C.Checkpoint.Each(C.BookStore.book[field] or {}) do places[#places + 1] = P.list("zone", m) end
 end
 for _, place in ipairs(places) do
 	local ok, err = pcall(function()

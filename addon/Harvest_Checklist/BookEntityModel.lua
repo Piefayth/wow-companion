@@ -51,7 +51,7 @@ function Entity.heatRow(e, map, placed, opts)
 		local function span(size)
 			return math.floor((size + grid.REACH) / grid.SHAPE) - math.floor(-grid.REACH / grid.SHAPE) + 1
 		end
-		row.sample = ("%d of %d looks"):format(#path.x, #path.x)
+		row.sample = ("%d of %d looks"):format(path.n,path.n)
 		row.subSample = ("%d empty (%d+ looks)"):format(span(m.w) * span(m.h), Fmt.OCC_EMPTY)
 	end
 	return row

@@ -204,7 +204,7 @@ end
 -- whether this character, and another of the player's, knows recipe spell
 function knownBy(spell)
 	local mine, other = false, false
-	for who, known in pairs(Store.book.recipes or {}) do
+	for who, known in C.Checkpoint.Each(Store.book.recipes or {}) do
 		if known[spell] then if who == me() then mine = true else other = true end end
 	end
 	return mine, other

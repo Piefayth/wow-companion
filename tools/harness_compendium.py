@@ -384,11 +384,12 @@ FACTION_STANDING_LABEL7, FACTION_STANDING_LABEL8 = "Revered", "Exalted"
 local headTime
 Harvest = {
 	ErrorText = function(id) return HarvestDB and HarvestDB.messages and HarvestDB.messages[id] end,
+	OpenLines = function() return {} end,
 	On = function(fn) HARVEST_ON = function(rec, written)
 		if rec.kind == "session" then headTime = rec.time end
 		return fn(rec, written ~= false, Harvest.Model.Line(rec, rec.kind == "session" and 0 or GetServerTime() - (headTime or GetServerTime())))
 	end end,
-	Chunks = function() return HarvestDB and HarvestDB.seq or 0, HarvestDB and HarvestDB.chunks, HarvestDB and HarvestDB.install end,
+	Chunks = function() return HarvestDB and HarvestDB.seq or 0, HarvestDB and HarvestDB.chunks, HarvestDB and HarvestDB.install, HarvestDB and HarvestDB.manifest end,
 	CharacterID = function() return HarvestCharacterDB and HarvestCharacterDB.id or "?" end,
 }
 CURSOR = nil

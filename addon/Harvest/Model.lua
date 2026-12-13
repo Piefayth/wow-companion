@@ -33,6 +33,26 @@
 local M = {}
 Harvest.Model = M
 
+-- Hash the exact wire bytes, including deferred lines. The multiply fits
+-- exactly in a Lua double. Feed each closed chunk into its predecessor.
+function M.Digest(text, sum, pause)
+	sum = sum or 1
+	local byte = string.byte
+	for first = 1, #text, 4096 do
+		for i = first, math.min(first + 4095, #text) do
+			sum = (sum * 65599 + byte(text,i)) % 4294967291
+		end
+		if pause then pause() end
+	end
+	return sum
+end
+
+function M.Commit(manifest, seq, size, digest)
+	local root = M.Digest(seq..":"..size..":"..digest..";",manifest.root)
+	manifest.roots[seq], manifest.root, manifest.cut = root, root, seq
+	manifest.bytes = manifest.bytes + size
+end
+
 M.KEEP = 1800 -- seconds a GUID is remembered
 
 function M.new(store, emit)

@@ -1328,7 +1328,7 @@ def main():
         for name, p in pairs(r.phases or {}) do out[#out + 1] = ('  %-16s %8.0f ms, its longest slice %.1f ms'):format(name, p.ms, p.maxSliceMS) end
         if r.restored then out[#out + 1] = ('  restored from the checkpoint: %d chunks'):format(r.restored) end
         if HarvestChecklist.LoadLog.checkpointError then out[#out + 1] = '  the checkpoint refused: ' .. HarvestChecklist.LoadLog.checkpointError end
-        if r.kept then out[#out + 1] = ('  the checkpoint written: cut %d, %s pages, ended %s s'):format(r.kept.cut, tostring(r.kept.pages), tostring(r.kept.ended)) end
+        if r.kept then out[#out + 1] = ('  checkpoint cut %d, %d dirty blocks, ended %s s'):format(r.kept.cut, r.kept.blocks, tostring(r.kept.ended)) end
         return table.concat(out, '\\n') end)()"""))
     print(lua.eval("""(function() local s = HarvestChecklist and HarvestChecklist.LoadLog and HarvestChecklist.LoadLog.solves
         if not s then return 'the places: none solved' end

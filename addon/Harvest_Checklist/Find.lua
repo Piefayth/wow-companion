@@ -111,7 +111,7 @@ function F.Set(ix, key, fields)
 	local e = { texts = {}, has = {} }
 	for _, field in ipairs(F.FIELDS) do
 		for _, text in ipairs(fields[field] or noTexts) do
-			local words = F.Words(text)
+			local words = fields.postings and fields.postings[text] or F.Words(text)
 			if #words > 0 then
 				e.texts[#e.texts + 1] = { field = field, text = text, words = words }
 				for _, w in ipairs(words) do

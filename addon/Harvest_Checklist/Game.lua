@@ -14,13 +14,14 @@ HarvestChecklist.Game = R
 
 local secret = issecretvalue or function() return false end
 
--- A page of the journal's checkpoint (Checkpoint.lua): a value as CBOR, compressed, as Base64 text a
--- save holds; and back
+-- Account for decoded payload bytes before deserializing a block.
 function R.Pack(v)
-	return C_EncodingUtil.EncodeBase64(C_EncodingUtil.CompressString(C_EncodingUtil.SerializeCBOR(v), Enum.CompressionMethod.Deflate))
+	local bytes = C_EncodingUtil.SerializeCBOR(v)
+	return C_EncodingUtil.EncodeBase64(C_EncodingUtil.CompressString(bytes, Enum.CompressionMethod.Deflate)), #bytes
 end
 function R.Unpack(s)
-	return C_EncodingUtil.DeserializeCBOR(C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), Enum.CompressionMethod.Deflate))
+	local bytes = C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), Enum.CompressionMethod.Deflate)
+	return C_EncodingUtil.DeserializeCBOR(bytes), #bytes
 end
 function R.InflatePlaces(s)
 	return C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), Enum.CompressionMethod.Zlib)

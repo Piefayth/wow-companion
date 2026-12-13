@@ -36,6 +36,9 @@ HarvestChecklist.Sources = S
 function S.InteractionSurface(rec) return Harvest.Model.InteractionSurface(rec) end
 function S.RecordSchema() return Harvest.Model.Schema end
 function S.HarvestChunks() return Harvest.Chunks() end
+function S.OpenLines() return Harvest.OpenLines() end
+function S.Digest(...) return Harvest.Model.Digest(...) end
+function S.CommitChunk(...) Harvest.Model.Commit(...) end
 function S.ErrorText(id) return Harvest.ErrorText(id) end
 function S.OnHarvest(fn) Harvest.On(fn) end
 function S.CharacterID() return Harvest.CharacterID() end

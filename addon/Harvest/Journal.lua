@@ -1,4 +1,4 @@
--- The journal: HarvestDB = { install, schema, seq, on, chunks = { [n] = text }, live,
+-- The journal: HarvestDB = { install, schema, seq, on, chunks = { [n] = text }, manifest, live,
 -- messages (local UI errors, Windows.lua), calendarKnown (Holidays.lua) }, account wide. A chunk of plain lines (Model.lua's Line)
 -- starts with a session header and ends with its counts. It closes after 15 minutes or at
 -- logout and stays unchanged. `install` is a random ID made at first run, and HarvestCharacterDB.id one
@@ -118,6 +118,14 @@ local function deliver(rec, written, line)
 	telling = false
 end
 
+local function append(line)
+	local lines = journal.lines
+	lines[#lines+1] = line
+	if not journal.fix then
+		journal.digest = M.Digest(line, journal.digest and M.Digest("\n", journal.digest))
+	end
+end
+
 function H.Fixed(rec, z, ze)
 	local fix = journal.fix
 	if not fix or fix.rec ~= rec then return end
@@ -125,6 +133,9 @@ function H.Fixed(rec, z, ze)
 	rec.z, rec.ze = z and math.floor(z * 10 + 0.5) / 10, ze and math.floor(ze * 100 + 0.5) / 100
 	local line = M.Line(rec, fix.dt)
 	journal.lines[fix.index] = line
+	for i = fix.index, #journal.lines do
+		journal.digest = M.Digest(journal.lines[i], M.Digest("\n", journal.digest))
+	end
 	deliver(rec, true, line)
 end
 
@@ -135,17 +146,19 @@ local function close()
 	local rec = H.counts
 	H.counts = {}
 	rec.kind = "count"
-	journal.lines[#journal.lines + 1] = M.Line(rec, GetServerTime() - journal.start)
+	append(M.Line(rec, GetServerTime() - journal.start))
 	local d = HarvestDB
 	d.seq = d.seq + 1
 	d.chunks[d.seq] = table.concat(journal.lines, "\n")
-	journal.lines = nil
+	local m = d.manifest
+	if m.cut == d.seq-1 then M.Commit(m,d.seq,#d.chunks[d.seq],journal.digest) end
+	journal.lines, journal.digest = nil, nil
 end
 
 local function open(now)
 	journal.start, journal.lines = now, {}
 	local rec = session()
-	journal.lines[1] = M.Line(rec, 0)
+	append(M.Line(rec, 0))
 	deliver(rec, true, journal.lines[1])
 	M.Expire(H.model, now)
 end
@@ -166,7 +179,7 @@ function H.Write(rec, waiting)
 			journal.lines[i] = false
 			return true
 		end
-		journal.lines[i] = M.Line(rec, dt)
+		append(M.Line(rec, dt))
 	end
 	deliver(rec, HarvestDB.on == true, HarvestDB.on and journal.lines[#journal.lines] or nil)
 	return HarvestDB.on
@@ -193,19 +206,27 @@ function H.Switched()
 	end
 end
 
--- how many bytes of journal are kept
 function H.Kept()
-	local bytes = 0
-	for _, text in pairs(HarvestDB.chunks) do bytes = bytes + #text end
+	local m = HarvestDB.manifest
+	local bytes = m.bytes
+	for i=m.cut+1,HarvestDB.seq do bytes=bytes+#(HarvestDB.chunks[i] or "") end
 	return bytes
 end
 
--- Closed journal chunks for readers (Harvest_Checklist): seq, chunks table, install ID.
--- Callers treat the returned chunks table as read-only and never read HarvestDB directly.
+-- Closed chunks are immutable. The verifier can advance the manifest only
+-- on this generation, in sequence, while the writer appends beyond its cut.
 function H.Chunks()
 	local d = HarvestDB
 	if not d then return 0, nil, nil end
-	return d.seq or 0, d.chunks, d.install
+	return d.seq or 0, d.chunks, d.install, d.manifest
+end
+
+-- Reacquire the delivered tail if a reader discards its projection. Lines
+-- behind an unresolved height reservation still belong to the delivery FIFO.
+function H.OpenLines()
+	local lines,out = journal.lines or {},{}
+	for i=1,journal.fix and journal.fix.index-1 or #lines do out[i]=lines[i] end
+	return out
 end
 
 -- This character's random journal ID (never a character name), or "?" before load.
@@ -217,6 +238,13 @@ local function id()
 	local out = {}
 	for i = 1, 8 do out[i] = ("%04x"):format(math.random(0, 65535)) end
 	return table.concat(out)
+end
+
+-- Replacement/import must start a new generation even under the same install.
+function H.ReplaceChunks(chunks, seq)
+	local d = HarvestDB
+	d.chunks, d.seq = chunks, seq
+	d.manifest = {install=d.install, generation=id(), cut=0, bytes=0, roots={}}
 end
 
 local frame = H.Frame("Journal")
@@ -236,6 +264,12 @@ frame:SetScript("OnEvent", function(_, event, a)
 		d.install = d.install or id()
 		d.seq = d.seq or 0
 		d.chunks = d.chunks or {}
+		local m = d.manifest
+		if not (type(m)=="table" and m.install==d.install and type(m.generation)=="string"
+			and type(m.roots)=="table" and type(m.bytes)=="number" and m.cut==d.seq
+			and (m.cut==0 or type(m.root)=="number" and m.roots[m.cut]==m.root)) then
+			H.ReplaceChunks(d.chunks,d.seq)
+		end
 		d.live = d.live or {}
 		if d.on == nil then d.on = true end
 		HarvestCharacterDB = HarvestCharacterDB or {}
