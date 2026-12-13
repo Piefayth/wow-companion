@@ -90,6 +90,11 @@ pub(super) fn mcp(server: &str, tool: &str) -> String {
         Some(Market) => "Checking market prices".into(),
         Some(Economy) => "Calculating economy plan".into(),
         Some(Journal) => "Checking research journal".into(),
+        Some(Game) => "Reading live game state".into(),
+        Some(Nav) => "Updating navigation".into(),
+        Some(Errand) => "Managing errands".into(),
+        Some(Cvar) => "Checking game settings".into(),
+        Some(Pickup) => "Reading follow-up".into(),
         None => other(&format!("{server} / {tool}")),
     }
 }
@@ -272,6 +277,11 @@ mod tests {
         assert_eq!(mcp("wow_companion", "market_query"), "Checking market prices");
         assert_eq!(mcp("wow_companion", "economy_plan"), "Calculating economy plan");
         assert_eq!(mcp("wow_companion", "journal_query"), "Checking research journal");
+        assert_eq!(mcp("wow_companion", "game_read"), "Reading live game state");
+        assert_eq!(mcp("wow_companion", "nav_tool"), "Updating navigation");
+        assert_eq!(mcp("wow_companion", "errand_tool"), "Managing errands");
+        assert_eq!(mcp("wow_companion", "cvar_tool"), "Checking game settings");
+        assert_eq!(mcp("wow_companion", "pickup_followups"), "Reading follow-up");
         assert_eq!(mcp("other", "chat_draft"), "Using other / chat draft");
     }
 }

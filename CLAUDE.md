@@ -85,7 +85,7 @@ The PC side:
 - `src/companion.rs`: the `Companion` every request is begun through: the conversations' sessions, a request's thread
 - `src/takeover.rs`: taking over from the last companion: the ledger opened, its runs followed, what serves the game started
 - `src/voice_events.rs`: the voice loop's events turned into jobs and messages, never waiting on a request
-- `src/mcp.rs` serves live drafts, Compendium and game tools over stdio. `src/mcp/python.rs` maps typed requests to guarded scripts.
+- `src/mcp.rs` serves the shared tool registry over stdio. `src/mcp/live.rs` handles strip requests and follow-ups. `src/mcp/python.rs` maps typed requests to guarded scripts.
 - `src/compendium.rs` reads the bundled records and searches their names in process
 - `src/commands.rs`: every command as one table entry; dispatch and the usage text read it
 - `src/channel.rs`: the sender, the slots and the bells: one sender thread, one write and one bell a batch

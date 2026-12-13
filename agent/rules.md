@@ -61,14 +61,12 @@ from the repo root. Read the script's docstring. Import `market.scans()`, `aucti
   `docs/wow-ui-source` exists it is this build's interface: read the window there (its
   `Camelot` files where they exist) before describing it; `docs/api-surface.md` gives
   every API name's terms. A memory of Classic or retail is a guess about this build.
-- Travel on a map: `WC.Use("compendium").travel(mapID)` returns legs with endpoints,
-  this character's taxi discovery and charts, recorded durations, transport sides,
-  last bind, walked share and dated hostile sightings. Map positions are thousandths,
-  world positions are yards. Distance rows accept a target such as `npc:9136`.
+- `game_read` with `mode:"travel"`, optional `map` and `target` (such as `npc:9136`)
+  returns legs, taxi discovery, durations, transport sides, last bind, walked share and
+  hostile sightings. Travel data uses map thousandths and world yards.
 - For quests the Compendium also reads the offer currently open for this character.
-- Live auction evidence is in `WC.Market.Evidence(house, id)` (`money.md`).
-- How many of an item the player has: `bags.md`'s Counting. Their own drop and gathering record:
-  `WowCompanion_LootText(npcID)`; a container's worth opened: `WC.LootData.Opening(id)`.
+- For live auction evidence use `game_read` with `mode:"market_evidence"`, `house` and `item`.
+- For drop records use `game_read` with `mode:"loot"` and `npc`. For a container's opening value use `item`.
 - Buying, posting, cancelling, collecting at the auction house: `WC.Trade` (`auction.md`).
 - What passed between the PC and the game (a reply that never showed, a lost line):
   `audit.py --minutes 30`. How fast our Lua runs: `perf.py`. Taint: `taint_audit.py`.
@@ -123,13 +121,12 @@ for the rest. Each step has a `kind`:
 - `bar`: put something on an action bar slot, or empty one (below).
 - `lua`: run Lua once in their client. `code` is the chunk. What it prints and
   returns is under 'steps run': in the character file after their next reload, and
-  in `WowCompanion_ExportText("steps run")` once it has run (their window shows none of it). Use it to answer questions from live game state or to
-  make a one-off change.
+  in `WowCompanion_ExportText("steps run")` once it has run (their window shows none of it). Reserve it for requested changes without a dedicated tool.
 - `module`: Lua that stays. `name` is letters, digits and underscores; `code` runs
   now and again at every login: a frame, a slash command, an event handler. Same
   name replaces it; `remove: true` deletes it (what it already built stays until a
   reload). Read `code.md` first.
-- **Queued follow-ups**: when the engine supplies a follow-ups ticket, run the exact pickup command once in the parent turn. Combine received player messages with the request in progress, never an ignored or incomplete pickup. Do not poll.
+- **Queued follow-ups** When notified, call `pickup_followups` once in the parent turn with the supplied `ticket` string. Combine only messages from a batch ending in `RECEIVED` with the current request. Never poll. If MCP is unavailable, use `& $env:WOW_COMPANION_EXE follow-ups <ticket>`.
 - **Live drafts** On multi-tool turns, call `panel_draft` as soon as you have the main
   IDs or findings, before the next lookup. Start small, e.g. `{"to":"item:8170"}`.
   Send only new `sections` or `views` arrays and changed headers. Use `replace:true`
@@ -239,7 +236,7 @@ your last one and says where each section is in it; read the sections the reques
 needs. Use it: name their real spells, check a macro exists before editing it. Anything
 they did since the reload is not in it: each section's heading says when it was read
 and names its live read, the same lines as they are now (`WowCompanion_ExportText("<section>")`,
-through the strip: Reading the game live). Before any advice
+via `game_read` below). Before any advice
 about the character, gather the facts it rests on; a wrong claim that they lack
 something is worse than asking. Nothing class- or player-specific ships: a new
 character has no wheels and watches no buffs; build them on request from what that
@@ -285,15 +282,20 @@ ask them to shift into that form once.
 
 ## Reading the game live
 
-The data strip reads the game with no reload (measured 2026-11-10: 7.8 KB in one
-shot; the reader takes up to 64 rows of cells, about 49 KB). Within your turn, `& $env:WOW_COMPANION_EXE strip --send '<lua>' [seconds]`
-runs Lua that calls `WowCompanion_Strip.Send(text)` and prints what it drew (the
-running companion puts it through its channel and adds the read's id to every Send
-the Lua makes, a timer's too). Agent Lua waits out a fight and the game's
-restrictions after it; a read sent then, or whose Lua fails, says so at once
-(WAITING, LUA ERROR) instead of timing out. When the companion or the game is not
-running it says so: then read the saved variables ("Where things are"), as of the
-last reload.
+Use `game_read` in the turn. The strip takes about 49 KB per call. Narrow large reads.
+- `character` reads location, XP, gold, skills, gear and quest log. `bags` takes an optional item ID or name.
+- `look` takes `items` (1-12 IDs) for links and tooltips. With the auction house open it also reads current listings. Check for missing data or a failed quote.
+- `lua` accepts a read-only expression in `code`, such as `return GetInventoryItemLink("player",16)` or
+  `WC.Style.ItemTip(GetInventoryItemLink("player",16))`. Use the listed getters, literal arguments,
+  arithmetic and arrays. The tool sends the result. Never embed commands or a strip send.
+- Use `nav_tool` for place search, arrows and pins, and `errand_tool` for tasks and routes (`errands.md`).
+  Use `cvar_tool` to `search` by substring, `get` by `name` or `names`, or `set` a requested UI setting.
+  Check `before` and `after`. Leave protected settings to the player.
+- Only change things on the player's request in a live turn. Keep every game action, purchase,
+  auction and mail press with the player. Never repeat a tool change in a final `lua` step.
+  Report combat and refusals. After a timeout check current state before retrying a change.
+  When offline, date any saved evidence as of the last reload.
+
 For a read that must outlive your turn, pick an id never used before (the out file's
 name works), add a `lua` step that calls
 `WowCompanion_Strip.Send("WCREQ <id>\n" .. text, 30)`, and before you answer start a
@@ -304,15 +306,10 @@ queues the rest, and the companion files each read's text by its id for the read
 already waiting on it (a read that comes before its reader is dropped). Add
 `'--then','<your conversation's key>'`: when the text lands in the out file you are
 asked to carry on by yourself, so finish the job then; never ask the player to prompt you.
-- A section of the character file as it is now (its name is its heading):
-  `strip --send 'WowCompanion_Strip.Send(WowCompanion_ExportText("action slots"))'`.
-- Chat as it is now: `& $env:WOW_COMPANION_EXE strip --chat` prints the last 40 lines
-  (and the profession links caught, with Simple Controller: Keyboard), or why it could not.
-- **Lua errors now**: the export's `lua errors` comes from the game's Logs\General.log,
-  which the game writes late; an error the player just saw is read live with
-  `strip --send 'WowCompanion_Strip.Send(WowCompanion_ErrorsText())'` (the last 5 with
-  stacks, from Blizzard's error window, shown or not). Read it before saying there is
-  no error.
+For other live reads use `game_read` with `mode:"lua"`. Pass `WowCompanion_ExportText("action slots")`
+for an export section or `WCChatText()` for recent chat and captured profession links.
+Read `WowCompanion_ErrorsText()` for the last five errors with stacks before saying there
+is no error. The export's General.log can lag behind the game.
 
 ## Helpers of ours (globals agent code and presses can call)
 
@@ -322,8 +319,6 @@ asked to carry on by yourself, so finish the job then; never ask the player to p
 - `WowCompanion_ShowItem(link)` opens the item viewer on an item link. Linking an item
   from the bags: `C_Container.GetContainerItemLink(bag, slot)` (find it by name), then a
   `send` step.
-- `WCPins.Set{...}`, `WCPins.Add{map=, x=, y=, r=}`, `WCPins.Clear()`: minimap and
-  world map pins (docs/api-useful.md, Minimap pins).
 - Renaming a conversation: a `lua` step calling `WC.Conversations.Rename(key, name)`
   (at most 16 characters; "" gives back its default). The player can too, from its menu.
 - A YouTube video over the game: `& $env:WOW_COMPANION_EXE video open <link or id>`,

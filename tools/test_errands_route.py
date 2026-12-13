@@ -533,11 +533,22 @@ def destinations():
         end
         error("still polling")
     end
-    assert(E.Route("Town run"))
+    local replies, refusal = {}, nil
+    local request = {refusal=function() return refusal end,finish=function(why) replies[#replies+1]=why or RESULT end}
+    assert(E.Route("Town run",true,request))
+    refusal="Launch expired"
+    poll()
+    assert(replies[1]==refusal and not RESULT and not AIMED)
+    refusal=nil
+    assert(E.Route("Town run",true,request))
+    poll()
+    assert(#replies==2 and replies[2]==RESULT and #RESULT.legs==4)
+    assert(E.Route("Town run",true,request))
     POLL.scripts.OnUpdate()
     ESTIMATE=5
     FLIGHTS()
     poll()
+    assert(#replies==3 and replies[3]=="Route replaced")
     assert(RESULT and RESULT.total==20 and #RESULT.legs==4, PROBLEM)
     assert(AIMED==2 and #PINS==4 and PINS[1].surfaces[1].ze==.5 and PINS[3].map==2 and PINS[4].map==1)
     assert(PINS[3].label=="Mail" and PINS[4].label=="Return")
@@ -573,6 +584,7 @@ def main():
     lua.execute("""
         GetCursorPosition = function() return 0, 0 end
         SetOverrideBindingClick, ClearOverrideBindings = function() end, function() end
+        WC.FocusArt = { Sync = function() end }
         WC.Keys = function() end
         local make=WCConvMenu.CreateFontString
         function WCConvMenu:CreateFontString(...)

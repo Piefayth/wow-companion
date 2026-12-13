@@ -62,7 +62,7 @@ const COMMANDS: &[Command] = &[
     }),
     command("mcp", "", "serve game, research and live draft tools over stdio", |a| a.is_empty().then(crate::mcp::serve)),
     command("follow-ups", "<ticket>", "pick up queued player messages for the calling launch", |a| match a {
-        [ticket] => Some(agent::followups::pickup(ticket)),
+        [ticket] => Some(agent::followups::command(ticket)),
         _ => None,
     }),
     command("chat-draft", "<conversation> [--append] [--file <path>] | <conversation> --clear", "preview Chat text during a running request", |a| agent::draft::command(a, agent::draft::Chat)),

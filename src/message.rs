@@ -264,8 +264,7 @@ pub(crate) fn dictated(words: &str) -> Msg {
     Msg::new("chat").text("text", words.trim()).flag("wheel", true)
 }
 
-// an agent will be writing these eventually, so quote defensively rather than trusting
-// the text to be free of quotes, backslashes and newlines
+/// Lua decimal escapes take up to three digits. Always pad so a following digit stays literal.
 pub(crate) fn lua_string(text: &str) -> String {
     let mut quoted = String::with_capacity(text.len() + 2);
     quoted.push('"');
@@ -275,7 +274,10 @@ pub(crate) fn lua_string(text: &str) -> String {
             '\\' => quoted.push_str("\\\\"),
             '\n' => quoted.push_str("\\n"),
             '\r' => quoted.push_str("\\r"),
-            '\0' => quoted.push_str("\\0"),
+            c if c.is_ascii_control() => {
+                use std::fmt::Write;
+                write!(quoted, "\\{:03}", c as u8).unwrap();
+            }
             _ => quoted.push(character),
         }
     }
@@ -329,10 +331,9 @@ pub(crate) fn dev_load(files: &[(String, String)], key: &str, due: u64) -> Msg {
     Msg::new("dev_load").list("files", files).text("key", key).int("due", due)
 }
 
-/// The unix second past which the game runs none of `msg` (a `dev_load`'s due:
-/// Link.lua's devLoad).
+/// Expiry of a dev load or turn-owned strip, in Unix seconds.
 pub(crate) fn due(msg: &Msg) -> Option<u64> {
-    (msg.kind() == Some("dev_load")).then(|| msg.int_of("due")?.try_into().ok()).flatten()
+    msg.int_of("due")?.try_into().ok()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
@@ -396,7 +397,7 @@ mod tests {
         let msg = Msg::new("progress").text("text", "reading \"main.rs\"\nC:\\x\r\0").int("job", 1794363312223u64).flag("started", true);
         assert_eq!(
             msg.lua(),
-            r#"{ kind = "progress", text = "reading \"main.rs\"\nC:\\x\r\0", job = 1794363312223, started = true }"#
+            r#"{ kind = "progress", text = "reading \"main.rs\"\nC:\\x\r\000", job = 1794363312223, started = true }"#
         );
         assert!(msg.has("started"));
         assert!(!Msg::new("progress").flag("started", false).has("started"));

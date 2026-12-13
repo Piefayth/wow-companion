@@ -225,14 +225,14 @@ fn stdin(turn: &mut Turn) -> io::Result<String> {
     Ok(format!("{}\n", json!({ "event": "user", "message": { "content": text } })))
 }
 
-/// Check the dispatcher's target and any supplied arguments without executing the call.
+/// Check the dispatcher's target and arguments without executing the call.
 fn tool(call: &Value) -> Value {
     let name = call["toolCall"]["name"].as_str().unwrap_or_default();
     let args = &call["toolCall"]["args"];
     let field = |key: &str| args[key].as_str().unwrap_or_default();
     let registered = name == "call_mcp_tool"
         && crate::mcp::tool(field("ServerName"), field("ToolName")).is_some_and(|tool|
-            args.get("Arguments").is_none_or(|input| tool.prepare(input.clone()).is_ok()));
+            tool.prepare(args.get("Arguments").cloned().unwrap_or_else(|| json!({}))).is_ok());
     if !TOOLS.contains(&name) && name != IMPLIED && !registered {
         return json!({ "decision": "deny", "reason": format!("Refused: {name:?} is not one of your tools here.") });
     }
@@ -587,13 +587,24 @@ mod tests {
     #[test]
     fn only_registered_calls_pass_the_mcp_dispatcher() {
         let decision = |args: Value| tool(&json!({"toolCall":{"name":"call_mcp_tool","args":args}}))["decision"].clone();
-        for name in ["panel_draft","chat_draft","compendium_lookup","compendium_search","item_info",
-            "harvest_query","recipe_lookup","creature_combat","market_query","economy_plan","journal_query"] {
-            assert_eq!(decision(json!({"ServerName":"wow_companion","ToolName":name})), "allow", "{name}");
-            assert_eq!(decision(json!({"ServerName":"other","ToolName":name})), "deny");
+        for (name, args) in [
+            ("panel_draft",json!({"clear":true})), ("chat_draft",json!({"text":"draft"})),
+            ("compendium_lookup",json!({"kind":"item","id":1})), ("compendium_search",json!({"query":"A"})),
+            ("item_info",json!({"items":[11815]})), ("harvest_query",json!({"action":"quests"})),
+            ("recipe_lookup",json!({"mode":"uses","query":1})), ("creature_combat",json!({"query":1})),
+            ("market_query",json!({"mode":"board"})), ("economy_plan",json!({"mode":"crafts"})),
+            ("journal_query",json!({"action":"show","of":"money"})), ("game_read",json!({"mode":"character"})),
+            ("nav_tool",json!({"action":"aim","npc":1})), ("errand_tool",json!({"action":"route","plan":"town"})),
+            ("cvar_tool",json!({"action":"get","name":"uiScale"})), ("pickup_followups",json!({"ticket":"42"})),
+        ] {
+            let call = |server, input| json!({"ServerName":server,"ToolName":name,"Arguments":input});
+            assert_eq!(decision(call("wow_companion",args.clone())), "allow", "{name}");
+            assert_eq!(decision(call("other",args)), "deny");
+            assert_eq!(decision(call("wow_companion",json!({"oops":1}))), "deny");
         }
-        assert_eq!(decision(json!({"ServerName":"wow_companion","ToolName":"item_info","Arguments":{"items":[11815]}})), "allow");
-        for args in [json!(null), json!([]), json!({"ServerName":"wow_companion","ToolName":7}),
+        for args in [json!(null), json!([]), json!({"ServerName":"wow_companion","ToolName":"nav_tool"}),
+            json!({"ServerName":"wow_companion","ToolName":"game_read","Arguments":{"mode":"lua","code":"SetCVar('x',1)"}}),
+            json!({"ServerName":"wow_companion","ToolName":7}),
             json!({"ServerName":"wow_companion","ToolName":"item_info","Arguments":{"items":["--help"]}}),
             json!({"ServerName":"wow_companion","ToolName":"compendium_lookup","Arguments":{"id":-1}}),
             json!({"ServerName":"wow_companion","ToolName":"anything_else"}),

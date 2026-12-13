@@ -32,8 +32,7 @@ in Python (tools/game.py).
   `belief`, `retire`, `question`, `close`, `defer`, `predict`, `brief`. `resolve` scores
   what is due (the wake runs it).
 
-- **Read first, live:** `strip --send 'WowCompanion_Strip.Send(WC.Trade.Text(40, "<the trading
-  character, First Last>"))'`: that character's newest records (bought; posted with
+- **Read first, live:** `game_read` in `lua` mode with `WC.Trade.Text(40, "First Last")` reads that character's newest records (bought; posted with
   its each and deposit; cancelled and sold with the listing's `total`, so each is
   total / units; expired; unlisted, a listing a later list of the house's no longer had:
   sold out or cancelled in Blizzard's window; collected), and while it is the one logged in its gold and
@@ -104,10 +103,10 @@ in Python (tools/game.py).
     and system lines said; confirmed; then created, failed or closed), and a `posted`
     line per auction made. `WC.Trade.PostTrace()` reads the last post's lines.
 - **Items now, no press** (while the player's character has the house open):
-  `strip --look 13760 13932` prints, a line each, `LOOK <house> <time> <id> (<name>) ...:
+  `game_read` with `mode:"look"` and `items:[13760,13932]` prints, a line each, `LOOK <house> <time> <id> (<name>) ...:
   N listed, ...; each, cheapest first: 3s10c x20 (ours), ... (read N s ago)` from Market's own
   read of the house (auction.md, Live listings). What our pages already read, with no new
-  read: `strip --send 'WowCompanion_Strip.Send(WC.Trade.LiveText(13760))'`. Look before every
+  read: `game_read` in `lua` mode with `WC.Trade.LiveText(13760)`. Look before every
   post and buy; it is the fresh price, the scans are the history. Closed house: it says so.
 - **Several presses are an errands plan**: each buy an errand with
   `done={bought={item=,count=,limit=}}`, the collect (`done={have=...}`) and each post

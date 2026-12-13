@@ -3,21 +3,17 @@
 Read before counting what the player has, or anything in or about the bags: selling,
 sorting, swapping a bag, locking, destroying, mailing items to an alt.
 
-**Counting:** `C_Item.GetItemCount(itemID, true)` is this character's bags and bank; the
-mail and the other characters' come from an addon of the player's when one is installed
-(its integration note says how). Name what must come out of the bank or the mailbox.
-
-
-**What is in the bags**: the export's `== bag contents ==` lists every item (stacks
-summed, bag:slot, flags quest, spare bag, grey, soulbound) as of its read;
-`WowCompanion_ExportText("bag contents")` is the same list as it is now, through
-`strip --send 'WowCompanion_Strip.Send(WowCompanion_ExportText("bag contents"))'` within
-your turn or as the detached reader's text.
+Use `game_read` with `mode:"bags"` for live contents, free space, copper, bank and mailbox
+coverage and recorded characters. The bag lines include stack totals, slots and item flags.
+Pass `item` as an ID for counts by location and character, including recorded mail and bank
+when available. A name filters known items. Check an ID before claiming absence on an alt.
+Distinguish worn gear from bags. Name what must come out of the bank or mailbox.
+An unavailable read is unknown. Give the age of recorded evidence.
 
 **Our verdicts** (addon/WowCompanion_Bags/BagsEvaluate.lua) say what each item is for;
 the bag window showing them as sections is an integration.
 
-- Linking an item: `C_Container.GetContainerItemLink(bag, slot)` (find it by name in
+- Linking an item with `game_read` in `lua` mode takes `C_Container.GetContainerItemLink(bag, slot)` (find it by name in
   the bags), then a `send` step with the slash line; for a whisper resolve the name
   first.
 - Sorting, only on their word, never on your own: a `lua` step calling
