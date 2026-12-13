@@ -427,6 +427,7 @@ function Transcript:FitContent()
 	self.scroll:UpdateScrollChildRect()
 
 	local occupied = #self.rows > 0 or extra > 0
+	self.empty:SetShown(not occupied)
 	local edge = occupied and bottom + HALF_GAP or 0
 	local gap = (self.scroll:GetHeight() or 0) - edge
 	local width = (self.scroll:GetWidth() or 0) - WC.ScrollBar.WIDTH
@@ -454,7 +455,12 @@ local function newTranscript(parent)
 	local t = setmetatable({ scroll = scroll, content = content, rows = {}, height = PAD_TOP,
 		pool = { text = {}, band = {}, turn = {}, divider = {}, link = {}, quote = {}, rule = {}, pic = {},
 			toggle = {}, drawer = {}, cancel = {} } }, Transcript)
+	t.empty = scroll:CreateFontString(nil, "OVERLAY", BODY_FONT)
+	t.empty:SetPoint("CENTER", scroll, "CENTER", -WC.ScrollBar.WIDTH / 2, 0)
+	t.empty:SetTextColor(0.62, 0.59, 0.54)
+	t.empty:SetText("No messages yet")
 	t.inlay = WC.Style.Unsnapped(scroll:CreateTexture(nil, "BACKGROUND"))
+	t.inlay:SetAlpha(0.55)
 	t.inlay:SetTexture([[Interface\AddOns\WowCompanion_Agent\Art\Quiet-1]], "CLAMP", "CLAMP")
 	t.inlay:SetPoint("BOTTOMLEFT")
 	t.inlay:Hide()

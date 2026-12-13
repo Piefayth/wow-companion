@@ -50,6 +50,8 @@ art.SetTexCoord = function(self,l,r,u,v) self.uv = {l,r,u,v} end
 scroll:SetSize(980,672)
 t:Layout()
 assert(art:IsShown() and art:GetWidth()==960 and art:GetHeight()==424)
+assert(art:GetAlpha()==0.55 and t.empty:IsShown() and t.empty:GetText()=="No messages yet")
+assert(t.empty.point[2]==scroll and t.empty.point[4]==-10 and t.empty.point[5]==0)
 assert(not t.seam:IsShown() and not t.shade:IsShown())
 t:Add({who="you",text="A short message"})
 local edge = t.turnTop + t.turnBand:GetHeight()
@@ -58,6 +60,7 @@ for _,width in ipairs({980,526}) do
     for _,gap in ipairs({500,182,8,7,1,0,-32}) do
         scroll:SetSize(width,edge+gap)
         scroll:OnSizeChanged()
+        assert(not t.empty:IsShown())
         assert(t.content:GetHeight()==edge-7, "decoration changed scroll range")
         assert(t.seam:IsShown()==(gap>=8) and t.shade:IsShown()==t.seam:IsShown())
         if gap>=8 then assert(t.shade.point[5]==-edge) end
@@ -72,8 +75,9 @@ for _,width in ipairs({980,526}) do
 end
 scroll:SetSize(980,672)
 t:Clear()
-assert(not t.seam:IsShown() and art:GetHeight()==424)
+assert(t.empty:IsShown() and not t.seam:IsShown() and art:GetHeight()==424)
 local live=t:AddLive("Agent","Working")
+assert(not t.empty:IsShown())
 t:SetLive(live,"Reading","Agent",("Long paragraph. "):rep(800))
 assert(t.height > scroll:GetHeight(), "draft must overflow even with simulated wrapping")
 assert(not art:IsShown() and not t.seam:IsShown())
@@ -161,10 +165,10 @@ debugprofilestop = debugprofilestop or CPU_MS
 HEARD = true
 WC.Jobs.Apply({kind="progress",slot="",job=99,state="hearing"})
 WC.Jobs.Refresh()
-assert(t.extra>0 and t.seam:IsShown() and t.shade.point[5]==-t.height-t.extra-7)
+assert(t.extra>0 and not t.empty:IsShown() and t.seam:IsShown() and t.shade.point[5]==-t.height-t.extra-7)
 WC.Jobs.Apply({kind="stopped",slot="",job=99,state="cancelled"})
 WC.Jobs.Refresh()
-assert(t.extra==0 and not t.seam:IsShown() and t.inlay:IsShown())
+assert(t.extra==0 and t.empty:IsShown() and not t.seam:IsShown() and t.inlay:IsShown())
 HEARD = false
 local JOB = 1790000000000
 t:Add({who="you", text="what is in my bags", job=JOB})
