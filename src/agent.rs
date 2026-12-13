@@ -213,6 +213,10 @@ fn appended_prompt(slot: &str, seen: &mut Option<Notes>, setup: &str) -> io::Res
         text.push_str(&std::fs::read_to_string(wow_companion_settings::home().join("agent").join(DEV_LOAD_TOPIC))?);
     }
     if let Some(rules) = player_rules(&settings, slot).and_then(|f| std::fs::read_to_string(f).ok()) {
+        if let Ok(dev) = std::fs::read_to_string(crate::data::dir().join("dev-profile.md")) {
+            text.push_str("\n\n# The player's developer & UI profile (player/dev-profile.md)\n\n");
+            text.push_str(dev.trim_end());
+        }
         text.push_str("\n\n# The player's standing rules for work (their own Claude Code rules, ~/.claude/CLAUDE.md)\n\n");
         text.push_str(rules.trim_end());
     }
