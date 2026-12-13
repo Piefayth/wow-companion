@@ -25,11 +25,35 @@ const _: () = assert!(1 + HEADER + 13 + DETAIL + CAPTION + THOUGHT + STEPS * (5 
 pub enum Status { Running = 1, Done, Failed }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct Helper {
+    pub id: u32,
+    pub child: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Step {
     pub tool: Tool,
     pub status: Status,
     pub secs: u16,
     pub label: String,
+    pub helper: Option<Helper>,
+}
+
+impl Step {
+    // A printable subrecord inside the existing 64-byte label. Older readers
+    // display it verbatim. Only the round-local ordinal leaves the reducer.
+    fn wire_label(&self) -> std::borrow::Cow<'_, str> {
+        let Some(helper) = &self.helper else { return self.label.as_str().into() };
+        let prefix = format!("#{} ", helper.id);
+        let room = LABEL - prefix.len();
+        let role = self.label.replace('·', "-");
+        if helper.child.is_empty() {
+            return format!("{prefix}{}", clip(&role, room, false).0).into();
+        }
+        let role = clip(&role, room / 2, false).0;
+        let child = clip(&helper.child, room - role.len() - " · ".len(), false).0;
+        format!("{prefix}{role} · {child}").into()
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -103,7 +127,9 @@ impl View {
             && (helpers..=helpers + self.active_tools - running as u16).contains(&self.active_helpers)
             && self.steps.len() == (self.total_steps as usize).min(STEPS)
             && self.steps.iter().enumerate().all(|(i, s)| (s.status == Status::Running) == (i < running)
-                && !s.label.is_empty() && line(&s.label, LABEL))
+                && !s.label.is_empty() && line(&s.label, LABEL)
+                && (s.tool == Tool::Helper) == s.helper.is_some()
+                && s.helper.as_ref().is_none_or(|h| h.id > 0 && line(&h.child, LABEL)))
             && (1..1 << 53).contains(&self.lead_job) && self.attempt > 0 && self.revision > 0
             && line(&self.detail, DETAIL) && line(&self.caption, CAPTION) && line(&self.thought, THOUGHT)
             && self.preview.len() <= PREVIEW
@@ -138,8 +164,9 @@ impl View {
         for step in &self.steps {
             dst.extend([step.tool as u8, step.status as u8]);
             dst.extend(step.secs.to_be_bytes());
-            dst.push(step.label.len() as u8);
-            dst.extend(step.label.as_bytes());
+            let label = step.wire_label();
+            dst.push(label.len() as u8);
+            dst.extend(label.as_bytes());
         }
         dst
     }
@@ -291,8 +318,10 @@ mod tests {
         v.total_steps = u16::MAX;
         v.active_tools = 1;
         v.active_helpers = 1;
-        v.steps = vec![Step { tool: Tool::Read, status: Status::Done, secs: u16::MAX, label: "é".repeat(LABEL / 2) }; STEPS];
+        v.steps = vec![Step { tool: Tool::Read, status: Status::Done, secs: u16::MAX, label: "é".repeat(LABEL / 2), helper: None }; STEPS];
         v.steps[0].tool = Tool::Helper;
+        v.steps[0].label = "Researcher".into();
+        v.steps[0].helper = Some(Helper { id: 42, child: "é".repeat(LABEL / 2) });
         v.steps[0].status = Status::Running;
         v.steps[1].status = Status::Failed;
         assert!(v.valid());
@@ -312,6 +341,7 @@ mod tests {
         std::fs::write(dir.join("activity.bin"), frame).unwrap();
         for change in [
             |v: &mut View| v.steps[0].secs -= 1,
+            |v: &mut View| v.steps[0].helper.as_mut().unwrap().child.clear(),
             |v: &mut View| v.total_steps -= 1,
             |v: &mut View| v.thought.clear(),
         ] {
@@ -325,7 +355,7 @@ mod tests {
     fn rejects_invalid_activity() {
         let mut v = example(0);
         v.total_steps = 1;
-        v.steps.push(Step { tool: Tool::Read, status: Status::Done, secs: 0, label: "a".into() });
+        v.steps.push(Step { tool: Tool::Read, status: Status::Done, secs: 0, label: "a".into(), helper: None });
         assert!(v.valid());
         for corrupt in [
             |v: &mut View| v.thought = "x".repeat(THOUGHT + 1),

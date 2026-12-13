@@ -12,7 +12,8 @@ pub enum Progress<'a> {
     Ready,
     /// The live label explains why. A more specific row can name the operation in Details.
     Start { id: &'a str, tool: Tool, label: &'a str, row: Option<&'a str> },
-    End { id: &'a str, failed: bool },
+    Child { id: &'a str, label: &'a str },
+    End { id: &'a str, failed: bool, secs: Option<u16> },
     Thinking(&'a str),
     Commentary(&'a str),
     Draft(&'a str, bool),
@@ -63,6 +64,7 @@ pub(super) struct Round {
     slot: String,
     window: Option<u64>,
     active: Vec<Call>,
+    helpers: u32,
     recent: Vec<Step>,
     view: View,
     disabled: bool,
@@ -96,7 +98,9 @@ impl Round {
 
     fn snapshot(&self, now: Instant) -> View {
         let mut v = self.view.clone();
-        v.steps = self.active.iter().rev().map(|c| Step { secs: c.elapsed(now), ..c.step.clone() })
+        // Keep helpers in the visible window even during a burst of parent tools.
+        let active = |helper| self.active.iter().rev().filter(move |c| c.step.helper.is_some() == helper);
+        v.steps = active(true).chain(active(false)).map(|c| Step { secs: c.elapsed(now), ..c.step.clone() })
             .chain(self.recent.iter().cloned()).take(stream::STEPS).collect();
         v
     }
@@ -200,12 +204,21 @@ impl Round {
                 if headline.is_empty() { headline = "Working".into(); }
                 let row = row.map(line).filter(|s| !s.is_empty());
                 let prior = self.active.iter_mut().find(|call| call.id == id);
+                // A liveness snapshot carries no role. Keep the original label,
+                // child step and parent phase until a real change arrives.
+                if tool == Tool::Helper && prior.as_ref().is_some_and(|c|
+                    c.step.helper.is_some() && row.as_ref().is_none_or(|role| c.step.label == *role)) { return }
                 // A repeated headline alone must not erase a richer streamed row.
                 let label = row.unwrap_or_else(|| match &prior {
                     Some(c) if c.headline == headline => c.step.label.clone(),
                     _ => headline.clone(),
                 });
-                let step = Step { tool, status: Status::Running, secs: 0, label };
+                let helper = (tool == Tool::Helper).then(|| {
+                    if let Some(h) = prior.as_ref().and_then(|c| c.step.helper.clone()) { return h }
+                    self.helpers += 1;
+                    stream::Helper { id: self.helpers, child: String::new() }
+                });
+                let step = Step { tool, status: Status::Running, secs: 0, label, helper };
                 if let Some(call) = prior {
                     call.step = step.clone();
                     call.headline.clone_from(&headline);
@@ -218,10 +231,15 @@ impl Round {
                 }
                 self.activity(step, headline);
             }
-            End { id, failed } => {
+            Child { id, label } => {
+                if let Some(h) = self.active.iter_mut().find(|c| c.id == id).and_then(|c| c.step.helper.as_mut()) {
+                    h.child = clip(label.trim(), LABEL, false).0.replace('\n', " ");
+                }
+            }
+            End { id, failed, secs } => {
                 let Some(at) = self.active.iter().position(|call| call.id == id) else { return };
                 let mut call = self.active.remove(at);
-                call.step.secs = call.elapsed(now);
+                call.step.secs = secs.unwrap_or_else(|| call.elapsed(now));
                 call.step.status = if failed { Status::Failed } else { Status::Done };
                 self.activity(call.step, call.headline);
             }
@@ -309,7 +327,7 @@ mod tests {
         assert_eq!(r.read_panel(false).as_ref(), Some(&expected));
         r.reduce(Start { id: "tool", tool: Tool::Command, label: "Checking", row: None });
         r.reduce(Draft("", false));
-        r.reduce(End { id: "tool", failed: false });
+        r.reduce(End { id: "tool", failed: false, secs: None });
         r.reduce(Draft("Writing", false));
         assert_eq!(r.read_panel(true), Some(expected));
         let final_page = crate::agent::panel::draft(&serde_json::json!({"to":"item:2"})).unwrap();
@@ -354,7 +372,7 @@ mod tests {
         resumed.reduce(Poll);
         assert_eq!(resumed.view.preview, r.view.preview);
         assert_eq!(resumed.view.revision, r.view.revision);
-        r.reduce(End { id: "x", failed: false });
+        r.reduce(End { id: "x", failed: false, secs: None });
         r.reduce(Draft("", false));
         assert_eq!(r.view.preview, "two\n\nmore");
         r.reduce(Draft("Final", false));
@@ -391,19 +409,39 @@ mod tests {
         let start = Instant::now();
         let at = |ms| start + std::time::Duration::from_millis(ms);
         r.reduce_at(Start { id: "a", tool: Tool::Read, label: "Reading", row: None }, start);
-        r.reduce_at(Start { id: "b", tool: Tool::Helper, label: "Helper: Review", row: None }, at(500));
+        r.reduce_at(Start { id: "b", tool: Tool::Helper, label: "Helper: Review", row: Some("Review") }, at(500));
         r.reduce_at(Start { id: "a", tool: Tool::Read, label: "Reading\nStream.lua", row: None }, at(1000));
         assert_eq!((r.view.detail.as_str(), r.view.total_steps), ("Reading Stream.lua", 2));
         assert_eq!((r.view.phase, r.view.active_tools, r.view.active_helpers), (3, 2, 1));
-        r.reduce_at(End { id: "b", failed: true }, at(2999));
+        r.reduce_at(End { id: "b", failed: true, secs: None }, at(2999));
         assert_eq!((r.view.detail.as_str(), r.view.tool, r.view.tool_event), ("Helper: Review", 6, 3));
         assert_eq!(r.view.caption, "Reading Stream.lua");
         let v = r.snapshot(at(4000));
-        assert_eq!(v.steps[0], Step { tool: Tool::Read, status: Status::Running, secs: 4, label: v.caption });
-        assert_eq!(v.steps[1], Step { tool: Tool::Helper, status: Status::Failed, secs: 2, label: v.detail });
-        r.reduce_at(End { id: "a", failed: false }, at(70_000_000));
-        r.reduce(End { id: "a", failed: false });
+        assert_eq!(v.steps[0], Step { tool: Tool::Read, status: Status::Running, secs: 4, label: v.caption, helper: None });
+        assert_eq!(v.steps[1], Step { tool: Tool::Helper, status: Status::Failed, secs: 2, label: "Review".into(),
+            helper: Some(stream::Helper { id: 1, child: String::new() }) });
+        r.reduce_at(End { id: "a", failed: false, secs: None }, at(70_000_000));
+        r.reduce(End { id: "a", failed: false, secs: None });
         assert_eq!((r.recent.len(), r.recent[0].secs, r.view.tool_event), (2, u16::MAX, 2));
+    }
+
+    #[test]
+    fn helpers_stay_visible_through_parent_bursts_and_role_enrichment() {
+        use Progress::*;
+        let mut r = Round::default();
+        let start = Instant::now();
+        let later = start + std::time::Duration::from_secs(12);
+        r.reduce_at(Start { id: "h", tool: Tool::Helper, label: "Helper", row: None }, start);
+        r.reduce_at(Child { id: "h", label: "Reading Map.lua" }, start);
+        r.reduce_at(Start { id: "h", tool: Tool::Helper, label: "Helper: Scout", row: Some("Scout") }, later);
+        for i in 0..stream::STEPS {
+            r.reduce_at(Start { id: &i.to_string(), tool: Tool::Read, label: "Reading", row: None }, later);
+        }
+        let v = r.snapshot(later);
+        assert_eq!(v.steps.len(), stream::STEPS);
+        assert_eq!((v.active_helpers, v.total_steps), (1, stream::STEPS as u16 + 1));
+        assert_eq!((v.steps[0].label.as_str(), v.steps[0].secs), ("Scout", 12));
+        assert_eq!(v.steps[0].helper, Some(stream::Helper { id: 1, child: "Reading Map.lua".into() }));
     }
 
     #[test]
@@ -415,7 +453,7 @@ mod tests {
         assert_eq!(r.view.thought.len(), stream::THOUGHT);
         for i in 1..=20 {
             r.reduce(Start { id: "x", tool: Tool::Command, label: &i.to_string(), row: None });
-            r.reduce(End { id: "x", failed: false });
+            r.reduce(End { id: "x", failed: false, secs: None });
         }
         r.reduce(Draft("", false));
         assert_eq!((r.view.detail.as_str(), r.view.total_steps), ("20", 20));

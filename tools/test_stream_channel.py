@@ -417,10 +417,13 @@ class Channel(unittest.TestCase):
         v = views[1]
         self.assertEqual((v.total_steps, v.active_tools, v.active_helpers, len(v.steps)), (65535, 1, 1, 8))
         self.assertEqual((v.detail, v.caption, v.thought), (b"x"*160, b"c"*112, "🚀".encode()*35))
-        for i in range(1, 9):
+        h = v.steps[1]
+        self.assertEqual((h.tool, h.status, h.secs, h.id, h.label, h.child),
+                         (6, 1, 65535, 42, b"Researcher", "é".encode()*23))
+        for i in range(2, 9):
             s = v.steps[i]
             self.assertEqual((s.tool, s.status, s.secs, s.label),
-                             (6 if i == 1 else 1, {1: 1, 2: 3}.get(i, 2), 65535, "é".encode()*32))
+                             (1, 3 if i == 2 else 2, 65535, "é".encode()*32))
 
         def step(tool=1, status=2, label=b"x"):
             return struct.pack(">BBHB", tool, status, 123, len(label)) + label

@@ -369,6 +369,13 @@ assert(line.fs:GetText():find("|A:common-icon-checkmark:12:12|a",1,true))
 activity({a,c,b},3,c.label)
 collapsed()
 assert(line.fs:GetText():find("|A:common-icon-redx:12:12|a",1,true))
+n=n+1
+WC.Jobs.Preview({kind=0,slot="",lead=10,attempt=1,round=0,revision=n,phase=3,
+    tool=6,tool_event=3,caption="Scout",detail="Review",total_steps=3,active_tools=1,active_helpers=1,
+    steps={{tool=6,id=1,status=1,label="Scout",child="Reading |TBookMap.lua",secs=7},c,b}})
+collapsed()
+assert(head.fs:GetText():find("1 helper working") and line.fs:GetText():find("Scout · Reading ||TBookMap.lua",1,true))
+assert(line.fs:GetText():find("common-icon-forwardarrow",1,true))
 activity({a,c,b},0,"Planning |H","Planning |H")
 collapsed()
 assert(line.fs:GetText():find("Planning"))
@@ -484,6 +491,35 @@ for count=9,30 do
     assert(not f.thought:IsVisible() and line.fs:GetText():find("Checking"))
 end
 assert(t.motion.roll and -f.track.point[3]<=2*travel, "a burst ran past the two buffered lines")
+t.motion:Tick(0.2)
+local function helpers(active, first, second)
+    n=n+1
+    WC.Jobs.Preview({kind=0,slot="",lead=10,attempt=1,round=0,revision=n,phase=active>0 and 3 or 2,
+        tool=6,tool_event=second,caption="Helper",detail="Helper",total_steps=32,
+        active_tools=active,active_helpers=active,thought="",steps={
+            {tool=6,id=2,status=first,label="Scout |H",child="Reading Map.lua |T",secs=7},
+            {tool=6,id=1,status=second,label="Scout",secs=3},same,same,same,same,c,b}})
+    assert(t.height==cap and body.y==y and live.drawer==f and line.fixed==fixed)
+end
+helpers(2,1,1)
+assert(not t.motion.roll, "a pinned helper moved with the history")
+assert(head.fs:GetText():find("2 helpers working") and head.fs.maxLines==1 and head.fs.wraps==false)
+assert(f.lines[1]:GetText():find("#2  Scout ||H",1,true) and f.lines[1]:GetText():find("Reading Map.lua ||T",1,true))
+assert(f.times[1]:GetText():find("7s") and f.times[2]:GetText():find("3s"))
+t.motion:Tick(0.2)
+local clock=GetTime
+GetTime=function() return clock()+4 end
+WC.Jobs.PaintPreview("")
+assert(f.times[1]:GetText():find("11s") and f.lines[1]:GetAlpha()==1 and not t.motion.roll)
+helpers(1,1,3)
+assert(head.fs:GetText():find("1 helper working") and f.lines[2]:GetText():find("common-icon-redx",1,true))
+assert(f.lines[1]:GetAlpha()==1 and f.lines[2]:GetAlpha()<1)
+WC.Jobs.Preview(nil)
+assert(f.times[1]:GetText():find("Last seen") and not head.fs:GetText():find("helper"))
+helpers(0,2,3)
+assert(not head.fs:GetText():find("helper") and f.lines[1]:GetText():find("common-icon-checkmark",1,true))
+assert(f.times[1]:GetText():find("7s") and f.times[2]:GetText():find("3s"))
+GetTime=clock
 t.Place=place
 local function released()
     assert(not t.motion.roll and f.track.point[3]==0 and not t.motion.ink[f.thought])
@@ -497,6 +533,7 @@ local function released()
 end
 WC.Jobs.Apply({kind="stopped",slot="",job=10,state="failed"})
 released()
+assert(not WowCompanionAgentDB.jobModel.jobs[10].details)
 assert(not t.live and line.fs:GetText():find("failed") and body.released and not body.fs:IsVisible())
 t:Clear()
 assert(#t.rows==0 and line.released and body.released and head.released)

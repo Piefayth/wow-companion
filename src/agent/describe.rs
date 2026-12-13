@@ -71,9 +71,16 @@ pub(super) fn fetch(url: &str) -> String {
     format!("Fetching {host}")
 }
 
-pub(super) fn helper(role: &str) -> String {
+pub(super) fn helper(id: &str, role: &str, progress: &mut dyn FnMut(Progress)) {
     let role = short(role);
-    if role.is_empty() { "Helper".into() } else { format!("Helper: {role}") }
+    let row = (!role.is_empty()).then_some(role.as_str());
+    let label = row.map_or_else(|| "Helper".into(), |role| format!("Helper: {role}"));
+    progress(Progress::Start { id, tool: Tool::Helper, label: &label, row });
+}
+
+pub(super) fn child_summary(id: &str, summary: &str, progress: &mut dyn FnMut(Progress)) {
+    let label = short(summary);
+    if !label.is_empty() { progress(Progress::Child { id, label: &label }); }
 }
 
 pub(super) fn mcp(server: &str, tool: &str) -> String {
