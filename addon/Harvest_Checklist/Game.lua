@@ -282,7 +282,7 @@ function R.BankOpen()
 end
 -- an item as the game shows it, its tooltip's lines (Core's Style.ItemTip, which leaves out what the
 -- game hides, as this file does): {} until the game has sent the item
-function R.ItemTip(id) return WC.Style.ItemTip(("item:%d"):format(id)) end
+function R.ItemTip(id, link) return WC.Style.ItemTip(link or ("item:%d"):format(id)) end
 -- The map's own lists (the world map's providers'): its flight points as the game lists them for the
 -- character playing (C_TaxiMap.GetTaxiNodesForMap): { [node] = { name, known (not isUndiscovered) } },
 -- each part nil when hidden; a point of interest's name (C_AreaPoiInfo.GetAreaPOIInfo); each nil when

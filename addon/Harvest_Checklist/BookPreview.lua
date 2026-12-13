@@ -355,7 +355,7 @@ local function captions(lines, y, reads)
 end
 function Preview.clear()
 	hidePeek()
-	if UI.spellTip then UI.spellTip:Hide() end
+	if UI.recordTip then UI.recordTip:Hide() end
 	UI.chart:Hide()
 	UI.chartShown, UI.previewWhere, UI.peekSpell, UI.previewSubject, UI.previewChartable = nil, nil, nil, nil, false
 	if UI.previewRule then UI.previewRule:Hide() end
@@ -381,21 +381,24 @@ local function previewContents()
 	hidePeek()
 	local it = UI.items[UI.stops[Rows.shownStop()] or 0]
 	local top = nav:Top()
-	if UI.spellTip then UI.spellTip:Hide() end
+	if UI.recordTip then UI.recordTip:Hide() end
 	local target = it and it.dest and it.dest.place.key
 	local id = target and tonumber(target:match("^spell:(%d+)$"))
+	local link = it and it.link and it.link.hyperlink
 	UI.previewSpell = id
-	if id or top.place.set == "spells" or top.place.key and top.place.key:match("^spell:") and not target then
+	if link or id or top.place.set == "spells" or top.place.key and top.place.key:match("^spell:") and not target then
 		Map.noMap()
 		Preview.clear()
-		if not id then
+		if not (link or id) then
 			if top.place.set == "spells" and UI.model.count and UI.model.count > 0 then
 				captions({ "Select a spell to see its details." }, -WELL_PAD)
 			end
 			return
 		end
-		UI.spellTip = UI.spellTip or S.TipBlock(UI.preview)
-		UI.spellTip:Set(C.BookSpellModel.tip(id), WELL_PAD, -WELL_PAD, math.max(1, UI.preview:GetWidth() - 2 * WELL_PAD))
+		local lines = link and Item.tip(it.link.item, link) or C.BookSpellModel.tip(id)
+		if #lines == 0 then return captions({ "Item details not available yet." }, -WELL_PAD) end
+		UI.recordTip = UI.recordTip or S.TipBlock(UI.preview)
+		UI.recordTip:Set(lines, WELL_PAD, -WELL_PAD, math.max(1, UI.preview:GetWidth() - 2 * WELL_PAD))
 		return
 	end
 	-- Preview the same recipe from its profession, search, or an item's recipe links.

@@ -32,6 +32,7 @@ Tap.lua
 Board.lua
 Popups.lua
 Providers\Price.lua
+Providers\ChatLinks.lua
 Providers\Nav.lua
 Providers\Gear.lua
 Providers\Guide.lua

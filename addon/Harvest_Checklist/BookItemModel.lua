@@ -35,15 +35,10 @@ end
 -- what an item is, as the game says it (the design: what it is first, as a creature's or a quest's):
 -- its tooltip, Core's block (Style.ItemTip, the one read of the item: it asks the game for one it
 -- has not sent); {} while the game has not answered (its arrival draws the page again)
-function Item.itemRows(id)
-	local rows = {}
-	local lines = R.ItemTip(id)
-	if #lines == 0 then
-		Fmt.askedItems[id] = Fmt.askedItems[id] or true
-		return rows
-	end
-	rows[1] = { note = "", tip = lines, key = "it:tip" }
-	return rows
+function Item.tip(id, link)
+	local lines = R.ItemTip(id, link)
+	if #lines == 0 then Fmt.askedItems[id] = Fmt.askedItems[id] or true end
+	return lines
 end
 -- What the characters' crafting made of item id (Book's b.made, b.crafts): how many times it was made
 -- and how many in all; each recipe crafted whose schematic makes it (the game's), its profession, how
@@ -119,11 +114,11 @@ end
 -- recipes it goes into, their crafting of it; How we know last, a door to where each fact came from.
 -- The lists behind a way (every creature that dropped it, every seller) are a level down: a way's row
 -- is a door to the one thing that does it, or to the list of them (Item.waySections, by its way)
-function Item.itemSections(id, links)
+function Item.itemSections(id, links, variant)
 	local q = links and links.quote
 	local out, gaps = {}, {}
-	local own = Item.itemRows(id)
-	if #own > 0 then out[1] = { part = "item", label = "Item", right = "", rows = own } end
+	local tip = Item.tip(id, variant)
+	if #tip > 0 then out[1] = { part = "item", label = "Item", right = "", rows = { { note = "", tip = tip, key = "it:tip" } } } end
 	-- (the ways as last made; none before the first: Get it says it is checking)
 	local waySections = Item.itemWays(id)
 	local held = WC.LiveValue.Holdings(id)
@@ -167,7 +162,7 @@ function Item.itemSections(id, links)
 				rows[#rows + 1] = { key = "price:now", name = "View listings", right = not q and f.cheapest and ("Last scan · %s, %d up"):format(money(f.cheapest), f.up) or "",
 					dest = WC.Row.Place({ kind = "link", open = "buy", arg = id, name = "Buy" }) }
 			end
-			table.insert(out, #own > 0 and 2 or 1, { part = "price", label = "Price", right = q and MK.quoteLabel(q) or f.read and MK.ago(f.read) or "", rows = rows })
+			table.insert(out, #tip > 0 and 2 or 1, { part = "price", label = "Price", right = q and MK.quoteLabel(q) or f.read and MK.ago(f.read) or "", rows = rows })
 		end
 		-- Each disappearance belongs to the scan that observed it.
 		local parts, gone = { 0, 0, 0, 0 }, 0

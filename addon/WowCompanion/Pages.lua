@@ -8,7 +8,7 @@
 --                       "skin:<id>", "craft:<id>", "questget:<id>", "loot:<id>", "teachers:<id>",
 --                       "learnhow:<id>", "questknown:<id>", "npcloot:<id>", "npcknown:<id>",
 --                       "objloot:<id>", "objknown:<id>", "credits:1")
---   Compendium lists:   "zone:<mapID>", "compendium", "compendium:home", "compendium:nearby",
+--   Compendium lists:   "zone:<mapID>", "compendium", "compendium:home", "compendium:nearby", "compendium:recent",
 --                       "compendium:todo", "compendium:zones", "compendium:recipes[:<line>]",
 --                       "compendium:profession:<line>", "compendium:pick:<need>",
 --                       "compendium:market", "compendium:haul[:<mapID>]",

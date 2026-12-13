@@ -29,7 +29,11 @@ def main():
         end
         local recent = C.BookSpellModel.list({place=P.spells(),filter="recent"})
         assert(recent.count==0 and not recent.waiting and recent.items[2].note)
-        local tile = assert(find(C.BookListModel.homeItems({}).items,"home:recent"))
+        function recentEffects()
+            local session = assert(find(C.BookListModel.homeItems({}).items,"home:session"))
+            return assert(find(C.BookListModel.of({place=session.dest.place}).items,"session:recent"))
+        end
+        local tile = recentEffects()
         assert(tile.dest.place.set=="spells" and tile.dest.place.filter=="recent" and tile.right=="0")
         function UnitCanAttack(_,u)
             if u=="focus" then return HIDDEN(true) end
@@ -84,7 +88,7 @@ def main():
         assert(listener == WC.KeptFrame("HarvestChecklist/SpellRecent"))
         assert(oldListener ~= listener:GetScript("OnEvent") and H.size==4)
         CompendiumSpells.mine = {schema=1,byNpc={[4]={[133]={1,2,3}}},bySpell={[133]={{4,6}}}}
-        local tile=find(C.BookListModel.homeItems({}).items,"home:recent")
+        local tile=recentEffects()
         assert(tile.right=="4" and #FX.spells().rows==0)
         debugprofilestop=function() return CPU_MS() end
         WC.SLICE=3
@@ -217,7 +221,7 @@ def main():
         for i,j in ipairs(UI.stops) do
             if UI.items[j].key=="spell:133" then
                 C.BookList.hover(i)
-                assert(UI.spellTip.left[1]:GetText()=="Live Fireball")
+                assert(UI.recordTip.left[1]:GetText()=="Live Fireball")
                 UI.cross.Plain(UI.items[j])
                 break
             end

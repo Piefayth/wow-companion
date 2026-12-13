@@ -77,7 +77,7 @@ local function bindRow(b)
 	b:SetScript("OnClick", function(self, button)
 		-- shift-clicked, the thing's link into the chat box the player has open
 		local l = self.entry and self.entry.link
-		local link = l and (l.item and "item:" .. l.item or l.spell and "spell:" .. l.spell or l.quest and "quest:" .. l.quest)
+		local link = l and (l.hyperlink or l.item and "item:" .. l.item or l.spell and "spell:" .. l.spell or l.quest and "quest:" .. l.quest)
 		if button == "LeftButton" and WC.ChatLink(link) then return end
 		if not self.stop then return end
 		if button == "RightButton" then
@@ -1052,13 +1052,14 @@ end
 function Rows.rowTip(row)
 	local link = row and row.entry and row.entry.link
 	local kind = link and (link.item and "item" or link.quest and "quest")
-	local id = kind and link[kind]
+	local id = kind and (link.hyperlink or link[kind])
 	if UI.tipRow == row and UI.tipKind == kind and UI.tipID == id then return end
 	if UI.tipRow and GameTooltip:IsOwned(UI.tipRow) then GameTooltip:Hide() end
 	UI.tipRow, UI.tipKind, UI.tipID = kind and row, kind, id
 	if not id then return end
 	GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
-	if kind == "item" then GameTooltip:SetItemByID(id)
+	if link.hyperlink then GameTooltip:SetHyperlink(link.hyperlink)
+	elseif kind == "item" then GameTooltip:SetItemByID(id)
 	else GameTooltip:SetHyperlink(("quest:%d"):format(id)) end
 	GameTooltip:Show()
 end
