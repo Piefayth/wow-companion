@@ -455,7 +455,7 @@ local function newTranscript(parent)
 	local t = setmetatable({ scroll = scroll, content = content, rows = {}, height = PAD_TOP,
 		pool = { text = {}, band = {}, turn = {}, divider = {}, link = {}, quote = {}, rule = {}, pic = {},
 			toggle = {}, drawer = {}, cancel = {} } }, Transcript)
-	t.empty = scroll:CreateFontString(nil, "OVERLAY", BODY_FONT)
+	t.empty = scroll:CreateFontString(nil, "OVERLAY", WC.Style.FONT.row)
 	t.empty:SetPoint("CENTER", scroll, "CENTER", -WC.ScrollBar.WIDTH / 2, 0)
 	t.empty:SetTextColor(0.62, 0.59, 0.54)
 	t.empty:SetText("No messages yet")
