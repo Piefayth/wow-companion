@@ -1725,12 +1725,22 @@ def journal_queries():
             with patch.object(harvest.saves, "read", side_effect=AssertionError), patch.object(harvest, "parse_line", side_effect=AssertionError):
                 journal.refresh()
                 assert journal.select("level offer")[-1] is first[-1]
-            (root / "1.txt").write_text("0 session time=10 schema=18\n2 level 41")
+            older = root / "1.txt"
+            older.write_text("0 session time=10 schema=18\n2 level 41")
+            (root / "2.txt").write_text("0 session time=15 schema=18\n1 level 40")
             journal.refresh()
-            assert [r["at"] for r in journal.select("level")] == [10, 12, 20, 23]
+            both = journal.select("level")
+            assert [r["at"] for r in both] == [10, 12, 20, 23]
+            assert both[-1] is first[-1]
             put(100)
+            with patch("harvest.open", side_effect=AssertionError, create=True):
+                journal.refresh()
+            changed = journal.select("level")
+            assert changed[1] is both[1] and changed[-1]["at"] == 103
+            older.unlink()
+            save.write_text("HarvestDB={}")
             journal.refresh()
-            assert journal.select("level")[-1]["at"] == 103
+            assert [r["at"] for r in journal.select("level")] == [15, 16]
             assert journal.select(None) == harvest.records(journal.chunks.values())
 
 

@@ -186,15 +186,35 @@ def store(db):
     return os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion", "harvest", str(db.get("install")))
 
 
+class Chunk:
+    """A closed chunk has its own session headers and never depends on its neighbours."""
+
+    def __init__(self, text):
+        self.pending = defaultdict(list)
+        self.index = {}
+        for pos, (kind, event) in enumerate(events([text])):
+            self.pending[kind].append((pos, event))
+        self.count = sum(map(len, self.pending.values()))
+
+    def select(self, kinds):
+        rows = []
+        for kind in kinds or self.pending.keys() | self.index.keys():
+            if kind in self.pending:
+                self.index[kind] = [(pos, decode(event)) for pos, event in self.pending[kind]]
+                del self.pending[kind]
+            rows.extend(self.index.get(kind, ()))
+        rows.sort()
+        return (row for _, row in rows)
+
+
 class Journal:
-    """Index one save and its archived chunks. Only decode the events a query consumes."""
+    """Share closed chunks across saves, including their lazily decoded records."""
 
     def __init__(self):
-        self.save = self.archive = None
-        self.db = None
+        self.save = self.db = None
+        self.archive = {}
         self.saved = {}
         self.chunks = {}
-        self.pending = None
         self.index = {}
 
     def refresh(self):
@@ -204,43 +224,42 @@ class Journal:
             return
         st = os.stat(path)
         key = path, st.st_ino, st.st_mtime_ns, st.st_size
+        db, saved = self.db, self.saved
         if key != self.save:
             db = saves.read(path).variables.get("HarvestDB")
             chunks = (db or {}).get("chunks") or {}
-            self.saved = dict(enumerate(chunks, 1)) if isinstance(chunks, list) else chunks
-            self.save, self.db, self.archive = key, db, None
-        folder = store(self.db) if self.db is not None else None
+            saved = dict(enumerate(chunks, 1)) if isinstance(chunks, list) else chunks
+        folder = store(db) if db is not None else None
         archive = {}
         if folder and os.path.isdir(folder):
             with os.scandir(folder) as files:
                 for entry in files:
                     name = entry.name
-                    if name.endswith(".txt") and name[:-4].isdigit() and int(name[:-4]) not in self.saved:
+                    if name.endswith(".txt") and name[:-4].isdigit() and int(name[:-4]) not in saved:
                         st = entry.stat()
                         archive[int(name[:-4])] = entry.path, st.st_mtime_ns, st.st_size
-        if archive != self.archive:
-            chunks = self.saved.copy()
-            for seq, (name, _, _) in archive.items():
-                with open(name, encoding="utf-8", newline="") as src:
+        if key == self.save and archive == self.archive:
+            return
+        chunks = saved.copy()
+        for seq, stamp in archive.items():
+            if self.archive.get(seq) == stamp:
+                chunks[seq] = self.chunks[seq]
+            else:
+                with open(stamp[0], encoding="utf-8", newline="") as src:
                     chunks[seq] = src.read()
-            self.archive, self.chunks = archive, dict(sorted(chunks.items()))
-            self.pending = None
-            self.index.clear()
+        # A sequence can move between save and archive. Keep its index only for identical text.
+        self.index = {seq: index for seq, index in self.index.items() if self.chunks[seq] == chunks.get(seq)}
+        self.save, self.db, self.saved = key, db, saved
+        self.archive, self.chunks = archive, dict(sorted(chunks.items()))
 
     def select(self, kinds):
-        if self.pending is None:
-            pending = defaultdict(list)
-            for pos, (kind, event) in enumerate(events(self.chunks.values())):
-                pending[kind].append((pos, event))
-            self.pending = pending
-        wanted = {"session", *kinds.split()} if kinds else self.pending.keys() | self.index.keys()
+        wanted = {"session", *kinds.split()} if kinds else None
         rows = []
-        for kind in wanted:
-            if kind in self.pending:
-                self.index[kind] = [(pos, decode(event)) for pos, event in self.pending[kind]]
-                del self.pending[kind]
-            rows.extend(self.index.get(kind, ()))
-        return [row for _, row in sorted(rows)]
+        for seq, text in self.chunks.items():
+            if seq not in self.index:
+                self.index[seq] = Chunk(text)
+            rows.extend(self.index[seq].select(wanted))
+        return rows
 
 
 def numbered_journal():
@@ -1388,7 +1407,7 @@ def query(source, argv):
     sessions = [r for r in recs if r["kind"] == "session"]
     print("install %s, schema %s: %d chunks kept (%d KB), %d records, recording %s" % (
         db.get("install"), db.get("schema"), len(chunks), sum(len(c) for c in chunks) // 1024,
-        sum(map(len, source.index.values())) + sum(map(len, source.pending.values())),
+        sum(chunk.count for chunk in source.index.values()),
         "on" if db.get("on") else "off"))
     if sessions:
         print("builds %s; %d kills" % (", ".join(sorted({str(s.get("build")) for s in sessions if s.get("build")})), sum(r["kind"] == "kill" for r in recs)))
