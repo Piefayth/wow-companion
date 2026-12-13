@@ -103,6 +103,7 @@ local function newer(view, round, revision)
 end
 
 function M:Drop(job, promoting)
+	job.details = nil
 	local slot = job.slot
 	local view = self.views[slot]
 	if view and view.lead == job.lead and view.attempt == job.attempt then self.views[slot] = nil end
@@ -175,6 +176,11 @@ function M:Preview(view)
 	if draft.round and view.round > draft.round then draft.pending, draft.chatDraft, draft.omitted = nil, nil, nil end
 	job.round, job.revision = view.round, view.revision
 	self.views[slot] = view
+	-- The headline expires when Mail overtakes a preview. The last set
+	-- of steps belongs to this attempt, not to a particular phase.
+	if (view.total_steps or 0) > 0 or (not job.details and (view.thought or "") ~= "") then
+		job.details = view
+	end
 	return true
 end
 

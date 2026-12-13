@@ -220,7 +220,7 @@ live.toggle:OnClick("LeftButton")
 activity({a},1,a.label)
 collapsed()
 local toggle=live.toggle
-assert(line.y-head.bottom>=10 and body.y-line.bottom>=10 and toggle:GetHeight()>=fixed+8)
+assert(body.bottom==body.y and line.y-head.bottom>=10 and toggle:GetHeight()>=fixed+8)
 assert(toggle.arrow.atlas=="uitools-icon-chevron-right" and toggle.arrow.rotation==0)
 assert(toggle.hoverLight:IsShown() and toggle.hoverShade:GetAlpha()>0)
 assert(toggle.ignored and toggle.label:GetText()=="Details (1)" and line.fs:GetText():find("|A:common-icon-forwardarrow:12:12|a",1,true))
@@ -234,16 +234,16 @@ assert(line.fs:GetText():find("|A:common-icon-checkmark:12:12|a",1,true))
 activity({a,c,b},3,c.label)
 collapsed()
 assert(line.fs:GetText():find("|A:common-icon-redx:12:12|a",1,true))
-activity({a,c,b},0,"Planning","Planning |H")
+activity({a,c,b},0,"Planning |H","Planning |H")
 collapsed()
 assert(line.fs:GetText():find("Planning"))
 local function draft(text)
     n=n+1
     WC.Jobs.Preview({kind=1,slot="",lead=10,attempt=1,round=0,revision=n,offset=0,total=#text,text=text})
-    assert(body.fs:GetText()==text and body.y>line.bottom)
+    assert(body.fs:GetText()==text and line.y>body.bottom)
 end
 draft("draft")
-assert(body.y-line.bottom>=10)
+assert(line.y-body.bottom>=10)
 local y = body.y
 COMBAT=true
 detailsCombat(true)
@@ -261,14 +261,14 @@ local function choose(label)
 end
 choose("Show activity details")
 local f=live.drawer
-assert(body.y>y and f:IsVisible() and toggle.label:GetText()=="Hide (3)")
+assert(body.y==y and f:IsVisible() and toggle.label:GetText()=="Hide (3)")
 assert(f.clip.clips and toggle.arrow.rotation==-math.pi/2)
-assert(f.thought:IsVisible() and f.thought:GetText():find("Planning ||H",1,true))
+assert(not f.thought:IsVisible() and line.fs:GetText():find("Planning ||H",1,true))
 for i,want in ipairs({"|A:common-icon-forwardarrow:12:12|a","|A:common-icon-redx:12:12|a","|A:common-icon-checkmark:12:12|a"}) do
     assert(f.lines[i].maxLines==1 and f.lines[i]:GetText():find(want,1,true))
 end
-assert(f.lines[1]:GetText():find("Reading ||T",1,true) and f.lines[1]:GetText():find("live"))
-assert(f.lines[2]:GetText():find("4s") and f.lines[3]:GetText():find("2s"))
+assert(f.lines[1]:GetText():find("Reading ||T",1,true) and f.times[1]:GetText():find("Live"))
+assert(f.times[2]:GetText():find("4s") and f.times[3]:GetText():find("2s"))
 draft("draft extended")
 choose("Hide activity details")
 assert(not f:IsVisible() and body.y==y and body.fs:GetText()=="draft extended")
@@ -276,36 +276,46 @@ toggle:OnClick("LeftButton")
 t.motion:Tick(0.2)
 local same=step(2,"Same label")
 activity({a,same,c,b},2,same.label)
-local travel=f.track.point[3]
-assert(travel>0 and f.lines[1]:GetAlpha()<1 and f.lines[2]:GetAlpha()==1)
+assert(not t.motion.roll and f.lines[1]:GetAlpha()<1 and f.lines[2]:GetAlpha()==1)
+assert(f.times[1].point[1]=="BOTTOMRIGHT" and f.times[1].point[3]<f.times[2].point[3])
+t.motion:Tick(0.2)
+activity({same,same,same,same,c,b},2,same.label)
+assert(not t.motion.roll)
+t.motion:Tick(0.2)
+local cap=t.height
+local place=t.Place
+t.Place=function() error("a fixed-size step update moved the transcript") end
+activity({same,same,same,same,same,c,b},2,same.label)
+local travel=-f.track.point[3]
+assert(travel>0 and f.lines[1]:GetAlpha()<1 and f.lines[2]:GetAlpha()==1 and t.height==cap)
 t.motion:Tick(0.045)
 local halfway=f.track.point[3]
-assert(halfway>0 and halfway<travel and f.lines[1]:GetAlpha()>0.45)
-activity({a,same,same,c,b},2,same.label)
-assert(f.track.point[3]>travel, "identical labels must still scroll and carry unfinished travel")
+assert(halfway<0 and halfway> -travel and f.lines[1]:GetAlpha()>0.45)
+local full={same,same,same,same,same,same,c,b}
+activity(full,2,same.label)
+assert(f.track.point[3]< -travel, "identical labels must still scroll and carry unfinished travel")
 t.motion:Tick(0.2)
 assert(f.track.point[3]==0 and not t.motion.roll and f.lines[1]:GetAlpha()==1)
-activity({a,same,same,c,b},2,same.label)
+activity(full,2,same.label)
 assert(not t.motion.roll and f.lines[1]:GetAlpha()==1, "repeat snapshot restarted motion")
-local cap
-for count=8,30 do
+for count=9,30 do
     local steps={}
     for i=1,8 do steps[i]=step(2,"Read "..(count+1-i),i) end
     activity(steps,2,steps[1].label,"Checking",count)
-    cap=cap or body.y
-    assert(live.drawer==f and body.y==cap and body.fs:GetText()=="draft extended")
-    assert(#f.lines==6 and f.lines[1]:GetText():find("Read "..count))
-    assert(f.earlier:GetText():find("+"..(count-4).." earlier steps",1,true))
-    assert(f.thought:GetText():find("Checking"))
+    assert(live.drawer==f and body.y==y and body.fs:GetText()=="draft extended")
+    assert(#f.lines==8 and f.lines[1]:GetText():find("Read "..count))
+    assert(line.fs:GetText():find("+"..(count-6).." earlier",1,true))
+    assert(not f.thought:IsVisible() and line.fs:GetText():find("Checking"))
 end
-assert(t.motion.roll and f.track.point[3]<=2*travel, "a burst ran past the two buffered lines")
+assert(t.motion.roll and -f.track.point[3]<=2*travel, "a burst ran past the two buffered lines")
+t.Place=place
 local function released()
-    assert(not t.motion.roll and f.track.point[3]==0 and not t.motion.ink[f.earlier])
-    assert(not f.earlier:IsVisible() and not f.thought:IsVisible())
+    assert(not t.motion.roll and f.track.point[3]==0 and not t.motion.ink[f.thought])
+    assert(not f.thought:IsVisible())
     assert(not toggle:IsVisible() and not x:IsVisible() and not f:IsVisible())
     assert(not toggle.point and not x.point and not f.point and not x.job)
-    assert(not toggle.label:IsVisible() and #f.textures==2)
-    for _,part in ipairs(f.textures) do assert(not part:IsVisible()) end
+    assert(not toggle.label:IsVisible())
+    for _,part in ipairs(f.times) do assert(not part:IsVisible()) end
     for _,part in ipairs(f.lines) do assert(not part:IsVisible()) end
     assert(#t.pool.drawer==1 and #t.pool.toggle==1 and #t.pool.cancel==1)
 end
@@ -321,10 +331,14 @@ assert(live.toggle==toggle and not live.drawer and live.head.cancel==x)
 toggle:OnClick("LeftButton")
 assert(live.drawer==f and not f.lines[2]:IsVisible())
 WC.Jobs.Preview({kind=1,slot="",lead=11,attempt=1,round=1,revision=1,offset=0,total=3,text="new"})
-assert(not live.toggle and not live.drawer and live.body.fs:GetText()=="new")
+assert(live.toggle==toggle and live.drawer==f and f:IsVisible() and live.body.fs:GetText()=="new")
+assert(not f.thought:GetText():find("Next"))
 WC.Jobs.Preview({kind=0,slot="",lead=11,attempt=1,round=1,revision=1,phase=1,tool_event=0,
     caption="Thinking",detail="Again",steps={},total_steps=0,active_tools=0,active_helpers=0,thought="Again"})
 assert(live.drawer==f and f.thought:GetText():find("Again"))
+WC.Jobs.Invalidate("")
+WC.Jobs.PaintPreview("")
+assert(not live.drawer and not live.toggle and live.body.fs:GetText()=="", "Start over kept a draft")
 t:Clear()
 released()
 assert(#t.rows==0 and live.head.released and live.line.released and live.body.released)
@@ -456,8 +470,16 @@ end
 assert(live.body.fs:GetText():sub(-9)=="é||🚀\n")
 assert(#WowCompanionAgentDB.log==1 and not WowCompanionAgentDB.unread)
 WC.Jobs.Refresh,t.Place,t.Markdown=refresh,place,markdown
+live.toggle:OnClick("LeftButton")
+local opened, priorHeight=live.drawer,t.height
+assert(opened and offset==fixed)
+frame(0.2)
+assert(offset==fixed and not t.motion:Sliding())
 WC.Send("JOB_MESSAGE",{kind="progress",slot="",job=10,lead=10,attempt=1,round=0,revision=100,text="line\n|Tliteral"})
 assert(live.line.fs:GetText():find("line ||Tliteral",1,true) and live.body.fs:GetText():find("Heading") and not CAPTION)
+assert(live.drawer==opened and t.height==priorHeight and offset==fixed)
+assert(opened.times[1]:GetText():find("Last seen"))
+live.toggle:OnClick("LeftButton")
 draft(10,101,"pending")
 assert(not fs.edge and fs:GetAlpha()<1, "replacement inherited the append mask")
 live.toggle:OnClick("LeftButton")
@@ -516,8 +538,22 @@ assert(restored and restored~=successor and offset==restored.y+2)
 start(13)
 draft(13,1,("long draft "):rep(300))
 local old=t.live
-old.toggle:OnClick("LeftButton")
 frame(0.3)
+assert(offset==restored.y+2, "writing interrupted the reader")
+offset=t.scroll:GetVerticalScrollRange()
+local firstY,tail=old.body.y,offset
+t.Place=function(self,row,...)
+    assert(row~=old.body, "opening Details laid out the long message again")
+    return place(self,row,...)
+end
+old.toggle:OnClick("LeftButton")
+local goal=t.scroll:GetVerticalScrollRange()
+assert(goal>tail and offset==tail and old.body.y==firstY)
+frame(0.04)
+assert(offset>tail and offset<goal)
+frame(0.3)
+assert(offset==goal)
+t.Place=place
 local reading = old.body.y+31
 assert(reading<t.scroll:GetVerticalScrollRange()-4)
 offset=reading

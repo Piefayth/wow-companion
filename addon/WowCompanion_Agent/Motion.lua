@@ -35,15 +35,15 @@ local function shade(fs, fade, p)
 	fade.applied = fs:GetAlpha()
 end
 
--- The newest steps enter at the top of a clipped, noninteractive strip.
+-- The track rises only as old steps leave the top of a full drawer.
 -- Carry unfinished travel into a burst; the pointer target never moves.
 function Motion:Roll(track, distance, limit)
 	local prior = self.roll
-	if prior and prior.track ~= track then prior.track:SetPoint("TOPLEFT", 0, 0) end
+	if prior and prior.track ~= track then prior.track:SetPoint("BOTTOMLEFT", 0, 0) end
 	self.roll = nil
 	if not track then return end
 	local offset = math.min(limit, distance + (prior and prior.track == track and prior.offset or 0))
-	track:SetPoint("TOPLEFT", 0, offset)
+	track:SetPoint("BOTTOMLEFT", 0, -offset)
 	self.roll = { track = track, from = offset, offset = offset, time = 0 }
 	self.content:SetScript("OnUpdate", self.tick)
 end
@@ -64,7 +64,7 @@ function Motion:Tick(dt)
 	if r then
 		r.time = r.time + dt
 		r.offset = r.from * (1 - ease(r.time))
-		r.track:SetPoint("TOPLEFT", 0, r.offset)
+		r.track:SetPoint("BOTTOMLEFT", 0, -r.offset)
 		if r.offset == 0 then self.roll = nil end
 	end
 	for fs, fade in pairs(self.ink) do
