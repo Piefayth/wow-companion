@@ -95,6 +95,28 @@ t.motion:Tick(0.06)
 assert(t.height<full and t.height>start)
 t.motion:Tick(0.12)
 assert(art:IsShown() and t.seam:IsShown() and t.shade.point[5]==-t.height-7)
+
+-- A plain conversation edit has no live job, activity line or drawer.
+t:Clear()
+t:Add({who="claude",text="Plain"})
+local base=t.height
+t:Add({who="claude",continued=true,text=("another word "):rep(150)})
+local last=t.rows[#t.rows]
+assert(t.height==base and t.paper.clips)
+t.motion:Tick(0.04)
+assert(t.height>base and t.height<last.bottom)
+t.motion:Tick(0.2)
+local tall=t.height
+assert(tall==last.bottom and not t.paper.clips)
+t:Batch(true)
+last.fs:SetText("Short")
+t:Layout()
+t:Batch(false)
+assert(t.height==tall)
+t.motion:Tick(0.04)
+assert(t.height<tall and t.height>last.bottom)
+t.motion:Tick(0.2)
+assert(t.height==last.bottom and not t.paper.clips)
 """
 
 LIVE = r"""
@@ -290,8 +312,14 @@ activity({},0,"First","First")
 collapsed()
 live.toggle:OnClick("LeftButton")
 assert(live.drawer.thought:GetText():find("First") and not live.drawer.clip:IsVisible())
+assert(t.height==height)
+t.motion:Tick(0.2)
 balanced()
+local opened=t.height
 live.toggle:OnClick("LeftButton")
+t.motion:Tick(0.04)
+assert(t.height>height and t.height<opened)
+t.motion:Tick(0.16)
 activity({a},1,a.label)
 collapsed()
 local toggle=live.toggle
@@ -338,6 +366,7 @@ end
 choose("Show activity details")
 local f=live.drawer
 assert(body.y==y and f:IsVisible() and toggle.label:GetText()=="Hide (3)")
+t.motion:Tick(0.2)
 balanced()
 assert(f.clip.clips and toggle.arrow.rotation==-math.pi/2)
 assert(not f.thought:IsVisible() and line.fs:GetText():find("Planning ||H",1,true))
@@ -348,7 +377,20 @@ assert(f.lines[1]:GetText():find("Reading ||T",1,true) and f.times[1]:GetText():
 assert(f.times[2]:GetText():find("4s") and f.times[3]:GetText():find("2s"))
 draft("draft extended")
 choose("Hide activity details")
-assert(not f:IsVisible() and body.y==y and body.fs:GetText()=="draft extended")
+assert(f:IsVisible() and body.y==y and body.fs:GetText()=="draft extended")
+local openHeight,openDrawer=t.height,f:GetHeight()
+t.motion:Tick(0.04)
+local interrupted=t.height
+assert(interrupted<openHeight and f:IsVisible() and f:GetHeight()<openDrawer)
+toggle:OnClick("LeftButton")
+assert(t.height==interrupted and live.drawer==f)
+t.motion:Tick(0.04)
+assert(t.height>interrupted and t.height<openHeight)
+local reversing=t.height
+toggle:OnClick("LeftButton")
+assert(t.height==reversing)
+t.motion:Tick(0.2)
+assert(not f:IsVisible() and not live.drawer and not t.paper.clips)
 balanced()
 toggle:OnClick("LeftButton")
 t.motion:Tick(0.2)
@@ -617,9 +659,10 @@ assert(live.body.fs:GetText():sub(-9)=="é||🚀\n")
 assert(#WowCompanionAgentDB.log==1 and not WowCompanionAgentDB.unread)
 WC.Jobs.Refresh,t.Place,t.Markdown=refresh,place,markdown
 live.toggle:OnClick("LeftButton")
-local opened, priorHeight=live.drawer,t.height
+local opened=live.drawer
 assert(opened and offset==fixed)
 frame(0.2)
+local priorHeight=t.height
 assert(offset==fixed and not t.motion:Sliding())
 WC.Send("JOB_MESSAGE",{kind="progress",slot="",job=10,lead=10,attempt=1,round=0,revision=100,text="line\n|Tliteral"})
 assert(live.line.fs:GetText():find("line ||Tliteral",1,true) and live.body.fs:GetText():find("Heading") and not CAPTION)
@@ -634,6 +677,19 @@ assert(inset:IsVisible())
 for id=11,15 do deliver({who="you",text="later",job=id,state="queued",n=id-9}) end
 local stable
 for _,row in ipairs(t.rows) do if row.job==11 then stable=row end end
+frame(0.2)
+offset=t.scroll:GetVerticalScrollRange()
+local priorY,priorH=stable.y,t.height
+toggle:OnClick("LeftButton")
+assert(t.height==priorH and stable.y==priorY and inset:IsVisible(), "queued turn snapped on close")
+frame(0.04)
+assert(stable.y<priorY and t.height<priorH and inset:IsVisible())
+assert(math.abs((stable.y-priorY)-(t.height-priorH))<0.001)
+frame(0.2)
+assert(not inset:IsVisible() and offset==t.scroll:GetVerticalScrollRange())
+toggle:OnClick("LeftButton")
+frame(0.2)
+assert(stable.y==priorY and t.height==priorH and inset:IsVisible())
 offset=stable.y+3
 draft(10,102,("More text "):rep(200))
 assert(offset==stable.y+3)
@@ -679,8 +735,9 @@ assert(#WowCompanionAgentDB.log==8 and t.live==held and not PAGE)
 COMBAT=false
 AFTER()
 assert(not t.live and held.head.released and #WowCompanionAgentDB.log==8)
-assert(not t.motion.resize and not t.draftClip:IsShown())
+assert(t.motion.resize and t.ink.clips and not held.head.cancel)
 frame(0.2)
+assert(not t.motion.resize and not t.draftClip:IsShown())
 assert(offset==t.scroll:GetVerticalScrollRange())
 
 start(12)
@@ -719,12 +776,12 @@ t.Place=function(self,row,...)
     return place(self,row,...)
 end
 old.toggle:OnClick("LeftButton")
-local goal=t.scroll:GetVerticalScrollRange()
-assert(goal>tail and offset==tail and old.body.y==firstY)
+assert(t.scroll:GetVerticalScrollRange()==tail and offset==tail and old.body.y==firstY)
 frame(0.04)
-assert(offset>tail and offset<goal)
+local middle=offset
+assert(middle>tail and middle==t.scroll:GetVerticalScrollRange())
 frame(0.3)
-assert(offset==goal)
+assert(offset>middle and offset==t.scroll:GetVerticalScrollRange())
 t.Place=place
 local reading = old.body.y+31
 assert(reading<t.scroll:GetVerticalScrollRange()-4)
@@ -779,13 +836,34 @@ WC.Send("STREAM_VIEW",{kind=0,slot="",lead=19,attempt=1,round=0,revision=3,
     phase=7,caption="Finishing",detail="",tool=0,tool_event=0,active_tools=0,active_helpers=0,total_steps=2,
     thought="",steps={{tool=6,status=2,secs=2,label="Helper"},{tool=1,status=2,secs=1,label="Reading"}}})
 assert(running.line.fs:GetText():find("Finishing") and running.drawer:IsVisible())
-local prev=offset
+local prev,before,drawer,toggle=offset,t.height,running.drawer,running.toggle
 assert(t.motion.resize)
 deliver(final(19,14))
-assert(not t.live and not t.motion.resize and not t.draftClip:IsShown())
-assert(t.content:GetHeight()==t.rows[#t.rows].bottom and offset<=prev)
+local last=t.rows[#t.rows]
+assert(not t.live and last.fs:GetText():find("Final") and not toggle:IsVisible())
+assert(t.height==before and offset==prev, "commit snapped instead of inheriting the displayed height")
+assert(drawer:IsVisible() and t.motion.resize and before>last.bottom)
+frame(0.04)
+assert(last.bottom<t.height and t.height<before and offset<prev)
+assert(t.content:GetHeight()==t.height and offset==t.scroll:GetVerticalScrollRange())
+assert(t.turnBand:GetHeight()+t.turnTop==t.height+7)
+frame(0.15)
+assert(not drawer:IsVisible() and not t.motion.resize and not t.draftClip:IsShown())
+assert(t.content:GetHeight()==last.bottom and offset==t.scroll:GetVerticalScrollRange())
+
+start(20)
+draft(20,1,"Short")
 frame(0.2)
-assert(offset==t.scroll:GetVerticalScrollRange() and t.rows[#t.rows].fs:GetText():find("Final"))
+local initial=t.height
+local longer=final(20,15)
+longer.text=("The final reply is longer. "):rep(100)
+deliver(longer)
+local finish=t.rows[#t.rows].bottom
+assert(t.height==initial and finish>initial and not t.draftClip:IsShown())
+frame(0.04)
+assert(initial<t.height and t.height<finish and t.paper.clips)
+frame(0.2)
+assert(t.height==finish and not t.paper.clips and not t.motion.resize)
 """
 
 

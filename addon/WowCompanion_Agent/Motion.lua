@@ -62,18 +62,21 @@ local function resize(s, size, p)
 	end
 end
 
-function Motion:FinishResize()
+-- A new measurement inherits the visible frame. Only a restore or
+-- completed transition advances to the old destination first.
+function Motion:StopResize(settle)
 	local size = self.resize
 	if not size then return end
 	self.resize = nil
-	resize(self.scroll, size, 1)
+	if settle then resize(self.scroll, size, 1) end
+	size.cleanup()
 end
 
-function Motion:Resize(paint, follow)
+function Motion:Resize(paint, follow, cleanup)
 	local s = self.scroll
 	self.slide = nil
 	local y = s:GetVerticalScroll()
-	self.resize = { paint = paint, time = 0, last = follow and y or nil, distance = math.max(0, s:GetVerticalScrollRange() - y) }
+	self.resize = { paint = paint, cleanup = cleanup, time = 0, last = follow and y or nil, distance = math.max(0, s:GetVerticalScrollRange() - y) }
 	paint(0)
 	self.content:SetScript("OnUpdate", self.tick)
 end
@@ -83,8 +86,7 @@ function Motion:Tick(dt)
 	if size then
 		size.time = size.time + dt
 		local p = ease(size.time)
-		resize(self.scroll, size, p)
-		if p == 1 then self.resize = nil end
+		if p == 1 then self:StopResize(true) else resize(self.scroll, size, p) end
 	end
 	local m = self:Sliding()
 	if m then
@@ -120,7 +122,7 @@ function Motion:Tick(dt)
 end
 
 function Motion:Follow(instant)
-	self:FinishResize()
+	self:StopResize(true)
 	local s = self.scroll
 	local y, goal = s:GetVerticalScroll(), s:GetVerticalScrollRange()
 	if instant or y >= goal or not s:IsVisible() then
@@ -167,7 +169,7 @@ function Motion:Reveal(fs, before, draft)
 end
 
 function Motion:Reset()
-	self:FinishResize()
+	self:StopResize(true)
 	self:Roll(nil)
 	self.slide = nil
 	for fs in pairs(self.ink) do self:Finish(fs) end
