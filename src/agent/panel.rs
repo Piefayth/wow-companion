@@ -23,7 +23,7 @@ fn tagged(kinds: &[&str], mut props: Value, required: &[&str]) -> Value {
     object(props, &keys)
 }
 
-pub(super) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
+pub(crate) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
     let s = json!({"type":"string"});
     let i = json!({"type":"integer"});
     let n = json!({"type":"number"});

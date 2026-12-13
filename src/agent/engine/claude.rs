@@ -29,7 +29,12 @@ impl Engine for Claude {
     fn compacts(&self) -> bool { true }
 
     fn start(&self, turn: &mut Turn) -> io::Result<(Command, String)> {
-        let mut cmd = command_of(&wow_companion_settings::platform::claude()?, turn.folder, turn.exe, turn.followups)?;
+        let mut cmd = command_of(&wow_companion_settings::platform::claude()?, turn.folder, turn.exe, turn.drafts.is_some())?;
+        if let Some(servers) = &turn.drafts {
+            let path = turn.folder.join("mcp.json");
+            std::fs::write(&path, serde_json::json!({"mcpServers":servers}).to_string())?;
+            cmd.arg("--mcp-config").arg(path);
+        }
         if let Some(thread) = turn.state.thread.as_deref() {
             cmd.args(["--resume", thread]);
         }
@@ -86,8 +91,7 @@ fn command_of(claude: &Path, dir: &Path, exe: &Path, followups: bool) -> io::Res
         // keyboard to answer
         .arg("--dangerously-skip-permissions")
         .args(["--tools", &TOOLS.join(",")])
-        // no MCP servers, the claude.ai connectors (Drive, Gmail, Docs) above all:
-        // they connected into agents' later turns as tools (an eval, 2026-11-29)
+        // Only the round's explicit MCP config. --tools selects built-ins.
         .arg("--strict-mcp-config")
         // The reader accepts thinking deltas only from this summarized stream.
         .args(["--thinking-display", "summarized", "--include-partial-messages"]);
@@ -196,6 +200,18 @@ console.log(JSON.stringify({type: 'result', session_id: args[args.indexOf('--eff
         let cli = r#"
 const args = process.argv.slice(2);
 const value = key => args[args.indexOf(key) + 1];
+const check = require('node:assert/strict');
+check.ok(args.includes('--strict-mcp-config'));
+check.equal(args.includes('--mcp-config'), value('--effort') !== 'high');
+if (args.includes('--mcp-config')) {
+  const {mcpServers} = JSON.parse(require('fs').readFileSync(value('--mcp-config')));
+  check.deepEqual(Object.keys(mcpServers), ['wow_companion']);
+  const {command, args: argv, env} = mcpServers.wow_companion;
+  check.equal(command, process.env.WOW_COMPANION_EXE);
+  check.deepEqual(argv, ['mcp']);
+  check.equal(env.WOW_COMPANION_SLOT, process.env.WOW_COMPANION_SLOT);
+  check.equal(env.WOW_COMPANION_LAUNCH, process.env.WOW_COMPANION_LAUNCH);
+}
 const result = {type:'result',session_id:'same-thread'};
 if (value('--effort') === 'medium' && !args.includes('--resume')) result.subtype = 'error_max_turns';
 else result.structured_output = {say:value('--model'),steps:[]};

@@ -22,7 +22,10 @@ fn describe(id: &str, name: &str, input: &Value, progress: &mut dyn FnMut(Progre
             let role = input["description"].as_str().filter(|s| !s.is_empty()).unwrap_or(field("subagent_type"));
             (Tool::Helper, d::helper(role))
         }
-        _ => (Tool::Other, d::other(name)),
+        _ => (Tool::Other, match name.strip_prefix("mcp__").and_then(|s| s.split_once("__")) {
+            Some((server, tool)) => d::mcp(server, tool),
+            None => d::other(name),
+        }),
     };
     progress(Progress::Start { id, tool, label: label.trim_end() });
 }
@@ -266,6 +269,12 @@ impl Reader for Stream {
 mod tests {
     use super::*;
     use crate::agent::engine::{Answer, DEFAULT, read_stream};
+
+    #[test]
+    fn native_panel_activity() {
+        let line = r#"{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"mcp__wow_companion__panel_draft"}}}"#;
+        assert_eq!(crate::agent::progress::replay(DEFAULT.stream(), line)[0].caption, "Updating live panel");
+    }
 
     #[test]
     fn panel_prefixes_before_step_or_answer_ends() {

@@ -367,12 +367,15 @@ states in the character's `AddOns.txt`, written by `C_AddOns.SaveAddOns()` and r
   For queued follow-ups each engine announces a ticket. Only the parent turn picks it up
   with the supplied command; unclaimed messages stay queued.
   Put a top-level `panel` before `say` for automatic streaming by section or view.
-  During long investigations, pipe a section or array to
-  `wow-companion panel-draft <slot> --title "Silithus" --add`. Repeat `--add` as findings
-  arrive. Header flags also work alone. Plain `panel-draft` replaces the page (5,940 wire
-  bytes). `chat-draft <slot>` replaces Markdown or extends it with `--append` (16 KiB).
-  Both accept stdin, `--file <path>` or `--clear`. Only the stream worker writes fonts.
+  **Live drafts** On multi-tool turns call `panel_draft` as soon as the main IDs or
+  findings are known. Send changed headers and new `sections` or `views` arrays, or
+  `replace:true` for a full page (5,940 wire bytes). `chat_draft` takes Markdown `text`
+  and optional `append:true` (16 KiB). Both accept `clear:true` alone. The launch supplies
+  the slot. If unavailable, pipe section JSON to `wow-companion panel-draft <slot> --add`
+  or Markdown to `wow-companion chat-draft <slot>`. Only the stream worker writes fonts.
   Repeat the finished `panel` and `say` in the final answer for Mail history and actions.
+  When local tools answer the quest, item or route, report it and note any missing
+  flavor or room directions. Skip web searches for those minor gaps.
 - **The heartbeat**: while the companion runs, one of two `pulse` bells swaps every 4 s, and
   the minimap button shows it (`Status.lua`).
 - One client per install: two running at once both consume slots and bells.

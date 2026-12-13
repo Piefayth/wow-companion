@@ -36,6 +36,9 @@ impl Engine for Codex {
             "baseInstructions":base, "config":{"project_doc_max_bytes":0},
             "cwd":wow_companion_settings::home(), "model":turn.model
         });
+        if let Some(servers) = turn.drafts.take() {
+            thread["config"]["mcp_servers"] = servers;
+        }
         if let Some(id) = &turn.state.thread {
             thread["threadId"] = json!(id);
             thread["excludeTurns"] = json!(true);
@@ -301,7 +304,7 @@ impl Stream {
                 (!done || url.is_some() || !query.is_empty()).then(||
                     (Tool::Web, url.map(d::fetch).unwrap_or_else(|| d::web(query))))
             }
-            "mcpToolCall" => Some((Tool::Other, d::other(&format!("{}__{}", field("server"), field("tool"))))),
+            "mcpToolCall" => Some((Tool::Other, d::mcp(field("server"), field("tool")))),
             "collabAgentToolCall" => Some((Tool::Helper, d::helper(&field("tool").replace('_', " ")))),
             _ => None,
         };
@@ -381,6 +384,12 @@ impl Reader for Stream {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_chat_activity() {
+        let line = r#"{"type":"item/started","item":{"type":"mcpToolCall","id":"t","server":"wow_companion","tool":"chat_draft"}}"#;
+        assert_eq!(crate::agent::progress::replay(Codex.stream(), line)[0].caption, "Updating live draft");
+    }
 
     #[test]
     fn panel_is_nullable_in_the_strict_schema() {
@@ -522,6 +531,12 @@ require('readline').createInterface({input:process.stdin}).on('line', line => {
   check.ok(params.baseInstructions.includes('setup ' + round));
   check.equal(params.baseInstructions.includes('tools/preview.py'), round === 1);
   check.equal(params.model, 'gpt-6.2-astra');
+  const {command,args,env} = params.config.mcp_servers.wow_companion;
+  check.equal(command, process.env.WOW_COMPANION_EXE);
+  check.deepEqual(args, ['mcp']);
+  check.equal(env.WOW_COMPANION_SLOT, 'r1');
+  check.equal(env.WOW_COMPANION_LAUNCH, process.env.WOW_COMPANION_LAUNCH);
+  check.equal(env.WOW_COMPANION_SOURCE_EXE, process.env.WOW_COMPANION_SOURCE_EXE);
   return reply({id,result:{thread:{id:'thread-1'}}});
  }
  check.equal(method,'turn/start');
@@ -568,16 +583,23 @@ require('readline').createInterface({input:process.stdin}).on('line', line => {
         }
         let dir = wow_companion_settings::made_dir().unwrap();
         fs::write(dir.join("settings.toml"), "agent_cli_r1 = \"codex\"\nagent_model_r1 = \"gpt-6.2-astra\"\nagent_effort_r1 = \"medium\"").unwrap();
-        for (job, request) in [(1, "first request"), (2, "second request")] {
+        use crate::{ledger, jobs::Sender, message::Line};
+        let session = crate::session::Session { account: None, loads: 0, began: 0, game: None, actions: Default::default() };
+        let outlet = ledger::Outlet { retire: |_,_,_| {}, rewrite: |_,_| Ok(()), post: |_,_| {}, numbered: |_| {} };
+        ledger::open(&session, true, &[], &Default::default(), outlet).unwrap();
+        for (round, request) in [(1, "first request"), (2, "second request")] {
+            let job = ledger::submit(ledger::Submission::Automatic, "r1", Sender::Player, request).unwrap();
+            ledger::begin("r1").unwrap().unwrap();
             wow_companion_settings::Settings::update(|settings| {
-                settings.set("dev_load_r1", if job == 1 { "on" } else { "" });
+                settings.set("dev_load_r1", if round == 1 { "on" } else { "" });
                 Ok(())
             }).unwrap();
             let mut slot = crate::agent::Session::resumed_slot("r1");
-            slot.setup = format!("setup {job}");
+            slot.setup = format!("setup {round}");
             let run = slot.start(job, 0, request, None).unwrap();
             let answer = slot.finish(&run, |_| {}, || false).unwrap().unwrap();
             assert_eq!(answer.say, "hello");
+            ledger::accept(Line::new("r1", "claude", "hello"), job, &[], false, None).unwrap().unwrap();
             crate::runs::finished(job);
         }
         println!("slot completed");

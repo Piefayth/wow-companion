@@ -7,9 +7,8 @@
 //! stdin, `--json-schema` the default's schema, `--conversation` its thread. agy reads an
 //! agent's definition (`.agents/agents/<name>.md`: its tools) and its hooks
 //! (`.agents/hooks.json`, keyed by the agent's name) from a folder given with `--add-dir`:
-//! both are written into the round's own folder (engines\<job>-<round>\), so they act on
-//! this round alone, never on a developer's agy or on an agy the agent starts (which is
-//! given no such folder); the hooks' commands name the round's own copy of the companion's
+//! both live in the slot workspace (a temporary folder for thinking). A developer's
+//! agy gets no such folder. The hooks name the workspace's copy of the companion's
 //! exe (engine.rs) and take what they need as arguments (measured 2026-12-07: both read from
 //! an `--add-dir` folder, on a fresh and a resumed conversation; `agy_for_real` runs them
 //! through the built exe). A hook that fails or outlasts its 5 s is passed over: agy went
@@ -22,11 +21,9 @@
 //!   the schema'd answer; agy adds manage_task beside run_command. The definition gives
 //!   the model these alone (measured: the first call's input fell from 9,333 tokens to
 //!   4,984, though `init` still lists agy's whole catalog), and PreToolUse refuses any
-//!   other tool too, so no browser, MCP or scheduling tool is called by the agent. An
-//!   agent's tools and its body are fixed when its conversation begins (measured: a
-//!   resumed one kept both); a change to TOOLS takes a fresh thread. Unmeasured: whether a
-//!   helper started with invoke_subagent is held to these tools and these hooks.
-//! - Hooks: PreToolUse refuses a tool outside TOOLS and a command started in the
+//!   other tool except the two live drafts on the agent's own MCP server. A change
+//!   to the agent definition takes a fresh thread.
+//! - Hooks: PreToolUse checks the tool and refuses a command started in the
 //!   background (run_command's `IsDaemon`; hook.rs `background` is the default's);
 //!   PreInvocation ends the turn at the step limit (its `invocationNum` counts from 0 in
 //!   each turn, a resumed one too), read back as out of steps; Stop holds an answer once
@@ -40,10 +37,7 @@
 //!   after a thinking time is not started into it (requests.rs).
 //!
 //! What it does differently from `claude -p` (`DIFFERENCES`, said in the log):
-//! - No system prompt that is read afresh: an agent's body is fixed when its thread begins
-//!   (measured), so the rules, the profile and the notes ride in every request's message,
-//!   and a conversation grows by them (about 12k tokens a request with Main's rules and
-//!   this player's profile, 2026-12-07).
+//! - Changed rules and profile blocks ride in the request message.
 //! - No compaction (headless `/compact` reaches the model as words; `agy conversations
 //!   compact` only tidies files on disk) and no size of the conversation reported: a long
 //!   one is started over by hand.
@@ -83,8 +77,7 @@ const TOOLS: [&str; 12] = [
     "finish",
 ];
 const IMPLIED: &str = "manage_task";
-const DIFFERENCES: &str = "the rules, profile and notes ride in every message (no system prompt read afresh), \
-so a conversation grows by them; no compaction and no size reported; no silent-site probe, no streamed \
+const DIFFERENCES: &str = "changed rules, profile and notes ride in messages; no compaction or size reported; no silent-site probe, no streamed \
 reasoning, no --effort; the player's own agy settings and MCP servers still load (src/agent/engine/agy.rs)";
 
 const REFUSED: &str = "Refused: nothing runs in the background here. Your turn is one process that ends \
@@ -113,14 +106,13 @@ impl Engine for Agy {
             .ok_or_else(|| io::Error::other("the agy command is not on PATH: install the Antigravity CLI and sign in"))?;
         let agents = turn.folder.join(".agents");
         fs::create_dir_all(agents.join("agents"))?;
-        fs::write(agents.join("agents").join(format!("{AGENT}.md")), definition())?;
+        fs::write(agents.join("agents").join(format!("{AGENT}.md")), definition(turn.drafts.is_some().then_some(turn.exe)))?;
         fs::write(agents.join("hooks.json"), hooks(&turn.exe.display().to_string(), turn.slot, turn.turns).to_string())?;
         let schema = turn.folder.join("reply.json");
         fs::write(&schema, crate::agent::schema().to_string())?;
         let mut agy = Command::new(program);
         let home = wow_companion_settings::home();
-        // home() as the first --add-dir so agy sets Command Working Directory to it, not to
-        // turn.folder (which is deleted after the round and breaks run_command on resumed turns)
+        // The first --add-dir becomes the command working directory.
         agy.current_dir(&home)
             .args(["--input-format", "stream-json", "--output-format", "stream-json"])
             .arg("--add-dir")
@@ -162,10 +154,12 @@ impl Engine for Agy {
     }
 }
 
-/// The agent's definition: its tools, nothing else (its body would be fixed for the thread).
-fn definition() -> String {
+// 1.5.30 freezes even the server config on resume. Inherit the live process
+// environment and declare only our server, without inheritMcp.
+fn definition(exe: Option<&std::path::Path>) -> String {
     let tools: String = TOOLS.iter().map(|tool| format!("  - {tool}\n")).collect();
-    format!("---\nname: {AGENT}\ndescription: WoW Companion's agent\nmainAgent: true\nsubagent: false\ntools:\n{tools}---\n")
+    let servers = exe.map(|exe| json!([{"name":crate::mcp::SERVER,"command":exe,"args":["mcp"]}])).unwrap_or(json!([]));
+    format!("---\nname: {AGENT}\ndescription: WoW Companion's agent\nmainAgent: true\nsubagent: false\nmcpServers: {servers}\ntools:\n{tools}---\n")
 }
 
 /// The hooks, each this exe's `engine-hook agy ...`.
@@ -233,11 +227,14 @@ fn stdin(turn: &mut Turn) -> io::Result<String> {
 
 /// PreToolUse: a tool not the agent's, and a command in the background, are refused.
 fn tool(call: &Value) -> Value {
-    let name = call.pointer("/toolCall/name").and_then(Value::as_str).unwrap_or_default();
-    if !TOOLS.contains(&name) && name != IMPLIED {
+    let name = call["toolCall"]["name"].as_str().unwrap_or_default();
+    let args = &call["toolCall"]["args"];
+    let field = |key: &str| args[key].as_str().unwrap_or_default();
+    let draft = name == "call_mcp_tool" && crate::mcp::tool(field("ServerName"), field("ToolName")).is_some();
+    if !TOOLS.contains(&name) && name != IMPLIED && !draft {
         return json!({ "decision": "deny", "reason": format!("Refused: {name:?} is not one of your tools here.") });
     }
-    let background = name == "run_command" && call.pointer("/toolCall/args/IsDaemon").and_then(Value::as_bool) == Some(true);
+    let background = name == "run_command" && args["IsDaemon"] == true;
     if background { json!({ "decision": "deny", "reason": REFUSED }) } else { json!({ "decision": "allow" }) }
 }
 
@@ -404,6 +401,7 @@ impl Stream {
                     "search_web" => (Tool::Web, d::web(field("query"))),
                     "read_url_content" => (Tool::Web, d::fetch(field("Url"))),
                     "run_command" => (Tool::Command, d::run(field("toolSummary"), field("CommandLine"))),
+                    "call_mcp_tool" => (Tool::Other, d::mcp(field("ServerName"), field("ToolName"))),
                     "invoke_subagent" => {
                         let role = params["Role"].as_str().filter(|s| !s.is_empty()).unwrap_or(field("TypeName"));
                         (Tool::Helper, d::helper(role))
@@ -424,6 +422,7 @@ mod tests {
     #[test]
     fn tool_parameters_and_incremental_schema_responses() {
         for (name, parameters, expected) in [
+            ("call_mcp_tool", json!({"ServerName":"wow_companion","ToolName":"panel_draft"}), "Updating live panel"),
             ("run_command", json!({"toolSummary":"Git status check","CommandLine":"git diff"}), "Git status check"),
             ("invoke_subagent", json!({"Role":"Codebase Researcher","TypeName":"other"}), "Helper: Codebase Researcher"),
             ("invoke_subagent", json!({"TypeName":"explorer"}), "Helper: explorer"),
@@ -583,8 +582,17 @@ mod tests {
         assert_eq!(other.kind(), io::ErrorKind::Other);
     }
 
-    /// Only a command in the background is refused; an answer is held once while the
-    /// notes are over the cap.
+    #[test]
+    fn only_the_two_draft_calls_pass_the_mcp_dispatcher() {
+        for (server, name, decision) in [
+            ("wow_companion","panel_draft","allow"), ("wow_companion","chat_draft","allow"),
+            ("other","panel_draft","deny"), ("wow_companion","anything_else","deny"),
+        ] {
+            let call = json!({"toolCall":{"name":"call_mcp_tool","args":{"ServerName":server,"ToolName":name}}});
+            assert_eq!(tool(&call)["decision"], decision);
+        }
+    }
+
     #[test]
     fn the_hooks_refuse_the_background_and_hold_an_answer_once() {
         let call = |daemon: bool| json!({ "toolCall": { "name": "run_command", "args": { "CommandLine": "x", "IsDaemon": daemon } } });
@@ -610,7 +618,11 @@ mod tests {
     /// What a round writes to run: the definition's tools and the hooks, each this exe's.
     #[test]
     fn a_round_is_given_its_tools_and_hooks() {
-        let definition = definition();
+        let definition = definition(Some(std::path::Path::new(r"C:\A B\wow-companion.exe")));
+        let servers = definition.lines().find_map(|l| l.strip_prefix("mcpServers: ")).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(servers).unwrap(),
+            json!([{"name":"wow_companion","command":r"C:\A B\wow-companion.exe","args":["mcp"]}]));
+        assert!(!definition.contains("inheritMcp"));
         assert!(definition.starts_with("---\nname: wow-companion\n") && definition.contains("  - finish\n"), "{definition}");
         let hooks = hooks(r"C:\A B\wow-companion.exe", "", "12");
         assert_eq!(hooks[AGENT]["PreInvocation"][0]["command"], r#""C:\A B\wow-companion.exe" engine-hook agy invocation 12"#);
@@ -807,7 +819,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
             let folder = dir.join(format!("round-{turns}"));
             fs::create_dir_all(&folder).unwrap();
             let mut turn = Turn {
-                followups: false,
+                drafts: None,
                 slot: "quick",
                 model: Some("gemini-4-neon-low"),
                 state: &mut Default::default(),

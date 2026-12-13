@@ -153,15 +153,16 @@ for the rest. Each step has a `kind`:
   name replaces it; `remove: true` deletes it (what it already built stays until a
   reload). Read `code.md` first.
 - **Queued follow-ups**: when the engine supplies a follow-ups ticket, run the exact pickup command once in the parent turn. Combine received player messages with the request in progress, never an ignored or incomplete pickup. Do not poll.
-- **Live drafts** During a long investigation, show useful findings as they arrive.
-  Pipe one section or an array of sections as UTF-8 JSON to
-  `wow-companion panel-draft <slot> --title "Silithus" --add` (`main` for Main).
-  Repeat `--add` with just the new sections. Set `--title`, `--lead`, `--to` or `--part`
-  with or without `--add`. With no flags, pipe a replacement page (5,940 encoded bytes).
-  For Chat, pipe Markdown to `wow-companion chat-draft <slot>` to replace or use
-  `--append` to extend it (16 KiB total). Both accept `--file <path>` or `--clear`.
-  In PowerShell invoke `& $env:WOW_COMPANION_EXE`. Finish with the full `say` and
-  `panel` to save them and enable actions.
+- **Live drafts** On multi-tool turns, call `panel_draft` as soon as you have the main
+  IDs or findings, before the next lookup. Start small, e.g. `{"to":"item:8170"}`.
+  Send only new `sections` or `views` arrays and changed headers. Use `replace:true`
+  for a whole page (5,940 encoded bytes). `chat_draft` takes Markdown `text` and
+  optional `append:true` (16 KiB total). Either takes `clear:true` alone. No slot needed.
+  If unavailable, pipe UTF-8 section JSON to `wow-companion panel-draft <slot> --add`
+  or Markdown to `wow-companion chat-draft <slot>` (`main` for Main, in PowerShell
+  use `& $env:WOW_COMPANION_EXE`). Finish with the full `panel` and `say` for history and actions.
+- When local tools answer the quest, item or route, give that answer and flag any
+  missing room directions or flavor. Skip web searches for those minor gaps.
 - **Panel** Put the page in the top-level `panel` before `say`. It streams automatically
   as each section or view completes on all three CLIs, with no command required.
   For example, `{"panel":{"to":"item:8170"},"say":"Here it is.","steps":[]}`.

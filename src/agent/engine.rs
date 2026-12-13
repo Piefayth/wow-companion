@@ -73,8 +73,8 @@ pub(super) struct Turn<'a> {
     pub(super) message: &'a str,
     /// a thinking time, not the conversation's own turn
     pub(super) thinking: bool,
-    /// A ledger-owned conversation turn, not a standalone command or a thinking round.
-    pub(super) followups: bool,
+    /// Only live conversation turns can pick up follow-ups and publish drafts.
+    pub(super) drafts: Option<Value>,
     /// the model calls it may make before it ends out of steps
     pub(super) turns: &'a str,
     /// the round's own folder, for what the engine writes to run
@@ -260,6 +260,22 @@ impl Session {
                 std::env::current_exe()?
             };
             let owner = crate::ledger::with_owner(&self.slot, job, Ok)?;
+            let launch = match owner {
+                crate::ledger::RunOwner::Request(attempt) => Some(super::draft::launch(&self.slot, job, attempt)),
+                crate::ledger::RunOwner::Command => None,
+            };
+            // MCP clients may filter the child environment. Linked executables
+            // need the source path to locate this installation.
+            let source = std::env::var_os(wow_companion_settings::SOURCE_EXE).map(PathBuf::from)
+                .map_or_else(std::env::current_exe, Ok)?;
+            let drafts = launch.as_ref().filter(|_| !thinking).map(|id| serde_json::json!({
+                (crate::mcp::SERVER):{"command":exe,"args":["mcp"],"env":{
+                    (wow_companion_settings::AGENT_SLOT):self.slot,
+                    (super::draft::LAUNCH):id,
+                    (wow_companion_settings::SOURCE_EXE):source,
+                    "LOCALAPPDATA":std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+                }}
+            }));
             let (mut command, stdin) = chosen.engine.start(&mut Turn {
                 slot: &self.slot,
                 model: if thinking && name == DEFAULT.name() && !self.thinking.is_empty() {
@@ -270,14 +286,15 @@ impl Session {
                 appended: &appended,
                 message: &message,
                 thinking,
-                followups: !thinking && matches!(owner, crate::ledger::RunOwner::Request(_)),
+                drafts,
                 turns: super::TURNS,
                 folder,
                 exe: &exe,
             })?;
-            if workspace.is_some() && std::env::var_os(wow_companion_settings::SOURCE_EXE).is_none() {
-                command.env(wow_companion_settings::SOURCE_EXE, std::env::current_exe()?);
-            }
+            command.env(wow_companion_settings::AGENT_SLOT, &self.slot);
+            command.env_remove(super::draft::LAUNCH);
+            if let Some(launch) = launch { command.env(super::draft::LAUNCH, launch); }
+            if workspace.is_some() { command.env(wow_companion_settings::SOURCE_EXE, source); }
             let phase = match then {
                 Some(said) => Phase::Thinking { then: said.to_owned() },
                 None => Phase::Turn(state),

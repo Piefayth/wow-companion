@@ -21,6 +21,7 @@ mod restart;
 mod install;
 mod jobs;
 mod ledger;
+mod mcp;
 mod inbox;
 mod message;
 mod savedvars;

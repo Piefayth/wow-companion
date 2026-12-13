@@ -76,8 +76,16 @@ pub(super) fn helper(role: &str) -> String {
     if role.is_empty() { "Helper".into() } else { format!("Helper: {role}") }
 }
 
+pub(super) fn mcp(server: &str, tool: &str) -> String {
+    match crate::mcp::tool(server, tool) {
+        Some(super::draft::Panel) => "Updating live panel".into(),
+        Some(super::draft::Chat) => "Updating live draft".into(),
+        None => other(&format!("{server} / {tool}")),
+    }
+}
+
 pub(super) fn other(name: &str) -> String {
-    let name = name.strip_prefix("mcp__").unwrap_or(name).replace("__", " / ");
+    let name = name.replace("__", " / ");
     let name = short(&name).replace('_', " ");
     if name.is_empty() { "Using a tool".into() } else { format!("Using {name}") }
 }
@@ -238,6 +246,13 @@ mod tests {
         assert_eq!(file("addon/Link/Map.lua"), "Link/Map.lua");
         assert_eq!(edits(["a/Stream.lua", "b/Link.lua"].into_iter()), "Editing Stream.lua, Link.lua");
         assert_eq!(edits(["a/Stream.lua", "b/Link.lua", "c"].into_iter()), "Editing Stream.lua (+2)");
-        assert_eq!(other("mcp__docs__read_page"), "Using docs / read page");
+        assert_eq!(mcp("docs", "read_page"), "Using docs / read page");
+    }
+
+    #[test]
+    fn live_drafts_are_named_only_for_our_server() {
+        assert_eq!(mcp("wow_companion", "panel_draft"), "Updating live panel");
+        assert_eq!(mcp("wow_companion", "chat_draft"), "Updating live draft");
+        assert_eq!(mcp("other", "chat_draft"), "Using other / chat draft");
     }
 }
