@@ -110,7 +110,7 @@ local function closeDrawer(t, live)
 			t.motion:Finish(f.times[i])
 		end
 		t.motion:Finish(f.thought)
-		f.total, f.shown, f.round, f.full = nil, nil, nil, nil
+		f.total, f.shown, f.round, f.full, f.elapsed = nil, nil, nil, nil, nil
 		give(t.pool.drawer, f)
 		live.drawer = nil
 	end
@@ -1217,11 +1217,26 @@ local function drawer(t, pitch)
 	end)
 end
 
+-- Advance helper clocks on the existing chat refresh. Never publish a frame
+-- or start a layout animation just to change a timestamp.
+local function helperTimes(live)
+	local v, f = live.view, live.drawer
+	if not f or not live.expanded or not v or v.phase >= 6 or v.active_helpers == 0 then return end
+	local elapsed = math.floor((GetTime() * 1000 - v.received) / 1000)
+	if f.elapsed == elapsed then return end
+	f.elapsed = elapsed
+	for i, step in ipairs(v.steps) do
+		if step.tool == 6 and step.status == 1 then
+			f.times[i]:SetText("|cffddbb84" .. (step.secs + elapsed) .. "s|r")
+		end
+	end
+end
+
 local function paintDetails(t, live)
 	local v, line = live.details, live.line
 	local current = live.view
-	local event = current and current.tool_event
-	local parallel = event == 1 and current.active_tools > 1
+	local event = current and (current.phase == 3 and 1 or current.tool_event)
+	local parallel = event == 1 and current.active_tools > 1 and current.active_helpers == 0
 	local tag = parallel and ("(+" .. (current.active_tools - 1) .. ")  ")
 	local headline = current and statusText(event, live.detail, tag, current.phase) or display(live.detail)
 	if not v then
@@ -1249,7 +1264,9 @@ local function paintDetails(t, live)
 		elseif event and event > 0 then
 			headline = thought ~= "" and statusText(0, thought) or "|cffcda86aRecent steps|r"
 		end
-		if total > shown then headline = "|cff909cad+" .. (total - shown) .. " earlier|r    " .. headline end
+		if total > shown then
+			headline = "|cff909cad+" .. (total - shown) .. (v.active_tools and v.active_tools > shown and " more" or " earlier") .. "|r    " .. headline
+		end
 	end
 	line.fs:SetText(headline)
 	if not live.expanded then return end
@@ -1277,24 +1294,33 @@ local function paintDetails(t, live)
 			-- A superseded preview is history, not proof a tool is still running.
 			local running = step.status == 1
 			local timed = step.secs > 0 and (step.secs .. "s") or "<1s"
-			local stale = running and current ~= v
+			local stale = running and (current ~= v or current.phase >= 6)
 			local time = running and (stale and "Last seen" or "Live") or timed
 			stamp:SetText((running and not stale and "|cffddbb84" or "|cff909cad") .. time .. "|r")
-			fs:SetText(statusText(stale and 0 or step.status, step.label))
-			if i <= added then
+			local previous = continuing and fs:GetText()
+			local text = step.label
+			if step.tool == 6 then
+				local badge = step.id and ("#" .. step.id) or "Helper"
+				text = badge .. "  " .. text .. (step.child and (" · " .. step.child) or "")
+			end
+			fs:SetText((step.tool == 6 and "    " or "") .. statusText(stale and 0 or step.status, text))
+			if step.tool == 6 then
+				t.motion:Reveal(fs, previous)
+			elseif i <= added then
 				t.motion:Reveal(fs)
 				t.motion:Reveal(stamp)
 			end
 		end
 	end
-	-- Growth reveals new rows below. Only displaced rows scroll the track.
+	-- A pinned helper must stay put when a parent tool enters the drawer.
 	local displaced = continuing and added - (shown - f.shown) or 0
-	if not continuing then
+	if not continuing or current and current.active_helpers > 0 then
 		t.motion:Roll(nil)
 	elseif displaced > 0 and f:IsVisible() then
 		t.motion:Roll(f.track, displaced * pitch, (BUFFER - shown) * pitch)
 	end
-	f.total, f.shown, f.round = total, shown, v.round
+	f.total, f.shown, f.round, f.elapsed = total, shown, v.round, nil
+	helperTimes(live)
 	local full = 2 * STATUS_GAP + math.max(1, shown) * pitch - STEP_GAP
 	if f.full ~= full then
 		f.full = full
@@ -1335,7 +1361,7 @@ function Transcript:SetLive(live, detail, header, text, omitted, view, details)
 	text = text or ""
 	local bodyChanged = text ~= live.text or omitted ~= live.omitted
 	local activityChanged = details ~= live.details or view ~= live.view or detail ~= live.detail
-	if not bodyChanged and not activityChanged then return end
+	if not bodyChanged and not activityChanged then return helperTimes(live) end
 	local drawer = live.drawer
 	if activityChanged then
 		local reserve = live.line.reserve

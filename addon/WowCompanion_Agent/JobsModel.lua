@@ -193,6 +193,7 @@ function M:Preview(view)
 		or job.details and view.round == job.details.round and view.revision < job.details.revision then return false end
 	if reply and view.round > reply.round then job.reply = nil end
 	job.round, job.revision = view.round, view.revision
+	view.received = self.deps.now()
 	self.views[slot] = view
 	-- The headline expires when Mail overtakes a preview. The last set
 	-- of steps belongs to this attempt, not to a particular phase.

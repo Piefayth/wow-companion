@@ -24,7 +24,7 @@ fn describe(id: &str, name: &str, input: &Value, progress: &mut dyn FnMut(Progre
         }
         "Agent" | "Task" => {
             let role = input["description"].as_str().filter(|s| !s.is_empty()).unwrap_or(field("subagent_type"));
-            (Tool::Helper, d::helper(role))
+            return d::helper(id, role, progress)
         }
         _ => (Tool::Other, match name.strip_prefix("mcp__").and_then(|s| s.split_once("__")) {
             Some((server, tool)) => d::mcp(server, tool),
@@ -173,7 +173,9 @@ impl Reader for Stream {
             }
             return;
         };
-        if !event["parent_tool_use_id"].is_null() { return }
+        // Child deltas, results and messages never touch the parent's parser.
+        let parent = &event["parent_tool_use_id"];
+        if !parent.is_null() && (event["type"] != "assistant" || !parent.is_string()) { return }
         match (event.get("type").and_then(Value::as_str), event.get("subtype").and_then(Value::as_str)) {
             (Some("system"), Some("init")) => {
                 progress(Progress::Ready);
@@ -185,15 +187,30 @@ impl Reader for Stream {
             (Some("system"), Some("thinking_tokens")) => {
                 if !matches!(&self.block, Some((_, Block::Summary(text))) if !text.is_empty()) {
                     if let Some(n) = event["estimated_tokens"].as_u64() {
-                        progress(Progress::Thinking(&format!("~{n} tokens")));
+                        progress(Progress::Thinking(&format!("Estimated {n} tokens")));
                     }
                 }
+            }
+            (Some("system"), Some("task_progress")) => {
+                if let (Some(id), Some(summary)) = (event["tool_use_id"].as_str(), event["summary"].as_str()) {
+                    d::child_summary(id, summary, progress);
+                }
+            }
+            (Some("system"), Some("task_notification")) => {
+                let Some(id) = event["tool_use_id"].as_str() else { return };
+                let failed = match event["status"].as_str() {
+                    Some("completed") => false,
+                    Some("failed" | "stopped") => true,
+                    _ => return,
+                };
+                let secs = event["usage"]["duration_ms"].as_u64().map(|ms| (ms / 1000).min(u16::MAX.into()) as u16);
+                progress(Progress::End { id, failed, secs });
             }
             (Some("stream_event"), _) => self.partial(&event["event"], progress),
             (Some("user"), _) => {
                 for part in event["message"]["content"].as_array().into_iter().flatten() {
                     if let Some(id) = part["tool_use_id"].as_str() {
-                        progress(Progress::End { id, failed: part["is_error"] == true });
+                        progress(Progress::End { id, failed: part["is_error"] == true, secs: None });
                     }
                 }
             }
@@ -205,7 +222,7 @@ impl Reader for Stream {
                 progress(Progress::Compacted(count("post_tokens")));
             }
             (Some("assistant"), _) => {
-                if let Some(usage) = event.pointer("/message/usage") {
+                if parent.is_null() && let Some(usage) = event.pointer("/message/usage") {
                     let count = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
                     self.size = Some(count("input_tokens") + count("cache_read_input_tokens") + count("cache_creation_input_tokens"));
                 }
@@ -214,10 +231,16 @@ impl Reader for Stream {
                     match part.get("type").and_then(Value::as_str) {
                         Some("tool_use") => {
                             if let (Some(id), Some(name)) = (part["id"].as_str(), part["name"].as_str()) {
-                                describe(id, name, &part["input"], progress);
+                                if let Some(parent) = parent.as_str() {
+                                    describe(id, name, &part["input"], &mut |fact| {
+                                        if let Progress::Start { label, .. } = fact { progress(Progress::Child { id: parent, label }); }
+                                    });
+                                } else {
+                                    describe(id, name, &part["input"], progress);
+                                }
                             }
                         }
-                        Some("text") => {
+                        Some("text") if parent.is_null() => {
                             if let Some(text) = part["text"].as_str() {
                                 progress(Progress::Commentary(text));
                             }
@@ -273,6 +296,28 @@ impl Reader for Stream {
 mod tests {
     use super::*;
     use crate::agent::engine::{Answer, DEFAULT, read_stream};
+
+    #[test]
+    fn parallel_helpers_keep_nested_tools_out_of_the_answer() {
+        let v = crate::agent::progress::replay(DEFAULT.stream(), r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Agent","id":"a","input":{"subagent_type":"Scout","prompt":"private"}},{"type":"tool_use","name":"Task","id":"b","input":{"description":"Review"}}]}}
+{"type":"assistant","parent_tool_use_id":"a","message":{"content":[{"type":"text","text":"private"},{"type":"tool_use","id":"c","name":"Read","input":{"file_path":"private/BookMap.lua"}}]}}
+{"type":"assistant","parent_tool_use_id":"b","message":{"content":[{"type":"tool_use","id":"d","name":"Bash","input":{"command":"git status --token private","description":"Check changes"}}]}}
+{"type":"system","subtype":"task_notification","tool_use_id":"b","status":"failed","usage":{"duration_ms":8901},"summary":"private"}
+{"type":"user","message":{"content":[{"tool_use_id":"b"}]}}
+{"type":"system","subtype":"task_progress","tool_use_id":"a","summary":"Checking routes"}
+{"type":"system","subtype":"task_progress","tool_use_id":"a","summary":"Bearer private"}
+{"type":"user","message":{"content":[{"tool_use_id":"a"}]}}"#);
+        assert!(!format!("{v:?}").contains("private"));
+        assert_eq!((v[2].total_steps, v[2].active_helpers), (2, 2));
+        assert_eq!(v[2].steps[0].helper.as_ref().unwrap().child, "Check changes");
+        let scout = &v[2].steps[1];
+        assert_eq!(scout.label, "Scout");
+        assert_eq!(scout.helper.as_ref().unwrap().child, "Reading BookMap.lua");
+        assert_eq!(v[3].steps[0].helper, scout.helper);
+        assert_eq!((v[4].active_helpers, v[4].steps[1].secs, v[4].steps[1].status), (1, 8, crate::stream::Status::Failed));
+        assert_eq!((v[7].active_helpers, v[7].steps[0].status), (0, crate::stream::Status::Done));
+        assert_eq!(v[7].steps[0].helper.as_ref().unwrap().child, "Checking routes");
+    }
 
     #[test]
     fn native_panel_activity() {
@@ -367,7 +412,7 @@ mod tests {
         ];
         let v = crate::agent::progress::replay(Box::new(Stream::new()), &lines.map(|l| l.to_string()).join("\n"));
         assert!(!format!("{v:?}").contains("private"));
-        assert_eq!(v[0].detail, "~234 tokens");
+        assert_eq!(v[0].detail, "Estimated 234 tokens");
         assert!(v[1].detail.is_empty());
         assert_eq!(v[2].detail, "public");
         assert_eq!(v[4].detail, "comment");

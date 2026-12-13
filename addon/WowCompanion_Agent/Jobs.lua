@@ -173,7 +173,7 @@ ticker:SetScript("OnUpdate", function(_, dt)
 end)
 
 -- Activity and chat advance independently, even during a tool call.
-local phases = { [0] = "Starting", "Thinking", "Working", "Helper", "Writing", "Compacting", "Continuing", "Finishing", "Problem" }
+local phases = { [0] = "Starting", "Thinking", "Working", "Working", "Writing", "Compacting", "Continuing", "Finishing", "Problem" }
 
 local function caption(slot, text)
 	if WC.Panel and WC.Panel.SetRunCaption then WC.Panel.SetRunCaption(slot, text) end
@@ -196,10 +196,21 @@ function WC.Jobs.PaintPreview(slot)
 	end
 	local age = WC.Jobs.Age(live.since)
 	local parts = { live.header, age .. "s", v.phase == 2 and v.caption == "Activity" and "Activity" or phases[v.phase] }
-	if v.active_tools > 0 then parts[#parts + 1] = v.active_tools .. " active" end
-	if v.total_steps > 0 then parts[#parts + 1] = v.total_steps .. (v.total_steps == 1 and " step" or " steps") end
-	if v.active_helpers > 0 then parts[#parts + 1] = v.active_helpers .. (v.active_helpers == 1 and " helper" or " helpers") end
 	local detail = v.detail ~= "" and v.detail or v.caption
+	if v.active_helpers > 0 and v.phase < 6 then
+		local count = v.active_helpers .. (v.active_helpers == 1 and " helper" or " helpers")
+		if v.phase == 3 then
+			parts[3] = count .. " working"
+			local step = v.steps[1]
+			if step and step.tool == 6 and step.status == 1 then
+				detail = step.label .. (step.child and (" · " .. step.child) or "")
+			end
+		else
+			parts[4] = count
+		end
+	end
+	if v.active_tools > v.active_helpers and v.phase < 6 then parts[#parts + 1] = v.active_tools .. " active" end
+	if v.total_steps > 0 then parts[#parts + 1] = v.total_steps .. (v.total_steps == 1 and " step" or " steps") end
 	t:SetLive(live, detail, table.concat(parts, "  ·  "), body, reply and reply.omitted, v, details)
 	caption(slot, v.caption)
 end

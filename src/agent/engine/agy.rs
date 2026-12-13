@@ -201,7 +201,7 @@ fn stable_appended(text: &str) -> String {
 /// The round's text as agy's one stdin line. On a fresh conversation, sends the full
 /// rules and appended context; on resumed turns, only resends whichever block actually
 /// changed (tracked by hash per slot/thread, committed only after the round succeeds) so
-/// the thread does not grow by ~12k tokens on every turn. Ephemeral thinking rounds never
+/// the thread does not grow by about 12k tokens on every turn. Ephemeral thinking rounds never
 /// read or touch the conversation's hash stamp.
 fn stdin(turn: &mut Turn) -> io::Result<String> {
     let rules = format!("{}\n\nFor run_command use toolSummary if available. Otherwise, in CommandLine: {}",
@@ -270,6 +270,7 @@ fn stop(call: &Value, over: Option<String>) -> Value {
 
 #[derive(Default)]
 struct Stream {
+    root: Option<String>,
     response_id: String,
     response: Response,
     result: Option<Value>,
@@ -317,8 +318,18 @@ impl Reader for Stream {
             }
             return;
         };
-        match event.get("event").and_then(Value::as_str) {
-            Some("init") => progress(Progress::Ready),
+        let kind = event["event"].as_str();
+        let conversation = match kind {
+            Some("step_update") => &event["step_update"]["conversation_id"],
+            Some("result") => &event["result"]["conversation_id"],
+            _ => &event["conversation_id"],
+        };
+        if let (Some(root), Some(id)) = (&self.root, conversation.as_str()) && root != id { return }
+        match kind {
+            Some("init") => {
+                self.root = conversation.as_str().map(str::to_owned);
+                progress(Progress::Ready);
+            }
             Some("step_update") => self.step(&event["step_update"], progress),
             Some("result") => {
                 let result = event["result"].take();
@@ -390,7 +401,10 @@ impl Stream {
                 self.response.feed(text, progress);
             }
             Some("finish") if done => progress(Progress::Finishing(None)),
-            Some("tool") if done => progress(Progress::End { id, failed: step["is_error"] == true }),
+            Some("tool") if done => {
+                let secs = step["duration_seconds"].as_f64().filter(|s| *s >= 0.0).map(|s| s as u16);
+                progress(Progress::End { id, failed: step["is_error"] == true, secs });
+            }
             Some("tool") => {
                 let info = &step["tool_info"];
                 let params = &info["parameters"];
@@ -411,8 +425,11 @@ impl Stream {
                     "call_mcp_tool" => (Tool::Other, d::mcp(field("ServerName"), field("ToolName"))),
                     "invoke_subagent" => {
                         let role = params["Role"].as_str().filter(|s| !s.is_empty()).unwrap_or(field("TypeName"));
-                        (Tool::Helper, d::helper(role))
+                        d::helper(id, role, progress);
+                        return d::child_summary(id, field("toolSummary"), progress)
                     }
+                    "manage_subagents" => (Tool::Other, "Managing helpers".into()),
+                    "send_message" => (Tool::Other, "Sending a message".into()),
                     _ => (Tool::Other, d::other(name)),
                 };
                 progress(Progress::Start { id, tool, label: label.trim_end(), row: None });
@@ -496,6 +513,26 @@ mod tests {
             step("ACTIVE", PANEL_FIRST), step("ACTIVE", PANEL_REST), step("DONE", &text),
             json!({"event":"result","result":{"conversation_id":"t","status":"SUCCESS","structured_output":answer}}),
         ]);
+    }
+
+    #[test]
+    fn parallel_subagents_use_invocation_duration_and_isolate_other_conversations() {
+        let v = crate::agent::progress::replay(Agy.stream(), r#"{"event":"init","conversation_id":"p"}
+{"event":"step_update","step_update":{"conversation_id":"p","step_index":1,"state":"ACTIVE","step_type":"tool","tool_name":"invoke_subagent","tool_info":{"parameters":{"Role":"Research","Prompt":"private","toolSummary":"Checking routes"}}}}
+{"event":"step_update","step_update":{"conversation_id":"p","step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"invoke_subagent","tool_info":{"parameters":{"TypeName":"Scout"}}}}
+{"event":"step_update","step_update":{"conversation_id":"p","step_index":3,"state":"ACTIVE","step_type":"tool","tool_name":"manage_subagents"}}
+{"event":"step_update","step_update":{"conversation_id":"p","step_index":4,"state":"ACTIVE","step_type":"tool","tool_name":"send_message","tool_info":{"parameters":{"Message":"private"}}}}
+{"event":"step_update","step_update":{"conversation_id":"child","step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"{\"say\":\"private\"}"}}
+{"event":"step_update","step_update":{"conversation_id":"p","step_index":1,"state":"DONE","step_type":"tool","is_error":true,"duration_seconds":12.25}}
+{"event":"step_update","step_update":{"conversation_id":"p","step_index":2,"state":"DONE","step_type":"tool","duration_seconds":3.9}}"#);
+        assert!(!format!("{v:?}").contains("private"));
+        assert_eq!((v[5].active_helpers, v[5].active_tools), (2, 4));
+        assert_eq!((v[5].steps[0].label.as_str(), v[5].steps[1].label.as_str()), ("Scout", "Research"));
+        assert_eq!(v[5].steps[1].helper.as_ref().unwrap().child, "Checking routes");
+        assert_eq!(v[6].active_helpers, 1);
+        assert_eq!(v[7].active_helpers, 0);
+        assert_eq!((v[7].steps[2].secs, v[7].steps[3].secs), (3, 12));
+        assert_eq!(v[7].steps[3].status, crate::stream::Status::Failed);
     }
 
     #[test]

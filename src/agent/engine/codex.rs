@@ -1,5 +1,5 @@
 //! One stdio Codex app-server per round. The driver owns input until the turn ends.
-//! Replay reads only that thread and turn, never sends another request.
+//! Only the requested thread can answer. Its children can supply public tool labels.
 
 use std::{fs, io::{self, Write}, process::Command};
 
@@ -102,6 +102,7 @@ fn drive(mut config: Value, mut writer: impl Write, rx: std::sync::mpsc::Receive
     send(json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"wow_companion","version":env!("CARGO_PKG_VERSION")}}}))?;
     let mut thread = String::new();
     let mut turn = String::new();
+    let mut children = std::collections::HashSet::<String>::new();
     let mut offered = None;
     let tick = Duration::from_millis(250);
     let mut next = Instant::now();
@@ -130,7 +131,30 @@ fn drive(mut config: Value, mut writer: impl Write, rx: std::sync::mpsc::Receive
                 continue
             }
             let p = &event["params"];
-            if turn.is_empty() || p["threadId"] != thread { continue }
+            if turn.is_empty() { continue }
+            if method == "thread/started" && p["thread"]["parentThreadId"] == thread {
+                let child = &p["thread"];
+                if let Some(id) = child["id"].as_str() {
+                    children.insert(id.into());
+                    println!("{}", json!({"type":method,"threadId":id,"role":child["agentRole"]}));
+                }
+            }
+            if p["threadId"] != thread {
+                if let Some(id) = p["threadId"].as_str().filter(|id| children.contains(*id)) {
+                    match method {
+                        "item/started" | "item/completed" => {
+                            Stream::tool(&p["item"], method == "item/completed", &mut |fact| {
+                                if let Progress::Start { label, .. } = fact {
+                                    println!("{}", json!({"type":"child/tool","threadId":id,"label":label}));
+                                }
+                            });
+                        }
+                        "turn/completed" => println!("{}", json!({"type":"child/end","threadId":id,"status":p["turn"]["status"]})),
+                        _ => {}
+                    }
+                }
+                continue
+            }
             if method == "turn/completed" {
                 if p["turn"]["id"] != turn { continue }
                 println!("{}",json!({"type":"turn/completed","turn":{
@@ -141,12 +165,19 @@ fn drive(mut config: Value, mut writer: impl Write, rx: std::sync::mpsc::Receive
             match method {
                 "item/started" | "item/completed" => {
                     let item = &p["item"];
-                    // Keep only the public summary and fields the reader uses;
-                    // not tool results, diffs, hidden reasoning or user text.
+                    // Never persist delegation prompts or agents' messages.
                     if let Some(fields) = item.as_object().filter(|_| item["type"] != "userMessage") {
                         let mut kept = serde_json::Map::new();
-                        for key in ["type","id","phase","summary","command","query","status","exitCode","tool","server"] {
+                        for key in ["type","id","phase","summary","command","query","status","exitCode","tool","server",
+                                    "kind","agentThreadId","agentPath","receiverThreadIds"] {
                             if let Some(value) = fields.get(key) { kept.insert(key.to_owned(), value.clone()); }
+                        }
+                        if let Some(states) = item["agentsStates"].as_object() {
+                            kept.insert("agentsStates".into(), states.iter()
+                                .map(|(id, state)| (id.clone(), json!({"status":state["status"]}))).collect());
+                        }
+                        if matches!(item["type"].as_str(), Some("collabAgentToolCall" | "subAgentActivity")) {
+                            children.extend(receivers(item).map(str::to_owned));
                         }
                         if item["type"] == "agentMessage" { kept.insert("text".into(), item["text"].clone()); }
                         if let Some(files) = item["changes"].as_array() {
@@ -260,6 +291,48 @@ fn is_quota_error(text: &str) -> bool {
         || has_http_429(&lower)
 }
 
+fn receivers(item: &Value) -> impl Iterator<Item = &str> {
+    item["receiverThreadIds"].as_array().into_iter().flatten().filter_map(Value::as_str)
+        .chain(item["agentThreadId"].as_str())
+}
+
+fn collaboration(item: &Value, done: bool, progress: &mut dyn FnMut(Progress)) {
+    if item["type"] == "subAgentActivity" {
+        let Some(id) = item["agentThreadId"].as_str() else { return };
+        match item["kind"].as_str() {
+            Some("started") => d::helper(id, &d::file(item["agentPath"].as_str().unwrap_or("")), progress),
+            Some("completed" | "interrupted") => progress(Progress::End { id, failed: item["kind"] == "interrupted", secs: None }),
+            _ => {}
+        }
+        return
+    }
+    // A spawn RPC can complete while the receiver is still running. Wait,
+    // list and message calls are snapshots of those same receivers.
+    let states = item["agentsStates"].as_object();
+    if item["tool"] == "spawnAgent" {
+        let failed = matches!(item["status"].as_str(), Some("failed" | "interrupted"));
+        let missing = receivers(item).next().is_none();
+        if missing && !done { progress(Progress::Commentary("Starting a helper")); }
+        let rejected = item["id"].as_str().filter(|_| failed && missing);
+        for id in receivers(item).chain(rejected) {
+            if !failed && matches!(item["agentsStates"][id]["status"].as_str(), Some("pendingInit" | "running")) { continue }
+            d::helper(id, "", progress);
+            if failed { progress(Progress::End { id, failed: true, secs: None }); }
+        }
+        if failed { return }
+    }
+    if let Some(states) = states {
+        for (id, state) in states {
+            match state["status"].as_str() {
+                Some("pendingInit" | "running") => d::helper(id, "", progress),
+                Some("completed" | "interrupted" | "errored" | "shutdown" | "notFound") =>
+                    progress(Progress::End { id, failed: state["status"] != "completed", secs: None }),
+                _ => {}
+            }
+        }
+    }
+}
+
 impl Stream {
     fn item(&mut self, item: &Value, done: bool, progress: &mut dyn FnMut(Progress)) {
         let field = |key: &str| item[key].as_str().unwrap_or("");
@@ -278,19 +351,21 @@ impl Stream {
                     if done { self.message = item["text"].as_str().map(str::to_owned); }
                     Say::snapshot(text, done, progress);
                 }
-                return;
             }
             "reasoning" => {
                 if let Some(text) = item["summary"].as_array().and_then(|a| a.last()).and_then(Value::as_str) {
                     progress(Progress::Thinking(text));
                 }
-                return
             }
-            _ => {}
+            "collabAgentToolCall" | "subAgentActivity" => collaboration(item, done, progress),
+            _ => Self::tool(item, done, progress),
         }
+    }
 
+    fn tool(item: &Value, done: bool, progress: &mut dyn FnMut(Progress)) {
+        let field = |key: &str| item[key].as_str().unwrap_or("");
         let Some(id) = item["id"].as_str() else { return };
-        let action = match kind {
+        let action = match field("type") {
             "commandExecution" => {
                 let (purpose, script) = d::annotated(field("command"));
                 if !done || !field("command").is_empty() {
@@ -309,7 +384,6 @@ impl Stream {
                     (Tool::Web, url.map(d::fetch).unwrap_or_else(|| d::web(query))))
             }
             "mcpToolCall" => Some((Tool::Other, d::mcp(field("server"), field("tool")))),
-            "collabAgentToolCall" => Some((Tool::Helper, d::helper(&field("tool").replace('_', " ")))),
             _ => None,
         };
         if let Some((tool, label)) = action {
@@ -317,7 +391,7 @@ impl Stream {
         }
         if done {
             let failed = matches!(field("status"), "failed" | "declined") || item["exitCode"].as_i64().is_some_and(|n| n != 0);
-            progress(Progress::End { id, failed });
+            progress(Progress::End { id, failed, secs: None });
         }
     }
 }
@@ -338,6 +412,14 @@ impl Reader for Stream {
             Some("thread/ready") => {
                 self.thread = event["threadId"].as_str().map(str::to_owned);
                 progress(Progress::Ready);
+            }
+            Some("thread/started" | "child/tool" | "child/end") => {
+                let Some(id) = event["threadId"].as_str() else { return };
+                match event["type"].as_str() {
+                    Some("thread/started") => d::helper(id, event["role"].as_str().unwrap_or(""), progress),
+                    Some("child/tool") => if let Some(label) = event["label"].as_str() { progress(Progress::Child { id, label }); },
+                    _ => progress(Progress::End { id, failed: event["status"] != "completed", secs: None }),
+                }
             }
             Some("item/started") => self.item(item, false, progress),
             Some("item/completed") => self.item(item, true, progress),
@@ -388,6 +470,29 @@ impl Reader for Stream {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parallel_threads_survive_spawn_completion_and_coordination() {
+        let v = crate::agent::progress::replay(Codex.stream(), r#"{"type":"item/started","item":{"type":"collabAgentToolCall","tool":"spawnAgent","id":"r1","receiverThreadIds":[],"prompt":"private"}}
+{"type":"thread/started","threadId":"a","role":"Scout"}
+{"type":"item/completed","item":{"type":"collabAgentToolCall","tool":"spawnAgent","id":"r1","status":"completed","receiverThreadIds":["a"],"agentsStates":{"a":{"status":"running"}}}}
+{"type":"item/completed","item":{"type":"subAgentActivity","kind":"started","agentPath":"/root/review","agentThreadId":"b"}}
+{"type":"child/tool","threadId":"b","label":"Reading Map.lua"}
+{"type":"item/started","item":{"type":"collabAgentToolCall","tool":"wait","id":"r2","receiverThreadIds":["a","b"],"agentsStates":{"b":{"status":"running"}}}}
+{"type":"item/completed","item":{"type":"collabAgentToolCall","tool":"wait","id":"r2","status":"completed","agentsStates":{"a":{"status":"errored","message":"private"},"b":{"status":"running"}}}}
+{"type":"child/end","threadId":"b","status":"completed"}
+{"type":"item/completed","item":{"type":"subAgentActivity","kind":"completed","agentThreadId":"b"}}
+{"type":"item/completed","item":{"type":"collabAgentToolCall","tool":"spawnAgent","id":"r3","status":"failed","receiverThreadIds":[]}}"#);
+        assert!(!format!("{v:?}").contains("private"));
+        assert_eq!(v[2].steps[0].label, "Scout");
+        assert_eq!((v[5].total_steps, v[5].active_helpers), (2, 2));
+        assert_eq!(v[5].steps[0].label, "review");
+        assert_eq!(v[6].steps[0].helper.as_ref().unwrap().child, "Reading Map.lua");
+        assert_eq!(v[6].active_helpers, 1);
+        assert_eq!(v[6].steps[1].status, crate::stream::Status::Failed);
+        assert_eq!((v[8].total_steps, v[8].active_helpers), (2, 0));
+        assert_eq!(v[9].steps[0].status, crate::stream::Status::Failed);
+    }
 
     #[test]
     fn native_chat_activity() {
@@ -588,6 +693,12 @@ require('readline').createInterface({input:process.stdin}).on('line', line => {
  for (const obj of [schema, schema.properties.steps.items])
    check.deepEqual(obj.required.sort(), Object.keys(obj.properties).sort());
  reply({id,result:{turn:{id:'t'}}});
+ const item = (threadId, item) => reply({method:'item/started',params:{threadId,turnId:'t',item}});
+ item('thread-1',{id:'call',type:'collabAgentToolCall',tool:'spawnAgent',receiverThreadIds:['child'],prompt:'private'});
+ item('other',{id:'unrelated',type:'commandExecution',command:'git status'});
+ item('child',{id:'edit',type:'fileChange',changes:[{path:'private/Atlas/Map.lua',diff:'private'}]});
+ item('child',{id:'text',type:'agentMessage',text:'private',phase:'commentary'});
+ reply({method:'turn/completed',params:{threadId:'child',turn:{id:'t',status:'failed'}}});
  reply({method:'item/completed',params:{threadId:'thread-1',turnId:'t',item:{type:'agentMessage',text:JSON.stringify({say:'hello',steps:[]})}}});
  reply({method:'turn/completed',params:{threadId:'thread-1',turn:{id:'t',status:'completed'}}});
 });
@@ -639,7 +750,13 @@ require('readline').createInterface({input:process.stdin}).on('line', line => {
             let mut slot = crate::agent::Session::resumed_slot("r1");
             slot.setup = format!("setup {round}");
             let run = slot.start(job, 0, request, None).unwrap();
-            let answer = slot.finish(&run, |_| {}, || false).unwrap().unwrap();
+            let mut labels = Vec::new();
+            let answer = slot.finish(&run, |fact| match fact {
+                Progress::Child { label, .. } | Progress::Commentary(label) => labels.push(label.to_owned()),
+                Progress::End { id: "child", failed: true, .. } => labels.push("failed".into()),
+                _ => {}
+            }, || false).unwrap().unwrap();
+            assert_eq!(labels, ["Editing Atlas/Map.lua", "failed"]);
             assert_eq!(answer.say, "hello");
             ledger::accept(Line::new("r1", "claude", "hello"), job, &[], false, None).unwrap().unwrap();
             crate::runs::finished(job);

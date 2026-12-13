@@ -124,7 +124,19 @@ local function records(body, e, check)
 				assert(tool >= 1 and tool <= 7 and status >= 1 and status <= 3 and len >= 1 and len <= 64)
 				assert((status == 1) == (j <= v.active_tools))
 				if status == 1 and tool == 6 then helpers = helpers+1 end
-				v.steps[j] = { tool = tool, status = status, secs = secs, label = validate(take(len), check, true) }
+				local label = validate(take(len), check, true)
+				local step = { tool = tool, status = status, secs = secs, label = label }
+				if tool == 6 then
+					local id, role = label:match("^#([1-9]%d*) (.+)$")
+					if id then
+						step.id = tonumber(id)
+						assert(step.id <= 4294967295)
+						local split = role:find(" · ", 1, true)
+						step.label = split and role:sub(1, split - 1) or role
+						if split then step.child = role:sub(split + #" · ") end
+					end
+				end
+				v.steps[j] = step
 			end
 			assert(v.active_helpers >= helpers and v.active_helpers <= helpers + math.max(0, v.active_tools-n))
 		elseif kind == 1 then

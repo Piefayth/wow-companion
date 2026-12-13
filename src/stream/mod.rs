@@ -14,7 +14,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-pub(crate) use wire::{ACTIVE, DETAIL, LABEL, PANEL, PREVIEW, STEPS, THOUGHT, Status, Step, View, clip};
+pub(crate) use wire::{ACTIVE, DETAIL, Helper, LABEL, PANEL, PREVIEW, STEPS, THOUGHT, Status, Step, View, clip};
 
 pub(crate) fn conversation(slot: &str) -> Option<u8> {
     wow_companion_voice::Slot::CONVERSATIONS.iter().position(|s| s.key() == slot).map(|n| n as u8)
