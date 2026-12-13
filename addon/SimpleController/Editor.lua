@@ -1,5 +1,5 @@
--- Blizzard's bind screen and Edit Action Bar, extended to the suite's (the player,
--- 2026-11-23; the core's since 2026-11-24, which addons extend: Core.lua). Blizzard's editor edits only its own slots, and its state is never ours
+-- One editor for Collections and the handover from Blizzard's bind and edit
+-- screens. Blizzard's editor edits only its own slots, and its state is never ours
 -- to write (it taints, and A and B die), so while it is open ours show greyed there and
 -- a prompt of ours beside its footer offers bare Square, which its editor leaves free
 -- (no trigger: the top bar, whose face buttons bind nothing); Bind in the spellbook is
@@ -14,8 +14,8 @@
 -- Ours is the same screen, made of the same parts on frames of ours: the shade, the
 -- info box (its border, title box and Blizzard's own words), the suite's own bars in
 -- Blizzard's look (Buttons.lua) for every bar (theirs of play and ours, each where it is in play, the one the
--- triggers or a chord pick grown and lit), the controller's focus taken off the window
--- under it. Binding: a press puts the spell there and the screen closes. Editing: a
+-- triggers or a chord pick grown and lit). The underlying window keeps focus.
+-- Binding: a press places the action and closes the editor. Editing: a
 -- press picks up, the next puts down (what was there is then held, as Blizzard's
 -- does), Square unbinds what is held, Circle puts it back or closes. An extra button's
 -- own key is its slot. Out of a fight only: a fight refuses an addon's PickupAction
@@ -289,20 +289,21 @@ local function choice(words, action)
 	return { label = words.label, choose = words.choose, target = action.target, run = action.run }
 end
 
--- what is held, as the game names it: { kind, id, name, icon } (spell, item or macro)
-local function heldThing()
-	local kind, a, c
-	if binding then
-		kind, a, c = binding.kind, binding.a, binding.c
-	else
-		kind, a, _, c = GetCursorInfo()
-	end
+-- All previews have a name and icon. A kind and ID also allow transfer
+-- to a wheel, which accepts spells, items and macros.
+local function cursorThing()
+	local kind, a, _, c = GetCursorInfo()
 	if kind == "spell" then return { kind = kind, id = c or a, name = C_Spell.GetSpellName(c or a), icon = C_Spell.GetSpellTexture(c or a) } end
 	if kind == "item" then return { kind = kind, id = a, name = C_Item.GetItemNameByID(a), icon = C_Item.GetItemIconByID(a) } end
 	if kind == "macro" then
 		local name, icon = GetMacroInfo(a)
 		return { kind = kind, id = a, name = name, icon = icon }
 	end
+end
+
+local function heldThing()
+	if binding then return binding.preview end
+	return cursorThing()
 end
 
 -- Every button of our copies, with its slot: choosing lights only the targets; else the
@@ -341,19 +342,19 @@ local function draw()
 			if entry == lit then prompt:SetFocused() else prompt:SetPressable() end
 		end
 	end
-	local held = heldThing()
-	local showBind = held ~= nil or choosing ~= nil
+	local preview = heldThing()
+	local showBind = preview ~= nil or choosing ~= nil
 	bindBox:SetShown(showBind)
 	editBox:SetShown(not showBind)
 	GameTooltip:Hide()
-	if held then
-		if held.kind == "spell" then
+	if preview then
+		if preview.kind == "spell" then
 			GameTooltip:SetOwner(bindBox, "ANCHOR_NONE")
 			GameTooltip:SetPoint("LEFT", bindBox, "RIGHT", 10, 0)
-			GameTooltip:SetSpellByID(held.id)
+			GameTooltip:SetSpellByID(preview.id)
 		end
-		actionName:SetText(held.name or "")
-		actionIcon:SetTexture(held.icon)
+		actionName:SetText(preview.name or "")
+		actionIcon:SetTexture(preview.icon)
 	else
 		actionName:SetText("")
 		actionIcon:SetTexture(nil)
@@ -365,10 +366,10 @@ local function draw()
 	if choosing then
 		prompts = { { CANCEL_KEY, FRAME_ACTION_CANCEL } }
 	else
-		if mode == "edit" and held then prompts[#prompts + 1] = { UNBIND_KEY, FRAME_ACTION_UNBIND } end
+		if mode == "edit" and preview then prompts[#prompts + 1] = { UNBIND_KEY, FRAME_ACTION_UNBIND } end
 		for _, action in ipairs(SC.targetActions) do
 			local words
-			if held then
+			if preview and preview.kind then
 				words = action.label
 			elseif mode == "edit" then
 				words = action.handOver or action.pick and action.pick.label
@@ -443,10 +444,13 @@ local function act(slot)
 		return action.run(slot, thing, editing, undim)
 	end
 	if mode == "bind" then
-		local bringing = { func = binding.func, params = binding.params }
+		local bringing = binding
 		close()
-		ClearCursor()
-		if pcall(bringing.func, unpack(bringing.params)) then PlaceAction(slot) end
+		if pcall(bringing.func, unpack(bringing.params)) and holding() then
+			PlaceAction(slot)
+		else
+			SC.Say("Could not pick up that action. Nothing was replaced.")
+		end
 		return ClearCursor()
 	end
 	if holding() then
@@ -484,7 +488,8 @@ SC.AfterCombat(function()
 		end
 		for _, action in ipairs(SC.targetActions) do
 			if key == action.key then
-				if heldThing() then
+				local held = heldThing()
+				if held and held.kind then
 					if action.label then choosing = choice(action, action) end
 				elseif mode == "edit" and action.pick then
 					choosing = choice(action.pick, action)
@@ -522,12 +527,8 @@ catcher:SetScript("OnUpdate", function()
 		draw()
 	end
 end)
--- a fight closes it, while its first moment still takes our calls
-local fight = CreateFrame("Frame")
-fight:RegisterEvent("PLAYER_REGEN_DISABLED")
-fight:SetScript("OnEvent", function() if mode then close() end end)
-
--- `bringing`: what Blizzard's bind screen was binding, { func, params }; nil: editing.
+-- A source supplies its pickup and, if known, a preview. Otherwise read it
+-- once from the cursor. The cursor cannot stay filled across focus changes.
 -- `action`: a target action the player handed over with: binding, its targets are
 -- chosen at once; editing, its fresh thing is held.
 local function start(bringing, action)
@@ -535,15 +536,12 @@ local function start(bringing, action)
 	build()
 	setAll()
 	ClearCursor()
-	binding = nil
-	if bringing then
-		-- what it is, for the box; off the cursor again until a slot is pressed: the
-		-- cursor is cleared under us as the window under it leaves the focus
+	if bringing and not bringing.preview then
 		if not (pcall(bringing.func, unpack(bringing.params)) and holding()) then return ClearCursor() end
-		local kind, a, _, c = GetCursorInfo()
-		binding = { func = bringing.func, params = bringing.params, kind = kind, a = a, c = c }
+		bringing.preview = cursorThing()
 		ClearCursor()
 	end
+	binding = bringing
 	mode, from, lit, choosing = bringing and "bind" or "edit", nil, nil, nil
 	hidePlay(true)
 	dim:Show()
@@ -596,10 +594,15 @@ local function disarm()
 	notice:Hide()
 	armed, armedAs = nil, nil
 end
--- a fight's first moment still takes our calls
+local collections = SC.CollectionPrompt(legend, start)
+-- Release both prompts and close the editor before lockdown.
 local fightBegins = CreateFrame("Frame")
 fightBegins:RegisterEvent("PLAYER_REGEN_DISABLED")
-fightBegins:SetScript("OnEvent", disarm)
+fightBegins:SetScript("OnEvent", function()
+	collections(false)
+	disarm()
+	if mode then close() end
+end)
 local watcher = CreateFrame("Frame")
 watcher:SetScript("OnUpdate", function()
 	if InCombatLockdown() then return end
@@ -619,6 +622,7 @@ watcher:SetScript("OnUpdate", function()
 	end
 	local bare = true
 	for _, key in ipairs(SC.CHORD_KEYS) do bare = bare and not IsKeyDown(key) end
+	collections(bare and not shown and not dim:IsShown() and catching and SC.Used())
 	local want = bare and (editing == "BIND_ACTION" or editing == "SELECT_ACTION_TO_PICKUP")
 		and _G[BACK_BUTTON] ~= nil and SC.Used() and editing or nil
 	if want ~= armedAs then
