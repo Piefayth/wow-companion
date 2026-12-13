@@ -598,24 +598,47 @@ local function offers(v,k)
 	return k == v.service or v.node and k == "taxiNode" or v.services and v.services[k]
 		or k == "repair" and v.service == "merchant" and v.repair
 end
-function T.Surfaces(f, npc, map, inst, art, service, top, left, m)
-	local out, approaches, seen = nil, nil, {}
-	local function add(x,y,z,ze,ms,w)
-		approaches = approaches or {}
-		approaches[#approaches+1] = {c=inst,x=x,y=y,z=z,ze=ze,ms=ms,window=w}
+-- Only actual reported service positions, never a kill, reference or
+-- inferred centre. These are 2D pins; they confer no height or arrival.
+function T.Visits(claim, map, inst, top, left, m)
+	local points = claim and claim.points[map]
+	if not (points and inst and top and left and m) then return end
+	local v = claim.windows
+	if not (v.banker or v.characterBanker or v.accountBanker or v.auctioneer or v.binder
+		or v.stableMaster or v.trainer or v.merchant or v.taxiNode) then return end
+	local visits = {}
+	for i,p in ipairs(points) do
+		visits[i] = {c=inst,x=top-p.y*m.h/1000,y=left-p.x*m.w/1000,span=T.WINDOW}
+	end
+	return visits
+end
+function T.Surfaces(f, npc, map, inst, art, service, top, left, m, node, claim, confirmed)
+	local out, approaches, contact, seen = nil, nil, nil, {}
+	local function add(x,y,z,ze,ms,w,other)
+		local s = {c=inst,x=x,y=y,z=z,ze=ze,ms=ms,window=w}
+		if other then
+			contact = contact or {}
+			contact[#contact+1] = s
+		else
+			approaches = approaches or {}
+			approaches[#approaches+1] = s
+		end
 	end
 	for _, v in ipairs(f.interactions[npc] or {}) do
 		local matches = not service or offers(v,service)
 		if type(service) == "table" then
 			for k, wanted in pairs(service) do if wanted and offers(v,k) then matches = true break end end
 		end
-		if matches and v.map == map and (not v.art or v.art == art) then
-			if v.surface and v.surface.c == inst then
+		-- A qualified approach to this stationary NPC remains an approach
+		-- when the book confirms a different service. Never count it as
+		-- opening that service, or substitute another NPC at the counter.
+		if (matches or confirmed and v.fixes) and v.map == map and (not v.art or v.art == art) then
+			if matches and v.surface and v.surface.c == inst then
 				out = out or {}
 				out[#out+1] = v.surface
 			elseif not out and inst and top and left and m and v.x and v.y then
 				local x, y = top-v.y*m.h/1000, left-v.x*m.w/1000
-				if v.node then
+				if matches and v.node then
 					local travel = HarvestChecklist.Sources.Travel()
 					local n = travel and travel.Data and travel.Data.nodes and travel.Data.nodes[v.node]
 					if n and n.c == inst and n.z and not seen[v.node] and (n.x-x)^2+(n.y-y)^2 <= T.WINDOW^2 then
@@ -626,13 +649,30 @@ function T.Surfaces(f, npc, map, inst, art, service, top, left, m)
 					local w = {x=x,y=y,entryX=v.enterY and top-v.enterY*m.h/1000,
 						entryY=v.enterX and left-v.enterX*m.w/1000,span=2*T.WINDOW}
 					for _, a in ipairs(v.fixes) do
-						add(top-a.y*m.h/1000,left-a.x*m.w/1000,a.z,a.ze,a.ms,w)
+						add(top-a.y*m.h/1000,left-a.x*m.w/1000,a.z,a.ze,a.ms,w,not matches)
 					end
 				end
 			end
 		end
 	end
-	return out or approaches
+	-- A recorded NPC-to-flight-node identity supplies a 3D destination even
+	-- before a personal visit. Require a window on this map within reach of
+	-- that exact node; never transfer a node's height to a 2D map estimate.
+	if not (out or approaches) and node and claim and claim.windows.taxiNode and top and left and m
+		and (not service or service == "taxiNode" or type(service) == "table" and service.taxiNode) then
+		local travel = HarvestChecklist.Sources.Travel()
+		local n = travel and travel.Data and travel.Data.nodes and travel.Data.nodes[node]
+		if n and n.c == inst and n.z then
+			for _, p in ipairs(claim.points[map] or {}) do
+				local x, y = top-p.y*m.h/1000, left-p.x*m.w/1000
+				if (n.x-x)^2+(n.y-y)^2 <= T.WINDOW^2 then
+					add(n.x,n.y,n.z,0,nil,{x=n.x,y=n.y,node=node,span=T.WINDOW})
+					break
+				end
+			end
+		end
+	end
+	return out or approaches or contact
 end
 -- Keep the measured footsteps inside an uninterrupted close-range interval.
 -- Require a second reading at the actual window for that same life. Neither

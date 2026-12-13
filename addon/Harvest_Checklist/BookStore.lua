@@ -55,11 +55,15 @@ local function fileRewards(id, q)
 end
 function Store.rewardsFor(item) return Store.rewards[item] or {} end
 function Store.surfaces(e, map, service)
-	if not (e and e.npc and C.Facts().interactions[e.npc]) then return end
+	if not (e and e.npc) then return end
+	local node = C.Claims.Flight(e.npc)
+	if not (node or C.Facts().interactions[e.npc]) then return end
 	local inst, top, left = R.MapOrigin(map)
 	local pick = service and FX.pick(service)
+	local confirmed = pick and FX.answers(e,pick) == "yes"
 	return T.Surfaces(C.Facts(), e.npc, map, inst, R.MapArtID(map),
-		pick and (pick.services or pick.surface) or service, top, left, C.Map(map))
+		pick and (pick.services or pick.surface) or service, top, left, C.Map(map),
+		node, node and C.Claims.Npc(e.npc), confirmed)
 end
 function Store.itemSeen(id, held)
 	if FX.byItem[id] or next(Store.rewardsFor(id)) or C.Claims.ItemSeen(id) then return true end
@@ -74,6 +78,13 @@ function Store.itemSources(id)
 end
 function Store.services(kind)
 	return FX.services[kind] or {}, Store.known()
+end
+function Store.visits(e,map)
+	if not (e and e.npc) then return end
+	local claim = e.claims or C.Claims.Npc(e.npc)
+	if not (claim and claim.points and claim.points[map]) then return end
+	local inst,top,left = R.MapOrigin(map)
+	return T.Visits(claim,map,inst,top,left,C.Map(map))
 end
 Store.loading = Store.loading or { W = { awaited = {} }, R = {} }
 local L = Store.loading

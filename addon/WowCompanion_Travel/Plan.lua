@@ -23,7 +23,7 @@ local D = T.Data
 local function number(n) return n and ("%.17g"):format(n) or "-" end
 local function place(e, id)
 	return { c=e.c, x=e.x, y=e.y, z=e.z, ze=e.ze, a=e.a, p=e.p, dataset=e.dataset, id=id,
-		interaction=e.interaction, radius=e.radius, window=e.window,
+		interaction=e.interaction, radius=e.radius, window=e.window, visits=e.visits,
 		key=table.concat({id, e.c, number(e.x), number(e.y), number(e.z), number(e.ze),
 			e.a or "-", e.p or "-", tostring(e.dataset), tostring(e.interaction)}, "/") }
 end

@@ -847,9 +847,8 @@ local function compatible(h, z, ze)
 	return not z or abs(h * CH - z) <= CLIMB * CH + (ze or 0)
 end
 
--- A terrain height refines one contact. It must never collapse stacked
--- polygons onto one level, including when validating an explicit polygon.
-local function holding(A, px, pz, out, z, ze, only)
+-- Refine one contact, never collapse stacked polygons onto one level.
+local function contactsAt(A, px, pz, out, z, ze, only, measured, elevation)
 	local bx = max(0, min(LSUB - 1, floor(px / LSTEP)))
 	local bz = max(0, min(LSUB - 1, floor(pz / LSTEP)))
 	local list = A.loc[bx * LSUB + bz + 1]
@@ -857,6 +856,7 @@ local function holding(A, px, pz, out, z, ze, only)
 	local m, level, single, height = 0
 	for _, p in ipairs(list) do
 		local inside, h = holds(A, p, px, pz)
+		if p == measured then h = elevation end
 		if inside and z and A.terrain then
 			if single == nil then single, height = p, h else single = false end
 		end
@@ -867,12 +867,30 @@ local function holding(A, px, pz, out, z, ze, only)
 		end
 	end
 	if single and (not only or only == single) then
-		local h = contactHeight(A,single,px,pz,height)
+		local h = single == measured and elevation or contactHeight(A,single,px,pz,height)
 		if not compatible(h,z,ze) then return 0 end
 		out[1] = single
 		return 1,h
 	end
 	return m, level
+end
+-- Match the exact surveyed endpoint. The control must resolve uniquely
+-- in the same convex polygon. Never adjust another floor or nearby XY.
+local surveys = {}
+for _, survey in ipairs(T.Data and T.Data.surveys or {}) do
+	local b = survey.stops[2]
+	if b then surveys[b.x] = survey.stops end
+end
+local function holding(A, x, y, out, z, ze, only)
+	local px,pz = (y-A.y0)/CS, (x-A.x0)/CS
+	local survey = z and surveys[x]
+	if survey and survey[2].c == A.inst and survey[2].y == y then
+		local a, control = survey[1], {}
+		if contactsAt(A,(a.y-A.y0)/CS,(a.x-A.x0)/CS,control,a.z) == 1 then
+			return contactsAt(A,px,pz,out,z,ze,only,control[1],survey[2].z/CH)
+		end
+	end
+	return contactsAt(A,px,pz,out,z,ze,only)
 end
 -- the nearest point of polygon p of A's edges to (px, pz), its distance (cells) and its height there (voxels)
 local function nearestOn(A, p, px, pz)
@@ -911,10 +929,9 @@ local function standing(get, point, out, allowEdge)
 		if not A or A == "fail" then return nil, failed(A) end
 		if not A.pn[p] then return nil, "invalid surface" end
 		if not point.boundary then
-			local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
 			if z then
-				if holding(A, px, pz, out, z, ze, p) == 0 then return nil, "invalid surface" end
-			elseif not holds(A,p,px,pz) then return nil, "invalid surface" end
+				if holding(A, x, y, out, z, ze, p) == 0 then return nil, "invalid surface" end
+			elseif not holds(A,p,(y-A.y0)/CS,(x-A.x0)/CS) then return nil, "invalid surface" end
 		end
 		out[1], out[2], out[3], out[4] = p, a, x, y
 		return 1
@@ -925,15 +942,15 @@ local function standing(get, point, out, allowEdge)
 	local A = get(key)
 	if A == false and not allowEdge then return nil, "no destination walking tile" end
 	if not A or A == "fail" then return nil, failed(A) end
-	local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
 	local cand = {}
-	local m, level = holding(A, px, pz, cand, z, ze)
+	local m, level = holding(A, x, y, cand, z, ze)
 	if level == false then return nil, "floors", A, cand end
 	if m > 0 then
 		for i = 0, m - 1 do out[4 * i + 1], out[4 * i + 2], out[4 * i + 3], out[4 * i + 4] = cand[i + 1], key, x, y end
 		return m
 	end
 	if not allowEdge then return nil, "nowhere" end
+	local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
 	-- off the mesh: the nearest point within OFF yards, of the polygons of the ADTs it reaches
 	local r, best, bd = OFF / CS, nil, nil
 	for dx = -1, 1 do
@@ -1026,7 +1043,7 @@ local function segDist2(px, py, ax, ay, bx, by)
 	local L = ex * ex + ey * ey
 	local t = L > 0 and max(0, min(1, ((px - ax) * ex + (py - ay) * ey) / L)) or 0
 	local dx, dy = ax + ex * t - px, ay + ey * t - py
-	return dx * dx + dy * dy
+	return dx * dx + dy * dy, t
 end
 -- from polygon from of map c at x0, y0 toward x, y: breadth first through the portals within the circle on the move
 -- (its middle, half its length), until polygon to, or without to the first polygon holding the point -> into VIS the
@@ -1248,8 +1265,7 @@ function T.Reach(inst, points)
 			local A = need(J, inst, d, select(1, T.TileAt(p.x, p.y)) or -1, hold, true)
 			if A == nil then return nil end
 			if A then
-				local px, pz = (p.y - A.y0) / CS, (p.x - A.x0) / CS
-				local m, level = holding(A, px, pz, cand, p.z, p.ze)
+				local m, level = holding(A, p.x, p.y, cand, p.z, p.ze)
 				local one
 				if level == false then m = 0 end
 				for i = 1, m do
@@ -3111,16 +3127,25 @@ local function corners(C, x, y)
 	return fx, fy, j, C.at[j], pk, i0
 end
 
--- Only steer inside a surveyed passage on the level of its floor.
--- A continuous position can momentarily be projected onto the lip.
-function T.InPassage(at, x, y, link)
+-- A crossing can outlast the mesh on both lips. Enter on a verified
+-- floor; keep continuity only inside the surveyed strip. A fresh height
+-- always wins, including over a projection to a lip on another level.
+function T.InPassage(at, x, y, link, z, ze, crossing)
 	local a,b = link.stops[1],link.stops[2]
-	if not at.a or not at.p or at.c ~= a.c or at.dataset ~= T.Dataset(a.c)
-		or segDist2(x,y,a.x,a.y,b.x,b.y) > link.halfWidth^2 then return false end
+	local d,t = segDist2(x,y,a.x,a.y,b.x,b.y)
+	if d > link.halfWidth^2 then return false end
+	local function floorAt(t)
+		if not link.riseFrom then return a.z end
+		local length = sqrt((b.x-a.x)^2+(b.y-a.y)^2)
+		return a.z+(b.z-a.z)*max(0,t*length-link.riseFrom)/(length-link.riseFrom)
+	end
+	if z then return compatible(floorAt(t)/CH,z,ze) end
+	if crossing then return true end
+	if not at or not at.a or not at.p or at.c ~= a.c or at.dataset ~= T.Dataset(a.c) then return false end
 	local A, p = polyAt(at.c, at.a*65536+at.p)
 	if not A then return false end
 	local inside,h = holds(A,p,(at.y-A.y0)/CS,(at.x-A.x0)/CS)
-	return inside and compatible(h,a.z)
+	return inside and compatible(h,floorAt(t))
 end
 
 function T.Steer(walk, at, x, y)
@@ -3206,8 +3231,7 @@ T.Mesh = { adt = adt, neighbours = neighbours, dropsOf = dropsOf }
 -- Keep everything reachable from ANY baked travel seed, plus the actual start
 -- and every possible landing on this map, including jumps and one-way drops.
 -- Never rank floors by distance, height or cost. This is not an NPC observation.
-local function pinContact(J, places, src, surface, d, A, cand)
-	local pin = places[2]
+local function pinContact(J, places, src, surface, d, A, cand, pin)
 	local contact, level
 	local function include(p)
 		local _, h = holds(A, p, (pin.y - A.y0) / CS, (pin.x - A.x0) / CS)
@@ -3390,13 +3414,32 @@ function T.Approach(places, flights, memo)
 				target, d, issue = surface(pin)
 			end
 		end
-		if issue == "floors" then
-			local p = not pin.z and not pin.interaction and pinContact(J, places, src, surface, d, tile, candidates)
-			if not p then return nil, T.UNKNOWN_FLOOR end
-			pin = { c=pin.c, x=pin.x, y=pin.y, radius=pin.radius, a=tile.key, p=p, dataset=T.Dataset(pin.c),
-				key=pin.key .. "/" .. tile.key .. "/" .. p }
+		local function resolve(point)
+			if issue ~= "floors" or point.z or point.interaction then return point end
+			local p = pinContact(J, places, src, surface, d, tile, candidates, point)
+			if not p then return point end
 			target[tile.pc[p]], issue = true, nil
+			return {c=point.c,x=point.x,y=point.y,visit=point.visit,radius=point.radius,
+				a=tile.key,p=p,dataset=T.Dataset(point.c),key=point.key .. "/" .. tile.key .. "/" .. p}
 		end
+		pin = resolve(pin)
+		-- An averaged service pin can fall under a roof or behind a counter.
+		-- Try the actual nearby reports with exactly the same floor test.
+		-- Never copy a height between positions or replace a measured floor.
+		if (issue == "floors" or issue == "nowhere") and pin.visits and not (pin.z or pin.interaction or pin.a) then
+			local original, prior = issue, target
+			for _, v in ipairs(pin.visits) do
+				if v.c == pin.c and (v.x-pin.x)^2+(v.y-pin.y)^2 <= v.span^2 then
+					local q = {c=v.c,x=v.x,y=v.y,visit=true,
+						key=pin.key .. ("/visit/%.17g/%.17g"):format(v.x,v.y)}
+					target, d, issue, tile, candidates = surface(q)
+					q = resolve(q)
+					if not issue then pin = q break end
+				end
+			end
+			if issue then issue, target = original, prior end
+		end
+		if issue == "floors" then return nil, T.UNKNOWN_FLOOR end
 		if issue == "unreadable" then return nil, "destination walking map unreadable" end
 		if issue and issue ~= "nowhere" then return nil, issue end
 		if issue and (pin.z or pin.interaction) then return nil, "no mapped destination surface" end

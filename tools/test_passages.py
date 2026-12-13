@@ -28,20 +28,26 @@ def area(points):
 
 def check(link):
     a, b = link.stops[1], link.stops[2]
-    assert a.c == b.c and a.z == b.z
+    assert a.c == b.c
     s, e = np.array([a.x, a.y]), np.array([b.x, b.y])
     length = np.linalg.norm(e-s)
     u = (e-s)/length
     basis = np.array([u, [-u[1], u[0]]])
     # Includes a full body radius at each end and across the whole steerable strip.
-    r = bake.RADIUS + link.halfWidth
+    r = bake.RADIUS + (link.halfWidth or 0)
     bounds = [(-r, length+r), (-r, r)]
     box = [np.array([x,y]) for x,y in [(-r,-r),(length+r,-r),(length+r,r),(-r,r)]]
     world = s + np.array(box) @ basis
     (ty, tx) = 31 - np.floor(world[0]/TILE).astype(int)
     assert np.all(31-np.floor(world/TILE) == (ty,tx))
     T, A = bake.inputs(int(a.c),int(tx),int(ty))[:2]
-    mask = (T.min(1) <= [*world.max(0), a.z+bake.HEIGHT+bake.CH]).all(1) & (T.max(1) >= [*world.min(0), a.z-bake.CH]).all(1)
+    assert not link.riseFrom or 0 < link.riseFrom < length
+    mask = (T.min(1) <= [*world.max(0), max(a.z,b.z)+bake.HEIGHT+bake.STEP]).all(1) & (T.max(1) >= [*world.min(0), min(a.z,b.z)-bake.STEP]).all(1)
+    # Subdivide at the crease. Height relative to each plane is affine:
+    # its extrema occur at clipped vertices, including vertical obstacles.
+    tolerance = bake.STEP/2 if link.riseFrom else bake.CH
+    slope = (b.z-a.z)/(length-(link.riseFrom or 0))
+    assert abs(slope) <= math.tan(math.radians(bake.SLOPE))
     uncovered = [box]
     heights = []
     for t, kind in zip(T[mask], A[mask]):
@@ -52,9 +58,12 @@ def check(link):
         if not part:
             continue
         zs = [p[2] for p in part]
-        if min(zs) > a.z+bake.HEIGHT+bake.CH or max(zs) < a.z-bake.CH:
+        if link.riseFrom:
+            part = clip(part, lambda p: p[0]-link.riseFrom) + clip(part, lambda p: link.riseFrom-p[0])
+        offsets = [p[2]-a.z-slope*max(0,p[0]-(link.riseFrom or 0)) for p in part]
+        if min(offsets) > bake.HEIGHT+tolerance or max(offsets) < -tolerance:
             continue
-        assert kind == bake.A_GROUND and min(zs)>=a.z-bake.CH and max(zs)<=a.z+bake.CH, (t,zs)
+        assert kind == bake.A_GROUND and max(map(abs, offsets))<=tolerance, (t,offsets)
         heights.extend(zs)
         # Subtract the projected counterclockwise ground triangle. Each outside
         # piece is still convex and is tested against the remaining triangles.
@@ -76,3 +85,15 @@ if __name__ == '__main__':
     lua = plan_replay.runtime(60)
     for link in lua.eval("WC.Travel.Data.passages").values():
         check(link)
+    for link in lua.eval("WC.Travel.Data.surveys").values():
+        check(link)
+        lua.eval("""function(link)
+            local T,hold=WC.Travel,{}
+            local a,b=unpack(link.stops)
+            while not T.Load(a.c,a.x,a.y,hold) do end
+            local at=assert(T.Locate(a.c,a.x,a.y,a.z))
+            local node=assert(T.Locate(b.c,b.x,b.y,b.z))
+            assert(not at.off and not node.off and at.a==node.a and at.p==node.p)
+            local other=T.Locate(b.c,b.x,b.y,b.z+10)
+            assert(not other or other.off or other.p~=at.p)
+        end""")(link)

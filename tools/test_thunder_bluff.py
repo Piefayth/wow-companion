@@ -1,0 +1,69 @@
+"""Replay failed Tal guides from Mulgore and Thunder Bluff, and the bank's overlapping levels.
+
+    python -I tools/guard.py tools/test_thunder_bluff.py
+"""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+from audit_service_approach import runtime
+
+if __name__ == "__main__":
+    lua = runtime(False)
+    lua.execute("""
+    local T,C=WC.Travel,HarvestChecklist
+    local p=goal(2995,1456,46.52605170284454,49.42765209504656,"flight")
+    assert(p.surfaces[1].window.node==22 and p.surfaces[1].z==T.Data.nodes[22].z)
+    assert(not goal(2995,1456,46.53,49.43,"bank").surfaces)
+    assert(not goal(2995,1454,46.53,49.43,"flight").surfaces)
+    local from={
+        {c=1,x=-2280.60009765625,y=-371,z=-9.56808748,ze=.14944},
+        {c=1,x=-2269.60009765625,y=-438.1000061,z=-7.9107116,ze=.143296},
+    }
+    for _,s in ipairs(from) do
+        local hold={}
+        while not T.Load(s.c,s.x,s.y,hold) do end
+        local at=assert(T.Locate(s.c,s.x,s.y,s.z,nil,s.ze))
+        assert(not at.off)
+        s.a,s.p,s.dataset=at.a,at.p,at.dataset
+        local path=run(s,p)
+        assert(path=="walk/lift/walk/passage/walk",path)
+    end
+    -- Dec 13 plan traces (rounded world coordinates). A direct NPC guide
+    -- has no service filter, but must use the same measured flight contact.
+    local direct=goal(2995,1456,46.52605170284454,49.42765209504656)
+    assert(direct.surfaces[1].window.node==22)
+    local function check(s,expected)
+        for _,target in ipairs({p,direct}) do
+            local path=run(s,target)
+            assert(path==expected,path)
+        end
+    end
+    check({c=1,x=-1556.6,y=145.3,z=-7.9},"walk/lift/walk/passage/walk")
+    check({c=1,x=-1276.9,y=99.3,z=128.7},"walk/passage/walk")
+    check({c=1,x=-1253.3,y=111,z=128.8},"walk/passage/walk")
+    for _,id in ipairs({4171,47296}) do
+        local path=run(T.Data.liftLinks[id].stops[1],p)
+        assert(path=="walk/passage/walk",path)
+    end
+    local s=T.Data.liftLinks[4171].stops[1]
+    for _,b in ipairs({{8357,46.9,59},{8356,46.85416666569341,58.32187500493464},{2996,47.4,58.3}}) do
+        local g=goal(b[1],1456,b[2],b[3],"bank")
+        local j=T.Plan(s,g,0,nil,{run=14,swim=4.72},{},"Horde")
+        while not j.Step(function() return true end) do end
+        if b[1]==2996 then
+            assert(not j.legs and j.reason==T.UNKNOWN_FLOOR)
+        else
+            local l=j.legs[#j.legs]
+            assert(l.kind=="walk" and l.to.visit and not T.Arrived(j.legs,l.walk.endpoint))
+            g.visits=nil
+            assert(run(s,g)==T.UNKNOWN_FLOOR)
+        end
+    end
+    local link=T.Data.passages[2]
+    local a,b=unpack(link.stops)
+    assert(not T.InPassage(nil,a.x,a.y,link,130,.1,true))
+    assert(not T.InPassage(nil,b.x+2,b.y,link,b.z,.1,true))
+    assert(not T.InPassage(nil,(a.x+b.x)/2,(a.y+b.y)/2,link))
+    """)
+    print("Tal: five saved starts and both upper landings. Bank: two recorded approaches; one unresolved.")

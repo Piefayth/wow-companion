@@ -92,7 +92,7 @@ function WC.Aim.Set(owner, key, points, label)
 	local pins = {}
 	for i, p in ipairs(points) do
 		pins[i] = { map = p.map, x = p.x, y = p.y, color = p.color, label = p.label or label,
-			world=p.world, z=p.z, ze=p.ze, dataset=p.dataset, a=p.a, p=p.p, surfaces=p.surfaces,
+			world=p.world, z=p.z, ze=p.ze, dataset=p.dataset, a=p.a, p=p.p, surfaces=p.surfaces, visits=p.visits,
 			radius=p.radius, entity=p.entity, npc=p.npc, object=p.object, stop=p.stop, service=p.service, observation=p.observation }
 	end
 	selectTarget(owner, key, pins)

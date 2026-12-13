@@ -189,7 +189,7 @@ def guide_arrival(lua):
         C.Book = { Apart = function() return {} end }
         C.Game = { UnitNpc = function() return 7 end, CVar = function() return tostring(C.Grid.SETTING) end }
         C.BookStore = { asking = function() end, tiersFor = function() end, placeOf = function() end,
-            surfaces = function(e, map) assert(e.npc == 7 and map == 3000) return nil end }
+            visits = function() end, surfaces = function(e, map) assert(e.npc == 7 and map == 3000) return nil end }
         local x = 40
         C.BookFormat = {
             OCC_EMPTY = 10, during = function() end,
@@ -223,7 +223,7 @@ def load_guide(lua):
             Book = { Apart=function() return {} end },
             Places = { WINDOW=5 },
             Game = { UnitNpc=function() return 3331 end },
-            BookStore = { asking=function() end, surfaces=function() return SURFACES end },
+            BookStore = { asking=function() end, surfaces=function() return SURFACES end, visits=function() end },
             BookFormat = { during=function() end, player=function()
                 return 1454, Maps[1454].west0-Player.west, Maps[1454].north0-Player.north
             end },
@@ -382,6 +382,79 @@ def shipped_mesh():
     g.WC.Travel.Game = lua.table(AddOnExists=lambda name: os.path.isdir(os.path.join(addon, name)),
                                  LoadAddOn=load, Inflate=inflate)
     return lua, loaded
+
+
+def floor_dispatch():
+    """Real speed-change starts, synthetic contacts. A pending read owns its original position."""
+    for x, y, z, floor in ((-2064.300048828125, -369.3000183105469, -6.5, 197),
+                            (-1276.5, 95.4000015258789, 128.886, 1737)):
+        lua, _ = shipped_mesh()
+        lua.execute("""
+            local x,y,z,floor = ...
+            local T,p,hold = WC.Travel,Player,{}
+            while not T.Load(1,x,y,hold) do end
+            p.cont,p.north,p.west,p.speed,p.run = 1,x,y,0,7
+            Maps[3000]={name="Aim",cont=1,north0=-1197,west0=29}
+            ARROW_FRAME.IsVisible=ARROW_FRAME.IsShown
+            ARROW_FRAME.GetEffectiveAlpha=function(self) return self.alpha end
+            local plans,asks,done=0,0
+            T.Plan=function(src)
+                assert(src.x==p.north and src.p==floor and src.z==z, "unresolved or stale start")
+                plans=plans+1
+                return {Step=function() return true end,reason=T.UNKNOWN_FLOOR}
+            end
+            Harvest={Height=function(cb)
+                asks=asks+1
+                if asks==1 then return false,"busy" end
+                assert(not done, "replaced accepted height request")
+                done=cb
+                return true
+            end}
+            local function tick()
+                Clock=Clock+16
+                ARROW_FRAME:OnUpdate(.016)
+                RunJobs()
+                return WC.Arrow.Display()
+            end
+            local function finish()
+                local cb=done
+                done=nil
+                cb(z,.01)
+            end
+            PROVIDED.aim(3000,0,0,"test")
+            local a=tick()
+            assert(a.why=="floors" and not a.floorQuery and not WC.Arrow.At())
+            p.north=x+.01
+            tick()
+            assert(done and a.floorQuery and plans==0)
+            finish()
+            assert(a.z==z, "busy retry used previous position")
+            tick()
+            assert(plans==1 and a.none==T.UNKNOWN_FLOOR)
+            -- Lose the surface before a speed-only change.
+            a.at,a.z,a.ze=nil,nil,nil
+            p.run=14
+            tick()
+            local owner=a.floorQuery
+            assert(owner and plans==1)
+            p.north=x+.02
+            tick()
+            assert(a.floorQuery==owner and plans==1)
+            finish()
+            assert(not a.z and not a.floorQuery)
+            for i=1,18 do tick() end
+            assert(done and plans==1)
+            finish()
+            tick()
+            assert(plans==2 and a.planWhy=="speed")
+            PROVIDED.aim(3000,0,0,"next")
+            tick()
+            assert(done)
+            PROVIDED.release()
+            finish()
+            assert(not WC.Arrow.Display() and plans==2)
+        """, x, y, z, floor)
+    print("ok   Both ambiguous starts: busy, speed, movement, delayed fix and release")
 
 
 def floors():
@@ -548,12 +621,15 @@ def floors():
         local a,b=unpack(T.Data.passages[1].stops)
         local below=assert(T.Locate(1,a.x,a.y,9))
         assert(not T.InPassage(below,a.x,a.y,T.Data.passages[1]))
-        Harvest.Height=function(done) done(33.894,.01) return true end
         local function cross(src,dst,goal,fresh)
             Player.speed=7
+            local z=src.z
+            Harvest.Height=function(done) done(z,.01) return true end
             local function step(f)
                 Player.north,Player.west=src.x+(dst.x-src.x)*f,src.y+(dst.y-src.y)*f
-                if fresh then Harvest.HeightSample={c=1,x=Player.north,y=Player.west,z=33.894,ze=.01} end
+                local u=src.z<=dst.z and f or 1-f
+                z=math.min(src.z,dst.z)+math.abs(dst.z-src.z)*math.max(0,(u-.44)/.56)
+                if fresh then Harvest.HeightSample={c=1,x=Player.north,y=Player.west,z=z,ze=.01} end
                 frame()
             end
             step(0)
@@ -576,6 +652,9 @@ def floors():
             cross(a,b,{c=1,x=1998.29317,y=-4666.91676,z=22.9,ze=.535,
                 window={x=2002.20414658,y=-4657.823676,entryX=1997.0528,entryY=-4668.5213,span=23.2}},fresh)
             cross(b,a,{c=1,x=x,y=y,z=6},fresh)
+            local low,high=unpack(T.Data.passages[2].stops)
+            cross(low,high,T.Data.nodes[22],fresh)
+            cross(high,low,low,fresh)
         end
         local old = T.Maps[1]
         local replacement = {}
@@ -1975,6 +2054,7 @@ def live_points():
 
 
 if __name__ == "__main__":
+    floor_dispatch()
     floors()
     walking_cost()
     challenge_costs()
