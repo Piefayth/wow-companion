@@ -427,6 +427,53 @@ end}
 HEARD=true
 """
 
+SWITCH = r"""
+local t=WC.Companion.window().messages
+local s=t.scroll
+local offset,delayed=0,false
+s.GetVerticalScroll=function() return offset end
+s.SetVerticalScroll=function(_,y) offset=y end
+s.GetVerticalScrollRange=function()
+    return delayed and 0 or math.max(0,t.content:GetHeight()-s:GetHeight())
+end
+s.IsVisible=function() return true end
+local function frame()
+    if t.content.OnUpdate then t.content:OnUpdate(0.016) end
+end
+local function resize(width)
+    s:SetSize(width,622)
+    s:OnSizeChanged()
+end
+local log={{slot="quick",who="you",text="One"},{slot="quick",who="claude",text="Two"}}
+for i=1,25 do log[#log+1]={slot="",who="you",text=("A long message. "):rep(20)} end
+WowCompanionAgentDB.log=log
+resize(968)
+WowCompanion_SetConversation("quick")
+assert(s:GetVerticalScrollRange()==0)
+WowCompanion_SetConversation("")
+local wide=s:GetVerticalScrollRange()
+assert(wide>0 and offset==wide)
+-- Main's side panel can finish narrowing Chat after the history was placed.
+resize(526)
+local narrow=s:GetVerticalScrollRange()
+assert(narrow>wide)
+frame()
+assert(offset==narrow and not t.motion:Sliding(), "panel resize animated the restored transcript")
+WowCompanion_SetConversation("quick")
+assert(offset==0)
+-- Even at a fixed width, the scroll child can report its range one frame late.
+delayed=true
+WowCompanion_SetConversation("")
+delayed=false
+frame()
+assert(offset==narrow and not t.motion:Sliding(), "late range animated the restored transcript")
+WowCompanion_SetConversation("quick")
+WowCompanion_SetConversation("")
+offset=narrow-48
+frame()
+assert(offset==narrow-48, "restore overrode a manual scroll")
+"""
+
 ATOMIC = r"""
 local window=WC.Companion.window()
 local t=window.messages
@@ -696,7 +743,8 @@ def main():
     window(jobs + [menu]).execute(DETAILS)
     agent = open(os.path.join(AGENT, "Agent.lua"), encoding="utf-8").read()
     for mouse in ("true", "false"):
-        window(jobs + [AGENT_GAME, agent, "MOUSE=" + mouse]).execute(ATOMIC)
+        for case in (SWITCH, ATOMIC):
+            window(jobs + [AGENT_GAME, agent, "MOUSE=" + mouse]).execute(case)
     if failed:
         return 1
     print("transcript live: inlay crop and seam, fixed status, capped drawer, pooling, drafts, heartbeat, anchors, combat, mouse and controller passed")

@@ -690,7 +690,8 @@ function Transcript:Layout(at)
 	if not width then return end
 	at = at or anchor(self)
 	self.content:SetWidth(self.scroll:GetWidth())
-	placeFrom(self, 1, width, at, at.restore)
+	-- Rewrapping history preserves its position; only new content scrolls in.
+	placeFrom(self, 1, width, at, true)
 	if self.live and WC.Jobs then WC.Jobs.PaintPreview(self.live.slot) end
 end
 
@@ -1240,7 +1241,7 @@ function Transcript:Hold(holding, slot)
 		if not at.entry then row = live[at.part] end
 	end
 	self.motion:Reset()
-	if not at or not at.y then return self:Layout({ bottom = true, restore = true }) end
+	if not at or not at.y then return self:Layout({ bottom = true }) end
 	if at.entry then
 		for _, candidate in ipairs(self.rows) do
 			if candidate.entry == at.entry and candidate.part == at.part then row = candidate break end

@@ -55,7 +55,7 @@ function Motion:Tick(dt)
 		if m.time == 0 then s:UpdateScrollChildRect() end
 		local goal = s:GetVerticalScrollRange()
 		m.time = m.time + dt
-		local p = ease(m.time)
+		local p = m.from and ease(m.time) or 1
 		s:SetVerticalScroll(p == 1 and goal or m.from + (goal - m.from) * p)
 		m.last = s:GetVerticalScroll()
 		if p == 1 or goal == m.from then self.slide = nil end
@@ -93,8 +93,8 @@ function Motion:Follow(instant)
 	elseif self.slide and self.slide.goal == goal then
 		return
 	end
-	-- Even a replay can gain scroll range on the next frame.
-	self.slide = { from = y, last = y, time = 0, goal = goal }
+	-- Recheck the range next frame. A restore has no travel, even if it grew.
+	self.slide = { from = not instant and y, last = y, time = 0, goal = goal }
 	self.content:SetScript("OnUpdate", self.tick)
 end
 
