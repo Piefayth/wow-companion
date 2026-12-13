@@ -729,20 +729,12 @@ local function vendorSells(e, kind)
 	return seen and "no" or "unchecked"
 end
 local function isRidingTrainer(e)
-	local title = B.Title and B.Title(e) or e.title
+	if not e.npc then return "no" end
+	local title = Fmt.titleOf(e)
 	if type(title) == "string" and (title:find("Riding Trainer", 1, true) or title:find("Riding Instructor", 1, true)) then
 		return "yes"
 	end
-	local lessons = e.trainer and e.trainer.rows
-	if lessons then
-		for _, w in ipairs(lessons) do
-			local n = type(w) == "table" and w.name
-			if type(n) == "string" and (n:find("Riding", 1, true) or n:find("Horsemanship", 1, true) or n:find("Mechanostrider Piloting", 1, true)) then
-				return "yes"
-			end
-		end
-	end
-	local cl = e.npc and C.Claims and C.Claims.Trainer and C.Claims.Trainer(e.npc)
+	local cl = C.Claims and C.Claims.Trainer and C.Claims.Trainer(e.npc)
 	if cl then
 		for _, w in ipairs(cl) do
 			local n = type(w) == "table" and (w.name or (w.spell and R.SpellName and R.SpellName(w.spell)))
