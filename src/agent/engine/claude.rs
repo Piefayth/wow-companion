@@ -4,7 +4,7 @@
 
 use std::{io, path::Path, process::Command};
 use super::{Engine, Reader, Turn};
-use crate::agent::{AUTOCOMPACT_PCT, DEFAULT_MODEL, ROUND_ENV, schema};
+use crate::agent::{AUTOCOMPACT_PCT, ROUND_ENV, schema};
 
 mod stream;
 
@@ -20,11 +20,20 @@ mod stream;
 const TOOLS: [&str; 12] =
     ["Task", "Bash", "PowerShell", "Read", "Edit", "Write", "Glob", "Grep", "WebFetch", "WebSearch", "SendMessage", "ListAgents"];
 
+pub(super) const DEFAULT_MODEL: &str = "opus";
+const DEFAULT_EFFORT: &str = "medium";
+
 pub(super) struct Claude;
 
 impl Engine for Claude {
-    fn name(&self) -> &'static str { "claude" }
-    fn label(&self) -> &'static str { "Claude" }
+    fn catalog(&self) -> super::Catalog {
+        super::Catalog {
+            cli: "claude", label: "Claude", icon: "Spell_Fire_Fireball02",
+            models: &[("", "Default", 0), ("sonnet", "Sonnet", 0), ("opus", "Opus", 0)],
+            efforts: &["low", "medium", "high"], default_effort: Some(DEFAULT_EFFORT),
+        }
+    }
+
     fn differences(&self) -> &'static str { "runs headless with the player's signed-in subscription" }
     fn compacts(&self) -> bool { true }
 
@@ -47,8 +56,7 @@ impl Engine for Claude {
         if turn.thinking {
             cmd.args(["--effort", "high"]).args(limits).args(formats);
         } else {
-            // Across 22 replayed requests medium matched high at 48 s vs 86 s median.
-            cmd.args(["--effort", "medium"]).args(formats).args(limits);
+            cmd.args(["--effort", turn.effort.unwrap_or(DEFAULT_EFFORT)]).args(formats).args(limits);
         }
         cmd.env(ROUND_ENV, round);
         Ok((cmd, claude_input(turn.message)))
@@ -134,10 +142,10 @@ console.log(JSON.stringify({type: 'result', session_id: args[args.indexOf('--eff
         if std::env::var_os(super::super::tests::OWN).is_none() { return; }
         let dir = wow_companion_settings::made_dir().unwrap();
         let settings = dir.join("settings.toml");
-        let configured = "agent_cli_l1 = \"claude\"\nagent_model_l1 = \"unused\"\n";
+        let configured = "agent_cli_l1 = \"claude\"\nagent_model_l1 = \"turn-model\"\nagent_effort_l1 = \"low\"\n";
         fs::write(&settings, configured).unwrap();
         let mut session = Session::resumed_slot("l1");
-        session.model = "turn-model".into();
+        session.model = "session-default".into();
         let notes = crate::data::notes_file("l1");
         fs::create_dir_all(notes.parent().unwrap()).unwrap();
         fs::write(&notes, "remember this").unwrap();
@@ -153,7 +161,7 @@ console.log(JSON.stringify({type: 'result', session_id: args[args.indexOf('--eff
         assert_eq!(reply.say, "turn-model");
         assert_eq!(session.context, Some((120, 1000)));
         let state = Conversation::load("claude", "l1").unwrap();
-        assert_eq!(state.thread.as_deref(), Some("medium"));
+        assert_eq!(state.thread.as_deref(), Some("low"));
         assert!(state.rules_seen.is_some());
         assert_eq!(state.notes.as_ref().unwrap().requests, 1);
         session.finish(&recovered, |_| {}, || false).unwrap().unwrap();
@@ -183,7 +191,7 @@ console.log(JSON.stringify({type: 'result', session_id: args[args.indexOf('--eff
         let published = latest();
         assert!(published.same_process(&next));
         assert_eq!((published.round, published.engine.as_str()), (1, "claude"));
-        assert!(matches!(published.phase, runs::Phase::Turn(s) if s.thread.as_deref() == Some("medium")));
+        assert!(matches!(published.phase, runs::Phase::Turn(s) if s.thread.as_deref() == Some("low")));
         assert!(matches!(&next.phase, runs::Phase::Turn(s) if s.notes.as_ref().unwrap().requests == 2));
         session.finish(&next, |_| {}, || false).unwrap().unwrap();
         session.forget().unwrap();
@@ -214,7 +222,8 @@ check.ok(args.includes('--mcp-config'));
   check.equal(!!env.WOW_COMPANION_LAUNCH, value('--effort') !== 'high');
 }
 const result = {type:'result',session_id:'same-thread'};
-if (value('--effort') === 'medium' && !args.includes('--resume')) result.subtype = 'error_max_turns';
+check.equal(value('--effort'), process.env.WOW_COMPANION_LAUNCH ? 'low' : 'high');
+if (value('--effort') === 'low' && !args.includes('--resume')) result.subtype = 'error_max_turns';
 else result.structured_output = {say:value('--model'),steps:[]};
 console.log(JSON.stringify(result));
 "#;
@@ -251,7 +260,7 @@ console.log(JSON.stringify(result));
         assert_eq!(ledger::state("r1", cancelled)[0].2, State::Cancelled);
 
         for slot in ["l1", "l2"] {
-            fs::write(&settings, "").unwrap();
+            fs::write(&settings, format!("agent_effort_{slot} = \"low\"\n")).unwrap();
             let mut session = Session::resumed_slot(slot);
             session.model = "original".into();
             session.thinking = "thinking".into();
@@ -259,7 +268,7 @@ console.log(JSON.stringify(result));
             let Some(Work::Launch { think: Some(note), said, .. }) = ledger::begin(slot).unwrap() else { panic!() };
             let thinking = session.start_thinking(id, &note, &said).unwrap();
             assert_eq!(session.finish(&thinking, |_| {}, || false).unwrap().unwrap().say, "thinking");
-            fs::write(&settings, format!("agent_cli_{slot} = \"unavailable\"\n")).unwrap();
+            fs::write(&settings, format!("agent_cli_{slot} = \"unavailable\"\nagent_effort_{slot} = \"medium\"\n")).unwrap();
             if slot == "l2" {
                 let main = session.continue_round(&thinking, &said, None).unwrap();
                 assert!(session.finish(&main, |_| {}, || false).unwrap().unwrap().out_of_steps);

@@ -89,7 +89,7 @@ end
 GameTooltip = region()
 wipe = function(t) for k in pairs(t) do t[k] = nil end return t end
 C_Spell = { GetSpellTexture = function() return 136096 end }
-C_Item = { GetItemIconByID = function() return 135349 end, GetItemQualityByID = function() return 4 end,
+C_Item = { IsItemDataCachedByID = function() return true end, GetItemIconByID = function() return 135349 end, GetItemQualityByID = function() return 4 end,
 	GetItemQualityColor = function() return 0.64, 0.21, 0.93 end }
 C_Timer = { After = function() end }
 date, time = os.date, os.time
@@ -383,7 +383,7 @@ UnitFactionGroup = function() return "Horde" end
 C_Map = { GetBestMapForUnit = function() return nil end, GetPlayerMapPosition = function() return nil end }
 C_Mail = { IsCommandPending = function() return false end }
 C_Timer = { After = function() end }
-C_Item = { GetItemInfo = function() return nil end, GetItemIconByID = function() return 134400 end }
+C_Item = { IsItemDataCachedByID = function() return true end, GetItemInfo = function() return nil end, GetItemIconByID = function() return 134400 end }
 C_TooltipInfo = { GetHyperlink = function() return nil end }
 C_CurrencyInfo = { GetCoinTextureString = function(c) return tostring(c) .. "c" end }
 PanelTemplates_SetNumTabs = function(f, n) f.numTabs = n end

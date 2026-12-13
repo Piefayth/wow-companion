@@ -57,6 +57,7 @@ pub(crate) struct Run {
     pid: u32,
     owner: RunOwner,
     pub(crate) model: Option<String>,
+    pub(crate) effort: Option<String>,
     pub(crate) engine: String,
     pub(crate) phase: Phase,
     /// the process's start time (platform::Process::started): a later process
@@ -166,7 +167,7 @@ fn stream(job: u64, round: u32) -> io::Result<PathBuf> {
 /// Start `agent` as round `round` of job `job`, detached and contained: `prompt`
 /// as its stdin, its stream and complaints to files. It keeps a console of its
 /// own, hidden, so the shells it starts open no window over the game.
-pub(crate) fn start(owner: RunOwner, job: u64, slot: &str, round: u32, engine: &str, model: Option<String>, phase: Phase, agent: Command, prompt: &str) -> io::Result<Run> {
+pub(crate) fn start(owner: RunOwner, job: u64, slot: &str, round: u32, engine: &str, model: Option<String>, effort: Option<String>, phase: Phase, agent: Command, prompt: &str) -> io::Result<Run> {
     let dir = folder(job)?;
     fs::create_dir_all(&dir)?;
     let asked = dir.join(format!("round-{round}.prompt"));
@@ -179,7 +180,7 @@ pub(crate) fn start(owner: RunOwner, job: u64, slot: &str, round: u32, engine: &
     // keeps the CPU it wants, and neither the agent nor any descendant it spawns
     // (even with CREATE_NEW_CONSOLE / AllocConsole) can show a window or steal
     // focus from the game.
-    let mut run = Run { recovered: false, job, slot: slot.into(), round, engine: engine.into(), model, phase,
+    let mut run = Run { recovered: false, job, slot: slot.into(), round, engine: engine.into(), model, effort, phase,
         owner, pid: 0, started: 0, lent: Default::default(), process: None, tree: None };
     let (process, tree) = Contained::spawn_hidden(&agent, &stdin, &stdout, &stderr,
         0x0800_0000 | 0x0000_0200, EACH_GB << 30, TOTAL_GB << 30, |process, tree| {
@@ -521,7 +522,7 @@ mod tests {
         command.args(["-e", "setTimeout(()=>{},5000)"]);
         let (process, tree) = Contained::spawn_hidden(&command, &input, &output, &output, 0x0800_0000,
             EACH_GB << 30, TOTAL_GB << 30, |_, _| Ok(())).unwrap();
-        let mut run = Run { recovered: false, job: 1, slot: String::new(), round: 0, engine: "claude".into(), model: None,
+        let mut run = Run { recovered: false, job: 1, slot: String::new(), round: 0, engine: "claude".into(), model: None, effort: None,
             owner: RunOwner::Request(1), phase: Phase::Turn(Conversation::default()), pid: process.pid, started: process.started() + 1,
             process: None, lent: tree.lent().clone(), tree: None };
         drop(tree);

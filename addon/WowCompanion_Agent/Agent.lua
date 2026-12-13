@@ -188,20 +188,9 @@ local function contextSet()
 	WowCompanionAgentDB.contextSize = WowCompanionAgentDB.contextSize or {}
 	return WowCompanionAgentDB.contextSize
 end
-local function engineOf(slot)
-	local settings = WC.Link and WC.Link.Settings and WC.Link.Settings()
-	local wire = WC.Conversations and WC.Conversations.Wire(slot) or "main"
-	local e = settings and settings["agent_cli_" .. wire]
-	if type(e) == "string" and e ~= "" then return e end
-	return "claude"
-end
 local function engineLabel(slot)
-	local settings = WC.Link and WC.Link.Settings and WC.Link.Settings()
-	local wire = WC.Conversations and WC.Conversations.Wire(slot) or "main"
-	local label = settings and settings["agent_label_" .. wire]
-	if type(label) == "string" and label ~= "" then return label end
-	local e = engineOf(slot)
-	return e:sub(1, 1):upper() .. e:sub(2)
+	local agent = WC.Conversations.Agent(slot)
+	return agent and (agent.label or agent.cli) or "Claude"
 end
 K.quotas, K.quotaAt = K.quotas or {}, K.quotaAt or 0
 local function paintConversations()
@@ -230,7 +219,8 @@ local function paintConversations()
 		button.Paint(slotLabel(key), word)
 		if button.selected then button.selected:SetShown(key == K.viewSlot) end
 	end
-	local engine = engineOf(K.viewSlot)
+	local agent = WC.Conversations.Agent(K.viewSlot)
+	local engine = agent and agent.cli or "claude"
 	local quota = K.quotas[K.viewSlot]
 	if quota and (quota.engine ~= engine or time() - K.quotaAt > 300) then quota = nil end
 	local context = quota and quota.context
@@ -243,7 +233,7 @@ local function paintConversations()
 		end
 	end
 	frame.usageMeters:Paint(context, quota and quota.five, quota and quota.week, tokens, window,
-		quota and quota.fiveReset, quota and quota.weekReset, quota and quota.estimated)
+		quota and quota.fiveReset, quota and quota.weekReset, quota and quota.estimated, agent)
 	-- each message's panel, with its Cancel and Send now (Jobs.lua)
 	if WC.Jobs then WC.Jobs.Refresh() end
 end
@@ -644,7 +634,7 @@ end)
 -- (a message on the bus: Jobs.lua loads after this file)
 bus:On("JOBS_CHANGED", function() renderPending() end)
 bus:On("MAILBOX_JOBS", function(jobs) if WC.Jobs then WC.Safely("jobs Mail", WC.Jobs.Mail, jobs) end end)
--- the conversations' names come in the companion's status (Conversations.lua)
+-- Repaint conversation names, model and usage together on every applied edit.
 bus:On("COMPANION_STATUS", function() renderPending() end)
 WC.Board.SetPoster(function(slot, text, opts) return WowCompanion_Recent(slot, text, opts) end)
 for kind, fn in pairs(handlers) do WC.Link.Handle(kind, fn) end
@@ -662,7 +652,6 @@ companion.LOG_KEEP = LOG_KEEP
 companion.remember = remember
 companion.window = logFrame
 companion.modules = effectiveModules
-companion.engine = engineOf
 companion.engineLabel = engineLabel
 companion.replySlot = replySlot
 function companion.built() return K.logWindow end

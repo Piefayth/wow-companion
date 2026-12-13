@@ -173,7 +173,7 @@ C_Timer.NewTimer = function() return { Cancel = function() end } end
 WC.Send = function() end
 WC.Link = { Audit = function() end, Handle = function() end, UNHEARD = "companion not heard from",
 	Unheard = function() return not HEARD and "companion not heard from" or nil end }
-WC.Conversations = { Wire = function(k) return k == "" and "main" or k end }
+WC.Conversations = { Agent = function() end, Wire = function(k) return k == "" and "main" or k end }
 -- every button Jobs.lua makes, to find the X on the running job's line
 BUTTONS = {}
 WC.MarkIgnored = function(b) b.ignored = true end

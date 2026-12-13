@@ -5,14 +5,14 @@
 //! when an uplink delivers them. A change is written to
 //! settings.toml and handed to the voice loop, which takes it between presses
 //! (`voice::change`): no restart, so a request in flight never holds one up.
-//! Conversation names and permissions are saved directly. The page receives their
+//! Conversation edits are saved directly. The page receives their
 //! new status immediately, and each request reads its conversation's settings.
 
 use std::path::Path;
 
 use wow_companion_settings::Settings;
 
-use crate::message::Msg;
+use crate::{agent::engine, message::Msg};
 use wow_companion_pad as pad;
 use wow_companion_voice as voice;
 
@@ -23,8 +23,7 @@ struct Conversation {
     slot: &'static str,
     default: &'static str,
     name: &'static str,
-    cli: &'static str,
-    label: &'static str,
+    wire: &'static str,
     dev_load: &'static str,
 }
 
@@ -34,8 +33,7 @@ macro_rules! conversation {
             slot: $slot,
             default: $default,
             name: concat!("name_", $wire),
-            cli: concat!("agent_cli_", $wire),
-            label: concat!("agent_label_", $wire),
+            wire: $wire,
             dev_load: concat!("dev_load_", $wire),
         }
     };
@@ -101,6 +99,7 @@ struct Running {
     speech: String,
     mic: Option<String>,
     engines: Vec<String>,
+    agent: String,
 }
 
 fn now() -> Running {
@@ -124,15 +123,48 @@ fn now() -> Running {
         speech: voice::speech_of(&options).to_string(),
         mic: option(&options, "mic").map(str::to_string),
         engines,
+        agent: option(&options, "agent").unwrap_or_default().to_owned(),
     }
 }
 
-/// `{ kind = "status", mic = ..., settings = {...}, binding = "<capture>" }`: false
-/// while the speech engine's mic is gone, the settings this companion runs with (each key's buttons
-/// as WoW names joined with `+`, and the names the player gave conversations) with the mics Windows lists (`mics`), and the
-/// capture ID while the page waits for its press. Sent again when the mics
-/// listed change (heartbeat.rs).
-pub(crate) fn status(mic: bool, mics: &[String], engine_label: fn(&str) -> Option<&'static str>) -> Msg {
+fn agent_status(file: &Settings, wire: &str, fallback: &str) -> Msg {
+    let saved = engine::selection(file, wire);
+    let model = saved.model.unwrap_or_default();
+    let mut agent = Msg::table().text("slot", wire).text("cli", saved.cli)
+        .text("model", model).text("full", saved.model_or(fallback).unwrap_or_default());
+    if let Some(e) = engine::catalogs().find(|e| e.cli == saved.cli) {
+        let (_, short, tier) = e.models.iter().copied().find(|(id, ..)| *id == model).unwrap_or((model, model, 0));
+        let effort = saved.effort.or(e.default_effort).unwrap_or_default();
+        let rank = e.efforts.iter().position(|s| *s == effort).map_or(tier, |i| (i + 1) as u8);
+        agent = agent.text("label", e.label).text("icon", e.icon).text("short", short).int("rank", rank);
+        if !e.efforts.is_empty() { agent = agent.text("effort", effort); }
+    }
+    agent
+}
+
+/// The catalog describes the choices once. Each slot also carries its raw model
+/// (including a custom ID) and the effective model when the default is known.
+fn conversations(mut settings: Msg, file: &Settings, fallback: &str) -> Msg {
+    let catalog = engine::catalogs().map(|e| {
+        let models = e.models.iter().map(|(id, short, _)| Msg::table().text("id", id).text("short", short)).collect();
+        let mut efforts: Vec<_> = e.efforts.iter().map(|s| s.to_string()).collect();
+        if !efforts.is_empty() && e.default_effort.is_none() { efforts.insert(0, String::new()); }
+        Msg::table().text("cli", e.cli).text("label", e.label).list("models", models)
+            .texts("efforts", efforts)
+    }).collect();
+    let mut agents = Vec::new();
+    for c in CONVERSATIONS {
+        settings = settings.text(c.dev_load, if dev_load(file, c.slot) { "on" } else { "off" });
+        if let Some(name) = file.get(c.name) {
+            settings = settings.text(c.name, name);
+        }
+        agents.push(agent_status(file, c.wire, fallback));
+    }
+    settings.list("catalog", catalog).list("agents", agents)
+}
+
+/// Sent on connection, when settings or inputs change, and in reply to edits.
+pub(crate) fn status(mic: bool, mics: &[String]) -> Msg {
     let running = now();
     let mut settings = Msg::table();
     for (key, bound) in &running.keys {
@@ -143,19 +175,7 @@ pub(crate) fn status(mic: bool, mics: &[String], engine_label: fn(&str) -> Optio
         settings = settings.text("mic", mic);
     }
     settings = settings.texts("engines", running.engines).texts("mics", mics.to_vec());
-    let file = Settings::load();
-    for c in CONVERSATIONS {
-        settings = settings.text(c.dev_load, if dev_load(&file, c.slot) { "on" } else { "off" });
-        if let Some(name) = file.get(c.name) {
-            settings = settings.text(c.name, name);
-        }
-        if let Some(cli) = file.get(c.cli) {
-            settings = settings.text(c.cli, cli);
-            if let Some(label) = engine_label(cli) {
-                settings = settings.text(c.label, label);
-            }
-        }
-    }
+    let settings = conversations(settings, &Settings::load(), &running.agent);
     let mut msg = Msg::new("status").flag("mic", mic).msg("settings", settings);
     if let Some(binding) = voice::active_capture() {
         msg = msg.text("binding", &binding);
@@ -164,21 +184,21 @@ pub(crate) fn status(mic: bool, mics: &[String], engine_label: fn(&str) -> Optio
 }
 
 /// `status` as it stands now.
-fn current(engine_label: fn(&str) -> Option<&'static str>) -> Msg {
-    status(!voice::MIC_GONE.load(std::sync::atomic::Ordering::Relaxed), &voice::input_names(), engine_label)
+fn current() -> Msg {
+    status(!voice::MIC_GONE.load(std::sync::atomic::Ordering::Relaxed), &voice::input_names())
 }
 
 /// `status` with what went wrong in the row of `key`: `bind` or `set`.
-fn refuse(field: &'static str, key: &str, why: &str, engine_label: fn(&str) -> Option<&'static str>) -> Msg {
+fn refuse(field: &'static str, key: &str, why: &str) -> Msg {
     println!("  settings page: {field} {key} refused: {why}");
-    current(engine_label).msg(field, Msg::table().text("key", key).text("error", why))
+    current().msg(field, Msg::table().text("key", key).text("error", why))
 }
 
 /// `bind <key> <capture> start|cancel|<NAME>+...`: a key set by pressing its buttons (a
 /// pad's, the keyboard's or the mouse's) on the page, every button that went
 /// down named as WoW names it. Returns the `status` to send the page, if any.
-pub(crate) fn bind(key: &str, id: &str, what: &str, engine_label: fn(&str) -> Option<&'static str>) -> Option<Msg> {
-    let refused = |why: &str| current(engine_label).msg("bind", Msg::table().text("key", key).text("capture", id).text("error", why));
+pub(crate) fn bind(key: &str, id: &str, what: &str) -> Option<Msg> {
+    let refused = |why: &str| current().msg("bind", Msg::table().text("key", key).text("capture", id).text("error", why));
     let Some(key) = pad::KEYS.iter().find(|each| **each == key).copied() else {
         return Some(refused("The companion has no such button."));
     };
@@ -186,7 +206,7 @@ pub(crate) fn bind(key: &str, id: &str, what: &str, engine_label: fn(&str) -> Op
         "start" => {
             voice::start_capture(key, id);
             println!("  settings page: waiting for the {key} press");
-            Some(current(engine_label))
+            Some(current())
         }
         "cancel" => {
             voice::finish_capture(key, id);
@@ -205,7 +225,7 @@ pub(crate) fn bind(key: &str, id: &str, what: &str, engine_label: fn(&str) -> Op
                 bound(key, pad::Bound { presses, names })
             };
             Some(match result {
-                Ok(()) => current(engine_label),
+                Ok(()) => current(),
                 Err(why) => refused(&why),
             })
         }
@@ -257,7 +277,7 @@ mod tests {
     fn a_late_binding_response_returns_a_refusal() {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            tx.send(bind("talk", "expired", "PAD1", |_| None).unwrap().lua()).unwrap();
+            tx.send(bind("talk", "expired", "PAD1").unwrap().lua()).unwrap();
         });
         let answer = rx.recv_timeout(std::time::Duration::from_secs(3)).expect("late response stalled");
         assert!(answer.contains("not waiting"), "{answer}");
@@ -327,6 +347,63 @@ mod tests {
     }
 
     #[test]
+    fn agent_choices_round_trip_without_crossing_conversations() {
+        let mut file = Settings::default();
+        file.set("agent_model_l1", "my-custom-model");
+        for e in engine::catalogs() {
+            set_conversation(&mut file, "agent_cli_main", e.cli).unwrap();
+            for &(model, short, _) in e.models {
+                set_conversation(&mut file, "agent_model_main", model).unwrap();
+                for &effort in e.efforts.iter().chain([""].iter()) {
+                    set_conversation(&mut file, "agent_effort_main", effort).unwrap();
+                    let saved = Settings::parse(&file.render()).unwrap();
+                    let choice = engine::selection(&saved, "main");
+                    assert_eq!((choice.cli, choice.model.unwrap_or_default(), choice.effort.unwrap_or_default()), (e.cli, model, effort));
+                    let status = conversations(Msg::table(), &saved, "fallback").lua();
+                    let active = agent_status(&saved, "main", "fallback").lua();
+                    assert!(status.contains(&active));
+                    for (key, value) in [("cli", e.cli), ("model", model), ("short", short), ("icon", e.icon)] {
+                        assert!(active.contains(&format!("{key} = {value:?}")), "{active}");
+                    }
+                    if !e.efforts.is_empty() {
+                        let effective = choice.effort.or(e.default_effort).unwrap_or_default();
+                        assert!(active.contains(&format!("effort = {effective:?}")), "{active}");
+                    }
+                    assert!(status.contains("model = \"my-custom-model\""));
+                }
+            }
+            if e.efforts.is_empty() {
+                assert!(set_conversation(&mut file, "agent_effort_main", "high").is_err());
+            }
+        }
+        assert_eq!(file.get("agent_model_l1"), Some("my-custom-model"));
+    }
+
+    #[test]
+    fn switching_engines_is_atomic_and_rejects_unknown_values() {
+        let mut file = Settings::default();
+        file.set("agent_model_quick", "custom");
+        set_conversation(&mut file, "agent_effort_quick", "high").unwrap();
+        assert_eq!(file.get("agent_model_quick"), Some("custom"));
+        for (field, value) in [("cli", "unknown"), ("model", "unknown"), ("effort", "unknown"), ("other", "on")] {
+            assert!(set_conversation(&mut file, &format!("agent_{field}_quick"), value).is_err());
+        }
+        assert!(set_conversation(&mut file, "agent_model_say", "").is_err());
+        let original = engine::selection(&file, "quick").cli.to_owned();
+        for e in engine::catalogs().filter(|e| e.cli != original) {
+            let before = file.render();
+            assert!(set_conversation(&mut file, "agent_cli_quick", &format!("{} unknown", e.cli)).is_err());
+            assert_eq!(file.render(), before);
+            let model = e.models.iter().find(|(id, ..)| !id.is_empty()).unwrap().0;
+            set_conversation(&mut file, "agent_cli_quick", &format!("{} {model}", e.cli)).unwrap();
+            let saved = Settings::parse(&file.render()).unwrap();
+            assert_eq!(saved.get("agent_cli_quick"), Some(e.cli));
+            assert_eq!(saved.get("agent_model_quick"), Some(model));
+            assert_eq!(saved.get("agent_effort_quick"), None);
+        }
+    }
+
+    #[test]
     fn every_conversation_has_a_name_and_the_game_the_same_defaults() {
         let slots: Vec<&str> = voice::Slot::CONVERSATIONS.iter().map(|slot| slot.key()).collect();
         assert_eq!(CONVERSATIONS.iter().map(|c| c.slot).collect::<Vec<_>>(), slots);
@@ -341,7 +418,37 @@ mod tests {
     }
 }
 
+/// A model under a different CLI is one edit: `set agent_cli_<slot> <cli> [model]`.
+/// Validate the entire change before dropping the old engine's overrides.
+fn set_agent(file: &mut Settings, key: &str, value: &str) -> Result<(), String> {
+    let invalid = || format!("{key} cannot be {value:?}.");
+    let (field, wire) = key.strip_prefix("agent_").and_then(|s| s.split_once('_')).ok_or_else(invalid)?;
+    if !CONVERSATIONS.iter().any(|c| c.wire == wire) { return Err(invalid()); }
+    let saved = engine::selection(file, wire);
+    let (cli, model) = match field {
+        "cli" => value.split_once(' ').unwrap_or((value, "")),
+        "model" => (saved.cli, value),
+        "effort" => {
+            let e = engine::catalogs().find(|e| e.cli == saved.cli).ok_or_else(invalid)?;
+            if !value.is_empty() && !e.efforts.contains(&value) { return Err(invalid()); }
+            file.set(key, value);
+            return Ok(());
+        }
+        _ => return Err(invalid()),
+    };
+    let e = engine::catalogs().find(|e| e.cli == cli).ok_or_else(invalid)?;
+    if cli == saved.cli && (saved.model == Some(model) || field == "cli" && model.is_empty()) { return Ok(()); }
+    if !e.models.iter().any(|(id, ..)| *id == model) { return Err(invalid()); }
+    if cli != saved.cli {
+        file.set(key, e.cli);
+        file.set(&format!("agent_effort_{wire}"), "");
+    }
+    file.set(&format!("agent_model_{wire}"), model);
+    Ok(())
+}
+
 fn set_conversation(file: &mut Settings, key: &str, value: &str) -> Result<(), String> {
+    if key.starts_with("agent_") { return set_agent(file, key, value); }
     if key.starts_with("name_") {
         return rename(file, key, value);
     }
@@ -353,16 +460,16 @@ fn set_conversation(file: &mut Settings, key: &str, value: &str) -> Result<(), S
 }
 
 /// Save conversation settings immediately. Voice changes are acknowledged by the voice loop.
-pub(crate) fn set(key: &str, value: &str, engine_label: fn(&str) -> Option<&'static str>) -> Option<Msg> {
+pub(crate) fn set(key: &str, value: &str) -> Option<Msg> {
     let value = value.trim();
-    if key.starts_with("name_") || key.starts_with("dev_load_") {
+    if key.starts_with("name_") || key.starts_with("dev_load_") || key.starts_with("agent_") {
         let saved = Settings::update(|file| set_conversation(file, key, value).map_err(std::io::Error::other));
         return Some(match saved {
             Ok(_) => {
                 println!("  settings page: {key} = {value:?}");
-                current(engine_label)
+                current()
             }
-            Err(why) => refuse("set", key, &why.to_string(), engine_label),
+            Err(why) => refuse("set", key, &why.to_string()),
         });
     }
     let running = now();
@@ -379,7 +486,7 @@ pub(crate) fn set(key: &str, value: &str, engine_label: fn(&str) -> Option<&'sta
         _ => Err(format!("{key} cannot be {value:?}.")),
     };
     match result {
-        Err(why) => Some(refuse("set", key, &why, engine_label)),
+        Err(why) => Some(refuse("set", key, &why)),
         Ok(()) => None,
     }
 }

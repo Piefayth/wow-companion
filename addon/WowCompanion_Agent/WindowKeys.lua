@@ -444,7 +444,7 @@ WC.AfterCombat(function()
 		if not down then return end
 		local w = built()
 		if not activeFocus(w) then return end
-		if WC.ConvMenu and WC.ConvMenu.Open() then return WC.ConvMenu.Close() end
+		if WC.ConvMenu and WC.ConvMenu.Open() then return WC.ConvMenu.Back() end
 		local _, pad = page(w)
 		if pad and pad.circle then return pad.circle() end
 		-- Standing term: Circle is always Back in combat; Minus tap closes the window.

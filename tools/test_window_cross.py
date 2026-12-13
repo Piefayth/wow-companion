@@ -41,6 +41,7 @@ MISSES = {}
 CROSS_WALK(WC.AuctionBuying.tool, PAGE, "Counter", MISSES, function() if LOOK_ANSWER then LOOK_ANSWER() end end)
 -- an item's Buy page (its buy a held command), as the Compendium's link opens it
 WC.AuctionBuying.tool:Push(WC.AuctionBuying.BuyPlace(4234))
+ANSWER_ITEM(4234) -- the held Buy action is enabled only after the item read settles
 CROSS_WALK(WC.AuctionBuying.tool, PAGE, "Counter", MISSES, function() if LOOK_ANSWER then LOOK_ANSWER() end end)
 WC.AuctionBuying.tool:Home()
 do

@@ -79,11 +79,11 @@ pub(crate) fn command(
         ["WCCMD", _nonce, "video", words @ ..] => {
             let _ = crate::video::send(&words.join(" "));
         }
-        ["WCCMD", nonce, "bind", key, id, what] => page(nonce, crate::settings_page::bind(key, id, what, crate::agent::engine::label)),
+        ["WCCMD", nonce, "bind", key, id, what] => page(nonce, crate::settings_page::bind(key, id, what)),
         // the value is the rest of the line as drawn (a mic's name has spaces)
         ["WCCMD", nonce, "set", key, ..] => {
             let value = line.splitn(5, ' ').nth(4).unwrap_or_default();
-            page(nonce, crate::settings_page::set(key, value, crate::agent::engine::label));
+            page(nonce, crate::settings_page::set(key, value));
         }
         _ => return Err(io::Error::other("invalid command")),
     }

@@ -305,8 +305,9 @@ with its reason in `tools/data_coverage_allow.txt` ("gap: Gn" until a page shows
   **Conversation slots**: a chord (L1, L2, R1, R2 by default) held with the talk button sends
   the request to that slot's own conversation (files and commands use the key, the player sees
   the name they gave it); slots run side by side; L2+R2 by default is a sixth (key `quick`).
-  Each slot's engine and model are its own in settings.toml (`agent_cli_<key>`,
-  `agent_model_<key>`). L1+R1 by default is dictation into chat. Only the main conversation
+  Each slot's Model menu and Settings row edit `agent_cli_<key>`, `agent_model_<key>`
+  and `agent_effort_<key>` in settings.toml for the next request. Each engine resumes
+  its own `conversation-<engine>-<key>.json`. L1+R1 by default is dictation into chat. Only the main conversation
   can `look`.
 - **For players: `wow-companion start`** (the setup window's Start with Windows): a watcher
   with a tray icon starts `run` hidden when Wow.exe appears; the companion exits cleanly when

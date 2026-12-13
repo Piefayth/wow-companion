@@ -24,10 +24,6 @@ pub use spoken::Spoken;
 
 use spoken::{schema, spoken};
 
-// Opus by default: Sonnet is quicker and gets chords, bars and multi-step requests
-// wrong too often. `run ... agent=sonnet` trades back.
-pub const DEFAULT_MODEL: &str = "opus";
-
 /// Where a conversation compacts by itself inside a request: this percent of the
 /// model's window (CLAUDE_AUTOCOMPACT_PCT_OVERRIDE).
 const AUTOCOMPACT_PCT: u64 = 20;
@@ -87,7 +83,7 @@ pub(super) fn append_thinking_log(slot: &str, job: u64, engine: Option<&str>, bo
 /// `scratch`); there is no blank one: a default session was Main's, and `think`
 /// made with it replaced Main's conversation with its own (2026-11-12).
 pub struct Session {
-    /// Model override for the default engine.
+    /// Default engine model when the conversation has no override.
     pub model: String,
     /// the thinking time's `--model`: settings.toml's `think_<conversation>` (`think_main` for
     /// Main), each conversation's own; empty means `model`

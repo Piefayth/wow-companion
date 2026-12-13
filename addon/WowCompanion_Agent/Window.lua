@@ -176,7 +176,7 @@ end
 -- holds the page's header (WC.Style.HEAD_H tall: the Chat tab's conversations, each other page's
 -- own words in its p.host.head; the close button at its right end) over its gold rule. The foot is
 -- the band turned over: the same gold rule over the band's slate, which holds the legend (Jobs.lua:
--- every page's keys; with the mouse only the Chat tab's, its meters: the other tabs' foot is then
+-- every page's keys; with the mouse only the Chat tab's, its badge and meters: the other tabs' foot is then
 -- MOUSE_FOOT tall). Between the two rules the page's room, from the rim's gold border to the other,
 -- each rule casting the same shadow into it (the page frame's pick, docs/looks.md 2026-12-10).
 -- tools/make_frame_art.py draws the window at these numbers to check them.
@@ -312,6 +312,65 @@ local function chatInsides(chat, messages)
 	return WC.ScrollBar.Build(chat, messages.scroll, 0, level)
 end
 
+-- A cropped spell icon in the game's action-slot trim. Its hit box belongs
+-- only to the mouse. The controller reaches the same picker through Triangle.
+local function modelBadge(meters)
+	local b = CreateFrame("Button", nil, meters)
+	b:SetSize(26, 26)
+	b:SetPoint("LEFT", meters, "LEFT", 0, -WC.Style.Line(WC.Style.SIZE.row))
+	WC.MarkIgnored(b)
+	local icon = b:CreateTexture(nil, "ARTWORK")
+	icon:SetSize(21, 21)
+	icon:SetPoint("CENTER")
+	icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+	local trim = b:CreateTexture(nil, "OVERLAY")
+	trim:SetTexture([[Interface\Buttons\UI-Quickslot2]])
+	trim:SetVertexColor(1, 0.81, 0.47)
+	trim:SetSize(32, 32)
+	trim:SetPoint("CENTER")
+	local pips = {}
+	for i = 1, 3 do
+		local pip = b:CreateTexture(nil, "OVERLAY", nil, 1)
+		pip:SetColorTexture(1, 0.83, 0.36)
+		pip:SetSize(4, 2)
+		pip:SetPoint("BOTTOM", b, "BOTTOM", (i - 2) * 6, 1)
+		pip:Hide()
+		pips[i] = pip
+	end
+	local function tip()
+		local a = b.agent
+		if not a then return end
+		GameTooltip:SetOwner(b, "ANCHOR_TOPRIGHT")
+		GameTooltip:SetText(WC.Conversations.ModelTitle(a))
+		if a.effort then
+			GameTooltip:AddLine("Effort: " .. WC.Conversations.Effort(a.effort), 1, 1, 1)
+		end
+		GameTooltip:AddLine("Click to change model", 0.8, 0.73, 0.58)
+		GameTooltip:Show()
+	end
+	local function dismiss()
+		if GameTooltip:IsOwned(b) then GameTooltip:Hide() end
+	end
+	b:SetScript("OnEnter", tip)
+	b:SetScript("OnLeave", dismiss)
+	b:SetScript("OnHide", dismiss)
+	b:SetScript("OnClick", function()
+		dismiss()
+		WC.ConvMenu.Models(WowCompanion_ViewSlot())
+	end)
+	b:Hide()
+	function b:Paint(agent)
+		if agent == self.agent then return end
+		self.agent = agent
+		self:SetShown(agent ~= nil)
+		if not agent then return end
+		icon:SetTexture([[Interface\Icons\]] .. (agent.icon or "INV_Misc_QuestionMark"))
+		for i, pip in ipairs(pips) do pip:SetShown(i <= (agent.rank or 0)) end
+		if GameTooltip:IsOwned(self) then tip() end
+	end
+	return b
+end
+
 local function buildTabs(frame, messages)
 	local pages = {}
 	-- the header band: the slate band inside the rim's top, from the rim to the close button
@@ -443,15 +502,19 @@ local function buildTabs(frame, messages)
 	well:SetAllPoints()
 	frame.chatParts = frame.chatParts or {}
 	frame.convWell = well
-	-- Equal rails make percentages comparable; 3 * 84 + 2 * 8 fits the footer.
+	-- Jobs reserves this whole group before fitting the controller legend.
 	local meters = CreateFrame("Frame", nil, frame)
-	meters:SetPoint("LEFT", frame, "BOTTOMLEFT", WC.Style.HEAD_PAD + 6,
+	meters:SetPoint("LEFT", frame, "BOTTOMLEFT", WC.Window.FOOT_PAD,
 		WC.Window.FOOT_MID + WC.Style.Line(WC.Style.SIZE.row))
-	meters:SetSize(1, 20)
+	meters:SetHeight(20)
+	local badge = modelBadge(meters)
+	meters:SetWidth(badge:GetWidth())
+	frame.modelBadge = badge
 	table.insert(frame.chatParts, meters)
 	frame.usageMeters = meters
 	local bars = {}
-	local width, gap = 84, 8
+	-- At 320 wide, leave the grip 37 and the legend a 4-unit gap.
+	local width, gap = 72, 8
 	local titles = { "Conversation context", "Five-hour usage", "Weekly usage" }
 	local function tip(bar)
 		GameTooltip:SetOwner(bar, "ANCHOR_TOPLEFT")
@@ -477,7 +540,7 @@ local function buildTabs(frame, messages)
 	local function dismiss(bar)
 		if GameTooltip:IsOwned(bar) then GameTooltip:Hide() end
 	end
-	for i, label in ipairs({ "Ctx", "5h", "Week" }) do
+	for i, label in ipairs({ "Ctx", "5h", "7d" }) do
 		local bar = WC.Style.Bar(meters, 5)
 		bar:SetWidth(width)
 		bar.fill:SetStatusBarColor(0.46, 0.36, 0.21)
@@ -497,12 +560,13 @@ local function buildTabs(frame, messages)
 		bar:Hide()
 		bars[i] = bar
 	end
-	function meters:Paint(context, five, week, tokens, window, fiveReset, weekReset, estimated)
+	function meters:Paint(context, five, week, tokens, window, fiveReset, weekReset, estimated, agent)
+		badge:Paint(agent)
 		if self.context == context and self.five == five and self.week == week and self.tokens == tokens
 			and self.window == window and bars[2].reset == fiveReset and bars[3].reset == weekReset and self.estimated == estimated then return end
 		self.tokens, self.window, bars[2].reset, bars[3].reset, self.estimated = tokens, window, fiveReset, weekReset, estimated
 		self.context, self.five, self.week = context, five, week
-		local x = 0
+		local x = badge:GetWidth() + gap
 		for i, bar in ipairs(bars) do
 			local value = select(i, context, five, week)
 			bar:SetShown(value ~= nil)
@@ -516,7 +580,7 @@ local function buildTabs(frame, messages)
 				x = x + width + gap
 			end
 		end
-		self:SetWidth(math.max(1, x - gap))
+		self:SetWidth(x - gap)
 	end
 	-- The foot: the header band turned over, its gold rule (the art's rule rows) over the band's
 	-- slate (its middle rows, clear of the rim's and the rule's shadows), on the window's body under
@@ -679,11 +743,12 @@ local function buildTabs(frame, messages)
 	end)
 	askWell:RegisterEvent("PLAYER_REGEN_DISABLED")
 	askWell:RegisterEvent("PLAYER_REGEN_ENABLED")
-	-- the foot as tall as what it holds: the legend, or with the mouse the Chat tab's meters alone (the
+	-- the foot as tall as what it holds: the legend, or with the mouse the Chat tab's badge and meters (the
 	-- other tabs' foot MOUSE_FOOT tall); the transcript down to it, or to the Ask line over it.
 	-- foot is a texture and askWell/chatWell are unprotected frames, so this runs in combat too.
 	function frame.placeRoom()
 		local mouse, chat = WC.Mouse(), (frame.currentTab or 1) == 1
+		badge:EnableMouse(mouse)
 		foot:SetHeight(mouse and not chat and MOUSE_FOOT or FOOT)
 		askWell:SetShown(mouse and chat)
 		askLine:Fit()
@@ -1371,3 +1436,4 @@ WC.Window = WC.Window or {}
 WC.Window.buildLog = buildLog
 -- the middle of the foot's slate, for the legend (Jobs.lua)
 WC.Window.FOOT_MID = RIM + FOOT / 2
+WC.Window.FOOT_PAD = RIM + 6

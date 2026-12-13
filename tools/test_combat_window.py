@@ -139,7 +139,7 @@ C_AddOns = {
 	LoadAddOn = function() return false end,
 }
 C_Timer = { After = function(_, fn) fn() end }
-C_Item = { GetItemInfo = function() return "Rugged Leather", "|Hitem:8170|h[Rugged Leather]|h" end, GetItemIconByID = function() return 134400 end, GetItemCount = function() return 0 end }
+C_Item = { IsItemDataCachedByID = function() return true end, GetItemInfo = function() return "Rugged Leather", "|Hitem:8170|h[Rugged Leather]|h" end, GetItemIconByID = function() return 134400 end, GetItemCount = function() return 0 end }
 C_Spell = { GetSpellLink = function(id) return "|Hspell:" .. tostring(id) .. "|h[Spell]|h" end }
 C_TooltipInfo = { GetHyperlink = function() return nil end }
 C_CurrencyInfo = { GetCoinTextureString = function(c) return tostring(c) .. "c" end }
@@ -908,11 +908,6 @@ WC.Problems = function() return {} end
 WC.ProviderProblems = function() return {} end
 WC.Chat = { Line = function() end }
 WC.Tap = { Fire = function() end }
-WC.Conversations = {
-	list = { "", "l1" },
-	Label = function(s) return s == "" and "Main" or "Left 1" end,
-	Wire = function(s) return s == "" and "main" or s end,
-}
 WC.Pad = { State = function() return nil, {} end, Chord = function() return {} end }
 WC.Companion = {
 	LOG_KEEP = 300,
@@ -1768,6 +1763,107 @@ assert(WC.ItemView.Ready(), "ItemView did not build")
 return "ok"
 """
 
+MODEL_PICKER = r"""
+local win = WC.Companion.window()
+local badge, meters = win.modelBadge, win.usageMeters
+local settings = {
+	catalog = {
+		{ cli="one", label="First", models={{id="",short="Default"}, {id="bright",short="Bright"}},
+		  efforts={"low","high"} },
+		{ cli="two", label="Second", models={{id="green",short="Green"}}, efforts={} },
+	},
+	agents = {
+		{ slot="main", cli="one", label="First", model="bright", full="bright", short="Bright", effort="high", rank=2, icon="Sun" },
+		{ slot="l1", cli="two", label="Second", model="custom-id", full="custom-id", short="custom-id", rank=0, icon="Leaf" },
+	},
+}
+WC.Link.Settings = function() return settings end
+WowCompanion_Strip.Command = function(cmd) table.insert(STRIP_CMDS, cmd) end
+local tip = GameTooltip
+function tip:SetOwner(b, anchor) self.owner, self.anchor = b, anchor end
+function tip:IsOwned(b) return self.owner == b end
+function tip:SetText(s) self.lines = {s} end
+function tip:AddLine(s) table.insert(self.lines, s) end
+win:Show()
+START_FOCUS(win)
+WC.Send("COMPANION_STATUS", { settings = settings })
+assert(IGNORED_FRAMES[badge] and not FOCUSABLE_FRAMES[badge] and not badge.mouse)
+assert(badge:IsVisible() and badge.children[1].texture == [[Interface\Icons\Sun]])
+local function pad(key)
+	assert(PRESS_KEY(key, true) and PRESS_KEY(key, false), key)
+end
+local menu = WCConvMenu
+local function row(name)
+	for i, entry in ipairs(menu.list) do if entry[1]:find(name, 1, true) then return i end end
+	error("missing menu entry " .. name)
+end
+pad("PAD4")
+local at = row("Model · Bright (High)")
+for _ = 1, #menu.list do if menu.sel == at then break end pad("PADDDOWN") end
+assert(menu.sel == at)
+pad("PAD1")
+assert(menu.sel == row("Bright") and menu.list[menu.sel][1]:find("checkmark"))
+assert(menu.list[row("Effort · High")][1]:find("checkmark"))
+pad("PAD2")
+assert(menu:IsShown() and menu.sel == at and #STRIP_CMDS == 0)
+pad("PAD1")
+pad("PADDDOWN")
+pad("PAD1")
+assert(not menu:IsShown() and STRIP_CMDS[1] == "set agent_cli_main two green")
+for _, width in ipairs({980, 760, 560, 320}) do
+	win:SetWidth(width)
+	meters:Paint(1, 2, 3, nil, nil, nil, nil, nil, settings.agents[1])
+	WCJobsKeys.scripts.OnUpdate(WCJobsKeys, 0.016)
+	local foot = win.jobsLegend.foot
+	local edge = width + foot.points[1][4] - foot:GetWidth()
+	assert(meters.points[1][4] + meters:GetWidth() + 4 <= edge, "legend overlap at " .. width)
+	assert(badge:GetHeight() <= 32 and badge:GetWidth() + 3 * 80 == meters:GetWidth())
+end
+assert(WC.MousePreview(true))
+assert(badge.mouse)
+badge.scripts.OnEnter(badge)
+assert(tip.owner == badge and tip.anchor == "ANCHOR_TOPRIGHT")
+assert(table.concat(tip.lines, "/") == "First · bright/Effort: High/Click to change model")
+WowCompanion_SetConversation("l1")
+assert(badge.children[1].texture == [[Interface\Icons\Leaf]])
+assert(table.concat(tip.lines, "/") == "Second · custom-id/Click to change model")
+badge:Click()
+assert(menu:IsShown() and menu.list[menu.sel][1]:find("custom%-id"))
+menu.hits[row("Green")]:Click()
+assert(STRIP_CMDS[2] == "set agent_model_l1 green")
+WowCompanion_SetConversation("")
+WC.ConvMenu.More()
+menu.hits[row("Model ·")]:Click()
+menu.hits[1]:Click("RightButton")
+assert(menu:IsShown() and row("Model ·") and #STRIP_CMDS == 2)
+menu.hits[row("Model ·")]:Click()
+menu.hits[row("Effort · Low")]:Click()
+assert(STRIP_CMDS[3] == "set agent_effort_main low")
+assert(badge.agent.effort == "high", "unconfirmed edit changed the badge")
+settings.agents[1] = { slot="main", cli="one", label="First", model="bright", full="bright",
+	short="Bright", effort="low", rank=1, icon="Sun" }
+WC.Send("COMPANION_STATUS", { settings=settings })
+assert(badge.agent.effort == "low" and not badge.children[4]:IsShown())
+win.SelectTab(#win.Tabs)
+assert(not badge:IsVisible(), "the Chat badge must stay off Settings")
+local main, other
+for _, entry in ipairs(WC.Kept("SettingsPage").rows) do
+	local r = entry.row
+	if r.key == "agent_model_main" then main = r end
+	if r.key == "agent_model_l1" then other = r end
+end
+assert(main.button() == "Bright (Low)" and other.button() == "custom-id")
+assert(other.text():find("Second · custom-id", 1, true))
+other.onClick()
+assert(menu:IsShown() and menu.list[menu.sel][1]:find("custom%-id"))
+menu.hits[row("First · Bright")]:Click()
+assert(STRIP_CMDS[4] == "set agent_cli_l1 one bright" and WowCompanion_ViewSlot() == "")
+main.onClick()
+menu.hits[row("First · Default")]:Click()
+assert(STRIP_CMDS[5] == "set agent_model_main")
+return "ok"
+"""
+
 CHECKLIST_COLD_TEST = r"""
 NOW, CPU_TIME = 1000, 100
 LOCKDOWN = true
@@ -1864,6 +1960,7 @@ CORE_AND_AGENT_FILES = (
     os.path.join(CORE, "Pages.lua"),
     os.path.join(CORE, "Rows.lua"),
     os.path.join(CORE, "SettingsPage.lua"),
+    os.path.join(LINK, "Conversations.lua"),
     os.path.join(LINK, "CompanionSettings.lua"),
     os.path.join(CORE, "ToolMouse.lua"),
     os.path.join(CORE, "Row.lua"), os.path.join(CORE, "PageChrome.lua"), os.path.join(CORE, "ToolPage.lua"),
@@ -1923,9 +2020,10 @@ def main():
     cold_files.insert(cold_files.index(os.path.join(AGENT, "Window.lua")), os.path.join(AGENT, "Agent.lua"))
     for path in cold_files:
         lua_cold.execute(open(path, encoding="utf-8").read())
-    lua_cold.execute("WC.Companion.ConvList = function() end WC.Companion.CanRename = function() return true end")
+    lua_cold.execute(open(os.path.join(AGENT, "ConvList.lua"), encoding="utf-8").read())
     lua_cold.execute("CHECK_PARENTED = true")
     assert lua_cold.execute(COLD_LOCKDOWN_STARTUP_ASSERT) == "ok"
+    assert lua_cold.execute(MODEL_PICKER) == "ok"
 
     # Part 3: Cold Checklist.lua journal read in combat + BookMap overlapping pin chooser in combat
     lua2 = luagame.runtime()
@@ -1972,7 +2070,7 @@ def main():
     win_src = open(os.path.join(AGENT, "Window.lua"), encoding="utf-8").read()
     assert "PanelTopTabButtonTemplate" not in win_src, "Window.lua must use plain WC.ChildFrame buttons, not PanelTopTabButtonTemplate"
 
-    print("combat window (Option A single-owner): all audit5 fixes, parentless-safe ChildFrame templates, Alt-Z/mouse attr, WCBindCapture, Settings host/anchor, WC.AfterCursor cold reload, and dev-load re-run verified")
+    print("combat window (Option A single-owner): all audit5 fixes, parentless-safe ChildFrame templates, Alt-Z/mouse attr, WCBindCapture, Settings host/anchor, WC.AfterCursor cold reload, model picker, badge, footer and dev-load re-run verified")
     return 0
 
 

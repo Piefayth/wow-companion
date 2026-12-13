@@ -312,6 +312,21 @@ valueRow("mic", 112, "Microphone", "The input the companion listens on.",
 	end)
 
 for i, slot in ipairs(WC.Conversations.list) do
+	WC.SettingsPage.Add({
+		kind = "button", section = "Models", order = i, key = "agent_model_" .. WC.Conversations.Wire(slot),
+		label = function() return WC.Conversations.Label(slot) end,
+		button = function() return WC.Conversations.ModelName(WC.Conversations.Agent(slot)) end,
+		text = function()
+			local agent = WC.Conversations.Agent(slot)
+			if not agent then return "Waiting for model settings." end
+			return WC.Conversations.ModelTitle(agent) .. "\nApplies to the next request. Each engine resumes its own thread."
+		end,
+		off = function()
+			if not WC.ConvMenu then return "Agent disabled" end
+			return WC.Link.Unheard() or not WC.Conversations.Agent(slot) and "Not reported" or nil
+		end,
+		onClick = function() WC.ConvMenu.Models(slot) end,
+	})
 	valueRow("dev_load_" .. WC.Conversations.Wire(slot), 120 + i, function() return WC.Conversations.Label(slot) end,
 		"Allow this conversation to run its edited addon files in the current game session. Applies at its next request.",
 		function() return { "off", "on" } end, "Live addon edits")

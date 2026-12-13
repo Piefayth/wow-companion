@@ -1,12 +1,6 @@
--- WowCompanion_Agent: the window's menu (WC.ConvMenu.Show). Triangle on the Chat
--- tab (WindowKeys.lua binds it) opens it for the conversation in view: Send queued
--- now when there is one, activity details, Copy last message, the links in view, Rename (Rename.lua),
--- Compact (a /compact request: the companion's `compact` command) and Start over
--- (its chat emptied and the agent forgets the conversation: the companion's `fresh`
--- command, src/requests.rs). While it is
--- open it has the pad (WC.ConvMenu.Open()). With the keyboard and mouse it has
--- no legend and stands level with the pointer: a click picks a row, Close (the
--- last row) or a right click closes it.
+-- Triangle or right click opens the current conversation's actions. Model opens
+-- the same picker as the Chat badge and Settings. Circle or right click returns
+-- to the parent drawer, or closes a drawer opened directly.
 
 -- A drawer of the window: it slides out of the
 -- window's right side, level with its row, and has its own rim on its three
@@ -141,7 +135,7 @@ end
 
 local function close()
 	stopHold()
-	K.owner = nil
+	K.owner, K.back, K.refresh = nil, nil, nil
 	catcher:Hide()
 	menu:Hide()
 	WC.FocusArt.Sync()
@@ -150,7 +144,12 @@ local function close()
 		w:SetAttribute("menuOpen", false)
 	end
 end
-catcher:SetScript("OnMouseDown", close)
+local function back()
+	if K.back then K.back() else close() end
+end
+catcher:SetScript("OnMouseDown", function(_, button)
+	if button == "RightButton" then back() else close() end
+end)
 
 -- an entry's `off()`: why it cannot be picked now (nil: it can), said greyed after its name
 local function offOf(entry)
@@ -274,7 +273,7 @@ local function pickMouse(down)
 end
 
 -- a row under the mouse is the one chosen; a click picks it, a right click
--- closes. Taken by the mouse only with the keyboard and mouse: the pointer the
+-- goes back. Taken by the mouse only with the keyboard and mouse: the pointer the
 -- controller hides would choose the row it rests on.
 menu.hits = menu.hits or {}
 -- made as a list first needs it, in a fight too: WC.ChildFrame
@@ -298,7 +297,7 @@ local function hit(i)
 	end)
 	b:SetScript("OnLeave", function() if held == b and source == "mouse" then stopHold() end end)
 	b:SetScript("OnClick", function(_, button)
-		if button == "RightButton" then return close() end
+		if button == "RightButton" then return back() end
 		if not menu.list[i] or offOf(menu.list[i]) then return end
 		menu.sel = i
 		pickMouse(not menu.list[i].hold)
@@ -307,17 +306,18 @@ end
 
 -- list: { { name, fn, off = why() }, ... }; the drawer level with `row`, the pad its own
 -- until a pick or back. Works in combat too: combat-blocked entries dim and drop out of selection.
-local function show(list, row, owner)
+local function show(list, row, owner, parent, selected)
 	local mouse = WC.Mouse()
 	if mouse then
 		list = { unpack(list) }
-		list[#list + 1] = { "Close", function() end }
+		list[#list + 1] = { parent and "Back" or "Close", parent or function() end }
 	end
 	local window = WC.Companion.built()
 	local panel = _G.WowCompanionPanel
 	K.owner = owner or (panel and panel:IsShown() and WC.IsFocused(panel) and panel or window)
+	K.back, K.refresh = parent, nil
 	menu.list = list
-	menu.sel = firstUsable()
+	menu.sel = selected or firstUsable()
 	for i = #menu.rows + 1, #menu.list do
 		local text = menu:CreateFontString(nil, "OVERLAY", WC.Style.FONT.row)
 		text:SetHeight(ROW)
@@ -360,13 +360,12 @@ local function show(list, row, owner)
 		menu:SetFrameLevel(topLevel + 30)
 	end
 	menu:ClearAllPoints()
+	menu:SetClampedToScreen(true)
 	if mouse then
 		local cx, cy = GetCursorPosition()
 		local scale = menu:GetEffectiveScale()
-		menu:SetClampedToScreen(true)
 		menu:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", cx / scale, cy / scale)
 	else
-		menu:SetClampedToScreen(false)
 		menu:SetPoint("LEFT", window, "RIGHT", -RIM, 0)
 		menu:SetPoint("TOP", row, "TOP", 0, RIM + PAD)
 	end
@@ -380,6 +379,7 @@ end
 local bus = WC.Module("ConvMenu")
 bus:On("INPUT_MODE", function() if menu:IsShown() then close() end end)
 -- the companion heard or lost (Link's Status.lua): its entries greyed or not, in place
+bus:On("COMPANION_STATUS", function() if K.refresh then K.refresh(menu.sel) end end)
 bus:On("COMPANION_HEARD", function() if menu:IsShown() then paint() end end)
 bus:On("COMBAT_CHANGED", function()
 	stopHold()
@@ -404,7 +404,50 @@ local function follow()
 	end
 end
 
-local function openMore()
+local function models(slot, parent)
+	local frame = WC.Companion.window()
+	if not frame then return end
+	local function draw(selected)
+		local active = WC.Conversations.Agent(slot)
+		if not active then return close() end
+		local list, current, chosen = {}, nil, nil
+		local function add(name, marked, field, value)
+			local mark = marked and "|A:common-icon-checkmark:14:14|a " or ""
+			list[#list + 1] = { mark .. name, function()
+				if not marked then WC.Conversations.SetAgent(slot, field, value) end
+			end, off = WC.Link.Unheard }
+		end
+		for _, e in ipairs(WC.Link.Settings().catalog) do
+			local same = e.cli == active.cli
+			if same then current = e end
+			for _, model in ipairs(e.models) do
+				local marked = same and model.id == active.model
+				local name = e.label .. " · " .. model.short
+				if same then
+					add(name, marked, "model", model.id)
+				else
+					add(name, false, "cli", e.cli .. (model.id ~= "" and " " .. model.id or ""))
+				end
+				if marked then chosen = #list end
+			end
+		end
+		if not chosen then
+			add(WC.Conversations.ModelName(active), true)
+			chosen = #list
+		end
+		if current then
+			for _, value in ipairs(current.efforts) do
+				add("Effort · " .. WC.Conversations.Effort(value), value == active.effort, "effort", value)
+			end
+		end
+		show(list, frame.chatWell, frame, parent, selected and list[selected] and selected or chosen)
+		K.refresh = draw
+	end
+	follow()
+	draw()
+end
+
+local function openMore(selected)
 	local frame = WC.Companion.window()
 	if not frame then return end
 	local slot = WowCompanion_ViewSlot()
@@ -419,7 +462,12 @@ local function openMore()
 	local last = WC.Transcript.LastMessage and WC.Transcript.LastMessage(frame.messages)
 	if last then list[#list + 1] = { "Copy last message", function() WC.Transcript.CopyText(last) end, noCombat = true } end
 	for _, entry in ipairs(WC.Transcript.LinksInView(frame.messages.scroll)) do list[#list + 1] = entry end
-	-- these are the companion's to do: greyed while it is not heard
+	local active = WC.Conversations.Agent(slot)
+	if active then
+		local at = #list + 1
+		list[at] = { "Model · " .. WC.Conversations.ModelName(active),
+			function() models(slot, function() openMore(at) end) end, off = WC.Link.Unheard }
+	end
 	if WC.Companion.CanRename() then
 		list[#list + 1] = { "Rename", function() WC.Companion.Rename(slot) end, noCombat = true, off = WC.Link.Unheard }
 	end
@@ -450,15 +498,18 @@ local function openMore()
 		end
 	end
 	follow()
-	show(list, frame.chatWell, frame)
+	show(list, frame.chatWell, frame, nil, selected and list[selected] and selected)
+	K.refresh = openMore
 end
 
 WC.ConvMenu = {
 	Open = function() return menu:IsShown() end,
 	Owner = function() return K.owner end,
 	Close = close,
+	Back = back,
+	Models = models,
 	Show = function(list, row, owner) follow() show(list, row, owner) end,
-	More = openMore,
+	More = function() openMore() end,
 	Step = step,
 	CrossDown = function()
 		if menu:IsShown() and not WC.Mouse() then return padCrossDown() end

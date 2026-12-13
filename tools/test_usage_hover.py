@@ -16,7 +16,7 @@ local function widget()
         SetScript=function(s,k,v)s[k]=v end, SetText=function(s,v)s.text=v end,
         SetShown=function(s,v) if not v and s.OnHide then s:OnHide() end;s.shown=v end}
 end
-barsMade={};meters=widget()
+barsMade={};meters=widget();badge={Paint=noop, GetWidth=function() return 26 end}
 WC={MarkIgnored=noop,Style={Bar=function()local b=widget();table.insert(barsMade,b);return b end,Font=widget,FONT={}}}
 GameTooltip={SetOwner=function(s,o)s.owner=o end, SetText=function(s,t)s.lines={t} end,
     AddLine=function(s,t)table.insert(s.lines,t)end, IsOwned=function(s,o)return s.owner==o end,
