@@ -105,10 +105,12 @@ local function closeDrawer(t, live)
 	if live.drawer then
 		local f = live.drawer
 		t.motion:Roll(nil)
-		for _, fs in ipairs(f.lines) do t.motion:Finish(fs) end
+		for i, fs in ipairs(f.lines) do
+			t.motion:Finish(fs)
+			t.motion:Finish(f.times[i])
+		end
 		t.motion:Finish(f.thought)
-		t.motion:Finish(f.earlier)
-		f.total = nil
+		f.total, f.shown, f.round = nil, nil, nil
 		give(t.pool.drawer, f)
 		live.drawer = nil
 	end
@@ -124,7 +126,7 @@ end
 
 local function detachLive(t, live)
 	releaseDetails(t, live)
-	live.view, live.line.live = nil, nil
+	live.view, live.details, live.line.live = nil, nil, nil
 end
 
 local function releaseCancel(t, row)
@@ -456,6 +458,27 @@ local function revealRow(t, row)
 	for _, part in ipairs(row.parts or {}) do t.motion:Reveal(part) end
 end
 
+-- A single-line status can trade width with its step count without
+-- touching any vertical positions or restarting a scroll.
+local function fitText(row, width)
+	local fs = row.fs
+	local room = width - 2 * PAD_X - row.indent
+	fs:SetWidth(math.max(1, room - (row.reserve or 0)))
+	local height = row.fixed or fs:GetStringHeight()
+	local live = row.live
+	if live and live.toggle then
+		live.toggle:SetSize(room, height + 2 * HIT_PAD)
+		live.toggle.label:SetWidth(math.max(1, math.min(room, row.reserve) - DISCLOSURE - 8))
+		if live.drawer then
+			live.drawer:SetWidth(room)
+			live.drawer.track:SetWidth(room)
+			-- Leave room for both end caps inside the scroll child.
+			height = height + 2 * STATUS_GAP + live.drawer:GetHeight()
+		end
+	end
+	return height
+end
+
 -- place one row below the last; returns the new bottom
 function Transcript:Place(row, y, width)
 	local turnTop = y
@@ -483,19 +506,7 @@ function Transcript:Place(row, y, width)
 	if row.words then
 		height = self:Flow(row, y, width - 2 * PAD_X - row.indent)
 	else
-		local room = width - 2 * PAD_X - row.indent
-		fs:SetWidth(math.max(1, room - (row.reserve or 0)))
-		height = row.fixed or fs:GetStringHeight()
-		local live = row.live
-		if live and live.toggle then
-			live.toggle:SetSize(room, height + 2 * HIT_PAD)
-			live.toggle.label:SetWidth(math.max(1, math.min(room, row.reserve) - DISCLOSURE - 8))
-			if live.drawer then
-				live.drawer:SetWidth(room)
-				live.drawer.track:SetWidth(math.max(1, room - QUOTE_IN - PARA_GAP))
-				height = height + STATUS_GAP + live.drawer:GetHeight()
-			end
-		end
+		height = fitText(row, width)
 	end
 	if row.rule then
 		row.rule:ClearAllPoints()
@@ -842,8 +853,11 @@ end
 
 function Transcript:AddLive(header, text)
 	local head = self:Row(HEAD_FONT, header, 0, TURN_GAP, nil, nil, nil, "claude", nil, true)
+	-- Keep activity below the answer. Expanding it cannot displace the
+	-- paragraphs already being read. An empty draft takes no space.
+	local body = self:Row(BODY_FONT, "", 0, 0, 0.86, 0.83, 0.76)
+	body.fixed = 0
 	local line = self:Row(NOTE_FONT, text, 0, STATUS_GAP, 0.66, 0.70, 0.76, nil, nil, true)
-	local body = self:Row(BODY_FONT, "", 0, STATUS_GAP, 0.86, 0.83, 0.76)
 	local live = { head = head, line = line, body = body }
 	head.part, line.part, body.part = "head", "line", "body"
 	self.live, line.live = live, live
@@ -942,55 +956,78 @@ WC.Module("ActivityDetails"):On("COMBAT_CHANGED", function(combat)
 	if live and live.toggle then setDetailsCombat(live.toggle, combat) end
 end)
 
-local MAX_LINES, STEP_GAP, BLEED = 6, 5, 2 -- leave room for icon edges and text shadows
+-- Same marble and text margins as the reply. Two capped vines separate
+-- the ledger from the headline and from the next turn.
+local VISIBLE, BUFFER, STEP_GAP, BLEED = 6, 8, 7, 2
 local function drawer(t, pitch)
 	return take(t.pool.drawer, function()
 		local f = WC.ChildFrame("Frame", t.content, true)
-		local band = f:CreateTexture(nil, "BACKGROUND")
-		band:SetAllPoints()
-		WC.Style.Stone(band, "you")
-		local vine = WC.Style.Run(f, WC.Style.Vine("ThinVMid"), true, 64)
-		vine:SetWidth(16)
-		vine:SetPoint("TOPLEFT")
-		vine:SetPoint("BOTTOMLEFT")
-
-		-- Only the history scrolls. The earlier count and note stay below it.
+		for _, edge in ipairs({ "TOP", "BOTTOM" }) do
+			local rule = WC.ChildFrame("Frame", f, true)
+			rule:SetPoint("LEFT", f, edge .. "LEFT")
+			rule:SetPoint("RIGHT", f, edge .. "RIGHT")
+			rule:SetHeight(16)
+			WC.Style.VineLine(rule, "Thin", false, true, true)
+		end
+		f.thought = note(f, "LEFT")
+		f.thought:SetPoint("TOPLEFT", 0, -STATUS_GAP)
+		f.thought:SetPoint("TOPRIGHT", 0, -STATUS_GAP)
 		f.clip = WC.ChildFrame("Frame", f, true)
-		f.clip:SetPoint("TOPLEFT", QUOTE_IN, BLEED - PARA_GAP)
-		f.clip:SetPoint("TOPRIGHT", -PARA_GAP, BLEED - PARA_GAP)
+		f.clip:SetPoint("BOTTOMLEFT", 0, STATUS_GAP - BLEED)
+		f.clip:SetPoint("BOTTOMRIGHT", 0, STATUS_GAP - BLEED)
 		f.clip:SetClipsChildren(true)
 		f.track = WC.ChildFrame("Frame", f.clip, true)
-		f.track:SetPoint("TOPLEFT", 0, 0)
-		f.lines = {}
-		for i = 1, MAX_LINES do
-			local fs = note(f.track, "LEFT")
-			local y = -BLEED - (i - 1) * pitch
-			fs:SetPoint("TOPLEFT", 0, y)
-			fs:SetPoint("TOPRIGHT", 0, y)
-			f.lines[i] = fs
+		f.track:SetPoint("BOTTOMLEFT")
+		f.track:SetHeight(BUFFER * pitch)
+		f.lines, f.times = {}, {}
+		-- The stream sends newest first. Keep that order in memory,
+		-- drawing from the bottom so the extra rows leave above the clip.
+		for i = 1, BUFFER do
+			local fs, stamp = note(f.track, "LEFT"), note(f.track, "RIGHT")
+			local y = BLEED + (i - 1) * pitch
+			stamp:SetPoint("BOTTOMRIGHT", 0, y)
+			fs:SetPoint("BOTTOMLEFT", 0, y)
+			fs:SetPoint("BOTTOMRIGHT", stamp, "BOTTOMLEFT", -STATUS_GAP, 0)
+			f.lines[i], f.times[i] = fs, stamp
 		end
-		f.earlier, f.thought = note(f, "LEFT"), note(f, "LEFT")
 		return f
 	end)
 end
 
--- The inset belongs to the status row. It never splices rows into the log.
 local function paintDetails(t, live)
-	local v, line = live.view, live.line
-	if not v or v.total_steps == 0 and v.thought == "" then
-		releaseDetails(t, live)
-		return
+	local v, line = live.details, live.line
+	local current = live.view
+	local event = current and current.tool_event
+	local parallel = event == 1 and current.active_tools > 1
+	local tag = parallel and ("(+" .. (current.active_tools - 1) .. ")  ")
+	local headline = current and statusText(event, live.detail, tag, current.phase) or display(live.detail)
+	if not v then
+		line.fs:SetText(headline)
+		return releaseDetails(t, live)
 	end
 	if not live.toggle then
 		live.toggle = detailsButton(t)
 		live.toggle:SetPoint("TOPLEFT", line.fs, "TOPLEFT", 0, HIT_PAD)
 		setDetailsCombat(live.toggle, InCombatLockdown())
 	end
-	local count = v.total_steps > 0 and (" (" .. v.total_steps .. ")") or ""
-	local label = (live.expanded and "Hide" or "Details") .. count
+	local total = v.total_steps
+	local label = (live.expanded and "Hide" or "Details") .. (total > 0 and (" (" .. total .. ")") or "")
 	live.toggle.label:SetText(label)
 	live.toggle.arrow:SetRotation(live.expanded and -math.pi / 2 or 0)
 	line.reserve = math.ceil(live.toggle.label:GetUnboundedStringWidthForText(label)) + DISCLOSURE + 8
+	local shown = math.min(VISIBLE, #v.steps)
+	-- Use the fixed headline for context, not a second copy of a tool
+	-- or a note that would change the drawer height on every phase.
+	local thought = current and current.thought or ""
+	if live.expanded then
+		if shown == 0 then
+			headline = "|cffcda86aCurrent activity|r"
+		elseif event and event > 0 then
+			headline = thought ~= "" and statusText(0, thought) or "|cffcda86aRecent steps|r"
+		end
+		if total > shown then headline = "|cff909cad+" .. (total - shown) .. " earlier|r    " .. headline end
+	end
+	line.fs:SetText(headline)
 	if not live.expanded then return closeDrawer(t, live) end
 	local pitch = line.fixed + STEP_GAP
 	if not live.drawer then
@@ -998,56 +1035,52 @@ local function paintDetails(t, live)
 		live.drawer:SetPoint("TOPLEFT", live.toggle, "BOTTOMLEFT", 0, HIT_PAD - STATUS_GAP)
 	end
 	local f = live.drawer
-	local room = MAX_LINES - (v.thought ~= "" and 1 or 0)
-	local shown = v.total_steps > room and room - 1 or v.total_steps
-	local earlier = v.total_steps - shown
-	local added = f.total and v.total_steps - f.total or 0
+	if thought == "" then thought = "Waiting for the next step" end
+	local before = f.total and f.thought:GetText()
+	f.thought:SetShown(shown == 0)
+	if shown == 0 then
+		f.thought:SetText(statusText(0, thought))
+		t.motion:Reveal(f.thought, before)
+	end
 	f.clip:SetHeight(math.max(1, shown * pitch - STEP_GAP + 2 * BLEED))
 	f.clip:SetShown(shown > 0)
-	f.track:SetHeight(math.max(1, shown * pitch))
-	-- A clipped trailing row carries the oldest step out of a full drawer.
+	local continuing = f.total and f.round == v.round and total >= f.total
+	local added = continuing and total - f.total or total
 	for i, fs in ipairs(f.lines) do
-		local s = v.steps[i]
-		if s then
-			local tag = s.status == 1 and "live" or s.secs > 0 and (s.secs .. "s")
-			fs:SetText(statusText(s.status, s.label, tag and (tag .. "  ·  ")))
-			fs:Show()
-			if not f.total or i <= added then t.motion:Reveal(fs) end
-		else
-			fs:Hide()
+		local step, stamp = v.steps[i], f.times[i]
+		fs:SetShown(step ~= nil)
+		stamp:SetShown(step ~= nil)
+		if step then
+			-- A superseded preview is history, not proof a tool is still running.
+			local running = step.status == 1
+			local timed = step.secs > 0 and (step.secs .. "s") or "<1s"
+			local stale = running and current ~= v
+			local time = running and (stale and "Last seen" or "Live") or timed
+			stamp:SetText((running and not stale and "|cffddbb84" or "|cff909cad") .. time .. "|r")
+			fs:SetText(statusText(stale and 0 or step.status, step.label))
+			if i <= added then
+				t.motion:Reveal(fs)
+				t.motion:Reveal(stamp)
+			end
 		end
 	end
-	if added < 0 then
+	-- While filling, rows simply appear in the room added below. Once
+	-- full, only the clipped history moves, by the rows actually displaced.
+	local displaced = continuing and added - (shown - f.shown) or 0
+	if not continuing then
 		t.motion:Roll(nil)
-	elseif added > 0 and f:IsVisible() then
-		-- Never scroll beyond the buffered lines and expose blank stone during a burst.
-		local travel = earlier > 0 and MAX_LINES - shown or shown
-		t.motion:Roll(f.track, added * pitch, travel * pitch)
+	elseif displaced > 0 and f:IsVisible() then
+		t.motion:Roll(f.track, displaced * pitch, (BUFFER - shown) * pitch)
 	end
-	local used = shown
-	local function footer(fs, text)
-		fs:SetShown(text ~= nil)
-		if not text then return end
-		local y = -PARA_GAP - used * pitch
-		fs:SetPoint("TOPLEFT", QUOTE_IN, y)
-		fs:SetPoint("TOPRIGHT", -PARA_GAP, y)
-		local before = f.total and fs:GetText()
-		fs:SetText(text)
-		t.motion:Reveal(fs, before)
-		used = used + 1
-	end
-	footer(f.earlier, earlier > 0 and ("|cff909cad+" .. earlier ..
-		(earlier == 1 and " earlier step|r" or " earlier steps|r")) or nil)
-	footer(f.thought, v.thought ~= "" and statusText(0, v.thought) or nil)
-	f.total = v.total_steps
-	f:SetHeight(2 * PARA_GAP + used * pitch - STEP_GAP)
+	f.total, f.shown, f.round = total, shown, v.round
+	f:SetHeight(2 * STATUS_GAP + math.max(1, shown) * pitch - STEP_GAP)
 end
 
-local function reflowLive(t, live, at)
+local function reflowLive(t, first, at)
 	local width = not t.holding and not t.batching and t:Width()
 	if not width then return end
 	for i = #t.rows, 1, -1 do
-		if t.rows[i] == live.line then return placeFrom(t, i, width, at) end
+		if t.rows[i] == first then return placeFrom(t, i, width, at) end
 	end
 end
 
@@ -1056,32 +1089,39 @@ function Transcript:ToggleDetails(live)
 	local at = anchor(self)
 	live.expanded = not live.expanded
 	paintDetails(self, live)
-	reflowLive(self, live, at)
+	reflowLive(self, live.line, at)
 end
 
-function Transcript:SetLive(live, detail, header, text, omitted, view)
+function Transcript:SetLive(live, detail, header, text, omitted, view, details)
 	if header and header ~= live.heading then
 		live.head.fs:SetText(header)
 		live.heading = header
 	end
 	text = text or ""
-	if view == live.view and detail == live.detail and text == live.text and omitted == live.omitted then return end
-	local at = anchor(self)
-	if view ~= live.view or detail ~= live.detail then
-		live.view, live.detail = view, detail
-		local parallel = view and view.tool_event == 1 and view.active_tools > 1
-		local tag = parallel and ("(+" .. (view.active_tools - 1) .. ")  ")
-		live.line.fs:SetText(view and statusText(view.tool_event, detail, tag, view.phase) or display(detail))
+	local bodyChanged = text ~= live.text or omitted ~= live.omitted
+	local activityChanged = details ~= live.details or view ~= live.view or detail ~= live.detail
+	if not bodyChanged and not activityChanged then return end
+	if activityChanged then
+		local reserve = live.line.reserve
+		local height = live.drawer and live.drawer:GetHeight()
+		live.view, live.details, live.detail = view, details, detail
 		paintDetails(self, live)
+		if not bodyChanged and height == (live.drawer and live.drawer:GetHeight()) then
+			local width = reserve ~= live.line.reserve and not self.holding and self:Width()
+			if width then fitText(live.line, width) end
+			return
+		end
 	end
-	if text ~= live.text or omitted ~= live.omitted then
+	local at = anchor(self)
+	if bodyChanged then
 		local before = live.body.fs:GetText()
 		live.body.fs:SetText(formatDraft(live, text) .. (omitted and "…" or ""))
 		live.body.fixed = text == "" and 0 or nil
+		live.body.gap = text == "" and 0 or 3
 		self.motion:Reveal(live.body.fs, before, true)
 		live.omitted = omitted
 	end
-	reflowLive(self, live, at)
+	reflowLive(self, bodyChanged and live.body or live.line, at)
 end
 
 function Transcript:EndLive(live, text, answered)
@@ -1093,7 +1133,7 @@ function Transcript:EndLive(live, text, answered)
 		if row == live.head then
 			self.first = math.min(self.first, i)
 			local at = self.batching
-			release(self, table.remove(self.rows, i + 2))
+			release(self, table.remove(self.rows, i + 1))
 			if answered then
 				at.preview = live.text
 				release(self, table.remove(self.rows, i + 1))

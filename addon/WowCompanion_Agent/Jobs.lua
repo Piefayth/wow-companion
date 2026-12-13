@@ -185,11 +185,13 @@ function WC.Jobs.PaintPreview(slot)
 	local live = t.live
 	if not live or live.slot ~= slot then caption(slot, nil) return end
 	local v = getModel() and model.views[slot]
+	local leader = model:Job(live.lead)
+	local details = leader and not leader.cancel and leader.details
 	local draft = model.drafts[slot]
 	local body = draft and draft.chatDraft or ""
 	if not v or live.status then
 		caption(slot, nil)
-		t:SetLive(live, live.status or live.fallback, live.header, body, draft and draft.omitted)
+		t:SetLive(live, live.status or live.fallback, live.header, body, draft and draft.omitted, nil, details)
 		return
 	end
 	local age = WC.Jobs.Age(live.since)
@@ -198,7 +200,7 @@ function WC.Jobs.PaintPreview(slot)
 	if v.total_steps > 0 then parts[#parts + 1] = v.total_steps .. (v.total_steps == 1 and " step" or " steps") end
 	if v.active_helpers > 0 then parts[#parts + 1] = v.active_helpers .. (v.active_helpers == 1 and " helper" or " helpers") end
 	local detail = v.detail ~= "" and v.detail or v.caption
-	t:SetLive(live, detail, table.concat(parts, "  ·  "), body, draft and draft.omitted, v)
+	t:SetLive(live, detail, table.concat(parts, "  ·  "), body, draft and draft.omitted, v, details)
 	caption(slot, v.caption)
 end
 
@@ -216,9 +218,10 @@ end
 
 function WC.Jobs.Invalidate(slot)
 	if getModel() then
-		local draft = model.drafts[slot]
-		if draft then model:Drop(draft) end
-		model.views[slot] = nil
+		-- A phase change may leave only the leader's step history.
+		for _, job in pairs(model.jobs) do
+			if job.slot == slot and job.id == job.lead and job.state == "running" then model:Drop(job) end
+		end
 	end
 	caption(slot, nil)
 end
