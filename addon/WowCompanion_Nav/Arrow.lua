@@ -913,30 +913,25 @@ local function footing(a)
 	end, true)
 end
 
--- Single-flight floor request. A busy height reader hasn't accepted the request.
-local function resolveFloor(a,c,x,y)
-	if not Harvest or not Harvest.Height then return end
-	if a.floorWait and a.floorWait>0 then return end
-	local query=a.floorQuery
-	if not query then
-		query={}
-		a.floorQuery=query
-		query.ask=function(z,ze,sample)
-			if aim~=a or a.floorQuery~=query then return end
-			a.floorQuery=nil
-			if fix(a,c,x,y,z,ze,sample) and locate(a,c,x,y) then return end
-			a.floorWait=0.25
-		end
+-- One owner for initial measurements and floor recovery. Busy means no
+-- request was accepted: the next frame must supply its own position.
+local function measure(a,c,x,y,resume)
+	if not (Harvest and Harvest.Height) then return false end
+	local query = { resume = resume }
+	a.floorQuery = query
+	local ok,why = Harvest.Height(function(z,ze,sample)
+		if aim ~= a or a.floorQuery ~= query then return end
+		a.floorQuery = nil
+		local accepted = fix(a,c,x,y,z,ze,sample)
+		if query.resume then query.resume()
+		elseif not (accepted and locate(a,c,x,y)) then a.floorWait = 0.25 end
+	end)
+	a.heightWhy = why
+	if not ok then
+		a.floorQuery = nil
+		if not query.resume and why ~= "busy" then a.floorWait = 0.25 end
 	end
-	if query.ask then
-		local ok,why=Harvest.Height(query.ask)
-		a.heightWhy=why
-		if ok then query.ask=nil
-		elseif why~="busy" then
-			a.floorQuery=nil
-			a.floorWait=0.25
-		end
-	end
+	return ok
 end
 
 -- The way shown, and so what the map draws: a way with a walk replaces the last way's line with its own in the first
@@ -949,7 +944,7 @@ end
 
 local function reset(a)
 	show(a, nil)
-	a.search, a.pending, a.continue, a.bearing = nil,nil,nil,nil
+	a.search, a.pending, a.continue, a.bearing, a.floorQuery = nil,nil,nil,nil,nil
 	a.challenge,a.replan,a.retryWait = nil,nil,nil
 end
 
@@ -1025,7 +1020,8 @@ local function plan(a, height, reason)
 		end
 		local z = c==a.zc and x==a.zx and y==a.zy and a.z or nil
 		local at=locate(a,c,x,y)
-		if at and at.off then
+		-- The position or loaded map can change during the initial fix.
+		if a.why == "floors" or at and at.off then
 			a.search, a.none = nil, T.NO_FOOTING
 			return
 		end
@@ -1109,22 +1105,10 @@ local function plan(a, height, reason)
 		end
 		background(a, "search", search, not a.way or a.replan~=nil)
 	end
-	phase(a, "height")
-	local H = Harvest
-	if height and H and H.Height then
+	if height then
+		phase(a, "height")
 		local n,w,_,inst = UnitPosition("player")
-		local ok, why = H.Height(function(z,ze,sample)
-			if aim ~= a or a.search ~= request then return end
-			if known(n,w,inst) then fix(a,inst,n,w,z,ze,sample) end
-			go()
-		end)
-		a.heightWhy = why
-		if ok then return end
-		if why == "busy" and a.why == "floors" then
-			a.search = nil
-			if not a.replan then a.want = true end
-			return
-		end
+		if known(n,w,inst) and measure(a,inst,n,w,go) then return end
 	end
 	go()
 end
@@ -1435,10 +1419,9 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 	end
 	local falling = IsFalling()
 	if not readable(falling) then falling = nil end
-	if moved then
-		aim.z,aim.ze,aim.floorQuery = nil,nil,nil
-	end
+	if moved then aim.z,aim.ze = nil,nil end
 	if falling or aim.falling then
+		if aim.floorQuery and aim.floorQuery.resume then aim.search,aim.want = nil,true end
 		aim.at,aim.z,aim.ze,aim.floorQuery = nil,nil,nil,nil
 		aim.falling = falling
 	end
@@ -1496,9 +1479,13 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 			aim.want = true
 		end
 		if canRoute and (aim.why == "unread" or aim.way and aim.heldWay ~= aim.way) and not aim.footing then footing(aim) end
-		if (aim.way or waiting) and aim.why == "floors" then
-			if canRoute and not falling then resolveFloor(aim,cont,north,west) end
-		else aim.floorQuery,aim.floorWait=nil,nil end
+		-- Every reason to plan, including a speed change, needs a known
+		-- start when levels overlap. Keep the request until Harvest answers.
+		if aim.why == "floors" then
+			if canRoute and not falling and not (aim.floorQuery or aim.floorWait or aim.bearing) then
+				measure(aim,cont,north,west)
+			end
+		elseif not aim.search then aim.floorQuery,aim.floorWait = nil,nil end
 	end
 	if canRoute then finishBearing(aim,north,west) end
 	if canRoute and not aim.bearing then
@@ -1527,7 +1514,7 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 			reset(a)
 			a.want = true
 		end
-		if not (a.search or a.continue or falling) then
+		if not (a.search or a.continue or falling or a.why == "floors") then
 			local reason
 			if a.want then reason="request"
 			elseif a.replan then reason="lost route"
@@ -1540,7 +1527,7 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 				if not stopped then a.retryWait = 1 end
 			end
 			if reason then
-				local height = not a.z and (a.want or a.replan and a.why == "floors")
+				local height = a.want and not a.z
 				a.want,a.challenge = nil,nil
 				plan(a,height,reason)
 			end
@@ -1561,7 +1548,7 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 		timed(none)
 		return
 	end
-	if waiting and aim.why == "floors" then
+	if not aim.way and not aim.bearing and aim.why == "floors" then
 		needle.Rest(true)
 		crown:SetAlpha(0)
 		say(footWords(aim.why))
@@ -1669,7 +1656,7 @@ function WC.Arrow.At()
 	end
 	local to = aim.bearing
 	if to then return to.c, to.x, to.y end
-	if aim.hadWalk and not aim.none then return nil end
+	if aim.why == "floors" or aim.hadWalk and not aim.none then return nil end
 	local _,_,_,c=UnitPosition("player")
 	if known(c) and c==aim.cont then return c,aim.north,aim.west end
 end

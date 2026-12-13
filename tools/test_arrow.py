@@ -384,6 +384,79 @@ def shipped_mesh():
     return lua, loaded
 
 
+def floor_dispatch():
+    """Real speed-change starts, synthetic contacts. A pending read owns its original position."""
+    for x, y, z, floor in ((-2064.300048828125, -369.3000183105469, -6.5, 197),
+                            (-1276.5, 95.4000015258789, 128.886, 1737)):
+        lua, _ = shipped_mesh()
+        lua.execute("""
+            local x,y,z,floor = ...
+            local T,p,hold = WC.Travel,Player,{}
+            while not T.Load(1,x,y,hold) do end
+            p.cont,p.north,p.west,p.speed,p.run = 1,x,y,0,7
+            Maps[3000]={name="Aim",cont=1,north0=-1197,west0=29}
+            ARROW_FRAME.IsVisible=ARROW_FRAME.IsShown
+            ARROW_FRAME.GetEffectiveAlpha=function(self) return self.alpha end
+            local plans,asks,done=0,0
+            T.Plan=function(src)
+                assert(src.x==p.north and src.p==floor and src.z==z, "unresolved or stale start")
+                plans=plans+1
+                return {Step=function() return true end,reason=T.UNKNOWN_FLOOR}
+            end
+            Harvest={Height=function(cb)
+                asks=asks+1
+                if asks==1 then return false,"busy" end
+                assert(not done, "replaced accepted height request")
+                done=cb
+                return true
+            end}
+            local function tick()
+                Clock=Clock+16
+                ARROW_FRAME:OnUpdate(.016)
+                RunJobs()
+                return WC.Arrow.Display()
+            end
+            local function finish()
+                local cb=done
+                done=nil
+                cb(z,.01)
+            end
+            PROVIDED.aim(3000,0,0,"test")
+            local a=tick()
+            assert(a.why=="floors" and not a.floorQuery and not WC.Arrow.At())
+            p.north=x+.01
+            tick()
+            assert(done and a.floorQuery and plans==0)
+            finish()
+            assert(a.z==z, "busy retry used previous position")
+            tick()
+            assert(plans==1 and a.none==T.UNKNOWN_FLOOR)
+            -- Lose the surface before a speed-only change.
+            a.at,a.z,a.ze=nil,nil,nil
+            p.run=14
+            tick()
+            local owner=a.floorQuery
+            assert(owner and plans==1)
+            p.north=x+.02
+            tick()
+            assert(a.floorQuery==owner and plans==1)
+            finish()
+            assert(not a.z and not a.floorQuery)
+            for i=1,18 do tick() end
+            assert(done and plans==1)
+            finish()
+            tick()
+            assert(plans==2 and a.planWhy=="speed")
+            PROVIDED.aim(3000,0,0,"next")
+            tick()
+            assert(done)
+            PROVIDED.release()
+            finish()
+            assert(not WC.Arrow.Display() and plans==2)
+        """, x, y, z, floor)
+    print("ok   Both ambiguous starts: busy, speed, movement, delayed fix and release")
+
+
 def floors():
     """Orgrimmar tile 1832. Neither lower control is a claim about Kareth's true height."""
     lua, _ = shipped_mesh()
@@ -1981,6 +2054,7 @@ def live_points():
 
 
 if __name__ == "__main__":
+    floor_dispatch()
     floors()
     walking_cost()
     challenge_costs()
