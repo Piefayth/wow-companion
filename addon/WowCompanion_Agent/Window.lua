@@ -364,7 +364,10 @@ local function modelBadge(meters)
 		self.agent = agent
 		self:SetShown(agent ~= nil)
 		if not agent then return end
-		icon:SetTexture([[Interface\Icons\]] .. (agent.icon or "INV_Misc_QuestionMark"))
+		local name = agent.icon or "INV_Misc_QuestionMark"
+		local custom = name:sub(1, 6) == "Model-"
+		icon:SetTexCoord(custom and 0 or 0.07, custom and 1 or 0.93, custom and 0 or 0.07, custom and 1 or 0.93)
+		icon:SetTexture((custom and [[Interface\AddOns\WowCompanion_Agent\Art\]] or [[Interface\Icons\]]) .. name)
 		for i, pip in ipairs(pips) do pip:SetShown(i <= (agent.rank or 0)) end
 		if GameTooltip:IsOwned(self) then tip() end
 	end

@@ -87,7 +87,7 @@ foreground; work that must outlive your turn goes to a detached process (agent/r
 impl Engine for Agy {
     fn catalog(&self) -> super::Catalog {
         super::Catalog {
-            cli: "agy", label: "Gemini", icon: "INV_Misc_Gem_Emerald_02",
+            cli: "agy", label: "Gemini", icon: "Model-Gemini-1",
             models: &[("", "Default", 0), ("gemini-4-neon-low", "Neon Low", 1), ("gemini-4-neon-high", "Neon High", 3)],
             efforts: &[], default_effort: None,
         }

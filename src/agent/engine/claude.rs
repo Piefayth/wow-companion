@@ -28,7 +28,7 @@ pub(super) struct Claude;
 impl Engine for Claude {
     fn catalog(&self) -> super::Catalog {
         super::Catalog {
-            cli: "claude", label: "Claude", icon: "Spell_Fire_Fireball02",
+            cli: "claude", label: "Claude", icon: "Model-Claude-1",
             models: &[("", "Default", 0), ("sonnet", "Sonnet", 0), ("opus", "Opus", 0)],
             efforts: &["low", "medium", "high"], default_effort: Some(DEFAULT_EFFORT),
         }

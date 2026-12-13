@@ -1595,15 +1595,21 @@ assert(win:IsShown() and pRoot:IsShown() and COUNT_BINDINGS(win) == 11,
 LEAVE_COMBAT()
 WC.Panel.Close()
 assert(not pRoot:IsShown())
--- Closed panel with saved history: Chat More offers Open panel + Earlier panels (N), both reopening cleanly!
+-- Closed panel with saved history: Chat More groups Panel (N) cleanly, holding Open panel + Earlier panels (N)!
 assert(PRESS_KEY("PAD4", true) and WC.ConvMenu.Open())
+local panelMenu
+for _, e in ipairs(_G.WCConvMenu.list or {}) do
+	if e[1] == "Panel (2)" then panelMenu = e end
+end
+assert(panelMenu, "Chat More must offer Panel (2) submenu when panel is closed with history")
+panelMenu[2]()
 local openEntry, histEntry
 for _, e in ipairs(_G.WCConvMenu.list or {}) do
 	if e[1] == "Open panel: Quiet Arrival" then openEntry = e end
 	if e[1] == "Earlier panels (2)" then histEntry = e end
 end
-assert(openEntry and openEntry.noCombat == true, "Chat More must offer Open panel: <title> when panel is closed")
-assert(histEntry and histEntry.noCombat == true, "Chat More must offer Earlier panels (N) when panel is closed")
+assert(openEntry and openEntry.noCombat == true, "Panel submenu must offer Open panel: <title> when panel is closed")
+assert(histEntry and histEntry.noCombat == true, "Panel submenu must offer Earlier panels (N) when panel is closed")
 WC.ConvMenu.Close()
 openEntry[2]()
 assert(WC.Panel.IsOpen() and pRoot:IsShown() and WC.Panel.Focused(), "Open panel from Chat More must reopen and focus panel")

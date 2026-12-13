@@ -13,7 +13,7 @@ pub(super) struct Codex;
 impl Engine for Codex {
     fn catalog(&self) -> super::Catalog {
         super::Catalog {
-            cli: "codex", label: "Codex", icon: "Spell_Arcane_StarFire",
+            cli: "codex", label: "Codex", icon: "Model-OpenAI-1",
             models: &[("", "Default", 0), ("gpt-6.3-astra", "Astra 6.3", 0), ("gpt-6.2-astra", "Astra 6.2", 0)],
             efforts: &["low", "medium", "high"], default_effort: None,
         }
