@@ -55,9 +55,7 @@ function Fmt.questTitle(q)
 	if title then return title end
 	askedQuests[q] = true
 	R.LoadQuest(q)
-	-- while the game has not sent it: the title other players' games were sent (EG Link's)
-	local c = C.Claims.Quest(q)
-	return c and c.title or nil
+	return C.Claims.PackedName("quest", q) or C.Claims.BaselineName("quest", q)
 end
 
 Fmt.me = Src.CharacterID
@@ -84,11 +82,13 @@ function Fmt.best(e)
 end
 function Fmt.nameOf(e, what)
 	if e.npc then
-		return C.NpcLabel(e.npc,e.claims) or "Creature "..e.npc
+		return C.NpcLabel(e.npc,e.claims) or C.Claims.BaselineName("npc", e.npc) or "Creature "..e.npc
 	end
 	if what and Fmt.SERVICE[what] then return Fmt.SERVICE[what] end
 	-- the object's own name as other players' games gave it (EG Link's object cache): the game's word
 	if e.claims and e.claims.name then return e.claims.name end
+	local name = C.Claims.BaselineName("object", e.object)
+	if name then return name end
 	local services = B.Services(e)
 	if services[1] then return Fmt.SERVICE[services[1]] or "Service" end
 	if next(e.offers) or next(e.handins) then
@@ -462,7 +462,14 @@ function Fmt.lastSeen(e)
 	if at then return at, Fmt.zoneName(at) end
 	return nil, Fmt.placeWords(e.npc and Fmt.bossSpots(e.npc)) or "no place"
 end
--- a quest's title, from the game, else other players' records
+function Fmt.referenceZone(zone)
+	if not zone or zone == "" then return end
+	local area = tonumber((zone:match("^inst:(%d+)")))
+	if area then return C.Claims.InstanceName(area) or R.AreaName(area) end
+	area = tonumber((zone:match("^area:(%d+)")))
+	if area then return R.AreaName(area) end
+	if tonumber(zone) > 0 then return Fmt.zoneName(tonumber(zone)) end
+end
 function Fmt.questName(q)
 	return Fmt.questTitle(q) or ("quest %d"):format(q)
 end

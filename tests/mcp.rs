@@ -2,6 +2,77 @@
 use serde_json::{Value, json};
 use std::{fs, io::{BufRead, BufReader, Write}, process::{Command, Stdio}};
 
+fn start(mut cmd: Command) -> (std::process::Child, impl FnMut(&str, Value) -> Value + Send) {
+    let mut child = cmd.arg("mcp").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap()).lines();
+    let call = move |name: &str, arguments: Value| {
+        writeln!(input, "{}", json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}})).unwrap();
+        let reply: Value = serde_json::from_str(&output.next().unwrap().unwrap()).unwrap();
+        assert_eq!(reply["id"], 1);
+        assert_eq!(reply["jsonrpc"], "2.0");
+        reply["result"].clone()
+    };
+    (child, call)
+}
+
+#[test]
+fn bundled_records_need_no_launch() {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_wow-companion"));
+    for key in ["WOW_COMPANION_SLOT", "WOW_COMPANION_LAUNCH", "WOW_COMPANION_SOURCE_EXE", "WOW_COMPANION_WATCH_SOURCE"] {
+        command.env_remove(key);
+    }
+    let (mut child, mut call) = start(command);
+    assert_eq!(call("chat_draft",json!({"text":"no launch"}))["isError"],true);
+    let mut read = |name: &str, args: Value| -> Value {
+        let response = call(name,args);
+        assert_eq!(response["isError"],false,"{response}");
+        serde_json::from_str(response["content"][0]["text"].as_str().unwrap()).unwrap()
+    };
+    for id in [4742,4743,7848] {
+        let q = read("compendium_lookup",json!({"kind":"quest","id":id}));
+        let b = &q["baseline_unverified"];
+        let npc = if id == 7848 {14387} else {10299};
+        assert_eq!(b["source"], "QuestieDB-Forever v1.1.14");
+        assert_eq!(b["givers"][0]["id"], npc);
+        assert_eq!(b["enders"][0]["id"], npc);
+        assert!(b["givers"][0]["name"].is_string());
+        if id == 7848 {
+            assert_eq!(q["name_tier"],"baseline_unverified");
+            assert_eq!(b["objectives"][0]["name"],"Core Fragment");
+        } else {
+            assert_eq!(q["name_tier"],"forever_crowd");
+            let link = if id==4742 {"next"} else {"pre"};
+            assert!(!q["forever_crowd"][link].is_null());
+            assert!(b[link].is_null() && b["objectives"].is_null());
+        }
+    }
+    let npc = read("compendium_lookup",json!({"kind":"npc","id":10296}));
+    assert_eq!(npc["name"],"Vaelan");
+    assert_eq!(npc["baseline_unverified"]["instances"][0]["area"],1583);
+    assert!(npc["baseline_unverified"]["spawns"].is_null());
+    let item = read("compendium_lookup",json!({"kind":"item","id":11815}));
+    assert_eq!(item["name"],"Hand of Justice");
+    let boss = &item["baseline_unverified"]["npcDrops"][0];
+    assert_eq!(boss["id"],9019);
+    assert_eq!(boss["name"],"Emperor Dagran Thaurissan");
+    let object = read("compendium_lookup",json!({"kind":"object","id":31}));
+    assert!(object["forever_crowd"]["spawns"].is_array());
+    assert!(object["baseline_unverified"]["spawns"].is_null());
+    for (query,kind,id) in [("Seal of Ascension","quest",4742),("Vaelan","npc",10296),("Hand of Justice","item",11815)] {
+        let found = read("compendium_search",json!({"query":query,"kind":kind}));
+        assert_eq!(found[0]["id"],id,"{found}");
+        assert_eq!(found[0]["name"],query);
+    }
+    let found = read("compendium_search",json!({"query":"justice HAND","limit":1}));
+    assert_eq!(found.as_array().unwrap().len(),1);
+    for bad in [json!({"query":" "}),json!({"query":"abc","limit":41}),json!({"query":"a","kind":"vendor"})] {
+        assert_eq!(call("compendium_search",bad)["isError"],true);
+    }
+    drop(call);
+    assert!(child.wait().unwrap().success());
+}
+
 #[test]
 fn drafts_share_claims_and_recheck_the_leader_on_every_call() {
     let root = std::env::temp_dir().join(format!("wc-mcp-{}", std::process::id()));
@@ -19,19 +90,6 @@ fn drafts_share_claims_and_recheck_the_leader_on_every_call() {
         cmd.env("LOCALAPPDATA", &root).env("WOW_COMPANION_SLOT","").env("WOW_COMPANION_LAUNCH",":42:1")
             .env_remove("WOW_COMPANION_SOURCE_EXE").env_remove("WOW_COMPANION_WATCH_SOURCE");
         cmd
-    };
-    let start = |mut cmd: Command| {
-        let mut child = cmd.arg("mcp").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-        let mut input = child.stdin.take().unwrap();
-        let mut output = BufReader::new(child.stdout.take().unwrap()).lines();
-        let call = move |name: &str, arguments: Value| {
-            writeln!(input, "{}", json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}})).unwrap();
-            let reply: Value = serde_json::from_str(&output.next().unwrap().unwrap()).unwrap();
-            assert_eq!(reply["id"], 1);
-            assert_eq!(reply["jsonrpc"], "2.0");
-            reply["result"].clone()
-        };
-        (child, call)
     };
     let (mut child, mut call) = start(command());
     for (key, value) in [

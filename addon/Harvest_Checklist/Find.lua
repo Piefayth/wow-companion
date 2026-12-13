@@ -121,7 +121,7 @@ function F.Set(ix, key, fields)
 	ix.entries[key] = e
 end
 
--- Index positive evidence from the pack and the installed journal.
+-- The caller selects searchable item IDs. Only witnessed items get placeholders.
 function F.Catalogue(ids, recipes, names, pace, witnessed)
 	local ix = F.New()
 	local function put(key, name)

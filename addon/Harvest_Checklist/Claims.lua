@@ -1,11 +1,5 @@
--- What other players recorded, as claims beside Harvest's own records (the player, 2026-12-04:
--- "sort it out into our data addons and integrate them, though the compendium still should
--- distinguish between seen/unseen, even if subtly"). Two sources, each a data addon read through
--- Sources.lua: EG Link's Forever data (Compendium_EGLink, tools/data/eglink_pack.py; Efficient
--- Games, CC BY 4.0; S.EGLink) and Forever Drop Tables' drop counts (Compendium_DropTables,
--- tools/data/droptables_pack.py; CC BY-SA 4.0; S.DropTables). A record there is one string of
--- tab-separated fields; it is parsed the first time it is asked for and kept. No game calls (pure,
--- as Book.lua's rules).
+-- Lazy, generation-scoped readers. Only player records enter claims. Reference
+-- rows have separate caches and never become observations or loot samples.
 --
 -- BookStore joins decoded claims to catalogue entries (e.claims). An entry
 -- known from claims alone is "unseen" until Harvest records it. Every claim says where it came from
@@ -53,7 +47,9 @@ HarvestChecklist.Claims = Cl
 
 local function data() return HarvestChecklist.Sources.EGLink() end
 local function dt() return HarvestChecklist.Sources.DropTables() end
-function Cl.Has() return data() ~= nil or dt() ~= nil end
+local function baseline() return HarvestChecklist.Sources.Baseline() end
+function Cl.BaselineHas() return baseline() ~= nil end
+function Cl.Has() return data() ~= nil or dt() ~= nil or Cl.BaselineHas() end
 
 local function fields(s)
 	local out, n = {}, 0
@@ -83,13 +79,13 @@ end
 -- the game's classification numbers (creature cache) as Harvest's words (UnitClassification's)
 local CLASS = { [0] = "normal", [1] = "elite", [2] = "rareelite", [3] = "worldboss", [4] = "rare", [5] = "trivial", [6] = "minus" }
 
--- The two source tables own a generation, including across code reloads.
+-- Replacing any pack invalidates the indexes and decoded records together.
 local masters, bossEnc, encRolls, itemRolls, hiddenQ, askedFor
 function Cl.Generation()
-	local d, t = data(), dt()
-	if not Cl.cache or d ~= Cl.eg or t ~= Cl.drops then
-		Cl.eg, Cl.drops = d, t
-		Cl.cache = { also = {}, npc = {}, object = {}, quest = {}, questText = {}, questObj = {}, vendor = {}, trainer = {},
+	local d, t, b = data(), dt(), baseline()
+	if not Cl.cache or d ~= Cl.eg or t ~= Cl.drops or b ~= Cl.baseline then
+		Cl.eg, Cl.drops, Cl.baseline = d, t, b
+		Cl.cache = { refQuest = {}, refNpc = {}, refObject = {}, refItem = {}, also = {}, npc = {}, object = {}, quest = {}, questText = {}, questObj = {}, vendor = {}, trainer = {},
 			loot = {}, item = {}, route = {}, mob = {}, lootQuest = {}, encounter = {}, roll = {}, instance = {},
 			turnIn = {}, creaturePay = {}, factionRep = {} }
 		masters, bossEnc, encRolls, itemRolls, hiddenQ, askedFor = nil, nil, nil, nil, nil, nil
@@ -104,6 +100,95 @@ local function cached(kind, id, parse, from, as)
 	c = s and parse(fields(s))
 	Cl.cache[as or kind][id] = c
 	return c or nil
+end
+
+Cl.REFERENCE = "Reference baseline (unverified)"
+Cl.LEGEND = "Reference baseline — unverified on Forever"
+function Cl.BaselineSource()
+	local d = baseline()
+	if not d then return end
+	local m = d.meta
+	return { name = "Reference baseline", tier = "baseline_unverified", build = m.source, licence = m.licence,
+		line = m.source .. " contributors. Unverified on Forever. Packed " .. m.packed .. ".",
+		link = "https://github.com/Questie/QuestieDB/tree/" .. m.commit }
+end
+function Cl.BaselineIds(kind)
+	local b = baseline()
+	return pairs(b and b[kind] or {})
+end
+function Cl.PackedName(kind, id)
+	local d = data()
+	local row = d and d[kind] and d[kind][id]
+	return row and row:match("^[^\t]+")
+end
+function Cl.BaselineName(kind, id)
+	local b = baseline()
+	local s = b and b[kind][id]
+	return s and s:match("^[^\t]+")
+end
+function Cl.InstanceName(area)
+	local b = baseline()
+	return b and b.instance[area]
+end
+
+-- Unsigned 5-bit deltas. A map packs x*1001+y, so no point is a sentinel.
+local function unpackIds(s)
+	local out, value, scale = {}, 0, 1
+	for i = 1, #s do
+		local v = s:byte(i) - 63
+		value = value + (v % 32) * scale
+		if v < 32 then out[#out+1], scale = value, 1 else scale = scale * 32 end
+	end
+	return out
+end
+local function locations(row, s)
+	row.points, row.instances = {}, {}
+	for map, pack in s:gmatch("([^:;]+):([^;]+)") do
+		if map == "inst" then
+			row.instances[#row.instances+1] = tonumber(pack)
+		else
+			local pts = unpackIds(pack)
+			for i, v in ipairs(pts) do pts[i] = { x = math.floor(v / 1001), y = v % 1001 } end
+			row.points[tonumber(map)] = pts
+		end
+	end
+	return row
+end
+local function entity(row, f, i)
+	row.name = f[1] ~= "" and f[1] or nil
+	row.starts, row.ends, row.drops = unpackIds(f[i+1]), unpackIds(f[i+2]), unpackIds(f[i+3])
+	return locations(row, f[i])
+end
+function Cl.BaselineNpc(id)
+	return cached("npc", id, function(f)
+		return entity({ lo=num(f[2]), hi=num(f[3]), rank=CLASS[num(f[4])], zone=f[5] }, f, 6)
+	end, baseline, "refNpc")
+end
+function Cl.BaselineObject(id)
+	return cached("object", id, function(f) return entity({}, f, 2) end, baseline, "refObject")
+end
+function Cl.BaselineItem(id)
+	return cached("item", id, function(f)
+		return { npcDrops=unpackIds(f[1]), objectDrops=unpackIds(f[2]), vendors=unpackIds(f[3]),
+			questRewards=unpackIds(f[4]), startQuest=num(f[5]) }
+	end, baseline, "refItem")
+end
+local kinds = { n="npc", o="object", i="item", k="npc" }
+local function targets(s)
+	local out = {}
+	for k, id in s:gmatch("(%a)(%d+)") do out[#out+1] = { [kinds[k]]=tonumber(id), credit=k=="k" or nil } end
+	return out
+end
+local function prerequisites(s)
+	local out = {}
+	for id in s:gmatch("%-?%d+") do out[#out+1] = tonumber(id) end
+	return out
+end
+function Cl.BaselineQuest(id)
+	return cached("quest", id, function(f)
+		return locations({ title=f[1], level=num(f[2]), minLevel=num(f[3]), zone=f[4], givers=targets(f[5]),
+			enders=targets(f[6]), pre=prerequisites(f[7]), group=prerequisites(f[8]), next=num(f[9]), objectives=targets(f[10]) }, f[11])
+	end, baseline, "refQuest")
 end
 
 -- Drop Tables writes integer tuples. Decode directly into the final rows rather than
@@ -893,6 +978,7 @@ function Cl.CREDITS()
 				link = ("https://github.com/%s/blob/%s/LICENSE-DATA"):format(t.repo, t.commit) }
 		end
 	end
+	out[#out+1] = Cl.BaselineSource()
 	return out
 end
 

@@ -101,9 +101,75 @@ Zone.possibleRecipients = {
 	[7926] = { 14828 }, -- "Gelvas Grimgate"; Gelvas Grimegate handles Faire ticket redemption
 }
 
+-- Filter once for both the page and the in-game reader. A start item does not identify the speaker.
+function Zone.reference(q)
+	local b = C.Claims.BaselineQuest(q)
+	if not b then return end
+	local c, qo = C.Claims.Quest(q) or {}, C.Claims.QuestObjectives(q) or {}
+	local Q = B.Quest(Store.book, q)
+	local gives, takes = next(c.givers or {}), next(c.enders or {})
+	for _, e in ipairs(FX.byQuest[q] or {}) do
+		gives, takes = gives or B.Gives(e,q), takes or B.Takes(e,q)
+	end
+	local ref = {}
+	if not c.title and not R.QuestTitle(q) then ref.title = b.title end
+	if not c.level then ref.level = b.level end
+	if not c.minLevel then ref.minLevel = b.minLevel end
+	if not c.zone and b.zone ~= "" then ref.zone = b.zone end
+	if not gives then
+		for _, t in ipairs(b.givers) do
+			if not (t.item and qo.startItem) then
+				ref.givers = ref.givers or {}
+				ref.givers[#ref.givers+1] = t
+			end
+		end
+	end
+	if not takes and #b.enders > 0 then ref.enders = b.enders end
+	if not next(c.prev or {}) then
+		if #b.pre > 0 then ref.pre = b.pre end
+		if #b.group > 0 then ref.group = b.group end
+	end
+	if not c.next then ref.next = b.next end
+	local known = {}
+	for _, o in ipairs(c.objectives or {}) do
+		if o.id and o.id > 0 then known[o.kind] = true end
+	end
+	if Q then
+		if next(Q.creatures) then known.monster = true end
+		for _, h in pairs(Q.handin) do if next(h.took or {}) then known.item = true end end
+	end
+	for _, t in ipairs(b.objectives) do
+		if t.npc and not (known.monster or known.talkTo) or t.item and not known.item
+			or t.object and not (known.object or known.gameobject or known.gameObject) then
+			ref.objectives = ref.objectives or {}
+			ref.objectives[#ref.objectives+1] = t
+		end
+	end
+	for map, pts in pairs(b.points) do
+		local found = Q and (Q.areas[map] or Q.lines[map]) or qo.completed and qo.completed.points[map]
+		for _, use in ipairs(qo.itemUses or {}) do found = found or use.points[map] end
+		for _, tick in pairs(qo.ticks or {}) do found = found or tick.points[map] end
+		for _, maps in pairs(Q and Q.done or {}) do found = found or maps[map] end
+		if not found then
+			ref.points = ref.points or {}
+			ref.points[map] = pts
+		end
+	end
+	if next(ref) then ref.source = C.Claims.BaselineSource(); return ref end
+end
+
+local function referenceTargets(list, role)
+	local rows = {}
+	for _, t in ipairs(list or {}) do
+		local kind = t.item and "item" or t.npc and "npc" or "object"
+		rows[#rows+1] = P.referenceRow(kind, t[kind], t.credit and "Kill credit" or role)
+	end
+	return rows
+end
+
 -- Deduplicate within a role, not across roles. A place recorded without
 -- a speaker is evidence of the place only, even if we also know a speaker.
-local function questParties(q, c, hidden, section, pmap, px, py)
+local function questParties(q, c, ref, hidden, section, pmap, px, py)
 	local function people(role, observed, others)
 		local rows, seen = {}, {}
 		local function add(t, row)
@@ -135,9 +201,12 @@ local function questParties(q, c, hidden, section, pmap, px, py)
 		end
 		return rows
 	end
-	section("given-by", "Given by", people("giver", B.Gives, c and c.givers), "")
+	local gives = people("giver", B.Gives, c and c.givers)
+	if ref and ref.givers then gives = referenceTargets(ref.givers, "From") end
+	section("given-by", "Given by", gives, "")
 	section("offered-inside", "Offered inside", inside("giver", hidden and hidden.offers, "Giver unknown"), "")
 	local takes = people("recipient", B.Takes, c and c.enders)
+	if ref and ref.enders then takes = referenceTargets(ref.enders, "To") end
 	local places = inside("recipient", hidden and hidden.takes, #takes == 0 and "Recipient unknown" or "")
 	section("handed-in-at", "Turn in to", takes, "")
 	section(#takes > 0 and "turned-in-inside" or "handed-in-at", "Turn in inside", places, "")
@@ -187,7 +256,8 @@ function Zone.questSections(q)
 	local h, _, whose = personal(Q)
 	local c, ti = C.Claims.Quest(q), C.Claims.TurnIn(q)
 	local hidden = C.Claims.HiddenQuest(q)
-	questParties(q, c, hidden, section, pmap, px, py)
+	local ref = Zone.reference(q)
+	questParties(q, c, ref, hidden, section, pmap, px, py)
 	rows = rewardFacts(c, ti)
 	local function items(mine, cached, prefix)
 		local ids = {}
@@ -278,6 +348,25 @@ function Zone.questSections(q)
 			out[#out + 1] = s2
 		end
 	end
+	if ref then
+		local more = {}
+		local function fact(key, name)
+			if name then more[#more+1] = { key="ref:" .. key, name=name, right=C.Claims.REFERENCE } end
+		end
+		fact("level", ref.level and "Level " .. ref.level)
+		fact("min", ref.minLevel and "Minimum level " .. ref.minLevel)
+		fact("zone", Fmt.referenceZone(ref.zone))
+		for _, group in ipairs({ {ref.pre,"Requires one of"}, {ref.group,"Requires"}, {{ref.next},"Next"} }) do
+			for _, id in ipairs(group[1] or {}) do
+				more[#more+1] = P.referenceRow("quest", math.abs(id), id < 0 and "Related quest" or group[2])
+			end
+		end
+		for _, row in ipairs(referenceTargets(ref.objectives, "Objective")) do more[#more+1] = row end
+		for map, pts in pairs(ref.points or {}) do
+			more[#more+1] = P.referencePlace(map, pts, "Event ends in ")
+		end
+		section("reference", C.Claims.REFERENCE, more, "")
+	end
 	if description ~= instructions then prose("description", "Description", description) end
 	local ORDER = { instructions = 0, quest = 1, ["given-by"] = 2, ["offered-inside"] = 2, ["handed-in-at"] = 3, ["turned-in-inside"] = 3,
 		rewards = 4, ["choose-one"] = 5, reputation = 6, asks = 7, actions = 8, ["for-it"] = 9, where = 10 }
@@ -288,8 +377,8 @@ function Zone.questSections(q)
 		return a.at < b.at
 	end)
 	local external = c or ti or hidden or #theirs > 0
-	if Q or external then
-		local words = join(" and ", Q and "your play" or nil, external and "other players' records" or nil)
+	if Q or external or ref then
+		local words = join(" and ", Q and "your play" or nil, external and "other players' records" or nil, ref and C.Claims.REFERENCE)
 		out[#out + 1] = { part = "how-we-know", label = "How we know", right = "", how = true, rows = { { key = "how", kind = "door", name = "From " .. words, right = "", icon = NOTE_ICON,
 			dest = WC.Row.Place(P.thing("questknown:" .. q)) } } }
 	end
@@ -298,6 +387,7 @@ end
 -- The How we know level of quest q: where its facts came from, in plain sentences, and the credits
 function Zone.questHowSections(q)
 	local rows = {}
+	P.referenceSource(rows, Zone.reference(q))
 	local Q = B.Quest(Store.book, q)
 	local h, tn, whose = personal(Q)
 	local xp, coin = tn and tn.xp or h and h.xp, tn and tn.coin or h and h.coin
@@ -789,12 +879,12 @@ function Zone.claimQuestSections(q, c)
 		end
 		if Fmt.SIDE[c.side or ""] then questFacts[#questFacts + 1] = { key = "cq:side", kind = "fact", name = "Side", right = Fmt.SIDE[c.side] } end
 		for _, pq in ipairs(c.prev) do
-			if FX.questSeen(pq) then
+			if FX.questSeen(pq) or C.Claims.BaselineName("quest", pq) then
 				questLinks[#questLinks + 1] = { key = "cq:prev:" .. pq, name = questTitle(pq) or "A quest the game has not sent yet", right = "before it",
 				atlas = ART.quest, link = { quest = pq }, dest = WC.Row.Place(P.thing("quest:" .. pq)) }
 			end
 		end
-		if c.next and FX.questSeen(c.next) then
+		if c.next and (FX.questSeen(c.next) or C.Claims.BaselineName("quest", c.next)) then
 			questLinks[#questLinks + 1] = { key = "cq:next", name = questTitle(c.next) or "A quest the game has not sent yet", right = "after it",
 				atlas = ART.quest, link = { quest = c.next }, dest = WC.Row.Place(P.thing("quest:" .. c.next)) }
 		end

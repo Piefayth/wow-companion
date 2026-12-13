@@ -187,8 +187,9 @@ function Recipe.itemWayShort(id)
 	end
 	if f.looted then return "drops", false end
 	if #Recipe.rewardQuests(id) > 0 then return "quest reward", false end
-	if not localReady then return "", false end
 	if f.ah then return "seen at the auction house", false end
+	if C.Claims.BaselineItem(id) then return C.Claims.REFERENCE, true end
+	if not localReady then return "", false end
 	if f.seen then return "source not known", false end
 	if not f.loaded then return "", false end
 	return "no known source", true

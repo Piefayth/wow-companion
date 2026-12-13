@@ -60,7 +60,7 @@ const COMMANDS: &[Command] = &[
         [] | [_] => Some(addons(a.first()).and_then(|addons| doctor::run(&addons))),
         _ => None,
     }),
-    command("mcp", "", "serve live draft tools over stdio", |a| a.is_empty().then(crate::mcp::serve)),
+    command("mcp", "", "serve Compendium and live draft tools over stdio", |a| a.is_empty().then(crate::mcp::serve)),
     command("follow-ups", "<ticket>", "pick up queued player messages for the calling launch", |a| match a {
         [ticket] => Some(agent::followups::pickup(ticket)),
         _ => None,

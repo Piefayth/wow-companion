@@ -450,7 +450,7 @@ def main():
         name = os.path.basename(path)
         if name != "Sources.lua":
             text = strip_comments.sub("", open(path, encoding="utf-8").read())
-            for other in ("WowCompanion_Walk", "CompendiumEGLink", "CompendiumDropTables", "CompendiumPlaces", "WowCompanionItems",
+            for other in ("WowCompanion_Walk", "CompendiumEGLink", "CompendiumDropTables", "CompendiumBaseline", "CompendiumPlaces", "WowCompanionItems",
                           "Polestar", "SimpleControllerKeyboard", "WC.Market", "WC.Trade", "WC.LootData",
                           "WC.Companion", "Harvest.", "HarvestDB", "HarvestCharacterDB"):
                 check(other not in text, "%s names %s" % (name, other))

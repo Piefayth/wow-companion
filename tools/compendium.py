@@ -16,7 +16,7 @@ def catalogue(*kinds):
     for name in (pack / "Compendium_EGLink.toc").read_text(encoding="utf-8").splitlines():
         if name.endswith(".lua") and name.removeprefix("Data_").rsplit("_", 1)[0] in wanted:
             lua.execute((pack / name).read_bytes())
-    lua.execute("HarvestChecklist = {Sources={EGLink=function() return CompendiumEGLink end, DropTables=function() end}}")
+    lua.execute("HarvestChecklist = {Sources={EGLink=function() return CompendiumEGLink end, DropTables=function() end, Baseline=function() end}}")
     lua.execute((ADDON / "Harvest_Checklist/Claims.lua").read_bytes())
     return lua.globals().HarvestChecklist
 

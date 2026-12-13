@@ -61,7 +61,8 @@ local function factLines(it, subject)
 		for _, w in ipairs(it and it.whyLines or {}) do out[#out + 1] = w end
 		return out
 	end
-	if e.unseen then out[#out + 1] = S.GREY .. "Others only|r"
+	if e.referenceOnly then out[#out+1] = C.Claims.REFERENCE
+	elseif e.unseen then out[#out + 1] = S.GREY .. "Others only|r"
 	elseif placed and placed.claimed then out[#out + 1] = S.GREY .. "Place: others'|r"
 	elseif map then
 		local n = #Store.othersAt(e, map)
@@ -508,7 +509,9 @@ local function previewContents()
 	UI.previewSubject = sub
 	local lines, thingRows, zoneRows
 	local rowHasOwn = rowSubject or it and (it.e or it.tile or it.zone or it.why or (it.whyLines and #it.whyLines > 0))
-	if top.place.kind == "home" and not rowSubject then
+	if sub and sub.placed and sub.placed.reference then
+		lines = { C.Claims.LEGEND }
+	elseif top.place.kind == "home" and not rowSubject then
 		-- Home's picture names what it shows (the place), never the row's own words ("Find anything")
 		lines = { ("|cffffd100%s|r"):format(zoneName(sub.map) or "") }
 		zoneRows = zoneFactRows(sub.map)

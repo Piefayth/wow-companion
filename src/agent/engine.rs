@@ -74,13 +74,26 @@ pub(super) struct Turn<'a> {
     /// a thinking time, not the conversation's own turn
     pub(super) thinking: bool,
     /// Only live conversation turns can pick up follow-ups and publish drafts.
-    pub(super) drafts: Option<Value>,
+    pub(super) launch: Option<&'a str>,
+    pub(super) source: &'a Path,
     /// the model calls it may make before it ends out of steps
     pub(super) turns: &'a str,
     /// the round's own folder, for what the engine writes to run
     pub(super) folder: &'a Path,
     /// The executable for this round's hooks and strip reader.
     pub(super) exe: &'a Path,
+}
+
+impl Turn<'_> {
+    fn servers(&self) -> Value {
+        let mut env = serde_json::json!({
+            (wow_companion_settings::AGENT_SLOT):self.slot,
+            (wow_companion_settings::SOURCE_EXE):self.source,
+            "LOCALAPPDATA":std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+        });
+        if let Some(id) = self.launch { env[super::draft::LAUNCH] = id.into(); }
+        serde_json::json!({(crate::mcp::SERVER):{"command":self.exe,"args":["mcp"],"env":env}})
+    }
 }
 
 /// Reads one round's stream, line by line as it is written.
@@ -268,14 +281,7 @@ impl Session {
             // need the source path to locate this installation.
             let source = std::env::var_os(wow_companion_settings::SOURCE_EXE).map(PathBuf::from)
                 .map_or_else(std::env::current_exe, Ok)?;
-            let drafts = launch.as_ref().filter(|_| !thinking).map(|id| serde_json::json!({
-                (crate::mcp::SERVER):{"command":exe,"args":["mcp"],"env":{
-                    (wow_companion_settings::AGENT_SLOT):self.slot,
-                    (super::draft::LAUNCH):id,
-                    (wow_companion_settings::SOURCE_EXE):source,
-                    "LOCALAPPDATA":std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
-                }}
-            }));
+            let launch = launch.as_deref().filter(|_| !thinking);
             let (mut command, stdin) = chosen.engine.start(&mut Turn {
                 slot: &self.slot,
                 model: if thinking && name == DEFAULT.name() && !self.thinking.is_empty() {
@@ -286,7 +292,8 @@ impl Session {
                 appended: &appended,
                 message: &message,
                 thinking,
-                drafts,
+                launch,
+                source: &source,
                 turns: super::TURNS,
                 folder,
                 exe: &exe,
@@ -550,7 +557,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
     /// The child: three runs of the default engine in a companion folder of its own, a
     /// stand-in `claude` on PATH; each run's record printed between markers.
     #[test]
-    #[ignore = "run by the_default_slot_runs_claude_exactly_as_before, in a process of its own"]
+    #[ignore = "run by the_default_slot_matches_its_pinned_launch, in a process of its own"]
     fn default_runs_recorded() {
         if std::env::var_os(OWN).is_none() {
             return;
@@ -833,15 +840,11 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         records
     }
 
-    /// A conversation on no other engine is `claude -p` exactly as before engines were
-    /// added: its arguments, environment, folder, stdin and appended system prompt, for a
-    /// fresh Main, a resumed `quick` and a thinking time. `default_runs.json` was recorded
-    /// from origin/main's agent.rs (a7d3d82c) by this test's child, before any engine
-    /// code existed, and `quick`'s start again when that slot's mode went (it runs as any
-    /// conversation now), and the player's findings when they joined the prompt (2026-12-11); it is never rewritten to make engine code pass. Needs node on PATH.
+    /// Pin the complete launch for Main, resumed Quick and thinking. All three
+    /// receive an explicit MCP configuration, even without a draft launch.
     #[cfg(windows)]
     #[test]
-    fn the_default_slot_runs_claude_exactly_as_before() {
+    fn the_default_slot_matches_its_pinned_launch() {
         let pinned: serde_json::Value = serde_json::from_str(include_str!("engine/default_runs.json")).unwrap();
         assert_eq!(serde_json::Value::Array(recorded()), pinned);
     }

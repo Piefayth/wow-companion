@@ -292,6 +292,7 @@ function FX.fields(e)
 	end
 	if e.npc then
 		f.name[1], f.title[1] = C.NpcFields(e.npc,e.claims)
+		f.name[1] = f.name[1] or C.Claims.BaselineName("npc", e.npc)
 	else
 		f.name[1] = nameOf(e)
 	end
@@ -504,6 +505,10 @@ local function runPendingSync(pace)
 	if changed then FX.regrow = true end
 	return true
 end
+local function referenceName(kind, id)
+	local name = C.Claims.BaselineName(kind, id)
+	if name then return C.Claims.PackedName(kind, id) or name end
+end
 function FX.work(spent, pace)
 	if spent() then return end
 	FX.claimsPlaced()
@@ -512,8 +517,16 @@ function FX.work(spent, pace)
 			C.LoadLog.namesBuilds = (C.LoadLog.namesBuilds or 0) + 1
 			FX.namesJob = coroutine.wrap(function()
 				local ids = C.Claims.ItemIds(pace)
+				for id in C.Claims.BaselineIds("item") do ids[id] = ids[id] or "reference"; pace() end
 				for id in pairs(FX.byItem) do ids[id] = true; pace() end
 				local ix = C.Find.Catalogue(ids, C.Recipes, C.Sources.ItemNames(), pace, FX.recipeWitness)
+				for _, kind in ipairs({"quest", "npc", "object"}) do
+					for id in C.Claims.BaselineIds(kind) do
+						local name = referenceName(kind, id)
+						if name then C.Find.Set(ix, kind .. ":" .. id, { name={name} }) end
+						pace()
+					end
+				end
 				for _, e in ipairs(FX.filed) do
 					local key = keyOf(e)
 					if not FX.dirty[key] and FX.searchable(e) then FX.indexSet(ix, key, FX.fields(e)) end
@@ -540,11 +553,12 @@ function FX.work(spent, pace)
 		FX.qh = FX.qh + 1
 		local e = FX.dirty[key]
 		FX.dirty[key] = nil
-		-- only what some list holds (an object never opened, a fishing bobber: none)
-		-- (a creature or an object only other players saw is no hit: thousands of them, each letter's
-		-- list 52 ms on the real journal; found by its zone's list instead)
+		-- Keep name-only reference hits when a journal entry leaves the local lists.
 		if e and FX.searchable(e) then FX.indexSet(FX.ix, key, FX.fields(e))
-		elseif e then C.Find.Remove(FX.ix, key) end
+		elseif e then
+			local name = referenceName(e.npc and "npc" or "object", e.npc or e.object)
+			if name then C.Find.Set(FX.ix, key, {name={name}}) else C.Find.Remove(FX.ix, key) end
+		end
 		if e then FX.answersOf(e) end
 		-- (a built index kept as records come asks nothing again: their rows are patched in place)
 		if start then FX.regrow = true end
@@ -687,7 +701,7 @@ function FX.SetHomePick(slot, key)
 end
 local function itemMatchesSells(id, kind)
 	if type(id) ~= "number" or id <= 0 then return false end
-	local _, _, _, _, _, classID, subClassID = C_Item.GetItemInfoInstant(id)
+	local classID, subClassID = R.ItemClass(id)
 	if not classID then return false end
 	if kind == "reagent" then return classID == 5 end
 	if kind == "general" then return classID == 7 or classID == 1 end

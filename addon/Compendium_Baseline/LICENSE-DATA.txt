@@ -1,0 +1,6 @@
+Structured facts reduced and repacked by WoW Companion on 2026-12-12.
+QuestieDB-Forever v1.1.14, QuestieDB contributors
+https://github.com/Questie/QuestieDB/tree/1fe38c78a2b4cebe09f8d8a0e50181f0d59681b3
+GPL-3.0 (see the accompanying WoW Companion LICENSE for the full terms).
+Upstream LICENSE.md notes incomplete licensing consent for historical contributions.
+This reference contains no addon code, quest prose or artwork from upstream.

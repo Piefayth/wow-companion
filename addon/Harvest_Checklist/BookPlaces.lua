@@ -26,17 +26,57 @@ function P.map(from) return { id = "map:" .. from.place.id, kind = "map", from =
 -- an item's prices over time, given the whole page (the window design, 2.2)
 function P.chart(id, house) return { id = "chart:" .. id, kind = "chart", item = id, house = house or C.BookMarket.chartHouse() } end
 
--- Every surface starts from the same record, location and placement evidence.
+function P.referenceRow(kind, id, role)
+	local key = kind .. ":" .. id
+	return { key="ref:" .. role .. ":" .. key, name=role == "" and P.thingName(key) or role .. " " .. P.thingName(key), right=C.Claims.REFERENCE,
+		unseen=true, dest=WC.Row.Place(P.thing(key)), link=(kind=="quest" or kind=="item") and {[kind]=id} or nil }
+end
+function P.referenceSource(rows, ref)
+	if not ref then return end
+	rows[#rows+1] = { key="reference", name=C.Claims.REFERENCE, right=ref.source.build }
+end
+
+-- Unverified points stay in the display model, outside the placement solver.
+function P.referencePoints(e)
+	local b = (e.npc and C.Claims.BaselineNpc or C.Claims.BaselineObject)(e.npc or e.object)
+	local points, c = {}, e.claims or {}
+	for map, pts in pairs(b and b.points or {}) do
+		if not (T.HasLiveEvidence(C.Facts(), map, e.npc) or e.points and e.points[map] or c.points and c.points[map]
+			or c.near and c.near[map] or c.died and c.died[map] or c.drops and c.drops.cells[map]
+			or e.npc and C.Fused and C.Fused.Lookup(e.npc, map)) then
+			points[map] = pts
+		end
+	end
+	return points
+end
+local function referencePlacement(map, points)
+	local m = C.Map(map)
+	if not m then return end
+	local spots = {}
+	for i, p in ipairs(points) do spots[i] = { x=p.x*m.w/1000, y=p.y*m.h/1000 } end
+	return { spots=spots, areas={}, reference=true }
+end
+function P.referencePlace(map, pts, prefix)
+	local name = Fmt.zoneName(map)
+	return { key="ref:map:" .. map, name=prefix .. name .. (" (%.1f, %.1f)"):format(pts[1].x/10, pts[1].y/10),
+		right=C.Claims.REFERENCE, map=map, placed=referencePlacement(map, pts), dest=WC.Row.Place(P.list("zone",map,name)) }
+end
 function P.subjectMap(e)
 	local here = player()
-	return here and e.maps[here] and here or Fmt.lastMap(e)
+	local map = here and e.maps[here] and here or Fmt.lastMap(e)
+	if map then return map end
+	local points = P.referencePoints(e)
+	return here and points[here] and here or next(points)
 end
 function P.subject(e, map, placed, service)
 	if not e then return end
 	map = map or P.subjectMap(e)
 	if not map then return end
 	local pending
-	if not placed then placed, pending = placeOf(e, map) end
+	if not placed then
+		local pts = P.referencePoints(e)[map]
+		if pts then placed = referencePlacement(map, pts) else placed, pending = placeOf(e, map) end
+	end
 	return { key = keyOf(e), name = nameOf(e), e = e, service = service, map = map, placed = placed, pending = pending }
 end
 

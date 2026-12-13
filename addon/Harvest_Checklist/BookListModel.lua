@@ -148,7 +148,7 @@ local function appraisal(sum, rows)
 	if sum.missing > 0 then
 		table.insert(rows, 1, { key = "haul:missing", note = ("%d unpriced"):format(sum.missing) })
 	end
-	return sum.known and money(sum.known) or ""
+	return sum.known and ((sum.missing > 0 or sum.auction) and "~" or "") .. money(sum.known) or ""
 end
 local function haulList(ent)
 	local D = Src.Loot()
@@ -470,6 +470,10 @@ local function findRows(ent, out)
 		local it
 		if l.spell then
 			it = Spell.spec(l.spell, l.name, "Spell · #" .. l.spell)
+		elseif l.quest then
+			local ref = not C.Claims.Quest(l.quest) and not Store.book.quests[l.quest]
+			it = { key=l.key, name=l.name, link={quest=l.quest}, atlas=Fmt.ART.quest, unseen=ref,
+				dest=WC.Row.Place(P.thing(l.key)), right=ref and C.Claims.REFERENCE or "Quest" }
 		elseif l.recipe then
 			it = { key=l.key, name=C.Recipes[l.recipe][1], link={spell=l.recipe},
 				dest = WC.Row.Place(P.thing(l.key)), resolve=recipeHit, why="recipe" }
@@ -481,6 +485,7 @@ local function findRows(ent, out)
 		else
 			it = P.thingRow(l.e, l.here and pmap or nil, l.here and true or false, px, py, nil, l.base)
 			it.why = l.why or FX.why(l.e, l.hit)
+			if l.e.referenceOnly then it.right = C.Claims.REFERENCE end
 		end
 		it.best, it.whole, it.exact, it.away = l.best, l.whole, l.exact, l.away
 		items[#items + 1] = it

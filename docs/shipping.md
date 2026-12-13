@@ -5,8 +5,9 @@ the rule packaging/package.ps1 copies by; never edited by hand (a test in src/in
 fails while it is out of date). Beside these files the release holds the build's exes
 and their DLLs, and the empty folders player/ and models/.
 
-## Addons (123)
+## Addons (124)
 
+- `Compendium_Baseline` (7 files): Unverified Classic/Forever reference baseline (quests, NPCs, objects, items) used strictly as a Tier 3 fallback when your play and Forever player records lack a fact. Structured facts derived from QuestieDB-Forever v1.1.14 (GPL-3.0).
 - `Compendium_DropTables` (5 files): What Forever Drop Tables' players' corpses held on World of Warcraft: Forever (drops, coin, skinning, where they were killed), for the Compendium. Data from Forever Drop Tables contributors (https://github.com/valcheffnet/DropTables), CC BY-SA 4.0.
 - `Compendium_EGLink` (24 files): What EG Link players recorded on World of Warcraft: Forever (vendors, trainers, quest givers, creatures, loot counts, flight masters), for the Compendium. Data from Efficient Games (https://efficient.games), CC BY 4.0.
 - `Compendium_Places` (2 files): Creature locations and pass-normalized heat from Harvest and combat logs.
@@ -206,7 +207,7 @@ and their DLLs, and the empty folders player/ and models/.
 - tools/shot.ps1
 - tools/taint_audit.py
 
-## Source (106)
+## Source (107)
 
 - Cargo.lock
 - Cargo.toml
@@ -270,6 +271,7 @@ and their DLLs, and the empty folders player/ and models/.
 - src/combatlog.rs
 - src/commands.rs
 - src/companion.rs
+- src/compendium.rs
 - src/composited.rs
 - src/context.rs
 - src/conversation.rs

@@ -48,9 +48,9 @@ end
 local function counts(text, map, pace)
 	local data, rows, at, key, n = inflate(text,pace), {}, 1, 0, 0
 	local function read()
-		local value, scale = 0, 1
+		local value, scale, b = 0, 1
 		repeat
-			local b = data:byte(at)
+			b = data:byte(at)
 			at = at + 1
 			value = value + b%128 * scale
 			scale = scale*128

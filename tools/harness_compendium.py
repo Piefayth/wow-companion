@@ -383,6 +383,7 @@ FACTION_STANDING_LABEL4, FACTION_STANDING_LABEL5, FACTION_STANDING_LABEL6 = "Neu
 FACTION_STANDING_LABEL7, FACTION_STANDING_LABEL8 = "Revered", "Exalted"
 local headTime
 Harvest = {
+	ErrorText = function(id) return HarvestDB and HarvestDB.messages and HarvestDB.messages[id] end,
 	On = function(fn) HARVEST_ON = function(rec, written)
 		if rec.kind == "session" then headTime = rec.time end
 		return fn(rec, written ~= false, Harvest.Model.Line(rec, rec.kind == "session" and 0 or GetServerTime() - (headTime or GetServerTime())))
@@ -743,6 +744,8 @@ def setup(seed, plant=False, claims=False, chunks=None, packs=False, closed=0, h
     run = lua.eval("function(text, name) return assert(loadstring(text, '@' .. name))() end")
     for name in FILES:
         if headless and name == "Fused.lua":
+            continue
+        if headless and name == "BookMap.lua":
             break
         text = Path(ADDON, name).read_text(encoding="utf-8")
         if name == "Grid.lua":

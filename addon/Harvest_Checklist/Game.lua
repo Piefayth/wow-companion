@@ -182,7 +182,10 @@ function R.LoadAddOn(name) return bool((ask(C_AddOns.LoadAddOn, name))) == true 
 function R.ItemName(id) return str((ask(C_Item.GetItemNameByID, id))) end
 function R.ItemQuality(id) return num((ask(C_Item.GetItemQualityByID, id))) end
 function R.ItemIcon(id) return known((ask(C_Item.GetItemIconByID, id))) end
--- the item's type, as GetItemInfoInstant's second answer ("Consumable", "Trade Goods"...)
+function R.ItemClass(id)
+	local class, sub = select(6, ask(C_Item.GetItemInfoInstant, id))
+	return num(class), num(sub)
+end
 function R.ItemType(id) return str((select(2, ask(C_Item.GetItemInfoInstant, id)))) end
 -- an item's essentials as the game gives them, for a recipe's Makes line: { type, sub (its subtype:
 -- "Leather"), slot (its equip slot's name: "Hands"), level (the level it needs), bind (C_Item's

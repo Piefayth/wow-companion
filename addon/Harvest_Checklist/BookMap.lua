@@ -199,12 +199,13 @@ placeMarks = function()
 				-- a mark of ours drawn as the game atlas it names, with its tint (Style.Mark)
 				local atlas, tint = S.Mark(k.atlas)
 				for _, tex in ipairs({ sh, t }) do
-					if atlas and WC.HasAtlas(atlas) then tex:SetAtlas(atlas)
+					if k.other == "reference" then tex:SetTexture([[Interface\Minimap\MiniMap-TrackingBorder]])
+					elseif atlas and WC.HasAtlas(atlas) then tex:SetAtlas(atlas)
 					elseif k.file then tex:SetTexture(k.file)
 					else tex:SetColorTexture(S.BRONZE_LIT[1], S.BRONZE_LIT[2], S.BRONZE_LIT[3], 0.95) end
 					tex:SetSize(size, size)
 				end
-				t:SetDesaturated(tint ~= nil)
+				t:SetDesaturated(tint ~= nil or k.other == "reference")
 				t:SetVertexColor(tint and tint[1] or 1, tint and tint[2] or 1, tint and tint[3] or 1)
 				t:SetAlpha(k.other and 0.5 or 1)
 				sh:SetVertexColor(0, 0, 0)
@@ -600,6 +601,7 @@ Map.WORKING_ORDER = { "shape", "walks", "heat" }
 local PART = { extent = "shape", fill = "shape", fused = "shape", outline = "shape", edge = "shape", tiers = "walks" }
 function Map.mapParts()
 	local parts, onMap = {}, nav:Top().place.kind == "map"
+	if E.reference then return parts end
 	local placed = E.sub and E.sub.e and E.sub.placed
 	if not (UI.mini:IsShown() and (placed or E.fused or (E.sub and Map.isFusedEntry(E.sub.e, E.sub.map)))) then return parts end
 	local drawn = {}
@@ -788,6 +790,12 @@ function Map.placeLayers(sub, layers, asker, heat)
 	local placed = sub.placed
 	layers.shapes, layers.heatKey, layers.drawn, layers.weak, layers.one, layers.waiting = {}, nil, nil, nil, nil, nil
 	layers.fused, layers.fusedDim, layers.fusedEdge = nil, nil, nil
+	layers.reference = placed and placed.reference or nil
+	if layers.reference then
+		layers.thing = nil
+		for _, p in ipairs(placed.spots) do pin(layers, p, nil, nil, true, "reference") end
+		return
+	end
 	layers.thing = sub.e and keyOf(sub.e) .. ":" .. sub.map
 	if asker then Store.asking(asker, layers.thing) end
 	local view, unseenShipped, merging = Map.resolveFused(sub.e, sub.map, asker)
@@ -857,7 +865,7 @@ local function drawMap(sub)
 	local selectedKey = Map.isFusedEntry(sub.e, sub.map) and keyOf(sub.e) or nil
 	E.pinCount = 0
 	for _, it in ipairs(sub.set or {}) do
-		if it.e and it.map == sub.map and it.placed and (not selectedKey or keyOf(it.e) ~= selectedKey) then
+		if it.e and it.map == sub.map and it.placed and not it.placed.reference and (not selectedKey or keyOf(it.e) ~= selectedKey) then
 			for _, p in ipairs(B.Pins(it.placed)) do pin(E, p, it.e, entryAtlas(it.e), nil, it.placed.claimed) end
 		end
 	end
@@ -1048,7 +1056,9 @@ function Map.drawMapPlace(ent)
 	UI.mapHeat:SetShown(E.heatKey ~= nil)
 	UI.mapHeat:SetLabel(UI.heat and "Hide heat" or "Show heat", "Show heat")
 	local lines
-	if ground then
+	if E.reference then
+		lines = { zoneName(map), C.Claims.LEGEND }
+	elseif ground then
 		local _, px, py = player()
 		local d = px and math.sqrt((px - ground.x) ^ 2 + (py - ground.y) ^ 2)
 		lines = { "|cffffd100Ground never walked|r", d and ("%s from you; walk it with Harvest mode on (every nameplate, off the screen too)"):format(yards(d)) or "Walk it with Harvest mode on (every nameplate, off the screen too)" }

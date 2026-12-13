@@ -343,7 +343,7 @@ Store.DIED = 42.3
 -- NPC labels validate on demand after a general tooltip update; other indexed names are static here.
 function Store.nameIn(key)
 	local id=tonumber(key:match("^npc:(%d+)$"))
-	if id and FX.ix.entries[key] then return C.NpcLabel(id,catalogue.npcs[id] and catalogue.npcs[id].claims) end
+	if id and catalogue.npcs[id] then return C.NpcLabel(id,catalogue.npcs[id].claims) or C.Claims.BaselineName("npc", id) end
 	local ent = FX.ix.entries[key]
 	for _, tx in ipairs(ent and ent.texts or {}) do
 		if tx.field == "name" then return tx.text end
@@ -663,6 +663,7 @@ function Store.orClaimed(e, map, p)
 	return claim or p, not p and pending
 end
 local function placeOf(e, map)
+	if e.referenceOnly then return end
 	local m = map and C.Map(map)
 	if not m then return nil end
 	if e.unseen or (e.object and not e.points[map]) then return made("claim", e, map, true) end
@@ -1048,7 +1049,12 @@ function Store.entry(kind, id, pause)
 			set[id] = nil
 		end
 		FX.mark(e)
-		if e.unseen then return nil, C.Ready() end
+		if e.unseen then e = nil end
+	end
+	-- A reference can open a page without joining the observation catalogue.
+	if not e and not pause and C.Claims.BaselineName(kind, id) then
+		e = kind == "npc" and B.blank(id) or B.blank(nil, id)
+		e.unseen, e.referenceOnly, e.claims = true, true, claim
 	end
 	return e, C.Ready()
 end
@@ -1090,12 +1096,13 @@ function Store.searchWork()
 		local e = Store.entryOf(key)
 		local item = not e and tonumber(key:match("^item:(%d+)$"))
 		local recipe = not e and tonumber(key:match("^recipe:(%d+)$"))
-		if (item or recipe) and FX.ix.entries[key] then
-			-- An item or recipe matched by name has no place of its own.
+		local quest = not e and tonumber(key:match("^quest:(%d+)$"))
+		if (item or recipe or quest) and FX.ix.entries[key] then
+			-- Name hits have no position of their own.
 			local hit = F.Score(FX.ix, job.m, key)
 			if hit then
 				job.hits[key], job.n = hit, job.n + 1
-				FX.keep(job.heap, { key = key, item = item, recipe = recipe, hit = hit, best = hit.best or 0, whole = hit.whole or 0, exact = hit.exact or false,
+				FX.keep(job.heap, { key = key, item = item, recipe = recipe, quest = quest, hit = hit, best = hit.best or 0, whole = hit.whole or 0, exact = hit.exact or false,
 					name = Store.nameIn(key) })
 			end
 		elseif e and FX.ix.entries[key] then

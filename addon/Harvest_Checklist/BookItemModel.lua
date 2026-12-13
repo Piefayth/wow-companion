@@ -232,7 +232,7 @@ function Item.itemSections(id, links)
 	-- what it holds itself (other players' opening of it): no way to get it, so on the page
 	for _, s2 in ipairs(waySections or {}) do if not s2.way and s2.label ~= "Taught by" then out[#out + 1] = s2 end end
 	if #gaps > 0 then out[#out + 1] = { part = "to-fill-in", label = "To fill in", right = "", kind = "facts", rows = gaps } end
-	out[#out + 1] = Item.howDoorSection(id)
+	out[#out + 1] = Item.howDoorSection(id, waySections and waySections.reference)
 	return out, gaps
 end
 
@@ -264,13 +264,13 @@ end
 local function inputs(id)
 	local ready, rev = FX.localItemsReady(), FX.itemRevision[id]
 	local loot = Src.Loot()
-	local lootRev, claim = loot and loot.revision, C.Claims.Item(id)
+	local lootRev, generation = loot and loot.revision, C.Claims.Generation()
 	local evidence = Recipe.itemFacts(id).evidence
 	local map, x, y = player()
 	local solves, names = Store.solves, C.NpcRevision()
 	return function(result)
 		if ready ~= FX.localItemsReady() or rev ~= FX.itemRevision[id] or loot ~= Src.Loot()
-			or lootRev ~= (loot and loot.revision) or claim ~= C.Claims.Item(id)
+			or lootRev ~= (loot and loot.revision) or generation ~= C.Claims.Generation()
 			or evidence ~= Recipe.itemFacts(id).evidence then return false end
 		if result then
 			if result.pendingPlace and solves ~= Store.solves or result.hasNpc and names ~= C.NpcRevision() then return false end
@@ -306,6 +306,20 @@ L.reader("ways", { words = "Finding where it comes from",
 		return id and Store.pending("ways:" .. id)
 	end,
 	progress = function() return 0, 1 end, itemOf = itemOf }, 2)
+function Item.reference(id, ways)
+	local b = C.Claims.BaselineItem(id)
+	if not b then return end
+	local ref, ci = {}, C.Claims.Item(id) or {}
+	if not ways.drop and not next(ci.dropped or {}) and #b.npcDrops > 0 then ref.npcDrops = b.npcDrops end
+	if not (ways.open or ways.mine or ways.herb or ways.fish) and #b.objectDrops > 0 then ref.objectDrops = b.objectDrops end
+	if not ways.sell and #b.vendors > 0 then ref.vendors = b.vendors end
+	if not next(Store.rewardsFor(id)) and not next(ci.rewards or {}) and #b.questRewards > 0 then ref.questRewards = b.questRewards end
+	if b.startQuest then
+		local q, obj = C.Claims.Quest(b.startQuest), C.Claims.QuestObjectives(b.startQuest)
+		if not (obj and obj.startItem or q and next(q.givers)) then ref.startQuest = b.startQuest end
+	end
+	if next(ref) then ref.source = C.Claims.BaselineSource(); return ref end
+end
 function Item.itemWaySections(id, pace)
 	local localPending = not FX.localItemsReady()
 	local out = { localPending = localPending }
@@ -359,6 +373,22 @@ function Item.itemWaySections(id, pace)
 	section("Gave", gave.drop, "drop")
 	section("Taught by", teaches, nil)
 	for _, s2 in ipairs(Item.claimItemSections(id, thingRow, pace)) do out[#out + 1] = s2 end
+	local present = {}
+	for _, sec in ipairs(out) do if sec.way then present[sec.way] = true end end
+	local ref = Item.reference(id, present)
+	out.reference = ref
+	if ref then
+		for _, group in ipairs({ {"drop","npc",ref.npcDrops}, {"open","object",ref.objectDrops}, {"sell","npc",ref.vendors} }) do
+			local list = {}
+			for _, source in ipairs(group[3] or {}) do
+				if pace then pace() end
+				local row = P.referenceRow(group[2], source, "")
+				row.src, row.reference = group[2] .. ":" .. source, true
+				list[#list+1] = row
+			end
+			section(P.GET_LIST[group[1]] .. " — " .. C.Claims.REFERENCE, list, group[1])
+		end
+	end
 	for _, sec in ipairs(out) do
 		for _, r in ipairs(sec.rows) do
 			if r.pending then out.pendingPlace = true end
@@ -428,11 +458,13 @@ function Item.getItSection(id, waySections, held)
 	local by = waySections.by or Item.waySources(waySections)
 	-- sellers: each by name and zone while few, else one door to them all
 	local sellers = by.sell or {}
+	local ref = waySections.reference
+	local vendorTag = sellers[1] and sellers[1].row.reference and C.Claims.REFERENCE
 	if #sellers > 0 and #sellers <= 3 then
 		for _, t in ipairs(sellers) do
 			local place = Recipe.srcPlace(t.src, t.row)
-			rows[#rows + 1] = { key = "get:sell:" .. t.src, name = place and ("%s, %s"):format(t.name, place) or t.name,
-				right = t.row.cost or "", e = t.row.e, map = t.row.map, placed = t.row.placed, icon = t.row.icon, atlas = t.row.atlas,
+			rows[#rows + 1] = { key = "get:sell:" .. t.src, name = vendorTag and "Sold by " .. t.name or place and ("%s, %s"):format(t.name, place) or t.name,
+				unseen = t.row.unseen, right = vendorTag or t.row.cost or "", e = t.row.e, map = t.row.map, placed = t.row.placed, icon = t.row.icon, atlas = t.row.atlas,
 				dest = t.row.dest or WC.Row.Place(P.thing(P.GET_KEY.sell .. ":" .. id)) }
 		end
 		-- two sellers asking different prices (Pattern: Centaur Hoofwarmers, 60 against 15 totems):
@@ -442,7 +474,7 @@ function Item.getItSection(id, waySections, held)
 		local differ = Recipe.pricesDiffer(costs)
 		if differ then rows[#rows + 1] = { key = "get:sell:differ", note = differ } end
 	elseif #sellers > 3 then
-		rows[#rows + 1] = { key = "get:sell", name = ("Sold by %d vendors"):format(#sellers), right = names(sellers, 2),
+		rows[#rows + 1] = { key = "get:sell", name = ("Sold by %d vendors"):format(#sellers), right = vendorTag or names(sellers, 2), unseen = sellers[1].row.unseen,
 			atlas = ATLAS.vendor, dest = WC.Row.Place(P.thing(P.GET_KEY.sell .. ":" .. id)) }
 	end
 	local listedOnly
@@ -467,7 +499,8 @@ function Item.getItSection(id, waySections, held)
 			else
 				name, right = g.many:format(#list), names(list, 2)
 			end
-			rows[#rows + 1] = { key = "get:" .. g.way, name = name, right = right,
+			rows[#rows + 1] = { key = "get:" .. g.way, name = name, right = list[1].row.reference and C.Claims.REFERENCE or right,
+				unseen = list[1].row.reference,
 				dest = one and one.row.dest or WC.Row.Place(P.thing(P.GET_KEY[g.way] .. ":" .. id)),
 				icon = one and one.row.icon or nil, atlas = one and one.row.atlas or nil, e = one and one.row.e or nil,
 				map = one and one.row.map or nil, placed = one and one.row.placed or nil, zone = one and one.row.zone or nil }
@@ -477,6 +510,10 @@ function Item.getItSection(id, waySections, held)
 	for _, q in ipairs(qs) do
 		rows[#rows+1] = { key = "get:quest:" .. q, unseen = not personal[q], name = "Reward from " .. questName(q),
 			right = choiceWords(q, id), atlas = ART.quest, dest = WC.Row.Place(P.thing("quest:" .. q)) }
+	end
+	if ref then
+		for _, q in ipairs(ref.questRewards or {}) do rows[#rows+1] = P.referenceRow("quest", q, "Quest reward from") end
+		if ref.startQuest then rows[#rows+1] = P.referenceRow("quest", ref.startQuest, "Starts") end
 	end
 	local sources = 0
 	for _, r in ipairs(rows) do if not r.note then sources = sources + 1 end end
@@ -589,7 +626,7 @@ function Item.recipePeek(spell)
 	return out
 end
 -- How we know: the item page's last section, a door to its facts' sources (the level Item.howSections)
-function Item.howDoorSection(id)
+function Item.howDoorSection(id, ref)
 	local f = Recipe.itemFacts(id)
 	local from, have = {}, {}
 	local function add(words) if not have[words] then have[words], from[#from + 1] = true, words end end
@@ -601,6 +638,7 @@ function Item.howDoorSection(id)
 	end
 	local ci = C.Claims.Item(id)
 	if ci and (#ci.dropped > 0 or #ci.skinned > 0) then add("Drop Tables' counts") end
+	if ref then add(C.Claims.REFERENCE) end
 	local words = "Where these facts come from"
 	if #from == 1 then words = "From " .. from[1]
 	elseif #from > 1 then words = ("From %s and %s"):format(table.concat(from, ", ", 1, #from - 1), from[#from]) end
@@ -651,6 +689,7 @@ function Item.howSections(id)
 	local out = {}
 	local f = Recipe.itemFacts(id)
 	local rows = {}
+	P.referenceSource(rows, made and made.reference)
 	for i, line in ipairs(f.lines) do rows[#rows + 1] = { key = "how:" .. i, note = factSentence(line, id) } end
 	if not f.loaded then
 		rows[#rows + 1] = { key = "how:none", note = "The evidence pack is not loaded." }
@@ -838,7 +877,6 @@ function Item.itemHit(it)
 	local full = itemRow(it.item, "")
 	it.icon = full.icon
 	if full.name ~= "An item the game has not sent yet" then it.name = full.name end
-	-- its first way to get it, short; only an item no record answers in the unseen slate
 	it.right, it.unseen = Recipe.itemWayShort(it.item)
 end
 -- A profession's page, a catalog for looking things up (player/research/profession-catalog-design-

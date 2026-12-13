@@ -197,16 +197,56 @@ function Entity.typeName(e)
 	return e.ctype and e.ctype ~= Entity.NO_TYPE and R.CreatureTypeName(e.ctype) or nil
 end
 
--- An NPC's or an object's page (the design of 2026-12-08, player/research/presence-user-first-2026-12-08.md,
--- and its review's NPC rows, presence-ux-review-2026-12-08.md section 1): whom to visit, where, for
--- what, and what can be had from it. Where it is first (its zones, each a door; the preview's map as
--- before), then what it is for: Sells, Teaches, Services, Flies to, Quests, then what it drops (by
--- name while few, else one door row to the list a level down; no rates). The player's records and
--- other players' are one list each, never told apart by a label: a ware other players saw that the
--- player's own last whole look at the shop did not show goes last, in the unseen slate, "Not on sale
--- when you looked". What it is (its levels, its type, the press that targets it), what went wrong
--- there and its fights follow, then what a visit would answer, and How we know last: a door to where
--- each fact came from, with its dates and whose records, plainly (Entity.thingHowSections)
+-- Reverse links must also respect evidence on the linked quest.
+function Entity.reference(e, loot)
+	local b = (e.npc and C.Claims.BaselineNpc or C.Claims.BaselineObject)(e.npc or e.object)
+	if not b then return end
+	local ref, c = {}, e.claims or {}
+	if not (c.name or e.npc and C.NpcGameName(e.npc)) then ref.name = b.name end
+	if not (e.level or c.lo or c.drops and c.drops.lo) then ref.lo, ref.hi = b.lo, b.hi end
+	if not (e.class or c.class) then ref.rank = b.rank end
+	if #b.drops > 0 and not next(loot or Entity.lootWays(e)) then ref.drops = b.drops end
+	local points = P.referencePoints(e)
+	if next(points) then ref.points = points end
+	if not next(e.maps) and not next(points) and #b.instances == 0 and b.zone ~= "" then ref.zone = b.zone end
+	if #b.instances > 0 and not next(e.maps) and not (e.npc and Fmt.bossSpots(e.npc)[1]) then
+		ref.instances = b.instances
+	end
+	local offers, takes = next(c.offers or {}), next(c.takes or {}) or next(e.handins)
+	for q in pairs(e.offers) do
+		offers, takes = offers or B.Gives(e,q), takes or B.Takes(e,q)
+	end
+	for _, role in ipairs({ {"starts","givers",offers}, {"ends","enders",takes} }) do
+		local key = role[1]
+		if not role[3] then
+			for _, q in ipairs(b[key]) do
+				local gap = Zone.reference(q)
+				if gap and gap[role[2]] then
+					ref[key] = ref[key] or {}
+					ref[key][#ref[key]+1] = q
+				end
+			end
+		end
+	end
+	if next(ref) then ref.source = C.Claims.BaselineSource(); return ref end
+end
+local function referenceRows(ref)
+	local rows = {}
+	local function fact(key, name)
+		if name then rows[#rows+1] = { key="ref:" .. key, name=name, right=C.Claims.REFERENCE } end
+	end
+	if ref.lo then fact("level", "Level " .. ref.lo .. (ref.hi and ref.hi ~= ref.lo and "-" .. ref.hi or "")) end
+	fact("rank", CLASS[ref.rank])
+	fact("zone", Fmt.referenceZone(ref.zone))
+	for _, area in ipairs(ref.instances or {}) do
+		fact("instance:" .. area, "Inside " .. (C.Claims.InstanceName(area) or R.AreaName(area) or "instance " .. area))
+	end
+	for map, pts in pairs(ref.points or {}) do rows[#rows+1] = P.referencePlace(map, pts, "") end
+	for _, q in ipairs(ref.starts or {}) do rows[#rows+1] = P.referenceRow("quest", q, "Starts") end
+	for _, q in ipairs(ref.ends or {}) do rows[#rows+1] = P.referenceRow("quest", q, "Ends") end
+	for _, id in ipairs(ref.drops or {}) do rows[#rows+1] = P.referenceRow("item", id, "Drops") end
+	return rows
+end
 function Entity.sections(e)
 	local out = {}
 	local function section(part, label, right, rows, cols, kind) if #rows > 0 then out[#out + 1] = { part = part, label = label, right = right or "", rows = rows, cols = cols, kind = kind } end end
@@ -225,8 +265,11 @@ function Entity.sections(e)
 	if #flies == 0 then flies, flyCols, other = Entity.claimFlightRows(e), nil, false end
 	section("flies-to", "Flies to" .. (other and Fmt.ANOTHER or ""), tostring(#flies), flies, flyCols)
 	section("quests", "Quests", nil, Entity.questRowsOf(e))
-	local loot = Entity.lootSection(e)
+	local ways = Entity.lootWays(e)
+	local loot = Entity.lootSection(e, ways)
 	if loot then out[#out + 1] = loot end
+	local ref = Entity.reference(e, ways)
+	if ref then section("reference", C.Claims.REFERENCE, "", referenceRows(ref)) end
 	-- what it is: read-only facts from our read, and theirs where ours says nothing
 	rows = e.npc and Entity.creatureRows(e) or {}
 	for _, r in ipairs(Entity.claimCreatureRows(e)) do rows[#rows + 1] = r end
@@ -287,7 +330,7 @@ function Entity.sections(e)
 		rows[#rows + 1] = { key = "gap:rare", kind = "fact", name = ("Unseen under %s"):format(pct(unseenUnder(looted))), right = plural(looted, "corpse", "corpses"), aimHere = true }
 	end
 	section("to-fill-in", "To fill in", nil, rows, nil, "facts")
-	out[#out + 1] = Entity.thingHowDoor(e)
+	out[#out + 1] = Entity.thingHowDoor(e, ref)
 	return out
 end
 
@@ -603,8 +646,7 @@ local function lootIcon(way)
 	if skill and C.ProfessionIcons and C.ProfessionIcons[skill] then return C.ProfessionIcons[skill] end
 	return LOOT_ICON[way] or [[Interface\Icons\INV_Misc_Bag_08]]
 end
-function Entity.lootSection(e)
-	local by = Entity.lootWays(e)
+function Entity.lootSection(e, by)
 	if not next(by) then return nil end
 	local go = P.thing(levelKey(e, "loot"))
 	local first = e.npc and "drop" or nil
@@ -641,7 +683,7 @@ function Entity.lootLevelSections(e)
 end
 
 -- How we know: the thing's page's last row, a door to where its facts came from
-function Entity.thingHowDoor(e)
+function Entity.thingHowDoor(e, ref)
 	local from = {}
 	if not e.unseen then from[#from + 1] = "Your play" end
 	local c = e.claims
@@ -649,6 +691,7 @@ function Entity.thingHowDoor(e)
 		from[#from + 1] = #from == 0 and "Other players" or "other players"
 	end
 	if c and c.drops then from[#from + 1] = "Drop Tables" end
+	if ref then from[#from+1] = C.Claims.REFERENCE end
 	local words = #from > 0 and table.concat(from, ", ") or "Sources"
 	return { part = "how-we-know", label = "How we know", right = "", how = true, rows = { { key = "how", kind = "door", name = words, right = "", icon = NOTE_ICON, dest = WC.Row.Place(P.thing(levelKey(e, "known"))) } } }
 end
@@ -674,8 +717,9 @@ function Entity.thingHowSections(e)
 	local rows = {}
 	local function say(key, words) rows[#rows + 1] = { key = "nhow:" .. key, note = words } end
 	local CL, c = C.Claims, e.claims
+	P.referenceSource(rows, Entity.reference(e))
 	if e.unseen then
-		say("place", "You have not visited it. Where it stands is where other players' records put it.")
+		say("place", "You have not visited it.")
 	else
 		local newest, at
 		for m, t in pairs(e.maps) do if not isWide(m) and (t or 0) > 0 and (not at or t > at) then newest, at = m, t end end

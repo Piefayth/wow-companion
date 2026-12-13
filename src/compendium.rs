@@ -1,0 +1,675 @@
+//! Read the shipped records, never evaluate Lua. Keep observations and gap fills in
+//! distinct result blocks. Positions are thousandths of a UiMap, instance IDs are areas.
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use std::{
+    collections::{BTreeSet, HashMap},
+    fs, io,
+    sync::OnceLock,
+};
+
+pub(crate) const KINDS: [&str; 4] = ["quest", "npc", "object", "item"];
+const CROWD: &str = "forever_crowd";
+const BASE: &str = "baseline_unverified";
+const CLIENT: &str = "forever_client";
+type Fields = Map<String, Value>;
+type Id = u32;
+
+#[derive(Default)]
+struct Record {
+    crowd: String,
+    reference: String,
+    client: String,
+    objectives: String,
+    mob: String,
+    drops: BTreeSet<Id>,
+    dropped_by: BTreeSet<Id>,
+    skins: BTreeSet<Id>,
+    skinned_from: BTreeSet<Id>,
+    objects: BTreeSet<Id>,
+}
+
+fn field(row: &str, index: usize) -> &str {
+    row.split('\t').nth(index).unwrap_or_default()
+}
+
+impl Record {
+    fn name(&self) -> (&str, &str) {
+        if !self.client.is_empty() {
+            return (field(&self.client, 0), CLIENT);
+        }
+        let name = field(&self.crowd, 0);
+        if !name.is_empty() { (name, CROWD) } else { (field(&self.reference, 0), BASE) }
+    }
+
+    fn tier(&self) -> &'static str {
+        if !self.crowd.is_empty()
+            || !self.mob.is_empty()
+            || !self.dropped_by.is_empty()
+            || !self.skinned_from.is_empty()
+        {
+            CROWD
+        } else if !self.reference.is_empty() {
+            BASE
+        } else {
+            CLIENT
+        }
+    }
+}
+
+#[derive(Default)]
+struct Book {
+    rows: HashMap<&'static str, HashMap<Id, Record>>,
+    instances: HashMap<Id, String>,
+    source: String,
+    index: [Names; 3],
+}
+
+#[derive(Default)]
+struct Names {
+    text: String,
+    rows: Vec<(usize, &'static str, Id)>,
+}
+
+impl Names {
+    fn name(&self, i: usize) -> &str {
+        let end = self.rows.get(i + 1).map_or(self.text.len(), |e| e.0);
+        &self.text[self.rows[i].0..end - 1]
+    }
+
+    fn prefixes<'a>(&'a self, q: &'a str, exact: bool) -> impl Iterator<Item = (&'static str, Id)> + 'a {
+        let first = self.rows.partition_point(|&(start, _, _)| &self.text[start..] < q);
+        (first..self.rows.len())
+            .take_while(move |&i| self.name(i).starts_with(q))
+            .filter(move |&i| (self.name(i) == q) == exact)
+            .map(|i| (self.rows[i].1, self.rows[i].2))
+    }
+
+    fn substrings<'a>(&'a self, q: &'a str) -> impl Iterator<Item = (&'static str, Id)> + 'a {
+        let tokens: Vec<_> = q.split_whitespace().collect();
+        let mut last = None;
+        self.text.match_indices(tokens[0]).filter_map(move |(at, _)| {
+            let i = self.rows.partition_point(|&(start, _, _)| start <= at) - 1;
+            if last.replace(i) == Some(i) {
+                return None;
+            }
+            let name = self.name(i);
+            (!name.starts_with(q) && tokens[1..].iter().all(|t| name.contains(t)))
+                .then_some((self.rows[i].1, self.rows[i].2))
+        })
+    }
+}
+
+fn book() -> io::Result<&'static Book> {
+    static BOOK: OnceLock<io::Result<Book>> = OnceLock::new();
+    BOOK.get_or_init(Book::load).as_ref().map_err(io::Error::other)
+}
+
+// The packers quote backslashes, quotes, tabs and decimal byte escapes.
+fn unquote(s: &str) -> io::Result<String> {
+    let mut out = Vec::with_capacity(s.len());
+    let mut bytes = s.bytes();
+    while let Some(b) = bytes.next() {
+        if b != b'\\' {
+            out.push(b);
+            continue;
+        }
+        out.push(match bytes.next() {
+            Some(b't') => b'\t',
+            Some(ch @ (b'\\' | b'"')) => ch,
+            Some(n @ b'0'..=b'9') => {
+                let mut val = u16::from(n - b'0');
+                for _ in 0..2 {
+                    let Some(d @ b'0'..=b'9') = bytes.next() else {
+                        return Err(io::Error::other("invalid decimal escape"));
+                    };
+                    val = val * 10 + u16::from(d - b'0');
+                }
+                u8::try_from(val).map_err(io::Error::other)?
+            }
+            _ => return Err(io::Error::other("invalid pack escape")),
+        });
+    }
+    String::from_utf8(out).map_err(io::Error::other)
+}
+
+fn compact(s: &str) -> Vec<Id> {
+    let (mut value, mut shift) = (0u32, 0);
+    let mut out = Vec::new();
+    for byte in s.bytes() {
+        let v = u32::from(byte.saturating_sub(63));
+        value = value.wrapping_add((v & 31).wrapping_shl(shift));
+        if v < 32 {
+            out.push(value);
+            shift = 0
+        } else {
+            shift += 5
+        }
+    }
+    out
+}
+
+fn ids(s: &str) -> impl Iterator<Item = Id> + '_ {
+    s.split(';').filter_map(|s| s.parse().ok())
+}
+
+fn number(out: &mut Fields, key: &str, s: &str) {
+    if let Ok(n) = s.parse::<i64>() {
+        out.insert(key.into(), n.into());
+    }
+}
+
+fn list(out: &mut Fields, key: &str, rows: impl IntoIterator<Item = Value>) {
+    let values: Vec<_> = rows.into_iter().collect();
+    if !values.is_empty() {
+        out.insert(key.into(), Value::Array(values));
+    }
+}
+
+impl Book {
+    fn record(&mut self, kind: &'static str, id: Id) -> &mut Record {
+        self.rows.entry(kind).or_default().entry(id).or_default()
+    }
+
+    fn load() -> io::Result<Self> {
+        let root = wow_companion_settings::home().join("addon");
+        let mut book = Self::default();
+        for line in fs::read_to_string(root.join("WowCompanion_Items/Data.lua"))?.lines() {
+            if let Some((id, row)) = line.split_once('\t')
+                && let Ok(id) = id.parse()
+            {
+                book.record("item", id).client = row.into();
+            }
+        }
+        for pack in ["Compendium_EGLink", "Compendium_DropTables", "Compendium_Baseline"] {
+            let dir = root.join(pack);
+            let toc = fs::read_to_string(dir.join(format!("{pack}.toc")))?;
+            for file in toc.lines().map(str::trim).filter(|s| s.ends_with(".lua")) {
+                let key = file.trim_start_matches("Data_").split(['_', '.']).next().unwrap_or("");
+                let baseline = pack == "Compendium_Baseline";
+                let kind = match key {
+                    "Init" if baseline => "instance",
+                    "questObj" => "quest",
+                    "mob1" => "npc",
+                    "loot" => "loot",
+                    name => match KINDS.into_iter().find(|&k| k == name) {
+                        Some(k) => k,
+                        None => continue,
+                    },
+                };
+                let data = fs::read_to_string(dir.join(file))?;
+                if kind == "instance" {
+                    book.source = data
+                        .split_once("source = \"")
+                        .and_then(|(_, s)| s.split_once('"'))
+                        .ok_or_else(|| io::Error::other("missing baseline source"))?
+                        .0
+                        .into();
+                }
+                for line in data.lines().filter_map(|line| line.strip_prefix("d[")) {
+                    let Some((index, raw)) = line.strip_suffix('"').and_then(|l| l.split_once("]=\"")) else {
+                        return Err(io::Error::other(format!("bad record in {file}")));
+                    };
+                    let row = unquote(raw)?;
+                    if key == "loot" {
+                        let address = index.trim_matches('"');
+                        let mut parts = address.split('|');
+                        let Some((side, id)) = parts.next().and_then(|k| k.split_once(':')) else { continue };
+                        let kind = match side {
+                            "npc" => "npc",
+                            "object" => "object",
+                            _ => continue,
+                        };
+                        let spell = parts.find_map(|s| s.strip_prefix("spell:"));
+                        if spell == Some("921") {
+                            continue;
+                        }
+                        let skin = matches!(spell, Some("8613" | "8617" | "8618" | "10768"));
+                        let windows = field(&row, 0).split(',').nth(3);
+                        if windows != Some("0") {
+                            book.loot(kind, id.parse().map_err(io::Error::other)?, field(&row, 1), skin);
+                        }
+                        continue;
+                    }
+                    let id = index.parse().map_err(io::Error::other)?;
+                    match key {
+                        "Init" => {
+                            book.instances.insert(id, row);
+                        }
+                        "mob1" => {
+                            if field(&row, 2).split(',').nth(2) != Some("0") {
+                                book.loot(kind, id, field(&row, 3), false);
+                            }
+                            if !matches!(field(&row, 4), "" | "0") {
+                                book.loot(kind, id, field(&row, 5), true);
+                            }
+                            book.record(kind, id).mob = row;
+                        }
+                        "questObj" => book.record(kind, id).objectives = row,
+                        _ if baseline => book.record(kind, id).reference = row,
+                        _ => book.record(kind, id).crowd = row,
+                    }
+                }
+            }
+        }
+        // Each tier is in final tie-break order. Prefixes are contiguous and
+        // substring searches can stop as soon as the requested page is full.
+        let mut sorted = Vec::new();
+        for (&kind, rows) in &book.rows {
+            for (&id, r) in rows {
+                if kind == "item" && r.client.is_empty() {
+                    continue;
+                }
+                let name = r.name().0;
+                if name.is_empty() {
+                    continue;
+                }
+                let tier = match r.tier() {
+                    CROWD => 0,
+                    BASE => 1,
+                    _ => 2,
+                };
+                sorted.push((tier, name.to_lowercase(), kind, id));
+            }
+        }
+        sorted.sort_unstable();
+        for (tier, name, kind, id) in sorted {
+            let index = &mut book.index[tier];
+            index.rows.push((index.text.len(), kind, id));
+            index.text.push_str(&name);
+            index.text.push('\n');
+        }
+        Ok(book)
+    }
+
+    fn loot(&mut self, kind: &'static str, id: Id, rows: &str, skin: bool) {
+        for row in rows.split(';') {
+            let mut cols = row.split(',');
+            let Some(item) = cols.next().and_then(|s| s.parse().ok()) else { continue };
+            if cols.next() == Some("0") {
+                continue;
+            }
+            let source = self.record(kind, id);
+            if skin {
+                source.skins.insert(item);
+            } else {
+                source.drops.insert(item);
+            }
+            let r = self.record("item", item);
+            if skin {
+                r.skinned_from.insert(id);
+            } else if kind == "npc" {
+                r.dropped_by.insert(id);
+            } else {
+                r.objects.insert(id);
+            }
+        }
+    }
+
+    fn named(&self, kind: &str, id: Id) -> Value {
+        let mut v = json!({"kind":kind,"id":id});
+        if let Some(r) = self.rows.get(kind).and_then(|rows| rows.get(&id)) {
+            let (name, tier) = r.name();
+            if !name.is_empty() && (kind != "item" || !r.client.is_empty()) {
+                v["name"] = name.into();
+                v["name_tier"] = tier.into();
+            }
+        }
+        v
+    }
+
+    fn links(&self, out: &mut Fields, key: &str, kind: &str, ids: impl IntoIterator<Item = Id>) {
+        list(out, key, ids.into_iter().map(|id| self.named(kind, id)));
+    }
+
+    fn instance(&self, area: Id) -> Value {
+        json!({"area":area, "name":self.instances.get(&area)})
+    }
+
+    fn locations(&self, raw: &str, observed: &BTreeSet<Id>, out: &mut Fields) {
+        let mut points = Vec::new();
+        let mut instances = Vec::new();
+        for part in raw.split(';') {
+            let Some((map, data)) = part.split_once(':') else { continue };
+            if map == "inst" {
+                if let Ok(id) = data.parse() {
+                    instances.push(self.instance(id));
+                }
+            } else if let Ok(map) = map.parse::<Id>()
+                && !observed.contains(&map)
+            {
+                for v in compact(data) {
+                    points.push(json!([map, v / 1001, v % 1001]));
+                }
+            }
+        }
+        list(out, "spawns", points);
+        list(out, "instances", instances);
+    }
+
+    fn targets(&self, raw: &str) -> Vec<Value> {
+        raw.split([';', ','])
+            .filter_map(|t| {
+                let (code, tail) = t.split_at_checked(1)?;
+                let kind = match code {
+                    "n" | "k" => "npc",
+                    "o" => "object",
+                    "i" => "item",
+                    _ => return None,
+                };
+                let mut v = self.named(kind, tail.parse().ok()?);
+                if code == "k" {
+                    v["kill_credit"] = true.into();
+                }
+                Some(v)
+            })
+            .collect()
+    }
+
+    fn quest(&self, r: &Record, c: &mut Fields, b: &mut Fields) {
+        let eg = |i| field(&r.crowd, i);
+        let base = |i| field(&r.reference, i);
+        for (key, i) in [("level", 1), ("minLevel", 2)] {
+            number(c, key, eg(i));
+            if !c.contains_key(key) {
+                number(b, key, base(i));
+            }
+        }
+        number(c, "area", eg(3));
+        if !c.contains_key("area") {
+            self.zone(base(3), b);
+        }
+        let start = field(&r.objectives, 0).parse::<Id>().ok();
+        if let Some(id) = start {
+            c.insert("startItem".into(), self.named("item", id));
+        }
+        for (key, i, j) in [("givers", 13, 4), ("enders", 14, 5)] {
+            list(c, key, self.targets(eg(i)));
+            if !c.contains_key(key) {
+                list(b, key, self.targets(base(j)).into_iter().filter(|t| start.is_none() || t["kind"] != "item"));
+            }
+        }
+        self.links(c, "pre", "quest", ids(eg(15)));
+        if !c.contains_key("pre") {
+            for (key, i) in [("pre", 6), ("preGroup", 7)] {
+                list(
+                    b,
+                    key,
+                    base(i).split(',').filter_map(|s| {
+                        let id = s.parse::<i32>().ok()?;
+                        let mut v = self.named("quest", id.unsigned_abs());
+                        if id < 0 {
+                            v["signed_id"] = id.into();
+                        }
+                        Some(v)
+                    }),
+                );
+            }
+        }
+        if let Ok(next) = eg(4).parse() {
+            c.insert("next".into(), self.named("quest", next));
+        } else if let Ok(next) = base(8).parse() {
+            b.insert("next".into(), self.named("quest", next));
+        }
+        let mut kinds = BTreeSet::new();
+        list(
+            c,
+            "objectives",
+            eg(6).split(';').filter_map(|row| {
+                let mut parts = row.split(',');
+                let action = parts.next()?;
+                let kind = match action {
+                    "monster" | "talkTo" => "npc",
+                    "gameObject" | "gameobject" => "object",
+                    k => k,
+                };
+                let id = parts.next()?.parse().ok()?;
+                if id == 0 {
+                    return None;
+                }
+                kinds.insert(kind);
+                let mut v = self.named(kind, id);
+                v["action"] = action.into();
+                if let Some(n) = parts.next().and_then(|s| s.parse::<Id>().ok()) {
+                    v["amount"] = n.into();
+                }
+                Some(v)
+            }),
+        );
+        list(
+            b,
+            "objectives",
+            self.targets(base(9)).into_iter().filter(|t| !kinds.contains(t["kind"].as_str().unwrap())),
+        );
+        for (key, i) in [("rewards", 9), ("choices", 10)] {
+            self.links(c, key, "item", eg(i).split(';').filter_map(|row| row.split_once(',')?.0.parse().ok()));
+        }
+        let mut maps = BTreeSet::new();
+        for (key, i) in [("ticks", 3), ("completed", 5)] {
+            list(
+                c,
+                key,
+                field(&r.objectives, i).split(';').filter_map(|s| {
+                    let tuple: Vec<_> = s.split(',').filter_map(|n| n.parse::<Id>().ok()).collect();
+                    let map = *tuple.get(tuple.len().checked_sub(3)?)?;
+                    maps.insert(map);
+                    Some(json!(tuple))
+                }),
+            );
+        }
+        self.locations(base(10), &maps, b);
+        if let Some(points) = b.remove("spawns") {
+            b.insert("triggerEnd".into(), points);
+        }
+    }
+
+    fn zone(&self, raw: &str, b: &mut Fields) {
+        if let Some(id) = raw.strip_prefix("inst:").and_then(|s| s.parse().ok()) {
+            b.insert("zone".into(), self.instance(id));
+        } else if let Some(area) = raw.strip_prefix("area:") {
+            number(b, "area", area);
+        } else {
+            number(b, "zone", raw);
+        }
+    }
+
+    fn entity(&self, r: &Record, npc: bool, c: &mut Fields, b: &mut Fields) {
+        let eg = |i| field(&r.crowd, i);
+        let base = |i| field(&r.reference, i);
+        let mob = |i| field(&r.mob, i);
+        let (at, pos) = if npc { (8, 5) } else { (3, 1) };
+        let mut maps = BTreeSet::new();
+        for (key, i) in [("spawns", at), (if npc { "deaths" } else { "near" }, if npc { 15 } else { 8 })] {
+            list(
+                c,
+                key,
+                eg(i).split(';').filter_map(|s| {
+                    let mut nums = s.split(',').map(str::parse::<Id>);
+                    let map = nums.next()?.ok()?;
+                    maps.insert(map);
+                    Some(json!([map, nums.next()?.ok()?, nums.next()?.ok()?]))
+                }),
+            );
+        }
+        if npc {
+            for (key, i) in [("lo", 0), ("hi", 1)] {
+                number(c, key, eg(i + 3));
+                if !c.contains_key(key) {
+                    number(c, key, mob(i));
+                }
+                if !c.contains_key(key) {
+                    number(b, key, base(i + 1));
+                }
+            }
+            if !eg(5).is_empty() {
+                c.insert("rank".into(), eg(5).into());
+            } else {
+                number(b, "rank", base(3));
+            }
+            if !eg(6).is_empty() {
+                c.insert("type".into(), eg(6).into());
+            }
+            if !eg(1).is_empty() {
+                c.insert("title".into(), eg(1).into());
+            }
+            number(c, "kills", mob(2).split(',').next().unwrap_or_default());
+            list(
+                c,
+                "kill_cells",
+                mob(6).split(';').filter_map(|s| {
+                    let mut nums = s.split(',').map(str::parse::<Id>);
+                    let map = nums.next()?.ok()?;
+                    let cell = nums.next()?.ok()?;
+                    maps.insert(map);
+                    Some(json!([map, cell / 50 * 20, cell % 50 * 20, nums.next()?.ok()?]))
+                }),
+            );
+        }
+        self.locations(base(pos), &maps, b);
+        if !maps.is_empty() {
+            b.remove("instances");
+        } else if !b.contains_key("instances") && !b.contains_key("spawns") && npc {
+            self.zone(base(4), b);
+        }
+        for (key, offset) in [("starts", 1), ("ends", 2)] {
+            self.links(c, key, "quest", ids(eg(at + offset)));
+            if !c.contains_key(key) {
+                self.links(
+                    b,
+                    key,
+                    "quest",
+                    compact(base(pos + offset)).into_iter().filter(|id| {
+                        self.rows["quest"].get(id).is_none_or(|q| field(&q.crowd, 12 + offset).is_empty())
+                    }),
+                );
+            }
+        }
+        self.links(c, "drops", "item", r.drops.iter().copied());
+        self.links(c, "skins", "item", r.skins.iter().copied());
+        if r.drops.is_empty() {
+            self.links(b, "drops", "item", compact(base(pos + 3)));
+        }
+    }
+
+    fn item(&self, r: &Record, c: &mut Fields, b: &mut Fields) {
+        self.links(c, "npcDrops", "npc", r.dropped_by.iter().copied());
+        self.links(c, "objectDrops", "object", r.objects.iter().copied());
+        self.links(c, "skinnedFrom", "npc", r.skinned_from.iter().copied());
+        self.links(c, "vendors", "npc", ids(field(&r.crowd, 0)));
+        self.links(c, "questRewards", "quest", ids(field(&r.crowd, 2)));
+        for (i, (key, kind)) in
+            [("npcDrops", "npc"), ("objectDrops", "object"), ("vendors", "npc"), ("questRewards", "quest")]
+                .into_iter()
+                .enumerate()
+        {
+            if !c.contains_key(key) {
+                self.links(b, key, kind, compact(field(&r.reference, i)));
+            }
+        }
+        if let Ok(q) = field(&r.reference, 4).parse() {
+            let quest = self.rows["quest"].get(&q);
+            if quest.is_none_or(|r| field(&r.objectives, 0).is_empty() && field(&r.crowd, 13).is_empty()) {
+                b.insert("startQuest".into(), self.named("quest", q));
+            }
+        }
+    }
+
+    fn lookup(&self, kind: &str, id: Id) -> io::Result<Value> {
+        let r = self.rows[kind].get(&id).ok_or_else(|| io::Error::other("No bundled record"))?;
+        let mut result = self.named(kind, id);
+        let (mut c, mut b) = (Fields::new(), Fields::new());
+        match kind {
+            "quest" => self.quest(r, &mut c, &mut b),
+            "item" => {
+                self.item(r, &mut c, &mut b);
+                if !r.client.is_empty() {
+                    let mut client = Fields::new();
+                    number(&mut client, "quality", field(&r.client, 1));
+                    number(&mut client, "requiredLevel", field(&r.client, 2));
+                    result[CLIENT] = client.into();
+                }
+            }
+            _ => self.entity(r, kind == "npc", &mut c, &mut b),
+        }
+        if !c.is_empty() || result["name_tier"] == CROWD {
+            c.insert("source".into(), "EG Link / Forever Drop Tables".into());
+            result[CROWD] = c.into();
+        }
+        if !b.is_empty() || result["name_tier"] == BASE {
+            b.insert("source".into(), self.source.as_str().into());
+            b.insert("status".into(), "Fills gaps only. Unverified on Forever.".into());
+            result[BASE] = b.into();
+        }
+        if ["spawns", "deaths", "near", "ticks", "completed", "kill_cells", "triggerEnd"]
+            .iter()
+            .any(|key| !result[CROWD][key].is_null() || !result[BASE][key].is_null())
+        {
+            result["coordinates"] = "UiMap,x,y in thousandths. Kill cells give top left and kills (20x20). Ticks start with objective index.".into();
+        }
+        Ok(result)
+    }
+
+    fn search(&self, query: &str, filter: Option<&str>, limit: usize) -> Value {
+        let lower = query.trim().to_lowercase();
+        let q = lower.as_str();
+        let prefixes = [true, false]
+            .into_iter()
+            .flat_map(|exact| self.index.iter().flat_map(move |index| index.prefixes(q, exact)));
+        let substrings = self.index.iter().flat_map(|index| index.substrings(q));
+        Value::Array(
+            prefixes
+                .chain(substrings)
+                .filter(|&(kind, _)| filter.is_none_or(|k| k == kind))
+                .take(limit)
+                .map(|(kind, id)| {
+                    let row = &self.rows[kind][&id];
+                    let tier = row.tier();
+                    let summary = match tier {
+                        CROWD => "Forever player records",
+                        BASE => "Reference baseline (unverified)",
+                        _ => "Forever client definition only",
+                    };
+                    json!({"kind":kind,"id":id,"name":row.name().0,"tier":tier,"summary":summary})
+                })
+                .collect(),
+        )
+    }
+}
+
+fn valid(kind: &str) -> io::Result<()> {
+    if KINDS.contains(&kind) { Ok(()) } else { Err(io::Error::other("Unknown Compendium kind")) }
+}
+
+pub(crate) fn lookup(args: Fields) -> io::Result<Value> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Lookup {
+        kind: String,
+        id: Id,
+    }
+    let Lookup { kind, id } = serde_json::from_value(args.into())?;
+    valid(&kind)?;
+    if id == 0 {
+        return Err(io::Error::other("Expected a positive id"));
+    }
+    book()?.lookup(&kind, id)
+}
+
+pub(crate) fn search(args: Fields) -> io::Result<Value> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Search {
+        query: String,
+        kind: Option<String>,
+        limit: Option<usize>,
+    }
+    let Search { query, kind, limit } = serde_json::from_value(args.into())?;
+    if let Some(k) = &kind {
+        valid(k)?;
+    }
+    let limit = limit.unwrap_or(15);
+    if query.trim().is_empty() || !(1..=40).contains(&limit) {
+        return Err(io::Error::other("Expected a query and a limit from 1 to 40"));
+    }
+    Ok(book()?.search(&query, kind.as_deref(), limit))
+}

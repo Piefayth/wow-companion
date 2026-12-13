@@ -21,7 +21,7 @@
 //!   the schema'd answer; agy adds manage_task beside run_command. The definition gives
 //!   the model these alone (measured: the first call's input fell from 9,333 tokens to
 //!   4,984, though `init` still lists agy's whole catalog), and PreToolUse refuses any
-//!   other tool except the two live drafts on the agent's own MCP server. A change
+//!   other tool except registered tools on the agent's own MCP server. A change
 //!   to the agent definition takes a fresh thread.
 //! - Hooks: PreToolUse checks the tool and refuses a command started in the
 //!   background (run_command's `IsDaemon`; hook.rs `background` is the default's);
@@ -106,7 +106,7 @@ impl Engine for Agy {
             .ok_or_else(|| io::Error::other("the agy command is not on PATH: install the Antigravity CLI and sign in"))?;
         let agents = turn.folder.join(".agents");
         fs::create_dir_all(agents.join("agents"))?;
-        fs::write(agents.join("agents").join(format!("{AGENT}.md")), definition(turn.drafts.is_some().then_some(turn.exe)))?;
+        fs::write(agents.join("agents").join(format!("{AGENT}.md")), definition(turn.exe))?;
         fs::write(agents.join("hooks.json"), hooks(&turn.exe.display().to_string(), turn.slot, turn.turns).to_string())?;
         let schema = turn.folder.join("reply.json");
         fs::write(&schema, crate::agent::schema().to_string())?;
@@ -156,9 +156,9 @@ impl Engine for Agy {
 
 // 1.5.30 freezes even the server config on resume. Inherit the live process
 // environment and declare only our server, without inheritMcp.
-fn definition(exe: Option<&std::path::Path>) -> String {
+fn definition(exe: &std::path::Path) -> String {
     let tools: String = TOOLS.iter().map(|tool| format!("  - {tool}\n")).collect();
-    let servers = exe.map(|exe| json!([{"name":crate::mcp::SERVER,"command":exe,"args":["mcp"]}])).unwrap_or(json!([]));
+    let servers = json!([{"name":crate::mcp::SERVER,"command":exe,"args":["mcp"]}]);
     format!("---\nname: {AGENT}\ndescription: WoW Companion's agent\nmainAgent: true\nsubagent: false\nmcpServers: {servers}\ntools:\n{tools}---\n")
 }
 
@@ -230,8 +230,8 @@ fn tool(call: &Value) -> Value {
     let name = call["toolCall"]["name"].as_str().unwrap_or_default();
     let args = &call["toolCall"]["args"];
     let field = |key: &str| args[key].as_str().unwrap_or_default();
-    let draft = name == "call_mcp_tool" && crate::mcp::tool(field("ServerName"), field("ToolName")).is_some();
-    if !TOOLS.contains(&name) && name != IMPLIED && !draft {
+    let registered = name == "call_mcp_tool" && crate::mcp::tool(field("ServerName"), field("ToolName")).is_some();
+    if !TOOLS.contains(&name) && name != IMPLIED && !registered {
         return json!({ "decision": "deny", "reason": format!("Refused: {name:?} is not one of your tools here.") });
     }
     let background = name == "run_command" && args["IsDaemon"] == true;
@@ -583,10 +583,11 @@ mod tests {
     }
 
     #[test]
-    fn only_the_two_draft_calls_pass_the_mcp_dispatcher() {
+    fn only_registered_calls_pass_the_mcp_dispatcher() {
         for (server, name, decision) in [
             ("wow_companion","panel_draft","allow"), ("wow_companion","chat_draft","allow"),
-            ("other","panel_draft","deny"), ("wow_companion","anything_else","deny"),
+            ("wow_companion","compendium_lookup","allow"), ("wow_companion","compendium_search","allow"),
+            ("other","compendium_lookup","deny"), ("other","panel_draft","deny"), ("wow_companion","anything_else","deny"),
         ] {
             let call = json!({"toolCall":{"name":"call_mcp_tool","args":{"ServerName":server,"ToolName":name}}});
             assert_eq!(tool(&call)["decision"], decision);
@@ -618,7 +619,7 @@ mod tests {
     /// What a round writes to run: the definition's tools and the hooks, each this exe's.
     #[test]
     fn a_round_is_given_its_tools_and_hooks() {
-        let definition = definition(Some(std::path::Path::new(r"C:\A B\wow-companion.exe")));
+        let definition = definition(std::path::Path::new(r"C:\A B\wow-companion.exe"));
         let servers = definition.lines().find_map(|l| l.strip_prefix("mcpServers: ")).unwrap();
         assert_eq!(serde_json::from_str::<Value>(servers).unwrap(),
             json!([{"name":"wow_companion","command":r"C:\A B\wow-companion.exe","args":["mcp"]}]));
@@ -819,7 +820,8 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
             let folder = dir.join(format!("round-{turns}"));
             fs::create_dir_all(&folder).unwrap();
             let mut turn = Turn {
-                drafts: None,
+                launch: None,
+                source: &exe,
                 slot: "quick",
                 model: Some("gemini-4-neon-low"),
                 state: &mut Default::default(),

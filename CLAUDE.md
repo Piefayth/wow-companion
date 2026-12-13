@@ -40,7 +40,10 @@ looks odd, its story is there.
   none of Polestar's databases, which carry them (`integrations/Polestar.md` says what of
   Polestar is still called). Facts come from what play shows (Harvest), other players' records
   on the real servers (EG Link, Drop Tables), the game client's own tables and Blizzard's own
-  UI and API. `data::tests::the_source_holds_no_private_server_code_or_data` fails on a tracked
+  UI and API. The separate GPL-3.0 `Compendium_Baseline` pack may supply missing facts
+  from QuestieDB-Forever as unverified Tier 3 references. Only structured facts are packed.
+  Upstream notes incomplete licence consent for historical contributions.
+  `data::tests::the_source_holds_no_private_server_code_or_data` fails on a tracked
   file naming one of those projects.
 
 ## The player
@@ -82,6 +85,8 @@ The PC side:
 - `src/companion.rs`: the `Companion` every request is begun through: the conversations' sessions, a request's thread
 - `src/takeover.rs`: taking over from the last companion: the ledger opened, its runs followed, what serves the game started
 - `src/voice_events.rs`: the voice loop's events turned into jobs and messages, never waiting on a request
+- `src/mcp.rs` serves live drafts and read-only Compendium tools over stdio
+- `src/compendium.rs` reads the bundled records and searches their names in process
 - `src/commands.rs`: every command as one table entry; dispatch and the usage text read it
 - `src/channel.rs`: the sender, the slots and the bells: one sender thread, one write and one bell a batch
 - `src/inbox.rs`: the one inbox (the Mailbox's `Mail.lua`): the session's numbered writes and the ledger's
@@ -148,6 +153,7 @@ The companion's addons (the WowCompanion group, installed and released):
 - `addon/Harvest_Checklist/`: the Compendium tab: what Harvest saw and others claim, creatures' places solved, unwalked ground fogged (`Checklist.lua`)
 - `addon/Compendium_EGLink/`: EG Link players' Forever records (CC BY 4.0), the Compendium's claims, made by `tools/data/eglink_pack.py`
 - `addon/Compendium_DropTables/`: Forever Drop Tables' drop counts (CC BY-SA 4.0), the Compendium's claims, made by `tools/data/droptables_pack.py`
+- `addon/Compendium_Baseline/` supplies unverified Tier 3 gaps from structured facts packed by `tools/data/baseline_pack.py`
 - `addon/Compendium_Places/`: settled fused creature habitat packs (`CompendiumPlaces.shipped`, empty shell in git; local personal pack `Compendium_PlacesLocal` built offline by `tools/places_pack.py`)
 - `addon/Compendium_Spells/`: Forever client spells, auras, item effects and talent trees. `tools/spells_pack.py` builds the shipped catalog from DB2 and a separate personal creature-cast addon outside the checkout from combatlog's read.json. `addon/Harvest_Checklist/Spells.lua` reads both through Sources.
 - `addon/WowCompanion_Walk*/`: our walking maps, one continent each, loaded on demand by Travel, built by `tools/nav/`
@@ -244,13 +250,14 @@ Some headers still lack facts CLAUDE.md held: `docs/parked-headers.md` keeps the
   (options, pick, commit); the looks not picked leave the working tree after the pick and are
   fetched back from that commit when wanted. A tool used only for a trial is committed with it
   and removed after.
-- **What the Compendium knows comes from play, never a database**: Harvest journals IDs and
+- **The Compendium keeps observations separate from references**. Harvest journals IDs and
   numbers only (no names, text, chat, character, realm, account or guild), every read of the
   game through `H.Read`, where a hidden value is unknown and counted, never 0. A creature a player
   controls is never journaled. Harvest mode never touches a targeting setting. A creature's place
   comes from Harvest's records alone, never a database's spawn (Places.lua). Other players'
   records (EG Link, Drop Tables) are claims beside Harvest's, never folded into them, and the
-  Compendium tells seen from unseen (`Claims.lua`, `Book.lua`'s `B.Claim`). In Harvest_Checklist
+  Compendium labels unverified reference facts wherever they fill gaps. Reference points
+  stay out of Places and Fused, and never enter counts or rates. In Harvest_Checklist
   every read of another addon is `Sources.lua`'s and every read of the game is `Game.lua`'s: what
   the game hides is unknown (nil), never compared, joined or indexed (`tools/luarules.py`'s
   game-read rule).

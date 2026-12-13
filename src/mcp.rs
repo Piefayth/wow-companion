@@ -1,16 +1,22 @@
 //! One JSON-RPC message per line. Resolve the running launch anew for each edit.
 use std::io::{self, BufRead, Write};
 use serde_json::{Map, Value, json};
-use crate::agent::{draft, panel};
+use crate::{agent::{draft, panel}, compendium};
 
 pub(crate) const SERVER: &str = "wow_companion";
 const PANEL: &str = "panel_draft";
 const CHAT: &str = "chat_draft";
+const LOOKUP: &str = "compendium_lookup";
+const SEARCH: &str = "compendium_search";
 
-pub(crate) fn tool(server: &str, name: &str) -> Option<draft::Kind> {
+pub(crate) enum Tool { Draft(draft::Kind), Lookup, Search }
+
+pub(crate) fn tool(server: &str, name: &str) -> Option<Tool> {
     match (server, name) {
-        (SERVER, PANEL) => Some(draft::Panel),
-        (SERVER, CHAT) => Some(draft::Chat),
+        (SERVER, PANEL) => Some(Tool::Draft(draft::Panel)),
+        (SERVER, CHAT) => Some(Tool::Draft(draft::Chat)),
+        (SERVER, LOOKUP) => Some(Tool::Lookup),
+        (SERVER, SEARCH) => Some(Tool::Search),
         _ => None,
     }
 }
@@ -20,13 +26,20 @@ fn tools() -> Value {
     page["$defs"] = panel::DEFINITIONS.clone();
     page["properties"]["replace"] = json!({"type":"boolean"});
     page["properties"]["clear"] = json!({"type":"boolean"});
+    let kind = json!({"type":"string","enum":compendium::KINDS});
     json!({"tools":[
         {"name":PANEL, "inputSchema":page,
          "description":"Show findings now. Send only new sections or views and changed header fields. Use replace:true for a whole new page or clear:true alone to remove it. Finish with the full panel."},
         {"name":CHAT, "description":"Preview Markdown in Chat (16 KiB total). Supply text to replace, append:true with text to extend, or clear:true alone.",
          "inputSchema":{"type":"object","additionalProperties":false,"properties":{
              "text":{"type":"string"},"append":{"type":"boolean"},"clear":{"type":"boolean"}
-         }}}
+         }}},
+        {"name":LOOKUP, "description":"Read a bundled Compendium record. Forever player records win. Always disclose baseline_unverified facts.",
+         "inputSchema":{"type":"object","additionalProperties":false,"required":["kind","id"],
+         "properties":{"kind":kind,"id":{"type":"integer","minimum":1}}}},
+        {"name":SEARCH, "description":"Find quests, NPCs, objects and items by name in the bundled Compendium.",
+         "inputSchema":{"type":"object","additionalProperties":false,"required":["query"],
+         "properties":{"query":{"type":"string","minLength":1},"kind":kind,"limit":{"type":"integer","minimum":1,"maximum":40,"default":15}}}}
     ]})
 }
 
@@ -103,8 +116,13 @@ fn reply(line: &str) -> Option<Value> {
                 None => Map::new(),
                 _ => return Some(error(id, -32602, "Expected tool arguments")),
             };
-            let (text, failed) = match edit(kind, args) {
-                Ok(text) => (text.to_owned(), false),
+            let response = match kind {
+                Tool::Draft(k) => edit(k, args).map(str::to_owned),
+                Tool::Lookup => compendium::lookup(args).map(|v| v.to_string()),
+                Tool::Search => compendium::search(args).map(|v| v.to_string()),
+            };
+            let (text, failed) = match response {
+                Ok(text) => (text, false),
                 Err(e) => (e.to_string(), true),
             };
             json!({"content":[{"type":"text","text":text}],"isError":failed})
@@ -156,8 +174,9 @@ fn messages_are_framed_and_notifications_are_silent() {
 fn tools_expose_the_panel_grammar_without_a_target() {
     let list = tools();
     let tools = list["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 2);
+    assert_eq!(tools.len(), 4);
     for tool in tools {
+        assert!(self::tool(SERVER, tool["name"].as_str().unwrap()).is_some());
         let schema = &tool["inputSchema"];
         assert_eq!(schema["additionalProperties"], false);
         assert!(schema["properties"].get("slot").is_none());

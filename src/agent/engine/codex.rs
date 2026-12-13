@@ -33,12 +33,9 @@ impl Engine for Codex {
         let slot = wow_companion_voice::Slot::named(turn.slot);
         let mut thread = json!({
             "approvalPolicy":"never", "sandbox":"danger-full-access",
-            "baseInstructions":base, "config":{"project_doc_max_bytes":0},
+            "baseInstructions":base, "config":{"project_doc_max_bytes":0,"mcp_servers":turn.servers()},
             "cwd":wow_companion_settings::home(), "model":turn.model
         });
-        if let Some(servers) = turn.drafts.take() {
-            thread["config"]["mcp_servers"] = servers;
-        }
         if let Some(id) = &turn.state.thread {
             thread["threadId"] = json!(id);
             thread["excludeTurns"] = json!(true);

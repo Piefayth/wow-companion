@@ -74,7 +74,7 @@ local function nameOf(e)
 	return Store.nameIn(key) or (e.unseen and e.claims and e.claims.name) or P.thingName(key)
 end
 
-WC.Provide("itemSource", "Compendium", {
+local itemSource = {
 	npc = function(id)
 		local e = entity("npc", id)
 		if not e then return nil end
@@ -119,7 +119,8 @@ WC.Provide("itemSource", "Compendium", {
 		return #out > 0 and out or nil
 	end,
 	npcName = C.NpcLabel,
-}, { rank = 10 })
+}
+WC.Provide("itemSource", "Compendium", itemSource, { rank = 10 })
 
 -- yards from the player to a spot on their continent, nil off it (the builtin nav's world frame)
 local function yardsTo(nav, here, s)
@@ -402,6 +403,7 @@ local function creatureSummary(id)
 		lessons = offers("trainer", C.Claims.Trainer(id), "trainers"),
 		quests = quests,
 		drops = C.BookEntityModel.lootSamples(nil, id),
+		baseline_unverified = C.BookEntityModel.reference(e),
 	}
 end
 
@@ -420,6 +422,7 @@ local function objectSummary(id)
 	table.sort(gave, function(a, b2) return a.count > b2.count end)
 	return {
 		kind = "object", id = id, key = "object:" .. id,
+		baseline_unverified = C.BookEntityModel.reference(e),
 		name = nameOf(e) or ("Object " .. id),
 		word = B.Word(e),
 		unseen = e.unseen == true,
@@ -462,7 +465,7 @@ local function questSummary(id)
 		end
 	end
 	return {
-		kind = "quest", id = id, key = "quest:" .. id,
+		kind = "quest", id = id, key = "quest:" .. id, baseline_unverified = Zone.reference(id),
 		instructions = instructions, description = description,
 		name = R.QuestTitle(id) or (P.thingName("quest:" .. id)) or ("Quest " .. id),
 		givers = givers, turnins = turnins, spots = spots, offers = offers,
@@ -636,12 +639,17 @@ WC.Provide("compendium", "Compendium", {
 			return { kind = "spell", id = num, key = "spell:" .. num, name = tip[1].left, icon = tip.icon, tip = tip }
 		end
 		if kind == "item" and num then
-			local src = WC.Has("itemSource", "sources") and WC.Use("itemSource")
+			local sources = itemSource.sources(num) or {}
+			local ways = {}
+			for _, row in ipairs(sources) do ways[row.type == "vendor" and "sell" or row.type] = true end
+			for _, e in ipairs(Store.itemSources(num)) do
+				if e.gave and e.gave[num] then ways[e.npc and "drop" or "open"] = true end
+			end
 			return {
 				kind = "item", id = num, key = "item:" .. num,
-				name = WC.ItemName(num) or ("Item " .. num),
+				name = R.ItemName(num) or C.Claims.ItemName(num) or ("Item " .. num),
 				icon = R.ItemIcon(num),
-				sources = src and src.sources and src.sources(num) or {},
+				sources = sources, baseline_unverified = Item.reference(num, ways),
 			}
 		end
 		return nil
@@ -729,7 +737,7 @@ if WC.Pages and WC.Pages.Register then
 	end
 
 	local function spotFromBookRow(r)
-		if r.placed and r.map then
+		if r.placed and not r.placed.reference and r.map then
 			local m = C.Map(r.map)
 			if m then
 				local s = (r.placed.spots and r.placed.spots[1]) or B.Middle(r.placed)

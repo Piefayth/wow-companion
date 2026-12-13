@@ -1,4 +1,4 @@
-"""End-to-end Compendium checks for EG Link packing & pages (audit #4, #6, #8):
+"""End-to-end Compendium checks for player records and unverified reference gaps.
 python -I tools/guard.py tools/test_eglink_gaps.py (needs lupa).
 
 Verifies real packed EG Link records through Claims.lua, the Compendium models and Provide.lua:
@@ -6,12 +6,13 @@ Verifies real packed EG Link records through Claims.lua, the Compendium models a
   start items and item drops; "used here", "counter advanced here" and "event ended here" shown
   separately, pointing at the objective's real place rather than the giver's.
 - #6: boss encounters (DungeonEncounter names, bosses, map, difficulties, pulls, kills, runs,
-  sameRun wings, positions), loot rolls by threshold (e.g. Hand of Justice 11816 at General
+  sameRun wings, positions), loot rolls by threshold (e.g. Angerforge's Battle Axe 11816 at General
   Angerforge), and npcs.hidden instance-only quests (e.g. Dark Iron Legacy 3802 in BRD 230).
 - #8: quest turn-in payouts (quests/withLegacy, race, level, standing/result, Diplomat, XP
   settings, faction, change, bonus, repFrom), creature rep/XP, cache reward factions, and
   Harvest/Character.lua standings joined in Provide.lua.
 """
+from pathlib import Path
 import os
 import sys
 
@@ -171,14 +172,14 @@ local Cl = C.Claims
 local errs = {}
 local function need(cond, msg) if not cond then errs[#errs + 1] = msg end end
 
--- General Angerforge (encounter 236, BRD 230, boss 9033) + Hand of Justice (11816) roll at threshold 2
+-- General Angerforge (encounter 236, BRD 230, boss 9033) + Angerforge's Battle Axe (11816) roll at threshold 2
 local enc236 = Cl.Encounter(236)
 need(enc236 and enc236.name == "General Angerforge" and enc236.map == 230, "encounter 236 missing client name or map 230")
 need(enc236 and enc236.pulls > 0 and enc236.kills > 0 and enc236.runs > 0, "encounter 236 missing pulls/kills/runs")
 need(enc236 and #enc236.sameRun > 0 and #enc236.bosses > 0, "encounter 236 missing sameRun or bosses")
 
 local rkeys = Cl.ItemRolls(11816)
-need(#rkeys > 0, "Hand of Justice 11816 missing from ItemRolls")
+need(#rkeys > 0, "Angerforge's Battle Axe 11816 missing from ItemRolls")
 local itemSecs = C.BookItemModel.claimItemSections(11816)
 local hasRollSec = false
 for _, s in ipairs(itemSecs) do
@@ -307,12 +308,126 @@ return errs
         problems.append("gap8: " + str(e))
 
 
+def check_baseline():
+    lua, _ = tw.setup(0, chunks=[], packs=True)
+    root = Path(tw.ROOT) / "addon"
+    pack = root / "Compendium_Baseline"
+    for file in ("Items.lua", "Data.lua"):
+        lua.execute((root / "WowCompanion_Items" / file).read_bytes())
+    lua.execute("assert(not HarvestChecklist.Claims.BaselineHas()); HarvestChecklist.Claims.Generation()")
+    for line in (pack / "Compendium_Baseline.toc").read_text().splitlines():
+        if line.endswith(".lua"):
+            lua.execute((pack / line).read_bytes())
+    lua.execute(r"""
+local C = HarvestChecklist
+local Cl, Store, FX = C.Claims, C.BookStore, C.BookIndex
+local api = PROVIDED.compendium
+local function tagged(sections, text)
+    for _, section in ipairs(sections) do
+        for _, row in ipairs(section.rows) do
+            if row.right == Cl.REFERENCE and row.name:find(text,1,true) then return true end
+        end
+    end
+end
+assert(Cl.BaselineHas() and #Cl.CREDITS() >= 3)
+for id in Cl.BaselineIds("item") do assert(Cl.ItemName(id), id) end
+for kind, read in pairs({quest=Cl.BaselineQuest, npc=Cl.BaselineNpc, object=Cl.BaselineObject}) do
+    for id in Cl.BaselineIds(kind) do
+        local row = read(id)
+        for _, area in ipairs(row.instances) do assert(Cl.InstanceName(area), area) end
+        for map, points in pairs(row.points) do
+            local last = -1
+            for _, point in ipairs(points) do
+                assert(map>0 and point.x>=0 and point.x<=1000 and point.y>=0 and point.y<=1000, id)
+                local value = point.x*1001 + point.y
+                assert(value>last, id)
+                last = value
+            end
+        end
+    end
+end
+for _, id in ipairs({4742,4743,7848,4903,6501,6502,7761}) do
+    local ref = api.thing("quest",id).baseline_unverified
+    assert(ref and ref.source.tier=="baseline_unverified", id)
+    local sections = C.BookZoneModel.questSections(id)
+    if id==4742 or id==4743 or id==7848 then
+        local giver = id==7848 and 14387 or 10299
+        assert(ref.givers[1].npc==giver and ref.enders[1].npc==giver)
+        assert(tagged(sections, "From ") and tagged(sections, "To "))
+    end
+end
+assert(not C.BookZoneModel.reference(4742).next and not C.BookZoneModel.reference(4743).pre)
+assert(not C.BookZoneModel.reference(4742).objectives)
+local vaelan = Store.entry("npc",10296)
+assert(vaelan.referenceOnly and not next(vaelan.maps) and not C.BookPlaces.subject(vaelan))
+assert(tagged(C.BookEntityModel.sections(vaelan),"Inside Blackrock Spire"))
+local ref = api.thing("npc",10296).baseline_unverified
+assert(ref.instances[1]==1583 and not ref.points and not Store.catalogue.npcs[10296])
+local ways = C.BookItemModel.itemWaySections(11815)
+assert(tagged({C.BookItemModel.getItSection(11815,ways)}, "Emperor Dagran Thaurissan"))
+assert(api.thing("item",11815).baseline_unverified.npcDrops[1]==9019)
+assert(not Cl.Item(11815))
+local item = C.BookItemModel
+assert(not item.reference(11815,{drop=true}))
+assert(#Cl.BaselineItem(117).vendors>0 and #Cl.Item(117).vendors>0)
+local food = api.thing("item",117).baseline_unverified
+assert(not food or not food.vendors)
+local source = C.BookZoneModel.questHowSections(7848)
+local credited
+for _, section in ipairs(source) do
+    for _, row in ipairs(section.rows) do
+        if row.name==Cl.REFERENCE and row.right=="QuestieDB-Forever v1.1.14" then credited=true end
+    end
+end
+assert(credited)
+local own = C.Book.blank(42)
+own.offers[4742] = { mine="offer" }
+FX.byQuest[4742] = {own}
+assert(not C.BookZoneModel.reference(4742).givers)
+local npc = Store.entry("npc",14387)
+local map = 1427
+local pts = Cl.BaselineNpc(14387).points[map]
+local layer = {marks={}}
+local before = C.Fused.Lookup(14387,map)
+local originalMap = C.Map
+C.Map = function(id) if id==map then return {w=2000,h=3000} end return originalMap(id) end
+local subject = C.BookPlaces.subject(npc,map)
+assert(subject.placed.reference and subject.placed.spots[1].x==pts[1].x*2)
+C.BookMap.placeLayers(subject,layer)
+C.Map = originalMap
+assert(layer.marks[1].other=="reference" and not layer.heatKey and not layer.fused)
+assert(C.Fused.Lookup(14387,map)==before and not Cl.Npc(14387).points[map])
+local seen = C.Book.blank(14387)
+seen.maps[map] = 1
+assert(C.BookPlaces.referencePoints(seen)[map])
+local rev = C.Facts().rev
+rev["14387:1427"] = {n=1, located=1}
+assert(not C.BookPlaces.referencePoints(seen)[map])
+rev["14387:1427"] = nil
+npc.claims.points[map] = {{x=10,y=5}}
+assert(not C.BookPlaces.referencePoints(npc)[map])
+local original = CompendiumBaseline
+CompendiumBaseline = nil
+assert(not Cl.BaselineQuest(7848) and not Store.entry("npc",10296))
+CompendiumBaseline = original
+FX.work(function() return false end, function() end)
+for query,key in pairs({Vaelan="npc:10296", ["Attunement to the Core"]="quest:7848", ["Hand of Justice"]="item:11815"}) do
+    assert(FX.ix.entries[key],key)
+    FX.search(query)
+    Store.sliceEnd = math.huge
+    for i=1,5 do Store.frameNo=Store.frameNo+1; Store.searchWork() end
+    assert(FX.hits[key], query)
+end
+""")
+
+
 def main():
     lua, _ = tw.setup(0, chunks=[], packs=True)
     problems = []
     check_gap4(lua, problems)
     check_gap6(lua, problems)
     check_gap8(lua, problems)
+    check_baseline()
     for p in problems:
         print("FAIL", p)
     print("eglink gaps: %d problems" % len(problems))

@@ -1,0 +1,11 @@
+## Interface: 16001
+## Title: Compendium: Classic/Forever baseline
+## Notes: Unverified Classic/Forever reference baseline (quests, NPCs, objects, items) used strictly as a Tier 3 fallback when your play and Forever player records lack a fact. Structured facts derived from QuestieDB-Forever v1.1.14 (GPL-3.0).
+## Group: WowCompanion
+## Author: structured facts: QuestieDB contributors (GPL-3.0); packed by WoW Companion
+
+Data_Init.lua
+Data_quest.lua
+Data_npc.lua
+Data_object.lua
+Data_item.lua

@@ -29,12 +29,10 @@ impl Engine for Claude {
     fn compacts(&self) -> bool { true }
 
     fn start(&self, turn: &mut Turn) -> io::Result<(Command, String)> {
-        let mut cmd = command_of(&wow_companion_settings::platform::claude()?, turn.folder, turn.exe, turn.drafts.is_some())?;
-        if let Some(servers) = &turn.drafts {
-            let path = turn.folder.join("mcp.json");
-            std::fs::write(&path, serde_json::json!({"mcpServers":servers}).to_string())?;
-            cmd.arg("--mcp-config").arg(path);
-        }
+        let mut cmd = command_of(&wow_companion_settings::platform::claude()?, turn.folder, turn.exe, turn.launch.is_some())?;
+        let path = turn.folder.join("mcp.json");
+        std::fs::write(&path, serde_json::json!({"mcpServers":turn.servers()}).to_string())?;
+        cmd.arg("--mcp-config").arg(path);
         if let Some(thread) = turn.state.thread.as_deref() {
             cmd.args(["--resume", thread]);
         }
@@ -202,8 +200,8 @@ const args = process.argv.slice(2);
 const value = key => args[args.indexOf(key) + 1];
 const check = require('node:assert/strict');
 check.ok(args.includes('--strict-mcp-config'));
-check.equal(args.includes('--mcp-config'), value('--effort') !== 'high');
-if (args.includes('--mcp-config')) {
+check.ok(args.includes('--mcp-config'));
+{
   const {mcpServers} = JSON.parse(require('fs').readFileSync(value('--mcp-config')));
   check.deepEqual(Object.keys(mcpServers), ['wow_companion']);
   const {command, args: argv, env} = mcpServers.wow_companion;
@@ -211,6 +209,7 @@ if (args.includes('--mcp-config')) {
   check.deepEqual(argv, ['mcp']);
   check.equal(env.WOW_COMPANION_SLOT, process.env.WOW_COMPANION_SLOT);
   check.equal(env.WOW_COMPANION_LAUNCH, process.env.WOW_COMPANION_LAUNCH);
+  check.equal(!!env.WOW_COMPANION_LAUNCH, value('--effort') !== 'high');
 }
 const result = {type:'result',session_id:'same-thread'};
 if (value('--effort') === 'medium' && !args.includes('--resume')) result.subtype = 'error_max_turns';

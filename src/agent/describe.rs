@@ -77,9 +77,12 @@ pub(super) fn helper(role: &str) -> String {
 }
 
 pub(super) fn mcp(server: &str, tool: &str) -> String {
+    use crate::mcp::Tool::*;
     match crate::mcp::tool(server, tool) {
-        Some(super::draft::Panel) => "Updating live panel".into(),
-        Some(super::draft::Chat) => "Updating live draft".into(),
+        Some(Draft(super::draft::Panel)) => "Updating live panel".into(),
+        Some(Draft(super::draft::Chat)) => "Updating live draft".into(),
+        Some(Lookup) => "Looking up Compendium".into(),
+        Some(Search) => "Searching Compendium".into(),
         None => other(&format!("{server} / {tool}")),
     }
 }
@@ -250,7 +253,9 @@ mod tests {
     }
 
     #[test]
-    fn live_drafts_are_named_only_for_our_server() {
+    fn tools_are_named_only_for_our_server() {
+        assert_eq!(mcp("wow_companion", "compendium_lookup"), "Looking up Compendium");
+        assert_eq!(mcp("wow_companion", "compendium_search"), "Searching Compendium");
         assert_eq!(mcp("wow_companion", "panel_draft"), "Updating live panel");
         assert_eq!(mcp("wow_companion", "chat_draft"), "Updating live draft");
         assert_eq!(mcp("other", "chat_draft"), "Using other / chat draft");
