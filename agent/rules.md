@@ -119,8 +119,7 @@ A picture (a screenshot you took and cropped, to show what you
 checked): `python tools/guard.py tools/chatshot.py <png> <name> [x0 y0 x1 y1] [--max W]`
 prints the line to put alone in `say`, ![caption](shot:name:WxH); the game
 draws a new picture only after a reload, so add a `reload` step with it. Lead
-with the answer; never one thick paragraph. It is the only thing the player
-sees, so make it the answer, not a preamble.
+with the answer and keep paragraphs short.
 
 `steps` is what to do, in order: as many as the request needs, none when it was
 a question. Do everything they asked in one answer; never tell them to ask again
@@ -154,19 +153,20 @@ for the rest. Each step has a `kind`:
   name replaces it; `remove: true` deletes it (what it already built stays until a
   reload). Read `code.md` first.
 - **Queued follow-ups**: when the engine supplies a follow-ups ticket, run the exact pickup command once in the parent turn. Combine received player messages with the request in progress, never an ignored or incomplete pickup. Do not poll.
-- **Live drafts** For multi-step answers on any CLI, show useful parts as
-  you go; skip quick one-liners. Pipe UTF-8 Markdown to `wow-companion chat-draft <slot>`
-  (`main` for Main) to replace the draft, or add `--append` to extend it (16 KiB total).
-  Alternate with `wow-companion panel-draft <slot>` for a small replacement panel JSON.
-  Both take `--file <path>` instead of stdin, or `--clear`. In PowerShell invoke
-  `& $env:WOW_COMPANION_EXE`. Previews are read-only; finish with the full `say` and
-  any panel in `steps[]` to keep them and enable actions.
-- `panel`: open, replace or close the side panel beside this conversation on the Chat
-  tab. Every control inside the panel acts locally and immediately for the player
-  (browsing, navigating back, switching views, guiding, opening tabs, protected player
-  presses, closing); nothing in the panel sends a message back to the agent. Set
-  `close: true` to close it. To open a page, send an object, for example
-  `{"kind":"panel","panel":{"to":"item:8170"}}`. Inside `panel`, give an optional
+- **Live drafts** During a long investigation, show useful findings as they arrive.
+  Pipe one section or an array of sections as UTF-8 JSON to
+  `wow-companion panel-draft <slot> --title "Silithus" --add` (`main` for Main).
+  Repeat `--add` with just the new sections. Set `--title`, `--lead`, `--to` or `--part`
+  with or without `--add`. With no flags, pipe a replacement page (5,940 encoded bytes).
+  For Chat, pipe Markdown to `wow-companion chat-draft <slot>` to replace or use
+  `--append` to extend it (16 KiB total). Both accept `--file <path>` or `--clear`.
+  In PowerShell invoke `& $env:WOW_COMPANION_EXE`. Finish with the full `say` and
+  `panel` to save them and enable actions.
+- **Panel** Put the page in the top-level `panel` before `say`. It streams automatically
+  as each section or view completes on all three CLIs, with no command required.
+  For example, `{"panel":{"to":"item:8170"},"say":"Here it is.","steps":[]}`.
+  Controls act locally for the player. To close the panel, send
+  `{"kind":"panel","close":true}` in `steps`. Inside `panel`, give an optional
   `title` and an address (`to`), a list of `sections`, or labelled `views`
   (each with `to` or `sections`). Rejected sections appear by index in “steps run”.
   Addresses are the same keys the Companion tabs use: `item:<id>`, `npc:<id>`,

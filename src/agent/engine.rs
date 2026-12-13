@@ -470,6 +470,48 @@ pub(super) fn tail(text: &str) -> String {
 mod tests {
     use super::super::Session;
 
+    pub(super) const PANEL_FIRST: &str = r#"{"panel":{"sections":[{"kind":"compare","items":["npc:11735"],"metrics":["level"]}"#;
+    pub(super) const PANEL_REST: &str = r#",{"kind":"actions","buttons":[{"label":"Look","to":"item:8170"}]}]},"say":"Ready","steps":[]}"#;
+
+    pub(super) fn assert_panel_streaming(engine: &dyn super::Engine, events: Vec<serde_json::Value>) {
+        use super::{Followed, Output, Progress, read_stream};
+        let text = format!("{PANEL_FIRST}{PANEL_REST}");
+        let answer: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let mut prefix = answer["panel"].clone();
+        prefix["sections"].as_array_mut().unwrap().pop();
+        let one = crate::agent::panel::draft(&prefix).unwrap();
+        let two = crate::agent::panel::draft(&answer["panel"]).unwrap();
+        let mut panels = Vec::new();
+        let mut chat = String::new();
+        let reply = read_stream(engine.reader(Some("t")), |emit| {
+            for event in events { emit(Output::Line(&event.to_string())); }
+            Ok(Followed::Ended(Default::default()))
+        }, |reader, ending| reader.end(ending, ""), |p| match p {
+            Progress::Panel(bytes) => panels.push((bytes, chat.clone())),
+            Progress::Draft(s, _) => chat = s.into(),
+            _ => {}
+        }).unwrap().unwrap().spoken;
+        assert_eq!(panels[0], (one, String::new()));
+        assert_eq!(panels[1].0, two);
+        assert!(panels[2..].iter().all(|(bytes, _)| *bytes == two));
+        assert_eq!(chat, "Ready");
+        assert_eq!(reply.say, chat);
+        assert_eq!(reply.inbox.unwrap().lua(), include_str!("../../tools/panel_contract.txt").trim());
+    }
+
+    #[test]
+    fn default_engine_streams_sections_before_say_and_commits_the_same_page() {
+        use serde_json::{Value, json};
+        let answer: Value = serde_json::from_str(&format!("{PANEL_FIRST}{PANEL_REST}")).unwrap();
+        let claude = |s| json!({"type":"stream_event","event":{"type":"content_block_delta","index":0,
+            "delta":{"type":"input_json_delta","partial_json":s}}});
+        assert_panel_streaming(super::DEFAULT, vec![
+            json!({"type":"stream_event","event":{"type":"content_block_start","index":0,
+                "content_block":{"type":"tool_use","name":"StructuredOutput"}}}),
+            claude(PANEL_FIRST), claude(PANEL_REST),
+            json!({"type":"result","session_id":"t","structured_output":answer}),
+        ]);
+    }
 
     /// What `claude` was started with, as the stand-in below saw it: one JSON object a run.
     const STAND_IN: &str = r#"

@@ -1229,9 +1229,10 @@ function P.Open(spec, slot)
 	st.history[#st.history + 1] = { at = time(), spec = saved }
 	while #st.history > K.historyLimit do table.remove(st.history, 1) end
 	st.active = #st.history
-	st.view = nil
+	local keep = draft and not draft.dismissed
+	st.view = keep and draft.view or nil
 	st.open = true
-	present(slot, draft and not draft.dismissed)
+	present(slot, keep)
 	return ("panel opened: %s"):format(saved.title or saved.to or "Panel")
 end
 

@@ -1,6 +1,6 @@
 //! One grammar for an engine's panel object and the fields admitted to the addon.
 use serde_json::{Value, json};
-use std::{fs, io::{self, Read}, path::Path, sync::LazyLock};
+use std::{io, sync::LazyLock};
 
 use crate::message::{Msg, Value as Lua};
 
@@ -202,13 +202,9 @@ fn content(msg: &Msg) -> bool {
     msg.has("to") || msg.nonempty_list("sections") || msg.nonempty_list("views")
 }
 
-pub(super) fn inbox(step: &Value, index: usize) -> Msg {
-    if step["close"] == true {
-        return Msg::new("panel").flag("close", true);
-    }
-    let path = format!("steps[{index}].panel");
+pub(super) fn inbox(page: &Value, path: &str) -> Msg {
     let mut issues = Vec::new();
-    let mut msg = match fields(Msg::new("panel"), &step["panel"], &DEFINITIONS["page"], &path, &mut issues) {
+    let mut msg = match fields(Msg::new("panel"), page, &DEFINITIONS["page"], path, &mut issues) {
         Ok(msg) if content(&msg) => msg,
         result => {
             if issues.is_empty() {
@@ -225,13 +221,13 @@ pub(super) fn inbox(step: &Value, index: usize) -> Msg {
 
 // Only validated fields enter the wire. Each scalar has a type tag, tables
 // carry counts, and keys come exclusively from the shared schema.
-fn encode(v: &Lua, out: &mut Vec<u8>, depth: usize) -> Result<()> {
+fn encode(v: &Lua, out: &mut Vec<u8>, depth: usize) -> io::Result<()> {
     fn number(out: &mut Vec<u8>, text: String) {
         out.push(3);
         out.extend((text.len() as u16).to_be_bytes());
         out.extend(text.as_bytes());
     }
-    if depth > 32 { return Err("panel nesting exceeds 32".into()) }
+    if depth > 32 { return Err(io::Error::other("panel nesting exceeds 32")) }
     let length = |out: &mut Vec<u8>, n: usize| out.extend((n as u16).to_be_bytes());
     match v {
         Lua::Bool(b) => out.push(*b as u8),
@@ -258,15 +254,18 @@ fn encode(v: &Lua, out: &mut Vec<u8>, depth: usize) -> Result<()> {
             }
         }
     }
-    if out.len() > crate::stream::PANEL { return Err("panel draft exceeds six font slots".into()) }
+    if out.len() > crate::stream::PANEL {
+        return Err(io::Error::new(io::ErrorKind::FileTooLarge,
+            format!("panel draft exceeds {} wire bytes; shorten the preview", crate::stream::PANEL)));
+    }
     Ok(())
 }
 
-pub(crate) fn draft(value: &Value) -> Result<Vec<u8>> {
+pub(crate) fn draft(value: &Value) -> io::Result<Vec<u8>> {
     let mut issues = Vec::new();
-    let msg = fields(Msg::table(), value, &DEFINITIONS["page"], "panel", &mut issues)?;
-    if !issues.is_empty() { return Err(issues.join(", ")) }
-    if !content(&msg) { return Err("panel: no address or usable sections or views".into()) }
+    let msg = fields(Msg::table(), value, &DEFINITIONS["page"], "panel", &mut issues).map_err(io::Error::other)?;
+    if !issues.is_empty() { return Err(io::Error::other(issues.join(", "))) }
+    if !content(&msg) { return Err(io::Error::other("panel: supply --to or add at least one usable section or view")) }
     let mut bytes = Vec::new();
     encode(&Lua::Msg(msg), &mut bytes, 0)?;
     Ok(bytes)
@@ -274,50 +273,11 @@ pub(crate) fn draft(value: &Value) -> Result<Vec<u8>> {
 
 pub(super) const INPUT_LIMIT: usize = 64 * 1024;
 
-fn parse(input: &mut dyn Read) -> io::Result<Value> {
-    let mut bytes = Vec::new();
-    input.take(INPUT_LIMIT as u64 + 1).read_to_end(&mut bytes)?;
-    if bytes.len() > INPUT_LIMIT { return Err(io::Error::other("panel JSON exceeds 64 KiB")) }
-    let value: Value = serde_json::from_slice(&bytes)?;
-    draft(&value).map_err(io::Error::other)?;
-    Ok(value)
-}
-
-pub(super) fn write(dir: &Path, slot: &str, job: u64, attempt: u32, input: Option<&mut dyn Read>) -> io::Result<()> {
-    let envelope = (slot, job, attempt, input.map(parse).transpose()?);
-    wow_companion_settings::replace_file(dir.join(format!("panel-{attempt}.json")), &serde_json::to_vec(&envelope)?)
-}
-
-pub(super) fn take(dir: &Path, slot: &str, job: u64, attempt: u32) -> Option<Vec<u8>> {
-    let file = dir.join(format!("panel-{attempt}.json"));
-    let claimed = file.with_extension("claimed");
-    fs::rename(file, &claimed).ok()?;
-    let data = fs::File::open(&claimed).and_then(|f| {
-        serde_json::from_reader::<_, (String,u64,u32,Value)>(f.take(INPUT_LIMIT as u64 + 128)).map_err(io::Error::other)
-    });
-    let _ = fs::remove_file(claimed);
-    let (s, j, a, value) = data.ok()?;
-    if (s.as_str(),j,a) != (slot,job,attempt) { return None }
-    if value.is_null() { Some(Vec::new()) } else { draft(&value).ok() }
-}
-
-#[test]
-fn draft_handoff() {
-    let dir = crate::stream::fixtures();
-    fs::create_dir_all(&dir).unwrap();
-    let put = |s: &str| write(&dir, "l1", 42, 3, Some(&mut s.as_bytes()));
-    let valid = r#"{"to":"item:1"}"#;
-    put(valid).unwrap();
-    assert!(put(r#"{"sections":[{"kind":"bogus"}]}"#).unwrap_err().to_string().contains("bogus"));
-    assert!(take(&dir,"l1",42,4).is_none());
-    assert_eq!(take(&dir,"l1",42,3), Some(draft(&json!({"to":"item:1"})).unwrap()));
-    assert!(take(&dir,"l1",42,3).is_none());
-    put(valid).unwrap();
-    assert!(take(&dir,"l1",43,3).is_none());
-    assert!(put("null").is_err());
-    write(&dir, "l1", 42, 3, None).unwrap();
-    assert_eq!(take(&dir,"l1",42,3), Some(vec![]));
-    assert!(draft(&json!({"to":"x".repeat(6000)})).is_err());
+pub(super) fn items<'a>(page: &'a mut Value, key: &str) -> io::Result<&'a mut Vec<Value>> {
+    let fields = page.as_object_mut().ok_or_else(|| io::Error::other("expected a panel object"))?;
+    let list = fields.entry(key).or_insert(Value::Null);
+    if list.is_null() { *list = json!([]); }
+    list.as_array_mut().ok_or_else(|| io::Error::other(format!("panel.{key}: expected a list")))
 }
 
 #[test]
@@ -331,14 +291,14 @@ fn panel_contract() {
 
 #[test]
 fn malformed_controls_never_reach_history() {
-    let msg = inbox(&json!({"panel":{"sections":[
+    let msg = inbox(&json!({"sections":[
         {"kind":"actions","buttons":[{"label":"Nothing"},{"label":"Both","macro":"/x","to":"item:1"},
             {"label":"Blank","macro":" "},{"label":"Valid","macro":"/target Friend"}]},
         {"kind":"compare"}, {"kind":"compare","items":[]},
         {"kind":"compare","items":["a"],"current":["a","b"]},
         {"kind":"compare","items":["a",false],"current":["a","b"]},
         {"kind":"compare","items":["a"],"metrics":["level","invented"]}
-    ]}}), 1).lua();
+    ]}), "panel").lua();
     assert!(msg.contains("Valid") && !msg.contains("kind = \"compare\"") && !msg.contains("Both"), "{msg}");
     for field in ["buttons[1]", "buttons[2]", "buttons[3]", "sections[2]", "sections[3]", "sections[4]", "sections[5]", "sections[6]"] {
         assert!(msg.contains(field), "{msg}");

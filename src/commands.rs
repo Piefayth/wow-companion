@@ -65,7 +65,7 @@ const COMMANDS: &[Command] = &[
         _ => None,
     }),
     command("chat-draft", "<conversation> [--append] [--file <path>] | <conversation> --clear", "preview Chat text during a running request", |a| agent::draft::command(a, agent::draft::Chat)),
-    command("panel-draft", "<conversation> [--file <path> | --clear]", "preview a panel during a running request", |a| agent::draft::command(a, agent::draft::Panel)),
+    command("panel-draft", "<conversation> [--add] [--file <path>] [--title <text>] [--lead <text>] [--to <address>] [--part <name>] | <conversation> --clear", "preview a page, append sections or update its header", |a| agent::draft::command(a, agent::draft::Panel)),
     command("tell", "<conversation> <text>", "a typed request to the running companion, from Dev", |a| match a {
         [slot, rest @ ..] => words(rest).map(|w| crate::typed::tell(crate::jobs::Sender::Dev, slot, &w)),
         _ => None,

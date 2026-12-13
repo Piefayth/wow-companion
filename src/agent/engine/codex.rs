@@ -336,11 +336,9 @@ impl Reader for Stream {
             Some("item/completed") => self.item(item, true, progress),
             Some("item/agentMessage/delta") => {
                 if let Some((id, say)) = &mut self.draft {
-                    if event["id"] == *id {
-                        if let Ok((text, omitted)) = say.feed(event["delta"].as_str().unwrap_or_default().as_bytes()) {
-                            progress(Progress::Draft(text, omitted));
-                            if let Some(panel) = say.take_panel() { progress(Progress::Panel(panel)); }
-                        }
+                    if event["id"] == *id && say.feed(event["delta"].as_str().unwrap_or_default().as_bytes(), progress).is_err() {
+                        self.draft = None;
+                        progress(Progress::Draft("", false));
                     }
                 }
             }
@@ -383,6 +381,14 @@ impl Reader for Stream {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn panel_is_nullable_in_the_strict_schema() {
+        let schema = reply_schema();
+        assert_eq!(schema["required"], json!(["fresh","look","panel","say","steps"]));
+        assert_eq!(schema["properties"]["panel"], json!({"anyOf":[{"$ref":"#/$defs/page"},{"type":"null"}]}));
+        assert_eq!(schema["$defs"]["page"]["required"], json!(["lead","part","sections","title","to","views"]));
+    }
 
     #[test]
     fn steering_targets_the_live_turn_and_a_late_refusal_does_not_fail_the_answer() {
@@ -538,6 +544,20 @@ require('readline').createInterface({input:process.stdin}).on('line', line => {
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
         );
+    }
+
+    #[test]
+    fn streams_sections_before_say_and_commits_the_same_page() {
+        use super::super::tests::{PANEL_FIRST, PANEL_REST, assert_panel_streaming};
+        let text = format!("{PANEL_FIRST}{PANEL_REST}");
+        assert_panel_streaming(&Codex, vec![
+            json!({"type":"thread/ready","threadId":"t"}),
+            json!({"type":"item/started","item":{"type":"agentMessage","id":"a"}}),
+            json!({"type":"item/agentMessage/delta","id":"a","delta":PANEL_FIRST}),
+            json!({"type":"item/agentMessage/delta","id":"a","delta":PANEL_REST}),
+            json!({"type":"item/completed","item":{"type":"agentMessage","id":"a","text":text}}),
+            json!({"type":"turn/completed","turn":{"status":"completed"}}),
+        ]);
     }
 
     #[test]

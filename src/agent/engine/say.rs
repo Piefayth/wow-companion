@@ -1,7 +1,8 @@
-//! Incremental JSON. Capture selected root strings and complete steps[].panel objects.
-use std::collections::HashSet;
+//! Incremental JSON for public tool fields, answer text and validated panel prefixes.
 use super::Progress;
-use crate::stream::PREVIEW;
+use crate::{agent::panel, stream::PREVIEW};
+use serde_json::{Value, json};
+use std::{collections::HashSet, io};
 
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Want {
@@ -23,7 +24,7 @@ enum Atom {
 }
 
 enum Container {
-    Object(HashSet<String>),
+    Object(HashSet<String>, String),
     Array,
 }
 
@@ -49,9 +50,6 @@ pub(super) struct Json<T> {
     high: Option<u16>,
     utf8: Vec<u8>,
     capture: bool,
-    steps: bool,
-    panel_key: bool,
-    panel: Option<Vec<u8>>,
     output: T,
 }
 
@@ -59,13 +57,12 @@ pub(super) trait Strings {
     fn select(&mut self, key: &str) -> bool;
     fn push(&mut self, c: char);
     fn finish(&mut self) {}
-    fn panel(&mut self, _bytes: &[u8]) {}
 }
 
 #[derive(Default)]
 pub(super) struct Answer {
     text: String,
-    panel: Option<Vec<u8>>,
+    page: Option<Page>,
     omitted: bool,
 }
 
@@ -78,28 +75,89 @@ impl Strings for Answer {
             self.omitted = true;
         }
     }
+}
 
-    fn panel(&mut self, bytes: &[u8]) {
-        if let Ok(value) = serde_json::from_slice(bytes) {
-            if let Ok(panel) = crate::agent::panel::draft(&value) { self.panel = Some(panel); }
+// A page owns only its accepted values and the current string or array item.
+// A rejected item cannot poison later siblings, even in the same delta.
+struct Page {
+    depth: usize,
+    size: usize,
+    raw: Vec<u8>,
+    value: Value,
+}
+
+impl Page {
+    fn finish(&mut self, key: &str) -> io::Result<Vec<u8>> {
+        let item = serde_json::from_slice(&self.raw)?;
+        if !matches!(key, "sections" | "views") {
+            self.value[key] = item;
+            return panel::draft(&self.value)
         }
+        panel::items(&mut self.value, key)?.push(item);
+        let result = panel::draft(&self.value);
+        if result.is_err() {
+            let list = panel::items(&mut self.value, key)?;
+            list.pop();
+            if list.is_empty() { self.value[key] = Value::Null; }
+        }
+        result
     }
 }
 
 pub(super) type Say = Json<Answer>;
 
 impl Say {
-    pub(super) fn take_panel(&mut self) -> Option<Vec<u8>> { self.output.panel.take() }
-
-    pub(super) fn feed(&mut self, bytes: &[u8]) -> Result<(&str, bool), ()> {
-        self.parse(bytes)?;
-        Ok((&self.output.text, self.output.omitted))
+    fn parse_answer(&mut self, bytes: &[u8], mut emit: impl FnMut(Vec<u8>)) -> Result<(), ()> {
+        use Container::*;
+        for &b in bytes {
+            let opening = !self.string && matches!(self.want, Want::Value | Want::FirstElement);
+            self.byte(b)?;
+            if opening && b == b'{' && match self.stack.as_slice() {
+                [Object(_, key), Object(..)] => key == "panel",
+                [Object(_, root), Array, Object(_, key), Object(..)] => root == "steps" && key == "panel",
+                _ => false,
+            } {
+                self.output.page = Some(Page { depth: self.stack.len(), size: 1, raw: Vec::new(), value: json!({}) });
+                continue
+            }
+            let Some(page) = &mut self.output.page else { continue };
+            page.size += 1;
+            if page.size > panel::INPUT_LIMIT || self.stack.len() < page.depth {
+                self.output.page = None;
+                continue
+            }
+            let path = &self.stack[page.depth-1..];
+            if opening && matches!((b, path), (b'"', [Object(..)]) | (b'{', [Object(..), Array, Object(..)])) {
+                page.raw.clear();
+            }
+            page.raw.push(b);
+            if self.string || self.want != Want::Separator { continue }
+            let key = match (b, path) {
+                (b'"', [Object(_, k)]) if matches!(k.as_str(), "to" | "part" | "title" | "lead") => k,
+                (b'}', [Object(_, k), Array]) if matches!(k.as_str(), "sections" | "views") => k,
+                _ => continue,
+            };
+            match page.finish(key) {
+                Ok(bytes) => emit(bytes),
+                Err(e) if e.kind() == io::ErrorKind::FileTooLarge => self.output.page = None,
+                Err(_) => {}
+            }
+        }
+        Ok(())
     }
 
-    // Item updates and terminal responses are snapshots, even after a partial draft.
+    pub(super) fn feed(&mut self, bytes: &[u8], progress: &mut dyn FnMut(Progress)) -> Result<(), ()> {
+        self.parse_answer(bytes, |bytes| progress(Progress::Panel(bytes)))?;
+        progress(Progress::Draft(&self.output.text, self.output.omitted));
+        Ok(())
+    }
+
+    // A replacement snapshot must never replay smaller prefixes over a live draft.
     pub(super) fn snapshot(text: &str, done: bool, progress: &mut dyn FnMut(Progress)) {
         let mut say = Say::default();
-        if say.parse(text.as_bytes()).is_ok() && (!done || say.complete()) {
+        let mut latest = None;
+        if say.parse_answer(text.as_bytes(), |bytes| latest = Some(bytes)).is_ok() && (!done || say.complete()) {
+            if let Some(bytes) = latest { progress(Progress::Panel(bytes)); }
             progress(Progress::Draft(&say.output.text, say.output.omitted));
         } else {
             progress(Progress::Draft("", false));
@@ -109,18 +167,12 @@ impl Say {
 
 impl<T: Strings> Json<T> {
     pub(super) fn parse(&mut self, bytes: &[u8]) -> Result<&mut T, ()> {
-        for &b in bytes {
-            if let Some(panel) = &mut self.panel {
-                if panel.len() < crate::agent::panel::INPUT_LIMIT { panel.push(b) }
-                else { self.panel = None }
-            }
-            if self.string {
-                self.character(b)?;
-            } else {
-                self.token(b)?;
-            }
-        }
+        for &b in bytes { self.byte(b)?; }
         Ok(&mut self.output)
+    }
+
+    fn byte(&mut self, b: u8) -> Result<(), ()> {
+        if self.string { self.character(b) } else { self.token(b) }
     }
 
     pub(super) fn complete(&self) -> bool {
@@ -147,28 +199,20 @@ impl<T: Strings> Json<T> {
             }
             (Colon, b':') => self.want = Value,
             (Separator, b',') => self.want = match self.stack.last() {
-                Some(Container::Object(_)) => Key,
+                Some(Container::Object(..)) => Key,
                 Some(Container::Array) => Value,
                 None => return Err(()),
             },
             (FirstKey | Separator, b'}') | (FirstElement | Separator, b']') => {
-                if !matches!((self.stack.pop(), b), (Some(Container::Object(_)), b'}') | (Some(Container::Array), b']')) {
+                if !matches!((self.stack.pop(), b), (Some(Container::Object(..)), b'}') | (Some(Container::Array), b']')) {
                     return Err(());
-                }
-                if self.stack.len() == 2 { self.panel_key = false; }
-                if self.stack.len() == 3 {
-                    if let Some(bytes) = self.panel.take() { self.output.panel(&bytes); }
                 }
                 self.want = if self.stack.is_empty() { End } else { Separator };
             }
             (Root | Value | FirstElement, b'{') | (Value | FirstElement, b'[') => {
                 if self.stack.len() == 32 || self.capture { return Err(()) }
-                if self.stack.len() == 1 { self.steps &= b == b'['; }
-                if self.stack.len() == 3 && std::mem::take(&mut self.panel_key) && b == b'{' {
-                    self.panel = Some(vec![b]);
-                }
                 if b == b'{' {
-                    self.stack.push(Container::Object(HashSet::new()));
+                    self.stack.push(Container::Object(HashSet::new(), String::new()));
                     self.want = FirstKey;
                 } else {
                     self.stack.push(Container::Array);
@@ -221,13 +265,10 @@ impl<T: Strings> Json<T> {
                 b'"' => {
                     self.string = false;
                     if self.want == Want::Key {
-                        if self.stack.len() == 1 { self.steps = self.key == "steps"; }
-                        if self.stack.len() == 3 {
-                            self.panel_key = self.steps && matches!(self.stack[2], Container::Object(_)) && self.key == "panel";
-                        }
                         self.capture = self.stack.len() == 1 && self.output.select(&self.key);
-                        let Some(Container::Object(keys)) = self.stack.last_mut() else { return Err(()) };
-                        if !keys.insert(std::mem::take(&mut self.key)) { return Err(()) }
+                        let Some(Container::Object(keys, key)) = self.stack.last_mut() else { return Err(()) };
+                        *key = std::mem::take(&mut self.key);
+                        if !keys.insert(key.clone()) { return Err(()) }
                         self.keys += 1;
                         self.want = Want::Colon;
                     } else {
@@ -280,25 +321,97 @@ impl<T: Strings> Json<T> {
 mod tests {
     use super::*;
 
+    impl Say {
+        fn chat(&mut self, bytes: &[u8]) -> Result<(&str, bool), ()> {
+            self.feed(bytes, &mut |_| {})?;
+            Ok((&self.output.text, self.output.omitted))
+        }
+    }
+
+    #[test]
+    fn every_panel_prefix_in_deltas_and_snapshots() {
+        let parts = [
+            r#"{"lead":"Start","to":"item:1""#,
+            r#","part":"Vendors""#,
+            r#","title":"A \"title\" 🚀""#,
+            r#","sections":[{"kind":"map","map":1}"#,
+            r#",{"kind":"bogus"},{"kind":"list","entries":[{"page":{"to":"item:2"}}]}"#,
+            r#"],"views":[{"label":"One","to":"item:3"}"#,
+            r#",{"label":"Bad"},{"label":"Two","sections":[{"kind":"map","map":2}]}"#,
+        ];
+        let mut expected = Vec::new();
+        let mut page = json!({"lead":"Start","to":"item:1"});
+        for (key, value) in [
+            ("to", json!("item:1")), ("part", json!("Vendors")), ("title", json!("A \"title\" 🚀")),
+            ("sections", json!([{"kind":"map","map":1}])),
+            ("sections", json!([{"kind":"map","map":1},{"kind":"list","entries":[{"page":{"to":"item:2"}}]}])),
+            ("views", json!([{"label":"One","to":"item:3"}])),
+            ("views", json!([{"label":"One","to":"item:3"},{"label":"Two","sections":[{"kind":"map","map":2}]}])),
+        ] {
+            page[key] = value;
+            expected.push(panel::draft(&page).unwrap());
+        }
+        for (start, end) in [
+            (r#"{"panel":"#, r#"]},"say":"ready","steps":[]}"#),
+            (r#"{"say":"ready","steps":[{"kind":"panel","p\u0061nel":"#, r#"]}}]}"#),
+        ] {
+            let mut input = start.to_string();
+            for (part, want) in parts.iter().zip(&expected) {
+                input.push_str(part);
+                let mut snapshots = Vec::new();
+                Say::snapshot(&input, false, &mut |p| if let Progress::Panel(v) = p { snapshots.push(v) });
+                assert_eq!(snapshots, std::slice::from_ref(want));
+            }
+            input.push_str(end);
+            for size in [1, 7, input.len()] {
+                let mut say = Say::default();
+                let mut panels = Vec::new();
+                for chunk in input.as_bytes().chunks(size) {
+                    say.feed(chunk, &mut |p| if let Progress::Panel(v) = p { panels.push(v) }).unwrap();
+                }
+                assert!(say.complete());
+                assert_eq!(say.output.text, "ready");
+                assert_eq!(panels, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn bad_tail_and_limits_keep_the_last_good_prefix() {
+        let first = r#"{"panel":{"title":"Here","sections":[{"kind":"map","map":1}"#;
+        let want = panel::draft(&json!({"title":"Here","sections":[{"kind":"map","map":1}]})).unwrap();
+        for extra in [" ".repeat(panel::INPUT_LIMIT), format!(r#",{{"kind":"page","to":"{}"}}"#, "x".repeat(crate::stream::PANEL))] {
+            let input = format!(r#"{first}{extra},{{"kind":"map","map":2}}]}},"say":"ok"}}"#);
+            let mut panels = Vec::new();
+            let mut say = Say::default();
+            say.parse_answer(input.as_bytes(), |v| panels.push(v)).unwrap();
+            assert_eq!(panels, std::slice::from_ref(&want));
+            assert_eq!(say.output.text, "ok");
+        }
+        let mut panels = Vec::new();
+        assert!(Say::default().parse_answer(format!("{first},?").as_bytes(), |v| panels.push(v)).is_err());
+        assert_eq!(panels, [want]);
+    }
+
     #[test]
     fn every_split_and_one_byte_at_a_time() {
         let json = r#"{"x":[{"say":"hidden"},true,false,null,1.2e-3],"s\u0061y":"é\uD83D\uDE80\"\\\/\b\f\n\r\t","steps":[]}"#;
         let expected = "é🚀\"\\/\x08\x0c\n\r\t";
         for split in 0..=json.len() {
             let mut say = Say::default();
-            assert!(expected.starts_with(say.feed(&json.as_bytes()[..split]).unwrap().0));
-            assert_eq!(say.feed(&json.as_bytes()[split..]), Ok((expected, false)));
+            assert!(expected.starts_with(say.chat(&json.as_bytes()[..split]).unwrap().0));
+            assert_eq!(say.chat(&json.as_bytes()[split..]), Ok((expected, false)));
             assert!(say.complete());
         }
         let mut say = Say::default();
         for b in json.bytes() {
-            assert!(expected.starts_with(say.feed(&[b]).unwrap().0));
+            assert!(expected.starts_with(say.chat(&[b]).unwrap().0));
         }
         assert_eq!(say.output.text, expected);
 
         let mut say = Say::default();
         let mixed = format!(r#"{{"say":"{}🚀"}}"#, "a".repeat(PREVIEW-1));
-        let (tail, omitted) = say.feed(mixed.as_bytes()).unwrap();
+        let (tail, omitted) = say.chat(mixed.as_bytes()).unwrap();
         assert!(omitted && tail.ends_with('a'));
         assert_eq!(tail.len(), PREVIEW-1);
     }
@@ -309,13 +422,13 @@ mod tests {
             r#"{"say":"\uD800\u0061"#, r#"{"say":"a","s\u0061y":"b"}"#,
             r#"{"say":"ok","x":{"a":0,"a":0}}"#, r#"{"x":01,"say":"x"}"#,
             r#"{"say":"a",}"#, r#"{"say":"\uu"#, r#"{"say":"x"}x"#] {
-            assert!(Say::default().feed(bad.as_bytes()).is_err(), "{bad}");
+            assert!(Say::default().chat(bad.as_bytes()).is_err(), "{bad}");
         }
-        assert!(Say::default().feed(b"{\"say\":\"\xf0X").is_err());
+        assert!(Say::default().chat(b"{\"say\":\"\xf0X").is_err());
         for n in [31, 32] {
             let text = format!("{{\"x\":{}{} ,\"say\":\"{}\"}}", "[".repeat(n), "]".repeat(n), "🚀".repeat(5000));
             let mut say = Say::default();
-            assert_eq!(say.feed(text.as_bytes()).is_ok(), n == 31);
+            assert_eq!(say.chat(text.as_bytes()).is_ok(), n == 31);
             if n == 31 { assert_eq!(say.output.text.len(), PREVIEW); assert!(say.output.omitted); }
         }
     }

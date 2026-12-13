@@ -1,5 +1,6 @@
 //! One reducer for stdout and explicit drafts. Only stdout flushes send Mail summaries.
 use std::{path::PathBuf, time::Instant};
+use super::draft;
 use crate::{channel, message::Msg, runs::{Phase, Run}, stream::{self, Status, Step, View, clip}};
 pub(super) use stream::LABEL;
 
@@ -46,6 +47,13 @@ enum Chat {
 }
 
 #[derive(Default)]
+enum Page {
+    #[default]
+    Explicit,
+    Answer(Option<Vec<u8>>),
+}
+
+#[derive(Default)]
 pub(super) struct Round {
     dir: PathBuf,
     chat: Chat,
@@ -57,7 +65,7 @@ pub(super) struct Round {
     disabled: bool,
     context: Option<Msg>,
     fallback: String,
-    panel: Option<Vec<u8>>,
+    panel: Page,
 }
 
 impl Round {
@@ -79,6 +87,7 @@ impl Round {
         // Restore the explicit base before replaying stdout. Otherwise its
         // first flush could erase the draft or rewind the revision counter.
         state.read_chat(true);
+        if let Some(bytes) = state.read_panel(true) { stream::panel(&state.view, bytes); }
         state
     }
 
@@ -94,10 +103,15 @@ impl Round {
         if v.attempt == 0 { return }
         super::followups::poll(&self.dir, &self.slot, v.lead_job, v.attempt);
         if self.disabled { return }
-        if let Some(panel) = super::panel::take(&self.dir, &self.slot, v.lead_job, v.attempt) {
-            stream::panel(v, panel);
+        if let Some(panel) = self.read_panel(false) {
+            stream::panel(&self.view, panel);
         }
         if self.read_chat(false) { stream::offer(self.snapshot(now), None); }
+    }
+
+    fn read_panel(&self, restore: bool) -> Option<Vec<u8>> {
+        if !matches!(self.panel, Page::Explicit) { return None }
+        draft::Panel.file(&self.dir, &self.slot, self.view.lead_job, self.view.attempt).take_panel(restore)
     }
 
     fn read_chat(&mut self, restore: bool) -> bool {
@@ -107,7 +121,7 @@ impl Round {
             Chat::Published(n) => n,
             Chat::Answer => return false,
         };
-        let Some((serial, body)) = super::draft::take(&self.dir, &self.slot, v.lead_job, v.attempt, restore) else { return false };
+        let Some((serial, body)) = draft::Chat.file(&self.dir, &self.slot, v.lead_job, v.attempt).take_chat(restore) else { return false };
         if serial <= seen { return false }
         // Count even coalesced edits so replay reconstructs the same order.
         let Some(revision) = v.revision.checked_add(serial - seen) else { self.disabled = true; return false };
@@ -161,7 +175,7 @@ impl Round {
             Ready => if self.view.phase == 0 { self.show(1, "Thinking", "") },
             Thinking(text) => self.show(1, "Thinking", text),
             Commentary(text) => self.show(2, "Activity", text),
-            Panel(bytes) => self.panel = Some(bytes),
+            Panel(bytes) => self.panel = Page::Answer(Some(bytes)),
             Draft(text, omitted) => {
                 // Tool boundaries and the opening of StructuredOutput can
                 // supply empty snapshots before the first real say delta.
@@ -218,7 +232,7 @@ impl Round {
                 self.chat = Chat::Answer;
                 self.view.preview.clear();
                 self.view.omitted = false;
-                self.panel = Some(Vec::new());
+                self.panel = Page::Answer(Some(Vec::new()));
                 self.show(8, if quota { "Quota reached" } else { "Problem" }, "");
             }
             Record => match self.view.revision.checked_add(1) {
@@ -232,7 +246,11 @@ impl Round {
                     self.fallback.clone_from(&self.view.caption);
                     self.mail(self.fallback.clone(), false);
                 }
-                stream::offer(self.snapshot(now), self.panel.take());
+                let panel = match &mut self.panel {
+                    Page::Explicit => None,
+                    Page::Answer(pending) => pending.take(),
+                };
+                stream::offer(self.snapshot(now), panel);
             }
         }
     }
@@ -264,11 +282,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn explicit_panel_survives_tools_until_a_valid_answer_owns_the_slot() {
+        use Progress::*;
+        let dir = stream::fixtures().join(format!("panel-round-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = draft::Panel.file(&dir, "", 42, 1);
+        let mut r = Round { dir: dir.clone(), view: View { lead_job: 42, attempt: 1, ..View::default() }, ..Round::default() };
+        let page = serde_json::json!({"to":"item:1"});
+        file.replace_panel(Some(page.clone())).unwrap();
+        let expected = crate::agent::panel::draft(&page).unwrap();
+        assert_eq!(r.read_panel(false).as_ref(), Some(&expected));
+        r.reduce(Start { id: "tool", tool: Tool::Command, label: "Checking" });
+        r.reduce(Draft("", false));
+        r.reduce(End { id: "tool", failed: false });
+        r.reduce(Draft("Writing", false));
+        assert_eq!(r.read_panel(true), Some(expected));
+        let final_page = crate::agent::panel::draft(&serde_json::json!({"to":"item:2"})).unwrap();
+        r.reduce(Panel(final_page.clone()));
+        file.replace_panel(None).unwrap();
+        assert!(r.read_panel(false).is_none());
+        r.reduce(Draft("", false));
+        r.reduce(Finishing(None));
+        assert!(matches!(&r.panel, Page::Answer(Some(bytes)) if *bytes == final_page));
+        r.reduce(Problem { quota: false });
+        assert!(matches!(&r.panel, Page::Answer(Some(bytes)) if bytes.is_empty()));
+        assert!(r.read_panel(false).is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn explicit_edits_survive_tools_until_the_answer_takes_over() {
         use Progress::*;
         let dir = stream::fixtures().join(format!("chat-round-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let put = |s: &str, append| crate::agent::draft::write(&dir, "", 42, 1, Some(&mut s.as_bytes()), append).unwrap();
+        let put = |s: &str, append| draft::Chat.file(&dir, "", 42, 1).chat(Some(&mut s.as_bytes()), append).unwrap();
         let round = || Round { dir: dir.clone(), view: View { lead_job: 42, attempt: 1, ..View::default() }, ..Round::default() };
         let mut r = round();
         put("one", false);

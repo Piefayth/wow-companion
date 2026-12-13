@@ -101,7 +101,7 @@ The PC side:
 - `src/install.rs`: lays down the companion's addons, slots and bells; its ledger; the build stamp
 - `src/conversation.rs`: each engine and slot’s saved thread, prompt stamps and notes age
 - `src/agent.rs` owns turns, handoff and continuations. `src/agent/progress.rs` reduces public engine facts once per stdout record.
-- `src/agent/engine/say.rs` decodes up to 16 KiB of the answer, selected root tool fields and completed panel objects in Claude structured output. `src/agent/describe.rs` makes public labels for the two-line activity trail.
+- `src/agent/engine/say.rs` streams 16 KiB of Chat and validated panel prefixes on all three CLIs. It also reads selected Claude tool fields for the public labels in `src/agent/describe.rs`.
 - `src/agent/engine.rs`: starts, follows and resumes rounds on the conversation's selected CLI (`agent_cli_<conversation>`)
 - `src/agent/engine/*`: one module per CLI, including the default `src/agent/engine/claude.rs` and its stream reader
 - `src/hook.rs`: the agent runs' Claude Code hooks: background, stop, precompact, fetch
@@ -366,11 +366,13 @@ states in the character's `AddOns.txt`, written by `C_AddOns.SaveAddOns()` and r
   Stream recovery uses the existing strip uplink to request fresh snapshots without a Mail receipt.
   For queued follow-ups each engine announces a ticket. Only the parent turn picks it up
   with the supplied command; unclaimed messages stay queued.
-  For progressive multi-step answers (not quick one-liners), agents on every CLI can
-  alternate `wow-companion chat-draft <slot>` (UTF-8 Markdown, replace or `--append`, 16 KiB)
-  and `wow-companion panel-draft <slot>` (replace panel JSON). Both take stdin, `--file <path>`
-  or `--clear`. The running leader consumes its attempt's snapshots; only the stream worker
-  writes fonts. Final `say` and `steps[]` in Mail own history and actions.
+  Put a top-level `panel` before `say` for automatic streaming by section or view.
+  During long investigations, pipe a section or array to
+  `wow-companion panel-draft <slot> --title "Silithus" --add`. Repeat `--add` as findings
+  arrive. Header flags also work alone. Plain `panel-draft` replaces the page (5,940 wire
+  bytes). `chat-draft <slot>` replaces Markdown or extends it with `--append` (16 KiB).
+  Both accept stdin, `--file <path>` or `--clear`. Only the stream worker writes fonts.
+  Repeat the finished `panel` and `say` in the final answer for Mail history and actions.
 - **The heartbeat**: while the companion runs, one of two `pulse` bells swaps every 4 s, and
   the minimap button shows it (`Status.lua`).
 - One client per install: two running at once both consume slots and bells.
@@ -396,7 +398,7 @@ read from their PC at each request (their Claude Code `~/.claude/CLAUDE.md`: age
 `player_rules`; nothing of it is in this repository or a release). **The character is a file the agent reads, never the prompt** (`character.txt`,
 `character-<slot>.txt` in the companion's folder): a request after a reload says only that it
 changed and where each section is. A conversation compacts at 20% of its window, or earlier in
-the background while idle, never inside the player's next request. Its answer is `say` plus
+the background while idle, never inside the player's next request. Its answer is optional `panel`, `say` and
 `steps`, the shapes the addon dispatches (chat, macro, reload, bar, lua, module, panel…), sent
 as one batch; what the player presses is the panel's (its actions, a reload's Reload UI). Requests run off the voice loop. **The voice loop
 must never wait on anything a request can hold** (a session's lock, a send): it reads the pad,

@@ -280,18 +280,43 @@ class Channel(unittest.TestCase):
                     self.assertEqual((status, len(views)), (b"done", 6))
         print("FreeType: 5 Rust fonts x 1,046 cells x 12 scales, 6-record compressed batch decoded")
 
-    def test_rust_drafts(self):
+    def rust_frames(self, name):
         lua = runtime()
         g = lua.globals()
-        frames = (FIXTURES / "drafts.bin").read_bytes()
+        frames = (FIXTURES / name).read_bytes()
         index = 0
         while frames:
             index += 1
             n = HEADER.unpack_from(frames)[-1]+23
             g.files[index], frames = frames[:n], frames[n:]
-        self.assertIn(index, range(2, 7))
         g.cost = .02
         lua.execute((LINK.parent / "WowCompanion_Agent/JobsModel.lua").read_bytes())
+        return lua
+
+    def test_rust_panels_grow_resync_and_clear(self):
+        lua = self.rust_frames("panels.bin")
+        lua.execute(b"""
+            local updates = {}
+            local model = WC.JobsModel.new({store={},lines={},now=GetTime,wall=time,heard=function() return true end,
+                panel=function(_,v) updates[#updates+1] = v and #v.sections or 0 end})
+            model:Mail({{job=42,state="running",slot="",lead=42,attempt=1}})
+            assert(start(1,1)) calibrated()
+            for seq=1,5 do
+                play(true) play(true) drain(seq)
+                assert(#views==seq and views[seq].kind==2)
+                assert(model:Preview(views[seq]) == (seq~=4))
+                if seq<=3 then
+                    assert(updates[seq]==seq and #views[seq].spec.sections[1].entries[1].label==500)
+                end
+            end
+            assert(#updates==4 and updates[4]==0 and not model:Preview(views[3]))
+            assert(not model.store.jobs[42].panelDraft and clears==0)
+        """)
+
+    def test_rust_drafts(self):
+        lua = self.rust_frames("drafts.bin")
+        g = lua.globals()
+        self.assertIn(len(g.files), range(2, 7))
         g.expected = "Growing 🚀\n".encode()*180
         lua.execute(b"""
             assert(start(1,1)) calibrated() play(true) play(true) drain(1)

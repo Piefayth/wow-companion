@@ -1,5 +1,4 @@
-//! The schema the agent answers in (`say`, `steps`, `look`, `fresh`) and the
-//! translation of each step into what the addon's dispatch accepts.
+//! Shared response schema and translation to addon messages.
 
 use std::io;
 
@@ -13,6 +12,7 @@ pub(super) fn schema() -> Value {
       "type": "object",
       "$defs": &*super::panel::DEFINITIONS,
       "properties": {
+        "panel": { "$ref": "#/$defs/page" },
         "say":   { "type": "string" },
         "look":  { "type": "boolean" },
         "fresh": { "type": "boolean" },
@@ -64,8 +64,7 @@ pub struct Spoken {
     pub out_of_steps: bool,
 }
 
-/// The answer's fields (`say`, `steps`, `look`, `fresh`) as what the game is sent, each
-/// step checked against what the addon's dispatch accepts.
+/// Explicit panel steps (including close) own the panel when both forms occur.
 pub(super) fn spoken(command: &Value) -> io::Result<Spoken> {
     let say = field(command, "say")?.to_string();
     let steps = match command.get("steps") {
@@ -74,6 +73,9 @@ pub(super) fn spoken(command: &Value) -> io::Result<Spoken> {
         Some(other) => return Err(io::Error::other(format!("steps isn't a list: {other}"))),
     };
     let mut built = steps.iter().enumerate().map(|(i, step)| step_inbox(step, i + 1)).collect::<io::Result<Vec<Msg>>>()?;
+    if !command["panel"].is_null() && !steps.iter().any(|step| step["kind"] == "panel") {
+        built.insert(0, super::panel::inbox(&command["panel"], "panel"));
+    }
     let modules = steps
         .iter()
         .filter(|step| step.get("kind").and_then(Value::as_str) == Some("module"))
@@ -137,7 +139,8 @@ fn step_inbox(command: &Value, index: usize) -> io::Result<Msg> {
                 None => bar,
             }
         }
-        "panel" => super::panel::inbox(command, index),
+        "panel" if command["close"] == true => Msg::new("panel").flag("close", true),
+        "panel" => super::panel::inbox(&command["panel"], &format!("steps[{index}].panel")),
         other => return Err(io::Error::other(format!("unknown kind {other:?}"))),
     })
 }
@@ -151,6 +154,24 @@ fn field<'a>(command: &'a Value, name: &str) -> io::Result<&'a str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn panel_precedes_say_and_explicit_steps_own_the_commit() {
+        use serde_json::json;
+        let schema = super::schema();
+        let props = &schema["properties"];
+        assert_eq!(props.as_object().unwrap().keys().collect::<Vec<_>>(), ["fresh", "look", "panel", "say", "steps"]);
+        assert_eq!(props["panel"], json!({"$ref":"#/$defs/page"}));
+        assert_eq!(schema["required"], json!(["say","steps"]));
+        let mut answer = json!({"panel":{"to":"item:1"},"say":"hi","steps":[]});
+        let lua = |a: &serde_json::Value| super::spoken(a).unwrap().inbox.unwrap().lua();
+        assert_eq!(lua(&answer), r#"{ kind = "panel", to = "item:1" }"#);
+        answer["steps"] = json!([{"kind":"panel","panel":{"to":"item:2"}}]);
+        assert_eq!(lua(&answer), r#"{ kind = "panel", to = "item:2" }"#);
+        answer["steps"] = json!([{"kind":"panel","close":true}]);
+        assert_eq!(lua(&answer), r#"{ kind = "panel", close = true }"#);
+        assert!(super::spoken(&json!({"say":"hi","panel":null})).unwrap().inbox.is_none());
+    }
+
     /// Replay an actual agent answer through the same serializer that feeds the addon.
     #[test]
     #[ignore = "reads WC_PANEL_ANSWER from disk"]

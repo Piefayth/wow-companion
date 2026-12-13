@@ -397,6 +397,27 @@ mod tests {
     }
 
     #[test]
+    fn progressive_panels() {
+        use serde_json::json;
+        let mut q = Queue::default();
+        let v = wire::example(0);
+        let mut sections = Vec::new();
+        let mut frames = Vec::new();
+        for revision in 1..=3 {
+            sections.push(json!({"kind":"list","entries":[{"label":"x".repeat(500)}]}));
+            let bytes = crate::agent::panel::draft(&json!({"title":"Growing","sections":sections})).unwrap();
+            q.cells[0].panel(&v, bytes);
+            frames.extend(q.freeze(6).frames(1, revision, frames.len() as u16 + 1).unwrap());
+        }
+        q.snapshot();
+        frames.extend(q.freeze(6).frames(1, 4, frames.len() as u16 + 1).unwrap());
+        q.cells[0].panel(&v, vec![]);
+        frames.extend(q.freeze(6).frames(1, 5, frames.len() as u16 + 1).unwrap());
+        fs::create_dir_all(fixtures()).unwrap();
+        fs::write(fixtures().join("panels.bin"), frames.concat()).unwrap();
+    }
+
+    #[test]
     fn concurrent_drafts() {
         let mut q = Queue::default();
         let mut v = wire::example(0);

@@ -578,6 +578,73 @@ assert(P.Frame():IsShown())
 COMBAT=false
 after()
 assert(not P.Frame():IsShown() and P.HistoryCount()==1 and P.LastTitle()=="Committed")
+
+-- Stream four revisions through the job model, including a burst inside a fade.
+local model = WC.JobsModel.new({store={},lines={},now=GetTime,wall=time,heard=function() return true end,
+    panel=function(slot,spec)
+        assert(spec, "panel cleared during promotion")
+        P.ShowDraft(slot,spec)
+    end})
+model:Mail({{job=42,state="running",slot="",lead=42,attempt=1}})
+local function grow(n)
+    local spec = {title="Investigation",sections={}}
+    for i=1,n do
+        spec.sections[i]={kind="facts",rows={{kind="count",label="Find "..i,n=i}}}
+    end
+    if n==4 then spec.sections[5]={kind="actions",buttons={{label="Open",to="item:8170"}}} end
+    assert(model:Preview({kind=2,slot="",lead=42,attempt=1,revision=n,spec=spec}))
+    assert(P.Frame():IsShown() and #K.built.items==0 and P.HistoryCount()==1)
+    return spec
+end
+local function label(n)
+    local found
+    K.ui.tables[n]:EachText(function(fs)
+        if fs:IsShown() and fs:GetText()=="Find "..n then found=fs end
+    end)
+    return assert(found,"missing fact "..n)
+end
+grow(1)
+step(0.18)
+local first, layouts = label(1), LAYOUT_CALLS
+P.Frame().Hide=function() error("panel flashed closed") end
+offset=17
+grow(2)
+local second=label(2)
+assert(second:GetAlpha()>0 and second:GetAlpha()<1 and first:GetAlpha()==1)
+step(0.06)
+local mid=second:GetAlpha()
+grow(3)
+local third=label(3)
+assert(second:GetAlpha()==mid and third:GetAlpha()<mid)
+step(0.12)
+assert(second:GetAlpha()==1 and third:GetAlpha()<1)
+step(0.06)
+assert(third:GetAlpha()==1 and not next(K.ui.motion.ink))
+local final=grow(4)
+assert(label(1)==first and first:GetAlpha()==1 and label(4):GetAlpha()<1)
+assert(model:Closing({job=42,state="answered",slot=""},true)==42)
+assert(not model:Preview({kind=2,slot="",lead=42,attempt=1,revision=5,clear=true}))
+final.kind="panel"
+WC.Link.Run(final)
+assert(P.HistoryCount()==2 and not K.drafts[""] and K.built.items[1].name=="Open")
+assert(first:GetAlpha()==1 and title:GetAlpha()==1 and offset==17 and LAYOUT_CALLS==layouts)
+step(0.18)
+assert(label(4):GetAlpha()==1 and not next(K.ui.motion.ink))
+
+local function views(n)
+    local spec={title="Views",views={}}
+    for i=1,n do spec.views[i]={label="View "..i,sections={final.sections[i]}} end
+    P.ShowDraft("",spec)
+    return spec
+end
+views(2)
+pad.move(1,0)
+offset=21
+local page=views(3)
+assert(K.built.viewKey==2 and offset==21)
+page.kind="panel"
+WC.Link.Run(page)
+assert(K.built.viewKey==2 and offset==21 and P.HistoryCount()==3)
 """
 
 TESTS = r"""
@@ -2494,7 +2561,10 @@ def main():
         assert len(page["items"]) == 2
         assert page["items"][1].dest.to == "npc:11735" and page["items"][2].dest.to == "item:8170"
     for mouse in ("false", "true"):
-        panel_runtime().execute("MOUSE="+mouse+"\n"+DRAFTS)
+        drafts = panel_runtime()
+        with open(os.path.join(AGENT, "JobsModel.lua"), encoding="utf-8") as model:
+            drafts.execute(model.read())
+        drafts.execute("MOUSE="+mouse+"\n"+DRAFTS)
     out = lua.execute(TESTS)
     assert out == "ok", f"unexpected result: {out}"
     test_errands_in_panel()

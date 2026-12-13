@@ -293,9 +293,7 @@ impl Response {
             *self = if first == '{' { Self::Answer(Say::default()) } else { Self::Commentary(String::new()) };
         }
         match self {
-            Self::Answer(say) => if let Ok((draft, omitted)) = say.feed(text.as_bytes()) {
-                return progress(Progress::Draft(draft, omitted));
-            },
+            Self::Answer(say) => if say.feed(text.as_bytes(), progress).is_ok() { return },
             Self::Commentary(buf) if !text.contains(['{', '}', '[', ']', '"', '\u{60}']) => {
                 super::append(buf, text);
                 return progress(Progress::Commentary(buf));
@@ -466,6 +464,19 @@ mod tests {
     }
 
     #[test]
+    fn streams_sections_before_say_and_commits_the_same_page() {
+        use super::super::tests::{PANEL_FIRST, PANEL_REST, assert_panel_streaming};
+        let text = format!("{PANEL_FIRST}{PANEL_REST}");
+        let answer: Value = serde_json::from_str(&text).unwrap();
+        let step = |state, s: &str| json!({"event":"step_update","step_update":{"conversation_id":"t",
+            "step_index":1,"step_type":"agent_response","state":state,"text_delta":s}});
+        assert_panel_streaming(&Agy, vec![
+            step("ACTIVE", PANEL_FIRST), step("ACTIVE", PANEL_REST), step("DONE", &text),
+            json!({"event":"result","result":{"conversation_id":"t","status":"SUCCESS","structured_output":answer}}),
+        ]);
+    }
+
+    #[test]
     fn agy_pairs_by_thread_and_step_and_reads_completed_responses() {
         let v = crate::agent::progress::replay(Agy.stream(), include_str!("agy/command_answer.jsonl"));
         assert_eq!(v[2].detail, "76 tokens");
@@ -613,6 +624,8 @@ const fs = require('fs');
 let stdin = '';
 process.stdin.on('data', d => stdin += d).on('end', () => {
   const argv = process.argv.slice(2);
+  const schema = JSON.parse(fs.readFileSync(argv[argv.indexOf('--json-schema') + 1], 'utf8'));
+  require('node:assert/strict').equal(schema.properties.panel.$ref, '#/$defs/page');
   require('node:assert/strict').equal(process.env.WOW_COMPANION_SLOT, 'l2');
   const at = argv.indexOf('--conversation');
   const id = at < 0 ? 'c-new' : argv[at + 1];

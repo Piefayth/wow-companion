@@ -134,12 +134,9 @@ impl Stream {
                         }
                     }
                     (Block::Answer(say), Some("input_json_delta")) => {
-                        match delta["partial_json"].as_str().ok_or(()).and_then(|s| say.feed(s.as_bytes())) {
-                            Ok((text, omitted)) => {
-                                progress(Progress::Draft(text, omitted));
-                                if let Some(panel) = say.take_panel() { progress(Progress::Panel(panel)); }
-                            }
-                            Err(()) => { self.block = None; progress(Progress::Draft("", false)); }
+                        if delta["partial_json"].as_str().is_none_or(|s| say.feed(s.as_bytes(), progress).is_err()) {
+                            self.block = None;
+                            progress(Progress::Draft("", false));
                         }
                     }
                     (Block::Summary(buf), Some("thinking_delta")) => {
@@ -271,7 +268,7 @@ mod tests {
     use crate::agent::engine::{Answer, DEFAULT, read_stream};
 
     #[test]
-    fn complete_panel_before_step_or_answer_ends() {
+    fn panel_prefixes_before_step_or_answer_ends() {
         use serde_json::json;
         let mut stream = Stream::new();
         let mut panels = Vec::new();
@@ -282,12 +279,14 @@ mod tests {
             _ => {}
         });
         push(json!({"type":"content_block_start","index":1,"content_block":{"type":"tool_use","name":"StructuredOutput"}}));
-        let input = r#"{"say":"hi","other":[{"panel":{"to":"hidden"}}],"steps":[{"panel":{}},{"kind":"panel","panel":{"to":"item:1","title":"a}b"}"#;
+        let input = r#"{"panel":{"sections":[{"kind":"map","map":1}]},"say":"hi","other":[{"panel":{"to":"hidden"}}],"steps":[{"panel":{}},{"kind":"panel","panel":{"to":"item:1","title":"a}b"}"#;
         for c in input.chars() {
             push(json!({"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":c.to_string()}}));
         }
         assert_eq!(text, "hi");
-        assert_eq!(panels, [crate::agent::panel::draft(&json!({"to":"item:1","title":"a}b"})).unwrap()]);
+        assert_eq!(panels, [
+            json!({"sections":[{"kind":"map","map":1}]}), json!({"to":"item:1"}), json!({"to":"item:1","title":"a}b"})
+        ].map(|v| crate::agent::panel::draft(&v).unwrap()));
     }
 
     #[test]

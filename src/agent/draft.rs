@@ -1,9 +1,12 @@
-//! Explicit previews go to the owning run, never directly to the font bank.
-//! A Chat append operates on the last submitted snapshot, even between polls.
-use std::{env, fs, io::{self, Read}, path::Path};
+//! Explicit previews belong to one launch. Only the running companion publishes them.
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::{Map, Value, json};
+use std::{env, fs, io::{self, Read}, path::{Path, PathBuf}};
 use crate::stream::{PREVIEW, clip};
+use super::panel;
 pub(crate) use Kind::*;
 
+#[derive(Clone, Copy)]
 pub(crate) enum Kind { Chat, Panel }
 pub(crate) const LAUNCH: &str = "WOW_COMPANION_LAUNCH";
 
@@ -11,21 +14,66 @@ pub(crate) fn launch(slot: &str, job: u64, attempt: u32) -> String {
     format!("{slot}:{job}:{attempt}")
 }
 
-pub(crate) fn command(args: &[String], kind: Kind) -> Option<io::Result<()>> {
-    let (name, args) = args.split_first()?;
-    let mut file = None;
-    let mut append = false;
-    let clear = matches!(args, [op] if op == "--clear");
-    if !clear {
+#[derive(Default)]
+struct Edit<'a> {
+    file: Option<&'a str>,
+    append: bool,
+    clear: bool,
+    headers: Map<String, Value>,
+}
+
+impl<'a> Edit<'a> {
+    fn parse(kind: Kind, args: &'a [String]) -> Option<Self> {
+        let mut edit = Self::default();
+        if matches!(args, [op] if op == "--clear") {
+            edit.clear = true;
+            return Some(edit)
+        }
         let mut args = args.iter();
         while let Some(arg) = args.next() {
-            match arg.as_str() {
-                "--file" if file.is_none() => file = Some(args.next()?),
-                "--append" if matches!(kind, Chat) && !append => append = true,
+            match (kind, arg.as_str()) {
+                (_, "--file") if edit.file.is_none() => edit.file = Some(args.next()?),
+                (Chat, "--append") | (Panel, "--add") if !edit.append => edit.append = true,
+                (Panel, "--title" | "--lead" | "--to" | "--part") => {
+                    if edit.headers.insert(arg[2..].into(), Value::String(args.next()?.clone())).is_some() { return None }
+                }
                 _ => return None,
             }
         }
+        if !edit.headers.is_empty() && !edit.append && edit.file.is_some() { return None }
+        Some(edit)
     }
+
+    fn submit(self, kind: Kind, file: &Draft, stdin: &mut dyn Read) -> io::Result<()> {
+        let mut source = self.file.map(fs::File::open).transpose()?;
+        let input: &mut dyn Read = match &mut source { Some(f) => f, None => stdin };
+        match kind {
+            Chat => file.chat(if self.clear { None } else { Some(input) }, self.append),
+            Panel if self.clear => file.replace_panel(None),
+            Panel if !self.append && self.headers.is_empty() => file.replace_panel(Some(read_json(input)?)),
+            Panel => {
+                let sections = if self.append {
+                    match read_json(input)? {
+                        Value::Array(items) if !items.is_empty() => items,
+                        item @ Value::Object(_) => vec![item],
+                        _ => return Err(io::Error::other("--add expects a section object or a nonempty array of sections")),
+                    }
+                } else { Vec::new() };
+                file.update(|mut page: Value| {
+                    if page.is_null() { page = json!({}); }
+                    page.as_object_mut().ok_or_else(|| io::Error::other("expected a panel object"))?.extend(self.headers);
+                    if !sections.is_empty() { panel::items(&mut page, "sections")?.extend(sections); }
+                    panel::draft(&page)?;
+                    Ok(page)
+                })
+            }
+        }
+    }
+}
+
+pub(crate) fn command(args: &[String], kind: Kind) -> Option<io::Result<()>> {
+    let (name, args) = args.split_first()?;
+    let edit = Edit::parse(kind, args)?;
     Some((|| {
         let slot = crate::typed::conversation(name).ok_or_else(|| io::Error::other("unknown conversation"))?;
         let (job, attempt) = crate::ledger::on_disk()?.leader(slot)
@@ -39,14 +87,15 @@ pub(crate) fn command(args: &[String], kind: Kind) -> Option<io::Result<()>> {
             return Err(io::Error::other("draft must belong to this running launch"));
         }
         let dir = crate::runs::folder(job)?;
-        let submit = |input: Option<&mut dyn Read>| match kind {
-            Chat => write(&dir, slot, job, attempt, input, append),
-            Panel => super::panel::write(&dir, slot, job, attempt, input),
-        };
-        if clear { submit(None) }
-        else if let Some(path) = file { submit(Some(&mut fs::File::open(path)?)) }
-        else { submit(Some(&mut io::stdin().lock())) }
+        edit.submit(kind, &kind.file(&dir, slot, job, attempt), &mut io::stdin().lock())
     })())
+}
+
+fn read_json(input: &mut dyn Read) -> io::Result<Value> {
+    let mut bytes = Vec::new();
+    input.take(panel::INPUT_LIMIT as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > panel::INPUT_LIMIT { return Err(io::Error::other("panel JSON exceeds 64 KiB")) }
+    Ok(serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))?)
 }
 
 const TOO_LONG: &str = "Chat draft exceeds 16 KiB";
@@ -60,61 +109,143 @@ fn text(input: &mut dyn Read) -> io::Result<String> {
     Ok(body)
 }
 
-fn read(path: &Path, slot: &str, job: u64, attempt: u32) -> io::Result<(u32, String)> {
-    let file = fs::File::open(path)?;
-    // Normalized text can at most double when JSON-escaped.
-    let (s, j, a, serial, body): (String, u64, u32, u32, String) =
-        serde_json::from_reader(io::BufReader::new(file.take((2 * PREVIEW + 128) as u64)))?;
-    if (s.as_str(), j, a) != (slot, job, attempt) || serial == 0
-        || body.len() > PREVIEW || body.chars().any(|c| c.is_control() && c != '\n') {
-        return Err(io::Error::other("invalid Chat draft for this launch"));
+pub(super) struct Draft {
+    file: PathBuf,
+    launch: String,
+}
+
+impl Kind {
+    pub(super) fn file(self, dir: &Path, slot: &str, job: u64, attempt: u32) -> Draft {
+        let name = match self { Chat => "chat", Panel => "panel" };
+        Draft { file: dir.join(format!("{name}-{attempt}.json")), launch: launch(slot, job, attempt) }
     }
-    Ok((serial, body))
 }
 
-pub(super) fn write(dir: &Path, slot: &str, job: u64, attempt: u32, input: Option<&mut dyn Read>, append: bool) -> io::Result<()> {
-    let update = input.map(text).transpose()?.unwrap_or_default();
-    let file = dir.join(format!("chat-{attempt}.json"));
-    // Serialize read-modify-replace across CLI processes. No lock while
-    // reading stdin; the companion only renames a complete snapshot.
-    let lock = fs::File::options().create(true).write(true).truncate(false).open(file.with_extension("lock"))?;
-    lock.lock()?;
-    let previous = match read(&file, slot, job, attempt) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => read(&file.with_extension("claimed"), slot, job, attempt),
-        other => other,
-    };
-    let (serial, mut body) = match previous {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => (0, String::new()),
-        other => other?,
-    };
-    if !append { body.clear() }
-    if body.len() + update.len() > PREVIEW { return Err(io::Error::other(TOO_LONG)) }
-    body.push_str(&update);
-    let next = serial.checked_add(1).ok_or_else(|| io::Error::other("Chat revisions exhausted"))?;
-    wow_companion_settings::replace_file(file, serde_json::to_vec(&(slot, job, attempt, next, body))?)
+impl Draft {
+    fn read<T: DeserializeOwned>(&self, path: &Path) -> io::Result<(u32, T)> {
+        let file = fs::File::open(path)?;
+        let (owner, serial, body): (String, u32, T) =
+            serde_json::from_reader(io::BufReader::new(file.take((panel::INPUT_LIMIT + 128) as u64)))?;
+        if owner != self.launch || serial == 0 {
+            return Err(io::Error::other("invalid draft for this launch"));
+        }
+        Ok((serial, body))
+    }
+
+    // Only writers lock. The reader atomically claims a complete snapshot
+    // and retains it as the base for the next edit, even across takeover.
+    fn update<T: Default + DeserializeOwned + Serialize>(&self, merge: impl FnOnce(T) -> io::Result<T>) -> io::Result<()> {
+        let lock = fs::File::options().create(true).write(true).truncate(false).open(self.file.with_extension("lock"))?;
+        lock.lock()?;
+        let missing = |e: &io::Error| e.kind() == io::ErrorKind::NotFound;
+        let previous = match self.read(&self.file) {
+            Err(e) if missing(&e) => self.read(&self.file.with_extension("claimed")),
+            other => other,
+        };
+        let (serial, body) = match previous {
+            Err(e) if missing(&e) => (0, T::default()),
+            other => other?,
+        };
+        let next = serial.checked_add(1).ok_or_else(|| io::Error::other("draft revisions exhausted"))?;
+        let body = merge(body)?;
+        let bytes = serde_json::to_vec(&(&self.launch, next, body))?;
+        if bytes.len() > panel::INPUT_LIMIT + 128 { return Err(io::Error::other("draft snapshot exceeds 64 KiB")) }
+        wow_companion_settings::replace_file(&self.file, bytes)
+    }
+
+    fn take<T: DeserializeOwned>(&self, restore: bool) -> Option<(u32, T)> {
+        let claimed = self.file.with_extension("claimed");
+        if !restore { fs::rename(&self.file, &claimed).ok()?; }
+        self.read(&claimed).ok()
+    }
+
+    pub(super) fn chat(&self, input: Option<&mut dyn Read>, append: bool) -> io::Result<()> {
+        let update = input.map(text).transpose()?.unwrap_or_default();
+        self.update(|mut body: String| {
+            if !append { body.clear() }
+            if body.len() + update.len() > PREVIEW { return Err(io::Error::other(TOO_LONG)) }
+            body.push_str(&update);
+            Ok(body)
+        })
+    }
+
+    pub(super) fn take_chat(&self, restore: bool) -> Option<(u32, String)> {
+        self.take::<String>(restore).filter(|(_, body)| body.len() <= PREVIEW && !body.chars().any(|c| c.is_control() && c != '\n'))
+    }
+
+    pub(super) fn replace_panel(&self, page: Option<Value>) -> io::Result<()> {
+        if let Some(value) = &page { panel::draft(value)?; }
+        self.update(|_| Ok(page.unwrap_or_default()))
+    }
+
+    pub(super) fn take_panel(&self, restore: bool) -> Option<Vec<u8>> {
+        let (_, value) = self.take::<Value>(restore)?;
+        if value.is_null() { Some(Vec::new()) } else { panel::draft(&value).ok() }
+    }
 }
 
-pub(super) fn take(dir: &Path, slot: &str, job: u64, attempt: u32, restore: bool) -> Option<(u32, String)> {
-    let file = dir.join(format!("chat-{attempt}.json"));
-    let claimed = file.with_extension("claimed");
-    // Keep the latest snapshot for appends, continuation and takeover.
-    if !restore { fs::rename(file, &claimed).ok()?; }
-    read(&claimed, slot, job, attempt).ok()
+#[test]
+fn panel_edits_share_the_claimed_base_and_fail_atomically() {
+    let dir = crate::stream::fixtures().join(format!("panel-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let file = Panel.file(&dir, "l1", 42, 3);
+    let put = |args: &[&str], input: &str| {
+        let args: Vec<_> = args.iter().map(|s| s.to_string()).collect();
+        Edit::parse(Panel, &args).unwrap().submit(Panel, &file, &mut input.as_bytes())
+    };
+    let check = |value: &Value| {
+        assert_eq!(file.take_panel(false), Some(panel::draft(value).unwrap()));
+        assert_eq!(file.take_panel(false), None);
+    };
+    assert!(put(&["--title","Empty"], "").is_err());
+    put(&["--title","First","--add"], r#"{"kind":"map","map":1}"#).unwrap();
+    check(&json!({"title":"First","sections":[{"kind":"map","map":1}]}));
+    put(&["--add"], r#"[{"kind":"map","map":2},{"kind":"page","to":"item:3"}]"#).unwrap();
+    put(&["--lead","News","--title","Second","--to","item:1","--part","Vendors"], "").unwrap();
+    let mut page = json!({"title":"Second","lead":"News","to":"item:1","part":"Vendors",
+        "sections":[{"kind":"map","map":1},{"kind":"map","map":2},{"kind":"page","to":"item:3"}]});
+    assert!(put(&["--add","--title","Lost"], r#"[{"kind":"map","map":0},{"kind":"bogus"}]"#)
+        .unwrap_err().to_string().contains("bogus"));
+    assert!(put(&["--add"], "[]").is_err());
+    assert!(put(&[], "null").is_err());
+    assert!(put(&[], &" ".repeat(panel::INPUT_LIMIT+1)).is_err());
+    assert_eq!(put(&["--add"], &json!({"kind":"page","to":"x".repeat(crate::stream::PANEL)}).to_string())
+        .unwrap_err().kind(), io::ErrorKind::FileTooLarge);
+    check(&page);
+    for other in [Panel.file(&dir, "l2", 42, 3), Panel.file(&dir, "l1", 43, 3), Panel.file(&dir, "l1", 42, 4)] {
+        assert!(other.take_panel(true).is_none());
+    }
+    let path = dir.join("section.json");
+    fs::write(&path, r#"{"kind":"map","map":4}"#).unwrap();
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| put(&["--add","--file",path.to_str().unwrap()], "").unwrap());
+        }
+    });
+    for _ in 0..4 { page["sections"].as_array_mut().unwrap().push(json!({"kind":"map","map":4})); }
+    check(&page);
+    put(&[], r#"{"to":"item:5"}"#).unwrap();
+    check(&json!({"to":"item:5"}));
+    put(&["--clear"], "").unwrap();
+    assert_eq!(file.take_panel(false), Some(vec![]));
+    put(&["--to","item:6"], "").unwrap();
+    check(&json!({"to":"item:6"}));
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn atomic_appends_and_launch_boundaries() {
     let dir = crate::stream::fixtures().join(format!("chat-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
-    let put = |mut bytes: &[u8], append| write(&dir, "l2", 42, 3, Some(&mut bytes), append);
-    let get = || take(&dir, "l2", 42, 3, false);
+    let put = |mut bytes: &[u8], append| Chat.file(&dir, "l2", 42, 3).chat(Some(&mut bytes), append);
+    let get = || Chat.file(&dir, "l2", 42, 3).take_chat(false);
     put("\u{feff}a\r\n🚀".as_bytes(), false).unwrap();
     put(b"\t\0b", true).unwrap();
-    assert!(take(&dir, "l2", 42, 4, false).is_none());
+    assert!(Chat.file(&dir, "l2", 42, 4).take_chat(false).is_none());
     assert_eq!(get(), Some((2, "a\n🚀  b".into())));
     assert_eq!(get(), None);
-    assert!(take(&dir, "l1", 42, 3, true).is_none());
-    assert!(take(&dir, "l2", 43, 3, true).is_none());
+    assert!(Chat.file(&dir, "l1", 42, 3).take_chat(true).is_none());
+    assert!(Chat.file(&dir, "l2", 43, 3).take_chat(true).is_none());
     std::thread::scope(|s| {
         for _ in 0..4 { s.spawn(|| put(b"!", true).unwrap()); }
     });
@@ -125,7 +256,7 @@ fn atomic_appends_and_launch_boundaries() {
     assert!(put(&[0xff], false).is_err());
     assert!(put(&vec![b'x'; PREVIEW + 1], false).is_err());
     assert_eq!(get(), Some((7, full)));
-    write(&dir, "l2", 42, 3, None, false).unwrap();
+    Chat.file(&dir, "l2", 42, 3).chat(None, false).unwrap();
     assert_eq!(get(), Some((8, String::new())));
     put(b"fresh", true).unwrap();
     assert_eq!(get(), Some((9, "fresh".into())));
