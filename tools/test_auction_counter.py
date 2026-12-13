@@ -181,8 +181,17 @@ tool:Draw()
 pad.move(0, 1) -- down to Sell
 out.selling_prompt = prompt("PAD1")
 pad.crossDown()
--- the row the cursor lands on reads its listings live (touchSell): its Post waits on the answer
-if LOOK_ANSWER then LOOK_ANSWER() end
+-- Revisit with another read in flight, all in one second.
+local function settleSell()
+	for _ = 1, 3 do
+		if not LOOK_ANSWER then return end
+		LOOK_ANSWER()
+		tool:Draw()
+	end
+	assert(not LOOK_ANSWER, "redrawing retriggered the selection")
+end
+LOOK = { id = 4234, full = true, rows = { {each=179,units=12}, {each=185,units=20}, {each=186,units=40} } }
+settleSell()
 tool:Draw()
 out.trail = header()
 out.back = prompt("PAD2")
@@ -204,6 +213,22 @@ out.up = WC.AuctionAsking("4234")
 pad.move(-1, 0)
 pad.move(-1, 0)
 out.down = WC.AuctionAsking("4234")
+do
+	local old, said = tool.Lines
+	tool.Lines = function(self, lines) said = lines; return old(self, lines) end
+	tool.chosen = "sell:2318"; tool:Draw()
+	assert(LOOKING == 2318)
+	tool.chosen = "sell:4234"; tool:Draw()
+	assert(LOOKING == 2318 and not PRESS_KIND() and said[1].value == "reading")
+	assert(not tool:Chosen().step, "queued row could step through the previous prices")
+	for _, line in ipairs(said) do assert(not line.pick, "queued row leaked old listing") end
+	LOOK_ANSWER(); tool:Draw()
+	assert(LOOKING == 4234 and not PRESS_KIND())
+	LOOK = {id=4234,full=true,rows={{each=213,units=4}}}
+	settleSell()
+	assert(said[1].value == "live" and said[3].text == "213c" and said[3].count == "x4")
+	tool.Lines, LOOK = old, nil
+end
 -- one cursor: choose the second row, then it leaves
 pad.move(0, 1)
 out.chosen_before = tool.chosen
@@ -343,7 +368,7 @@ do
 	tool:Home()
 	tool:Push(tool.items[2].dest.place)
 	tool.chosen = "sell:g1"
-	tool:Draw()
+	tool:Draw(); settleSell()
 	pad.menu()[1][2]()
 	local keys = {}
 	for _, it in ipairs(tool.fields) do keys[#keys + 1] = it.key end
@@ -368,7 +393,7 @@ do
 	tool:Home()
 	tool:Push(tool.items[2].dest.place)
 	tool.chosen = "sell:4234"
-	tool:Draw()
+	tool:Draw(); settleSell()
 	pad.menu()[1][2]()
 end
 out.sell_first = tool.formChosen
@@ -470,7 +495,9 @@ do
 	local real, said = tool.Lines, nil
 	tool.Lines = function(self, lines) said = lines return real(self, lines) end
 	tool.chosen = "sell:9999:1001"
-	tool:Draw()
+	LOOK = { id=9999,full=true,rows={{each=95,units=1},{each=110,units=1}} }
+	tool:Draw(); settleSell()
+	LOOK = nil
 	tool.Lines = real
 	local t = {}
 	for _, l in ipairs(said or {}) do if l.count and l.count ~= "yours" then t[#t + 1] = l.text .. l.count end end
@@ -478,7 +505,7 @@ do
 	PLAN[#PLAN] = nil
 end
 tool.chosen = "sell:77"
-tool:Draw()
+tool:Draw(); settleSell()
 out.unpriced_button = PRESS_KIND()
 pad.crossDown()
 out.unpriced_trail = header()
@@ -658,7 +685,8 @@ LOOK = { id = 9999, commodity = false, rows = { { each = 95, units = 3, auctionI
 	{ each = 110, units = 1, auctionID = 502, link = "cinch-bear", left = 2 } },
 	bids = { { auctionID = 601, minBid = 50, bid = 45, units = 1, left = 2, link = "cinch-owl" } } }
 tool:Push(WC.AuctionBuying.BuyPlace(9999))
-ANSWER_ITEM(9999)
+assert(#tool.items==0, "cached auctions leaked on entry")
+ANSWER_ITEM(9999); tool:Draw()
 out.gear_rows = rows()
 out.gear_tip = ITEM()
 -- one name: the panel's item block names the item, no line of the panel names it again (a shelf's
@@ -721,6 +749,7 @@ do
 	LOOK = { id = 8888, commodity = false, rows = { { each = 70, units = 5, auctionID = 801, link = "knapsack", left = 2, owner = "Gretatty", owners = 4 },
 		{ each = 75, units = 1, auctionID = 802, link = "knapsack", left = 2 } }, bids = {} }
 	tool:Push(WC.AuctionBuying.BuyPlace(8888))
+	ANSWER_ITEM(8888); tool:Draw()
 	local place, before = tool:Top(), rows()
 	tool.chosen = "listing:801"
 	tool:Draw()
@@ -738,10 +767,9 @@ do
 	RECORD = nil
 	-- the new look in: its listings again, the one bought gone
 	LOOK = { id = 8888, commodity = false, rows = { { each = 75, units = 1, auctionID = 802, link = "knapsack", left = 2 } }, bids = {} }
-	tool:Draw()
+	ANSWER_ITEM(8888); tool:Draw()
 	out.bag_read_again = rows()
-	-- a look aged out under a hold (the page open a minute): the listings stand while the house is read
-	-- again, and the release buys the listing held; that read giving nothing, the read's prices
+	-- Expiry under a hold removes listings and disarms the press.
 	tool.chosen = "listing:802"
 	tool:Draw()
 	local n = #PRESSED
@@ -752,14 +780,15 @@ do
 	CROSS_UP()
 	out.bag_aged = ("%s, %d purchases"):format(rows(), #PRESSED - n)
 	FAILED = { [8888] = { why = "no answer" } }
-	tool:Draw()
+	ANSWER_ITEM(8888); tool:Draw()
+	assert(place.empty == "No answer")
 	out.bag_aged = out.bag_aged .. ", no answer: " .. rows()
 	FAILED = nil
-	ANSWER_ITEM(8888)
-	-- what the game has not said yet is never drawn as a commodity: the read's prices, no press
+	-- An unknown classification never falls back to the scan.
 	KIND[8888] = "unknown"
 	tool:Draw()
 	out.bag_unknown = rows()
+	ANSWER_ITEM(8888)
 	KIND[8888] = false
 	LOOK, STALED = look0, nil
 	tool:Pop()
@@ -829,13 +858,15 @@ do
 		local looks1 = #ASKED_LOOKS
 		tool:Draw()
 		tool:Draw()
-		for _, it in ipairs(tool.fields) do if it.key == "place" then row = it end end
-		local drawn = #ASKED_LOOKS - looks1
+		assert(not tool.fields and #tool.items == 0 and not PRESS_KIND(), "failed refresh left a bid offer")
+		local drawn, empty = #ASKED_LOOKS - looks1, tool:Top().empty
 		local refresh = pad.menu()[1]
 		refresh[2]()
-		out.bid_unanswered = ("%s, %d asked by draws, %d by %s"):format(tostring(WC.Row.Cant(row)), drawn, #ASKED_LOOKS - looks1 - drawn, refresh[1])
+		out.bid_unanswered = ("%s, %d asked by draws, %d by %s"):format(empty, drawn, #ASKED_LOOKS - looks1 - drawn, refresh[1])
 		FAILED = nil
 		NOT_LISTED = nil
+		ANSWER_ITEM(9999)
+		tool.chosen = "bid:601"; tool:Draw(); pad.crossDown()
 		tool:Draw()
 	end
 	-- the high bid already yours, or a least bid of none: no bid (Blizzard's own rule)
@@ -848,11 +879,11 @@ do
 	tool:Draw()
 	out.bid_none = tostring(tool.formList:RowOf("place").dim)
 	LOOK.bids[1].minBid = 50
-	-- the house read again: the auction as last read kept, never "gone"; a fresh look without it, gone
+	-- An expired auction cannot keep a bid form open.
 	local kept = LOOK
 	LOOK = nil
 	tool:Draw()
-	out.bid_kept = #tool.fields
+	assert(not tool.fields and #tool.items == 0 and not PRESS_KIND())
 	LOOK = kept
 	ANSWER_ITEM(9999)
 	local bids = LOOK.bids
@@ -873,17 +904,19 @@ do
 	out.listing_no_bid = pad.menu()[1][1]
 	LOOK.rows[2].minBid = nil
 end
--- Refresh in More asks again without discarding the listings.
+-- Refresh in More clears listings until the new answer.
 local refresh = pad.menu()[1]
 out.refresh_words = refresh[1]
 local looked = #ASKED_LOOKS
 refresh[2]()
 out.refreshed = ("%s %s"):format(tostring(STALED), tostring(#ASKED_LOOKS > looked and ASKED_LOOKS[#ASKED_LOOKS]))
-out.refresh_kept = rows()
+tool:Draw()
+assert(#tool.items == 0 and not PRESS_KIND())
 LOOKING = 9999
 tool:Draw()
 out.refresh_band = select(2, tool:Top().head(tool))
 LOOKING = nil
+ANSWER_ITEM(9999)
 OPEN = nil
 tool:Draw()
 out.refresh_away = tool:Top().square == nil
@@ -1411,7 +1444,7 @@ LISTINGS = nil
 for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
 tool:Home()
 -- Posts at the house: the listing beside the rows (lit, or under the pointer) has its item's exact
--- version looked at, one look at a time; the last read stands and its label (ON THE HOUSE) says reading
+-- version looked at, one look at a time; the previous prices clear while reading
 -- until the answer replaces it, never the band; a look that read nothing is asked again only by square;
 -- away, none
 do
@@ -1446,6 +1479,7 @@ do
 	tool.chosen = "auction:8"
 	tool:Draw()
 	tool.chosen = "auction:7"
+	tool:Draw()
 	out.posts_one_out = table.concat(ASKED_LOOKS, ",")
 	LOOK = { id = "4234:7", full = true, rows = { { each = 180, units = 5 } } }
 	if LOOK_ANSWER then LOOK_ANSWER() end
@@ -1643,6 +1677,9 @@ out.house_items = rows()
 local said
 for _, it in ipairs(tool.items) do if it.key == "item:2318" then said = it.detail .. " " .. it.right end end
 out.house_said = said
+BROWSED[2318] = { up = 2, low = 98, at = 1 }
+for _, fn in ipairs(BUS.AH_BROWSED or {}) do fn() end
+assert(WC.AuctionBuying.cat.items[2318].low == 98, "second browse in the same second ignored")
 BROWSED[5555], BROWSED[2318] = nil, nil
 tool:Home()
 -- the mailbox's doors: away Inbox opens to read (normal stop), Send can do nothing (dim, no go);
@@ -1703,33 +1740,21 @@ tool:Home()
 tool:Push(WC.AuctionBuying.BuyPlace(4234))
 out.away_buy = prompt("PAD1")
 out.away_buy_page = tool:Top().id
--- at the house before its look a gear item's rows are the read's versions, each its own version's tooltip
+-- Only returned variants can be selected.
 OPEN = "Horde"
-local lookWas = LOOK
 LOOK = nil
 tool:Home()
 tool:Push(WC.AuctionBuying.BuyPlace(9999))
-local versions=rowOf("versions")
-out.version_level=table.concat(versions.choices.names,",")
-tool.chosen="versions"; tool:Draw()
-pad.move(1,0)
-local prices,vtips={},{}
-for _,it in ipairs(tool.items) do
-	if it.key~="versions" then
-		prices[#prices+1]=it.name.."x"..tostring(it.right)
-		vtips[#vtips+1]=it.tip
-	end
-end
-out.version_prices=rowOf("versions").right.."|"..table.concat(prices,",")
-out.version_tips=table.concat(vtips,",")
+assert(#tool.items == 0 and tool:Top().empty == "Reading listings")
+ANSWER_ITEM(9999)
 tool:Pop()
-LOOK = lookWas
 -- live: a look's listings grouped by their versions the same way, each version's listings its own
 LOOK = { id = 9999, commodity = false, rows = {
 	{ each = 95, units = 1, auctionID = 701, link = "item:9999::::::::60:1484:::1:1001:::::", left = 2 },
 	{ each = 99, units = 1, auctionID = 702, link = "item:9999::::::::60:1484:::1:1002:::::", left = 2 },
 	{ each = 130, units = 1, auctionID = 703, link = "item:9999::::::::60:1484:::1:1001:::::", left = 2 } }, bids = {} }
 tool:Push(WC.AuctionBuying.BuyPlace(9999))
+ANSWER_ITEM(9999); tool:Draw()
 local lrows = {}
 for _, it in ipairs(tool.items) do lrows[#lrows + 1] = it.key end
 out.live_versions = table.concat(lrows, ",")
@@ -1874,27 +1899,54 @@ local open0 = OPEN
 OPEN = "Horde"
 tool.chosen = "item:4234"
 tool:Draw()
+do
+	local X, old = WC.AuctionBuying, LOOK
+	local function quote() return tool.list:RowOf("item:4234").entry end
+	assert(quote().right == "reading", "Find kept the scan during a search")
+	LOOK = { id=4234, commodity=true, full=true, total=8, rows={{each=270,units=8}} }
+	ANSWER_ITEM(4234); tool:Draw()
+	assert(quote().right == "270c" and quote().detail == "8 up")
+	local said, lines = nil, tool.Lines
+	tool.Lines = function(_, shown) said = shown end
+	X.Preview(tool, 4234)
+	assert(said[1].value == "live" and said[2].text == "270c   x8")
+	X.StopInspecting()
+	X.Preview(tool, 4234)
+	assert(said[1].value == "reading" and not said[2].text:find("x8"))
+	FAILED = { [4234]={why="no answer"} }
+	ANSWER_ITEM(4234); X.Preview(tool, 4234)
+	assert(said[1].value == "no answer")
+	for _, line in ipairs(said) do assert(not line.text:find(" x"), "timeout displayed scan or old book") end
+	tool.Lines, LOOK, FAILED = lines, old, nil
+	tool.chosen = "find"; tool:Draw()
+	tool.chosen = "item:4234"; tool:Draw()
+	assert(quote().right == "reading")
+end
 tool:Press()
 out.kb_opened_on = tool.chosen
 tool:Pop()
 OPEN = open0
 tool.chosen = "find"
 tool:Draw()
-local b0 = #BROWSES
 -- the window closed with the box up: the box goes with its row
 local shown = PAGE.shown
 PAGE.shown = false
 settle()
 out.kb_gone_with_window = not fb.shown
 PAGE.shown = shown
-pad.crossDown()
+local b0 = #BROWSES
 tool.chosen = "find"
 tool:Draw()
 pad.crossDown()
+assert(fb.shown)
 fb.scripts.OnEnterPressed(fb)
 out.kb_hidden = not fb.shown
 out.kb_asked = #BROWSES - b0 == 1 and tostring(BROWSES[#BROWSES].words) or "none"
 out.kb_kept = WC.AuctionBuying.query
+pad.crossDown()
+assert(fb.shown)
+fb.scripts.OnEnterPressed(fb)
+assert(#BROWSES == b0 + 2 and BROWSES[#BROWSES].words == out.kb_kept, "repeat Find reused its old search")
 local words
 for _, p in ipairs(tool.Prompts()) do if p[1] == "PAD2" then words = p[2] end end
 out.kb_circle_words = words
@@ -2568,7 +2620,7 @@ do
 	local function itemBy(key)
 		for _, it in ipairs(tool.items) do if it.key == key then return it end end
 	end
-	-- the cursor put on a row, the read its selection asked answered (Sell's touchSell)
+	-- the cursor put on a row, the read its selection asked answered
 	local function at(key)
 		tool.chosen = key
 		tool:Draw()
@@ -2698,7 +2750,7 @@ do
 	if heldRow.dim or not WC.Row.Action(held) or held.right ~= "held" then faults[#faults + 1] = "sell: a held-back row is dim, or has no Put back, or no word" end
 	MARKS["2318"] = nil
 	tool.chosen = "sell:4234"
-	tool:Draw()
+	tool:Draw(); settleSell()
 	pad.menu()[1][2]()
 	CANT.post = "Gold"
 	at("sell:4234")
@@ -2722,6 +2774,7 @@ do
 	LOOK = { id = 4234, commodity = true, rows = { { each = 179, units = 12 }, { each = 185, units = 20 } } }
 	tool:Home()
 	tool:Push(WC.AuctionBuying.BuyPlace(4234))
+	ANSWER_ITEM(4234); tool:Draw()
 	holds("buy, planted", "buy", plant("buy", "Busy"))
 	holds("buy, short of gold", "buy", function() GOLD = 1 end, "Gold", function() GOLD = 100000 end)
 	holds("buy, a post out", "buy", function() POSTING = { link = "L2318", state = "sent" } end, "Busy", function() POSTING = nil end)
@@ -2742,6 +2795,7 @@ do
 			{ minBid = 60, auctionID = 602, link = "cinch-monkey", left = 2 } } }
 	tool:Home()
 	tool:Push(WC.AuctionBuying.BuyPlace(9999))
+	ANSWER_ITEM(9999); tool:Draw()
 	if tool.list:RowOf("bid:601").dim or tool.list:RowOf("bid:601").entry.dest or WC.Row.Cant(tool.list:RowOf("bid:601").entry) ~= "Yours" or not tool.list:RowOf("bid:602").entry.action then
 		faults[#faults + 1] = "bid-only listing: own readable, other accepts a bid"
 	end
@@ -3005,7 +3059,6 @@ local function postButton()
 end
 out.sell_clicks = clickEvery()
 click("sell:2318")
-out.sell_chosen = ("%s %s %s"):format(tool:Top().id, tostring(tool.chosen), verbs())
 local stock = tool.list:RowOf("sell:2318")
 assert(stock.chosen and not stock.chevron:IsShown(), "a selected kind is not lit, or shows a door's chevron")
 stock.scripts.OnDoubleClick(stock, "LeftButton")
@@ -3014,7 +3067,7 @@ local function postOK()
 	local b = postButton()
 	return b and not b.action.disabled and b.action.expect ~= nil
 end
--- selecting a kind reads its listings live (Sell's touchSell): its Post waits on that read
+assert(not postOK(), "queued row allowed the prior price")
 for _ = 1, 3 do
 	if not LOOK_ANSWER then break end
 	LOOK_ANSWER()
@@ -3022,6 +3075,7 @@ for _ = 1, 3 do
 end
 -- the post's terms in the panel: quantity, unit price, duration, deposit and total; the listings under them
 assert(field("units").number and field("price").money and field("length").choices)
+out.sell_chosen = ("%s %s %s"):format(tool:Top().id, tostring(tool.chosen), verbs())
 assert(postOK(), "prepared sale has no Post: " .. verbs())
 local post = postButton()
 local before = #PRESSED
@@ -3121,6 +3175,8 @@ HOVER = nil
 tool:Top().panel = panel
 -- Holding back is a named verb of the kind's, and in its right click's menu
 click("sell:4234")
+assert(not postOK(), "a new selection requires its own price")
+for _ = 1, 3 do if LOOK_ANSWER then LOOK_ANSWER(); tool:Draw() end end
 out.menu_opened = ("%s %s"):format(tool:Top().id, verbs())
 local menu
 MenuUtil = { CreateContextMenu = function(owner, fn) menu = node(); fn(owner, menu) end }
@@ -3168,7 +3224,7 @@ do
 	PLAN = { { key = "9999:1003", id = 9999, link = "item:9999::::::::::::1:1003", name = "Bandit Cinch", q = 1, p = 500, post = true, commodity = false, deposit = 7 } }
 	tool:Home(); click("selling"); click("sell:9999:1003")
 	local use = assert(tool.formList:RowOf("version:1002"))
-	assert(tool.formList:RowOf("version:1001") and use.entry.right == "120c")
+	assert(tool.formList:RowOf("version:1001") and use.entry.right == "Scan: 120c")
 	local n = #PRESSED
 	use:GetScript("OnMouseDown")(use, "LeftButton")
 	use:GetScript("OnClick")(use, "LeftButton")
@@ -3221,6 +3277,7 @@ LOOK = { id = 9999, commodity = false, rows = { { each = 95, units = 3, auctionI
 	{ each = 110, units = 1, auctionID = 502, link = "cinch-bear", left = 2 }, { each = 130, units = 1, auctionID = 503, link = "cinch-owl", left = 2, mine = true } } }
 tool:Home()
 tool:Push(WC.AuctionBuying.BuyPlace(9999))
+ANSWER_ITEM(9999); tool:Draw()
 probe("listing:502"); probe("listing:503")
 local beforeGear = #PRESSED
 click("listing:501")
@@ -3257,6 +3314,7 @@ end
 LOOK = { id = 4234, commodity = true, rows = { { each = 179, units = 12 }, { each = 185, units = 20 } } }
 tool:Home()
 tool:Push(WC.AuctionBuying.BuyPlace(4234))
+ANSWER_ITEM(4234); tool:Draw()
 local beforeBuy = #PRESSED
 click("units")
 out.buy_clicks = #PRESSED - beforeBuy
@@ -3369,7 +3427,7 @@ def main():
     want("beside Posts, too short for every item: what is left out is counted, and still in the total", o["up_cut"], "UP=2760c|1 more")
     want("beside Posts: the table's columns, units left, money right", o["up_cols"], "up< cheaper< each> asking>")
     want("beside Posts: an item a header, each price a banded row under it, the totals apart", o["up_table"],
-         "UP|Heavy Leather=2560c|#[10 12 at scan 180c 1800c]|[4 72 at scan 190c 760c]|_Stranglekelp|#[5 0 at scan 40c 200c]|Total=2760c|SOLD|Heavy Leather|#[2 500c 1000c 950c]")
+         "UP|Heavy Leather=2560c|#[10 Unchecked 180c 1800c]|[4 Unchecked 190c 760c]|_Stranglekelp|#[5 Unchecked 40c 200c]|Total=2760c|SOLD|Heavy Leather|#[2 500c 1000c 950c]")
     want("the Posts door counts what sold", o["yours_door"], "3 up, 1 sold")
     want("Send's door says its draft: none", o["send_door"], "none")
     want("away from a mailbox Send is a dim door saying where it opens", o["send_away"], "At a mailbox true")
@@ -3535,7 +3593,7 @@ def main():
     want("an unpriced kind's run", o["unpriced_label"], "NO PRICE")
     want("an unpriced plain item says nothing of versions", o["unpriced_plain"], "nil")
     want("an unpriced gear version says none of it is up", o["version_row"], "none up")
-    want("its Sell page's Other versions: every other version, each its cheapest", o["version_panel"], "V1001=95c|V1002=120c")
+    want("other versions are scan references, not live listings", o["version_panel"], "V1001=Scan: 95c|V1002=Scan: 120c")
     want("cross on a version prices this one at its cheapest", o["version_priced"], 120)
     want("and goes back to the Sell page", o["version_back"], "sell:9999:1003")
     want("a gear version's ladder: that version's rungs alone", o["version_ladder"], "95cx1,110cx1")
@@ -3657,10 +3715,6 @@ def main():
     want("a gear item's rows are its listings, its bid-only auctions after them", o["gear_rows"], "listing:501,listing:502,bid:601")
     want("a bid-only auction's row: the least next bid, its run labelled", o["bid_row"], "50c|BID ONLY")
     want("away, a Buy page goes back to the Counter", o["away_buy_page"], "counter")
-    want("before its look, each version row's tooltip is that version", o["version_tips"], "item:9999::::::::::::1:1001,item:9999::::::::::::1:1001")
-    want("the Version field lists the names from the scan", o["version_level"],
-         "All versions,V1001,V1002")
-    want("cross on a version: its prices alone, the page named for it", o["version_prices"], "V1001|95cx1,110cx1")
     want("live: the look's listings grouped by version", o["live_versions"], "versions,listing:701,listing:702,listing:703")
     want("live: a version's listings alone, each its own row", o["live_version_rows"], "versions,listing:701,listing:703")
     want("the lit listing's item in the panel is its own link", o["gear_tip"], "cinch-monkey")
@@ -3668,11 +3722,11 @@ def main():
          o["gear_row"], "95c|x3  Grukk +1|Long")
     want("a listing: one held press buys", (o["gear_buy_words"], o["gear_button"]), ("Buy for 95c", "hold"))
     want("a bag's listing held and bought: its listings throughout, never a commodity's Quantity and Buy", o["bag_bought"],
-         "listing:801,listing:802, listing:801,listing:802 then listing 801 70, the same place true, then listing:802,bought reading")
+         "listing:801,listing:802, listing:801,listing:802 then listing 801 70, the same place true, then bought reading")
     want("the house read again: the bag's listings, the bought one gone", o["bag_read_again"], "listing:802")
-    want("a look aged out under a hold: its listings stand, release buys nothing; no answer, the read's prices", o["bag_aged"],
-         "listing:802, 0 purchases, no answer: read:1")
-    want("an item the game has not named a commodity is never drawn as one", o["bag_unknown"], "read:1")
+    want("expired while held: no prices, no purchase, no scan on timeout", o["bag_aged"],
+         ", 0 purchases, no answer: ")
+    want("an item the game has not named a commodity is never drawn as one", o["bag_unknown"], "")
     want("a tap on a listing buys nothing", o["listing_tapped"], 0)
     want("the buy is that very listing", o["pressed_listing"], "listing 501 95")
     want("a posted row named as a row to post is, its price at its right", o["posted"], "Light Leather x3|nil|true|refused")
@@ -3697,7 +3751,6 @@ def main():
     want("the sum set coin by coin: a silver more", o["bid_raised"], "bid 601 150")
     want("the high bid already yours: no bid", o["bid_highest"], "true false")
     want("a least bid of none: no bid", o["bid_none"], "true")
-    want("the house read again: the auction as last read kept", o["bid_kept"], 2)
     want("a fresh look without it: gone", o["bid_gone"], 0)
     want("a listing whose least bid is none has no Bid page", o["listing_no_bid"], "Refresh")
     want("a listing that takes bids: More offers Bid", o["listing_more"], "Bid")
@@ -3707,7 +3760,6 @@ def main():
     want("bid only: its preview says how many", o["bid_preview"], "x3")
     want("square on a Buy page at the house refreshes it", o["refresh_words"], "Refresh")
     want("Refresh asks the house again, dropping nothing", o["refreshed"], "nil 9999")
-    want("the listings stay while the house is asked again", o["refresh_kept"], "listing:501,listing:502,bid:601")
     want("the band says the listings shown are being read again", o["refresh_band"], "reading")
     want("a look that read nothing: the row says so", o["failed_right"], "No answer")
     want("a look that read nothing is not asked again at each draw", o["failed_reasked"], 0)

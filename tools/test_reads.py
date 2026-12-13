@@ -248,6 +248,14 @@ def scenarios():
     each = sorted(l.rows[i + 1].each for i in range(len(l.rows))) if l else []
     check(f"an item's look: a look a version, each read whole, read together ({sent}, {each})", sent.count("SendSearchQuery") == 3
           and sent.count("RequestMoreItemSearchResults") == 1 and each == [1500, 1990, 2099, 3000] and l.full is True)
+    # Another version listed since the last selection; none of the old keys are current.
+    S.m.LookItem(11970, lambda l, why: got.append((l, why)))
+    assert S.m.FreshItem(11970) is None and calls(S)[-1] == "SendBrowseQuery"
+    S.browse(lua.table(lua.table(11970, 1, 840, 8)), True)
+    S.answer("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    S.listings(11970, lua.table(lua.table(840, 8)), True)
+    S.answer("ITEM_SEARCH_RESULTS_UPDATED", lua.table(itemID=11970, itemSuffix=8))
+    assert len(got) == 2 and got[1][0].full and got[1][0].total == 1 and got[1][0].rows[1].each == 840
     # equipment whose name the game has not sent: no browse of a placeholder, no look of its plain
     # version alone; why said
     lua, S = fresh_world()
@@ -280,20 +288,36 @@ def scenarios():
     S.answer("COMMODITY_SEARCH_RESULTS_ADDED", 2672)
     check("ladder: ended once, full", S.ended[n].times == 1 and S.ended[n].look.full is True)
     check("ladder: nothing into a busy throttle", not violations(S))
-    # asked again over a look held: the one held stays whole until the new one ends, then it is the item's
+    # Repeat search in the same second: no previous batch is part of the new request.
     told0 = [S.sent[i + 1] for i in range(len(S.sent))].count("AH_LOOK")
+    S.cached[2672] = True
     n2 = S.look(2672)
+    assert S.lastQuery() == ("RefreshCommoditySearchResults", 2672)
+    assert S.m.Fresh(2672) is None and S.m.Live(2672)[0].rows[1].each == 69
     S.commodity(2672, lua.table(lua.table(70, 3)), False)
     S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 2672)
     S.answer("COMMODITY_SEARCH_RESULTS_ADDED", 2672)
     told1 = [S.sent[i + 1] for i in range(len(S.sent))].count("AH_LOOK")
-    check("again: the look held stands whole while the new one is read", S.m.Fresh(2672).rows[1].each == 69 and told1 == told0
+    check("again: only new batches can appear during a refresh", S.m.Fresh(2672).rows[1].each == 70 and told1 == told0 + 2
           and S.m.Looking(2672))
     S.commodity(2672, lua.table(lua.table(70, 3)), True)
     S.answer("COMMODITY_SEARCH_RESULTS_ADDED", 2672)
     told2 = [S.sent[i + 1] for i in range(len(S.sent))].count("AH_LOOK")
-    check("again: ended, the new look is the item's, the bus told once", S.m.Fresh(2672).rows[1].each == 70 and told2 == told0 + 1
+    check("again: ended, the new look is the item's, one message per batch", S.m.Fresh(2672).rows[1].each == 70 and told2 == told1 + 1
           and S.ended[n2].times == 1 and not S.m.Looking(2672))
+    S.event("AUCTION_HOUSE_CLOSED")
+    S.event("AUCTION_HOUSE_SHOW")
+    assert S.m.FreshItem(2672) is None and S.m.Live(2672)[0].total == 3
+    S.cached["11970:5"] = True
+    S.look(11970, 5)
+    assert S.lastQuery() == ("RefreshItemSearchResults", "11970:5")
+    S.listings(11970, lua.table(lua.table(91, 5), lua.table(50, 7)), True)
+    S.answer("ITEM_SEARCH_RESULTS_UPDATED", lua.table(itemID=11970, itemSuffix=5))
+    assert S.m.Fresh("11970:5").rows[1].each == 91
+    S.look(11970, 5)
+    S.tick(R.ANSWER + 1)
+    assert S.m.Fresh("11970:5") is None and S.m.Failed("11970:5")
+    assert not violations(S)
     # another look asked meanwhile: the deep one ends at the batch it has read, the other goes out
     lua, S = fresh_world()
     n = S.look(2672)

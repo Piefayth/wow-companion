@@ -14,15 +14,15 @@
 --   * only our files ask: every ask here (Look, LookItem, Read, Browse, Bids, Owned) refuses agent
 --     code as its first line (g.agent: Core's WC.AgentCode), whatever table it was reached through; an
 --     agent asks through the channel's `look` message (Trade.lua), a file of ours sending its query.
--- A look is the buy search (SendSearchQuery) of an item key, the one way listings are asked: the item's
+-- A look is the buy search of an item key (Blizzard's refresh when the client holds results): the item's
 -- bare key (every listing of an item of no versions; of a random-suffix item, its plain one alone), or
 -- the exact key of one version (a bag item's, GetItemKeyFromItem: Sell's) for that version's listings.
 -- Each row's link names its version. The sell search Blizzard's Sell tab asks for equipment is never
 -- answered on Forever (measured 2026-12-06, sent both ways: the house took it, no results event came,
 -- its results empty and never whole), so it is never sent.
 -- An item's look (m.LookItem: the Buy page's, a purchase by its ID) is Blizzard's buy flow: each
--- version's key as a browse this visit listed it (a browse row is an item key; equipment not browsed yet
--- is browsed for by its name first), a look of each, read together (m.FreshItem): the bare key's look of
+-- version's key as a browse listed it (equipment is browsed anew by name on each search),
+-- a look of each, read together (m.FreshItem): the bare key's look of
 -- a random-suffix item read its plain version alone (Spinel Ring, 2026-12-06).
 -- The player's bids (m.Bids) are the house's own list of them, Blizzard's Bids tab's one query
 -- (QueryBids), sent through the same pump, one query of ours at a time: the auction IDs given with it
@@ -109,6 +109,7 @@ function R.New(g)
 	local nextOwned    -- number of the queued owned query, shared by its askers
 	local ownedSent, ownedAnswered = 0, 0 -- a timed-out query can still answer after the next send
 	local browsed = {} -- itemID -> { up, low, at } this visit
+	local current = {} -- only results received since this visit's latest request for each key
 	local listed = {}  -- auctionID -> listing terms seen in an item search this visit
 	local browsingItem = {} -- itemID -> { fn ... } while LookItem is browsing equipment versions
 	local moved = -math.huge -- g.clock() when a query of ours last went out or was answered
@@ -121,7 +122,10 @@ function R.New(g)
 		local w = looking[id]
 		if not w then return end
 		looking[id] = nil
-		if l then failed[id] = nil else failed[id] = { why = text, at = g.now() } end
+		if not l then
+			failed[id] = { why = text, at = g.now() }
+			g.send("AH_LOOK", id)
+		end
 		for i = #waiting, 1, -1 do if waiting[i] == id then table.remove(waiting, i) end end
 		for _, fn in ipairs(w.onDone) do
 			local ok, err = pcall(fn, text, l)
@@ -150,12 +154,9 @@ function R.New(g)
 	local function superseded(o)
 		return o and o.look and (not looking[o.look] or looking[o.look].sent ~= o)
 	end
-	-- a look read is the item's look (Fresh, Live), and the bus says AH_LOOK. A look of an item none is
-	-- held for is the item's at each batch, so a page fills batch by batch; one asked again over a look
-	-- held stands aside until it ends, the one held shown whole meanwhile (a page shrank to one batch and
-	-- grew back), m.Looking(id) saying the read is under way
+	-- Keep the last observation for history. Only this request's batches can be current.
 	local function publish(h, id, l)
-		g.looks(h)[id] = l
+		current[id], g.looks(h)[id] = l, l
 		g.send("AH_LOOK", id)
 	end
 	-- a browse ended (whole, unanswered, or refused): what it read joins Browsed() at once, and the bus
@@ -163,6 +164,11 @@ function R.New(g)
 	-- ten loading bars on one shelf, 2026-12-06)
 	local function endBrowse(o)
 		if o.read then
+			-- A complete name search can also lose every version of the requested item.
+			local item = o.browse.item
+			if item and o.full and not o.read[item] then
+				o.read[item] = { up = 0, at = g.now(), keys = {} }
+			end
 			for id, b in pairs(o.read) do
 				b.full = o.full
 				browsed[id] = b
@@ -202,7 +208,6 @@ function R.New(g)
 			if o.look then
 				local w = looking[o.look]
 				local l = w and w.l
-				if l and w.over then publish(g.house(), o.look, l) end
 				endLook(o.look, l and m.LookText(l)
 					or ("LOOK %s: the house did not answer in %d s."):format(tostring(o.look), R.ANSWER), l)
 			elseif o.bids then
@@ -243,7 +248,15 @@ function R.New(g)
 			local w = looking[as]
 			out = { look = as, item = w.item, key = w.key }
 			w.sent = out
-			g.ah.SendSearchQuery(w.key, { { sortOrder = g.order.Price, reverseSort = false } }, true)
+			-- Blizzard_AuctionHouseFrame:RefreshSearchResults, with our exact key and throttle.
+			local info = g.ah.HasSearchResults(w.key) and g.ah.GetItemKeyInfo(w.key)
+			if not info then
+				g.ah.SendSearchQuery(w.key, { { sortOrder = g.order.Price, reverseSort = false } }, true)
+			elseif info.isCommodity then
+				g.ah.RefreshCommoditySearchResults(w.item)
+			else
+				g.ah.RefreshItemSearchResults(w.key)
+			end
 			return sent()
 		end
 		if nextOwned then
@@ -275,7 +288,7 @@ function R.New(g)
 	local function agents() return g.agent ~= nil and g.agent() end
 	local function request(id, key, as, callbacks)
 		local w = { item = id, key = key, onDone = callbacks }
-		looking[as] = w
+		looking[as], current[as], failed[as] = w, nil, nil
 		local function wait()
 			g.after(R.WAIT, function()
 				if looking[as] ~= w or w.sent then return end
@@ -417,8 +430,8 @@ function R.New(g)
 		return out
 	end
 	-- An item's listings now, every version: onDone(look, why) once each version's look has ended, the
-	-- look m.FreshItem's (nil when none read), why the first that read nothing said. Equipment no browse
-	-- has listed is browsed for by its plain name first; one whose name the game has not sent, or whose
+	-- look m.FreshItem's (nil when none read), why the first that read nothing said. Equipment
+	-- is browsed for by its plain name first; one whose name the game has not sent, or whose
 	-- browse was dropped, is not looked at by its bare key alone (that reads its plain version only), and
 	-- says why (m.FailedItem)
 	local itemFailed = {} -- itemID -> { why, at }: why its versions were not looked at
@@ -442,7 +455,7 @@ function R.New(g)
 			end
 		end
 		local info = g.ah.GetItemKeyInfo(g.ah.MakeItemKey(id))
-		if not m.Keys(id) and info and info.isEquipment then
+		if info and info.isEquipment then
 			if browsingItem[id] then
 				browsingItem[id][#browsingItem[id] + 1] = onDone
 				return
@@ -458,7 +471,7 @@ function R.New(g)
 					if not ok then g.fail(err) end
 				end
 			end
-			return m.Browse({ words = named }, function(dropped)
+			return m.Browse({ words = named, item = id }, function(dropped)
 				if browsingItem[id] == waiters then browsingItem[id] = nil end
 				if dropped then return failAll(("LOOK %d: its versions not asked: %s."):format(id, dropped)) end
 				if not g.house() then return failAll(("LOOK %d: the auction house closed first."):format(id)) end
@@ -489,7 +502,8 @@ function R.New(g)
 	-- the item's newest looks within `seconds`, every version's read together as each lands (together;
 	-- partial and not full while a version has none yet), nil while none has
 	function m.FreshItem(id, seconds)
-		local got, missing = {}, itemFailed[id]
+		if browsingItem[id] or itemFailed[id] then return end
+		local got, missing = {}, false
 		for _, v in ipairs(versions(id)) do
 			local l = m.Fresh(v.as, seconds)
 			if l then got[#got + 1] = l else missing = true end
@@ -521,7 +535,7 @@ function R.New(g)
 	function m.Failed(as) return failed[as] end
 	-- whether a look of it is in flight (loading, queued, re-queued, or sent)
 	function m.Looking(as)
-		if as == nil then return next(looking) ~= nil end
+		if as == nil then return next(looking) ~= nil or next(browsingItem) ~= nil end
 		return looking[as] ~= nil
 	end
 	-- whether this visit's item search read that auction (its buyout known as the house holds it now)
@@ -537,7 +551,7 @@ function R.New(g)
 		if not g.house() then return end
 		local looks = g.looks(g.house())
 		for as, l in pairs(looks) do
-			if as == id or type(l) == "table" and l.id == id then looks[as] = nil end
+			if as == id or type(l) == "table" and l.id == id then looks[as], current[as] = nil, nil end
 		end
 		for aid, entry in pairs(listed) do
 			if entry.id == id then listed[aid] = nil end
@@ -550,9 +564,8 @@ function R.New(g)
 	end
 	-- the newest look (as: an item ID, or a version's R.As) at the house open within `seconds` (default R.FRESH)
 	function m.Fresh(as, seconds)
-		if not g.house() or failed[as] then return end
-		local l = g.looks(g.house())[as]
-		if l and l.at <= g.now() and g.now() - l.at <= (seconds or R.FRESH) then return l end
+		local l = current[as]
+		if l and l.house == g.house() and l.at <= g.now() and g.now() - l.at <= (seconds or R.FRESH) then return l end
 	end
 
 	-- what our reads hold of an item at a house (default the one open, else the player's faction's),
@@ -658,9 +671,8 @@ function R.New(g)
 		if units ~= l.total or l.incomplete then l.full, l.total = false, l.total or units end
 		local as = out.look
 		local w = looking[as]
-		if w.over == nil then w.over = g.looks(h)[as] ~= nil end
 		w.l = l
-		if not w.over then publish(h, as, l) end
+		publish(h, as, l)
 		moved = g.clock()
 		w.got = (w.got or 0) + 1
 		-- read on while nothing else of ours waits (the item's own other versions are its: they wait)
@@ -673,7 +685,6 @@ function R.New(g)
 			arm()
 		else
 			out = nil
-			if w.over then publish(h, as, l) end
 			endLook(as, m.LookText(l), l)
 		end
 		pump()
@@ -703,10 +714,12 @@ function R.New(g)
 	-- the game's events; true when the event answered a query of ours
 	function m.Event(event, a)
 		if event == "AUCTION_HOUSE_SHOW" then
+			wipe(current)
 			wipe(browsed)
 			wipe(listed)
 			wipe(browsingItem)
 		elseif event == "AUCTION_HOUSE_CLOSED" then
+			wipe(current)
 			local o, q, b = out, nextBrowse, nextBids
 			ownedAnswered = ownedSent
 			out, nextBrowse, nextBids, nextOwned = nil, nil, nil, nil
