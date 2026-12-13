@@ -462,11 +462,21 @@ function Fmt.placeWords(spots)
 	return ("%s in %s"):format(Fmt.plural(n, "spot", "spots"), s.zone)
 end
 -- the zone a thing was last seen in, and its words: else where others' records put it (a boss's
--- encounters' pull spots), else "no place"
+-- encounters' pull spots), else the reference baseline zone, else "no place"
 function Fmt.lastSeen(e)
 	local at = Fmt.lastMap(e)
 	if at then return at, Fmt.zoneName(at) end
-	return nil, Fmt.placeWords(e.npc and Fmt.bossSpots(e.npc)) or "no place"
+	local boss = Fmt.placeWords(e.npc and Fmt.bossSpots(e.npc))
+	if boss then return nil, boss end
+	local id = e.npc or e.object
+	local b = id and (e.npc and C.Claims.BaselineNpc or C.Claims.BaselineObject)(id)
+	if b then
+		local z = Fmt.referenceZone(b.zone)
+		if z then return tonumber(b.zone), z end
+		local m = b.points and next(b.points)
+		if m then return m, Fmt.zoneName(m) end
+	end
+	return nil, "no place"
 end
 function Fmt.referenceZone(zone)
 	if not zone or zone == "" then return end
