@@ -515,8 +515,6 @@ function R.Context()
 		local npc = unit and R.UnitNpc(unit)
 		if npc then return "npc:" .. npc end
 	end
-	local target = R.UnitNpc("target")
-	if target then return "npc:" .. target end
 end
 
 -- Event arguments and aura fields can independently be hidden, even the unit token.
