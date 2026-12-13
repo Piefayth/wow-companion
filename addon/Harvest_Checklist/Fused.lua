@@ -637,12 +637,62 @@ function F.Ground(npc,ui,facts,m,pace)
 	return locations(base,facts,ui,m,pace).outline
 end
 
+-- Persist only cells that differ from this pack. The open disk's distance
+-- and winner are needed even when a pass did not change the painted ranks.
+function F.PassVersion(base,facts,pace)
+	local map = base.map
+	local hash = C.Sources.Digest
+	local sum = hash(base.data,nil,pace)
+	sum = hash(map.exposure,sum,pace)
+	sum = hash(map.open or "",sum,pace)
+	return table.concat({sum,map.nx,map.ny,map.art or "-",map.protocol or "-",F.PackedThrough(base,facts) or "-"},":")
+end
+function F.PassDelta(base,view,pace)
+	local out = {cursor=view.cursor,epoch=view.epoch,art=view.art,protocol=view.protocol,ranked=view.ranks~=nil}
+	for _,field in ipairs({"E","Y"}) do
+		local rows = {}
+		out[field] = rows
+		for j,row in pairs(view[field]) do
+			local before = base[field][j]
+			if row~=before then
+				local cells = {}
+				for i,v in pairs(row) do if not before or before[i]~=v then cells[i]=v end end
+				for i in pairs(before or {}) do if not row[i] then cells[i]=0 end end
+				if next(cells) then rows[j]=cells end
+			end
+			pace()
+		end
+	end
+	if view.open and view.open~=base.open then
+		out.open = {}
+		for k=1,view.open.n do
+			local c=view.open[k]
+			out.open[k]={key=c.key,d=c.d,w=c.w}
+		end
+	end
+	return out
+end
+function F.Resume(base,delta,pace)
+	local e = copy(base)
+	e.cursor,e.epoch,e.art,e.protocol = delta.cursor,delta.epoch,delta.art,delta.protocol
+	if delta.open then e.open=delta.open e.open.n=#e.open end
+	for _,field in ipairs({"E","Y"}) do
+		e[field] = copy(base[field])
+		for j,cells in pairs(delta[field]) do
+			local row=copy(base[field][j] or {})
+			for i,v in pairs(cells) do row[i]=v>0 and v or nil end
+			e[field][j]=row
+			pace()
+		end
+	end
+	if delta.ranked then F.Rebuild(e,pace) end
+	return e
+end
 function F.MergeLive(base, facts, ui, m, pace, previous)
 	if not facts then return base end
 	pace = pace or noop
 	local through = F.PackedThrough(base,facts)
-	local list = facts.passes[ui] or {}
-	local last = #list
+	local last = facts.passCount[ui] or 0
 	local prior = previous or base
 	local e = copy(prior)
 	local rev = C.Places.EvidenceRev(facts,base.npc,ui)
@@ -654,7 +704,7 @@ function F.MergeLive(base, facts, ui, m, pace, previous)
 	e.rev = rev
 	local dirty, cells = {}, {}
 	for k=(prior.cursor or 0)+1,last do
-		local s = list[k]
+		local s = C.Places.Pass(facts,ui,k)
 		if not through or not s.seq or s.seq>through then
 			if e.E == prior.E then
 				e.E,e.Y = copy(prior.E),copy(prior.Y)

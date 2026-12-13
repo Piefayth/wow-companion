@@ -77,11 +77,8 @@ function T.Facts()
 		scopes = {},   -- scope -> { schema, trust, rounded (its places in whole thousandths), stretch, k (its path points so far), open = { [life:map] =
 		               -- its run's index in the life's runs of this stretch }, ring (its latest plate edges, for bursts), lastMap and
 		               -- lastI (its last path point: its map and index in the map's paths), pending }
-		paths = {},    -- map -> { x, y, sk (scope and stretch), k, ok (trusted), rd (rounded): where the player walked, one
-		               -- array a field (a table a point made the collector's work show in the replay's
-		               -- frames), by = { [square] = { [holidays] = { index, ... } } } (the trusted points whose
-		               -- holidays are known, by the holidays on: T.When's), of = { [stretch] = { index, ... } } };
-		               -- a stretch is one layer and instance between moves
+		paths = {}, walked = {}, -- current tail by map, completed pages by map and offset
+		squares = {}, stretches = {}, -- observation ordinals by square/holiday and stretch
 		holidays = {}, -- the sets of holidays records were written under ({ [eventID] = icon }), each once: a path
 		               -- point's and a shop read's are an index here
 		holidayAt = {}, -- a set's text (its IDs and icons in order) -> its index in holidays
@@ -93,7 +90,7 @@ function T.Facts()
 		reads = {},    -- npc -> { holidays, ... }: the holidays on at each read of its shop whole (an index in
 		               -- holidays; T.When's for a ware)
 		touched = {},  -- npc -> a count of its edges folded (T.Occupancy's answer made again when it grew)
-		passes = {}, passEpoch = 0, -- map -> ordered complete samples, including empty scans
+		passes = {}, passCount = {}, passEpoch = 0, pathRev = {},
 		rev = {},      -- npc:map -> revision and latest located chunk
 	}
 end
@@ -256,8 +253,13 @@ local function runsOf(l, sk)
 	end
 	return r
 end
--- a plate edge in or out (ms the client's clock) of life l: its run opened or closed, and the
--- scope's latest edges checked for a burst
+local PATH_PAGE = 128
+local function page(f,map,i)
+	local tail = f.paths[map]
+	if i>tail.start then return tail end
+	return f.walked[map..":"..(math.floor((i-1)/PATH_PAGE)*PATH_PAGE)]
+end
+-- Count bursts across the current scope's plate edges.
 local function plate(f, sc, l, key, rec)
 	local sk, run = sc.sk, nil
 	if sc.schema >= 29 then
@@ -283,7 +285,10 @@ local function plate(f, sc, l, key, rec)
 	while #ring > 0 and ring[1] < rec.ms - BURST_MS do table.remove(ring, 1) end
 	if #ring >= BURST then
 		-- culling: the path points round it untrusted (T.Occupancy's looks)
-		if sc.lastMap then f.paths[sc.lastMap].ok[sc.lastI] = false end
+		if sc.lastMap then
+			page(f,sc.lastMap,sc.lastI).ok[sc.lastI] = false
+			f.pathRev[sc.lastMap] = f.pathRev[sc.lastMap]+1
+		end
 		sc.pending = true
 	end
 	return true
@@ -503,7 +508,7 @@ local function chance(f, key, set)
 		local P, m = f.paths[map], sizeOf(map)
 		local done = c[map] or { pos = 0, pts = 0 }
 		c[map] = done
-		if P and m and (done.pos < #at.x or done.pts < #P.x) then
+		if P and m and (done.pos < #at.x or done.pts < P.n) then
 			local pos, pts = done.pos, done.pts
 			local away = {} -- holidays (an index in f.holidays) -> whether none of set is among them
 			local rx, ry = Grid.REACH / m.w * 1000, Grid.REACH / m.h * 1000
@@ -516,7 +521,7 @@ local function chance(f, key, set)
 				local bi, bj = math.floor(at.x[q1] / PATH_BUCKET), math.floor(at.y[q1] / PATH_BUCKET)
 				for i = math.floor((bi * PATH_BUCKET - rx) / PATH_BUCKET), math.floor(((bi + 1) * PATH_BUCKET + rx) / PATH_BUCKET) do
 					for j = math.floor((bj * PATH_BUCKET - ry) / PATH_BUCKET), math.floor(((bj + 1) * PATH_BUCKET + ry) / PATH_BUCKET) do
-						for ev, list in pairs(P.by[square(i, j)] or NONE) do
+						for ev, list in pairs(f.squares[map..":"..square(i,j)] or NONE) do
 							local out = away[ev]
 							if out == nil then
 								out = not T.During(set, f.holidays[ev])
@@ -527,11 +532,12 @@ local function chance(f, key, set)
 								local n = list[k]
 								if n <= pts and not fresh then break end
 								-- (a burst after it may have made it untrusted since)
-								if P.ok[n] then
+								local points = page(f,map,n)
+								if points.ok[n] then
 									for k2 = #places, 1, -1 do
 										local q = places[k2]
 										if n <= pts and q <= pos then break end
-										if near(P, n, at, q, m) then
+										if near(points, n, at, q, m) then
 											derived(f).chance[key] = true
 											return true
 										end
@@ -542,7 +548,7 @@ local function chance(f, key, set)
 					end
 				end
 			end
-			done.pos, done.pts = #at.x, #P.x
+			done.pos, done.pts = #at.x, P.n
 		end
 	end
 	return false
@@ -573,7 +579,8 @@ local function holidayOf(f, events)
 	if not i then
 		local copy = {}
 		for id, icon in pairs(events) do copy[id] = icon end
-		i = #f.holidays + 1
+		i = (f.holidayCount or 0) + 1
+		f.holidayCount = i
 		f.holidays[i], f.holidayAt[text] = copy, i
 	end
 	return i
@@ -878,6 +885,12 @@ byKind.dialog = function(f, rec, time, scope, reach)
 	return sight(f, rec.id, rec, 0, T.WINDOW, scope)
 end
 byKind.gossip, byKind.offer, byKind.handin = byKind.dialog, byKind.dialog, byKind.dialog
+-- A cursor addresses an immutable prefix. Appending only opens its tail page.
+local PASS_PAGE = 32
+local function passKey(map,i) return map..":"..math.floor((i-1)/PASS_PAGE) end
+function T.Pass(f,map,i)
+	return f.passes[passKey(map,i)][(i-1)%PASS_PAGE+1]
+end
 local function breakPass(f)
 	f.passEpoch = f.passEpoch + 1
 	f.passBreak = f.seq or false
@@ -897,8 +910,10 @@ local function sample(f, rec, scope)
 	end
 	if f.passMap and (f.passMap ~= rec.map or f.passArt ~= rec.art) then breakPass(f) end
 	f.passMap, f.passArt = rec.map, rec.art
-	local list = f.passes[rec.map] or {}
-	f.passes[rec.map] = list
+	local i = (f.passCount[rec.map] or 0)+1
+	local key = passKey(rec.map,i)
+	local list = f.passes[key] or {}
+	f.passes[key],f.passCount[rec.map] = list,i
 	local s = { x=rec.x, y=rec.y, art=rec.art, epoch=f.passEpoch, seq=f.seq, split=f.passBreak }
 	list[#list+1] = s
 	local seen, rungs = {}, f.rungs[scope] or NONE
@@ -1001,27 +1016,31 @@ byKind.at = function(f, rec, time, scope, reach)
 	end
 	sc.k = sc.k + 1
 	local P = f.paths[rec.map]
-	if not P then
-		P = { x = {}, y = {}, sk = {}, k = {}, ok = {}, ev = {}, rd = {}, by = {}, of = {} }
+	if not P or P.n-P.start==PATH_PAGE then
+		if P then f.walked[rec.map..":"..P.start]=P end
+		local start = P and P.n or 0
+		P = {start=start,n=start,x={},y={},sk={},k={},ok={},ev={}}
 		f.paths[rec.map] = P
 	end
-	local i = #P.x + 1
+	local i = P.n+1
+	P.n = i
+	f.pathRev[rec.map] = (f.pathRev[rec.map] or 0)+1
 	P.x[i], P.y[i], P.sk[i], P.k[i] = rec.x, rec.y, sc.sk, sc.k
 	P.ok[i] = usable and not sc.pending or false
 	P.ev[i] = heldEvents or false -- the holidays on as it was walked (an index in f.holidays; false: unknown)
-	P.rd[i] = sc.rounded or false
 	sc.pending = false
 	sc.lastMap, sc.lastI = rec.map, i
 	if P.ok[i] and P.ev[i] then
-		local key = square(math.floor(rec.x / PATH_BUCKET), math.floor(rec.y / PATH_BUCKET))
-		local evs = P.by[key] or {}
-		P.by[key] = evs
+		local key = rec.map..":"..square(math.floor(rec.x / PATH_BUCKET), math.floor(rec.y / PATH_BUCKET))
+		local evs = f.squares[key] or {}
+		f.squares[key] = evs
 		local list = evs[P.ev[i]] or {}
 		evs[P.ev[i]] = list
 		list[#list + 1] = i
 	end
-	local ofSk = P.of[sc.sk] or {} -- the stretch's points on this map, in their order (k grows)
-	P.of[sc.sk] = ofSk
+	local key = rec.map..":"..sc.sk
+	local ofSk = f.stretches[key] or {}
+	f.stretches[key] = ofSk
 	ofSk[#ofSk + 1] = i
 	return true
 end
@@ -1470,7 +1489,7 @@ end
 T.TIERS_LAST = 4
 function T.TiersParts(f, map, movers)
 	local P, L = f.paths[map], derived(f).looks[map]
-	local total = T.TIERS_LAST + (P and #P.x - (L and L.n or 0) or 0)
+	local total = T.TIERS_LAST + (P and P.n - (L and L.n or 0) or 0)
 	for _, l in ipairs(movers or NONE) do total = total + 2 * #l.events end
 	return total
 end
@@ -2035,14 +2054,14 @@ function T.OccupancyKept(f, map, id)
 	local c = derived(f).occ[id .. ":" .. map]
 	local P = f.paths[map]
 	if not c then return nil, false end
-	return c.answer, c.touched == (f.touched[id] or 0) and c.n == (P and #P.x or 0) and c.during == T.When(f, "npc:" .. id)
+	return c.answer, c.touched == (f.touched[id] or 0) and c.n == (P and P.n or 0) and c.during == T.When(f, "npc:" .. id)
 end
 function T.Occupancy(f, map, m, id, pace, only, counted)
 	local P = f.paths[map]
 	if not P then return nil end
 	local G = HarvestChecklist.Grid
 	local S, R = G.SHAPE, G.REACH
-	local N, touched = #P.x, f.touched[id] or 0
+	local N, touched = P.n, f.touched[id] or 0
 	-- the map's looks, every creature's, each point counted once
 	local L = derived(f).looks[map]
 	if not L then
@@ -2053,6 +2072,7 @@ function T.Occupancy(f, map, m, id, pace, only, counted)
 	while L.n < N do
 		L.n = L.n + 1
 		local i = L.n
+		local P = page(f,map,i)
 		if P.ok[i] then
 			squaresOf(P.x[i] / 1000 * m.w, P.y[i] / 1000 * m.h, R, S, count, L.cells, L.of[P.sk[i]])
 		end
@@ -2075,7 +2095,7 @@ function T.Occupancy(f, map, m, id, pace, only, counted)
 		if l.map == map and (not only or only[l]) then lives[#lives + 1] = l end
 		if pace then pace() end
 	end
-	local function counts(i) return P.ok[i] and not out[P.sk[i]] and (not during or T.During(during, f.holidays[P.ev[i]])) end
+	local function counts(P,i) return P.ok[i] and not out[P.sk[i]] and (not during or T.During(during, f.holidays[P.ev[i]])) end
 	-- the looks it does not count, taken off the map's: the stretches it was seen disturbed on, each a
 	-- layer of the map's made once for every creature (a copy each, 220 KB a creature in a city, 11 MB
 	-- in the replay, 2026-12-05); with a holiday, every look outside it besides, its own
@@ -2086,7 +2106,8 @@ function T.Occupancy(f, map, m, id, pace, only, counted)
 			local lay = L.of[sk]
 			if not lay then
 				lay = {}
-				for q, i in ipairs(P.of[sk] or NONE) do
+				for q, i in ipairs(f.stretches[map..":"..sk] or NONE) do
+					local P = page(f,map,i)
 					if i <= L.n and P.ok[i] then
 						squaresOf(P.x[i] / 1000 * m.w, P.y[i] / 1000 * m.h, R, S, count, lay)
 					end
@@ -2099,7 +2120,8 @@ function T.Occupancy(f, map, m, id, pace, only, counted)
 		end
 	elseif during then
 		for i = 1, N do
-			if P.ok[i] and not counts(i) then
+			local P = page(f,map,i)
+			if P.ok[i] and not counts(P,i) then
 				squaresOf(P.x[i] / 1000 * m.w, P.y[i] / 1000 * m.h, R, S, count, less)
 			end
 			if pace and i % OCC_PACE == 0 then pace() end -- each lays its squares as a look does (16 times as many between paces made a heat slice of 10 ms in Alterac Valley, 2026-12-05)
@@ -2109,7 +2131,7 @@ function T.Occupancy(f, map, m, id, pace, only, counted)
 	local rings, order = {}, {}
 	for _, l in ipairs(lives) do
 		for sk, list in pairs(l.runs or {}) do
-			local pts = P.of[sk]
+			local pts = f.stretches[map..":"..sk]
 			if pts and not out[sk] then
 				for _, run in ipairs(list) do
 					local st = run
@@ -2118,17 +2140,18 @@ function T.Occupancy(f, map, m, id, pace, only, counted)
 						local lo, hi = 1, #pts
 						while lo <= hi do
 							local mid = math.floor((lo + hi) / 2)
-							if P.k[pts[mid]] <= run.from then lo = mid + 1 else hi = mid - 1 end
+							if page(f,map,pts[mid]).k[pts[mid]] <= run.from then lo = mid + 1 else hi = mid - 1 end
 						end
 						local s = 1
 						for q = lo, #pts do
 							if pace and q % 256 == 0 then pace() end
 							local i = pts[q]
+							local P = page(f,map,i)
 							local k = P.k[i]
 							if run.to and k > run.to then break end
 							if l.from and l.from[sk] and k >= l.from[sk] then break end
 							while s + 3 <= #st and st[s + 3] < k do s = s + 3 end
-							if st[s] < k and counts(i) then
+							if st[s] < k and counts(P,i) then
 								local r = rings[i]
 								if not r then
 									r = {}
@@ -2146,6 +2169,7 @@ function T.Occupancy(f, map, m, id, pace, only, counted)
 	end
 	local there = {}
 	for n, i in ipairs(order) do
+		local P = page(f,map,i)
 		squaresOf(P.x[i] / 1000 * m.w, P.y[i] / 1000 * m.h, R, S, inRing, rings[i], there)
 		if pace and n % OCC_PACE == 0 then pace() end
 	end

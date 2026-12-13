@@ -294,14 +294,8 @@ local function blend(n, top)
 	local a, b = LOOK.heatLow, LOOK.heatHigh
 	return a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t, a[4] + (b[4] - a[4]) * t
 end
--- the heat map's view of occupancy a held to ground d (Store.occView) of place placed, made in the heat
--- map's slice after the occupancy (made at once, a large map's took a frame of 10 ms, 2026-12-05); nil
--- until made. The view made is kept on its place (placed.heat, kept with it: Store.keep), so a place
--- restored after a reload draws its heat at once, as its shape (the occupancy and its view made again
--- took 3 s of frames after every reload, 2026-12-09). While a new occupancy's view is made (the records
--- grow as the player farms, each growth a new occupancy), the place's last stays drawn, else the last
--- shown for the same creature: returning nil meanwhile blinked the heat map off and on (the player,
--- 2026-12-09), as the open edge once did. a nil while the occupancy is made
+-- Keep the last heat visible while the occupancy changes. Its saved
+-- layer depends on the shape, season and the walks that supplied it.
 function Map.heatView(hk, a, d, placed)
 	local k = d or false
 	local key = hk.npc .. ":" .. hk.map
@@ -316,7 +310,7 @@ function Map.heatView(hk, a, d, placed)
 			local v = Store.occView(a, d, pace) or false
 			return function()
 				if placed then placed.heat = v end
-				Store.keep(key)
+				Store.keep(key,"heat")
 			end
 		end, a, k, function() return Store.heats[key] == a and E.drawn == d and E.sub and E.sub.placed == placed end)
 	end
@@ -696,9 +690,9 @@ function Map.resolveFused(e, map, asker)
 	local npc = e.npc
 	-- Appends extend the next pass. Only a source replacement retires a worker.
 	local rev = T.EvidenceRev(facts,npc,map)
-	local samples = facts and facts.passes[map]
+	local samples = facts and facts.passCount[map]
 	local dim = source == "shipped" and not T.HasLiveEvidence(facts, map, npc) and (e.unseen or not (e.maps and e.maps[map]))
-	if rec and rec.rev == rev and (not samples or not rec.view or rec.view.cursor == #samples) then
+	if rec and rec.rev == rev and (not samples or not rec.view or rec.view.cursor == samples) then
 		if asker then views[asker] = rec end
 		return rec.view, dim, false
 	end
@@ -707,7 +701,8 @@ function Map.resolveFused(e, map, asker)
 		local j = Store.want(asker,slot,0,function()
 			local fp = rec and rec.entry or C.Fused.Get(npc,map,pace)
 			local old = rec and rec.view
-			local view = fp and C.Fused.MergeLive(fp,facts,map,C.Map(map),pace,old)
+			local prior = old or fp and Store.checkpoint.resume(key,fp,facts,samples)
+			local view = fp and C.Fused.MergeLive(fp,facts,map,C.Map(map),pace,prior)
 			local changed = not old or not view or view.paint~=old.paint or view.outline~=old.outline
 			if changed and view then
 				if view.shape then G.ShapeBox(view.shape) end
@@ -719,10 +714,13 @@ function Map.resolveFused(e, map, asker)
 			pace()
 			local published = {pack=pack,key=key,facts=facts,rev=view and view.rev or rev,entry=fp,view=view}
 			return function(askers)
-				local nextPass = published.rev~=T.EvidenceRev(facts,npc,map) or view and view.cursor<#(facts.passes[map] or {})
+				local nextPass = published.rev~=T.EvidenceRev(facts,npc,map) or view and view.cursor<(facts.passCount[map] or 0)
 				local accepted = old or T.EvidenceRev(facts,npc,map)==rev
 				if accepted then
 					for surface in pairs(askers) do views[surface] = published end
+					if view and (not prior or prior.cursor~=view.cursor) then
+						Store.checkpoint.passesFor(key,fp,view,facts,map)
+					end
 					if changed then Store.stats.patches = Store.stats.patches+1 end
 				end
 				if askers.map then

@@ -96,11 +96,12 @@ local function canon(v, seen)
 	if seen[v] then return "<again>" end
 	seen[v] = true
 	local parts, n, keys = {}, #v, 0
-	for _ in pairs(v) do keys = keys + 1 end
+	local each = HarvestChecklist.Checkpoint and HarvestChecklist.Checkpoint.Each or pairs
+	for _ in each(v) do keys = keys + 1 end
 	if n > 0 and keys == n then
 		for i = 1, n do parts[i] = canon(v[i], seen) end
 	else
-		for k, x in pairs(v) do parts[#parts + 1] = canon(k, seen) .. "=" .. canon(x, seen) end
+		for k, x in each(v) do parts[#parts + 1] = canon(k, seen) .. "=" .. canon(x, seen) end
 	end
 	seen[v] = nil
 	table.sort(parts)

@@ -14,6 +14,9 @@ C.BookStore = Store
 Store.book = Store.book or B.Facts()
 Store.catalogue = Store.catalogue or { npcs = {}, objects = {} }
 local catalogue = Store.catalogue
+local function index() return {byItem={},byMap={},byQuest={},services={},search={},rewards={}} end
+FX.personal = FX.personal or index()
+C.Kept("index",FX,"personal",index)
 
 -- Catalogue membership is a union. Only the personal fold owns timestamps.
 local function membership(e)
@@ -27,36 +30,56 @@ local function membership(e)
 	for map in pairs(b and b.points or {}) do maps[map] = maps[map] or 0 end
 	e.maps = maps
 end
-local function join(kind, id, claim)
-	local side = kind == "npc" and "npcs" or "objects"
-	local personal, e = Store.book[side][id], catalogue[side][id]
-	if not (personal or claim or e or kind == "npc" and Store.packedMaps[id]) then return end
-	if not e then
-		e = {unseen=true}
+-- Posting lists share catalogue addresses. Reading a row resolves only
+-- that address and keeps decoded journal values under the block budget.
+local personal = {__index=function(e,field)
+	if field=="maps" then membership(e) return rawget(e,field) end
+	local npc = rawget(e,"npc")
+	local row = Store.book[npc and "npcs" or "objects"][npc or rawget(e,"object")]
+	if field=="personal" then return row end
+	return row and row[field]
+end}
+function Store.member(kind,id)
+	local side = catalogue[kind=="npc" and "npcs" or "objects"]
+	if not side[id] then side[id]=setmetatable({[kind]=id},personal) end
+	return side[id]
+end
+local function join(kind,id,claim)
+	local side = kind=="npc" and "npcs" or "objects"
+	local e = catalogue[side][id]
+	if Store.book[side][id] then
+		e = Store.member(kind,id)
+		if e.unseen then
+			e.unseen = nil
+			setmetatable(e,personal)
+		end
+	elseif not e then
+		if not claim and not (kind=="npc" and Store.packedMaps[id]) then return end
+		e = {unseen=true,[kind]=id}
 		catalogue[side][id] = e
-		setmetatable(e, {__index=kind == "npc" and B.blank(id) or B.blank(nil, id)})
-	end
-	if personal and e.personal ~= personal then
-		e.personal, e.unseen = personal, nil
-		setmetatable(e, {__index=personal})
+		setmetatable(e,{__index=kind=="npc" and B.blank(id) or B.blank(nil,id)})
 	end
 	if claim then e.claims = claim end
 	membership(e)
 	return e
 end
 
-Store.rewards = Store.rewards or {}
 local function fileRewards(id, q)
+	local rewards = FX.personal.rewards
 	for _, h in pairs(q.handin) do
 		for _, list in ipairs({h.rewards or {}, h.choices or {}}) do
 			for item in pairs(list) do
-				local set = Store.rewards[item] or {}
-				Store.rewards[item], set[id] = set, q
+				local set = rewards[item] or {}
+				rewards[item], set[id] = set, true
 			end
 		end
 	end
 end
-function Store.rewardsFor(item) return Store.rewards[item] or {} end
+function Store.rewardsFor(item)
+	local rows = {}
+	for id in pairs(FX.personal.rewards[item] or {}) do rows[id]=Store.book.quests[id] end
+	return rows
+end
 function Store.surfaces(e, map, service)
 	if not e then return end
 	local id = e.npc or -e.object
@@ -114,8 +137,8 @@ end
 -- New and stale requests both wait for a result at the current evidence revision.
 local places, stale = Store.places, Store.stale -- npc:map -> prepared answer (false: none); dirty answers
 
-Store.checkpoint = Store.checkpoint or { FORMAT = 4 }
-local KEPT = Store.checkpoint
+local KEPT = {base=1,tiers=1,extent=1,heat=1,passes=1}
+Store.checkpoint = KEPT
 -- whether a creature that moves has no walking ground yet (Places' T.Tiers being made, none carried)
 function Store.walksUnknown(p) return p.moved and p.tiers == nil and p.weak == nil end
 local heats = Store.heats -- npc:map -> T.Occupancy's answer as last made (false: none), shown while it is made again
@@ -166,7 +189,7 @@ local function store(q, p)
 	if #p.spots == 0 and #p.areas == 0 and not p.moved and not p.measured_motion then p = false end
 	Store.solves = Store.solves + 1
 	places[q.key] = p
-	Store.keep(q.key)
+	Store.keep(q.key,"base")
 	Store.dirty("place", keyOf(q.e))
 end
 -- Prepare outlines in the same slice as the solve.
@@ -331,6 +354,15 @@ function Store.block(p)
 end
 -- A viewport is diffed in reading order. The retained block is shared by
 -- all current consumers, including a click between two dispatches.
+local function pin(b,delta)
+	local set = b.side=="item" and FX.personal.byItem or b.side=="npc" and Store.book.npcs
+		or b.side=="object" and Store.book.objects or b.side=="quest" and Store.book.quests
+	if set then C.Checkpoint.Pin(set,b.id,delta) end
+end
+local function hold(o,key,b)
+	if o.tier<=1 and not o.hold[key] then pin(b,1) end
+	o.hold[key] = b
+end
 local function fill(name)
 	local o = owners[name]
 	while o.next<=#o.list and o.active<16 do
@@ -341,7 +373,7 @@ local function fill(name)
 		if not o.wanted[slot] then
 			o.wanted[slot] = true
 			local b = cached(p)
-			if b then o.hold[key] = b
+			if b then hold(o,key,b)
 			else
 				o.active = o.active+1
 				Store.want(name,slot,o.tier,function()
@@ -350,7 +382,7 @@ local function fill(name)
 						for who,epoch in pairs(readers) do
 							local target = owners[who]
 							if target.epoch == epoch then
-								target.hold[key] = value
+								hold(target,key,value)
 								target.active = target.active-1
 								fill(who)
 							end
@@ -367,7 +399,12 @@ function Store.follow(name,tier,list)
 	o.next,o.active,o.wanted = 1,0,{}
 	o.hold = o.hold or {}
 	fill(name)
-	for key in pairs(o.hold) do if not o.wanted["read:"..key] then o.hold[key] = nil end end
+	for key,b in pairs(o.hold) do
+		if not o.wanted["read:"..key] then
+			if tier<=1 then pin(b,-1) end
+			o.hold[key] = nil
+		end
+	end
 	for slot in pairs(o.keys) do if not o.wanted[slot] then attach(name,jobs[slot],nil) end end
 end
 function Store.visit(p)
@@ -431,12 +468,12 @@ local function heatOf(hk)
 	if not m then return heats[key] or nil end
 	local facts = C.Facts()
 	if not facts.paths[hk.map] then return end
-	local count = #facts.paths[hk.map].x
+	local count = facts.paths[hk.map].n
 	local rev = T.EvidenceRev(facts, hk.npc, hk.map)
 	Store.want("map", "occupancy:" .. key, Store.RANK.occupancy, function()
 		local answer = T.Occupancy(facts, hk.map, m, hk.npc, pace) or false
 		return function() heats[key] = answer end
-	end, facts, rev, function() return facts == C.Facts() and count == #facts.paths[hk.map].x and rev == T.EvidenceRev(facts, hk.npc, hk.map) end)
+	end, facts, rev, function() return facts == C.Facts() and count == facts.paths[hk.map].n and rev == T.EvidenceRev(facts, hk.npc, hk.map) end)
 	return heats[key] or nil
 end
 -- Killers stood within spell range plus the measured tolerance.
@@ -953,9 +990,10 @@ function Store.onRecord(rec, time, character)
 	stats.raw = stats.raw+1
 	rec = onZone(rec)
 	local sight = rec.kind=="unit" or rec.kind=="edge" or rec.kind=="kill" or rec.kind=="vignette"
-	local prior = sight and catalogue.npcs[rec.npc or rec.id]
-	local known = prior and prior.personal and (not rec.map or prior.personal.maps[rec.map])
-	local a = known and prior.personal
+	local npc = sight and (rec.npc or rec.id)
+	local prior = npc and catalogue.npcs[npc]
+	local row = npc and Store.book.npcs[npc]
+	local a = row and (not rec.map or row.maps[rec.map]) and (not C.Ready() or prior and not prior.unseen) and row
 	local l = a and a.level
 	local lo,hi = l and l.lo,l and l.hi
 	local class,reaction,them,ctype,uclass,pvp,attack
@@ -963,8 +1001,9 @@ function Store.onRecord(rec, time, character)
 		class,reaction,them,ctype,uclass,pvp,attack = a.class,a.reaction,a.them,a.ctype,a.uclass,a.pvp,a.attack
 	end
 	local side,id,bosses = B.Add(Store.book,rec,time,character)
-	if side=="npc" and known then
-		if rec.map then prior.maps[rec.map] = prior.personal.maps[rec.map] end
+	if side=="npc" and a then
+		if not C.Ready() then return end
+		if rec.map then prior.maps[rec.map] = a.maps[rec.map] end
 		if rec.kind=="kill" or class~=a.class or reaction~=a.reaction or them~=a.them or ctype~=a.ctype
 			or uclass~=a.uclass or pvp~=a.pvp or attack~=a.attack or a.level and (lo~=a.level.lo or hi~=a.level.hi) then
 			FX.recount(prior)
@@ -972,29 +1011,35 @@ function Store.onRecord(rec, time, character)
 		end
 		return
 	end
-	if rec.kind == "handin" and side then fileRewards(rec.quest, Store.book.quests[rec.quest]) end
-	if (C.Ready() or FX.namesDone or FX.namesJob) and (rec.kind == "recipes" or rec.kind == "craft" or rec.kind == "trainer" or rec.kind == "handin" or rec.kind == "vendor" or rec.kind == "loot") then
-		if rec.kind ~= "loot" and rec.kind ~= "vendor" then FX.syncSpells() end
-		FX.indexRecord(rec)
-		if C.Ready() then
-			Store.dirty("list")
-			Store.wake()
-		end
-	end
 	if bosses then
 		for _, npc in ipairs(bosses) do
-			if npc ~= id then FX.mark(join("npc", npc), true) end
+			if npc ~= id then
+				FX.project(FX.personal,Store.book.npcs[npc])
+				if C.Ready() then FX.mark(join("npc", npc), true) end
+			end
 		end
+	end
+	local entity = side=="npc" or side=="object"
+	if entity then FX.project(FX.personal,Store.book[side.."s"][id]) end
+	if rec.kind=="handin" and side then fileRewards(rec.quest,Store.book.quests[rec.quest]) end
+	-- Historical folds never open a runtime list. Publish the complete
+	-- prefix once, then deliver each live change directly to its readers.
+	if not C.Ready() then return end
+	if rec.kind == "recipes" or rec.kind == "craft" or rec.kind == "trainer" or rec.kind == "handin" or rec.kind == "vendor" or rec.kind == "loot" then
+		if rec.kind ~= "loot" and rec.kind ~= "vendor" then FX.syncSpells() end
+		FX.indexRecord(rec)
+		Store.dirty("list")
+		Store.wake()
 	end
 	if not side then return end
 	if side == "map" then return Store.dirty("map", id) end
 	local key = side .. ":" .. id
-	local e = (side == "npc" or side == "object") and join(side, id)
+	local e = entity and join(side, id)
 	if e then
 		FX.mark(e,rec.kind=="vendor" or rec.kind=="trainer" or rec.kind=="loot")
 		-- a hit's row made ahead says what it said then: made again at the draw
 		for _, l in ipairs(FX.top or {}) do if l.e == e then l.base = nil end end
-		if C.Ready() then Store.wake() end
+		Store.wake()
 	end
 	Store.dirty("record", key, e, rec.kind, time)
 end
@@ -1140,19 +1185,16 @@ function Store.entryOf(key)
 	id = tonumber(id)
 	if side == "npc" or side == "object" then return Store.entry(side, id) end
 end
--- Replay files observations as they arrive. A restore needs just one sliced pass.
+-- File dynamic labels and claims after publication, independently of the writer.
 function Store.localItemWork()
 	local li = FX.localItems
 	if li.done or not C.Ready() or spent() then return false end
 	if not li.run then
 		li.run = coroutine.wrap(function()
-			if C.LoadLog.read.restored then
-				for id, q in pairs(Store.book.quests) do fileRewards(id, q) pace() end
-				for kind, set in pairs({ npc = Store.book.npcs, object = Store.book.objects }) do
-					for id in pairs(set) do
-						FX.mark(join(kind, id))
-						pace()
-					end
+			for kind, set in pairs({ npc = Store.book.npcs, object = Store.book.objects }) do
+				for id in C.Checkpoint.Each(set) do
+					FX.mark(join(kind, id))
+					pace()
 				end
 			end
 			li.done, li.run = true, nil
@@ -1186,68 +1228,146 @@ function Store.npcChanged(id)
 end
 
 C.OnNpcChanged(Store.npcChanged)
-C.Kept("book", Store, "book")
+local function resetBook()
+	for _,side in pairs(catalogue) do
+		for id,e in pairs(side) do
+			e.unseen = true
+			setmetatable(e,{__index=e.npc and B.blank(id) or B.blank(nil,id)})
+			membership(e)
+		end
+	end
+	wipe(places)
+	wipe(stale)
+	wipe(heats)
+	FX.localItems,Store.sweep,Store.during = {},nil,nil
+	return B.Facts()
+end
+C.Kept("book", Store, "book",resetBook)
 
--- Solved places are derived from the fold. Keep one independent blob per answer.
-function KEPT.places()
+-- Only personal geometry belongs in base. Claims and packed stations are
+-- joined at read time. Optional products never participate in a base hit.
+local K = C.Checkpoint
+local function layers(key)
 	local db = HarvestChecklistDB
-	local _, _, install = Src.HarvestChunks()
+	local _,_,install,manifest = Src.HarvestChunks()
+	local gen = manifest and manifest.generation
 	local k = db.later
-	if not (type(k) == "table" and k.format == KEPT.FORMAT and k.install == install and k.build == R.Build() and type(k.places) == "table") then
-		k = { format = KEPT.FORMAT, install = install, build = R.Build(), places = {} }
+	if type(k)~="table" or k.format~=K.FORMAT or k.install~=install or k.generation~=gen
+		or k.build~=R.Build() or type(k.places)~="table" then
+		k = {format=K.FORMAT,install=install,generation=gen,build=R.Build(),places={}}
 		db.later = k
 	end
-	return k.places
+	if type(k.places[key])~="table" then k.places[key]={} end
+	return k.places[key]
 end
-
--- Warmers and direct requests must consult the same saved answer before solving.
-function KEPT.read(e, map, key)
+local function version(key,layer,p)
+	local id,map = key:match("^(%d+):(%d+)$")
+	id,map = tonumber(id),tonumber(map)
+	local m,f = C.Map(map),C.Facts()
+	if not m then return end
+	local tag = ("%d:%d:%.17g:%.17g:%s"):format(KEPT[layer],KEPT.base,m.w,m.h,tostring(R.MapArtID(map)))
+	if layer=="passes" then return tag end
+	tag = tag..":"..T.EvidenceRev(f,id,map)
+	if layer=="base" then return tag end
+	if layer~="tiers" then tag=tag..":"..tostring(p.tiers) end
+	if layer=="heat" then
+		local season = {}
+		for event in pairs(T.When(f,"npc:"..id) or {}) do season[#season+1]=event end
+		table.sort(season)
+		tag = tag..":"..table.concat(season,",")
+	end
+	if layer=="heat" or p.moved then
+		tag = tag..":"..KEPT.tiers..":"..(f.touched[id] or 0)..":"..(f.pathRev[map] or 0)
+	end
+	return tag
+end
+local function readLayer(row,key,layer,p)
+	local blob = row[layer]
+	if not blob then return end
+	local ok,answer,_,cut = pcall(K.Decode,layer,key,blob)
+	if ok and type(answer)=="table" and cut and cut<=C.journal.before
+		and answer.root and answer.root==C.journal.source.roots[cut]
+		and answer.tag==version(key,layer,p) then return answer.value end
+	row[layer] = nil
+end
+local function encodeLayer(layer,key,tag,value)
+	local cut = C.journal.before
+	local root = C.journal.source.roots[cut]
+	return K.Encode(layer,key,{root=root,tag=tag,value=value},cut,0)
+end
+function KEPT.resume(key,base,facts,count)
+	if not (count and C.Ready() and C.LoadLog.read.restored) then return end
+	local delta = readLayer(layers(key),key,"passes")
+	if delta and delta.cursor<=count and delta.pack==C.Fused.PassVersion(base,facts,pace) then
+		return C.Fused.Resume(base,delta,pace)
+	end
+end
+function KEPT.passesFor(key,base,view,facts,map)
+	if not C.Ready() or not view or view.cursor==0 then return end
+	local seq = T.Pass(facts,map,view.cursor).seq
+	if not seq or seq>C.journal.before then return end
+	local tag = version(key,"passes")
+	Store.want("keep","passes:"..key,Store.RANK.keep,function()
+		local delta = C.Fused.PassDelta(base,view,pace)
+		delta.pack = C.Fused.PassVersion(base,facts,pace)
+		local blob = encodeLayer("passes",key,tag,delta)
+		return function() layers(key).passes=blob end
+	end,base,view.cursor,function() return C.Facts()==facts and tag==version(key,"passes") end)
+end
+function KEPT.read(e,map,key)
 	local p = places[key]
-	if p ~= nil or not (C.LoadLog.read and C.LoadLog.read.restored) then return p end
-	local cache = KEPT.places()
-	if not cache[key] then return end
-	local ok, answer = pcall(R.Unpack, cache[key])
-	if not (ok and type(answer) == "table" and answer.spots and answer.areas) then cache[key] = nil return end
-	places[key] = answer
-	stale[key] = answer.revision ~= T.EvidenceRev(C.Facts(), e.npc, map)
-		or answer.moved and answer.tiers == nil or nil
-	return answer
+	if p~=nil or not (C.Ready() and C.LoadLog.read.restored) then return p end
+	local row = layers(key)
+	p = readLayer(row,key,"base")
+	if p then
+		if p.moved then
+			local t = readLayer(row,key,"tiers",p)
+			if t then p.tiers,p.sure,p.weak = t.tiers,t.sure,t.weak end
+		end
+		p.extent = readLayer(row,key,"extent",p)
+		p.heat = readLayer(row,key,"heat",p)
+		prepare(p,pace)
+	end
+	if p~=nil and (not p or p.revision==T.EvidenceRev(C.Facts(),e.npc,map)) then
+		places[key],stale[key] = p,nil
+		return p
+	end
 end
 
--- Keep the displayed extent ready to paint. Omit source lives and the intermediate shapes’ draw lists.
-function KEPT.pack(p)
-	local function bare(t)
-		local out = {}
-		for k, v in pairs(t) do
-			if k ~= "movers" and k ~= "fill" and k ~= "outline" then out[k] = v end
-		end
-		return out
-	end
-	local out = bare(p)
-	for _, k in ipairs({ "sure", "weak", "apart", "drawn" }) do
-		if type(p[k]) == "table" then out[k] = bare(p[k]) end
-	end
-	for _, k in ipairs({ "areas", "areasApart" }) do
-		if p[k] then
-			out[k] = {}
-			for i, area in ipairs(p[k]) do
-				local a = bare(area)
-				if a.shape then a.shape = bare(a.shape) end
-				out[k][i] = a
-			end
-		end
-	end
-	return R.Pack(out)
+local function shape(s)
+	if not s then return s end
+	return {rows=s.rows,step=s.step,j0=s.j0,j1=s.j1,n=s.n}
 end
-function Store.keep(key)
-	Store.want("keep", "keep:" .. key, Store.RANK.keep, function()
-		local p = places[key]
-		if p then
-			local ok, packed = pcall(KEPT.pack, p)
-			KEPT.places()[key] = ok and packed or nil
-			if not ok then C.LoadLog.placeError = tostring(packed) end
-		end
-	end, places[key])
+local function product(p,layer)
+	if not p then return false end
+	if layer=="tiers" then return {tiers=p.tiers,sure=shape(p.sure),weak=shape(p.weak)} end
+	if layer~="base" then return p[layer] end
+	local out = {spots=p.spots,areas={},revision=p.revision,moved=p.moved,measured_motion=p.measured_motion,
+		conflict=p.conflict,atOnce=p.atOnce,last=p.last,apart=shape(p.apart)}
+	for i,area in ipairs(p.areas) do
+		local a = {}
+		for k,v in pairs(area) do a[k]=v end
+		a.shape = shape(a.shape)
+		out.areas[i] = a
+	end
+	return out
+end
+function Store.keep(key,layer)
+	local p = places[key]
+	if p==nil or stale[key] or not C.Ready() then return end
+	local id,map = key:match("^(%d+):(%d+)$")
+	local dirs = C.journal.tx.dirs
+	if not C.journal.source.roots[C.journal.before] or dirs["places.rev"].live[key] then return end
+	if layer~="base" and (dirs["places.touched"].live[tonumber(id)]
+		or dirs["places.pathRev"].live[tonumber(map)]) then return end
+	local tag = version(key,layer,p)
+	if not tag then return end
+	Store.want("keep","keep:"..layer..":"..key,Store.RANK.keep,function()
+		local ok,blob = pcall(encodeLayer,layer,key,tag,product(p,layer))
+		if ok then layers(key)[layer]=blob else C.LoadLog.placeError=tostring(blob) end
+	end,p,tag,function()
+		return places[key]==p and not stale[key] and tag==version(key,layer,p)
+	end)
 end
 function T.PassDirty(map) Store.dirty("evidence", nil, map) end
 -- An unlinked range admitting a single direct window cannot change
@@ -1559,10 +1679,11 @@ function Store.openEdge(a, d, map, pace)
 end
 -- Compute walking tiers on demand for this revision only.
 function Store.tiersFor(e, map, placed, asker)
-	-- (a place restored without its lives, Store.keep, makes none: its re-solve brings them)
-	if not (placed and placed.moved and placed.movers and e and e.npc) then return true end
+	if not (placed and placed.moved and e and e.npc) then return true end
 	if placed.tiers ~= nil then return true end
-	local slot = "tiers:" .. e.npc .. ":" .. map
+	local key = e.npc .. ":" .. map
+	local slot = "tiers:" .. key
+	local tag = version(key,"tiers",placed)
 	local function put(p, t)
 		p.sure, p.weak = t and t.sure, t and t.weak
 		p.drawn, p.placeAt = nil, nil -- its ground drawn and its words, again with them
@@ -1572,7 +1693,16 @@ function Store.tiersFor(e, map, placed, asker)
 		local m = C.Map(map)
 		-- its parts done of its parts (the map's bar: the progress bar): T.Tiers', and two more, its shapes filled
 		local job = jobs[slot]
-		local t = m and T.Tiers(C.Facts(), map, m, e.npc, placed.movers, pace, function(done, total) job.parts = { done, total + 2 } end)
+		local f,movers = C.Facts(),placed.movers
+		if not movers then
+			movers = {}
+			for _,id in ipairs(f.livesOf[e.npc] or {}) do
+				local life = f.lives[id]
+				if life.map==map and life.moving then movers[#movers+1]=life end
+				pace()
+			end
+		end
+		local t = m and T.Tiers(f, map, m, e.npc, movers, pace, function(done, total) job.parts = { done, total + 2 } end)
 		for k, s in ipairs({ t and t.sure or false, t and t.weak or false }) do
 			if s then G.Fill(s, pace) end
 			if job.parts then job.parts[1] = job.parts[2] - 2 + k end
@@ -1580,9 +1710,9 @@ function Store.tiersFor(e, map, placed, asker)
 		return function()
 			put(placed, t)
 			placed.tiers = t ~= nil
-			Store.keep(e.npc .. ":" .. map)
+			Store.keep(key,"tiers")
 		end
-	end, placed, nil, function() return places[e.npc .. ":" .. map] == placed end)
+	end, placed, tag, function() return places[key]==placed and tag==version(key,"tiers",placed) end)
 	-- known as it is asked, so the bar counts them from the start (made known only as it ran, the bar
 	-- stood at three quarters through all of it, 2026-12-10)
 	local job = Store.jobs[slot]
@@ -1609,7 +1739,7 @@ function Store.extentFor(sub, placed, asker)
 		if s then G.Fill(s, pace) end
 		return function()
 			placed.extent = s and { shape = s } or false
-			if sub.e.npc then Store.keep(sub.e.npc .. ":" .. sub.map) end
+			if sub.e.npc then Store.keep(sub.e.npc .. ":" .. sub.map,"extent") end
 		end
 	end, placed, placed.tiers, function() return not sub.e.npc or placed.claimed or places[sub.e.npc .. ":" .. sub.map] == placed end)
 	return last
@@ -1636,7 +1766,12 @@ do
 			Store.sliceEnd = stop
 			return work(n)
 		end
-		return function() WC.Schedule(n,tier) end
+		return function()
+			if tier>1 and C.LoadLog.read and C.LoadLog.read.published==WC.WorkStats.frames then
+				n.frame=WC.WorkStats.frames
+			end
+			WC.Schedule(n,tier)
+		end
 	end
 	local recent
 	recent = task("recent",2,function()
@@ -1709,7 +1844,7 @@ do
 			if map then C.Walk(map) end
 			C.LoadLog.warm = {map=map,began=GetTime(),frames=0}
 		end
-		if Store.during.i < #(FX.byMap[map] or {}) then zone() end
+		if map and FX.localItemsReady() and Store.during.i < #(FX.byMap[map] or {}) then zone() end
 	end
 	local sweep = task("distant",3,function()
 		local s = Store.sweep or {i=0}
@@ -1720,7 +1855,7 @@ do
 			if e.personal and e.npc then
 				for map in pairs(e.personal.maps) do
 					local key = e.npc .. ":" .. map
-					if not places[key] and T.EvidenceRev(C.Facts(),e.npc,map)>0 and C.Map(map) then
+					if places[key]==nil and T.EvidenceRev(C.Facts(),e.npc,map)>0 and C.Map(map) then
 						enqueue(e,map,key,"bulk")
 					end
 				end

@@ -216,7 +216,7 @@ WC.Provide("nav", "Compendium", {
 	flightCharts = function()
 		if not C.Ready() then return false end
 		local b, charts = Store.book, {}
-		for _,e in pairs(b.npcs) do
+		for _,e in C.Checkpoint.Each(b.npcs) do
 			if e.flights then
 				local chart, other = Fmt.mineElseNewest(e.flights)
 				if chart and not other and chart.node and chart.t then charts[#charts+1] = chart end

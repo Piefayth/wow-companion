@@ -1,0 +1,535 @@
+"""Guarded reload, pressure, cut isolation and spatial equivalence gates."""
+from pathlib import Path
+from time import perf_counter
+import json
+
+from test_checkpoint import inputs, plain, world
+from test_compendium_priority_live import OPEN
+from test_places_pack import _fixture
+
+SEED = 71346
+TRUST = """
+function commit()
+    local d=HarvestDB
+    local m=d.manifest or {install=d.install,generation="original",cut=0,bytes=0,roots={}}
+    for i=m.cut+1,d.seq do
+        local s=d.chunks[i]
+        Harvest.Model.Commit(m,i,#s,Harvest.Model.Digest(s))
+    end
+    d.manifest=m
+end
+commit()
+"""
+TRAP = """
+local chunks=HarvestDB.chunks
+HarvestDB.chunks=setmetatable({},{__index=function(_,i)
+    assert(i>OLD,"read an old chunk "..i)
+    RAW=RAW+1
+    return chunks[i]
+end})
+RAW=0
+"""
+DETAIL = """
+function detail(id,map)
+    local e=S.entry("npc",id)
+    assert(e and e.personal,id)
+    local p,busy=S.placeOf(e,map)
+    local frames=0
+    while busy do
+        frames=frames+1
+        assert(frames<2000,id)
+        TICK(1/60,true)
+        p,busy=S.placeOf(e,map)
+    end
+    return p,frames
+end
+function settle()
+    untilDone(function() return X.claimsDone and X.built and not next(S.jobs) end)
+    assert(not C.LoadLog.jobError and not C.LoadLog.placeError)
+end
+function destinations()
+    settle()
+    local result={}
+    for kind,set in pairs(S.catalogue) do
+        local entities={}
+        result[kind]=entities
+        for id,e in pairs(set) do
+            local rows
+            untilDone(function()
+                rows=S.locations(e,77)
+                for _,r in ipairs(rows) do
+                    if r.pending then return false end
+                    if r.placed and not S.tiersFor(e,r.map,r.placed,"map") then return false end
+                end
+                return true
+            end)
+            local out={}
+            entities[id]=out
+            for i,r in ipairs(rows) do
+                local p=r.placed or {}
+                local areas={}
+                for k,a in ipairs(p.areas or {}) do areas[k]=a.shape and a.shape.rows or false end
+                out[i]={map=r.map,rank=r.rank,source=p.source,claimed=p.claimed,conflict=p.conflict,
+                    spots=p.spots,areas=areas,moved=p.moved,tiers=p.tiers,sure=p.sure and p.sure.rows,
+                    weak=p.weak and p.weak.rows,apart=p.apart and p.apart.rows}
+            end
+        end
+    end
+    settle()
+    return result
+end
+"""
+
+
+def writer():
+    lua = world(SEED, [], start=False)
+    lua.execute("""
+        local h=Harvest
+        h.State=function() return {} end
+        h.Frame=function() journalFrame=CreateFrame("Frame") return journalFrame end
+        h.Tell=function() end
+        h.Instance=function() return {type="none"} end
+        h.Company=function() return {} end
+        h.Professions=function() end
+        h.HarvestRank=function() end
+        h.Holidays=function() end
+        h.Read=function(_,v) return v end
+        h.counts={}
+        C_CVar.GetCVar=function() return "1" end
+        UnitRace=function() end
+        UnitClass=function() end
+        UnitLevel=function() return 1 end
+        UnitFactionGroup=function() return "Horde" end
+        GetLocale=function() return "enUS" end
+        C_GameRules={GetForeverExperiencePreset=function() end,GetCurrentGameModeRecordID=function() end}
+    """)
+    path = Path(__file__).resolve().parents[1] / "addon/Harvest/Journal.lua"
+    lua.execute(path.read_text(encoding="utf-8"))
+    lua.execute("""
+        local h,d,fire=Harvest,HarvestDB,journalFrame.scripts.OnEvent
+        fire(nil,"ADDON_LOADED","Harvest")
+        fire(nil,"PLAYER_ENTERING_WORLD",true)
+        local p={kind="at",map=7,x=400,y=500}
+        h.Write(p,true)
+        h.Write({kind="kill",npc=9,map=7})
+        h.Fixed(p,20,0.1)
+        fire(nil,"CVAR_UPDATE","nameplateShowAll")
+        h.Write({kind="kill",npc=8,map=7})
+        fire(nil,"PLAYER_LOGOUT")
+        assert(d.seq==2)
+        local m={roots={},bytes=0}
+        for i=1,d.seq do
+            local text=d.chunks[i]
+            h.Model.Commit(m,i,#text,h.Model.Digest(text))
+            assert(m.roots[i]==d.manifest.roots[i])
+        end
+        assert(m.bytes==d.manifest.bytes and m.root==d.manifest.root)
+        local first=d.manifest
+        d.seq,d.chunks[2]=1,nil
+        fire(nil,"ADDON_LOADED","Harvest")
+        assert(d.manifest.generation~=first.generation and d.manifest.cut==0)
+        local second=d.manifest
+        h.ReplaceChunks({},0)
+        assert(d.manifest.generation~=second.generation)
+    """)
+
+
+def budget(lua):
+    return lua.execute("""
+        local distinct,bytes,constants={},0,0
+        local function count(v)
+            if type(v)=="table" then
+                bytes=bytes+2
+                for k,x in pairs(v) do bytes=bytes+10 count(k) count(x) end
+            else
+                if not distinct[v] then distinct[v]=true constants=constants+1 end
+                bytes=bytes+#tostring(v)+2
+            end
+        end
+        count(HarvestChecklistDB)
+        assert(constants<131072 and bytes<32000000)
+        return constants,bytes
+    """)
+
+
+def literal(v):
+    if isinstance(v, dict):
+        return "{" + ",".join(f"[{literal(k)}]={literal(x)}" for k,x in v.items()) + "}"
+    return json.dumps(v, ensure_ascii=False)
+
+
+def warm(chunks):
+    cold = world(SEED, chunks, start=False)
+    cold.execute(TRUST + DETAIL + """
+        C.Read()
+        finish()
+        assert(detail(7,7).moved)
+        detail(2,7)
+        S.places["123:7"]=false
+        S.keep("123:7","base")
+        settle()
+        assert(HarvestChecklistDB.later.places["7:7"].base)
+        assert(not HarvestChecklistDB.later.places["7:7"].tiers)
+    """)
+    saved = plain(cold.globals().HarvestChecklistDB)
+    manifest = plain(cold.globals().HarvestDB.manifest)
+    print("Cold blocks", cold.eval("C.LoadLog.read.kept.blocks"), "SV constants and byte bound", budget(cold))
+    sv = "HarvestChecklistDB="+literal(saved)+"\nHarvestDB.manifest="+literal(manifest)
+    t0 = perf_counter()
+    lua = world(SEED, chunks, start=False)
+    lua.execute(sv)
+    load = (perf_counter()-t0)*1000
+    assert load<500,load
+    print("Checklist serialized bytes",len(literal(saved).encode()))
+    lua.execute(DETAIL+"OLD=HarvestDB.seq\n"+TRAP)
+    metrics = lua.execute("""
+        local reads,writes=0,0
+        local unpack,pack=C.Game.Unpack,C.Game.Pack
+        C.Game.Unpack=function(...) reads=reads+1 return unpack(...) end
+        C.Game.Pack=function() writes=writes+1 error("warm write") end
+        debugprofilestop=CPU_MS
+        local before=CPU_MS()
+        C.journal.login.scripts.OnEvent(C.journal.login,"PLAYER_ENTERING_WORLD")
+        local frames=untilDone(C.Ready)
+        local e=S.entry("npc",7)
+        assert(e and e.personal and e.maps[7])
+        local ready=CPU_MS()-before
+        local initial=reads
+        assert(initial<10,initial)
+        for _,j in pairs(S.jobs) do assert(not j.place) end
+        local p,n=detail(7,7)
+        assert(p and p.moved and not p.tiers and not S.stale["7:7"])
+        assert(not C.LoadLog.read.kept and C.LoadLog.read.restored==OLD)
+        assert(S.solves==0 and RAW==0 and writes==0)
+        assert(ready<=10 and frames+n<=6,table.concat({ready,frames,n,reads},","))
+        C.Game.Unpack,C.Game.Pack=unpack,pack
+        return frames,n,ready,initial
+    """)
+    print(f"Warm harness with SV parse {load:.3f} ms, frames to personal, extra frames to saved detail, CPU ms, reads", metrics)
+    lua.execute("""
+        local p=S.places["7:7"]
+        local base=HarvestChecklistDB.later.places["7:7"].base
+        assert(p.moved and not p.movers and p.tiers==nil)
+        S.tiersFor(S.entry("npc",7),7,p,"map")
+        untilDone(function() return p.tiers~=nil and not S.pending("keep:tiers:7:7") end)
+        local row=HarvestChecklistDB.later.places["7:7"]
+        assert(row.tiers and row.base==base and S.places["7:7"]==p and not S.stale["7:7"])
+        S.extentFor({e=S.entry("npc",7),map=7},p,"map")
+        untilDone(function() return row.extent end)
+        assert(row.base==base)
+        assert(X.byItem[200][1].npc==8 and X.byQuest[5][1].npc==2)
+        assert(X.services.bank[1].npc==2 and X.byMap[77][1].npc==9)
+        assert(S.checkpoint.read({npc=123},7,"123:7")==false)
+        settle()
+        assert(S.solves==0)
+    """)
+    lua.globals().EXPECTED=lua.table_from(plain(cold.eval("destinations()")),recursive=True)
+    lua.execute('same(EXPECTED,destinations(),"sorted destinations")')
+    return saved,manifest
+
+
+def suffix(chunks,saved,m):
+    more = chunks+[chunks[0].splitlines()[0].replace("character=c1","character=c2").replace("time=1000","time=9000")]
+    lua = world(SEED, more, saved, m, start=False)
+    lua.execute(TRUST+"""
+        OLD=HarvestDB.seq-1
+        local M=Harvest.Model
+        local function add(r) more=more.."\\n"..M.Line(r,1) end
+        more=HarvestDB.chunks[HarvestDB.seq]
+        add({kind="kill",npc=8,map=77,x=500,y=500})
+        add({kind="recipes",rows={{spell=112233}}})
+        HarvestDB.chunks[HarvestDB.seq]=more
+        HarvestDB.manifest=nil
+        commit()
+    """)
+    more[-1] = lua.globals().more
+    full = world(SEED, more)
+    lua.globals().EXPECTED = lua.table_from(plain(full.globals().HarvestChecklistDB.checkpoint), recursive=True)
+    lua.execute(TRAP+"""
+        local old=HarvestChecklistDB.checkpoint
+        local froze=K.Freeze
+        local writes=0
+        local encode=K.Encode
+        K.Encode=function(...)
+            writes=writes+1
+            return encode(...)
+        end
+        K.Freeze=function(...)
+            local write=froze(...)
+            return function(...)
+                coroutine.yield()
+                assert(C.Ready() and not C.journal.pending)
+                assert(HarvestChecklistDB.checkpoint==old)
+                local n=S.book.npcs[8].kills
+                HARVEST_ON({kind="session",time=NOW,start="reload",character="c1",schema=31})
+                HARVEST_ON({kind="kill",npc=8,map=7})
+                assert(S.book.npcs[8].kills==n+1,"live write stalled")
+                return write(...)
+            end
+        end
+        C.Read()
+        finish()
+        local db=HarvestChecklistDB.checkpoint
+        same(unpackFold(EXPECTED),unpackFold(db),"frozen")
+        assert(RAW==1 and C.LoadLog.read.restored==OLD)
+        assert(S.book.recipes.c2[112233] and not (S.book.recipes.c1 or {})[112233])
+        local changed=0
+        for name,t in pairs(db.blocks) do
+            for key,blob in pairs(t) do
+                local was=old.blocks[name] and old.blocks[name][key]
+                if was~=blob then
+                    changed=changed+1
+                    local value,_,seq=K.Decode(name,key,blob)
+                    assert(seq==OLD+1)
+                    if was then
+                        local prior=K.Decode(name,key,was)
+                        assert(not pcall(same,prior,value,"old"),"unchanged "..name)
+                    end
+                end
+            end
+        end
+        assert(changed==C.LoadLog.read.kept.blocks and writes==changed+1)
+        assert(old.blocks["places.lives"]==db.blocks["places.lives"])
+        print("Suffix",RAW,"chunk",changed,"changed blocks, one head, concurrent kill")
+    """)
+
+
+def failures(chunks,saved,manifest):
+    for broken in ("db.format=14", "db.format=15", "db.head='broken'", "db.blocks['places.rev']=nil",
+                   "db.root=db.root+1", "db.cut=db.cut+1", "db.install='other'", "db.build='old'",
+                   "HarvestDB.manifest.generation='replacement'"):
+        lua = world(SEED,chunks,saved,manifest,start=False)
+        lua.execute("local db=HarvestChecklistDB.checkpoint; "+broken+"""
+            C.Read() finish()
+            assert(not C.LoadLog.read.restored and C.Ready())
+            compare(HarvestChecklistDB.checkpoint)
+        """)
+    altered = [chunks[0].replace("character=c1","character=c2")]+chunks[1:]
+    assert altered!=chunks and len(altered[0])==len(chunks[0])
+    lua = world(SEED,altered,saved)
+    lua.execute("assert(not C.LoadLog.read.restored and C.Ready())")
+    lua = world(SEED,chunks,saved,manifest,start=False)
+    lua.execute("""
+        local rows=HarvestChecklistDB.checkpoint.blocks["book.npcs"]
+        rows[7]=rows[7]:sub(1,-2).."!"
+        C.Read()
+        untilDone(C.Ready)
+        assert(not S.book.npcs[7] and not C.Ready())
+        untilDone(function() return C.Ready() and C.LoadLog.read.ended end)
+        assert(C.LoadLog.checkpointError and not C.LoadLog.read.restored and S.book.npcs[7])
+        compare(HarvestChecklistDB.checkpoint)
+    """)
+    lua = world(SEED,chunks+[chunks[0].splitlines()[0]],saved,manifest,start=False)
+    lua.execute(TRUST+"""
+        local previous,freeze=HarvestChecklistDB.checkpoint,K.Freeze
+        K.Freeze=function(...)
+            local write=freeze(...)
+            return function(...)
+                coroutine.yield()
+                HarvestDB.manifest={generation="new",roots={},cut=0,bytes=0}
+                return write(...)
+            end
+        end
+        C.Read() finish()
+        assert(HarvestChecklistDB.checkpoint==previous and not C.LoadLog.read.kept.ended)
+    """)
+    lua = world(SEED,chunks+[chunks[0].splitlines()[0]],saved,manifest,start=False)
+    lua.execute(TRUST+"""
+        local last=HarvestChecklistDB.checkpoint
+        C.Game.Pack=function() return nil end
+        local problems=0
+        WC.Problem=function() problems=problems+1 end
+        C.Read() finish()
+        assert(C.Ready() and C.LoadLog.read.kept.error and problems==1)
+        assert(last==HarvestChecklistDB.checkpoint and not C.journal.pending)
+    """)
+
+
+def pressure(chunks,saved,manifest):
+    lua = world(SEED,chunks,saved,manifest,start=False)
+    lua.execute("""
+        InCombatLockdown=function() return true end
+        C.Read()
+        for i=1,5 do TICK(1/60,true) end
+        assert(not C.Ready())
+        InCombatLockdown=function() return false end
+        C.Game.ItemName=function() return nil end
+        C.Game.QuestTitle=function() return nil end
+        finish()
+        local tx=C.journal.tx
+        K.BUDGET=256
+        S.focus(C.BookPlaces.thing("npc:8"))
+        untilDone(function() return S.owners.focus.hold["npc:8"] end)
+        local value=S.book.npcs[8]
+        local d=getmetatable(S.book.npcs)
+        for id in K.Each(S.book.npcs) do assert(S.book.npcs[id]) end
+        assert(d.cache[8] and d.pins[8] and d.cache[8].value==value)
+        assert(tx.bytes<=K.BUDGET+d.cache[8].bytes)
+        S.focus(nil)
+        assert(tx.bytes<=K.BUDGET and not d.pins[8])
+        X.fields(S.entry("npc",8))
+        X.fields(S.entry("npc",2))
+        assert(X.waitItem[200] and X.waitQuest[5])
+        C.Game.ItemName=function() return "Loaded item" end
+        C.Game.QuestTitle=function() return "Loaded quest" end
+        assert(X.arrived(X.waitItem,200) and X.arrived(X.waitQuest,5))
+        assert(not X.waitItem[200] and not X.waitQuest[5])
+    """)
+
+
+def scale(chunks):
+    """Many small real chunks, with the full directory in the warm load."""
+    cold=world(SEED,chunks,start=False)
+    cold.execute("""
+        local M,d=Harvest.Model,HarvestDB
+        local head={kind="session",install="A",character="c1",schema=31,start="reload",
+            nameplateMaxDistance="45",nameplateShowAll="1",nameplateShowFriendlyNpcs="1",
+            nameplateShowEnemies="1",nameplateShowEnemyMinus="1",nameplateShowOffscreen="1"}
+        local edge={kind="edge",edge="near",map=77,x=200,y=400,near=15,speed=0,
+            loading=false,dead=false,combat=false,threat=-1,tap=false,mine=false}
+        local life=0
+        for i=2,1329 do
+            head.time=2000+i*10
+            local rows={M.Line(head,0)}
+            for j=1,(i<=310 and 9 or 8) do
+                life=life+1
+                edge.npc,edge.life=10000+life%1393,life
+                rows[#rows+1]=M.Line(edge,j)
+            end
+            d.chunks[i]=table.concat(rows,"\\n")
+        end
+        d.seq=1329
+        C.journal.before=d.seq
+    """+TRUST+DETAIL+"""
+        C.Read() finish()
+        assert(detail(7,7).moved)
+        untilDone(function() return not S.pending("keep:base:7:7") end)
+    """)
+    g=cold.globals()
+    lives=len(list(g.HarvestChecklistDB.checkpoint.blocks["places.lives"].keys()))
+    assert lives==10937,lives
+    projection=literal(plain(g.HarvestChecklistDB))
+    print("Scale blocks, lives, SV constants and byte bound, literal bytes",
+          cold.eval("C.LoadLog.read.kept.blocks"),lives,budget(cold),len(projection.encode()))
+    sv="HarvestChecklistDB="+projection+"\nHarvestDB="+literal(plain(g.HarvestDB))
+    t0=perf_counter()
+    lua=world(SEED,[],start=False)
+    lua.execute(sv+"\nC.journal.before=HarvestDB.seq")
+    load=(perf_counter()-t0)*1000
+    lua.execute(DETAIL+"OLD=HarvestDB.seq\n"+TRAP)
+    metrics=lua.execute("""
+        local count,unpack=0,C.Game.Unpack
+        local step,peak=TICK,0
+        TICK=function(...)
+            local t=CPU_MS()
+            step(...)
+            peak=math.max(peak,CPU_MS()-t)
+        end
+        C.Game.Unpack=function(...) count=count+1 return unpack(...) end
+        C.Game.Pack=function() error("unexpected warm write") end
+        debugprofilestop=CPU_MS
+        local before=CPU_MS()
+        C.journal.login.scripts.OnEvent(C.journal.login,"PLAYER_ENTERING_WORLD")
+        local elapsed=untilDone(C.Ready)
+        local first=CPU_MS()-before
+        local page=CPU_MS()
+        C.BookNav:Push(C.BookPlaces.thing("npc:7"))
+    """+OPEN+"""
+        assert(#U.items>0 and S.active().place.key=="npc:7" and S.entry("npc",7).personal)
+        local interactive=CPU_MS()-page
+        local reads=count
+        for _,j in pairs(S.jobs) do assert(not j.place or j.entry.npc==7) end
+        local p,n=detail(7,7)
+        assert(p.moved and RAW==0 and S.solves==0 and not C.LoadLog.read.kept)
+        assert(not rawget(X.byMap,77),"opened an unrelated map list")
+        assert(first+interactive<=10 and elapsed+n<=6 and reads<30,first+interactive)
+        return elapsed,n,first,interactive,reads,C.LoadLog.read.maxMS,peak,WC.WorkStats.maxJob,WC.WorkStats.maxMS
+    """)
+    print(f"Scale with both SV parses {load:.3f} ms, frames to ready + detail, ready/page CPU, reads, peak journal slice and tick",metrics)
+    assert load<=500,load
+    plus=world(SEED,[],start=False)
+    plus.execute(sv+"""
+        local d,M=HarvestDB,Harvest.Model
+        OLD=d.seq
+        local lines={M.Line({kind="session",start="reload",character="c1",install="A",time=20000,schema=31},0)}
+        local n=#lines[1]
+        while n<48375 do
+            local line=M.Line({kind="kill",npc=8,map=77,x=300,y=500},#lines)
+            n=n+1+#line
+            lines[#lines+1]=line
+        end
+        d.seq=OLD+1
+        d.chunks[d.seq]=table.concat(lines,"\\n")
+        C.journal.before=d.seq
+    """+TRUST+TRAP)
+    print("Scale suffix bytes, fold and write CPU ms, changed blocks",plus.execute("""
+        debugprofilestop=CPU_MS
+        C.Read() finish()
+        local r=C.LoadLog.read
+        assert(RAW==1 and r.restored==OLD and r.kept.blocks==5 and r.kept.ended)
+        assert(#X.byMap[77]==1395 and X.byMap[77][1395].npc==8)
+        return #HarvestDB.chunks[OLD+1],r.phases.suffix.ms,r.phases["checkpoint write"].ms,r.kept.blocks
+    """))
+
+
+def heat():
+    make = world(SEED, [], start=False)
+    text = make.execute("""
+        local head={kind="session",install="A",character="c1",time=1000,schema=31,start="login"}
+        local at={kind="at",sample=1,art=1,map=7,x=502,y=502,loading=false,eligible=true,
+            restricted=false,missing=0,complete=true,nameplateMaxDistance="45",nameplateShowAll="1",
+            nameplateShowEnemies="1",nameplateShowFriendlyNpcs="1",nameplateShowEnemyMinus="1",
+            nameplateShowOffscreen="1",rows={{life=9,npc=4,near=3,dead=false,mine=false,
+                combat=false,threat=-1,tap=false}}}
+        for k,v in pairs(at) do if k:match("^nameplate") then head[k]=v end end
+        local lines={Harvest.Model.Line(head,0)}
+        for i=1,129 do
+            at.sample,at.x=i,500+i
+            lines[#lines+1]=Harvest.Model.Line(at,i)
+        end
+        return table.concat(lines,"\\n")
+    """)
+    pack = """
+        CompendiumPlaces={mine={schema=4,step=4,journal={},maps={[7]=PACK_MAP},
+                entries={["4:7"]=ENTRY("",0,0)}}}
+        local f=C.Facts()
+        assert(f.passCount[7]==129 and f.walked["7:0"])
+        local e=S.entry("npc",4) or {npc=4,maps={[7]=1}}
+        C.BookMap.resolveFused(e,7,"map")
+        untilDone(function() return not S.pending("fused:4:7") and not S.pending("passes:4:7") end)
+        local v=C.BookMap.peekFused(e,7)
+        assert(v and v.cursor==129 and v.open.n>0)
+        local t={E=v.E,Y=v.Y,rows=v.rows,peak=v.peak,outline=v.outline and v.outline.rows,open={}}
+        for i=1,v.open.n do
+            local c=v.open[i]
+            t.open[i]={c.key,c.w,c.d}
+        end
+        return t
+    """
+    cold=world(SEED,[text],start=False)
+    _fixture(cold)
+    cold.execute(TRUST+"C.Read() finish()")
+    expected=plain(cold.execute(pack))
+    saved=plain(cold.globals().HarvestChecklistDB)
+    assert saved["later"]["places"]["4:7"]["passes"]
+    warm=world(SEED,[text],saved,plain(cold.globals().HarvestDB.manifest))
+    _fixture(warm)
+    warm.execute('C.Places.Pass=function() error("replayed covered disk") end')
+    assert plain(warm.execute(pack))==expected
+    print("Paged passes, exposure, winners, density cells, ranks and outline agree")
+
+
+def main():
+    writer()
+    chunks=inputs(SEED,True)
+    saved,m=warm(chunks)
+    suffix(chunks,saved,m)
+    pressure(chunks,saved,m)
+    heat()
+    failures(chunks,saved,m)
+    scale(chunks)
+    print("test_compendium_cow_cache: ok")
+
+
+if __name__=="__main__":
+    main()

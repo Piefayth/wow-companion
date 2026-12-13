@@ -15,7 +15,7 @@ function FX.recipeWitness(spell)
 	if baked then return baked end
 	if R.SpellKnown(spell) then return "Known by a player" end
 	if book.crafts and book.crafts[spell] then return "Cast by a player" end
-	for _, known in pairs(book.recipes or {}) do
+	for _, known in C.Checkpoint.Each(book.recipes or {}) do
 		if known[spell] then return "Known by a player" end
 	end
 	if book.trainerSpells and book.trainerSpells[spell] then return "Trainer offered" end
@@ -92,18 +92,28 @@ end
 -- table in one unsliceable step.
 FX.spellAddress = { __index = function(r, k) if k == "key" then return "spell:" .. r.spell end end }
 
--- The book's entries by the maps they hold (Home's counts and a map's list walk a map's things, never the
--- whole book: Home's draw walked every entry, 10 ms, tools/load_all.py, 2026-12-09), and how many entries
--- there are. Filed as they are marked (every record's entry, every entry of a restored book: the claims'
--- reader) and as a claim is applied; a map an entry left stays filed (its readers ask e.maps). Each is a
--- list in the order filed (walked with ipairs) and a set of the same entries (on[e]): a set keyed by
--- entries alone walks in their addresses' order, another each session, and the places its walkers ask
--- for are solved in the order asked (the window test showed a different wait from run to run)
--- The same entries by the items they sell, teach or gave (an item's page's ways to get it walked every
--- vendor's and trainer's rows of the book, 15 ms of each push into an item's page, 2026-12-09): an
--- item's list holds every entry that ever named it, its readers ask the entry's own rows.
-FX.byMap, FX.byItem = FX.byMap or {}, FX.byItem or {}
-FX.byQuest, FX.filed = FX.byQuest or {}, FX.filed or {}
+-- Append in first observation order. Only the tail changes as a new
+-- creature joins a large zone or service list.
+local POSTINGS = 64
+for _,name in ipairs({"byItem","byMap","byQuest","services"}) do
+	FX[name] = setmetatable(FX[name] or {},{__index=function(index,id)
+		local pages = FX.personal[name]
+		local tail = pages[id]
+		if not tail then return end
+		local list = {}
+		for offset=0,tail.start,POSTINGS do
+			local page = offset==tail.start and tail or pages[id..":"..offset]
+			for i,key in ipairs(page) do
+				local kind,n = key:match("^(%a+):(%d+)$")
+				local e = C.BookStore.member(kind,tonumber(n))
+				list[offset+i],list[e] = e,true
+			end
+		end
+		index[id] = list
+		return list
+	end})
+end
+FX.filed = FX.filed or {}
 FX.itemRevision = FX.itemRevision or {}
 FX.trainers,FX.unmapped = FX.trainers or {},FX.unmapped or {}
 FX.localItems = FX.localItems or { done = false }
@@ -111,7 +121,14 @@ local function add(list, e)
 	if list[e] then return end
 	list[#list + 1], list[e] = e, true
 end
-local function fileUnder(index, id, e)
+-- A personal address is already filed on disk. Only merge it into an
+-- open list. A claim without a personal posting needs the union now.
+local function fileUnder(name, id, e)
+	local index = FX[name]
+	if not rawget(index,id) then
+		local record = FX.personal.search[keyOf(e)]
+		if record and record[name] and record[name][id] then return end
+	end
 	local of = index[id]
 	if not of then of = {} index[id] = of end
 	add(of, e)
@@ -123,10 +140,13 @@ local function fileItem(id, e, forceRev)
 	if added then of[#of + 1], of[e] = e, true end
 	if added or forceRev then FX.itemRevision[id] = (FX.itemRevision[id] or 0) + 1 end
 end
+local function eachItem(e,visit,arg)
+	for _, w in ipairs(e.vendor and e.vendor.rows or {}) do if w.item then visit(w.item,e,arg) end end
+	for _, w in ipairs(e.trainer and e.trainer.rows or {}) do if w.item then visit(w.item,e,arg) end end
+	for id in pairs(e.gave or {}) do visit(id,e,arg) end
+end
 function FX.fileItems(e, forceRev)
-	for _, w in ipairs(e.vendor and e.vendor.rows or {}) do if w.item then fileItem(w.item, e, forceRev) end end
-	for _, w in ipairs(e.trainer and e.trainer.rows or {}) do if w.item then fileItem(w.item, e, forceRev) end end
-	for id in pairs(e.gave or {}) do fileItem(id, e, forceRev) end
+	eachItem(e,fileItem,forceRev)
 end
 function FX.localItemsReady()
 	return C.Ready() == true and FX.localItems.done == true
@@ -135,10 +155,10 @@ function FX.file(e, fromRecord)
 	add(FX.filed, e)
 	if not next(e.maps) then add(FX.unmapped,e) end
 	if e.npc and B.Holds(e,"trainer") then add(FX.trainers,e) end
-	for m in pairs(e.maps) do fileUnder(FX.byMap, m, e) end
+	for m in pairs(e.maps) do fileUnder("byMap",m,e) end
 	FX.fileItems(e, fromRecord)
 	for _, quests in pairs({ e.offers, e.handins, e.claims and e.claims.offers, e.claims and e.claims.takes }) do
-		for id in pairs(quests) do fileUnder(FX.byQuest, id, e) end
+		for id in pairs(quests) do fileUnder("byQuest",id,e) end
 	end
 	FX.recount(e)
 end
@@ -263,6 +283,49 @@ end
 
 -- what a thing is, in words a player searches by (the service field's besides its services)
 FX.KIND_WORDS = { vendor = "Vendor", trainer = "Trainer", giver = "Quest giver" }
+-- Only personal service text is stable. All tooltip, item, quest and
+-- reference labels are resolved against the current client and packs.
+local function services(e)
+	local words = {}
+	for _,what in ipairs(B.Services(e)) do words[#words+1]=SERVICE[what] end
+	for _,kind in ipairs({"vendor","trainer","giver"}) do
+		if B.Holds(e,kind) then words[#words+1]=FX.KIND_WORDS[kind] end
+	end
+	if B.Fact(e,"repair") then words[#words+1]="Repairs" end
+	return words
+end
+
+-- One forward record per address deduplicates all its inverse postings.
+-- Readers recheck the current observation before displaying a historical hit.
+function FX.project(index,e)
+	local key = keyOf(e)
+	local record = index.search[key] or {}
+	local function post(name,id)
+		local ids = record[name] or {}
+		if ids[id] then return end
+		ids[id],record[name] = true,ids
+		local pages = index[name]
+		local tail = pages[id] or {start=0}
+		if #tail==POSTINGS then
+			pages[id..":"..tail.start] = tail
+			tail = {start=tail.start+POSTINGS}
+		end
+		tail[#tail+1] = key
+		pages[id] = tail
+	end
+	for m in pairs(e.maps) do post("byMap",m) end
+	eachItem(e,function(id) post("byItem",id) end)
+	for _,t in ipairs({e.offers,e.handins}) do
+		for id in pairs(t) do post("byQuest",id) end
+	end
+	for _,p in ipairs(FX.PICKS) do
+		if not p.riding and not p.sells and FX.answers(e,p)~="no" then post("services",p.key) end
+	end
+	local words = {}
+	for _,text in ipairs(services(e)) do words[text]=C.Find.Words(text) end
+	record.words = words
+	index.search[key] = record
+end
 -- entry e's fields as the game names them now; a name it has not sent is asked for, and the entry
 -- waits for it (FX.waitItem, FX.waitQuest); Creatures publishes NPC changes by ID.
 function FX.fields(e)
@@ -281,11 +344,9 @@ function FX.fields(e)
 	else
 		f.name[1] = nameOf(e)
 	end
-	for _, what in ipairs(B.Services(e)) do f.service[#f.service + 1] = SERVICE[what] end
-	for kind, word in pairs(FX.KIND_WORDS) do
-		if B.Holds(e, kind) then f.service[#f.service + 1] = word end
-	end
-	if B.Fact(e, "repair") then f.service[#f.service + 1] = "Repairs" end
+	f.service = services(e)
+	local record = e.personal and FX.personal.search[key]
+	f.postings = record and record.words
 	for line in pairs(FX.professionsOf(e)) do
 		local name = R.SkillLineName(line)
 		if name then f.service[#f.service + 1] = name .. " trainer" end
@@ -738,7 +799,6 @@ function FX.answers(e, p)
 end
 -- Keep an inverted index for nearest-service lookups. Recheck candidates on read.
 FX.ans = FX.ans or {}
-FX.services = FX.services or {}
 FX.serviceCounts = FX.serviceCounts or {}
 function FX.answersOf(e)
 	local a = FX.ans[e]
@@ -750,7 +810,7 @@ function FX.answersOf(e)
 			a[p.key] = r
 			local t = FX.serviceCounts[p.key] or {yes=0,unchecked=0}
 			FX.serviceCounts[p.key], t[r] = t,t[r]+1
-			fileUnder(FX.services,p.key,e)
+			fileUnder("services",p.key,e)
 		end
 	end
 	FX.ans[e] = a

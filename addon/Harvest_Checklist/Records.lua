@@ -110,11 +110,14 @@ end
 -- too (kind "session", its key=value words as the text the game gave, as a live one's, time
 -- and schema as numbers). Kinds this schema does not know are passed over, and with kinds
 -- ({ [kind] = true }) every kind it does not hold but the session header.
-function R.Reader(text, kinds)
-	local at, head = 1, {}
+function R.Reader(text, kinds, head)
+	head = head or {}
+	local at = 1
+	head.ordinal = 0
 	return function(fn, stop)
 		while at <= #text do
 			local e = text:find("\n", at, true) or #text + 1
+			head.ordinal = head.ordinal + 1
 			if e > at then line(text:sub(at, e - 1), head, fn, kinds) end
 			at = e + 1
 			if stop and stop() then return false end

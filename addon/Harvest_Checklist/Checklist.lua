@@ -25,8 +25,8 @@ local K = C.Checkpoint
 local state = C.journal
 if not state then
 	state = {
-		whole = {}, visited = {}, terrain = {}, drafting = {}, lifted = {}, clear = {}, stamps = {}, points = {},
-		listeners = {}, takers = {}, kinds = {}, maps = {}, kept = {}, keptOrder = {},
+		whole = {}, visited = {}, terrain = {}, drafting = {}, lifted = {}, heights = {}, clear = {}, stamps = {}, points = {},
+		listeners = {}, takers = {}, kinds = {}, maps = {}, kept = {},
 		reads = {}, jobs = {}, reaches = {}, mapInstance = {}, changes = {}, total = 0, done = 0,
 	}
 	C.journal = state
@@ -156,6 +156,9 @@ end
 -- The journal keeps the earliest full visit, or the plates missing on every
 -- partial visit. Terrain may hide the result, never destroy or change it.
 local changedSeed
+local function heightPage(map,i)
+	return map..":"..math.floor((i-1)/64)
+end
 local function see(map, x, y, plates, time, z, ze)
 	local m = C.Map(map)
 	if not m then return false end
@@ -225,8 +228,11 @@ local function see(map, x, y, plates, time, z, ze)
 	end)
 	if z and G.Trusted(plates) then
 		local p = { x = x, y = y, z = z, ze = ze, reach = G.REACH, time = time or GetServerTime() }
-		state.lifted[map] = state.lifted[map] or {}
-		state.lifted[map][#state.lifted[map] + 1] = p
+		local i = (state.heights[map] or 0)+1
+		local page = heightPage(map,i)
+		local rows = state.lifted[page] or {}
+		rows[i] = p
+		state.lifted[page],state.heights[map] = rows,i
 		changed = lift(shown and shown.stacked, m, p) or changed
 	end
 	return changed
@@ -302,7 +308,9 @@ state.clock = state.clock or CreateFrame("Frame")
 local clock = state.clock
 function state.tick()
 	local before = state.live.seen
+	if state.tx then state.tx.live = true end
 	state.live.flush(GetServerTime())
+	if state.tx then state.tx.live = nil end
 	if state.live.seen ~= before then tell() end
 	if state.live.held() == 0 then clock:SetScript("OnUpdate", nil) end
 end
@@ -310,13 +318,15 @@ end
 -- in arrival order. They belong after the prefix, even if a new chunk closes during the read.
 local harvestChunks = C.Sources.HarvestChunks
 if not state.liveHead then
-	local cut, chunks = harvestChunks()
+	local cut = harvestChunks()
 	state.before = cut
-	state.pending = chunks and next(chunks) and {} or nil
+	state.pending = {}
 	state.liveHead = { current = true }
 	state.liveSeq = cut
 end
 function state.fold(rec, time)
+	local tx = state.tx
+	if tx then tx.live = true end
 	local now = within(rec)
 	if now ~= nil then state.inside = now end
 	if HOLIDAYS[rec.kind] then state.events = rec.events end
@@ -334,6 +344,7 @@ function state.fold(rec, time)
 	if walk(state.live, rec, time, state.plates, state.inside) then tell() end
 	if not state.pending and state.live.held() > 0 then clock:SetScript("OnUpdate", state.tick) end
 	take(rec, time, state.liveWhose, state.plates.reach, state.inside, state.liveScope, state.events)
+	if tx then tx.live = nil end
 end
 if not state.onHarvest then C.Sources.OnHarvest(function(...) return state.onHarvest(...) end) end
 function state.onHarvest(_, written, line)
@@ -343,14 +354,11 @@ function state.onHarvest(_, written, line)
 end
 if state.live.held() > 0 and not state.pending then clock:SetScript("OnUpdate", state.tick) end
 
--- Checkpoint parts are owned fields. Publication is a set of assignments, with no
--- callbacks that could fail halfway through installing a decoded snapshot.
-local kept, keptOrder = state.kept, state.keptOrder
-function C.Kept(name, owner, field)
-	if not kept[name] then keptOrder[#keptOrder + 1] = name end
-	kept[name] = { owner = owner, field = field }
+-- The fold owns these roots. Only the field directories are installed up front.
+local kept = state.kept
+function C.Kept(name, owner, field, reset)
+	kept[name] = {owner=owner,field=field,reset=reset}
 end
--- Readers always see the installed fold, including after a checkpoint replaces it.
 function C.Journal(name)
 	local k = kept[name]
 	return k.owner[k.field]
@@ -388,162 +396,137 @@ function C.Read()
 		end
 		phase, since = name, now
 	end
-	local function inputs()
-		local queue = {}
-		state.total = 0
-		local _, chunks = harvestChunks()
-		for n, text in pairs(chunks or {}) do
-			if n <= state.before then queue[#queue+1]=n; state.total=state.total+#text end
-		end
-		table.sort(queue,function(a,b) return a>b end)
-		log.chunks,log.bytes = #queue,state.total
-		return queue
-	end
-	local queue = inputs()
-	local read, seq, chunk, whose, indoors -- the chunk being read, its session's nameplate settings and character, inside an instance
-	local scope -- the UI session being read: the time of the login or reload that began it (chunks run oldest first)
-	local held -- the holidays on as the chunk's header or its last events line gave them (nil: unknown)
-	local stream -- the chunk's path (path(), above)
-	log.dropped = 0 -- path points left out for a burst of plate edges near them
-	local function each(rec, time)
-		local now = within(rec)
-		if now ~= nil then indoors = now end
-		if HOLIDAYS[rec.kind] then held = rec.events end
-		if rec.kind == "session" then
-			rec.seq = seq
-			chunk, whose = G.Plates(rec), rec.character
-			if rec.start == "login" or rec.start == "reload" or not scope then scope = rec.time end
-		end
-		walk(stream, rec, time, chunk or G.Plates(), indoors)
-		take(rec, time, whose, (chunk or G.Plates()).reach, indoors, scope, held)
-	end
-	-- the fold kept by an earlier read (Checkpoint.lua), when it holds for this journal and game
-	local _, _, install = harvestChunks()
+	local _,chunks,install,manifest = harvestChunks()
+	local before = state.before
 	local saved = HarvestChecklistDB.checkpoint
-	local restore, checksum, matches
-	local prefix = K.Prefix(queue, select(2, harvestChunks()), K.Holds(saved, install, state.before) and saved)
-	local drained = 0
-	local size = 0 -- the chunk in hand's bytes
-	local write -- the checkpoint's writer, while it writes
-	local function work(stop)
-		local function spent() return debugprofilestop() >= stop end
-		if prefix then
-			mark("journal identity")
-			checksum, matches = prefix(stop)
-			if not checksum then return false end
-			prefix = nil
-			if matches then restore = K.Reader(saved, mark) else HarvestChecklistDB.later = nil end
+	local rejected
+	local function reject(name)
+		if rejected or C.LoadLog.read~=log then return end
+		rejected,state.ready = true,nil
+		C.LoadLog.checkpointError = "Rejected "..name
+		HarvestChecklistDB.checkpoint,HarvestChecklistDB.later = nil,nil
+		-- Re-enter through the same chronological reader. A damaged block
+		-- can be discovered long after publication, even during a live edit.
+		WC.Schedule({key="journal recovery",step=function()
+			clock:SetScript("OnUpdate",nil)
+			state.before = harvestChunks()
+			state.liveSeq,state.pending = state.before,C.Sources.OpenLines()
+			state.liveHead,state.live = {current=true},path()
+			state.done,state.at,state.reading = 0,nil,nil
+			for _,k in pairs(kept) do k.owner[k.field]=k.reset() end
+			C.Read()
+			return true
+		end},3)
+	end
+	local stop
+	local function spent() return debugprofilestop() >= stop end
+	local function pause() if spent() then coroutine.yield() end end
+	local function work()
+		mark("journal identity")
+		local source,base,head = K.Source(before,chunks,install,manifest,saved,pause)
+		local cut = base and base.cut or 0
+		local scope,held = head and head.scope,head and head.held
+		if not base then
+			HarvestChecklistDB.later = nil
+			if type(saved)~="table" or saved.format~=K.FORMAT then HarvestChecklistDB.checkpoint=nil end
+		else
+			log.restored = cut
 		end
-		if restore then
-			local finished, snap = restore(spent)
-			if not finished then return false end
-			restore = nil
-			if snap then
-				for _, name in ipairs({ "whole", "visited", "points", "lifted", "clear", unpack(keptOrder) }) do
-					if type(snap[name]) ~= "table" then
-						C.LoadLog.checkpointError = "missing part " .. name
-						snap = nil
-						break
-					end
-				end
-			end
-			if snap then
-				mark("restore")
-				-- the ground replaced whole: each map's stamp grows (C.ClearStamp), as a walked cell's does, so
-				-- what was laid from it while the checkpoint was read (the fog, a map's share walked) is laid
-				-- again (no terrain view is made before the read ends: readTiles)
-				local grown = {}
-				for _, t in ipairs({ state.clear, snap.clear }) do
-					for map in pairs(t) do
-						if not grown[map] then grown[map], stamps[map] = true, (stamps[map] or 0) + 1 end
-					end
-				end
-				for name, k in pairs(kept) do k.owner[k.field] = snap[name] end
-				state.whole, state.visited, state.points, state.lifted, state.clear = snap.whole, snap.visited, snap.points, snap.lifted, snap.clear
-				scope, held = snap.scope, snap.held
-				log.restored = 0
-			end
-		end
-		if log.restored then
-			local _, chunks = harvestChunks()
-			while queue[#queue] and queue[#queue] <= saved.cut do
-				if spent() then return false end
-				state.done = state.done + #chunks[table.remove(queue)]
-				log.restored = log.restored + 1
-			end
-		end
-		if read or #queue>0 then mark(log.restored and "suffix" or "cold fold") end
-		while (read or #queue > 0) and not spent() do
-			if not read then
-				local _, chunks = harvestChunks()
-				seq = table.remove(queue)
+		state.source,state.total,state.done = source,source.bytes,head and head.bytes or 0
+		log.bytes,log.chunks,log.dropped = state.total,before,0
+		mark("directories")
+		local ground = {whole={},visited={},points={},lifted={},heights={},clear={}}
+		local roots = {ground=ground}
+		for name in pairs(kept) do roots[name]=C.Journal(name) end
+		local tx = K.Open(roots,base,head,reject)
+		state.tx = tx
+		for name,t in pairs(ground) do state[name]=t end
+		for map in pairs(base and base.blocks["ground.clear"] or {}) do stamps[map]=(stamps[map] or 0)+1 end
+		local write
+		if cut < before then
+			mark(base and "suffix" or "cold fold")
+			for seq=cut+1,before do
 				local text = chunks[seq]
-				read, state.at = C.Records.Reader(text, KINDS)
-				size, chunk, whose, indoors, stream = #text, nil, nil, nil, path()
-			end
-			if read(each, spent) then
-				stream.flush()
-				log.dropped = log.dropped + stream.dropped
-				read, state.at, state.done = nil, nil, state.done + size
+				if text then
+					local stream,chunk,whose,indoors = path()
+					local cursor = {}
+					local read,at = C.Records.Reader(text,KINDS,cursor)
+					local function each(rec,time)
+						tx.seq,tx.line = seq,cursor.ordinal
+						local now = within(rec)
+						if now~=nil then indoors=now end
+						if HOLIDAYS[rec.kind] then held=rec.events end
+						if rec.kind=="session" then
+							rec.seq,chunk,whose = seq,G.Plates(rec),rec.character
+							if rec.start=="login" or rec.start=="reload" or not scope then scope=rec.time end
+						end
+						walk(stream,rec,time,chunk or G.Plates(),indoors)
+						take(rec,time,whose,(chunk or G.Plates()).reach,indoors,scope,held)
+						tx.line = nil
+					end
+					state.at = at
+					while not read(each,spent) do coroutine.yield() end
+					tx.line = cursor.ordinal
+					stream.flush()
+					tx.line = nil
+					log.dropped = log.dropped+stream.dropped
+					state.at,state.done = nil,state.done+#text
+				end
+				pause()
 			end
 		end
-		if read or #queue > 0 then return false end
-		if not state.ready then
-			log.scope, log.held = scope, held
-			-- The personal prefix stays immutable until the live drain. Catalogue reads run throughout.
-			if state.pending and log.chunks > (log.restored or 0) then
-				local parts = {}
-				for _, name in ipairs(keptOrder) do
-					local k = kept[name]
-					table.insert(parts, { name, function() return k.owner[k.field] end })
-				end
-				local ground = { whole = state.whole, visited = state.visited, points = state.points, lifted = state.lifted, clear = state.clear, held = held }
-				for name, t in pairs(ground) do parts[#parts + 1] = { name, function() return t end } end
-				write = K.Writer({ scope = scope }, parts)
-				log.kept = { began = GetTime(), cut = state.before }
+		if rejected then return true end
+		log.scope,log.held = scope,held
+		if before>0 and (cut<before or base.generation~=source.generation) and source.roots[before] then
+			write = K.Freeze(tx,source,before,install,scope,held)
+			log.kept = {began=GetTime(),cut=before,blocks=0}
+		end
+		mark("publish")
+		log.published = WC.WorkStats.frames
+		state.ready = true
+		if WC.StartupMark then WC.StartupMark("Journal folded",before) end
+		tell()
+		if state.pending then
+			state.liveScope,state.events = scope,held
+			mark("live drain")
+			local i = 1
+			while i<=#state.pending do
+				C.Records.Line(state.pending[i],state.liveHead,state.fold)
+				i = i+1
+				pause()
 			end
-			mark("publish")
-			state.ready = true
-			if WC.StartupMark then WC.StartupMark("Journal folded", log.chunks) end
-			tell()
+			state.pending = nil
+			if state.live.held()>0 then clock:SetScript("OnUpdate",state.tick) end
 		end
 		if write then
 			mark("checkpoint write")
-			local finished, saved, why = write(spent)
-			if not finished then return false end
-			write = nil
-			-- the old checkpoint is replaced only by a whole new one: a logout before this, or a write that
-			-- failed, keeps the old; a failure is said, every part released, and the read goes on
-			if saved then
-				saved.format, saved.install, saved.cut, saved.build = K.FORMAT, install, state.before, R.Build()
-				saved.checksum = checksum
-				HarvestChecklistDB.checkpoint = saved
-				log.kept.ended, log.kept.pages = GetTime(), #saved.pages
-				if WC.StartupMark then WC.StartupMark("Journal kept", #saved.pages) end
-			else
-				log.kept.error = why
-				WC.Problem("The Compendium's checkpoint was not written (the last one kept): " .. why)
+			local writer = coroutine.create(write)
+			local ok,out
+			repeat
+				ok,out = coroutine.resume(writer,pause,log.kept)
+				if coroutine.status(writer)=="dead" then break end
+				coroutine.yield()
+			until false
+			local _,current,id,m = harvestChunks()
+			if not ok then
+				log.kept.error = tostring(out)
+				WC.Problem("The Compendium checkpoint was not written: "..log.kept.error)
+			elseif not rejected and current==chunks and id==install and m==manifest and state.tx==tx
+				and source.generation==out.generation and source.roots[before]==out.root then
+				HarvestChecklistDB.checkpoint = out
+				log.kept.ended = GetTime()
+				if WC.StartupMark then WC.StartupMark("Journal kept",log.kept.blocks) end
 			end
-		end
-		if state.pending then
-			-- the live records held go on from where the journal's left off: a header that begins no UI
-			-- session (Record turned on) is in the read's, as the next read will have it
-			if drained == 0 then state.liveScope, state.events = scope, held end
-			mark("live drain")
-			while drained < #state.pending do
-				if spent() then return false end
-				drained = drained + 1
-				C.Records.Line(state.pending[drained], state.liveHead, state.fold)
-			end
-			state.pending = nil
-			if state.live.held() > 0 then clock:SetScript("OnUpdate", state.tick) end
 		end
 		return true
 	end
+	local run = coroutine.create(work)
 	mark(nil)
 	log.work = since-epoch
 	local resumePhase = "dispatch"
-	local function job(stop)
+	local function job(deadline)
+		if rejected then return true end
+		stop = deadline
 		local start = debugprofilestop()
 		-- Attribute the gap to the suspended phase, not to CPU inside it.
 		local gap = start-since
@@ -551,7 +534,8 @@ function C.Read()
 		previous.waitMS,log.waitMS = previous.waitMS+gap,log.waitMS+gap
 		log.frames = log.frames+1
 		phase,since = resumePhase,start
-		local ok, result = pcall(work,stop)
+		local ok, result = coroutine.resume(run)
+		if rejected then return true end
 		resumePhase = phase
 		mark(nil)
 		local ms = since-start
@@ -629,7 +613,7 @@ end
 -- the walked points on instance map inst, in its world frame: a reach's seeds
 local function seedsOn(inst, pause)
 	local out = {}
-	for map, cells in pairs(state.points) do
+	for map, cells in K.Each(state.points) do
 		local m = C.Map(map)
 		local i, top, left = R.MapOrigin(map)
 		if m and i == inst then
@@ -672,9 +656,9 @@ local function finish(job, pause, count)
 	-- Height observations append even during a yield inside lift. Reaching the
 	-- tail and exchanging the view are one uninterrupted operation.
 	local i = 1
-	while state.lifted[map] and state.lifted[map][i] do
+	while i<=(state.heights[map] or 0) do
 		pause()
-		lift(v.stacked, job.m, state.lifted[map][i], pause)
+		lift(v.stacked, job.m, state.lifted[heightPage(map,i)][i], pause)
 		i = i + 1
 	end
 	count("gridMS", "publish masked map")

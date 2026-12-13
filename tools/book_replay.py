@@ -304,7 +304,7 @@ function ZONES_AGREE(when)
 	settle()
 	local want, none = {}, 0
 	for _, t in ipairs({ C.BookStore.book.npcs, C.BookStore.book.objects }) do
-		for _, e in pairs(t) do
+		for _, e in C.Checkpoint.Each(t) do
 			if B.Holds(e, "all") then
 				local narrow, any = false, false
 				for m in pairs(e.maps) do
@@ -390,7 +390,7 @@ for v, mode in ipairs(C.BookModes) do
 	if k == "nearby" or k == "todo" then
 		local want = {}
 		for _, t in ipairs({ C.BookStore.book.npcs, C.BookStore.book.objects }) do
-			for _, e in pairs(t) do
+			for _, e in C.Checkpoint.Each(t) do
 				local todo = false
 				for _, t2 in ipairs(k == "todo" and B.Todo(e, nil, nil, nil) or {}) do
 					if mode.filter == "all" or t2.key == mode.filter then todo = true end
@@ -519,7 +519,7 @@ frames(40, 1 / 60)
 -- no entry on a continent where the game names a zone at its point
 local onContinent = 0
 for _, t in pairs({ C.BookStore.book.npcs, C.BookStore.book.objects }) do
-	for _, e in pairs(t) do
+	for _, e in C.Checkpoint.Each(t) do
 		if e.maps[1414] or e.maps[1415] then onContinent = onContinent + 1 end
 	end
 end
@@ -570,7 +570,7 @@ if PREREAD then
 		end
 	end
 	local n, spot, moved = 0, 0, 0
-	for npc, e in pairs(book.npcs) do
+	for npc, e in C.Checkpoint.Each(book.npcs) do
 		for m in pairs(e.maps) do
 			local mm = C.Map(m)
 			if mm and windowed(npc, m) then
@@ -588,7 +588,7 @@ end
 if PREREAD then
 	local f, book = C.Facts(), C.BookStore.book
 	local drawn = 0
-	for npc, e in pairs(book.npcs) do
+	for npc, e in C.Checkpoint.Each(book.npcs) do
 		for m in pairs(e.maps) do
 			local mm = C.Map(m)
 			if mm then
@@ -616,7 +616,7 @@ if PREREAD then
 	local f, book = C.Facts(), C.BookStore.book
 	local G = HarvestChecklist.Grid
 	local things, held, worst = 0, 0, 0
-	for npc, e in pairs(book.npcs) do
+	for npc, e in C.Checkpoint.Each(book.npcs) do
 		for m in pairs(e.maps) do
 			local mm = C.Map(m)
 			if mm then
@@ -713,7 +713,7 @@ if PREREAD then
 		return (#xs - lo + 1) % 2 == 1
 	end
 	local shapes, cut, segs, traps = 0, 0, 0, 0
-	for npc, e in pairs(book.npcs) do
+	for npc, e in C.Checkpoint.Each(book.npcs) do
 		for m in pairs(e.maps) do
 			local mm = C.Map(m)
 			local p = mm and T.Places(f, m, mm, npc)
@@ -890,7 +890,7 @@ do
 	local kb, t = collectgarbage("count"), CLOCK()
 	local again2 = F.New()
 	for _, tt in ipairs({ C.BookStore.book.npcs, C.BookStore.book.objects }) do
-		for _, e in pairs(tt) do
+		for _, e in C.Checkpoint.Each(tt) do
 			if B.KindOf(e) then F.Set(again2, keyOf(e), FX.fields(e)) end
 		end
 	end

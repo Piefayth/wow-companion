@@ -1400,7 +1400,8 @@ def plate_samples(check):
         check(plain(path.sk) == ["1#1", "1#1", "1#1", "1#2", "1#3", "1#4", "1#5"],
               "snapshot did not split on restriction, layer, art and recording boundaries")
         check(len(f.livesOf[9]) == 6, "identical species collapsed")
-        for life in f.lives.values():
+        for key in f.livesOf[9].values():
+            life = f.lives[key]
             check(len(life.events) == 1 and life.events[1].hi == 8.7, "stale plate or lost spell range")
         check(bool(plain(c.Whole(7))), "the six simultaneous rows tripped Checklist culling")
         m = c.Grid.Map(600, 600)

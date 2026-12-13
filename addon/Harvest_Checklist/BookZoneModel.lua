@@ -466,7 +466,7 @@ function Zone.nodeName(node)
 	local T = C.Sources.Travel()
 	local n = T and T.Data and T.Data.nodes and T.Data.nodes[node]
 	if n and n.name then return n.name end
-	for map in pairs(Store.book.taxis or {}) do
+	for map in C.Checkpoint.Each(Store.book.taxis or {}) do
 		local live = R.TaxiNodes(map)[node]
 		if live and live.name then return live.name end
 	end
@@ -573,7 +573,7 @@ function Zone.travelOn(map)
 		end
 	end
 	local nodes, chartsByNode = {}, {}
-	for _, master in pairs(b.nodes or {}) do
+	for _, master in C.Checkpoint.Each(b.nodes or {}) do
 		local e = b.npcs[master.npc]
 		local chart = e and e.flights and e.flights[who]
 		local old = chart and chartsByNode[chart.node]
@@ -582,7 +582,7 @@ function Zone.travelOn(map)
 	for id, r in pairs(data.nodes or {}) do
 		nodes[id] = { node = id, name = r.name, side = r.side, inst = r.c, wx = r.x, wy = r.y }
 	end
-	for m, charts in pairs(b.taxis or {}) do
+	for m, charts in C.Checkpoint.Each(b.taxis or {}) do
 		local chart = charts[who]
 		for _, r in ipairs(chart and chart.rows or {}) do
 			local n = nodes[r.node] or { node = r.node }
