@@ -3,11 +3,11 @@
 Read before adding, changing or routing errands, a plan the player walks, or sending
 the player somewhere ("take me to", the nearest bank).
 
-**A place by name, title or role is one call** ("take me to the riding trainer",
-the bank, a weapon master, where a quest starts): `WC.Use('nav').find{ name=,
-title=, role=, zone=, kind='npc'|'object'|'quest' }` in a `lua` step read back
-through the strip, then `aim` the one meant, in the same answer. Fields are plain
-parts of the name, the title ("Riding Instructor"), a role (a service as the
+Use `nav_tool` with `action:"find"` for a name, title, role, zone or kind. Set `limit` for more places.
+Then `aim` by `npc`, `object`, `quest` or `errand` ID. For `pin` use `to:"npc:9136"` or another
+object or quest address. Both also take `map`, `x`, `y` (0-100) and `name` for a known point.
+`clear` releases the arrow. Add `pins:true` to remove the panel pin too.
+Fields are plain parts of the name, the title ("Riding Instructor"), a role (a service as the
 Compendium names it: "banker", "flight master", "innkeeper", "auctioneer", "stable
 master", "mailbox"; "vendor", "trainer", "repair", "trainer:165") or the zone;
 places come nearest first, each thing once. It answers from the Compendium (what
@@ -15,16 +15,19 @@ Harvest and other players recorded): a thing nobody we read has stood at is not
 there, and saying so is the answer. Never search Polestar's files, code or data for
 this: our code reads none of its databases (private-server data, CLAUDE.md's ban).
 
-Errands, the player's to-do list (addon/WowCompanion_Errands; shown as a tracker under
-the board and the Errands tab): only when they ask. `WC.Errands.Add{ text=, note=,
-place={npc=id}, done={...} }` returns id or nil and why; it refuses an
-errand without a `done` condition the game reports: have={item,count},
+**Add errands only when asked.** Call `errand_tool` during the turn, for example
+`{"action":"add","text":"Visit the trainer","place":{"npc":9136},"done":{"visit":{"npc":9136,"kind":"trainer"}}}`.
+Use the returned `errand:<id>` immediately in the panel, for example `{"kind":"list","entries":[{"to":"errand:17"}]}`.
+On refusal report the exact reason in this answer and omit the link. Never queue a duplicate final Lua step.
+The examples below describe fields. Send JSON, including string keys for item IDs in `sent.items` and `sent.keep`.
+Every errand needs a `done` condition the game reports, such as
+have={item,count},
 visit={npc,kind=merchant|trainer|gossip|bank|any}, reach={zone=uiMapID} or {map,x,y,r},
 quest={id,state=accepted|complete|turnedin}, level=n, currency={id,count} (held at
 least, e.g. Merchant's Favor 3402 after a hand-in), skill={name,rank} (rank 1: learn a
 profession not known yet), known={spell} (a recipe learned: a pattern step, never
 visit, which any visit to that vendor ticks), scanned={house=} (an auction scan). If you
-cannot name one, say so and make none. Print the why when refused.
+cannot name one, say so and make none.
 An errand's `have` counts the bags only, never the bank.
 
 **Give every errand a `place` the game can name**:
@@ -46,18 +49,19 @@ over the auction house's for the same item: every item's house price is in the s
 (`market_query` with `history` and `item`). One NPC in particular (a trainer
 only one city's has a recipe, a quest giver, a vendor only it stocks) is
 `place={npc=id}` (an object, such as a wanted poster: `place={object=id}`), its id from
-`nav.find`: the place is the Compendium's, so **never write
+`nav_tool` with `find`: the place is the Compendium's, so **never write
 coordinates** (a copied 0-1 point is easily another place).
 Only an errand with no place in the world (a level) goes without.
 
-A deadline is `due={from=time(),to=time()}`: the tracker draws it as a draining
+Pass Unix seconds in `due.from` and a later `due.to`. The tracker draws a draining
 bar with its clock time, never minutes (they read as travel time).
 Errands are per character; `everyone=true` makes one the account's, on every
 character's list until it is done on any of them (log on another character, a scan).
 `.SetTracker(shown)` hides the tracker (or shows it again) for this character, through
 reloads; the Errands tab's menu has the same switch.
-`.Remove(idOrText)`, `.Edit(idOrText, {text,note,place,due})` (due=false clears),
-`.List()`; the export's `== errands ==` lists them (a buy, post or cancel with how far
+Use `errand_tool` with `list` (optional `plan`), `get` or `aim` by numeric `id`.
+For `edit` or `remove`, `id` can also be matching text. Prefer the ID. Edit `text`, `note`, `place` or `due`
+(`false` or `null` clears the deadline). Check `failed` for the last refusal. The export's `== errands ==` lists them (a buy, post or cancel with how far
 along it is, `[done: cancelled 1/3]`).
 
 **A plan the player walks through is errands, not a string of panel actions**: each step one
@@ -72,7 +76,7 @@ refused) leaves the errand open with why, `failed={why=,at=}`, in `== errands ==
 until the step is pressed again or completes; the step's row says it until the house is read
 again for it (a buy) or it is pressed again. Square on a step
 is Guide here: it aims the arrow there and on to each next open step as one completes
-(`WC.Errands.Aim(e)`); Square on a plan in the tab's front follows that plan.
+(`errand_tool` with `aim` and `id`), Square on a plan in the tab's front follows that plan.
 A step bought at the auction house: `done={bought={item=id,count=n,limit=copper}}` (done when
 the house confirms all `n`, before the mail comes; `limit`, optional, copper each: the most one
 press pays a unit on average, the house's quote checked against it at the press; add `partial=true`
@@ -105,14 +109,12 @@ house as the trade record ends it: cancelled by the step's own press (no `press`
 cancels the next listing still up, for the fee the house asks, shown on the step; cancelling
 is the player's press alone), expired, or `unlisted` (a list of the house's no longer has it:
 sold out, or cancelled in Blizzard's own window). Add refuses a listing the house last listed
-as another item, and one the record has already ended.
-Pins go through `WC.Use('pins').set(layer, points)`.
+as another item. Listings already gone count toward completion.
 
-**Stops that may be done in any order are never ordered by you**: add them as one plan, then `WC.Errands.Route(plan)` (Route.lua) orders it by
+**Stops that may be done in any order are never ordered by you**: add them as one plan, then `errand_tool` with `action:"route"` and `plan` orders it by
 Polestar's travel times (when it is installed), exactly, from where the player is,
 aims the first stop, and orders it again from where they stand after
-each step completes; `WC.Errands.RouteText(plan)` (read through the strip) is each
-leg's minutes and the total, to tell them. A step that waits on another (accept,
+each step completes. The tool returns the stops, each leg's minutes and the total. A step that waits on another (accept,
 then complete, then turn in; buy, then hand in) says so with `needs=<errand id>` (or
 a list), and the route keeps it after them: quest chains go in one routed plan,
 interleaved where that is faster. Each step is its own stop: an
@@ -121,18 +123,18 @@ The order walked is the route's, one visit per place, learn and craft after what
 wait on; never hand the player tools/plan.py's printed list as the order.
 
 **A plan that goes somewhere takes everything there**: before adding a plan's steps, read every quest in the log and the questing guide's
-next quests, find where each is done (`nav.find{kind='quest', name=}` for its givers; the
+next quests, find where each is done (`nav_tool` with `action:"find"`, `kind:"quest"` and `name` for its givers; the
 Compendium's quest pages hold who takes it and what it asks), and add each one done in the plan's places to the plan, a group
 or elite area above all. Follow each chain in the log forward too (a later quest's
 `preAny`/`pre` names this one): a follow-up done in the plan's places is named, with
 what unlocks it.
 Name any left out, and why, in `say`. A routed plan keeps the leg times it was solved
-from (`WC.Errands.RouteRecord(plan)`: `from`, `stops`, `given` "a>b seconds"): when
+from (`game_read` in `lua` mode with `WC.Errands.RouteRecord("name")`: `from`, `stops`, `given` "a>b seconds"): when
 an order looks wrong, check it against them.
 
 **Before choosing what to do (which writs, which quests), weigh where each one sends
 the player**: price alone is not a plan. Score candidates by gold plus minutes at a
-rate per hour you state, the minutes from `WC.Errands.Route` over them, and buy no more than the target needs. The
+rate per hour you state, the minutes from the returned route, and buy no more than the target needs. The
 route weighs every jump the character has (nav.jumps: the Hearthstone, class teleports,
 a mage's cities) on every leg, waiting out a cooldown where that is still faster
 (RouteText says where to jump).

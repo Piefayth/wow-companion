@@ -86,15 +86,17 @@ end
 
 local function aim(e, quiet)
 	if not applicable(e) then
-		if not quiet then WC.Problem("This step is not ready.") end
-		return
+		local why = "This step is not ready."
+		if not quiet then WC.Problem(why) end
+		return nil, why
 	end
 	local p = E.Where(e)
 	local unknown = p and p.surfaces and not next(p.surfaces)
 	if unknown or not (p and p.map and p.x and p.y and WC.Aim.Can()) then
 		if WC.Aim.Holds("errands", e.id) then WC.Aim.Release("errands") end
-		if not quiet then WC.Problem(e.text .. (unknown and ": Destination floor unknown" or ": Navigation unavailable")) end
-		return
+		local why = e.text .. (unknown and ": Destination floor unknown" or ": Navigation unavailable")
+		if not quiet then WC.Problem(why) end
+		return nil, why
 	end
 	local pins, last = {}, nil
 	local function pin(step, point)
@@ -213,16 +215,15 @@ local function solve(n, G, D, J, pre, layers)
 	return legs, best.t
 end
 
-local function finish()
-	local j = state.job
-	state.job = nil
+local function finish(j)
 	local n = #j.groups
 	local order, total = solve(n, j.G, j.D, j.J, j.pre, j.layers)
 	if not order then
 		WC.Aim.Release("route")
-		WC.Say(("%s: No route through its stops%s."):format(j.plan,
-			#j.noway > 0 and (" (none to " .. table.concat(j.noway, ", ") .. ")") or ""))
-		return
+		local why = ("%s: No route through its stops%s."):format(j.plan,
+			#j.noway > 0 and (" (none to " .. table.concat(j.noway, ", ") .. ")") or "")
+		WC.Say(why)
+		return why
 	end
 	local function live(e) return E.Get(e.id) == e and not e.doneAt end
 	local legs, seq, isLoose, firstOpen = {}, {}, {}, nil
@@ -259,7 +260,7 @@ local function finish()
 			isLoose[e.id] = true
 		end
 	end
-	if #seq == 0 then return WC.Aim.Release("route") end
+	if #seq == 0 then WC.Aim.Release("route") return "No open stops" end
 	for i, e in ipairs(seq) do e.step = i end
 	-- every leg the solve was given is kept with it, so an order that looks wrong
 	-- is checked against the times it came from
@@ -283,13 +284,20 @@ end
 local asker = state.frame or CreateFrame("Frame")
 state.frame = asker
 if not state.job then asker:Hide() end
+-- A turn waiting for the solve owns one completion, even if another aim replaces it.
+local function stop(why)
+	local j = state.job
+	state.job = nil
+	asker:Hide()
+	if not j then return end
+	if j.owns() then WC.Aim.Release("route") end
+	if j.request then j.request.finish(why) end
+end
 asker:SetScript("OnUpdate", function()
 	local j = state.job
-	if not j or not j.owns() then
-		state.job = nil
-		asker:Hide()
-		return
-	end
+	if not j or not j.owns() then return stop("Route cancelled") end
+	local refusal = j.request and j.request.refusal()
+	if refusal then return stop(refusal) end
 	local nav = WC.Use("nav")
 	if j.ask <= #j.asks then
 		local q = j.asks[j.ask]
@@ -302,10 +310,9 @@ asker:SetScript("OnUpdate", function()
 		if state.job ~= j or not j.owns() then return end
 		if why == "busy" or why == "loading" then return end
 		if not s and why ~= "unreachable" then
-			state.job = nil
-			asker:Hide()
-			WC.Aim.Release("route")
-			WC.Problem(("%s: %s"):format(j.plan, why or "Travel estimate unavailable"))
+			local problem = ("%s: %s"):format(j.plan, why or "Travel estimate unavailable")
+			stop(problem)
+			WC.Problem(problem)
 			return
 		end
 		if not s then j.noway[#j.noway + 1] = to.name or "?" end
@@ -313,18 +320,19 @@ asker:SetScript("OnUpdate", function()
 		j.ask = j.ask + 1
 		return
 	end
+	state.job = nil
 	asker:Hide()
-	local ok, err = pcall(finish)
-	if not ok then WC.Aim.Release("route") WC.Problem("Routing failed: " .. tostring(err)) end
+	local ok, why = pcall(finish, j)
+	if not ok then
+		why = "Routing failed: " .. tostring(why)
+		if j.owns() then WC.Aim.Release("route") end
+		WC.Problem(why)
+	end
+	if j.request then j.request.finish(why) end
 end)
 
-function E.Route(plan, quiet)
-	if state.job then
-		local previous = state.job
-		state.job = nil
-		asker:Hide()
-		if previous.owns() then WC.Aim.Release("route") end
-	end
+function E.Route(plan, quiet, request)
+	if state.job then stop("Route replaced") end
 	E.SaveRoute(plan, nil)
 	local nav = WC.Use("nav")
 	if not (nav and nav.travel) then return nil, "Travel estimates unavailable" end
@@ -474,7 +482,7 @@ function E.Route(plan, quiet)
 		for b = 1, #nodes do asks[#asks + 1] = { from = jp, to = b, into = entry.T } end
 	end
 	state.job = { owns = WC.Aim.Hold("route", plan), plan = plan, here = here, nodes = nodes, G = G, groups = groups, D = D, J = J, asks = asks, ask = 1,
-		say = not quiet, pre = pre, layers = layers, loose = loose, noway = {} }
+		request = request, say = not quiet, pre = pre, layers = layers, loose = loose, noway = {} }
 	asker:Show()
 	return true
 end

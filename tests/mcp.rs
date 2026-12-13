@@ -1,4 +1,4 @@
-//! Real stdio clients. Only draft edits need the CLI's private launch.
+//! Real stdio clients.
 use serde_json::{Value, json};
 use std::{fs, io::{BufRead, BufReader, Write}, process::{Command, Stdio}};
 
@@ -31,9 +31,10 @@ fn tools_are_discoverable_and_reject_invalid_arguments_without_a_launch() {
     let (mut child, mut request) = rpc(cmd);
     let list = request("tools/list", json!({}));
     let tools = list["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 11);
+    assert_eq!(tools.len(), 16);
     for name in ["panel_draft","chat_draft","compendium_lookup","compendium_search","item_info",
-        "harvest_query","recipe_lookup","creature_combat","market_query","economy_plan","journal_query"] {
+        "harvest_query","recipe_lookup","creature_combat","market_query","economy_plan","journal_query",
+        "game_read","nav_tool","errand_tool","cvar_tool","pickup_followups"] {
         let tool = tools.iter().find(|t| t["name"] == name).unwrap();
         let schema = &tool["inputSchema"];
         assert_eq!(schema["type"], "object");
@@ -312,6 +313,97 @@ fn drafts_share_claims_and_recheck_the_leader_on_every_call() {
         assert_eq!(error["content"][0]["text"], "draft must belong to this running launch");
     }
     assert!(!run.join("chat-2.json").exists() && !run.join("panel-2.json").exists());
+    drop(call);
+    assert!(child.wait().unwrap().success());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn live_calls_recheck_ownership_and_pick_up_only_the_ticketed_prefix() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/mcp-live-{}",std::process::id()));
+    let local = root.join("wow-companion");
+    let run = local.join("runs/42");
+    fs::create_dir_all(&run).unwrap();
+    let ledger = local.join("ledger.json");
+    let save = |attempt, state| fs::write(&ledger,json!({
+        "claims":{}, "words":{"42":["player","start"],"43":["player","add \"this\"\nline"],"44":["player","later"]},
+        "withdrawn":{}, "modules":{}, "resets":{}, "actions":[], "next":{}, "lines":[],
+        "jobs":[[42,"","running"],[43,"",state],[44,"","queued"]],
+        "leaders":{"":{"lead":42,"attempt":attempt,"interrupted":false,"sent":0,"last":[0,0]}}
+    }).to_string()).unwrap();
+    save(1,"queued");
+    let command = || {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_wow-companion"));
+        cmd.env("LOCALAPPDATA",&root).env("WOW_COMPANION_SLOT","").env("WOW_COMPANION_ROUND","turn test")
+            .env("WOW_COMPANION_LAUNCH",":42:1");
+        cmd
+    };
+    let writes = [
+        ("nav_tool",json!({"action":"aim","npc":1})),
+        ("nav_tool",json!({"action":"pin","to":"quest:2"})),
+        ("nav_tool",json!({"action":"clear","pins":true})),
+        ("errand_tool",json!({"action":"add","text":"Walk","done":{"level":42}})),
+        ("errand_tool",json!({"action":"edit","id":1,"due":null})),
+        ("errand_tool",json!({"action":"remove","id":"Walk"})),
+        ("errand_tool",json!({"action":"aim","id":1})),
+        ("errand_tool",json!({"action":"route","plan":"town"})),
+        ("cvar_tool",json!({"action":"set","name":"uiScale","value":0.9})),
+    ];
+    let offline = |r: &Value| {
+        assert_eq!(r["isError"],true,"{r}");
+        assert!(matches!(r["content"][0]["text"].as_str(),Some("Game is not running"|"Companion is not running")),"{r}");
+    };
+    let denied = |r: Value| {
+        assert_eq!(r["isError"],true,"{r}");
+        assert_eq!(r["content"][0]["text"],"Requires the running launch of a live turn");
+    };
+    let pickup = json!({"ticket":"43"});
+    for (env, value) in [
+        ("WOW_COMPANION_SLOT",None), ("WOW_COMPANION_LAUNCH",None),
+        ("WOW_COMPANION_ROUND",Some("thinking test")), ("WOW_COMPANION_LAUNCH",Some(":42:9")),
+        ("WOW_COMPANION_SLOT",Some("l1")),
+    ] {
+        let mut cmd = command();
+        if let Some(value) = value { cmd.env(env,value); } else { cmd.env_remove(env); }
+        let (mut child,mut call) = start(cmd);
+        for (tool,args) in &writes { denied(call(tool,args.clone())) }
+        assert_eq!(call("pickup_followups",pickup.clone())["isError"],true);
+        if env == "WOW_COMPANION_SLOT" && value.is_none() {
+            for (tool,args) in [
+                ("game_read",json!({"mode":"look","items":[25]})),
+                ("game_read",json!({"mode":"lua","code":"return GetMoney()"})),
+                ("nav_tool",json!({"action":"find","name":"Inn"})),
+                ("errand_tool",json!({"action":"list"})), ("errand_tool",json!({"action":"get","id":2})),
+                ("cvar_tool",json!({"action":"get","names":["uiScale"]})), ("cvar_tool",json!({"action":"search","query":"map"})),
+            ] { offline(&call(tool,args)) }
+        }
+        drop(call);
+        assert!(child.wait().unwrap().success());
+    }
+    let (mut child,mut call) = start(command());
+    for (tool,args) in &writes { offline(&call(tool,args.clone())) }
+    assert_eq!(call("pickup_followups",json!({"ticket":"999"}))["isError"],true);
+    assert!(!run.join("pickup-1").exists());
+    std::thread::scope(|scope| {
+        let result = scope.spawn(|| call("pickup_followups",pickup.clone()));
+        let path = run.join("pickup-1");
+        let start = std::time::Instant::now();
+        while !path.exists() {
+            assert!(start.elapsed().as_secs()<2);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(fs::read_to_string(&path).unwrap(),"[43]");
+        save(1,"running");
+        fs::remove_file(path).unwrap();
+        let r = result.join().unwrap();
+        assert_eq!(r["isError"],false,"{r}");
+        let text = r["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("add \"this\"\nline") && !text.contains("later") && text.ends_with("RECEIVED\n"));
+    });
+    assert_eq!(call("pickup_followups",pickup)["isError"],true);
+    save(2,"running");
+    for (tool,args) in writes { denied(call(tool,args)) }
+    assert_eq!(call("pickup_followups",json!({"ticket":"44"}))["isError"],true);
     drop(call);
     assert!(child.wait().unwrap().success());
     fs::remove_dir_all(root).unwrap();

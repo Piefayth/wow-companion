@@ -83,6 +83,7 @@ C_Timer = { After = function(_, fn) fn() end }
 C_Map = { GetBestMapForUnit = function() return 1415 end }
 C_AuctionHouse = { PostItem = function() POSTED = true end, GetNumOwnedAuctions = function() return 3 end }
 Enum = { ItemQuality = { Poor = 0, Common = 1 } }
+function dispatch(inbox) return handlers.lua(inbox) end
 function run(code)
 	handlers.lua({ code = code })
 	local runs = WowCompanionAgentDB.runs
@@ -280,6 +281,37 @@ def main():
             f = g.made[len(g.made)]
             if f.kind != "AuraContainer" and (f.shown or f.parent is not None):
                 problems.append(f"{what}: the refused frame was left shown or parented")
+    lua.execute(r"""
+    local job = {slot="r1",state="running",lead=7,attempt=1}
+    WC.Jobs = {Model=function() return {Job=function() return job end} end}
+    local msg = {lead=7,attempt=1,due=10,slot="r1",code='local tag="WCREQ 77\\n" CHECK=... RAN=(RAN or 0)+1'}
+    local result
+    WowCompanion_Strip = {Send=function(s) result=s end}
+    local function denied(why)
+        result=nil
+        dispatch(msg)
+        assert(result=="WCREQ 77\n"..why and not RAN)
+    end
+    local combat=false
+    InCombatLockdown=function() return combat end
+    combat=true
+    denied("Blocked in combat")
+    combat=false
+    msg.attempt=2
+    denied("Launch expired")
+    msg.attempt=1
+    msg.due=0
+    denied("Timed out waiting for game")
+    msg.due=10
+    local release
+    WC.Sandbox.Queue(function(done) release=done end)
+    denied("Agent queue busy")
+    release()
+    dispatch(msg)
+    assert(RAN==1 and CHECK()==nil)
+    job.cancel=true
+    assert(CHECK()=="Launch expired")
+    """)
     unit = g.UnitName
     for what, code in ESCAPES:
         outcome = str(g.run(code))

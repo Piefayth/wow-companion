@@ -733,7 +733,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
     #[ignore = "launched by pickup_owner"]
     fn pickup_tool() {
         if std::env::var_os(OWN).is_none() { return }
-        crate::agent::followups::pickup(&std::env::var("WC_TICKET").unwrap()).unwrap();
+        crate::agent::followups::command(&std::env::var("WC_TICKET").unwrap()).unwrap();
     }
 
     #[cfg(windows)]

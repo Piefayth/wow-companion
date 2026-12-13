@@ -758,8 +758,29 @@ def main():
     luagame.strict(lua)
     lua.execute(GAME)
     luagame.gate(lua)
+    lua.execute("WC.Link={Handle=function(kind,fn) WC.Link[kind]=fn end}")
     for name in FILES:
         lua.execute(open(os.path.join(MARKET, name), encoding="utf-8").read())
+    lua.execute(r"""
+    local result, ready
+    WC.ItemName=function() return "loading" end
+    WowCompanion_Strip={Send=function(text) assert(not result) result=text end}
+    UnitFactionGroup=function() return "Horde" end
+    C_Item.DoesItemExistByID=function() return true end
+    Item={CreateFromItemID=function() return {ContinueOnItemLoad=function(_,fn) ready=fn end} end}
+    local msg={key="123",items={10}}
+    WC.Link.look(msg)
+    assert(not result)
+    C_Item.GetItemInfo=function() return "Ore","item:10" end
+    WC.Style.ItemTip=function(link) assert(link=="item:10") return {{left="Ore",right="Reagent"}} end
+    ready()
+    assert(result:find("^WCREQ 123\nLOOK closed:") and result:find("item:10") and result:find("Ore Reagent"))
+    result=nil
+    InCombatLockdown=function() return true end
+    WC.Link.look(msg)
+    assert(result=="WCREQ 123\nBlocked in combat")
+    InCombatLockdown=function() return false end
+    """)
     problems = gate_holds()
     # what this test presses is the player's press, as the pages' rows are (Core's gate round each)
     lua.execute("""

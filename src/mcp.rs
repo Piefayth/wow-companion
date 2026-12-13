@@ -1,14 +1,16 @@
-//! One registry for discovery, dispatch and activity. Only draft edits require a live launch.
+//! One registry for discovery, dispatch and activity.
 use std::io::{self, BufRead, Write};
 use serde_json::{Map, Value, json};
 use crate::{agent::{draft, panel}, compendium};
 
 pub(crate) const SERVER: &str = "wow_companion";
+mod live;
 mod python;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Tool {
     Draft(draft::Kind), Lookup, Search, Item, Harvest, Recipe, Combat, Market, Economy, Journal,
+    Game, Nav, Errand, Cvar, Pickup,
 }
 
 const TOOLS: &[(&str, Tool)] = &[
@@ -23,6 +25,11 @@ const TOOLS: &[(&str, Tool)] = &[
     ("market_query", Tool::Market),
     ("economy_plan", Tool::Economy),
     ("journal_query", Tool::Journal),
+    ("game_read", Tool::Game),
+    ("nav_tool", Tool::Nav),
+    ("errand_tool", Tool::Errand),
+    ("cvar_tool", Tool::Cvar),
+    ("pickup_followups", Tool::Pickup),
 ];
 
 pub(crate) fn tool(server: &str, name: &str) -> Option<Tool> {
@@ -50,6 +57,7 @@ fn definition(&(name, tool): &(&str, Tool)) -> Value {
         Tool::Search => ("Find quests, NPCs, objects and items by name in the bundled Compendium.",
             json!({"type":"object","additionalProperties":false,"required":["query"],
                 "properties":{"query":{"type":"string","minLength":1},"kind":kind(),"limit":{"type":"integer","minimum":1,"maximum":40,"default":15}}})),
+        Tool::Game | Tool::Nav | Tool::Errand | Tool::Cvar | Tool::Pickup => live::definition(tool),
         _ => python::definition(tool),
     };
     json!({"name":name,"description":description,"inputSchema":schema})
@@ -70,13 +78,14 @@ fn flag(args: &mut Map<String, Value>, key: &str) -> io::Result<bool> {
 type Call = Box<dyn FnOnce() -> io::Result<String>>;
 
 impl Tool {
-    /// Hooks can validate a call without reading game data, claiming a draft or running Python.
+    /// Hooks validate arguments without executing the call.
     pub(crate) fn prepare(self, arguments: Value) -> io::Result<Call> {
         let Value::Object(args) = arguments else { return Err(io::Error::other("Expected tool arguments")) };
         match self {
             Tool::Draft(kind) => edit(kind, args),
             Tool::Lookup => Ok(Box::new(compendium::lookup(args)?)),
             Tool::Search => Ok(Box::new(compendium::search(args)?)),
+            Tool::Game | Tool::Nav | Tool::Errand | Tool::Cvar | Tool::Pickup => live::prepare(self, args),
             _ => {
                 let (script, argv) = python::argv(self, args)?;
                 Ok(Box::new(move || python::call(script, argv)))

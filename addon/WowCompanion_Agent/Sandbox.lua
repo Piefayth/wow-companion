@@ -485,7 +485,7 @@ end
 -- results it flagged 3, all false (addons' own globals and slash commands); what
 -- shows real harm is the blocked-action record above, and tools/taint_audit.py on
 -- demand (2026-12-01).
-local function runCode(label, code)
+local function runCode(label, code, ...)
 	local run = record(label)
 	-- every chunk of agent code under the one name the stack then shows for it (Core's gate reads it)
 	local chunk, syntax = loadstring(code, AGENT_CHUNK .. label)
@@ -497,7 +497,7 @@ local function runCode(label, code)
 	setfenv(chunk, sandbox(run))
 	local ok, outcome = (function(okay, ...)
 		return okay, okay and results(...) or tostring((...))
-	end)(pcall(asAgent, chunk))
+	end)(pcall(asAgent, chunk, ...))
 	if not ok then tellRead(code, "LUA ERROR: " .. outcome) end
 	run.outcome = ok and ("ran" .. (outcome ~= "" and (", returned " .. outcome) or ""))
 		or ("failed: " .. outcome)
@@ -530,21 +530,21 @@ local function whenFree(fn, until_)
 	WC.AfterCombat(fn, until_ or held)
 end
 
--- a chunk from an agent: run in its conversation, never while held (one sent then
--- waits)
--- A `lua` step (`reads`) is held only by a fight: under a game restriction alone it runs
--- at once, in its pcall, a secret value failing it as a caught error the agent reads,
--- never Blizzard's error window (2026-12-04, the player's yes). Modules still wait.
-local function runMeasured(label, code, reads)
+-- Steps can wait out combat. A turn-owned strip must run immediately or refuse.
+local function runMeasured(label, code, reads, refusal)
 	local slot = WC.Link.Current()
 	local function blocked()
 		if reads then return InCombatLockdown() and "the player is in a fight" or nil end
 		return held()
 	end
+	if refusal then
+		local why = refusal() or (busy and "Agent queue busy")
+		if why then tellRead(code, why) return why end
+	end
 	enqueue(function(done)
 		local function go()
 			if blocked() then return whenFree(go, blocked) end
-			WC.Link.As(slot, runCode, label, code)
+			WC.Link.As(slot, runCode, label, code, refusal)
 			done()
 		end
 		go()
@@ -558,7 +558,17 @@ local function runMeasured(label, code, reads)
 end
 
 function handlers.lua(inbox)
-	return runMeasured("code", inbox.code or "", true)
+	local function refusal()
+		if InCombatLockdown() then return "Blocked in combat" end
+		if time() >= inbox.due then return "Timed out waiting for game" end
+		local model = WC.Jobs.Model()
+		local job = model and model:Job(inbox.lead)
+		if not job or job.slot ~= (inbox.slot or "") or job.state ~= "running" or job.cancel
+			or job.lead ~= inbox.lead or job.attempt ~= inbox.attempt then
+			return "Launch expired"
+		end
+	end
+	return runMeasured("code", inbox.code or "", true, inbox.lead and refusal)
 end
 
 function handlers.module(inbox)

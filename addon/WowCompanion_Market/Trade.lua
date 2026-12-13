@@ -267,6 +267,10 @@ end)
 -- house's throttle is ready (ReadModel.lua, where why). Agent code never calls them (Sandbox.lua); an
 -- agent reads what they hold with WC.Trade.Live / LiveText, and asks for a look through the channel
 -- (`wow-companion strip --look <id> ...`: the `look` message, below).
+local function loaded(id, fn)
+	if not C_Item.DoesItemExistByID(id) then return fn() end
+	Item:CreateFromItemID(id):ContinueOnItemLoad(fn)
+end
 reads = WC.ReadModel.New({
 	ah = ah, order = Enum.AuctionHouseSortOrder, agent = agentCode,
 	ownedTimeout = function(query)
@@ -284,11 +288,7 @@ reads = WC.ReadModel.New({
 	end,
 	now = time, clock = GetTime, after = C_Timer.After, name = name, coins = money, send = WC.Send,
 	plainName = function(id) return (C_Item.GetItemInfo(id)) end,
-	-- fn once the game holds the item's data (at once when it does): Blizzard's own item mixin
-	loaded = function(id, fn)
-		if not C_Item.DoesItemExistByID(id) then return fn() end -- no such item: its data never comes
-		Item:CreateFromItemID(id):ContinueOnItemLoad(fn)
-	end,
+	loaded = loaded,
 	fail = function(err) geterrorhandler()(err) end,
 	-- the bids list is the character's own at a house: kept by both
 	bids = function(h)
@@ -399,13 +399,33 @@ end
 
 -- An agent's ask (src/strip.rs's `strip --look`): { kind = "look", items = { itemID ... }, key }. The
 -- query goes out from this file, never agent code; the answer is a strip opening with the ask's key:
--- each item's LiveText once its look ended, after why when it failed (the house closed, busy).
+-- each item's live listings and client tooltip. Links are available even away from the house.
 if WC.Link then
 	WC.Link.Handle("look", function(inbox)
+		local function answer(text)
+			WowCompanion_Strip.Send(("WCREQ %s\n%s"):format(tostring(inbox.key), text), 8)
+		end
+		if InCombatLockdown() then return answer("Blocked in combat") end
 		local ids = {}
 		for _, v in ipairs(inbox.items or {}) do ids[#ids + 1] = tonumber(v) end
+		local function complete(text)
+			if InCombatLockdown() then return answer("Blocked in combat") end
+			local out = { text }
+			for _, id in ipairs(ids) do
+				local _, link = C_Item.GetItemInfo(id)
+				local tip = WC.Style.ItemTip(link or ("item:" .. id))
+				out[#out + 1] = (link or ("item:" .. id .. " (unavailable)")) .. " " .. (tip.kind or "")
+				for _, line in ipairs(tip) do out[#out + 1] = line.left .. (line.right and (" " .. line.right) or "") end
+			end
+			answer(table.concat(out, "\n"))
+		end
 		reads.Read(ids, function(text)
-			WowCompanion_Strip.Send(("WCREQ %s\n%s"):format(tostring(inbox.key), text), 8)
+			local pending = #ids
+			local function ready()
+				pending = pending - 1
+				if pending == 0 then complete(text) end
+			end
+			for _, id in ipairs(ids) do loaded(id, ready) end
 		end)
 		return ("look: %d item(s)%s"):format(#ids, openHouse() and "" or ", the house closed")
 	end)

@@ -1,7 +1,7 @@
 //! Harvest's journal (addon/Harvest), copied off the game's save for good. A chunk
 //! in `HarvestDB.chunks` is closed and never changed, so each one not copied yet is
 //! written to `%LOCALAPPDATA%\wow-companion\harvest\<install>\<n>.txt` (beside, then
-//! renamed over, and read back to check), its text exactly as the save holds it. The
+//! renamed over, and read back to check), using the save reader's text representation. The
 //! save is never edited; deleting what is copied (plan.md stage 2) is not built.
 
 use crate::savedvars::Lua;
@@ -61,14 +61,15 @@ fn copy(save: &Path, store: &Path) -> Result<usize, String> {
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let mut copied = 0;
     for (n, chunk) in numbered(db.get("chunks")) {
-        let Lua::Text(chunk) = chunk else { continue };
+        if !matches!(chunk, Lua::Text(_) | Lua::Bytes(_)) { continue }
         let path = dir.join(format!("{}.txt", n as u64));
         if path.exists() {
             continue;
         }
+        let chunk = chunk.text();
         let part = path.with_extension("part");
-        fs::write(&part, chunk).map_err(|e| format!("{}: {e}", part.display()))?;
-        if fs::read_to_string(&part).map_err(|e| e.to_string())? != *chunk {
+        fs::write(&part, &chunk).map_err(|e| format!("{}: {e}", part.display()))?;
+        if fs::read_to_string(&part).map_err(|e| e.to_string())? != chunk {
             return Err(format!("{}: read back differs", part.display()));
         }
         fs::rename(&part, &path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -101,7 +102,7 @@ fn numbered(table: Option<&Lua>) -> Vec<(f64, &Lua)> {
 #[cfg(test)]
 mod tests {
     /// Synthetic SavedVariables fixture that always runs (including CI without a local game):
-    /// copies both bare-list and explicitly keyed chunks once byte-for-byte, skips on repeat,
+    /// copies list and keyed chunks including incomplete UTF-8, skips on repeat,
     /// and rejects an invalid install id.
     #[test]
     fn copies_synthetic_chunks_once() {
@@ -115,14 +116,17 @@ mod tests {
     ["chunks"] = {
         "line1\nline2",
         [5] = "chunk five\twith tabs",
+        [7] = "cut\226",
     },
 }
 "#;
         std::fs::write(&save, lua).unwrap();
-        assert_eq!(super::copy(&save, &store), Ok(2));
+        assert_eq!(super::copy(&save, &store), Ok(3));
         assert_eq!(super::copy(&save, &store), Ok(0));
         assert_eq!(std::fs::read_to_string(store.join("abc123").join("1.txt")).unwrap(), "line1\nline2");
         assert_eq!(std::fs::read_to_string(store.join("abc123").join("5.txt")).unwrap(), "chunk five\twith tabs");
+
+        assert_eq!(std::fs::read_to_string(store.join("abc123/7.txt")).unwrap(), r"cut\226");
 
         let bad = base.join("Bad.lua");
         std::fs::write(&bad, "HarvestDB = { [\"install\"] = \"../escape\", [\"chunks\"] = { \"x\" } }\n").unwrap();

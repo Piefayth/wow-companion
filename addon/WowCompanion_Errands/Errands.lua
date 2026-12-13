@@ -35,9 +35,10 @@
 --   WC.Errands.Where(errand) -> { map, x, y, name } | nil: the spot the route picked
 --     (`e.at`), else the nearest of its spots (nil: none found yet)
 --   WC.Errands.Spots(errand) -> every spot it can be done at
---   WC.Errands.Aim(errand) -> true | nil: the arrow on it; a plan's step makes the
+--   WC.Errands.Aim(errand) -> true | nil, why: the arrow on it; a plan's step makes the
 --     arrow follow the plan, on to its next open step as each one completes
---   WC.Errands.Route(plan) -> true | nil, why: a plan's stops ordered fastest by
+--   WC.Errands.Route(plan, quiet?, request?) -> true | nil, why. A request supplies
+--     refusal() and finish(why) for the asynchronous solve. Stops ordered fastest by
 --     Polestar's travel times, each after what it needs, again after each step (Route.lua)
 --   WC.Errands.Remove(idOrText) -> true | nil, why
 --   WC.Errands.Edit(idOrText, { text=, note=, place=, due= }) -> true | nil, why  (done stays)
