@@ -195,6 +195,7 @@ function WC.ScrollBar.Build(well, scroll, edge, level)
 	-- the end the view is empty until a reload (Errands, 2026-12-04: 718 down a
 	-- plan of 11 rows, then the front of 2, a blank list)
 	scroll:HookScript("OnScrollRangeChanged", function(_, _, yrange)
+		if WC.Motion and WC.Motion.Writing(scroll) then return paint() end
 		yrange = math.max(0, yrange or 0)
 		if scroll:GetVerticalScroll() > yrange then scroll:SetVerticalScroll(yrange) end
 		paint()
