@@ -753,7 +753,7 @@ function Transcript:Paint()
 		if self.history:Settled() and self.history:Get() == 0 then self.ledger = nil end
 	end
 	if not edit then
-		if self.scroller:Mode() == "bottom" then self:FitContent() end
+		if self.scroller:NeedsCommit() then self:FitContent() end
 		return
 	end
 	local boundary = self.base:Get() + self.depth:Get()
@@ -841,7 +841,6 @@ local function commitLayout(t, at, goal, instant, before, tail, band, top, prior
 	local sc = t.scroller
 	if at.bottom then
 		sc:PinBottom(now)
-		if now and t.scroll:IsVisible() then sc.busy = true end
 	else
 		local row = at.row
 		if row and row.released then row = t.rows[at.index] end

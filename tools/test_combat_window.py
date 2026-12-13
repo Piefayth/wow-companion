@@ -429,7 +429,7 @@ local methods = {
 	SetAllPoints = function(s, to) checkProtected(s, "SetAllPoints") s.allPoints = to or true end,
 	GetNumPoints = function(s) return #s.points end, GetPoint = function(s, i) return unpack(s.points[i] or {}) end,
 	SetClampedToScreen = function(s, c) s.clamped = c end, IsClampedToScreen = function(s) return s.clamped end,
-	SetClampRectInsets = function() end, SetClipsChildren = function() end,
+	SetClampRectInsets = function() end, SetClipsChildren = function(s, on) s.clips = on end,
 	SetMovable = function() end, SetResizable = function() end, SetResizeBounds = function() end,
 	StartMoving = function(s) checkProtected(s, "StartMoving") s.moving = true end,
 	StartSizing = function(s) checkProtected(s, "StartSizing") s.sizing = true end,
@@ -1799,6 +1799,24 @@ local function pad(key)
 	assert(PRESS_KEY(key, true) and PRESS_KEY(key, false), key)
 end
 local menu = WCConvMenu
+local drawer = WC.Kept("Agent/ConvMenu")
+local function checkDrawer(from, dir)
+	local page = drawer.page
+	assert(drawer.motion:IsActive() and drawer.clip.clips)
+	assert(page:GetAlpha() >= .65 and page:GetAlpha() < 1)
+	assert(menu:GetHeight()==from and drawer.height:Target()~=from)
+	assert(menu.rows[1]:GetParent()==page and menu.hits[1]:GetParent()==page)
+	for i=1,18 do
+		WC.Motion.Step(1/120)
+		local u = i/18
+		local expected = from+(drawer.height:Target()-from)*u*u*(3-2*u)
+		assert(math.abs(menu:GetHeight()-expected)<1e-6, "submenu height diverged from curve")
+		local x = page.points[#page.points][2]+6
+		assert(math.abs(x-dir*10*(1-u)^3)<1e-6, "submenu nudge diverged from curve")
+	end
+	assert(not drawer.motion:IsActive() and not drawer.clip.clips and page:GetAlpha()==1)
+	return menu:GetHeight()
+end
 local function row(name)
 	for i, entry in ipairs(menu.list) do if entry[1]:find(name, 1, true) then return i end end
 	error("missing menu entry " .. name)
@@ -1808,12 +1826,17 @@ local at = row("Model · Bright (High)")
 assert(menu.list[at].sub == true and menu.subs[at]:IsShown(), "expanding rows must show submenu indicator")
 for _ = 1, #menu.list do if menu.sel == at then break end pad("PADDDOWN") end
 assert(menu.sel == at)
+local rootH = menu:GetHeight()
 pad("PAD1")
+local modelH = checkDrawer(rootH, 1)
 assert(menu.sel == row("Bright") and menu.list[menu.sel][1]:find("checkmark") and menu.list[menu.sel].sub == true)
 -- Step 2: drill into Bright's efforts, verify High is marked, Circle returns cleanly to Step 1
 pad("PAD1")
 assert(menu.list[row("High")][1]:find("checkmark") and menu.list[row("Low")])
+WC.Motion.Step(.03)
+local interrupted = menu:GetHeight()
 pad("PAD2")
+assert(menu:GetHeight()==interrupted and drawer.height:Target()==modelH)
 assert(menu:IsShown() and menu.sel == row("Bright") and #STRIP_CMDS == 0)
 pad("PAD2")
 assert(menu:IsShown() and menu.sel == at and #STRIP_CMDS == 0)
@@ -1844,8 +1867,11 @@ menu.hits[row("Green")]:Click()
 assert(STRIP_CMDS[2] == "set agent_cli_l1 two green")
 WowCompanion_SetConversation("")
 WC.ConvMenu.More()
+rootH = menu:GetHeight()
 menu.hits[row("Model ·")]:Click()
+modelH = checkDrawer(rootH, 1)
 menu.hits[1]:Click("RightButton")
+checkDrawer(modelH, -1)
 assert(menu:IsShown() and row("Model ·") and #STRIP_CMDS == 2)
 menu.hits[row("Model ·")]:Click()
 menu.hits[row("First · Bright")]:Click()
@@ -1976,7 +2002,7 @@ CORE_AND_AGENT_FILES = (
     os.path.join(CORE, "Row.lua"), os.path.join(CORE, "PageChrome.lua"), os.path.join(CORE, "ToolPage.lua"),
     os.path.join(AGENT, "FocusArt.lua"),
     os.path.join(AGENT, "ItemView.lua"),
-    os.path.join(CORE, "Motion.lua"), os.path.join(AGENT, "Motion.lua"),
+    os.path.join(CORE, "Motion.lua"),
     os.path.join(AGENT, "Transcript.lua"),
     os.path.join(AGENT, "Window.lua"),
     os.path.join(AGENT, "WindowKeys.lua"),
@@ -2009,7 +2035,7 @@ def main():
     for path in (
         os.path.join(CORE, "Rows.lua"),
         os.path.join(CORE, "SettingsPage.lua"),
-        os.path.join(CORE, "Motion.lua"), os.path.join(AGENT, "Motion.lua"),
+        os.path.join(CORE, "Motion.lua"),
         os.path.join(AGENT, "Transcript.lua"),
         os.path.join(AGENT, "WindowKeys.lua"),
     ):

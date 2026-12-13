@@ -287,7 +287,22 @@ ensureUI = function(frame)
 	ui.host = WC.ScrollHost(scrollHost)
 	local content = ui.host.content
 	ui.scroll, ui.content = ui.host.scroll, content
-	ui.motion = WC.AnswerMotion(content, ui.scroll)
+	local group = WC.Motion.Group(content)
+	ui.motion, ui.fades = group, group:Ink()
+	local travel = { mode = "ease", curve = "carry" }
+	ui.top, ui.body = group:Track(travel), group:Track(travel)
+	travel.viewportCommit = function() ui.inset:SetHeight(ui.top:Get()) end
+	ui.scroller = group:Scroll(ui.scroll, content, travel)
+	ui.scroll:HookScript("OnScrollRangeChanged", function() ui.scroller:RangeChanged() end)
+	group:OnCommit(function()
+		if not ui.sizing and not ui.scroller:NeedsCommit() then return end
+		if not group:CanMove(ui.inset) then return end
+		ui.sizing = not ui.top:Settled() or not ui.body:Settled()
+		ui.inset:SetClipsChildren(not ui.top:Settled())
+		content:SetClipsChildren(ui.body:Get() < ui.body:Target())
+		ui.scroller:Commit(ui.body:Get())
+		ui.host:Overflow()
+	end)
 
 	ui.tipBlock = S.TipBlock(content)
 	ui.lines = WC.Lines(content)
@@ -624,37 +639,26 @@ end
 -- An unchanged read-only page can finish unrolling through promotion.
 -- Settle before enabling any map pins or row presses.
 local function fit(ui, top, body, publication)
-	local motion, inset, content = ui.motion, ui.inset, ui.content
-	local page = K.built
-	local fromTop, fromBody = ui.top, ui.body
-	if motion.resize then
-		if fromTop == top and fromBody == body and (page.draft or not page.map and #page.items == 0) then return end
-		fromTop, fromBody = inset:GetHeight(), content:GetHeight()
-		motion:StopResize()
+	local page, sc = K.built, ui.scroller
+	local same = ui.top:Target() == top and ui.body:Target() == body
+	local moving = not ui.top:Settled() or not ui.body:Settled()
+	local preserve = same and moving and (page.draft or not page.map and #page.items == 0)
+	local animate = publication and page.draft
+	if animate and publication.first then
+		ui.top:Jump(publication.titleBottom)
+		ui.body:Jump(1)
 	end
-	ui.top, ui.body = top, body
-	if publication and page.draft and content:IsVisible() then
-		if publication.first then
-			fromTop, fromBody = publication.titleBottom, 1
-		end
-		if fromTop and (fromTop ~= top or fromBody ~= body) then
-			inset:SetClipsChildren(fromTop ~= top)
-			content:SetClipsChildren(fromBody < body)
-			motion:Resize(function(p)
-				inset:SetHeight(top + (fromTop - top) * (1 - p))
-				content:SetHeight(body + (fromBody - body) * (1 - p))
-				ui.scroll:UpdateScrollChildRect()
-				ui.host:Overflow()
-			end, publication.follow, function()
-				inset:SetClipsChildren(false)
-				content:SetClipsChildren(false)
-			end)
-			return
-		end
+	local instant = not (animate or preserve)
+	ui.top:To(top, instant)
+	ui.body:To(body, instant)
+	if publication and publication.follow then
+		sc:PinBottom(instant)
+	elseif not preserve or publication then
+		sc:Release()
 	end
-	inset:SetHeight(top)
-	content:SetHeight(body)
-	ui.host:Overflow()
+	local view = math.max(1, ui.scroll:GetHeight() + ui.inset:GetHeight() - top)
+	sc:SetTarget(body, { instant = instant, viewport = view, catchUp = animate and same and not moving })
+	ui.motion:Flush()
 end
 
 draw = function(publication)
@@ -1227,7 +1231,7 @@ local function present(slot, keep)
 	local before = {}
 	-- A fresh page starts at the top. Only follow an already scrolled
 	-- draft whose reader is at the end, never a selected action.
-	local follow = scroll and ui.scroll:GetVerticalScrollRange() > 0 and ui.motion:AtEnd()
+	local follow = scroll and ui.scroll:GetVerticalScrollRange() > 0 and ui.scroller:AtEnd()
 	if scroll then
 		panelText(ui, function(fs)
 			if fs:IsShown() then before[fs] = fs:GetText() end
@@ -1243,13 +1247,8 @@ local function present(slot, keep)
 	if P.IsOpen() then draw({ first = not scroll, follow = follow }) end
 	ui = K.ui
 	if not ui or not ui.root:IsShown() then return end
-	if scroll then ui.scroll:SetVerticalScroll(scroll) end
-	if follow and not ui.motion.resize then
-		ui.scroll:UpdateScrollChildRect()
-		ui.motion:Follow()
-	end
 	panelText(ui, function(fs)
-		if fs:IsShown() then ui.motion:Reveal(fs, before[fs]) end
+		if fs:IsShown() then ui.fades:Reveal(fs, before[fs], false, fs:GetText()) end
 	end)
 end
 

@@ -65,6 +65,9 @@ local function sweep(expand, dt, changes)
     local samples,prev,speed,elapsed,prevDt={},0,0,0,0
     local i=0
     local lastY,lastGoal=line-start,line-start
+    local prevScreen,prevPixel=line-pos,line-pos
+    local px=WC.Motion.Pixel(s)
+    local function snap(n) return math.floor(n/px+.5)*px end
     while elapsed<.4 do
         i=i+1
         local delta=type(dt)=="table" and dt[1+(i-1)%#dt] or dt
@@ -77,7 +80,13 @@ local function sweep(expand, dt, changes)
         local expected=u*u*(3-2*u)
         local want=start+(dest-start)*expected
         local actual,planned=top(live.line.fs)+pos-t.scroller.offset:Get(),line-want
-        pixelCheck("native travel",top(live.line.fs),planned)
+        local endPx=snap(want)>0 and snap(want)+snap(s:GetHeight()) or snap(from+(goal-from)*expected-want)
+        local expectedScreen=line-math.max(0,endPx-s:GetHeight())
+        local screen=top(live.line.fs)
+        check("measured pixel travel",screen-prevScreen,expectedScreen-prevPixel)
+        check("native measured end",pos,s:GetVerticalScrollRange())
+        prevScreen,prevPixel=screen,expectedScreen
+        pixelCheck("native travel",screen,planned)
         local error=math.abs((actual-lastY)-(planned-lastGoal))
         frames,worst=frames+1,math.max(worst,error)
         check("distance per frame",actual-lastY,planned-lastGoal)

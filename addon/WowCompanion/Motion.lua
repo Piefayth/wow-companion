@@ -334,12 +334,14 @@ function Scroll:PinAnchor(fn)
 end
 function Scroll:SetTarget(h, opts)
 	local shift, now = opts and opts.shift or 0, opts and opts.instant
-	local view = self.frame:GetHeight()
-	if self.view ~= view and self.mode == "bottom" then
+	local view = opts and opts.viewport or self.frame:GetHeight()
+	if not (opts and opts.viewport) and self.view ~= view and self.mode == "bottom" then
 		self.offset:Jump(math.max(0,(self.goal or 0)-view))
 	end
 	self.view = view
-	self.goal = h
+	self.goal, self.request = h, true
+	self.busy = now and self.mode == "bottom" and self.frame:IsVisible() or nil
+	self.catch = opts and opts.catchUp and self.mode == "bottom" and self.gap:Settled() and self.frame:GetVerticalScroll()
 	if self.mode == "free" then return end
 	self.offset:Shift(math.max(-self.offset:Get(), shift))
 	local target = self.anchor and self.anchor() or math.max(0,h-view)
@@ -351,12 +353,17 @@ function Scroll:SetTarget(h, opts)
 end
 function Scroll:RangeChanged()
 	if self.mode == "bottom" and not M.Writing(self.frame) and self:Sample() == "bottom"
-		and self.last ~= self.frame:GetVerticalScrollRange() then self.group:Wake() end
+		and self.last ~= self.frame:GetVerticalScrollRange() then
+		self.request = true
+		self.group:Wake()
+	end
 end
 local function write(sc, h)
 	local s = sc.frame
+	if sc.opts.viewportCommit then sc.opts.viewportCommit() end
 	local unit, view = M.Pixel(s), s:GetHeight()
 	local at = sc.mode == "free" and s:GetVerticalScroll() or sc.offset:Get()
+	sc.applied, sc.distance = sc.offset:Get(), sc.gap:Get()
 	local y, edge = round(at,unit), round(h-at,unit)
 	local height = y + edge
 	local slack = sc.mode == "bottom" and y > 0 and math.max(0,round(view,unit)-edge) or 0
@@ -364,8 +371,16 @@ local function write(sc, h)
 	sc.content:SetHeight(math.max(1,height+slack))
 	s:UpdateScrollChildRect()
 	local range, actual = s:GetVerticalScrollRange(), s:GetVerticalScroll()
-	if sc.mode == "bottom" then y = range - round(sc.gap:Get(),unit)
-	elseif sc.mode == "free" then y = actual
+	if sc.mode == "bottom" and sc.catch then
+		-- A text-only publication can change the native extent with no
+		-- track delta. Start from the reader's measured pre-write offset.
+		sc.gap:Jump(math.max(0,range-sc.catch))
+		sc.gap:To(0)
+	end
+	sc.catch = nil
+	-- ScrollBar defers its native clamp to this writer even in free mode.
+	if sc.mode == "free" then y = actual
+	elseif sc.mode == "bottom" then y = range - round(sc.gap:Get(),unit)
 	else y = at end
 	y = math.max(0,math.min(range,y))
 	if actual ~= y then s:SetVerticalScroll(y) end
@@ -373,12 +388,17 @@ local function write(sc, h)
 	if sc.mode ~= "free" then sc.last = sc.y end
 end
 function Scroll:advance()
-	self.busy = nil
+	if self.busy then self.request, self.busy = true, nil end
+end
+function Scroll:complete() self.busy = nil end
+function Scroll:NeedsCommit()
+	return self.request or self.applied ~= self.offset:Get() or self.distance ~= self.gap:Get()
 end
 function Scroll:Commit(h)
 	local s = self.frame
 	if M.Writing(s) or not self.group:CanMove(self.content) or not self.group:CanMove(s) then return end
 	self:Sample()
+	self.request = nil
 	K.writers[s] = self
 	local ok, err = pcall(write, self, h)
 	K.writers[s] = nil
@@ -387,7 +407,7 @@ function Scroll:Commit(h)
 end
 function Scroll:Clear()
 	self.last, self.mode, self.anchor, self.slack = nil, "free", nil, 0
-	self.goal, self.view, self.busy = nil, nil, nil
+	self.goal, self.view, self.busy, self.catch, self.request = nil, nil, nil, nil, nil
 end
 
 -- Defer the entire geometry write, not a stale set of arguments. The next
@@ -474,6 +494,7 @@ function Group:Swap(opts)
 	opts = opts or {}
 	return effect(self,Swap,{ opts=opts, p=self:Track({mode="ease", duration=opts.duration or .15}) })
 end
+function Swap:Settled() return self.p:Settled() end
 function Swap:Clear()
 	if self.frame then
 		self.frame:SetAlpha(1)
@@ -485,7 +506,10 @@ function Swap:Clear()
 	if done then done(out) end
 end
 function Swap:release(widget)
-	if self.frame == widget or self.out == widget then self:Clear() end
+	if self.frame == widget or self.out == widget then
+		self.p:Jump(1)
+		self:Clear()
+	end
 end
 function Swap:Nudge(frame,dir,now)
 	if self.frame ~= frame or self.out then self:Clear() end
@@ -527,7 +551,8 @@ function Stack:TargetBottom() return self.goal end
 function Stack:Shift(delta)
 	self.base,self.goal,self.bottom = self.base+delta,self.goal+delta,self.bottom+delta
 	for _,s in pairs(self.byKey) do
-		s.y,s.targetY = s.y+delta,s.targetY+delta
+		if s.y then s.y = s.y + delta end
+		s.targetY = s.targetY + delta
 	end
 	self.group:Wake()
 end
@@ -544,6 +569,12 @@ function Stack:Layout(items,opts)
 			self.byKey[key] = s
 		end
 		assert(s.exiting ~= false,"duplicate stack key")
+		-- Flow belongs to the logical key. A recycled clip may no longer
+		-- receive writes or a return-to-pool callback from the exiting key.
+		if s.binding and s.binding.live and s.item.clip ~= item.clip then
+			self.group:Release(s.item.clip)
+		end
+		s.binding = item.clip and self.group:Bind(item.clip,key)
 		s.item,s.exiting = item,false
 		order[i] = s
 	end
@@ -578,7 +609,7 @@ function Stack:paint()
 		s.settled = s.size:Settled() and s.move:Settled()
 		s.alpha = s.item.height>0 and math.min(1,s.height/s.item.height) or 0
 		local clip = s.item.clip
-		if clip and self.group:CanMove(clip) then
+		if clip and s.binding.live and self.group:CanMove(clip) then
 			local h = M.Snap(clip,s.y+s.height)-M.Snap(clip,s.y)
 			clip:SetShown(h>0)
 			if h>0 then clip:SetHeight(h) end
@@ -592,6 +623,10 @@ local function discard(stack,i)
 	s.move:Destroy()
 	s.size:Destroy()
 	stack.byKey[s.key] = nil
+	if s.binding then
+		if not s.binding.live then return end
+		stack.group:Release(s.item.clip)
+	end
 	if stack.opts.onExit then stack.opts.onExit(s.key,s.item) end
 end
 function Stack:retire()

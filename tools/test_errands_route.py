@@ -592,14 +592,17 @@ def main():
     walk = lua.execute(WALK)
     o = walk(lua.eval("TOOL"))
     # Actual triangle drawer input: hold in place, abort on moving off, never commit twice.
+    lua.execute("WC.Perf = { Wrap = function(_, fn) return fn end }")
+    lua.execute(open(os.path.join(CORE, "Motion.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Agent", "ConvMenu.lua"), encoding="utf-8").read())
     lua.execute("""
         GetCursorPosition = function() return 0, 0 end
         SetOverrideBindingClick, ClearOverrideBindings = function() end, function() end
         WC.FocusArt = { Sync = function() end }
         WC.Keys = function() end
-        local make=WCConvMenu.CreateFontString
-        function WCConvMenu:CreateFontString(...)
+        local page=WC.Kept("Agent/ConvMenu").page
+        local make=page.CreateFontString
+        function page:CreateFontString(...)
             local f=make(self,...); f.GetUnboundedStringWidth=f.GetStringWidth; return f
         end
         WC.Companion.built = function() return PAGE end

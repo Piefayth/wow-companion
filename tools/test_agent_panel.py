@@ -475,6 +475,8 @@ P.Prepare(WINDOW)
 local scroll, offset = K.ui.scroll, 0
 scroll.SetVerticalScroll = function(_, y) offset = y end
 scroll.GetVerticalScroll = function() return offset end
+local range=120
+scroll.GetVerticalScrollRange=function() return range end
 local function show(title, found)
     P.ShowDraft("", {title=title,lead="A summary",sections={
         {kind="facts",rows={{kind="count",label="Found",n=found or 42}}},
@@ -508,43 +510,44 @@ local inset = K.ui.inset
 local function clip(self, on) self.clipping = on end
 content.SetClipsChildren, inset.SetClipsChildren = clip, clip
 local function step(dt)
-    local tick=content:GetScript("OnUpdate")
-    if tick then tick(content,dt) end
+    local n=math.ceil(dt/.05)
+    for i=1,n do WC.Motion.Step(dt/n) end
 end
 local initial=title:GetAlpha()
 assert(initial>0 and initial<1, "new title should fade in")
 step(0.04)
 assert(title:GetAlpha()>initial and title:GetAlpha()<1)
 step(0.15)
-assert(title:GetAlpha()==1 and not content:GetScript("OnUpdate") and offset==37)
+assert(title:GetAlpha()==1 and not K.ui.motion:IsActive() and offset==37)
 show("Third")
-assert(not content:GetScript("OnUpdate"), "unchanged page pulsed")
-local range=37
-scroll.GetVerticalScrollRange=function() return range end
+assert(not K.ui.motion:IsActive(), "unchanged page pulsed")
+range=37
 scroll.UpdateScrollChildRect=function() range=120 end
 show("Third",43)
-assert(title:GetAlpha()==1 and next(K.ui.motion.ink), "only the changed fact should fade")
+assert(title:GetAlpha()==1 and next(K.ui.fades.active), "only the changed fact should fade")
 step(0.04)
 assert(offset>37 and offset<120, "draft did not follow its old end")
 offset=12
 step(0.2)
-assert(offset==12 and not content:GetScript("OnUpdate"), "scrolling up must disengage follow")
+assert(offset==12 and not K.ui.motion:IsActive(), "scrolling up must disengage follow")
 show("Third",44)
 step(0.2)
 assert(offset==12 and FOCUSED_FRAME==WINDOW)
-scroll.GetVerticalScrollRange=function() return 0 end
+range=0
+scroll.UpdateScrollChildRect=function() end
 local pooled=content:CreateFontString()
 pooled:SetText("one")
-K.ui.motion:Reveal(pooled)
+K.ui.fades:Reveal(pooled)
 pooled:SetText("two")
 pooled:SetAlpha(0.55)
 step(0.2)
-assert(pooled:GetAlpha()==0.55 and not content:GetScript("OnUpdate"))
+assert(pooled:GetAlpha()==0.55 and not K.ui.motion:IsActive())
 if not MOUSE then FOCUS_PANEL() end
 local focus=FOCUSED_FRAME
 local _,pad=P.Page()
 pad.move(0,-1)
 assert(offset==0)
+range=120
 offset=35
 local after
 WC.Link.Run({kind="panel",title="Committed",sections={{kind="facts",rows={{kind="count",label="Found",n=50}}}}})
@@ -555,7 +558,6 @@ local function switch(slot)
     VIEW_SLOT=slot
     P.OnConversation(slot,previous)
 end
-scroll.GetVerticalScrollRange=function() return 120 end
 switch("l1")
 P.Open({title="Other",sections={{kind="facts",rows={{kind="count",label="N",n=1}}}}},"l1")
 offset=91
@@ -630,7 +632,7 @@ assert(second:GetAlpha()==mid and third:GetAlpha()<mid)
 step(0.12)
 assert(second:GetAlpha()==1 and third:GetAlpha()<1)
 step(0.06)
-assert(third:GetAlpha()==1 and not next(K.ui.motion.ink))
+assert(third:GetAlpha()==1 and not next(K.ui.fades.active))
 assert(content:GetHeight()>h2 and not content.clipping)
 local final=grow(4)
 assert(label(1)==first and first:GetAlpha()==1 and label(4):GetAlpha()<1)
@@ -639,10 +641,10 @@ assert(not model:Preview({kind=2,slot="",lead=42,attempt=1,revision=5,clear=true
 final.kind="panel"
 WC.Link.Run(final)
 assert(P.HistoryCount()==2 and not K.drafts[""] and K.built.items[1].name=="Open")
-assert(not content.clipping and not K.ui.motion.resize, "a committed action was still clipped")
+assert(not content.clipping and K.ui.body:Settled() and K.ui.top:Settled(), "a committed action was still clipped")
 assert(first:GetAlpha()==1 and title:GetAlpha()==1 and offset==17 and LAYOUT_CALLS==layouts)
 step(0.18)
-assert(label(4):GetAlpha()==1 and not next(K.ui.motion.ink))
+assert(label(4):GetAlpha()==1 and not next(K.ui.fades.active))
 
 local function views(n)
     local spec={title="Views",views={}}
@@ -690,14 +692,14 @@ P.ShowDraft("",spec)
 assert(inset:GetHeight()==halfway)
 step(0.09)
 assert(inset:GetHeight()==base+mh+WC.Style.PANEL_PAD and not inset.clipping)
-assert(not content:GetScript("OnUpdate"), "a duplicate publication restarted the clock")
+assert(not K.ui.motion:IsActive(), "a duplicate publication restarted the clock")
 P.Open(spec,"")
 assert(not MOUSE or map.hits[1]:IsVisible())
 P.ShowDraft("",spec)
 assert(not MOUSE or not map.hits[1]:IsShown(), "a draft inherited a live pin")
 step(0.05)
 switch("l1")
-assert(not inset.clipping and not content.clipping and not content:GetScript("OnUpdate"))
+assert(not inset.clipping and not content.clipping and not K.ui.motion:IsActive())
 switch("")
 assert(not inset.clipping and map.frame:IsVisible())
 
@@ -723,7 +725,7 @@ P.Open(facts,"")
 assert(content.clipping and content:GetHeight()==seen and offset==9)
 step(0.1)
 assert(not content.clipping and content:GetHeight()>seen and offset==9)
-assert(not content:GetScript("OnUpdate"))
+assert(not K.ui.motion:IsActive())
 
 -- The chart is plotted once at full size. Its frame must not stretch
 -- the axes as the reveal travels, even with a very short draft.
@@ -734,8 +736,9 @@ local height=chart:GetHeight()
 chart.Plot=function() error("chart replotted in a tick") end
 step(0.05)
 assert(chart:GetHeight()==height and inset:GetHeight()>base and inset:GetHeight()<base+height+WC.Style.PANEL_PAD)
-content:GetScript("OnHide")(content)
-assert(not content.clipping and not inset.clipping and not content:GetScript("OnUpdate"))
+content:Hide()
+for _, hook in ipairs(content.hooks.OnHide) do hook(content) end
+assert(not content.clipping and not inset.clipping and not K.ui.motion:IsActive())
 """
 
 TESTS = r"""
@@ -2180,7 +2183,7 @@ def panel_runtime():
         os.path.join(BAGS, "CounterPages.lua"),
         os.path.join(AGENT, "WindowKeys.lua"),
         os.path.join(AGENT, "PanelBuild.lua"),
-        os.path.join(AGENT, "Motion.lua"),
+        os.path.join(CORE, "Motion.lua"),
         os.path.join(AGENT, "Panel.lua"),
     ):
         lua.execute(open(path, encoding="utf-8").read())

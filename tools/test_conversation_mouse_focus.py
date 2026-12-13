@@ -23,6 +23,8 @@ local function f(kind,p)
 end
 local frame=f('Frame');frame.Tabs={f('Button',frame)};frame.TabAvailable=function() return true end
 local well,chatWell,askWell=f('Frame',frame),f('Frame',frame),f('Frame',frame)
+local badge=f('Button',frame)
+function badge:EnableMouse(on) self.mouse=on end
 local function childFrame(k,parent,quiet)
     assert(k=="EditBox" and parent==askWell and quiet)
     local b=f(k,parent);b.text='';b.history={};b.shown=true
@@ -120,6 +122,7 @@ combat = true
 click(blank); assert(not box:HasFocus(),'mid-combat click stole focus')
 selectSlot('l1'); assert(not box:HasFocus(),'mid-combat slot switch stole focus')
 mouse = false; frame.placeRoom()
+assert(not badge.mouse, 'model badge kept its mouse target in controller mode')
 assert(askWell.shown == false, 'placeRoom did not hide unprotected askWell during combat')
 combat = false; frame.inCombat = false; edge('PLAYER_REGEN_ENABLED')
 assert(askWell.shown == false, 'askWell stays hidden out of mouse mode')
