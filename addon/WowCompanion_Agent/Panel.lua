@@ -257,14 +257,19 @@ ensureUI = function(frame)
 	ui.subHeader = WC.PageHeader(subHead, { back = function() popPlace() end,
 		pick = function(c) if c.at then popTo(c.at) end end })
 
-	-- View chips (Style.Chips)
-	ui.chips = S.Chips(panel)
+	-- Unroll the inset below the title without resizing the actual map or plot.
+	-- Its lower edge is also the top of the reading area.
+	ui.inset = WC.ChildFrame("Frame", panel, true)
+	ui.inset:SetPoint("TOPLEFT")
+	ui.inset:SetPoint("TOPRIGHT")
+	ui.inset:SetHeight(1)
+	ui.chips = S.Chips(ui.inset)
 	ui.chips:Hide()
 
 	-- Upper visual components: MapView and Chart
-	ui.mapView = WC.MapView(panel)
+	ui.mapView = WC.MapView(ui.inset)
 	ui.mapView:Hide()
-	ui.chart = WC.Chart(panel)
+	ui.chart = WC.Chart(ui.inset)
 	ui.chart:Hide()
 
 	-- Right-click anywhere on the panel opens More (ConvMenu)
@@ -336,7 +341,7 @@ local function setView(nav, key)
 		st.view = key
 	end
 	K.chosen = nil
-	if K.ui then K.ui.list:Reset(); K.ui.scroll:SetVerticalScroll(0) end
+	if K.ui then K.ui.motion:Reset(); K.ui.list:Reset(); K.ui.scroll:SetVerticalScroll(0) end
 	draw()
 end
 
@@ -614,7 +619,45 @@ local function selectRow(row)
 	if select then select(row) end
 end
 
-draw = function()
+-- One measured layout, two moving edges. A new picture makes room above
+-- what was already readable; a new section opens below it, art and all.
+-- An unchanged read-only page can finish unrolling through promotion.
+-- Settle before enabling any map pins or row presses.
+local function fit(ui, top, body, publication)
+	local motion, inset, content = ui.motion, ui.inset, ui.content
+	local page = K.built
+	local fromTop, fromBody = ui.top, ui.body
+	if motion.resize then
+		if fromTop == top and fromBody == body and (page.draft or not page.map and #page.items == 0) then return end
+		fromTop, fromBody = inset:GetHeight(), content:GetHeight()
+		motion:StopResize()
+	end
+	ui.top, ui.body = top, body
+	if publication and page.draft and content:IsVisible() then
+		if publication.first then
+			fromTop, fromBody = publication.titleBottom, 1
+		end
+		if fromTop and (fromTop ~= top or fromBody ~= body) then
+			inset:SetClipsChildren(fromTop ~= top)
+			content:SetClipsChildren(fromBody < body)
+			motion:Resize(function(p)
+				inset:SetHeight(top + (fromTop - top) * (1 - p))
+				content:SetHeight(body + (fromBody - body) * (1 - p))
+				ui.scroll:UpdateScrollChildRect()
+				ui.host:Overflow()
+			end, publication.follow, function()
+				inset:SetClipsChildren(false)
+				content:SetClipsChildren(false)
+			end)
+			return
+		end
+	end
+	inset:SetHeight(top)
+	content:SetHeight(body)
+	ui.host:Overflow()
+end
+
+draw = function(publication)
 	local frame = WC.Companion and WC.Companion.built and WC.Companion.built()
 	if not frame then return end
 	local ui = ensureUI(frame)
@@ -697,6 +740,7 @@ draw = function()
 		ui.title:Show()
 	end
 	y = y + ui.subHead:GetHeight() + S.CLEAR
+	if publication then publication.titleBottom = y end
 
 	-- Optional view chips (Style.Chips)
 	if built.views and #built.views > 1 then
@@ -724,7 +768,7 @@ draw = function()
 		ui.mapView.frame:SetPoint("TOPLEFT", ui.panel, "TOPLEFT", pad, -y)
 		ui.mapView.frame:SetPoint("TOPRIGHT", ui.panel, "TOPRIGHT", -pad, -y)
 		local map = setmetatable({}, { __index = built.map })
-		map.onPick = function(entry)
+		map.onPick = not built.draft and function(entry)
 			if entry and entry.key then
 				K.chosen = entry.key
 				draw()
@@ -751,7 +795,7 @@ draw = function()
 
 	-- Scrollable content region
 	ui.scrollHost:ClearAllPoints()
-	ui.scrollHost:SetPoint("TOPLEFT", ui.panel, "TOPLEFT", pad, -y)
+	ui.scrollHost:SetPoint("TOPLEFT", ui.inset, "BOTTOMLEFT", pad, 0)
 	ui.scrollHost:SetPoint("BOTTOMRIGHT", ui.panel, "BOTTOMRIGHT", -pad, pad + dockH)
 
 	local lit = activeLit()
@@ -828,11 +872,9 @@ draw = function()
 		return math.max(1, -cy + 8)
 	end
 
-	local scrollH = math.max(1, ui.scroll:GetHeight() or 200)
-	ui.content:SetHeight(layContent(ui.host:Width(innerW)))
-	ui.host:Overflow()
+	fit(ui, y, layContent(ui.host:Width(innerW)), publication)
 	if chosenAt and focused and not mouse then ui.host:InView(ui.list.tops, ui.list.labelTops, chosenAt) end
-	ui.list:View(ui.scroll:GetVerticalScroll(), scrollH)
+	ui.list:View(ui.scroll:GetVerticalScroll(), math.max(1, ui.scroll:GetHeight() or 200))
 end
 
 -- Navigation helpers ---------------------------------------------------------
@@ -1153,8 +1195,17 @@ end
 -- table measurement and any virtual row reuse are over before we fade.
 local function panelText(ui, visit)
 	visit(ui.title)
+	ui.chips:EachText(visit)
+	ui.tipBlock:EachText(visit)
 	ui.lines:EachText(visit)
 	for _, block in ipairs(ui.tables or {}) do block:EachText(visit) end
+	for _, label in ipairs(ui.list.pool) do
+		if label:IsShown() then
+			visit(label.text)
+			visit(label.right)
+			for _, column in ipairs(label.cols or {}) do visit(column) end
+		end
+	end
 	for _, row in pairs(ui.list.painted) do
 		visit(row.text)
 		visit(row.detail)
@@ -1183,16 +1234,17 @@ local function present(slot, keep)
 		end)
 	elseif ui then
 		ui.motion:Reset()
+		ui.scroll:SetVerticalScroll(0)
 	end
 	cancelHold()
 	K.nav, K.chosen, K.hovered, K.built = nil, nil, nil, nil
 	if not frame or not frame:IsShown() or (frame.currentTab or 1) ~= 1 then return syncCombatAttrs() end
 	if not keep or not ui or not ui.root:IsShown() then layout(frame) end
-	if P.IsOpen() then draw() end
+	if P.IsOpen() then draw({ first = not scroll, follow = follow }) end
 	ui = K.ui
 	if not ui or not ui.root:IsShown() then return end
 	if scroll then ui.scroll:SetVerticalScroll(scroll) end
-	if follow then
+	if follow and not ui.motion.resize then
 		ui.scroll:UpdateScrollChildRect()
 		ui.motion:Follow()
 	end

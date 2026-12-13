@@ -503,6 +503,9 @@ show("Third")
 assert(offset==37 and FOCUSED_FRAME==WINDOW and P.Title()=="Third" and calls==LAYOUT_CALLS)
 assert(P.HistoryCount()==0 and not WowCompanionAgentDB.panels[""].open)
 local content, title = K.ui.content, K.ui.title
+local inset = K.ui.inset
+local function clip(self, on) self.clipping = on end
+content.SetClipsChildren, inset.SetClipsChildren = clip, clip
 local function step(dt)
     local tick=content:GetScript("OnUpdate")
     if tick then tick(content,dt) end
@@ -604,22 +607,30 @@ local function label(n)
     return assert(found,"missing fact "..n)
 end
 grow(1)
+assert(content.clipping and content:GetHeight()==1)
 step(0.18)
+local h1=content:GetHeight()
+assert(h1>1 and not content.clipping)
 local first, layouts = label(1), LAYOUT_CALLS
 P.Frame().Hide=function() error("panel flashed closed") end
 offset=17
 grow(2)
+assert(content:GetHeight()==h1 and content.clipping)
 local second=label(2)
 assert(second:GetAlpha()>0 and second:GetAlpha()<1 and first:GetAlpha()==1)
 step(0.06)
 local mid=second:GetAlpha()
+local h2=content:GetHeight()
+assert(h2>h1)
 grow(3)
+assert(content:GetHeight()==h2, "a burst jumped to the last target")
 local third=label(3)
 assert(second:GetAlpha()==mid and third:GetAlpha()<mid)
 step(0.12)
 assert(second:GetAlpha()==1 and third:GetAlpha()<1)
 step(0.06)
 assert(third:GetAlpha()==1 and not next(K.ui.motion.ink))
+assert(content:GetHeight()>h2 and not content.clipping)
 local final=grow(4)
 assert(label(1)==first and first:GetAlpha()==1 and label(4):GetAlpha()<1)
 assert(model:Closing({job=42,state="answered",slot=""},true)==42)
@@ -627,6 +638,7 @@ assert(not model:Preview({kind=2,slot="",lead=42,attempt=1,revision=5,clear=true
 final.kind="panel"
 WC.Link.Run(final)
 assert(P.HistoryCount()==2 and not K.drafts[""] and K.built.items[1].name=="Open")
+assert(not content.clipping and not K.ui.motion.resize, "a committed action was still clipped")
 assert(first:GetAlpha()==1 and title:GetAlpha()==1 and offset==17 and LAYOUT_CALLS==layouts)
 step(0.18)
 assert(label(4):GetAlpha()==1 and not next(K.ui.motion.ink))
@@ -638,13 +650,91 @@ local function views(n)
     return spec
 end
 views(2)
+local chips={}
+K.ui.chips:EachText(function(fs) chips[#chips+1]=fs end)
+assert(#chips==2 and chips[1]:GetAlpha()<1 and inset.clipping)
 pad.move(1,0)
+assert(not inset.clipping and chips[1]:GetAlpha()==1)
 offset=21
 local page=views(3)
+chips={}
+K.ui.chips:EachText(function(fs) chips[#chips+1]=fs end)
+assert(chips[1]:GetAlpha()==1 and chips[2]:GetAlpha()==1 and chips[3]:GetAlpha()<1)
 assert(K.built.viewKey==2 and offset==21)
 page.kind="panel"
 WC.Link.Run(page)
 assert(K.built.viewKey==2 and offset==21 and P.HistoryCount()==3)
+
+-- A map arrives above a settled section. Only the two edges move;
+-- viewport redraws cannot restart the motion or create draft mouse hits.
+local spec={title="Survey",sections={final.sections[1]}}
+P.ShowDraft("",spec)
+step(0.2)
+assert(offset==0)
+local base=inset:GetHeight()
+local map=K.ui.mapView
+spec.sections[2]={kind="map",map=1451,marks={{x=50,y=40,label="Camp"}}}
+P.ShowDraft("",spec)
+assert(map.frame:IsVisible() and map.pins[1]:IsShown() and #map.hits==0)
+assert(not pad.squareLabel() and not K.built.placeSpot and not P.Chosen())
+assert(inset.clipping and inset:GetHeight()==base and label(1):GetAlpha()==1)
+local mh=map.frame:GetHeight()
+local prior=map.Draw
+map.Draw=function() error("map repainted in a tick") end
+step(0.09)
+local halfway=inset:GetHeight()
+assert(halfway>base and halfway<base+mh+WC.Style.PANEL_PAD and map.frame:GetHeight()==mh)
+map.Draw=prior
+P.ShowDraft("",spec)
+assert(inset:GetHeight()==halfway)
+step(0.09)
+assert(inset:GetHeight()==base+mh+WC.Style.PANEL_PAD and not inset.clipping)
+assert(not content:GetScript("OnUpdate"), "a duplicate publication restarted the clock")
+P.Open(spec,"")
+assert(not MOUSE or map.hits[1]:IsVisible())
+P.ShowDraft("",spec)
+assert(not MOUSE or not map.hits[1]:IsShown(), "a draft inherited a live pin")
+step(0.05)
+switch("l1")
+assert(not inset.clipping and not content.clipping and not content:GetScript("OnUpdate"))
+switch("")
+assert(not inset.clipping and map.frame:IsVisible())
+
+-- Use a real height-derived range. Follow a growing end until the reader
+-- takes the scroll, then finish the same reveal through a read-only commit.
+local facts={title="Tally",sections={}}
+for i=1,3 do facts.sections[i]=final.sections[i] end
+scroll.GetVerticalScrollRange=function() return math.max(0,content:GetHeight()-40) end
+scroll.UpdateScrollChildRect=function() end
+P.ShowDraft("",facts)
+step(0.2)
+offset=scroll:GetVerticalScrollRange()
+local endAt=offset
+assert(endAt>0)
+facts.sections[4]=final.sections[4]
+P.ShowDraft("",facts)
+step(0.06)
+assert(offset>endAt and offset==scroll:GetVerticalScrollRange())
+offset=9
+step(0.03)
+local seen=content:GetHeight()
+P.Open(facts,"")
+assert(content.clipping and content:GetHeight()==seen and offset==9)
+step(0.1)
+assert(not content.clipping and content:GetHeight()>seen and offset==9)
+assert(not content:GetScript("OnUpdate"))
+
+-- The chart is plotted once at full size. Its frame must not stretch
+-- the axes as the reveal travels, even with a very short draft.
+local chart=K.ui.chart
+P.ShowDraft("",{sections={{kind="chart",item=8170}}})
+assert(inset.clipping and chart:IsVisible() and not map.frame:IsShown())
+local height=chart:GetHeight()
+chart.Plot=function() error("chart replotted in a tick") end
+step(0.05)
+assert(chart:GetHeight()==height and inset:GetHeight()>base and inset:GetHeight()<base+height+WC.Style.PANEL_PAD)
+content:GetScript("OnHide")(content)
+assert(not content.clipping and not inset.clipping and not content:GetScript("OnUpdate"))
 """
 
 TESTS = r"""

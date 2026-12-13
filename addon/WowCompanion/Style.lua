@@ -651,6 +651,12 @@ function Style.Chips(parent)
 		for i, c in ipairs(chips) do if c.key == chosen then at = i end end
 		return chips[(at - 1 + dx) % #chips + 1].key
 	end
+	function bar:EachText(visit)
+		if not self:IsShown() then return end
+		for _, b in ipairs(made) do
+			if b:IsShown() then visit(b.text) end
+		end
+	end
 	return bar
 end
 
@@ -1099,13 +1105,14 @@ function Style.TipBlock(owner)
 			y = y - tipLineHigh(l, w)
 		end
 	end
+	-- The right side is sparse: only lines with a value have one.
+	function block:EachText(visit)
+		for _, fs in pairs(self.left) do visit(fs) end
+		for _, fs in pairs(self.right) do visit(fs) end
+	end
+	local function hide(fs) fs:Hide() end
 	function block:Hide()
-		-- every one ever made: a right side is made only for a line that has one, so the set has holes
-		-- (walked by ipairs it stopped at the first, and a right side laid before stayed over the lines
-		-- laid since: the player's photo, 2026-12-06, "Cloth" over a fact's "23 h")
-		for _, set in ipairs({ self.left, self.right }) do
-			for _, fs in pairs(set) do fs:Hide() end
-		end
+		self:EachText(hide)
 		if self.icon then Style.Icon(owner, self.icon) end
 	end
 	return block

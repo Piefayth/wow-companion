@@ -1206,6 +1206,7 @@ function PB.Build(spec, viewKey, opts)
 	end
 
 	if opts.draft then
+		out.draft = true
 		-- Project display fields only. No row retains a destination, widget,
 		-- protected press, map interaction or callback before Mail commits.
 		for i, row in ipairs(out.items) do
@@ -1215,7 +1216,13 @@ function PB.Build(spec, viewKey, opts)
 				cells = row.cells, facts = row.facts, parts = row.parts,
 			}
 		end
-		out.map, out.stages, out.placeSpot, out.address, out.hasLive = nil, nil, nil, nil, false
+		-- The picture can arrive with its section. Only the saved page has
+		-- pick targets, alternate stages and a destination for Guide.
+		if out.map and out.map.onPick then
+			out.map = shallow(out.map)
+			out.map.onPick = nil
+		end
+		out.stages, out.placeSpot, out.address, out.hasLive = nil, nil, nil, false
 	end
 	out.title = out.title or "Panel"
 	return out
