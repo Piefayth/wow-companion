@@ -54,7 +54,7 @@ def main():
         pending[3]({house=house,id=2,at=11,full=true,total=0,rows={}})
         assert(MK.quoteWords(MK.visit)=="None listed")
         MK.priceVisit(b,true)
-        local look={id=2,at=12,house=house,rows={{each=30}},total=4}
+        local look={id=2,at=12,house=house,full=true,rows={{each=30}},total=4}
         pending[4](look); assert(MK.visit.look==look)
         local reads={{t=9,low=20,gone=2}}
         WC.ChartQuote(reads,look,"Neutral",2); WC.ChartQuote(reads,look,house,1); assert(#reads==1)

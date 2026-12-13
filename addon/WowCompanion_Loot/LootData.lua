@@ -26,9 +26,9 @@ prices:Event("ITEM_DATA_LOAD_RESULT", D.Changed)
 prices:Event("SKILL_LINES_CHANGED", D.Changed)
 
 function D.Price(item)
-	local p, ask, house, at = WC.Use("price")
-	if p and p.snapshot then ask, house, at = p.snapshot(item) end
-	local net = ask and ask * (1 - WC.House.Cut(house))
+	local p, value, house, at = WC.Use("price")
+	if p and p.valuation then value, house, at = p.valuation(item) end
+	local net = value and value * (1 - WC.House.Cut(house))
 	local sell = select(11, C_Item.GetItemInfo(item))
 	if sell and sell > 0 and (not net or sell >= net) then return sell, "vendor" end
 	if net and net > 0 then return net, house, at end

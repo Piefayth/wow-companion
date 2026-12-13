@@ -5,7 +5,7 @@ in a home of their own (a temporary LOCALAPPDATA; the client is made up too):
 
 The shape and band numbers, the bands narrowed by the fetch's lag (market.py's band rule
 then auctions.py's own), one count for a scan and a snapshot within a minute, what is
-kept, and board, dips, history, sales and visit run on them."""
+kept, and board, dips, history, sales and journal previews run on them."""
 import contextlib
 import gzip
 import io
@@ -23,6 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import auctions  # noqa: E402
 import itemdb  # noqa: E402
 import market  # noqa: E402
+import journal  # noqa: E402
 
 itemdb.every = lambda: {}  # the made-up market's items are named by none: names are not under test here
 
@@ -174,7 +175,7 @@ def check_tools():
     assert "buyers per pair:" in out and "floor 70c" in out, out
     out = quiet(market.sales, "Horde")
     assert out.startswith("Horde: scans 1.0 h apart"), out
-    out = quiet(market.visit, "zz-test-scans")
+    out = quiet(journal.show, "zz-test-scans")
     assert "Journal (" in out, out
 
 

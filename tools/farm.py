@@ -1,9 +1,10 @@
-"""Rank solo kills including one recorded gather per learned profession at Horde scan estimates.
+"""Rank solo kills including one recorded gather per learned profession at home auction prices.
 
 farm.py [LEVEL] [--zone TEXT] [--character NAME] [--band N] [--top N] [--sort per_kill|corpses]
 farm.py mob NAME_OR_ID [--character NAME]
 farm.py sources
-Each gather has its own denominator. Disappearing listings do not establish a sale.
+Each gather has its own denominator. Use the last day's volume-weighted fills, else
+the price at one stack of depth in the latest scan. Keep the higher of net and vendor.
 """
 import collections
 import glob
@@ -21,7 +22,7 @@ import market  # noqa: E402
 import game  # noqa: E402
 import eglink_pack  # noqa: E402
 
-CUT, PRICE_DAYS = 0.05, 3
+PRICE_DAYS = 3
 CRITTER = 8       # the game's CreatureType for critters
 ZONE = "3"        # the game's UiMap type of a zone (an instance's map is another)
 SORTS = ("per_kill", "corpses")
@@ -220,7 +221,7 @@ def kind(it):
 
 
 def house_scans(days, house=None):
-    since = time.time() - (days + 1) * 86400
+    since = market.now() - (days + 1) * 86400
     house = house or "Horde"
     scans = sorted((s for s in market.scans(since).values() if s["house"] == house and s["taken"] >= since + 86400),
                    key=lambda s: s["taken"])
@@ -241,37 +242,20 @@ def left_house(days):
     return scans, left
 
 
-def lowest(scan):
-    """{item: lowest copper each} listed in a scan."""
-    low = {}
-    for item, rows in scan["items"].items():
-        each = [b / n for n, b, _ in rows if n > 0 and b > 0]
-        if each:
-            low[item] = min(each)
-    return low
-
-
-def prices(house=None):
-    """{item: (copper each at auction after the cut, how it is known)} and the newest scan's time."""
-    latest = house_scans(PRICE_DAYS, house)[-1]
-    out = {item: (ask * (1 - CUT), "last scan after cut") for item, ask in lowest(latest).items()}
-    return out, latest["taken"]
-
-
 class Values:
-    def __init__(self, house=None):
-        self.auction, self.scanned = prices(house)
+    def __init__(self, house):
+        self.scan = house_scans(PRICE_DAYS, house)[-1]
+        self.demand, _ = market.demand(house)
+        self.cut = market.CUT.get(house, 0.05)
 
     def each(self, item):
-        """Net listing estimate or vendor proceeds, if either is known."""
         it = itemdb.get(item)
         vendor = it.sell if it else None
-        a = self.auction.get(item)
-        if a and a[0] > (vendor or 0):
-            return a[0], "auction"
-        if not vendor:
-            return None, "price unknown"
-        return vendor, "vendor"
+        price, basis = market.valuation(self.scan["items"].get(item, ()), it and it.stack, self.demand.get(item))
+        net = price and price * (1 - self.cut)
+        if net and net > (vendor or 0):
+            return net, basis
+        return (vendor, "vendor") if vendor else (None, "price unknown")
 
     def item(self, item):
         return itemdb.get(item)
@@ -456,7 +440,7 @@ def rank(args):
     (at, name, own_level, cls, side, skills, file), found = character(who)
     level = int(rest[0]) if rest else own_level
     record, saved = loot_record()
-    v = Values("Horde")
+    v = Values(side)
     pack, maps, types = eglink_pack.combined(), zones(), creature_types()
     theirs = their_totals(pack, gd.spell_names())
     mobs = record.get("mobs") or {}
@@ -474,7 +458,7 @@ def rank(args):
                          breakdown=breakdown(t, by),
                          unpriced=unpriced))
     rows.sort(key=lambda r: (r[order] is None, -(r[order] or 0), r["name"]))
-    age = (time.time() - v.scanned) / 3600
+    age = (market.now() - v.scan["taken"]) / 3600
     print("Farms for level %d (creatures %d-%d), %s. The character: %s (level %d %s, %s, %s), its export of %s"
           % (level, level - band, level + band, side, name, own_level, cls, file, professions(skills),
              time.strftime("%Y-%m-%d %H:%M", time.localtime(at))))
@@ -483,8 +467,8 @@ def rank(args):
         print("Other characters exported: " + "; ".join("%s (level %d %s, %s, %s)" % (
             f[1], f[2], f[3], professions(f[5]), time.strftime("%Y-%m-%d %H:%M", time.localtime(f[0]))) for f in others_)
               + ". --character NAME takes one.")
-    print("Estimated per resolved solo kill, sorted by %s. Horde scan %.1f h old. Loot saved %s." %
-          (order, age, time.strftime("%Y-%m-%d %H:%M", time.localtime(saved))))
+    print("Estimated per resolved solo kill, sorted by %s. %s scan %.1f h old. Loot saved %s." %
+          (order, side, age, time.strftime("%Y-%m-%d %H:%M", time.localtime(saved))))
     print("Others' records from EG Link (Efficient Games, CC BY 4.0). Auction estimates assume sale after cut.")
     print(GATHER_NOTE)
     for r in rows[:top]:
@@ -512,9 +496,9 @@ def one(args):
         who = args[i + 1]
         args = args[:i] + args[i + 2:]
     what = " ".join(args)
-    (_, name, _, _, _, skills, _), _ = character(who)
+    (_, name, _, _, side, skills, _), _ = character(who)
     record, _ = loot_record()
-    v = Values()
+    v = Values(side)
     pack = eglink_pack.combined()
     if what.isdigit():
         nid = int(what)
@@ -536,7 +520,7 @@ def one(args):
             print("%s: no corpse recorded" % label)
             continue
         each, by, drops, unpriced = worth(t, v, skills)
-        print("%s: %d corpses, Horde estimate %s per kill" % (label, t["drop"]["n"], estimate(each, unpriced, v)))
+        print("%s: %d corpses, %s estimate %s per kill" % (label, t["drop"]["n"], side, estimate(each, unpriced, v)))
         if len(by) > 1:
             print("  included: " + breakdown(t, by))
         for c, i, q, _ in drops[:10]:
@@ -593,7 +577,6 @@ def sources(args):
             wanted.append(a)
     pack, maps, types = eglink_pack.combined(), zones(), creature_types()
     scans, left = left_house(days)
-    low = lowest(scans[-1])
     known = whence(pack, gd.spell_names())
     spells = gd.spell_names()
     if wanted:
@@ -637,11 +620,12 @@ def sources(args):
     print("skinned, gathered, fished and opened, and the shops they read) and the game's own recipes.")
     for item in chosen:
         units, copper, pairs = left.get(item, (0, 0.0, 0))
+        low = min((b / n for n, b, _ in scans[-1]["items"].get(item, ()) if n > 0 and b > 0), default=None)
         name = itemdb.name(item) or "item %d" % item
         print()
         print("%s (%d): %d left in %d of %d pairs, %s%s; last scan low %s" % (
             name, item, units, pairs, len(scans) - 1, game.money(copper),
-            " at %s each" % game.money(copper / units) if units else "", game.money(low[item]) if item in low else "none listed"))
+            " at %s each" % game.money(copper / units) if units else "", game.money(low) if low else "none listed"))
         ways = known.get(item, [])
         if not ways:
             print("   no source in either: no player's record holds one (disenchanting, pickpockets, a quest's)")

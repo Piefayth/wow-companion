@@ -346,7 +346,7 @@ function WowCompanion_LootText(npcID)
 		end
 	end
 	table.sort(ids, function(x, y) return x.m.k > y.m.k end)
-	local lines = { "-- where to farm, estimated per resolved solo kill at Horde scan prices: python -I tools/guard.py tools/farm.py <level> (farm.py mob <name>: one creature)" }
+	local lines = { "-- where to farm, estimated per resolved solo kill at home auction prices: python -I tools/guard.py tools/farm.py <level> (farm.py mob <name>: one creature)" }
 	for _, e in ipairs(ids) do
 		local id, m = e.id, e.m
 		local maps = {}

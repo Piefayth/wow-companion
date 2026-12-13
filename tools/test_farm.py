@@ -94,12 +94,15 @@ class Unpriced(Values):
 least, by_least, _, unpriced = farm.worth(p, Unpriced(), {"skin": 300})
 check(unpriced == {101: 1} and abs(least - (each - 2000 / 18 + 55)) < 1e-9,
       "unpriced units are disclosed separately: %r %r" % (unpriced, by_least))
-# Values.each: the house's price, else the vendor's, else None (never 0 for unknown)
-farm.itemdb.every = lambda: {1: item(1, 7, 5, 1)._replace(sell=5), 2: item(2, 7, 5, 1)}
-v = farm.Values.__new__(farm.Values)
-v.auction = {3: (40,)}
-check(v.each(1) == (5, "vendor") and v.each(2) == (None, "price unknown") and v.each(3) == (40, "auction")
+# Net of the house cut, compared with the vendor even when no listing remains.
+farm.itemdb.every = lambda: {1: item(1, 7, 5, 1)._replace(sell=5), 2: item(2, 7, 5, 1)._replace(stack=20)}
+farm.house_scans = lambda days, house: [{"items": {2: [(1, 713, 2), (111, 111 * 1406, 2), (1, 713, 2), (7, 7 * 1405, 2)]}}]
+farm.market.demand = lambda house: ({1: {"clearing_copper": 5}, 3: {"clearing_copper": 40}}, 24)
+v = farm.Values("Horde")
+check(v.each(1) == (5, "vendor") and v.each(2) == (1406 * .95, "stack") and v.each(3) == (38, "filled")
       and v.each(4) == (None, "price unknown"), "Values.each: %r" % [v.each(i) for i in (1, 2, 3, 4)])
+v.demand[2] = {"clearing_copper": 1450}
+check(v.each(2) == (1450 * .95, "filled"), "purchases supersede stack depth")
 
 check(farm.attackable({"react": {"H": 2}}, "Horde") and farm.attackable({"react": {"H": 4}}, "Horde"), "hostile, neutral")
 check(not farm.attackable({"react": {"H": 5}}, "Horde"), "friendly cannot be attacked")

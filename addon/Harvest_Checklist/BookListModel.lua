@@ -133,7 +133,7 @@ local function haulRows(t, out, sum)
 	sum.missing = sum.missing + missing
 	for _, x in ipairs(drops) do
 		local vendor = x.basis == "vendor"
-		local why = vendor and "Vendor value" or x.basis and join(" · ", x.basis, "Last scan after cut", x.at and MK.ago(x.at))
+		local why = vendor and "Vendor value" or x.basis and join(" · ", x.basis, "After auction cut", x.at and MK.ago(x.at))
 		if x.worth then
 			local k = vendor and "vendor" or "auction"
 			sum[k] = (sum[k] or 0) + x.worth

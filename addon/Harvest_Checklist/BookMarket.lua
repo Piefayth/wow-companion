@@ -138,15 +138,16 @@ function MK.usual(f, lows)
 end
 -- a read's age, as every page says one
 MK.ago = S.Ago
--- an item's price facts as the preview's summary entries (Style.Summary): cheapest price leads
--- (with count up as subordinate context), usual band and daily rate follow as secondary facts,
--- and the house/age read sits as quiet trailing detail. Made from the item's facts when drawn,
--- never a row's words as well (a Market row carried them too and the preview said them twice,
--- the player's photo, 2026-12-05).
+-- Keep the buy floor visible beside the gross per-unit estimate used to value loot.
 function MK.priceRows(f)
 	local out = {}
 	if f.cheapest then out[#out + 1] = { "Last scan", money(f.cheapest, true), role = "lead", sub = ("%d up"):format(f.up) }
 	elseif f.read then out[#out + 1] = { "Last scan", "No buyout seen", role = "lead" } end
+	local price = WC.Use("price")
+	if price and price.valuation then
+		local value, _, _, basis = price.valuation(f.id, f.house)
+		if value then out[#out + 1] = { basis, money(value, true), role = "secondary" } end
+	end
 	if f.usualLo then out[#out + 1] = { "Usual", ("%s to %s"):format(money(f.usualLo, true), money(f.usualHi, true)), role = "secondary" } end
 	if f.perDay then out[#out + 1] = { "Leaves", f.perDay >= 1 and ("%d a day"):format(math.floor(f.perDay + 0.5)) or "under 1 a day", role = "secondary" } end
 	if f.read then

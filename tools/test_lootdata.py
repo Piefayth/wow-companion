@@ -22,7 +22,7 @@ WC = {
 	Module = function() return { On = function(_, _, fn) SCAN = fn end, Event = function(_, name, fn) EVENTS[name] = fn end } end,
 	Professions = function() return SKILLS, not PENDING end,
 	House = { Cut = function() return 0.05 end },
-	Use = function(cap) if cap == "price" then return { snapshot = function(id) ASKED = ASKED + 1 return id * 10, "Horde" end } end end,
+	Use = function(cap) if cap == "price" then return { valuation = function(id) ASKED = ASKED + 1 return id * 10, "Horde" end } end end,
 	Has = function() return false end,
 }
 C_Item = { GetItemInfo = function() return nil end }
@@ -89,7 +89,7 @@ assert(D.Mob(8).worth == 48 and #D.Mob(8).included == 2 and D.Mob(8).included[1]
 SKILLS = {}
 EVENTS.SKILL_LINES_CHANGED()
 assert(D.Mob(8).worth == 10 and #D.Mob(8).included == 0)
-WC.Use = function() return { snapshot = function() end } end
+WC.Use = function() return { valuation = function() end } end
 SCAN()
 SKILLS = { { line = 393 } }
 assert(D.Mob(8).worth == 10 and D.Mob(8).missing == 3)
@@ -102,7 +102,7 @@ C_Item.GetItemInfo = function(id) if id ~= 3 then return nil,nil,nil,nil,nil,nil
 EVENTS.ITEM_DATA_LOAD_RESULT()
 assert(D.Mob(8).worth == 25 and D.Mob(8).missing == 0)
 assert(D.Mob(43).worth == 215)
-WC.Use = function() return { snapshot = function(id) if id == 2 then return 20,"Horde",123 end end } end
+WC.Use = function() return { valuation = function(id) if id == 2 then return 20,"Horde",123 end end } end
 local drops, part, unknown = D.Drops(bag, 1)
 assert(part == 57 and unknown == 4 and drops[1].basis == "Horde" and drops[1].at == 123)
 return out
