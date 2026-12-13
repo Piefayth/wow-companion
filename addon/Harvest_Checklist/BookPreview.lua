@@ -399,7 +399,8 @@ local function previewContents()
 		local lines = link and Item.tip(it.link.item, link) or C.BookSpellModel.tip(id)
 		if #lines == 0 then return captions({ "Item details not available yet." }, -WELL_PAD) end
 		UI.recordTip = UI.recordTip or S.TipBlock(UI.preview)
-		UI.recordTip:Set(lines, WELL_PAD, -WELL_PAD, math.max(1, UI.preview:GetWidth() - 2 * WELL_PAD))
+		UI.recordTip:Set(lines, WELL_PAD, -WELL_PAD, math.max(1, UI.preview:GetWidth() - 2 * WELL_PAD),
+			math.max(1, UI.preview:GetHeight() - 2 * WELL_PAD))
 		return
 	end
 	-- Preview the same recipe from its profession, search, or an item's recipe links.
