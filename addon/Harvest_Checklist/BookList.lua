@@ -538,7 +538,7 @@ end
 local BLOCK_GAP = WELL_PAD - UNDER
 local PLOT = ROW_H + COL_GAP
 local BARS_H = PLOT + 2 * (2 * S.SIZE.caption + S.CLEAR)
-function Rows.tipHigh(it, W) return S.TipHeight(it.tip, W) + BLOCK_GAP end
+function Rows.tipHigh(it, W) return S.TipHeight(it.tip, W, UI.content) + BLOCK_GAP end
 local function paintBlock(h, it, s)
 	h.block = h.block or { bars = {}, counts = {}, hours = {} }
 	local k = h.block

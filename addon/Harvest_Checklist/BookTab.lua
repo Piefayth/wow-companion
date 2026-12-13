@@ -1163,6 +1163,12 @@ function UI.bindPage(p)
 	UI.bus = UI.bus or WC.Module("Compendium")
 	local bus = UI.bus
 	bus:On("INPUT_MODE", function() if p:IsVisible() then MP.stop(UI.mini); draw() end end)
+	bus:On("ITEM_ARRIVED", function(ids)
+		if not p:IsVisible() then return end
+		local key = nav:Top().place.key
+		local id = type(key) == "string" and tonumber(key:match("^item:(%d+)$"))
+		if ids[id] or UI.recordTip and ids[UI.recordTip.item] then UI.soon() end
+	end)
 	bus:On("COMBAT_CHANGED", function(inCombat)
 		if inCombat then Editor.done(true) end
 		if p:IsVisible() then

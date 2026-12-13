@@ -832,8 +832,7 @@ draw = function(publication)
 	local function layContent(w)
 		local cy = 0
 		if built.tip and built.tip.lines and #built.tip.lines > 0 then
-			ui.tipBlock:Set(built.tip.lines, 0, cy, w)
-			cy = cy - S.TipHeight(built.tip.lines, w) - 14
+			cy = cy - ui.tipBlock:Set(built.tip.lines, 0, cy, w) - 14
 		else
 			ui.tipBlock:Hide()
 		end

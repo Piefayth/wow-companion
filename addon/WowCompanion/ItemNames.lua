@@ -109,12 +109,30 @@ function WC.ItemIcon(id)
 	return nil
 end
 
--- the game's answer to an ask: what was asked of the item readable now (hidden counts: it came), or the
+-- Sparse tooltip data (notably the other pieces of a set) can resolve after
+-- the name. Batch just the visible instances with the regular item arrivals.
+K.cards = K.cards or {}
+function WC.TrackItemTip(box, lines)
+	K.cards[box] = lines and lines.item and lines or nil
+end
+
+-- The game's answer to an ask: what was asked of the item readable now (hidden counts: it came), or the
 -- game saying it cannot send it; what is not readable yet waits for its next answer
 K.arrivals = K.arrivals or CreateFrame("Frame")
 K.arrivals:RegisterEvent("ITEM_DATA_LOAD_RESULT")
 K.arrivals:RegisterEvent("GET_ITEM_INFO_RECEIVED")
-K.arrivals:SetScript("OnEvent", function(_, _, id, ok)
+K.arrivals:RegisterEvent("TOOLTIP_DATA_UPDATE")
+K.arrivals:SetScript("OnEvent", function(_, event, id, ok)
+	if secret(id) then return end
+	if event == "TOOLTIP_DATA_UPDATE" then
+		for box, lines in pairs(K.cards) do
+			if (not id or id == lines.instance) and box:IsVisible() then
+				K.told[lines.item] = true
+				wake()
+			end
+		end
+		return
+	end
 	local of = K.asked[id]
 	if not of then return end
 	K.heard = GetTime()
