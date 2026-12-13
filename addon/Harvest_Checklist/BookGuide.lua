@@ -80,7 +80,7 @@ local function apart(p, px, py)
 end
 local function aim(g, x, y, label, radius)
 	local m = C.Map(g.map)
-	WC.Aim.Set("compendium", g.key, { { map = g.map, surfaces = g.surfaces, npc = g.npc,
+	WC.Aim.Set("compendium", g.key, { { map = g.map, surfaces = g.surfaces, visits = g.visits, npc = g.npc,
 		service = g.service, radius = radius, x = x / m.w * 100, y = y / m.h * 100, label = label } }, g.name)
 end
 local function point(g, i, px, py)
@@ -334,6 +334,7 @@ function GD.start(sub)
 	if (#places == 0 and not moving) or not C.Map(sub.map) then return end
 	GD.cur = { key = sub.key or keyOf(sub.e), npc = sub.e and sub.e.npc, e = sub.e, map = sub.map, name = sub.name, places = places, reached = {}, insides = {}, said = {}, hot = {}, seenAt = {}, fresh = {},
 		service = sub.service, surfaces = Store.surfaces(sub.e, sub.map, sub.service),
+		visits = Store.visits(sub.e,sub.map),
 		since = GetServerTime(), -- a record from before this is not the player reaching it now
 		placed = placed }
 	-- held first, so the step that points the arrow finds the guide its own

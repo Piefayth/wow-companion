@@ -54,6 +54,7 @@ T.Data = D
 function T.Arrived(legs, at)
 	if legs and legs.surface and legs.surface.window then return false end
 	local last = legs and legs[#legs]
+	if last and last.to and last.to.visit then return false end
 	local e = last and last.kind == "walk" and last.walk and last.walk.endpoint
 	return not not (e and at and not at.off and e.c == at.c and e.dataset == T.Dataset(e.c) and at.dataset == e.dataset
 		and at.a == e.a and at.p == e.p and (at.x-e.x)^2 + (at.y-e.y)^2 <= (last.to.radius or 0)^2)
@@ -113,12 +114,14 @@ function T.LiftSeconds(id, cars)
 	return lf.period / (2000 * (cars or 1)) + ride
 end
 
--- Surveyed ground missing a mesh connection. XY from consecutive Harvest
--- footsteps, Z from the client floor. test_passages.py checks the swept
--- body against client collision throughout the crossing.
+-- Surveyed ground missing a mesh connection. test_passages.py checks the
+-- swept body against client collision throughout each crossing.
 D.passages = {
 	{ halfWidth=1.5, stops={dock(1,1898.86960733,-4601.02941492,33.894),
 		dock(1,1897.72278654,-4610.96827035,33.894)} },
+	-- Thunder Bluff: level doorway to the inner spiral, then the incline.
+	{ halfWidth=.5, riseFrom=4.25, stops={dock(1,-1196.25,21.5,164.852),
+		dock(1,-1191.25,29.75,168.319)} },
 }
 
 -- Lift links: top and bottom landings from the client's WMO elevator shafts, timed by TransportAnimation (D.lifts).

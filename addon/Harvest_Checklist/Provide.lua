@@ -43,10 +43,11 @@ local function spotsOn(e, map, out, service)
 	if pending then Store.wake() end
 	if not placed then return end
 	local surfaces = Store.surfaces(e, map, service)
+	local visits = Store.visits(e,map)
 	local list = placed.spots
 	if #list == 0 then list = { B.Middle(placed) } end
 	for _, s in ipairs(list) do
-		out[#out + 1] = { map = map, surfaces = surfaces, service = service, npc = e.npc, object = e.object, x = s.x / m.w * 100, y = s.y / m.h * 100 }
+		out[#out + 1] = { map = map, surfaces = surfaces, visits = visits, service = service, npc = e.npc, object = e.object, x = s.x / m.w * 100, y = s.y / m.h * 100 }
 	end
 end
 local function spotsOf(e, service)
@@ -225,7 +226,7 @@ WC.Provide("nav", "Compendium", {
 		local best = nearestOf(list)
 		if not best then return nil end
 		local e = best.it.e
-		return { name = nameOf(e), npc = e.npc, object = e.object, map = best.s.map, x = best.s.x, y = best.s.y, surfaces = best.s.surfaces, service = best.s.service }
+		return { name = nameOf(e), npc = e.npc, object = e.object, map = best.s.map, x = best.s.x, y = best.s.y, surfaces = best.s.surfaces, visits = best.s.visits, service = best.s.service }
 	end,
 	find = function(q)
 		local kind = q.kind or "npc"
@@ -540,7 +541,7 @@ local function thingMap(kind, id, requested, service)
 		elseif not spot and placed then
 			spot = B.Middle(placed)
 		end
-		if spot then result.place = { map = map, surfaces = Store.surfaces(e, map, service), service = service,
+		if spot then result.place = { map = map, surfaces = Store.surfaces(e, map, service), visits = Store.visits(e,map), service = service,
 			npc = e.npc, object = e.object, x = spot.x / m.w * 100, y = spot.y / m.h * 100, name = result.name } end
 		if layers.waiting then loading((placed and placed.moved) and "Finding where it walks" or "Finding its ground") end
 	end
@@ -738,7 +739,7 @@ if WC.Pages and WC.Pages.Register then
 			local m = C.Map(r.map)
 			if m then
 				local s = (r.placed.spots and r.placed.spots[1]) or B.Middle(r.placed)
-				if s then return { map = r.map, surfaces = Store.surfaces(r.e, r.map, r.service), x = s.x / m.w * 100, y = s.y / m.h * 100, name = r.name } end
+				if s then return { map = r.map, surfaces = Store.surfaces(r.e, r.map, r.service), visits = Store.visits(r.e,r.map), x = s.x / m.w * 100, y = s.y / m.h * 100, name = r.name } end
 			end
 		end
 		if r.e then

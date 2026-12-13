@@ -853,7 +853,7 @@ local function wayOf(legs, cont, now, pace)
 		end
 	end
 	local last = legs[#legs]
-	if not way.text and legs.surface and legs.surface.window then way.text = "recorded approach" end
+	if not way.text and (legs.surface and legs.surface.window or last.to and last.to.visit) then way.text = "recorded approach" end
 	if last.kind == "bearing" then
 		way.gap = distance(last.to.x, last.to.y, legs[#legs-1].to)
 		if way.walks == #legs-1 then way.bearing = last.to end
@@ -868,6 +868,11 @@ local function locate(a, c, x, y)
 	if not (T and T.Locate) then a.at, a.why = nil, nil return end
 	local z = c == a.zc and x == a.zx and y == a.zy and a.z or nil
 	a.at, a.why = T.Locate(c, x, y, z, a.at, z and a.ze)
+	local w = a.way
+	if w and w.passage then
+		local b = w.passage.to
+		w.crossing = c == b.c and T.InPassage(a.at,x,y,T.Data.passages[b.passage],z,a.ze,w.crossing)
+	end
 	return a.at
 end
 
@@ -1130,11 +1135,11 @@ end
 -- line's head); nil when the corridor cannot be followed to the player
 -- (asked again from the same place, the answer kept: a frame with nothing changed makes nothing)
 target = function(w, x, y, at)
-	if not (w.walk and at) then return end
+	if not w.walk then return end
 	if w.passage then
 		local b = w.passage.to
 		local link = WC.Travel.Data.passages[b.passage]
-		if WC.Travel.InPassage(at,x,y,link) then
+		if w.crossing or w.crossing == nil and WC.Travel.InPassage(at,x,y,link) then
 			-- Once across, retire the entrance corridor. The normal replan
 			-- starts from this side, never turning the player back to the arch.
 			if (x-b.x)^2+(y-b.y)^2 <= link.halfWidth^2 then return end
@@ -1142,6 +1147,7 @@ target = function(w, x, y, at)
 			return b.x,b.y,distance(x,y,b),0,#w.path
 		end
 	end
+	if not at then return end
 	local t = w.target
 	if t and t.x == x and t.y == y and t.at == at and t.walk == w.walk then return t[1], t[2], t[3], t[4], t[5] end
 	local cx, cy, yards, swum, k, mk, corners = WC.Travel.Steer(w.walk, at, x, y)
@@ -1480,7 +1486,8 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 			aim.sample = sample
 			if not falling then fresh = fix(aim,sample.c,sample.x,sample.y,sample.z,sample.ze,sample) end
 		end
-		if not falling then locate(aim,cont,north,west) end
+		if not falling then locate(aim,cont,north,west)
+		elseif aim.way then aim.way.crossing = false end
 		-- A new polygon isn't necessarily a different floor. Keep the walk
 		-- only if it can still steer from the newly measured surface.
 		if prior and fresh and (not aim.at or prior.p ~= aim.at.p or prior.a ~= aim.at.a)
@@ -1814,7 +1821,7 @@ local function activateTarget(cont, north, west, where, text, isCorpse, point)
 		share={ frames=0, ms=0, slice=0, before=0, over=0, worst=0 } }, cont = cont, north = north, west = west, where = where or "", want = true, walked = {}, moved = 0, corpse = isCorpse or nil }
 	point = point or {}
 	aim.goal = { c=cont, x=north, y=west, z=point.z, ze=point.ze, a=point.a, p=point.p, dataset=point.dataset,
-		surfaces=point.surfaces, radius=point.radius, point=point }
+		surfaces=point.surfaces, visits=point.visits, radius=point.radius, point=point }
 	if WC.StartupMark then WC.StartupMark("Route requested") end
 	ring(nil)
 	clearMap()

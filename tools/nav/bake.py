@@ -167,13 +167,21 @@ def tile(map_id, tx, ty):
 
 
 def bare_terrain(map_id, keys):
-    """Retain the terrain triangles outside projected collision boxes and liquids.
+    """Retain terrain outside projected collision triangles' boxes and liquids.
     A placement can cross tile borders, so mask in world coordinates."""
     _, tiles = setup(map_id)
     models = _state["models"]
     wanted = set(keys)
+    if not wanted:
+        return
     ground, seen, bounds = {}, set(), {}
-    clear = np.ones((64 * 128, 64 * 128), bool)
+    # A whole model box masks bare ground under empty parts of the box.
+    # Accumulate rectangles by their corners; account for the body radius.
+    indices = np.array(sorted(wanted))[:, ::-1]
+    lo_tile = (63-indices.max(0))*128
+    size = (64-indices.min(0))*128 - lo_tile
+    origin_xy = (lo_tile-4096)*UNIT
+    cover = np.zeros(size+1, np.int32)
     for tx, ty in sorted(tiles):
         t = tile(map_id, tx, ty)
         if (tx, ty) in wanted:
@@ -192,20 +200,27 @@ def bare_terrain(map_id, keys):
                     bounds[model] = None
                 else:
                     lo, hi = tris.min((0, 1)), tris.max((0, 1))
-                    bounds[model] = ((lo.astype(float)+hi)/2, (hi.astype(float)-lo)/2)
+                    bounds[model] = ((lo.astype(float)+hi)/2, (hi.astype(float)-lo)/2, tris)
             if bounds[model] is None:
                 continue
-            center, extent = bounds[model]
+            center, extent, tris = bounds[model]
             mat, origin = geometry.placement(pos, rot, scale)
             xy = mat[:2] @ center + origin[:2]
             radius = np.abs(mat[:2]) @ extent + RADIUS
-            i, j = np.maximum(0, np.floor((xy-radius)/UNIT).astype(int) + 4096)
-            u, v = np.minimum(8192, np.floor((xy+radius)/UNIT).astype(int) + 4097)
-            if i < u and j < v:
-                clear[i:u, j:v] = False
+            if np.any(xy+radius < origin_xy) or np.any(xy-radius >= origin_xy+size*UNIT):
+                continue
+            world = tris @ mat[:2].T + origin[:2]
+            i,j = np.clip(np.floor((world.min(1)-RADIUS)/UNIT).astype(int)+4096-lo_tile, 0, size).T
+            u,v = np.clip(np.floor((world.max(1)+RADIUS)/UNIT).astype(int)+4097-lo_tile, 0, size).T
+            np.add.at(cover,(i,j),1)
+            np.add.at(cover,(i,v),-1)
+            np.add.at(cover,(u,j),-1)
+            np.add.at(cover,(u,v),1)
+    cover.cumsum(0,out=cover)
+    cover.cumsum(1,out=cover)
     for (tx, ty), (outer, inner, there, wet) in ground.items():
-        i, j = (63-ty)*128, (63-tx)*128
-        valid = there & clear[i:i+128, j:j+128]
+        i, j = (63-ty)*128-lo_tile[0], (63-tx)*128-lo_tile[1]
+        valid = there & (cover[i:i+128, j:j+128] == 0)
         if len(wet):
             valid[wet[:, 0].astype(int), wet[:, 1].astype(int)] = False
         yield (tx, ty), outer, inner, valid

@@ -598,7 +598,21 @@ local function offers(v,k)
 	return k == v.service or v.node and k == "taxiNode" or v.services and v.services[k]
 		or k == "repair" and v.service == "merchant" and v.repair
 end
-function T.Surfaces(f, npc, map, inst, art, service, top, left, m)
+-- Only actual reported service positions, never a kill, reference or
+-- inferred centre. These are 2D pins; they confer no height or arrival.
+function T.Visits(claim, map, inst, top, left, m)
+	local points = claim and claim.points[map]
+	if not (points and inst and top and left and m) then return end
+	local v = claim.windows
+	if not (v.banker or v.characterBanker or v.accountBanker or v.auctioneer or v.binder
+		or v.stableMaster or v.trainer or v.merchant or v.taxiNode) then return end
+	local visits = {}
+	for i,p in ipairs(points) do
+		visits[i] = {c=inst,x=top-p.y*m.h/1000,y=left-p.x*m.w/1000,span=T.WINDOW}
+	end
+	return visits
+end
+function T.Surfaces(f, npc, map, inst, art, service, top, left, m, node, claim)
 	local out, approaches, seen = nil, nil, {}
 	local function add(x,y,z,ze,ms,w)
 		approaches = approaches or {}
@@ -628,6 +642,23 @@ function T.Surfaces(f, npc, map, inst, art, service, top, left, m)
 					for _, a in ipairs(v.fixes) do
 						add(top-a.y*m.h/1000,left-a.x*m.w/1000,a.z,a.ze,a.ms,w)
 					end
+				end
+			end
+		end
+	end
+	-- A recorded NPC-to-flight-node identity supplies a 3D destination even
+	-- before a personal visit. Require a window on this map within reach of
+	-- that exact node; never transfer a node's height to a 2D map estimate.
+	if not (out or approaches) and node and claim and claim.windows.taxiNode and top and left and m
+		and (not service or service == "taxiNode" or type(service) == "table" and service.taxiNode) then
+		local travel = HarvestChecklist.Sources.Travel()
+		local n = travel and travel.Data and travel.Data.nodes and travel.Data.nodes[node]
+		if n and n.c == inst and n.z then
+			for _, p in ipairs(claim.points[map] or {}) do
+				local x, y = top-p.y*m.h/1000, left-p.x*m.w/1000
+				if (n.x-x)^2+(n.y-y)^2 <= T.WINDOW^2 then
+					add(n.x,n.y,n.z,0,nil,{x=n.x,y=n.y,node=node,span=T.WINDOW})
+					break
 				end
 			end
 		end

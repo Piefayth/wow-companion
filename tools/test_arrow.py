@@ -189,7 +189,7 @@ def guide_arrival(lua):
         C.Book = { Apart = function() return {} end }
         C.Game = { UnitNpc = function() return 7 end, CVar = function() return tostring(C.Grid.SETTING) end }
         C.BookStore = { asking = function() end, tiersFor = function() end, placeOf = function() end,
-            surfaces = function(e, map) assert(e.npc == 7 and map == 3000) return nil end }
+            visits = function() end, surfaces = function(e, map) assert(e.npc == 7 and map == 3000) return nil end }
         local x = 40
         C.BookFormat = {
             OCC_EMPTY = 10, during = function() end,
@@ -223,7 +223,7 @@ def load_guide(lua):
             Book = { Apart=function() return {} end },
             Places = { WINDOW=5 },
             Game = { UnitNpc=function() return 3331 end },
-            BookStore = { asking=function() end, surfaces=function() return SURFACES end },
+            BookStore = { asking=function() end, surfaces=function() return SURFACES end, visits=function() end },
             BookFormat = { during=function() end, player=function()
                 return 1454, Maps[1454].west0-Player.west, Maps[1454].north0-Player.north
             end },
@@ -548,12 +548,15 @@ def floors():
         local a,b=unpack(T.Data.passages[1].stops)
         local below=assert(T.Locate(1,a.x,a.y,9))
         assert(not T.InPassage(below,a.x,a.y,T.Data.passages[1]))
-        Harvest.Height=function(done) done(33.894,.01) return true end
         local function cross(src,dst,goal,fresh)
             Player.speed=7
+            local z=src.z
+            Harvest.Height=function(done) done(z,.01) return true end
             local function step(f)
                 Player.north,Player.west=src.x+(dst.x-src.x)*f,src.y+(dst.y-src.y)*f
-                if fresh then Harvest.HeightSample={c=1,x=Player.north,y=Player.west,z=33.894,ze=.01} end
+                local u=src.z<=dst.z and f or 1-f
+                z=math.min(src.z,dst.z)+math.abs(dst.z-src.z)*math.max(0,(u-.44)/.56)
+                if fresh then Harvest.HeightSample={c=1,x=Player.north,y=Player.west,z=z,ze=.01} end
                 frame()
             end
             step(0)
@@ -576,6 +579,9 @@ def floors():
             cross(a,b,{c=1,x=1998.29317,y=-4666.91676,z=22.9,ze=.535,
                 window={x=2002.20414658,y=-4657.823676,entryX=1997.0528,entryY=-4668.5213,span=23.2}},fresh)
             cross(b,a,{c=1,x=x,y=y,z=6},fresh)
+            local low,high=unpack(T.Data.passages[2].stops)
+            cross(low,high,T.Data.nodes[22],fresh)
+            cross(high,low,low,fresh)
         end
         local old = T.Maps[1]
         local replacement = {}

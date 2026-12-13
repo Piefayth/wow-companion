@@ -28,7 +28,7 @@ def area(points):
 
 def check(link):
     a, b = link.stops[1], link.stops[2]
-    assert a.c == b.c and a.z == b.z
+    assert a.c == b.c
     s, e = np.array([a.x, a.y]), np.array([b.x, b.y])
     length = np.linalg.norm(e-s)
     u = (e-s)/length
@@ -41,7 +41,13 @@ def check(link):
     (ty, tx) = 31 - np.floor(world[0]/TILE).astype(int)
     assert np.all(31-np.floor(world/TILE) == (ty,tx))
     T, A = bake.inputs(int(a.c),int(tx),int(ty))[:2]
-    mask = (T.min(1) <= [*world.max(0), a.z+bake.HEIGHT+bake.CH]).all(1) & (T.max(1) >= [*world.min(0), a.z-bake.CH]).all(1)
+    assert a.z <= b.z and (a.z == b.z or 0 < link.riseFrom < length)
+    mask = (T.min(1) <= [*world.max(0), b.z+bake.HEIGHT+bake.STEP]).all(1) & (T.max(1) >= [*world.min(0), a.z-bake.STEP]).all(1)
+    # Subdivide at the crease. Height relative to each plane is affine:
+    # its extrema occur at clipped vertices, including vertical obstacles.
+    tolerance = bake.CH if a.z == b.z else bake.STEP/2
+    slope = (b.z-a.z)/(length-(link.riseFrom or 0))
+    assert slope <= math.tan(math.radians(bake.SLOPE))
     uncovered = [box]
     heights = []
     for t, kind in zip(T[mask], A[mask]):
@@ -52,9 +58,12 @@ def check(link):
         if not part:
             continue
         zs = [p[2] for p in part]
-        if min(zs) > a.z+bake.HEIGHT+bake.CH or max(zs) < a.z-bake.CH:
+        if link.riseFrom:
+            part = clip(part, lambda p: p[0]-link.riseFrom) + clip(part, lambda p: link.riseFrom-p[0])
+        offsets = [p[2]-a.z-slope*max(0,p[0]-(link.riseFrom or 0)) for p in part]
+        if min(offsets) > bake.HEIGHT+tolerance or max(offsets) < -tolerance:
             continue
-        assert kind == bake.A_GROUND and min(zs)>=a.z-bake.CH and max(zs)<=a.z+bake.CH, (t,zs)
+        assert kind == bake.A_GROUND and max(map(abs, offsets))<=tolerance, (t,offsets)
         heights.extend(zs)
         # Subtract the projected counterclockwise ground triangle. Each outside
         # piece is still convex and is tested against the remaining triangles.
