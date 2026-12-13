@@ -69,9 +69,10 @@ local function take(pool, make)
 	end
 	return make()
 end
-local function fontString(t, font)
-	local fs = take(t.pool.text, function()
-		return t.content:CreateFontString(nil, "OVERLAY")
+local function fontString(t, font, parent)
+	parent = parent or t.content
+	local fs = take(parent == t.content and t.pool.text or t.pool.draft, function()
+		return parent:CreateFontString(nil, "OVERLAY")
 	end)
 	fs:SetFontObject(font)
 	fs:SetMaxLines(0)
@@ -104,13 +105,14 @@ end
 local function closeDrawer(t, live)
 	if live.drawer then
 		local f = live.drawer
+		t.motion:FinishResize()
 		t.motion:Roll(nil)
 		for i, fs in ipairs(f.lines) do
 			t.motion:Finish(fs)
 			t.motion:Finish(f.times[i])
 		end
 		t.motion:Finish(f.thought)
-		f.total, f.shown, f.round = nil, nil, nil
+		f.total, f.shown, f.round, f.full = nil, nil, nil, nil
 		give(t.pool.drawer, f)
 		live.drawer = nil
 	end
@@ -151,11 +153,12 @@ local function release(t, row)
 	-- of this row (Jobs.lua's job.row) must see it is gone, not IsShown on the reused string
 	row.released = true
 	if row.live then detachLive(t, row.live) end
+	if row.part == "body" then t.draftClip:Hide() end
 	releaseCancel(t, row)
 	t.motion:Finish(row.fs)
 	if row.marker then t.motion:Finish(row.marker) end
 	releaseFlow(t, row)
-	for _, part in ipairs({ { row.fs, pool.text }, { row.marker, pool.text }, { row.band, pool.band },
+	for _, part in ipairs({ { row.fs, row.part == "body" and pool.draft or pool.text }, { row.marker, pool.text }, { row.band, pool.band },
 		{ row.turn, pool.turn }, { row.divider, pool.divider }, { row.quoteBar, pool.quote },
 		{ row.rule, pool.rule }, { row.pic, pool.pic } }) do
 		if part[1] then give(part[2], part[1]) end
@@ -453,8 +456,12 @@ local function newTranscript(parent)
 	content:SetSize(1, 1)
 	scroll:SetScrollChild(content)
 	local t = setmetatable({ scroll = scroll, content = content, rows = {}, height = PAD_TOP,
-		pool = { text = {}, band = {}, turn = {}, divider = {}, link = {}, quote = {}, rule = {}, pic = {},
+		pool = { text = {}, draft = {}, band = {}, turn = {}, divider = {}, link = {}, quote = {}, rule = {}, pic = {},
 			toggle = {}, drawer = {}, cancel = {} } }, Transcript)
+	-- Only draft ink clips. The Details button and the drawer follow the
+	-- moving bottom of the text and keep their native hit areas.
+	t.draftClip = WC.ChildFrame("Frame", content, true)
+	t.draftClip:Hide()
 	t.empty = scroll:CreateFontString(nil, "OVERLAY", WC.Style.FONT.row)
 	t.empty:SetPoint("CENTER", scroll, "CENTER", -WC.ScrollBar.WIDTH / 2, 0)
 	t.empty:SetTextColor(0.62, 0.59, 0.54)
@@ -520,7 +527,7 @@ local function fitText(row, width)
 		if live.drawer then
 			live.drawer:SetWidth(room)
 			live.drawer.track:SetWidth(room)
-			height = height + STATUS_GAP + live.drawer:GetHeight()
+			height = height + STATUS_GAP + live.drawer.full
 		end
 	end
 	-- The turn already contributes half a gap below its last row.
@@ -594,6 +601,12 @@ function Transcript:Place(row, y, width)
 		self.turnBand:SetHeight(y + height + HALF_GAP - self.turnTop)
 	end
 	row.y, row.bottom = y, y + height
+	if row.part == "body" then
+		row.extent = row.bottom
+		self.draftClip:SetPoint("TOPLEFT", self.content, "TOPLEFT", 0, -y)
+		self.draftClip:SetSize(width, math.max(1, height))
+		self.draftClip:Show()
+	end
 	if row.enter then
 		row.enter = nil
 		revealRow(self, row)
@@ -663,6 +676,7 @@ local function anchor(t)
 end
 
 local function placeFrom(t, first, width, at, instant)
+	t.motion:FinishResize()
 	local scroll = t.scroll
 	local before = t.rows[first - 1]
 	local y = before and before.bottom or PAD_TOP
@@ -701,8 +715,9 @@ end
 -- here, before the row is placed: an appended row is placed at once, and a
 -- backing added after that stretched the turn before it instead.
 function Transcript:Row(font, text, indent, gap, r, g, b, owner, flow, part)
+	self.motion:FinishResize()
 	local oneLine = part == "head" or part == "line"
-	local fs = fontString(self, font)
+	local fs = fontString(self, font, part == "body" and self.draftClip)
 	fs:SetJustifyH("LEFT")
 	fs:SetJustifyV("TOP")
 	fs:SetWordWrap(not oneLine)
@@ -1021,10 +1036,14 @@ local function drawer(t, pitch)
 		f.thought:SetPoint("TOPLEFT", 0, -STATUS_GAP)
 		f.thought:SetPoint("TOPRIGHT", 0, -STATUS_GAP)
 		f.clip = WC.ChildFrame("Frame", f, true)
-		f.clip:SetPoint("BOTTOMLEFT", 0, STATUS_GAP - BLEED)
-		f.clip:SetPoint("BOTTOMRIGHT", 0, STATUS_GAP - BLEED)
+		f.clip:SetPoint("TOPLEFT", 0, BLEED - STATUS_GAP)
+		f.clip:SetPoint("TOPRIGHT", 0, BLEED - STATUS_GAP)
 		f.clip:SetClipsChildren(true)
-		f.track = WC.ChildFrame("Frame", f.clip, true)
+		-- Keep the history at its measured size while the clip grows down.
+		f.stack = WC.ChildFrame("Frame", f.clip, true)
+		f.stack:SetPoint("TOPLEFT")
+		f.stack:SetPoint("TOPRIGHT")
+		f.track = WC.ChildFrame("Frame", f.stack, true)
 		f.track:SetPoint("BOTTOMLEFT")
 		f.track:SetHeight(BUFFER * pitch)
 		f.lines, f.times = {}, {}
@@ -1090,7 +1109,6 @@ local function paintDetails(t, live)
 		f.thought:SetText(statusText(0, thought))
 		t.motion:Reveal(f.thought, before)
 	end
-	f.clip:SetHeight(math.max(1, shown * pitch - STEP_GAP + 2 * BLEED))
 	f.clip:SetShown(shown > 0)
 	local continuing = f.total and f.round == v.round and total >= f.total
 	local added = continuing and total - f.total or total
@@ -1112,8 +1130,7 @@ local function paintDetails(t, live)
 			end
 		end
 	end
-	-- While filling, rows simply appear in the room added below. Once
-	-- full, only the clipped history moves, by the rows actually displaced.
+	-- Growth reveals new rows below. Only displaced rows scroll the track.
 	local displaced = continuing and added - (shown - f.shown) or 0
 	if not continuing then
 		t.motion:Roll(nil)
@@ -1121,12 +1138,54 @@ local function paintDetails(t, live)
 		t.motion:Roll(f.track, displaced * pitch, (BUFFER - shown) * pitch)
 	end
 	f.total, f.shown, f.round = total, shown, v.round
-	f:SetHeight(2 * STATUS_GAP + math.max(1, shown) * pitch - STEP_GAP)
+	local full = 2 * STATUS_GAP + math.max(1, shown) * pitch - STEP_GAP
+	if f.full ~= full then
+		f.full = full
+		f.stack:SetHeight(full - 2 * (STATUS_GAP - BLEED))
+		f.clip:SetHeight(f.stack:GetHeight())
+		f:SetHeight(full)
+	end
 end
 
-local function reflowLive(t, first, at)
+-- Measure just the changed rows once. During a revision both edges
+-- start where they are on screen, even if an earlier move is unfinished.
+local function resizeLive(t, live, first, width, at)
+	local body, line, head, drawer = live.body, live.line, live.head, live.drawer
+	local from, bottom = line.y, line.bottom
+	t.turnBand, t.turnTop = head.turn, head.turnTop
+	if first == body then t:Place(body, head.bottom, width) end
+	t:Place(line, body.extent, width)
+	local goal, last = line.y, line.bottom
+	if goal == from and last == bottom and not t.motion.resize then return end
+	t.draftClip:SetClipsChildren(true)
+	local function paint(p)
+		line.y = goal + (from - goal) * (1 - p)
+		line.bottom = last + (bottom - last) * (1 - p)
+		body.bottom = line.y - line.gap
+		line.fs:SetPoint("TOPLEFT", t.content, "TOPLEFT", PAD_X, -line.y)
+		t.draftClip:SetHeight(math.max(1, body.bottom - body.y))
+		if p == 1 then t.draftClip:SetClipsChildren(false) end
+		if drawer then
+			local h = drawer.full + (line.bottom - line.y) - (last - goal)
+			drawer:SetHeight(h)
+			drawer.clip:SetHeight(math.max(1, h - 2 * (STATUS_GAP - BLEED)))
+		end
+		head.turn:SetHeight(line.bottom + HALF_GAP - head.turnTop)
+		t.height = line.bottom
+		t:FitContent()
+	end
+	t.motion:Resize(paint, at.bottom)
+end
+
+-- Only the trailing reply can move freely. A later queued turn owns
+-- its own controls and reading anchor; lay that suffix out together.
+local function reflowLive(t, first, at, animate)
 	local width = not t.holding and not t.batching and t:Width()
 	if not width then return end
+	local live = t.live
+	if animate and live.line.y and live.line == t.rows[#t.rows] and t.scroll:IsVisible() then
+		return resizeLive(t, live, first, width, at)
+	end
 	for i = #t.rows, 1, -1 do
 		if t.rows[i] == first then return placeFrom(t, i, width, at) end
 	end
@@ -1134,6 +1193,7 @@ end
 
 function Transcript:ToggleDetails(live)
 	if not live or live ~= self.live or not live.toggle or InCombatLockdown() then return end
+	self.motion:FinishResize()
 	local at = anchor(self)
 	live.expanded = not live.expanded
 	paintDetails(self, live)
@@ -1149,12 +1209,13 @@ function Transcript:SetLive(live, detail, header, text, omitted, view, details)
 	local bodyChanged = text ~= live.text or omitted ~= live.omitted
 	local activityChanged = details ~= live.details or view ~= live.view or detail ~= live.detail
 	if not bodyChanged and not activityChanged then return end
+	local drawer = live.drawer
 	if activityChanged then
 		local reserve = live.line.reserve
-		local height = live.drawer and live.drawer:GetHeight()
+		local height = drawer and drawer.full
 		live.view, live.details, live.detail = view, details, detail
 		paintDetails(self, live)
-		if not bodyChanged and height == (live.drawer and live.drawer:GetHeight()) then
+		if not bodyChanged and height == (live.drawer and live.drawer.full) then
 			local width = reserve ~= live.line.reserve and not self.holding and self:Width()
 			if width then fitText(live.line, width) end
 			return
@@ -1169,11 +1230,12 @@ function Transcript:SetLive(live, detail, header, text, omitted, view, details)
 		self.motion:Reveal(live.body.fs, before, true)
 		live.omitted = omitted
 	end
-	reflowLive(self, bodyChanged and live.body or live.line, at)
+	reflowLive(self, bodyChanged and live.body or live.line, at, drawer == live.drawer)
 end
 
 function Transcript:EndLive(live, text, answered)
 	if self.live ~= live then return end
+	self.motion:FinishResize()
 	self.live = nil
 	local own = not self.batching
 	if own then self:Batch(true) end

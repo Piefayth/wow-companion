@@ -1,5 +1,5 @@
 -- The content owns its clock. Measure and commit once; between paints only
--- move the viewport, slide its history and change the ink, never reflow text or move a hit box.
+-- move measured edges, scroll and change the ink. Never rewrap text on a tick.
 local Motion = {}
 Motion.__index = Motion
 
@@ -27,7 +27,8 @@ function Motion:Sliding()
 end
 
 function Motion:AtEnd()
-	return self:Sliding() ~= nil or self.scroll:GetVerticalScroll() >= self.scroll:GetVerticalScrollRange() - 4
+	local y = self.scroll:GetVerticalScroll()
+	return self:Sliding() ~= nil or (self.resize and self.resize.last == y) or y >= self.scroll:GetVerticalScrollRange() - 4
 end
 
 local function shade(fs, fade, p)
@@ -48,7 +49,43 @@ function Motion:Roll(track, distance, limit)
 	self.content:SetScript("OnUpdate", self.tick)
 end
 
+-- A growing reply owns the viewport while following. A manual scroll
+-- releases it without stopping the reveal or pulling the reader back.
+local function resize(s, size, p)
+	local follow = size.last == s:GetVerticalScroll()
+	size.paint(p)
+	if follow then
+		s:SetVerticalScroll(math.max(0, s:GetVerticalScrollRange() - size.distance * (1 - p)))
+		size.last = s:GetVerticalScroll()
+	else
+		size.last = nil
+	end
+end
+
+function Motion:FinishResize()
+	local size = self.resize
+	if not size then return end
+	self.resize = nil
+	resize(self.scroll, size, 1)
+end
+
+function Motion:Resize(paint, follow)
+	local s = self.scroll
+	self.slide = nil
+	local y = s:GetVerticalScroll()
+	self.resize = { paint = paint, time = 0, last = follow and y or nil, distance = math.max(0, s:GetVerticalScrollRange() - y) }
+	paint(0)
+	self.content:SetScript("OnUpdate", self.tick)
+end
+
 function Motion:Tick(dt)
+	local size = self.resize
+	if size then
+		size.time = size.time + dt
+		local p = ease(size.time)
+		resize(self.scroll, size, p)
+		if p == 1 then self.resize = nil end
+	end
 	local m = self:Sliding()
 	if m then
 		local s = self.scroll
@@ -79,10 +116,11 @@ function Motion:Tick(dt)
 			if fs:GetAlpha() == fade.applied then shade(fs, fade, p) else self.ink[fs] = nil end
 		end
 	end
-	if not self.slide and not self.roll and not next(self.ink) then self.content:SetScript("OnUpdate", nil) end
+	if not self.resize and not self.slide and not self.roll and not next(self.ink) then self.content:SetScript("OnUpdate", nil) end
 end
 
 function Motion:Follow(instant)
+	self:FinishResize()
 	local s = self.scroll
 	local y, goal = s:GetVerticalScroll(), s:GetVerticalScrollRange()
 	if instant or y >= goal or not s:IsVisible() then
@@ -129,6 +167,7 @@ function Motion:Reveal(fs, before, draft)
 end
 
 function Motion:Reset()
+	self:FinishResize()
 	self:Roll(nil)
 	self.slide = nil
 	for fs in pairs(self.ink) do self:Finish(fs) end

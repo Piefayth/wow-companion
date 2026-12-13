@@ -78,10 +78,22 @@ t:Clear()
 assert(t.empty:IsShown() and not t.seam:IsShown() and art:GetHeight()==424)
 local live=t:AddLive("Agent","Working")
 assert(not t.empty:IsShown())
+local start=t.height
 t:SetLive(live,"Reading","Agent",("Long paragraph. "):rep(800))
+assert(t.height==start and t.draftClip.clips and live.body.fs:GetParent()==t.draftClip)
+t.motion:Tick(0.045)
+local partial=t.height
+assert(partial>start and live.line.fs.point[5]==-live.line.y)
+t.motion:Tick(0.15)
+assert(t.height>partial and not t.draftClip.clips)
 assert(t.height > scroll:GetHeight(), "draft must overflow even with simulated wrapping")
 assert(not art:IsShown() and not t.seam:IsShown())
+local full=t.height
 t:SetLive(live,"Reading","Agent","Short again.")
+assert(t.height==full)
+t.motion:Tick(0.06)
+assert(t.height<full and t.height>start)
+t.motion:Tick(0.12)
 assert(art:IsShown() and t.seam:IsShown() and t.shade.point[5]==-t.height-7)
 """
 
@@ -93,6 +105,8 @@ t:Add({who="you", text="what is in my bags", job=1})
 local live = t:AddLive("Claude", "0s  reading")
 local below = t.height
 t:SetLive(live, "Reading", "Claude", ("A paragraph.\n\n"):rep(100))
+assert(t.height == below, "the first draft jumped before its first frame")
+t.motion:Tick(0.04)
 assert(t.height > below and live.line.fs:GetText()=="Reading")
 local fs = live.body.fs
 assert(fs:GetAlpha() < 1)
@@ -249,7 +263,7 @@ local function balanced()
         last = last + above + live.drawer:GetHeight()
     end
     local edge = head.turnTop + head.turn:GetHeight()
-    assert(above == 10 and edge - last == above, "uneven activity inset: "..above.." above, "..(edge-last).." below")
+    assert(math.abs(above - 10) < 1e-9 and math.abs(edge - last - above) < 1e-9, "uneven activity inset: "..above.." above, "..(edge-last).." below")
 end
 local function collapsed()
     assert(line.fs.maxLines==1 and line.fs.wraps==false and line.fixed==fixed and fixed>0)
@@ -339,7 +353,23 @@ balanced()
 toggle:OnClick("LeftButton")
 t.motion:Tick(0.2)
 local same=step(2,"Same label")
+local initial=f:GetHeight()
+draft(("A longer reply. "):rep(18))
+t.motion:Tick(0.03)
+local at=line.y
 activity({a,same,c,b},2,same.label)
+assert(line.y==at and f:GetHeight()==initial, "incoming step jumped during text growth")
+t.motion:Tick(0.04)
+assert(line.y>at and f:GetHeight()>initial and f:GetHeight()<f.full)
+local middle=f:GetHeight()
+activity({a,same,c,b},0,"Finishing")
+assert(f:GetHeight()==middle and live.drawer==f and line.fs:IsVisible())
+balanced()
+t.motion:Tick(0.15)
+assert(body.bottom==body.extent and f:GetHeight()==f.full and not t.motion.resize)
+draft("draft extended")
+t.motion:Tick(0.2)
+activity({step(2,"New"),a,same,c,b},2,"New")
 assert(not t.motion.roll and f.lines[1]:GetAlpha()<1 and f.lines[2]:GetAlpha()==1)
 assert(f.times[1].point[1]=="BOTTOMRIGHT" and f.times[1].point[3]<f.times[2].point[3])
 t.motion:Tick(0.2)
@@ -548,11 +578,15 @@ for _,word in ipairs({"|cffffd100Heading","•","|cfff4ecdcBold","|cff9ad5ffcode
     assert(rendered:find(word,1,true),word)
 end
 local from=offset
-local goal=t.scroll:GetVerticalScrollRange()
-assert(height<t.height and from<goal)
+assert(height==t.height and t.motion.resize, "jumped to the full height before scrolling")
 frame(0.04)
-assert(offset>from and offset<goal and live.body.fs:GetAlpha()<1)
+local goal=t.scroll:GetVerticalScrollRange()
+assert(height<t.height and from<offset and offset<=goal)
+assert(live.body.fs:GetAlpha()<1)
+local halfway=offset
 frame(0.15)
+goal=t.scroll:GetVerticalScrollRange()
+assert(goal>halfway and offset==goal)
 assert(offset==t.scroll:GetVerticalScrollRange() and live.body.fs:GetAlpha()==1)
 assert(not t.content.OnUpdate)
 assert(live.head.fs:GetText():find("2 active") and live.head.fs:GetText():find("1 helper"))
@@ -630,11 +664,22 @@ assert(#WowCompanionAgentDB.log==8 and t.live==held and not PAGE)
 COMBAT=false
 AFTER()
 assert(not t.live and held.head.released and #WowCompanionAgentDB.log==8)
+assert(not t.motion.resize and not t.draftClip:IsShown())
 frame(0.2)
 assert(offset==t.scroll:GetVerticalScrollRange())
 
 start(12)
-draft(12,1,"temporary")
+draft(12,1,("Longer reply "):rep(150))
+frame(0.03)
+offset=offset-20
+local manual=offset
+frame(0.04)
+assert(offset==manual, "draft motion reclaimed a manual scroll")
+draft(12,2,"temporary")
+assert(offset==manual)
+frame(0.03)
+assert(offset==manual)
+frame(0.2)
 local entry=t.live
 for id=16,18 do deliver({who="you",text="later",job=id,state="queued",n=id-7}) end
 offset=entry.line.y+2
@@ -706,6 +751,26 @@ assert(not WC.Jobs.Sendable())
 click("common-icon-redx",13)
 assert(not t.live.drawer and not t.live.toggle and not t.live.head.cancel)
 assert(table.concat(commands,",")=="now main 18,cancel main 18,cancel main 13")
+deliver(final(13,13))
+start(19)
+draft(19,1,"Short")
+t.live.toggle:OnClick("LeftButton")
+frame(0.2)
+offset=t.scroll:GetVerticalScrollRange()
+draft(19,2,("Wrapping reply "):rep(100))
+frame(0.04)
+local running=t.live
+WC.Send("STREAM_VIEW",{kind=0,slot="",lead=19,attempt=1,round=0,revision=3,
+    phase=7,caption="Finishing",detail="",tool=0,tool_event=0,active_tools=0,active_helpers=0,total_steps=2,
+    thought="",steps={{tool=6,status=2,secs=2,label="Helper"},{tool=1,status=2,secs=1,label="Reading"}}})
+assert(running.line.fs:GetText():find("Finishing") and running.drawer:IsVisible())
+local prev=offset
+assert(t.motion.resize)
+deliver(final(19,14))
+assert(not t.live and not t.motion.resize and not t.draftClip:IsShown())
+assert(t.content:GetHeight()==t.rows[#t.rows].bottom and offset<=prev)
+frame(0.2)
+assert(offset==t.scroll:GetVerticalScrollRange() and t.rows[#t.rows].fs:GetText():find("Final"))
 """
 
 
