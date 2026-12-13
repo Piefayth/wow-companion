@@ -68,6 +68,26 @@ from scans import (  # noqa: E402,F401
 )
 
 
+def demand(house):
+    """The last day of Blizzard departures for this faction, as of the market read."""
+    hid = auctions.house_of(house)
+    return auctions.demand(hid, now=now()) if hid else ({}, 0)
+
+
+def valuation(rows, stack, cell):
+    """Gross copper per unit from purchases, else the ask for the last unit of one stack."""
+    if cell and cell["clearing_copper"]:
+        return cell["clearing_copper"], "filled"
+    if not stack or stack < 1:
+        return None, None
+    price = None
+    for price, units in sorted((b / n, n) for n, b, _ in rows if n > 0 and b > 0):
+        stack -= units
+        if stack <= 0:
+            break
+    return price, "stack" if price else None
+
+
 def last_two():
     by_house = defaultdict(list)
     all_scans = scans()
@@ -217,8 +237,7 @@ def board(house=None, stdout=False):
                 if recent:
                     floors48[item].append(lv[0][0])
     stack = {item for s in week for item, rows in goods(s).items() if any(r[0] > 1 for r in rows)}
-    hid = auctions.house_of(house)
-    api, api_hours = auctions.demand(hid, 24) if hid else ({}, 0)
+    api, api_hours = demand(house)
     path = os.path.join(os.path.dirname(MARKET), f"board-{house.lower()}-{last['taken']}.tsv")
     print(f"{house}: newest scan {(now() - last['taken']) / 3600:.1f} h old; {len(week)} scans in 7 days, "
           f"{len(pairs)} pairs covering {hours:.1f} h of the last 48 h (the buyers come from those)")
@@ -263,8 +282,7 @@ def history(wanted, house=None, last=30):
     now = lst[-1]
     day = lambda t: time.strftime("%d %H:%M", time.localtime(t))
     print(f"{house}: {len(lst)} scans from {day(lst[0]['taken'])}; newest {day(now['taken'])}")
-    hid = auctions.house_of(house)
-    api, api_hours = auctions.demand(hid, 24) if hid else ({}, 0)
+    api, api_hours = demand(house)
     for w in wanted:
         item = int(w) if w.isdigit() else (itemdb.named(w) or [None])[0]
         if item is None:
@@ -286,7 +304,7 @@ def history(wanted, house=None, last=30):
             window = lst[-last:]
             pairs = [(a, b) for a, b in zip(window, window[1:]) if 600 < b["taken"] - a["taken"] <= PAIR_MAX]
             print("   buyers per pair:", " ".join(f"{(b['taken'] - a['taken']) / 3600:.1f}h:{buyers(a, b, good)}" for a, b in pairs))
-        if hid:
+        if api or api_hours:
             got = auctions.demand_row(api.get(item), api_hours)
             print(f"   Blizzard's data, last 24 h ({api_hours:.1f} h in pairs under 2 h): "
                   + ", ".join(f"{k[:-len('_copper')]} {game.money(v)} each" if k.endswith("_copper") and v is not None

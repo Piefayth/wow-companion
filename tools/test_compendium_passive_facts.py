@@ -86,8 +86,8 @@ local farmed = { npc = 50001, reaction = 2, kills = 721, maps = { [pmap] = 1 }, 
 local fList = c.BookEntityModel.thingFactRows({ e = farmed, map = pmap, placed = roamPlaced }, roamPlaced)
 assert(fList.heading == nil, "creature c.BookEntityModel.thingFactRows must not set an empty SUMMARY heading")
 local fRows = byLabel(fList)
-assert(fRows["Kill worth"] and fRows["Kill worth"].role == "lead", "farmed hostile must lead with Kill worth")
-assert(fRows["Kill worth"].sub=="474 resolved" and fRows["Incl. Skinning"].role=="detail" and fRows["Mean coin"].role=="detail")
+assert(fRows["Est. kill worth"] and fRows["Est. kill worth"].role == "lead", "farmed hostile must lead with Kill worth")
+assert(fRows["Est. kill worth"].sub=="474 resolved" and fRows["Incl. Skinning"].role=="detail" and fRows["Mean coin"].role=="detail")
 assert(fRows["Incl. Skinning"].sub=="328 gathers")
 assert(fRows["Away"] and fRows["Away"].role == "secondary" and fRows["Away"][2] == "12 yd" and fRows["Away"].sub == "Roams",
     "farmed hostile Away must be secondary with Roams sub")
@@ -117,7 +117,7 @@ assert(hvRows["Reaction"] and hvRows["Reaction"].role == "secondary" and hvRows[
 local rareSeen = { npc = 50003, class = "rare", reaction = 2, kills = 3, maps = { [pmap] = 1 }, windows = {}, offers = {}, handins = {} }
 local rRows = byLabel(c.BookEntityModel.thingFactRows({ e = rareSeen, map = pmap, placed = roamPlaced }, roamPlaced))
 assert(rRows["Away"] and rRows["Away"].role == "lead", "rare must lead with Away even when Kill worth is known")
-assert(rRows["Kill worth"] and rRows["Kill worth"].role == "secondary" and rRows["Kill worth"].sub=="474 resolved",
+assert(rRows["Est. kill worth"] and rRows["Est. kill worth"].role == "secondary" and rRows["Est. kill worth"].sub=="474 resolved",
     "rare Kill worth must be secondary with corpse sample")
 assert(rRows["Killed"] and rRows["Killed"].role == "detail" and rRows["Reaction"] and rRows["Reaction"][2] == "Hostile" and rRows["Reaction"].role == "detail",
     "rare Killed and Reaction must be details")
@@ -194,7 +194,7 @@ do
     end
 end
 local wideCreature = {
-    { "Kill worth", STYLE_MONEY(4306, true), role = "lead", sub = "Skinning " .. STYLE_MONEY(2029, true) },
+    { "Est. kill worth", STYLE_MONEY(4306, true), role = "lead", sub = "Skinning " .. STYLE_MONEY(2029, true) },
     { "Away", "13 yd", role = "secondary", sub = "to 109 yd" },
     { "Killed", "734", role = "detail" },
     { "Reaction", "Hostile", role = "detail" },
@@ -276,7 +276,7 @@ assert(narrowDet and narrowDet.label.pts.TOPLEFT[1] == leftRail
     "narrow stacked detail must keep value tight beside its label")
 -- Tight maxH trims trailing details first while preserving lead and secondary
 local manyDetails = {
-    { "Kill worth", STYLE_MONEY(4306, true), role = "lead", sub = "Skinning " .. STYLE_MONEY(2029, true) },
+    { "Est. kill worth", STYLE_MONEY(4306, true), role = "lead", sub = "Skinning " .. STYLE_MONEY(2029, true) },
     { "Away", "13 yd", role = "secondary", sub = "to 109 yd" },
     { "Killed", "734", role = "detail" },
     { "Reaction", "Hostile", role = "detail" },
@@ -308,7 +308,7 @@ end
 assert(homeSec and homeSec.value.pts.TOPLEFT and homeSec.value.pts.TOPLEFT[1] ==
     homeSec.label.pts.TOPLEFT[1] + widest + S.SUMMARY.pairGap,
     "Home values should start beside the widest label")
--- Market price facts: headed Appraisal, wide pane lays Last scan | Usual | Leaves | Read as 4 content-sized groups, narrow pane stacks cleanly
+-- The unpriced preview keeps the floor and historical facts.
 local mkt = c.BookMarket.priceRows({ cheapest = 1900, up = 10, usualLo = 1985, usualHi = 5100, perDay = 4, read = time() - 2500, house = "Horde" })
 assert(mkt.heading == "Appraisal" and mkt[1][1] == "Last scan")
 sm:Set(mkt, 2, -100, 605)
@@ -317,6 +317,23 @@ assert(sm.layout.leads == 1 and sm.layout.secondary == 2 and sm.layout.details =
     "Market price facts must place headed Last scan | Usual | Leaves | Read as 4 content-sized groups on wide pane")
 sm:Set(mkt, 2, -100, 224)
 assert(not sm.layout.beside and not sm.layout.hasVRule, "Market price facts must stack cleanly on narrow pane")
+local use = WC.Use
+WC.Use = function(cap)
+    assert(cap == "price")
+    return { valuation = function(id, house)
+        assert(id == 8170 and house == "Horde")
+        return 1424, house, time(), "Filled (24h)"
+    end }
+end
+local priced = c.BookMarket.priceRows({ id = 8170, cheapest = 713, up = 120, usualLo = 1405, usualHi = 1500,
+    perDay = 4, read = time(), house = "Horde" })
+WC.Use = use
+assert(priced[1][1] == "Last scan" and priced[1][2] == c.BookFormat.money(713, true))
+assert(priced[2][1] == "Filled (24h)" and priced[2][2] == c.BookFormat.money(1424, true))
+for _, width in ipairs({605, 224}) do
+    sm:Set(priced, 2, -100, width)
+    assert(sm.layout.leads == 1 and sm.layout.secondary == 3 and sm.layout.details == 1)
+end
 sm:Hide()
 assert(not sm.box.stone:IsShown() and (not sm.head or not sm.head:IsShown()) and not sm.vRules[1]:IsShown(),
     "Summary:Hide must hide container, heading, and vertical hairlines")

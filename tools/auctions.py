@@ -6,8 +6,8 @@ cancelled, never expired. `side` splits them as far as the house's rules prove: 
 auction of its item that stayed through the pair: buy-consistent), dear (above it: a
 commodity's was cancelled, the house filling the cheapest first; an item that is not a
 commodity is bought by the buyer's pick, so this proves nothing for it), alone (none of
-its item stayed). `demand` is the one count of them; market.py's board, crafts.py and
-the item tooltip read it.
+its item stayed). `demand` counts them for the market board, crafts and item tooltips.
+Only filled units prove purchases and set the clearing price for farm estimates.
 
     python -I tools/guard.py tools/auctions.py fetch            each house of the ruleset: a snapshot kept
                                                  when its content is new, its departures
@@ -34,7 +34,7 @@ region ("us", "eu", "kr" or "tw": the game's Config.wtf `portal`) and ruleset (2
 1 PvP, 3 Roleplay, 15 Roleplay PvP: the player's realm's).
 
 market.py reads the kept snapshots as scans (`scans` below), beside the game's own.
-Sales.lua (gitignored) is read by Market's item tooltip (Tips.lua: filled and cheap).
+Sales.lua (gitignored) feeds Market's tooltip (filled and cheap) and loot valuations (filled).
 The rule is tested by tools/test_auctions.py, the scans by tools/test_scans.py.
 
 Kept under %LOCALAPPDATA%\\wow-companion\\api\\, nothing past 30 days (Blizzard's terms,
@@ -406,27 +406,34 @@ def fetch():
 
 
 def demand(house, hours=24, now=None):
-    """({item: {each of SIDES: units, "bc_mean_copper", "bc_median_copper": copper each of filled and cheap
-    (None with none)}}, hours covered): the house's departures over the last `hours` by `side`,
-    from the snapshot pairs spanning under LONG's least time left (a longer pair proves only
-    the very long auctions gone, so its hours would dilute the rate). Gear's versions are one
-    item here. The one count of demand: market.py's board, crafts.py and the tooltip read it."""
-    now = now or time.time()
+    """Per-item departures over the last `hours` and hours covered. A partial fill proves
+    a purchase even across a long gap. Side counts and filled + cheap statistics use only
+    pairs spanning under LONG's least time left, since longer gaps hide early departures."""
+    now = int(time.time()) if now is None else now
     since = now - hours * 3600
-    rows = [x for x in departures(house, since) if x[2] is not None and x[2] < LEAST["LONG"]]
-    pairs = {(a, b) for a, b, *_ in rows}
-    covered = sum(min(b, now) - max(a, since) for a, b in pairs) / 3600
+    pairs, bought, copper = set(), Counter(), Counter()
     prices, units = defaultdict(list), defaultdict(Counter)
-    for _, _, _, kind, _, r, low, _ in rows:
+    for a, b, span, kind, _, r, low, _ in departures(house, since, now):
+        item, qty, price = r[1], r[3], r[4]
+        if kind == "filled" and qty > 0 and price > 0:
+            bought[item] += qty
+            copper[item] += qty * price
+        if span is None or span >= LEAST["LONG"]:
+            continue
+        pairs.add((a, b))
         got = side(kind, low, r)
         if got:
-            units[r[1]][got] += r[3]
+            units[item][got] += qty
             if got in ("filled", "cheap"):
-                prices[r[1]] += [r[4]] * r[3]
+                prices[item] += [price] * qty
+    covered = sum(b - max(a, since) for a, b in pairs) / 3600
     out = {}
-    for item, n in units.items():
-        each = sorted(prices[item])
-        out[item] = {**{s: n[s] for s in SIDES}, "bc_mean_copper": round(sum(each) / len(each)) if each else None,
+    for item in sorted(units.keys() | bought.keys()):
+        n = units[item]
+        each = prices[item]
+        each.sort()
+        out[item] = {**{s: n[s] for s in SIDES}, "clearing_copper": copper[item] / bought[item] if bought[item] else None,
+                     "bc_mean_copper": round(sum(each) / len(each)) if each else None,
                      "bc_median_copper": each[len(each) // 2] if each else None}
     return out, covered
 
@@ -443,30 +450,33 @@ def demand_row(cell, covered):
             "alone_day": rate("alone"), "bc_mean_copper": cell.get("bc_mean_copper"), "bc_median_copper": cell.get("bc_median_copper")}
 
 
+def demand_lua(cfg, now):
+    """Last day's confirmed clearing price and the tooltip's wider filled + cheap sample."""
+    out = ["-- written by tools/auctions.py from Blizzard's auction data; never edited by hand",
+           f"WowCompanionMarketDemand = {{ at = {int(now)},"]
+    items = set()
+    for house, faction in houses(cfg):
+        got, _ = demand(house, now=now)
+        out.append(f"{faction} = {{")
+        for item, cell in got.items():
+            n = cell["filled"] + cell["cheap"]
+            clearing = cell["clearing_copper"]
+            if n or clearing:
+                items.add(item)
+                out.append(f"[{item}] = {{ units={n}, median={cell['bc_median_copper'] or 'nil'}, clearing={clearing or 'nil'} }},")
+        out.append("},")
+    out.append("}")
+    return "\n".join(out) + "\n", len(items)
+
+
 def sales_lua(cfg, now=None):
-    """WowCompanion_Market\\Sales.lua in the game's AddOns: per item, per house of the
-    ruleset, the filled and cheap units over the last day (`demand`) and their median price,
-    for the item tooltip (Market's Tips.lua). The game reads it at a reload."""
-    now = now or time.time()
+    """Write demand and house reads to Market's Sales.lua for reload."""
+    now = int(time.time()) if now is None else now
     folder = game.addons()
     if not folder or not os.path.isdir(os.path.join(folder, "WowCompanion_Market")):
         return None
-    out = ["-- written by tools/auctions.py from Blizzard's auction data; never edited by hand",
-           f"WowCompanionMarketDemand = {{ at = {int(now)}, houses = {{ " +
-           ", ".join(f'"{f}"' for _, f in houses(cfg)) + " }, items = {"]
-    per = defaultdict(dict)
-    covered = []
-    for house, faction in houses(cfg):
-        got, hours = demand(house, 24, now)
-        covered.append(hours)
-        for item, cell in got.items():
-            if cell["filled"] + cell["cheap"]:
-                per[item][faction] = (cell["filled"] + cell["cheap"], cell["bc_median_copper"])
-    for item in sorted(per):
-        cells = ", ".join(f'{f} = "{n},{p}"' for f, (n, p) in sorted(per[item].items()))
-        out.append(f"[{item}] = {{ {cells} }},")
-    out.append("}, hours = { " + ", ".join(f"{h:.1f}" for h in covered) + " } }")
     path = os.path.join(folder, "WowCompanion_Market", "Sales.lua")
+    summary, count = demand_lua(cfg, now)
     from auction_catalogue import catalogue
     api = api_lua(cfg, now)
     try:
@@ -474,8 +484,8 @@ def sales_lua(cfg, now=None):
         cat = catalogue(api, save.text if save else None, folder)
     except Exception:
         cat = ""
-    write(path, "\n".join(out) + "\n" + api + cat)
-    return path, len(per)
+    write(path, summary + api + cat)
+    return path, count
 
 
 HIST_DAYS = 2  # days of history records written for the game (Market's MIN_DAYS is 1)
@@ -670,22 +680,24 @@ def tick():
         os.remove(lock)
 
 
-def departures(house, since):
-    """[(a, b, span, kind, relisted, row, cheapest, commodity)] recorded for the house
-    since `since`; cheapest None when none of the item stayed; a line from before they were
-    kept (2026-12-02) has cheapest False and commodity None."""
+def departures(house, since, until=None):
+    """Yield (a, b, span, kind, relisted, row, cheapest, commodity) by observation time b.
+    cheapest is None with no survivor, False when it was not recorded."""
     d = os.path.join(DIR, "left", str(house))
-    out = []
+    first = time.strftime("%Y-%m-%d.tsv", time.localtime(since))
+    last = time.strftime("%Y-%m-%d.tsv", time.localtime(until)) if until is not None else None
     for name in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        if name < first or last and name > last:
+            continue
         for line in open(os.path.join(d, name), encoding="utf-8"):
             f = line.rstrip("\n").split("\t")
-            if int(f[1]) < since:
+            b = int(f[1])
+            if b < since or until is not None and b > until:
                 continue
             kept = len(f) > 11
-            out.append((int(f[0]), int(f[1]), None if f[2] == "None" else int(f[2]), f[3], f[4] == "1",
-                        (int(f[5]), int(f[6]), f[7], int(f[8]), int(f[9]), f[10]),
-                        (int(f[11]) if f[11] else None) if kept else False, f[12] == "1" if kept else None))
-    return out
+            yield (int(f[0]), b, None if f[2] == "None" else int(f[2]), f[3], f[4] == "1",
+                   (int(f[5]), int(f[6]), f[7], int(f[8]), int(f[9]), f[10]),
+                   (int(f[11]) if f[11] else None) if kept else False, f[12] == "1" if kept else None)
 
 
 def house_of(name):
@@ -704,7 +716,7 @@ LABELS = (("filled", "filled: bought out of an auction that stayed"),
 def gone(wanted, house=None, hours=24):
     house = house or game.house()
     hid = house_of(house)
-    rows = departures(hid, time.time() - hours * 3600)
+    rows = list(departures(hid, time.time() - hours * 3600))
     rates, covered = demand(hid, hours)
     print(f"{house} ({hid}): the last {hours} h; a day = over the {covered:.1f} h of snapshot pairs spanning under "
           f"{LEAST['LONG'] // 3600} h (`demand`); the units below are of every pair")

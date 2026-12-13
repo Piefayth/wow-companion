@@ -4,7 +4,8 @@ auction(itemID) is the cheapest listing each of any version; auction(link) of a 
 the cheapest of that exact version (its bonus IDs), of any other item of any version; when the read
 lists none, the item's usual price (Evidence's normal) for an item ID or a one-version item, never
 for an unlisted gear version. kind(link) is "<id>" or "<id>:<bonuses>" for gear with bonuses, and
-Market.Bonuses reads a link's bonus IDs as the scans write them.
+Market.Bonuses reads a link's bonus IDs as the scans write them. Loot valuation uses
+confirmed fills, then one stack of depth in the untruncated book.
 """
 import os
 import random
@@ -12,6 +13,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
+import market as pc  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 STANDIN = r"""
@@ -23,8 +25,8 @@ CreateFrame = function() return any end
 C_AuctionHouse = any
 C_Timer = { After = function() end }
 Enum = { ItemClass = { Weapon = 2, Armor = 4 } }
-CLASS = {}
-C_Item = { GetItemInfoInstant = function(id) return id, nil, nil, nil, nil, CLASS[id] end }
+CLASS, STACK = {}, {}
+C_Item = { GetItemMaxStackSizeByID = function(id) return STACK[id] end, GetItemInfoInstant = function(id) return id, nil, nil, nil, nil, CLASS[id] end }
 UnitFactionGroup = function() return "Horde" end
 providers = {}
 WC.Provide = function(cap, name, impl) providers[cap] = impl end
@@ -109,6 +111,27 @@ def main():
     got = (price.auction(l77), price.kind(l77), price.auction(plain), price.kind(plain))
     if got != (500, "77:5", 300, "77"):
         problems.append("an item not yet cached: %s, wanted its version priced at once (500, 77:5, 300, 77)" % (got,))
+    # One book for both implementations. Stack depth can be beyond the display's eight rungs.
+    g.STACK = lua.table_from({5: 20, 6: 1, 7: 20, 8: 20, 9: 20})
+    books = {5: [(1, 713), (111, 111 * 1406), (1, 713), (7, 7 * 1405), (30, 0)],
+             6: [(1, 400), (1, 50)], 7: [(1, 50), (2, 201)], 8: [(2, 0)],
+             9: [(1, p) for p in range(21, 0, -1)], 10: [(1, 500)]}
+    g.BOOK = lua.table_from({i: ";".join(f"{n},{b},2" for n, b in rows) for i, rows in books.items()})
+    lua.execute("local scan = { taken = 123, items = BOOK }; WC.Market.Latest = function() return scan end")
+    value_of = lua.eval("function(id) return (providers.price.valuation(id)) end")
+    for i, expected in {5: 1406, 6: 50, 7: 100.5, 8: None, 9: 20, 10: None}.items():
+        value, _ = pc.valuation([(n, b, 2) for n, b in books[i]], g.STACK[i], None)
+        assert value == expected == value_of(i), i
+    lua.execute("""
+        local p = providers.price
+        WowCompanionMarketDemand = { at = 456, Horde = { [5] = { clearing = 1440.25 } } }
+        local price, house, at = p.valuation(5)
+        assert(price == 1440.25 and house == "Horde" and at == 456 and p.auction(5) == 713)
+        assert(p.valuation(5, "Alliance") == 1406)
+        WowCompanionMarketDemand = nil
+        WC.Market.Latest = function() return { taken = 789, items = { [5] = "20,30000,2" } } end
+        assert(p.valuation(5) == 1500)
+    """)
     # the market block: what left the house is never called sold, reads by weekday, a house unread says so
     lua.execute("""
         date, time = date or os.date, time or os.time
@@ -125,7 +148,7 @@ def main():
         said[l.text] = l.value if l.value is not None else True
         counted[l.text] = l.count
     wday = lambda t: lua.eval('function(t) return date("%A", t) end')(t)
-    want = {"HORDE MARKET": "1 h ago", "Floor": "100c", "Usual": "120c", "Listed": "30 (2)", "Left the house": "30 in 2 d",
+    want = {"HORDE MARKET": "1 h ago", "Floor": "100c", "Stack depth": "100c", "Usual": "120c", "Listed": "30 (2)", "Left the house": "30 in 2 d",
             "Left at (median)": "110c", "Sold, expired or cancelled": True}
     for k, v in want.items():
         if said.get(k) != v:

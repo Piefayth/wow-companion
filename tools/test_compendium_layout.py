@@ -76,7 +76,7 @@ u.push(P.thing("npc:11737"))
 assert(u.items[u.stops[1]].key=="zone:1451")
 assert(u.previewSubject.e==flayer and u.previewSubject.placed==habitat)
 assert(u.factSummary.layout and u.factSummary.layout.leads==1, "initial habitat must show the creature card")
-assert(u.factSummary.items[1].label:GetText()=="Kill worth")
+assert(u.factSummary.items[1].label:GetText()=="Est. kill worth")
 c.BookLootModel.killWorth = worth
 MOUSE = true
 for _, a in ipairs(u.more()) do if a[1]=="Map" then a[2]() break end end

@@ -93,13 +93,39 @@ def check_demand():
                   "a", encoding="utf-8", newline="\n") as f:
             f.write("\t".join(str(x) for x in (now - 3600, now - 60, 3600, "early", 0, 11, 7, "", 3, 80, "VERY_LONG")) + "\n")
         got, covered = auctions.demand(1, 24, now)
-        assert got[7] == {"filled": 2, "cheap": 4, "dear": 6, "alone": 0, "bc_mean_copper": 93, "bc_median_copper": 90}, got[7]
+        assert got[7] == {"filled": 2, "cheap": 4, "dear": 6, "alone": 0, "clearing_copper": 100, "bc_mean_copper": 93, "bc_median_copper": 90}, got[7]
         assert (got[8]["dear"], got[8]["bc_mean_copper"], got[9]["alone"]) == (1, None, 2), got
+        assert got[8]["clearing_copper"] is None and got[9]["clearing_copper"] is None
         row7 = auctions.demand_row(got[7], covered)
         assert row7["filled_day"] == round(2 / covered * 24, 1) and row7["bc_median_copper"] == 90, row7
         assert abs(covered - (3600 - 60) / 3600) < 0.01, covered
     finally:
         shutil.rmtree(home, ignore_errors=True)
+
+
+def check_clearing():
+    """The sales export separates known purchases from possible cancellations."""
+    from unittest.mock import patch
+    import luagame
+
+    now = 1800000000
+    with tempfile.TemporaryDirectory() as home, patch.object(auctions, "DIR", home):
+        def fill(at, units, price, span=3600):
+            auctions.record(114, at - span, at, span, [("filled", False, price, True, row(1, 8170, units=units, each=price))])
+        fill(now - 86401, 500, 1)
+        fill(now - 10000, 200, 1405, 9000)
+        fill(now - 4000, 1, 713)
+        fill(now, 1, 713)
+        fill(now + 1, 500, 1)
+        auctions.record(114, now - 3600, now, 3600, [("early", False, 1000, True, row(2, 8170, units=500, each=1))])
+        summary, n = auctions.demand_lua({"ruleset": 2}, now)
+        lua = luagame.runtime()
+        lua.execute(summary)
+        data = lua.globals().WowCompanionMarketDemand
+        assert n == 1 and data.at == now and data.Alliance[8170] is None
+        cell = data.Horde[8170]
+        assert cell.clearing == (200 * 1405 + 2 * 713) / 202
+        assert cell.units == 502 and cell.median == 1
 
 
 def check_prune():
@@ -182,6 +208,7 @@ def check_catalogue_seed():
 
 if __name__ == "__main__":
     check()
+    check_clearing()
     check_prune()
     check_catalogue_seed()
     print("prune: ok")

@@ -3,7 +3,9 @@
 -- in the game. One source for every price of ours: the bags' verdict, the auction plan, Make Room,
 -- the Haul, errands, the Counter tab and the Compendium read the same listings.
 --
--- The house: the one open now, else the player's faction's (WC.Market.Open, Home).
+-- valuation(id, house): gross copper each, house (default home), observation time and basis.
+-- Only partial fills prove purchases. Without them, price the last unit of one stack.
+-- auction uses the open house, else home.
 -- auction(link): the cheapest listing each of that exact version in the house's newest read;
 -- auction(itemID): the cheapest of any version. When the newest read lists none, the item's usual
 -- price there (WC.Market.Evidence's normal, which every version shares: so only for an item ID or
@@ -24,12 +26,10 @@ local function idOf(item)
 	if type(item) == "number" then return item end
 	return tonumber(type(item) == "string" and item:match("item:(%d+)") or nil)
 end
--- a link's version (Market.Version: its bonus IDs, "" with none); the reads write an item's bonuses on
--- its listings only when it has them, so an item of no versions is all "": every listing of it
 
 -- each read's cheapest per item and version, worked out once per read (the auction plan asks every
 -- bag item at every draw: 0.3 ms each, parsing the item's listings, 2026-12-04)
-local lows = { scan = nil }
+local lows = {}
 local function cheapest(latest, id, want)
 	if lows.scan ~= latest then lows = { scan = latest } end
 	local key = want and (id .. ":" .. want) or id
@@ -70,7 +70,7 @@ local function ladderOf(latest, id, limit, version)
 			bidOnly, totalAuctions = bidOnly + count, totalAuctions + 1
 		end
 		if matches and count and buyout and count > 0 and buyout > 0 then
-			local each = math.floor(buyout / count)
+			local each = buyout / count
 			local r = byPrice[each]
 			if not r then
 				r = { each = each, count = 0, listings = 0 }
@@ -91,6 +91,28 @@ local function ladderOf(latest, id, limit, version)
 	return out, totalUnits + bidOnly, totalAuctions, bidOnly
 end
 
+local marginal = {}
+local function valuation(id, house)
+	local h = house or Mk.Home()
+	if not h then return end
+	local demand = WowCompanionMarketDemand
+	local cell = demand and demand[h] and demand[h][id]
+	if cell and cell.clearing then return cell.clearing, h, demand.at, "Filled (24h)" end
+	local scan = Mk.Latest(h)
+	if not (scan and scan.items[id]) then return end
+	if marginal.scan ~= scan then marginal = { scan = scan } end
+	if not marginal[id] then
+		local left = C_Item.GetItemMaxStackSizeByID(id)
+		if not left or left < 1 then return end
+		for _, rung in ipairs(ladderOf(scan, id)) do
+			marginal[id] = rung.each
+			left = left - rung.count
+			if left <= 0 then break end
+		end
+	end
+	if marginal[id] then return marginal[id], h, scan.taken, "Stack depth" end
+end
+
 local provided
 provided = {
 	letters = function() return WC.Mail.Letters() end,
@@ -109,7 +131,8 @@ provided = {
 		local ev = Mk.Evidence(h, id)
 		local version = type(item) == "string" and Mk.Version(item) or nil
 		local rungs, listed, auctions, bidOnly = ladderOf(latest, id, 8, version)
-		local floor = rungs[1] and rungs[1].each or nil
+		local floor = rungs[1] and math.floor(rungs[1].each) or nil
+		local value, _, at, basis = valuation(id, h)
 		-- the reads that saw it by weekday (date's wday: 1 is Sunday), each day's read count beside its
 		-- median floor, so a weekday pattern is read from prices and never from a day seen once
 		local lows, weekdays, seen, priced = { {}, {}, {}, {}, {}, {}, {} }, {}, 0, 0
@@ -129,7 +152,7 @@ provided = {
 		end
 		return {
 			id = id, house = h,
-			floor = floor,
+			floor = floor, valuation = value, basis = basis, valuedAt = at,
 			normal = ev and ev.normal or nil,
 			sold = ev and ev.sold or nil,
 			gone = ev and ev.gone or nil,
@@ -153,6 +176,7 @@ provided = {
 			return out
 		end
 		out[#out + 1] = { text = "Floor", value = m.floor and S.Money(m.floor) or m.bidOnly > 0 and "Bid only" or "None listed" }
+		if m.valuation then out[#out + 1] = { text = m.basis, value = S.Money(m.valuation) } end
 		if m.normal then out[#out + 1] = { text = m.priced > 1 and "Usual" or "Last observed", value = S.Money(m.normal) } end
 		if m.listed > 0 then out[#out + 1] = { text = "Listed", value = ("%s (%d)"):format(S.Count(m.listed), m.auctions) } end
 		-- what left the house was sold, expired or cancelled: the reads never tell which
@@ -206,14 +230,7 @@ provided = {
 WC.Provide("market", "Market", provided, { rank = 10 })
 
 WC.Provide("price", "Market", {
-	snapshot = function(item)
-		local h, id = Mk.Home(), idOf(item)
-		local scan = h and Mk.Latest(h)
-		if scan and id then
-			local version = type(item) == "string" and Mk.Version(item) or nil
-			return cheapest(scan, id, version), h, scan.taken
-		end
-	end,
+	valuation = valuation,
 	auction = function(item)
 		local id = idOf(item)
 		if not id then return nil end
