@@ -60,9 +60,10 @@ function Store.surfaces(e, map, service)
 	if not (node or C.Facts().interactions[e.npc]) then return end
 	local inst, top, left = R.MapOrigin(map)
 	local pick = service and FX.pick(service)
+	local confirmed = pick and FX.answers(e,pick) == "yes"
 	return T.Surfaces(C.Facts(), e.npc, map, inst, R.MapArtID(map),
 		pick and (pick.services or pick.surface) or service, top, left, C.Map(map),
-		node, node and C.Claims.Npc(e.npc))
+		node, node and C.Claims.Npc(e.npc), confirmed)
 end
 function Store.itemSeen(id, held)
 	if FX.byItem[id] or next(Store.rewardsFor(id)) or C.Claims.ItemSeen(id) then return true end

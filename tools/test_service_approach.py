@@ -20,9 +20,9 @@ maps={
  [1449]={1,2184,-5966.6665039062,533.33331298828,3699.9997558594,2466.6665039062},
  [1416]={0,2133,1500,783.33331298828,2800,1866.6666259766},
  [1451]={1,2177,-5958.333984375,2537.5,3483.333984375,2322.916015625}}
-function surfaces(f,id,map,service,art)
+function surfaces(f,id,map,service,art,confirmed)
     local c,a,x,y,w,h=unpack(maps[map])
-    return P.Surfaces(f,id,map,c,art or a,service,x,y,{w=w,h=h})
+    return P.Surfaces(f,id,map,c,art or a,service,x,y,{w=w,h=h},nil,nil,confirmed)
 end
 function reader()
     local f, scope, inside = P.Facts()
@@ -56,6 +56,11 @@ local f=fold(edge,at,unit,shop)
 local list=assert(get(f))
 assert(not surfaces(f,3331,1454,"bank") and not surfaces(f,3331,1454,nil,2177))
 local s=list[1]
+assert(not surfaces(f,3331,1454,"repair"))
+local repair=assert(surfaces(f,3331,1454,"repair",2176,true))
+assert(#repair==1 and repair[1].window and repair[1].z==s.z)
+assert(not surfaces(f,3331,1454,"repair",2177,true))
+assert(not surfaces(f,3319,1454,"repair",2176,true))
 assert(#list==1 and s.z==5.9 and math.abs(s.ze-.145)<1e-8 and s.ms==219120549)
 assert(math.abs(s.x-1755.2241)<.001 and math.abs(s.window.x-1751.738)<.001)
 assert(math.abs(s.window.entryX-1756.10726)<.001)
@@ -82,6 +87,8 @@ end
 aboveKareth={c=1,x=s.x,y=s.y,z=46.348}
 local start=aboveKareth
 local legs=assert(route(start,list))
+local repairLegs=assert(route(start,repair))
+assert(not T.Arrived(repairLegs,repairLegs[#repairLegs].walk.endpoint))
 local e=legs[#legs].walk.endpoint
 assert(e.a==1832 and e.p==5364 and not T.Arrived(legs,e))
 assert(legs.seconds*7>300 and legs.seconds*7<320)
@@ -94,6 +101,7 @@ P.Add(f,{kind="interaction",src="npc",id=3331,map=1454,inst=1,art=2176,what="mer
          north=s.window.x,west=s.window.y,z=6,ze=.1},500,100,45)
 local exact=get(f)
 assert(#exact==1 and not exact[1].window)
+assert(surfaces(f,3331,1454,"repair",2176,true)[1].window)
 local direct=assert(route(start,exact))
 assert(direct[#direct].walk.endpoint.p==5223 and T.Arrived(direct,direct[#direct].walk.endpoint))
 return legs.seconds*7

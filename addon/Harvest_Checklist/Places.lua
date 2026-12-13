@@ -612,24 +612,33 @@ function T.Visits(claim, map, inst, top, left, m)
 	end
 	return visits
 end
-function T.Surfaces(f, npc, map, inst, art, service, top, left, m, node, claim)
-	local out, approaches, seen = nil, nil, {}
-	local function add(x,y,z,ze,ms,w)
-		approaches = approaches or {}
-		approaches[#approaches+1] = {c=inst,x=x,y=y,z=z,ze=ze,ms=ms,window=w}
+function T.Surfaces(f, npc, map, inst, art, service, top, left, m, node, claim, confirmed)
+	local out, approaches, contact, seen = nil, nil, nil, {}
+	local function add(x,y,z,ze,ms,w,other)
+		local s = {c=inst,x=x,y=y,z=z,ze=ze,ms=ms,window=w}
+		if other then
+			contact = contact or {}
+			contact[#contact+1] = s
+		else
+			approaches = approaches or {}
+			approaches[#approaches+1] = s
+		end
 	end
 	for _, v in ipairs(f.interactions[npc] or {}) do
 		local matches = not service or offers(v,service)
 		if type(service) == "table" then
 			for k, wanted in pairs(service) do if wanted and offers(v,k) then matches = true break end end
 		end
-		if matches and v.map == map and (not v.art or v.art == art) then
-			if v.surface and v.surface.c == inst then
+		-- A qualified approach to this stationary NPC remains an approach
+		-- when the book confirms a different service. Never count it as
+		-- opening that service, or substitute another NPC at the counter.
+		if (matches or confirmed and v.fixes) and v.map == map and (not v.art or v.art == art) then
+			if matches and v.surface and v.surface.c == inst then
 				out = out or {}
 				out[#out+1] = v.surface
 			elseif not out and inst and top and left and m and v.x and v.y then
 				local x, y = top-v.y*m.h/1000, left-v.x*m.w/1000
-				if v.node then
+				if matches and v.node then
 					local travel = HarvestChecklist.Sources.Travel()
 					local n = travel and travel.Data and travel.Data.nodes and travel.Data.nodes[v.node]
 					if n and n.c == inst and n.z and not seen[v.node] and (n.x-x)^2+(n.y-y)^2 <= T.WINDOW^2 then
@@ -640,7 +649,7 @@ function T.Surfaces(f, npc, map, inst, art, service, top, left, m, node, claim)
 					local w = {x=x,y=y,entryX=v.enterY and top-v.enterY*m.h/1000,
 						entryY=v.enterX and left-v.enterX*m.w/1000,span=2*T.WINDOW}
 					for _, a in ipairs(v.fixes) do
-						add(top-a.y*m.h/1000,left-a.x*m.w/1000,a.z,a.ze,a.ms,w)
+						add(top-a.y*m.h/1000,left-a.x*m.w/1000,a.z,a.ze,a.ms,w,not matches)
 					end
 				end
 			end
@@ -663,7 +672,7 @@ function T.Surfaces(f, npc, map, inst, art, service, top, left, m, node, claim)
 			end
 		end
 	end
-	return out or approaches
+	return out or approaches or contact
 end
 -- Keep the measured footsteps inside an uninterrupted close-range interval.
 -- Require a second reading at the actual window for that same life. Neither

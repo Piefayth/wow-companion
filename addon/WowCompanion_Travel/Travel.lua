@@ -114,6 +114,15 @@ function T.LiftSeconds(id, cars)
 	return lf.period / (2000 * (cars or 1)) + ride
 end
 
+-- Short, surveyed ground segments within one convex walk polygon. The
+-- first end agrees with the mesh and the other is a client taxi node.
+-- test_passages.py checks the entire body sweep, not just the two heights.
+D.surveys = {
+	{stops={dock(0,-5424.91,-2928.01,347.44), D.nodes[8]}},
+	{stops={dock(0,-8363.61,-2738.35,185.36), D.nodes[71]}},
+	{stops={dock(0,-6551.59,-1169.27,309.26), D.nodes[74]}},
+}
+
 -- Surveyed ground missing a mesh connection. test_passages.py checks the
 -- swept body against client collision throughout each crossing.
 D.passages = {

@@ -847,9 +847,8 @@ local function compatible(h, z, ze)
 	return not z or abs(h * CH - z) <= CLIMB * CH + (ze or 0)
 end
 
--- A terrain height refines one contact. It must never collapse stacked
--- polygons onto one level, including when validating an explicit polygon.
-local function holding(A, px, pz, out, z, ze, only)
+-- Refine one contact, never collapse stacked polygons onto one level.
+local function contactsAt(A, px, pz, out, z, ze, only, measured, elevation)
 	local bx = max(0, min(LSUB - 1, floor(px / LSTEP)))
 	local bz = max(0, min(LSUB - 1, floor(pz / LSTEP)))
 	local list = A.loc[bx * LSUB + bz + 1]
@@ -857,6 +856,7 @@ local function holding(A, px, pz, out, z, ze, only)
 	local m, level, single, height = 0
 	for _, p in ipairs(list) do
 		local inside, h = holds(A, p, px, pz)
+		if p == measured then h = elevation end
 		if inside and z and A.terrain then
 			if single == nil then single, height = p, h else single = false end
 		end
@@ -867,12 +867,30 @@ local function holding(A, px, pz, out, z, ze, only)
 		end
 	end
 	if single and (not only or only == single) then
-		local h = contactHeight(A,single,px,pz,height)
+		local h = single == measured and elevation or contactHeight(A,single,px,pz,height)
 		if not compatible(h,z,ze) then return 0 end
 		out[1] = single
 		return 1,h
 	end
 	return m, level
+end
+-- Match the exact surveyed endpoint. The control must resolve uniquely
+-- in the same convex polygon. Never adjust another floor or nearby XY.
+local surveys = {}
+for _, survey in ipairs(T.Data and T.Data.surveys or {}) do
+	local b = survey.stops[2]
+	if b then surveys[b.x] = survey.stops end
+end
+local function holding(A, x, y, out, z, ze, only)
+	local px,pz = (y-A.y0)/CS, (x-A.x0)/CS
+	local survey = z and surveys[x]
+	if survey and survey[2].c == A.inst and survey[2].y == y then
+		local a, control = survey[1], {}
+		if contactsAt(A,(a.y-A.y0)/CS,(a.x-A.x0)/CS,control,a.z) == 1 then
+			return contactsAt(A,px,pz,out,z,ze,only,control[1],survey[2].z/CH)
+		end
+	end
+	return contactsAt(A,px,pz,out,z,ze,only)
 end
 -- the nearest point of polygon p of A's edges to (px, pz), its distance (cells) and its height there (voxels)
 local function nearestOn(A, p, px, pz)
@@ -911,10 +929,9 @@ local function standing(get, point, out, allowEdge)
 		if not A or A == "fail" then return nil, failed(A) end
 		if not A.pn[p] then return nil, "invalid surface" end
 		if not point.boundary then
-			local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
 			if z then
-				if holding(A, px, pz, out, z, ze, p) == 0 then return nil, "invalid surface" end
-			elseif not holds(A,p,px,pz) then return nil, "invalid surface" end
+				if holding(A, x, y, out, z, ze, p) == 0 then return nil, "invalid surface" end
+			elseif not holds(A,p,(y-A.y0)/CS,(x-A.x0)/CS) then return nil, "invalid surface" end
 		end
 		out[1], out[2], out[3], out[4] = p, a, x, y
 		return 1
@@ -925,15 +942,15 @@ local function standing(get, point, out, allowEdge)
 	local A = get(key)
 	if A == false and not allowEdge then return nil, "no destination walking tile" end
 	if not A or A == "fail" then return nil, failed(A) end
-	local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
 	local cand = {}
-	local m, level = holding(A, px, pz, cand, z, ze)
+	local m, level = holding(A, x, y, cand, z, ze)
 	if level == false then return nil, "floors", A, cand end
 	if m > 0 then
 		for i = 0, m - 1 do out[4 * i + 1], out[4 * i + 2], out[4 * i + 3], out[4 * i + 4] = cand[i + 1], key, x, y end
 		return m
 	end
 	if not allowEdge then return nil, "nowhere" end
+	local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
 	-- off the mesh: the nearest point within OFF yards, of the polygons of the ADTs it reaches
 	local r, best, bd = OFF / CS, nil, nil
 	for dx = -1, 1 do
@@ -1248,8 +1265,7 @@ function T.Reach(inst, points)
 			local A = need(J, inst, d, select(1, T.TileAt(p.x, p.y)) or -1, hold, true)
 			if A == nil then return nil end
 			if A then
-				local px, pz = (p.y - A.y0) / CS, (p.x - A.x0) / CS
-				local m, level = holding(A, px, pz, cand, p.z, p.ze)
+				local m, level = holding(A, p.x, p.y, cand, p.z, p.ze)
 				local one
 				if level == false then m = 0 end
 				for i = 1, m do

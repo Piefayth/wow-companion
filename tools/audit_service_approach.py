@@ -22,9 +22,11 @@ from test_service_approach import READER
 def runtime(journal):
     lua = plan_replay.runtime(60)
     addon = Path(plan_replay.ADDON)
-    lua.execute("Harvest={} CompendiumEGLink={npc={},flight={}}")
+    lua.execute("Harvest={} CompendiumEGLink={npc={},flight={}} HarvestChecklist={BookFormat={TRAINER={}}}")
+    lua.execute("WC.Perf.Wrap=function(_,fn) return fn end")
     for name in ("Harvest/Model", "Harvest_Checklist/Grid", "Harvest_Checklist/Sources",
-                 "Harvest_Checklist/Records", "Harvest_Checklist/Places", "Harvest_Checklist/Claims"):
+                 "Harvest_Checklist/Records", "Harvest_Checklist/Places", "Harvest_Checklist/Claims",
+                 "Harvest_Checklist/Book", "Harvest_Checklist/Find", "Harvest_Checklist/BookIndex"):
         lua.execute((addon / (name + ".lua")).read_bytes())
     for pack in ("npc", "flight"):
         for file in (addon / "Compendium_EGLink").glob(f"Data_{pack}_*.lua"):
@@ -48,13 +50,16 @@ RUN = """
 local C,T = HarvestChecklist,WC.Travel
 C.Sources.EGLink=function() return CompendiumEGLink end
 C.Sources.DropTables=function() end
-local roles={flight={taxiNode=true},bank={banker=true,characterBanker=true,accountBanker=true},
-    inn={binder=true},auction={auctioneer=true},vendor="merchant",stable={stableMaster=true}}
 F,read=reader()
 function goal(id,map,x,y,role)
     local c,art,top,left,w,h=unpack(maps[map])
     local node,claim=C.Claims.Flight(id),C.Claims.Npc(id)
-    local surfaces=C.Places.Surfaces(F,id,map,c,art,roles[role] or role,top,left,{w=w,h=h},node,claim)
+    local e=C.Book.blank(id)
+    e.claims=claim
+    local pick=role and C.BookIndex.pick(role)
+    local confirmed=pick and C.BookIndex.answers(e,pick)=="yes"
+    local surfaces=C.Places.Surfaces(F,id,map,c,art,pick and (pick.services or pick.surface) or role,
+        top,left,{w=w,h=h},node,claim,confirmed)
     local visits=C.Places.Visits(claim,map,c,top,left,{w=w,h=h})
     return {c=c,x=top-y*h/100,y=left-x*w/100,surfaces=surfaces,visits=visits,radius=C.Places.WINDOW}
 end
