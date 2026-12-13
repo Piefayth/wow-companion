@@ -421,6 +421,20 @@ mod tests {
             }
         }
         assert_eq!(file.get("agent_model_l1"), Some("my-custom-model"));
+        // Atomic 3-part cli + model + effort switches in one write and rejects invalid effort cleanly.
+        let with_eff = engine::catalogs().find(|e| !e.efforts.is_empty()).unwrap();
+        let non_empty_model = with_eff.models.iter().find(|m| !m.0.is_empty()).unwrap().0;
+        let other_cli = engine::catalogs().find(|e| e.cli != with_eff.cli).unwrap();
+        set_conversation(&mut file, "agent_cli_main", other_cli.cli).unwrap();
+        let before = file.clone();
+        assert!(set_conversation(&mut file, "agent_cli_main", &format!("{} {} bogus", with_eff.cli, non_empty_model)).is_err());
+        assert_eq!(file, before);
+        let eff = with_eff.efforts[with_eff.efforts.len() - 1];
+        set_conversation(&mut file, "agent_cli_main", &format!("{} {} {}", with_eff.cli, non_empty_model, eff)).unwrap();
+        let saved = Settings::parse(&file.render()).unwrap();
+        let choice = engine::selection(&saved, "main");
+        assert_eq!((choice.cli, choice.model, choice.effort), (with_eff.cli, Some(non_empty_model), Some(eff)));
+        assert_eq!(saved.get("agent_model_l1"), Some("my-custom-model"));
     }
 
     #[test]
@@ -529,16 +543,25 @@ mod tests {
     }
 }
 
-/// A model under a different CLI is one edit: `set agent_cli_<slot> <cli> [model]`.
-/// Validate the entire change before dropping the old engine's overrides.
+/// A model (and optional effort) change is one atomic edit:
+/// `set agent_cli_<slot> <cli> [model] [effort]` (use `-` for empty model/effort).
+/// Validate the entire change before modifying any key.
 fn set_agent(file: &mut Settings, key: &str, value: &str) -> Result<(), String> {
     let invalid = || format!("{key} cannot be {value:?}.");
     let (field, wire) = key.strip_prefix("agent_").and_then(|s| s.split_once('_')).ok_or_else(invalid)?;
     active(file, wire)?;
     let saved = engine::selection(file, wire);
-    let (cli, model) = match field {
-        "cli" => value.split_once(' ').unwrap_or((value, "")),
-        "model" => (saved.cli, value),
+    let (cli, model, effort) = match field {
+        "cli" => {
+            let mut parts = value.split_whitespace();
+            let cli = parts.next().unwrap_or("");
+            let raw_model = parts.next().unwrap_or("");
+            let model = if raw_model == "-" { "" } else { raw_model };
+            let effort = parts.next().map(|s| if s == "-" { "" } else { s });
+            if parts.next().is_some() { return Err(invalid()); }
+            (cli, model, effort)
+        }
+        "model" => (saved.cli, value, None),
         "effort" => {
             let e = engine::catalogs().find(|e| e.cli == saved.cli).ok_or_else(invalid)?;
             if !value.is_empty() && !e.efforts.contains(&value) { return Err(invalid()); }
@@ -548,13 +571,23 @@ fn set_agent(file: &mut Settings, key: &str, value: &str) -> Result<(), String> 
         _ => return Err(invalid()),
     };
     let e = engine::catalogs().find(|e| e.cli == cli).ok_or_else(invalid)?;
-    if cli == saved.cli && (saved.model == Some(model) || field == "cli" && model.is_empty()) { return Ok(()); }
-    if !e.models.iter().any(|(id, ..)| *id == model) { return Err(invalid()); }
-    if cli != saved.cli {
-        file.set(key, e.cli);
-        file.set(&format!("agent_effort_{wire}"), "");
+    let same_cli = cli == saved.cli;
+    let keep_custom = same_cli && saved.model.unwrap_or_default() == model;
+    if !keep_custom && !e.models.iter().any(|(id, ..)| *id == model) { return Err(invalid()); }
+    if let Some(eff) = effort {
+        if !eff.is_empty() && !e.efforts.contains(&eff) { return Err(invalid()); }
+    }
+    if same_cli && effort.is_none() && (saved.model == Some(model) || field == "cli" && model.is_empty()) {
+        return Ok(());
+    }
+    if !same_cli {
+        file.set(&format!("agent_cli_{wire}"), e.cli);
+        if effort.is_none() { file.set(&format!("agent_effort_{wire}"), ""); }
     }
     file.set(&format!("agent_model_{wire}"), model);
+    if let Some(eff) = effort {
+        file.set(&format!("agent_effort_{wire}"), eff);
+    }
     Ok(())
 }
 

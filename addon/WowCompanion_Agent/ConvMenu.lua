@@ -126,6 +126,8 @@ local function foot(on)
 	return on and FOOT or 0
 end
 menu.rows = menu.rows or {}
+menu.subs = menu.subs or {}
+local SUB_W = 16
 local held, source
 local function stopHold()
 	if held then held.charge:Set(nil) end
@@ -182,11 +184,24 @@ local function paint()
 		row:SetText(item and nameOf(item) or "")
 		row:SetShown(item ~= nil)
 		row:SetTextColor(unpack(i == menu.sel and WC.Style.NAME_LIT or WC.Style.NAME))
+		local sub = menu.subs[i]
+		if sub then
+			local expand = item and item.sub == true
+			sub:SetShown(expand)
+			if expand then
+				local disabled = offOf(item) ~= nil
+				if disabled then
+					sub:SetTextColor(0.62, 0.62, 0.62)
+				else
+					sub:SetTextColor(unpack(i == menu.sel and WC.Style.NAME_LIT or WC.Style.BRONZE))
+				end
+			end
+		end
 	end
 	if menu.sel and menu.rows[menu.sel] then
 		lit:ClearAllPoints()
 		lit:SetPoint("TOPLEFT", menu.rows[menu.sel], "TOPLEFT", -10 - PAD, 0)
-		lit:SetPoint("BOTTOMRIGHT", menu.rows[menu.sel], "BOTTOMRIGHT", PAD, 0)
+		lit:SetPoint("BOTTOMRIGHT", menu.subs[menu.sel] or menu.rows[menu.sel], "BOTTOMRIGHT", PAD, 0)
 		lit:Show()
 	else
 		lit:Hide()
@@ -280,7 +295,8 @@ menu.hits = menu.hits or {}
 local function hit(i)
 	local b = WC.ChildFrame("Button", menu, true)
 	menu.hits[i] = b
-	b:SetAllPoints(menu.rows[i])
+	b:SetPoint("TOPLEFT", menu.rows[i], "TOPLEFT")
+	b:SetPoint("BOTTOMRIGHT", menu.subs[i], "BOTTOMRIGHT")
 	b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	b:SetScript("OnEnter", function()
 		if menu.list[i] and not offOf(menu.list[i]) then
@@ -318,14 +334,33 @@ local function show(list, row, owner, parent, selected)
 	K.back, K.refresh = parent, nil
 	menu.list = list
 	menu.sel = selected or firstUsable()
+	local hasSub = false
+	for _, entry in ipairs(menu.list) do
+		if entry.sub then hasSub = true break end
+	end
+	local rightPad = -RIM - PAD - (hasSub and SUB_W or 0)
 	for i = #menu.rows + 1, #menu.list do
 		local text = menu:CreateFontString(nil, "OVERLAY", WC.Style.FONT.row)
 		text:SetHeight(ROW)
 		text:SetPoint("TOPLEFT", RIM + PAD + 10, -RIM - PAD - (i - 1) * ROW)
-		text:SetPoint("TOPRIGHT", -RIM - PAD, -RIM - PAD - (i - 1) * ROW)
+		text:SetPoint("TOPRIGHT", rightPad, -RIM - PAD - (i - 1) * ROW)
 		text:SetJustifyH("LEFT")
 		menu.rows[i] = text
+		local sub = menu:CreateFontString(nil, "OVERLAY", WC.Style.FONT.row)
+		sub:SetHeight(ROW)
+		sub:SetWidth(SUB_W)
+		sub:SetPoint("TOPRIGHT", -RIM - PAD, -RIM - PAD - (i - 1) * ROW)
+		sub:SetJustifyH("RIGHT")
+		sub:SetText("›")
+		sub:Hide()
+		menu.subs[i] = sub
 		hit(i)
+	end
+	for i = 1, #menu.list do
+		local text = menu.rows[i]
+		text:ClearAllPoints()
+		text:SetPoint("TOPLEFT", RIM + PAD + 10, -RIM - PAD - (i - 1) * ROW)
+		text:SetPoint("TOPRIGHT", rightPad, -RIM - PAD - (i - 1) * ROW)
 	end
 	for i, b in ipairs(menu.hits) do
 		b:SetShown(i <= #menu.list)
@@ -337,7 +372,7 @@ local function show(list, row, owner, parent, selected)
 	local wide = mouse and 0 or legendW + 2 * (RIM + PAD) + 16
 	for i, entry in ipairs(menu.list) do
 		menu.rows[i]:SetText(nameOf(entry))
-		wide = math.max(wide, menu.rows[i]:GetUnboundedStringWidth() + 2 * (RIM + PAD) + 10)
+		wide = math.max(wide, menu.rows[i]:GetUnboundedStringWidth() + 2 * (RIM + PAD) + 10 + (hasSub and SUB_W or 0))
 	end
 	menu:SetSize(math.max(W, wide), RIM + PAD + #menu.list * ROW + PAD + footH + RIM)
 	menu:SetScale(window:GetEffectiveScale() / UIParent:GetEffectiveScale())
@@ -404,41 +439,118 @@ local function follow()
 	end
 end
 
+local EFFORT_SUFFIX = { Low = "low", Medium = "medium", High = "high" }
+
+local function atomicAgent(slot, cli, model, effort)
+	local parts = { cli }
+	if model ~= "" or effort ~= nil then
+		parts[#parts + 1] = model ~= "" and model or "-"
+	end
+	if effort ~= nil then
+		parts[#parts + 1] = effort ~= "" and effort or "-"
+	end
+	WC.Conversations.SetAgent(slot, "cli", table.concat(parts, " "))
+end
+
 local function models(slot, parent)
 	local frame = WC.Companion.window()
 	if not frame then return end
+	local function openEfforts(choices, backFn)
+		local list, chosen = {}, nil
+		for i, c in ipairs(choices) do
+			local mark = c.marked and "|A:common-icon-checkmark:14:14|a " or ""
+			list[i] = { mark .. c.label, function()
+				if not c.marked then c.apply() end
+			end, off = WC.Link.Unheard }
+			if c.marked then chosen = i end
+		end
+		if not chosen then
+			for i, c in ipairs(choices) do
+				if c.preferred then chosen = i break end
+			end
+		end
+		show(list, frame.chatWell, frame, backFn, chosen)
+	end
 	local function draw(selected)
 		local active = WC.Conversations.Agent(slot)
 		if not active then return close() end
-		local list, current, chosen = {}, nil, nil
-		local function add(name, marked, field, value)
+		local list, chosen = {}, nil
+		local function addRow(label, marked, fn, isSub)
 			local mark = marked and "|A:common-icon-checkmark:14:14|a " or ""
-			list[#list + 1] = { mark .. name, function()
-				if not marked then WC.Conversations.SetAgent(slot, field, value) end
-			end, off = WC.Link.Unheard }
+			list[#list + 1] = { mark .. label, fn, off = WC.Link.Unheard, sub = isSub }
+			if marked then chosen = #list end
 		end
 		for _, e in ipairs(WC.Link.Settings().catalog) do
-			local same = e.cli == active.cli
-			if same then current = e end
-			for _, model in ipairs(e.models) do
-				local marked = same and model.id == active.model
-				local name = e.label .. " · " .. model.short
-				if same then
-					add(name, marked, "model", model.id)
-				else
-					add(name, false, "cli", e.cli .. (model.id ~= "" and " " .. model.id or ""))
+			local sameCli = e.cli == active.cli
+			local hasEfforts = e.efforts and #e.efforts > 0
+			if hasEfforts then
+				for _, model in ipairs(e.models) do
+					local marked = sameCli and model.id == active.model
+					if model.id ~= "" or marked then
+						local idx = #list + 1
+						local efforts = {}
+						for _, val in ipairs(e.efforts) do
+							efforts[#efforts + 1] = {
+								label = WC.Conversations.Effort(val),
+								marked = marked and val == (active.effort or ""),
+								preferred = val == "medium" or val == "high",
+								apply = function() atomicAgent(slot, e.cli, model.id, val) end,
+							}
+						end
+						addRow(e.label .. " · " .. model.short, marked, function()
+							openEfforts(efforts, function() draw(idx) end)
+						end, true)
+					end
 				end
-				if marked then chosen = #list end
+			else
+				-- Group suffix-encoded effort variants (e.g. "Neon Low" / "Neon High")
+				-- into one model row so every CLI shares the same 2-step Model -> Effort flow.
+				local groups, order = {}, {}
+				for _, model in ipairs(e.models) do
+					local marked = sameCli and model.id == active.model
+					if model.id ~= "" or marked then
+						local base, suf = model.short:match("^(.-)%s+(%a+)$")
+						if base and EFFORT_SUFFIX[suf] then
+							local g = groups[base]
+							if not g then
+								g = { base = base, variants = {} }
+								groups[base] = g
+								order[#order + 1] = g
+							end
+							g.variants[#g.variants + 1] = { model = model, label = suf, marked = marked }
+						else
+							order[#order + 1] = { single = model, marked = marked }
+						end
+					end
+				end
+				for _, item in ipairs(order) do
+					if item.variants and #item.variants > 1 then
+						local idx = #list + 1
+						local anyMarked, choices = false, {}
+						for _, v in ipairs(item.variants) do
+							if v.marked then anyMarked = true end
+							choices[#choices + 1] = {
+								label = v.label,
+								marked = v.marked,
+								preferred = v.label == "High",
+								apply = function() atomicAgent(slot, e.cli, v.model.id) end,
+							}
+						end
+						addRow(e.label .. " · " .. item.base, anyMarked, function()
+							openEfforts(choices, function() draw(idx) end)
+						end, true)
+					else
+						local m = item.single or item.variants[1].model
+						local marked = item.marked or (item.variants and item.variants[1].marked)
+						addRow(e.label .. " · " .. m.short, marked, function()
+							if not marked then atomicAgent(slot, e.cli, m.id) end
+						end, false)
+					end
+				end
 			end
 		end
 		if not chosen then
-			add(WC.Conversations.ModelName(active), true)
-			chosen = #list
-		end
-		if current then
-			for _, value in ipairs(current.efforts) do
-				add("Effort · " .. WC.Conversations.Effort(value), value == active.effort, "effort", value)
-			end
+			addRow(WC.Conversations.ModelName(active), true, function() end, false)
 		end
 		show(list, frame.chatWell, frame, parent, selected and list[selected] and selected or chosen)
 		K.refresh = draw
@@ -485,7 +597,7 @@ local function organize(frame, slot, parent)
 		list[#list + 1] = { "Rename", function() WC.Companion.Rename(slot) end, noCombat = true, off = WC.Link.Unheard }
 	end
 	if slot ~= "" then
-		list[#list + 1] = { "Voice shortcut", function() shortcuts(frame, slot, backHere) end, off = WC.Link.Unheard }
+		list[#list + 1] = { "Voice shortcut", function() shortcuts(frame, slot, backHere) end, off = WC.Link.Unheard, sub = true }
 	end
 	for i, key in ipairs(c.list) do
 		if key == slot then
@@ -494,7 +606,7 @@ local function organize(frame, slot, parent)
 		end
 	end
 	if #c.archived > 0 then
-		list[#list + 1] = { "Restore archived", function() restore(frame, backHere, 1) end, off = WC.Link.Unheard }
+		list[#list + 1] = { "Restore archived", function() restore(frame, backHere, 1) end, off = WC.Link.Unheard, sub = true }
 	end
 	if slot ~= "" then
 		list[#list + 1] = { "Hold to archive", function() c.Edit("archive", slot) end, hold = WC.HOLD, off = WC.Link.Unheard }
@@ -538,7 +650,7 @@ local function personalize(list, slot, parent)
 	if active then
 		local at = #list + 1
 		list[at] = { "Model · " .. WC.Conversations.ModelName(active),
-			function() models(slot, function() parent(at) end) end, off = WC.Link.Unheard }
+			function() models(slot, function() parent(at) end) end, off = WC.Link.Unheard, sub = true }
 	end
 	if WC.Companion.CanRename() then
 		list[#list + 1] = { "Rename", function() WC.Companion.Rename(slot) end, noCombat = true, off = WC.Link.Unheard }
@@ -574,7 +686,7 @@ local function openMore(selected)
 	if active then
 		local at = #list + 1
 		list[at] = { "Model · " .. WC.Conversations.ModelName(active),
-			function() models(slot, function() openMore(at) end) end, off = WC.Link.Unheard }
+			function() models(slot, function() openMore(at) end) end, off = WC.Link.Unheard, sub = true }
 	end
 	-- 3. Panel (single row; submenu only when multiple panel actions apply)
 	if WC.Panel then
@@ -584,7 +696,7 @@ local function openMore(selected)
 		local hasHistory = hist > 1 or (onlyReload and hist >= 1)
 		if (open and hasHistory) or (not open and hist > 1) then
 			local at = #list + 1
-			list[at] = { ("Panel (%d)"):format(hist), function() panelActions(frame, slot, function() openMore(at) end) end }
+			list[at] = { ("Panel (%d)"):format(hist), function() panelActions(frame, slot, function() openMore(at) end) end, sub = true }
 		elseif open then
 			list[#list + 1] = { "Close panel", function() WC.Panel.Close(slot) end, noCombat = true }
 		elseif hist >= 1 then
@@ -600,18 +712,18 @@ local function openMore(selected)
 		list[#list + 1] = links[1]
 	elseif #links > 1 then
 		local at = #list + 1
-		list[at] = { ("Links (%d)"):format(#links), function() show(links, frame.chatWell, frame, function() openMore(at) end) end }
+		list[at] = { ("Links (%d)"):format(#links), function() show(links, frame.chatWell, frame, function() openMore(at) end) end, sub = true }
 	end
 	-- 5. Tab creation & organization
 	list[#list + 1] = { "New conversation", WC.Conversations.New, off = WC.Link.Unheard }
 	if active or WC.Companion.CanRename() then
 		local at = #list + 1
-		list[at] = { "Manage tabs", function() organize(frame, slot, function() openMore(at) end) end, off = WC.Link.Unheard }
+		list[at] = { "Manage tabs", function() organize(frame, slot, function() openMore(at) end) end, off = WC.Link.Unheard, sub = true }
 	end
 	-- 6. Conversation maintenance (Compact / Start over)
 	do
 		local at = #list + 1
-		list[at] = { "Conversation", function() conversationActions(frame, slot, name, function() openMore(at) end) end, off = WC.Link.Unheard }
+		list[at] = { "Conversation", function() conversationActions(frame, slot, name, function() openMore(at) end) end, off = WC.Link.Unheard, sub = true }
 	end
 	follow()
 	show(list, frame.chatWell, frame, nil, selected and list[selected] and selected)
