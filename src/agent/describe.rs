@@ -2,7 +2,7 @@
 use std::sync::LazyLock;
 use regex::Regex;
 use crate::stream::clip;
-use super::progress::LABEL;
+use super::{Progress, Tool, progress::LABEL};
 
 fn sensitive(text: &str) -> bool {
     static UNSAFE: LazyLock<Regex> = LazyLock::new(|| Regex::new(concat!(
@@ -82,11 +82,37 @@ pub(super) fn other(name: &str) -> String {
     if name.is_empty() { "Using a tool".into() } else { format!("Using {name}") }
 }
 
-pub(super) fn run(description: &str, command: &str) -> String {
-    let description = short(description);
-    if !description.is_empty() { return description }
+/// For a shell tool without a public description field.
+pub(super) const PURPOSE: &str = "Start the script with the literal comment '# Companion: ' \
+    followed by its short public purpose, then a newline before the command.";
+
+// Never search for a header in arguments, script bodies or output.
+pub(super) fn annotated(command: &str) -> (&str, &str) {
+    let script = script(command);
+    if let Some((purpose, body)) = script.strip_prefix("# Companion: ").and_then(|s| s.split_once('\n')) {
+        (purpose.trim_end_matches('\r'), body)
+    } else {
+        ("", command)
+    }
+}
+
+pub(super) fn command(id: &str, description: &str, command: &str, progress: &mut dyn FnMut(Progress)) {
+    let (label, row) = run(description, command);
+    progress(Progress::Start { id, tool: Tool::Command, label: &label, row: row.as_deref() });
+}
+
+fn run(description: &str, command: &str) -> (String, Option<String>) {
+    let purpose = short(description);
     let summary = command_summary(command);
-    if summary.is_empty() { "Running a command".into() } else { clip(&format!("Running {summary}"), 64, false).0 }
+    match (purpose.is_empty(), summary.is_empty()) {
+        (true, true) => ("Shell script (no public description)".into(), None),
+        (true, false) => (clip(&format!("Running {summary}"), LABEL, false).0, None),
+        (false, true) => (purpose, None),
+        (false, false) => {
+            let row = format!("{summary}: {purpose}");
+            (purpose, Some(row))
+        }
+    }
 }
 
 // Consume one whole shell word, retaining Windows path separators. Stop on
@@ -113,9 +139,38 @@ fn word<'a>(line: &mut &'a str) -> Option<&'a str> {
     } else { token })
 }
 
+// Unwrap a shell invocation before taking the first line. The quoted script
+// can span lines and contain its own quotes, unlike an ordinary argument.
+fn script(command: &str) -> &str {
+    let mut line = command.trim();
+    let Some(program) = word(&mut line) else { return command };
+    let name = file(program).to_ascii_lowercase();
+    if !matches!(name.trim_end_matches(".exe"), "cmd" | "powershell" | "pwsh" | "sh" | "bash" | "zsh") {
+        return command
+    }
+    while let Some(flag) = word(&mut line) {
+        match flag.to_ascii_lowercase().as_str() {
+            "-noprofile" | "-noninteractive" | "-nologo" | "/d" | "/s" => continue,
+            "-command" | "-c" | "-lc" | "/c" => {
+                if let Some(q @ ('"' | '\'')) = line.chars().next() {
+                    return line[1..].strip_suffix(q).unwrap_or(command)
+                }
+                return line
+            }
+            _ => break,
+        }
+    }
+    command
+}
+
 fn command_summary(command: &str) -> String {
-    let mut line = command.lines().next().unwrap_or("");
+    let mut line = script(command).lines().next().unwrap_or("");
     let program = loop {
+        if let Some(rest) = line.trim_start().strip_prefix('&') {
+            line = rest;
+            if word(&mut line) == Some("$env:WOW_COMPANION_EXE") { break "wow-companion".into() }
+            return String::new()
+        }
         let Some(raw) = word(&mut line) else { return String::new() };
         if raw.contains('=') {
             line = line.strip_prefix(';').unwrap_or(line);
@@ -129,16 +184,6 @@ fn command_summary(command: &str) -> String {
                 while word(&mut line).is_some() {}
                 let Some(rest) = line.strip_prefix(';').or_else(|| line.strip_prefix("&&")) else { return String::new() };
                 line = rest;
-            }
-            "cmd" | "powershell" | "pwsh" | "sh" | "bash" | "zsh" => {
-                while let Some(flag) = word(&mut line) {
-                    match flag.to_ascii_lowercase().as_str() {
-                        "-noprofile" | "-noninteractive" | "-nologo" | "/d" | "/s" => continue,
-                        "-command" | "-c" | "-lc" | "/c" => break,
-                        _ => return name.into(),
-                    }
-                }
-                if line.starts_with(['"', '\'']) { line = word(&mut line).unwrap_or(""); }
             }
             _ => break name.to_owned(),
         }
@@ -178,12 +223,13 @@ fn command_summary(command: &str) -> String {
         "python" | "python3" | "py" | "node" | "lua" | "pytest" |
         "rg" | "grep" | "cat" | "get-content" | "get-childitem" | "ls" => {
             for arg in args {
-                if matches!(arg, "-I" | "-u" | "-B" | "-m" | "-n" | "-i" | "-r" | "-l" | "--" | "-F" | "--hidden" | "-LiteralPath" | "-Path") { continue }
+                if matches!(arg, "-I" | "-u" | "-B" | "-m" | "-n" | "-i" | "-r" | "-l" | "--" | "-F" | "--hidden" | "-LiteralPath" | "-Path" | "-Raw") { continue }
                 if matches!(program.as_str(), "python" | "python3" | "py") && matches!(arg, "tools/guard.py" | r"tools\guard.py") { continue }
                 if !arg.starts_with('-') { add(arg); }
                 break;
             }
         }
+        "cmd" | "powershell" | "pwsh" | "sh" | "bash" | "zsh" |
         "echo" | "curl" | "wget" | "make" | "rustc" | "dotnet" | "pwd" | "dir" => {}
         _ => return String::new(),
     }
@@ -195,6 +241,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_explicit_script_headers_are_public_and_both_labels_are_filtered() {
+        for arg in ["echo '# Companion: private\nfoo'", "git status\n# Companion: private\nfoo",
+            "pwsh -Command \"echo '# Companion: private\nfoo'\"", "# Companion: private"] {
+            assert_eq!(annotated(arg).0, "");
+        }
+        let (why, body) = annotated("bash -lc '# Companion: Bearer private\ngit status'");
+        assert_eq!(run(why, body), ("Running git status".into(), None));
+        let (why, body) = annotated("# Companion: Check bag sorting\r\nrg 'Bearer private'");
+        assert_eq!(run(why, body), ("Check bag sorting".into(), Some("rg: Check bag sorting".into())));
+    }
+
+    #[test]
     fn command_targets_survive_wrappers() {
         for (command, expected) in [
             (r#""C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -Command "Set-Location 'C:\my dir'; git status --short""#, "git status"),
@@ -204,13 +262,14 @@ mod tests {
             ("env FOO=bar python -I tools/test_stream_channel.py", "python test_stream_channel.py"),
             ("python -I tools/guard.py tools/test_stream_channel.py", "python test_stream_channel.py"),
             (r"target\debug\wow-companion.exe strip --chat anything", "wow-companion strip --chat"),
+            ("& $env:WOW_COMPANION_EXE strip --send private", "wow-companion strip"),
             ("rg -n 'SetFont' addon | more", "rg SetFont"),
             ("git -C /tmp status && echo private", "git status"),
         ] {
             assert_eq!(command_summary(command), expected);
         }
-        assert_eq!(run("Check tests", "cargo test"), "Check tests");
-        assert!(run("", &format!("rg {}", "界".repeat(60))).len() <= 64);
+        assert_eq!(run("Check tests", "cargo test").0, "Check tests");
+        assert!(run("", &format!("rg {}", "界".repeat(60))).0.len() <= 64);
     }
 
     #[test]
@@ -219,15 +278,17 @@ mod tests {
             "--password=private", "API_KEY=private", "Authorization: Basic private",
             "0123456789abcdef0123456789abcdef", "aaAAbbcCDDeEFF1234567890ab+/cDeF",
             "header:aaAAbbcCDDeEFF12/34567890ab+cDeF!"] {
-            assert_eq!(run(secret, "git status"), "Running git status");
-            assert_eq!(run("", &format!("rg '{secret}'")), "Running rg");
+            assert_eq!(run(secret, "git status").0, "Running git status");
+            assert_eq!(run("", &format!("rg '{secret}'")).0, "Running rg");
             assert_eq!(web(secret), "Web search");
         }
         for line in ["python -c 'print(private)'", "python <<'EOF'\nprivate\nEOF",
             "bash -lc 'python -c private'", "curl -H 'Authorization: Bearer private'",
             "git diff --password private", "node -e private", "echo private",
             "rg https://user:private@host/path", "powershell.exe -EncodedCommand private"] {
-            assert!(!run("", line).contains("private"));
+            for purpose in ["", "Check changes"] {
+                assert!(!format!("{:?}", run(purpose, line)).contains("private"));
+            }
         }
         assert_eq!(fetch("https://a:private@example.org:443/path?token=private#fragment"), "Fetching example.org");
     }

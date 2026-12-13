@@ -17,14 +17,18 @@ fn describe(id: &str, name: &str, input: &Value, progress: &mut dyn FnMut(Progre
         "Grep" | "Glob" => (Tool::Search, d::search(field("pattern"), field("path"), name == "Glob")),
         "WebSearch" => (Tool::Web, d::web(field("query"))),
         "WebFetch" => (Tool::Web, d::fetch(field("url"))),
-        "Bash" | "PowerShell" => (Tool::Command, d::run(field("description"), field("command"))),
+        "Bash" | "PowerShell" => {
+            // The initial block has no arguments yet. Wait for a complete public field.
+            if field("description").is_empty() && field("command").is_empty() { return }
+            return d::command(id, field("description"), field("command"), progress)
+        }
         "Agent" | "Task" => {
             let role = input["description"].as_str().filter(|s| !s.is_empty()).unwrap_or(field("subagent_type"));
             (Tool::Helper, d::helper(role))
         }
         _ => (Tool::Other, d::other(name)),
     };
-    progress(Progress::Start { id, tool, label: label.trim_end() });
+    progress(Progress::Start { id, tool, label: label.trim_end(), row: None });
 }
 
 // Wait for the closing quote before redaction. Never retain prompts or edit bodies.
@@ -308,7 +312,7 @@ mod tests {
 {"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"file_path\":\"src/Stream.lua\","}}}
 "#);
         let v = crate::agent::progress::replay(DEFAULT.stream(), &stream);
-        assert_eq!(v[0].detail, "Running a command");
+        assert_eq!((v[0].total_steps, v[1].total_steps), (0, 0));
         assert_eq!(v[1].detail, v[0].detail);
         assert_eq!(v[2].detail, "Running cargo test");
         assert_eq!(v[3].detail, v[2].detail);
@@ -316,7 +320,8 @@ mod tests {
         assert_eq!(v[5].active_tools, 1);
         assert_eq!((v[6].detail.as_str(), v[6].tool_event), ("Testing 🚀", 2));
         assert_eq!(v[8].detail, "Reading Stream.lua");
-        assert_eq!(v[8].steps[1].label, "Testing 🚀");
+        assert_eq!(v[4].steps[0].label, "cargo test: Testing 🚀");
+        assert_eq!(v[8].steps[1].label, v[4].steps[0].label);
     }
 
     #[test]

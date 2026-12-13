@@ -210,7 +210,8 @@ fn stable_appended(text: &str) -> String {
 /// the thread does not grow by ~12k tokens on every turn. Ephemeral thinking rounds never
 /// read or touch the conversation's hash stamp.
 fn stdin(turn: &mut Turn) -> io::Result<String> {
-    let rules = fs::read_to_string(turn.rules)?;
+    let rules = format!("{}\n\nFor run_command use toolSummary if available. Otherwise, in CommandLine: {}",
+        fs::read_to_string(turn.rules)?.trim_end(), d::PURPOSE);
     let appended = fs::read_to_string(turn.appended)?;
     let hashes = [hash_hex(rules.trim_end()), hash_hex(&stable_appended(appended.trim_end()))];
     let previous = turn.state.prompt_hashes.replace(hashes.clone());
@@ -405,14 +406,18 @@ impl Stream {
                     "find_by_name" => (Tool::Search, d::search(field("Pattern"), field("SearchDirectory"), true)),
                     "search_web" => (Tool::Web, d::web(field("query"))),
                     "read_url_content" => (Tool::Web, d::fetch(field("Url"))),
-                    "run_command" => (Tool::Command, d::run(field("toolSummary"), field("CommandLine"))),
+                    "run_command" => {
+                        let (purpose, script) = d::annotated(field("CommandLine"));
+                        let summary = field("toolSummary");
+                        return d::command(id, if summary.trim().is_empty() { purpose } else { summary }, script, progress)
+                    }
                     "invoke_subagent" => {
                         let role = params["Role"].as_str().filter(|s| !s.is_empty()).unwrap_or(field("TypeName"));
                         (Tool::Helper, d::helper(role))
                     }
                     _ => (Tool::Other, d::other(name)),
                 };
-                progress(Progress::Start { id, tool, label: label.trim_end() });
+                progress(Progress::Start { id, tool, label: label.trim_end(), row: None });
             }
             _ => {}
         }
@@ -422,6 +427,22 @@ impl Stream {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn command_summary_has_priority_and_the_script_header_works_without_it() {
+        for summary in ["Check the changed files", ""] {
+            let events = ["ACTIVE", "DONE"].map(|state| json!({"event":"step_update","step_update":{
+                "conversation_id":"t","step_index":1,"state":state,"step_type":"tool","tool_name":"run_command",
+                "tool_info":{"parameters":{"toolSummary":summary,"CommandLine":"# Companion: Review changes\ngit status"},
+                    "output":"private"}}}).to_string());
+            let v = crate::agent::progress::replay(Agy.stream(), &events.join("\n"));
+            let expected = if summary.is_empty() { "Review changes" } else { summary };
+            assert_eq!(v[0].caption, expected);
+            assert_eq!(v[1].detail, expected);
+            assert_eq!(v[1].steps[0].label, format!("git status: {expected}"));
+            assert!(!format!("{v:?}").contains("private"));
+        }
+    }
 
     #[test]
     fn tool_parameters_and_incremental_schema_responses() {
@@ -710,6 +731,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         };
         let rules = fs::read_to_string(own.home.join("agent").join("rules.md")).unwrap();
         assert!(told(0).starts_with(&format!("<system>\n{}", rules.trim_end())), "the rules go on the first request");
+        assert!(told(0).contains(d::PURPOSE) && told(2).contains(d::PURPOSE));
         assert!(told(0).contains("# The player's profile") && told(0).contains("SETUP"));
         assert!(!told(1).contains("<system>"), "unchanged rules and profile are not resent on resumed turns");
         assert!(told(0).contains("<character>\n") && told(0).ends_with("<player>hi</player>"));
