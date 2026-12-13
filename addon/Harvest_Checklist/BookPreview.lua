@@ -89,10 +89,10 @@ local function factLines(it, subject)
 		if status ~= "" then out[#out + 1] = status end
 		if e.kills > 0 then out[#out + 1] = ("Killed %s"):format(S.Count(e.kills)) end
 		local worth, included, coin, _, missing = Loot.killWorth(e.npc)
-		if worth then out[#out+1] = "Kill worth ~" .. money(worth) end
+		if worth then out[#out+1] = "Kill worth " .. money(worth) end
 		if missing and missing > 0 then out[#out+1] = ("%d unpriced"):format(missing) end
 		for _, s in ipairs(included or {}) do
-			out[#out+1] = "Incl. " .. s.label .. (s.worth and " ~" .. money(s.worth) or " unpriced")
+			out[#out+1] = "Incl. " .. s.label .. (s.worth and " " .. money(s.worth) or " unpriced")
 		end
 		if coin and coin > 0 then out[#out+1] = "Mean coin " .. money(coin) end
 	end

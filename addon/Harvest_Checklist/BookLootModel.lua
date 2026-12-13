@@ -38,7 +38,7 @@ local function mobRows(s)
 			local lo, hi = interval(n, over)
 			why[1] = ("%d of %d · between %s and %s"):format(n, over, pct(lo), pct(hi))
 		end
-		why[#why+1] = d.needed and "Quest item" or d.each and ("Mean drop ~%s (%s)"):format(money(d.each), d.basis) or "Unpriced"
+		why[#why+1] = d.needed and "Quest item" or d.each and ("Mean drop %s (%s)"):format(money(d.each), d.basis) or "Unpriced"
 		rows[#rows+1] = itemRow(d.id, rate or tostring(n), { n = n, whyLines = why })
 	end
 	return rows

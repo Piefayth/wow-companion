@@ -73,7 +73,7 @@ def main():
         } end
         local items, waiting, right = list.haulList({filter="ever"})
         assert(not waiting and items[1].note=="636 unpriced")
-        assert(right=="~12167050c",right)
+        assert(right=="12167050c",right)
     """)
     print("Headless Home, Heat, Fused suppression and item jobs passed.")
 

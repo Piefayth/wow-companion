@@ -17,7 +17,7 @@ local function byDemand(e)
 	local d = WC.Market.Demand(E.house or WC.Market.Home(), e.id, e.p)
 	if not d or d.days < WC.Market.MIN_DAYS or d.sales < MIN_SALES or d.age > MAX_AGE then return nil end
 	local wait = (d.ahead + e.q) / d.perHour
-	local why = ("~%.1f sold a day, %d ahead of you"):format(d.perHour * 24, d.ahead)
+	local why = ("%.1f sold a day, %d ahead of you"):format(d.perHour * 24, d.ahead)
 	for length = 1, 3 do
 		local hours = hoursOf(length)
 		if not hours then return nil end

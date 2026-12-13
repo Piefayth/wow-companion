@@ -9,7 +9,7 @@ local function creature(tooltip, data)
 	if kind ~= "Creature" then return end
 	local e = D.Mob(tonumber(id))
 	if e then
-		local value = e.worth and "~" .. WC.Style.Money(e.worth) or "unpriced"
+		local value = e.worth and WC.Style.Money(e.worth) or "unpriced"
 		if e.worth and e.missing > 0 then value = value .. " (partial)" end
 		tooltip:AddLine("Per kill: " .. value, 0.75, 0.68, 0.5)
 		tooltip:Show()
@@ -21,7 +21,7 @@ local function item(tooltip, data)
 	if not id or secret(id) then return end
 	local worth, basis = D.Opening(id)
 	if basis then
-		local value = worth and "~" .. WC.Style.Money(worth) .. " on average" or "unpriced"
+		local value = worth and WC.Style.Money(worth) .. " on average" or "unpriced"
 		tooltip:AddLine(("Opened: %s (%s)"):format(value, basis), 0.75, 0.68, 0.5)
 		tooltip:Show()
 	end

@@ -334,7 +334,7 @@ def main():
         local mk=sec(s,"Make it")
         -- Only ten of eighteen hides are listed. A partial plan has no margin.
         assert(notes(mk)=="Estimated "..WC.Style.Money(21414).." · 8 short", notes(mk))
-        assert(mk.rows[1].key=="item:4304" and mk.rows[1].right=="0/18   ~"..WC.Style.Money(5930).." · 8 short", mk.rows[1].right)
+        assert(mk.rows[1].key=="item:4304" and mk.rows[1].right=="0/18   "..WC.Style.Money(5930).." · 8 short", mk.rows[1].right)
         local makes=sec(s,"Makes").rows[1]
         assert(makes.key=="item:8345" and makes.dest.place.key=="item:8345" and makes.right=="Last scan · 43 from "..WC.Style.Money(34609), makes.right)
         WC.LiveValue.Held=function(id) return {bags=id==4304 and 8 or 0} end

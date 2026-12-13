@@ -148,7 +148,7 @@ local function appraisal(sum, rows)
 	if sum.missing > 0 then
 		table.insert(rows, 1, { key = "haul:missing", note = ("%d unpriced"):format(sum.missing) })
 	end
-	return sum.known and ((sum.missing > 0 or sum.auction) and "~" or "") .. money(sum.known) or ""
+	return sum.known and money(sum.known) or ""
 end
 local function haulList(ent)
 	local D = Src.Loot()
@@ -166,7 +166,7 @@ local function haulList(ent)
 	if #out == 0 then out[1] = { note = scope == "session" and "Nothing yet this session." or "Nothing on record yet.", key = "note" } end
 	if sum.auction or sum.vendor then
 		out[#out+1] = { key = "basis", note = join(" · ", sum.coin and "Received " .. money(sum.coin),
-			sum.vendor and "Vendor value " .. money(sum.vendor), sum.auction and "If sold after cut ~" .. money(sum.auction)) }
+			sum.vendor and "Vendor value " .. money(sum.vendor), sum.auction and "If sold after cut " .. money(sum.auction)) }
 	end
 	return out, false, appraisal(sum, out)
 end
