@@ -514,10 +514,11 @@ local function fitText(row, width)
 		if live.drawer then
 			live.drawer:SetWidth(room)
 			live.drawer.track:SetWidth(room)
-			-- Leave room for both end caps inside the scroll child.
-			height = height + 2 * STATUS_GAP + live.drawer:GetHeight()
+			height = height + STATUS_GAP + live.drawer:GetHeight()
 		end
 	end
+	-- The turn already contributes half a gap below its last row.
+	if row.part == "line" then height = height + row.gap - HALF_GAP end
 	return height
 end
 
@@ -692,7 +693,8 @@ end
 -- owner (optional): this row begins a turn, on that owner's backing. Made
 -- here, before the row is placed: an appended row is placed at once, and a
 -- backing added after that stretched the turn before it instead.
-function Transcript:Row(font, text, indent, gap, r, g, b, owner, flow, oneLine)
+function Transcript:Row(font, text, indent, gap, r, g, b, owner, flow, part)
+	local oneLine = part == "head" or part == "line"
 	local fs = fontString(self, font)
 	fs:SetJustifyH("LEFT")
 	fs:SetJustifyV("TOP")
@@ -701,7 +703,7 @@ function Transcript:Row(font, text, indent, gap, r, g, b, owner, flow, oneLine)
 	fs:SetSpacing(LINE_SPACING)
 	if r then fs:SetTextColor(r, g, b) end
 	fs:SetText(text)
-	local row = { fs = fs, indent = indent or 0, gap = self.gap or gap or 0,
+	local row = { fs = fs, part = part, indent = indent or 0, gap = self.gap or gap or 0,
 		header = owner and true or nil, words = flow, parts = flow and {}, links = flow and {}, font = font }
 	if oneLine then
 		fs:SetMaxLines(1)
@@ -709,6 +711,8 @@ function Transcript:Row(font, text, indent, gap, r, g, b, owner, flow, oneLine)
 		row.fixed = fs:GetStringHeight()
 		fs:SetText(text)
 		if owner then row.reserve = 22 end
+	elseif part == "body" then
+		row.fixed = 0
 	end
 	if owner then row.turn, row.divider = turnParts(self, owner) end
 	if self.nextPic then
@@ -891,14 +895,12 @@ function Transcript:Add(entry)
 end
 
 function Transcript:AddLive(header, text)
-	local head = self:Row(HEAD_FONT, header, 0, TURN_GAP, nil, nil, nil, "claude", nil, true)
+	local head = self:Row(HEAD_FONT, header, 0, TURN_GAP, nil, nil, nil, "claude", nil, "head")
 	-- Keep activity below the answer. Expanding it cannot displace the
 	-- paragraphs already being read. An empty draft takes no space.
-	local body = self:Row(BODY_FONT, "", 0, 0, 0.86, 0.83, 0.76)
-	body.fixed = 0
-	local line = self:Row(NOTE_FONT, text, 0, STATUS_GAP, 0.66, 0.70, 0.76, nil, nil, true)
+	local body = self:Row(BODY_FONT, "", 0, 0, 0.86, 0.83, 0.76, nil, nil, "body")
+	local line = self:Row(NOTE_FONT, text, 0, STATUS_GAP, 0.66, 0.70, 0.76, nil, nil, "line")
 	local live = { head = head, line = line, body = body }
-	head.part, line.part, body.part = "head", "line", "body"
 	self.live, line.live = live, live
 	return live
 end

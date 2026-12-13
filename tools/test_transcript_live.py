@@ -238,9 +238,19 @@ local x = head.cancel
 assert(x.ignored and x.point[1]=="TOPRIGHT" and x.point[2]==head.fs and x.point[4]==head.reserve)
 assert(head.reserve >= x:GetWidth() and head.fs.maxLines==1 and not head.fs.wraps)
 local height, fixed = t.height, line.fixed
+local function balanced()
+    local above = line.y - body.bottom
+    local last = line.y + fixed
+    if live.drawer then
+        last = last + above + live.drawer:GetHeight()
+    end
+    local edge = head.turnTop + head.turn:GetHeight()
+    assert(above == 10 and edge - last == above, "uneven activity inset: "..above.." above, "..(edge-last).." below")
+end
 local function collapsed()
     assert(line.fs.maxLines==1 and line.fs.wraps==false and line.fixed==fixed and fixed>0)
-    assert(t.height==height and line.bottom-line.y==fixed and not live.drawer)
+    assert(t.height==height and line.bottom==height and not live.drawer)
+    balanced()
 end
 collapsed()
 local n=0
@@ -262,6 +272,7 @@ activity({},0,"First","First")
 collapsed()
 live.toggle:OnClick("LeftButton")
 assert(live.drawer.thought:GetText():find("First") and not live.drawer.clip:IsVisible())
+balanced()
 live.toggle:OnClick("LeftButton")
 activity({a},1,a.label)
 collapsed()
@@ -290,6 +301,7 @@ local function draft(text)
 end
 draft("draft")
 assert(line.y-body.bottom>=10)
+balanced()
 local y = body.y
 COMBAT=true
 detailsCombat(true)
@@ -308,6 +320,7 @@ end
 choose("Show activity details")
 local f=live.drawer
 assert(body.y==y and f:IsVisible() and toggle.label:GetText()=="Hide (3)")
+balanced()
 assert(f.clip.clips and toggle.arrow.rotation==-math.pi/2)
 assert(not f.thought:IsVisible() and line.fs:GetText():find("Planning ||H",1,true))
 for i,want in ipairs({"|A:common-icon-forwardarrow:12:12|a","|A:common-icon-redx:12:12|a","|A:common-icon-checkmark:12:12|a"}) do
@@ -318,6 +331,7 @@ assert(f.times[2]:GetText():find("4s") and f.times[3]:GetText():find("2s"))
 draft("draft extended")
 choose("Hide activity details")
 assert(not f:IsVisible() and body.y==y and body.fs:GetText()=="draft extended")
+balanced()
 toggle:OnClick("LeftButton")
 t.motion:Tick(0.2)
 local same=step(2,"Same label")
@@ -329,6 +343,7 @@ activity({same,same,same,same,c,b},2,same.label)
 assert(not t.motion.roll)
 t.motion:Tick(0.2)
 local cap=t.height
+balanced()
 local place=t.Place
 t.Place=function() error("a fixed-size step update moved the transcript") end
 activity({same,same,same,same,same,c,b},2,same.label)
