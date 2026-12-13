@@ -892,6 +892,9 @@ local function footWords(why)
 	if why == "no map" then return WC.Travel.NO_WALK_MAP end
 	return "Finding direction..."
 end
+local function offGroundLongEnough(a)
+	return a.gapSince and navClock - a.gapSince >= 2.5
+end
 -- The ground the arrow reads: under the player (T.Load) and along the corridor of the way shown (T.Hold), read by a job
 -- of its own (a.footing) whenever T.Locate says the player's is not ("unread") or a way is shown whose ground is not held
 -- yet (a.heldWay), queued again by the next frame that finds it ended and that still so, so the ask lasts exactly as long
@@ -943,6 +946,7 @@ local function show(a, way)
 end
 
 local function reset(a)
+	a.gapSince = nil
 	show(a, nil)
 	a.search, a.pending, a.continue, a.bearing, a.floorQuery = nil,nil,nil,nil,nil
 	a.challenge,a.replan,a.retryWait = nil,nil,nil
@@ -1254,7 +1258,7 @@ was = {}
 -- Neither loading nor movement identifies a vessel. Keep the conditional landing
 -- instruction until the next plan answers; never infer boarding from a clock.
 local function carriedAway()
-	aim.at,aim.z,aim.ze,aim.floorQuery,aim.floorWait=nil,nil,nil,nil,nil
+	aim.at,aim.z,aim.ze,aim.floorQuery,aim.floorWait,aim.gapSince=nil,nil,nil,nil,nil,nil
 	discarded(aim, loading and "loading" or "carried or position lost")
 	if aim.way then aim.crossing = aim.way.crossing end
 	if aim.way or aim.bearing or aim.search or aim.pending then reset(aim) end
@@ -1447,6 +1451,7 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 		end
 	end
 	if hidden then
+		aim.gapSince = nil
 		hideTaxi()
 		needle.Rest(false)
 		frame:SetAlpha(0)
@@ -1488,6 +1493,12 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 		elseif not aim.search then aim.floorQuery,aim.floorWait = nil,nil end
 	end
 	if canRoute then finishBearing(aim,north,west) end
+	-- Projection is useful for steering an existing walk, not for starting one.
+	-- This clock only controls the text; exact footing always resumes immediately.
+	local between = canRoute and not (falling or aim.bearing) and speedKnown and speed > 0
+		and (aim.at and aim.at.off or aim.why == "nowhere")
+	aim.gapSince = between and (aim.gapSince or navClock) or nil
+	local offGround = offGroundLongEnough(aim)
 	if canRoute and not aim.bearing then
 		local a,way = aim,aim.way
 		-- on the mesh where the corridor of the way's first walk cannot be followed to (not falling: a drop leaves the mesh
@@ -1514,7 +1525,9 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 			reset(a)
 			a.want = true
 		end
-		if not (a.search or a.continue or falling or a.why == "floors") then
+		-- Moving across a gap, no exact start exists for a replacement yet.
+		-- Leave the request pending; still report failed footing at rest.
+		if not (a.search or a.continue or falling or a.why == "floors" or between) then
 			local reason
 			if a.want then reason="request"
 			elseif a.replan then reason="lost route"
@@ -1554,6 +1567,12 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 		say(footWords(aim.why))
 		return
 	end
+	if offGround and not aim.way then
+		needle.Rest(false)
+		crown:SetAlpha(0)
+		say("Off mapped ground")
+		return
+	end
 	if waiting and none then none = not aim.at and aim.why ~= "unread" and footWords(aim.why) or nil end
 	local facing = GetPlayerFacing()
 	local to = aim.way
@@ -1589,7 +1608,7 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 			local C = to.walk.corridor
 			if C and C.left and C.left ~= to.leftSeen then to.leftSeen, aim.challenge = C.left, true end
 		else
-			local why = footWords(aim.why)
+			local why = offGround and "Off mapped ground" or footWords(aim.why)
 			if here and aim.steering then missing(aim.steering,to,north,west,cont,why,aim.steering.frames) end
 			-- the corridor not followed to here (another floor, a fall off the way, the ground unread): planned again, and
 			-- shown until a new one replaces it, its words and its needle one: the last point it steered to (none yet:
@@ -1603,7 +1622,7 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 			else
 				if to.line and to.line.from then to.line.from = false end
 				crown:SetAlpha(0)
-				needle.Rest(here and cont==c)
+				needle.Rest(not offGround and here and cont==c)
 				say(why)
 				return
 			end
@@ -1656,7 +1675,7 @@ function WC.Arrow.At()
 	end
 	local to = aim.bearing
 	if to then return to.c, to.x, to.y end
-	if aim.why == "floors" or aim.hadWalk and not aim.none then return nil end
+	if aim.why == "floors" or aim.hadWalk and not aim.none or offGroundLongEnough(aim) then return nil end
 	local _,_,_,c=UnitPosition("player")
 	if known(c) and c==aim.cont then return c,aim.north,aim.west end
 end

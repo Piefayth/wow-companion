@@ -7,13 +7,14 @@ root files); no other project's code. What it reads: `.build.info` beside the ga
 folders (the build of product `wowf`, Forever), that build's configuration (which names the
 encoding and root files), the sixteen local index files (`Data/data/*.idx`: an encoded
 file's key to its archive and offset), the encoding file (a content key to its encoded key)
-and the root file (a FileDataID to its content key). A file not in the local storage (the
+and the root file (a FileDataID to all its enUS content keys). A file not in the local storage (the
 launcher streams some) is None: nothing is fetched from Blizzard's servers. Encrypted blocks
 (none in terrain) are zeros.
 
 The root's and encoding's tables are kept as numpy arrays in
-%LOCALAPPDATA%\\wow-companion\\nav\\casc-<build key>.npz, so a later start is a fraction of a second.
+%LOCALAPPDATA%\\wow-companion\\nav\\casc-all-roots-<build key>.npz, so a later start is a fraction of a second.
 """
+import hashlib
 import os
 import struct
 import sys
@@ -78,7 +79,11 @@ class Storage:
         self.config = config
         self.files = {}
         self._index()
-        cache = os.path.join(HOME, "casc-%s.npz" % k)
+        # The same build can have a different set of installed variants.
+        identity = hashlib.sha256(k.encode())
+        identity.update(self.ikeys)
+        self.input_key = identity.digest()
+        cache = os.path.join(HOME, "casc-all-roots-%s.npz" % k)
         if os.path.exists(cache):
             z = np.load(cache)
             self.ckeys, self.ekeys, self.fdids, self.fckeys = z["ckeys"], z["ekeys"], z["fdids"], z["fckeys"]
@@ -192,15 +197,33 @@ class Storage:
         ids, keys = np.concatenate(ids), np.concatenate(keys)
         order = np.argsort(ids, kind="stable")
         ids, keys = ids[order], keys[order]
-        first = np.concatenate([[True], ids[1:] != ids[:-1]])
-        self.fdids, self.fckeys = ids[first], keys[first]
+        self.fdids, self.fckeys = ids, keys
+
+    def require(self, fdid):
+        """A missing geometry file is not an empty obstacle."""
+        b = self.read(fdid)
+        if not b:
+            raise FileNotFoundError("missing local client geometry: FileDataID %d" % fdid)
+        return b
 
     def read(self, fdid):
-        """A file's bytes by FileDataID; None when the build has none or it is not stored here."""
+        """Only one installed content identity can prove the geometry of this FileDataID."""
         i = np.searchsorted(self.fdids, fdid)
         if i >= len(self.fdids) or self.fdids[i] != fdid:
             return None
-        return self.by_ckey(self.fckeys[i].tobytes())
+        if i+1 == len(self.fdids) or self.fdids[i+1] != fdid:
+            keys = (self.fckeys[i].tobytes(),)
+        else:
+            j = np.searchsorted(self.fdids, fdid, side="right")
+            keys = {key.tobytes() for key in self.fckeys[i:j]}
+        value = None
+        for k in keys:
+            data = self.by_ckey(k)
+            if data is not None:
+                if value is not None or hashlib.md5(data).digest() != k:
+                    raise ValueError("ambiguous or corrupt local content for %d" % fdid)
+                value = data
+        return value
 
 
 def chunks(b):

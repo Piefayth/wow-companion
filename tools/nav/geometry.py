@@ -36,7 +36,7 @@ HALF = 32 * TILE
 
 
 def tiles(storage, wdt):
-    maid = np.frombuffer(dict(chunks(storage.read(wdt)))["MAID"], dtype="<u4").reshape(64, 64, 8)
+    maid = np.frombuffer(dict(chunks(storage.require(wdt)))["MAID"], dtype="<u4").reshape(64, 64, 8)
     return {(tx, ty): (int(maid[ty, tx, 0]), int(maid[ty, tx, 1])) for ty in range(64) for tx in range(64) if maid[ty, tx, 0]}
 
 
@@ -57,7 +57,7 @@ def _m2(b):
     if md is None:
         md = b
     if md[:4] != b"MD20":
-        return np.zeros((0, 3, 3), np.float32)
+        raise ValueError("invalid M2 header")
     nt, ot, nv, ov = struct.unpack_from("<4I", md, 0xD8)
     if nt < 3 or nv < 3:
         return np.zeros((0, 3, 3), np.float32)
@@ -80,15 +80,11 @@ class Models:
         self.storage = storage
         self.kinds = kinds
         self.m2s, self.wmos = {}, {}
-        self.missing = 0
 
     def m2(self, fdid):
         t = self.m2s.get(fdid)
         if t is None:
-            b = self.storage.read(fdid)
-            if b is None:
-                self.missing += 1
-            t = self.m2s[fdid] = _m2(b) if b else np.zeros((0, 3, 3), np.float32)
+            t = self.m2s[fdid] = _m2(self.storage.require(fdid))
         return t
 
     def wmo(self, fdid, doodad_set):
@@ -123,26 +119,20 @@ class Models:
         return w[4:]
 
     def _wmo(self, fdid):
-        b = self.storage.read(fdid)
-        empty = (np.zeros((0, 3, 3), np.float32), [], [], [], np.zeros((0, 3, 3), np.float32), np.zeros(0, np.uint8), np.zeros((0, 2, 3), np.float32))
-        if b is None:
-            self.missing += 1
-            return empty
+        b = self.storage.require(fdid)
         c = {}
         for tag, data in chunks(b):
             c.setdefault(tag, data)
         if "MOHD" not in c:
-            return empty
+            raise ValueError("invalid WMO %d" % fdid)
         n_groups = struct.unpack_from("<I", c["MOHD"], 4)[0]
         named = struct.unpack_from("<H", c["MOHD"], 60)[0] & 0x4  # the groups' liquids are LiquidType rows as written
         gfid = np.frombuffer(c.get("GFID", b""), dtype="<u4")
         parts, wet, wet_kinds, boxes = [], [], [], []
         for g in gfid[:n_groups]:  # the first n are the full-detail groups
-            gb = self.storage.read(int(g)) if g else None
-            if gb is None:
-                if g:
-                    self.missing += 1
+            if not g:
                 continue
+            gb = self.storage.require(int(g))
             t, pool, liquid, box = _group(gb, named)
             if len(t):
                 parts.append(t)
@@ -157,9 +147,9 @@ class Models:
         for i in range(len(modd) // 40):
             name, px, py, pz, qx, qy, qz, qw, scale = struct.unpack_from("<I3f4ff", modd, i * 40)
             defs.append((name & 0xFFFFFF, np.array([px, py, pz], np.float64), _quat(qx, qy, qz, qw), scale))
-        return (np.concatenate(parts) if parts else empty[0], sets, defs, ids,
-                np.concatenate(wet) if wet else empty[4], np.concatenate(wet_kinds) if wet else empty[5],
-                np.concatenate(boxes) if wet else empty[6])
+        return (np.concatenate(parts) if parts else np.empty((0, 3, 3), np.float32), sets, defs, ids,
+                np.concatenate(wet) if wet else np.empty((0, 3, 3), np.float32), np.concatenate(wet_kinds) if wet else np.empty(0, np.uint8),
+                np.concatenate(boxes) if wet else np.empty((0, 2, 3), np.float32))
 
 
 def _pool(d, flags, liquid, named):
@@ -245,9 +235,8 @@ class Tile:
         self.holes = np.zeros((128, 128), bool)
         self.has = np.zeros((16, 16), bool)
         self.liquids = np.zeros((0, 4), np.float32)
-        b = storage.read(root)
         mh2o = None
-        for tag, data in chunks(b) if b else ():
+        for tag, data in chunks(storage.require(root)):
             if tag == "MH2O":
                 mh2o = data
             elif tag == "MCNK":
@@ -268,7 +257,7 @@ class Tile:
         if mh2o:
             self._liquid(mh2o, kinds)
         self.placements = {}  # (kind, the placement's unique ID): (file, position, rotation, scale, doodad set)
-        b = storage.read(obj) if obj else None
+        b = storage.require(obj) if obj else None
         for tag, data in chunks(b) if b else ():
             if tag == "MDDF":
                 for i in range(len(data) // 36):
