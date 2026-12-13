@@ -28,7 +28,8 @@ impl Engine for Codex {
     }
 
     fn start(&self, turn: &mut Turn) -> io::Result<(Command, String)> {
-        let base = format!("{}\n\n{}", fs::read_to_string(turn.rules)?.trim_end(), fs::read_to_string(turn.appended)?);
+        let base = format!("{}\n\nFor each shell tool call, put the purpose in the command itself. {}\n\n{}",
+            fs::read_to_string(turn.rules)?.trim_end(), d::PURPOSE, fs::read_to_string(turn.appended)?);
         let settings = wow_companion_settings::Settings::load();
         let slot = wow_companion_voice::Slot::named(turn.slot);
         let round = turn.round(turn.model.unwrap_or("codex"));
@@ -290,8 +291,13 @@ impl Stream {
 
         let Some(id) = item["id"].as_str() else { return };
         let action = match kind {
-            "commandExecution" if !done || !field("command").is_empty() =>
-                Some((Tool::Command, d::run("", field("command")))),
+            "commandExecution" => {
+                let (purpose, script) = d::annotated(field("command"));
+                if !done || !field("command").is_empty() {
+                    d::command(id, purpose, script, progress);
+                }
+                None
+            }
             "fileChange" => {
                 let mut paths = item["changes"].as_array().into_iter().flatten().filter_map(|v| v["path"].as_str()).peekable();
                 (!done || paths.peek().is_some()).then(|| (Tool::Edit, d::edits(paths)))
@@ -307,7 +313,7 @@ impl Stream {
             _ => None,
         };
         if let Some((tool, label)) = action {
-            progress(Progress::Start { id, tool, label: &label });
+            progress(Progress::Start { id, tool, label: &label, row: None });
         }
         if done {
             let failed = matches!(field("status"), "failed" | "declined") || item["exitCode"].as_i64().is_some_and(|n| n != 0);
@@ -420,6 +426,26 @@ mod tests {
     }
 
     #[test]
+    fn wrapped_commands_keep_their_own_purpose_through_parallel_completion() {
+        let events = [
+            json!({"type":"item/started","item":{"type":"commandExecution","id":"a",
+                "command":"\"C:\\\\Windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command '# Companion: Check the chat layout\npython -I tools/guard.py tools/test_chat.py --token private'"}}),
+            json!({"type":"item/started","item":{"type":"commandExecution","id":"b",
+                "command":"pwsh -NoProfile -Command \"# Companion: Check the changes\r\ngit diff src/agent.rs\""}}),
+            json!({"type":"item/completed","item":{"type":"commandExecution","id":"a","exitCode":1}}),
+            json!({"type":"item/completed","item":{"type":"commandExecution","id":"b","exitCode":0}}),
+        ];
+        let v = crate::agent::progress::replay(Codex.stream(), &events.map(|e| e.to_string()).join("\n"));
+        assert_eq!(v[0].detail, "Check the chat layout");
+        assert_eq!(v[2].detail, v[0].detail);
+        assert_eq!(v[2].caption, "Check the changes");
+        assert_eq!(v[2].tool_event, 3);
+        assert_eq!(v[3].steps[0].label, "git diff agent.rs: Check the changes");
+        assert_eq!(v[3].steps[1].label, "python test_chat.py: Check the chat layout");
+        assert!(!format!("{v:?}").contains("private"));
+    }
+
+    #[test]
     fn rich_items_include_completion_only_edits_and_public_reasoning() {
         let v = crate::agent::progress::replay(Codex.stream(), r#"{"type":"item/started","item":{"id":"1","type":"commandExecution","command":"powershell.exe -Command git status"}}
 {"type":"item/completed","item":{"id":"1","type":"commandExecution","exitCode":0,"aggregatedOutput":"private"}}
@@ -527,6 +553,7 @@ require('readline').createInterface({input:process.stdin}).on('line', line => {
   round = method === 'thread/resume' ? 2 : 1;
   if (round === 2) check.equal(params.threadId, 'thread-1');
   check.ok(params.baseInstructions.includes('setup ' + round));
+  check.ok(params.baseInstructions.includes('# Companion: '));
   check.equal(params.baseInstructions.includes('tools/preview.py'), round === 1);
   check.equal(params.model, 'gpt-6.2-astra');
   const {command,args,env} = params.config.mcp_servers.wow_companion;

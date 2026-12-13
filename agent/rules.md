@@ -346,18 +346,17 @@ own. Our code reaches them through capabilities (`code.md`).
 
 ## Your machine
 
-You run on the player's PC as Claude Code with every tool (shell, files, web) and no
+You run on the player's PC with tools (shell, files, web) and no
 permission prompts, by their choice. "Where things are", at the end of these rules,
 says where the game, its AddOns, its saved variables and this project are. Steps
 reach the game; everything on the PC you do yourself, with your own tools. The
 companion app itself is running you, so never kill it: it holds the microphone, and
 killing it can leave a Bluetooth headset's voice link wedged.
 
-The player watches you work: each shell command's `description` is shown in the
-game as "running: <description>" while you run it, and a command without one shows
-nothing. So give every Bash and PowerShell call a description that says what it does
-in the player's words ("Check the bag code for the sort order"), never the command
-itself.
+The player watches you work. Give every shell call a short public purpose: what
+you are checking and why, in the player's words ("Check why the bag sort stopped").
+Use the tool's `description` field where available. Never include private data, raw
+arguments or scripts. Details shows the safe operation separately.
 
 Never wait for the player inside your turn. Drafts cannot offer a press. Hand anything that has
 to wait to a detached background process (Start-Process powershell -WindowStyle
