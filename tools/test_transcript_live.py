@@ -343,16 +343,16 @@ assert(not live.toggle)
 activity({},0,"First","First")
 collapsed()
 live.toggle:OnClick("LeftButton")
-assert(live.drawer.thought:GetText():find("First") and not live.drawer.stack:IsVisible())
+assert(live.drawer.thought:GetText():find("First") and not live.drawer.track:IsVisible())
 assert(live.drawer.clip.clips and live.drawer.thought:IsVisible())
 assert(t.height==height)
-t.motion:Tick(0.2)
+t.motion:Tick(0.32)
 balanced()
 local opened=t.height
 live.toggle:OnClick("LeftButton")
 t.motion:Tick(0.04)
 assert(t.height>height and t.height<opened)
-t.motion:Tick(0.16)
+t.motion:Tick(0.28)
 activity({a},1,a.label)
 collapsed()
 local toggle=live.toggle
@@ -406,7 +406,7 @@ end
 choose("Show activity details")
 local f=live.drawer
 assert(body.y==y and f:IsVisible() and toggle.label:GetText()=="Hide (3)")
-t.motion:Tick(0.2)
+t.motion:Tick(0.32)
 balanced()
 assert(f.clip.clips and toggle.arrow.rotation==-math.pi/2)
 assert(not f.thought:IsVisible() and line.fs:GetText():find("Planning ||H",1,true))
@@ -436,11 +436,11 @@ assert(t.height>interrupted and t.height<openHeight)
 local reversing=t.height
 toggle:OnClick("LeftButton")
 assert(t.height==reversing)
-t.motion:Tick(0.2)
+t.motion:Tick(0.32)
 assert(not f:IsVisible() and not live.drawer and not t.paper.clips)
 balanced()
 toggle:OnClick("LeftButton")
-t.motion:Tick(0.2)
+t.motion:Tick(0.32)
 local same=step(2,"Same label")
 local initial=f:GetHeight()
 draft(("A longer reply. "):rep(18))
@@ -454,17 +454,17 @@ local middle=f:GetHeight()
 activity({a,same,c,b},0,"Finishing")
 assert(f:GetHeight()==middle and live.drawer==f and line.fs:IsVisible())
 balanced()
-t.motion:Tick(0.15)
+t.motion:Tick(0.28)
 assert(body.bottom==body.extent and f:GetHeight()==f.full and not t.motion.resize)
 draft("draft extended")
 t.motion:Tick(0.2)
 activity({step(2,"New"),a,same,c,b},2,"New")
 assert(not t.motion.roll and f.lines[1]:GetAlpha()<1 and f.lines[2]:GetAlpha()==1)
 assert(f.times[1].point[1]=="BOTTOMRIGHT" and f.times[1].point[3]<f.times[2].point[3])
-t.motion:Tick(0.2)
+t.motion:Tick(0.32)
 activity({same,same,same,same,c,b},2,same.label)
 assert(not t.motion.roll)
-t.motion:Tick(0.2)
+t.motion:Tick(0.32)
 local cap=t.height
 balanced()
 local place=t.Place
@@ -739,7 +739,7 @@ WC.Jobs.Refresh,t.Place,t.Markdown=refresh,place,markdown
 live.toggle:OnClick("LeftButton")
 local opened=live.drawer
 assert(opened and offset==fixed)
-frame(0.2)
+frame(0.32)
 local priorHeight=t.height
 assert(offset==fixed and not t.motion:Sliding())
 WC.Send("JOB_MESSAGE",{kind="progress",slot="",job=10,lead=10,attempt=1,round=0,revision=100,text="line\n|Tliteral"})
@@ -763,10 +763,10 @@ assert(t.height==priorH and stable.y==priorY and inset:IsVisible(), "queued turn
 frame(0.04)
 assert(stable.y<priorY and t.height<priorH and inset:IsVisible())
 assert(math.abs((stable.y-priorY)-(t.height-priorH))<0.001)
-frame(0.2)
+frame(0.28)
 assert(not inset:IsVisible() and offset==t.scroll:GetVerticalScrollRange())
 toggle:OnClick("LeftButton")
-frame(0.2)
+frame(0.32)
 assert(stable.y==priorY and t.height==priorH and inset:IsVisible())
 offset=stable.y+3
 draft(10,102,("More text "):rep(200))
@@ -905,7 +905,7 @@ deliver(final(13,13))
 start(19)
 draft(19,1,"Short")
 t.live.toggle:OnClick("LeftButton")
-frame(0.2)
+frame(0.32)
 offset=t.scroll:GetVerticalScrollRange()
 draft(19,2,("Wrapping reply "):rep(100))
 frame(0.04)
@@ -953,7 +953,7 @@ start(21)
 draft(21,1,"Short")
 local live=t.live
 live.toggle:OnClick("LeftButton")
-frame(0.3)
+frame(0.32)
 local drawer,button=live.drawer,live.toggle
 local before,edge=t.height,live.body.bottom
 local bigger=final(21,16)
@@ -998,6 +998,25 @@ deliver(done)
 assert(t.rows[#t.rows].fs:GetAlpha()==1 and not t.motion.ink[t.rows[#t.rows].fs], "the same reply blinked")
 frame(0.4)
 assert(not t.motion.resize and not t.paper.clips and not t.ink.clips)
+
+-- A spoken follow-up replaces a one-line placeholder while a previous
+-- question is still running. Its wrapped text must reach the actual end.
+start(23)
+draft(23,1,"Working")
+frame(.4)
+for i,delay in ipairs({.3,.04,0}) do
+    local job=23+i
+    WC.Send("JOB_MESSAGE",{kind="progress",slot="",job=job,state="hearing"})
+    frame(delay)
+    if i==3 then offset=t.scroll:GetVerticalScrollRange()-18 end
+    deliver({who="you",text=("A follow-up "):rep(16),job=job,state="queued",n=17+i})
+    for n=1,24 do frame(1/60) end
+    assert(offset==t.scroll:GetVerticalScrollRange(),
+        ("follow-up %d left %.2f clipped"):format(i,t.scroll:GetVerticalScrollRange()-offset))
+    start(job,23)
+    frame(.3)
+    assert(offset==t.scroll:GetVerticalScrollRange(),"pickup lost the last line")
+end
 """
 
 

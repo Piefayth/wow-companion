@@ -19,16 +19,35 @@ function Motion:Finish(fs)
 	self.ink[fs] = nil
 end
 
--- Wheel, bar, pad and navigation all write the actual scroll position.
--- Yield to any of them before painting another frame or following a revision.
+-- The last offset we wrote remains ours when the viewport or range
+-- changes. Wheel, bar, pad and navigation release it by moving away.
+local function following(m)
+	if m.last == nil then return false end
+	local y = m.scroll:GetVerticalScroll()
+	if m.last == y then return true end
+	if y == m.scroll:GetVerticalScrollRange() then
+		m.last = y
+		return true
+	end
+	m.last, m.slide = nil, nil
+	return false
+end
+
 function Motion:Sliding()
-	if self.slide and self.slide.last ~= self.scroll:GetVerticalScroll() then self.slide = nil end
-	return self.slide
+	if self.slide and following(self) then return self.slide end
 end
 
 function Motion:AtEnd()
-	local y = self.scroll:GetVerticalScroll()
-	return self:Sliding() ~= nil or (self.resize and self.resize.last == y) or y >= self.scroll:GetVerticalScrollRange() - 4
+	return following(self) or self.scroll:GetVerticalScroll() >= self.scroll:GetVerticalScrollRange() - 4
+end
+
+-- A ScrollFrame can publish its final range after layout. Reuse the
+-- restore pass; a same-frame edit can still replace it with smooth travel.
+function Motion:RangeChanged()
+	if not self.resize and not self.slide and following(self) then
+		self.slide = { time = 0 }
+		self.content:SetScript("OnUpdate", self.tick)
+	end
 end
 
 local function shade(fs, fade, p)
@@ -51,15 +70,15 @@ end
 
 -- The layout paints both edges at the same progress. Sample ownership
 -- before it changes the range: a range clamp isn't a manual scroll.
-local function resize(s, size, p)
-	local follow = size.last == s:GetVerticalScroll()
+local function resize(m, size, p)
+	local s, follow = m.scroll, following(m)
 	local y = size.paint(p, follow)
 	if follow then
+		-- The interpolated offset is for travel only. Land on the
+		-- ScrollFrame's measured end, not a predicted child height.
 		local range = s:GetVerticalScrollRange()
-		s:SetVerticalScroll(math.min(range, y or range))
-		size.last = s:GetVerticalScroll()
-	else
-		size.last = nil
+		s:SetVerticalScroll(p == 1 and range or math.min(range, y or range))
+		m.last = s:GetVerticalScroll()
 	end
 end
 
@@ -69,7 +88,7 @@ function Motion:StopResize(settle)
 	local size = self.resize
 	if not size then return end
 	self.resize = nil
-	if settle then resize(self.scroll, size, 1) end
+	if settle then resize(self, size, 1) end
 	size.cleanup()
 end
 
@@ -84,7 +103,7 @@ end
 
 function Motion:Repaint()
 	local size = self.resize
-	resize(self.scroll, size, progress(size))
+	resize(self, size, progress(size))
 end
 
 function Motion:Resize(paint, follow, cleanup, size)
@@ -96,9 +115,9 @@ function Motion:Resize(paint, follow, cleanup, size)
 	-- With the other tangent zero, slopes in [0, 3] keep the cubic monotone.
 	local slope = size.travel ~= 0 and (size.velocity or 0) * size.duration / size.travel or 0
 	size.slope = math.min(3, math.max(0, slope))
-	size.last = follow and s:GetVerticalScroll() or nil
+	self.last = follow and s:GetVerticalScroll() or nil
 	self.resize = size
-	resize(s, size, 0)
+	resize(self, size, 0)
 	self.content:SetScript("OnUpdate", self.tick)
 end
 
@@ -107,7 +126,7 @@ function Motion:Tick(dt)
 	if size then
 		size.time = size.time + dt
 		local p = progress(size)
-		if p == 1 then self:StopResize(true) else resize(self.scroll, size, p) end
+		if p == 1 then self:StopResize(true) else resize(self, size, p) end
 	end
 	local m = self:Sliding()
 	if m then
@@ -117,7 +136,7 @@ function Motion:Tick(dt)
 		m.time = m.time + dt
 		local p = m.from and progress(m) or 1
 		s:SetVerticalScroll(p == 1 and goal or m.from + (goal - m.from) * p)
-		m.last = s:GetVerticalScroll()
+		self.last = s:GetVerticalScroll()
 		if p == 1 or goal == m.from then self.slide = nil end
 	end
 	local r = self.roll
@@ -149,13 +168,16 @@ function Motion:Follow(instant)
 	if instant or y >= goal or not s:IsVisible() then
 		s:SetVerticalScroll(goal)
 		y = s:GetVerticalScroll()
-		self.slide = nil
-		if not s:IsVisible() then return end
-	elseif self.slide and self.slide.goal == goal then
+		if not s:IsVisible() then
+			self.slide, self.last = nil, y
+			return
+		end
+	elseif self:Sliding() and self.slide.goal == goal then
 		return
 	end
 	-- Recheck the range next frame. A restore has no travel, even if it grew.
-	self.slide = { from = not instant and y, last = y, time = 0, goal = goal,
+	self.last = y
+	self.slide = { from = not instant and y, time = 0, goal = goal,
 		duration = 0.18, travel = goal - y, slope = 0 }
 	self.content:SetScript("OnUpdate", self.tick)
 end
@@ -193,7 +215,7 @@ end
 function Motion:Reset()
 	self:StopResize(true)
 	self:Roll(nil)
-	self.slide = nil
+	self.slide, self.last = nil, nil
 	for fs in pairs(self.ink) do self:Finish(fs) end
 	self.content:SetScript("OnUpdate", nil)
 end

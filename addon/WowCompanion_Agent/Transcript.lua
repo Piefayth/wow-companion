@@ -507,6 +507,7 @@ local function newTranscript(parent)
 	t.shade:SetAlpha(0.7)
 	t.shade:Hide()
 	t.motion = WC.AnswerMotion(content, scroll)
+	scroll:SetScript("OnScrollRangeChanged", function() t.motion:RangeChanged() end)
 	scroll:EnableMouse(true)
 	scroll:SetScript("OnMouseUp", function(_, button)
 		if button == "RightButton" and WC.Mouse() then WC.Window.Menu() end
@@ -826,7 +827,7 @@ local function commitLayout(t, at, goal, instant, before, tail, band, top, prior
 			t.ink:SetClipsChildren(false)
 			t.draftClip:SetClipsChildren(false)
 			if old then retire(t, old) end
-		end, { duration = old and 0.32, row = last, goal = goal, target = target,
+		end, { duration = (old or depthFrom ~= depthTo) and 0.32, row = last, goal = goal, target = target,
 			top = top, edge = edge, depth = depthTo, pending = pending,
 			travel = goal + pending - from - extra, velocity = active and active.velocity })
 	else
@@ -1063,8 +1064,13 @@ function Transcript:Add(entry)
 	local who, text = entry.who or "claude", entry.text or ""
 	local continued, at, job = entry.continued, entry.at, entry.job
 	local voice = WHO[who]
-	local edit = (continued or not voice) and not self.batching and not self.holding
+	local edit = (continued or not voice or who == "you") and not self.batching and not self.holding
 	if edit then self:Batch(true) end
+	-- Sending starts a fresh follow. Replaying the same entry during
+	-- a conversation switch must leave the saved reading anchor alone.
+	if who == "you" and not continued and self.batching then
+		self.batching.bottom, self.batching.index = true, nil
+	end
 	if not continued then
 		self.code = false
 		if voice then
@@ -1273,13 +1279,11 @@ local function drawer(t, pitch)
 		f.clip:SetPoint("TOPRIGHT", 0, BLEED - STATUS_GAP)
 		f.clip:SetClipsChildren(true)
 		f.thought = note(f.clip, "LEFT")
-		f.thought:SetPoint("TOPLEFT", 0, -BLEED)
-		f.thought:SetPoint("TOPRIGHT", 0, -BLEED)
-		-- Keep the history at its measured size while the clip grows down.
-		f.stack = WC.ChildFrame("Frame", f.clip, true)
-		f.stack:SetPoint("TOPLEFT")
-		f.stack:SetPoint("TOPRIGHT")
-		f.track = WC.ChildFrame("Frame", f.stack, true)
+		f.thought:SetPoint("BOTTOMLEFT", 0, BLEED)
+		f.thought:SetPoint("BOTTOMRIGHT", 0, BLEED)
+		-- Reveal from the bottom. The rising lower edge carries the
+		-- ledger while Chat and the headline descend over it.
+		f.track = WC.ChildFrame("Frame", f.clip, true)
 		f.track:SetPoint("BOTTOMLEFT")
 		f.track:SetHeight(BUFFER * pitch)
 		f.lines, f.times = {}, {}
@@ -1363,7 +1367,7 @@ local function paintDetails(t, live)
 		f.thought:SetText(statusText(0, thought))
 		t.motion:Reveal(f.thought, before)
 	end
-	f.stack:SetShown(shown > 0)
+	f.track:SetShown(shown > 0)
 	local continuing = f.total and f.round == v.round and total >= f.total
 	local added = continuing and total - f.total or total
 	for i, fs in ipairs(f.lines) do
@@ -1401,11 +1405,7 @@ local function paintDetails(t, live)
 	end
 	f.total, f.shown, f.round, f.elapsed = total, shown, v.round, nil
 	helperTimes(live)
-	local full = 2 * STATUS_GAP + math.max(1, shown) * pitch - STEP_GAP
-	if f.full ~= full then
-		f.full = full
-		f.stack:SetHeight(full - 2 * (STATUS_GAP - BLEED))
-	end
+	f.full = 2 * STATUS_GAP + math.max(1, shown) * pitch - STEP_GAP
 end
 
 local function reflow(t, first, at)
