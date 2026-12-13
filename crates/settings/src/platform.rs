@@ -639,7 +639,7 @@ impl Contained {
         total: u64,
         publish: impl FnOnce(&Process, &Contained) -> io::Result<()>,
     ) -> io::Result<(Process, Contained)> {
-        contain::spawn_hidden(command, stdin, stdout, stderr, flags, each, total, publish)
+        contain::spawn_hidden(command, stdin, stdout, stderr, flags, each, total, Some(publish))
     }
 
     /// Reopen the named job only for its verified member. The port is borrowed
@@ -663,6 +663,10 @@ impl Contained {
         contain::terminate(self.job)
     }
 }
+
+/// Run one hidden job with no input. Drain stdout and stderr together even past
+/// the capture limit. Unlike published runs, its descendants die with the job.
+pub use contain::capture;
 
 impl Drop for Contained {
     fn drop(&mut self) {
@@ -713,6 +717,8 @@ mod contain {
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
+        fn CreatePipe(read: *mut isize, write: *mut isize, attributes: *const c_void, size: u32) -> i32;
+        fn WaitForSingleObject(handle: isize, millis: u32) -> u32;
         fn OpenJobObjectW(access: u32, inherit: i32, name: *const u16) -> isize;
         fn IsProcessInJob(process: isize, job: isize, result: *mut i32) -> i32;
         fn CreateJobObjectW(attributes: *const c_void, name: *const u16) -> isize;
@@ -943,6 +949,35 @@ mod contain {
         Ok(unsafe { OwnedHandle::from_raw_handle(out as _) })
     }
 
+    pub fn capture(command: &Command, timeout: std::time::Duration, limit: u64, each: u64, total: u64) -> io::Result<(u32, Vec<u8>)> {
+        use std::{fs::File, io::Read};
+        let input = File::open("NUL")?;
+        let (mut read, write) = unsafe {
+            // Both anonymous handles become owned files immediately on success.
+            let (mut r, mut w) = (0, 0);
+            if CreatePipe(&mut r, &mut w, std::ptr::null(), 0) == 0 { return Err(last("create output pipe")) }
+            (File::from_raw_handle(r as _), File::from_raw_handle(w as _))
+        };
+        let (child, job) = spawn_hidden(command, &input, &write, &write, 0x0800_0000, each, total,
+            None::<fn(&super::Process, &Contained) -> io::Result<()>>)?;
+        drop(write);
+        let drain = std::thread::Builder::new().spawn(move || -> io::Result<_> {
+            let mut bytes = Vec::new();
+            read.by_ref().take(limit).read_to_end(&mut bytes)?;
+            io::copy(&mut read, &mut io::sink())?;
+            Ok(bytes)
+        })?;
+        // SAFETY: child owns the process handle throughout the wait.
+        let status = match unsafe { WaitForSingleObject(child.handle, timeout.as_millis().min(u32::MAX as u128 - 1) as u32) } {
+            0 => child.exit_code().ok_or_else(|| last("tool exit code")),
+            258 => Err(io::Error::new(io::ErrorKind::TimedOut, format!("Tool timed out after {}s", timeout.as_secs()))),
+            _ => Err(last("wait for tool")),
+        };
+        drop(job);
+        let bytes = drain.join().map_err(|_| io::Error::other("tool output reader failed"))??;
+        Ok((status?, bytes))
+    }
+
     pub fn spawn_hidden(
         command: &Command,
         stdin: &std::fs::File,
@@ -951,7 +986,7 @@ mod contain {
         flags: u32,
         each: u64,
         total: u64,
-        publish: impl FnOnce(&super::Process, &Contained) -> io::Result<()>,
+        publish: Option<impl FnOnce(&super::Process, &Contained) -> io::Result<()>>,
     ) -> io::Result<(super::Process, Contained)> {
         use std::os::windows::ffi::OsStrExt;
         // SAFETY: every Win32 handle created here is either owned by the returned Contained
@@ -1045,13 +1080,17 @@ mod contain {
             let mut process = super::Process { handle: pi.h_process, pid: pi.dw_process_id, started: 0 };
             let launch = (|| {
                 process.started = super::imp::creation(process.handle)?;
-                let mut lent = 0;
-                if DuplicateHandle(GetCurrentProcess(), port, process.handle, &mut lent, 0, 0, DUPLICATE_SAME_ACCESS) == 0 {
-                    return Err(last("lend completion port"));
+                let scoped = publish.is_none();
+                if let Some(publish) = publish {
+                    let mut lent = 0;
+                    if DuplicateHandle(GetCurrentProcess(), port, process.handle, &mut lent, 0, 0, DUPLICATE_SAME_ACCESS) == 0 {
+                        return Err(last("lend completion port"));
+                    }
+                    tree.lent.1 = lent as u64;
+                    publish(&process, &tree)?;
                 }
-                tree.lent.1 = lent as u64;
-                publish(&process, &tree)?;
                 match ResumeThread(pi.h_thread) {
+                    1 if scoped => Ok(()),
                     1 => {
                         // A named job becomes unreachable when its last handle
                         // closes. Keep its name alive across handover without
@@ -1135,6 +1174,10 @@ mod contain {
     use super::Contained;
     use std::{io, process::Command};
 
+    pub fn capture(_: &Command, _: std::time::Duration, _: u64, _: u64, _: u64) -> io::Result<(u32, Vec<u8>)> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
     pub fn spawn_hidden(
         _command: &Command,
         _stdin: &std::fs::File,
@@ -1143,7 +1186,7 @@ mod contain {
         _flags: u32,
         _each: u64,
         _total: u64,
-        _publish: impl FnOnce(&super::Process, &Contained) -> io::Result<()>,
+        _publish: Option<impl FnOnce(&super::Process, &Contained) -> io::Result<()>>,
     ) -> io::Result<(super::Process, Contained)> {
         Err(io::Error::new(io::ErrorKind::Unsupported, "not supported on this platform yet (Windows only for now)"))
     }

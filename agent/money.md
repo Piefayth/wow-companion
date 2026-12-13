@@ -17,12 +17,11 @@ saying when it is new to them and the numbers behind it hold.
   holds here is for Forever's data to say. Forever changed recipes, drops, vendors and
   cooldowns; its own tables, houses and the player's records test each idea (a guide's
   "curing the salt loses gold" counted one hide where the craft makes two).
-- **The money journal** (`python -I tools/guard.py tools/journal.py show --of money`, its docstring has
-  the commands) is what every conversation has learned about making gold: each idea a
+- **The money journal** (`journal_query` with `show` and `of:"money"`) is what every conversation has learned about making gold: each idea a
   belief with its rival explanations and the evidence, the questions that would settle it,
   predictions the scans settle. Read it before a money question; put what you test there, refuted ideas
   too (retired, with why). A trading conversation's own journal is readable the same way
-  (`--of <its key>`).
+  (its key in `of`).
 - **A broad question takes thinking time** (ways to make gold, a plan across characters):
   `ponder`, rules.md's "Your machine".
 
@@ -111,11 +110,11 @@ Each sample identifies its method, conditions, source and denominator.
 
 ## Farms
 
-A farm is worth what its goods fetch at the house; `tools/farm.py` reads both ends (its
+A farm is worth what its goods fetch at the house; `economy_plan` with `farm` reads both ends (`tools/farm.py`'s
 docstring says what it reads and how a figure is made). Rates come from the player's own
 loot record and other players' on Forever (EG Link) counted together, every corpse with a
 known result; a row says how many corpses its figure rests on and marks fewer than 20 as few.
-Name the character (`--character`): its learned gathering professions determine which
+Name the character (`character`): its learned gathering professions determine which
 per-gather means are already in the kill total. Don't add them again. The estimate assumes
 sufficient skill; a creature's Mining or Herbalism needs a matched cast, not just a spell tag.
 

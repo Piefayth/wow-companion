@@ -640,7 +640,7 @@ fn valid(kind: &str) -> io::Result<()> {
     if KINDS.contains(&kind) { Ok(()) } else { Err(io::Error::other("Unknown Compendium kind")) }
 }
 
-pub(crate) fn lookup(args: Fields) -> io::Result<Value> {
+pub(crate) fn lookup(args: Fields) -> io::Result<impl FnOnce() -> io::Result<String>> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Lookup {
@@ -652,10 +652,10 @@ pub(crate) fn lookup(args: Fields) -> io::Result<Value> {
     if id == 0 {
         return Err(io::Error::other("Expected a positive id"));
     }
-    book()?.lookup(&kind, id)
+    Ok(move || Ok(book()?.lookup(&kind, id)?.to_string()))
 }
 
-pub(crate) fn search(args: Fields) -> io::Result<Value> {
+pub(crate) fn search(args: Fields) -> io::Result<impl FnOnce() -> io::Result<String>> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Search {
@@ -671,5 +671,5 @@ pub(crate) fn search(args: Fields) -> io::Result<Value> {
     if query.trim().is_empty() || !(1..=40).contains(&limit) {
         return Err(io::Error::other("Expected a query and a limit from 1 to 40"));
     }
-    Ok(book()?.search(&query, kind.as_deref(), limit))
+    Ok(move || Ok(book()?.search(&query, kind.as_deref(), limit).to_string()))
 }

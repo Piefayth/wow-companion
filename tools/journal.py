@@ -7,7 +7,7 @@ outcome. Every change is one entry, kept with when and why: the file is never re
 by hand.
 
     python -I tools/guard.py tools/journal.py show [--of <journal>]           the journal as it stands, its due predictions
-                                                               scored first, each belief with its newest four
+                                                               scored in memory, each belief with its newest four
                                                                pieces of evidence (--of: by default the
                                                                conversation the agent runs as)
     python -I tools/guard.py tools/journal.py evidence B3                     a belief's every piece of evidence and change
@@ -21,7 +21,7 @@ by hand.
     python -I tools/guard.py tools/journal.py predict B3 --claim "<claim>" --p 0.7 --hours 24 [--why "..."]
     python -I tools/guard.py tools/journal.py withdraw P4 --why "..."          a prediction made in error, before it is due
                                                                (kept, shown as withdrawn, never scored)
-    python -I tools/guard.py tools/journal.py resolve                         score every prediction due
+    python -I tools/guard.py tools/journal.py resolve                         save scores due and show the journal
     python -I tools/guard.py tools/journal.py brief "<text>"                  what the last thinking left for next time
 
 A belief keeps several explanations with their probabilities (summing to 1), not one
@@ -164,11 +164,10 @@ def settle(claim, made, by, scan_list, record):
     return value, True
 
 
-def resolve(of, record=None):
+def score(j, record=None):
     """Scores every prediction due; `sold` against `record` (the trade record's events), by default
     every character's in the Market save, and none in a replay (WC_MARKET_AS_OF): the save is not of
     that moment."""
-    j = load(of)
     due = [(k, p) for k, p in j["predictions"].items()
            if p.get("outcome") is None and not p.get("void") and not p.get("withdrawn") and p["by"] <= scans.now()]
     if not due:
@@ -195,7 +194,14 @@ def resolve(of, record=None):
         p.update(outcome=happened, value=round(value, 1), resolved=scans.now(),
                  brier=round((p["p"] - (1 if happened else 0)) ** 2, 4))
         print(f"{key} {p['claim']}: {said(kind, value)} -> {'true' if happened else 'false'} (said {p['p']:.0%}; Brier {p['brier']})")
-    save(of, j)
+    return True
+
+
+def resolve(of, record=None):
+    j = load(of)
+    if score(j, record):
+        save(of, j)
+    display(of, j)
 
 
 # Reading -----------------------------------------------------------------------
@@ -221,10 +227,16 @@ def calibration(j):
 
 
 def show(of, record=None):
-    resolve(of, record)
     j = load(of)
+    score(j, record)
+    display(of, j)
+
+
+def display(of, j):
     when = lambda t: time.strftime("%m-%d %H:%M", time.localtime(t))
-    out = [f"Journal ({path(of)})"]
+    if scans.AS_OF:
+        print(f"A replay as of {when(scans.AS_OF)}: the scans up to then.")
+    out = [f"Journal ({of})"]
     if j.get("brief"):
         out.append(f"Brief from {when(j['brief']['at'])}: {j['brief']['text']}")
     out.append("Beliefs:")
@@ -241,7 +253,7 @@ def show(of, record=None):
         for e in b["evidence"][-4:]:
             out.append(f"     evidence: {e}")
         if len(b["evidence"]) > 4:
-            out.append(f"     ({len(b['evidence']) - 4} older: journal.py evidence {k})")
+            out.append(f"     ({len(b['evidence']) - 4} older: journal_query evidence, subject {k})")
         if b["history"]:
             h = b["history"][-1]
             out.append(f"     last changed {when(h['at'])}: {h['why']}")

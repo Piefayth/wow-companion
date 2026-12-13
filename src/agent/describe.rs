@@ -83,6 +83,13 @@ pub(super) fn mcp(server: &str, tool: &str) -> String {
         Some(Draft(super::draft::Chat)) => "Updating live draft".into(),
         Some(Lookup) => "Looking up Compendium".into(),
         Some(Search) => "Searching Compendium".into(),
+        Some(Item) => "Checking item stats".into(),
+        Some(Harvest) => "Checking player records".into(),
+        Some(Recipe) => "Checking recipes".into(),
+        Some(Combat) => "Checking combat log".into(),
+        Some(Market) => "Checking market prices".into(),
+        Some(Economy) => "Calculating economy plan".into(),
+        Some(Journal) => "Checking research journal".into(),
         None => other(&format!("{server} / {tool}")),
     }
 }
@@ -258,6 +265,13 @@ mod tests {
         assert_eq!(mcp("wow_companion", "compendium_search"), "Searching Compendium");
         assert_eq!(mcp("wow_companion", "panel_draft"), "Updating live panel");
         assert_eq!(mcp("wow_companion", "chat_draft"), "Updating live draft");
+        assert_eq!(mcp("wow_companion", "item_info"), "Checking item stats");
+        assert_eq!(mcp("wow_companion", "harvest_query"), "Checking player records");
+        assert_eq!(mcp("wow_companion", "recipe_lookup"), "Checking recipes");
+        assert_eq!(mcp("wow_companion", "creature_combat"), "Checking combat log");
+        assert_eq!(mcp("wow_companion", "market_query"), "Checking market prices");
+        assert_eq!(mcp("wow_companion", "economy_plan"), "Calculating economy plan");
+        assert_eq!(mcp("wow_companion", "journal_query"), "Checking research journal");
         assert_eq!(mcp("other", "chat_draft"), "Using other / chat draft");
     }
 }

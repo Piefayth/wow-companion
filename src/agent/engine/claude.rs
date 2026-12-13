@@ -30,8 +30,10 @@ impl Engine for Claude {
 
     fn start(&self, turn: &mut Turn) -> io::Result<(Command, String)> {
         let mut cmd = command_of(&wow_companion_settings::platform::claude()?, turn.folder, turn.exe, turn.launch.is_some())?;
+        let model = turn.model.unwrap_or(DEFAULT_MODEL);
+        let round = turn.round(model);
         let path = turn.folder.join("mcp.json");
-        std::fs::write(&path, serde_json::json!({"mcpServers":turn.servers()}).to_string())?;
+        std::fs::write(&path, serde_json::json!({"mcpServers":turn.servers(&round)}).to_string())?;
         cmd.arg("--mcp-config").arg(path);
         if let Some(thread) = turn.state.thread.as_deref() {
             cmd.args(["--resume", thread]);
@@ -39,7 +41,6 @@ impl Engine for Claude {
         // A resumed conversation otherwise keeps the system prompt it began with.
         cmd.arg("--system-prompt-file").arg(turn.rules).args(["--system-prompt-snapshot", "off"])
             .arg("--append-system-prompt-file").arg(turn.appended);
-        let model = turn.model.unwrap_or(DEFAULT_MODEL);
         let limits = ["--model", model, "--max-turns", turn.turns];
         let formats = ["--output-format", "stream-json", "--verbose", "--input-format", "stream-json"];
         // Keep the CLI invocation order for each kind of round.
@@ -49,7 +50,7 @@ impl Engine for Claude {
             // Across 22 replayed requests medium matched high at 48 s vs 86 s median.
             cmd.args(["--effort", "medium"]).args(formats).args(limits);
         }
-        cmd.env(ROUND_ENV, format!("{} {model}", if turn.thinking { "thinking" } else { "turn" }));
+        cmd.env(ROUND_ENV, round);
         Ok((cmd, claude_input(turn.message)))
     }
 
@@ -208,6 +209,7 @@ check.ok(args.includes('--mcp-config'));
   check.equal(command, process.env.WOW_COMPANION_EXE);
   check.deepEqual(argv, ['mcp']);
   check.equal(env.WOW_COMPANION_SLOT, process.env.WOW_COMPANION_SLOT);
+  check.equal(env.WOW_COMPANION_ROUND, process.env.WOW_COMPANION_ROUND);
   check.equal(env.WOW_COMPANION_LAUNCH, process.env.WOW_COMPANION_LAUNCH);
   check.equal(!!env.WOW_COMPANION_LAUNCH, value('--effort') !== 'high');
 }

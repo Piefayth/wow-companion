@@ -1,6 +1,6 @@
 # Profession plans
 
-Sections: recipes from the game; the tool first (plan.py); the gate; the shape; facts
+Sections: recipes from the game; the tool first (economy_plan); the gate; the shape; facts
 from the game; materials (where leather comes from, writs, Favor).
 
 Read before any profession plan (leatherworking first, any craft).
@@ -22,17 +22,17 @@ Count materials as `agent/bags.md` says.
 
 **Where a recipe comes from is in the game, never asked of the player and never guessed.**
 Two kinds of fact, two sources:
-- **What the client holds: `python -I tools/guard.py tools/recipes.py`** (the game's own tables for this
-  exact build, with the server's changes to its items): `recipe <spell|name>` gives the reagents,
+- **What the client holds: `recipe_lookup`** (the game's own tables for this
+  exact build, with the server's changes to its items): `recipe` with a spell ID or name gives the reagents,
   colour ranks, what it makes and **the item that teaches it, with its skill need and bind, or
-  that no item does**; `item <id|name>` what an item teaches or casts; `gamedata.py table <Table>
+  that no item does**; `item` with an ID or name what an item teaches or casts; `gamedata.py table <Table>
   col=value` any table. Read it first, always: it is the truth, and it is complete.
 - **What only the server knows (who trains, sells or drops it):** what was seen.
   `WC.Use('itemSource').sources(patternID)` (the Compendium's sellers, method-specific loot samples, listed quest rewards
-  and recipes, each with its evidence source), Harvest's journal, by npc ID (`python -I tools/guard.py tools/harvest.py
-  trainers [npc|spell]`: every trainer the player opened, what it listed; `vendors
-  [npc|item]`: every vendor opened, each item's price, stack, stock and extended costs such
-  as Merchant's Favor; `recipes.py recipe` and `item` show them too), the auction scans (a
+  and recipes, each with its evidence source), Harvest's journal, by npc ID (`harvest_query`
+  with `trainers` and NPC or spell IDs: every trainer the player opened, what it listed; `vendors`
+  with NPC or item IDs: every vendor opened, each item's price, stack, stock and extended costs such
+  as Merchant's Favor; `recipe_lookup` with `recipe` and `item` show them too), the auction scans (a
   bindless pattern listed there is bought there), Wowhead's Forever data where it reads.
   `status=nosource` means only that nothing was recorded, **never that a trainer teaches
   it**. A craft no item teaches is a trainer's, but which trainer is known only from the
@@ -41,16 +41,16 @@ Two kinds of fact, two sources:
   the name, faction and places (map, x, y); its page in the Compendium the title (the
   trainer's rank).
 
-## The tool first: `python -I tools/guard.py tools/plan.py`
+## The tool first: `economy_plan`
 
-`python -I tools/guard.py tools/plan.py <skill line> <target> "<goal craft>" ... --plan "<name>" [--after "<plan>"]
---errands <file>` works the whole plan from the game, live (skill, recipes known,
+`leveling_plan` with `skill`, `target` and optional `goals` works the whole plan from the game, live (skill, recipes known,
 bags + bank + worn, Favor, gold, the journal's vendor prices and Favor per hand-in,
 stations, the crates' bundles), the game's tables and the
 newest scan of the house played: the levelling recipe by expected net cost per point with its
 runners-up, crafts by chance (bought for 9 runs in 10), patterns and their Favor,
-the cheapest crate per Favor, every buy less what is held, in order. `--errands`
-writes the Lua that adds it; send it with `strip --send` and read every line back
+the cheapest crate per Favor, every buy less what is held, in order. To write the Lua that adds errands, use
+`python -I tools/guard.py tools/plan.py <skill line> <target> "<goal craft>" ... --plan "<name>" [--after "<plan>"] --errands <file>`.
+Send it with `strip --send` and read every line back
 (a refusal is printed). Run it for any plan; when it cannot answer something,
 it says what is missing: fix the tool or the log, never hand-plan around it.
 
@@ -63,7 +63,7 @@ bags + bank, Favor, gold. Every line must hold.
 1. **Order is the player's priority.** The plan they asked for first, or said
    comes first, lists first: a plan made later that waits on it has `after=`.
 2. **Every craft can be made when it comes.** Its recipe is known, or learned by
-   an earlier step, and the skill to learn it (gamedata.py `recipe`) is reached
+   an earlier step, and the skill to learn it (`recipe_lookup` with `recipe`) is reached
    by an earlier step. A goal craft above their skill means a levelling step
    before it.
 3. **Levelling is counted by chance, never one point per craft.** Chance =
@@ -74,7 +74,7 @@ bags + bank, Favor, gold. Every line must hold.
    winner and the runner-up said.
 5. **Every material is covered** by what the state holds then, or a step before.
 6. **Every currency is costed.** Favor needed = patterns x price from
-   the journal (`tools/harvest.py vendors`); the crates that earn it are steps before.
+   the journal (`harvest_query` with `vendors`); the crates that earn it are steps before.
 7. **A purchase ticks one step.** Two plans buying the same item each need their
    own count.
 8. **Every place is `{npc=id}` or `{nearest=kind}`**, never coordinates.
@@ -100,25 +100,25 @@ bags + bank, Favor, gold. Every line must hold.
 ## Facts from the game, never from the player
 - Recipes: `C_TradeSkillUI.GetRecipeSchematic(spell)` works with the window shut.
   `GetRecipeInfo` gives learned=false and colour 0 for everything while the window is
-  shut: colours need it open, or the grey rank of the game's tables (`recipes.py recipe`).
-- Pattern sources: `recipes.py recipe` names the pattern item, then
+  shut: colours need it open, or the grey rank of the game's tables (`recipe_lookup` with `recipe`).
+- Pattern sources: `recipe_lookup` with `recipe` names the pattern item, then
   `WC.Use('itemSource').sources(item)`.
   **Some vendors sell for Merchant's Favor, not a gold cost** (the
-  extended cost is in `harvest.py vendors`), and some items need reputation with the
+  extended cost is in `harvest_query` with `vendors`), and some items need reputation with the
   vendor's faction: read that need (the merchant window, or the player at the vendor)
   before any step buys one. Favor comes from crates; reputation only from writs.
 - **A trainer recipe: which trainer is the game's word, never a guess.**
   "No pattern item" only says no item teaches it; it does not say a trainer does,
   or which. Harvest records every trainer the player
-  opens (`tools/harvest.py trainers`: each service's spell, cost, level and skill need,
+  opens (`harvest_query` with `trainers`: each service's spell, cost, level and skill need,
   and whether a filter hid rows); read that, or ask them to open the trainer, before
   naming one. NPC titles give the rank (Journeyman, Expert, Artisan, Master), and a
-  title is not what a trainer teaches. `tools/recipes.py recipe` names the item that
+  title is not what a trainer teaches. `recipe_lookup` with `recipe` names the item that
   teaches a craft: run it before naming any source.
 - **A trainer's number is the skill to learn a recipe, not where it stops giving
-  points.** Judge a trainer's list by each recipe's grey rank (`recipes.py recipe`),
+  points.** Judge a trainer's list by each recipe's grey rank (`recipe_lookup` with `recipe`),
   never its learn rank.
-- Find a recipe's spell by its output in the game's tables (`recipes.py recipe <name>`),
+- Find a recipe's spell by its output in the game's tables (`recipe_lookup` with `recipe`),
   never by an id remembered from earlier.
 
 ## Materials
@@ -139,4 +139,4 @@ bags + bank, Favor, gold. Every line must hold.
   is in no data we can read (Wowhead shows the currency with
   no count): fan sites from the beta say white 5/10/15, green 10/20/30
   (Apprentice/Journeyman/Expert), Artisan unknown. Harvest records each hand-in's
-  Favor (`tools/harvest.py handins`): read it before costing Favor.
+  Favor (`harvest_query` with `handins`): read it before costing Favor.

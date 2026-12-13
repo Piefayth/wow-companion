@@ -1,6 +1,6 @@
 """Look up a Forever item: what the client knows and, separately, what players have seen.
 
-    python -I tools/guard.py tools/items.py <item id | name> ...            state, stats, damage, set, effects, provenance,
+    python -I tools/guard.py tools/items.py [--] <item id | name> ...       state, stats, damage, set, effects, provenance,
                                                                             the quests asking for it and rewarding it
     python -I tools/guard.py tools/items.py compare <cur...> -- <prop...>   compare 1+ worn items vs 1+ candidate items with deltas
     python -I tools/guard.py tools/items.py bake                            rebuild separate availability evidence from saved observations
@@ -157,7 +157,7 @@ def main(argv):
             print(i)
         return
     print(head)
-    for q in argv:
+    for q in argv[1:] if argv[0] == "--" else argv:
         hits = [int(q)] if q.isdigit() else named(q)
         if not hits:
             print("%s: no item by that name in the client's tables or the cache" % q)

@@ -2,12 +2,12 @@
 and sort.
 
     python -I tools/guard.py tools/crafts.py [house] [--skill NAME] [--rank LO-HI] [--min-demand N] [--known]
-                              [--sort COLUMN]
+                              [--sort COLUMN] [--stdout]
 
-Writes every craft to a file, one row each, tab-separated (its path printed), then prints
+Unless --stdout, writes every craft to a tab-separated file (its path printed). Prints
 the rows the filters keep, all of them, sorted by --sort (numbers highest first, blanks
-last; else by skill and rank). With no filter it prints only the file's path and columns.
-  --skill      a profession (Leatherworking), or "item" for crafts made by using an item that
+last; else by skill and rank). With no filter, --stdout prints all rows.
+  --skill      a profession by name or ID, or "item" for crafts made by using an item that
                needs no skill
   --rank       learn rank (else yellow) from LO to HI
   --min-demand the product's filled_day + cheap_day at least N
@@ -200,8 +200,8 @@ def row_of(c, book, dem, covered, shops, trainers, cut):
 def main(argv):
     flags, args, it = {}, [], iter(argv)
     for a in it:
-        if a == "--known":
-            flags["known"] = True
+        if a in ("--known", "--stdout"):
+            flags[a[2:]] = True
         elif a.startswith("--"):
             flags[a[2:]] = next(it, None)
         else:
@@ -213,19 +213,21 @@ def main(argv):
         print("in game: " + who)
         for r in table:
             r["known"] = int(("i" + r["used"] if r["used"] else r["spell"]) in have)
-    path = os.path.join(os.path.dirname(market.MARKET), "crafts-%s-%d.tsv" % (house.lower(), newest["taken"]))
-    with open(path, "w", encoding="utf-8", newline="\n") as f:
-        f.write("\t".join(COLUMNS) + "\n")
-        for r in table:
-            f.write("\t".join("" if r.get(k) is None else str(r[k]) for k in COLUMNS) + "\n")
     print("%s: newest scan %.1f h old; demand from %.1f h of Blizzard's snapshot pairs (the last %d h); cut %d%%"
           % (house, (time.time() - newest["taken"]) / 3600, covered, HOURS, round(market.CUT.get(house, 0.05) * 100)))
     print("Historical replacement costs. Projected margins assume all output sells, before deposit losses.")
-    print("   %d crafts, one row each: %s" % (len(table), path))
-    print("   columns: " + ", ".join(COLUMNS))
+    if "stdout" not in flags:
+        path = os.path.join(os.path.dirname(market.MARKET), "crafts-%s-%d.tsv" % (house.lower(), newest["taken"]))
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write("\t".join(COLUMNS) + "\n")
+            for r in table:
+                f.write("\t".join("" if r.get(k) is None else str(r[k]) for k in COLUMNS) + "\n")
+        print("   %d crafts, one row each: %s" % (len(table), path))
+        print("   columns: " + ", ".join(COLUMNS))
     keep = table
     if flags.get("skill"):
-        keep = [r for r in keep if r["skill"].lower() == flags["skill"].lower()]
+        skill = recipes.SKILLS.get(flags["skill"], flags["skill"]).lower()
+        keep = [r for r in keep if r["skill"].lower() == skill]
     if flags.get("rank"):
         lo, hi = (int(x) for x in flags["rank"].split("-"))
         keep = [r for r in keep if lo <= (r["learn"] or r["yellow"] or 0) <= hi]
@@ -233,7 +235,7 @@ def main(argv):
         keep = [r for r in keep if (r.get("filled_day") or 0) + (r.get("cheap_day") or 0) >= float(flags["min-demand"])]
     if "known" in flags:
         keep = [r for r in keep if r["known"]]
-    if keep is table and "sort" not in flags:
+    if keep is table and "sort" not in flags and "stdout" not in flags:
         return
     col = flags.get("sort")
     if col:

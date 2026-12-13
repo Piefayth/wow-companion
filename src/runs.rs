@@ -37,10 +37,10 @@ const LOOK: Duration = Duration::from_millis(100);
 
 /// One process of a run at most (tools/guard.py's PROCESS_GB, a Python tool's
 /// own limit), so one runaway leaves the agent itself room.
-const EACH_GB: u64 = 4;
+pub(crate) const EACH_GB: u64 = 4;
 /// A run's whole tree at most: the agent (about 2 GB in a long session) and the
 /// largest tool it runs.
-const TOTAL_GB: u64 = 6;
+pub(crate) const TOTAL_GB: u64 = 6;
 /// Failed runs kept in `runs\failed\`, the newest.
 const KEPT_FAILED: usize = 20;
 

@@ -13,10 +13,8 @@ scan and compares each house's last two:
   python -I tools/guard.py tools/market.py dips [house]         stackable goods listed now well under
                                                 their 48 h floor, with buyers: what is
                                                 listed under the line, its cost, the median
-  python -I tools/guard.py tools/market.py visit [conversation]   what a visit opens from: its predictions
-                                                due, scored; the conversation's journal
-  python -I tools/guard.py tools/market.py board [house]        every item in the newest scan, one row
-                                                each (gear: each version), written to a file (its path printed):
+  python -I tools/guard.py tools/market.py board [house] [--stdout]   every item in the newest scan, one row
+                                                each (gear: each version), to a file or stdout:
                                                 floor now, over 48 h and 7 days, units
                                                 listed, buyers a day, gold a day
   python -I tools/guard.py tools/market.py history <id|name> ... [--house H]   one item over the last
@@ -37,14 +35,13 @@ first asks for them.
 import os
 import sys
 import time
+from contextlib import nullcontext
 from collections import defaultdict
 
-# journal.py and game.py beside it, under -I too (which leaves the script's folder off the path)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import auctions  # noqa: E402
 import game  # noqa: E402
 import itemdb  # noqa: E402
-import journal  # noqa: E402
 from scan_math import (  # noqa: E402,F401
     CUT,
     DIP,
@@ -187,7 +184,7 @@ BOARD = ("item", "version", "name", "stacks", "floor_copper", "median48_copper",
          "dear_day", "alone_day", "bc_mean_copper", "bc_median_copper")
 
 
-def board(house=None):
+def board(house=None, stdout=False):
     """One row per good in the newest scan (`goods`: a weapon or armour one row per
     version, its bonuses, from the scans marked with them; before those, its versions
     are one row), tab-separated, its money in copper, each column of it saying so
@@ -223,7 +220,10 @@ def board(house=None):
     hid = auctions.house_of(house)
     api, api_hours = auctions.demand(hid, 24) if hid else ({}, 0)
     path = os.path.join(os.path.dirname(MARKET), f"board-{house.lower()}-{last['taken']}.tsv")
-    with open(path, "w", encoding="utf-8", newline="\n") as f:
+    print(f"{house}: newest scan {(now() - last['taken']) / 3600:.1f} h old; {len(week)} scans in 7 days, "
+          f"{len(pairs)} pairs covering {hours:.1f} h of the last 48 h (the buyers come from those)")
+    print(f"   {', '.join(auctions.DEMAND_COLUMNS)}: Blizzard's data, {api_hours:.1f} h of the last 24 in pairs under 2 h")
+    with nullcontext(sys.stdout) if stdout else open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write("\t".join(BOARD) + "\n")
         for item, rows in goods(last).items():
             lv = levels(rows)
@@ -244,11 +244,9 @@ def board(house=None):
                    *("" if x is None else x for x in auctions.demand_row(
                        api.get(item[0] if isinstance(item, tuple) else item), api_hours).values()))
             f.write("\t".join(str(x) for x in row) + "\n")
-    print(f"{house}: newest scan {(now() - last['taken']) / 3600:.1f} h old; {len(week)} scans in 7 days, "
-          f"{len(pairs)} pairs covering {hours:.1f} h of the last 48 h (the buyers come from those)")
-    print(f"   {len(goods(last))} goods, one row each: {path}")
-    print(f"   {', '.join(auctions.DEMAND_COLUMNS)}: Blizzard's data, {api_hours:.1f} h of the last 24 in pairs under 2 h")
-    print("   columns: " + ", ".join(BOARD))
+    if not stdout:
+        print(f"   {len(goods(last))} goods, one row each: {path}")
+        print("   columns: " + ", ".join(BOARD))
 
 
 def history(wanted, house=None, last=30):
@@ -292,19 +290,7 @@ def history(wanted, house=None, last=30):
             got = auctions.demand_row(api.get(item), api_hours)
             print(f"   Blizzard's data, last 24 h ({api_hours:.1f} h in pairs under 2 h): "
                   + ", ".join(f"{k[:-len('_copper')]} {game.money(v)} each" if k.endswith("_copper") and v is not None
-                              else f"{k} {v}" for k, v in got.items()) + f" (python -I tools/guard.py tools/auctions.py gone {item})")
-
-
-def visit(of=None):
-    """What a visit opens from, for the trading conversation's wake: its predictions now due,
-    scored against the scans and the trade record (tools/journal.py), and the conversation's own
-    journal. Nothing here picks what to look at next: the tools are there to run."""
-    of = of or os.environ.get("WOW_COMPANION_SLOT")
-    if not of:
-        sys.exit("visit whose journal? name the conversation (visit <conversation>), or run it in one")
-    if AS_OF:
-        print(f"A replay as of {time.strftime('%m-%d %H:%M', time.localtime(AS_OF))}: the scans up to then.")
-    journal.show(of)
+                              else f"{k} {v}" for k, v in got.items()) + f" (market_query gone, item {item})")
 
 
 if __name__ == "__main__":
@@ -320,9 +306,7 @@ if __name__ == "__main__":
         rest = args[1:]
         dips(rest[0] if rest else None)
     elif args[:1] == ["board"]:
-        board(args[1] if len(args) > 1 else None)
-    elif args[:1] == ["visit"]:
-        visit(*args[1:2])
+        board(next((a for a in args[1:] if a != "--stdout"), None), "--stdout" in args)
     elif args[:1] == ["history"] and len(args) > 1:
         rest = args[1:]
         house = rest[rest.index("--house") + 1] if "--house" in rest else None

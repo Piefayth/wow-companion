@@ -85,9 +85,14 @@ pub(super) struct Turn<'a> {
 }
 
 impl Turn<'_> {
-    fn servers(&self) -> Value {
+    fn round(&self, model: &str) -> String {
+        format!("{} {model}", if self.thinking { "thinking" } else { "turn" })
+    }
+
+    fn servers(&self, round: &str) -> Value {
         let mut env = serde_json::json!({
             (wow_companion_settings::AGENT_SLOT):self.slot,
+            (super::ROUND_ENV):round,
             (wow_companion_settings::SOURCE_EXE):self.source,
             "LOCALAPPDATA":std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
         });

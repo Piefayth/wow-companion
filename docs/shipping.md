@@ -207,7 +207,7 @@ and their DLLs, and the empty folders player/ and models/.
 - tools/shot.ps1
 - tools/taint_audit.py
 
-## Source (107)
+## Source (108)
 
 - Cargo.lock
 - Cargo.toml
@@ -294,6 +294,7 @@ and their DLLs, and the empty folders player/ and models/.
 - src/main.rs
 - src/market.rs
 - src/mcp.rs
+- src/mcp/python.rs
 - src/message.rs
 - src/modules.rs
 - src/requests.rs

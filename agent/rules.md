@@ -32,14 +32,27 @@ with its sections; read the whole file, not its first lines.
 
 ## Tools: what answers which question
 
-Python from the repo root, `python -I tools/guard.py <name>.py`; the docstring at the top of each
-tool's file gives the rest of its usage. Each holds data or corrections you cannot
-rebuild by hand, and its output says what it leaves out. The money tools (prices, demand,
-crafts, farms, the game's tables) give facts to think from: read past their first screen,
-and for a question none of them asks, write your own analysis on the same data (their
-functions import: `market.scans()`, `auctions.demand()`, `gamedata.crafts()`, `crafts.row_of()`).
-What the player holds, their trade record, the channel's audit and checking addon Lua are
-answered by their tool below.
+Use the companion's MCP tools first. Each carries Forever corrections. Check the limits in its answer.
+- `item_info` looks up `items` by name or ID, or compares `current` and `proposed` sets of gear.
+- `harvest_query` reads player records. For `quest` give a title or ID in `query`, or several `ids`. Add `blizzard:true` for published requirements.
+- `recipe_lookup` finds a `recipe`, what `uses` or `makes` an item, or an `item`'s spells, requirements and vendors.
+- `creature_combat` reads observed health, casts and auras by creature ID or name from the combat log.
+- `market_query` reads the house `board`, item `history` (30 scans), faction `gaps`, `dips` or departures by auction ID (`gone`).
+- `economy_plan` prices `crafts`, ranks a `farm`, checks `farm_mob` or `farm_sources`, or builds a live `leveling_plan` from skill, target and goals.
+- `journal_query` reads (`show`, `evidence`) and updates research. Use `of:"money"` for shared findings or omit `of` for this conversation.
+
+Before naming an item, check its definition and separate availability evidence.
+`live` means the server serves the definition. An observation can be old and missing
+evidence leaves availability unknown. Check live links for enchants, suffixes and variants.
+Keep quest objectives apart from rewards. Departures alone do not prove sales.
+Check missing units in craft costs. Margins assume sales after cut and exclude deposits.
+Farm totals use Horde prices and one gather per learned profession at sufficient skill.
+Missing prices leave partial totals.
+
+For full tables, custom analysis and development tools, run `python -I tools/guard.py tools/<name>.py`
+from the repo root. Read the script's docstring. Import `market.scans()`, `auctions.demand()`,
+`recipes.crafts()` or `crafts.row_of()` to ask a different question or work past a truncated table.
+
 - What the game's own windows hold and where (a spell, a profession's button, a setting,
   a binding): Forever runs Blizzard's modern interface, game type `camelot`, not Classic's.
   It has a spellbook and a separate Professions book (`ToggleProfessionsBook`; Fishing,
@@ -48,57 +61,14 @@ answered by their tool below.
   `docs/wow-ui-source` exists it is this build's interface: read the window there (its
   `Camelot` files where they exist) before describing it; `docs/api-surface.md` gives
   every API name's terms. A memory of Classic or retail is a guess about this build.
-- Is a craft worth making? Each row uses historical depth and whole vendor lots for
-  reagents. Check missing units before quoting costs. Margins assume a sale at the
-  stated price after cut and exclude deposits. Departures alone do not prove a sale.
-  The table includes outputs, cooldowns and learning sources, filtered and sorted on any column: `crafts.py [--skill] [--rank]
-  [--min-demand] [--known] [--sort]`.
-- Is an item really in Forever, and what is it? `items.py <item>` (live, refused, silent,
-  shipped-unasked; its name, quality, levels, class, prices, plus client-table base armor,
-  stats, resistances, weapon damage/speed, set membership/bonuses and item effects, and the
-  quests other players recorded asking for it (an objective) apart from those rewarding it; `items.py
-  compare <current...> -- <proposed...>` compares one or more pieces with stat and set-bonus
-  deltas): the client's shipped tables miss server hotfixes and include withheld items, so check
-  it before naming any item to the player; base definitions omit enchants, random suffixes and
-  bonus-list variants (read live links/tooltips for worn or variant items). `live` means the
-  server serves the definition, not that players can obtain it. Read the separate availability
-  evidence before recommending it (observed means seen, not guaranteed available now; unknown is
-  not unavailable). Rebuild from records with `items.py bake`. In Python: `items.availability(id)`
-  returns (evidence, bake date); `items.stats(id)` and `items.compare(cur, prop)` return base
-  stats/deltas with provenance and limits; `.state` is the definition alone.
 - Travel on a map: `WC.Use("compendium").travel(mapID)` returns legs with endpoints,
   this character's taxi discovery and charts, recorded durations, transport sides,
   last bind, walked share and dated hostile sightings. Map positions are thousandths,
   world positions are yards. Distance rows accept a target such as `npc:9136`.
-- Quest ID or title: `harvest.py quest <id or title>` joins its objectives apart from its rewards, cache links, common earlier
-  completions and each character's dated log, completion and giver windows. Add
-  `--blizzard` for the server's published quest requirement expression. The Compendium's
-  quest summary also reads the offer currently open for this character.
-- What is this item for, and what makes it? `recipes.py uses <item>`, `recipes.py makes
-  <item>`; a recipe or item from the game's own tables (skill, reagents, how many it makes,
-  its cooldown, what teaches it, bind, vendor price): `recipes.py recipe <name>`,
-  `recipes.py item <name>`.
-- Does it sell, and at what price? What left the house hour by hour, split by what the
-  auction IDs prove (bought, cancelled, unproven): `auctions.py gone <item>` (on any of
-  the three houses); every item in one file with that split: `market.py board`; one item's
-  floor and book over the last 30 scans: `market.py history <item>`; the two faction
-  houses' gaps: `market.py gaps`; goods listed well under their floor: `market.py dips`.
-  Live in the game: `WC.Market.Evidence(house, id)` (`money.md`).
-- What is killing or gathering worth? Creatures near a level for a named character,
-  estimated per resolved solo kill at Horde prices. The total includes one observed gather
-  per learned profession, each over its own trials, assuming sufficient skill. Missing prices leave partial totals.
-  `farm.py [level] --character <name> --sort <per_kill|corpses>`;
-  departures by listed value and recorded item sources with `farm.py sources [item]`; one
-  creature, your corpses beside other players': `farm.py mob <name> --character <name>`.
-- What have we learned about making gold? The money journal, every conversation's to read
-  and write: `journal.py show --of money` (`money.md`); a trading conversation's own:
-  `journal.py show --of <its key>`.
-- A profession plan to a skill level (recipes, materials, cost, errands):
-  `plan.py <skill line> <target>` (`profession-plans.md`).
+- For quests the Compendium also reads the offer currently open for this character.
+- Live auction evidence is in `WC.Market.Evidence(house, id)` (`money.md`).
 - How many of an item the player has: `bags.md`'s Counting. Their own drop and gathering record:
   `WowCompanion_LootText(npcID)`; a container's worth opened: `WC.LootData.Opening(id)`.
-  A creature's health and the spells it casts or applies, from the game's combat log file
-  (when the player writes it): `combatlog.py creature <id or name>`.
 - Buying, posting, cancelling, collecting at the auction house: `WC.Trade` (`auction.md`).
 - What passed between the PC and the game (a reply that never showed, a lost line):
   `audit.py --minutes 30`. How fast our Lua runs: `perf.py`. Taint: `taint_audit.py`.
@@ -123,7 +93,7 @@ line: ![Moonfire](icon:spell:8921), ![](icon:item:6948). No tables or web
 links. Use words, not emoji or Unicode status icons, in replies, drafts, command descriptions
 and panels: the game's fonts lack many of those glyphs.
 A picture (a screenshot you took and cropped, to show what you
-checked): `python tools/guard.py tools/chatshot.py <png> <name> [x0 y0 x1 y1] [--max W]`
+checked): `python -I tools/guard.py tools/chatshot.py <png> <name> [x0 y0 x1 y1] [--max W]`
 prints the line to put alone in `say`, ![caption](shot:name:WxH); the game
 draws a new picture only after a reload, so add a `reload` step with it. Lead
 with the answer and keep paragraphs short.

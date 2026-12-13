@@ -20,16 +20,16 @@ item links (`link item:...` when enchanted, socketed, suffixed or bonus-modified
 own read time. Use that date when quoting an alt's worn piece. An `equip:<slot>` panel
 address always reads the character currently in game and preserves the worn item link.
 
-For offline base gear facts and deltas, use `tools/items.py <id|name>` and
-`tools/items.py compare <current...> -- <proposed...>` (from `ItemSparse`, server cache
+For offline base gear facts and deltas, use `item_info` with `items` or
+`compare` with `current` and `proposed` (from `ItemSparse`, server cache
 overrides and client CASC armor/stat/damage/set tables). Base tables omit enchants, random
 suffixes and bonus-list variants and note caster-weapon/set hotfix limits; live links and
 the panel's `compare` section (`items`, with `current` for a swap) are authoritative for exact
 worn/variant stats, tooltip effects, resistances, weapon damage/speed and set counts.
 
 **Any gear advice that includes a crafted piece is a profession plan**:
-`agent/profession-plans.md` and `tools/plan.py` first, and every vendor by its name
-(`WC.Use('itemSource').npcName(id)`: the journal, `tools/harvest.py vendors`, holds IDs
+`agent/profession-plans.md` and `economy_plan` with `leveling_plan` first, and every vendor by its name
+(`WC.Use('itemSource').npcName(id)`: the journal, `harvest_query` with `vendors`, holds IDs
 only), never an id to the player.
 
 Forever has no 2H tanking enchant (no Stamina, Defense or armor ones; the game's own

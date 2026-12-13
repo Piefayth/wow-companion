@@ -1,46 +1,62 @@
-//! One JSON-RPC message per line. Resolve the running launch anew for each edit.
+//! One registry for discovery, dispatch and activity. Only draft edits require a live launch.
 use std::io::{self, BufRead, Write};
 use serde_json::{Map, Value, json};
 use crate::{agent::{draft, panel}, compendium};
 
 pub(crate) const SERVER: &str = "wow_companion";
-const PANEL: &str = "panel_draft";
-const CHAT: &str = "chat_draft";
-const LOOKUP: &str = "compendium_lookup";
-const SEARCH: &str = "compendium_search";
+mod python;
 
-pub(crate) enum Tool { Draft(draft::Kind), Lookup, Search }
+#[derive(Clone, Copy)]
+pub(crate) enum Tool {
+    Draft(draft::Kind), Lookup, Search, Item, Harvest, Recipe, Combat, Market, Economy, Journal,
+}
+
+const TOOLS: &[(&str, Tool)] = &[
+    ("panel_draft", Tool::Draft(draft::Panel)),
+    ("chat_draft", Tool::Draft(draft::Chat)),
+    ("compendium_lookup", Tool::Lookup),
+    ("compendium_search", Tool::Search),
+    ("item_info", Tool::Item),
+    ("harvest_query", Tool::Harvest),
+    ("recipe_lookup", Tool::Recipe),
+    ("creature_combat", Tool::Combat),
+    ("market_query", Tool::Market),
+    ("economy_plan", Tool::Economy),
+    ("journal_query", Tool::Journal),
+];
 
 pub(crate) fn tool(server: &str, name: &str) -> Option<Tool> {
-    match (server, name) {
-        (SERVER, PANEL) => Some(Tool::Draft(draft::Panel)),
-        (SERVER, CHAT) => Some(Tool::Draft(draft::Chat)),
-        (SERVER, LOOKUP) => Some(Tool::Lookup),
-        (SERVER, SEARCH) => Some(Tool::Search),
-        _ => None,
-    }
+    if server != SERVER { return None }
+    TOOLS.iter().find(|(key, _)| *key == name).map(|&(_, tool)| tool)
+}
+
+fn definition(&(name, tool): &(&str, Tool)) -> Value {
+    let kind = || json!({"type":"string","enum":compendium::KINDS});
+    let (description, schema) = match tool {
+        Tool::Draft(draft::Panel) => {
+            let mut page = panel::DEFINITIONS["page"].clone();
+            page["$defs"] = panel::DEFINITIONS.clone();
+            page["properties"]["replace"] = json!({"type":"boolean"});
+            page["properties"]["clear"] = json!({"type":"boolean"});
+            ("Show findings now. Send only new sections or views and changed header fields. Use replace:true for a whole new page or clear:true alone to remove it. Finish with the full panel.", page)
+        }
+        Tool::Draft(draft::Chat) => ("Preview Markdown in Chat (16 KiB total). Supply text to replace, append:true with text to extend, or clear:true alone.",
+            json!({"type":"object","additionalProperties":false,"properties":{
+                "text":{"type":"string"},"append":{"type":"boolean"},"clear":{"type":"boolean"}
+            }})),
+        Tool::Lookup => ("Read a bundled Compendium record. Forever player records win. Always disclose baseline_unverified facts.",
+            json!({"type":"object","additionalProperties":false,"required":["kind","id"],
+                "properties":{"kind":kind(),"id":{"type":"integer","minimum":1}}})),
+        Tool::Search => ("Find quests, NPCs, objects and items by name in the bundled Compendium.",
+            json!({"type":"object","additionalProperties":false,"required":["query"],
+                "properties":{"query":{"type":"string","minLength":1},"kind":kind(),"limit":{"type":"integer","minimum":1,"maximum":40,"default":15}}})),
+        _ => python::definition(tool),
+    };
+    json!({"name":name,"description":description,"inputSchema":schema})
 }
 
 fn tools() -> Value {
-    let mut page = panel::DEFINITIONS["page"].clone();
-    page["$defs"] = panel::DEFINITIONS.clone();
-    page["properties"]["replace"] = json!({"type":"boolean"});
-    page["properties"]["clear"] = json!({"type":"boolean"});
-    let kind = json!({"type":"string","enum":compendium::KINDS});
-    json!({"tools":[
-        {"name":PANEL, "inputSchema":page,
-         "description":"Show findings now. Send only new sections or views and changed header fields. Use replace:true for a whole new page or clear:true alone to remove it. Finish with the full panel."},
-        {"name":CHAT, "description":"Preview Markdown in Chat (16 KiB total). Supply text to replace, append:true with text to extend, or clear:true alone.",
-         "inputSchema":{"type":"object","additionalProperties":false,"properties":{
-             "text":{"type":"string"},"append":{"type":"boolean"},"clear":{"type":"boolean"}
-         }}},
-        {"name":LOOKUP, "description":"Read a bundled Compendium record. Forever player records win. Always disclose baseline_unverified facts.",
-         "inputSchema":{"type":"object","additionalProperties":false,"required":["kind","id"],
-         "properties":{"kind":kind,"id":{"type":"integer","minimum":1}}}},
-        {"name":SEARCH, "description":"Find quests, NPCs, objects and items by name in the bundled Compendium.",
-         "inputSchema":{"type":"object","additionalProperties":false,"required":["query"],
-         "properties":{"query":{"type":"string","minLength":1},"kind":kind,"limit":{"type":"integer","minimum":1,"maximum":40,"default":15}}}}
-    ]})
+    json!({"tools":TOOLS.iter().map(definition).collect::<Vec<_>>()})
 }
 
 fn flag(args: &mut Map<String, Value>, key: &str) -> io::Result<bool> {
@@ -51,34 +67,66 @@ fn flag(args: &mut Map<String, Value>, key: &str) -> io::Result<bool> {
     }
 }
 
-fn edit(kind: draft::Kind, mut args: Map<String, Value>) -> io::Result<&'static str> {
-    let file = kind.current(None)?;
+type Call = Box<dyn FnOnce() -> io::Result<String>>;
+
+impl Tool {
+    /// Hooks can validate a call without reading game data, claiming a draft or running Python.
+    pub(crate) fn prepare(self, arguments: Value) -> io::Result<Call> {
+        let Value::Object(args) = arguments else { return Err(io::Error::other("Expected tool arguments")) };
+        match self {
+            Tool::Draft(kind) => edit(kind, args),
+            Tool::Lookup => Ok(Box::new(compendium::lookup(args)?)),
+            Tool::Search => Ok(Box::new(compendium::search(args)?)),
+            _ => {
+                let (script, argv) = python::argv(self, args)?;
+                Ok(Box::new(move || python::call(script, argv)))
+            }
+        }
+    }
+}
+
+fn edit(kind: draft::Kind, mut args: Map<String, Value>) -> io::Result<Call> {
     let clear = flag(&mut args, "clear")?;
     if clear && !args.is_empty() { return Err(io::Error::other("use clear:true alone")) }
     match kind {
-        draft::Chat if clear => {
-            file.chat(None, false)?;
-            Ok("Chat draft cleared")
-        }
         draft::Chat => {
             let append = flag(&mut args, "append")?;
-            let Some(Value::String(text)) = args.remove("text") else { return Err(io::Error::other("text: expected string")) };
+            let text = match args.remove("text") {
+                Some(Value::String(text)) => Some(text),
+                None if clear => None,
+                _ => return Err(io::Error::other("text: expected string")),
+            };
             if let Some(key) = args.keys().next() { return Err(io::Error::other(format!("unknown field {key}"))) }
-            file.chat(Some(&mut text.as_bytes()), append)?;
-            Ok("Chat draft updated")
-        }
-        draft::Panel if clear => {
-            file.replace_panel(None)?;
-            Ok("Panel draft cleared")
+            Ok(Box::new(move || {
+                let file = kind.current(None)?;
+                if let Some(text) = text {
+                    file.chat(Some(&mut text.as_bytes()), append)?;
+                    Ok("Chat draft updated".into())
+                } else {
+                    file.chat(None, false)?;
+                    Ok("Chat draft cleared".into())
+                }
+            }))
         }
         draft::Panel => {
             let replace = flag(&mut args, "replace")?;
-            if args.is_empty() { return Err(io::Error::other("supply panel fields")) }
-            if let Some((key, _)) = args.iter().find(|(_, v)| v.is_null()) {
-                return Err(io::Error::other(format!("panel.{key}: null is not a field value")))
+            if !clear && args.is_empty() { return Err(io::Error::other("supply panel fields")) }
+            for (key, value) in &args {
+                match panel::DEFINITIONS["page"]["properties"][key]["type"].as_str() {
+                    Some("string") if value.is_string() => (),
+                    Some("array") if value.is_array() => (),
+                    _ => return Err(io::Error::other(format!("Invalid panel field {key}"))),
+                }
             }
-            if replace { file.replace_panel(Some(Value::Object(args)))? } else { file.add_panel(args)? }
-            Ok("Panel draft updated")
+            Ok(Box::new(move || {
+                let file = kind.current(None)?;
+                if clear {
+                    file.replace_panel(None)?;
+                    return Ok("Panel draft cleared".into())
+                }
+                if replace { file.replace_panel(Some(Value::Object(args)))? } else { file.add_panel(args)? }
+                Ok("Panel draft updated".into())
+            }))
         }
     }
 }
@@ -111,16 +159,7 @@ fn reply(line: &str) -> Option<Value> {
             let Some(kind) = tool(SERVER, params["name"].as_str().unwrap_or_default()) else {
                 return Some(error(id, -32602, "Unknown tool"))
             };
-            let args = match args {
-                Some(Value::Object(args)) => args,
-                None => Map::new(),
-                _ => return Some(error(id, -32602, "Expected tool arguments")),
-            };
-            let response = match kind {
-                Tool::Draft(k) => edit(k, args).map(str::to_owned),
-                Tool::Lookup => compendium::lookup(args).map(|v| v.to_string()),
-                Tool::Search => compendium::search(args).map(|v| v.to_string()),
-            };
+            let response = kind.prepare(args.unwrap_or_else(|| json!({}))).and_then(|call| call());
             let (text, failed) = match response {
                 Ok(text) => (text, false),
                 Err(e) => (e.to_string(), true),
@@ -174,7 +213,7 @@ fn messages_are_framed_and_notifications_are_silent() {
 fn tools_expose_the_panel_grammar_without_a_target() {
     let list = tools();
     let tools = list["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 4);
+    assert_eq!(tools.len(), TOOLS.len());
     for tool in tools {
         assert!(self::tool(SERVER, tool["name"].as_str().unwrap()).is_some());
         let schema = &tool["inputSchema"];

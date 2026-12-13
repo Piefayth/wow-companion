@@ -29,8 +29,9 @@ pub fn dir() -> PathBuf {
     wow_companion_settings::home().join("player")
 }
 
-/// A conversation's journal (tools/journal.py).
+/// Use the same conversation key as journal_query, including "main".
 pub(crate) fn journal(slot: &str) -> PathBuf {
+    let slot = wow_companion_voice::Slot::named(slot);
     dir().join(format!("journal-{slot}.json"))
 }
 

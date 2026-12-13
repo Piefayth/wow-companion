@@ -1,19 +1,184 @@
-//! Real stdio clients sharing one private launch with the CLI.
+//! Real stdio clients. Only draft edits need the CLI's private launch.
 use serde_json::{Value, json};
 use std::{fs, io::{BufRead, BufReader, Write}, process::{Command, Stdio}};
 
-fn start(mut cmd: Command) -> (std::process::Child, impl FnMut(&str, Value) -> Value + Send) {
+fn rpc(mut cmd: Command) -> (std::process::Child, impl FnMut(&str, Value) -> Value + Send) {
     let mut child = cmd.arg("mcp").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
     let mut input = child.stdin.take().unwrap();
     let mut output = BufReader::new(child.stdout.take().unwrap()).lines();
-    let call = move |name: &str, arguments: Value| {
-        writeln!(input, "{}", json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}})).unwrap();
+    let mut id = 0;
+    let call = move |method: &str, params: Value| {
+        id += 1;
+        writeln!(input, "{}", json!({"jsonrpc":"2.0","id":id,"method":method,"params":params})).unwrap();
         let reply: Value = serde_json::from_str(&output.next().unwrap().unwrap()).unwrap();
-        assert_eq!(reply["id"], 1);
+        assert_eq!(reply["id"], id);
         assert_eq!(reply["jsonrpc"], "2.0");
+        assert!(reply["result"].is_object(), "{reply}");
         reply["result"].clone()
     };
     (child, call)
+}
+
+fn start(cmd: Command) -> (std::process::Child, impl FnMut(&str, Value) -> Value + Send) {
+    let (child, mut request) = rpc(cmd);
+    (child, move |name, arguments| request("tools/call", json!({"name":name,"arguments":arguments})))
+}
+
+#[test]
+fn tools_are_discoverable_and_reject_invalid_arguments_without_a_launch() {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_wow-companion"));
+    cmd.env_remove("WOW_COMPANION_SLOT").env_remove("WOW_COMPANION_LAUNCH");
+    let (mut child, mut request) = rpc(cmd);
+    let list = request("tools/list", json!({}));
+    let tools = list["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 11);
+    for name in ["panel_draft","chat_draft","compendium_lookup","compendium_search","item_info",
+        "harvest_query","recipe_lookup","creature_combat","market_query","economy_plan","journal_query"] {
+        let tool = tools.iter().find(|t| t["name"] == name).unwrap();
+        let schema = &tool["inputSchema"];
+        assert_eq!(schema["type"], "object");
+        assert_eq!(schema["additionalProperties"], false);
+        assert!(schema["properties"].is_object());
+        for key in schema["required"].as_array().into_iter().flatten() {
+            assert!(schema["properties"][key.as_str().unwrap()].is_object());
+        }
+    }
+    for (name, arguments) in [
+        ("item_info",json!({"items":[]})), ("item_info",json!({"items":[" --help"]})),
+        ("item_info",json!({"mode":"compare","current":[1],"proposed":["--"]})),
+        ("item_info",json!({"mode":"pack","items":[1]})),
+        ("harvest_query",json!({"action":"quest","query":"--blizzard"})),
+        ("harvest_query",json!({"action":"quest","query":4742,"blizzard":"true"})),
+        ("harvest_query",json!({"action":"stock","ids":["oops"]})),
+        ("recipe_lookup",json!({"mode":"uses","query":null})),
+        ("creature_combat",json!({"query":1,"read":true})),
+        ("market_query",json!({"mode":"gone","item":"--hours"})),
+        ("market_query",json!({"mode":"board","house":"../file"})),
+        ("economy_plan",json!({"mode":"crafts","skill":"--known"})),
+        ("economy_plan",json!({"mode":"leveling_plan","skill":164,"target":200,"errands":"file"})),
+        ("economy_plan",json!({"mode":"farm","known":true})),
+        ("journal_query",json!({"action":"show"})),
+        ("journal_query",json!({"action":"show","of":"../other"})),
+        ("journal_query",json!({"action":"brief","of":"money","subject":"--of"})),
+    ] {
+        let result = request("tools/call",json!({"name":name,"arguments":arguments}));
+        assert_eq!(result["isError"],true,"{name} {arguments} {result}");
+    }
+    assert_eq!(request("ping",json!({})),json!({}));
+    drop(request);
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn game_tools_read_offline_fixtures_and_share_one_stdio_stream() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/mcp-data-{}", std::process::id()));
+    let local = root.join("wow-companion");
+    let tables = local.join("gamedata/1.2.3.456");
+    let revision = include_str!("../tools/gamedata.py").split("DBD_COMMIT = \"").nth(1).unwrap().split('"').next().unwrap();
+    let dbd = local.join("gamedata/dbd").join(revision);
+    for folder in [&tables, &dbd, &local.join("combatlog"), &local.join("market")] {
+        fs::create_dir_all(folder).unwrap();
+    }
+    fs::write(local.join("character.txt"), "client 1.2.3 build 456\nfaction: Horde\n").unwrap();
+    for name in ["Item", "ItemSparse"] { fs::write(dbd.join(format!("{name}.dbd")), "").unwrap(); }
+    for name in ["Item","ItemXItemEffect","ItemEffect","SpellCategories","SpellCooldowns","SpellReagents"] {
+        fs::write(tables.join(format!("{name}.csv")), "ID\n").unwrap();
+    }
+    fs::write(tables.join("ItemSparse.csv"), "ID,Display_lang\n11815,Hand of Justice\n6948,Hearthstone\n").unwrap();
+    fs::write(tables.join("SpellName.csv"), "ID,Name_lang\n123,Test Craft\n").unwrap();
+    fs::write(tables.join("SkillLineAbility.csv"),
+        "SkillLine,Spell,TrivialSkillLineRankLow,TrivialSkillLineRankHigh,AcquireMethod\n164,123,25,50,1\n").unwrap();
+    fs::write(tables.join("SpellEffect.csv"),
+        "SpellID,Effect,EffectItemType,DifficultyID,EffectBasePointsF\n123,24,11815,0,1\n").unwrap();
+    fs::write(local.join("combatlog/read.json"), json!({"creatures":{
+        "101":{"name":"Test Critter","kills":3,"health":{},"sums":[],"spells":{}},
+        "102":{"name":"記".repeat(60000),"kills":1,"health":{},"sums":[],"spells":{}}
+    }}).to_string()).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    for t in [now-3600, now] {
+        fs::write(local.join(format!("market/{t}.lua")), format!(
+            r#"["scans"] = {{ {{ ["id"] = "Horde@{t}", ["taken"] = {t}, ["items"] = {{ [11815] = "1,500,1" }} }} }}"#
+        )).unwrap();
+    }
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_wow-companion"));
+    cmd.env("LOCALAPPDATA", &root).env_remove("WC_MARKET_AS_OF").env_remove("WOW_COMPANION_LAUNCH")
+        .env_remove("WOW_COMPANION_SLOT").env_remove("WOW_COMPANION_SOURCE_EXE").env_remove("WOW_COMPANION_WATCH_SOURCE");
+    let (mut child, mut call) = start(cmd);
+    for (name, args, expected) in [
+        ("item_info",json!({"items":[11815,"Hearthstone"]}),"11815 Hand of Justice"),
+        ("item_info",json!({"mode":"compare","current":[6948],"proposed":["Hand of Justice"]}),"Proposed: 11815"),
+        ("recipe_lookup",json!({"mode":"item","query":6948}),"6948 Hearthstone"),
+        ("harvest_query",json!({"action":"quest","ids":[4742,"4743"],"blizzard":true}),"Quest 4743"),
+        ("creature_combat",json!({"query":"Test Critter"}),"3 kills seen"),
+        ("market_query",json!({"mode":"board"}),"Hand of Justice"),
+        ("economy_plan",json!({"mode":"crafts","house":"Horde","skill":164,"rank":"1-50","min_demand":0}),"123 Test Craft"),
+        ("journal_query",json!({"action":"show","of":"mcp_test_empty"}),"Beliefs:"),
+    ] {
+        let result = call(name,args);
+        assert_eq!(result["isError"],false,"{name} {result}");
+        assert!(result["content"][0]["text"].as_str().unwrap().contains(expected),"{name} {result}");
+    }
+    let large = call("creature_combat",json!({"query":102}));
+    let text = large["content"][0]["text"].as_str().unwrap();
+    assert!(text.len() <= 65536 && text.ends_with("\n[truncated]") && !text.contains('�'));
+    let missing = call("creature_combat",json!({"query":"Absent"}));
+    assert_eq!(missing["isError"],true);
+    assert!(missing["content"][0]["text"].as_str().unwrap().contains("no creature"));
+    assert!(!fs::read_dir(&local).unwrap().flatten().any(|e| e.path().extension().is_some_and(|ext| ext == "tsv")));
+    drop(call);
+    assert!(child.wait().unwrap().success());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn journal_writes_stay_in_the_test_install_and_show_only_previews_scores() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/mcp-journal-{}", std::process::id()));
+    for dir in ["agent","addon/WowCompanion","tools","player","wow-companion/market"] {
+        fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    fs::write(root.join("agent/rules.md"), "").unwrap();
+    for name in ["guard","game","journal","scans","saves","scan_math","auctions","itemdb","gamedata"] {
+        let path = format!("tools/{name}.py");
+        fs::copy(&path,root.join(&path)).unwrap();
+    }
+    fs::write(root.join("wow-companion/character.txt"), "faction: Horde").unwrap();
+    fs::write(root.join("wow-companion/market/5000.lua"),
+        r#"["scans"] = { { ["id"] = "Horde@5000", ["taken"] = 5000, ["items"] = { [42] = "1,500,1" } } }"#).unwrap();
+    let command = |time: &str| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_wow-companion"));
+        cmd.env("WOW_COMPANION_SOURCE_EXE",root.join("wow-companion.exe"))
+            .env("WOW_COMPANION_SLOT","").env("LOCALAPPDATA",&root).env("WC_MARKET_AS_OF",time)
+            .env("WOW_COMPANION_ROUND","turn fixture").env_remove("WOW_COMPANION_LAUNCH");
+        cmd
+    };
+    let (mut child, mut call) = start(command("1000"));
+    for args in [
+        json!({"action":"belief","subject":"Supply","alt":["low=0.7","high=0.3"],"evidence":["one","two"]}),
+        json!({"action":"predict","subject":"B1","claim":"listed 42 >= 1","hours":1,"p":0.75}),
+        json!({"action":"brief","subject":"Today’s \"notes\" & details"}),
+    ] {
+        let r = call("journal_query",args);
+        assert_eq!(r["isError"],false,"{r}");
+    }
+    drop(call);
+    assert!(child.wait().unwrap().success());
+    let path = root.join("player/journal-main.json");
+    let before = fs::read(&path).unwrap();
+    let saved: Value = serde_json::from_slice(&before).unwrap();
+    assert_eq!(saved["predictions"]["P1"]["author"],"turn fixture");
+    assert_eq!(saved["brief"]["text"],"Today’s \"notes\" & details");
+    let (mut child, mut call) = start(command("5000"));
+    let evidence = call("journal_query",json!({"action":"evidence","subject":"B1"}));
+    assert!(evidence["content"][0]["text"].as_str().unwrap().contains("evidence 2: two"),"{evidence}");
+    let r = call("journal_query",json!({"action":"show"}));
+    assert!(r["content"][0]["text"].as_str().unwrap().contains("Brier"),"{r}");
+    assert_eq!(fs::read(&path).unwrap(),before);
+    assert_eq!(call("journal_query",json!({"action":"resolve"}))["isError"],false);
+    let saved: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(saved["predictions"]["P1"]["outcome"],true);
+    drop(call);
+    assert!(child.wait().unwrap().success());
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

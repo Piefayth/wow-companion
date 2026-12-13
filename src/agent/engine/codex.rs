@@ -31,9 +31,10 @@ impl Engine for Codex {
         let base = format!("{}\n\n{}", fs::read_to_string(turn.rules)?.trim_end(), fs::read_to_string(turn.appended)?);
         let settings = wow_companion_settings::Settings::load();
         let slot = wow_companion_voice::Slot::named(turn.slot);
+        let round = turn.round(turn.model.unwrap_or("codex"));
         let mut thread = json!({
             "approvalPolicy":"never", "sandbox":"danger-full-access",
-            "baseInstructions":base, "config":{"project_doc_max_bytes":0,"mcp_servers":turn.servers()},
+            "baseInstructions":base, "config":{"project_doc_max_bytes":0,"mcp_servers":turn.servers(&round)},
             "cwd":wow_companion_settings::home(), "model":turn.model
         });
         if let Some(id) = &turn.state.thread {
@@ -54,7 +55,7 @@ impl Engine for Codex {
         #[cfg(test)]
         cmd.args(["--exact", "agent::engine::codex::tests::driver", "--ignored", "--nocapture"]);
         cmd.current_dir(wow_companion_settings::home()).env("WOW_COMPANION_EXE", turn.exe)
-            .env(crate::agent::ROUND_ENV, format!("{} {}", if turn.thinking { "thinking" } else { "turn" }, turn.model.unwrap_or("codex")));
+            .env(crate::agent::ROUND_ENV, round);
         Ok((cmd, json!({"thread":thread,"turn":request}).to_string()))
     }
 
@@ -532,6 +533,7 @@ require('readline').createInterface({input:process.stdin}).on('line', line => {
   check.equal(command, process.env.WOW_COMPANION_EXE);
   check.deepEqual(args, ['mcp']);
   check.equal(env.WOW_COMPANION_SLOT, 'r1');
+  check.equal(env.WOW_COMPANION_ROUND, process.env.WOW_COMPANION_ROUND);
   check.equal(env.WOW_COMPANION_LAUNCH, process.env.WOW_COMPANION_LAUNCH);
   check.equal(env.WOW_COMPANION_SOURCE_EXE, process.env.WOW_COMPANION_SOURCE_EXE);
   return reply({id,result:{thread:{id:'thread-1'}}});

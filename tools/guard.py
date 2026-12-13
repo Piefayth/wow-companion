@@ -210,6 +210,10 @@ def child():
 def run():
     import runpy
     sys.excepthook = _say_limit
+    # The companion decodes redirected tool output as UTF-8 on every Windows locale.
+    for stream in (sys.stdout, sys.stderr):
+        if stream and not stream.isatty():
+            stream.reconfigure(encoding="utf-8")
     sys.path.append(packages())
     args = sys.argv[1:]
     if args[:1] == ["-m"]:

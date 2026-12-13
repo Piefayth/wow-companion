@@ -299,8 +299,8 @@ def main(argv):
         if g not in st["known"]:
             pats = data.patterns.get(g, [])
             if not pats:
-                sys.exit("%s: no item teaches it and it is not known: a trainer's: python -I tools/guard.py tools/harvest.py trainers"
-                         " %s names those opened" % (rec["name"], g))
+                sys.exit("%s: no item teaches it and it is not known. Check harvest_query trainers for spell %s."
+                         % (rec["name"], g))
             best = None
             for p in pats:
                 for v in st["vendor"].get(p, []):
@@ -453,7 +453,7 @@ def main(argv):
             crafts, goals_at = simulate(rng)
             if crafts is None:
                 sys.exit("no known recipe gives a point at %d with every material priced: learn one at a trainer"
-                         " (python -I tools/guard.py tools/harvest.py trainers lists what each opened offers)" % goals_at)
+                         " (harvest_query trainers lists what each opened offers)" % goals_at)
             runs.append(crafts)
         need, at = {}, {}
         for r in runs:

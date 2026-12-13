@@ -131,7 +131,7 @@ impl Engine for Agy {
         }
         // The strip reader the rules start, and the round recorded in the journal.
         agy.env("WOW_COMPANION_EXE", turn.exe)
-            .env(crate::agent::ROUND_ENV, format!("{} {}", if turn.thinking { "thinking" } else { "turn" }, turn.model.unwrap_or("agy")));
+            .env(crate::agent::ROUND_ENV, turn.round(turn.model.unwrap_or("agy")));
         Ok((agy, stdin(turn)?))
     }
 
@@ -225,12 +225,14 @@ fn stdin(turn: &mut Turn) -> io::Result<String> {
     Ok(format!("{}\n", json!({ "event": "user", "message": { "content": text } })))
 }
 
-/// PreToolUse: a tool not the agent's, and a command in the background, are refused.
+/// Check the dispatcher's target and any supplied arguments without executing the call.
 fn tool(call: &Value) -> Value {
     let name = call["toolCall"]["name"].as_str().unwrap_or_default();
     let args = &call["toolCall"]["args"];
     let field = |key: &str| args[key].as_str().unwrap_or_default();
-    let registered = name == "call_mcp_tool" && crate::mcp::tool(field("ServerName"), field("ToolName")).is_some();
+    let registered = name == "call_mcp_tool"
+        && crate::mcp::tool(field("ServerName"), field("ToolName")).is_some_and(|tool|
+            args.get("Arguments").is_none_or(|input| tool.prepare(input.clone()).is_ok()));
     if !TOOLS.contains(&name) && name != IMPLIED && !registered {
         return json!({ "decision": "deny", "reason": format!("Refused: {name:?} is not one of your tools here.") });
     }
@@ -584,13 +586,19 @@ mod tests {
 
     #[test]
     fn only_registered_calls_pass_the_mcp_dispatcher() {
-        for (server, name, decision) in [
-            ("wow_companion","panel_draft","allow"), ("wow_companion","chat_draft","allow"),
-            ("wow_companion","compendium_lookup","allow"), ("wow_companion","compendium_search","allow"),
-            ("other","compendium_lookup","deny"), ("other","panel_draft","deny"), ("wow_companion","anything_else","deny"),
-        ] {
-            let call = json!({"toolCall":{"name":"call_mcp_tool","args":{"ServerName":server,"ToolName":name}}});
-            assert_eq!(tool(&call)["decision"], decision);
+        let decision = |args: Value| tool(&json!({"toolCall":{"name":"call_mcp_tool","args":args}}))["decision"].clone();
+        for name in ["panel_draft","chat_draft","compendium_lookup","compendium_search","item_info",
+            "harvest_query","recipe_lookup","creature_combat","market_query","economy_plan","journal_query"] {
+            assert_eq!(decision(json!({"ServerName":"wow_companion","ToolName":name})), "allow", "{name}");
+            assert_eq!(decision(json!({"ServerName":"other","ToolName":name})), "deny");
+        }
+        assert_eq!(decision(json!({"ServerName":"wow_companion","ToolName":"item_info","Arguments":{"items":[11815]}})), "allow");
+        for args in [json!(null), json!([]), json!({"ServerName":"wow_companion","ToolName":7}),
+            json!({"ServerName":"wow_companion","ToolName":"item_info","Arguments":{"items":["--help"]}}),
+            json!({"ServerName":"wow_companion","ToolName":"compendium_lookup","Arguments":{"id":-1}}),
+            json!({"ServerName":"wow_companion","ToolName":"anything_else"}),
+            json!({"ServerName":"wow_companion","ToolName":"item_info","Arguments":[]})] {
+            assert_eq!(decision(args), "deny");
         }
     }
 

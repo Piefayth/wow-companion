@@ -1,7 +1,6 @@
 """Archived auction house scan reader (game scans + Blizzard hourly snapshots).
 
-Separated from market.py's CLI reports/visit so journal.py can read scans without cycling
-through market.py -> journal.py.
+The market reports and research journal read the same archive.
 """
 import glob
 import os

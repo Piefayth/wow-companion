@@ -462,8 +462,7 @@ pub(crate) mod execution {
 
     /// The turn after a thinking time: its request with the brief the thinking left in
     /// the conversation's journal (tools/journal.py's `brief`), so the turn starts from it.
-    /// (Found only at the end of `market.py visit`'s long output, it was cut off: a turn
-    /// that read only the head of `visit` answered against its own brief.)
+    /// Keep it in the prompt even when a long journal is truncated.
     fn with_brief(slot: &str, said: &str) -> String {
         let brief = fs::read_to_string(crate::data::journal(slot)).ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
         match brief.as_ref().and_then(|j| j.get("brief")).and_then(|b| b.get("text")).and_then(|t| t.as_str()) {
