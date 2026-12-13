@@ -343,7 +343,8 @@ assert(not live.toggle)
 activity({},0,"First","First")
 collapsed()
 live.toggle:OnClick("LeftButton")
-assert(live.drawer.thought:GetText():find("First") and not live.drawer.clip:IsVisible())
+assert(live.drawer.thought:GetText():find("First") and not live.drawer.stack:IsVisible())
+assert(live.drawer.clip.clips and live.drawer.thought:IsVisible())
 assert(t.height==height)
 t.motion:Tick(0.2)
 balanced()
@@ -645,7 +646,8 @@ strlenutf8=function(s) return select(2,s:gsub("[^\128-\191]", "")) end
 local function frame(dt)
     if t.content.OnUpdate then t.content:OnUpdate(dt) end
 end
-t.scroll.GetVerticalScrollRange=function() return math.max(0,t.content:GetHeight()-55) end
+t.scroll:SetHeight(55)
+t.scroll.GetVerticalScrollRange=function(s) return math.max(0,t.content:GetHeight()-s:GetHeight()) end
 t.scroll.SetVerticalScroll=function(_,y) offset=y end
 t.scroll.GetVerticalScroll=function() return offset end
 t.scroll.IsVisible=function() return visible end
@@ -967,11 +969,19 @@ assert(t.ink:GetAlpha()==alpha and drawer:IsVisible(), "panel layout cut the fad
 t.scroll:SetWidth(t.scroll:GetWidth()-80)
 t.scroll:OnSizeChanged()
 assert(t.ink:GetAlpha()==alpha and drawer:IsVisible() and t.motion.resize)
+local shown,scroll,reveal=t.height,offset,t.paper:GetHeight()
 t:Add({who="game",text="Step completed"})
+assert(t.height==shown and offset==scroll and t.paper:GetHeight()==reveal, "note jumped during handoff")
+t:SetPending(36)
+assert(t.height==shown and offset==scroll and t.paper:GetHeight()==reveal, "speech jumped during handoff")
 assert(t.ink:GetAlpha()==alpha and drawer:IsVisible(), "a step note cut the fade short")
 frame(0.08)
+assert(t.extra>0 and t.extra<36)
 assert(t.ink:GetAlpha()<alpha and t.ink:GetAlpha()>0 and t.paper:GetHeight()<t.height)
 frame(0.3)
+assert(t.extra==36)
+t:SetPending(0)
+frame(0.2)
 assert(not drawer:IsVisible() and not button:IsVisible() and t.ink:GetAlpha()==1)
 assert(not t.motion.resize and t.height==t.rows[#t.rows].bottom and offset==t.scroll:GetVerticalScrollRange())
 

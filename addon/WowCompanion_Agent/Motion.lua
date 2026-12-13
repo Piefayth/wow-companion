@@ -49,13 +49,14 @@ function Motion:Roll(track, distance, limit)
 	self.content:SetScript("OnUpdate", self.tick)
 end
 
--- A growing reply owns the viewport while following. A manual scroll
--- releases it without stopping the reveal or pulling the reader back.
+-- The layout paints both edges at the same progress. Sample ownership
+-- before it changes the range: a range clamp isn't a manual scroll.
 local function resize(s, size, p)
 	local follow = size.last == s:GetVerticalScroll()
-	size.paint(p)
+	local y = size.paint(p, follow)
 	if follow then
-		s:SetVerticalScroll(math.max(0, s:GetVerticalScrollRange() - size.distance * (1 - p)))
+		local range = s:GetVerticalScrollRange()
+		s:SetVerticalScroll(math.min(range, y or range))
 		size.last = s:GetVerticalScroll()
 	else
 		size.last = nil
@@ -72,25 +73,32 @@ function Motion:StopResize(settle)
 	size.cleanup()
 end
 
--- A completed reply has a fixed destination. Ease into the movement as
--- well as out, unlike a stream that must catch up with ongoing writes.
-function Motion.Settle(elapsed)
-	local p = math.min(1, elapsed / 0.32)
-	return p * p * (3 - 2 * p)
+-- Cubic with a stationary end. A new target in the same direction
+-- inherits the displayed velocity instead of braking on every token.
+local function progress(size)
+	local p = math.min(1, size.time / size.duration)
+	local slope = size.slope
+	size.velocity = size.travel / size.duration * (1 - p) * (6 * p + slope * (1 - 3 * p))
+	return p * p * (3 - 2 * p) + slope * p * (1 - p)^2
 end
 
 function Motion:Repaint()
 	local size = self.resize
-	resize(self.scroll, size, size.curve(size.time))
+	resize(self.scroll, size, progress(size))
 end
 
-function Motion:Resize(paint, follow, cleanup, curve)
+function Motion:Resize(paint, follow, cleanup, size)
 	local s = self.scroll
 	self.slide = nil
-	local y = s:GetVerticalScroll()
-	self.resize = { paint = paint, cleanup = cleanup, time = 0, curve = curve or ease,
-		last = follow and y or nil, distance = math.max(0, s:GetVerticalScrollRange() - y) }
-	paint(0)
+	size = size or {}
+	size.paint, size.cleanup, size.time = paint, cleanup, 0
+	size.duration, size.travel = size.duration or 0.18, size.travel or 0
+	-- With the other tangent zero, slopes in [0, 3] keep the cubic monotone.
+	local slope = size.travel ~= 0 and (size.velocity or 0) * size.duration / size.travel or 0
+	size.slope = math.min(3, math.max(0, slope))
+	size.last = follow and s:GetVerticalScroll() or nil
+	self.resize = size
+	resize(s, size, 0)
 	self.content:SetScript("OnUpdate", self.tick)
 end
 
@@ -98,7 +106,7 @@ function Motion:Tick(dt)
 	local size = self.resize
 	if size then
 		size.time = size.time + dt
-		local p = size.curve(size.time)
+		local p = progress(size)
 		if p == 1 then self:StopResize(true) else resize(self.scroll, size, p) end
 	end
 	local m = self:Sliding()
@@ -107,13 +115,13 @@ function Motion:Tick(dt)
 		if m.time == 0 then s:UpdateScrollChildRect() end
 		local goal = s:GetVerticalScrollRange()
 		m.time = m.time + dt
-		local p = m.from and ease(m.time) or 1
+		local p = m.from and progress(m) or 1
 		s:SetVerticalScroll(p == 1 and goal or m.from + (goal - m.from) * p)
 		m.last = s:GetVerticalScroll()
 		if p == 1 or goal == m.from then self.slide = nil end
 	end
 	local r = self.roll
-	if r then
+	if r and not r.paused then
 		r.time = r.time + dt
 		r.offset = r.from * (1 - ease(r.time))
 		r.track:SetPoint("BOTTOMLEFT", 0, -r.offset)
@@ -147,7 +155,8 @@ function Motion:Follow(instant)
 		return
 	end
 	-- Recheck the range next frame. A restore has no travel, even if it grew.
-	self.slide = { from = not instant and y, last = y, time = 0, goal = goal }
+	self.slide = { from = not instant and y, last = y, time = 0, goal = goal,
+		duration = 0.18, travel = goal - y, slope = 0 }
 	self.content:SetScript("OnUpdate", self.tick)
 end
 

@@ -268,10 +268,9 @@ refresh = function()
 	-- each state laid out as a message: the name and time as a header, what is happening under it
 	local ghosts = transcript0.jobsGhosts
 	if not ghosts then
-		-- Pin hearing rows to the bottom so draft growth moves them as a group.
+		-- Transcript owns the position and visible extent of pending speech.
 		local foot = WC.ChildFrame("Frame", transcript0.content, true)
-		foot:SetPoint("BOTTOMLEFT", transcript0.content, "BOTTOMLEFT")
-		foot:SetPoint("BOTTOMRIGHT", transcript0.content, "BOTTOMRIGHT")
+		foot:SetClipsChildren(true)
 		ghosts = { foot = foot }
 		for i = 1, 4 do
 			-- the chat's own fonts (Transcript.lua)
@@ -360,19 +359,11 @@ refresh = function()
 			g.band:Hide() g.divider:Hide()
 		end
 	end
-	if y ~= (transcript0.extra or 0) then
-		transcript0.extra = y
-		ghosts.foot:SetHeight(math.max(1, y))
-		if not transcript0.holding then
-			local following = transcript0.motion:AtEnd()
-			transcript0:FitContent()
-			if following then transcript0.motion:Follow() end
-		end
-	end
+	transcript0:SetPending(y)
 	for i, line in ipairs(hearingLines) do
 		local x = hearXs[i]
 		if not x then
-			x = icon(transcript0.content, "cancel", CANCEL or "Cancel", cancel)
+			x = icon(ghosts.foot, "cancel", CANCEL or "Cancel", cancel)
 			hearXs[i] = x
 		end
 		x.job = line.job
