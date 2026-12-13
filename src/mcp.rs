@@ -6,11 +6,12 @@ use crate::{agent::{draft, panel}, compendium};
 pub(crate) const SERVER: &str = "wow_companion";
 mod live;
 mod python;
+mod screenshot;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Tool {
     Draft(draft::Kind), Lookup, Search, Item, Harvest, Recipe, Combat, Market, Economy, Journal,
-    Game, Nav, Errand, Cvar, Pickup,
+    Game, Nav, Errand, Cvar, Pickup, Screenshot,
 }
 
 const TOOLS: &[(&str, Tool)] = &[
@@ -30,6 +31,7 @@ const TOOLS: &[(&str, Tool)] = &[
     ("errand_tool", Tool::Errand),
     ("cvar_tool", Tool::Cvar),
     ("pickup_followups", Tool::Pickup),
+    ("take_screenshot", Tool::Screenshot),
 ];
 
 pub(crate) fn tool(server: &str, name: &str) -> Option<Tool> {
@@ -52,6 +54,7 @@ fn definition(&(name, tool): &(&str, Tool)) -> Value {
             json!({"type":"object","additionalProperties":false,"required":["query"],
                 "properties":{"query":{"type":"string","minLength":1},"kind":kind(),"limit":{"type":"integer","minimum":1,"maximum":40,"default":15}}})),
         Tool::Game | Tool::Nav | Tool::Errand | Tool::Cvar | Tool::Pickup => live::definition(tool),
+        Tool::Screenshot => screenshot::definition(),
         _ => python::definition(tool),
     };
     json!({"name":name,"description":description,"inputSchema":schema})
@@ -77,6 +80,7 @@ impl Tool {
         let Value::Object(args) = arguments else { return Err(io::Error::other("Expected tool arguments")) };
         match self {
             Tool::Draft(kind) => edit(kind, args),
+            Tool::Screenshot => screenshot::prepare(args),
             Tool::Lookup => Ok(Box::new(compendium::lookup(args)?)),
             Tool::Search => Ok(Box::new(compendium::search(args)?)),
             Tool::Game | Tool::Nav | Tool::Errand | Tool::Cvar | Tool::Pickup => live::prepare(self, args),
@@ -132,6 +136,28 @@ fn edit(kind: draft::Kind, mut args: Map<String, Value>) -> io::Result<Call> {
             }))
         }
     }
+}
+
+const LIMIT: usize = 64 * 1024;
+
+fn run_tool(command: &std::process::Command, timeout: std::time::Duration) -> io::Result<String> {
+    let (code, bytes) = wow_companion_settings::platform::capture(command, timeout, LIMIT as u64 + 1,
+        crate::runs::EACH_GB << 30, crate::runs::TOTAL_GB << 30)?;
+    result(code, &bytes)
+}
+
+fn result(code: u32, bytes: &[u8]) -> io::Result<String> {
+    let mut text = String::from_utf8_lossy(bytes);
+    if bytes.len() > LIMIT {
+        const TAIL: &str = "\n[truncated]";
+        let mut end = LIMIT - TAIL.len();
+        while !text.is_char_boundary(end) { end -= 1; }
+        text = format!("{}{TAIL}", &text[..end]).into();
+    }
+    let mut text = text.trim_end().to_owned();
+    if code == 0 { return Ok(text) }
+    if text.is_empty() { text = format!("Tool exited with code {code}"); }
+    Err(io::Error::other(text))
 }
 
 fn reply(line: &str) -> Option<Value> {

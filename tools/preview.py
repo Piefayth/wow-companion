@@ -172,7 +172,7 @@ def game_lock(name):
 
 
 def shot(rect, out):
-    """The screen, tools/shot.ps1's (halved), cropped to rect (physical pixels: left, top, right,
+    """The WoW client cropped to rect (physical pixels: left, top, right,
     bottom, the screen's width and height) and saved at out."""
     from PIL import Image
     left, top, right, bottom, width, _ = rect

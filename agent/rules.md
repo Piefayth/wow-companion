@@ -36,6 +36,11 @@ with its sections; read the whole file, not its first lines.
 ## Tools: what answers which question
 
 Use the companion's MCP tools first. Each carries Forever corrections. Check the limits in its answer.
+- `take_screenshot` returns a PNG path for `Read`/`read_file`. Use only to inspect our own
+  addon UI/frames or when the player explicitly asks you to look at their screen. Looking
+  never becomes acting. The default captures WoW. Use `crop:"window"` for the Companion
+  frame when open, or `name` for a short filename label. Use `tools/chatshot.py` below
+  to embed a crop in `say`.
 - `item_info` looks up `items` by name or ID, or compares `current` and `proposed` sets of gear.
 - Use `harvest_query` for personal observations. For past completions use `quest` with
   `query` (title or ID) or several `ids`. Request `blizzard:true` only when the published

@@ -44,7 +44,10 @@ def main():
         local function packed(install)
             CompendiumPlaces = {mine={schema=4,step=4,journal={[install]=cut},maps={[MAP]=PACK_MAP},
                 entries={["8:"..MAP]=ENTRY("",1,1)}}}
-            return settle(8).map.areas[1].fused
+            local map = settle(8).map
+            assert(#map.areas == 0 and #map.marks > 0 and map.place, "vendor lost its standing spot")
+            assert(not map.marks[1].other, "Harvest window should win over claimed points")
+            return C.BookMap.peekFused(C.BookStore.catalogue.npcs[8], MAP)
         end
         assert(not packed("A").merged, "packed evidence counted again")
         assert(packed("B").merged, "another installation suppressed our journal")
@@ -56,6 +59,10 @@ def main():
         -- A direct page can finish before checkpoint writing hands off the live tail.
         while not C.LoadLog.read.ended do TICK(1/60,true) end
         assert(facts.seq == cut+1 and packed("A").outline.n > 1, "new chunk disappeared")
+        CompendiumPlaces.mine.entries["900:"..MAP] = ENTRY("",1,1)
+        local other = settle(900).map
+        assert(#other.areas == 0 and #other.marks == 1 and other.marks[1].other)
+        assert(math.abs(other.place.x-55)<0.01 and math.abs(other.place.y-56)<0.01)
         local missing = settle(123456)
         assert(not missing.map, "missing creature got a map")
         local words = false
