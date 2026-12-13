@@ -21,7 +21,7 @@ function s:UpdateScrollChildRect()
     end
 end
 local function frame(dt)
-    if t.content.OnUpdate then t.content:OnUpdate(dt) end
+    stepMotion(dt)
 end
 local info={steps={}, round=1, total_steps=6, active_helpers=0, active_tools=0, phase=2, tool_event=2}
 for n=1,6 do info.steps[n]={label="Step "..n, status=2, secs=n} end
@@ -36,6 +36,10 @@ local function check(where, actual, expected)
 end
 -- Resolve the actual vertical anchors in the draw tree. The frame stand-ins'
 -- GetTop() is constant; model edges alone cannot tell us where the ink went.
+local function pixelCheck(where,actual,want)
+    assert(math.abs(actual-want)<=WC.Motion.Pixel(s)+1e-6,
+        ("%s: %.3f, expected %.3f on the pixel grid"):format(where,actual,want))
+end
 local function top(f)
     if f==t.content then return -pos end
     local a=assert(f.point,"unpositioned region")
@@ -51,13 +55,13 @@ end
 local frames,folds,worst=0,0,0
 local function sweep(expand, dt, changes)
     folds=folds+1
-    local from,start=t.height,pos
+    local from,start=t.height,math.max(0,t.height-s:GetHeight())
     local goal=expand and open or base
     local dest=math.max(0,goal-s:GetHeight())
     local line=live.line.y
     t:ToggleDetails(live)
     check("first edge",t.height,from)
-    check("first scroll",pos,start)
+    pixelCheck("first scroll",pos,start)
     local samples,prev,speed,elapsed,prevDt={},0,0,0,0
     local i=0
     local lastY,lastGoal=line-start,line-start
@@ -72,7 +76,8 @@ local function sweep(expand, dt, changes)
         local u=math.min(1,elapsed/.32)
         local expected=u*u*(3-2*u)
         local want=start+(dest-start)*expected
-        local actual,planned=top(live.line.fs),line-want
+        local actual,planned=top(live.line.fs)+pos-t.scroller.offset:Get(),line-want
+        pixelCheck("native travel",top(live.line.fs),planned)
         local error=math.abs((actual-lastY)-(planned-lastGoal))
         frames,worst=frames+1,math.max(worst,error)
         check("distance per frame",actual-lastY,planned-lastGoal)
@@ -85,13 +90,13 @@ local function sweep(expand, dt, changes)
         check("fold timing",p,expected)
         if live.drawer then
             local f=live.drawer
-            assert(not t.motion:Sliding(),"second scroll during fold")
+            assert(t.scroller.gap:Settled(),"second scroll during fold")
             check("ledger edge",f.depth,t.height-base)
             check("headline anchor",actual,planned)
             if f:GetAlpha()>0 then
-                check("bottom rule",top(f)+f:GetHeight(),line-want+live.line.fixed+t.height-base)
+                check("bottom rule",top(f)+f:GetHeight(),line-pos+live.line.fixed+t.height-base)
             end
-            local first=line-want+live.line.fixed+20
+            local first=line-pos+live.line.fixed+20
             for n=1,f.shown do
                 local expect=first+(f.shown-n)*(live.line.fixed+7)
                 check("step "..n,top(f.lines[n]),expect)
@@ -100,18 +105,18 @@ local function sweep(expand, dt, changes)
             if f.shown==0 then check("single thought",top(f.thought),first) end
         end
         speed,prev=nextSpeed,p
-        samples[i]={p,y}
+        samples[i]={p,actual}
         check("headline",live.line.y,line)
         check("backing",live.head.turnTop+live.head.turn:GetHeight(),t.height+7)
-        check("headline on screen",y,line-want)
-        check("bottom on screen",edge,t.height-want)
+        pixelCheck("headline on screen",y,line-want)
+        pixelCheck("bottom on screen",edge,t.height-want)
         if changes and i<12 then changes(i) end
         check("paint after refresh",line-pos,y)
         check("edge after refresh",t.height-pos,edge)
     end
     check("settled height",t.height,goal)
-    check("settled scroll",pos,dest)
-    assert(not t.motion.resize and not t.motion:Sliding())
+    pixelCheck("settled scroll",pos,dest)
+    assert(not t.edit and t.scroller.gap:Settled())
     return samples
 end
 for _,room in ipairs({-90,0,60,190}) do
@@ -163,7 +168,7 @@ t:ToggleDetails(live)
 frame(.07)
 check("opposing roll",live.drawer.track.point[3],offset)
 frame(.25)
-assert(not t.motion.roll and not live.drawer)
+assert(not t.ledger and not live.drawer)
 draft(("words "):rep(180))
 frame(.2)
 -- Repeated new lines must keep moving at high refresh rates, not
@@ -174,7 +179,7 @@ for _,hz in ipairs({30,60,120,144}) do
         local before=t.height
         draft(("words "):rep(180+10*i))
         check("retarget",t.height,before)
-        targets[i]=live.body.extent
+        targets[i]=live.body.targetBottom
         frame(1/hz)
         assert(t.height >= before)
         local due=targets[i-math.ceil(.18*hz)]
@@ -243,8 +248,8 @@ frame(.06)
 local title,bottom=live.line.y-pos,t.height-pos
 s:SetWidth(340)
 t:Layout()
-check("rewrap headline",live.line.y-pos,title)
-check("rewrap bottom",t.height-pos,bottom)
+pixelCheck("rewrap headline",live.line.y-pos,title)
+pixelCheck("rewrap bottom",t.height-pos,bottom)
 frame(.32)
 check("rewrap settled",pos,s:GetVerticalScrollRange())
 assert(not live.drawer)
@@ -261,11 +266,11 @@ function s:GetVerticalScrollRange() return range(self)+13 end
 s:SetVerticalScroll(s:GetVerticalScrollRange())
 local start=pos
 draft(("words "):rep(220))
-local travel=t.motion.resize.goal-t.height
+local travel=t.edit.goal-t.height
 for i=1,20 do
     frame(.01)
     local u=math.min(1,i/18)
-    check("measured end throughout resize",pos,start+travel*u*u*(3-2*u))
+    pixelCheck("measured end throughout resize",pos,start+travel*u*u*(3-2*u))
 end
 check("actual range",pos,s:GetVerticalScrollRange())
 -- A delayed range event can land after the animation, without a new
@@ -312,7 +317,7 @@ for _,height in ipairs({55,180,600}) do
     for _,who in ipairs({"error","you","error","game","claude","you"}) do
         local h,y=t.height,pos
         t:Add({who=who,text=("wrap "):rep(30)})
-        assert(t.motion.resize and not t.motion:Sliding(),who.." bypassed layout")
+        assert(t.edit and t.scroller.gap:Settled(),who.." bypassed layout")
         local finish=t.rows[#t.rows].bottom
         local dest=math.max(0,finish-height)
         for i=0,30 do
@@ -320,8 +325,8 @@ for _,height in ipairs({55,180,600}) do
             local u=math.min(1,i/18)
             local p=u*u*(3-2*u)
             check(who.." height",t.height,h+(finish-h)*p)
-            check(who.." scroll",pos,y+(dest-y)*p)
-            if i>=18 then assert(not t.motion.resize and not t.motion:Sliding(),who.." settled twice") end
+            pixelCheck(who.." scroll",pos,y+(dest-y)*p)
+            if i>=18 then assert(not t.edit and t.scroller.gap:Settled(),who.." settled twice") end
         end
     end
 end

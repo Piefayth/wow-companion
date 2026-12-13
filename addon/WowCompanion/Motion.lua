@@ -137,7 +137,7 @@ function Track:To(v, now)
 	self.group:Wake()
 	self.target, self.pending = v, nil
 	if now or v == self.value then return finish(self) end
-	self.from, self.elapsed, self.running = self.value, -self.delay, true
+	self.from, self.elapsed, self.running, self.span = self.value, -self.delay, true, self.duration
 	-- Project the incoming tangent onto the monotone domain. Preserving
 	-- velocity through a reversal would move away from the new target.
 	local rate = self.velocity / (v - self.value)
@@ -155,11 +155,11 @@ local function advance(t, dt)
 	local dx = t.value - t.target
 	if t.mode == "ease" then
 		t.elapsed = t.elapsed + dt
-		if t.elapsed >= t.duration - 1e-12 then return finish(t) end
-		local u = t.elapsed / t.duration
+		if t.elapsed >= t.span - 1e-12 then return finish(t) end
+		local u = t.elapsed / t.span
 		local slope = t.curve == "smooth" and 0 or t.curve == "carry" and t.slope or 3
 		local p = u*u*(3-2*u) + slope*u*(1-u)^2
-		t.velocity = (t.target-t.from) / t.duration * (1-u) * (6*u+slope*(1-3*u))
+		t.velocity = (t.target-t.from) / t.span * (1-u) * (6*u+slope*(1-3*u))
 		t.value = t.from + (t.target-t.from)*p
 		return
 	elseif t.mode == "exp" then
@@ -323,7 +323,7 @@ function Scroll:PinBottom(now)
 	if self.mode ~= "bottom" or now then
 		local range = s:GetVerticalScrollRange()
 		self.gap:Jump(now and 0 or math.max(0, range - s:GetVerticalScroll()))
-		self.offset:Jump(range)
+		self.offset:Jump(math.max(0,(self.goal or 0)-s:GetHeight()))
 	end
 	self.mode, self.anchor, self.last = "bottom", nil, s:GetVerticalScroll()
 end
@@ -334,11 +334,19 @@ function Scroll:PinAnchor(fn)
 end
 function Scroll:SetTarget(h, opts)
 	local shift, now = opts and opts.shift or 0, opts and opts.instant
+	local view = self.frame:GetHeight()
+	if self.view ~= view and self.mode == "bottom" then
+		self.offset:Jump(math.max(0,(self.goal or 0)-view))
+	end
+	self.view = view
 	self.goal = h
 	if self.mode == "free" then return end
-	if opts and opts.duration then self.offset.duration, self.gap.duration = opts.duration, opts.duration end
 	self.offset:Shift(math.max(-self.offset:Get(), shift))
-	self.offset:To(self.anchor and self.anchor() or math.max(0,h-self.frame:GetHeight()),now)
+	local target = self.anchor and self.anchor() or math.max(0,h-view)
+	if opts and opts.duration and target ~= self.offset:Target() then
+		self.offset.duration, self.gap.duration = opts.duration, opts.duration
+	end
+	self.offset:To(target,now)
 	self.gap:To(0,now)
 end
 function Scroll:RangeChanged()
@@ -357,11 +365,15 @@ local function write(sc, h)
 	s:UpdateScrollChildRect()
 	local range, actual = s:GetVerticalScrollRange(), s:GetVerticalScroll()
 	if sc.mode == "bottom" then y = range - round(sc.gap:Get(),unit)
-	elseif sc.mode == "free" then y = actual end
+	elseif sc.mode == "free" then y = actual
+	else y = at end
 	y = math.max(0,math.min(range,y))
 	if actual ~= y then s:SetVerticalScroll(y) end
 	sc.y = s:GetVerticalScroll()
 	if sc.mode ~= "free" then sc.last = sc.y end
+end
+function Scroll:advance()
+	self.busy = nil
 end
 function Scroll:Commit(h)
 	local s = self.frame
@@ -375,6 +387,7 @@ function Scroll:Commit(h)
 end
 function Scroll:Clear()
 	self.last, self.mode, self.anchor, self.slack = nil, "free", nil, 0
+	self.goal, self.view, self.busy = nil, nil, nil
 end
 
 -- Defer the entire geometry write, not a stale set of arguments. The next

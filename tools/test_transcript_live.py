@@ -54,14 +54,18 @@ assert(art:GetAlpha()==0.55 and t.empty:IsShown() and t.empty:GetText()=="No mes
 assert(t.empty.point[2]==scroll and t.empty.point[4]==-10 and t.empty.point[5]==0)
 assert(not t.seam:IsShown() and not t.shade:IsShown())
 t:Add({who="you",text="A short message"})
-local edge = t.turnTop + t.turnBand:GetHeight()
-assert(edge==t.height+7 and t.seam.point[5]==-7)
+stepMotion(.2)
+local edge = t.scroller:VisualHeight()+7
+assert(t.turnTop+t.turnBand:GetHeight()==t.height+7 and t.seam.point[5]==-7)
 for _,width in ipairs({980,526}) do
     for _,gap in ipairs({500,182,8,7,1,0,-32}) do
         scroll:SetSize(width,edge+gap)
         scroll:OnSizeChanged()
         assert(not t.empty:IsShown())
-        assert(t.content:GetHeight()==edge-7, "decoration changed scroll range")
+        local px = WC.Motion.Pixel(scroll)
+        local function snap(n) return math.floor(n/px+.5)*px end
+        local offset = math.max(0,t.height-scroll:GetHeight())
+        assert(math.abs(t.content:GetHeight()-snap(offset)-snap(t.height-offset))<1e-6, "decoration changed scroll range")
         assert(t.seam:IsShown()==(gap>=8) and t.shade:IsShown()==t.seam:IsShown())
         if gap>=8 then assert(t.shade.point[5]==-edge) end
         assert(art:IsShown()==(gap>0))
@@ -81,20 +85,20 @@ assert(not t.empty:IsShown())
 local start=t.height
 t:SetLive(live,"Reading","Agent",("Long paragraph. "):rep(800))
 assert(t.height==start and t.draftClip.clips and live.body.fs:GetParent()==t.draftClip)
-t.motion:Tick(0.045)
+stepMotion(0.045)
 local partial=t.height
 assert(partial>start and live.line.fs.point[5]==-live.line.y)
-t.motion:Tick(0.15)
+stepMotion(0.15)
 assert(t.height>partial and not t.draftClip.clips)
 assert(t.height > scroll:GetHeight(), "draft must overflow even with simulated wrapping")
 assert(not art:IsShown() and not t.seam:IsShown())
 local full=t.height
 t:SetLive(live,"Reading","Agent","Short again.")
 assert(t.height==full)
-t.motion:Tick(0.06)
+stepMotion(0.06)
 assert(t.height<full and t.height>start)
-t.motion:Tick(0.12)
-assert(art:IsShown() and t.seam:IsShown() and t.shade.point[5]==-t.height-7)
+stepMotion(0.12)
+assert(art:IsShown() and t.seam:IsShown() and t.shade.point[5]==-t.scroller:VisualHeight()-7)
 
 -- A plain conversation edit has no live job, activity line or drawer.
 t:Clear()
@@ -103,9 +107,9 @@ local base=t.height
 t:Add({who="claude",continued=true,text=("another word "):rep(150)})
 local last=t.rows[#t.rows]
 assert(t.height==base and t.paper.clips)
-t.motion:Tick(0.04)
+stepMotion(0.04)
 assert(t.height>base and t.height<last.bottom)
-t.motion:Tick(0.2)
+stepMotion(0.2)
 local tall=t.height
 assert(tall==last.bottom and not t.paper.clips)
 t:Batch(true)
@@ -113,9 +117,9 @@ last.fs:SetText("Short")
 t:Layout()
 t:Batch(false)
 assert(t.height==tall)
-t.motion:Tick(0.04)
+stepMotion(0.04)
 assert(t.height<tall and t.height>last.bottom)
-t.motion:Tick(0.2)
+stepMotion(0.2)
 assert(t.height==last.bottom and not t.paper.clips)
 """
 
@@ -128,16 +132,16 @@ local live = t:AddLive("Claude", "0s  reading")
 local below = t.height
 t:SetLive(live, "Reading", "Claude", ("A paragraph.\n\n"):rep(100))
 assert(t.height == below, "the first draft jumped before its first frame")
-t.motion:Tick(0.04)
+stepMotion(0.04)
 assert(t.height > below and live.line.fs:GetText()=="Reading")
 local fs = live.body.fs
 assert(fs:GetAlpha() < 1)
 t.content:OnHide()
-assert(fs:GetAlpha()==1 and not t.content.OnUpdate)
+assert(fs:GetAlpha()==1 and not t.motion:IsActive() and not t.content.OnUpdate)
 t:SetLive(live, "", "Claude", "replacement")
 assert(fs:GetAlpha()<1)
 t:Clear()
-assert(fs:GetAlpha()==1 and not t.content.OnUpdate and not next(t.motion.ink))
+assert(fs:GetAlpha()==1 and not t.motion:IsActive() and not t.content.OnUpdate and not next(t.fades.active))
 local original="Café ❤️ 😄 ✓ ✗" .. string.char(7) .. "end"
 local readable="Café [love] :D [ok] [failed] end"
 live=t:AddLive("Claude","Reading")
@@ -201,9 +205,14 @@ debugprofilestop = debugprofilestop or CPU_MS
 HEARD = true
 WC.Jobs.Apply({kind="progress",slot="",job=99,state="hearing"})
 WC.Jobs.Refresh()
-assert(t.extra>0 and not t.empty:IsShown() and t.seam:IsShown() and t.shade.point[5]==-t.height-t.extra-7)
+assert(t.pending>0 and t.extra==0)
+stepMotion(.05)
+assert(t.extra>0 and t.extra<t.pending and not t.empty:IsShown() and t.seam:IsShown() and t.shade.point[5]==-t.scroller:VisualHeight()-7)
+stepMotion(.15)
+assert(t.extra==t.pending)
 WC.Jobs.Apply({kind="stopped",slot="",job=99,state="cancelled"})
 WC.Jobs.Refresh()
+stepMotion(.2)
 assert(t.extra==0 and t.empty:IsShown() and not t.seam:IsShown() and t.inlay:IsShown())
 HEARD = false
 local JOB = 1790000000000
@@ -307,10 +316,10 @@ WC.Mouse = function() return true end
 local live = start(10)
 local line, body, head = live.line, live.body, live.head
 local incoming=t.height
-assert(t.motion.resize)
-t.motion:Tick(.09)
-assert(t.height>incoming and t.height<t.motion.resize.goal)
-t.motion:Tick(.09)
+assert(t.edit)
+stepMotion(.09)
+assert(t.height>incoming and t.height<t.edit.goal)
+stepMotion(.09)
 local x = head.cancel
 assert(x.ignored and x.point[1]=="TOPRIGHT" and x.point[2]==head.fs and x.point[4]==head.reserve)
 assert(head.reserve >= x:GetWidth() and head.fs.maxLines==1 and not head.fs.wraps)
@@ -338,7 +347,7 @@ local function activity(steps, event, text, thought, count)
     WC.Jobs.Preview({kind=0,slot="",lead=10,attempt=1,round=0,revision=n,phase=event==0 and 1 or 2,
         tool=event==0 and 0 or 1,tool_event=event,caption=event==0 and "Thinking" or text,detail=text,
         steps=steps,total_steps=count or #steps,active_tools=active,active_helpers=0,thought=thought or ""})
-    assert(line.fs:GetAlpha()==1 and not t.motion.ink[line.fs], "command blink: "..line.fs:GetAlpha())
+    assert(line.fs:GetAlpha()==1 and not t.fades.active[line.fs], "command blink: "..line.fs:GetAlpha())
 end
 local function step(status,label,secs) return {status=status,tool=1,label=label,secs=secs or 0} end
 local a,b,c = step(1,"Reading |T"),step(2,"Searching",2),step(3,"Checking",4)
@@ -351,13 +360,13 @@ live.toggle:OnClick("LeftButton")
 assert(live.drawer.thought:GetText():find("First") and not live.drawer.track:IsVisible())
 assert(live.drawer.clip.clips and live.drawer.thought:IsVisible())
 assert(t.height==height)
-t.motion:Tick(0.32)
+stepMotion(0.32)
 balanced()
 local opened=t.height
 live.toggle:OnClick("LeftButton")
-t.motion:Tick(0.04)
+stepMotion(0.04)
 assert(t.height>height and t.height<opened)
-t.motion:Tick(0.28)
+stepMotion(0.28)
 activity({a},1,a.label)
 collapsed()
 local toggle=live.toggle
@@ -411,7 +420,7 @@ end
 choose("Show activity details")
 local f=live.drawer
 assert(body.y==y and f:IsVisible() and toggle.label:GetText()=="Hide (3)")
-t.motion:Tick(0.32)
+stepMotion(0.32)
 balanced()
 assert(f.clip.clips and toggle.arrow.rotation==-math.pi/2)
 assert(not f.thought:IsVisible() and line.fs:GetText():find("Planning ||H",1,true))
@@ -431,45 +440,45 @@ draft("draft extended")
 choose("Hide activity details")
 assert(f:IsVisible() and body.y==y and body.fs:GetText()=="draft extended")
 local openHeight,openDrawer=t.height,f:GetHeight()
-t.motion:Tick(0.04)
+stepMotion(0.04)
 local interrupted=t.height
 assert(interrupted<openHeight and f:IsVisible() and f:GetHeight()<openDrawer)
 toggle:OnClick("LeftButton")
 assert(t.height==interrupted and live.drawer==f)
-t.motion:Tick(0.04)
+stepMotion(0.04)
 assert(t.height>interrupted and t.height<openHeight)
 local reversing=t.height
 toggle:OnClick("LeftButton")
 assert(t.height==reversing)
-t.motion:Tick(0.32)
+stepMotion(0.32)
 assert(not f:IsVisible() and not live.drawer and not t.paper.clips)
 balanced()
 toggle:OnClick("LeftButton")
-t.motion:Tick(0.32)
+stepMotion(0.32)
 local same=step(2,"Same label")
 local initial=f:GetHeight()
 draft(("A longer reply. "):rep(18))
-t.motion:Tick(0.03)
+stepMotion(0.03)
 local at=line.y
 activity({a,same,c,b},2,same.label)
 assert(line.y==at and f:GetHeight()==initial, "incoming step jumped during text growth")
-t.motion:Tick(0.04)
+stepMotion(0.04)
 assert(line.y>at and f:GetHeight()>initial and f:GetHeight()<f.full)
 local middle=f:GetHeight()
 activity({a,same,c,b},0,"Finishing")
 assert(f:GetHeight()==middle and live.drawer==f and line.fs:IsVisible())
 balanced()
-t.motion:Tick(0.28)
-assert(body.bottom==body.extent and f:GetHeight()==f.full and not t.motion.resize)
+stepMotion(0.28)
+assert(body.bottom==body.targetBottom and f:GetHeight()==f.full and not t.edit)
 draft("draft extended")
-t.motion:Tick(0.2)
+stepMotion(0.2)
 activity({step(2,"New"),a,same,c,b},2,"New")
-assert(not t.motion.roll and f.lines[1]:GetAlpha()<1 and f.lines[2]:GetAlpha()==1)
+assert(not t.ledger and f.lines[1]:GetAlpha()<1 and f.lines[2]:GetAlpha()==1)
 assert(f.times[1].point[1]=="BOTTOMRIGHT" and f.times[1].point[3]<f.times[2].point[3])
-t.motion:Tick(0.32)
+stepMotion(0.32)
 activity({same,same,same,same,c,b},2,same.label)
-assert(not t.motion.roll)
-t.motion:Tick(0.32)
+assert(not t.ledger)
+stepMotion(0.32)
 local cap=t.height
 balanced()
 local place=t.Place
@@ -477,16 +486,16 @@ t.Place=function() error("a fixed-size step update moved the transcript") end
 activity({same,same,same,same,same,c,b},2,same.label)
 local travel=-f.track.point[3]
 assert(travel>0 and f.lines[1]:GetAlpha()<1 and f.lines[2]:GetAlpha()==1 and t.height==cap)
-t.motion:Tick(0.045)
+stepMotion(0.045)
 local halfway=f.track.point[3]
 assert(halfway<0 and halfway> -travel and f.lines[1]:GetAlpha()>0.45)
 local full={same,same,same,same,same,same,c,b}
 activity(full,2,same.label)
 assert(f.track.point[3]< -travel, "identical labels must still scroll and carry unfinished travel")
-t.motion:Tick(0.2)
-assert(f.track.point[3]==0 and not t.motion.roll and f.lines[1]:GetAlpha()==1)
+stepMotion(0.2)
+assert(f.track.point[3]==0 and not t.ledger and f.lines[1]:GetAlpha()==1)
 activity(full,2,same.label)
-assert(not t.motion.roll and f.lines[1]:GetAlpha()==1, "repeat snapshot restarted motion")
+assert(not t.ledger and f.lines[1]:GetAlpha()==1, "repeat snapshot restarted motion")
 for count=9,30 do
     local steps={}
     for i=1,8 do steps[i]=step(2,"Read "..(count+1-i),i) end
@@ -496,8 +505,8 @@ for count=9,30 do
     assert(line.fs:GetText():find("+"..(count-6).." earlier",1,true))
     assert(not f.thought:IsVisible() and line.fs:GetText():find("Checking"))
 end
-assert(t.motion.roll and -f.track.point[3]<=2*travel, "a burst ran past the two buffered lines")
-t.motion:Tick(0.2)
+assert(t.ledger and -f.track.point[3]<=2*travel, "a burst ran past the two buffered lines")
+stepMotion(0.2)
 local function helpers(active, first, second)
     n=n+1
     WC.Jobs.Preview({kind=0,slot="",lead=10,attempt=1,round=0,revision=n,phase=active>0 and 3 or 2,
@@ -508,15 +517,15 @@ local function helpers(active, first, second)
     assert(t.height==cap and body.y==y and live.drawer==f and line.fixed==fixed)
 end
 helpers(2,1,1)
-assert(not t.motion.roll, "a pinned helper moved with the history")
+assert(not t.ledger, "a pinned helper moved with the history")
 assert(head.fs:GetText():find("2 helpers working") and head.fs.maxLines==1 and head.fs.wraps==false)
 assert(f.lines[1]:GetText():find("#2  Scout ||H",1,true) and f.lines[1]:GetText():find("Reading Map.lua ||T",1,true))
 assert(f.times[1]:GetText():find("7s") and f.times[2]:GetText():find("3s"))
-t.motion:Tick(0.2)
+stepMotion(0.2)
 local clock=GetTime
 GetTime=function() return clock()+4 end
 WC.Jobs.PaintPreview("")
-assert(f.times[1]:GetText():find("11s") and f.lines[1]:GetAlpha()==1 and not t.motion.roll)
+assert(f.times[1]:GetText():find("11s") and f.lines[1]:GetAlpha()==1 and not t.ledger)
 helpers(1,1,3)
 assert(head.fs:GetText():find("1 helper working") and f.lines[2]:GetText():find("common-icon-redx",1,true))
 assert(f.lines[1]:GetAlpha()==1 and f.lines[2]:GetAlpha()<1)
@@ -528,7 +537,7 @@ assert(f.times[1]:GetText():find("7s") and f.times[2]:GetText():find("3s"))
 GetTime=clock
 t.Place=place
 local function released()
-    assert(not t.motion.roll and f.track.point[3]==0 and not t.motion.ink[f.thought])
+    assert(not t.ledger and f.track.point[3]==0 and not t.fades.active[f.thought])
     assert(not f.thought:IsVisible())
     assert(not toggle:IsVisible() and not x:IsVisible() and not f:IsVisible())
     assert(not toggle.point and not x.point and not f.point and not x.job)
@@ -607,7 +616,7 @@ s.GetVerticalScrollRange=function()
 end
 s.IsVisible=function() return true end
 local function frame()
-    if t.content.OnUpdate then t.content:OnUpdate(0.016) end
+    stepMotion(0.016)
 end
 local function resize(width)
     s:SetSize(width,622)
@@ -627,7 +636,7 @@ resize(526)
 local narrow=s:GetVerticalScrollRange()
 assert(narrow>wide)
 frame()
-assert(offset==narrow and not t.motion:Sliding(), "panel resize animated the restored transcript")
+assert(offset==narrow and t.scroller.gap:Settled(), "panel resize animated the restored transcript")
 WowCompanion_SetConversation("quick")
 assert(offset==0)
 -- Even at a fixed width, the scroll child can report its range one frame late.
@@ -635,7 +644,7 @@ delayed=true
 WowCompanion_SetConversation("")
 delayed=false
 frame()
-assert(offset==narrow and not t.motion:Sliding(), "late range animated the restored transcript")
+assert(offset==narrow and t.scroller.gap:Settled(), "late range animated the restored transcript")
 WowCompanion_SetConversation("quick")
 WowCompanion_SetConversation("")
 offset=narrow-48
@@ -649,7 +658,7 @@ local t=window.messages
 local offset,visible=0,true
 strlenutf8=function(s) return select(2,s:gsub("[^\128-\191]", "")) end
 local function frame(dt)
-    if t.content.OnUpdate then t.content:OnUpdate(dt) end
+    stepMotion(dt)
 end
 t.scroll:SetHeight(55)
 t.scroll.GetVerticalScrollRange=function(s) return math.max(0,t.content:GetHeight()-s:GetHeight()) end
@@ -703,7 +712,7 @@ for _,word in ipairs({"|cffffd100Heading","•","|cfff4ecdcBold","|cff9ad5ffcode
     assert(rendered:find(word,1,true),word)
 end
 local from=offset
-assert(height==t.height and t.motion.resize, "jumped to the full height before scrolling")
+assert(height==t.height and t.edit, "jumped to the full height before scrolling")
 frame(0.04)
 local goal=t.scroll:GetVerticalScrollRange()
 assert(height<t.height and from<offset and offset<=goal)
@@ -713,7 +722,7 @@ frame(0.15)
 goal=t.scroll:GetVerticalScrollRange()
 assert(goal>halfway and offset==goal)
 assert(offset==t.scroll:GetVerticalScrollRange() and live.body.fs:GetAlpha()==1)
-assert(not t.content.OnUpdate)
+assert(not t.motion:IsActive() and not t.content.OnUpdate)
 assert(live.head.fs:GetText():find("2 active") and live.head.fs:GetText():find("1 helper"))
 assert(live.head.fs:GetText():find("2 steps") and live.line.fs:GetText():find("Writing"))
 WC.Send("STREAM_VIEW",{kind=0,slot="",lead=10,attempt=1,round=0,revision=4,phase=2,
@@ -746,7 +755,7 @@ local opened=live.drawer
 assert(opened and offset==fixed)
 frame(0.32)
 local priorHeight=t.height
-assert(offset==fixed and not t.motion:Sliding())
+assert(offset==fixed and t.scroller.gap:Settled())
 WC.Send("JOB_MESSAGE",{kind="progress",slot="",job=10,lead=10,attempt=1,round=0,revision=100,text="line\n|Tliteral"})
 assert(live.line.fs:GetText():find("line ||Tliteral",1,true) and live.body.fs:GetText():find("Heading") and not CAPTION)
 assert(live.drawer==opened and t.height==priorHeight and offset==fixed)
@@ -818,9 +827,9 @@ assert(#WowCompanionAgentDB.log==8 and t.live==held and not PAGE)
 COMBAT=false
 AFTER()
 assert(not t.live and held.head.released and #WowCompanionAgentDB.log==8)
-assert(t.motion.resize and t.ink.clips and not held.head.cancel)
+assert(t.edit and t.ink.clips and not held.head.cancel)
 frame(0.4)
-assert(not t.motion.resize and not t.draftClip:IsShown())
+assert(not t.edit and not t.draftClip:IsShown())
 assert(offset==t.scroll:GetVerticalScrollRange())
 
 start(12)
@@ -877,7 +886,7 @@ WowCompanion_SetConversation("")
 assert(offset==reading, "returning to a live reply lost the reading position")
 assert(t.live and t.live.toggle and t.live.drawer and t.live.body.fs:GetAlpha()==1)
 frame(0.3)
-assert(offset==reading and not t.motion:Sliding(), "return started an unwanted scroll")
+assert(offset==reading and t.scroller.gap:Settled(), "return started an unwanted scroll")
 draft(13,2,("long draft "):rep(350))
 frame(0.3)
 assert(offset==reading)
@@ -927,23 +936,23 @@ WC.Send("STREAM_VIEW",{kind=0,slot="",lead=19,attempt=1,round=0,revision=3,
     thought="",steps={{tool=6,status=2,secs=2,label="Helper"},{tool=1,status=2,secs=1,label="Reading"}}})
 assert(running.line.fs:GetText():find("Finishing") and running.drawer:IsVisible())
 local prev,before,drawer,toggle=offset,t.height,running.drawer,running.toggle
-assert(t.motion.resize)
+assert(t.edit)
 deliver(final(19,14))
 local last=t.rows[#t.rows]
 assert(not t.live and last.fs:GetText():find("Final") and not toggle:IsEnabled())
 assert(t.height==before and offset==prev, "commit snapped instead of inheriting the displayed height")
-assert(drawer:IsVisible() and t.motion.resize and before>last.bottom)
+assert(drawer:IsVisible() and t.edit and before>last.bottom)
 assert(toggle:IsVisible() and t.ink:GetAlpha()==1, "Hide vanished before its drawer")
 frame(0.04)
 assert(t.ink:GetAlpha()>0.9 and t.ink:GetAlpha()<1, "Details jumped on its first frames")
 assert(last.bottom<t.height and t.height<before and offset<prev)
-assert(t.content:GetHeight()==t.height and offset==t.scroll:GetVerticalScrollRange())
+assert(t.content:GetHeight()==t.scroller:VisualHeight() and math.abs(t.content:GetHeight()-t.height)<=WC.Motion.Pixel(t.scroll) and offset==t.scroll:GetVerticalScrollRange())
 assert(t.turnBand:GetHeight()+t.turnTop==t.height+7)
 frame(0.15)
 assert(drawer:IsVisible() and t.ink:GetAlpha()<0.5 and t.ink:GetAlpha()>0)
 frame(0.2)
-assert(not toggle:IsVisible() and not drawer:IsVisible() and not t.motion.resize and not t.draftClip:IsShown())
-assert(t.content:GetHeight()==last.bottom and offset==t.scroll:GetVerticalScrollRange())
+assert(not toggle:IsVisible() and not drawer:IsVisible() and not t.edit and not t.draftClip:IsShown())
+assert(math.abs(t.content:GetHeight()-last.bottom)<=WC.Motion.Pixel(t.scroll) and offset==t.scroll:GetVerticalScrollRange())
 
 start(20)
 draft(20,1,"Short")
@@ -957,7 +966,7 @@ assert(t.height==initial and finish>initial and not t.draftClip:IsShown())
 frame(0.04)
 assert(initial<t.height and t.height<finish and t.paper.clips)
 frame(0.4)
-assert(t.height==finish and not t.paper.clips and not t.motion.resize)
+assert(t.height==finish and not t.paper.clips and not t.edit)
 
 -- The answer may fill or exceed all of the drawer's space, including
 -- when committing the panel changes the room available for Chat.
@@ -980,7 +989,7 @@ t:Layout()
 assert(t.ink:GetAlpha()==alpha and drawer:IsVisible(), "panel layout cut the fade short")
 t.scroll:SetWidth(t.scroll:GetWidth()-80)
 t.scroll:OnSizeChanged()
-assert(t.ink:GetAlpha()==alpha and drawer:IsVisible() and t.motion.resize)
+assert(t.ink:GetAlpha()==alpha and drawer:IsVisible() and t.edit)
 local shown,scroll,reveal=t.height,offset,t.paper:GetHeight()
 t:Add({who="game",text="Step completed"})
 assert(t.height==shown and offset==scroll and t.paper:GetHeight()==reveal, "note jumped during handoff")
@@ -995,7 +1004,7 @@ assert(t.extra==36)
 t:SetPending(0)
 frame(0.2)
 assert(not drawer:IsVisible() and not button:IsVisible() and t.ink:GetAlpha()==1)
-assert(not t.motion.resize and t.height==t.rows[#t.rows].bottom and offset==t.scroll:GetVerticalScrollRange())
+assert(not t.edit and t.height==t.rows[#t.rows].bottom and offset==t.scroll:GetVerticalScrollRange())
 
 -- Mail splits Markdown into lines, but the stream supplies the whole draft.
 start(22)
@@ -1007,9 +1016,9 @@ frame(0.3)
 local done=final(22,17)
 done.text=same
 deliver(done)
-assert(t.rows[#t.rows].fs:GetAlpha()==1 and not t.motion.ink[t.rows[#t.rows].fs], "the same reply blinked")
+assert(t.rows[#t.rows].fs:GetAlpha()==1 and not t.fades.active[t.rows[#t.rows].fs], "the same reply blinked")
 frame(0.4)
-assert(not t.motion.resize and not t.paper.clips and not t.ink.clips)
+assert(not t.edit and not t.paper.clips and not t.ink.clips)
 
 -- A spoken follow-up replaces a one-line placeholder while a previous
 -- question is still running. Its wrapped text must reach the actual end.
@@ -1053,7 +1062,7 @@ def window(extra=()):
         sys.exit("WC.ChildFrame not found in Engine.lua")
     lua.execute(child.group(0))
     for path in (os.path.join(CORE, "ItemNames.lua"), os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"),
-                 os.path.join(CORE, "Row.lua"), os.path.join(AGENT, "Motion.lua"),
+                 os.path.join(CORE, "Row.lua"), os.path.join(CORE, "Motion.lua"),
                  os.path.join(AGENT, "Transcript.lua")):
         lua.execute(open(path, encoding="utf-8").read())
     for chunk in extra:
