@@ -60,7 +60,6 @@ pub(crate) struct Join {
     pub account: crate::context::Account,
     pub pid: u32,
     pub created: u64,
-    pub build: String,
     pub generation: u32,
     pub capacity: u16,
     pub next_slot: u16,
@@ -80,14 +79,16 @@ impl Join {
     }
 
     pub(crate) fn live(&self) -> bool {
-        crate::context::installed_build(&self.addons).as_ref() == Some(&self.build)
-            && crate::context::Account::sole(&self.addons).as_ref().ok() == Some(&self.account)
+        crate::context::Account::sole(&self.addons).as_ref().ok() == Some(&self.account)
             && crate::game::identity(&self.addons) == crate::game::Identity::Single { pid: self.pid, created: self.created }
     }
 
-    fn lua(&self) -> String {
-        format!("stream = {{ v = 2, build = {}, generation = {}, capacity = {}, next_slot = {}, next_seq = {} }}, ",
-            message::lua_string(&self.build), self.generation, self.capacity, self.next_slot, self.next_seq)
+    // Stamp each Mail render, not the long-lived cursor. Link rejects a
+    // different stamp until reload without invalidating the writer.
+    fn lua(&self) -> Option<String> {
+        let build = crate::context::stream_build(&self.addons).ok()?;
+        Some(format!("stream = {{ v = 2, build = {}, generation = {}, capacity = {}, next_slot = {}, next_seq = {} }}, ",
+            message::lua_string(&build), self.generation, self.capacity, self.next_slot, self.next_seq))
     }
 }
 
@@ -166,8 +167,8 @@ impl Writes {
     /// The whole file: the session, its last write and every write (a write
     /// left with nothing still says its number), then the ledger's `lines` and
     /// `jobs`.
-    fn lua(&self, lines: &[Msg], jobs: &[Msg], join: Option<&Join>) -> String {
-        let stream = join.map(Join::lua).unwrap_or_default();
+    fn lua(&self, lines: &[Msg], jobs: &[Msg], stream: Option<&str>) -> String {
+        let stream = stream.unwrap_or_default();
         let list = |items: Vec<String>| if items.is_empty() { "{ }".to_string() } else { format!("{{ {} }}", items.join(", ")) };
         let writes: Vec<String> = self
             .writes
@@ -358,8 +359,9 @@ fn publish(cursor: Option<&Join>, addons: &Path, writes: &Writes, lines: &[Msg],
         return Err(io::Error::other(format!("the {MAILBOX} addon is not installed (`wow-companion install`)")));
     }
     let join = cursor.filter(|j| j.matches(addons, &writes.session));
-    replace(&at, writes.lua(lines, jobs, join).as_bytes())?;
-    if let Some(j) = join.filter(|_| !writes.writes.is_empty()) {
+    let stream = join.and_then(Join::lua);
+    replace(&at, writes.lua(lines, jobs, stream.as_deref()).as_bytes())?;
+    if let Some(j) = join.filter(|_| stream.is_some() && !writes.writes.is_empty()) {
         (j.on_write)(writes.session.number);
     }
     Ok(())
@@ -378,10 +380,28 @@ mod tests {
     #[test]
     fn a_join_is_only_in_the_live_mail_render() {
         let writes = Writes::for_session(None, &session(3, Some(10)));
-        let join = Join { addons: "addons".into(), account: crate::context::Account("A".into()), pid: 3, created: 10,
-            build: "a-b".into(), generation: 7, capacity: 8192, next_slot: 12, next_seq: 5, on_write: |_| {} };
-        let live = writes.lua(&[], &[], Some(&join));
+        let addons = env::temp_dir().join(format!("wc-join-{}", std::process::id()));
+        fs::create_dir(&addons).unwrap();
+        use wow_companion_settings::changes::OWNER;
+        for name in [LINK, crate::context::AGENT] {
+            fs::create_dir(addons.join(name)).unwrap();
+            fs::write(addons.join(name).join(OWNER), []).unwrap();
+        }
+        let join = Join { addons, account: crate::context::Account("A".into()), pid: 3, created: 10,
+            generation: 7, capacity: 8192, next_slot: 12, next_seq: 5, on_write: |_| {} };
+        let render = || writes.lua(&[], &[], join.lua().as_deref());
+        assert!(!render().contains("stream"));
+        crate::install::stamp(&join.addons, "a-b").unwrap();
+        let live = render();
         assert!(live.contains(r#"stream = { v = 2, build = "a-b", generation = 7, capacity = 8192, next_slot = 12, next_seq = 5 }"#));
+        crate::install::stamp(&join.addons, "b-c").unwrap();
+        assert!(render().contains(r#"stream = { v = 2, build = "b-c", generation = 7, capacity = 8192, next_slot = 12, next_seq = 5 }"#));
+        crate::install::stamp(&join.addons, "").unwrap();
+        assert!(!render().contains("stream"));
+        fs::remove_file(join.addons.join(crate::context::AGENT).join(OWNER)).unwrap();
+        crate::install::stamp(&join.addons, "agent-off").unwrap();
+        assert!(!render().contains("stream"));
+        fs::remove_dir_all(&join.addons).unwrap();
         assert!(!writes.lua(&[], &[], None).contains("stream"));
         assert!(!serde_json::to_string(&writes).unwrap().contains("stream"));
     }

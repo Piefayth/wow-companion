@@ -164,6 +164,8 @@ struct Pending {
 pub struct State {
     v: u8,
     install: Install,
+    // Which install provisioned the files. A UI reload changes the reader,
+    // not the process that owns these paths or the cursor it has spent.
     build: String,
     pub generation: u32,
     capacity: u16,
@@ -266,10 +268,7 @@ impl Root {
                 ntfs::plain(p)?
             }
         }
-        require(
-            link.join(OWNER).is_file() && addons.join(context::AGENT).join(OWNER).is_file(),
-            "stream requires installed Link and Agent",
-        )?;
+        context::stream_build(addons)?;
         let locks = [
             ntfs::lock(&signals.join("stream.lock"))?,
             ntfs::lock(&data.join("stream.lock"))?,
@@ -292,10 +291,10 @@ impl Root {
         })
     }
 
-    fn build(&self) -> io::Result<String> {
-        context::installed_build(&self.addons)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| io::Error::other("missing Link build stamp"))
+    fn verify(&self, state: &State) -> io::Result<()> {
+        require(self.install()? == state.install, "wrong stream install")?;
+        context::stream_build(&self.addons)?;
+        Ok(())
     }
 
     fn bell(&self, j: u16) -> PathBuf {
@@ -331,7 +330,7 @@ impl Root {
         let mut state = State {
             v: 2,
             install,
-            build: self.build()?,
+            build: context::stream_build(&self.addons)?,
             generation,
             capacity: CAPACITY,
             owner: None,
@@ -389,7 +388,7 @@ impl Root {
             retry_closed(&stage, "remove retired bank", &closed, || fs::remove_dir_all(&stage))?;
         }
         require(
-            self.build()? == state.build && self.install()? == state.install,
+            context::stream_build(&self.addons)? == state.build && self.install()? == state.install,
             "install changed while provisioning",
         )?;
         closed()?;
@@ -480,10 +479,7 @@ impl Bank {
     fn bind(root: Root, account: Account, pid: u32, created: u64) -> io::Result<Self> {
         let mut state = State::read(&root.journal)?;
         require(pid != 0 && created != 0, "missing game identity")?;
-        require(
-            state.install == root.install()? && state.build == root.build()?,
-            "wrong stream install",
-        )?;
+        root.verify(&state)?;
         let owner = Owner {
             pid,
             created: created.to_string(),
@@ -541,10 +537,9 @@ impl Bank {
 
     pub fn check(&self) -> io::Result<()> {
         let s = &self.state;
+        self.root.verify(s)?;
         require(
-            self.join().live()
-                && self.root.install()? == s.install
-                && State::read(&self.root.journal)? == *s,
+            self.join().live() && State::read(&self.root.journal)? == *s,
             "stream ownership changed",
         )
     }
@@ -557,7 +552,6 @@ impl Bank {
             account: s.account.clone().unwrap(),
             pid: owner.pid,
             created: owner.created.parse().unwrap(),
-            build: s.build.clone(),
             generation: s.generation,
             capacity: s.capacity,
             next_slot: s.next_slot,
@@ -712,15 +706,31 @@ mod tests {
             assert_eq!(fs::read(bell)?, bells::bell());
             assert!(State::read(&journal)?.pending.is_none());
         }
+        // An install must not re-provision a live bank or spend a path.
+        // Simulate both an uninterrupted writer and takeover mid-batch.
         let k = bank.state.next_slot;
         let q = bank.state.next_seq;
+        let before = fs::read(&journal)?;
+        crate::install::stamp(&addons, "ui-update")?;
+        bank.root.verify(&bank.state)?;
+        assert_eq!(context::stream_build(&addons)?, "ui-update");
+        assert_eq!(fs::read(&journal)?, before);
         let frames = chat_frames(1, 1, q, k)?;
         bank.reserve(1)?;
         bank.swap(k, &frames[0])?;
         drop(bank);
+        let held = open()?;
+        fs::remove_file(link.join(context::BUILD_FILE))?;
+        assert!(bind(held).is_err());
+        assert!(open().is_err());
+        crate::install::stamp(&addons, "another-update")?;
         assert!(Bank::bind(open()?, account.clone(), 77, created + 1).is_err());
         assert!(Bank::bind(open()?, Account(base.clone()), 77, created).is_err());
         let mut bank = bind(open()?)?;
+        assert_eq!(bank.state.build, "test");
+        assert_eq!(context::stream_build(&addons)?, "another-update");
+        assert_eq!(bank.state.generation, 1);
+        assert_eq!(bank.state.next_seq, q + 1);
         assert_eq!(bank.state.next_slot, k + 1);
         assert!(bank.state.pending.is_none());
         idle(&bank.bell(q)?)?;

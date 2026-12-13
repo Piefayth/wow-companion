@@ -230,14 +230,15 @@ pub(crate) fn build_id(suite: &Path, names: &[String]) -> io::Result<String> {
     Ok(format!("{commit}-{hash:016x}"))
 }
 
-/// Write the build stamp into the installed Link (only when it changes).
-fn stamp(addons: &Path, build: &str) -> io::Result<()> {
+/// The running stream can read the stamp during an install. Never expose
+/// a truncated Build.lua, even for the interval between open and write.
+pub(crate) fn stamp(addons: &Path, build: &str) -> io::Result<()> {
     let file = addons.join(LINK).join(BUILD_FILE);
     let lua = format!("-- written by `wow-companion install`: the build these addons are (src/install.rs build_id)\nWowCompanion_Build = \"{build}\"\n");
     if fs::read_to_string(&file).is_ok_and(|existing| existing == lua) {
         return Ok(());
     }
-    fs::write(file, lua)
+    bells::patiently(&file, "stamp", || wow_companion_settings::replace_file(&file, &lua))
 }
 
 /// `wow-companion loaded`: whether the running game has loaded the last install,

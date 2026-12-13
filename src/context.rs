@@ -2,9 +2,6 @@
 //! since it launched, the player profile and the integrations (only those whose
 //! addon folder is installed).
 
-
-/// The PC bridge's addon: its Signals (bells) and its saved table
-/// (`WowCompanionLinkDB`: channel, loads).
 use std::{fs, io, path::{Path, PathBuf}};
 
 pub(crate) const BUILD_FILE: &str = "Build.lua";
@@ -12,15 +9,27 @@ pub(crate) const BUILD_FILE: &str = "Build.lua";
 pub(crate) fn installed_build(addons: &Path) -> Option<String> {
     let lua = fs::read_to_string(addons.join(LINK).join(BUILD_FILE)).ok()?;
     let line = lua.lines().find_map(|l| l.strip_prefix("WowCompanion_Build = \""))?;
-    Some(line.strip_suffix('"')?.to_owned())
+    line.strip_suffix('"').filter(|s| !s.is_empty()).map(str::to_owned)
 }
 
 /// Core, the addon every one of ours needs.
 pub(crate) const ADDON: &str = "WowCompanion";
+/// The PC bridge's addon: its Signals (bells) and its saved table
+/// (`WowCompanionLinkDB`: channel, loads).
 pub(crate) const LINK: &str = "WowCompanion_Link";
 /// The agent's addon: its saved table (`WowCompanionAgentDB`: the export,
 /// lines, jobModel, links) and the generated Modules.lua.
 pub(crate) const AGENT: &str = "WowCompanion_Agent";
+
+/// Agent can be retired by a settings change while the game is running.
+/// A new stamp qualifies only if both ends of the stream are still installed.
+pub(crate) fn stream_build(addons: &Path) -> io::Result<String> {
+    use wow_companion_settings::changes::OWNER;
+    if ![LINK, AGENT].iter().all(|name| addons.join(name).join(OWNER).is_file()) {
+        return Err(io::Error::other("stream requires installed Link and Agent"));
+    }
+    installed_build(addons).ok_or_else(|| io::Error::other("missing Link build stamp"))
+}
 
 /// `context <AddOns> <out>`: one string of the Agent addon's save (the export,
 /// `context`) into a plain text file.

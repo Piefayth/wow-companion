@@ -524,6 +524,39 @@ class Channel(unittest.TestCase):
             assert(not WC.Stream.Join(ad(2,2),10))
         """)
 
+    def test_install_then_reload_keeps_the_process_cursor(self):
+        old = runtime()
+        old.globals().files[1] = packet()
+        old.execute(b"""
+            assert(start(1,1)) calibrated()
+            play(true) play(true) drain(1)
+            assert(#views==1 and WowCompanionLinkDB.stream.spent==1)
+            local newer=ad(2,2)
+            newer.build="update"
+            assert(not WC.Stream.Join(newer,2))
+            assert(WC.Stream.State().reason=="unavailable" and not WC.Stream.State().armed)
+        """)
+        # A new Lua session has only the saved spent floor, not the old watch.
+        new = runtime()
+        new.globals().floor = old.globals().WowCompanionLinkDB.stream.spent
+        new.globals().files[2] = packet(2, 2, raw=ONE + chat(b"new draft"))
+        new.execute(b"""
+            WowCompanion_Build="update"
+            WowCompanionLinkDB.stream={generation=1,spent=floor}
+            WC.Stream.Bootstrap(false,ad(2,2))
+            WC.Send("STREAM_DEMAND",true)
+            assert(not WC.Stream.Join(ad(2,2),1))
+            local spent=ad(1,1)
+            spent.build="update"
+            assert(not WC.Stream.Join(spent,2) and WC.Stream.State().reason=="spent")
+            local fresh=ad(2,2)
+            fresh.build="update"
+            assert(WC.Stream.Join(fresh,3)) calibrated()
+            play(true) play(true) drain(2)
+            assert(#binds==1 and #views==1 and views[1].text=="new draft")
+            assert(WowCompanionLinkDB.stream.spent==2 and WC.Stream.State().next_slot==3)
+        """)
+
     def test_wrap_exhaustion_and_floors(self):
         lua = runtime()
         g = lua.globals()
