@@ -1,10 +1,7 @@
-//! `agent_cli_<conversation> = "codex"` runs one `codex exec --json` per round.
-//! `agent_effort_<conversation>` overrides the player's Codex reasoning effort for that slot.
-//! Each invocation gets the current companion instructions and reply schema in its
-//! round folder. The conversation message goes on stdin. Resume names the exact
-//! thread, and all information needed to recover an answer is in the run's stdout.
+//! One stdio Codex app-server per round. The driver owns input until the turn ends.
+//! Replay reads only that thread and turn, never sends another request.
 
-use std::{fs, io, path::Path, process::Command};
+use std::{fs, io::{self, Write}, process::Command};
 
 use serde_json::{Value, json};
 
@@ -23,7 +20,7 @@ impl Engine for Codex {
     }
 
     fn differences(&self) -> &'static str {
-        "uses the player's Codex configuration and full-access tools; automatic compaction only, no model-call limit or companion tool/notes hooks"
+        "uses Codex app-server and the player's tools; live steering, automatic compaction only, no model-call limit or tool/notes hooks"
     }
 
     fn compacts(&self) -> bool {
@@ -31,50 +28,160 @@ impl Engine for Codex {
     }
 
     fn start(&self, turn: &mut Turn) -> io::Result<(Command, String)> {
-        let program = wow_companion_settings::platform::find_program("codex")
-            .ok_or_else(|| io::Error::other("install the Codex CLI on PATH and sign in with codex login"))?;
-        let instructions = turn.folder.join("instructions.md");
-        let schema = turn.folder.join("reply.json");
-        fs::write(&instructions, format!("{}\n\n{}", fs::read_to_string(turn.rules)?.trim_end(), fs::read_to_string(turn.appended)?))?;
-        fs::write(&schema, reply_schema().to_string())?;
-
-        let mut cmd = Command::new(program);
-        cmd.current_dir(wow_companion_settings::home())
-            .args(["exec", "--skip-git-repo-check", "--sandbox", "danger-full-access", "--add-dir"])
-            .arg(wow_companion_settings::made_dir()?)
-            .args(["-c", "approval_policy=never", "-c", "project_doc_max_bytes=0", "-c"])
-            .arg(format!("model_instructions_file={}", instructions.display()));
+        let base = format!("{}\n\n{}", fs::read_to_string(turn.rules)?.trim_end(), fs::read_to_string(turn.appended)?);
         let settings = wow_companion_settings::Settings::load();
         let slot = wow_companion_voice::Slot::named(turn.slot);
+        let mut thread = json!({
+            "approvalPolicy":"never", "sandbox":"danger-full-access",
+            "baseInstructions":base, "config":{"project_doc_max_bytes":0},
+            "cwd":wow_companion_settings::home(), "model":turn.model
+        });
+        if let Some(id) = &turn.state.thread {
+            thread["threadId"] = json!(id);
+            thread["excludeTurns"] = json!(true);
+        } else {
+            thread["ephemeral"] = json!(turn.thinking);
+        }
+        let mut request = json!({"input":input(turn.message), "outputSchema":reply_schema()});
         if let Some(effort) = settings.get(&format!("agent_effort_{slot}")) {
-            cmd.arg("-c").arg(format!("model_reasoning_effort={effort}"));
+            request["effort"] = json!(effort);
         }
-        if let Some(addons) = settings.get("addons").map(Path::new).filter(|p| p.is_dir()) {
-            cmd.arg("--add-dir").arg(addons);
-        }
-        if turn.thinking {
-            cmd.arg("--ephemeral");
-        }
-        if let Some(thread) = turn.state.thread.as_deref() {
-            cmd.args(["resume", thread]);
-        }
-        if let Some(model) = turn.model {
-            cmd.args(["--model", model]);
-        }
-        cmd.args(["--json", "--output-schema"])
-            .arg(schema)
-            .arg("-")
-            .env("WOW_COMPANION_EXE", turn.exe)
+        // This process and its app-server share the run's containment. Both
+        // survive a companion handover; only the driver owns the live stdin.
+        let mut cmd = Command::new(turn.exe);
+        #[cfg(not(test))]
+        cmd.args(["engine-hook", "codex", "serve"]);
+        #[cfg(test)]
+        cmd.args(["--exact", "agent::engine::codex::tests::driver", "--ignored", "--nocapture"]);
+        cmd.current_dir(wow_companion_settings::home()).env("WOW_COMPANION_EXE", turn.exe)
             .env(crate::agent::ROUND_ENV, format!("{} {}", if turn.thinking { "thinking" } else { "turn" }, turn.model.unwrap_or("codex")));
-        Ok((cmd, turn.message.to_owned()))
+        Ok((cmd, json!({"thread":thread,"turn":request}).to_string()))
     }
 
     fn stream(&self) -> Box<dyn Reader> {
         Box::new(Stream::default())
     }
 
-    fn hook(&self, _: &[String]) -> io::Result<()> {
-        Err(io::Error::other("the Codex engine has no companion hooks"))
+    fn hook(&self, args: &[String]) -> io::Result<()> {
+        if !matches!(args, [op] if op == "serve") { return Err(io::Error::other("expected codex serve")) }
+        serve()
+    }
+}
+
+fn input(text: &str) -> Value { json!([{"type":"text","text":text}]) }
+
+fn serve() -> io::Result<()> {
+    use std::io::BufRead;
+    use std::process::Stdio;
+    let config = serde_json::from_reader(io::stdin().lock())?;
+    let program = wow_companion_settings::platform::find_program("codex")
+        .ok_or_else(|| io::Error::other("install the Codex CLI on PATH and sign in with codex login"))?;
+    let mut child = Command::new(program).arg("app-server")
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
+    let reader = io::BufReader::new(child.stdout.take().unwrap());
+    let (tx, rx) = std::sync::mpsc::sync_channel(32);
+    std::thread::spawn(move || {
+        for line in reader.lines() {
+            if tx.send(line).is_err() { break }
+        }
+    });
+    let result = drive(config, child.stdin.take().unwrap(), rx, crate::agent::followups::notice);
+    if result.is_err() { let _ = child.kill(); }
+    let status = child.wait()?;
+    result?;
+    if status.success() { Ok(()) } else { Err(io::Error::other(format!("codex app-server: {status}"))) }
+}
+
+fn drive(mut config: Value, mut writer: impl Write, rx: std::sync::mpsc::Receiver<io::Result<String>>,
+         mut notice: impl FnMut() -> Option<(u64, String)>) -> io::Result<()> {
+    use std::time::{Duration, Instant};
+    use std::sync::mpsc::RecvTimeoutError;
+    let mut send = |msg: Value| -> io::Result<()> { writeln!(writer, "{msg}")?; writer.flush() };
+    send(json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"wow_companion","version":env!("CARGO_PKG_VERSION")}}}))?;
+    let mut thread = String::new();
+    let mut turn = String::new();
+    let mut offered = None;
+    let tick = Duration::from_millis(250);
+    let mut next = Instant::now();
+    loop {
+        if !turn.is_empty() && Instant::now() >= next {
+            if let Some((id, text)) = notice() {
+                if offered != Some(id) {
+                    // Even a positive RPC result is not a pickup. The tool
+                    // receipt is required, exactly as on the other engines.
+                    send(json!({"id":id.to_string(),"method":"turn/steer","params":{
+                        "threadId":thread,"expectedTurnId":turn,"input":input(&text)}}))?;
+                    offered = Some(id);
+                }
+            }
+            next = Instant::now() + tick;
+        }
+        let line = match rx.recv_timeout(tick) {
+            Ok(line) => line?,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(_) => return Err(io::Error::other("Codex closed before completing the turn")),
+        };
+        let event: Value = serde_json::from_str(&line)?;
+        if let Some(method) = event["method"].as_str() {
+            if !event["id"].is_null() {
+                send(json!({"id":event["id"],"error":{"code":-32601,"message":"No interactive requests in Companion"}}))?;
+                continue
+            }
+            let p = &event["params"];
+            if turn.is_empty() || p["threadId"] != thread { continue }
+            if method == "turn/completed" {
+                if p["turn"]["id"] != turn { continue }
+                println!("{}",json!({"type":"turn/completed","turn":{
+                    "status":p["turn"]["status"],"error":p["turn"]["error"]}}));
+                return Ok(())
+            }
+            if p["turnId"] != turn { continue }
+            match method {
+                "item/started" | "item/completed" => {
+                    let item = &p["item"];
+                    // Keep only the public summary and fields the reader uses;
+                    // not tool results, diffs, hidden reasoning or user text.
+                    if let Some(fields) = item.as_object().filter(|_| item["type"] != "userMessage") {
+                        let mut kept = serde_json::Map::new();
+                        for key in ["type","id","phase","summary","command","query","status","exitCode","tool","server"] {
+                            if let Some(value) = fields.get(key) { kept.insert(key.to_owned(), value.clone()); }
+                        }
+                        if item["type"] == "agentMessage" { kept.insert("text".into(), item["text"].clone()); }
+                        if let Some(files) = item["changes"].as_array() {
+                            kept.insert("changes".into(), files.iter().map(|f| json!({"path":f["path"]})).collect());
+                        }
+                        if let Some(url) = item["action"]["url"].as_str() {
+                            kept.insert("action".into(), json!({"url":url}));
+                        }
+                        println!("{}",json!({"type":method,"item":kept}));
+                    }
+                }
+                "item/agentMessage/delta" => println!("{}",json!({"type":method,"delta":p["delta"],"id":p["itemId"]})),
+                "turn/plan/updated" => println!("{}",json!({"type":method,"plan":p["plan"]})),
+                _ => {}
+            }
+            continue
+        }
+        let Some(id) = event["id"].as_u64() else { continue }; // steering responses use string IDs
+        if let Some(why) = event["error"]["message"].as_str() { return Err(io::Error::other(why.to_owned())) }
+        match id {
+            1 => {
+                send(json!({"method":"initialized","params":{}}))?;
+                let method = if config["thread"]["threadId"].is_string() { "thread/resume" } else { "thread/start" };
+                send(json!({"id":2,"method":method,"params":config["thread"]}))?;
+            }
+            2 => {
+                thread = event["result"]["thread"]["id"].as_str().ok_or_else(|| io::Error::other("missing Codex thread"))?.into();
+                if config["thread"]["threadId"].as_str().is_some_and(|id| id != thread) {
+                    return Err(io::Error::other("Codex resumed another thread"))
+                }
+                println!("{}",json!({"type":"thread/ready","threadId":thread}));
+                config["turn"]["threadId"] = json!(thread);
+                send(json!({"id":3,"method":"turn/start","params":config["turn"].take()}))?;
+            }
+            3 => turn = event["result"]["turn"]["id"].as_str().ok_or_else(|| io::Error::other("missing Codex turn"))?.into(),
+            _ => {}
+        }
     }
 }
 
@@ -125,6 +232,7 @@ fn reply_schema() -> Value {
 struct Stream {
     thread: Option<String>,
     message: Option<String>,
+    draft: Option<(String, Say)>,
     error: Option<String>,
     unread: Vec<String>,
     complete: bool,
@@ -156,7 +264,12 @@ impl Stream {
         let kind = field("type");
         let text = field("text");
         match kind {
-            "agent_message" => {
+            "agentMessage" => {
+                if !done && text.is_empty() {
+                    self.draft = (field("phase") != "commentary").then(|| (field("id").to_string(), Say::default()));
+                    return
+                }
+                self.draft = None;
                 if field("phase") == "commentary" {
                     progress(Progress::Commentary(text));
                 } else {
@@ -166,43 +279,37 @@ impl Stream {
                 return;
             }
             "reasoning" => {
-                if !text.is_empty() { progress(Progress::Thinking(text)); }
-                return;
-            }
-            // The plan spans the turn. Its final bookkeeping can follow the answer.
-            "todo_list" => {
-                if let Some(items) = item["items"].as_array().filter(|_| !done) {
-                    let count = items.iter().filter(|v| v["completed"] == true).count();
-                    progress(Progress::Commentary(&format!("Plan: {count}/{} complete", items.len())));
+                if let Some(text) = item["summary"].as_array().and_then(|a| a.last()).and_then(Value::as_str) {
+                    progress(Progress::Thinking(text));
                 }
-                return;
+                return
             }
             _ => {}
         }
 
         let Some(id) = item["id"].as_str() else { return };
         let action = match kind {
-            "command_execution" if !done || !field("command").is_empty() =>
+            "commandExecution" if !done || !field("command").is_empty() =>
                 Some((Tool::Command, d::run("", field("command")))),
-            "file_change" => {
+            "fileChange" => {
                 let mut paths = item["changes"].as_array().into_iter().flatten().filter_map(|v| v["path"].as_str()).peekable();
                 (!done || paths.peek().is_some()).then(|| (Tool::Edit, d::edits(paths)))
             }
-            "web_search" => {
+            "webSearch" => {
                 let query = field("query");
                 let url = item["action"]["url"].as_str();
                 (!done || url.is_some() || !query.is_empty()).then(||
                     (Tool::Web, url.map(d::fetch).unwrap_or_else(|| d::web(query))))
             }
-            "mcp_tool_call" => Some((Tool::Other, d::other(&format!("{}__{}", field("server"), field("tool"))))),
-            "collab_tool_call" => Some((Tool::Helper, d::helper(&field("tool").replace('_', " ")))),
+            "mcpToolCall" => Some((Tool::Other, d::other(&format!("{}__{}", field("server"), field("tool"))))),
+            "collabAgentToolCall" => Some((Tool::Helper, d::helper(&field("tool").replace('_', " ")))),
             _ => None,
         };
         if let Some((tool, label)) = action {
             progress(Progress::Start { id, tool, label: &label });
         }
         if done {
-            let failed = matches!(field("status"), "failed" | "declined") || item["exit_code"].as_i64().is_some_and(|n| n != 0);
+            let failed = matches!(field("status"), "failed" | "declined") || item["exitCode"].as_i64().is_some_and(|n| n != 0);
             progress(Progress::End { id, failed });
         }
     }
@@ -221,26 +328,36 @@ impl Reader for Stream {
         };
         let item = &event["item"];
         match event["type"].as_str() {
-            Some("thread.started") => {
-                self.thread = event["thread_id"].as_str().map(str::to_owned);
+            Some("thread/ready") => {
+                self.thread = event["threadId"].as_str().map(str::to_owned);
                 progress(Progress::Ready);
             }
-            Some("item.started" | "item.updated") => self.item(item, false, progress),
-            Some("item.completed") => self.item(item, true, progress),
-            Some("error") => {
-                self.error = event["message"].as_str().map(str::to_owned);
-                progress(Progress::Problem { quota: self.error.as_deref().is_some_and(is_quota_error) });
-            }
-            Some("turn.failed") => {
-                self.complete = false;
-                if let Some(message) = event["error"]["message"].as_str() {
-                    self.error = Some(message.to_owned());
+            Some("item/started") => self.item(item, false, progress),
+            Some("item/completed") => self.item(item, true, progress),
+            Some("item/agentMessage/delta") => {
+                if let Some((id, say)) = &mut self.draft {
+                    if event["id"] == *id {
+                        if let Ok((text, omitted)) = say.feed(event["delta"].as_str().unwrap_or_default().as_bytes()) {
+                            progress(Progress::Draft(text, omitted));
+                            if let Some(panel) = say.take_panel() { progress(Progress::Panel(panel)); }
+                        }
+                    }
                 }
-                progress(Progress::Problem { quota: self.error.as_deref().is_some_and(is_quota_error) });
             }
-            Some("turn.completed") => {
-                self.complete = true;
-                progress(Progress::Finishing(None));
+            Some("turn/plan/updated") => {
+                if let Some(items) = event["plan"].as_array() {
+                    let count = items.iter().filter(|v| v["status"] == "completed").count();
+                    progress(Progress::Commentary(&format!("Plan: {count}/{} complete", items.len())));
+                }
+            }
+            Some("turn/completed") => {
+                self.complete = event["turn"]["status"] == "completed";
+                if self.complete {
+                    progress(Progress::Finishing(None));
+                } else {
+                    self.error = event["turn"]["error"]["message"].as_str().map(str::to_owned);
+                    progress(Progress::Problem { quota: self.error.as_deref().is_some_and(is_quota_error) });
+                }
             }
             _ => {}
         }
@@ -268,21 +385,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn steering_targets_the_live_turn_and_a_late_refusal_does_not_fail_the_answer() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        for event in [
+            json!({"id":1,"result":{}}),
+            json!({"id":2,"result":{"thread":{"id":"thread"}}}),
+            json!({"id":3,"result":{"turn":{"id":"turn"}}}),
+            json!({"method":"turn/completed","params":{"threadId":"other","turn":{"id":"turn","status":"failed"}}}),
+            json!({"method":"turn/completed","params":{"threadId":"thread","turn":{"id":"old","status":"failed"}}}),
+            json!({"id":"42","error":{"message":"turn already ended"}}),
+            json!({"method":"turn/completed","params":{"threadId":"thread","turn":{"id":"turn","status":"completed"}}}),
+        ] { tx.send(Ok(event.to_string())).unwrap(); }
+        drop(tx);
+        let mut requests = Vec::new();
+        drive(json!({"thread":{},"turn":{}}), &mut requests, rx, || Some((42, "notice".into()))).unwrap();
+        let calls: Vec<Value> = String::from_utf8(requests).unwrap().lines()
+            .map(|s| serde_json::from_str(s).unwrap()).collect();
+        assert_eq!(calls.len(), 5);
+        assert_eq!(calls[4], json!({"method":"turn/steer","id":"42","params":{
+            "threadId":"thread","expectedTurnId":"turn","input":input("notice")}}));
+    }
+
+    #[test]
     fn rich_items_include_completion_only_edits_and_public_reasoning() {
-        let v = crate::agent::progress::replay(Codex.stream(), r#"{"type":"item.started","item":{"id":"1","type":"command_execution","command":"powershell.exe -Command git status"}}
-{"type":"item.completed","item":{"id":"1","type":"command_execution","exit_code":0,"aggregated_output":"private"}}
-{"type":"item.started","item":{"id":"2","type":"file_change","changes":[]}}
-{"type":"item.completed","item":{"id":"2","type":"file_change","changes":[{"path":"addon/Stream.lua"},{"path":"addon/Link.lua"}]}}
-{"type":"item.completed","item":{"id":"3","type":"file_change","changes":[{"path":"src/agent/mod.rs"}]}}
-{"type":"item.started","item":{"id":"4","type":"web_search","query":"font metrics"}}
-{"type":"item.completed","item":{"id":"4","type":"web_search","results":["private"]}}
-{"type":"item.completed","item":{"id":"5","type":"reasoning","text":"Checking the font."}}
-{"type":"item.started","item":{"id":"6","type":"mcp_tool_call","server":"docs","tool":"find_page","arguments":"private"}}
-{"type":"item.updated","item":{"id":"7","type":"todo_list","items":[{"completed":true},{"completed":false}]}}
-{"type":"item.updated","item":{"id":"8","type":"agent_message","text":"{\"say\":\"Hi"}}
-{"type":"item.updated","item":{"id":"8","type":"agent_message","text":"{\"say\":\"Hi there"}}
-{"type":"item.completed","item":{"id":"8","type":"agent_message","text":"{\"say\":\"Final\",\"steps\":[]}"}}
-{"type":"item.completed","item":{"id":"7","type":"todo_list","items":[]}}"#);
+        let v = crate::agent::progress::replay(Codex.stream(), r#"{"type":"item/started","item":{"id":"1","type":"commandExecution","command":"powershell.exe -Command git status"}}
+{"type":"item/completed","item":{"id":"1","type":"commandExecution","exitCode":0,"aggregatedOutput":"private"}}
+{"type":"item/started","item":{"id":"2","type":"fileChange","changes":[]}}
+{"type":"item/completed","item":{"id":"2","type":"fileChange","changes":[{"path":"addon/Stream.lua"},{"path":"addon/Link.lua"}]}}
+{"type":"item/completed","item":{"id":"3","type":"fileChange","changes":[{"path":"src/agent/mod.rs"}]}}
+{"type":"item/started","item":{"id":"4","type":"webSearch","query":"font metrics"}}
+{"type":"item/completed","item":{"id":"4","type":"webSearch","results":["private"]}}
+{"type":"item/completed","item":{"id":"5","type":"reasoning","summary":["Checking the font."]}}
+{"type":"item/started","item":{"id":"6","type":"mcpToolCall","server":"docs","tool":"find_page","arguments":"private"}}
+{"type":"turn/plan/updated","plan":[{"status":"completed"},{"status":"pending"}]}
+{"type":"item/started","item":{"id":"8","type":"agentMessage","phase":"final_answer"}}
+{"type":"item/agentMessage/delta","id":"8","delta":"{\"say\":\"Hi"}
+{"type":"item/agentMessage/delta","id":"8","delta":" there"}
+{"type":"item/completed","item":{"id":"8","type":"agentMessage","text":"{\"say\":\"Final\",\"steps\":[]}"}}
+{"type":"turn/completed","turn":{"status":"completed"}}"#);
         assert!(!format!("{v:?}").contains("private"));
         assert_eq!(v[0].caption, "Running git status");
         assert_eq!((v[3].detail.as_str(), v[3].tool_event), ("Editing Stream.lua, Link.lua", 2));
@@ -293,20 +433,22 @@ mod tests {
         assert_eq!((v[7].phase, v[7].detail.as_str()), (1, "Checking the font."));
         assert_eq!(v[8].caption, "Using docs / find page");
         assert_eq!(v[9].detail, "Plan: 1/2 complete");
-        assert_eq!(v[10].preview, "Hi");
-        assert_eq!(v[11].preview, "Hi there");
+        assert!(v[10].preview.is_empty(), "item start carries no text");
+        assert_eq!(v[11].preview, "Hi");
+        assert_eq!(v[12].preview, "Hi there");
         assert_eq!(v[13].preview, "Final");
+        assert_eq!(v[14].preview, "Final");
     }
 
     #[test]
     fn codex_items_are_paired_and_a_draft_can_still_fail() {
-        let v = crate::agent::progress::replay(Codex.stream(), r#"{"type":"thread.started","thread_id":"t"}
-{"type":"item.started","item":{"id":"1","type":"command_execution","command":"private"}}
-{"type":"item.started","item":{"id":"2","type":"web_search","query":"Bearer private"}}
-{"type":"item.completed","item":{"id":"1","exit_code":5,"aggregated_output":"private"}}
-{"type":"item.completed","item":{"id":"2"}}
-{"type":"item.completed","item":{"type":"agent_message","text":"{\"say\":\"hello\",\"steps\":[]}"}}
-{"type":"turn.failed","error":{"message":"quota private"}}"#);
+        let v = crate::agent::progress::replay(Codex.stream(), r#"{"type":"thread/ready","threadId":"t"}
+{"type":"item/started","item":{"id":"1","type":"commandExecution","command":"private"}}
+{"type":"item/started","item":{"id":"2","type":"webSearch","query":"Bearer private"}}
+{"type":"item/completed","item":{"id":"1","exitCode":5,"aggregatedOutput":"private"}}
+{"type":"item/completed","item":{"id":"2"}}
+{"type":"item/completed","item":{"type":"agentMessage","text":"{\"say\":\"hello\",\"steps\":[]}"}}
+{"type":"turn/completed","turn":{"status":"failed","error":{"message":"quota private"}}}"#);
         assert!(!format!("{v:?}").contains("private"));
         assert_eq!((v[2].active_tools, v[3].tool_event, v[4].active_tools), (2, 3, 0));
         assert_eq!(v[5].preview, "hello");
@@ -319,19 +461,19 @@ mod tests {
         let read = |expected, terminal: &str| {
             let mut reader = Codex.reader(Some(expected));
             for line in [
-                r#"{"type":"thread.started","thread_id":"t1"}"#,
-                r#"{"type":"item.completed","item":{"type":"agent_message","text":"{\"say\":\"ok\",\"steps\":[]}"}}"#,
+                r#"{"type":"thread/ready","threadId":"t1"}"#,
+                r#"{"type":"item/completed","item":{"type":"agentMessage","text":"{\"say\":\"ok\",\"steps\":[]}"}}"#,
                 terminal,
             ] {
                 reader.stream.line(line, &mut |_| {});
             }
             reader.end(Ending::default(), "")
         };
-        let complete = r#"{"type":"turn.completed"}"#;
+        let complete = r#"{"type":"turn/completed","turn":{"status":"completed"}}"#;
         assert!(matches!(read("t1", complete), Ok(Ended::Answered { .. })));
         assert!(read("t2", complete).is_err());
         assert!(read("t1", "").is_err());
-        let failed = r#"{"type":"turn.failed","error":{"message":"account limit"}}"#;
+        let failed = r#"{"type":"turn/completed","turn":{"status":"failed","error":{"message":"account limit"}}}"#;
         let err = read("t1", failed).err().unwrap();
         assert_eq!(err.kind(), io::ErrorKind::QuotaExceeded);
         assert!(err.to_string().contains("account limit"));
@@ -347,31 +489,45 @@ mod tests {
         assert!(is_quota_error("status=429"));
     }
 
+    #[test]
+    #[ignore = "driver entry point for the contained test executable"]
+    fn driver() {
+        if std::env::var_os(super::super::tests::OWN).is_none() { return }
+        println!();
+        serve().unwrap();
+    }
+
     #[cfg(windows)]
     #[test]
     fn a_slot_runs_then_resumes_with_current_instructions_and_schema() {
         let stand_in = r#"
-const fs = require('fs'), args = process.argv.slice(2);
-const after = key => args[args.indexOf(key) + 1];
-const instructions = args.find(a => a.startsWith('model_instructions_file=')).split('=').slice(1).join('=');
-const schema = JSON.parse(fs.readFileSync(after('--output-schema')));
-const prompt = fs.readFileSync(0, 'utf8');
-const round = prompt.endsWith('second request') ? 2 : 1;
 const check = require('node:assert/strict');
-check.ok(prompt.endsWith(round === 1 ? 'first request' : 'second request'));
-check.ok(fs.readFileSync(instructions, 'utf8').includes('setup ' + round));
-check.equal(fs.readFileSync(instructions, 'utf8').includes('tools/preview.py'), round === 1);
+check.equal(process.argv[2], 'app-server');
 check.equal(process.env.WOW_COMPANION_SLOT, 'r1');
-check.equal(after('--model'), 'gpt-6.2-astra');
-check.ok(args.includes('model_reasoning_effort=medium'));
-check.equal(args.includes('resume'), round === 2);
-if (round === 2) check.equal(after('resume'), 'thread-1');
-for (const obj of [schema, schema.properties.steps.items])
-  check.deepEqual(obj.required.sort(), Object.keys(obj.properties).sort());
-for (const event of [
-  {type:'thread.started',thread_id:'thread-1'},
-  {type:'item.completed',item:{type:'agent_message',text:JSON.stringify({say:'hello',steps:[]})}},
-  {type:'turn.completed'}]) console.log(JSON.stringify(event));
+let round;
+const reply = obj => console.log(JSON.stringify(obj));
+require('readline').createInterface({input:process.stdin}).on('line', line => {
+ const {id, method, params} = JSON.parse(line);
+ if (method === 'initialize') return reply({id,result:{}});
+ if (method === 'initialized') return;
+ if (method.startsWith('thread/')) {
+  round = method === 'thread/resume' ? 2 : 1;
+  if (round === 2) check.equal(params.threadId, 'thread-1');
+  check.ok(params.baseInstructions.includes('setup ' + round));
+  check.equal(params.baseInstructions.includes('tools/preview.py'), round === 1);
+  check.equal(params.model, 'gpt-6.2-astra');
+  return reply({id,result:{thread:{id:'thread-1'}}});
+ }
+ check.equal(method,'turn/start');
+ check.equal(params.effort,'medium');
+ check.ok(params.input[0].text.endsWith(round === 1 ? 'first request' : 'second request'));
+ const schema=params.outputSchema;
+ for (const obj of [schema, schema.properties.steps.items])
+   check.deepEqual(obj.required.sort(), Object.keys(obj.properties).sort());
+ reply({id,result:{turn:{id:'t'}}});
+ reply({method:'item/completed',params:{threadId:'thread-1',turnId:'t',item:{type:'agentMessage',text:JSON.stringify({say:'hello',steps:[]})}}});
+ reply({method:'turn/completed',params:{threadId:'thread-1',turn:{id:'t',status:'completed'}}});
+});
 "#;
         let files = [("stand-in.js", stand_in), ("codex.cmd", "@node \"%~dp0stand-in.js\" %*\r\n")];
         let (out, own) = super::super::tests::in_own_companion("agent::engine::codex::tests::drive_slot", &files);

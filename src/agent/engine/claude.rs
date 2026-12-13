@@ -29,7 +29,7 @@ impl Engine for Claude {
     fn compacts(&self) -> bool { true }
 
     fn start(&self, turn: &mut Turn) -> io::Result<(Command, String)> {
-        let mut cmd = command_of(&wow_companion_settings::platform::claude()?, turn.folder, turn.exe)?;
+        let mut cmd = command_of(&wow_companion_settings::platform::claude()?, turn.folder, turn.exe, turn.followups)?;
         if let Some(thread) = turn.state.thread.as_deref() {
             cmd.args(["--resume", thread]);
         }
@@ -60,10 +60,10 @@ impl Engine for Claude {
 }
 
 /// Shared CLI options for a print-mode turn, including npm's Windows launcher.
-fn command_of(claude: &Path, dir: &Path, exe: &Path) -> io::Result<Command> {
+fn command_of(claude: &Path, dir: &Path, exe: &Path, followups: bool) -> io::Result<Command> {
     let mut claude = Command::new(claude);
     let settings = dir.join("hooks.json");
-    std::fs::write(&settings, crate::hook::settings(exe))?;
+    std::fs::write(&settings, crate::hook::settings(exe, followups))?;
     claude.arg("--settings").arg(settings);
     claude.env("WOW_COMPANION_EXE", exe);
     // a conversation compacts at a fifth of the window (about 200k tokens of
@@ -289,7 +289,7 @@ console.log(JSON.stringify(result));
             endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \"%dp0%\\node_modules\\fake\\cli.js\" %*\r\n";
         let program = dir.join("claude.cmd");
         std::fs::write(&program, shim).unwrap();
-        let mut claude = super::command_of(&program, &dir, &std::env::current_exe().unwrap()).unwrap();
+        let mut claude = super::command_of(&program, &dir, &std::env::current_exe().unwrap(), false).unwrap();
         // node's folder alone: cargo's test PATH outgrows the 8191 characters cmd.exe
         // expands, and cmd then finds nothing
         let node = wow_companion_settings::platform::find_program("node").expect("node on PATH");

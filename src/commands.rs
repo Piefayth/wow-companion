@@ -60,6 +60,10 @@ const COMMANDS: &[Command] = &[
         [] | [_] => Some(addons(a.first()).and_then(|addons| doctor::run(&addons))),
         _ => None,
     }),
+    command("follow-ups", "<ticket>", "pick up queued player messages for the calling launch", |a| match a {
+        [ticket] => Some(agent::followups::pickup(ticket)),
+        _ => None,
+    }),
     command("chat-draft", "<conversation> [--append] [--file <path>] | <conversation> --clear", "preview Chat text during a running request", |a| agent::draft::command(a, agent::draft::Chat)),
     command("panel-draft", "<conversation> [--file <path> | --clear]", "preview a panel during a running request", |a| agent::draft::command(a, agent::draft::Panel)),
     command("tell", "<conversation> <text>", "a typed request to the running companion, from Dev", |a| match a {
@@ -115,8 +119,9 @@ const COMMANDS: &[Command] = &[
         [] | [_] => Some(addons(None).and_then(|addons| backups::restore(&addons, a.first().map(Path::new)))),
         _ => None,
     }),
-    command("hook", "<background|fetch|stop|precompact>", "the agents' Claude Code hooks", |a| match a {
+    command("hook", "<background|fetch|follow-ups|stop|precompact>", "the agents' Claude Code hooks", |a| match a {
         [what] if what == "background" => Some(hook::background()),
+        [what] if what == "follow-ups" => Some(hook::followups()),
         [what] if what == "fetch" => Some(hook::fetch()),
         [what] if what == "stop" => Some(hook::stop()),
         [what] if what == "precompact" => Some(hook::precompact()),

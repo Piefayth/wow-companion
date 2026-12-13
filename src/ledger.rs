@@ -240,6 +240,28 @@ impl Book {
         Ok(Some(Work::Launch { lead, jobs: taken, said, think }))
     }
 
+    /// Offer only the uninterrupted prefix of player speech. Automatic work,
+    /// developer messages and compaction retain their position in the queue.
+    pub(crate) fn followups(&self, slot: &str, lead: u64, attempt: u32) -> Vec<(u64, String)> {
+        if self.leader(slot) != Some((lead, attempt)) || self.words[&lead].1 == jobs::COMPACT {
+            return vec![];
+        }
+        self.jobs.iter().filter(|(_, key, state)| key == slot && *state == State::Queued)
+            .map_while(|(id, ..)| {
+                let (from, text) = self.words.get(id)?;
+                (*from == jobs::Sender::Player && text != jobs::COMPACT).then(|| (*id, from.said(text)))
+            }).collect()
+    }
+
+    fn join(&mut self, slot: &str, lead: u64, attempt: u32, ids: &[u64]) -> bool {
+        let offered = self.followups(slot, lead, attempt);
+        if ids.is_empty() || !offered.iter().take(ids.len()).map(|(id, _)| id).eq(ids) { return false }
+        for (id, key, state) in &mut self.jobs {
+            if key == slot && ids.contains(id) { *state = State::Running; }
+        }
+        true
+    }
+
     fn interrupt(&mut self, slot: &str, req: u64) -> bool {
         if self.state(req, slot) != Some(State::Queued) { return false }
         if self.jobs.iter().any(|(id, key, state)| key == slot && *state == State::Running && self.words[id].1 != jobs::COMPACT) {
@@ -685,6 +707,10 @@ pub(crate) fn busy(slot: &str) -> bool {
     jobs::hearing(slot) || with_store(|store| Ok(store.book.jobs.iter().any(|(_, key, state)| key == slot && !state.ended()))).unwrap_or(false)
 }
 
+pub(crate) fn join(slot: &str, lead: u64, attempt: u32, ids: &[u64]) -> io::Result<bool> {
+    with_store(|store| store.change(|book| book.join(slot, lead, attempt, ids)))
+}
+
 pub(crate) fn interrupt(slot: &str, req: u64) -> io::Result<bool> {
     with_store(|store| store.change(|book| book.interrupt(slot, req)))
 }
@@ -959,6 +985,41 @@ mod tests {
         launch.interrupted = true;
         assert!(book.begin("").is_err());
         assert_eq!(book.leaders[""].attempt, u32::MAX);
+    }
+
+    #[test]
+    fn pickup_is_scoped_ordered_and_survives_handover() {
+        let mut book = Book::default();
+        let player = jobs::Sender::Player;
+        book.queue(1, "", player, "start", None);
+        book.begin("").unwrap();
+        book.queue(2, "l1", player, "other", None);
+        book.queue(3, "", player, "one", None);
+        book.queue(4, "", player, "two", None);
+        book.queue(5, "", jobs::Sender::Think, "think", None);
+        book.queue(6, "", player, "later", None);
+        let ids = |b: &Book| b.followups("", 1, 1).into_iter().map(|x| x.0).collect::<Vec<_>>();
+        assert_eq!(ids(&book), [3,4]);
+        for (slot, lead, attempt, offered) in [
+            ("l1",1,1,vec![2]), ("",1,2,vec![3]), ("",2,1,vec![3]), ("",1,1,vec![4]),
+            ("",1,1,vec![3,4,5]), ("",1,1,vec![]),
+        ] { assert!(!book.join(slot, lead, attempt, &offered)); }
+        let mut interrupted = book.clone();
+        assert!(interrupted.interrupt("", 3));
+        assert!(!interrupted.join("", 1, 1, &[3]));
+        assert!(book.join("", 1, 1, &[3]));
+        assert!(!book.join("", 1, 1, &[3]));
+        book.cancel("", 4);
+        assert!(!book.join("", 1, 1, &[4]));
+        assert!(ids(&book).is_empty());
+        let mut book: Book = serde_json::from_slice(&serde_json::to_vec(&book).unwrap()).unwrap();
+        assert!(book.recover(&[(1, "".into(), 1)]).is_empty());
+        assert_eq!(book.mail().1[2].int_of("lead"), Some(1));
+        book.finish(Line::new("", "claude", "done"), 1, State::Answered).unwrap();
+        assert_eq!(book.state(3, ""), Some(State::Answered));
+        assert_eq!(book.state(4, ""), Some(State::Cancelled));
+        assert_eq!(book.state(6, ""), Some(State::Queued));
+        assert_eq!(book.state(2, "l1"), Some(State::Queued));
     }
 
     #[test]

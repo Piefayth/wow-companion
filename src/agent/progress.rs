@@ -91,7 +91,9 @@ impl Round {
 
     fn poll(&mut self, now: Instant) {
         let v = &mut self.view;
-        if self.disabled || v.attempt == 0 { return }
+        if v.attempt == 0 { return }
+        super::followups::poll(&self.dir, &self.slot, v.lead_job, v.attempt);
+        if self.disabled { return }
         if let Some(panel) = super::panel::take(&self.dir, &self.slot, v.lead_job, v.attempt) {
             stream::panel(v, panel);
         }

@@ -331,9 +331,12 @@ def previews():
         local function start(id, attempt)
             return {kind="progress",started=true,text="thinking",state="running",slot="",lead=10,attempt=attempt,job=id}
         end
+        m:Apply({kind="you",job=12,state="queued",slot=""})
+        assert(m:StatusOf(m:Job(12))=="queued")
         assert(not view(0,1))
         m:Apply(start(10,1))
         m:Apply(start(12,1))
+        assert(m:StatusOf(m:Job(12))=="received" and not m:StatusOf(m:Job(10)))
         assert(#demand==3 and not demand[1] and demand[2] and demand[3])
         local before = changed
         assert(not view(0,1,1,"l2") and not view(0,1,1,"",12))

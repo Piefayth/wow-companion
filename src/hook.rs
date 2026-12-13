@@ -70,6 +70,19 @@ pub(crate) fn fetch() -> io::Result<()> {
     Ok(())
 }
 
+/// Notify only the parent model, before it chooses another tool or its answer.
+pub(crate) fn followups() -> io::Result<()> {
+    let call = tool_call()?;
+    if call.get("agent_id").is_none() && call["tool_name"] != "StructuredOutput" {
+        if let Some((_, text)) = crate::agent::followups::notice() {
+            println!("{}", serde_json::json!({"hookSpecificOutput":{
+                "hookEventName":"PostToolUse", "additionalContext":text
+            }}));
+        }
+    }
+    Ok(())
+}
+
 /// `hook stop`: holds the answer while this conversation's notes are over the cap.
 pub(crate) fn stop() -> io::Result<()> {
     let call = tool_call()?;
@@ -118,9 +131,9 @@ pub(crate) fn precompact() -> io::Result<()> {
 /// The settings an agent run is started with: the hooks above, and no
 /// auto-memory (the memory in this project's folder is the developers' notes;
 /// the agent's are the profile and the rules).
-pub(crate) fn settings(exe: &std::path::Path) -> String {
+pub(crate) fn settings(exe: &std::path::Path, followups: bool) -> String {
     let hook = |name: &str| serde_json::json!([ { "type": "command", "command": format!("\"{}\" hook {name}", exe.display()) } ]);
-    serde_json::json!({
+    let mut settings = serde_json::json!({
         "autoMemoryEnabled": false,
         "hooks": { "PreToolUse": [
             { "matcher": "Agent|Task|Bash|PowerShell", "hooks": hook("background") },
@@ -128,8 +141,19 @@ pub(crate) fn settings(exe: &std::path::Path) -> String {
         ],
         "Stop": [ { "hooks": hook("stop") } ],
         "PreCompact": [ { "hooks": hook("precompact") } ] }
-    })
-    .to_string()
+    });
+    if followups {
+        settings["hooks"]["PostToolUse"] = serde_json::json!([{ "hooks": hook("follow-ups") }]);
+    }
+    settings.to_string()
+}
+
+#[cfg(test)]
+#[test]
+fn pickup_hook_only_for_player_rounds() {
+    let config = |live| serde_json::from_str::<serde_json::Value>(&settings(std::path::Path::new("agent.exe"), live)).unwrap();
+    assert!(config(false)["hooks"]["PostToolUse"].is_null());
+    assert_eq!(config(true)["hooks"]["PostToolUse"][0]["hooks"][0]["command"], "\"agent.exe\" hook follow-ups");
 }
 
 /// The most a conversation's notes may hold (about a page): an answer is held

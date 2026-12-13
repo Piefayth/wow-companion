@@ -13,6 +13,7 @@ use crate::{data::notes_file, hook::NOTES_CAP};
 
 mod describe;
 pub(crate) mod draft;
+pub(crate) mod followups;
 pub(crate) mod engine;
 pub(crate) mod panel;
 mod progress;

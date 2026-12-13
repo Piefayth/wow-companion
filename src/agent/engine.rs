@@ -73,6 +73,8 @@ pub(super) struct Turn<'a> {
     pub(super) message: &'a str,
     /// a thinking time, not the conversation's own turn
     pub(super) thinking: bool,
+    /// A ledger-owned conversation turn, not a standalone command or a thinking round.
+    pub(super) followups: bool,
     /// the model calls it may make before it ends out of steps
     pub(super) turns: &'a str,
     /// the round's own folder, for what the engine writes to run
@@ -257,6 +259,7 @@ impl Session {
             } else {
                 std::env::current_exe()?
             };
+            let owner = crate::ledger::with_owner(&self.slot, job, Ok)?;
             let (mut command, stdin) = chosen.engine.start(&mut Turn {
                 slot: &self.slot,
                 model: if thinking && name == DEFAULT.name() && !self.thinking.is_empty() {
@@ -267,6 +270,7 @@ impl Session {
                 appended: &appended,
                 message: &message,
                 thinking,
+                followups: !thinking && matches!(owner, crate::ledger::RunOwner::Request(_)),
                 turns: super::TURNS,
                 folder,
                 exe: &exe,
@@ -278,7 +282,7 @@ impl Session {
                 Some(said) => Phase::Thinking { then: said.to_owned() },
                 None => Phase::Turn(state),
             };
-            crate::runs::start(job, &self.slot, round, name, chosen.model, phase, command, &stdin)
+            crate::runs::start(owner, job, &self.slot, round, name, chosen.model, phase, command, &stdin)
         })();
         if started.is_err() {
             if let Some(dir) = temporary {
@@ -603,6 +607,63 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
 
     /// Set on a child `in_own_companion` runs: the ignored test does its work only then.
     pub(super) const OWN: &str = "WC_OWN_COMPANION";
+
+    #[cfg(windows)]
+    #[test]
+    fn simultaneous_pickups_join_the_live_leader_once() {
+        let (out, own) = in_own_companion("agent::engine::tests::pickup_owner", &[]);
+        std::fs::remove_dir_all(own.root).unwrap();
+        assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("joined once"),
+            "{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    }
+
+    #[test]
+    #[ignore = "private companion and ledger only"]
+    fn pickup_owner() {
+        if std::env::var_os(OWN).is_none() { return }
+        use crate::{agent::{draft, followups}, jobs::Sender, ledger, message::{Line, State}};
+        let session = crate::session::Session { account: None, loads: 0, began: 0, game: None, actions: Default::default() };
+        let outlet = ledger::Outlet { retire: |_,_,_| {}, rewrite: |_,_| Ok(()), post: |_,_| {}, numbered: |_| {} };
+        ledger::open(&session, true, &[], &Default::default(), outlet).unwrap();
+        let submit = |words| ledger::submit(ledger::Submission::Automatic, "r1", Sender::Player, words).unwrap();
+        let lead = submit("start");
+        ledger::begin("r1").unwrap().unwrap();
+        let first = submit("change one");
+        let ticket = submit("change two");
+        let dir = crate::runs::folder(lead).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        let tool = || std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "agent::engine::tests::pickup_tool", "--ignored", "--nocapture"])
+            .env(wow_companion_settings::AGENT_SLOT, "r1").env(draft::LAUNCH, draft::launch("r1", lead, 1))
+            .env(crate::agent::ROUND_ENV, "turn fixture").env("WC_TICKET", ticket.to_string())
+            .stdout(std::process::Stdio::piped()).spawn().unwrap();
+        let mut tools = [tool(), tool()];
+        let start = std::time::Instant::now();
+        while tools.iter_mut().any(|tool| tool.try_wait().unwrap().is_none()) {
+            assert!(start.elapsed().as_secs() < 6);
+            followups::poll(&dir, "r1", lead, 1);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let outputs = tools.map(|tool| {
+            let out = tool.wait_with_output().unwrap();
+            assert!(out.status.success());
+            String::from_utf8(out.stdout).unwrap()
+        });
+        assert_eq!(outputs.iter().filter(|text| text.lines().any(|line| line == "RECEIVED")).count(), 1, "{outputs:?}");
+        assert_eq!(outputs.iter().filter(|text| text.contains("change one") && text.contains("change two")).count(), 1);
+        let late = submit("too late");
+        ledger::accept(Line::new("r1", "claude", "combined"), lead, &[], false, None).unwrap().unwrap();
+        for id in [lead, first, ticket] { assert_eq!(ledger::state("r1", id)[0].2, State::Answered); }
+        assert_eq!(ledger::state("r1", late)[0].2, State::Queued);
+        println!("joined once");
+    }
+
+    #[test]
+    #[ignore = "launched by pickup_owner"]
+    fn pickup_tool() {
+        if std::env::var_os(OWN).is_none() { return }
+        crate::agent::followups::pickup(&std::env::var("WC_TICKET").unwrap()).unwrap();
+    }
 
     #[cfg(windows)]
     #[test]
