@@ -1201,10 +1201,11 @@ function Style.TipBlock(owner)
 	local function card()
 		local box = WC.ChildFrame("Frame", owner, true)
 		local stone = box:CreateTexture(nil, "BACKGROUND")
-		Style.Stone(stone, "claude")
-		box.stone = stone
+		-- One unbroken piece of slate, including on tall sets. Only the text groups change.
+		stone:SetTexture(Style.STONE.you, "CLAMP", "CLAMP")
+		stone:SetVertexColor(.86, .93, 1)
 		stone:SetAllPoints()
-		stone:SetGradient("VERTICAL", CreateColor(.66,.69,.75), CreateColor(1,.94,.84))
+		box.stone = stone
 		local c = Style.BRONZE
 		box.hair = Style.Hairframe(box, stone, {c[1],c[2],c[3],CONTAINER_LINE}, false, 2)
 		box.rule = WC.ChildFrame("Frame", box, true)
