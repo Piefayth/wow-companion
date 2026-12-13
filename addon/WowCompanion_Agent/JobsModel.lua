@@ -462,11 +462,8 @@ function M:EndOf(ids)
 	end
 end
 
--- What a message's header says, from its job alone: "cancelled" (and grey),
--- "too late: already answered", "failed", "cancelling...", "cancel not
--- confirmed", "queued", "received", or nothing
--- What a message's own line says. A job cancelled while it ran says it on its
--- work line instead (Jobs.lua, WorkStatus), and its message stays as said.
+-- Running messages have plain headers. Cancellation during a run belongs
+-- on the work line (WorkStatus).
 function M:StatusOf(job)
 	local s = job.state
 	if job.asked == "running" then
@@ -479,7 +476,6 @@ function M:StatusOf(job)
 	elseif job.cancel then return "cancelling"
 	elseif job.unconfirmed and RANK[s] < 3 then return "not confirmed"
 	elseif s == "queued" then return "queued"
-	elseif s == "running" and job.lead and job.lead ~= job.id then return "received"
 	end
 end
 

@@ -336,7 +336,7 @@ def previews():
         assert(not view(0,1))
         m:Apply(start(10,1))
         m:Apply(start(12,1))
-        assert(m:StatusOf(m:Job(12))=="received" and not m:StatusOf(m:Job(10)))
+        assert(not m:StatusOf(m:Job(12)) and not m:StatusOf(m:Job(10)))
         assert(#demand==3 and not demand[1] and demand[2] and demand[3])
         local before = changed
         assert(not view(0,1,1,"l2") and not view(0,1,1,"",12))

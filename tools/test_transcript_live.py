@@ -537,8 +537,8 @@ local function deliver(e)
     if result~=WC.Link.HELD then WC.Send("JOB_MESSAGE",e) end
     return result
 end
-local function start(id)
-    WC.Send("JOB_MESSAGE",{kind="progress",started=true,state="running",job=id,lead=id,attempt=1,slot="",text="thinking"})
+local function start(id,lead)
+    WC.Send("JOB_MESSAGE",{kind="progress",started=true,state="running",job=id,lead=lead or id,attempt=1,slot="",text="thinking"})
 end
 local function draft(id,n,text)
     WC.Send("STREAM_VIEW",{kind=0,slot="",lead=id,attempt=1,round=0,revision=n,
@@ -639,7 +639,22 @@ draft(10,102,("More text "):rep(200))
 assert(offset==stable.y+3)
 WC.Send("STREAM_VIEW",{kind=2,slot="",lead=10,attempt=1,revision=2,spec={title="Second"}})
 assert(PAGE.title=="Second" and t.live==live)
+-- Pickup leaves the player header plain without disturbing the next queued message.
+local function queueIcons(id)
+    local count=0
+    for _,b in ipairs(BUTTONS) do
+        if b.shown and b~=live.head.cancel and b.job and b.job.id==id then count=count+1 end
+    end
+    return count
+end
+local picked
+for _,row in ipairs(t.rows) do if row.job==15 then picked=row end end
+assert(picked.status:find("queued") and queueIcons(15)==2)
+start(15,10)
+assert(not picked.status and picked.fs:GetText()==picked.base and queueIcons(15)==0)
+assert(stable.status:find("queued") and queueIcons(11)==2 and t.live==live)
 local answer=final(10,7)
+answer.list[2]={job=15,state="answered"}
 answer.andThen={kind="batch",steps={{kind="panel",title="Committed"}}}
 assert(LOG(answer)~=WC.Link.HELD)
 assert(not t.live and live.head.released and live.body.released and t.batching and not CAPTION)
