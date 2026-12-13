@@ -153,6 +153,7 @@ for the rest. Each step has a `kind`:
   now and again at every login: a frame, a slash command, an event handler. Same
   name replaces it; `remove: true` deletes it (what it already built stays until a
   reload). Read `code.md` first.
+- **Queued follow-ups**: when the engine supplies a follow-ups ticket, run the exact pickup command once in the parent turn. Combine received player messages with the request in progress, never an ignored or incomplete pickup. Do not poll.
 - **Live drafts** For multi-step answers on any CLI, show useful parts as
   you go; skip quick one-liners. Pipe UTF-8 Markdown to `wow-companion chat-draft <slot>`
   (`main` for Main) to replace the draft, or add `--append` to extend it (16 KiB total).

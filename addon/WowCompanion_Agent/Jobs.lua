@@ -126,6 +126,7 @@ local WORDS = {
 	["cancelled"] = GOOD .. "cancelled|r", ["too late"] = BAD .. "too late: already answered|r",
 	["failed"] = BAD .. "failed|r", ["cancelling"] = GREY .. "cancelling...|r",
 	["not confirmed"] = BAD .. "cancel not confirmed|r", ["queued"] = GREY .. "queued|r",
+	["received"] = GOOD .. "received|r",
 }
 local function statusOf(job)
 	local word, grey = model:StatusOf(job)

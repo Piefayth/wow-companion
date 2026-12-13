@@ -241,10 +241,15 @@ fn tool(call: &Value) -> Value {
     if background { json!({ "decision": "deny", "reason": REFUSED }) } else { json!({ "decision": "allow" }) }
 }
 
-/// PreInvocation: the turn ends once it has made `turns` model calls.
+/// Step limit first. A helper never takes its parent conversation's follow-ups.
 fn invocation(call: &Value, turns: u64) -> Value {
     if call.get("invocationNum").and_then(Value::as_u64).is_some_and(|made| made >= turns) {
         json!({ "injectSteps": [ { "errorMessage": { "userMessage": OUT_OF_STEPS } } ], "terminationBehavior": "terminate" })
+    } else if call["conversationId"].is_string() && call["conversationId"] == call["rootConversationId"] {
+        match crate::agent::followups::notice() {
+            Some((_, text)) => json!({ "injectSteps": [{ "userMessage": text }] }),
+            None => json!({}),
+        }
     } else {
         json!({})
     }
@@ -789,6 +794,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
             let folder = dir.join(format!("round-{turns}"));
             fs::create_dir_all(&folder).unwrap();
             let mut turn = Turn {
+                followups: false,
                 slot: "quick",
                 model: Some("gemini-4-neon-low"),
                 state: &mut Default::default(),

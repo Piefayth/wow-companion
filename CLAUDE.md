@@ -364,6 +364,8 @@ states in the character's `AddOns.txt`, written by `C_AddOns.SaveAddOns()` and r
   the agent's `look` asks for a Reload (its panel's Reload UI) and resumes after it.
   The daemon does not sample the screen. Strip commands and answers need a separate uplink.
   Stream recovery uses the existing strip uplink to request fresh snapshots without a Mail receipt.
+  For queued follow-ups each engine announces a ticket. Only the parent turn picks it up
+  with the supplied command; unclaimed messages stay queued.
   For progressive multi-step answers (not quick one-liners), agents on every CLI can
   alternate `wow-companion chat-draft <slot>` (UTF-8 Markdown, replace or `--append`, 16 KiB)
   and `wow-companion panel-draft <slot>` (replace panel JSON). Both take stdin, `--file <path>`
