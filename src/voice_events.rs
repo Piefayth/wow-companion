@@ -3,7 +3,7 @@
 //! request can hold: messages go to the courier (`channel::deliver`), requests to threads
 //! of their own (`Companion`).
 
-use std::{io, sync::atomic::Ordering, thread, time::Duration};
+use std::{io, thread, time::Duration};
 
 use wow_companion_voice::{self as voice, Event, Slot};
 
@@ -15,16 +15,16 @@ use crate::{
     message::{Line, Msg, Out, State},
 };
 
-/// How long after the last clip a request waits for the player to add to it:
-/// long enough to slip off the button and back on, short enough not to be felt.
-const GATHER: Duration = Duration::from_millis(500);
-
-pub(crate) fn released(slot: Slot, agents: bool) -> u64 {
+pub(crate) fn edge(edge: voice::Edge, agents: bool) -> u64 {
+    let voice::Edge::Release(slot, press, at) = edge else {
+        let id = jobs::next_id();
+        let _ = deliver(Out::Now(Msg::new("voice_press").int("press", id)));
+        return id;
+    };
     let slot = if agents { slot } else { Slot::DICTATION };
-    let (job, new) = jobs::hear(slot.key(), slot != Slot::DICTATION);
-    if new {
-        let _ = deliver(Out::Now(Msg::new("heard").int("job", job).text("slot", slot.key()).text("state", State::Hearing.name())));
-    }
+    let job = jobs::released(slot, press, at);
+    let _ = deliver(Out::Now(Msg::new("heard").int("job", job).int("press", press)
+        .text("slot", slot.key()).text("state", State::Hearing.name())));
     job
 }
 
@@ -73,7 +73,7 @@ pub(crate) fn on(companion: &Companion, agents: bool, event: Event) -> io::Resul
         Event::Words(job, slot, text) => {
             let slot = slot.key();
             // Gathered, not sent at once: the player often lets go before they
-            // are finished, and a second press within GATHER of the last clip
+            // are finished, and a second press begun within JOIN of the last release
             // adds to the same request instead of starting another. The job
             // collects the words (src/jobs.rs).
             let Some((job, first)) = jobs::words(job, slot, text) else {
@@ -92,9 +92,14 @@ pub(crate) fn on(companion: &Companion, agents: bool, event: Event) -> io::Resul
                 voice::mark("request thread up");
                 let text = loop {
                     thread::sleep(Duration::from_millis(100));
-                    match jobs::gathered(job, GATHER, voice::HOLDING.load(Ordering::Relaxed)) {
+                    match jobs::gathered(job, jobs::JOIN, voice::press().filter(|(s, _)| s.key() == slot).map(|(_, at)| at)) {
                         None => continue,
                         Some(Ok(words)) => break words,
+                        Some(Err(State::Failed)) => {
+                            jobs::release(job, slot);
+                            let _ = deliver(Out::Line(Line::new(slot, "error", "Could not confirm the displayed destination. Nothing was sent.").job(job, State::Failed)));
+                            return;
+                        }
                         Some(Err(_)) => return,
                     }
                 };

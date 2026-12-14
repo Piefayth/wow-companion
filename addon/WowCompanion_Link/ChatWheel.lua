@@ -88,18 +88,15 @@ do
 		-- shows once L1 and R1 are both held with it, a moment late is fine
 		local watch = _G["WCChatRingWatch"] or CreateFrame("Frame", "WCChatRingWatch")
 		watch:Hide()
-		watch:SetScript("OnUpdate", function(self, elapsed)
-			self.t = (self.t or 0) + elapsed
-			if not ring:IsShown() and WowCompanion_PadSlot and WowCompanion_PadSlot() == WC.Conversations.DICTATION then
+		watch:SetScript("OnUpdate", function(self)
+			if not ring:IsShown() and (WC.AgentsOff or WowCompanion_PadSlot() == WC.Conversations.DICTATION) then
 				ring.pick = current()
 				look:Open(nil, entries, nil, true)
 				ring:Show()
 			end
-			if self.t > 0.6 and not ring:IsShown() then self:Hide() end
 		end)
 		local talk = WC.Module("ChatRing")
 		talk:On("TALK_DOWN", function()
-			watch.t = 0
 			watch:Show()
 		end)
 		talk:On("TALK_UP", function()

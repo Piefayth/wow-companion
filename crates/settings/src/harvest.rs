@@ -20,27 +20,52 @@ pub fn load() -> Settings {
 }
 
 pub fn token() -> Option<String> {
-    load().get("token").map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+    let config = load();
+    config.get("install")?;
+    config.get("token").map(str::to_string)
 }
 
 pub fn url() -> String {
     load().get("url").map(str::trim).filter(|s| !s.is_empty()).unwrap_or(DEFAULT_URL).to_string()
 }
 
-pub fn save(token: &str) -> io::Result<PathBuf> {
-    let path = path().ok_or_else(|| io::Error::other("LOCALAPPDATA is not set"))?;
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?;
+/// Pending closed chunks and their uncompressed size by Harvest install ID.
+pub fn pending() -> io::Result<Vec<(String, usize, u64)>> {
+    let store = crate::made_dir()?.join("harvest");
+    if !store.try_exists()? { return Ok(Vec::new()) }
+    let ledger = store.join("uploaded.txt");
+    let text = if ledger.try_exists()? { fs::read_to_string(ledger)? } else { String::new() };
+    let done: std::collections::HashSet<_> = text.lines().collect();
+    let mut installs = Vec::new();
+    for entry in fs::read_dir(store)? {
+        let entry = entry?;
+        let id = entry.file_name().to_string_lossy().into_owned();
+        if !entry.file_type()?.is_dir() || !id.bytes().all(|b| b.is_ascii_alphanumeric()) { continue }
+        let (mut count, mut size) = (0, 0);
+        for chunk in fs::read_dir(entry.path())? {
+            let chunk = chunk?;
+            let name = chunk.file_name().to_string_lossy().into_owned();
+            let Some(n) = name.strip_suffix(".txt").filter(|n| n.parse::<u64>().is_ok()) else { continue };
+            if chunk.file_type()?.is_file() && !done.contains(format!("{id}/{n}").as_str()) {
+                count += 1;
+                size += chunk.metadata()?.len();
+            }
+        }
+        installs.push((id, count, size));
     }
-    let mut s = load();
-    s.set("token", token.trim());
-    let mut out = String::from("# Harvest data sharing, this PC only (the setup window writes this)\n");
-    if let Some(tok) = s.get("token").filter(|v| !v.is_empty()) {
-        out.push_str(&format!("token = \"{tok}\"\n"));
-    }
-    if let Some(url) = s.get("url").filter(|v| !v.is_empty()) {
-        out.push_str(&format!("url = \"{url}\"\n"));
-    }
-    fs::write(&path, out)?;
-    Ok(path)
+    installs.sort();
+    Ok(installs)
+}
+
+pub fn save(token: &str, install: &str, destination: &str) -> io::Result<Settings> {
+    Settings::update_at(&crate::made_dir()?.join("harvest.toml"), |file| {
+        let enabled = !token.trim().is_empty();
+        if enabled && (install.is_empty() || !install.bytes().all(|b| b.is_ascii_alphanumeric())
+            || file.get("url").unwrap_or(DEFAULT_URL).trim() != destination) {
+            return Err(io::Error::other("Review the sharing destination and choose an install."));
+        }
+        file.set("token", token.trim());
+        file.set("install", if enabled { install } else { "" });
+        Ok(())
+    })
 }

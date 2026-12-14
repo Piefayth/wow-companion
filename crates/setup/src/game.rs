@@ -23,7 +23,7 @@ pub fn found() -> Vec<PathBuf> {
     let Ok(bytes) = std::fs::read(&db) else {
         return Vec::new();
     };
-    installs(&bytes).into_iter().filter(|client| client.join(EXE).is_file()).collect()
+    installs(&bytes).into_iter().filter_map(|dir| client(&dir)).collect()
 }
 
 /// The client folders of the Forever installs in a product.db.
@@ -61,7 +61,40 @@ fn installs(db: &[u8]) -> Vec<PathBuf> {
 /// The client folder of a game folder the player named: the folder holding the
 /// game's executable, or the one holding Forever's `_forever_` folder.
 pub fn client(game: &Path) -> Option<PathBuf> {
-    [game.to_path_buf(), game.join("_forever_")].into_iter().find(|dir| dir.join(EXE).is_file())
+    if !game.is_absolute() { return None }
+    [game.join("_forever_"), game.to_path_buf()].into_iter().find(|dir|
+        dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("_forever_")) && dir.join(EXE).is_file()
+            && active_build(dir).is_some())
+}
+
+fn active_build(client: &Path) -> Option<String> {
+    let manifest = std::fs::read_to_string(client.parent()?.join(".build.info")).ok()?;
+    let mut lines = manifest.trim_start_matches('\u{feff}').lines();
+    let fields: Vec<_> = lines.next()?.split('|').map(|s| s.split('!').next().unwrap()).collect();
+    let column = |key| fields.iter().position(|&field| field == key);
+    let (product, active, version) = (column("Product")?, column("Active")?, column("Version")?);
+    let mut builds = lines.filter_map(|line| {
+        let get = |index| line.split('|').nth(index);
+        (get(product) == Some(FOREVER) && get(active) == Some("1")).then(|| get(version))?
+    });
+    let build = builds.next()?.to_owned();
+    (!build.is_empty() && builds.next().is_none()).then_some(build)
+}
+
+pub fn readiness(client: &Path) -> std::io::Result<String> {
+    let accounts = client.join("WTF/Account");
+    let mut count = 0;
+    if accounts.try_exists()? {
+        for account in std::fs::read_dir(accounts)? {
+            if account?.path().join("SavedVariables/WowCompanion_Link.lua").try_exists()? { count += 1; }
+        }
+    }
+    let status = match count {
+        0 => "First login. Use /reload once to save the Link identity.",
+        1 => "One Link save. Use /reload after installing.",
+        _ => "Multiple Link saves. Tied saves prevent selection. Live progress needs a single account.",
+    };
+    Ok(format!("{status} Forever {}. Optional progress needs 1.60.1.71346, one matching running game and a prepared bank. Run Doctor to check. Local browsing works offline.", active_build(client).unwrap_or_default()))
 }
 
 /// The AddOns folder of a client folder (made by install when a fresh game has none).
@@ -155,8 +188,20 @@ mod tests {
         let root = std::env::temp_dir().join(format!("wc-game-{}", std::process::id()));
         let client = root.join("_forever_");
         std::fs::create_dir_all(&client).unwrap();
+        std::fs::write(root.join(EXE), b"other product").unwrap();
         assert_eq!(super::client(&root), None);
         std::fs::write(client.join(EXE), b"").unwrap();
+        let manifest = root.join(".build.info");
+        std::fs::write(&manifest, "Product!STRING:0|Active|Version\nwow|1|123\n").unwrap();
+        assert_eq!(super::client(&root), None);
+        std::fs::write(manifest, "Product!STRING:0|Active|Version\nwowf|1|123\n").unwrap();
+        assert!(readiness(&client).unwrap().starts_with("First login"));
+        for account in ["A", "B"] {
+            let saved = client.join("WTF/Account").join(account).join("SavedVariables");
+            std::fs::create_dir_all(&saved).unwrap();
+            std::fs::write(saved.join("WowCompanion_Link.lua"), "").unwrap();
+        }
+        assert!(readiness(&client).unwrap().starts_with("Multiple"));
         assert_eq!(super::client(&root), Some(client.clone()));
         assert_eq!(super::client(&client), Some(client.clone()));
         assert_eq!(of_addons(&addons(&client)), Some(client.as_path()));

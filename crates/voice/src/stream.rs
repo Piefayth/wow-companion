@@ -7,9 +7,8 @@
 //! one.
 
 use std::{
-    fs, io,
+    io,
     path::Path,
-    sync::mpsc::{Receiver, Sender},
     time::Instant,
 };
 
@@ -30,20 +29,6 @@ const TAIL_SECONDS: f32 = 0.48;
 /// CPU threads for the recognizer: on four the benchmark decoded at 0.25-0.4x
 /// real time, keeping pace with speech with room to spare.
 pub(crate) const THREADS: i32 = 4;
-
-/// What the voice loop sends the engine's thread.
-pub(crate) enum Feed {
-    /// The button went down: a new utterance, biased toward these words, its
-    /// audio at this rate. One rate per stream: sherpa-onnx ends the process
-    /// (`exit`) when a stream's rate changes.
-    Start { hotwords: String, rate: u32 },
-    /// Audio captured since the last piece, mono, at the utterance's rate.
-    Audio(Vec<f32>),
-    /// The button came up on a real clip: finish and report it.
-    Finish(Sender<io::Result<String>>),
-    /// The press was a tap, too short, or cut off: forget it.
-    Drop,
-}
 
 fn path(dir: &Path, file: &str) -> Option<String> {
     Some(dir.join(file).to_string_lossy().into_owned())
@@ -91,54 +76,17 @@ pub(crate) fn hotwords(vocabulary: &[String]) -> String {
         .join("/")
 }
 
-fn decode(recognizer: &OnlineRecognizer, stream: &OnlineStream) -> String {
+pub(crate) fn decode(recognizer: &OnlineRecognizer, stream: &OnlineStream) -> String {
     while recognizer.is_ready(stream) {
         recognizer.decode(stream);
     }
     recognizer.get_result(stream).map(|result| result.text.trim().to_string()).unwrap_or_default()
 }
 
-/// The final text: the tail of silence at the stream's own rate, then the rest decoded.
-fn finish(recognizer: &OnlineRecognizer, stream: &OnlineStream, rate: u32) -> String {
+pub(crate) fn finish(recognizer: &OnlineRecognizer, stream: &OnlineStream, rate: u32) -> String {
     stream.accept_waveform(rate as i32, &vec![0.0; (TAIL_SECONDS * rate as f32) as usize]);
     stream.input_finished();
     decode(recognizer, stream)
-}
-
-pub(crate) fn run(recognizer: OnlineRecognizer, feed: Receiver<Feed>) {
-    let mut utterance: Option<(OnlineStream, u32)> = None;
-    let mut partial = String::new();
-    for item in feed {
-        match item {
-            Feed::Start { hotwords, rate } => {
-                utterance = Some((recognizer.create_stream_with_hotwords(&hotwords), rate));
-                partial.clear();
-            }
-            Feed::Audio(samples) => {
-                let Some((stream, rate)) = &utterance else { continue };
-                stream.accept_waveform(*rate as i32, &samples);
-                let text = decode(&recognizer, stream);
-                if text != partial {
-                    crate::mark(&format!("partial: {text}"));
-                    partial = text;
-                }
-            }
-            Feed::Finish(done) => {
-                // every Finish is answered: its clip was announced to the player
-                let result = match utterance.take() {
-                    Some((stream, rate)) => {
-                        let since = Instant::now();
-                        let text = finish(&recognizer, &stream, rate);
-                        crate::mark(&format!("streaming final in {} ms", since.elapsed().as_millis()));
-                        Ok(text)
-                    }
-                    None => Err(io::Error::other("the streaming engine was told to finish a clip it never started")),
-                };
-                let _ = done.send(result);
-            }
-            Feed::Drop => utterance = None,
-        }
-    }
 }
 
 /// `wow-companion transcribe-stream <model folder> <clip.wav>`: the streaming
@@ -147,7 +95,7 @@ pub(crate) fn run(recognizer: OnlineRecognizer, feed: Receiver<Feed>) {
 /// it came, then the time from the end of the audio to the final text, the
 /// number to compare with Whisper's.
 pub fn transcribe_stream_file(dir: &Path, wav: &Path, vocabulary: &[String]) -> io::Result<()> {
-    let (samples, channels, rate) = crate::transcribe::read_wav(&fs::read(wav)?)?;
+    let (samples, channels, rate) = crate::transcribe::read_clip(wav)?;
     let mono: Vec<f32> = samples
         .chunks(channels as usize)
         .map(|frame| frame.iter().sum::<f32>() / frame.len() as f32)

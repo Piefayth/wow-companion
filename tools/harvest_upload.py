@@ -1,7 +1,7 @@
 """Upload newly closed Harvest chunks to the Harvest Inbox Worker.
 
 Reads token (and optional url) from %LOCALAPPDATA%\\wow-companion\\harvest.toml.
-Walks %LOCALAPPDATA%\\wow-companion\\harvest\\<install>\\<n>.txt, compresses each
+Only the selected install under %LOCALAPPDATA%\\wow-companion\\harvest\\<install>\\<n>.txt, compresses each
 chunk not yet listed in uploaded.txt with gzip, and PUTs it to
 <url>/chunks/<install>/<n>.
 
@@ -9,6 +9,7 @@ Usage:
     python tools/harvest_upload.py
 """
 import gzip
+import json
 import os
 import sys
 import urllib.error
@@ -27,18 +28,18 @@ def load_toml(path: Path) -> dict[str, str]:
         if not line or line.startswith("#") or "=" not in line:
             continue
         k, v = line.split("=", 1)
-        out[k.strip()] = v.strip().strip('"')
+        out[k.strip()] = json.loads(v)
     return out
 
 
 def main() -> None:
-    local_app = Path(os.environ.get("LOCALAPPDATA", ""))
-    if not str(local_app):
+    if not os.environ.get("LOCALAPPDATA"):
         sys.exit("LOCALAPPDATA is not set")
-    base = local_app / "wow-companion"
+    base = Path(os.environ["LOCALAPPDATA"]) / "wow-companion"
     cfg = load_toml(base / "harvest.toml")
     token = cfg.get("token", "").strip()
-    if not token:
+    install = cfg.get("install", "")
+    if not token or not install.isascii() or not install.isalnum():
         return
     url = cfg.get("url", DEFAULT_URL).strip().rstrip("/") or DEFAULT_URL
 
@@ -52,49 +53,50 @@ def main() -> None:
 
     uploaded = 0
     failed = 0
-    for install_dir in sorted(p for p in store.iterdir() if p.is_dir()):
-        install = install_dir.name
-        if not install.isalnum():
+    install_dir = store / install
+    for chunk_file in sorted(install_dir.glob("*.txt")):
+        chunk = chunk_file.stem
+        if not chunk.isdigit():
             continue
-        for chunk_file in sorted(install_dir.glob("*.txt")):
-            chunk = chunk_file.stem
-            if not chunk.isdigit():
-                continue
-            key = f"{install}/{chunk}"
-            if key in done:
-                continue
-            raw = chunk_file.read_bytes()
-            if not raw:
-                continue
-            gz = gzip.compress(raw, compresslevel=6)
-            req = urllib.request.Request(
-                f"{url}/chunks/{install}/{chunk}",
-                data=gz,
-                method="PUT",
-                headers={
-                    "Authorization": f"Bearer {token}",
-                    "Content-Type": "application/gzip",
-                    "Content-Encoding": "gzip",
-                },
-            )
-            try:
-                with urllib.request.urlopen(req, timeout=30) as resp:
-                    if 200 <= resp.status < 300:
-                        with ledger.open("a", encoding="utf-8") as f:
-                            f.write(key + "\n")
-                        done.add(key)
-                        uploaded += 1
-                    else:
-                        failed += 1
-            except urllib.error.HTTPError as e:
-                print(f"harvest_upload: {key} HTTP {e.code}", file=sys.stderr)
-                failed += 1
-                if e.code == 401:
-                    break
-            except Exception as e:
-                print(f"harvest_upload: {key} {e}", file=sys.stderr)
-                failed += 1
+        key = f"{install}/{chunk}"
+        if key in done:
+            continue
+        if not chunk_file.is_file() or chunk_file.is_symlink():
+            continue
+        raw = chunk_file.read_bytes()
+        if not raw:
+            continue
+        gz = gzip.compress(raw, compresslevel=6)
+        req = urllib.request.Request(
+            f"{url}/chunks/{install}/{chunk}",
+            data=gz,
+            method="PUT",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/gzip",
+                "Content-Encoding": "gzip",
+            },
+        )
+        if load_toml(base / "harvest.toml") != cfg:
+            return
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                if 200 <= resp.status < 300:
+                    with ledger.open("a", encoding="utf-8") as f:
+                        f.write(key + "\n")
+                    done.add(key)
+                    uploaded += 1
+                else:
+                    failed += 1
+        except urllib.error.HTTPError as e:
+            print(f"harvest_upload: {key} HTTP {e.code}", file=sys.stderr)
+            failed += 1
+            if e.code == 401:
                 break
+        except Exception as e:
+            print(f"harvest_upload: {key} {e}", file=sys.stderr)
+            failed += 1
+            break
     if uploaded or failed:
         print(f"harvest_upload: uploaded {uploaded}, failed {failed}")
 

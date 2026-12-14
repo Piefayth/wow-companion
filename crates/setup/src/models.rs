@@ -110,23 +110,9 @@ pub fn video_memory() -> Option<u64> {
     String::from_utf8_lossy(&out.stdout).lines().filter_map(|line| line.trim().parse::<u64>().ok()).max()
 }
 
-/// Where downloads go: `models` beside this program, or under %LOCALAPPDATA% if
-/// that folder can't be written (an install under Program Files).
+/// Stable across release folders. Discovery is read-only.
 pub fn folder() -> Option<PathBuf> {
-    let beside = std::env::current_exe().ok()?.parent()?.join("models");
-    if fs::create_dir_all(&beside).is_ok() && writable(&beside) {
-        return Some(beside);
-    }
-    let local = wow_companion_settings::dir()?.join("models");
-    fs::create_dir_all(&local).ok()?;
-    Some(local)
-}
-
-fn writable(dir: &Path) -> bool {
-    let probe = dir.join(".write-test");
-    let ok = fs::write(&probe, b"").is_ok();
-    let _ = fs::remove_file(probe);
-    ok
+    Some(wow_companion_settings::dir()?.join("models"))
 }
 
 #[derive(Clone, Default)]
@@ -160,14 +146,37 @@ pub fn start(model: &'static Model, state: Arc<Mutex<Download>>, cancel: Arc<Ato
     });
 }
 
+fn hash_part(hasher: &mut Sha256, part: &Path) -> Result<(), String> {
+    let mut existing = fs::File::open(&part).map_err(|e| e.to_string())?;
+    let mut buffer = vec![0u8; 1 << 20];
+    loop {
+        let n = existing.read(&mut buffer).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buffer[..n]);
+    }
+    Ok(())
+}
+
 fn fetch(model: &'static Model, state: &Mutex<Download>, cancel: &AtomicBool) -> Result<PathBuf, String> {
     let dir = folder().ok_or("No folder to save the model in.")?;
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let path = dir.join(model.file);
     let part = dir.join(format!("{}.part", model.file));
 
     // resume what an earlier try left, hashing it again from the start
     let mut have = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
     if have > model.bytes {
+        have = 0;
+    }
+    if have == model.bytes {
+        let mut hasher = Sha256::new();
+        hash_part(&mut hasher, &part)?;
+        if hex(&hasher.finalize()) == model.sha256 {
+            fs::rename(part, &path).map_err(|e| e.to_string())?;
+            return Ok(path);
+        }
         have = 0;
     }
     let url = model.url;
@@ -182,15 +191,7 @@ fn fetch(model: &'static Model, state: &Mutex<Download>, cancel: &AtomicBool) ->
     }
     let mut hasher = Sha256::new();
     let mut out = if have > 0 {
-        let mut existing = fs::File::open(&part).map_err(|e| e.to_string())?;
-        let mut buffer = vec![0u8; 1 << 20];
-        loop {
-            let n = existing.read(&mut buffer).map_err(|e| e.to_string())?;
-            if n == 0 {
-                break;
-            }
-            hasher.update(&buffer[..n]);
-        }
+        hash_part(&mut hasher, &part)?;
         fs::OpenOptions::new().append(true).open(&part).map_err(|e| e.to_string())?
     } else {
         fs::File::create(&part).map_err(|e| format!("Could not write {}: {e}", part.display()))?

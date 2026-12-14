@@ -1,0 +1,153 @@
+"""Offline login, dictation and sharing. No game data or network required."""
+import os
+from pathlib import Path
+import runpy
+import sys
+import tempfile
+from unittest.mock import patch, MagicMock
+
+root = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(root / "tools"))
+import test_combat_window as harness
+
+
+def link():
+    lua = harness.luagame.runtime()
+    lua.execute(harness.luagame.DEBUGSTACK)
+    lua.execute("START_LOCKDOWN = false\n" + harness.REAL_WINDOW_HARNESS)
+    lua.execute((root / "addon/WowCompanion/Engine.lua").read_text(encoding="utf8"))
+    lua.execute(harness.POST_ENGINE_STUBS)
+    lua.execute("""
+        local make = CreateFrame
+        function CreateFrame(...)
+            local f = make(...)
+            local register = f.RegisterEvent
+            function f:RegisterEvent(name)
+                if name == "PLAYER_ENTERING_WORLD" then entry = self end
+                register(self, name)
+            end
+            return f
+        end
+    """)
+    lua.execute((root / "addon/WowCompanion_Link/Conversations.lua").read_text(encoding="utf8"))
+    lua.execute((root / "addon/WowCompanion_Link/Link.lua").read_text(encoding="utf8"))
+    lua.execute(harness.POST_LINK_STUBS)
+    return lua
+
+
+def offline():
+    for owner in ["", "Player-B", "Player-A"]:
+        lua = link()
+        lua.globals().owner = owner
+        lua.execute("""
+            WowCompanionLinkDB.mailOwner = owner ~= "" and owner or nil
+            UnitGUID = function() return "Player-B" end
+            C_AddOns.GetNumAddOns = function() return 0 end
+            WC.Say = function() end
+            local delivered, jobs = 0, 0
+            WC.Link.Handle("probe", function() delivered = delivered + 1 return "ok" end)
+            WC.Module("Offline"):On("MAILBOX_JOBS", function(_, ...) jobs = jobs + 1 end)
+            WowCompanion_Mail = { owner="Player-A", session=1, bell=0, lines={{kind="probe"}}, jobs={{job=42}} }
+            entry:GetScript("OnEvent")(entry, "PLAYER_ENTERING_WORLD")
+            assert(WowCompanion_Mail == nil)
+            local expected = owner == "Player-A" and 1 or 0
+            assert(delivered == expected and jobs == expected)
+        """)
+
+
+def selection():
+    lua = link()
+    lua.execute((root / "addon/WowCompanion_Link/Pad.lua").read_text(encoding="utf8"))
+    lua.execute("""
+        WowCompanion_Strip = {Command = function(words) sent = words end}
+        NOW = 1
+        WCTalkKey:Click("LeftButton", true)
+        assert(WC.Link.Run({kind="voice_press", press=9}))
+        NOW = 2
+        WCTalkKey:Click("LeftButton", false)
+        assert(WC.Link.Run({kind="heard", slot="l1", press=9, job=10}))
+        assert(sent == nil)
+        WCTalkKey:Click("LeftButton", true)
+        assert(WC.Link.Run({kind="voice_press", press=11}))
+        assert(WC.Link.Run({kind="heard", slot="", press=11, job=12}))
+        assert(sent == nil)
+        NOW = 3
+        WCTalkKey:Click("LeftButton", false)
+        assert(sent == "set voice 12 11 main", tostring(sent))
+    """)
+
+
+def dictation():
+    lua = link()
+    lua.execute("""
+        WC.KeptSecureHook = function() end
+        WC.Board = { Post = function() end }
+        GetCurrentKeyBoardFocus = function() return focus end
+        ChatEdit_GetActiveWindow = function() return focus end
+        WC.ChatChannel = {Current = function() return channel end}
+        WC.Say = function() end
+    """)
+    lua.execute((root / "addon/WowCompanion_Link/Chat.lua").read_text(encoding="utf8"))
+    lua.execute("""
+        local function answer(id)
+            local ok, reason = WC.Link.Run({kind="chat", wheel=true, text="hi", job=id})
+            assert(ok, reason)
+            return reason
+        end
+        channel = "/g"
+        WC.Chat.Bind(1, WC.Chat.Capture())
+        channel = "/p"
+        WC.Chat.Bind(2, WC.Chat.Capture())
+        answer(2)
+        answer(1)
+        local lines = WowCompanionLinkDB.chatWaiting
+        assert(lines[1] == "/p hi" and lines[2] == "/g hi")
+        assert(answer(1) == "no matching release")
+        local yes = function() return true end
+        focus = {HasFocus=yes, IsVisible=yes, IsObjectType=yes, GetText=function() return draft end,
+            GetAttribute=function(_, key) if key == "tellTarget" then return target end end}
+        target, draft = "A", "original"
+        WC.Chat.Bind(3, WC.Chat.Capture())
+        target = "B"
+        assert(answer(3) == "draft changed")
+        WC.Chat.Bind(4, WC.Chat.Capture())
+        draft = "different"
+        assert(answer(4) == "draft changed")
+        WC.Chat.Bind(5, WC.Chat.Capture())
+        focus = nil
+        assert(answer(5) == "draft changed" and #lines == 2)
+    """)
+
+
+def sharing():
+    upload = runpy.run_path(str(root / "tools/harvest_upload.py"))["main"]
+    with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, LOCALAPPDATA=tmp):
+        base = Path(tmp) / "wow-companion"
+        config = base / "harvest.toml"
+        for name in ["A", "B"]:
+            store = base / "harvest" / name
+            store.mkdir(parents=True)
+            for chunk in ["1.txt", "2.txt"]:
+                (store / chunk).write_bytes(b"example")
+
+        def revoke(request, timeout):
+            assert request.full_url.endswith("/chunks/B/1")
+            config.write_text("")
+            response = MagicMock()
+            response.__enter__.return_value.status = 200
+            return response
+
+        with patch("urllib.request.urlopen", side_effect=revoke) as send:
+            upload()
+            send.assert_not_called()
+            config.write_text('install = "B"\ntoken = "test"\n')
+            upload()
+            upload()
+            send.assert_called_once()
+
+
+offline()
+selection()
+dictation()
+sharing()
+print("Offline mailbox, dictation ownership and upload revocation passed")

@@ -1,7 +1,7 @@
 # What a release ships from the repository: the one rule package.ps1 copies by and
 # index.ps1 lists (docs/shipping.md). Each item: From (a tracked path) and To (its
 # path in the release). Beside these the release holds the build's exes and DLLs and
-# the empty folders player/ and models/ (package.ps1).
+# the player template and empty models/ (package.ps1).
 #
 # What the companion and its agents read beside the exe (home() in src/main.rs), and
 # the source. Of addon/, only what install lays down (addons.ps1); of docs/ and tools/,
@@ -68,8 +68,15 @@ $Tools = @(
     "tools/taint_audit.py"
 )
 
+# Native components in the Windows x64 builds. Changing a lock requires reviewing the notices.
+$Notices = @(
+    "THIRD-PARTY-LICENSES/sherpa-onnx-2.0.1.txt",
+    "THIRD-PARTY-LICENSES/onnxruntime-1.28.2.txt",
+    "THIRD-PARTY-LICENSES/whisper.cpp-whisper-rs-sys-0.15.0.txt"
+)
+
 # tracked root/build files explicitly allowlisted to ship alongside src/ and crates/
-$RootFiles = @(
+$RootFiles = $Notices + @(
     "CONTRIBUTING.md",
     "Cargo.lock",
     "Cargo.toml",
@@ -83,6 +90,17 @@ $RootFiles = @(
 $ProfileTemplate = "packaging/profile.template.md"
 
 function Get-ShippedFiles([string] $Root) {
+    $lock = Get-Content -Raw -LiteralPath (Join-Path $Root "Cargo.lock")
+    foreach ($pin in 'sherpa-onnx-sys 2.0.1', 'whisper-rs-sys 0.15.0') {
+        $crate, $version = $pin.Split(' ')
+        if ($lock.Replace("`r", "").IndexOf("name = `"$crate`"`nversion = `"$version`"") -lt 0) {
+            throw "Review native notices for changed dependency $crate"
+        }
+    }
+    foreach ($notice in $Notices) {
+        $text = Get-Content -Raw -LiteralPath (Join-Path $Root $notice)
+        if (!$text -or $text -notmatch 'Apache License|MIT License') { throw "Missing license in $notice" }
+    }
     $addons = @(Get-CompanionAddons (Join-Path $Root "addon"))
     $tracked = @(git -C $Root ls-files)
     if ($LASTEXITCODE -ne 0) { throw "git ls-files failed: run this in a checkout of the repo" }

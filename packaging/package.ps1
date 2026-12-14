@@ -21,54 +21,57 @@ if (-not $AllowDirty) {
     }
 }
 
-$stage = Join-Path $Out $Name
-if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
-New-Item -ItemType Directory -Force $stage | Out-Null
-
-Copy-Item $Exe (Join-Path $stage "wow-companion.exe")
-Copy-Item $Setup (Join-Path $stage "wow-companion-setup.exe")
-if ($CpuExe) { Copy-Item $CpuExe (Join-Path $stage "wow-companion-cpu.exe") }
-foreach ($file in $Extra) { Copy-Item $file $stage }
-# the streaming engine's libraries (sherpa-onnx, ONNX Runtime): the build puts
-# them beside the exe, and the exe cannot start without them. Allowlisted so
-# stray DLLs in a developer's target/ folder never leak into a release.
-$requiredDlls = @("sherpa-onnx-c-api.dll", "onnxruntime.dll")
-$companionDlls = @("sherpa-onnx-cxx-api.dll", "onnxruntime_providers_shared.dll")
-$exeDir = Split-Path -Parent $Exe
-foreach ($dll in $requiredDlls) {
-    $src = Join-Path $exeDir $dll
-    if (-not (Test-Path $src -PathType Leaf)) {
-        throw "required DLL missing beside ${Exe}: $dll"
-    }
-    Copy-Item $src $stage
+if ($Name -notmatch '^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$') { throw "Expected a literal archive name" }
+$cuda = @("cudart64_12.dll", "cublas64_12.dll", "cublasLt64_12.dll")
+if ($Extra.Count -and (Compare-Object $cuda @($Extra | ForEach-Object { Split-Path -Leaf $_ }))) {
+    throw "Only the CUDA 12.9.1 runtime set is supported"
 }
-foreach ($dll in $companionDlls) {
-    $src = Join-Path $exeDir $dll
-    if (Test-Path $src -PathType Leaf) {
-        Copy-Item $src $stage
+$parent = (New-Item -ItemType Directory -Force $Out).FullName
+$stage = (New-Item -ItemType Directory (Join-Path $parent ([guid]::NewGuid().ToString()))).FullName
+try {
+    Copy-Item $Exe (Join-Path $stage "wow-companion.exe")
+    Copy-Item $Setup (Join-Path $stage "wow-companion-setup.exe")
+    if ($CpuExe) { Copy-Item $CpuExe (Join-Path $stage "wow-companion-cpu.exe") }
+    foreach ($file in $Extra) {
+        if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing $file" }
+        Copy-Item -LiteralPath $file -Destination $stage
     }
-}
-if ($CpuExe) {
-    $cpuDir = Split-Path -Parent $CpuExe
-    foreach ($dll in $requiredDlls) {
-        if (-not (Test-Path (Join-Path $cpuDir $dll) -PathType Leaf)) {
-            throw "required DLL missing beside CPU build ${CpuExe}: $dll"
+    # Windows x64 shared MT binaries distributed with sherpa-onnx 2.0.1.
+    $native = @{
+        "onnxruntime.dll" = "7F66F939A881BAF4F46A2216496798EDF4A1429878B646D12674AA62F27D8A25"
+        "onnxruntime_providers_shared.dll" = "551D0E1FE4C227D8542314BA718D52F4379E0C7BFE729A37C59833A884E27B4D"
+        "sherpa-onnx-c-api.dll" = "0965A6E4C0254DA2BEFF489CF7A8AAFFAF7DC94F90B43B3E66448B8CAB4177EA"
+        "sherpa-onnx-cxx-api.dll" = "ADA772889F966426AD9CABA5B5125BFFB836163573791FDDA99541280D45DAFA"
+    }
+    $optional = @("sherpa-onnx-cxx-api.dll", "onnxruntime_providers_shared.dll")
+    foreach ($dll in $native.Keys) {
+        foreach ($binary in @($Exe, $CpuExe)) {
+            if (!$binary) { continue }
+            $src = Join-Path (Split-Path -Parent $binary) $dll
+            if ($dll -in $optional -and !(Test-Path -LiteralPath $src)) { continue }
+            if ((Get-FileHash -LiteralPath $src).Hash -ne $native[$dll]) { throw "Unreviewed runtime $src" }
+            Copy-Item -LiteralPath $src -Destination $stage
         }
     }
-}
 
-# what the repository gives (shipped.ps1, which docs/shipping.md lists)
-. (Join-Path $PSScriptRoot "shipped.ps1")
-foreach ($item in Get-ShippedFiles $root) {
-    $to = Join-Path $stage $item.To
-    New-Item -ItemType Directory -Force (Split-Path -Parent $to) | Out-Null
-    Copy-Item (Join-Path $root $item.From) $to
-}
-foreach ($dir in "player", "models") {
-    New-Item -ItemType Directory -Force (Join-Path $stage $dir) | Out-Null
-}
+    # what the repository gives (shipped.ps1, which docs/shipping.md lists)
+    . (Join-Path $PSScriptRoot "shipped.ps1")
+    foreach ($item in Get-ShippedFiles $root) {
+        $to = Join-Path $stage $item.To
+        New-Item -ItemType Directory -Force (Split-Path -Parent $to) | Out-Null
+        Copy-Item (Join-Path $root $item.From) $to
+    }
+    foreach ($dir in "player", "models") {
+        New-Item -ItemType Directory -Force (Join-Path $stage $dir) | Out-Null
+    }
 
-$zip = Join-Path $Out "$Name.zip"
-if (Test-Path $zip) { Remove-Item -Force $zip }
-Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip
-Get-Item $zip | Select-Object Name, Length
+    $dest = Join-Path $parent "$Name.zip"
+    python -I (Join-Path $root "tools/guard.py") (Join-Path $PSScriptRoot "inventory.py") $stage $dest $Notices
+    if ($LASTEXITCODE) { throw "Release archive verification failed" }
+    Get-Item -LiteralPath $dest | Select-Object Name, Length
+} finally {
+    if ((Split-Path -Parent $stage) -eq $parent) {
+        Remove-Item -LiteralPath $stage -Recurse -Force
+        if (Test-Path -LiteralPath "$stage.zip") { Remove-Item -LiteralPath "$stage.zip" -Force }
+    }
+}

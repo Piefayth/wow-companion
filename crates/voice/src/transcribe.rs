@@ -77,12 +77,6 @@ pub(crate) fn phantom(text: &str) -> bool {
     PHANTOMS.contains(&plain.trim())
 }
 
-pub(crate) struct Job {
-    pub(crate) clip: Vec<f32>,
-    pub(crate) prompt: String,
-    pub(crate) done: std::sync::mpsc::Sender<io::Result<String>>,
-}
-
 pub(crate) fn transcribe(whisper: &WhisperContext, clip: &[f32], prompt: &str) -> io::Result<String> {
     let mut state = whisper
         .create_state()
@@ -102,7 +96,11 @@ pub(crate) fn transcribe(whisper: &WhisperContext, clip: &[f32], prompt: &str) -
     for segment in state.as_iter() {
         text.push_str(&segment.to_string());
     }
-    Ok(text.trim().to_string())
+    let words = without_echo(&text);
+    if crate::mic::loudness(clip) < crate::mic::SILENCE && (words != text.trim() || phantom(&text)) {
+        return Ok(String::new());
+    }
+    Ok(words)
 }
 
 /// `wow-companion transcribe <model> <clip.wav>`: Whisper on a recorded clip,
@@ -110,7 +108,7 @@ pub(crate) fn transcribe(whisper: &WhisperContext, clip: &[f32], prompt: &str) -
 /// setup window's self-test) and how backends are compared on the same clip:
 /// ggml prints which device it loaded (a Vulkan or CUDA GPU, or the CPU).
 pub fn transcribe_file(model: &std::path::Path, wav: &std::path::Path) -> io::Result<()> {
-    let (samples, channels, rate) = read_wav(&std::fs::read(wav)?)?;
+    let (samples, channels, rate) = read_clip(wav)?;
     let clip = crate::mic::to_whisper(&samples, channels, rate);
     let path = model.to_str().ok_or_else(|| io::Error::other("model path isn't UTF-8"))?;
     let loading = std::time::Instant::now();
@@ -153,6 +151,17 @@ fn whisper_device() -> Option<String> {
         let text = |ptr: *const std::os::raw::c_char| if ptr.is_null() { String::new() } else { CStr::from_ptr(ptr).to_string_lossy().into_owned() };
         Some(format!("{} ({})", text(ggml::ggml_backend_dev_name(device)), text(ggml::ggml_backend_dev_description(device))))
     }
+}
+
+/// Setup sends private test audio directly through the child pipe.
+pub(crate) fn read_clip(path: &std::path::Path) -> io::Result<(Vec<f32>, u16, u32)> {
+    use io::Read;
+    let data = if path == std::path::Path::new("-") {
+        let mut bytes = Vec::new();
+        io::stdin().take(64 << 20).read_to_end(&mut bytes)?;
+        bytes
+    } else { std::fs::read(path)? };
+    read_wav(&data)
 }
 
 /// A WAV file's samples as f32, with its channel count and rate: 16-bit PCM or

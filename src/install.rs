@@ -1,35 +1,40 @@
 //! Install: the addons, the slots and the bells laid down in the game's folder.
-//! The addons are `companion_addons` (with the agent off, none that requires it);
-//! what install wrote is its ledger, which the setup window's uninstall removes;
-//! the build it laid down is stamped in Link's Build.lua (`build_id`).
-
+//! Both modes install the Compendium and its local window host.
+//! Ownership survives uninstall for save discovery. Build.lua marks completion.
 
 use std::{fs, io, path::{Path, PathBuf}};
 use crate::{bells::{self, bell_name, SETS, SLOTS}, channel::{slot_name, slot_toc, SLOT_XML}, context::{ADDON, AGENT, LINK, BUILD_FILE, installed_build}, inbox, modules};
 
 pub(crate) fn install(addons: &Path) -> io::Result<()> {
-    #[cfg(windows)]
-    use std::os::windows::fs::OpenOptionsExt;
     let suite = wow_companion_settings::home().join("addon");
-    // Modules.lua is built from modules/, never edited by hand
-    modules::regenerate(None)?;
-    let ownership = wow_companion_settings::changes::Install::open(addons)?;
+    let settings = wow_companion_settings::Settings::read()?;
+    let agents = settings.get("agent") != Some(wow_companion_settings::AGENT_OFF);
+    let all = companion_addons(&suite, true)?;
+    let names = if agents { all.clone() } else { companion_addons(&suite, false)? };
+    let mut plan = names.clone();
+    plan.extend((1..=SLOTS).map(slot_name));
+    let mut files = snapshot(&suite, &all)?;
+    verify_release(&suite, &files)?;
+    let ownership = wow_companion_settings::changes::Install::open(addons, &plan)?;
+    let modules = if agents {
+        modules::regenerate(None)?;
+        fs::read(suite.join(AGENT).join("Modules.lua"))?
+    } else {
+        b"WowCompanion_DiskModules = {}\nWC.AgentsOff = true\n".to_vec()
+    };
+    files.insert(format!("{AGENT}/Modules.lua"), modules);
+    let build = build_id(&suite, &files, &names);
     let mut written = Vec::new();
-    let agents = wow_companion_settings::Settings::load().get("agent") != Some(wow_companion_settings::AGENT_OFF);
-    let names = companion_addons(&suite, agents)?;
+    // Only the last successful operation may publish a completion stamp.
+    let stamp_path = addons.join(LINK).join(BUILD_FILE);
+    if stamp_path.try_exists()? { fs::remove_file(stamp_path)?; }
     for name in &names {
-        let (source, installed) = (suite.join(name), ownership.claim(name)?);
-        // Pin the manifest through cleanup so a pack publisher cannot retire its chunks underneath us.
-        #[cfg(windows)]
-        let _manifest = fs::File::options().read(true).share_mode(1).open(source.join(format!("{name}.toc")))?;
-        copy_dir(&source, &installed, generated(&name))?;
-        remove_stale(&source, &installed, generated(&name))?;
+        let installed = ownership.claim(name)?;
+        copy_dir(&files, name, &installed)?;
+        remove_stale(&files, name, &installed)?;
         written.push(installed);
-        println!("installed {name}");
     }
-    let build = build_id(&suite, &names)?;
-    stamp(addons, &build)?;
-    println!("build {build} (`wow-companion loaded` says whether the game runs it)");
+    seed(&addons.join("WowCompanion_Market/Sales.lua"), b"-- No auction data yet\n")?;
     let signals = addons.join(LINK).join("Signals");
     fs::create_dir_all(&signals)?;
     // Install runs while the game plays (the agent installs its own changes), so it
@@ -40,33 +45,26 @@ pub(crate) fn install(addons: &Path) -> io::Result<()> {
     // missing is never heard (bells.rs, rule 3)
     for bell in (0..SETS).flat_map(|set| (1..=SLOTS).map(move |n| bell_name(set, n))) {
         let path = signals.join(bell);
-        if !path.try_exists()? {
-            bells::empty(&path)?;
-        }
+        if !path.try_exists()? { bells::empty(&path)?; }
+        if !path.is_file() { return Err(io::Error::other(format!("invalid signal {}", path.display()))) }
     }
     // a slot is its .toc and its Slot.xml, which loads the inbox; nothing else
     let slot_files = |slot: u32| [format!("{}.toc", slot_name(slot)), "Slot.xml".to_string()];
     for slot in 1..=SLOTS {
         let dir = ownership.claim(&slot_name(slot))?;
         written.push(dir.clone());
-        fs::write(dir.join(format!("{}.toc", slot_name(slot))), slot_toc(slot))?;
-        fs::write(dir.join("Slot.xml"), SLOT_XML)?;
-        for entry in fs::read_dir(&dir)?.flatten() {
+        write_changed(&dir.join("Slot.xml"), SLOT_XML.as_bytes())?;
+        write_changed(&dir.join(format!("{}.toc", slot_name(slot))), slot_toc(slot).as_bytes())?;
+        for entry in fs::read_dir(&dir)? {
+            let entry = entry?;
             if entry.file_name() != wow_companion_settings::changes::OWNER && !slot_files(slot).iter().any(|kept| entry.file_name() == kept.as_str()) {
-                if let Err(err) = fs::remove_file(entry.path()) {
-                    println!("could not remove {} (the game may hold it): {err}", entry.path().display());
-                }
+                fs::remove_file(entry.path())?;
             }
         }
     }
-    // the inbox (src/inbox.rs), which the client must find at launch and never
-    // empty: from the ledger and the session's writes on disk, never the repo's
-    let inbox = inbox::path(addons);
-    if !inbox.try_exists()? {
-        let book = crate::ledger::on_disk()?;
-        inbox::rewrite(addons, || book.mail())?;
-    }
+    seed(&inbox::path(addons), inbox::EMPTY)?;
     ownership.retire(&written)?;
+    stamp(addons, &build)?;
     if agents { crate::stream::maintain(addons); }
     println!("installed the companion's addons and {SLOTS} slots into {}", addons.display());
     let game = wow_companion_settings::platform::Process::find("Wow.exe").map(|wow| wow.started_at());
@@ -107,43 +105,40 @@ fn restart_or_reload(unseen: &Option<Vec<String>>) -> String {
     }
 }
 
-/// The addons install lays down, sorted: the companion's, the addons whose .toc says
-/// `## Group: WowCompanion`, and every addon they require (`## Dependencies`,
-/// `## RequiredDeps`), transitively; optional ones pull nothing in. With the
-/// agents off (`agents` false), the group's addons that need the agent are left
-/// out, and so is what only they required. `suite` is the repo's addon folder.
-/// The release ships the same set (packaging/addons.ps1, held to this by a test).
+/// Group roots and their full required dependency closure. Compendium needs
+/// the local Agent window even with the PC agent disabled.
 pub(crate) fn companion_addons(suite: &Path, agents: bool) -> io::Result<Vec<String>> {
-    let mut wanted: Vec<String> = Vec::new();
+    let mut requires = std::collections::BTreeMap::new();
+    let mut wanted = Vec::new();
     for entry in fs::read_dir(suite)? {
-        let name = entry?.file_name().to_string_lossy().into_owned();
-        let group = addon_toc_values(suite, &name, "Group").iter().any(|group| group == ADDON);
-        if group && (agents || !needs_agent(suite, &name)) {
-            wanted.push(name);
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() { continue }
+        let name = entry.file_name().into_string().map_err(|_| io::Error::other("invalid addon name"))?;
+        let path = entry.path().join(format!("{name}.toc"));
+        let toc = fs::read_to_string(&path).map_err(|e| io::Error::other(format!("{}: {e}", path.display())))?;
+        if !toc.lines().any(|l| l.starts_with("## Interface:")) { return Err(io::Error::other(format!("invalid {}", path.display()))) }
+        if toc_values(&toc, "Group").iter().any(|g| g == ADDON) && (agents || name != "WowCompanion_Errands") {
+            wanted.push(name.clone());
         }
+        let mut deps = toc_values(&toc, "Dependencies");
+        deps.extend(toc_values(&toc, "RequiredDeps"));
+        requires.insert(name, deps);
     }
     let mut at = 0;
     while at < wanted.len() {
-        for dep in requires(suite, &wanted[at]) {
-            if !suite.join(&dep).is_dir() {
-                return Err(io::Error::other(format!("{} requires {dep}, which is not in {}", wanted[at], suite.display())));
-            }
-            if !wanted.contains(&dep) {
-                wanted.push(dep);
-            }
+        for dep in &requires[&wanted[at]] {
+            if !requires.contains_key(dep) { return Err(io::Error::other(format!("{} requires missing {dep}", wanted[at]))) }
+            if !wanted.contains(dep) { wanted.push(dep.clone()); }
         }
         at += 1;
+    }
+    for required in [ADDON, AGENT, LINK, inbox::MAILBOX, "Harvest_Checklist", "WowCompanion_Market"] {
+        if !wanted.iter().any(|name| name == required) { return Err(io::Error::other(format!("missing {required}"))) }
     }
     wanted.sort();
     Ok(wanted)
 }
 
-/// The comma-separated values of a `## <field>:` line in the addon's .toc.
-fn addon_toc_values(suite: &Path, name: &str, field: &str) -> Vec<String> {
-    toc_values(&fs::read_to_string(suite.join(name).join(format!("{name}.toc"))).unwrap_or_default(), field)
-}
-
-/// The comma-separated values of a `## <field>:` line in a .toc's text.
 pub(crate) fn toc_values(toc: &str, field: &str) -> Vec<String> {
     let prefix = format!("## {field}:");
     toc.lines()
@@ -155,20 +150,6 @@ pub(crate) fn toc_values(toc: &str, field: &str) -> Vec<String> {
         .collect()
 }
 
-/// The addons `name` cannot load without.
-fn requires(suite: &Path, name: &str) -> Vec<String> {
-    let mut deps = addon_toc_values(suite, name, "Dependencies");
-    deps.extend(addon_toc_values(suite, name, "RequiredDeps"));
-    deps
-}
-
-/// Whether the addon `name` (a folder in `suite`) is the agent's or requires it.
-fn needs_agent(suite: &Path, name: &str) -> bool {
-    name == AGENT || requires(suite, name).iter().any(|dep| dep != name && needs_agent(suite, dep))
-}
-
-/// Locally generated roots: install a shipped template only if the root is
-/// missing. Once created, its producer owns its contents, including on update.
 fn generated(addon: &str) -> &'static [&'static str] {
     match addon {
         LINK => &["Signals", "Stream", BUILD_FILE],
@@ -181,44 +162,63 @@ fn generated(addon: &str) -> &'static [&'static str] {
     }
 }
 
-/// What an install lays down, named: the source's commit (`git rev-parse`, or
-/// "nogit"), then a 64-bit FNV-1a hash of every file of the addons installed
-/// (`names`, from `suite`), each as its path under the suite with `/`, a zero
-/// byte, its length as 8 bytes, its bytes, in path order. The hash decides: a
-/// change not committed changes it, the commit only names where it came from.
-pub(crate) fn build_id(suite: &Path, names: &[String]) -> io::Result<String> {
-    fn files(dir: &Path, rel: String, out: &mut Vec<(String, PathBuf)>) -> io::Result<()> {
-        for entry in fs::read_dir(dir)? {
+type Files = std::collections::BTreeMap<String, Vec<u8>>;
+
+fn snapshot(suite: &Path, names: &[String]) -> io::Result<Files> {
+    fn collect(suite: &Path, dir: &str, keep: &[&str], files: &mut Files) -> io::Result<()> {
+        for entry in fs::read_dir(suite.join(dir))? {
             let entry = entry?;
-            if rel == LINK && entry.file_name().eq_ignore_ascii_case("Stream") { continue }
-            let rel = format!("{rel}/{}", entry.file_name().to_string_lossy());
-            if entry.file_type()?.is_dir() {
-                files(&entry.path(), rel, out)?;
-            } else {
-                out.push((rel, entry.path()));
-            }
+            let name = entry.file_name().into_string().map_err(|_| io::Error::other("invalid filename"))?;
+            if keep.iter().any(|k| name.eq_ignore_ascii_case(k)) || (dir == AGENT && name == "Modules.lua") { continue }
+            let path = format!("{dir}/{name}");
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                collect(suite, &path, &[], files)?;
+            } else if kind.is_file() {
+                files.insert(path, fs::read(entry.path())?);
+            } else { return Err(io::Error::other(format!("unexpected link {path}"))) }
         }
         Ok(())
     }
-    let mut all = Vec::new();
+    let mut files = Files::new();
     for name in names {
-        files(&suite.join(name), name.clone(), &mut all)?;
+        collect(suite, name, generated(name), &mut files)?;
+        let toc = files.get(&format!("{name}/{name}.toc")).ok_or_else(|| io::Error::other(format!("missing {name}.toc")))?;
+        for line in std::str::from_utf8(toc).map_err(io::Error::other)?.lines().map(str::trim) {
+            if line.is_empty() || line.starts_with('#') || generated(name).contains(&line) || (name == AGENT && line == "Modules.lua") { continue }
+            let key = format!("{name}/{}", line.replace('\\', "/"));
+            if !files.contains_key(&key) { return Err(io::Error::other(format!("missing addon file {key}"))) }
+        }
     }
-    all.sort();
+    Ok(files)
+}
+
+fn verify_release(suite: &Path, files: &Files) -> io::Result<()> {
+    let root = suite.parent().unwrap();
+    if root.join(".git").try_exists()? { return Ok(()) }
+    let expected: std::collections::BTreeMap<String, u32> = serde_json::from_slice(&fs::read(root.join("addons.json"))?)
+        .map_err(io::Error::other)?;
+    if files.len() != expected.len() || files.iter().any(|(key, bytes)| expected.get(key) != Some(&crc32fast::hash(bytes))) {
+        return Err(io::Error::other("Addon files differ from release inventory. Extract into a fresh folder."));
+    }
+    Ok(())
+}
+
+fn build_id(suite: &Path, files: &Files, names: &[String]) -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     let mut feed = |bytes: &[u8]| {
         for byte in bytes {
             hash = (hash ^ *byte as u64).wrapping_mul(0x0100_0000_01b3);
         }
     };
-    for (rel, path) in &all {
-        let bytes = fs::read(path)?;
+    for (rel, bytes) in files {
+        if !names.iter().any(|n| n == rel.split_once('/').unwrap().0) { continue }
         feed(rel.as_bytes());
         feed(&[0]);
         feed(&(bytes.len() as u64).to_le_bytes());
-        feed(&bytes);
+        feed(bytes);
     }
-    let commit = std::process::Command::new("git")
+    let commit = wow_companion_settings::platform::hide_window(&mut std::process::Command::new("git"))
         .arg("-C")
         .arg(suite)
         .args(["rev-parse", "--short=10", "HEAD"])
@@ -227,7 +227,7 @@ pub(crate) fn build_id(suite: &Path, names: &[String]) -> io::Result<String> {
         .filter(|out| out.status.success())
         .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
         .unwrap_or_else(|| "nogit".into());
-    Ok(format!("{commit}-{hash:016x}"))
+    format!("{commit}-{hash:016x}")
 }
 
 /// The running stream can read the stamp during an install. Never expose
@@ -256,60 +256,43 @@ pub(crate) fn loaded(addons: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Delete what an installed addon folder holds that its repo folder does not
-/// (a file moved to another addon, or deleted), except the PC's generated
-/// files. A file the game holds open is reported, not hidden.
-fn remove_stale(source: &Path, installed: &Path, keep: &[&str]) -> io::Result<()> {
-    fn walk(source: &Path, installed: &Path, top: bool, keep: &[&str]) -> io::Result<()> {
-        for entry in fs::read_dir(installed)? {
+fn seed(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if !path.try_exists()? { wow_companion_settings::replace_file(path, bytes)?; }
+    if !path.is_file() { return Err(io::Error::other(format!("invalid file {}", path.display()))) }
+    Ok(())
+}
+
+fn write_changed(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if fs::read(path).is_ok_and(|old| old == bytes) { return Ok(()) }
+    wow_companion_settings::replace_file(path, bytes)
+}
+
+fn remove_stale(files: &Files, name: &str, installed: &Path) -> io::Result<()> {
+    fn walk(files: &Files, prefix: &str, dir: &Path, keep: &[&str]) -> io::Result<()> {
+        for entry in fs::read_dir(dir)? {
             let entry = entry?;
             let name = entry.file_name();
-            if top && (name == wow_companion_settings::changes::OWNER || keep.iter().any(|kept| name.eq_ignore_ascii_case(kept))) {
-                continue;
-            }
-            let (from, at) = (source.join(&name), entry.path());
+            if name == wow_companion_settings::changes::OWNER || keep.iter().any(|k| name.eq_ignore_ascii_case(k)) { continue }
+            let key = format!("{prefix}/{}", name.to_string_lossy());
             if entry.file_type()?.is_dir() {
-                if from.is_dir() {
-                    walk(&from, &at, false, keep)?;
-                } else if let Err(err) = fs::remove_dir_all(&at) {
-                    println!("could not remove {} (the game may hold it): {err}", at.display());
-                } else {
-                    println!("removed {}", at.display());
-                }
-            } else if !from.exists() {
-                match fs::remove_file(&at) {
-                    Ok(()) => println!("removed {}", at.display()),
-                    Err(err) => println!("could not remove {} (the game may hold it): {err}", at.display()),
-                }
-            }
+                walk(files, &key, &entry.path(), &[])?;
+                if fs::read_dir(entry.path())?.next().is_none() { fs::remove_dir(entry.path())?; }
+            } else if !files.contains_key(&key) { fs::remove_file(entry.path())?; }
         }
         Ok(())
     }
-    walk(source, installed, true, keep)
+    walk(files, name, installed, generated(name))
 }
 
-fn copy_dir(from: &Path, to: &Path, generated_roots: &[&str]) -> io::Result<()> {
-    fs::create_dir_all(to)?;
-    // Immutable pack chunks must all be in place before their manifest becomes visible.
-    let mut entries = fs::read_dir(from)?.collect::<io::Result<Vec<_>>>()?;
-    entries.sort_by_cached_key(|entry| entry.path().extension().is_some_and(|s| s == "toc"));
-    for entry in entries {
-        let target: PathBuf = to.join(entry.file_name());
-        if generated_roots.contains(&"Stream") && entry.file_name().eq_ignore_ascii_case("Stream") { continue }
-        if generated_roots.iter().any(|name| target.file_name() == Some(std::ffi::OsStr::new(name))) && target.try_exists()? {
-            continue;
-        }
-        if entry.file_type()?.is_dir() {
-            copy_dir(&entry.path(), &target, &[])?;
-        } else {
-            // write only when the bytes differ: the addon's mtime is how we tell a
-            // stale UI session from a current one, so a pointless copy would lie
-            let source = fs::read(entry.path())?;
-            if fs::read(&target).is_ok_and(|existing| existing == source) {
-                continue;
-            }
-            wow_companion_settings::replace_file(&target, &source)?;
-        }
+/// Publish immutable chunks before switching the manifest.
+fn copy_dir(files: &Files, name: &str, to: &Path) -> io::Result<()> {
+    let prefix = format!("{name}/");
+    let mut entries: Vec<_> = files.range(prefix.clone()..).take_while(|(key, _)| key.starts_with(&prefix)).collect();
+    entries.sort_by_key(|(key, _)| key.ends_with(".toc"));
+    for (key, bytes) in entries {
+        let target = to.join(&key[prefix.len()..]);
+        fs::create_dir_all(target.parent().unwrap())?;
+        write_changed(&target, bytes)?;
     }
     Ok(())
 }
@@ -317,7 +300,6 @@ fn copy_dir(from: &Path, to: &Path, generated_roots: &[&str]) -> io::Result<()> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wow_companion_settings::changes::Changes;
 
     #[test]
     fn a_failed_chunk_copy_keeps_the_installed_manifest() {
@@ -325,12 +307,13 @@ mod tests {
         let (src, dst) = (root.join("source"), root.join("installed"));
         fs::create_dir_all(&src).unwrap();
         fs::create_dir_all(dst.join("Data_new.lua")).unwrap();
-        fs::write(dst.join("Pack.toc"), "Data_old.lua").unwrap();
+        fs::write(dst.join("source.toc"), "Data_old.lua").unwrap();
         fs::write(dst.join("Data_old.lua"), "old").unwrap();
-        fs::write(src.join("Pack.toc"), "Data_new.lua").unwrap();
+        fs::write(src.join("source.toc"), "Data_new.lua").unwrap();
         fs::write(src.join("Data_new.lua"), "new").unwrap();
-        assert!(copy_dir(&src, &dst, &[]).is_err());
-        assert_eq!(fs::read(dst.join("Pack.toc")).unwrap(), b"Data_old.lua");
+        let files = snapshot(&root, &["source".into()]).unwrap();
+        assert!(copy_dir(&files, "source", &dst).is_err());
+        assert_eq!(fs::read(dst.join("source.toc")).unwrap(), b"Data_old.lua");
         assert_eq!(fs::read(dst.join("Data_old.lua")).unwrap(), b"old");
         fs::remove_dir_all(root).unwrap();
     }
@@ -340,21 +323,14 @@ mod tests {
         let root = std::env::temp_dir().join(format!("wc-generated-test-{}-{}", std::process::id(),
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         fs::create_dir(&root).unwrap();
-        let src = root.join("source");
-        let dst = root.join("installed");
-        fs::create_dir(&src).unwrap();
-        let key = "Sales.lua";
-        let keep = generated("WowCompanion_Market");
-        fs::write(src.join(key), "-- empty").unwrap();
-        copy_dir(&src, &dst, keep).unwrap();
-        assert_eq!(fs::read(dst.join(key)).unwrap(), b"-- empty");
-        fs::write(dst.join(key), "private").unwrap();
-        copy_dir(&src, &dst, keep).unwrap();
-        assert_eq!(fs::read(dst.join(key)).unwrap(), b"private");
-        assert_eq!(fs::read(src.join(key)).unwrap(), b"-- empty");
-        fs::remove_file(src.join(key)).unwrap();
-        remove_stale(&src, &dst, keep).unwrap();
-        assert!(dst.join(key).is_file());
+        for (name, bytes) in [("Sales.lua", b"-- empty".as_slice()), ("Mail.lua", inbox::EMPTY)] {
+            let file = root.join(name);
+            seed(&file, bytes).unwrap();
+            assert_eq!(fs::read(&file).unwrap(), bytes);
+            fs::write(&file, "private").unwrap();
+            seed(&file, bytes).unwrap();
+            assert_eq!(fs::read(file).unwrap(), b"private");
+        }
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -416,16 +392,17 @@ mod tests {
         fs::create_dir_all(addons.join(LINK)).unwrap();
         fs::write(suite.join("A").join("a.lua"), "x = 1").unwrap();
         fs::write(suite.join("A").join("sub").join("b.lua"), "y = 2").unwrap();
+        fs::write(suite.join("A/A.toc"), "a.lua").unwrap();
         let names = vec!["A".to_string()];
         let hash = |id: String| id.rsplit_once('-').unwrap().1.to_string();
-        let first = hash(build_id(&suite, &names).unwrap());
+        let first = hash(build_id(&suite, &snapshot(&suite, &names).unwrap(), &names));
         assert_eq!(first.len(), 16);
-        assert_eq!(hash(build_id(&suite, &names).unwrap()), first, "the same files, the same id");
+        assert_eq!(hash(build_id(&suite, &snapshot(&suite, &names).unwrap(), &names)), first, "the same files, the same id");
         fs::write(suite.join("A").join("a.lua"), "x = 2").unwrap();
-        let changed = hash(build_id(&suite, &names).unwrap());
+        let changed = hash(build_id(&suite, &snapshot(&suite, &names).unwrap(), &names));
         assert_ne!(changed, first, "a byte changed");
         fs::rename(suite.join("A").join("sub").join("b.lua"), suite.join("A").join("sub").join("c.lua")).unwrap();
-        assert_ne!(hash(build_id(&suite, &names).unwrap()), changed, "a file renamed");
+        assert_ne!(hash(build_id(&suite, &snapshot(&suite, &names).unwrap(), &names)), changed, "a file renamed");
         stamp(&addons, "abc-0123456789abcdef").unwrap();
         assert_eq!(installed_build(&addons).as_deref(), Some("abc-0123456789abcdef"));
         // kept when the installed Link is brought in line with the repo's
@@ -454,7 +431,11 @@ mod tests {
         let left_out: Vec<&String> = all.iter().filter(|name| !dictation.contains(name)).collect();
         // the walking maps need Travel alone, so dictation keeps them with the arrow
         assert!(dictation.iter().any(|name| name == "WowCompanion_Walk1"), "the walking maps are the companion's");
-        assert_eq!(left_out, ["Harvest_Checklist", "WowCompanion_Agent", "WowCompanion_Errands"]);
+        assert_eq!(left_out, ["WowCompanion_Errands"]);
+        for name in ["Harvest_Checklist", AGENT, LINK, ADDON, "Harvest"] {
+            assert!(dictation.iter().any(|n| n == name));
+        }
+        snapshot(&suite, &all).unwrap();
     }
 
     /// The release ships the addons install lays down: its copy of the rule
@@ -495,6 +476,15 @@ mod tests {
         let read = |path: &Path| fs::read_to_string(path).unwrap().replace("\r\n", "\n");
         let (want, have) = (read(&fresh), read(&root.join("docs").join("shipping.md")));
         fs::remove_file(&fresh).unwrap();
+        for (name, credit) in [
+            ("sherpa-onnx-2.0.1", "Apache License"),
+            ("onnxruntime-1.28.2", "Copyright (c) Microsoft Corporation"),
+            ("whisper.cpp-whisper-rs-sys-0.15.0", "The ggml authors"),
+        ] {
+            let path = format!("THIRD-PARTY-LICENSES/{name}.txt");
+            assert!(want.lines().any(|line| line == format!("- {path}")));
+            assert!(read(&root.join(path)).contains(credit));
+        }
         assert!(
             want == have,
             "docs/shipping.md is out of date: run powershell -NoProfile -File packaging/index.ps1"
@@ -587,41 +577,11 @@ mod tests {
                 }
             }
         }
-        let mut at = 0;
-        while at < wanted.len() {
-            let current = wanted[at].clone();
-            let current_dir = current.rsplit_once('/').map(|(d, _)| d);
-            let source = fs::read_to_string(tools.join(format!("{current}.py"))).unwrap();
-            for line in source.lines().map(str::trim_start) {
-                let line = line.split('#').next().unwrap_or(line).trim();
-                if let Some(rest) = line.strip_prefix("import ") {
-                    for part in rest.split(',') {
-                        let item = part.trim().split_whitespace().next().unwrap_or_default().replace('.', "/");
-                        if is_tool(&item) {
-                            add(&mut wanted, &item);
-                        } else if let Some(dir) = current_dir {
-                            add(&mut wanted, &format!("{dir}/{item}"));
-                        }
-                    }
-                } else if let Some(rest) = line.strip_prefix("from ") {
-                    if let Some((pkg, imported)) = rest.split_once(" import ") {
-                        let pkg_path = pkg.trim().replace('.', "/");
-                        if is_tool(&pkg_path) {
-                            add(&mut wanted, &pkg_path);
-                        } else if let Some(dir) = current_dir {
-                            add(&mut wanted, &format!("{dir}/{pkg_path}"));
-                        }
-                        for part in imported.split(',') {
-                            let sym = part.trim().split_whitespace().next().unwrap_or_default();
-                            if !sym.is_empty() && sym.chars().all(word) {
-                                add(&mut wanted, &format!("{pkg_path}/{sym}"));
-                            }
-                        }
-                    }
-                }
-            }
-            at += 1;
-        }
+        let check = std::process::Command::new("python")
+            .current_dir(root).args(["-I", "tools/guard.py", "packaging/check_tools.py"])
+            .args(shipped.iter().filter(|path| path.ends_with(".py") || path.starts_with("addon/Harvest/")))
+            .output().unwrap();
+        assert!(check.status.success(), "{}", String::from_utf8_lossy(&check.stderr));
         let missing: Vec<&String> = wanted.iter().filter(|name| !shipped.contains(&format!("tools/{name}.py"))).collect();
         assert!(missing.is_empty(), "the agents or companion run these tools, which do not ship: {missing:?}");
     }
@@ -644,35 +604,4 @@ mod tests {
         found
     }
 
-    /// Run alone (`--ignored`: it points LOCALAPPDATA at a throwaway folder for
-    /// the whole process). A real install into a throwaway game folder, then the
-    /// setup window's uninstall: the game folder is as it was, someone else's
-    /// addon and save untouched, and the companion's data folder gone.
-    #[test]
-    #[ignore]
-    fn uninstall_takes_back_exactly_what_install_put_down() {
-        let root = std::env::temp_dir().join(format!("wc-uninstall-{}", std::process::id()));
-        let game = root.join("game");
-        let addons = game.join("Interface").join("AddOns");
-        let saved = game.join("WTF").join("Account").join("TEST").join("SavedVariables");
-        fs::create_dir_all(addons.join("SomeoneElses")).unwrap();
-        fs::write(addons.join("SomeoneElses").join("SomeoneElses.toc"), "## Title: theirs\n").unwrap();
-        fs::create_dir_all(&saved).unwrap();
-        fs::write(saved.join("SomeoneElses.lua"), "SomeoneElsesDB = {}\n").unwrap();
-        let before = files(&game);
-        // SAFETY: this test runs alone (ignored by default), so no other thread
-        // reads the environment while it changes
-        unsafe { std::env::set_var("LOCALAPPDATA", root.join("appdata")) };
-        install(&addons).unwrap();
-        // what the game writes for our addons once it has run
-        fs::write(saved.join("WowCompanion_Link.lua"), "WowCompanionLinkDB = {}\n").unwrap();
-        assert!(files(&game).len() > before.len() + 1500, "install put down the addons, slots and bells");
-        let mut changes = Changes::find(Some(&addons));
-        // the real "Start with Windows" entry is not this test's to remove
-        changes.startup = None;
-        assert_eq!(changes.remove(true), Vec::<String>::new());
-        assert_eq!(files(&game), before);
-        assert!(!root.join("appdata").join("wow-companion").exists());
-        fs::remove_dir_all(&root).unwrap();
-    }
 }

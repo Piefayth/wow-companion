@@ -32,6 +32,8 @@ pub(crate) fn loudness(clip: &[f32]) -> f32 {
 
 pub(crate) struct Capture {
     pub(crate) recording: bool,
+    limit: usize,
+    overflow: bool,
     pub(crate) samples: Vec<f32>,
     // when start() was called, and when the first samples after it arrived: the
     // gap is how long the headset took to switch into hands-free and deliver
@@ -52,26 +54,18 @@ pub(crate) struct Microphone {
     pub(crate) channels: u16,
     // set from the stream's error callback when the device is gone, not merely late
     pub(crate) dead: Arc<AtomicBool>,
-    /// the device's name, as Windows lists it
-    pub(crate) name: String,
     /// its Windows endpoint ID, which the Bluetooth reconnect names
     pub(crate) endpoint: Option<String>,
 }
 
-/// The input `wanted` names (a fragment of its name: full device names are long
-/// and awkward to type), else Windows' default input.
+/// Match the saved endpoint exactly, even when friendly names are identical.
 pub(crate) fn find_input(wanted: Option<&str>) -> io::Result<cpal::Device> {
     let host = cpal::default_host();
     match wanted {
-        Some(fragment) => {
-            let lowered = fragment.to_ascii_lowercase();
-            host.input_devices()
-                .map_err(|err| io::Error::other(err.to_string()))?
-                .find(|device| device.description().is_ok_and(|described| described.name().to_ascii_lowercase().contains(&lowered)))
-                .ok_or_else(|| io::Error::other(format!("no input device matching {fragment:?}")))
-        }
-        None => host.default_input_device().ok_or_else(|| io::Error::other("no input device")),
-    }
+        Some(id) => host.input_devices().map_err(io::Error::other)?
+            .find(|d| d.id().is_ok_and(|device| device.id() == id)),
+        None => host.default_input_device(),
+    }.ok_or_else(|| io::Error::other("Selected microphone is disconnected"))
 }
 
 impl Microphone {
@@ -103,6 +97,8 @@ impl Microphone {
 
         let capture = Arc::new(Mutex::new(Capture {
             recording: false,
+            limit: (rate as usize * channels as usize * 60).min(16 * 1024 * 1024),
+            overflow: false,
             samples: Vec::new(),
             started: None,
             first: None,
@@ -112,15 +108,9 @@ impl Microphone {
         let sink = Arc::clone(&capture);
         let dead = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&dead);
-        // An underrun is a hiccup and the stream carries on; anything else means the
-        // device went away (a headset dropping hands-free reports DeviceNotAvailable)
-        // and the stream will never deliver again.
+        // A callback error invalidates the whole clip, including buffered audio.
         let fail = move |err: cpal::Error| {
-            if !matches!(err.kind(), cpal::ErrorKind::Xrun | cpal::ErrorKind::DeviceChanged) {
-                if !flag.swap(true, Ordering::Relaxed) {
-                    eprintln!("microphone error: {err}");
-                }
-            }
+            if !flag.swap(true, Ordering::AcqRel) { eprintln!("microphone error: {err}"); }
         };
         let stream = match config.sample_format() {
             cpal::SampleFormat::F32 => device.build_input_stream(
@@ -143,22 +133,23 @@ impl Microphone {
         stream.play().map_err(|err| io::Error::other(err.to_string()))?;
 
         let endpoint = device.id().map(|id| id.id().to_string()).ok();
-        Ok(Self { _stream: stream, capture, rate, channels, dead, name, endpoint })
+        Ok(Self { _stream: stream, capture, rate, channels, dead, endpoint })
     }
 
     pub(crate) fn broken(&self) -> bool {
-        self.dead.load(Ordering::Relaxed)
+        self.dead.load(Ordering::Acquire) || self.capture.lock().unwrap().overflow
     }
 
     /// Whether Windows still lists the device as an input: a headset taken by
     /// another device (a phone) is not, though its stream may not have failed yet.
     pub(crate) fn listed(&self) -> bool {
-        input_names().contains(&self.name)
+        self.endpoint.as_ref().is_some_and(|id| input_names().contains(id))
     }
 
     pub(crate) fn start(&self) {
         let mut capture = self.capture.lock().unwrap();
         capture.samples.clear();
+        capture.overflow = false;
         capture.taken = 0;
         capture.recording = true;
         capture.started = Some(Instant::now());
@@ -213,18 +204,25 @@ pub(crate) fn push(capture: &Arc<Mutex<Capture>>, samples: impl Iterator<Item = 
     capture.last = Instant::now();
     if capture.recording {
         let before = capture.samples.len();
-        capture.samples.extend(samples);
+        let room = capture.limit - before;
+        capture.samples.extend(samples.take(room + 1));
+        if capture.samples.len() > capture.limit {
+            capture.recording = false;
+            capture.overflow = true;
+            capture.samples.clear();
+            return;
+        }
         if capture.first.is_none() && capture.samples.len() > before {
             capture.first = Some(Instant::now());
         }
     }
 }
 
-/// The inputs Windows lists now, by name.
+/// Stable input endpoint IDs, including devices with duplicate display names.
 pub fn input_names() -> Vec<String> {
     let Ok(devices) = cpal::default_host().input_devices() else { return Vec::new() };
     devices
-        .filter_map(|device| device.description().ok().map(|d| d.name().to_string()))
+        .filter_map(|device| device.id().ok().map(|id| id.id().to_string()))
         .collect()
 }
 
@@ -430,5 +428,24 @@ mod tests {
         assert!(amplitude(&clip, 6000.0) < 0.01, "{}", amplitude(&clip, 6000.0));
         let voice: Vec<f32> = (0..48000).map(|n| (std::f32::consts::TAU * 1000.0 * n as f32 / 48000.0).sin()).collect();
         assert!(amplitude(&to_whisper(&voice, 1, 48000), 1000.0) > 0.9);
+    }
+}
+
+#[cfg(test)]
+mod capture_tests {
+    use super::*;
+
+    #[test]
+    fn overflow_discards_the_whole_recording_and_stops_capture() {
+        let capture = Arc::new(Mutex::new(Capture {
+            recording: true, limit: 2, overflow: false, samples: vec![],
+            started: Some(Instant::now()), first: None, last: Instant::now(), taken: 0,
+        }));
+        push(&capture, [1., 2.].into_iter());
+        assert_eq!(capture.lock().unwrap().samples.len(), 2);
+        push(&capture, [3.].into_iter());
+        push(&capture, [4.].into_iter());
+        let clip = capture.lock().unwrap();
+        assert!(clip.overflow && !clip.recording && clip.samples.is_empty());
     }
 }

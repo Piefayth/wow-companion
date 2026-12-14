@@ -31,7 +31,6 @@ use wow_companion_settings::{AGENT_OFF, Settings, blizzard, changes::Changes, ha
 const NO_WINDOW: u32 = 0x0800_0000;
 
 /// The agent models offered, as Claude Code's aliases, with what each is for.
-/// Which ones this account may use is checked when the window opens.
 const AGENT_MODELS: &[(&str, &str, &str)] = &[
     ("opus", "Opus", "the default: the most careful with your addons"),
     ("fable", "Fable", "the newest family"),
@@ -43,8 +42,11 @@ fn main() -> eframe::Result<()> {
     // what "Start with Windows" runs: start the watcher with no window at all
     // (this exe has none; wow-companion.exe would flash a console), then leave
     if std::env::args().any(|arg| arg == "--start") {
-        start_watcher();
+        let _ = start_watcher();
         return Ok(());
+    }
+    while platform::foreground(game::EXE) {
+        thread::sleep(Duration::from_millis(250));
     }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -73,6 +75,7 @@ struct Setup {
     /// the game folder as the player named it (the client folder, or the one holding
     /// `_forever_`); `addons`, the setting, is its client's Interface\AddOns
     game: String,
+    readiness: Option<(PathBuf, String)>,
     addons: String,
     model: String,
     pad: String,
@@ -90,36 +93,27 @@ struct Setup {
     /// a model file typed by hand, outside the folders searched
     other_model: bool,
     pads: Vec<(u16, u16, String)>,
-    mics: Vec<String>,
+    mics: Vec<(String, String)>,
     meter: Meter,
-    /// Claude Code's `claude` command, None when it is not on PATH
-    claude: Option<Claude>,
-    /// Optional extra agent CLIs (`codex`, `agy`) on PATH, probed off the UI thread
-    extra_clis: Arc<Mutex<ExtraClis>>,
-    /// alias -> None while checking, Some(Ok) usable, Some(Err(why)) not
-    agents: Arc<Mutex<Vec<(&'static str, Option<Result<(), String>>)>>>,
+    providers: Arc<Mutex<Vec<Provider>>>,
+    model_test: Option<(String, Arc<Mutex<String>>)>,
     /// output of doctor or the last save
     report: Arc<Mutex<String>>,
     /// the try-it test: what it is doing, and what it heard
     talk: Arc<Mutex<Talk>>,
-    /// the talk button (set on the game's settings page), read on its own thread
-    held_on_pad: Arc<AtomicBool>,
-    /// the pad and its `talk` setting, as the file has them
-    pad_target: Arc<Mutex<(String, Option<String>)>>,
-    /// the companion listens to the same button; then the pad does not record here
-    companion_running: bool,
+    test_inputs: [String; 4],
+    testing: bool,
     /// whether the hold (pad or mouse) was down last frame
     was_held: bool,
-    saved: bool,
+    erase_saves: bool,
     download: Arc<Mutex<models::Download>>,
     cancel: Arc<AtomicBool>,
     /// what uninstall would remove, looked up when that section opens
     changes: Option<Changes>,
     remove_agent_addons: bool,
     confirm_uninstall: bool,
-    uninstalled: Option<Vec<String>>,
-    /// the game and the companion running, when the changes were looked up
-    running: (bool, bool),
+    removal: String,
+    installing: Arc<AtomicBool>,
     /// "Start with Windows", as the system has it
     autostart: bool,
     /// what the watcher says (waiting, listening, paused...), None if none runs
@@ -139,7 +133,10 @@ struct Setup {
     auction_test: AuctionCheck,
     /// Harvest sharing token as harvest.toml last had it, and as edited here
     harvest_token: String,
-    saved_harvest_token: String,
+    sharing: Settings,
+    destination: String,
+    share_install: String,
+    pending: std::io::Result<Vec<(String, usize, u64)>>,
 }
 
 #[derive(Default)]
@@ -181,10 +178,14 @@ enum Talk {
 
 impl Setup {
     fn new() -> Self {
-        let settings = Settings::load();
+        let mut warning = String::new();
+        let settings = Settings::read().unwrap_or_else(|err| {
+            warning = format!("Could not read settings: {err}");
+            Settings::default()
+        });
         let value = |key: &str| settings.get(key).unwrap_or_default().to_string();
         let client = blizzard::load();
-        let harvest_tok = harvest_settings::token().unwrap_or_default();
+        let sharing = harvest_settings::load();
         let mut setup = Self {
             client_id: client.get("client_id").unwrap_or_default().to_string(),
             client_secret: client.get("client_secret").unwrap_or_default().to_string(),
@@ -193,10 +194,14 @@ impl Setup {
             blizzard: client,
             game_region: (String::new(), None),
             auction_test: AuctionCheck::default(),
-            harvest_token: harvest_tok.clone(),
-            saved_harvest_token: harvest_tok,
+            harvest_token: sharing.get("token").unwrap_or_default().to_owned(),
+            share_install: sharing.get("install").unwrap_or_default().to_owned(),
+            destination: harvest_settings::url(),
+            sharing,
+            pending: harvest_settings::pending(),
             python: Arc::default(),
             game: String::new(),
+            readiness: None,
             addons: value("addons"),
             model: value("model"),
             pad: value("pad"),
@@ -213,23 +218,21 @@ impl Setup {
             pads: Vec::new(),
             mics: Vec::new(),
             meter: Meter::default(),
-            claude: Claude::find(),
-            extra_clis: probe_extra_clis(),
-            agents: Arc::new(Mutex::new(AGENT_MODELS.iter().map(|(alias, ..)| (*alias, None)).collect())),
-            report: Arc::default(),
+            providers: discover(),
+            model_test: None,
+            report: Arc::new(Mutex::new(warning)),
             talk: Arc::default(),
-            held_on_pad: Arc::default(),
-            pad_target: Arc::default(),
-            companion_running: companion_running(),
+            test_inputs: Default::default(),
+            testing: false,
             was_held: false,
-            saved: false,
+            erase_saves: false,
             download: Arc::default(),
             cancel: Arc::default(),
             changes: None,
             remove_agent_addons: false,
             confirm_uninstall: false,
-            uninstalled: None,
-            running: (false, false),
+            removal: String::new(),
+            installing: Arc::default(),
             autostart: platform::autostart().is_some(),
             watcher: platform::watcher_status(),
             looked: Instant::now(),
@@ -237,7 +240,8 @@ impl Setup {
         setup.refresh_devices();
         setup.game = match game::of_addons(Path::new(&setup.addons)) {
             Some(client) if !setup.addons.is_empty() => client.display().to_string(),
-            _ => setup.found_games.first().cloned().unwrap_or_default(),
+            _ if setup.found_games.len() == 1 => setup.found_games[0].clone(),
+            _ => String::new(),
         };
         if setup.model.is_empty() {
             setup.model = setup.models.first().cloned().unwrap_or_default();
@@ -250,8 +254,6 @@ impl Setup {
                 setup.pad = format!("{vid:04x}:{pid:04x}");
             }
         }
-        setup.watch_pad();
-        setup.check_agents();
         python::check(Arc::clone(&setup.python), tools());
         thread::spawn(|| VIDEO_MEMORY.get_or_init(models::video_memory));
         setup
@@ -261,7 +263,7 @@ impl Setup {
         self.pads = pad::gamepads().unwrap_or_default();
         self.mics = cpal::default_host()
             .input_devices()
-            .map(|devices| devices.filter_map(|d| d.description().ok().map(|d| d.name().to_string())).collect())
+            .map(|devices| devices.filter_map(|d| Some((d.id().ok()?.id().to_string(), d.description().ok()?.name().to_string()))).collect())
             .unwrap_or_default();
     }
 
@@ -278,21 +280,37 @@ impl Setup {
         ]
     }
 
-    /// What the player changed here goes into the file as it is now; Blizzard's client
-    /// into its own file when it changed.
-    fn save(&mut self) {
-        let client = self.edited_client();
-        if !self.save_client(client) { return; }
-        let read = self.settings.clone();
-        let mut changes = Vec::new();
-        for (key, value) in self.fields() {
-            if value.trim() != read.get(key).unwrap_or_default() {
-                changes.push((key, value.trim().to_owned()));
-            }
+    fn save_game(&mut self) -> bool {
+        let Some(client) = game::client(Path::new(self.game.trim())) else {
+            *self.report.lock().unwrap() = "Choose a valid Forever client first.".into();
+            return false;
+        };
+        self.addons = game::addons(&client).display().to_string();
+        self.save()
+    }
+
+    fn save(&mut self) -> bool {
+        let missing = match self.speech.as_str() {
+            "streaming" => !self.streaming_ready(),
+            "whisper" => !Path::new(&self.model).is_file(),
+            _ => false,
+        };
+        if missing {
+            self.report = Arc::new(Mutex::new("Download the selected model or choose None to type.".into()));
+            return false;
         }
-        let modified = file_modified();
+        self.report = Arc::default();
+        let client = self.edited_client();
+        if !self.save_client(client) { return false; }
+        let read = self.settings.clone();
+        let changes = self.fields().map(|(key, value)| (key, value.trim().to_owned()));
         let result = Settings::update(|file| {
-            for (key, value) in changes { file.set(key, &value); }
+            if changes.iter().any(|(key, _)| file.get(key) != read.get(key)) {
+                return Err(std::io::Error::other("Settings changed elsewhere. Review the current values."));
+            }
+            for (key, value) in changes {
+                if value != file.get(key).unwrap_or_default() { file.set(key, &value); }
+            }
             Ok(())
         });
         let message = match result {
@@ -300,14 +318,14 @@ impl Setup {
                 for (key, field) in self.fields() {
                     *field = file.get(key).unwrap_or_default().to_owned();
                 }
-                self.saved = true;
                 self.settings = file;
-                self.file_modified = modified;
-                "Settings saved.".into()
+                self.file_modified = file_modified();
+                return true;
             }
             Err(err) => format!("Could not save: {err}"),
         };
         *self.report.lock().unwrap() = message;
+        false
     }
 
     /// The file changed outside this window: what it changed is shown as it
@@ -344,7 +362,20 @@ impl eframe::App for Setup {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         ui.ctx().request_repaint_after(Duration::from_millis(33));
         self.follow_file();
-        *self.pad_target.lock().unwrap() = (self.pad.clone(), self.settings.get("talk").map(str::to_string));
+        let inputs = [self.mic.clone(), self.engine.clone(), self.speech.clone(), self.model_path().to_owned()];
+        let failed = self.meter.failed.load(Ordering::Acquire);
+        if failed && self.testing {
+            *self.report.lock().unwrap() = "Recording cancelled after a microphone error or the recording limit. Enable the test to try again.".into();
+        }
+        if self.test_inputs != inputs || !ui.input(|i| i.focused) || failed {
+            if self.testing || self.test_inputs != inputs {
+                self.test_inputs = inputs;
+                self.was_held = false;
+                self.testing = false;
+                self.meter = Meter::default();
+                self.talk = Arc::default();
+            }
+        }
 
         egui::Panel::bottom("actions")
             .frame(egui::Frame::new().fill(look::BAR).inner_margin(egui::Margin::symmetric(24, 14)))
@@ -359,7 +390,7 @@ impl eframe::App for Setup {
                         |ui| {
                             ui.label(RichText::new("WoW Companion").size(26.0).strong().color(look::TEXT));
                             ui.label(
-                                RichText::new("Say or type what you want, and it happens in game. Eight things to set up; speech and the auction data are optional.")
+                                RichText::new("Say or type what you want, and it happens in game. Nine steps to set up, speech and the auction data are optional.")
                                     .color(look::MUTED),
                             );
                             ui.add_space(14.0);
@@ -394,7 +425,7 @@ impl Setup {
     fn game(&mut self, ui: &mut egui::Ui) {
         let client = game::client(Path::new(self.game.trim()));
         // the setting follows the folder shown; install makes AddOns in a fresh game
-        self.addons = client.as_deref().map(|client| game::addons(client).display().to_string()).unwrap_or_default();
+        if let Some(dir) = &client { self.addons = game::addons(dir).display().to_string(); }
         let status = match (&client, self.game.trim().is_empty()) {
             (Some(_), _) => Status::Ready("found"),
             (None, true) => Status::Todo("not found"),
@@ -418,24 +449,21 @@ impl Setup {
                     .hint_text(r"C:\Program Files (x86)\World of Warcraft\_forever_"),
             );
             match &client {
-                Some(_) => {
+                Some(client) => {
+                    if self.readiness.as_ref().map(|(dir, _)| dir) != Some(client) {
+                        self.readiness = Some((client.clone(), game::readiness(client).unwrap_or_else(|e| format!("Cannot check accounts: {e}"))));
+                    }
+                    ui.label(&self.readiness.as_ref().unwrap().1);
                     let note = if Path::new(&self.addons).is_dir() { "Addons go in" } else { "Install makes" };
                     ui.label(RichText::new(format!("{note} {}", self.addons)).small().color(look::MUTED));
                     ui.add_space(4.0);
-                    if ui.button("Install the addons into the game").clicked() {
-                        self.install();
-                    }
-                    ui.label(
-                        RichText::new("Install only from here: the addons need files it writes, so copying them by hand cannot work.")
-                            .small()
-                            .color(look::MUTED),
-                    );
+                    ui.label("Choose agent mode in step 5, then use Save and install below.");
                 }
                 None if self.found_games.is_empty() && self.game.trim().is_empty() => {
                     ui.label(RichText::new("Battle.net has no record of WoW: Forever on this PC. Paste the folder it is installed in (Battle.net: the game's cog, Show in Explorer).").color(look::MUTED));
                 }
                 None => {
-                    ui.colored_label(look::BAD, format!("No {} there, nor in a _forever_ folder in it.", game::EXE));
+                    ui.colored_label(look::BAD, format!("Expected {} under _forever_ and an active wowf product in .build.info.", game::EXE));
                 }
             }
         });
@@ -478,20 +506,15 @@ impl Setup {
         });
     }
 
-    /// Whether a speech engine is chosen: without one no mic is used.
+    fn model_path(&self) -> &str {
+        if self.speech == "streaming" { &self.stream_model } else { &self.model }
+    }
+
     fn hears(&self) -> bool {
         matches!(self.speech.as_str(), "whisper" | "streaming")
     }
 
     fn microphone(&mut self, ui: &mut egui::Ui) {
-        // the meter listens only while speech is on
-        if self.hears() != self.meter.on() {
-            if self.hears() {
-                self.meter.watch(&self.mic);
-            } else {
-                self.meter = Meter::default();
-            }
-        }
         if !self.hears() {
             look::card(ui, 3, "Microphone", Status::Ready("not used"), |ui| {
                 ui.label(RichText::new("Speech is off (below), so no microphone is used.").color(look::MUTED));
@@ -499,7 +522,7 @@ impl Setup {
             return;
         }
         let level = self.meter.level();
-        let status = if self.meter.error().is_some() {
+        let status = if !self.testing { Status::Todo("test optional") } else if self.meter.error().is_some() {
             Status::Problem("no signal")
         } else if level > 0.02 {
             Status::Ready("hearing you")
@@ -510,16 +533,26 @@ impl Setup {
             let before = self.mic.clone();
             egui::ComboBox::from_id_salt("mic")
                 .width(ui.available_width())
-                .selected_text(if self.mic.is_empty() { "Windows default" } else { self.mic.as_str() })
+                .selected_text(if self.mic.is_empty() { "Windows default" } else { self.mics.iter().find(|(id, _)| id == &self.mic).map_or("Disconnected", |(_, name)| name.as_str()) })
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut self.mic, String::new(), "Windows default");
-                    for name in &self.mics {
-                        ui.selectable_value(&mut self.mic, name.clone(), name);
+                    for (id, name) in &self.mics {
+                        ui.selectable_value(&mut self.mic, id.clone(), format!("{name} ({id})"));
                     }
                 });
-            if self.mic != before {
-                self.meter.watch(&self.mic);
+            if ui.button("Refresh microphones").clicked() {
+                self.refresh_devices();
+                self.testing = false;
             }
+            if self.mic != before || !self.testing {
+                self.meter = Meter::default();
+                self.testing = false;
+            }
+            if ui.checkbox(&mut self.testing, "Enable microphone test while Setup has focus").changed() {
+                if self.testing { self.meter.watch(&self.mic); }
+                else { self.meter = Meter::default(); self.was_held = false; }
+            }
+            if !self.testing { return }
             ui.add_space(4.0);
             look::level(ui, (level * 8.0).min(1.0));
             match self.meter.error() {
@@ -537,11 +570,11 @@ impl Setup {
         let talk = self.talk.lock().unwrap().clone();
         let status = match &talk {
             _ if !self.hears() => Status::Ready("off: requests are typed"),
+            _ if self.speech == "streaming" && !self.streaming_ready() => Status::Todo("needs a model"),
+            _ if self.speech == "whisper" && !Path::new(&self.model).is_file() => Status::Todo("needs a model"),
             Talk::Heard { .. } => Status::Ready("works"),
             Talk::Failed { .. } => Status::Problem("failed"),
             Talk::Listening(_) | Talk::Transcribing => Status::Busy("testing"),
-            Talk::Idle if self.speech == "streaming" && !self.streaming_ready() => Status::Todo("needs a model"),
-            Talk::Idle if self.speech == "whisper" && self.model.is_empty() => Status::Todo("needs a model"),
             Talk::Idle => Status::Todo("untested"),
         };
         look::card(ui, 4, "Speech recognition", status, |ui| {
@@ -587,7 +620,6 @@ impl Setup {
             if let Some(found) = models::streaming_folder() {
                 if wow_companion_settings::stream_model::missing(&found).is_empty() {
                     self.stream_model = found.display().to_string();
-                    self.save();
                 }
             }
         }
@@ -643,25 +675,16 @@ impl Setup {
     /// Whisper) where it ran.
     fn try_it(&mut self, ui: &mut egui::Ui, talk: &Talk) {
         ui.label(RichText::new("Test").color(look::MUTED));
-        let has_talk = self.talk().is_some();
-        let via_pad = !self.companion_running && has_talk;
-        let hint = match (talk, via_pad) {
-            (Talk::Listening(_), _) => "Listening... let go when you're done.",
-            (Talk::Transcribing, _) => "Working out what you said...",
-            (_, true) => "Hold your talk button or this button, and say something.",
-            (_, false) => "Hold this button and say something.",
+        if !self.testing || !self.meter.on() || !ui.input(|i| i.focused)
+            || self.test_inputs != [self.mic.as_str(), &self.engine, &self.speech, self.model_path()] { return }
+        let hint = match talk {
+            Talk::Listening(_) => "Listening... let go when done.",
+            Talk::Transcribing => "Transcribing...",
+            _ => "Hold this button and say something.",
         };
         let busy = matches!(talk, Talk::Transcribing);
-        let mouse_held = look::hold_button(ui, hint, matches!(talk, Talk::Listening(_)), busy, self.meter.level());
-        if self.companion_running && has_talk {
-            ui.label(
-                RichText::new("The companion is running and listens to your talk button too, so only the button above records here.")
-                    .small()
-                    .color(look::MUTED),
-            );
-        }
-        let held = !busy && (mouse_held || (via_pad && self.held_on_pad.load(Ordering::Relaxed)));
-        self.hold(held);
+        let held = look::hold_button(ui, hint, self.was_held, busy, self.meter.level());
+        self.hold(!busy && held);
         let whisper = self.speech == "whisper";
 
         match talk {
@@ -696,13 +719,11 @@ impl Setup {
                 ui.label(RichText::new("CPU").small().strong());
                 if ui.small_button("Use the graphics card").clicked() {
                     self.engine.clear();
-                    self.save();
                 }
             } else {
                 ui.label(RichText::new("graphics card").small().strong());
                 if cpu_ready && matches!(talk, Talk::Failed { .. }) && ui.small_button("Use the CPU instead (slower)").clicked() {
                     self.engine = "cpu".into();
-                    self.save();
                 }
             }
         });
@@ -717,162 +738,47 @@ impl Setup {
     }
 
     fn agent(&mut self, ui: &mut egui::Ui) {
-        let agents = self.agents.lock().unwrap().clone();
-        let off = self.agent == AGENT_OFF;
-        let chosen = if self.agent.is_empty() { "opus".to_string() } else { self.agent.clone() };
-        let chosen = chosen.as_str();
-        let chosen_state = agents.iter().find(|(alias, _)| *alias == chosen).and_then(|(_, state)| state.clone());
-        let status = if off {
-            Status::Ready("off: dictation only")
-        } else if self.claude.is_none() {
-            Status::Problem("Claude Code missing")
-        } else if self.claude.as_ref().is_some_and(|claude| claude.signed_in == Some(false)) {
-            Status::Problem("Claude Code signed out")
-        } else {
-            match &chosen_state {
-                None if agents.iter().any(|(alias, _)| *alias == chosen) => Status::Busy("checking"),
-                Some(Err(_)) => Status::Problem("model unavailable"),
-                _ => Status::Ready("ready"),
-            }
-        };
+        let chosen = if self.agent.is_empty() { "opus" } else { &self.agent }.to_owned();
+        let providers = self.providers.lock().unwrap().clone();
+        let status = if chosen == AGENT_OFF { Status::Ready("off") }
+            else if providers.len() < 3 { Status::Busy("looking locally") }
+            else if providers.iter().any(|p| p.auth == "signed in") { Status::Ready("signed in") }
+            else { Status::Todo("check sign-in") };
         look::card(ui, 5, "Agent", status, |ui| {
-            ui.label(
-                RichText::new(
-                    "The agents are Claude Code, Anthropic's command-line program (its `claude` command), on your own Claude subscription. Only they need it: with the agent Off, everything you say goes to the chat box and nothing needs Claude.",
-                )
-                .color(look::MUTED),
-            );
-            match &self.claude {
-                None => {
-                    ui.colored_label(
-                        look::BAD,
-                        "No `claude` command on this PC. Install Claude Code with its Windows installer (claude.com/claude-code; \
-                         in PowerShell: irm https://claude.ai/install.ps1 | iex), run `claude` once in a terminal to sign in, \
-                         then reopen this window. Or choose Off below.",
-                    );
-                }
-                Some(claude) if claude.signed_in == Some(false) => {
-                    ui.colored_label(
-                        look::BAD,
-                        format!(
-                            "Claude Code {} ({}) is signed out: run `claude` once in a terminal to sign in, then reopen this window.",
-                            claude.version,
-                            claude.program.display()
-                        ),
-                    );
-                }
-                Some(claude) => {
-                    ui.label(
-                        RichText::new(format!("Claude Code {}: {}", claude.version, claude.program.display())).color(look::MUTED),
-                    );
-                }
-            }
-            ui.add_space(4.0);
-            let selected = if off {
-                "Off"
-            } else {
-                AGENT_MODELS.iter().find(|(alias, ..)| *alias == chosen).map(|(_, name, _)| *name).unwrap_or(chosen)
-            };
-            egui::ComboBox::from_id_salt("agent")
-                .width(ui.available_width())
-                .selected_text(selected)
-                .show_ui(ui, |ui| {
-                    for (alias, name, about) in AGENT_MODELS {
-                        let state = agents.iter().find(|(a, _)| a == alias).and_then(|(_, s)| s.clone());
-                        let ready = self.claude.as_ref().is_some_and(|claude| claude.signed_in != Some(false));
-                        let suffix = match &state {
-                            None if !ready => "",
-                            None => "  (checking...)",
-                            Some(Ok(())) => "",
-                            Some(Err(_)) => "  (not on this account)",
-                        };
-                        let usable = ready && !matches!(state, Some(Err(_)));
-                        let value = if *alias == "opus" { String::new() } else { alias.to_string() };
-                        ui.add_enabled_ui(usable, |ui| {
-                            ui.selectable_value(&mut self.agent, value, format!("{name}: {about}{suffix}"));
-                        });
-                    }
-                    ui.selectable_value(
-                        &mut self.agent,
-                        AGENT_OFF.to_string(),
-                        "Off: dictation only, everything you say goes to the chat box",
-                    );
-                });
-            if let (false, Some(Err(why))) = (off, &chosen_state) {
-                ui.colored_label(look::BAD, why);
-            }
-            let note = if off {
-                "No agent and no Claude Code: Install leaves the agent's addons out of the game."
-            } else {
-                "The agent runs on your PC with full permissions, so it can write and install addons (it always asks first)."
-            };
-            ui.label(RichText::new(note).small().color(look::MUTED));
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Other agent CLIs (optional)").strong().size(13.0));
-                if ui.small_button("Look again").clicked() {
-                    self.claude = Claude::find();
-                    self.extra_clis = probe_extra_clis();
+            ui.label("Agents run with your PC permissions and can change files and install addons without a permission prompt. Choose Claude, Codex or Agy per conversation in game.");
+            ui.label("Off keeps local Compendium browsing and dictation. Reinstall addons and restart the companion after changing mode.");
+            egui::ComboBox::from_id_salt("agent").selected_text(&chosen).show_ui(ui, |ui| {
+                ui.selectable_value(&mut self.agent, AGENT_OFF.into(), "Off");
+                for &(alias, name, about) in AGENT_MODELS {
+                    ui.selectable_value(&mut self.agent, alias.into(), format!("Claude {name} - {about}"));
                 }
             });
-            let (probing, codex, agy) = {
-                let state = self.extra_clis.lock().unwrap();
-                (state.probing, state.codex.clone(), state.agy.clone())
-            };
-            let named = |base: &str, version: &str| {
-                if version.is_empty() { base.to_string() } else { format!("{base} {version}") }
-            };
-            if probing {
-                ui.label(RichText::new("Checking for optional agent CLIs...").small().color(look::MUTED));
-            } else {
-                match &codex {
-                    None => {
-                        ui.label(
-                            RichText::new("Codex (GPT): not found on PATH. Install with `npm i -g @openai/codex`, run `codex login`, then click Look again.")
-                                .small()
-                                .color(look::MUTED),
-                        );
-                    }
-                    Some(cli) if cli.signed_in == Some(false) => {
-                        ui.colored_label(
-                            look::BAD,
-                            format!(
-                                "{} ({}) is signed out: run `codex login` in a terminal, then click Look again.",
-                                named("Codex (GPT)", &cli.version),
-                                cli.program.display()
-                            ),
-                        );
-                    }
-                    Some(cli) => {
-                        ui.label(
-                            RichText::new(format!("{}: {} (ready)", named("Codex (GPT)", &cli.version), cli.program.display()))
-                                .small()
-                                .color(look::GOOD),
-                        );
-                    }
+            if self.agent == AGENT_OFF || self.agent != chosen && !self.agent.is_empty() {
+                self.model_test = None;
+                return;
+            }
+            for cli in &providers {
+                ui.label(format!("{} - {}  {}", cli.name, cli.auth, cli.program.as_deref().unwrap_or(Path::new("")).display()));
+            }
+            if providers.len() == 3 && ui.small_button("Look again").clicked() {
+                self.providers = discover();
+                self.model_test = None;
+                return;
+            }
+            if let Some(program) = providers.iter().find(|p| p.name == "claude").and_then(|p| p.program.clone()) {
+                if ui.button(format!("Test Claude {chosen} (one live request, uses quota)")).clicked() {
+                    let result = Arc::new(Mutex::new(String::from("Testing...")));
+                    self.model_test = Some((chosen.clone(), result.clone()));
+                    let model = chosen.clone();
+                    thread::spawn(move || {
+                        let outcome = check_agent(&program, &model);
+                        *result.lock().unwrap() = outcome.err().unwrap_or_else(|| "Model replied.".into());
+                    });
                 }
-                match &agy {
-                    None => {
-                        ui.label(
-                            RichText::new("Agy (Gemini): not found on PATH. Install the Antigravity CLI (`agy`) and sign in, then click Look again.")
-                                .small()
-                                .color(look::MUTED),
-                        );
-                    }
-                    Some(cli) => {
-                        ui.label(
-                            RichText::new(format!("{}: {} (found)", named("Agy (Gemini)", &cli.version), cli.program.display()))
-                                .small()
-                                .color(look::GOOD),
-                        );
-                    }
+                if let Some((_, result)) = self.model_test.as_ref().filter(|(model, _)| model == &chosen) {
+                    ui.label(result.lock().unwrap().as_str());
                 }
             }
-            ui.label(
-                RichText::new("Ask an agent (or edit settings.toml) to assign a conversation to `codex` or `agy`.")
-                    .small()
-                    .color(look::MUTED),
-            );
         });
     }
 
@@ -881,8 +787,8 @@ impl Setup {
             if ui.add(look::primary("Save")).clicked() {
                 self.save();
             }
-            if ui.button("Save and check everything").clicked() {
-                self.save();
+            if ui.button("Save and install").clicked() { self.install(); }
+            if ui.button("Save and check everything").clicked() && self.save_game() {
                 let report = Arc::clone(&self.report);
                 *report.lock().unwrap() = "Checking...".into();
                 thread::spawn(move || {
@@ -894,7 +800,9 @@ impl Setup {
                     };
                 });
             }
-            if self.saved {
+            let settings = self.settings.clone();
+            let unchanged = self.fields().iter().all(|(k,v)| v.trim() == settings.get(k).unwrap_or_default());
+            if unchanged && self.edited_client() == self.blizzard && self.report.lock().unwrap().is_empty() {
                 ui.label(RichText::new("Saved").color(look::GOOD));
             }
         });
@@ -1102,28 +1010,36 @@ impl Setup {
     }
 
     fn harvest_sharing(&mut self, ui: &mut egui::Ui) {
-        let trimmed = self.harvest_token.trim().to_string();
-        if trimmed != self.saved_harvest_token {
-            match harvest_settings::save(&trimmed) {
-                Ok(_) => self.saved_harvest_token = trimmed.clone(),
-                Err(err) => *self.report.lock().unwrap() = format!("Could not save the Harvest token: {err}"),
-            }
-        }
-        let status = if trimmed.is_empty() { Status::Todo("optional") } else { Status::Ready("set") };
+        let enabled = self.sharing.get("token").is_some() && self.sharing.get("install").is_some();
+        let status = if enabled { Status::Ready("sharing") } else { Status::Todo("optional") };
         look::card(ui, 8, "Harvest sharing", status, |ui| {
-            ui.label(
-                RichText::new("Optional: paste your Harvest contributor token to automatically upload closed Harvest chunks when the game saves.")
-                    .color(look::MUTED),
-            );
-            ui.add_space(4.0);
-            ui.label(RichText::new("Contributor token").color(look::MUTED));
+            ui.label(format!("Share gameplay, locations and character progress under CC BY-SA 4.0 with {}. This sends all unsent chunks shown for one install, plus future chunks.", self.destination));
+            if let Some(id) = self.sharing.get("install") { ui.label(format!("Sharing install {id}")); }
+            if ui.button("Refresh pending data").clicked() {
+                self.pending = harvest_settings::pending();
+                self.destination = harvest_settings::url();
+                self.share_install.clear();
+            }
+            let mut chosen = false;
+            match &self.pending {
+                Ok(list) => {
+                    if list.is_empty() { ui.label("Save a Harvest session and refresh to select its install."); }
+                    for (id, count, bytes) in list {
+                        ui.radio_value(&mut self.share_install, id.clone(), format!("{id} - {count} pending chunks, {}", size(*bytes)));
+                        chosen |= id == &self.share_install;
+                    }
+                }
+                Err(e) => { ui.label(format!("Unable to list pending data: {e}")); }
+            }
+            ui.label("Contributor token");
             ui.add(egui::TextEdit::singleline(&mut self.harvest_token).password(true).desired_width(f32::INFINITY));
-            if !trimmed.is_empty() {
-                ui.label(
-                    RichText::new(format!("Uploads gzipped chunks to {} in the background.", harvest_settings::url()))
-                        .small()
-                        .color(look::MUTED),
-                );
+            let disable = enabled && ui.button("Stop sharing").clicked();
+            if disable || (chosen && !self.harvest_token.trim().is_empty() && ui.button("Share selected install").clicked()) {
+                let token = if disable { "" } else { &self.harvest_token };
+                match harvest_settings::save(token, &self.share_install, &self.destination) {
+                    Ok(saved) => { self.sharing = saved; if disable { self.harvest_token.clear(); } }
+                    Err(err) => *self.report.lock().unwrap() = format!("Could not change sharing: {err}"),
+                }
             }
         });
     }
@@ -1135,7 +1051,6 @@ impl Setup {
         if self.looked.elapsed() > Duration::from_secs(2) {
             self.looked = Instant::now();
             self.watcher = platform::watcher_status();
-            self.companion_running = companion_running();
         }
         let status = match self.watcher.as_deref() {
             Some("listening") => Status::Ready("listening"),
@@ -1143,10 +1058,10 @@ impl Setup {
             Some("waiting") => Status::Ready("waiting for WoW"),
             Some("gave-up") => Status::Problem("stopped after crashes"),
             Some(_) => Status::Busy("starting"),
-            None if self.companion_running => Status::Ready("running"),
+            None if companion_running() => Status::Ready("running"),
             None => Status::Todo("not started"),
         };
-        look::card(ui, 8, "Start", status, |ui| {
+        look::card(ui, 9, "Start", status, |ui| {
             ui.label(
                 RichText::new("The companion wakes when you start WoW and sleeps when you close it. Its icon in the notification area shows its state; right-click it to pause or quit.")
                     .color(look::MUTED),
@@ -1165,12 +1080,15 @@ impl Setup {
                         Err(err) => *self.report.lock().unwrap() = format!("Could not change Start with Windows: {err}"),
                     }
                 }
-                if self.watcher.is_none() && ui.button("Start now").clicked() {
-                    start_watcher();
+                if self.watcher.is_none() && ui.button("Start now").clicked() && self.save_game() {
+                    *self.report.lock().unwrap() = match start_watcher() {
+                        Ok(()) => "Start requested. Check the watcher status above.".into(),
+                        Err(err) => format!("Could not start: {err}"),
+                    };
                     self.looked = Instant::now() - Duration::from_secs(10);
-                    *self.report.lock().unwrap() = "Started: the companion wakes when you start WoW.".into();
                 }
             });
+            if let Some(command) = platform::autostart() { ui.label(command); }
             if self.watcher.as_deref() == Some("gave-up") {
                 ui.colored_label(look::BAD, "It stopped 3 times in 10 minutes. Restart WoW to try again; crash.log in %LOCALAPPDATA%\\wow-companion has why.");
             }
@@ -1181,8 +1099,10 @@ impl Setup {
 // installing, and what it changed (crates/settings/src/changes.rs)
 impl Setup {
     fn install(&mut self) {
-        // what the window shows, the agent choice among it, is what gets installed
-        self.save();
+        if !self.save_game() { return }
+        if self.installing.swap(true, Ordering::AcqRel) { return }
+        let installing = self.installing.clone();
+        self.changes = None;
         let addons = self.addons.clone();
         let report = Arc::clone(&self.report);
         *report.lock().unwrap() = "Installing...".into();
@@ -1199,114 +1119,64 @@ The install did not finish: the line above says why. Close the game if it holds 
                 Some(Err(err)) => format!("Could not run the install: {err}. Unzip the whole release and run this window from it."),
                 None => "wow-companion.exe was not found next to this window: unzip the whole release and run this window from it.".into(),
             };
+            installing.store(false, Ordering::Release);
         });
     }
 
     fn what_changed(&mut self, ui: &mut egui::Ui) {
         let addons = Some(Path::new(&self.addons)).filter(|path| path.is_dir());
-        let muted = |ui: &mut egui::Ui, text: String| {
-            ui.label(RichText::new(text).color(look::MUTED));
-        };
-        if let Some(failed) = &self.uninstalled {
-            if failed.is_empty() {
-                ui.colored_label(look::GOOD, "Removed. To finish, close this window and delete its folder:");
-            } else {
-                ui.colored_label(look::BAD, "Some things could not be removed (close what holds them and try again):");
-                for line in failed {
-                    muted(ui, line.clone());
-                }
-                ui.label("The rest is gone. The program folder is yours to delete:");
-            }
-            muted(ui, program_folder());
+        if !self.removal.is_empty() { ui.label(&self.removal); }
+        if self.installing.load(Ordering::Acquire)
+            || matches!(*self.download.lock().unwrap(), models::Download::Running {..} | models::Download::Checking {..})
+            || matches!(*self.python.lock().unwrap(), python::Python::Installing {..})
+            || matches!(*self.auction_test.result.lock().unwrap(), AuctionTest::Running)
+            || matches!(*self.talk.lock().unwrap(), Talk::Transcribing | Talk::Listening(_))
+        {
+            ui.label("Wait for the setup operation to finish.");
+            self.changes = None;
             return;
         }
         if self.changes.is_none() {
-            // looked up once per opening, not every frame
-            self.running = (game_running(), companion_running());
-        }
-        let changes = self.changes.get_or_insert_with(|| Changes::find(addons));
-
-        if changes.is_empty() {
-            muted(ui, "Nothing of the companion's is installed outside this folder.".into());
-        }
-        if !changes.folders.is_empty() {
-            let names: Vec<String> =
-                changes.folders.iter().filter_map(|f| f.file_name()).map(|n| n.to_string_lossy().to_string()).collect();
-            let slots = names.iter().filter(|name| name.starts_with("WowCompanion_S")).count();
-            let mut named: Vec<String> = names.into_iter().filter(|name| !name.starts_with("WowCompanion_S")).collect();
-            if slots > 0 {
-                named.push(format!("{slots} message slots (WowCompanion_S001...)"));
+            match Changes::find(addons) {
+                Ok(found) => self.changes = Some(found),
+                Err(e) => { ui.colored_label(look::BAD, format!("Cannot review installed files: {e}")); return }
             }
-            ui.label("Addons in the game's AddOns folder");
-            muted(ui, named.join(", "));
+            self.confirm_uninstall = false;
+            self.erase_saves = false;
+            self.remove_agent_addons = false;
         }
+        let changes = self.changes.as_ref().unwrap();
+        let mut groups = std::collections::BTreeMap::new();
+        for folder in &changes.folders {
+            groups.entry(folder.parent().unwrap()).or_insert_with(Vec::new).push(folder.file_name().unwrap().to_string_lossy());
+        }
+        for (root, names) in groups {
+            ui.collapsing(format!("{} managed folders in {}", names.len(), root.display()), |ui| { ui.label(names.join(", ")); });
+        }
+        if let Some((cmd, _)) = &changes.startup { ui.label(format!("Remove startup entry for {cmd}")); }
+        if let Some(dir) = &changes.data { ui.label(format!("Keep settings, history and backups in {}", dir.display())); }
         if !changes.saved.is_empty() {
-            let n = changes.saved.len();
-            ui.label("Our addon's saved data in the game's WTF folder");
-            muted(ui, format!("{n} file{} (WowCompanion*.lua)", if n == 1 { "" } else { "s" }));
+            ui.label("Game saves and backups are kept by default. These can include data from before installation.");
+            for (file, _) in &changes.saved { ui.label(file.display().to_string()); }
+            ui.checkbox(&mut self.erase_saves, "Permanently erase every listed game save and backup");
         }
         if !changes.agent_addons.is_empty() {
-            ui.label("Addons the agent installed for you (kept unless you tick the box)");
-            let list: Vec<&str> = changes.agent_addons.iter().map(|(name, _)| name.as_str()).collect();
-            muted(ui, list.join(", "));
-            ui.checkbox(&mut self.remove_agent_addons, "Remove these too");
-        }
-        if let Some(data) = &changes.data {
-            ui.label("Settings, conversations, logs, backups, the auction data and the tools' Python packages");
-            muted(ui, data.display().to_string());
-        }
-        ui.label("This program's folder (and a speech model downloaded into it)");
-        muted(ui, format!("{}  (delete it yourself afterwards)", program_folder()));
-        match &changes.startup {
-            Some((command, place)) => {
-                ui.label("Starts with Windows (the checkbox above)");
-                muted(ui, format!("{place} = {command}"));
+            for (_, folders) in &changes.agent_addons {
+                for folder in folders { ui.label(folder.display().to_string()); }
             }
-            None => muted(ui, "Nothing in the registry, no services, nothing starts with Windows.".into()),
+            ui.checkbox(&mut self.remove_agent_addons, "Also remove these agent-installed addons");
         }
-        if changes.is_empty() {
-            return;
-        }
-
-        ui.add_space(6.0);
-        let (game, companion) = self.running;
-        if game || companion {
-            ui.colored_label(
-                look::WARN,
-                match (game, companion) {
-                    (true, true) => "Close the game and quit the companion (its tray icon) to uninstall.",
-                    (true, false) => "Close the game to uninstall: it holds these files.",
-                    _ => "Quit the companion to uninstall (its tray icon's Quit).",
-                },
-            );
-            if ui.small_button("Look again").clicked() {
-                self.changes = None;
-            }
-            return;
-        }
+        if changes.is_empty() { return }
+        ui.label("Close WoW and quit the tray watcher before uninstalling.");
         if !self.confirm_uninstall {
-            if ui.button("Uninstall...").clicked() {
-                self.confirm_uninstall = true;
-            }
-            return;
-        }
-        ui.colored_label(
-            look::BAD,
-            "This deletes everything listed above, your conversations and settings too. It can't be undone.",
-        );
-        let mut remove = false;
-        ui.horizontal(|ui| {
-            let button = egui::Button::new(RichText::new("Remove it all").color(look::TEXT)).fill(look::BAD.gamma_multiply(0.6));
-            remove = ui.add(button).clicked();
-            if ui.button("Cancel").clicked() {
-                self.confirm_uninstall = false;
-            }
-        });
-        if remove {
-            let failed = changes.remove(self.remove_agent_addons);
-            self.uninstalled = Some(failed);
-            self.confirm_uninstall = false;
-        }
+            if ui.button("Uninstall...").clicked() { self.confirm_uninstall = true; }
+        } else if ui.button("Confirm removal of selected files").clicked() {
+            self.removal = match changes.remove(addons, self.remove_agent_addons, self.erase_saves) {
+                Ok(()) => format!("Selected files removed. Close Setup before deleting {}", program_folder()),
+                Err(e) => format!("Removal incomplete. Review and retry. {e}"),
+            };
+            self.changes = None;
+        } else if ui.button("Cancel").clicked() { self.changes = None; }
     }
 }
 
@@ -1315,21 +1185,16 @@ fn program_folder() -> String {
     std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.display().to_string())).unwrap_or_default()
 }
 
-/// Whether World of Warcraft is running.
-fn game_running() -> bool {
-    platform::process_count("Wow.exe") > 0
-}
-
 // the pad: its name and its talk button
 impl Setup {
     fn pad_connected(&self) -> bool {
-        self.pads.iter().any(|(vid, pid, _)| format!("{vid:04x}:{pid:04x}") == self.pad)
+        self.pads.iter().any(|(vid, pid, _)| pad::split(&self.pad).ok() == Some((*vid, *pid)))
     }
 
     fn pad_name(&self) -> String {
         self.pads
             .iter()
-            .find(|(vid, pid, _)| format!("{vid:04x}:{pid:04x}") == self.pad)
+            .find(|(vid, pid, _)| pad::split(&self.pad).ok() == Some((*vid, *pid)))
             .map(|(vid, _, name)| pad_label(*vid, name))
             .unwrap_or_else(|| if self.pad.is_empty() { NO_PAD.into() } else { format!("{} (not connected)", self.pad) })
     }
@@ -1340,34 +1205,6 @@ impl Setup {
         pad::bound("talk", self.settings.get("talk"), vid, pid).ok().flatten()
     }
 
-    /// Reads whether the talk button is held, on its own thread, so the try-it
-    /// test can use the real button.
-    fn watch_pad(&self) {
-        let target = Arc::clone(&self.pad_target);
-        let held = Arc::clone(&self.held_on_pad);
-        thread::spawn(move || {
-            let mut open: Option<(String, pad::Pad)> = None;
-            loop {
-                let (id, talk) = target.lock().unwrap().clone();
-                if open.as_ref().is_none_or(|(was, _)| *was != id) {
-                    open = pad::split(&id).ok().and_then(|(vid, pid)| pad::Pad::open(vid, pid).ok()).map(|p| (id.clone(), p));
-                }
-                let (vid, pid) = pad::split(&id).unwrap_or((0, 0));
-                if let Some(Err(_)) = open.as_mut().map(|(_, device)| device.refresh()) {
-                    open = None;
-                }
-                let down = pad::bound("talk", talk.as_deref(), vid, pid).ok().flatten().is_some_and(|talk| {
-                    talk.presses.iter().all(|button| match button {
-                        pad::Button::Pad(press) => open.as_ref().is_some_and(|(_, device)| device.held(press)),
-                        pad::Button::Key(vk) => pad::keyboard::held(*vk),
-                    })
-                });
-                held.store(down, Ordering::Relaxed);
-                // a pad chosen and not there is looked for once a second
-                thread::sleep(Duration::from_millis(if open.is_some() || id.is_empty() { 10 } else { 1000 }));
-            }
-        });
-    }
 }
 
 /// The graphics card's memory, read once on a thread (PowerShell is slow to start).
@@ -1400,14 +1237,11 @@ impl Setup {
                 *self.download.lock().unwrap() = models::Download::Idle;
                 if models::streaming_folder().is_some_and(|folder| folder == path) {
                     self.stream_model = path.display().to_string();
-                    self.speech = "streaming".into();
                 } else {
                     self.models = find_models();
                     self.model = path.display().to_string();
                     self.other_model = false;
-                    self.speech = "whisper".into();
                 }
-                self.save();
                 *self.report.lock().unwrap() = "Model downloaded and checked. Hold the button below and say something.".into();
                 false
             }
@@ -1479,7 +1313,9 @@ impl Setup {
                 Talk::Listening(at) => *at,
                 _ => Instant::now(),
             };
-            if started.elapsed() < Duration::from_millis(400) || clip.samples.is_empty() {
+            if self.meter.failed.load(Ordering::Acquire) {
+                *self.talk.lock().unwrap() = Talk::Failed { why: "Recording interrupted.".into(), details: String::new() };
+            } else if started.elapsed() < Duration::from_millis(350) || clip.samples.is_empty() {
                 *self.talk.lock().unwrap() =
                     Talk::Failed { why: "Too short: hold it the whole time you speak.".into(), details: String::new() };
             } else {
@@ -1491,7 +1327,7 @@ impl Setup {
 
     fn transcribe(&mut self, clip: Clip) {
         // saved first: the companion reads `engine` to pick its build
-        self.save();
+        if !self.save() { self.talk = Arc::default(); return }
         let model = self.model.clone();
         let streaming = self.speech == "streaming";
         let stream_model = self.stream_model.clone();
@@ -1500,75 +1336,33 @@ impl Setup {
         thread::spawn(move || {
             let result = (|| {
                 let exe = companion().ok_or("wow-companion.exe was not found next to this window.")?;
-                let wav = std::env::temp_dir().join("wow-companion-setup-test.wav");
-                std::fs::write(&wav, clip.wav()).map_err(|e| format!("Could not save the recording: {e}"))?;
-                // the engine chosen above: Whisper on its model file, or the
-                // streaming engine on its folder, fed at the pace of speech
                 let (command, model) = if streaming { ("transcribe-stream", &stream_model) } else { ("transcribe", &model) };
-                let out = Command::new(exe)
-                    .arg(command)
-                    .arg(model)
-                    .arg(&wav)
-                    .creation_flags(NO_WINDOW)
-                    .output();
-                let _ = std::fs::remove_file(&wav);
-                let out = out.map_err(|e| e.to_string())?;
-                Ok::<_, String>((String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned()))
+                let mut cmd = Command::new(exe);
+                cmd.arg(command).arg(model).arg("-");
+                let (code, bytes) = platform::capture_input(&cmd, Duration::from_secs(120), 1 << 20, 8 << 30, 8 << 30, Some(clip.wav()))
+                    .map_err(|e| e.to_string())?;
+                if code != 0 { return Err(format!("Speech test failed ({code})")) }
+                Ok::<_, String>(String::from_utf8_lossy(&bytes).into_owned())
             })();
             *talk.lock().unwrap() = match result {
                 Err(why) => Talk::Failed { why, details: String::new() },
-                Ok((stdout, stderr)) => judge(&stdout, &stderr),
+                Ok(stdout) => judge(&stdout, ""),
             };
         });
     }
 
-    /// Which agent models this account may use: one tiny request each, with no
-    /// tools and no project files, in parallel.
-    fn check_agents(&self) {
-        let Some(claude) = self.claude.as_ref().filter(|claude| claude.signed_in != Some(false)) else {
-            return;
-        };
-        for (alias, ..) in AGENT_MODELS {
-            let agents = Arc::clone(&self.agents);
-            let program = claude.program.clone();
-            thread::spawn(move || {
-                let state = check_agent(&program, alias);
-                if let Some(entry) = agents.lock().unwrap().iter_mut().find(|(a, _)| a == alias) {
-                    entry.1 = Some(state);
-                }
-            });
-        }
-    }
 }
 
 fn check_agent(claude: &Path, alias: &str) -> Result<(), String> {
-    use std::io::Write;
-    let mut child = Command::new(claude)
-        .args(["-p", "--model", alias, "--system-prompt", "Reply with the single word ok.", "--tools", ""])
+    let mut command = Command::new(claude);
+    command.args(["-p", "ok?", "--model", alias, "--system-prompt", "Reply with the single word ok.", "--tools", ""])
         .args(["--strict-mcp-config", "--no-session-persistence", "--disable-slash-commands", "--output-format", "json"])
-        .current_dir(std::env::temp_dir())
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .creation_flags(NO_WINDOW)
-        .spawn()
+        .current_dir(std::env::temp_dir());
+    let (code, bytes) = platform::capture(&command, Duration::from_secs(30), 65536, 2 << 30, 3 << 30)
         .map_err(|e| e.to_string())?;
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(b"ok?");
-    }
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
-    // `--output-format json`: one result object
-    let result = serde_json::from_slice::<serde_json::Value>(&out.stdout).ok();
-    if out.status.success() && result.as_ref().is_some_and(|result| result["is_error"] == false) {
-        return Ok(());
-    }
-    // Claude Code's own message, when it gave one
-    let reason = result
-        .as_ref()
-        .and_then(|result| result["result"].as_str())
-        .map(str::to_string)
-        .unwrap_or_else(|| String::from_utf8_lossy(&out.stderr).trim().to_string());
-    Err(if reason.is_empty() { "This model did not answer.".into() } else { reason })
+    if code == 0 && serde_json::from_slice::<serde_json::Value>(&bytes).is_ok_and(|v| v["is_error"] == false) {
+        Ok(())
+    } else { Err("No successful response. Check Claude sign-in and model access.".into()) }
 }
 
 /// A recording: interleaved samples at the mic's own rate.
@@ -1614,12 +1408,14 @@ struct Meter {
     recording: Arc<AtomicBool>,
     clip: Arc<Mutex<Clip>>,
     error: Option<String>,
+    failed: Arc<AtomicBool>,
 }
 
 impl Meter {
     fn watch(&mut self, wanted: &str) {
         self.stream = None;
         self.error = None;
+        self.failed = Arc::default();
         self.level.store(0, Ordering::Relaxed);
         match self.open(wanted) {
             Ok(stream) => self.stream = Some(stream),
@@ -1645,10 +1441,9 @@ impl Meter {
         let device = if wanted.is_empty() {
             host.default_input_device()
         } else {
-            let wanted = wanted.to_lowercase();
             host.input_devices()
                 .map_err(|e| e.to_string())?
-                .find(|d| d.description().is_ok_and(|d| d.name().to_lowercase().contains(&wanted)))
+                .find(|d| d.id().is_ok_and(|id| id.id() == wanted))
         }
         .ok_or("That microphone is not connected.")?;
         let config = device.default_input_config().map_err(|e| e.to_string())?;
@@ -1660,6 +1455,7 @@ impl Meter {
         let level = Arc::clone(&self.level);
         let recording = Arc::clone(&self.recording);
         let clip = Arc::clone(&self.clip);
+        let overflow = self.failed.clone();
         let report = move |samples: &mut dyn Iterator<Item = f32>| {
             let keep = recording.load(Ordering::Relaxed);
             let mut clip = if keep { clip.lock().ok() } else { None };
@@ -1668,6 +1464,10 @@ impl Meter {
                 sum += x * x;
                 n += 1;
                 if let Some(clip) = clip.as_mut() {
+                    if clip.samples.len() >= (clip.channels as usize * clip.rate as usize * 60).min(16 * 1024 * 1024) {
+                        overflow.store(true, Ordering::Release);
+                        break;
+                    }
                     clip.samples.push(x);
                 }
             }
@@ -1675,7 +1475,8 @@ impl Meter {
                 level.store((sum / n as f32).sqrt().to_bits(), Ordering::Relaxed);
             }
         };
-        let fail = |err| eprintln!("microphone error: {err}");
+        let failed = self.failed.clone();
+        let fail = move |_| failed.store(true, Ordering::Release);
         let stream = match config.sample_format() {
             cpal::SampleFormat::F32 => {
                 device.build_input_stream(config.config(), move |data: &[f32], _: &_| report(&mut data.iter().copied()), fail, None)
@@ -1693,9 +1494,8 @@ impl Meter {
         Ok(stream)
     }
 
-    /// Whether it watches a mic (open, or failed to open).
     fn on(&self) -> bool {
-        self.stream.is_some() || self.error.is_some()
+        self.stream.is_some() && !self.failed.load(Ordering::Acquire)
     }
 
     fn level(&self) -> f32 {
@@ -1715,8 +1515,13 @@ fn judge(stdout: &str, stderr: &str) -> Talk {
     let Some(result) = result else {
         return Talk::Failed { why: "Speech recognition did not run (see details).".into(), details: format!("{stdout}{stderr}").trim().to_string() };
     };
-    let text = result["text"].as_str().unwrap_or_default().to_string();
-    let (audio, took) = (result["audio_seconds"].as_f64().unwrap_or_default(), result["took_ms"].as_u64().unwrap_or_default());
+    let (Some(text), Some(audio), Some(took), Some("whisper" | "streaming")) =
+        (result["text"].as_str(), result["audio_seconds"].as_f64(), result["took_ms"].as_u64(), result["engine"].as_str())
+    else { return Talk::Failed { why: "Invalid speech test result.".into(), details: String::new() } };
+    if text.trim().is_empty() || audio < 0.25 {
+        return Talk::Failed { why: "No speech recognized. Try another clip.".into(), details: String::new() };
+    }
+    let text = text.to_owned();
     let timing = if result["engine"] == "streaming" {
         format!("{audio:.1}s of audio; the text {took} ms after it ended")
     } else {
@@ -1776,72 +1581,41 @@ fn find_models() -> Vec<String> {
     found
 }
 
-/// Claude Code as found on PATH (platform::claude: claude.exe, or an npm install's
-/// claude.cmd), its version, and whether it is signed in, from `claude auth status`,
-/// which sends no request (None when it cannot say).
-struct Claude {
-    program: PathBuf,
-    version: String,
-    signed_in: Option<bool>,
-}
-
-impl Claude {
-    fn find() -> Option<Claude> {
-        let program = platform::claude().ok()?;
-        let run = |args: &[&str]| Command::new(&program).args(args).creation_flags(NO_WINDOW).output().ok();
-        let version = run(&["--version"])
-            .filter(|out| out.status.success())
-            .map(|out| String::from_utf8_lossy(&out.stdout).split_whitespace().next().unwrap_or_default().to_string())
-            .unwrap_or_default();
-        let signed_in = run(&["auth", "status"])
-            .and_then(|out| serde_json::from_slice::<serde_json::Value>(&out.stdout).ok())
-            .and_then(|status| status["loggedIn"].as_bool());
-        Some(Claude { program, version, signed_in })
-    }
-}
-
-/// An optional extra agent CLI (`codex`, `agy`) on PATH, its version, and whether
-/// a local auth check succeeded (None when no local check is run).
 #[derive(Clone)]
-struct ExtraCli {
-    program: PathBuf,
-    version: String,
-    signed_in: Option<bool>,
+struct Provider {
+    name: &'static str,
+    program: Option<PathBuf>,
+    auth: &'static str,
 }
 
-#[derive(Default)]
-struct ExtraClis {
-    probing: bool,
-    codex: Option<ExtraCli>,
-    agy: Option<ExtraCli>,
-}
-
-fn probe_extra_clis() -> Arc<Mutex<ExtraClis>> {
-    let state = Arc::new(Mutex::new(ExtraClis { probing: true, codex: None, agy: None }));
-    let slot = Arc::clone(&state);
-    thread::spawn(move || {
-        let codex = ExtraCli::find("codex", Some(&["login", "status"]));
-        let agy = ExtraCli::find("agy", None);
-        if let Ok(mut guard) = slot.lock() {
-            guard.codex = codex;
-            guard.agy = agy;
-            guard.probing = false;
-        }
-    });
-    state
-}
-
-impl ExtraCli {
-    fn find(name: &str, auth_args: Option<&[&str]>) -> Option<ExtraCli> {
-        let program = platform::find_program(name)?;
-        let run = |args: &[&str]| Command::new(&program).args(args).creation_flags(NO_WINDOW).output().ok();
-        let version = run(&["--version"])
-            .filter(|out| out.status.success())
-            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
-            .unwrap_or_default();
-        let signed_in = auth_args.and_then(|args| run(args).map(|out| out.status.success()));
-        Some(ExtraCli { program, version, signed_in })
+/// A fresh result set on each refresh keeps previous workers out of the UI.
+fn discover() -> Arc<Mutex<Vec<Provider>>> {
+    let results = Arc::new(Mutex::new(Vec::new()));
+    for name in ["claude", "codex", "agy"] {
+        let results = results.clone();
+        thread::spawn(move || {
+            let program = platform::find_program(name);
+            let auth = match &program {
+                None => "not found",
+                Some(_) if name == "agy" => "found, sign-in unknown",
+                Some(path) => {
+                    let mut command = Command::new(path);
+                    command.args(if name == "claude" { ["auth", "status"] } else { ["login", "status"] });
+                    match platform::capture(&command, Duration::from_secs(5), 65536, 2 << 30, 3 << 30) {
+                        Err(_) => "local check failed",
+                        Ok((0, _)) if name == "codex" => "signed in",
+                        Ok((code, bytes)) => match serde_json::from_slice::<serde_json::Value>(&bytes).ok().and_then(|v| v["loggedIn"].as_bool()) {
+                            Some(true) if code == 0 => "signed in",
+                            Some(false) => "signed out",
+                            _ => "sign-in unknown",
+                        }
+                    }
+                }
+            };
+            results.lock().unwrap().push(Provider { name, program, auth });
+        });
     }
+    results
 }
 
 /// When the settings file was last modified; None while there is none.
@@ -1855,10 +1629,10 @@ fn companion_running() -> bool {
 }
 
 /// `wow-companion start`, with no window.
-fn start_watcher() {
-    if let Some(exe) = companion() {
-        let _ = Command::new(exe).arg("start").creation_flags(NO_WINDOW).spawn();
-    }
+fn start_watcher() -> std::io::Result<()> {
+    let exe = companion().ok_or_else(|| std::io::Error::other("wow-companion.exe missing"))?;
+    Command::new(exe).arg("start").creation_flags(NO_WINDOW).spawn()?;
+    Ok(())
 }
 
 /// The companion's folder, which holds its tools: the nearest folder holding this
@@ -1920,6 +1694,8 @@ mod tests {
 
     #[test]
     fn a_failed_load_fails_and_says_so() {
+        assert!(matches!(judge("{}", ""), Talk::Failed { .. }));
+        assert!(matches!(judge(r#"{"text":"","audio_seconds":1,"engine":"streaming","took_ms":10}"#, ""), Talk::Failed { .. }));
         assert!(matches!(judge("", "Error: failed to load model\n"), Talk::Failed { .. }));
     }
 

@@ -5,7 +5,7 @@
 function Get-CompanionAddons([string] $Suite) {
     function Get-TocValues([string] $Name, [string] $Field) {
         $toc = Join-Path $Suite "$Name\$Name.toc"
-        if (-not (Test-Path $toc)) { return @() }
+        if (-not (Test-Path -LiteralPath $toc -PathType Leaf)) { throw "Missing $toc" }
         foreach ($line in Get-Content -Encoding UTF8 $toc) {
             if ($line.StartsWith("## ${Field}:")) {
                 $line.Substring("## ${Field}:".Length).Split(",") | ForEach-Object { $_.Trim() } | Where-Object { $_ }

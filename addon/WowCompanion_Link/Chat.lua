@@ -252,19 +252,44 @@ end)
 -- Not agent code, so it goes in a fight, where a lua step waits for its end.
 WC.Link.Handle("send", function(inbox) return chatLine(inbox.text or "") end)
 
--- Dictation (L1+R1, `wheel`) goes where the cursor is: with Simple Controller: Keyboard
--- loaded, a text box other than chat with the keyboard focus (a mail recipient, any
--- search field) gets the words as said, appended, no channel, when the keyboard's rule
--- says addon text may go there; otherwise the chat box on the chosen channel. The
--- auction search is never written to (the keyboard says why): the words go onto the
--- keyboard, one press from Search. An agent's chat step (a whole line) goes only to the chat box. A chat line goes
--- into the chat box the player opened, or waits for the next one (chatLine).
--- Never opens one itself: when we called ChatFrame_OpenChat, the gamepad focus
--- restore on close came back blocked and the A and B buttons died.
+-- Only a press seen by both sides owns a field. Keep references in memory
+-- until its own answer arrives. Never infer ownership from answer order.
+local contexts = {}
+local function draft(box)
+	if box and box.GetText and box.IsObjectType and box:IsObjectType("EditBox")
+		and (box == activeEditBox() or (SimpleControllerKeyboard and SimpleControllerKeyboard.Writable(box))) then
+		return box:GetText() or ""
+	end
+end
+local function capture()
+	local box = GetCurrentKeyBoardFocus()
+	local chat = openBox()
+	return { channel = WC.ChatChannel.Current(), box = box, text = draft(box), chat = chat,
+		mode = chat and chat:GetAttribute("chatType"), target = chat and chat:GetAttribute("tellTarget"),
+		number = chat and chat:GetAttribute("channelTarget") }
+end
+local function bind(job, context)
+	contexts[job] = context
+end
+
 WC.Link.Handle("chat", function(inbox)
 	local text = (inbox.text or ""):gsub("^%s+", "")
 	if not inbox.wheel then return chatLine(text) end
-	local focused = GetCurrentKeyBoardFocus()
+	local context = contexts[inbox.job]
+	if inbox.job then contexts[inbox.job] = nil end
+	if not context then
+		WC.Say("Dictation destination unconfirmed. Copy these words where you want them: " .. text)
+		return "no matching release"
+	end
+	local line = context.channel .. " " .. text
+	local now = capture()
+	local focused = now.box
+	if focused ~= context.box or now.text ~= context.text or now.chat ~= context.chat
+		or now.mode ~= context.mode or now.target ~= context.target or now.number ~= context.number
+		or (focused and not focused:IsVisible()) then
+		WC.Say("Draft changed. Copy this line to place it: " .. line)
+		return "draft changed"
+	end
 	if SimpleControllerKeyboard and focused and focused ~= activeEditBox() and focused.IsObjectType and focused:IsObjectType("EditBox")
 		and focused:IsVisible() then
 		if SimpleControllerKeyboard.IsAuctionBox(focused) then
@@ -287,9 +312,12 @@ WC.Link.Handle("chat", function(inbox)
 		end
 		return ("%s holds %q"):format(tostring(focused:GetName() or "a text box"), want)
 	end
-	return chatLine(WC.ChatChannel.Line(text), text)
+	return chatLine(line, text)
 end)
 
 -- for agent code: a slash line into the chat box, or waiting for it
 WowCompanion_ChatLine = function(line) return chatLine(line) end
-WC.Chat = { Line = chatLine }
+WC.Chat = { Line = chatLine, Bind = bind, Capture = capture }
+WC.Module("ChatRelease"):On("JOB_MESSAGE", function(inbox)
+	if inbox.job and (inbox.state == "failed" or inbox.state == "cancelled") then contexts[inbox.job] = nil end
+end)

@@ -18,16 +18,24 @@ use std::{io, path::Path, sync::Mutex, thread};
 use crate::{bells::SETS, context::{LINK, Account}, game};
 use crate::savedvars::{self, Lua};
 
+/// The account folder scopes PC state. Link keeps the first character GUID in
+/// its account-wide save so even a first offline login can reject foreign mail.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Mailbox {
+    pub account: Account,
+    pub id: String,
+}
+
 #[derive(Clone, Default, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Key {
-    pub(crate) account: Option<Account>,
+    pub(crate) account: Option<Mailbox>,
     pub(crate) number: u64,
     pub(crate) game: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Session {
-    pub(crate) account: Option<Account>,
+    pub(crate) account: Option<Mailbox>,
     /// Link's count of its loads in the save: the session before this one (the
     /// addon adds its one at load, in memory)
     pub(crate) loads: u64,
@@ -65,7 +73,9 @@ impl Session {
                 }
             }
         }
-        Some(Session { account: Some(account), loads, began, game, actions })
+        let id = db.text_of("mailOwner");
+        if !id.starts_with("Player-") || id.len() <= 7 { return None }
+        Some(Session { account: Some(Mailbox { account, id }), loads, began, game, actions })
     }
 
     /// The session now, read again until the save parses: the game writes it in
@@ -77,7 +87,7 @@ impl Session {
                 return Ok(session);
             }
             if std::time::Instant::now() >= deadline {
-                return Err(io::Error::other(format!("no unambiguous readable {LINK}.lua save for 2 s")));
+                return Err(io::Error::other(format!("no unambiguous {LINK}.lua with mailbox identity. Log in and /reload to save this account, then retry")));
             }
             std::thread::sleep(std::time::Duration::from_millis(25));
         }
@@ -86,7 +96,7 @@ impl Session {
     pub(crate) fn owner(&self, addons: &Path) -> io::Result<(Account, u32, u64)> {
         let account = Account::sole(addons)?;
         if let game::Identity::Single { pid, created } = game::identity(addons) {
-            if self.game == Some(created) && self.account.as_ref() == Some(&account) {
+            if self.game == Some(created) && self.account.as_ref().map(|m| &m.account) == Some(&account) {
                 return Ok((account, pid, created));
             }
         }
@@ -173,7 +183,7 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     fn save(link: &Path, loads: u64) {
-        fs::write(link, format!("WowCompanionLinkDB = {{ [\"loads\"] = {loads}, }}")).unwrap();
+        fs::write(link, format!("WowCompanionLinkDB = {{ [\"mailOwner\"] = \"Player-test\", [\"loads\"] = {loads}, }}")).unwrap();
     }
 
     #[test]
@@ -199,7 +209,7 @@ mod tests {
         fs::File::options().write(true).open(&core).unwrap().set_modified(SystemTime::now() + Duration::from_secs(5)).unwrap();
         assert_eq!(Session::read(&addons).unwrap().key(), first.key());
         // a /reload's save of Link: the next session, in the next set
-        fs::write(&link, r#"WowCompanionLinkDB = {["loads"]=8,["actionReceipts"]={["main"]={["1"]=true}}}"#).unwrap();
+        fs::write(&link, r#"WowCompanionLinkDB = {["mailOwner"]="Player-test",["loads"]=8,["actionReceipts"]={["main"]={["1"]=true}}}"#).unwrap();
         let next = Session::read(&addons).unwrap();
         assert!(next.actions.contains(&("main".into(), 1)));
         assert_ne!(next.key(), first.key());
@@ -228,7 +238,7 @@ mod tests {
             }
         }
         let first = Session::read(&addons).unwrap();
-        let account = first.account.as_ref().unwrap();
+        let account = &first.account.as_ref().unwrap().account;
         for addon in [crate::context::AGENT, "Harvest", "WowCompanion_Market"] {
             assert_eq!(account.save(addon).unwrap(), Some(a.join(format!("{addon}.lua"))));
         }
