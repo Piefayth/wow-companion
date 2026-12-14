@@ -765,6 +765,8 @@ local function wayOf(legs, cont, now, pace)
 			elseif l.kind == "ride" and l.to.name then
 				way.text = "wait; board " .. WC.Travel.Data.transports[l.transport].vessel .. " to " .. l.to.name
 				way.crossing = "If aboard, leave when docked at " .. l.to.name
+			elseif l.kind == "lift" and l.lift and WC.Travel.Data.liftLinks and WC.Travel.Data.liftLinks[l.lift] and WC.Travel.Data.liftLinks[l.lift].tram then
+				way.text = "take Deeprun Tram to " .. (l.name or "")
 			end
 		end
 	end

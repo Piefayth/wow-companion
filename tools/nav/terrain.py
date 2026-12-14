@@ -72,7 +72,12 @@ if __name__ == "__main__":
     args.add_argument("--refresh", action="store_true")
     options = args.parse_args()
     files = {}
-    for c in (0, 1):
+    continents = sorted(
+        int(m.group(1))
+        for p in Path("addon").glob("WowCompanion_Walk*")
+        if (m := re.fullmatch(r"WowCompanion_Walk(\d+)", p.name)) and (p / "Map.lua").is_file()
+    )
+    for c in continents:
         files.update(check(Path("addon"), c))
     if files and not options.refresh:
         sys.exit("Stale terrain; regenerate both continents with --refresh")

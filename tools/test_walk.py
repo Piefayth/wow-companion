@@ -697,7 +697,7 @@ end""")
 def fixed_contacts():
     root = os.path.join(tw.ROOT, "addon")
     total = 0
-    for c in (0, 1):
+    for c in (0, 1, 2991):
         lua = places.walker(root)
         with open(os.path.join(root, pack.addon(c), "Map.lua"), encoding="ascii") as f:
             lua.execute(f.readline())
@@ -720,7 +720,7 @@ def fixed_contacts():
                 assert((row[4] ~= nil) == (w.seconds ~= nil), id)
             end
         """, c)
-    check("fixed transit index agrees with self walks on both continents", total == 97)
+    check("fixed transit index agrees with self walks on all continents (%d places)" % total, total >= 111)
 
 
 def main():

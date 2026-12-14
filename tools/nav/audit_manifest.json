@@ -1,0 +1,20 @@
+{
+  "build": "1.60.1.71346",
+  "transports": {
+    "241": { "status": "wired", "vessel": "boat", "side": "Both", "stops": ["Ratchet", "Booty Bay"], "evidence": "Harvest rides 1796194598->1796195032; Ratchet sign GO 165549; CASC dry pier contacts." },
+    "285": { "status": "wired", "vessel": "zeppelin", "side": "Horde", "stops": ["Grom'gol", "Orgrimmar"], "evidence": "Harvest rides 1796349844->1796349996; CASC dry tower contacts." },
+    "292": { "status": "wired", "vessel": "boat", "side": "Alliance", "stops": ["Menethil Harbor", "Theramore"], "evidence": "GO 176369 Boat to Theramore; CASC dry pier contacts + Menethil south pier passage." },
+    "293": { "status": "wired", "vessel": "boat", "side": "Alliance", "stops": ["Rut'theran Village", "Auberdine"], "evidence": "GO 176365 Boat to Teldrassil; CASC dry pier contacts." },
+    "295": { "status": "superseded", "replaced_by": 11167, "evidence": "Classic 2-stop Menethil (-3709.5,-575.1) <-> Auberdine (6406.2,823.1) replaced in Forever 1.60.1 by 3-stop t11167: identical TaxiPathNode waypoints 0..11 and 25..41 (exact shared Menethil north & Auberdine south berths) with Southshore Ferry (-1102.6,-554.7, NPC 276316 Raul Sweete <Dockmaster>, CASC pier) spliced at idx 12..24." },
+    "301": { "status": "wired", "vessel": "zeppelin", "side": "Horde", "stops": ["Grom'gol", "Undercity"], "evidence": "Harvest visits + CASC dry tower contacts." },
+    "302": { "status": "wired", "vessel": "zeppelin", "side": "Horde", "stops": ["Orgrimmar", "Undercity"], "evidence": "Harvest rides 1796520858->1796521123; CASC dry tower contacts." },
+    "303": { "status": "wired", "vessel": "boat", "side": "Alliance", "stops": ["Feathermoon Stronghold", "Feralas", "Feathermoon Stronghold"], "evidence": "3-stop Feralas island ferry loop (stop 1 == stop 3 at Feathermoon pier); CASC dry piers + certified ramp passage c513<->c141." },
+    "11167": { "status": "wired", "vessel": "boat", "side": "Alliance", "stops": ["Menethil Harbor", "Southshore Ferry", "Auberdine"], "evidence": "Forever 3-stop Alliance loop replacing t295; Southshore Dockmaster NPC 276316 Raul Sweete (Alliance); CASC dry piers on c348/c141." },
+    "11391": { "status": "wired", "vessel": "boat", "side": "Both", "stops": ["Steamwheedle Port", "Powderfuse Port"], "evidence": "Neutral Goblin ferry; Wharfmaster Steamfizzle (NPC 260405) & Wharfmaster Whizzbuzz (NPC 259961) friendly to both factions; CASC dry piers on c141/c348." },
+    "11398": { "status": "wired", "vessel": "airship", "side": "Alliance", "stops": ["Dalaran", "Valanaar Skydocks"], "evidence": "Dalaran Skycutter (Map 3217) to Zephras Isle (Map 2991, 72 ADTs baked); Archmage Celindra (NPC 252085, Alliance) at Dalaran dock; CASC dry contacts c348 <-> Map 2991 c4." },
+    "11457": { "status": "wired", "vessel": "airship", "side": "Horde", "stops": ["Thunder Bluff", "Valanaar Skydocks"], "evidence": "Mulgore Skycutter (Map 3218) to Zephras Isle (Map 2991); Horde Windshapers NPCs (268557/276171/251968); CASC dry contacts c73877 (certified passage to c141) <-> Map 2991 c4." },
+    "11616": { "status": "wired", "vessel": "boat", "side": "Alliance", "stops": ["Auberdine", "Stormwind Harbor"], "evidence": "GO 668472 Boat to Stormwind at Auberdine pier; Area 17203 Stormwind Harbor & NPC 267007 Stormwind Harbor Guard (Alliance); CASC dry piers c141/c348." }
+  },
+  "lifts": {},
+  "taxi_nodes": {}
+}

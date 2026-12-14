@@ -153,6 +153,17 @@ def main():
         check("5 lift %d: period %d, rise %.1f" % (tid, l["period"], rise), l["period"] > 0 and rise > 0)
     check("5 entrances on continents", data["entrances"] and all(e["c"] in (0, 1) for e in data["entrances"].values()))
 
+    # 6: M6 N-stop TransportEstimate & 3D LiftSeconds (Deeprun Tram) & 12 active / 1 superseded transport wiring
+    est_ms = float(T.TransportEstimate(11167, 1, 2))
+    est_ma = float(T.TransportEstimate(11167, 1, 3))
+    est_am = float(T.TransportEstimate(11167, 3, 1))
+    est_sw = float(T.TransportEstimate(11616, 2, 1))
+    check("6 N-stop t11167 estimates ordered: M->S=%.1f, M->A=%.1f, A->M=%.1f, SW->A=%.1f" % (est_ms, est_ma, est_am, est_sw),
+          0 < est_ms < est_ma and 0 < est_am < est_ma and 0 < est_sw < est_ma)
+    tram_sec = float(T.LiftSeconds(176080, 2))
+    check("6 Deeprun Tram LiftSeconds(176080, 2) = %.2f (expected ~94.5s)" % tram_sec, 90.0 <= tram_sec <= 100.0)
+    check("6 superseded t295 unwired and t11167 wired", T.Data.transports[295].docks is None and T.Data.transports[11167].docks is not None)
+
     print("travel: %d nodes, %d flights, %d transports, %d lifts, %d entrances; speed %.2f yd/s; EG Link's %d timed direct "
           "flights, %d on their tracks within %.2f s, %d off them; %d multi-hop within %.1f s of ours (median %.2f, %d timed "
           "late), joinings' medians %s; %d multi-hop routes: %d ours with the side known, %d with nodes they did not know, "

@@ -210,8 +210,8 @@ def test_m3_n84_parity_and_orgrimmar_hull():
             assert(not at and why == "nowhere", ("expected nowhere at z=%.1f, got %s"):format(badz, tostring(at and at.p)))
         end
 
-        -- 3. Newly wired transports (292, 293, 295, 301) & Menethil South Pier passage
-        for _, tid in ipairs({292, 293, 295, 301}) do
+        -- 3. Wired Classic transports (292, 293, 301; t295 superseded by 3-stop t11167) & Menethil South Pier passage
+        for _, tid in ipairs({292, 293, 301}) do
             local tr = D.transports[tid]
             assert(tr and tr.docks and #tr.docks == 2, "transport " .. tid .. " missing docks")
         end
@@ -396,6 +396,118 @@ def test_m5_silithus_live_clips_and_zeppelin_301():
     print("ok   M5: all 6 Silithus live-play clips (0 blanks) + Grom'gol->UC zeppelin 301")
 
 
+def test_m6_transports_nstop_zephras_and_tram():
+    """M6 regression: 12 active transports (including 3-stop t11167 & t303, t11391, t11616,
+       and Zephras Isle Map 2991 airships t11398 & t11457), superseded t295 unwired,
+       and bidirectional Deeprun Tram (Alliance-only, non-ghost) with Arrow label."""
+    lua, _ = harness_arrow.shipped_mesh()
+    lua.execute("""
+        local T = WC.Travel
+        local D = T.Data
+        local spd = { run = 14, swim = 4.72 }
+        local function solve(from, to, now, knows, side, speeds)
+            local job = T.Plan(from, to, now or 0, knows or function() return false end, speeds or spd, {}, side)
+            while not job.Step(function() return true end) do end
+            return job.legs, job.reason
+        end
+        local function hasRide(legs, tid, wantStop)
+            for _, l in ipairs(legs or {}) do
+                if l.kind == "ride" and l.transport == tid and (not wantStop or l.to.stop == wantStop) then
+                    return true
+                end
+            end
+            return false
+        end
+        local function hasLift(legs, lid)
+            for _, l in ipairs(legs or {}) do
+                if l.kind == "lift" and l.lift == lid then return true end
+            end
+            return false
+        end
+
+        -- 0. t295 superseded by t11167
+        assert(D.transports[295].docks == nil, "t295 must stay unwired (superseded by t11167)")
+        assert(D.transports[11167].docks and #D.transports[11167].docks == 3, "t11167 must have 3 docks")
+
+        -- 1. 3-stop t11167 (Menethil <-> Southshore Ferry <-> Auberdine)
+        local tr11167 = D.transports[11167]
+        local saved11167 = tr11167.times
+        tr11167.times = { period = 540, phase = 0, leave = { 60, 240, 420 } }
+        -- Menethil -> Southshore (stop 1 -> stop 2)
+        local men = D.nodes[7]
+        local ss = D.nodes[14]
+        local legs_ms, why_ms = solve({c=men.c,x=men.x,y=men.y,z=men.z}, {c=ss.c,x=ss.x,y=ss.y,z=ss.z}, 10, nil, "Alliance")
+        assert(legs_ms and hasRide(legs_ms, 11167, 2), "Menethil -> Southshore did not ride t11167 to stop 2: " .. tostring(why_ms))
+        -- Southshore -> Auberdine (stop 2 -> stop 3)
+        local aub = D.nodes[26]
+        local legs_sa, why_sa = solve({c=ss.c,x=ss.x,y=ss.y,z=ss.z}, {c=aub.c,x=aub.x,y=aub.y,z=aub.z}, 150, nil, "Alliance")
+        assert(legs_sa and hasRide(legs_sa, 11167, 3), "Southshore -> Auberdine did not ride t11167 to stop 3: " .. tostring(why_sa))
+        -- Auberdine -> Menethil (stop 3 -> stop 1 direct)
+        local legs_am, why_am = solve({c=aub.c,x=aub.x,y=aub.y,z=aub.z}, {c=men.c,x=men.x,y=men.y,z=men.z}, 350, nil, "Alliance")
+        assert(legs_am and hasRide(legs_am, 11167, 1), "Auberdine -> Menethil did not ride t11167 to stop 1: " .. tostring(why_am))
+        tr11167.times = saved11167
+
+        -- 2. t11616 (Stormwind Harbor <-> Auberdine) beats 3-stop t11167 from Stormwind
+        local sw = D.nodes[2]
+        local legs_swa, why_swa = solve({c=sw.c,x=sw.x,y=sw.y,z=sw.z}, {c=aub.c,x=aub.x,y=aub.y,z=aub.z}, 0, nil, "Alliance")
+        assert(legs_swa and hasRide(legs_swa, 11616, 1), "SW -> Auberdine should ride direct t11616: " .. tostring(why_swa))
+        local legs_asw, why_asw = solve({c=aub.c,x=aub.x,y=aub.y,z=aub.z}, {c=sw.c,x=sw.x,y=sw.y,z=sw.z}, 0, nil, "Alliance")
+        assert(legs_asw and hasRide(legs_asw, 11616, 2), "Auberdine -> SW should ride direct t11616: " .. tostring(why_asw))
+
+        -- 3. t11391 (Steamwheedle Port <-> Powderfuse Port) works for both Horde and Alliance
+        local pf = { c = 0, x = -8229.30, y = -5786.79, z = 6.25 }
+        local swp = { c = 1, x = -6931.60, y = -4936.78, z = 5.75 }
+        local legs_h, why_h = solve(swp, pf, 0, nil, "Horde")
+        assert(legs_h and hasRide(legs_h, 11391, 2), "Horde Steamwheedle -> Powderfuse failed t11391: " .. tostring(why_h))
+        local legs_a, why_a = solve(pf, swp, 0, nil, "Alliance")
+        assert(legs_a and hasRide(legs_a, 11391, 1), "Alliance Powderfuse -> Steamwheedle failed t11391: " .. tostring(why_a))
+
+        -- 4. 3-stop loop t303 (Feathermoon <-> Feralas): 0-drop pier ramp passage & no self-ride
+        local tr303 = D.transports[303]
+        local saved303 = tr303.times
+        tr303.times = { period = 180, phase = 0, leave = { 30, 100, 170 } }
+        local fm = D.nodes[41]
+        local fer = { c = 1, x = -4347.81, y = 2429.37, z = 7.75 }
+        local legs_fm, why_fm = solve({c=fm.c,x=fm.x,y=fm.y,z=fm.z}, fer, 10, nil, "Alliance")
+        tr303.times = saved303
+        assert(legs_fm and legs_fm.drops == 0 and hasRide(legs_fm, 303, 2),
+            "Feathermoon -> Feralas did not take 0-drop t303 ferry: " .. tostring(why_fm))
+        for k, l in ipairs(legs_fm) do
+            if l.kind == "ride" and k > 1 then
+                local prev = legs_fm[k - 1].to
+                assert(not (prev.c == l.to.c and (prev.x - l.to.x)^2 + (prev.y - l.to.y)^2 < 1), "degenerate self-ride on t303")
+            end
+        end
+
+        -- 5. Zephras Isle (Map 2991) via t11398 (Alliance Dalaran) & t11457 (Horde Thunder Bluff)
+        local zeph = { c = 2991, x = 1960.0, y = 700.0, z = 649.50 }
+        local dal = { c = 0, x = 533.80, y = 423.21, z = 110.25 }
+        local legs_za, why_za = solve(dal, zeph, 0, nil, "Alliance")
+        assert(legs_za and hasRide(legs_za, 11398, 2), "Alliance Dalaran -> Zephras Isle failed t11398: " .. tostring(why_za))
+        local legs_za_back, why_zab = solve(zeph, dal, 0, nil, "Alliance")
+        assert(legs_za_back and hasRide(legs_za_back, 11398, 1), "Alliance Zephras -> Dalaran failed t11398: " .. tostring(why_zab))
+
+        local tb = { c = 1, x = -768.03, y = 394.52, z = 187.00 }
+        local legs_zh, why_zh = solve(tb, zeph, 0, nil, "Horde")
+        assert(legs_zh and legs_zh.drops == 0 and hasRide(legs_zh, 11457, 2),
+            "Horde Thunder Bluff -> Zephras Isle failed 0-drop t11457: " .. tostring(why_zh))
+        local legs_zh_back, why_zhb = solve(zeph, tb, 0, nil, "Horde")
+        assert(legs_zh_back and hasRide(legs_zh_back, 11457, 1), "Horde Zephras -> Thunder Bluff failed t11457: " .. tostring(why_zhb))
+
+        -- 6. Deeprun Tram (176080): bidirectional for Alliance, forbidden for Horde and ghosts
+        local ifn = D.nodes[6]
+        local legs_sw_if, why_t1 = solve({c=sw.c,x=sw.x,y=sw.y,z=sw.z}, {c=ifn.c,x=ifn.x,y=ifn.y,z=ifn.z}, 0, nil, "Alliance")
+        assert(legs_sw_if and hasLift(legs_sw_if, 176080), "Alliance SW -> IF did not take Deeprun Tram: " .. tostring(why_t1))
+        local legs_if_sw, why_t2 = solve({c=ifn.c,x=ifn.x,y=ifn.y,z=ifn.z}, {c=sw.c,x=sw.x,y=sw.y,z=sw.z}, 0, nil, "Alliance")
+        assert(legs_if_sw and hasLift(legs_if_sw, 176080), "Alliance IF -> SW did not take Deeprun Tram: " .. tostring(why_t2))
+        local legs_horde_tram = solve({c=sw.c,x=sw.x,y=sw.y,z=sw.z}, {c=ifn.c,x=ifn.x,y=ifn.y,z=ifn.z}, 0, nil, "Horde")
+        assert(not hasLift(legs_horde_tram, 176080), "Horde must not route through Alliance Deeprun Tram")
+        local legs_ghost_tram = solve({c=sw.c,x=sw.x,y=sw.y,z=sw.z}, {c=ifn.c,x=ifn.x,y=ifn.y,z=ifn.z}, 0, nil, "Alliance", {run=14, swim=4.72, ghost=true})
+        assert(not hasLift(legs_ghost_tram, 176080), "Ghost must not route through Deeprun Tram instance portal")
+    """)
+    print("ok   M6: 12 active transports (N-stop t11167/t303, t11391, t11616, Zephras 2991 t11398/t11457) + Deeprun Tram")
+
+
 if __name__ == "__main__":
     test_jump_landing_and_parapet_floor_lock()
     test_silithus_corridor_continuity_and_zero_snap()
@@ -403,4 +515,5 @@ if __name__ == "__main__":
     test_m3_n84_parity_and_orgrimmar_hull()
     test_m4_plan_determinism_and_cutoff_optimality()
     test_m5_silithus_live_clips_and_zeppelin_301()
+    test_m6_transports_nstop_zephras_and_tram()
     print("test_nav_stability: OK")

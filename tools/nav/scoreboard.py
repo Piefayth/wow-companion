@@ -287,19 +287,28 @@ def feed_a():
             if not rev:
                 asymmetric_edges.append((a, b, str(D.nodes[a].name), str(D.nodes[b].name)))
 
-    # Transports: total vs wired docks in Travel.lua
+    # Load machine-checked audit manifest for transports, lifts, and taxi nodes
+    manifest_path = HERE / "audit_manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.is_file() else {}
+    m_transports = manifest.get("transports", {})
+
+    # Transports: total vs wired docks vs classified inactive/superseded
     wired_transports = []
-    unwired_transports = []
+    classified_unwired_transports = []
+    unclassified_transports = []
     for tid_k in sorted(int(k) for k in D.transports.keys()):
         tr = D.transports[tid_k]
         stops = []
         for i in range(1, len(tr.stops) + 1):
             s = tr.stops[i]
             stops.append({"c": int(s.c), "x": round(float(s.x), 1), "y": round(float(s.y), 1), "z": round(float(s.z), 1), "wait": int(s.wait)})
+        mentry = m_transports.get(str(tid_k))
         if tr.docks:
             wired_transports.append({"id": tid_k, "vessel": str(tr.vessel), "side": str(tr.side), "stops": len(stops)})
+        elif mentry and mentry.get("status") in ("superseded", "inactive", "quest_only", "non_navigable") and mentry.get("evidence"):
+            classified_unwired_transports.append({"id": tid_k, "status": mentry["status"], "stops": stops})
         else:
-            unwired_transports.append({"id": tid_k, "stops": stops})
+            unclassified_transports.append({"id": tid_k, "stops": stops})
 
     # Lifts
     total_lifts = len(list(D.lifts.keys()))
@@ -317,21 +326,23 @@ def feed_a():
         "flight_timed_overrides": timed_overrides,
         "flight_asymmetric": len(asymmetric_edges),
         "flight_asymmetric_examples": asymmetric_edges[:10],
-        "transports_total": len(wired_transports) + len(unwired_transports),
+        "transports_total": len(wired_transports) + len(classified_unwired_transports) + len(unclassified_transports),
         "transports_wired": len(wired_transports),
-        "transports_unwired": len(unwired_transports),
-        "transports_unwired_details": unwired_transports,
+        "transports_classified_inactive": len(classified_unwired_transports),
+        "transports_unclassified": len(unclassified_transports),
+        "transports_unwired": len(unclassified_transports),
+        "transports_unwired_details": unclassified_transports,
         "lifts_total_anim": total_lifts,
         "lifts_wired": wired_lifts,
         "entrances": entrances,
         "pois": pois,
     }
-    if unwired_transports:
+    if unclassified_transports:
         res["issues"].append({
             "feed": "A", "severity": "high", "kind": "unwired_transports",
-            "count": len(unwired_transports),
-            "summary": f"{len(unwired_transports)}/{len(wired_transports)+len(unwired_transports)} client transports lack shore docks in Travel.lua",
-            "examples": [f"t{u['id']} stops={[(s['c'], s['x'], s['y']) for s in u['stops']]}" for u in unwired_transports[:6]],
+            "count": len(unclassified_transports),
+            "summary": f"{len(unclassified_transports)}/{res['travel']['transports_total']} client transports are unclassified in Travel.lua / audit_manifest.json",
+            "examples": [f"t{u['id']} stops={[(s['c'], s['x'], s['y']) for s in u['stops']]}" for u in unclassified_transports[:6]],
         })
     if missing_nodes:
         res["issues"].append({
@@ -351,14 +362,19 @@ def feed_a():
     max_tile_lua_bytes = 0
     max_tile_info = None
 
+    shipped_continents = sorted(
+        int(m.group(1))
+        for p in ADDON.glob("WowCompanion_Walk*")
+        if (m := re.fullmatch(r"WowCompanion_Walk(\d+)", p.name)) and (p / "Map.lua").is_file()
+    )
     wdt_tiles_by_map = {}
     if casc_ok and map_rows:
-        for map_id in (0, 1):
+        for map_id in shipped_continents:
             row = next((r for r in map_rows if int(r["ID"]) == map_id), None)
             if row:
                 wdt_tiles_by_map[map_id] = set(geometry.tiles(storage, int(row["WdtFileDataID"])).keys())
 
-    for continent in (0, 1):
+    for continent in shipped_continents:
         name = pack.addon(continent)
         header_path = ADDON / name / "Map.lua"
         header_bytes = header_path.read_bytes()
@@ -446,7 +462,7 @@ def feed_a():
         if at then return hold[c*4096 + at.a].pc[at.p], at.off and "off" or "exact" end
         return nil, why
     end""")
-    for continent in (0, 1):
+    for continent in shipped_continents:
         lua.eval("function(c) while WC.Travel.WalkMaps(c) == true do end end")(continent)
         m = lua.globals().WC.Travel.Maps[continent]
         packed_places = m.places

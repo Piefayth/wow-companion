@@ -16,6 +16,13 @@ def seeds(map_id):
     for r in gamedata.table("TaxiNodes"):
         if int(r["ContinentID"]) == map_id:
             out.append((float(r["Pos_0"]), float(r["Pos_1"]), float(r["Pos_2"])))
+    # Also seed from wired docks and lift stops on this map (essential for continents
+    # like Zephras Isle 2991 reached via airship docks with no player flight master).
+    lua = walker()
+    D = lua.globals().WC.Travel.Data
+    for _, x, y, z in travel(D, map_id):
+        if z is not None:
+            out.append((x, y, z))
     return out
 
 

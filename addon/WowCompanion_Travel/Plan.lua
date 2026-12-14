@@ -88,10 +88,13 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 		end
 	end
 	for id, lf in pairs(D.liftLinks or {}) do
-		for k, s in ipairs(lf.stops or {}) do
-			local p = place(s, "l" .. id .. "." .. k)
-			p.lift, p.stop, p.name = id, k, s.name
-			places[#places + 1] = p
+		local okSide = not lf.side or lf.side == side or (lf.side == "Both" and (side == "Horde" or side == "Alliance"))
+		if okSide and not (speeds.ghost and lf.tram) then
+			for k, s in ipairs(lf.stops or {}) do
+				local p = place(s, "l" .. id .. "." .. k)
+				p.lift, p.stop, p.name = id, k, s.name
+				places[#places + 1] = p
+			end
 		end
 	end
 	for id, link in ipairs(D.passages or {}) do
@@ -233,12 +236,22 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 		end
 	end
 	local function rides(s, i, t)
-		local id = places[i].transport
+		local a = places[i]
+		local id = a.transport
 		if not id then return end
+		local tr = D.transports[id]
 		for j, p in ipairs(places) do
 			if p.transport == id and j ~= i then
-				local score = D.transports[id].times and T.RideArrival(places[i],p,now+t)-now or t
-				reach(j, score, { kind = "ride", from = s, transport = id })
+				-- Skip degenerate same-dock rides on multi-stop loops (e.g. Feathermoon t303 stop 1 == stop 3).
+				if not (a.c == p.c and (a.x - p.x) ^ 2 + (a.y - p.y) ^ 2 < 1) then
+					local score
+					if tr.times then
+						score = T.RideArrival(a, p, now + t) - now
+					else
+						score = t + (T.TransportEstimate and T.TransportEstimate(id, a.stop, p.stop) or 0)
+					end
+					reach(j, score, { kind = "ride", from = s, transport = id })
+				end
 			end
 		end
 	end

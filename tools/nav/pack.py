@@ -560,7 +560,7 @@ def pack(M, K=None, log=None, B=None):
     return out, head
 
 
-NAMES = {0: "the Eastern Kingdoms", 1: "Kalimdor"}
+NAMES = {0: "the Eastern Kingdoms", 1: "Kalimdor", 2991: "Zephras Isle"}
 
 
 def addon(map_id, part=None):
