@@ -1,8 +1,8 @@
-"""What a check reads, recorded while it runs, so tools/test_all.py runs again only the checks whose
+"""What a check reads, recorded while it runs, so tools/verify.py runs again only the checks whose
 inputs changed: never a list written by hand, which would be a guess that goes stale.
 
 With WC_INPUTS naming a folder, every Python process of a check records into it, one file a process,
-from its first line: test_all.py starts the check through LAUNCH, and a recording process starts each
+from its first line: verify.py starts the check through LAUNCH, and a recording process starts each
 Python it starts (subprocess with a list of arguments, multiprocessing's workers) through LAUNCH too.
 A process that imports guard without it (another way of starting) records from then, which counts as
 unrecorded. Recorded, each with the moment (perf_counter_ns, one clock for every process on this
@@ -30,7 +30,7 @@ fingerprints() reads a check's records back after it ends into {input: fingerpri
 none can be kept; changed() says which input no longer matches. Not recorded: what native code
 reads by itself (ctypes calls, a C library opening a file), and what a check draws rather than
 reads (a random seed, the time of day, the order of a hash): a cached pass is one draw of those,
-and `test_all.py --all` draws again.
+and `verify.py all --strict` draws again.
 """
 import os
 import sys
@@ -538,7 +538,7 @@ def launch():
         runpy.run_path(args[0], run_name="__main__")
 
 
-# ---- read back, by test_all.py, after a check ends
+# ---- read back, by verify.py, after a check ends
 
 def _hash(path, memo):
     if path not in memo:

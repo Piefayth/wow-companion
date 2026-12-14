@@ -11,3 +11,9 @@ def over(message):
         print("timing, reported only on this machine: " + message)
         return False
     return True
+
+
+def ceiling(label, actual, limit, *, exclusive=False):
+    message = f"{label}: {actual:.3f} ms (limit {limit} ms)"
+    if (actual >= limit if exclusive else actual > limit) and over(message):
+        raise AssertionError(message)

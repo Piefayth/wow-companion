@@ -4,7 +4,7 @@ from pathlib import Path
 
 import harness_counter
 import harness_errands
-from test_agent_panel import panel_runtime
+from harness_window import panel_runtime
 
 
 class PageChromeTests(unittest.TestCase):

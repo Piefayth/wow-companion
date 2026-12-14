@@ -48,7 +48,9 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "nav"))
-import test_walkmaps as tw  # noqa: E402  (imports guard)
+import timing
+import harness_walk as tw
+from harness_walk import game  # noqa: E402  (imports guard)
 import bake  # noqa: E402
 import luagame  # noqa: E402
 import mesh  # noqa: E402
@@ -476,37 +478,6 @@ def units():
           seconds is not None and worst <= WORK)
 
 
-def game(M, arrow=True):
-    """test_arrow's stand-in of the game (harness_arrow) with Travel (its data, Travel.lua, Walk.lua, Plan.lua) over M
-    packed as map 1, its data's places none, and the arrow (addon/WowCompanion_Nav/Arrow.lua) unless not asked."""
-    import harness_arrow as ar
-    tiles, head = pack.pack(M)
-    L = luagame.runtime()
-    ar.game(L)
-    L.execute(luagame.ENCODING)
-    root = os.path.join(os.path.dirname(HERE), "addon")
-    for f in ("TravelData", "Travel", "Walk", "Plan"):
-        L.execute(open(os.path.join(root, "WowCompanion_Travel", f + ".lua"), "rb").read())
-    which = np.zeros(4096, np.uint8)
-    t = L.table()
-    for (tx, ty), s_ in tiles.items():
-        which[ty * 64 + tx] = 1
-        t[ty * 64 + tx] = s_
-    g = L.globals()
-    g.WC.Travel.Maps[1] = L.table_from({"reach": head["reach"], "drops": head["drops"], "parts": pack.text(which.tobytes()), "marks": head["marks"], "tiles": t})
-    if arrow:
-        L.execute(open(ar.ARROW, "rb").read())
-    L.execute("""
-local T = WC.Travel
-T.Game.AddOnExists = function(n) return n == "WowCompanion_Walk1" end
-T.Game.LoadAddOn = function() return true end
-T.Game.Inflate = function(s) return C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), 1) end
-T.Data.nodes, T.Data.transports, T.Data.entrances, T.Data.liftLinks, T.Data.passages = {}, {}, {}, {}, {}
-LOAD_TRAVEL = function() end
-WC.Problem = error""")
-    return L
-
-
 def arrow():
     tris = tw.ground(0.0) + tw.slab(248, 252, -20, 300, 6, 0, under=False) + tw.slab(248, 252, 303, TILE + 20, 6, 0, under=False)
     L = game(tw.one(tris))
@@ -718,7 +689,8 @@ end""")
     print("   median ratio %.3f over %d walks; cpu %.1f s" % (sorted(done)[len(done) // 2], len(done), cpu / 1000))
     check("14 the 41 walks finish but the known disagreements (%s)" % lost, set(lost) <= KNOWN)
     check("14 ... none slower than today's maps but %s (%s)" % (sorted(SLOWER), slow), set(slow) <= set(SLOWER))
-    check("14 ... no frame of 8 ms asked over %.0f ms of CPU (%.1f)" % (FRAME, worstFrame), worstFrame <= FRAME)
+    print(f"14 worst walk frame {worstFrame:.3f} ms CPU")
+    timing.ceiling("Walk frame CPU", worstFrame, FRAME)
 
 
 def main():

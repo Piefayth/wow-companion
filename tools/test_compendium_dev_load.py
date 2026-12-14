@@ -9,8 +9,7 @@ def main():
     files = ("Checklist.lua", "Places.lua", "Creatures.lua", "Claims.lua", *FILES[FILES.index("BookFormat.lua"):FILES.index("Provide.lua")])
     lua.execute("""
         C = HarvestChecklist
-        BOOKPAGE.shown = true
-        BOOKPAGE.scripts.OnShow(BOOKPAGE)
+        BOOKPAGE:Show()
         local clock = debugprofilestop
         debugprofilestop = function() CLOCK=CLOCK+WC.SLICE/4 return CLOCK end
         TICK(0.05)

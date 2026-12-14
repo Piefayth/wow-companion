@@ -27,7 +27,8 @@ local function state()
 end
 -- the walking mesh's stand-in: one place everywhere; the corridor's point the one draw() gives the walk
 local here={c=1,a=0,p=0}
-LAB_TRAVEL={Locate=function() if FLOORS then return nil,'floors' end return here end,
+local function footing() return function() return true end end
+LAB_TRAVEL={Footing=footing,Locate=function() if FLOORS then return nil,'floors' end return here end,
  Steer=function(walk) if walk.tx then return walk.tx,walk.ty,20,false,1,1 end end,
  Load=function() return true end,Hold=function() return true end,
  -- (a way lost is planned again: a plan that never answers, so the way is held as the test looks)
@@ -91,7 +92,7 @@ trip()
 local a;for i=1,60 do local k,v=debug.getupvalue(WC.Arrow.Display,i);if k=='aim' then a=v;break end end
 a.want=nil;a.run=7;a.swim=4.72
 local tries,finish=0,nil
-WC.Travel={Locate=function(c,x,y,z) if z then return {c=c,a=0,p=0} end return nil,'floors' end,Steer=function(_,_,x,y) return x+10,y,10,false,1,1 end}
+WC.Travel={Footing=LAB_TRAVEL.Footing,Data={nodes={}},Locate=function(c,x,y,z) if z then return {c=c,a=0,p=0} end return nil,'floors' end,Steer=function(_,_,x,y) return x+10,y,10,false,1,1 end}
 Harvest={Height=function(cb)
  tries=tries+1
  if tries==1 then return false,'busy' end
@@ -112,7 +113,7 @@ trip()
 local a;for i=1,60 do local k,v=debug.getupvalue(WC.Arrow.Display,i);if k=='aim' then a=v;break end end
 a.want=nil;a.run=7;a.swim=4.72
 local calls,cb=0,nil
-WC.Travel={Locate=function(c,x,y,z) if z then return {c=c,a=0,p=0} end return nil,'floors' end,Steer=function(_,_,x,y) return x+10,y,10,false,1,1 end}
+WC.Travel={Footing=LAB_TRAVEL.Footing,Data={nodes={}},Locate=function(c,x,y,z) if z then return {c=c,a=0,p=0} end return nil,'floors' end,Steer=function(_,_,x,y) return x+10,y,10,false,1,1 end}
 Harvest={Height=function(fn) calls=calls+1; cb=fn; return true end}
 ARROW_FRAME:OnUpdate(1/60)
 assert(calls==1 and cb and a.why=='floors')
@@ -146,7 +147,7 @@ PROVIDED.release()
 
 -- 3. Initial plan() retries instead of calling go(nil) when Harvest.Height is busy on ambiguous sample
 local planned=0
-WC.Travel={Data={nodes={}},
+WC.Travel={Footing=LAB_TRAVEL.Footing,Data={nodes={}},
  Locate=function(c,x,y,z) if z then return {c=c,a=0,p=0} end return nil,'floors' end,
  Plan=function(from) planned=planned+1; assert(from.z==25,'planned blindly with nil height while busy'); return {Step=function() return true end} end}
 local busy=true; calls=0
@@ -183,6 +184,7 @@ Fight = true
 -- the walking mesh's stand-in: one place everywhere; the corridor's next point the path's first a yard ahead
 local here = { c = 1, a = 0, p = 0 }
 WC.Travel = {
+ Footing=LAB_TRAVEL.Footing, Data={nodes={}},
  Locate = function() return here end,
  Load = function() return true end, Hold = function() return true end,
  Steer = function(walk, at, x, y)

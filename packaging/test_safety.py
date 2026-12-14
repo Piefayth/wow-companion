@@ -8,15 +8,11 @@ from unittest.mock import patch, MagicMock
 
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / "tools"))
-import test_combat_window as harness
+import harness_window as harness
 
 
 def link():
-    lua = harness.luagame.runtime()
-    lua.execute(harness.luagame.DEBUGSTACK)
-    lua.execute("START_LOCKDOWN = false\n" + harness.REAL_WINDOW_HARNESS)
-    lua.execute((root / "addon/WowCompanion/Engine.lua").read_text(encoding="utf8"))
-    lua.execute(harness.POST_ENGINE_STUBS)
+    lua = harness.combat_engine(False)
     lua.execute("""
         local make = CreateFrame
         function CreateFrame(...)

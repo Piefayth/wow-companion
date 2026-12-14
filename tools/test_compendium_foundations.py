@@ -9,7 +9,6 @@ def main():
         local ui, fx, store = c.BookUI, c.BookIndex, c.BookStore
         WC.SLICE = 0.3
         BOOKPAGE:Show()
-        BOOKPAGE.scripts.OnShow(BOOKPAGE)
         ui.push(c.BookPlaces.thing("quest:777"))
         local function reward()
             for _, row in ipairs(ui.model.items) do
@@ -97,7 +96,6 @@ def main():
         WC.InCombat = was
 
         BOOKPAGE:Show()
-        BOOKPAGE.scripts.OnShow(BOOKPAGE)
         for i=1,10000 do
             TICK(.05,true)
             if C.LoadLog.read.ended and FX.built then break end

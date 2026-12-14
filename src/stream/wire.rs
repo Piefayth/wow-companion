@@ -296,7 +296,7 @@ pub fn example(conv: u8) -> View {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[test]
@@ -325,8 +325,7 @@ mod tests {
         assert!(valid(&frame, 1, 1, 1, 1));
     }
 
-    #[test]
-    fn maximum_activity_roundtrip() {
+    pub(in crate::stream) fn maximum_activity_roundtrip(dir: &std::path::Path) {
         let mut v = example(0);
         v.detail = "x".repeat(DETAIL);
         v.caption = "c".repeat(CAPTION);
@@ -352,8 +351,6 @@ mod tests {
         // The Lua oracle reads this uncompressed fixture with the production decoder.
         let frame = Body { plain: raw.len(), bytes: raw.clone() }.frame(1, 1, 1, 1);
         assert!(valid(&frame, 1, 1, 1, 1));
-        let dir = super::super::fixtures();
-        std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("activity.bin"), frame).unwrap();
         for change in [
             |v: &mut View| v.steps[0].secs -= 1,
@@ -389,8 +386,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn limits_and_unicode() {
+    pub(in crate::stream) fn limits_and_unicode(dir: &std::path::Path) {
         let mut v = example(0);
         v.preview = "🚀".repeat(PREVIEW/4);
         assert!(v.valid());
@@ -429,8 +425,6 @@ mod tests {
         super::super::ttf::FONT
             .encode(&frames[0], &mut font)
             .unwrap();
-        let dir = super::super::fixtures();
-        std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("Batch.ttf"), font).unwrap();
     }
 }

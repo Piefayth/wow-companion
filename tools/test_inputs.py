@@ -1,4 +1,4 @@
-"""test_all.py's unchanged checks can be trusted (python -I tools/guard.py tools/test_inputs.py): tools/inputs.py records what a
+"""verify.py's unchanged checks can be trusted (python -I tools/guard.py tools/test_inputs.py): tools/inputs.py records what a
 check reads by every route, and a check is taken as unchanged only while all it read is as it was.
 
 1. Each route of a read is recorded, in checks made here: a module imported (and the name an import looked for
@@ -8,7 +8,7 @@ check reads by every route, and a check is taken as unchanged only while all it 
    its start (a program not Python, a Python started from a command line string) makes the check unknowable,
    never unchanged; what the check wrote (a file, an environment variable) and then read is no input.
 2. A check reruns when, and only when, something it read changed: two checks, each reading a file of its own and
-   one they share, run as test_all runs them. Changing one's file reruns that one alone; the shared file both; a
+   one they share, run as verify runs them. Changing one's file reruns that one alone; the shared file both; a
    new file in a folder only one listed, that one; a file shadowing a name one imported, that one; a new file no
    import looked for, neither; an environment variable one read, that one; what a check wrote and then read is
    its own output, never an input.
@@ -21,7 +21,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import inputs  # noqa: E402
-import test_all  # noqa: E402
+import verify  # noqa: E402
 
 fails = []
 
@@ -79,7 +79,7 @@ os.environ.get("WC_TEST_INPUTS_SET")
 # string (never through LAUNCH) that imports guard, so records only from then
 STRANGERS = {
     "program": 'subprocess.run(["cmd", "/c", "exit 0"], check=True)',
-    "late": 'subprocess.run(subprocess.list2cmdline([sys.executable, "-I", "-c", "import sys; sys.path.insert(0, %r); import guard"]), check=True)' % HERE,
+    "late": 'subprocess.run(subprocess.list2cmdline([sys.executable, "-I", "-c", "import sys; sys.path.insert(0, %r); import guard"]), check=True)' % HERE.replace('\\', '/'),
 }
 
 
@@ -92,17 +92,16 @@ def routes(T, stranger=""):
                                 child=CHILD % os.path.join(T, "child.txt")))
     for name in ("mods/routed_module.py", "data.txt", "listed/one.txt", "chunk.lua", "lua_opened.txt", "lua/required.lua", "child.txt"):
         write(os.path.join(T, name), "return 1" if name.endswith(".lua") else "")
-    roots, _ = test_all.environment()
-    ok, *_, text, read, why = test_all.run("routes", [sys.executable, "-I", script], roots)
+    roots, _ = verify.environment()
+    ok, *_, text, read, why = verify.run("routes", [sys.executable, "-I", script], roots, T)
     # read back as it was kept: each input's fingerprint now is the one kept
-    same = read is not None and inputs.changed(read, test_all.check_env(), {}) is None
+    same = read is not None and inputs.changed(read, verify.check_env(), {}) is None
     os.remove(outside)
     return ok, text, read, why, outside, same
 
 
 def main():
     T = tempfile.mkdtemp(prefix="wc-test-inputs-")
-    test_all.CACHE = os.path.join(T, "cache")
     os.environ["WC_TEST_INPUTS_VAR"] = "one"
     try:
         n = lambda p: os.path.normcase(os.path.abspath(p))
@@ -134,7 +133,7 @@ def main():
             _, text2, read2, why2, _, _ = routes(os.path.join(T, name), code)
             check("a %s makes the check unknowable: %s %s" % (name, why2, text2), read2 is None and "unrecorded" in (why2 or ""))
 
-        # two checks as test_all runs and keeps them
+        # two checks as verify runs and keeps them
         C = os.path.join(T, "c")
         for name in ("a.txt", "b.txt", "shared.txt", "listed_b/x.txt", "first/README", "second/helper_a.py"):
             write(os.path.join(C, name), "1")
@@ -150,18 +149,18 @@ open(os.path.join(C, "shared.txt")).read()
         B = os.path.join(C, "check_b.py")
         write(A, check_text % dict(C=C, own="a.txt", more="import helper_a\nos.environ.get('WC_TEST_INPUTS_VAR')"))
         write(B, check_text % dict(C=C, own="b.txt", more="os.listdir(os.path.join(C, 'listed_b'))"))
-        roots, fingerprint = test_all.environment()
+        roots, fingerprint = verify.environment()
         cache = {}
         for name, path in (("a", A), ("b", B)):
             argv = [sys.executable, "-I", path]
-            ok, *_, text, read, why = test_all.run(name, argv, roots)
+            ok, *_, text, read, why = verify.run(name, argv, roots, T)
             check("check %s ran and was recorded: %s %s" % (name, text, why), ok and read is not None)
             cache[name] = (argv, {"argv": argv, "environment": fingerprint, "state": "ok", "inputs": read})
 
         def rerun():
             memo = {}
             return {name for name, (argv, entry) in cache.items()
-                    if not test_all.unchanged(entry, argv, fingerprint, test_all.check_env(), memo)}
+                    if not verify.unchanged(entry, argv, fingerprint, verify.check_env(), memo)}
 
         check("nothing changed: neither reruns", rerun() == set())
         for change, want in ((lambda: write(os.path.join(C, "a.txt"), "2"), {"a"}),

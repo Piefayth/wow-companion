@@ -22,67 +22,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
 import harness_reads  # noqa: E402 (its stand-in of the house, for a purchase through the real reads)
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MODEL = open(os.path.join(ROOT, "addon", "WowCompanion_Market", "PurchaseModel.lua"), encoding="utf-8").read()
-
-FAKE = r"""
-WC = {}
-CALLS, RECORD, SAID, FAILED = {}, {}, {}, {}
-function ANSWER(rows)
-	local done = SEARCHED
-	SEARCHED = nil
-	if done then done(rows or { { auctionID = 77, each = 900, units = 1, mine = false } }) end
-end
-GOLD, CLOCK, HELD, COMMODITY, OPEN, BY = 100000, 0, 10, true, true, nil
-local function log(name, a, total)
-	local b = M and M.Pending()
-	CALLS[#CALLS + 1] = {
-		name = name,
-		a = a,
-		total = total ~= nil and total or (b and b.total),
-		gold = GOLD,
-		ready = READY,
-		open = OPEN,
-	}
-end
-local ah = {}
-function ah.MakeItemKey(id) return { itemID = id } end
-function ah.GetItemKeyInfo(key) if not UNKNOWN then return { isCommodity = COMMODITY } end end
-function ah.StartCommoditiesPurchase(id, n) log("Start", id) end
-function ah.ConfirmCommoditiesPurchase(id, n) log("Confirm", id) end
-function ah.CancelCommoditiesPurchase() log("Cancel") end
-function ah.PlaceBid(auction, total) log("Bid", auction, total) BID_SUMS[#BID_SUMS + 1] = total end
-BID_SUMS, READY = {}, true
-function ah.IsThrottledMessageSystemReady() return READY end
-function ah.GetQuoteDurationRemaining() return HELD end
-G = {
-	stale = function(id) end,
-	ah = ah, clock = function() return CLOCK end, gold = function() return GOLD end, open = function() return OPEN end,
-	by = function() local b = BY BY = nil return b end,
-	busy = function() return BUSY end,
-	name = function(id) return "item" .. id end, coins = function(c) return tostring(math.floor(c)) .. "c" end,
-	note = function(ev, t) t.ev = ev RECORD[#RECORD + 1] = t return t end,
-	say = function(text) SAID[#SAID + 1] = text end,
-	send = function(msg, by, why) if msg == "AH_PRESS_FAILED" then FAILED[#FAILED + 1] = { by = by, why = why } end end,
-	-- an item's listings, every version's: the search's answer given by ANSWER(rows) (rows as the reads
-	-- read them: { each, units, mine, auctionID, link }), else one at 900
-	search = function(id, done) log("Search", id) SEARCHED = done end,
-	after = function(s, fn) AFTER = fn end,
-}
-"""
-
-DRIVER = MODEL + r"""
-M = WC.PurchaseModel.New(G)
-"""
-
 ENDS = {"bought", "bid", "failed", "unavailable", "refused", "cancelled", "expired", "closed"}
 RANK = {"asked": 1, "quoted": 2, "sent": 3}
 
 
 def world():
     lua = luagame.runtime()
-    lua.execute(FAKE)
-    lua.execute(DRIVER)
+    lua.execute(harness_reads.PURCHASE_GAME)
+    lua.execute(harness_reads.PURCHASE_DRIVER)
     return lua
 
 
@@ -420,7 +367,7 @@ def scenarios():
     lua, S = harness_reads.fresh_world()
     g = lua.globals()
     g.S_AH, g.S_M = S.ah, S.m
-    lua.execute(MODEL)
+    lua.execute(harness_reads.PURCHASE_MODEL)
     lua.execute("""
         BIDS, SAID = {}, {}
         S_AH.PlaceBid = function(auction) BIDS[#BIDS + 1] = auction end
@@ -569,9 +516,9 @@ def scenarios():
         S.commodity(2589, lua.table(lua.table(25, 10)), True)
         S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)
         assert S.m.FreshItem(2589, 60).rows[1].each == 25
-        lua.execute(FAKE)
+        lua.execute(harness_reads.PURCHASE_GAME)
         lua.globals().G.stale = S.m.Stale
-        lua.execute(DRIVER)
+        lua.execute(harness_reads.PURCHASE_DRIVER)
         m = lua.globals().M
         m.Buy(2589, 1, 30, None, True, 25)
         m.Event("COMMODITY_PRICE_UPDATED", quote, quote)

@@ -1,7 +1,7 @@
-"""The real journal through the real Compendium tab, on this PC only (the developers'; never run
+r"""The real journal through the real Compendium tab, on this PC only (the developers'; never run
 by the agents, never committed data): the PC's copies of Harvest's closed chunks
 (%LOCALAPPDATA%\wow-companion\harvest\<install>\<n>.txt, src/harvest.rs) read by the real
-Harvest_Checklist on tools/test_checklist_window.py's stand-in of the game's frames, the tab
+Harvest_Checklist on luagame.ui(), the tab
 opened and walked as a player would, standing on each map named. Prints counts only, and fails
 on what the critiques found by this replay, which the planted and random worlds could not show:
   - the tab opened before the journal is read, and again with it read: the page says what still
@@ -54,7 +54,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import luagame  # noqa: E402 (Lua 5.1 as the client runs it, and the stand-ins' strict names)
-from harness_compendium import ADDON, CORE, FILES, GAME, HIDEABLE, SECRETS  # noqa: E402 (the stand-in of the game's frames)
+from harness_compendium import ADDON, CORE, FILES, GAME, HIDEABLE, SECRETS  # noqa: E402
 
 ROOT = os.path.join(HERE, "..")
 
@@ -157,9 +157,7 @@ local function frames(n, dt)
 				if f == EASE then EASES, EASE_MS = (EASES or 0) + 1, math.max(EASE_MS or 0, ms) end
 			end
 		end
-		local due = TIMERS
-		TIMERS = {}
-		for _, fn in ipairs(due) do fn() end
+		RUN_TIMERS()
 	end
 end
 -- on the page and shown: itself and every frame it lies in (the stand-in keeps a hidden frame's
@@ -192,13 +190,12 @@ local function settle(limit)
 	return -1
 end
 WINDOW = CreateFrame("Frame")
-page.shown = true
 if PREREAD then
 	C.Read()
 	for _ = 1, 6000 do if C.Ready() then break end frames(1) end
 end
 local t0 = CLOCK()
-page.scripts.OnShow(page)
+page:Show()
 say("%s: the first draw %.1f ms", TAG, (CLOCK() - t0) * 1000)
 -- what still arrives, said on the page: the journal, the search, the places (the bar's words, a
 -- list's last line, Home's bar): of the frames whose words name a wait (WAITING, noted as each is
@@ -457,15 +454,13 @@ if drawn > 0 then wrong("%s: %d draws for records that change no row", TAG, draw
 -- a crowd while the tab is hidden, then a fresh look: how long until nothing is said arriving
 local crowd = {}
 for _, it in ipairs(stops()) do if it.e and it.e.npc then crowd[#crowd + 1] = it.e end end
-page.shown = false
-page.scripts.OnHide(page)
+page:Hide()
 for _, e in ipairs(crowd) do
 	HARVEST_ON({ kind = "unit", via = "plate", npc = e.npc, level = e.level and e.level.hi, class = e.class, reaction = e.reaction,
 		them = e.them, attack = e.attack, map = MAP, x = PX * 1000 + 2, y = PY * 1000 })
 end
 frames(10, 1 / 60)
-page.shown = true
-page.scripts.OnShow(page)
+page:Show()
 C.BookMode(todoMode or creatureMode)
 local waited, on, barBack, lastD = 0, nil, 0, -1
 for _ = 1, 4000 do
@@ -1208,8 +1203,7 @@ def walking(lua, map_):
 
 
 def run(texts, character, map_, x, y, preread, hide=(), market=None):
-    lua = luagame.runtime()
-    luagame.strict(lua)  # the stand-in's Known/Unknown (test_checklist_window's setup does the same)
+    lua = luagame.ui()
     g = lua.globals()
     g.MAP, g.CHILD, g.PARENT, g.NEIGHBOUR, g.MW, g.MH = map_, -9, -1, -77, 1400.0, 933.0
     g.SEED = 1

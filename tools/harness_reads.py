@@ -164,3 +164,188 @@ def fresh_world():
     lua.execute(MODEL)
     return lua, lua.execute(FAKE)
 
+
+POST_MODEL = open(os.path.join(ROOT, "addon", "WowCompanion_Market", "PostModel.lua"), encoding="utf-8").read()
+
+POST_GAME = r"""
+local calls, record, said, sent = {}, {}, {}, {}
+local house, ready, status, available, money, fresh = true, true, 2, 300, 1e9, true
+local busy, looking = false, false
+local STATUS = { Unknown = 0, Item = 1, Commodity = 2 }
+local ah = {}
+local function log(name, ...) calls[#calls + 1] = { name = name, args = { ... } } end
+local needs = false
+function ah.IsSellItemValid() return true end
+function ah.GetItemCommodityStatus() return status end
+function ah.GetItemKeyFromItem() return {} end
+function ah.GetItemKeyInfo() log("GetItemKeyInfo") end
+function ah.GetAvailablePostCount() return available end
+function ah.SupportsCopperValues() return true end
+function ah.CalculateCommodityDeposit(id, length, units) return 3 * units * length end
+function ah.CalculateItemDeposit(loc, length, units) return 5 * units * length end
+function ah.IsThrottledMessageSystemReady() return ready end
+function ah.PostCommodity(...) log("PostCommodity", ...) return needs end
+function ah.PostItem(...) log("PostItem", ...) return needs end
+function ah.ConfirmPostCommodity(...) log("ConfirmPostCommodity", ...) end
+function ah.ConfirmPostItem(...) log("ConfirmPostItem", ...) end
+local now = 1000
+local by, guid = nil, "copy1"
+PLAYERS = true
+local m = WC.PostModel.New({
+	players = function() return PLAYERS end,
+	trade = TRADE,
+	ah = ah, status = STATUS,
+	open = function() return house end,
+	busy = function() return busy end,
+	looking = function() return looking end,
+	find = function(item) if item == 2672 or item == "[Wing]" then return { slot = 1 }, { itemID = 2672, hyperlink = "|cff[Wing]|r", stackCount = available }, guid end end,
+	gold = function() return money end,
+	coins = function(c) return c .. "c" end,
+	now = function() return now end,
+	note = function(ev, t) t.ev = ev t.at = now record[#record + 1] = t return t end,
+	serial = function() return #record + 1 end,
+	-- the item's own look, by its place in the bags (Sell reads the same): where it was asked for kept
+	fresh = function(id, loc)
+		FRESH_AT = loc
+		if fresh then return { full = true, at = now, rows = { { each = 69, units = 40 }, { each = 80, units = 5, mine = true } } } end
+	end,
+	look = function(id, fn, loc) LOOK_AT = loc log("look", id) end,
+	say = function(text) said[#said + 1] = text end,
+	send = function(msg, ...) sent[#sent + 1] = { msg, ... } end,
+	owned = function() log("owned") end,
+	lengths = function() return { "2 h", "8 h", "24 h" } end,
+	warning = function() return "Maintenance soon." end,
+	error = function() return "Posting failed." end,
+})
+local S = {}
+function S.set(k, v)
+	if k == "guid" then guid = v elseif k == "house" then house = v elseif k == "ready" then ready = v elseif k == "status" then status = v
+	elseif k == "available" then available = v elseif k == "money" then money = v elseif k == "fresh" then fresh = v
+	elseif k == "needs" then needs = v elseif k == "by" then by = v
+	elseif k == "busy" then busy = v elseif k == "looking" then looking = v end
+end
+function S.tick(dt) now = now + dt end
+S.m, S.calls, S.record, S.said, S.sent = m, calls, record, said, sent
+function S.press(item, units, each, length, quiet, bid) m.Press(item, units, each, length, quiet, bid, by) end
+function S.can(item, units, each, length, bid) local ok, why = m.Can(item, units, each, length, bid) return ok, why end
+function S.event(e, a, b) return m.Event(e, a, b) end
+function S.outstanding() return m.post and m.post.state or nil end
+return S
+"""
+
+
+def post_world(lua=None):
+    if lua is None:
+        lua = luagame.runtime()
+        lua.execute("WC = {}")
+    lua.execute(POST_MODEL)
+    return lua, lua.execute(POST_GAME)
+
+
+PURCHASE_MODEL = open(os.path.join(ROOT, "addon", "WowCompanion_Market", "PurchaseModel.lua"), encoding="utf-8").read()
+
+PURCHASE_GAME = r"""
+WC = {}
+CALLS, RECORD, SAID, FAILED = {}, {}, {}, {}
+function ANSWER(rows)
+	local done = SEARCHED
+	SEARCHED = nil
+	if done then done(rows or { { auctionID = 77, each = 900, units = 1, mine = false } }) end
+end
+GOLD, CLOCK, HELD, COMMODITY, OPEN, BY = 100000, 0, 10, true, true, nil
+local function log(name, a, total)
+	local b = M and M.Pending()
+	CALLS[#CALLS + 1] = {
+		name = name,
+		a = a,
+		total = total ~= nil and total or (b and b.total),
+		gold = GOLD,
+		ready = READY,
+		open = OPEN,
+	}
+end
+local ah = {}
+function ah.MakeItemKey(id) return { itemID = id } end
+function ah.GetItemKeyInfo(key) if not UNKNOWN then return { isCommodity = COMMODITY } end end
+function ah.StartCommoditiesPurchase(id, n) log("Start", id) end
+function ah.ConfirmCommoditiesPurchase(id, n) log("Confirm", id) end
+function ah.CancelCommoditiesPurchase() log("Cancel") end
+function ah.PlaceBid(auction, total) log("Bid", auction, total) BID_SUMS[#BID_SUMS + 1] = total end
+BID_SUMS, READY = {}, true
+function ah.IsThrottledMessageSystemReady() return READY end
+function ah.GetQuoteDurationRemaining() return HELD end
+G = {
+	stale = function(id) end,
+	ah = ah, clock = function() return CLOCK end, gold = function() return GOLD end, open = function() return OPEN end,
+	by = function() local b = BY BY = nil return b end,
+	busy = function() return BUSY end,
+	name = function(id) return "item" .. id end, coins = function(c) return tostring(math.floor(c)) .. "c" end,
+	note = function(ev, t) t.ev = ev RECORD[#RECORD + 1] = t return t end,
+	say = function(text) SAID[#SAID + 1] = text end,
+	send = function(msg, by, why) if msg == "AH_PRESS_FAILED" then FAILED[#FAILED + 1] = { by = by, why = why } end end,
+	-- an item's listings, every version's: the search's answer given by ANSWER(rows) (rows as the reads
+	-- read them: { each, units, mine, auctionID, link }), else one at 900
+	search = function(id, done) log("Search", id) SEARCHED = done end,
+	after = function(s, fn) AFTER = fn end,
+}
+"""
+
+PURCHASE_DRIVER = PURCHASE_MODEL + r"""
+M = WC.PurchaseModel.New(G)
+"""
+
+
+def scan_world(**kwargs):
+    lua = luagame.ui(**kwargs)
+    lua.execute(r"""
+local any = setmetatable({}, { __index = function() return function() end end })
+CLOCK, NOW = 0, 1800000000
+debugprofilestop = function() CLOCK = CLOCK + 0.5 return CLOCK end
+time = function() return NOW end
+WC = { Saved = function() end, House = { Here = function() return "Horde" end, Cut = function() return 0.05 end },
+	Say = function() end, Send = function() end, Style = any, Stats = { Middle = function() return nil end },
+	Trade = { Mine = function() return {}, {} end }, Provide = function(_, _, t) PRICE = t end,
+	-- Core's item ask (ItemNames.lua): every item's data on its way
+	ItemAsk = function() return true end,
+	-- every scan here is the player's press
+	Pressing = function() return true end }
+WowCompanionMarketDB = {}
+TIMERS = {}
+C_Timer = { After = function(s, fn) if s > 1 then TIMEOUT = fn else TIMERS[#TIMERS + 1] = fn end end }
+function InCombatLockdown() return false end
+function UnitName() return "Tester" end
+C_Map = { GetBestMapForUnit = function() return nil end }
+Enum = { ItemClass = { Weapon = 2, Armor = 4 } }
+-- items over 400 are armour, each listing a version (its link's bonus)
+C_Item = { GetItemInfoInstant = function(id) return id, nil, nil, nil, nil, id > 400 and 4 or 7 end, RequestLoadItemDataByID = function() end }
+function LINK(id, bonus) return "item:" .. table.concat({ id, "", "", "", "", "", "", "", "", "", "", "", "1", bonus }, ":") end
+UnitFactionGroup = function() return "Horde" end
+LIST = {}
+C_AuctionHouse = setmetatable({
+	ReplicateItems = function() end,
+	GetNumReplicateItems = function() return #LIST end,
+	GetTimeLeftBandInfo = function(band) return band * 1800 end,
+	GetReplicateItemTimeLeft = function() return 3 end,
+	-- a listing's link: gear whose data the game has not sent (r[5]: asks left) has none until then
+	GetReplicateItemLink = function(i)
+		local r = LIST[i + 1]
+		if r[5] and r[5] > 0 then r[5] = r[5] - 1 return nil end
+		return r[4] and LINK(r[1], r[4]) or nil
+	end,
+	GetReplicateItemInfo = function(i)
+		local r = LIST[i + 1]
+		return nil, nil, r[2], nil, nil, nil, nil, nil, nil, r[3], nil, nil, nil, nil, nil, nil, r[1]
+	end,
+}, { __index = any })
+""")
+    codec(lua)
+    return lua
+
+
+def codec(lua):
+    import auction_catalogue
+    lua.globals().ENCODE = lambda text, _: auction_catalogue.encode(text)
+    lua.globals().DECODE = auction_catalogue.decode
+    lua.execute("""Enum.CompressionMethod={Zlib=1}
+        C_EncodingUtil={EncodeBase64=function(v) return v end, DecodeBase64=function(v) return v end,
+            CompressString=ENCODE, DecompressString=DECODE}""")

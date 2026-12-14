@@ -196,11 +196,10 @@ local C, p = HarvestChecklist, BOOKPAGE
 local u, nav = C.BookUI, C.BookNav
 MOUSE = true
 -- Home: its doors (Nearby, To do, Zones), its need tiles and its search field
-p:Show(); p:GetScript("OnShow")(p); C.BookMode(#C.BookModes)
+p:Show(); C.BookMode(#C.BookModes)
 local function frames(n)
 	for _ = 1, n do
-		for _, f in ipairs(FRAMES) do if f.scripts.OnUpdate then f.scripts.OnUpdate(f, 0.6) end end
-		local due = TIMERS; TIMERS = {}; for _, fn in ipairs(due) do fn() end
+		TICK(0.6)
 	end
 end
 local function fire(b, ev, ...) local f = b:GetScript(ev) if f then f(b, ...) end end

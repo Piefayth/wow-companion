@@ -24,6 +24,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import game  # noqa: E402
+import guard  # noqa: E402
 
 HOME = os.path.join(os.environ.get("LOCALAPPDATA", "."), "wow-companion", "nav")
 PRODUCT = "wowf"
@@ -84,15 +85,14 @@ class Storage:
         identity.update(self.ikeys)
         self.input_key = identity.digest()
         cache = os.path.join(HOME, "casc-all-roots-%s.npz" % k)
-        if os.path.exists(cache):
-            z = np.load(cache)
-            self.ckeys, self.ekeys, self.fdids, self.fckeys = z["ckeys"], z["ekeys"], z["fdids"], z["fckeys"]
-        else:
-            self._encoding(bytes.fromhex(config["encoding"][1]))
-            self._root(bytes.fromhex(config["root"][0]))
-            os.makedirs(HOME, exist_ok=True)
-            np.savez(cache + ".part.npz", ckeys=self.ckeys, ekeys=self.ekeys, fdids=self.fdids, fckeys=self.fckeys)
-            os.replace(cache + ".part.npz", cache)
+        with guard.produce(cache) as stage:
+            if stage is None:
+                with np.load(cache) as z:
+                    self.ckeys, self.ekeys, self.fdids, self.fckeys = z["ckeys"], z["ekeys"], z["fdids"], z["fckeys"]
+            else:
+                self._encoding(bytes.fromhex(config["encoding"][1]))
+                self._root(bytes.fromhex(config["root"][0]))
+                np.savez(stage, ckeys=self.ckeys, ekeys=self.ekeys, fdids=self.fdids, fckeys=self.fckeys)
 
     def _index(self):
         newest = {}

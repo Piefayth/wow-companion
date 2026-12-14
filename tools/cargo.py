@@ -1,6 +1,6 @@
 """cargo, contained: python -I tools/guard.py tools/cargo.py <cargo arguments>
 
-Every build and `cargo test` of ours goes through this (test_all.py does): cargo and every compiler
+Every build and `cargo test` of ours goes through this (verify.py does): cargo and every compiler
 it starts inside this process's job (tools/guard.py: below-normal priority, and at most TOTAL_GB
 together), at JOBS jobs unless CARGO_BUILD_JOBS says otherwise, so a build never takes the
 machine from the player's game (three builds at every core once made the PC unusable mid-game).

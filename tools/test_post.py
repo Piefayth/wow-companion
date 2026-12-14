@@ -11,76 +11,8 @@ import random
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import luagame  # noqa: E402
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MODEL = open(os.path.join(ROOT, "addon", "WowCompanion_Market", "PostModel.lua"), encoding="utf-8").read()
-
-FAKE = r"""
-local calls, record, said, sent = {}, {}, {}, {}
-local house, ready, status, available, money, fresh = true, true, 2, 300, 1e9, true
-local busy, looking = false, false
-local STATUS = { Unknown = 0, Item = 1, Commodity = 2 }
-local ah = {}
-local function log(name, ...) calls[#calls + 1] = { name = name, args = { ... } } end
-local needs = false
-function ah.IsSellItemValid() return true end
-function ah.GetItemCommodityStatus() return status end
-function ah.GetItemKeyFromItem() return {} end
-function ah.GetItemKeyInfo() log("GetItemKeyInfo") end
-function ah.GetAvailablePostCount() return available end
-function ah.SupportsCopperValues() return true end
-function ah.CalculateCommodityDeposit(id, length, units) return 3 * units * length end
-function ah.CalculateItemDeposit(loc, length, units) return 5 * units * length end
-function ah.IsThrottledMessageSystemReady() return ready end
-function ah.PostCommodity(...) log("PostCommodity", ...) return needs end
-function ah.PostItem(...) log("PostItem", ...) return needs end
-function ah.ConfirmPostCommodity(...) log("ConfirmPostCommodity", ...) end
-function ah.ConfirmPostItem(...) log("ConfirmPostItem", ...) end
-local now = 1000
-local by, guid = nil, "copy1"
-PLAYERS = true
-local m = WC.PostModel.New({
-	players = function() return PLAYERS end,
-	trade = TRADE,
-	ah = ah, status = STATUS,
-	open = function() return house end,
-	busy = function() return busy end,
-	looking = function() return looking end,
-	find = function(item) if item == 2672 or item == "[Wing]" then return { slot = 1 }, { itemID = 2672, hyperlink = "|cff[Wing]|r", stackCount = available }, guid end end,
-	gold = function() return money end,
-	coins = function(c) return c .. "c" end,
-	now = function() return now end,
-	note = function(ev, t) t.ev = ev t.at = now record[#record + 1] = t return t end,
-	serial = function() return #record + 1 end,
-	-- the item's own look, by its place in the bags (Sell reads the same): where it was asked for kept
-	fresh = function(id, loc)
-		FRESH_AT = loc
-		if fresh then return { full = true, at = now, rows = { { each = 69, units = 40 }, { each = 80, units = 5, mine = true } } } end
-	end,
-	look = function(id, fn, loc) LOOK_AT = loc log("look", id) end,
-	say = function(text) said[#said + 1] = text end,
-	send = function(msg, ...) sent[#sent + 1] = { msg, ... } end,
-	owned = function() log("owned") end,
-	lengths = function() return { "2 h", "8 h", "24 h" } end,
-	warning = function() return "Maintenance soon." end,
-	error = function() return "Posting failed." end,
-})
-local S = {}
-function S.set(k, v)
-	if k == "guid" then guid = v elseif k == "house" then house = v elseif k == "ready" then ready = v elseif k == "status" then status = v
-	elseif k == "available" then available = v elseif k == "money" then money = v elseif k == "fresh" then fresh = v
-	elseif k == "needs" then needs = v elseif k == "by" then by = v
-	elseif k == "busy" then busy = v elseif k == "looking" then looking = v end
-end
-function S.tick(dt) now = now + dt end
-S.m, S.calls, S.record, S.said, S.sent = m, calls, record, said, sent
-function S.press(item, units, each, length, quiet, bid) m.Press(item, units, each, length, quiet, bid, by) end
-function S.can(item, units, each, length, bid) local ok, why = m.Can(item, units, each, length, bid) return ok, why end
-function S.event(e, a, b) return m.Event(e, a, b) end
-function S.outstanding() return m.post and m.post.state or nil end
-return S
-"""
+from harness_reads import post_world
 
 RANK = {"sent": 1, "warned": 2, "confirmed": 3, "withdrawn": 5, "created": 5, "failed": 5, "closed": 5}
 POSTS = ("PostItem", "PostCommodity")
@@ -93,14 +25,6 @@ EVENTS = ["AUCTION_HOUSE_AUCTION_CREATED", "AUCTION_HOUSE_POST_WARNING", "AUCTIO
           "AUCTION_HOUSE_CLOSED"]
 
 failures = []
-
-
-def fresh_world(lua=None):
-    if lua is None:
-        lua = luagame.runtime()
-        lua.execute("WC = {}")
-    lua.execute(MODEL)
-    return lua, lua.execute(FAKE)
 
 
 def names(S, since=0):
@@ -125,27 +49,27 @@ def failed(S):
 def scenarios():
     # the post reads the item's own look, by where it is in the bags (Sell's rows read the same one: a
     # look of the bare ID beside Sell's made every post ask again, "Press again to post", 2026-12-06)
-    lua, S = fresh_world()
+    lua, S = post_world()
     S.press(2672, 20, 124, 1)
     at = lua.globals().FRESH_AT
     check("the post's look asked by the item's place in the bags", at is not None and at.slot == 1)
-    lua, S = fresh_world()
+    lua, S = post_world()
     S.set("fresh", False)
     S.press(2672, 20, 124, 1)
     at = lua.globals().LOOK_AT
     check("the post's own look asked by the item's place in the bags", at is not None and at.slot == 1)
     # an errand step's press (by 832): a refusal told to it with why; a wait is no failure; the house's
     # refusal of a post sent is told too, and the post's record names who pressed
-    _, S = fresh_world()
+    _, S = post_world()
     S.set("by", 832)
     S.press(2672, 900, 124, 1)
     check("a refused post not told to the step that pressed it: %r" % failed(S), failed(S) == [(832, "900 asked, 300 in your bags")])
-    _, S = fresh_world()
+    _, S = post_world()
     S.set("ready", False)
     S.set("by", 832)
     S.press(2672, 20, 124, 1)
     check("the throttle's wait told as a failure: %r" % failed(S), failed(S) == [])
-    _, S = fresh_world()
+    _, S = post_world()
     S.set("by", 833)
     S.press(2672, 20, 124, 1)
     S.event("AUCTION_HOUSE_POST_ERROR")
@@ -155,7 +79,7 @@ def scenarios():
               for i in range(1, len(S.record) + 1)))
 
     # a silent server: the house never answers; every later press sends nothing
-    _, S = fresh_world()
+    _, S = post_world()
     for _ in range(6):
         S.press(2672, 20, 124, 1)
         S.tick(10)
@@ -172,7 +96,7 @@ def scenarios():
     # a quiet press (the page it is pressed on says its states): nothing in chat, the same post, and
     # what the page reads: the post outstanding, the one ended last with the house's words, a press
     # that sent nothing with why; the bus says each change
-    _, S = fresh_world()
+    _, S = post_world()
     S.press(2672, 20, 124, 1, True)
     check("quiet: the post is sent", names(S).count("PostCommodity") == 1)
     check("quiet: nothing said", len(S.said) == 0)
@@ -190,7 +114,7 @@ def scenarios():
     check("a press that is not quiet is said again", len(S.said) > 0)
 
     # a warning: waits for the same press; another press does not confirm
-    _, S = fresh_world()
+    _, S = post_world()
     S.set("needs", True)
     S.press(2672, 20, 124, 1)
     S.event("AUCTION_HOUSE_POST_WARNING")
@@ -208,7 +132,7 @@ def scenarios():
     check("warning: one posted record", len(posted) == 1 and posted[0].auction == 555 and posted[0].units == 20)
 
     # a post is the player's press, or nothing: outside one (Core's gate) nothing is sent, whatever called it
-    lua, S = fresh_world()
+    lua, S = post_world()
     lua.execute("PLAYERS = false")
     S.press(2672, 20, 124, 1)
     check("no press of the player's: nothing posted", not any(n in POSTS for n in names(S)) and S.outstanding() is None)
@@ -219,7 +143,7 @@ def scenarios():
     # recorded on the post and the auction made; the house's warning is answered with the same bid, and
     # the same post with another bid is another post; over the buyout, under 1c, or on what sells by
     # quantity, nothing is sent
-    _, S = fresh_world()
+    _, S = post_world()
     S.set("status", 1)
     S.set("available", 1)
     S.set("needs", True)
@@ -234,7 +158,7 @@ def scenarios():
     S.event("AUCTION_HOUSE_AUCTION_CREATED", 9)
     posted = [S.record[i] for i in range(1, len(S.record) + 1) if S.record[i].ev == "posted"]
     check("a starting bid: recorded on the auction made", len(posted) == 1 and posted[0].bid == 120 and posted[0].each == 500)
-    _, S = fresh_world()
+    _, S = post_world()
     S.set("status", 1)
     S.set("available", 1)
     for bid, what in ((501, "over the buyout"), (500, "at the buyout (Blizzard's sell frame refuses a buyout no more than the bid)"),
@@ -246,7 +170,7 @@ def scenarios():
     S.set("available", 3)
     S.press(2672, 3, 500, 2, False, 120)
     assert "PostItem" not in names(S)
-    _, S = fresh_world()
+    _, S = post_world()
     check("what sells by quantity takes no starting bid", tuple(S.can(2672, 20, 124, 1, 100)) == (False, "No bid"))
     S.press(2672, 20, 124, 1, False, 100)
     check("and nothing is sent", "PostCommodity" not in names(S))
@@ -255,7 +179,7 @@ def scenarios():
     check("no bid: a commodity posts as before", len(post) == 1)
     for field, value in (("guid", "copy2"), ("ready", False), ("money", 0), ("fresh", False),
                          ("status", 2), ("available", 2), ("busy", True)):
-        _, S = fresh_world()
+        _, S = post_world()
         S.set("status", 1)
         S.set("available", 1)
         S.set("needs", True)
@@ -264,7 +188,7 @@ def scenarios():
         S.set(field, value)
         S.press(2672, 1, 500, 2)
         assert not any(c in CONFIRMS for c in names(S)) and S.outstanding() is None, field
-    _, S = fresh_world()
+    _, S = post_world()
     for aid in (12, 13):
         S.press(2672, 1, 500, 2)
         if aid == 13:
@@ -274,7 +198,7 @@ def scenarios():
     assert [r.auction for r in S.record.values() if r.ev == "posted"] == [12, 13]
 
     # the throttle not ready: nothing sent until it is and the player presses again
-    _, S = fresh_world()
+    _, S = post_world()
     S.set("ready", False)
     S.press(2672, 20, 124, 1)
     check("throttle: nothing sent", "PostCommodity" not in names(S))
@@ -285,7 +209,7 @@ def scenarios():
     check("throttle: the next press posts", names(S).count("PostCommodity") == 1)
 
     # the facts of the game refuse; the price never does
-    _, S = fresh_world()
+    _, S = post_world()
     S.set("status", 0)
     S.press(2672, 20, 124, 1)
     check("unknown status: nothing sent, its info asked",
@@ -307,7 +231,7 @@ ACTIONS = ["press", "press", "press_other", "event", "event", "event", "ready", 
 
 
 def schedule(rng):
-    _, S = fresh_world()
+    _, S = post_world()
     S.set("status", rng.choice([1, 2]))
     throttle_ready = True
     for step in range(rng.randint(1, 60)):

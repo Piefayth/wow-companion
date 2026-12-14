@@ -24,7 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
 from harness_counter import ROOT  # noqa: E402
 from harness_mail import load  # noqa: E402
-import test_errand_kinds  # noqa: E402
+from harness_errands import KIND_GAME, load_errands  # noqa: E402
 
 
 WALK = r"""
@@ -717,8 +717,8 @@ do
 	-- (a thing that leaves is no selection of the mouse's: the new one clicked)
 	key,chart="many",nil
 	tool.chosen=key; tool:Draw()
-	assert(dock:GetHeight()<=tool.body:GetHeight()/2 and dock.child:GetHeight()>dock:GetHeight())
-	dock.GetVerticalScrollRange=function() return dock.child:GetHeight()-dock:GetHeight() end
+	assert(dock:GetHeight()<=tool.body:GetHeight()/2 and dock:GetScrollChild():GetHeight()>dock:GetHeight())
+	dock.GetVerticalScrollRange=function() return dock:GetScrollChild():GetHeight()-dock:GetHeight() end
 	dock.scripts.OnMouseWheel(dock,-1)
 	assert(dock:GetVerticalScroll()>0,"the dock does not scroll")
 	-- a press begun on a verb for one thing does nothing once the panel is another's, or its terms changed
@@ -840,8 +840,8 @@ def main():
     # real Mail.lua: after our own Send succeeds, draft.kept is set so the Send door reads "none"
     # while draft.to still remembers the recipient for the next mail's To field
     ml = luagame.runtime()
-    ml.execute(test_errand_kinds.GAME)
-    test_errand_kinds.load_errands(ml)
+    ml.execute(KIND_GAME)
+    load_errands(ml)
     ml.execute("for _, m in ipairs(MODULES) do if m.Enable then m:Enable() end end")
     ml.execute(r"""
         local events

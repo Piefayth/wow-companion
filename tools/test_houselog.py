@@ -1,5 +1,5 @@
 """Market's recorder of the house's messages (addon/WowCompanion_Market/HouseLog.lua; python -I tools/guard.py
-tools/test_houselog.py, needs lupa), on test_market_scan.py's stand-in of the game with Market.lua's real
+tools/test_houselog.py, needs lupa), on the shared scan stand-in of the game with Market.lua's real
 scan: a scan sent into a throttle that drops it is kept with the throttle's word and no answer; a scan
 and a look sent and answered are kept with their answers (a look's of its own item alone, and of the
 latest send of its kind: one unanswered before it is retired, its answer none); the scan is
@@ -9,26 +9,13 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import luagame  # noqa: E402
-from test_market_scan import ROOT, STANDIN  # noqa: E402
+from harness_reads import ROOT, scan_world
 
 MARKET = os.path.join(ROOT, "addon", "WowCompanion_Market")
 
-# every frame its own handler, each event fired to all (the stand-in's one shared frame held only the last)
-FRAMES = r"""
-HANDLERS, CLOCKT, READY = {}, 100, true
+THROTTLE = r"""
+CLOCKT, READY = 100, true
 GetTime = function() return CLOCKT end
-UnitName = function() return "Tester" end
-geterrorhandler = function() return error end
-CreateFrame = function()
-	local fr = {}
-	function fr:RegisterEvent() end
-	function fr:SetScript(_, fn) HANDLERS[#HANDLERS + 1] = fn end
-	return fr
-end
-function FIRE(event, ...)
-	for _, fn in ipairs(HANDLERS) do fn(nil, event, ...) end
-end
 C_AuctionHouse.IsThrottledMessageSystemReady = function() return READY end
 -- the game's throttle says it sent each message, inside the call
 C_AuctionHouse.ReplicateItems = function() FIRE("AUCTION_HOUSE_THROTTLED_MESSAGE_SENT") end
@@ -105,9 +92,8 @@ return out
 
 
 def main():
-    lua = luagame.runtime(unpack_returned_tuples=False)
-    lua.execute(STANDIN)
-    lua.execute(FRAMES)
+    lua = scan_world(unpack_returned_tuples=False)
+    lua.execute(THROTTLE)
     for name in ("HouseLog.lua", "Market.lua"):
         lua.execute(open(os.path.join(MARKET, name), encoding="utf-8").read())
     r = lua.execute(CHECK)

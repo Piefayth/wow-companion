@@ -13,7 +13,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import luagame  # noqa: E402
-from test_harvest import collector, harvest
+import harvest
 import harness_checklist as tc  # noqa: E402
 
 ROOT = os.path.join(HERE, "..")
@@ -32,7 +32,7 @@ function HAND(rec, written) for _, fn in ipairs(fns) do fn(rec, written) end end
 
 
 def epoch():
-    lua = collector()
+    lua = tc.collector()
     lua.execute("""
         local H = Harvest
         local live = {}

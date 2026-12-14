@@ -31,6 +31,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import game  # noqa: E402
+import guard  # noqa: E402
 
 HOME = os.path.join(os.environ.get("LOCALAPPDATA", "."), "wow-companion")
 UA = {"User-Agent": "wow-companion gamedata"}
@@ -84,13 +85,12 @@ def table(name, locale=None):
     BUILD = BUILD or game_build()
     folder = os.path.join(HOME, "gamedata", BUILD)
     path = os.path.join(folder, name + ("." + locale if locale else "") + ".csv")
-    if not os.path.exists(path):
-        os.makedirs(folder, exist_ok=True)
-        data = get("https://wago.tools/db2/%s/csv?product=wowf&build=%s%s" % (name, BUILD, "&locale=" + locale if locale else ""))
-        if not data.startswith(b"ID") and b"," not in data[:200]:
-            sys.exit("wago.tools has no %s for build %s" % (name, BUILD))
-        open(path + ".part", "wb").write(data)
-        os.replace(path + ".part", path)
+    with guard.produce(path) as stage:
+        if stage is not None:
+            data = get("https://wago.tools/db2/%s/csv?product=wowf&build=%s%s" % (name, BUILD, "&locale=" + locale if locale else ""))
+            if not data.startswith(b"ID") and b"," not in data[:200]:
+                sys.exit("wago.tools has no %s for build %s" % (name, BUILD))
+            stage.write(data)
     with open(path, encoding="utf-8", newline="") as f:
         return list(csv.DictReader(f))
 
@@ -177,10 +177,9 @@ def parse_layout(text, build):
 def dbd(name):
     """A table's definition, its text, from WoWDBDefs at DBD_COMMIT (fetched once)."""
     path = os.path.join(HOME, "gamedata", "dbd", DBD_COMMIT, name + ".dbd")
-    if not os.path.exists(path):
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        open(path + ".part", "wb").write(get(DBD % (DBD_COMMIT, name)))
-        os.replace(path + ".part", path)
+    with guard.produce(path) as stage:
+        if stage is not None:
+            stage.write(get(DBD % (DBD_COMMIT, name)))
     return open(path, encoding="utf-8").read()
 
 

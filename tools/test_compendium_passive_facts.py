@@ -10,10 +10,9 @@ if __name__ == "__main__":
     lua.execute(r"""
 local c,p=HarvestChecklist,BOOKPAGE
 local u,n,S=c.BookUI,c.BookNav,WC.Style
-p:Show();p:GetScript("OnShow")(p)
+p:Show()
 for i=1,150 do
-    for _,f in ipairs(FRAMES) do if f.scripts.OnUpdate then f.scripts.OnUpdate(f,.6) end end
-    local due=TIMERS; TIMERS={}; for _,fn in ipairs(due) do fn() end
+    TICK(0.6)
 end
 local function inRun(slot)
     for _,run in ipairs(u.runs or {}) do

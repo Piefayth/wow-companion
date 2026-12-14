@@ -3,23 +3,15 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import luagame
-import test_combat_window as combat
+import harness_window as combat
 
 
 def main():
-    lua = luagame.runtime()
-    luagame.strict(lua)
-    lua.execute(luagame.DEBUGSTACK)
-    lua.execute("START_LOCKDOWN = true\n" + combat.REAL_WINDOW_HARNESS)
+    lua = combat.combat_window(True)
 
     def load(folder, name):
         lua.execute((Path(folder) / (name + ".lua")).read_text(encoding="utf-8"))
 
-    load(combat.CORE, "Engine")
-    lua.execute(combat.POST_ENGINE_STUBS)
-    load(combat.LINK, "Link")
-    lua.execute(combat.POST_LINK_STUBS)
     lua.execute("""
         WC.Export = {Context=function() end, NoteForms=function() end}
         WC.Sandbox = {loadModules=function() end}
@@ -42,6 +34,7 @@ def main():
 TEST = r"""
 local win = WC.Companion.window()
 win:Show()
+win.convWell:SetWidth(560)
 START_FOCUS(win)
 local settings = {
     l1="PADLSHOULDER", r1="PADRSHOULDER", l2="PADLTRIGGER", r2="PADRTRIGGER",

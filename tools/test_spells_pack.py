@@ -9,6 +9,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import game
 import luagame
+import timing
 import harness_compendium
 import spells_pack as pack
 
@@ -265,7 +266,7 @@ class SpellPacks(unittest.TestCase):
         wall, slowest, total, peak, constants = load_pack(lua, folder)
         print(f"{folder.name}: {wall:.2f} ms wall, {total:.2f} ms CPU, slowest chunk {slowest:.2f} ms wall / {peak:.2f} ms CPU, "
               f"max constants {constants:,}")
-        self.assertLess(peak, 30)
+        timing.ceiling("Spell chunk CPU", peak, 30, exclusive=True)
         self.assertLess(constants, 262143)
 
     def test_real_packs(self):

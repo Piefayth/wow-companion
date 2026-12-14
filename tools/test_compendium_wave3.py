@@ -9,7 +9,6 @@ def main():
         local S, FX, L, R = c.BookStore, c.BookIndex, c.BookListModel, c.Game
         c.Read()
         BOOKPAGE:Show()
-        BOOKPAGE:GetScript("OnShow")(BOOKPAGE)
         local function settle()
             for i=1,5000 do
                 TICK(1/60, true)

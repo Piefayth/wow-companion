@@ -9,8 +9,7 @@ from harness_counter import BAGS, CORE, GAME
 
 
 def main():
-    lua = luagame.runtime()
-    luagame.strict(lua)
+    lua = luagame.ui()
     lua.execute(GAME)
     lua.execute((Path(CORE).parent / "WowCompanion_Market" / "ReadModel.lua").read_text(encoding="utf8"))
     lua.execute("""

@@ -21,82 +21,10 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
-import test_post  # noqa: E402
+from harness_reads import post_world  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-FILE = os.path.join(ROOT, "addon", "WowCompanion_Errands", "Errands.lua")
-
-GAME = r"""
-EVENTS, SCRIPTS, HEARS, MODULES = {}, {}, {}, {}
-date = date or os.date
-function CreateFrame()
-	local scripts = next(SCRIPTS) and {} or SCRIPTS
-	return {
-		Hide = function() end, Show = function() end,
-		RegisterEvent = function(_, ev) EVENTS[ev] = true end,
-		SetScript = function(_, k, f) scripts[k] = f end,
-	}
-end
-WowCompanionErrandsDB = {}
-SENT = {}
-NPC, MAP, LEVEL, HERE = 0, 1, 10, { 1, 0, 0 }
-LISTINGS = { { auction = 900, id = 26, status = "active" } }
-GONE = { [800] = "cancelled", [803] = "expired", [804] = "unlisted" }
-WC = {
-	Saved = function(_, name) _G[name] = _G[name] or {} end,
-	Module = function()
-		local m = { Event = function(_, ev, fn) HEARS[ev] = fn end, On = function(_, msg, fn) HEARS[msg] = fn end }
-		MODULES[#MODULES + 1] = m
-		return m
-	end,
-	Send = function(msg) SENT[msg] = (SENT[msg] or 0) + 1 end,
-	Export = { Section = function(_, fn) EXPORT = fn end },
-	-- the player's listings as the house last sent them, and how each listing that left did (Trade.Gone)
-	Trade = { Listings = function() return LISTINGS end, Gone = function(auction) return GONE[auction] end },
-	Say = function() end,
-	Safely = function(_, f) return f() end,
-	Market = { Latest = function() return nil end, Open = function() return nil end },
-	Provide = function() end,
-	Use = function(cap)
-		if cap == "nav" then
-			return {
-				here = function() return HERE[1], HERE[2], HERE[3] end,
-				world = function(map, x, y) return map, x, y end,
-			}
-		end
-	end,
-}
-C_Timer = { After = function() end }
-function UnitFullName() return "Tester", "Realm" end
-function GetNormalizedRealmName() return "Realm" end
-function UnitGUID(unit) if unit == "npc" and NPC > 0 then return "Creature-0-0-0-0-" .. NPC .. "-0" end end
-function UnitLevel() return LEVEL end
-function UnitFactionGroup() return "Horde" end
-function GetProfessions() return 1, nil, 2, 3, 4 end
-function GetProfessionInfo(i) return ({"Skinning", "Cooking", "First Aid", "Fishing"})[i], nil, 50, 300 end
-function InCombatLockdown() return false end
-function GetTime() return 0 end
-function tContains(t, v) for _, x in ipairs(t) do if x == v then return true end end end
-function strsplit(sep, s)
-	local out = {}
-	for part in (s .. sep):gmatch("(.-)" .. sep:gsub("%-", "%%-")) do out[#out + 1] = part end
-	return unpack(out)
-end
-time = os.time
-NUM_BAG_SLOTS = 0
-GetInventoryItemID = function() end
-C_Item = { GetItemInfoInstant = function(id) return id < 100000 and id or nil end, GetItemCount = function() return 0 end }
-C_Map = {
-	GetMapInfo = function(id) if id < 5000 then return { name = "map " .. id, parentMapID = 0 } end end,
-	GetBestMapForUnit = function() return MAP end,
-}
-C_TradeSkillUI = { GetTradeSkillDisplayName = function() return "?" end }
-C_QuestLog = { IsQuestFlaggedCompleted = function() return false end, GetLogIndexForQuestID = function() end, IsComplete = function() return false end }
-C_Spell = { GetSpellInfo = function(id) return id < 100000 and {} or nil end }
-C_SpellBook = { IsSpellKnown = function() return false end }
-Enum = { SpellBookSpellBank = { Player = 0 } }
-C_CurrencyInfo = { GetCurrencyInfo = function(id) if id < 5000 then return { quantity = 0 } end end }
-"""
+from harness_errands import KIND_GAME, load_errands
 
 # each kind: a wrong shape (refused with words naming the kind) and a right one not yet true
 CASES = {
@@ -118,18 +46,9 @@ CASES = {
 }
 
 
-def load_errands(lua):
-    for name in ("LiveValue", "Aim"):
-        with open(os.path.join(ROOT, "addon", "WowCompanion", name + ".lua"), encoding="utf-8") as source:
-            lua.execute(source.read())
-    for file in (FILE, os.path.join(os.path.dirname(FILE), "Route.lua")):
-        with open(file, encoding="utf-8") as source:
-            lua.execute(source.read())
-
-
 def main():
     lua = luagame.runtime()
-    lua.execute(GAME)
+    lua.execute(KIND_GAME)
     lua.execute("""
         local use = WC.Use
         WC.Use = function(cap)
@@ -317,7 +236,7 @@ WC.Say = say
     """)
 
     # Deliver the real post model's bus messages to Errands, including unassigned receipts.
-    _, seller = test_post.fresh_world(lua)
+    _, seller = post_world(lua)
     lua.globals().seller = seller
     lua.execute("""
         local E = WC.Errands

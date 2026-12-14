@@ -1,5 +1,5 @@
 """Replay actual transcript frames, measuring what moves relative to the viewport."""
-from test_transcript_live import window
+from harness_window import window
 
 
 CASE = r"""
@@ -17,7 +17,7 @@ function s:UpdateScrollChildRect()
     local now=self:GetVerticalScrollRange()
     if now~=rangeBefore then
         rangeBefore=now
-        self:OnScrollRangeChanged(0,now)
+        TRIGGER(self,"OnScrollRangeChanged",0,now)
     end
 end
 local coverage=watchViewport(t)
@@ -259,7 +259,7 @@ assert(not live.drawer)
 -- WoW reports the new viewport before OnSizeChanged. An unchanged
 -- scroll position still belongs to the previous bottom.
 s:SetHeight(s:GetHeight()-32)
-s:OnSizeChanged()
+TRIGGER(s,"OnSizeChanged")
 frame(.2)
 check("smaller viewport",pos,s:GetVerticalScrollRange())
 -- A stale native range must never pull the last backing above the viewport.
@@ -278,17 +278,17 @@ check("bounded range",pos,t.height+WC.Transcript.HALF_GAP-s:GetHeight())
 -- A delayed range event can land after the animation, without a new
 -- message or an OnSizeChanged. No extra input should be necessary.
 function s:GetVerticalScrollRange() return range(self)+31 end
-s:OnScrollRangeChanged(0,s:GetVerticalScrollRange())
+TRIGGER(s,"OnScrollRangeChanged",0,s:GetVerticalScrollRange())
 frame(1/60)
 check("late range",pos,t.height+WC.Transcript.HALF_GAP-s:GetHeight())
 -- User input ends follow even across a resize and another revision.
 s:SetVerticalScroll(pos-48)
 local manual=pos
-s:OnScrollRangeChanged(0,s:GetVerticalScrollRange())
+TRIGGER(s,"OnScrollRangeChanged",0,s:GetVerticalScrollRange())
 frame(1/60)
 check("manual before late range",pos,manual)
 s:SetHeight(s:GetHeight()-18)
-s:OnSizeChanged()
+TRIGGER(s,"OnSizeChanged")
 draft(("words "):rep(250))
 frame(.3)
 check("manual scroll",pos,manual)
@@ -315,7 +315,7 @@ check("clamped fold",pos,s:GetVerticalScrollRange())
 for _,height in ipairs({55,180,600}) do
     t:Clear()
     s:SetHeight(height)
-    s:OnSizeChanged()
+    TRIGGER(s,"OnSizeChanged")
     for _,who in ipairs({"error","you","error","game","claude","you"}) do
         local h=t.height
         t:Add({who=who,text=("wrap "):rep(30)})

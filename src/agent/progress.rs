@@ -325,9 +325,8 @@ mod tests {
     #[test]
     fn explicit_panel_survives_answer_prefixes_until_cleared() {
         use Progress::*;
-        let dir = stream::fixtures().join(format!("panel-round-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = draft::Panel.file(&dir, "", 42, 1);
+        let dir = &stream::fixtures().0;
+        let file = draft::Panel.file(dir, "", 42, 1);
         let mut r = Round { dir: dir.clone(), view: View { lead_job: 42, attempt: 1, ..View::default() }, ..Round::default() };
         let page = serde_json::json!({"to":"item:1"});
         file.replace_panel(Some(page.clone())).unwrap();
@@ -350,15 +349,13 @@ mod tests {
         r.reduce(Problem { quota: false });
         assert!(matches!(&r.panel, Page::Answer(Some(bytes)) if bytes.is_empty()));
         assert!(r.read_panel(false).is_none());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn explicit_edits_survive_tools_until_the_answer_takes_over() {
         use Progress::*;
-        let dir = stream::fixtures().join(format!("chat-round-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let put = |s: &str, append| draft::Chat.file(&dir, "", 42, 1).chat(Some(&mut s.as_bytes()), append).unwrap();
+        let dir = &stream::fixtures().0;
+        let put = |s: &str, append| draft::Chat.file(dir, "", 42, 1).chat(Some(&mut s.as_bytes()), append).unwrap();
         let round = || Round { dir: dir.clone(), view: View { lead_job: 42, attempt: 1, ..View::default() }, ..Round::default() };
         let mut r = round();
         put("one", false);
@@ -392,7 +389,6 @@ mod tests {
         r.reduce(Problem { quota: false });
         r.reduce(Poll);
         assert!(r.view.preview.is_empty());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

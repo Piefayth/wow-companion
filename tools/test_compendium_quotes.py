@@ -10,20 +10,14 @@ import harness_compendium as window
 
 
 def world():
-    # The widget fixture normally drops bus registrations. Retain this tab's actual handlers.
-    game = window.GAME
-    try:
-        window.GAME += """
+    lua, _ = window.setup(17, plant=True, before_load="""
         EVENTS={}
         local module=WC.Module
         WC.Module=function(name,...)
             if name=="Compendium" then return {On=function(_,msg,fn) EVENTS[msg]=fn end} end
             return module(name,...)
         end
-        """
-        lua, _ = window.setup(17, plant=True)
-    finally:
-        window.GAME = game
+    """)
     lua.execute(r"""
 C,p=HarvestChecklist,BOOKPAGE
 u,n,MK=C.BookUI,C.BookNav,C.BookMarket
@@ -32,7 +26,7 @@ WC.Market.Open=function() return HOUSE end
 WC.Trade={LookItem=function(id,done) pending[#pending+1]={id=id, house=HOUSE, done=done} end}
 WC.Market.Series=function(h,id) return h=="Horde" and id==102 and archived or {} end
 WC.Companion.CanOpen=function(to) return to=="buy" end
-p:Show(); p:GetScript("OnShow")(p)
+p:Show()
 function item(id) u.push(C.BookPlaces.thing("item:"..id)) end
 function row(key)
     for i,r in ipairs(u.items) do if r.key==key then return r,u.slots[i] end end

@@ -20,10 +20,9 @@ WC.Pointed = function(frames)
         for _,frame in pairs(frames) do if frame==pointed then return pointed end end
     end
 end
-p:Show(); p:GetScript("OnShow")(p); C.BookMode(1)
+p:Show(); C.BookMode(1)
 for i=1,100 do
-    for _,f in ipairs(FRAMES) do if f.scripts.OnUpdate then f.scripts.OnUpdate(f,0.6) end end
-    local due=TIMERS; TIMERS={}; for _,fn in ipairs(due) do fn() end
+    TICK(0.6)
 end
 -- the lamp (b.isLit) is the controller's cursor or the thing the mouse selected (its preview's); every
 -- row has the faint hover light (Style.RowHover) (the player, 2026-12-08: a thing is selected by a

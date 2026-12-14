@@ -784,8 +784,7 @@ local function frames(n)
 end
 Cl.Ids = function(kind) return IDS[kind] or {} end
 C.Read()
-BOOKPAGE.shown = true
-BOOKPAGE.scripts.OnShow(BOOKPAGE)
+BOOKPAGE:Show()
 for _ = 1, 4000 do
 	frames(1)
 	if C.BookIndex.claimsDone and C.Ready() then break end

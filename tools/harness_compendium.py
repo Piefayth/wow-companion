@@ -1,8 +1,7 @@
 """Shared Compendium UI stand-in harness (setup(), GAME, SECRETS, CLAIMS, journal(), planted())."""
-import os
 from pathlib import Path
+import os
 import random
-import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -22,225 +21,11 @@ MAP, W, H = 7, 380.0, 260.0
 SAMPLE, WEST = 1600 / 3 / 64, 0.2
 
 GAME = r"""
-SHOWN, FRAMES, TIMERS, BUILT = {}, {}, {}, false
--- the frames that ever had an OnUpdate, in the order made (a frame's scripts table notes it): a frame
--- of the game (TICK) walks these, not every frame and region made
-local UPDATERS, MADE, OWNER = {}, {}, {}
-local Scripts = { __newindex = function(t, k, v)
-	rawset(t, k, v)
-	local f = OWNER[t]
-	if k ~= "OnUpdate" or v == nil or not f or UPDATERS[f] then return end
-	UPDATERS[f] = true
-	local n, at = MADE[f], #UPDATERS + 1
-	while at > 1 and MADE[UPDATERS[at - 1]] > n do at = at - 1 end
-	table.insert(UPDATERS, at, f)
-end }
-local Region = {}
-local function region(parent)
-	local scripts = setmetatable({}, Scripts)
-	local r = setmetatable({ parent = parent, w = 400, h = 300, text = "", shown = true, scripts = scripts }, Region)
-	FRAMES[#FRAMES + 1] = r
-	MADE[r], OWNER[scripts] = #FRAMES, r
-	return r
-end
--- where a frame was made among FRAMES
-function MADEAT(f) return MADE[f] end
--- a frame of the game: each frame's OnUpdate (dt), in the order the frames were made (one made or
--- given its OnUpdate during the walk run in it when it comes after the one running), then (TICK) the
--- timers due. shown: only frames shown (their own shown, as a test's loop asked f:IsShown())
-function TICK(dt, shown)
-	UPDATE(dt, shown)
-	local due = TIMERS
-	TIMERS = {}
-	for _, fn in ipairs(due) do fn() end
-end
-function UPDATE(dt, shown)
-	local i, last = 1, 0
-	while UPDATERS[i] do
-		local f = UPDATERS[i]
-		if MADE[f] > last then
-			last = MADE[f]
-			local u = f.scripts.OnUpdate
-			if u and (not shown or f.shown) then u(f, dt) end
-		end
-		i = i + 1
-	end
-end
-local PARTS = {}
-local function part(s, name)
-	local p = PARTS[s]
-	if not p then p = {} PARTS[s] = p end
-	local r = p[name]
-	if not r then r = region(s) p[name] = r end
-	return r
-end
-local methods = {
-	GetWidth = function(s) return s.w end, GetHeight = function(s) return s.h end,
-	SetWidth = function(s, w) s.w = w end, SetHeight = function(s, h) s.h = h end,
-	SetSize = function(s, w, h) s.w, s.h = w, h end,
-	GetFrameLevel = function(s) return s.level or (s.parent and s.parent:GetFrameLevel()+1) or 1 end,
-	SetFrameLevel = function(s,level) s.level=level end,
-	GetFrameStrata = function() return "MEDIUM" end,
-	GetRect = function(s) return s:GetLeft(), s:GetBottom(), s:GetWidth(), s:GetHeight() end, GetEffectiveScale = function() return 1 end,
-	SetAttribute = function(s, k, v) s.attrs = s.attrs or {} s.attrs[k] = v end,
-	GetAttribute = function(s, k) return s.attrs and s.attrs[k] end,
-	GetVerticalScroll = function() return 0 end, GetVerticalScrollRange = function() return 0 end,
-	-- a font string's height: 12 a line, its words wrapped at its width when it wraps (none when it
-	-- has no words); other regions 12
-	GetStringHeight = function(s)
-		if not s.fontString then return 12 end
-		local u = s:GetUnboundedStringWidth()
-		if u == 0 then return 0 end
-		local lines = (not s.nowrap and (s.w or 0) > 0) and math.ceil(u / s.w) or 1
-		if (s.maxLines or 0) > 0 then lines = math.min(lines, s.maxLines) end
-		return lines * 12
-	end,
-	SetMaxLines = function(s, n) s.maxLines = n end,
-	GetFont = function(s) return "font", 12 end,
-	-- a font string's drawn width: its words' own, cut at the width it was given (none: never cut);
-	-- other regions 50
-	GetStringWidth = function(s)
-		if not s.fontString then return 50 end
-		local u = s:GetUnboundedStringWidth()
-		return (s.w or 0) > 0 and math.min(u, s.w) or u
-	end,
-	GetUnboundedStringWidth = function(s) return s:GetUnboundedStringWidthForText(s.text) end,
-	-- a line's own width, 6 a letter (colour codes and a letter's UTF-8 tail bytes none; a texture in
-	-- the text, |Tpath:height:width:x|t, its own width and offset, as the game draws it: a coin)
-	GetUnboundedStringWidthForText = function(_, text)
-		local textures = 0
-		local words = tostring(text or ""):gsub("|T[^|]*|t", function(t)
-			local h, w, x = t:match("^|T[^:]*:(%d*):?(%d*):?(%-?%d*)")
-			h, w, x = tonumber(h) or 0, tonumber(w) or 0, tonumber(x) or 0
-			textures = textures + (w > 0 and w or h) + x
-			return ""
-		end)
-		return #(words:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("[\128-\191]", "")) * 6 + textures
-	end,
-	GetText = function(s) return s.text end,
-	SetText = function(s, t)
-		s.text = t
-		if type(t) == "string" and t ~= "" then SHOWN[#SHOWN + 1] = t end
-		-- (a test's watch of the words set: book_replay's waits, without walking every frame a frame)
-		if TEXTED then TEXTED(s, t) end
-	end,
-	GetTextColor = function() return 1, 1, 1 end,
-	SetWordWrap = function(s, on) s.nowrap = not on end,
-	SetFontObject = function(s, font) s.font = font end,
-	SetAlpha = function(s, a) s.alpha = a end,
-	GetTop = function() return 300 end, GetBottom = function() return 0 end, GetLeft = function() return 0 end,
-	IsVisible = function(s) local f = s while f do if not f.shown then return false end f = f.parent end return true end,
-	IsShown = function(s) return s.shown end,
-	Show = function(s) s.shown = true end, Hide = function(s) s.shown = false end,
-	SetShown = function(s, v) s.shown = v and true or false end,
-	IsMouseOver = function() return false end,
-	SetClipsChildren = function(s, on) s.clips = on end,
-	SetDesaturated = function(s, on) s.desat = on and true or false end,
-	SetAtlas = function(s, name) s.atlas = name end,
-	SetColorTexture = function(s, r, g, b, a) s.atlas, s.texture, s.colour = nil, nil, { r, g, b, a } end,
-	SetTexture = function(s, file) s.atlas, s.texture = nil, file end,
-	SetPoint = function(s, point, rel, _, x, y)
-		-- every point's offset, however it is given ((point, x, y) or (point, frame, point, x, y))
-		local px, py = x, y
-		if type(rel) == "number" then px, py = rel, _ end
-		s.pts = s.pts or {}
-		s.pts[point] = { px or 0, py or 0 }
-		if type(rel) == "table" then s.anchor = rel end
-		if point == "TOPRIGHT" and type(rel) == "number" then s.rx, s.ry = rel, _ end
-		if point == "CENTER" and type(x) == "number" then s.cx, s.cy = x, y end
-		if point == "TOPLEFT" and type(x) == "number" then s.ox, s.oy = x, y end
-	end,
-	ClearAllPoints = function(s) s.pts = nil end,
-	AddLine = function(_, t) if type(t) == "string" and t ~= "" then SHOWN[#SHOWN + 1] = t end end,
-	GetParent = function(s) return s.parent end, SetParent = function(s, p) s.parent = p end,
-	CreateTexture = function(s) return region(s) end,
-	CreateFontString = function(s, n, layer, font)
-		if n ~= nil and type(n) ~= "string" then error("bad argument #1 to 'CreateFontString' (string expected, got " .. type(n) .. ")", 2) end
-		if layer ~= nil and type(layer) ~= "string" then error("bad argument #2 to 'CreateFontString' (string expected, got " .. type(layer) .. ")", 2) end
-		if font ~= nil and type(font) ~= "string" then error("bad argument #3 to 'CreateFontString' (string expected, got " .. type(font) .. ")", 2) end
-		local f = region(s)
-		f.font, f.fontString, f.w = font, true, 0
-		return f
-	end,
-	CreateLine = function(s) local l = region(s) l.line = true return l end,
-	SetVertexColor = function(s, r, g, b, a) s.colour = { r, g, b, a } end,
-	CreateAnimationGroup = function(s) return region(s) end, CreateAnimation = function(s) return region(s) end,
-	-- a button's own parts, one each, as the game's (a new region at each ask made a row's every
-	-- paint a frame: 28,000 in a world, which every walk of FRAMES then went through)
-	GetNormalTexture = function(s) return part(s, "normal") end, GetPushedTexture = function(s) return part(s, "pushed") end,
-	GetHighlightTexture = function(s) return part(s, "highlight") end, GetDisabledTexture = function(s) return part(s, "disabled") end,
-	GetFontString = function(s) return part(s, "text") end,
-	IsEnabled = function() return true end,
-	SetScript = function(s, k, fn) s.scripts[k] = fn end,
-	GetScript = function(s, k) return s.scripts[k] end,
-	HookScript = function(s, k, fn)
-		local was = s.scripts[k]
-		s.scripts[k] = function(...)
-			if was then was(...) end
-			fn(...)
-		end
-	end,
-}
--- a secret value handed to a frame (text, texture, rotation...) is one the addon never turned
--- into unknown (Game.lua's job): kept, and failed by the test (LEAKS)
-LEAKS = {}
-local rawtype, getmetatable, select = type, getmetatable, select
-local function leak(k, a, b, ...)
-	-- (none to leak until SECRETS has made one: a world that hides nothing makes none)
-	if not SECRET_MADE then return end
-	if rawtype(a) == "table" and getmetatable(a) == SECRET_MT then LEAKS[#LEAKS + 1] = k end
-	if rawtype(b) == "table" and getmetatable(b) == SECRET_MT then LEAKS[#LEAKS + 1] = k end
-	for i = 1, select("#", ...) do
-		local v = (select(i, ...))
-		if rawtype(v) == "table" and getmetatable(v) == SECRET_MT then LEAKS[#LEAKS + 1] = k end
-	end
-end
-for k, fn in pairs(methods) do
-	if k:match("^Set") or k == "AddLine" then
-		methods[k] = function(s, ...)
-			leak(k, ...)
-			return fn(s, ...)
-		end
-	end
-end
--- the events a frame hears, kept: a test delivers one to its hearers alone
-methods.RegisterEvent = function(s, e) s.events = s.events or {} s.events[e] = true end
--- a method of the game's bare widgets (luagame.strict's Widget) this does not keep is a no-op that
--- still checks for leaked secrets, made once a name and kept with the methods (a closure made at each
--- call was garbage the game's own C methods never make, and the collector's work it caused landed in
--- the frames timed); a name no frame has reads nil, so a misspelt method fails as in the game. The
--- methods are the frames' __index itself: a function there was a call at every method a frame was asked
-setmetatable(methods, { __index = function(_, k)
-	if type(k) == "string" and Widget(k) then
-		local noop = function(_, ...) leak(k, ...) end
-		rawset(methods, k, noop)
-		return noop
-	end
-end })
-Region.__index = methods
-function CreateFrame(kind, name, parent)
-	assert(not (BUILT and parent), "a frame made with a parent once the tab is built")
-	local f = region(parent)
-	f.kind = kind
-	if name then _G[name] = f end
-	return f
-end
-function CreateFont(name) local f = region() _G[name] = f return f end
-for _, font in ipairs({ "GameFontHighlight", "GameFontHighlightSmall", "GameFontNormal", "GameFontNormalSmall",
-	"GameFontNormalLarge", "ChatFontNormal", "GameFontDisableSmall", "GameFontHighlightMed2", "GameFontHighlightLarge" }) do
-	_G[font] = region()
-end
-GameTooltip = region()
-function GameTooltip:SetOwner(owner) self.owner = owner end
-function GameTooltip:IsOwned(owner) return self.owner == owner end
-UIParent = region()
-C_Timer ={ After = function(_, fn) TIMERS[#TIMERS + 1] = fn end }
+BUILT = false
 date = os.date
 NOW = 0
 GetServerTime = function() return NOW end
--- the clock moves 1.5 ms a reading: a job of a few milliseconds a frame (the Compendium's places)
--- runs over several frames as in the game, never all in the frame that draws (the critique's
--- third round: a stand-in that solved every place at once hid a queue that stalled the list)
+-- Virtual profiler time advances by 0.01 ms per read.
 CLOCK = 0
 debugprofilestop = function() CLOCK = CLOCK + 0.01 return CLOCK end
 -- the game's seconds: the clock's (book_replay makes CLOCK the wall's own, a function)
@@ -588,8 +373,6 @@ def planted(lua, M):
     return ["\n".join(lines)], 1000 + len(recs) + 10
 
 
-
-
 # Loot's tallies as the Compendium reads them (WowCompanion_Loot's LootData, WC.LootData.Mob and
 # .GroupMob): every creature its corpses, drops and skinning; an even one a group's kills too, apart
 BOOK_LOOT = r"""
@@ -669,21 +452,19 @@ C_Container.GetContainerItemID = function() return 101 end
 """
 
 
-
-
-def setup(seed, plant=False, claims=False, chunks=None, packs=False, closed=0, headless=False):
+def setup(seed, plant=False, claims=False, chunks=None, packs=False, closed=0, headless=False, before_load=""):
     """A world's game, journal and the Compendium built hidden: the Lua state, the calls it hides.
     claims: other players' records planted too (CLAIMS, as the data addon Compendium_EGLink holds
     them); chunks: the journal given (else a random one, or the planted one); packs: the real data
     addons loaded (Compendium_EGLink, Compendium_DropTables: tools/test_data_coverage.py); closed:
     that many chunks more, each a session begun and closed (a reload's: tools/test_map_look.py)."""
     rnd = random.Random(seed)
-    lua = luagame.runtime()
-    luagame.strict(lua)
+    lua = luagame.ui()
     g = lua.globals()
     g.MAP, g.CHILD, g.PARENT, g.NEIGHBOUR, g.MW, g.MH = MAP, 9, 1, 77, W, H
     g.SEED = rnd.randrange(1 << 30)
     lua.execute(GAME)
+    lua.execute(before_load)
     # a random world: half of them with some of the game's answers secret (a battleground's,
     # an instance's), and a creature's tooltip in any of the shapes the game gives
     hidden = []
@@ -692,11 +473,9 @@ def setup(seed, plant=False, claims=False, chunks=None, packs=False, closed=0, h
     g.HIDE = lua.table_from({n: True for n in hidden})
     g.TIPS = "whole" if plant else rnd.choice(TIP_SHAPES)
     lua.execute(SECRETS)
-    engine = Path(CORE, "Engine.lua").read_text(encoding="utf-8")
-    lua.execute("function WC.InCombat() return InCombatLockdown and InCombatLockdown() == true or false end\nWC.AfterCombat = WC.AfterCombat or function(fn) fn() end")
-    for name in ("ChildFrame", "ObjectiveName", "CombatOff"):
-        part = re.search(r"(?ms)^(\s*)function WC\.%s\(.*?^\1end$" % name, engine)
-        lua.execute(part.group(0))
+    lua.execute("WC.AfterCombat = WC.AfterCombat or function(fn) fn() end")
+    luagame.gate(lua)
+    luagame.engine(lua, "ChildFrame", "ObjectiveName")
     lua.execute(Path(CORE, "Background.lua").read_text(encoding="utf-8"))
     # The synthetic clock advances 10 microseconds per probe under the actual frame budget.
     # a background job that throws is a problem of Core's (Board.lua): here, the test's failure
@@ -752,7 +531,7 @@ def setup(seed, plant=False, claims=False, chunks=None, packs=False, closed=0, h
         if name == "Grid.lua":
             lua.execute("HarvestChecklist = HarvestChecklist or {}")
         run(text, name)
-    # the walking maps' stand-in in Sources.lua's place (their reader is tools/test_walkmaps.py's)
+    # Load the synthetic walking maps in place of Sources.lua.
     lua.execute("if WALK then for k, v in pairs(WALK) do HarvestChecklist.Sources[k] = v end end")
     if not headless:
         lua.execute(BUILD)
@@ -851,3 +630,134 @@ CompendiumDropTables.item[159] = "901;902	"
 CompendiumDropTables.item[2934] = "	902"
 """
 
+
+BOOT = """
+C=HarvestChecklist
+S,K,X=C.BookStore,C.Checkpoint,C.BookIndex
+function untilDone(done)
+    for i=1,20000 do
+        if done() then return i-1 end
+        TICK(1/60,true)
+    end
+    error("background did not settle")
+end
+function finish()
+    untilDone(function() return C.LoadLog.read.ended end)
+    assert(not C.LoadLog.read.error and not C.LoadLog.jobError)
+end
+function same(a,b,path)
+    if type(a)~="table" or type(b)~="table" then
+        assert(a==b or a~=a and b~=b,path.." differs: "..tostring(a).." / "..tostring(b))
+        return
+    end
+    for k,v in K.Each(a) do same(v,b[k],path.."."..k) end
+    for k in K.Keys(b) do assert(a[k]~=nil,path.." extra field "..k) end
+end
+function unpackFold(saved)
+    local head=K.Decode("head",saved.cut,saved.head)
+    local out={scope=head.scope,held=head.held}
+    for name,fields in pairs(head.fields) do
+        local root=head.scalars[name]
+        out[name]=root
+        for field in pairs(fields) do
+            local address=name.."."..field
+            local t={}
+            root[field]=t
+            for k,blob in pairs(saved.blocks[address]) do
+                local value,bytes,seq,line=K.Decode(address,k,blob)
+                assert(seq<=saved.cut and line>=1 and bytes>0)
+                t[k]=value
+            end
+        end
+    end
+    return out
+end
+function compare(saved)
+    local a,b=unpackFold(saved),unpackFold(HarvestChecklistDB.checkpoint)
+    same(a,b,"checkpoint")
+    same(a.book,S.book,"book")
+    same(a.index,X.personal,"index")
+    same(a.places,C.Facts(),"places")
+    for k,v in pairs(a.ground) do same(v,C.journal[k],k) end
+    for _,set in ipairs({b.book.npcs,b.book.objects}) do
+        for id,e in pairs(set) do assert(not e.claims and not e.unseen,id) end
+    end
+end
+"""
+
+
+def inputs(seed, plant=False):
+    lua, _ = setup(seed, plant=plant)
+    db = lua.globals().HarvestDB
+    return [db.chunks[i+1] for i in range(db.seq)]
+
+
+def world(seed, chunks, saved=None, manifest=None, start=True):
+    lua, _ = setup(seed, chunks=chunks, claims=True)
+    lua.execute(BOOT)
+    g = lua.globals()
+    g.HarvestDB.install = "A"
+    if saved:
+        g.HarvestChecklistDB = lua.table_from(saved, recursive=True)
+    if manifest:
+        g.HarvestDB.manifest = lua.table_from(manifest, recursive=True)
+    if start:
+        lua.execute("C.Read() finish()")
+    return lua
+
+
+OPEN = """
+C=HarvestChecklist
+S,X,P,U=C.BookStore,C.BookIndex,C.BookPlaces,C.BookUI
+BOOKPAGE:Show()
+U.shift:SetSize(968,612)
+U.preview:SetSize(600,500)
+U.scroll:SetSize(320,500)
+function size(t) local n=0 for _ in pairs(t) do n=n+1 end return n end
+function tick() TICK(1/60,true) end
+"""
+
+
+def spatial_fixture(lua):
+    import places_pack as pp
+    lua.globals().PACK_MAP = lua.table_from(dict(nx=250,ny=250,exposure="",protocol="none"))
+    lua.globals().ENTRY = lambda pins, i, j: "\t".join((
+        f"1,1,0,calm,{int(bool(pins))},0",pins,"","",pp.spans({(i,j):1}),""))
+
+
+def bookmap():
+    lua, _ = setup(20261211, plant=True)
+    spatial_fixture(lua)
+    lua.execute("""
+local C = HarvestChecklist
+local Store = C.BookStore
+C.Map = function() return {w=1000,h=1000,cols=50,rows=50} end
+C.Game.ArtLayers = function()
+    if not FAIL_FRAME then return {{layerWidth=1002,layerHeight=668,tileWidth=256,tileHeight=256}} end
+end
+C.BookFormat.player = function() end
+C.BookFormat.entryAtlas = function() return "atlas" end
+local prepare = Store.prepare
+PREPARE_CALLS = 0
+Store.prepare = function(p) PREPARE_CALLS = PREPARE_CALLS+1; return prepare(p) end
+function RESOLVE(e,map)
+    Store.sliceEnd = math.huge
+    for i=1,8 do
+        local p,pending = Store.placeOf(e,map)
+        if not pending then return p end
+        Store.solve()
+        Store.resolve()
+    end
+    error("position failed to settle")
+end
+function Store.runAllJobs()
+    local ran = 0
+    Store.sliceEnd = math.huge
+    while next(Store.jobs) do if Store.heatWork() then ran=ran+1 end end
+    return ran
+end
+WC.Use = function(name) return PROVIDED[name] end
+WC.Has = function(name,method) return PROVIDED[name] and (not method or PROVIDED[name][method]) end
+""")
+    lua.execute((Path(ADDON) / "BookMap.lua").read_text(encoding="utf-8"))
+    return lua
