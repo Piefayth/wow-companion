@@ -531,9 +531,9 @@ local function splitParagraphs(body)
 end
 
 local PLAN_STATE = {
-	done = { words = "Done", tone = "good", icon = "common-icon-checkmark", tint = S.TONE.good, done = true },
-	running = { words = "Running", tone = "gold", icon = "talents-node-circle-gray", tint = S.GOLD },
-	blocked = { words = "Blocked", tone = "dim", icon = "talents-node-circle-gray" },
+	done = { words = "Done", tone = "sage", icon = "common-icon-checkmark", tint = S.SAGE_TEXT, done = true },
+	running = { words = "Active", tone = "active", icon = "talents-node-circle-gray", tint = S.AMBER_TEXT, active = true },
+	blocked = { words = "Blocked", tone = "amber", icon = "talents-node-circle-gray", tint = S.AMBER_TEXT },
 	failed = { words = "Failed", tone = "bad", icon = "common-icon-redx", tint = S.TONE.bad },
 	queued = { words = "Queued", tone = "dim", icon = "talents-node-circle-gray" },
 }
@@ -619,7 +619,7 @@ local function addList(out, sec)
 	out.hasLive = true
 end
 
-local function buildPlanStep(out, sec, i, st, stages, state)
+local function buildPlanStep(out, sec, i, st, stages, state, spine, totalSteps, prevDone)
 	local name, targetAddr = st.label, st.to
 	local spot = st.map and st.x and st.y and shallow(st) or nil
 	if spot then spot.name = name end
@@ -652,57 +652,126 @@ local function buildPlanStep(out, sec, i, st, stages, state)
 	end
 	local dest = subPage and WC.Row.Place { id = "sub:" .. (st.id or i), subId = st.id, title = subPage.title or name, spec = subPage }
 		or WC.Row.To(targetAddr)
+	local paras = splitParagraphs(st.body)
+	local bodyText = #paras > 0 and table.concat(paras, "\n\n") or nil
+	if st.note and st.note ~= "" then
+		bodyText = bodyText and (st.note .. "\n\n" .. bodyText) or st.note
+	end
+	local heading = (sec.label or "PLAN"):upper()
+	local stepLabel = (sec.meta and sec.meta ~= "") and { text = heading, right = sec.meta } or heading
+	if spine then
+		local row = own or {
+			kind = macro and "command" or ((targetAddr or subPage) and "door" or (spot and "thing") or "fact"),
+			name = name,
+			dest = dest,
+		}
+		row.key = stepKey
+		row.mapMarkKey = spot and row.key or nil
+		row.icon, row.atlas, row.iconSize, row.tint = nil, nil, nil, nil
+		row.state, row.right, row.rightSample, row.detail = nil, nil, nil, nil
+		row.spot = spot
+		row.secondary = WC.Aim.Guide("Panel", spot)
+		if macro then row.action = { words = name, macro = macro, hold = st.cost and WC.HOLD or nil, cost = st.cost == true } end
+		local rightVal = (st.time and st.time ~= "" and tostring(st.time))
+			or formatProgress(st.progress)
+			or (st.status and st.status ~= "" and tostring(st.status))
+			or WC.LiveValue.Distance(spot)
+			or nil
+		row.spine = {
+			index = i,
+			state = st.state or (done and "done" or "queued"),
+			first = i == 1,
+			last = i == totalSteps,
+			prevDone = prevDone == true,
+			body = bodyText,
+			right = rightVal,
+		}
+		if i == 1 then row.label = stepLabel end
+		out.items[#out.items + 1] = row
+		return done
+	end
 	local row = own or {
 		kind = macro and "command" or ((targetAddr or subPage) and "door" or "thing"),
 		name = name,
 		icon = "talents-node-circle-gray",
 		atlas = true,
-		iconSize = 14,
+		iconSize = 16,
 		dest = dest,
 	}
 	row.key = stepKey
 	row.mapMarkKey = spot and row.key or nil
 	if not row.e then
-		row.detail, row.spot = st.note or row.detail, spot
-		if stInfo then
-			local words = stInfo.words
-			if st.note and st.note ~= "" then words = words .. " - " .. st.note end
-			row.state = { words = words, tone = stInfo.tone }
-			if stInfo.done then row.done = true end
-			if not own or row.icon == "talents-node-circle-gray" then
-				row.icon, row.atlas, row.iconSize, row.tint = stInfo.icon, true, 14, stInfo.tint
-			end
-		else
-			row.state = row.state or { words = done and "Done" or st.note or "", tone = done and "good" or "normal" }
+		row.detail, row.spot = nil, spot
+		local statusWords = (st.status and st.status ~= "") and tostring(st.status)
+			or (stInfo and stInfo.words)
+			or (done and "Done" or "")
+		local statusTone = (stInfo and stInfo.tone) or (done and "sage" or "normal")
+		local rightVal = formatProgress(st.progress) or (st.time and st.time ~= "" and tostring(st.time)) or nil
+		row.state = {
+			words = statusWords,
+			tone = statusTone,
+			count = rightVal,
+			away = WC.LiveValue.Distance(spot) or "",
+			body = bodyText,
+			active = stInfo and stInfo.active == true or false,
+			rightStatus = true,
+		}
+		if stInfo and stInfo.done then row.done = true end
+		if stInfo and stInfo.active then row.mark = S.BRONZE_LIT end
+		if st.icon then
+			row.icon = st.icon
+			row.atlas = st.atlas == true
+			row.iconSize = 32
+			row.tint = nil
+			row.iconAlpha = st.state == "queued" and 0.82 or 1
+		elseif stInfo and (not own or row.icon == "talents-node-circle-gray") then
+			row.icon, row.atlas, row.iconSize, row.tint = stInfo.icon, true, 16, stInfo.tint
 		end
-		local prog = formatProgress(st.progress)
-		if prog then row.state.count = prog end
-		row.state.away = WC.LiveValue.Distance(spot) or ""
 		row.right, row.rightSample = nil, nil
 		row.secondary = WC.Aim.Guide("Panel", spot)
 		if macro then row.action = { words = name, macro = macro, hold = st.cost and WC.HOLD or nil, cost = st.cost == true } end
 	end
-	if i == 1 then row.label = (sec.label or "PLAN"):upper() end
+	if i == 1 then row.label = stepLabel end
 	out.items[#out.items + 1] = row
+	return done
 end
 
 local function addText(out, sec)
 	local paras = splitParagraphs(sec.body)
 	if #paras == 0 then return end
+	if sec.style == "plain" then
+		if sec.label and sec.label ~= "" then
+			out.lines[#out.lines + 1] = { kind = "head", text = sec.label:upper(), value = sec.meta }
+		end
+		for _, p in ipairs(paras) do
+			out.lines[#out.lines + 1] = { kind = "prose", text = p, tone = sec.tone }
+		end
+		return
+	end
+	out.lines[#out.lines + 1] = {
+		plaque = {
+			label = (sec.label and sec.label ~= "") and sec.label:upper() or nil,
+			meta = (sec.meta and sec.meta ~= "") and tostring(sec.meta) or nil,
+			tone = sec.tone,
+			paras = paras,
+		},
+	}
+end
+
+local function addTimeline(out, sec)
+	local stops = sec.stops or sec.items or {}
+	if #stops == 0 then return end
 	if sec.label and sec.label ~= "" then
-		out.lines[#out.lines + 1] = { kind = "head", text = sec.label:upper() }
+		out.lines[#out.lines + 1] = { kind = "head", text = sec.label:upper(), value = sec.meta }
 	end
-	local kind = toneKind(sec.tone)
-	for _, p in ipairs(paras) do
-		out.lines[#out.lines + 1] = { text = p, kind = kind }
-	end
+	out.lines[#out.lines + 1] = { timeline = stops }
 end
 
 local function addSummary(out, sec)
 	local items = sec.items or {}
 	if #items == 0 then return end
 	if sec.label and sec.label ~= "" then
-		out.lines[#out.lines + 1] = { kind = "head", text = sec.label:upper() }
+		out.lines[#out.lines + 1] = { kind = "head", text = sec.label:upper(), value = sec.meta }
 	end
 	local summary = {}
 	for _, it in ipairs(items) do
@@ -1036,10 +1105,32 @@ local function addFacts(out, sec)
 			local v, tone = FACT[r.kind](r)
 			cells[r.of][key] = { v, tone, none = r.kind == "none", label = r.label }
 		else
-			if not said and heading then out.lines[#out.lines + 1] = { kind = "head", text = heading } end
+			if not said and heading then out.lines[#out.lines + 1] = { kind = "head", text = heading, value = sec.meta } end
 			said = true
 			local value, kind, progress = FACT[r.kind](r)
-			out.lines[#out.lines + 1] = { text = r.label, value = value, kind = kind or toneKind(r.tone), progress = progress }
+			if r.kind == "ratio" and r.bar == true then
+				out.lines[#out.lines + 1] = {
+					text = r.label,
+					value = value,
+					kind = kind or toneKind(r.tone),
+					tone = r.tone,
+					progress = progress,
+					meter = true,
+					icon = r.icon,
+					atlas = r.atlas,
+					note = r.note,
+					status = r.status,
+				}
+			else
+				out.lines[#out.lines + 1] = {
+					text = r.label,
+					value = value,
+					kind = kind or toneKind(r.tone),
+					tone = r.tone,
+					progress = progress,
+					fact = true,
+				}
+			end
 		end
 	end
 	if #subjects == 0 then return end
@@ -1173,64 +1264,19 @@ end
 
 local function addPlan(out, sec, blockId)
 	local steps = sec.steps or {}
-	local hasBody = false
-	for _, st in ipairs(steps) do
-		if type(st.body) == "string" and #splitParagraphs(st.body) > 0 then
-			hasBody = true
-			break
-		end
-	end
+	if #steps == 0 then return end
+	local spine = sec.style == "spine"
 	local stages, state = {}, {}
-	if not hasBody then
-		flowOf(out, function()
-			for i, st in ipairs(steps) do
-				buildPlanStep(out, sec, i, st, stages, state)
-			end
-			if #stages > 0 and not out.map then
-				out.stages, out.map, out.placeSpot = stages, state.selected or stages[1], state.nextSpot
-				if #stages > 1 then out.lines[#out.lines + 1] = { text = "Route stages", value = S.Count(#stages) } end
-			end
-		end, true, blockId)
-		out.hasLive = true
-		return
-	end
-	local keepLabel = #steps > 1 or hasBody
-	local pending = {}
-	local chunk = 0
-	local function flushSteps()
-		if #pending == 0 then return end
-		chunk = chunk + 1
-		local batch = pending
-		pending = {}
-		local cid = chunk == 1 and blockId or (blockId .. ":chunk:" .. chunk)
-		flowOf(out, function()
-			for _, p in ipairs(batch) do
-				buildPlanStep(out, sec, p.i, p.st, stages, state)
-			end
-		end, true, cid, keepLabel)
-	end
-	for i, st in ipairs(steps) do
-		pending[#pending + 1] = { i = i, st = st }
-		local paras = splitParagraphs(st.body)
-		if #paras > 0 then
-			flushSteps()
-			local bodyId = blockId .. ":" .. (st.id or i) .. ":body"
-			flowOf(out, function()
-				for _, p in ipairs(paras) do
-					out.lines[#out.lines + 1] = { text = p, kind = "dim" }
-				end
-			end, true, bodyId)
+	flowOf(out, function()
+		local prevDone = false
+		for i, st in ipairs(steps) do
+			prevDone = buildPlanStep(out, sec, i, st, stages, state, spine, #steps, prevDone)
 		end
-	end
-	flushSteps()
-	if #stages > 0 and not out.map then
-		out.stages, out.map, out.placeSpot = stages, state.selected or stages[1], state.nextSpot
-		if #stages > 1 then
-			flowOf(out, function()
-				out.lines[#out.lines + 1] = { text = "Route stages", value = S.Count(#stages) }
-			end, true, blockId .. ":stages")
+		if #stages > 0 and not out.map then
+			out.stages, out.map, out.placeSpot = stages, state.selected or stages[1], state.nextSpot
+			if #stages > 1 then out.lines[#out.lines + 1] = { text = "Route stages", value = S.Count(#stages) } end
 		end
-	end
+	end, true, blockId, #steps > 1 or spine)
 	out.hasLive = true
 end
 
@@ -1369,6 +1415,7 @@ function PB.Build(spec, viewKey, opts)
 				elseif ty == "actions" then addActions(out, sec, opts.openInTab)
 				elseif ty == "facts" then addFacts(out, sec)
 				elseif ty == "text" then addText(out, sec)
+				elseif ty == "timeline" then addTimeline(out, sec)
 				elseif ty == "summary" then addSummary(out, sec)
 				elseif ty == "table" then addTable(out, sec) end
 			end

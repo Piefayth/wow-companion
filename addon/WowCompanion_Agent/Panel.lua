@@ -16,7 +16,7 @@
 --       Hold Square and release to cancel, Triangle opens More, D-pad scrolls / changes conversation.
 --     Panel focused (WC.Nav): panel glows, Style.Lamp lights the one cursor row;
 --       drilled-in sub-places show Style.Trail inside the panel well; Up/Down walks Style.List
---       (or scrolls); Left/Right steps views (Style.Chips) at any stack depth; Cross is WC.RowCross;
+--       (or scrolls); Left/Right steps views (Style.ViewSwitcher) at any stack depth; Cross is WC.RowCross;
 --       Circle pops one level (or closes the Companion window at root out of combat, keeping the
 --       panel open; L2 returns to Chat; More -> Close panel dismisses the panel); Square is Guide me;
 --       Triangle is More.
@@ -252,7 +252,7 @@ ensureUI = function(frame)
 	ui.inset:SetPoint("TOPLEFT")
 	ui.inset:SetPoint("TOPRIGHT")
 	ui.inset:SetHeight(1)
-	ui.chips = S.Chips(ui.inset)
+	ui.chips = S.ViewSwitcher(ui.inset)
 	ui.chips:Hide()
 
 	-- Upper visual components: MapView and Chart
@@ -401,6 +401,7 @@ local function setView(nav, key)
 		slotState().view = key
 	end
 	K.chosen = nil
+	K.freeScroll = nil
 	if K.ui then
 		K.ui.blockTargets = {}
 		K.ui.motion:Reset()
@@ -891,7 +892,7 @@ draw = function(publication)
 	y = y + ui.subHead:GetHeight() + S.CLEAR
 	if publication then publication.titleBottom = y end
 
-	-- Optional view chips (Style.Chips)
+	-- Optional underlined view switcher (Style.ViewSwitcher)
 	if built.views and #built.views > 1 then
 		ui.chips:ClearAllPoints()
 		ui.chips:SetPoint("TOPLEFT", ui.panel, "TOPLEFT", pad, -y)
@@ -902,7 +903,7 @@ draw = function(publication)
 			if nav then setView(nav, key) end
 		end)
 		ui.chips:Show()
-		y = y + (chH or S.CHIP_H) + pad
+		y = y + (chH or S.VIEW_H) + pad
 	else
 		ui.chips:Hide()
 	end
@@ -920,6 +921,7 @@ draw = function(publication)
 		map.onPick = function(entry)
 			if entry and entry.key then
 				K.chosen = entry.key
+				K.freeScroll = nil
 				draw()
 			end
 		end
@@ -950,6 +952,7 @@ draw = function(publication)
 	local lit = activeLit()
 	local function fillRow(row, it)
 		WC.PaintListRow(row, it, { lit = lit ~= nil and it.ident == lit, owner = owner, viewport = ui.scroll, hold = K.hold })
+		row:SetSpine(it.spine)
 		if not row.panelHoverHooked then
 			row.panelHoverHooked = true
 			row:HookScript("OnEnter", function(r)
@@ -1028,7 +1031,7 @@ draw = function(publication)
 			view.host:SetSize(w, bh)
 			view.host:Show()
 			bindTarget(bid, { kind = "lines", frame = view.host, toY = cy, toH = bh })
-			cy = cy - bh - 6
+			cy = cy - bh - 12
 		end
 
 		-- Measure each flowed lines/widget block at this width into its own host frame, then lay
@@ -1043,13 +1046,13 @@ draw = function(publication)
 				local bh = math.max(1, -view:Lay(it.block, w, 0))
 				view.host:SetSize(w, bh)
 				view.host:Show()
-				items[i] = R.Block { block = it.block, blockId = bid, room = bh + 6 }
+				items[i] = R.Block { block = it.block, blockId = bid, room = bh + 12 }
 				rooms[#rooms + 1] = { index = i, id = bid, kind = "lines", frame = view.host, h = bh }
 			elseif it.panelWidget then
 				local bid = it.blockId or it.panelWidget.id or ("_widget:" .. i)
 				usedWidgets[bid] = true
 				local host, bh = mountWidget(ui, it.panelWidget, w, built)
-				items[i] = R.Block { panelWidget = it.panelWidget, blockId = bid, room = bh + 6 }
+				items[i] = R.Block { panelWidget = it.panelWidget, blockId = bid, room = bh + 12 }
 				rooms[#rooms + 1] = { index = i, id = bid, kind = "widget", frame = host, h = bh }
 			end
 		end
@@ -1163,7 +1166,7 @@ draw = function(publication)
 	end
 
 	fit(ui, y, layContent(ui.host:Width(innerW)), publication)
-	if chosenAt and focused and not mouse then ui.host:InView(ui.list.tops, ui.list.labelTops, chosenAt) end
+	if chosenAt and focused and not mouse and not K.freeScroll then ui.host:InView(ui.list.tops, ui.list.labelTops, chosenAt) end
 end
 
 -- Navigation helpers ---------------------------------------------------------
@@ -1175,6 +1178,7 @@ pushPlace = function(place)
 	top.scroll = K.ui and K.ui.scroll and K.ui.scroll:GetVerticalScroll() or 0
 	nav:Push(place)
 	K.chosen = nil
+	K.freeScroll = nil
 	if K.ui then
 		K.ui.blockTargets = {}
 		K.ui.list:Reset()
@@ -1193,6 +1197,7 @@ popPlace = function()
 	if not nav or nav:Depth() <= 1 then return end
 	local back = nav:Pop()
 	K.chosen = back and back.cursor or nil
+	K.freeScroll = nil
 	if K.ui then
 		K.ui.blockTargets = {}
 		if back then K.ui.scroll:SetVerticalScroll(back.scroll or 0) end
@@ -1205,6 +1210,7 @@ popTo = function(depth)
 	if not nav then return end
 	local back = nav:PopTo(depth)
 	K.chosen = back and back.cursor or nil
+	K.freeScroll = nil
 	if K.ui then
 		K.ui.blockTargets = {}
 		if back then K.ui.scroll:SetVerticalScroll(back.scroll or 0) end
@@ -1226,6 +1232,7 @@ selectHistory = function(idx)
 	st.open = true
 	K.nav = nil
 	K.chosen = nil
+	K.freeScroll = nil
 	if K.ui then
 		K.ui.blockTargets = {}
 		K.ui.list:Reset()
@@ -1247,6 +1254,7 @@ closePanel = function(slot)
 		K.nav = nil
 		K.chosen = nil
 		K.hovered = nil
+		K.freeScroll = nil
 		if K.ui then
 			K.ui.blockTargets = {}
 			releaseAllWidgets(K.ui)
@@ -1262,6 +1270,7 @@ function P.OnChoose(it)
 	if not R.IsStop(it) then return end
 	if WC.Mouse() and it.kind ~= "thing" then return end
 	K.chosen = it.ident
+	K.freeScroll = nil
 	draw()
 end
 
@@ -1321,30 +1330,98 @@ function P.RowMenu(it)
 end
 
 -- Controller Pad contract (WindowKeys.lua) -----------------------------------
+local SCROLL_STEP = 64
 local function moveCursor(dy)
 	if not K.built or dy == 0 then return end
+	local ui = K.ui
 	local items = K.built.laid
 	local stops = 0
 	for _, it in ipairs(items) do if R.IsStop(it) then stops = stops + 1 end end
+	local s = ui and ui.scroll
+	local scroll = s and s:GetVerticalScroll() or 0
+	local viewH = s and math.max(1, s:GetHeight() or 0) or 1
+	local most = s and math.max(0, (ui.content:GetHeight() or 0) - viewH) or 0
+	local function scrollTo(y)
+		if not s then return end
+		s:SetVerticalScroll(math.min(most, math.max(0, y)))
+		if ui.host and ui.host.Overflow then ui.host:Overflow() end
+	end
 	if stops == 0 then
-		if K.ui and K.ui.scroll then
-			local s = K.ui.scroll
-			local most = math.max(0, K.ui.content:GetHeight() - s:GetHeight())
-			s:SetVerticalScroll(math.min(most, math.max(0, s:GetVerticalScroll() + dy * 48)))
+		scrollTo(scroll + dy * SCROLL_STEP)
+		return
+	end
+	local tops = ui and ui.list and ui.list.tops or {}
+	local labelTops = ui and ui.list and ui.list.labelTops or {}
+	local function stopBounds(idx)
+		local t = tops[idx]
+		if not t then return nil, nil end
+		local top = -t.y - (labelTops[idx] and labelTops[idx].h or 0)
+		local bot = -t.y + t.h
+		return top, bot
+	end
+	local cur = ui and ui.list and K.chosen and ui.list:Find(items, K.chosen) or nil
+	local function findStop(from, dir)
+		local i = from + dir
+		while i >= 1 and i <= #items do
+			if R.IsStop(items[i]) then return i end
+			i = i + dir
+		end
+	end
+	local step = dy > 0 and 1 or -1
+	if cur and K.freeScroll then
+		local curTop, curBot = stopBounds(cur)
+		if curTop and curBot then
+			if dy > 0 and curBot > scroll + viewH then
+				local target = math.max(0, math.min(curTop, curBot - viewH))
+				local nextY = math.min(most, scroll + SCROLL_STEP)
+				if nextY >= target or curTop < nextY + viewH then
+					scrollTo(math.min(nextY, curTop))
+					K.freeScroll = nil
+					draw()
+				else
+					scrollTo(nextY)
+				end
+				return
+			elseif dy < 0 and curTop < scroll then
+				local target = math.max(0, curTop)
+				local nextY = math.max(0, scroll - SCROLL_STEP)
+				if nextY <= target or curBot > nextY then
+					scrollTo(math.max(nextY, target))
+					K.freeScroll = nil
+					draw()
+				else
+					scrollTo(nextY)
+				end
+				return
+			end
+		end
+	end
+	local nxt = findStop(cur or (dy > 0 and 0 or #items + 1), step)
+	if not nxt then
+		if dy < 0 and scroll > 0 then
+			K.freeScroll = true
+			scrollTo(scroll - SCROLL_STEP)
+		elseif dy > 0 and scroll < most then
+			K.freeScroll = true
+			scrollTo(scroll + SCROLL_STEP)
 		end
 		return
 	end
-	local cur = K.ui and K.ui.list and K.chosen and K.ui.list:Find(items, K.chosen) or (dy > 0 and 0 or #items + 1)
-	local step = dy > 0 and 1 or -1
-	local i = cur + step
-	while i >= 1 and i <= #items do
-		if R.IsStop(items[i]) then
-			K.chosen = S.Ident(items, i)
-			draw()
+	local nxtTop, nxtBot = stopBounds(nxt)
+	if nxtTop and nxtBot then
+		if dy < 0 and scroll - nxtBot > viewH * 0.85 and scroll > 0 then
+			K.freeScroll = true
+			scrollTo(scroll - SCROLL_STEP)
+			return
+		elseif dy > 0 and nxtTop - (scroll + viewH) > viewH * 0.85 and scroll < most then
+			K.freeScroll = true
+			scrollTo(scroll + SCROLL_STEP)
 			return
 		end
-		i = i + step
 	end
+	K.freeScroll = nil
+	K.chosen = S.Ident(items, nxt)
+	draw()
 end
 
 local function stepView(dx)
@@ -1560,6 +1637,10 @@ local function panelText(ui, visit)
 		if row.stateWords then visit(row.stateWords, rkey .. ":state") end
 		if row.count then visit(row.count, rkey .. ":count") end
 		if row.distance then visit(row.distance, rkey .. ":away") end
+		if row.body then visit(row.body, rkey .. ":body") end
+		if row.spineArt and row.spineArt.joint and row.spineArt.joint.num then
+			visit(row.spineArt.joint.num, rkey .. ":joint")
+		end
 		for j, cell in ipairs(row.cellFs or {}) do
 			visit(cell, rkey .. ":cell:" .. j)
 		end
@@ -1709,7 +1790,7 @@ local function present(slot, keepLive)
 		if keep then
 			slotState(slot).view = resolveViewKey(prior.spec, slotState(slot).view, record.spec)
 		end
-		K.nav, K.chosen, K.hovered, K.built = nil, nil, nil, nil
+		K.nav, K.chosen, K.hovered, K.built, K.freeScroll = nil, nil, nil, nil, nil
 	end
 	if not frame or not frame:IsShown() or frame.currentTab ~= 1 then return WC.Window.PublishSlots(frame) end
 	layout({ first = not scroll, follow = follow, live = record and record.live })
@@ -1795,7 +1876,7 @@ function P.OnConversation(slot, previous)
 	local at = reading[slot]
 	reading[slot] = nil
 	if at and at.record ~= activeRecord(slot) then at = nil end
-	K.nav, K.chosen, K.hovered = at and at.nav, at and at.chosen, nil
+	K.nav, K.chosen, K.hovered, K.freeScroll = at and at.nav, at and at.chosen, nil, nil
 	layout()
 	if K.ui and P.IsOpen() then
 		K.ui.scroll:UpdateScrollChildRect()
