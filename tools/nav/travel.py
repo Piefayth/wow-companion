@@ -122,17 +122,30 @@ def build():
         if not rows:
             continue
         if any(int(p["Flags"]) & STOP for p in rows):
-            legs, stops, moved = [], [], False
-            for p in rows:
+            legs, stops, stop_idx, moved = [], [], [], False
+            for idx, p in enumerate(rows):
                 c = int(p["ContinentID"])
                 if moved or not legs or legs[-1]["c"] != c:
                     legs.append({"c": c, "points": []})
                 legs[-1]["points"].append(_point(p))
                 if int(p["Flags"]) & STOP:
                     stops.append({"c": c, "at": _point(p), "wait": int(p["Delay"])})
+                    stop_idx.append(idx)
                 moved = bool(int(p["Flags"]) & TELEPORT)
             if len(stops) < 2:
                 continue  # a loop that stops at one place carries nobody anywhere (Naxxramas's)
+            n_rows = len(rows)
+            for si, start_i in enumerate(stop_idx):
+                end_i = stop_idx[(si + 1) % len(stop_idx)]
+                seg_yards = 0.0
+                cur = start_i
+                while cur != end_i:
+                    nxt = (cur + 1) % n_rows
+                    pa, pb = rows[cur], rows[nxt]
+                    if not (int(pa["Flags"]) & TELEPORT) and int(pa["ContinentID"]) == int(pb["ContinentID"]):
+                        seg_yards += math.dist(_point(pa), _point(pb))
+                    cur = nxt
+                stops[si]["nextYards"] = round(seg_yards, 1)
             for leg in legs:
                 leg["yards"] = _length(leg["points"])
                 leg["points"] = simplify(leg["points"])
@@ -216,7 +229,7 @@ def lua(d):
     out.append("},\ntransports = {")
     for pid, t in sorted(d["transports"].items()):
         legs = ",".join("{c=%d,yards=%s,points=%s}" % (l["c"], _num(l["yards"]), _flat(l["points"])) for l in t["legs"])
-        stops = ",".join("{c=%d,x=%s,y=%s,z=%s,wait=%d}" % ((s["c"],) + tuple(_num(v) for v in s["at"]) + (s["wait"],)) for s in t["stops"])
+        stops = ",".join("{c=%d,x=%s,y=%s,z=%s,wait=%d,nextYards=%s}" % ((s["c"],) + tuple(_num(v) for v in s["at"]) + (s["wait"], _num(s["nextYards"]))) for s in t["stops"])
         out.append("[%d]={legs={%s},stops={%s}}," % (pid, legs, stops))
     out.append("},\nlifts = {")
     for t, l in sorted(d["lifts"].items()):

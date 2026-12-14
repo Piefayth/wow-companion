@@ -67,39 +67,90 @@ tr[293].vessel, tr[293].side, tr[293].docks = "boat", "Alliance", {
 	dock(1,8547.0,1024.0,5.80,"Rut'theran Village"),
 	dock(1,6580.2,758.9,5.96,"Auberdine"),
 }
-tr[295].vessel, tr[295].side, tr[295].docks = "boat", "Alliance", {
-	dock(0,-3718.2,-587.9,4.92,"Menethil Harbor"),
-	dock(1,6424.0,819.0,5.52,"Auberdine"),
-}
+-- Note: Classic t295 (Menethil <-> Auberdine) is superseded in Forever 1.60.1 by 3-stop t11167
+-- (identical Menethil & Auberdine berths and waypoints 0..11 / 25..41, plus Southshore Ferry).
 tr[301].vessel, tr[301].side, tr[301].docks = "zeppelin", "Horde", {
 	dock(0,-12405.9,208.2,31.68,"Grom'gol"),
 	dock(0,2062.0,237.0,99.76,"Undercity"),
 }
+tr[303].vessel, tr[303].side, tr[303].docks = "boat", "Alliance", {
+	dock(1,-4228.31,3286.63,11.00,"Feathermoon Stronghold"),
+	dock(1,-4347.81,2429.37,7.75,"Feralas"),
+	dock(1,-4228.31,3286.63,11.00,"Feathermoon Stronghold"),
+}
+tr[11167].vessel, tr[11167].side, tr[11167].docks = "boat", "Alliance", {
+	dock(0,-3721.47,-582.10,5.25,"Menethil Harbor"),
+	dock(0,-1088.61,-552.73,7.50,"Southshore Ferry"),
+	dock(1,6419.22,819.08,6.25,"Auberdine"),
+}
+tr[11391].vessel, tr[11391].side, tr[11391].docks = "boat", "Both", {
+	dock(1,-6931.60,-4936.78,5.75,"Steamwheedle Port"),
+	dock(0,-8229.30,-5786.79,6.25,"Powderfuse Port"),
+}
+tr[11398].vessel, tr[11398].side, tr[11398].docks = "airship", "Alliance", {
+	dock(0,533.80,423.21,110.25,"Dalaran"),
+	dock(2991,1856.90,576.95,645.31,"Valanaar Skydocks"),
+}
+tr[11457].vessel, tr[11457].side, tr[11457].docks = "airship", "Horde", {
+	dock(1,-794.03,372.52,190.25,"Thunder Bluff"),
+	dock(2991,1961.98,1001.91,663.50,"Valanaar Skydocks"),
+}
+tr[11616].vessel, tr[11616].side, tr[11616].docks = "boat", "Alliance", {
+	dock(1,6543.28,929.24,7.75,"Auberdine"),
+	dock(0,-8647.46,1332.44,5.75,"Stormwind Harbor"),
+}
 
--- Expected wait + ride seconds of a periodic lift from TransportAnimation's period (ms) and frames.
--- A single car departs once per period (mean wait period/2); twin counterweighted cars halve the interval.
+-- Estimated ranking seconds (expected half-cycle wait + per-leg sailing + intermediate stop waits)
+-- for unmeasured N-stop transport loops when tr.times is absent (WoW vessels cruise at 30 yd/s).
+local VESSEL_SPEED = 30.0
+function T.TransportEstimate(id, fromStop, toStop)
+	local tr = D.transports and D.transports[id]
+	local stops = tr and tr.stops
+	if not stops or #stops < 2 or fromStop == toStop then return 0 end
+	local n = #stops
+	local loopSec = 0
+	for k = 1, n do
+		loopSec = loopSec + (stops[k].nextYards or 0) / VESSEL_SPEED + (stops[k].wait or 60)
+	end
+	local rideSec, cur = 0, fromStop
+	for _ = 1, n do
+		rideSec = rideSec + (stops[cur].nextYards or 0) / VESSEL_SPEED
+		cur = cur % n + 1
+		if cur == toStop then break end
+		rideSec = rideSec + (stops[cur].wait or 0)
+	end
+	return loopSec * 0.5 + rideSec
+end
+
+-- Expected wait + ride seconds of a periodic lift or tram from TransportAnimation's period (ms) and frames.
+-- A single car departs once per period (mean wait period/2); twin counterweighted cars/tracks halve the interval.
 function T.LiftSeconds(id, cars)
 	local lf = D.lifts and D.lifts[id]
 	if not lf then return 0 end
 	local f = lf.frames
-	local zmin, zmax = math.huge, -math.huge
-	for i = 4, #f, 4 do
-		if f[i] < zmin then zmin = f[i] end
-		if f[i] > zmax then zmax = f[i] end
+	if #f < 4 then return 0 end
+	local x0, y0, z0 = f[2], f[3], f[4]
+	local dmax = 0
+	for i = 1, #f, 4 do
+		local dx, dy, dz = f[i + 1] - x0, f[i + 2] - y0, f[i + 3] - z0
+		local d = math.sqrt(dx * dx + dy * dy + dz * dz)
+		if d > dmax then dmax = d end
 	end
 	local eps = 0.5
 	local ride = lf.period / 2000
 	local lastLow, lastHigh
 	for i = 1, #f, 4 do
-		local t, z = f[i], f[i + 3]
-		if z <= zmin + eps then
+		local t = f[i]
+		local dx, dy, dz = f[i + 1] - x0, f[i + 2] - y0, f[i + 3] - z0
+		local d = math.sqrt(dx * dx + dy * dy + dz * dz)
+		if d <= eps then
 			if lastHigh then
 				local dt = (t - lastHigh) / 1000
 				if dt > 0 and dt < ride then ride = dt end
 				lastHigh = nil
 			end
 			lastLow = t
-		elseif z >= zmax - eps then
+		elseif d >= dmax - eps then
 			if lastLow then
 				local dt = (t - lastLow) / 1000
 				if dt > 0 and dt < ride then ride = dt end
@@ -132,9 +183,19 @@ D.passages = {
 	-- Menethil Harbor south pier seam (Theramore boat dock).
 	{ halfWidth=.5, stops={dock(0,-3884.5,-659.5,8.163),
 		dock(0,-3884.5,-660.0,8.154)} },
+	-- Feathermoon Stronghold pier ramp seam (t303 ferry dock).
+	{ halfWidth=.25, stops={dock(1,-4365.1,3292.5,16.500),
+		dock(1,-4366.5,3292.5,15.828)} },
+	-- Thunder Bluff Skycutter landing deck seam (t11457 Zephras Isle airship).
+	{ halfWidth=.5, stops={dock(1,-754.60,388.14,190.016),
+		dock(1,-753.55,388.62,190.016)} },
+	-- Orgrimmar Valley of Honor bridge seam (reconnects 1,493-polygon Valley of Honor district c202421 to c141).
+	{ halfWidth=.5, stops={dock(1,1896.0,-4607.0,33.89),
+		dock(1,1896.0,-4612.0,33.89)} },
 }
 
--- Lift links: top and bottom landings from the client's WMO elevator shafts, timed by TransportAnimation (D.lifts).
+-- Lift links: top and bottom landings from the client's WMO elevator shafts, plus Deeprun Tram (Map 369),
+-- timed by TransportAnimation (D.lifts).
 local function lift(id, cars, a, b) return { anim = id, seconds = T.LiftSeconds(id, cars), stops = { a, b } } end
 D.liftLinks = {
 	[20649] = lift(20649, 1, dock(0, 1596.09, 282.81, 55.50, "Ruins of Lordaeron"), dock(0, 1594.70, 291.75, -41.25, "Undercity")),
@@ -143,7 +204,38 @@ D.liftLinks = {
 	[4171]  = lift(4171,  2, dock(1, -1306.35, 172.92, 130.50, "Thunder Bluff"),   dock(1, -1309.38, 173.18, 69.00, "Mulgore")),
 	[47296] = lift(47296, 2, dock(1, -1039.15, -23.61, 140.96, "Thunder Bluff"),   dock(1, -1039.90, -24.79, 70.30, "Mulgore")),
 	[11899] = lift(11899, 2, dock(1, -4660.73, -1852.71, 85.70, "The Barrens"),    dock(1, -4664.24, -1834.90, -43.33, "Thousand Needles")),
+	-- Gnomeregan outer entrance elevator (Map 0, Dun Morogh -> Hall of Gears underground cavern, dz=100.1 yd).
+	[80023] = lift(80023, 1, dock(0, -5172.0, 648.0, 349.00, "Dun Morogh"), dock(0, -5172.0, 648.0, 248.60, "Gnomeregan")),
+	-- Deeprun Tram (Map 369): two counterweighted 3-car tracks (176080..176085, 143.3s period, 58.6s ride) + ~25s station portal walks.
+	[176080] = { anim = 176080, tram = true, side = "Alliance", seconds = T.LiftSeconds(176080, 2) + 25, stops = {
+		dock(0, -8351.56, 520.83, 92.00, "Stormwind"),
+		dock(0, -4838.63, -1323.44, 502.00, "Ironforge"),
+	} },
 }
+
+-- Verified CASC/AreaTrigger floor heights for multi-floor dungeon entrances (Map.csv Corpse_0/1 omits Z).
+local entranceZ = {
+	[33]  = 77.0,   -- Shadowfang Keep
+	[34]  = 87.5,   -- Stormwind Stockade
+	[47]  = 84.5,   -- Razorfen Kraul
+	[48]  = 146.9,  -- Blackfathom Deeps
+	[70]  = 209.8,  -- Uldaman
+	[90]  = 257.7,  -- Gnomeregan (Hall of Gears underground via elevator 80023)
+	[109] = 22.1,   -- Sunken Temple
+	[129] = 48.0,   -- Razorfen Downs
+	[189] = 161.0,  -- Scarlet Monastery
+	[209] = 9.1,    -- Zul'Farrak
+	[230] = 167.4,  -- Blackrock Depths
+	[289] = 90.8,   -- Scholomance
+	[309] = 92.5,   -- Zul'Gurub
+	[329] = 144.3,  -- Stratholme
+	[389] = -18.8,  -- Ragefire Chasm
+	[409] = 181.2,  -- Molten Core
+	[469] = 288.4,  -- Blackwing Lair
+}
+for mid, z in pairs(entranceZ) do
+	if D.entrances and D.entrances[mid] then D.entrances[mid].z = z end
+end
 
 local function dist(a, b)
 	return math.sqrt((a[1] - b[1]) ^ 2 + (a[2] - b[2]) ^ 2 + (a[3] - b[3]) ^ 2)

@@ -84,6 +84,8 @@ def main():
     ground_links = []
     for links in (D.liftLinks, D.passages):
         for link in links.values():
+            if link.side and str(link.side) != "test":
+                continue
             stops = [(int(s.c), float(s.x), float(s.y)) for s in link.stops.values()]
             sec = float(link.seconds) if link.seconds else math.dist(stops[0][1:], stops[1][1:]) / WALK
             ground_links.append((sec, stops))

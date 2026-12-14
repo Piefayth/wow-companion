@@ -210,8 +210,8 @@ def test_m3_n84_parity_and_orgrimmar_hull():
             assert(not at and why == "nowhere", ("expected nowhere at z=%.1f, got %s"):format(badz, tostring(at and at.p)))
         end
 
-        -- 3. Newly wired transports (292, 293, 295, 301) & Menethil South Pier passage
-        for _, tid in ipairs({292, 293, 295, 301}) do
+        -- 3. Wired Classic transports (292, 293, 301; t295 superseded by 3-stop t11167) & Menethil South Pier passage
+        for _, tid in ipairs({292, 293, 301}) do
             local tr = D.transports[tid]
             assert(tr and tr.docks and #tr.docks == 2, "transport " .. tid .. " missing docks")
         end
@@ -241,24 +241,24 @@ def test_m3_n84_parity_and_orgrimmar_hull():
     print("ok   M3: 100% places parity (n84), Orgrimmar 3D hull band, Menethil South Pier + transports 292/293/295/301")
 
 
-def test_m4_plan_determinism_and_cutoff_optimality():
+def test_m4_plan_determinism_and_bound_reuse():
     """Milestone 4 regressions:
-    1) Work-optimal WalkFrom f-cutoff (limit) preserves the closed tree and matches fresh Walk identically on resume.
+    1) WalkFrom boundOnly pre-probe + full search reuse matches a fresh Walk identically.
     2) Sliced vs unsliced T.Plan produces 100% identical legs and seconds on cross-continent and vertical lift routes.
-    3) Reverse goalSrc sharing + f-cutoff produces valid forward paths and arrival endpoints (T.Arrived).
+    3) Reverse goalSrc sharing produces valid forward paths and arrival endpoints (T.Arrived).
     """
     lua, _ = harness_arrow.shipped_mesh()
     lua.execute("""
         local T = WC.Travel
         local D = T.Data
         local more = function() return true end
-        -- 1. WalkFrom f-cutoff resume exactness
+        -- 1. WalkFrom boundOnly pre-probe + resume exactness
         local a = {c=0, x=-9462.0, y=62.0, z=56.0}
         local b = {c=0, x=D.nodes[2].x, y=D.nodes[2].y, z=D.nodes[2].z}
         local src = T.WalkFrom(a, {run=14, swim=4.72}, nil, "level")
-        local cut = src.To(b, false, 45.0)
-        while not cut.Step(more) do end
-        assert(cut.cutoff and cut.cutoff > 45.0, "expected f-cutoff > 45s")
+        local bnd = src.To(b, true, 45.0)
+        while not bnd.Step(more) do end
+        assert(bnd.bound and bnd.bound > 45.0, "expected lower bound > 45s")
         local resumed = src.To(b)
         while not resumed.Step(more) do end
         local fresh = T.WalkFrom(a, {run=14, swim=4.72}, nil, "level").To(b)
@@ -310,7 +310,7 @@ def test_m4_plan_determinism_and_cutoff_optimality():
             end
         end
     """)
-    print("ok   M4: WalkFrom f-cutoff resume exactness, reverse goalSrc endpoints, sliced==unsliced determinism")
+    print("ok   M4: WalkFrom boundOnly resume exactness, reverse goalSrc endpoints, sliced==unsliced determinism")
 
 
 def test_m5_silithus_live_clips_and_zeppelin_301():
@@ -396,11 +396,431 @@ def test_m5_silithus_live_clips_and_zeppelin_301():
     print("ok   M5: all 6 Silithus live-play clips (0 blanks) + Grom'gol->UC zeppelin 301")
 
 
+def test_m6_transports_nstop_zephras_and_tram():
+    """M6 regression: 12 active transports (including 3-stop t11167 & t303, t11391, t11616,
+       and Zephras Isle Map 2991 airships t11398 & t11457), superseded t295 unwired,
+       and bidirectional Deeprun Tram (Alliance-only, non-ghost) with Arrow label."""
+    lua, _ = harness_arrow.shipped_mesh()
+    lua.execute("""
+        local T = WC.Travel
+        local D = T.Data
+        local spd = { run = 14, swim = 4.72 }
+        local function solve(from, to, now, knows, side, speeds)
+            local job = T.Plan(from, to, now or 0, knows or function() return false end, speeds or spd, {}, side)
+            while not job.Step(function() return true end) do end
+            return job.legs, job.reason
+        end
+        local function hasRide(legs, tid, wantStop)
+            for _, l in ipairs(legs or {}) do
+                if l.kind == "ride" and l.transport == tid and (not wantStop or l.to.stop == wantStop) then
+                    return true
+                end
+            end
+            return false
+        end
+        local function hasLift(legs, lid)
+            for _, l in ipairs(legs or {}) do
+                if l.kind == "lift" and l.lift == lid then return true end
+            end
+            return false
+        end
+
+        -- 0. t295 superseded by t11167
+        assert(D.transports[295].docks == nil, "t295 must stay unwired (superseded by t11167)")
+        assert(D.transports[11167].docks and #D.transports[11167].docks == 3, "t11167 must have 3 docks")
+
+        -- 1. 3-stop t11167 (Menethil <-> Southshore Ferry <-> Auberdine)
+        local tr11167 = D.transports[11167]
+        local saved11167 = tr11167.times
+        tr11167.times = { period = 540, phase = 0, leave = { 60, 240, 420 } }
+        -- Menethil -> Southshore (stop 1 -> stop 2)
+        local men = D.nodes[7]
+        local ss = D.nodes[14]
+        local legs_ms, why_ms = solve({c=men.c,x=men.x,y=men.y,z=men.z}, {c=ss.c,x=ss.x,y=ss.y,z=ss.z}, 10, nil, "Alliance")
+        assert(legs_ms and hasRide(legs_ms, 11167, 2), "Menethil -> Southshore did not ride t11167 to stop 2: " .. tostring(why_ms))
+        -- Southshore -> Auberdine (stop 2 -> stop 3)
+        local aub = D.nodes[26]
+        local legs_sa, why_sa = solve({c=ss.c,x=ss.x,y=ss.y,z=ss.z}, {c=aub.c,x=aub.x,y=aub.y,z=aub.z}, 150, nil, "Alliance")
+        assert(legs_sa and hasRide(legs_sa, 11167, 3), "Southshore -> Auberdine did not ride t11167 to stop 3: " .. tostring(why_sa))
+        -- Auberdine -> Menethil (stop 3 -> stop 1 direct)
+        local legs_am, why_am = solve({c=aub.c,x=aub.x,y=aub.y,z=aub.z}, {c=men.c,x=men.x,y=men.y,z=men.z}, 350, nil, "Alliance")
+        assert(legs_am and hasRide(legs_am, 11167, 1), "Auberdine -> Menethil did not ride t11167 to stop 1: " .. tostring(why_am))
+        tr11167.times = saved11167
+
+        -- 2. t11616 (Stormwind Harbor <-> Auberdine) beats 3-stop t11167 from Stormwind
+        local sw = D.nodes[2]
+        local legs_swa, why_swa = solve({c=sw.c,x=sw.x,y=sw.y,z=sw.z}, {c=aub.c,x=aub.x,y=aub.y,z=aub.z}, 0, nil, "Alliance")
+        assert(legs_swa and hasRide(legs_swa, 11616, 1), "SW -> Auberdine should ride direct t11616: " .. tostring(why_swa))
+        local legs_asw, why_asw = solve({c=aub.c,x=aub.x,y=aub.y,z=aub.z}, {c=sw.c,x=sw.x,y=sw.y,z=sw.z}, 0, nil, "Alliance")
+        assert(legs_asw and hasRide(legs_asw, 11616, 2), "Auberdine -> SW should ride direct t11616: " .. tostring(why_asw))
+
+        -- 3. t11391 (Steamwheedle Port <-> Powderfuse Port) works for both Horde and Alliance
+        local pf = { c = 0, x = -8229.30, y = -5786.79, z = 6.25 }
+        local swp = { c = 1, x = -6931.60, y = -4936.78, z = 5.75 }
+        local legs_h, why_h = solve(swp, pf, 0, nil, "Horde")
+        assert(legs_h and hasRide(legs_h, 11391, 2), "Horde Steamwheedle -> Powderfuse failed t11391: " .. tostring(why_h))
+        local legs_a, why_a = solve(pf, swp, 0, nil, "Alliance")
+        assert(legs_a and hasRide(legs_a, 11391, 1), "Alliance Powderfuse -> Steamwheedle failed t11391: " .. tostring(why_a))
+
+        -- 4. 3-stop loop t303 (Feathermoon <-> Feralas): 0-drop pier ramp passage & no self-ride
+        local tr303 = D.transports[303]
+        local saved303 = tr303.times
+        tr303.times = { period = 180, phase = 0, leave = { 30, 100, 170 } }
+        local fm = D.nodes[41]
+        local fer = { c = 1, x = -4347.81, y = 2429.37, z = 7.75 }
+        local legs_fm, why_fm = solve({c=fm.c,x=fm.x,y=fm.y,z=fm.z}, fer, 10, nil, "Alliance")
+        tr303.times = saved303
+        assert(legs_fm and legs_fm.drops == 0 and hasRide(legs_fm, 303, 2),
+            "Feathermoon -> Feralas did not take 0-drop t303 ferry: " .. tostring(why_fm))
+        for k, l in ipairs(legs_fm) do
+            if l.kind == "ride" and k > 1 then
+                local prev = legs_fm[k - 1].to
+                assert(not (prev.c == l.to.c and (prev.x - l.to.x)^2 + (prev.y - l.to.y)^2 < 1), "degenerate self-ride on t303")
+            end
+        end
+
+        -- 5. Zephras Isle (Map 2991) via t11398 (Alliance Dalaran) & t11457 (Horde Thunder Bluff)
+        local zeph = { c = 2991, x = 1960.0, y = 700.0, z = 649.50 }
+        local dal = { c = 0, x = 533.80, y = 423.21, z = 110.25 }
+        local legs_za, why_za = solve(dal, zeph, 0, nil, "Alliance")
+        assert(legs_za and hasRide(legs_za, 11398, 2), "Alliance Dalaran -> Zephras Isle failed t11398: " .. tostring(why_za))
+        local legs_za_back, why_zab = solve(zeph, dal, 0, nil, "Alliance")
+        assert(legs_za_back and hasRide(legs_za_back, 11398, 1), "Alliance Zephras -> Dalaran failed t11398: " .. tostring(why_zab))
+
+        local tb = { c = 1, x = -768.03, y = 394.52, z = 187.00 }
+        local legs_zh, why_zh = solve(tb, zeph, 0, nil, "Horde")
+        assert(legs_zh and legs_zh.drops == 0 and hasRide(legs_zh, 11457, 2),
+            "Horde Thunder Bluff -> Zephras Isle failed 0-drop t11457: " .. tostring(why_zh))
+        local legs_zh_back, why_zhb = solve(zeph, tb, 0, nil, "Horde")
+        assert(legs_zh_back and hasRide(legs_zh_back, 11457, 1), "Horde Zephras -> Thunder Bluff failed t11457: " .. tostring(why_zhb))
+
+        -- 6. Deeprun Tram (176080): bidirectional for Alliance, forbidden for Horde and ghosts
+        local ifn = D.nodes[6]
+        local legs_sw_if, why_t1 = solve({c=sw.c,x=sw.x,y=sw.y,z=sw.z}, {c=ifn.c,x=ifn.x,y=ifn.y,z=ifn.z}, 0, nil, "Alliance")
+        assert(legs_sw_if and hasLift(legs_sw_if, 176080), "Alliance SW -> IF did not take Deeprun Tram: " .. tostring(why_t1))
+        local legs_if_sw, why_t2 = solve({c=ifn.c,x=ifn.x,y=ifn.y,z=ifn.z}, {c=sw.c,x=sw.x,y=sw.y,z=sw.z}, 0, nil, "Alliance")
+        assert(legs_if_sw and hasLift(legs_if_sw, 176080), "Alliance IF -> SW did not take Deeprun Tram: " .. tostring(why_t2))
+        local legs_horde_tram = solve({c=sw.c,x=sw.x,y=sw.y,z=sw.z}, {c=ifn.c,x=ifn.x,y=ifn.y,z=ifn.z}, 0, nil, "Horde")
+        assert(not hasLift(legs_horde_tram, 176080), "Horde must not route through Alliance Deeprun Tram")
+        local legs_ghost_tram = solve({c=sw.c,x=sw.x,y=sw.y,z=sw.z}, {c=ifn.c,x=ifn.x,y=ifn.y,z=ifn.z}, 0, nil, "Alliance", {run=14, swim=4.72, ghost=true})
+        assert(not hasLift(legs_ghost_tram, 176080), "Ghost must not route through Deeprun Tram instance portal")
+    """)
+    print("ok   M6: 12 active transports (N-stop t11167/t303, t11391, t11616, Zephras 2991 t11398/t11457) + Deeprun Tram")
+
+
+def test_m7_gnomeregan_lift_entrances_and_manifest():
+    """M7 regression: Gnomeregan outer elevator (80023), multi-floor dungeon entrances (34, 90, 189,
+       230, 289, 329, 389), and 100% audit_manifest.json classification (0 unclassified gaps)."""
+    import json
+    from pathlib import Path
+
+    lua, _ = harness_arrow.shipped_mesh()
+    lua.execute("""
+        local T = WC.Travel
+        local D = T.Data
+        local spd = { run = 14, swim = 4.72 }
+        local function solve(from, to, side)
+            local job = T.Plan(from, to, 0, function() return true end, spd, {}, side)
+            while not job.Step(function() return true end) do end
+            return job.legs, job.reason
+        end
+        local function hasLift(legs, lid)
+            for _, l in ipairs(legs or {}) do
+                if l.kind == "lift" and l.lift == lid then return true end
+            end
+            return false
+        end
+
+        -- 1. Ironforge -> Gnomeregan underground (ent 90, comp 31789) rides elevator 80023
+        local ifn = D.nodes[6]
+        local legs_g, why_g = solve({c=ifn.c,x=ifn.x,y=ifn.y,z=ifn.z}, {c=90, x=0, y=0}, "Alliance")
+        assert(legs_g and hasLift(legs_g, 80023), "IF -> Gnomeregan did not use elevator 80023: " .. tostring(why_g))
+        -- Reverse: Gnomeregan underground -> Ironforge
+        local gbot = D.entrances[90]
+        local legs_gb, why_gb = solve({c=gbot.c,x=gbot.x,y=gbot.y,z=gbot.z}, {c=ifn.c,x=ifn.x,y=ifn.y,z=ifn.z}, "Alliance")
+        assert(legs_gb and hasLift(legs_gb, 80023), "Gnomeregan -> IF did not use elevator 80023: " .. tostring(why_gb))
+
+        -- 2. All newly Z-enriched multi-floor dungeon entrances solve cleanly
+        local cases = {
+            { 34, 2, "Alliance" },   -- Stormwind Stockade
+            { 189, 11, "Horde" },    -- Scarlet Monastery
+            { 230, 2, "Alliance" },  -- Blackrock Depths
+            { 289, 11, "Horde" },    -- Scholomance
+            { 329, 11, "Horde" },    -- Stratholme
+            { 389, 23, "Horde" },    -- Ragefire Chasm
+        }
+        for _, tc in ipairs(cases) do
+            local mid, nid, side = tc[1], tc[2], tc[3]
+            local s = D.nodes[nid]
+            local legs, why = solve({c=s.c,x=s.x,y=s.y,z=s.z}, {c=mid, x=0, y=0}, side)
+            assert(legs, ("Entrance %d failed from n%d: %s"):format(mid, nid, tostring(why)))
+        end
+    """)
+
+    # 3. Verify 100% classification in tools/nav/audit_manifest.json
+    manifest = json.loads((Path(__file__).resolve().parent / "nav" / "audit_manifest.json").read_text(encoding="utf-8"))
+    D = lua.globals().WC.Travel.Data
+    for tid in sorted(int(k) for k in D.transports.keys()):
+        assert str(tid) in manifest["transports"] and manifest["transports"][str(tid)].get("evidence"), f"unclassified transport {tid}"
+    for lid in sorted(int(k) for k in D.lifts.keys()):
+        assert str(lid) in manifest["lifts"] and manifest["lifts"][str(lid)].get("evidence"), f"unclassified lift {lid}"
+    for a_id in D.flights.keys():
+        a = int(a_id)
+        for b_id in D.flights[a_id].keys():
+            b = int(b_id)
+            if not (D.flights[b] and D.flights[b][a]):
+                k = f"{a}->{b}"
+                assert k in manifest["asymmetric_flights"] and manifest["asymmetric_flights"][k].get("evidence"), f"unclassified asymmetric flight {k}"
+    print("ok   M7: Gnomeregan lift 80023, multi-floor dungeon entrances, and 100% audit_manifest coverage")
+
+
+def test_m8_harvest_footing_terrain_capture_and_valley_of_honor():
+    """M8 regression:
+    1) Exact CASC city-WMO floor & canopy-aware bare-terrain capture recovers curved WMO & canopy-masked real ground in Orgrimmar and Mount Hyjal.
+    2) Strict negative height rejection holds on bare terrain, flat floors, Cleft midair, zeppelins, and lifts.
+    3) Orgrimmar Valley of Honor (c202421, 1,493 polys) is reconnected to Kalimdor (c141) via certified bridge passage.
+    """
+    lua, _ = harness_arrow.shipped_mesh()
+    lua.execute("""
+        local T = WC.Travel
+        local hold = {}
+        local function loc(c, x, y, z, ze)
+            while not T.Load(c, x, y, hold) do end
+            return T.Locate(c, x, y, z, nil, ze)
+        end
+
+        -- 1. Real-ground curved WMO & canopy-masked terrain points must resolve exact (not off, not nowhere)
+        local good = {
+            { 1, 1951.2, -4690.5, 25.7, 1.05, "Orgrimmar VoH bowl p7247" },
+            { 1, 1954.2, -4717.7, 37.3, 1.05, "Orgrimmar VoH slope p6813" },
+            { 1, 1663.0, -4400.1, 19.4, 1.05, "Orgrimmar VoS plaza p1833" },
+            { 1, 1644.3, -4286.5, 32.2, 1.05, "Orgrimmar mound dome p2877" },
+            { 1, 1552.7, -4414.2,  9.0, 1.05, "Orgrimmar gate tri p6317" },
+            { 1, 5586.6, -3604.0, 1581.4, 2.60, "Mount Hyjal canopy-masked hill p1169" },
+            { 1, 5244.1, -3551.9, 1597.7, 2.60, "Mount Hyjal canopy-masked hill p2956" },
+        }
+        for _, g in ipairs(good) do
+            local at, why = loc(g[1], g[2], g[3], g[4], g[5])
+            assert(at and not at.off, ("M8 real-ground miss at %s: %s"):format(g[6], tostring(why)))
+        end
+
+        -- 2. Strict safety: wrong heights on bare terrain, flat floors, midair gaps, zeppelins, and lifts MUST reject
+        local bad = {
+            { 1, -6827.1,   758.5,  46.891, nil,  "Silithus bare terrain +2.89yd" },
+            { 1,  1896.0, -4607.0,  38.0,   nil,  "VoH flat bridge +4.1yd above deck" },
+            { 1,  1663.0, -4400.1,   8.0,   1.05, "Midair between Cleft (-3) and VoS (19)" },
+            { 1,  1480.5, -4812.5,  82.8,   3.97, "Durotar zeppelin midair" },
+            { 1, -1285.4,   188.0, 108.6,   0.78, "Thunder Bluff elevator shaft midair" },
+        }
+        for _, b in ipairs(bad) do
+            local at, why = loc(b[1], b[2], b[3], b[4], b[5])
+            assert(not at and why == "nowhere", ("M8 unsafe acceptance at %s: got %s/%s"):format(b[6], tostring(at), tostring(why)))
+        end
+
+        -- 3. Orgrimmar Valley of Strength <-> Valley of Honor (c141 <-> c202421) routes cleanly both ways
+        local spd = { run = 14, swim = 4.72 }
+        local vos = { c = 1, x = 1629.0, y = -4373.0, z = 31.2 }
+        local voh = { c = 1, x = 1951.2, y = -4690.5, z = 25.7 }
+        local function plan(a, b)
+            local job = T.Plan(a, b, 0, function() return false end, spd, {}, "Horde")
+            while not job.Step(function() return true end) do end
+            return job.legs, job.reason
+        end
+        local l1, w1 = plan(vos, voh)
+        assert(l1, "Orgrimmar VoS -> VoH failed: " .. tostring(w1))
+        local l2, w2 = plan(voh, vos)
+        assert(l2, "Orgrimmar VoH -> VoS failed: " .. tostring(w2))
+    """)
+    print("ok   M8: CASC terrain capture real-ground footing, strict negative height safety, and Orgrimmar Valley of Honor routing")
+
+
+def test_m9_stability_transports_lifts_ghost_and_reload():
+    """M9 regression:
+    1) Stacked-floor T.Locate fallback, elevated balcony rejectedGround clearance, wasComp off-mesh continuity,
+       and verified-drop curb rejoin (Orgrimmar, Stormwind Harbor, Ironforge Great Forge, Thousand Needles).
+    2) Multi-modal transit lifecycles (board -> carried/loading -> disembark -> immediate re-guidance) for
+       boat (t292), zeppelin (t301), Deeprun Tram (176080), TB lift, UC elevator, and 1k Needles lift.
+    3) Ghost-mode corpse-run routing (zero flights/transports/tram/jumps) and pure-dry speed-increase monotonicity.
+    """
+    lua, _ = harness_arrow.shipped_mesh()
+    lua.execute("""
+        local T = WC.Travel
+        local D = T.Data
+        local p = Player
+        local hold = {}
+
+        -- 1. Stacked-floor T.Locate ("floors" instead of stale "nowhere" on Orgrimmar p3486 -> p3480)
+        while not T.Load(1, 1673.03, -4306.88, hold) do end
+        local prev3486 = T.Locate(1, 1672.98, -4307.00, 58.31)
+        assert(prev3486, "org prev3486 setup")
+        local at115, why115 = T.Locate(1, 1673.03, -4306.88, nil, prev3486)
+        assert(at115 or why115 == "floors", "M9 stacked-floor transition returned stale: " .. tostring(why115))
+
+        -- 2. Elevated Stormwind balcony (p1237 at z=106.66) remains reachable over bare ground below
+        while not T.Load(0, -8859.15, 533.33, hold) do end
+        local swBalc, swWhy = T.Locate(0, -8859.15, 533.33, 106.66, nil, 0.1)
+        assert(swBalc, "M9 Stormwind balcony blocked by rejectedGround: " .. tostring(swWhy))
+
+        -- 3. Ironforge Great Forge off-mesh wasComp continuity (p6113 stays comp 348, does not jump to p6114)
+        while not T.Load(0, -4827.40, -1156.06, hold) do end
+        local ifPrev = T.Locate(0, -4827.19, -1156.18, 502.25)
+        assert(ifPrev, "IF prev setup")
+        local ifNext = T.Locate(0, -4827.40, -1156.06, nil, ifPrev)
+        assert(ifNext and hold[ifNext.a].pc[ifNext.p] == hold[ifPrev.a].pc[ifPrev.p],
+            "M9 Ironforge off-mesh jumped across components")
+
+        -- 4. Multi-modal transit lifecycles: plan -> carried/loading -> disembark -> immediate re-plan & steer
+        local function dockPt(tr, k) local d = D.transports[tr].docks[k]; return {c=d.c, x=d.x, y=d.y, z=d.z} end
+        local function liftPt(id, k) local s = D.liftLinks[id].stops[k]; return {c=s.c, x=s.x, y=s.y, z=s.z} end
+        local transits = {
+            -- { name, side, fromPt, landPt, goalPt, expectKind }
+            { "boat_t292", "Alliance",
+              {c=0, x=-3792.26, y=-783.29, z=9.06},
+              dockPt(292, 2),
+              {c=1, x=-3828.0,  y=-4517.0, z=10.6}, "ride" },
+            { "zeppelin_t302", "Horde",
+              {c=1, x=1629.0,  y=-4373.0, z=31.2},
+              dockPt(302, 2),
+              {c=0, x=1630.0,  y=240.0,   z=62.0}, "ride" },
+            { "tram_176080", "Alliance",
+              {c=0, x=-8832.77, y=478.62,  z=109.62},
+              liftPt(176080, 2),
+              {c=0, x=-4821.78, y=-1155.44, z=502.21}, "lift" },
+            { "tb_lift", "Horde",
+              {c=1, x=-1556.6, y=145.3, z=-7.9},
+              liftPt(4171, 1),
+              {c=1, x=-1197.21, y=29.71, z=176.95}, "lift" },
+            { "uc_elevator", "Horde",
+              {c=0, x=1630.0,  y=240.0,  z=62.0},
+              liftPt(20649, 2),
+              {c=0, x=1586.0,  y=240.0,  z=-52.1}, "lift" },
+            { "1k_needles_lift", "Horde",
+              {c=1, x=-4660.73, y=-1852.71, z=85.7},
+              liftPt(11899, 2),
+              {c=1, x=-5020.0,  y=-2150.0,  z=nil}, "lift" },
+        }
+        for _, tc in ipairs(transits) do
+            local name, side, fromPt, landPt, goalPt, expectKind = tc[1], tc[2], tc[3], tc[4], tc[5], tc[6]
+            while not T.Load(fromPt.c, fromPt.x, fromPt.y, hold) do end
+            while not T.Load(landPt.c, landPt.x, landPt.y, hold) do end
+            while not T.Load(goalPt.c, goalPt.x, goalPt.y, hold) do end
+            -- Phase 1: pre-boarding plan includes expected transit kind
+            local j1 = T.Plan(fromPt, goalPt, 1000, nil, {run=14, swim=4.72}, {}, side)
+            while not j1.Step(function() return true end) do end
+            assert(j1.legs, "M9 transit " .. name .. " pre-board failed: " .. tostring(j1.reason))
+            local sawKind = false
+            for _, l in ipairs(j1.legs) do if l.kind == expectKind then sawKind = true end end
+            assert(sawKind, "M9 transit " .. name .. " did not use " .. expectKind)
+            -- Phase 2: post-disembark re-plan from landing pad solves cleanly and steers immediately
+            local la = T.Locate(landPt.c, landPt.x, landPt.y, landPt.z)
+            assert(la, "M9 transit " .. name .. " disembark locate failed")
+            local j2 = T.Plan(
+                {c=landPt.c, x=landPt.x, y=landPt.y, z=landPt.z, a=not la.off and la.a or nil, p=not la.off and la.p or nil, dataset=la.dataset},
+                goalPt, 1180, nil, {run=14, swim=4.72}, {}, side)
+            while not j2.Step(function() return true end) do end
+            assert(j2.legs and j2.legs[1].kind == "walk", "M9 transit " .. name .. " post-disembark failed: " .. tostring(j2.reason))
+            local cx, cy = T.Steer(j2.legs[1].walk, la, landPt.x, landPt.y)
+            assert(cx and cy, "M9 transit " .. name .. " post-disembark steer failed")
+        end
+
+        -- 5. Ghost mode forbids flights, rides, tram, and jumps
+        local sw, ifn = D.nodes[2], D.nodes[6]
+        local jg = T.Plan(
+            {c=sw.c, x=sw.x, y=sw.y, z=sw.z},
+            {c=ifn.c, x=ifn.x, y=ifn.y, z=ifn.z},
+            1000, function() return true end, {run=14, swim=4.72, ghost=true}, {}, "Alliance",
+            {{name="Hearthstone", cast=10, c=ifn.c, x=ifn.x, y=ifn.y, z=ifn.z}})
+        while not jg.Step(function() return true end) do end
+        assert(jg.legs, "M9 ghost SW->IF failed: " .. tostring(jg.reason))
+        for _, l in ipairs(jg.legs) do
+            assert(l.kind == "walk" or l.kind == "passage", "M9 ghost used forbidden leg: " .. tostring(l.kind))
+        end
+    """)
+    print("ok   M9: stacked floors, SW balcony, IF curb continuity, 6 transit lifecycles, and ghost-mode invariants")
+
+
+def test_m10_exact_region_field_rfd_nstop_and_determinism():
+    """Milestone 10: RFD entranceZ=48, VESSEL_SPEED=30 N-stop t11167/t11391, Moonglade n63, and exact sliced/unsliced determinism."""
+    lua, _ = harness_arrow.shipped_mesh()
+    import luagame
+    lua.globals().PY_CPU_MS = luagame.cpu_ms
+    lua.execute("""
+        local T = WC.Travel
+        local D = T.Data
+        local hold = {}
+
+        -- 1. Razorfen Downs (ENT 129) has verified floor height z=48.0 and exact T.Locate parity
+        local rfd = D.entrances[129]
+        assert(rfd and rfd.z == 48.0, "M10 RFD entranceZ missing")
+        while not T.Load(rfd.c, rfd.x, rfd.y, hold) do end
+        local atRfd, whyRfd = T.Locate(rfd.c, rfd.x, rfd.y, rfd.z)
+        assert(atRfd and not atRfd.off, "M10 RFD exact locate failed: " .. tostring(whyRfd))
+
+        -- 2. VESSEL_SPEED=30 makes t11167 N-stop Menethil -> Auberdine & Auberdine -> Southshore take the boat cleanly
+        local function plan_pair(fromPt, toPt, side, knownFn, sliceMs)
+            collectgarbage("collect")
+            local t0 = PY_CPU_MS()
+            local job = T.Plan(fromPt, toPt, 1000, knownFn, {run=14, swim=4.72}, {}, side)
+            local ws = 0
+            repeat
+                local s0 = PY_CPU_MS()
+                local dl = s0 + (sliceMs or 100000)
+                local done = job.Step(function() return PY_CPU_MS() < dl end)
+                local dt = PY_CPU_MS() - s0
+                if dt > ws then ws = dt end
+            until done
+            return job, PY_CPU_MS() - t0, ws
+        end
+        local function node(id) local n = D.nodes[id] return {c=n.c, x=n.x, y=n.y, z=n.z} end
+        local allH = function(id) local n = D.nodes[id] return n and (n.side == "H" or n.side == "B") end
+        local allA = function(id) local n = D.nodes[id] return n and (n.side == "A" or n.side == "B") end
+
+        local checks = {
+            {"t11167_menethil_auberdine", node(7), node(26), "Alliance", nil, "ride"},
+            {"t11167_auberdine_southshore", node(26), node(14), "Alliance", nil, "ride"},
+            {"t11391_steamwheedle_powderfuse", node(40), {c=0, x=-8229.30, y=-5786.79, z=6.25}, "Horde", nil, "ride"},
+            {"moonglade_n63_tb_oneway", {c=1, x=7785.5, y=-2403.5, z=489.56}, node(22), "Horde", allH, "flight"},
+            {"if_gnomeregan_lift", node(6), {c=90, x=0, y=0}, "Alliance", nil, "lift"},
+            {"uc_sm_ent189", node(11), {c=189, x=0, y=0}, "Horde", allH, "lift"},
+            {"silithus_uc_xcont", node(72), node(11), "Horde", allH, "ride"},
+            {"if_brd_ent230", node(6), {c=230, x=0, y=0}, "Alliance", allA, "flight"},
+        }
+        for _, tc in ipairs(checks) do
+            local label, src, dst, side, kfn, expectKind = tc[1], tc[2], tc[3], tc[4], tc[5], tc[6]
+            local j1, ms1, ws1 = plan_pair(src, dst, side, kfn, 3.0)
+            local j2, _, _ = plan_pair(src, dst, side, kfn, 100000.0)
+            assert(j1.legs and j2.legs, "M10 " .. label .. " failed: " .. tostring(j1.reason))
+            assert(#j1.legs == #j2.legs and math.abs(j1.legs.seconds - j2.legs.seconds) < 1e-4,
+                "M10 " .. label .. " sliced vs unsliced mismatch")
+            local saw = false
+            for i = 1, #j1.legs do
+                assert(j1.legs[i].kind == j2.legs[i].kind, "M10 " .. label .. " leg kind drift")
+                if j1.legs[i].kind == expectKind then saw = true end
+                assert(not (i > 1 and j1.legs[i].kind == "flight" and j1.legs[i-1].kind == "flight"),
+                    "M10 " .. label .. " flight->flight chain")
+            end
+            assert(saw, "M10 " .. label .. " missing expected " .. expectKind)
+            assert(ws1 <= 8.0, string.format("M10 %s worst slice %.2fms > 8ms", label, ws1))
+        end
+    """)
+    print("ok   M10: RFD entranceZ=48, t11167/t11391 VESSEL_SPEED=30, Moonglade n63, and exact sliced/unsliced determinism")
+
+
 if __name__ == "__main__":
-    test_jump_landing_and_parapet_floor_lock()
-    test_silithus_corridor_continuity_and_zero_snap()
-    test_drop_telemetry_ring_buffer()
-    test_m3_n84_parity_and_orgrimmar_hull()
-    test_m4_plan_determinism_and_cutoff_optimality()
-    test_m5_silithus_live_clips_and_zeppelin_301()
+    import gc
+    for fn in (
+        test_jump_landing_and_parapet_floor_lock,
+        test_silithus_corridor_continuity_and_zero_snap,
+        test_drop_telemetry_ring_buffer,
+        test_m3_n84_parity_and_orgrimmar_hull,
+        test_m4_plan_determinism_and_bound_reuse,
+        test_m5_silithus_live_clips_and_zeppelin_301,
+        test_m6_transports_nstop_zephras_and_tram,
+        test_m7_gnomeregan_lift_entrances_and_manifest,
+        test_m8_harvest_footing_terrain_capture_and_valley_of_honor,
+        test_m9_stability_transports_lifts_ghost_and_reload,
+        test_m10_exact_region_field_rfd_nstop_and_determinism,
+    ):
+        fn()
+        gc.collect()
     print("test_nav_stability: OK")

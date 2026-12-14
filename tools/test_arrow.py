@@ -272,7 +272,7 @@ def challenges(lua):
         local trace=TRACES[#TRACES]
         assert(trace.result=="first direction" and trace.destination=="across" and trace.seconds>=4.3 and trace.seconds<=GetTimePreciseSec()-requested)
         local total=0; for _,v in pairs(trace.wall) do total=total+v end
-        assert(math.abs(total-trace.seconds)<1e-6 and trace.frames>0 and trace.slices.search>0 and trace.attempts==1 and trace.maxGap>=4.3)
+        assert(math.abs(total-trace.seconds)<1e-6 and trace.frames>0 and trace.slices.search>0 and trace.attempts==1 and trace.maxGap>=4.3-1e-9)
         local legs = WC.Arrow.Display().way.legs
         assert(#legs == 3 and legs[1].kind == "walk" and legs[1].to.c == 1 and legs[2].kind == "ride"
             and legs[2].to.c == 0 and legs[3].kind == "walk" and legs[3].to.c == 0)

@@ -247,13 +247,21 @@ def feed_a():
     map_rows, _ = _local_csv_table("Map", pref_build)
     res["gamedata_build_used"] = tn_build
 
-    # Compare TaxiNodes on continents 0 & 1
+    # Load machine-checked audit manifest for transports, lifts, taxi nodes, and asymmetric flights
+    manifest_path = HERE / "audit_manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.is_file() else {}
+    m_transports = manifest.get("transports", {})
+    m_lifts = manifest.get("lifts", {})
+    m_nodes = manifest.get("unshipped_taxi_nodes", {})
+    m_asym = manifest.get("asymmetric_flights", {})
+
+    # Compare TaxiNodes on active continents 0, 1, & 2991
     gd_nodes = {}
     for r in taxi_nodes_rows:
         c = int(r["ContinentID"])
         h, a = r["MountCreatureID_0"] != "0", r["MountCreatureID_1"] != "0"
         side = {(True, False): "A", (False, True): "H", (True, True): "B"}.get((a, h))
-        if c in (0, 1) and side:
+        if c in (0, 1, 2991) and side:
             gd_nodes[int(r["ID"])] = {
                 "c": c, "x": float(r["Pos_0"]), "y": float(r["Pos_1"]), "z": float(r["Pos_2"]),
                 "side": side, "name": r["Name_lang"],
@@ -261,10 +269,15 @@ def feed_a():
 
     lua_nodes = {int(k): D.nodes[k] for k in D.nodes.keys()}
     missing_nodes = []
+    classified_missing_nodes = []
     coord_mismatches = []
     for nid, gn in sorted(gd_nodes.items()):
         if nid not in lua_nodes:
-            missing_nodes.append({"id": nid, "c": gn["c"], "side": gn["side"], "name": gn["name"]})
+            mentry = m_nodes.get(str(nid))
+            if mentry and mentry.get("status") in ("quest_only", "unused_legacy", "dev_only", "transport_target", "deprecated_old", "unlinked_stub") and mentry.get("evidence"):
+                classified_missing_nodes.append({"id": nid, "c": gn["c"], "side": gn["side"], "status": mentry["status"], "name": gn["name"]})
+            else:
+                missing_nodes.append({"id": nid, "c": gn["c"], "side": gn["side"], "name": gn["name"]})
         else:
             ln = lua_nodes[nid]
             d = math.dist((gn["x"], gn["y"], gn["z"]), (float(ln.x), float(ln.y), float(ln.z)))
@@ -275,6 +288,7 @@ def feed_a():
     flight_edges = 0
     timed_overrides = 0
     asymmetric_edges = []
+    unclassified_asymmetric = []
     for a_id in D.flights.keys():
         a = int(a_id)
         for b_id in D.flights[a_id].keys():
@@ -286,59 +300,99 @@ def feed_a():
             rev = D.flights[b] and D.flights[b][a]
             if not rev:
                 asymmetric_edges.append((a, b, str(D.nodes[a].name), str(D.nodes[b].name)))
+                key = f"{a}->{b}"
+                mentry = m_asym.get(key)
+                if not (mentry and mentry.get("status") == "verified_one_way" and mentry.get("evidence")):
+                    unclassified_asymmetric.append(key)
 
-    # Transports: total vs wired docks in Travel.lua
+    # Transports: total vs wired docks vs classified inactive/superseded
     wired_transports = []
-    unwired_transports = []
+    classified_unwired_transports = []
+    unclassified_transports = []
     for tid_k in sorted(int(k) for k in D.transports.keys()):
         tr = D.transports[tid_k]
         stops = []
         for i in range(1, len(tr.stops) + 1):
             s = tr.stops[i]
             stops.append({"c": int(s.c), "x": round(float(s.x), 1), "y": round(float(s.y), 1), "z": round(float(s.z), 1), "wait": int(s.wait)})
+        mentry = m_transports.get(str(tid_k))
         if tr.docks:
             wired_transports.append({"id": tid_k, "vessel": str(tr.vessel), "side": str(tr.side), "stops": len(stops)})
+        elif mentry and mentry.get("status") in ("superseded", "inactive", "quest_only", "non_navigable") and mentry.get("evidence"):
+            classified_unwired_transports.append({"id": tid_k, "status": mentry["status"], "stops": stops})
         else:
-            unwired_transports.append({"id": tid_k, "stops": stops})
+            unclassified_transports.append({"id": tid_k, "stops": stops})
 
-    # Lifts
-    total_lifts = len(list(D.lifts.keys()))
-    wired_lifts = len(list(D.liftLinks.keys())) if D.liftLinks else 0
+    # Lifts: total 49 TransportAnimation entries vs wired liftLinks vs classified companion/door/instance/prop
+    lift_links = {int(k) for k in D.liftLinks.keys()} if D.liftLinks else set()
+    wired_lifts_list = []
+    classified_unwired_lifts = []
+    unclassified_lifts = []
+    for lid_k in sorted(int(k) for k in D.lifts.keys()):
+        mentry = m_lifts.get(str(lid_k))
+        if lid_k in lift_links:
+            wired_lifts_list.append(lid_k)
+        elif mentry and mentry.get("status") in ("companion_car", "door_prop", "instance_internal", "prop_unused") and mentry.get("evidence"):
+            classified_unwired_lifts.append({"id": lid_k, "status": mentry["status"]})
+        else:
+            unclassified_lifts.append(lid_k)
+    total_lifts = len(wired_lifts_list) + len(classified_unwired_lifts) + len(unclassified_lifts)
+    wired_lifts = len(wired_lifts_list)
     entrances = len(list(D.entrances.keys()))
     pois = len(list(D.pois.keys())) if D.pois else 0
 
     res["travel"] = {
         "nodes_shipped": len(lua_nodes),
         "nodes_gamedata_01_with_mount": len(gd_nodes),
+        "nodes_classified_unshipped": len(classified_missing_nodes),
         "nodes_missing_from_shipped": len(missing_nodes),
         "nodes_missing_examples": missing_nodes[:10],
         "node_coord_mismatches": len(coord_mismatches),
         "flight_edges": flight_edges,
         "flight_timed_overrides": timed_overrides,
         "flight_asymmetric": len(asymmetric_edges),
+        "flight_asymmetric_unclassified": len(unclassified_asymmetric),
         "flight_asymmetric_examples": asymmetric_edges[:10],
-        "transports_total": len(wired_transports) + len(unwired_transports),
+        "transports_total": len(wired_transports) + len(classified_unwired_transports) + len(unclassified_transports),
         "transports_wired": len(wired_transports),
-        "transports_unwired": len(unwired_transports),
-        "transports_unwired_details": unwired_transports,
+        "transports_classified_inactive": len(classified_unwired_transports),
+        "transports_unclassified": len(unclassified_transports),
+        "transports_unwired": len(unclassified_transports),
+        "transports_unwired_details": unclassified_transports,
         "lifts_total_anim": total_lifts,
         "lifts_wired": wired_lifts,
+        "lifts_classified_non_wired": len(classified_unwired_lifts),
+        "lifts_unclassified": len(unclassified_lifts),
         "entrances": entrances,
         "pois": pois,
     }
-    if unwired_transports:
+    if unclassified_transports:
         res["issues"].append({
             "feed": "A", "severity": "high", "kind": "unwired_transports",
-            "count": len(unwired_transports),
-            "summary": f"{len(unwired_transports)}/{len(wired_transports)+len(unwired_transports)} client transports lack shore docks in Travel.lua",
-            "examples": [f"t{u['id']} stops={[(s['c'], s['x'], s['y']) for s in u['stops']]}" for u in unwired_transports[:6]],
+            "count": len(unclassified_transports),
+            "summary": f"{len(unclassified_transports)}/{res['travel']['transports_total']} client transports are unclassified in Travel.lua / audit_manifest.json",
+            "examples": [f"t{u['id']} stops={[(s['c'], s['x'], s['y']) for s in u['stops']]}" for u in unclassified_transports[:6]],
+        })
+    if unclassified_lifts:
+        res["issues"].append({
+            "feed": "A", "severity": "high", "kind": "unclassified_lifts",
+            "count": len(unclassified_lifts),
+            "summary": f"{len(unclassified_lifts)}/{total_lifts} TransportAnimation entries are unclassified in Travel.lua / audit_manifest.json",
+            "examples": [f"anim {lid}" for lid in unclassified_lifts[:6]],
         })
     if missing_nodes:
         res["issues"].append({
-            "feed": "A", "severity": "medium", "kind": "missing_taxi_nodes",
+            "feed": "A", "severity": "high", "kind": "missing_taxi_nodes",
             "count": len(missing_nodes),
-            "summary": f"{len(missing_nodes)} mount-bearing TaxiNodes on Maps 0/1 absent from TravelData.lua (unused/unlinked in TaxiPath)",
+            "summary": f"{len(missing_nodes)} mount-bearing TaxiNodes on Maps 0/1/2991 are unclassified in TravelData.lua / audit_manifest.json",
             "examples": [f"n{m['id']} c{m['c']} ({m['side']}) {m['name']}" for m in missing_nodes[:6]],
+        })
+    if unclassified_asymmetric:
+        res["issues"].append({
+            "feed": "A", "severity": "high", "kind": "unclassified_asymmetric_flights",
+            "count": len(unclassified_asymmetric),
+            "summary": f"{len(unclassified_asymmetric)}/{len(asymmetric_edges)} asymmetric flight edges are unclassified in audit_manifest.json",
+            "examples": unclassified_asymmetric[:6],
         })
 
     # 3. Walk0 / Walk1 part sizes, terrain suffix coverage, CASC WDT comparison, and byte breakdown
@@ -351,14 +405,19 @@ def feed_a():
     max_tile_lua_bytes = 0
     max_tile_info = None
 
+    shipped_continents = sorted(
+        int(m.group(1))
+        for p in ADDON.glob("WowCompanion_Walk*")
+        if (m := re.fullmatch(r"WowCompanion_Walk(\d+)", p.name)) and (p / "Map.lua").is_file()
+    )
     wdt_tiles_by_map = {}
     if casc_ok and map_rows:
-        for map_id in (0, 1):
+        for map_id in shipped_continents:
             row = next((r for r in map_rows if int(r["ID"]) == map_id), None)
             if row:
                 wdt_tiles_by_map[map_id] = set(geometry.tiles(storage, int(row["WdtFileDataID"])).keys())
 
-    for continent in (0, 1):
+    for continent in shipped_continents:
         name = pack.addon(continent)
         header_path = ADDON / name / "Map.lua"
         header_bytes = header_path.read_bytes()
@@ -446,7 +505,7 @@ def feed_a():
         if at then return hold[c*4096 + at.a].pc[at.p], at.off and "off" or "exact" end
         return nil, why
     end""")
-    for continent in (0, 1):
+    for continent in shipped_continents:
         lua.eval("function(c) while WC.Travel.WalkMaps(c) == true do end end")(continent)
         m = lua.globals().WC.Travel.Maps[continent]
         packed_places = m.places
@@ -582,23 +641,56 @@ def feed_b(quick=False):
 
     # Corpus 1: Travel fixed places + dungeon entrances + AreaPOIs
     travel_pts = []
-    for c in (0, 1):
+    for c in (0, 1, 2991):
+        if not (ADDON / f"WowCompanion_Walk{c}" / "Map.lua").is_file():
+            continue
         for pid, x, y, z in places.travel(D, c):
             travel_pts.append({"c": c, "x": x, "y": y, "z": z, "label": pid})
     for mid in sorted(int(k) for k in D.entrances.keys()):
         e = D.entrances[mid]
-        if int(e.c) in (0, 1):
-            travel_pts.append({"c": int(e.c), "x": float(e.x), "y": float(e.y), "z": None, "label": f"ent:{mid} {e.name}"})
+        if int(e.c) in (0, 1, 2991):
+            ez = float(e.z) if e.z is not None else None
+            travel_pts.append({"c": int(e.c), "x": float(e.x), "y": float(e.y), "z": ez, "label": f"ent:{mid} {e.name}"})
     travel_res = sweep_corpus("travel_and_entrances", travel_pts)
 
-    # Corpus 2: Harvest player-walked coordinates (read-only; degrade gracefully)
+    # Corpus 2: Harvest player-walked coordinates (read-only; falls back to archived .txt chunks if live save mid-session)
     harvest_pts = []
     try:
+        raw_by_c = {}
+        try:
+            for c in (0, 1):
+                raw_by_c[c] = walkedpath.points(c)
+        except Exception:
+            import harvest as _harvest
+            ui_rows, _ = _local_csv_table("UiMapAssignment")
+            regs = {}
+            for ui, rows in gamedata.by(ui_rows, "UiMapID").items():
+                a = rows[0]
+                whole = [float(a[k]) for k in ("UiMin_0", "UiMin_1", "UiMax_0", "UiMax_1")] == [0, 0, 1, 1]
+                if len(rows) == 1 and whole and int(a["MapID"]) in (0, 1):
+                    regs[int(ui)] = (int(a["MapID"]), [float(a["Region_%d" % i]) for i in range(6)])
+            hroot = Path(os.environ.get("LOCALAPPDATA", "")) / "wow-companion" / "harvest"
+            chunks = []
+            if hroot.is_dir():
+                for inst_dir in sorted(hroot.iterdir()):
+                    if inst_dir.is_dir():
+                        for fp in sorted((x for x in inst_dir.glob("*.txt") if x.stem.isdigit()), key=lambda x: int(x.stem)):
+                            chunks.append(fp.read_text(encoding="utf-8", errors="replace"))
+            raw_by_c = {0: [], 1: []}
+            for rec in _harvest.records(chunks):
+                if rec["kind"] != "at" or rec.get("as") or rec.get("x") is None:
+                    continue
+                reg = regs.get(rec.get("map"))
+                if not reg:
+                    continue
+                mc, r = reg
+                wide, tall = r[4] - r[1], r[3] - r[0]
+                wx = r[3] - rec["y"] / 1000.0 * tall
+                wy = r[4] - rec["x"] / 1000.0 * wide
+                raw_by_c[mc].append((wx, wy, rec.get("z"), max(wide, tall) / 2000.0 * 1.5))
         for c in (0, 1):
-            raw = walkedpath.points(c)
-            # Deduplicate spatially to ~5 yd cells so every distinct place walked is tested fairly
             seen = set()
-            for x, y, z, err in raw:
+            for x, y, z, err in raw_by_c.get(c, ()):
                 cell = (int(x // 5), int(y // 5), int(z // 5) if z is not None else None)
                 if cell in seen:
                     continue
@@ -689,11 +781,114 @@ def feed_b(quick=False):
         ("horde_org_plaza_hull_to_fm", {"c": 1, "x": 1657.4, "y": -4417.0, "z": 16.5}, node_pt(23), "Horde", [], False),
         ("horde_silithus_hive_to_tal", {"c": 1, "x": -8015.7, "y": 1180.8, "z": None}, node_pt(22), "Horde", horde_known, False),
         ("horde_cenarion_road_to_tal", {"c": 1, "x": -6882.1, "y": 875.0, "z": None}, node_pt(22), "Horde", horde_known, False),
+        # Milestone 10 expanded 100+ production stress matrix:
+        # 1) All remaining capital-to-capital & major hub pairs (both directions)
+        ("horde_uc_to_org_xcont", node_pt(11), node_pt(23), "Horde", horde_known, False),
+        ("horde_uc_to_tb_xcont", node_pt(11), node_pt(22), "Horde", horde_known, False),
+        ("horde_org_to_tb", node_pt(23), node_pt(22), "Horde", horde_known, False),
+        ("horde_tb_to_org", node_pt(22), node_pt(23), "Horde", horde_known, False),
+        ("alliance_if_to_sw", node_pt(6), node_pt(2), "Alliance", alliance_known, False),
+        ("alliance_theramore_to_sw_xcont", node_pt(32), node_pt(2), "Alliance", alliance_known, False),
+        ("alliance_auberdine_to_sw_xcont", node_pt(26), node_pt(2), "Alliance", alliance_known, False),
+        ("alliance_theramore_to_if_xcont", node_pt(32), node_pt(6), "Alliance", alliance_known, False),
+        ("alliance_ruttheran_to_if_xcont", node_pt(27), node_pt(6), "Alliance", alliance_known, False),
+        ("horde_gromgol_to_org_xcont", node_pt(20), node_pt(23), "Horde", horde_known, False),
+        ("horde_bb_to_org_xcont", node_pt(18), node_pt(23), "Horde", horde_known, False),
+        ("horde_org_to_bb_xcont", node_pt(23), node_pt(18), "Horde", horde_known, False),
+        ("horde_ratchet_to_bb_290", node_pt(80), node_pt(18), "Horde", [], False),
+        ("horde_bb_to_ratchet_290", node_pt(18), node_pt(80), "Horde", [], False),
+        # 2) Every wired boat, zeppelin, N-stop loop, tram, airship, and lift leg
+        ("alliance_theramore_to_menethil_292", node_pt(32), node_pt(7), "Alliance", [], False),
+        ("alliance_ruttheran_to_auberdine_293", node_pt(27), node_pt(26), "Alliance", [], False),
+        ("alliance_menethil_to_auberdine_11167", node_pt(7), node_pt(26), "Alliance", [], False),
+        ("alliance_auberdine_to_menethil_11167", node_pt(26), node_pt(7), "Alliance", [], False),
+        ("alliance_auberdine_to_southshore_11167", node_pt(26), node_pt(14), "Alliance", [], False),
+        ("alliance_southshore_to_auberdine_11167", node_pt(14), node_pt(26), "Alliance", [], False),
+        ("alliance_sw_to_auberdine_11616", node_pt(2), node_pt(26), "Alliance", [], False),
+        ("alliance_auberdine_to_sw_11616", node_pt(26), node_pt(2), "Alliance", [], False),
+        ("alliance_feathermoon_island_to_shore_303", node_pt(41), {"c": 1, "x": -4455.0, "y": 2430.0, "z": None}, "Alliance", [], False),
+        ("alliance_shore_to_feathermoon_303", {"c": 1, "x": -4455.0, "y": 2430.0, "z": None}, node_pt(41), "Alliance", [], False),
+        ("horde_steamwheedle_to_powderfuse_11391", node_pt(40), {"c": 0, "x": -8229.30, "y": -5786.79, "z": 6.25}, "Horde", [], False),
+        ("alliance_steamwheedle_to_powderfuse_11391", node_pt(39), {"c": 0, "x": -8229.30, "y": -5786.79, "z": 6.25}, "Alliance", [], False),
+        ("alliance_sw_to_if_tram_176080", node_pt(2), node_pt(6), "Alliance", [], False),
+        ("alliance_if_to_sw_tram_176080", node_pt(6), node_pt(2), "Alliance", [], False),
+        ("alliance_if_to_gnomeregan_80023", node_pt(6), {"c": 90, "x": 0.0, "y": 0.0}, "Alliance", [], False),
+        ("alliance_gnomeregan_to_if_80023", {"c": 0, "x": -5172.0, "y": 648.0, "z": 248.6}, node_pt(6), "Alliance", [], False),
+        ("horde_uc_lower_to_ruins_lift", {"c": 0, "x": 1594.7, "y": 291.75, "z": -41.25}, {"c": 0, "x": 1630.0, "y": 240.0, "z": 62.0}, "Horde", [], False),
+        ("horde_tb_upper_to_mulgore_lift", {"c": 1, "x": -1276.9, "y": 99.3, "z": 128.7}, {"c": 1, "x": -1556.6, "y": 145.3, "z": -7.9}, "Horde", [], False),
+        ("horde_1k_canyon_to_barrens_lift", {"c": 1, "x": -4664.24, "y": -1834.9, "z": -43.33}, {"c": 1, "x": -4660.73, "y": -1852.71, "z": 85.7}, "Horde", [], False),
+        # 3) Zephras Isle (Map 2991) inbound, outbound, and intra-isle routes
+        ("alliance_dalaran_to_zephras_11398", {"c": 0, "x": 533.80, "y": 423.21, "z": 110.25}, {"c": 2991, "x": 1960.0, "y": 700.0, "z": 649.5}, "Alliance", alliance_known, False),
+        ("alliance_zephras_to_dalaran_11398", {"c": 2991, "x": 1960.0, "y": 700.0, "z": 649.5}, {"c": 0, "x": 533.80, "y": 423.21, "z": 110.25}, "Alliance", alliance_known, False),
+        ("horde_tb_to_zephras_11457", {"c": 1, "x": -768.03, "y": 394.52, "z": 187.0}, {"c": 2991, "x": 1960.0, "y": 700.0, "z": 649.5}, "Horde", horde_known, False),
+        ("horde_zephras_to_tb_11457", {"c": 2991, "x": 1960.0, "y": 700.0, "z": 649.5}, {"c": 1, "x": -768.03, "y": 394.52, "z": 187.0}, "Horde", horde_known, False),
+        ("zephras_horde_to_alliance_dock", {"c": 2991, "x": 1961.98, "y": 1001.91, "z": 663.5}, {"c": 2991, "x": 1856.9, "y": 576.95, "z": 645.31}, "Horde", [], False),
+        ("zephras_alliance_to_horde_dock", {"c": 2991, "x": 1856.9, "y": 576.95, "z": 645.31}, {"c": 2991, "x": 1961.98, "y": 1001.91, "z": 663.5}, "Alliance", [], False),
+        # 4) Orgrimmar Valley of Honor & multi-floor dungeon entrances
+        ("horde_org_vos_to_voh", {"c": 1, "x": 1629.0, "y": -4373.0, "z": 31.2}, {"c": 1, "x": 1951.2, "y": -4690.5, "z": 25.7}, "Horde", [], False),
+        ("horde_org_voh_to_vos", {"c": 1, "x": 1951.2, "y": -4690.5, "z": 25.7}, {"c": 1, "x": 1629.0, "y": -4373.0, "z": 31.2}, "Horde", [], False),
+        ("alliance_sw_to_stockade_ent34", node_pt(2), {"c": 34, "x": 0.0, "y": 0.0}, "Alliance", alliance_known, False),
+        ("horde_uc_to_sm_ent189", node_pt(11), {"c": 189, "x": 0.0, "y": 0.0}, "Horde", horde_known, False),
+        ("alliance_if_to_brd_ent230", node_pt(6), {"c": 230, "x": 0.0, "y": 0.0}, "Alliance", alliance_known, False),
+        ("horde_uc_to_scholo_ent289", node_pt(11), {"c": 289, "x": 0.0, "y": 0.0}, "Horde", horde_known, False),
+        ("horde_lhc_to_strat_ent329", node_pt(67), {"c": 329, "x": 0.0, "y": 0.0}, "Horde", horde_known, False),
+        ("horde_org_to_rfc_ent389", node_pt(23), {"c": 389, "x": 0.0, "y": 0.0}, "Horde", horde_known, False),
+        ("horde_gadgetzan_to_zf_ent209", node_pt(40), {"c": 209, "x": 0.0, "y": 0.0}, "Horde", horde_known, False),
+        ("horde_xr_to_rfk_ent47", node_pt(25), {"c": 47, "x": 0.0, "y": 0.0}, "Horde", horde_known, False),
+        ("alliance_ss_to_sfk_ent33", node_pt(14), {"c": 33, "x": 0.0, "y": 0.0}, "Alliance", alliance_known, False),
+        # 5) Ghost corpse-run routes (0 flights/transports/tram/jumps)
+        ("ghost_durotar_walk", {"c": 1, "x": 315.0, "y": -4740.0, "z": 9.5}, {"c": 1, "x": 1350.0, "y": -4380.0, "z": None}, "Horde", horde_known, True),
+        ("ghost_mulgore_walk", {"c": 1, "x": -2280.6, "y": -371.0, "z": -9.56}, {"c": 1, "x": -1556.6, "y": 145.3, "z": -7.9}, "Horde", horde_known, True),
+        ("ghost_dun_morogh_walk", {"c": 0, "x": -5590.0, "y": 460.0, "z": None}, {"c": 0, "x": -5040.0, "y": -808.0, "z": 495.1}, "Alliance", alliance_known, True),
+        ("ghost_sw_to_elwynn", node_pt(2), {"c": 0, "x": -9462.0, "y": 62.0, "z": 56.0}, "Alliance", alliance_known, True),
+        # 6) Cross-zone EK & Kalimdor stress matrix across all major zones, islands & towers
+        ("horde_org_to_everlook", node_pt(23), node_pt(53), "Horde", horde_known, False),
+        ("horde_org_to_silithus", node_pt(23), node_pt(72), "Horde", horde_known, False),
+        ("horde_org_to_ungoro", node_pt(23), node_pt(79), "Horde", horde_known, False),
+        ("horde_org_to_campmojache", node_pt(23), node_pt(42), "Horde", horde_known, False),
+        ("horde_org_to_shadowprey", node_pt(23), node_pt(38), "Horde", horde_known, False),
+        ("horde_org_to_splintertree", node_pt(23), node_pt(61), "Horde", horde_known, False),
+        ("horde_org_to_valormok", node_pt(23), node_pt(44), "Horde", horde_known, False),
+        ("horde_org_to_bloodvenom", node_pt(23), node_pt(48), "Horde", horde_known, False),
+        ("horde_org_to_sunrock", node_pt(23), node_pt(29), "Horde", horde_known, False),
+        ("horde_org_to_freewind", node_pt(23), node_pt(30), "Horde", horde_known, False),
+        ("horde_moonglade_to_tb_oneway", {"c": 1, "x": 7785.5, "y": -2403.5, "z": 489.56}, node_pt(22), "Horde", horde_known, False),
+        ("horde_uc_to_lightshope", node_pt(11), node_pt(67), "Horde", horde_known, False),
+        ("horde_uc_to_revantusk", node_pt(11), node_pt(76), "Horde", horde_known, False),
+        ("horde_uc_to_hammerfall", node_pt(11), node_pt(17), "Horde", horde_known, False),
+        ("horde_uc_to_tarrenmill", node_pt(11), node_pt(13), "Horde", horde_known, False),
+        ("horde_uc_to_stonard", node_pt(11), node_pt(56), "Horde", horde_known, False),
+        ("horde_uc_to_flamecrest", node_pt(11), node_pt(70), "Horde", horde_known, False),
+        ("horde_uc_to_thorium", node_pt(11), node_pt(75), "Horde", horde_known, False),
+        ("horde_plaguewood_to_uc", node_pt(84), node_pt(11), "Horde", horde_known, False),
+        ("alliance_sw_to_darkshire", node_pt(2), node_pt(12), "Alliance", alliance_known, False),
+        ("alliance_sw_to_lakeshire", node_pt(2), node_pt(5), "Alliance", alliance_known, False),
+        ("alliance_sw_to_nethergarde", node_pt(2), node_pt(45), "Alliance", alliance_known, False),
+        ("alliance_sw_to_morgansvigil", node_pt(2), node_pt(71), "Alliance", alliance_known, False),
+        ("alliance_if_to_thelsamar", node_pt(6), node_pt(8), "Alliance", alliance_known, False),
+        ("alliance_if_to_thorium", node_pt(6), node_pt(74), "Alliance", alliance_known, False),
+        ("alliance_if_to_refugepointe", node_pt(6), node_pt(16), "Alliance", alliance_known, False),
+        ("alliance_if_to_aeriepeak", node_pt(6), node_pt(43), "Alliance", alliance_known, False),
+        ("alliance_if_to_chillwind", node_pt(6), node_pt(66), "Alliance", alliance_known, False),
+        ("alliance_if_to_lightshope", node_pt(6), node_pt(67), "Alliance", alliance_known, False),
+        ("alliance_plaguewood_to_chillwind", node_pt(84), node_pt(66), "Alliance", alliance_known, False),
+        ("alliance_auberdine_to_astranaar", node_pt(26), node_pt(28), "Alliance", alliance_known, False),
+        ("alliance_auberdine_to_everlook", node_pt(26), node_pt(52), "Alliance", alliance_known, False),
+        ("alliance_auberdine_to_talonbranch", node_pt(26), node_pt(65), "Alliance", alliance_known, False),
+        ("alliance_auberdine_to_nijel", node_pt(26), node_pt(37), "Alliance", alliance_known, False),
+        ("alliance_auberdine_to_feathermoon", node_pt(26), node_pt(41), "Alliance", alliance_known, False),
+        ("alliance_auberdine_to_silithus", node_pt(26), node_pt(73), "Alliance", alliance_known, False),
+        ("alliance_theramore_to_ungoro", node_pt(32), node_pt(79), "Alliance", alliance_known, False),
+        ("alliance_theramore_to_talrendis", node_pt(32), node_pt(64), "Alliance", alliance_known, False),
+        ("alliance_moonglade_to_ruttheran_oneway", node_pt(62), node_pt(27), "Alliance", alliance_known, False),
+        ("alliance_silithus_to_sw_xcont", node_pt(73), node_pt(2), "Alliance", alliance_known, False),
+        ("horde_silithus_to_uc_xcont", node_pt(72), node_pt(11), "Horde", horde_known, False),
     ]
     if quick:
         routes_spec = routes_spec[:14] + routes_spec[16:22]
 
     plan_fn = lua.eval("""function(from, to, side, known, ghost, slice_ms)
+        collectgarbage("collect")
         local T = WC.Travel
         local ks = nil
         if known and #known > 0 then
@@ -749,8 +944,8 @@ def feed_b(quick=False):
             solved += 1
         else:
             failed.append({"route": rname, "reason": why, "ms": round(ms, 1)})
-        # Warm run & determinism check (sliced 3ms vs unsliced 100000ms) on first 10 routes
-        if idx < 10:
+        # Warm run & determinism check (sliced 3ms vs unsliced 100000ms) on 20 diverse routes
+        if idx < 15 or idx in (36, 48, 60, 72, 95):
             det_checks += 1
             ok2, why2, ms2, _, _, sig2, sec2, _ = plan_fn(
                 lua.table_from(src), lua.table_from(dst), side, k_tbl, ghost, 100000.0
@@ -797,18 +992,32 @@ def feed_c(quick=False):
     t0 = time.perf_counter()
     res = {"issues": [], "scenarios": []}
 
-    # Real trajectories across varied terrain: (name, cont, sx, sy, sz, gx, gy, gz)
+    # Real trajectories across varied terrain: (name, cont, sx, sy, sz, gx, gy, gz, side)
     scenarios = [
-        ("durotar_road", 1, 1629.0, -4373.0, 31.2, 1150.0, -4450.0, None),
-        ("barrens_seam", 1, -430.0, -2580.0, 95.8, -620.0, -2780.0, None),
-        ("mulgore_hills", 1, -2280.6, -371.0, -9.56, -1556.6, 145.3, -7.9),
-        ("tb_mesa_passage", 1, -1276.9, 99.3, 128.7, -1197.21, 29.71, 176.95),
-        ("orgrimmar_city", 1, 1677.59, -4315.71, 61.62, 1753.79, -4317.38, 6.0),
-        ("stormwind_canals", 0, -9065.0, 434.0, 93.0, -8562.0, 830.0, 106.5),
-        ("elwynn_road", 0, -9462.0, 62.0, 56.0, -9065.0, 434.0, 93.0),
-        ("ironforge_interior", 0, -5040.0, -808.0, 495.1, -4821.13, -1152.4, 502.21),
-        ("undercity_ruins", 0, 1630.0, 240.0, 62.0, 1596.09, 282.81, 55.5),
-        ("silithus_live_trail", 1, -6882.1, 875.0, None, -6858.8, 755.1, None),
+        ("durotar_road", 1, 1629.0, -4373.0, 31.2, 1150.0, -4450.0, None, "Horde"),
+        ("barrens_seam", 1, -430.0, -2580.0, 95.8, -620.0, -2780.0, None, "Horde"),
+        ("mulgore_hills", 1, -2280.6, -371.0, -9.56, -1556.6, 145.3, -7.9, "Horde"),
+        ("tb_mesa_passage", 1, -1276.9, 99.3, 128.7, -1197.21, 29.71, 176.95, "Horde"),
+        ("orgrimmar_city", 1, 1677.59, -4315.71, 61.62, 1753.79, -4317.38, 6.0, "Horde"),
+        ("stormwind_canals", 0, -9065.0, 434.0, 93.0, -8562.0, 830.0, 106.5, "Alliance"),
+        ("elwynn_road", 0, -9462.0, 62.0, 56.0, -9065.0, 434.0, 93.0, "Alliance"),
+        ("ironforge_interior", 0, -5040.0, -808.0, 495.1, -4821.13, -1152.4, 502.21, "Alliance"),
+        ("undercity_ruins", 0, 1630.0, 240.0, 62.0, 1596.09, 282.81, 55.5, "Horde"),
+        ("silithus_live_trail", 1, -6882.1, 875.0, None, -6858.8, 755.1, None, "Horde"),
+        # M9 expanded adversarial scenarios (23 total, 12,000+ 60 Hz frames)
+        ("swimming_to_shore", 1, -1040.0, -3960.0, None, -955.0, -3720.0, None, "Horde"),
+        ("shore_to_swimming", 1, -955.0, -3720.0, None, -1040.0, -3960.0, None, "Horde"),
+        ("orgrimmar_voh_bridge", 1, 1629.0, -4373.0, 31.2, 1951.2, -4690.5, 25.7, "Horde"),
+        ("ironforge_great_forge", 0, -4821.78, -1155.44, 502.21, -4918.0, -940.0, 501.6, "Alliance"),
+        ("stormwind_harbor_descent", 0, -8832.77, 478.62, 109.62, -8647.46, 1332.44, 5.75, "Alliance"),
+        ("zephras_isle_2991", 2991, 1961.98, 1001.91, 663.5, 1856.9, 576.95, 645.31, "Horde"),
+        ("gnomeregan_approach", 0, -5590.0, 460.0, None, -5172.0, 648.0, 349.0, "Alliance"),
+        ("corpse_run_elwynn", 0, -9462.0, 62.0, 56.0, -8832.77, 478.62, 109.62, "Alliance"),
+        ("corpse_run_barrens", 1, -350.0, -2500.0, 95.0, -680.0, -2820.0, None, "Horde"),
+        ("combat_mount_stv", 0, -12414.18, 146.29, 3.28, -12800.0, -20.0, None, "Horde"),
+        ("off_mesh_detour_rejoin", 1, -2280.6, -371.0, -9.56, -1850.0, -100.0, None, "Horde"),
+        ("thousand_needles_canyon", 1, -4664.24, -1834.9, -43.33, -5364.0, -2510.0, None, "Horde"),
+        ("menethil_harbor_piers", 0, -3792.26, -783.29, 9.06, -3895.0, -603.0, 5.5, "Alliance"),
     ]
     if quick:
         scenarios = scenarios[:4]
@@ -817,7 +1026,7 @@ def feed_c(quick=False):
     lua.globals().PY_CPU_MS = luagame.cpu_ms
 
     # Inject a realistic 60 Hz continuous movement + perturbation simulator in Lua
-    sim_fn = lua.eval("""function(name, cont, sx, sy, sz, gx, gy, gz, max_frames)
+    sim_fn = lua.eval("""function(name, cont, sx, sy, sz, gx, gy, gz, side, max_frames)
         local T = WC.Travel
         local p = Player
         local hold = {}
@@ -830,7 +1039,7 @@ def feed_c(quick=False):
         local refPlan = T.Plan(
             { c = cont, x = sx, y = sy, z = sz, a = not startAt.off and startAt.a or nil, p = not startAt.off and startAt.p or nil, dataset = startAt.dataset },
             { c = cont, x = gx, y = gy, z = gz },
-            1000, nil, { run = 7, swim = 4.72 }, {}, "Horde"
+            1000, nil, { run = 7, swim = 4.72 }, {}, side or "Horde"
         )
         while not refPlan.Step(function() return true end) do end
         local path = {}
@@ -1071,9 +1280,9 @@ def feed_c(quick=False):
     jitter_vals = []
     mid_poses = []
 
-    for sname, cont, sx, sy, sz, gx, gy, gz in scenarios:
+    for sname, cont, sx, sy, sz, gx, gy, gz, side in scenarios:
         lua.execute("ROUTES = {}; TRACES = {}")
-        r = sim_fn(sname, cont, sx, sy, sz, gx, gy, gz, 360 if quick else 600)
+        r = sim_fn(sname, cont, sx, sy, sz, gx, gy, gz, side, 360 if quick else 600)
         if not r.ok:
             res["scenarios"].append({"name": sname, "ok": False, "reason": str(r.reason)})
             res["issues"].append({
@@ -1148,7 +1357,7 @@ def feed_c(quick=False):
     # Reload determinism check across mid-route poses using two independent fresh Lua runtimes
     reload_pass = 0
     reload_total = 0
-    for sname, c, x, y, z, gx, gy, gz in mid_poses[:4]:
+    for sname, c, x, y, z, gx, gy, gz in mid_poses[:8]:
         reload_total += 1
         sigs = []
         for _ in range(2):
