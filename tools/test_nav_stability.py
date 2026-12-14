@@ -165,8 +165,85 @@ def test_drop_telemetry_ring_buffer():
     print("ok   silent drop telemetry ring buffer (zero happy-path logging, 200-entry cap)")
 
 
+def test_m3_n84_parity_and_orgrimmar_hull():
+    """Milestone 3 regressions:
+    1) Every packed place in Walk0/Walk1 Map.lua matches runtime T.Locate (0 mismatches, including n84).
+    2) Non-planar Orgrimmar Valley of Strength WMO/over-cave polygon (p=1833) resolves real ground heights
+       while still rejecting wrong heights and preserving strict bare-terrain rejection.
+    3) Menethil South Pier passage + newly wired transports (292, 293, 295, 301) resolve and plan cleanly.
+    """
+    lua, _ = harness_arrow.shipped_mesh()
+    lua.execute("""
+        local T = WC.Travel
+        local D = T.Data
+        -- 1. n84 Plaguewood Tower parity + full Map 0 / Map 1 places parity
+        for _, c in ipairs({0, 1}) do
+            while T.WalkMaps(c) == true do end
+            local m = assert(T.Maps[c])
+            local hold = {}
+            for pid, entry in pairs(m.places) do
+                local x, y, z = entry[1], entry[2], entry[3] or nil
+                while not T.Load(c, x, y, hold) do end
+                local at, why = T.Locate(c, x, y, z)
+                assert(at, ("place %s on c=%d failed Locate: %s"):format(pid, c, tostring(why)))
+                local comp = hold[c * 4096 + at.a].pc[at.p]
+                assert(entry[4] == comp, ("place %s parity mismatch: packed=%s runtime=%s"):format(pid, tostring(entry[4]), tostring(comp)))
+            end
+        end
+        assert(T.Maps[0].places["n84"][4] == 348, "n84 must resolve to EK main comp 348")
+
+        -- 2. Orgrimmar Valley of Strength warped 6-gon over Cleft of Shadow
+        local hold1 = {}
+        for _, pt in ipairs({
+            {1657.4, -4417.0, 16.5},
+            {1650.9, -4407.2, 16.9},
+            {1644.3, -4408.6, 16.9},
+        }) do
+            while not T.Load(1, pt[1], pt[2], hold1) do end
+            local at, why = T.Locate(1, pt[1], pt[2], pt[3])
+            assert(at and not at.off and at.p == 1833,
+                ("Orgrimmar plaza (%.1f,%.1f,%.1f) failed: %s"):format(pt[1], pt[2], pt[3], tostring(why)))
+            assert(hold1[4096 + at.a].pc[at.p] == 141)
+        end
+        for _, badz in ipairs({10.0, 26.0}) do
+            local at, why = T.Locate(1, 1657.4, -4417.0, badz)
+            assert(not at and why == "nowhere", ("expected nowhere at z=%.1f, got %s"):format(badz, tostring(at and at.p)))
+        end
+
+        -- 3. Newly wired transports (292, 293, 295, 301) & Menethil South Pier passage
+        for _, tid in ipairs({292, 293, 295, 301}) do
+            local tr = D.transports[tid]
+            assert(tr and tr.docks and #tr.docks == 2, "transport " .. tid .. " missing docks")
+        end
+        local more = function() return true end
+        local aub, rut = D.nodes[26], D.nodes[27]
+        local plan = T.Plan({c=aub.c,x=aub.x,y=aub.y,z=aub.z}, {c=rut.c,x=rut.x,y=rut.y,z=rut.z},
+            0, function() return false end, {run=7, swim=4.72}, {}, "Alliance")
+        while not plan.Step(more) do end
+        assert(plan.legs, "Auberdine -> Rut'theran failed: " .. tostring(plan.reason))
+        local rode293 = false
+        for _, l in ipairs(plan.legs) do
+            if l.kind == "ride" and l.transport == 293 then rode293 = true end
+        end
+        assert(rode293, "Auberdine -> Rut'theran did not use boat 293")
+
+        local men, the = D.nodes[7], D.nodes[32]
+        local p2 = T.Plan({c=men.c,x=men.x,y=men.y,z=men.z}, {c=the.c,x=the.x,y=the.y,z=the.z},
+            0, function() return false end, {run=7, swim=4.72}, {}, "Alliance")
+        while not p2.Step(more) do end
+        assert(p2.legs, "Menethil -> Theramore failed: " .. tostring(p2.reason))
+        local rode292 = false
+        for _, l in ipairs(p2.legs) do
+            if l.kind == "ride" and l.transport == 292 then rode292 = true end
+        end
+        assert(rode292, "Menethil -> Theramore did not use boat 292")
+    """)
+    print("ok   M3: 100% places parity (n84), Orgrimmar 3D hull band, Menethil South Pier + transports 292/293/295/301")
+
+
 if __name__ == "__main__":
     test_jump_landing_and_parapet_floor_lock()
     test_silithus_corridor_continuity_and_zero_snap()
     test_drop_telemetry_ring_buffer()
+    test_m3_n84_parity_and_orgrimmar_hull()
     print("test_nav_stability: OK")

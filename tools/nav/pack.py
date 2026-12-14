@@ -82,9 +82,69 @@ CHUNK = 64 << 10
 MARKS = 8
 
 
+TERRAIN_BYTES = 68098  # 2048 vbits + 4257*2 anchors + 12384*2 row4 deltas + 16384*2 inner residuals
+_ROW4_NON_ANCHOR = (np.arange(129) % 4) != 0
+_ROW4_LEFT = np.flatnonzero(_ROW4_NON_ANCHOR) - 1
+
+
 def planes(a, width):
     b = np.ascontiguousarray(np.asarray(a).astype("<u%d" % width)).view(np.uint8).reshape(-1, width)
     return b"".join(b[:, k].tobytes() for k in range(width))
+
+
+def zigzag16(a):
+    """Bijective signed modular 16-bit delta -> unsigned zigzag uint16."""
+    s = ((np.asarray(a, np.int64) + 32768) & 0xFFFF) - 32768
+    return ((s << 1) ^ (s >> 63)) & 0xFFFF
+
+
+def unzigzag16(u):
+    u = np.asarray(u, np.int64)
+    return (u >> 1) ^ -(u & 1)
+
+
+def _per_poly_delta(poly, vals):
+    out = np.empty(len(vals), np.int64)
+    if len(vals):
+        out[0] = vals[0]
+        if len(vals) > 1:
+            same = poly[1:] == poly[:-1]
+            out[1:] = np.where(same, vals[1:] - vals[:-1], vals[1:])
+    return out
+
+
+def _per_poly_undelta(poly, deltas, mod=0):
+    if not len(deltas):
+        return np.zeros(0, np.int64)
+    cs = np.cumsum(deltas, dtype=np.int64)
+    starts = np.empty(len(poly), bool)
+    starts[0] = True
+    starts[1:] = poly[1:] != poly[:-1]
+    idx = np.flatnonzero(starts)
+    run_id = np.cumsum(starts) - 1
+    run_base = np.zeros(len(idx), np.int64)
+    if len(idx) > 1:
+        run_base[1:] = cs[idx[1:] - 1]
+    out = cs - run_base[run_id]
+    return (out & 0xFFFF) if mod else out
+
+
+def terrain_bytes_from_q(t):
+    """Encode already-quantized 33025-element terrain height array (1/16 yd biased by 32768, 65535=invalid) in row4 O(1) lossless format."""
+    if len(t) == 0:
+        return b"\0\0"
+    o = np.asarray(t[:129 * 129], np.int64).reshape(129, 129)
+    inn = np.asarray(t[129 * 129:], np.int64).reshape(128, 128)
+    valid = inn != 65535
+    if not valid.any():
+        return b"\0\0"
+    vbits = np.packbits(valid.ravel(), bitorder="little").tobytes()
+    anchors = o[:, ::4]
+    deltas = o[:, _ROW4_NON_ANCHOR] - o[:, _ROW4_LEFT]
+    mean4 = (o[:-1, :-1] + o[1:, :-1] + o[:-1, 1:] + o[1:, 1:]) >> 2
+    res_i = np.where(valid, inn - mean4, 0)
+    return (vbits + planes(anchors.ravel(), 2) + planes(zigzag16(deltas.ravel()), 2)
+            + planes(zigzag16(res_i.ravel()), 2) + (33025).to_bytes(2, "little"))
 
 
 def terrain_bytes(outer, inner, valid):
@@ -99,7 +159,7 @@ def terrain_bytes(outer, inner, valid):
     if not ((q >= 0) & (q < 65535)).all():
         raise ValueError("unrepresentable bare terrain")
     q[129*129:][~valid.ravel()] = 65535
-    return planes(q, 2) + len(q).to_bytes(2, "little")
+    return terrain_bytes_from_q(q.astype(np.int64))
 
 
 def morton(x, z):
@@ -154,28 +214,30 @@ def tile_bytes(v, P, water, base, drops, comps, nei, regs, seams, groups, inland
     parts = [np.array([len(v), len(P), len(cu), len(jp), len(srows), len(grows), len(ipolys)], "<u2").tobytes(),
              np.array([base], "<i4").tobytes(), np.array([len(D) for D in lists], "<u4").tobytes()]
     for c in (0, 2, 1):
-        parts.append(planes(np.diff(v[:, c], prepend=0) & 0xFFFF, 2))
+        parts.append(planes(zigzag16(np.diff(v[:, c], prepend=0)), 2))
     parts += [kinds.astype(np.uint8).tobytes(), planes(np.diff(first, prepend=0) & 0xFFFF, 2), planes(others & 0xFFFF, 2),
               planes(local, 2), planes(cu, 4), planes(regs, 2)]
     for D in lists:
         if len(D):
             parts += [planes(np.diff(D[:, 0], prepend=0) & 0xFFFF, 2), D[:, 1].astype(np.uint8).tobytes(),
-                      D[:, 2].astype(np.uint8).tobytes(), planes(D[:, 3] & 0xFFFF, 2), planes(D[:, 4] & 0xFFFF, 2),
-                      planes(D[:, 5], 2)]
+                      D[:, 2].astype(np.uint8).tobytes(),
+                      planes(zigzag16(_per_poly_delta(D[:, 0], D[:, 3])), 2),
+                      planes(zigzag16(_per_poly_delta(D[:, 0], D[:, 4])), 2),
+                      planes(zigzag16(_per_poly_delta(D[:, 0], D[:, 5])), 2)]
     parts += [planes(jp, 2), jj.astype(np.uint8).tobytes(), planes(nei[jp, jj, 0] + 1, 2), (nei[jp, jj, 1] & 0xFF).astype(np.uint8).tobytes()]
     if len(srows):
         parts += [srows[:, 0].astype(np.uint8).tobytes(), planes(srows[:, 1], 2), srows[:, 2].astype(np.uint8).tobytes(),
                   planes(srows[:, 3], 2), (srows[:, 4] - srows[:, 3]).astype(np.uint8).tobytes(), planes(srows[:, 5], 2)]
-        parts += [planes(np.diff(slab[:, i].astype(np.int64), prepend=0) & 0xFFFF, 2) for i in range(2 * K)]
+        parts += [planes(zigzag16(np.diff(slab[:, i].astype(np.int64), prepend=0)), 2) for i in range(2 * K)]
     if len(grows):
         if (grows[:, 4] > 255).any():
             raise ValueError("a drop group's arc of more than 255 yards")
         parts += [planes(np.diff(grows[:, 0], prepend=0) & 0xFFFF, 2), grows[:, 1].astype(np.uint8).tobytes(),
                   grows[:, 2].astype(np.uint8).tobytes(), planes(grows[:, 3], 2), grows[:, 4].astype(np.uint8).tobytes()]
-        parts += [planes(np.diff(glab[:, i].astype(np.int64), prepend=0) & 0xFFFF, 2) for i in range(2 * K)]
+        parts += [planes(zigzag16(np.diff(glab[:, i].astype(np.int64), prepend=0)), 2) for i in range(2 * K)]
     if len(ipolys):
         parts.append(planes(np.diff(ipolys, prepend=0) & 0xFFFF, 2))
-        parts += [planes(np.diff(ilab[:, i].astype(np.int64), prepend=0) & 0xFFFF, 2) for i in range(K)]
+        parts += [planes(zigzag16(np.diff(ilab[:, i].astype(np.int64), prepend=0)), 2) for i in range(K)]
     parts.append(terrain)
     return b"".join(parts)
 
@@ -219,7 +281,10 @@ def unpack_tile(b, K):
     def delta(count):
         return np.cumsum(take(count, 2)) & 0xFFFF
 
-    vx, vz, vy = (delta(int(nv)) for _ in range(3))
+    def zdelta(count):
+        return np.cumsum(unzigzag16(take(count, 2))) & 0xFFFF
+
+    vx, vz, vy = (zdelta(int(nv)) for _ in range(3))
     kinds = take(int(npl))
     count = (kinds & 3) + 3
     first = delta(int(npl))
@@ -237,9 +302,11 @@ def unpack_tile(b, K):
     for cross, n in enumerate(counts):
         if n:
             poly = delta(n)
-            edge, slot, dx, dz = take(n), take(n), take(n, 2), take(n, 2)
-            dx, dz = np.where(dx >= 32768, dx - 65536, dx), np.where(dz >= 32768, dz - 65536, dz)
-            drops.append(np.stack([poly, edge, slot, dx, dz, take(n, 2), np.full(n, cross)], 1))
+            edge, slot = take(n), take(n)
+            dx = _per_poly_undelta(poly, unzigzag16(take(n, 2)))
+            dz = _per_poly_undelta(poly, unzigzag16(take(n, 2)))
+            lq = _per_poly_undelta(poly, unzigzag16(take(n, 2)), mod=65536)
+            drops.append(np.stack([poly, edge, slot, dx, dz, lq, np.full(n, cross)], 1))
     drops = np.concatenate(drops) if drops else np.zeros((0, 7), np.int64)
     nei = paired(P)
     p, j, q, r = take(nj, 2), take(nj), take(nj, 2) - 1, take(nj)
@@ -249,19 +316,36 @@ def unpack_tile(b, K):
         dr, sp, se, lo, ln, sq = take(ns), take(ns, 2), take(ns), take(ns, 2), take(ns), take(ns, 2)
         srows = np.stack([dr, sp, se, lo, lo + ln, sq], 1)
         pts = sum(crossings(int(c)) for c in ln)
-        slab = np.stack([delta(pts) for _ in range(2 * K)], 1) if K else np.zeros((pts, 0), np.int64)
+        slab = np.stack([zdelta(pts) for _ in range(2 * K)], 1) if K else np.zeros((pts, 0), np.int64)
     grows, glab = np.zeros((0, 5), np.int64), np.zeros((0, 2 * K), np.int64)
     if ng:
         grows = np.stack([delta(ng), take(ng), take(ng), take(ng, 2), take(ng)], 1)
-        glab = np.stack([delta(ng) for _ in range(2 * K)], 1) if K else np.zeros((ng, 0), np.int64)
+        glab = np.stack([zdelta(ng) for _ in range(2 * K)], 1) if K else np.zeros((ng, 0), np.int64)
     ipolys, ilab = np.zeros(0, np.int64), np.zeros((0, K), np.int64)
     if ni:
         ipolys = delta(ni)
-        ilab = np.stack([delta(ni) for _ in range(K)], 1) if K else np.zeros((ni, 0), np.int64)
+        ilab = np.stack([zdelta(ni) for _ in range(K)], 1) if K else np.zeros((ni, 0), np.int64)
     count = int.from_bytes(b[-2:], "little")
-    if count not in (0, 33025) or at + 2*count + 2 != len(b):
+    tbytes = TERRAIN_BYTES if count == 33025 else 0
+    if count not in (0, 33025) or at + tbytes + 2 != len(b):
         raise ValueError("an ADT's bytes are not the shape its counts say")
-    return dict(terrain=take(count, 2), verts=np.stack([vx, vy, vz], 1), poly=P, water=(kinds & 4) > 0, comps=cu[local], base=base, drops=drops,
+    if count == 0:
+        terrain = np.zeros(0, np.int64)
+    else:
+        vbits = np.unpackbits(np.frombuffer(b, np.uint8, 2048, at), bitorder="little").astype(bool).reshape(128, 128)
+        at += 2048
+        anchors = take(4257, 2).reshape(129, 33)
+        deltas = unzigzag16(take(12384, 2)).reshape(129, 32, 3)
+        res_i = unzigzag16(take(16384, 2)).reshape(128, 128)
+        o = np.empty((129, 129), np.int64)
+        o[:, ::4] = anchors
+        o[:, 1::4] = (o[:, 0:-1:4] + deltas[:, :, 0]) & 0xFFFF
+        o[:, 2::4] = (o[:, 1::4] + deltas[:, :, 1]) & 0xFFFF
+        o[:, 3::4] = (o[:, 2::4] + deltas[:, :, 2]) & 0xFFFF
+        mean4 = (o[:-1, :-1] + o[1:, :-1] + o[:-1, 1:] + o[1:, 1:]) >> 2
+        inn = np.where(vbits, (mean4 + res_i) & 0xFFFF, 65535)
+        terrain = np.r_[o.ravel(), inn.ravel()]
+    return dict(terrain=terrain, verts=np.stack([vx, vy, vz], 1), poly=P, water=(kinds & 4) > 0, comps=cu[local], base=base, drops=drops,
                 nei=nei, regs=regs, seams=(srows, slab), groups=(grows, glab), inlands=(ipolys, ilab))
 
 
@@ -513,26 +597,74 @@ def checked_source(source):
     return source
 
 
-def sources(map_id, tiles, head):
+def _contiguous_partition(lengths, count):
+    """Exact minimum-max-load contiguous partition of `lengths` into `count` non-empty buckets."""
+    n = len(lengths)
+    if count <= 0 or count > n:
+        raise ValueError(f"cannot partition {n} tiles into {count} parts")
+    lo, hi = max(lengths), sum(lengths)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        used, acc = 1, 0
+        for w in lengths:
+            if acc and acc + w > mid:
+                used += 1
+                acc = w
+            else:
+                acc += w
+        if used <= count:
+            hi = mid
+        else:
+            lo = mid + 1
+    # Reconstruct exactly `count` non-empty buckets keeping max load <= lo.
+    buckets, cur, acc = [], [], 0
+    for idx, w in enumerate(lengths):
+        left_items = n - idx
+        left_buckets = count - len(buckets)
+        if cur and (acc + w > lo or left_items == left_buckets - 1):
+            buckets.append(cur)
+            cur, acc = [idx], w
+        else:
+            cur.append(idx)
+            acc += w
+    if cur:
+        buckets.append(cur)
+    assert len(buckets) == count
+    return buckets
+
+
+def sources(map_id, tiles, head, fixed_parts=None):
     """Partition complete ADTs in key order. Validate the entire family before replacing any files."""
     preamble = f"local T=WC.Travel.Maps[{map_id}].tiles\n"
-    parts, part, size = [], [], len(preamble)
+    ordered = sorted(tiles.items())
+    lines = [(tx, ty, f"T[{ty * 64 + tx}]={_lua_blob(s)}\n") for (tx, ty), s in ordered]
     which = np.zeros(4096, np.uint8)
-    for (tx, ty), s in sorted(tiles.items()):
-        line = f"T[{ty * 64 + tx}]={_lua_blob(s)}\n"
-        length = len(line.encode("ascii"))
-        if len(preamble) + length > FILE:
-            raise ValueError(f"tile {tx},{ty} exceeds 384 KiB")
-        if size + length > FILE:
+    parts = []
+    if fixed_parts is not None:
+        lengths = [len(line.encode("ascii")) for _, _, line in lines]
+        for pi, idxs in enumerate(_contiguous_partition(lengths, fixed_parts), 1):
+            part = []
+            for idx in idxs:
+                tx, ty, line = lines[idx]
+                part.append(line)
+                which[ty * 64 + tx] = pi
             parts.append(part)
-            part, size = [], len(preamble)
-        if len(parts) >= 255:
-            raise ValueError("more than 255 parts")
-        part.append(line)
-        which[ty * 64 + tx] = len(parts) + 1
-        size += length
-    if part:
-        parts.append(part)
+    else:
+        part, size = [], len(preamble)
+        for tx, ty, line in lines:
+            length = len(line.encode("ascii"))
+            if len(preamble) + length > FILE:
+                raise ValueError(f"tile {tx},{ty} exceeds 384 KiB")
+            if size + length > FILE:
+                parts.append(part)
+                part, size = [], len(preamble)
+            if len(parts) >= 255:
+                raise ValueError("more than 255 parts")
+            part.append(line)
+            which[ty * 64 + tx] = len(parts) + 1
+            size += length
+        if part:
+            parts.append(part)
     fingerprint = dataset((key, read_blob(tiles[key])) for key in sorted(tiles))
     places_lua = _places_lua(map_id, head.get("places")) if isinstance(head.get("places"), dict) else (head.get("places_raw") or "")
     name = NAMES.get(map_id, "map %d" % map_id)

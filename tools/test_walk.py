@@ -702,9 +702,9 @@ def fixed_contacts():
         with open(os.path.join(root, pack.addon(c), "Map.lua"), encoding="ascii") as f:
             lua.execute(f.readline())
         index = places.contacts(lua, c)
-        assert all(pid[0] in "ntl" for pid in index)
+        assert all(pid[0] in "ntl" and v[3] for pid, v in index.items())
         if c == 0:
-            assert index["n84"][3] == []
+            assert index["n84"][3] == [348]
         total += len(index)
         lua.execute(pack._places_lua(c, index))
         lua.execute("""
@@ -720,7 +720,7 @@ def fixed_contacts():
                 assert((row[4] ~= nil) == (w.seconds ~= nil), id)
             end
         """, c)
-    check("fixed transit index agrees with self walks on both continents", total == 89)
+    check("fixed transit index agrees with self walks on both continents", total == 97)
 
 
 def main():

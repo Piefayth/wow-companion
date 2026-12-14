@@ -196,7 +196,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 		local row = priced[i]
 		if not row then row = {} priced[i] = row end
 		for j, b in ipairs(places) do
-			if h[j] and j ~= i and not done[j] and not done[j + N] and b.c == a.c then
+			if h[j] and j ~= i and (not done[j] or leg[j] and leg[j].kind == "flight") and not done[j + N] and b.c == a.c then
 				local edge = row[j]
 				if not edge then
 					edge = {kind="walk", from=i, dest=j, seconds=straight(a,b)}
@@ -302,21 +302,27 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 				if not w.walk then
 					local a, b = places[w.from], places[w.dest]
 					local was
-					local function walkOf()
+					local function walkOf(boundOnly)
 						if not T.WalkFrom then return T.Walk(a, b, speeds) end
 						local src = fromSrc[w.from]
 						if not src then src = T.WalkFrom(a, speeds, closures, policy) fromSrc[w.from] = src end
-						return src.To(b)
+						return src.To(b, boundOnly)
 					end
-					if w.from == 1 then
-						w.walk = walkOf()
-					else
+					if w.from ~= 1 then
 						local key = policy .. a.key .. ">" .. b.key
 						was = kept[key]
 						if was and T.Dataset and (not was.endpoint or was.endpoint.dataset ~= T.Dataset(b.c)) then was = nil end
-						w.key, w.walk = key, was or walkOf()
+						w.key = key
 					end
-					if trace then
+					if was then
+						w.walk = was
+					elseif T.WalkFrom and not w.bounded and w.seconds and w.seconds > 30 then
+						w.bounding = true
+						w.walk = walkOf(true)
+					else
+						w.walk = walkOf(false)
+					end
+					if trace and not w.bounding then
 						w.rec = { from = name(w.from), to = name(w.dest), yards = math.floor(math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2) + 0.5),
 							cpu = 0, slices = 0, kept = was and was.done or nil }
 						trace.walks[#trace.walks + 1] = w.rec
@@ -330,28 +336,51 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 				local finished = w.walk.Step(more)
 				if clock then
 					local dt = clock() - w0
-					w.rec.cpu, w.rec.slices = w.rec.cpu + dt, w.rec.slices + 1
+					if w.rec then w.rec.cpu, w.rec.slices = w.rec.cpu + dt, w.rec.slices + 1 end
 					trace.stages.walks = (trace.stages.walks or 0) + dt
 					trace.doing, settleFrom = "settle", clock()
 				end
 				if not finished then
 					return false
 				end
-				if w.rec then w.rec.expanded, w.rec.seconds, w.rec.reason = w.walk.expanded, w.walk.seconds, w.walk.reason end
-				if w.walk.reason == "unreadable" then
-					job.reason = "walking map unreadable"
-					closeSources()
-					return true
+				if w.bounding then
+					local bw = w.walk
+					w.bounding, w.walk, w.bounded = nil, nil, true
+					if bw.reason == "unreadable" then
+						job.reason = "walking map unreadable"
+						closeSources()
+						return true
+					end
+					if bw.reason then
+						w.priced, w.seconds = true, nil
+						if policy == "level" then job.blocked = true end
+						for i in pairs(cost) do cost[i], leg[i], done[i] = nil, nil, nil end
+						cost[1], probe = 0, nil
+					elseif bw.bound then
+						local safe = bw.bound * 0.98 - 8 / fastest
+						if safe > w.seconds + 1e-6 then
+							w.seconds = safe
+							for i in pairs(cost) do cost[i], leg[i], done[i] = nil, nil, nil end
+							cost[1], probe = 0, nil
+						end
+					end
+				else
+					if w.rec then w.rec.expanded, w.rec.seconds, w.rec.reason = w.walk.expanded, w.walk.seconds, w.walk.reason end
+					if w.walk.reason == "unreadable" then
+						job.reason = "walking map unreadable"
+						closeSources()
+						return true
+					end
+					w.priced, w.seconds, w.path = true, w.walk.seconds, w.walk.path
+					if w.seconds and w.key then kept[w.key] = w.walk end
+					if policy=="level" and (not w.seconds or (w.walk.drops or 0)>0) then
+						job.blocked, w.seconds = true,nil
+					end
+					-- A raised price or missing edge may change even the first leg, or
+					-- the departure caught on a later ride. Reuse prices, not labels.
+					for i in pairs(cost) do cost[i], leg[i], done[i] = nil, nil, nil end
+					cost[1], probe = 0, nil
 				end
-				w.seconds, w.path = w.walk.seconds, w.walk.path
-				if w.seconds and w.key then kept[w.key] = w.walk end
-				if policy=="level" and (not w.seconds or (w.walk.drops or 0)>0) then
-					job.blocked, w.seconds = true,nil
-				end
-				-- A raised price or missing edge may change even the first leg, or
-				-- the departure caught on a later ride. Reuse prices, not labels.
-				for i in pairs(cost) do cost[i], leg[i], done[i] = nil, nil, nil end
-				cost[1], probe = 0, nil
 			else
 				local s, t, score
 				for j, v in pairs(cost) do
@@ -370,7 +399,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 					local legs, j = {}, s
 					while j ~= 1 do
 						local l = leg[j]
-						if l.kind == "walk" and not l.walk then probe = l break end
+						if l.kind == "walk" and not l.priced then probe = l break end
 						table.insert(legs, 1, { kind = l.kind, to = places[placeOf(j)], node = l.node, name = l.name,
 							hops = l.hops, seconds = l.seconds, transport = l.transport, lift = l.lift, path = l.path, walk = l.walk, wait = l.wait, icon = l.icon })
 						j = l.from

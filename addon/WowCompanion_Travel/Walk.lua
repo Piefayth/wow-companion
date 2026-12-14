@@ -264,6 +264,9 @@ local function planes(s, o, count, k)
 	return byte(s, o + k) + byte(s, o + count + k) * 256 + byte(s, o + 2 * count + k) * 65536 + byte(s, o + 3 * count + k) * 16777216
 end
 local function plane2(s, o, count, k) return byte(s, o + k) + byte(s, o + count + k) * 256 end
+local function unzigzag(u) return u % 2 == 0 and u * 0.5 or -(u + 1) * 0.5 end
+local BIT8 = { 1, 2, 4, 8, 16, 32, 64, 128 }
+local TERRAIN_BYTES = 68098 -- 2048 vbits + 4257*2 anchors + 12384*2 row4 deltas + 16384*2 inner residuals
 
 -- The mesh's constants: tools/nav/bake.py's
 local TILE = 1600 / 3
@@ -368,7 +371,7 @@ local function decode(A)
 		if not b or #b < 32 then return nil end
 		local heights = u16(b, #b-1)
 		if heights ~= 0 and heights ~= 33025 then return nil end
-		A.endMesh = #b - 2 - heights*2
+		A.endMesh = #b - 2 - (heights > 0 and TERRAIN_BYTES or 0)
 		if heights > 0 then A.terrain = A.endMesh end
 		local nv, np = u16(b, 1), u16(b, 3)
 		local base = u32(b, 15)
@@ -391,9 +394,9 @@ local function decode(A)
 		stop = min(stop, nv)
 		local vx, vz, vh, out, tail, x, z, y = A.vx, A.vz, A.vh, A.out, A.tail, A.x, A.z, A.y
 		for i = at, stop do
-			x = (x + plane2(b, o, nv, i)) % 65536
-			z = (z + plane2(b, o + 2 * nv, nv, i)) % 65536
-			y = (y + plane2(b, o + 4 * nv, nv, i)) % 65536
+			x = (x + unzigzag(plane2(b, o, nv, i))) % 65536
+			z = (z + unzigzag(plane2(b, o + 2 * nv, nv, i))) % 65536
+			y = (y + unzigzag(plane2(b, o + 4 * nv, nv, i))) % 65536
 			vx[i], vz[i], vh[i], out[i], tail[i] = x, z, A.base + y, false, false
 		end
 		A.x, A.z, A.y = x, z, y
@@ -665,7 +668,7 @@ local function decode(A)
 			end
 			local i, m = floor(c / n) + 1, c % n + 1
 			if m == 1 then v = 0 lab[i] = {} end
-			v = (v + plane2(b, o + 2 * n * (i - 1), n, m)) % 65536
+			v = (v + unzigzag(plane2(b, o + 2 * n * (i - 1), n, m))) % 65536
 			lab[i][m] = v
 		end
 		A.v = v
@@ -678,11 +681,14 @@ local function decode(A)
 		-- so a pending Lua 5.1 GC sweep never runs more than a few incremental steps before more() is checked)
 		local exits, nd, o = A.exits, A.nl[2], A.ol[2]
 		stop = min(at + 31, nd)
-		local poly, seen, made = A.ep or 0, A.seen, 0
+		local poly, lq, seen, made = A.ep or 0, A.elq or 0, A.seen, 0
 		for k = at, stop do
-			poly = (poly + plane2(b, o, nd, k)) % 65536
+			local dp = plane2(b, o, nd, k)
+			poly = (poly + dp) % 65536
+			if k == 1 or dp ~= 0 then lq = 0 end
+			lq = (lq + unzigzag(plane2(b, o + 8 * nd, nd, k))) % 65536
 			local p = poly + 1
-			local q = plane2(b, o + 8 * nd, nd, k) + 1
+			local q = lq + 1
 			local j = byte(b, o + 2 * nd + k) + 1
 			if q > A.np or p > A.np or j > A.pn[p] then return nil end
 			local id = ((p - 1) * NVP + j) * 65536 + q
@@ -701,9 +707,9 @@ local function decode(A)
 				if made >= 4 then stop = k break end
 			end
 		end
-		A.ep = poly
+		A.ep, A.elq = poly, lq
 		if stop < nd then A.at = stop + 1 return true end
-		A.stage, A.seen, A.ep = "ready", nil, nil
+		A.stage, A.seen, A.ep, A.elq = "ready", nil, nil, nil
 		return true
 	end
 	return true
@@ -746,13 +752,14 @@ local function dropsOf(A, p)
 		if k0 and not A.lk[k0] then
 			local pv, pn, vx, vz = A.pv, A.pn, A.vx, A.vz
 			local e, cnt = (p - 1) * NVP, pn[p]
+			local dx, dz, lq = 0, 0, 0
 			for k = k0, k1 do
 				local i = k - base
 				local j = byte(b, o + 2 * n + i) + 1
 				local slot = byte(b, o + 3 * n + i)
-				local dx, dz = plane2(b, o + 4 * n, n, i), plane2(b, o + 6 * n, n, i)
-				if dx >= 32768 then dx = dx - 65536 end
-				if dz >= 32768 then dz = dz - 65536 end
+				dx = dx + unzigzag(plane2(b, o + 4 * n, n, i))
+				dz = dz + unzigzag(plane2(b, o + 6 * n, n, i))
+				lq = (lq + unzigzag(plane2(b, o + 8 * n, n, i))) % 65536
 				if j > cnt then return nil end
 				local a, c = pv[e + j], pv[e + j % cnt + 1]
 				local ex, ez = vx[c] - vx[a], vz[c] - vz[a]
@@ -764,7 +771,7 @@ local function dropsOf(A, p)
 				local lk = keyAt(A.txi - floor(lx / CELLS), A.ty - floor(lz / CELLS))
 				if not lk then return nil end
 				A.tx[k], A.tz[k], A.lx[k], A.lz[k], A.lk[k], A.dj[k] = tx, tz, lx, lz, lk, j
-				A.lq[k] = plane2(b, o + 8 * n, n, i) + 1
+				A.lq[k] = lq + 1
 			end
 		end
 		base = base + n
@@ -849,6 +856,19 @@ local function holds(A, p, px, pz)
 	return false
 end
 
+local function outerAt(b, o_anc, o_del, r, c)
+	local g = floor(c * 0.25)
+	local rem = c - g * 4
+	local v = plane2(b, o_anc, 4257, r * 33 + g + 1)
+	if rem > 0 then
+		local base = r * 96 + g * 3
+		for s = 1, rem do
+			v = (v + unzigzag(plane2(b, o_del, 12384, base + s))) % 65536
+		end
+	end
+	return v
+end
+
 -- Recast keeps the outline of a walkable region, not the bumps and
 -- hollows inside it. For bare land use the ADT triangle at the contact.
 -- px runs west, pz north. Each 8-by-8 cell quad has a centre and four
@@ -856,22 +876,59 @@ end
 local function contactHeight(A, p, px, pz)
 	local o = A.terrain
 	if not o or A.pw[p] or px < 0 or px >= CELLS or pz < 0 or pz >= CELLS then return end
-	local i,j = floor(pz/8), floor(px/8)
+	local i, j = floor(pz / 8), floor(px / 8)
 	local b = A.b
-	local center = plane2(b, o, 33025, 16642 + i*128 + j)
-	if center == 65535 then return end
-	local u,v = pz/8-i-.5, px/8-j-.5
-	local k = 1+i*129+j
-	local d, t, step
+	local idx = i * 128 + j
+	if floor(byte(b, o + floor(idx * 0.125) + 1) / BIT8[idx % 8 + 1]) % 2 == 0 then return end
+	local o_anc = o + 2048
+	local o_del = o_anc + 8514
+	local o_inn = o_del + 24768
+	local z00 = outerAt(b, o_anc, o_del, i, j)
+	local z10 = outerAt(b, o_anc, o_del, i + 1, j)
+	local z01 = outerAt(b, o_anc, o_del, i, j + 1)
+	local z11 = outerAt(b, o_anc, o_del, i + 1, j + 1)
+	local center = (floor((z00 + z10 + z01 + z11) * 0.25) + unzigzag(plane2(b, o_inn, 16384, idx + 1))) % 65536
+	local u, v = pz / 8 - i - .5, px / 8 - j - .5
+	local d, t, a, c
 	if abs(u) >= abs(v) then
-		if u > 0 then k = k+129 end
-		d,t,step = abs(u),v,1
+		d, t = abs(u), v
+		if u > 0 then a, c = z10, z11 else a, c = z00, z01 end
 	else
-		if v > 0 then k = k+1 end
-		d,t,step = abs(v),u,129
+		d, t = abs(v), u
+		if v > 0 then a, c = z01, z11 else a, c = z00, z10 end
 	end
-	local a,c = plane2(b,o,33025,k), plane2(b,o,33025,k+step)
-	return (center - 32768 + (d-t)*(a-center) + (d+t)*(c-center)) / (16*CH)
+	return (center - 32768 + (d - t) * (a - center) + (d + t) * (c - center)) / (16 * CH)
+end
+
+-- Exact 3D convex-hull Z interval [zlo, zhi] (voxels) across all valid triangulations of convex polygon p (n >= 4).
+-- On planar ramps/floors zlo == zhi == fan height; on warped WMO/over-cave polygons this removes arbitrary v1 fan bias.
+local function hullBand(A, p, px, pz)
+	local e, n, pv, vx, vz, vh = (p - 1) * NVP, A.pn[p], A.pv, A.vx, A.vz, A.vh
+	local zlo, zhi = math.huge, -math.huge
+	for i = 1, n - 2 do
+		local a = pv[e + i]
+		local ax, az, ah = vx[a], vz[a], vh[a]
+		for j = i + 1, n - 1 do
+			local b = pv[e + j]
+			local bx, bz, bh = vx[b], vz[b], vh[b]
+			for k = j + 1, n do
+				local c = pv[e + k]
+				local cx, cz, ch = vx[c], vz[c], vh[c]
+				local den = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+				if den ~= 0 then
+					local l1 = ((bz - cz) * (px - cx) + (cx - bx) * (pz - cz)) / den
+					local l2 = ((cz - az) * (px - cx) + (ax - cx) * (pz - cz)) / den
+					local l3 = 1 - l1 - l2
+					if l1 >= -1e-9 and l2 >= -1e-9 and l3 >= -1e-9 then
+						local hh = l1 * ah + l2 * bh + l3 * ch
+						if hh < zlo then zlo = hh end
+						if hh > zhi then zhi = hh end
+					end
+				end
+			end
+		end
+	end
+	if zlo <= zhi then return zlo, zhi end
 end
 
 local function compatible(h, z, ze)
@@ -898,11 +955,29 @@ local function contactsAt(A, px, pz, out, z, ze, only, measured, elevation)
 		end
 	end
 	if single and (not only or only == single) then
-		local ground = single ~= measured and contactHeight(A,single,px,pz)
+		local ground = single ~= measured and contactHeight(A, single, px, pz)
 		local h = ground or height
-		if not compatible(h,z,ze) then return 0, nil, ground end
-		out[1] = single
-		return 1,h
+		if compatible(h, z, ze) then
+			out[1] = single
+			return 1, h
+		end
+		if ground then return 0, nil, ground end
+	end
+	-- Fallback for non-planar polygons without bare terrain (e.g. warped WMO/over-cave plazas):
+	-- check exact 3D vertex convex-hull Z-band so arbitrary v1 fan triangulation never rejects valid ground.
+	if m == 0 and z then
+		local tol = CLIMB * CH + (ze or 0)
+		for _, p in ipairs(list) do
+			if (not only or only == p) and p ~= measured and A.pn[p] >= 4 and holds(A, p, px, pz) then
+				local zlo, zhi = hullBand(A, p, px, pz)
+				if zlo and z >= zlo * CH - tol and z <= zhi * CH + tol then
+					local h = max(zlo, min(zhi, z / CH))
+					m = m + 1
+					out[m] = p
+					if level == nil then level = h elseif level ~= h then level = false end
+				end
+			end
+		end
 	end
 	return m, level
 end
@@ -2539,7 +2614,7 @@ local function connected(W, from, want, J)
 	return r.any
 end
 
-local function stepWalk(W, to, walk, J)
+local function stepWalk(W, to, walk, J, boundOnly)
 	if to.c ~= W.inst then walk.reason = "different maps" return end
 	local d = W.d
 	if not d then
@@ -2741,6 +2816,24 @@ local function stepWalk(W, to, walk, J)
 			if least[i] < huge then W.cf[i] = least[i] end
 		end
 	end
+	if boundOnly then
+		local s = W.fromStands
+		local minF
+		for i = 0, s.m - 1 do
+			local p, key, x, y = s.out[4 * i + 1], s.out[4 * i + 2], s.out[4 * i + 3], s.out[4 * i + 4]
+			local dx, dy = x - W.from.x, y - W.from.y
+			local g = sqrt(dx * dx + dy * dy) * W.sr
+			local hx, hy = W.gx - x, W.gy - y
+			local h = sqrt(hx * hx + hy * hy)
+			local A = hold[W.inst4096 + key]
+			local v = hBox(W, A, reg(A, p), x, y, x, y, h)
+			if v > h then h = v end
+			local f = g + h * W.fast
+			if not minF or f < minF then minF = f end
+		end
+		walk.bound = minF
+		return
+	end
 	W.goalSeq = W.goalSeq + 1
 	W.goal = pointByKey(W, 4 * KIND + W.goalSeq, to.x, to.y, to.z, GOAL)
 	local heap = W.heap
@@ -2920,24 +3013,24 @@ end
 -- frontier separate from the one that also explores one-way descents.
 function T.WalkFrom(from, speeds, closures, policy)
 	local S, sources = {}, {}
-	local function search(mode,to,walk,J)
+	local function search(mode,to,walk,J,boundOnly)
 		local W = sources[mode]
 		if not W then
 			W = frontier(from,speeds,closures,mode=="fastest")
 			sources[mode] = W
 		end
 		W.pace, W.relaxed = J.pace, 0
-		stepWalk(W,to,walk,J)
+		stepWalk(W,to,walk,J,boundOnly)
 	end
-	function S.To(to)
+	function S.To(to, boundOnly)
 		local walk = { expanded = 0, drops = 0 }
 		local J = job(function(J)
 			if S.busy then error("WalkFrom: concurrent target search", 0) end
 			S.busy = true
-			search(policy or "level",to,walk,J)
+			search(policy or "level",to,walk,J,boundOnly)
 			if not policy and walk.reason=="no way" then
 				walk.reason = nil
-				search("fastest",to,walk,J)
+				search("fastest",to,walk,J,boundOnly)
 			end
 			S.busy = false
 		end)
