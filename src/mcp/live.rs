@@ -18,7 +18,7 @@ const GETTERS: &str = "GetMoney GetTime time GetServerTime GetZoneText GetSubZon
     C_Spell.GetSpellInfo C_Spell.GetSpellCooldown C_CurrencyInfo.GetCurrencyInfo C_CVar.GetCVar \
     WC.Professions WC.QuestState WC.LiveValue.Holdings WC.Style.ItemTip WC.Trade.Text WC.Trade.LiveText WC.Trade.PostTrace \
     WC.Errands.RouteText WC.Errands.RouteRecord WowCompanion_ExportText WowCompanion_ErrorsText \
-    WCChatText";
+    WC.Perf.Text WC.Trade.OpenBids WC.Trade.Bids WC.AuctionPlan WC.Market.ScanWait IsPlayerSpell WCChatText";
 
 // A positive grammar: arithmetic, arrays and calls to named readers. Parse
 // strings as data and re-quote them. No assignment, indexing or indirect calls.
@@ -30,8 +30,11 @@ fn expression(code: &str) -> io::Result<String> {
         )
         .unwrap()
     });
-    let invalid = || io::Error::other("Expected a read-only Lua expression using the listed getters");
-    let code = code.trim();
+    let rejected = |token: &str, rest: &str| {
+        let pos = code[..code.len() - rest.len()].chars().count() + 1;
+        io::Error::other(format!("Disallowed Lua token {token:?} at character {pos}. Use a read-only expression with listed getters."))
+    };
+    let code = code.trim_start();
     let mut input = code
         .strip_prefix("return")
         .filter(|rest| rest.starts_with(char::is_whitespace) || rest.starts_with('('))
@@ -42,7 +45,8 @@ fn expression(code: &str) -> io::Result<String> {
     let mut operand = true;
     let mut call = false;
     while !input.is_empty() {
-        let token = TOKEN.find(input).ok_or_else(invalid)?.as_str();
+        let token = TOKEN.find(input).ok_or_else(|| rejected(&input[..input.chars().next().unwrap().len_utf8()], input))?.as_str();
+        let invalid = move || rejected(token, input);
         input = input[token.len()..].trim_start();
         if call && token != "(" {
             return Err(invalid());
@@ -68,7 +72,7 @@ fn expression(code: &str) -> io::Result<String> {
                     call = true;
                 } else {
                     match token.as_bytes()[0] {
-                        b'"' => part = lua_string(&serde_json::from_str::<String>(token)?),
+                        b'"' => part = lua_string(&serde_json::from_str::<String>(token).map_err(|_| invalid())?),
                         b'\'' => part = lua_string(&token[1..token.len() - 1]),
                         b'0'..=b'9' => (),
                         _ if matches!(token, "nil" | "false" | "true") => (),
@@ -82,7 +86,7 @@ fn expression(code: &str) -> io::Result<String> {
         out.push(part);
     }
     if operand || !stack.is_empty() {
-        return Err(invalid());
+        return Err(rejected("<end>", input));
     }
     Ok(out.join(" "))
 }
@@ -161,12 +165,7 @@ if a.target then local _, target = resolve(a.target) out.target = target end
 send(out)"#,
             )
         }
-        (Tool::Game, "market_evidence") => (
-            false,
-            r#"
-local house = a.house:sub(1,1):upper() .. a.house:sub(2)
-send(WC.Market.Evidence(house,a.item))"#,
-        ),
+        (Tool::Game, "market_evidence") => (false, "send(WC.Market.Evidence(a.house,a.item))"),
         (Tool::Game, "loot") => {
             if a.get("npc").is_some() && a.get("item").is_some() {
                 return Err(io::Error::other("Supply npc or item"));
@@ -222,7 +221,7 @@ send(result)"#,
                     true,
                     r#"
 local p, result = resolve(a.to)
-if not p then return send(result) end
+if not p or result.locationKind ~= "spot" then return fail("Aim requires a supported spot: "..tostring(result.locationKind)) end
 if not WC.Has("nav","aim") then return fail("Navigation unavailable") end
 if p.surfaces and not next(p.surfaces) then return fail("Destination floor unknown") end
 WC.Aim.Set("panel",a.to or result.name,{p},result.name)
@@ -340,18 +339,17 @@ local before = C_CVar.GetCVar(name)
 if before == nil then return fail("Unknown CVar: "..name) end
 local _, _, _, _, locked, secure, readonly = C_CVar.GetCVarInfo(name)
 if locked ~= false or secure ~= false or readonly ~= false then return fail("Protected CVar: "..name) end
-local ok, accepted = pcall(C_CVar.SetCVar,name,a.value)
-if not ok then return fail(accepted) end
+if before ~= a.value then C_CVar.SetCVar(name,a.value) end
 local after = C_CVar.GetCVar(name)
-if not accepted or after == nil or before == after then return fail("CVar refused or unchanged: "..name) end
-send({name=name,before=before,after=after,ok=true})"#,
+if after ~= a.value then return fail("CVar refused: "..name.." (read back "..tostring(after)..")") end
+send({name=name,before=before,after=after,ok=true,unchanged=before==after})"#,
             )
         }
         _ => unreachable!(),
     };
     let code = format!("local a = {}\n{helpers}\n{body}", lua(&a));
     Ok(if write {
-        Write(format!("if not ... then return fail('Live turn unavailable') end\n{code}"))
+        Write(format!("if InCombatLockdown() then return fail('Blocked in combat') elseif not ... then return fail('Live turn unavailable') end\n{code}"))
     } else {
         Read(code)
     })

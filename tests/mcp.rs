@@ -42,7 +42,27 @@ fn tools_are_discoverable_and_reject_invalid_arguments_without_a_launch() {
         "harvest_query","recipe_lookup","creature_combat","market_query","economy_plan","journal_query",
         "game_read","nav_tool","errand_tool","cvar_tool","pickup_followups","take_screenshot"] {
         let tool = tools.iter().find(|t| t["name"] == name).unwrap();
+        let hints = &tool["annotations"];
+        assert!(!hints["title"].as_str().unwrap().is_empty());
+        for k in ["readOnlyHint","destructiveHint","idempotentHint","openWorldHint"] {
+            assert!(hints[k].is_boolean(), "{name}: {k}");
+        }
+        assert_eq!(hints["readOnlyHint"], matches!(name, "compendium_lookup"|"compendium_search"|"item_info"|
+            "harvest_query"|"recipe_lookup"|"creature_combat"|"market_query"|"economy_plan"|"game_read"));
         let schema = &tool["inputSchema"];
+        fn check_refs(schema: &Value, v: &Value) {
+            match v {
+                Value::Array(a) => a.iter().for_each(|v| check_refs(schema,v)),
+                Value::Object(o) => {
+                    if let Some(reference) = v["$ref"].as_str() {
+                        assert!(schema.pointer(reference.strip_prefix('#').unwrap()).is_some(), "{reference}");
+                    }
+                    o.values().for_each(|v| check_refs(schema,v));
+                }
+                _ => {}
+            }
+        }
+        check_refs(schema, schema);
         assert_eq!(schema["type"], "object");
         assert_eq!(schema["additionalProperties"], false);
         assert!(schema["properties"].is_object());
@@ -55,7 +75,7 @@ fn tools_are_discoverable_and_reject_invalid_arguments_without_a_launch() {
         ("take_screenshot",json!({"name":"../file"})), ("take_screenshot",json!({"name":""})),
         ("take_screenshot",json!({"name":"x".repeat(49)})), ("take_screenshot",json!({"name":"a;b"})),
         ("take_screenshot",json!({"name":false})), ("take_screenshot",json!({"path":"out.png"})),
-        ("item_info",json!({"items":[]})), ("item_info",json!({"items":[" --help"]})),
+        ("item_info",json!({"items":[]})), ("item_info",json!({"items":["bad\0input"]})),
         ("item_info",json!({"mode":"compare","current":[1],"proposed":["--"]})),
         ("item_info",json!({"mode":"pack","items":[1]})),
         ("harvest_query",json!({"action":"quest","query":"--blizzard"})),
@@ -65,15 +85,26 @@ fn tools_are_discoverable_and_reject_invalid_arguments_without_a_launch() {
         ("creature_combat",json!({"query":1,"read":true})),
         ("market_query",json!({"mode":"gone","item":"--hours"})),
         ("market_query",json!({"mode":"board","house":"../file"})),
-        ("economy_plan",json!({"mode":"crafts","skill":"--known"})),
+        ("market_query",json!({"mode":"board","top":0})),
         ("economy_plan",json!({"mode":"leveling_plan","skill":164,"target":200,"errands":"file"})),
         ("economy_plan",json!({"mode":"farm","known":true})),
         ("journal_query",json!({"action":"show"})),
         ("journal_query",json!({"action":"show","of":"../other"})),
-        ("journal_query",json!({"action":"brief","of":"money","subject":"--of"})),
+        ("journal_query",json!({"action":"brief","of":"-bad","subject":"text"})),
     ] {
         let result = request("tools/call",json!({"name":name,"arguments":arguments}));
         assert_eq!(result["isError"],true,"{name} {arguments} {result}");
+    }
+    for (name,args,why) in [
+        ("game_read",json!({"mode":"lua","code":"return RunScript()"}),"RunScript"),
+        ("nav_tool",json!({"action":"wat"}),"find, aim, pin, clear"),
+        ("errand_tool",json!({"action":"add","text":"x","done":{"bought":{"item":1,"count":0}}}),"add.done.bought.count"),
+        ("market_query",json!({"mode":"now"}),"board, dips, gaps, history, gone"),
+        ("economy_plan",json!({"mode":"farm","extra":0}),"level, zone, character, band, top, sort"),
+    ] {
+        let r = request("tools/call",json!({"name":name,"arguments":args}));
+        assert_eq!(r["isError"], true);
+        assert!(r["content"][0]["text"].as_str().unwrap().contains(why), "{r}");
     }
     assert_eq!(request("ping",json!({})),json!({}));
     drop(request);
@@ -157,8 +188,8 @@ fn game_tools_read_offline_fixtures_and_share_one_stdio_stream() {
         ("harvest_query",json!({"action":"questgivers","ids":[4742]}),"no journal yet"),
         ("harvest_query",json!({"action":"quest","query":"Seal of Ascension"}),"Quest 4742"),
         ("creature_combat",json!({"query":"Test Critter"}),"3 kills seen"),
-        ("market_query",json!({"mode":"board"}),"Hand of Justice"),
-        ("economy_plan",json!({"mode":"crafts","house":"Horde","skill":164,"rank":"1-50","min_demand":0}),"123 Test Craft"),
+        ("market_query",json!({"mode":"board","house":"hORDE","items":[11815],"top":1}),"Hand of Justice"),
+        ("economy_plan",json!({"mode":"crafts","house":"hOrDe","skill":164,"rank":"1-50","min_demand":0}),"123 Test Craft"),
         ("journal_query",json!({"action":"show","of":"mcp_test_empty"}),"Beliefs:"),
     ] {
         let result = call(name,args);
@@ -200,9 +231,9 @@ fn journal_writes_stay_in_the_test_install_and_show_only_previews_scores() {
     };
     let (mut child, mut call) = start(command("1000"));
     for args in [
-        json!({"action":"belief","subject":"Supply","alt":["low=0.7","high=0.3"],"evidence":["one","two"]}),
+        json!({"action":"belief","subject":"Supply","alt":["low=0.7","high=0.3"],"evidence":["one","--why"]}),
         json!({"action":"predict","subject":"B1","claim":"listed 42 >= 1","hours":1,"p":0.75}),
-        json!({"action":"brief","subject":"Today’s \"notes\" & details"}),
+        json!({"action":"brief","subject":"- Today’s \"notes\" & details"}),
     ] {
         let r = call("journal_query",args);
         assert_eq!(r["isError"],false,"{r}");
@@ -213,10 +244,10 @@ fn journal_writes_stay_in_the_test_install_and_show_only_previews_scores() {
     let before = fs::read(&path).unwrap();
     let saved: Value = serde_json::from_slice(&before).unwrap();
     assert_eq!(saved["predictions"]["P1"]["author"],"turn fixture");
-    assert_eq!(saved["brief"]["text"],"Today’s \"notes\" & details");
+    assert_eq!(saved["brief"]["text"],"- Today’s \"notes\" & details");
     let (mut child, mut call) = start(command("5000"));
     let evidence = call("journal_query",json!({"action":"evidence","subject":"B1"}));
-    assert!(evidence["content"][0]["text"].as_str().unwrap().contains("evidence 2: two"),"{evidence}");
+    assert!(evidence["content"][0]["text"].as_str().unwrap().contains("evidence 2: --why"),"{evidence}");
     let r = call("journal_query",json!({"action":"show"}));
     assert!(r["content"][0]["text"].as_str().unwrap().contains("Brier"),"{r}");
     assert_eq!(fs::read(&path).unwrap(),before);
@@ -292,6 +323,32 @@ fn bundled_records_need_no_launch() {
     }
     let found = read("compendium_search",json!({"query":"justice HAND","limit":1}));
     assert_eq!(found.as_array().unwrap().len(),1);
+    assert_eq!(found[0]["id"],273917); // "Justice Handguards" is a literal prefix.
+    let reversed = read("compendium_search",json!({"query":"justice HAND","limit":3}));
+    assert_eq!(reversed[2]["id"],11815);
+    assert_eq!(reversed[2]["name"],"Hand of Justice");
+    for (kind, query, id, name, tier) in [
+        ("npc","Morgaine the Sly",99,"baseline_unverified","forever_crowd"),
+        ("quest","Seal of Ascension",4742,"forever_crowd","forever_crowd"),
+        ("quest","Attunement to the Core",7848,"baseline_unverified","baseline_unverified"),
+    ] {
+        let found = read("compendium_search",json!({"query":query,"kind":kind}));
+        let hit = found.as_array().unwrap().iter().find(|hit| hit["id"] == id).unwrap();
+        assert_eq!(hit["name"],query);
+        assert_eq!(hit["name_tier"],name,"{hit}");
+        assert_eq!(hit["tier"],tier,"{hit}");
+        if id == 99 { assert!(hit["summary"].as_str().unwrap().contains("Unverified baseline name")) }
+    }
+    let batch = read("compendium_lookup", json!({"items":[{"kind":"npc","id":99},{"kind":"item","id":2589},{"kind":"object","id":4294967295u32}]}));
+    assert_eq!(batch[0]["name_tier"],"baseline_unverified");
+    let drops = &batch[1]["forever_crowd"];
+    assert_eq!(drops["npcDrops"].as_array().unwrap().len(),20);
+    assert!(drops["truncated"]["npcDrops"].as_u64().unwrap()>20);
+    assert!(batch[2]["error"].is_string());
+    for bad in [json!({"items":[]}),json!({"items":vec![json!({"kind":"item","id":1});21]}),
+                json!({"items":[{"kind":"item","id":1}],"id":1})] {
+        assert_eq!(call("compendium_lookup",bad)["isError"],true);
+    }
     for bad in [json!({"query":" "}),json!({"query":"abc","limit":41}),json!({"query":"a","kind":"vendor"})] {
         assert_eq!(call("compendium_search",bad)["isError"],true);
     }

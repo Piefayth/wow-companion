@@ -1,5 +1,4 @@
-//! The addon reports its own pixel bounds. The capture process only receives
-//! a managed path and, when the frame is visible, six unsigned coordinates.
+//! A window request must supply a visible, nonempty rectangle to the capture process.
 use super::{Call, run_tool};
 use crate::strip;
 use serde_json::{Map, Value, json};
@@ -9,10 +8,10 @@ use wow_companion_settings as settings;
 const NAME: &str = "^[A-Za-z0-9_-]{1,48}$";
 
 pub(super) fn definition() -> (&'static str, Value) {
-    ("Capture a PNG screenshot of the WoW window and return its file path for Read/read_file. Use only to inspect our own addon UI/frames or when the player explicitly asks you to look at their screen. Looking never becomes acting.",
+    ("Capture a PNG screenshot of the WoW window and return its file path for inspection. Use only to inspect our own addon UI/frames or when the player explicitly asks you to look at their screen. Looking never becomes acting.",
         json!({"type":"object","additionalProperties":false,"properties":{
             "crop":{"type":"string","enum":["window","full"],"default":"full",
-                "description":"window crops to the Companion frame when open, otherwise the full WoW client."},
+                "description":"window requires a visible Companion frame out of combat. full captures the WoW client."},
             "name":{"type":"string","pattern":NAME}
         }}))
 }
@@ -34,12 +33,35 @@ pub(super) fn prepare(mut args: Map<String, Value>) -> io::Result<Call> {
 
 const BOUNDS: &str = r#"
 local w = WowCompanionLog
-if not (w and w:IsVisible()) then return WowCompanion_Strip.Send("full") end
+if InCombatLockdown() or not (w and w:IsVisible()) then return WowCompanion_Strip.Send("hidden") end
 local pw, ph = GetPhysicalScreenSize()
 local k = w:GetEffectiveScale() * ph / 768
 WowCompanion_Strip.Send(("%d,%d,%d,%d,%d,%d"):format(
     math.max(0, math.floor(w:GetLeft()*k)), math.max(0, math.floor(ph-w:GetTop()*k)),
     math.ceil(w:GetRight()*k), math.ceil(ph-w:GetBottom()*k), pw, ph))"#;
+
+fn bounds(bytes: &[u8]) -> io::Result<&str> {
+    let unavailable = || io::Error::other("window bounds unavailable (hidden or in combat); retry when visible out of combat, or pass crop:'full' if full-client capture is appropriate");
+    let rect = std::str::from_utf8(bytes).map_err(|_| unavailable())?;
+    let mut parts = rect.split(',');
+    let numbers: [_; 6] = std::array::from_fn(|_| {
+        parts.next().filter(|s| s.bytes().all(|b| b.is_ascii_digit())).and_then(|s| s.parse::<i32>().ok())
+    });
+    if let [Some(x), Some(y), Some(r), Some(b), Some(w), Some(h)] = numbers
+        && parts.next().is_none() && x < r.min(w) && y < b.min(h)
+    {
+        return Ok(rect);
+    }
+    Err(unavailable())
+}
+
+#[test]
+fn window_never_falls_back_to_the_client() {
+    for bad in ["full","hidden","WAITING: combat","", "0,0,1,1,2","1,2,1,4,8,8","4,2,6,4,4,8","0,0,5,5,8,8,8"] {
+        assert!(bounds(bad.as_bytes()).unwrap_err().to_string().contains("retry"));
+    }
+    assert_eq!(bounds(b"0,0,5,5,4,8").unwrap(), "0,0,5,5,4,8");
+}
 
 fn capture(name: &str, crop: bool) -> io::Result<String> {
     let dir = std::path::absolute(settings::made_dir()?.join("shots"))?;
@@ -50,14 +72,11 @@ fn capture(name: &str, crop: bool) -> io::Result<String> {
         .arg(settings::home().join("tools/shot.ps1")).arg("-OutFile").arg(&path);
     if crop {
         let reply = strip::ask(strip::Ask::Lua(BOUNDS.into(), None), 2.0)?;
-        if reply != b"full" {
-            let rect = std::str::from_utf8(&reply).map_err(io::Error::other)?;
-            if rect.split(',').count() != 6 || !rect.split(',').all(|s| s.parse::<u32>().is_ok()) {
-                return Err(io::Error::other("Cannot read Companion window bounds"));
-            }
-            cmd.arg("-Crop").arg(rect);
-        }
+        cmd.arg("-Crop").arg(bounds(&reply)?);
     }
-    run_tool(&cmd, Duration::from_secs(5))?;
+    if let Err(e) = run_tool(&cmd, Duration::from_secs(5)) {
+        let _ = std::fs::remove_file(&path);
+        return Err(e);
+    }
     Ok(path.display().to_string())
 }

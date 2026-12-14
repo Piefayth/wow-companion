@@ -1,6 +1,6 @@
 //! The same field lists describe a tool and compile a call to argv. Only
 //! literals here select a script, subcommand, separator or option.
-use super::{LIMIT, Tool, result, run_tool};
+use super::{Call, LIMIT, Tool, result, run_tool};
 use serde_json::{Map, Value, json};
 use std::{io::{self, BufRead, Read, Write}, sync::mpsc, time::Duration};
 use wow_companion_settings::{self as settings, platform};
@@ -21,7 +21,7 @@ struct Field {
 }
 
 #[derive(Clone, Copy)]
-enum Position { Positional, Option, AfterSeparator }
+enum Position { Positional, Option, AfterSeparator, Filter }
 
 fn arg(key: &'static str, kind: Kind) -> Field {
     Field { key, kind, required: true, position: Position::Positional }
@@ -98,12 +98,16 @@ fn spec(tool: Tool) -> Spec {
             "Recorded health and spells for a creature ID or name."
         }
         Tool::Market => {
-            modes.push(mode("board", "market.py", vec!["board","--stdout"], vec![opt("house", House)]));
+            modes.push(mode("board", "market.py", vec!["board","--stdout"], vec![
+                opt("house", House),
+                Field { position: Position::Filter, ..opt("top", Positive) },
+                Field { position: Position::Filter, ..opt("items", Ids) },
+            ]));
             modes.push(mode("dips", "market.py", vec!["dips"], vec![opt("house", House)]));
             modes.push(mode("gaps", "market.py", vec!["gaps"], vec![opt("limit", Positive)]));
             modes.push(mode("history", "market.py", vec!["history"], vec![arg("item", OneOrMany), flag("house", House)]));
             modes.push(mode("gone", "auctions.py", vec!["gone"], vec![arg("item", OneOrMany), flag("house", House), flag("hours", Hours)]));
-            "Auction board or dips by house, faction gaps (limit), item history over 30 scans or item departures (gone, hours). Departures alone do not prove sales."
+            "Auction board (first top rows, default 50, optionally filtered by items IDs) or dips by house, faction gaps (limit), item history over 30 scans or item departures (gone, hours). Departures alone do not prove sales."
         }
         Tool::Economy => {
             modes.push(mode("crafts", "crafts.py", vec!["--stdout"], vec![
@@ -153,7 +157,7 @@ impl Kind {
             OneOrMany => json!({"anyOf":[Name.schema(), Names.schema()]}),
             Ids => list(json!({"anyOf":[Positive.schema(),{"type":"string","pattern":"^[0-9]+$"}]})),
             Strings => list(Text.schema()),
-            House => json!({"type":"string","enum":["Horde","Alliance","Neutral"]}),
+            House => json!({"type":"string","description":super::HOUSE}),
             Rank => json!({"type":"string","pattern":"^[0-9]+-[0-9]+$"}),
             Journal => json!({"type":"string","pattern":"^[A-Za-z0-9_][A-Za-z0-9_-]*$"}),
             Bool => json!({"type":"boolean"}),
@@ -167,17 +171,17 @@ impl Kind {
 
     fn accepts(self, value: &Value) -> bool {
         let text = value.as_str().unwrap_or_default().trim();
-        if value.is_string() && (text.is_empty() || text.starts_with('-') || text.contains('\0')) { return false }
+        if value.is_string() && (text.is_empty() || text.contains('\0')) { return false }
         let positive = value.as_u64().is_some_and(|n| n > 0);
         match self {
             Text => value.is_string(),
             Name | Names | OneOrMany => positive || value.is_string(),
             Ids => positive || (text.bytes().all(|b| b.is_ascii_digit()) && text.parse::<u64>().is_ok_and(|id| id > 0)),
             Strings => value.is_string(),
-            House => matches!(text, "Horde" | "Alliance" | "Neutral"),
+            House => super::house(text).is_some(),
             Rank => !text.contains('+') && text.split_once('-').is_some_and(|(a,b)|
                 matches!((a.parse::<u32>(), b.parse::<u32>()), (Ok(lo),Ok(hi)) if lo <= hi)),
-            Journal => value.is_string() && text.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b,b'_'|b'-')),
+            Journal => value.is_string() && !text.starts_with('-') && text.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b,b'_'|b'-')),
             Bool => value.is_boolean(),
             Positive => positive,
             Count => value.is_u64(),
@@ -208,10 +212,24 @@ pub(super) fn definition(tool: Tool) -> (&'static str, Value) {
             required.push(field.key);
         }
     }
+    match tool {
+        Tool::Market => props.get_mut("top").unwrap()["default"] = BOARD_ROWS.into(),
+        Tool::Journal => props.get_mut("subject").unwrap()["description"] = "Brief, question or belief text, otherwise entry ID".into(),
+        Tool::Economy => props.get_mut("rank").unwrap()["description"] = "Craft rank range LO-HI".into(),
+        _ => {}
+    }
     (spec.description, json!({"type":"object","properties":props,"required":required,"additionalProperties":false}))
 }
 
-pub(super) fn argv(tool: Tool, mut args: Map<String, Value>) -> io::Result<(&'static str, Vec<String>)> {
+const BOARD_ROWS: u64 = 50;
+
+struct Invocation {
+    script: &'static str,
+    args: Vec<String>,
+    filters: Map<String, Value>,
+}
+
+fn argv(tool: Tool, mut args: Map<String, Value>) -> io::Result<Invocation> {
     let spec = spec(tool);
     let mode = if let Some(key) = spec.selector {
         let selected = args.remove(key);
@@ -219,8 +237,13 @@ pub(super) fn argv(tool: Tool, mut args: Map<String, Value>) -> io::Result<(&'st
             Some(v) => v.as_str(),
             None => spec.default,
         };
-        spec.modes.iter().find(|m| Some(m.name) == name).ok_or_else(|| io::Error::other(format!("Missing or invalid {key}")))?
+        spec.modes.iter().find(|m| Some(m.name) == name).ok_or_else(|| io::Error::other(format!("Expected {key}: {}",
+            spec.modes.iter().map(|m| m.name).collect::<Vec<_>>().join(", "))))?
     } else { &spec.modes[0] };
+    if let Some(key) = args.keys().find(|k| !mode.fields.iter().any(|f| f.key == *k)) {
+        let keys = mode.fields.iter().map(|f| f.key).collect::<Vec<_>>().join(", ");
+        return Err(io::Error::other(format!("Unknown field {key} for {}. Allowed fields: {keys}", mode.name)));
+    }
     if mode.name == "quest" && args.contains_key("ids") == args.contains_key("query") {
         return Err(io::Error::other("Supply query or ids for quest"))
     }
@@ -232,42 +255,114 @@ pub(super) fn argv(tool: Tool, mut args: Map<String, Value>) -> io::Result<(&'st
         args.insert("of".into(), wow_companion_voice::Slot::named(&slot).into());
     }
     let mut out: Vec<_> = mode.prefix.iter().map(|s| s.to_string()).collect();
+    let mut filters = Map::new();
+    let mut options = Vec::new();
     for field in &mode.fields {
         let key = field.key;
         let Some(value) = args.remove(key) else {
             if field.required { return Err(io::Error::other(format!("{key} required"))) }
             continue
         };
-        let invalid = || io::Error::other(format!("Invalid {key}"));
+        let invalid = || io::Error::other(format!("{}.{}: expected {}", mode.name, key, field.kind.schema()));
         let values = match (&value, field.kind) {
             (Value::Array(a), Names | Ids | Strings | OneOrMany) if !a.is_empty() => a.as_slice(),
             (_, Names | Ids | Strings) => return Err(invalid()),
             _ => std::slice::from_ref(&value),
         };
+        if !values.iter().all(|v| field.kind.accepts(v)) { return Err(invalid()) }
+        if matches!(field.position, Position::Filter) {
+            filters.insert(key.into(), value);
+            continue
+        }
         if matches!(field.position, Position::AfterSeparator) { out.push("--".into()); }
         for v in values {
-            if !field.kind.accepts(v) { return Err(invalid()) }
             if v.as_bool() == Some(false) { continue }
+            let mut text = match (field.kind, v.as_str()) {
+                (Text | Strings, Some(s)) => s.to_owned(),
+                (_, Some(s)) => s.trim().to_owned(),
+                _ => v.to_string(),
+            };
+            if matches!(field.kind, House) { text = super::house(&text).unwrap().into(); }
             if matches!(field.position, Position::Option) {
-                out.push(format!("--{}", key.replace('_', "-")));
+                let flag = format!("--{}", key.replace('_', "-"));
+                if matches!(tool, Tool::Journal) {
+                    options.push(format!("{flag}={text}"));
+                    continue
+                }
+                out.push(flag);
+            } else {
+                // These scripts parse their own delimiters and have no end-of-options syntax.
+                let reserved = !matches!(tool, Tool::Journal) && (
+                    mode.name == "leveling_plan" && text.starts_with("--")
+                    || mode.fields.iter().any(|f| match f.position {
+                        Position::AfterSeparator => text == "--",
+                        Position::Option => text.strip_prefix("--") == Some(f.key),
+                        _ => false,
+                    })
+                );
+                if reserved { return Err(io::Error::other(format!("{key}: {text:?} is a script option. Use an ID."))) }
             }
-            if !v.is_boolean() {
-                out.push(v.as_str().map(|s| s.trim().to_owned()).unwrap_or_else(|| v.to_string()));
-            }
+            if !v.is_boolean() { out.push(text); }
         }
     }
-    if let Some(key) = args.keys().next() { return Err(io::Error::other(format!("Unexpected field {key}"))) }
-    Ok((mode.script, out))
+    if matches!(tool, Tool::Journal) {
+        options.push("--".into());
+        options.extend(out);
+        out = options;
+    }
+    Ok(Invocation {script:mode.script, args:out, filters})
 }
 
-pub(super) fn call(script: &str, args: Vec<String>) -> io::Result<String> {
-    if script == "harvest.py" {
-        return harvest(args);
+pub(super) fn prepare(tool: Tool, args: Map<String, Value>) -> io::Result<Call> {
+    let invocation = argv(tool, args)?;
+    Ok(Box::new(move || call(invocation)))
+}
+
+fn call(Invocation {script, args, filters}: Invocation) -> io::Result<String> {
+    if script == "harvest.py" { return harvest(args) }
+    let mut command = settings::tool(script, &[]);
+    let is_board = script == "market.py" && args[0] == "board";
+    command.args(args);
+    if is_board {
+        const MAX_BOARD: u64 = 16 * 1024 * 1024;
+        let (code, bytes) = platform::capture(&command, Duration::from_secs(30), MAX_BOARD + 1,
+            crate::runs::EACH_GB << 30, crate::runs::TOTAL_GB << 30)?;
+        if code != 0 { return result(code, &bytes) }
+        if bytes.len() as u64 > MAX_BOARD { return Err(io::Error::other("Market board exceeds 16 MiB")) }
+        return board(std::str::from_utf8(&bytes).map_err(io::Error::other)?, &filters)
     }
     let seconds = if matches!(script, "plan.py" | "crafts.py") { 60 } else { 30 };
-    let mut command = settings::tool(script, &[]);
-    command.args(args);
     run_tool(&command, Duration::from_secs(seconds))
+}
+
+fn board(text: &str, filters: &Map<String, Value>) -> io::Result<String> {
+    let top = filters.get("top").and_then(Value::as_u64).unwrap_or(BOARD_ROWS);
+    let items: std::collections::HashSet<_> = filters.get("items").and_then(Value::as_array)
+        .into_iter().flatten().filter_map(|v| v.as_u64().or_else(|| v.as_str()?.trim().parse().ok())).collect();
+    let mut out = String::new();
+    let mut rows = false;
+    let (mut shown, mut matched) = (0, 0);
+    for line in text.lines() {
+        if rows {
+            let id = line.split_once('\t').and_then(|(id, _)| id.parse::<u64>().ok())
+                .ok_or_else(|| io::Error::other("Invalid market board row"))?;
+            if !items.is_empty() && !items.contains(&id) { continue }
+            matched += 1;
+            if shown == top { continue }
+            shown += 1;
+        } else {
+            rows = line.starts_with("item\tversion\t");
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    if rows && shown < matched {
+        out.insert_str(0, &format!("Showing {shown} of {matched} matching rows\n"));
+    }
+    if out.len() > LIMIT {
+        return Err(io::Error::other("Board result exceeds 64 KiB. Reduce top or filter by items."));
+    }
+    Ok(out.trim_end_matches('\n').into())
 }
 
 // The stdio server processes one request at a time. Keep one journal reader
@@ -325,16 +420,18 @@ mod tests {
     #[test]
     fn only_the_selected_modes_options_reach_python() {
         let check = |tool, args: Value, script, expected: &[&str]| {
-            let (name, actual) = argv(tool, args.as_object().unwrap().clone()).unwrap();
-            assert_eq!(name, script);
-            assert_eq!(actual, expected);
+            let actual = argv(tool, args.as_object().unwrap().clone()).unwrap();
+            assert_eq!(actual.script, script);
+            assert_eq!(actual.args, expected);
         };
+        check(Tool::Journal,json!({"action":"belief","of":"main","subject":"--of","evidence":["- one","--why"]}),
+            "journal.py",&["--evidence=- one","--evidence=--why","--of=main","--","belief","--of"]);
         check(Tool::Item,json!({"items":["bake","pack"]}),"items.py",&["--","bake","pack"]);
         check(Tool::Item,json!({"mode":"compare","current":[1,2],"proposed":["New Gear",4]}),
             "items.py",&["compare","1","2","--","New Gear","4"]);
         check(Tool::Harvest,json!({"action":"quest","query":"A Quest","blizzard":true}),
             "harvest.py",&["quest","A Quest","--blizzard"]);
-        check(Tool::Market,json!({"mode":"gone","item":123,"house":"Neutral","hours":2.5}),
+        check(Tool::Market,json!({"mode":"gone","item":123,"house":"nEuTral","hours":2.5}),
             "auctions.py",&["gone","123","--house","Neutral","--hours","2.5"]);
         check(Tool::Market,json!({"mode":"history","item":[123,"Test Item"],"house":"Alliance"}),
             "market.py",&["history","123","Test Item","--house","Alliance"]);
@@ -348,6 +445,17 @@ mod tests {
             "farm.py",&["sources","Test Item","--days","3"]);
         check(Tool::Economy,json!({"mode":"leveling_plan","skill":"First Aid","target":100,"goals":["Test Craft",42]}),
             "plan.py",&["First Aid","100","Test Craft","42"]);
+    }
+
+    #[test]
+    fn filters_the_entire_board_before_limiting_rows() {
+        let rows = (1..=2000).map(|i| format!("{i}\t\t{}\n", "a".repeat(48))).collect::<String>();
+        let text = format!("scan\nitem\tversion\tname\n{rows}");
+        let page = super::board(&text, &Default::default()).unwrap();
+        assert!(page.starts_with("Showing 50 of 2000 matching rows\nscan\nitem"));
+        assert_eq!(page.lines().count(), 53);
+        let page = super::board(&text, json!({"top":1,"items":[1999,"2000"]}).as_object().unwrap()).unwrap();
+        assert!(page.contains("Showing 1 of 2") && page.contains("\n1999\t") && !page.contains("\n2000\t"));
     }
 
     #[test]

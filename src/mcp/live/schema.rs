@@ -26,15 +26,22 @@ struct Spec {
     actions: Vec<(&'static str, Value)>,
 }
 
+static NUMBERS: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| json!({
+    "id":{"type":"integer","minimum":1,"maximum":u32::MAX},
+    "amount":{"type":"integer","minimum":1,"maximum":9007199254740991u64}
+}));
+
 fn spec(tool: Tool) -> Spec {
-    let id = json!({"type":"integer","minimum":1,"maximum":4294967295u32});
-    let amount = json!({"type":"integer","minimum":1,"maximum":9007199254740991u64});
+    let id = json!({"$ref":"#/$defs/id"});
+    let amount = json!({"$ref":"#/$defs/amount"});
     let text = json!({"type":"string","minLength":1});
     let which = json!({"anyOf":[id,text]});
     let flag = json!({"type":"boolean"});
     let xy = json!({"type":"number","minimum":0,"maximum":100});
     let point = fields(json!({"map":id,"x":xy,"y":xy,"name":text}));
     let address = json!({"type":"string","pattern":"^(npc|object|quest):[1-9][0-9]{0,9}$"});
+    let house = json!({"type":"string","description":crate::mcp::HOUSE});
+    let dest = object(&["to"], json!({"to":address,"role":choices(&["starts","ends"])}));
     let mut key = "action";
     let (description, actions) = match tool {
         Tool::Game => {
@@ -44,7 +51,7 @@ fn spec(tool: Tool) -> Spec {
                 vec![
                     ("look", fields(json!({"items":{"type":"array","minItems":1,"maxItems":12,"items":id}}))),
                     ("travel", object(&[], json!({"map":id,"target":address,"role":choices(&["starts","ends"])}))),
-                    ("market_evidence", fields(json!({"house":choices(&["horde","alliance","neutral"]),"item":id}))),
+                    ("market_evidence", fields(json!({"house":house,"item":id}))),
                     ("bags", object(&[], json!({"item":which}))),
                     ("character", fields(json!({}))),
                     ("loot", object(&[], json!({"npc":id,"item":id}))),
@@ -53,7 +60,7 @@ fn spec(tool: Tool) -> Spec {
             )
         }
         Tool::Nav => (
-            "Find nearby places by name, title, role or zone. On request aim by npc/object/quest/errand ID, pin a supported spot by to address (quest role starts or ends), or use map/x/y/name (0-100). Clear releases the arrow and optionally the panel pin.",
+            "Find nearby places by name, title, role or zone. Aim by npc/object/quest/errand ID or to address. Pin a spot by to (except errands). Both accept map/x/y/name (0-100). Clear releases the arrow and optionally the panel pin.",
             vec![
                 (
                     "find",
@@ -65,10 +72,11 @@ fn spec(tool: Tool) -> Spec {
                 ),
                 (
                     "aim",
-                    json!({"anyOf":[fields(json!({"npc":id})),fields(json!({"object":id})),
+                    json!({"anyOf":[dest,fields(json!({"to":{"type":"string","pattern":"^errand:[1-9][0-9]{0,9}$"}})),
+                fields(json!({"npc":id})),fields(json!({"object":id})),
                 object(&["quest"],json!({"quest":id,"role":choices(&["starts","ends"])})),fields(json!({"errand":id})),point]}),
                 ),
-                ("pin", json!({"anyOf":[object(&["to"],json!({"to":address,"role":choices(&["starts","ends"])})),point]})),
+                ("pin", json!({"anyOf":[dest,point]})),
                 ("clear", object(&[], json!({"pins":flag}))),
             ],
         ),
@@ -94,7 +102,7 @@ fn spec(tool: Tool) -> Spec {
                     "currency":fields(json!({"id":id,"count":id})),
                     "skill":fields(json!({"name":text,"rank":id})),
                     "known":fields(json!({"spell":id})),
-                    "scanned":object(&["house"],json!({"house":choices(&["Horde","Alliance","Neutral"]),"after":{"type":"integer","minimum":0}})),
+                    "scanned":object(&["house"],json!({"house":house,"after":{"type":"integer","minimum":0}})),
                     "bought":{"anyOf":[object(&["item","count"],json!({"item":id,"count":id,"limit":amount,"partial":flag})),
                         object(&["items"],json!({"items":list(&id),"limit":amount}))]},
                     "bid":fields(json!({"auction":amount,"item":id,"amount":amount})),
@@ -173,13 +181,39 @@ pub(in crate::mcp) fn definition(tool: Tool) -> (&'static str, Value) {
             }
         }
     }
-    (description, object(&[key], props))
+    if matches!(tool, Tool::Nav) {
+        props["to"]["description"] = "npc:123, object:123, quest:123 (role starts/ends), or errand:123 for aim".into();
+    }
+    let mut schema = object(&[key], props);
+    if matches!(tool, Tool::Game | Tool::Nav | Tool::Errand) {
+        schema["$defs"]["id"] = NUMBERS["id"].clone();
+        if matches!(tool, Tool::Errand) { schema["$defs"]["amount"] = NUMBERS["amount"].clone() }
+    }
+    (description, schema)
+}
+
+fn keys(properties: &Value) -> String {
+    properties.as_object().unwrap().keys().cloned().collect::<Vec<_>>().join(", ")
 }
 
 fn check(v: &Value, s: &Value, path: &str) -> io::Result<()> {
-    let invalid = || io::Error::other(format!("Invalid {path}"));
+    let s = match s["$ref"].as_str() {
+        Some(reference) => &NUMBERS[reference.strip_prefix("#/$defs/").unwrap()],
+        None => s,
+    };
+    let invalid = || io::Error::other(match s["type"].as_str() {
+        Some("object") => format!("{path}: expected object with keys {}", keys(&s["properties"])),
+        _ => format!("{path}: expected {s}"),
+    });
     if let Some(variants) = s["anyOf"].as_array() {
-        return variants.iter().any(|x| check(v, x, path).is_ok()).then_some(()).ok_or_else(invalid);
+        let mut errors = Vec::new();
+        for variant in variants {
+            match check(v, variant, path) {
+                Ok(()) => return Ok(()),
+                Err(e) => errors.push(e.to_string()),
+            }
+        }
+        return Err(io::Error::other(errors.join(" OR ")));
     }
     if s["enum"].as_array().is_some_and(|options| !options.contains(v)) {
         return Err(invalid());
@@ -198,13 +232,12 @@ fn check(v: &Value, s: &Value, path: &str) -> io::Result<()> {
             }
             for (k, val) in args {
                 let field = if let Some(patterns) = s["patternProperties"].as_object() {
-                    let n = k.parse::<u32>().map_err(|_| invalid())?;
-                    if n == 0 || n.to_string() != *k {
-                        return Err(invalid());
+                    if !k.parse::<u32>().is_ok_and(|n| n > 0 && n.to_string() == *k) {
+                        return Err(io::Error::other(format!("{path}.{k}: expected positive item ID")));
                     }
                     patterns.values().next().unwrap()
                 } else {
-                    s["properties"].get(k).ok_or_else(|| io::Error::other(format!("Unknown field {path}.{k}")))?
+                    s["properties"].get(k).ok_or_else(|| io::Error::other(format!("Unknown field {path}.{k}. Allowed: {}", keys(&s["properties"]))))?
                 };
                 check(val, field, &format!("{path}.{k}"))?;
             }
@@ -214,8 +247,8 @@ fn check(v: &Value, s: &Value, path: &str) -> io::Result<()> {
             if a.len() < min("minItems") || s["maxItems"].as_u64().is_some_and(|n| a.len() > n as usize) {
                 return Err(invalid());
             }
-            for x in a {
-                check(x, &s["items"], path)?
+            for (i, x) in a.iter().enumerate() {
+                check(x, &s["items"], &format!("{path}[{i}]"))?
             }
         }
         "string" => {
@@ -246,7 +279,7 @@ fn check(v: &Value, s: &Value, path: &str) -> io::Result<()> {
 pub(super) fn validate(tool: Tool, mut args: Map<String, Value>) -> io::Result<(String, Value)> {
     let Spec { key, actions, .. } = spec(tool);
     let selector = args.remove(key).unwrap_or_default();
-    let args = Value::Object(args);
+    let mut args = Value::Object(args);
     if actions.is_empty() {
         check(&selector, &ticket(), key)?;
         check(&args, &fields(json!({})), "pickup_followups")?;
@@ -254,8 +287,26 @@ pub(super) fn validate(tool: Tool, mut args: Map<String, Value>) -> io::Result<(
         let (_, shape) = actions
             .iter()
             .find(|(name, _)| selector == *name)
-            .ok_or_else(|| io::Error::other(format!("Missing or invalid {key}")))?;
+            .ok_or_else(|| io::Error::other(format!("Expected {key}: {}",
+                actions.iter().map(|a| a.0).collect::<Vec<_>>().join(", "))))?;
+        let house = match tool {
+            Tool::Game if selector == "market_evidence" => args.get_mut("house"),
+            Tool::Errand if selector == "add" => args.pointer_mut("/done/scanned/house"),
+            _ => None,
+        };
+        if let Some(h) = house {
+            *h = h.as_str().and_then(crate::mcp::house)
+                .ok_or_else(|| io::Error::other(format!("house: expected {}", crate::mcp::HOUSE)))?.into();
+        }
         check(&args, shape, selector.as_str().unwrap())?;
+        if matches!(tool, Tool::Nav) && let Some(to) = args["to"].as_str() {
+            let (kind, id) = to.split_once(':').unwrap();
+            let id = id.parse::<u32>().map_err(|_| io::Error::other("to: ID exceeds 4294967295"))?;
+            if args.get("role").is_some() && kind != "quest" {
+                return Err(io::Error::other("role requires a quest address"));
+            }
+            if kind == "errand" { args["errand"] = id.into() }
+        }
     }
     Ok((selector.as_str().unwrap().to_owned(), args))
 }

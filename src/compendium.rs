@@ -9,6 +9,7 @@ use std::{
 };
 
 pub(crate) const KINDS: [&str; 4] = ["quest", "npc", "object", "item"];
+pub(crate) const BATCH: usize = 20;
 const CROWD: &str = "forever_crowd";
 const BASE: &str = "baseline_unverified";
 const CLIENT: &str = "forever_client";
@@ -161,7 +162,13 @@ fn number(out: &mut Fields, key: &str, s: &str) {
 }
 
 fn list(out: &mut Fields, key: &str, rows: impl IntoIterator<Item = Value>) {
-    let values: Vec<_> = rows.into_iter().collect();
+    let mut rows = rows.into_iter();
+    let values: Vec<_> = rows.by_ref().take(20).collect();
+    let rest = rows.count();
+    if rest > 0 {
+        let counts = out.entry("truncated").or_insert_with(|| json!({}));
+        counts[key] = (values.len() + rest).into();
+    }
     if !values.is_empty() {
         out.insert(key.into(), Value::Array(values));
     }
@@ -328,7 +335,7 @@ impl Book {
         json!({"area":area, "name":self.instances.get(&area)})
     }
 
-    fn locations(&self, raw: &str, observed: &BTreeSet<Id>, out: &mut Fields) {
+    fn locations(&self, raw: &str, key: &str, observed: &BTreeSet<Id>, out: &mut Fields) {
         let mut points = Vec::new();
         let mut instances = Vec::new();
         for part in raw.split(';') {
@@ -345,7 +352,7 @@ impl Book {
                 }
             }
         }
-        list(out, "spawns", points);
+        list(out, key, points);
         list(out, "instances", instances);
     }
 
@@ -465,10 +472,7 @@ impl Book {
                 }),
             );
         }
-        self.locations(base(10), &maps, b);
-        if let Some(points) = b.remove("spawns") {
-            b.insert("triggerEnd".into(), points);
-        }
+        self.locations(base(10), "triggerEnd", &maps, b);
     }
 
     fn zone(&self, raw: &str, b: &mut Fields) {
@@ -535,7 +539,7 @@ impl Book {
                 }),
             );
         }
-        self.locations(base(pos), &maps, b);
+        self.locations(base(pos), "spawns", &maps, b);
         if maps.is_empty() && !b.contains_key("instances") && !b.contains_key("spawns") && npc {
             self.zone(base(4), b);
         }
@@ -583,7 +587,7 @@ impl Book {
     }
 
     fn lookup(&self, kind: &str, id: Id) -> io::Result<Value> {
-        let r = self.rows[kind].get(&id).ok_or_else(|| io::Error::other("No bundled record"))?;
+        let r = self.rows[kind].get(&id).ok_or_else(|| io::Error::other(format!("No bundled record for {kind}:{id}")))?;
         let mut result = self.named(kind, id);
         let (mut c, mut b) = (Fields::new(), Fields::new());
         match kind {
@@ -640,14 +644,16 @@ impl Book {
                 .filter(|&(kind, _)| filter.is_none_or(|k| k == kind))
                 .take(limit)
                 .map(|(kind, id)| {
-                    let row = &self.rows[kind][&id];
-                    let tier = row.tier();
-                    let summary = match tier {
-                        CROWD => "Forever player records",
-                        BASE => "Reference baseline (unverified)",
+                    let mut hit = self.named(kind, id);
+                    let tier = self.rows[kind][&id].tier();
+                    hit["tier"] = tier.into();
+                    hit["summary"] = match (hit["name_tier"].as_str(), tier) {
+                        (Some(BASE), CROWD) => "Unverified baseline name; separate Forever player records",
+                        (_, CROWD) => "Forever player records",
+                        (_, BASE) => "Reference baseline (unverified)",
                         _ => "Forever client definition only",
-                    };
-                    json!({"kind":kind,"id":id,"name":row.name().0,"tier":tier,"summary":summary})
+                    }.into();
+                    hit
                 })
                 .collect(),
         )
@@ -655,22 +661,46 @@ impl Book {
 }
 
 fn valid(kind: &str) -> io::Result<()> {
-    if KINDS.contains(&kind) { Ok(()) } else { Err(io::Error::other("Unknown Compendium kind")) }
+    if KINDS.contains(&kind) { Ok(()) } else { Err(io::Error::other("Expected kind: quest, npc, object or item")) }
 }
 
-pub(crate) fn lookup(args: Fields) -> io::Result<impl FnOnce() -> io::Result<String>> {
+pub(crate) fn lookup(mut args: Fields) -> io::Result<impl FnOnce() -> io::Result<String>> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Lookup {
         kind: String,
         id: Id,
     }
-    let Lookup { kind, id } = serde_json::from_value(args.into())?;
-    valid(&kind)?;
-    if id == 0 {
-        return Err(io::Error::other("Expected a positive id"));
+    let batch = args.contains_key("items");
+    let requests: Vec<Lookup> = if let Some(items) = args.remove("items") {
+        if !args.is_empty() { return Err(io::Error::other("Supply items alone or a single kind and id")) }
+        serde_json::from_value(items)?
+    } else {
+        vec![serde_json::from_value(args.into())?]
+    };
+    if !(1..=BATCH).contains(&requests.len()) {
+        return Err(io::Error::other(format!("Supply 1 to {BATCH} items")));
     }
-    Ok(move || Ok(book()?.lookup(&kind, id)?.to_string()))
+    for r in &requests {
+        valid(&r.kind)?;
+        if r.id == 0 { return Err(io::Error::other("Expected a positive id")) }
+    }
+    Ok(move || {
+        let book = book()?;
+        let mut records = Vec::new();
+        for r in requests {
+            match book.lookup(&r.kind, r.id) {
+                Ok(record) => records.push(record),
+                Err(e) if batch => records.push(json!({"kind":r.kind,"id":r.id,"error":e.to_string()})),
+                Err(e) => return Err(e),
+            }
+        }
+        let text = if batch { Value::Array(records) } else { records.pop().unwrap() }.to_string();
+        if text.len() > crate::mcp::LIMIT {
+            return Err(io::Error::other("Compendium response exceeds 64 KiB. Request fewer records."));
+        }
+        Ok(text)
+    })
 }
 
 pub(crate) fn search(args: Fields) -> io::Result<impl FnOnce() -> io::Result<String>> {

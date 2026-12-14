@@ -60,6 +60,13 @@ fn rejects_ambiguous_inputs_and_executable_code_before_dispatch() {
     ] {
         assert!(tool.prepare(args.clone()).is_err(), "{args}")
     }
+    for (code, token) in [("return SetCVar()", "SetCVar\" at character 8"), ("GetMoney()[1]", "[\" at character 11"),
+                          ("GetMoney(", "<end>\" at character 10")] {
+        assert!(expression(code).unwrap_err().to_string().contains(token));
+    }
+    for getter in ["WC.Perf.Text","WC.Trade.OpenBids","WC.Trade.Bids","WC.AuctionPlan","WC.Market.ScanWait","IsPlayerSpell"] {
+        expression(&format!("{getter}()")).unwrap();
+    }
     for code in [
         "()",
         "return return 1",
@@ -86,6 +93,19 @@ fn rejects_ambiguous_inputs_and_executable_code_before_dispatch() {
 }
 
 #[test]
+fn published_errand_examples_match_the_add_schema() {
+    for topic in [include_str!("../../../agent/errands.md"), include_str!("../../../agent/trading.md"),
+                  include_str!("../../../agent/auction.md")] {
+        for example in topic.split('`').filter(|s| s.starts_with(r#"{"done":"#) || s.starts_with(r#"{"place":"#)) {
+            let mut args = json!({"action":"add","text":"example","done":{"level":2}});
+            let fields: serde_json::Map<String, Value> = serde_json::from_str(example).unwrap();
+            args.as_object_mut().unwrap().extend(fields);
+            assert!(Errand.prepare(args).is_ok(), "{example}");
+        }
+    }
+}
+
+#[test]
 fn strip_errors_are_never_success_text() {
     for (text, why) in [
         ("!already done now", "already done now"),
@@ -108,7 +128,7 @@ fn generated_requests_run_in_the_game_sandbox() {
         (Game, json!({"mode":"character"})),
         (Game, json!({"mode":"travel","target":"npc:2"})),
         (Game, json!({"mode":"loot","item":4})),
-        (Game, json!({"mode":"market_evidence","house":"horde","item":2})),
+        (Game, json!({"mode":"market_evidence","house":"hOrDe","item":2})),
         (Game, json!({"mode":"bags","item":3})),
         (Game, json!({"mode":"lua","code":"return {GetMoney(),UnitName('player'),{WC.QuestState(4742)},WC.LiveValue.Holdings(12219)}"})),
         (Nav, json!({"action":"find","limit":4})),
@@ -127,6 +147,16 @@ fn generated_requests_run_in_the_game_sandbox() {
         (Cvar, json!({"action":"set","name":"uiScale","value":0.8})),
         (Cvar, json!({"action":"set","name":"locked","value":0.7})),
         (Errand, json!({"action":"add","text":"already","done":{"level":8}})),
+        (Cvar, json!({"action":"set","name":"uiScale","value":0.8})),
+        (Cvar, json!({"action":"set","name":"uiScale","value":0.3})),
+        (Nav, json!({"action":"aim","to":"npc:2"})),
+        (Nav, json!({"action":"aim","to":"errand:1"})),
+        (Nav, json!({"action":"pin","to":"npc:3"})),
+        (Nav, json!({"action":"aim","to":"npc:4"})),
+        (Nav, json!({"action":"aim","to":"npc:5"})),
+        (Nav, json!({"action":"aim","to":"npc:6"})),
+        (Nav, json!({"action":"pin","to":"npc:7"})),
+        (Errand, json!({"action":"add","text":"scan","done":{"scanned":{"house":"aLLiAnce"}}})),
     ];
     let mut child = Command::new("python").args(["-I","-c",r#"
 import sys,json
@@ -143,15 +173,30 @@ function GetMoney() return 42 end
 function WowCompanion_ExportText(n) return n end
 C_Map.GetPlayerMapPosition=function() return {x=.3,y=.4} end
 C_Map.GetMapInfo=function() return {name="Zone"} end
-local p={map=1,x=3,y=4,name="Bank"}
+local p={map=1,x=3,y=4,name="Bank",locationKind="spot"}
+calls={}
+local function log(s) calls[#calls+1]=s end
 WC.YardsTo=function() return 17 end
-WC.Has=function() return true end
+WC.Has=function(service,method) return service=="nav" and method=="aim" end
 local services={
- compendium={thing=function(k,i) assert(i==2) return {spots={p}} end,travel=function(m) return {map=m} end},
+ compendium={thing=function(k,i)
+   if i==2 then return {spots={p}} end
+   if i==5 then return {locationKind="pending"} end
+   return {spots={{map=1,x=3,y=4,name="Other",surfaces=i==6 and {} or nil,
+     locationKind=({[3]="reference",[4]="area"})[i] or "spot"}}}
+ end,travel=function(m) return {map=m} end},
  nav={find=function(q) assert(q.max==4) return {p} end},
- pins={set=function(layer,points) return layer=="panel" and points[1].label=="Bank" end,clear=function() return true end}}
+ pins={set=function(layer,points)
+    local q=points[1]
+    if q.label=="Other" then return false end
+    log(table.concat({"pin",layer,q.map,q.x,q.y,q.label},":"))
+    return true
+ end,clear=function(layer) log("clear:"..layer) return true end}}
 WC.Use=function(k) return services[k] end
-WC.Aim={Set=function(_,key) assert(key=="npc:2") end,Release=function() end}
+WC.Aim={Set=function(owner,key,points,name)
+    local q=points[1]
+    log(table.concat({"aim",owner,key,q.map,q.x,q.y,name},":"))
+ end,Release=function() log("release") end}
 WC.Market.Evidence=function(h,id) assert(h=="Horde" and id==2) return {sold=10} end
 WC.LootData={Opening=function() return 22,"sample",0 end}
 WC.ItemName=function() return "Ore" end
@@ -159,7 +204,7 @@ WC.QuestState=function(id) assert(id==4742) return "accepted","ready",123 end
 WC.LiveValue={BankItems=function() return nil,"unavailable" end,Holdings=function(id) return {id=id} end,Inventory=function() return {} end}
 local e={id=1,plan="town"}
 WC.Errands={Get=function() return e end, List=function() return {e} end,
- Add=function(a) if a.text=="already" then return nil,"already done now" end e.text=a.text return 1 end,
+ Add=function(a) if a.text=="scan" then assert(a.done.scanned.house=="Alliance") end if a.text=="already" then return nil,"already done now" end e.text=a.text return 1 end,
  State=function() return {need="Do",press={fn=function() error("never") end}} end,Progress=function() end,
  Where=function() return p end,Edit=function(id,a) return id==1 and a.due==false end,
  Aim=function() return true end,Measured=function() return {eta=10} end,Remove=function() return true end,
@@ -167,23 +212,47 @@ WC.Errands={Get=function() return e end, List=function() return {e} end,
 local value="1"
 C_CVar={GetCVar=function() return value end,GetCVarDefault=function() return "1" end,
  GetCVarInfo=function(n) return value,"1",false,false,false,n=="locked",false end,
- SetCVar=function(n,v) assert(n=="uiScale") value=v return true end}
+ SetCVar=function(n,v) assert(n=="uiScale" and v~=value) value=v=="0.3" and "0.4" or v return true end}
 Enum.ConsoleCommandType={Cvar=0}
 ConsoleGetAllCommands=function() return {{command="scaleCommand",commandType=1},{command="uiScale",commandType=0}} end
 """)
+errors={20:"Protected CVar: locked",21:"already done now",23:"CVar refused: uiScale (read back 0.4)",
+        26:"Pin requires a supported spot",27:"Aim requires a supported spot: area",
+        28:"Aim requires a supported spot: pending",29:"Destination floor unknown",30:"Pins unavailable"}
 results=[]
-for code,owned in json.load(sys.stdin):
+chunks=json.load(sys.stdin)
+for code,owned in chunks:
     lua.globals().RESULT=None
     msg=lua.table(code=code,due=10)
     if owned: msg.lead=msg.attempt=1
     lua.globals().dispatch(msg)
     text=lua.globals().RESULT
-    assert text, (code,lua.eval('WowCompanionAgentDB.runs[#WowCompanionAgentDB.runs].outcome'))
-    results.append(json.loads(text[1:]) if text.startswith('=') else text)
+    i=len(results)
+    if i in errors:
+        assert text=="!"+errors[i], (i,text)
+        results.append(None)
+    else:
+        assert text and text.startswith("="), (i,text,code)
+        results.append(json.loads(text[1:]))
 assert results[5]==[42,'Name',['accepted','ready',123],{'id':12219}] and results[10]['errand']=='errand:1'
+p=dict(map=1,x=3,y=4,name="Bank",locationKind="spot")
+assert results[6]==[p]
+spot=dict(p,zone="Zone",units="map percent",yards=17)
+assert results[7]==results[8]==results[24]==spot
+assert results[9]==dict(ok=True,pins=True)
+assert results[25]["eta"]==10
+assert list(lua.globals().calls.values())==["pin:panel:1:3:4:Bank","aim:panel:npc:2:1:3:4:Bank","clear:panel","release","aim:panel:npc:2:1:3:4:Bank"]
 assert results[11][0]['text']=='A\nB"\\\x019' and results[14]['eta']==10 and results[15]=='ordered'
 assert results[18][0]['name']=='uiScale' and results[19]['after']=='0.8'
-assert results[20:]==['!Protected CVar: locked','!already done now'],results
+assert results[22]==dict(name="uiScale",before="0.8",after="0.8",ok=True,unchanged=True)
+# Exercise the generated chunks independently of the addon's earlier combat queue.
+lua.execute("function InCombatLockdown() return true end")
+for i,(code,owned) in enumerate(chunks):
+    if owned or i in (0,3,5,6,11,17):
+        lua.globals().RESULT=None
+        lua.execute(code)
+        text=lua.globals().RESULT
+        assert text=="!Blocked in combat" if owned else text.startswith("="), (i,text)
 "#]).stdin(Stdio::piped()).spawn().unwrap();
     let chunks: Vec<_> = requests
         .into_iter()

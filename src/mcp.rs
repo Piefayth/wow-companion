@@ -47,9 +47,14 @@ fn definition(&(name, tool): &(&str, Tool)) -> Value {
             json!({"type":"object","additionalProperties":false,"properties":{
                 "text":{"type":"string"},"append":{"type":"boolean"},"clear":{"type":"boolean"}
             }})),
-        Tool::Lookup => ("First lookup by ID. Quests include recorded instructions, description, minimum level, objectives, chain links, givers and rewards. Always disclose baseline_unverified facts.",
-            json!({"type":"object","additionalProperties":false,"required":["kind","id"],
-                "properties":{"kind":kind(),"id":{"type":"integer","minimum":1}}})),
+        Tool::Lookup => {
+            let fields = json!({"kind":kind(),"id":{"type":"integer","minimum":1,"maximum":u32::MAX}});
+            ("Look up kind + id or up to 20 items. Disclose baseline_unverified facts. truncated maps shortened arrays to original counts.",
+                json!({"type":"object","additionalProperties":false,
+                    "properties":{"kind":fields["kind"],"id":fields["id"],"items":{"type":"array","minItems":1,
+                        "maxItems":compendium::BATCH,"items":{"type":"object","additionalProperties":false,
+                        "required":["kind","id"],"properties":fields}}}}))
+        }
         Tool::Search => ("Find quests, NPCs, objects and items by name in the bundled Compendium.",
             json!({"type":"object","additionalProperties":false,"required":["query"],
                 "properties":{"query":{"type":"string","minLength":1},"kind":kind(),"limit":{"type":"integer","minimum":1,"maximum":40,"default":15}}})),
@@ -57,11 +62,33 @@ fn definition(&(name, tool): &(&str, Tool)) -> Value {
         Tool::Screenshot => screenshot::definition(),
         _ => python::definition(tool),
     };
-    json!({"name":name,"description":description,"inputSchema":schema})
+    let title = match tool {
+        Tool::Draft(draft::Panel) => "Draft panel", Tool::Draft(draft::Chat) => "Draft chat",
+        Tool::Lookup => "Look up records", Tool::Search => "Search Compendium",
+        Tool::Item => "Inspect items", Tool::Harvest => "Read observations", Tool::Recipe => "Find recipes",
+        Tool::Combat => "Read combat records", Tool::Market => "Query market", Tool::Economy => "Plan economy",
+        Tool::Journal => "Manage journal", Tool::Game => "Read live game", Tool::Nav => "Navigate",
+        Tool::Errand => "Manage errands", Tool::Cvar => "Inspect or set CVars",
+        Tool::Pickup => "Pick up follow-ups", Tool::Screenshot => "Capture WoW screenshot",
+    };
+    // Hints cover every action. Screenshots create a new PNG on each call.
+    let destructive = matches!(tool, Tool::Draft(_) | Tool::Nav | Tool::Errand | Tool::Cvar | Tool::Journal | Tool::Pickup);
+    let read_only = !destructive && !matches!(tool, Tool::Screenshot);
+    let open = matches!(tool, Tool::Harvest | Tool::Economy | Tool::Game | Tool::Nav | Tool::Errand | Tool::Cvar | Tool::Screenshot);
+    json!({"name":name,"description":description,"inputSchema":schema,"annotations":{
+        "title":title,"readOnlyHint":read_only,"destructiveHint":destructive,
+        "idempotentHint":read_only || matches!(tool, Tool::Cvar),"openWorldHint":open
+    }})
 }
 
 fn tools() -> Value {
     json!({"tools":TOOLS.iter().map(definition).collect::<Vec<_>>()})
+}
+
+const HOUSE: &str = "Horde, Alliance or Neutral (case-insensitive)";
+
+fn house(value: &str) -> Option<&'static str> {
+    ["Horde", "Alliance", "Neutral"].into_iter().find(|h| h.eq_ignore_ascii_case(value))
 }
 
 fn flag(args: &mut Map<String, Value>, key: &str) -> io::Result<bool> {
@@ -84,10 +111,7 @@ impl Tool {
             Tool::Lookup => Ok(Box::new(compendium::lookup(args)?)),
             Tool::Search => Ok(Box::new(compendium::search(args)?)),
             Tool::Game | Tool::Nav | Tool::Errand | Tool::Cvar | Tool::Pickup => live::prepare(self, args),
-            _ => {
-                let (script, argv) = python::argv(self, args)?;
-                Ok(Box::new(move || python::call(script, argv)))
-            }
+            _ => python::prepare(self, args),
         }
     }
 }
@@ -138,7 +162,7 @@ fn edit(kind: draft::Kind, mut args: Map<String, Value>) -> io::Result<Call> {
     }
 }
 
-const LIMIT: usize = 64 * 1024;
+pub(crate) const LIMIT: usize = 64 * 1024;
 
 fn run_tool(command: &std::process::Command, timeout: std::time::Duration) -> io::Result<String> {
     let (code, bytes) = wow_companion_settings::platform::capture(command, timeout, LIMIT as u64 + 1,

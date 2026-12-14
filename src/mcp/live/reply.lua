@@ -29,4 +29,3 @@ local function send(v)
 	local ok, text = pcall(encode, v)
 	if ok then WowCompanion_Strip.Send("=" .. text) else fail(text) end
 end
-if InCombatLockdown() then return fail("Blocked in combat") end
