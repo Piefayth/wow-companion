@@ -37,7 +37,7 @@ def runtime(journal):
     with (data / "UiMapXMapArt.csv").open(encoding="utf-8-sig") as f:
         art = {int(r["UiMapID"]): int(r["UiMapArtID"]) for r in csv.DictReader(f) if not int(r["PhaseID"])}
     for ui, m in frames(data).items():
-        if m.instance in (0, 1):
+        if m.instance in (0, 1, 2991):
             g.maps[ui] = lua.table_from([m.instance, art.get(ui), *m[1:]])
     if journal:
         import harvest
@@ -91,7 +91,7 @@ function endpoint(start,p)
     local reason
     for _,s in ipairs(p.surfaces or {p}) do
         local pin={c=s.c,x=s.x,y=s.y,z=s.z,ze=s.ze,window=s.window,
-            visits=s.visits,key="goal",interaction=p.surfaces~=nil}
+            locationKind=p.point and p.point.locationKind,visits=s.visits,key="goal",interaction=p.surfaces~=nil}
         local places={start,pin}
         local function add(kind,prefix,id,stops)
             for j,v in ipairs(stops) do

@@ -34,7 +34,7 @@ T.Data = D
 function T.Arrived(legs, at)
 	if legs and legs.surface and legs.surface.window then return false end
 	local last = legs and legs[#legs]
-	if last and last.to and last.to.visit then return false end
+	if last and last.to and (last.to.visit or last.to.visits or last.to.floors) then return false end
 	local e = last and last.kind == "walk" and last.walk and last.walk.endpoint
 	return not not (e and at and not at.off and e.c == at.c and e.dataset == T.Dataset(e.c) and at.dataset == e.dataset
 		and at.a == e.a and at.p == e.p and (at.x-e.x)^2 + (at.y-e.y)^2 <= (last.to.radius or 0)^2)
@@ -215,6 +215,10 @@ D.passages = {
 	-- Razorfen Downs.
 	{ halfWidth=.25, stops={dock(1,-4703.25,-2360.25,88.7719), dock(1,-4703.75,-2360.25,88.7749)} },
 	{ halfWidth=.1, stops={dock(1,-4639.75,-2378.5,86.7323), dock(1,-4641.75,-2378.5,86.6751)} },
+	-- Ironforge bank and Darnassus auction house and tailoring shop.
+	{ halfWidth=.05, stops={dock(0,-4908.25,-977.5,501.44031), dock(0,-4908,-977.5,501.44031)} },
+	{ halfWidth=.05, stops={dock(1,9862.75,2319.25,1321.5875), dock(1,9862.75,2319,1321.5875)} },
+	{ halfWidth=.05, stops={dock(1,10077.5,2290.75,1331.80135), dock(1,10077.5,2291,1331.69916)} },
 	-- Bloodvenom bridge. The broken deck spans harmful liquid.
 	{ motion="leap", halfWidth=.1, stops={
 		dock(1,5252.75,-326,318.64177), dock(1,5250,-323.625,317.86058)} },

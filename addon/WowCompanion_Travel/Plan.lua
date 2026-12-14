@@ -34,10 +34,12 @@ local function evidence(p)
 		number(w.entryY),number(w.node),table.concat(visits,";")}, "/")
 end
 local function place(e, id)
+	local p = e.point
+	local kind = p and (p.locationKind or not (p.npc or p.object) and "pin")
 	return { c=e.c, x=e.x, y=e.y, z=e.z, ze=e.ze, a=e.a, p=e.p, dataset=e.dataset, id=id,
-		interaction=e.interaction, radius=e.radius, window=e.window, visits=e.visits,
+		locationKind=kind, interaction=e.interaction, radius=e.radius, window=e.window, visits=e.visits,
 		key=table.concat({id, e.c, number(e.x), number(e.y), number(e.z), number(e.ze),
-			e.a or "-", e.p or "-", tostring(e.dataset), tostring(e.interaction),evidence(e)}, "/") }
+			e.a or "-", e.p or "-", tostring(e.dataset), tostring(e.interaction),evidence(e),kind or "-"}, "/") }
 end
 
 function T.RideArrival(from, to, time)

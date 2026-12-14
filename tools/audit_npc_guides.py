@@ -100,6 +100,11 @@ WC.Pages.Parse=function(key)
 end
 local starts={[1456]=T.Data.transfers[4171].stops[1],[1454]=T.Data.nodes[23],
               [1458]=T.Data.transfers[20649].stops[2]}
+for _,tr in pairs(T.Data.transports) do
+    for _,dock in ipairs(tr.docks or {}) do
+        if dock.c==2991 then starts[2521]=dock end
+    end
+end
 local function check(e,map,s,role)
     local id=e.npc
     local key="npc:"..id
@@ -180,7 +185,7 @@ local function check(e,map,s,role)
         end
     end
     local c,_,top,left,w,h=unpack(maps[map])
-    local p={c=c,x=top-y*h/100,y=left-x*w/100,surfaces=drawn.surfaces,visits=drawn.visits}
+    local p={c=c,x=top-y*h/100,y=left-x*w/100,point=drawn,surfaces=drawn.surfaces,visits=drawn.visits}
     local start=starts[map] or T.Data.nodes[c==1 and 23 or 11]
     return (transportOnly and "passed" or endpoint(start,p)),p.surfaces and "3D" or p.visits and "visits" or "XY"
 end
