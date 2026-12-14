@@ -533,6 +533,118 @@ def test_compositor_strata_alpha_add_texcoord_clip() -> None:
     assert rot_crop[..., :3].max() > 0, "rotated/flipped texture rendered blank"
 
 
+def test_compositor_shadow_bg_layer_vertexcolor_mask_and_lines() -> None:
+    """Regression proofs for the whole class of compositing/drawLayer bugs:
+    - Foreground text alpha-composites over drop shadow (never overwrites shadow alpha)
+    - ButtonFrameTemplate f.Bg sits on BACKGROUND (-6) below BORDER overlays
+    - SetColorTexture + SetVertexColor multiplies cleanly without squaring
+    - MaskTexture masks sibling Texture alpha
+    - 3-arg SetStartPoint(pt, ox, oy) / SetEndPoint(pt, ox, oy) draws diagonal lines
+    - Button GetHighlightTexture / GetPushedTexture / GetDisabledTexture honor button state
+    """
+    from PIL import Image
+
+    # 1. Text shadow alpha compositing: foreground anti-aliased edges must NOT punch holes in shadow alpha
+    fe = FontEngine()
+    friz = r"Fonts\FRIZQT__.TTF"
+    lay = fe.layout_text("Home", friz, 20.0, default_color=(0.96, 0.92, 0.82, 1.0))
+    sh_only = fe.render_layout_rgba(
+        lay, (10, 10, 120, 30), (140, 50), friz, 20.0,
+        alpha=1.0, shadow_offset=(1.0, -1.0), shadow_color=(0.0, 0.0, 0.0, 0.9),
+    )
+    assert sh_only is not None
+    ov_arr = np.asarray(sh_only[0])
+    # Measure pure shadow alone at same offset to verify combined alpha >= shadow alpha everywhere
+    sh_ref = fe.render_layout_rgba(
+        lay, (11, 11, 121, 31), (140, 50), friz, 20.0,
+        alpha=0.9, shadow_offset=(0.0, 0.0), shadow_color=(0.0, 0.0, 0.0, 0.0),
+    )
+    assert sh_ref is not None
+    # Align by screen coords and check combined alpha never dips below shadow alpha
+    sh_a = np.zeros((50, 140), dtype=np.int32)
+    comb_a = np.zeros((50, 140), dtype=np.int32)
+    s_img, sx0, sy0 = sh_ref
+    c_img, cx0, cy0 = sh_only
+    s_arr = np.asarray(s_img)[..., 3]
+    c_arr = np.asarray(c_img)[..., 3]
+    sh_a[sy0:sy0 + s_arr.shape[0], sx0:sx0 + s_arr.shape[1]] = s_arr
+    comb_a[cy0:cy0 + c_arr.shape[0], cx0:cx0 + c_arr.shape[1]] = c_arr
+    # Allow <= 2 LSB for BOX rounding, never a large hole (previously dipped by > 150!)
+    assert int((sh_a - comb_a).max()) <= 3, f"foreground punched hole in shadow alpha: max dip={int((sh_a - comb_a).max())}"
+
+    # 2-6. ButtonFrameTemplate Bg layer, ColorTexture+VertexColor, MaskTexture, 3-arg CreateLine, Button states
+    lua = luagame.ui()
+    bridge = UIBridge(lua, screen_w=240, screen_h=160)
+    comp = Compositor(bridge)
+    lua.execute(r"""
+        -- 2. ButtonFrameTemplate: BORDER texture must draw ON TOP of f.Bg (BACKGROUND -6)
+        bf = CreateFrame("Frame", nil, UIParent, "ButtonFrameTemplate")
+        bf:SetSize(40, 40)
+        bf:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 10, -10)
+        bf.Bg:SetColorTexture(1, 0, 0, 1)
+        bf.Bg:SetAllPoints(bf)
+        bdr = bf:CreateTexture(nil, "BORDER")
+        bdr:SetColorTexture(0, 0, 1, 1)
+        bdr:SetAllPoints(bf)
+
+        -- 3. SetColorTexture(0.5, 0.5, 0.5, 1) + SetVertexColor(1, 0.5, 0.5, 1) => (0.5, 0.25, 0.25), NOT squared
+        vcF = CreateFrame("Frame", nil, UIParent)
+        vcF:SetSize(30, 30)
+        vcF:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 60, -10)
+        vcT = vcF:CreateTexture(nil, "ARTWORK")
+        vcT:SetAllPoints(vcF)
+        vcT:SetColorTexture(0.5, 0.5, 0.5, 1)
+        vcT:SetVertexColor(1.0, 0.5, 0.5, 1)
+
+        -- 4. MaskTexture: circular mask hides square corners of solid green texture
+        mF = CreateFrame("Frame", nil, UIParent)
+        mF:SetSize(40, 40)
+        mF:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 100, -10)
+        mT = mF:CreateTexture(nil, "ARTWORK")
+        mT:SetAllPoints(mF)
+        mT:SetColorTexture(0, 1, 0, 1)
+        mask = mF:CreateMaskTexture()
+        mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask")
+        mask:SetAllPoints(mF)
+        mT:AddMaskTexture(mask)
+
+        -- 5. 3-arg SetStartPoint / SetEndPoint draws a diagonal line (y varies!)
+        lF = CreateFrame("Frame", nil, UIParent)
+        lF:SetSize(30, 30)
+        lF:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 150, -10)
+        ln = lF:CreateLine(nil, "OVERLAY")
+        ln:SetThickness(2)
+        ln:SetColorTexture(1, 1, 0, 1)
+        ln:SetStartPoint("BOTTOMLEFT", 2, 2)
+        ln:SetEndPoint("TOPRIGHT", -2, -2)
+
+        -- 6. Button state textures: unhovered highlight & unpushed pushed texture must NOT render
+        btn = CreateFrame("Button", nil, UIParent)
+        btn:SetSize(30, 30)
+        btn:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 10, -70)
+        btn:GetHighlightTexture():SetColorTexture(1, 0, 0, 1)
+        btn:GetHighlightTexture():SetAllPoints(btn)
+        btn:GetPushedTexture():SetColorTexture(0, 1, 0, 1)
+        btn:GetPushedTexture():SetAllPoints(btn)
+    """)
+    img = comp.render(background=(0, 0, 0, 255))
+    px = img.load()
+
+    # BORDER blue wins over ButtonFrameTemplate Bg red
+    assert px[25, 25][:3] == (0, 0, 255), f"BORDER should draw over Bg, got {px[25, 25]}"
+    # ColorTexture * VertexColor = (128, 64, 64)
+    r, g, b = px[75, 25][:3]
+    assert 122 <= r <= 134 and 58 <= g <= 70 and 58 <= b <= 70, f"ColorTexture*VertexColor mismatch: {(r, g, b)}"
+    # Circular MaskTexture: center (120, 30) is bright green, corner (101, 11) is masked black!
+    assert px[120, 30][1] > 200 and px[101, 11][1] < 20, f"MaskTexture failed: center={px[120, 30]}, corner={px[101, 11]}"
+    # Diagonal line spans multiple Y rows (near top-right (175, 15) and bottom-left (155, 35))
+    line_crop = np.asarray(img.crop((150, 10, 180, 40)))
+    lit_ys = np.where(line_crop[..., 0].max(axis=1) > 150)[0]
+    assert len(lit_ys) >= 15, f"3-arg CreateLine did not draw diagonally: lit_ys={lit_ys}"
+    # Unhovered/unpushed button shows neither red highlight nor green pushed
+    assert px[25, 85][:3] == (0, 0, 0), f"unhovered/unpushed button leaked state texture: {px[25, 85]}"
+
+
 def test_live_workbench_e2e_journeys() -> None:
     """Layer 3 proof: All 4 scripted end-to-end user journeys against live tools/ui_workbench.py server."""
     compare_wt = r"S:\github\wow-companion"
@@ -914,6 +1026,7 @@ def main() -> int:
         test_layout_sanity_auditor,
         test_hittest_occlusion_clip_scroll_hover,
         test_compositor_strata_alpha_add_texcoord_clip,
+        test_compositor_shadow_bg_layer_vertexcolor_mask_and_lines,
         test_live_workbench_e2e_journeys,
     ]
     for fn in tests:

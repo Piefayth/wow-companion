@@ -347,13 +347,20 @@ class Compositor:
             if regs:
                 regs.sort(key=lambda t: (t[0], t[1], t[2]))
                 for layer_rank, _sub, _rord, rid, reg, rrect in regs:
-                    # Honor HIGHLIGHT layer visibility rule (only shown when parent hovered or locked)
+                    # Honor button state textures & HIGHLIGHT layer visibility rule
                     if layer_rank == 4:
                         try:
                             if not (frame.IsMouseOver(frame) or frame.IsHighlightLocked(frame)):
                                 continue
                         except Exception:
                             continue
+                    role = reg._btnRole
+                    if role == "pushed" and str(frame.buttonState or "NORMAL").upper() != "PUSHED":
+                        continue
+                    if role == "disabled" and frame.enabled is not False:
+                        continue
+                    if role == "normal" and frame.enabled is False and (frame.disabled or frame.disabledAtlas):
+                        continue
                     rclip = self._screen_clip(rrect.clip_rect, sw, sh)
                     if rclip[2] <= rclip[0] or rclip[3] <= rclip[1]:
                         continue
@@ -451,25 +458,35 @@ class Compositor:
 
         additive = str(reg.blend or "BLEND").upper() == "ADD"
         eff_a = rect.eff_alpha
-
-        # Case 1: SetGradient on color/white texture
-        if reg.gradient is not None:
-            self._draw_gradient(fb, reg, x0, y0, dw, dh, eff_a, clip, additive)
-            return
-
-        # Case 2: Solid color texture (SetColorTexture)
         atlas = reg.atlas
         tex = reg.texture
-        if not atlas and not tex:
-            if reg.colour is not None:
-                r, g, b, a = _lua_color(reg.colour)
+
+        # Case 1: Solid / pure-gradient color texture (no image texture or WHITE8X8)
+        is_white_tex = isinstance(tex, str) and tex.replace("/", "\\").lower().endswith("white8x8")
+        if not atlas and (not tex or is_white_tex):
+            if reg.gradient is not None:
+                arr = self._make_gradient(reg.gradient, dw, dh, eff_a)
+                arr = self._apply_masks(arr, reg, x0, y0, sh)
+                _blend_rect(fb, arr, x0, y0, clip, additive=additive)
+                return
+            if reg.colour is not None or is_white_tex:
+                r, g, b, a = _lua_color(reg.colour) if reg.colour is not None else (1.0, 1.0, 1.0, 1.0)
                 if reg.vertexColor is not None:
                     vr, vg, vb, va = _lua_color(reg.vertexColor)
                     r, g, b, a = r * vr, g * vg, b * vb, a * va
-                _blend_solid(fb, x0, y0, x1, y1, (r, g, b, a * eff_a), clip, additive=additive)
+                if reg.masks is not None and len(reg.masks) > 0:
+                    arr = np.empty((dh, dw, 4), dtype=np.uint8)
+                    arr[..., 0] = int(round(r * 255))
+                    arr[..., 1] = int(round(g * 255))
+                    arr[..., 2] = int(round(b * 255))
+                    arr[..., 3] = int(round(a * eff_a * 255))
+                    arr = self._apply_masks(arr, reg, x0, y0, sh)
+                    _blend_rect(fb, arr, x0, y0, clip, additive=additive)
+                else:
+                    _blend_solid(fb, x0, y0, x1, y1, (r, g, b, a * eff_a), clip, additive=additive)
             return
 
-        # Case 3: Image texture or Atlas
+        # Case 2: Image texture or Atlas (also supports SetGradient multiplication & MaskTexture alpha masking)
         img: Optional[Image.Image] = None
         if atlas:
             img, _info = self.bridge.assets.load_atlas_image(str(atlas))
@@ -515,37 +532,65 @@ class Compositor:
             dw, dh = rx, ry
             arr = np.asarray(pil_rot, dtype=np.uint8)
 
-        # Desaturation & VertexColor & Effective Alpha
+        # Desaturation, SetGradient, VertexColor, Effective Alpha & MaskTextures
         desat = float(reg.desaturation) if reg.desaturation is not None else (1.0 if reg.desat else 0.0)
         vc = _lua_color(reg.vertexColor) if reg.vertexColor is not None else (1.0, 1.0, 1.0, 1.0)
-        needs_mod = desat > 0.001 or vc != (1.0, 1.0, 1.0, 1.0) or eff_a < 0.999
+        has_grad = reg.gradient is not None
+        needs_mod = desat > 0.001 or vc != (1.0, 1.0, 1.0, 1.0) or eff_a < 0.999 or has_grad
         if needs_mod:
             farr = arr.astype(np.float32)
             if desat > 0.001:
                 lum = farr[..., 0] * 0.299 + farr[..., 1] * 0.587 + farr[..., 2] * 0.114
                 for ch in range(3):
                     farr[..., ch] = farr[..., ch] * (1.0 - desat) + lum * desat
+            if has_grad:
+                garr = self._make_gradient(reg.gradient, dw, dh, 1.0).astype(np.float32) * (1.0 / 255.0)
+                farr *= garr
             farr[..., 0] *= vc[0]
             farr[..., 1] *= vc[1]
             farr[..., 2] *= vc[2]
             farr[..., 3] *= vc[3] * eff_a
             arr = np.clip(farr + 0.5, 0.0, 255.0).astype(np.uint8)
 
+        arr = self._apply_masks(arr, reg, x0, y0, sh)
         _blend_rect(fb, arr, x0, y0, clip, additive=additive)
 
-    def _draw_gradient(
-        self,
-        fb: np.ndarray,
-        reg: Any,
-        x0: int,
-        y0: int,
-        dw: int,
-        dh: int,
-        eff_a: float,
-        clip: Tuple[int, int, int, int],
-        additive: bool,
-    ) -> None:
-        grad = reg.gradient
+    def _apply_masks(self, arr: np.ndarray, reg: Any, x0: int, y0: int, sh: int) -> np.ndarray:
+        masks = reg.masks
+        if masks is None or len(masks) == 0:
+            return arr
+        g = self.bridge.lua.globals()
+        dh, dw = arr.shape[:2]
+        out = arr.copy()
+        for idx in range(1, len(masks) + 1):
+            m = masks[idx]
+            if m is None:
+                continue
+            mid = int(g.MADEAT(m) or 0)
+            mr = self.bridge.solved.get(mid)
+            if mr is None or not mr.visible:
+                continue
+            mx0, my0, mx1, my1 = mr.to_screen_box(sh)
+            mw, mh = max(1, int(round(mx1 - mx0))), max(1, int(round(my1 - my0)))
+            mimg = None
+            if m.atlas:
+                mimg, _ = self.bridge.assets.load_atlas_image(str(m.atlas))
+            elif m.texture is not None:
+                mimg = self.bridge.assets.load_texture_image(m.texture)
+            if mimg is None:
+                continue
+            marr = _sample_tiled(mimg, mw, mh, 0.0, 1.0, 0.0, 1.0)[..., 3].astype(np.float32) * (1.0 / 255.0)
+            # Align mask alpha onto texture rect (x0..x0+dw, y0..y0+dh)
+            imx0, imy0 = int(round(mx0)), int(round(my0))
+            ix0, iy0 = max(x0, imx0), max(y0, imy0)
+            ix1, iy1 = min(x0 + dw, imx0 + mw), min(y0 + dh, imy0 + mh)
+            alpha_field = np.zeros((dh, dw), dtype=np.float32)
+            if ix1 > ix0 and iy1 > iy0:
+                alpha_field[iy0 - y0:iy1 - y0, ix0 - x0:ix1 - x0] = marr[iy0 - imy0:iy1 - imy0, ix0 - imx0:ix1 - imx0]
+            out[..., 3] = np.clip(out[..., 3].astype(np.float32) * alpha_field + 0.5, 0.0, 255.0).astype(np.uint8)
+        return out
+
+    def _make_gradient(self, grad: Any, dw: int, dh: int, eff_a: float) -> np.ndarray:
         orient = str(grad[1] or "HORIZONTAL").upper()
         c1 = _lua_color(grad[2])
         c2 = _lua_color(grad[3])
@@ -557,12 +602,7 @@ class Compositor:
         v1 = np.array([c1[0] * 255.0, c1[1] * 255.0, c1[2] * 255.0, c1[3] * eff_a * 255.0], dtype=np.float32)
         v2 = np.array([c2[0] * 255.0, c2[1] * 255.0, c2[2] * 255.0, c2[3] * eff_a * 255.0], dtype=np.float32)
         ramp = v1 * (1.0 - t) + v2 * t
-        if orient == "VERTICAL":
-            arr = np.broadcast_to(ramp, (dh, dw, 4))
-        else:
-            arr = np.broadcast_to(ramp, (dh, dw, 4))
-        arr = np.clip(arr + 0.5, 0.0, 255.0).astype(np.uint8)
-        _blend_rect(fb, arr, x0, y0, clip, additive=additive)
+        return np.clip(np.broadcast_to(ramp, (dh, dw, 4)) + 0.5, 0.0, 255.0).astype(np.uint8)
 
     def _draw_backdrop(
         self,
@@ -699,41 +739,22 @@ class Compositor:
         if not layout.lines:
             return
 
-        # Render tightly onto a small scratch canvas clipped to actual ink bounds + `clip`, then blend into `fb`
-        cx0, cy0, cx1, cy1 = clip
-        jh = str(reg.justifyH or "LEFT")
-        jv = str(reg.justifyV or "MIDDLE")
-        jhu = jh.upper()
-        bw = max(0.0, sx1 - sx0)
-        if jhu == "CENTER":
-            tx0 = sx0 + (bw - layout.wrapped_width) * 0.5
-            tx1 = tx0 + layout.wrapped_width
-        elif jhu == "RIGHT":
-            tx1 = sx1
-            tx0 = sx1 - layout.wrapped_width
-        else:
-            tx0 = sx0
-            tx1 = sx0 + layout.wrapped_width
-        pad_x = 6 + int(math.ceil(abs(sh_off[0]) * sc)) + int(math.ceil(2.0 * sc))
-        pad_y = max(8, int(math.ceil(layout.line_height * 0.4))) + int(math.ceil(abs(sh_off[1]) * sc)) + int(math.ceil(2.0 * sc))
-        ox0 = max(cx0, int(math.floor(tx0)) - pad_x)
-        oy0 = max(cy0, int(math.floor(sy0)) - pad_y)
-        ox1 = min(cx1, int(math.ceil(tx1)) + pad_x)
-        oy1 = min(cy1, int(math.ceil(max(sy1, sy0 + layout.string_height))) + pad_y)
-        if ox1 <= ox0 or oy1 <= oy0:
-            return
-        scratch = Image.new("RGBA", (ox1 - ox0, oy1 - oy0), (0, 0, 0, 0))
-        self.bridge.fonts.render_layout(
-            scratch, layout,
-            box=(sx0 - ox0, sy0 - oy0, sx1 - ox0, sy1 - oy0),
+        res = self.bridge.fonts.render_layout_rgba(
+            layout,
+            box=(sx0, sy0, sx1, sy1),
+            canvas_size=(fb.shape[1], fb.shape[0]),
             font_path=fpath, height=fheight * sc, flags=fflags,
-            alpha=rect.eff_alpha, justify_h=jh, justify_v=jv,
+            alpha=rect.eff_alpha, justify_h=str(reg.justifyH or "LEFT"),
+            justify_v=str(reg.justifyV or "MIDDLE"),
             line_spacing=spacing * sc,
             shadow_offset=(sh_off[0] * sc, sh_off[1] * sc),
             shadow_color=sh_col,
+            clip_rect=clip,
             stroke_scale=sc,
         )
-        _blend_rect(fb, np.asarray(scratch, dtype=np.uint8), ox0, oy0, clip)
+        if res is not None:
+            overlay, ox0, oy0 = res
+            _blend_rect(fb, np.asarray(overlay, dtype=np.uint8), ox0, oy0, clip)
 
     def _draw_editbox(
         self,
@@ -769,16 +790,19 @@ class Compositor:
         if ic[2] <= ic[0] or ic[3] <= ic[1]:
             return
         if txt and layout.lines:
-            scratch = Image.new("RGBA", (ic[2] - ic[0], ic[3] - ic[1]), (0, 0, 0, 0))
-            self.bridge.fonts.render_layout(
-                scratch, layout,
-                box=(bx0 - ic[0], by0 - ic[1], bx1 - ic[0], by1 - ic[1]),
+            res = self.bridge.fonts.render_layout_rgba(
+                layout,
+                box=(bx0, by0, bx1, by1),
+                canvas_size=(fb.shape[1], fb.shape[0]),
                 font_path=fpath, height=fheight * sc, flags=fflags,
                 alpha=rect.eff_alpha, justify_h="LEFT", justify_v="MIDDLE",
                 shadow_offset=(sh_off[0] * sc, sh_off[1] * sc), shadow_color=sh_col,
+                clip_rect=ic,
                 stroke_scale=sc,
             )
-            _blend_rect(fb, np.asarray(scratch, dtype=np.uint8), ic[0], ic[1], ic)
+            if res is not None:
+                overlay, ox0, oy0 = res
+                _blend_rect(fb, np.asarray(overlay, dtype=np.uint8), ox0, oy0, ic)
         if focused:
             caret_x = int(round(bx0 + layout.unbounded_width + max(1.0, sc)))
             caret_w = max(2, int(round(2.0 * sc)))

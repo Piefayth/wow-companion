@@ -813,11 +813,11 @@ class FontEngine:
         self._layout_cache[ckey] = res
         return res
 
-    def render_layout(
+    def render_layout_rgba(
         self,
-        canvas: Image.Image,
         layout: TextLayout,
         box: Tuple[float, float, float, float],  # (x0, y0, x1, y1) in top-down screen pixels
+        canvas_size: Tuple[int, int],
         font_path: str,
         height: float,
         flags: str = "",
@@ -829,16 +829,19 @@ class FontEngine:
         shadow_color: RGBA = (0.0, 0.0, 0.0, 0.0),
         clip_rect: Optional[Tuple[int, int, int, int]] = None,
         stroke_scale: float = 1.0,
-    ) -> None:
-        """Render a measured TextLayout onto an RGBA Pillow canvas (top-down pixel coords)."""
+    ) -> Optional[Tuple[Image.Image, int, int]]:
+        """Rasterize a measured TextLayout into a tight RGBA Pillow Image + (ox0, oy0) screen origin.
+
+        Uses separate shadow and foreground layers combined with Image.alpha_composite so foreground
+        glyph edges blend cleanly over drop shadows instead of overwriting shadow alpha.
+        """
         if not layout.lines or alpha <= 0.001:
-            return
+            return None
         bx0, by0, bx1, by1 = box
         bw = max(0.0, bx1 - bx0)
         bh = max(0.0, by1 - by0)
 
-        # Clip region
-        cw, ch = canvas.size
+        cw, ch = canvas_size
         if clip_rect is not None:
             cx0, cy0, cx1, cy1 = clip_rect
         else:
@@ -848,9 +851,8 @@ class FontEngine:
         cx1 = max(cx0, min(cw, int(cx1)))
         cy1 = max(cy0, min(ch, int(cy1)))
         if cx1 <= cx0 or cy1 <= cy0:
-            return
+            return None
 
-        # Compute vertical start y in top-down screen coords
         jv = (justify_v or "MIDDLE").upper()
         if jv == "TOP":
             cur_y = by0
@@ -871,7 +873,6 @@ class FontEngine:
         is_mono = "MONOCHROME" in flags_u
 
         sx, sy = shadow_offset
-        # WoW shadow y is positive-up, so negate for top-down screen coords; snap to integer pixels for crisp drop shadows
         has_shadow = (abs(sx) > 1e-4 or abs(sy) > 1e-4) and shadow_color[3] > 0.01
         sh_dx = float(round(sx))
         sh_dy = float(round(-sy))
@@ -880,8 +881,6 @@ class FontEngine:
         if has_shadow and sh_dy == 0.0 and abs(sy) >= 0.4:
             sh_dy = -1.0 if sy > 0 else 1.0
 
-        # Create a tight scratch overlay clipped to the actual drawn text ink bounds + clip rect.
-        # Tight horizontal bounds avoid allocating huge 2x supersample buffers for wide stretched FontStrings.
         jh = (justify_h or "LEFT").upper()
         if jh == "CENTER":
             min_x = bx0 + (bw - layout.wrapped_width) * 0.5
@@ -899,15 +898,18 @@ class FontEngine:
         ox1 = min(cx1, int(math.ceil(max_x)) + pad_x)
         oy1 = min(cy1, int(math.ceil(cur_y + layout.string_height)) + pad_y)
         if ox1 <= ox0 or oy1 <= oy0:
-            return
+            return None
 
-        # Use 2x supersampled analytical BOX downsampling for small/medium non-MONOCHROME glyphs
-        # so FreeType grid-fitting unevenness disappears and stroke weight matches WoW's GPU Slug curves.
+        # 2x supersampled analytical BOX downsampling removes FreeType grid-fitting stem unevenness
         ss = 2 if (not is_mono and px <= 36) else 1
         ow, oh = ox1 - ox0, oy1 - oy0
-        text_layer = Image.new("RGBA", (ow * ss, oh * ss), (0, 0, 0, 0))
-        draw = ImageDraw.Draw(text_layer)
-        draw.fontmode = "1" if is_mono else "L"
+        fg_layer = Image.new("RGBA", (ow * ss, oh * ss), (0, 0, 0, 0))
+        fg_draw = ImageDraw.Draw(fg_layer)
+        fg_draw.fontmode = "1" if is_mono else "L"
+        sh_layer = Image.new("RGBA", (ow * ss, oh * ss), (0, 0, 0, 0)) if has_shadow else None
+        sh_draw = ImageDraw.Draw(sh_layer) if sh_layer is not None else None
+        if sh_draw is not None:
+            sh_draw.fontmode = "1" if is_mono else "L"
         ft_draw = ft if ss == 1 else self._get_ft_by_path(primary_ttf, px * ss)
         ss_stroke = stroke_w * ss
         icon_draws: List[Tuple[Image.Image, int, int]] = []
@@ -920,7 +922,6 @@ class FontEngine:
             else:
                 cur_x = bx0
 
-            # Exact WoW baseline within the line box (baseline_frac * line_height below text box top)
             text_top = cur_y + (ln.height - layout.line_height) * 0.5
             baseline_y = text_top + layout.ascent
 
@@ -933,7 +934,7 @@ class FontEngine:
                         fa = max(0, min(255, int(round(pa * alpha * 255))))
                         fill = (int(round(r * 255)), int(round(g * 255)), int(round(b * 255)), fa)
                         sfill = None
-                        if has_shadow:
+                        if sh_draw is not None:
                             sr, sg, sb, sa = shadow_color
                             sfill = (
                                 int(round(sr * 255)), int(round(sg * 255)), int(round(sb * 255)),
@@ -943,15 +944,15 @@ class FontEngine:
                         run_x = lx
                         for sub, sub_ttf in runs:
                             sub_ft = ft_draw if sub_ttf == primary_ttf else self._get_ft_by_path(sub_ttf, px * ss)
-                            if sfill is not None:
-                                draw.text(((run_x + sh_dx) * ss, (ly + sh_dy) * ss), sub, font=sub_ft, fill=sfill, anchor="ls")
+                            if sh_draw is not None and sfill is not None:
+                                sh_draw.text(((run_x + sh_dx) * ss, (ly + sh_dy) * ss), sub, font=sub_ft, fill=sfill, anchor="ls")
                             if ss_stroke > 0:
-                                draw.text(
+                                fg_draw.text(
                                     (run_x * ss, ly * ss), sub, font=sub_ft, fill=fill,
                                     stroke_width=ss_stroke, stroke_fill=(0, 0, 0, fa), anchor="ls",
                                 )
                             else:
-                                draw.text((run_x * ss, ly * ss), sub, font=sub_ft, fill=fill, anchor="ls")
+                                fg_draw.text((run_x * ss, ly * ss), sub, font=sub_ft, fill=fill, anchor="ls")
                             if len(runs) > 1:
                                 try:
                                     run_x += float(sub_ft.getlength(sub)) / ss
@@ -960,7 +961,6 @@ class FontEngine:
                                     run_x += (float(bb[2] - bb[0]) / ss) if bb else 0.0
                     cur_x += p.width
                 else:
-                    # Inline texture or atlas aligned to WoW's cap-to-baseline icon box (or centered if taller than text)
                     iw = max(1, int(round(p.width - p.xoff)))
                     ih = max(1, int(round(p.height)))
                     if p.kind == "atlas":
@@ -988,10 +988,40 @@ class FontEngine:
 
             cur_y += ln.height + max(0.0, line_spacing)
 
+        # Properly alpha-composite foreground over shadow before downsampling (never overwrite shadow alpha)
+        text_layer = Image.alpha_composite(sh_layer, fg_layer) if sh_layer is not None else fg_layer
         overlay = text_layer.resize((ow, oh), Image.Resampling.BOX) if ss > 1 else text_layer
         for img, ix, iy in icon_draws:
             overlay.alpha_composite(img, (ix, iy))
-        canvas.alpha_composite(overlay, (ox0, oy0))
+        return overlay, ox0, oy0
+
+    def render_layout(
+        self,
+        canvas: Image.Image,
+        layout: TextLayout,
+        box: Tuple[float, float, float, float],
+        font_path: str,
+        height: float,
+        flags: str = "",
+        alpha: float = 1.0,
+        justify_h: str = "LEFT",
+        justify_v: str = "MIDDLE",
+        line_spacing: float = 0.0,
+        shadow_offset: Tuple[float, float] = (0.0, 0.0),
+        shadow_color: RGBA = (0.0, 0.0, 0.0, 0.0),
+        clip_rect: Optional[Tuple[int, int, int, int]] = None,
+        stroke_scale: float = 1.0,
+    ) -> None:
+        """Render a measured TextLayout onto an RGBA Pillow canvas (top-down pixel coords)."""
+        res = self.render_layout_rgba(
+            layout, box, canvas.size, font_path, height,
+            flags=flags, alpha=alpha, justify_h=justify_h, justify_v=justify_v,
+            line_spacing=line_spacing, shadow_offset=shadow_offset,
+            shadow_color=shadow_color, clip_rect=clip_rect, stroke_scale=stroke_scale,
+        )
+        if res is not None:
+            overlay, ox0, oy0 = res
+            canvas.alpha_composite(overlay, (ox0, oy0))
 
 
 def _safe_float(s: str, default: float) -> float:

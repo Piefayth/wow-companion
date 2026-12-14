@@ -372,17 +372,27 @@ do
 		dirty()
 	end
 	function m.SetColorTexture(s, r, g, b, a) s.atlas, s.texture, s.colour = nil, nil, { r, g, b, a or 1 } end
+	function m.SetVertexColor(s, r, g, b, a)
+		local color = s.vertexColor or {}
+		color[1], color[2], color[3], color[4] = r, g, b, a or 1
+		s.vertexColor = color
+	end
 	function m.SetHorizTile(s, on) s.horizTile = on and true or false end
 	function m.SetVertTile(s, on) s.vertTile = on and true or false end
 	function m.SetTextureSliceMargins(s, l, t, r, b) s.sliceMargins = { l or 0, t or 0, r or 0, b or 0 } end
 	function m.SetDesaturation(s, v) s.desaturation = v s.desat = (v or 0) > 0 end
 	function m.SetThickness(s, t) s.thickness = t end
-	function m.SetStartPoint(s, pt, rel, x, y) s.startPoint = { pt, rel, x or 0, y or 0 } end
-	function m.SetEndPoint(s, pt, rel, x, y) s.endPoint = { pt, rel, x or 0, y or 0 } end
+	function m.SetStartPoint(s, pt, a, b, c)
+		if type(a) == "number" then s.startPoint = { pt, nil, a, b or 0 }
+		else s.startPoint = { pt, a, b or 0, c or 0 } end
+	end
+	function m.SetEndPoint(s, pt, a, b, c)
+		if type(a) == "number" then s.endPoint = { pt, nil, a, b or 0 }
+		else s.endPoint = { pt, a, b or 0, c or 0 } end
+	end
 	function m.SetBackdrop(s, bd) s.backdrop = bd end
 	function m.SetBackdropColor(s, r, g, b, a) s.backdropColor = { r, g, b, a or 1 } end
 	function m.SetBackdropBorderColor(s, r, g, b, a) s.backdropBorderColor = { r, g, b, a or 1 } end
-	function m.SetHitRectInsets(s, l, r, t, b) s.hitRectInsets = { l or 0, r or 0, t or 0, b or 0 } end
 	function m.SetTextInsets(s, l, r, t, b) s.textInsets = { l or 0, r or 0, t or 0, b or 0 } end
 	function m.SetMovable(s, on) s.movable = on end
 	function m.SetResizable(s, on) s.resizable = on end
@@ -409,6 +419,27 @@ do
 		return t
 	end
 	function m.AddMaskTexture(s, mask) s.masks = s.masks or {} s.masks[#s.masks + 1] = mask end
+	local origGNT, origGPT, origGHT, origGDT = m.GetNormalTexture, m.GetPushedTexture, m.GetHighlightTexture, m.GetDisabledTexture
+	function m.GetNormalTexture(s)
+		local p = origGNT(s)
+		if not p._btnRole then p._btnRole = "normal" p.drawLayer = p.drawLayer or "ARTWORK" end
+		return p
+	end
+	function m.GetPushedTexture(s)
+		local p = origGPT(s)
+		if not p._btnRole then p._btnRole = "pushed" p.drawLayer = p.drawLayer or "ARTWORK" end
+		return p
+	end
+	function m.GetHighlightTexture(s)
+		local p = origGHT(s)
+		if not p._btnRole then p._btnRole = "highlight" p.drawLayer = "HIGHLIGHT" end
+		return p
+	end
+	function m.GetDisabledTexture(s)
+		local p = origGDT(s)
+		if not p._btnRole then p._btnRole = "disabled" p.drawLayer = p.drawLayer or "ARTWORK" end
+		return p
+	end
 	function m.SetNormalTexture(s, t)
 		s.normal = t
 		if type(t) == "string" then local p = s:GetNormalTexture() p:SetTexture(t) p:SetAllPoints(s) end
@@ -476,12 +507,23 @@ do
 		self.link, self.points, self.lines = nil, {}, {}
 	end
 
-	-- Wrap CreateFrame to provide standard Blizzard XML template children (GamepadBaseDialogTemplate,
-	-- Metal2DropdownWithSteppersAndLabelTemplate)
+	-- Wrap CreateFrame to assign Blizzard XML template draw layers & children
 	local origCFGlobal = CreateFrame
 	function CreateFrame(kind, name, parent, template)
 		local f = origCFGlobal(kind, name, parent, template)
 		if type(template) == "string" then
+			if template:find("ButtonFrameTemplate", 1, true) then
+				if f.Bg then
+					f.Bg.drawLayer, f.Bg.drawSubLevel = "BACKGROUND", -6
+				end
+				if f.NineSlice then
+					for _, piece in ipairs({ "TopLeftCorner", "TopRightCorner", "BottomLeftCorner", "BottomRightCorner",
+						"TopEdge", "BottomEdge", "LeftEdge", "RightEdge" }) do
+						local p = f.NineSlice[piece]
+						if p then p.drawLayer, p.drawSubLevel = "BORDER", 0 end
+					end
+				end
+			end
 			if template:find("GamepadBaseDialogTemplate", 1, true) then
 				local fg = origCFGlobal("Frame", nil, f)
 				fg:SetAllPoints(f)
