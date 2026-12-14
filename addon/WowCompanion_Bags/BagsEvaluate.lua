@@ -145,15 +145,8 @@ function E.ForQuest(bag, slot, info)
 	return q.isQuestItem and info.itemName and questWants()[info.itemName] or false
 end
 
--- what the item is, new or not: the one verdict WCAuctionPost posts by; an item
--- locked with Simple Controller: Bags (its Lock.lua) stays in its section, but never one for selling
-local verdict
-function E.Verdict(bag, slot)
-	local ok, v, why = pcall(verdict, bag, slot)
-	if not ok then return "keep", "item details unavailable" end
-	return v, why
-end
-function verdict(bag, slot)
+-- Only unmarked auction candidates carry their info through to pricing.
+local function classify(bag, slot)
 	local info = C_Container.GetContainerItemInfo(bag, slot)
 	if secret(info) then return "keep", "item details unavailable" end
 	if not info then return "empty" end
@@ -183,8 +176,7 @@ function verdict(bag, slot)
 		local v, why = compare(info.hyperlink, loc)
 		if not v then return "keep", "comparison unavailable" end
 		if v == "sell" and mark then return mark, "marked by you" end
-		if v == "sell" and worthAuction(info) then return "auction" end
-		return v, why
+		return v, why, v == "sell" and info or nil
 	end
 	-- the game's own Quest type, before any price: kept for a quest not in the log
 	-- yet (the Lost Pages), and one a quest uses without naming it as an item
@@ -192,11 +184,25 @@ function verdict(bag, slot)
 	if class == 12 then return "quest", "a quest item" end
 	if mark then return mark, "marked by you" end
 	if not secret(info.quality) and info.quality == 0 then return "sell", "junk" end
-	if worthAuction(info) then return "auction" end
-	if class == 0 then return "use", "usable" end
-	if class == 7 or class == 9 then return "mats", "a profession good" end
-	return "other", "nothing sorts it"
+	if class == 0 then return "use", "usable", info end
+	if class == 7 or class == 9 then return "mats", "a profession good", info end
+	return "other", "nothing sorts it", info
 end
+
+-- Bags price one stack. Posting prices the selected quantity after grouping.
+local function stack(bag, slot)
+	local v, why, info = classify(bag, slot)
+	if info and worthAuction(info) then return "auction" end
+	return v, why
+end
+
+local function checked(fn, bag, slot)
+	local ok, v, why, info = pcall(fn, bag, slot)
+	if not ok then return "keep", "item details unavailable" end
+	return v, why, info
+end
+function E.Classify(bag, slot) return checked(classify, bag, slot) end
+function E.Verdict(bag, slot) return checked(stack, bag, slot) end
 
 function E.Eligible(v)
 	return v == "sell" or v == "auction" or v == "other" or v == "mats" or v == "use"

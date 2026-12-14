@@ -13,6 +13,8 @@ import random
 import shutil
 import sys
 import tempfile
+from pathlib import Path
+from unittest.mock import patch
 
 HOME = tempfile.mkdtemp(prefix="wc-scans-")
 os.environ["LOCALAPPDATA"] = HOME
@@ -23,6 +25,9 @@ import auctions  # noqa: E402
 import itemdb  # noqa: E402
 import market  # noqa: E402
 import journal  # noqa: E402
+import scans  # noqa: E402
+import item_availability  # noqa: E402
+import crafts  # noqa: E402
 
 itemdb.every = lambda: {}  # the made-up market's items are named by none: names are not under test here
 
@@ -41,7 +46,8 @@ def made_up_client(ruleset=2):
 
 
 def fresh():
-    market._SCANS.clear()
+    scans.scans.cache_clear()
+    scans.archive.cache_clear()
     return market.scans()
 
 
@@ -243,9 +249,40 @@ def check_packed():
         '["versions"]', '["house"] = "Horde", ["n"] = 4, ["versions"]')
     with open(os.path.join(BASE, "market", str(T0) + ".lua"), "w", encoding="utf-8") as f:
         f.write(text)
-    row = fresh()[f"Horde@{T0}"]
-    assert row["items"][100] == [(10, 1000, 4), (13, 1300, 3)]
-    assert row["versions"] == {(200, ""): [(1, 800, 3)], (200, "1:2"): [(1, 900, 4)]}
+    reads = []
+    original = Path.read_bytes
+    with patch.object(Path, "read_bytes", lambda p: reads.append(p) or original(p)), \
+            patch.object(scans, "decode", wraps=scans.decode) as decode:
+        row = fresh()[f"Horde@{T0}"]
+        assert not decode.called and not auctions.scans()
+        assert row.get("items")[100] == [(10, 1000, 4), (13, 1300, 3)]
+        assert row["versions"] == {(200, ""): [(1, 800, 3)], (200, "1:2"): [(1, 900, 4)]}
+        evidence = []
+        item_availability.auction_witnesses(lambda i, _, why, t: evidence.append((int(i), t, why)))
+        assert {(i, t) for i, t, why in evidence if why == "Auction listing" and t == T0} == {(100, T0), (200, T0)}
+        assert decode.call_count == 2
+        assert sorted(reads) == sorted(Path(scans.MARKET).glob("*.lua"))
+    auctions.hist_record(HORDE, T0 + H, [(1, 7, "", 5, 100, "LONG")], [], H, [])
+    evidence = []
+    item_availability.auction_witnesses(lambda i, _, why, t: evidence.append((int(i), t)))
+    assert (7, T0) in evidence and (7, T0 + H) not in evidence
+
+
+def check_rates():
+    window = [dict(taken=T0 + i * H, bands={2: 7200}, items={7: [(1, p, 3) for p in prices]})
+              for i, prices in enumerate(([50, 100], [100], []))]
+    for series, expected in ((window, 24), (window[1:], None)):
+        assert market.buyer_rate(market.buyer_pairs(series), 7) == expected
+        assert journal.settle("buyers 7 > 18", T0 - 1, T0 + 2 * H, series, []) == (expected, True)
+
+
+def check_replay():
+    with patch.object(crafts.harvest, "read"), patch.object(crafts.harvest, "trainers"), \
+            patch.object(crafts.recipes, "crafts", return_value={}), patch.object(crafts, "vendors"), \
+            patch.object(auctions, "demand", return_value=({}, 0)) as demand:
+        _, newest, _ = crafts.rows("Horde", T0 + H)
+        assert newest["taken"] == T0 + H
+        demand.assert_called_once_with(HORDE, crafts.HOURS, now=T0 + H)
 
 
 def check_no_client():
@@ -264,6 +301,8 @@ if __name__ == "__main__":
         check_tools()
         check_reads()
         check_once()
+        check_rates()
+        check_replay()
         check_no_client()
         check_packed()
         print("scans: all checks pass")

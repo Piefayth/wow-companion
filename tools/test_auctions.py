@@ -73,6 +73,27 @@ def check():
     print("auctions: all checks pass")
 
 
+def check_fetch():
+    from unittest.mock import patch
+    now = 1800000000
+    a, b = row(1, units=5), row(1, units=3)
+    assert auctions.digest([a, row(2)], {1}) == auctions.digest([row(2), a], {1})
+    for changed in (b, row(1, units=5, band="SHORT"), row(1, units=5, bonuses="12:34"),
+                    row(1, units=5, each=99), row(1, item=2, units=5)):
+        assert auctions.digest([a], {1}) != auctions.digest([changed], {1})
+    with tempfile.TemporaryDirectory() as home, patch.object(auctions, "DIR", home), \
+            patch.object(auctions.time, "time", return_value=now) as clock, \
+            patch.object(auctions, "snapshot", side_effect=[([a], {1}), ([b], {1}), ([b], {1})]):
+        for delta in (-3600, 0, 900):
+            clock.return_value = now + delta
+            auctions.fetch_house({}, 1)
+        assert len(auctions.snaps(1)) == 2
+        assert [(k, r[3]) for _, _, _, k, _, r, *_ in auctions.departures(1, 0)] == [("filled", 2)]
+        clock.return_value = now + auctions.KEEP_DAYS * 86400
+        auctions.prune()
+        assert [t for t, _, _ in auctions.fetched(1)] == [now, now + 900]
+
+
 def check_demand():
     """Recorded, read back and counted: the sides of one pair; a line from before the split
     (no cheapest, no commodity mark) and a pair spanning LONG's least time count nowhere."""
@@ -208,6 +229,7 @@ def check_catalogue_seed():
 
 if __name__ == "__main__":
     check()
+    check_fetch()
     check_clearing()
     check_prune()
     check_catalogue_seed()

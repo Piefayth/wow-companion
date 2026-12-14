@@ -228,7 +228,7 @@ def scenarios():
     check("a bid sent at its sum (%s)" % bids, bids == [601] and g.M.Pending() is not None and g.M.Pending().state == "sent")
     g.M.Bid(602, 150, 9999, None)
     check("a second bid while one is out: nothing sent", len([1 for i in range(len(g.CALLS)) if g.CALLS[i + 1].name == "Bid"]) == 1)
-    g.M.Event("BID_ADDED", 601)
+    g.M.Event("AUCTION_HOUSE_PURCHASE_COMPLETED", 601)
     rec = [t for t in record(lua) if t.get("ev") == "bid"]
     check("the house took it: recorded as a bid, ended", len(rec) == 1 and rec[0].get("total") == 150 and g.M.Pending() is None)
     # a bid or a listing's buy is sent only into a house that takes a message now: met busy, nothing is
@@ -276,8 +276,7 @@ def scenarios():
     # who pressed is kept when a bid at or over the buyout becomes the listing's buy
     lua = world()
     g = lua.globals()
-    g.BY = "errand 7"
-    g.M.Bid(601, 1500, 9999, 1000)
+    g.M.Bid(601, 1500, 9999, 1000, "errand 7")
     g.M.Event("AUCTION_HOUSE_PURCHASE_COMPLETED", 601)
     check("a bid over the buyout keeps who pressed", [t.get("by") for t in record(lua) if t.get("ev") == "bought"] == ["errand 7"])
     # at or over the buyout the house's own buyout is what is sent and recorded, a purchase, whatever
@@ -285,7 +284,7 @@ def scenarios():
     lua = world()
     g = lua.globals()
     g.M.Bid(601, 150, 9999, 1000)
-    g.M.Event("BID_ADDED", 601)
+    g.M.Event("AUCTION_HOUSE_PURCHASE_COMPLETED", 601)
     g.M.Bid(601, 1500, 9999, 1000)
     check("over the buyout after a bid: the buyout sent (%s)" % list(g.BID_SUMS.values()), list(g.BID_SUMS.values()) == [150, 1000])
     g.M.Event("AUCTION_HOUSE_PURCHASE_COMPLETED", 601)
@@ -293,31 +292,18 @@ def scenarios():
     check("and recorded a purchase at the buyout, naming its auction, never a second bid",
           [(t.get("total"), t.get("auction")) for t in rec if t.get("ev") == "bought"] == [(1000, 601)]
           and len([t for t in rec if t.get("ev") == "bid"]) == 1)
-    # the house's other words that it took it: its notification BidPlaced (another notification never),
-    # the auction's purchase completed; its refusal ends it refused; a bid's words never end a buy sent
-    lua = world()
-    g = lua.globals()
-    g.G.bidPlaced = lua.eval("function() return 0 end")
-    g.M.Bid(601, 150, 9999, None)
-    g.M.Event("AUCTION_HOUSE_SHOW_NOTIFICATION", 1)
-    other = g.M.Pending() is not None
-    g.M.Event("AUCTION_HOUSE_SHOW_NOTIFICATION", 0)
-    check("the house's notification BidPlaced ends it, another never",
-          other and g.M.Pending() is None and any(t.get("ev") == "bid" for t in record(lua)))
+    # Untagged signals cannot settle a particular bid.
     lua = world()
     g = lua.globals()
     g.M.Bid(601, 150, 9999, None)
+    for event in ("BID_ADDED", "AUCTION_HOUSE_SHOW_NOTIFICATION", "AUCTION_HOUSE_SHOW_ERROR"):
+        g.M.Event(event, 0)
+        assert g.M.Pending().auctionID == 601 and not any(t.get("ev") == "bid" for t in record(lua))
     g.M.Event("AUCTION_HOUSE_PURCHASE_COMPLETED", 602)
     other = g.M.Pending() is not None
     g.M.Event("AUCTION_HOUSE_PURCHASE_COMPLETED", 601)
     check("the auction's purchase completed ends the bid (another auction's never), as a bid",
           other and g.M.Pending() is None and [t.get("ev") for t in record(lua) if t.get("ev") in ("bid", "bought")] == ["bid"])
-    lua = world()
-    g = lua.globals()
-    g.M.Bid(601, 150, 9999, None)
-    g.M.Event("AUCTION_HOUSE_SHOW_ERROR", 3)
-    check("the house's refusal ends a bid refused",
-          g.M.Pending() is None and any(t.get("step") == "refused" for t in record(lua)) and not any(t.get("ev") == "bid" for t in record(lua)))
     lua = world()
     g = lua.globals()
     g.M.BuyListing(501, 9500, 6539)
@@ -346,11 +332,7 @@ def scenarios():
                 assert dict(g.M.Pending()) == before and not failures(lua)
         if kind == "listing":
             g.COMMODITY = False
-            g.M.Buy(11970, 1)
-            unrelated()
-            lua.execute("ANSWER({{auctionID=502, each=1990, units=1}})")
-            unrelated()
-            g.M.Buy(11970, 1)
+            g.M.BuyListing(502, 1990, 11970)
             assert list(g.BID_SUMS.values()) == [1990]
         elif kind == "bid":
             g.M.Bid(502, 150, 11970, None)
@@ -359,54 +341,39 @@ def scenarios():
             g.M.Event("COMMODITY_PRICE_UPDATED", 50, 50)
         assert g.M.Pending().state == "sent"
         unrelated()
-        assert g.M.Event({"listing": "AUCTION_HOUSE_PURCHASE_COMPLETED", "bid": "BID_ADDED",
+        assert g.M.Event({"listing": "AUCTION_HOUSE_PURCHASE_COMPLETED", "bid": "AUCTION_HOUSE_PURCHASE_COMPLETED",
                           "commodity": "COMMODITY_PURCHASE_SUCCEEDED"}[kind], 502)
         assert g.M.Pending() is None
 
-    # a purchase by item ID through the real reads: every version, its cheapest quoted by its own link
-    lua, S = harness_reads.fresh_world()
-    g = lua.globals()
-    g.S_AH, g.S_M = S.ah, S.m
-    lua.execute(harness_reads.PURCHASE_MODEL)
-    lua.execute("""
-        BIDS, SAID = {}, {}
-        S_AH.PlaceBid = function(auction) BIDS[#BIDS + 1] = auction end
-        M2 = WC.PurchaseModel.New({
-            ah = S_AH, clock = function() return 0 end, gold = function() return 100000 end, open = function() return true end,
-            name = function(id) return "item" .. id end, coins = function(c) return c .. "c" end,
-            note = function(_, t) return t end, say = function(text) SAID[#SAID + 1] = text end, send = function() end,
-            search = function(id, done) S_M.LookItem(id, function(l, why) done(l and l.rows, why) end) end,
-            stale = S_M.Stale, after = function() end })
-    """)
-    S.listings(11970, lua.table(lua.table(2099, 5), lua.table(1990, 9), lua.table(3000, 5)), True)
-    g.M2.Buy(11970, 1)
-    S.browse(lua.table(lua.table(11970, 2, 2099, 5), lua.table(11970, 1, 1990, 9)), True)
-    S.answer("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
-    for suffix in (5, 9):
-        S.answer("ITEM_SEARCH_RESULTS_UPDATED", lua.table(itemID=11970, itemLevel=0, itemSuffix=suffix))
-    said = g.SAID[len(g.SAID)] if len(g.SAID) else ""
-    check("through the reads: browsed for its versions by its plain name", S.browseSent and S.browseSent.searchString == "Spinel Ring")
-    check(f"through the reads: the cheapest of every version quoted by its own link ({said})", "item:11970:suffix9" in said and "1990c" in said)
-    g.M2.Buy(11970, 1)
-    check("through the reads: the press bids on that auction", len(g.BIDS) == 1)
-
-    # a buy by item ID of gear: the cheapest of every version, its quote naming that listing's own
-    # link, the press bidding on that very auction, the record keeping the version
+    # Gear requires an explicit listing from a complete search of this visit.
     lua = world()
     g = lua.globals()
     g.COMMODITY = False
     g.M.Buy(11970, 1)
-    lua.execute('ANSWER({ { auctionID = 501, each = 3000, units = 1, link = "[Spinel Ring of the Monkey]" },'
-                ' { auctionID = 502, each = 1990, units = 1, link = "[Spinel Ring of the Owl]" },'
-                ' { auctionID = 503, each = 2099, units = 1, link = "[Spinel Ring of the Bear]" } })')
-    said = g.SAID[len(g.SAID)]
-    check("a version's quote names its link (%s)" % said, "[Spinel Ring of the Owl]" in said and "1990c" in said)
-    g.M.Buy(11970, 1)
-    bids = [g.CALLS[i + 1].a for i in range(len(g.CALLS)) if g.CALLS[i + 1].name == "Bid"]
-    check("the press bids on the quoted auction (%s)" % bids, bids == [502])
-    g.M.Event("AUCTION_HOUSE_PURCHASE_COMPLETED", 502)
-    got = [t for t in record(lua) if t.get("ev") == "bought"]
-    check("the bought record keeps the version", len(got) == 1 and got[0].get("link") == "[Spinel Ring of the Owl]")
+    assert failures(lua) == [(None, "Choose a listing")] and not calls(lua) and not g.M.Pending()
+    reads, S = harness_reads.fresh_world()
+    reads.globals().AH = S.ah
+    reads.execute("""
+        local get = AH.GetItemSearchResultInfo
+        function AH.GetItemSearchResultInfo(key, i)
+            local r = get(key, i)
+            r.auctionID = key.itemSuffix * 100 + i
+            return r
+        end
+    """)
+    S.m.LookItem(11970, reads.eval("function() end"))
+    S.listings(11970, reads.table(reads.table(2099, 5), reads.table(1990, 9), reads.table(3000, 5)), True)
+    S.browse(reads.table(reads.table(11970, 2, 2099, 5), reads.table(11970, 1, 1990, 9)), True)
+    S.answer("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    for suffix in (5, 9):
+        S.answer("ITEM_SEARCH_RESULTS_UPDATED", reads.table(itemID=11970, itemLevel=0, itemSuffix=suffix))
+    assert S.browseSent.searchString == "Spinel Ring"
+    row = S.m.FreshItem(11970).rows[1]
+    assert row.each == 1990 and row.link == "item:11970:suffix9" and S.m.Listed(row.auctionID)
+    g.M.BuyListing(row.auctionID, row.each, 11970, None, row.link)
+    assert calls(lua) == ["Bid"] and g.CALLS[1].a == 901
+    g.M.Event("AUCTION_HOUSE_PURCHASE_COMPLETED", 901)
+    assert [t["link"] for t in record(lua) if t.get("ev") == "bought"] == [row.link]
 
     # an item the game has not said what it is: refused, nothing sent, why said
     lua = world()
@@ -419,8 +386,7 @@ def scenarios():
     # its limit: the step that pressed it is told why, at once, and the record keeps why and by
     lua = world()
     g = lua.globals()
-    g.BY = 832
-    g.M.Buy(3730, 200, 149)
+    g.M.Buy(3730, 200, 149, None, False, None, 832)
     g.M.Event("COMMODITY_PRICE_UPDATED", 3730, 35462)
     check("a quote over the limit confirmed", "Confirm" not in calls(lua))
     check("a quote over the limit not told to the step that pressed it: %r" % failures(lua),
@@ -431,15 +397,14 @@ def scenarios():
     # refused before anything is sent: the house closed
     lua = world()
     g = lua.globals()
-    g.OPEN, g.BY = False, 833
-    g.M.Buy(3730, 1, 149)
+    g.OPEN = False
+    g.M.Buy(3730, 1, 149, None, False, None, 833)
     check("a press away from the house not told: %r" % failures(lua), failures(lua) == [(833, "Not here")])
     check("a press away from the house started something", calls(lua) == [])
     # bought: no failure told, and the bought record names who pressed
     lua = world()
     g = lua.globals()
-    g.BY = 835
-    g.M.Buy(3730, 2, 149)
+    g.M.Buy(3730, 2, 149, None, False, None, 835)
     g.M.Event("COMMODITY_PRICE_UPDATED", 3730, 280)
     g.M.Event("COMMODITY_PURCHASE_SUCCEEDED")
     check("a purchase made told as a failure", failures(lua) == [])
@@ -540,12 +505,10 @@ def scenarios():
     for first, second in ((881, None), (None, 881), (881, 882)):
         lua = world()
         g = lua.globals()
-        g.BY = first
-        g.M.Buy(2589, 1, 30, None, True, 20)
+        g.M.Buy(2589, 1, 30, None, True, 20, first)
         g.M.Event("COMMODITY_PRICE_UPDATED", 25, 25)
         assert g.M.Quote(2589, 1, first) == 25 and g.M.Quote(2589, 1, second) is None
-        g.BY = second
-        g.M.Buy(2589, 1, 30, None, True, 25)
+        g.M.Buy(2589, 1, 30, None, True, 25, second)
         assert calls(lua) == ["Start", "Cancel", "Start"] and g.M.Pending()["by"] == second
         g.M.Event("COMMODITY_PRICE_UPDATED", 25, 25)
         g.M.Event("COMMODITY_PURCHASE_SUCCEEDED")
@@ -609,17 +572,21 @@ def scenarios():
     check("within the limit not confirmed", calls(lua).count("Confirm") == 1)
     invariants(lua, "limit")
 
-    # the house's refusal and the house closing
+    # Closing withdraws a held quote but leaves an outstanding send unresolved.
     lua = world()
     g = lua.globals()
     g.M.BuyListing(501, 9500, 6539)
     g.M.Event("AUCTION_HOUSE_SHOW_ERROR", 3)
-    check("a refusal not kept", g.M.Refusal() is not None and g.M.Refusal().auctionID == 501)
+    assert g.M.Pending().auctionID == 501
+    g.M.Event("AUCTION_HOUSE_CLOSED")
+    assert g.M.Pending().unresolved
+    lua = world()
+    g = lua.globals()
     g.M.Buy(4234, 5, None, None, True)
     g.M.Event("COMMODITY_PRICE_UPDATED", 4234, 900)
     g.M.Event("AUCTION_HOUSE_CLOSED")
     check("the house closing left the purchase open", g.M.Pending() is None)
-    invariants(lua, "refused and closed")
+    invariants(lua, "held quote withdrawn on close")
 
 
 def first(r):
@@ -636,24 +603,20 @@ def schedule(rng):
         g.CLOCK = g.CLOCK + rng.choice([0, 1, 6])
         g.HELD = rng.choice([0, 5, 10])
         k = rng.randrange(13)
-        # the question and the press agree (m.Can, the press's first line): a press it refuses sends
-        # nothing and leaves the purchase as it was; one it allows does something (unless throttle unready for listing/bid)
+        # Can checks the house and funds. A held quote also binds the displayed terms.
         before, was = len(calls(lua)), g.M.Pending()
         if k == 0:
             n, limit, expect = rng.choice([5, 10]), rng.choice([None, 100, 1000]), rng.choice([None, 900, 200000])
             quote = g.M.Quote(4234, n)
-            can = first(g.M.Can(4234, n, quote or expect, limit)) and (not quote or not expect or quote == expect)
-            was_listing = was is not None and was.auctionID is not None
+            can = first(g.M.Can(4234, n, quote or expect, limit)) and (not quote or was.limit == limit and (not expect or quote == expect))
             g.M.Buy(4234, n, limit, None, rng.random() < 0.6, expect)
         elif k == 1:
             auction, buyout = rng.choice([501, 502]), rng.choice([900, 9500])
             can = first(g.M.Can(6539, 1, buyout, buyout, auction))
-            was_listing = True
             g.M.BuyListing(auction, buyout, 6539)
         elif k == 10:
             auction, amount, buyout = rng.choice([501, 502]), rng.choice([400, 900]), 1200
             can = first(g.M.Can(6539, 1, amount, amount, auction))
-            was_listing = True
             g.M.Bid(auction, amount, 6539, buyout)
         elif k == 9:
             g.BUSY = rng.random() < 0.5
@@ -670,7 +633,7 @@ def schedule(rng):
             sent = len(calls(lua)) - before
             if can:
                 check("the question said a press may buy and the press did nothing",
-                      sent > 0 or (was_listing and not g.READY))
+                      sent > 0)
             else:
                 check("the question refused a press that sent something", sent == 0 and lua.eval("function(a, b) return a == b end")(g.M.Pending(), was))
         if k == 2:
@@ -684,7 +647,7 @@ def schedule(rng):
         elif k == 6:
             g.M.Event("AUCTION_HOUSE_PURCHASE_COMPLETED", rng.choice([501, 502, 77, 999]))
         elif k == 7:
-            g.ANSWER()
+            g.M.Event("BID_ADDED")
         elif k == 8:
             g.M.Event(rng.choice(["AUCTION_HOUSE_SHOW_ERROR", "AUCTION_HOUSE_CLOSED"]), 3)
         invariants(lua, "schedule step %d" % step)

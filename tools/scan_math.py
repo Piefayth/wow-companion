@@ -2,11 +2,7 @@
 
 Zero I/O or tool dependencies beyond guard.py: operates strictly on in-memory scan dicts.
 """
-import os
-import sys
 from collections import Counter, defaultdict
-
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 # MED_H: the hours before the newest scan read scan by scan (medians, buyers), and so how
 # long auctions.py keeps Blizzard's snapshots
@@ -90,3 +86,19 @@ def buyers(a, b, item):
         elif each <= s + 0.5:
             sold += n
     return sold
+
+
+def buyer_pairs(window):
+    """Eligible adjacent observations in one house, oldest first."""
+    return [(a, b) for a, b in zip(window, window[1:]) if 600 < b["taken"] - a["taken"] <= PAIR_MAX]
+
+
+def buyer_rate(pairs, item):
+    """Units per day over comparable seconds only. A measured zero differs from no evidence."""
+    seconds = units = 0
+    for a, b in pairs:
+        left = buyers(a, b, item)
+        if left is not None:
+            units += left
+            seconds += b["taken"] - a["taken"]
+    return units * 86400 / seconds if seconds else None

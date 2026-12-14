@@ -62,8 +62,8 @@ or before the first fetch that returned it, so the most a pair spans is from the
 previous fetch to the second's first fetch. A fetch more often narrows it.
 """
 import base64
-import glob
 import gzip
+from pathlib import Path
 import hashlib
 import json
 import os
@@ -78,7 +78,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import game  # noqa: E402
 import itemdb  # noqa: E402
 import saves  # noqa: E402
-from auction_catalogue import catalogue, decode, pages  # noqa: E402
+from auction_catalogue import catalogue, pages  # noqa: E402
 from scan_math import MED_H  # noqa: E402
 
 BASE = os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion")
@@ -174,8 +174,10 @@ def snapshot(cfg, house):
     return rows + goods, {r[1] for r in goods}
 
 
-def digest(rows):
-    return hashlib.sha1(",".join(str(r[0]) for r in sorted(rows)).encode()).hexdigest()[:16]
+def digest(rows, commodities):
+    """Include every listing fact used to compare snapshots, independent of response order."""
+    payload = json.dumps([sorted(rows), sorted(commodities)], separators=(",", ":"))
+    return hashlib.sha256(payload.encode("ascii")).hexdigest()
 
 
 def snaps(house):
@@ -197,43 +199,6 @@ def load(path):
     return before, rows
 
 
-def archived_items(scan):
-    """Read the original listing tuples from the game's compressed item pages."""
-    items, versions = {}, {}
-    store = scan["items"]
-    for data, directory in zip(store["pages"], store["directory"], strict=True):
-        lines = decode(data).splitlines()
-        for row, key in zip(lines, decode(directory).split(","), strict=True):
-            name, raw = row.split("\t")
-            item = int(name)
-            if name != key or item in items:
-                raise ValueError("invalid market page directory")
-            listings = [s.split(",") for s in raw.split(";")]
-            rows = items[item] = [(int(a), int(b), int(c)) for a, b, c, *_ in listings]
-            if scan.get("versions") and any(len(f) > 3 for f in listings):
-                for fields, listing in zip(listings, rows):
-                    versions.setdefault((item, fields[3] if len(fields) > 3 else ""), []).append(listing)
-    if sum(map(len, items.values())) != scan["n"]:
-        raise ValueError("incomplete market scan")
-    return items, versions
-
-
-def archived_pages(since, until):
-    """Packed snapshots use the same id as the archive header indexed by scans.scans."""
-    from scans import MARKET
-    for path in sorted(glob.glob(os.path.join(MARKET, "*.lua"))):
-        if int(os.path.basename(path)[:-4]) < since:
-            continue
-        with open(path, encoding="utf-8-sig") as f:
-            text = f.read()
-        if '["pages"]' not in text:
-            continue
-        for scan in saves.variables(text)["WowCompanionMarketDB"]["scans"]:
-            if "pages" not in scan["items"] or until is not None and scan["taken"] > until:
-                continue
-            yield scan["id"], scan["house"], scan["taken"], scan["bands"], lambda scan=scan: archived_items(scan)
-
-
 def scans(since=0, until=None):
     """The kept snapshots of the ruleset's houses as market.py's archived scans:
     [(id, faction, taken, bands, read)], `read()` giving the scan's (items, versions)
@@ -249,7 +214,7 @@ def scans(since=0, until=None):
     entry per version, its bonus IDs joined by ":" as the scans' links give them
     (measured the same, 2026-12-01: 1,596 gear items, the same in both)."""
     cfg = settings()
-    out = list(archived_pages(since, until))
+    out = []
     for house, faction in houses(cfg) if cfg else []:
         for first, path in snaps(house):
             if first < since or (until is not None and first > until):
@@ -360,16 +325,21 @@ def fetched(house):
 def fetch_house(cfg, house):
     asked = int(time.time())
     rows, commodities = snapshot(cfg, house)
-    h = digest(rows)
+    h = digest(rows, commodities)
     history = fetched(house)
-    with open(os.path.join(DIR, f"fetches-{house}.log"), "a", encoding="utf-8", newline="\n") as f:
-        f.write(f"{asked}\t{h}\t{len(rows)}\n")
-    if history and history[-1][1] == h:
-        return f"{house}: unchanged since {time.strftime('%H:%M', time.localtime(history[-1][0]))}"
-    before = history[-1][0] if history else 0
     kept = snaps(house)
-    keep(house, asked, before, rows)
+    before = history[-1][0] if history else 0
+
+    def log():
+        with open(os.path.join(DIR, f"fetches-{house}.log"), "a", encoding="utf-8", newline="\n") as f:
+            f.write(f"{asked}\t{h}\t{len(rows)}\n")
+
+    if history and kept and history[-1][1] == h and kept[-1][0] <= before:
+        log()
+        return f"{house}: unchanged since {time.strftime('%H:%M', time.localtime(before))}"
     if not kept:
+        keep(house, asked, before, rows)
+        log()
         return f"{house}: first snapshot, {len(rows)} auctions"
     a_first, a_path = kept[-1]
     a_before, a_rows = load(a_path)
@@ -378,8 +348,10 @@ def fetch_house(cfg, house):
     # a_before; unknown when a was the first snapshot (no fetch before it)
     span = asked - a_before if a_before else None
     left = derive(a_rows, rows, span, commodities)
-    record(house, a_first, asked, span, left)
     hist_record(house, asked, a_rows, rows, span, left)
+    record(house, a_first, asked, span, left)
+    keep(house, asked, before, rows)
+    log()
     kinds = Counter(k for k, *_ in left)
     return (f"{house}: {len(rows)} auctions; since {time.strftime('%H:%M', time.localtime(a_first))} "
             f"(at most {span / 3600:.1f} h): {kinds['early'] + kinds['late']} left, {kinds['early']} early, "
@@ -419,12 +391,15 @@ def prune():
             day = time.mktime(time.strptime(name[:10], "%Y-%m-%d"))
             if now - day > (KEEP_DAYS - 1) * 86400:
                 held += not discard(os.path.join(left, house, name))
+    for path in Path(DIR).glob("fetches-*.log"):
+        rows = path.read_text(encoding="utf-8").splitlines(keepends=True)
+        live = [r for r in rows if now - int(r.split("\t")[0]) <= KEEP_DAYS * 86400]
+        if len(live) != len(rows):
+            try:
+                write(str(path), "".join(live))
+            except PermissionError:
+                held += 1
     return held
-    for name in os.listdir(DIR):
-        if name.startswith("fetches-") and name.endswith(".log"):
-            path = os.path.join(DIR, name)
-            lines = [l for l in open(path, encoding="utf-8").read().split("\n") if l and now - int(l.split("\t")[0]) <= KEEP_DAYS * 86400]
-            write(path, "".join(l + "\n" for l in lines))
 
 
 def fetch():
@@ -677,7 +652,7 @@ def tick():
         fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     try:
         os.close(fd)
-        due = [h for h, _ in houses(cfg) if not fetched(h) or time.time() - fetched(h)[-1][0] >= FETCH_EVERY - 30]
+        due = [h for h, _ in houses(cfg) if not (history := fetched(h)) or time.time() - history[-1][0] >= FETCH_EVERY - 30]
         if not due:
             return 0
         failed = 0

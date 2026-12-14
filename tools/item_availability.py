@@ -16,7 +16,7 @@ import eglink  # noqa: E402
 import harvest  # noqa: E402
 import itemdb  # noqa: E402
 import gamedata  # noqa: E402
-import market  # noqa: E402
+import scans  # noqa: E402
 import recipes  # noqa: E402
 
 def derive(seen, crafts):
@@ -97,31 +97,34 @@ def bake():
                 for field in ("rewards", "choices"):
                     for i in r.get(field) or {}:
                         add(i, "observed:harvest-quest", f"Reward offered by quest {r.get('quest')}", r["at"])
-    # Historical snapshots retain a positive low only when that item was listed.
-    count = 0
-    for house in sorted((Path(auctions.DIR) / "hist").glob("[0-9]*")):
-        for first, path in auctions.hist_since(int(house.name), 0):
-            count += 1
-            for line in Path(path).read_text().splitlines():
-                i, low, *other = line.split("\t")
-                if int(low) > 0 or (len(other) >= 3 and int(other[2]) > 0):
-                    add(i, "observed:ah", f"Auction listing (house {house.name})", first)
-    ids = set()
-    for path in sorted(Path(market.MARKET).glob("*.lua")):
-        for table in market.scan_tables(path.read_text(encoding="utf8")):
-            sid = re.search(r'\["id"\] = "([^"]+)"', table)[1]
-            if sid in ids:
-                continue
-            ids.add(sid)
-            body = re.search(r'\["items"\] = \{([^}]*)\}', table)
-            for i in re.findall(r'\[(\d+)\] = "\d+,', body[1] if body else ""):
-                add(i, "observed:ah", "Auction listing", int(sid.rsplit("@", 1)[1]))
-    if not count and not ids:
+    games, count = auction_witnesses(add)
+    if not games and not count:
         raise ValueError("No AH records")
     rows = derive(seen, recipes.crafts())
     batch = target + " / " + time.strftime("%Y-%m-%d %H:%M")
     publish(rows, batch, Path(itemdb.STATUS_PATH))
-    print(f"{len(rows)} items with evidence; {len(ids)} game scans, {count} snapshot histories, {len(chunks)} journal chunks")
+    print(f"{len(rows)} items with evidence; {games} game scans, {count} snapshot histories, {len(chunks)} journal chunks")
+
+
+def auction_witnesses(add):
+    count = 0
+    for house in sorted((Path(auctions.DIR) / "hist").glob("[0-9]*")):
+        kept = auctions.snaps(int(house.name))
+        previous = {b: a for (a, _), (b, _) in zip(kept, kept[1:])}
+        for first, path in auctions.hist_since(int(house.name), 0):
+            count += 1
+            for line in Path(path).read_text().splitlines():
+                item, low, _, _, stock, _ = line.split("\t")
+                # A low is current. Stock belongs to the preceding snapshot, if still provable.
+                at = first if int(low) > 0 else previous.get(first) if int(stock) > 0 else None
+                if at is not None:
+                    add(item, "observed:ah", f"Auction listing (house {house.name})", at)
+    games = scans.game_scans()
+    for scan in games.values():
+        for item, rows in scan["items"].items():
+            if any(n > 0 for n, _, _ in rows):
+                add(item, "observed:ah", "Auction listing", scan["taken"])
+    return len(games), count
 
 
 def publish(rows, batch, path):

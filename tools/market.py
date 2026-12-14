@@ -47,25 +47,16 @@ from scan_math import (  # noqa: E402,F401
     DIP,
     MED_H,
     MIN_SEEN,
-    PAIR_MAX,
     RATE,
+    buyer_pairs,
+    buyer_rate,
     buyers,
     gone,
     goods,
     levels,
     rows_of,
 )
-from scans import (  # noqa: E402,F401
-    AS_OF,
-    MARKET,
-    TOKENS,
-    Scan,
-    _SCANS,
-    bands_of,
-    now,
-    scan_tables,
-    scans,
-)
+from scans import MARKET, now, scans  # noqa: E402
 
 
 def demand(house):
@@ -86,16 +77,6 @@ def valuation(rows, stack, cell):
         if stack <= 0:
             return price, "stack"
     return (price, f"thin {needed - stack}/{needed}") if price else (None, None)
-
-
-def buyer_rate(pairs, item):
-    seconds = units = 0
-    for a, b in pairs:
-        left = buyers(a, b, item)
-        if left is not None:
-            units += left
-            seconds += b["taken"] - a["taken"]
-    return units * 86400 / seconds if seconds else None
 
 
 def last_two():
@@ -159,18 +140,17 @@ def dips(house=None):
     if len(lst) < 2:
         print(f"{house}: fewer than two scans archived")
         return
-    now = lst[-1]
-    back = [s for s in lst[:-1] if now["taken"] - s["taken"] <= MED_H * 3600]
+    age = (now() - lst[-1]["taken"]) / 3600
+    latest = lst[-1]
+    back = [s for s in lst[:-1] if latest["taken"] - s["taken"] <= MED_H * 3600]
     floors = defaultdict(list)
     for s in back:
         for item, rows in s["items"].items():
             lv = levels(rows)
             if lv:
                 floors[item].append(lv[0][0])
-    pairs = [(a, b) for a, b in zip(back, back[1:] + [now]) if 600 < b["taken"] - a["taken"] <= PAIR_MAX]
+    pairs = buyer_pairs(back + [latest])
     hours = sum(b["taken"] - a["taken"] for a, b in pairs) / 3600
-    import time
-    age = ((AS_OF or time.time()) - now["taken"]) / 3600
     print(f"{house}: newest scan {age:.1f} h old; {len(back)} scans in the {MED_H} h before it, "
           f"{len(pairs)} pairs covering {hours:.1f} h")
     if hours < 12:
@@ -179,7 +159,7 @@ def dips(house=None):
     stack = {item for s in lst for item, rows in s["items"].items() if any(r[0] > 1 for r in rows)}
     cut = CUT.get(house, 0.05)
     found = []
-    for item, rows in now["items"].items():
+    for item, rows in latest["items"].items():
         if item not in stack or len(floors[item]) < MIN_SEEN:
             continue
         med = sorted(floors[item])[len(floors[item]) // 2]
@@ -235,7 +215,7 @@ def board(house=None, stdout=False):
     last = lst[-1]
     week = [s for s in lst if last["taken"] - s["taken"] <= 7 * 86400]
     back = [s for s in week if last["taken"] - s["taken"] <= MED_H * 3600]
-    pairs = [(a, b) for a, b in zip(back, back[1:]) if 600 < b["taken"] - a["taken"] <= PAIR_MAX]
+    pairs = buyer_pairs(back)
     hours = sum(b["taken"] - a["taken"] for a, b in pairs) / 3600
     floors7, floors48 = defaultdict(list), defaultdict(list)
     for s in week:
@@ -284,7 +264,6 @@ def history(wanted, house=None, last=30):
     a weapon or armour with versions in the newest scan, every version, then each
     (`goods`)."""
     house = (house or game.house()).capitalize()
-    import time
     lst = sorted((s for s in scans().values() if s["house"].lower() == house.lower()), key=lambda s: s["taken"])
     if not lst:
         print(f"{house}: no scans archived")
@@ -312,7 +291,7 @@ def history(wanted, house=None, last=30):
             print("   " + " | ".join(row))
             print("   book now, each x units:", ", ".join(f"{game.money(e)} x{n}" for e, n in levels(rows_of(now, good))[:14]))
             window = lst[-last:]
-            pairs = [(a, b) for a, b in zip(window, window[1:]) if 600 < b["taken"] - a["taken"] <= PAIR_MAX]
+            pairs = buyer_pairs(window)
             print("   buyers per pair:", " ".join(f"{(b['taken'] - a['taken']) / 3600:.1f}h:{buyers(a, b, good)}" for a, b in pairs))
         if api or api_hours:
             got = auctions.demand_row(api.get(item), api_hours)

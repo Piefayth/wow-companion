@@ -68,7 +68,7 @@ WC = {
 	} end,
 	BagsEval = {
 		Eligible = function(v) return v ~= "keep" end,
-		Verdict = function(_, slot) return BAG[slot].verdict or "auction", "why" end,
+		Classify = function(_, slot) return BAG[slot].verdict or "auction", "why" end,
 		Worth = function(p, v) return p * 0.95 > v end,
 		Rule = function() return { margin = 1.1, gain = 0, length = 1 } end,
 		House = function() return house end, TITLE = {},
@@ -105,6 +105,29 @@ end
 
 
 def main():
+    lua = luagame.runtime()
+    lua.execute(GAME)
+    luagame.gate(lua)
+    lua.execute("""
+        WC.Saved = function() end
+        WC.Has = function() return true end
+        C_Item = {GetItemInfoInstant=function() return 1,nil,nil,"",nil,7 end}
+        C_Container.GetContainerItemEquipmentSetInfo=function() return false end
+        C_Container.GetContainerItemQuestInfo=function() return {} end
+    """)
+    lua.execute(open(os.path.join(os.path.dirname(FILE), "BagsEvaluate.lua"), encoding="utf-8").read())
+    lua.execute(open(FILE, encoding="utf-8").read())
+    lua.execute("""
+        HOUSE(true)
+        PRICE.Leather, VENDOR[1] = 200, 90
+        for i=1,2 do
+            BAG={{id=1,link="Leather",n=i},{id=1,link="Leather",n=3-i}}
+            assert(WC.BagsEval.Verdict(0,i) == "mats")
+            local e=WC.AuctionPlan()[1]
+            assert(e.post and e.q==3 and e.verdict=="auction")
+        end
+    """)
+
     problems = []
 
     def want(name, got, expect):

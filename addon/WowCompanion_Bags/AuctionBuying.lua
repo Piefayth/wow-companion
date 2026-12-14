@@ -30,9 +30,7 @@ function X.VersionName(id, bonus) return itemName(B.VersionLink(id, bonus)) end
 -- are not in the client's cache (5,388 of 7,115 on 2026-12-05), so the packed answer names them at
 -- once; an item it lacks is asked of the game as the catalogue is built and filled in as it arrives
 -- (ITEM_ARRIVED), and on a client in another language each packed name gives way to the game's as it
--- comes; unnamed holds those still coming, unloadable those the game said it cannot load, named every
--- named item's ID in the order it became one, or was named again (it.namedAt its place there). Find never asks the game per letter: it matched only the
--- names cached at that moment, a different subset each time.
+-- comes. Each name change advances named so Find can include newly named matches.
 -- Built, its orders are sorted a slice a frame (WC.Sorting), and again whenever names or the house's
 -- answers have come since: orders.name (by name), .sold (most sold first, then by name: Find's order
 -- within a match), .under (furthest under usual first, of those under it). A list is then a walk down
@@ -44,7 +42,7 @@ function X.VersionName(id, bonus) return itemName(B.VersionLink(id, bonus)) end
 -- until the new one was built, 2026-12-09). Only a house with no catalogue shown (the first, or
 -- another house) waits on the bar: cat emptied, not done.
 local function blank()
-	return { items = {}, order = {}, shelves = {}, unnamed = {}, waiting = 0, unloadable = 0, named = {}, live = 0, under = 0 }
+	return { items = {}, order = {}, shelves = {}, unnamed = {}, waiting = 0, unloadable = 0, named = 0, live = 0, under = 0 }
 end
 if not X.cat then
 	X.cat = blank()
@@ -56,11 +54,12 @@ function X.Building() return K.nxt end
 -- named: its words, and what is known of it with the name (the level it needs, its quality); the words
 -- are the shown catalogue's for the same name (each read made a read's thousands again)
 local function named(c, it, name, quality, level)
+	if not it.name and it.unloadable then c.unloadable, it.unloadable = c.unloadable - 1, nil end
 	local was = cat.items[it.id]
 	local words = was and was ~= it and was.name == name and was.words or B.Words(name)
 	it.name, it.words, it.level, it.quality = name, words, level, quality
-	c.named[#c.named + 1] = it.id
-	it.namedAt = #c.named
+	c.named = c.named + 1
+	it.namedAt = c.named
 end
 local sortOrders, enter -- below: the orders sorted again; an item entered
 -- the place shown drawn again when it lists the catalogue's items (a list, or the front's matches):
@@ -72,7 +71,7 @@ function X.Lists()
 end
 if WC.StartupDeclare then WC.StartupDeclare("Auction orders published", "Auction names settled") end
 local function catalogueMark()
-	if WC.StartupMark and cat.at and cat.orders and cat.orders.named == #cat.named and cat.orders.live == cat.live then
+	if WC.StartupMark and cat.at and cat.orders and cat.orders.named == cat.named and cat.orders.live == cat.live then
 		WC.StartupMark("Auction orders published", cat.at)
 		if cat.waiting == 0 then WC.StartupMark("Auction names settled", cat.unloadable) end
 	end
@@ -88,7 +87,7 @@ local function arrived(ids)
 			if it and c.unnamed[id] then
 				changed = true
 				if name then named(c, it, name, quality, level)
-				else c.unloadable = c.unloadable + 1 end
+				else c.unloadable, it.unloadable = c.unloadable + 1, true end
 				c.unnamed[id], c.waiting = nil, c.waiting - 1
 			elseif it and ok and name and name ~= it.name then
 				changed = true
@@ -101,8 +100,9 @@ local function arrived(ids)
 	sortOrders()
 	X.Lists()
 end
--- an item into catalogue c: what it is, its measures, its kind on the shelves, its name (asked of the
--- game when WC.Item has none)
+local function shelfKey(it)
+	return ("%s:%s:%s"):format(tostring(it.class), tostring(it.sub), tostring(it.slot))
+end
 function enter(c, id, up, low, h, row)
 	local _, _, _, slot, _, class, sub = C_Item.GetItemInfoInstant(id)
 	local ev = row and row.verified and row or Mk().Evidence(h, id)
@@ -110,7 +110,7 @@ function enter(c, id, up, low, h, row)
 		normal = ev and ev.normal, perDay = ev and ev.perDay }
 	c.items[id] = it
 	c.order[#c.order + 1] = id
-	local kind = ("%s:%s:%s"):format(tostring(class), tostring(sub), tostring(slot))
+	local kind = shelfKey(it)
 	local shelf = c.shelves[kind]
 	if not shelf then
 		shelf = { class = class, sub = sub, slot = slot, n = 0 }
@@ -120,37 +120,58 @@ function enter(c, id, up, low, h, row)
 	local name, quality, level = item(id)
 	if name then named(c, it, name, quality, level)
 	elseif WC.ItemAsk(id) then c.unnamed[id], c.waiting = true, c.waiting + 1
-	else c.unloadable = c.unloadable + 1 end
+	else c.unloadable, it.unloadable = c.unloadable + 1, true end
 	return it
 end
--- what the house answered this visit (Trade.Browse) over catalogue c (the one shown, or one built
--- behind as its build ends): an item's units and cheapest as the house lists them now, an item the
--- read never held entered; the shown one's orders sorted again
-local function joinBrowsed(c)
-	c = c or cat
-	if c == cat and not cat.done then return end
-	local changed = false
+-- Only the published catalogue takes visit prices. Keep the snapshot's stock and
+-- sorted orders so closing can restore them without decoding the scan again.
+local function joinBrowsed()
+	if not cat.done then return end
+	local changed
 	for id, b in pairs(T().Browsed()) do
-		local it = c.items[id]
-		-- an item with no buyout (bids alone) entered as one: up, its low nil
-		if not it then
-			it = enter(c, id, b.up, b.low, c.house or house())
+		local it = cat.items[id]
+		if not it or it.up ~= b.up or it.low ~= b.low then
+			cat.visit = cat.visit or { stock = {}, size = #cat.order, orders = cat.orders, under = cat.under }
+			local v = cat.visit
+			if not it then
+				enter(cat, id, b.up, b.low, cat.house or house())
+			else
+				v.stock[id] = v.stock[id] or { up = it.up, low = it.low }
+				it.up, it.low = b.up, b.low
+			end
 			changed = true
-		elseif it.up ~= b.up or it.low ~= b.low then
-			it.up, it.low, changed = b.up, b.low, true
 		end
 	end
 	if changed then
-		c.live = c.live + 1
-		c.seed = nil
-		-- a sort under way read the items as they were: begun again on them as they are (its comparisons
-		-- across the change would disagree, and an item's cheapest may now be none)
-		if K.sorting and K.sorting.c == c then K.sorting = nil end
-		if c == cat then
-			sortOrders()
-			X.Lists()
-		end
+		cat.live, cat.seed = cat.live + 1, nil
+		if K.sorting and K.sorting.c == cat then K.sorting = nil end
+		sortOrders()
+		X.Lists()
 	end
+end
+local function clearBrowse()
+	local v = cat.visit
+	if not v then return end
+	if K.sorting and K.sorting.c == cat then K.sorting = nil end
+	for id, s in pairs(v.stock) do
+		local it = cat.items[id]
+		it.up, it.low = s.up, s.low
+	end
+	for i = #cat.order, v.size + 1, -1 do
+		local id = cat.order[i]
+		local it = cat.items[id]
+		local key = shelfKey(it)
+		local shelf = cat.shelves[key]
+		shelf.n = shelf.n - 1
+		if shelf.n == 0 then cat.shelves[key] = nil end
+		if cat.unnamed[id] then cat.waiting = cat.waiting - 1 end
+		if it.unloadable then cat.unloadable = cat.unloadable - 1 end
+		cat.items[id], cat.unnamed[id], cat.order[i] = nil, nil, nil
+	end
+	cat.visit, cat.orders, cat.under, cat.live = nil, v.orders, v.under, v.orders.live
+	cat.ordered = cat.ordered + 1
+	sortOrders()
+	X.Lists()
 end
 
 -- the background work here (the catalogue built, its orders sorted, a list's rows made, a search
@@ -225,12 +246,12 @@ function sortOrders()
 	local c = K.nxt and not K.pending and K.nxt or nil
 	if not c then
 		if not cat.done then return end
-		if cat.orders and cat.orders.named == #cat.named and cat.orders.live == cat.live then return end
+		if cat.orders and cat.orders.named == cat.named and cat.orders.live == cat.live then return end
 		c = cat
 	end
 	local jobs = {}
 	for i, o in ipairs(B.Orders) do jobs[i] = { key = o[1], o = o } end
-	K.sorting = { c = c, jobs = jobs, orders = { named = #c.named, live = c.live } }
+	K.sorting = { c = c, jobs = jobs, orders = { named = c.named, live = c.live } }
 	WC.Background(K.run)
 end
 -- each order's items gathered, sorted, then read off as IDs, a step at a time within stop
@@ -341,11 +362,8 @@ function K.build(stop)
 		if up > 0 then enter(c, id, up, low, p.h, row) end
 		p.i = p.i + 1
 	end
-	-- the read's end (the house's answers joined, the orders begun) in a slice of its own when this
-	-- one is spent: run on past it, it overran the slice at the end of every build
 	if p.i > #p.ids and debugprofilestop() < stop then
 		K.pending = nil
-		joinBrowsed(c)
 		sortOrders()
 	end
 	return false
@@ -355,13 +373,15 @@ if not K.events then
 	K.events = CreateFrame("Frame")
 	K.events:RegisterEvent("PLAYER_ENTERING_WORLD")
 	K.events:RegisterEvent("AUCTION_HOUSE_SHOW")
+	K.events:RegisterEvent("AUCTION_HOUSE_CLOSED")
 end
 K.events:SetScript("OnEvent", function(self, event)
 	if event == "PLAYER_ENTERING_WORLD" then
 		self:UnregisterEvent(event)
 		startCatalogue()
 	else
-		K.visitStart = #T().Record() + 1
+		clearBrowse()
+		if event == "AUCTION_HOUSE_SHOW" then K.visitStart = #T().Record() + 1 end
 	end
 end)
 -- How far the catalogue a page waits on is (none shown for this house yet), in its stages: done, total,
@@ -715,7 +735,7 @@ end
 -- the page's rows for the words typed (the field, then the matches of those shown until the new ones
 -- are matched), whether the words' own are still being matched, and the words the rows answer
 local function matches()
-	local n = #cat.named
+	local n = cat.named
 	if shown.query == X.query and shown.version == cat.version and shown.ordered == cat.ordered and shown.n == n then
 		return shown.rows, false, shown.query
 	end
@@ -897,7 +917,7 @@ function X.Preview(tool, id, lines)
 		local scan = Mk().Latest(h)
 		if scan then
 			lines[#lines + 1] = { kind = "head", text = "LAST SCAN", value = ago(scan.taken) }
-			rungs, bidOnly = B.FromScan(scan.items[id]), B.BidOnly(scan.items[id])
+			rungs, bidOnly = B.FromScan(scan.items[id])
 		end
 	end
 	tool:ShowChart(#reads > 0)

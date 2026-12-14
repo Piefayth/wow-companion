@@ -190,7 +190,7 @@ function R.New(g)
 			endLook(o.look, ("LOOK %s: %s"):format(tostring(o.look), why))
 		elseif o.bids then endBids(o.bids, why)
 		elseif o.owned then
-			if g.ownedTimeout then g.ownedTimeout() end
+			if g.ownedFailed then g.ownedFailed() end
 		else dropBrowse(o.browse, why) end
 	end
 	local function arm()
@@ -725,9 +725,10 @@ function R.New(g)
 			wipe(browsingItem)
 		elseif event == "AUCTION_HOUSE_CLOSED" then
 			wipe(current)
-			local o, q, b = out, nextBrowse, nextBids
+			local o, q, b, owned = out, nextBrowse, nextBids, nextOwned or out and out.owned
 			wipe(draining)
 			out, nextBrowse, nextBids, nextOwned = nil, nil, nil, nil
+			if owned and g.ownedFailed then g.ownedFailed() end
 			if o and o.browse then dropBrowse(o.browse, "the auction house closed first") end
 			if o and o.bids then endBids(o.bids, "the auction house closed first") end
 			if b then endBids(b, "the auction house closed first") end
@@ -756,7 +757,11 @@ function R.New(g)
 			end
 			pump()
 		elseif event == "OWNED_AUCTIONS_UPDATED" then
-			if out and out.owned then
+			if not g.house() or nextOwned then return end
+			-- Partial results leave the same query and its original timer in place.
+			local requested = out and out.owned
+			if g.ownedUpdate and not g.ownedUpdate(requested) then return end
+			if requested then
 				out = nil
 				pump()
 			end

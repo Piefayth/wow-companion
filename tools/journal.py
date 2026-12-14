@@ -174,9 +174,7 @@ def settle(claim, made, by, scan_list, record):
         floors = [scan_math.levels(s["items"].get(item, []))[0][0] for s in window if scan_math.levels(s["items"].get(item, []))]
         value = (min if kind == "minfloor" else max)(floors) if floors else None
     elif kind == "buyers":
-        pairs = [(a, b) for a, b in zip(window, window[1:]) if 600 < b["taken"] - a["taken"] <= scan_math.PAIR_MAX]
-        hours = sum(b["taken"] - a["taken"] for a, b in pairs) / 3600
-        value = sum(scan_math.buyers(a, b, item) or 0 for a, b in pairs) / hours * 24 if hours else None
+        value = scan_math.buyer_rate(scan_math.buyer_pairs(window), item)
     else:
         # seen as sold on the house, or paid by invoice, whichever is more:
         # a commodity auction bought in several purchases shows as sold only once

@@ -58,32 +58,23 @@ B.Orders = {
 }
 B.Under = under
 
--- the rungs of one item's listings in a read ("count,buyout,band[,bonuses];..."): each listing's
--- price a unit, like prices together; mineAt (optional) a set of unit prices that are the player's;
--- version (optional) a gear version's bonuses ("" the plain one): that version's listings alone
+-- A version's buyout rungs and bid-only units share the same listing filter.
 function B.FromScan(raw, mineAt, version)
-	local by = {}
+	local by, bids = {}, 0
 	for count, buyout, _, bonuses in (raw or ""):gmatch("([^,;]+),([^,;]+),([^,;]+),?([^;]*)") do
 		count, buyout = tonumber(count), tonumber(buyout)
-		if count and buyout and count > 0 and buyout > 0 and (version == nil or (bonuses or "") == version) then
-			local each = math.floor(buyout / count)
-			by[each] = (by[each] or 0) + count
+		if count and buyout and count > 0 and (version == nil or bonuses == version) then
+			if buyout == 0 then bids = bids + count
+			elseif buyout > 0 then
+				local each = math.floor(buyout / count)
+				by[each] = (by[each] or 0) + count
+			end
 		end
 	end
 	local out = {}
 	for each, count in pairs(by) do out[#out + 1] = { each = each, units = count, mine = mineAt and mineAt[each] or nil } end
 	table.sort(out, function(a, b) return a.each < b.each end)
-	return out
-end
-
--- how many units of a read's listings have no buyout (bid only: the read keeps their buyout 0)
-function B.BidOnly(raw)
-	local n = 0
-	for count, buyout in (raw or ""):gmatch("([^,;]+),([^,;]+),[^;]*") do
-		count, buyout = tonumber(count), tonumber(buyout)
-		if count and buyout and count > 0 and buyout == 0 then n = n + count end
-	end
-	return n
+	return out, bids
 end
 
 -- the rungs of a live read (Trade.lua's look rows: { each, units, mine }, cheapest first)

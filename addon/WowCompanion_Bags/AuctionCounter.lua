@@ -39,7 +39,8 @@ local function ladder(id, version, as, l, status)
 	end
 	local scan = Mk().Latest(house())
 	if not scan or as ~= id and not version then return {}, "Not checked", 0, "unavailable" end
-	return B.FromScan(scan.items[id], nil, version), ago(scan.taken), B.BidOnly(scan.items[id]), "snapshot"
+	local rungs, bids = B.FromScan(scan.items[id], nil, version)
+	return rungs, ago(scan.taken), bids, "snapshot"
 end
 local function band(id)
 	local e = Mk().Evidence(house(), id)

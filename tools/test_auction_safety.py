@@ -33,7 +33,8 @@ def trade():
         GetMoney=function() return 500 end
         C_Item={GetItemInfo=function() return "Leather", "item:1" end}
         InCombatLockdown=function() return COMBAT end
-        C_Timer={After=noop}
+        timers={}
+        C_Timer={After=function(_,fn) timers[#timers+1]=fn end}
         function CreateFrame()
             return {RegisterEvent=noop,SetScript=function(_,k,fn) if k=="OnEvent" then event=fn end end}
         end
@@ -44,7 +45,7 @@ def trade():
         function partial() rows={row(1,1), row(2,1)} end
         function sold() rows={row(2,2)} end
         C_AuctionHouse={IsThrottledMessageSystemReady=yes, QueryOwnedAuctions=noop,QueryBids=noop,
-            HasFullOwnedAuctionResults=yes, GetNumOwnedAuctions=function() return #rows end,
+            HasFullOwnedAuctionResults=function() return not PARTIAL end, GetNumOwnedAuctions=function() return #rows end,
             GetOwnedAuctionInfo=function(i) return rows[i] end, CanCancelAuction=yes,GetCancelCost=function() return 5 end,
             CancelAuction=function(id) cancelled=id end, GetNumBids=function() return 0 end, HasFullBidResults=yes,
             MakeItemKey=function(id) return {itemID=id} end,GetItemKeyInfo=function() return {isCommodity=true} end,
@@ -56,9 +57,25 @@ def trade():
     lua.execute("""
         local T=WC.Trade
         event(nil,"AUCTION_HOUSE_SHOW")
+        PARTIAL=true
+        event(nil,"OWNED_AUCTIONS_UPDATED")
+        local _,read=T.Listings()
+        assert(not read.complete and not T.CanCancel(20))
+        PARTIAL=false
         event(nil,"OWNED_AUCTIONS_UPDATED")
         event(nil,"BIDS_UPDATED")
         assert(T.CanCancel(20))
+        timers={}
+        T.AskOwned()
+        local armed=#timers
+        PARTIAL=true
+        event(nil,"OWNED_AUCTIONS_UPDATED")
+        event(nil,"OWNED_AUCTIONS_UPDATED")
+        assert(#timers==armed and not T.CanCancel(20))
+        for i=1,armed do timers[i]() end
+        PARTIAL=false
+        event(nil,"OWNED_AUCTIONS_UPDATED")
+        assert(select(2,T.Listings()).status=="unavailable" and not T.CanCancel(20))
         T.AskOwned()
         assert(not T.CanCancel(20))
         partial()
@@ -83,6 +100,16 @@ def trade():
         event(nil,"OWNED_AUCTIONS_UPDATED")
         assert(not T.Cancelling() and T.Gone(20)=="sold")
         for _,r in ipairs(T.Record()) do assert(r.ev~="cancelled") end
+        T.AskOwned()
+        PARTIAL=true
+        event(nil,"OWNED_AUCTIONS_UPDATED")
+        event(nil,"AUCTION_HOUSE_CLOSED")
+        PARTIAL=false
+        event(nil,"OWNED_AUCTIONS_UPDATED")
+        assert(select(2,T.Listings()).status=="unavailable")
+        event(nil,"AUCTION_HOUSE_SHOW")
+        event(nil,"OWNED_AUCTIONS_UPDATED")
+        assert(select(2,T.Listings()).complete)
     """)
 
 

@@ -99,7 +99,7 @@ local function invalidate(status)
 	ownedRead = { status = status, house = openHouse(), complete = false, revision = revision,
 		at = ownedRead and ownedRead.at, character = ownedRead and ownedRead.character }
 end
-local reads -- the reads of the house (below): every query of ours goes out through their pump
+local reads, onOwned
 -- the house as every send here makes it: each recorded (HouseLog.lua)
 local ah = WC.HouseLog.Wrap(C_AuctionHouse)
 function T.AskOwned()
@@ -256,7 +256,16 @@ reads = WC.ReadModel.New({
 	canRead = function()
 		return activeVisit() and not (trade.owner and (trade.owner.state == "asking" or trade.owner.waitReady))
 	end,
-	ownedTimeout = function()
+	ownedUpdate = function(requested)
+		if not activeVisit() then return end
+		if not requested and not (ownedRead and (ownedRead.complete or ownedRead.status == "incomplete")) then return end
+		invalidate("incomplete")
+		local ok, why = pcall(onOwned)
+		if not ok then WC.Say(tostring(why)) end
+		WC.Send("AH_OWNED")
+		return ownedRead.complete
+	end,
+	ownedFailed = function()
 		invalidate("unavailable")
 		WC.Send("AH_OWNED")
 	end,
@@ -572,10 +581,9 @@ local function finishCancel(why)
 	WC.Send("AH_CANCEL")
 end
 
-local function onOwned()
+function onOwned()
 	local h = openHouse()
 	if not h then return end
-	invalidate("unavailable")
 	if not C_AuctionHouse.HasFullOwnedAuctionResults() then return end
 	local n = C_AuctionHouse.GetNumOwnedAuctions()
 	if type(n) ~= "number" or n < 0 or n ~= math.floor(n) then return end
@@ -878,8 +886,6 @@ f:SetScript("OnEvent", function(_, event, a, b, c)
 		visit = { house = openHouse(), character = UnitGUID("player") }
 		reads.Event(event)
 		owned, ownedRead = {}, nil
-		invalidate("pending")
-		-- the player's auctions and bids asked, each in its turn (the reads' pump)
 		T.AskOwned()
 		T.AskBids()
 	elseif event == "AUCTION_HOUSE_CLOSED" then
@@ -898,14 +904,6 @@ f:SetScript("OnEvent", function(_, event, a, b, c)
 	elseif event == "AUCTION_HOUSE_SHOW_ERROR" then
 		-- The error has no request ID. It can refer to an unrelated query.
 		if cancel then T.AskOwned() end
-	elseif event == "OWNED_AUCTIONS_UPDATED" then
-		local request = reads.Out()
-		if (request and request.owned) or (ownedRead and ownedRead.complete) then
-			local ok, why = pcall(onOwned)
-			if not ok then invalidate("unavailable") WC.Say(tostring(why)) end
-		end
-		reads.Event(event)
-		WC.Send("AH_OWNED")
 	elseif event == "AUCTION_CANCELED" then
 		if cancel then
 			if a == cancel.auction then finishCancel() end
