@@ -43,7 +43,7 @@ C.BookFormat.player=noop
 C.BookFormat.zoneName=tostring
 C.NpcLabel=function(id) return tostring(id) end
 WC.KeptEvents, WC.Saved=noop,noop
-local module={Event=function(_,_,fn) login=fn end}
+local module={Event=function(_,_,fn) login=fn end, On=noop}
 WC.Module=function() return module end
 function enable() module:Enable() end
 WowCompanionAimDB={}
