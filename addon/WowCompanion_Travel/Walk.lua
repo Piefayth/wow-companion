@@ -878,20 +878,34 @@ local function holding(A, x, y, out, z, ze, only)
 	return contactsAt(A,px,pz,out,z,ze,only)
 end
 -- the nearest point of polygon p of A's edges to (px, pz), its distance (cells) and its height there (voxels)
-local function nearestOn(A, p, px, pz)
+local function nearestOn(A, p, px, pz, z, ze)
 	local e, n, pv, vx, vz, vh = (p - 1) * NVP, A.pn[p], A.pv, A.vx, A.vz, A.vh
 	local best, bx, bz, bh
 	for j = 1, n do
 		local a, c = pv[e + j], pv[e + j % n + 1]
 		local ex, ez = vx[c] - vx[a], vz[c] - vz[a]
-		local L = ex * ex + ez * ez
-		local t = L == 0 and 0 or max(0, min(1, ((px - vx[a]) * ex + (pz - vz[a]) * ez) / L))
-		local qx, qz = vx[a] + t * ex, vz[a] + t * ez
-		local dx, dz = qx - px, qz - pz
-		local dd = dx * dx + dz * dz
-		if not best or dd < best then best, bx, bz, bh = dd, qx, qz, vh[a] + t * (vh[c] - vh[a]) end
+		-- Project onto the part of each edge inside the contact band.
+		-- Its unconstrained nearest point can be above a ramp landing.
+		local lo,hi,dh = 0,1,vh[c]-vh[a]
+		if z then
+			if dh==0 then
+				if not compatible(vh[a],z,ze) then hi=-1 end
+			else
+				local mid = (z/CH-vh[a])/dh
+				local half = (CLIMB+(ze or 0)/CH)/abs(dh)
+				lo,hi = max(0,mid-half),min(1,mid+half)
+			end
+		end
+		if lo<=hi then
+			local L = ex * ex + ez * ez
+			local t = L == 0 and lo or max(lo, min(hi, ((px - vx[a]) * ex + (pz - vz[a]) * ez) / L))
+			local qx, qz = vx[a] + t * ex, vz[a] + t * ez
+			local dx, dz = qx - px, qz - pz
+			local dd = dx * dx + dz * dz
+			if not best or dd < best then best, bx, bz, bh = dd, qx, qz, vh[a] + t * dh end
+		end
 	end
-	return bx, bz, sqrt(best), bh
+	if best then return bx, bz, sqrt(best), bh end
 end
 -- the point px, pz (cells) of an ADT in the cells of the one dx, dz over from it (dx along vx), where it is within OFF
 -- yards of that one: the ADTs a place off the mesh is looked for in (standing, T.Load)
@@ -990,8 +1004,8 @@ local function standing(get, point, out, allowEdge, candBuf, wasComp)
 						if zv < z0 then z0 = zv elseif zv > z1 then z1 = zv end
 					end
 					if x1 >= qx0 and x0 <= qx1 and z1 >= qz0 and z0 <= qz1 then
-						local sx, sz, dd, h = nearestOn(B, q, qx, qz)
-						if dd <= r and compatible(h, z, ze) and (not rejectedGround or abs(h - rejectedGround) * CH > 6.5) then
+						local sx, sz, dd, h = nearestOn(B, q, qx, qz, z, ze)
+						if dd and dd <= r and (not rejectedGround or abs(h - rejectedGround) * CH > 6.5) then
 							if wasComp and pc[q] == wasComp then
 								if not bdS or dd < bdS then
 									bqS, bkS, bxS, byS, bdS = q, B.key, B.x0 + sz * CS, B.y0 + sx * CS, dd
@@ -1146,13 +1160,11 @@ function T.Locate(c, x, y, z, was, ze)
 			z, synthZ = h * CH, true
 		end
 	elseif not z and was and was.off and was.c == c and was.dataset == dataset then
-		-- Keep vertical floor lock while brushing a bridge/ramp parapet across consecutive frames
-		local A = adt(c, d, was.a, nil, true)
-		if A and A ~= "fail" then
+		local A = adt(c,d,was.a,nil,true)
+		if A and A~="fail" then
 			wasComp = A.pc[was.p]
-			local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
-			local _, _, _, h = nearestOn(A, was.p, px, pz)
-			z, synthZ = h * CH, true
+			local _,_,_,h = nearestOn(A,was.p,(was.y-A.y0)/CS,(was.x-A.x0)/CS)
+			z, synthZ = h*CH,true
 		end
 	end
 	locC, locD = c, d
@@ -3255,6 +3267,15 @@ function T.Approach(places, flights, memo, policy)
 				if set[comp] and (not best or q.key<best.key) then best=q end
 			end
 			return best
+		end
+		-- Exact portal components are also the level itinerary's walk edges.
+		if policy=="level" then
+			local sets = {src,target}
+			for i=3,#places do
+				local p = places[i]
+				sets[i] = packedComps(T.Maps[p.c],p)
+			end
+			places.components = sets
 		end
 		local direct=start.c==pin.c and arrival(src)
 		if direct then return direct end

@@ -222,12 +222,19 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 			cost[s], leg[s] = t, l
 		end
 	end
+	local components
+	local function linked(i,j)
+		if not components then return true end
+		local a,b = components[i],components[j]
+		if not a or not b then return true end
+		for c in pairs(a) do if b[c] then return true end end
+	end
 	local function walks(i, t)
 		local a = places[i]
 		local row = priced[i]
 		if not row then row = {} priced[i] = row end
 		for j, b in ipairs(places) do
-			if h[j] and j ~= i and (not done[j] or leg[j] and leg[j].kind == "flight") and not done[j + N] and b.c == a.c then
+			if h[j] and j ~= i and (not done[j] or leg[j] and leg[j].kind == "flight") and not done[j + N] and b.c == a.c and linked(i,j) then
 				local edge = row[j]
 				if not edge then
 					edge = {kind="walk", from=i, dest=j, seconds=straight(a,b)}
@@ -324,6 +331,8 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 			end
 			if incumbent and (goal.x-pin.x)^2+(goal.y-pin.y)^2 >= incumbent then return true end
 			places[GOAL], resolve = goal, nil
+			components = places.components
+			if components and goal.boundary then components[GOAL] = nil end
 			if used and used[GOAL] then
 				if goal.x==pin.x and goal.y==pin.y then used=nil
 				else h,used={[GOAL]=0},{} end
