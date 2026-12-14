@@ -204,6 +204,13 @@ function Entity.reference(e, loot)
 	if not b then return end
 	local ref, c = {}, e.claims or {}
 	if not (c.name or e.npc and C.NpcGameName(e.npc)) then ref.name = b.name end
+	if e.npc then
+		if not Fmt.titleOf(e) then ref.title = b.title end
+		local side, fallback = Fmt.npcSide(e)
+		if fallback then ref.side = side end
+		local services = C.BookIndex.serviceHints(e,b)
+		if next(services) then ref.services = services end
+	end
 	if not (e.level or c.lo or c.drops and c.drops.lo) then ref.lo, ref.hi = b.lo, b.hi end
 	if not (e.class or c.class) then ref.rank = b.rank end
 	if #b.drops > 0 and not next(loot or Entity.lootWays(e)) then ref.drops = b.drops end
@@ -233,6 +240,15 @@ local function referenceRows(ref)
 	local rows = {}
 	local function fact(key, name)
 		if name then rows[#rows+1] = { key="ref:" .. key, name=name, right=C.Claims.REFERENCE } end
+	end
+	fact("name", ref.name)
+	fact("title", ref.title)
+	fact("side", Fmt.SIDE[ref.side])
+	if ref.services then
+		local labels = {}
+		for _,label in pairs(ref.services) do labels[#labels+1] = label end
+		table.sort(labels)
+		fact("services", table.concat(labels,", "))
 	end
 	if ref.lo then fact("level", "Level " .. ref.lo .. (ref.hi and ref.hi ~= ref.lo and "-" .. ref.hi or "")) end
 	fact("rank", CLASS[ref.rank])

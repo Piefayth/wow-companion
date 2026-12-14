@@ -180,7 +180,8 @@ local function entity(row, f, i)
 end
 function Cl.BaselineNpc(id)
 	return cached("npc", id, function(f)
-		return entity({ lo=num(f[2]), hi=num(f[3]), rank=CLASS[num(f[4])], zone=f[5] }, f, 6)
+		return entity({ lo=num(f[2]), hi=num(f[3]), rank=CLASS[num(f[4])], zone=f[5],
+			side=f[10] ~= "" and f[10] or nil, title=f[11] ~= "" and f[11] or nil, npcFlags=num(f[12]) }, f, 6)
 	end, baseline, "refNpc")
 end
 function Cl.BaselineObject(id)

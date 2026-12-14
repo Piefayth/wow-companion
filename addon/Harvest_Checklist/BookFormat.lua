@@ -60,12 +60,18 @@ function Fmt.referenceName(kind,id)
 	local name = C.Claims.BaselineName(kind,id)
 	if name then return name.." · "..C.Claims.REFERENCE end
 end
-function Fmt.questTitle(q)
+local function knownQuestTitle(q)
 	local title = R.QuestTitle(q)
 	if title then return title end
 	askedQuests[q] = true
 	R.LoadQuest(q)
-	return C.Claims.PackedName("quest", q) or Fmt.referenceName("quest",q)
+	return C.Claims.PackedName("quest", q)
+end
+function Fmt.questTitle(q)
+	return knownQuestTitle(q) or Fmt.referenceName("quest",q)
+end
+function Fmt.questName(q)
+	return knownQuestTitle(q) or C.Claims.BaselineName("quest",q) or ("quest %d"):format(q)
 end
 
 Fmt.me = Src.CharacterID
@@ -92,19 +98,19 @@ function Fmt.best(e)
 end
 function Fmt.nameOf(e, what)
 	if e.npc then
-		return C.NpcLabel(e.npc,e.claims) or Fmt.referenceName("npc",e.npc) or "Creature "..e.npc
+		return C.NpcLabel(e.npc,e.claims) or C.Claims.BaselineName("npc",e.npc) or "Creature "..e.npc
 	end
 	if what and Fmt.SERVICE[what] then return Fmt.SERVICE[what] end
 	-- the object's own name as other players' games gave it (EG Link's object cache): the game's word
 	if e.claims and e.claims.name then return e.claims.name end
-	local name = Fmt.referenceName("object",e.object)
+	local name = C.Claims.BaselineName("object",e.object)
 	if name then return name end
 	local services = B.Services(e)
 	if services[1] then return Fmt.SERVICE[services[1]] or "Service" end
 	if next(e.offers) or next(e.handins) then
 		-- named by its first quest, said to be a thing and not an NPC (as a herb says "(herb)")
 		for _, q in ipairs(Fmt.questsOf(e)) do
-			local title = Fmt.questTitle(q)
+			local title = knownQuestTitle(q) or C.Claims.BaselineName("quest",q)
 			if title then return ("%s (object)"):format(title) end
 		end
 		return "Something with a quest"
@@ -169,7 +175,7 @@ end
 function Fmt.whereWords(placed, x, y, whole, mapped)
 	local k, near, far = B.Place(placed, x, y)
 	if k == "spot" then
-		if placed.reference then return Fmt.join(" · ",C.Claims.REFERENCE,near and Fmt.yards(near)) end
+		if placed.reference then return Fmt.join(" · ",whole and C.Claims.REFERENCE,near and Fmt.yards(near)) end
 		if placed.rank==3 then return Fmt.join(" · ","Estimated spot",near and Fmt.yards(near)) end
 		if not near then return whole and "Its spot is known" or "spot known" end
 		return whole and ("%s away"):format(Fmt.yards(near)) or Fmt.yards(near)
@@ -419,10 +425,27 @@ local function rowIcon(e, item)
 	return Fmt.entryAtlas(e)
 end
 
--- what a thing's row says wherever the player stands: its name, icon and marks (made ahead, a slice
--- at a time, for a search's hits: Store.searchWork, with the zone it was last seen in, `at`)
+-- A reaction from one faction alone leaves the other unknown.
+function Fmt.npcSide(e)
+	if not e.npc then return end
+	local c = e.claims
+	if c and c.side then return c.side end
+	local r = c and c.react
+	local a,h = r and r.A, r and r.H
+	if a and h then
+		if a >= 4 and h < 4 then return "A" end
+		if h >= 4 and a < 4 then return "H" end
+		return
+	end
+	local b = C.Claims.BaselineNpc(e.npc)
+	local side = b and b.side
+	if not Fmt.SIDE[side] then return end
+	if a and (a >= 4) ~= (side == "A") or h and (h >= 4) ~= (side == "H") then return end
+	return side, true
+end
 function Fmt.thingBase(e)
-	local base = { name = Fmt.nameOf(e), mark = #Fmt.gapsOf(e) > 0, unseen = e.unseen }
+	local name = Fmt.join(" · ", Fmt.nameOf(e), Fmt.SIDE[Fmt.npcSide(e)])
+	local base = { name = name, mark = #Fmt.gapsOf(e) > 0, unseen = e.unseen }
 	if B.QuestsAt(e) then
 		local q = Fmt.questCounts(e)
 		base.offered, base.ready = q.offered > 0, q.ready > 0
@@ -468,21 +491,22 @@ end
 function Fmt.instanceName(area)
 	return C.Claims.InstanceName(area) or R.AreaName(area) or "instance " .. area
 end
-function Fmt.context(e)
+local function context(e)
 	local boss = Fmt.placeWords(e.npc and Fmt.bossSpots(e.npc))
 	if boss then return boss end
 	local b = C.BookStore.baseline(e)
 	if not b then return end
 	local area = b.instances[1]
-	local place = area and "Inside " .. Fmt.instanceName(area) or Fmt.referenceZone(b.zone)
-	if place then return place .. " · " .. C.Claims.REFERENCE end
+	return area and "Inside " .. Fmt.instanceName(area) or Fmt.referenceZone(b.zone), C.Claims.REFERENCE
+end
+function Fmt.context(e)
+	local place, source = context(e)
+	if place then return Fmt.join(" · ",place,source) end
 end
 function Fmt.lastSeen(e)
 	local row = C.BookStore.bestLocation(e)
-	if row then
-		return row.map, Fmt.join(" · ",Fmt.zoneName(row.map),row.placed and row.placed.reference and C.Claims.REFERENCE)
-	end
-	return nil, Fmt.context(e) or "no place"
+	if row then return row.map, Fmt.zoneName(row.map) end
+	return nil, context(e) or "no place"
 end
 function Fmt.referenceZone(zone)
 	if not zone or zone == "" then return end
@@ -491,9 +515,6 @@ function Fmt.referenceZone(zone)
 	area = tonumber((zone:match("^area:(%d+)")))
 	if area then return R.AreaName(area) end
 	if tonumber(zone) > 0 then return Fmt.zoneName(tonumber(zone)) end
-end
-function Fmt.questName(q)
-	return Fmt.questTitle(q) or ("quest %d"):format(q)
 end
 -- the names of the first few things, "A, B…" (plain text: captions read in Style.CAPTION)
 function Fmt.names(list, n)

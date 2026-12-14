@@ -17,9 +17,12 @@ def shipped():
         assert [f for f in files if f.startswith("Data_Index")] == [filename]
         assert (folder / filename).read_text(encoding="utf8") == body.decode()
         if source == "Baseline":
+            assert list(folder.glob("Data_Index_*.lua")) == [folder / filename]
             for f in files:
                 if f.endswith(".lua"):
-                    lua.execute((folder / f).read_bytes())
+                    data = (folder / f).read_bytes()
+                    assert b"\r" not in data and len(data) < 32_000_000, f
+                    lua.execute(data)
         constants = lua.execute("""
             local seen,n={},0
             local function count(t)
@@ -61,29 +64,85 @@ def shipped():
         c.Game.QuestTitle=function() end
         local name=PROVIDED.compendium.questName(7848)
         assert(name:find(c.Claims.REFERENCE,1,true),name)
+        local function hit(query,key)
+            x.search(query)
+            assert(s.searchWork() and x.hits[key],query)
+            for _,r in ipairs(c.BookListModel.of({place=c.BookPlaces.home()}).items) do
+                if r.key==key then
+                    if r.resolve then r.resolve(r) end
+                    assert(not (r.name..r.right):find("Reference",1,true),key)
+                    return r
+                end
+            end
+            error(key)
+        end
+        local quest=hit("Attunement to the Core","quest:7848")
+        assert(quest.name=="Attunement to the Core" and quest.right=="Quest" and quest.unseen)
+        assert(c.BookZoneModel.reference(7848).source.tier=="baseline_unverified")
         c.Game.QuestTitle=function() return "Client title" end
         assert(PROVIDED.compendium.questName(7848)=="Client title")
-        -- Regression: title-only riding trainers whose coords live in Baseline (e.g. Kar Stormsinger 3690 in Mulgore 1412)
-        -- must appear in Riding Trainers with their Mulgore reference location intact.
-        local ridingById = {}
-        for _, e in ipairs(x.serviceList("riding")) do
-            if e.npc then ridingById[e.npc] = e end
+        local kildar=hit("Wolf Riding Instructor","npc:4752")
+        assert(kildar.name=="Kildar · Horde" and kildar.right=="Zone 1454")
+        assert(hit("Mechanostrider Pilot","npc:7954").name=="Binjy Featherwhistle · Alliance")
+        assert(hit("Vaelan","npc:10296").right:find("Blackrock Spire",1,true))
+        local item={item=11815}
+        c.BookItemModel.itemHit(item)
+        assert(item.right=="Item" and item.unseen)
+        local expected={
+            [3690]="Kar Stormsinger · Horde", [4732]="Randal Hunter · Alliance",
+            [4752]="Kildar · Horde", [4753]="Jartsam · Alliance",
+            [4772]="Ultham Ironhorn · Alliance", [4773]="Velma Warnam · Horde",
+            [7953]="Xar'Ti · Horde", [7954]="Binjy Featherwhistle · Alliance",
+            [265756]="Genn Fairweather"
+        }
+        local page=c.BookListModel.of({place=c.BookPlaces.list("pick","riding","Riding trainers")})
+        local trainers={}
+        for _,r in ipairs(page.items) do
+            if r.e then
+                local id=r.e.npc
+                assert(not trainers[id] and r.name==expected[id],r.name)
+                assert(r.right:match("^Zone %d+$"),r.right)
+                trainers[id]=r
+            end
         end
-        for _, id in ipairs({3690, 4732, 4753, 4773, 7953, 265756}) do
-            assert(ridingById[id], "missing riding trainer npc:" .. id)
+        for id in pairs(expected) do assert(trainers[id],id) end
+        for id,map in pairs({[3690]=1412,[4752]=1454,[4772]=1426,[7954]=1426}) do
+            local e=trainers[id].e
+            assert(not e.maps[map] and s.locations(e,map)[1].placed.reference,id)
+            if id~=3690 then assert(trainers[id].relation=="baseline_unverified",id) end
         end
-        local ridingPage = c.BookListModel.of({ place = c.BookPlaces.list("pick", "riding", "Riding trainer") })
-        local karRow
-        for _, row in ipairs(ridingPage.items) do
-            if row.e and row.e.npc == 3690 then karRow = row; break end
+        local e=kildar.e
+        assert(e.referenceOnly and not s.catalogue.npcs[4752] and not x.answersOf(e).riding)
+        local ref=c.BookEntityModel.reference(e)
+        assert(ref.source.tier=="baseline_unverified" and ref.title=="Wolf Riding Instructor")
+        assert(ref.side=="H" and ref.services.riding and c.Claims.BaselineNpc(4752).npcFlags==17)
+        local oldMap=c.Map
+        c.Map=function() return {w=1000,h=1000} end
+        local row=c.BookListModel.pickRow(e,x.pick("riding"),1454,500,500)
+        assert(row.placed.reference and row.right==WC.Style.Yards(row.dist) and not row.elsewhere)
+        local anchor=s.anchors(row.placed,1454,e,"riding")[1]
+        assert(anchor.kind=="reference" and not anchor.surfaces and not anchor.visits)
+        assert(c.BookFormat.whereWords(row.placed,500,500,true):find(c.Claims.REFERENCE,1,true))
+        c.Map=oldMap
+        for key,id in pairs({vendor=228,repair=228,inn=6272,flight=8609,stable=9980}) do
+            local npc=s.entry("npc",id)
+            local pick=c.BookListModel.pickRow(npc,x.pick(key))
+            assert(pick.relation=="baseline_unverified" and pick.name:match(" · Alliance$"),key)
+            assert(not x.answersOf(npc)[key] and not npc.maps[pick.map],key)
         end
-        assert(karRow, "Kar Stormsinger (3690) missing from Riding Trainers pick list")
-        local karLocs = s.locations(karRow.e)
-        local sawMulgore = false
-        for _, loc in ipairs(karLocs) do
-            if loc.map == 1412 and loc.placed and loc.placed.reference then sawMulgore = true end
-        end
-        assert(sawMulgore, "Kar Stormsinger (3690) missing Mulgore (1412) Baseline reference location")
+        local merchant=c.Book.blank(228)
+        merchant.windows.merchant,merchant.facts=true,{repair=false}
+        assert(not c.BookListModel.pickRow(merchant,x.pick("repair")))
+        assert(c.BookListModel.nearestAll({merchant}).vendor.all==0)
+        merchant.claims={windows={},react={A=2,H=5}}
+        assert(c.BookFormat.npcSide(merchant)=="H")
+        assert(c.BookListModel.nearestAll({merchant}).vendor.all==1)
+        merchant.claims.react.A=4
+        assert(not c.BookFormat.npcSide(merchant))
+        local facts=c.BookRecipeModel.itemFacts
+        c.BookRecipeModel.itemFacts=function() return {types={{key="defined:eglink-quest"}}} end
+        assert(c.BookItemModel.howDoorSection(999999).rows[1].name=="From EG Link quest data")
+        c.BookRecipeModel.itemFacts=facts
         -- Regression: Home warm-reload refresh must keep showing the prior rendered model instead of strobing to pending.
         x.search("")
         c.journal.tx = { restored = true }

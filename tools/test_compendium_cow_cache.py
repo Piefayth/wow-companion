@@ -99,7 +99,9 @@ def writer():
         h.HarvestRank=function() end
         h.Holidays=function() end
         h.Read=function(_,v) return v end
-        h.counts={}
+        h.mapListeners={order={},byKey={}}
+        h.EndTravel=function() end
+        h.FinishWindows=function() end
         C_CVar.GetCVar=function() return "1" end
         UnitRace=function() end
         UnitClass=function() end
@@ -114,10 +116,11 @@ def writer():
         local h,d,fire=Harvest,HarvestDB,journalFrame.scripts.OnEvent
         fire(nil,"ADDON_LOADED","Harvest")
         fire(nil,"PLAYER_ENTERING_WORLD",true)
-        local p={kind="at",map=7,x=400,y=500}
-        h.Write(p,true)
+        local p,job={kind="at",map=7,x=400,y=500},{}
+        assert(h.Write(p,job))
         h.Write({kind="kill",npc=9,map=7})
-        h.Fixed(p,20,0.1)
+        h.Fixed(20,0.1,nil,job)
+        assert(p.z==20 and p.ze==0.1)
         fire(nil,"CVAR_UPDATE","nameplateShowAll")
         h.Write({kind="kill",npc=8,map=7})
         fire(nil,"PLAYER_LOGOUT")

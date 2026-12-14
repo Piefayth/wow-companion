@@ -66,7 +66,7 @@ function P.thingRow(e, map, here, px, py, keySuffix, base, service, read)
 	base = base or Fmt.thingBase(e)
 	local item = { key = keyOf(e) .. (keySuffix or ""), e = e, name = base.name, dest = WC.Row.Place(P.thing(keyOf(e))), map = map,
 		mark = base.mark, unseen = base.unseen, offered = base.offered, ready = base.ready, atlas = base.atlas, icon = base.icon }
-	if map and e.maps[map] then
+	if map then
 		local placed,pending = (read or placeOf)(e,map)
 		placed = Store.forService(e,map,placed,service)
 		item.placed, item.pending = placed, pending
@@ -75,7 +75,7 @@ function P.thingRow(e, map, here, px, py, keySuffix, base, service, read)
 			item.dist = not pending and B.Distance(placed, px, py) or nil
 			item.right = pending and "finding" or whereWords(placed, px, py)
 		else
-			item.right = pending and "finding" or (placed and (placed.reference and C.Claims.REFERENCE or "") or "spot ?")
+			item.right = pending and "finding" or (placed and "" or "spot ?")
 		end
 	else
 		item.map, item.right = Fmt.lastSeen(e)
