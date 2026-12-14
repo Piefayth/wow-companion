@@ -69,7 +69,7 @@ function reset()
   files.Cal = ramp
   mask, lastPlay, maxUsed, seenBind = false, -1, 0, false
 end
-function GetBuildInfo() return "1.60.1", "71346", "", 16001 end
+function GetBuildInfo() return "1.60.1", "71427", "", 16001 end
 function GetTimePreciseSec() return t end
 GetTime, time = GetTimePreciseSec, GetTimePreciseSec
 function debugprofilestop() cpu=cpu+cost return cpu end
