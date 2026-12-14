@@ -241,10 +241,7 @@ fn feedback(options: &[String]) -> (bool, bool) {
 
 /// The speech engine `speech=` names: Whisper on `model=`, the streaming engine
 /// (stream.rs) on `stream_model=`, or none (`none` or unset: requests are typed).
-/// Loading is the slow part, so it is done once and kept resident; its results
-/// come back on the receiver, in order.
-fn load_engine(options: &[String]) -> io::Result<Option<(Engine, std::sync::mpsc::Receiver<Done>)>> {
-    let (outbox, results) = std::sync::mpsc::channel::<Done>();
+fn load_engine(options: &[String]) -> io::Result<Option<Engine>> {
     let engine = match speech_of(options) {
         "none" => return Ok(None),
         "whisper" => {
@@ -256,13 +253,10 @@ fn load_engine(options: &[String]) -> io::Result<Option<(Engine, std::sync::mpsc
             let (jobs, inbox) = std::sync::mpsc::channel::<Job>();
             std::thread::spawn(move || {
                 for job in inbox {
-                    mark(&format!("whisper start ({:.1}s of audio, prompt {} chars)", job.seconds, job.prompt.len()));
+                    mark(&format!("whisper start ({:.1}s of audio, prompt {} chars)", job.clip.len() as f32 / WHISPER_RATE as f32, job.prompt.len()));
                     let result = transcribe(&whisper, &job.clip, &job.prompt);
                     mark("whisper done");
-                    let done = Done { slot: job.slot, level: job.level, seconds: job.seconds, result };
-                    if outbox.send(done).is_err() {
-                        break;
-                    }
+                    let _ = job.done.send(result);
                 }
             });
             Engine::Whisper(jobs)
@@ -279,7 +273,7 @@ fn load_engine(options: &[String]) -> io::Result<Option<(Engine, std::sync::mpsc
             std::thread::Builder::new().name("streaming".into()).spawn(move || match stream::load(&dir, stream::THREADS) {
                 Ok(recognizer) => {
                     let _ = loaded.send(Ok(()));
-                    stream::run(recognizer, inbox, outbox);
+                    stream::run(recognizer, inbox);
                 }
                 Err(err) => {
                     let _ = loaded.send(Err(err.to_string()));
@@ -293,7 +287,7 @@ fn load_engine(options: &[String]) -> io::Result<Option<(Engine, std::sync::mpsc
         }
         other => return Err(io::Error::other(format!("speech={other}: it is whisper, streaming or none"))),
     };
-    Ok(Some((engine, results)))
+    Ok(Some(engine))
 }
 
 /// The speech engine the options name: `whisper`, `streaming`, or `none` (unset
@@ -335,12 +329,10 @@ use targets::Picker;
 /// What the voice loop tells the companion, in the order it happens to a clip.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Event<'a> {
-    /// A clip was let go and is at the speech engine; its words follow.
-    Released(Slot),
     /// What was said in a released clip.
-    Words(Slot, &'a str),
+    Words(u64, Slot, &'a str),
     /// A released clip came back with no words: why, for the player.
-    Empty(Slot, &'a str),
+    Empty(u64, Slot, &'a str),
     /// A press too short in audio to transcribe, never released: why.
     Unheard(Slot, &'a str),
     /// The loop's own news (a reconnected headset).
@@ -352,12 +344,33 @@ impl Event<'_> {
     /// dictation's).
     pub fn for_slot(self, slot: Slot) -> Self {
         match self {
-            Event::Released(_) => Event::Released(slot),
-            Event::Words(_, text) => Event::Words(slot, text),
-            Event::Empty(_, why) => Event::Empty(slot, why),
+            Event::Words(job, _, text) => Event::Words(job, slot, text),
+            Event::Empty(job, _, why) => Event::Empty(job, slot, why),
             Event::Unheard(_, why) => Event::Unheard(slot, why),
             Event::Notice(text) => Event::Notice(text),
         }
+    }
+}
+
+// Each worker owns the sole sender for each of its clips, including queued
+// ones. Worker exit drops them all. A late reply cannot satisfy another job.
+struct Pending {
+    job: u64,
+    slot: Slot,
+    level: f32,
+    seconds: f32,
+    deadline: Instant,
+    reply: std::sync::mpsc::Receiver<io::Result<String>>,
+}
+
+impl Pending {
+    fn poll(&self) -> Option<io::Result<String>> {
+        Some(match self.reply.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) if Instant::now() < self.deadline => return None,
+            Err(TryRecvError::Empty) => Err(io::Error::new(io::ErrorKind::TimedOut, "speech engine timed out")),
+            Err(TryRecvError::Disconnected) => Err(io::Error::other("speech engine stopped")),
+        })
     }
 }
 
@@ -378,6 +391,7 @@ impl Event<'_> {
 pub fn listen(
     options: &[String],
     take_over: impl FnOnce() -> io::Result<()>,
+    mut released: impl FnMut(Slot) -> u64,
     mut heard: impl FnMut(Event) -> io::Result<()>,
 ) -> io::Result<()> {
     let mut options = options.to_vec();
@@ -386,16 +400,9 @@ pub fn listen(
     let chosen = option(&options, "pad").map(pad::split).transpose()?;
     let mut keys = Keys::read(&options, chosen)?;
     let mut wanted_mic = option(&options, "mic").map(str::to_string);
-    // One engine (`load_engine`), or none with speech off; a change of `speech`
-    // loads the next beside it, and the replaced one's results are read until it
-    // has finished its clips
-    let (mut engine, mut results) = match load_engine(&options)? {
-        Some((engine, results)) => (Some(engine), vec![results]),
-        None => (None, Vec::new()),
-    };
-    // an engine loading for a change of `speech`, and that change: the options
-    // say the new engine only once it runs
-    type Loaded = io::Result<Option<(Engine, std::sync::mpsc::Receiver<Done>)>>;
+    let mut engine = load_engine(&options)?;
+    let mut results = std::collections::VecDeque::<Pending>::new();
+    type Loaded = io::Result<Option<Engine>>;
     let mut loading: Option<(std::sync::mpsc::Receiver<Loaded>, Vec<String>)> = None;
     // Neither has to be there at startup: the engine loads either way, and each device
     // is picked up when it appears. A mistyped `mic=` looks exactly like an unplugged
@@ -435,6 +442,7 @@ pub fn listen(
     // A replacement has opened its microphone. Acquire ownership and
     // recover the requests before accepting any input.
     take_over()?;
+    if SHUTDOWN.load(Ordering::SeqCst) { return Ok(()) }
     publish(&options);
     READY.store(true, Ordering::SeqCst);
     let (mut rumbles, mut beeps) = feedback(&options);
@@ -462,59 +470,46 @@ pub fn listen(
         // transcripts finished by the engine's thread, delivered in order (the
         // echo and silence checks below are for Whisper's habits; streaming text
         // passes them unless a near-silent clip reads as one of Whisper's phrases)
-        while let Some(oldest) = results.first() {
-            let done = match oldest.try_recv() {
-                Ok(done) => done,
-                Err(TryRecvError::Empty) => break,
-                // an engine a change of `speech` replaced has finished its clips,
-                // or the last engine's thread is gone: no clip it held will come back
-                Err(TryRecvError::Disconnected) => {
-                    results.remove(0);
-                    if results.is_empty() {
-                        PENDING.store(0, Ordering::SeqCst);
-                    }
-                    continue;
-                }
-            };
-            let Done { slot, level, seconds, result } = done;
+        while let Some(result) = results.front().and_then(Pending::poll) {
+            let Pending { job, slot, level, seconds, .. } = results.pop_front().unwrap();
             match result {
-                        Ok(text) if text.is_empty() => {
-                            println!("heard nothing (level {level:.4})");
-                            let _ = heard(Event::Empty(slot, "I heard nothing in that clip, so nothing was sent."));
-                        }
-                        // Whisper filling silence with its own prompt: nothing but the
-                        // echo, or an echo in a clip under SILENCE (a dead mic measured
-                        // 0.0011; quiet real speech has measured 0.0024, so the level
-                        // alone never drops a clip: only with the echo)
-                        Ok(text) if without_echo(&text).is_empty()
-                            || (level < SILENCE && without_echo(&text) != text.trim()) => {
-                            println!("heard only the prompt echoed (level {level:.4}); ignored {text:?}");
-                            let _ = heard(Event::Empty(slot, "That clip held no words I could make out, so nothing was sent."));
-                        }
-                        Ok(text) if level < SILENCE && phantom(&text) => {
-                            println!("heard only silence (level {level:.4}); ignored {text:?}");
-                            let _ = heard(Event::Empty(slot, &format!(
-                                "That clip sounded like silence (I made out only {text:?}), so nothing was sent."
-                            )));
-                        }
-                        Ok(text) => {
-                            mark("transcript reached the voice loop");
-                            // Whisper sometimes glues its prompt onto real speech
-                            // ("Commands: and, uh, ..."): keep the speech
-                            let text = without_echo(&text);
-                            println!("heard ({seconds:.1}s, {slot:?}, level {level:.4}): {text}");
-                            // a failed delivery must not kill the loop: the game may
-                            // be closed, or every slot spent until the next reload
-                            if let Err(err) = heard(Event::Words(slot, &text)) {
-                                eprintln!("  not delivered: {err}");
-                            }
-                        }
-                        Err(err) => {
-                            eprintln!("transcribe failed: {err}");
-                            let _ = heard(Event::Empty(slot, &format!("I could not transcribe that clip ({err}), so nothing was sent.")));
-                        }
+                Ok(text) if text.is_empty() => {
+                    println!("heard nothing (level {level:.4})");
+                    let _ = heard(Event::Empty(job, slot, "I heard nothing in that clip, so nothing was sent."));
+                }
+                // Whisper filling silence with its own prompt: nothing but the
+                // echo, or an echo in a clip under SILENCE (a dead mic measured
+                // 0.0011; quiet real speech has measured 0.0024, so the level
+                // alone never drops a clip: only with the echo)
+                Ok(text) if without_echo(&text).is_empty()
+                    || (level < SILENCE && without_echo(&text) != text.trim()) => {
+                    println!("heard only the prompt echoed (level {level:.4}); ignored {text:?}");
+                    let _ = heard(Event::Empty(job, slot, "That clip held no words I could make out, so nothing was sent."));
+                }
+                Ok(text) if level < SILENCE && phantom(&text) => {
+                    println!("heard only silence (level {level:.4}); ignored {text:?}");
+                    let _ = heard(Event::Empty(job, slot, &format!(
+                        "That clip sounded like silence (I made out only {text:?}), so nothing was sent."
+                    )));
+                }
+                Ok(text) => {
+                    mark("transcript reached the voice loop");
+                    // Whisper sometimes glues its prompt onto real speech
+                    // ("Commands: and, uh, ..."): keep the speech
+                    let text = without_echo(&text);
+                    println!("heard ({seconds:.1}s, {slot:?}, level {level:.4}): {text}");
+                    // a failed delivery must not kill the loop: the game may
+                    // be closed, or every slot spent until the next reload
+                    if let Err(err) = heard(Event::Words(job, slot, &text)) {
+                        eprintln!("  not delivered: {err}");
+                    }
+                }
+                Err(err) => {
+                    eprintln!("transcribe failed: {err}");
+                    let _ = heard(Event::Empty(job, slot, &format!("I could not transcribe that clip ({err}), so nothing was sent.")));
+                }
             }
-            PENDING.fetch_sub(1, Ordering::SeqCst);
+            PENDING.store(results.len(), Ordering::SeqCst);
         }
         if SHUTDOWN.load(Ordering::SeqCst) {
             // close the mic properly: an abandoned stream can wedge the link
@@ -566,10 +561,7 @@ pub fn listen(
             if let Some((outcome, wanted)) = &loading {
                 match outcome.try_recv() {
                     Ok(Ok(next)) => {
-                        engine = next.map(|(next, its_results)| {
-                            results.push(its_results);
-                            next
-                        });
+                        engine = next;
                         // speech off closes the mic; turned on, it opens below
                         if engine.is_none() {
                             drop(microphone.take());
@@ -757,27 +749,16 @@ pub fn listen(
                     // floor on level would drop a real, quiet sentence without a
                     // word to the player.
                     let level = loudness(&clip);
-                    // said at once, before the engine has the text: the player sees
-                    // the clip arrived instead of wondering whether it was dropped
-                    let _ = heard(Event::Released(slot));
-                    // The engine runs on its own thread, so the pad and mic stay
-                    // live: slipping back onto the button while this clip is
-                    // transcribed starts the next one at once. Results come back
-                    // in order, above.
-                    let sent = match engine {
+                    let job = released(slot);
+                    let (done, reply) = std::sync::mpsc::channel();
+                    results.push_back(Pending { job, slot, level, seconds, reply,
+                        deadline: Instant::now() + Duration::from_secs(120) });
+                    PENDING.store(results.len(), Ordering::SeqCst);
+                    match engine {
                         Engine::Whisper(jobs) => {
-                            let prompt = prompt(&vocabulary());
-                            mark("prompt built");
-                            jobs.send(Job { slot, clip, prompt, level, seconds }).is_ok()
+                            let _ = jobs.send(Job { clip, prompt: prompt(&vocabulary()), done });
                         }
-                        Engine::Streaming(feed) => feed.send(stream::Feed::Finish { slot, level, seconds }).is_ok(),
-                    };
-                    if sent {
-                        PENDING.fetch_add(1, Ordering::SeqCst);
-                    } else {
-                        eprintln!("  the speech engine's thread has ended");
-                        // empty, not unheard: the clip was already released
-                        let _ = heard(Event::Empty(slot, "The speech engine has stopped, so this was not transcribed: restart the companion."));
+                        Engine::Streaming(feed) => { let _ = feed.send(stream::Feed::Finish(done)); }
                     }
                 }
             }
@@ -807,6 +788,26 @@ mod slot_tests {
     use super::{pad, Event, Keys, Slot};
 
     #[test]
+    fn worker_exit_fails_only_its_outstanding_clips() {
+        for replacing in [false, true] {
+            let pending = |job| {
+                let (tx, reply) = std::sync::mpsc::channel();
+                (tx, super::Pending { job, slot: Slot::MAIN, level: 0., seconds: 1., reply,
+                    deadline: super::Instant::now() + super::Duration::from_secs(1) })
+            };
+            let (old, clip) = pending(1);
+            let replacement = replacing.then(|| pending(2));
+            assert!(clip.poll().is_none());
+            drop(old);
+            assert!(clip.poll().unwrap().is_err());
+            if let Some((tx, next)) = replacement {
+                tx.send(Ok("second".into())).unwrap();
+                assert_eq!(next.poll().unwrap().unwrap(), "second");
+            }
+        }
+    }
+
+    #[test]
     fn conversation_identity_is_bounded_and_excludes_dictation() {
         for i in 0..Slot::COUNT {
             let key = if i < 6 { ["main","l1","l2","r1","r2","quick"][i].to_owned() } else { format!("c{}", i-5) };
@@ -820,7 +821,7 @@ mod slot_tests {
 
     #[test]
     fn an_event_moves_to_another_slot_whole() {
-        assert_eq!(Event::Words(Slot::conversation("c9").unwrap(), "hi").for_slot(Slot::DICTATION), Event::Words(Slot::DICTATION, "hi"));
+        assert_eq!(Event::Words(42, Slot::conversation("c9").unwrap(), "hi").for_slot(Slot::DICTATION), Event::Words(42, Slot::DICTATION, "hi"));
         assert_eq!(Event::Notice("n").for_slot(Slot::DICTATION), Event::Notice("n"));
     }
 

@@ -17,7 +17,7 @@ use sherpa_onnx::{OnlineRecognizer, OnlineRecognizerConfig, OnlineStream};
 
 use wow_companion_settings::stream_model::{missing, BPE_VOCAB, FILES};
 
-use crate::transcribe::{Done, COMMANDS};
+use crate::transcribe::COMMANDS;
 
 /// How strongly the hotwords pull. sherpa-onnx pays the bonus again each time a
 /// hotword is matched, so a strong pull repeats one ("Guide Guide Guide Guide",
@@ -40,7 +40,7 @@ pub(crate) enum Feed {
     /// Audio captured since the last piece, mono, at the utterance's rate.
     Audio(Vec<f32>),
     /// The button came up on a real clip: finish and report it.
-    Finish { slot: crate::Slot, level: f32, seconds: f32 },
+    Finish(Sender<io::Result<String>>),
     /// The press was a tap, too short, or cut off: forget it.
     Drop,
 }
@@ -105,9 +105,7 @@ fn finish(recognizer: &OnlineRecognizer, stream: &OnlineStream, rate: u32) -> St
     decode(recognizer, stream)
 }
 
-/// The engine's thread: feeds in, partials printed to the log as they change,
-/// the final text out on `done` (where Whisper's results go).
-pub(crate) fn run(recognizer: OnlineRecognizer, feed: Receiver<Feed>, done: Sender<Done>) {
+pub(crate) fn run(recognizer: OnlineRecognizer, feed: Receiver<Feed>) {
     let mut utterance: Option<(OnlineStream, u32)> = None;
     let mut partial = String::new();
     for item in feed {
@@ -125,7 +123,7 @@ pub(crate) fn run(recognizer: OnlineRecognizer, feed: Receiver<Feed>, done: Send
                     partial = text;
                 }
             }
-            Feed::Finish { slot, level, seconds } => {
+            Feed::Finish(done) => {
                 // every Finish is answered: its clip was announced to the player
                 let result = match utterance.take() {
                     Some((stream, rate)) => {
@@ -136,9 +134,7 @@ pub(crate) fn run(recognizer: OnlineRecognizer, feed: Receiver<Feed>, done: Send
                     }
                     None => Err(io::Error::other("the streaming engine was told to finish a clip it never started")),
                 };
-                if done.send(Done { slot, level, seconds, result }).is_err() {
-                    break;
-                }
+                let _ = done.send(result);
             }
             Feed::Drop => utterance = None,
         }

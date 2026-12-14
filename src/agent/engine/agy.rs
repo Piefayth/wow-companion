@@ -88,7 +88,11 @@ impl Engine for Agy {
     fn catalog(&self) -> super::Catalog {
         super::Catalog {
             cli: "agy", label: "Gemini", icon: "Model-Gemini-1",
-            models: &[("", "Default", 0), ("gemini-4-neon-low", "Neon Low", 1), ("gemini-4-neon-high", "Neon High", 3)],
+            models: &[("", "Default")],
+            variants: &[super::Variants {
+                label: "Neon", preferred: "gemini-4-neon-high",
+                choices: &[("gemini-4-neon-low", "Low", 1), ("gemini-4-neon-high", "High", 3)],
+            }],
             efforts: &[], default_effort: None,
         }
     }
@@ -783,7 +787,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         assert_eq!(state.thread.as_deref(), Some("c-new"));
         let compact = l2.start(23, 0, crate::jobs::COMPACT, None).err().unwrap().to_string();
         assert_eq!(compact, "agy cannot compact a conversation: start it over instead");
-        l2.forget().unwrap();
+        l2.forget_on("agy").unwrap();
         assert_eq!(Conversation::load("agy", "l2").unwrap(), Conversation::default());
         assert!(!dir.join("engines").join("slot-agy-l2").exists());
         assert_eq!(Conversation::load("claude", "l2").unwrap(), claude);
@@ -908,7 +912,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
             let folder = dir.join(format!("round-{turns}"));
             fs::create_dir_all(&folder).unwrap();
             let mut turn = Turn {
-                launch: None,
+                launch: None, number: 0,
                 source: &exe,
                 slot: "quick",
                 model: Some("gemini-4-neon-low"),

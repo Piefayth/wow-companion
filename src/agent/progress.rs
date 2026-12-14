@@ -108,7 +108,6 @@ impl Round {
     fn poll(&mut self, now: Instant) {
         let v = &mut self.view;
         if v.attempt == 0 { return }
-        super::followups::poll(&self.dir, &self.slot, v.lead_job, v.attempt);
         if self.disabled { return }
         if let Some(panel) = self.read_panel(false) {
             stream::panel(&self.view, panel);
@@ -116,11 +115,18 @@ impl Round {
         if self.read_chat(false) { stream::offer(self.snapshot(now), None); }
     }
 
-    fn read_panel(&mut self, restore: bool) -> Option<Vec<u8>> {
+    fn panel_file(&self) -> draft::Draft {
+        draft::Panel.file(&self.dir, &self.slot, self.view.lead_job, self.view.attempt)
+    }
+
+    fn read_panel(&mut self, restore: bool) -> Option<(u32, Vec<u8>)> {
         if matches!(self.panel, Page::Answer(_)) { return None }
-        let bytes = draft::Panel.file(&self.dir, &self.slot, self.view.lead_job, self.view.attempt).take_panel(restore)?;
-        self.panel = if bytes.is_empty() { Page::Open } else { Page::Explicit };
-        Some(bytes)
+        let file = self.panel_file();
+        let edit = file.take_panel(restore);
+        if let Some((_, bytes)) = &edit {
+            self.panel = if bytes.is_empty() { Page::Open } else { Page::Explicit };
+        } else if !restore { return None }
+        file.publish(edit).unwrap_or_else(|e| { eprintln!("panel snapshot: {e}"); None })
     }
 
     fn read_chat(&mut self, restore: bool) -> bool {
@@ -283,6 +289,8 @@ impl Round {
                     Page::Open | Page::Explicit => None,
                     Page::Answer(pending) => pending.take(),
                 };
+                let panel = panel.and_then(|bytes| self.panel_file().publish(Some((0, bytes)))
+                    .unwrap_or_else(|e| { eprintln!("panel snapshot: {e}"); None }));
                 stream::offer(self.snapshot(now), panel);
             }
         }
@@ -324,17 +332,17 @@ mod tests {
         let page = serde_json::json!({"to":"item:1"});
         file.replace_panel(Some(page.clone())).unwrap();
         let expected = crate::agent::panel::draft(&page).unwrap();
-        assert_eq!(r.read_panel(false).as_ref(), Some(&expected));
+        assert_eq!(r.read_panel(false), Some((1, expected.clone())));
         r.reduce(Start { id: "tool", tool: Tool::Command, label: "Checking", row: None });
         r.reduce(Draft("", false));
         r.reduce(End { id: "tool", failed: false, secs: None });
         r.reduce(Draft("Writing", false));
-        assert_eq!(r.read_panel(true), Some(expected));
+        assert_eq!(r.read_panel(true), Some((1, expected)));
         let final_page = crate::agent::panel::draft(&serde_json::json!({"to":"item:2"})).unwrap();
         r.reduce(Panel(final_page.clone()));
         assert!(matches!(r.panel, Page::Explicit));
         file.replace_panel(None).unwrap();
-        assert_eq!(r.read_panel(false), Some(Vec::new()));
+        assert_eq!(r.read_panel(false), Some((2, Vec::new())));
         r.reduce(Panel(final_page.clone()));
         r.reduce(Draft("", false));
         r.reduce(Finishing(None));

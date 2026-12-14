@@ -51,6 +51,8 @@ pub(crate) struct Run {
     #[serde(skip)]
     pub(crate) job: u64,
     #[serde(skip)]
+    pub(crate) dir: PathBuf,
+    #[serde(skip)]
     recovered: bool,
     pub(crate) slot: String,
     pub(crate) round: u32,
@@ -71,7 +73,7 @@ pub(crate) struct Run {
     lent: (String, u64),
     /// The owned tree, opened again for a verified member on takeover.
     #[serde(skip)]
-    tree: Option<Arc<Contained>>,
+    tree: std::cell::RefCell<Option<Contained>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -101,8 +103,8 @@ impl Run {
         run.job = job;
         run.process = run.verified();
         if let Some(process) = run.process.as_ref().filter(|p| p.running()) {
-            run.tree = Contained::reclaim(process, &run.lent).map(Arc::new);
-            if run.tree.is_none() && process.running() {
+            *run.tree.get_mut() = Contained::reclaim(process, &run.lent);
+            if run.tree.get_mut().is_none() && process.running() {
                 return Err(io::Error::other("could not reclaim the running agent's containment"));
             }
         }
@@ -116,7 +118,7 @@ impl Run {
 
     pub(crate) fn cancel(&self) -> io::Result<()> {
         let Some(process) = self.verified() else { return Ok(()) };
-        if let Some(tree) = &self.tree { return tree.terminate() }
+        if let Some(tree) = self.tree.borrow().as_ref() { return tree.terminate() }
         if let Some(tree) = Contained::reclaim(&process, &self.lent) {
             tree.terminate()?;
         } else if process.running() {
@@ -135,7 +137,9 @@ impl Run {
     }
 
     fn read(dir: &std::path::Path) -> io::Result<Self> {
-        Ok(serde_json::from_slice(&fs::read(dir.join("run.json"))?)?)
+        let mut run: Self = serde_json::from_slice(&fs::read(dir.join("run.json"))?)?;
+        run.dir = dir.into();
+        Ok(run)
     }
 }
 
@@ -160,28 +164,48 @@ pub(crate) fn folder(job: u64) -> io::Result<PathBuf> {
     Ok(wow_companion_settings::made_dir()?.join("runs").join(job.to_string()))
 }
 
-fn stream(job: u64, round: u32) -> io::Result<PathBuf> {
-    Ok(folder(job)?.join(format!("round-{round}.jsonl")))
+/// A command never shares storage with the ledger or a concurrent invocation.
+pub(crate) struct Workspace {
+    pub id: u64,
+    pub dir: PathBuf,
+}
+
+impl Workspace {
+    pub fn reserve() -> io::Result<Self> {
+        let root = wow_companion_settings::made_dir()?.join("commands");
+        fs::create_dir_all(&root)?;
+        loop {
+            let id = crate::jobs::next_id();
+            let dir = root.join(id.to_string());
+            match fs::create_dir(&dir) {
+                Ok(()) => return Ok(Self { id, dir }),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
+        }
+    }
+}
+
+impl Drop for Workspace {
+    fn drop(&mut self) { let _ = fs::remove_dir_all(&self.dir); }
 }
 
 /// Start `agent` as round `round` of job `job`, detached and contained: `prompt`
 /// as its stdin, its stream and complaints to files. It keeps a console of its
 /// own, hidden, so the shells it starts open no window over the game.
-pub(crate) fn start(owner: RunOwner, job: u64, slot: &str, round: u32, engine: &str, model: Option<String>, effort: Option<String>, phase: Phase, agent: Command, prompt: &str) -> io::Result<Run> {
-    let dir = folder(job)?;
-    fs::create_dir_all(&dir)?;
+pub(crate) fn start(dir: PathBuf, owner: RunOwner, job: u64, slot: &str, round: u32, engine: &str, model: Option<String>, effort: Option<String>, phase: Phase, agent: Command, prompt: &str) -> io::Result<Run> {
     let asked = dir.join(format!("round-{round}.prompt"));
     fs::write(&asked, prompt)?;
     let stdin = File::open(&asked)?;
-    let stdout = File::create(stream(job, round)?)?;
+    let stdout = File::create(dir.join(format!("round-{round}.jsonl")))?;
     let stderr = File::create(dir.join(format!("round-{round}.err")))?;
     // CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP on a hidden Win32 desktop
     // (`WowCompanionHidden`); the tree's priority is below normal so the game
     // keeps the CPU it wants, and neither the agent nor any descendant it spawns
     // (even with CREATE_NEW_CONSOLE / AllocConsole) can show a window or steal
     // focus from the game.
-    let mut run = Run { recovered: false, job, slot: slot.into(), round, engine: engine.into(), model, effort, phase,
-        owner, pid: 0, started: 0, lent: Default::default(), process: None, tree: None };
+    let mut run = Run { dir: dir.clone(), recovered: false, job, slot: slot.into(), round, engine: engine.into(), model, effort, phase,
+        owner, pid: 0, started: 0, lent: Default::default(), process: None, tree: Default::default() };
     let (process, tree) = Contained::spawn_hidden(&agent, &stdin, &stdout, &stderr,
         0x0800_0000 | 0x0000_0200, EACH_GB << 30, TOTAL_GB << 30, |process, tree| {
             run.pid = process.pid;
@@ -193,7 +217,7 @@ pub(crate) fn start(owner: RunOwner, job: u64, slot: &str, round: u32, engine: &
             })
         })?;
     run.process = Some(Arc::new(process));
-    run.tree = Some(Arc::new(tree));
+    *run.tree.get_mut() = Some(tree);
     Ok(run)
 }
 
@@ -215,14 +239,14 @@ pub(crate) fn left() -> Vec<Run> {
 
 /// A round's stream as written.
 pub(crate) fn transcript(run: &Run) -> io::Result<String> {
-    fs::read_to_string(stream(run.job, run.round)?)
+    fs::read_to_string(run.dir.join(format!("round-{}.jsonl", run.round)))
 }
 
 /// Copy job `job`'s folder (its rounds' streams and stderr) into `into`.
-pub(crate) fn keep(job: u64, into: &std::path::Path) -> io::Result<()> {
+pub(crate) fn keep(dir: &std::path::Path, into: &std::path::Path) -> io::Result<()> {
     fs::create_dir_all(into)?;
-    for entry in fs::read_dir(folder(job)?)?.flatten() {
-        fs::copy(entry.path(), into.join(entry.file_name()))?;
+    for entry in fs::read_dir(dir)?.flatten() {
+        if entry.file_type()?.is_file() { fs::copy(entry.path(), into.join(entry.file_name()))?; }
     }
     Ok(())
 }
@@ -245,7 +269,7 @@ pub(crate) fn finished(job: u64) {
 pub(crate) fn failed(job: u64, slot: &str, why: &str) {
     let kept = wow_companion_settings::made_dir().map(|dir| dir.join("runs").join("failed")).and_then(|failed| {
         let into = failed.join(job.to_string());
-        keep(job, &into)?;
+        keep(&folder(job)?, &into)?;
         prune(&failed, KEPT_FAILED);
         Ok(into)
     });
@@ -273,7 +297,7 @@ fn prune(failed: &std::path::Path, kept: usize) {
 
 /// What the round's process wrote to stderr.
 pub(crate) fn complaints(run: &Run) -> String {
-    folder(run.job).and_then(|dir| fs::read_to_string(dir.join(format!("round-{}.err", run.round)))).unwrap_or_default()
+    fs::read_to_string(run.dir.join(format!("round-{}.err", run.round))).unwrap_or_default()
 }
 
 /// A cancelled or interrupted round may still be running when the old
@@ -307,17 +331,13 @@ pub(crate) fn stop(job: u64) -> io::Result<()> {
 /// `leave()` says this copy is handing over.
 pub(crate) fn follow(run: &Run, leave: impl Fn() -> bool, line: impl FnMut(Output)) -> io::Result<Followed> {
     let process = run.verified();
-    // the port is taken back only from the process it was lent to
-    let tree = run.tree.clone().or_else(|| {
-        Contained::reclaim(process.as_ref()?, &run.lent).map(Arc::new)
-    });
     // each refusal is counted as it comes and kept beside the stream, so the
     // copy a handover leaves it to counts on from there
-    let kept = folder(run.job)?.join(format!("round-{}.refused", run.round));
+    let kept = run.dir.join(format!("round-{}.refused", run.round));
     let before: u32 = fs::read_to_string(&kept).ok().and_then(|text| text.trim().parse().ok()).unwrap_or(0);
     let refused = std::cell::Cell::new(before);
     let count = || {
-        let now = before + tree.as_ref().map_or(0, |tree| tree.memory_refused());
+        let now = before + run.tree.borrow().as_ref().map_or(0, |tree| tree.memory_refused());
         if now != refused.get() {
             refused.set(now);
             let _ = wow_companion_settings::replace_file(&kept, now.to_string().as_bytes());
@@ -325,11 +345,15 @@ pub(crate) fn follow(run: &Run, leave: impl Fn() -> bool, line: impl FnMut(Outpu
     };
     let alive = || {
         count();
-        process.as_ref().is_some_and(|p| p.running())
+        let running = process.as_ref().is_some_and(|p| p.running());
+        if !running {
+            // Release the last job handle before draining any descendant's output.
+            run.tree.take();
+        }
+        running
     };
-    Ok(match follow_file(&stream(run.job, run.round)?, run.recovered, alive, leave, line)? {
+    Ok(match follow_file(&run.dir.join(format!("round-{}.jsonl", run.round)), run.recovered, alive, leave, line)? {
         Followed::Ended(_) => {
-            count();
             Followed::Ended(Ending { exit: process.and_then(|process| process.exit_code()), refused: refused.get() })
         }
         left => left,
@@ -507,6 +531,49 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn descendants_survive_handover_only_while_the_root_lives() {
+        for reclaim in [false, true] {
+            let signal = scratch("release");
+            let output = scratch("descendant");
+            let input = File::open("NUL").unwrap();
+            let out = File::create(&output).unwrap();
+            let mut command = Command::new("python");
+            command.args(["-I", "-c", r#"
+import os, subprocess, sys, time
+p = subprocess.Popen([sys.executable, "-I", "-c", "import time; time.sleep(10)"])
+print(p.pid, flush=True)
+for _ in range(500):
+    if os.path.exists(sys.argv[1]): break
+    time.sleep(.01)
+"#]).arg(&signal);
+            let (root, tree) = Contained::spawn_hidden(&command, &input, &out, &out, 0x0800_0000,
+                EACH_GB << 30, TOTAL_GB << 30, |_, _| Ok(())).unwrap();
+            let lent = tree.lent().clone();
+            drop((tree, out));
+            let deadline = std::time::Instant::now() + Duration::from_secs(4);
+            let child = loop {
+                if let Some(p) = fs::read_to_string(&output).unwrap().trim().parse().ok().and_then(Process::open) { break p }
+                assert!(root.running() && std::time::Instant::now() < deadline);
+                thread::sleep(Duration::from_millis(10));
+            };
+            let mut follower = reclaim.then(|| Contained::reclaim(&root, &lent).unwrap());
+            assert!(child.running());
+            fs::write(&signal, "").unwrap();
+            for process in [&root, &child] {
+                while process.running() {
+                    assert!(std::time::Instant::now() < deadline);
+                    thread::sleep(Duration::from_millis(10));
+                }
+                if process.pid == root.pid { follower.take(); }
+            }
+            assert_eq!(root.exit_code(), Some(0));
+            fs::remove_file(signal).unwrap();
+            fs::remove_file(output).unwrap();
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn publication_failure_and_reused_pid_cannot_run_or_kill_the_wrong_child() {
         let marker = scratch("publication");
         let mut command = Command::new("cmd.exe");
@@ -522,9 +589,9 @@ mod tests {
         command.args(["-e", "setTimeout(()=>{},5000)"]);
         let (process, tree) = Contained::spawn_hidden(&command, &input, &output, &output, 0x0800_0000,
             EACH_GB << 30, TOTAL_GB << 30, |_, _| Ok(())).unwrap();
-        let mut run = Run { recovered: false, job: 1, slot: String::new(), round: 0, engine: "claude".into(), model: None, effort: None,
+        let mut run = Run { dir: Default::default(), recovered: false, job: 1, slot: String::new(), round: 0, engine: "claude".into(), model: None, effort: None,
             owner: RunOwner::Request(1), phase: Phase::Turn(Conversation::default()), pid: process.pid, started: process.started() + 1,
-            process: None, lent: tree.lent().clone(), tree: None };
+            process: None, lent: tree.lent().clone(), tree: Default::default() };
         drop(tree);
         run.cancel().unwrap();
         assert!(process.running());

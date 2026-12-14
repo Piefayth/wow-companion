@@ -479,19 +479,6 @@ local function follow()
 	end
 end
 
-local EFFORT_SUFFIX = { Low = "low", Medium = "medium", High = "high" }
-
-local function atomicAgent(slot, cli, model, effort)
-	local parts = { cli }
-	if model ~= "" or effort ~= nil then
-		parts[#parts + 1] = model ~= "" and model or "-"
-	end
-	if effort ~= nil then
-		parts[#parts + 1] = effort ~= "" and effort or "-"
-	end
-	WC.Conversations.SetAgent(slot, "cli", table.concat(parts, " "))
-end
-
 local function models(slot, parent)
 	local frame = WC.Companion.window()
 	if not frame then return end
@@ -520,77 +507,41 @@ local function models(slot, parent)
 			list[#list + 1] = { mark .. label, fn, off = WC.Link.Unheard, sub = isSub }
 			if marked then chosen = #list end
 		end
-		for _, e in ipairs(WC.Link.Settings().catalog) do
-			local sameCli = e.cli == active.cli
-			local hasEfforts = e.efforts and #e.efforts > 0
-			if hasEfforts then
-				for _, model in ipairs(e.models) do
-					local marked = sameCli and model.id == active.model
-					if model.id ~= "" or marked then
-						local idx = #list + 1
-						local efforts = {}
-						for _, val in ipairs(e.efforts) do
-							efforts[#efforts + 1] = {
-								label = WC.Conversations.Effort(val),
-								marked = marked and val == (active.effort or ""),
-								preferred = val == "medium" or val == "high",
-								apply = function() atomicAgent(slot, e.cli, model.id, val) end,
-							}
-						end
-						addRow(e.label .. " · " .. model.short, marked, function()
-							openEfforts(efforts, function() draw(idx) end)
-						end, true)
-					end
+		local function add(e, model)
+			local choices, marked = {}, false
+			local function choice(id, effort, label, preferred)
+				local selected = e.cli == active.cli and id == active.model
+				marked = marked or selected
+				choices[#choices+1] = {
+					label = label, preferred = preferred,
+					marked = selected and (not effort or effort == (active.effort or "")),
+					apply = function() WC.Conversations.SetAgent(slot, e.cli, id, effort) end,
+				}
+			end
+			if model.variants then
+				for _, variant in ipairs(model.variants) do
+					choice(variant.id, nil, variant.label, variant.id == model.preferred)
 				end
 			else
-				-- Group suffix-encoded effort variants (e.g. "Neon Low" / "Neon High")
-				-- into one model row so every CLI shares the same 2-step Model -> Effort flow.
-				local groups, order = {}, {}
-				for _, model in ipairs(e.models) do
-					local marked = sameCli and model.id == active.model
-					if model.id ~= "" or marked then
-						local base, suf = model.short:match("^(.-)%s+(%a+)$")
-						if base and EFFORT_SUFFIX[suf] then
-							local g = groups[base]
-							if not g then
-								g = { base = base, variants = {} }
-								groups[base] = g
-								order[#order + 1] = g
-							end
-							g.variants[#g.variants + 1] = { model = model, label = suf, marked = marked }
-						else
-							order[#order + 1] = { single = model, marked = marked }
-						end
-					end
-				end
-				for _, item in ipairs(order) do
-					if item.variants and #item.variants > 1 then
-						local idx = #list + 1
-						local anyMarked, choices = false, {}
-						for _, v in ipairs(item.variants) do
-							if v.marked then anyMarked = true end
-							choices[#choices + 1] = {
-								label = v.label,
-								marked = v.marked,
-								preferred = v.label == "High",
-								apply = function() atomicAgent(slot, e.cli, v.model.id) end,
-							}
-						end
-						addRow(e.label .. " · " .. item.base, anyMarked, function()
-							openEfforts(choices, function() draw(idx) end)
-						end, true)
-					else
-						local m = item.single or item.variants[1].model
-						local marked = item.marked or (item.variants and item.variants[1].marked)
-						addRow(e.label .. " · " .. m.short, marked, function()
-							if not marked then atomicAgent(slot, e.cli, m.id) end
-						end, false)
-					end
+				for _, effort in ipairs(e.efforts) do
+					choice(model.id, effort, WC.Conversations.Effort(effort), effort == e.preferred)
 				end
 			end
+			local idx = #list + 1
+			addRow(e.label .. " · " .. model.short:gsub("|", "||"), marked or
+				(#choices == 0 and e.cli == active.cli and model.id == active.model), function()
+				if #choices > 0 then
+					openEfforts(choices, function() draw(idx) end)
+				elseif e.cli ~= active.cli or model.id ~= active.model then
+					WC.Conversations.SetAgent(slot, e.cli, model.id)
+				end
+			end, #choices > 0)
 		end
-		if not chosen then
-			addRow(WC.Conversations.ModelName(active), true, function() end, false)
+		for _, e in ipairs(WC.Link.Settings().catalog) do
+			for _, model in ipairs(e.models) do add(e, model) end
+			if e.cli == active.cli and not chosen then
+				add(e, { id = active.model, short = active.short or active.model })
+			end
 		end
 		show(list, frame.chatWell, frame, parent, selected and list[selected] and selected or chosen)
 		K.refresh = draw

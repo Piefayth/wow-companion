@@ -80,9 +80,10 @@ function WC.Conversations.ModelName(agent)
 	return name
 end
 
-function WC.Conversations.SetAgent(slot, field, value)
-	local key = "agent_" .. field .. "_" .. WC.Conversations.Wire(slot)
-	WowCompanion_Strip.Command("set " .. key .. (value ~= "" and " " .. value or ""), function(read)
+function WC.Conversations.SetAgent(slot, cli, model, effort)
+	local value = cli .. " " .. (model == "" and "-" or model)
+	if effort then value = value .. " " .. (effort == "" and "-" or effort) end
+	WowCompanion_Strip.Command("set agent_cli_" .. WC.Conversations.Wire(slot) .. " " .. value, function(read)
 		if not read then WC.Say(WC.Link.Unheard() or "The companion did not read the model change.") end
 	end)
 end

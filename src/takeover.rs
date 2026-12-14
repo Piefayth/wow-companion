@@ -72,8 +72,7 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
     {
         let companion = companion.clone();
         thread::Builder::new().name("commands".into()).spawn(move || {
-            let sessions = companion.clone();
-            watch_commands(&companion.addons, move |slot| sessions.session(slot), |key, slot, text| {
+            watch_commands(|slot| companion.begin(slot), |key, slot, text| {
                 companion.submit(Submission::Claim(key), slot, Sender::Player, text)
             })
         })?;

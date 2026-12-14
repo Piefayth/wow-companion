@@ -91,7 +91,10 @@ local function join(j, write)
 		K.first, K.seq = k, q
 		return false
 	end
-	if K.watch and K.first == k then return true end
+	-- Mail can announce the very next cursor while this batch is decoding.
+	-- Finishing it reaches that cursor with all partial assemblies intact.
+	local w = K.watch
+	if w and (K.first == k or w.last and k == w.last + 1 and q == w.seq + 1) then return true end
 	if k <= K.spent then S.Stop("spent") return false end
 	if not cancel() then S.Stop("sound") return false end
 	local resume = K.first ~= nil or k > 1

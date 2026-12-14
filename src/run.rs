@@ -4,22 +4,22 @@
 //! (src/takeover.rs) starts what serves the game and whose events become jobs
 //! (src/voice_events.rs).
 
-use std::{env, io, path::Path, sync::atomic::Ordering, thread};
+use std::{io, path::Path, sync::atomic::Ordering, thread};
 
 use wow_companion_settings::Settings;
 use wow_companion_voice as voice;
 
 use crate::{
     agent, companion::Companion, context, crash, heartbeat, lifecycle, logfile,
-    restart::{run_from_copy, watch_for_restart},
+    restart::run_from_copy,
     session, takeover, voice_events,
 };
 
 /// Options given on the command line, then the settings file's: the first of a
 /// key found counts.
-pub(crate) fn with_settings(given: &[String]) -> Vec<String> {
+pub(crate) fn with_settings(given: &[String], file: &Settings) -> Vec<String> {
     let mut all = given.to_vec();
-    all.extend(Settings::load().options());
+    all.extend(file.options());
     all
 }
 
@@ -27,7 +27,13 @@ pub(crate) fn with_settings(given: &[String]) -> Vec<String> {
 /// conversations with the agent. One talk button: a trigger held with it picks the
 /// conversation, and L1+R1 dictates into the chat box. With speech off
 /// (`speech=none`) the same companion runs on typed requests alone.
-pub(crate) fn run(addons: &Path, options: &[String]) -> io::Result<()> {
+pub(crate) fn run(args: &[String]) -> io::Result<()> {
+    let file = Settings::read()?;
+    let (addons, given) = match args.split_first() {
+        Some((path, rest)) => (Path::new(path), rest),
+        None => (Path::new(file.get("addons").ok_or_else(|| io::Error::other("no AddOns folder set"))?), &[][..]),
+    };
+    let options = &with_settings(given, &file);
     // one companion at a time (src/lifecycle.rs)
     lifecycle::refuse_second()?;
     // run from a copy, so `cargo build` can replace the real one while we run
@@ -68,29 +74,39 @@ pub(crate) fn run(addons: &Path, options: &[String]) -> io::Result<()> {
         main.model = chosen.to_string();
     }
     if agents {
-        let file = Settings::load();
         let choice = agent::engine::selection(&file, "main");
         println!("main agent: {} ({})", choice.cli, choice.model_or(&main.model).unwrap_or("default"));
-        if !main.thinking.is_empty() {
-            println!("thinking time: --model {}", main.thinking);
+        if let Some(model) = file.get("think_main") {
+            println!("thinking time: --model {model}");
         }
     } else {
         println!("agents off: dictation only, everything said goes to the chat box");
     }
     main.setup = agent::setup(addons);
+    voice::Roster::read(&file).publish();
     let companion = Companion::new(addons, main);
     let mut owner = None;
+    let mut early = None;
     let take_over = || {
         owner = Some(lifecycle::hold()?);
+        let lifetime = match lifecycle::Lifetime::acquire() {
+            Ok(life) => life,
+            Err(reason) => {
+                early = Some(reason);
+                voice::SHUTDOWN.store(true, Ordering::SeqCst);
+                return Ok(());
+            }
+        };
         takeover::take_over(&companion, agents)?;
-        lifecycle::watch(addons);
-        let args = env::args().skip(1).collect();
-        thread::Builder::new().name("restart".into()).spawn(move || watch_for_restart(args))?;
+        lifecycle::watch(addons, lifetime);
         Ok(())
     };
-    voice::listen(options, take_over, |event| voice_events::on(&companion, agents, event))?;
-    // a restart closed the voice loop; the restart thread starts the next copy and
-    // exits this process, so do not let main return and end it first
+    voice::listen(options, take_over, |slot| voice_events::released(slot, agents), |event| voice_events::on(&companion, agents, event))?;
+    if let Some(reason) = early {
+        lifecycle::exited(reason);
+        return Ok(());
+    }
+    // The lifecycle thread records its exit after the microphone closes.
     if voice::SHUTDOWN.load(Ordering::SeqCst) {
         loop {
             thread::park();

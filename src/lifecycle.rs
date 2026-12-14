@@ -75,9 +75,6 @@ pub(crate) fn hold() -> io::Result<platform::Lock> {
         Ok(())
     })?;
     wow_companion_settings::replace_file(pid_file()?, std::process::id().to_string())?;
-    if flag.is_none() {
-        let _ = fs::remove_file(stop_request()?);
-    }
     Ok(lock)
 }
 
@@ -111,7 +108,7 @@ pub(crate) fn idle() -> bool {
 /// an agent, the agents still working left to the next companion, what is
 /// queued for the game sent, and nothing sent after; then the mic closed
 /// properly.
-pub(crate) fn wind_down() {
+fn wind_down() {
     voice::DEAF.store(true, Ordering::SeqCst);
     while !idle() {
         thread::sleep(Duration::from_millis(100));
@@ -144,31 +141,62 @@ pub(crate) fn stop() -> io::Result<()> {
         let _ = fs::remove_file(stop_request()?);
         return Ok(());
     }
-    if watcher {
-        fs::write(file("quit.request")?, "")?;
-    }
-    if running() {
-        fs::write(stop_request()?, "")?;
-        println!("asked the companion to stop once speech has been gathered");
-    }
+    fs::write(stop_request()?, "")?;
+    println!("asked the companion to stop once speech has been gathered");
     let since = Instant::now();
     while (running() || platform::lock_exists(platform::WATCHER_LOCK)) && since.elapsed() < Duration::from_secs(600) {
         thread::sleep(Duration::from_millis(250));
     }
-    if running() {
+    if running() || platform::lock_exists(platform::WATCHER_LOCK) {
         return Err(io::Error::other("still running after 10 minutes"));
     }
+    let _ = fs::remove_file(stop_request()?);
     println!("stopped");
     Ok(())
 }
 
-/// The companion's own watchers: a stop asked for, the game closing (when the
-/// watcher started it), a pause, two clients.
-pub(crate) fn watch(addons: &Path) {
-    let watched = env::var_os(WATCHED).is_some();
+/// A watched copy inherits the exact game lifetime, even across a handover.
+pub(crate) struct Lifetime(Option<platform::Process>);
+
+impl Lifetime {
+    pub(crate) fn acquire() -> Result<Self, &'static str> {
+        let id = env::var(WATCHED);
+        let life = Self::from_identity(match id {
+            Ok(ref value) => Some(value),
+            Err(env::VarError::NotPresent) => None,
+            Err(_) => return Err("game closed"),
+        })?;
+        if let Some(reason) = life.exit() { return Err(reason) }
+        Ok(life)
+    }
+
+    pub(crate) fn from_identity(id: Option<&str>) -> Result<Self, &'static str> {
+        let Some(id) = id else { return Ok(Self(None)) };
+        let (pid, start) = id.split_once(':').ok_or("game closed")?;
+        let process = platform::Process::open(pid.parse().map_err(|_| "game closed")?)
+            .filter(|p| Some(p.started()) == start.parse().ok() && p.running()).ok_or("game closed")?;
+        Ok(Self(Some(process)))
+    }
+
+    pub(crate) fn exit(&self) -> Option<&'static str> {
+        if stop_request().is_ok_and(|p| p.exists()) { Some("stopped") }
+        else if self.0.as_ref().is_some_and(|p| !p.running()) { Some("game closed") }
+        else { None }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn watched_lifetime_checks_creation_time_at_acquisition() {
+    let me = platform::Process::open(std::process::id()).unwrap();
+    assert!(Lifetime::from_identity(None).is_ok());
+    assert!(Lifetime::from_identity(Some(&format!("{}:{}", me.pid, me.started()))).is_ok());
+    assert!(Lifetime::from_identity(Some(&format!("{}:{}", me.pid, me.started()+1))).is_err());
+}
+
+pub(crate) fn watch(addons: &Path, lifetime: Lifetime) {
     let addons = addons.to_path_buf();
     thread::spawn(move || {
-        let mut game_seen = false;
         let mut told_clients = false;
         let mut last_clients_check = Instant::now() - Duration::from_secs(60);
         loop {
@@ -177,10 +205,8 @@ pub(crate) fn watch(addons: &Path) {
             if voice::PAUSED.swap(paused, Ordering::SeqCst) != paused {
                 println!("{}", if paused { "paused: the talk button does nothing until resumed" } else { "listening again" });
             }
-            if stop_request().map(|path| path.exists()).unwrap_or(false) && idle() {
-                let _ = fs::remove_file(stop_request().unwrap_or_default());
-                leave("stopped");
-            }
+            if let Some(reason) = lifetime.exit() { leave(reason); }
+            if idle() && crate::restart::replace(&lifetime) { leave("handover"); }
             if last_clients_check.elapsed() < Duration::from_secs(5) {
                 continue;
             }
@@ -195,14 +221,6 @@ pub(crate) fn watch(addons: &Path) {
                 let _ = post(&addons, crate::message::Line::new("", "error", &text));
             } else if clients <= 1 {
                 told_clients = false;
-            }
-            if !watched {
-                continue;
-            }
-            if game::running() {
-                game_seen = true;
-            } else if game_seen && idle() {
-                leave("game closed");
             }
         }
     });

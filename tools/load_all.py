@@ -849,20 +849,22 @@ def again(lua, addons, tick, only, snapshot):
         if not lua.globals().LOADED[name]:
             lua.globals().LOADADDON(name)
     link = open(os.path.join(luagame.ROOT, "addon", "WowCompanion_Link", "Link.lua"), encoding="utf-8").read()
-    lua.execute(re.search(r"(?s)-- dev_load >>>.*?\n(.*?)-- <<< dev_load", link).group(1) + "\nDEV_LOAD_AGAIN = devLoad")
-    again_ = lua.eval("""function(path, text)
-        local said, send = nil, WowCompanion_Strip.Send
-        WowCompanion_Strip.Send = function(t) said = t end
+    lua.execute(re.search(r"(?s)-- dev_load >>>.*?\n(.*?)-- <<< dev_load", link).group(1) + "\nDEV_LOAD_AGAIN = runFile")
+    again_ = lua.eval(r"""function(path, text)
+        local fn, problem = loadstring(text, "@Interface\\AddOns\\" .. path:gsub("/", "\\"))
+        if not fn then return "x1 " .. tostring(problem) end
+        local errors = ScriptErrorsFrame and ScriptErrorsFrame.errorData or {}
+        local from = #errors
         -- The calls made by this check are not gameplay timing samples. Leave the accumulated
         -- measurements in place so losing them is still observable.
         local perf = WC.Perf
         local measure = perf and perf.Call
         local function call(_, fn, ...) return pcall(fn, ...) end
         if measure then perf.Call = call end
-        local ok, err = pcall(DEV_LOAD_AGAIN, { files = { { path = path, text = text } }, key = "again", due = math.huge })
+        local ok, err = pcall(DEV_LOAD_AGAIN, fn, path:match("^[^/]+"))
         if measure and perf.Call == call then perf.Call = measure end
-        WowCompanion_Strip.Send = send
-        return ok and said or ("x1 " .. tostring(err))
+        if not ok then return "x1 " .. tostring(err) end
+        if #errors > from then return "x1 " .. tostring(errors[from+1].message) end
     end
 """)
     lua.execute(DEVCHECK)

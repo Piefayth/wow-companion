@@ -137,10 +137,10 @@ impl View {
             && self.preview.len() <= PREVIEW
     }
 
-    fn header(&self, kind: u8, revision: u32) -> Vec<u8> {
+    fn header(&self, kind: u8, round: u32, revision: u32) -> Vec<u8> {
         let mut dst = vec![kind, self.conv];
         dst.extend(self.lead_job.to_be_bytes());
-        for n in [self.attempt, self.round, revision] {
+        for n in [self.attempt, round, revision] {
             dst.extend(n.to_be_bytes());
         }
         dst
@@ -154,7 +154,7 @@ impl View {
     }
 
     pub fn activity(&self) -> Vec<u8> {
-        let mut dst = self.header(0, self.revision);
+        let mut dst = self.header(0, self.round, self.revision);
         dst.extend([self.phase, self.tool, self.tool_event]);
         dst.extend(self.active_tools.to_be_bytes());
         dst.extend(self.active_helpers.to_be_bytes());
@@ -175,8 +175,9 @@ impl View {
 
     // Offset zero replaces the draft, including a zero-length reset.
     pub fn chat(&self, offset: usize) -> (Vec<u8>, usize) {
+        let offset = if offset >= self.preview.len() { 0 } else { offset };
         let end = self.preview.floor_char_boundary((offset + CHUNK).min(self.preview.len()));
-        let mut dst = self.header(1, self.revision);
+        let mut dst = self.header(1, self.round, self.revision);
         dst.push(self.omitted as u8);
         for n in [offset, self.preview.len(), end - offset] {
             dst.extend((n as u16).to_be_bytes());
@@ -185,8 +186,8 @@ impl View {
         (dst, end)
     }
 
-    pub fn panel(&self, revision: u32, bytes: &[u8], index: usize) -> Vec<u8> {
-        let mut dst = self.header(2, revision);
+    pub fn panel(&self, round: u32, revision: u32, bytes: &[u8], index: usize) -> Vec<u8> {
+        let mut dst = self.header(2, round, revision);
         let end = ((index + 1) * CHUNK).min(bytes.len());
         let data = &bytes[index * CHUNK..end];
         dst.extend([bytes.is_empty() as u8, index as u8, bytes.len().div_ceil(CHUNK).max(1) as u8]);

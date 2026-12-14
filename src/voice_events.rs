@@ -19,6 +19,15 @@ use crate::{
 /// long enough to slip off the button and back on, short enough not to be felt.
 const GATHER: Duration = Duration::from_millis(500);
 
+pub(crate) fn released(slot: Slot, agents: bool) -> u64 {
+    let slot = if agents { slot } else { Slot::DICTATION };
+    let (job, new) = jobs::hear(slot.key(), slot != Slot::DICTATION);
+    if new {
+        let _ = deliver(Out::Now(Msg::new("heard").int("job", job).text("slot", slot.key()).text("state", State::Hearing.name())));
+    }
+    job
+}
+
 pub(crate) fn on(companion: &Companion, agents: bool, event: Event) -> io::Result<()> {
     let dictation = Slot::DICTATION.key();
     // dictation only: every clip is dictation's (its words to the chat box,
@@ -27,30 +36,20 @@ pub(crate) fn on(companion: &Companion, agents: bool, event: Event) -> io::Resul
     match event {
         // the voice loop's own news (a reconnected headset), for the window
         Event::Notice(text) => deliver(Out::Line(Line::new("", "error", text))),
-        // The clip is a job from the moment it is let go (src/jobs.rs): a cancel
-        // pressed while it is heard ends that job, and its words are dropped when
-        // they come back. A new clip's job is named to the game at once (its
-        // hearing line carries the id). A clip let go while another of its
-        // conversation is still being gathered joins it; dictation's never join,
-        // each is sent as it comes back.
-        Event::Released(slot) => match jobs::hear(slot.key(), slot != Slot::DICTATION) {
-            (id, true) => deliver(Out::Now(Msg::new("heard").int("job", id).text("slot", slot.key()).text("state", State::Hearing.name()))),
-            (_, false) => Ok(()),
-        },
         // dictation's clip came back empty: its job ends, said as dictation's
         // own notice (it is no conversation's), named so its wait ends
-        Event::Empty(Slot::DICTATION, why) => {
+        Event::Empty(job, Slot::DICTATION, why) => {
             let mut notice = Msg::new("notice").text("text", why);
-            if let Some(job) = jobs::empty(dictation) {
+            if let Some(job) = jobs::empty(job, dictation) {
                 notice = notice.int("job", job).text("slot", dictation).text("state", State::Failed.name());
             }
             deliver(Out::Now(notice))
         }
         // a clip that came back empty: its notice goes to the conversation it
         // was for, and ends the job its release made, so "hearing you" ends too
-        Event::Empty(slot, why) => {
+        Event::Empty(job, slot, why) => {
             let mut line = Line::new(slot.key(), "error", why);
-            if let Some(job) = jobs::empty(slot.key()) {
+            if let Some(job) = jobs::empty(job, slot.key()) {
                 line = line.job(job, State::Failed);
             }
             deliver(Out::Line(line))
@@ -63,21 +62,21 @@ pub(crate) fn on(companion: &Companion, agents: bool, event: Event) -> io::Resul
         // L1+R1: dictation, no agent. Sent at once (no gathering): the words
         // go into the chat box (or wait for it) as said, on the channel picked
         // on the chat wheel (the addon adds it)
-        Event::Words(Slot::DICTATION, text) => {
+        Event::Words(job, Slot::DICTATION, text) => {
             // its clip's job ends answered with the message that carries the words
-            let Some((job, _)) = jobs::words(dictation, text) else {
+            let Some((job, _)) = jobs::words(job, dictation, text) else {
                 println!("  dropped: dictation cancelled while being heard");
                 return Ok(());
             };
             deliver(Out::Dictation { job, words: text.to_owned() })
         }
-        Event::Words(slot, text) => {
+        Event::Words(job, slot, text) => {
             let slot = slot.key();
             // Gathered, not sent at once: the player often lets go before they
             // are finished, and a second press within GATHER of the last clip
             // adds to the same request instead of starting another. The job
             // collects the words (src/jobs.rs).
-            let Some((job, first)) = jobs::words(slot, text) else {
+            let Some((job, first)) = jobs::words(job, slot, text) else {
                 println!("  dropped: cancelled while being heard");
                 return Ok(());
             };

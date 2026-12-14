@@ -14,7 +14,8 @@ impl Engine for Codex {
     fn catalog(&self) -> super::Catalog {
         super::Catalog {
             cli: "codex", label: "Codex", icon: "Model-OpenAI-1",
-            models: &[("", "Default", 0), ("gpt-6.3-astra", "Astra 6.3", 0), ("gpt-6.2-astra", "Astra 6.2", 0)],
+            models: &[("", "Default"), ("gpt-6.3-astra", "Astra 6.3"), ("gpt-6.2-astra", "Astra 6.2")],
+            variants: &[],
             efforts: &["low", "medium", "high"], default_effort: None,
         }
     }
@@ -608,7 +609,7 @@ mod tests {
     #[test]
     fn panel_is_nullable_in_the_strict_schema() {
         let schema = reply_schema();
-        assert_eq!(schema["required"], json!(["fresh","look","panel","say","steps"]));
+        assert_eq!(schema["required"], json!(["followups","fresh","look","panel","say","steps"]));
         assert_eq!(schema["properties"]["panel"], json!({"anyOf":[{"$ref":"#/$defs/page"},{"type":"null"}]}));
         for (name, layouts) in [("page", 3), ("view", 2)] {
             let branches = schema["$defs"][name]["anyOf"].as_array().unwrap();
@@ -869,7 +870,7 @@ require('readline').createInterface({input:process.stdin}).on('line', line => {
             }, || false).unwrap().unwrap();
             assert_eq!(labels, ["Editing Atlas/Map.lua", "failed"]);
             assert_eq!(answer.say, "hello");
-            ledger::accept(Line::new("r1", "claude", "hello"), job, &[], false, None).unwrap().unwrap();
+            ledger::accept(Line::new("r1", "claude", "hello"), job, &[], false, None, None).unwrap().unwrap();
             crate::runs::finished(job);
         }
         println!("slot completed");

@@ -58,6 +58,7 @@ impl Launch {
 }
 
 pub(crate) enum Work {
+    Reset(String),
     Resume(u64),
     Launch { lead: u64, jobs: Vec<u64>, said: String, think: Option<String> },
 }
@@ -83,7 +84,7 @@ pub(crate) struct Book {
     /// Accepted module revisions still to be written to the player's files.
     modules: BTreeMap<String, Option<String>>,
     /// An accepted reset must finish on its recorded engine before this slot runs again.
-    resets: BTreeMap<String, String>,
+    resets: BTreeMap<String, BTreeSet<String>>,
     /// Promised live actions awaiting a receipt or a final explanation.
     actions: BTreeSet<(String, u64)>,
     /// The next number per conversation.
@@ -186,11 +187,19 @@ impl Book {
         self.number(line)
     }
 
-    /// One owner per conversation. A surviving round always precedes its queue.
+    fn reset(&mut self, slot: &str, engine: &str) {
+        self.resets.entry(slot.into()).or_default().insert(engine.into());
+        self.withdrawn.remove(slot);
+        if slot.is_empty() { self.look = None; }
+    }
+
     fn begin(&mut self, slot: &str) -> io::Result<Option<Work>> {
+        if let Some((lead, _)) = self.leader(slot) { return Ok(Some(Work::Resume(lead))) }
+        if let Some(engine) = self.resets.get(slot).and_then(|s| s.first()) {
+            return Ok(Some(Work::Reset(engine.clone())));
+        }
         let interrupted = self.leaders.contains_key(slot);
         let lead = if let Some(launch) = self.leaders.get_mut(slot) {
-            if !launch.interrupted { return Ok(Some(Work::Resume(launch.lead))) }
             launch.attempt = launch.attempt.checked_add(1).ok_or_else(|| io::Error::other("launch attempts exhausted"))?;
             launch.interrupted = false;
             launch.last = (0, 0);
@@ -602,18 +611,18 @@ impl Store {
         Ok(effect)
     }
 
-    fn accept(&mut self, line: Line, lead: u64, edits: &[(String, Option<String>)], look: Option<Option<u128>>, reset: Option<&str>) -> io::Result<Option<Line>> {
+    fn accept(&mut self, line: Line, lead: u64, edits: &[(String, Option<String>)], look: Option<Option<u128>>, reset: Option<&str>, receipt: Option<(u32, &[u64])>) -> io::Result<Option<Line>> {
         let mut next = self.book.clone();
+        if let Some((attempt, ids)) = receipt { next.join(&line.slot, lead, attempt, ids); }
         let Some(numbered) = next.finish(line, lead, State::Answered) else { return Ok(None) };
         for (name, code) in edits {
             if !crate::modules::valid_name(name) { return Err(io::Error::other(format!("{name:?} is not a module name"))); }
             next.modules.insert(name.clone(), code.clone());
         }
         if let Some(engine) = reset {
-            next.resets.insert(numbered.slot.clone(), engine.into());
-            next.withdrawn.remove(&numbered.slot);
+            next.reset(&numbered.slot, engine);
         }
-        if numbered.slot.is_empty() && !next.jobs.iter().any(|(_, slot, state)| slot.is_empty() && *state == State::Queued) {
+        if numbered.slot.is_empty() && !next.resets.contains_key("") && !next.jobs.iter().any(|(_, slot, state)| slot.is_empty() && *state == State::Queued) {
             next.look = look.map(|since| Look { since, reply: numbered.n });
         }
         self.commit(next)?;
@@ -697,8 +706,11 @@ pub(crate) fn with_owner<T>(slot: &str, id: u64, f: impl FnOnce(RunOwner) -> io:
 
 pub(crate) fn active(run: &crate::runs::Run) -> bool {
     let Some(attempt) = run.attempt() else { return false };
-    LEDGER.lock().unwrap_or_else(|p| p.into_inner()).as_ref()
-        .is_some_and(|store| store.book.leader(&run.slot) == Some((run.job, attempt)))
+    leader(&run.slot) == Some((run.job, attempt))
+}
+
+pub(crate) fn leader(slot: &str) -> Option<(u64, u32)> {
+    LEDGER.lock().unwrap_or_else(|p| p.into_inner()).as_ref()?.book.leader(slot)
 }
 
 pub(crate) fn state(slot: &str, id: u64) -> Vec<(u64, String, State)> {
@@ -707,10 +719,6 @@ pub(crate) fn state(slot: &str, id: u64) -> Vec<(u64, String, State)> {
 
 pub(crate) fn busy(slot: &str) -> bool {
     jobs::hearing(slot) || with_store(|store| Ok(store.book.jobs.iter().any(|(_, key, state)| key == slot && !state.ended()))).unwrap_or(false)
-}
-
-pub(crate) fn join(slot: &str, lead: u64, attempt: u32, ids: &[u64]) -> io::Result<bool> {
-    with_store(|store| store.change(|book| book.join(slot, lead, attempt, ids)))
 }
 
 pub(crate) fn interrupt(slot: &str, req: u64) -> io::Result<bool> {
@@ -747,15 +755,22 @@ pub(crate) fn dictate(job: u64) -> io::Result<bool> {
     Ok(true)
 }
 
-pub(crate) fn accept(line: Line, lead: u64, edits: &[(String, Option<String>)], look: bool, reset: Option<&str>) -> io::Result<Option<Line>> {
+pub(crate) fn accept(line: Line, lead: u64, edits: &[(String, Option<String>)], look: bool, reset: Option<&str>, receipt: Option<(u32, &[u64])>) -> io::Result<Option<Line>> {
     let look = look.then(|| crate::session::current().map(|s| s.began));
-    with_store(|store| store.accept(line, lead, edits, look, reset))
+    with_store(|store| store.accept(line, lead, edits, look, reset, receipt))
 }
 
-pub(crate) fn apply_reset(slot: &str, reset: impl FnOnce(&str) -> io::Result<()>) -> io::Result<bool> {
-    let Some(engine) = with_store(|store| Ok(store.book.resets.get(slot).cloned()))? else { return Ok(false) };
-    reset(&engine)?;
-    with_store(|store| store.change(|book| book.resets.remove(slot).is_some()))
+pub(crate) fn reset(slot: &str, engine: &str) -> io::Result<()> {
+    with_store(|store| store.change(|book| book.reset(slot, engine)))
+}
+
+pub(crate) fn reset_done(slot: &str, engine: &str) -> io::Result<()> {
+    with_store(|store| store.change(|book| {
+        if let Some(pending) = book.resets.get_mut(slot) {
+            pending.remove(engine);
+            if pending.is_empty() { book.resets.remove(slot); }
+        }
+    }))
 }
 
 pub(crate) fn fail(lead: u64, quota: bool) -> io::Result<Option<Line>> {
@@ -775,10 +790,6 @@ pub(crate) fn submit(submission: Submission, slot: &str, from: jobs::Sender, wor
         if let Some(line) = line { (store.outlet.numbered)(line); }
         Ok(id)
     })
-}
-
-pub(crate) fn forget_look() -> io::Result<()> {
-    with_store(|store| store.change(|book| book.look = None))
 }
 
 pub(crate) fn resume_look(words: &str) -> io::Result<Option<u64>> {
@@ -916,7 +927,7 @@ mod tests {
         let (send, receive) = std::sync::mpsc::channel();
         let pad = std::thread::spawn(move || {
             let (id, _) = jobs::hear("pad", true);
-            assert_eq!(jobs::words("pad", "hello"), Some((id, true)));
+            assert_eq!(jobs::words(id, "pad", "hello"), Some((id, true)));
             assert_eq!(jobs::release(id, "pad").as_deref(), Some("hello"));
             send.send(()).unwrap();
         });
@@ -961,7 +972,7 @@ mod tests {
         store.change(|b| b.cancel("l2", job)).unwrap();
         assert_eq!(RETIRED.load(SeqCst), job);
         store.book = load(&store.ledger).unwrap().unwrap();
-        assert!(store.accept(Line::new("l2", "claude", "late"), job, &[], None, None).unwrap().is_none());
+        assert!(store.accept(Line::new("l2", "claude", "late"), job, &[], None, None, None).unwrap().is_none());
         assert_eq!(store.book.state(job, "l2"), Some(State::Cancelled));
         assert_eq!(store.book.lines.len(), 1);
         fs::remove_dir_all(root).unwrap();
@@ -990,6 +1001,23 @@ mod tests {
     }
 
     #[test]
+    fn reset_waits_for_the_active_turn_and_precedes_the_next_launch() {
+        let mut b = Book::default();
+        b.queue(1, "", jobs::Sender::Player, "now", None);
+        b.begin("").unwrap();
+        b.queue(2, "", jobs::Sender::Player, "next", None);
+        b.look = Some(Look { since: None, reply: 1 });
+        b.reset("", "first");
+        b.reset("", "second");
+        assert!(b.look.is_none());
+        let mut b: Book = serde_json::from_slice(&serde_json::to_vec(&b).unwrap()).unwrap();
+        assert!(matches!(b.begin("").unwrap(), Some(Work::Resume(1))));
+        b.finish(Line::new("", "claude", "done"), 1, State::Answered).unwrap();
+        assert!(matches!(b.begin("").unwrap(), Some(Work::Reset(e)) if e == "first"));
+        assert!(b.resets[""].contains("second"));
+    }
+
+    #[test]
     fn pickup_is_scoped_ordered_and_survives_handover() {
         let mut book = Book::default();
         let player = jobs::Sender::Player;
@@ -1002,6 +1030,9 @@ mod tests {
         book.queue(6, "", player, "later", None);
         let ids = |b: &Book| b.followups("", 1, 1).into_iter().map(|x| x.0).collect::<Vec<_>>();
         assert_eq!(ids(&book), [3,4]);
+        let mut unacknowledged = book.clone();
+        unacknowledged.finish(Line::new("", "claude", "alone"), 1, State::Answered).unwrap();
+        for id in [3, 4] { assert_eq!(unacknowledged.state(id, ""), Some(State::Queued)); }
         for (slot, lead, attempt, offered) in [
             ("l1",1,1,vec![2]), ("",1,2,vec![3]), ("",2,1,vec![3]), ("",1,1,vec![4]),
             ("",1,1,vec![3,4,5]), ("",1,1,vec![]),
@@ -1117,18 +1148,18 @@ mod tests {
         let edit = [("Example".into(), Some("return 1".into()))];
         let state = |s| vec![(42, "l2".into(), s)];
         store.book.jobs = state(State::Cancelled);
-        assert!(store.accept(answer(), 42, &edit, None, Some("claude")).unwrap().is_none());
+        assert!(store.accept(answer(), 42, &edit, None, Some("claude"), None).unwrap().is_none());
         store.book.jobs = state(State::Running);
         store.book.leaders.insert("l2".into(), Launch::first(42));
         let before = store.book.clone();
-        assert!(store.accept(answer(), 42, &edit, None, Some("claude")).is_err());
+        assert!(store.accept(answer(), 42, &edit, None, Some("claude"), None).is_err());
         assert_eq!(store.book, before);
         fs::create_dir(&root).unwrap();
-        let reply = store.accept(answer(), 42, &edit, None, Some("claude")).unwrap().unwrap();
+        let reply = store.accept(answer(), 42, &edit, None, Some("claude"), None).unwrap().unwrap();
         let book = load(&store.ledger).unwrap().unwrap();
         assert_eq!(book.jobs, state(State::Answered));
         assert_eq!(book.lines, vec![reply]);
-        assert_eq!(book.resets["l2"], "claude");
+        assert!(book.resets["l2"].contains("claude"));
         assert_eq!(book.modules["Example"].as_deref(), Some("return 1"));
         fs::remove_dir_all(root).unwrap();
     }
@@ -1143,11 +1174,11 @@ mod tests {
         let state = |state| vec![(1, String::new(), state)];
         let wait = Some(Look { since: Some(10), reply: 1 });
         store.book.jobs = state(State::Cancelled);
-        assert!(store.accept(answer(), 1, &[], Some(Some(10)), None).unwrap().is_none());
+        assert!(store.accept(answer(), 1, &[], Some(Some(10)), None, None).unwrap().is_none());
         assert!(store.book.look.is_none());
         store.book.jobs = state(State::Running);
         store.book.leaders.insert(String::new(), Launch::first(1));
-        store.accept(answer(), 1, &[], Some(Some(10)), None).unwrap().unwrap();
+        store.accept(answer(), 1, &[], Some(Some(10)), None, None).unwrap().unwrap();
         let reopen = |path: &Path| load(path).unwrap().unwrap();
         let waiting = reopen(&store.ledger);
         assert_eq!(waiting.look, wait);

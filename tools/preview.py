@@ -38,7 +38,7 @@ OPEN_S = 0.3  # from the window's open to its tab (the window is shown by its st
 def run(*args):
     exe = os.environ.get("WOW_COMPANION_EXE") or game.companion()
     out = subprocess.run([exe, *args], capture_output=True, text=True, encoding="utf-8")
-    return out.returncode, (out.stdout + out.stderr).strip()
+    return out.returncode, (out.stdout + out.stderr.removeprefix("error: ")).strip()
 
 
 def send(lua, seconds):
@@ -276,12 +276,12 @@ def main(argv=None, *, after_shot=None):
         if not owner.startswith("OWNER "):
             sys.exit("could not read the game's preview owner: " + owner)
         try:
+            # A previous holder's last send can arrive after our read. Only
+            # the process holding game_lock can claim the new revision.
             while True:
                 code, reply = run("dev-load", ROOT, "--preview", run_id, owner[6:], str(LEASE_S))
-                if code or not reply.startswith("OWNER "):
+                if not reply.startswith("OWNER "):
                     break
-                # A killed predecessor's pending load arrived after our read.
-                # Only this process still holds the lock and can retry.
                 owner = reply
             if code or reply.partition("\n")[0].partition(" ")[0] != "PREVIEW":
                 sys.exit("nothing shown: " + reply)

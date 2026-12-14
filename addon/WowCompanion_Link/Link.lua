@@ -250,12 +250,8 @@ end
 -- fields (and metatable), and the new one, which the file's own functions hold, reads and writes
 -- through to it; so whatever took the old (`local S = WC.Style`) sees the new code. A function another
 -- file took into a local at its load stays the old one; what the file kept is its own (WC.Kept, Engine.lua). Refused in a fight or a restriction of the
--- game's (WC.Held), and run never past its due (the PC stopped waiting); a file of an addon the game
--- has not loaded is skipped. Answered on the strip under its key: "LOADED <files run>", then a line
--- for each file skipped ("SKIPPED <file>: why") and each error the run raised ("x<count> <error>",
--- as the game's error window counts them); or "BUSY <why>". A preview matches the
--- owner read under the PC lock, carries both file versions and answers PREVIEW.
--- OWNER asks the current lock holder to retry a claim overtaken by an earlier write.
+-- game's (WC.Held). Every batch compares its predecessor and build, compiles
+-- both directions, and arms rollback before executing any replacement.
 local PRIVATE = setmetatable({}, {
 	__index = function() error("this file reads its addon's private table, which the game hands only to the addon's own load", 2) end,
 	__newindex = function() error("this file writes its addon's private table, which the game hands only to the addon's own load", 2) end,
@@ -448,26 +444,28 @@ end
 -- chunks here, armed before the first changed chunk or window action runs.
 local function beginPreview(inbox, back)
 	local old = WCPreview
-	if inbox.build ~= WowCompanion_Build then return nil, "the running game has not loaded the installed build" end
 	if old and old.restore then old.restore() end
 	if WCPreview and WCPreview.incomplete then return nil, WCPreview.result end
-	local available = WC.Link and WC.Link.PreviewWindow
-	if not available then return nil, "the Companion window addon is not loaded" end
-	local ok, window, why = pcall(available)
-	if not ok then return nil, tostring(window) end
-	if not window then return nil, why or "window unavailable" end
-	local ok, restoreWindow, overlayParent = pcall(watchWindow, window)
-	if not ok then return nil, "could not inspect the installed window: " .. tostring(restoreWindow) end
+	local available, restoreWindow, overlayParent
+	if not inbox.holder then
+		available = WC.Link and WC.Link.PreviewWindow
+		if not available then return nil, "the Companion window addon is not loaded" end
+		local ok, window, why = pcall(available)
+		if not ok then return nil, tostring(window) end
+		if not window then return nil, why or "window unavailable" end
+		ok, restoreWindow, overlayParent = pcall(watchWindow, window)
+		if not ok then return nil, "could not inspect the installed window: " .. tostring(restoreWindow) end
+	end
 	local errors = ScriptErrorsFrame and ScriptErrorsFrame.errorData or {}
 	local from = #errors
-	local P = { id = inbox.preview, available = available }
+	local P = { id = inbox.preview, available = available, holder = inbox.holder, build = inbox.build }
 	if WCPreview and WCPreview.result and WCPreview.result:match("^RESTORE UNVERIFIED") then
 		P.previousResult = WCPreview.result
 	end
 	local seconds = inbox.lease
-	local undo, deadline, closing = {}, GetTime() + seconds, false
+	local undo, deadline, closing = {}, seconds and GetTime() + seconds, false
 	function P.Undo(fn) undo[#undo + 1] = fn end
-	function P.active() return WCPreview == P and not closing and GetTime() < deadline end
+	function P.active() return WCPreview == P and not closing and (not deadline or GetTime() < deadline) end
 	function P.overlayParent()
 		assert(P.active() and not WC.Held(), "preview unavailable")
 		return overlayParent()
@@ -503,7 +501,7 @@ local function beginPreview(inbox, back)
 		local rollbackFrom = #errors
 		for i = #undo, 1, -1 do perform(undo[i]) end
 		local verify
-		perform(function() verify = restoreWindow(perform, uncertain) end)
+		if restoreWindow then perform(function() verify = restoreWindow(perform, uncertain) end) end
 		for _, fn in ipairs(back) do perform(fn) end
 		if verify then perform(verify) end
 		if #errors > rollbackFrom then incomplete("The game reported a Lua error during restore.") end
@@ -511,11 +509,11 @@ local function beginPreview(inbox, back)
 			result[#result + 1] = ("x%s %s"):format(tostring(errors[i].count), tostring(errors[i].message):sub(1, 600))
 		end
 		local said = table.concat(result, "\n"):sub(1, 6000)
-		WCPreview = { id = P.id, result = said, incomplete = blocked }
+		WCPreview = { id = P.holder and ("restored-" .. P.id) or P.id, result = said, incomplete = blocked }
 		return said
 	end
 	function P.renew(minimum)
-		if not P.active() or (P.owns and not P.owns()) then return false end
+		if not seconds or not P.active() or (P.owns and not P.owns()) then return false end
 		deadline = GetTime() + math.max(seconds, minimum or 0)
 		return true
 	end
@@ -525,68 +523,74 @@ local function beginPreview(inbox, back)
 		if left > 0 then C_Timer.After(left, expire) else P.restore() end
 	end
 	WCPreview = P
-	C_Timer.After(seconds, expire)
+	if seconds then C_Timer.After(seconds, expire) end
 	return P
 end
 local function devLoad(inbox)
-	if time() > (tonumber(inbox.due) or 0) then return "dev_load: past its due, nothing run" end
+	if time() >= (tonumber(inbox.due) or 0) then return "dev_load: past its due, nothing run" end
 	local function answer(text)
 		WowCompanion_Strip.Send(("WCREQ %s\n%s"):format(tostring(inbox.key), text):sub(1, 6000), 8)
 		return text
 	end
 	if inbox.owner then
 		local P = WCPreview
-		if not P or P.id ~= inbox.owner then return answer("no matching preview") end
+		if not P or P.holder or P.id ~= inbox.owner then return answer("no matching preview") end
 		if inbox.release then return answer(P.result or P.restore()) end
 		return answer(P.renew and P.renew() and "RENEWED" or "preview inactive")
 	end
 	local why = WC.Held()
 	if why then return answer("BUSY " .. why) end
-	local back, preview = {}, nil
-	if inbox.preview then
-		local owner = previewOwner()
-		if inbox.previous ~= owner then return answer("OWNER " .. owner) end
-		preview, why = beginPreview(inbox, back)
-		if not preview then return answer("BUSY " .. why) end
-	elseif WCPreview and WCPreview.restore then
-		return answer("BUSY a preview owns the live addon files")
+	if not inbox.previous or inbox.previous ~= previewOwner() then return answer("OWNER " .. previewOwner()) end
+	if not inbox.build or inbox.build ~= WowCompanion_Build then return answer("BUSY the running game has not loaded the installed build") end
+	local current = WCPreview
+	if current and current.restore and (inbox.holder ~= current.holder or current.build ~= inbox.build) then
+		return answer("BUSY another owner holds the live addon files")
 	end
-	local errors = ScriptErrorsFrame and ScriptErrorsFrame.errorData or {}
-	local from = #errors
-	local out, ran = {}, {}
-	local remember, exports
-	if preview and #inbox.changes > 0 then remember, exports = watchExports() end
-	for _, file in ipairs(inbox.changes or inbox.files or {}) do
+	if inbox.restore then
+		if not inbox.holder or not current or not current.restore then return answer("BUSY no matching edit") end
+		return answer(current.restore())
+	end
+	if not inbox.preview or inbox.preview == inbox.previous or not inbox.changes
+		or not inbox.holder and (not inbox.lease or inbox.lease <= 0) then return answer("BUSY invalid edit") end
+	local prepared, back, paths = {}, {}, {}
+	for i, file in ipairs(inbox.changes) do
 		local path = file.path
 		local addon = path:match("^[^/]+")
+		if not addon or not C_AddOns.IsAddOnLoaded(addon) then return answer("BUSY addon not loaded: " .. path) end
 		local chunk = "@Interface\\AddOns\\" .. path:gsub("/", "\\")
-		if not C_AddOns.IsAddOnLoaded(addon) then
-			out[#out + 1] = ("SKIPPED %s: %s is not loaded (never run half an addon)"):format(path, addon)
-		else
-			local function apply()
-				local fn = assert(loadstring(file.text, chunk))
-				if preview then
-					local installed = assert(loadstring(file.installed, chunk))
-					back[#back + 1] = function() runFile(installed, addon) end
-				end
-				runFile(fn, addon, remember)
-			end
-			local ok, err = pcall(apply)
-			ran[#ran + 1] = path
-			if not ok then out[#out + 1] = "x1 " .. tostring(err):sub(1, 600) end
+		local fn, err = loadstring(file.text, chunk)
+		if not fn then return answer("BUSY " .. tostring(err)) end
+		local installed, problem = loadstring(file.installed, chunk)
+		if not installed then return answer("BUSY rollback: " .. tostring(problem)) end
+		paths[i] = path
+		prepared[i] = function(remember)
+			back[i] = function() runFile(installed, addon) end
+			runFile(fn, addon, remember)
 		end
-		if preview and #out > 0 then break end
 	end
-	if exports then exports(preview.Undo) end
+	local preview, reason = beginPreview(inbox, back)
+	if not preview then return answer("BUSY " .. reason) end
+	local errors = ScriptErrorsFrame and ScriptErrorsFrame.errorData or {}
+	local from = #errors
+	local out = {}
+	if #prepared > 0 then
+		local remember, exports = watchExports()
+		for _, apply in ipairs(prepared) do
+			local ok, err = pcall(apply, remember)
+			if not ok then out[#out+1] = "x1 " .. tostring(err):sub(1, 600) end
+			if not ok or #errors > from then break end
+		end
+		exports(preview.Undo)
+	end
 	for i = from + 1, #errors do
 		out[#out + 1] = ("x%s %s"):format(tostring(errors[i].count), tostring(errors[i].message):sub(1, 600))
 	end
-	if preview and #out > 0 then
+	if #out > 0 then
 		local restored = preview.restore()
-		return answer("BUSY preview files failed\n" .. table.concat(out, "\n") .. "\n" .. restored)
+		return answer("BUSY preview files failed\n" .. restored .. "\n" .. table.concat(out, "\n"))
 	end
-	table.insert(out, 1, (preview and "PREVIEW " or "LOADED ") .. table.concat(ran, " "))
-	if preview and preview.previousResult then out[#out + 1] = "Previous preview: " .. preview.previousResult end
+	out[1] = (inbox.holder and "LOADED " or "PREVIEW ") .. table.concat(paths, " ")
+	if preview.previousResult then out[#out + 1] = "Previous preview: " .. preview.previousResult end
 	return answer(table.concat(out, "\n"))
 end
 -- <<< dev_load

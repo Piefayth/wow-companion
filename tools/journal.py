@@ -40,6 +40,9 @@ by the Brier score of its probability against what happened (0 is perfect), show
 score of always giving the share that happened.
 """
 import argparse
+from contextlib import contextmanager
+import hashlib
+import tempfile
 import json
 import os
 import re
@@ -89,10 +92,32 @@ def load(of):
         return {"beliefs": {}, "questions": {}, "predictions": {}, "brief": None, "next": {"B": 1, "Q": 1, "P": 1}}
 
 
+@contextmanager
+def locked(of):
+    # Lock the canonical destination, independent of inode replacements.
+    key = os.path.normcase(os.path.realpath(path(of)))
+    name = "wc-journal-" + hashlib.sha256(os.fsencode(key)).hexdigest()
+    with open(os.path.join(tempfile.gettempdir(), name), "a+b") as handle:
+        if os.name == "nt":
+            import msvcrt
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+
+
 def save(of, j):
-    tmp = path(of) + ".part"
-    json.dump(j, open(tmp, "w", encoding="utf-8"), indent=1, ensure_ascii=False)
-    os.replace(tmp, path(of))
+    target = path(of)
+    tmp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=os.path.dirname(target), delete=False)
+    try:
+        with tmp:
+            json.dump(j, tmp, indent=1, ensure_ascii=False)
+        os.replace(tmp.name, target)
+    finally:
+        if os.path.exists(tmp.name):
+            os.unlink(tmp.name)
 
 
 def new_id(j, kind):
@@ -198,9 +223,10 @@ def score(j, record=None):
 
 
 def resolve(of, record=None):
-    j = load(of)
-    if score(j, record):
-        save(of, j)
+    with locked(of):
+        j = load(of)
+        if score(j, record):
+            save(of, j)
     display(of, j)
 
 
@@ -318,13 +344,18 @@ def main(argv):
     a = ap.parse_args(argv)
     if not a.of:
         sys.exit("whose journal? name the conversation (--of l1, main, ...), or run it in one")
-    now = scans.now()
     if a.cmd == "show":
         return show(a.of)
     if a.cmd == "resolve":
         return resolve(a.of)
     if a.cmd == "evidence":
         return evidence(a.of, a.subject)
+    with locked(a.of):
+        update(a)
+
+
+def update(a):
+    now = scans.now()
     j = load(a.of)
     if a.cmd == "belief" and a.subject in j["beliefs"]:
         b = j["beliefs"][a.subject]

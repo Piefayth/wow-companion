@@ -664,8 +664,6 @@ impl Contained {
     }
 }
 
-/// Run one hidden job with no input. Drain stdout and stderr together even past
-/// the capture limit. Unlike published runs, its descendants die with the job.
 pub use contain::{capture, piped};
 
 impl Drop for Contained {
@@ -1104,10 +1102,6 @@ mod contain {
                         let mut anchor = 0;
                         if DuplicateHandle(GetCurrentProcess(), job, process.handle, &mut anchor, 0, 0, 0) == 0 && process.running() {
                             return Err(last("retain published job"));
-                        }
-                        limits.basic.flags &= !KILL_ON_CLOSE;
-                        if SetInformationJobObject(job, EXTENDED_LIMITS, (&limits as *const Extended).cast(), size_of::<Extended>() as u32) == 0 {
-                            return Err(last("release published job for handover"));
                         }
                         Ok(())
                     }

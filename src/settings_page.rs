@@ -171,10 +171,10 @@ fn agent_status(file: &Settings, wire: &str, fallback: &str) -> Msg {
     let mut agent = Msg::table().text("slot", wire).text("cli", saved.cli)
         .text("model", model).text("full", saved.model_or(fallback).unwrap_or_default());
     if let Some(e) = engine::catalogs().find(|e| e.cli == saved.cli) {
-        let (_, short, tier) = e.models.iter().copied().find(|(id, ..)| *id == model).unwrap_or((model, model, 0));
+        let (short, tier) = e.model(model).unwrap_or_else(|| (model.to_owned(), 0));
         let effort = saved.effort.or(e.default_effort).unwrap_or_default();
         let rank = e.efforts.iter().position(|s| *s == effort).map_or(tier, |i| (i + 1) as u8);
-        agent = agent.text("label", e.label).text("icon", e.icon).text("short", short).int("rank", rank);
+        agent = agent.text("label", e.label).text("icon", e.icon).text("short", &short).int("rank", rank);
         if !e.efforts.is_empty() { agent = agent.text("effort", effort); }
     }
     agent
@@ -184,16 +184,21 @@ fn agent_status(file: &Settings, wire: &str, fallback: &str) -> Msg {
 /// (including a custom ID) and the effective model when the default is known.
 fn conversations(settings: Msg, file: &Settings, roster: &Roster, fallback: &str) -> Msg {
     let catalog = engine::catalogs().map(|e| {
-        let models = e.models.iter().map(|(id, short, _)| Msg::table().text("id", id).text("short", short)).collect();
+        let models = e.models.iter().map(|(id, short)| Msg::table().text("id", id).text("short", short))
+            .chain(e.variants.iter().map(|group| {
+                let choices = group.choices.iter().map(|(id, label, tier)|
+                    Msg::table().text("id", id).text("label", label).int("tier", *tier)).collect();
+                Msg::table().text("short", group.label).text("preferred", group.preferred).list("variants", choices)
+            })).collect();
         let mut efforts: Vec<_> = e.efforts.iter().map(|s| s.to_string()).collect();
         if !efforts.is_empty() && e.default_effort.is_none() { efforts.insert(0, String::new()); }
         Msg::table().text("cli", e.cli).text("label", e.label).list("models", models)
-            .texts("efforts", efforts)
+            .text("preferred", e.default_effort.unwrap_or_default()).texts("efforts", efforts)
     }).collect();
     let agents = roster.active.iter().map(|&slot| {
         let pin = roster.pins.iter().find(|p| p.1 == slot).map_or("", |p| p.0);
         agent_status(file, slot.wire(), fallback).text("name", &named(file, slot.key())).text("pin", pin)
-            .text("devLoad", if dev_load(file, slot.key()) { "on" } else { "off" })
+            .text("devLoad", if file.get(&format!("dev_load_{}", slot.wire())) == Some("on") { "on" } else { "off" })
     }).collect();
     let archived = roster.archived.iter().map(|s| Msg::table().text("slot", s.wire()).text("name", &named(file, s.key()))).collect();
     let settings = if let Some(next) = roster.next() { settings.text("nextSlot", next.wire()) } else { settings };
@@ -212,7 +217,13 @@ pub(crate) fn status(mic: bool, mics: &[String]) -> Msg {
         settings = settings.text("mic", mic);
     }
     settings = settings.texts("engines", running.engines).texts("mics", mics.to_vec());
-    let file = Settings::load();
+    let file = match Settings::read() {
+        Ok(file) => file,
+        Err(err) => {
+            eprintln!("settings.toml: {err}");
+            return Msg::new("status").flag("mic", mic).text("error", &err.to_string());
+        }
+    };
     let roster = Roster::read(&file);
     let settings = conversations(settings, &file, &roster, &running.agent);
     roster.publish();
@@ -395,11 +406,12 @@ mod tests {
         let mut file = Settings::default();
         file.set("agent_model_l1", "my-custom-model");
         for e in engine::catalogs() {
-            set_conversation(&mut file, "agent_cli_main", e.cli).unwrap();
-            for &(model, short, _) in e.models {
-                set_conversation(&mut file, "agent_model_main", model).unwrap();
+            for &(model, short) in e.models {
                 for &effort in e.efforts.iter().chain([""].iter()) {
-                    set_conversation(&mut file, "agent_effort_main", effort).unwrap();
+                    let id = if model.is_empty() { "-" } else { model };
+                    let value = if e.efforts.is_empty() { format!("{} {id}", e.cli) }
+                        else { format!("{} {id} {}", e.cli, if effort.is_empty() { "-" } else { effort }) };
+                    set_conversation(&mut file, "agent_cli_main", &value).unwrap();
                     let saved = Settings::parse(&file.render()).unwrap();
                     let choice = engine::selection(&saved, "main");
                     assert_eq!((choice.cli, choice.model.unwrap_or_default(), choice.effort.unwrap_or_default()), (e.cli, model, effort));
@@ -416,16 +428,22 @@ mod tests {
                     assert!(status.contains("model = \"my-custom-model\""));
                 }
             }
-            if e.efforts.is_empty() {
-                assert!(set_conversation(&mut file, "agent_effort_main", "high").is_err());
+            for group in e.variants {
+                for (id, _, tier) in group.choices {
+                    set_conversation(&mut file, "agent_cli_main", &format!("{} {id}", e.cli)).unwrap();
+                    assert_eq!(engine::selection(&file, "main").model, Some(*id));
+                    let status = conversations(Msg::table(), &file, &Roster::read(&file), "").lua();
+                    assert!(status.contains(&format!("preferred = {:?}", group.preferred)));
+                    assert!(status.contains(&format!("tier = {tier}")));
+                    set_conversation(&mut file, "agent_cli_main", &format!("{} -", e.cli)).unwrap();
+                    assert_eq!(engine::selection(&file, "main").model, None);
+                }
             }
         }
         assert_eq!(file.get("agent_model_l1"), Some("my-custom-model"));
         // Atomic 3-part cli + model + effort switches in one write and rejects invalid effort cleanly.
         let with_eff = engine::catalogs().find(|e| !e.efforts.is_empty()).unwrap();
         let non_empty_model = with_eff.models.iter().find(|m| !m.0.is_empty()).unwrap().0;
-        let other_cli = engine::catalogs().find(|e| e.cli != with_eff.cli).unwrap();
-        set_conversation(&mut file, "agent_cli_main", other_cli.cli).unwrap();
         let before = file.clone();
         assert!(set_conversation(&mut file, "agent_cli_main", &format!("{} {} bogus", with_eff.cli, non_empty_model)).is_err());
         assert_eq!(file, before);
@@ -441,19 +459,21 @@ mod tests {
     fn switching_engines_is_atomic_and_rejects_unknown_values() {
         let mut file = Settings::default();
         file.set("agent_model_quick", "custom");
-        set_conversation(&mut file, "agent_effort_quick", "high").unwrap();
+        let original = engine::selection(&file, "quick").cli.to_owned();
+        set_conversation(&mut file, "agent_cli_quick", &format!("{original} custom high")).unwrap();
         assert_eq!(file.get("agent_model_quick"), Some("custom"));
         for (field, value) in [("cli", "unknown"), ("model", "unknown"), ("effort", "unknown"), ("other", "on")] {
             assert!(set_conversation(&mut file, &format!("agent_{field}_quick"), value).is_err());
         }
         assert!(set_conversation(&mut file, "agent_model_say", "").is_err());
-        let original = engine::selection(&file, "quick").cli.to_owned();
         for e in engine::catalogs().filter(|e| e.cli != original) {
             let before = file.render();
-            assert!(set_conversation(&mut file, "agent_cli_quick", &format!("{} unknown", e.cli)).is_err());
+            assert!(set_conversation(&mut file, "agent_cli_quick", &format!("{} unknown -", e.cli)).is_err());
             assert_eq!(file.render(), before);
-            let model = e.models.iter().find(|(id, ..)| !id.is_empty()).unwrap().0;
-            set_conversation(&mut file, "agent_cli_quick", &format!("{} {model}", e.cli)).unwrap();
+            let model = e.models.iter().find(|(id, ..)| !id.is_empty()).map(|m| m.0)
+                .unwrap_or_else(|| e.variants[0].preferred);
+            let tail = if e.efforts.is_empty() { "" } else { " -" };
+            set_conversation(&mut file, "agent_cli_quick", &format!("{} {model}{tail}", e.cli)).unwrap();
             let saved = Settings::parse(&file.render()).unwrap();
             assert_eq!(saved.get("agent_cli_quick"), Some(e.cli));
             assert_eq!(saved.get("agent_model_quick"), Some(model));
@@ -505,9 +525,7 @@ mod tests {
         set_conversation(&mut file, "dev_load_c10", "on").unwrap();
         let e = engine::catalogs().find(|e| !e.efforts.is_empty()).unwrap();
         let model = e.models.iter().find(|m| !m.0.is_empty()).unwrap().0;
-        set_conversation(&mut file, "agent_cli_c10", &format!("{} {model}", e.cli)).unwrap();
-        set_conversation(&mut file, "agent_effort_c10", e.efforts[0]).unwrap();
-        assert_eq!(names(&file)[14], "Raids");
+        set_conversation(&mut file, "agent_cli_c10", &format!("{} {model} {}", e.cli, e.efforts[0])).unwrap();
         for (key, value) in [("tab_archive","main"), ("tab_new","c10"), ("tab_pin","c10 say"), ("agent_model_c11",""), ("name_c9","raids")] {
             let before = file.clone();
             assert!(set_conversation(&mut file, key, value).is_err());
@@ -543,51 +561,24 @@ mod tests {
     }
 }
 
-/// A model (and optional effort) change is one atomic edit:
-/// `set agent_cli_<slot> <cli> [model] [effort]` (use `-` for empty model/effort).
-/// Validate the entire change before modifying any key.
+/// A selection replaces all three saved fields in one validated write.
 fn set_agent(file: &mut Settings, key: &str, value: &str) -> Result<(), String> {
     let invalid = || format!("{key} cannot be {value:?}.");
-    let (field, wire) = key.strip_prefix("agent_").and_then(|s| s.split_once('_')).ok_or_else(invalid)?;
+    let wire = key.strip_prefix("agent_cli_").ok_or_else(invalid)?;
     active(file, wire)?;
-    let saved = engine::selection(file, wire);
-    let (cli, model, effort) = match field {
-        "cli" => {
-            let mut parts = value.split_whitespace();
-            let cli = parts.next().unwrap_or("");
-            let raw_model = parts.next().unwrap_or("");
-            let model = if raw_model == "-" { "" } else { raw_model };
-            let effort = parts.next().map(|s| if s == "-" { "" } else { s });
-            if parts.next().is_some() { return Err(invalid()); }
-            (cli, model, effort)
-        }
-        "model" => (saved.cli, value, None),
-        "effort" => {
-            let e = engine::catalogs().find(|e| e.cli == saved.cli).ok_or_else(invalid)?;
-            if !value.is_empty() && !e.efforts.contains(&value) { return Err(invalid()); }
-            file.set(key, value);
-            return Ok(());
-        }
-        _ => return Err(invalid()),
-    };
+    let (cli, rest) = value.split_once(' ').ok_or_else(invalid)?;
     let e = engine::catalogs().find(|e| e.cli == cli).ok_or_else(invalid)?;
-    let same_cli = cli == saved.cli;
-    let keep_custom = same_cli && saved.model.unwrap_or_default() == model;
-    if !keep_custom && !e.models.iter().any(|(id, ..)| *id == model) { return Err(invalid()); }
-    if let Some(eff) = effort {
-        if !eff.is_empty() && !e.efforts.contains(&eff) { return Err(invalid()); }
-    }
-    if same_cli && effort.is_none() && (saved.model == Some(model) || field == "cli" && model.is_empty()) {
-        return Ok(());
-    }
-    if !same_cli {
-        file.set(&format!("agent_cli_{wire}"), e.cli);
-        if effort.is_none() { file.set(&format!("agent_effort_{wire}"), ""); }
-    }
+    let (model, effort) = if e.efforts.is_empty() { (rest, "") }
+        else { rest.rsplit_once(' ').ok_or_else(invalid)? };
+    if model.is_empty() || (!e.efforts.is_empty() && effort.is_empty()) { return Err(invalid()); }
+    let model = if model == "-" { "" } else { model };
+    let effort = if effort == "-" { "" } else { effort };
+    let saved = engine::selection(file, wire);
+    if !(saved.cli == cli && saved.model == Some(model)) && e.model(model).is_none() { return Err(invalid()); }
+    if !effort.is_empty() && !e.efforts.contains(&effort) { return Err(invalid()); }
+    file.set(key, cli);
     file.set(&format!("agent_model_{wire}"), model);
-    if let Some(eff) = effort {
-        file.set(&format!("agent_effort_{wire}"), eff);
-    }
+    file.set(&format!("agent_effort_{wire}"), effort);
     Ok(())
 }
 

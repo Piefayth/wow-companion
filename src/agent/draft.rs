@@ -199,10 +199,42 @@ impl Draft {
         (!msg.has("issues")).then_some(msg)
     }
 
-    pub(super) fn take_panel(&self, restore: bool) -> Option<Vec<u8>> {
-        let (_, value) = self.take::<Value>(restore)?;
-        if value.is_null() { Some(Vec::new()) } else { panel::draft(&value).ok() }
+    pub(super) fn take_panel(&self, restore: bool) -> Option<(u32, Vec<u8>)> {
+        let (serial, value) = self.take::<Value>(restore)?;
+        Some((serial, if value.is_null() { Vec::new() } else { panel::draft(&value).ok()? }))
     }
+
+    // Persist the mixed stdout/explicit order before publication. Replay folds
+    // many stdout records into one flush and cannot reconstruct this number.
+    pub(super) fn publish(&self, edit: Option<(u32, Vec<u8>)>) -> io::Result<Option<(u32, Vec<u8>)>> {
+        let path = self.file.with_extension("published");
+        let (revision, (seen, previous)) = match self.read::<(u32, Vec<u8>)>(&path) {
+            Err(err) if err.kind() == io::ErrorKind::NotFound => (0, (0, Vec::new())),
+            result => result?,
+        };
+        let Some((serial, bytes)) = edit.filter(|(serial, _)| *serial == 0 || *serial > seen) else {
+            return Ok((revision > 0).then_some((revision, previous)));
+        };
+        let revision = if revision > 0 && previous == bytes { revision }
+            else { revision.checked_add(1).ok_or_else(|| io::Error::other("panel revisions exhausted"))?.max(serial) };
+        wow_companion_settings::replace_file(path, serde_json::to_vec(&(&self.launch, revision, (serial.max(seen), &bytes)))?)?;
+        Ok(Some((revision, bytes)))
+    }
+}
+
+#[test]
+fn panel_order_survives_coalesced_edits_replay_and_clear() {
+    let dir = crate::stream::fixtures().join(format!("replay-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let file = Panel.file(&dir, "", 42, 1);
+    for _ in 0..8 { file.replace_panel(Some(json!({"to":"item:1"}))).unwrap(); }
+    assert_eq!(file.publish(file.take_panel(false)).unwrap().unwrap().0, 8);
+    assert_eq!(file.publish(file.take_panel(true)).unwrap().unwrap().0, 8);
+    file.replace_panel(None).unwrap();
+    assert_eq!(file.publish(file.take_panel(false)).unwrap(), Some((9, vec![])));
+    file.publish(Some((0, vec![1]))).unwrap();
+    assert_eq!(file.publish(file.take_panel(true)).unwrap(), Some((10, vec![1])));
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -215,7 +247,7 @@ fn panel_edits_share_the_claimed_base_and_fail_atomically() {
         Edit::parse(Panel, &args).unwrap().submit(Panel, &file, &mut input.as_bytes())
     };
     let check = |value: &Value| {
-        assert_eq!(file.take_panel(false), Some(panel::draft(value).unwrap()));
+        assert_eq!(file.take_panel(false).map(|p| p.1), Some(panel::draft(value).unwrap()));
         assert_eq!(file.take_panel(false), None);
     };
     assert!(put(&["--title","Empty"], "").is_err());
@@ -249,7 +281,7 @@ fn panel_edits_share_the_claimed_base_and_fail_atomically() {
     put(&[], r#"{"to":"item:5"}"#).unwrap();
     check(&json!({"to":"item:5"}));
     put(&["--clear"], "").unwrap();
-    assert_eq!(file.take_panel(false), Some(vec![]));
+    assert_eq!(file.take_panel(false).map(|p| p.1), Some(vec![]));
     put(&["--to","item:6"], "").unwrap();
     check(&json!({"to":"item:6"}));
     fs::remove_dir_all(dir).unwrap();
