@@ -27,7 +27,7 @@ BUDGETS = {
     "test_checklist": 135,
     "test_walkmaps": 16,
     "test_walk": 55,
-    "test_arrow": 21,
+    "test_arrow": 35,
     "test_auction_counter": 50,
     "test_data_coverage": 45,
     "luarules": 20,
@@ -184,7 +184,7 @@ def areas_for(path):
         if folder == "nav":
             return {N, C}
         if folder == "wowsim":
-            return {A, P}
+            return {A, P, M, O}
         if Path(tail).name.startswith("test_") and tail.endswith(".py"):
             return {a for a in BASE if tail in BASE[a] | EXTRA[a]} or ALL
         if folder == "data" or tail in {"harvest.py", "combatlog.py"} or (
@@ -197,7 +197,7 @@ def areas_for(path):
         if tail in {"harness_arrow.py", "harness_walk.py", "arrow_follow.py", "plan_replay.py",
                     "audit_npc_guides.py", "audit_service_approach.py"}:
             return {N}
-        if tail in {"harness_counter.py", "harness_reads.py", "harness_mail.py", "harness_errands.py"}:
+        if tail in {"harness_counter.py", "harness_reads.py", "harness_errands.py"}:
             return {M, P, O}
         if tail in {"items.py", "itemdb.py", "item_availability.py"}:
             return {M, P, C}

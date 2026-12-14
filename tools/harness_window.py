@@ -4,6 +4,7 @@ from pathlib import Path
 
 import luagame
 from harness_counter import GAME as COUNTER
+from wowsim.client import load_addon_files, spawn_base_vm
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 CORE = os.path.join(ROOT, "addon", "WowCompanion")
@@ -14,7 +15,6 @@ ERRANDS = os.path.join(ROOT, "addon", "WowCompanion_Errands")
 
 GAME = r"""
 DRAWING, MADE = false, 0
-InCombatLockdown = function() return false end
 function stepMotion(dt)
     local pieces=math.max(1,math.ceil(dt/.05))
     for i=1,pieces do WC.Motion.Step(dt/pieces) end
@@ -22,11 +22,7 @@ end
 C_Spell = { GetSpellTexture = function() return 136096 end }
 C_Item = { IsItemDataCachedByID = function() return true end, GetItemIconByID = function() return 135349 end, GetItemQualityByID = function() return 4 end,
 	GetItemQualityColor = function() return 0.64, 0.21, 0.93 end }
-date, time = os.date, os.time
 GetPhysicalScreenSize = function() return 3840, 2160 end
-IsShiftKeyDown = function() return false end
-CreateColor = function() return {} end
-hooksecurefunc = function() end
 WC = {
 	Perf = { Wrap = function(_,fn) return fn end },
 	Module = function() return { On = function() end } end,
@@ -114,7 +110,7 @@ end
 
 
 def window(extra=()):
-    lua = luagame.ui()
+    lua = spawn_base_vm()
     lua.execute(GAME)
     lua.execute(VIEWPORT)
     lua.execute("""
@@ -129,47 +125,31 @@ def window(extra=()):
     """)
     luagame.gate(lua)
     luagame.engine(lua, "ChildFrame")
-    for path in (os.path.join(CORE, "ItemNames.lua"), os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"),
-                 os.path.join(CORE, "Row.lua"), os.path.join(CORE, "Motion.lua"),
-                 os.path.join(AGENT, "Transcript.lua")):
-        lua.execute(open(path, encoding="utf-8").read())
+    load_addon_files(lua, (
+        "WowCompanion/ItemNames.lua", "WowCompanion/Background.lua", "WowCompanion/Style.lua",
+        "WowCompanion/ScrollBar.lua", "WowCompanion/Row.lua", "WowCompanion/Motion.lua",
+        "WowCompanion_Agent/Transcript.lua",
+    ))
     for chunk in extra:
         lua.execute(chunk)
     return lua
 
 
 SETUP = r"""
-DRAWING = false
-NOW = 10000
+DRAWING, NOW, COMBAT, MOUSE, EMPTY = false, 10000, false, false, "Empty"
 GetTime = function() return NOW end
 time = function() return NOW end
-date = os.date
 InCombatLockdown = function() return COMBAT == true end
-COMBAT = false
-MOUSE = false
 WC.Mouse = function() return MOUSE end
 WC.Saved = function(_, key) _G[key] = _G[key] or {} end
 WC.HOLD = 0.8
-WC.Kept = WC.Kept or function(k)
-	WC._kept = WC._kept or {}
-	WC._kept[k] = WC._kept[k] or {}
-	return WC._kept[k]
-end
+WC.Kept = WC.Kept or function(k) WC._kept = WC._kept or {} WC._kept[k] = WC._kept[k] or {} return WC._kept[k] end
 WC.KeptHook = WC.KeptHook or function(K, name, f, script, fn)
-	K._hooks = K._hooks or {}
+	K._hooks, K._hooked = K._hooks or {}, K._hooked or {}
 	K._hooks[name] = fn
-	if not K._hooked then K._hooked = {} end
-	if not K._hooked[name] then
-		K._hooked[name] = true
-		f:HookScript(script, function(...) if K._hooks[name] then K._hooks[name](...) end end)
-	end
+	if not K._hooked[name] then K._hooked[name] = true f:HookScript(script, function(...) if K._hooks[name] then K._hooks[name](...) end end) end
 end
-local function itemName(id)
-	local names = { [8170] = "Rugged Leather", [14047] = "Runecloth", [3730] = "Big Bear Meat" }
-	return names[id] or ("Item " .. tostring(id))
-end
-EMPTY = "Empty"
-GetLocale = function() return "enUS" end
+local function itemName(id) return ({ [8170] = "Rugged Leather", [14047] = "Runecloth", [3730] = "Big Bear Meat" })[id] or ("Item " .. tostring(id)) end
 WC.HasAtlas = function() return true end
 WC.FadeStacked = function(t) return t end
 WC.Send = function(msg, ...)
@@ -177,66 +157,37 @@ WC.Send = function(msg, ...)
 	SENT_EVENTS[#SENT_EVENTS + 1] = { msg, ... }
 	for _, fn in ipairs(BUS[msg] or {}) do fn(...) end
 end
-
-RegisterStateDriver = function() end
-ClearOverrideBindings = function() end
 SetOverrideBinding = function() end
 WC.AfterCombat = function(fn) if not InCombatLockdown() then fn() end end
 WC.Keys = function() end
-GetMoney = function() return 123456 end
-GetZoneText = function() return "Silithus" end
-GetSubZoneText = function() return "Cenarion Hold" end
-GetPlayerFacing = function() return 0.5 end
+GetMoney, GetZoneText, GetSubZoneText, GetPlayerFacing = function() return 123456 end, function() return "Silithus" end, function() return "Cenarion Hold" end, function() return 0.5 end
 SECRET = {}
 function issecretvalue(v) return v == SECRET end
 NUM_BAG_SLOTS = 0
 GetInventoryItemID = function(_, slot) return slot == 16 and 8170 or nil end
 GetInventoryItemLink = function(_, slot) return slot == 16 and "item:8170" or nil end
 IsSpellKnown = function(id) return id == 2018 end
-C_Spell = {
-	GetSpellName = function(id) return id == 2018 and "Blacksmithing" or ("Spell " .. id) end,
-	GetSpellTexture = function() return 136241 end,
-	GetSpellCooldown = function() return { startTime = 0, duration = 0, isEnabled = true } end,
-}
-C_Item = {
-	GetItemIconByID = function(id) return 134250 + (tonumber(id) or 0) % 10 end,
-	IsItemDataCachedByID = function() return true end,
-	GetItemInfo = function(id) return itemName(id), "item:" .. tostring(id), 1, 50, 0, "Trade Goods", "Leather", 20, "", 134256, 500 end,
-	GetItemCount = function(id, bank)
-		if id == 8170 then return bank and 25 or 12 end
-		if id == 14047 then return bank and 40 or 40 end
-		return 0
-	end,
-	GetDetailedItemLevelInfo = function() return 50 end,
-}
-C_Container = {
-	GetContainerNumSlots = function() return 1 end,
-	GetContainerItemID = function() return 8170 end,
-	GetContainerNumFreeSlots = function(b) return b == 0 and 8 or 0 end,
-	GetItemCooldown = function() return 0, 0, 1 end,
-}
-GetTimePreciseSec = GetTime
-GetServerTime = function() return 0 end
-UnitPosition = function() return 0, 0, 0, 1 end
-CreateVector2D = function(x, y) return { x=x, y=y } end
-C_Map = {
-	GetWorldPosFromMapPos = function(map, pos)
-		assert(map == 1451)
-		return 1, { GetXY = function() return pos.x * 100, pos.y * 100 end }
-	end,
-	GetMapInfo = function(id) return { name = id == 1451 and "Silithus" or ("Zone " .. tostring(id)) } end,
-	GetBestMapForUnit = function() return 1451 end,
-	GetPlayerMapPosition = function() return { x = 0.50, y = 0.35 } end,
-}
-C_QuestLog = {
-	IsQuestFlaggedCompleted = function(id) return id == 9001 end,
-	GetLogIndexForQuestID = function(id) return id == 9002 and 1 or nil end,
-	GetTitleForQuestID = function(id) return "Quest " .. tostring(id) end,
-	GetQuestObjectives = function(id)
-		if id == 9002 then return { { text = "0/10 Scorpid Stingers", finished = false } } end
-		return {}
-	end,
-}
+C_Spell.GetSpellName = function(id) return id == 2018 and "Blacksmithing" or ("Spell " .. id) end
+C_Spell.GetSpellTexture = function() return 136241 end
+C_Spell.GetSpellCooldown = function() return { startTime = 0, duration = 0, isEnabled = true } end
+C_Item.GetItemIconByID = function(id) return 134250 + (tonumber(id) or 0) % 10 end
+C_Item.IsItemDataCachedByID = function() return true end
+C_Item.GetItemInfo = function(id) return itemName(id), "item:" .. tostring(id), 1, 50, 0, "Trade Goods", "Leather", 20, "", 134256, 500 end
+C_Item.GetItemCount = function(id, bank) if id == 8170 then return bank and 25 or 12 end if id == 14047 then return 40 end return 0 end
+C_Item.GetDetailedItemLevelInfo = function() return 50 end
+C_Container.GetContainerNumSlots = function() return 1 end
+C_Container.GetContainerItemID = function() return 8170 end
+C_Container.GetContainerNumFreeSlots = function(b) return b == 0 and 8 or 0 end
+C_Container.GetItemCooldown = function() return 0, 0, 1 end
+GetTimePreciseSec, GetServerTime, UnitPosition = GetTime, function() return 0 end, function() return 0, 0, 0, 1 end
+C_Map.GetWorldPosFromMapPos = function(map, pos) assert(map == 1451) return 1, { GetXY = function() return pos.x * 100, pos.y * 100 end } end
+C_Map.GetMapInfo = function(id) return { name = id == 1451 and "Silithus" or ("Zone " .. tostring(id)) } end
+C_Map.GetBestMapForUnit = function() return 1451 end
+C_Map.GetPlayerMapPosition = function() return { x = 0.50, y = 0.35 } end
+C_QuestLog.IsQuestFlaggedCompleted = function(id) return id == 9001 end
+C_QuestLog.GetLogIndexForQuestID = function(id) return id == 9002 and 1 or nil end
+C_QuestLog.GetTitleForQuestID = function(id) return "Quest " .. tostring(id) end
+C_QuestLog.GetQuestObjectives = function(id) return id == 9002 and { { text = "0/10 Scorpid Stingers", finished = false } } or {} end
 
 -- Capabilities & tab stubs
 AIMED = nil
@@ -612,46 +563,29 @@ end
 
 
 def panel_runtime():
-    lua = luagame.ui()
+    lua = spawn_base_vm()
     lua.execute(COUNTER)
     luagame.engine(lua, "ChildFrame")
     engine = luagame.ENGINE
     capabilities = engine[engine.index("local providers = kept"):engine.index("-- An addon's own saved table")]
     lua.execute("local kept = function() return {} end\n" + capabilities)
     lua.execute(SETUP)
-    # Core's gate (WC.Press, WC.Pressing), as ToolPage.lua takes it at its load
     luagame.gate(lua)
-    for path in (
-        os.path.join(CORE, "Providers", "Pins.lua"),
-        os.path.join(CORE, "Aim.lua"),
-        os.path.join(CORE, "Background.lua"),
-        os.path.join(CORE, "Style.lua"),
-        os.path.join(ROOT, "addon", "WowCompanion_Nav", "Arrow.lua"),
-        os.path.join(CORE, "ScrollBar.lua"),
-        os.path.join(CORE, "Chart.lua"),
-        os.path.join(CORE, "Lines.lua"),
-        os.path.join(CORE, "MapView.lua"),
-        os.path.join(CORE, "ItemNames.lua"),
-        os.path.join(CORE, "LiveValue.lua"),
-        os.path.join(CORE, "Nav.lua"),
-        os.path.join(CORE, "ToolPage.lua"),
-        os.path.join(CORE, "ToolMouse.lua"),
-        os.path.join(CORE, "Pages.lua"),
-        os.path.join(ERRANDS, "ErrandsRoute.lua"),
-        os.path.join(ERRANDS, "ErrandsPages.lua"),
-        os.path.join(BAGS, "AuctionBuy.lua"),
-        os.path.join(BAGS, "AuctionCounter.lua"),
-        os.path.join(BAGS, "MailPlaces.lua"),
-        os.path.join(BAGS, "CounterPages.lua"),
-        os.path.join(CORE, "Motion.lua"),
-        os.path.join(AGENT, "WindowKeys.lua"),
-        os.path.join(AGENT, "PanelBuild.lua"),
-        os.path.join(AGENT, "Panel.lua"),
-    ):
-        lua.execute(open(path, encoding="utf-8").read())
-        if path.endswith("Style.lua"):
-            luagame.rows(lua)
-            lua.execute(EVERY_LIST)
+    load_addon_files(lua, (
+        "WowCompanion/Providers/Pins.lua", "WowCompanion/Aim.lua", "WowCompanion/Background.lua", "WowCompanion/Style.lua",
+    ))
+    luagame.rows(lua)
+    lua.execute(EVERY_LIST)
+    load_addon_files(lua, (
+        "WowCompanion_Nav/Arrow.lua", "WowCompanion/ScrollBar.lua", "WowCompanion/Chart.lua",
+        "WowCompanion/Lines.lua", "WowCompanion/MapView.lua", "WowCompanion/ItemNames.lua",
+        "WowCompanion/LiveValue.lua", "WowCompanion/Nav.lua", "WowCompanion/ToolPage.lua",
+        "WowCompanion/ToolMouse.lua", "WowCompanion/Pages.lua", "WowCompanion_Errands/ErrandsRoute.lua",
+        "WowCompanion_Errands/ErrandsPages.lua", "WowCompanion_Bags/AuctionBuy.lua",
+        "WowCompanion_Bags/AuctionCounter.lua", "WowCompanion_Bags/MailPlaces.lua",
+        "WowCompanion_Bags/CounterPages.lua", "WowCompanion/Motion.lua",
+        "WowCompanion_Agent/WindowKeys.lua", "WowCompanion_Agent/PanelBuild.lua", "WowCompanion_Agent/Panel.lua",
+    ))
     lua.execute(REGISTER_STUB_COMPENDIUM)
     window_src = open(os.path.join(AGENT, "Window.lua"), encoding="utf-8").read()
     lua.execute(window_src[window_src.index("local RIM ="):window_src.index("local TAB_ART")] + """
@@ -666,63 +600,31 @@ def panel_runtime():
 
 
 REAL_WINDOW_HARNESS = r"""
-NOW = 1000.0
-CPU_TIME = 100.0
-LOCKDOWN = START_LOCKDOWN == true
-MOUSE = false
-SECURE_EXEC = false
+NOW, CPU_TIME, LOCKDOWN, MOUSE, SECURE_EXEC = 1000.0, 100.0, START_LOCKDOWN == true, false, false
 RESTRICTED = LOCKDOWN and { [1] = true } or {}
-BINDINGS = {}
-DRIVERS = {}
-MENU_UTIL_CALLS = 0
-ANCHOR_CALLS = {}
-IGNORED_FRAMES = {}
-FOCUSABLE_FRAMES = {}
-STOP_MOVING_CALLS = 0
-STOP_MOVING_IN_COMBAT = 0
-PARENTED_IN_COMBAT = 0
-function InCombatLockdown() return LOCKDOWN end
-function UnitAffectingCombat() return LOCKDOWN end
+BINDINGS, DRIVERS, MENU_UTIL_CALLS, ANCHOR_CALLS, IGNORED_FRAMES, FOCUSABLE_FRAMES = {}, {}, 0, {}, {}, {}
+STOP_MOVING_CALLS, STOP_MOVING_IN_COMBAT, PARENTED_IN_COMBAT = 0, 0, 0
 function GetTime() return NOW end
 function time() return math.floor(NOW) end
-date = os.date
 function debugprofilestop() return CPU_TIME end
-function issecretvalue() return false end
-function wipe(t) for k in pairs(t) do t[k] = nil end return t end
-function strtrim(s) return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", "")) end
 function geterrorhandler() return function(e) error(tostring(e), 0) end end
 local loggedIn = false
 function IsLoggedIn() return loggedIn end
 function LOGIN()
-	for _, name in ipairs({"WowCompanion", "WowCompanion_Link", "WowCompanion_Agent"}) do
-		FIRE("ADDON_LOADED", name)
-	end
+	for _, name in ipairs({"WowCompanion", "WowCompanion_Link", "WowCompanion_Agent"}) do FIRE("ADDON_LOADED", name) end
 	RUN_TIMERS()
 	loggedIn = true
 	FIRE("PLAYER_LOGIN")
 	RUN_TIMERS()
 end
-function IsModifierKeyDown() return false end
-function IsShiftKeyDown() return false end
-function IsModifiedClick() return false end
-function GetPhysicalScreenSize() return 1920, 1080 end
-function GetCursorPosition() return 500, 500 end
-function GetMouseFoci() return {} end
-function BreakUpLargeNumbers(n) return tostring(n) end
-function GetMoney() return 500000 end
-function UnitFactionGroup() return "Horde" end
-function UnitExists() return false end
-function PlaySound() end
-function CreateColor(r, g, b, a) return { r = r, g = g, b = b, a = a or 1 } end
+GetPhysicalScreenSize, GetCursorPosition = function() return 1920, 1080 end, function() return 500, 500 end
+GetMoney, UnitExists = function() return 500000 end, function() return false end
 function CreateAnchor(point, rel, relPoint, x, y) return { point = point, rel = rel, relPoint = relPoint, x = x or 0, y = y or 0 } end
-function PanelTemplates_SetNumTabs(f, n) f.numTabs = n end
 function PanelTemplates_SetTab() error("PanelTemplates_SetTab must not be called by Window.lua SelectTab", 2) end
 UI_PANEL_LEFT = nil
 function ShowUIPanel(f)
 	if LOCKDOWN and not SECURE_EXEC then error("ShowUIPanel in combat lockdown", 2) end
-	if f and f.name and UIPanelWindows[f.name] and UIPanelWindows[f.name].area == "left" then
-		UI_PANEL_LEFT = f
-	end
+	if f and f.name and UIPanelWindows[f.name] and UIPanelWindows[f.name].area == "left" then UI_PANEL_LEFT = f end
 	f:Show()
 end
 function HideUIPanel(f)
@@ -731,60 +633,31 @@ function HideUIPanel(f)
 	if UI_PANEL_LEFT == f then UI_PANEL_LEFT = nil end
 	f:Hide()
 end
-function CloseAllWindows()
-	if UI_PANEL_LEFT then HideUIPanel(UI_PANEL_LEFT) end
-end
-DropdownButtonMixin = { Event = { OnUpdate = "OnUpdate" } }
-MinimalSliderWithSteppersMixin = { Event = { OnValueChanged = "OnValueChanged" } }
-
-Enum = {
-	AddOnRestrictionType = { Combat = 1, Chat = 2 },
-	AddOnRestrictionState = { Inactive = 0, Activating = 1, Active = 2 },
-	InputDeviceInterfaceType = { Mkb = 0, Gamepad = 1 },
-	ItemClass = { Weapon = 2, Armor = 4 },
-	TooltipDataLineType = { Blank = 1, SellPrice = 11, ItemName = 22, Separator = 23 },
-}
-C_InputInterfaceStyle = { GetCurrentStyle = function() return MOUSE and 0 or 1 end }
-C_RestrictedActions = { IsAddOnRestrictionActive = function(t) return RESTRICTED[t] == true end }
-InputUtil = { IsGamepadUIEnabled = function() return not MOUSE end }
-C_Texture = { GetAtlasInfo = function() return { width = 16, height = 16 } end }
-C_AddOns = {
-	IsAddOnLoaded = function() return true end,
-	GetNumAddOns = function() return 0 end,
-	GetAddOnInfo = function() return nil end,
-	LoadAddOn = function() return false end,
-}
-C_Item = { IsItemDataCachedByID = function() return true end, GetItemInfo = function() return "Rugged Leather", "|Hitem:8170|h[Rugged Leather]|h" end, GetItemIconByID = function() return 134400 end, GetItemCount = function() return 0 end }
-C_Spell = { GetSpellLink = function(id) return "|Hspell:" .. tostring(id) .. "|h[Spell]|h" end }
-C_TooltipInfo = { GetHyperlink = function() return nil end }
-C_CurrencyInfo = { GetCoinTextureString = function(c) return tostring(c) .. "c" end }
-C_Map = { GetBestMapForUnit = function() return 1411 end, GetPlayerMapPosition = function() return { GetXY = function() return 0.5, 0.5 end } end }
-PixelUtil = { GetPixelToUIUnitFactor = function() return 1 end }
+function CloseAllWindows() if UI_PANEL_LEFT then HideUIPanel(UI_PANEL_LEFT) end end
+Enum.AddOnRestrictionState = { Inactive = 0, Activating = 1, Active = 2 }
+Enum.ItemClass = { Weapon = 2, Armor = 4 }
+Enum.TooltipDataLineType = { Blank = 1, SellPrice = 11, ItemName = 22, Separator = 23 }
+C_InputInterfaceStyle.GetCurrentStyle = function() return MOUSE and 0 or 1 end
+C_RestrictedActions.IsAddOnRestrictionActive = function(t) return RESTRICTED[t] == true end
+InputUtil.IsGamepadUIEnabled = function() return not MOUSE end
+C_Texture.GetAtlasInfo = function() return { width = 16, height = 16 } end
+C_AddOns.IsAddOnLoaded = function() return true end
+C_Item.IsItemDataCachedByID = function() return true end
+C_Item.GetItemInfo = function() return "Rugged Leather", "|Hitem:8170|h[Rugged Leather]|h" end
+C_Spell.GetSpellLink = function(id) return "|Hspell:" .. tostring(id) .. "|h[Spell]|h" end
+C_CurrencyInfo.GetCoinTextureString = function(c) return tostring(c) .. "c" end
+C_Map.GetBestMapForUnit = function() return 1411 end
+PixelUtil.GetPixelToUIUnitFactor = function() return 1 end
 MenuUtil = {
 	CreateContextMenu = function(owner, fn)
 		MENU_UTIL_CALLS = MENU_UTIL_CALLS + 1
 		if LOCKDOWN then error("MenuUtil.CreateContextMenu called during combat!", 2) end
 		if fn then
-			local m = {
-				CreateTitle = function() end,
-				CreateButton = function() return { SetEnabled = function() end } end,
-				CreateRadio = function() return { SetEnabled = function() end } end,
-			}
+			local m = { CreateTitle = function() end, CreateButton = function() return { SetEnabled = function() end } end, CreateRadio = function() return { SetEnabled = function() end } end }
 			fn(owner, m)
 		end
 	end,
 }
-
-function hooksecurefunc(tbl, name, hook)
-	if type(tbl) == "table" and type(name) == "string" then
-		local orig = tbl[name]
-		tbl[name] = function(...)
-			local r = orig and { orig(...) } or {}
-			hook(...)
-			return unpack(r)
-		end
-	end
-end
 
 BIND_SEQ = 0
 function ClearOverrideBindings(owner)
@@ -1394,9 +1267,8 @@ CORE_AND_AGENT_FILES = (
 
 
 def combat_engine(locked):
-    lua = luagame.ui()
+    lua = spawn_base_vm()
     lua.globals().START_LOCKDOWN = locked
-    lua.execute(luagame.DEBUGSTACK)
     lua.execute(REAL_WINDOW_HARNESS)
     luagame.engine(lua)
     lua.execute(POST_ENGINE_STUBS)

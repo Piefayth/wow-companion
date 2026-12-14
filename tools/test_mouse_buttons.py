@@ -25,7 +25,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import harness_compendium  # noqa: E402
 import harness_counter  # noqa: E402
 import harness_errands  # noqa: E402
-import harness_mail  # noqa: E402
 
 WALK = r"""
 local function fire(b, ev, ...)
@@ -247,7 +246,7 @@ return table.concat(misses, "\n"), doors
 
 def main():
     walks = (("Counter", harness_counter.load, COUNTER, True),
-             ("the mailbox", harness_mail.load, MAIL, True),
+             ("the mailbox", harness_counter.load_mail, MAIL, True),
              ("Errands", harness_errands.load, ERRANDS, False),
              ("the Compendium", lambda: harness_compendium.setup(17, plant=True)[0], COMPENDIUM, True))
     misses = []

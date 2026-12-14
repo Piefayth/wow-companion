@@ -17,7 +17,7 @@ a frame made from a template whose XML is protected are protected. Each case is 
 through the handler the Link calls, and its run's outcome is read back.
 """
 import sys
-from harness_sandbox import sandbox
+from wowsim.security import sandbox_runtime as sandbox
 
 CASES = [
     # (what, code, refused?, words the outcome must hold)

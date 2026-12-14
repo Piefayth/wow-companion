@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
 
 from harness_window import ROOT, CORE, AGENT, GAME
+from wowsim.client import spawn_base_vm
 MARKET = os.path.join(ROOT, "addon", "WowCompanion_Market")
 
 
@@ -658,7 +659,7 @@ def check_readings():
 
 def main():
     check_readings()
-    lua = luagame.ui()
+    lua = spawn_base_vm()
     lua.execute(GAME)
     luagame.gate(lua)
     luagame.engine(lua, "ChildFrame")

@@ -12,7 +12,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
 
 
-from harness_preview import GAME, LINK, STYLE, NEW_STYLE, PAGE
+from wowsim.link import (
+    DEV_LOAD_GAME as GAME,
+    DEV_LOAD_NEW_STYLE as NEW_STYLE,
+    DEV_LOAD_PAGE as PAGE,
+    DEV_LOAD_STYLE as STYLE,
+    LINK_LUA as LINK,
+)
 # a Counter file: an act at the bottom, which does nothing outside a press, and its press entry
 COUNTER = """local press, pressing = WC.Press, WC.Pressing
 WC.Counter = WC.Counter or {}

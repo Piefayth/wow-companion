@@ -23,7 +23,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
 from harness_counter import ROOT  # noqa: E402
-from harness_mail import load  # noqa: E402
+from harness_counter import load_mail as load  # noqa: E402
 from harness_errands import KIND_GAME, load_errands  # noqa: E402
 
 

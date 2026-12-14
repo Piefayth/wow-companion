@@ -5,10 +5,20 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402,F401
+from wowsim.client import load_addon_files, spawn_base_vm  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 CORE = os.path.join(ROOT, "addon", "WowCompanion")
 BAGS = os.path.join(ROOT, "addon", "WowCompanion_Bags")
+
+CORE_TOOL_FILES = (
+    "WowCompanion/ItemNames.lua", "WowCompanion/Background.lua", "WowCompanion/Style.lua",
+    "WowCompanion/Motion.lua", "WowCompanion/ScrollBar.lua", "WowCompanion/Chart.lua",
+    "WowCompanion/Lines.lua", "WowCompanion/MapView.lua", "WowCompanion/Nav.lua",
+    "WowCompanion/Row.lua", "WowCompanion/PageChrome.lua", "WowCompanion/ToolPage.lua",
+    "WowCompanion/ToolMouse.lua", "WowCompanion/Typing.lua",
+    "WowCompanion_Bags/AuctionBuy.lua", "WowCompanion_Bags/AuctionBuying.lua",
+)
 
 GAME = r"""
 REGIONS = FRAMES
@@ -96,20 +106,12 @@ function FrameCreated(f, template)
 		TRIGGER(self, "PostClick", button, down)
 	end
 end
-function RegisterStateDriver() end
 -- what the tooltip shows on the row lit (or with the mouse, hovered): its item, else why not
 function TIP(row)
 	if not GameTooltip.shown then return "hidden" end
 	if GameTooltip.owner ~= row then return "not its row's" end
 	return GameTooltip.link
 end
-GRAY_FONT_COLOR = { r = 0.5, g = 0.5, b = 0.5 }
-BreakUpLargeNumbers = function(n)
-	local s = tostring(n)
-	local out = s:reverse():gsub("(%d%d%d)", "%1,"):reverse()
-	return (out:gsub("^,", ""))
-end
-CreateColor = function() return {} end
 
 -- The fit check (both tool tests): the page drawn at a width, and every text of its bands and rows
 -- held to the room it is given.
@@ -535,18 +537,22 @@ end }
 """ + bid_quote + "\n" + luagame.focus_lua()
 
 
+def _finish_tool_page(lua):
+    # money as plain copper, the tests' words for it; Style's own with its coin art kept as STYLE_MONEY
+    lua.execute('STYLE_MONEY = WC.Style.Money WC.Style.Money = function(c) return math.floor(c) .. "c" end')
+    lua.execute("PAGE = CreateFrame('Frame', nil, WELL) PAGE.host = { head = CreateFrame('Frame', nil, PAGE), setAnchor = function(x, to) CURSOR_ANCHOR = { to and to.parent, x, to } end }")
+    lua.execute("PAGE_WIDTHS = { %s }" % ", ".join(str(w) for w in page_widths()))
+    return lua
+
+
 def load():
-    """The Counter's tab as the game builds it: the stand-in game (GAME), Market's reads and posting,
-    Core's gate and the Counter's files, its page (PAGE) placed in the window's well, unbuilt
-    (TAB(PAGE) builds it)."""
-    lua = luagame.ui()
+    """The Counter's tab as the game builds it: WoWSim's base VM + Counter's fixtures."""
+    lua = spawn_base_vm()
     lua.execute(GAME)
     lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Market", "ReadModel.lua"), encoding="utf-8").read())
     luagame.gate(lua)
     luagame.engine(lua, "ChildFrame", "Pointed")
-    # the errands the Errands tab presses at the house (tools/test_errands_house.py): a bought errand of
-    # each shape, a list of items and one item with a count (a list-only reader threw on the one-item
-    # one, 2026-12-05), a post that failed and a visit, their state Errands' own (the offers block)
+    # the errands the Errands tab presses at the house (tools/test_errands_house.py)
     lua.execute("local E = { Where = function() return nil end } WC.Errands = E "
                 "local fixtures = { { id = 1, text = 'a list', done = { bought = { items = { 2318, 2319 }, got = { [2318] = true } } } }, "
                 "{ id = 2, text = 'one item', done = { bought = { item = 4234, count = 5, got = 2 } } }, "
@@ -576,25 +582,15 @@ def load():
             look=function() error("the commit gesture tried to read") end
         })
         T.Post=posting.Press
-        POSTS=posting -- the house's answers to a post, a test's to give (POSTS.Event)
+        POSTS=posting
     """ + quote)
-    # Market's own reader of a link's version (its bonus IDs), as the game's links are read
     market = open(os.path.join(ROOT, "addon", "WowCompanion_Market", "Market.lua"), encoding="utf-8").read()
     bonuses = re.search(r"(?ms)^local function bonusesOf\(link\).*?^end$", market)
     if not bonuses:
         sys.exit("bonusesOf not found in Market.lua")
     lua.execute(bonuses.group(0) + " WC.Market.Bonuses = bonusesOf")
     lua.execute("WC.Market.Version = function(link) return WC.Market.Bonuses(link) or '' end")
-    for path in (os.path.join(CORE, "ItemNames.lua"), os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "Motion.lua"), os.path.join(CORE, "ScrollBar.lua"), os.path.join(CORE, "Chart.lua"),
-                 os.path.join(CORE, "Lines.lua"), os.path.join(CORE, "MapView.lua"),
-                 os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "Row.lua"), os.path.join(CORE, "PageChrome.lua"), os.path.join(CORE, "ToolPage.lua"), os.path.join(CORE, "ToolMouse.lua"), os.path.join(CORE, "Typing.lua"),
-                 os.path.join(BAGS, "AuctionBuy.lua"), os.path.join(BAGS, "AuctionBuying.lua"),
-                 os.path.join(BAGS, "AuctionCounter.lua")):
-        lua.execute(open(path, encoding="utf-8").read())
-    # money as plain copper, the tests' words for it; Style's own with its coin art kept as STYLE_MONEY
-    lua.execute('STYLE_MONEY = WC.Style.Money WC.Style.Money = function(c) return math.floor(c) .. "c" end')
-    # Register the two service indicators (as Market.lua and Mail.lua do in game) so every FIT check
-    # and band check exercises Counter's header with both indicators present
+    load_addon_files(lua, (*CORE_TOOL_FILES, "WowCompanion_Bags/AuctionCounter.lua"))
     lua.execute(r"""
         WC.Style.HeadIndicator({ key = "house", order = 1, icon = function()
                 local house = WC.Market.Open() or WC.Market.Home()
@@ -603,9 +599,87 @@ def load():
         WC.Style.HeadIndicator({ key = "mail", order = 2, icon = [[Interface\Icons\INV_Letter_15]],
             state = function() return WC.Mail.Open(), (HasNewMail and HasNewMail()) and true or false end })
     """)
-    lua.execute("PAGE = CreateFrame('Frame', nil, WELL) PAGE.host = { head = CreateFrame('Frame', nil, PAGE) }")
-    lua.execute("PAGE_WIDTHS = { %s }" % ", ".join(str(w) for w in page_widths()))
-    return lua
+    return _finish_tool_page(lua)
+
+
+MAIL = r"""
+local module = WC.Module
+WC.Module = function(...) local m = module(...) m.Event = m.On return m end
+GetInboxItemLink = function(index, slot) return ("inbox:%d:%d"):format(index,slot) end
+GetSendMailItemLink = function(slot)
+	for _, it in ipairs(ATTACHED) do if it.slot == slot then return it.link or ("item:" .. it.id) end end
+end
+MAILOPEN, CALLS = false, {}
+local function call(s) CALLS[#CALLS + 1] = s end
+function TAKECALLS() local s = table.concat(CALLS, " | ") CALLS = {} return s end
+INBOX = {
+	{ sender = "Horde Auction House", subject = "Auction successful: Light Leather", money = 1045, cod = 0, days = 29.5,
+		invoice = "seller", name = "Light Leather", count = 10, house = true, items = {}, canDelete = true, icon = 1,
+		other = "Buyer Bo", bid = 1100, deposit = 20, cut = 55 },
+	{ sender = "Horde Auction House", subject = "Auction won: Heavy Leather", money = 0, cod = 0, days = 29.5,
+		invoice = "buyer", name = "Heavy Leather", count = 20, house = true, canDelete = true, icon = 1, other = "Seller Sam", bid = 4000,
+		items = { { slot = 1, id = 4234, n = 20, name = "Heavy Leather", icon = 2 } } },
+	{ sender = "Horde Auction House", subject = "Auction expired: Stranglekelp", money = 0, cod = 0, days = 29.5,
+		returned = true, house = true, canDelete = true, icon = 1,
+		items = { { slot = 1, id = 3820, n = 3, name = "Stranglekelp", icon = 3 } } },
+	{ sender = "Trader Joe", subject = "Your belt", money = 0, cod = 500, days = 2.5, canDelete = false, icon = 1,
+		items = { { slot = 1, id = 9999, n = 1, name = "Bandit Cinch", icon = 4 } } },
+	{ sender = "Game Master", subject = "Restored", money = 0, cod = 0, days = 0.5, gm = true, canDelete = false, icon = 1,
+		items = { { slot = 1, id = 9998, n = 1, name = "Plate Helm", icon = 5 } } },
+	{ sender = "Bank Alt", subject = "gold", money = 300, cod = 0, days = 30, canDelete = false, icon = 1, body = "for the auction house",
+		items = { { slot = 2, id = 2318, n = 5, name = "Light Leather", icon = 2 }, { slot = 7, id = 9997, n = 1, name = "Silk Gloves", icon = 6 } } },
+}
+FREE, MORE = 10, 0
+C_Container.CalculateTotalNumberOfFreeBagSlots = function() return FREE end
+INBOX_ALL = {}
+for i, m in ipairs(INBOX) do INBOX_ALL[i] = m end
+ANSWER, MAIL_REVISION, ATTACHED, CANT, POSTAGE, ON_CURSOR, NOW = nil, 0, {}, {}, 30, false, 0
+WC.Mail = {
+	Revision = function() return MAIL_REVISION end, Open = function() return MAILOPEN end,
+	Inbox = function() local out = {} for i, m in ipairs(INBOX) do m.index = i out[i] = m end return out, MORE, MORE > 0 and #out < 100 end,
+	Taking = function() return TAKING end,
+	CanCollect = function() if CANT.collect then return false, CANT.collect end if not MAILOPEN then return false, "Not here" end return true end,
+	CanTake = function(m, it) if CANT.take then return false, CANT.take end if not MAILOPEN then return false, "Not here" end if it and m.cod > GOLD then return false, "Gold" end return true end,
+	CanAct = function() if CANT.act then return false, CANT.act end if not MAILOPEN then return false, "Not here" end return true end,
+	CanSend = function() if CANT.send then return false, CANT.send end if not MAILOPEN then return false, "Not here" end if WC.Mail.draft.to == "" then return false, "No name" end if WC.Mail.Postage() + (WC.Mail.draft.cod and 0 or WC.Mail.draft.money) > GOLD then return false, "Gold" end return true end,
+	CanClick = function() if CANT.slot then return false, CANT.slot end if not MAILOPEN then return false, "Not here" end return true end,
+	CollectLetter = function(m) call("letter " .. m.index) end,
+	Collect = function(pick) call(pick and "collect some" or "collect all") end,
+	Take = function(m, it) call(("take %s %s"):format(m.subject, it and it.id or "money")) if ANSWER then return false, ANSWER end return true end,
+	Return = function(m) call("return " .. m.subject) if ANSWER then return false, ANSWER end return true end,
+	Delete = function(m) call("delete " .. m.subject) if ANSWER then return false, ANSWER end return true end,
+	draft = { to = "", subject = "", body = "", money = 0, cod = false },
+	Attached = function() return ATTACHED end,
+	Click = function(i) local ok, why = WC.Mail.CanClick() if not ok then return false, why end call("click " .. i) return true end,
+	Postage = function() return POSTAGE end, Composing = function(on) COMPOSING = on end,
+	Characters = function() return { "Bank Alt", "Crafter Two" } end,
+	Send = function() call("send " .. WC.Mail.draft.to .. " " .. WC.Mail.draft.money .. (WC.Mail.draft.cod and " cod" or "")) return true end,
+	Sending = function() return nil end,
+	Letters = function() if MAILOPEN then if CANT.collect ~= "Loading mail" then return INBOX, MORE end return end return { { sender = "Bank Alt", subject = "Supplies" } }, 0, 0 end,
+	Text = function(m) m.opened = true return m.body end,
+}
+CursorHasItem = function() return ON_CURSOR end
+GetCursorInfo = function() if ON_CURSOR then return "item", 2318, "item:2318" end end
+WC.Market = WC.Market or {}
+WC.Market.Open = WC.Market.Open or function() return nil end
+ATTACHMENTS_MAX_SEND = 12
+C_Mail = { IsCODEnabled = function() return true end }
+GetMoney = function() return GOLD end
+WowCompanionItems = { Named = function(name) return name == "Light Leather" and { 2318 } or name == "Twin" and { 1, 2 } or {} end }
+GetTime = function() return NOW end
+GetCVarBool = function() return false end
+"""
+
+
+def load_mail():
+    """Mailbox places (MailPlaces.lua) on the shared Counter/WoWSim base runtime."""
+    lua = spawn_base_vm()
+    lua.execute(GAME)
+    lua.execute(MAIL)
+    luagame.gate(lua)
+    luagame.engine(lua, "ChildFrame", "Pointed")
+    load_addon_files(lua, (*CORE_TOOL_FILES, "WowCompanion_Bags/MailPlaces.lua"))
+    return _finish_tool_page(lua)
 
 
 def page_widths():

@@ -15,7 +15,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import guard
 import preview
 import luagame
-from harness_preview import GAME, LINK, NEW_STYLE, STYLE
+from wowsim.link import (
+    DEV_LOAD_GAME as GAME,
+    DEV_LOAD_NEW_STYLE as NEW_STYLE,
+    DEV_LOAD_STYLE as STYLE,
+    LINK_LUA as LINK,
+)
 
 
 WIDGETS = """

@@ -485,7 +485,7 @@ local function enqueue(e,map,key,asker,kind)
 			stale[key] = rev ~= T.EvidenceRev(facts,e.npc,map) or nil
 			store({key=key,e=e},p)
 		end
-	end,e,facts,function() return facts == C.Facts() and not (C.journal.tx and C.journal.tx.rejected) end)
+	end,e,facts,function() return facts == C.Facts() and not (C.journal and C.journal.tx and C.journal.tx.rejected) end)
 	j.place,j.entry = true,e
 	j.live = j.live or C.Ready() and tier==0 and stale[key] or nil
 	return j
@@ -500,7 +500,7 @@ local function heatOf(hk)
 	Store.want("map","occupancy:"..id..":"..map,Store.RANK.occupancy,function()
 		T.Occupancy(f,map,m,id,pace)
 	end,f,rev,function()
-		return f==C.Facts() and not (C.journal.tx and C.journal.tx.rejected) and rev==f.pathRev[map] and touched==f.touched[id] and during==T.When(f,"npc:"..id)
+		return f==C.Facts() and not (C.journal and C.journal.tx and C.journal.tx.rejected) and rev==f.pathRev[map] and touched==f.touched[id] and during==T.When(f,"npc:"..id)
 	end)
 end
 -- Killers stood within spell range plus the measured tolerance.

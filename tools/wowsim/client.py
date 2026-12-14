@@ -63,6 +63,29 @@ def _compile_cached(lua: Any, path: Path, rel: str) -> Any:
     return fn
 
 
+def spawn_base_vm(mouse_mode: bool = False, screen_w: int = 1280, screen_h: int = 800) -> Any:
+    """Spawn a lightweight Lua 5.1 UI runtime pre-populated with WoWSim's baseline Blizzard APIs."""
+    lua = luagame.ui()
+    lua.execute(luagame.ENCODING, name="@luagame_encoding.lua")
+    lua.execute(luagame.DEBUGSTACK, name="@luagame_debugstack.lua")
+    g = lua.globals()
+    g.SIM_MOUSE_MODE = bool(mouse_mode)
+    g.SIM_LOGGED_IN = False
+    g.UIParent._pw = screen_w
+    g.UIParent._ph = screen_h
+    setup = lua.eval(f"function(...) {_SIM_BASE_LUA} end")
+    setup(lua.table())
+    return lua
+
+
+def load_addon_files(lua: Any, rel_paths: Sequence[str], addon_root: Path = DEFAULT_ADDON_ROOT) -> None:
+    """Execute addon Lua files using the shared Lua 5.1 bytecode cache."""
+    for rel in rel_paths:
+        path = addon_root / rel
+        fn = _compile_cached(lua, path, rel)
+        fn(rel.split("/", 1)[0], lua.table())
+
+
 # Baseline Blizzard global environment required by production addons on a real .toc boot.
 # Stateful world APIs (M2), security traps (M3), and UIBridge (lazy) layer cleanly on top.
 _SIM_BASE_LUA = r"""
@@ -102,7 +125,7 @@ do
 		if not m.GetSize then m.GetSize = function(s) return s:GetWidth(), s:GetHeight() end end
 		if not m.GetEffectiveAlpha then m.GetEffectiveAlpha = function(s) return s.alpha or 1 end end
 		if not m.GetLineHeight then m.GetLineHeight = function() return 12 end end
-		if not m.GetNumLines then m.GetNumLines = function() return 1 end end
+		if not m.GetNumLines then m.GetNumLines = function(s) local h = s:GetStringHeight() return h > 0 and math.max(1, math.floor(h / 12 + 0.5)) or 0 end end
 		if not m.GetTexture then m.GetTexture = function(s) return s.texture end end
 		if not m.GetNumber then m.GetNumber = function(s) return tonumber(s.text) or 0 end end
 		if not m.Insert then m.Insert = function(s, t) s:SetText(tostring(s.text or "") .. tostring(t or "")) end end
@@ -696,7 +719,7 @@ MenuUtil = {
 -- Tooltip & standard chat/unit/world stubs (enriched by WorldState in M2)
 GameTooltip.lines = {}
 function GameTooltip:SetOwner(owner, anchor, x, y)
-	self.owner, self.ownerAnchor, self.ownerX, self.ownerY = owner, anchor or "ANCHOR_RIGHT", x or 0, y or 0
+	self.owner, self.ownerAnchor, self.ownerX, self.ownerY, self.link, self.points = owner, anchor or "ANCHOR_RIGHT", x or 0, y or 0, nil, {}
 	self.lines = {}
 	self:Show()
 end
@@ -707,7 +730,7 @@ function GameTooltip:AddDoubleLine(l, r, lr, lg, lb, rr, rg, rb)
 	self.lines[#self.lines + 1] = { left = l, right = r, lr = lr, lg = lg, lb = lb, rr = rr, rg = rg, rb = rb }
 end
 function GameTooltip:ClearLines() self.lines = {} end
-function GameTooltip:SetHyperlink(link) self.link = link end
+function GameTooltip:SetHyperlink(link) self.link, self.sets = link, (self.sets or 0) + 1 end
 function GameTooltip:SetItemByID(id) self.itemID = id end
 function GameTooltip:SetBagItem(b, s) self.bag, self.slot = b, s end
 function GameTooltip:SetInventoryItem(u, s) self.unit, self.slot = u, s end
