@@ -62,6 +62,7 @@ or before the first fetch that returned it, so the most a pair spans is from the
 previous fetch to the second's first fetch. A fetch more often narrows it.
 """
 import base64
+import glob
 import gzip
 import hashlib
 import json
@@ -77,6 +78,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import game  # noqa: E402
 import itemdb  # noqa: E402
 import saves  # noqa: E402
+from auction_catalogue import catalogue, decode, pages  # noqa: E402
 from scan_math import MED_H  # noqa: E402
 
 BASE = os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion")
@@ -195,6 +197,43 @@ def load(path):
     return before, rows
 
 
+def archived_items(scan):
+    """Read the original listing tuples from the game's compressed item pages."""
+    items, versions = {}, {}
+    store = scan["items"]
+    for data, directory in zip(store["pages"], store["directory"], strict=True):
+        lines = decode(data).splitlines()
+        for row, key in zip(lines, decode(directory).split(","), strict=True):
+            name, raw = row.split("\t")
+            item = int(name)
+            if name != key or item in items:
+                raise ValueError("invalid market page directory")
+            listings = [s.split(",") for s in raw.split(";")]
+            rows = items[item] = [(int(a), int(b), int(c)) for a, b, c, *_ in listings]
+            if scan.get("versions") and any(len(f) > 3 for f in listings):
+                for fields, listing in zip(listings, rows):
+                    versions.setdefault((item, fields[3] if len(fields) > 3 else ""), []).append(listing)
+    if sum(map(len, items.values())) != scan["n"]:
+        raise ValueError("incomplete market scan")
+    return items, versions
+
+
+def archived_pages(since, until):
+    """Packed snapshots use the same id as the archive header indexed by scans.scans."""
+    from scans import MARKET
+    for path in sorted(glob.glob(os.path.join(MARKET, "*.lua"))):
+        if int(os.path.basename(path)[:-4]) < since:
+            continue
+        with open(path, encoding="utf-8-sig") as f:
+            text = f.read()
+        if '["pages"]' not in text:
+            continue
+        for scan in saves.variables(text)["WowCompanionMarketDB"]["scans"]:
+            if "pages" not in scan["items"] or until is not None and scan["taken"] > until:
+                continue
+            yield scan["id"], scan["house"], scan["taken"], scan["bands"], lambda scan=scan: archived_items(scan)
+
+
 def scans(since=0, until=None):
     """The kept snapshots of the ruleset's houses as market.py's archived scans:
     [(id, faction, taken, bands, read)], `read()` giving the scan's (items, versions)
@@ -210,7 +249,7 @@ def scans(since=0, until=None):
     entry per version, its bonus IDs joined by ":" as the scans' links give them
     (measured the same, 2026-12-01: 1,596 gear items, the same in both)."""
     cfg = settings()
-    out = []
+    out = list(archived_pages(since, until))
     for house, faction in houses(cfg) if cfg else []:
         for first, path in snaps(house):
             if first < since or (until is not None and first > until):
@@ -477,13 +516,10 @@ def sales_lua(cfg, now=None):
         return None
     path = os.path.join(folder, "WowCompanion_Market", "Sales.lua")
     summary, count = demand_lua(cfg, now)
-    from auction_catalogue import catalogue
-    api = api_lua(cfg, now)
-    try:
-        save = saves.saved("WowCompanion_Market")
-        cat = catalogue(api, save.text if save else None, folder)
-    except Exception:
-        cat = ""
+    save = saves.saved("WowCompanion_Market")
+    history = save.variables.get("WowCompanionMarketDB", {}).get("history", {}) if save else {}
+    api = api_lua(cfg, now, history)
+    cat = catalogue(api, history, folder)
     write(path, summary + api + cat)
     return path, count
 
@@ -551,16 +587,6 @@ def hist_since(house, since):
                   if n.endswith(".tsv") and n[:-4].isdigit() and int(n[:-4]) >= since)
 
 
-def game_newest():
-    """{faction: the newest time in the game's own history of that house}, from
-    Market's saved variables as of the game's last save. The game takes Blizzard's
-    records only after its own, so only those are written (Horde, scanned in the game,
-    needs few)."""
-    save = saves.saved("WowCompanion_Market")
-    history = save.variables.get("WowCompanionMarketDB", {}).get("history", {}) if save else {}
-    return {house: max(row["times"]) for house, row in history.items() if row.get("times")}
-
-
 def hist_counts(house):
     """{first: how many items that snapshot listed} for every history record kept of the house (a
     line with a price is an item listed). Counted once a record and kept beside them
@@ -583,17 +609,15 @@ def hist_counts(house):
     return out
 
 
-def api_lua(cfg, now=None):
+def api_lua(cfg, now, history):
     """WowCompanionMarketAPI, Lua for the game (written into Sales.lua, which the toc
     already loads): per faction house, Blizzard's newest snapshot as a scan of Market's
     shape (`scan`, id `api:<house>@<first>`) and the history records after the game's
     own newest and within HIST_DAYS (`history`, Market's { times, items }), and every kept
     snapshot's time with how many items it listed (`reads`, no prices: megabytes less), so the
     Prices tab and every reader of WC.Market sees the houses as they were within the
-    hour with no scan in the game (Market.lua reads the game's and these together).
-    Only the houses played: about 6 MB for Horde and Neutral (2026-12-02)."""
-    now = now or time.time()
-    newest = game_newest()
+    hour with no scan in the game (Market.lua reads the game's and these together)."""
+    newest = {house: max(row["times"]) for house, row in history.items() if row.get("times")}
     out = [f"WowCompanionMarketAPI = {{ at = {int(now)}, houses = {{"]
     # the houses played: the neutral one, the faction played last, and any the game
     # scanned within a week (another faction's alone is megabytes no one reads)
@@ -616,7 +640,7 @@ def api_lua(cfg, now=None):
             items[item].append(row)
         out.append(f'{faction} = {{ scan = {{ id = "api:{house}@{first}", house = "{faction}", taken = {first}, '
                    f"n = {len(rows)}, versions = 1, api = true, bands = {{ {bands} }}, items = {{")
-        out.extend(f'[{item}] = "{";".join(r)}",' for item, r in sorted(items.items()))
+        out.append(pages((item, ";".join(r)) for item, r in sorted(items.items())))
         out.append("} },")
         since = max(int(now) - HIST_DAYS * 86400, newest.get(faction, 0) + 1)
         recs = hist_since(house, since)
@@ -630,7 +654,7 @@ def api_lua(cfg, now=None):
         counts = hist_counts(house)
         out.append("reads = { " + ", ".join(f"[{t}] = {n}" for t, n in sorted(counts.items())) + " },")
         out.append("history = { times = { " + ", ".join(str(t) for t, _ in recs) + " }, items = {")
-        out.extend(f'[{item}] = "{";".join(r)}",' for item, r in sorted(per.items()))
+        out.append(pages((item, ";".join(r)) for item, r in sorted(per.items())))
         out.append("} } },")
     out.append("} }")
     return "\n".join(out) + "\n"

@@ -1,58 +1,6 @@
 -- dev-load: never (mailbox commands, draft and outstanding send belong to the session's event handlers)
--- The mailbox (WC.Mail): whether one is open, its mail as read, and taking from it, returning and
--- deleting, as Blizzard's mail window does them (Blizzard_MailFrame/MailFrame.lua). The Counter's
--- mailbox doors (WowCompanion_Bags' MailPlaces.lua) are its pages; the house's mail is what the trade record
--- (Trade.lua) owes and notes as collected.
---
--- Only a MailInfo interaction opens the mailbox. Its hide or MAIL_CLOSED ends the visit.
--- A send waits for its own reply across visits.
---
--- WC.Mail.Open() -> whether a mailbox is open.
--- WC.Mail.Inbox() -> mails, more, canLoadMore: every mail the game shows now, in its order, and how many the server
---   has not shown yet, and whether there is room to request those. A mail: { index, sender, subject, icon, money, cod, days, read, gm, canDelete,
---   attached (how many attachments), items = { { slot, id, n, name, icon } }, invoice ("seller", "buyer"...),
---   name and count (the invoice's item), other, bid, deposit, cut, etaHour, etaMin (the invoice's other
---   party, price, deposit, the house's cut and, for a sale pending, when its money comes), returned (an
---   auction's return), houseKind ("invoice", "expired", "canceled", "outbid") and house (the house's, by
---   the header alone: below) }.
--- WC.Mail.Text(mail) -> its letter's text, asked of the game once a mail (kept until the inbox changes):
---   reading it marks it read, as Blizzard's window does as a mail is opened (the Counter's Inbox preview: the
---   player's choice, 2026-12-06).
--- WC.Mail.Collect(pick, onDone, errand) takes, one thing at a time, every attachment and money
---   pick(mail, item, owed) says (item nil: its money; pick nil: everything), as Blizzard's Open All
---   takes: COD and GM mail passed over, the next only once the last command is done (C_Mail.
---   IsCommandPending) and 0.15 s on, a thing the game refused (MAIL_FAILED, or its mail still holding
---   it) not asked again. With no empty bag slots only money is taken; what is left is said with why. A house invoice whose invoice the
---   game has not given yet (GetInboxInvoiceInfo empty, as Blizzard's window guards) is not taken from,
---   said, until it is read: taken unread, its money left no line (2026-12-08, 23:47). What was the house's, an errand's
---   ("taken") or an item the record owes is noted in the trade record, never
---   before. onDone(why) as it ends. WC.Mail.Taking() -> the collect running ({ took }) | nil; the bus
---   says MAIL_TAKE at each change.
--- WC.Mail.Take(mail, item, onDone) one attachment (item nil: its money), taken inside the press that
---   asks (a COD's paid by it: the game's terms for a COD take from code are not measured yet); false,
---   why when it cannot (CanTake). onDone(why) once the game answered: why nil when it landed.
--- WC.Mail.House(mail, item, owed) whether a thing is the house's to collect.
--- WC.Mail.Return(mail), WC.Mail.Delete(mail): a press; false, why when it cannot (CanAct).
--- Whether a press may act now is one question beside each, asked by the page for its row and by the
---   press as its first line, so the two cannot disagree: WC.Mail.CanCollect(), CanTake(mail, item),
---   CanAct(mail) (Return, Delete), CanSend(), CanClick() (an attachment slot's) -> true | false, why in a word:
---   "Not here" (no mailbox), "Changed" (that mail is no longer at its place as read), "Loading" (a house
---   invoice not read yet), "Busy" (a
---   collect or a take running, a send out, a command the game has not finished), "Bags full", "Gold"...
---   The bus says MAIL_COMMAND as a return or a delete goes out and as the game is done with it.
--- WC.Mail.Letters() returns headers, overflow, snapshot time and status.
--- MAIL_CHANGED publishes a revision whenever a new observation invalidates the old one.
--- Sending (the Counter's Send page): WC.Mail.draft { to, subject, body, money, cod, kept }, Attached() ->
---   { { slot, id, name, icon, n } }, Click(i) (Blizzard's click on attachment slot i: put, swap or take
---   with the cursor), Postage(), Composing(on) (a bag item
---   used goes into the mail while on), Characters() (this account's others), Send() a press: false, why
---   when it cannot (CanSend); Sending() the last send's state, the bus's MAIL_SEND at each change and MAIL_SENT
---   { to, items, money, cod } as it is sent. After our own Send succeeds, the draft clears while `kept`
---   remembers the recipient for the next mail's To field (so the Send door reads "none").
--- WC.Mail.Compose(to, items, money, keep, by) prepares the remaining order in an empty envelope.
---   Items are quantities, keep gives the bag reserves. The player reviews and sends it on the Counter.
--- The bus says MAIL_CLOSED_ITEM(index) when the game closes the mail at that place (CLOSE_INBOX_ITEM:
--- taken empty, returned or deleted), as Blizzard's window closes its open mail on it.
+-- Every command re-reads its envelope. A visit owns unsent commands only.
+-- An unanswered take or send remains unresolved.
 local M = {}
 WC.Mail = M
 
@@ -106,9 +54,10 @@ local pressing = WC.Pressing
 
 local function header(i)
 	local packageIcon, stationeryIcon, sender, subject, money, cod, days, count, wasRead, _, _, canReply, isGM = GetInboxHeaderInfo(i)
-	if not subject and not sender and not stationeryIcon and not packageIcon then return end
+	if type(subject) ~= "string" or type(sender) ~= "string" or type(money) ~= "number" or money < 0 or money % 1 ~= 0
+		or type(cod) ~= "number" or cod < 0 or cod % 1 ~= 0 or not days or count and (count < 0 or count % 1 ~= 0) then return end
 	local kind = houseKind(subject, canReply)
-	return { index = i, sender = sender, subject = subject, money = money or 0, cod = cod or 0, days = days,
+	return { index = i, sender = sender, subject = subject, money = money, cod = cod, days = days,
 		read = wasRead, gm = isGM, attached = count, returned = kind == "expired" or kind == "canceled",
 		houseKind = kind, house = kind ~= nil,
 		icon = (packageIcon and not isGM) and packageIcon or stationeryIcon }
@@ -129,7 +78,10 @@ local function read(i)
 	end
 	for slot = 1, count and ATTACHMENTS_MAX_RECEIVE or 0 do
 		local name, id, icon, n = GetInboxItem(i, slot)
-		if id and n and n > 0 then m.items[#m.items + 1] = { slot = slot, id = id, n = n, name = name, icon = icon } end
+		if id and name and n and n > 0 and n % 1 == 0 then
+			local link = GetInboxItemLink(i, slot)
+			if link then m.items[#m.items + 1] = { slot = slot, id = id, n = n, name = name, icon = icon, link = link } end
+		end
 	end
 	return m
 end
@@ -158,28 +110,28 @@ function M.Text(m)
 	return text
 end
 
--- the same mail still at its place: nothing taken, returned or deleted moved it
+local function sameSlots(a, b)
+	if #a ~= #b then return false end
+	for i, it in ipairs(a) do
+		local now = b[i]
+		if it.slot ~= now.slot or it.id ~= now.id or it.n ~= now.n or not it.link or it.link ~= now.link then return false end
+	end
+	return true
+end
+local function expected(letter, m)
+	return m and letter.revision == revision and not m.gm and letter.gm == m.gm
+		and letter.sender == m.sender and letter.subject == m.subject and letter.cod == m.cod and letter.money == m.money
+		and letter.invoice == m.invoice and letter.houseKind == m.houseKind and letter.bid == m.bid and letter.other == m.other
+		and letter.canDelete == m.canDelete and (m.attached or 0) == #m.items and letter.attached == m.attached
+		and sameSlots(letter.items, m.items)
+end
 local function same(m)
-	if not open or m.index > (GetInboxNumItems()) then return false end
-	local _, _, sender, subject, money, cod, _, count = GetInboxHeaderInfo(m.index)
-	return sender == m.sender and subject == m.subject and (money or 0) == m.money and (cod or 0) == m.cod
-		and count == m.attached
+	return open and not InCombatLockdown() and m.index <= (GetInboxNumItems() or 0) and expected(m, read(m.index))
 end
 
--- units of each item the house owes this character by mail: bought, or a post cancelled or
--- expired, less what was collected
-local function owed()
-	local out = {}
-	for _, t in ipairs(WC.Trade.Record()) do
-		if t.ev == "bought" or t.ev == "cancelled" or t.ev == "expired" then out[t.id] = (out[t.id] or 0) + t.units
-		elseif t.ev == "collected" and t.id then out[t.id] = (out[t.id] or 0) - t.count end
-	end
-	return out
-end
-function M.House(m, it, due)
-	-- its money: an invoice's, and an outbid's refund (the house's by its subject, no invoice in it)
+function M.House(m, it)
 	if not it then return m.invoice ~= nil or m.houseKind == "outbid" end
-	return m.invoice == "buyer" or m.returned or (due[it.id] or 0) > 0
+	return m.invoice == "buyer" or m.returned
 end
 
 -- Collecting -------------------------------------------------------------------------------------
@@ -212,7 +164,9 @@ local function moneyKey(m) return "money\0" .. tostring(m.sender) .. "\0" .. tos
 
 -- takes one thing of mail m (it nil: its money) and waits for its answer: what to note if it lands,
 -- and where: the mail's place and slot, read again once the command is done
-local function take(c, m, it, due)
+local function take(c, m, it)
+	if not same(m) or C_Mail.IsCommandPending() then return false, "Letter changed." end
+	if it and m.cod > 0 and (not c.one or not pressing() or m.cod > GetMoney()) then return false, "COD" end
 	local shown, total = GetInboxNumItems()
 	result = { status = "pending", took = c.took }
 	local l = { index = m.index, sender = m.sender, subject = m.subject, shown = shown, total = total, at = GetTime() }
@@ -223,32 +177,22 @@ local function take(c, m, it, due)
 		TakeInboxMoney(m.index)
 	else
 		l.key, l.id, l.slot, l.attached = it.id, it.id, it.slot, m.attached
-		l.rec = (m.house or c.errand or (due[it.id] or 0) > 0)
-			and { kind = m.invoice or (m.returned and "returned") or (c.errand and "taken") or "returned", id = it.id, count = it.n }
+		l.rec = (M.House(m, it) or c.errand)
+			and { kind = m.invoice or (m.returned and "returned") or "taken", id = it.id, count = it.n }
 		c.land = l
 		TakeInboxItem(m.index, it.slot)
 	end
+	return true
 end
 
 -- a house invoice the game has not given its invoice yet: what its take would be noted as is unknown
 local function unreadInvoice(m) return m.houseKind == "invoice" and not m.invoice end
 
--- A single-letter tap is not permission for another envelope at the same index.
-local function expected(letter, m)
-	if (letter.attached or 0) ~= (m.attached or 0) or letter.sender ~= m.sender or letter.subject ~= m.subject or letter.cod ~= m.cod or letter.gm ~= m.gm
-		or letter.money ~= m.money or #letter.items ~= #m.items then return false end
-	for i, it in ipairs(letter.items) do
-		local now = m.items[i]
-		if it.slot ~= now.slot or it.id ~= now.id or it.n ~= now.n then return false end
-	end
-	return true
-end
 -- A refusal belongs to the content it blocks, not the inbox. What is left is said with why: bags full,
 -- the game's refusal (its own red line says why), a COD (paid at its own row, the player's press) or a
 -- GM's mail (opened by the player, as Blizzard's Open All leaves it), still loading.
 local function takeNext(c)
 	if readFailed or loading() then return false, "Inbox unavailable." end
-	local due = owed()
 	local shown = GetInboxNumItems()
 	local letter = c.letter
 	if letter and (c.closed or letter.index > shown) then return end
@@ -257,24 +201,24 @@ local function takeNext(c)
 	for i = letter and letter.index or 1, letter and letter.index or shown do
 		local m = read(i)
 		if not m then return false, "Headers still loading." end
-		if (m.attached or 0) > #m.items then missing = true end
 		if letter and (letter.revision ~= revision or not expected(letter, m)) then return false, "Letter changed." end
-		if unreadInvoice(m) then
+		if (m.attached or 0) ~= #m.items then missing = true
+		elseif unreadInvoice(m) then
 			if m.money > 0 or (m.attached or 0) > 0 then unread = unread + 1 end
 		elseif m.gm or m.cod > 0 then
-			local wanted = m.money > 0 and c.pick(m, nil, due)
-			for _, it in ipairs(m.items) do wanted = wanted or c.pick(m, it, due) end
+			local wanted = m.money > 0 and c.pick(m, nil)
+			for _, it in ipairs(m.items) do wanted = wanted or c.pick(m, it) end
 			if wanted and m.gm then gm = gm + 1 elseif wanted then cod = cod + 1 end
 		else
-			if m.money > 0 and c.pick(m, nil, due) then
-				if not c.failed[moneyKey(m)] then take(c, m, nil, due) return true end
+			if m.money > 0 and c.pick(m, nil) then
+				if not c.failed[moneyKey(m)] then return take(c, m, nil) end
 				refused = refused + 1
 			end
 			for _, it in ipairs(m.items) do
-				if c.pick(m, it, due) then
+				if c.pick(m, it) then
 					if c.failed[it.id] then refused = refused + 1
 					elseif full then blocked = blocked + 1
-					else take(c, m, it, due) return true end
+					else return take(c, m, it) end
 				end
 			end
 		end
@@ -289,20 +233,13 @@ local function takeNext(c)
 	return false, #left > 0 and table.concat(left, " ") or nil
 end
 
--- Read the last take off the mail it was taken from, as the mailbox itself shows it (never
--- the bags' or the gold's count, which can update late): it landed when the game closed that mail
--- (CLOSE_INBOX_ITEM: emptied), when the inbox has fewer mails than it had less any other the game
--- closed, or when the mail at its place no longer holds it. Another mail closed while the take is out
--- (the mail a take before emptied, gone a moment late: Take all said "N refused" over the sale mails
--- of a commodity sold in parts, 2026-12-09; the cause as tools/test_mailbox.py reproduces it) moves the take's mail up a place if it was under it (CLOSE_INBOX_ITEM's handler
--- keeps the take's place and counts). A take the game refused (MAIL_FAILED, or the mail at its place
--- still holding it) is never noted and never asked again this collect.
+-- A shorter inbox can be an unrelated expiry.
 local function landed(l)
 	if l.failed then return false end
 	if l.closed then return true end
 	local shown, total = GetInboxNumItems()
 	if not shown or not total or shown > total then return false end
-	if shown < l.shown or total < l.total then return true end
+	if shown ~= l.shown or total ~= l.total then return false end
 	local _, _, sender, subject, money, _, _, attached = GetInboxHeaderInfo(l.index)
 	if sender ~= l.sender or subject ~= l.subject then return false end
 	if not l.id then return money == 0 end
@@ -351,6 +288,7 @@ end
 loop:SetScript("OnUpdate", function()
 	local c = job
 	if not c then return loop:Hide() end
+	if not open or InCombatLockdown() then return finish("Collection stopped.") end
 	if GetTime() < c.next then return end
 	if C_Mail.IsCommandPending() then
 		if c.land and GetTime() - c.land.at >= SETTLE_TIMEOUT then return finish("Awaiting inbox confirmation.") end
@@ -359,7 +297,8 @@ loop:SetScript("OnUpdate", function()
 	end
 	c.next = GetTime() + MIN_DELAY
 	if c.land then
-		if not c.land.failed and not landed(c.land) and GetTime() - c.land.at < SETTLE_TIMEOUT then
+		if not c.land.failed and not landed(c.land) then
+			if GetTime() - c.land.at >= SETTLE_TIMEOUT then return finish("Awaiting inbox confirmation.") end
 			return
 		end
 		local ok = settle(c)
@@ -400,13 +339,13 @@ end)
 -- something of ours or the game's is out at the mailbox (a command of the game's found pending is
 -- watched to its end, so a row drawn dim for it is drawn again)
 local function busy()
-	if job ~= nil or sendOut() then return true end
+	if job ~= nil or sendOut() or sending and sending.state == "unknown" then return true end
 	if not C_Mail.IsCommandPending() then return false end
 	commands:Show()
 	return true
 end
 function M.CanCollect()
-	if not open then return false, "Not here" end
+	if not open or InCombatLockdown() then return false, "Not here" end
 	if job or sendOut() then return false, "Busy" end
 	if interrupted then return false, "Awaiting inbox confirmation" end
 	if readFailed then return false, "Reopen mailbox" end
@@ -432,9 +371,16 @@ function M.CollectLetter(m)
 end
 function M.Taking() return job and { took = job.took } or nil end
 function M.CanTake(m, it)
-	if not open then return false, "Not here" end
+	if not open or InCombatLockdown() then return false, "Not here" end
 	if interrupted then return false, "Awaiting inbox confirmation" end
 	if not same(m) then return false, "Changed" end
+	if it then
+		local found
+		for _, slot in ipairs(m.items) do
+			if sameSlots({it}, {slot}) then found = true break end
+		end
+		if not found then return false, "Changed" end
+	elseif m.money <= 0 then return false, "Empty" end
 	if unreadInvoice(m) then return false, "Loading" end
 	if busy() then return false, "Busy" end
 	if it and m.cod > GetMoney() then return false, "Gold" end
@@ -444,15 +390,18 @@ end
 function M.Take(m, it, onDone)
 	local ok, why = M.CanTake(m, it)
 	if not ok then return false, why end
-	-- the mail at that place read once: what is taken is it, and whether taking pays is its word, never
-	-- m's (a table can answer a second read differently). A COD's take pays: the player's press, or
-	-- nothing (Core's gate)
 	local live = read(m.index)
-	if not live or unreadInvoice(live) then return false, "Loading" end
-	if live.cod > 0 and not pressing() then return false, "Press" end
-	-- taken now, inside the press; the loop waits for the game's answer
+	if not expected(m, live) then return false, "Changed" end
+	local target
+	if it then
+		for _, row in ipairs(live.items) do
+			if sameSlots({it}, {row}) then target = row break end
+		end
+		if not target then return false, "Changed" end
+	end
 	job = { one = true, onDone = onDone, took = 0, failed = {}, next = GetTime() + MIN_DELAY }
-	take(job, live, it and { slot = it.slot, id = it.id, n = it.n }, owed())
+	local sent, reason = take(job, live, target)
+	if not sent then job = nil return false, reason end
 	loop:Show()
 	WC.Send("MAIL_TAKE")
 	return true
@@ -472,7 +421,7 @@ function M.Attached()
 	for i = 1, ATTACHMENTS_MAX_SEND do
 		if HasSendMailItem(i) then
 			local name, id, icon, n = GetSendMailItem(i)
-			out[#out + 1] = { slot = i, id = id, name = name, icon = icon, n = n }
+			out[#out + 1] = { slot = i, id = id, name = name, icon = icon, n = n, link = GetSendMailItemLink(i) }
 		end
 	end
 	return out
@@ -481,8 +430,8 @@ end
 -- the item on the cursor goes in, swapping what was there onto the cursor; with nothing held, what is
 -- there comes onto the cursor. Refused only while a send is out (what it carries is read as it goes)
 function M.CanClick()
-	if not open then return false, "Not here" end
-	if sendOut() then return false, "Busy" end
+	if not open or InCombatLockdown() then return false, "Not here" end
+	if busy() then return false, "Busy" end
 	return true
 end
 function M.Click(i)
@@ -491,7 +440,7 @@ function M.Click(i)
 	ClickSendMailItemButton(i)
 	return true
 end
-function M.Postage() return GetSendMailPrice() or 0 end
+function M.Postage() return GetSendMailPrice() end
 -- while our Send page shows, a bag item used at the mailbox goes into the mail, as with Blizzard's Send tab
 function M.Composing(on) if open then SetSendMailShowing(on and true or false) end end
 -- this account's other characters the trade record names, the To field's choices
@@ -507,34 +456,44 @@ end
 -- the first item's name when none is given, as Blizzard's
 function M.CanSend()
 	local d = M.draft
-	if not open then return false, "Not here" end
+	if not open or InCombatLockdown() then return false, "Not here" end
 	if busy() then return false, "Busy" end
-	if d.to == "" then return false, "No name" end
-	local items = M.Attached()
+	if type(d.to) ~= "string" or not d.to:find("%S") then return false, "No name" end
+	if type(d.money) ~= "number" or d.money < 0 or d.money % 1 ~= 0 or type(d.cod) ~= "boolean"
+		or type(d.subject) ~= "string" or type(d.body) ~= "string" then return false, "Check draft" end
+	local items, postage = M.Attached(), M.Postage()
+	if not postage or postage < 0 or postage % 1 ~= 0 then return false, "Postage" end
+	for _, it in ipairs(items) do
+		if not (it.id and it.link and it.name and it.n and it.n > 0 and it.n % 1 == 0) then return false, "Reading" end
+	end
+	if d.cod and (#items == 0 or d.money == 0) then return false, "Check COD" end
 	local subject = d.subject
 	if subject == "" and items[1] then subject = items[1].n > 1 and ("%s (%d)"):format(items[1].name, items[1].n) or items[1].name end
 	if subject == "" then return false, "No subject" end
-	if M.Postage() + (d.cod and 0 or d.money) > GetMoney() then return false, "Gold" end
+	if postage + (d.cod and 0 or d.money) > GetMoney() then return false, "Gold" end
 	if d.cod and d.money > MAX_COD_AMOUNT * COPPER_PER_GOLD then return false, "COD too high" end
-	return true, nil, items, subject
+	return true, nil, {draft = d, to = d.to, subject = subject, body = d.body, money = d.money, cod = d.cod,
+		postage = postage, items = items, by = d.by}
 end
 -- the draft sent: a press
-function M.Send()
+function M.Send(review)
 	-- a mail sent is the player's press, or nothing (Core's gate)
 	if not pressing() then return false, "Press" end
-	local d = M.draft
-	local ok, why, items, subject = M.CanSend()
+	local ok, why, d = M.CanSend()
 	if not ok then return false, why end
+	if not review or review.draft ~= d.draft or review.to ~= d.to or review.subject ~= d.subject or review.body ~= d.body
+		or review.money ~= d.money or review.cod ~= d.cod or review.by ~= d.by or review.postage ~= d.postage
+		or not sameSlots(review.items, d.items) then return false, "Draft changed" end
 	SetSendMailCOD(0)
 	SetSendMailMoney(0)
 	if d.money > 0 then
 		if d.cod then SetSendMailCOD(d.money) else SetSendMailMoney(d.money) end
 	end
 	local carried = {}
-	for _, it in ipairs(items) do carried[it.id] = (carried[it.id] or 0) + it.n end
+	for _, it in ipairs(d.items) do carried[it.id] = (carried[it.id] or 0) + it.n end
 	sending = { to = d.to, items = carried, money = d.cod and 0 or d.money, cod = d.cod and d.money or 0, state = "out",
-		at = GetTime(), draft = d, by = d.by }
-	SendMail(d.to, subject, d.body)
+		at = GetTime(), draft = d.draft, by = d.by }
+	SendMail(d.to, d.subject, d.body)
 	WC.Send("MAIL_SEND")
 	return true
 end
@@ -544,9 +503,11 @@ function M.Sending() return sending end
 -- off) is the same send to the bus: a post-hook on their Lua, read off what it sends, never a hook on the API
 if SendMailFrame_SendMail and SendMailNameEditBox then
 	WC.KeptSecureHook(WC.Kept("Market/Mail"), "sendMail", nil, "SendMailFrame_SendMail", function()
-		if sendOut() then return end
+		if sending and (sendOut() or sending.state == "unknown") then return end
 		local carried = {}
-		for _, it in ipairs(M.Attached()) do carried[it.id] = (carried[it.id] or 0) + it.n end
+		for _, it in ipairs(M.Attached()) do
+			if not it.id or not it.n then return end
+			carried[it.id] = (carried[it.id] or 0) + it.n end
 		sending = { to = SendMailNameEditBox:GetText(), items = carried, money = GetSendMailMoney() or 0,
 			cod = GetSendMailCOD() or 0, state = "out", at = GetTime() }
 	end)
@@ -567,7 +528,7 @@ end
 -- An errand prepares at most its remaining quantities and money. Existing attachments belong to
 -- their draft. Only the player's Send press commits the prepared envelope.
 function M.CanCompose()
-	if not open then return false, "Not here" end
+	if not open or InCombatLockdown() then return false, "Not here" end
 	if busy() then return false, "Busy" end
 	if CursorHasItem() then return false, "Cursor occupied" end
 	for i = 1, ATTACHMENTS_MAX_SEND do if HasSendMailItem(i) then return false, "Mail attached" end end
@@ -577,30 +538,49 @@ function M.Compose(to, items, money, keep, by)
 	if not pressing() then return end
 	local ok, why = M.CanCompose()
 	if not ok then return WC.Say("Mail: " .. why .. ".") end
-	local bags, available = {}, {}
+	local bags, available, versions = {}, {}, {}
 	for bag = 0, NUM_BAG_SLOTS do
 		for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
 			local x = C_Container.GetContainerItemInfo(bag, slot)
 			if x and (items[x.itemID] or 0) > 0 and not x.isLocked and not x.isBound then
-				bags[#bags + 1] = { bag = bag, slot = slot, id = x.itemID, n = x.stackCount }
+				if not x.hyperlink or not x.stackCount then return WC.Say("Mail: item details missing.") end
+				local v = WC.Market.Version(x.hyperlink)
+				if versions[x.itemID] and versions[x.itemID] ~= v then return WC.Say("Mail: select the version manually.") end
+				versions[x.itemID] = v
+				bags[#bags + 1] = { bag = bag, slot = slot, id = x.itemID, n = x.stackCount, link = x.hyperlink }
 				available[x.itemID] = (available[x.itemID] or 0) + x.stackCount
 			end
 		end
 	end
-	for id, n in pairs(available) do available[id] = math.min(items[id], n - (keep and keep[id] or 0)) end
-	table.sort(bags, function(a, b) return a.n < b.n end)
-	local put = 0
+	for id, n in pairs(items) do
+		if (available[id] or 0) - (keep and keep[id] or 0) < n then
+			return WC.Say(("Mail: need %d of item %d after reserves."):format(n, id))
+		end
+		available[id] = n
+	end
+	table.sort(bags, function(a, b) return a.n > b.n end)
+	local plan = {}
 	for _, st in ipairs(bags) do
 		local n = math.min(st.n, available[st.id])
 		if n > 0 then
-			if n == st.n then C_Container.PickupContainerItem(st.bag, st.slot)
-			else C_Container.SplitContainerItem(st.bag, st.slot, n) end
-			if not CursorHasItem() then why = "Item unavailable" break end
-			ClickSendMailItemButton(put + 1)
-			if CursorHasItem() then ClearCursor(); why = "Refused" break end
-			put = put + 1
+			st.take = n
+			plan[#plan+1] = st
 			available[st.id] = available[st.id] - n
-			if put == ATTACHMENTS_MAX_SEND then break end
+		end
+	end
+	local put = #plan
+	if put > ATTACHMENTS_MAX_SEND then return WC.Say("Mail: too many attachments.") end
+	for i, st in ipairs(plan) do
+		local x = C_Container.GetContainerItemInfo(st.bag, st.slot)
+		if InCombatLockdown() or GetCursorInfo() or not x or x.isLocked or x.isBound
+			or x.hyperlink ~= st.link or x.stackCount ~= st.n then return WC.Say("Mail: items changed. Review attachments.") end
+		if st.take == st.n then C_Container.PickupContainerItem(st.bag, st.slot)
+		else C_Container.SplitContainerItem(st.bag, st.slot, st.take) end
+		local kind, id, link = GetCursorInfo()
+		if kind ~= "item" or id ~= st.id or link ~= st.link or HasSendMailItem(i) then return WC.Say("Mail: review the cursor.") end
+		ClickSendMailItemButton(i)
+		if GetCursorInfo() or GetSendMailItemLink(i) ~= st.link or select(4, GetSendMailItem(i)) ~= st.take then
+			return WC.Say("Mail: attachment refused. Review the draft.")
 		end
 	end
 	if put > 0 or money > 0 then
@@ -614,9 +594,9 @@ end
 
 -- Returning and deleting: Blizzard's own calls, a press each -----------------------------------
 function M.CanAct(m)
-	if not open then return false, "Not here" end
+	if not open or InCombatLockdown() then return false, "Not here" end
 	if interrupted then return false, "Awaiting inbox confirmation" end
-	if not same(m) then return false, "Changed" end
+	if not same(m) or m.canDelete == nil then return false, "Changed" end
 	if busy() then return false, "Busy" end
 	return true
 end
@@ -625,6 +605,7 @@ local function act(m, fn)
 	if not pressing() then return false, "Press" end
 	local ok, why = M.CanAct(m)
 	if not ok then return false, why end
+	if (fn == DeleteInboxItem) ~= m.canDelete then return false, "Changed" end
 	fn(m.index)
 	commands:Show()
 	WC.Send("MAIL_COMMAND")
@@ -663,8 +644,10 @@ local function keepReading()
 	WowCompanionMarketDB.mailSeen[me()] = { at = time(), letters = letters, more = more }
 	if interrupted and not C_Mail.IsCommandPending() then
 		local l = interrupted
-		interrupted = nil
-		if landed(l) and l.rec then WC.Trade.Note("collected", l.rec) end
+		if l.failed or landed(l) then
+			interrupted = nil
+			if not l.failed and l.rec then WC.Trade.Note("collected", l.rec) end
+		end
 	end
 end
 
@@ -727,7 +710,10 @@ WC.KeptEvents("Market/Mail", {
 		inboxUpdated, readFailed = false, nil
 		if job then finish("The mailbox closed.") end
 		wipe(texts)
-		-- Only the game can settle an outstanding send.
+		if sendOut() then
+			sending.state, sending.why = "unknown", "Delivery unknown"
+			WC.Send("MAIL_SEND")
+		end
 		fresh()
 	else
 		if (GetInboxNumItems() or 0) > 0 then inboxUpdated = true end

@@ -102,15 +102,21 @@ local function valuation(id, house)
 	if not (scan and scan.items[id]) then return end
 	if marginal.scan ~= scan then marginal = { scan = scan } end
 	if not marginal[id] then
-		local left = C_Item.GetItemMaxStackSizeByID(id)
-		if not left or left < 1 then return end
+		local needed = C_Item.GetItemMaxStackSizeByID(id)
+		if not needed or needed < 1 then return end
+		local units = 0
 		for _, rung in ipairs(ladderOf(scan, id)) do
-			marginal[id] = rung.each
-			left = left - rung.count
-			if left <= 0 then break end
+			units = units + rung.count
+			if units >= needed then
+				marginal[id] = rung.each
+				break
+			end
+			if units > 0 then marginal[id] = {rung.each, units, needed} end
 		end
 	end
-	if marginal[id] then return marginal[id], h, scan.taken, "Stack depth" end
+	local value = marginal[id]
+	if type(value) == "table" then return value[1], h, scan.taken, "Thin", value[2], value[3] end
+	if value then return value, h, scan.taken, "Stack depth" end
 end
 
 local provided

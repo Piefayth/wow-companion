@@ -98,9 +98,16 @@ check(unpriced == {101: 1} and abs(least - (each - 2000 / 18 + 55)) < 1e-9,
 farm.itemdb.every = lambda: {1: item(1, 7, 5, 1)._replace(sell=5), 2: item(2, 7, 5, 1)._replace(stack=20)}
 farm.house_scans = lambda days, house: [{"items": {2: [(1, 713, 2), (111, 111 * 1406, 2), (1, 713, 2), (7, 7 * 1405, 2)]}}]
 farm.market.demand = lambda house: ({1: {"clearing_copper": 5}, 3: {"clearing_copper": 40}}, 24)
-v = farm.Values("Horde")
+v = farm.Values()
+assert farm.FARM_HOUSE == "Horde"
+types = {4: "Elemental", 7: "Humanoid"}
+assert farm.bleed({"ctype": 4}, types) == "elemental excluded"
+assert farm.bleed({"ctype": 7, "bleedImmune": True}, types) == "bleed immune"
+assert "unknown" in farm.bleed({"name": "Elemental"}, types)
 check(v.each(1) == (5, "vendor") and v.each(2) == (1406 * .95, "stack") and v.each(3) == (38, "filled")
       and v.each(4) == (None, "price unknown"), "Values.each: %r" % [v.each(i) for i in (1, 2, 3, 4)])
+v.scan["items"][2] = [(1, 50000, 2)]
+assert v.each(2) == (None, "price unknown")
 v.demand[2] = {"clearing_copper": 1450}
 check(v.each(2) == (1450 * .95, "filled"), "purchases supersede stack depth")
 

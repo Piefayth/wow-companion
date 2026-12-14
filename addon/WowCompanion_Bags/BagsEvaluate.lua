@@ -151,7 +151,6 @@ local verdict
 function E.Verdict(bag, slot)
 	local ok, v, why = pcall(verdict, bag, slot)
 	if not ok then return "keep", "item details unavailable" end
-	if (v == "sell" or v == "auction") and SimpleControllerBags and SimpleControllerBags.Lock.At(bag, slot) then return "keep", "locked" end
 	return v, why
 end
 function verdict(bag, slot)
@@ -162,7 +161,8 @@ function verdict(bag, slot)
 	local id = info.itemID
 	if E.KEEP[id] then return "keep", "a tool or your hearthstone" end
 	local mark = WowCompanionBagsDB and WowCompanionBagsDB.marks and WowCompanionBagsDB.marks[id]
-	if mark then return mark, "marked by you" end
+	if info.isLocked or SimpleControllerBags and SimpleControllerBags.Lock.At(bag, slot) then return "keep", "locked" end
+	if mark == "keep" then return mark, "marked by you" end
 	-- in a set of Blizzard's Equipment Manager (the character sheet's tab)
 	local inSet, sets = C_Container.GetContainerItemEquipmentSetInfo(bag, slot)
 	if inSet then return "sets", sets end
@@ -182,6 +182,7 @@ function verdict(bag, slot)
 	if class == 2 or class == 4 then
 		local v, why = compare(info.hyperlink, loc)
 		if not v then return "keep", "comparison unavailable" end
+		if v == "sell" and mark then return mark, "marked by you" end
 		if v == "sell" and worthAuction(info) then return "auction" end
 		return v, why
 	end
@@ -189,11 +190,16 @@ function verdict(bag, slot)
 	-- yet (the Lost Pages), and one a quest uses without naming it as an item
 	-- objective (the Eggscilloscope Prototype, "Test the ...") is never posted
 	if class == 12 then return "quest", "a quest item" end
+	if mark then return mark, "marked by you" end
 	if not secret(info.quality) and info.quality == 0 then return "sell", "junk" end
 	if worthAuction(info) then return "auction" end
 	if class == 0 then return "use", "usable" end
 	if class == 7 or class == 9 then return "mats", "a profession good" end
 	return "other", "nothing sorts it"
+end
+
+function E.Eligible(v)
+	return v == "sell" or v == "auction" or v == "other" or v == "mats" or v == "use"
 end
 
 E.Of = E.Verdict

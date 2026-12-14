@@ -170,14 +170,6 @@ function B.Narrows(was, q)
 	return true
 end
 
--- the order of a found list: best match, then most sold (units a day), then name, then ID
-function B.Before(a, b)
-	if (a.match or 9) ~= (b.match or 9) then return (a.match or 9) < (b.match or 9) end
-	if (a.perDay or 0) ~= (b.perDay or 0) then return (a.perDay or 0) > (b.perDay or 0) end
-	if (a.name or "") ~= (b.name or "") then return (a.name or "") < (b.name or "") end
-	return a.id < b.id
-end
-
 -- Blizzard's shelves for this game, in its order (item class IDs: weapons, armour, containers,
 -- consumables, trade goods, projectiles, recipes, quest items, miscellaneous); a class not named
 -- here comes after them, by ID
@@ -238,27 +230,6 @@ function B.Filters(ask, inventory)
 	local out = { one(ask.slot) }
 	if ask.slot == "INVTYPE_CHEST" then out[2] = one("INVTYPE_ROBE") end
 	return out
-end
-
--- The house's named refusals (Enum.AuctionHouseError's names), in the row's words
-B.REFUSED = {
-	ItemNotFound = "Gone: sold or cancelled",
-	NotEnoughMoney = "Not enough gold",
-	HigherBid = "Someone bid more", BidIncrement = "Someone bid more", MinBid = "Someone bid more",
-	BidOwn = "That is your own auction",
-	IsBusy = "The house is busy: cross asks again", Unavailable = "The house is busy: cross asks again",
-	DatabaseError = "The house is busy: cross asks again",
-	ItemHasQuote = "Its price is held for another purchase", DoubleBid = "Already bid",
-	RestrictedAccountTrial = "Not on a trial account", HasRestriction = "Your account cannot trade here",
-	NotEnoughItems = "Not that many in your bags", RepairItem = "Repair it first", UsedCharges = "It has charges used",
-	QuestItem = "A quest item", BoundItem = "It is bound to you", ConjuredItem = "A conjured item",
-	LimitedDurationItem = "It runs out", IsBag = "The bag is not empty", EquippedBag = "The bag is worn",
-	WrappedItem = "It is wrapped", LootItem = "It holds loot", ItemBoundToAccountUntilEquip = "It is bound to your account",
-}
--- an error number the house sent, in words (nil names: the house's own number)
-function B.Refused(err, names)
-	local key = names and names[err]
-	return key and B.REFUSED[key] or (key and ("The house says %s"):format(key)) or ("The house refused (%s)"):format(tostring(err))
 end
 
 -- Sell's price along the ladder (the window design, 3.3: left and right put "yours" just under the

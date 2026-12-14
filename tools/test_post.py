@@ -3,18 +3,8 @@ scripted fake C_AuctionHouse.
 
     python tools/guard.py tools/test_post.py [runs] [seed]      (needs `pip install lupa`)
 
-Runs under LuaJIT, the game's Lua 5.1. Scenarios first (a silent server, a warning, a
-multisell, the throttle not ready, the house closing, a press's failure told to whoever pressed
-it), then random schedules: presses of
-the same post and of others, and every event the house and the throttle can send, in any
-order, any number of times. After each step these must hold:
-  1. a post is sent once: no PostItem/PostCommodity while one is outstanding
-  2. a confirm only answers a warning, for the press of that same post, once
-  3. nothing is sent with the house closed, the throttle not ready, the commodity status
-     unknown, more units than the game says can be posted, or no fresh look
-  4. each post's recorded steps are forward only (sent, warned, confirmed, multisell,
-     then one end), and nothing of it is recorded after its end but a late auction
-  5. the house closing ends the outstanding post
+Exercises an exact post across throttle changes, warnings, bag changes,
+duplicate receipts, close and randomized schedules.
 """
 import os
 import random
@@ -48,16 +38,16 @@ function ah.PostItem(...) log("PostItem", ...) return needs end
 function ah.ConfirmPostCommodity(...) log("ConfirmPostCommodity", ...) end
 function ah.ConfirmPostItem(...) log("ConfirmPostItem", ...) end
 local now = 1000
-local by
+local by, guid = nil, "copy1"
 PLAYERS = true
 local m = WC.PostModel.New({
 	players = function() return PLAYERS end,
-	by = function() local b = by by = nil return b end,
+	trade = TRADE,
 	ah = ah, status = STATUS,
 	open = function() return house end,
 	busy = function() return busy end,
 	looking = function() return looking end,
-	find = function(item) if item == 2672 or item == "[Wing]" then return { slot = 1 }, { itemID = 2672, hyperlink = "|cff[Wing]|r" } end end,
+	find = function(item) if item == 2672 or item == "[Wing]" then return { slot = 1 }, { itemID = 2672, hyperlink = "|cff[Wing]|r", stackCount = available }, guid end end,
 	gold = function() return money end,
 	coins = function(c) return c .. "c" end,
 	now = function() return now end,
@@ -66,7 +56,7 @@ local m = WC.PostModel.New({
 	-- the item's own look, by its place in the bags (Sell reads the same): where it was asked for kept
 	fresh = function(id, loc)
 		FRESH_AT = loc
-		if fresh then return { at = now, rows = { { each = 69, units = 40 }, { each = 80, units = 5, mine = true } } } end
+		if fresh then return { full = true, at = now, rows = { { each = 69, units = 40 }, { each = 80, units = 5, mine = true } } } end
 	end,
 	look = function(id, fn, loc) LOOK_AT = loc log("look", id) end,
 	say = function(text) said[#said + 1] = text end,
@@ -78,21 +68,21 @@ local m = WC.PostModel.New({
 })
 local S = {}
 function S.set(k, v)
-	if k == "house" then house = v elseif k == "ready" then ready = v elseif k == "status" then status = v
+	if k == "guid" then guid = v elseif k == "house" then house = v elseif k == "ready" then ready = v elseif k == "status" then status = v
 	elseif k == "available" then available = v elseif k == "money" then money = v elseif k == "fresh" then fresh = v
 	elseif k == "needs" then needs = v elseif k == "by" then by = v
 	elseif k == "busy" then busy = v elseif k == "looking" then looking = v end
 end
 function S.tick(dt) now = now + dt end
 S.m, S.calls, S.record, S.said, S.sent = m, calls, record, said, sent
-function S.press(item, units, each, length, quiet, bid) m.Press(item, units, each, length, quiet, bid) end
+function S.press(item, units, each, length, quiet, bid) m.Press(item, units, each, length, quiet, bid, by) end
 function S.can(item, units, each, length, bid) local ok, why = m.Can(item, units, each, length, bid) return ok, why end
 function S.event(e, a, b) return m.Event(e, a, b) end
 function S.outstanding() return m.post and m.post.state or nil end
 return S
 """
 
-RANK = {"sent": 1, "warned": 2, "confirmed": 3, "multisell": 4, "created": 5, "failed": 5, "closed": 5}
+RANK = {"sent": 1, "warned": 2, "confirmed": 3, "withdrawn": 5, "created": 5, "failed": 5, "closed": 5}
 POSTS = ("PostItem", "PostCommodity")
 CONFIRMS = ("ConfirmPostItem", "ConfirmPostCommodity")
 EVENTS = ["AUCTION_HOUSE_AUCTION_CREATED", "AUCTION_HOUSE_POST_WARNING", "AUCTION_HOUSE_POST_ERROR",
@@ -174,7 +164,7 @@ def scenarios():
     check("silent server: the presses are recorded",
           sum(1 for i in range(1, len(S.record) + 1) if S.record[i].step == "pressed") == 5)
     S.event("AUCTION_HOUSE_CLOSED")
-    check("silent server: closing ends it", S.outstanding() is None)
+    check("silent server: closing preserves the unresolved send", S.outstanding() == "sent")
     S.set("house", False)
     S.press(2672, 20, 124, 1)
     check("closed house: nothing sent", names(S).count("PostCommodity") == 1)
@@ -253,15 +243,9 @@ def scenarios():
         S.press(2672, 1, 500, 2, False, bid)
     check("a starting bid refused: nothing sent", "PostItem" not in names(S))
     check("a starting bid a copper under the buyout is taken", S.can(2672, 1, 500, 2, 499)[0] is True)
-    # several of an item, each its own auction: the bid on every one's record
     S.set("available", 3)
     S.press(2672, 3, 500, 2, False, 120)
-    S.event("AUCTION_MULTISELL_START", 3)
-    for n in (1, 2, 3):
-        S.event("AUCTION_HOUSE_AUCTION_CREATED", n)
-        S.event("AUCTION_MULTISELL_UPDATE", n, 3)
-    posted = [S.record[i] for i in range(1, len(S.record) + 1) if S.record[i].ev == "posted"]
-    check("a starting bid on several: each auction's record carries it", len(posted) == 3 and all(p.bid == 120 for p in posted))
+    assert "PostItem" not in names(S)
     _, S = fresh_world()
     check("what sells by quantity takes no starting bid", tuple(S.can(2672, 20, 124, 1, 100)) == (False, "No bid"))
     S.press(2672, 20, 124, 1, False, 100)
@@ -269,25 +253,25 @@ def scenarios():
     S.press(2672, 20, 124, 1)
     post = [S.calls[i + 1] for i in range(len(S.calls)) if S.calls[i + 1].name == "PostCommodity"]
     check("no bid: a commodity posts as before", len(post) == 1)
-    # a multisell: an item that is not a commodity, three auctions
+    for field, value in (("guid", "copy2"), ("ready", False), ("money", 0), ("fresh", False),
+                         ("status", 2), ("available", 2), ("busy", True)):
+        _, S = fresh_world()
+        S.set("status", 1)
+        S.set("available", 1)
+        S.set("needs", True)
+        S.press(2672, 1, 500, 2)
+        assert S.outstanding() == "warned"
+        S.set(field, value)
+        S.press(2672, 1, 500, 2)
+        assert not any(c in CONFIRMS for c in names(S)) and S.outstanding() is None, field
     _, S = fresh_world()
-    S.set("status", 1)
-    S.set("available", 3)
-    S.press(2672, 3, 500, 2)
-    S.event("AUCTION_MULTISELL_START", 3)
-    S.event("AUCTION_HOUSE_AUCTION_CREATED", 1)
-    S.event("AUCTION_MULTISELL_UPDATE", 1, 3)
-    S.press(2672, 3, 500, 2)
-    check("multisell: no second post mid-way", names(S).count("PostItem") == 1)
-    S.event("AUCTION_HOUSE_AUCTION_CREATED", 2)
-    S.event("AUCTION_MULTISELL_UPDATE", 2, 3)
-    S.event("AUCTION_MULTISELL_UPDATE", 3, 3)
-    check("multisell: its count ends it", S.outstanding() is None)
-    S.event("AUCTION_HOUSE_AUCTION_CREATED", 3)
-    posted = [S.record[i] for i in range(1, len(S.record) + 1) if S.record[i].ev == "posted"]
-    check("multisell: every auction recorded, a unit each, the deposit whole",
-          [p.auction for p in posted] == [1, 2, 3] and all(p.units == 1 for p in posted)
-          and sum(p.deposit for p in posted) == 5 * 3 * 2)
+    for aid in (12, 13):
+        S.press(2672, 1, 500, 2)
+        if aid == 13:
+            S.event("AUCTION_HOUSE_AUCTION_CREATED", 12)
+            assert S.outstanding() == "sent"
+        S.event("AUCTION_HOUSE_AUCTION_CREATED", aid)
+    assert [r.auction for r in S.record.values() if r.ev == "posted"] == [12, 13]
 
     # the throttle not ready: nothing sent until it is and the player presses again
     _, S = fresh_world()
@@ -361,7 +345,7 @@ def schedule(rng):
                 S.event(e, rng.randint(1, 3) if e == "AUCTION_MULTISELL_START" else rng.randint(1, 10 ** 6))
             check("schedule: an event sent something", not [n for n in names(S, before) if n in POSTS + CONFIRMS])
             if e == "AUCTION_HOUSE_CLOSED":
-                check("schedule: the house closing left a post outstanding", S.outstanding() is None)
+                check("close withdraws warnings only", S.outstanding() == (None if state == "warned" else state))
                 S.set("house", True)
         elif a == "ready":
             throttle_ready = rng.random() < 0.7

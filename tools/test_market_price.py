@@ -120,8 +120,10 @@ def main():
     lua.execute("local scan = { taken = 123, items = BOOK }; WC.Market.Latest = function() return scan end")
     value_of = lua.eval("function(id) return (providers.price.valuation(id)) end")
     for i, expected in {5: 1406, 6: 50, 7: 100.5, 8: None, 9: 20, 10: None}.items():
-        value, _ = pc.valuation([(n, b, 2) for n, b in books[i]], g.STACK[i], None)
+        value, basis = pc.valuation([(n, b, 2) for n, b in books[i]], g.STACK[i], None)
         assert value == expected == value_of(i), i
+        if i == 7:
+            assert basis == "thin 3/20" and price.valuation(i)[3:] == ("Thin", 3, 20)
     lua.execute("""
         local p = providers.price
         WowCompanionMarketDemand = { at = 456, Horde = { [5] = { clearing = 1440.25 } } }

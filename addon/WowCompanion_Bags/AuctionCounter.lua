@@ -117,7 +117,9 @@ local function postState(row, chosen)
 	local p = row.posting
 	if p and p.state ~= "warned" then return nil, row.right, true end
 	local _, as = lookOf(e)
-	local unread = open() and (row.check == "reading" or T().Looking(as) or not T().Fresh(as))
+	local fresh = T().Fresh(as)
+	if fresh and fresh.full == false and not T().Looking(as) then return nil, "No answer" end
+	local unread = open() and (row.check == "reading" or T().Looking(as) or not fresh)
 	if unread and not p then
 		if row.check ~= "reading" and T().LookFailed(as) and not T().Looking(as) then return nil, "No answer" end
 		if chosen or T().Looking(as) then return nil, "Reading", true end
@@ -131,7 +133,7 @@ local function postState(row, chosen)
 end
 local RETRY_LOOK = { words = "Retry listings", fn = function(row) wantSell(row.e, true) end }
 local function postTerms(e, each)
-	return table.concat({ house() or "", e.key, e.link or "", e.q, each, e.length, WC.AuctionBid(e.key) or 0, e.deposit or "?" }, "\0")
+	return table.concat({ house() or "", e.key, e.link or "", e.identity or "", e.bag or "", e.slot or "", e.q, each, e.length, WC.AuctionBid(e.key) or 0, e.deposit or "?" }, "\0")
 end
 -- the house's last word on a kind's post, while it is news: a press that sent nothing, a post refused
 local function postNews(e, lines)
@@ -249,8 +251,7 @@ local function saleFields(t, row)
 		stepWords = "Length", step = function(dir) WC.AuctionLasts(key, math.max(1, math.min(#lengths, e.length + dir))) end }
 	for _, v in ipairs(e.commodity ~= true and otherVersions(e) or {}) do
 		local label = versionName(e.id, v.bonus)
-		fields[#fields + 1] = WC.Row.Field { key = "version:" .. v.bonus, name = label, right = "Scan: " .. money(v.cheapest),
-			action = { words = "Use " .. money(v.cheapest), fn = function() WC.AuctionAsking(key, v.cheapest) end } }
+		fields[#fields + 1] = WC.Row.Field { key = "version:" .. v.bonus, name = label, right = "Scan: " .. money(v.cheapest) }
 	end
 	fields[#fields + 1] = WC.Row.Command { key = "post", name = row.action and row.action.hold and row.action.words or "Post",
 		e = e, action = row.action and row.action.hold and row.action or row.action and row.action.cant and { cant = row.action.cant } }
@@ -277,7 +278,7 @@ local function standing(row, chosen)
 		row.action = RETRY_LOOK
 	else
 		cant = cant or (not words and not wait and "Reading")
-		row.action = { words = words or "Post", wait = wait, cant = cant, expect = postTerms(e, asking), secure = true, hold = WC.HOLD, ready = T().Ready, fn = postRow }
+		row.action = { words = words or "Post", wait = wait, cant = cant, expect = postTerms(e, asking) .. tostring(row.posting and row.posting.n or ""), secure = true, hold = WC.HOLD, ready = T().Ready, fn = postRow }
 	end
 end
 

@@ -15,7 +15,7 @@ local function house() return Mk().Open() or Mk().Home() end
 local function open() return Mk().Open() ~= nil end
 -- an item's name and what is known with it (WC.Item: the game's, else the packed one, else asked; a
 -- page showing one still to come is drawn again as it arrives, ToolPage's ITEM_ARRIVED)
-local item, itemName, WAIT = WC.Item, WC.ItemName, WC.ITEM_WAIT
+local item, itemName = WC.Item, WC.ItemName
 local function itemIcon(id) return C_Item.GetItemIconByID(id) end
 -- a gear version's name ("Spinel Ring of the Monkey"; bonus as the reads key it, "" the plain one): its
 -- link's
@@ -152,7 +152,6 @@ local function joinBrowsed(c)
 		end
 	end
 end
-X.joinBrowsed = joinBrowsed
 
 -- the background work here (the catalogue built, its orders sorted, a list's rows made, a search
 -- matched) is Core's, in the frame's one budget for it (WC.Background); BUDGET is a page's own
@@ -206,10 +205,16 @@ local function startCatalogue()
 	K.nxt.scan, K.nxt.house, K.nxt.view, K.nxt.at = scan, h, view, scan.taken
 	-- Only the sliced view sorts determine display order. Don't sort the entire
 	-- house by ID inside the frame that starts the refresh.
-	local ids = {}
-	for id in pairs(scan.items) do ids[#ids + 1] = id end
+	local ids = scan.items.ids
+	if not ids then
+		ids = {}
+		for id in pairs(scan.items) do ids[#ids + 1] = id end
+	end
 	local seed = Mk().CatalogueSeed and Mk().CatalogueSeed(h, scan)
-	K.nxt.seed = seed and seed.orders
+	if seed then
+		K.nxt.seed = {}
+		for key, order in pairs(seed.orders) do K.nxt.seed[key] = order end
+	end
 	K.pending = { ids = ids, i = 1, h = h, blocks = seed and seed.blocks, block = 1, rows = seed and {} }
 	WC.Background(K.run)
 end
@@ -315,7 +320,14 @@ function K.build(stop)
 	local c = K.nxt
 	while p.blocks and p.block <= #p.blocks do
 		if debugprofilestop() >= stop then return false end
-		local ok, rows = pcall(Mk().CatalogueBlock, p.h, p.blocks[p.block])
+		if not p.decode then
+			p.decode = coroutine.create(function(untilTime)
+				return Mk().CatalogueBlock(p.h, p.blocks[p.block], untilTime)
+			end)
+		end
+		local ok, rows = coroutine.resume(p.decode, stop)
+		if ok and coroutine.status(p.decode) ~= "dead" then return false end
+		p.decode = nil
 		if not ok then p.rows, p.blocks, c.seed = nil, nil, nil; break end
 		for _, row in ipairs(rows) do p.rows[row.id] = row end
 		p.block = p.block + 1
@@ -650,8 +662,8 @@ local function fieldRow()
 	field.action = canType() and SEARCH or nil
 	return field
 end
--- The read's named items the words match, every one, in AuctionBuy's order (B.Before: the match,
--- then most sold, then the name): a walk down the most-sold order (cat.orders.sold), each match's row
+-- The read's named items the words match, every one, ordered by match,
+-- then estimated departures and name: a walk down the most-sold order (cat.orders.sold), each match's row
 -- put under its kind of match, so no sort is ever made of them. Matched a slice a frame (a job, the
 -- find below; a first letter matches most of a read: 7,000 matched in one frame were 9 to 20 ms a
 -- letter), the rows of the last words shown whole until the new ones are done, the page drawn again
@@ -675,7 +687,8 @@ local function find(stop)
 		if m then
 			j.ids[id] = true
 			local b = kinds[m] or rows
-			b[#b + 1] = itemRow(id, upSays, it, "door")
+			it.door = it.door or itemRow(id, upSays, it, "door")
+			b[#b + 1] = it.door
 		end
 	end
 	while j.m <= 3 do
@@ -685,6 +698,12 @@ local function find(stop)
 			rows[#rows + 1] = b[k]
 		end
 		j.m, j.at = j.m + 1, 1
+	end
+	-- Only the first row owns a query-specific count. The rest can be
+	-- shared across successive searches without leaking an old label.
+	if rows[2] and not j.first then
+		j.first = itemRow(rows[2].id, upSays, rows[2].it, "door")
+		rows[2] = j.first
 	end
 	if not WC.Row.Prepare(rows, stop) then return false end
 	shown.version, shown.ordered, shown.words, shown.query, shown.ids, shown.n = j.version, j.ordered, q, j.query, j.ids, j.n
@@ -937,9 +956,6 @@ local function against(link)
 end
 
 local MINE, BRONZE = WC.Style.GOLD, WC.Style.BRONZE_LIT -- yours; a rung bought through
-local REFUSED_NAMES = {}
-for k, v in pairs(Enum.AuctionHouseError or {}) do REFUSED_NAMES[v] = k end
-
 -- An auction is identified by its house, item and auction ID. Buy and Bid use the same
 -- live listing and the same terms check. The selected auction owns its typed bid.
 function X.ListingOrder(id, auctionID)
@@ -957,6 +973,9 @@ function X.ListingOrder(id, auctionID)
 			local book = T().FreshItem(id, WC.ReadModel.FRESH)
 			return nil, T().FailedItem(id) and "No answer" or book and (book.full and "Gone" or "Not listed") or "Reading"
 		end
+		local book = T().FreshItem(id, WC.ReadModel.FRESH)
+		if not book or not book.full or book.partial then return nil, "Incomplete" end
+		if r.units ~= 1 then return nil, "Check quantity" end
 		local least = r.minBid or 0
 		local cost, buys, why
 		if not T().Listed(auctionID) then return nil, T().FailedItem(id) and "No answer" or "Reading" end
@@ -1055,11 +1074,6 @@ local function buyPlace(id)
 		end
 		return got, gone
 	end
-	-- the house's last refusal of a purchase here, while it is news
-	local function refused()
-		local r = T().Refusal()
-		if r and r.id == id and r.at and time() - r.at < 60 then return B.Refused(r.err, REFUSED_NAMES) end
-	end
 	-- Refresh goes through the same search as entry.
 	function place.verbs()
 		local verbs = { { label = "Refresh", disabled = not open() and "Away" or T().LookingItem(id) and "Reading" or nil,
@@ -1083,6 +1097,7 @@ local function buyPlace(id)
 		if T().FailedItem(id) then return nil, "No answer. Refresh to retry." end
 		if T().LookingItem(id) then return nil, "Reading listings" end
 		if not (l and l.commodity) then return nil, "Reading listings" end
+		if not l.full or l.partial then return nil, "Incomplete" end
 		if not units or units < 1 then return nil, "Enter a valid quantity" end
 		book = book or l.rows
 		local count, total = WC.ReadModel.CommodityOrder(book, units)
@@ -1303,8 +1318,6 @@ local function buyPlace(id)
 			end
 			if shown < wanted then lines[#lines + 1] = { text = ("%d more prices"):format(wanted - shown), kind = "dim" } end
 		end
-		local no = refused()
-		if no then lines[#lines + 1] = { text = no, kind = "bad" } end
 		-- why the house was not read (its versions not asked, no answer), as the reads say it
 		local failed = open() and not T().LookingItem(id) and T().FailedItem(id)
 		if failed then lines[#lines + 1] = { text = failed.why, kind = "bad" } end

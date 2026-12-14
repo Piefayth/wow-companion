@@ -2,28 +2,28 @@
 -- best thing on the corpse, on the board, once while the bags stay full (again
 -- after a slot frees). Sends BAGS_FULL(worst, top) each time it names one.
 local M = WC.Module('MakeRoom')
--- never suggested: hearthstone and profession tools (BagsEvaluate.lua's list)
-local KEEP = WC.BagsEval.KEEP
--- worth: the better of a vendor's pay and an auction after the house's cut, from the
--- price capability (Engine.lua; Market's, from the house's reads)
-local function each(item)
-  local price = WC.Use('price')
-  if not price then return select(11, C_Item.GetItemInfo(item)) or 0 end
-  local sell = price.vendor(item) or 0
-  local ah = price.auction(item)
-  return math.max(sell, ah and WC.House.Pays(ah, WC.Market and WC.Market.Open and WC.Market.Open() or nil) or 0)
-end
 local money = WC.Style.Money
+local function worth(link, n, bound)
+  local price = WC.Use('price')
+  if not price or not link or not n or n <= 0 then return end
+  local vendor = price.vendor(link)
+  if not vendor then return end
+  if bound then return vendor > 0 and vendor * n or nil end
+  local ah = price.auction(link)
+  if ah then return math.max(vendor * n, WC.House.Pays(ah * n, WC.BagsEval.House())) end
+end
 local function cheapest()
   local best
   for b = 0, 4 do
-    for s = 1, (C_Container.GetContainerNumSlots(b) or 0) do
+    for s = 1, C_Container.GetContainerNumSlots(b) do
       local info = C_Container.GetContainerItemInfo(b, s)
-      if info and info.itemID and not KEEP[info.itemID] then
-        local class = select(6, C_Item.GetItemInfoInstant(info.itemID))
-        if not WC.BagsEval.ForQuest(b, s, info) and class ~= 12 and class ~= 1 then
-          local v = each(info.hyperlink) * (info.stackCount or 1)
-          if not best or v < best.v then best = { v = v, name = info.itemName or WC.ItemName(info.itemID) } end
+      if info and not info.isLocked then
+        local verdict = WC.BagsEval.Verdict(b, s)
+        if verdict == 'sell' or verdict == 'auction' then
+          local v = worth(info.hyperlink, info.stackCount, info.isBound)
+          if v and (not best or v < best.v) then
+            best = { v = v, name = info.hyperlink, n = info.stackCount }
+          end
         end
       end
     end
@@ -40,13 +40,13 @@ local function check()
   for i = 1, (GetNumLootItems() or 0) do
     local link = GetLootSlotLink(i)
     if link then
-      local qty = select(3, GetLootSlotInfo(i)) or 1
-      local v = each(link) * qty
-      if not top or v > top.v then top = { v = v, name = link } end
+      local qty = select(3, GetLootSlotInfo(i))
+      local v = worth(link, qty)
+      if v and (not top or v > top.v) then top = { v = v, name = link, n = qty } end
     end
   end
-  if top and top.v > worst.v * 1.5 and top.v > 0 then
-    local text = ('Bags full: drop %s (%s) for %s (%s)'):format(worst.name, money(worst.v), top.name, money(top.v))
+  if top and top.v > worst.v and top.v > 0 then
+    local text = ('Bags full: drop %s x%d (%s) for %s x%d (%s)'):format(worst.name, worst.n, money(worst.v), top.name, top.n, money(top.v))
     if not told then WC.Board.Post('', text) end
     told = true
     WC.Send('BAGS_FULL', worst, top)

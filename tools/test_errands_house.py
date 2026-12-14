@@ -178,7 +178,7 @@ do
 	assert(sent, "the held buyout did not reach its errand")
 	trade.Bid, e.done, LOOK = oldBid, done, oldBook
 end
-LOOK = nil
+LOOK = {id=2318, full=true, rows={}}
 -- a post: its listings read as it is selected, then one held press, as its errand's
 local itemCount = C_Item.GetItemCount
 C_Item.GetItemCount = function(id) return id == 2318 and 10 or 0 end
@@ -198,6 +198,8 @@ do
 	c.bid = 50
 	assert(WC.Errands.State(e).cant == "No bid", "offered a starting bid on a commodity")
 	KIND[2318] = false
+	assert(WC.Errands.State(e).cant == "One at a time")
+	c.count = 2
 	local st = WC.Errands.State(e)
 	local facts = {}
 	for _, f in ipairs(st.facts) do facts[f.text] = f.value end
@@ -212,8 +214,11 @@ do
 	local confirm = assert(WC.Errands.State(e).press, "matching warning lost its confirmation")
 	assert(confirm.words:find("^Post anyway"))
 	confirm.fn()
-	assert(CONFIRMED[2] == 2 and CONFIRMED[3] == 3 and CONFIRMED[4] == 50 and CONFIRMED[5] == 100)
+	assert(CONFIRMED[2] == 2 and CONFIRMED[3] == 1 and CONFIRMED[4] == 50 and CONFIRMED[5] == 100)
 	POSTS.Event("AUCTION_HOUSE_CLOSED")
+	assert(POSTS.post and POSTS.post.unresolved)
+	POSTS.Event("AUCTION_HOUSE_AUCTION_CREATED", 2)
+	c.count = 4
 	c.bid, KIND[2318] = nil, nil
 end
 -- a cancel: its next listing still up, for the house's fee, one held press as its errand's
@@ -305,6 +310,7 @@ C_Item.GetItemCount = function(id) return id == 2318 and 10 or 0 end
 click("errand:4")
 assert(LOOKING and #PRESSED == b4, "a cold post must read, not post")
 NOLOOKS = nil
+LOOK = {id=2318, full=true, rows={}}
 LOOK_ANSWER()
 tool:Draw()
 local post = assert(verb("Post 3 for " .. WC.Style.Money(300)), "no errand Post: " .. verbs())

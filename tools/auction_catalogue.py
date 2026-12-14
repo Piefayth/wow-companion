@@ -1,8 +1,4 @@
-"""Precompute the read-only catalogue alongside each API snapshot, with the game's reducers.
-
-Each block belongs to just that scan. The client checks the merged times and each item's
-own history before using historical measures, and verifies order against the current names.
-"""
+"""Paged market data and snapshot-bound stock. The client reduces its actual history."""
 import base64
 import hashlib
 import os
@@ -29,7 +25,38 @@ def contract(addon):
     return h.hexdigest()
 
 
-def catalogue(api, saved, addon):
+def encode(raw):
+    return base64.b64encode(zlib.compress(raw.encode("ascii"), 4)).decode("ascii")
+
+
+def decode(value, method=None):
+    return zlib.decompress(base64.b64decode(value, validate=True)).decode("ascii")
+
+
+def pages(rows):
+    """One whole item per line, with a separately compressed directory per page."""
+    data, directory, ids, lines, size = [], [], [], [], 0
+
+    def flush():
+        if lines:
+            data.append(encode("".join(lines)))
+            directory.append(encode(",".join(ids)))
+            lines.clear()
+            ids.clear()
+
+    for item, text in rows:
+        line = f"{item}\t{text}\n"
+        if size + len(line) > 48000:
+            flush()
+            size = 0
+        ids.append(str(item))
+        lines.append(line)
+        size += len(line)
+    flush()
+    return "pages={" + ",".join(f'"{p}"' for p in data) + "},directory={" + ",".join(f'"{p}"' for p in directory) + "}"
+
+
+def catalogue(api, history, addon):
     folder = Path(addon)
     required = ("WowCompanion_Market/Stats.lua", "WowCompanion_Market/Market.lua", "WowCompanion_Bags/AuctionBuy.lua")
     if not all((folder / name).is_file() for name in required):
@@ -43,11 +70,12 @@ def catalogue(api, saved, addon):
     L.execute("""local function noop() end;WC={House={},Saved=noop,KeptEvents=noop}
         function CreateFrame() return {RegisterEvent=noop,SetScript=noop} end
         WowCompanionMarketDB={}""")
-    if saved:
-        try:
-            L.execute(saved)
-        except Exception:
-            L.execute("WowCompanionMarketDB={}")
+    # Only the validated data contributes to candidate orders. The game
+    # rechecks them against its current view and never imports our evidence.
+    L.globals().WowCompanionMarketDB.history = L.table_from(history or {}, recursive=True)
+    L.globals().DECODE = decode
+    L.execute("""Enum={CompressionMethod={Zlib=1}}
+        C_EncodingUtil={DecodeBase64=function(s) return s end,DecompressString=DECODE}""")
     L.execute(api)
     for name in required:
         load(name)
@@ -55,16 +83,15 @@ def catalogue(api, saved, addon):
         load("WowCompanion_Items/Items.lua")
         load("WowCompanion_Items/Data.lua")
     def pack(t):
-        return '"'+base64.b64encode(zlib.compress(t.encode("ascii"), 4)).decode("ascii")+'"'
+        return '"'+encode(t)+'"'
     g=L.globals()
     g.COMPRESS=pack
     g.STAMP=stamp
     return L.execute("""local out={}; local B,M=WC.AuctionBuy,WC.Market
         for h,a in pairs(WowCompanionMarketAPI.houses) do
-            local hist=WowCompanionMarketDB.history and WowCompanionMarketDB.history[h]
-            local own=hist and hist.items or {}
-            local c,ids={},{};for id in pairs(a.scan.items) do ids[#ids+1]=id end;table.sort(ids)
-            out[#out+1]="do local a=WowCompanionMarketAPI.houses."..h.." a.catalogue={format=\\""..STAMP.."\\",times={"..table.concat(M.Times(h),",").."},blocks={"
+            local scan = M.Latest(h)
+            local c,ids={},M.ItemIDs(scan.items)
+            out[#out+1]="do local a=WowCompanionMarketAPI.houses."..h.." a.catalogue={format=\\""..STAMP.."\\",blocks={"
             local lines,n={},0
             local function flush() if #lines>0 then out[#out+1]=COMPRESS(table.concat(lines,"\\n"))..",";lines={};n=0 end end
             local function num(v) return v and ("%.17g"):format(v) or "" end
@@ -73,7 +100,7 @@ def catalogue(api, saved, addon):
                 if WowCompanionItems then local z,_,l=WowCompanionItems.Get(id);name,level=z,l end
                 local it={id=id,up=up,low=low,normal=e and e.normal,perDay=e and e.perDay,name=name,level=level}
                 if up>0 then c[#c+1]=it end
-                local line=table.concat({id,up,num(low),num(it.normal),num(it.perDay),num(e and e.days),num(e and e.sold),num(e and e.gone),own[id] or ""},"\\t")
+                local line=table.concat({id,up,num(low)},"\\t")
                 if n+#line+1>48000 then flush() end
                 lines[#lines+1]=line;n=n+#line+1
             end

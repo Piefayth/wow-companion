@@ -22,7 +22,7 @@
 --     only, a point { map, x, y } (0-100).
 --     The errand builds its press from its unfinished terms. Mail takes the items a have names,
 --     collects auction mail, or prepares a sent order for review on the Counter's Send page.
---     The house's press an errand makes is the errand's (WC.Trade.By): what it buys or posts counts
+--     The house's press an errand makes is the errand's: what it buys or posts counts
 --     toward it first, and when it fails the errand keeps why, `failed = { why, at }`, in the export
 --     until it is pressed again or done (its state says it until the house is read again). plan and step: a
 --     plan's errands show in step order, before the rest, as one plan.
@@ -191,6 +191,9 @@ kind("have", {
 kind("bought", {
 	usage = "bought needs { item = id, count = n } or { items = { id, ... } }, and limit = maximum average copper per unit",
 	check = function(c)
+		if type(c) == "table" and c.house and c.house ~= "Horde" and c.house ~= "Alliance" and c.house ~= "Neutral" then
+			return "bought: unknown auction house"
+		end
 		if type(c) == "table" and c.limit ~= nil and not (num(c.limit) and c.limit >= 1) then
 			return "bought: limit is maximum average copper per unit, 1 or more"
 		end
@@ -970,6 +973,8 @@ end
 -- press that buys exactly what it says, else Blocked by one word
 local function buyState(e, w, s)
 	local t, id, n, cap = WC.Trade, w.id, w.units, e.done.bought.limit
+	local house = e.done.bought.house
+	if house and WC.Market.Open() ~= house then return s("Blocked", "Requires " .. house) end
 	local r = reads[id]
 	if r and r.reading then return s("Read", "Reading listings", { wait = true }) end
 	if e.failed and not (r and r.n > (failedAt[e.id] or 0)) then return s("Blocked", "Failed: " .. e.failed.why) end
@@ -1007,7 +1012,7 @@ local function buyState(e, w, s)
 	local units = e.done.bought.items and (n .. " " .. WC.ItemName(id)) or n
 	local terms = ("%s for %s"):format(units, WC.Style.Money(total))
 	return s("Do", terms, { press = housePress(e, "Buy " .. terms, token, function()
-		if auction then t.BuyListing(auction, total, id) else t.Buy(id, n, cap, nil, true, total) end
+		if auction then t.BuyListing(auction, total, id, e.id) else t.Buy(id, n, cap, nil, true, total, e.id) end
 	end) })
 end
 -- A fixed post at the house: Do with its deposit, Read while the house's listings of it are read
@@ -1019,15 +1024,15 @@ local function postState(e, s)
 	if have < 1 then return s("Blocked", "Not in bags") end
 	n = math.min(n, have)
 	local trade = WC.Trade
-	local state, deposit, link = trade.PostQuote(id, n, each, length, bid)
+	local state, deposit, link, identity, warning = trade.PostQuote(id, n, each, length, bid, e.id)
 	if state == "Reading" then return s("Read", "Reading listings", { wait = true }) end
 	if not deposit then return s("Blocked", state) end
 	-- a post that failed is posted again by its press: why, in amber, until it is
 	local words = e.failed and ("Failed: " .. e.failed.why) or ("%d × %s"):format(n, WC.Style.Money(each))
-	local token = table.concat({ WC.Market.Open(), id, n, each, length, bid or "", link, deposit, state }, ":")
+	local token = table.concat({ WC.Market.Open(), id, n, each, length, bid or "", link, deposit, state, identity or "", warning or "" }, ":")
 	return s("Do", words, { tone = e.failed and "amber" or nil,
 		press = housePress(e, ("%s %d for %s"):format(state == "House warns" and "Post anyway" or "Post", n, WC.Style.Money(n * each)), token, function()
-			trade.Post(link, n, each, length, nil, bid)
+			trade.Post(link, n, each, length, nil, bid, e.id, identity)
 		end) }, "Deposit", deposit)
 end
 
@@ -1053,7 +1058,7 @@ local function cancelState(e, s)
 	-- a cancel that failed is tried again by its press: why, in amber, until it is
 	local words = e.failed and ("Failed: " .. e.failed.why) or ("%d × %s"):format(a.units, WC.Style.Money(a.each))
 	return s("Do", words, { tone = e.failed and "amber" or nil,
-		press = housePress(e, ("Cancel %d for %s"):format(a.units, WC.Style.Money(cost)), token, function() t.Cancel(auction) end) }, "Fee", cost)
+		press = housePress(e, ("Cancel %d for %s"):format(a.units, WC.Style.Money(cost)), token, function() t.Cancel(auction, e.id) end) }, "Fee", cost)
 end
 
 local function lookItem(id, request)
@@ -1079,7 +1084,7 @@ houseOf.bid = { verb = "Bid",
 		local words = (buys and "Buy for " or "Bid ") .. WC.Style.Money(cost)
 		local token = table.concat({ WC.Market.Open(), c.item, c.auction, c.amount, buys and "buy" or "bid", cost }, ":")
 		return s("Do", e.failed and ("Failed: " .. e.failed.why) or words, {
-			tone = e.failed and "amber" or nil, press = housePress(e, words, token, function() t.Bid(c.auction, c.amount, c.item) end) })
+			tone = e.failed and "amber" or nil, press = housePress(e, words, token, function() t.Bid(c.auction, c.amount, c.item, e.id) end) })
 	end,
 }
 houseOf.bought = { verb = "Buy",
@@ -1254,9 +1259,8 @@ KIND.sent.holds = sentHeld
 for _, k in ipairs(HOUSE_KINDS) do
 	KIND[k].holds = function(c) return fulfilled(k, c, houseOf[k].progress(c)) end
 end
--- Name the errand for its house receipt and clear its last failure before retrying.
+-- Clear the last failure before retrying this errand.
 function E.Pressing(e)
-	WC.Trade.By(e.id)
 	if e.failed then
 		e.failed = nil
 		E.Changed()
@@ -1281,12 +1285,12 @@ function Bought:Enable()
 		end
 		if changed then sweep(); E.Changed() end
 	end)
-	self:On("AH_BOUGHT", function(id, n, by)
+	self:On("AH_BOUGHT", function(id, n, by, house)
 		if not WowCompanionErrandsDB then return end
 		local list, first = {}, nil
 		for _, e in ipairs(E.List()) do
 			local b = e.done.bought
-			if b and (b.item == id or (b.items and tContains(b.items, id))) then
+			if b and (not b.house or b.house == house) and (b.item == id or (b.items and tContains(b.items, id))) then
 				if e.id == by then first = e else list[#list + 1] = e end
 			end
 		end

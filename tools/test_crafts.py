@@ -102,8 +102,11 @@ def check_margin():
     # a vendor cheaper than the book is the price; a reagent nowhere leaves the cost blank
     cheap = crafts.row_of(c["18560"], book, {}, 24, {"14256": [(100, 1, "vendor npc 1")]}, {}, 0.05)
     assert cheap["cost_copper"] == 200 and "vendor npc 1" in cheap["inputs"], cheap
-    assert crafts.purchase(5, [(10, 1), (60, 4)], [(100, 4, "shop")]) == (110, ["house x1", "shop x4"], 0)
-    assert crafts.purchase(5, [(10, 1), (60, 2)], []) == (130, ["house x3"], 2)
+    assert crafts.purchase(5, [(10, 1), (60, 4)], [(100, 4, "shop")]) == (110, [("house", 1, 10), ("shop", 4, 100)], 0)
+    assert crafts.purchase(5, [(10, 1), (60, 2)], []) == (130, [("house", 3, 130)], 2)
+    assert crafts.purchase(6, [(1, 1), (100, 5)], [(10, 5, "shop", 5)]) == (
+        11, [("house", 1, 1), ("shop", 5, 10)], 0)
+    assert crafts.purchase(6, [], [(10, 5, "shop", 5)]) == (10, [("shop", 5, 10)], 1)
     assert crafts.reagent_cost([("14256", 1), ("14256", 3)], {14256: [(50, 2)]}, {})[:2] == (100, 2)
     none = crafts.row_of(c["18560"], {}, {}, 0, {}, {}, 0.05)
     assert none["cost_copper"] is None and "margin_copper" not in none and none["cheap_day"] is None, none

@@ -14,6 +14,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import auction_catalogue
 import luagame  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
@@ -114,7 +115,8 @@ local newTaken = NOW
 local function recorded()
 	local h = WowCompanionMarketDB.history and WowCompanionMarketDB.history.Horde
 	local n = 0
-	for _, raw in pairs(h and h.items or {}) do
+	for _, id in ipairs(M.ItemIDs(h.items)) do
+		local raw = h.items[id]
 		if raw:find(newTaken .. ",", 1, true) then n = n + 1 end
 	end
 	local timed = false
@@ -197,9 +199,19 @@ return out
 """
 
 
+def codec(lua):
+    lua.globals().ENCODE = lambda text, _: auction_catalogue.encode(text)
+    lua.globals().DECODE = auction_catalogue.decode
+    lua.execute("""Enum.CompressionMethod={Zlib=1}
+        InCombatLockdown=function() return false end
+        C_EncodingUtil={EncodeBase64=function(v) return v end, DecodeBase64=function(v) return v end,
+            CompressString=ENCODE, DecompressString=DECODE}""")
+
+
 def main():
     lua = luagame.runtime(unpack_returned_tuples=False)
     lua.execute(STANDIN)
+    codec(lua)
     for name in ("HouseLog.lua", "Market.lua"):
         lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Market", name), encoding="utf-8").read())
     lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Market", "Price.lua"), encoding="utf-8").read())
