@@ -372,6 +372,9 @@ Constants = {
 BACKPACK_CONTAINER = 0
 NUM_BAG_SLOTS = 4
 NUM_TOTAL_EQUIPPED_BAG_SLOTS = 4
+AUCTION_DURATION_ONE = "12 Hours"
+AUCTION_DURATION_TWO = "24 Hours"
+AUCTION_DURATION_THREE = "48 Hours"
 ItemLocation = {
 	CreateFromBagAndSlot = function(self, bag, slot)
 		return {
@@ -434,6 +437,10 @@ Enum.FlightPathState = { Current = 0, Reachable = 1, Unreachable = 2 }
 Enum.FlightPathFaction = { Neutral = 0, Horde = 1, Alliance = 2 }
 Enum.ItemQuality = { Poor = 0, Standard = 1, Good = 2, Rare = 3, Epic = 4, Legendary = 5 }
 Enum.ItemCommodityStatus = { Unknown = 0, Item = 1, Commodity = 2 }
+Enum.PlayerInteractionType = setmetatable({
+	TradePartner = 1, Gossip = 3, QuestGiver = 4, Merchant = 5, TaxiNode = 6,
+	Trainer = 7, Banker = 8, GuildBanker = 10, MailInfo = 17, Auctioneer = 21,
+}, { __index = function() return 0 end })
 Enum.CompressionMethod = { Deflate = 0, Zlib = 1, Gzip = 2 }
 Enum.TooltipDataType = {
 	Item = 0, Spell = 1, Unit = 2, Corpse = 3, Object = 4, Currency = 5, BattlePet = 6,
@@ -807,6 +814,20 @@ function GetInboxNumItems() return 0, 0 end
 function GetInboxHeaderInfo() return nil end
 function GetInboxItem() return nil end
 function GetInboxText() return nil end
+function InboxItemCanDelete() return true end
+function GetInboxInvoiceInfo() return nil end
+ATTACHMENTS_MAX_RECEIVE = 12
+ATTACHMENTS_MAX_SEND = 12
+function HasSendMailItem() return false end
+function GetSendMailItem() return nil end
+function GetSendMailItemLink() return nil end
+function GetSendMailMoney() return 0 end
+C_Mail = {
+	IsCommandPending = function() return false end,
+	CanCheckInbox = function() return true, 0 end,
+	IsCODEnabled = function() return true end,
+	HasInboxMoney = function() return false end,
+}
 function HasNewMail() return false end
 function CheckInbox() end
 function GetSendMailPrice() return 30 end
@@ -1058,6 +1079,20 @@ C_Reputation = {
 C_TradeSkillUI = {
 	IsTradeSkillReady = function() return false end,
 	GetAllRecipeIDs = function() return {} end,
+	GetTradeSkillDisplayName = function(line)
+		local names = { [129] = "First Aid", [164] = "Blacksmithing", [165] = "Leatherworking", [171] = "Alchemy", [182] = "Herbalism", [185] = "Cooking", [186] = "Mining", [197] = "Tailoring", [202] = "Engineering", [333] = "Enchanting", [356] = "Fishing", [393] = "Skinning" }
+		return names[line] or ("Skill " .. tostring(line))
+	end,
+}
+C_CreatureInfo = {
+	GetCreatureTypeInfo = function(id)
+		local names = { [1] = "Beast", [2] = "Dragonkin", [3] = "Demon", [4] = "Elemental", [6] = "Undead", [7] = "Humanoid", [10] = "Not specified" }
+		return { name = names[id] or "Humanoid" }
+	end,
+	GetClassInfo = function(id)
+		local cls = { [1] = "Warrior", [2] = "Paladin", [3] = "Hunter", [4] = "Rogue", [5] = "Priest", [7] = "Shaman", [8] = "Mage", [9] = "Warlock", [11] = "Druid" }
+		return { className = cls[id] or "Shaman" }
+	end,
 }
 C_Minimap = {
 	GetNumTrackingTypes = function() return 0 end,
@@ -1413,7 +1448,14 @@ class WoWSim:
             """, name="@sim_fire.lua")
         g._SIM_FIRE(event, *args)
 
-    def tick(self, dt: float = 1.0 / 60.0, frames: int = 1, shown_only: bool = True, steps: Optional[int] = None) -> None:
+    def tick(
+        self,
+        dt: float = 1.0 / 60.0,
+        frames: int = 1,
+        shown_only: bool = True,
+        steps: Optional[int] = None,
+        sync_layout: bool = True,
+    ) -> None:
         """Advance client clock, OnUpdate scripts, and due C_Timers in deterministic steps."""
         n = steps if steps is not None else frames
         g = self.lua.globals()
@@ -1421,14 +1463,19 @@ class WoWSim:
             self.lua.execute(r"""
                 function _SIM_TICK(dt, shown)
                     local eh = geterrorhandler()
-                    xpcall(function() TICK(dt, shown) end, eh)
+                    xpcall(function()
+                        TICK(dt, shown)
+                        if WC and WC.Motion and WC.Motion.Step then
+                            WC.Motion.Step(dt)
+                        end
+                    end, eh)
                 end
             """, name="@sim_tick.lua")
         for i in range(n):
-            if i == 1 and self._bridge is not None and g.UI_DIRTY:
+            if sync_layout and i == 1 and self._bridge is not None and g.UI_DIRTY:
                 self._bridge.ensure_layout()
             g._SIM_TICK(dt, shown_only)
-        if self._bridge is not None:
+        if sync_layout and self._bridge is not None and g.UI_DIRTY:
             self._bridge.ensure_layout()
 
     def boot(self, is_reload: bool = False, initial_frames: int = 3) -> BootReport:
@@ -1572,6 +1619,9 @@ class WoWSim:
     def deliver_item_info(self, item_id: Optional[int] = None) -> List[int]:
         return self.world.deliver_item_info(item_id)
 
+    def deliver_ah_searches(self, item_id: Optional[int] = None) -> List[int]:
+        return self.world.deliver_ah_searches(item_id)
+
     def move_to(
         self,
         map_id: int,
@@ -1601,13 +1651,17 @@ class WoWSim:
         if g.AuctionFrame is not None:
             g.AuctionFrame.Show(g.AuctionFrame)
         self.fire_event("AUCTION_HOUSE_SHOW")
+        self.fire_event("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", 21)
 
     def close_ah(self) -> None:
         self.world.ah_open = False
+        self.world.pending_ah_searches.clear()
         g = self.lua.globals()
         if g.AuctionFrame is not None:
             g.AuctionFrame.Hide(g.AuctionFrame)
+        self.fire_event("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
         self.fire_event("AUCTION_HOUSE_CLOSED")
+        self.fire_event("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", 21)
 
     def seed_ah_listings(self, listings: Sequence[AuctionListing]) -> None:
         self.world.ah_listings = list(listings)
@@ -1620,6 +1674,7 @@ class WoWSim:
         if g.MailFrame is not None:
             g.MailFrame.Show(g.MailFrame)
         self.fire_event("MAIL_SHOW")
+        self.fire_event("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", 17)
         self.fire_event("MAIL_INBOX_UPDATE")
 
     def close_mailbox(self) -> None:
@@ -1627,6 +1682,7 @@ class WoWSim:
         g = self.lua.globals()
         if g.MailFrame is not None:
             g.MailFrame.Hide(g.MailFrame)
+        self.fire_event("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", 17)
         self.fire_event("MAIL_CLOSED")
 
     def receive_mail(
@@ -1797,6 +1853,9 @@ class WoWSim:
         )
         self._bridge.install_wow_asset_apis()
         self._bridge.bind_real_map_art()
+        # Re-wrap LinkBridge's FSB2 stream font-meter hook on top of UIBridge's REGION_METHODS
+        if self.link is not None:
+            self.link.install_stream_font_hooks()
         self._compositor = Compositor(self._bridge)
         self._input = InputController(self)
 
@@ -1818,6 +1877,10 @@ class WoWSim:
             p.parent.mkdir(parents=True, exist_ok=True)
             img.save(p)
         return img
+
+    def render_ui(self, path: Optional[Path | str] = None, crop_window: bool = True, pad: int = 16) -> Any:
+        """Render the live WoWSim UI window (cropped to WowCompanionLog by default) to a PIL Image/PNG."""
+        return self.screenshot(path=path, crop_window=crop_window, pad=pad)
 
     def audit_layout(self) -> Dict[str, Any]:
         self.enable_ui()
