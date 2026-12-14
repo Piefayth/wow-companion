@@ -225,6 +225,12 @@ def addon_violations(parts):
         if name == "Harvest_Checklist":
             out.extend(compendium_violations(a["files"]))
         declared = a["deps"] | a["optional"]
+        shard = re.fullmatch(r"WowCompanion_Walk(\d+)_\d+", name)
+        if shard:
+            parent = f"WowCompanion_Walk{shard.group(1)}"
+            if parent in a["deps"] and parent in parts:
+                used[name].add(parent)
+                declared = declared | parts[parent]["deps"]
         for rel, text in a["files"].items():
             seen = locals_of(text)
             for m in re.finditer(rf"(?<![.:\w])({IDENT})\b(?!\s*=(?!=))", text):
@@ -312,7 +318,7 @@ def cycles(graph):
 
 def _strip_rust_tests(text):
     text = re.sub(r"//[^\n]*", "", text)
-    while (m := re.search(r"#\[cfg\(test\)\]\s*mod \w+ \{", text)):
+    while (m := re.search(r"#\[cfg\(test\)\][^{;]*\{", text)):
         depth, i = 1, m.end()
         while depth and i < len(text):
             depth += {"{": 1, "}": -1}.get(text[i], 0)

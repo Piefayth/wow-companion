@@ -227,8 +227,15 @@ def make(rnd, kind, fields, rows, live):
                 # (a cell unknown at times, but a row's first: what the row is, its ware, spell, quest);
                 # a live one holds a row at least (a list read last is the one kept, as a map's own:
                 # the journal's lines hold the empty lists)
-                rec["rows"] = [{n: value(rnd, kind + ".rows", n, True) for n in rows if n == rows[0] or rnd.random() < 0.7}
-                               for _ in range(rnd.randint(1 if live else 0, 3))]
+                built = []
+                for _ in range(rnd.randint(1 if live else 0, 3)):
+                    row = {n: value(rnd, kind + ".rows", n, True) for n in rows if n == rows[0] or rnd.random() < 0.7}
+                    # a row's place is both its numbers or neither (Core.lua's H.Point)
+                    if "x" in rows and "y" in rows and ("x" in row) != ("y" in row):
+                        row["x"] = value(rnd, kind + ".rows", "x", True)
+                        row["y"] = value(rnd, kind + ".rows", "y", True)
+                    built.append(row)
+                rec["rows"] = built
         elif name in ALWAYS or rnd.random() < 0.6:
             rec[name] = value(rnd, kind, name, live)
     # a place is both its numbers or neither (Core.lua's H.Point)
@@ -672,8 +679,7 @@ def claims_reads():
         return Cl[fn](id)
 
     def clear():
-        for kind in list(stores):
-            stores[kind] = lua.table()
+        Cl.cache = None
 
     parsed = {}  # shape -> the parsed paths changing it changes
     for shape in atoms:

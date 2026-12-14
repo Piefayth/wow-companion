@@ -82,6 +82,7 @@ rows,out=report(dict(schema=d.schema,result=d.result,rows=list(d.rows.values()),
 assert len(rows)==8 and len(out)==17 and sum('no visible needle 1/2' in s for s in out)==4,out
 print('PASS alternate characters excluded; all four identical endpoint pairs, stale ownership, player marks, hidden angles, refusal, cleanup and report.')
 # Run the actual Compass paint and timing code too; At() would do extra work and report an unpainted bearing.
+# Without Travel, Arrow refuses to fabricate a bearing ("Travel unavailable").
 A=luagame.runtime()
 ar.game(A);A.execute((R/'addon/WowCompanion_Nav/Arrow.lua').read_bytes())
 A.execute("""
@@ -93,8 +94,21 @@ local id,m,a=WC.Arrow.Display();assert(id==nil and a==nil)
 PROVIDED.aim(3010,0,0,"test")
 id,m,a=WC.Arrow.Display();assert(id and a==nil)
 ARROW_FRAME:OnUpdate()
-local live,mode,angle=WC.Arrow.Display();assert(live==id and angle and math.abs(angle-math.atan2(40,20))<0.00001)
-Player.taxi=true; ARROW_FRAME:OnUpdate();assert(select(3,WC.Arrow.Display())==nil)
+local live,mode,angle=WC.Arrow.Display();assert(live==id and mode=="Travel unavailable" and angle==nil)
+""")
+import harness_walk as tw
+W=tw.game(tw.one(tw.ground(0.0)))
+W.execute("""
+ARROW_FRAME.IsVisible=function(self) return self:IsShown() end
+ARROW_FRAME.GetEffectiveAlpha=function(self) return self.alpha end
+Player.north,Player.west=10,10
+Maps[3010]={name="lab",cont=1,north0=30,west0=50}
+local id,m,a=WC.Arrow.Display();assert(id==nil and a==nil)
+PROVIDED.aim(3010,0,0,"test")
+id,m,a=WC.Arrow.Display();assert(id and a==nil)
+for i=1,40 do ARROW_FRAME:OnUpdate(1/60); RunJobs(100); if select(3,WC.Arrow.Display()) then break end end
+local live,mode,angle=WC.Arrow.Display();assert(live==id and angle and math.abs(angle-math.atan2(40,20))<0.00001, tostring(mode)..","..tostring(angle))
+Player.taxi=true; ARROW_FRAME:OnUpdate(1/60);assert(select(3,WC.Arrow.Display())==nil)
 PROVIDED.aim(3010,0,0,"test");assert(WC.Arrow.Display()~=id and select(3,WC.Arrow.Display())==nil)
 PROVIDED.release();assert(WC.Arrow.Display()==nil)
 """)

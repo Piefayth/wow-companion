@@ -1042,6 +1042,10 @@ function UI.bindPage(p)
 		E.follow()
 		Map.drawArrow()
 		-- (after the redraw a job's end brought, which asks the job after it: never a frame with none)
+		if UI.heated then
+			UI.heated = false
+			UI.drawShown()
+		end
 		Map.drawWorking()
 		UI.since = UI.since + elapsed
 		local settled = UI.arriving and not UI.model.loading and not Store.finding()
