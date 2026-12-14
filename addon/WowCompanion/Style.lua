@@ -660,6 +660,80 @@ function Style.Chips(parent)
 	return bar
 end
 
+-- Underlined view switcher for the Agent side panel: equal-width buttons sharing one quiet
+-- baseline rule, active text in BRONZE_LIT over a crisp bronze hairline mark, inactive in CAPTION.
+-- Combat-safe (WC.ChildFrame only) with full mouse hover/click and EachText semantic-fade support.
+Style.VIEW_H = 28
+function Style.ViewSwitcher(parent)
+	local bar = WC.ChildFrame("Frame", parent, true)
+	bar:SetHeight(Style.VIEW_H)
+	local rule = Style.QuietRule(bar, "BACKGROUND", 1)
+	rule:SetPoint("BOTTOMLEFT")
+	rule:SetPoint("BOTTOMRIGHT")
+	local made = {}
+	bar.buttons = made
+	function bar:Set(views, chosen, pick)
+		local n = math.max(1, #views)
+		local totalW = math.max(1, self:GetWidth())
+		local colW = totalW / n
+		rule:Fit()
+		for i = 1, math.max(#views, #made) do
+			local b, v = made[i], views[i]
+			if v then
+				if not b then
+					b = WC.ChildFrame("Button", bar, true)
+					b.text = Style.Font(b, Style.FONT.row)
+					b.text:SetPoint("CENTER", 0, 2)
+					b.text:SetJustifyH("CENTER")
+					b.text:SetWordWrap(false)
+					b.under = Style.Hairline(b, "OVERLAY", 2)
+					b.under:SetVertexColor(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3], 0.95)
+					b:SetScript("OnClick", function(self) if self.pick then self.pick(self.key) end end)
+					Style.Hover(b)
+					made[i] = b
+				end
+				b.key, b.pick = v.key, pick
+				b:ClearAllPoints()
+				b:SetPoint("TOPLEFT", bar, "TOPLEFT", (i - 1) * colW, 0)
+				b:SetSize(colW, Style.VIEW_H)
+				b.text:SetWidth(0)
+				b.text:SetText(v.name or "")
+				local tw = math.ceil(b.text:GetStringWidth())
+				if tw > colW - 8 then b.text:SetWidth(math.max(1, colW - 8)) end
+				local on = v.key == chosen
+				if on then
+					b.text:SetTextColor(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3], 1)
+					local uw = math.min(math.max(1, colW - 8), math.max(24, tw + 20))
+					b.under:ClearAllPoints()
+					b.under:SetPoint("BOTTOM", b, "BOTTOM", 0, 0)
+					b.under:SetSize(uw, Style.Snap(b, 1.5))
+					b.under:Show()
+				else
+					b.text:SetTextColor(Style.CAPTION[1], Style.CAPTION[2], Style.CAPTION[3], 0.78)
+					b.under:Hide()
+				end
+				b:Show()
+			elseif b then
+				b:Hide()
+			end
+		end
+		bar:SetHeight(Style.VIEW_H)
+		return Style.VIEW_H
+	end
+	function bar:Turn(views, chosen, dx)
+		local at = 1
+		for i, v in ipairs(views) do if v.key == chosen then at = i end end
+		return views[(at - 1 + dx) % #views + 1].key
+	end
+	function bar:EachText(visit)
+		if not self:IsShown() then return end
+		for _, b in ipairs(made) do
+			if b:IsShown() then visit(b.text) end
+		end
+	end
+	return bar
+end
+
 -- The bark rim's art (tools/make_listitem_art.py): a nine-slice, corners 8
 local LIST_ITEM_VERSION = 1 -- make_listitem_art.py's VERSION
 local function listArt(piece) return ART .. "ListItem-" .. piece .. "-" .. LIST_ITEM_VERSION end
@@ -1445,6 +1519,7 @@ function Style.Bar(parent, height, spark)
 	fill:SetPoint("TOPLEFT", ends, -inset)
 	fill:SetPoint("BOTTOMRIGHT", -ends, inset)
 	fill:SetStatusBarTexture(BAR_ART .. "Fill-Silk-" .. BAR_VERSION)
+	fill:SetStatusBarColor(0.78, 0.62, 0.32, 1)
 	local bed = fill:CreateTexture(nil, "BACKGROUND")
 	bed:SetAllPoints()
 	bed:SetTexture(BAR_ART .. "Bed-" .. BAR_VERSION)
@@ -1607,6 +1682,13 @@ Style.UNKNOWN = "?"
 -- stands Style.Baseline(larger, smaller) under the larger's middle.
 Style.PARCHMENT = { 0.96, 0.92, 0.82 }
 Style.CAPTION = { 0.96, 0.92, 0.82, 0.8 }
+Style.BRASS = { 0.78, 0.54, 0.28 }
+Style.SAGE = { 0.46, 0.72, 0.50 }
+Style.SAGE_TEXT = { 0.65, 0.79, 0.59 }
+Style.AMBER_TEXT = { 0.90, 0.69, 0.39 }
+Style.BAR_GOLD = { 0.78, 0.62, 0.32 }
+Style.PARA_GAP = 7
+Style.LINE_SPACING = 2
 -- how many: the chart's volume strip and a rung's depth bar (cool, never the selection's bronze)
 Style.VOLUME = { 0.55, 0.68, 0.82 }
 Style.GOLD = { 1, 0.82, 0 }
@@ -1614,12 +1696,13 @@ Style.GOLD = { 1, 0.82, 0 }
 -- cells; Style.GOOD and BAD are text escapes for words)
 Style.TONE = { good = { 0.55, 0.92, 0.55 }, bad = { 1, 0.5, 0.42 } }
 Style.FONT = { title = "WowCompanionFontTitle", row = "WowCompanionFontRow", caption = "WowCompanionFontCaption",
-	caps = "WowCompanionFontCaps" }
+	caps = "WowCompanionFontCaps", body = "WowCompanionFontBody", bodySmall = "WowCompanionFontBodySmall" }
 do
 	local face = GameFontNormal and GameFontNormal.GetFont and GameFontNormal:GetFont() or [[Fonts\FRIZQT__.TTF]]
-	local function font(name, size, colour, flags)
+	local chatFace = ChatFontNormal and ChatFontNormal.GetFont and ChatFontNormal:GetFont() or [[Fonts\ARIALN.TTF]]
+	local function font(name, size, colour, flags, fface)
 		local f = _G[name] or CreateFont(name)
-		if f.SetFont then f:SetFont(face, size, flags or "") end
+		if f.SetFont then f:SetFont(fface or face, size, flags or "") end
 		if f.SetTextColor then f:SetTextColor(colour[1], colour[2], colour[3], colour[4] or 1) end
 		if f.SetShadowOffset then f:SetShadowOffset(1, -1) end
 		if f.SetShadowColor then f:SetShadowColor(0, 0, 0, 0.9) end
@@ -1628,6 +1711,15 @@ do
 	font(Style.FONT.row, 16, Style.PARCHMENT)
 	font(Style.FONT.caption, 13, Style.CAPTION)
 	font(Style.FONT.caps, 13, Style.GOLD)
+	font(Style.FONT.body, 16, Style.PARCHMENT, "", chatFace)
+	font(Style.FONT.bodySmall, 15, Style.PARCHMENT, "", chatFace)
+end
+-- Inline reading emphasis: **bold** -> warm illuminated parchment, `code` -> Chat ice-blue.
+function Style.Rich(text)
+	text = tostring(text or "")
+	text = text:gsub("%*%*([^*\n]+)%*%*", "|cffffdfa2%1|r")
+	text = text:gsub("`([^`\n]+)`", "|cff9ad5ff%1|r")
+	return text
 end
 Style.SIZE = { title = 20, row = 16, caption = 13 }
 -- how far under a larger word's middle a smaller one's middle stands on the same baseline: the
@@ -1716,17 +1808,18 @@ Style.SUMMARY = {
 	leadDrop = (Style.SIZE.title - Style.SIZE.row) * 0.71, -- 2.84: 16 pt secondary value on 20 pt lead baseline (1 - 0.29)
 	topDrop = (Style.SIZE.row - Style.SIZE.caption) * 0.71, -- 2.13: 13 pt caption label on 16 pt row baseline (1 - 0.29)
 }
--- Four reading roles, using the existing faces and ink.
+-- Four reading roles, using Chat's reading face for prose leads and body text.
 Style.TYPE = {
 	display = { font = Style.FONT.title, ink = Style.GOLD },
-	lead = { font = Style.FONT.title, ink = Style.PARCHMENT },
-	body = { font = Style.FONT.row, ink = Style.PARCHMENT },
+	lead = { font = Style.FONT.body, ink = Style.PARCHMENT, spacing = Style.LINE_SPACING },
+	body = { font = Style.FONT.body, ink = Style.PARCHMENT, spacing = Style.LINE_SPACING },
 	quiet = { font = Style.FONT.caption, ink = Style.CAPTION },
 }
 function Style.Type(fs, role)
 	local t = Style.TYPE[role]
 	fs:SetFontObject(t.font)
 	fs:SetTextColor(unpack(t.ink))
+	if fs.SetSpacing then fs:SetSpacing(t.spacing or 0) end
 end
 
 Style.SURFACE = {
@@ -2615,7 +2708,8 @@ end
 -- step, done). A state row is never dim (row:SetDim is the page's: a state row's page never sets it).
 Style.AMBER = { 1, 0.66, 0.26 }
 Style.StateRow = { TONE = { normal = Style.CAPTION, gold = Style.GOLD, amber = Style.AMBER,
-	good = Style.TONE.good, bad = Style.TONE.bad, dim = Style.CAPTION } }
+	good = Style.TONE.good, bad = Style.TONE.bad, dim = Style.CAPTION,
+	sage = Style.SAGE_TEXT, active = Style.AMBER_TEXT } }
 local stateSizes
 -- the columns' widths and the caption line's height, measured once
 function Style.StateRow.Sizes()
@@ -3217,13 +3311,37 @@ local function applyRowDim(row)
 		row.right:SetAlpha(away and 0.55 or 1)
 	end
 	-- a state row's columns (Style.StateRow): its count in parchment, its words in their tone, its distance
+	if row.activeWash then
+		row.activeWash:SetShown(not dim and row.state and row.state.active == true or false)
+	end
 	if row.state and row.stateWords then
 		if dim then
 			for _, fs in ipairs({ row.count, row.stateWords, row.distance }) do fs:SetTextColor(gr, gg, gb, 1) end
 		else
-			row.count:SetTextColor(Style.PARCHMENT[1], Style.PARCHMENT[2], Style.PARCHMENT[3], away and 0.55 or 1)
+			if row.state.rightStatus then
+				local cc = row.state.active and Style.PARCHMENT or Style.CAPTION
+				row.count:SetTextColor(cc[1], cc[2], cc[3], cc[4] or 1)
+			else
+				row.count:SetTextColor(Style.PARCHMENT[1], Style.PARCHMENT[2], Style.PARCHMENT[3], away and 0.55 or 1)
+			end
 			Style.StateRow.Paint(row.stateWords, row.state.tone, gr, gg, gb)
 			row.distance:SetTextColor(Style.CAPTION[1], Style.CAPTION[2], Style.CAPTION[3], Style.CAPTION[4])
+		end
+	end
+	if row.spine and not dim then
+		local active = row.spine.state == "running" or row.spine.state == "active" or row.spine.state == "next"
+		local tc = on and Style.GOLD or active and Style.BRONZE_LIT or Style.PARCHMENT
+		row.text:SetTextColor(tc[1], tc[2], tc[3], 1)
+		local rc = active and Style.BRONZE_LIT or Style.CAPTION
+		row.right:SetTextColor(rc[1], rc[2], rc[3], rc[4] or 1)
+	end
+	if row.body and row.body:IsShown() then
+		if dim then
+			row.body:SetTextColor(gr, gg, gb, 0.8)
+		else
+			local quiet = (row.state and row.state.tone == "dim") or (row.spine and row.spine.state == "queued")
+			local bc = quiet and Style.CAPTION or Style.PARCHMENT
+			row.body:SetTextColor(bc[1], bc[2], bc[3], bc[4] or 1)
 		end
 	end
 	-- chevron
@@ -3394,10 +3512,11 @@ function Style.List(content, onChoose, onOpen, onMenu)
 	-- the probes: a row's words measured at a width with no row made for them (one font string a
 	-- face, shown at no alpha: a hidden one's wrapped height is not one to trust)
 	local probe = {}
-	for _, face in ipairs({ "row", "caption", "caps" }) do
+	for _, face in ipairs({ "row", "caption", "caps", "bodySmall" }) do
 		local fs = content:CreateFontString(nil, "OVERLAY", Style.FONT[face])
 		fs:SetAlpha(0)
 		fs:SetPoint("TOPLEFT")
+		if face == "bodySmall" and fs.SetSpacing then fs:SetSpacing(Style.LINE_SPACING) end
 		probe[face] = fs
 	end
 	local function high(face, text, w, lines)
@@ -3431,6 +3550,11 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		row.band = Style.Band(row)
 		row.band:SetPoint("TOPLEFT", 1, 0) -- inside its container's side lines
 		row.band:SetPoint("BOTTOMRIGHT", -1, 0)
+		row.activeWash = row:CreateTexture(nil, "BACKGROUND", nil, 2)
+		row.activeWash:SetColorTexture(0.84, 0.68, 0.36, 0.08)
+		row.activeWash:SetPoint("TOPLEFT", 1, -1)
+		row.activeWash:SetPoint("BOTTOMRIGHT", -1, 1)
+		row.activeWash:Hide()
 		-- a bar behind the row (a rung's quantity) and a mark down its left (bought through, yours)
 		row.bar = fill(row, "BACKGROUND", 3)
 		row.bar:SetPoint("TOPRIGHT", 0, -4)
@@ -3483,6 +3607,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			tint = tint or (atlas and select(2, Style.Mark(icon))) or nil
 			self.iconTint = tint
 			if self.icon then
+				self.icon:ClearAllPoints()
 				self.icon:SetPoint("CENTER", self.face, "LEFT", INSET - 4 + self.iconSize / 2, 0)
 				Style.Icon(self.face, self.icon, icon, atlas, self.iconSize)
 				self.iconKind = Style.IconKind(icon, atlas)
@@ -3535,7 +3660,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			self.number:SetPoint("RIGHT", self.face, "RIGHT", -(EDGE + FIELD_ARROW + 3), 0)
 			self.number:Show()
 		end
-		-- the row as a state row (Style.StateRow): state = { words, tone, count, away }; nil a plain row
+		-- the row as a state row (Style.StateRow): state = { words, tone, count, away, body, active, rightStatus }; nil a plain row
 		function row:SetState(state)
 			self.state = state
 			if state and not self.stateWords then
@@ -3549,12 +3674,77 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				self.distance:SetJustifyH("RIGHT")
 				self.distance:SetWordWrap(false)
 			end
-			if not self.stateWords then return end
-			for _, fs in ipairs({ self.count, self.stateWords, self.distance }) do fs:SetShown(state ~= nil) end
-			if not state then return end
+			if state and state.body and state.body ~= "" and not self.body then
+				self.body = Style.Font(self.face, Style.FONT.bodySmall)
+				if self.body.SetSpacing then self.body:SetSpacing(Style.LINE_SPACING) end
+				self.body:SetWordWrap(true)
+				self.body:SetMaxLines(0)
+			end
+			if self.stateWords then
+				for _, fs in ipairs({ self.count, self.stateWords, self.distance }) do fs:SetShown(state ~= nil) end
+			end
+			if self.body and not self.spine then
+				local hasBody = state ~= nil and state.body ~= nil and state.body ~= ""
+				self.body:SetText(hasBody and Style.Rich(state.body) or "")
+				self.body:SetShown(hasBody)
+			end
+			if not state then
+				self:Paint()
+				return
+			end
+			self.count:SetFontObject(state.rightStatus and Style.FONT.caption or Style.FONT.row)
+			self.stateWords:SetJustifyH(state.rightStatus and "RIGHT" or "LEFT")
 			self.count:SetText(state.count or "")
 			self.stateWords:SetText(state.words or "")
 			self.distance:SetText(state.away or "")
+			self:Paint()
+		end
+		-- Vertical spine step row (Tandem-1 Atelier Spine): bronze spine connecting Joint status nodes
+		-- with cleanly indented rich body prose and optional drill-in chevron.
+		function row:SetSpine(spine)
+			self.spine = spine
+			if spine and not self.spineArt then
+				local halo = self.face:CreateTexture(nil, "ARTWORK", nil, 1)
+				halo:SetAtlas("communities-icon-notification")
+				halo:SetDesaturated(true)
+				halo:SetBlendMode("ADD")
+				halo:Hide()
+				self.spineArt = {
+					joint = Style.Joint(self.face),
+					topWire = Style.Hairline(self.face, "BACKGROUND", 2),
+					botWire = Style.Hairline(self.face, "BACKGROUND", 2),
+					halo = halo,
+				}
+			end
+			if spine and spine.body and spine.body ~= "" and not self.body then
+				self.body = Style.Font(self.face, Style.FONT.bodySmall)
+				if self.body.SetSpacing then self.body:SetSpacing(Style.LINE_SPACING) end
+				self.body:SetWordWrap(true)
+				self.body:SetMaxLines(0)
+			end
+			local art = self.spineArt
+			if not spine then
+				if art then
+					art.joint:Hide()
+					art.topWire:Hide()
+					art.botWire:Hide()
+					art.halo:Hide()
+				end
+				if self.body and not (self.state and self.state.body and self.state.body ~= "") then
+					self.body:SetText("")
+					self.body:Hide()
+				end
+				self.right:SetFontObject(self.slab and Style.FONT.caption or Style.FONT.row)
+				return
+			end
+			self.right:SetFontObject(Style.FONT.caption)
+			self.right:SetText(spine.right or "")
+			self.right:SetShown(spine.right ~= nil and spine.right ~= "")
+			if self.body then
+				local hasBody = spine.body ~= nil and spine.body ~= ""
+				self.body:SetText(hasBody and Style.Rich(spine.body) or "")
+				self.body:SetShown(hasBody)
+			end
 			self:Paint()
 		end
 		function row:SetChevron(on) self.chevron:SetShown(on and true or false) end
@@ -3808,11 +3998,35 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		if e.slots then return Style.SlotGridHeight(#e.slots.items, w - 2 * INSET + 4) + 2 * SLOT_PAD end
 		-- a text area: always its lines tall, whatever it holds
 		if e.area then return 2 * PAD + math.ceil(Style.AREA_LINES * Style.SIZE.row * 1.25) end
+		if e.spine then
+			local tail = list.tail
+			local sp = e.spine
+			local leftX = 38
+			local rightStr = sp.right or ""
+			local rightW = rightStr ~= "" and (math.ceil(wide("caption", rightStr)) + 12) or 0
+			local titleRoom = math.max(1, w - leftX - tail - rightW)
+			local bodyW = math.max(1, w - leftX - tail)
+			local bodyStr = sp.body or ""
+			if s.isSpine and s.spineW == w and s.spineTail == tail and s.name == (e.name or "") and s.spineRight == rightStr
+				and s.spineBody == bodyStr and s.spineLast == sp.last then return s.measured end
+			s.isSpine, s.spineW, s.spineTail, s.name, s.spineRight, s.spineBody, s.spineLast = true, w, tail, e.name or "", rightStr, bodyStr, sp.last
+			local h = 6 + high("row", e.name or "", titleRoom, 2)
+			if bodyStr ~= "" then h = h + 6 + high("bodySmall", Style.Rich(bodyStr), bodyW, 0) end
+			h = math.max(Style.JOINT + 8, h + (sp.last and 8 or 18))
+			s.measured = math.floor(h + 0.5)
+			return s.measured
+		end
+		if s.isSpine then s.isSpine = false; s.words = nil end
 		local size = e.icon and (e.iconSize or ICON) or nil
 		local tail = list.tail + (e.field == "search" and 28 or 0)
 		local words = math.max(1, w - INSET - (size and size + 8 or 0) - tail)
 		local g = e.cells and s.cols
 		local state = e.state and true or false
+		local rightStatus = e.state and e.state.rightStatus == true or false
+		local stateWords = e.state and e.state.words or ""
+		local stateCount = e.state and e.state.count or ""
+		local stateAway = e.state and e.state.away or ""
+		local bodyStr = e.state and e.state.body or ""
 		local inline = list.inline or e.inline
 		local right = not e.money and e.right or ""
 		local name, detail = e.name or "", e.detail or ""
@@ -3821,19 +4035,31 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		end
 		local grid = g and g.width
 		if s.words == words and s.size == size and s.minHeight == e.minHeight and s.grid == grid
-			and s.state == state and s.inline == inline and s.weight == e.weight and s.name == name
+			and s.state == state and s.rightStatus == rightStatus and s.bodyStr == bodyStr
+			and s.stateWords == stateWords and s.stateCount == stateCount and s.stateAway == stateAway
+			and s.inline == inline and s.weight == e.weight and s.name == name
 			and s.detail == detail and s.right == right and s.sample == e.rightSample then return s.measured end
 		s.words, s.size, s.minHeight, s.grid = words, size, e.minHeight, grid
-		s.state, s.inline, s.weight, s.name = state, inline, e.weight, name
+		s.state, s.rightStatus, s.bodyStr = state, rightStatus, bodyStr
+		s.stateWords, s.stateCount, s.stateAway = stateWords, stateCount, stateAway
+		s.inline, s.weight, s.name = inline, e.weight, name
 		s.detail, s.right, s.sample = detail, right, e.rightSample
 		local nf, df = faces(e)
 		local beside, rw = true, 0
-		if state then rw = Style.StateRow.Sizes().count
+		if state and rightStatus then
+			local sw = stateWords ~= "" and (math.ceil(wide("caption", stateWords)) + 10) or 0
+			local cw = stateCount ~= "" and (math.max(30, math.ceil(wide("caption", stateCount))) + 10) or 0
+			rw = sw + cw
+		elseif state then rw = Style.StateRow.Sizes().count
 		elseif grid then rw = grid + CELL_GAP
 		else beside, rw = valueBeside(right, e.rightSample, words) end
 		local room = math.max(1, words - rw)
 		local h = 2 * PAD
-		if state then
+		if state and rightStatus then
+			h = h + high("row", name, room, 2)
+			if bodyStr ~= "" then h = h + 4 + high("bodySmall", Style.Rich(bodyStr), words, 0) end
+			if stateAway ~= "" and stateCount ~= "" then h = h + 4 + Style.StateRow.Sizes().line end
+		elseif state then
 			h = h + high("row", name, room, 2) + GAP + Style.StateRow.Sizes().line
 		elseif inline and not grid and detail ~= "" then
 			local dw = math.min(math.ceil(wide(df, detail)), math.floor(room / 2))
@@ -3845,7 +4071,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		if not beside then
 			h = h + GAP + math.max(high("row", right, words, 2), e.rightSample and high("row", e.rightSample, words, 2) or 0)
 		end
-		if size then h = math.max(h, size + 8) end
+		if size then h = math.max(h, size + 2 * PAD) end
 		s.measured = math.max(e.minHeight or 0, math.floor(h + 0.5))
 		return s.measured
 	end
@@ -3975,7 +4201,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			-- row that begins one (e.run: a section of rows with no label of its own, after another's),
 			-- and a row of another weight than the one above (the answer's own and what it points to
 			-- never share a box: the player, 2026-12-11)
-			local alone = e.slab or e.field or e.room
+			local alone = e.slab or e.field or e.room or e.spine
 			local prev = entries[i - 1]
 			local g
 			if e.cells and not label and prev and (prev.cells or type(prev.label) == "table" and prev.label.cols) then
@@ -3986,7 +4212,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			-- a label of no words whose titles are not drawn (its run is no grid) is no label at all: no
 			-- line, no break (R16 hoj: empty boxes between one section's rows)
 			if type(label) == "table" and (label.text or "") == "" and not (g and g.titles) then label = nil end
-			local starts = not label and not alone and prev and not (prev.slab or prev.field or prev.room)
+			local starts = not label and not alone and prev and not (prev.slab or prev.field or prev.room or prev.spine)
 				and (e.run or prev.weight ~= e.weight)
 			if label or alone or starts then close(i - 1) end
 			-- between two runs with no label between them, the room a label's words would stand over
@@ -4069,6 +4295,97 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			row:LaySlab(w)
 			return
 		end
+		if row.spine and row.spineArt then
+			local sp, art = row.spine, row.spineArt
+			local tail = list.tail
+			local radius = Style.JOINT / 2
+			local cx, cy = radius, -(6 + 10)
+			local wireW = Style.Snap(row.face, 1)
+			local st = sp.state or "queued"
+			local isDone = st == "done"
+			local isActive = st == "running" or st == "active" or st == "next"
+			local jState = isDone and "done" or isActive and "next" or nil
+			if not sp.first then
+				local topH = math.max(0, -(cy + radius))
+				if topH > 0 then
+					art.topWire:ClearAllPoints()
+					art.topWire:SetPoint("TOP", row.face, "TOPLEFT", cx, 0)
+					art.topWire:SetSize(wireW, topH)
+					local wc = sp.prevDone and Style.SAGE or Style.BRONZE
+					art.topWire:SetVertexColor(wc[1], wc[2], wc[3], sp.prevDone and 0.75 or 0.65)
+					art.topWire:Show()
+				else
+					art.topWire:Hide()
+				end
+			else
+				art.topWire:Hide()
+			end
+			if not sp.last then
+				local botTop = cy - radius
+				local botH = math.max(0, s.h + botTop)
+				if botH > 0 then
+					art.botWire:ClearAllPoints()
+					art.botWire:SetPoint("TOP", row.face, "TOPLEFT", cx, botTop)
+					art.botWire:SetSize(wireW, botH)
+					local wc = isDone and Style.SAGE or Style.BRONZE
+					art.botWire:SetVertexColor(wc[1], wc[2], wc[3], isDone and 0.75 or 0.65)
+					art.botWire:Show()
+				else
+					art.botWire:Hide()
+				end
+			else
+				art.botWire:Hide()
+			end
+			art.joint:Set(row.face, cx, cy, sp.index, jState)
+			if isDone then
+				art.joint.tick:SetVertexColor(Style.SAGE_TEXT[1], Style.SAGE_TEXT[2], Style.SAGE_TEXT[3], 1)
+				art.joint.ring:SetVertexColor(Style.SAGE[1], Style.SAGE[2], Style.SAGE[3], 0.90)
+				art.halo:Hide()
+			elseif isActive then
+				art.halo:ClearAllPoints()
+				art.halo:SetPoint("CENTER", row.face, "TOPLEFT", cx, cy)
+				art.halo:SetSize(34, 34)
+				art.halo:SetVertexColor(Style.GOLD[1], Style.GOLD[2], Style.GOLD[3], 0.30)
+				art.halo:Show()
+			elseif st == "failed" then
+				art.joint.ring:SetVertexColor(Style.TONE.bad[1], Style.TONE.bad[2], Style.TONE.bad[3], 0.95)
+				art.halo:Hide()
+			elseif st == "blocked" then
+				art.joint.ring:SetVertexColor(Style.AMBER_TEXT[1], Style.AMBER_TEXT[2], Style.AMBER_TEXT[3], 0.95)
+				art.halo:Hide()
+			else
+				art.halo:Hide()
+			end
+			local leftX = 38
+			row.detail:ClearAllPoints()
+			row.detail:SetText("")
+			row.right:ClearAllPoints()
+			row.right:SetWidth(0)
+			row.right:SetMaxLines(1)
+			local rw = row.right:IsShown() and (math.ceil(row.right:GetStringWidth()) + 12) or 0
+			if row.right:IsShown() then
+				row.right:SetPoint("TOPRIGHT", row, "TOPRIGHT", -tail, -6 - Style.FACT.topDrop)
+			end
+			row.text:ClearAllPoints()
+			row.text:SetFontObject(Style.FONT.row)
+			row.text:SetMaxLines(2)
+			row.text:SetWidth(math.max(1, w - leftX - tail - rw))
+			row.text:SetPoint("TOPLEFT", leftX, -6 + Style.Line(Style.SIZE.row))
+			if row.body and row.body:IsShown() then
+				row.body:ClearAllPoints()
+				row.body:SetPoint("TOPLEFT", row.text, "BOTTOMLEFT", 0, -6)
+				row.body:SetWidth(math.max(1, w - leftX - tail))
+			end
+			if row.chevron:IsShown() then
+				row.chevron:ClearAllPoints()
+				row.chevron:SetPoint("RIGHT", row.face, "TOPRIGHT", -8, -(6 + Style.SIZE.row / 2))
+			end
+			return
+		end
+		if row.chevron:IsShown() then
+			row.chevron:ClearAllPoints()
+			row.chevron:SetPoint("RIGHT", -8, 0)
+		end
 		local lead = INSET + (row.iconed and row.iconSize + 8 or 0)
 		row.text:ClearAllPoints()
 		local nf, df = faces(e)
@@ -4123,12 +4440,71 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			return
 		end
 		if row.state then
-			-- a state row (Style.StateRow): its name and count over its words and distance, fixed columns
-			local z = Style.StateRow.Sizes()
 			local tail = list.tail
 			row.right:Hide()
 			row.detail:ClearAllPoints()
 			row.detail:SetText("")
+			if row.state.rightStatus then
+				local hasBody = row.body and row.body:IsShown()
+				if row.icon and row.iconed then
+					row.icon:ClearAllPoints()
+					if hasBody then
+						row.icon:SetPoint("CENTER", row.face, "TOPLEFT", INSET - 4 + row.iconSize / 2, -PAD - row.iconSize / 2 - 1)
+					else
+						row.icon:SetPoint("CENTER", row.face, "LEFT", INSET - 4 + row.iconSize / 2, 0)
+					end
+				end
+				local countStr = row.state.count or ""
+				local awayStr = row.state.away or ""
+				local wordsStr = row.state.words or ""
+				local rightVal = countStr ~= "" and countStr or awayStr
+				local countW = 0
+				if rightVal ~= "" then
+					row.count:SetText(rightVal)
+					row.count:SetWidth(0)
+					countW = math.max(30, math.ceil(row.count:GetStringWidth()))
+					row.count:ClearAllPoints()
+					row.count:SetPoint("TOPRIGHT", row, "TOPRIGHT", -tail, -PAD - Style.FACT.topDrop)
+					row.count:SetWidth(countW)
+					row.count:Show()
+				else
+					row.count:Hide()
+				end
+				local statW = 0
+				if wordsStr ~= "" then
+					row.stateWords:SetWidth(0)
+					statW = math.ceil(row.stateWords:GetStringWidth())
+					row.stateWords:ClearAllPoints()
+					row.stateWords:SetPoint("TOPRIGHT", row, "TOPRIGHT", -tail - (countW > 0 and (countW + 10) or 0), -PAD - Style.FACT.topDrop)
+					row.stateWords:SetWidth(statW)
+					row.stateWords:Show()
+				else
+					row.stateWords:Hide()
+				end
+				local rightTaken = (countW > 0 and (countW + 10) or 0) + (statW > 0 and (statW + 10) or 0)
+				row.text:SetMaxLines(2)
+				row.text:SetWidth(math.max(1, w - lead - tail - rightTaken))
+				row.text:SetPoint("TOPLEFT", lead, -PAD + Style.Line(Style.SIZE.row))
+				local under = row.text
+				if hasBody then
+					row.body:ClearAllPoints()
+					row.body:SetPoint("TOPLEFT", row.text, "BOTTOMLEFT", 0, -4)
+					row.body:SetWidth(math.max(1, w - lead - tail))
+					under = row.body
+				end
+				if awayStr ~= "" and countStr ~= "" then
+					row.distance:ClearAllPoints()
+					row.distance:SetPoint("TOPLEFT", under, "BOTTOMLEFT", 0, -4)
+					row.distance:SetJustifyH("LEFT")
+					row.distance:SetWidth(math.max(1, w - lead - tail))
+					row.distance:Show()
+				else
+					row.distance:Hide()
+				end
+				return
+			end
+			-- a state row (Style.StateRow): its name and count over its words and distance, fixed columns
+			local z = Style.StateRow.Sizes()
 			row.text:SetMaxLines(2)
 			row.text:SetWidth(math.max(1, w - lead - tail - z.count))
 			row.text:SetPoint("TOPLEFT", lead, -PAD + Style.Line(Style.SIZE.row))
@@ -4139,9 +4515,14 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			row.stateWords:SetPoint("TOPLEFT", row.text, "BOTTOMLEFT", 0, -GAP)
 			row.stateWords:SetWidth(math.max(1, w - lead - tail - z.away - 8))
 			row.distance:ClearAllPoints()
+			row.distance:SetJustifyH("RIGHT")
 			row.distance:SetPoint("TOPLEFT", row.stateWords, "TOPRIGHT", 8, 0)
 			row.distance:SetWidth(z.away)
 			return
+		end
+		if row.icon and row.iconed then
+			row.icon:ClearAllPoints()
+			row.icon:SetPoint("CENTER", row.face, "LEFT", INSET - 4 + row.iconSize / 2, 0)
 		end
 		-- the value and the chevron at the right; the words stop short of them
 		local tail = list.tail
@@ -4296,12 +4677,12 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				if e.cells and not s.cols then row:SetLines(e.name, s.detail) end
 				layRow(row, e, i, indent)
 				-- a hairline under each row, none under a run's last (its container's foot), a
-				-- field's or a slab's
-				row.rule:SetShown(not (lastOf[i] or e.field or e.slab))
+				-- field's, a slab's or a spine's
+				row.rule:SetShown(not (lastOf[i] or e.field or e.slab or e.spine))
 				row.rule:Fit()
 				-- a row read across (its value on its name's line, nothing under it) is banded every
 				-- other one of its run; a row with a line under its name never (Style.Band)
-				row.band:SetShown(s.nth % 2 == 0 and s.nth > 0 and (e.right or e.money or e.number or e.cells) ~= nil
+				row.band:SetShown(not e.spine and s.nth % 2 == 0 and s.nth > 0 and (e.right or e.money or e.number or e.cells) ~= nil
 					and (row.rawDetail == "" or self.inline or e.inline) == true)
 				row:Show()
 			end

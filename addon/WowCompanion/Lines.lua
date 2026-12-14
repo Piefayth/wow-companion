@@ -16,10 +16,28 @@ local ICON_SIZE, ICON_GAP = 18, 6
 local COL_GAP, TABLE_PAD = 18, 8
 local TABLE_AIR, TABLE_GAP = 5, 10
 local TABLE_PITCH = 16 + 2 * TABLE_AIR + 2
-local BAR_H, BAR_GAP = 10, 6
+local BAR_H, BAR_GAP = 12, 6
 local TIPS_GAP = 16
+local PLAQUE_INSET = 14
+local METER_ICON = 36
 
 local LINE_PARTS = { "left", "right", "sum", "bar", "wash", "stripe", "mark", "vine", "rule" }
+
+local function railTone(tone)
+	if tone == "good" or tone == "sage" or tone == "done" then return S.SAGE, 0.88 end
+	if tone == "amber" or tone == "gold" or tone == "running" or tone == "blocked" then return S.AMBER_TEXT, 0.88 end
+	if tone == "bad" or tone == "failed" or tone == "crimson" then return S.TONE.bad, 0.88 end
+	if tone == "dim" or tone == "queued" then return S.BRONZE, 0.55 end
+	return S.BRASS, 0.85
+end
+
+local function textTone(tone, fallback)
+	if tone == "good" or tone == "sage" or tone == "done" then return S.SAGE_TEXT end
+	if tone == "amber" or tone == "gold" or tone == "title" or tone == "running" or tone == "blocked" then return S.AMBER_TEXT end
+	if tone == "bad" or tone == "failed" or tone == "crimson" then return S.TONE.bad end
+	if tone == "dim" or tone == "queued" then return S.CAPTION end
+	return fallback or S.PARCHMENT
+end
 
 local function makeParts(parent)
 	local f = { left = S.Font(parent, S.FONT.row), right = S.Font(parent, S.FONT.row) }
@@ -52,8 +70,24 @@ local function hideParts(f)
 	for _, w in ipairs(f.tipWords or {}) do w:Hide() end
 	if f.pick then f.pick:Hide() end
 	if f.meter then f.meter:Hide() end
+	if f.plaqueBox then f.plaqueBox:Hide() end
+	if f.plaqueRail then f.plaqueRail:Hide() end
+	if f.plaqueHead then f.plaqueHead:Hide() end
+	if f.plaqueMeta then f.plaqueMeta:Hide() end
+	for _, p in ipairs(f.plaqueParas or {}) do p:Hide() end
+	if f.cardBox then f.cardBox:Hide() end
+	if f.cardNote then f.cardNote:Hide() end
+	if f.cardStatus then f.cardStatus:Hide() end
+	if f.timeline then
+		for _, s in ipairs(f.timeline.stops) do
+			s.time:Hide() s.halo:Hide() s.joint:Hide() s.label:Hide()
+		end
+		for _, w in ipairs(f.timeline.wires) do w:Hide() end
+	end
 	for _, k in ipairs(LINE_PARTS) do f[k]:Hide() end
 	for _, c in pairs(f.cells) do c:Hide() end
+	if f.left.SetSpacing then f.left:SetSpacing(0) end
+	if f.right.SetSpacing then f.right:SetSpacing(0) end
 	S.Icon(f.owner, f.icon)
 end
 
@@ -200,6 +234,18 @@ function WC.Lines(parent)
 			for _, word in ipairs(f.tipWords or {}) do visit(word) end
 			for _, tip in ipairs(f.tipBlocks or {}) do tip:EachText(visit) end
 			if f.summary then f.summary:EachText(visit) end
+			if f.plaqueHead then visit(f.plaqueHead) end
+			if f.plaqueMeta then visit(f.plaqueMeta) end
+			for _, p in ipairs(f.plaqueParas or {}) do visit(p) end
+			if f.cardNote then visit(f.cardNote) end
+			if f.cardStatus then visit(f.cardStatus) end
+			if f.timeline then
+				for _, s in ipairs(f.timeline.stops) do
+					visit(s.time)
+					visit(s.label)
+					if s.joint and s.joint.num then visit(s.joint.num) end
+				end
+			end
 		end
 	end
 
@@ -372,6 +418,278 @@ function WC.Lines(parent)
 				f.loading:Set(l.loading.done or 0, l.loading.total or 1, l.loading.words)
 				f.loading:Show()
 				h = f.loading:GetHeight()
+			elseif l.plaque then
+				nth = 0
+				if boxTop then
+					closeBox(y + 2)
+					y = y - 6
+				end
+				local pl = l.plaque
+				f.plaqueBox = f.plaqueBox or S.StatWell(parent)
+				if not f.plaqueRail then
+					f.plaqueRail = S.Unsnapped(parent:CreateTexture(nil, "OVERLAY", nil, 2))
+					f.plaqueRail:SetColorTexture(1, 1, 1, 1)
+				end
+				f.plaqueParas = f.plaqueParas or {}
+				local inset = PLAQUE_INSET
+				local innerX = x0 + inset
+				local innerW = math.max(20, block - 2 * inset)
+				local cy = y - inset
+				local hasHead = (pl.label and pl.label ~= "") or (pl.meta and pl.meta ~= "")
+				if hasHead then
+					local metaW = 0
+					if pl.meta and pl.meta ~= "" then
+						if not f.plaqueMeta then
+							f.plaqueMeta = S.Font(parent, S.FONT.caption, S.CAPTION)
+							f.plaqueMeta:SetJustifyH("RIGHT")
+							f.plaqueMeta:SetWordWrap(false)
+						end
+						f.plaqueMeta:ClearAllPoints()
+						f.plaqueMeta:SetWidth(0)
+						f.plaqueMeta:SetText(pl.meta)
+						metaW = math.ceil(f.plaqueMeta:GetStringWidth())
+						f.plaqueMeta:SetPoint("TOPRIGHT", parent, "TOPLEFT", x0 + block - inset, cy)
+						f.plaqueMeta:Show()
+					end
+					local headH = 0
+					if pl.label and pl.label ~= "" then
+						if not f.plaqueHead then
+							f.plaqueHead = S.Font(parent, S.FONT.caps, S.GOLD)
+							f.plaqueHead:SetWordWrap(false)
+						end
+						f.plaqueHead:ClearAllPoints()
+						f.plaqueHead:SetPoint("TOPLEFT", parent, "TOPLEFT", innerX, cy)
+						f.plaqueHead:SetWidth(math.max(20, innerW - (metaW > 0 and (metaW + 10) or 0)))
+						f.plaqueHead:SetText(pl.label)
+						f.plaqueHead:SetTextColor(S.GOLD[1], S.GOLD[2], S.GOLD[3], 1)
+						f.plaqueHead:Show()
+						headH = math.ceil(f.plaqueHead:GetStringHeight())
+					end
+					if f.plaqueMeta and f.plaqueMeta:IsShown() then
+						headH = math.max(headH, math.ceil(f.plaqueMeta:GetStringHeight()))
+					end
+					cy = cy - headH - 9
+				end
+				local paraColour = pl.tone == "dim" and S.CAPTION or S.PARCHMENT
+				local paras = pl.paras or {}
+				for idx, para in ipairs(paras) do
+					local fs = f.plaqueParas[idx]
+					if not fs then
+						fs = S.Font(parent, S.FONT.body)
+						f.plaqueParas[idx] = fs
+					end
+					fs:SetFontObject(S.FONT.body)
+					if fs.SetSpacing then fs:SetSpacing(S.LINE_SPACING) end
+					fs:ClearAllPoints()
+					fs:SetPoint("TOPLEFT", parent, "TOPLEFT", innerX, cy)
+					fs:SetWidth(innerW)
+					fs:SetWordWrap(true)
+					fs:SetMaxLines(0)
+					fs:SetJustifyH("LEFT")
+					fs:SetTextColor(paraColour[1], paraColour[2], paraColour[3], paraColour[4] or 1)
+					fs:SetText(S.Rich(para))
+					fs:Show()
+					cy = cy - math.ceil(fs:GetStringHeight())
+					if idx < #paras then cy = cy - S.PARA_GAP end
+				end
+				local cardH = (y - cy) + inset
+				f.plaqueBox:Set(x0, y, block, cardH)
+				local rc, ra = railTone(pl.tone)
+				f.plaqueRail:ClearAllPoints()
+				f.plaqueRail:SetPoint("TOPLEFT", parent, "TOPLEFT", x0 + 1, y - 1)
+				f.plaqueRail:SetSize(S.Snap(parent, 2), math.max(1, cardH - 2))
+				f.plaqueRail:SetVertexColor(rc[1], rc[2], rc[3], ra)
+				f.plaqueRail:Show()
+				h = cardH
+			elseif l.timeline then
+				nth = 0
+				if boxTop then
+					closeBox(y + 2)
+					y = y - 6
+				end
+				local stops = l.timeline
+				local n = #stops
+				if n == 0 then
+					h = 0
+				else
+					f.timeline = f.timeline or { stops = {}, wires = {} }
+					local colW = block / n
+					local timeY = y
+					local jointY = y - 26
+					local labelY = y - 43
+					local xs = {}
+					for idx, stop in ipairs(stops) do
+						local cx = x0 + (idx - 0.5) * colW
+						xs[idx] = cx
+						local slot = f.timeline.stops[idx]
+						if not slot then
+							local halo = parent:CreateTexture(nil, "ARTWORK", nil, 1)
+							halo:SetAtlas("communities-icon-notification")
+							halo:SetDesaturated(true)
+							halo:SetBlendMode("ADD")
+							slot = {
+								time = S.Font(parent, S.FONT.caption, S.CAPTION),
+								halo = halo,
+								joint = S.Joint(parent),
+								label = S.Font(parent, S.FONT.caption, S.CAPTION),
+							}
+							slot.time:SetJustifyH("CENTER")
+							slot.time:SetWordWrap(false)
+							slot.label:SetJustifyH("CENTER")
+							slot.label:SetWordWrap(false)
+							f.timeline.stops[idx] = slot
+						end
+						local st = stop.state or "queued"
+						local isDone = st == "done"
+						local isActive = st == "running" or st == "active" or st == "next"
+						local jState = isDone and "done" or isActive and "next" or nil
+						slot.time:ClearAllPoints()
+						slot.time:SetPoint("TOP", parent, "TOPLEFT", cx, timeY)
+						slot.time:SetWidth(math.max(20, colW - 4))
+						slot.time:SetText(stop.time or "")
+						local tc = isActive and S.BRONZE_LIT or S.CAPTION
+						slot.time:SetTextColor(tc[1], tc[2], tc[3], isActive and 1 or 0.78)
+						slot.time:Show()
+						slot.joint:Set(parent, cx, jointY, stop.n or idx, jState)
+						if isDone then
+							slot.joint.tick:SetVertexColor(S.SAGE_TEXT[1], S.SAGE_TEXT[2], S.SAGE_TEXT[3], 1)
+							slot.joint.ring:SetVertexColor(S.SAGE[1], S.SAGE[2], S.SAGE[3], 0.90)
+							slot.halo:Hide()
+						elseif isActive then
+							slot.halo:ClearAllPoints()
+							slot.halo:SetPoint("CENTER", parent, "TOPLEFT", cx, jointY)
+							slot.halo:SetSize(34, 34)
+							slot.halo:SetVertexColor(S.GOLD[1], S.GOLD[2], S.GOLD[3], 0.30)
+							slot.halo:Show()
+						else
+							slot.halo:Hide()
+						end
+						slot.label:ClearAllPoints()
+						slot.label:SetPoint("TOP", parent, "TOPLEFT", cx, labelY)
+						slot.label:SetWidth(math.max(20, colW - 4))
+						slot.label:SetText(stop.label or "")
+						local lc = isActive and S.BRONZE_LIT or isDone and S.PARCHMENT or S.CAPTION
+						slot.label:SetTextColor(lc[1], lc[2], lc[3], isActive and 1 or isDone and 0.92 or 0.78)
+						slot.label:Show()
+					end
+					local halfR = S.JOINT * 0.5 + 3
+					for idx = 1, n - 1 do
+						local wire = f.timeline.wires[idx]
+						if not wire then
+							wire = S.Hairline(parent, "BACKGROUND", 2)
+							f.timeline.wires[idx] = wire
+						end
+						local x1 = xs[idx] + halfR
+						local span = (xs[idx + 1] - halfR) - x1
+						if span > 2 then
+							local done = stops[idx].state == "done"
+							wire:ClearAllPoints()
+							wire:SetPoint("LEFT", parent, "TOPLEFT", x1, jointY)
+							wire:SetWidth(span)
+							wire:Fit()
+							local wc = done and S.SAGE or S.BRONZE
+							wire:SetVertexColor(wc[1], wc[2], wc[3], done and 0.60 or 0.40)
+							wire:Show()
+						else
+							wire:Hide()
+						end
+					end
+					h = 62
+				end
+			elseif l.meter and type(l.progress) == "number" then
+				nth = 0
+				if boxTop then
+					closeBox(y + 2)
+					y = y - 6
+				end
+				f.cardBox = f.cardBox or S.StatWell(parent)
+				local padX, padY = PLAQUE_INSET, 12
+				local contentX = x0 + padX
+				if l.icon then
+					f.icon:ClearAllPoints()
+					f.icon:SetPoint("CENTER", parent, "TOPLEFT", contentX + METER_ICON / 2, y - padY - METER_ICON / 2)
+					S.Icon(parent, f.icon, l.icon, l.atlas or false, METER_ICON)
+					contentX = contentX + METER_ICON + 12
+				end
+				local contentW = math.max(40, x0 + block - padX - contentX)
+				local cy = y - padY
+				local frac = math.max(0, math.min(1, l.progress))
+				local done = frac >= 1
+				f.right:SetFontObject(S.FONT.row)
+				f.right:SetWordWrap(false)
+				f.right:SetMaxLines(1)
+				f.right:ClearAllPoints()
+				f.right:SetWidth(0)
+				f.right:SetText(l.value or "")
+				local rw = math.ceil(f.right:GetStringWidth())
+				local rc = done and S.SAGE_TEXT or S.PARCHMENT
+				f.right:SetTextColor(rc[1], rc[2], rc[3], 1)
+				f.right:SetPoint("TOPRIGHT", parent, "TOPLEFT", x0 + block - padX, cy)
+				f.right:Show()
+				f.left:SetFontObject(S.FONT.row)
+				f.left:SetWordWrap(false)
+				f.left:SetMaxLines(1)
+				f.left:ClearAllPoints()
+				f.left:SetPoint("TOPLEFT", parent, "TOPLEFT", contentX, cy)
+				f.left:SetWidth(math.max(20, contentW - rw - 12))
+				f.left:SetTextColor(S.PARCHMENT[1], S.PARCHMENT[2], S.PARCHMENT[3], 1)
+				f.left:SetText(l.text or "")
+				f.left:Show()
+				cy = cy - 22
+				if not f.meter then
+					local host = WC.ChildFrame("Frame", parent, true)
+					host:SetHeight(BAR_H)
+					host.bar = S.Bar(host, BAR_H, true)
+					host.bar:SetAllPoints()
+					f.meter = host
+				end
+				local fillC = done and S.SAGE or S.BAR_GOLD
+				f.meter:ClearAllPoints()
+				f.meter:SetPoint("TOPLEFT", parent, "TOPLEFT", contentX, cy)
+				f.meter:SetWidth(contentW)
+				f.meter.bar.fill:SetStatusBarColor(fillC[1], fillC[2], fillC[3], 1)
+				f.meter.bar:Value(frac, 1)
+				f.meter:Show()
+				cy = cy - BAR_H
+				local hasNote = l.note and l.note ~= ""
+				local hasStatus = l.status and l.status ~= ""
+				if hasNote or hasStatus then
+					cy = cy - 8
+					local sw, footH = 0, 0
+					if hasStatus then
+						if not f.cardStatus then
+							f.cardStatus = S.Font(parent, S.FONT.caption)
+							f.cardStatus:SetJustifyH("RIGHT")
+							f.cardStatus:SetWordWrap(false)
+						end
+						f.cardStatus:ClearAllPoints()
+						f.cardStatus:SetWidth(0)
+						f.cardStatus:SetText(l.status)
+						sw = math.ceil(f.cardStatus:GetStringWidth())
+						local sc = textTone(l.tone or (done and "sage" or nil), S.CAPTION)
+						f.cardStatus:SetTextColor(sc[1], sc[2], sc[3], sc[4] or 1)
+						f.cardStatus:SetPoint("TOPRIGHT", parent, "TOPLEFT", x0 + block - padX, cy)
+						f.cardStatus:Show()
+						footH = math.max(footH, math.ceil(f.cardStatus:GetStringHeight()))
+					end
+					if hasNote then
+						if not f.cardNote then
+							f.cardNote = S.Font(parent, S.FONT.caption, S.CAPTION)
+							f.cardNote:SetWordWrap(true)
+						end
+						f.cardNote:ClearAllPoints()
+						f.cardNote:SetPoint("TOPLEFT", parent, "TOPLEFT", contentX, cy)
+						f.cardNote:SetWidth(math.max(20, contentW - (sw > 0 and (sw + 12) or 0)))
+						f.cardNote:SetTextColor(S.CAPTION[1], S.CAPTION[2], S.CAPTION[3], S.CAPTION[4])
+						f.cardNote:SetText(S.Rich(l.note))
+						f.cardNote:Show()
+						footH = math.max(footH, math.ceil(f.cardNote:GetStringHeight()))
+					end
+					cy = cy - footH
+				end
+				local cardH = math.max(l.icon and (METER_ICON + 2 * padY) or 0, (y - cy) + padY)
+				f.cardBox:Set(x0, y, block, cardH)
+				h = cardH
 			elseif kind == "lead" then
 				nth = 0
 				if boxTop then
@@ -382,12 +700,33 @@ function WC.Lines(parent)
 				f.left:ClearAllPoints()
 				f.left:SetPoint("TOPLEFT", parent, "TOPLEFT", x0, y)
 				f.left:SetWidth(block)
+				f.left:SetWordWrap(true)
 				f.left:SetMaxLines(0)
 				f.left:SetJustifyH("LEFT")
-				f.left:SetText(l.text or "")
+				f.left:SetText(S.Rich(l.text or ""))
 				f.left:Show()
 				f.right:Hide()
-				h = f.left:GetStringHeight() + 6
+				h = math.ceil(f.left:GetStringHeight()) + 6
+			elseif kind == "prose" then
+				nth = 0
+				if boxTop then
+					closeBox(y + 2)
+					y = y - 6
+				end
+				S.Type(f.left, "body")
+				if l.tone == "dim" then
+					f.left:SetTextColor(S.CAPTION[1], S.CAPTION[2], S.CAPTION[3], S.CAPTION[4])
+				end
+				f.left:ClearAllPoints()
+				f.left:SetPoint("TOPLEFT", parent, "TOPLEFT", x0, y)
+				f.left:SetWidth(block)
+				f.left:SetWordWrap(true)
+				f.left:SetMaxLines(0)
+				f.left:SetJustifyH("LEFT")
+				f.left:SetText(S.Rich(l.text or ""))
+				f.left:Show()
+				f.right:Hide()
+				h = math.ceil(f.left:GetStringHeight())
 			elseif kind == "head" then
 				nth = 0
 				if boxTop then
@@ -424,7 +763,7 @@ function WC.Lines(parent)
 				end
 				if tabled then h = h + 6 end
 			else
-				local font = kind == "dim" and S.FONT.caption or S.FONT.row
+				local font = (l.fact or kind == "dim") and S.FONT.caption or S.FONT.row
 				f.left:SetFontObject(font)
 				local lead = x0 + pad + (l.count and 10 or 0)
 				local air = cols and TABLE_AIR or 3
@@ -453,29 +792,36 @@ function WC.Lines(parent)
 				local labelW = f.left:GetUnboundedStringWidthForText(l.text or "")
 				local stacked = l.wrap ~= false and not cols and not l.count and rw > 0
 					and labelW + rw > room
-				if not stacked and not cols and not l.count and rw > 0 then
+				if not stacked and not l.fact and not cols and not l.count and rw > 0 then
 					f.right:ClearAllPoints()
 					f.right:SetPoint("TOPLEFT", parent, "TOPLEFT", lead + labelW + 14, y)
 				end
 				local leftW = math.max(1, (l.cells and (l.text or "") ~= "") and (nameEnd - lead)
 					or (stacked and room or room - rw))
 				f.left:ClearAllPoints()
-				f.left:SetPoint("TOPLEFT", parent, "TOPLEFT", lead, y)
+				f.left:SetPoint("TOPLEFT", parent, "TOPLEFT", lead, y - (l.fact and not stacked and S.FACT.topDrop or 0))
 				f.left:SetWidth(leftW)
 				local wraps = list.wrap or (not cols and l.wrap ~= false)
 				f.left:SetWordWrap(wraps)
 				if f.left.SetNonSpaceWrap then f.left:SetNonSpaceWrap(wraps) end
 				f.left:SetMaxLines(wraps and 0 or 1)
-				local leftMeasure = kind == "dim" and wideSmall or wide
+				local leftMeasure = (l.fact or kind == "dim") and wideSmall or wide
 				f.left:SetText(wraps and breakLongWords(l.text or "", leftW, leftMeasure) or (l.text or ""))
-				local c = S.TONE[kind]
-					or kind == "title" and S.GOLD or nil
-				local v = (kind == "bad" or kind == "good") and c or S.PARCHMENT
-				f.right:SetTextColor(v[1], v[2], v[3])
-				f.sum:SetTextColor(v[1], v[2], v[3])
-				if c then f.left:SetTextColor(c[1], c[2], c[3])
-				elseif kind == "dim" then f.left:SetTextColor(S.CAPTION[1], S.CAPTION[2], S.CAPTION[3], S.CAPTION[4])
-				else f.left:SetTextColor(S.PARCHMENT[1], S.PARCHMENT[2], S.PARCHMENT[3]) end
+				if l.fact then
+					f.left:SetTextColor(S.CAPTION[1], S.CAPTION[2], S.CAPTION[3], S.CAPTION[4])
+					local vc = textTone(l.tone or kind, S.PARCHMENT)
+					f.right:SetTextColor(vc[1], vc[2], vc[3], vc[4] or 1)
+					f.sum:SetTextColor(vc[1], vc[2], vc[3], vc[4] or 1)
+				else
+					local c = S.TONE[kind]
+						or kind == "title" and S.GOLD or nil
+					local v = (kind == "bad" or kind == "good") and c or S.PARCHMENT
+					f.right:SetTextColor(v[1], v[2], v[3])
+					f.sum:SetTextColor(v[1], v[2], v[3])
+					if c then f.left:SetTextColor(c[1], c[2], c[3])
+					elseif kind == "dim" then f.left:SetTextColor(S.CAPTION[1], S.CAPTION[2], S.CAPTION[3], S.CAPTION[4])
+					else f.left:SetTextColor(S.PARCHMENT[1], S.PARCHMENT[2], S.PARCHMENT[3]) end
+				end
 				f.left:Show()
 				f.right:SetShown(rw > 0)
 				local cellH = 0
@@ -494,6 +840,7 @@ function WC.Lines(parent)
 					f.right:SetJustifyH("LEFT")
 					f.right:SetWidth(room)
 					f.right:SetWordWrap(true)
+					f.right:SetMaxLines(0)
 					if f.right.SetNonSpaceWrap then f.right:SetNonSpaceWrap(true) end
 					f.right:SetText(breakLongWords(l.count or l.value or "", room, wide))
 					h = h + f.right:GetStringHeight()
@@ -504,14 +851,17 @@ function WC.Lines(parent)
 					if not f.meter then
 						local host = WC.ChildFrame("Frame", parent, true)
 						host:SetHeight(BAR_H)
-						host.bar = S.Bar(host, BAR_H)
+						host.bar = S.Bar(host, BAR_H, true)
 						host.bar:SetAllPoints()
 						f.meter = host
 					end
+					local frac = math.max(0, math.min(1, l.progress))
+					local fillC = frac >= 1 and S.SAGE or S.BAR_GOLD
 					f.meter:ClearAllPoints()
 					f.meter:SetPoint("TOPLEFT", parent, "TOPLEFT", x0 + pad, y - h - BAR_GAP)
 					f.meter:SetWidth(math.max(20, block - 2 * pad))
-					f.meter.bar:Value(math.max(0, math.min(1, l.progress)), 1)
+					f.meter.bar.fill:SetStatusBarColor(fillC[1], fillC[2], fillC[3], 1)
+					f.meter.bar:Value(frac, 1)
 					f.meter:Show()
 					h = h + BAR_GAP + BAR_H
 				end
@@ -578,7 +928,13 @@ function WC.Lines(parent)
 					f.mark:Show()
 				end
 			end
-			y = y - h - (kind == "title" and 12 or (cols and kind ~= "head") and (2 * TABLE_AIR + 2) or LINE_PITCH - 16)
+			local gap = (l.plaque or l.timeline) and 0
+				or l.meter and 6
+				or kind == "prose" and S.PARA_GAP
+				or kind == "title" and 12
+				or (cols and kind ~= "head") and (2 * TABLE_AIR + 2)
+				or (LINE_PITCH - 16)
+			y = y - h - gap
 		end
 		closeBox(y + 2)
 		for j = boxCount + 1, #boxes do boxes[j]:Hide() end

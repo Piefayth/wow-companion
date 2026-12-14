@@ -323,7 +323,7 @@ local function covered()
     local top=-point[5]-offset
     assert(point[2]==content and top<=0)
     assert(top+page:GetHeight()>=math.min(view,page:GetHeight())-1e-6,"exposed panel below rows")
-    assert(K.ui.list.at==-top,"virtual rows lagged the page")
+    assert(math.abs(K.ui.list.at-(-top))<1e-6,"virtual rows lagged the page")
     assert(not K.ui.host.fade:IsShown())
 end
 pageWith(7,true)
@@ -2332,14 +2332,14 @@ def test_panel_v2():
     assert(b1.views[1].id == "v_one" and b1.views[2].id == "v_two", "view.id must propagate onto out.views")
     assert(b1.flow[1].id == "_lead" and b1.flow[1].lines[1].text == "View one lead", "per-view lead overrides root lead with id _lead")
     assert(b1.flow[2].id == "s_text", "sec.id propagates onto flow part")
-    assert(b1.flow[2].lines[1].kind == "head" and b1.flow[2].lines[1].text == "NOTES")
-    assert(b1.flow[2].lines[2].text == "Para one." and b1.flow[2].lines[2].kind == "title")
-    assert(b1.flow[2].lines[3].text == "Para two.\nStill para two." and b1.flow[2].lines[3].kind == "title")
+    local pl1 = b1.flow[2].lines[1].plaque
+    assert(pl1 and pl1.label == "NOTES" and pl1.tone == "gold" and pl1.paras[1] == "Para one." and pl1.paras[2] == "Para two.\nStill para two.",
+        "default text section renders as Astra B Parchment Plaque")
 
     local b2 = PB.Build(viewSpec, "v_two")
     assert(b2.viewKey == 2 and b2.flow[1].id == "_lead" and b2.flow[1].lines[1].text == "Root lead text",
         "view without lead falls back to root spec.lead")
-    assert(b2.flow[2].id == "sec:1" and b2.flow[2].lines[1].kind == "dim", "fallback flow id is sec:i")
+    assert(b2.flow[2].id == "sec:1" and b2.flow[2].lines[1].plaque.tone == "dim", "fallback flow id is sec:i")
 
     -- 2. Summary section, read-only & interactive tables, extended facts (text, ratio w/ and w/o bar)
     local primBuilt = PB.Build({
@@ -2459,21 +2459,23 @@ def test_panel_v2():
     local byKey = {}
     for _, it in ipairs(pb.items) do byKey[it.key] = it end
     local sDone = byKey["p_main/step:st_done"]
-    assert(sDone and sDone.done == true and sDone.icon == "common-icon-checkmark" and sDone.state.words == "Done" and sDone.state.tone == "good" and sDone.state.count == "10/10")
+    assert(sDone and sDone.done == true and sDone.icon == "common-icon-checkmark" and sDone.state.words == "Done" and sDone.state.tone == "sage" and sDone.state.count == "10/10")
     local sRun = byKey["p_main/step:st_run"]
-    assert(sRun and sRun.kind == "door" and sRun.dest.place.subId == "st_run" and sRun.state.words == "Running" and sRun.state.tone == "gold" and sRun.state.count == "4/10")
+    assert(sRun and sRun.kind == "door" and sRun.dest.place.subId == "st_run" and sRun.state.words == "Active" and sRun.state.tone == "active" and sRun.state.active == true and sRun.mark == S.BRONZE_LIT and sRun.state.count == "4/10")
+    assert(sRun.state.body == "Visit the forge in Ironforge.\n\nKeep spare coal handy.", "plan step body lives inside the row, never breaking the container")
     local sBlk = byKey["p_main/step:st_blk"]
-    assert(sBlk and sBlk.state.tone == "dim" and sBlk.state.words:find("Blocked", 1, true))
+    assert(sBlk and sBlk.state.tone == "amber" and sBlk.state.words == "Blocked" and sBlk.state.body == "Need bars")
     local sFail = byKey["p_main/step:st_fail"]
     assert(sFail and sFail.state.words == "Failed" and sFail.state.tone == "bad")
     local sQ = byKey["p_main/step:st_q"]
     assert(sQ and sQ.state.words == "Queued" and sQ.state.tone == "dim" and sQ.icon == "talents-node-circle-gray")
-    -- Plan step body appears as a wrapped lines flow block right after st_run!
-    local bodyFlow
+    -- All plan steps live in ONE unbroken flow part (no separate :body block splitting the container)!
+    local planFlowCount = 0
     for _, part in ipairs(pb.flow) do
-        if part.id == "p_main:st_run:body" then bodyFlow = part end
+        assert(part.id ~= "p_main:st_run:body", "step body must never split into a separate flow block")
+        if part.id == "p_main" then planFlowCount = planFlowCount + 1 end
     end
-    assert(bodyFlow and bodyFlow.lines and #bodyFlow.lines == 2 and bodyFlow.lines[1].text == "Visit the forge in Ironforge.")
+    assert(planFlowCount == 1, "all plan steps belong to one unbroken flow part")
     -- List plain text row is non-clickable (not a stop)
     local ePlain = byKey["l_info/item:e_plain"]
     assert(ePlain and ePlain.kind == "fact" and not WC.Row.IsStop(ePlain) and ePlain.name == "Read-only info row" and ePlain.right == "42" and ePlain.tone == "dim")
@@ -2625,7 +2627,7 @@ def test_panel_v2():
 
     -- Drill into step s2's sub-page (depth 2) and stream an update to s2's page: stays at depth 2 and updates in place!
     pad.crossDown()
-    assert(K.nav:Depth() == 2 and K.built.title == "Second Details" and K.built.lines[1].text == "Version 1")
+    assert(K.nav:Depth() == 2 and K.built.title == "Second Details" and K.built.lines[1].plaque.paras[1] == "Version 1")
     P.ApplyStream("", {
         title = "Live Plan",
         views = {
@@ -2642,7 +2644,7 @@ def test_panel_v2():
         },
     })
     step(0.2)
-    assert(K.nav:Depth() == 2 and K.built.title == "Second Updated" and K.built.lines[1].text == "Version 2 live!",
+    assert(K.nav:Depth() == 2 and K.built.title == "Second Updated" and K.built.lines[1].plaque.paras[1] == "Version 2 live!",
         "drilled-in subId page updates in place on live stream")
 
     -- Remove s2 in the next stream update -> pops cleanly back to root (depth 1)!
@@ -2779,11 +2781,315 @@ def test_panel_v2():
     """)
 
 
+def test_aesthetic_and_scroll():
+    """Astra B + Tandem 1/2 aesthetics (typography, Rich, plaque, recessed meter, quiet facts,
+    unified plan ledger, vertical spine plan, horizontal timeline, underlined view switcher)
+    and controller mixed-content scroll-trap fix (top, middle prose gap, bottom read-only regions)."""
+    lua = panel_runtime()
+    lua.execute(r"""
+    local P, PB, K, S = WC.Panel, WC.PanelBuild, WC.Kept("Agent/Panel"), WC.Style
+    WINDOW.placeRoom()
+    P.Prepare(WINDOW)
+    DRAWING = true
+    assert(not pcall(CreateFrame, "Frame", nil, WINDOW), "stand-in must reject parented frames while drawing")
+
+    -- 1. Shared Reading Typography, Palette & Style.Rich
+    assert(S.FONT.title == "WowCompanionFontTitle" and S.FONT.row == "WowCompanionFontRow"
+        and S.FONT.caption == "WowCompanionFontCaption" and S.FONT.caps == "WowCompanionFontCaps",
+        "existing Style.FONT faces must remain untouched")
+    assert(S.FONT.body == "WowCompanionFontBody" and S.FONT.bodySmall == "WowCompanionFontBodySmall",
+        "reading body fonts must be defined")
+    assert(S.BRASS and S.SAGE and S.SAGE_TEXT and S.AMBER_TEXT, "calm semantic palette constants must exist")
+    assert(S.Rich("Brew **four** in `Alchemy` now.") == "Brew |cffffdfa2four|r in |cff9ad5ffAlchemy|r now.",
+        "Style.Rich must format **bold** and `code`")
+
+    -- 2. Lead + Text Plaque vs Plain + Recessed Meter + Quiet Caption Facts + Unified Plan + Timeline + Underlined Switcher
+    local richSpec = {
+        title = "The Evening Order",
+        lead = "Brew **four more** in `Alchemy` for tonight.",
+        views = {
+            { id = "v_ledger", label = "Overview", sections = {
+                { id = "t_plaque", kind = "text", label = "At the workbench", meta = "19:20", tone = "good",
+                  body = "There are **eight** in the bank.\n\nOpen `Alchemy` and make **four** more." },
+                { id = "t_plain", kind = "text", style = "plain", label = "Reserve",
+                  body = "Keep **two spares** in your bag." },
+                { id = "f_stock", kind = "facts", label = "Stock Check", meta = "2 items", rows = {
+                    { kind = "ratio", label = "Major Mana Potions", n = 8, total = 12, bar = true,
+                      icon = 134851, note = "Ingredients for **four** more", status = "Ready", tone = "good" },
+                    { kind = "ratio", label = "Dreamfoil", n = 12, total = 12, bar = true, status = "Full" },
+                    { kind = "text", label = "Healers", value = "Mira, Tovan", tone = "good" },
+                    { kind = "count", label = "Left to brew", n = 4, tone = "gold" },
+                } },
+                { id = "p_work", kind = "plan", label = "Work Queue", meta = "4 steps", steps = {
+                    { id = "st1", label = "Check requests", state = "done", progress = { n = 2, total = 2 },
+                      icon = 133741, body = "**Mira** and **Tovan** confirmed pickup spots." },
+                    { id = "st2", label = "Fill the order", state = "running", progress = { n = 8, total = 12 },
+                      icon = 134851, body = "Brew **four** more in `Alchemy`.",
+                      page = { title = "Brewing Notes", sections = { { id = "bn", kind = "text", body = "Use Dreamfoil and Icecap." } } } },
+                    { id = "st3", label = "Pack shares", state = "queued", status = "Next", time = "19:40",
+                      body = "Split into two shares of **six**." },
+                    { id = "st4", label = "Confirm receipt", state = "blocked", status = "Waiting",
+                      note = "Wait for trade window." },
+                } },
+                { id = "tl_night", kind = "timeline", label = "Tonight", meta = "Raid 20:00", stops = {
+                    { id = "m1", time = "19:10", label = "Requests", state = "done" },
+                    { id = "m2", time = "19:20", label = "Brew", state = "running" },
+                    { id = "m3", time = "19:40", label = "Bank", state = "queued" },
+                    { id = "m4", time = "19:55", label = "Stone", state = "queued" },
+                } },
+            } },
+            { id = "v_spine", label = "Spine Route", sections = {
+                { id = "p_spine", kind = "plan", style = "spine", label = "Tonight", meta = "4 stops", steps = {
+                    { id = "sp1", label = "Confirm the order", state = "done", time = "19:15",
+                      body = "**Mira** and **Tovan** each need six." },
+                    { id = "sp2", label = "Brew four potions", state = "running", time = "19:20",
+                      body = "Open `Alchemy` and brew **four** more.",
+                      page = { title = "Alchemy Drill", sections = { { id = "ad", kind = "text", body = "Recipe ready." } } } },
+                    { id = "sp3", label = "Orgrimmar bank", state = "queued", time = "19:40",
+                      to = "item:8170", body = "Meet **Mira** on the steps." },
+                } },
+            } },
+        },
+    }
+    K.ui.scroll:SetHeight(1200)
+    P.Open(richSpec)
+    assert(P.Frame():IsShown())
+
+    -- Verify Underlined View Switcher
+    local sw = K.ui.chips
+    assert(sw.buttons and #sw.buttons == 2, "underlined view switcher must create 2 buttons")
+    assert(sw.buttons[1].under:IsShown() and not sw.buttons[2].under:IsShown(), "only active view shows underline mark")
+    local swTexts = {}
+    sw:EachText(function(fs) swTexts[#swTexts + 1] = fs:GetText() end)
+    assert(#swTexts == 2 and swTexts[1] == "Overview" and swTexts[2] == "Spine Route", "EachText visits switcher labels")
+
+    -- Verify Lead uses Style.FONT.body + Style.Rich (NOT shouting 20pt title)
+    local leadTexts = {}
+    K.ui.lineBlocks["_lead"]:EachText(function(fs)
+        if fs:IsShown() then leadTexts[#leadTexts + 1] = fs end
+    end)
+    assert(#leadTexts == 1 and leadTexts[1].font == S.FONT.body and leadTexts[1]:GetText():find("|cffffdfa2four more|r", 1, true),
+        "lead must render in Style.FONT.body with Style.Rich")
+
+    -- Verify Parchment Plaque (StatWell, 2px left rail, calm parchment text never neon green, EachText coverage)
+    local plaqueTexts = {}
+    K.ui.lineBlocks["t_plaque"]:EachText(function(fs)
+        if fs:IsShown() then plaqueTexts[#plaqueTexts + 1] = fs:GetText() end
+    end)
+    local plaqueJoined = table.concat(plaqueTexts, " | ")
+    assert(plaqueJoined:find("AT THE WORKBENCH", 1, true) and plaqueJoined:find("19:20", 1, true)
+        and plaqueJoined:find("|cffffdfa2eight|r", 1, true) and plaqueJoined:find("|cff9ad5ffAlchemy|r", 1, true),
+        "plaque must render heading, meta, and rich paragraphs via EachText: " .. plaqueJoined)
+
+    -- Verify Plain text section renders unboxed Style.FONT.body with Style.Rich
+    local plainTexts = {}
+    K.ui.lineBlocks["t_plain"]:EachText(function(fs)
+        if fs:IsShown() then plainTexts[#plainTexts + 1] = fs end
+    end)
+    local foundPlainBody = false
+    for _, fs in ipairs(plainTexts) do
+        if fs:GetText():find("|cffffdfa2two spares|r", 1, true) then
+            assert(fs.font == S.FONT.body, "plain prose must use Style.FONT.body")
+            foundPlainBody = true
+        end
+    end
+    assert(foundPlainBody, "plain text section must render rich body paragraph")
+
+    -- Verify Recessed Meter & Quiet Caption Facts (tone tints value only, never label!)
+    local stockTexts = {}
+    K.ui.lineBlocks["f_stock"]:EachText(function(fs)
+        if fs:IsShown() then stockTexts[#stockTexts + 1] = fs end
+    end)
+    local foundMeterNote, foundMeterStatus, foundQuietLabel, foundTonedVal = false, false, false, false
+    for _, fs in ipairs(stockTexts) do
+        local tx = fs:GetText()
+        if tx:find("|cffffdfa2four|r", 1, true) then foundMeterNote = true end
+        if tx == "Ready" then foundMeterStatus = true end
+        if tx == "Healers" then
+            assert(fs.font == S.FONT.caption, "plain fact label must use 13pt Style.FONT.caption")
+            foundQuietLabel = true
+        end
+        if tx == "Mira, Tovan" then
+            assert(fs.font == S.FONT.row, "plain fact value must use 16pt Style.FONT.row")
+            foundTonedVal = true
+        end
+    end
+    assert(foundMeterNote and foundMeterStatus and foundQuietLabel and foundTonedVal,
+        "recessed meter note/status and quiet caption facts must all render and be covered by EachText")
+
+    -- Verify Unified Plan Ledger: ALL 4 steps in ONE unbroken Style.Container, in-row body, status override, active wash + tick
+    assert(#K.ui.list.runs == 1, "all 4 plan steps must live in ONE unbroken Style.Container, got " .. tostring(#K.ui.list.runs))
+    local pRows = {}
+    for _, row in pairs(K.ui.list.painted) do
+        if row.entry and row.entry.key then pRows[row.entry.key] = row end
+    end
+    local r1, r2, r3, r4 = pRows["p_work/step:st1"], pRows["p_work/step:st2"], pRows["p_work/step:st3"], pRows["p_work/step:st4"]
+    assert(r1 and r2 and r3 and r4, "all 4 plan rows must be painted")
+    assert(r1.body and r1.body:IsShown() and r1.body:GetText():find("|cffffdfa2Mira|r", 1, true), "step 1 rich body inside row")
+    assert(r2.activeWash:IsShown() and r2.mark:IsShown() and r2.stateWords:GetText() == "Active" and r2.count:GetText() == "8/12",
+        "running step must show active wash, 2px gold left tick, Active status, and progress")
+    assert(r3.stateWords:GetText() == "Next" and r3.count:GetText() == "19:40", "status override and time must display")
+    assert(r4.stateWords:GetText() == "Waiting" and r4.body:GetText() == "Wait for trade window.", "blocked step status override + note")
+
+    -- Verify Horizontal Timeline renders stops, times, labels, covered by EachText
+    local tlTexts = {}
+    K.ui.lineBlocks["tl_night"]:EachText(function(fs)
+        if fs:IsShown() then tlTexts[#tlTexts + 1] = fs:GetText() end
+    end)
+    local tlJoined = table.concat(tlTexts, " | ")
+    assert(tlJoined:find("TONIGHT", 1, true) and tlJoined:find("Raid 20:00", 1, true)
+        and tlJoined:find("19:20", 1, true) and tlJoined:find("Brew", 1, true) and tlJoined:find("Stone", 1, true),
+        "horizontal timeline must render heading, meta, times, and labels: " .. tlJoined)
+
+    -- Switch to Spine Route view (mouse click on button 2) and verify vertical spine + drill-in!
+    MOUSE = true
+    sw.buttons[2]:GetScript("OnClick")(sw.buttons[2])
+    MOUSE = false
+    assert(K.built.viewKey == 2 and sw.buttons[2].under:IsShown() and not sw.buttons[1].under:IsShown(),
+        "clicking view switcher button must switch active view and underline")
+    assert(#K.ui.list.runs == 0, "vertical spine plan must render unboxed (zero Style.Container runs)")
+    local spRows = {}
+    for _, row in pairs(K.ui.list.painted) do
+        if row.entry and row.entry.key then spRows[row.entry.key] = row end
+    end
+    assert(spRows["p_spine/step:sp1"].spineArt and not spRows["p_spine/step:sp1"].spineArt.topWire:IsShown()
+        and spRows["p_spine/step:sp1"].spineArt.botWire:IsShown(), "first spine node connects downward only")
+    assert(spRows["p_spine/step:sp2"].spineArt.topWire:IsShown() and spRows["p_spine/step:sp2"].spineArt.botWire:IsShown()
+        and spRows["p_spine/step:sp2"].spineArt.halo:IsShown(), "active middle spine node shows halo and both wires")
+    assert(spRows["p_spine/step:sp3"].spineArt.topWire:IsShown() and not spRows["p_spine/step:sp3"].spineArt.botWire:IsShown(),
+        "last spine node connects upward only")
+    -- Drill into spine step sp2 (page) and sp3 (item:8170) in controller mode!
+    FOCUS_PANEL()
+    local _, pad = P.Page()
+    assert(P.Chosen() and P.Chosen().key == "p_spine/step:sp2", "read-only spine step sp1 skipped; first stop is navigable sp2")
+    pad.crossDown()
+    assert(K.nav:Depth() == 2 and K.built.title == "Alchemy Drill", "spine step with page must drill in cleanly")
+    pad.circle()
+    assert(K.nav:Depth() == 1 and P.Chosen().key == "p_spine/step:sp2", "Circle pops back to spine step")
+    pad.move(0, 1)
+    assert(P.Chosen().key == "p_spine/step:sp3", "Down moves to spine step sp3")
+    pad.crossDown()
+    assert(K.nav:Depth() == 2 and K.built.address == "item:8170", "spine step with to address must drill in cleanly")
+    pad.circle()
+
+    -- 3. Controller Mixed-Content Scroll-Trap Fix
+    local scrollSpec = {
+        title = "Mixed Content Scroll",
+        sections = {
+            { id = "top1", kind = "text", label = "Top Brief",
+              body = "Line 1.\n\nLine 2.\n\nLine 3.\n\nLine 4.\n\nLine 5.\n\nLine 6." },
+            { id = "top2", kind = "facts", label = "Top Facts", rows = {
+                { kind = "ratio", label = "Potions", n = 8, total = 12, bar = true, note = "Brewing", status = "Active" },
+                { kind = "count", label = "Bank", n = 8 },
+                { kind = "count", label = "Shortfall", n = 4 },
+            } },
+            { id = "plan1", kind = "plan", label = "Tasks", steps = {
+                { id = "a1", label = "First Stop", state = "done" },
+                { id = "a2", label = "Second Stop", state = "running" },
+            } },
+            { id = "mid_prose", kind = "text", label = "Long Interlude",
+              body = "Para A.\n\nPara B.\n\nPara C.\n\nPara D.\n\nPara E.\n\nPara F.\n\nPara G.\n\nPara H." },
+            { id = "act_bot", kind = "actions", label = "Bottom Action", buttons = {
+                { label = "Last Stop", macro = "/reload" },
+            } },
+            { id = "bot_tl", kind = "timeline", label = "Schedule", stops = {
+                { time = "19:10", label = "One", state = "done" },
+                { time = "19:20", label = "Two", state = "running" },
+            } },
+            { id = "bot_plaque", kind = "text", label = "Footer Notes",
+              body = "Footer 1.\n\nFooter 2.\n\nFooter 3.\n\nFooter 4.\n\nFooter 5." },
+        },
+    }
+    P.Open(scrollSpec)
+    local s = K.ui.scroll
+    local scrollY = 0
+    s.SetVerticalScroll = function(_, v) scrollY = v end
+    s.GetVerticalScroll = function() return scrollY end
+    s.GetVerticalScrollRange = function() return math.max(0, K.ui.content:GetHeight() - s:GetHeight()) end
+    s:SetHeight(140)
+    local most = math.max(0, K.ui.content:GetHeight() - s:GetHeight())
+    assert(most > 300, "mixed content page must be tall enough to scroll, got most=" .. tostring(most))
+
+    FOCUS_PANEL()
+    assert(P.Chosen() and P.Chosen().key == "plan1/step:a1", "initial chosen stop is a1")
+    assert(scrollY > 0, "focusing stop a1 below top prose scrolls down to frame a1, got " .. tostring(scrollY))
+
+    -- Move to stop a2 then back to stop a1
+    pad.move(0, 1)
+    assert(P.Chosen().key == "plan1/step:a2")
+    pad.move(0, -1)
+    assert(P.Chosen().key == "plan1/step:a1")
+
+    -- Press Up at first stop -> scrolls smoothly up by 64 until scroll == 0, NEVER snapping back!
+    local prevY = scrollY
+    local guard = 0
+    while scrollY > 0 and guard < 30 do
+        guard = guard + 1
+        pad.move(0, -1)
+        assert(K.freeScroll == true, "scrolling above first stop must engage K.freeScroll")
+        assert(scrollY < prevY, "Up must decrease scroll offset")
+        prevY = scrollY
+    end
+    assert(scrollY == 0, "pressing Up at first stop must reach scroll == 0, got " .. tostring(scrollY))
+    -- A redraw while K.freeScroll == true must NOT snap back down!
+    P.Draw()
+    assert(scrollY == 0 and K.freeScroll == true, "draw() must not snap back while K.freeScroll is active")
+
+    -- Press Down from scroll == 0 -> scrolls back toward Stop 1 and clears K.freeScroll WITHOUT skipping Stop 1!
+    guard = 0
+    while K.freeScroll and guard < 30 do
+        guard = guard + 1
+        pad.move(0, 1)
+    end
+    assert(not K.freeScroll, "scrolling down until Stop 1 enters view must clear K.freeScroll")
+    assert(P.Chosen() and P.Chosen().key == "plan1/step:a1", "returning from scroll == 0 must NOT skip Stop 1, got " .. tostring(P.Chosen() and P.Chosen().key))
+
+    -- Move to Stop 2, then press Down across tall middle prose -> free-scrolls through prose before landing on Last Stop!
+    pad.move(0, 1)
+    assert(P.Chosen().key == "plan1/step:a2")
+    pad.move(0, 1)
+    assert(K.freeScroll == true and P.Chosen().key == "plan1/step:a2",
+        "pressing Down before a far-away stop must scroll through intervening prose first")
+    guard = 0
+    while P.Chosen().key ~= "act_bot/act:1:Last Stop" and guard < 30 do
+        guard = guard + 1
+        pad.move(0, 1)
+    end
+    assert(P.Chosen().key == "act_bot/act:1:Last Stop" and not K.freeScroll,
+        "continuing Down across prose must land on Last Stop")
+
+    -- Press Down at last stop -> scrolls smoothly down to scroll == most so bottom timeline & plaque are reachable!
+    most = math.max(0, K.ui.content:GetHeight() - s:GetHeight())
+    assert(scrollY < most, "bottom read-only content must lie below Last Stop")
+    guard = 0
+    while scrollY < most and guard < 30 do
+        guard = guard + 1
+        pad.move(0, 1)
+        assert(K.freeScroll == true, "scrolling below last stop must engage K.freeScroll")
+    end
+    assert(math.abs(scrollY - most) < 1e-6, "pressing Down at last stop must reach scroll == most")
+    P.Draw()
+    assert(math.abs(scrollY - most) < 1e-6, "draw() must not snap back from bottom read-only region")
+
+    -- Press Up from scroll == most -> returns cleanly to Last Stop without skipping it!
+    guard = 0
+    while K.freeScroll and guard < 30 do
+        guard = guard + 1
+        pad.move(0, -1)
+    end
+    assert(not K.freeScroll and P.Chosen().key == "act_bot/act:1:Last Stop",
+        "scrolling Up from bottom read-only region must return cleanly to Last Stop without skipping it")
+
+    P.Close()
+    """)
+
+
 def main():
     test_recycled_panel_row()
     test_uncached_icons()
     test_documented_panel_presses()
     test_panel_v2()
+    test_aesthetic_and_scroll()
     lua = panel_runtime()
     with open(os.path.join(ROOT, "tools", "panel_contract.txt"), encoding="utf-8") as fixture:
         page = lua.eval("WC.PanelBuild.Build(" + fixture.read() + ")")
