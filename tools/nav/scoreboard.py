@@ -247,13 +247,21 @@ def feed_a():
     map_rows, _ = _local_csv_table("Map", pref_build)
     res["gamedata_build_used"] = tn_build
 
-    # Compare TaxiNodes on continents 0 & 1
+    # Load machine-checked audit manifest for transports, lifts, taxi nodes, and asymmetric flights
+    manifest_path = HERE / "audit_manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.is_file() else {}
+    m_transports = manifest.get("transports", {})
+    m_lifts = manifest.get("lifts", {})
+    m_nodes = manifest.get("unshipped_taxi_nodes", {})
+    m_asym = manifest.get("asymmetric_flights", {})
+
+    # Compare TaxiNodes on active continents 0, 1, & 2991
     gd_nodes = {}
     for r in taxi_nodes_rows:
         c = int(r["ContinentID"])
         h, a = r["MountCreatureID_0"] != "0", r["MountCreatureID_1"] != "0"
         side = {(True, False): "A", (False, True): "H", (True, True): "B"}.get((a, h))
-        if c in (0, 1) and side:
+        if c in (0, 1, 2991) and side:
             gd_nodes[int(r["ID"])] = {
                 "c": c, "x": float(r["Pos_0"]), "y": float(r["Pos_1"]), "z": float(r["Pos_2"]),
                 "side": side, "name": r["Name_lang"],
@@ -261,10 +269,15 @@ def feed_a():
 
     lua_nodes = {int(k): D.nodes[k] for k in D.nodes.keys()}
     missing_nodes = []
+    classified_missing_nodes = []
     coord_mismatches = []
     for nid, gn in sorted(gd_nodes.items()):
         if nid not in lua_nodes:
-            missing_nodes.append({"id": nid, "c": gn["c"], "side": gn["side"], "name": gn["name"]})
+            mentry = m_nodes.get(str(nid))
+            if mentry and mentry.get("status") in ("quest_only", "unused_legacy", "dev_only", "transport_target", "deprecated_old", "unlinked_stub") and mentry.get("evidence"):
+                classified_missing_nodes.append({"id": nid, "c": gn["c"], "side": gn["side"], "status": mentry["status"], "name": gn["name"]})
+            else:
+                missing_nodes.append({"id": nid, "c": gn["c"], "side": gn["side"], "name": gn["name"]})
         else:
             ln = lua_nodes[nid]
             d = math.dist((gn["x"], gn["y"], gn["z"]), (float(ln.x), float(ln.y), float(ln.z)))
@@ -275,6 +288,7 @@ def feed_a():
     flight_edges = 0
     timed_overrides = 0
     asymmetric_edges = []
+    unclassified_asymmetric = []
     for a_id in D.flights.keys():
         a = int(a_id)
         for b_id in D.flights[a_id].keys():
@@ -286,11 +300,10 @@ def feed_a():
             rev = D.flights[b] and D.flights[b][a]
             if not rev:
                 asymmetric_edges.append((a, b, str(D.nodes[a].name), str(D.nodes[b].name)))
-
-    # Load machine-checked audit manifest for transports, lifts, and taxi nodes
-    manifest_path = HERE / "audit_manifest.json"
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.is_file() else {}
-    m_transports = manifest.get("transports", {})
+                key = f"{a}->{b}"
+                mentry = m_asym.get(key)
+                if not (mentry and mentry.get("status") == "verified_one_way" and mentry.get("evidence")):
+                    unclassified_asymmetric.append(key)
 
     # Transports: total vs wired docks vs classified inactive/superseded
     wired_transports = []
@@ -310,21 +323,35 @@ def feed_a():
         else:
             unclassified_transports.append({"id": tid_k, "stops": stops})
 
-    # Lifts
-    total_lifts = len(list(D.lifts.keys()))
-    wired_lifts = len(list(D.liftLinks.keys())) if D.liftLinks else 0
+    # Lifts: total 49 TransportAnimation entries vs wired liftLinks vs classified companion/door/instance/prop
+    lift_links = {int(k) for k in D.liftLinks.keys()} if D.liftLinks else set()
+    wired_lifts_list = []
+    classified_unwired_lifts = []
+    unclassified_lifts = []
+    for lid_k in sorted(int(k) for k in D.lifts.keys()):
+        mentry = m_lifts.get(str(lid_k))
+        if lid_k in lift_links:
+            wired_lifts_list.append(lid_k)
+        elif mentry and mentry.get("status") in ("companion_car", "door_prop", "instance_internal", "prop_unused") and mentry.get("evidence"):
+            classified_unwired_lifts.append({"id": lid_k, "status": mentry["status"]})
+        else:
+            unclassified_lifts.append(lid_k)
+    total_lifts = len(wired_lifts_list) + len(classified_unwired_lifts) + len(unclassified_lifts)
+    wired_lifts = len(wired_lifts_list)
     entrances = len(list(D.entrances.keys()))
     pois = len(list(D.pois.keys())) if D.pois else 0
 
     res["travel"] = {
         "nodes_shipped": len(lua_nodes),
         "nodes_gamedata_01_with_mount": len(gd_nodes),
+        "nodes_classified_unshipped": len(classified_missing_nodes),
         "nodes_missing_from_shipped": len(missing_nodes),
         "nodes_missing_examples": missing_nodes[:10],
         "node_coord_mismatches": len(coord_mismatches),
         "flight_edges": flight_edges,
         "flight_timed_overrides": timed_overrides,
         "flight_asymmetric": len(asymmetric_edges),
+        "flight_asymmetric_unclassified": len(unclassified_asymmetric),
         "flight_asymmetric_examples": asymmetric_edges[:10],
         "transports_total": len(wired_transports) + len(classified_unwired_transports) + len(unclassified_transports),
         "transports_wired": len(wired_transports),
@@ -334,6 +361,8 @@ def feed_a():
         "transports_unwired_details": unclassified_transports,
         "lifts_total_anim": total_lifts,
         "lifts_wired": wired_lifts,
+        "lifts_classified_non_wired": len(classified_unwired_lifts),
+        "lifts_unclassified": len(unclassified_lifts),
         "entrances": entrances,
         "pois": pois,
     }
@@ -344,12 +373,26 @@ def feed_a():
             "summary": f"{len(unclassified_transports)}/{res['travel']['transports_total']} client transports are unclassified in Travel.lua / audit_manifest.json",
             "examples": [f"t{u['id']} stops={[(s['c'], s['x'], s['y']) for s in u['stops']]}" for u in unclassified_transports[:6]],
         })
+    if unclassified_lifts:
+        res["issues"].append({
+            "feed": "A", "severity": "high", "kind": "unclassified_lifts",
+            "count": len(unclassified_lifts),
+            "summary": f"{len(unclassified_lifts)}/{total_lifts} TransportAnimation entries are unclassified in Travel.lua / audit_manifest.json",
+            "examples": [f"anim {lid}" for lid in unclassified_lifts[:6]],
+        })
     if missing_nodes:
         res["issues"].append({
-            "feed": "A", "severity": "medium", "kind": "missing_taxi_nodes",
+            "feed": "A", "severity": "high", "kind": "missing_taxi_nodes",
             "count": len(missing_nodes),
-            "summary": f"{len(missing_nodes)} mount-bearing TaxiNodes on Maps 0/1 absent from TravelData.lua (unused/unlinked in TaxiPath)",
+            "summary": f"{len(missing_nodes)} mount-bearing TaxiNodes on Maps 0/1/2991 are unclassified in TravelData.lua / audit_manifest.json",
             "examples": [f"n{m['id']} c{m['c']} ({m['side']}) {m['name']}" for m in missing_nodes[:6]],
+        })
+    if unclassified_asymmetric:
+        res["issues"].append({
+            "feed": "A", "severity": "high", "kind": "unclassified_asymmetric_flights",
+            "count": len(unclassified_asymmetric),
+            "summary": f"{len(unclassified_asymmetric)}/{len(asymmetric_edges)} asymmetric flight edges are unclassified in audit_manifest.json",
+            "examples": unclassified_asymmetric[:6],
         })
 
     # 3. Walk0 / Walk1 part sizes, terrain suffix coverage, CASC WDT comparison, and byte breakdown

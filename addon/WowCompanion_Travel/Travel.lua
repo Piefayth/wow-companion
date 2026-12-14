@@ -201,12 +201,37 @@ D.liftLinks = {
 	[4171]  = lift(4171,  2, dock(1, -1306.35, 172.92, 130.50, "Thunder Bluff"),   dock(1, -1309.38, 173.18, 69.00, "Mulgore")),
 	[47296] = lift(47296, 2, dock(1, -1039.15, -23.61, 140.96, "Thunder Bluff"),   dock(1, -1039.90, -24.79, 70.30, "Mulgore")),
 	[11899] = lift(11899, 2, dock(1, -4660.73, -1852.71, 85.70, "The Barrens"),    dock(1, -4664.24, -1834.90, -43.33, "Thousand Needles")),
+	-- Gnomeregan outer entrance elevator (Map 0, Dun Morogh -> Hall of Gears underground cavern, dz=100.1 yd).
+	[80023] = lift(80023, 1, dock(0, -5172.0, 648.0, 349.00, "Dun Morogh"), dock(0, -5172.0, 648.0, 248.60, "Gnomeregan")),
 	-- Deeprun Tram (Map 369): two counterweighted 3-car tracks (176080..176085, 143.3s period, 58.6s ride) + ~25s station portal walks.
 	[176080] = { anim = 176080, tram = true, side = "Alliance", seconds = T.LiftSeconds(176080, 2) + 25, stops = {
 		dock(0, -8351.56, 520.83, 92.00, "Stormwind"),
 		dock(0, -4838.63, -1323.44, 502.00, "Ironforge"),
 	} },
 }
+
+-- Verified CASC/AreaTrigger floor heights for multi-floor dungeon entrances (Map.csv Corpse_0/1 omits Z).
+local entranceZ = {
+	[33]  = 77.0,   -- Shadowfang Keep
+	[34]  = 87.5,   -- Stormwind Stockade
+	[47]  = 84.5,   -- Razorfen Kraul
+	[48]  = 146.9,  -- Blackfathom Deeps
+	[70]  = 209.8,  -- Uldaman
+	[90]  = 257.7,  -- Gnomeregan (Hall of Gears underground via elevator 80023)
+	[109] = 22.1,   -- Sunken Temple
+	[189] = 161.0,  -- Scarlet Monastery
+	[209] = 9.1,    -- Zul'Farrak
+	[230] = 167.4,  -- Blackrock Depths
+	[289] = 90.8,   -- Scholomance
+	[309] = 92.5,   -- Zul'Gurub
+	[329] = 144.3,  -- Stratholme
+	[389] = -18.8,  -- Ragefire Chasm
+	[409] = 181.2,  -- Molten Core
+	[469] = 288.4,  -- Blackwing Lair
+}
+for mid, z in pairs(entranceZ) do
+	if D.entrances and D.entrances[mid] then D.entrances[mid].z = z end
+end
 
 local function dist(a, b)
 	return math.sqrt((a[1] - b[1]) ^ 2 + (a[2] - b[2]) ^ 2 + (a[3] - b[3]) ^ 2)
