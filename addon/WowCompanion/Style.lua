@@ -4653,7 +4653,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				l.vine:ClearAllPoints()
 				l.vine:SetPoint("LEFT", l.text, "RIGHT", 8, 0)
 				if titles and titles[1] and not g.lift then l.vine:SetPoint("RIGHT", l.cols[1], "LEFT", -8, 0)
-				elseif right == "" then l.vine:SetPoint("RIGHT", content, "RIGHT", 0, 0)
+				elseif right == "" then l.vine:SetPoint("RIGHT", l, "RIGHT", self.tail, 0)
 				else l.vine:SetPoint("RIGHT", l.right, "LEFT", -8, 0) end
 				l:SetHeight(big and 24 or 16)
 				l:ClearAllPoints()
