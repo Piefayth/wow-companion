@@ -470,7 +470,7 @@ errandsTool.chosen = "read"
 errandsTool:Draw()
 assert(PRESS_KEY("PAD4", true) and WC.ConvMenu.Open())
 LOCKDOWN = false
-RESTRICTED[1] = false
+RESTRICTED[Enum.AddOnRestrictionType.Combat] = false
 FIRE("PLAYER_REGEN_ENABLED")
 FIRE("ADDON_RESTRICTION_STATE_CHANGED", Enum.AddOnRestrictionType.Combat, Enum.AddOnRestrictionState.Inactive)
 SET_COMBAT_DRIVER(false)
@@ -872,7 +872,15 @@ assert(runs == 1 and not queue.head and queue == bgK.deferred)
 local preHooks = WC.Kept("Agent/WindowKeys").hooks
 PRE_DEVLOAD_GLOW_FN = preHooks and preHooks.glowHide
 PRE_DEVLOAD_WIN_FN = preHooks and preHooks.winHide
-PRE_DEVLOAD_REFRESH_FN = EventRegistry.cbs["Gamepad.RefreshFrameFocus"] and EventRegistry.cbs["Gamepad.RefreshFrameFocus"][1] and EventRegistry.cbs["Gamepad.RefreshFrameFocus"][1].fn
+local function getRefreshCallbacks()
+	local out = {}
+	for cbType = 1, 2 do
+		local tbl = EventRegistry:GetCallbacksByEvent(cbType, "Gamepad.RefreshFrameFocus")
+		if tbl then for _, fn in pairs(tbl) do out[#out + 1] = fn end end
+	end
+	return out
+end
+PRE_DEVLOAD_REFRESH_FN = getRefreshCallbacks()[1]
 assert(PRE_DEVLOAD_GLOW_FN and PRE_DEVLOAD_WIN_FN and PRE_DEVLOAD_REFRESH_FN)
 
 return "ok"
@@ -895,8 +903,12 @@ assert(COUNT_BINDINGS(win) == 11, "single owner bindings must survive dev-load")
 local wkK = WC.Kept("Agent/WindowKeys")
 assert(wkK.hooks.glowHide ~= PRE_DEVLOAD_GLOW_FN and wkK.hooks.winHide ~= PRE_DEVLOAD_WIN_FN,
 	"WindowKeys.lua dev-load must re-bind KeptHook targets to the new run's focus handler")
-local rCbs = EventRegistry.cbs["Gamepad.RefreshFrameFocus"] or {}
-assert(#rCbs == 1 and rCbs[1].fn ~= PRE_DEVLOAD_REFRESH_FN,
+local rCbs = {}
+for cbType = 1, 2 do
+	local tbl = EventRegistry:GetCallbacksByEvent(cbType, "Gamepad.RefreshFrameFocus")
+	if tbl then for _, fn in pairs(tbl) do rCbs[#rCbs + 1] = fn end end
+end
+assert(#rCbs == 1 and rCbs[1] ~= PRE_DEVLOAD_REFRESH_FN,
 	"WindowKeys.lua dev-load must replace Gamepad.RefreshFrameFocus callback without duplicating")
 WC.ConvMenu.Show({ { "Close", function() end } }, win)
 assert(WC.ConvMenu.Open())

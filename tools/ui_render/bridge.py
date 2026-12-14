@@ -10,6 +10,7 @@ When installed on a luagame.ui() runtime via UIBridge(lua, ...):
 """
 from __future__ import annotations
 
+import json
 from typing import Any, Dict, List, Optional, Tuple
 
 from ui_render.assets import AssetStore, FontSpec, get_store
@@ -104,7 +105,7 @@ do
 		if p and p.kind == "StatusBar" and p._sbTex == s then
 			local lo = tonumber(p.minVal) or 0
 			local hi = p.maxVal ~= nil and tonumber(p.maxVal) or 1
-			local val = tonumber(p.value) or 0
+			local val = tonumber(p._sbVal) or tonumber(p.value) or 0
 			local frac = (hi <= lo) and 0 or math.max(0, math.min(1, (val - lo) / (hi - lo)))
 			local l, b, r, t = pl, pb, pr, pt
 			if tostring(p.orientation or "HORIZONTAL"):upper() == "VERTICAL" then
@@ -216,7 +217,7 @@ do
 	function m.GetFrameStrata(s)
 		if s._strata then return s._strata end
 		local p = s.parent
-		while p do
+		while type(p) == "table" do
 			if p._strata then return p._strata end
 			p = p.parent
 		end
@@ -231,7 +232,7 @@ do
 	function m.HasFixedFrameLevel(s) return s._fixedLevel == true end
 	function m.GetFrameLevel(s)
 		if s._fixedLevel and s._fixedVal then return s._fixedVal end
-		if s.parent then
+		if type(s.parent) == "table" and s.parent.GetFrameLevel then
 			local pl = s.parent:GetFrameLevel()
 			if s._levelOffset ~= nil then return math.max(0, pl + s._levelOffset) end
 			return pl + 1
@@ -243,8 +244,9 @@ do
 		s.level = lvl
 		if s._fixedLevel then
 			s._fixedVal = lvl
-		elseif s.parent then
-			s._levelOffset = lvl - s.parent:GetFrameLevel()
+		else
+			local p = s:GetParent()
+			if p then s._levelOffset = lvl - p:GetFrameLevel() end
 		end
 	end
 
@@ -410,9 +412,11 @@ do
 		if type(a) == "number" then s.endPoint = { pt, nil, a, b or 0 }
 		else s.endPoint = { pt, a, b or 0, c or 0 } end
 	end
-	function m.SetBackdrop(s, bd) s.backdrop = bd end
-	function m.SetBackdropColor(s, r, g, b, a) s.backdropColor = { r, g, b, a or 1 } end
-	function m.SetBackdropBorderColor(s, r, g, b, a) s.backdropBorderColor = { r, g, b, a or 1 } end
+	if not BackdropTemplateMixin then
+		function m.SetBackdrop(s, bd) s.backdrop = bd end
+		function m.SetBackdropColor(s, r, g, b, a) s.backdropColor = { r, g, b, a or 1 } end
+		function m.SetBackdropBorderColor(s, r, g, b, a) s.backdropBorderColor = { r, g, b, a or 1 } end
+	end
 	function m.SetTextInsets(s, l, r, t, b) s.textInsets = { l or 0, r or 0, t or 0, b or 0 } end
 	function m.SetMovable(s, on) s.movable = on end
 	function m.SetResizable(s, on) s.resizable = on end
@@ -510,13 +514,15 @@ do
 		dirty()
 	end
 	function m.SetStatusBarColor(s, r, g, b, a)
-		s.statusBarColor = { r, g, b, a or 1 }
-		s:GetStatusBarTexture():SetVertexColor(r, g, b, a or 1)
+		if not s._sbTex then return end
+		s.statusBarColor = { r or 1, g or 1, b or 1, a or 1 }
+		s._sbTex:SetVertexColor(r or 1, g or 1, b or 1, a or 1)
+		dirty()
 	end
 	function m.SetMinMaxValues(s, lo, hi) s.minVal, s.maxVal = lo, hi dirty() end
 	function m.GetMinMaxValues(s) return s.minVal or 0, s.maxVal or 1 end
-	function m.SetValue(s, v) s.value = v dirty() end
-	function m.GetValue(s) return s.value or 0 end
+	function m.SetValue(s, v) s._sbVal = tonumber(v) or 0 dirty() end
+	function m.GetValue(s) return s._sbVal or (type(s.value) == "number" and s.value) or 0 end
 	function m.SetOrientation(s, o) s.orientation = o dirty() end
 	function m.GetOrientation(s) return s.orientation or "HORIZONTAL" end
 	function m.AddLine(s, t, r, g, b, wrap)
@@ -586,49 +592,141 @@ do
 end
 
 -- Compact Lua-side helpers installed when UIBridge attaches to a luagame.ui() runtime.
+local _SKIP_LAYOUT_KINDS = {
+	Font = true, AnimationGroup = true, Animation = true, Alpha = true,
+	Translation = true, Scale = true, Rotation = true, FlipBook = true, Path = true,
+	LineTranslation = true, LineScale = true, TextureCoordTranslation = true, VertexColor = true,
+}
+local _JSON_ESC = { ['\\'] = '\\\\', ['"'] = '\\"', ['\n'] = '\\n', ['\r'] = '\\r', ['\t'] = '\\t' }
+local function _jstr(s)
+	if s == nil then return "null" end
+	if type(s) ~= "string" then s = tostring(s) end
+	return '"' .. s:gsub('[\\"%z\1-\31]', function(c)
+		return _JSON_ESC[c] or string.format("\\u%04x", string.byte(c))
+	end) .. '"'
+end
+local function _jnum(v)
+	v = tonumber(v)
+	if v == nil or v ~= v or v == math.huge or v == -math.huge then return "null" end
+	return tostring(v)
+end
+local function _jval(v)
+	local t = type(v)
+	if v == nil then return "null"
+	elseif t == "number" then return _jnum(v)
+	elseif t == "boolean" then return v and "true" or "false"
+	elseif t == "string" then return _jstr(v) end
+	return "null"
+end
+
 function _UI_COLLECT_NODES()
 	local n = #FRAMES
-	local out = {}
-	for i = 1, n do
-		local f = FRAMES[i]
-		local kind = f.kind
-		if kind ~= "Font" and kind ~= "AnimationGroup" and kind ~= "Animation" then
-		local p = f.parent
-		local pid = p and MADEAT(p) or 0
-		local sc = f.child and MADEAT(f.child) or 0
-		local ap = 0
-		if f.allPoints == true then ap = -1
-		elseif type(f.allPoints) == "table" then ap = MADEAT(f.allPoints) or -1 end
-		local pts = f.points
-		local pn = pts and #pts or 0
-		local pdata = nil
-		if pn > 0 then
-			pdata = {}
-			for k = 1, pn do
-				local a = pts[k]
-				local a1, a2, a3, a4, a5 = a[1], a[2], a[3], a[4], a[5]
-				if type(a2) == "table" then
-					pdata[k] = { a1, MADEAT(a2) or 0, a3, a4, a5, true }
-				else
-					pdata[k] = { a1, a2, a3, a4, a5, false }
+	local keep = nil
+	if n > 3000 then
+		-- Exact transitive closure of visible nodes + their ancestors, scroll children, statusbar fills, and anchor targets.
+		keep = {}
+		local queue, qh, qt = {}, 1, 0
+		local function mark(obj)
+			if type(obj) ~= "table" then return end
+			local id = MADEAT(obj)
+			if not id or keep[id] or _SKIP_LAYOUT_KINDS[obj.kind] then return end
+			keep[id] = true
+			qt = qt + 1
+			queue[qt] = obj
+		end
+		for i = 1, n do
+			local f = FRAMES[i]
+			if not _SKIP_LAYOUT_KINDS[f.kind] and f:IsVisible() then
+				mark(f)
+			end
+		end
+		while qh <= qt do
+			local f = queue[qh]
+			qh = qh + 1
+			local fp = f.GetParent and f:GetParent() or f.parent
+			if fp then mark(fp) end
+			if f.child then mark(f.child) end
+			if type(f.allPoints) == "table" then mark(f.allPoints) end
+			if f.kind == "StatusBar" and f._sbTex then mark(f._sbTex) end
+			local pts = f.points
+			if pts then
+				for k = 1, #pts do
+					local a2 = pts[k][2]
+					if type(a2) == "table" then mark(a2)
+					elseif type(a2) == "string" and type(_G[a2]) == "table" then mark(_G[a2]) end
 				end
 			end
 		end
-		local fontName = type(f.font) == "string" and f.font or (type(f.font) == "table" and f.font.name or nil)
-		local sbTex = (kind == "StatusBar" and f._sbTex) and MADEAT(f._sbTex) or 0
-		out[#out + 1] = {
-			i, kind, f.name, pid, f.shown == true,
-			f._ew, f._eh, f.scale or 1, f.alpha or 1, f.ignoreParentAlpha == true,
-			f.clips == true, kind == "ScrollFrame", sc, f.hs or 0, f.vs or 0,
-			ap, pdata,
-			f.text, fontName, f.fontFile, f.fontHeight, f.fontFlags,
-			f.wraps ~= false, f.maxLines or 0, f.nonSpaceWrap == true, f.indentedWordWrap == true,
-			f.spacing or 0, f.justifyH, f.justifyV, f.atlas, f.texture,
-			kind == "StatusBar", sbTex, f.minVal or 0, f.maxVal ~= nil and f.maxVal or 1, f.value or 0, f.orientation or "HORIZONTAL"
-		}
+	end
+	local parts = { "[" }
+	local np = 1
+	local first = true
+	for i = 1, n do
+		local f = FRAMES[i]
+		local kind = f.kind
+		if not _SKIP_LAYOUT_KINDS[kind] and (not keep or keep[i]) then
+			local p = f.GetParent and f:GetParent() or f.parent
+			local pid = p and MADEAT(p) or 0
+			local sc = f.child and MADEAT(f.child) or 0
+			local ap = 0
+			if f.allPoints == true then ap = -1
+			elseif type(f.allPoints) == "table" then ap = MADEAT(f.allPoints) or -1 end
+			local pts = f.points
+			local pn = pts and #pts or 0
+			local pjson = "null"
+			if pn > 0 then
+				local ap_parts = {}
+				for k = 1, pn do
+					local a = pts[k]
+					local a1, a2, a3, a4, a5 = a[1], a[2], a[3], a[4], a[5]
+					if type(a2) == "table" then
+						ap_parts[k] = "[" .. _jstr(a1) .. "," .. (MADEAT(a2) or 0) .. "," .. _jval(a3) .. "," .. _jval(a4) .. "," .. _jval(a5) .. ",true]"
+					elseif type(a2) == "string" and type(_G[a2]) == "table" then
+						ap_parts[k] = "[" .. _jstr(a1) .. "," .. (MADEAT(_G[a2]) or 0) .. "," .. _jval(a3) .. "," .. _jval(a4) .. "," .. _jval(a5) .. ",true]"
+					else
+						ap_parts[k] = "[" .. _jstr(a1) .. "," .. _jval(a2) .. "," .. _jval(a3) .. "," .. _jval(a4) .. "," .. _jval(a5) .. ",false]"
+					end
+				end
+				pjson = "[" .. table.concat(ap_parts, ",") .. "]"
+			end
+			local fontRef = f.font
+			local fontName, fontObj = nil, nil
+			if type(fontRef) == "string" then
+				fontName = fontRef
+				fontObj = _G[fontRef]
+			elseif type(fontRef) == "table" then
+				fontObj = fontRef
+				fontName = fontRef.name
+			end
+			local fCopied, foFile, foH, foFl, foSp = nil, nil, nil, nil, nil
+			if kind == "FontString" and type(fontObj) == "table" then
+				local cf = fontObj.font
+				fCopied = type(cf) == "string" and cf or (type(cf) == "table" and cf.name or nil)
+				foFile = fontObj.fontFile
+				foH = fontObj.fontHeight
+				foFl = fontObj.fontFlags
+				foSp = fontObj.spacing
+			end
+			local sbTex = (kind == "StatusBar" and f._sbTex) and MADEAT(f._sbTex) or 0
+			local row = (first and "[" or ",[")
+				.. i .. "," .. _jstr(kind) .. "," .. _jstr(f.name) .. "," .. pid .. "," .. (f.shown == true and "true" or "false") .. ","
+				.. _jnum(f._ew) .. "," .. _jnum(f._eh) .. "," .. _jnum(f.scale or 1) .. "," .. _jnum(f.alpha ~= nil and f.alpha or 1) .. "," .. (f.ignoreParentAlpha == true and "true" or "false") .. ","
+				.. (f.clips == true and "true" or "false") .. "," .. (kind == "ScrollFrame" and "true" or "false") .. "," .. sc .. "," .. _jnum(f.hs or 0) .. "," .. _jnum(f.vs or 0) .. ","
+				.. ap .. "," .. pjson .. ","
+				.. _jstr(f.text) .. "," .. _jstr(fontName) .. "," .. _jstr(f.fontFile) .. "," .. _jnum(f.fontHeight) .. "," .. _jstr(f.fontFlags) .. ","
+				.. (f.wraps ~= false and "true" or "false") .. "," .. _jnum(f.maxLines or 0) .. "," .. (f.nonSpaceWrap == true and "true" or "false") .. "," .. (f.indentedWordWrap == true and "true" or "false") .. ","
+				.. _jnum(f.spacing or 0) .. "," .. _jstr(f.justifyH) .. "," .. _jstr(f.justifyV) .. "," .. _jstr(f.atlas) .. "," .. _jval(f.texture) .. ","
+				.. (kind == "StatusBar" and "true" or "false") .. "," .. sbTex .. "," .. _jnum(f.minVal or 0) .. "," .. _jnum(f.maxVal ~= nil and f.maxVal or 1) .. "," .. _jnum(f._sbVal or (type(f.value) == "number" and f.value) or 0) .. "," .. _jstr(f.orientation or "HORIZONTAL") .. ","
+				.. _jstr(fCopied) .. "," .. _jstr(foFile) .. "," .. _jnum(foH) .. "," .. _jstr(foFl) .. "," .. _jnum(foSp) .. "," .. _jnum(f.textScale)
+				.. "]"
+			first = false
+			np = np + 1
+			parts[np] = row
 		end
 	end
-	return out, #out, MADEAT(UIParent)
+	np = np + 1
+	parts[np] = "]"
+	return table.concat(parts), MADEAT(UIParent)
 end
 
 function _UI_APPLY_SOLVED(flat)
@@ -653,7 +751,10 @@ end
 
 function _UI_FIRE_SIZE(id, w, h)
 	local f = FRAMES[id]
-	if f then TRIGGER(f, "OnSizeChanged", w, h) end
+	if f then
+		local ok, err = pcall(TRIGGER, f, "OnSizeChanged", w, h)
+		if not ok and geterrorhandler then geterrorhandler()(err) end
+	end
 end
 """
 
@@ -923,74 +1024,93 @@ class UIBridge:
         return fpath, fheight, fflags, spacing, color, sh_off, sh_col
 
     def _collect_nodes(self) -> Tuple[Dict[int, LayoutNode], int]:
-        raw_nodes, count, root_id = self._collect_fn()
-        g = self.lua.globals()
-        frames_tbl = g.FRAMES
+        raw_json, root_id = self._collect_fn()
+        raw_rows = json.loads(raw_json)
+        font_objects = self.assets.font_objects
+        default_spec = self.assets.get_font_spec("GameFontNormal")
         nodes: Dict[int, LayoutNode] = {}
-        for idx in range(1, count + 1):
-            row = raw_nodes[idx]
-            nid = int(row[1])
-            kind = str(row[2] or "Frame")
-            name = row[3]
-            pid = int(row[4]) if row[4] else None
-            shown = bool(row[5])
-            ew = float(row[6]) if row[6] is not None else None
-            eh = float(row[7]) if row[7] is not None else None
-            scale = float(row[8] or 1.0)
-            alpha = float(row[9] if row[9] is not None else 1.0)
-            ign_alpha = bool(row[10])
-            clips = bool(row[11])
-            is_sf = bool(row[12])
-            sc_id = int(row[13]) if row[13] else None
-            hs = float(row[14] or 0.0)
-            vs = float(row[15] or 0.0)
-            ap_raw = int(row[16] or 0)
+        for row in raw_rows:
+            nid = int(row[0])
+            kind = row[1] or "Frame"
+            name = row[2]
+            pid = int(row[3]) if row[3] else None
+            shown = bool(row[4])
+            ew = float(row[5]) if row[5] is not None else None
+            eh = float(row[6]) if row[6] is not None else None
+            scale = float(row[7] or 1.0)
+            alpha = float(row[8] if row[8] is not None else 1.0)
+            ign_alpha = bool(row[9])
+            clips = bool(row[10])
+            is_sf = bool(row[11])
+            sc_id = int(row[12]) if row[12] else None
+            hs = float(row[13] or 0.0)
+            vs = float(row[14] or 0.0)
+            ap_raw = int(row[15] or 0)
             all_pts = None if ap_raw == 0 else ap_raw
 
             anchors: List[Anchor] = []
-            pdata = row[17]
-            if pdata is not None:
-                for k in range(1, len(pdata) + 1):
-                    entry = pdata[k]
-                    a1, a2, a3, a4, a5, is_tbl = entry[1], entry[2], entry[3], entry[4], entry[5], entry[6]
+            pdata = row[16]
+            if pdata:
+                for entry in pdata:
+                    a1, a2, a3, a4, a5, is_tbl = entry
+                    pt = str(a1).upper()
                     if is_tbl:
                         rel_id = int(a2) if a2 else pid
                         if a3 is None:
-                            anchors.append(Anchor(str(a1).upper(), rel_id, str(a1).upper(), 0.0, 0.0))
+                            anchors.append(Anchor(pt, rel_id, pt, 0.0, 0.0))
                         elif isinstance(a3, (int, float)):
-                            anchors.append(Anchor(str(a1).upper(), rel_id, str(a1).upper(), float(a3), float(a4 or 0.0)))
+                            anchors.append(Anchor(pt, rel_id, pt, float(a3), float(a4 or 0.0)))
                         else:
-                            anchors.append(Anchor(str(a1).upper(), rel_id, str(a3).upper(), float(a4 or 0.0), float(a5 or 0.0)))
+                            anchors.append(Anchor(pt, rel_id, str(a3).upper(), float(a4 or 0.0), float(a5 or 0.0)))
                     else:
                         if a2 is None:
-                            anchors.append(Anchor(str(a1).upper(), pid, str(a1).upper(), 0.0, 0.0))
+                            anchors.append(Anchor(pt, pid, pt, 0.0, 0.0))
                         elif isinstance(a2, (int, float)):
-                            anchors.append(Anchor(str(a1).upper(), pid, str(a1).upper(), float(a2), float(a3 or 0.0)))
+                            anchors.append(Anchor(pt, pid, pt, float(a2), float(a3 or 0.0)))
                         else:
-                            # RelativeTo given as global name string or nil
-                            rel_id = pid
-                            if isinstance(a2, str) and g[a2] is not None:
-                                rel_id = int(self._madeat(g[a2]) or 0) or pid
                             if a3 is None:
-                                anchors.append(Anchor(str(a1).upper(), rel_id, str(a1).upper(), 0.0, 0.0))
+                                anchors.append(Anchor(pt, pid, pt, 0.0, 0.0))
                             elif isinstance(a3, (int, float)):
-                                anchors.append(Anchor(str(a1).upper(), rel_id, str(a1).upper(), float(a3), float(a4 or 0.0)))
+                                anchors.append(Anchor(pt, pid, pt, float(a3), float(a4 or 0.0)))
                             else:
-                                anchors.append(Anchor(str(a1).upper(), rel_id, str(a3).upper(), float(a4 or 0.0), float(a5 or 0.0)))
+                                anchors.append(Anchor(pt, pid, str(a3).upper(), float(a4 or 0.0), float(a5 or 0.0)))
 
-            # Resolve custom font overrides cleanly for FontStrings
-            font_obj_name = row[19]
-            font_file = row[20]
-            font_height = float(row[21]) if row[21] is not None else None
-            font_flags = row[22]
-            spacing = float(row[27] or 0.0)
+            font_obj_name = row[18]
+            font_file = row[19]
+            font_height = float(row[20]) if row[20] is not None else None
+            font_flags = row[21]
+            spacing = float(row[26] or 0.0)
             if kind == "FontString":
-                lua_f = frames_tbl[nid]
-                rf_file, rf_h, rf_fl, rf_sp, _, _, _ = self._resolve_lua_font(lua_f)
-                font_file = rf_file
-                font_height = rf_h
-                font_flags = rf_fl
-                spacing = rf_sp
+                base_spec = (
+                    font_objects.get(font_obj_name)
+                    if font_obj_name else None
+                ) or (
+                    font_objects.get(row[37])
+                    if row[37] else None
+                ) or default_spec
+                fpath = base_spec.font
+                fheight = base_spec.height
+                fflags = base_spec.flags
+                fsp = base_spec.spacing
+                if row[38]:
+                    fpath = str(row[38])
+                if row[39]:
+                    fheight = float(row[39])
+                if row[40] is not None:
+                    fflags = str(row[40])
+                if row[41]:
+                    fsp = float(row[41])
+                if font_file:
+                    fpath = str(font_file)
+                if font_height:
+                    fheight = font_height
+                if font_flags is not None:
+                    fflags = str(font_flags)
+                if spacing:
+                    fsp = spacing
+                if row[42] and float(row[42]) > 0:
+                    fheight *= float(row[42])
+                font_file, font_height, font_flags, spacing = fpath, fheight, fflags, fsp
 
             nodes[nid] = LayoutNode(
                 node_id=nid,
@@ -1010,26 +1130,26 @@ class UIBridge:
                 scroll_v=vs,
                 all_points_target=all_pts,
                 anchors=anchors,
-                text="" if row[18] is None else str(row[18]),
+                text="" if row[17] is None else str(row[17]),
                 font_object=font_obj_name,
                 font_file=font_file,
                 font_height=font_height,
                 font_flags=font_flags,
-                word_wrap=bool(row[23]),
-                max_lines=int(row[24] or 0),
-                non_space_wrap=bool(row[25]),
-                indented_word_wrap=bool(row[26]),
+                word_wrap=bool(row[22]),
+                max_lines=int(row[23] or 0),
+                non_space_wrap=bool(row[24]),
+                indented_word_wrap=bool(row[25]),
                 line_spacing=spacing,
-                justify_h=row[28],
-                justify_v=row[29],
-                atlas=row[30],
-                texture=row[31],
-                is_status_bar=bool(row[32]),
-                status_bar_tex_id=int(row[33]) if row[33] else None,
-                sb_min=float(row[34] or 0.0),
-                sb_max=float(row[35] if row[35] is not None else 1.0),
-                sb_val=float(row[36] or 0.0),
-                sb_orientation=str(row[37] or "HORIZONTAL"),
+                justify_h=row[27],
+                justify_v=row[28],
+                atlas=row[29],
+                texture=row[30],
+                is_status_bar=bool(row[31]),
+                status_bar_tex_id=int(row[32]) if row[32] else None,
+                sb_min=float(row[33] or 0.0),
+                sb_max=float(row[34] if row[34] is not None else 1.0),
+                sb_val=float(row[35] or 0.0),
+                sb_orientation=str(row[36] or "HORIZONTAL"),
             )
         return nodes, int(root_id)
 

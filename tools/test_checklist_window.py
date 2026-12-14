@@ -1494,9 +1494,9 @@ RED_FONT_COLOR = RED_FONT_COLOR or { r = 1, g = 0.125, b = 0.125 }
 local function coloured()
 	local data = tip("item:159", nil, nil, true)
 	for i, line in ipairs(data.lines) do
-		line.leftColor = line.leftText:find("^Requires") and { r = 1, g = 0.125, b = 0.125 } or { r = 1, g = 1, b = 1 }
+		line.leftColor = line.leftText:find("^Requires") and { r = RED_FONT_COLOR.r, g = RED_FONT_COLOR.g, b = RED_FONT_COLOR.b } or { r = 1, g = 1, b = 1 }
 		-- a red that is not the game's own (a hair off it) is no requirement's
-		if line.leftText:find("^%+5 Agility") then line.leftColor = { r = 1, g = 0.13, b = 0.125 } end
+		if line.leftText:find("^%+5 Agility") then line.leftColor = { r = RED_FONT_COLOR.r, g = RED_FONT_COLOR.g + 0.005, b = RED_FONT_COLOR.b } end
 		if line.rightText then line.rightColor = { r = 1, g = 1, b = 1 } end
 	end
 	return data

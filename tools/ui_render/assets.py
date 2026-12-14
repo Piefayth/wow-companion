@@ -817,7 +817,35 @@ class AssetStore:
     def get_atlas_info(self, name: str) -> Optional[AtlasInfo]:
         if not name:
             return None
-        return self.atlases.get(name.lower())
+        low = name.lower()
+        info = self.atlases.get(low)
+        if info is not None:
+            return info
+        # WoW 10.x+/Forever 1.60.1 HiDPI atlas resolution: "Foo" resolves to "Foo_2x" (halved logical dims) or "Foo_1x"
+        info2x = self.atlases.get(low + "_2x")
+        if info2x is not None:
+            return AtlasInfo(
+                name=info2x.name,
+                file_data_id=info2x.file_data_id,
+                sheet_width=info2x.sheet_width,
+                sheet_height=info2x.sheet_height,
+                left=info2x.left,
+                right=info2x.right,
+                top=info2x.top,
+                bottom=info2x.bottom,
+                width=info2x.width / 2.0,
+                height=info2x.height / 2.0,
+                override_width=info2x.override_width / 2.0 if info2x.override_width else 0,
+                override_height=info2x.override_height / 2.0 if info2x.override_height else 0,
+                left_uv=info2x.left_uv,
+                right_uv=info2x.right_uv,
+                top_uv=info2x.top_uv,
+                bottom_uv=info2x.bottom_uv,
+                tiles_h=info2x.tiles_h,
+                tiles_v=info2x.tiles_v,
+                element_id=info2x.element_id,
+            )
+        return self.atlases.get(low + "_1x")
 
     def get_gamepad_atlas(self, key: str, style: str = "Shapes") -> Optional[str]:
         table = self.gamepad_atlases.get(style) or self.gamepad_atlases.get("Shapes", {})
@@ -911,7 +939,7 @@ class AssetStore:
         if not name:
             return None, None
         low = name.lower()
-        info = self.atlases.get(low)
+        info = self.get_atlas_info(name)
         if info is None:
             self.missing_atlases.add(name)
             return None, None

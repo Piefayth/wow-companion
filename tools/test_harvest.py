@@ -1551,6 +1551,7 @@ def rerun_height():
         Enum.SuperTrackingType = {Quest=1,UserWaypoint=2,Content=3,Vignette=4,MapPin=5}
         function debugprofilestop() return 0 end
         function IsFalling() return false end
+        FAILED = false
         local function none() end
         C_SuperTrack = {
             GetHighestPrioritySuperTrackingType=function() if PIN then return 5 end end,

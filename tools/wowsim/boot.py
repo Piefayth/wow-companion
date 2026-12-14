@@ -15,7 +15,11 @@ _TOC_TAG_RE = re.compile(r"\[([A-Za-z]+)\s+([^\]]+)\]")
 
 
 def _parse_toc_file_line(line: str, game_types: FrozenSet[str] = FOREVER_GAME_TYPES) -> Optional[str]:
-    """Parse a TOC file line, evaluating [AllowLoadGameType ...] / [ExcludeLoadGameType ...] directives."""
+    """Parse a TOC file line, evaluating [Family] and [AllowLoadGameType ...]/[ExcludeLoadGameType ...] directives."""
+    if "[Family]" in line:
+        line = line.replace("[Family]", "Mainline")
+    if "[Game]" in line:
+        line = line.replace("[Game]", "Camelot")
     tags = _TOC_TAG_RE.findall(line)
     if tags:
         for directive, raw_vals in tags:
@@ -105,7 +109,7 @@ def parse_toc(addon_dir: Path) -> AddonSpec:
                 title = val
             elif key == "Version":
                 version = val
-            elif key in ("Dependencies", "RequiredDeps", "Deps"):
+            elif key in ("Dependencies", "RequiredDeps", "Deps", "Dep"):
                 deps.extend(_split_csv(val))
             elif key == "OptionalDeps":
                 opt_deps.extend(_split_csv(val))
