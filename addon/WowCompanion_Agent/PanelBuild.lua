@@ -612,7 +612,7 @@ local function addList(out, sec)
 				end
 			end
 			if row.pending then out.waiting = true end
-			if first and sec.label then row.label, first = sec.label:upper(), false end
+			if first and sec.label then row.label, first = (sec.weight == "aside" and sec.label or sec.label:upper()), false end
 			out.items[#out.items + 1] = row
 		end
 	end
@@ -657,7 +657,7 @@ local function buildPlanStep(out, sec, i, st, stages, state, spine, totalSteps, 
 	if st.note and st.note ~= "" then
 		bodyText = bodyText and (st.note .. "\n\n" .. bodyText) or st.note
 	end
-	local heading = (sec.label or "PLAN"):upper()
+	local heading = sec.weight == "aside" and (sec.label or "Plan") or (sec.label or "PLAN"):upper()
 	local stepLabel = ((sec.meta and sec.meta ~= "") or sec.weight == "aside")
 		and { text = heading, right = sec.meta, weight = sec.weight } or heading
 	if spine then
@@ -707,15 +707,17 @@ local function buildPlanStep(out, sec, i, st, stages, state, spine, totalSteps, 
 			or (stInfo and stInfo.words)
 			or (done and "Done" or "")
 		local statusTone = (stInfo and stInfo.tone) or (done and "sage" or "normal")
-		local rightVal = formatProgress(st.progress) or (st.time and st.time ~= "" and tostring(st.time)) or nil
+		local prog = formatProgress(st.progress)
+		local timeStr = (st.time and st.time ~= "") and tostring(st.time) or nil
+		local distStr = WC.LiveValue.Distance(spot) or ""
+		local countVal = prog or (distStr ~= "" and timeStr) or timeStr or nil
+		local awayVal = (prog and timeStr) or distStr
 		row.state = {
 			words = statusWords,
 			tone = statusTone,
-			count = rightVal,
-			away = WC.LiveValue.Distance(spot) or "",
+			count = countVal,
+			away = awayVal,
 			body = bodyText,
-			active = stInfo and stInfo.active == true or false,
-			rightStatus = true,
 		}
 		if stInfo and stInfo.done then row.done = true end
 		if st.icon then
@@ -736,6 +738,11 @@ local function buildPlanStep(out, sec, i, st, stages, state, spine, totalSteps, 
 	return done
 end
 
+local function sectionHeading(label, weight)
+	if not label or label == "" then return nil end
+	return weight == "aside" and label or label:upper()
+end
+
 local function addText(out, sec)
 	local paras = splitParagraphs(sec.body)
 	if #paras == 0 then return end
@@ -745,6 +752,8 @@ local function addText(out, sec)
 			verdict = {
 				label = (sec.label and sec.label ~= "") and sec.label or nil,
 				meta = (sec.meta and sec.meta ~= "") and tostring(sec.meta) or nil,
+				icon = sec.icon,
+				atlas = sec.atlas,
 				tone = sec.tone,
 				paras = paras,
 			},
@@ -752,7 +761,9 @@ local function addText(out, sec)
 		return
 	end
 	if sec.label and sec.label ~= "" then
-		out.lines[#out.lines + 1] = { kind = "head", text = sec.label:upper(), value = sec.meta, weight = sec.weight }
+		out.lines[#out.lines + 1] = { kind = "head", text = sectionHeading(sec.label, sec.weight), value = sec.meta, weight = sec.weight }
+	elseif sec.weight == "aside" then
+		out.lines[#out.lines + 1] = { kind = "head", text = "", weight = "aside" }
 	end
 	for _, p in ipairs(paras) do
 		out.lines[#out.lines + 1] = { kind = "prose", text = p, tone = sec.tone, weight = sec.weight }
@@ -763,7 +774,9 @@ local function addTimeline(out, sec)
 	local stops = sec.stops or sec.items or {}
 	if #stops == 0 then return end
 	if sec.label and sec.label ~= "" then
-		out.lines[#out.lines + 1] = { kind = "head", text = sec.label:upper(), value = sec.meta, weight = sec.weight }
+		out.lines[#out.lines + 1] = { kind = "head", text = sectionHeading(sec.label, sec.weight), value = sec.meta, weight = sec.weight }
+	elseif sec.weight == "aside" then
+		out.lines[#out.lines + 1] = { kind = "head", text = "", weight = "aside" }
 	end
 	out.lines[#out.lines + 1] = { timeline = stops, weight = sec.weight }
 end
@@ -772,7 +785,7 @@ local function addSummary(out, sec)
 	local items = sec.items or {}
 	if #items == 0 then return end
 	if sec.label and sec.label ~= "" then
-		out.lines[#out.lines + 1] = { kind = "head", text = sec.label:upper(), value = sec.meta, weight = sec.weight }
+		out.lines[#out.lines + 1] = { kind = "head", text = sectionHeading(sec.label, sec.weight), value = sec.meta, weight = sec.weight }
 	end
 	local summary = {}
 	for _, it in ipairs(items) do
@@ -1033,7 +1046,6 @@ end
 
 local function addActions(out, sec, openInTab)
 	local buttons = sec.buttons or {}
-	local leadSingle = sec.weight == "lead" and #buttons == 1
 	local first = true
 	for i, b in ipairs(buttons) do
 		local label = b.label
@@ -1054,15 +1066,10 @@ local function addActions(out, sec, openInTab)
 			row.kind, row.dest = "door", WC.Row.To(b.to)
 			if not WC.Pages.CanResolve(b.to) then row.action = { cant = "Unavailable" } end
 		end
-		if leadSingle then
-			row.leadAction = {
-				title = (sec.label and sec.label ~= "") and sec.label or label,
-				detail = row.detail,
-				buttonLabel = label,
-			}
-			first = false
-		elseif first then
-			row.label, first = (sec.label or "ACTIONS"):upper(), false
+		if first and sec.weight ~= "lead" then
+			row.label, first = sectionHeading(sec.label or "ACTIONS", sec.weight), false
+		elseif first and sec.label and sec.label ~= "" then
+			row.label, first = sectionHeading(sec.label, sec.weight), false
 		end
 		out.items[#out.items + 1] = row
 	end
@@ -1094,7 +1101,7 @@ local FACT = {
 -- name and icon, a column each label, as a compare's (ui-style 13: which boss's kills is never a guess)
 local function addFacts(out, sec)
 	-- no heading the answer did not give (a made-up "FACTS" names nothing)
-	local heading = sec.label and sec.label:upper() or nil
+	local heading = sectionHeading(sec.label, sec.weight)
 	local said, doors = false, #out.items
 	local subjects, labels, cells, things, titles = {}, {}, {}, {}, {}
 	for i, r in ipairs(sec.rows or {}) do
