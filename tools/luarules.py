@@ -42,13 +42,13 @@ files (it never runs in the game) and reports each place a rule is broken:
                          2026-12-04); Game.lua turns them, and answers missing a
                          part, into unknown (nil) in one place
 
-A line (or the line above it) holding `rules: ok <why>` in a comment is
-accepted: say why the rule does not apply there.
+A trailing Lua comment starting with `-- rules: ok(rule-name)` accepts that
+diagnostic on that line. `-- rules: ok` accepts the line. Explain why.
 
     python -I tools/guard.py tools/luarules.py                 # every addon and module file
     python -I tools/guard.py tools/luarules.py <file.lua> ...  # only these
     python -I tools/guard.py tools/luarules.py --self-test     # the positive control
-The control, tools/luarules_control.lua, breaks every rule once (and holds
+The control, tools/luarules_control.lua, exercises the addon rules (and holds
 lines that must pass): a checker that misses one of its own examples proves
 nothing when it reports a file clean. Run it after changing a rule.
 Exit status 1 when an error is found. Not a Lua parser: patterns over the code
@@ -148,15 +148,27 @@ def is_ours(name, ours):
     return name in ours
 
 
-def accepted(raw_lines, index):
-    for at in (index, index - 1):
-        if 0 <= at < len(raw_lines) and "rules: ok" in raw_lines[at]:
-            return True
-    return False
+# Match Lua literals and comments in source order, including arbitrary long
+# brackets and escaped newlines. Only a short comment can carry a waiver.
+LITERAL = re.compile(r"""(?:--)?\[(?P<eq>=*)\[.*?(?:\](?P=eq)\]|\Z)"""
+                     r"""|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?P<comment>--[^\n]*)""", re.S)
+WAIVER = re.compile(r"--\s*rules: ok(?:\(([a-z-]+)\))?(?=\s|$)")
 
 
-def check(path, ours, locked, reads=None):
-    raw = open(path, encoding="utf-8", errors="replace").read()
+def waivers(raw):
+    if "rules: ok" not in raw:
+        return {}
+    accepted = {}
+    for token in LITERAL.finditer(raw):
+        if token["comment"] and (match := WAIVER.match(token["comment"])):
+            accepted[raw.count("\n", 0, token.start())] = match[1]
+    return accepted
+
+
+def check(path, ours, locked, reads=None, raw=None):
+    if raw is None:
+        raw = open(path, encoding="utf-8", errors="replace").read()
+    accepted = waivers(raw)
     code, _ = strip(raw)
     raw_lines, lines = raw.split("\n"), code.split("\n")
     rel = game.rel(path, ROOT).replace(os.sep, "/")
@@ -166,7 +178,7 @@ def check(path, ours, locked, reads=None):
     found = []
 
     def report(index, severity, rule, text):
-        if not accepted(raw_lines, index):
+        if accepted.get(index, "") not in (None, rule):
             found.append((rel, index + 1, severity, rule, text))
 
     # names given to buttons made from SecureActionButtonTemplate in this file
@@ -234,11 +246,21 @@ def self_test(ours, locked):
              "macro-edit", "bar-template"}
     want = set()
     for number, line in enumerate(open(control, encoding="utf-8").read().split("\n"), 1):
-        m = re.search(r"--\s*([a-z-]+)", line)
-        if m and m.group(1) in rules:
-            want.add((number, m.group(1)))
+        for rule in re.findall(r"--\s*([a-z-]+)", line):
+            if rule in rules:
+                want.add((number, rule))
     # the control is read as a file of an addon whose reads pass one file (game-read)
     got = {(line, rule) for _, line, _, rule, _ in check(control, ours | ours_globals([control]), locked, reads=True)}
+    module = os.path.join(game.DATA, "modules", "control.lua")
+    probe = "UIPanelWindows['Control'] = {}\nprint('module record')"
+    module_rules = [(line, rule) for _, line, _, rule, _ in check(module, ours, locked, raw=probe)]
+    if module_rules != [(1, "module-window")]:
+        print("module control failed", module_rules)
+        return 1
+    missing = rules - {"module-window"} - {rule for _, rule in want}
+    if missing:
+        print("no positive control for", sorted(missing))
+        return 1
     for line, rule in sorted(want - got):
         print(f"MISSED  line {line}: {rule}")
     for line, rule in sorted(got - want):
@@ -250,7 +272,7 @@ def self_test(ours, locked):
 def main(argv):
     every = sorted(glob.glob(os.path.join(ROOT, "addon", "**", "*.lua"), recursive=True)
                    + glob.glob(os.path.join(game.DATA, "modules", "*.lua")))
-    every = [p for p in every if not os.path.basename(p) == "Modules.lua" and "WowCompanion_S" not in p]
+    every = [p for p in every if os.path.basename(p) != "Modules.lua"]
     ours = ours_globals(every)
     global C_API
     C_API = c_api()

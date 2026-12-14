@@ -27,7 +27,10 @@ do
 	-- (what is measured, and the watcher, kept across this file's second run: WC.Kept)
 	local K = WC.Kept("Perf")
 	K.spans = K.spans or {}                         -- label -> { n, total, max, at }
-	K.frame, K.last = K.frame or {}, K.last or {}  -- label -> ms in this frame, and in the one before
+	local M = Enum.AddOnProfilerMetric
+	local function enabled() return M and C_AddOnProfiler and C_AddOnProfiler.IsEnabled() end
+	K.enabled = enabled()
+	K.frame, K.last = K.frame or {}, K.last or {}
 
 	-- GetTime is constant during a rendered frame, including timer callbacks
 	-- before OnUpdate. Charge only outer calls to the current frame.
@@ -56,7 +59,7 @@ do
 		end
 		s.n, s.total = s.n + 1, s.total + ms
 		if ms > s.max then s.max, s.at = ms, time() end
-		K.frame[label] = (K.frame[label] or 0) + ms
+		if K.enabled then K.frame[label] = (K.frame[label] or 0) + ms end
 		return ok, a, b, c, d
 	end
 
@@ -94,29 +97,12 @@ do
 		return table.concat(bits, ",")
 	end
 
-	-- the profiler's LastTime is the tick before this OnUpdate, so the spans
-	-- it is matched with are the previous frame's (assumed, not measured)
-	local M = Enum.AddOnProfilerMetric
-	K.watcher = K.watcher or CreateFrame("Frame")
-	-- the Lua heap each frame: a spike where it fell is the collector's work, which
-	-- the profiler charges to whichever addon was running when it stepped
-	K.kbWas = K.kbWas or collectgarbage("count")
-	local seen = {}
-	K.watcher:SetScript("OnUpdate", function()
-		local kb = collectgarbage("count")
-		local dkb = kb - K.kbWas
-		K.kbWas = kb
-		-- the spans run since the watcher last ran: which frame the profiler's
-		-- LastTime covers was never measured, so the spike names both sides of it
-		wipe(seen)
-		for label, ms in pairs(K.last) do seen[label] = ms end
-		for label, ms in pairs(K.frame) do seen[label] = (seen[label] or 0) + ms end
-		K.last, K.frame = K.frame, K.last
-		wipe(K.frame)
-		if not (C_AddOnProfiler.IsEnabled() and M) then return end
-		local top = C_AddOnProfiler.GetTopKAddOnsForMetric(M.LastTime, 3)
+	-- LastTime can straddle the watcher. Combine both frames only for a spike.
+	local function spike(top, dkb)
 		local worst = top and top[1]
 		if not (worst and worst.metricValue >= SPIKE_MS) then return end
+		local seen = K.last
+		for label, ms in pairs(K.frame) do seen[label] = (seen[label] or 0) + ms end
 		local ran, addons = {}, {}
 		for label, ms in pairs(seen) do
 			if ms >= 0.5 then ran[#ran + 1] = ("%s %.1f"):format(label, ms) end
@@ -129,6 +115,22 @@ do
 		list[#list + 1] = { t = time(), ms = worst.metricValue, addons = table.concat(addons, ", "),
 			spans = table.concat(ran, ", "), where = (GetRealZoneText() or "") .. (context() ~= "" and " [" .. context() .. "]" or "") }
 		while #list > KEEP do table.remove(list, 1) end
+	end
+	K.watcher = K.watcher or CreateFrame("Frame")
+	K.watcher:SetScript("OnUpdate", function()
+		if not enabled() then
+			if K.enabled then
+				wipe(K.frame)
+				wipe(K.last)
+				K.enabled, K.kbWas = false, nil
+			end
+			return
+		end
+		local kb = collectgarbage("count")
+		spike(C_AddOnProfiler.GetTopKAddOnsForMetric(M.LastTime, 3), kb - (K.kbWas or kb))
+		K.enabled, K.kbWas = true, kb
+		K.last, K.frame = K.frame, K.last
+		wipe(K.frame)
 	end)
 
 	-- ours: every addon of the WowCompanion and Simple Controller suites but the slots

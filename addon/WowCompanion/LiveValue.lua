@@ -91,8 +91,12 @@ function WC.QuestState(id)
 	local index, readable = observe(q.GetLogIndexForQuestID, id)
 	if not readable or done ~= false then return nil, "unavailable", at end
 	if not index or index == 0 then return nil, "completed-empty", at end
-	if observe(q.IsComplete, id) then return "complete", "ready", at end
-	return "accepted", "ready", at
+	-- The log index is evidence of membership even when readiness is restricted.
+	if not number(index) or index < 1 then return nil, "unavailable", at end
+	local complete = observe(q.IsComplete, id)
+	if type(complete) ~= "boolean" then return nil, "unavailable", at, index end
+	if complete then return "complete", "ready", at, index end
+	return "accepted", "ready", at, index
 end
 
 local function progress(id)
@@ -110,16 +114,16 @@ local function progress(id)
 end
 
 local function readQuest(id, label)
-	local state, status, at = WC.QuestState(id)
+	local state, status, at, index = WC.QuestState(id)
 	local r = { label = label or (id and C_QuestLog and questTitle(id)) or "Quest",
-		state = state, status = status, at = at, done = false }
+		state = state, status = status, at = at, done = false, mark = index and S.QUEST.log }
 	if state == "turnedin" then
 		r.value, r.tone, r.done, r.progress, r.mark = "Done", "good", true, 1, S.QUEST.done
 	elseif state == "complete" then
 		r.value, r.tone, r.progress, r.mark = "Ready", "gold", 1, S.QUEST.ready
 	elseif state == "accepted" then
 		r.value, r.progress = progress(id)
-		r.value, r.mark = r.value or "Active", S.QUEST.log
+		r.value = r.value or "Active"
 	elseif status == "completed-empty" then
 		r.value, r.tone, r.mark = "Not in log", "dim", S.QUEST.offered
 	else
@@ -380,6 +384,10 @@ local function countReading(spec)
 		done = done, tone = have == nil and "dim" or (done and "good"), icon = WC.ItemIcon(id), age = age, rows = rows }
 end
 
+local function unavailable(label)
+	return { label = label, value = "Unavailable", status = "unavailable", tone = "dim" }
+end
+
 function LV.Read(spec)
 	if type(spec) ~= "table" then return { label = "", value = "" } end
 	local kind = spec.kind
@@ -397,10 +405,12 @@ function LV.Read(spec)
 
 	if kind == "currency" then
 		local cid = tonumber(id)
-		local info = cid and C_CurrencyInfo and C_CurrencyInfo.GetCurrencyInfo and C_CurrencyInfo.GetCurrencyInfo(cid)
-		if not info then return { label = label or "Currency", value = "…" } end
-		local val, prog, done = countWithNeed(info.quantity or 0, spec.need or (info.maxQuantity and info.maxQuantity > 0 and info.maxQuantity or nil))
-		return { label = label or info.name or "Currency", value = val, progress = prog, done = done, icon = info.iconFileID }
+		local info = cid and C_CurrencyInfo and observe(C_CurrencyInfo.GetCurrencyInfo, cid)
+		label = label or (info and known(info.name)) or "Currency"
+		local have = info and number(info.quantity)
+		if not have then return unavailable(label) end
+		local val, prog, done = countWithNeed(have, spec.need or number(info.maxQuantity))
+		return { label = label, value = val, progress = prog, done = done, icon = known(info.iconFileID) }
 	end
 
 	if kind == "spell_cd" or kind == "item_cd" then
@@ -438,26 +448,25 @@ function LV.Read(spec)
 	end
 
 	if kind == "xp" then
-		local cur = UnitXP and UnitXP("player") or 0
-		local mx = UnitXPMax and UnitXPMax("player") or 0
-		local lvl = UnitLevel and UnitLevel("player") or 0
-		if mx > 0 then
-			return { label = label or ("Level " .. lvl), value = ("%d%%"):format(math.floor(cur / mx * 100)),
-				progress = math.min(1, cur / mx) }
-		end
-		return { label = label or ("Level " .. lvl), value = "Max" }
+		local lvl = readNumber(UnitLevel, "player")
+		label = label or (lvl and lvl > 0 and "Level " .. lvl) or "XP"
+		if lvl and lvl > 0 and lvl == readNumber(GetMaxPlayerLevel) then return { label = label, value = "Max" } end
+		local cur, mx = readNumber(UnitXP, "player"), readNumber(UnitXPMax, "player")
+		if not (cur and mx and mx > 0) then return unavailable(label) end
+		return { label = label, value = ("%d%%"):format(math.floor(cur / mx * 100)), progress = math.min(1, cur / mx) }
 	end
 
 	if kind == "reputation" then
 		local fid = tonumber(id)
-		local data = fid and C_Reputation and C_Reputation.GetFactionDataByID and C_Reputation.GetFactionDataByID(fid)
-		if data then
-			local cur = (data.currentStanding or 0) - (data.currentReactionThreshold or 0)
-			local span = (data.nextReactionThreshold or 0) - (data.currentReactionThreshold or 0)
-			local val = span > 0 and ("%s / %s"):format(S.Count(cur), S.Count(span)) or tostring(data.currentStanding or "")
-			return { label = label or data.name or "Reputation", value = val, progress = span > 0 and math.min(1, math.max(0, cur / span)) or nil }
-		end
-		return { label = label or "Reputation", value = "…" }
+		local data = fid and C_Reputation and observe(C_Reputation.GetFactionDataByID, fid)
+		label = label or (data and known(data.name)) or "Reputation"
+		local standing = data and number(data.currentStanding)
+		if not standing then return unavailable(label) end
+		local low, high = number(data.currentReactionThreshold), number(data.nextReactionThreshold)
+		if not (low and high and high > low) then return { label = label, value = S.Count(standing) } end
+		local cur, span = standing - low, high - low
+		return { label = label, value = ("%s / %s"):format(S.Count(cur), S.Count(span)),
+			progress = math.min(1, math.max(0, cur / span)) }
 	end
 
 	if kind == "distance" then

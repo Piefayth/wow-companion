@@ -9,7 +9,7 @@ local function class(name)
 	return c
 end
 local Group, Track, Scroll = class("Group"), class("Track"), class("Scroll")
-local Ink, Stack, Swap = class("Ink"), class("Stack"), class("Swap")
+local Ink, Swap = class("Ink"), class("Swap")
 K.driver = WC.KeptFrame("Motion")
 K.active, K.batch, K.serial = K.active or {}, K.batch or {}, K.serial or 0
 K.owners, K.writers = K.owners or setmetatable({}, { __mode = "k" }), K.writers or {}
@@ -17,7 +17,6 @@ local active, batch = K.active, K.batch
 M.Reduced = not not M.Reduced
 M.Pixel = WC.Style.Pixel
 local function round(v, unit) return math.floor(v / unit + 0.5) * unit end
-function M.Snap(region, v) return round(v, M.Pixel(region)) end
 function M.CanMove(f)
 	if not f then return false end
 	if not InCombatLockdown() then return true end
@@ -99,16 +98,14 @@ function Group:Track(o)
 	o = o or {}
 	local v = o.value or 0
 	local t = setmetatable({ group = self, value = v, target = v, velocity = 0,
-		mode = o.mode or "spring", duration = o.duration or .18, tau = o.tau or .09,
-		delay = o.delay or 0, eps = o.eps or .25, log = o.log, curve = o.curve,
-		min = o.min, max = o.max, done = o.onSettle, binding = o.binding }, Track)
+		duration = o.duration or .18, curve = o.curve,
+		done = o.onSettle, binding = o.binding }, Track)
 	self.tracks[#self.tracks + 1] = t
 	return t
 end
 function Track:Get() return self.value end
 function Track:Target() return self.target end
 function Track:Velocity() return self.velocity end
-function Track:Snapped(f) return M.Snap(f, self.value) end
 function Track:Settled() return not self.running end
 function Track:Destroy()
 	local list = self.group.tracks
@@ -129,49 +126,27 @@ end
 function Track:Jump(v) self:To(v, true) end
 function Track:To(v, now)
 	if self.dead then return end
-	if self.min then v = math.max(self.min, v) end
-	if self.max then v = math.min(self.max, v) end
-	if self.log then assert(v > 0 and self.value > 0, "positive log track required") end
 	now = instant(self.group, now) or self.duration <= 0
 	if v == self.target and not (now and self.running) then return end
 	self.group:Wake()
 	self.target, self.pending = v, nil
 	if now or v == self.value then return finish(self) end
-	self.from, self.elapsed, self.running, self.span = self.value, -self.delay, true, self.duration
+	self.from, self.elapsed, self.running, self.span = self.value, 0, true, self.duration
 	-- Project the incoming tangent onto the monotone domain. Preserving
 	-- velocity through a reversal would move away from the new target.
 	local rate = self.velocity / (v - self.value)
-	self.w = 5.83 / self.duration
 	self.slope = math.max(0, math.min(3, rate * self.duration))
-	self.velocity = math.max(0, math.min(self.w, rate)) * (v - self.value)
+	self.velocity = math.max(0, math.min(5.83 / self.duration, rate)) * (v - self.value)
 end
 local function advance(t, dt)
 	if not t.running then return end
-	if t.elapsed < 0 then
-		t.elapsed = t.elapsed + dt
-		if t.elapsed < 0 then return end
-		dt, t.elapsed = t.elapsed, 0
-	end
-	local dx = t.value - t.target
-	if t.mode == "ease" then
-		t.elapsed = t.elapsed + dt
-		if t.elapsed >= t.span - 1e-12 then return finish(t) end
-		local u = t.elapsed / t.span
-		local slope = t.curve == "smooth" and 0 or t.curve == "carry" and t.slope or 3
-		local p = u*u*(3-2*u) + slope*u*(1-u)^2
-		t.velocity = (t.target-t.from) / t.span * (1-u) * (6*u+slope*(1-3*u))
-		t.value = t.from + (t.target-t.from)*p
-		return
-	elseif t.mode == "exp" then
-		local e = math.exp(-dt / t.tau)
-		t.value = t.log and t.target * (t.value/t.target)^e or t.target + dx*e
-		t.velocity = t.log and t.value * math.log(t.target/t.value) / t.tau or (t.target-t.value)/t.tau
-	else
-		local w = t.w
-		local e, c = math.exp(-w*dt), t.velocity + w*dx
-		t.value, t.velocity = t.target + (dx+c*dt)*e, (c-w*(dx+c*dt))*e
-	end
-	if math.abs(t.target-t.value) <= t.eps and math.abs(t.velocity) <= t.eps*t.w*.5 then finish(t) end
+	t.elapsed = t.elapsed + dt
+	if t.elapsed >= t.span - 1e-12 then return finish(t) end
+	local u = t.elapsed / t.span
+	local slope = t.curve == "smooth" and 0 or t.curve == "carry" and t.slope or 3
+	local p = u*u*(3-2*u) + slope*u*(1-u)^2
+	t.velocity = (t.target-t.from) / t.span * (1-u) * (6*u+slope*(1-3*u))
+	t.value = t.from + (t.target-t.from)*p
 end
 
 local function effect(g, c, o)
@@ -492,7 +467,7 @@ end
 
 function Group:Swap(opts)
 	opts = opts or {}
-	return effect(self,Swap,{ opts=opts, p=self:Track({mode="ease", duration=opts.duration or .15}) })
+	return effect(self,Swap,{ opts=opts, p=self:Track({duration=opts.duration or .15}) })
 end
 function Swap:Settled() return self.p:Settled() end
 function Swap:Clear()
@@ -500,142 +475,28 @@ function Swap:Clear()
 		self.frame:SetAlpha(1)
 		if self.opts.place and self.group:CanMove(self.frame) then self.opts.place(self.frame,0) end
 	end
-	local out,done = self.out,self.done
-	self.frame,self.out,self.done = nil,nil,nil
-	if out then out:SetAlpha(1) end
-	if done then done(out) end
+	self.frame = nil
 end
 function Swap:release(widget)
-	if self.frame == widget or self.out == widget then
+	if self.frame == widget then
 		self.p:Jump(1)
 		self:Clear()
 	end
 end
 function Swap:Nudge(frame,dir,now)
-	if self.frame ~= frame or self.out then self:Clear() end
+	if self.frame ~= frame then self:Clear() end
 	self.frame,self.dir = frame,dir
 	self.p:Jump(0)
 	self.p:To(1,now)
 end
-function Swap:Crossfade(frame,out,opts)
-	self:Clear()
-	self.frame,self.out,self.done = frame,out,opts and opts.onDone
-	self.p:Jump(0)
-	self.p:To(1,opts and opts.instant)
-end
 function Swap:paint()
 	if not self.frame then return end
-	local p = self.p:Get()
-	if self.out then
-		self.frame:SetAlpha(p)
-		self.out:SetAlpha(1-p)
-	else
-		self.frame:SetAlpha(1-(1-(self.opts.minAlpha or .65))*(1-p))
-		if self.opts.place and self.group:CanMove(self.frame) then
-			self.opts.place(self.frame,self.dir*(self.opts.travel or 24)*(1-p))
-		end
+	local remaining = 1-self.p:Get()
+	self.frame:SetAlpha(1-(1-(self.opts.minAlpha or .65))*remaining)
+	if self.opts.place and self.group:CanMove(self.frame) then
+		self.opts.place(self.frame,self.dir*(self.opts.travel or 24)*remaining)
 	end
 end
 function Swap:retire()
 	if self.frame and self.p:Settled() then self:Clear() end
-end
-
--- A stack lays out animated extents in order. Both neighbours read the
--- same boundary. Reordering carries only the displaced item's translation.
-function Group:Stack(opts)
-	return effect(self,Stack,{ opts=opts or {}, byKey={}, items={}, base=0, bottom=0, goal=0 })
-end
-function Stack:State(key) return self.byKey[key] end
-function Stack:VisualBottom() return self.bottom end
-function Stack:TargetBottom() return self.goal end
-function Stack:Shift(delta)
-	self.base,self.goal,self.bottom = self.base+delta,self.goal+delta,self.bottom+delta
-	for _,s in pairs(self.byKey) do
-		if s.y then s.y = s.y + delta end
-		s.targetY = s.targetY + delta
-	end
-	self.group:Wake()
-end
-function Stack:Layout(items,opts)
-	if opts and opts.shift then self:Shift(opts.shift) end
-	local order,now = {},opts and opts.instant
-	for _,s in pairs(self.byKey) do s.exiting = true end
-	for i=1,#items do
-		local item = items[i]
-		local key = assert(item.key)
-		local s = self.byKey[key]
-		if not s then
-			s = { key=key, size=self.group:Track(self.opts), move=self.group:Track(self.opts) }
-			self.byKey[key] = s
-		end
-		assert(s.exiting ~= false,"duplicate stack key")
-		-- Flow belongs to the logical key. A recycled clip may no longer
-		-- receive writes or a return-to-pool callback from the exiting key.
-		if s.binding and s.binding.live and s.item.clip ~= item.clip then
-			self.group:Release(s.item.clip)
-		end
-		s.binding = item.clip and self.group:Bind(item.clip,key)
-		s.item,s.exiting = item,false
-		order[i] = s
-	end
-	for i,s in ipairs(self.items) do
-		if s.exiting then table.insert(order,math.min(i,#order+1),s) end
-	end
-	self.items = order
-	local y,goal = self.base,self.base
-	for i=1,#order do
-		local s = order[i]
-		local h,gap = s.item.height,s.item.gap or 0
-		local total = h+gap
-		local before = s.y and s.y-(s.margin or 0) or y
-		s.ratio = total>0 and gap/total or 0
-		s.targetY,s.targetHeight = goal+gap,s.exiting and 0 or h
-		s.move:Shift(before-y-s.move:Get())
-		s.move:To(0,now)
-		s.size:To(s.exiting and 0 or total,now)
-		y,goal = y+s.size:Get(),goal+s.size:Target()
-	end
-	self.goal = goal
-	self.group:Wake()
-end
-function Stack:paint()
-	local y = self.base
-	for i=1,#self.items do
-		local s = self.items[i]
-		local size = s.size:Get()
-		s.margin = size*s.ratio
-		s.y,s.height = y+s.margin+s.move:Get(),size-s.margin
-		y = y+size
-		s.settled = s.size:Settled() and s.move:Settled()
-		s.alpha = s.item.height>0 and math.min(1,s.height/s.item.height) or 0
-		local clip = s.item.clip
-		if clip and s.binding.live and self.group:CanMove(clip) then
-			local h = M.Snap(clip,s.y+s.height)-M.Snap(clip,s.y)
-			clip:SetShown(h>0)
-			if h>0 then clip:SetHeight(h) end
-			if s.item.alpha then clip:SetAlpha(s.alpha) end
-		end
-	end
-	self.bottom = y
-end
-local function discard(stack,i)
-	local s = table.remove(stack.items,i)
-	s.move:Destroy()
-	s.size:Destroy()
-	stack.byKey[s.key] = nil
-	if s.binding then
-		if not s.binding.live then return end
-		stack.group:Release(s.item.clip)
-	end
-	if stack.opts.onExit then stack.opts.onExit(s.key,s.item) end
-end
-function Stack:retire()
-	for i=#self.items,1,-1 do
-		local s = self.items[i]
-		if s.exiting and s.settled then discard(self,i) end
-	end
-end
-function Stack:Clear()
-	for i=#self.items,1,-1 do discard(self,i) end
-	self.bottom,self.goal,self.base = 0,0,0
 end

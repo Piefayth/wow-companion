@@ -253,7 +253,7 @@ def test_ghost_no_prior_aim_walk_only():
     """1. Ghost with no prior aim -> aims at corpse, plans walk-only (no flights/hearth/jumps)."""
     lua = make_lua()
     lua.execute("""
-        -- Orgrimmar (node 23: ~1676, -4313) to Thunder Bluff (node 22: ~-1197, 29):
+        -- Orgrimmar (node 23) to Thunder Bluff (node 22):
         -- When alive with known nodes 22 & 23 + Hearthstone to Thunder Bluff + Teleport: Moonglade,
         -- the planner picks Hearthstone or flight. When ghost, it MUST walk directly!
         local D = WC.Travel.Data

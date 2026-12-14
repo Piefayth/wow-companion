@@ -481,7 +481,7 @@ end
 -- run")) or in the export after a reload; never the conversation, which is the
 -- player's. A live read hears its errors on its strip (tellRead).
 -- No taint scan around it: one walked every global before
--- and after each run (~10 s at 0.5 ms a frame), runs waited on it, and in 20 kept
+-- and after each run (about 10 s at 0.5 ms a frame), runs waited on it, and in 20 kept
 -- results it flagged 3, all false (addons' own globals and slash commands); what
 -- shows real harm is the blocked-action record above, and tools/taint_audit.py on
 -- demand (2026-12-01).

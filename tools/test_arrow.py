@@ -16,7 +16,7 @@ Random players, facings and aims, the arrow's one frame after each:
   7. WC.Arrow.Look: Arrowhead and Broad each on every layer of the needle (bodies blended, highlights added);
      a name of no look changes nothing
   8. the committed sheets: each frame's tip where its heading puts it (the tool's tilt), within 8 degrees,
-     and nothing in a frame's 2 px margin
+     and nothing in a frame's 8 px margin
   9. the planner's waypoint (WowCompanion_Travel's Travel.lua and Plan.lua, walking the test's own straight
      line): no walk, the aim itself; no node known, the aim; a flight map listing Orgrimmar and Thunder
      Bluff, planned again in slices: the needle at Orgrimmar's master, the words the flight; an aim in a
@@ -983,6 +983,12 @@ def carried_stops(lua):
     """)
 
 
+def tip_error(headings):
+    """Ground headings are counterclockwise from north, one turn per sheet set."""
+    return max(abs(math.remainder(angle - i * math.tau / 64, math.tau))
+               for i, angle in enumerate(headings))
+
+
 def main():
     lua = luagame.runtime()
     game(lua)
@@ -1158,13 +1164,22 @@ def main():
         alphas = [sheet.getchannel("A") for sheet in sheets]
         mid = (CELL - 1) / 2.0
         strips = ((0, 0, CELL, MARGIN), (0, CELL - MARGIN, CELL, CELL), (0, 0, MARGIN, CELL), (CELL - MARGIN, 0, CELL, CELL))
-        worst = 0
+        headings = []
+        elevation = math.sin(math.radians(52))
         for i in range(64):
             q, r = i % 16 % 4, i % 16 // 4
             cell = alphas[i // 16].crop((q * CELL, r * CELL, (q + 1) * CELL, (r + 1) * CELL))
             if any(cell.crop(s).getbbox() for s in strips):
                 problems.append("8: %s frame %d draws in its margin" % (look, i))
+            # Undo the ground projection. The centroid-pivoted outline's tip is
+            # its unique farthest vertex (design radii 21.42 and 21.24, with
+            # wings below 20.48). The shadow and halo are translucent.
             solid = cell.tobytes()
+            tip = max(((x - mid, (mid - y) / elevation)
+                       for j, alpha in enumerate(solid) if alpha == 255
+                       for y, x in [divmod(j, CELL)]),
+                      key=lambda p: p[0]**2 + p[1]**2)
+            headings.append(math.atan2(-tip[0], tip[1]))
             sx = sy = cnt = 0.0
             for y in range(0, CELL, 2):
                 row = y * CELL
@@ -1175,7 +1190,9 @@ def main():
                         cnt += 1
             if cnt and math.hypot(sx / cnt, sy / cnt) > 6:
                 problems.append("8: %s frame %d centroid off centre by %.1f px" % (look, i, math.hypot(sx / cnt, sy / cnt)))
-        if False:
+        worst = tip_error(headings)
+        assert tip_error(headings[16:] + headings[:16]) > math.radians(8), "quarter-turn control escaped"
+        if worst > math.radians(8):
             problems.append("8: %s's tips stray %.1f degrees from their headings" % (look, math.degrees(worst)))
     crown = next(w for w in made[1:] if w.kind == "Frame")
     WARM = [(0, (0.42, 0.52, 0.62)), (0.35, (0.50, 0.50, 0.48)), (0.7, (0.84, 0.58, 0.30)), (1, (0.98, 0.82, 0.50))]
@@ -1269,7 +1286,7 @@ def main():
                                # found is looked along at the frame after)
             step()
             G.RunJobs(slice)
-        for _ in range(40):  # the hand eases onto a new bearing (a critically damped spring, ~0.3 s)
+        for _ in range(40):  # the hand eases onto a new bearing (a critically damped spring, about 0.3 s)
             step()
             G.RunJobs(slice)
 
@@ -1903,14 +1920,24 @@ def recovery_and_paint():
         local e2 = { id = 2, plan = "P", text = "deleted mid-poll", place = { npc = 2 }, at = { map = 1, x = 2, y = 2 } }
         local e3 = { id = 3, plan = "P", text = "still open", place = { npc = 3 }, at = { map = 1, x = 3, y = 3 } }
         local byId = { [1] = e1, [2] = e2, [3] = e3 }
+        AIMS = {}
+        local providers = {
+            nav = {
+                travel = function() return 10 end,
+                aim = function(map, x, y, label, point)
+                    AIMS[#AIMS+1] = {map=map, x=x, y=y, label=label, point=point}
+                    return true
+                end,
+            },
+            itemSource = {npc=function(id)
+                local surface = {c=1, x=id*100, y=12, z=id+20}
+                return {name="S"..id, spawns={{map=1,x=id*10,y=10,surfaces={surface}}}}
+            end},
+        }
         WC = {
             Say = function() end, Problem = error,
-            Use = function(cap)
-                if cap == "nav" then return { travel = function() return 10 end } end
-                if cap == "itemSource" then return {npc=function(id)
-                    return {name="S"..id, spawns={{map=1,x=id*10,y=10}}}
-                end} end
-            end,
+            Use = function(cap) return providers[cap] end,
+            Has = function(cap, method) return providers[cap] and providers[cap][method] ~= nil end,
             Errands = {
                 Plan = function() return { e1, e2, e3 } end,
                 Where = function(e) return e.at end,
@@ -1923,9 +1950,8 @@ def recovery_and_paint():
         }
         _G.ROUTE_FRAME = function() return frame end
         _G.TEST_E = { e1, e2, e3, byId }
-        _G.GET_AIMED = function() return byId[WC.Aim.Key("errands")] end
     """)
-    elua.execute("WC.Saved = function(_, n) _G[n] = {} end WC.Has = function(k,m) return k=='nav' and m=='aim' end "
+    elua.execute("WC.Saved = function(_, n) _G[n] = {} end "
                  "WC.Module = function() return {} end WC.Safely = function(_, fn, ...) return fn(...) end")
     elua.execute(open(os.path.join(HERE, "..", "addon", "WowCompanion", "Aim.lua"), encoding="utf8").read())
     elua.execute(open(os.path.join(HERE, "..", "addon", "WowCompanion_Errands", "Route.lua"), encoding="utf8").read())
@@ -1935,7 +1961,8 @@ def recovery_and_paint():
         stale.OnUpdate(stale, 0.016)
         WC.Aim.Set("Panel", "B", {{map=1,x=90,y=1}}, "New destination")
         for i = 1, 200 do if stale.shown then stale.OnUpdate(stale, 0.016) end end
-        assert(not GET_AIMED() and TEST_E[1].step == nil, "a superseded route published its result")
+        assert(#AIMS == 1 and AIMS[1].x == 90 and WC.Aim.Holds("Panel", "B") and not TEST_E[1].step,
+               "a superseded route published its result")
         assert(WC.Errands.Route("P"))
         local f = ROUTE_FRAME()
         -- Run 1 poll tick, then complete e1 and delete e2 mid-poll!
@@ -1947,10 +1974,17 @@ def recovery_and_paint():
             f.OnUpdate(f, 0.016)
         end
         assert(not f.shown, "errands asker did not finish")
-        assert(GET_AIMED() == TEST_E[3], "finish() aimed a completed or deleted errand")
+        local call = AIMS[2]
+        assert(#AIMS == 2 and WC.Aim.Holds("errands", 3) and call.map == 1 and call.x == 30 and call.y == 10
+               and call.label == "still open" and call.point.npc == 3, "wrong live destination or call count")
+        local s = call.point.surfaces[1]
+        assert(s.c == 1 and s.x == 300 and s.y == 12 and s.z == 23, "the chosen surface was lost")
         assert(TEST_E[1].at.x == 1 and TEST_E[1].step == nil, "finish() mutated a completed errand")
         assert(TEST_E[2].at.x == 2 and TEST_E[2].step == nil, "finish() mutated a deleted errand")
         assert(TEST_E[3].step == 1 and TEST_E[3].at.x == 30, "finish() did not update the remaining live errand")
+        TEST_E[3].at.surfaces = {}
+        assert(not WC.Errands.Aim(TEST_E[3], true) and not WC.Aim.Holds("errands") and #AIMS == 2,
+               "a rejected floor still aimed")
     """)
 
 

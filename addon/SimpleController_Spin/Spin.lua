@@ -51,6 +51,9 @@
 -- ground while it never read false (a frame-perfect hop).
 -- Facing comes from GetPlayerFacing (nil in instances: nothing scores there).
 
+-- The login frame becomes the scoring driver for this session.
+if _G.SimpleControllerSpinDriver then return end
+
 local COMBO_GAP = 0.5
 -- the gap's windows: time on the ground in seconds (DDR's, with Marvelous
 -- tightened by the player); the first it fits is its word
@@ -346,7 +349,7 @@ local function spark(f, combo, circles, x)
 	end
 end
 
-local function enable()
+local function enable(driver)
 	local f = build()
 	f.combo:SetFont(f.combo:GetFont(), 44, 'THICKOUTLINE')
 	f.combo:ClearAllPoints()
@@ -656,9 +659,8 @@ local function enable()
 	-- repeated by holding the key calls nothing, and is still not seen: the game
 	-- has no landing event and UnitPosition's height reads 0 (measured 2026-11-21).
 	local hopped, hopLast = false, nil
-	hooksecurefunc('JumpOrAscendStart', function() if not IsFalling() then hopped = true end end) -- rules: ok known (code review 1.8): measured, then the rule or this line changes, stage 2
+	hooksecurefunc('JumpOrAscendStart', function() if not IsFalling() then hopped = true end end) -- rules: ok(api-hook) observe ground hops between frames
 
-	local driver = CreateFrame('Frame')
 	driver:SetScript('OnUpdate', function(_, dt)
 		local now = GetTime()
 		if suckAt then
@@ -767,14 +769,16 @@ local function enable()
 	end)
 end
 
-local login = CreateFrame('Frame')
-login:RegisterEvent('PLAYER_LOGIN')
-login:SetScript('OnEvent', function()
+local driver = CreateFrame("Frame", "SimpleControllerSpinDriver")
+driver:RegisterEvent("PLAYER_LOGIN")
+driver:SetScript("OnEvent", function(self)
+	self:UnregisterEvent("PLAYER_LOGIN")
+	self:SetScript("OnEvent", nil)
 	-- the bests and settings, kept across characters
 	SimpleControllerSpinDB = SimpleControllerSpinDB or { bestSpin = 0, bestCombo = 0 }
 	for key, value in pairs(ST.DEFAULTS) do
 		if SimpleControllerSpinDB[key] == nil then SimpleControllerSpinDB[key] = value end
 	end
-	enable()
+	enable(self)
 	ST.Settings()
 end)
