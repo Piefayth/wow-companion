@@ -658,7 +658,8 @@ local function buildPlanStep(out, sec, i, st, stages, state, spine, totalSteps, 
 		bodyText = bodyText and (st.note .. "\n\n" .. bodyText) or st.note
 	end
 	local heading = (sec.label or "PLAN"):upper()
-	local stepLabel = (sec.meta and sec.meta ~= "") and { text = heading, right = sec.meta } or heading
+	local stepLabel = ((sec.meta and sec.meta ~= "") or sec.weight == "aside")
+		and { text = heading, right = sec.meta, weight = sec.weight } or heading
 	if spine then
 		local row = own or {
 			kind = macro and "command" or ((targetAddr or subPage) and "door" or (spot and "thing") or "fact"),
@@ -739,39 +740,40 @@ end
 local function addText(out, sec)
 	local paras = splitParagraphs(sec.body)
 	if #paras == 0 then return end
-	if sec.style == "plain" then
-		if sec.label and sec.label ~= "" then
-			out.lines[#out.lines + 1] = { kind = "head", text = sec.label:upper(), value = sec.meta }
-		end
-		for _, p in ipairs(paras) do
-			out.lines[#out.lines + 1] = { kind = "prose", text = p, tone = sec.tone }
-		end
+	if sec.weight == "lead" then
+		out.lines[#out.lines + 1] = {
+			weight = "lead",
+			verdict = {
+				label = (sec.label and sec.label ~= "") and sec.label or nil,
+				meta = (sec.meta and sec.meta ~= "") and tostring(sec.meta) or nil,
+				tone = sec.tone,
+				paras = paras,
+			},
+		}
 		return
 	end
-	out.lines[#out.lines + 1] = {
-		plaque = {
-			label = (sec.label and sec.label ~= "") and sec.label:upper() or nil,
-			meta = (sec.meta and sec.meta ~= "") and tostring(sec.meta) or nil,
-			tone = sec.tone,
-			paras = paras,
-		},
-	}
+	if sec.label and sec.label ~= "" then
+		out.lines[#out.lines + 1] = { kind = "head", text = sec.label:upper(), value = sec.meta, weight = sec.weight }
+	end
+	for _, p in ipairs(paras) do
+		out.lines[#out.lines + 1] = { kind = "prose", text = p, tone = sec.tone, weight = sec.weight }
+	end
 end
 
 local function addTimeline(out, sec)
 	local stops = sec.stops or sec.items or {}
 	if #stops == 0 then return end
 	if sec.label and sec.label ~= "" then
-		out.lines[#out.lines + 1] = { kind = "head", text = sec.label:upper(), value = sec.meta }
+		out.lines[#out.lines + 1] = { kind = "head", text = sec.label:upper(), value = sec.meta, weight = sec.weight }
 	end
-	out.lines[#out.lines + 1] = { timeline = stops }
+	out.lines[#out.lines + 1] = { timeline = stops, weight = sec.weight }
 end
 
 local function addSummary(out, sec)
 	local items = sec.items or {}
 	if #items == 0 then return end
 	if sec.label and sec.label ~= "" then
-		out.lines[#out.lines + 1] = { kind = "head", text = sec.label:upper(), value = sec.meta }
+		out.lines[#out.lines + 1] = { kind = "head", text = sec.label:upper(), value = sec.meta, weight = sec.weight }
 	end
 	local summary = {}
 	for _, it in ipairs(items) do
@@ -786,7 +788,7 @@ local function addSummary(out, sec)
 			sample = it.sample,
 		}
 	end
-	out.lines[#out.lines + 1] = { summary = summary }
+	out.lines[#out.lines + 1] = { summary = summary, weight = sec.weight }
 end
 
 local function addTable(out, sec)
@@ -874,9 +876,9 @@ local function addTable(out, sec)
 		if title ~= "" then hasTitle = true end
 		cols[j] = { title = title, align = align, dim = c.dim == true, side = side }
 	end
-	local tbl = { cols = cols, wrap = true, striped = true }
+	local tbl = { cols = cols, wrap = true, striped = true, weight = sec.weight }
 	if (sec.label and sec.label ~= "") or hasTitle then
-		tbl[#tbl + 1] = { kind = "head", text = sec.label and sec.label:upper() or "", cols = #cols > 0 or nil }
+		tbl[#tbl + 1] = { kind = "head", text = sec.label and sec.label:upper() or "", value = sec.meta, cols = #cols > 0 or nil, weight = sec.weight }
 	end
 	for _, r in ipairs(rows) do
 		local cells = {}
@@ -894,6 +896,8 @@ local function addTable(out, sec)
 			text = r.label or "",
 			cells = cells,
 			kind = toneKind(r.tone),
+			tone = r.tone,
+			weight = sec.weight,
 		}
 	end
 	out.tableLines = out.tableLines or {}
@@ -1029,8 +1033,10 @@ local function addLive(out, sec, owned)
 end
 
 local function addActions(out, sec, openInTab)
+	local buttons = sec.buttons or {}
+	local leadSingle = sec.weight == "lead" and #buttons == 1
 	local first = true
-	for i, b in ipairs(sec.buttons or {}) do
+	for i, b in ipairs(buttons) do
 		local label = b.label
 		local row = WC.Row.Command { key = "act:" .. i .. ":" .. label, name = label, detail = b.detail }
 		if b.macro then
@@ -1049,7 +1055,16 @@ local function addActions(out, sec, openInTab)
 			row.kind, row.dest = "door", WC.Row.To(b.to)
 			if not WC.Pages.CanResolve(b.to) then row.action = { cant = "Unavailable" } end
 		end
-		if first then row.label, first = (sec.label or "ACTIONS"):upper(), false end
+		if leadSingle then
+			row.leadAction = {
+				title = (sec.label and sec.label ~= "") and sec.label or label,
+				detail = row.detail,
+				buttonLabel = label,
+			}
+			first = false
+		elseif first then
+			row.label, first = (sec.label or "ACTIONS"):upper(), false
+		end
 		out.items[#out.items + 1] = row
 	end
 end
@@ -1105,7 +1120,7 @@ local function addFacts(out, sec)
 			local v, tone = FACT[r.kind](r)
 			cells[r.of][key] = { v, tone, none = r.kind == "none", label = r.label }
 		else
-			if not said and heading then out.lines[#out.lines + 1] = { kind = "head", text = heading, value = sec.meta } end
+			if not said and heading then out.lines[#out.lines + 1] = { kind = "head", text = heading, value = sec.meta, weight = sec.weight } end
 			said = true
 			local value, kind, progress = FACT[r.kind](r)
 			if r.kind == "ratio" and r.bar == true then
@@ -1115,11 +1130,14 @@ local function addFacts(out, sec)
 					kind = kind or toneKind(r.tone),
 					tone = r.tone,
 					progress = progress,
+					n = tonumber(r.n) or 0,
+					total = tonumber(r.total) or 0,
 					meter = true,
 					icon = r.icon,
 					atlas = r.atlas,
 					note = r.note,
 					status = r.status,
+					weight = sec.weight,
 				}
 			else
 				out.lines[#out.lines + 1] = {
@@ -1129,6 +1147,7 @@ local function addFacts(out, sec)
 					tone = r.tone,
 					progress = progress,
 					fact = true,
+					weight = sec.weight,
 				}
 			end
 		end
@@ -1171,8 +1190,8 @@ end
 local RELOAD = { buttons = { { label = "Reload UI", macro = "/reload" } } }
 
 -- What a section added, in the answer's order (out.flow, Panel's layContent): its lines, its tables,
--- then its rows, each a keyed part { id = blockId, lines = list } or { id = blockId, items = { first, last } }.
-local function flowOf(out, fn, answer, blockId, keepLabel)
+-- then its rows, each a keyed part { id = blockId, weight = weight, leadGroup = leadGroup, ... }.
+local function flowOf(out, fn, answer, blockId, keepLabel, weight, leadGroup)
 	local l0, t0, i0 = #out.lines, #(out.tableLines or {}), #out.items
 	fn()
 	-- each thing once among the answer's own sections (the player, 2026-12-11): a door to a thing an
@@ -1207,10 +1226,8 @@ local function flowOf(out, fn, answer, blockId, keepLabel)
 		end
 	end
 	for to, it in pairs(mine) do out.at[to] = it end
-	-- a section's label once, where it first stands; none on a section that is one thing alone; never a
-	-- label an earlier section has (the player, 2026-12-11: "THE ITEM" twice, and useless even once).
-	-- The answer's own sections: an embedded page keeps its own labels (with its BOSSES taken away, a
-	-- page's list of an instance's other bosses stood unnamed under the answer's, R14 hoj)
+	-- a section's label once, where it first stands; none on a section that is one thing alone (unless
+	-- keepLabel); never a label an earlier section has. Embedded pages keep their own labels.
 	local function text(l) return type(l) == "table" and l.text or l end
 	local heads, said = {}, nil
 	for n = l0 + 1, #out.lines do
@@ -1227,9 +1244,6 @@ local function flowOf(out, fn, answer, blockId, keepLabel)
 		local it = out.items[n]
 		local t = text(it.label)
 		if t and t ~= "" and (alone or out.labels[t] or (said and t == said)) then
-			-- the words go; a grid's titles stay, and a section after another's rows begins a run of its
-			-- own (Style.List's run: a box apart, no line or label left over; a quest otherwise sat in the
-			-- bosses' box, R13 hoj; an empty label's rule read as a leftover, R15)
 			local cols = type(it.label) == "table" and it.label.cols or nil
 			it.label = cols and { text = "", cols = cols } or nil
 			it.run = n > 1 or nil
@@ -1248,21 +1262,27 @@ local function flowOf(out, fn, answer, blockId, keepLabel)
 	local numTables = #(out.tableLines or {}) - t0
 	if hasLines then
 		local lines = {}
-		for k = l0 + 1, #out.lines do lines[#lines + 1] = out.lines[k] end
-		flow[#flow + 1] = { id = baseId, lines = lines }
+		for idx = l0 + 1, #out.lines do
+			local ln = out.lines[idx]
+			if weight and ln.weight == nil then ln.weight = weight end
+			lines[#lines + 1] = ln
+		end
+		flow[#flow + 1] = { id = baseId, lines = lines, weight = weight, leadGroup = leadGroup }
 	end
-	for k = t0 + 1, #(out.tableLines or {}) do
-		local tn = k - t0
+	for idx = t0 + 1, #(out.tableLines or {}) do
+		local tn = idx - t0
 		local tid = (not hasLines and tn == 1) and baseId or (baseId .. ":table:" .. tn)
-		flow[#flow + 1] = { id = tid, lines = out.tableLines[k] }
+		local tbl = out.tableLines[idx]
+		if weight and tbl.weight == nil then tbl.weight = weight end
+		flow[#flow + 1] = { id = tid, lines = tbl, weight = weight, leadGroup = leadGroup }
 	end
 	if #out.items > i0 then
 		local iid = (hasLines or numTables > 0) and (baseId .. ":items") or baseId
-		flow[#flow + 1] = { id = iid, items = { i0 + 1, #out.items } }
+		flow[#flow + 1] = { id = iid, items = { i0 + 1, #out.items }, weight = weight, leadGroup = leadGroup }
 	end
 end
 
-local function addPlan(out, sec, blockId)
+local function addPlan(out, sec, blockId, weight, leadGroup)
 	local steps = sec.steps or {}
 	if #steps == 0 then return end
 	local spine = sec.style == "spine"
@@ -1276,13 +1296,13 @@ local function addPlan(out, sec, blockId)
 			out.stages, out.map, out.placeSpot = stages, state.selected or stages[1], state.nextSpot
 			if #stages > 1 then out.lines[#out.lines + 1] = { text = "Route stages", value = S.Count(#stages) } end
 		end
-	end, true, blockId, #steps > 1 or spine)
+	end, true, blockId, #steps > 1 or spine, weight, leadGroup)
 	out.hasLive = true
 end
 
 -- The game supplies the number of lines and deltas only once both pieces arrive.
 -- Keep the inspect doors ahead of that variable-height block in the section's flow.
-local function addGearCompare(out, sec, blockId)
+local function addGearCompare(out, sec, blockId, weight, leadGroup)
 	local comparisons = {}
 	for i, raw in ipairs(sec.items) do
 		local worn = sec.current and gearPiece(sec.current[i])
@@ -1309,9 +1329,9 @@ local function addGearCompare(out, sec, blockId)
 		for _, pair in ipairs(comparisons) do
 			for _, g in ipairs(pair) do inspect(g) end
 		end
-	end, true, (blockId or "gear") .. ":inspect")
+	end, true, (blockId or "gear") .. ":inspect", nil, weight, leadGroup)
 	flowOf(out, function()
-		if sec.label then out.lines[#out.lines + 1] = { kind = "head", text = sec.label:upper() } end
+		if sec.label then out.lines[#out.lines + 1] = { kind = "head", text = sec.label:upper(), weight = weight } end
 		local function pair(a, b)
 			if sec.current and sec.weights then out.lines[#out.lines + 1] = scoreSummary(a.score, b.score) end
 			if sec.current and not a.addr then
@@ -1330,7 +1350,7 @@ local function addGearCompare(out, sec, blockId)
 			for i = 1, #comparisons, 2 do pair(comparisons[i][1], comparisons[i + 1] and comparisons[i + 1][1]) end
 		end
 		if sec.weights then addWeights(out, sec.weights, comparisons) end
-	end, true, blockId)
+	end, true, blockId, nil, weight, leadGroup)
 	out.hasLive = true
 end
 
@@ -1390,14 +1410,23 @@ function PB.Build(spec, viewKey, opts)
 			end
 			return false
 		end
+		local leadRun, inLeadRun = 0, false
 		for i, sec in ipairs(sections) do
 			local first, previousMap = #out.items + 1, out.map
 			local ty = sec.kind
 			local blockId = (type(sec.id) == "string" and sec.id ~= "") and sec.id or ("sec:" .. i)
-			-- each thing once among the answer's sections (R16 hoj-2: the Emperor a row of the compare,
-			-- then his whole page embedded below it, his place said again): a whole page of a thing an
-			-- earlier section lists is refused, that row being already the door to the page; a part of
-			-- the page (`part`) is what the row does not say, and stays
+			-- Group adjacent authored weight=="lead" sections into one stage run. An intervening
+			-- unweighted or aside section always splits runs even when temporarily empty.
+			local weight = (sec.weight == "lead" or sec.weight == "aside") and sec.weight or nil
+			if weight == "lead" then
+				if not inLeadRun then
+					leadRun = leadRun + 1
+					inLeadRun = true
+				end
+			else
+				inLeadRun = false
+			end
+			local leadGroup = weight == "lead" and leadRun or nil
 			if ty == "page" and not sec.part and listed(sec.to) then
 				out.refused = out.refused or {}
 				out.refused[#out.refused + 1] = { section = i, to = sec.to, why = "listed above: its row is the door to its page" }
@@ -1423,35 +1452,38 @@ function PB.Build(spec, viewKey, opts)
 				out.hasWidgets = true
 				out.flow[#out.flow + 1] = {
 					id = blockId,
+					weight = weight,
+					leadGroup = leadGroup,
 					widget = {
 						id = blockId,
 						label = sec.label,
 						name = sec.name,
 						data = sec.data,
 						fallback = sec.fallback,
+						weight = weight,
 					},
 				}
 			elseif ty == "plan" then
-				addPlan(out, sec, blockId)
+				addPlan(out, sec, blockId, weight, leadGroup)
 			elseif ty == "compare" and isGear(sec) then
-				addGearCompare(out, sec, blockId)
+				addGearCompare(out, sec, blockId, weight, leadGroup)
 			else
-				flowOf(out, addSection, ty ~= "page", blockId)
+				local keepLabel = ty == "actions" and sec.label ~= nil and sec.label ~= ""
+				flowOf(out, addSection, ty ~= "page", blockId, keepLabel, weight, leadGroup)
 			end
 			local prefix = (type(sec.id) == "string" and sec.id ~= "") and (sec.id .. "/") or (i .. "/")
-			-- the section's weight in the panel's hierarchy, on each of its rows (Style.List's weight). The
-			-- lead weight is one place in a panel: the first section that asks it and has rows; a later one
-			-- asking it is drawn ordinary (R16 brd: every list weighted lead, so nothing stood out)
-			local weight = (sec.weight == "lead" or sec.weight == "aside") and sec.weight or nil
-			if weight == "lead" then
-				if out.led then weight = nil elseif #out.items >= first then out.led = i end
-			end
 			for j = first, #out.items do
 				local row = shallow(out.items[j])
 				if weight then
 					row.weight = weight
-					if row.icon then row.iconSize = weight == "lead" and S.LEAD_ICON or S.ASIDE_ICON end
+					if weight == "aside" and type(row.label) == "string" then
+						row.label = { text = row.label, weight = "aside" }
+					elseif weight == "aside" and type(row.label) == "table" then
+						row.label = shallow(row.label)
+						row.label.weight = "aside"
+					end
 				end
+				if leadGroup then row.leadGroup = leadGroup end
 				if row.key then row.key = prefix .. row.key end
 				if row.mapMarkKey then row.mapMarkKey = prefix .. row.mapMarkKey end
 				out.items[j] = row

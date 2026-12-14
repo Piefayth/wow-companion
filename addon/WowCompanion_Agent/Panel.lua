@@ -43,6 +43,13 @@ K.reload = K.reload or {}
 
 local CHART_LEAST = 110
 local LIVE_TICK = 0.5
+local PANEL_PAD = 16
+local STAGE_PAD = 14
+local SECTION_GAP = 18
+local STAGE_DIV_ABOVE = 11
+local STAGE_DIV_BELOW = 12
+local CROWN_H = 42
+local CROWN_SHELF_BASE = 47
 
 local function dbPanels()
 	if type(WowCompanionAgentDB) ~= "table" then return {} end
@@ -226,33 +233,108 @@ ensureUI = function(frame)
 	ui.covers = S.SpineCovers(spineHost, ui.spine)
 	ui.covers:SetFrameLevel(spineHost:GetFrameLevel() + 2)
 
-	-- Panel title (depth 1) and breadcrumb trail (depth > 1), inside the well in both input modes.
-	ui.title = S.Font(panel, S.FONT.title)
+	-- Scrollable content area (TipBlock + Lines + Block containers + Widget hosts + Style.List + Lead Stages)
+	local scrollHost = WC.ChildFrame("Frame", panel, true)
+	ui.scrollHost = scrollHost
+	ui.host = WC.ScrollHost(scrollHost)
+	local content = ui.host.content
+	ui.scroll, ui.content = ui.host.scroll, content
+	local page = WC.ChildFrame("Frame", content, true)
+	ui.page = page
+
+	-- Fixed forged crown + optional upper visual inset (map/chart), sitting above scrollHost.
+	ui.inset = WC.ChildFrame("Frame", panel, true)
+	ui.inset:SetFrameLevel(panel:GetFrameLevel() + 5)
+	ui.inset:SetPoint("TOPLEFT")
+	ui.inset:SetPoint("TOPRIGHT")
+	ui.inset:SetHeight(CROWN_H)
+
+	local crown = WC.ChildFrame("Frame", ui.inset, true)
+	crown:SetPoint("TOPLEFT", ui.inset, "TOPLEFT", 0, 0)
+	crown:SetPoint("TOPRIGHT", ui.inset, "TOPRIGHT", 0, 0)
+	crown:SetHeight(CROWN_H)
+	local crownStone = crown:CreateTexture(nil, "BACKGROUND", nil, 0)
+	S.Stone(crownStone, "you")
+	crownStone:SetAllPoints()
+	local seamTop = S.Unsnapped(crown:CreateTexture(nil, "ARTWORK", nil, 6))
+	seamTop:SetColorTexture(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.56)
+	seamTop:SetPoint("BOTTOMLEFT", crown, "BOTTOMLEFT", 0, 1)
+	seamTop:SetPoint("BOTTOMRIGHT", crown, "BOTTOMRIGHT", 0, 1)
+	seamTop:SetHeight(1)
+	local seamBot = S.Unsnapped(crown:CreateTexture(nil, "ARTWORK", nil, 6))
+	seamBot:SetColorTexture(0, 0, 0, 0.80)
+	seamBot:SetPoint("BOTTOMLEFT", crown, "BOTTOMLEFT", 0, 0)
+	seamBot:SetPoint("BOTTOMRIGHT", crown, "BOTTOMRIGHT", 0, 0)
+	seamBot:SetHeight(1)
+	ui.crown = crown
+
+	-- Crown drop shadow sits on panel above scrollHost so inset clipping never cuts it off.
+	local shadowHost = WC.ChildFrame("Frame", panel, true)
+	WC.MarkIgnored(shadowHost)
+	shadowHost:EnableMouse(false)
+	shadowHost:SetFrameLevel(panel:GetFrameLevel() + 8)
+	shadowHost:SetPoint("TOPLEFT", crown, "BOTTOMLEFT", 0, 0)
+	shadowHost:SetPoint("TOPRIGHT", crown, "BOTTOMRIGHT", 0, 0)
+	shadowHost:SetHeight(12)
+	local crownShadow = S.Unsnapped(shadowHost:CreateTexture(nil, "OVERLAY"))
+	crownShadow:SetTexture([[Interface\Common\ShadowOverlay-Top]])
+	crownShadow:SetAlpha(0.70)
+	crownShadow:SetAllPoints()
+	ui.shadowHost = shadowHost
+
+	-- Panel title (depth 1) and breadcrumb trail (depth > 1), inside the forged crown.
+	ui.title = S.Font(crown, S.PanelFont(15), S.PANEL_INK.title)
 	ui.title:SetJustifyH("LEFT")
 	ui.title:SetWordWrap(false)
-	ui.run = S.Font(panel, S.FONT.caption, S.DIM)
+	ui.run = S.Font(crown, S.PanelFont(10), S.PANEL_INK.mute)
 	ui.run:SetJustifyH("RIGHT")
 	ui.run:SetWordWrap(false)
 	ui.run:SetWidth(112)
-	ui.status = S.Font(panel, S.FONT.caption, S.DIM)
-	ui.status:SetJustifyH("RIGHT")
+
+	-- Compact 20px status pill (WAITING / LIVE / HISTORY a/b, optional view fraction + divider).
+	local pill = WC.ChildFrame("Frame", crown, true)
+	pill:SetHeight(20)
+	local pillBg = S.Unsnapped(pill:CreateTexture(nil, "BACKGROUND", nil, 2))
+	pillBg:SetColorTexture(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.09)
+	pillBg:SetAllPoints()
+	pill.hair = S.Hairframe(pill, pillBg, { S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.48 })
+	ui.statusView = S.Font(pill, S.PanelFont(11), S.PANEL_INK.paper)
+	ui.statusView:SetJustifyH("CENTER")
+	ui.statusView:SetJustifyV("MIDDLE")
+	ui.statusView:SetWordWrap(false)
+	ui.statusDiv = S.Unsnapped(pill:CreateTexture(nil, "ARTWORK", nil, 6))
+	ui.statusDiv:SetColorTexture(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.42)
+	ui.statusDiv:Hide()
+	ui.status = S.Font(pill, S.PanelFont(10), S.PANEL_INK.title)
+	ui.status:SetJustifyH("CENTER")
+	ui.status:SetJustifyV("MIDDLE")
 	ui.status:SetWordWrap(false)
-	local subHead = WC.ChildFrame("Frame", panel, true)
-	subHead:SetHeight(S.SIZE.title + S.CLEAR)
-	ui.status:SetPoint("RIGHT", panel, "TOPRIGHT", -S.PANEL_PAD,
-		-S.PANEL_PAD - subHead:GetHeight() / 2 + S.HeadLine(S.SIZE.caption))
+	pill:Hide()
+	ui.statusPill = pill
+
+	local subHead = WC.ChildFrame("Frame", crown, true)
+	subHead:SetHeight(24)
 	subHead:Hide()
 	ui.subHead = subHead
-	ui.subHeader = WC.PageHeader(subHead, { back = function() popPlace() end,
-		pick = function(c) if c.at then popTo(c.at) end end })
+	ui.subHeader = WC.PageHeader(subHead, {
+		back = function() popPlace() end,
+		pick = function(c) if c.at then popTo(c.at) end end,
+		backOffset = -5,
+		backGap = 23,
+		trail = {
+			leafFont = S.PanelFont(15),
+			crumbFont = S.PanelFont(12),
+			leafSize = 15,
+			crumbSize = 12,
+			leafColor = S.PANEL_INK.title,
+			crumbColor = S.BRONZE,
+			sepColor = S.PANEL_INK.mute,
+			sep = 20,
+			rowH = 24,
+		},
+	})
 
-	-- Unroll the inset below the title without resizing the actual map or plot.
-	-- Its lower edge is also the top of the reading area.
-	ui.inset = WC.ChildFrame("Frame", panel, true)
-	ui.inset:SetPoint("TOPLEFT")
-	ui.inset:SetPoint("TOPRIGHT")
-	ui.inset:SetHeight(1)
-	ui.chips = S.ViewSwitcher(ui.inset)
+	ui.chips = S.ViewSwitcher(crown)
 	ui.chips:Hide()
 
 	-- Upper visual components: MapView and Chart
@@ -270,14 +352,6 @@ ensureUI = function(frame)
 		end
 	end)
 
-	-- Scrollable content area (TipBlock + Lines + Block containers + Widget hosts + Style.List)
-	local scrollHost = WC.ChildFrame("Frame", panel, true)
-	ui.scrollHost = scrollHost
-	ui.host = WC.ScrollHost(scrollHost)
-	local content = ui.host.content
-	ui.scroll, ui.content = ui.host.scroll, content
-	local page = WC.ChildFrame("Frame", content, true)
-	ui.page = page
 	local group = WC.Motion.Group(content)
 	ui.motion, ui.fades = group, group:Ink()
 	local progress = group:Track({ curve = "carry", value = 1 })
@@ -287,6 +361,7 @@ ensureUI = function(frame)
 	ui.lineSpare = {}
 	ui.widgetHosts = {}
 	ui.widgetHostPool = {}
+	ui.stages = {}
 	ui.scroller = group:Scroll(ui.scroll, content, function()
 		ui.inset:SetHeight(progress:Blend(ui.fromTop, ui.top))
 	end)
@@ -297,9 +372,11 @@ ensureUI = function(frame)
 			local cy = progress:Blend(tr.fromY, tr.toY)
 			local ch = progress:Blend(tr.fromH, tr.toH)
 			tr.curY, tr.curH = cy, ch
-			if tr.frame and group:CanMove(tr.frame) then
+			if tr.kind == "stage" and tr.stage then
+				tr.stage:Set(tr.x or 0, cy, tr.w, ch, tr.dividers)
+			elseif tr.frame and group:CanMove(tr.frame) then
 				tr.frame:ClearAllPoints()
-				tr.frame:SetPoint("TOPLEFT", page, "TOPLEFT", 0, cy)
+				tr.frame:SetPoint("TOPLEFT", page, "TOPLEFT", tr.x or 0, cy)
 			elseif tr.kind == "list" then
 				local dy = cy - tr.toY
 				if dy ~= 0 or tr.shifted then
@@ -309,9 +386,10 @@ ensureUI = function(frame)
 						local top = ui.list.tops[i]
 						if row and top and group:CanMove(row) then
 							local ry = top.y + dy
+							local ix = row.entry and row.entry.insetX or 0
 							row:ClearAllPoints()
-							row:SetPoint("TOPLEFT", page, "TOPLEFT", 0, ry)
-							row:SetPoint("TOPRIGHT", page, "TOPRIGHT", 0, ry)
+							row:SetPoint("TOPLEFT", page, "TOPLEFT", ix, ry)
+							row:SetPoint("TOPRIGHT", page, "TOPRIGHT", -ix, ry)
 						end
 					end
 					for _, lbl in ipairs(tr.labels or {}) do
@@ -355,7 +433,7 @@ ensureUI = function(frame)
 	end)
 
 	ui.tipBlock = S.TipBlock(page)
-	ui.lines = WC.Lines(page)
+	ui.lines = WC.Lines(page, { panel = true })
 	ui.list = S.List(page,
 		function(it) P.OnChoose(it) end,
 		function(it) P.OnOpen(it) end,
@@ -364,6 +442,7 @@ ensureUI = function(frame)
 			if #menu > 0 then WC.ConvMenu.Show(menu, row or panel, root) end
 		end
 	)
+	ui.list.open = true
 	ui.list.clickContext = function() return K.nav and K.nav:Top(), currentSlot() end
 	ui.list.onDouble = function(it)
 		if it.kind == "thing" and it.ident == K.chosen then P.OnOpen(it) end
@@ -455,21 +534,65 @@ end
 local function layoutRows(page)
 	local built = setmetatable({ items = R.Displays(page.items) }, { __index = page })
 	local rows = built.items
-	local listRanges = {}
+	local listRanges, leadRuns = {}, {}
 	if page.flow and #page.flow > 0 then
 		rows = {}
+		local parts = {}
 		for idx, part in ipairs(page.flow) do
 			local bid = part.id or ("flow:" .. idx)
-			if part.lines then
-				rows[#rows + 1] = R.Block { block = part.lines, blockId = bid }
+			local firstIdx = #rows + 1
+			if part.lines and #part.lines > 0 then
+				rows[#rows + 1] = R.Block { block = part.lines, blockId = bid, weight = part.weight, leadGroup = part.leadGroup }
 			elseif part.widget then
-				rows[#rows + 1] = R.Block { panelWidget = part.widget, blockId = bid }
+				rows[#rows + 1] = R.Block { panelWidget = part.widget, blockId = bid, weight = part.weight, leadGroup = part.leadGroup }
 			elseif part.items then
-				local firstIdx = #rows + 1
 				for i = part.items[1], part.items[2] do rows[#rows + 1] = built.items[i] end
 				if #rows >= firstIdx then
 					listRanges[#listRanges + 1] = { id = bid, firstIdx = firstIdx, lastIdx = #rows }
 				end
+			end
+			if #rows >= firstIdx then
+				parts[#parts + 1] = {
+					id = bid,
+					weight = part.weight,
+					leadGroup = part.leadGroup,
+					firstIdx = firstIdx,
+					lastIdx = #rows,
+				}
+			end
+		end
+		-- Assign stage insets and section/member vertical rhythm from non-empty flow parts,
+		-- and collect contiguous runs sharing one authored leadGroup into shared Style.Stage specs.
+		local curRun
+		for k, pt in ipairs(parts) do
+			local prev, nxt = parts[k - 1], parts[k + 1]
+			local isLead = pt.leadGroup ~= nil
+			local samePrev = isLead and prev ~= nil and prev.leadGroup == pt.leadGroup
+			local sameNext = isLead and nxt ~= nil and nxt.leadGroup == pt.leadGroup
+			local padBefore
+			if k == 1 then
+				padBefore = isLead and STAGE_PAD or 0
+			elseif samePrev then
+				padBefore = STAGE_DIV_ABOVE + STAGE_DIV_BELOW
+			else
+				padBefore = SECTION_GAP + (isLead and STAGE_PAD or 0)
+			end
+			local padAfter = (isLead and not sameNext) and STAGE_PAD or 0
+			local insetX = isLead and STAGE_PAD or 0
+			for r = pt.firstIdx, pt.lastIdx do
+				rows[r].padBefore = r == pt.firstIdx and padBefore or 0
+				rows[r].padAfter = r == pt.lastIdx and padAfter or 0
+				rows[r].insetX = insetX
+			end
+			if isLead then
+				if curRun and curRun.leadGroup == pt.leadGroup then
+					curRun.members[#curRun.members + 1] = pt
+				else
+					curRun = { id = "_stage:" .. pt.id, leadGroup = pt.leadGroup, members = { pt } }
+					leadRuns[#leadRuns + 1] = curRun
+				end
+			else
+				curRun = nil
 			end
 		end
 	elseif #rows > 0 then
@@ -477,6 +600,7 @@ local function layoutRows(page)
 	end
 	built.laid = rows
 	built.listRanges = listRanges
+	built.leadRuns = leadRuns
 	return built
 end
 
@@ -696,12 +820,12 @@ local function mountWidget(ui, widget, w, built)
 	local function showFallback(msg, kind)
 		if slot.inner then slot.inner:Hide() end
 		if slot.head then slot.head:Hide() end
-		slot.fallbackLines = slot.fallbackLines or WC.Lines(slot.host)
+		slot.fallbackLines = slot.fallbackLines or WC.Lines(slot.host, { panel = true })
 		local lines = {}
 		if widget.label and widget.label ~= "" then
-			lines[#lines + 1] = { kind = "head", text = widget.label:upper() }
+			lines[#lines + 1] = { kind = "head", text = widget.label:upper(), weight = widget.weight }
 		end
-		lines[#lines + 1] = { text = msg, kind = kind }
+		lines[#lines + 1] = { text = msg, kind = kind, weight = widget.weight }
 		local h = math.max(1, -slot.fallbackLines:Lay(lines, w, 0))
 		slot.host:SetSize(w, h)
 		slot.host:Show()
@@ -746,8 +870,8 @@ local function mountWidget(ui, widget, w, built)
 	if slot.fallbackLines then slot.fallbackLines:Hide() end
 	local headH = 0
 	if widget.label and widget.label ~= "" then
-		slot.head = slot.head or WC.Lines(slot.host)
-		headH = math.max(0, -slot.head:Lay({ { kind = "head", text = widget.label:upper() } }, w, 0))
+		slot.head = slot.head or WC.Lines(slot.host, { panel = true })
+		headH = math.max(0, -slot.head:Lay({ { kind = "head", text = widget.label:upper(), weight = widget.weight } }, w, 0))
 	elseif slot.head then
 		slot.head:Hide()
 	end
@@ -775,7 +899,7 @@ local function acquireLineBlock(ui, blockId)
 		view = table.remove(ui.lineSpare)
 		if not view then
 			local host = WC.ChildFrame("Frame", ui.page, true)
-			view = WC.Lines(host)
+			view = WC.Lines(host, { panel = true })
 			view.host = host
 		end
 		ui.lineBlocks[blockId] = view
@@ -851,77 +975,144 @@ draw = function(publication)
 	selectRow(items[readAt])
 	syncMapSelection(built)
 
-	local pad = S.PANEL_PAD
-	local innerW = math.max(120, (ui.width or ui.panel:GetWidth() or 300) - 2 * pad)
+	local pad = PANEL_PAD
+	local fullW = math.max(160, ui.width or ui.panel:GetWidth() or 300)
+	local innerW = math.max(120, fullW - 2 * pad)
 	local rawH = ui.panel:GetHeight() or 0
 	local panelH = math.max(160, rawH > 40 and rawH or ui.height)
-	local y = pad
 
-	-- Both the title and the trail leave the same room for pending items and history.
+	-- Sculpted view switcher shelf inside crown when multiple views exist.
+	local views = built.views
+	local hasShelf = views and #views > 1
+	local viewIdx = 1
+	if hasShelf then
+		for i, v in ipairs(views) do
+			if v.key == built.viewKey then viewIdx = i break end
+		end
+		ui.chips:ClearAllPoints()
+		ui.chips:SetPoint("TOPLEFT", ui.crown, "TOPLEFT", pad, -37)
+		ui.chips:SetWidth(innerW)
+		local chH = ui.chips:Set(views, built.viewKey, function(key)
+			local nav = ensureNav()
+			if nav then setView(nav, key) end
+		end)
+		ui.chips:Show()
+		ui.crownH = CROWN_SHELF_BASE + (chH or S.VIEW_H)
+	else
+		ui.chips:Hide()
+		ui.crownH = CROWN_H
+	end
+	ui.crown:SetHeight(ui.crownH)
+	local cy = hasShelf and 19 or 21
+
+	-- Compact 20px right-aligned status pill (WAITING / LIVE / HISTORY a/b + optional view fraction).
 	local st = slotState()
-	local count = activeRecord().live and "|cffcda86aLive|r" or #st.history > 1 and ("%d/%d"):format(st.active or 1, #st.history) or ""
-	local waiting = WC.ITEM_WAIT .. (count ~= "" and "  " or "") .. count
-	ui.status:SetText(waiting)
-	local stateW = math.ceil(ui.status:GetStringWidth()) + pad
-	if not built.waiting then ui.status:SetText(count) end
+	local rec = activeRecord()
+	local isLive = rec and rec.live
+	local isHistory = not isLive and #st.history > 1
+	local settledWord = isLive and "LIVE"
+		or isHistory and ("HISTORY %d/%d"):format(st.active or 1, #st.history)
+		or nil
+	local statusWord = built.waiting and "WAITING" or settledWord
+	local viewCount = hasShelf and ("%d/%d"):format(viewIdx, #views) or nil
+	local function measurePill(word, vc)
+		if not word and not vc then return 0, 0, 0 end
+		local rightText = word or vc
+		local rightFont = word and S.PanelFont(10) or S.PanelFont(11)
+		ui.status:SetFontObject(rightFont)
+		ui.status:SetWidth(0)
+		ui.status:SetText(rightText)
+		local sw = math.ceil(ui.status:GetUnboundedStringWidth())
+		local nw = 0
+		if word and vc then
+			ui.statusView:SetFontObject(S.PanelFont(11))
+			ui.statusView:SetWidth(0)
+			ui.statusView:SetText(vc)
+			nw = math.ceil(ui.statusView:GetUnboundedStringWidth())
+		end
+		return sw + 18 + (nw > 0 and (nw + 17) or 0), sw, nw
+	end
+	local waitingW = (built.waiting or built.hasLive) and select(1, measurePill("WAITING", viewCount)) or 0
+	local settledW = settledWord and select(1, measurePill(settledWord, viewCount)) or 0
+	local pillW, sw, nw = measurePill(statusWord, viewCount)
+	if pillW > 0 then
+		ui.statusPill:ClearAllPoints()
+		ui.statusPill:SetPoint("TOPRIGHT", ui.crown, "TOPRIGHT", -pad, -(cy - 10))
+		ui.statusPill:SetSize(pillW, 20)
+		ui.statusPill.hair:SetShown(true)
+		local sc = (statusWord and not isHistory) and S.PANEL_INK.title
+			or statusWord and S.PANEL_INK.body
+			or S.PANEL_INK.paper
+		ui.status:SetTextColor(sc[1], sc[2], sc[3], 1)
+		ui.status:ClearAllPoints()
+		ui.status:SetPoint("CENTER", ui.statusPill, "RIGHT", -9 - sw / 2, 0)
+		ui.status:Show()
+		if statusWord and viewCount then
+			ui.statusView:SetTextColor(S.PANEL_INK.paper[1], S.PANEL_INK.paper[2], S.PANEL_INK.paper[3], 1)
+			ui.statusView:ClearAllPoints()
+			ui.statusView:SetPoint("CENTER", ui.statusPill, "LEFT", 9 + nw / 2, 0)
+			ui.statusView:Show()
+			ui.statusDiv:ClearAllPoints()
+			ui.statusDiv:SetPoint("LEFT", ui.statusPill, "LEFT", 17 + nw, 0)
+			ui.statusDiv:SetSize(S.Snap(ui.statusPill, S.HAIR), 12)
+			ui.statusDiv:Show()
+		else
+			ui.statusView:Hide()
+			ui.statusDiv:Hide()
+		end
+		ui.statusPill:Show()
+	else
+		ui.status:SetText("")
+		ui.statusView:Hide()
+		ui.statusDiv:Hide()
+		ui.statusPill:Hide()
+	end
+
+	-- Reserve steady width for pill (+12 gap); hide optional job caption first under pressure.
+	local pillReserve = math.max(pillW, waitingW, settledW)
+	local stateW = pillReserve > 0 and (pillReserve + 12) or 0
 	local runW = ui.run:GetWidth()
-	local room = innerW - stateW - runW - pad
+	local room = innerW - stateW - runW - 10
 	local names
 	local fits = room >= ui.title:GetUnboundedStringWidthForText(built.title or "Panel")
 	if K.nav and K.nav:Depth() > 1 then
 		names = {}
 		for i = 1, K.nav:Depth() do names[i] = K.nav:Entry(i).place.title or "Panel" end
-		-- PageHeader reserves 24 for Back and a 6-unit gap before the trail.
-		fits = ui.subHeader.trail:Fits(names, room - 30)
+		fits = ui.subHeader.trail:Fits(names, room - 23)
 	end
 	ui.run:SetShown(fits)
 	ui.run:ClearAllPoints()
-	ui.run:SetPoint("RIGHT", ui.panel, "TOPRIGHT", -pad - stateW, -pad - ui.subHead:GetHeight() / 2 + S.HeadLine(S.SIZE.caption))
-	if fits then stateW = stateW + runW + pad end
+	ui.run:SetPoint("RIGHT", ui.crown, "TOPRIGHT", -pad - stateW, -cy)
+	if fits then stateW = stateW + runW + 10 end
 	P.SetRunCaption(currentSlot(), WC.Jobs and WC.Jobs.RunCaption(currentSlot()))
 	if names then
 		ui.title:Hide()
 		ui.subHead:ClearAllPoints()
-		ui.subHead:SetPoint("TOPLEFT", ui.panel, "TOPLEFT", pad, -y)
-		ui.subHead:SetPoint("TOPRIGHT", ui.panel, "TOPRIGHT", -pad - stateW, -y)
+		ui.subHead:SetPoint("TOPLEFT", ui.crown, "TOPLEFT", pad, -(cy - 12))
+		ui.subHead:SetPoint("TOPRIGHT", ui.crown, "TOPRIGHT", -pad - stateW, -(cy - 12))
 		ui.subHeader:Draw(names)
 		ui.subHead:Show()
 	else
 		ui.subHead:Hide()
 		ui.title:ClearAllPoints()
-		ui.title:SetPoint("TOPLEFT", ui.panel, "TOPLEFT", pad, -y)
+		ui.title:SetPoint("TOPLEFT", ui.crown, "TOPLEFT", pad, -(cy - 8))
 		ui.title:SetWidth(math.max(1, innerW - stateW))
 		ui.title:SetText(built.title or "Panel")
 		ui.title:Show()
 	end
-	y = y + ui.subHead:GetHeight() + S.CLEAR
-	if publication then publication.titleBottom = y end
 
-	-- Optional underlined view switcher (Style.ViewSwitcher)
-	if built.views and #built.views > 1 then
-		ui.chips:ClearAllPoints()
-		ui.chips:SetPoint("TOPLEFT", ui.panel, "TOPLEFT", pad, -y)
-		ui.chips:SetPoint("TOPRIGHT", ui.panel, "TOPRIGHT", -pad, -y)
-		ui.chips:SetWidth(innerW)
-		local chH = ui.chips:Set(built.views, built.viewKey, function(key)
-			local nav = ensureNav()
-			if nav then setView(nav, key) end
-		end)
-		ui.chips:Show()
-		y = y + (chH or S.VIEW_H) + pad
-	else
-		ui.chips:Hide()
-	end
+	local y = ui.crownH
+	if publication then publication.titleBottom = CROWN_H end
 
 	local dockH = layDock(ui, innerW, built)
 
-	-- Optional upper visual: MapView or Chart
-	local availH = math.max(80, panelH - y - dockH - pad)
+	-- Optional upper visual: MapView or Chart (below the forged crown inside ui.inset)
+	local availH = math.max(80, panelH - y - dockH - S.PANEL_PAD)
 	if built.map then
 		ui.chart:Hide()
 		ui.mapView.frame:ClearAllPoints()
-		ui.mapView.frame:SetPoint("TOPLEFT", ui.panel, "TOPLEFT", pad, -y)
-		ui.mapView.frame:SetPoint("TOPRIGHT", ui.panel, "TOPRIGHT", -pad, -y)
+		ui.mapView.frame:SetPoint("TOPLEFT", ui.inset, "TOPLEFT", pad, -(y + 4))
+		ui.mapView.frame:SetPoint("TOPRIGHT", ui.inset, "TOPRIGHT", -pad, -(y + 4))
 		local map = setmetatable({}, { __index = built.map })
 		map.onPick = function(entry)
 			if entry and entry.key then
@@ -932,27 +1123,27 @@ draw = function(publication)
 		end
 		local mh = math.floor(availH * 0.44)
 		local shown, used = ui.mapView:Draw(map, innerW, mh)
-		if shown then y = y + used + pad end
+		if shown then y = y + used + S.PANEL_PAD end
 	elseif built.chart then
 		ui.mapView:Hide()
 		local ch = math.max(CHART_LEAST, math.floor(availH * 0.36))
 		ui.chart:ClearAllPoints()
-		ui.chart:SetPoint("TOPLEFT", ui.panel, "TOPLEFT", pad, -y)
-		ui.chart:SetPoint("TOPRIGHT", ui.panel, "TOPRIGHT", -pad, -y)
+		ui.chart:SetPoint("TOPLEFT", ui.inset, "TOPLEFT", pad, -(y + 4))
+		ui.chart:SetPoint("TOPRIGHT", ui.inset, "TOPRIGHT", -pad, -(y + 4))
 		ui.chart:SetHeight(ch)
 		ui.chart:Words(built.chart.words or "none")
 		ui.chart:Plot(built.chart.reads, built.chart.line, nil, built.chart.span, time(), false)
 		ui.chart:Show()
-		y = y + ch + pad
+		y = y + ch + S.PANEL_PAD
 	else
 		ui.mapView:Hide()
 		ui.chart:Hide()
 	end
 
-	-- Scrollable content region
+	-- Scrollable content region starts cleanly below the crown/inset; only the body scrolls.
 	ui.scrollHost:ClearAllPoints()
 	ui.scrollHost:SetPoint("TOPLEFT", ui.inset, "BOTTOMLEFT", pad, 0)
-	ui.scrollHost:SetPoint("BOTTOMRIGHT", ui.panel, "BOTTOMRIGHT", -pad, pad + dockH)
+	ui.scrollHost:SetPoint("BOTTOMRIGHT", ui.panel, "BOTTOMRIGHT", -pad, dockH > 0 and (S.PANEL_PAD + dockH) or 0)
 
 	local lit = activeLit()
 	local function fillRow(row, it)
@@ -978,12 +1169,12 @@ draw = function(publication)
 
 	local chevrons = false
 	for _, it in ipairs(items) do
-		if it.kind == "door" then chevrons = true break end
+		if it.kind == "door" and not it.leadAction then chevrons = true break end
 	end
 
 	local function layContent(w)
 		ui.page:SetWidth(w)
-		local cy = 0
+		local cy = -PANEL_PAD
 		if built.tip and built.tip.lines and #built.tip.lines > 0 then
 			cy = cy - ui.tipBlock:Set(built.tip.lines, 0, cy, w) - 14
 		else
@@ -1018,7 +1209,7 @@ draw = function(publication)
 		-- among its rows; another (a Compendium page's) its lines, then its tables, then its rows
 		local flowed = built.flow and #built.flow > 0
 		if not flowed and built.lines and #built.lines > 0 then
-			cy = ui.lines:Lay(built.lines, w, cy) - 6
+			cy = ui.lines:Lay(built.lines, w, cy) - SECTION_GAP
 		else
 			ui.lines:Hide()
 		end
@@ -1034,34 +1225,46 @@ draw = function(publication)
 			local bh = math.max(1, -view:Lay(rows, w, 0))
 			view.host:SetSize(w, bh)
 			view.host:Show()
-			bindTarget(bid, { kind = "lines", frame = view.host, toY = cy, toH = bh })
-			cy = cy - bh - 12
+			bindTarget(bid, { kind = "lines", frame = view.host, x = 0, toY = cy, toH = bh })
+			cy = cy - bh - SECTION_GAP
 		end
 
-		-- Measure each flowed lines/widget block at this width into its own host frame, then lay
-		-- where the list puts the room so OnCommit can glide every block smoothly on ui.progress.
+		-- Measure each flowed lines/widget block at its stage-adjusted width into its own host frame,
+		-- then lay where the list puts the room so OnCommit can glide every block smoothly on ui.progress.
 		local rooms = {}
 		for i, it in ipairs(items) do
 			if it.block then
 				local bid = it.blockId or ("_room:" .. i)
+				local insetX = it.insetX or 0
+				local bw = math.max(40, w - 2 * insetX)
 				local view = acquireLineBlock(ui, bid)
 				usedLineBlocks[bid] = true
 				ui.tables[#ui.tables + 1] = view
-				local bh = math.max(1, -view:Lay(it.block, w, 0))
-				view.host:SetSize(w, bh)
+				local bh = math.max(1, -view:Lay(it.block, bw, 0))
+				view.host:SetSize(bw, bh)
 				view.host:Show()
-				items[i] = R.Block { block = it.block, blockId = bid, room = bh + 12 }
-				rooms[#rooms + 1] = { index = i, id = bid, kind = "lines", frame = view.host, h = bh }
+				items[i] = R.Block {
+					block = it.block, blockId = bid, room = bh,
+					padBefore = it.padBefore, padAfter = it.padAfter, insetX = insetX,
+					weight = it.weight, leadGroup = it.leadGroup,
+				}
+				rooms[#rooms + 1] = { index = i, id = bid, kind = "lines", frame = view.host, x = insetX, h = bh }
 			elseif it.panelWidget then
 				local bid = it.blockId or it.panelWidget.id or ("_widget:" .. i)
+				local insetX = it.insetX or 0
+				local bw = math.max(40, w - 2 * insetX)
 				usedWidgets[bid] = true
-				local host, bh = mountWidget(ui, it.panelWidget, w, built)
-				items[i] = R.Block { panelWidget = it.panelWidget, blockId = bid, room = bh + 12 }
-				rooms[#rooms + 1] = { index = i, id = bid, kind = "widget", frame = host, h = bh }
+				local host, bh = mountWidget(ui, it.panelWidget, bw, built)
+				items[i] = R.Block {
+					panelWidget = it.panelWidget, blockId = bid, room = bh,
+					padBefore = it.padBefore, padAfter = it.padAfter, insetX = insetX,
+					weight = it.weight, leadGroup = it.leadGroup,
+				}
+				rooms[#rooms + 1] = { index = i, id = bid, kind = "widget", frame = host, x = insetX, h = bh }
 			end
 		end
 
-		-- Retire unused line blocks and widget hosts cleanly
+		-- Retire unused line blocks and widget hosts cleanly (park at 0,0 1x1)
 		local dropLines = {}
 		for bid in pairs(ui.lineBlocks or {}) do
 			if not usedLineBlocks[bid] then dropLines[#dropLines + 1] = bid end
@@ -1082,15 +1285,53 @@ draw = function(publication)
 		end
 		for _, bid in ipairs(dropWidgets) do releaseWidgetSlot(ui, bid) end
 
+		local stageCount = 0
+		ui.stages = ui.stages or {}
 		if #items > 0 then
 			ui.list:Lay(items, cy, 0, nil, false, fillRow, chevrons)
 			ui.list:Through()
 			cy = ui.list.y
 			for _, rm in ipairs(rooms) do
 				local top = ui.list.tops[rm.index]
-				bindTarget(rm.id, { kind = rm.kind, frame = rm.frame, toY = top.y, toH = rm.h })
+				bindTarget(rm.id, { kind = rm.kind, frame = rm.frame, x = rm.x, toY = top.y, toH = rm.h })
 			end
-			-- Map painted labels and run boxes to their list block so lower lists slide smoothly too
+			-- Draw one shared Style.Stage per contiguous authored weight=="lead" run
+			for _, run in ipairs(built.leadRuns or {}) do
+				local mFirst, mLast = run.members[1], run.members[#run.members]
+				local tFirst = mFirst and ui.list.tops[mFirst.firstIdx]
+				local ltFirst = mFirst and ui.list.labelTops[mFirst.firstIdx]
+				local tLast = mLast and ui.list.tops[mLast.lastIdx]
+				if tFirst and tLast then
+					local firstTopY = ltFirst and ltFirst.y or tFirst.y
+					local lastBotY = tLast.y - tLast.h
+					local stageTop = firstTopY + STAGE_PAD
+					local stageBot = lastBotY - STAGE_PAD
+					local stageH = math.max(4, stageTop - stageBot)
+					local dividers = {}
+					for k = 1, #run.members - 1 do
+						local mk = run.members[k]
+						local tk = ui.list.tops[mk.lastIdx]
+						if tk then
+							local divY = (tk.y - tk.h) - STAGE_DIV_ABOVE
+							dividers[#dividers + 1] = stageTop - divY
+						end
+					end
+					stageCount = stageCount + 1
+					ui.stages[stageCount] = ui.stages[stageCount] or S.Stage(ui.page)
+					local stg = ui.stages[stageCount]
+					stg:Set(0, stageTop, w, stageH, dividers)
+					bindTarget(run.id, {
+						kind = "stage",
+						stage = stg,
+						x = 0,
+						w = w,
+						dividers = dividers,
+						toY = stageTop,
+						toH = stageH,
+					})
+				end
+			end
+			-- Map painted labels to their list block so lower lists slide smoothly too
 			local labelByIndex = {}
 			local tops, laid = ui.list.tops, ui.list.laid or 0
 			local lo, hi = ui.list.lo or 0, ui.list.hi or 0
@@ -1108,29 +1349,12 @@ draw = function(publication)
 					nl = nl + 1
 					local l = ui.list.pool[nl]
 					if l then
+						local insetX = items[i] and items[i].insetX or 0
 						labelByIndex[i] = {
 							frame = l,
-							x = (ui.list.indent or 0) + 8,
-							baseY = lt.y - (i == 1 and 0 or 20),
-							tail = ui.list.tail or 0,
-						}
-					end
-				end
-			end
-			local visibleBoxes = {}
-			local bIdx = 0
-			for _, run in ipairs(ui.list.runs or {}) do
-				if -run.y <= hi and -run.y + run.h >= lo then
-					bIdx = bIdx + 1
-					local bx = ui.list.boxes and ui.list.boxes[bIdx]
-					if bx then
-						visibleBoxes[#visibleBoxes + 1] = {
-							last = run.last,
-							box = bx,
-							x = ui.list.indent or 0,
-							baseY = run.y,
-							w = ui.list.width,
-							h = run.h,
+							x = (ui.list.indent or 0) + insetX,
+							baseY = lt.y - (lt.room or 0),
+							tail = insetX,
 						}
 					end
 				end
@@ -1142,21 +1366,15 @@ draw = function(publication)
 					local lt = ui.list.labelTops[rng.firstIdx]
 					local toY = lt and lt.y or firstTop.y
 					local toH = toY - (lastTop.y - lastTop.h)
-					local labels, boxes = {}, {}
+					local labels = {}
 					for i = rng.firstIdx, rng.lastIdx do
 						if labelByIndex[i] then labels[#labels + 1] = labelByIndex[i] end
-					end
-					for _, bx in ipairs(visibleBoxes) do
-						if bx.last and bx.last >= rng.firstIdx and bx.last <= rng.lastIdx then
-							boxes[#boxes + 1] = bx
-						end
 					end
 					bindTarget(rng.id, {
 						kind = "list",
 						firstIdx = rng.firstIdx,
 						lastIdx = rng.lastIdx,
 						labels = labels,
-						boxes = boxes,
 						toY = toY,
 						toH = toH,
 					})
@@ -1165,10 +1383,11 @@ draw = function(publication)
 		else
 			ui.list:Lay({}, cy, 0, nil, false, fillRow, false)
 		end
+		for k = stageCount + 1, #ui.stages do ui.stages[k]:Hide() end
 
 		ui.blockTargets = nextTargets
 		ui.blocksMoved = blocksMoved
-		ui.page:SetHeight(math.max(1, -cy + 8))
+		ui.page:SetHeight(math.max(1, -cy + PANEL_PAD))
 		return ui.page:GetHeight()
 	end
 
@@ -1416,11 +1635,12 @@ local function moveCursor(dy)
 	end
 	local nxtTop, nxtBot = stopBounds(nxt)
 	if nxtTop and nxtBot then
-		if dy < 0 and scroll - nxtBot > viewH * 0.85 and scroll > 0 then
+		local gapLimit = math.max(SCROLL_STEP, viewH * 0.85)
+		if dy < 0 and scroll - nxtBot > gapLimit and scroll > 0 then
 			K.freeScroll = true
 			scrollTo(scroll - SCROLL_STEP)
 			return
-		elseif dy > 0 and nxtTop - (scroll + viewH) > viewH * 0.85 and scroll < most then
+		elseif dy > 0 and nxtTop - (scroll + viewH) > gapLimit and scroll < most then
 			K.freeScroll = true
 			scrollTo(scroll + SCROLL_STEP)
 			return
@@ -1647,6 +1867,9 @@ local function panelText(ui, visit)
 		if row.body then visit(row.body, rkey .. ":body") end
 		if row.spineArt and row.spineArt.joint and row.spineArt.joint.num then
 			visit(row.spineArt.joint.num, rkey .. ":joint")
+		end
+		if row.leadBtn and row.leadBtn:IsShown() and row.leadBtn:GetFontString() then
+			visit(row.leadBtn:GetFontString(), rkey .. ":leadBtn")
 		end
 		for j, cell in ipairs(row.cellFs or {}) do
 			visit(cell, rkey .. ":cell:" .. j)

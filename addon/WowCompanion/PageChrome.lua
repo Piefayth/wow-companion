@@ -268,7 +268,7 @@ function WC.PageHeader(head, opts)
 	local caption = S.Font(back, S.FONT.caption)
 	caption:SetPoint("LEFT", arrow, "RIGHT", 2, S.HeadLine(S.SIZE.caption))
 	caption:SetWordWrap(false)
-	h.back, h.backText, h.trail = back, caption, S.Trail(head, opts.pick)
+	h.back, h.backText, h.trail = back, caption, S.Trail(head, opts.pick, opts.trail)
 	if opts.indicators then h.indicators = S.HeadIndicators(head, opts.indicators) end
 	h.state = S.Font(head, S.FONT.row)
 	h.age = S.Font(head, S.FONT.caption)
@@ -281,15 +281,15 @@ function WC.PageHeader(head, opts)
 		local x = opts.inset or 0
 		if self.indicators then x = x + self.indicators:Draw() end
 		back:ClearAllPoints()
-		back:SetPoint("LEFT", head, "LEFT", x - 6, 0)
+		back:SetPoint("LEFT", head, "LEFT", x + (opts.backOffset or -6), 0)
 		caption:SetShown(backText ~= nil)
 		caption:SetWidth(0)
 		caption:SetText(backText or "")
 		-- Keep the original Compendium cross-trail label cap.
 		local title = math.min(140, caption:GetStringWidth())
 		caption:SetWidth(title)
-		local bw = 24 + (backText and title + 2 or 0)
-		back:SetSize(bw, 24)
+		local bw = (opts.backGap or 24) + (backText and title + 2 or 0)
+		back:SetSize(24 + (backText and title + 2 or 0), 24)
 		back:SetShown(#names > 1)
 		if #names > 1 then x = x + bw end
 		local taken = opts.edge or 0
@@ -425,6 +425,7 @@ function WC.PaintListRow(row, it, opts)
 	row:SetIcon(it.icon, it.atlas and true or nil, it.iconSize, it.tint)
 	if row.icon then row.icon:SetAlpha(it.iconAlpha or 1) end
 	row:SetRight(it.right)
+	row:SetLeadAction(it.leadAction)
 	row:SetSpine(it.spine)
 	row:SetState(it.state)
 	row:SetChevron(it.kind == "door" and not it.slab)
