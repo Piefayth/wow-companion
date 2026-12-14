@@ -43,7 +43,6 @@ are printed.
 import os
 import subprocess
 import sys
-import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import auctions  # noqa: E402
@@ -159,17 +158,18 @@ def known(spells, items):
 
 # --- the table --------------------------------------------------------------------------------------
 
-def rows(house):
+def rows(house, as_of):
     house = house.capitalize()
     trainers = harvest.trainers(harvest.read())
-    lst = sorted((s for s in market.scans(int(time.time()) - 3 * 86400).values()
-                  if s["house"].lower() == house.lower()), key=lambda s: s["taken"])
+    since = as_of - 3 * 86400
+    lst = [s for s in market.scans(since, as_of).values()
+           if s["house"] == house and since <= s["taken"] <= as_of]
     if not lst:
         sys.exit("%s: no scan in the last 3 days" % house)
     newest = lst[-1]
     book = {item: market.levels(r) for item, r in newest["items"].items()}
     hid = auctions.house_of(house)
-    dem, covered = auctions.demand(hid, HOURS) if hid else ({}, 0.0)
+    dem, covered = auctions.demand(hid, HOURS, now=as_of) if hid else ({}, 0.0)
     shops = vendors()
     cut = market.CUT.get(house, 0.05)
     return [row_of(c, book, dem, covered, shops, trainers, cut) for c in recipes.crafts().values()], newest, covered
@@ -219,14 +219,15 @@ def main(argv):
         else:
             args.append(a)
     house = (args[0] if args else game.house()).capitalize()
-    table, newest, covered = rows(house)
+    as_of = market.now()
+    table, newest, covered = rows(house, as_of)
     if "known" in flags:
         who, have = known([r["spell"] for r in table if not r["used"]], {r["used"] for r in table if r["used"]})
         print("in game: " + who)
         for r in table:
             r["known"] = int(("i" + r["used"] if r["used"] else r["spell"]) in have)
     print("%s: newest scan %.1f h old; demand from %.1f h of Blizzard's snapshot pairs (the last %d h); cut %d%%"
-          % (house, (time.time() - newest["taken"]) / 3600, covered, HOURS, round(market.CUT.get(house, 0.05) * 100)))
+          % (house, (as_of - newest["taken"]) / 3600, covered, HOURS, round(market.CUT.get(house, 0.05) * 100)))
     print("Historical replacement costs. Projected margins assume all output sells, before deposit losses.")
     if "stdout" not in flags:
         path = os.path.join(os.path.dirname(market.MARKET), "crafts-%s-%d.tsv" % (house.lower(), newest["taken"]))

@@ -1665,6 +1665,10 @@ local q = BROWSES[#BROWSES]
 out.house_asked = #BROWSES - asked0 == 1 and ASKED(q) or "none"
 -- a slot's ask: its inventory type; a chest's takes the robe's too, and a robe is shelved as a chest
 local B = WC.AuctionBuy
+do
+	local rungs, bids = B.FromScan("1,200,3,1;3,0,3,2;2,0,3,1", nil, "1")
+	assert(#rungs == 1 and rungs[1].each == 200 and bids == 2)
+end
 out.slot_asked = ASKED({ filters = B.Filters({ class = 4, sub = 2, slot = "INVTYPE_FINGER" }, Enum.InventoryType) })
 out.chest_asked = ASKED({ filters = B.Filters({ class = 4, sub = 2, slot = B.SlotKey("INVTYPE_ROBE") }, Enum.InventoryType) })
 out.front_asked = tostring(B.Filters({}, Enum.InventoryType))
@@ -1683,6 +1687,13 @@ BROWSED[2318] = { up = 2, low = 98, at = 1 }
 for _, fn in ipairs(BUS.AH_BROWSED or {}) do fn() end
 assert(WC.AuctionBuying.cat.items[2318].low == 98, "second browse in the same second ignored")
 BROWSED[5555], BROWSED[2318] = nil, nil
+for _, event in ipairs({"AUCTION_HOUSE_CLOSED", "AUCTION_HOUSE_SHOW"}) do
+	for _, r in ipairs(REGIONS) do
+		if r.events and r.events[event] then r.scripts.OnEvent(r, event) end
+	end
+	local items = WC.AuctionBuying.cat.items
+	assert(items[2318].low == 100 and not items[5555], "visit leaked into the snapshot")
+end
 tool:Home()
 -- the mailbox's doors: away Inbox opens to read (normal stop), Send can do nothing (dim, no go);
 -- at a mailbox both are normal stops

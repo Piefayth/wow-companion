@@ -69,10 +69,10 @@ local function listed(price, open)
 end
 
 -- Explain the first failed test at the price the player actually entered.
-local function whyNot(e, verdict, reason)
-	if e.worth and verdict ~= "auction" then
-		local title = (E.TITLE[verdict] or verdict):lower()
-		return title, type(reason) == "string" and { { text = reason } } or {}
+local function whyNot(e)
+	if e.worth then
+		local title = (E.TITLE[e.verdict] or e.verdict):lower()
+		return title, type(e.reason) == "string" and { { text = e.reason } } or {}
 	end
 	local r = E.Rule()
 	local net = WC.House.Pays(asking[e.key] or e.p, E.House())
@@ -110,8 +110,8 @@ function WC.AuctionPlan()
 			-- the house judges an item only while it is open: away, every unbound item counts
 			local ok, valid = true, true
 			if loc and open then ok, valid = pcall(C_AuctionHouse.IsSellItemValid, loc, false) end
-			local v, reason
-			if loc then v, reason = E.Verdict(bag, slot) end
+			local v, reason, candidate
+			if loc then v, reason, candidate = E.Classify(bag, slot) end
 			if loc and ok and valid and not info.isLocked and E.Eligible(v) then
 				local key = price.kind(info.hyperlink)
 				local e = key and byKey[key]
@@ -126,7 +126,7 @@ function WC.AuctionPlan()
 						q = info.stackCount, copies = 1, p = p and math.floor(p) or nil, v = price.vendor(info.itemID),
 						-- the house knows only while it is open: away, an item counts as a commodity
 						commodity = not (got and status == Enum.ItemCommodityStatus.Item),
-						verdict = { v, reason } }
+						verdict = v, reason = reason, candidate = candidate ~= nil }
 					byKey[key] = e
 					plan[#plan + 1] = e
 				end
@@ -134,8 +134,6 @@ function WC.AuctionPlan()
 		end
 	end
 	for _, e in ipairs(plan) do
-		local verdict, reason = e.verdict[1], e.verdict[2]
-		e.verdict = verdict
 		local loc = ItemLocation:CreateFromBagAndSlot(e.bag, e.slot)
 		e.max = e.commodity and e.q or 1
 		if open then
@@ -155,6 +153,7 @@ function WC.AuctionPlan()
 		else e.length = E.Rule().length end
 		if open then e.deposit = depositFor(e.length) end
 		e.worth = each ~= nil and e.v ~= nil and E.Worth(each, e.v, e.q)
+		if e.candidate and e.worth then e.verdict = "auction" end
 		e.up = not e.commodity and (up[e.key] or up[e.id]) or nil
 		if e.max < 1 then e.blocked = "no stock"
 		elseif open and not e.commodity and not complete then e.blocked = "reading listings"
@@ -169,8 +168,8 @@ function WC.AuctionPlan()
 			e.why = e.blocked
 		elseif not each then
 			e.why, e.unpriced = "no price", true
-		elseif not e.worth or verdict ~= "auction" and not asking[e.key] then
-			e.why, e.whyLines = whyNot(e, verdict, reason)
+		elseif not e.worth or e.verdict ~= "auction" and not asking[e.key] then
+			e.why, e.whyLines = whyNot(e)
 		else
 			e.post = true
 		end

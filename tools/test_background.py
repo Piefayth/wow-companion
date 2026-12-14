@@ -81,8 +81,10 @@ FIGHT = false
 SLICED = true
 for _ = 1, 3 do frame() end
 local worked, drawn, frames, worst = 0, 0, 100, 0
+local retire
 local function long() drawn = drawn + 1 for _ = 1, 40 do debugprofilestop() end end -- 4 ms
 local function job(stop)
+	if retire then return true end
 	local did = false
 	while debugprofilestop() < stop do did = true end
 	if did then worked = worked + 1 end
@@ -116,19 +118,20 @@ FIGHT=true; frame(); FIGHT=false
 assert(#seq==0 and worked==before)
 frame(); assert(#seq==1 and worked==before and WC.SLICE==3)
 frame(); assert(#seq==1 and worked==before+1 and PROBLEMS[#PROBLEMS]:match("bad direction"))
--- A queued job asked for again with direction moves to the slice's first use as the next frame begins,
--- and back when asked for without
-local late, steady, stop = 0, 0, false
-local function lateJob(s) late = late + 1; CLOCK = s; return stop end
-local function steadyJob() steady = steady + 1; return stop end
+retire=true; frame()
+-- Urgent work starts first but leaves the ordinary queue its reserved turn.
+local order, stop = {}, false
+local function lateJob(s) order[#order+1]="urgent"; CLOCK = s; return stop end
+local function steadyJob() order[#order+1]="ordinary"; return stop end
 WC.Background(steadyJob)
 WC.Background(lateJob)
 WC.Background(lateJob, nil, true)
 frame(); frame()
-assert(late == 2 and steady == 0, "the job the player waits on had the slice first")
+assert(table.concat(order,",")=="urgent,ordinary,urgent,ordinary",table.concat(order,","))
 WC.Background(lateJob)
+order={}
 frame(); frame()
-assert(late == 3 and steady >= 1, "back among the others, they take turns")
+assert(table.concat(order,",")=="urgent,ordinary,urgent",table.concat(order,","))
 stop = true
 frame(); frame()
 return out

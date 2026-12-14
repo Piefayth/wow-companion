@@ -33,13 +33,12 @@
 --   WC.Errands.Get(id) -> the errand with that id, done or not | nil
 --   WC.Errands.Plan(name) -> all its errands, done ones too, in step order
 --   WC.Errands.Where(errand) -> { map, x, y, name } | nil: the spot the route picked
---     (`e.at`), else the nearest of its spots (nil: none found yet)
+--     for this character, else the nearest of its spots (nil: none found yet)
 --   WC.Errands.Spots(errand) -> every spot it can be done at
 --   WC.Errands.Aim(errand) -> true | nil, why: the arrow on it; a plan's step makes the
 --     arrow follow the plan, on to its next open step as each one completes
 --   WC.Errands.Route(plan, quiet?, request?) -> true | nil, why. A request supplies
---     refusal() and finish(why) for the asynchronous solve. Stops ordered fastest by
---     Polestar's travel times, each after what it needs, again after each step (Route.lua)
+--     refusal() and finish(why) for the asynchronous solve. Arrow prices each leg after its prerequisites.
 --   WC.Errands.Remove(idOrText) -> true | nil, why
 --   WC.Errands.Edit(idOrText, { text=, note=, place=, due= }) -> true | nil, why  (done stays)
 --   WC.Errands.List() -> open errands, newest first
@@ -436,43 +435,20 @@ local function tell(event)
 	return looking
 end
 
--- where each errand can be done: a point is itself; an NPC or object at any of
--- its places; an item sold (`sells`) at any place of any seller of the player's
--- faction or neutral (every shop a read of ours or of other players' holds it: the
--- Compendium's); a nearest service the nearest one. The route picks among them
--- (`e.at`, Route.lua); until it has, an errand is at the nearest, looked up as the
--- player moves (at login, on entering a zone, while not found yet)
-local found = WC.Kept("Errands/Found")
-local function nearestOf(list)
-	local best, bestYards
-	for _, s in ipairs(list) do
-		local y = yardsTo(s)
-		if not best or (y and (not bestYards or y < bestYards)) then best, bestYards = s, y end
-	end
-	return best
-end
-local function resolve(e)
-	local spots,pending = E.Spots(e)
-	if pending then found[e.id]=false; return end
-	local current = e.at
-	e.at = nil
-	for _,s in ipairs(spots) do
-		if current and current.stop == s.stop then e.at = s end
-	end
-	found[e.id] = e.place and e.place.sells and nearestOf(spots) or spots[1]
-end
-function E.Where(e)
-	local p = e.place
-	if not p then return nil end
-	if found[e.id]==false then return nil,true end
-	if e.at then return e.at end
-	if p.nearest or p.npc or p.object or p.sells then return found[e.id] end
-	return p
-end
-
--- distance and travel time, to decide by: straight-line yards (nav.world/here), travel
--- time from nav.travel. Measured every few seconds; never part of the route itself.
 local measured = WC.Kept("Errands/Measured")
+local function forget(e)
+	E.Forget(e.id)
+	measured[e.id] = nil
+end
+local function invalidate(e)
+	if not e.plan then return end
+	if e.everyone then
+		for _,s in pairs(WowCompanionErrandsDB) do
+			if type(s)=="table" and s.routes then s.routes[e.plan]=nil end
+		end
+	else E.SaveRoute(e.plan,nil) end
+end
+-- A measurement belongs to one normalized destination.
 local function measure(full)
 	local nav = WC.Use("nav")
 	if not (nav and nav.here and nav.world) then return end
@@ -480,9 +456,14 @@ local function measure(full)
 	for _, e in ipairs(E.List()) do
 		if full and e.place then
 			local old = E.Where(e)
-			resolve(e)
+			local _,changed = E.Resolve(e)
+			local routing
+			if changed and e.plan and E.RouteRecord(e.plan) then
+				E.SaveRoute(e.plan,nil)
+				routing=E.RouteChanged(e.plan)
+			end
 			local new,pending = E.Where(e)
-			if not pending and WC.Aim.Holds("errands",e.id) and (not new or not old or new.stop ~= old.stop) then
+			if not routing and not pending and WC.Aim.Holds("errands",e.id) and (not new or not old or new.stop ~= old.stop) then
 				if new then E.Aim(e,true) else WC.Aim.Hold("errands",e.id) end
 			end
 		end
@@ -492,11 +473,11 @@ local function measure(full)
 			if not m.p or m.p.stop ~= p.stop then m = {} end
 			m.p = p
 			measured[e.id] = m
-			m.continent, m.north, m.west = nav.world(p.map, p.x, p.y)
+			if p.world then m.continent, m.north, m.west = p.world.c, p.world.x, p.world.y
+			else m.continent, m.north, m.west = nav.world(p.map, p.x, p.y) end
 			m.yards = WC.YardsBetween(hc, ha, hb, m.continent, m.north, m.west)
 			if full then
-				-- Polestar plans the trip in the background and answers "busy" until
-				-- it has: ask again in 3 s while there is no answer, every 20 s after
+				-- Retry while travel time is pending.
 				local wait = m.eta and 20 or 3
 				if nav.travel and not InCombatLockdown() and (not m.etaAt or GetTime() - m.etaAt > wait) then
 					m.eta, m.etaAt = nav.travel(nil, nil, nil, p.map, p.x, p.y, nil, p), GetTime()
@@ -511,9 +492,19 @@ E.C_PLACE, E.C_TIME = "|cff8fc8ff", "|cffffd27a"
 function E.MinutesText(seconds) return ("%d min"):format(math.max(1, math.floor(seconds / 60 + 0.5))) end
 E.SkillRank, E.ZoneName = skillRank, zoneName
 
--- a plan's errands first, in step order; plans each after the plans they wait on
--- (`after`), else in the order their first errand was made (ids, since plans added
--- in one second tie on time); then the rest newest first
+-- Completed history precedes the open itinerary. Authored ordinals never change.
+local function stepOrder()
+	local positions={}
+	for _,route in pairs(store().routes or {}) do
+		for i,id in ipairs(route.sequence) do positions[id]=i end
+	end
+	return function(a,b)
+		if a.doneAt~=b.doneAt then return (a.doneAt or math.huge)<(b.doneAt or math.huge) end
+		local x,y=positions[a.id] or a.step or 0,positions[b.id] or b.step or 0
+		if x==y then return a.id<b.id end
+		return x<y
+	end
+end
 function E.List()
 	local out, planAt, waits = {}, {}, {}
 	for _, e in ipairs(all()) do
@@ -537,11 +528,12 @@ function E.List()
 	end
 	for plan in pairs(planAt) do placeOf(plan, { [plan] = true }) end
 	for plan, r in pairs(rank) do planAt[plan] = r end
+	local before=stepOrder()
 	table.sort(out, function(a, b)
 		if (a.plan ~= nil) ~= (b.plan ~= nil) then return a.plan ~= nil end
 		if a.plan and b.plan then
 			if a.plan ~= b.plan then return planAt[a.plan] < planAt[b.plan] end
-			return (a.step or 0) < (b.step or 0)
+			return before(a,b)
 		end
 		return a.added > b.added
 	end)
@@ -552,7 +544,7 @@ function E.Plan(name)
 	for _, e in ipairs(all()) do
 		if e.plan == name then steps[#steps + 1] = e end
 	end
-	table.sort(steps, function(a, b) return (a.step or 0) < (b.step or 0) end)
+	table.sort(steps, stepOrder())
 	return steps
 end
 -- "Step 3 of 11": where an errand stands in its plan
@@ -641,11 +633,6 @@ local function checkDue(due)
 		return "due needs { from = time(), to = a later time() }"
 	end
 end
-local function planChanged(e)
-	if e.plan and WC.Aim.Holds("route", e.plan) then E.ResumeRoute(e.plan) end
-	E.Changed()
-end
-
 function E.Add(e)
 	if type(e) ~= "table" or type(e.text) ~= "string" or e.text == "" then return nil, "an errand needs text" end
 	if e.press ~= nil then return nil, "an errand makes its own press; give its terms" end
@@ -662,16 +649,21 @@ function E.Add(e)
 		plan = e.plan, step = e.step, after = e.after, needs = e.needs, due = e.due,
 		everyone = e.everyone and true or nil }
 	list[#list + 1] = item
-	resolve(item)
-	planChanged(item)
+	invalidate(item)
+	E.Resolve(item)
+	E.RouteChanged(item.plan)
+	E.Changed()
 	return item.id
 end
 function E.Remove(what)
 	local list, i = find(what)
 	if not list then return nil, "no errand like " .. tostring(what) end
 	local e = table.remove(list, i)
+	forget(e)
+	invalidate(e)
 	if WC.Aim.Holds("errands", e.id) then WC.Aim.Release("errands") end
-	planChanged(e)
+	E.RouteChanged(e.plan)
+	E.Changed()
 	return true
 end
 function E.Edit(what, fields)
@@ -680,15 +672,19 @@ function E.Edit(what, fields)
 	if type(fields) ~= "table" then return nil, "nothing to change" end
 	local why = checkPlace(fields.place) or checkDue(fields.due)
 	if why then return nil, why end
+	if fields.text or fields.place then invalidate(e) end
 	if fields.text then e.text = fields.text end
 	if fields.due ~= nil then e.due = fields.due or nil end
 	if fields.note then e.note = fields.note end
 	if fields.place then
-		e.place, e.at, found[e.id] = fields.place, nil, nil
-		resolve(e)
+		e.place = fields.place
+		forget(e)
+		if not e.doneAt then E.Resolve(e) end
 	end
-	if WC.Aim.Holds("errands", e.id) then E.Aim(e, true) end
-	planChanged(e)
+	if fields.place or fields.text then
+		if not E.RouteChanged(e.plan) and WC.Aim.Holds("errands", e.id) then E.Aim(e, true) end
+	end
+	E.Changed()
 	return true
 end
 
@@ -696,11 +692,11 @@ end
 WC.Aim.RestoreWith("errands", function(id)
 	local e = E.Get(id)
 	if not e or e.doneAt then return WC.Aim.Release("errands") end
-	resolve(e)
+	E.Resolve(e)
 	E.Aim(e, true)
 end)
 WC.Aim.OnChange(function(owner, _, previous)
-	if owner == "errands" or previous == "errands" or owner == "route" or previous == "route" then
+	if owner == "errands" or previous == "errands" then
 		WC.Send("ERRANDS_CHANGED")
 	end
 end)
@@ -708,23 +704,13 @@ end)
 function E.Following()
 	local id = WC.Aim.Key("errands")
 	local e = id and E.Get(id)
-	return e and e.plan or WC.Aim.Key("route")
+	return e and e.plan
 end
 
--- the followed plan's next open step after the one just done, else its first open one
-local function followOn(plan, after)
-	local first, next
-	for _, e in ipairs(E.Plan(plan)) do
-		if not e.doneAt and E.Where(e) then
-			first = first or e
-			if not next and (e.step or 0) > after then next = e end
-		end
-	end
-	local e = next or first
-	if e then E.Aim(e) else WC.Aim.Release("errands") end
-end
 -- completing ---------------------------------------------------------------------------
 local function finish(e)
+	forget(e)
+	invalidate(e)
 	e.doneAt, e.failed = time(), nil
 	WC.Say("Errand done: " .. e.text)
 end
@@ -736,12 +722,16 @@ local function sweep()
 			finish(e)
 			changed = true
 			aimedDone = aimedDone or e.id == aimed
-			if e.plan and e.plan == plan then followed = math.max(followed or 0, e.step or 0) end
+			if e.plan and e.plan == plan then followed = true end
 		end
 	end
 	-- a routed plan is ordered again from here (Route.lua), which aims its first stop
 	if followed then
-		if E.Routed(plan) then E.ResumeRoute(plan) else followOn(plan, followed) end
+		if E.Routed(plan) then E.ResumeRoute(plan)
+		else
+			local nextStep=E.CurrentStep(plan,true)
+			if nextStep then E.Aim(nextStep) else WC.Aim.Release("errands") end
+		end
 	elseif aimedDone then
 		WC.Aim.Release("errands")
 	end
@@ -756,6 +746,8 @@ local function dropMacroTerms()
 			local stale = e.press
 				or d.posted and not (num(d.posted.each) and num(d.posted.length))
 			if stale and not e.doneAt then
+				forget(e)
+				invalidate(e)
 				table.remove(list, i)
 				WC.Say(("Errand dropped, its terms were a macro's (add it again): %s"):format(e.text))
 			end
@@ -776,7 +768,7 @@ WC.KeptEvents("Errands/Watch", events, function(_, event)
 		if event == "PLAYER_LOGIN" then dropMacroTerms() end
 		tell(event)
 		if event == "ZONE_CHANGED_NEW_AREA" or event == "PLAYER_LOGIN" then
-			for _, e in ipairs(E.List()) do resolve(e) end
+			for _, e in ipairs(E.List()) do E.Resolve(e) end
 		end
 		local changed = sweep()
 		if changed or event == "PLAYER_LOGIN" or event == "BAG_UPDATE_DELAYED" or event:find("^ZONE_CHANGED") then
@@ -792,7 +784,10 @@ WC.KeptUpdate("Errands/Watch", function(_, dt)
 	measureAt, fullAt = measureAt + dt, fullAt + dt
 	if measureAt >= 3 and WowCompanionErrandsDB then
 		local owed = false
-		for _, m in pairs(measured) do if m.yards and not m.eta then owed = true end end
+		local nav=WC.Use("nav")
+		if nav and nav.travel then
+			for _, m in pairs(measured) do if m.yards and not m.eta then owed = true break end end
+		end
 		local full = fullAt >= (owed and 3 or 10)
 		measureAt = 0
 		if full then fullAt = 0 end

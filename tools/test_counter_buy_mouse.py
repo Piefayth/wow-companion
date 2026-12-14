@@ -35,7 +35,7 @@ def main():
         local t={Later=function() end,Draw=function() end,Form=function(_,key,title,fields) D=fields end,
             ShowChart=function() end,Lines=function() end,LinesFit=function() return 10 end,chart={Plot=function() end}}
         local X=WC.AuctionBuying
-        LOOK={id=9999,full=true,rows={{auctionID=1,link="123",each=200,minBid=50},{auctionID=2,link="124",each=200,minBid=50}}}
+        LOOK={id=9999,full=true,rows={{auctionID=1,link="123",each=200,units=1,minBid=50},{auctionID=2,link="124",each=200,units=1,minBid=50}}}
         local item=X.BuyPlace(9999)
         function t:Top() return item end
         local rows=item.items(t)
@@ -72,7 +72,7 @@ def main():
         CALL=nil; table.remove(LOOK.rows,2); buy.action.fn(); assert(not CALL)
         local mybid=X.ListingOrder(9999,1)
         local same=mybid.buy(LOOK.rows[1]); LOOK.rows[1].each=201; same.fn(); assert(not CALL)
-        LOOK={id=4234,commodity=true,rows={{each=20,units=4},{each=20,units=1,mine=true}}}
+        LOOK={id=4234,full=true,commodity=true,rows={{each=20,units=4},{each=20,units=1,mine=true}}}
         local stack=X.BuyPlace(4234)
         t.ShowChart=function() end; t.Lines=function() end; t.LinesFit=function() return 10 end; t.chart={Plot=function() end}
         local function draw()

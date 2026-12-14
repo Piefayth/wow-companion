@@ -1,13 +1,5 @@
-"""Where players arrive on a map, from the client's own tables: the walks' starting places, and every travel place
-packed offline for the planner's component pre-check.
-
-    seeds(map id) -> [(x, y, z)]   world yards: every flight master's and transport's node of the
-                                   map (TaxiNodes). Graveyards are the server's (the client of
-                                   this build has no WorldSafeLocs table): not here.
-    travel(map id) -> [(id, x, y, z)]  every fixed travel place on map_id (flight masters "n<id>",
-                                   transport docks "t<id>.<stop>", dungeon entrances "in<map>",
-                                   lifts "l<id>.<stop>") read from TravelData.lua and Travel.lua.
-"""
+"""TaxiNodes seed directed reach. Fixed service contacts come from the shipped Lua walker."""
+from pathlib import Path
 import os
 import sys
 
@@ -27,15 +19,25 @@ def seeds(map_id):
     return out
 
 
-def travel(map_id):
-    """Fixed travel places on map_id as (id, x, y, z or None), read from TravelData.lua and Travel.lua."""
+def walker(root=None):
+    """Load service controls before Walk builds its survey index."""
     lua = luagame.runtime()
     lua.execute("WC = {}")
-    tdir = os.path.join(ROOT, "addon", "WowCompanion_Travel")
-    for name in ("TravelData.lua", "Travel.lua"):
-        with open(os.path.join(tdir, name), encoding="utf-8") as fh:
-            lua.execute(fh.read())
-    D = lua.globals().WC.Travel.Data
+    tdir = Path(ROOT, "addon", "WowCompanion_Travel")
+    for name in ("TravelData", "Travel", "Walk"):
+        lua.execute((tdir / (name + ".lua")).read_bytes())
+    game = lua.globals().WC.Travel.Game
+    lua.execute("WC.Travel.Game.Inflate = function(s) return PY_DECOMPRESS(PY_B64DEC(s), 1) end")
+    if root is not None:
+        def load(name):
+            lua.execute(Path(root, name, "Tiles.lua").read_bytes())
+            return True
+        game.AddOnExists = lambda name: Path(root, name, "Tiles.lua").is_file()
+        game.LoadAddOn = load
+    return lua
+
+
+def travel(D, map_id):
     out = []
     if D.nodes:
         for n, e in sorted(D.nodes.items()):
@@ -48,10 +50,6 @@ def travel(map_id):
                     s = tr.docks[k]
                     if int(s.c) == map_id:
                         out.append(("t%d.%d" % (int(tid), k), float(s.x), float(s.y), float(s.z) if s.z is not None else None))
-    if D.entrances:
-        for m, e in sorted(D.entrances.items()):
-            if int(e.c) == map_id:
-                out.append(("in%d" % int(m), float(e.x), float(e.y), float(e.z) if e.z is not None else None))
     if D.liftLinks:
         for lid, lf in sorted(D.liftLinks.items()):
             if lf.stops:
@@ -60,3 +58,22 @@ def travel(map_id):
                     if int(s.c) == map_id:
                         out.append(("l%d.%d" % (int(lid), k), float(s.x), float(s.y), float(s.z) if s.z is not None else None))
     return out
+
+
+def contacts(lua, map_id):
+    """Resolve unindexed final tile bytes. All polygons at a valid contact share a component."""
+    T = lua.globals().WC.Travel
+    assert T.Maps[map_id].places is None
+    locate = lua.eval("""function(c,x,y,z)
+        local T, hold = WC.Travel, {}
+        while not T.Load(c,x,y,hold) do end
+        local at, why = T.Locate(c,x,y,z)
+        if at then return hold[c*4096 + at.a].pc[at.p] end
+        assert(why == "nowhere" or why == "floors", why)
+        return nil
+    end""")
+    result = {}
+    for pid, x, y, z in travel(T.Data, map_id):
+        component = locate(map_id, x, y, z)
+        result[pid] = (x, y, z, [] if component is None else [component])
+    return result

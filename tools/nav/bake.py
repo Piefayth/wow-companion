@@ -4,7 +4,7 @@
 
 Reads the game's files (casc.py, geometry.py), feeds them to rcbake (rcbake.cpp: upstream Recast, vendored in
 tools/nav/recast at a pinned commit, and our three additions: sunk ground, step-over, drops) and keeps each
-ADT's Recast tiles in <checkout>/target/nav/<client build>/<map>-<settings>/<tx>_<ty>.npz (on the checkout's
+ADT's mesh in <checkout>/target/nav/<client build>/<map>-<settings>/<tx>_<ty>.npz (on the checkout's
 drive, never the system drive: a continent's bake is about 300 MB). A tile already baked is skipped. rcbake.exe
 is built here with MSVC (vswhere finds it) into <checkout>/target/nav, whenever it is older than its sources.
 
@@ -60,9 +60,7 @@ MAX_ERR = 1.3         # contour simplification, voxels
 MAX_EDGE = 28.0       # yards, wall and area edges
 NVP = 6               # vertices a polygon
 MERGE = 400           # cells: regions smaller merge into a neighbour (minRegionArea 0: none is dropped)
-# Recast tiles an ADT a side (TILES * TILE_CELLS = 1024 cells, the ADT)
-TILES = int(os.environ.get("WC_BAKE_TILES", "1"))
-TILE_CELLS = 1024 // TILES
+TILE_CELLS = 1024  # one complete ADT
 # Drop takeoffs: an open edge cut into pieces of at most half this (rcbake.cpp). Proposed, for the player's approval.
 SPACING = 5.0
 # rcbake.cpp walks a takeoff out up to WALK_OUT cells and starts it ceil(MAX_ERR) behind its edge
@@ -81,7 +79,7 @@ _state = {}
 
 def settings(storage):
     """Bind cached meshes to the installed content, reader, geometry and compiler inputs."""
-    h = hashlib.sha256(repr((SLOPE, HEIGHT, STEP, SWIM, DROP, RADIUS, CS, CH, MAX_ERR, MAX_EDGE, NVP, MERGE, TILES,
+    h = hashlib.sha256(repr((SLOPE, HEIGHT, STEP, SWIM, DROP, RADIUS, CS, CH, MAX_ERR, MAX_EDGE, NVP, MERGE, TILE_CELLS,
                              SPACING, BORDER, PAD)).encode())
     h.update(storage.input_key)
     for f in [__file__, geometry.__file__, casc.__file__, *SOURCES]:
@@ -326,7 +324,7 @@ def write_in(path, tris, area, liq, kind, floor, x0, y0):
         f.write(b"RCB2")
         # Recast's X is world y, Z world x: the ADT's least corner there
         f.write(struct.pack("<12f", CS, CH, HEIGHT, STEP, RADIUS, MAX_ERR, MAX_EDGE, SWIM, DROP, SLOPE, y0, x0))
-        f.write(struct.pack("<6i", TILE_CELLS, BORDER, NVP, MERGE, TILES, round(SPACING / CS)))
+        f.write(struct.pack("<6i", TILE_CELLS, BORDER, NVP, MERGE, 1, round(SPACING / CS)))
         t = rc(tris).astype(np.float32)
         f.write(struct.pack("<i", len(t)) + t.tobytes() + area.astype(np.uint8).tobytes())
         lq = rc(liq).astype(np.float32)
@@ -360,8 +358,7 @@ def read_out(path):
 
 
 def run(tris, area, liq, kind, floor, x0, y0):
-    """rcbake on one ADT's inputs (inputs()' shape; a test's own scene too): its Recast tiles (read_out's records,
-    a tile's bands merged)."""
+    """Bake one complete ADT, merging its height bands."""
     exe = compiler()
     tmp = os.path.join(TARGET, "tmp")
     os.makedirs(tmp, exist_ok=True)
@@ -376,10 +373,10 @@ def run(tris, area, liq, kind, floor, x0, y0):
             sys.stderr.write("".join("%s (ADT at %.0f, %.0f)\n" % (line, x0, y0) for line in ours))
         if done.returncode:
             raise RuntimeError("rcbake failed (%d) on the ADT at %.0f, %.0f" % (done.returncode, x0, y0))
-        tiles = {}
-        for r in read_out(fout):
-            tiles.setdefault((r["iz"], r["ix"]), []).append(r)
-        return [merged(tiles[k]) for k in sorted(tiles)]
+        bands = read_out(fout)
+        if not bands or any(b["ix"] or b["iz"] for b in bands):
+            raise ValueError("expected one complete ADT at (0, 0)")
+        return merged(bands)
     finally:
         for f in (fin, fout):
             if os.path.exists(f):
@@ -425,29 +422,25 @@ def path(map_id, tx, ty):
 
 
 def bake(map_id, tx, ty, force=False):
-    """The ADT's Recast tiles (read_out's), baked or from the cache; None where the map has no such ADT."""
+    """The ADT's mesh (read_out's), baked or from the cache; None where the map has no such ADT."""
     out = path(map_id, tx, ty)
     if os.path.exists(out) and not force:
         return load(out)
     _, tiles = setup(map_id)
     if (tx, ty) not in tiles:
         return None
-    subs = run(*inputs(map_id, tx, ty))
+    adt = run(*inputs(map_id, tx, ty))
     os.makedirs(os.path.dirname(out), exist_ok=True)
-    flat = {}
-    for s in subs:
-        for k, v in s.items():
-            flat["%d_%d_%s" % (s["ix"], s["iz"], k)] = v
-    np.savez(out + ".part.npz", **flat)
+    np.savez(out + ".part.npz", **adt)
     os.replace(out + ".part.npz", out)
-    return subs
+    return adt
 
 
 def load(p):
     with np.load(p) as z:
-        keys = sorted({tuple(map(int, k.split("_")[:2])) for k in z.files})
-        return [dict(ix=ix, iz=iz, **{k: z["%d_%d_%s" % (ix, iz, k)] for k in ("bmin", "verts", "polys", "areas", "links")})
-                for iz, ix in sorted((iz, ix) for ix, iz in keys)]
+        if set(z.files) != {"ix", "iz", "bmin", "verts", "polys", "areas", "links"} or z["ix"] or z["iz"]:
+            raise ValueError(f"{p}: expected one complete ADT at (0, 0)")
+        return dict(z)
 
 
 def _one(job):
@@ -455,8 +448,10 @@ def _one(job):
     import time
     map_id, tx, ty, force = job
     t0 = time.time()
-    subs = bake(map_id, tx, ty, force)
-    return tx, ty, time.time() - t0, sum(len(s["polys"]) for s in subs or ()), sum(len(s["links"]) for s in subs or ())
+    adt = bake(map_id, tx, ty, force)
+    if adt is None:
+        return tx, ty, time.time() - t0, 0, 0
+    return tx, ty, time.time() - t0, len(adt["polys"]), len(adt["links"])
 
 
 def main(argv):
