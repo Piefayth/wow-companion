@@ -130,6 +130,7 @@ def main():
         m = len(pts)
         walk = [[math.dist(p[1:], q[1:]) / WALK * detour(p, q) if p != q else 0.0 for q in pts] for p in pts]
         fly = [[None] * m for _ in range(m)]
+        ground = [[None] * m for _ in range(m)]
         knowsT = lua.eval("function(set) return function(n) return set[n] == true end end")(lua.table_from({n: True for n in known}))
         for i in range(2, m):
             if names[i] is None:
@@ -142,23 +143,29 @@ def main():
                 if f and f.seconds:
                     fly[i][j] = float(f.seconds)
         for u, v, sec in ground_edges:
-            if fly[u][v] is None or sec < fly[u][v]:
-                fly[u][v] = sec
-        # Dijkstra's over (place, come to on foot): a walk only from the start or a place flown to
-        best = {(0, False): 0.0}
-        heap = [(0.0, 0, False)]
+            if ground[u][v] is None or sec < ground[u][v]:
+                ground[u][v] = sec
+        # Dijkstra's over (place, last kind): no walk after walk, and no flight after flight
+        # (a chained flight is one continuous flight in FlightsFrom, never two tickets).
+        best = {(0, "start"): 0.0}
+        heap = [(0.0, 0, "start")]
         while heap:
-            t, i, foot = heapq.heappop(heap)
-            if t > best[(i, foot)]:
+            t, i, prev_kind = heapq.heappop(heap)
+            if t > best[(i, prev_kind)]:
                 continue
             for j in range(m):
                 if j == i:
                     continue
-                for to, cost in (((j, True), None if foot else walk[i][j]), ((j, False), fly[i][j])):
+                edges = (
+                    ((j, "walk"), None if prev_kind == "walk" else walk[i][j]),
+                    ((j, "flight"), None if prev_kind == "flight" else fly[i][j]),
+                    ((j, "ground"), ground[i][j]),
+                )
+                for to, cost in edges:
                     if cost is not None and t + cost < best.get(to, math.inf):
                         best[to] = t + cost
                         heapq.heappush(heap, (t + cost, to[0], to[1]))
-        fastest = min(best.get((1, True), math.inf), best.get((1, False), math.inf))
+        fastest = min(best.get((1, kind), math.inf) for kind in ("walk", "flight", "ground"))
         before = g.walked
         legs = plan(place(*a), place(*b), known)
         walked += g.walked - before
@@ -177,6 +184,7 @@ def main():
                 start = (float(legs[i - 1].to.x), float(legs[i - 1].to.y)) if i else (a[1], a[2])
                 check("2 a walk's path not from its start to its end", p[0] == start and p[-1] == (float(l.to.x), float(l.to.y)))
             if l.kind == "flight":
+                check("2 consecutive flight legs", i == 0 or legs[i - 1].kind != "flight")
                 start = legs[i - 1].to.node if i else None
                 f = T.FlightsFrom(start, knowsT)[l.node]
                 check("2 a flight's hops not FlightsFrom's", f and list(f.hops.values()) == list(l.hops.values()))

@@ -1373,7 +1373,8 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 	if moved then aim.z,aim.ze,aim.height = nil,nil,nil end
 	if not known(falling) then return suspend() end
 	if falling or aim.falling then
-		aim.at,aim.z,aim.ze,aim.floorQuery,aim.height = nil,nil,nil,nil,nil
+		aim.z,aim.ze,aim.floorQuery,aim.height = nil,nil,nil,nil
+		if not falling or not aim.way then aim.at = nil end
 		if not aim.way then aim.search,aim.want = nil,true end
 		aim.falling = falling
 	end
@@ -1410,7 +1411,7 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 		return
 	end
 	hideTaxi()
-	if now and not aim.crossing or falling then return suspend() end
+	if now and not aim.crossing then return suspend() end
 	frame:SetAlpha(1)
 	if not WC.Travel and not now and not aim.retryWait then
 		local _,why=C_AddOns.LoadAddOn("WowCompanion_Travel")
@@ -1426,9 +1427,9 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 	restoreCharts(WC.Travel.Data.nodes)
 	-- (the speeds the game hides, it may in a fight: the plan's own, the last it read)
 	if not known(run, swim) then run, swim = aim.run, aim.swim end
-	local canRoute = not now and known(run,swim) and run>0 and swim>0
+	local canRoute = not now and not falling and known(run,swim) and run>0 and swim>0
 	local waiting = aim.none and aim.none == WC.Travel.NO_FOOTING
-	if not now then
+	if not now and not falling then
 		local sample = Harvest and Harvest.HeightSample
 		local prior, fresh = aim.at
 		if sample and aim.sample ~= sample then
@@ -1536,6 +1537,7 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 	local c, n, w = aim.cont, aim.north, aim.west
 	if to then
 		if to.walks == 0 then
+			if falling then return suspend() end
 			if to.legs[1].kind=="jump" and not sameJumps(aim.jumps,WC.Arrow.Jumps()) then
 				changed("cast availability")
 				needle.Rest(true)
@@ -1553,6 +1555,9 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 		local wet
 		n, w = nil, nil
 		if here and cont == c then hx,hy,left,wet,mapK = target(to,north,west,aim.at) end
+		if not hx and falling and here and cont == c and to.hx then
+			hx,hy,left,wet,mapK = to.hx,to.hy,to.left,to.wet,to.k
+		end
 		if hx then
 			n,w,kind = hx,hy,"corridor"
 			to.k,to.hx,to.hy,to.left,to.wet = mapK,hx,hy,left,wet

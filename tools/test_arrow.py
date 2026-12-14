@@ -1537,6 +1537,8 @@ def main():
     settle()
     if G.PLANS != p0:
         problems.append("10 a drop: falling, %d new plans" % (G.PLANS - p0))
+    if lua.globals().WC.ArrowFrame and lua.globals().WC.ArrowFrame.alpha == 0:
+        problems.append("10 a drop: jumping/falling hid active walking arrow")
     lua.execute("OFF_MESH = nil Player.falling = false")
     G.STEER_AT = 4
     G.Player.north = lx - 1

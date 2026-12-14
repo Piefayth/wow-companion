@@ -152,7 +152,7 @@ function T.FlightSeconds(from, hops)
 		yards = yards and not f.seconds and yards + f.yards or nil
 		if prev and not prev.seconds and not f.seconds then
 			-- the joint at `at`: the node's own point is not flown
-			local cut = dist(prev.penult, last(prev)) + dist(first(f), f.second) - dist(prev.penult, f.second)
+			local cut = math.max(0, dist(prev.penult, last(prev)) + dist(first(f), f.second) - dist(prev.penult, f.second))
 			seconds, yards = seconds - cut / D.speed, yards and yards - cut
 		end
 		prev, at = f, to

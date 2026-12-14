@@ -396,7 +396,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 						settled()
 						return true
 					end
-				elseif s == i or not done[i] then
+				elseif s == i or not done[i] or leg[i] and leg[i].kind == "flight" then
 					if s == i and not (s==1 and from.castOnly) then walks(i, t) end
 					if s == 1 then
 						for j, p in ipairs(places) do
@@ -407,9 +407,11 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 							end
 						end
 					end
-					flights(s, i, t)
-					rides(s, i, t)
-					links(s, i, t)
+					if not (leg[s] and leg[s].kind == "flight") then flights(s, i, t) end
+					if s == i or not done[i] then
+						rides(s, i, t)
+						links(s, i, t)
+					end
 				end
 			end
 		end
