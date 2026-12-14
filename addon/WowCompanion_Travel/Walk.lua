@@ -900,7 +900,7 @@ local function within(px, pz, dx, dz)
 	local qx, qz = px - dx * CELLS, pz - dz * CELLS
 	if qx >= -r and qx <= CELLS + r and qz >= -r and qz <= CELLS + r then return qx, qz end
 end
-local function transit(p) return p.node or p.transport or p.lift end
+local function transit(p) return p.node or p.transport or p.lift or p.passage end
 
 local function failedTile(A) return A == "fail" and "unreadable" or A == false and "nowhere" or "unread" end
 
@@ -3018,42 +3018,26 @@ end
 -- its drops worked out
 T.Mesh = { adt = adt, neighbours = neighbours, dropsOf = dropsOf }
 
--- A bare XY can intersect geometry no walk can reach (e.g. a detached roof).
--- Keep everything reachable from ANY baked travel seed, plus the actual start
--- and every possible landing on this map, including jumps and one-way drops.
--- Never rank floors by distance, height or cost. This is not an NPC observation.
-local function pinContact(J, places, src, surface, d, A, cand, pin)
-	local contact, level
-	local function include(p)
-		local _, h = holds(A, p, (pin.y - A.y0) / CS, (pin.x - A.x0) / CS)
-		if contact then return level == h and A.pc[contact] == A.pc[p] end
-		contact, level = p, h
-		return true
-	end
-	-- Two already accessible levels settle the question without loading any landings.
-	for _, p in ipairs(cand) do
-		if byte(d.fixed, A.pc[p] + 1) > 0 and not include(p) then return end
-	end
+-- Prefer contacts accessible without dropping. A start or jump can also
+-- put the player on a component outside the fixed travel network.
+local function pinContact(places, src, surface, d, A, cand, pin)
 	local extra = {}
-	local function seed(c)
-		if byte(d.fixed, c + 1) == 0 then extra[c] = true end
-	end
-	if places[1].c == pin.c then for c in pairs(src) do seed(c) end end
+	if places[1].c == pin.c then for c in pairs(src) do extra[c] = true end end
 	for i = 3, #places do
-		if places[i].c == pin.c then
-			local set, _, why, tile, possible = surface(places[i])
-			if why == "floors" then
-				for _, p in ipairs(possible) do seed(tile.pc[p]) end
-			elseif why then return
-			else for c in pairs(set) do seed(c) end end
-			J.pace()
+		local place = places[i]
+		if place.jump and place.c == pin.c then
+			local set = surface(place)
+			for c in pairs(set) do extra[c] = true end
 		end
 	end
-	local r = reaching(extra, NONE)
-	r.beyond = true
-	while not reachSome(d, r, NONE, J.more) do coroutine.yield() end
+	local contact, level
 	for _, p in ipairs(cand) do
-		if r.got[A.pc[p]] and not include(p) then return end
+		local c = A.pc[p]
+		if extra[c] or byte(d.fixed, c + 1) == 2 then
+			local _, h = holds(A, p, (pin.y - A.y0) / CS, (pin.x - A.x0) / CS)
+			if contact and (level ~= h or A.pc[contact] ~= c) then return end
+			contact, level = p, h
+		end
 	end
 	return contact
 end
@@ -3212,7 +3196,7 @@ function T.Approach(places, flights, memo, policy)
 		end
 		local function resolve(point)
 			if issue ~= "floors" or point.z or point.interaction then return point end
-			local p = pinContact(J, places, src, surface, d, tile, candidates, point)
+			local p = pinContact(places, src, surface, d, tile, candidates, point)
 			if not p then return point end
 			target[tile.pc[p]], issue = true, nil
 			return {c=point.c,x=point.x,y=point.y,visit=point.visit,radius=point.radius,

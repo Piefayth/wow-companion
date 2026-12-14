@@ -29,7 +29,7 @@ edge at most that from the ground's), at its nearest point. A landing must lie u
 polygon.
 
 Components: polygons joined by edges and seams. Reach, per component: WALK (2) a walk from a fixed place
-(places.seeds: the client's flight and transport nodes) gets there and back; DROP (1) only through drops; 0 not.
+(places.seeds: shipped flight, dock, lift and passage stops) gets there and back; DROP (1) only through drops; 0 not.
 """
 import math
 import os
@@ -664,9 +664,13 @@ def reach(M, n, points):
     seeds = set()
     for x, y, z in points:
         seeds.update(int(M.comp[g]) for g in locate(M, x, y, z))
+    return directed_reach(n, M.comp_drops, seeds)
+
+
+def directed_reach(n, drops, seeds):
     out = np.zeros(n, np.uint8)
     adj = {}
-    for a, b in M.comp_drops.tolist():
+    for a, b in drops.tolist():
         adj.setdefault(a, []).append(b)
     out[list(seeds)] = WALK
     queue = list(seeds)

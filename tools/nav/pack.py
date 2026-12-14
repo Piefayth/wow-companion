@@ -448,7 +448,17 @@ def fixed_contacts(map_id, tiles, head):
         rows[key] = blob
     lua.globals().WC.Travel.Maps[map_id] = lua.table_from(
         dict(head, parts=text(directory), tiles=rows), recursive=True)
-    return places.contacts(lua, map_id)
+    contacts = places.contacts(lua, map_id)
+    seeds = set()
+    for pid, (_, _, z, components) in contacts.items():
+        if z is None or not components:
+            raise ValueError(f"unresolved stop {pid} on map {map_id}")
+        seeds.update(components)
+    drops = np.frombuffer(read_blob(head["drops"]), np.uint8).reshape(2, 4, -1)
+    edges = drops.transpose(2, 0, 1).copy().view("<u4").reshape(-1, 2)
+    reach = mesh.directed_reach(len(read_blob(head["reach"])), edges, seeds)
+    head["reach"] = chunked(reach.tobytes())
+    head["places"] = contacts
 
 
 def pack(M, K=None, log=None, B=None):
@@ -556,7 +566,7 @@ def pack(M, K=None, log=None, B=None):
             "drops": chunked(planes(number[keep[:, 0]], 4) + planes(number[keep[:, 1]], 4)),
             "components": int(used.sum()), "polygons": int(M.offset[-1]), "marks": K}
     if M.map_id is not None:
-        head["places"] = fixed_contacts(M.map_id, out, head)
+        fixed_contacts(M.map_id, out, head)
     return out, head
 
 
@@ -707,8 +717,8 @@ def write(map_id, root, M=None, B=None):
     return names, total, head, len(tiles)
 
 
-def rechunk(map_id, root, chunk=CHUNK):
-    """Re-chunk blobs (CHUNK) and re-split part addons (FILE) from already-packed Map.lua + Tiles.lua."""
+def repack(map_id, root):
+    """Rebuild fixed contacts, reach and the partition from unchanged tile bytes."""
     import luagame
     main_path = os.path.join(root, addon(map_id), "Map.lua")
     with open(main_path, "r", encoding="ascii") as fh:
@@ -721,45 +731,23 @@ def rechunk(map_id, root, chunk=CHUNK):
         if name.startswith(addon(map_id) + "_"):
             with open(os.path.join(root, name, "Tiles.lua"), "r", encoding="ascii") as fh:
                 lua.execute(fh.read())
-    head = {"reach": chunked(read_blob(m.reach), chunk),
-            "drops": chunked(read_blob(m.drops), chunk),
-            "marks": int(m.marks)}
-    tiles = {}
-    for key, val in m.tiles.items():
-        k = int(key)
-        tiles[(k % 64, k // 64)] = chunked(read_blob(val), chunk)
-    head["places"] = fixed_contacts(map_id, tiles, head)
+    def blob(v):
+        return v if isinstance(v, str) else [v[i] for i in range(1, len(v) + 1)]
+
+    head = {"reach": blob(m.reach), "drops": blob(m.drops), "marks": int(m.marks)}
+    tiles = {(key % 64, key // 64): blob(v) for key, v in m.tiles.items()}
+    fixed_contacts(map_id, tiles, head)
     out = sources(map_id, tiles, head)
     names, total = _write_addons(map_id, root, out)
     return names, total, len(tiles)
 
 
-def repack_places(map_id, root):
-    """Update only Map.lua's places table from the already-packed tiles under root (no drop/bound recomputation)."""
-    main_path = os.path.join(root, addon(map_id), "Map.lua")
-    with open(main_path, "r", encoding="ascii") as fh:
-        first_line = fh.readline()
-    lua = places.walker(root)
-    lua.execute(first_line)
-    place_comps = places.contacts(lua, map_id)
-    body = checked_source(first_line + _places_lua(map_id, place_comps))
-    with open(main_path, "w", encoding="ascii", newline="\n") as fh:
-        fh.write(body)
-    return place_comps
-
-
 if __name__ == "__main__":
     root = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "addon")
-    if "--rechunk" in sys.argv:
+    if "--repack" in sys.argv:
         mid = int(sys.argv[1])
-        names, total, n = rechunk(mid, root)
+        names, total, n = repack(mid, root)
         print("%s: %d addons, %d ADTs, %.2f MB" % (names[0], len(names), n, total / 2 ** 20))
-        sys.exit(0)
-    if "--places" in sys.argv:
-        mid = int(sys.argv[1])
-        pc = repack_places(mid, root)
-        empty = [k for k, v in sorted(pc.items()) if not v[3]]
-        print("%s: %d travel places packed (%d off-mesh: %s)" % (addon(mid), len(pc), len(empty), ", ".join(empty)))
         sys.exit(0)
     if "--measure" in sys.argv:
         tiles, head = pack(mesh.join(int(sys.argv[1])))
