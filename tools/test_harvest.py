@@ -1456,7 +1456,7 @@ def snapshots():
     g.FIRE("MERCHANT_SHOW")
     g.FIX(None, None)
     g.FIRE("MERCHANT_CLOSED")
-    g.FIRE("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", 1)
+    g.FIRE("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", g.Enum.PlayerInteractionType.Banker)
     g.FIX(16.35, .02)
     g.UNITS.npc.controlled = True
     g.FIRE("MERCHANT_SHOW")
@@ -1551,6 +1551,7 @@ def rerun_height():
         Enum.SuperTrackingType = {Quest=1,UserWaypoint=2,Content=3,Vignette=4,MapPin=5}
         function debugprofilestop() return 0 end
         function IsFalling() return false end
+        FAILED = false
         local function none() end
         C_SuperTrack = {
             GetHighestPrioritySuperTrackingType=function() if PIN then return 5 end end,

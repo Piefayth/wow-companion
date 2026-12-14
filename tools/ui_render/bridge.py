@@ -105,7 +105,7 @@ do
 		if p and p.kind == "StatusBar" and p._sbTex == s then
 			local lo = tonumber(p.minVal) or 0
 			local hi = p.maxVal ~= nil and tonumber(p.maxVal) or 1
-			local val = tonumber(p.value) or 0
+			local val = tonumber(p._sbVal) or tonumber(p.value) or 0
 			local frac = (hi <= lo) and 0 or math.max(0, math.min(1, (val - lo) / (hi - lo)))
 			local l, b, r, t = pl, pb, pr, pt
 			if tostring(p.orientation or "HORIZONTAL"):upper() == "VERTICAL" then
@@ -244,8 +244,9 @@ do
 		s.level = lvl
 		if s._fixedLevel then
 			s._fixedVal = lvl
-		elseif s.parent then
-			s._levelOffset = lvl - s.parent:GetFrameLevel()
+		else
+			local p = s:GetParent()
+			if p then s._levelOffset = lvl - p:GetFrameLevel() end
 		end
 	end
 
@@ -411,9 +412,11 @@ do
 		if type(a) == "number" then s.endPoint = { pt, nil, a, b or 0 }
 		else s.endPoint = { pt, a, b or 0, c or 0 } end
 	end
-	function m.SetBackdrop(s, bd) s.backdrop = bd end
-	function m.SetBackdropColor(s, r, g, b, a) s.backdropColor = { r, g, b, a or 1 } end
-	function m.SetBackdropBorderColor(s, r, g, b, a) s.backdropBorderColor = { r, g, b, a or 1 } end
+	if not BackdropTemplateMixin then
+		function m.SetBackdrop(s, bd) s.backdrop = bd end
+		function m.SetBackdropColor(s, r, g, b, a) s.backdropColor = { r, g, b, a or 1 } end
+		function m.SetBackdropBorderColor(s, r, g, b, a) s.backdropBorderColor = { r, g, b, a or 1 } end
+	end
 	function m.SetTextInsets(s, l, r, t, b) s.textInsets = { l or 0, r or 0, t or 0, b or 0 } end
 	function m.SetMovable(s, on) s.movable = on end
 	function m.SetResizable(s, on) s.resizable = on end
@@ -518,8 +521,8 @@ do
 	end
 	function m.SetMinMaxValues(s, lo, hi) s.minVal, s.maxVal = lo, hi dirty() end
 	function m.GetMinMaxValues(s) return s.minVal or 0, s.maxVal or 1 end
-	function m.SetValue(s, v) s.value = v dirty() end
-	function m.GetValue(s) return s.value or 0 end
+	function m.SetValue(s, v) s._sbVal = tonumber(v) or 0 dirty() end
+	function m.GetValue(s) return s._sbVal or (type(s.value) == "number" and s.value) or 0 end
 	function m.SetOrientation(s, o) s.orientation = o dirty() end
 	function m.GetOrientation(s) return s.orientation or "HORIZONTAL" end
 	function m.AddLine(s, t, r, g, b, wrap)
@@ -618,14 +621,51 @@ end
 
 function _UI_COLLECT_NODES()
 	local n = #FRAMES
+	local keep = nil
+	if n > 3000 then
+		-- Exact transitive closure of visible nodes + their ancestors, scroll children, statusbar fills, and anchor targets.
+		keep = {}
+		local queue, qh, qt = {}, 1, 0
+		local function mark(obj)
+			if type(obj) ~= "table" then return end
+			local id = MADEAT(obj)
+			if not id or keep[id] or _SKIP_LAYOUT_KINDS[obj.kind] then return end
+			keep[id] = true
+			qt = qt + 1
+			queue[qt] = obj
+		end
+		for i = 1, n do
+			local f = FRAMES[i]
+			if not _SKIP_LAYOUT_KINDS[f.kind] and f:IsVisible() then
+				mark(f)
+			end
+		end
+		while qh <= qt do
+			local f = queue[qh]
+			qh = qh + 1
+			local fp = f.GetParent and f:GetParent() or f.parent
+			if fp then mark(fp) end
+			if f.child then mark(f.child) end
+			if type(f.allPoints) == "table" then mark(f.allPoints) end
+			if f.kind == "StatusBar" and f._sbTex then mark(f._sbTex) end
+			local pts = f.points
+			if pts then
+				for k = 1, #pts do
+					local a2 = pts[k][2]
+					if type(a2) == "table" then mark(a2)
+					elseif type(a2) == "string" and type(_G[a2]) == "table" then mark(_G[a2]) end
+				end
+			end
+		end
+	end
 	local parts = { "[" }
 	local np = 1
 	local first = true
 	for i = 1, n do
 		local f = FRAMES[i]
 		local kind = f.kind
-		if not _SKIP_LAYOUT_KINDS[kind] then
-			local p = f.parent
+		if not _SKIP_LAYOUT_KINDS[kind] and (not keep or keep[i]) then
+			local p = f.GetParent and f:GetParent() or f.parent
 			local pid = p and MADEAT(p) or 0
 			local sc = f.child and MADEAT(f.child) or 0
 			local ap = 0
@@ -676,7 +716,7 @@ function _UI_COLLECT_NODES()
 				.. _jstr(f.text) .. "," .. _jstr(fontName) .. "," .. _jstr(f.fontFile) .. "," .. _jnum(f.fontHeight) .. "," .. _jstr(f.fontFlags) .. ","
 				.. (f.wraps ~= false and "true" or "false") .. "," .. _jnum(f.maxLines or 0) .. "," .. (f.nonSpaceWrap == true and "true" or "false") .. "," .. (f.indentedWordWrap == true and "true" or "false") .. ","
 				.. _jnum(f.spacing or 0) .. "," .. _jstr(f.justifyH) .. "," .. _jstr(f.justifyV) .. "," .. _jstr(f.atlas) .. "," .. _jval(f.texture) .. ","
-				.. (kind == "StatusBar" and "true" or "false") .. "," .. sbTex .. "," .. _jnum(f.minVal or 0) .. "," .. _jnum(f.maxVal ~= nil and f.maxVal or 1) .. "," .. _jnum(f.value or 0) .. "," .. _jstr(f.orientation or "HORIZONTAL") .. ","
+				.. (kind == "StatusBar" and "true" or "false") .. "," .. sbTex .. "," .. _jnum(f.minVal or 0) .. "," .. _jnum(f.maxVal ~= nil and f.maxVal or 1) .. "," .. _jnum(f._sbVal or (type(f.value) == "number" and f.value) or 0) .. "," .. _jstr(f.orientation or "HORIZONTAL") .. ","
 				.. _jstr(fCopied) .. "," .. _jstr(foFile) .. "," .. _jnum(foH) .. "," .. _jstr(foFl) .. "," .. _jnum(foSp) .. "," .. _jnum(f.textScale)
 				.. "]"
 			first = false

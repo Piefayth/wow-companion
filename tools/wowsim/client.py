@@ -29,6 +29,7 @@ from wowsim.boot import (  # noqa: E402
 )
 from wowsim.blizzard_data import install_enums_and_constants, install_global_strings  # noqa: E402
 from wowsim.blizzard_shared import boot_blizzard_shared, install_shared_xml_templates  # noqa: E402
+from wowsim.blizzard_ui import boot_blizzard_ui  # noqa: E402
 from wowsim.framexml import _apply_element_body, apply_template, load_xml_file  # noqa: E402
 from wowsim.world import (  # noqa: E402
     AuctionListing,
@@ -172,6 +173,25 @@ if C_Timer and not C_Timer.NewTimer then
 			if not timer.cancelled then fn(timer) end
 		end)
 		return timer
+	end
+end
+if C_Timer and not C_Timer.NewTimedSignalMap then
+	function C_Timer.NewTimedSignalMap(dispatchFn)
+		local map = { _pending = {} }
+		function map:Schedule(key, delay)
+			local token = {}
+			self._pending[key] = token
+			C_Timer.After(delay or 0, function()
+				if self._pending[key] == token then
+					self._pending[key] = nil
+					if dispatchFn then dispatchFn(key) end
+				end
+			end)
+		end
+		function map:Cancel(key) self._pending[key] = nil end
+		function map:Clear() self._pending = {} end
+		function map:IsScheduled(key) return self._pending[key] ~= nil end
+		return map
 	end
 end
 
@@ -433,9 +453,27 @@ C_QuestLine = {
 
 TooltipDataProcessor = {
 	_postCalls = {},
+	_preCalls = {},
+	_linePreCalls = {},
+	_linePostCalls = {},
 	AddTooltipPostCall = function(dataType, fn)
 		TooltipDataProcessor._postCalls[dataType] = TooltipDataProcessor._postCalls[dataType] or {}
 		local list = TooltipDataProcessor._postCalls[dataType]
+		list[#list + 1] = fn
+	end,
+	AddTooltipPreCall = function(dataType, fn)
+		TooltipDataProcessor._preCalls[dataType] = TooltipDataProcessor._preCalls[dataType] or {}
+		local list = TooltipDataProcessor._preCalls[dataType]
+		list[#list + 1] = fn
+	end,
+	AddLinePreCall = function(lineType, fn)
+		TooltipDataProcessor._linePreCalls[lineType] = TooltipDataProcessor._linePreCalls[lineType] or {}
+		local list = TooltipDataProcessor._linePreCalls[lineType]
+		list[#list + 1] = fn
+	end,
+	AddLinePostCall = function(lineType, fn)
+		TooltipDataProcessor._linePostCalls[lineType] = TooltipDataProcessor._linePostCalls[lineType] or {}
+		local list = TooltipDataProcessor._linePostCalls[lineType]
 		list[#list + 1] = fn
 	end,
 }
@@ -1711,6 +1749,10 @@ do
 	local _origFC = FrameCreated
 	FrameCreated = function(f, template)
 		if _origFC then _origFC(f, template) end
+		-- Real WoW Frames do not pre-populate .text (clear BEFORE template/OnLoad so templates like OptionsListButtonTemplate can bind f.text = f.Text)
+		if f.kind ~= "FontString" and f.kind ~= "EditBox" and type(f.text) == "string" then
+			f.text = nil
+		end
 		local intr = _SIM_PENDING_INTRINSIC
 		_SIM_PENDING_INTRINSIC = nil
 		if intr and SIM_PY and SIM_PY.apply_xml_intrinsic then
@@ -1840,10 +1882,111 @@ C_Minimap = {
 	GetNumTrackingTypes = function() return 0 end,
 	GetTrackingInfo = function() return nil end,
 }
-C_PlayerInfo = { CanUseItem = function() return true end }
-C_Secrets = { HasSecretRestrictions = function() return false end }
+C_PlayerInfo = {
+	CanUseItem = function() return true end,
+	GetGlidingInfo = function() return false, false, 0 end,
+}
+do
+	local _newItems = {}
+	C_NewItems = {
+		IsNewItem = function(bag, slot) return _newItems[tostring(bag) .. ":" .. tostring(slot)] == true end,
+		RemoveNewItem = function(bag, slot) _newItems[tostring(bag) .. ":" .. tostring(slot)] = nil end,
+		ClearAll = function() _newItems = {} end,
+	}
+end
+C_QuestInfoSystem = {
+	GetQuestClassification = function() return 0 end,
+	GetQuestLogRewardFavor = function() return nil end,
+	GetQuestRewardCurrencies = function() return {} end,
+	GetQuestRewardSpellInfo = function() return nil end,
+	GetQuestRewardSpells = function() return {} end,
+	GetQuestShouldToastCompletion = function() return false end,
+	HasQuestRewardCurrencies = function() return false end,
+	HasQuestRewardSpells = function() return false end,
+}
+do
+	local _dungDiff, _raidDiff, _legacyRaidDiff = 1, 14, 3
+	GetDungeonDifficultyID = GetDungeonDifficultyID or function() return _dungDiff end
+	SetDungeonDifficultyID = SetDungeonDifficultyID or function(id) _dungDiff = tonumber(id) or 1 end
+	GetRaidDifficultyID = GetRaidDifficultyID or function() return _raidDiff end
+	SetRaidDifficultyID = SetRaidDifficultyID or function(id) _raidDiff = tonumber(id) or 14 end
+	GetLegacyRaidDifficultyID = GetLegacyRaidDifficultyID or function() return _legacyRaidDiff end
+	SetLegacyRaidDifficultyID = SetLegacyRaidDifficultyID or function(id) _legacyRaidDiff = tonumber(id) or 3 end
+	GetDifficultyInfo = GetDifficultyInfo or function(id)
+		local names = { [1] = "Normal", [2] = "Heroic", [3] = "10 Player", [4] = "25 Player", [9] = "40 Player", [14] = "Normal", [15] = "Heroic", [16] = "Mythic", [23] = "Mythic", [24] = "Timewalking" }
+		local gtype = (id == 3 or id == 4 or id == 9 or id == 14 or id == 15 or id == 16) and "raid" or "party"
+		return names[id] or "Normal", gtype, (id == 2 or id == 15), false, (id == 16 or id == 23), false, nil, false, 5
+	end
+end
+C_Secrets = {
+	HasSecretRestrictions = function() return false end,
+	CanCompareUnitTokens = function() return true end,
+	ShouldUnitIdentityBeSecret = function() return false end,
+	ShouldAurasBeSecret = function() return false end,
+	ShouldCooldownsBeSecret = function() return false end,
+	ShouldSpellCooldownBeSecret = function() return false end,
+	ShouldUnitHealthMaxBeSecret = function() return false end,
+	ShouldUnitPowerBeSecret = function() return false end,
+	ShouldUnitSpellCastBeSecret = function() return false end,
+}
 C_NamePlate = { GetNamePlateForUnit = function() return nil end }
 C_NamePlateManager = { IsNamePlateUnitBehindCamera = function() return false end }
+
+-- Hide luagame_ui's internal `.events` table behind weak side-table so addons can safely store `.events` on frames
+_SIM_FRAME_EVENTS = setmetatable({}, { __mode = "k" })
+do
+	local m = REGION_METHODS
+	if m then
+		function m.RegisterEvent(s, ev)
+			local t = _SIM_FRAME_EVENTS[s]
+			if not t then t = {}; _SIM_FRAME_EVENTS[s] = t end
+			t[ev] = true
+			if rawget(s, "events") == nil then s.events = t end
+		end
+		function m.RegisterUnitEvent(s, ev)
+			local t = _SIM_FRAME_EVENTS[s]
+			if not t then t = {}; _SIM_FRAME_EVENTS[s] = t end
+			t[ev] = true
+			if rawget(s, "events") == nil then s.events = t end
+		end
+		function m.RegisterAllEvents(s)
+			s._allEvents = true
+		end
+		function m.RegisterEventCallback(s, ev, fn)
+			m.RegisterEvent(s, ev)
+			s._evCbs = s._evCbs or {}
+			s._evCbs[ev] = fn
+		end
+		function m.UnregisterEvent(s, ev)
+			local t = _SIM_FRAME_EVENTS[s]
+			if t then t[ev] = nil end
+		end
+		function m.UnregisterAllEvents(s)
+			local t = _SIM_FRAME_EVENTS[s]
+			if t and rawget(s, "events") == t then s.events = nil end
+			_SIM_FRAME_EVENTS[s] = nil
+			s._allEvents = nil
+		end
+		function m.IsEventRegistered(s, ev)
+			local t = _SIM_FRAME_EVENTS[s]
+			return (t ~= nil and t[ev] == true) or s._allEvents == true
+		end
+	end
+	function FIRE(event, ...)
+		for i = 1, #FRAMES do
+			local f = FRAMES[i]
+			local evs = _SIM_FRAME_EVENTS[f]
+			if (evs and evs[event]) or f._allEvents then TRIGGER(f, "OnEvent", event, ...) end
+		end
+	end
+end
+for i = 1, #FRAMES do
+	local f = FRAMES[i]
+	if rawget(f, "events") then
+		if next(f.events) then _SIM_FRAME_EVENTS[f] = f.events end
+		f.events = nil
+	end
+end
 
 -- Augment CreateFrame to attach Blizzard XML template children (GamepadBaseDialogTemplate, ButtonFrameTemplate, etc.)
 do
@@ -1860,9 +2003,47 @@ do
 		end
 		local f = origCF(kind, name, parent, template)
 		_SIM_PENDING_INTRINSIC = prevIntr
-		-- Real WoW Frames do not pre-populate .text (luagame_ui sets text="" on every region)
-		if kind ~= "FontString" and kind ~= "EditBox" then
+		-- Real WoW Frames do not pre-populate .text or .events (luagame_ui sets text="" and events={})
+		if kind ~= "FontString" and kind ~= "EditBox" and type(f.text) == "string" then
 			f.text = nil
+		end
+		if rawget(f, "events") then
+			if next(f.events) then
+				local dst = _SIM_FRAME_EVENTS[f]
+				if not dst then _SIM_FRAME_EVENTS[f] = f.events
+				else for ek, ev in pairs(f.events) do dst[ek] = ev end end
+			end
+			f.events = nil
+		end
+		if kind == "GameTooltip" and type(name) == "string" and name ~= "" then
+			for li = 1, 8 do
+				if not _G[name .. "TextLeft" .. li] then
+					f:CreateFontString(name .. "TextLeft" .. li, "OVERLAY", li == 1 and "GameTooltipHeaderText" or "GameTooltipText")
+				end
+				if not _G[name .. "TextRight" .. li] then
+					f:CreateFontString(name .. "TextRight" .. li, "OVERLAY", li == 1 and "GameTooltipHeaderText" or "GameTooltipText")
+				end
+			end
+		elseif kind == "ItemButton" then
+			local pfx = type(name) == "string" and name ~= "" and name or nil
+			f.icon = f.icon or f:CreateTexture(pfx and (pfx .. "IconTexture") or nil, "ARTWORK")
+			f.IconQuestTexture = f.IconQuestTexture or f:CreateTexture(pfx and (pfx .. "IconQuestTexture") or nil, "OVERLAY")
+			f.IconBorder = f.IconBorder or f:CreateTexture(nil, "OVERLAY")
+			f.IconOverlay = f.IconOverlay or f:CreateTexture(nil, "OVERLAY")
+			f.IconOverlay2 = f.IconOverlay2 or f:CreateTexture(nil, "OVERLAY")
+			f.Count = f.Count or f:CreateFontString(pfx and (pfx .. "Count") or nil, "OVERLAY", "NumberFontNormal")
+			f.Stock = f.Stock or f:CreateFontString(pfx and (pfx .. "Stock") or nil, "OVERLAY", "NumberFontNormalYellow")
+			f.NormalTexture = f.NormalTexture or f:CreateTexture(pfx and (pfx .. "NormalTexture") or nil, "ARTWORK")
+			f.PushedTexture = f.PushedTexture or f:CreateTexture(nil, "ARTWORK")
+			f.HighlightTexture = f.HighlightTexture or f:CreateTexture(nil, "HIGHLIGHT")
+			f.ItemContextOverlay = f.ItemContextOverlay or f:CreateTexture(nil, "OVERLAY")
+			f.searchOverlay = f.searchOverlay or f:CreateTexture(pfx and (pfx .. "SearchOverlay") or nil, "OVERLAY")
+			f.NewItemTexture = f.NewItemTexture or f:CreateTexture(nil, "OVERLAY")
+			f.BattlepayItemTexture = f.BattlepayItemTexture or f:CreateTexture(nil, "OVERLAY")
+			f.UpgradeIcon = f.UpgradeIcon or f:CreateTexture(nil, "OVERLAY")
+			f.JunkIcon = f.JunkIcon or f:CreateTexture(nil, "OVERLAY")
+			f.ExtendedSlot = f.ExtendedSlot or f:CreateTexture(nil, "BACKGROUND")
+			f.cooldown = f.cooldown or origCF("Cooldown", pfx and (pfx .. "Cooldown") or nil, f)
 		end
 		if SIM_TRACKING_DRAW and parent ~= nil then
 			local info = debug.getinfo(2, "Sl")
@@ -1902,10 +2083,12 @@ do
 				fg:Hide()
 				f.FrameGlow = fg
 			elseif template:find("MoneyInputFrameTemplate", 1, true) then
-				local gb = origCF("EditBox", nil, f)
-				local sb = origCF("EditBox", nil, f)
-				local cb = origCF("EditBox", nil, f)
+				local pfx = f:GetName()
+				local gb = origCF("EditBox", pfx and (pfx .. "Gold") or nil, f)
+				local sb = origCF("EditBox", pfx and (pfx .. "Silver") or nil, f)
+				local cb = origCF("EditBox", pfx and (pfx .. "Copper") or nil, f)
 				f.GoldBox, f.SilverBox, f.CopperBox = gb, sb, cb
+				f.gold, f.silver, f.copper = gb, sb, cb
 				f.SetAmount = function(self, copper)
 					copper = math.floor(tonumber(copper) or 0)
 					self.GoldBox:SetNumber(math.floor(copper / 10000))
@@ -1968,11 +2151,31 @@ C_ChallengeMode = C_ChallengeMode or {}
 if not C_ChallengeMode.GetActiveKeystoneInfo then function C_ChallengeMode.GetActiveKeystoneInfo() return 0, {}, false end end
 if not C_ChallengeMode.IsChallengeModeActive then function C_ChallengeMode.IsChallengeModeActive() return false end end
 if not C_ChallengeMode.GetActiveChallengeMapID then function C_ChallengeMode.GetActiveChallengeMapID() return nil end end
+if not C_ChallengeMode.GetMapTable then function C_ChallengeMode.GetMapTable() return {} end end
 GetCurrentBindingSet = GetCurrentBindingSet or function() return 1 end
 SaveBindings = SaveBindings or function() end
 GetNumTalentGroups = GetNumTalentGroups or function() return 1 end
 GetActiveTalentGroup = GetActiveTalentGroup or function() return 1 end
 C_CurveUtil = C_CurveUtil or {}
+if not C_CurveUtil.CreateCurve then
+	function C_CurveUtil.CreateCurve()
+		local c = { _points = {}, _type = 0 }
+		function c:SetType(t) self._type = t end
+		function c:GetType() return self._type end
+		function c:AddPoint(x, y) self._points[#self._points + 1] = { x = x, y = y } end
+		function c:ClearPoints() self._points = {} end
+		function c:GetPointCount() return #self._points end
+		function c:Evaluate(x)
+			if #self._points == 0 then return 0 end
+			local best = self._points[1].y
+			for i = 1, #self._points do
+				if (x or 0) >= self._points[i].x then best = self._points[i].y end
+			end
+			return best
+		end
+		return c
+	end
+end
 if not C_CurveUtil.CreateColorCurve then
 	function C_CurveUtil.CreateColorCurve()
 		local c = { _points = {} }
@@ -2168,11 +2371,29 @@ C_PvP = C_PvP or {
 	IsWarModeDesired = function() return false end,
 	IsWarModeFeatureEnabled = function() return false end,
 	IsBattleground = function() return false end,
+	IsRatedBattleground = function() return false end,
 	IsArena = function() return false end,
+	IsRatedArena = function() return false end,
+	IsRatedSoloShuffle = function() return false end,
+	IsSoloRBG = function() return false end,
+	IsPVPMap = function() return false end,
 	GetZonePVPInfo = function() return "friendly", false, nil end,
 }
 C_StringUtil = C_StringUtil or {
 	TruncateWhenZero = function(v) return (v == 0 or v == nil) and "" or tostring(v) end,
+	CreateSecondsFormatter = function()
+		local f = { _minInterval = 0, _unitCount = 2 }
+		function f:SetDefaultAbbreviation(a) self._abbr = a end
+		function f:SetRounding(r) self._round = r end
+		function f:SetCanRoundUpLastUnit(b) self._roundUp = not not b end
+		function f:SetMinInterval(i) self._minInterval = i end
+		function f:SetMaxIntervalCurve(c) self._maxCurve = c end
+		function f:SetDesiredUnitCount(n) self._unitCount = n end
+		function f:SetConvertToLower(b) self._lower = not not b end
+		function f:SetStripIntervalWhitespace(b) self._strip = not not b end
+		function f:Format(sec) return tostring(math.floor(tonumber(sec) or 0)) .. "s" end
+		return f
+	end,
 }
 C_MountJournal = C_MountJournal or {
 	GetMountIDs = function() return {} end,
@@ -2202,6 +2423,7 @@ C_ActionBar = C_ActionBar or {
 	GetActionText = function() return nil end,
 	GetActionTexture = function() return nil end,
 	GetOverrideBarIndex = function() return 12 end,
+	GetProfessionQualityInfo = function() return nil end,
 	GetSpell = function() return nil end,
 	GetTempShapeshiftBarIndex = function() return 11 end,
 	GetVehicleBarIndex = function() return 12 end,
@@ -2221,7 +2443,132 @@ C_ActionBar = C_ActionBar or {
 	RegisterActionUIButton = function() end,
 	UsesActionText = function() return false end,
 }
+MAX_COMBO_POINTS = MAX_COMBO_POINTS or 5
+MAX_TOTEMS = MAX_TOTEMS or 4
+PlayerIsTimerunning = PlayerIsTimerunning or function() return false end
+GetMaxLevelForPlayerExpansion = GetMaxLevelForPlayerExpansion or function() return 60 end
+IsEveryoneAssistant = IsEveryoneAssistant or function() return false end
+UnitSelectionType = UnitSelectionType or function() return 0 end
+UnitIsPVP = UnitIsPVP or function() return false end
+UnitIsPVPFreeForAll = UnitIsPVPFreeForAll or function() return false end
+UnitIsPVPSanctuary = UnitIsPVPSanctuary or function() return false end
+UnitIsMercenary = UnitIsMercenary or function() return false end
+IsWargame = IsWargame or function() return false end
+GetBattlefieldArenaFaction = GetBattlefieldArenaFaction or function() return 0 end
+UnitPVPName = UnitPVPName or function(u) return UnitName(u) end
+UnitInRaid = UnitInRaid or function() return nil end
+UnitCanAssist = UnitCanAssist or function(u1, u2) return UnitExists(u1) and UnitExists(u2) and UnitFactionGroup(u1) == UnitFactionGroup(u2) end
+UnitCanAttack = UnitCanAttack or function(u1, u2) return UnitExists(u1) and UnitExists(u2) and UnitFactionGroup(u1) ~= UnitFactionGroup(u2) end
+UnitCanCooperate = UnitCanCooperate or UnitCanAssist
+UnitIsFriend = UnitIsFriend or UnitCanAssist
+UnitIsEnemy = UnitIsEnemy or UnitCanAttack
+UnitWidgetSet = UnitWidgetSet or function() return nil end
+IsUnitModelReadyForUI = IsUnitModelReadyForUI or function() return true end
+GetTotemInfo = GetTotemInfo or function() return false, "", 0, 0, nil end
+GetNumSpecializations = GetNumSpecializations or function() return 3 end
+GetSpecialization = GetSpecialization or function() return 1 end
+GetSpecializationInfo = GetSpecializationInfo or function(i) return i or 1, "Elemental", "", 136048, "DAMAGER" end
+IsCombatLog = IsCombatLog or function(cf) return cf == ChatFrame2 end
+GetItemButtonIconTexture = GetItemButtonIconTexture or function(btn) return btn and (btn.icon or btn.Icon or (btn.GetName and btn:GetName() and _G[btn:GetName() .. "IconTexture"])) end
+BNConnected = BNConnected or function() return false end
+BNGetInfo = BNGetInfo or function() return nil, nil, 0, nil, false, false, false, false end
+BNFeaturesEnabled = BNFeaturesEnabled or function() return false end
+UnitPvpClassification = UnitPvpClassification or function() return nil end
+UnitClassification = UnitClassification or function() return "normal" end
+UnitCreatureType = UnitCreatureType or function() return "Humanoid" end
+UnitCreatureFamily = UnitCreatureFamily or function() return nil end
+UnitIsGameObject = UnitIsGameObject or function() return false end
+UnitIsBattlePet = UnitIsBattlePet or function() return false end
+UnitIsWildBattlePet = UnitIsWildBattlePet or function() return false end
+UnitIsBattlePetCompanion = UnitIsBattlePetCompanion or function() return false end
+UnitIsOtherPlayersPet = UnitIsOtherPlayersPet or function() return false end
+UnitIsOtherPlayersBattlePet = UnitIsOtherPlayersBattlePet or function() return false end
+HasLFGRestrictions = HasLFGRestrictions or function() return false end
+UnitLeadsAnyGroup = UnitLeadsAnyGroup or function() return false end
+GetCursorMoney = GetCursorMoney or function() return 0 end
+GetPlayerTradeMoney = GetPlayerTradeMoney or function() return 0 end
+GetTargetTradeMoney = GetTargetTradeMoney or function() return 0 end
+GetSendMailMoney = GetSendMailMoney or function() return 0 end
+GetUnitPowerBarInfo = GetUnitPowerBarInfo or function() return nil end
+GetUnitPowerBarInfoByID = GetUnitPowerBarInfoByID or function() return nil end
+GetArenaOpponentSpec = GetArenaOpponentSpec or function() return 0 end
+GetNumArenaOpponentSpecs = GetNumArenaOpponentSpecs or function() return 0 end
+EJ_GetNumTiers = EJ_GetNumTiers or function() return 0 end
+EJ_GetCurrentTier = EJ_GetCurrentTier or function() return 1 end
+EJ_SelectTier = EJ_SelectTier or function() end
+EJ_GetInstanceByIndex = EJ_GetInstanceByIndex or function() return nil end
+EJ_GetNumLoot = EJ_GetNumLoot or function() return 0 end
+EJ_GetEncounterInfoByIndex = EJ_GetEncounterInfoByIndex or function() return nil end
+GetTotemDuration = GetTotemDuration or function() return C_DurationUtil.CreateDuration() end
+SetRaidTargetIconTexture = SetRaidTargetIconTexture or function() end
+UnitReaction = UnitReaction or function(u1, u2)
+	if not UnitExists(u1) or not UnitExists(u2) then return nil end
+	local f1, f2 = UnitFactionGroup(u1), UnitFactionGroup(u2)
+	if f1 and f2 and f1 == f2 then return 5 end
+	return 4
+end
+CreateUnitHealPredictionCalculator = CreateUnitHealPredictionCalculator or function()
+	local c = {
+		_hp = 100, _maxHp = 100, _inHeal = 0, _inHealFromHealer = 0,
+		_dmgAbsorb = 0, _healAbsorb = 0, _overflow = 1.0,
+		_dmgClamp = 0, _healClamp = 0, _inClamp = 0, _healAbsorbMode = 0, _maxHpMode = 0,
+	}
+	function c:Reset() self._inHeal, self._inHealFromHealer, self._dmgAbsorb, self._healAbsorb = 0, 0, 0, 0 end
+	function c:ResetPredictedValues() self:Reset() end
+	function c:SetToDefaults() self:Reset(); self._overflow = 1.0 end
+	function c:SetDamageAbsorbClampMode(m) self._dmgClamp = m or 0 end
+	function c:GetDamageAbsorbClampMode() return self._dmgClamp end
+	function c:SetHealAbsorbClampMode(m) self._healClamp = m or 0 end
+	function c:GetHealAbsorbClampMode() return self._healClamp end
+	function c:SetIncomingHealClampMode(m) self._inClamp = m or 0 end
+	function c:GetIncomingHealClampMode() return self._inClamp end
+	function c:SetHealAbsorbMode(m) self._healAbsorbMode = m or 0 end
+	function c:GetHealAbsorbMode() return self._healAbsorbMode end
+	function c:SetIncomingHealOverflowPercent(p) self._overflow = tonumber(p) or 1.0 end
+	function c:GetIncomingHealOverflowPercent() return self._overflow end
+	function c:SetMaximumHealthMode(m) self._maxHpMode = m or 0 end
+	function c:GetMaximumHealthMode() return self._maxHpMode end
+	function c:GetCurrentHealth() return self._hp end
+	function c:GetMaximumHealth() return self._maxHp end
+	function c:GetMissingHealth() return math.max(0, self._maxHp - self._hp) end
+	function c:GetCurrentHealthPercent() return self._maxHp > 0 and (self._hp / self._maxHp) or 1 end
+	function c:GetMissingHealthPercent() return 1 - self:GetCurrentHealthPercent() end
+	function c:EvaluateCurrentHealthPercent(curve) return curve and curve.Evaluate and curve:Evaluate(self:GetCurrentHealthPercent()) or 1 end
+	function c:EvaluateMissingHealthPercent(curve) return curve and curve.Evaluate and curve:Evaluate(self:GetMissingHealthPercent()) or 0 end
+	function c:GetIncomingHeals() return self._inHeal, self._inHealFromHealer, math.max(0, self._inHeal - self._inHealFromHealer), false end
+	function c:GetTotalIncomingHeals() return self._inHeal end
+	function c:GetTotalIncomingHealsFromHealer() return self._inHealFromHealer end
+	function c:GetMaximumIncomingHeals() return self._maxHp * self._overflow end
+	function c:GetDamageAbsorbs() return self._dmgAbsorb, false end
+	function c:GetTotalDamageAbsorbs() return self._dmgAbsorb end
+	function c:GetMaximumDamageAbsorbs() return self._maxHp end
+	function c:GetHealAbsorbs() return self._healAbsorb, false end
+	function c:GetTotalHealAbsorbs() return self._healAbsorb end
+	function c:GetMaximumHealAbsorbs() return self._maxHp end
+	function c:GetPredictedValues() return { currentHealth = self._hp, maximumHealth = self._maxHp, incomingHeals = self._inHeal, damageAbsorbs = self._dmgAbsorb, healAbsorbs = self._healAbsorb } end
+	function c:SetPredictedValues(v) if type(v) == "table" then self._hp = v.currentHealth or self._hp; self._maxHp = v.maximumHealth or self._maxHp end end
+	function c:HasSecretValues() return false end
+	return c
+end
+UnitGetDetailedHealPrediction = UnitGetDetailedHealPrediction or function(unit, healerUnit, calc)
+	if type(calc) == "table" then
+		calc._hp = UnitHealth(unit) or 0
+		calc._maxHp = math.max(1, UnitHealthMax(unit) or 1)
+	end
+end
 GetShapeshiftFormID = GetShapeshiftFormID or function() return nil end
+CooldownFrame_Set = CooldownFrame_Set or function(self, start, duration, enable, forceShowDrawEdge, modRate)
+	if not self then return end
+	if enable and enable ~= 0 and start and start > 0 and duration and duration > 0 then
+		if self.SetDrawEdge and forceShowDrawEdge ~= nil then self:SetDrawEdge(forceShowDrawEdge) end
+		if self.SetCooldown then self:SetCooldown(start, duration, modRate) end
+	elseif self.Clear then
+		self:Clear()
+	end
+end
+CooldownFrame_Clear = CooldownFrame_Clear or function(self)
+	if self and self.Clear then self:Clear() end
+end
 GetMacroIndexByName = GetMacroIndexByName or function() return 0 end
 if not C_NamePlate.GetNamePlates then function C_NamePlate.GetNamePlates() return {} end end
 C_FriendList = C_FriendList or {}
@@ -2263,6 +2610,7 @@ class WoWSim:
         ui_scale: float = 1.0,
         hidpi: bool = False,
         enable_ui: bool = False,
+        blizzard_ui: bool = False,
         enable_security: bool = True,
         enforce_hardware_events: bool = True,
         world: Optional[WorldState] = None,
@@ -2277,6 +2625,7 @@ class WoWSim:
         self.ui_scale = ui_scale
         self.hidpi = hidpi
         self._ui_enabled = bool(enable_ui)
+        self.blizzard_ui = bool(blizzard_ui)
         self._include_user_modules = bool(include_user_modules)
         self.in_hardware_event: bool = False
 
@@ -2474,6 +2823,8 @@ class WoWSim:
         _run_sim_base_lua(self.lua, self.lua.table_from(api))
         boot_blizzard_shared(self.lua)
         install_shared_xml_templates(self)
+        if self.blizzard_ui:
+            boot_blizzard_ui(self.lua)
 
         # Install WorldState, LinkBridge & optional UIBridge BEFORE SecurityEnforcer's Blizzard-root snapshot
         if self.world is not None:
@@ -2580,7 +2931,8 @@ class WoWSim:
                     local eh = geterrorhandler()
                     for i = 1, #FRAMES do
                         local f = FRAMES[i]
-                        if f.events and f.events[ev] then
+                        local evs = _SIM_FRAME_EVENTS and _SIM_FRAME_EVENTS[f]
+                        if (evs and evs[ev]) or f._allEvents then
                             local fn = f.scripts and f.scripts.OnEvent
                             if fn then xpcall(function() fn(f, ev, a1, a2, a3, a4, a5, a6) end, eh) end
                             local hooks = f.hooks and f.hooks.OnEvent

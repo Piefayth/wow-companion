@@ -57,7 +57,7 @@ end
 local Region = {}
 local function region(parent, kind, name, template)
 	local r = setmetatable({
-		parent = parent, kind = kind, name = name, template = template,
+		parent = parent, _parent = parent, kind = kind, name = name, template = template,
 		isProtected = template and template:find("Secure") ~= nil or false,
 		w = 400, h = 300, left = 0, top = 300, text = "", shown = true, alpha = 1,
 		enabled = true, strata = "MEDIUM",
@@ -228,7 +228,7 @@ local methods = {
 	AddSecretAspect = function(s, a) s._secretAspects = s._secretAspects or {}; s._secretAspects[a] = true end,
 	HasSecretAspect = function(s, a) return s._secretAspects ~= nil and s._secretAspects[a] == true end,
 	HasAnySecretAspect = function(s) return s._secretAspects ~= nil and next(s._secretAspects) ~= nil end,
-	GetParent = function(s) return s.parent end,
+	GetParent = function(s) return s._parent ~= nil and s._parent or s.parent end,
 	GetChildren = function(s) return unpack(s.children or {}) end,
 	GetNumChildren = function(s) return #(s.children or {}) end,
 	GetRegions = function(s) return unpack(s.regions or {}) end,
@@ -236,15 +236,17 @@ local methods = {
 	SetParent = function(s, p)
 		if type(p) == "string" then p = _G[p] end
 		validParent(s, p)
-		if s.parent == p then return end
+		local oldP = s._parent ~= nil and s._parent or s.parent
+		if oldP == p then return end
 		local was = s:IsVisible()
 		checkProtected(s, "SetParent")
-		if s.parent and s.parent.children then
-			for i = #s.parent.children, 1, -1 do
-				if s.parent.children[i] == s then table.remove(s.parent.children, i) end
+		if oldP and oldP.children then
+			for i = #oldP.children, 1, -1 do
+				if oldP.children[i] == s then table.remove(oldP.children, i) end
 			end
 		end
-		s.parent = p
+		s._parent = p
+		if s.parent == oldP then s.parent = p end
 		if p and p.children then p.children[#p.children + 1] = s end
 		visibility(s, was)
 	end,
@@ -431,8 +433,20 @@ local methods = {
 	GetText = function(s) return s.text end,
 	SetText = function(s, t)
 		s.text = t
-		if type(s.fontString) == "table" and s.fontString ~= s and s.fontString.SetText then
-			s.fontString:SetText(t)
+		local fs = s.fontString
+		if fs ~= true then
+			if type(fs) == "table" and fs ~= s then
+				if #(fs.points or {}) == 0 and not fs.allPoints and fs.SetPoint then
+					fs:SetPoint("CENTER", s, "CENTER", 0, 0)
+				end
+				if fs.SetText then fs:SetText(t) end
+			elseif s.normalFont ~= nil and t ~= nil and t ~= "" and (s.kind == "Button" or s.kind == "CheckButton" or s.kind == "DropdownButton" or s.kind == "ItemButton") then
+				fs = s:CreateFontString(nil, "OVERLAY", type(s.normalFont) == "string" and s.normalFont or nil)
+				if type(s.normalFont) == "table" and fs.SetFontObject then fs:SetFontObject(s.normalFont) end
+				fs:SetPoint("CENTER", s, "CENTER", 0, 0)
+				s.fontString = fs
+				fs:SetText(t)
+			end
 		end
 		if type(t) == "string" and t ~= "" then SHOWN[#SHOWN + 1] = t end
 		-- (a test's watch of the words set: book_replay's waits, without walking every frame a frame)
@@ -547,7 +561,7 @@ local methods = {
 	end,
 	GetNumPoints = function(s) return #s.points end,
 	GetPoint = function(s, i)
-		local p = s.points[i]
+		local p = s.points[i or 1]
 		if not p then return nil end
 		return p[1], p[2], p[3], p[4], p[5]
 	end,
@@ -713,8 +727,8 @@ local methods = {
 	-- StatusBar & Slider stateful methods
 	SetMinMaxValues = function(s, lo, hi) s.minVal, s.maxVal = tonumber(lo) or 0, tonumber(hi) or 1; TRIGGER(s, "OnMinMaxChanged", s.minVal, s.maxVal) end,
 	GetMinMaxValues = function(s) return s.minVal or 0, s.maxVal or 1 end,
-	SetValue = function(s, v) s.value = tonumber(v) or 0; TRIGGER(s, "OnValueChanged", s.value, false) end,
-	GetValue = function(s) return s.value or 0 end,
+	SetValue = function(s, v) s._sbVal = tonumber(v) or 0; TRIGGER(s, "OnValueChanged", s._sbVal, false) end,
+	GetValue = function(s) return s._sbVal or (type(s.value) == "number" and s.value) or 0 end,
 	SetOrientation = function(s, o) s.orientation = o end,
 	GetOrientation = function(s) return s.orientation or "HORIZONTAL" end,
 	SetObeyStepOnDrag = function(s, on) s.obeyStep = not not on end,
@@ -951,13 +965,37 @@ local methods = {
 		s._scrollOffset = math.max(0, math.min(maxR, tonumber(off) or 0))
 		if s._onScrollChanged then s._onScrollChanged(s, s._scrollOffset) end
 	end,
+	-- PlayerModel / DressUpModel stateful methods
+	SetUnit = function(s, unit, blend, useNativeForm) s._modelUnit = unit end,
+	SetDisplayInfo = function(s, id) s._displayID = id end,
+	GetDisplayInfo = function(s) return s._displayID or 0 end,
+	SetCreature = function(s, id) s._creatureID = id end,
+	SetModel = function(s, path) s._modelPath = path end,
+	GetModelFileID = function(s) return s._modelFileID or 0 end,
+	ClearModel = function(s) s._modelUnit, s._modelPath, s._displayID = nil, nil, nil end,
+	RefreshUnit = function() end,
+	RefreshCamera = function() end,
+	SetCamDistanceScale = function(s, sc) s._camDistScale = tonumber(sc) or 1 end,
+	SetPortraitZoom = function(s, z) s._portraitZoom = tonumber(z) or 0 end,
+	SetRotation = function(s, r) s._facing = tonumber(r) or 0 end,
+	SetFacing = function(s, r) s._facing = tonumber(r) or 0 end,
+	GetFacing = function(s) return s._facing or 0 end,
+	SetAnimation = function(s, anim, var) s._anim = anim end,
+	FreezeAnimation = function(s, anim, var, frame) s._anim = anim end,
+	SetModelScale = function(s, sc) s._modelScale = tonumber(sc) or 1 end,
+	GetModelScale = function(s) return s._modelScale or 1 end,
+	SetPosition = function(s, x, y, z) s._mpos = { x or 0, y or 0, z or 0 } end,
+	GetPosition = function(s) local p = s._mpos or { 0, 0, 0 }; return p[1], p[2], p[3] end,
+	SetKeepModelOnHide = function(s, on) s._keepModel = not not on end,
+	GetKeepModelOnHide = function(s) return s._keepModel == true end,
+	SetCustomCamera = function(s, c) s._customCam = c end,
+	SetCamera = function(s, c) s._cam = c end,
+	SetModelAlpha = function(s, a) s._modelAlpha = tonumber(a) or 1 end,
+	GetModelAlpha = function(s) return s._modelAlpha or 1 end,
+	SetTransform = function() end,
+	ClearTransform = function() end,
+	-- ScrollUp/Down/PageUp/PageDown/ScrollToTop/Bottom live on ScrollingMsgMT so Slider never leaks ScrollUp functions
 	ScrollByAmount = function(s, delta) s:SetScrollOffset((s._scrollOffset or 0) + (tonumber(delta) or 0)) end,
-	ScrollUp = function(s) s:ScrollByAmount(1) end,
-	ScrollDown = function(s) s:ScrollByAmount(-1) end,
-	PageUp = function(s) s:ScrollByAmount(math.max(1, s:GetNumVisibleLines())) end,
-	PageDown = function(s) s:ScrollByAmount(-math.max(1, s:GetNumVisibleLines())) end,
-	ScrollToTop = function(s) s:SetScrollOffset(s:GetMaxScrollRange()) end,
-	ScrollToBottom = function(s) s:SetScrollOffset(0) end,
 	AtTop = function(s) return (s._scrollOffset or 0) >= s:GetMaxScrollRange() end,
 	AtBottom = function(s) return (s._scrollOffset or 0) == 0 end,
 	GetNumVisibleLines = function(s) return math.max(1, math.floor((s.h or 120) / 14)) end,
@@ -1075,6 +1113,11 @@ local methods = {
 		if g then g.layout = layout end
 	end,
 	ClearAuraGroups = function(s) s._auraGroups = {} end,
+	ClearDispelTypeTextures = function(s) s._dispelTextures = {} end,
+	AddDispelTypeTexture = function(s, tex, cfg)
+		s._dispelTextures = s._dispelTextures or {}
+		s._dispelTextures[#s._dispelTextures + 1] = { tex = tex, cfg = cfg }
+	end,
 	AddAuraSlot = function(s, key, filter, opts)
 		s._auraSlots = s._auraSlots or {}
 		local f = CreateFrame("Button", nil, s)
@@ -1358,7 +1401,12 @@ local methods = {
 		if type(fc) == "function" then fc(l, template) end
 		return l
 	end,
-	SetNormalFontObject = function(s, f) s.normalFont = f end,
+	SetNormalFontObject = function(s, f)
+		s.normalFont = f
+		if type(s.fontString) == "table" and s.fontString ~= s and s.fontString.SetFontObject then
+			s.fontString:SetFontObject(f)
+		end
+	end,
 	GetNormalFontObject = function(s) return type(s.normalFont) == "string" and _G[s.normalFont] or s.normalFont end,
 	SetHighlightFontObject = function(s, f) s.highlightFont = f end,
 	GetHighlightFontObject = function(s) return type(s.highlightFont) == "string" and _G[s.highlightFont] or s.highlightFont end,
@@ -1379,7 +1427,20 @@ local methods = {
 	ClearPushedTexture = function(s) s.pushed = nil if PARTS[s] then PARTS[s].pushed = nil end end,
 	ClearHighlightTexture = function(s) s.highlight = nil if PARTS[s] then PARTS[s].highlight = nil end end,
 	ClearDisabledTexture = function(s) s.disabled = nil if PARTS[s] then PARTS[s].disabled = nil end end,
-	SetFontString = function(s, f) s.fontString = f end,
+	SetFontString = function(s, f)
+		s.fontString = f
+		if type(f) == "table" then
+			if s.normalFont ~= nil and f.font == nil and f.fontFile == nil and f.SetFontObject then
+				f:SetFontObject(s.normalFont)
+			end
+			if #(f.points or {}) == 0 and not f.allPoints and f.SetPoint then
+				f:SetPoint("CENTER", s, "CENTER", 0, 0)
+			end
+			if type(s.text) == "string" and s.text ~= "" and (f.text == nil or f.text == "") and f.SetText then
+				f:SetText(s.text)
+			end
+		end
+	end,
 	GetFontString = function(s) return s.fontString or part(s, "text") end,
 	SetSnapToPixelGrid = function(s, on) s.snapped = not not on end,
 	IsSnappingToPixelGrid = function(s) return s.snapped == true end,
@@ -1436,13 +1497,22 @@ local inert = [[
 	SetHitRectInsets SetAutoFocus SetHistoryLines SetMultiLine SetMaxLetters HighlightText
 	SetCursorPosition AddHistoryLine SetBagItem SetInventoryItem SetUnitAura SetSpellByID
 	SetItemKey SetDrawLayer SetResizeBounds SetUserPlaced SetToplevel SetMouseWheelEnabled
-	SetMaxBytes SetTextInsets SetNumeric SetColorRGB
+	SetMaxBytes SetTextInsets SetNumeric
 ]]
 for k in inert:gmatch("%S+") do
 	if not methods[k] and Known(k) then methods[k] = function(_, ...) leak(k, ...) end end
 end
 Region.__index = methods
 REGION_METHODS, REGION_META = methods, Region
+local SCROLLING_MSG_METHODS = setmetatable({
+	ScrollUp = function(s) s:ScrollByAmount(1) end,
+	ScrollDown = function(s) s:ScrollByAmount(-1) end,
+	PageUp = function(s) s:ScrollByAmount(math.max(1, s:GetNumVisibleLines())) end,
+	PageDown = function(s) s:ScrollByAmount(-math.max(1, s:GetNumVisibleLines())) end,
+	ScrollToTop = function(s) s:SetScrollOffset(s:GetMaxScrollRange()) end,
+	ScrollToBottom = function(s) s:SetScrollOffset(0) end,
+}, { __index = methods })
+local ScrollingMsgMT = { __index = SCROLLING_MSG_METHODS }
 local CANONICAL_KINDS = {}
 for k in pairs(OBJECT_PARENTS) do CANONICAL_KINDS[k:lower()] = k end
 function CreateFrame(kind, name, parent, template)
@@ -1454,6 +1524,9 @@ function CreateFrame(kind, name, parent, template)
 	local bf = rawget(_G, "BeforeFrame")
 	if type(bf) == "function" then bf(kind, name, parent, template) end
 	local f = region(parent, kind, name, template)
+	if kind == "ScrollingMessageFrame" or kind == "MessageFrame" then
+		setmetatable(f, ScrollingMsgMT)
+	end
 	if template and parent == nil then
 		for part in template:gmatch("[^,%s]+") do
 			if part == "PanelTopTabButtonTemplate" or part == "PanelTabButtonTemplate" then

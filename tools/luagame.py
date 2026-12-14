@@ -42,6 +42,12 @@ end
 strlen, strsub, strfind, strmatch, strlower, strupper, strrep, format, gsub, strbyte, strchar =
 	string.len, string.sub, string.find, string.match, string.lower, string.upper, string.rep,
 	string.format, string.gsub, string.byte, string.char
+function strlenutf8(s)
+	if type(s) ~= "string" then s = tostring(s or "") end
+	local _, count = string.gsub(s, "[^\128-\193]", "")
+	return count
+end
+string.utf8len = strlenutf8
 -- WoW Lua 5.1 positional string.format (%1$s, %2$d, %1$.2f, etc.)
 do
 	local raw_format = string.format

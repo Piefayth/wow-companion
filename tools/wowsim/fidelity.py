@@ -345,7 +345,7 @@ def analyze_forever_coverage(ui_source: Optional[str] = None) -> Dict[str, Any]:
     reg_events_tbl = lua.eval(r"""(function()
         local seen = {}
         for i = 1, #FRAMES do
-            local evs = FRAMES[i].events
+            local evs = (_SIM_FRAME_EVENTS and _SIM_FRAME_EVENTS[FRAMES[i]]) or FRAMES[i].events
             if evs then
                 for k in pairs(evs) do seen[k] = true end
             end

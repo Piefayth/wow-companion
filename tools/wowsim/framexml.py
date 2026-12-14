@@ -111,6 +111,11 @@ _BUTTON_FONT_SETTERS: Dict[str, str] = {
 _XML_TREE_CACHE: Dict[Path, Tuple[int, int, ET.Element]] = {}
 
 
+def _first(val: Any) -> Any:
+    """In Lua, `local x = f()` discards extra return values; Lupa wraps multi-returns in a Python tuple."""
+    return val[0] if isinstance(val, tuple) else val
+
+
 def _tag(elem: ET.Element) -> str:
     t = elem.tag
     return t.split("}", 1)[1] if "}" in t else t
@@ -595,11 +600,15 @@ def _apply_backdrop(sim: Any, frame: Any, bd_elem: ET.Element) -> None:
             color = _resolve_color(sim, ch)
         elif ct == "BorderColor":
             border_color = _resolve_color(sim, ch)
-    if hasattr(frame, "SetBackdrop"):
+    if frame["SetBackdrop"] is None:
+        g = sim.lua.globals()
+        if g.Mixin is not None and g.BackdropTemplateMixin is not None:
+            g.Mixin(frame, g.BackdropTemplateMixin)
+    if callable(frame["SetBackdrop"]):
         frame.SetBackdrop(frame, sim.lua.table_from(bd))
-    if color is not None and hasattr(frame, "SetBackdropColor"):
+    if color is not None and callable(frame["SetBackdropColor"]):
         frame.SetBackdropColor(frame, *color)
-    if border_color is not None and hasattr(frame, "SetBackdropBorderColor"):
+    if border_color is not None and callable(frame["SetBackdropBorderColor"]):
         frame.SetBackdropBorderColor(frame, *border_color)
 
 
@@ -612,7 +621,7 @@ def _apply_texture_body(
     addon_name: str,
     templates: Dict[str, ET.Element],
 ) -> None:
-    tparent = tex.GetParent(tex) if hasattr(tex, "GetParent") else None
+    tparent = _first(tex.GetParent(tex)) if hasattr(tex, "GetParent") else None
     if tparent is not None:
         _bind_parent_key(sim, tparent, tex, elem)
     _apply_mixins(sim, tex, elem)
@@ -671,9 +680,9 @@ def _create_texture_from_elem(
     rname = _sub_parent(reg_el.attrib.get("name"), parent_name)
     inh = reg_el.attrib.get("inherits")
     if is_mask and hasattr(frame, "CreateMaskTexture"):
-        tex = frame.CreateMaskTexture(frame, rname, level, inh, sub_level)
+        tex = _first(frame.CreateMaskTexture(frame, rname, level, inh, sub_level))
     else:
-        tex = frame.CreateTexture(frame, rname, level, inh, sub_level)
+        tex = _first(frame.CreateTexture(frame, rname, level, inh, sub_level))
     _apply_texture_body(sim, tex, reg_el, parent_name, xml_path, addon_name, templates)
     return tex
 
@@ -691,7 +700,7 @@ def _create_fontstring_from_elem(
     g = sim.lua.globals()
     rname = _sub_parent(reg_el.attrib.get("name"), parent_name)
     inherits_font = reg_el.attrib.get("inherits")
-    fs = frame.CreateFontString(frame, rname, level, inherits_font)
+    fs = _first(frame.CreateFontString(frame, rname, level, inherits_font))
     _apply_mixins(sim, fs, reg_el)
     _apply_font_props(sim, fs, reg_el, templates)
     if "text" in reg_el.attrib:
@@ -741,7 +750,7 @@ def _apply_animation_group_body(
         elif st in ANIMATION_TAGS:
             aname = _sub_parent(sub.attrib.get("name"), parent_name)
             ainh = sub.attrib.get("inherits")
-            anim = grp.CreateAnimation(grp, st, aname, ainh)
+            anim = _first(grp.CreateAnimation(grp, st, aname, ainh))
             _apply_mixins(sim, anim, sub)
             if "duration" in sub.attrib and hasattr(anim, "SetDuration"):
                 anim.SetDuration(anim, _float_attr(sub, "duration", 0.0))
@@ -802,7 +811,7 @@ def _apply_animations(
         prev_defer = getattr(sim, "_defer_xml_onload", False)
         sim._defer_xml_onload = True
         try:
-            grp = frame.CreateAnimationGroup(frame, aname, inh)
+            grp = _first(frame.CreateAnimationGroup(frame, aname, inh))
         finally:
             sim._defer_xml_onload = prev_defer
         _bind_parent_key(sim, frame, grp, ch)
@@ -854,7 +863,7 @@ def _apply_element_body(
         return
 
     parent_name = _named_ancestor(frame)
-    fparent = frame.GetParent(frame) if hasattr(frame, "GetParent") else None
+    fparent = _first(frame.GetParent(frame)) if hasattr(frame, "GetParent") else None
     if fparent is not None:
         _bind_parent_key(sim, fparent, frame, elem)
     _apply_mixins(sim, frame, elem)
@@ -999,6 +1008,8 @@ def _apply_element_body(
             fs = _create_fontstring_from_elem(sim, frame, ch, "OVERLAY", parent_name, xml_path, addon_name, templates)
             if hasattr(frame, "SetFontString"):
                 frame.SetFontString(frame, fs)
+            if "parentKey" not in ch.attrib and frame["Text"] is None:
+                frame["Text"] = fs
         elif ct == "FontString":
             # Direct <FontString> child of <EditBox>
             _apply_font_props(sim, frame, ch, templates)
@@ -1019,7 +1030,7 @@ def _apply_element_body(
                         _create_texture_from_elem(sim, frame, reg_el, level, sub_level, parent_name, xml_path, addon_name, templates, is_mask=True)
                     elif rt == "Line":
                         rname = _sub_parent(reg_el.attrib.get("name"), parent_name)
-                        line = frame.CreateLine(frame, rname, level, reg_el.attrib.get("inherits"), sub_level)
+                        line = _first(frame.CreateLine(frame, rname, level, reg_el.attrib.get("inherits"), sub_level))
                         if "thickness" in reg_el.attrib and hasattr(line, "SetThickness"):
                             line.SetThickness(line, _float_attr(reg_el, "thickness", 1.0))
                         _apply_texture_body(sim, line, reg_el, parent_name, xml_path, addon_name, templates)
@@ -1109,7 +1120,7 @@ def instantiate_widget(
     prev_defer = getattr(sim, "_defer_xml_onload", False)
     sim._defer_xml_onload = True
     try:
-        frame = g.CreateFrame(kind, name, parent, inherits)
+        frame = _first(g.CreateFrame(kind, name, parent, inherits))
     finally:
         sim._defer_xml_onload = prev_defer
 
@@ -1126,7 +1137,7 @@ def _instantiate_font(sim: Any, elem: ET.Element, templates: Dict[str, ET.Elemen
         templates[fname] = elem
         return
     if g.CreateFont is not None:
-        fobj = g[fname] if g[fname] is not None else g.CreateFont(fname)
+        fobj = g[fname] if g[fname] is not None else _first(g.CreateFont(fname))
         g[fname] = fobj
         _apply_font_props(sim, fobj, elem, templates)
 
@@ -1140,7 +1151,7 @@ def _instantiate_font_family(sim: Any, elem: ET.Element, templates: Dict[str, ET
         templates[fname] = elem
         return
     if g.CreateFont is not None:
-        fobj = g[fname] if g[fname] is not None else g.CreateFont(fname)
+        fobj = g[fname] if g[fname] is not None else _first(g.CreateFont(fname))
         g[fname] = fobj
         roman_font = None
         fallback_font = None

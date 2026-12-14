@@ -142,11 +142,15 @@ SHARED_CORE_FILES: Tuple[str, ...] = (
     "Blizzard_SharedXML/Shared/Scroll/ScrollTemplates.lua",
     "Blizzard_SharedXML/Shared/Scroll/TrimScrollBar.lua",
     "Blizzard_SharedXML/Shared/Scroll/MinimalScrollBar.lua",
+    "Blizzard_SharedXML/Shared/InputBox/InputBoxTemplates.lua",
+    "Blizzard_SharedXML/SecureScrollTemplates.lua",
+    "Blizzard_SharedXML/SecureUIPanelTemplates.lua",
     "Blizzard_SharedXML/Mainline/SharedUIPanelTemplates.lua",
     "Blizzard_SharedXML/Camelot/SharedUIPanelTemplates.lua",
     "Blizzard_SharedXML/PortraitFrame.lua",
     "Blizzard_SharedXML/Shared/Button/UIPanelButtonTemplates.lua",
     "Blizzard_SharedXML/HybridScrollFrame.lua",
+    "Blizzard_FrameXML/DeprecatedTemplates.lua",
     "Blizzard_SharedXML/Mainline/SoundKitConstants.lua",
     # 5. Blizzard_ObjectAPI pure-Lua core
     "Blizzard_ObjectAPI/Mainline/ItemLocation.lua",
@@ -166,8 +170,11 @@ SHARED_CORE_FILES: Tuple[str, ...] = (
     "Blizzard_FrameXMLUtil/DifficultyUtil_Shared.lua",
     "Blizzard_FrameXMLUtil/Camelot/DifficultyUtilOverrides.lua",
     "Blizzard_FrameXMLUtil/Mainline/DifficultyUtil.lua",
+    "Blizzard_FrameXMLUtil/CommunitiesUtil.lua",
+    "Blizzard_FrameXMLUtil/CurrencyContainer.lua",
     # 8. Blizzard_ChatFrameBase & UnitFrame pure-Lua utilities
     "Blizzard_ChatFrameBase/Shared/ChatFrameConstants.lua",
+    "Blizzard_ChatFrameBase/Shared/ChatTypeInfoConstants.lua",
     "Blizzard_ChatFrameBase/Shared/ChatFrameUtil.lua",
     "Blizzard_ChatFrameBase/Shared/ChatFrameFiltersSecure.lua",
     "Blizzard_ChatFrameBase/Shared/ChatFrameFilters.lua",
@@ -176,15 +183,25 @@ SHARED_CORE_FILES: Tuple[str, ...] = (
     "Blizzard_AuctionHouseUI/Camelot/Blizzard_AuctionData.lua",
     "Blizzard_AuctionHouseUI/Shared/Blizzard_AuctionHouseUtil.lua",
     "Blizzard_AuctionHouseUI/Shared/Blizzard_AuctionHouseCategoriesList.lua",
+    "Blizzard_AuraContainer/Blizzard_AuraContainerShared.lua",
+    "Blizzard_AuraContainer/Blizzard_AuraContainerUtil.lua",
+    "Blizzard_AuraContainer/Blizzard_CustomAuraButton.lua",
+    "Blizzard_AuraContainer/Blizzard_CustomAuraContainer.lua",
 )
 
 # Minimal C++ engine functions expected by real Blizzard SharedXML/FrameXML at load time.
 _PRE_SHARED_ENGINE_LUA = r"""
 GetCurrentEnvironment = GetCurrentEnvironment or function() return _G end
+GetGlobalEnvironment = GetGlobalEnvironment or function() return _G end
 AddSourceLocationExclude = AddSourceLocationExclude or function() end
 CreateSecureDelegate = CreateSecureDelegate or function(fn) return fn end
 RegisterStaticConstants = RegisterStaticConstants or function() end
 GetTickTime = GetTickTime or function() return 1 / 60 end
+GetCallstackHeight = GetCallstackHeight or function()
+	local n = 0
+	while debug and debug.getinfo(n + 2, "n") do n = n + 1 end
+	return n
+end
 securecall = securecall or function(fn, ...)
 	if type(fn) == "string" then fn = _G[fn] end
 	if type(fn) == "function" then return fn(...) end
@@ -193,6 +210,13 @@ securecallfunction = securecallfunction or function(fn, ...) if type(fn) == "fun
 secureexecuterange = secureexecuterange or function(tbl, fn, ...)
 	if type(tbl) ~= "table" or type(fn) ~= "function" then return end
 	for k, v in pairs(tbl) do fn(k, v, ...) end
+end
+securecopy = securecopy or function(v)
+	if type(v) ~= "table" then return v end
+	if CopyTable then return CopyTable(v) end
+	local out = {}
+	for k, val in pairs(v) do out[k] = val end
+	return out
 end
 C_Glue = C_Glue or { IsOnGlueScreen = function() return false end }
 
@@ -335,6 +359,7 @@ _BUNDLE_MAGIC = b"WCSB1"
 
 # Virtual-only Blizzard SharedXML template files (0 concrete frames; parsed once per process).
 SHARED_VIRTUAL_XML_FILES: Tuple[str, ...] = (
+    "Blizzard_SharedXML/Backdrop.xml",
     "Blizzard_SharedXML/Shared/Frame/EventFrame.xml",
     "Blizzard_SharedXML/Shared/Frame/EventButton.xml",
     "Blizzard_SharedXML/Shared/Frame/EventEditBox.xml",
@@ -344,10 +369,16 @@ SHARED_VIRTUAL_XML_FILES: Tuple[str, ...] = (
     "Blizzard_SharedXML/Shared/Scroll/ScrollTemplates.xml",
     "Blizzard_SharedXML/Shared/Scroll/TrimScrollBar.xml",
     "Blizzard_SharedXML/Shared/Scroll/MinimalScrollBar.xml",
+    "Blizzard_SharedXML/Shared/InputBox/InputBoxTemplates.xml",
+    "Blizzard_SharedXML/SecureScrollTemplates.xml",
+    "Blizzard_SharedXML/SecureUIPanelTemplates.xml",
     "Blizzard_SharedXML/Shared/Button/UIPanelButtonTemplates.xml",
     "Blizzard_SharedXML/Mainline/SharedUIPanelTemplates.xml",
+    "Blizzard_SharedXML/Mainline/UIDropDownMenuTemplates.xml",
     "Blizzard_SharedXML/HybridScrollFrame.xml",
+    "Blizzard_FrameXML/DeprecatedTemplates.xml",
     "Blizzard_AuctionHouseUI/Mainline/Blizzard_AuctionHouseCategoriesList.xml",
+    "Blizzard_TokenUI/Camelot/Blizzard_TokenUI.xml",
 )
 
 
@@ -520,4 +551,15 @@ def boot_blizzard_shared(
     """)
     for addon_name, _rel, bc_str in chunks:
         exec_one(addon_name, bc_str)
+    # In Forever 1.60.1, SetBackdrop only exists on frames inheriting BackdropTemplateMixin (not bare Frames).
+    lua.execute(r"""
+        if BackdropTemplateMixin and REGION_METHODS then
+            REGION_METHODS.SetBackdrop = nil
+            REGION_METHODS.GetBackdrop = nil
+            REGION_METHODS.SetBackdropColor = nil
+            REGION_METHODS.GetBackdropColor = nil
+            REGION_METHODS.SetBackdropBorderColor = nil
+            REGION_METHODS.GetBackdropBorderColor = nil
+        end
+    """)
     return len(chunks)
