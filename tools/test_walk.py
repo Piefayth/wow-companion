@@ -7,8 +7,7 @@ What the mesh guarantees, held on scenes:
   1. open ground: the way is one straight leg, its seconds its length at run speed
   2. a wall with a door: the way goes through the door, no leg into the wall further than the mesh's error (Recast's
      contour simplification, MAX_ERR cells, and the cell any solid it touches fills)
-  3. a ledge: down it by its drop (the landing under the takeoff), taken where the way crosses the takeoff's piece of
-     edge (a portal); up it only by a ramp; with none, no way up
+  3. Prefer a ramp both ways. Without it, only a verified one-way descent works.
   4. deep water: a straight swim at swim speed
   5. two ADTs: a walk over their seam (its certificate, seconds over the straight line's, printed: the corridor is the one
      the crossing points found, and the funnel straightens within it)
@@ -18,7 +17,7 @@ What the mesh guarantees, held on scenes:
      never under the places' straight line at the faster speed (the planner's bound)
   7. slices: a walk stopped after every unit gives the way a walk run whole does
   8. heights: a place with a height stands on the floor nearest it (a bridge's deck or the water under it)
-  9. a place further than 3 yd from any polygon has no way (NO_FOOTING); one within it walks from its nearest point
+  9. an off-mesh projection never starts a walk, even inside the recovery radius
   10. a lake: at run 14 and swim 4.72 the way goes round it, at equal speeds straight across; the shore crossing
      slid to where the two speeds' seconds are least
   11. a goal no walk or drop from the start reaches: no way, found before any point is expanded
@@ -296,20 +295,15 @@ def cases():
     lua = lua_for(M)
     down = walk(lua, (60.0, 100.0, h), (200.0, 100.0, 0.0))
     up = walk(lua, (200.0, 100.0, 0.0), (60.0, 100.0, h))
-    check("3 a ledge: down it by its drop (%.1f s, straight %.1f s)" % (down["seconds"] or -1, straight((60, 100), (200, 100)) / RUN),
-          down["seconds"] is not None and any(p[2] for p in down["pts"]) and down["seconds"] < straight((60, 100), (200, 100)) / RUN * 1.2)
-    # the drop taken where the straightened way crosses its takeoff's piece of edge (a portal), not at the piece's middle:
-    # no bend where it crosses (the start is square in front of the ledge, so the line to the landing crosses that piece)
-    k = next(i for i, p in enumerate(down["pts"]) if p[2])
-    s0, x0, l0 = down["pts"][k - 2], down["pts"][k - 1], down["pts"][k]
-    bend = (x0[0] - s0[0]) * (l0[1] - x0[1]) - (x0[1] - s0[1]) * (l0[0] - x0[0])
-    check("3 ... the drop taken where the way crosses its piece of the ledge: no bend there (%.2g)" % bend,
-          k >= 2 and abs(bend) < 1e-6 * straight(s0, x0) * straight(x0, l0) + 1e-9)
+    check("3 the longer ramp beats a survivable drop", down["seconds"] is not None and
+          not any(p[2] for p in down["pts"]) and max(p[1] for p in down["pts"]) >= 400)
     check("3 ... up it only by the ramp", up["seconds"] is not None and not any(p[2] for p in up["pts"]) and
           max(p[1] for p in up["pts"]) >= 400)
     tris = ground(h, x1=108) + ground(0.0, x0=108) + wall(108, -20, TILE + 20, 0, h)
     M = tw.one(tris)
     lua = lua_for(M)
+    down = walk(lua, (60.0, 100.0, h), (200.0, 100.0, 0.0))
+    check("3 no ramp: a required drop", down["seconds"] and sum(p[2] for p in down["pts"]) == 1)
     w = walk(lua, (200.0, 100.0, 0.0), (60.0, 100.0, h))
     check("3 ... with no ramp, no way up (%s)" % w["reason"], w["seconds"] is None and w["expanded"] == 0)
 
@@ -357,7 +351,7 @@ def cases():
     far = walk(lua, (230.0, 230.0), (100.0, 100.0))
     near = walk(lua, (206.0, 230.0), (100.0, 100.0))
     check("9 a place further than 3 yd from any polygon has no way (%s)" % far["reason"], far["seconds"] is None)
-    check("9 ... one within it walks from its nearest point", near["seconds"] is not None and len(near["pts"]) >= 3)
+    check("9 a nearby projection cannot start a walk", near["seconds"] is None and near["expanded"] == 0)
 
     # 10 a lake
     lake = lambda x, y: 172 <= x < 348 and 172 <= y < 348
@@ -543,6 +537,8 @@ PROVIDED.aim(3000, 0, 0, "door")
     inner = [((248 + e, -20), (248 + e, 300 - e)), ((252 - e, -20), (252 - e, 300 - e)), ((248 + e, 300 - e), (252 - e, 300 - e)),
              ((248 + e, 303 + e), (248 + e, TILE)), ((252 - e, 303 + e), (252 - e, TILE)), ((248 + e, 303 + e), (252 - e, 303 + e))]
     for i in range(4000):
+        if math.hypot(300 - x, 100 - y) < 1e-9:
+            break
         words, tx, ty, plans = g.tick(x, y)
         if tx is None:
             if shown:
@@ -562,8 +558,6 @@ PROVIDED.aim(3000, 0, 0, "door")
         if any(crosses((x, y), (tx, ty), u, v) for u, v in inner):
             into += 1
         d = math.hypot(tx - x, ty - y)
-        if math.hypot(300 - x, 100 - y) < 1e-9:
-            break
         if d == 0:
             print("   the needle at the player's own place, at %.6f, %.6f" % (x, y))
             back += 1
@@ -682,8 +676,9 @@ T.Game.AddOnExists = function(n) return PY_HAS(n) end
 T.Game.LoadAddOn = function(n) return PY_LOAD(n) end
 T.Game.Inflate = function(s) return C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), 1) end
 """)
-    run = lua.eval("""function(ax, ay, bx, by, bz)
-	local job = WC.Travel.Walk({ c = 1, x = ax, y = ay }, { c = 1, x = bx, y = by, z = bz }, { run = 7, swim = 4.72 })
+    run = lua.eval("""function(ax, ay, bx, by, bz, policy)
+	local src = WC.Travel.WalkFrom({c=1,x=ax,y=ay}, {run=7,swim=4.72}, nil, policy)
+	local job = src.To({c=1,x=bx,y=by,z=bz})
 	local worst, total = 0, 0
 	while true do
 		local t0 = CPU_MS()
@@ -694,7 +689,7 @@ T.Game.Inflate = function(s) return C_EncodingUtil.DecompressString(C_EncodingUt
 		if dt > worst then worst = dt end
 		if done then break end
 	end
-	return job.seconds, job.expanded, worst, total, job.reason
+	return job.seconds, job.expanded, worst, total, job.drops, job.reason
 end""")
     rows, slow, lost, worstFrame, cpu = [], [], [], 0, 0
     for i, r in enumerate(recs):
@@ -704,13 +699,17 @@ end""")
         if i == 20:
             assert run(ax, ay, bx, by, bz)[-1] == "floors"
             bz = -44.408738106269
-        sec, exp, worst, total, reason = run(ax, ay, bx, by, bz)
+        sec, exp, worst, total, drops, reason = run(ax, ay, bx, by, bz)
         d = math.hypot(bx - ax, by - ay)
         worstFrame, cpu = max(worstFrame, worst), cpu + total
         if sec is None:
             lost.append(i)
         elif sec > r["seconds"] * 1.005:
-            slow.append(i)
+            fastest = run(ax, ay, bx, by, bz, "fastest")
+            if fastest[0] is None or fastest[0] > r["seconds"] * 1.005:
+                slow.append(i)
+            else:
+                check(f"14 walk {i}: slower only to avoid verified drops", drops == 0 and fastest[-2] > 0)
         print("   %2d %-11s d %5.0f today %6.1f mesh %7s ratio %5s cert %5s expanded %6d cpu %6.0f ms frame %4.1f ms %s" % (
             i, r.get("zone", "Silithus FM"), d, r["seconds"], "%.1f" % sec if sec else "-", "%.3f" % (sec / r["seconds"]) if sec else "-",
             "%.3f" % (sec / (d / RUN)) if sec else "-", exp, total, worst, reason or ""), flush=True)

@@ -1,11 +1,8 @@
--- Held-Karp over resolved destinations, precedence constraints and jump
--- cooldowns. Times are provider estimates. The selected destination (including
--- its floor evidence) stays with each leg, the errand and the aim.
+-- Price original step identities with Arrow. Merge only consecutive equal
+-- contacts after reconstruction, when their prerequisites have been met.
 local E = WC.Errands
-local MAX = 4096 -- sets of stops done one solve may weigh (every set the needs allow)
-local state = WC.Kept("Errands/Route") -- the active solve and its polling frame
--- Identity includes the service and its owner, then the exact spatial
--- constraints. A map coordinate alone cannot identify a stop.
+local MAX = 4096
+local state = WC.Kept("Errands/Route")
 local function keyPart(v)
 	if type(v) == "number" then return ("%.17g"):format(v) end
 	return tostring(v)
@@ -17,18 +14,18 @@ local function contact(p)
 		keyPart(w and w.x), keyPart(w and w.y), keyPart(w and w.span),
 		keyPart(w and w.entryX), keyPart(w and w.entryY), keyPart(w and w.node)}, "/")
 end
-local function destination(e, p, kind, id, name)
+local function destination(e,p,kind,id,name,surface,visit)
 	local place, node = e.place, {}
 	for k, v in pairs(p) do node[k] = v end
 	node.npc, node.object = p.npc or place.npc, p.object or place.object
 	if kind then node[kind], node.name = id, name end
 	node.service = p.service or place.service or place.nearest or (place.sells and "vendor")
-	local contacts = {}
-	for i, surface in ipairs(p.surfaces or {}) do contacts[i] = contact(surface) end
-	table.sort(contacts)
+	if surface then node.surfaces={surface} end
+	if visit then node.visits={visit} end
 	node.stop = table.concat({keyPart(p.key), keyPart(p.entity), keyPart(node.npc), keyPart(node.object),
 		keyPart(node.service), keyPart(p.locationKind), keyPart(p.source), keyPart(place.line), keyPart(p.map),
-		contact(p), p.world and contact(p.world) or "", table.concat(contacts, ",")}, ":")
+		contact(p),p.world and contact(p.world) or "",surface and contact(surface) or "",
+		visit and contact(visit).."/"..keyPart(visit.span) or ""},":")
 	return node
 end
 
@@ -40,9 +37,12 @@ function E.Spots(e)
 	local function take(point,kind,id,name)
 		if not (point.map and point.x and point.y) then reason = "unresolved destination"
 		elseif point.surfaces and not next(point.surfaces) then reason = "Destination floor unknown"
-		elseif point.locationKind ~= "reference" then
-			out[#out+1] = destination(e,point,kind,id,name)
-		end
+		elseif point.locationKind=="reference" then reason="Reference only"
+		elseif point.surfaces then
+			for _,s in ipairs(point.surfaces) do out[#out+1]=destination(e,point,kind,id,name,s) end
+		elseif point.visits and #point.visits>0 then
+			for _,v in ipairs(point.visits) do out[#out+1]=destination(e,point,kind,id,name,nil,v) end
+		else out[#out+1]=destination(e,point,kind,id,name) end
 	end
 	if p.map then
 		take(p)
@@ -54,22 +54,24 @@ function E.Spots(e)
 			local point, choices, waiting = nav.nearest(p.nearest,p.line)
 			for _,s in ipairs(choices or {point}) do take(s) end
 			pending = waiting
-		end
+		else pending=true end
 		return pending and {} or out,pending,reason
 	end
 	local src = WC.Use("itemSource")
 	local function add(kind, id, side)
-		local rec = src and src[kind] and src[kind](id,p.service or (p.sells and "vendor"))
+		if not (src and src[kind]) then pending=true return end
+		local rec = src[kind](id,p.service or (p.sells and "vendor"))
 		if not rec or side and rec.faction and not rec.faction:find(side,1,true) then return end
-		pending = pending or rec.pending or p.sells and rec.incomplete
+		pending = pending or rec.pending or rec.incomplete
 		for _,spawn in ipairs(rec.spawns or {}) do take(spawn,kind,id,rec.name) end
 	end
 	if p.sells then
 		local faction = UnitFactionGroup("player")
+		if issecretvalue and issecretvalue(faction) then return out,true end
 		local side = faction == "Horde" and "H" or faction == "Alliance" and "A"
-		if not side then return out end
+		if not side then return out,true end
 		local seen = {}
-		if not (src and src.sources) then return out,false,"Item sources unavailable" end
+		if not (src and src.sources) then return out,true end
 		local sources,ready = src.sources(p.sells)
 		if ready==false then return out,true end
 		for _, row in ipairs(sources or {}) do
@@ -99,6 +101,13 @@ function E.CurrentStep(plan, withWhere)
 	end
 end
 
+local function pin(step,point)
+	local copy={}
+	for k,v in pairs(point) do copy[k]=v end
+	copy.label=point.locationKind=="area" and ("Search area · "..step.text) or step.text
+	return copy
+end
+
 function E.Aim(e, quiet)
 	if not applicable(e) then
 		local why = "This step is not ready."
@@ -114,17 +123,10 @@ function E.Aim(e, quiet)
 		if not quiet then WC.Problem(why) end
 		return nil, why
 	end
-	local pins, last = {}, nil
-	local function pin(step, point)
-		if not point or point.stop and last == point.stop then return end
-		local copy = {}
-		for k, v in pairs(point) do copy[k] = v end
-		copy.label = point.locationKind=="area" and ("Search area · " .. step.text) or step.text
-		pins[#pins + 1], last = copy, point.stop
-	end
-	pin(e, p)
-	for _, other in ipairs(e.plan and E.Plan(e.plan) or {}) do
-		if other ~= e and not other.doneAt then pin(other, E.Where(other)) end
+	local pins={pin(e,p)}
+	for _,other in ipairs(e.plan and E.Plan(e.plan) or {}) do
+		local point=other~=e and not other.doneAt and E.Where(other)
+		if point and (not point.stop or point.stop~=pins[#pins].stop) then pins[#pins+1]=pin(other,point) end
 	end
 	local outcome = WC.Aim.Set("errands", e.id, pins, e.text)
 	if outcome=="rejected" then
@@ -139,417 +141,348 @@ function E.Aim(e, quiet)
 	return true,outcome
 end
 
--- the sets of stops 1..n that can be done first (every stop's pre within the
--- set), by size; nil when there are more than MAX
-local function sets(n, pre)
-	local band, bor, shl = bit.band, bit.bor, bit.lshift
-	local layers, seen, count = { [0] = { 0 } }, { [0] = true }, 1
-	for c = 1, n do
-		layers[c] = {}
-		for _, m in ipairs(layers[c - 1]) do
-			for k = 1, n do
-				local b, nm = shl(1, k - 1), bor(m, shl(1, k - 1))
-				if band(m, b) == 0 and band(m, pre[k]) == pre[k] and not seen[nm] then
-					seen[nm] = true
-					count = count + 1
-					if count > MAX then return nil end
-					layers[c][#layers[c] + 1] = nm
+local function graph(plan)
+	local ordered,byId,placed = {},{},{}
+	for _,e in ipairs(E.Plan(plan)) do
+		if not e.doneAt and E.Get(e.id)==e then ordered[#ordered+1]=e end
+	end
+	table.sort(ordered,function(a,b) return a.id<b.id end)
+	for _,e in ipairs(ordered) do
+		local row = {e=e,text=e.text,step=e.step,needs=table.concat(e.needs or {},",")}
+		byId[e.id]=row
+		if e.place then
+			if #placed==31 then return nil,"More than 31 placed steps" end
+			row.bit=2^#placed
+			placed[#placed+1]=row
+		end
+	end
+	local loose = {}
+	local function visit(row)
+		if row.pre then return end
+		if row.active then return "the steps' needs go round in a circle" end
+		row.active=true
+		local mask=0
+		for _,id in ipairs(row.e.needs or {}) do
+			local parent = byId[id]
+			if parent then
+				local why=visit(parent)
+				if why then return why end
+				mask=bit.bor(mask,parent.pre+(parent.bit or 0))
+			elseif not (E.Get(id) or {}).doneAt then
+				return ("%s needs errand %d, which is not in %s"):format(row.text,id,plan)
+			end
+		end
+		row.active,row.pre=nil,mask
+		if not row.bit then loose[#loose+1]=row end
+	end
+	for _,e in ipairs(ordered) do
+		local why=visit(byId[e.id])
+		if why then return nil,why end
+	end
+	if #placed==0 then return nil,"no open step with a place" end
+	return {placed=placed,loose=loose,ordered=ordered,rows=byId}
+end
+
+local function resolve(row)
+	local choices,pending,why=E.Spots(row.e)
+	if pending then return false end
+	if #choices==0 then return nil,row.text..": "..(why or "no place found for it yet") end
+	table.sort(choices,function(a,b) return a.stop<b.stop end)
+	local stops={}
+	for i,p in ipairs(choices) do stops[i]=p.stop end
+	row.points,row.key=choices,table.concat(stops,";")
+	return true
+end
+
+local function current(plan,g)
+	local live=graph(plan)
+	if not live or #live.ordered~=#g.ordered then return false end
+	for _,e in ipairs(live.ordered) do
+		local old,row=g.rows[e.id],live.rows[e.id]
+		if not old or old.e~=e or row.text~=old.text or row.step~=old.step or row.needs~=old.needs
+			or row.bit~=old.bit or row.bit and (not resolve(row) or row.key~=old.key) then return false end
+	end
+	return true
+end
+
+-- One layer per placed step. A mask includes every placed predecessor,
+-- including those reached through placeless prerequisites.
+local function layers(placed,pace)
+	local root={mask=0}
+	local levels,seen,count={{root}},{[0]=root},1
+	for i=1,#placed do
+		local nextLevel={}
+		for _,state in ipairs(levels[i]) do
+			local m=state.mask
+			for k,row in ipairs(placed) do
+				pace()
+				if bit.band(m,row.bit)==0 and bit.band(m,row.pre)==row.pre then
+					local n=m+row.bit
+					if not seen[n] then
+						count=count+1
+						if count>MAX then return nil,("More than %d reachable step sets"):format(MAX) end
+						seen[n]={mask=n}
+						nextLevel[#nextLevel+1]=seen[n]
+					end
+					state[#state+1]={row=row,index=k,next=seen[n]}
 				end
 			end
 		end
+		levels[i+1]=nextLevel
 	end
-	return layers
+	return levels
 end
 
--- The fastest order through stops 1..n from the player (node 0), each stop after its pre (a mask of
--- the stops it needs), each stop done at one of its spots: G[k] the stop node
--- k is a spot of, nodes 1..#G. D[a][b] the legs between nodes; J the jumps, each with
--- T[b] (seconds from where it lands to b), cast, ready (seconds until
--- castable) and cooldown (nil: none). Each way to (stops done, stop) keeps its
--- time and when each cooldown jump is ready again; one is dropped only when
--- another is no later in all of them, so the answer stays exact.
--- -> legs { stop (a node), jump = index | nil, seconds }, total seconds | nil: no way
-local function solve(n, G, D, J, pre, layers)
-	local band, bor, shl = bit.band, bit.bor, bit.lshift
-	local free, cd = {}, {}
-	for i, jp in ipairs(J) do
-		if jp.cooldown then cd[#cd + 1] = i else free[#free + 1] = i end
+-- FIFO travel permits pruning only at the same concrete contact with
+-- no later arrival or cooldown, and no worse comfort or timing status.
+local function dominates(a,b)
+	if a.time>b.time or a.drop and not b.drop or a.untimed and not b.untimed then return false end
+	for i,t in ipairs(a.ready) do if t>b.ready[i] then return false end end
+	return a.time<b.time or a.order<=b.order
+end
+
+local function retain(set,v)
+	local key=v.point.stop.."@"..v.key
+	local list=set[key]
+	if not list then
+		list={}
+		set[key]=list
+		set[#set+1]=list
 	end
-	-- each way to take the leg from label l to k: fn(new label)
-	local function extend(l, k, fn)
-		local best, via = D[l.stop][k], nil
-		for _, i in ipairs(free) do
-			local v = J[i].cast + J[i].T[k]
-			if v < best then best, via = v, i end
+	for i=#list,1,-1 do
+		if dominates(list[i],v) then return end
+		if dominates(v,list[i]) then table.remove(list,i) end
+	end
+	list[#list+1]=v
+end
+
+local function better(a,b)
+	if not b then return true end
+	if a.drop~=b.drop then return not a.drop end
+	if a.untimed~=b.untimed then return not a.untimed end
+	if a.time~=b.time then return a.time<b.time end
+	return a.order<b.order
+end
+
+local function solve(g,levels,trip,pace)
+	local cache,ready,keys={},{},{}
+	local function keyOf(at)
+		if not keys[at] then keys[at]=contact(at) end
+		return keys[at]
+	end
+	for i,j in ipairs(trip.jumps) do ready[i]=j.ready or 0 end
+	local first={at=trip.start,time=0,ready=ready,order="",drop=false,untimed=false}
+	levels[1][1].labels={{first}}
+	local function price(from,p,depart)
+		local key=keyOf(from)..">"..p.stop
+		local prices=cache[key]
+		if not prices then prices={} cache[key]=prices end
+		local result=prices.fixed or prices[depart]
+		if not result then
+			local edge,why,scheduled=trip.quote(from,p,depart)
+			result={edge,why}
+			prices[scheduled and depart or "fixed"]=result
 		end
-		fn({ t = l.t + best, r = l.r, prev = l, stop = k, jump = via })
-		for o, i in ipairs(cd) do
-			local start = math.max(l.t, l.r[o])
-			local r = {}
-			for x = 1, #cd do r[x] = l.r[x] end
-			r[o] = start + J[i].cooldown
-			fn({ t = start + J[i].cast + J[i].T[k], r = r, prev = l, stop = k, jump = i })
+		return result[1],result[2]
+	end
+	local function advance(s,move,p,choice,j)
+		pace()
+		local jump,depart,ready=trip.jumps[j],s.time,s.ready
+		local edge,why
+		if jump then
+			if ready[j]==math.huge then return end
+			depart=math.max(depart,ready[j])+jump.cast
+			ready={unpack(ready)}
+			ready[j]=depart+(jump.cooldown or math.huge)
+			edge,why=price(jump,p,depart)
+		elseif s.point and s.point.stop==p.stop then
+			edge={seconds=0,endpoint=s.at}
+		elseif not s.at.castOnly then
+			edge,why=price(s.at,p,depart)
 		end
+		if not edge then return nil,why end
+		local t=depart+edge.seconds
+		local v={prev=s,row=move.row,point=p,at=edge.endpoint,key=keyOf(edge.endpoint),ready=ready,time=t,
+			seconds=t-s.time,jump=jump and jump.name,drop=s.drop or (edge.drops or 0)>0,
+			untimed=s.untimed or edge.untimed or false,order=s.order..("%02d/%08d/%d/"):format(move.index,choice,j)}
+		move.next.labels=move.next.labels or {}
+		retain(move.next.labels,v)
+		return v
 	end
-	local function noLater(a, b)
-		if a.t > b.t then return false end
-		for x = 1, #cd do if a.r[x] > b.r[x] then return false end end
-		return true
-	end
-	local F = {} -- F[m][k]: the ways not beaten, stops m done, standing at node k
-	local function insert(m, k, l)
-		F[m] = F[m] or {}
-		local list = F[m][k] or {}
-		F[m][k] = list
-		for _, o in ipairs(list) do if noLater(o, l) then return end end
-		for x = #list, 1, -1 do if noLater(l, list[x]) then table.remove(list, x) end end
-		list[#list + 1] = l
-	end
-	local start = { t = 0, r = {}, stop = 0 }
-	for o, i in ipairs(cd) do start.r[o] = J[i].ready end
-	F[0] = { [0] = { start } }
-	for c = 0, n - 1 do
-		for _, m in ipairs(layers[c]) do
-			for _, list in pairs(F[m] or {}) do
-				for _, l in ipairs(list) do
-					for k = 1, #G do
-						local g = G[k]
-						local b = shl(1, g - 1)
-						if band(m, b) == 0 and band(m, pre[g]) == pre[g] then
-							extend(l, k, function(nl) insert(bor(m, b), k, nl) end)
-						end
+	local best
+	for i=1,#g.placed do
+		local blocked,advanced
+		local function expand(s,move)
+			for choice,p in ipairs(move.row.points) do
+				for j=0,#trip.jumps do
+					local v,why=advance(s,move,p,choice,j)
+					if v then
+						advanced=true
+						if i==#g.placed and better(v,best) then best=v end
+					elseif why and not blocked then
+						blocked=(s.row and s.row.text or "Start").." > "..move.row.text..": "..why
 					end
 				end
 			end
 		end
-	end
-	local full = shl(1, n) - 1
-	local best
-	for _, list in pairs(F[full] or {}) do
-		for _, l in ipairs(list) do
-			if not best or l.t < best.t then best = l end
+		for _,state in ipairs(levels[i]) do
+			for _,list in ipairs(state.labels or {}) do
+				for _,s in ipairs(list) do
+					for _,move in ipairs(state) do expand(s,move) end
+				end
+			end
+			state.labels=nil
 		end
+		if not advanced then return nil,blocked or "No route to the remaining steps" end
 	end
-	if not best or best.t == math.huge then return nil end
-	local legs, l = {}, best
-	while l.prev do
-		table.insert(legs, 1, { stop = l.stop, jump = l.jump, seconds = l.t - l.prev.t })
-		l = l.prev
-	end
-	return legs, best.t
+	return best
 end
 
-local function finish(j)
-	local n = #j.groups
-	local order, total = solve(n, j.G, j.D, j.J, j.pre, j.layers)
-	if not order then
-		local why = ("%s: No route through its stops%s."):format(j.plan,
-			#j.noway > 0 and (" (none to " .. table.concat(j.noway, ", ") .. ")") or "")
-		if j.floor then
-			why = j.plan .. ": " .. j.floor
-			WC.Problem(why)
-		else WC.Say(why) end
-		return why
-	end
-	local function live(e) return E.Get(e.id) == e and not e.doneAt end
-	local legs, seq, isLoose, firstOpen = {}, {}, {}, nil
-	for _, o in ipairs(order) do
-		local node = j.nodes[o.stop]
-		local errands = j.groups[j.G[o.stop]]
-		local open = {}
-		for _, e in ipairs(errands) do
-			if live(e) then
-				open[#open + 1] = e
-				seq[#seq + 1] = e
-				e.at = node
-			end
-		end
-		if #open > 0 then
-			for _, e in ipairs(open) do if not firstOpen and applicable(e) then firstOpen = e end end
-			local text = open[1].text
-			if #open > 1 then text = ("%s (and %d more there)"):format(text, #open - 1) end
-			legs[#legs + 1] = { text = text, where = node.name, destination = node,
-				jump = o.jump and j.J[o.jump].name, seconds = o.seconds }
-		end
-	end
-	-- each step with no place goes after the last thing it needs, behind the
-	-- placeless ones already there, so they keep the plan's order
-	for _, e in ipairs(j.loose) do
-		if live(e) then
-			local at = 0
-			for i, x in ipairs(seq) do
-				for _, id in ipairs(e.needs or {}) do if x.id == id then at = math.max(at, i) end end
-			end
-			at = at + 1
-			while seq[at] and isLoose[seq[at].id] do at = at + 1 end
-			table.insert(seq, at, e)
-			isLoose[e.id] = true
-		end
-	end
-	if #seq == 0 then return "No open stops" end
-	for i, e in ipairs(seq) do e.step = i end
-	-- every leg the solve was given is kept with it, so an order that looks wrong
-	-- is checked against the times it came from
-	local given = {}
-	for a = 0, #j.D do
-		for k, v in pairs(j.D[a]) do
-			if v ~= math.huge then given[#given + 1] = ("%d>%d %d"):format(a, k, v) end
-		end
-	end
-	local at = {}
-	for k, node in ipairs(j.nodes) do at[k] = ("%d %.1f,%.1f %s%s"):format(node.map, node.x, node.y,
-		j.groups[j.G[k]][1].text, node.name and (" at " .. node.name) or "") end
-	E.SaveRoute(j.plan, { at = time(), legs = legs, total = total, given = given, stops = at,
-		from = ("%d %.1f,%.1f"):format(j.here.map, j.here.x, j.here.y) })
-	if firstOpen then E.Aim(firstOpen) end
-	E.Changed()
-	if j.say then WC.Say(("%s: %d stops, about %s."):format(j.plan, #legs, E.MinutesText(total))) end
-end
-
--- Poll pending work. Missing estimates cannot be priced as unreachable legs.
-local asker = state.frame or CreateFrame("Frame")
-state.frame = asker
-if not state.job then asker:Hide() end
--- A turn waiting for the solve owns one completion, even if another aim replaces it.
-local function stop(why)
-	local j = state.job
-	state.job = nil
-	asker:Hide()
-	if not j then return end
-
-	if j.request then j.request.finish(why) end
-end
-asker:SetScript("OnUpdate", function()
-	local j = state.job
-	if not j or not j.owns() then return stop("Route cancelled") end
-	local refusal = j.request and j.request.refusal()
-	if refusal then return stop(refusal) end
-	if j.pending then
-		state.job = nil
-		asker:Hide()
-		local ok,why = E.Route(j.plan,j.quiet,j.request)
-		if not ok then
-
-			if j.request then j.request.finish(why) else WC.Problem(why) end
-		end
-		return
-	end
-	local nav = WC.Use("nav")
-	if j.ask <= #j.asks then
-		local q = j.asks[j.ask]
-		local to = j.nodes[q.to]
-		local s, why
-		if nav and nav.travel then
-			local from = q.from
-			s, why = nav.travel(from.map, from.x, from.y, to.map, to.x, to.y, from, to)
-		end
-		if state.job ~= j or not j.owns() then return end
-		if why == "busy" or why == "loading" then return end
-		if not s and why == "Destination floor unknown" then j.floor = why
-		elseif not s and why ~= "unreachable" then
-			local problem = ("%s: %s"):format(j.plan, why or "Travel estimate unavailable")
-			stop(problem)
-			WC.Problem(problem)
-			return
-		end
-		if not s then j.noway[#j.noway + 1] = to.name or "?" end
-		q.into[q.to] = s or math.huge
-		j.ask = j.ask + 1
-		return
-	end
-	state.job = nil
-	asker:Hide()
-	local ok, why = pcall(finish, j)
-	if not ok then
-		why = "Routing failed: " .. tostring(why)
-
-		WC.Problem(why)
-	end
-	if j.request then j.request.finish(why) end
-end)
-
-function E.Route(plan, quiet, request)
-	if state.job then stop("Route replaced") end
-	E.SaveRoute(plan, nil)
-	local nav = WC.Use("nav")
-	if not (nav and nav.travel) then return nil, "Travel estimates unavailable" end
-	-- each open step and the spots it can be done at; a step with no place
-	-- (learn, craft) is done wherever, right after what it needs
-	local placed, loose, spotsOf, byId = {}, {}, {}, {}
-	for _, e in ipairs(E.Plan(plan)) do
-		if not e.doneAt then
-			byId[e.id] = e
-			if not e.place then
-				loose[#loose + 1] = e
-			else
-				local list, seen = {}, {}
-				local choices,pending,reason = E.Spots(e)
-				if pending then
-					state.job = {owns=WC.Aim.Watch(), plan=plan, request=request, pending=true, quiet=quiet}
-					asker:Show()
-					return true
-				end
-				for _,node in ipairs(choices) do
-					if not seen[node.stop] then list[#list+1],seen[node.stop] = node,true end
-				end
-				if #list==0 then return nil,e.text .. ": " .. (reason or "no place found for it yet") end
-				placed[#placed + 1] = e
-				spotsOf[e.id] = list
+local function commit(plan,g,best,quiet)
+	local steps,legs,seq,pins={}, {}, {}, {}
+	local v=best
+	while v.row do table.insert(steps,1,v) v=v.prev end
+	local mask,first=0,nil
+	local function loose()
+		for _,row in ipairs(g.loose) do
+			if not row.added and bit.band(row.pre,mask)==row.pre then
+				seq[#seq+1],row.added=row,true
 			end
 		end
 	end
-	if #placed == 0 then return nil, "no open step with a place" end
-	-- every open step each one waits on, through the steps between
-	local after = {}
-	local function waits(e)
-		if after[e.id] then return after[e.id] end
-		after[e.id] = {}
-		for _, id in ipairs(e.needs or {}) do
-			local x = byId[id]
-			if x then
-				after[e.id][id] = true
-				local more, why = waits(x)
-				if not more then return nil, why end
-				for k in pairs(more) do after[e.id][k] = true end
-			elseif not (E.Get(id) or {}).doneAt then
-				return nil, ("%s needs errand %d, which is not in %s"):format(e.text, id, plan)
-			end
-		end
-		return after[e.id]
-	end
-	for _, e in pairs(byId) do
-		local ok, why = waits(e)
-		if not ok then return nil, why end
-	end
-	-- the steps that can be done at exactly the same spots are one stop (every buy
-	-- at the auction house in one visit), unless a step elsewhere must come
-	-- between two of them (an accept and a turn-in at one NPC)
-	local function key(list)
-		local t = {}
-		for _, p in ipairs(list) do t[#t + 1] = p.stop end
-		table.sort(t)
-		return table.concat(t, ";")
-	end
-	local byKey, keys = {}, {}
-	for _, e in ipairs(placed) do
-		local k = key(spotsOf[e.id])
-		if not byKey[k] then byKey[k] = {} keys[#keys + 1] = k end
-		table.insert(byKey[k], e)
-	end
-	local groups, of = {}, {}
-	for _, k in ipairs(keys) do
-		local list, between = byKey[k], false
-		local inList = {}
-		for _, e in ipairs(list) do inList[e.id] = true end
-		for _, x in ipairs(placed) do
-			if not inList[x.id] then
-				local needsX, xNeeds = false, false
-				for _, e in ipairs(list) do
-					if after[e.id][x.id] then needsX = true end
-					if after[x.id][e.id] then xNeeds = true end
-				end
-				if needsX and xNeeds then between = true break end
-			end
-		end
-		if between then
-			for _, e in ipairs(list) do groups[#groups + 1] = { e } of[e.id] = #groups end
+	loose()
+	for _,step in ipairs(steps) do
+		local row,p=step.row,step.point
+		row.chosen=p
+		seq[#seq+1]=row
+		local prev=legs[#legs]
+		if prev and p.stop==prev.destination.stop then
+			prev.text=prev.text..", "..row.text
 		else
-			groups[#groups + 1] = list
-			for _, e in ipairs(list) do of[e.id] = #groups end
+			local leg={text=row.text,where=p.name,destination=p,jump=step.jump}
+			if not step.untimed then leg.seconds=step.seconds end
+			legs[#legs+1]=leg
+			pins[#pins+1]=pin(row.e,p)
+			first=first or row.e
 		end
+		mask=mask+row.bit
+		loose()
 	end
-	local band, bor, shl = bit.band, bit.bor, bit.lshift
-	-- a step waits on every placed step before it, a placeless one between included (filling the
-	-- crates, done anywhere, between buying them and handing them in)
-	local pre = {}
-	for g, list in ipairs(groups) do
-		pre[g] = 0
-		for _, e in ipairs(list) do
-			for id in pairs(after[e.id]) do
-				if of[id] and of[id] ~= g then pre[g] = bor(pre[g], shl(1, of[id] - 1)) end
-			end
-		end
+	if applicable(first) then
+		local outcome=WC.Aim.Set("errands",first.id,pins,first.text)
+		if outcome~="accepted" and outcome~="deferred" and outcome~="pins-only" then return "Navigation unavailable" end
+	elseif E.Following()==plan then WC.Aim.Release("errands") end
+	local result={at=time(),legs=legs,sequence={}}
+	if not best.untimed then result.total=best.time end
+	for i,row in ipairs(seq) do
+		result.sequence[i]=row.e.id
+		row.e.step,row.e.at,row.step,row.points=i,row.chosen,i,nil
 	end
-	local layers = sets(#groups, pre)
-	if not layers then return nil, ("%d stops leave more than %d ways to weigh"):format(#groups, MAX) end
-	if #layers[#groups] == 0 then return nil, "the steps' needs go round in a circle" end
-	-- before[g]: every stop that must come before g, so legs that can never be
-	-- taken are not asked
-	local before = {}
-	local function closure(g)
-		if before[g] then return before[g] end
-		before[g] = pre[g]
-		for x = 1, #groups do
-			if band(pre[g], shl(1, x - 1)) ~= 0 then before[g] = bor(before[g], closure(x)) end
-		end
-		return before[g]
-	end
-	for g = 1, #groups do closure(g) end
-	-- the nodes: every spot of every stop, G[k] its stop
-	local nodes, G = {}, {}
-	for g, list in ipairs(groups) do
-		for _, p in ipairs(spotsOf[list[1].id]) do
-			nodes[#nodes + 1] = p
-			G[#nodes] = g
-		end
-	end
-	local map = C_Map.GetBestMapForUnit("player")
-	local pos = map and C_Map.GetPlayerMapPosition(map, "player")
-	if not pos then return nil, "the game does not place you on a map here" end
-	local here = { map = map, x = pos.x * 100, y = pos.y * 100 }
+	state.follow=WC.Aim.Holds("errands",first.id) and {plan=plan,id=first.id,graph=g} or nil
 	E.MarkRouted(plan)
-	local asks, D = {}, {}
-	for a = 0, #nodes do
-		D[a] = {}
-		for b = 1, #nodes do
-			local from = a == 0 and here or nodes[a]
-			local ga, gb = G[a], G[b]
-			local can = (a == 0 and before[gb] == 0)
-				or (a > 0 and ga ~= gb and band(before[ga], shl(1, gb - 1)) == 0)
-			if can and from.stop == nodes[b].stop then
-				D[a][b] = 0
-			elseif can then
-				asks[#asks + 1] = { from = from, to = b, into = D[a] }
-			else
-				D[a][b] = math.huge
+	E.SaveRoute(plan,result)
+	E.Changed()
+	if not quiet then WC.Say(("%s: %d stops%s."):format(plan,#legs,result.total and ", about "..E.MinutesText(result.total) or "")) end
+end
+
+local function finish(job,why)
+	if state.job~=job then return end
+	state.job=nil
+	if job.request then job.request.finish(why)
+	elseif why and why~="Route cancelled" and why~="Route replaced" then WC.Problem(job.plan..": "..why) end
+end
+
+function E.Route(plan,quiet,request)
+	if state.job then finish(state.job,"Route replaced") end
+	local g,why=graph(plan)
+	if E.Following()==plan and not applicable(E.Get(WC.Aim.Key("errands"))) then WC.Aim.Release("errands") end
+	if not g then
+		if not E.CurrentStep(plan,true) then E.SaveRoute(plan,nil) end
+		return nil,why
+	end
+	local job={plan=plan,request=request,owns=WC.Aim.Watch()}
+	state.job=job
+	local deadline
+	local function more() return debugprofilestop()<deadline end
+	local function pace() if not more() then coroutine.yield() end end
+	local function owns() return state.job==job and job.owns() end
+	local function run()
+		if not g then return why end
+		local levels,problem=layers(g.placed,pace)
+		if not levels then return problem end
+		for _,row in ipairs(g.placed) do
+			pace()
+			while true do
+				local ok,err=resolve(row)
+				if ok then break end
+				if err then return err end
+				coroutine.yield()
 			end
 		end
+		if not WC.Arrow or not WC.Arrow.Trip then return "Travel unavailable" end
+		local trip,err=WC.Arrow.Trip(more,owns)
+		if err then return err end
+		job.trip=trip
+		if trip then
+			local best,reason=solve(g,levels,trip,pace)
+			if current(plan,g) and trip.valid() and owns() and not job.restart then
+				if not best then E.SaveRoute(plan,nil) return reason end
+				return commit(plan,g,best,quiet)
+			end
+		end
+		job.restart=true
+		coroutine.yield()
 	end
-	local J = {}
-	for _, jp in ipairs(nav.jumps and nav.jumps() or {}) do
-		local entry = { name = jp.name, cast = jp.cast, ready = jp.ready, cooldown = jp.cooldown, T = {} }
-		J[#J + 1] = entry
-		for b = 1, #nodes do asks[#asks + 1] = { from = jp, to = b, into = entry.T } end
-	end
-	state.job = { owns = WC.Aim.Watch(), plan = plan, here = here, nodes = nodes, G = G, groups = groups, D = D, J = J, asks = asks, ask = 1,
-		request = request, say = not quiet, pre = pre, layers = layers, loose = loose, noway = {} }
-	asker:Show()
+	local work=coroutine.create(run)
+	WC.Background(function(stop)
+		if not owns() then finish(job,"Route cancelled") return true end
+		local refusal=request and request.refusal()
+		if refusal then finish(job,refusal) return true end
+		if job.restart or job.trip and not job.trip.valid() then
+			g,why=graph(plan)
+			job.restart,job.trip,work=nil,nil,coroutine.create(run)
+		end
+		deadline=stop
+		local ok,reason=coroutine.resume(work)
+		if not ok then reason="Routing failed: "..tostring(reason) end
+		if coroutine.status(work)=="dead" then finish(job,reason) return true end
+	end)
 	return true
 end
 
 function E.ResumeRoute(plan)
 	local ok, why = E.Route(plan, true)
 	if ok then return end
-	if E.CurrentStep(plan) then WC.Problem(plan .. ": " .. why) end
+	if E.CurrentStep(plan,true) then WC.Problem(plan .. ": " .. why) end
 end
 
--- Install guidance with the route's live providers. An updated flight chart
--- invalidates every leg, including those already polled during this solve.
 local routing = WC.Module("ErrandsRouting")
 function routing:Enable()
-	self:Event("TAXIMAP_OPENED", function()
-		local plan = E.Following()
-		if plan and E.Routed(plan) then E.ResumeRoute(plan) end
+	local function refresh()
+		local plan=E.Following()
+		if plan and E.Routed(plan) and (not state.job or state.job.plan==plan and state.job.owns()) then E.ResumeRoute(plan) end
+	end
+	local function check()
+		local f=state.follow
+		if not f or state.job then return end
+		if not WC.Aim.Holds("errands",f.id) then state.follow=nil
+		elseif not current(f.plan,f.graph) then E.ResumeRoute(f.plan) end
+	end
+	self:On("ERRANDS_CHANGED",function()
+		if state.job then state.job.restart=true else check() end
 	end)
+	self:On("ERRANDS_MEASURED",check)
+	self:Event("PLAYER_LOGIN",refresh)
+	self:Event("TAXIMAP_OPENED",refresh)
 end
 
 function E.RouteText(plan)
 	local r = E.RouteRecord(plan)
 	if not r then return plan .. ": not routed" end
-	local out = { ("%s, solved %s ago: about %s"):format(plan, E.MinutesText(time() - r.at), E.MinutesText(r.total)) }
+	local out = { ("%s, solved %s ago%s"):format(plan,E.MinutesText(time()-r.at),r.total and ": about "..E.MinutesText(r.total) or "") }
 	for i, l in ipairs(r.legs) do
 		out[#out + 1] = ("%d. %s%s%s  %s"):format(i, l.jump and (l.jump .. ", then ") or "",
-			l.text, l.where and (" (" .. l.where .. ")") or "", E.MinutesText(l.seconds))
+			l.text,l.where and (" ("..l.where..")") or "",l.seconds and E.MinutesText(l.seconds) or "time unknown")
 	end
 	return table.concat(out, "\n")
 end

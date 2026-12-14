@@ -1,9 +1,8 @@
 -- Plan over standable shores, known flight masters (knows nil: none, e.g. as a ghost) and directed walks (Walk.lua).
--- Choose the closest reachable endpoint. For the same endpoint prefer a fully timed
--- itinerary; with an unmeasured crossing compare only seconds spent walking and flying.
--- That score is not an arrival time. A measured ride uses its timetable; an untimed
--- one has no at, nor does anything after it. Only docks supported by observed service
--- for this faction participate; the vehicle path origin is never a boarding surface.
+-- Prefer the closest reachable endpoint, then a drop-free itinerary.
+-- Untimed crossings carry a ranking cost but no arrival time at that stop
+-- or any later one. A measured ride uses its timetable. Only docks supported
+-- by observed service for this faction participate.
 -- Unknown walks cost straight distance at the fastest speed, a lower bound. Validate the last
 -- unknown on the best complete itinerary, then settle again (a different ride may now win).
 -- Each round fixes one directed edge. With FIFO departures, a fully priced winner attains
@@ -24,11 +23,21 @@ local D = T.Data
 -- Cache by the complete geometric constraint. The caller's destination stays on the
 -- itinerary even when an entrance or a boundary is the last routable point.
 local function number(n) return n and ("%.17g"):format(n) or "-" end
+local function evidence(p)
+	local w = p.window or {}
+	local visits = {}
+	for i,v in ipairs(p.visits or {}) do
+		visits[i] = table.concat({v.c,number(v.x),number(v.y),number(v.span)},",")
+	end
+	table.sort(visits)
+	return table.concat({number(p.radius),number(w.x),number(w.y),number(w.span),number(w.entryX),
+		number(w.entryY),number(w.node),table.concat(visits,";")}, "/")
+end
 local function place(e, id)
 	return { c=e.c, x=e.x, y=e.y, z=e.z, ze=e.ze, a=e.a, p=e.p, dataset=e.dataset, id=id,
 		interaction=e.interaction, radius=e.radius, window=e.window, visits=e.visits,
 		key=table.concat({id, e.c, number(e.x), number(e.y), number(e.z), number(e.ze),
-			e.a or "-", e.p or "-", tostring(e.dataset), tostring(e.interaction)}, "/") }
+			e.a or "-", e.p or "-", tostring(e.dataset), tostring(e.interaction),evidence(e)}, "/") }
 end
 
 function T.RideArrival(from, to, time)
@@ -44,7 +53,7 @@ local function spend(trace, clock, stage, t0)
 	s[stage] = (s[stage] or 0) + clock() - t0
 end
 
-local function search(from, to, now, knows, speeds, kept, side, untimed, incumbent, jumps, trace, clock)
+local function search(from, to, now, knows, speeds, kept, side, untimed, incumbent, jumps, trace, clock, policy)
 	local inn = from.c ~= to.c and D.entrances[to.c]
 	local speed = ("%.17g/%.17g"):format(speeds.run,speeds.swim)
 
@@ -68,7 +77,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 		end
 	end
 	for id, tr in pairs(D.transports) do
-		if tr.docks and (tr.side and tr.side == side or tr.side == "Both" and (side == "Horde" or side == "Alliance")) then
+		if not speeds.ghost and tr.docks and (tr.side and tr.side == side or tr.side == "Both" and (side == "Horde" or side == "Alliance")) then
 			if tr.times then job.scheduled = true elseif not untimed then job.unmeasured = true end
 			for k, s in ipairs((tr.times or untimed) and tr.docks or {}) do
 				local p = place(s, "t" .. id .. "." .. k)
@@ -147,14 +156,8 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 		if n and not flight[i] then flight[i] = T.FlightsFrom(n, knows) end
 		return flight[i]
 	end
-	-- No coarse raise on the walk's lower bound: the HPA* graph's one entrance per border run (its
-	-- middle) priced walks up to 1.6x over the real walk, so h was not a lower bound (think 12-08).
-	local mapsReady, flightAt = nil, 1
+	local flightAt = 1
 	local function prepare(more)
-		while not mapsReady and more() do
-			if not (T.WalkMaps and T.WalkMaps(places[GOAL].c) == true) then mapsReady = true end
-		end
-		if not mapsReady then return false end
 		while flightAt <= N and more() do
 			flightsOf(flightAt)
 			flightAt = flightAt + 1
@@ -163,7 +166,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 		while more() do
 			local j, best
 			for i, v in pairs(h) do
-				if not used[i] and (not best or v < best) then j, best = i, v end
+				if not used[i] and (not best or v<best or v==best and i<j) then j,best=i,v end
 			end
 			if not j then return true end
 			used[j] = true
@@ -219,7 +222,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 		if not id then return end
 		for j, p in ipairs(places) do
 			if p.transport == id and j ~= i then
-				local score = untimed and t or T.RideArrival(places[i], p, now + t) - now
+				local score = D.transports[id].times and T.RideArrival(places[i],p,now+t)-now or t
 				reach(j, score, { kind = "ride", from = s, transport = id })
 			end
 		end
@@ -239,7 +242,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 	end
 
 	local pin = places[GOAL]
-	local resolve = T.Approach(places, flightsOf, memo)
+	local resolve = T.Approach(places, flightsOf, memo, policy)
 	local checkMaps = from.c ~= pin.c
 	local function name(i)
 		local p = places[i]
@@ -273,7 +276,10 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 			local done, goal, why = resolve(more)
 			if clock then spend(trace, clock, "approach", t0) end
 			if not done then return false end
-			if not goal then job.reason = why; return true end
+			if not goal then
+				if why=="requires descent" then job.blocked=true else job.reason=why end
+				return true
+			end
 			if incumbent and (goal.x-pin.x)^2+(goal.y-pin.y)^2 >= incumbent then return true end
 			places[GOAL], resolve = goal, nil
 			if used and used[GOAL] then
@@ -299,17 +305,16 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 					local function walkOf()
 						if not T.WalkFrom then return T.Walk(a, b, speeds) end
 						local src = fromSrc[w.from]
-						if not src then src = T.WalkFrom(a, speeds, closures) fromSrc[w.from] = src end
+						if not src then src = T.WalkFrom(a, speeds, closures, policy) fromSrc[w.from] = src end
 						return src.To(b)
 					end
 					if w.from == 1 then
 						w.walk = walkOf()
 					else
-						local key = a.key .. ">" .. b.key
+						local key = policy .. a.key .. ">" .. b.key
 						was = kept[key]
 						if was and T.Dataset and (not was.endpoint or was.endpoint.dataset ~= T.Dataset(b.c)) then was = nil end
-						kept[key] = was or walkOf()
-						w.walk = kept[key]
+						w.key, w.walk = key, was or walkOf()
 					end
 					if trace then
 						w.rec = { from = name(w.from), to = name(w.dest), yards = math.floor(math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2) + 0.5),
@@ -333,8 +338,16 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 					return false
 				end
 				if w.rec then w.rec.expanded, w.rec.seconds, w.rec.reason = w.walk.expanded, w.walk.seconds, w.walk.reason end
-				if w.walk.reason == "unreadable" then job.reason = "walking map unreadable" end
+				if w.walk.reason == "unreadable" then
+					job.reason = "walking map unreadable"
+					closeSources()
+					return true
+				end
 				w.seconds, w.path = w.walk.seconds, w.walk.path
+				if w.seconds and w.key then kept[w.key] = w.walk end
+				if policy=="level" and (not w.seconds or (w.walk.drops or 0)>0) then
+					job.blocked, w.seconds = true,nil
+				end
 				-- A raised price or missing edge may change even the first leg, or
 				-- the departure caught on a later ride. Reuse prices, not labels.
 				for i in pairs(cost) do cost[i], leg[i], done[i] = nil, nil, nil end
@@ -366,7 +379,9 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 						if places[GOAL].boundary then legs[#legs+1] = {kind="bearing", to=pin}
 						elseif inn then legs[#legs + 1] = { kind = "enter", to = to } end
 						local elapsed = 0
+						legs.drops = 0
 						for k,l in ipairs(legs) do
+							legs.drops = legs.drops + (l.walk and l.walk.drops or 0)
 							if l.kind == "ride" then
 								if elapsed and D.transports[l.transport].times then
 									elapsed = T.RideArrival(legs[k-1].to,l.to,now+elapsed)-now
@@ -382,7 +397,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 						return true
 					end
 				elseif s == i or not done[i] then
-					if s == i then walks(i, t) end
+					if s == i and not (s==1 and from.castOnly) then walks(i, t) end
 					if s == 1 then
 						for j, p in ipairs(places) do
 							if p.jump and h[j] then
@@ -409,7 +424,10 @@ local function itinerary(from,to,now,knows,speeds,kept,side,jumps,trace,clock)
 	if trace then trace.stages, trace.walks = trace.stages or {}, trace.walks or {} end
 	clock = trace and clock
 	local tracing = clock and { trace = trace, clock = clock }
-	local function pass(all,gap,js) return search(from,to,now,knows,speeds,kept,side,all,gap,js,trace,clock) end
+	-- Solve the entire level graph first. If it fails, the unrestricted
+	-- graph must also reconsider faster arrivals at intermediate stops.
+	local policy = "level"
+	local function pass(all,gap,js) return search(from,to,now,knows,speeds,kept,side,all,gap,js,trace,clock,policy) end
 	local all, gap = false, nil -- the pass under way's
 	local current = pass(all, gap, jumps)
 	local job = {scheduled=current.scheduled}
@@ -424,9 +442,14 @@ local function itinerary(from,to,now,knows,speeds,kept,side,jumps,trace,clock)
 	end
 	function job.Step(more)
 		if not step(more) then return false end
+		if not current.legs and current.blocked and policy=="level" and not current.unmeasured and not rivalling then
+			policy,all,gap="fastest",false,nil
+			current=pass(all,gap,jumps)
+			return false
+		end
 		if rivalling then
 			local legs, rival = job.legs, current.legs
-			if rival and rival.goal == legs.goal then
+			if rival and rival.goal == legs.goal and ((rival.drops or 0)>0)==((legs.drops or 0)>0) then
 				legs.rival = rival.seconds
 				for _, l in ipairs(rival) do
 					if l.kind == "ride" and l.at then legs.rivalTimed = true end
@@ -436,7 +459,7 @@ local function itinerary(from,to,now,knows,speeds,kept,side,jumps,trace,clock)
 		end
 		local legs = current.legs
 		if legs then job.legs, scoredAll, scoredGap = legs, all, gap end
-		if current.unmeasured and not current.reason then
+		if current.unmeasured and (not current.reason or current.reason=="no route to destination surface") then
 			local last = legs and legs[#legs]
 			if not last or last.kind == "bearing" and not legs[#legs-1].to.closest then
 				local edge = last and legs[#legs-1].to
@@ -446,7 +469,7 @@ local function itinerary(from,to,now,knows,speeds,kept,side,jumps,trace,clock)
 			end
 		end
 		if not job.legs then
-			job.reason = current.reason or (from.c ~= (D.entrances[to.c] or to).c and "no verified crossing route" or nil)
+			job.reason = from.castOnly and T.NO_FOOTING or current.reason or (from.c ~= (D.entrances[to.c] or to).c and "no verified crossing route" or nil)
 			return true
 		end
 		-- a way that begins with a jump: the fastest way to the same place that does not, by the pass it came from (its
@@ -488,7 +511,9 @@ function T.Plan(from,to,now,knows,speeds,kept,side,jumps,trace,clock)
 			if legs then
 				local timed = legs[#legs].at ~= nil
 				local priorTimed = best and best[#best].at ~= nil
-				if not best or timed and not priorTimed or timed == priorTimed and legs.seconds < best.seconds then
+				local level, priorLevel = legs.drops==0,best and best.drops==0
+				if not best or level and not priorLevel or level==priorLevel and (timed and not priorTimed
+					or timed==priorTimed and (legs.seconds<best.seconds or legs.seconds==best.seconds and legs.goal<best.goal)) then
 					best = legs
 					best.destination, best.surface = to, s
 				end

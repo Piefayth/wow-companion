@@ -101,7 +101,6 @@ end
 local function serve(q, stop, target, onlyCombat)
 	local tried, served, last = 0
 	while tried < #q do
-		dispatch(stop,1,onlyCombat)
 		local now = debugprofilestop()
 		if now >= stop then break end
 		K.turnAt = now
@@ -136,7 +135,7 @@ local function headroom(start)
 	if dt <= 17.5 or dt >= 100 then return cap end
 	return math.max(MIN_SLICE, math.min(cap, cap * (FRAME_MS / dt)))
 end
-K.runner:SetScript("OnUpdate", function(self)
+local function frame(self)
 	local start = debugprofilestop()
 	for i = 1, #K.moves do
 		local job = K.moves[i]
@@ -167,18 +166,27 @@ K.runner:SetScript("OnUpdate", function(self)
 	local served, last
 	local fight = InCombatLockdown()
 	local stop = start+slice
-	local workStop = stop-math.min(0.5,slice/4)
-	dispatch(workStop,1,fight)
-	local canRunJobs = (#K.urgent > 0 or #K.jobs > 0) and (not fight or next(K.combat))
-	-- both want the frame: the draws' turn, then the jobs'
-	local draws = #K.first > 0
-	if draws and canRunJobs then
+	-- Only runnable competitors need a share of the deadline.
+	local ordinary = #K.jobs>0 and not fight
+	if fight then
+		for job in pairs(K.combat) do
+			if K.queued[job]==K.jobs then ordinary=true break end
+		end
+	end
+	local product = ready(3)
+	while fight and product and not product.combat do
+		unlink(product)
+		append(product,K.deferred)
+		product = ready(3)
+	end
+	local workStop = ordinary and stop-math.min(MIN_SLICE,slice/4) or stop
+	local draws = #K.first>0
+	if draws and (ordinary or #K.urgent>0) then
 		draws = not K.jobsFirst
 		K.jobsFirst = not K.jobsFirst
 	end
 	if draws then
 		for _ = 1, #K.first do
-			dispatch(workStop,1,fight)
 			if debugprofilestop() >= stop then break end
 			local fn = table.remove(K.first, 1)
 			K.firstSet[fn] = nil
@@ -189,8 +197,9 @@ K.runner:SetScript("OnUpdate", function(self)
 			if not ok then problem(fn, err) end
 		end
 	end
-	if ready(3) then dispatch(workStop,3,fight) end
-	if #K.urgent == 0 and #K.jobs == 0 then
+	local hi,hlast=serve(K.urgent,product and workStop-0.2 or workStop,target,fight)
+	dispatch(workStop,3,fight)
+	if not tally and #K.urgent == 0 and #K.jobs == 0 then
 		K.lastSpent = debugprofilestop() - start
 		if #K.first == 0 and not ready(3) and not K.deferred.head then self:Hide() end
 		return
@@ -200,7 +209,6 @@ K.runner:SetScript("OnUpdate", function(self)
 		if tally then tally.combat = (tally.combat or 0) + 1 end
 		return
 	end
-	local hi, hlast = serve(K.urgent, stop, target, fight)
 	local lo, llast = serve(K.jobs, stop, target, fight)
 	K.lastSpent = debugprofilestop() - start
 	served, last = hi or lo, llast or hlast or last
@@ -212,6 +220,11 @@ K.runner:SetScript("OnUpdate", function(self)
 			tally[key] = (tally[key] or 0) + 1
 		end
 	end
+end
+K.runner:SetScript("OnUpdate", function(self)
+	K.stats.active = K.stats.frames+1
+	frame(self)
+	K.stats.active = nil
 end)
 function WC.First(fn)
 	if K.firstSet[fn] then return end

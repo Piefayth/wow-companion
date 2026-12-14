@@ -26,8 +26,10 @@ local told, restore = WC.Kept("Aim/listeners"), WC.Kept("Aim/restore")
 WC.Aim = WC.Aim or {}
 
 local pending
+local intent = WC.Kept("Aim/intent")
 local function commit(target)
 	local was = WowCompanionAimDB.target
+	intent.latest = target or {}
 	WowCompanionAimDB.target = target
 	local owner,key = target and target.owner,target and target.key
 	for _,fn in ipairs(told) do WC.Safely("aim changed",fn,owner,key,was and was.owner) end
@@ -42,17 +44,19 @@ local function clear()
 end
 
 local function draw(target,points)
-	local nav,pins = WC.Use("nav"),WC.Use("pins")
 	local first = points[1]
-	local arrow = nav and nav.aim
+	local entity = first.npc and "npc:"..first.npc or first.object and "object:"..first.object
+	local named = entity and target.key==entity
 	local function direct()
 		if pending~=target then return true end
-		if arrow and nav.spotApproach and (first.npc or first.object)
+		local nav,pins=WC.Use("nav"),WC.Use("pins")
+		local arrow=nav and nav.aim
+		if arrow and entity and not first.stop and nav.spotApproach
 			and (not first.locationKind or first.locationKind=="spot")
-			and not (first.surfaces or first.world or first.z or first.p or first.observation) then
-			local named = target.key == (first.npc and "npc:"..first.npc or "object:"..first.object)
+			and (named and target==WowCompanionAimDB.target or not (first.surfaces or first.world or first.z or first.p or first.observation)) then
 			local surfaces,visits,centre = nav.spotApproach(first,named)
 			if surfaces==false then return false,visits end
+			if named and not surfaces and not visits then surfaces={} end
 			first.surfaces,first.visits = surfaces,visits
 			if centre then
 				first.x,first.y = centre.x,centre.y
@@ -72,6 +76,7 @@ local function draw(target,points)
 		commit(target)
 		return true,outcome or "pins-only"
 	end
+	intent.latest = target
 	pending = target
 	local done,status = direct()
 	if done then return status end
@@ -87,7 +92,6 @@ function login:Enable()
 		if not t then return end
 		if restore[t.owner] then restore[t.owner](t.key)
 		elseif t.points then
-			WowCompanionAimDB.target = nil
 			draw(t,t.points)
 		else WC.Aim.Release() end
 	end)
@@ -134,10 +138,10 @@ function WC.Aim.Set(owner, key, points, label)
 	return draw({owner=owner,key=key,points=not restore[owner] and pins or nil},pins)
 end
 
--- Pending route estimates must leave the previous destination intact.
+-- A replacement followed by release can leave both target and request nil.
 function WC.Aim.Watch()
-	local target,request = WowCompanionAimDB.target,pending
-	return function() return WowCompanionAimDB.target==target and pending==request end
+	local token,request = intent.latest,pending
+	return function() return intent.latest==token and pending==request end
 end
 
 function WC.Aim.Hold(owner, key)

@@ -3,7 +3,7 @@
     python tools/guard.py tools/nav/pack.py <map id> [--measure]
         joins the baked ADTs (mesh.py) and writes addon/WowCompanion_Walk<map>/ (the map's part: reach, drops
         between components, which part holds each ADT) and addon/WowCompanion_Walk<map>_<n>/ (the ADTs, at most
-        FILE, 1 MB, a part), all load on demand, read by addon/WowCompanion_Travel/Walk.lua (a part when an ADT in it is first
+        FILE, 384 KiB, a part), all load on demand, read by addon/WowCompanion_Travel/Walk.lua (a part when an ADT in it is first
         asked), and prints what they weigh; --measure prints what they would weigh and writes nothing. Each
         addon needs WowCompanion_Travel and is in the WowCompanion group.
 
@@ -73,9 +73,8 @@ import mesh  # noqa: E402
 import numpy as np  # noqa: E402
 import places  # noqa: E402
 
-# bytes of strings a part's Lua file at most (an ADT larger alone in its own): a part's load cannot be cut, and begins a
-# frame of its own (Walk.lua), so it is kept well under a frame's slice
-FILE = 1 << 20
+# Maximum emitted ASCII Lua source per synchronous addon load, including LF.
+FILE = 384 << 10
 # bytes of raw data per zlib+base64 piece when a blob exceeds this: Walk.lua inflates one piece at a time so neither
 # drops (~1 MB raw) nor large city ADTs (~600 KB raw) stall a frame
 CHUNK = 64 << 10
@@ -341,10 +340,6 @@ def _lua_blob(v):
     return "{" + ",".join('"%s"' % s for s in v) + "}"
 
 
-def _blob_len(v):
-    return len(v) if isinstance(v, str) else sum(len(s) + 3 for s in v)
-
-
 def terrain_for(map_id, keys):
     """Only a complete client read may supply terrain, including on a terrain-only refresh."""
     if map_id is None:
@@ -506,26 +501,33 @@ def dataset(raw_tiles):
     return digest.hexdigest()
 
 
-def sources(map_id, tiles, head, file_limit=None):
-    """The addons: {addon name: [(file name, text)]}: the map's (its reach, drops and which part holds each ADT)
-    and its parts (the ADTs, about FILE bytes each), each loaded on demand by Travel's Walk.lua: the map's when the
-    map is first asked about, a part (into the map's table) when an ADT in it is."""
-    limit = FILE if file_limit is None else file_limit
-    parts, part, size = [], [], 0
-    fingerprint = dataset((key, read_blob(tiles[key])) for key in sorted(tiles))
+def checked_source(source):
+    if len(source.encode("ascii")) > FILE:
+        raise ValueError("map header exceeds 384 KiB")
+    return source
+
+
+def sources(map_id, tiles, head):
+    """Partition complete ADTs in key order. Validate the entire family before replacing any files."""
+    preamble = f"local T=WC.Travel.Maps[{map_id}].tiles\n"
+    parts, part, size = [], [], len(preamble)
     which = np.zeros(4096, np.uint8)
     for (tx, ty), s in sorted(tiles.items()):
-        blen = _blob_len(s)
-        if part and size + blen > limit:
+        line = f"T[{ty * 64 + tx}]={_lua_blob(s)}\n"
+        length = len(line.encode("ascii"))
+        if len(preamble) + length > FILE:
+            raise ValueError(f"tile {tx},{ty} exceeds 384 KiB")
+        if size + length > FILE:
             parts.append(part)
-            part, size = [], 0
-        part.append('T[%d]=%s\n' % (ty * 64 + tx, _lua_blob(s)))
+            part, size = [], len(preamble)
+        if len(parts) >= 255:
+            raise ValueError("more than 255 parts")
+        part.append(line)
         which[ty * 64 + tx] = len(parts) + 1
-        size += blen
+        size += length
     if part:
         parts.append(part)
-    if len(parts) > 255:
-        raise ValueError("more than 255 parts")
+    fingerprint = dataset((key, read_blob(tiles[key])) for key in sorted(tiles))
     places_lua = _places_lua(map_id, head.get("places")) if isinstance(head.get("places"), dict) else (head.get("places_raw") or "")
     name = NAMES.get(map_id, "map %d" % map_id)
     main = addon(map_id)
@@ -535,11 +537,12 @@ def sources(map_id, tiles, head, file_limit=None):
                                       "WowCompanion, WowCompanion_Travel", ["Map.lua"])),
                   ("Map.lua", '%s=%s or {reach=%s,drops=%s,parts="%s",marks=%d,dataset="%s",tiles={}}\n%s' % (
                       registry, registry, _lua_blob(head["reach"]), _lua_blob(head["drops"]), text(which.tobytes()), head["marks"], fingerprint, places_lua))]}
+    checked_source(out[main][1][1])
     for i, part in enumerate(parts, 1):
         out[addon(map_id, i)] = [(addon(map_id, i) + ".toc", toc("WoW Companion: walking maps, %s, part %d" % (name, i),
                                                                 "A stretch of the walking maps of %s, loaded when a tile in it is first asked about." % name,
-                                                                "WowCompanion, WowCompanion_Travel", ["Tiles.lua"])),
-                                 ("Tiles.lua", "local T=WC.Travel.Maps[%d].tiles\n" % map_id + "".join(part))]
+                                                                main, ["Tiles.lua"])),
+                                 ("Tiles.lua", preamble + "".join(part))]
     return out
 
 
@@ -566,7 +569,7 @@ def write(map_id, root, M=None, B=None):
     return names, total, head, len(tiles)
 
 
-def rechunk(map_id, root, file_limit=None, chunk=CHUNK):
+def rechunk(map_id, root, chunk=CHUNK):
     """Re-chunk blobs (CHUNK) and re-split part addons (FILE) from already-packed Map.lua + Tiles.lua."""
     import luagame
     main_path = os.path.join(root, addon(map_id), "Map.lua")
@@ -589,7 +592,7 @@ def rechunk(map_id, root, file_limit=None, chunk=CHUNK):
     for key, val in m.tiles.items():
         k = int(key)
         tiles[(k % 64, k // 64)] = chunked(read_blob(val), chunk)
-    out = sources(map_id, tiles, head, file_limit=file_limit)
+    out = sources(map_id, tiles, head)
     names, total = _write_addons(map_id, root, out)
     return names, total, len(tiles)
 
@@ -646,8 +649,9 @@ def repack_places(map_id, root):
     for pid, x, y, z in travel:
         gs = mesh.standing(M, x, y, z)
         place_comps[pid] = (x, y, z, sorted({int(M.comp[g]) for g in gs}))
+    body = checked_source(first_line + _places_lua(map_id, place_comps))
     with open(main_path, "w", encoding="ascii", newline="\n") as fh:
-        fh.write(first_line + _places_lua(map_id, place_comps))
+        fh.write(body)
     return place_comps
 
 
@@ -655,10 +659,7 @@ if __name__ == "__main__":
     root = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "addon")
     if "--rechunk" in sys.argv:
         mid = int(sys.argv[1])
-        fl = None
-        if "--file-kb" in sys.argv:
-            fl = int(sys.argv[sys.argv.index("--file-kb") + 1]) << 10
-        names, total, n = rechunk(mid, root, file_limit=fl)
+        names, total, n = rechunk(mid, root)
         print("%s: %d addons, %d ADTs, %.2f MB" % (names[0], len(names), n, total / 2 ** 20))
         sys.exit(0)
     if "--places" in sys.argv:

@@ -107,6 +107,7 @@ UnitFactionGroup = function() return "Horde" end
 NowTime = 1000
 function GetTime() return NowTime end
 BindLoc = "Thunder Bluff"
+WowCompanionNavBind = { home = {name=BindLoc,c=1,x=-1196.66,y=28.26,z=176.95} }
 function GetBindLocation() return BindLoc end
 HaveHearth = true
 KnownSpells = { [18960] = true }
@@ -142,8 +143,7 @@ function SETUP_WALK_STAND_IN()
 		here.c, here.a, here.p = c, 0, 0
 		return here
 	end
-	function WC.Travel.Load() return true end
-	function WC.Travel.Hold() return true end
+	function WC.Travel.Footing() return function() return true end end
 	function WC.Travel.Steer(walk, _, x, y)
 		local p = walk.path[2]
 		if not p then return nil end
@@ -531,15 +531,14 @@ def test_nil_secret_and_errors():
         assert(GET_LABEL() == "Keep Me")
         assert(GET_AIM().way.legs[1].kind ~= "walk", "expected living route to use jump/flight first")
 
-        -- 6a: Ghost with nil corpse on every map -> no error, prior aim untouched, AND route replans without flights/jumps!
+        -- Ghost without a corpse position preserves ownership and suspends the living cue.
         CorpseOnMap = {}
         Ghost = true
         ARROW_FRAME:OnEvent("PLAYER_ALIVE")
         assert(GET_LABEL() == "Keep Me", "nil corpse corrupted prior aim label")
         assert(WC.Aim.Holds("errands", "e-nil"))
         STEP()
-        assert(GET_AIM().way and GET_AIM().way.legs[1].kind == "walk",
-            "prior aim kept flight/jump leg after becoming ghost with nil corpse")
+        assert(not GET_AIM().way and not WC.Arrow.At() and ARROW_FRAME.alpha==0)
 
         -- 6b: Secret corpse return value -> no error, prior aim intact
         CorpseOnMap = { [1411] = { secret = true }, [1413] = { secret = true } }
