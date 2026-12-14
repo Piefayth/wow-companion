@@ -403,7 +403,7 @@ files to escape a wedged one is a sign the change should not have shipped, not a
 The codebase keeps **player tools** and **developer tools** on separate surfaces so player conversations never pay schema overhead for engineering tools and cannot invoke repo/maintenance operations:
 
 - **Player MCP (`wow_companion`, `wow-companion mcp`):** 17 gameplay, Compendium, economy, navigation, errand, live-draft, and screenshot tools (`src/mcp.rs`). Attached to every in-game conversation and shipped in releases.
-- **Developer MCP (`wow_companion_dev`, `wow-companion mcp --dev`, `.mcp.json`):** 7 typed engineering tools (`src/mcp/dev.rs`) wrapping the guarded CLI scripts underneath:
+- **Developer MCP (`wow_companion_dev`, `wow-companion mcp --dev`, `.mcp.json` for Claude Code, `.agents/plugins/wow-companion-dev/` for AGY):** 7 typed engineering tools (`src/mcp/dev.rs`) wrapping the guarded CLI scripts underneath:
   - `dev_impact` (`tools/impact.py`): cross-addon, `WC.Provide -> WC.Use`, Rust, shipping-index, and minimal test impact map.
   - `dev_triage` (`tools/triage.py`): disk daemon/ledger/audit summary, Lua 5.1 SavedVariables constant-ceiling Doctor, and live WoW memory probe.
   - `dev_verify` (`tools/verify.py`): plan or execute repository verification suites under `tools/guard.py`.
