@@ -88,6 +88,24 @@ local function part(s, name)
 	if not r then r = region(s, "Texture") p[name] = r end
 	return r
 end
+local function setPartTexture(s, key, t)
+	if type(t) == "table" then
+		local p = PARTS[s]
+		if not p then p = {} PARTS[s] = p end
+		p[key] = t
+	else
+		local p = PARTS[s]
+		if p and p[key] and t ~= nil then p[key]:SetTexture(t) end
+	end
+	s[key] = t
+end
+local function getPartTexture(s, key)
+	local cur = s[key]
+	if type(cur) == "table" then return cur end
+	local tex = part(s, key)
+	if cur ~= nil and tex.texture == nil then tex:SetTexture(cur) end
+	return tex
+end
 local function checkProtected(f, op)
 	if LOCKDOWN and not SECURE_EXEC and f and f.isProtected then
 		error("Protected call " .. op .. " on " .. tostring(f.name or f.kind) .. " during combat lockdown", 2)
@@ -96,7 +114,7 @@ end
 
 local function visibility(f, was)
 	if was == f:IsVisible() then return end
-	if OnVisibility then OnVisibility(f, not was) end
+	if type(OnVisibility) == "function" then OnVisibility(f, not was) end
 	TRIGGER(f, was and "OnHide" or "OnShow")
 	for _, child in ipairs(f.children) do
 		if child.shown then visibility(child, was) end
@@ -231,7 +249,49 @@ local methods = {
 		return lines * 12
 	end,
 	SetMaxLines = function(s, n) s.maxLines = n end,
-	GetFont = function(s) return "font", 12 end,
+	GetFont = function(s)
+		if s.fontFile then return s.fontFile, s.fontHeight or 12, s.fontFlags or "" end
+		if type(s.font) == "table" and s.font.GetFont then return s.font:GetFont() end
+		if type(s.font) == "string" and _G[s.font] and _G[s.font].GetFont then return _G[s.font]:GetFont() end
+		return "font", 12, ""
+	end,
+	SetFont = function(s, file, height, flags)
+		s.fontFile = file
+		s.fontHeight = tonumber(height) or 12
+		s.fontFlags = flags or ""
+		return true
+	end,
+	CopyFontObject = function(s, other)
+		if type(other) == "string" then other = _G[other] end
+		if type(other) ~= "table" then return end
+		if other.fontFile then
+			s.fontFile, s.fontHeight, s.fontFlags = other.fontFile, other.fontHeight, other.fontFlags
+		end
+		if other.textColor then
+			s.textColor = { other.textColor[1], other.textColor[2], other.textColor[3], other.textColor[4] }
+		end
+		if other.shadowOffset then s.shadowOffset = { other.shadowOffset[1], other.shadowOffset[2] } end
+		if other.shadowColor then s.shadowColor = { other.shadowColor[1], other.shadowColor[2], other.shadowColor[3], other.shadowColor[4] } end
+		if other.justifyH then s.justifyH = other.justifyH end
+		if other.justifyV then s.justifyV = other.justifyV end
+		if other.spacing then s.spacing = other.spacing end
+	end,
+	SetJustifyH = function(s, j) s.justifyH = j end,
+	GetJustifyH = function(s) return s.justifyH or "CENTER" end,
+	SetJustifyV = function(s, j) s.justifyV = j end,
+	GetJustifyV = function(s) return s.justifyV or "MIDDLE" end,
+	SetSpacing = function(s, sp) s.spacing = tonumber(sp) or 0 end,
+	GetSpacing = function(s) return s.spacing or 0 end,
+	SetShadowOffset = function(s, x, y) s.shadowOffset = { tonumber(x) or 0, tonumber(y) or 0 } end,
+	GetShadowOffset = function(s) local o = s.shadowOffset return o and o[1] or 0, o and o[2] or 0 end,
+	SetShadowColor = function(s, r, g, b, a) s.shadowColor = { r or 0, g or 0, b or 0, a or 1 } end,
+	GetShadowColor = function(s) local c = s.shadowColor return c and c[1] or 0, c and c[2] or 0, c and c[3] or 0, c and c[4] or 1 end,
+	SetBackdrop = function(s, bd) s.backdrop = bd end,
+	GetBackdrop = function(s) return s.backdrop end,
+	SetBackdropColor = function(s, r, g, b, a) s.backdropColor = { r or 1, g or 1, b or 1, a or 1 } end,
+	GetBackdropColor = function(s) local c = s.backdropColor return c and c[1] or 1, c and c[2] or 1, c and c[3] or 1, c and c[4] or 1 end,
+	SetBackdropBorderColor = function(s, r, g, b, a) s.backdropBorderColor = { r or 1, g or 1, b or 1, a or 1 } end,
+	GetBackdropBorderColor = function(s) local c = s.backdropBorderColor return c and c[1] or 1, c and c[2] or 1, c and c[3] or 1, c and c[4] or 1 end,
 	-- a font string's drawn width: its words' own, cut at the width it was given (none: never cut);
 	-- other regions 50
 	GetStringWidth = function(s)
@@ -257,7 +317,7 @@ local methods = {
 		s.text = t
 		if type(t) == "string" and t ~= "" then SHOWN[#SHOWN + 1] = t end
 		-- (a test's watch of the words set: book_replay's waits, without walking every frame a frame)
-		if TEXTED then TEXTED(s, t) end
+		if type(TEXTED) == "function" then TEXTED(s, t) end
 	end,
 	IsIgnoringParentAlpha = function(s) return s.ignoreParentAlpha == true end,
 	SetWordWrap = function(s, on) s.wraps = on end,
@@ -277,7 +337,7 @@ local methods = {
 	-- the pointer is over a frame and every frame it stands in
 	IsMouseOver = function(s)
 		if s.over then return true end
-		local f = HOVER
+		local f = type(HOVER) == "table" and HOVER or nil
 		while f do
 			if f == s then return true end
 			f = f.parent
@@ -356,11 +416,11 @@ local methods = {
 	end,
 	SetID = function(s, id) s.id = id end, GetID = function(s) return s.id or 0 end,
 	SetButtonState = function(s, state) s.buttonState = state end, GetButtonState = function(s) return s.buttonState or "NORMAL" end,
-	SetNormalTexture = function(s, t) s.normal = t end,
-	SetCheckedTexture = function(s, t) s.checkedTexture = t end,
-	GetCheckedTexture = function(s) return s.checkedTexture or part(s, "checked") end,
-	SetDisabledCheckedTexture = function(s, t) s.disabledCheckedTexture = t end,
-	GetDisabledCheckedTexture = function(s) return s.disabledCheckedTexture or part(s, "disabledChecked") end,
+	SetNormalTexture = function(s, t) setPartTexture(s, "normal", t) end,
+	SetCheckedTexture = function(s, t) setPartTexture(s, "checked", t) end,
+	GetCheckedTexture = function(s) return getPartTexture(s, "checked") end,
+	SetDisabledCheckedTexture = function(s, t) setPartTexture(s, "disabledChecked", t) end,
+	GetDisabledCheckedTexture = function(s) return getPartTexture(s, "disabledChecked") end,
 	Raise = function(s) end,
 	Lower = function(s) end,
 	SetAltArrowKeyMode = function(s, on) s.altArrowKeyMode = not not on end,
@@ -394,13 +454,31 @@ local methods = {
 	SetStartDelay = function(s, d) s.startDelay = tonumber(d) or 0 end,
 	GetStartDelay = function(s) return s.startDelay or 0 end,
 	SetEndDelay = function(s, d) s.endDelay = tonumber(d) or 0 end,
+	GetEndDelay = function(s) return s.endDelay or 0 end,
+	SetDuration = function(s, d) s.duration = tonumber(d) or 0 end,
+	GetDuration = function(s) return s.duration or 0 end,
+	SetOrder = function(s, o) s.order = tonumber(o) or 1 end,
+	GetOrder = function(s) return s.order or 1 end,
 	SetSmoothing = function(s, sm) s.smoothing = sm end,
+	GetSmoothing = function(s) return s.smoothing or "NONE" end,
+	SetFromAlpha = function(s, v) s.fromAlpha = tonumber(v) or 0 end,
+	GetFromAlpha = function(s) return s.fromAlpha or 0 end,
 	SetScaleFrom = function(s, x, y) s.scaleFrom = { x or 1, y or 1 } end,
+	GetScaleFrom = function(s) local sf = s.scaleFrom return sf and sf[1] or 1, sf and sf[2] or 1 end,
 	SetScaleTo = function(s, x, y) s.scaleTo = { x or 1, y or 1 } end,
+	GetScaleTo = function(s) local st = s.scaleTo return st and st[1] or 1, st and st[2] or 1 end,
 	SetOffset = function(s, x, y) s.animOffset = { x or 0, y or 0 } end,
+	GetOffset = function(s) local o = s.animOffset return o and o[1] or 0, o and o[2] or 0 end,
 	SetDegrees = function(s, deg) s.degrees = tonumber(deg) or 0 end,
 	GetDegrees = function(s) return s.degrees or 0 end,
+	SetRadians = function(s, rad) s.degrees = math.deg(tonumber(rad) or 0) end,
+	GetRadians = function(s) return math.rad(s.degrees or 0) end,
 	SetOrigin = function(s, point, x, y) s.animOrigin = { point, x or 0, y or 0 } end,
+	GetOrigin = function(s) local o = s.animOrigin return o and o[1] or "CENTER", o and o[2] or 0, o and o[3] or 0 end,
+	SetChildKey = function(s, k) s.childKey = k end,
+	GetChildKey = function(s) return s.childKey end,
+	SetTargetKey = function(s, k) s.targetKey = k end,
+	GetTargetKey = function(s) return s.targetKey end,
 	SetValueStep = function(s, v) s.valueStep = tonumber(v) or 0 end,
 	GetValueStep = function(s) return s.valueStep or 0 end,
 	HasScript = function(_, k) return KNOWN_SCRIPTS[k] == true end,
@@ -487,11 +565,14 @@ local methods = {
 	end,
 	Show = function(s) s:SetShown(true) end,
 	Hide = function(s) s:SetShown(false) end,
-	CreateTexture = function(s)
-		local t = region(s, "Texture")
+	CreateTexture = function(s, n, layer, template, subLevel)
+		local t = region(s, "Texture", n, template)
+		t.drawLayer = layer or "ARTWORK"
+		t.drawSubLevel = tonumber(subLevel) or 0
 		s.textures = s.textures or {}
 		table.insert(s.textures, t)
-		if TEXTURES then table.insert(TEXTURES, t) end
+		if type(TEXTURES) == "table" then table.insert(TEXTURES, t) end
+		if template and type(FrameCreated) == "function" then FrameCreated(t, template) end
 		return t
 	end,
 	SetTexCoord = function(s, ...) s.coords = {...} end,
@@ -517,20 +598,24 @@ local methods = {
 	GetTextureFileID = function(s) return type(s.texture) == "number" and s.texture or nil end,
 	SetFixedFrameStrata = function(s, on) s.fixedStrata = on and true or false end,
 	SetFixedFrameLevel = function(s, on) s.fixedLevel = on and true or false end,
-	CreateAnimationGroup = function(s)
-		local g = region(s, "AnimationGroup")
+	CreateAnimationGroup = function(s, name, template)
+		local g = region(s, "AnimationGroup", name, template)
 		g._anims = {}
+		if FrameCreated then FrameCreated(g, template) end
 		return g
 	end,
-	CreateAnimation = function(s, kind)
-		local a = region(s, kind or "Animation")
+	CreateAnimation = function(s, kind, name, template)
+		local a = region(s, kind or "Animation", name, template)
 		s._anims = s._anims or {}
 		s._anims[#s._anims + 1] = a
+		if FrameCreated then FrameCreated(a, template) end
 		return a
 	end,
 	GetAnimations = function(s) return unpack(s._anims or {}) end,
-	SetTarget = function(s, t) s.parent.target = t end,
-	SetToAlpha = function(s, v) s.parent.to = v end,
+	SetTarget = function(s, t) s.target = t if s.parent then s.parent.target = t end end,
+	GetTarget = function(s) return s.target or (s.parent and s.parent.target) end,
+	SetToAlpha = function(s, v) s.toAlpha = tonumber(v) or 0 if s.parent then s.parent.to = s.toAlpha end end,
+	GetToAlpha = function(s) return s.toAlpha or 0 end,
 	Play = function(s) s._playing, s._paused = true, false if s.target then s.target.alpha = s.to end end,
 	Stop = function(s) s._playing, s._paused = false, false end,
 	Pause = function(s) s._paused = true end,
@@ -538,6 +623,7 @@ local methods = {
 	IsPaused = function(s) return s._paused == true end,
 	IsDone = function(s) return s._playing ~= true end,
 	SetToFinalAlpha = function(s, on) s._toFinalAlpha = not not on end,
+	IsSetToFinalAlpha = function(s) return s._toFinalAlpha == true end,
 	GetProgress = function(s) return s._playing and 0.5 or 0 end,
 	SetLooping = function(s, mode) s._looping = mode end,
 	GetLooping = function(s) return s._looping or "NONE" end,
@@ -546,14 +632,39 @@ local methods = {
 		if n ~= nil and type(n) ~= "string" then error("bad argument #1 to 'CreateFontString' (string expected, got " .. type(n) .. ")", 2) end
 		if layer ~= nil and type(layer) ~= "string" then error("bad argument #2 to 'CreateFontString' (string expected, got " .. type(layer) .. ")", 2) end
 		if font ~= nil and type(font) ~= "string" then error("bad argument #3 to 'CreateFontString' (string expected, got " .. type(font) .. ")", 2) end
-		local f = region(s, "FontString", n)
-		if CHAT then table.insert(CHAT, f) end
+		local f = region(s, "FontString", n, font)
+		if type(CHAT) == "table" then table.insert(CHAT, f) end
+		f.drawLayer = layer or "OVERLAY"
+		f.drawSubLevel = 0
 		f.font, f.fontString, f.w = font, true, 0
+		if font and type(FrameCreated) == "function" then FrameCreated(f, font) end
 		return f
 	end,
-	CreateLine = function(s) local l = region(s, "Line") l.line = true return l end,
-	GetNormalTexture = function(s) return part(s, "normal") end, GetPushedTexture = function(s) return part(s, "pushed") end,
-	GetHighlightTexture = function(s) return part(s, "highlight") end, GetDisabledTexture = function(s) return part(s, "disabled") end,
+	CreateLine = function(s, n, layer, template, subLevel)
+		local l = region(s, "Line", n, template)
+		l.drawLayer = layer or "ARTWORK"
+		l.drawSubLevel = tonumber(subLevel) or 0
+		l.line = true
+		if template and type(FrameCreated) == "function" then FrameCreated(l, template) end
+		return l
+	end,
+	SetNormalFontObject = function(s, f) s.normalFont = f end,
+	GetNormalFontObject = function(s) return type(s.normalFont) == "string" and _G[s.normalFont] or s.normalFont end,
+	SetHighlightFontObject = function(s, f) s.highlightFont = f end,
+	GetHighlightFontObject = function(s) return type(s.highlightFont) == "string" and _G[s.highlightFont] or s.highlightFont end,
+	SetDisabledFontObject = function(s, f) s.disabledFont = f end,
+	GetDisabledFontObject = function(s) return type(s.disabledFont) == "string" and _G[s.disabledFont] or s.disabledFont end,
+	SetPushedTexture = function(s, t) setPartTexture(s, "pushed", t) end,
+	SetDisabledTexture = function(s, t) setPartTexture(s, "disabled", t) end,
+	SetHighlightTexture = function(s, t) setPartTexture(s, "highlight", t) end,
+	SetThumbTexture = function(s, t) setPartTexture(s, "thumb", t) end,
+	GetThumbTexture = function(s) return getPartTexture(s, "thumb") end,
+	SetPushedTextOffset = function(s, x, y) s.pushedTextOffset = { tonumber(x) or 0, tonumber(y) or 0 } end,
+	GetPushedTextOffset = function(s) local o = s.pushedTextOffset return o and o[1] or 0, o and o[2] or 0 end,
+	GetNormalTexture = function(s) return getPartTexture(s, "normal") end,
+	GetPushedTexture = function(s) return getPartTexture(s, "pushed") end,
+	GetHighlightTexture = function(s) return getPartTexture(s, "highlight") end,
+	GetDisabledTexture = function(s) return getPartTexture(s, "disabled") end,
 	SetFontString = function(s, f) s.fontString = f end,
 	GetFontString = function(s) return s.fontString or part(s, "text") end,
 	SetSnapToPixelGrid = function(s, on) s.snapped = on end, SetTexelSnappingBias = function(s, b) s.bias = b end,
@@ -596,19 +707,17 @@ for k, fn in pairs(methods) do
 end
 
 local inert = [[
-	SetVertexOffset SetDesaturation SetFont SetSpacing SetIndentedWordWrap SetShadowColor SetShadowOffset CopyFontObject SetNormalFontObject
-	SetHighlightFontObject SetDisabledFontObject SetOrientation SetObeyStepOnDrag SetThumbTexture
-	SetPushedTexture SetDisabledTexture SetHighlightTexture SetNormalAtlas SetPushedAtlas SetHighlightAtlas
-	SetDisabledAtlas SetHorizTile SetVertTile SetJustifyH SetJustifyV SetNonSpaceWrap SetTextScale
-	SetThickness SetStartPoint SetEndPoint SetBackdrop SetBackdropColor SetBackdropBorderColor SetOwner
-	SetHyperlink SetMouseMotionEnabled SetMouseClickEnabled SetMotionScriptsWhileDisabled RegisterForDrag
-	SetHitRectInsets SetAutoFocus SetHistoryLines SetMultiLine SetMaxLetters HighlightText SetCursorPosition
-	AddHistoryLine SetLooping SetToFinalAlpha SetFromAlpha SetDuration SetOrder Stop SetBagItem
-	SetInventoryItem SetUnitAura SetSpellByID SetItemKey SetDrawLayer SetResizeBounds SetUserPlaced
-	SetToplevel SetMouseWheelEnabled SetMaxBytes SetTextInsets SetNumeric SetColorRGB
+	SetVertexOffset SetDesaturation SetIndentedWordWrap SetOrientation SetObeyStepOnDrag
+	SetNormalAtlas SetPushedAtlas SetHighlightAtlas SetDisabledAtlas SetHorizTile SetVertTile
+	SetNonSpaceWrap SetTextScale SetThickness SetStartPoint SetEndPoint SetOwner SetHyperlink
+	SetMouseMotionEnabled SetMouseClickEnabled SetMotionScriptsWhileDisabled RegisterForDrag
+	SetHitRectInsets SetAutoFocus SetHistoryLines SetMultiLine SetMaxLetters HighlightText
+	SetCursorPosition AddHistoryLine SetBagItem SetInventoryItem SetUnitAura SetSpellByID
+	SetItemKey SetDrawLayer SetResizeBounds SetUserPlaced SetToplevel SetMouseWheelEnabled
+	SetMaxBytes SetTextInsets SetNumeric SetColorRGB
 ]]
 for k in inert:gmatch("%S+") do
-	if Known(k) then methods[k] = function(_, ...) leak(k, ...) end end
+	if not methods[k] and Known(k) then methods[k] = function(_, ...) leak(k, ...) end end
 end
 Region.__index = methods
 REGION_METHODS, REGION_META = methods, Region
@@ -616,7 +725,7 @@ function CreateFrame(kind, name, parent, template)
 	validParent(false, parent)
 	assert(not (parent and (BUILT or DRAWING)), "parented frame while drawing")
 	if DRAWING and type(MADE) == "number" then MADE = MADE + 1 end
-	if BeforeFrame then BeforeFrame(kind, name, parent, template) end
+	if type(BeforeFrame) == "function" then BeforeFrame(kind, name, parent, template) end
 	local f = region(parent, kind, name, template)
 	if template and parent == nil then
 		for part in template:gmatch("[^,%s]+") do
@@ -641,7 +750,7 @@ function CreateFrame(kind, name, parent, template)
 		function f:RegisterCallback() end
 	end
 
-	if FrameCreated then FrameCreated(f, template) end
+	if type(FrameCreated) == "function" then FrameCreated(f, template) end
 	return f
 end
 function CreateFont(name) return region(nil, "Font", name) end

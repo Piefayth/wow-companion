@@ -42,6 +42,78 @@ end
 strlen, strsub, strfind, strmatch, strlower, strupper, strrep, format, gsub, strbyte, strchar =
 	string.len, string.sub, string.find, string.match, string.lower, string.upper, string.rep,
 	string.format, string.gsub, string.byte, string.char
+-- WoW Lua 5.1 positional string.format (%1$s, %2$d, %1$.2f, etc.)
+do
+	local raw_format = string.format
+	local find, sub, match = string.find, string.sub, string.match
+	local select, unpack, tonumber, tostring, type, error = select, unpack, tonumber, tostring, type, error
+	local tconcat = table.concat
+	function string.format(fmt, ...)
+		if type(fmt) ~= "string" then
+			if type(fmt) == "number" then fmt = tostring(fmt)
+			else return raw_format(fmt, ...) end
+		end
+		if not find(fmt, "$", 1, true) then
+			return raw_format(fmt, ...)
+		end
+		local argc = select("#", ...)
+		local args = { ... }
+		local out_fmt, out_args = {}, {}
+		local n_fmt, n_arg, seq = 0, 0, 0
+		local i, len = 1, #fmt
+		local any_pos = false
+		while i <= len do
+			local pct = find(fmt, "%", i, true)
+			if not pct then
+				n_fmt = n_fmt + 1
+				out_fmt[n_fmt] = sub(fmt, i)
+				break
+			end
+			if pct > i then
+				n_fmt = n_fmt + 1
+				out_fmt[n_fmt] = sub(fmt, i, pct - 1)
+			end
+			if sub(fmt, pct + 1, pct + 1) == "%" then
+				n_fmt = n_fmt + 1
+				out_fmt[n_fmt] = "%%"
+				i = pct + 2
+			else
+				local pos_str, rest_start = match(fmt, "^(%d+)%$()", pct + 1)
+				local arg_idx, spec_start
+				if pos_str then
+					any_pos = true
+					arg_idx = tonumber(pos_str)
+					if arg_idx < 1 then
+						error("invalid positional argument index " .. pos_str .. " in 'format'", 2)
+					end
+					spec_start = rest_start
+				else
+					seq = seq + 1
+					arg_idx = seq
+					spec_start = pct + 1
+				end
+				local spec, after = match(fmt, "^([-+ #0]*%d*%.?%d*[cdiouxXeEfgGqs])()", spec_start)
+				if not spec then
+					return raw_format(fmt, ...)
+				end
+				n_fmt = n_fmt + 1
+				out_fmt[n_fmt] = "%" .. spec
+				n_arg = n_arg + 1
+				if arg_idx <= argc then
+					out_args[n_arg] = args[arg_idx]
+				else
+					out_args[n_arg] = nil
+				end
+				i = after
+			end
+		end
+		if not any_pos then
+			return raw_format(fmt, ...)
+		end
+		return raw_format(tconcat(out_fmt), unpack(out_args, 1, n_arg))
+	end
+	format = string.format
+end
 tinsert, tremove, wipe = table.insert, table.remove, function(t) for k in pairs(t) do t[k] = nil end return t end
 floor, ceil, abs, min, max, mod = math.floor, math.ceil, math.abs, math.min, math.max, math.fmod
 local function op(a, b, f)

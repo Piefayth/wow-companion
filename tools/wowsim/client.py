@@ -27,7 +27,8 @@ from wowsim.boot import (  # noqa: E402
     discover_companion_addons,
     resolve_load_order,
 )
-from wowsim.framexml import apply_template, load_xml_file  # noqa: E402
+from wowsim.blizzard_data import install_enums_and_constants, install_global_strings  # noqa: E402
+from wowsim.framexml import _apply_element_body, apply_template, load_xml_file  # noqa: E402
 from wowsim.world import (  # noqa: E402
     AuctionListing,
     ItemDef,
@@ -66,18 +67,34 @@ def _compile_cached(lua: Any, path: Path, rel: str) -> Any:
     return fn
 
 
+_SIM_BASE_BC: Optional[str] = None
+
+
+def _run_sim_base_lua(lua: Any, py_api_table: Any) -> None:
+    """Execute `_SIM_BASE_LUA` using a process-wide compiled Lua 5.1 bytecode cache."""
+    global _SIM_BASE_BC
+    g = lua.globals()
+    if _SIM_BASE_BC is None:
+        fn = lua.eval(f"function(...) {_SIM_BASE_LUA} end")
+        _SIM_BASE_BC = g.string.dump(fn)
+    else:
+        fn = lua.eval("function(b) return assert(loadstring(b, '@sim_base.lua')) end")(_SIM_BASE_BC)
+    fn(py_api_table)
+
+
 def spawn_base_vm(mouse_mode: bool = False, screen_w: int = 1280, screen_h: int = 800, **ui_kwargs: Any) -> Any:
     """Spawn a lightweight Lua 5.1 UI runtime pre-populated with WoWSim's baseline Blizzard APIs."""
     lua = luagame.ui(**ui_kwargs)
     lua.execute(luagame.ENCODING, name="@luagame_encoding.lua")
     lua.execute(luagame.DEBUGSTACK, name="@luagame_debugstack.lua")
+    install_enums_and_constants(lua)
+    install_global_strings(lua)
     g = lua.globals()
     g.SIM_MOUSE_MODE = bool(mouse_mode)
     g.SIM_LOGGED_IN = False
     g.UIParent._pw = screen_w
     g.UIParent._ph = screen_h
-    setup = lua.eval(f"function(...) {_SIM_BASE_LUA} end")
-    setup(lua.table())
+    _run_sim_base_lua(lua, lua.table())
     return lua
 
 
@@ -314,7 +331,6 @@ BACKPACK_CONTAINER = 0
 STARTING_BAG_INDEX = 0
 ENDING_BAG_INDEX = 4
 KEYRING_CONTAINER = -2
-INSTANCE_RESET_SUCCESS = "%s has been reset."
 function ContainerFrame_GetContainerNumSlots(bag) return C_Container.GetContainerNumSlots(bag) end
 function UnitHasVehicleUI() return false end
 function UnitGetIncomingHeals() return 0 end
@@ -556,16 +572,9 @@ SIM_CVARS = {
 }
 
 TOOLTIP_UPDATE_TIME = 0.2
-Constants = {
-	LegacyConsts = {},
-	InventoryConstants = { NumBagSlots = 4 },
-}
 BACKPACK_CONTAINER = 0
 NUM_BAG_SLOTS = 4
 NUM_TOTAL_EQUIPPED_BAG_SLOTS = 4
-AUCTION_DURATION_ONE = "12 Hours"
-AUCTION_DURATION_TWO = "24 Hours"
-AUCTION_DURATION_THREE = "48 Hours"
 ItemLocation = {
 	CreateFromBagAndSlot = function(self, bag, slot)
 		return {
@@ -587,7 +596,6 @@ function LoggingCombat(on)
 	if on ~= nil then SIM_COMBAT_LOG = not not on end
 	return SIM_COMBAT_LOG == true
 end
-Enum.AddOnRestrictionType = { Combat = 1, Encounter = 2, ChallengeMode = 3, PvPMatch = 4, Map = 5 }
 C_RestrictedActions = {
 	IsAddOnRestrictionActive = function(kind)
 		return LOCKDOWN == true and kind == Enum.AddOnRestrictionType.Combat
@@ -619,32 +627,6 @@ C_QuestLine = {
 	GetAvailableQuestLines = function() return {} end,
 }
 
--- Core Blizzard Enum & color constants
-Enum = Enum or {}
-Enum.InputDeviceInterfaceType = { Mkb = 0, Gamepad = 1 }
-Enum.InputInterfaceStyle = { MouseAndKeyboard = 0, Gamepad = 1 }
-Enum.UIMapType = { Cosmic = 0, World = 1, Continent = 2, Zone = 3, Dungeon = 4, Micro = 5, Orphan = 6 }
-Enum.FlightPathState = { Current = 0, Reachable = 1, Unreachable = 2 }
-Enum.FlightPathFaction = { Neutral = 0, Horde = 1, Alliance = 2 }
-Enum.ItemQuality = { Poor = 0, Standard = 1, Good = 2, Rare = 3, Epic = 4, Legendary = 5 }
-Enum.ItemClass = { Weapon = 2, Armor = 4 }
-Enum.InventoryType = { IndexChestType = 5, IndexWaistType = 6, IndexFingerType = 11, IndexRobeType = 20 }
-Enum.AuctionHouseError = { ItemNotFound = 1, NotEnoughMoney = 2 }
-Enum.AddOnRestrictionState = { Inactive = 0, Activating = 1, Active = 2 }
-Enum.SpellBookSpellBank = { Player = 0 }
-Enum.SpellBookItemType = { Spell = 1 }
-Enum.PlayerInteractionType = { TradePartner = 1, Merchant = 5, Banker = 8, GuildBanker = 10, MailInfo = 17, Auctioneer = 21 }
-Enum.ItemCommodityStatus = { Unknown = 0, Item = 1, Commodity = 2 }
-Enum.PlayerInteractionType = setmetatable({
-	TradePartner = 1, Gossip = 3, QuestGiver = 4, Merchant = 5, TaxiNode = 6,
-	Trainer = 7, Banker = 8, GuildBanker = 10, MailInfo = 17, Auctioneer = 21,
-}, { __index = function() return 0 end })
-Enum.CompressionMethod = { Deflate = 0, Zlib = 1, Gzip = 2 }
-Enum.TooltipDataType = {
-	Item = 0, Spell = 1, Unit = 2, Corpse = 3, Object = 4, Currency = 5, BattlePet = 6,
-	UnitAura = 7, AzeriteEssence = 8, CompanionPet = 9, Mount = 10, Macro = 11, EquipmentSet = 12,
-	InstanceLock = 13, PvPBrawl = 14, RecipeRankInfo = 15, Totem = 16, Toy = 17,
-}
 TooltipDataProcessor = {
 	_postCalls = {},
 	AddTooltipPostCall = function(dataType, fn)
@@ -653,17 +635,6 @@ TooltipDataProcessor = {
 		list[#list + 1] = fn
 	end,
 }
-Enum.TooltipDataLineType = {
-	None = 0, SpellName = 1, ItemBinding = 2, RestrictedRaceClass = 3, RestrictedFaction = 4,
-	RestrictedSkill = 5, RestrictedPvPMedal = 6, RestrictedReputation = 7, RestrictedSpellKnown = 8,
-	RestrictedLevel = 9, EquipSlot = 10, ItemName = 11, SellPrice = 12,
-}
-local _ENUM_FALLBACK = setmetatable({}, { __index = function() return 0 end })
-local _ENUM_SUB_MT = { __index = function() return 0 end }
-for _, v in pairs(Enum) do
-	if type(v) == "table" and not getmetatable(v) then setmetatable(v, _ENUM_SUB_MT) end
-end
-setmetatable(Enum, { __index = function() return _ENUM_FALLBACK end })
 
 NORMAL_FONT_COLOR = CreateColor(1.0, 0.82, 0.0, 1)
 HIGHLIGHT_FONT_COLOR = CreateColor(1.0, 1.0, 1.0, 1)
@@ -1400,22 +1371,21 @@ C_Minimap = {
 	GetTrackingInfo = function() return nil end,
 }
 C_PlayerInfo = { CanUseItem = function() return true end }
-C_CreatureInfo = {
-	GetCreatureTypeInfo = function() return nil end,
-	GetClassInfo = function() return nil end,
-}
 C_Secrets = { HasSecretRestrictions = function() return false end }
 C_NamePlate = { GetNamePlateForUnit = function() return nil end }
 C_NamePlateManager = { IsNamePlateUnitBehindCamera = function() return false end }
-FACTION_HORDE, FACTION_ALLIANCE = "Horde", "Alliance"
-FACTION_STANDING_LABEL4, FACTION_STANDING_LABEL5, FACTION_STANDING_LABEL6 = "Neutral", "Friendly", "Honored"
-FACTION_STANDING_LABEL7, FACTION_STANDING_LABEL8 = "Revered", "Exalted"
 
 -- Augment CreateFrame to attach Blizzard XML template children (GamepadBaseDialogTemplate, ButtonFrameTemplate, etc.)
 do
 	local origCF = CreateFrame
 	function CreateFrame(kind, name, parent, template)
+		local origKind = kind
+		local intrinsicBase = SIM_PY and SIM_PY.resolve_xml_intrinsic and SIM_PY.resolve_xml_intrinsic(tostring(kind or ""))
+		if intrinsicBase then kind = intrinsicBase end
 		local f = origCF(kind, name, parent, template)
+		if intrinsicBase and SIM_PY and SIM_PY.apply_xml_intrinsic then
+			SIM_PY.apply_xml_intrinsic(f, tostring(origKind))
+		end
 		-- Real WoW Frames do not pre-populate .text (luagame_ui sets text="" on every region)
 		if kind ~= "FontString" and kind ~= "EditBox" then
 			f.text = nil
@@ -1662,7 +1632,6 @@ INVSLOT_RANGED = INVSLOT_RANGED or 18
 INVSLOT_TABARD = INVSLOT_TABARD or 19
 INVSLOT_FIRST_EQUIPPED = INVSLOT_FIRST_EQUIPPED or 1
 INVSLOT_LAST_EQUIPPED = INVSLOT_LAST_EQUIPPED or 19
-ITEM_PET_KNOWN = ITEM_PET_KNOWN or "Collected (%d/%d)"
 FACTION_BAR_COLORS = FACTION_BAR_COLORS or {
 	[1] = { r = 0.8, g = 0.3, b = 0.22 },
 	[2] = { r = 0.8, g = 0.3, b = 0.22 },
@@ -1689,18 +1658,6 @@ GetThreatStatusColor = GetThreatStatusColor or function(status)
 	elseif status == 1 then return 1.0, 1.0, 0.47 end
 	return 0.69, 0.69, 0.69
 end
-Constants = Constants or {}
-rawset(Constants, "MacroConsts", { MAX_ACCOUNT_MACROS = 120, MAX_CHARACTER_MACROS = 30 })
-rawset(Constants, "ChatFrameConstants", { MaxChatWindows = 10, DefaultChatWindowIndex = 1 })
-rawset(Constants, "CurrencyConsts", { CURRENCY_ID_GOLD = 0 })
-rawset(Constants, "LegacyConsts", {
-	LEGACY_REWARD_TRACK_FACTION_ID = 2802,
-	LEGACY_POINTS_TRAIT_CURRENCY_ID = 4225,
-	LEGACY_TREE_PROFESSIONS_ID = 1187,
-	LEGACY_TREE_ADVENTURE_ID = 1188,
-	LEGACY_TREE_PROGRESSION_ID = 1189,
-	LEGACY_TREE_ADVENTURE_TALENTED_NODE_ID = 110298,
-})
 C_CurveUtil = C_CurveUtil or {}
 if not C_CurveUtil.CreateColorCurve then
 	function C_CurveUtil.CreateColorCurve()
@@ -1737,12 +1694,6 @@ GetServerExpansionLevel = GetServerExpansionLevel or function() return 0 end
 GetMaxLevelForExpansionLevel = GetMaxLevelForExpansionLevel or function() return 60 end
 GetMaxPlayerLevel = GetMaxPlayerLevel or function() return 60 end
 BASE_MOVEMENT_SPEED = BASE_MOVEMENT_SPEED or 7
-ITEM_LEVEL = ITEM_LEVEL or "Item Level %d"
-ITEM_MIN_LEVEL = ITEM_MIN_LEVEL or "Requires Level %d"
-TOOLTIP_UNIT_LEVEL = TOOLTIP_UNIT_LEVEL or "Level %s"
-TOOLTIP_UNIT_LEVEL_CLASS = TOOLTIP_UNIT_LEVEL_CLASS or "Level %s %s"
-TOOLTIP_UNIT_LEVEL_RACE_CLASS = TOOLTIP_UNIT_LEVEL_RACE_CLASS or "Level %s %s %s"
-MOUSE_LABEL = MOUSE_LABEL or "Mouse"
 NUM_CHAT_WINDOWS = NUM_CHAT_WINDOWS or 10
 GetNumClasses = GetNumClasses or function() return 9 end
 local _SIM_CLASSES = {
@@ -1795,7 +1746,6 @@ AuraUtil = AuraUtil or {
 	FindAura = function() return nil end,
 	ShouldSkipAuraUpdate = function() return false end,
 }
-LEVEL_GAINED = LEVEL_GAINED or "Level %d"
 C_ColorUtil = C_ColorUtil or {
 	WrapTextInColor = function(t, c) return c and c.WrapTextInColorCode and c:WrapTextInColorCode(t) or tostring(t or "") end,
 	WrapTextInColorCode = function(t, hex) return "|c" .. tostring(hex or "ffffffff") .. tostring(t or "") .. "|r" end,
@@ -1980,6 +1930,8 @@ class WoWSim:
         self.loaded_addons: List[str] = []
         self._loaded_set: set[str] = set()
         self._xml_templates: Dict[str, Any] = {}
+        self._xml_intrinsics: Dict[str, Any] = {}
+        self._defer_xml_onload: bool = False
         self.last_boot: Optional[BootReport] = None
         self.reload_count: int = 0
 
@@ -2067,6 +2019,18 @@ class WoWSim:
             if tmpl and self._xml_templates:
                 apply_template(self, frame, str(tmpl), self._xml_templates)
 
+        def resolve_xml_intrinsic(kind: str) -> Optional[str]:
+            entry = self._xml_intrinsics.get(kind)
+            return entry[0] if entry is not None else None
+
+        def apply_xml_intrinsic(frame: Any, kind: str) -> None:
+            entry = self._xml_intrinsics.get(kind)
+            if entry is not None:
+                _apply_element_body(
+                    self, frame, entry[1], Path(f"<{kind}>"), "", None, self._xml_templates,
+                    run_onload=not self._defer_xml_onload,
+                )
+
         api: Dict[str, Any] = {
             "load_addon": load_addon,
             "addon_exists": addon_exists,
@@ -2076,6 +2040,8 @@ class WoWSim:
             "addon_is_lod": addon_is_lod,
             "get_atlas_info": get_atlas_info,
             "apply_xml_template": apply_xml_template,
+            "resolve_xml_intrinsic": resolve_xml_intrinsic,
+            "apply_xml_intrinsic": apply_xml_intrinsic,
             "register_state_driver": None,
             "unregister_state_driver": None,
             "check_hw_event": None,
@@ -2089,6 +2055,8 @@ class WoWSim:
         self.lua = luagame.ui()
         self.lua.execute(luagame.ENCODING, name="@luagame_encoding.lua")
         self.lua.execute(luagame.DEBUGSTACK, name="@luagame_debugstack.lua")
+        install_enums_and_constants(self.lua)
+        install_global_strings(self.lua)
         g = self.lua.globals()
         g.SIM_MOUSE_MODE = bool(self.mouse_mode)
         g.SIM_LOGGED_IN = False
@@ -2099,8 +2067,9 @@ class WoWSim:
         api = self._py_api()
         self._py_api_ref = api
         self._xml_templates.clear()
-        setup = self.lua.eval(f"function(...) {_SIM_BASE_LUA} end")
-        setup(self.lua.table_from(api))
+        self._xml_intrinsics.clear()
+        self._defer_xml_onload = False
+        _run_sim_base_lua(self.lua, self.lua.table_from(api))
 
         # Install WorldState, LinkBridge & optional UIBridge BEFORE SecurityEnforcer's Blizzard-root snapshot
         if self.world is not None:

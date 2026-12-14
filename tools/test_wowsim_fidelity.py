@@ -103,6 +103,203 @@ class TestWoWSimFidelityAndMultiAddon(unittest.TestCase):
             self.assertTrue(sim.lua.eval("DemoDynFrame ~= nil and DemoDynFrame.loadedByMixin == true"))
             self.assertEqual(sim.lua.eval("DemoDynFrame.Title:GetText()"), "Hello XML")
 
+    def test_positional_string_format(self) -> None:
+        import luagame
+
+        lua = luagame.runtime()
+        self.assertEqual(lua.eval('string.format("%2$s %1$d", 42, "hi")'), "hi 42")
+        self.assertEqual(lua.eval('("%1$s-%2$s-%1$s"):format("A", "B")'), "A-B-A")
+        self.assertEqual(lua.eval('format("%1$06.2f|%2$-5s|%1$+.1f", 3.5, "ok")'), "003.50|ok   |+3.5")
+        self.assertEqual(lua.eval('string.format("%%1$s")'), "%1$s")
+        self.assertEqual(lua.eval('string.format("%%%1$s", "X")'), "%X")
+        self.assertEqual(lua.eval('string.format("100%% %2$d%% %1$s", "go", 50)'), "100% 50% go")
+        self.assertEqual(lua.eval('string.format("$%d", 9)'), "$9")
+        self.assertEqual(lua.eval('string.format("Cost $%1$.2f", 12.5)'), "Cost $12.50")
+        self.assertEqual(lua.eval('string.format("%2$s", nil, "ok")'), "ok")
+        # Error cases: missing/nil/wrong-type/zero-index
+        self.assertFalse(lua.eval('(pcall(string.format, "%1$s", nil))'))
+        self.assertFalse(lua.eval('(pcall(string.format, "%2$s", "only_one"))'))
+        self.assertFalse(lua.eval('(pcall(string.format, "%1$d", "not_a_num"))'))
+        self.assertFalse(lua.eval('(pcall(string.format, "%0$s", "zero"))'))
+
+    def test_framexml_full_tags_inheritance_and_animations(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="wc-xml-full-") as td:
+            root = Path(td)
+            mod = root / "XmlFull"
+            mod.mkdir()
+            (mod / "XmlFull.toc").write_text(
+                "## Interface: 16001\nMixins.lua\nFull.xml\n",
+                encoding="utf-8",
+            )
+            (mod / "Mixins.lua").write_text(
+                "ORDER = {}\n"
+                "BaseMixin = {}\n"
+                "function BaseMixin:BaseLoad() ORDER[#ORDER+1] = 'base:' .. tostring(self.numKey) end\n"
+                "MidMixin = {}\n"
+                "function MidMixin:MidLoad() ORDER[#ORDER+1] = 'mid:' .. tostring(self.flagKey) end\n"
+                "ChildMixin = {}\n"
+                "function ChildMixin:PreLoad() ORDER[#ORDER+1] = 'pre:' .. tostring(self.epicVal) end\n"
+                "MyIntrinsicMixin = {}\n"
+                "function MyIntrinsicMixin:OnIntrinsicLoad() self.fromIntrinsic = true end\n",
+                encoding="utf-8",
+            )
+            (mod / "Full.xml").write_text(
+                '<Ui xmlns="http://www.blizzard.com/wow/ui/">\n'
+                '  <FontFamily name="TestFamilyFont">\n'
+                '    <Member alphabet="roman">\n'
+                '      <Font font="Fonts\\FRIZQT__.TTF" outline="NORMAL">\n'
+                '        <FontHeight><AbsValue val="16"/></FontHeight>\n'
+                '        <Color r="1" g="0.8" b="0" a="1"/>\n'
+                '      </Font>\n'
+                '    </Member>\n'
+                '  </FontFamily>\n'
+                '  <Font name="TestSubFont" inherits="TestFamilyFont">\n'
+                '    <FontHeight><AbsValue val="20"/></FontHeight>\n'
+                '  </Font>\n'
+                '  <Frame name="TestIntrinsicFrame" mixin="MyIntrinsicMixin" intrinsic="true">\n'
+                '    <Scripts><OnLoad method="OnIntrinsicLoad"/></Scripts>\n'
+                '  </Frame>\n'
+                '  <Frame name="GrandBase" mixin="BaseMixin" virtual="true">\n'
+                '    <Size x="300" y="180"/>\n'
+                '    <Scripts><OnLoad method="BaseLoad"/></Scripts>\n'
+                '  </Frame>\n'
+                '  <Frame name="MidBase" inherits="GrandBase" mixin="MidMixin" virtual="true">\n'
+                '    <Scripts><OnLoad method="MidLoad" inherit="append"/></Scripts>\n'
+                '  </Frame>\n'
+                '  <Frame name="FullBox" inherits="MidBase" mixin="ChildMixin" parent="UIParent">\n'
+                '    <KeyValues>\n'
+                '      <KeyValue key="strKey" value="hello" type="string"/>\n'
+                '      <KeyValue key="numKey" value="42" type="number"/>\n'
+                '      <KeyValue key="flagKey" value="true" type="boolean"/>\n'
+                '      <KeyValue key="epicVal" value="Enum.ItemQuality.Epic" type="global"/>\n'
+                '    </KeyValues>\n'
+                '    <Attributes>\n'
+                '      <Attribute name="unit" value="player" type="string"/>\n'
+                '      <Attribute name="slot" value="5" type="number"/>\n'
+                '    </Attributes>\n'
+                '    <Backdrop bgFile="Interface\\DialogFrame\\UI-DialogBox-Background" edgeFile="Interface\\Tooltips\\UI-Tooltip-Border" tile="true">\n'
+                '      <EdgeSize><AbsValue val="16"/></EdgeSize>\n'
+                '      <TileSize><AbsValue val="32"/></TileSize>\n'
+                '      <BackgroundInsets><AbsInset left="4" right="4" top="4" bottom="4"/></BackgroundInsets>\n'
+                '      <Color r="0.1" g="0.2" b="0.3" a="0.9"/>\n'
+                '      <BorderColor r="0.8" g="0.7" b="0.2" a="1"/>\n'
+                '    </Backdrop>\n'
+                '    <Layers>\n'
+                '      <Layer level="BACKGROUND">\n'
+                '        <Texture name="$parentBg" parentKey="Bg" parentArray="Items">\n'
+                '          <Color r="0.2" g="0.4" b="0.6" a="0.8"/>\n'
+                '          <TexCoords left="0.1" right="0.9" top="0.2" bottom="0.8"/>\n'
+                '        </Texture>\n'
+                '        <Texture parentArray="Items" file="Interface\\Icons\\INV_Misc_QuestionMark"/>\n'
+                '      </Layer>\n'
+                '      <Layer level="OVERLAY">\n'
+                '        <FontString name="$parentLabel" parentKey="Label" inherits="TestSubFont" text="ITEM_LEVEL"/>\n'
+                '      </Layer>\n'
+                '    </Layers>\n'
+                '    <Animations>\n'
+                '      <AnimationGroup parentKey="FadeAnim" looping="REPEAT" setToFinalAlpha="true">\n'
+                '        <Alpha parentKey="A" fromAlpha="0" toAlpha="1" duration="0.5" order="1"/>\n'
+                '        <Translation parentKey="T" offsetX="10" offsetY="-20" duration="0.25" order="1"/>\n'
+                '        <Scale parentKey="S" fromScaleX="0.5" fromScaleY="0.5" toScaleX="1.5" toScaleY="1.5" duration="0.4" order="2">\n'
+                '          <Origin point="TOPLEFT" x="2" y="-3"/>\n'
+                '        </Scale>\n'
+                '        <Rotation parentKey="R" degrees="90" duration="0.3" order="2"/>\n'
+                '      </AnimationGroup>\n'
+                '    </Animations>\n'
+                '    <Scripts>\n'
+                '      <OnLoad method="PreLoad" inherit="prepend"/>\n'
+                '    </Scripts>\n'
+                '  </Frame>\n'
+                '  <TestIntrinsicFrame name="MyIntrinsicObj" parent="UIParent"/>\n'
+                '</Ui>\n',
+                encoding="utf-8",
+            )
+            sim = WoWSim(addon_root=root, addons=["XmlFull"])
+            rep = sim.boot(initial_frames=0)
+            self.assertEqual(rep.lua_errors, [], f"Full XML errors: {rep.lua_errors}")
+            # Verify KeyValues ran BEFORE OnLoad and inherit prepend/append order is exact
+            self.assertEqual(sim.lua.eval("table.concat(ORDER, '|')"), "pre:4|base:42|mid:true")
+            self.assertEqual(sim.lua.eval("FullBox.strKey"), "hello")
+            self.assertEqual(sim.lua.eval("FullBox:GetAttribute('unit')"), "player")
+            self.assertEqual(sim.lua.eval("FullBox:GetAttribute('slot')"), 5)
+            # Fonts & FontFamily
+            self.assertEqual(sim.lua.eval("(select(2, TestFamilyFont:GetFont()))"), 16)
+            self.assertEqual(sim.lua.eval("(select(3, TestFamilyFont:GetFont()))"), "OUTLINE")
+            self.assertEqual(sim.lua.eval("(select(2, TestSubFont:GetFont()))"), 20)
+            self.assertEqual(sim.lua.eval("FullBox.Label:GetText()"), "Item Level %d")
+            # Layers, TexCoords, parentArray, $parent
+            self.assertEqual(sim.lua.eval("#FullBox.Items"), 2)
+            self.assertEqual(sim.lua.eval("FullBoxBg == FullBox.Bg"), True)
+            self.assertAlmostEqual(sim.lua.eval("(select(1, FullBox.Bg:GetTexCoord()))"), 0.1, places=4)
+            self.assertAlmostEqual(sim.lua.eval("(select(5, FullBox.Bg:GetTexCoord()))"), 0.9, places=4)
+            # Backdrop
+            self.assertEqual(sim.lua.eval("FullBox:GetBackdrop().edgeSize"), 16)
+            self.assertAlmostEqual(sim.lua.eval("(select(1, FullBox:GetBackdropColor()))"), 0.1, places=4)
+            # Animations
+            self.assertEqual(sim.lua.eval("FullBox.FadeAnim:GetLooping()"), "REPEAT")
+            self.assertTrue(sim.lua.eval("FullBox.FadeAnim:IsSetToFinalAlpha()"))
+            self.assertAlmostEqual(sim.lua.eval("FullBox.FadeAnim.A:GetToAlpha()"), 1.0, places=4)
+            self.assertAlmostEqual(sim.lua.eval("FullBox.FadeAnim.A:GetDuration()"), 0.5, places=4)
+            self.assertEqual(sim.lua.eval("(select(1, FullBox.FadeAnim.T:GetOffset()))"), 10)
+            self.assertEqual(sim.lua.eval("(select(2, FullBox.FadeAnim.T:GetOffset()))"), -20)
+            self.assertAlmostEqual(sim.lua.eval("(select(1, FullBox.FadeAnim.S:GetScaleTo()))"), 1.5, places=4)
+            self.assertEqual(sim.lua.eval("(select(1, FullBox.FadeAnim.S:GetOrigin()))"), "TOPLEFT")
+            self.assertEqual(sim.lua.eval("FullBox.FadeAnim.R:GetDegrees()"), 90)
+            # Intrinsic type from XML & Lua CreateFrame
+            self.assertTrue(sim.lua.eval("MyIntrinsicObj.fromIntrinsic == true"))
+            self.assertTrue(sim.lua.eval('CreateFrame("TestIntrinsicFrame", nil, UIParent).fromIntrinsic == true'))
+
+    def test_auto_enums_constants_and_global_strings_fast(self) -> None:
+        import time
+        import luagame
+        from wowsim.blizzard_data import (
+            install_enums_and_constants,
+            install_global_strings,
+            load_global_strings,
+        )
+
+        # Warm both caches once, then verify fresh VM init stays well under 30 ms
+        warm = luagame.ui()
+        install_enums_and_constants(warm)
+        install_global_strings(warm)
+
+        lua = luagame.ui()
+        t0 = time.perf_counter()
+        install_enums_and_constants(lua)
+        install_global_strings(lua)
+        dt_ms = (time.perf_counter() - t0) * 1000.0
+        self.assertLess(dt_ms, 30.0, f"Enum+GlobalStrings VM init too slow: {dt_ms:.1f} ms")
+
+        # Verify Forever 1.60.1 Enum & Constants accuracy
+        self.assertEqual(lua.eval("Enum.ItemQuality.Common"), 1)
+        self.assertEqual(lua.eval("Enum.ItemQuality.Epic"), 4)
+        self.assertEqual(lua.eval("Enum.ItemQualityMeta.NumValues"), 9)
+        self.assertEqual(lua.eval("Enum.AddOnRestrictionType.Combat"), 0)
+        self.assertEqual(lua.eval("Constants.InventoryConstants.NumBagSlots"), 4)
+        self.assertEqual(lua.eval("Constants.MacroConsts.MAX_ACCOUNT_MACROS"), 120)
+        self.assertEqual(lua.eval("Constants.CurrencyConsts.MAX_CURRENCY_QUANTITY"), 100000000)
+        self.assertGreater(lua.eval("(function() local n=0 for _ in pairs(Enum) do n=n+1 end return n end)()"), 800)
+
+        # Verify real Forever 1.60.1 GlobalStrings
+        for key, expected in [
+            ("ITEM_LEVEL", "Item Level %d"),
+            ("ITEM_LEVEL_ALT", "Item Level %d (%d)"),
+            ("ITEM_MIN_LEVEL", "Requires Level %d"),
+            ("ITEM_PET_KNOWN", "Collected (%d/%d)"),
+            ("TOOLTIP_UNIT_LEVEL", "Level %s"),
+            ("LEVEL_GAINED", "Level %d"),
+            ("MOUSE_LABEL", "Mouse"),
+            ("UNKNOWN", "Unknown"),
+            ("AVAILABLE", "Available"),
+        ]:
+            self.assertEqual(lua.eval(key), expected, f"GlobalString {key} mismatch")
+
+        # Verify offline fallback works cleanly when both CASC and cache dir are absent
+        with tempfile.TemporaryDirectory(prefix="wc-gs-offline-") as td:
+            fb = load_global_strings(cache_dir=Path(td), wow_root=Path(td) / "nonexistent")
+            self.assertEqual(fb["ITEM_LEVEL"], "Item Level %d")
+            self.assertEqual(fb["UNKNOWN"], "Unknown")
+
 
 if __name__ == "__main__":
     unittest.main()
