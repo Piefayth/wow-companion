@@ -1,0 +1,48 @@
+# WoW Companion Architecture & Ownership Map
+
+One-page ownership index for engineers and agents. Read this first to jump directly to the owning file before grepping.
+
+## Verification Entry Point
+
+```text
+python -I tools/guard.py tools/verify.py <compendium|agent|nav|market|motion|mcp|all> [--strict] [--changed] [--plan]
+python -I tools/guard.py tools/cargo.py test -j 2 --no-default-features --workspace
+```
+
+All Python scripts and Rust builds run under `tools/guard.py`. Use `WC_TIMING=report` when machine-speed ceilings should report rather than fail. Never run parallel `cargo` invocations.
+
+## Hard Boundaries
+
+- **Dependency direction (Lua):** `WowCompanion` (Core) <- `WowCompanion_Link` <- `WowCompanion_Agent`; `WowCompanion` <- `WowCompanion_Market` <- `WowCompanion_Bags`; `WowCompanion` <- `WowCompanion_Travel` <- `WowCompanion_Nav` / `WowCompanion_Errands`; `Harvest` <- `Harvest_Checklist`. Checked by `tools/check_deps.py`.
+- **`SimpleController*`:** Standalone addon suite with zero `WC` runtime calls. Optional integrations sit in `addon/WowCompanion/`.
+- **Generated / static data:** `addon/Compendium_*`, `addon/WowCompanion_Walk*`, `addon/WowCompanion_S*`, `addon/WowCompanion_Items/{Data,Availability}.lua`, `addon/Harvest_Checklist/ProfessionSpells.lua`. Never hand-edit or load via `dev-load`.
+- **No new top-level `LoadAddOn` folders** without explicit approval (subfolders inside existing addons load cleanly on `/reload`).
+
+## Lua Addons (`addon/`)
+
+| Domain | Addon(s) | Key Owning Files |
+|---|---|---|
+| **Core UI, Input & Scheduling** | `WowCompanion` | `Startup.lua` (kept state across dev-load), `Engine.lua` (combat/cursor/focus gate), `Background.lua` (shared frame budget + urgent nav), `Motion.lua` (animation groups & scroll pinning), `Style.lua` (tokens, list virtualization, widgets), `PageChrome.lua` / `ToolPage.lua` / `Row.lua` / `Rows.lua` / `ScrollBar.lua`, `Pages.lua` / `Nav.lua` (destination routing & trails), `SettingsPage.lua`, `Aim.lua` (nav target arbitration) |
+| **Wire Channel & Dictation** | `WowCompanion_Link`, `WowCompanion_Mailbox` | `Link.lua` (numbered Mail dispatch, `mailOwner` account guard, bells, dev-load transaction), `Stream.lua` / `StreamDecode.lua` / `Inflate.lua` (FSB2 live draft streaming), `Strip.lua` (pixel strip output), `Chat.lua` / `ChatWheel.lua` / `Pad.lua` (talk latch & dictation), `Conversations.lua` / `CompanionSettings.lua` / `Status.lua` |
+| **Agent Window & Chat** | `WowCompanion_Agent` | `Agent.lua` (turn acceptance & history), `JobsModel.lua` / `Jobs.lua` (job/stream state & pending ghosts), `Window.lua` (host geometry & tabs), `Transcript.lua` (scroll layout & live folds), `Panel.lua` / `PanelBuild.lua` (structured answer panels), `WindowKeys.lua` (protected combat nav), `ConvMenu.lua` / `ConvList.lua`, `Sandbox.lua` / `Steps.lua` / `Export.lua`, `TaintAudit.lua` |
+| **Harvest & Compendium** | `Harvest`, `Harvest_Checklist`, `WowCompanion_Items`, `WowCompanion_Loot` | `Harvest/{Core,Model,Journal,Height,Path,Edges,Windows,Quests}.lua` (append-only schema-31 recording & height probes); `Harvest_Checklist/{Checklist,Checkpoint,Records,Book,Claims}.lua` (COW format-17 store & evidence fold), `{Places,Grid,Fused}.lua` (spatial geometry, heat & occupancy), `{BookStore,BookIndex,Find,BookMarket}.lua` (indexes & demand jobs), `{BookListModel,BookEntityModel,BookZoneModel,BookItemModel,BookRecipeModel,BookSpellModel,BookLootModel,BookPlaces,BookFormat}.lua` (headless models & formatting), `{BookTab,BookList,BookMap,BookPreview,BookGuide}.lua` (views), `Provide.lua` (external provider API); `WowCompanion_Loot/LootData.lua` |
+| **Navigation & Errands** | `WowCompanion_Travel`, `WowCompanion_Nav`, `WowCompanion_Errands`, `WowCompanion_Pins` | `Walk.lua` (tile cache, footing, A* search & corridor steering), `Plan.lua` (multi-modal itinerary planner), `Travel.lua` / `TravelData.lua` (flight/ride/lift graph & timings); `Arrow.lua` (HUD, player observation & trip quotes); `Errands.lua` / `Route.lua` / `ErrandsTracker.lua` / `ErrandsRoute.lua` (DAG solver & task UI); `Pins.lua` / `Route.lua` (map pins & lines) |
+| **Market, AH & Bags** | `WowCompanion_Market`, `WowCompanion_Bags` | `Market.lua` (zlib/base64 paged scans & history), `ReadModel.lua` (throttled AH query pump), `Trade.lua` (single mutation owner & receipts), `PostModel.lua` / `PurchaseModel.lua` (buy/bid/post safety), `Mail.lua`, `Price.lua`; `AuctionBuying.lua` / `AuctionCounter.lua` / `AuctionPost.lua` / `BagsEvaluate.lua` / `BagSwap.lua` / `MailPlaces.lua` / `MakeRoom.lua` |
+
+## Rust Companion (`src/` & `crates/`)
+
+| Subsystem | Owning Files |
+|---|---|
+| **Daemon, Lifecycle & Handover** | `src/main.rs`, `src/watcher.rs` (tray watcher & auto-relaunch), `src/run.rs` (service entrypoint), `src/lifecycle.rs` / `src/restart.rs` / `src/takeover.rs` (handover & locks), `src/game.rs` (`Wow.exe` identity), `src/tray.rs`, `src/heartbeat.rs`, `src/doctor.rs` |
+| **Durable State & Wire** | `src/ledger.rs` (`ledger.json` turns, jobs, claims, line counters), `src/inbox.rs` (`inbox.json` & `Mail.lua` generation), `src/session.rs` (`Mailbox` account + `mailOwner` identity), `src/channel.rs` / `src/bells.rs` / `src/message.rs`, `src/stream/{mod,bank,wire,ttf}.rs` (FSB2 font-glyph streaming), `src/strip.rs` / `src/cells.rs` (screen-strip reader), `src/savedvars.rs` / `src/backups.rs` |
+| **Agent Engines & Context** | `src/agent.rs` (round controller), `src/runs.rs` (published job recovery), `src/context.rs` (prompt assembly), `src/agent/{engine,panel,spoken,draft,followups,progress,describe}.rs`, `src/agent/engine/{claude.rs,claude/stream.rs,codex.rs,agy.rs,say.rs}`, `src/hook.rs`, `src/dev_load.rs`, `src/usage.rs` |
+| **MCP Server** | `src/mcp.rs` (17 annotated tools), `src/mcp/{live.rs,live/schema.rs,python.rs,screenshot.rs}`, `src/compendium.rs`, `tests/mcp.rs` |
+| **Install, Settings & Data Sync** | `src/install.rs` (ownership-checked install + 512 slots), `src/settings_page.rs`, `src/harvest.rs` / `src/market.rs` / `src/auctions.rs` / `src/combatlog.rs` / `src/data.rs`, `packaging/{shipped,addons,package,index}.ps1` |
+| **Workspace Crates** | `crates/settings/` (`lib.rs`, `platform.rs` Win32 jobs/locks/desktops, `changes.rs` install ledger), `crates/voice/` (`lib.rs`, `worker.rs` isolated speech child, `mic.rs`, `stream.rs`, `transcribe.rs`, `targets.rs`), `crates/pad/` (HID/XInput), `crates/setup/` (standalone Setup GUI wizard) |
+
+## Python Tools & Harnesses (`tools/`)
+
+- **Verification & lint:** `tools/verify.py`, `tools/guard.py`, `tools/cargo.py`, `tools/luarules.py`, `tools/luaglobals.py`, `tools/luacheck.py`, `tools/check_deps.py`, `tools/timing.py`, `tools/test_agent_ergonomics.py`
+- **Canonical Lua test harnesses:** `tools/luagame.py` + `tools/luagame_ui.lua` (`luagame.ui()`), `tools/harness_{checklist,compendium,window,arrow,walk,counter,reads,mail,errands,preview,sandbox}.py`
+- **MCP / agent runtime backends (shipped in `packaging/shipped.ps1`):** `tools/{market,auctions,auction_catalogue,scans,scan_math,farm,crafts,recipes,plan,journal,saves,items,itemdb,item_availability,gamedata,harvest,combatlog,compendium,agent_usage,audit,preview,harvest_upload}.py`, `tools/data/{eglink,eglink_pack,fetch}.py`
+- **Offline data & nav builders (dev-only):** `tools/nav/{casc,geometry,bake,mesh,bound,pack,terrain,places,travel}.py`, `tools/data/{baseline_pack,compendium_index}.py`, `tools/{pack_publish,places_pack,spells_pack}.py`
