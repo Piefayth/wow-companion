@@ -12,11 +12,12 @@ pub fn path() -> Option<PathBuf> {
     Some(Settings::path()?.with_file_name("harvest.toml"))
 }
 
+pub fn read() -> io::Result<Settings> {
+    Settings::read_file("harvest.toml")
+}
+
 pub fn load() -> Settings {
-    path()
-        .and_then(|path| fs::read_to_string(path).ok())
-        .and_then(|text| Settings::parse(&text).ok())
-        .unwrap_or_default()
+    read().unwrap_or_else(Settings::report)
 }
 
 pub fn token() -> Option<String> {

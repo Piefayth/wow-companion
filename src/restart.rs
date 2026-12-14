@@ -91,6 +91,52 @@ pub(crate) fn run_from_copy() -> io::Result<Option<io::Result<()>>> {
     Ok(Some(Ok(())))
 }
 
+/// The mutex callback signals the incumbent. Until this check succeeds,
+/// nothing may announce a handover or replace a recovery file.
+pub(crate) fn acquire(addons: &Path) -> io::Result<wow_companion_settings::platform::Lock> {
+    let local = wow_companion_settings::dir().ok_or_else(|| io::Error::other("no LOCALAPPDATA"))?;
+    wow_companion_settings::Settings::read()?;
+    wow_companion_settings::blizzard::read()?;
+    wow_companion_settings::harvest::read()?;
+    crate::runs::inventory(&local)?;
+    crate::inbox::preflight(&local, addons)?;
+    lifecycle::hold()
+}
+
+#[test]
+fn incompatible_candidate_leaves_the_incumbent_running() {
+    let root = env::temp_dir().join(format!("wc-preflight-{}", std::process::id()));
+    let local = root.join("wow-companion");
+    let flag = root.join("ready");
+    fs::create_dir_all(&local).unwrap();
+    fs::create_dir_all(root.join("Interface/AddOns").join(crate::inbox::MAILBOX)).unwrap();
+    for (name, broken) in [("ledger.json", r#"{"v":99}"#), ("inbox.json", "{"), ("blizzard.toml", "[")] {
+        let path = local.join(name);
+        fs::write(&path, broken).unwrap();
+        let mut candidate = std::process::Command::new(env::current_exe().unwrap())
+            .args(["--exact", "restart::candidate", "--ignored"])
+            .env("LOCALAPPDATA", &root).env("WOW_COMPANION_READY_FILE", &flag)
+            .env("WC_TEST_CANDIDATE", &root).stdout(std::process::Stdio::piped()).spawn().unwrap();
+        let incumbent = lifecycle::Lifetime::from_identity(None).unwrap();
+        assert!(ready(&mut candidate, &flag, Duration::from_secs(5), &incumbent).is_err());
+        let output = candidate.wait_with_output().unwrap();
+        assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        assert!(incumbent.exit().is_none() && !flag.exists());
+        assert_eq!(fs::read_to_string(&path).unwrap(), broken);
+        fs::remove_file(path).unwrap();
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "spawned by incompatible_candidate_leaves_the_incumbent_running"]
+fn candidate() {
+    let root = PathBuf::from(env::var_os("WC_TEST_CANDIDATE").unwrap());
+    let err = acquire(&root.join("Interface/AddOns")).err().unwrap();
+    assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    assert!(!root.join("ready").exists());
+}
+
 /// A failed candidate must be gone before a later handover can release the mutex.
 fn ready(child: &mut std::process::Child, flag: &Path, timeout: Duration, lifetime: &lifecycle::Lifetime) -> io::Result<()> {
     let deadline = Instant::now() + timeout;
@@ -139,7 +185,7 @@ pub(crate) fn replace(lifetime: &lifecycle::Lifetime) -> bool {
         return false;
     };
     println!("restarting onto the new build");
-    // Both mics stay open until the replacement has its mutex handle.
+    // The candidate validates recovery before signalling from the mutex callback.
     let flag = next.with_extension("ready");
     if let Err(err) = fs::remove_file(&flag) {
         if err.kind() != io::ErrorKind::NotFound {

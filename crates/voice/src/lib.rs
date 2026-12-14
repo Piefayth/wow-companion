@@ -38,7 +38,7 @@ use mic::*;
 use transcribe::*;
 use cue::*;
 pub use bluetooth::reconnect;
-pub use mic::{formats, input_names, miccheck, microphones, speakers};
+pub use mic::{Input, formats, input_names, miccheck, microphones, speakers};
 pub use transcribe::transcribe_file;
 pub use stream::transcribe_stream_file;
 
@@ -557,7 +557,10 @@ pub fn listen(
         if engine.is_some() && microphone.is_none() {
             if let Some(rx) = &opening {
                 match rx.try_recv() {
-                    Ok(result) => { microphone = result.ok(); opening = None; }
+                    Ok(result) => {
+                        microphone = result.map_err(|err| eprintln!("microphone: {err}")).ok();
+                        opening = None;
+                    }
                     Err(TryRecvError::Disconnected) => opening = None,
                     Err(TryRecvError::Empty) => {}
                 }

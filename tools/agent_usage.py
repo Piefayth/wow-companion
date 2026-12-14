@@ -1,5 +1,5 @@
 """Read the configured agents' own quota reports, without starting a model turn.
-Called by the companion: agent_usage.py state-dir slots-json claude-cli codex-cli agy-cli.
+Called by the companion: agent_usage.py state-dir slots-json engines-json.
 Output is per conversation; empty/missing windows are unknown, never zero.
 """
 import json
@@ -268,4 +268,4 @@ def collect(directory, slots, programs):
 
 
 if __name__ == "__main__":
-    print(json.dumps(collect(Path(sys.argv[1]), json.loads(sys.argv[2]), dict(zip(("claude", "codex", "agy"), sys.argv[3:])))))
+    print(json.dumps(collect(Path(sys.argv[1]), json.loads(sys.argv[2]), json.loads(sys.argv[3]))))

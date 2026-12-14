@@ -1,18 +1,6 @@
-//! The game's UI session, read once (docs/reviews/2026-11-11.md, finding 3).
-//!
-//! The inbox's writes start again with each session (src/inbox.rs), and their
-//! bells are its set's. Both come from one reading of Link's save (`Session`):
-//! its load count and when it was written, with when the game started. Read
-//! from different files they came apart in the middle of a save
-//! (docs/history.md, 2026-11-12): sends began a session in one set and went on
-//! in the next, and the game waited a whole session on a bell that never rang.
-//!
-//! One watcher reads it (`watch`), and `subscribe` hands each new session to its
-//! subscribers on their own threads: the inbox made that session's (`inbox::settle`) and the
-//! idle bell sets emptied (channel.rs
-//! `tend_bells`), a look resumed as a request (requests.rs `watch_for_looks`), the
-//! save that landed kept (ledger, backups, Harvest, Market: takeover.rs `keep_saves`),
-//! the vocabulary the voice loop's prompts carry.
+//! A Link observation couples the account, saved load, action receipts and
+//! game process. The watcher publishes changes to subscribers. Inbox writes
+//! recheck the destination under the writer lock.
 
 use std::{io, path::Path, sync::Mutex, thread};
 use crate::{bells::SETS, context::{LINK, Account}, game};
@@ -21,12 +9,14 @@ use crate::savedvars::{self, Lua};
 /// The account folder scopes PC state. Link keeps the first character GUID in
 /// its account-wide save so even a first offline login can reject foreign mail.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Mailbox {
     pub account: Account,
     pub id: String,
 }
 
 #[derive(Clone, Default, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Key {
     pub(crate) account: Option<Mailbox>,
     pub(crate) number: u64,
@@ -48,6 +38,34 @@ pub(crate) struct Session {
     pub(crate) game: Option<u64>,
 }
 
+pub(crate) fn count(n: f64) -> Option<u64> {
+    (n >= 0.0 && n < (1u64 << 53) as f64 && n.fract() == 0.0).then_some(n as u64)
+}
+
+pub(crate) struct Link {
+    pub id: String,
+    pub loads: u64,
+    pub actions: std::collections::BTreeSet<(String, u64)>,
+}
+
+pub(crate) fn link(db: &Lua) -> Option<Link> {
+    let id = db.text_of("mailOwner");
+    let guid = id.strip_prefix("Player-")?;
+    if guid.is_empty() || !guid.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-') { return None }
+    let mut actions = std::collections::BTreeSet::new();
+    if let Some(receipts) = db.get("actionReceipts") {
+        let Lua::Table(slots) = receipts else { return None };
+        for (slot, numbers) in slots {
+            let (Some(Lua::Text(slot)), Lua::Table(numbers)) = (slot, numbers) else { return None };
+            for (key, value) in numbers {
+                let (Some(Lua::Text(n)), Lua::Bool(true)) = (key, value) else { return None };
+                actions.insert((slot.clone(), n.parse().ok().filter(|&n| n > 0)?));
+            }
+        }
+    }
+    Some(Link { id, loads: count(db.get("loads")?.number()?)?, actions })
+}
+
 impl Session {
     /// None while the save does not parse (the game is writing it): the caller
     /// asks again rather than guess. Before the game has ever saved, the first
@@ -61,20 +79,7 @@ impl Session {
         let began = at.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis();
         let db = savedvars::global(&savedvars::read(&path).ok()?, "WowCompanionLinkDB")?;
         if std::fs::metadata(path).ok()?.modified().ok()? != at { return None }
-        let loads = db.get("loads")?.number().filter(|n| *n >= 0.0 && *n < u64::MAX as f64 && n.fract() == 0.0)? as u64;
-        let mut actions = std::collections::BTreeSet::new();
-        if let Some(receipts) = db.get("actionReceipts") {
-            let Lua::Table(slots) = receipts else { return None };
-            for (slot, numbers) in slots {
-                let (Some(Lua::Text(slot)), Lua::Table(numbers)) = (slot, numbers) else { return None };
-                for (key, value) in numbers {
-                    let (Some(Lua::Text(n)), Lua::Bool(true)) = (key, value) else { return None };
-                    actions.insert((slot.clone(), n.parse().ok()?));
-                }
-            }
-        }
-        let id = db.text_of("mailOwner");
-        if !id.starts_with("Player-") || id.len() <= 7 { return None }
+        let Link { id, loads, actions } = link(&db)?;
         Some(Session { account: Some(Mailbox { account, id }), loads, began, game, actions })
     }
 
@@ -87,7 +92,7 @@ impl Session {
                 return Ok(session);
             }
             if std::time::Instant::now() >= deadline {
-                return Err(io::Error::other(format!("no unambiguous {LINK}.lua with mailbox identity. Log in and /reload to save this account, then retry")));
+                return Err(io::Error::other(format!("no unambiguous {LINK}.lua with mailOwner and valid session data. Log in and /reload to save this account, then retry")));
             }
             std::thread::sleep(std::time::Duration::from_millis(25));
         }

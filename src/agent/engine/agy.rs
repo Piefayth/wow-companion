@@ -343,7 +343,7 @@ impl Reader for Stream {
                 let result = event["result"].take();
                 progress(if result["status"] == "SUCCESS" { Progress::Finishing(result["structured_output"]["say"].as_str()) }
                     else if result["error"] == OUT_OF_STEPS { Progress::Continuing }
-                    else { Progress::Problem { quota: result["status"] == "RESOURCE_EXHAUSTED" || result["error_code"] == 429 } });
+                    else { Progress::Problem { quota: super::quota(&result) } });
                 self.result = Some(result);
             }
             _ => {}
@@ -351,12 +351,12 @@ impl Reader for Stream {
     }
 
     fn end(self: Box<Self>, ending: Ending, stderr: &str) -> io::Result<Ended> {
-        let Some(result) = self.result else { return Err(io::Error::other(super::no_result("agy", ending, stderr, &self.unread))) };
+        let Some(result) = self.result else { return Err(super::failure(super::no_result("agy", ending, stderr, &self.unread), &Value::Null, stderr)) };
         let thread = result.get("conversation_id").and_then(Value::as_str).unwrap_or_default().to_string();
         let said = |what: &str| result.get(what).and_then(Value::as_str).unwrap_or_default();
         let succeeded = result.get("status").and_then(Value::as_str) == Some("SUCCESS");
         if !succeeded && said("error") != OUT_OF_STEPS {
-            return Err(refused(said("error"), said("status"), ending, stderr));
+            return Err(refused(&result, ending, stderr));
         }
         if !succeeded {
             return Ok(Ended::OutOfSteps { thread, context: None });
@@ -370,16 +370,17 @@ impl Reader for Stream {
 
 /// A result that is not SUCCESS, in agy's words: its `error`, else the `AGY_ERROR` line
 /// of its stderr; a quota refusal (RESOURCE_EXHAUSTED, 429) as QuotaExceeded.
-fn refused(error: &str, status: &str, ending: Ending, stderr: &str) -> io::Error {
+fn refused(result: &Value, ending: Ending, stderr: &str) -> io::Error {
+    let error = result["error"].as_str().unwrap_or_default();
+    let status = result["status"].as_str().unwrap_or_default();
     let line = stderr.lines().rev().find_map(|line| line.trim().strip_prefix("AGY_ERROR:"));
     let detail: Value = line.and_then(|json| serde_json::from_str(json.trim()).ok()).unwrap_or_default();
     let field = |key: &str| detail.get(key).and_then(Value::as_str).unwrap_or_default();
     let words = [error.trim(), field("short_error"), stderr.trim()].into_iter().find(|words| !words.is_empty()).unwrap_or("nothing said");
     let status = [field("status"), status].into_iter().find(|status| !status.is_empty()).unwrap_or("no status");
-    let quota = field("status") == "RESOURCE_EXHAUSTED" || detail.get("error_code").and_then(Value::as_u64) == Some(429);
     let limit = super::memory_limit(ending).map(|limit| format!("{limit}; ")).unwrap_or_default();
     let said = format!("{limit}agy reported an error: {} ({status})", super::tail(words));
-    if quota { io::Error::new(io::ErrorKind::QuotaExceeded, said) } else { io::Error::other(said) }
+    super::failure(said, result, stderr)
 }
 
 impl Stream {

@@ -29,7 +29,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use crate::{conversation::Conversation, ledger::RunOwner};
+use crate::{conversation::Conversation, ledger::{disk, RunOwner}};
 use wow_companion_settings::platform::{Contained, Process};
 
 /// How often a quiet stream is looked at again.
@@ -47,6 +47,7 @@ const KEPT_FAILED: usize = 20;
 /// One round of an agent run: the `round`th process of job `job`'s request
 /// (a request that runs out of steps carries on in a new round).
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Run {
     #[serde(skip)]
     pub(crate) job: u64,
@@ -54,6 +55,8 @@ pub(crate) struct Run {
     pub(crate) dir: PathBuf,
     #[serde(skip)]
     recovered: bool,
+    #[serde(skip)]
+    backup: Option<disk::Snapshot>,
     pub(crate) slot: String,
     pub(crate) round: u32,
     pid: u32,
@@ -96,7 +99,7 @@ impl Run {
 
     pub(crate) fn recover(job: u64, slot: &str) -> io::Result<Self> {
         let mut run = Self::read(&folder(job)?)?;
-        if run.attempt().is_none() || run.slot != slot {
+        if run.slot != slot || !run.attempt().is_some_and(|attempt| crate::ledger::leader(slot) == Some((job, attempt))) {
             return Err(io::Error::other("run does not belong to this conversation"));
         }
         run.recovered = true;
@@ -109,6 +112,12 @@ impl Run {
             }
         }
         Ok(run)
+    }
+
+    pub(crate) fn published(&self) -> io::Result<bool> {
+        let current = Self::read(&self.dir)?;
+        Ok((self.owner, self.round, self.pid, self.started) == (current.owner, current.round, current.pid, current.started)
+            && self.slot == current.slot && self.engine == current.engine)
     }
 
     fn verified(&self) -> Option<Arc<Process>> {
@@ -133,11 +142,21 @@ impl Run {
     }
 
     fn save(&self, dir: &std::path::Path) -> io::Result<()> {
-        wow_companion_settings::replace_file(&dir.join("run.json"), &serde_json::to_vec(self)?)
+        disk::write(&dir.join("run.json"), self)
     }
 
     fn read(dir: &std::path::Path) -> io::Result<Self> {
-        let mut run: Self = serde_json::from_slice(&fs::read(dir.join("run.json"))?)?;
+        let path = dir.join("run.json");
+        let record = disk::read::<Self>(&path, None)?
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, path.display().to_string()))?;
+        let mut run = record.body;
+        run.backup = record.backup;
+        if run.pid == 0 || run.started == 0 || run.attempt() == Some(0)
+            || !crate::agent::engine::catalogs().any(|engine| engine.cli == run.engine)
+            || (run.attempt().is_some() && wow_companion_voice::Slot::conversation(&run.slot).map(|s| s.key()) != Some(&run.slot))
+        {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{}: invalid run identity or engine", path.display())));
+        }
         run.dir = dir.into();
         Ok(run)
     }
@@ -204,7 +223,7 @@ pub(crate) fn start(dir: PathBuf, owner: RunOwner, job: u64, slot: &str, round: 
     // keeps the CPU it wants, and neither the agent nor any descendant it spawns
     // (even with CREATE_NEW_CONSOLE / AllocConsole) can show a window or steal
     // focus from the game.
-    let mut run = Run { dir: dir.clone(), recovered: false, job, slot: slot.into(), round, engine: engine.into(), model, effort, phase,
+    let mut run = Run { dir: dir.clone(), recovered: false, backup: None, job, slot: slot.into(), round, engine: engine.into(), model, effort, phase,
         owner, pid: 0, started: 0, lent: Default::default(), process: None, tree: Default::default() };
     let (process, tree) = Contained::spawn_hidden(&agent, &stdin, &stdout, &stderr,
         0x0800_0000 | 0x0000_0200, EACH_GB << 30, TOTAL_GB << 30, |process, tree| {
@@ -221,20 +240,37 @@ pub(crate) fn start(dir: PathBuf, owner: RunOwner, job: u64, slot: &str, round: 
     Ok(run)
 }
 
-/// Recover the latest published round of each job.
-pub(crate) fn left() -> Vec<Run> {
+/// A directory without run.json is an unpublished launch. A failed read
+/// cannot prove absence and must abort recovery before any job is retired.
+pub(crate) fn inventory(local: &std::path::Path) -> io::Result<Vec<Run>> {
+    let entries = match fs::read_dir(local.join("runs")) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        other => other?,
+    };
     let mut runs = Vec::new();
-    let entries = wow_companion_settings::made_dir().and_then(|dir| fs::read_dir(dir.join("runs")));
-    for entry in entries.into_iter().flatten().flatten() {
-        let Some(job) = entry.file_name().to_str().and_then(|name| name.parse().ok()) else { continue };
+    for entry in entries {
+        let entry = entry?;
+        let Some(job) = entry.file_name().to_str().and_then(|name| name.parse::<u64>().ok()) else { continue };
+        if !entry.file_type()?.is_dir() || job == 0 || entry.file_name() != job.to_string().as_str() {
+            return Err(io::Error::other(format!("invalid run directory {}", entry.path().display())));
+        }
         match Run::read(&entry.path()) {
-            Ok(mut run) => { run.job = job; runs.push(run); }
+            Ok(mut run) => {
+                if let Some(backup) = &run.backup { backup.verify()?; }
+                run.job = job;
+                runs.push(run);
+            }
             Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-            Err(err) => eprintln!("  cannot recover request {job}: {err}"),
+            Err(err) => return Err(err),
         }
     }
     runs.sort_by_key(|run| run.job);
-    runs
+    Ok(runs)
+}
+
+#[cfg(test)]
+pub(crate) fn left() -> Vec<Run> {
+    inventory(&wow_companion_settings::dir().unwrap()).unwrap()
 }
 
 /// A round's stream as written.
@@ -306,7 +342,12 @@ pub(crate) fn reconcile(runs: Vec<Run>) -> io::Result<()> {
     for run in runs {
         match run.owner {
             RunOwner::Command if run.verified().is_some_and(|p| p.running()) => continue,
-            RunOwner::Request(_) if crate::ledger::active(&run) => continue,
+            RunOwner::Request(_) if crate::ledger::active(&run) => {
+                if let Some(backup) = &run.backup {
+                    backup.save()?;
+                    run.save(&run.dir)?;
+                }
+            }
             _ => {
                 run.cancel()?;
                 finished(run.job);
@@ -420,6 +461,37 @@ mod tests {
         let path = std::env::temp_dir().join(format!("wc-runs-{name}-{}.jsonl", std::process::id()));
         let _ = fs::remove_file(&path);
         path
+    }
+
+    #[test]
+    fn unreadable_inventory_is_not_an_empty_inventory() {
+        let root = scratch("inventory");
+        fs::create_dir_all(&root).unwrap();
+        assert!(inventory(&root).unwrap().is_empty());
+        let runs = root.join("runs");
+        fs::write(&runs, "file").unwrap();
+        assert!(inventory(&root).is_err());
+        fs::remove_file(&runs).unwrap();
+        let dir = runs.join("42");
+        fs::create_dir_all(&dir).unwrap();
+        assert!(inventory(&root).unwrap().is_empty());
+        for bytes in ["{", r#"{"v":99}"#, "{}"] {
+            fs::write(dir.join("run.json"), bytes).unwrap();
+            assert!(inventory(&root).is_err());
+        }
+        let path = dir.join("run.json");
+        fs::write(&path, r#"{"slot":"","round":0,"pid":1,"owner":{"Request":1},"engine":"claude",
+            "phase":{"Turn":{}},"started":1,"lent":["test",1]}"#).unwrap();
+        let run = inventory(&root).unwrap().pop().unwrap();
+        assert!(run.backup.is_some());
+        run.save(&dir).unwrap();
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&fs::read(&path).unwrap()).unwrap()["v"], 1);
+        assert!(run.published().unwrap());
+        let mut next = Run::read(&dir).unwrap();
+        next.owner = RunOwner::Request(2);
+        next.save(&dir).unwrap();
+        assert!(!run.published().unwrap());
+        fs::remove_dir_all(root).unwrap();
     }
 
     /// An ended process: every whole line, then the last one without its
@@ -589,7 +661,7 @@ for _ in range(500):
         command.args(["-e", "setTimeout(()=>{},5000)"]);
         let (process, tree) = Contained::spawn_hidden(&command, &input, &output, &output, 0x0800_0000,
             EACH_GB << 30, TOTAL_GB << 30, |_, _| Ok(())).unwrap();
-        let mut run = Run { dir: Default::default(), recovered: false, job: 1, slot: String::new(), round: 0, engine: "claude".into(), model: None, effort: None,
+        let mut run = Run { dir: Default::default(), recovered: false, backup: None, job: 1, slot: String::new(), round: 0, engine: "claude".into(), model: None, effort: None,
             owner: RunOwner::Request(1), phase: Phase::Turn(Conversation::default()), pid: process.pid, started: process.started() + 1,
             process: None, lent: tree.lent().clone(), tree: Default::default() };
         drop(tree);

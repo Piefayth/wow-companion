@@ -22,8 +22,12 @@ pub fn path() -> Option<PathBuf> {
 }
 
 /// The client as the file has it, or none yet.
+pub fn read() -> io::Result<Settings> {
+    Settings::read_file("blizzard.toml")
+}
+
 pub fn load() -> Settings {
-    path().and_then(|path| fs::read_to_string(path).ok()).and_then(|text| Settings::parse(&text).ok()).unwrap_or_default()
+    read().unwrap_or_else(Settings::report)
 }
 
 /// Whether the file holds a whole client, every key set: the auction data is fetched.
