@@ -1,0 +1,157 @@
+{
+  "schema_version": 1,
+  "design_principles": [
+    {
+      "id": "one-window-language",
+      "category": "style_craft",
+      "rule": "Compose WC.Style parts only (Well, List, Container, Lamp, VineLine, Spine, Summary, TipBlock, Button, Field). Never invent ad-hoc SetColorTexture looks, custom atlases, foreign materials, or extra nesting frames.",
+      "source": "docs/ui-style.md §1-§2, docs/looks.md (2026-11-12, 2026-12-10)"
+    },
+    {
+      "id": "even-mirrored-chrome",
+      "category": "style_craft",
+      "rule": "Page room runs border-to-border from header gold rule to footer gold rule with mirrored shadow at both rules; wells are flat with Style.PANEL_PAD inset on every edge.",
+      "source": "docs/looks.md (2026-12-10, commit 8bb3b12f)"
+    },
+    {
+      "id": "every-pixel-earns-space",
+      "category": "info_value",
+      "rule": "Side panels and secondary regions must show actionable, non-redundant player information (e.g. item tooltip, price chart, mail Take All breakdown, map). Never pad panels with generic status cards, repeated list counts, or decorative filler.",
+      "source": "player verdict 2026-12-14 (Compendium UI abort)"
+    },
+    {
+      "id": "proximity-no-voids",
+      "category": "style_craft",
+      "rule": "Keep labels close to their values. Empty space separates distinct groups; never fling a label across an empty void to the opposite wall or stretch a short block to fill an arbitrary percentage.",
+      "source": "docs/ui-style.md §2"
+    },
+    {
+      "id": "context-aware-loading",
+      "category": "info_value",
+      "rule": "Preserve layout stability while data loads ('loading dingoes' in place where text/values will arrive). Never replace an already-known chrome or split-pane layout with full-well placeholder loading screens.",
+      "source": "player verdict 2026-12-14"
+    },
+    {
+      "id": "no-press-and-hold-collision",
+      "category": "nav_flow",
+      "rule": "A row or panel must NEVER expose both a press action (such as press to navigate) and a hold action on the same stop.",
+      "source": "player verdict 2026-12-14",
+      "enforced_by": "input.no_press_and_hold"
+    },
+    {
+      "id": "one-cursor-pure-nav",
+      "category": "nav_flow",
+      "rule": "The lit row is the single cursor. Pressing a row never expands/toggles/mutates the current list in place: Cross pushes a place (WC.Nav), Circle pops back to the exact prior ident, and headings are never stops.",
+      "source": "docs/ui-style.md §3-§4",
+      "enforced_by": "nav.single_cursor, nav.headings_never_stops, nav.pop_restores_cursor_ident"
+    },
+    {
+      "id": "rethink-tabbed-filters",
+      "category": "nav_flow",
+      "rule": "Avoid rigid predefined tabbed filter bars that break layout or force arbitrary mutually exclusive buckets. Prefer composable, scannable filtering that fits naturally into gamepad and mouse navigation.",
+      "source": "player verdict 2026-12-14"
+    }
+  ],
+  "gold_references": [
+    {
+      "id": "gold-counter-sell",
+      "screen": "counter:sell",
+      "why_kept": "Clean split-pane density: compact actionable list on the left, real price chart + item details earning every pixel of the right pane, crisp single Lamp highlight, no filler.",
+      "tags": ["split-pane", "market", "chart", "info-density"]
+    },
+    {
+      "id": "gold-mailbox-inbox",
+      "screen": "mailbox:inbox",
+      "why_kept": "Side panel beside Take All gives an immediately useful breakdown of exactly what Take All takes vs what it leaves (COD/GM), and individual letters show Blizzard invoice breakdown.",
+      "tags": ["split-pane", "mailbox", "side-panel", "info-density"]
+    },
+    {
+      "id": "gold-compendium-home",
+      "screen": "compendium:home",
+      "why_kept": "Home preserves its split side panel cleanly alongside the top-level doors; balanced stone/vine proportions with Style.PANEL_PAD symmetry.",
+      "tags": ["compendium", "home", "split-pane"]
+    },
+    {
+      "id": "gold-errands-front",
+      "screen": "errands:front",
+      "why_kept": "Fixed-column StateRows never jump when walking; route slab and itinerary earn their space directly without redundant headers.",
+      "tags": ["errands", "list", "stability"]
+    }
+  ],
+  "rejected_antipatterns": [
+    {
+      "id": "reject-2026-12-14-compendium-abort",
+      "date": "2026-12-14",
+      "screens": ["compendium:home", "compendium:zone", "compendium:item"],
+      "verdict": "rejected",
+      "player_quote": "1. broke loading display 2. placeholder loading screens everywhere 3. broke filtering tabs layout 4. all added content to side panels is irrelevant filler 5. home screen lost its side panel",
+      "root_causes": [
+        "Replaced known page chrome with full-well placeholder loading screens",
+        "Stuffed side panels with irrelevant filler metrics that repeat row labels",
+        "Removed home screen's side panel",
+        "Broke filter tab layout without visual render verification"
+      ],
+      "promoted_invariants": [
+        "space.split_pane_preserves_side_panel",
+        "loading.no_blank_frames"
+      ]
+    },
+    {
+      "id": "reject-2026-12-14-press-and-hold",
+      "date": "2026-12-14",
+      "screens": ["*"],
+      "verdict": "rejected",
+      "player_quote": "some panels have BOTH a press and a hold action like press to navigate but hold to action - that should never be true",
+      "root_causes": [
+        "Overloaded PAD1 with press-to-navigate and hold-to-act on the same row"
+      ],
+      "promoted_invariants": [
+        "input.no_press_and_hold"
+      ]
+    },
+    {
+      "id": "reject-2026-11-12-foreign-materials",
+      "date": "2026-11-12",
+      "screens": ["*"],
+      "verdict": "rejected",
+      "player_quote": "none of them look anything like the UI they are inside",
+      "root_causes": [
+        "Introduced ad-hoc textures, borders, or colors instead of composing WC.Style parts"
+      ],
+      "promoted_invariants": [
+        "style.no_raw_color_texture",
+        "style.no_raw_font_object"
+      ]
+    },
+    {
+      "id": "reject-2026-12-06-floating-button-text-resize",
+      "date": "2026-12-06",
+      "screens": ["*"],
+      "verdict": "rejected",
+      "player_quote": "a button can't change size when the text changes; a random square drawn on top of our nice button",
+      "root_causes": [
+        "Did not reserve fixed width via Style.Button SetLabel(text, also) or drew ad-hoc overlay squares"
+      ],
+      "promoted_invariants": []
+    }
+  ],
+  "critic_rubrics": {
+    "style_craft": [
+      "Compare candidate PNGs pixel-by-pixel against gold-standard Companion screenshots: stone tone, slate bands, bronze vines, single Lamp highlight, Style.PANEL_PAD symmetry.",
+      "Flag any foreign chrome, ad-hoc borders, double-nested wells, over-saturated colors, inconsistent corner geometry, or text/glyph touching container rims.",
+      "Verify loading states hold exact layout geometry (inline 'loading dingoes' where values will arrive, never full-well placeholder screens)."
+    ],
+    "info_value": [
+      "Read every single visible string in every panel and row. Challenge any text that repeats what is already visible in the list or adds generic dashboard metadata without helping the player decide or act.",
+      "Verify split-pane screens (including Home) keep their side panel and fill it with high-signal, contextually relevant player data.",
+      "Check information density: flag giant dead voids, detached label-value gaps, or cramped wrapping tables where named rows with under-lines would read cleaner."
+    ],
+    "nav_flow": [
+      "Audit the full WoWSim gamepad + mouse interaction trace: every D-pad step, Cross push, Circle pop, L1/R1 tab switch, and mouse hover/click.",
+      "Reject any press+hold collision, any focusable heading/label, any row that mutates its own list in place on press, or any redundant navigation depth.",
+      "Check filtering UX: reject clunky predefined tabbed filter bars that wrap/clip or force awkward left/right cycling when a cleaner composable control works for both controller and mouse."
+    ]
+  },
+  "critic_misses": [],
+  "verdict_history": []
+}

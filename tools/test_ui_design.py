@@ -1,0 +1,152 @@
+"""Unit and integration tests for the self-improving WoWSim UI design harness."""
+from __future__ import annotations
+
+import json
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+TOOLS_DIR = Path(__file__).resolve().parent
+REPO_ROOT = TOOLS_DIR.parent
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_DIR))
+
+from ui_design.invariants import (  # noqa: E402
+    check_screen_invariants,
+    check_style_purity,
+    crawl_screen_input,
+)
+from ui_design.packet import build_design_packet, build_review_pack  # noqa: E402
+from ui_design.taste import DEFAULT_LEDGER_PATH, load_taste_ledger, record_verdict  # noqa: E402
+from wowsim.client import WoWSim  # noqa: E402
+from wowsim.storyboard import _configure_window, _open_screen, _pump_harvest_read  # noqa: E402
+
+
+class UIDesignHarnessTests(unittest.TestCase):
+    def test_style_purity_catches_raw_textures_and_fonts(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            bad = Path(td) / "BadPage.lua"
+            bad.write_text(
+                "local t = frame:CreateTexture()\n"
+                "t:SetColorTexture(0.1, 0.2, 0.3, 1)\n"
+                "local f = CreateFont('AdHocFont')\n",
+                encoding="utf-8",
+            )
+            good = Path(td) / "GoodPage.lua"
+            good.write_text(
+                "local well = WC.Style.Well(p, 'claude')\n"
+                "-- comment mentioning :SetColorTexture(1,1,1) is ignored\n",
+                encoding="utf-8",
+            )
+            viols = check_style_purity([bad, good])
+            rules = {v.rule for v in viols}
+            self.assertIn("style.no_raw_color_texture", rules)
+            self.assertIn("style.no_raw_font_object", rules)
+            self.assertTrue(all("BadPage.lua" in v.screen for v in viols))
+
+    def test_taste_ledger_and_self_improving_verdict_ingestion(self) -> None:
+        ledger = load_taste_ledger(DEFAULT_LEDGER_PATH)
+        designer_brief = ledger.format_designer_brief(["compendium:home", "counter:sell"])
+        self.assertIn("no-press-and-hold-collision", designer_brief)
+        self.assertIn("every-pixel-earns-space", designer_brief)
+        for role in ("style_craft", "info_value", "nav_flow"):
+            rubric = ledger.format_critic_brief(role, ["compendium:home"])
+            self.assertIn(role, rubric)
+
+        with tempfile.TemporaryDirectory() as td:
+            copy_path = Path(td) / "ui-taste.json"
+            shutil.copy2(DEFAULT_LEDGER_PATH, copy_path)
+            record_verdict(
+                verdict="rejected",
+                screens=["compendium:zone"],
+                feedback="Filter bar wrapped onto two awkward rows",
+                design_id="filter-trial-1",
+                root_causes=["Too many fixed chips on narrow width"],
+                promoted_invariants=["layout.single_row_filter"],
+                missed_by_critics=["nav_flow", "style_craft"],
+                critic_lesson="Check filter controls at small/narrow window widths for wrapping.",
+                ledger_path=copy_path,
+            )
+            updated = load_taste_ledger(copy_path)
+            self.assertEqual(len(updated.data["verdict_history"]), 1)
+            self.assertTrue(
+                any("filter-trial-1" in ap["id"] for ap in updated.data["rejected_antipatterns"])
+            )
+            self.assertTrue(
+                any("wrapping" in item for item in updated.data["critic_rubrics"]["nav_flow"])
+            )
+            self.assertEqual(len(updated.data["critic_misses"]), 2)
+
+    def test_live_invariants_crawl_and_dual_press_hold_detection(self) -> None:
+        sim = WoWSim(enable_ui=True, enforce_hardware_events=False)
+        sim.boot()
+        _configure_window(sim, window_size="medium")
+        _pump_harvest_read(sim)
+        sim.open_ah()
+        sim.add_bag_item(2318, count=10)
+        sim.tick(0.05, frames=4, sync_layout=True)
+
+        _open_screen(sim, "counter:front")
+        sim.tick(0.05, frames=4, sync_layout=True)
+        viols, mets = check_screen_invariants(sim, "counter:front", "populated")
+        errors = [v for v in viols if v.severity == "error"]
+        self.assertEqual(errors, [], f"Unexpected errors on counter:front: {errors}")
+        self.assertTrue(mets["has_side_panel"])
+
+        crawl = crawl_screen_input(sim, "counter:front", max_pad_steps=3)
+        self.assertTrue(crawl.passed, f"Crawl failed: {crawl.violations}")
+        self.assertGreaterEqual(len(crawl.pad_unique_stops), 2, f"Expected D-pad to walk multiple stops: {crawl}")
+        self.assertTrue(crawl.mouse_legend_hidden)
+
+        # Inject a forbidden dual press+hold row into active ToolPage items to prove detection
+        sim.lua.execute(r"""
+            local _, tools = debug.getupvalue(WC.RowOwner, 1)
+            for name, owner in pairs(tools or {}) do
+                if name == "Counter" and owner and owner.items then
+                    owner.items[#owner.items + 1] = {
+                        kind = "door",
+                        key = "bad_dual",
+                        ident = "bad_dual",
+                        name = "Bad Dual Row",
+                        go = { kind = "sell" },
+                        press = { words = "Sell", hold = 0.8, fn = function() end },
+                    }
+                    break
+                end
+            end
+        """)
+        viols_bad, _ = check_screen_invariants(sim, "counter:front", "populated")
+        self.assertTrue(
+            any(v.rule == "input.no_press_and_hold" for v in viols_bad),
+            f"Expected input.no_press_and_hold violation, got: {viols_bad}",
+        )
+
+    def test_packet_and_review_pack_generation(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "run1"
+            packet = build_design_packet(
+                ["counter:front"],
+                out,
+                goal_text="Verify packet + diff pipeline",
+                include_gold_siblings=False,
+                states=("populated",),
+            )
+            self.assertTrue(Path(packet["brief_path"]).is_file())
+            self.assertTrue(Path(packet["before_manifest"]["sheet_path"]).is_file())
+
+            review = build_review_pack(
+                Path(packet["before_dir"]),
+                ["counter:front"],
+                out,
+                design_id="smoke-check",
+                states=("populated",),
+            )
+            self.assertTrue(review["mechanical_passed"], f"Review failed: {review['errors']}")
+            self.assertTrue(Path(review["diff_sheet_path"]).is_file())
+            self.assertTrue(Path(review["review_md"]).is_file())
+
+
+if __name__ == "__main__":
+    unittest.main()
