@@ -10,22 +10,6 @@ from wowsim.boot import (
 from wowsim.client import WoWSim
 from wowsim.link import LinkBridge
 from wowsim.security import SecurityEnforcer, TaintReport
-from wowsim.storyboard import (
-    FILMSTRIP_SCENARIOS,
-    STORYBOARD_ORDER,
-    CaptureEntry,
-    DiffEntry,
-    DiffReport,
-    FilmstripFrame,
-    FilmstripReport,
-    FilmstripStep,
-    StoryboardReport,
-    compare_images,
-    diff_storyboards,
-    generate_storyboard,
-    record_filmstrip,
-    run_filmstrip,
-)
 from wowsim.world import (
     AuctionListing,
     ItemDef,
@@ -36,6 +20,30 @@ from wowsim.world import (
     QuestObjective,
     WorldState,
 )
+
+_STORYBOARD_EXPORTS = frozenset({
+    "FILMSTRIP_SCENARIOS",
+    "STORYBOARD_ORDER",
+    "CaptureEntry",
+    "DiffEntry",
+    "DiffReport",
+    "FilmstripFrame",
+    "FilmstripReport",
+    "FilmstripStep",
+    "StoryboardReport",
+    "compare_images",
+    "diff_storyboards",
+    "generate_storyboard",
+    "record_filmstrip",
+    "run_filmstrip",
+})
+
+
+def __getattr__(name: str):
+    if name in _STORYBOARD_EXPORTS:
+        from wowsim import storyboard
+        return getattr(storyboard, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 __all__ = [
     "AddonSpec",

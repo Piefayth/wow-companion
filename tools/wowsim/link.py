@@ -410,8 +410,9 @@ class LinkBridge:
 
     def install_stream_font_hooks(self) -> None:
         """Install (or re-wrap after UIBridge attaches) FSB2 font-meter hooks on REGION_METHODS."""
-        if self.sim is None or self.sim.lua is None or getattr(self, "_cb_lua_tbl", None) is None:
+        if self.sim is None or self.sim.lua is None or getattr(self, "_cb_ref", None) is None:
             return
+        self._cb_lua_tbl = self.sim.lua.table_from(self._cb_ref)
         fn = self.sim.lua.eval(f"function(...) {_LINK_STREAM_FONT_HOOKS_LUA} end")
         fn(self._cb_lua_tbl)
 

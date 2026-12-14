@@ -801,7 +801,7 @@ def main():
     want("To steps through this account's characters", o["to"], "Crafter Two")
     want("the slots: the first lit, the d-pad walks them", (o["slot_first"], o["slot_moved"]), (1, 2))
     want("Blizzard's cursor (the held item's place) stands on the lit slot, the whole view when it is out of it",
-         (o["cursor_anchor"], o["spot_on_slot"], o["spot_out_of_view"]), (10, "BOTTOMLEFT scroll BOTTOMLEFT 61,200 36x36", "nil"))
+         (o["cursor_anchor"], o["spot_on_slot"], o["spot_out_of_view"]), (10, "BOTTOMLEFT scroll BOTTOMLEFT 61,200 36x36", "2"))
     want("nothing held on an empty slot: no press, still a stop",o["slot_idle"], "nil false slots")
     want("an item held: cross puts it in the lit slot, on the page", (o["slot_words"], o["attach_call"], o["after_attach"]),
          ("Attach", "click 1", "send"))

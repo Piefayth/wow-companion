@@ -405,7 +405,7 @@ draft("draft extended")
 stepMotion(0.2)
 activity({step(2,"New"),a,same,c,b},2,"New")
 assert(not t.ledger and f.lines[1]:GetAlpha()<1 and f.lines[2]:GetAlpha()==1)
-assert(f.times[1].point[1]=="BOTTOMRIGHT" and f.times[1].point[3]<f.times[2].point[3])
+assert(f.times[1].point[1]=="BOTTOMRIGHT" and f.times[1].point[5]<f.times[2].point[5])
 stepMotion(0.32)
 activity({same,same,same,same,c,b},2,same.label)
 assert(not t.ledger)
@@ -415,16 +415,16 @@ balanced()
 local place=t.Place
 t.Place=function() error("a fixed-size step update moved the transcript") end
 activity({same,same,same,same,same,c,b},2,same.label)
-local travel=-f.track.point[3]
+local travel=-f.track.point[5]
 assert(travel>0 and f.lines[1]:GetAlpha()<1 and f.lines[2]:GetAlpha()==1 and t.height==cap)
 stepMotion(0.045)
-local halfway=f.track.point[3]
+local halfway=f.track.point[5]
 assert(halfway<0 and halfway> -travel and f.lines[1]:GetAlpha()>0.45)
 local full={same,same,same,same,same,same,c,b}
 activity(full,2,same.label)
-assert(f.track.point[3]< -travel, "identical labels must still scroll and carry unfinished travel")
+assert(f.track.point[5]< -travel, "identical labels must still scroll and carry unfinished travel")
 stepMotion(0.2)
-assert(f.track.point[3]==0 and not t.ledger and f.lines[1]:GetAlpha()==1)
+assert(f.track.point[5]==0 and not t.ledger and f.lines[1]:GetAlpha()==1)
 activity(full,2,same.label)
 assert(not t.ledger and f.lines[1]:GetAlpha()==1, "repeat snapshot restarted motion")
 for count=9,30 do
@@ -436,7 +436,7 @@ for count=9,30 do
     assert(line.fs:GetText():find("+"..(count-6).." earlier",1,true))
     assert(not f.thought:IsVisible() and line.fs:GetText():find("Checking"))
 end
-assert(t.ledger and -f.track.point[3]<=2*travel, "a burst ran past the two buffered lines")
+assert(t.ledger and -f.track.point[5]<=2*travel, "a burst ran past the two buffered lines")
 stepMotion(0.2)
 local function helpers(active, first, second)
     n=n+1
@@ -468,7 +468,7 @@ assert(f.times[1]:GetText():find("7s") and f.times[2]:GetText():find("3s"))
 GetTime=clock
 t.Place=place
 local function released()
-    assert(not t.ledger and f.track.point[3]==0 and not t.fades.active[f.thought])
+    assert(not t.ledger and f.track.point[5]==0 and not t.fades.active[f.thought])
     assert(not f.thought:IsVisible())
     assert(not toggle:IsVisible() and not x:IsVisible() and not f:IsVisible())
     assert(not toggle.point and not x.point and not f.point and not x.job)

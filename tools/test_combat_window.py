@@ -967,7 +967,8 @@ local function checkDrawer(from, dir)
 		local u = i/18
 		local expected = from+(drawer.height:Target()-from)*u*u*(3-2*u)
 		assert(math.abs(menu:GetHeight()-expected)<1e-6, "submenu height diverged from curve")
-		local x = page.points[#page.points][2]+6
+		local _, _, _, ox = page:GetPoint(page:GetNumPoints())
+		local x = ox + 6
 		assert(math.abs(x-dir*10*(1-u)^3)<1e-6, "submenu nudge diverged from curve")
 	end
 	assert(not drawer.motion:IsActive() and not drawer.clip.clips and page:GetAlpha()==1)

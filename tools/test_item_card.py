@@ -44,7 +44,7 @@ local function read(w)
     block:EachText(function(f)
         if f.shown then
             local p = f.points[1]
-            local x,y = p[2], -p[3]
+            local x,y = p[4], -p[5]
             assert(x>=14 and x+f.w<=w-14 and y+f:GetStringHeight()<=block.box:GetHeight()-12, f.text)
             out[f.text]={x=x,y=y,w=f.w,r=f.textColor[1],g=f.textColor[2]}
         end
@@ -82,7 +82,7 @@ for w=185,480 do
     block:EachText(function(f)
         if not f.shown then return end
         local p=f.points[1]
-        local x,y=p[2],-p[3]
+        local x,y=p[4],-p[5]
         local r,b=x+f.w,y+f:GetStringHeight()
         for _,q in ipairs(rects) do
             assert(x>=q.r or r<=q.x or y>=q.b or b<=q.y,

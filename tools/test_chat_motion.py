@@ -161,12 +161,12 @@ frame(.32)
 local update={steps=info.steps,round=1,total_steps=7,active_helpers=0,active_tools=0,phase=2,tool_event=2}
 t:SetLive(live,"Working","Agent",live.text,false,update,update)
 frame(.02)
-local offset=live.drawer.track.point[3]
+local offset=live.drawer.track.point[5]
 local u=.02/.18
 check("full ledger roll",offset,-(live.line.fixed+7)*(1-u*u*(3-2*u)))
 t:ToggleDetails(live)
 frame(.07)
-check("opposing roll",live.drawer.track.point[3],offset)
+check("opposing roll",live.drawer.track.point[5],offset)
 frame(.25)
 assert(not t.ledger and not live.drawer)
 draft(("words "):rep(180))

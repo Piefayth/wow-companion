@@ -1438,7 +1438,7 @@ local sw = held.charge
 local solid = "none"
 for _, r in ipairs(REGIONS) do
 	local p = r.kind == "Texture" and r.parent == held and r:IsShown() and r.points
-	if p and #p == 2 and p[1][1] == "TOPLEFT" and p[1][3] == 0 and p[2][1] == "BOTTOMRIGHT" and p[2][3] == 0 then solid = "whole" end
+	if p and #p == 2 and p[1][1] == "TOPLEFT" and p[1][5] == 0 and p[2][1] == "BOTTOMRIGHT" and p[2][5] == 0 then solid = "whole" end
 end
 out.hold_solid = solid
 -- and the lamp is its two lines alone then, each band its line's own pixels (Style.Snap of the line's

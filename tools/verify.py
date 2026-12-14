@@ -42,6 +42,9 @@ BUDGETS = {
     "test_offline_ui": 110,
     "test_wowsim": 20,
     "test_wowsim_e2e": 30,
+    "test_wowsim_fidelity": 20,
+    "test_wowsim_storyboard": 90,
+    "test_fullstack_sim": 30,
 }
 
 
@@ -75,6 +78,7 @@ BASE = {
         agent_panel agent_usage bar_step combat_window conversation_mouse_focus dynamic_tabs export impact
         jobs link_receipts preview preview_lock preview_session providers sandbox saveguard startup_clock
         stream_channel transcript_live triage usage_hover window_frames wowsim wowsim_e2e
+        wowsim_fidelity wowsim_storyboard fullstack_sim
     """),
     "nav": suites("""
         approach arrow arrow_display arrow_incidents crown fieldlap nav/itineraries nav/terrain
