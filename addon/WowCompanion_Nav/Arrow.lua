@@ -210,7 +210,7 @@ function needle.Guide(route, bearing, facing, elapsed, alpha, x, y, dist, tx, ty
 	-- A new aim, or a fix after a gap, starts immediately.
 	local true0, x0, y0, d0 = needle.aimed, needle.atX, needle.atY, needle.atDist
 	needle.aimed, needle.atX, needle.atY, needle.atDist, needle.toX, needle.toY = bearing, x, y, dist, tx, ty
-	if route and route==walk and worldAngle then
+	if route and walk and worldAngle then
 		local delta=(bearing-worldAngle+math.pi)%(2*math.pi)-math.pi
 		if x and x0 and true0 and d0 then
 			local turn=math.abs((bearing-true0+math.pi)%(2*math.pi)-math.pi)
@@ -1404,9 +1404,11 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 	local falling = IsFalling()
 	if moved then aim.z,aim.ze,aim.height = nil,nil,nil end
 	if not known(falling) then return suspend() end
+	local justLanded = false
 	if falling or aim.falling then
 		aim.z,aim.ze,aim.floorQuery,aim.height = nil,nil,nil,nil
 		if falling and not aim.falling then aim.fallStart = navClock end
+		if not falling and aim.falling then justLanded = true end
 		-- Preserve horizontal/vertical floor continuity across normal jumps (< 1.35s) while following an active route;
 		-- longer falls (cliffs/ledges) clear aim.at so landing resolves the new floor cleanly.
 		if not aim.way or (not falling and (not aim.fallStart or navClock - aim.fallStart >= 1.35)) then aim.at = nil end
@@ -1474,6 +1476,11 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 			if fresh then aim.height,aim.floorQuery = "measured",nil end
 		end
 		locate(aim,cont,north,west)
+		-- On the exact frame a jump lands, if the pre-jump surface height no longer matches (e.g. jumped down a ramp
+		-- > 1.5 yd), re-locate fresh so the landing polygon resolves immediately without a 1-frame blank.
+		if justLanded and not aim.at and aim.why == "nowhere" then
+			locate(aim,cont,north,west)
+		end
 		-- A new polygon isn't necessarily a different floor. Keep the walk
 		-- only if it can still steer from the newly measured surface.
 		if fresh and (not prior or not aim.at or prior.p ~= aim.at.p or prior.a ~= aim.at.a or prior.off ~= aim.at.off)
@@ -1483,7 +1490,8 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 		end
 		if canRoute and (aim.why == "unread" or aim.way and aim.heldWay ~= aim.way) and not aim.footing then footing(aim) end
 		if canRoute and not (aim.bearing or aim.floorQuery or aim.floorWait) and
-			(aim.why=="floors" or aim.want and not aim.height) then
+			(aim.why=="floors" or (aim.want or aim.way and aim.way.walks > 0 and aim.why ~= "unread"
+				and not target(aim.way,north,west,aim.at)) and not aim.height) then
 			measure(aim,cont,north,west)
 		end
 	end

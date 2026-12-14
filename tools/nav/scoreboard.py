@@ -889,18 +889,32 @@ def feed_c(quick=False):
     t0 = time.perf_counter()
     res = {"issues": [], "scenarios": []}
 
-    # Real trajectories across varied terrain: (name, cont, sx, sy, sz, gx, gy, gz)
+    # Real trajectories across varied terrain: (name, cont, sx, sy, sz, gx, gy, gz, side)
     scenarios = [
-        ("durotar_road", 1, 1629.0, -4373.0, 31.2, 1150.0, -4450.0, None),
-        ("barrens_seam", 1, -430.0, -2580.0, 95.8, -620.0, -2780.0, None),
-        ("mulgore_hills", 1, -2280.6, -371.0, -9.56, -1556.6, 145.3, -7.9),
-        ("tb_mesa_passage", 1, -1276.9, 99.3, 128.7, -1197.21, 29.71, 176.95),
-        ("orgrimmar_city", 1, 1677.59, -4315.71, 61.62, 1753.79, -4317.38, 6.0),
-        ("stormwind_canals", 0, -9065.0, 434.0, 93.0, -8562.0, 830.0, 106.5),
-        ("elwynn_road", 0, -9462.0, 62.0, 56.0, -9065.0, 434.0, 93.0),
-        ("ironforge_interior", 0, -5040.0, -808.0, 495.1, -4821.13, -1152.4, 502.21),
-        ("undercity_ruins", 0, 1630.0, 240.0, 62.0, 1596.09, 282.81, 55.5),
-        ("silithus_live_trail", 1, -6882.1, 875.0, None, -6858.8, 755.1, None),
+        ("durotar_road", 1, 1629.0, -4373.0, 31.2, 1150.0, -4450.0, None, "Horde"),
+        ("barrens_seam", 1, -430.0, -2580.0, 95.8, -620.0, -2780.0, None, "Horde"),
+        ("mulgore_hills", 1, -2280.6, -371.0, -9.56, -1556.6, 145.3, -7.9, "Horde"),
+        ("tb_mesa_passage", 1, -1276.9, 99.3, 128.7, -1197.21, 29.71, 176.95, "Horde"),
+        ("orgrimmar_city", 1, 1677.59, -4315.71, 61.62, 1753.79, -4317.38, 6.0, "Horde"),
+        ("stormwind_canals", 0, -9065.0, 434.0, 93.0, -8562.0, 830.0, 106.5, "Alliance"),
+        ("elwynn_road", 0, -9462.0, 62.0, 56.0, -9065.0, 434.0, 93.0, "Alliance"),
+        ("ironforge_interior", 0, -5040.0, -808.0, 495.1, -4821.13, -1152.4, 502.21, "Alliance"),
+        ("undercity_ruins", 0, 1630.0, 240.0, 62.0, 1596.09, 282.81, 55.5, "Horde"),
+        ("silithus_live_trail", 1, -6882.1, 875.0, None, -6858.8, 755.1, None, "Horde"),
+        # M9 expanded adversarial scenarios (23 total, 12,000+ 60 Hz frames)
+        ("swimming_to_shore", 1, -1040.0, -3960.0, None, -955.0, -3720.0, None, "Horde"),
+        ("shore_to_swimming", 1, -955.0, -3720.0, None, -1040.0, -3960.0, None, "Horde"),
+        ("orgrimmar_voh_bridge", 1, 1629.0, -4373.0, 31.2, 1951.2, -4690.5, 25.7, "Horde"),
+        ("ironforge_great_forge", 0, -4821.78, -1155.44, 502.21, -4918.0, -940.0, 501.6, "Alliance"),
+        ("stormwind_harbor_descent", 0, -8832.77, 478.62, 109.62, -8647.46, 1332.44, 5.75, "Alliance"),
+        ("zephras_isle_2991", 2991, 1961.98, 1001.91, 663.5, 1856.9, 576.95, 645.31, "Horde"),
+        ("gnomeregan_approach", 0, -5590.0, 460.0, None, -5172.0, 648.0, 349.0, "Alliance"),
+        ("corpse_run_elwynn", 0, -9462.0, 62.0, 56.0, -8832.77, 478.62, 109.62, "Alliance"),
+        ("corpse_run_barrens", 1, -350.0, -2500.0, 95.0, -680.0, -2820.0, None, "Horde"),
+        ("combat_mount_stv", 0, -12414.18, 146.29, 3.28, -12800.0, -20.0, None, "Horde"),
+        ("off_mesh_detour_rejoin", 1, -2280.6, -371.0, -9.56, -1850.0, -100.0, None, "Horde"),
+        ("thousand_needles_canyon", 1, -4664.24, -1834.9, -43.33, -5364.0, -2510.0, None, "Horde"),
+        ("menethil_harbor_piers", 0, -3792.26, -783.29, 9.06, -3895.0, -603.0, 5.5, "Alliance"),
     ]
     if quick:
         scenarios = scenarios[:4]
@@ -909,7 +923,7 @@ def feed_c(quick=False):
     lua.globals().PY_CPU_MS = luagame.cpu_ms
 
     # Inject a realistic 60 Hz continuous movement + perturbation simulator in Lua
-    sim_fn = lua.eval("""function(name, cont, sx, sy, sz, gx, gy, gz, max_frames)
+    sim_fn = lua.eval("""function(name, cont, sx, sy, sz, gx, gy, gz, side, max_frames)
         local T = WC.Travel
         local p = Player
         local hold = {}
@@ -922,7 +936,7 @@ def feed_c(quick=False):
         local refPlan = T.Plan(
             { c = cont, x = sx, y = sy, z = sz, a = not startAt.off and startAt.a or nil, p = not startAt.off and startAt.p or nil, dataset = startAt.dataset },
             { c = cont, x = gx, y = gy, z = gz },
-            1000, nil, { run = 7, swim = 4.72 }, {}, "Horde"
+            1000, nil, { run = 7, swim = 4.72 }, {}, side or "Horde"
         )
         while not refPlan.Step(function() return true end) do end
         local path = {}
@@ -1163,9 +1177,9 @@ def feed_c(quick=False):
     jitter_vals = []
     mid_poses = []
 
-    for sname, cont, sx, sy, sz, gx, gy, gz in scenarios:
+    for sname, cont, sx, sy, sz, gx, gy, gz, side in scenarios:
         lua.execute("ROUTES = {}; TRACES = {}")
-        r = sim_fn(sname, cont, sx, sy, sz, gx, gy, gz, 360 if quick else 600)
+        r = sim_fn(sname, cont, sx, sy, sz, gx, gy, gz, side, 360 if quick else 600)
         if not r.ok:
             res["scenarios"].append({"name": sname, "ok": False, "reason": str(r.reason)})
             res["issues"].append({
@@ -1240,7 +1254,7 @@ def feed_c(quick=False):
     # Reload determinism check across mid-route poses using two independent fresh Lua runtimes
     reload_pass = 0
     reload_total = 0
-    for sname, c, x, y, z, gx, gy, gz in mid_poses[:4]:
+    for sname, c, x, y, z, gx, gy, gz in mid_poses[:8]:
         reload_total += 1
         sigs = []
         for _ in range(2):

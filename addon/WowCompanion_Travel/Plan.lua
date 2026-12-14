@@ -68,7 +68,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 	local places = {}
 	local job = {}
 	local GOAL = 2
-	if knows then
+	if knows and not speeds.ghost then
 		for n, e in pairs(D.nodes) do
 			if knows(n) then
 				local p = place(e, "n" .. n)
@@ -104,7 +104,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 			places[#places + 1] = p
 		end
 	end
-	for k, jp in ipairs(jumps or {}) do
+	for k, jp in ipairs(not speeds.ghost and jumps or {}) do
 		if jp.c and jp.x and jp.y then
 			local p = place(jp, "j" .. k)
 			p.jump, p.jumpIndex, p.name = jp, k, jp.name
@@ -194,8 +194,19 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 					local fl = b.node and flightsOf(i)
 					local f = fl and fl[b.node]
 					local walkEst = a.c == b.c and straight(a, b) or math.huge
+					local rideEst = math.huge
+					if a.transport and a.transport == b.transport and a.stop ~= b.stop then
+						local tr = D.transports[a.transport]
+						if tr and tr.times then
+							local w = tr.times
+							local wait = tr.stops and tr.stops[b.stop] and tr.stops[b.stop].wait or 0
+							rideEst = (w.leave[b.stop] - wait - w.leave[a.stop]) % w.period
+						else
+							rideEst = T.TransportEstimate and T.TransportEstimate(a.transport, a.stop, b.stop) or 0
+						end
+					end
 					local t = math.min(walkEst,
-						f and f.seconds or math.huge, a.transport and a.transport == b.transport and 0 or math.huge,
+						f and f.seconds or math.huge, rideEst,
 						a.lift and a.lift == b.lift and D.liftLinks[a.lift].seconds or math.huge,
 						i == 1 and b.jump and ((b.jump.ready or 0) + (b.jump.cast or 10)) or math.huge)
 					if best + t < (h[i] or math.huge) then h[i] = best + t end

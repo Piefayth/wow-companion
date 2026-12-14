@@ -935,6 +935,21 @@ local function compatible(h, z, ze)
 	return not z or abs(h * CH - z) <= CLIMB * CH + (ze or 0)
 end
 
+-- Exact geometric check that surface height g (voxels) belongs to polygon p's layer rather than a deck above/below it.
+local function nearPolyZ(A, p, g, fh)
+	local dz = abs(g - fh) * CH
+	if dz <= 6.5 then return true end
+	if dz > 20.0 then return false end
+	local e, n, pv, vh = (p - 1) * NVP, A.pn[p], A.pv, A.vh
+	local vlo = vh[pv[e + 1]]
+	local vhi = vlo
+	for j = 2, n do
+		local h = vh[pv[e + j]]
+		if h < vlo then vlo = h elseif h > vhi then vhi = h end
+	end
+	return g >= vlo - CLIMB and g <= vhi + CLIMB
+end
+
 -- Refine one contact, never collapse stacked polygons onto one level.
 local function contactsAt(A, px, pz, out, z, ze, only, measured, elevation)
 	local bx = max(0, min(LSUB - 1, floor(px / LSTEP)))
@@ -956,7 +971,7 @@ local function contactsAt(A, px, pz, out, z, ze, only, measured, elevation)
 	end
 	if single and (not only or only == single) then
 		local ground = single ~= measured and contactHeight(A, single, px, pz)
-		if ground and abs(ground - height) * CH > 20.0 then ground = nil end
+		if ground and not nearPolyZ(A, single, ground, height) then ground = nil end
 		local h = ground or height
 		if compatible(h, z, ze) then
 			out[1] = single
@@ -1042,7 +1057,7 @@ local function failedTile(A) return A == "fail" and "unreadable" or A == false a
 
 -- Surface references are meaningful only for their map, bake and contact point.
 -- A computed boundary from Approach already lies on its edge (subject to rounding).
-local function standing(get, point, out, allowEdge)
+local function standing(get, point, out, allowEdge, candBuf, wasComp)
 	local x, y, z, ze = point.x, point.y, point.z, point.ze
 	local a, p = point.a, point.p
 	if a or p then
@@ -1051,7 +1066,7 @@ local function standing(get, point, out, allowEdge)
 		if not A or A == "fail" then return nil, failedTile(A) end
 		if not A.pn[p] then return nil, "invalid surface" end
 		if point.contacts then
-			local candidates={}
+			local candidates = candBuf or {}
 			local n=holding(A,x,y,candidates,z,ze)
 			if n~=#point.contacts then return nil,"stale surface" end
 			for i=1,n do
@@ -1075,7 +1090,7 @@ local function standing(get, point, out, allowEdge)
 	local A = get(key)
 	if A == false and not allowEdge then return nil, "no destination walking tile" end
 	if not A or A == "fail" then return nil, failedTile(A) end
-	local cand = {}
+	local cand = candBuf or {}
 	local m, level, rejectedGround = holding(A, x, y, cand, z, ze)
 	if level == false then return nil, "floors", A, cand end
 	if m > 0 then
@@ -1085,11 +1100,15 @@ local function standing(get, point, out, allowEdge)
 		for i = 0, m - 1 do out[4 * i + 1], out[4 * i + 2], out[4 * i + 3], out[4 * i + 4] = cand[i + 1], key, x, y end
 		return m
 	end
-	-- An edge cannot outrank the bare terrain that rejected this exact contact.
-	if rejectedGround or not allowEdge then return nil, "nowhere" end
+	if not allowEdge then return nil, "nowhere" end
 	local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
-	-- off the mesh: the nearest point within OFF yards, of the polygons of the ADTs it reaches
-	local r, best, bd = OFF / CS, nil, nil
+	-- off the mesh: the nearest point within OFF yards, of the polygons of the ADTs it reaches.
+	-- An edge on the same bare terrain that rejected this exact contact cannot outrank it (Silithus depression),
+	-- while an elevated deck/balcony (> 6.5 yd above that bare ground) remains reachable. When already projecting off-mesh
+	-- from `wasComp`, prefer an edge on `wasComp` over an unrelated disconnected trim polygon.
+	local r = OFF / CS
+	local bq, bk, bx, by, bd
+	local bqS, bkS, bxS, byS, bdS
 	for dx = -1, 1 do
 		for dz = -1, 1 do
 			local qx, qz = within(px, pz, dx, dz)
@@ -1101,7 +1120,7 @@ local function standing(get, point, out, allowEdge)
 				if B == nil or B == "fail" then return nil, failedTile(B) end
 			end
 			if B then
-				local pn, pv, vx, vz = B.pn, B.pv, B.vx, B.vz
+				local pn, pv, vx, vz, pc = B.pn, B.pv, B.vx, B.vz, B.pc
 				local qx0, qx1, qz0, qz1 = qx - r, qx + r, qz - r, qz + r
 				local function consider(q)
 					local e, n = (q - 1) * NVP, pn[q]
@@ -1115,8 +1134,14 @@ local function standing(get, point, out, allowEdge)
 					end
 					if x1 >= qx0 and x0 <= qx1 and z1 >= qz0 and z0 <= qz1 then
 						local sx, sz, dd, h = nearestOn(B, q, qx, qz)
-						if dd <= r and compatible(h, z, ze) and (not bd or dd < bd) then
-							best, bd = { q, B.key, B.x0 + sz * CS, B.y0 + sx * CS }, dd
+						if dd <= r and compatible(h, z, ze) and (not rejectedGround or abs(h - rejectedGround) * CH > 6.5) then
+							if wasComp and pc[q] == wasComp then
+								if not bdS or dd < bdS then
+									bqS, bkS, bxS, byS, bdS = q, B.key, B.x0 + sz * CS, B.y0 + sx * CS, dd
+								end
+							elseif not bd or dd < bd then
+								bq, bk, bx, by, bd = q, B.key, B.x0 + sz * CS, B.y0 + sx * CS, dd
+							end
 						end
 					end
 				end
@@ -1135,8 +1160,12 @@ local function standing(get, point, out, allowEdge)
 			end
 		end
 	end
-	if not best then return nil, "nowhere" end
-	out[1], out[2], out[3], out[4] = best[1], best[2], best[3], best[4]
+	if bqS then
+		out[1], out[2], out[3], out[4] = bqS, bkS, bxS, byS
+		return 1
+	end
+	if not bq then return nil, "nowhere" end
+	out[1], out[2], out[3], out[4] = bq, bk, bx, by
 	return 1
 end
 
@@ -1220,7 +1249,7 @@ end
 
 local locC, locD
 local function locGet(key) return adt(locC, locD, key, nil) end
-local locOut, locPt = {}, {}
+local locOut, locPt, locCand = {}, {}, {}
 
 function T.Locate(c, x, y, z, was, ze)
 	local d = T.Maps[c]
@@ -1229,9 +1258,11 @@ function T.Locate(c, x, y, z, was, ze)
 	if d and d.corrupt or not d and state == "corrupt" then return nil, "unreadable" end
 	if not d or not d.partOf then return nil, "unread" end
 	local dataset = T.Dataset(c)
+	local synthZ, wasComp = false, nil
 	if not z and was and not was.off and was.c == c and was.dataset == dataset then
 		local A = adt(c, d, was.a, nil)
 		if A and A ~= "fail" then
+			wasComp = A.pc[was.p]
 			local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
 			-- (kept, its point the one last located on it: the next move begins there)
 			if holds(A, was.p, px, pz) then
@@ -1255,20 +1286,28 @@ function T.Locate(c, x, y, z, was, ze)
 			-- polygon holding the point, the ground under the Orgrimmar gate's deck stood the player there whenever they
 			-- brushed its parapet, and the arrow sent them along the ground, 2026-12-10)
 			local _, _, _, h = nearestOn(A, was.p, px, pz)
-			z = h * CH
+			z, synthZ = h * CH, true
 		end
 	elseif not z and was and was.off and was.c == c and was.dataset == dataset then
 		-- Keep vertical floor lock while brushing a bridge/ramp parapet across consecutive frames
 		local A = adt(c, d, was.a, nil)
 		if A and A ~= "fail" then
+			wasComp = A.pc[was.p]
 			local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
 			local _, _, _, h = nearestOn(A, was.p, px, pz)
-			z = h * CH
+			z, synthZ = h * CH, true
 		end
 	end
 	locC, locD = c, d
 	locPt.x, locPt.y, locPt.z, locPt.ze = x, y, z, ze
-	local m, why = standing(locGet, locPt, locOut, true)
+	local m, why = standing(locGet, locPt, locOut, true, locCand, wasComp)
+	if not m and synthZ and why == "nowhere" then
+		-- If multiple stacked floors exist here (rather than single ground under a deck), report "floors"
+		-- immediately so callers can probe real height instead of stranding a frame on stale synthesized "nowhere".
+		locPt.z = nil
+		local m2, why2 = standing(locGet, locPt, locOut, true, locCand, wasComp)
+		if not m2 and why2 == "floors" then return nil, "floors" end
+	end
 	if not m then return nil, why end
 	local at={c=c,dataset=dataset,a=locOut[2],p=locOut[1],x=locOut[3],y=locOut[4],off=x~=locOut[3] or y~=locOut[4]}
 	if m>1 and not at.off then
@@ -1660,7 +1699,41 @@ local CHUNK = 4096
 local INV_CHUNK = 1 / CHUNK
 local huge = math.huge
 
+local chunkPool, heapPool, edgePool, shardPool = {}, {}, {}, {}
+local MAX_POOL_CHUNKS, MAX_POOL_HEAPS, MAX_POOL_EDGES, MAX_POOL_SHARDS = 16, 6, 12, 128
+
+local function popEdgeTable()
+	local n = #edgePool
+	if n > 0 then
+		local t = edgePool[n]
+		edgePool[n] = nil
+		return t
+	end
+	return {}
+end
+
+local function popShardTable()
+	local n = #shardPool
+	if n > 0 then
+		local t = shardPool[n]
+		shardPool[n] = nil
+		return t
+	end
+	return {}
+end
+
 local function ensureChunk(W, b)
+	local n = #chunkPool
+	if n > 0 then
+		local c = chunkPool[n]
+		chunkPool[n] = nil
+		W.PX[b], W.PY[b], W.PZ[b], W.PKND[b] = c[1], c[2], c[3], c[4]
+		W.PA1[b], W.PP1[b], W.PA2[b], W.PP2[b] = c[5], c[6], c[7], c[8]
+		W.PG[b], W.PPAR[b], W.PVIA[b], W.PSHUT[b] = c[9], c[10], c[11], c[12]
+		W.PAUX[b], W.PH[b], W.HPOS[b] = c[13], c[14], c[15]
+		W.pace()
+		return
+	end
 	W.PX[b], W.PY[b], W.PZ[b], W.PKND[b] = {}, {}, {}, {}
 	W.pace()
 	W.PA1[b], W.PP1[b], W.PA2[b], W.PP2[b] = {}, {}, {}, {}
@@ -1669,6 +1742,40 @@ local function ensureChunk(W, b)
 	W.pace()
 	W.PAUX[b], W.PH[b], W.HPOS[b] = {}, {}, {}
 	W.pace()
+end
+
+local function releaseFrontier(W)
+	if not W or W.closed then return end
+	W.closed = true
+	local total = W.n
+	local nb = #W.PX
+	for b = 1, nb do
+		if #chunkPool < MAX_POOL_CHUNKS then
+			local used = min(CHUNK, total - (b - 1) * CHUNK)
+			local PG, PSHUT, PAUX, PH, HPOS = W.PG[b], W.PSHUT[b], W.PAUX[b], W.PH[b], W.HPOS[b]
+			for i = 1, used do
+				PG[i], PSHUT[i], PAUX[i], PH[i], HPOS[i] = nil, nil, nil, nil, nil
+			end
+			chunkPool[#chunkPool + 1] = {
+				W.PX[b], W.PY[b], W.PZ[b], W.PKND[b],
+				W.PA1[b], W.PP1[b], W.PA2[b], W.PP2[b],
+				PG, W.PPAR[b], W.PVIA[b], PSHUT, PAUX, PH, HPOS,
+			}
+		end
+	end
+	for _, et in pairs(W.edge) do
+		if #edgePool < MAX_POOL_EDGES then
+			for k in pairs(et) do et[k] = nil end
+			edgePool[#edgePool + 1] = et
+		end
+	end
+	for _, st in pairs(W.idx) do
+		if #shardPool < MAX_POOL_SHARDS then
+			for k in pairs(st) do st[k] = nil end
+			shardPool[#shardPool + 1] = st
+		end
+	end
+	if W.heap and W.heap.release then W.heap.release() end
 end
 
 local function newPoint(W, x, y, z, kind, a1, p1, a2, p2, aux)
@@ -1687,7 +1794,7 @@ end
 local function pointByKey(W, key, x, y, z, kind, a1, p1, a2, p2, aux)
 	local shard = key % SHARDS + 1
 	local idx = W.idx[shard]
-	if not idx then idx = {} W.idx[shard] = idx end
+	if not idx then idx = popShardTable() W.idx[shard] = idx end
 	local n = idx[key]
 	if n then return n end
 	n = newPoint(W, x, y, z, kind, a1, p1, a2, p2, aux)
@@ -1704,8 +1811,22 @@ end
 -- via chunked HPOS. The live frontier stays small (under 10k even on cross-continent walks), so flat 1-based SoA
 -- arrays avoid paging math without risking a GC frame spike, and decrease-key eliminates stale duplicate pops.
 local function makeHeap(HPOS)
-	local hid, hf, hg = {}, {}, {}
+	local hid, hf, hg
+	local pn = #heapPool
+	if pn > 0 then
+		local h = heapPool[pn]
+		heapPool[pn] = nil
+		hid, hf, hg = h[1], h[2], h[3]
+	else
+		hid, hf, hg = {}, {}, {}
+	end
 	local H = { n = 0 }
+	function H.release()
+		if #heapPool < MAX_POOL_HEAPS and hid then
+			heapPool[#heapPool + 1] = { hid, hf, hg }
+		end
+		hid, hf, hg = nil, nil, nil
+	end
 	function H.pushOrDec(id, f, gg)
 		local j = id - 1
 		local b = floor(j * INV_CHUNK) + 1
@@ -2099,9 +2220,8 @@ local function expandPolygon(W, n, nb_n, no_n, A, p, self_edge)
 	local PX, PY, PG, PH, PSHUT, PPAR, PVIA = W.PX, W.PY, W.PG, W.PH, W.PSHUT, W.PPAR, W.PVIA
 	local pushOrDec = W.heap.pushOrDec
 	local vx, vz, vh, x0, y0 = A.vx, A.vz, A.vh, A.x0, A.y0
-	local ebase = W.ebase[A.id]
-	local em = W.em[A.id]
-	if not ebase then ebase, em = {}, {} W.ebase[A.id], W.em[A.id] = ebase, em end
+	local edgeMap = W.edge[A.id]
+	if not edgeMap then edgeMap = popEdgeTable() W.edge[A.id] = edgeMap end
 	neighbours(A, p)
 	local nb, ne = A.nb, A.ne
 	local reg_p = reg(A, p)
@@ -2111,10 +2231,11 @@ local function expandPolygon(W, n, nb_n, no_n, A, p, self_edge)
 		if q then
 			local edge = p < q and ej or ((q - 1) * NVP + ne[ej])
 			if edge ~= self_edge or wp ~= A.pw[q] then
-				local id0 = ebase[edge]
-				local m
-				if id0 then
-					m = em[edge]
+				local packed = edgeMap[edge]
+				local id0, m
+				if packed then
+					m = packed % 1024
+					id0 = (packed - m) / 1024
 				else
 					-- the crossing points along the edge as the lower-numbered polygon winds it, allocated contiguously
 					local a, c = pv[ej], pv[e + j % cnt + 1]
@@ -2130,7 +2251,7 @@ local function expandPolygon(W, n, nb_n, no_n, A, p, self_edge)
 						local f = (k + 0.5) / m
 						newPoint(W, ax + ex * f, ay + ey * f, (ha + hd * f) * CH, PORTAL, A.key, pmin, A.key, pmax, edge)
 					end
-					ebase[edge], em[edge] = id0, m
+					edgeMap[edge] = id0 * 1024 + m
 				end
 				local id1 = id0 + m - 1
 				local cb = floor((id0 - 1) * INV_CHUNK) + 1
@@ -2569,15 +2690,17 @@ local function relaxClosedGoal(W, via, gp, pace)
 	end
 	neighbours(A, p)
 	local e, cnt, nb, ne = (p - 1) * NVP, A.pn[p], A.nb, A.ne
-	local ebase, em = W.ebase[A.id], W.em[A.id]
+	local edgeMap = W.edge[A.id]
 	for j = 1, cnt do
 		local ej = e + j
 		local q = nb[ej]
-		if q and ebase then
+		if q and edgeMap then
 			local edge = p < q and ej or ((q - 1) * NVP + ne[ej])
-			local id0 = ebase[edge]
-			if id0 then
-				for id = id0, id0 + em[edge] - 1 do tryClosed(id) end
+			local packed = edgeMap[edge]
+			if packed then
+				local m = packed % 1024
+				local id0 = (packed - m) / 1024
+				for id = id0, id0 + m - 1 do tryClosed(id) end
 			end
 		end
 		local list = A.seam[ej]
@@ -2688,14 +2811,15 @@ local function stepWalk(W, to, walk, J, boundOnly, limit)
 		byKey[r] = byKey[r] or {}
 		byKey[r][#byKey[r] + 1] = gp
 	end
-	local memo = {}
 	-- the way from a box in region r of A to each landmark, through the region's exits: a seam point's label, a group
-	-- into another ADT's arc and label, a group into another region here its arc and its landing box's way (memo);
-	-- each a way of the relaxed graph, so no less than the box's distance there
+	-- into another ADT's arc and label, a group into another region here its arc and its landing box's way (cached on
+	-- immutable A); each a way of the relaxed graph, so no less than the box's distance there
 	local function toMarks(A, r, x0, y0, x1, y1)
 		local out = {}
 		for i = 1, W.K do out[i] = huge end
 		local list = A.exits[r] or NONE
+		local memo = A.toMarksMemo
+		if not memo then memo = {} A.toMarksMemo = memo end
 		for m = 1, #list, 6 do
 			local kind, ref = list[m + 4], list[m + 5]
 			local d = boxbox(x0, y0, x1, y1, list[m], list[m + 1], list[m + 2], list[m + 3])
@@ -2703,15 +2827,13 @@ local function stepWalk(W, to, walk, J, boundOnly, limit)
 			if kind == 1 then lab, idx = A.slab, ref + 1
 			elseif kind == 2 then lab, idx, add = A.glab, ref.lab + 1, d + ref.w
 			else
-				local key = A.id * 65536 + ref
-				sub = memo[key]
+				local q0, q1, q2, q3 = landBox(A, ref)
+				sub = memo[ref]
 				if not sub then
-					local q0, q1, q2, q3 = landBox(A, ref)
 					sub = toMarks(A, reg(A, ref), q0, q1, q2, q3)
-					sub.w = boxbox(list[m], list[m + 1], list[m + 2], list[m + 3], q0, q1, q2, q3)
-					memo[key] = sub
+					memo[ref] = sub
 				end
-				add = d + sub.w
+				add = d + boxbox(list[m], list[m + 1], list[m + 2], list[m + 3], q0, q1, q2, q3)
 			end
 			for i = 1, W.K do
 				local L
@@ -2722,17 +2844,17 @@ local function stepWalk(W, to, walk, J, boundOnly, limit)
 		end
 		return out
 	end
-	-- incoming cross-ADT landing polygons and intra-ADT inter-region drops on a goal ADT, indexed by landing region
-	local inCrossByA, inDropByA = {}, {}
 	-- Share a budget counter across regions and recursive calls, even short lists.
 	local remaining = 32
 	local function landmarkStep()
 		remaining = remaining - 1
 		if remaining == 0 then remaining = 32 J.pace() end
 	end
+	-- Incoming cross-ADT landing polygons and intra-ADT inter-region drops depend only on immutable ADT geometry A;
+	-- cache on A itself (freed automatically on LRU eviction) instead of rebuilding per WalkFrom.To() call.
 	local function ensureIn(A)
-		local ic = inCrossByA[A.id]
-		if ic then return ic, inDropByA[A.id] end
+		local ic = A.inCross
+		if ic then return ic, A.inDrop end
 		ic = {}
 		local idr = {}
 		for idx = 1, A.ni do
@@ -2756,7 +2878,7 @@ local function stepWalk(W, to, walk, J, boundOnly, limit)
 				landmarkStep()
 			end
 		end
-		inCrossByA[A.id], inDropByA[A.id] = ic, idr
+		A.inCross, A.inDrop = ic, idr
 		return ic, idr
 	end
 	-- lower bound on distance from each landmark to a box in region r of A, over all entries of r: its seam points,
@@ -3020,7 +3142,7 @@ local function frontier(from, speeds, closures, drops)
 		heap = makeHeap(HPOS), idx = {}, n = 0, hold = {}, closures = closures or {},
 		PX = {}, PY = {}, PZ = {}, PKND = {}, PA1 = {}, PP1 = {}, PA2 = {}, PP2 = {},
 		PG = {}, PPAR = {}, PVIA = {}, PSHUT = {}, PAUX = {}, PH = {}, HPOS = HPOS,
-		ebase = {}, em = {}, starts = {}, closedLandings = {}, goalSeq = 0 }
+		edge = {}, starts = {}, closedLandings = {}, goalSeq = 0 }
 	W.adtOf = function(key) return W.hold[W.inst4096 + key] end
 	W.speed = function(via)
 		if not via then return W.run end
@@ -3063,7 +3185,12 @@ function T.WalkFrom(from, speeds, closures, policy)
 		end
 		return walk
 	end
-	function S.Close() sources = nil end
+	function S.Close()
+		if sources then
+			for _, W in pairs(sources) do releaseFrontier(W) end
+			sources = nil
+		end
+	end
 	return S
 end
 
@@ -3480,6 +3607,37 @@ function T.Steer(walk, at, x, y)
 					rejoin(C, rfp, front)
 					C.left = (C.left or 0) + 1
 				else
+					-- Last resort: player stepped onto an elevated curb/pedestal (e.g. 1-poly step) whose verified drop
+					-- lands directly on a corridor polygon without skipping a planned drop.
+					local A, p = polyAt(C.inst, key)
+					if A and not A.pw[p] and (A.r0[1][p] or A.r0[2][p] or A.r0[3][p]) and dropsOf(A, p) then
+						local bestD2, blx, bly, bfp
+						local lxA, lzA, lkA, lqA = A.lx, A.lz, A.lk, A.lq
+						for list = 1, 3 do
+							local k0, k1 = A.r0[list][p], A.r1[list][p]
+							if k0 then
+								for dk = k0, k1 do
+									local lk, lq = lkA[dk], lqA[dk]
+									local hit = placeOf(C, lk * 65536 + lq)
+									if hit and (not maxFp or hit <= maxFp) then
+										local cx, cz = floor(lxA[dk]) % CELLS, floor(lzA[dk]) % CELLS
+										local lx = (31 - floor(lk / 64)) * TILE + (cz + 0.5) * CS
+										local ly = (31 - lk % 64) * TILE + (cx + 0.5) * CS
+										local d2 = (lx - sx) ^ 2 + (ly - sy) ^ 2
+										if not bestD2 or d2 < bestD2 then bestD2, blx, bly, bfp = d2, lx, ly, hit end
+									end
+								end
+							end
+						end
+						if blx then
+							C.left = (C.left or 0) + 1
+							local fx, fy, j, ck = corners(C, C.x, C.y)
+							ck = ck or #path
+							local rem = sqrt(bestD2) + (fx and sqrt((fx - blx) ^ 2 + (fy - bly) ^ 2) or 0)
+							clear(CORNERS)
+							return blx, bly, rem, false, ck, ck, CORNERS
+						end
+					end
 					return nil
 				end
 			else
