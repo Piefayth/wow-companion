@@ -146,6 +146,7 @@ Enum.UIMapType = { Cosmic = 0, World = 1, Continent = 2, Zone = 3, Dungeon = 4, 
 Enum.FlightPathState = { Current = 0, Reachable = 1, Unreachable = 2 }
 Enum.FlightPathFaction = { Neutral = 0, Horde = 1, Alliance = 2 }
 Enum.ItemQuality = { Poor = 0, Standard = 1, Good = 2, Rare = 3, Epic = 4, Legendary = 5 }
+Enum.ItemCommodityStatus = { Unknown = 0, Item = 1, Commodity = 2 }
 Enum.CompressionMethod = { Deflate = 0, Zlib = 1, Gzip = 2 }
 setmetatable(Enum, { __index = function(t, k)
 	local sub = setmetatable({}, { __index = function() return 0 end })
@@ -706,6 +707,14 @@ C_Item = {
 	DoesItemExistByID = function(id)
 		return FIXTURE_ITEMS and FIXTURE_ITEMS[tonumber(id) or 0] ~= nil
 	end,
+	GetItemGUID = function(loc)
+		if not loc then return nil end
+		local b = FIXTURE_BAGS[loc.bagID]
+		local e = b and b[loc.slotIndex]
+		if not e then return nil end
+		return ("Item-5827-0-%d-%d-%d"):format(loc.bagID, loc.slotIndex, e.id)
+	end,
+	IsLocked = function() return false end,
 	IsBound = function() return false end,
 }
 ItemLocation = {
@@ -756,6 +765,8 @@ _UI_BOUGHT = {}
 C_AuctionHouse = {
 	IsThrottledMessageSystemReady = function() return true end,
 	IsSellItemValid = function() return true end,
+	SupportsCopperValues = function() return true end,
+	GetItemCommodityStatus = function() return Enum.ItemCommodityStatus.Item end,
 	MakeItemKey = function(id, ilvl, suf) return { itemID = id, itemLevel = ilvl or 0, itemSuffix = suf or 0 } end,
 	GetItemKeyFromItem = function(loc)
 		if not loc then return nil end
@@ -797,24 +808,30 @@ C_AuctionHouse = {
 	SendSearchQuery = function(key)
 		if key then
 			C_Timer.After(0, function()
-				FIRE("AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED")
+				FIRE("AUCTION_HOUSE_THROTTLED_MESSAGE_SENT")
 				FIRE("ITEM_SEARCH_RESULTS_UPDATED", key)
+				FIRE("AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED")
+				FIRE("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
 			end)
 		end
 	end,
 	RefreshItemSearchResults = function(key)
 		if key then
 			C_Timer.After(0, function()
-				FIRE("AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED")
+				FIRE("AUCTION_HOUSE_THROTTLED_MESSAGE_SENT")
 				FIRE("ITEM_SEARCH_RESULTS_UPDATED", key)
+				FIRE("AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED")
+				FIRE("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
 			end)
 		end
 	end,
 	RefreshCommoditySearchResults = function(id)
 		if id then
 			C_Timer.After(0, function()
-				FIRE("AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED")
+				FIRE("AUCTION_HOUSE_THROTTLED_MESSAGE_SENT")
 				FIRE("COMMODITY_SEARCH_RESULTS_UPDATED", id)
+				FIRE("AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED")
+				FIRE("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
 			end)
 		end
 	end,
@@ -833,12 +850,16 @@ C_AuctionHouse = {
 		return 50
 	end,
 	GetItemSearchResultInfo = function(key, idx)
-		local prices = { 1435, 1520, 1680 }
+		local id = key and key.itemID or 8170
+		local baseMap = { [8170] = 1435, [14047] = 1190, [13468] = 885000, [13452] = 48000, [13444] = 24500, [10620] = 4200, [12363] = 485000, [15417] = 85000 }
+		local base = baseMap[id] or 1500
+		local mult = ({ 1.0, 1.06, 1.14 })[idx] or 1.2
+		local each = math.floor(base * mult)
 		local qtys = { 20, 10, 20 }
 		return {
-			auctionID = 9000 + idx, itemKey = key, quantity = qtys[idx] or 5,
-			buyoutAmount = (prices[idx] or 1500) * (qtys[idx] or 5),
-			minBid = (prices[idx] or 1500) * (qtys[idx] or 5),
+			auctionID = 9000 + id * 10 + idx, itemKey = key, quantity = qtys[idx] or 5,
+			buyoutAmount = each,
+			minBid = math.floor(each * 0.9),
 			timeLeft = 2, containsOwnerItem = false, owners = { "Grommash" },
 		}
 	end,
@@ -859,8 +880,22 @@ C_AuctionHouse = {
 	GetNumBids = function() return 1 end,
 	GetBidInfo = function(i) return C_AuctionHouse.GetBids()[i] end,
 	CancelAuction = function() end,
-	QueryOwnedAuctions = function() end,
-	QueryBids = function() end,
+	QueryOwnedAuctions = function()
+		C_Timer.After(0, function()
+			FIRE("AUCTION_HOUSE_THROTTLED_MESSAGE_SENT")
+			FIRE("OWNED_AUCTIONS_UPDATED")
+			FIRE("AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED")
+			FIRE("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
+		end)
+	end,
+	QueryBids = function()
+		C_Timer.After(0, function()
+			FIRE("AUCTION_HOUSE_THROTTLED_MESSAGE_SENT")
+			FIRE("BIDS_UPDATED")
+			FIRE("AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED")
+			FIRE("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
+		end)
+	end,
 	CloseAuctionHouse = function() end,
 }
 

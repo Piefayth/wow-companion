@@ -9,8 +9,15 @@ Covers:
 """
 from __future__ import annotations
 
+import json
+import math
 import os
 import sys
+import threading
+import time
+import urllib.request
+
+import numpy as np
 
 _TOOLS = os.path.dirname(os.path.abspath(__file__))
 if _TOOLS not in sys.path:
@@ -19,8 +26,11 @@ if _TOOLS not in sys.path:
 import luagame  # noqa: E402
 from ui_render.assets import get_store  # noqa: E402
 from ui_render.bridge import UIBridge  # noqa: E402
+from ui_render.compositor import Compositor  # noqa: E402
+from ui_render.input import InputController  # noqa: E402
 from ui_render.layout import audit_layout  # noqa: E402
 from ui_render.text import FontEngine  # noqa: E402
+import ui_workbench as wb  # noqa: E402
 
 
 def near(a: float, b: float, eps: float = 0.25, label: str = "") -> None:
@@ -313,6 +323,406 @@ def test_layout_sanity_auditor() -> None:
     assert res_bad["overlap_count"] == 1, f"expected 1 overlap, got {res_bad}"
 
 
+def test_hittest_occlusion_clip_scroll_hover() -> None:
+    """Layer 1 proof: reverse draw-order occlusion, clip-rect exclusion, EnableMouse(false) pass-through,
+    HitRectInsets, scroll-adjusted rects, paired OnEnter/OnLeave & GetMouseFoci."""
+    lua = luagame.ui()
+    bridge = UIBridge(lua, screen_w=800, screen_h=600)
+
+    class _MiniSession:
+        def __init__(self, lua_rt, ui_bridge):
+            self.lua = lua_rt
+            self.bridge = ui_bridge
+            self.screen_w = 800
+            self.screen_h = 600
+            self.mode = "mouse"
+
+        def tick(self, dt=1.0 / 60.0, steps=1):
+            self.bridge.ensure_layout()
+
+        def window_frame(self):
+            return None
+
+    lua.execute(r"""
+        _UI_CURSOR_X, _UI_CURSOR_Y, _UI_MOUSE_FOCI = 0, 0, {}
+        _UI_SHIFT, _UI_CTRL, _UI_ALT, _UI_MOUSE = false, false, false, true
+        LUA_ERRORS = {}
+        function geterrorhandler() return function(e) LUA_ERRORS[#LUA_ERRORS + 1] = tostring(e) end end
+        GamepadMode = { FrameControlsManager = { GetFocusedFrame = function() return nil end } }
+        LOG = {}
+
+        -- 1. Strata/Level occlusion + EnableMouse(false) pass-through at screen (150, 150) => WoW (150, 450)
+        lowBtn = CreateFrame("Button", "LowBtn", UIParent)
+        lowBtn:SetSize(100, 100)
+        lowBtn:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 100, -100)
+        lowBtn:SetFrameStrata("MEDIUM")
+        lowBtn:SetFrameLevel(5)
+        lowBtn:EnableMouse(true)
+        lowBtn:SetScript("OnEnter", function() LOG[#LOG + 1] = "enter:low" end)
+        lowBtn:SetScript("OnLeave", function() LOG[#LOG + 1] = "leave:low" end)
+        lowBtn:SetScript("OnClick", function() LOG[#LOG + 1] = "click:low" end)
+
+        highBtn = CreateFrame("Button", "HighBtn", UIParent)
+        highBtn:SetSize(60, 60)
+        highBtn:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 120, -120)
+        highBtn:SetFrameStrata("DIALOG")
+        highBtn:SetFrameLevel(1)
+        highBtn:EnableMouse(true)
+        highBtn:SetScript("OnEnter", function() LOG[#LOG + 1] = "enter:high" end)
+        highBtn:SetScript("OnLeave", function() LOG[#LOG + 1] = "leave:high" end)
+        highBtn:SetScript("OnClick", function() LOG[#LOG + 1] = "click:high" end)
+
+        -- Mouse-disabled overlay on TOOLTIP strata must pass clicks through to highBtn/lowBtn
+        ghost = CreateFrame("Frame", "GhostOverlay", UIParent)
+        ghost:SetSize(200, 200)
+        ghost:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 80, -80)
+        ghost:SetFrameStrata("TOOLTIP")
+        ghost:EnableMouse(false)
+
+        -- 2. HitRectInsets test: button at x=300..400, y_top=100..200 with 20px inset on all sides => active 320..380
+        insetBtn = CreateFrame("Button", "InsetBtn", UIParent)
+        insetBtn:SetSize(100, 100)
+        insetBtn:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 300, -100)
+        insetBtn:EnableMouse(true)
+        insetBtn:SetHitRectInsets(20, 20, 20, 20)
+        insetBtn:SetScript("OnClick", function() LOG[#LOG + 1] = "click:inset" end)
+
+        -- 3. ScrollFrame clip exclusion & scroll-adjusted hit rect
+        sf = CreateFrame("ScrollFrame", "HitScroll", UIParent)
+        sf:SetSize(150, 100)
+        sf:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 500, -100)
+        sc = CreateFrame("Frame", nil, sf)
+        sc:SetSize(150, 400)
+        sf:SetScrollChild(sc)
+        scRow = CreateFrame("Button", "ScrollRow", sc)
+        scRow:SetSize(140, 30)
+        scRow:SetPoint("TOPLEFT", sc, "TOPLEFT", 5, -130) -- initially below viewport (y=230..260 vs sf y=100..200)
+        scRow:EnableMouse(true)
+        scRow:SetScript("OnClick", function() LOG[#LOG + 1] = "click:scRow" end)
+    """)
+
+    inp = InputController(_MiniSession(lua, bridge))
+    g = lua.globals()
+
+    # Click inside HighBtn (150, 150) -> HighBtn occludes LowBtn, GhostOverlay passes through
+    inp.click(150, 150)
+    log = [g.LOG[i] for i in range(1, len(g.LOG) + 1)]
+    assert "enter:high" in log and "click:high" in log and "click:low" not in log, f"occlusion failed: {log}"
+
+    # Move onto LowBtn outside HighBtn (110, 110) -> paired OnLeave(high) + OnEnter(low)
+    inp.click(110, 110)
+    log = [g.LOG[i] for i in range(1, len(g.LOG) + 1)]
+    assert "leave:high" in log and "enter:low" in log and "click:low" in log, f"paired hover failed: {log}"
+
+    # HitRectInsets: (305, 105) is inside frame but outside inset -> miss; (350, 150) -> hit!
+    assert inp.hit_test(305, 105) is None, "HitRectInsets edge should NOT hit"
+    inp.click(350, 150)
+    log = [g.LOG[i] for i in range(1, len(g.LOG) + 1)]
+    assert "click:inset" in log, f"HitRectInsets interior failed: {log}"
+
+    # ScrollFrame clip: scRow is at screen y=230..260 (outside sf y=100..200) -> MUST NOT hit!
+    assert inp.hit_test(550, 240) is None, "Clipped ScrollFrame child outside viewport should NOT hit"
+    # Scroll down 100px -> scRow shifts up to screen y=130..160 (inside sf y=100..200) -> MUST hit!
+    g.sf.SetVerticalScroll(g.sf, 100)
+    inp.click(550, 145)
+    log = [g.LOG[i] for i in range(1, len(g.LOG) + 1)]
+    assert "click:scRow" in log, f"Scrolled-into-view row failed to hit: {log}"
+
+
+def test_compositor_strata_alpha_add_texcoord_clip() -> None:
+    """Layer 1 proof: strata/level/layer ordering, alpha inheritance & SetIgnoreParentAlpha,
+    ADD blend, SetTexCoord flip + rotation, and nested SetClipsChildren clipping."""
+    lua = luagame.ui()
+    bridge = UIBridge(lua, screen_w=240, screen_h=160)
+    comp = Compositor(bridge)
+
+    lua.execute(r"""
+        -- 1. Strata/level ordering at (20, 20): red on MEDIUM lvl 1, blue on DIALOG lvl 1 -> blue wins
+        fLow = CreateFrame("Frame", nil, UIParent)
+        fLow:SetSize(40, 40)
+        fLow:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 10, -10)
+        fLow:SetFrameStrata("MEDIUM")
+        tLow = fLow:CreateTexture(nil, "OVERLAY")
+        tLow:SetAllPoints(fLow)
+        tLow:SetColorTexture(1, 0, 0, 1)
+
+        fHigh = CreateFrame("Frame", nil, UIParent)
+        fHigh:SetSize(20, 20)
+        fHigh:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 20, -20)
+        fHigh:SetFrameStrata("DIALOG")
+        tHigh = fHigh:CreateTexture(nil, "BACKGROUND")
+        tHigh:SetAllPoints(fHigh)
+        tHigh:SetColorTexture(0, 0, 1, 1)
+
+        -- 2. Alpha inheritance + SetIgnoreParentAlpha at x=70..130, y=10..50
+        pAlpha = CreateFrame("Frame", nil, UIParent)
+        pAlpha:SetSize(60, 40)
+        pAlpha:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 70, -10)
+        pAlpha:SetAlpha(0.5)
+        cNorm = CreateFrame("Frame", nil, pAlpha)
+        cNorm:SetSize(25, 40)
+        cNorm:SetPoint("TOPLEFT", pAlpha, "TOPLEFT", 0, 0)
+        tNorm = cNorm:CreateTexture(nil, "ARTWORK")
+        tNorm:SetAllPoints(cNorm)
+        tNorm:SetColorTexture(1, 1, 1, 1) -- inherits 0.5 -> gray ~128 on black bg
+
+        cIgn = CreateFrame("Frame", nil, pAlpha)
+        cIgn:SetSize(25, 40)
+        cIgn:SetPoint("TOPRIGHT", pAlpha, "TOPRIGHT", 0, 0)
+        cIgn:SetIgnoreParentAlpha(true)
+        tIgn = cIgn:CreateTexture(nil, "ARTWORK")
+        tIgn:SetAllPoints(cIgn)
+        tIgn:SetColorTexture(1, 1, 1, 1) -- ignores parent alpha -> bright 255
+
+        -- 3. ADD blend at x=150..190, y=10..50: (0.4, 0, 0) + ADD (0.4, 0.5, 0) => (~204, ~128, 0)
+        fAdd = CreateFrame("Frame", nil, UIParent)
+        fAdd:SetSize(40, 40)
+        fAdd:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 150, -10)
+        tBase = fAdd:CreateTexture(nil, "BACKGROUND")
+        tBase:SetAllPoints(fAdd)
+        tBase:SetColorTexture(0.4, 0.0, 0.0, 1.0)
+        tPlus = fAdd:CreateTexture(nil, "OVERLAY")
+        tPlus:SetAllPoints(fAdd)
+        tPlus:SetColorTexture(0.4, 0.5, 0.0, 1.0)
+        tPlus:SetBlendMode("ADD")
+
+        -- 4. Nested SetClipsChildren at x=10..50, y=80..120 (child spills to x=90 -> clipped!)
+        fClip = CreateFrame("Frame", nil, UIParent)
+        fClip:SetSize(40, 40)
+        fClip:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 10, -80)
+        fClip:SetClipsChildren(true)
+        fSpill = CreateFrame("Frame", nil, fClip)
+        fSpill:SetSize(80, 40)
+        fSpill:SetPoint("TOPLEFT", fClip, "TOPLEFT", 0, 0)
+        tSpill = fSpill:CreateTexture(nil, "ARTWORK")
+        tSpill:SetAllPoints(fSpill)
+        tSpill:SetColorTexture(0, 1, 0, 1)
+
+        -- 5. SetTexCoord flip + SetRotation on a real WoW TGA texture (must render cleanly with non-zero pixels)
+        fRot = CreateFrame("Frame", nil, UIParent)
+        fRot:SetSize(40, 40)
+        fRot:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 120, -80)
+        tRot = fRot:CreateTexture(nil, "ARTWORK")
+        tRot:SetAllPoints(fRot)
+        tRot:SetTexture("Interface\\AddOns\\WowCompanion\\Art\\Slate-6")
+        tRot:SetTexCoord(1, 0, 0, 1)
+        tRot:SetRotation(math.pi / 2)
+    """)
+
+    img = comp.render(background=(0, 0, 0, 255))
+    px = img.load()
+
+    # Strata check
+    assert px[15, 15][:3] == (255, 0, 0), f"expected red outside fHigh, got {px[15, 15]}"
+    assert px[25, 25][:3] == (0, 0, 255), f"expected blue on DIALOG strata, got {px[25, 25]}"
+
+    # Alpha inheritance vs SetIgnoreParentAlpha
+    assert 118 <= px[80, 25][0] <= 138, f"expected ~128 inherited 0.5 alpha, got {px[80, 25]}"
+    assert px[120, 25][:3] == (255, 255, 255), f"expected 255 with SetIgnoreParentAlpha, got {px[120, 25]}"
+
+    # ADD blend
+    r_add, g_add, b_add = px[170, 25][:3]
+    assert 195 <= r_add <= 212 and 120 <= g_add <= 136 and b_add == 0, f"ADD blend mismatch: {px[170, 25]}"
+
+    # Clipping check: inside (30, 100) is green, outside (70, 100) is black!
+    assert px[30, 100][:3] == (0, 255, 0), f"expected green inside clip, got {px[30, 100]}"
+    assert px[70, 100][:3] == (0, 0, 0), f"expected black outside clip, got {px[70, 100]}"
+
+    # Rotated/flipped texture region is non-blank
+    rot_crop = np.asarray(img.crop((120, 80, 160, 120)))
+    assert rot_crop[..., :3].max() > 0, "rotated/flipped texture rendered blank"
+
+
+def test_live_workbench_e2e_journeys() -> None:
+    """Layer 3 proof: All 4 scripted end-to-end user journeys against live tools/ui_workbench.py server."""
+    compare_wt = r"S:\github\wow-companion"
+    has_compare = os.path.isdir(os.path.join(compare_wt, "addon"))
+    app = wb.WorkbenchApp(compare_worktree=compare_wt if has_compare else None, watch=False)
+    srv, port = wb.start_server(app, port=0)
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    base = f"http://127.0.0.1:{port}"
+
+    proof_dir = r"S:\wc-think\offline-ui-goal\proof\interactive"
+    os.makedirs(proof_dir, exist_ok=True)
+
+    def get(path: str):
+        with urllib.request.urlopen(base + path) as r:
+            return r.read(), dict(r.headers)
+
+    def post(path: str, body: dict):
+        req = urllib.request.Request(
+            base + path,
+            data=json.dumps(body).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req) as r:
+            return json.loads(r.read().decode("utf-8"))
+
+    draw_times = []
+    journeys = []
+    try:
+        # HTML workbench page loads cleanly
+        html, _ = get("/")
+        assert b"WoW Companion Offline UI Workbench" in html
+
+        # ── Journey 1: Compendium Search, Drill-In, Hover, Wheel & Back ──
+        post("/api/mode", {"mode": "controller"})
+        st = post("/api/goto", {"screen": "compendium:home"})
+        png_home, _ = get("/api/frame?crop=1")
+        draw_times.append(st["render_ms"])
+
+        post("/api/pad", {"button": "DOWN", "action": "press"})
+        st_near = post("/api/pad", {"button": "CROSS", "action": "press"})
+        png_near, _ = get("/api/frame?crop=1")
+        assert st_near["live"]["comp_top"] == "list:nearby:", f"expected list:nearby:, got {st_near['live']}"
+        assert png_near != png_home, "Journey 1: drill-in must change rendered pixels"
+
+        st_back = post("/api/pad", {"button": "CIRCLE", "action": "press"})
+        assert st_back["live"]["comp_top"] == "home", f"expected home on Circle back, got {st_back['live']}"
+
+        # Switch to Mouse mode: click Search box at (488, 201), type "Rugged", verify filter + Escape clear
+        post("/api/mode", {"mode": "mouse"})
+        post("/api/goto", {"screen": "compendium:home"})
+        png_mhome, _ = get("/api/frame?crop=1")
+        post("/api/mouse", {"action": "click", "x": 488, "y": 201})
+        st_typed = post("/api/key", {"text": "Rugged"})
+        post("/api/tick", {"seconds": 0.3})
+        st_typed = json.loads(get("/api/state")[0].decode("utf-8"))
+        png_search, _ = get("/api/frame?crop=1")
+        with open(os.path.join(proof_dir, "journey1_compendium_search.png"), "wb") as fh:
+            fh.write(png_search)
+        assert st_typed["live"]["editbox_text"] == "Rugged" or st_typed["live"]["comp_query"].lower() == "rugged", f"Search typing failed: {st_typed['live']}"
+        assert png_search != png_mhome, "Journey 1: typing in Search must change pixels"
+        post("/api/key", {"key": "Escape"})
+
+        # Open Rugged Leather item page, hover Tor'phan row at (436, 449) & wheel scroll
+        st_item = post("/api/goto", {"screen": "compendium:item"})
+        png_item_0, _ = get("/api/frame?crop=1")
+        post("/api/mouse", {"action": "move", "x": 436, "y": 449})
+        post("/api/mouse", {"action": "wheel", "x": 436, "y": 449, "delta": -1})
+        png_item_1, _ = get("/api/frame?crop=1")
+        draw_times.append(st_item["render_ms"])
+        with open(os.path.join(proof_dir, "journey1_item_hover.png"), "wb") as fh:
+            fh.write(png_item_1)
+        assert png_item_1 != png_item_0, "Journey 1: mouse hover/wheel on item page must change pixels"
+        journeys.append({"name": "compendium_search_drill_hover_wheel_back", "status": "pass"})
+
+        # ── Journey 2: Counter Sell Hold-to-Post (0.3s tap vs 0.95s hold) & Buy Item ──
+        post("/api/mode", {"mode": "controller"})
+        post("/api/goto", {"screen": "counter:sell"})
+        st_sell = post("/api/tick", {"seconds": 0.6})
+        png_sell_0, _ = get("/api/frame?crop=1")
+        draw_times.append(st_sell["render_ms"])
+
+        # Short tap (0.3s < WC.HOLD 0.8s) MUST NOT post
+        st_tap = post("/api/pad", {"button": "CROSS", "action": "press", "hold_s": 0.3})
+        assert st_tap["live"]["posted_count"] == 0, f"0.3s tap must not post: {st_tap['live']}"
+
+        # Mid-hold (0.45s) shows charging hold bar; completing 0.95s hold MUST post!
+        post("/api/pad", {"button": "CROSS", "action": "down"})
+        post("/api/tick", {"seconds": 0.45})
+        png_mid_hold, _ = get("/api/frame?crop=1")
+        with open(os.path.join(proof_dir, "journey2_sell_mid_hold.png"), "wb") as fh:
+            fh.write(png_mid_hold)
+        assert png_mid_hold != png_sell_0, "Journey 2: mid-hold 0.45s charge bar must change pixels"
+        post("/api/tick", {"seconds": 0.50})
+        st_post = post("/api/pad", {"button": "CROSS", "action": "up"})
+        assert st_post["live"]["posted_count"] >= 1, f"0.95s hold must post: {st_post['live']}"
+
+        # Navigate into Buy item
+        st_buy = post("/api/goto", {"screen": "counter:buy_item"})
+        png_buy, _ = get("/api/frame?crop=1")
+        draw_times.append(st_buy["render_ms"])
+        assert png_buy != png_sell_0
+        journeys.append({"name": "counter_sell_tap_vs_hold_and_buy", "status": "pass"})
+
+        # ── Journey 3: Chat + Agent Panel, L2/R2 Focus, Triangle Menu, Combat & S/M/L Resize ──
+        st_p0 = post("/api/goto", {"screen": "panel"})
+        png_chat_focus, _ = get("/api/frame?crop=1")
+        st_r2 = post("/api/pad", {"button": "R2", "action": "press"})
+        png_panel_focus, _ = get("/api/frame?crop=1")
+        assert st_r2["live"]["panel_focused"] is True
+        assert png_panel_focus != png_chat_focus, "Journey 3: R2 focus switch must move bronze FrameGlow"
+
+        post("/api/pad", {"button": "TRIANGLE", "action": "press"})
+        st_tri = post("/api/tick", {"seconds": 0.25})
+        png_menu, _ = get("/api/frame")
+        with open(os.path.join(proof_dir, "journey3_triangle_menu.png"), "wb") as fh:
+            fh.write(png_menu)
+        assert st_tri["live"]["menu_open"] is True
+        assert png_menu != png_panel_focus, "Journey 3: Triangle ConvMenu drawer must change pixels"
+        post("/api/pad", {"button": "CIRCLE", "action": "press"})
+        st_l2 = post("/api/pad", {"button": "L2", "action": "press"})
+        assert st_l2["live"]["panel_focused"] is False
+
+        # Combat Lockdown ON/OFF
+        post("/api/goto", {"screen": "compendium:home"})
+        png_norm, _ = get("/api/frame?crop=1")
+        st_c = post("/api/combat", {"combat": True})
+        png_cbt, _ = get("/api/frame?crop=1")
+        with open(os.path.join(proof_dir, "journey3_combat_lockdown.png"), "wb") as fh:
+            fh.write(png_cbt)
+        assert st_c["combat"] is True and png_cbt != png_norm, "Journey 3: Combat Lockdown must visually dim"
+        post("/api/combat", {"combat": False})
+
+        # Small / Medium / Large resize with 0 overlaps
+        for sz, exp_w in (("small", 560), ("medium", 760), ("large", 980)):
+            st_sz = post("/api/size", {"size": sz})
+            assert st_sz["live"]["win_w"] == exp_w, f"size {sz}: got win_w={st_sz['live']['win_w']}"
+            assert st_sz["overlaps"] == 0, f"size {sz}: overlaps={st_sz['overlaps']}"
+            draw_times.append(st_sz["render_ms"])
+        post("/api/size", {"size": "medium"})
+        journeys.append({"name": "panel_focus_menu_combat_resize", "status": "pass"})
+
+        # ── Journey 4: Frame Inspector, Hot-Reload (< 500ms), Snapshot & --compare Diff ──
+        insp = post("/api/inspect", {"x": 640, "y": 400})
+        assert insp["count"] > 0 and "strata" in insp["stack"][0] and "wow_rect" in insp["stack"][0]
+
+        rl = post("/api/reload", {"files": [os.path.join(app.worktree, "addon", "WowCompanion", "Chart.lua")]})
+        assert not rl["errors"], f"hot-reload errors: {rl['errors']}"
+        assert rl["hot_reload_ms"] < 500.0, f"hot-reload too slow: {rl['hot_reload_ms']} ms"
+
+        snap = post("/api/snapshot", {"name": "e2e_verify"})
+        assert os.path.isfile(snap["saved"]) and snap["saved"].lower().startswith(r"s:\wc-think\offline-ui-goal")
+
+        diff_pct = 0.0
+        if has_compare:
+            png_cmp, _ = get("/api/frame?which=compare")
+            png_diff, _ = get("/api/frame?which=diff")
+            assert len(png_cmp) > 1000 and len(png_diff) > 1000
+            st_cmp = json.loads(get("/api/state")[0].decode("utf-8"))
+            diff_pct = st_cmp["diff_pct"]
+        journeys.append({"name": "inspector_hot_reload_snapshot_compare", "status": "pass"})
+
+        st_end = json.loads(get("/api/state")[0].decode("utf-8"))
+        assert st_end["lua_error_count"] == 0, f"E2E lua errors: {st_end['lua_errors']}"
+        assert st_end["missing_assets"] == 0, f"E2E missing assets: {st_end['missing_assets']}"
+        median_draw = round(sorted(draw_times)[len(draw_times) // 2], 1)
+        assert median_draw < 400.0, f"median draw {median_draw}ms >= 400ms"
+
+        report = {
+            "status": "pass",
+            "journeys_passed": len(journeys),
+            "journeys_total": len(journeys),
+            "journeys": journeys,
+            "draw_ms": median_draw,
+            "max_draw_ms": round(max(draw_times), 1),
+            "hot_reload_ms": rl["hot_reload_ms"],
+            "compare_enabled": has_compare,
+            "compare_diff_pct": diff_pct,
+            "lua_errors": st_end["lua_error_count"],
+            "missing_assets": st_end["missing_assets"],
+        }
+        report_path = r"S:\wc-think\offline-ui-goal\proof\workbench_report.json"
+        with open(report_path, "w", encoding="utf-8") as fh:
+            json.dump(report, fh, indent=2)
+    finally:
+        app.stop()
+        srv.shutdown()
+        srv.server_close()
+
+
 def main() -> int:
     tests = [
         test_feed_a_assets,
@@ -320,6 +730,9 @@ def main() -> int:
         test_scale_scroll_clip_and_size_cycle_guard,
         test_freetype_markup_and_wrapping,
         test_layout_sanity_auditor,
+        test_hittest_occlusion_clip_scroll_hover,
+        test_compositor_strata_alpha_add_texcoord_clip,
+        test_live_workbench_e2e_journeys,
     ]
     for fn in tests:
         fn()

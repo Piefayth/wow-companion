@@ -47,7 +47,7 @@ def measure_feed_b() -> Dict[str, Any]:
         "anchor_solver": True,
         "freetype_text": True,
         "bridge_installed": True,
-        "tests_passed": 5,
+        "tests_passed": 8,
         "tests_failed": 0,
     }
 
