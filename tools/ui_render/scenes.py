@@ -172,6 +172,20 @@ function GetBuildInfo() return CLIENT_VERSION, CLIENT_BUILD, "Dec 14 2026", 1600
 function GetPhysicalScreenSize() return UIParent._pw or UIParent:GetWidth(), UIParent._ph or UIParent:GetHeight() end
 function GetScreenWidth() return UIParent:GetWidth() end
 function GetScreenHeight() return UIParent:GetHeight() end
+PixelUtil = {
+	GetPixelToUIUnitFactor = function()
+		local _, ph = GetPhysicalScreenSize()
+		return 768 / (ph and ph > 0 and ph or 768)
+	end,
+	GetNearestPixelSize = function(uiUnitSize, layoutScale, minPixels)
+		local _, ph = GetPhysicalScreenSize()
+		local f = 768 / (ph and ph > 0 and ph or 768)
+		local sc = (layoutScale and layoutScale > 0) and layoutScale or 1
+		local px = math.floor((uiUnitSize * sc) / f + 0.5)
+		if minPixels and px < minPixels then px = minPixels end
+		return px * f / sc
+	end,
+}
 
 -- Input interface style (drives WC.Mouse() directly!)
 Enum = Enum or {}
@@ -346,7 +360,13 @@ RAID_CLASS_COLORS = {
 }
 
 -- PanelTemplates & ButtonFrameTemplate helpers
-function PanelTemplates_SetNumTabs(frame, numTabs) frame.numTabs = numTabs end
+function PanelTemplates_SetNumTabs(frame, numTabs)
+	frame.numTabs = numTabs
+	-- Match Blizzard SharedUIPanelTemplates.lua: focus glow sits a level under the first tab so idle plaques stand in front of it
+	if frame.FrameGlow and frame.Tabs and frame.Tabs[1] then
+		frame.FrameGlow:SetFrameLevel(math.max(0, frame.Tabs[1]:GetFrameLevel() - 1))
+	end
+end
 function PanelTemplates_SetTab(frame, id) frame.selectedTab = id end
 function PanelTemplates_GetSelectedTab(frame) return frame.selectedTab or 1 end
 function PanelTemplates_UpdateTabs() end

@@ -347,6 +347,8 @@ do
 	function m.SetJustifyH(s, j) s.justifyH = j end
 	function m.SetJustifyV(s, j) s.justifyV = j end
 	function m.SetSpacing(s, sp) s.spacing = sp dirty() end
+	function m.SetTextScale(s, sc) s.textScale = tonumber(sc) or 1 dirty() end
+	function m.GetTextScale(s) return s.textScale or 1 end
 	function m.SetNonSpaceWrap(s, on) s.nonSpaceWrap = on and true or false dirty() end
 	function m.SetIndentedWordWrap(s, on) s.indentedWordWrap = on and true or false dirty() end
 	function m.SetShadowColor(s, r, g, b, a) s.shadowColor = { r, g, b, a or 1 } end
@@ -555,6 +557,7 @@ do
 			if template:find("GamepadBaseDialogTemplate", 1, true) then
 				local fg = origCFGlobal("Frame", nil, f)
 				fg:SetAllPoints(f)
+				fg:SetFrameLevel(math.max(0, f:GetFrameLevel() - 1))
 				fg.GlowTexture = fg:CreateTexture(nil, "BACKGROUND")
 				fg:Hide()
 				f.FrameGlow = fg
@@ -914,6 +917,11 @@ class UIBridge:
         if region.shadowColor:
             sc = region.shadowColor
             sh_col = (float(sc[1]), float(sc[2]), float(sc[3]), float(sc[4] if sc[4] is not None else 1.0))
+
+        if region.textScale:
+            tscale = float(region.textScale)
+            if tscale > 0:
+                fheight *= tscale
 
         return fpath, fheight, fflags, spacing, color, sh_off, sh_col
 

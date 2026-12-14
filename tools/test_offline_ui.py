@@ -1121,6 +1121,24 @@ def test_statusbar_intrinsic_fill_spark_and_cross_frame_draw_layers() -> None:
     assert int(band_top[..., 3].min()) == 255, f"top UV band bled into bottom band: {band_top[..., 3]}"
     assert int(band_bot[..., 3].max()) == 40, f"bottom UV band bled into top band: {band_bot[..., 3]}"
 
+    # FontString:SetTextScale() scales measured width & height proportionally
+    lua.execute(r"""
+        ts = UIParent:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        ts:SetText("Compendium")
+        wFull = ts:GetUnboundedStringWidth()
+        ts:SetTextScale(0.75)
+        wScaled = ts:GetUnboundedStringWidth()
+    """)
+    near(float(g.wScaled) / float(g.wFull), 0.75, eps=0.05, label="SetTextScale(0.75) width ratio")
+
+    # GamepadBaseDialogTemplate FrameGlow sits below parent window level so idle tabs stand in front of glow
+    lua.execute(r"""
+        dlg = CreateFrame("Frame", "TestGlowDlg", UIParent, "GamepadBaseDialogTemplate")
+        dlg:SetFrameLevel(20)
+        glowLvl = dlg.FrameGlow:GetFrameLevel()
+    """)
+    assert int(g.glowLvl) == 19, f"expected FrameGlow at parent level - 1 (19), got {g.glowLvl}"
+
 
 def main() -> int:
     tests = [
