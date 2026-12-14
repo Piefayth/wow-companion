@@ -613,6 +613,14 @@ mod tests {
             let key = if kind == "countdown" { "target" } else { "id" };
             assert_eq!(props[key]["minimum"], 1);
         }
+        let sections = schema["$defs"]["section"]["anyOf"].as_array().unwrap();
+        assert_eq!(sections.len(), 15);
+        for sec in sections {
+            assert_eq!(sec["properties"]["weight"], json!({"anyOf":[{"$ref":"#/$defs/rank"},{"type":"null"}]}));
+            assert!(sec["required"].as_array().unwrap().contains(&json!("weight")));
+        }
+        let strict_bytes = serde_json::to_vec(&schema).unwrap().len();
+        assert!(strict_bytes <= 25_662, "codex strict schema bytes: {strict_bytes}");
     }
 
     #[test]
