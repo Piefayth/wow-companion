@@ -748,7 +748,7 @@ C_Texture = {
 -- Standard Blizzard global frames & fonts
 for _, n in ipairs({
 	"WorldFrame", "Minimap", "MinimapCluster", "ChatFrame1", "ChatFrame1EditBox",
-	"GameTooltip", "ItemRefTooltip", "ContainerFrameCombinedBags", "CharacterFrame",
+	"GameTooltip", "ItemRefTooltip", "ContainerFrameCombinedBags", "CharacterFrame", "PaperDollFrame",
 	"AuctionHouseFrame", "AuctionFrame", "MerchantFrame", "MailFrame", "SettingsPanel",
 	"WorldMapFrame", "EditModeManagerFrame", "SmartNavigation", "PlayerFrame", "TargetFrame",
 	"MainMenuBar", "GameMenuFrame", "GossipFrame", "QuestFrame", "SpellBookFrame",
@@ -1551,6 +1551,159 @@ if not C_CVar.GetCVarInfo then
 		return v, v, false, false, false, false, false
 	end
 end
+if not C_CVar.GetCVarBitfield then C_CVar.GetCVarBitfield = GetCVarBitfield end
+if not C_CVar.SetCVarBitfield then C_CVar.SetCVarBitfield = SetCVarBitfield end
+if C_AddOns and not C_AddOns.IsAddOnLoadable then
+	function C_AddOns.IsAddOnLoadable(name)
+		local loaded = C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded(name)
+		return loaded or (SIM_PY and SIM_PY.has_addon and SIM_PY.has_addon(tostring(name)) == true) or false
+	end
+end
+INVSLOT_AMMO = INVSLOT_AMMO or 0
+INVSLOT_HEAD = INVSLOT_HEAD or 1
+INVSLOT_NECK = INVSLOT_NECK or 2
+INVSLOT_SHOULDER = INVSLOT_SHOULDER or 3
+INVSLOT_BODY = INVSLOT_BODY or 4
+INVSLOT_CHEST = INVSLOT_CHEST or 5
+INVSLOT_WAIST = INVSLOT_WAIST or 6
+INVSLOT_LEGS = INVSLOT_LEGS or 7
+INVSLOT_FEET = INVSLOT_FEET or 8
+INVSLOT_WRIST = INVSLOT_WRIST or 9
+INVSLOT_HAND = INVSLOT_HAND or 10
+INVSLOT_FINGER1 = INVSLOT_FINGER1 or 11
+INVSLOT_FINGER2 = INVSLOT_FINGER2 or 12
+INVSLOT_TRINKET1 = INVSLOT_TRINKET1 or 13
+INVSLOT_TRINKET2 = INVSLOT_TRINKET2 or 14
+INVSLOT_BACK = INVSLOT_BACK or 15
+INVSLOT_MAINHAND = INVSLOT_MAINHAND or 16
+INVSLOT_OFFHAND = INVSLOT_OFFHAND or 17
+INVSLOT_RANGED = INVSLOT_RANGED or 18
+INVSLOT_TABARD = INVSLOT_TABARD or 19
+INVSLOT_FIRST_EQUIPPED = INVSLOT_FIRST_EQUIPPED or 1
+INVSLOT_LAST_EQUIPPED = INVSLOT_LAST_EQUIPPED or 19
+ITEM_PET_KNOWN = ITEM_PET_KNOWN or "Collected (%d/%d)"
+FACTION_BAR_COLORS = FACTION_BAR_COLORS or {
+	[1] = { r = 0.8, g = 0.3, b = 0.22 },
+	[2] = { r = 0.8, g = 0.3, b = 0.22 },
+	[3] = { r = 0.75, g = 0.27, b = 0.0 },
+	[4] = { r = 0.9, g = 0.7, b = 0.0 },
+	[5] = { r = 0.0, g = 0.6, b = 0.1 },
+	[6] = { r = 0.0, g = 0.6, b = 0.1 },
+	[7] = { r = 0.0, g = 0.6, b = 0.1 },
+	[8] = { r = 0.0, g = 0.6, b = 0.1 },
+}
+PowerBarColor = PowerBarColor or {
+	MANA = { r = 0.0, g = 0.0, b = 1.0 },
+	RAGE = { r = 1.0, g = 0.0, b = 0.0 },
+	FOCUS = { r = 1.0, g = 0.5, b = 0.25 },
+	ENERGY = { r = 1.0, g = 1.0, b = 0.0 },
+	[0] = { r = 0.0, g = 0.0, b = 1.0 },
+	[1] = { r = 1.0, g = 0.0, b = 0.0 },
+	[2] = { r = 1.0, g = 0.5, b = 0.25 },
+	[3] = { r = 1.0, g = 1.0, b = 0.0 },
+}
+GetThreatStatusColor = GetThreatStatusColor or function(status)
+	if status == 3 then return 1.0, 0.0, 0.0
+	elseif status == 2 then return 1.0, 0.6, 0.0
+	elseif status == 1 then return 1.0, 1.0, 0.47 end
+	return 0.69, 0.69, 0.69
+end
+Constants = Constants or {}
+rawset(Constants, "MacroConsts", { MAX_ACCOUNT_MACROS = 120, MAX_CHARACTER_MACROS = 30 })
+rawset(Constants, "LegacyConsts", {
+	LEGACY_REWARD_TRACK_FACTION_ID = 2802,
+	LEGACY_POINTS_TRAIT_CURRENCY_ID = 4225,
+	LEGACY_TREE_PROFESSIONS_ID = 1187,
+	LEGACY_TREE_ADVENTURE_ID = 1188,
+	LEGACY_TREE_PROGRESSION_ID = 1189,
+	LEGACY_TREE_ADVENTURE_TALENTED_NODE_ID = 110298,
+})
+C_CurveUtil = C_CurveUtil or {}
+if not C_CurveUtil.CreateColorCurve then
+	function C_CurveUtil.CreateColorCurve()
+		local c = { _points = {} }
+		function c:SetType(t) self._type = t end
+		function c:AddPoint(x, col) self._points[#self._points + 1] = { x = x, col = col } end
+		function c:ClearPoints() self._points = {} end
+		function c:Evaluate(x)
+			local last = self._points[#self._points]
+			return (last and last.col) or CreateColor(1, 1, 1, 1)
+		end
+		return c
+	end
+end
+if not C_CurveUtil.CreateCurve then
+	function C_CurveUtil.CreateCurve()
+		local c = { _points = {} }
+		function c:SetType(t) self._type = t end
+		function c:AddPoint(x, y) self._points[#self._points + 1] = { x = x, y = y } end
+		function c:ClearPoints() self._points = {} end
+		function c:Evaluate(x) return x or 0 end
+		return c
+	end
+end
+C_QuestLog = C_QuestLog or {}
+if not C_QuestLog.GetQuestTimers then function C_QuestLog.GetQuestTimers() return nil end end
+MoneyFrame_SetType = MoneyFrame_SetType or function() end
+FrameUtil = FrameUtil or {
+	RegisterFrameForEvents = function(f, evs)
+		if f and evs then for _, e in ipairs(evs) do f:RegisterEvent(e) end end
+	end,
+	UnregisterFrameForEvents = function(f, evs)
+		if f and evs then for _, e in ipairs(evs) do f:UnregisterEvent(e) end end
+	end,
+	RegisterFrameForUnitEvents = function(f, evs, ...)
+		if f and evs then for _, e in ipairs(evs) do f:RegisterUnitEvent(e, ...) end end
+	end,
+}
+CurveConstants = CurveConstants or {
+	ZeroToOne = 0,
+	ScaleTo100 = 1,
+}
+SecondsFormatter = SecondsFormatter or {
+	Abbreviation = { None = 0, Truncate = 1, OneLetter = 2 },
+	Interval = { Seconds = 1, Minutes = 2, Hours = 3, Days = 4 },
+}
+SecondsFormatterMixin = SecondsFormatterMixin or {
+	Init = function(self) end,
+	SetStripIntervalWhitespace = function(self, on) self._stripWs = not not on end,
+	SetMinInterval = function(self, v) self._minInterval = v end,
+	SetDesiredUnitCount = function(self, n) self._unitCount = n end,
+	Format = function(self, secs) return tostring(math.floor(tonumber(secs) or 0)) .. "s" end,
+}
+C_ActionBar = C_ActionBar or {
+	EnableActionRangeCheck = function() end,
+	FindSpellActionButtons = function() return {} end,
+	GetActionBarPage = function() return 1 end,
+	GetActionChargeDuration = function() return C_DurationUtil.CreateDuration() end,
+	GetActionCharges = function() return { currentCharges = 0, maxCharges = 0, cooldownStartTime = 0, cooldownDuration = 0, chargeModRate = 1 } end,
+	GetActionCooldown = function() return { startTime = 0, duration = 0, isEnabled = true, modRate = 1 } end,
+	GetActionCooldownDuration = function() return C_DurationUtil.CreateDuration() end,
+	GetActionDisplayCount = function() return "" end,
+	GetActionLossOfControlCooldownDuration = function() return C_DurationUtil.CreateDuration() end,
+	GetActionLossOfControlCooldownInfo = function() return 0, 0 end,
+	GetActionText = function() return nil end,
+	GetActionTexture = function() return nil end,
+	GetOverrideBarIndex = function() return 12 end,
+	GetSpell = function() return nil end,
+	GetTempShapeshiftBarIndex = function() return 11 end,
+	GetVehicleBarIndex = function() return 12 end,
+	HasAction = function() return false end,
+	HasExtraActionBar = function() return false end,
+	HasOverrideActionBar = function() return false end,
+	HasTempShapeshiftActionBar = function() return false end,
+	HasVehicleActionBar = function() return false end,
+	IsActionInRange = function() return nil end,
+	IsAssistedCombatAction = function() return false end,
+	IsAttackAction = function() return false end,
+	IsAutoRepeatAction = function() return false end,
+	IsCurrentAction = function() return false end,
+	IsEquippedAction = function() return false end,
+	IsHighestSpellRank = function() return true end,
+	IsUsableAction = function() return false, false end,
+	RegisterActionUIButton = function() end,
+	UsesActionText = function() return false end,
+}
 GetShapeshiftFormID = GetShapeshiftFormID or function() return nil end
 GetShapeshiftForm = GetShapeshiftForm or function() return 0 end
 GetNumShapeshiftForms = GetNumShapeshiftForms or function() return 0 end

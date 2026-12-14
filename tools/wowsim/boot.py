@@ -5,11 +5,28 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tuple
 
 LUA51_CONST_LIMIT = 262_143
 _LUA_CONST_RE = re.compile(r'"(?:\\.|[^"\\])*"|-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b')
 _WALK_ADDON_RE = re.compile(r"^WowCompanion_Walk\d")
+FOREVER_GAME_TYPES: FrozenSet[str] = frozenset({"camelot", "mainline"})
+_TOC_TAG_RE = re.compile(r"\[([A-Za-z]+)\s+([^\]]+)\]")
+
+
+def _parse_toc_file_line(line: str, game_types: FrozenSet[str] = FOREVER_GAME_TYPES) -> Optional[str]:
+    """Parse a TOC file line, evaluating [AllowLoadGameType ...] / [ExcludeLoadGameType ...] directives."""
+    tags = _TOC_TAG_RE.findall(line)
+    if tags:
+        for directive, raw_vals in tags:
+            vals = {v.strip().lower() for v in raw_vals.replace(",", " ").split() if v.strip()}
+            d = directive.lower()
+            if d == "allowloadgametype" and not (vals & game_types):
+                return None
+            if d == "excludeloadgametype" and (vals & game_types):
+                return None
+        line = _TOC_TAG_RE.sub("", line).strip()
+    return line or None
 
 
 @dataclass(frozen=True)
@@ -94,7 +111,10 @@ def parse_toc(addon_dir: Path) -> AddonSpec:
             continue
         if line.startswith("#"):
             continue
-        rel = line.replace("\\", "/")
+        parsed_rel = _parse_toc_file_line(line)
+        if not parsed_rel:
+            continue
+        rel = parsed_rel.replace("\\", "/")
         low = rel.lower()
         if low.endswith(".lua") or low.endswith(".xml"):
             fpath = addon_dir / rel

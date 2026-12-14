@@ -347,7 +347,10 @@ def load_xml_file(
             if rel:
                 inc_path = xml_path.parent / rel
                 if inc_path.is_file():
-                    load_xml_file(sim, inc_path, addon_name, addon_ns, templates, seen)
+                    if inc_path.suffix.lower() == ".lua":
+                        sim._execute_lua_file(inc_path, addon_name, addon_ns)
+                    else:
+                        load_xml_file(sim, inc_path, addon_name, addon_ns, templates, seen)
         elif ct == "Script":
             rel = child.attrib.get("file", "").replace("\\", "/")
             if rel:

@@ -415,8 +415,36 @@ local methods = {
 	SetAttribute = function(s, k, v) s.attrs[k] = v end, GetAttribute = function(s, k) return s.attrs[k] end,
 	SetAttributeNoHandler = function(s, k, v) s.attrs[k] = v end,
 	SetPassThroughButtons = function(s, ...) s._passThroughButtons = { ... } end,
+	SetPropagateMouseMotion = function(s, on) s._propagateMouseMotion = not not on end,
 	SetScrollAllowed = function(s, on) s._scrollAllowed = not not on end,
 	IsScrollAllowed = function(s) return s._scrollAllowed ~= false end,
+	SetOnScrollChangedCallback = function(s, cb) s._onScrollChanged = cb end,
+	AddOnDisplayRefreshedCallback = function(s, cb) s._onDisplayRefreshed = cb end,
+	SetMaskTexture = function(s, tex) s._maskTexture = tex end,
+	SetBlockingLoadsRequested = function(s, on) s._blockingLoads = not not on end,
+	GetTitleText = function(s) return part(s, "titleText") end,
+	AddAuraGroup = function(s, key, filter, opts)
+		s._auraGroups = s._auraGroups or {}
+		s._auraGroups[key] = { filter = filter, opts = opts }
+	end,
+	AddAuraSlot = function(s, key, opts)
+		s._auraSlots = s._auraSlots or {}
+		s._auraSlots[key] = opts
+	end,
+	ClearAuraGroups = function(s) s._auraGroups = {} end,
+	SetAuraGroupCandidateFilters = function(s, key, filters)
+		s._auraGroups = s._auraGroups or {}
+		if s._auraGroups[key] then s._auraGroups[key].candidateFilters = filters end
+	end,
+	UpdateAllAuras = function(s) end,
+	GetZoom = function(s) return s._zoom or 0 end,
+	SetZoom = function(s, z) s._zoom = tonumber(z) or 0 end,
+	GetZoomLevels = function(s) return 6 end,
+	GetNumMessages = function(s) return #(s._messages or {}) end,
+	GetMessageInfo = function(s, i) local m = s._messages and s._messages[i] if m then return m[1], m[2], m[3], m[4] end end,
+	SetUnit = function(s, u) s._unit = u end,
+	GetUnit = function(s) return s._unit end,
+	Refresh = function(s) end,
 	SetupMenu = function() end, OverrideText = function() end, GenerateMenu = function() end,
 	SetDefaultText = function() end, UpdateText = function() end, SetSelectionText = function() end,
 	RegisterCallback = function() end, SetSteppersShown = function() end, Init = function() end,
