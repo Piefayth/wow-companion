@@ -146,22 +146,17 @@ end)
 -- Activity and chat advance independently, even during a tool call.
 local phases = { [0] = "Starting", "Thinking", "Working", "Working", "Writing", "Compacting", "Continuing", "Finishing", "Problem" }
 
-local function caption(slot, text)
-	if WC.Panel and WC.Panel.SetRunCaption then WC.Panel.SetRunCaption(slot, text) end
-end
-
 function WC.Jobs.PaintPreview(slot)
 	local t = transcriptNow()
 	if not t or not t.scroll:IsVisible() then return end
 	local live = t.live
-	if not live or live.slot ~= slot then caption(slot, nil) return end
+	if not live or live.slot ~= slot then return end
 	local v = getModel() and model.views[slot]
 	local leader = model:Job(live.lead)
 	local details = leader and not leader.cancel and leader.details
 	local reply = leader and leader.reply
 	local body = reply and reply.text or ""
 	if not v or live.status then
-		caption(slot, nil)
 		t:SetLive(live, live.status or live.fallback, live.header, body, reply and reply.omitted, nil, details)
 		return
 	end
@@ -183,19 +178,11 @@ function WC.Jobs.PaintPreview(slot)
 	if v.active_tools > v.active_helpers and v.phase < 6 then parts[#parts + 1] = v.active_tools .. " active" end
 	if v.total_steps > 0 then parts[#parts + 1] = v.total_steps .. (v.total_steps == 1 and " step" or " steps") end
 	t:SetLive(live, detail, table.concat(parts, "  ·  "), body, reply and reply.omitted, v, details)
-	caption(slot, v.caption)
 end
 
 function WC.Jobs.Preview(view)
 	if not getModel() or not model:Preview(view) or view and view.kind == 2 then return end
 	WC.Jobs.PaintPreview(view and view.slot or WowCompanion_ViewSlot())
-end
-
-function WC.Jobs.RunCaption(slot)
-	local t = transcriptNow()
-	local live = t and t.live
-	local view = live and live.slot == slot and live.view and model and model.views[slot]
-	return view and view.caption
 end
 
 function WC.Jobs.Invalidate(slot)

@@ -654,13 +654,53 @@ local function buildPlanStep(out, sec, i, st, stages, state, spine, totalSteps, 
 		or WC.Row.To(targetAddr)
 	local paras = splitParagraphs(st.body)
 	local bodyText = #paras > 0 and table.concat(paras, "\n\n") or nil
-	if st.note and st.note ~= "" then
+	local noteIsCoords = type(st.note) == "string" and st.note:match("^%s*%d+%.?%d*%s*,%s*%d+%.?%d*%s*$") ~= nil
+	if st.note and st.note ~= "" and not (spine and noteIsCoords) then
 		bodyText = bodyText and (st.note .. "\n\n" .. bodyText) or st.note
 	end
 	local heading = sec.weight == "aside" and (sec.label or "Plan") or (sec.label or "PLAN"):upper()
 	local stepLabel = ((sec.meta and sec.meta ~= "") or sec.weight == "aside")
 		and { text = heading, right = sec.meta, weight = sec.weight } or heading
 	if spine then
+		local parsed = targetAddr and WC.Pages and WC.Pages.Parse and WC.Pages.Parse(targetAddr) or nil
+		local entitySub = parsed and (parsed.sub or parsed.kind) or (macro and "macro" or nil)
+		local entityId = parsed and (parsed.itemID or tonumber(parsed.arg)) or nil
+		local stepIcon, stepAtlas, stepQuality
+		if st.icon then
+			stepIcon, stepAtlas = st.icon, type(st.icon) == "string"
+		elseif st.map and entitySub ~= "item" and entitySub ~= "quest" and entitySub ~= "recipe" and entitySub ~= "spell" then
+			stepIcon, stepAtlas = "Waypoint-MapPin-Untracked", true
+		elseif own and own.icon then
+			stepIcon, stepAtlas = own.icon, own.atlas and true or false
+		elseif entitySub == "quest" then
+			stepIcon, stepAtlas = (S.QUEST and S.QUEST.offered) or "QuestNormal", true
+		elseif entitySub == "item" and entityId then
+			stepIcon, stepAtlas = WC.ItemIcon and WC.ItemIcon(entityId) or (C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(entityId)), false
+		elseif entitySub == "recipe" or entitySub == "spell" then
+			stepIcon, stepAtlas = entityId and (C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(entityId) or GetSpellTexture and GetSpellTexture(entityId)), false
+		elseif entitySub == "object" then
+			stepIcon, stepAtlas = "vignetteloot", true
+		elseif entitySub == "npc" or entitySub == "encounter" then
+			stepIcon, stepAtlas = (st.map and "Waypoint-MapPin-Untracked") or "vignettekill", true
+		elseif entitySub == "zone" or st.map then
+			stepIcon, stepAtlas = "Waypoint-MapPin-Untracked", true
+		end
+		if entitySub == "item" and entityId then
+			local q = C_Item and C_Item.GetItemQualityByID and C_Item.GetItemQualityByID(entityId)
+			if q and q >= 2 and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q] then
+				local qc = ITEM_QUALITY_COLORS[q]
+				-- Keep rare blue legible on dark slate while preserving WoW quality hue
+				if q == 3 then stepQuality = { 0.36, 0.70, 1.0 }
+				else stepQuality = { qc.r, qc.g, qc.b } end
+			end
+		end
+		local zoneNote = spot and spotLabel(spot) or nil
+		if zoneNote and noteIsCoords then zoneNote = zoneNote .. " · " .. st.note:gsub("^%s+", ""):gsub("%s+$", "") end
+		local ownRight = own and own.state and own.state.words and own.state.words ~= "" and own.state.words or nil
+		local ownTone = own and own.state and own.state.tone or nil
+		if entitySub == "item" and not ownRight then ownRight = "Reward"; ownTone = "gold" end
+		if entitySub == "quest" and not ownRight then ownRight = "Quest" end
+		if macro and not ownRight then ownRight = st.cost and "Hold" or "Press"; ownTone = "gold" end
 		local row = own or {
 			kind = macro and "command" or ((targetAddr or subPage) and "door" or (spot and "thing") or "fact"),
 			name = name,
@@ -676,7 +716,14 @@ local function buildPlanStep(out, sec, i, st, stages, state, spine, totalSteps, 
 		local rightVal = (st.time and st.time ~= "" and tostring(st.time))
 			or formatProgress(st.progress)
 			or (st.status and st.status ~= "" and tostring(st.status))
+			or zoneNote
+			or ownRight
 			or WC.LiveValue.Distance(spot)
+			or (own and own.detail)
+			or nil
+		local rightTone = (done and "sage")
+			or (st.state == "running" and "gold")
+			or (not (st.time or st.progress or st.status or zoneNote) and ownTone)
 			or nil
 		row.spine = {
 			index = i,
@@ -686,10 +733,15 @@ local function buildPlanStep(out, sec, i, st, stages, state, spine, totalSteps, 
 			prevDone = prevDone == true,
 			body = bodyText,
 			right = rightVal,
+			rightTone = rightTone,
+			icon = stepIcon,
+			atlas = stepAtlas,
+			kind = entitySub,
+			quality = stepQuality,
 		}
 		if i == 1 then row.label = stepLabel end
 		out.items[#out.items + 1] = row
-		return done
+		return done, spot ~= nil and spot.map ~= nil
 	end
 	local row = own or {
 		kind = macro and "command" or ((targetAddr or subPage) and "door" or "thing"),
@@ -735,7 +787,7 @@ local function buildPlanStep(out, sec, i, st, stages, state, spine, totalSteps, 
 	end
 	if i == 1 then row.label = stepLabel end
 	out.items[#out.items + 1] = row
-	return done
+	return done, spot ~= nil and spot.map ~= nil
 end
 
 local function sectionHeading(label, weight)
@@ -1012,7 +1064,9 @@ local function addLive(out, sec, owned)
 			value = value or "",
 			icon = icon,
 			progress = progress,
-			kind = toneKind(tone),
+			fact = progress == nil or nil,
+			tone = tone,
+			kind = progress ~= nil and toneKind(tone) or nil,
 		}
 	end
 	for _, v in ipairs(sec.values or {}) do
@@ -1293,12 +1347,18 @@ local function addPlan(out, sec, blockId, weight, leadGroup)
 	if #steps == 0 then return end
 	local spine = sec.style == "spine"
 	local stages, state = {}, {}
+	local mappedSteps = 0
 	flowOf(out, function()
 		local prevDone = false
 		for i, st in ipairs(steps) do
-			prevDone = buildPlanStep(out, sec, i, st, stages, state, spine, #steps, prevDone)
+			local done, hasMap = buildPlanStep(out, sec, i, st, stages, state, spine, #steps, prevDone)
+			prevDone = done
+			if hasMap then mappedSteps = mappedSteps + 1 end
 		end
-		if #stages > 0 and not out.map then
+		-- Only pin an upper route map when the plan actually is a route (>=2 mapped stops, or
+		-- every step mapped). A lone outdoor coordinate inside a multi-step dungeon/quest chain
+		-- keeps its per-row Guide/Pin spot without eating 44% of the panel.
+		if #stages > 0 and not out.map and (mappedSteps >= 2 or mappedSteps == #steps) then
 			out.stages, out.map, out.placeSpot = stages, state.selected or stages[1], state.nextSpot
 			if #stages > 1 then out.lines[#out.lines + 1] = { text = "Route stages", value = S.Count(#stages) } end
 		end

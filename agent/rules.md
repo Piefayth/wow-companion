@@ -154,7 +154,10 @@ for the rest. Each step has a `kind`:
 
   Answer first, evidence after; short neutral labels; reasoning in `say`, actionable
   details on the panel. Section `weight`: omit for open flow, `"lead"` for a stage
-  (adjacent leads share one), `"aside"` for quiet. Show each
+  (adjacent leads share one), `"aside"` for quiet. Keep `plan.meta` to a brief count
+  or status (or omit it — never list duplicate zone itineraries in section headers),
+  and give `plan` steps real `to` addresses (`quest:`, `npc:`, `item:`, `recipe:`) so
+  different step kinds show their true WoW icons and live states. Show each
   fact once. Use live values or charts for changing prices and scan times. Keep
   unknowns explicit. A question's premise supplies no evidence. If asked which
   boss drops an item, check the actual drop sources before naming candidates in

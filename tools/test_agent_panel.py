@@ -65,7 +65,7 @@ assert(FOCUSED_FRAME==modal and not P.Frame():IsShown() and P.HistoryCount()==1)
 WC.ConvMenu.Open=function() return false end
 FOCUS_LOG()
 assert(P.Frame():IsShown() and FOCUSED_FRAME==WINDOW and P.Title()=="Second")
-assert(K.ui.header.state:GetText() == "Live" and K.built.lines[1].text=="A summary")
+assert((K.ui.header.state:GetText() or "") == "" and (K.ui.header.age:GetText() or "") == "" and K.built.lines[1].text=="A summary")
 -- Live streamed panels are first-class persisted panels with interactive rows immediately.
 local interactive = 0
 for _,row in ipairs(K.built.laid) do
@@ -441,18 +441,7 @@ assert(not WC.Panel.Focused(), "panel should rest unfocused while Chat keeps foc
 assert(WC.Panel.Title() == "Rugged Leather", "resolved title should be Rugged Leather, got " .. tostring(WC.Panel.Title()))
 
 local K = WC.Kept("Agent/Panel")
-do
-	local status, focus, depth = K.ui.header.state:GetText(), FOCUSED_FRAME, K.nav:Depth()
-	local history, calls = WC.Panel.HistoryCount(), LAYOUT_CALLS
-	local slot = WowCompanion_ViewSlot()
-	WC.Panel.SetRunCaption(slot, "Reading |Htest")
-	assert(K.ui.header.age:GetText()=="Reading ||Htest")
-	WC.Panel.SetRunCaption("wrong", "wrong")
-	assert(K.ui.header.age:GetText()=="Reading ||Htest" and K.ui.header.state:GetText()==status)
-	assert(K.nav:Depth()==depth and WC.Panel.HistoryCount()==history and FOCUSED_FRAME==focus and LAYOUT_CALLS==calls)
-	WC.Panel.SetRunCaption(slot, nil)
-	assert(K.ui.header.age:GetText()=="")
-end
+assert(WC.Panel.SetRunCaption == nil, "panel header no longer displays recent run captions")
 WC.Link.Run({ kind = "panel", issues = { "steps[1].panel.sections[2].kind: required" } })
 assert(WC.Panel.Title() == "Rugged Leather" and LAST_RECORD[2]:find("sections[2]", 1, true))
 assert(WC.LiveValue.Read({ kind = "bag_count", id = 8170 }).value == "11", "bag_count excludes equipped copy in slot 16")
@@ -3206,7 +3195,8 @@ def test_aesthetic_and_scroll():
     })
     assert(K.ui.head:GetHeight() == 52, "1-line header stays 52u even with 3 views")
     assert(K.ui.viewFoot:IsShown(), "bottom view strip must show with 3 views")
-    assert(K.ui.header.state:GetText() == "Live", "live multi-view header must show Live")
+    assert((K.ui.header.state:GetText() or "") == "" and (K.ui.header.age:GetText() or "") == "",
+        "live multi-view header must stay clean without Live or run caption")
     shownBands = 0
     for _, b in ipairs(K.ui.leadBands or {}) do if b:IsShown() then shownBands = shownBands + 1 end end
     assert(shownBands == 2, "intervening open section must split leads into 2 LeadBands, got " .. tostring(shownBands))

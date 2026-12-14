@@ -107,17 +107,6 @@ function P.Frame()
 	return K.ui and K.ui.root or _G.WowCompanionPanel
 end
 
--- Activity alone never changes panel geometry.
-function P.SetRunCaption(slot, caption)
-	local ui = K.ui
-	if not ui or not ui.header or slot ~= currentSlot() or not ui.root:IsShown() or not P.IsOpen(slot) then return end
-	local literal = (caption or ""):gsub("[\r\n]", " "):gsub("|", "||")
-	ui.runCaption = literal
-	if ui.headerShowsRun and ui.header.age then
-		ui.header.age:SetText(literal)
-	end
-end
-
 function P.Prepare(frame)
 	return ensureUI(frame or (WC.Companion and WC.Companion.built and WC.Companion.built()))
 end
@@ -1137,21 +1126,13 @@ draw = function(publication)
 	local rawH = ui.panel:GetHeight() or 0
 	local panelH = math.max(160, rawH > 40 and rawH or ui.height)
 
-	-- Panel head: one calm line via WC.PageHeader (title or back arrow + trail, right-aligned live/wait state)
-	-- on darker cool header slate closed by a medium vine. History lives in More, not a header counter.
-	local rec = activeRecord()
-	local isLive = rec and rec.live
+	-- Panel head: one calm line via WC.PageHeader (title or back arrow + trail, amber Waiting only
+	-- while game records load) on darker cool header slate closed by a medium vine.
 	local stateWords, stateTone
 	if built.waiting then
 		stateWords = "Waiting"
 		stateTone = S.AMBER
-	elseif isLive then
-		stateWords = "Live"
-		stateTone = S.PARCHMENT
 	end
-	local runCaption = WC.Jobs and WC.Jobs.RunCaption(currentSlot()) or ui.runCaption
-	ui.headerShowsRun = true
-	local displayAge = runCaption and runCaption ~= "" and runCaption or nil
 
 	local trailNames = {}
 	if K.nav and K.nav:Depth() > 1 then
@@ -1179,10 +1160,10 @@ draw = function(publication)
 		return sw > 0 and (math.ceil(sw) + 1) or 0
 	end
 	local reserveW = math.max(
-		measureState(stateWords, displayAge),
+		measureState(stateWords, nil),
 		(built.waiting or built.hasLive) and measureState("Waiting", nil) or 0
 	)
-	ui.header:Draw(trailNames, stateWords, displayAge, reserveW)
+	ui.header:Draw(trailNames, stateWords, nil, reserveW)
 	local sc = stateTone or S.PARCHMENT
 	ui.header.state:SetTextColor(sc[1], sc[2], sc[3], sc[4] or 1)
 

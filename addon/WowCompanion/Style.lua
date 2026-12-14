@@ -3302,11 +3302,16 @@ local function applyRowDim(row)
 		end
 	end
 	if row.spine and not dim then
-		local active = row.spine.state == "running" or row.spine.state == "active" or row.spine.state == "next"
+		local sp = row.spine
+		local active = sp.state == "running" or sp.state == "active" or sp.state == "next"
 		local hasBody = row.body and row.body:IsShown()
-		local tc = (on or active) and Style.GOLD or hasBody and Style.LABEL or Style.PARCHMENT
+		local tc = (on or active) and Style.GOLD or sp.quality or (hasBody and Style.LABEL) or Style.PARCHMENT
 		row.text:SetTextColor(tc[1], tc[2], tc[3], 1)
-		local rc = active and Style.BRONZE_LIT or Style.CAPTION
+		local rt = sp.rightTone
+		local rc = (rt == "sage" or rt == "good") and Style.SAGE_TEXT
+			or (rt == "gold" or rt == "active" or active) and Style.BRONZE_LIT
+			or (rt == "bad") and Style.TONE.bad
+			or Style.CAPTION
 		row.right:SetTextColor(rc[1], rc[2], rc[3], rc[4] or 1)
 	end
 	if row.body and row.body:IsShown() then
@@ -3686,7 +3691,9 @@ function Style.List(content, onChoose, onOpen, onMenu)
 					joint = Style.Joint(self.face),
 					topWire = Style.Hairline(self.face, "BACKGROUND", 2),
 					botWire = Style.Hairline(self.face, "BACKGROUND", 2),
+					icon = self.face:CreateTexture(nil, "ARTWORK"),
 				}
+				self.spineArt.icon:Hide()
 			end
 			local art = self.spineArt
 			if not spine then
@@ -3694,6 +3701,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 					art.joint:Hide()
 					art.topWire:Hide()
 					art.botWire:Hide()
+					Style.Icon(self.face, art.icon)
 				end
 				syncBody(self)
 				self.right:SetFontObject(self.slab and Style.FONT.caption or Style.FONT.row)
@@ -3961,16 +3969,17 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		if e.spine then
 			local sp = e.spine
 			local rightPad = list.tail
-			local leftX = 40
+			local leftX = sp.icon and 66 or 40
 			local rightStr = sp.right or ""
 			local rightW = rightStr ~= "" and (math.ceil(wide("caption", rightStr)) + 14) or 0
 			local titleRoom = math.max(1, w - leftX - rightPad - rightW)
 			local bodyW = math.max(1, w - leftX - rightPad)
 			local bodyStr = sp.body or ""
 			if s.isSpine and s.spineW == w and s.spineTail == rightPad and s.name == (e.name or "")
-				and s.spineRight == rightStr and s.spineBody == bodyStr and s.spineLast == sp.last then return s.measured end
-			s.isSpine, s.spineW, s.spineTail, s.name, s.spineRight, s.spineBody, s.spineLast =
-				true, w, rightPad, e.name or "", rightStr, bodyStr, sp.last
+				and s.spineRight == rightStr and s.spineBody == bodyStr and s.spineLast == sp.last
+				and s.spineIcon == (sp.icon ~= nil) then return s.measured end
+			s.isSpine, s.spineW, s.spineTail, s.name, s.spineRight, s.spineBody, s.spineLast, s.spineIcon =
+				true, w, rightPad, e.name or "", rightStr, bodyStr, sp.last, sp.icon ~= nil
 			local h = 8 + high("row", e.name or "", titleRoom, 2)
 			if bodyStr ~= "" then h = h + 8 + high("body", Style.Rich(bodyStr), bodyW, 0) end
 			h = math.max(Style.JOINT + 10, h + (sp.last and 10 or 26))
@@ -4326,7 +4335,14 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			elseif st == "blocked" then
 				art.joint.ring:SetVertexColor(Style.AMBER_TEXT[1], Style.AMBER_TEXT[2], Style.AMBER_TEXT[3], 0.95)
 			end
-			local leftX = 40
+			local leftX = sp.icon and 66 or 40
+			if sp.icon then
+				art.icon:ClearAllPoints()
+				art.icon:SetPoint("CENTER", row.face, "TOPLEFT", 48, cy)
+				Style.Icon(row.face, art.icon, sp.icon, sp.atlas and true or false, 20)
+			else
+				Style.Icon(row.face, art.icon)
+			end
 			row.detail:ClearAllPoints()
 			row.detail:SetText("")
 			row.right:ClearAllPoints()
@@ -4594,10 +4610,13 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				l.text:SetText(text)
 				l.right:SetFontObject(Style.FONT.caption)
 				l.right:SetTextColor(Style.CAPTION[1], Style.CAPTION[2], Style.CAPTION[3], Style.CAPTION[4])
+				l.right:SetWordWrap(false)
+				l.right:SetMaxLines(1)
+				l.right:SetWidth(0)
 				l.right:ClearAllPoints()
 				l.right:SetPoint("RIGHT", 0, 0)
 				l.right:SetText(right)
-				l.right:SetShown(true)
+				l.right:SetShown(right ~= "")
 				if titles then
 					l.cols = l.cols or {}
 					for j, t in ipairs(titles) do
@@ -4618,13 +4637,41 @@ function Style.List(content, onChoose, onOpen, onMenu)
 						fs:Show()
 					end
 				end
-				-- the vine to the rows' right end, or short of the label's own words or titles there
+				-- Show the thin vine only when the gap can hold both vine caps without colliding
+				-- with the left heading or right-hand meta/column labels; clamp right text if crowded.
+				local barW = math.max(1, (self.width or 0) - padL - padR - LABEL_X - self.tail)
+				local textW = text ~= "" and math.ceil(l.text:GetStringWidth()) or 0
+				local rightW = right ~= "" and math.ceil(l.right:GetStringWidth()) or 0
+				local minVine = 2 * Style.VINE_CAP
 				l.vine:ClearAllPoints()
 				l.vine:SetPoint("LEFT", l.text, "RIGHT", 8, 0)
-				if titles and titles[1] and not g.lift then l.vine:SetPoint("RIGHT", l.cols[1], "LEFT", -8, 0)
-				elseif right == "" then l.vine:SetPoint("RIGHT", l, "RIGHT", self.tail, 0)
-				else l.vine:SetPoint("RIGHT", l.right, "LEFT", -8, 0) end
-				l.vine:Show()
+				if titles and titles[1] and not g.lift then
+					local gap = (barW - (g.width or 0) - 8) - (textW + 8)
+					if gap >= minVine then
+						l.vine:SetPoint("RIGHT", l.cols[1], "LEFT", -8, 0)
+						l.vine:Show()
+					else
+						l.vine:Hide()
+					end
+				elseif right == "" then
+					local gap = (barW + self.tail) - (textW + 8)
+					if gap >= minVine then
+						l.vine:SetPoint("RIGHT", l, "RIGHT", self.tail, 0)
+						l.vine:Show()
+					else
+						l.vine:Hide()
+					end
+				else
+					if textW + 12 + rightW > barW then
+						l.right:SetWidth(math.max(1, barW - textW - 12))
+						l.vine:Hide()
+					elseif (barW - rightW - 8) - (textW + 8) >= minVine then
+						l.vine:SetPoint("RIGHT", l.right, "LEFT", -8, 0)
+						l.vine:Show()
+					else
+						l.vine:Hide()
+					end
+				end
 				l:SetHeight(big and 24 or 16)
 				l:ClearAllPoints()
 				l:SetPoint("TOPLEFT", content, "TOPLEFT", indent + padL + LABEL_X, lt.y - (lt.room or 0))

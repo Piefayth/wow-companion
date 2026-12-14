@@ -460,7 +460,9 @@ function WC.Lines(parent, opts)
 			for i, l in ipairs(list) do
 				if l.fact and not l.cells and not l.meter and not l.count then
 					runStart = runStart or i
-					maxW = math.max(maxW, math.ceil(wide(l.text or "")))
+					local iconW = l.icon and (ICON_SIZE + ICON_GAP) or 0
+					local mFn = l.weight == "aside" and wideSmall or wide
+					maxW = math.max(maxW, iconW + math.ceil(mFn(l.text or "")))
 				else
 					flushFact(i - 1)
 				end
@@ -979,20 +981,30 @@ function WC.Lines(parent, opts)
 				end
 				if tabled then h = h + 6 end
 			elseif isPanel and l.fact and not cols and not l.count then
-				-- Open panel facts (Opus B.facts): label in row-face LABEL, value in row-face PARCHMENT
-				-- (or tone), values aligned in one column when they fit beside the label column.
+				-- Open panel facts (and live rows): optional 18px icon centered on the text line,
+				-- label in row-face LABEL, value in row-face PARCHMENT (or tone), values aligned
+				-- in one column when they fit beside the shared label column.
 				local aside = l.weight == "aside"
 				local face = aside and S.FONT.caption or S.FONT.row
+				local faceSize = aside and S.SIZE.caption or S.SIZE.row
 				local measureFn = aside and wideSmall or wide
-				local lw = factColW[i] or math.ceil(measureFn(l.text or ""))
+				local leadX = x0
+				if l.icon then
+					f.icon:ClearAllPoints()
+					f.icon:SetPoint("CENTER", parent, "TOPLEFT", leadX + ICON_SIZE / 2, y - math.floor(faceSize / 2) - 1)
+					S.Icon(parent, f.icon, l.icon, l.atlas or false, ICON_SIZE)
+					leadX = leadX + ICON_SIZE + ICON_GAP
+				end
+				local iconOff = leadX - x0
+				local lw = factColW[i] or (iconOff + math.ceil(measureFn(l.text or "")))
 				local valX = x0 + lw + 2 * S.PANEL_PAD
 				local valStr = tostring(l.value or "")
 				local valW = valStr ~= "" and math.ceil(measureFn(valStr)) or 0
 				local fits = valStr == "" or (valX + valW <= x0 + block)
 				f.left:SetFontObject(face)
 				f.left:ClearAllPoints()
-				f.left:SetPoint("TOPLEFT", parent, "TOPLEFT", x0, y)
-				f.left:SetWidth(fits and (lw + 2) or block)
+				f.left:SetPoint("TOPLEFT", parent, "TOPLEFT", leadX, y)
+				f.left:SetWidth(fits and math.max(1, lw - iconOff + 2) or math.max(1, block - iconOff))
 				f.left:SetWordWrap(not fits)
 				f.left:SetMaxLines(fits and 1 or 0)
 				local lc = aside and S.CAPTION or S.LABEL
@@ -1013,19 +1025,19 @@ function WC.Lines(parent, opts)
 						f.right:SetMaxLines(1)
 						f.right:SetText(valStr)
 						f.right:Show()
-						h = math.max(lh, math.ceil(f.right:GetStringHeight()))
+						h = math.max(l.icon and (ICON_SIZE + 2) or 0, lh, math.ceil(f.right:GetStringHeight()))
 					else
-						f.right:SetPoint("TOPLEFT", parent, "TOPLEFT", x0, y - lh - 2)
-						f.right:SetWidth(block)
+						f.right:SetPoint("TOPLEFT", parent, "TOPLEFT", leadX, y - lh - 2)
+						f.right:SetWidth(math.max(1, block - iconOff))
 						f.right:SetWordWrap(true)
 						f.right:SetMaxLines(0)
-						f.right:SetText(breakLongWords(valStr, block, measureFn))
+						f.right:SetText(breakLongWords(valStr, math.max(1, block - iconOff), measureFn))
 						f.right:Show()
-						h = lh + 2 + math.ceil(f.right:GetStringHeight())
+						h = math.max(l.icon and (ICON_SIZE + 2) or 0, lh + 2 + math.ceil(f.right:GetStringHeight()))
 					end
 				else
 					f.right:Hide()
-					h = lh
+					h = math.max(l.icon and (ICON_SIZE + 2) or 0, lh)
 				end
 			else
 				local font = (l.fact or kind == "dim" or l.weight == "aside") and S.FONT.caption or S.FONT.row
@@ -1065,7 +1077,7 @@ function WC.Lines(parent, opts)
 				end
 				local leftW = math.max(1, (l.cells and (l.text or "") ~= "") and (nameEnd - lead)
 					or (stacked and room or room - rw))
-				local topDrop = (l.fact and not stacked) and S.FACT.topDrop or 0
+				local topDrop = (font == S.FONT.caption and rightFont == S.FONT.row and not stacked) and S.FACT.topDrop or 0
 				f.left:ClearAllPoints()
 				f.left:SetPoint("TOPLEFT", parent, "TOPLEFT", lead, y - topDrop)
 				f.left:SetWidth(leftW)
