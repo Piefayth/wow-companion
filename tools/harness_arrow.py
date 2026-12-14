@@ -96,7 +96,7 @@ function RunJobs(slice)
 	for _, j in ipairs(paused) do Jobs[#Jobs + 1] = j end
 end
 function WC.Saved(addon, global) _G[global] = _G[global] or {} end
-function GetUnitSpeed() return Player.speed or 0, Player.run or 7, 0, 4.72 end
+function GetUnitSpeed() return Player.speed or 0, Player.run or 7, 0, Player.swim or 4.72 end
 Enum = { UIMapType = { Continent = 2 }, FlightPathState = { Current = 0, Reachable = 1, Unreachable = 2 } }
 Listed = {} -- the open flight map's nodes
 C_TaxiMap = { GetAllTaxiNodes = function(m)

@@ -457,6 +457,57 @@ end""")(1, 31 * 64 + 31)
     check("9 Walk.lua reads the seams mesh.py finds (%d)" % seams, seams == len(M.seams[(31, 31), 0]))
 
 
+def shard_limits():
+    head = dict(reach=pack.text(b""), drops=pack.text(b""), marks=0)
+    assert pack.FILE == 393216
+    def reject(tiles, field):
+        try:
+            pack.sources(1, tiles, head)
+        except ValueError as e:
+            assert field in str(e), e
+        else:
+            raise AssertionError(field)
+    reject({(0, 0): "A" * pack.FILE}, "tile")
+    blob = "A" * (pack.FILE // 2)
+    reject({(k % 64, k // 64): blob for k in range(256)}, "255")
+    head["places_raw"] = " " * pack.FILE
+    reject({}, "header")
+
+
+def repack(lua, m, header):
+    original = lua.globals().WC.Travel.Maps[m]
+    def blob(v):
+        return v if isinstance(v, str) else [v[i] for i in range(1, len(v)+1)]
+    tiles = {(key % 64, key // 64): blob(v) for key, v in original.tiles.items()}
+    head = dict(reach=blob(original.reach), drops=blob(original.drops), marks=original.marks,
+                places_raw=header.partition("\n")[2])
+    files = pack.sources(m, tiles, head)
+    main = pack.addon(m)
+    lua.execute("WC.Travel.Maps={}")
+    body = dict(files.pop(main))["Map.lua"]
+    assert len(body.encode("ascii")) <= pack.FILE
+    lua.execute(body)
+    new = lua.globals().WC.Travel.Maps[m]
+    assert new.dataset == original.dataset
+    index = pack.read_blob(new.parts)
+    sizes = []
+    assert len(files) <= 255
+    for i in range(1, len(files)+1):
+        name = pack.addon(m, i)
+        toc, text = (body for _, body in files[name])
+        assert "## Group: WowCompanion\n" in toc and f"## Dependencies: {main}\n" in toc
+        sizes.append(len(text.encode("ascii")))
+        assert sizes[-1] <= pack.FILE
+        lua.execute(text)
+        for line in text.splitlines()[1:]:
+            key = int(line.split("]")[0][2:])
+            assert index[key] == i
+            assert blob(new.tiles[key]) == tiles.pop((key % 64, key // 64))
+    assert not tiles
+    print(f"Walk{m}: {len(files)} parts, maximum {max(sizes)} bytes, digest {new.dataset}")
+
+
+
 def shipped(each=4):
     # 10 the shipped maps
     root = os.path.join(ROOT, "addon")
@@ -468,15 +519,17 @@ def shipped(each=4):
         lua.execute(luagame.ENCODING)
         lua.execute("WC = {} WC.Travel = {} InCombatLockdown = function() return false end")
         lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Travel", "Walk.lua"), encoding="utf-8").read())
-        lua.execute(open(os.path.join(main, "Map.lua"), "rb").read())
+        header = open(os.path.join(main, "Map.lua"), encoding="ascii").read()
+        lua.execute(header)
         keys = []
         parts = sorted(d for d in os.listdir(root) if d.startswith("WowCompanion_Walk%d_" % m))
-        for p in random.Random(m).sample(parts, min(2, len(parts))):
+        for p in parts:
             body = open(os.path.join(root, p, "Tiles.lua"), "rb").read()
             lua.execute(body)
             for line in body.decode().splitlines()[1:]:
                 k = line.split("=", 1)[0]
                 keys.append(int(k[2:-1]))
+        repack(lua, m, header)
         lua.execute("""
 local T = WC.Travel
 T.Game.AddOnExists = function() return true end
@@ -499,6 +552,7 @@ T.Game.Inflate = function(s) return C_EncodingUtil.DecompressString(C_EncodingUt
 
 
 def main():
+    shard_limits()
     M_flat2 = scenes()
     M_reach = reach_cases()
     bytes_cases(M_flat2, M_reach)

@@ -495,13 +495,14 @@ def destinations():
         {id=4,text="Mail",plan="Town run",place=far,needs={3}},
         {id=5,text="Return",plan="Town run",place={map=1,x=1.002,y=3,service="repair"},needs={4}},
     }
-    WC.Module=function() ROUTING={Event=function(_,_,fn) FLIGHTS=fn end} return ROUTING end
+    WC.Module=function() ROUTING={Event=function(_,_,fn) FLIGHTS=fn end,On=function(_,event,fn) if event=="ERRANDS_CHANGED" then EDIT=fn end end} return ROUTING end
     WC.Aim={
-        RestoreWith=function() end, Can=function() return true end, Holds=function() return false end,
+        RestoreWith=function() end, Can=function() return true end, Holds=function(_,id) return id==AIMED end,
+        Key=function() return AIMED end,
         Arrived=function(owner,id) return owner=="errands" and id==HERE end,
         Watch=function() local token=held return function() return token==held end end,
-        Release=function() held=nil end,
-        Set=function(_,id,pins) AIMED=id PINS=pins held={} return "accepted" end,
+        Release=function() held,AIMED=nil,nil end,
+        Set=function(_,id,pins) if REJECT then return "rejected" end AIMED=id PINS=pins held={} return "accepted" end,
     }
     E.Where=function(e) return e.at or e.place end
     E.Routed=function() return true end
@@ -513,14 +514,24 @@ def destinations():
     WC.Problem=function(why) PROBLEM=why end
     C_Map.GetBestMapForUnit=function() return 1 end
     ESTIMATE=10
-    nav={travel=function(_,_,_,_,_,_,a,b)
-        assert(a.map and b.map and b.stop)
-        if b.service=="vendor" then assert(b.surfaces[1].z==35) end
-        return ESTIMATE, WHY
+    function debugprofilestop() return 0 end
+    WC.Arrow={Trip=function()
+        return {start={map=1,x=0,y=0},jumps=JUMPS or {},valid=function() return true end,quote=function(a,b,t)
+            assert((a.map or a.c) and b.map and b.stop)
+            if b.service=="vendor" then assert(b.surfaces[1].z==35) end
+            if QUOTE then return QUOTE(a,b,t) end
+            coroutine.yield()
+            if ESTIMATE then return {seconds=ESTIMATE,endpoint=b} end
+            return nil,WHY
+        end}
     end}
     WC.Use=function(cap) if cap=="nav" then return nav end end
-    local create=CreateFrame
-    CreateFrame=function(...) POLL=create(...) return POLL end
+    WC.Background=function(fn)
+        local f=CreateFrame("Frame")
+        POLL=f
+        f:Show()
+        f:SetScript("OnUpdate",function() if fn(100) then f:Hide() end end)
+    end
     """)
     lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Errands", "Route.lua"), encoding="utf-8").read())
     lua.execute("""
@@ -577,10 +588,92 @@ def destinations():
     assert(not RESULT and PROBLEM:find(WHY,1,true))
     assert(E.Route("Town run"))
     STEPS[3].place.surfaces={}
-    local ok,why=E.Route("Town run")
-    assert(not ok and why:find(WHY,1,true))
+    assert(E.Route("Town run"))
     poll()
-    assert(not RESULT)
+    assert(not RESULT and PROBLEM:find(WHY,1,true))
+    local function step(id,x,need)
+        return {id=id,plan="Town run",text=tostring(id),place=x and {map=1,x=x,y=1},needs=need and {need}}
+    end
+    local function route()
+        PROBLEM=nil
+        assert(E.Route("Town run"))
+        poll()
+        assert(not PROBLEM,PROBLEM)
+        return table.concat(RESULT.sequence,",")
+    end
+    ESTIMATE=10 WHY=nil
+    STEPS={step(4,2,1),step(3,1,2),step(2,2),step(1,1)}
+    assert(route()=="1,2,4,3" and RESULT.total==30 and #RESULT.legs==3)
+    STEPS={step(1,1,2),step(2,1,1)}
+    local ok,why=E.Route("Town run")
+    assert(not ok and why:find("circle"))
+    STEPS={step(1,nil,2),step(2,nil,1),step(3,3)}
+    ok,why=E.Route("Town run")
+    assert(not ok and why:find("circle"))
+    STEPS={step(1,1,2),step(2,nil,3),step(3,nil,4),step(4,1)}
+    assert(route()=="4,3,2,1" and RESULT.total==10 and AIMED==4)
+    STEPS[4].doneAt=1
+    assert(route()=="3,2,1" and not AIMED)
+    STEPS[1].doneAt=1
+    assert(not E.Route("Town run") and not AIMED and not RESULT)
+
+    STEPS={step(1,1),step(2,2,1)}
+    assert(E.Route("Town run"))
+    POLL.scripts.OnUpdate()
+    STEPS[2].place.x=4
+    STEPS[3]=step(3,5,2)
+    poll()
+    assert(RESULT.total==30 and STEPS[2].at.x==4 and PINS[3].x==5)
+    STEPS[2].place.x=6
+    EDIT()
+    poll()
+    assert(STEPS[2].at.x==6 and PINS[2].x==6)
+    local prior=RESULT
+    REJECT=true
+    STEPS[2].place.x=31
+    assert(E.Route("Town run"))
+    poll()
+    assert(RESULT==prior and STEPS[2].at.x==6 and PROBLEM:find("unavailable"))
+    REJECT=nil
+    STEPS={step(1,1),step(2,2,1)}
+    STEPS[1].place.surfaces={{c=1,x=1,y=1,z=7},{c=1,x=1,y=1,z=4}}
+    QUOTE=function(a,b,t)
+        if b.x==1 then
+            local s=b.surfaces[1]
+            assert(#b.surfaces==1)
+            return {seconds=s.z,endpoint=s}
+        end
+        assert(a.z==t)
+        return {seconds=a.z==7 and 2 or 20,endpoint=b},nil,true
+    end
+    assert(route()=="1,2" and RESULT.total==9 and PINS[1].surfaces[1].z==7)
+    JUMPS={{name="jump",map=1,x=5,y=1,cast=1,ready=3,cooldown=0}}
+    STEPS={step(1,1)}
+    QUOTE=function(a,b,t)
+        if a.x==5 then assert(t==4) end
+        return {seconds=a.x==5 and 1 or 9,endpoint=b}
+    end
+    assert(route()=="1" and RESULT.total==5 and RESULT.legs[1].jump=="jump")
+    JUMPS=nil
+    QUOTE=function(_,b) return {seconds=8,endpoint=b,untimed=true} end
+    assert(route()=="1" and not RESULT.total and not RESULT.legs[1].seconds)
+    QUOTE=function(_,b) return {seconds=1,endpoint=b} end
+    STEPS={}
+    for i=1,31 do STEPS[i]=step(i,i,i>1 and i-1) end
+    route()
+    assert(#RESULT.sequence==31 and RESULT.total==31)
+    for i=32,33 do
+        STEPS[i]=step(i,i,i-1)
+        ok,why=E.Route("Town run")
+        assert(not ok and why:find("31"))
+    end
+    STEPS={}
+    for i=1,12 do STEPS[i]=step(i,i) end
+    assert(route()=="1,2,3,4,5,6,7,8,9,10,11,12")
+    STEPS[13]=step(13,13)
+    assert(E.Route("Town run"))
+    poll()
+    assert(PROBLEM:find("4096"))
     """)
 
 

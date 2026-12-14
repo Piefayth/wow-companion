@@ -301,6 +301,32 @@ def main():
         return w1 ~= nil and w2 ~= nil and w1 ~= w2 and n == 0
     end""")()
     check("7 speed change evicts superseded walk cache bucket", bool(evicted))
+    lua.execute("""
+        local T=WC.Travel
+        for _,sample in ipairs({
+            {536,55,23,44,53},{726,69,48,25,30,40},{700,69,48,25,42},
+            {612,69,48,25,55},{465,80,25,44,53},
+        }) do
+            local elapsed,from=table.remove(sample,1),table.remove(sample,1)
+            assert(T.FlightSeconds(from,sample)==elapsed)
+        end
+        DETOUR,NOWAY=false,false
+        local a=place(1,20,0)
+        local b,c=place(1,21,0),place(1,19,0)
+        b.z,c.z=1,1
+        local function pick(x,y)
+            return run(T.Plan(a,{c=1,surfaces={x,y}},0,nil,{run=7,swim=4.72},{},"test"),7)
+        end
+        assert(pick(b,c).surface==pick(c,b).surface)
+        T.Walk=function(from,to,speeds)
+            local w=walkFn(from,to,speeds)
+            w.drops=to.x==21 and 1 or 0
+            return w
+        end
+        c.x=32
+        assert(pick(b,c).surface==c and pick(c,b).surface==c)
+        assert(pick(b,b).drops==1)
+    """)
 
     for f in FAILS[:20]:
         print("FAIL", f)

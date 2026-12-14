@@ -1,6 +1,5 @@
 """The arrow's plans replayed offline: the real Arrow.lua, Background.lua, Travel.lua, Walk.lua and Plan.lua under Lua
-5.1 (luagame) on the shipped walking maps, the scheduler's real slice (WC.SLICE ms of CPU a frame, the rush's
-first RUSH_MS too), the player standing where the plan was asked.
+5.1 (luagame) on shipped walking maps, with the player stationary and the real shared frame deadline.
 
     python tools/guard.py tools/plan_replay.py [trip ...]        the trips below (all without a name)
     python tools/guard.py tools/plan_replay.py --saved [n]       the newest n plans the game kept (WowCompanionDB's
@@ -92,13 +91,22 @@ function NEXT_FRAME()
 	wall = math.max(wall + 1000 / FPS, debugprofilestop())
 	frameCpu = CPU_MS()
 end
-Harvest = { Height = function(done) done(Player.z) return true end }
--- the jumps the request had (the game's bind and spells are not stood in for)
-local plan = T.Plan
-function T.Plan(from, to, now, knows, speeds, kept, side, jumps, trace, clock)
-	return plan(from, to, now, knows, speeds, kept, side, JUMPS and #JUMPS > 0 and JUMPS or jumps, trace, clock)
-end
+Harvest = { Height = function(done)
+	if Player.busy and Player.busy > 0 then Player.busy=Player.busy-1 return false,"busy" end
+	done(Player.z,Player.ze)
+	return true
+end }
+function WC.Arrow.Jumps() return JUMPS and #JUMPS>0 and JUMPS or nil end
+function UnitFactionGroup() return Player.side end
+ARROW_FRAME.IsVisible = ARROW_FRAME.IsShown
+ARROW_FRAME.GetEffectiveAlpha = function(self) return self.alpha end
 BUSY = 0
+function compete(tier)
+	WC.Schedule({key="contender",step=function(stop)
+		while debugprofilestop()<stop do BUSY=BUSY+1 end
+		return false
+	end},tier)
+end
 function busy(on)
 	if not on then return end
 	-- the Compendium's kind of job: wants its whole slice every frame, never done
@@ -110,10 +118,11 @@ function replay(r, label)
 	JUMPS = r.jumps
 	Maps[3000] = { cont = r.to.c, north0 = r.to.x, west0 = r.to.y, name = label }
 	local p = Player
+	p.ze,p.swim,p.busy,p.side=r.ze,r.swim,r.busy or 0,r.side
 	p.cont, p.north, p.west, p.z, p.speed, p.run, p.facing, p.taxi, p.time = r.c, r.x, r.y, r.z, 0, r.run, 0, false, r.now
 	local runner = Made[#Made]
 	local traced = #TRACES
-	PROVIDED.aim(3000, 0, 0, label)
+	PROVIDED.aim(3000, 0, 0, label, r.to)
 	local worst, total = 0, 0
 	for i = 1, FRAMES do
 		NEXT_FRAME()
@@ -125,6 +134,7 @@ function replay(r, label)
 		if dt > worst then worst = dt end
 		if #TRACES > traced then
 			local tr = TRACES[#TRACES]
+		LAST = WC.Arrow.Display()
 			PROVIDED.release()
 			return DESCRIBE.plan(tr), i, total, worst
 		end
@@ -145,6 +155,12 @@ def request(trip):
             "side": "Horde", "now": 1796500000, "jumps": []}
 
 
+def _copy(value):
+    if hasattr(value, "items"):
+        return {k: _copy(v) for k, v in value.items()}
+    return value
+
+
 def saved(n):
     """The newest n plan requests the game kept, newest first: (label, request)."""
     out = []
@@ -162,9 +178,9 @@ def saved(n):
                 for e in (t.starts.values() if t.starts else []):
                     if e.known and e.to:
                         out.append((t.when or 0, "%s (%s)" % (t.destination, e.reason or "first"), {
-                            "c": e.c, "x": e.x, "y": e.y, "z": e.z, "to": {"c": e.to.c, "x": e.to.x, "y": e.to.y},
+                            "c": e.c, "x": e.x, "y": e.y, "z": e.z, "ze": e.ze, "to": _copy(e.to),
                             "known": list(e.known.values()), "run": e.run, "swim": e.swim, "side": e.side, "now": e.now,
-                            "jumps": [dict(j.items()) for j in (e.jumps.values() if e.jumps else [])]}))
+                            "jumps": _copy(e.jumps) or []}))
     out.sort(key=lambda o: -o[0])
     return [(label, r) for _, label, r in out[:n]]
 
@@ -193,9 +209,7 @@ def main():
         lua = runtime(a.fps)
         g = lua.globals()
         g.busy(a.busy)
-        lua.execute("UnitFactionGroup = function() return %r end" % r["side"])
-        req = lua.table_from({**r, "to": lua.table_from(r["to"]), "known": lua.table_from(r["known"]),
-                              "jumps": lua.table_from([lua.table_from(j) for j in r["jumps"]])})
+        req = lua.table_from(r, recursive=True)
         before = luagame.cpu_ms()
         text, frames, cpu, worst = g.replay(req, label)
         print(text)

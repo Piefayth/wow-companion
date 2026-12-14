@@ -22,28 +22,8 @@
 --                   ({ ms, dx, dy, dz, ... } from its place); its place is the server's
 --   entrances[map]  an instance's entrance outside: { c, x, y, name }, where a ghost walks to
 --
--- A flight, measured against EG Link's players' timed flights (2026-12-05; tools/test_travel.py prints
--- and holds each figure):
---   - speed: their direct flights' tracks' yards over their seconds, the median: 29.96 yd/s. 127 of
---     their 132 timed direct flights are within 1.5 s of length / speed. The other 5 are flown faster
---     than the client's tracks by every player who timed them (The Sepulcher and Tarren Mill both ways,
---     74 s against 96 and 100; the Undercity to Kargath, 336 against 495; Everlook and the Tainted
---     Foothills both ways, about 80 against 133): the server flies another track there, so those keep
---     the players' seconds and no yards.
---   - through a node: the server joins the two paths without the node's own point, flying from the
---     first path's next to last point to the second path's second (of the joinings the test weighs,
---     dropping no point, one or two each side, one is nearest their timed multi-hop flights). A time
---     recorded shorter than that by much is a timing begun late; none is longer.
---   - which hops: the shortest by the tracks' yards over the nodes the character knows. No route EG
---     Link's players flew through nodes contradicts it, given the nodes each knew, but those from
---     Thunder Bluff (22) to the Crossroads (25) through Camp Taurajo (77), though the client holds the
---     direct path and they fly it direct when the Crossroads is the end. Harvest's flight records (the
---     game's own hops at each flight map) settle it.
---   T.Flight(from, to, knows) -> seconds, hops ({ node, ..., to }), yards (nil past a leg flown off
---       its track); nil when no way. knows(node) -> whether the character knows it (nil: every node
---       of from's side and both sides')
---   T.FlightSeconds(from, hops) -> the seconds and yards of flying from from through hops
---   T.FlightsFrom(from, knows) -> { [to] = { seconds, hops, yards } }: every node flown to from from
+-- The graph selects shortest known tracks. Joined tracks omit the intermediate
+-- master's point. Server-selected hops and actual durations can differ.
 local D = WowCompanionNavData
 WC.Travel = WC.Travel or {}
 local T = WC.Travel
@@ -151,6 +131,18 @@ end
 local function first(f) return { f.track[1], f.track[2], f.track[3] } end
 local function last(f) local t = f.track; local n = #t return { t[n - 2], t[n - 1], t[n] } end
 
+-- EG Link d74e924305bd, build 1.60.1.71309. Recorded elapsed intervals
+-- can begin late. Keep the measured lower bounds that exceed joined-track
+-- estimates, keyed by the complete flight. No inference about individual arcs.
+local elapsed = {
+	["2-5-3276"]=245, ["4-5-3276"]=262, ["20-56-3203"]=375, ["22-40-79"]=397,
+	["23-25-30"]=295, ["23-25-30-40-79"]=494, ["48-25-80"]=293,
+	["55-23-44"]=316, ["55-23-44-53"]=536, ["69-48-25-30-40"]=726,
+	["69-48-25-42"]=700, ["69-48-25-55"]=612, ["77-25-80"]=131,
+	["80-25-23"]=210, ["80-25-42"]=320, ["80-25-48"]=322,
+	["80-25-44-53"]=465, ["80-25-55"]=231, ["80-25-77"]=159,
+}
+
 function T.FlightSeconds(from, hops)
 	local seconds, yards, prev, at = 0, 0, nil, from
 	for _, to in ipairs(hops) do
@@ -165,11 +157,11 @@ function T.FlightSeconds(from, hops)
 		end
 		prev, at = f, to
 	end
-	return seconds, yards
+	local observed = #hops>1 and elapsed[from.."-"..table.concat(hops,"-")]
+	return math.max(seconds,observed or 0), yards
 end
 
--- every node the server flies to from `from` over the known nodes: { [to] = { seconds, hops, yards } }, by
--- the shortest tracks (one search for them all)
+-- Settle equal distances by node ID.
 function T.FlightsFrom(from, knows)
 	local side = D.nodes[from] and D.nodes[from].side
 	if not side then return {} end
@@ -211,30 +203,4 @@ function T.Flight(from, to, knows)
 	local f = T.FlightsFrom(from, knows)[to]
 	if not f then return nil end
 	return f.seconds, f.hops, f.yards
-end
-
--- Resolve a bind location or city name (from GetBindLocation() or a teleport spell)
--- against the client's own AreaPOI and TaxiNodes tables: -> { c, x, y, z, name } | nil.
-function T.ResolvePlace(name, side)
-	if type(name) ~= "string" or name == "" then return nil end
-	local want = name:lower()
-	local D = T.Data
-	if not D then return nil end
-	local fallback
-	for _, n in pairs(D.nodes or {}) do
-		local nm = n.name and n.name:lower()
-		local short = nm and nm:match("^([^,]+)")
-		if nm == want or short == want then
-			if not side or not n.side or n.side == "B" or n.side == side then
-				return { c = n.c, x = n.x, y = n.y, z = n.z, name = n.name }
-			end
-			fallback = fallback or { c = n.c, x = n.x, y = n.y, z = n.z, name = n.name }
-		end
-	end
-	for _, p in pairs(D.pois or {}) do
-		if p.name and p.name:lower() == want then
-			return { c = p.c, x = p.x, y = p.y, z = p.z, name = p.name }
-		end
-	end
-	return fallback
 end
