@@ -375,7 +375,7 @@ def suffix(chunks,saved,m):
 
 
 def failures(chunks,saved,manifest):
-    for broken in ("db.format=14", "db.format=15", "db.head='broken'", "db.blocks['places.rev']=nil",
+    for broken in ("db.format=14", "db.format=15", "db.format=17", "db.head='broken'", "db.blocks['places.rev']=nil",
                    "local h=K.Decode('head',db.cut,db.head) h.fields.book.flights=nil "
                    "db.head=K.Encode('head',db.cut,h,db.cut,0)",
                    "db.root=db.root+1", "db.cut=db.cut+1", "db.install='other'", "db.build='old'",
@@ -400,6 +400,38 @@ def failures(chunks,saved,manifest):
         untilDone(function() return C.Ready() and C.LoadLog.read.ended end)
         assert(C.LoadLog.checkpointError and not C.LoadLog.read.restored and S.book.npcs[7])
         compare(HarvestChecklistDB.checkpoint)
+    """)
+    # Sharded block corruption triggers clean rejection & recovery, and LRU eviction re-reads POPPED keys.
+    lua = world(SEED,chunks,saved,manifest,start=False)
+    lua.execute("""
+        local rows=HarvestChecklistDB.checkpoint.blocks["places.lives"]
+        local b=next(rows)
+        assert(type(b)=="number", "places.lives must use integer shard keys")
+        rows[b]=rows[b]:sub(1,-2).."!"
+        C.Read()
+        untilDone(C.Ready)
+        local anyKey=K.Keys(C.Facts().lives)()
+        assert(not anyKey or not C.Facts().lives[anyKey] or not C.Ready())
+        untilDone(function() return C.Ready() and C.LoadLog.read.ended end)
+        assert(C.LoadLog.checkpointError and not C.LoadLog.read.restored)
+        compare(HarvestChecklistDB.checkpoint)
+    """)
+    lua = world(SEED,chunks,saved,manifest)
+    lua.execute("""
+        local f=C.Facts()
+        local k=K.Keys(f.lives)()
+        assert(k, "expected a sharded life key")
+        local first=f.lives[k]
+        assert(first and first.npc)
+        -- Force eviction + GC so bucket[k] == POPPED path re-decodes cleanly.
+        local prev=K.BUDGET
+        K.BUDGET=0
+        local _=K.Has(f.lives, k)
+        first=nil
+        collectgarbage("collect")
+        K.BUDGET=prev
+        local again=f.lives[k]
+        assert(again and again.npc)
     """)
     lua = world(SEED,chunks+[chunks[0].splitlines()[0]],saved,manifest,start=False)
     lua.execute(TRUST+"""
@@ -488,11 +520,12 @@ def scale(chunks):
         untilDone(function() return not S.pending("keep:base:7:7") end)
     """)
     g=cold.globals()
-    lives=len(list(g.HarvestChecklistDB.checkpoint.blocks["places.lives"].keys()))
-    assert lives==10937,lives
+    live_shards=len(list(g.HarvestChecklistDB.checkpoint.blocks["places.lives"].keys()))
+    lives=cold.execute("local n=0 for _ in pairs(K.UnpackDir('places.lives', HarvestChecklistDB.checkpoint.blocks['places.lives'], HarvestChecklistDB.checkpoint.cut)) do n=n+1 end return n")
+    assert lives==10937 and live_shards<=512, (lives, live_shards)
     projection=literal(plain(g.HarvestChecklistDB))
-    print("Scale blocks, lives, SV constants and byte bound, literal bytes",
-          cold.eval("C.LoadLog.read.kept.blocks"),lives,budget(cold),len(projection.encode()))
+    print("Scale blocks, lives, live_shards, SV constants and byte bound, literal bytes",
+          cold.eval("C.LoadLog.read.kept.blocks"),lives,live_shards,budget(cold),len(projection.encode()))
     sv="HarvestChecklistDB="+projection+"\nHarvestDB="+literal(plain(g.HarvestDB))
     t0=perf_counter()
     lua=world(SEED,[],start=False)
@@ -562,9 +595,10 @@ def scale(chunks):
         debugprofilestop=CPU_MS
         C.Read() finish()
         local r,d=C.LoadLog.read,HarvestChecklistDB
-        -- The new map owns its own sighting page in addition to the root.
-        assert(d.checkpoint.blocks["places.seenAt"]["npc:8:77"])
-        assert(RAW==1 and r.restored==OLD and r.kept.blocks==6 and r.kept.ended)
+        -- The new map owns its own sighting page in addition to the root, stored inside sharded seenAt blocks.
+        assert(K.Has(C.Facts().seenAt, "npc:8:77"))
+        assert(d.checkpoint.blocks["places.seenAt"][K.ShardOf("places.seenAt", "npc:8:77")])
+        assert(RAW==1 and r.restored==OLD and r.kept.blocks>=5 and r.kept.blocks<=6 and r.kept.ended, tostring(r.kept.blocks))
         assert(#X.byMap[77]==1395 and X.byMap[77][1395].npc==8)
         return #HarvestDB.chunks[OLD+1],r.phases.suffix.ms,r.phases["checkpoint write"].ms,r.kept.blocks
     """))

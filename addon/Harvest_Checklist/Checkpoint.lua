@@ -5,8 +5,36 @@ local C = HarvestChecklist
 local R, Src = C.Game, C.Sources
 local K = C.Checkpoint or {}
 C.Checkpoint = K
-K.FORMAT = 17
+K.FORMAT = 18
 K.BUDGET = 4 * 1024 * 1024
+-- High-cardinality directories packed into deterministic integer-keyed shards so
+-- SavedVariables never approaches Lua 5.1's 262,143 constant ceiling.
+K.SHARDS = {
+	["places.seenAt"] = 512,
+	["places.guids"] = 256,
+	["places.lives"] = 512,
+	["places.stretches"] = 128,
+}
+function K.ShardOf(name, key)
+	local n = K.SHARDS[name]
+	if not n then return key end
+	return (Src.Digest(tostring(key)) % n) + 1
+end
+function K.UnpackDir(name, rows, cut)
+	local out = {}
+	local sharded = K.SHARDS[name] ~= nil
+	for k, blob in pairs(rows or {}) do
+		local value, bytes, seq, line = K.Decode(name, k, blob)
+		assert((not cut or seq <= cut) and line >= 1 and bytes > 0)
+		if sharded then
+			assert(type(value) == "table", "sharded block must unpack to table")
+			for ek, ev in pairs(value) do out[ek] = ev end
+		else
+			out[k] = value
+		end
+	end
+	return out
+end
 
 -- Legacy journals have no proof of identity. Publish nothing from them
 -- until the numbered bytes through the candidate cut have been verified.
@@ -87,18 +115,19 @@ end
 
 -- The byte budget counts uncompressed CBOR. Entries retained by an active
 -- consumer keep their identity via weak references after leaving the LRU.
+local POPPED = {}
 local function unlink(c,n)
 	if n.prev then n.prev.next=n.next else c.first=n.next end
 	if n.next then n.next.prev=n.prev else c.last=n.prev end
 	n.prev,n.next = nil,nil
 	c.bytes = c.bytes-n.bytes
-	n.dir.cache[n.key] = nil
+	if n.shard then n.dir.shardCache[n.key] = nil else n.dir.cache[n.key] = nil end
 end
 local function trim(c)
 	local oldest = c.first
 	while c.bytes>K.BUDGET and oldest do
 		local following = oldest.next
-		if not oldest.dir.pins[oldest.key] then unlink(c,oldest) end
+		if oldest.shard or not oldest.dir.pins[oldest.key] then unlink(c,oldest) end
 		oldest = following
 	end
 end
@@ -111,11 +140,78 @@ local function retain(d,key,value,bytes)
 	c.last,d.cache[key],c.bytes = n,n,c.bytes+n.bytes
 	trim(c)
 end
+local function retainShard(d,b,bucket,bytes)
+	local c = d.tx
+	local n = d.shardCache[b]
+	if n then unlink(c,n) else n={dir=d,key=b,value=bucket,bytes=bytes,shard=true} end
+	n.prev = c.last
+	if c.last then c.last.next=n else c.first=n end
+	c.last,d.shardCache[b],c.bytes = n,n,c.bytes+n.bytes
+	trim(c)
+end
+local function decodeShard(d,b,force)
+	if not force then
+		local n = d.shardCache[b]
+		if n then
+			if n~=d.tx.last then retainShard(d,b,n.value) end
+			return n.value
+		end
+	else
+		local old = d.shardCache[b]
+		if old then unlink(d.tx,old) end
+	end
+	local blob = d.blocks[b]
+	if not blob or d.tx.rejected then return end
+	local ok,bucket,bytes,seq,line = pcall(K.Decode,d.name,b,blob)
+	if not ok or type(bucket)~="table" or not seq or seq>d.tx.cut or not line or line<1 then
+		d.tx.rejected = true
+		d.tx.reject(d.name)
+		return
+	end
+	local count = 0
+	for k in pairs(bucket) do
+		count = count+1
+		if d.values[k]~=nil or d.cache[k]~=nil or d.weak[k]~=nil then bucket[k] = POPPED end
+	end
+	d.shardBytes[b],d.shardCount[b] = bytes,count
+	retainShard(d,b,bucket,bytes)
+	return bucket
+end
 
 -- A traversal owns an immutable directory and a fixed prefix of the
 -- append-only additions, even across publication and live inserts.
 function K.Keys(t)
 	local d = getmetatable(t)
+	if d and d.shards then
+		local blocks,added = d.blocks,d.added
+		local limit = #added
+		local seen = {}
+		local b,bucket,ek,i = nil,nil,nil,0
+		return function()
+			while i==0 do
+				if bucket then
+					ek = next(bucket,ek)
+					if ek~=nil then
+						seen[ek] = true
+						return ek
+					end
+					bucket = nil
+				end
+				b = next(blocks,b)
+				if b==nil then break end
+				bucket = decodeShard(d,b,false)
+				ek = nil
+			end
+			while i<limit do
+				i = i+1
+				local k = added[i]
+				if k~=nil and not seen[k] then
+					seen[k] = true
+					return k
+				end
+			end
+		end
+	end
 	local blocks,added = d and d.blocks or t,d and d.added
 	local limit,i,k = added and #added or 0,0
 	return function()
@@ -129,6 +225,13 @@ function K.Keys(t)
 end
 function K.Has(t,key)
 	local d = getmetatable(t)
+	if d and d.shards then
+		if d.values[key]~=nil then return true end
+		local b = K.ShardOf(d.name,key)
+		if not d.blocks[b] then return false end
+		local bucket = decodeShard(d,b,false)
+		return bucket~=nil and bucket[key]~=nil
+	end
 	return rawget(t,key)~=nil or d and d.blocks and (d.blocks[key]~=nil or d.values[key]~=nil)
 end
 -- Yield between reads in scheduled models. Lua 5.1 cannot yield inside __index.
@@ -181,15 +284,39 @@ local function access(d,key,v)
 	return v
 end
 local function directory(tx,name,blocks,count)
-	local d = {tx=tx,blocks=blocks or {},count=count or 0,dirty={},values={},pins={},cache={},added={},live={},
+	local shards = K.SHARDS[name]
+	local d = {tx=tx,name=name,shards=shards,blocks=blocks or {},count=count or 0,dirty={},values={},pins={},
+		cache={},shardCache={},shardBytes={},shardCount={},added={},live={},
 		weak=setmetatable({},{__mode="v"})}
 	tx.dirs[name] = d
 	function d.__index(_,key)
 		local v = d.values[key]
-		if v==nil and d.blocks[key] then
+		if v==nil then
 			local n = d.cache[key]
 			if n then v=n.value else v=d.weak[key] end
-			if v==nil then
+			if v~=nil then
+				if n and n~=tx.last then retain(d,key,v) end
+			elseif shards then
+				local b = K.ShardOf(name,key)
+				if d.blocks[b] then
+					local bucket = decodeShard(d,b,false)
+					if bucket then
+						v = bucket[key]
+						if v==POPPED then
+							bucket = decodeShard(d,b,true)
+							v = bucket and bucket[key]
+						end
+						if v~=nil and v~=POPPED then
+							bucket[key] = POPPED
+							local ebytes = math.max(1,math.floor((d.shardBytes[b] or 64)/math.max(1,d.shardCount[b] or 1)))
+							if type(v)=="table" then d.weak[key],tx.sizes[v] = v,ebytes end
+							retain(d,key,v,ebytes)
+						else
+							v = nil
+						end
+					end
+				end
+			elseif d.blocks[key] then
 				if tx.rejected then return end
 				local ok,bytes,seq,line
 				ok,v,bytes,seq,line = pcall(K.Decode,name,key,d.blocks[key])
@@ -200,12 +327,12 @@ local function directory(tx,name,blocks,count)
 				end
 				if type(v)=="table" then d.weak[key],tx.sizes[v] = v,bytes end
 				retain(d,key,v,bytes)
-			elseif n and n~=tx.last then retain(d,key,v) end
+			end
 		end
 		if v~=nil then return access(d,key,v) end
 	end
 	function d.__newindex(_,key,v)
-		if not d.blocks[key] and d.values[key]==nil then d.added[#d.added+1]=key end
+		if (shards or not d.blocks[key]) and d.values[key]==nil then d.added[#d.added+1]=key end
 		access(d,key,v)
 		d.values[key] = v
 	end
@@ -252,32 +379,91 @@ function K.Freeze(tx,source,cut,install,scope,held)
 		for name,d in pairs(dirs) do
 			local old,new = d.blocks,d.blocks
 			local count = d.count
-			for key,change in pairs(d.dirty) do
-				pause()
-				local function value()
-					if change.frozen~=nil then return change.frozen end
-					return d.values[key]
-				end
-				local prior,bytes
-				if old[key] then prior,bytes=K.Decode(name,key,old[key],pause) end
-				if not equal(value(),prior) then
-					if new==old then
-						new = {}
-						local n = 0
-						for k,blob in pairs(old) do
-							n,new[k] = n+1,blob
-							if n%256==0 then pause() end
-						end
+			if d.shards then
+				local byShard,order = {},{}
+				for key,change in pairs(d.dirty) do
+					local b = K.ShardOf(name,key)
+					local list = byShard[b]
+					if not list then
+						list = {}
+						byShard[b] = list
+						order[#order+1] = b
 					end
-					new[key],bytes = K.Encode(name,key,value(),change.seq,change.line,pause)
-					if not old[key] then count=count+1 end
-					stats.blocks = stats.blocks+1
+					list[#list+1] = {key=key,change=change}
 				end
-				change.bytes = bytes
-				stats.done = stats.done+1
+				table.sort(order)
+				for _,b in ipairs(order) do
+					pause()
+					local prior,pbytes = {},0
+					if old[b] then prior,pbytes=K.Decode(name,b,old[b],pause) end
+					local changed,maxSeq,maxLine = false,0,1
+					local list = byShard[b]
+					for _,entry in ipairs(list) do
+						local key,change = entry.key,entry.change
+						local val = change.frozen~=nil and change.frozen or d.values[key]
+						if not equal(val,prior[key]) then
+							prior[key] = val
+							changed = true
+						end
+						if change.seq>maxSeq or (change.seq==maxSeq and change.line>maxLine) then
+							maxSeq,maxLine = change.seq,change.line
+						end
+						stats.done = stats.done+1
+					end
+					local bytes = pbytes
+					if changed then
+						if new==old then
+							new = {}
+							local n = 0
+							for k,blob in pairs(old) do
+								n,new[k] = n+1,blob
+								if n%256==0 then pause() end
+							end
+						end
+						if next(prior)~=nil then
+							new[b],bytes = K.Encode(name,b,prior,maxSeq,maxLine,pause)
+							if not old[b] then count=count+1 end
+						else
+							if old[b] then count=count-1 end
+							new[b],bytes = nil,0
+						end
+						stats.blocks = stats.blocks+1
+						local cached = d.shardCache[b]
+						if cached then unlink(tx,cached) end
+					end
+					local per = math.max(1,math.floor((bytes or 64)/math.max(1,#list)))
+					for _,entry in ipairs(list) do entry.change.bytes = per end
+				end
+			else
+				for key,change in pairs(d.dirty) do
+					pause()
+					local function value()
+						if change.frozen~=nil then return change.frozen end
+						return d.values[key]
+					end
+					local prior,bytes
+					if old[key] then prior,bytes=K.Decode(name,key,old[key],pause) end
+					if not equal(value(),prior) then
+						if new==old then
+							new = {}
+							local n = 0
+							for k,blob in pairs(old) do
+								n,new[k] = n+1,blob
+								if n%256==0 then pause() end
+							end
+						end
+						new[key],bytes = K.Encode(name,key,value(),change.seq,change.line,pause)
+						if not old[key] then count=count+1 end
+						stats.blocks = stats.blocks+1
+					end
+					change.bytes = bytes
+					stats.done = stats.done+1
+				end
 			end
 			local added,dirty = {},d.dirty
-			for key in pairs(d.live) do if not new[key] then added[#added+1]=key end end
+			for key in pairs(d.live) do
+				if d.shards or not new[key] then added[#added+1]=key end
+			end
 			d.blocks,d.added,d.dirty = new,added,{}
 			for key,change in pairs(dirty) do
 				if not d.live[key] then

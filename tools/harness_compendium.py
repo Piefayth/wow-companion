@@ -666,13 +666,7 @@ function unpackFold(saved)
         out[name]=root
         for field in pairs(fields) do
             local address=name.."."..field
-            local t={}
-            root[field]=t
-            for k,blob in pairs(saved.blocks[address]) do
-                local value,bytes,seq,line=K.Decode(address,k,blob)
-                assert(seq<=saved.cut and line>=1 and bytes>0)
-                t[k]=value
-            end
+            root[field]=K.UnpackDir(address,saved.blocks[address],saved.cut)
         end
     end
     return out
