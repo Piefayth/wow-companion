@@ -362,6 +362,9 @@ SLASH_CLEARTARGET1, SLASH_TARGET_EXACT1, SLASH_TARGET_MARKER1 = "/cleartarget", 
 NUM_BAG_SLOTS = 4
 NUM_TOTAL_EQUIPPED_BAG_SLOTS = 4
 BACKPACK_CONTAINER = 0
+AUCTION_DURATION_ONE = "12 Hours"
+AUCTION_DURATION_TWO = "24 Hours"
+AUCTION_DURATION_THREE = "48 Hours"
 
 TooltipDataProcessor = { AddTooltipPostCall = function() end }
 C_RestrictedActions = { IsAddOnRestrictionActive = function() return false end }

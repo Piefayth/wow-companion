@@ -424,6 +424,22 @@ do
 	function m.SetNormalFontObject(s, f) s.normalFont = f end
 	function m.SetHighlightFontObject(s, f) s.highlightFont = f end
 	function m.SetDisabledFontObject(s, f) s.disabledFont = f end
+	local origRFC = m.RegisterForClicks
+	function m.RegisterForClicks(s, ...)
+		s._clickDown, s._clickUp = false, false
+		for i = 1, select("#", ...) do
+			local v = tostring(select(i, ...) or ""):lower()
+			if v:find("down") then s._clickDown = true end
+			if v:find("up") then s._clickUp = true end
+		end
+		if origRFC then return origRFC(s, ...) end
+	end
+	function m.SetHitRectInsets(s, l, r, t, b) s.hitInsets = { l or 0, r or 0, t or 0, b or 0 } end
+	function m.GetHitRectInsets(s)
+		local h = s.hitInsets
+		if h then return h[1], h[2], h[3], h[4] end
+		return 0, 0, 0, 0
+	end
 	function m.SetStatusBarTexture(s, t)
 		s.statusBarTexture = t
 		local st = s:GetStatusBarTexture()
