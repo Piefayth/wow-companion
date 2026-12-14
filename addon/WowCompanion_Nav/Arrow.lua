@@ -54,7 +54,7 @@
 -- continents via C_DeathInfo.GetCorpseMapPosition), routing without flight paths or jumps (Hearthstone,
 -- class teleports). Underlying aim/release/crown calls update the saved aim without touching
 -- WowCompanionAimDB.target, and resurrection restores the saved aim and Crown (or hides the arrow if none).
---   nav.aim(map, x, y, label, point) -> true | nil    x, y the 0-100 map coordinates players quote
+--   nav.aim(map, x, y, label, point) -> accepted, deferred during corpse guidance, or rejected
 --   nav.release() -> true
 --   nav.crown(ways, centre) -> true            ways as T.Crown's, centre "done" or nil; nil ways: none
 --   WC.Arrow.At() -> c, x, y                   the point the needle turns to (the strip's reads, the tests)
@@ -1694,8 +1694,6 @@ WC.KeptEvents("Nav/Arrow", { "TAXIMAP_OPENED", "PLAYER_CONTROL_LOST", "LOADING_S
 		end
 		return
 	end
-	if not aim and corpse.saved and (event == "LOADING_SCREEN_DISABLED" or event == "PLAYER_ENTERING_WORLD"
-		or event == "ZONE_CHANGED_NEW_AREA") then restoreSavedAim() end
 	if event == "LOADING_SCREEN_DISABLED" then
 		loading, entered = false, false
 		syncCorpse()
@@ -1844,14 +1842,8 @@ restoreSavedAim = function()
 		clearAim()
 		return
 	end
-	local point = saved.point
-	local world = point and point.world
-	local cont, north, west
-	if world then cont, north, west = world.c, world.x, world.y
-	else cont, north, west = worldPosition(saved.map, saved.x / 100, saved.y / 100) end
-	if not known(cont,north,west) then clearAim() return end
 	local info = mapInfo(saved.map)
-	activateTarget(cont, north, west, info and known(info.name) and info.name or "", saved.text, false, point)
+	activateTarget(saved.c,saved.north,saved.west,info and known(info.name) and info.name or "",saved.text,false,saved.point)
 	if corpse.crown then ring(corpse.crown.ways, corpse.crown.centre) end
 end
 
@@ -1885,16 +1877,18 @@ end
 
 WC.Provide("nav", "WowCompanion_Nav", {
 	aim = function(map, x, y, text, point)
-		if not known(map, x, y) then return nil end
-		corpse.saved = { map = map, x = x, y = y, text = text, point = point }
+		if not known(map,x,y) then return "rejected" end
+		local world = point and point.world
+		local c,north,west
+		if world then c,north,west = world.c,world.x,world.y
+		else c,north,west = worldPosition(map,x/100,y/100) end
+		if not known(c,north,west) then return "rejected" end
+		corpse.saved = {map=map,c=c,north=north,west=west,text=text,point=point}
 		corpse.crown = nil
-		if corpse.active then return true end
-		if ghostState() == true then
-			syncCorpse()
-			if corpse.active then return true end
-		end
+		if not corpse.active and ghostState()==true then syncCorpse() end
+		if corpse.active then return "deferred" end
 		restoreSavedAim()
-		return aim and true
+		return "accepted"
 	end,
 	arrived = function()
 		local kind = aim and aim.goal and aim.goal.point and aim.goal.point.locationKind

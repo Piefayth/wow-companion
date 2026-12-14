@@ -92,46 +92,70 @@ end
 -- table in one unsliceable step.
 FX.spellAddress = { __index = function(r, k) if k == "key" then return "spell:" .. r.spell end end }
 
--- Append in first observation order. Only the tail changes as a new
--- creature joins a large zone or service list.
+-- Resolve only the requested posting. Personal pages retain observation
+-- order. Wide-map projections and live edits join the same address set.
 local POSTINGS = 64
-for _,name in ipairs({"byItem","byMap","byQuest","services"}) do
-	FX[name] = setmetatable(FX[name] or {},{__index=function(index,id)
-		local pages = FX.personal[name]
-		local tail = pages[id]
-		if not tail then return end
-		local list = {}
+local function add(list,e)
+	if not e or list[e] then return end
+	list[#list+1],list[e] = e,true
+end
+FX.extra = FX.extra or {}
+function FX.posting(name,id,pause)
+	local index=FX[name]
+	local cached=rawget(index,id)
+	if cached then return cached end
+	if not id then return end
+	local list = {}
+	local function take(kind,n)
+		local e = C.BookStore.entry(kind,n)
+		if pause then pause() end
+		if e and not e.referenceOnly and (name~="byMap" or e.maps[id]) then add(list,e) end
+	end
+	local pages = FX.personal[name]
+	local tail = pages[id]
+	if tail then
 		for offset=0,tail.start,POSTINGS do
 			local page = offset==tail.start and tail or pages[id..":"..offset]
-			for i,key in ipairs(page) do
+			for _,key in ipairs(page) do
 				local kind,n = key:match("^(%a+):(%d+)$")
-				local e = C.BookStore.member(kind,tonumber(n))
-				list[offset+i],list[e] = e,true
+				take(kind,tonumber(n))
 			end
 		end
-		index[id] = list
-		return list
-	end})
-end
-FX.filed = FX.filed or {}
-FX.itemRevision = FX.itemRevision or {}
-FX.trainers,FX.unmapped = FX.trainers or {},FX.unmapped or {}
-FX.localItems = FX.localItems or { done = false }
-local function add(list, e)
-	if list[e] then return end
-	list[#list + 1], list[e] = e, true
-end
--- A personal address is already filed on disk. Only merge it into an
--- open list. A claim without a personal posting needs the union now.
-local function fileUnder(name, id, e)
-	local index = FX[name]
-	if not rawget(index,id) then
-		local record = FX.personal.search[keyOf(e)]
-		if record and record[name] and record[name][id] then return end
 	end
-	local of = index[id]
-	if not of then of = {} index[id] = of end
-	add(of, e)
+	if name=="byMap" then
+		for addr in pairs(FX.extra[id] or {}) do
+			local kind,n = addr:match("^(%a+):(%d+)$")
+			take(kind,tonumber(n))
+		end
+	end
+	for _,pack in ipairs(C.Claims.Indexes()) do
+		if pack[name] then C.Claims.Postings(pack[name][id],take) end
+	end
+	if #list>0 then index[id]=list return list end
+end
+for _,name in ipairs({"byItem","byMap","byQuest","services"}) do
+	FX[name]=setmetatable(FX[name] or {},{__mode="v",__index=function(_,id) return FX.posting(name,id) end})
+end
+function FX.each(visit,pace)
+	local seen = {}
+	local function take(kind,id)
+		local key = kind..":"..id
+		if seen[key] then return end
+		seen[key]=true
+		local e = C.BookStore.entry(kind,id)
+		if e then visit(e) end
+	end
+	for _,kind in ipairs({"npc","object"}) do
+		for id in C.Checkpoint.Keys(C.BookStore.book[kind.."s"]) do take(kind,id); pace() end
+		for _,pack in ipairs(C.Claims.Indexes()) do C.Claims.Postings(pack.members[kind],take,pace) end
+	end
+	for id in pairs(C.BookStore.packedMaps) do take("npc",id); pace() end
+end
+FX.itemRevision = FX.itemRevision or {}
+FX.localItems = FX.localItems or { done = false }
+local function fileUnder(name,id,e)
+	local list = rawget(FX[name],id)
+	if list then add(list,e) end
 end
 local function fileItem(id, e)
 	local list = rawget(FX.byItem,id)
@@ -146,35 +170,33 @@ end
 function FX.localItemsReady()
 	return C.Ready() == true and FX.localItems.done == true
 end
-function FX.file(e, fromRecord)
-	add(FX.filed, e)
-	if not next(e.maps) then add(FX.unmapped,e) end
-	if e.npc and B.Holds(e,"trainer") then add(FX.trainers,e) end
-	for m in pairs(e.maps) do fileUnder("byMap",m,e) end
-	if fromRecord then eachItem(e,fileItem) end
-	for _, quests in pairs({ e.offers, e.handins, e.claims and e.claims.offers, e.claims and e.claims.takes }) do
-		for id in pairs(quests) do fileUnder("byQuest",id,e) end
+function FX.projectMaps(e)
+	for map in pairs(e.maps) do
+		local extra = FX.extra[map] or {}
+		local key = keyOf(e)
+		if not extra[key] then
+			FX.extra[map],extra[key],FX.byMap[map] = extra,true,nil
+		end
 	end
-	FX.recount(e)
+end
+function FX.serviceList(key)
+	local p = FX.pick(key)
+	return FX.services[p and p.sells and "vendor" or p and p.riding and "trainer" or key] or {}
 end
 
--- The Zones list's counts: each map's things (a thing in every zone it was seen in, a continent only
--- for a thing seen on nothing narrower) and how many of them have something still to learn (B.Gaps),
--- and the things with no map on record, kept as entries are filed (every record's, every claim's) and
--- as a creature's title comes, never walked whole at a press (Zones walked every entry and asked each
--- its gaps, 80 ms a press, tools/book_replay.py, 2026-12-09). An entry filed is counted again in the
--- background (FX.countWork) or by the next count asked (FX.zoneCounts), whichever comes first; one whose
--- count hinged on what the game had not said when it was counted is counted again at every ask until
--- it does: a map whose kind the game had not sent (Fmt.wide nil), a creature whose mark turns on its
--- title once the game has since said every tooltip may have changed (C.NpcRevision).
+-- Full counts are only requested by the zone browser.
 FX.counts = FX.counts or { n = {}, marks = {}, none = 0, of = {}, due = {}, di = 0, unsure = {} }
 local zc = FX.counts
+function FX.resetCounts()
+	zc = {n={},marks={},none=0,of={},due={},di=0,unsure={}}
+	FX.counts,FX.zonesCaught = zc,false
+end
 function FX.recount(e)
-	add(zc.due, e)
+	if zc.started then add(zc.due,e) end
 end
 -- e's count taken out
 local function uncount(e)
-	local c = zc.of[e]
+	local c = zc.of[keyOf(e)]
 	if not c then return end
 	for _, m in ipairs(c.maps) do
 		zc.n[m] = zc.n[m] - 1
@@ -182,11 +204,11 @@ local function uncount(e)
 		if zc.n[m] == 0 then zc.n[m], zc.marks[m] = nil, nil end
 	end
 	if c.none then zc.none = zc.none - 1 end
-	zc.of[e], zc.unsure[e] = nil, nil
+	zc.of[keyOf(e)], zc.unsure[keyOf(e)] = nil, nil
 end
 -- e counted as it stands; whether any count changed
 local function count(e)
-	local was = zc.of[e]
+	local was = zc.of[keyOf(e)]
 	uncount(e)
 	if e.unseen and not e.claims and not next(e.maps) or not B.Holds(e, "all") then return was ~= nil end
 	local narrow, any, unsure = false, false, false
@@ -211,8 +233,8 @@ local function count(e)
 		end
 	end
 	if c.none then zc.none = zc.none + 1 end
-	zc.of[e] = c
-	if unsure or rev then zc.unsure[e] = true end
+	zc.of[keyOf(e)] = c
+	if unsure or rev then zc.unsure[keyOf(e)] = true end
 	if not was or was.mark ~= mark or was.none ~= c.none or #was.maps ~= #c.maps then return true end
 	for i, m in ipairs(c.maps) do if was.maps[i] ~= m then return true end end
 	return false
@@ -233,6 +255,17 @@ end
 -- the background's share (a slice of the frame's): whether a count changed, or the counts first
 -- caught up after a reload (FX.zonesCaught, below)
 function FX.countWork(spent)
+	if not zc.started then
+		zc.started=true
+		zc.scan=coroutine.wrap(function()
+			FX.each(count,C.BookStore.pace)
+			return true
+		end)
+	end
+	if zc.scan then
+		if not zc.scan() then return false end
+		zc.scan=nil
+	end
 	local changed = countDue(spent)
 	if not FX.zonesCaught and FX.localItemsReady() and FX.claimsDone and zc.di >= #zc.due then
 		FX.zonesCaught = true
@@ -240,27 +273,29 @@ function FX.countWork(spent)
 	end
 	return changed
 end
-function FX.counted() return zc.di >= #zc.due end
+function FX.counted() return zc.started and not zc.scan and zc.di >= #zc.due end
 -- the counts as they stand: { n = { [map] = things }, marks = { [map] = things marked }, none = things
 -- with no map on record }
 function FX.zoneCounts()
 	local rev = C.NpcRevision()
-	for e in pairs(zc.unsure) do
-		local c = zc.of[e]
-		if c.wide or c.rev ~= rev then FX.recount(e) end
+	for key in pairs(zc.unsure) do
+		local c = zc.of[key]
+		if c.wide or c.rev ~= rev then FX.recount(C.BookStore.entryOf(key)) end
 	end
 	countDue()
 	return zc
 end
 -- entry e to be indexed again, in the background (and its answers to the needs asked again)
 function FX.mark(e, fromRecord)
-	FX.file(e, fromRecord)
-	for key,a in pairs(FX.ans[e] or {}) do
-		local t = FX.serviceCounts[key]
-		t[a] = t[a]-1
+	for map in pairs(e.maps) do fileUnder("byMap",map,e) end
+	for _,quests in ipairs({e.offers,e.handins}) do
+		for id in pairs(quests) do fileUnder("byQuest",id,e) end
 	end
+	if fromRecord then eachItem(e,fileItem) end
+	FX.recount(e)
 	FX.ans[e] = nil
-	FX.answersOf(e)
+	for id in pairs(FX.answersOf(e)) do fileUnder("services",id,e) end
+	if B.Holds(e,"trainer") then fileUnder("services","trainer",e) end
 	local key = keyOf(e)
 	if FX.dirty[key] then return end
 	FX.dirty[key] = e
@@ -280,7 +315,7 @@ end
 FX.KIND_WORDS = { vendor = "Vendor", trainer = "Trainer", giver = "Quest giver" }
 -- Only personal service text is stable. All tooltip, item, quest and
 -- reference labels are resolved against the current client and packs.
-local function services(e)
+function FX.serviceWords(e)
 	local words = {}
 	for _,what in ipairs(B.Services(e)) do words[#words+1]=SERVICE[what] end
 	for _,kind in ipairs({"vendor","trainer","giver"}) do
@@ -309,6 +344,7 @@ function FX.project(index,e)
 		pages[id] = tail
 	end
 	for m in pairs(e.maps) do post("byMap",m) end
+	if B.Holds(e,"trainer") then post("services","trainer") end
 	eachItem(e,function(id) post("byItem",id) end)
 	for _,t in ipairs({e.offers,e.handins}) do
 		for id in pairs(t) do post("byQuest",id) end
@@ -317,7 +353,7 @@ function FX.project(index,e)
 		if not p.riding and not p.sells and FX.answers(e,p)~="no" then post("services",p.key) end
 	end
 	local words = {}
-	for _,text in ipairs(services(e)) do words[text]=C.Find.Words(text) end
+	for _,text in ipairs(FX.serviceWords(e)) do words[text]=C.Find.Words(text) end
 	record.words = words
 	index.search[key] = record
 end
@@ -337,9 +373,9 @@ function FX.fields(e)
 		f.name[1], f.title[1] = C.NpcFields(e.npc,e.claims)
 		f.name[1] = f.name[1] or C.Claims.BaselineName("npc", e.npc)
 	else
-		f.name[1] = nameOf(e)
+		f.name[1] = C.Claims.PackedName("object",e.object) or C.Claims.BaselineName("object",e.object) or nameOf(e)
 	end
-	f.service = services(e)
+	f.service = FX.serviceWords(e)
 	local record = e.personal and FX.personal.search[key]
 	f.postings = record and record.words
 	for line in pairs(FX.professionsOf(e)) do
@@ -373,8 +409,7 @@ function FX.fields(e)
 	return f
 end
 
--- The index's share of the frame's slice (after the places'): the entries marked, one at a time,
--- until the slice is spent. Built once every entry was indexed after the journal was read.
+-- Only live changes and personal records need a mutable search entry.
 function FX.searchable(e) return B.KindOf(e) ~= nil end
 -- whether every claim is applied and on its zone (none waiting on the game's maps, the zone retry queue)
 function FX.claimsPlaced()
@@ -413,8 +448,7 @@ local function indexRecipeInto(ix, spell)
 	return true
 end
 function FX.indexRecord(rec)
-	local ready = FX.namesDone and FX.ix
-	local ix = ready and FX.ix
+	local ix = FX.namesDone and FX.ix
 	local function addItem(id)
 		if type(id) ~= "number" or id <= 0 then return end
 		if ix then
@@ -479,13 +513,10 @@ function FX.indexItemArrived(id)
 	return false
 end
 function FX.syncSpells()
-	FX.pendingSpells = true
-end
-function FX.syncLocalItems()
-	FX.pendingLocalItems = true
+	if FX.namesJob or FX.namesDone then FX.pendingSpells = true end
 end
 local function hasPendingSync()
-	return FX.pendingItems or FX.pendingRecipes or FX.pendingLocalItems or FX.pendingSpells
+	return FX.pendingItems or FX.pendingRecipes or FX.pendingSpells
 end
 local function runPendingSync(pace)
 	local ix = FX.ix
@@ -503,13 +534,6 @@ local function runPendingSync(pace)
 		FX.pendingRecipes = nil
 		for spell in pairs(recipes) do
 			indexRecipeInto(ix, spell)
-			pace()
-		end
-	end
-	if FX.pendingLocalItems then
-		FX.pendingLocalItems = nil
-		for id in C.Checkpoint.Keys(FX.personal.byItem) do
-			indexItemInto(ix, id)
 			pace()
 		end
 	end
@@ -537,27 +561,23 @@ end
 function FX.work(spent, pace)
 	if spent() then return end
 	FX.claimsPlaced()
-	if not FX.namesDone then
+	if FX.asked() and not FX.namesDone and C.Ready() then
 		if not FX.namesJob then
 			C.LoadLog.namesBuilds = (C.LoadLog.namesBuilds or 0) + 1
 			FX.namesJob = coroutine.wrap(function()
 				local ix = FX.ix
-				for _,kind in ipairs({"quest","npc","object"}) do
-					C.Claims.Names(kind,function(id,name)
-						C.Find.Set(ix,kind..":"..id,{name={name}})
-					end,pace)
-				end
 				local ids = C.Claims.ItemIds(pace)
-				for id in C.Claims.BaselineIds("item") do ids[id] = ids[id] or "reference"; pace() end
 				for id in C.Checkpoint.Keys(FX.personal.byItem) do
 					if type(id)=="number" then ids[id] = true end
 					pace()
 				end
 				C.Find.Catalogue(ids, C.Recipes, C.Sources.ItemNames(), pace, FX.recipeWitness, ix)
-				for _, e in ipairs(FX.filed) do
-					local key = keyOf(e)
-					if not FX.dirty[key] and FX.searchable(e) then FX.indexSet(ix, key, FX.fields(e)) end
-					pace()
+				for _,kind in ipairs({"npc","object"}) do
+					for id in C.Checkpoint.Keys(C.BookStore.book[kind.."s"]) do
+						local e = C.BookStore.entry(kind,id)
+						if e and FX.searchable(e) then FX.indexSet(ix,keyOf(e),FX.fields(e)) end
+						pace()
+					end
 				end
 				return ix
 			end)
@@ -591,7 +611,7 @@ function FX.work(spent, pace)
 	end
 	if start then C.LoadLog.entriesMS = (C.LoadLog.entriesMS or 0) + debugprofilestop() - start end
 	local built = false
-	if FX.qh > FX.qt and FX.claimsDone and FX.localItemsReady() then
+	if FX.qh > FX.qt and FX.claimsDone and FX.localItemsReady() and (not FX.asked() or FX.namesDone) then
 		FX.q, FX.qh, FX.qt = {}, 1, 0
 		built = not FX.built
 		FX.built = true
@@ -628,6 +648,7 @@ function FX.search(text)
 		FX.job, FX.subscription, FX.query, FX.hits, FX.n, FX.top = nil, nil, text, {}, 0, {}
 	else
 		-- what the words match is asked in the job's first slice, never in the keypress
+		if not FX.namesDone then FX.built=false end
 		FX.job = { text=text, qs=words, i=1, hits={}, rows={}, pending={}, n=0, heap={} }
 		FX.subscription = FX.job
 		C.BookStore.search()
@@ -795,20 +816,14 @@ function FX.answers(e, p)
 	return v == p.want and "yes" or "no"
 end
 -- Keep an inverted index for nearest-service lookups. Recheck candidates on read.
-FX.ans = FX.ans or {}
-FX.serviceCounts = FX.serviceCounts or {}
+FX.ans = FX.ans or setmetatable({},{__mode="k"})
 function FX.answersOf(e)
 	local a = FX.ans[e]
 	if a then return a end
 	a = {}
-	for _, p in ipairs(FX.PICKS) do
-		local r = FX.answers(e, p)
-		if r ~= "no" then
-			a[p.key] = r
-			local t = FX.serviceCounts[p.key] or {yes=0,unchecked=0}
-			FX.serviceCounts[p.key], t[r] = t,t[r]+1
-			fileUnder("services",p.key,e)
-		end
+	for _,p in ipairs(FX.PICKS) do
+		local answer = FX.answers(e,p)
+		if answer~="no" then a[p.key]=answer end
 	end
 	FX.ans[e] = a
 	return a

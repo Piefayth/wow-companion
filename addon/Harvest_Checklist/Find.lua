@@ -107,7 +107,7 @@ end
 
 -- entry key's fields now: { [field] = { text, ... } }, each field one of F.FIELDS
 local noTexts = {}
-function F.Set(ix, key, fields)
+function F.Entry(fields)
 	local e = { texts = {}, has = {} }
 	for _, field in ipairs(F.FIELDS) do
 		for _, text in ipairs(fields[field] or noTexts) do
@@ -122,6 +122,10 @@ function F.Set(ix, key, fields)
 			end
 		end
 	end
+	return e
+end
+function F.Set(ix,key,fields)
+	local e = F.Entry(fields)
 	local old = ix.entries[key]
 	if old and #old.texts == #e.texts then
 		local same = true
@@ -182,7 +186,7 @@ function F.Matches(e, qs)
 	end
 	return true
 end
-function F.Match(ix, query, pace)
+function F.Match(ix, query, pace, indexes, zones)
 	local qs = F.Words(query)
 	if #qs == 0 then return end
 	local p = qs[1]
@@ -197,13 +201,28 @@ function F.Match(ix, query, pace)
 		end
 		i = i+1
 	end
+	-- Shipped rows are candidates. Recheck all words against the current
+	-- fields when scoring so a client label can supersede a packed name.
+	local function append(kind,id)
+		local key = kind..":"..id
+		if not seen[key] then seen[key],list[#list+1]=true,key end
+	end
+	for _,index in ipairs(indexes or {}) do
+		local rows = index.tokens
+		local n = first(rows,p)
+		while rows[n] and rows[n]:sub(1,#p)==p do
+			HarvestChecklist.Claims.Postings(rows[n]:match("\t(.+)$"),append,pace)
+			n=n+1
+		end
+	end
+	if zones then zones(p,append,pace) end
 	return {qs=qs, keys=list, joined=table.concat(qs," ")}
 end
 
 -- key's hit for match m (F.Match's): { key, best (F.RANK's), field, why (the text that says why),
 -- whole (query words equal to a whole word), exact (why's words are the query's) }
-function F.Score(ix, m, key)
-	local qs, e = m.qs, ix.entries[key]
+function F.Score(ix, m, key, entry)
+	local qs, e = m.qs, entry or ix.entries[key]
 	local best, whole, why, field, most = nil, 0, nil, nil, -1
 	local wholes = {}
 	for _, t in ipairs(e.texts) do

@@ -56,6 +56,12 @@ local function scored()
  debugprofilestop=oldclock; assert(not f.job,"query did not complete")
 end
 c.Read();drain();assert(f.built)
+for _,id in ipairs(ids) do
+ assert(not reads[id])
+ c.NpcName(id)
+ c.BookStore.npcChanged(id)
+end
+drain()
 local function check(i)
  local id=ids[i];local v=visible[id]
  local function clean(v) return type(v)=='string' and not issecretvalue(v) and v or nil end
@@ -70,25 +76,25 @@ for i=1,4 do check(i) end
 local n=reads[ids[1]];local h=handles[ids[1]]
 visible[ids[1]]={'Orchid'};for i=1,20 do event("TOOLTIP_DATA_UPDATE",h) end
 event("TOOLTIP_DATA_UPDATE",HIDDEN("handle"));drain();check(1);assert(reads[ids[1]]==n+1 and changes[ids[1]]==1)
-f.search('marigold');scored();assert(f.n==0)
-visible[ids[2]]={'Marigold','Level 5',0};event("TOOLTIP_DATA_UPDATE",handles[ids[2]]);drain();scored()
-check(2);assert(f.query=='marigold' and f.n==1 and f.hits['npc:'..ids[2]] and not f.ix.entries['npc:'..ids[2]].has.cobalt)
+f.search('fixturemarigold');scored();assert(f.n==0,f.n)
+visible[ids[2]]={'Fixturemarigold','Level 5',0};event("TOOLTIP_DATA_UPDATE",handles[ids[2]]);drain();scored()
+check(2);assert(f.query=='fixturemarigold' and f.n==1 and f.hits['npc:'..ids[2]] and not f.ix.entries['npc:'..ids[2]].has.cobalt)
 visible[ids[1]][2]='Tinsmith';event("TOOLTIP_DATA_UPDATE",h);drain();assert(c.NpcTitle(ids[1])==nil)
 event("TOOLTIP_DATA_UPDATE",handles[ids[1]]);drain();scored();check(1);assert(changes[ids[1]]==2)
 event("TOOLTIP_DATA_UPDATE",handles[ids[1]]);drain();assert(changes[ids[1]]==2 and not f.job)
 visible[ids[2]]={};event("TOOLTIP_DATA_UPDATE",handles[ids[2]]);drain();scored();check(2);assert(f.n==0)
 visible[ids[4]]={'Silver','Smith',0};advance(5);drain();scored();check(4)
 UnitGUID=function(unit) if unit=='npc' then return 'Creature-0-0-0-0-'..ids[3]..'-a' end end
-visible[ids[3]]={'Marigold','Rank',2};event("UNIT_NAME_UPDATE",'npc');drain();scored();check(3);assert(f.n==1)
+visible[ids[3]]={'Fixturemarigold','Rank',2};event("UNIT_NAME_UPDATE",'npc');drain();scored();check(3);assert(f.n==1)
 local total=function() local n=0;for _,v in pairs(reads) do n=n+v end;return n end
 local before=total();for i=1,100 do event('TOOLTIP_DATA_UPDATE',90000000+i);check(1);check(2) end
 advance(60);drain();assert(total()==before)
 -- An inactive broadcast is constant work. The first direct reader refreshes only its row.
-f.search('');visible[ids[3]]={'Verdant'};event('TOOLTIP_DATA_UPDATE');drain();assert(total()==before)
-assert(c.NpcName(ids[3])=='Verdant' and total()==before+1);drain()
-f.search('verdant');c.NpcIndexReady();drain();scored();assert(f.n==1 and f.hits['npc:'..ids[3]])
+f.search('');visible[ids[3]]={'Fixtureverdantprobe'};event('TOOLTIP_DATA_UPDATE');drain();assert(total()==before)
+assert(c.NpcName(ids[3])=='Fixtureverdantprobe' and total()==before+1);drain()
+f.search('fixtureverdantprobe');c.NpcIndexReady();drain();scored();assert(f.n==1 and f.hits['npc:'..ids[3]])
 -- No keystroke after the active blanket invalidation. Overlapping notifications are coalesced.
-visible[ids[1]]={'Verdant'};for i=1,8 do event('TOOLTIP_DATA_UPDATE') end
+visible[ids[1]]={'Fixtureverdantprobe'};for i=1,8 do event('TOOLTIP_DATA_UPDATE') end
 drain();scored();assert(f.n==2);for i=1,4 do check(i) end
 print("NPC identity: authority, partial title, superseded instance, idle, unkeyed retry, scoped/general invalidation and unchanged query OK")
 """)

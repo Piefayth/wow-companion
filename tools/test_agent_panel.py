@@ -367,6 +367,28 @@ local S = WC.Style
 WC.Pages.SetShowTab(function(name) SHOWN_TAB = name; return true end)
 WC.Pages.Register("compendium", {
 	tab = "Compendium",
+	row = function(p,key,step)
+		local id=tonumber(p.arg)
+		local comp=WC.Use("compendium")
+		local info=id and comp.thing(p.sub,id)
+		local r={name=info and info.name or p.raw,key=key..p.raw,kind="door",dest=WC.Row.To(p.raw),
+			spot=info and info.spots and info.spots[1],detail=info and info.where}
+		if step and step.service then r.spot=comp.map(p.sub,id,step.map,step.service).place end
+		if p.sub=="item" then
+			r.name,r.icon=WC.ItemName(id),WC.ItemIcon(id)
+			if step then
+				local lv=WC.LiveValue.Read({kind="bag_count",id=id,need=step.need or 1})
+				r.state={words=lv.done and "Done" or "Collect",count=lv.value}
+				r.done=lv.done
+			end
+		elseif p.sub=="quest" then
+			local lv=WC.LiveValue.Read({kind="quest",id=id})
+			r.done,r.name,r.icon,r.atlas=lv.done,lv.label,lv.mark or S.QUEST.offered,true
+			r.state={words=lv.value,tone=lv.tone}
+		end
+		r.secondary=WC.Aim.Guide("Panel",r.spot)
+		return r
+	end,
 	build = function(parsed, ctx)
 		if parsed.kind == "thing" and parsed.sub == "item" and tonumber(parsed.arg) == 8170 then
 			return {
@@ -2658,8 +2680,8 @@ def test_zone_page_without_claims():
         assert(drawnFrame ~= nil and drawnFrame <= 5, "zone page must draw within 5 frames without claims")
         assert(#z.items > 0, "zone page has ready items without claims")
         local load = hasLoading(z.lines)
-        assert(load and load.words == "Reading players' records", "pending claims shown via existing loading state")
-        assert(z.map and z.map.loading and z.map.loading.words == "Reading players' records")
+        assert(load and load.words == "Checking map coverage", "pending claims shown via existing loading state")
+        assert(z.map and z.map.loading and z.map.loading.words == "Checking map coverage")
         assert(z.hasLive, "zone page remains live while claims arrive")
         local function holds(previous, current)
             for i, row in ipairs(previous.items) do
@@ -2741,7 +2763,6 @@ def test_uncached_icons():
 
 def main():
     test_uncached_icons()
-    test_documented_inventory()
     test_documented_panel_presses()
     lua = panel_runtime()
     with open(os.path.join(ROOT, "tools", "panel_contract.txt"), encoding="utf-8") as fixture:
@@ -2757,6 +2778,7 @@ def main():
     assert out == "ok", f"unexpected result: {out}"
     test_errands_in_panel()
     test_zone_page_without_claims()
+    test_documented_inventory()
     print("test_agent_panel: all assertions passed")
 
 

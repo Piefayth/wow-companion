@@ -43,16 +43,16 @@ def main():
 
         local a, b = {npc=81,maps={[MAP]=1}}, {npc=82,maps={[MAP]=1}}
         FX.ans = {[a]={repair="yes"}, [b]={repair="unchecked"}}
+        local placeOf=S.placeOf
         for _, order in ipairs({{a,b},{b,a}}) do
-            FX.filed = order
-            local index = 0
-            c.Book.Distance = function()
-                index=index+1
-                return order[index]==a and 100 or 10
+            S.placeOf=function(e)
+                local _,x,y=c.BookFormat.player()
+                return {spots={{x=x+(e==a and 100 or 10),y=y}},areas={}}
             end
-            local r = L.nearestAll().repair
+            local r = L.nearestAll(order).repair
             assert(r.best.e==a and r.near.e==b and r.here==1 and r.unchecked==1)
         end
+        S.placeOf=placeOf
         assert(FX.answers({npc=81,vendor={}},FX.pick("vendor"))=="yes")
         C_QuestLog.GetNumQuestLogEntries=function() return 3 end
         C_QuestLog.GetInfo=function(i) return {questID=i,isHeader=i==1,isHidden=i==3} end

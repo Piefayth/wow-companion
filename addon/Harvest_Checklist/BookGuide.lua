@@ -75,8 +75,10 @@ local function aim(g, x, y, label)
 	local kind = target and target.kind
 	if kind == "reference" then label = label .. " · " .. C.Claims.REFERENCE end
 	g.surfaces,g.visits = target and target.surfaces,target and target.visits
-	WC.Aim.Set("compendium", g.key, { { map = g.map, locationKind=kind, surfaces = g.surfaces, visits = g.visits, npc = g.npc,
+	g.waiting = nil
+	local outcome = WC.Aim.Set("compendium", g.key, { { map = g.map, locationKind=kind, surfaces = g.surfaces, visits = g.visits, npc = g.npc,
 		service = g.service, x = x / m.w * 100, y = y / m.h * 100, label = label } }, g.name)
+	if outcome=="rejected" then GD.detach() end
 end
 local function point(g, i, px, py)
 	local p = g.places[i]
@@ -84,7 +86,7 @@ local function point(g, i, px, py)
 	if not (p and m) then return end
 	local x, y = p.x, p.y
 	if p.kind == "area" then
-		if px and G.InShape(p.shape, px, py) then return WC.Aim.Hold("compendium", g.key) end
+		if px and G.InShape(p.shape, px, py) then g.waiting=nil; return WC.Aim.Hold("compendium", g.key) end
 		x,y = B.Ground(p.shape,px,py)
 	end
 	local label = p.kind == "area" and ("%s: the edge of where it may stand"):format(g.name)
@@ -164,12 +166,16 @@ local function nearest(g, px, py)
 	end
 	return best
 end
-function GD.stop()
+function GD.detach()
 	GD.cur = nil
 	Store.asking("guide", nil)
 	GD.frame:SetScript("OnUpdate", nil)
 	GD.frame:UnregisterAllEvents()
-	if WC.Aim.Holds("compendium") then WC.Aim.Release("compendium") end
+end
+function GD.stop()
+	local g = GD.cur
+	GD.detach()
+	if g and WC.Aim.Holds("compendium",g.key) then WC.Aim.Release("compendium") end
 end
 -- a record that says the player reached the thing (REACHED: spoke to it, killed or looted it): found,
 -- said once, and the aim let go
@@ -183,17 +189,12 @@ end
 function GD.step(inView)
 	local g = GD.cur
 	if not g then return end
-	if not WC.Aim.Holds("compendium", g.key) then
-		-- another page took the aim, or the player let go
-		GD.cur = nil
-		Store.asking("guide", nil)
-		GD.frame:SetScript("OnUpdate", nil)
-		GD.frame:UnregisterAllEvents()
-		return
-	end
+	if g.waiting then
+		if not g.waiting() then return GD.detach() end
+	elseif not WC.Aim.Holds("compendium",g.key) then return GD.detach() end
 	if g.e then
 		local placed,pending = placeOf(g.e,g.map,"guide")
-		if pending then g.target=nil; Store.wake(); return WC.Aim.Hold("compendium",g.key) end
+		if pending then g.target=nil; Store.wake(); return end
 		if not placed then return GD.stop() end
 		if g.rev ~= T.EvidenceRev(C.Facts(),g.npc,g.map) or g.claims ~= g.e.claims or g.points ~= g.e.positionRev then
 			return GD.start({key=g.key,e=g.e,map=g.map,placed=placed,service=g.service,name=g.name})
@@ -333,8 +334,7 @@ function GD.start(sub)
 		claims=sub.e and sub.e.claims, points=sub.e and sub.e.positionRev,
 		since = GetServerTime(), -- a record from before this is not the player reaching it now
 		placed = placed, tiersIn=placed and placed.tiers ~= nil }
-	-- held first, so the step that points the arrow finds the guide its own
-	WC.Aim.Hold("compendium", GD.cur.key)
+	GD.cur.waiting = WC.Aim.Watch()
 	GD.frame:SetScript("OnUpdate", tick)
 	if GD.cur.npc then GD.frame:RegisterEvent("NAME_PLATE_UNIT_ADDED") end
 	GD.step()

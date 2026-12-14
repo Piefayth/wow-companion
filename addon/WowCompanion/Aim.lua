@@ -4,6 +4,7 @@
 -- saying "Stop aiming" and its let-go dropped the other's aim; three pairs of words for one act).
 --   WC.Aim.Set(owner, key, points, label)   points { { map, x, y, label?, color? }, ... } (x, y
 --       0-100): the arrow at the first (the caller puts the nearest first), only standing spots and explicit coordinates pinned
+--       Returns accepted, deferred, pins-only or rejected. Only a successful provider owns a new target.
 --       A point may carry world={c,x,y}, z, ze (yards), a dataset-bound polygon
 --       (dataset,a,p), or surfaces (alternative world observations), and radius
 --       (verified arrival distance on that surface, yards). Only pins use map percentages.
@@ -24,61 +25,58 @@ local LAYER = "aim"
 local told, restore = WC.Kept("Aim/listeners"), WC.Kept("Aim/restore")
 WC.Aim = WC.Aim or {}
 
-local function draw(points)
-	local nav, pins = WC.Use("nav"), WC.Use("pins")
-	local first = points and points[1]
-	if first then
-		local function mark()
-			if not (pins and pins.set) then return end
-			local marks = {}
-			for _,p in ipairs(points) do
-				if not p.locationKind or p.locationKind=="spot" then marks[#marks+1]=p end
-			end
-			if #marks>0 then pins.set(LAYER,marks) elseif pins.clear then pins.clear(LAYER) end
-		end
-		if not (nav and nav.aim) then return mark() end
-		-- Incomplete saved spots can predate publication of the journal.
-		-- A new selection cancels the pending lookup, even for the same NPC.
-		local target = WowCompanionAimDB.target
-		local function direct()
-			if WowCompanionAimDB.target ~= target then return true end
-			if (first.npc or first.object) and (not first.locationKind or first.locationKind=="spot")
-				and not (first.surfaces or first.world or first.z or first.p or first.observation)
-				and nav.spotApproach then
-				local named = target and target.key == (first.npc and "npc:"..first.npc or "object:"..first.object)
-				local surfaces, visits, centre = nav.spotApproach(first, named)
-				if surfaces == false then return false,visits end
-				first.surfaces, first.visits = surfaces, visits
-				if centre then
-					first.x, first.y, first.radius = centre.x, centre.y, centre.radius
-					first.locationKind = "spot"
-				end
-			end
-			nav.aim(first.map, first.x, first.y, first.label, first)
-			mark()
-			return true
-		end
-		if not direct() then
-			if nav.release then nav.release() end
-			if pins and pins.clear then pins.clear(LAYER) end
-			WC.Background(direct,nil,true)
-		end
-	else
-		if nav and nav.release then nav.release() end
-		if pins and pins.clear then pins.clear(LAYER) end
-	end
+local pending
+local function commit(target)
+	local was = WowCompanionAimDB.target
+	WowCompanionAimDB.target = target
+	local owner,key = target and target.owner,target and target.key
+	for _,fn in ipairs(told) do WC.Safely("aim changed",fn,owner,key,was and was.owner) end
+	return target
 end
 
-local function selectTarget(owner, key, points)
-	local was = WowCompanionAimDB.target
-	local target = owner and { owner = owner, key = key }
-	if target and not restore[owner] then target.points = points end
-	WowCompanionAimDB.target = target
-	draw(points)
-	if points or not (was and was.owner == owner and was.key == key) then
-		for _, fn in ipairs(told) do WC.Safely("aim changed", fn, owner, key, was and was.owner) end
+local function clear()
+	pending = nil
+	local nav,pins = WC.Use("nav"),WC.Use("pins")
+	if nav and nav.release then nav.release() end
+	if pins and pins.clear then pins.clear(LAYER) end
+end
+
+local function draw(target,points)
+	local nav,pins = WC.Use("nav"),WC.Use("pins")
+	local first = points[1]
+	local arrow = nav and nav.aim
+	local function direct()
+		if pending~=target then return true end
+		if arrow and nav.spotApproach and (first.npc or first.object)
+			and (not first.locationKind or first.locationKind=="spot")
+			and not (first.surfaces or first.world or first.z or first.p or first.observation) then
+			local named = target.key == (first.npc and "npc:"..first.npc or "object:"..first.object)
+			local surfaces,visits,centre = nav.spotApproach(first,named)
+			if surfaces==false then return false,visits end
+			first.surfaces,first.visits = surfaces,visits
+			if centre then
+				first.x,first.y = centre.x,centre.y
+				first.locationKind = "spot"
+			end
+		end
+		pending = nil
+		local outcome = arrow and arrow(first.map,first.x,first.y,first.label,first)
+		if arrow and outcome~="accepted" and outcome~="deferred" then return true,"rejected" end
+		local marks = {}
+		for _,p in ipairs(points) do
+			if not p.locationKind or p.locationKind=="spot" then marks[#marks+1]=p end
+		end
+		local marked = pins and pins.set and #marks>0 and pins.set(LAYER,marks)
+		if not arrow and not marked then return true,"rejected" end
+		if not marked and pins and pins.clear then pins.clear(LAYER) end
+		commit(target)
+		return true,outcome or "pins-only"
 	end
-	return target
+	pending = target
+	local done,status = direct()
+	if done then return status end
+	WC.Background(direct,nil,true)
+	return "deferred"
 end
 
 function WC.Aim.RestoreWith(owner, fn) restore[owner] = fn end
@@ -88,7 +86,9 @@ function login:Enable()
 		local t = WowCompanionAimDB.target
 		if not t then return end
 		if restore[t.owner] then restore[t.owner](t.key)
-		elseif t.points then draw(t.points)
+		elseif t.points then
+			WowCompanionAimDB.target = nil
+			draw(t,t.points)
 		else WC.Aim.Release() end
 	end)
 end
@@ -98,6 +98,7 @@ function WC.Aim.Can() return WC.Has("nav", "aim") or WC.Has("pins", "set") end
 -- A page can offer Guide only when this coordinate can be drawn.
 function WC.Aim.Guide(owner, spot, words)
 	if not (spot and spot.map and spot.x and spot.y and WC.Aim.Can()) then return end
+	if spot.locationKind and spot.locationKind~="spot" and not WC.Has("nav","aim") then return end
 	return { words = words or "Guide me", fn = function()
 		local key = spot.stop or table.concat({ spot.map, spot.x, spot.y, spot.entity or "", spot.npc or "",
 			spot.object or "", spot.service or "" }, ":")
@@ -121,7 +122,7 @@ function WC.Aim.Arrived(owner, key)
 end
 
 function WC.Aim.Set(owner, key, points, label)
-	if not (points and points[1]) then return end
+	if not (points and points[1]) then return "rejected" end
 	local pins = {}
 	for i, p in ipairs(points) do
 		local point = {}
@@ -130,17 +131,25 @@ function WC.Aim.Set(owner, key, points, label)
 			or point.locationKind=="reference" and "Reference baseline (unverified) · " .. (label or "") or label)
 		pins[i] = point
 	end
-	selectTarget(owner, key, pins)
+	return draw({owner=owner,key=key,points=not restore[owner] and pins or nil},pins)
+end
+
+-- Pending route estimates must leave the previous destination intact.
+function WC.Aim.Watch()
+	local target,request = WowCompanionAimDB.target,pending
+	return function() return WowCompanionAimDB.target==target and pending==request end
 end
 
 function WC.Aim.Hold(owner, key)
-	local target = selectTarget(owner, key)
+	clear()
+	local target = commit({owner=owner,key=key})
 	return function() return WowCompanionAimDB.target == target end
 end
 
 function WC.Aim.Release(owner)
 	local t = WowCompanionAimDB and WowCompanionAimDB.target
-	if t and (not owner or t.owner == owner) then selectTarget(nil) end
+	if pending and (not owner or pending.owner==owner) then pending=nil end
+	if t and (not owner or t.owner == owner) then clear(); commit(nil) end
 end
 
 function WC.Aim.Crown(owner, key, ways, centre)

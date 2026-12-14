@@ -111,10 +111,10 @@ assert(fit and cmds["Unwalked"],"local commands missing")
 fit(); assert(not ent.camera,"fit did not return to framed selection")
 local heat=u.heat
 u.mapHeat.scripts.OnClick(u.mapHeat); assert(u.heat~=heat,"local heat button did not toggle")
--- This fixture has a map-pin provider; with neither pins nor navigation the guide is intentionally absent.
+-- Unwalked ground is a search target. Only the arrow can guide there.
 local oldHas,oldUse=WC.Has,WC.Use
-WC.Has=function(cap,method) return cap=="pins" and (method=="set" or method=="clear") or oldHas(cap,method) end
-WC.Use=function(cap) if cap=="pins" then return {set=function() end,clear=function() end} end return oldUse(cap) end
+WC.Has=function(cap,method) return cap=="nav" and method=="aim" or oldHas(cap,method) end
+WC.Use=function(cap) if cap=="nav" then return {aim=function() return "accepted" end} end return oldUse(cap) end
 -- A loaded map with unwalked cells; guide is tested independently of asynchronous journal indexing.
 C.Ready=function() return true end
 C.Clear=function() return {} end

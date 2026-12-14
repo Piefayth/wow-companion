@@ -8,7 +8,7 @@ Random players, facings and aims, the arrow's one frame after each:
      aim's map's name ("" when the game names none)
   3. on a taxi: the whole arrow unseen (alpha 0), seen again after
   4. release: the arrow hidden; the next aim shows it again
-  5. an aim at a map with no place in the world: refused (nil), and the last aim let go
+  5. an aim at a map with no place in the world: rejected, preserving the last working aim
   6. the Crown: each way's bar shown, as long and coloured as its warmth, hollow and bronze where unknown,
      notched where notched, none where the way holds no ground, turned to its bearing against the facing;
      the done mark only with "done"; a new aim or a release clears it; unseen with no place; refused with
@@ -202,7 +202,8 @@ def load_guide(lua):
         lua.execute(open(os.path.join(hc, module + ".lua"), "rb").read())
     lua.execute("""
         local s=HarvestChecklist.BookStore
-        s.places["3331:1454"]={spots={{x=454,y=556,direct=true}},areas={}}
+        GUIDE_SITE={spots={{x=454,y=556,direct=true}},areas={}}
+        s.places["3331:1454"]=GUIDE_SITE
         s.surfaces=function() return SURFACES end
         s.visits=function() end
     """)
@@ -490,7 +491,7 @@ def floors():
             assert(T.Arrived(legs,walk.endpoint) and not T.Arrived(legs,roof))
             return legs
         end
-        local explicit = {a=1832,p=5223,dataset=dataset}
+        local explicit = {c=1,x=x,y=y,a=1832,p=5223,dataset=dataset}
         local starts = {{x+30,y,5454},{x,y-30,4964},{x-30,y,3693},{x,y+30,5401},
                         {1670.7000732422,-4436.8999023438,1891}}
         for _,s in ipairs(starts) do
@@ -500,7 +501,9 @@ def floors():
             local a = check(start,{z=6},5223)
             local b = check(start,{z=16.35},5350)
             check(start,{surfaces={explicit}},5223)
-            check(start,{surfaces={explicit,{z=16.35}}},a.seconds < b.seconds and 5223 or 5350)
+            local missing,why=route(start,{surfaces={{z=17}}})
+            assert(not missing and why==T.UNKNOWN_FLOOR)
+            check(start,{surfaces={explicit,{c=1,x=x,y=y,z=16.35}}},a.seconds < b.seconds and 5223 or 5350)
         end
         local other,problem = T.Locate(1,1656.9699707031,-4425.3837890625)
         assert(not other and problem == "floors", tostring(other and other.p or problem))
@@ -519,10 +522,13 @@ def floors():
         local height = 46.22
         Harvest={Height=function(done) done(height,.01) return true end}
         local point = {map=1454,x=45.4,y=55.6,npc=3331,service="merchant"}
-        WC.Aim.Set("test",3331,{point},"Kareth")
-        assert(not WC.Arrow.At() and WC.Aim.Holds("test",3331))
+        assert(WC.Aim.Set("test",3331,{point},"Kareth")=="rejected")
+        assert(not WC.Arrow.At() and not WC.Aim.Holds("test",3331))
         Maps[1454]={cont=1,north0=x+556,west0=y+454,name="Orgrimmar"}
         ARROW_FRAME:OnEvent("ZONE_CHANGED_NEW_AREA")
+        assert(WC.Aim.Set("test",3331,{point},"Kareth")=="accepted")
+        assert(WC.Aim.Set("next",1,{{map=999,x=1,y=2}})=="rejected")
+        assert(WC.Aim.Holds("test",3331))
         frame()
         local aim,mode = WC.Arrow.Display()
         assert(mode == T.UNKNOWN_FLOOR and not WC.Arrow.At() and not WC.Aim.Arrived("test",3331),mode)
@@ -1057,7 +1063,7 @@ def main():
         local secret = setmetatable({secret=true}, {__index=function() error("secret read") end})
         local world = C_Map.GetWorldPosFromMapPos
         C_Map.GetWorldPosFromMapPos = function() return 1, secret end
-        assert(not PROVIDED.aim(1440, 50, 50, "unreadable"))
+        assert(PROVIDED.aim(1440, 50, 50, "unreadable")=="rejected")
         C_Map.GetWorldPosFromMapPos = world
         assert(PROVIDED.aim(1440, 50, 50, "test"))
         Player.north, Player.speed, Player.run = secret, secret, secret
@@ -1074,10 +1080,11 @@ def main():
         x, y = rng.uniform(0, 100), rng.uniform(0, 100)
         text = "place %d" % case
         if rng.random() < 0.03:
-            if impl.aim(999, x, y, text) is not None or frame.shown:
-                problems.append("5 case %d: an aim at a map with no place: answered %s, shown %s" % (case, impl.aim(999, x, y, text), frame.shown))
+            before = frame.shown, label.text
+            assert impl.aim(999, x, y, text) == "rejected"
+            assert (frame.shown, label.text) == before
             continue
-        if not impl.aim(map_, x, y, text) or not frame.shown or label.text != text:
+        if impl.aim(map_, x, y, text) != "accepted" or not frame.shown or label.text != text:
             problems.append("1 case %d: aimed, the arrow %s with words %r" % (case, frame.shown, label.text))
             break
         P = G.Player
@@ -1926,7 +1933,7 @@ def recovery_and_paint():
                 travel = function() return 10 end,
                 aim = function(map, x, y, label, point)
                     AIMS[#AIMS+1] = {map=map, x=x, y=y, label=label, point=point}
-                    return true
+                    return "accepted"
                 end,
             },
             itemSource = {npc=function(id)

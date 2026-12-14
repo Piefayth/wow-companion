@@ -36,6 +36,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import eglink  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from compendium_index import indexed
 from pack_publish import claims_chunks, publish_pack  # noqa: E402
 import gamedata  # noqa: E402
 
@@ -964,7 +965,7 @@ def write(pack):
     sizes = {}
     publish_pack(OUT, "Compendium_EGLink", "Efficient Games' data",
                  "What EG Link players recorded on World of Warcraft: Forever (vendors, trainers, quest givers, creatures, loot counts, flight masters), for the Compendium. Data from Efficient Games (https://efficient.games), CC BY 4.0.",
-                 claims_chunks("CompendiumEGLink", metadata, recs, PER_FILE, sizes),
+                 indexed(claims_chunks("CompendiumEGLink", metadata, recs, PER_FILE, sizes), "CompendiumEGLink", recs),
                  author="data: Efficient Games (CC BY 4.0); packed by WoW Companion")
     return recs, sizes
 

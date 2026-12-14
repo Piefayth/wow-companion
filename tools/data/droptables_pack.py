@@ -32,6 +32,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fetch  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from compendium_index import indexed
 from pack_publish import claims_chunks, publish_pack  # noqa: E402
 
 REPO = "valcheffnet/DropTables"
@@ -164,7 +165,7 @@ def write(shared, mobs, index):
     sizes = {}
     publish_pack(OUT, "Compendium_DropTables", "Forever Drop Tables' data",
                  "What Forever Drop Tables' players' corpses held on World of Warcraft: Forever (drops, coin, skinning, where they were killed), for the Compendium. Data from Forever Drop Tables contributors (https://github.com/valcheffnet/DropTables), CC BY-SA 4.0.",
-                 claims_chunks("CompendiumDropTables", metadata, recs, PER_FILE, sizes),
+                 indexed(claims_chunks("CompendiumDropTables", metadata, recs, PER_FILE, sizes), "CompendiumDropTables", recs),
                  author="data: Forever Drop Tables contributors (CC BY-SA 4.0); packed by WoW Companion", licence=lic)
     return sizes
 

@@ -64,6 +64,20 @@ function WC.YardsTo(map, x, y)
 	return WC.YardsBetween(c, a, b, nav.here())
 end
 
+function LV.LocationLabel(kind)
+	if kind=="reference" then return "Reference baseline (unverified)" end
+	if kind=="area" then return "Search area" end
+end
+
+function LV.Distance(spot)
+	if not spot then return end
+	local label = LV.LocationLabel(spot.locationKind)
+	local yd = spot.yards or WC.YardsTo(spot.map,spot.x,spot.y)
+	local words = yd and WC.Style.Yards(math.floor(yd + 0.5))
+	if label and words then return label.." · "..words end
+	return label or words
+end
+
 -- a quest's name: the game's, else the Compendium's (it asks the game for it, and meanwhile has the
 -- title other players' games were sent); with no Compendium, the game asked once. "Quest n" only while
 -- nobody has one (R16 brd-3: "Quest 3981" to the panel's last frame while the Compendium named it: the
@@ -470,19 +484,17 @@ function LV.Read(spec)
 	end
 
 	if kind == "distance" then
-		local map, x, y = spec.map, spec.x, spec.y
-		local name, distance = label
+		local spot,name = spec,label
 		local address = type(spec.target) == "string" and WC.Pages.Parse(spec.target)
-		local kind = address and address.kind == "thing" and address.sub
+		local sub = address and address.kind == "thing" and address.sub
 		local target = address and tonumber(address.arg)
-		if not map and target and (kind == "npc" or kind == "object") and WC.Has("itemSource", kind) then
-			local info = WC.Use("itemSource")[kind](target)
-			local spot = info and info.spawns and info.spawns[1]
-			if spot then map, x, y, distance = spot.map, spot.x, spot.y, spot.yards end
+		if not spec.map and target and (sub == "npc" or sub == "object") and WC.Has("itemSource", sub) then
+			local info = WC.Use("itemSource")[sub](target)
 			name = name or (info and info.name)
+			if info and info.pending then return {label=name or "Distance",value="Finding location",pending=true} end
+			spot = info and info.spawns and info.spawns[1]
 		end
-		local yd = distance or WC.YardsTo(map, x, y)
-		return { label = name or "Distance", value = yd and S.Yards(math.floor(yd + 0.5)) or "Distance unavailable" }
+		return { label = name or "Distance", value = LV.Distance(spot) or "Distance unavailable" }
 	end
 
 	if kind == "zone" then

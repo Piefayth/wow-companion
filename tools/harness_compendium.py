@@ -756,7 +756,17 @@ def setup(seed, plant=False, claims=False, chunks=None, packs=False, closed=0, h
     lua.execute("if WALK then for k, v in pairs(WALK) do HarvestChecklist.Sources[k] = v end end")
     if not headless:
         lua.execute(BUILD)
+    if claims:
+        for name in ("CompendiumEGLink", "CompendiumDropTables"):
+            reindex(lua, name)
     return lua, hidden
+
+
+def reindex(lua, name):
+    from data.compendium_index import project
+    pack = lua.globals()[name]
+    rows = {k: dict(pack[k].items()) for k in ("npc", "object", "quest", "mob", "item", "vendor", "trainer", "loot") if pack[k]}
+    pack.index = lua.table_from(project(name, rows), recursive=True)
 
 
 # Other players' records, as the data addon Compendium_EGLink holds them (tools/data/eglink_pack.py's

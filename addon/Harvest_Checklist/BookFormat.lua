@@ -56,12 +56,16 @@ function Fmt.itemName(id)
 	local colour = ITEM_QUALITY_COLORS[R.ItemQuality(id) or 1]
 	return colour and (colour.hex .. name .. "|r") or name
 end
+function Fmt.referenceName(kind,id)
+	local name = C.Claims.BaselineName(kind,id)
+	if name then return name.." · "..C.Claims.REFERENCE end
+end
 function Fmt.questTitle(q)
 	local title = R.QuestTitle(q)
 	if title then return title end
 	askedQuests[q] = true
 	R.LoadQuest(q)
-	return C.Claims.PackedName("quest", q) or C.Claims.BaselineName("quest", q)
+	return C.Claims.PackedName("quest", q) or Fmt.referenceName("quest",q)
 end
 
 Fmt.me = Src.CharacterID
@@ -88,12 +92,12 @@ function Fmt.best(e)
 end
 function Fmt.nameOf(e, what)
 	if e.npc then
-		return C.NpcLabel(e.npc,e.claims) or C.Claims.BaselineName("npc", e.npc) or "Creature "..e.npc
+		return C.NpcLabel(e.npc,e.claims) or Fmt.referenceName("npc",e.npc) or "Creature "..e.npc
 	end
 	if what and Fmt.SERVICE[what] then return Fmt.SERVICE[what] end
 	-- the object's own name as other players' games gave it (EG Link's object cache): the game's word
 	if e.claims and e.claims.name then return e.claims.name end
-	local name = C.Claims.BaselineName("object", e.object)
+	local name = Fmt.referenceName("object",e.object)
 	if name then return name end
 	local services = B.Services(e)
 	if services[1] then return Fmt.SERVICE[services[1]] or "Service" end
@@ -176,7 +180,7 @@ function Fmt.whereWords(placed, x, y, whole, mapped)
 				or ("within %s"):format(Fmt.yards(far))
 		end
 		return whole and ("%d-%d yd away%s"):format(math.floor(near + 0.5), math.floor(far + 0.5), mapped and ", in the shaded area" or "")
-			or ("%d-%d yd"):format(math.floor(near + 0.5), math.floor(far + 0.5))
+			or ("Search area · %d-%d yd"):format(math.floor(near + 0.5), math.floor(far + 0.5))
 	elseif k == "roams" then
 		if not near then return whole and "Roams" or "roams" end
 		return whole and ("Roams   %s"):format(Fmt.yards(near)) or ("roams, %s"):format(Fmt.yards(near))

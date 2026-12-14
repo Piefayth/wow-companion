@@ -547,6 +547,9 @@ assert(area.fused and area.drawn==area.fused.outline and #area.marks==0)
         lua.execute("""
 local C,map=HarvestChecklist,1454
 local S,T=C.BookStore,C.Places
+C.Read()
+for i=1,200 do TICK(.05,true); if C.Ready() then break end end
+assert(C.Ready())
 local f=T.Facts()
 C.Facts=function() return f end
 C.Game.PlayerMap=function() return map end

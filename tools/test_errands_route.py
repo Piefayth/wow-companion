@@ -499,9 +499,9 @@ def destinations():
     WC.Aim={
         RestoreWith=function() end, Can=function() return true end, Holds=function() return false end,
         Arrived=function(owner,id) return owner=="errands" and id==HERE end,
-        Hold=function() local token={} held=token return function() return token==held end end,
+        Watch=function() local token=held return function() return token==held end end,
         Release=function() held=nil end,
-        Set=function(_,id,pins) AIMED=id PINS=pins held=nil end,
+        Set=function(_,id,pins) AIMED=id PINS=pins held={} return "accepted" end,
     }
     E.Where=function(e) return e.at or e.place end
     E.Routed=function() return true end

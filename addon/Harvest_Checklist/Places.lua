@@ -85,8 +85,7 @@ function T.Facts()
 		when = {},     -- "npc:id" | "object:id" | "ware:npc:item" -> the holidays on at every sighting of it
 		               -- whose holidays are known (their intersection, { [eventID] = true }), false when
 		               -- some known sighting had none of them in common (T.When)
-		seenAt = {},   -- "npc:id" | "object:id" -> map -> { x, y, n, by = { [square] = { index, ... } }, has }:
-		               -- where the player stood at each sighting of it (T.When's chances outside its holidays)
+		seenAt = {},   -- bounded sighting pages for holiday comparisons
 		reads = {},    -- npc -> { holidays, ... }: the holidays on at each read of its shop whole (an index in
 		               -- holidays; T.When's for a ware)
 		touched = {},  -- npc -> a count of its edges folded (T.Occupancy's answer made again when it grew)
@@ -388,28 +387,52 @@ local function keysOf(rec)
 	local keys = SEEN[rec.kind]
 	return keys and keys(rec)
 end
--- where the player stood at a sighting of key (once a place: thousandths to the place's own digits)
-local function seenAt(f, key, rec)
-	if key:sub(1, 5) == "ware:" or not (rec.map and rec.x and rec.y) then return end
-	local maps = f.seenAt[key] or {}
-	f.seenAt[key] = maps
-	local at = maps[rec.map]
-	if not at then
-		at = { x = {}, y = {}, by = {}, has = {} }
-		maps[rec.map] = at
+-- Split on successive digits of the exact recorded coordinate. A leaf
+-- owns at most 32 points, even when every sighting is in one map square.
+local function insertSight(pages,key,at,q,x,y)
+	if at.children then
+		local digit = math.floor(q/at.scale)%32
+		local child = key..":"..digit
+		if not at.children[digit] then
+			at.children[digit] = true
+			pages[child] = {scale=at.scale*32}
+		end
+		return insertSight(pages,child,pages[child],q,x,y)
 	end
-	-- the place as one number (thousandths to three decimals: under 2^21 each way), never a string a
-	-- place (a string and its slot for every point a thing was seen from, 2026-12-05)
-	local q = math.floor(rec.x * 1000 + 0.5) * 4194304 + math.floor(rec.y * 1000 + 0.5)
+	if not at.has then at.has,at.x,at.y,at.by = {},{},{},{} end
 	if at.has[q] then return false end
-	at.has[q] = true
-	local i = #at.x + 1
-	at.x[i], at.y[i] = rec.x, rec.y
-	local b = square(math.floor(rec.x / PATH_BUCKET), math.floor(rec.y / PATH_BUCKET))
+	if #at.x==32 then
+		local old,xs,ys = at.has,at.x,at.y
+		at.has,at.x,at.y,at.by,at.children = nil,nil,nil,nil,{}
+		for value,i in pairs(old) do insertSight(pages,key,at,value,xs[i],ys[i]) end
+		return insertSight(pages,key,at,q,x,y)
+	end
+	local i = #at.x+1
+	at.has[q],at.x[i],at.y[i] = i,x,y
+	local b = square(math.floor(x/PATH_BUCKET),math.floor(y/PATH_BUCKET))
 	local list = at.by[b] or {}
-	at.by[b] = list
-	list[#list + 1] = i
+	at.by[b],list[#list+1] = list,i
 	return true
+end
+local function seenAt(f,key,rec)
+	if key:sub(1,5)=="ware:" or not (rec.map and rec.x and rec.y) then return end
+	local pages = f.seenAt
+	local root = pages[key]
+	if not root then
+		root = {map=rec.map,scale=1}
+		pages[key] = root
+	end
+	local at = root
+	if root.map~=rec.map then
+		local address = key..":"..rec.map
+		at = pages[address]
+		if not at then
+			at = {map=rec.map,scale=1,following=root.following}
+			root.following,pages[address] = address,at
+		end
+	end
+	local q = math.floor(rec.x*1000+0.5)*4194304+math.floor(rec.y*1000+0.5)
+	return insertSight(f.seenAt,key..":"..rec.map,at,q,rec.x,rec.y)
 end
 local function seenWhen(f, rec, events)
 	local keys = keysOf(rec)
@@ -504,10 +527,17 @@ local function chance(f, key, set)
 		c = { set = set }
 		derived(f).chance[key] = c
 	end
-	for map, at in pairs(f.seenAt[key] or {}) do
+	local function visit(map,address,at)
+		if at.children then
+			for digit in pairs(at.children) do
+				local child = address..":"..digit
+				if visit(map,child,f.seenAt[child]) then return true end
+			end
+			return
+		end
 		local P, m = f.paths[map], sizeOf(map)
-		local done = c[map] or { pos = 0, pts = 0 }
-		c[map] = done
+		local done = c[address] or { pos = 0, pts = 0 }
+		c[address] = done
 		if P and m and (done.pos < #at.x or done.pts < P.n) then
 			local pos, pts = done.pos, done.pts
 			local away = {} -- holidays (an index in f.holidays) -> whether none of set is among them
@@ -550,6 +580,11 @@ local function chance(f, key, set)
 			end
 			done.pos, done.pts = #at.x, P.n
 		end
+	end
+	local at = f.seenAt[key]
+	while at do
+		if visit(at.map,key..":"..at.map,at) then return true end
+		at = at.following and f.seenAt[at.following]
 	end
 	return false
 end

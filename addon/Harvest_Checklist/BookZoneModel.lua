@@ -318,7 +318,7 @@ function Zone.questSections(q,block)
 	-- the creatures whose tooltips named it
 	rows = {}
 	for npc in pairs(Q and Q.creatures or {}) do
-		local e = Store.catalogue.npcs[npc]
+		local e = Store.entry("npc",npc)
 		if e then
 			local here = pmap and e.maps[pmap]
 			rows[#rows + 1] = P.thingRow(e, here and pmap or nil, here and true or false, px, py)
@@ -651,8 +651,11 @@ function Zone.travelOn(map)
 			end
 		end
 	end
-	for _, r in ipairs(mine) do
-		leg(r.kind, r.from.node and nodes[r.from.node] or r.from, r.to, r)
+	for i=0,math.ceil((mine.count or 0)/B.TRAVEL_PAGE)-1 do
+		C.Checkpoint.Pace()
+		for _,r in ipairs(b.travel[who..":"..i]) do
+			leg(r.kind, r.from.node and nodes[r.from.node] or r.from, r.to, r)
+		end
 	end
 	if mine.bound then leg("bound", nil, mine.bound, mine.bound) end
 	return result

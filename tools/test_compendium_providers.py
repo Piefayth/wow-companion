@@ -25,6 +25,9 @@ def quest_evidence():
         assert(q.givers[1].id==255 and q.givers[1].reference and not q.givers[1].spot)
         assert(q.givers[1].name:find(C.Claims.REFERENCE,1,true))
         assert(not q.starts.spots[1] and q.turnins[1].id==255 and q.turnins[1].claimed)
+        assert(q.ends.pending)
+        C.Read()
+        for i=1,100 do TICK(.05,true); if C.Ready() then break end end
         S.sliceEnd=math.huge
         S.solve()
         q=quest(16)
@@ -160,7 +163,12 @@ def main():
             if item.item == 11816 then drops = item.drops end
         end
         assert(drops and drops > 0 and group.windows >= drops)
+        local cold = PROVIDED.compendium.thing("npc",9033)
+        assert(cold.pending and cold.kills==nil and cold.corpses==nil)
+        HarvestChecklist.Read()
+        for i=1,200 do TICK(.05,true); if HarvestChecklist.Ready() then break end end
         local npc = PROVIDED.compendium.thing("npc", 9033)
+        assert(npc.kills==0 and npc.corpses==0)
         local same
         for _, r in ipairs(npc.drops) do
             if r.item == 11816 and r.group then same = r.drops == drops and r.of == group.windows end
@@ -254,7 +262,7 @@ def main():
         add({kind="jump",from=MAP,fx=100,fy=200,map=MAP,x=300,y=400,spell=8690,ago=1,load=2}, 103)
         add({kind="bound",map=MAP,x=310,y=410,src="npc",id=9}, 104)
         add({kind="ride",inst=1,rows={{t=11,x=5,y=7},{t=2,x=10,y=12}}}, 105)
-        assert(b.travel.c1[#b.travel.c1].seconds == 9)
+        assert(b.travel.c1.count==3 and b.travel["c1:0"][3].seconds==9)
         WC.Travel = { Data = { transports = { [293] = { stops = {
             {c=0,x=-20,y=-30,wait=60}, {c=0,x=-120,y=-180,wait=45}
         } } } } }
@@ -283,20 +291,26 @@ def main():
         error("missing transport stops on the zone map")
     """)
     # Run the MCP helper against the provider's actual candidates, retaining the chosen floor.
+    lua,_=setup(17, chunks=[])
     helper = Path(__file__).resolve().parents[1] / "src/mcp/live/place.lua"
     lua.execute("local a = {}\n" + helper.read_text(encoding="utf-8") + """
         local c=HarvestChecklist
         local fx,s=c.BookIndex,c.BookStore
+        c.Read()
+        for i=1,200 do TICK(.05,true); if s.known() then break end end
+        assert(s.known())
         local giver,taker=c.Book.blank(99001),c.Book.blank(99002)
         giver.maps[MAP],taker.maps[MAP]=1,1
         giver.offers[99003]={other="offer"}
         taker.offers[99003]={other="ready"}
         s.book.npcs[99001],s.book.npcs[99002]=giver,taker
-        fx.byQuest[99003]={s.entry("npc",99002),s.entry("npc",99001)}
+        fx.project(fx.personal,taker)
+        fx.project(fx.personal,giver)
         local f=c.Facts()
         for _,id in ipairs({99001,99002}) do
-            c.Places.Add(f,{kind="vendor",npc=id,map=MAP,x=id-98900,y=250},50,1)
-            s.placeOf(s.catalogue.npcs[id],MAP)
+            c.Places.Add(f,{kind="interaction",src="npc",id=id,what="merchant",map=MAP,art=2169,
+                x=300,y=600,inst=c.Game.MapOrigin(MAP),north=60,west=30,z=id-98984,ze=.1},50,1)
+            s.placeOf(s.entry("npc",id),MAP)
         end
         s.sliceEnd=math.huge
         s.solve()
@@ -306,19 +320,21 @@ def main():
         local api=PROVIDED.compendium
         local use=WC.Use
         WC.Use=function(k) if k=="compendium" then return api end return use(k) end
-        local thing=api.thing
-        api.thing=function() return q end
-        q.starts.spots[1].surfaces={{z=17}}
+        c.Game.OnQuest=function() end
+        local p,v=resolve("quest:99003")
+        assert(not p and v.locationKind=="role_unknown" and v.starts and v.ends)
+        assert(not WC.Pages.Row("quest:99003").spot)
         for _,role in ipairs({"starts","ends"}) do
             a.role=role
             local p,v=resolve("quest:99003")
-            assert(p==q[role].spots[1] and v.role==role and v.locationKind=="spot",role)
-            if role=="starts" then assert(p.surfaces[1].z==17) end
+            assert(p and p.id==q[role].spots[1].id and v.role==role and v.locationKind=="spot",role)
+            local floor=assert(p.surfaces[1])
+            assert(floor.x and floor.y and floor.c and floor.z==p.id-98984)
+            a.role=nil
+            c.Game.OnQuest=function() return role=="ends" end
+            assert(resolve("quest:99003").id==p.id and WC.Pages.Row("quest:99003").spot.id==p.id)
         end
-        q.inLog=true
-        a.role=nil
-        assert(resolve("quest:99003")==q.ends.spots[1])
-        api.thing,WC.Use=thing,use
+        WC.Use=use
     """)
     import contextlib
     import io

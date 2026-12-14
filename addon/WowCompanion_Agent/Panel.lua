@@ -1252,6 +1252,7 @@ local function present(slot, keep)
 		end)
 	elseif ui then
 		ui.motion:Reset()
+		ui.list:Reset()
 		ui.scroll:SetVerticalScroll(0)
 	end
 	cancelHold()

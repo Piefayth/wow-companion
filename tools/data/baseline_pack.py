@@ -1,5 +1,7 @@
-"""Pack bare reference facts from the pinned, unpacked Forever release. No Lua execution."""
+"""Pack bare reference facts from the pinned, unpacked Forever release. Only local Book code runs."""
 import argparse
+from hashlib import sha256
+import sys
 import base64
 from collections import defaultdict
 from io import BytesIO
@@ -10,6 +12,9 @@ import tempfile
 import zlib
 
 ADDON = Path(__file__).resolve().parents[2] / "addon"
+sys.path.insert(0, str(ADDON.parent / "tools"))
+from data.compendium_index import chunk
+
 OUT = ADDON / "Compendium_Baseline"
 SOURCE = Path(tempfile.gettempdir()) / "tier3-baseline/QuestieDB-Forever/QuestieDB"
 VERSION = "1.1.14"
@@ -202,10 +207,13 @@ def pack(source):
             if any(fields):
                 yield key, *fields
 
+    reduced = {}
     def emit(kind, records):
+        reduced[kind] = {}
         lines = [f"local d = CompendiumBaseline.{kind}\n"]
         for key, *fields in sorted(records):
             value = "\t".join("" if x is None else str(x) for x in fields)
+            reduced[kind][key] = value
             value = value.replace("\\", "\\\\").replace('"', '\\"')
             lines.append(f'd[{key}]="{value}"\n')
         write(f"Data_{kind}.lua", "".join(lines))
@@ -226,6 +234,9 @@ def pack(source):
 }}
 local d = CompendiumBaseline.instance
 ''' + "".join(f'd[{key}]="{name}"\n' for key, name in sorted(instances.items())))
+    body = chunk("CompendiumBaseline", reduced)
+    index = "Data_Index_" + sha256(body.encode()).hexdigest()[:16] + ".lua"
+    write(index, body)
     write("Compendium_Baseline.toc", f"""## Interface: 16001
 ## Title: Compendium: Classic/Forever baseline
 ## Notes: Unverified Classic/Forever reference baseline (quests, NPCs, objects, items) used strictly as a Tier 3 fallback when your play and Forever player records lack a fact. Structured facts derived from QuestieDB-Forever v{VERSION} (GPL-3.0).
@@ -237,6 +248,7 @@ Data_quest.lua
 Data_npc.lua
 Data_object.lua
 Data_item.lua
+{index}
 """)
     write("LICENSE-DATA.txt", f"""Structured facts reduced and repacked by WoW Companion on {PACKED}.
 QuestieDB-Forever v{VERSION}, QuestieDB contributors
