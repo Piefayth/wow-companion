@@ -550,6 +550,23 @@ local function models(slot, parent)
 	draw()
 end
 
+if WC.SettingsPage and not WC.AgentsOff then
+	WC.Conversations.SettingsRows("Models", "agent_model_", 0, function(slot, key, order)
+		WC.SettingsPage.Add({
+			kind = "button", section = "Models", order = order, key = key,
+			label = function() return WC.Conversations.Label(slot) end,
+			button = function() return WC.Conversations.ModelName(WC.Conversations.Agent(slot)) end,
+			text = function()
+				local agent = WC.Conversations.Agent(slot)
+				if not agent then return "Waiting for model settings." end
+				return WC.Conversations.ModelTitle(agent) .. "\nApplies to the next request. Each engine resumes its own thread."
+			end,
+			off = function() return WC.Link.Unheard() or not WC.Conversations.Agent(slot) and "Not reported" or nil end,
+			onClick = function() models(slot) end,
+		})
+	end)
+end
+
 local function shortcuts(frame, slot, parent)
 	local list = {}
 	local c = WC.Conversations

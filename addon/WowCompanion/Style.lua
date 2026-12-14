@@ -2350,12 +2350,9 @@ end
 -- row:SetHold(hold, wait, landedAt) the hold on it and its answer (Style.Charge);
 -- row.entry what the callbacks are given. list.painted[i] is entry i's row while it is painted,
 -- list:RowOf(ident) the painted row of the entry with that identity (Style.Ident: the
--- key, then "key#2"... the same key's next rows). onChoose(entry) is the row being chosen:
--- as the cursor arrives or, with the mouse, at a click (as Blizzard's lists select; the pointer over a
--- row only lights it faintly). A left click chooses, then onOpen(entry) (a door it opens, a field's own
--- control: never a press); a right click chooses, then onMenu(entry); the second click of a double-click
--- is list.onDouble(entry). A click acts only on the entry, and the list.clickContext() and the terms
--- (entry.mouseToken), its press began on. An entry's label is a
+-- key, then "key#2"... the same key's next rows). A mouse gesture has one operation: select a thing, open it
+-- on double-click, activate a door or command, or open the row menu. Its target and terms
+-- must survive from mouse-down to dispatch. An entry's label is a
 -- label over it (never a stop, never opened or closed: the player, 2026-12-04, a group is never a row).
 local PAD, GAP, INSET = 8, 2, 12 -- the words' inset top and bottom, between the lines, from the left
 -- Reserve the full two-line name when the game can deliver it after the row is drawn.
@@ -3721,43 +3718,48 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		end
 		row:SetChosen(false)
 		row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-		local function forget(b)
-			b.downPage, b.downIdent, b.downTerms, b.downButton = nil, nil, nil, nil
+		local function forget(b) b.press = nil end
+		local function context()
+			if list.clickContext then return list.clickContext() end
+			return content
 		end
 		row:SetScript("OnMouseDown", function(b, button)
-			if list.clickContext and WC.Mouse() and b.entry and not b.inert then
-				b.downPage, b.downIdent = list.clickContext(), b.ident
-				b.downTerms, b.downButton = b.entry.mouseToken, button
-			else forget(b) end
+			forget(b)
+			local item = b.entry
+			if not WC.Mouse() or not item or item ~= list.entries[b.at] then return end
+			local dest = item.dest
+			local p = { ident = b.ident, token = item.mouseToken, to = dest and dest.to, place = dest and dest.place }
+			if item.action then p.terms = WC.Row.Terms(item, item.action, b.ident) end
+			p.page, p.subject = context()
+			p.item, p.key, p.button, p.tip, p.kind = item, item.key, button, item.tip, item.kind
+			b.press = p
 		end)
 		row:HookScript("OnHide", forget)
-		row:SetScript("OnLeave", forget)
-		row:SetScript("OnClick", function(b, button)
-			local item = b.entry
-			if not item or item ~= list.entries[b.at] then forget(b) return end
-			-- shift-clicked, its link into the chat box the player has open (WC.ChatLink)
-			if button == "LeftButton" and WC.ChatLink and WC.ChatLink(item.tip) then
-				forget(b)
-				return
+		row:HookScript("OnLeave", forget)
+		local function release(b, button, double)
+			local p, item = b.press, b.entry
+			forget(b)
+			if not p or button ~= p.button or not WC.Mouse() or not b:IsVisible() or item ~= p.item
+				or item ~= list.entries[b.at] or item.key ~= p.key or b.ident ~= p.ident
+				or item.kind ~= p.kind or item.tip ~= p.tip then return end
+			local page, subject = context()
+			local dest = item.dest
+			if page ~= p.page or subject ~= p.subject or p.token ~= item.mouseToken
+				or p.to ~= (dest and dest.to) or p.place ~= (dest and dest.place) then return end
+			if item.action or p.terms then
+				if not item.action or not WC.Row.Same(p.terms, WC.Row.Terms(item, item.action, b.ident)) then return end
 			end
-			if list.clickContext and WC.Mouse() then
-				local same = b.downPage == list.clickContext() and b.downIdent == b.ident
-					and b.downTerms == item.mouseToken and b.downButton == button
-				forget(b)
-				if not same then return end
-			end
-			if b.inert then return end
-			onChoose(item, b)
-			if button == "RightButton" then
-				if onMenu then onMenu(item) end
-			elseif onOpen then
-				onOpen(item)
-			end
-		end)
-		-- the second click of a double-click (the game's, in place of OnClick): list.onDouble(item)
-		row:SetScript("OnDoubleClick", function(b, button)
-			if button == "LeftButton" and b.entry and list.onDouble and not (b.inert or b.dim) then list.onDouble(b.entry) end
-		end)
+			if button == "LeftButton" and WC.ChatLink and WC.ChatLink(item.tip) then return end
+			if b.inert or b.dim then return end
+			local action
+			if button == "RightButton" then action = onMenu
+			elseif double then action = list.onDouble
+			elseif item.kind == "thing" then action = onChoose
+			else action = onOpen end
+			if action then action(item, b) end
+		end
+		row:SetScript("OnClick", release)
+		row:SetScript("OnDoubleClick", function(b, button) release(b, button, true) end)
 		list.rows[#list.rows + 1] = row
 		return row
 	end
@@ -4261,6 +4263,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				nr = nr + 1
 				local row = self.rows[nr] or makeRow()
 				-- painted, and where, before it is filled: what fills it may ask whether it is in sight
+				if row.entry ~= e or row.ident ~= s.ident then row.press = nil end
 				row.entry, row.at, row.ident = e, i, s.ident
 				self.painted[i] = row
 				if self.fill then self.fill(row, e, i) end

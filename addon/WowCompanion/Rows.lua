@@ -1,21 +1,6 @@
--- Settings rows for standalone WowCompanionSettings (dictation-only installs
--- and Options > AddOns): each row is one SmartNavigation stop; while the cursor
--- is on it, d-pad left and right change its value. Inside WowCompanionLog,
--- Settings runs on the Companion window's single-owner pad model and container-level
--- MarkIgnored hides these stops from SmartNavigation automatically.
---
---   WC.RowStop(button, step, prompt)  step(-1 | 1) changes the value (nil: a
---                                     row with nothing to step, left and right
---                                     do nothing); prompt is the legend's word
---                                     ("Adjust", "Change"); button.OnRowFocus(),
---                                     when set, runs as the cursor arrives;
---                                     button.OnRowLit(on), when set, as the
---                                     cursor or the mouse comes and goes
---   WC.RowPrompt(window)              the legend's prompt ({ key, words }) while a row in window
---                                     has the cursor, else nil
-
-local K = WC.Kept("Rows") -- kept across this file's second run (Startup.lua's WC.Kept)
-K.rows = K.rows or {}
+-- Only a standalone Settings mount owns override bindings. The page supplies
+-- its live ordered entries and withdraws them on hide or host change.
+local K = WC.Kept("Rows")
 K.keys = K.keys or CreateFrame("Frame", "WCRowKeys", UIParent)
 
 -- Protected override owner for standalone WowCompanionSettings only: a [combat]
@@ -40,28 +25,18 @@ local function ensureOwner()
 end
 WC.AfterCombat(ensureOwner)
 
-local function inCompanion(frame)
-	local log = _G.WowCompanionLog
-	if not log then return false end
-	local p = frame
-	while p do
-		if p == log then return true end
-		p = p.GetParent and p:GetParent() or nil
-	end
-	return false
-end
-
 local function focused()
-	if WC.Mouse() then return end
-	for _, row in ipairs(K.rows) do
-		if row:IsVisible() and row:IsHighlightLocked() and not inCompanion(row) then return row end
+	if WC.Mouse() or not K.mounted then return end
+	for _, entry in ipairs(K.mounted) do
+		local row = entry.frame
+		if row and row:IsVisible() and row:IsHighlightLocked() then return row end
 	end
 end
 
 local function step(dir)
 	local row = K.current
 	if row and row.rowStep and not WC.InCombat() and not InCombatLockdown() and not WC.Mouse()
-		and row:IsVisible() and row:IsHighlightLocked() and not inCompanion(row) then
+		and row == focused() then
 		row.rowStep(dir)
 	end
 end
@@ -117,11 +92,20 @@ WC.Module("Rows"):On("COMBAT_CHANGED", function(inCombat)
 	end
 end)
 
+function WC.MountRows(entries)
+	K.mounted, K.entered = entries, nil
+	light(nil)
+	bind(nil)
+end
+
 function WC.RowStop(button, rowStep, prompt)
 	button.rowStep, button.rowPrompt = rowStep, prompt
-	K.rows[#K.rows + 1] = button
 	button:HookScript("OnEnter", function(self) K.entered = self end)
 	button:HookScript("OnLeave", function(self) if K.entered == self then K.entered = nil end end)
+	button:HookScript("OnHide", function(self)
+		if K.entered == self then K.entered = nil end
+		if K.current == self then bind(nil) end
+		if K.lit == self then light(nil) end
+	end)
 	WC.MarkFocusable(button)
-	return button
 end

@@ -39,7 +39,6 @@ K.drafts = K.drafts or {}
 -- the Reload UI action on top of that conversation's panel until the reload itself clears it
 K.reload = K.reload or {}
 
-local RIM, RULE_FOOT, FOOT_TOP, ASK_H = 6, 37, 41, 28
 local CHART_LEAST = 110
 local LIVE_TICK = 0.5
 
@@ -91,7 +90,7 @@ end
 local R = WC.Row
 
 -- Forward declarations
-local draw, layout, ensureUI, pushPlace, pushAddress, popPlace, popTo, openHistory, closePanel, selectHistory, openInTab
+local draw, ensureUI, pushPlace, pushAddress, popPlace, popTo, openHistory, closePanel, selectHistory, openInTab
 
 function P.Frame()
 	return K.ui and K.ui.root or _G.WowCompanionPanel
@@ -122,7 +121,6 @@ function P.Focus()
 end
 
 openInTab = function(addr)
-	if not (addr and WC.Pages and WC.Pages.CanOpenTab and WC.Pages.CanOpenTab(addr)) then return false end
 	local slot = currentSlot()
 	local title = P.Title(slot) or "Panel"
 	local from = {
@@ -179,13 +177,7 @@ local function cancelHold() cross.Cancel() end
 ensureUI = function(frame)
 	if not frame then return nil end
 	if K.ui and K.ui.frame == frame then return K.ui end
-	if InCombatLockdown() and not _G.WowCompanionPanel then
-		WC.AfterCombat(function()
-			layout()
-			if P.IsOpen() then draw() end
-		end)
-		return nil
-	end
+	if InCombatLockdown() then return end
 
 	local ui = { frame = frame }
 	local root = _G.WowCompanionPanel
@@ -195,12 +187,8 @@ ensureUI = function(frame)
 		root = made and created or CreateFrame("Frame", "WowCompanionPanel", UIParent)
 		root:Hide()
 	end
-	root:SetFrameStrata(frame:GetFrameStrata() or "DIALOG")
-	root:SetFrameLevel((frame:GetFrameLevel() or 20) + 5)
-	if frame.GetScale and root.SetScale then root:SetScale(frame:GetScale() or 1) end
 	root:EnableMouse(false)
 	if WC.FocusArt and WC.FocusArt.Dress then WC.FocusArt.Dress(root) end
-	-- Single permanent protected 1x1 focus stop for WowCompanionPanel (matches WCWindowStop)
 	local stop = _G.WCPanelStop
 	if not stop then
 		local sm, s = pcall(CreateFrame, "Button", "WCPanelStop", root, "SecureFrameTemplate")
@@ -327,6 +315,10 @@ ensureUI = function(frame)
 			if #menu > 0 then WC.ConvMenu.Show(menu, row or panel, root) end
 		end
 	)
+	ui.list.clickContext = function() return K.nav and K.nav:Top(), currentSlot() end
+	ui.list.onDouble = function(it)
+		if it.kind == "thing" and it.ident == K.chosen then P.OnOpen(it) end
+	end
 	-- Mouse verb dock anchored to bottom of panel (targets never shift while data loads).
 	ui.verbs = WC.VerbDock(panel, owner, { wrap = true })
 	ui.dock, ui.dockButtons = ui.verbs.frame, ui.verbs.buttons
@@ -338,14 +330,6 @@ ensureUI = function(frame)
 	end)
 
 	K.ui, K.panel, K.list = ui, panel, ui.list
-	WC.KeptHook(K, "size", frame, "OnSizeChanged", function()
-		if P.IsOpen() then layout(frame); draw() end
-	end)
-	WC.KeptHook(K, "winHide", frame, "OnHide", function()
-		if not InCombatLockdown() and not frame:IsShown() and root:IsShown() then
-			root:Hide()
-		end
-	end)
 	return ui
 end
 
@@ -354,7 +338,7 @@ local function ensureNav()
 	local rec = activeRecord()
 	if not rec then K.nav = nil; return nil end
 	local rootId = rec.draft and "root:live" or rec == RELOAD_ONLY and "root:reload" or "root:" .. tostring(slotState().active)
-	if not K.nav or K.nav:Entry(1).place.id ~= rootId then
+	if not K.nav or K.nav:Entry(1).place.spec ~= rec.spec then
 		local title = (rec.spec and (rec.spec.title or rec.spec.to)) or "Panel"
 		K.nav = WC.Nav.New({ id = rootId, title = title, spec = rec.spec })
 		K.nav:Entry(1).filter = (rec.draft and rec or slotState()).view
@@ -483,112 +467,27 @@ local function hideSurfaces()
 	end
 end
 
--- Sync secure combat attributes (per-conversation panel presence, active index, and
--- panelWant) onto WowCompanionLog whenever unlocked, so WCTalkKey, L1/R1, and D-pad
--- Left/Right hide/show WowCompanionPanel cleanly during combat lockdown.
-local function syncCombatAttrs(frame)
-	frame = frame or (WC.Companion and WC.Companion.built and WC.Companion.built())
-	if not frame or InCombatLockdown() or not frame.SetAttribute then return end
-	local list = WC.Conversations and WC.Conversations.list or {}
-	local view = currentSlot()
-	local curIdx = 1
-	for i, s in ipairs(list) do
-		if s == view then curIdx = i end
-		frame:SetAttribute("convPanel" .. i, P.IsOpen(s) and true or false)
-	end
-	frame:SetAttribute("convCount", #list)
-	frame:SetAttribute("convIdx", curIdx)
-	frame:SetAttribute("panelWant", P.IsOpen(view) and true or false)
+local function selectRow(row)
+	local select = row and row.select
+	if K.selectRow and K.selectRow ~= select then K.selectRow(nil) end
+	K.selectRow = select
+	if select then select(row) end
 end
 
--- Lay out Chat transcript + spine + WowCompanionPanel over the right 45% well.
-layout = function(frame)
-	frame = frame or (WC.Companion and WC.Companion.built and WC.Companion.built())
-	if not frame then return end
-	local ui = ensureUI(frame)
-	if not ui then return end
-	local chatTab = (frame.currentTab or 1) == 1
-	local show = chatTab and P.IsOpen()
-	local mouse = WC.Mouse()
-	local cw = frame.chatWell
-	local askWell, footRule = frame.askWell, frame.footRule
-	local locked = InCombatLockdown()
+function P.Deactivate()
+	cancelHold()
+	hideSurfaces()
+	selectRow(nil)
+end
 
-	if not locked then syncCombatAttrs(frame) end
+function P.IsDraft()
+	local record = activeRecord()
+	return record and record.draft
+end
 
-	local m = _G.GamepadMode and _G.GamepadMode.FrameControlsManager
-	local wantRoot = frame:IsShown() and show
-	local showRoot = wantRoot and (ui.root:IsShown() or mouse or not m or m.isUIFocused == true)
-	if showRoot and not ui.root:IsShown() and activeRecord().draft then
-		showRoot = (mouse or WC.IsFocused(frame)) and not (WC.ConvMenu and WC.ConvMenu.Open and WC.ConvMenu.Open())
-	end
-
-	local roomW = math.max(200, (frame:GetWidth() or 760) - 2 * RIM)
-	local leftW = math.floor(roomW * S.SPLIT)
-	local seam = S.SEAM
-	local rightW = math.max(120, roomW - leftW - seam)
-	ui.width = rightW
-
-	if locked then
-		if ui.root:IsShown() ~= showRoot then
-			WC.AfterCombat(function()
-				layout()
-				if P.IsOpen() then draw() end
-			end)
-		end
-		if mouse then ui.panel:SetShown(showRoot) end
-	else
-		ui.panel:Show()
-		ui.root:SetFrameStrata(frame:GetFrameStrata() or "DIALOG")
-		ui.root:SetFrameLevel((frame:GetFrameLevel() or 20) + 5)
-		if frame.GetScale and ui.root.SetScale then ui.root:SetScale(frame:GetScale() or 1) end
-		ui.root:ClearAllPoints()
-		-- Anchor protected WowCompanionPanel directly to WowCompanionLog (never to footRule texture).
-		-- Keep anchored even while hidden so secure combat Show() opens in the exact right rect.
-		ui.root:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -RIM, -RULE_FOOT)
-		ui.root:SetPoint("BOTTOMLEFT", frame, "BOTTOMRIGHT", -(RIM + rightW), FOOT_TOP)
-		if showRoot then
-			WC.ShowPassive(ui.root)
-		elseif ui.root:IsShown() then
-			local wasPanel = not mouse and WC.IsFocused(ui.root)
-			ui.root:Hide()
-			if wasPanel and frame:IsShown() and WC.ReturnFocus and not WC.IsFocused(frame) then
-				WC.ReturnFocus(frame)
-			end
-		end
-		if frame.LeftJumpHint then
-			frame.LeftJumpHint:SetAlpha(mouse and 0 or 1)
-			frame.LeftJumpHint:ClearAllPoints()
-			frame.LeftJumpHint:SetPoint("CENTER", frame, "BOTTOM", showRoot and -math.floor((rightW + seam) / 2) or 0, WC.Window.FOOT_MID)
-		end
-	end
-
-	local visible = showRoot
-	if locked and not mouse then visible = ui.root:IsShown() end
-	-- A hidden Chat keeps its last width, not a temporary full-width layout.
-	if cw and footRule and chatTab and frame:IsShown() then
-		local inset = visible and -(rightW + seam + 6) or 0
-		cw:SetPoint("BOTTOMRIGHT", footRule, "TOPRIGHT", inset, mouse and ASK_H or 0)
-		if askWell then askWell:SetPoint("BOTTOMRIGHT", footRule, "TOPRIGHT", inset, 0) end
-		if frame.messages and frame.messages.Layout then frame.messages:Layout() end
-	end
-	if not visible then
-		ui.spineHost:Hide()
-		WC.Window.RefreshPage(frame)
-		hideSurfaces()
-		return
-	end
-
-	local spineX = RIM + leftW + seam / 2
-	ui.spineHost:SetFrameLevel(frame:GetFrameLevel() + S.OVER_SHADE)
-	ui.spine:ClearAllPoints()
-	ui.spine:SetPoint("TOP", frame, "TOPLEFT", spineX, -RULE_FOOT)
-	if footRule then
-		ui.spine:SetPoint("BOTTOM", footRule, "TOPLEFT", spineX - RIM, 0)
-	else
-		ui.spine:SetPoint("BOTTOM", frame, "BOTTOMLEFT", spineX, FOOT_TOP)
-	end
-	ui.spineHost:Show()
+local function layout(publication)
+	local frame = WC.Companion.built()
+	if frame then frame.placeRoom(publication) end
 end
 
 local function panelVerbs(built, it)
@@ -641,13 +540,6 @@ local function layDock(ui, width, built)
 	return ui.verbs.height + S.PANEL_PAD
 end
 
-local function selectRow(row)
-	local select = row and row.select
-	if K.selectRow and K.selectRow ~= select then K.selectRow(nil) end
-	K.selectRow = select
-	if select then select(row) end
-end
-
 -- The inset and scroll child change the available scroll distance together.
 -- A read-only promotion can finish the reveal. Actions must be ready now.
 local function fit(ui, top, body, publication)
@@ -679,12 +571,8 @@ draw = function(publication)
 	if not frame then return end
 	local ui = ensureUI(frame)
 	if not ui then return end
-	if not (P.IsOpen() and (frame.currentTab or 1) == 1) then
-		selectRow(nil)
-		WC.Window.RefreshPage(frame)
-		return
-	end
-	if not ui.root:IsShown() and not InCombatLockdown() then layout(frame) end
+	if not P.IsOpen() or frame.currentTab ~= 1 then return end
+	ui.record, ui.slot = activeRecord(), currentSlot()
 	local built = buildCurrent()
 	if built then built = layoutRows(built) end
 	K.built = built
@@ -711,12 +599,11 @@ draw = function(publication)
 	if mouse and K.hovered ~= nil then readAt = ui.list:Find(items, K.hovered) or chosenAt end
 	selectRow(items[readAt])
 	syncMapSelection(built)
-	WC.Window.RefreshPage(frame)
 
 	local pad = S.PANEL_PAD
 	local innerW = math.max(120, (ui.width or ui.panel:GetWidth() or 300) - 2 * pad)
 	local rawH = ui.panel:GetHeight() or 0
-	local panelH = math.max(160, rawH > 40 and rawH or ((ui.frame:GetHeight() or 520) - RULE_FOOT - FOOT_TOP))
+	local panelH = math.max(160, rawH > 40 and rawH or ui.height)
 	local y = pad
 
 	-- Both the title and the trail leave the same room for pending items and history.
@@ -957,14 +844,12 @@ closePanel = function(slot)
 	st.open = false
 	K.reload[slot] = nil
 	if slot == currentSlot() then
-		cancelHold()
-		selectRow(nil)
 		K.nav = nil
 		K.chosen = nil
 		K.hovered = nil
 		layout()
 	else
-		syncCombatAttrs()
+		WC.Window.PublishSlots(WC.Companion.built())
 	end
 end
 
@@ -1159,10 +1044,9 @@ function P.Reopen(slot)
 		K.chosen = nil
 		K.hovered = nil
 		layout()
-		draw()
 		if not WC.Mouse() then P.Focus() end
 	else
-		syncCombatAttrs()
+		WC.Window.PublishSlots(WC.Companion.built())
 	end
 end
 
@@ -1232,15 +1116,14 @@ local function panelText(ui, visit)
 end
 
 -- Transient pages share the window and its row pool, never the saved stack.
-local function present(slot, keep)
-	if InCombatLockdown() then
-		WC.AfterCombat(function() present(slot, keep) end)
-		return
-	end
-	if slot ~= currentSlot() then return syncCombatAttrs() end
-	local frame = WC.Companion and WC.Companion.built()
+local function present(slot)
+	if InCombatLockdown() then return end
+	local frame = WC.Companion.built()
+	if slot ~= currentSlot() then return WC.Window.PublishSlots(frame) end
 	local ui = K.ui
-	local scroll = keep and ui and ui.root:IsShown() and ui.scroll:GetVerticalScroll()
+	local prior, record = ui and ui.record, activeRecord()
+	local keep = prior and prior.draft and record and ui.slot == slot
+	local scroll = keep and ui.root:IsShown() and ui.scroll:GetVerticalScroll()
 	local before = {}
 	-- A fresh page starts at the top. Only follow an already scrolled
 	-- draft whose reader is at the end, never a selected action.
@@ -1257,9 +1140,8 @@ local function present(slot, keep)
 	end
 	cancelHold()
 	K.nav, K.chosen, K.hovered, K.built = nil, nil, nil, nil
-	if not frame or not frame:IsShown() or (frame.currentTab or 1) ~= 1 then return syncCombatAttrs() end
-	if not keep or not ui or not ui.root:IsShown() then layout(frame) end
-	if P.IsOpen() then draw({ first = not scroll, follow = follow }) end
+	if not frame or not frame:IsShown() or frame.currentTab ~= 1 then return WC.Window.PublishSlots(frame) end
+	layout({ first = not scroll, follow = follow })
 	ui = K.ui
 	if not ui or not ui.root:IsShown() then return end
 	panelText(ui, function(fs)
@@ -1271,13 +1153,13 @@ function P.ShowDraft(slot, spec)
 	local old = K.drafts[slot]
 	if old and old.dismissed then return end
 	K.drafts[slot] = { draft = true, spec = spec, view = old and old.view }
-	present(slot, old ~= nil)
+	present(slot)
 end
 
 function P.ClearDraft(slot)
 	if not K.drafts[slot] then return end
 	K.drafts[slot] = nil
-	present(slot, P.IsOpen(slot))
+	present(slot)
 end
 
 function P.Open(spec, slot)
@@ -1298,7 +1180,7 @@ function P.Open(spec, slot)
 	local keep = draft and not draft.dismissed
 	st.view = keep and draft.view or nil
 	st.open = true
-	present(slot, keep)
+	present(slot)
 	return ("panel opened: %s"):format(saved.title or saved.to or "Panel")
 end
 
@@ -1309,8 +1191,8 @@ function P.OnConversation(slot, previous)
 	cancelHold()
 	local ui = K.ui
 	if ui then
-		if previous then
-			local record = activeRecord(previous)
+		if previous and ui.slot == previous then
+			local record = ui.record
 			reading[previous] = record and { record = record, nav = K.nav,
 				chosen = K.chosen, y = ui.scroll:GetVerticalScroll() }
 		end
@@ -1322,33 +1204,13 @@ function P.OnConversation(slot, previous)
 	if at and at.record ~= activeRecord(slot) then at = nil end
 	K.nav, K.chosen, K.hovered = at and at.nav, at and at.chosen, nil
 	layout()
-	draw()
 	if K.ui and P.IsOpen() then
 		K.ui.scroll:UpdateScrollChildRect()
 		K.ui.scroll:SetVerticalScroll(at and at.y or 0)
 	end
 end
 
-function P.OnTab(frame, tabId)
-	if tabId ~= 1 then cancelHold() end
-	layout(frame)
-	if tabId == 1 and P.IsOpen() then draw() end
-end
-
-function P.OnWindowShow(frame)
-	layout(frame)
-	if P.IsOpen() and (frame.currentTab or 1) == 1 then draw() end
-end
-
-function P.OnFocusChanged()
-	layout()
-	if P.IsOpen() then draw() end
-end
-
-function P.PlaceRoom(frame)
-	layout(frame)
-	if P.IsOpen() and (frame.currentTab or 1) == 1 then draw() end
-end
+P.Draw = draw
 
 -- Step dispatch handler: `{ kind = "panel", ... }`
 WC.Link.Handle("panel", function(inbox)
@@ -1364,12 +1226,7 @@ end)
 WC.Link.Handle("reload", function(inbox)
 	local slot = inbox and inbox.slot or WC.Link.Current() or currentSlot()
 	K.reload[slot] = true
-	if slot == currentSlot() then
-		layout()
-		draw()
-	else
-		syncCombatAttrs()
-	end
+	present(slot)
 	return "reload in the panel"
 end)
 
@@ -1378,18 +1235,10 @@ if not K.events then
 	K.events = WC.ChildFrame("Frame", UIParent, true)
 	K.tick = 0
 end
-K.events:RegisterEvent("PLAYER_LOGIN")
 K.events:RegisterEvent("BAG_UPDATE_DELAYED")
 K.events:RegisterEvent("QUEST_LOG_UPDATE")
 K.events:RegisterEvent("PLAYER_MONEY")
-K.events:SetScript("OnEvent", function(_, event)
-	if event == "PLAYER_LOGIN" then
-		C_Timer.After(0, function()
-			layout()
-			if P.IsOpen() then draw() end
-		end)
-		return
-	end
+K.events:SetScript("OnEvent", function()
 	if P.IsOpen() and K.ui and K.ui.panel:IsVisible() then
 		draw()
 	end
@@ -1403,20 +1252,14 @@ K.events:SetScript("OnUpdate", function(_, dt)
 end)
 
 local mod = WC.Module("AgentPanel")
-mod:On("COMPANION_STATUS", function() syncCombatAttrs() end)
-mod:On("INPUT_MODE", function()
-	if WC.Mouse() then cancelHold() end
-	layout()
-	if P.IsOpen() then draw() end
-end)
 mod:On("COMBAT_CHANGED", function(inCombat)
 	if inCombat then
 		cancelHold()
 		hideSurfaces()
-	else
-		syncCombatAttrs()
+	elseif K.ui and K.ui.slot == currentSlot() and K.ui.record ~= activeRecord() then
+		return present(currentSlot())
 	end
-	if P.IsOpen() then draw() end
+	layout()
 end)
 local function refresh()
 	if P.IsOpen() and K.ui and K.ui.panel:IsVisible() then draw() end

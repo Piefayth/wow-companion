@@ -8,8 +8,6 @@
 -- only the active entry and its transient panel.
 
 local K = WC.Kept("Agent/Jobs")
-local jobs = {} -- the model's jobs (JobsModel.lua), once it is made
-
 
 -- what the window drew and predicted, in the channel's audit trail (Link.lua)
 local function wallMs() return time() * 1000 end
@@ -47,19 +45,12 @@ local function getModel()
 			else WC.Panel.ClearDraft(slot) end
 		end,
 		demand = function(running) WC.Send("STREAM_DEMAND", running) end,
-		changed = function()
-			if WC.Jobs.Refresh then WC.Jobs.Refresh() end
-			WC.Send("JOBS_CHANGED")
-		end,
+		changed = function(turn) WC.Send("JOBS_CHANGED", turn) end,
 	})
-	jobs = model.jobs
 	return model
 end
 
-
 local RANK_LIVE = { hearing = true, queued = true, running = true }
-local refresh
-WC.Jobs = WC.Jobs or {}
 -- the companion heard again, or lost: every live line redrawn (Link's Status.lua)
 WC.Module("Jobs"):On("COMPANION_HEARD", function(heard)
 	if not model then return end
@@ -105,21 +96,6 @@ local function transcriptNow()
 	local frame = WC.Companion.built()
 	return frame and frame.messages
 end
-local function rowOf(job)
-	-- a cached row is trusted only while it is live and still this job's: a released row's
-	-- font string is reused by another line (the buttons landed on Claude's text, 2026-12-04)
-	local cached = job.row
-	if cached and not cached.released and cached.job == job.id and cached.fs:IsShown() then return cached end
-	job.row = nil
-	local transcript = transcriptNow()
-	if not transcript then return end
-	-- each message line carries its job's id (Transcript.lua), saved with it
-	for i = #(transcript.rows or {}), 1, -1 do
-		local row = transcript.rows[i]
-		if row.job == job.id and row.fs:IsShown() then return row end
-	end
-end
-
 -- What a message's header says, derived from its job alone (one source of
 -- truth, so a cancel survives a reload)
 local WORDS = {
@@ -131,10 +107,7 @@ local function statusOf(job)
 	local word, grey = model:StatusOf(job)
 	return word and ("  " .. WORDS[word]) or nil, grey
 end
-local function paint(job)
-	local transcript = transcriptNow()
-	local row = rowOf(job)
-	if not (transcript and row and WC.Transcript.markRow) then return end
+local function paint(transcript, row, job)
 	local status, grey = statusOf(job)
 	if row.status ~= status or (grey and not row.greyed) then
 		row.greyed = row.greyed or grey
@@ -151,15 +124,12 @@ local function sendNow(job)
 end
 
 function WC.Jobs.Running(slot) return getModel() and model:Running(slot) or false end
-function WC.Jobs.State(id) local job = getModel() and model:Job(id) return job and job.state end
 -- the clip being heard and the run at work in a conversation (JobsModel Work)
 function WC.Jobs.Work(slot) if getModel() then return model:Work(slot) end end
 -- whole seconds since a wall-clock ms stamp (a job's `since`)
 function WC.Jobs.Age(since) return math.max(0, math.floor((wallMs() - (since or wallMs())) / 1000)) end
-function WC.Jobs.Apply(inbox) if getModel() then WC.Perf.Call("Jobs apply", model.Apply, model, inbox) end end
--- a numbered line: true to apply it, false when it is held already
-function WC.Jobs.Hold(slot, n) if getModel() then return model:Hold(slot, n) end return true end
-function WC.Jobs.Mail(jobs) if getModel() then WC.Perf.Call("Jobs mail", model.Mail, model, jobs) end end
+function WC.Jobs.Apply(inbox) getModel():Apply(inbox) end
+function WC.Jobs.Mail(jobs) getModel():Mail(jobs) end
 
 -- time passing: the model's retries and settling, in combat too
 K.ticker = K.ticker or CreateFrame("Frame")
@@ -169,7 +139,13 @@ ticker:SetScript("OnUpdate", function(_, dt)
 	tickAt = tickAt + dt
 	if tickAt < 0.2 then return end
 	tickAt = 0
-	if getModel() then WC.Perf.Call("Jobs tick", WC.Safely, "jobs Tick", model.Tick, model) end
+	if not getModel() then return end
+	WC.Perf.Call("Jobs tick", WC.Safely, "jobs Tick", model.Tick, model)
+	-- Keep the active clock and hearing dots moving between deliveries.
+	local t = transcriptNow()
+	if t and (t.live or (t.pending or 0) > 0) and t.clock ~= math.floor(GetTime() * 2) then
+		WC.Jobs.Refresh()
+	end
 end)
 
 -- Activity and chat advance independently, even during a tool call.
@@ -181,7 +157,7 @@ end
 
 function WC.Jobs.PaintPreview(slot)
 	local t = transcriptNow()
-	if not t or t.batching or t.deferred or not t.scroll:IsVisible() then return end
+	if not t or not t.scroll:IsVisible() then return end
 	local live = t.live
 	if not live or live.slot ~= slot then caption(slot, nil) return end
 	local v = getModel() and model.views[slot]
@@ -240,19 +216,24 @@ end
 local hearXs = {}
 local pairsPool = {}
 
-
-refresh = function()
-	local frame = WC.Companion.built()
-	if not frame or not frame.messages then return end
-	local now = GetTime()
-	local view = WowCompanion_ViewSlot and WowCompanion_ViewSlot() or ""
-	if not getModel() then return end
-	-- every message line's status comes from its job
-	for _, row in ipairs(frame.messages.rows or {}) do
-		local job = row.job and jobs[row.job]
-		if job and row.fs:IsShown() then
-			if not job.row or job.row.released then job.row = row end
-			paint(job)
+local function refresh(transcript, view, turn)
+	transcript.clock = math.floor(GetTime() * 2)
+	local _, entry = model:Work(view)
+	local live = transcript.live
+	if live and (live.slot ~= view or not entry or live.lead and entry.lead and live.lead ~= entry.lead) then
+		local word = live.slot == view and model:EndOf(live.ids)
+		local final = turn and turn.slot == view and turn.text
+		caption(live.slot, nil)
+		transcript:EndLive(live, final or WORDS[word], final or not word or word == "answered" or word == "too late")
+		live = nil
+	end
+	transcript:AppendHistory(view)
+	local rows = {}
+	for _, row in ipairs(transcript.rows) do
+		local job = row.job and model:Job(row.job)
+		if job then
+			rows[job.id] = row
+			paint(transcript, row, job)
 		end
 	end
 	-- the waiting line: hearing first (the newest thing), else the running request
@@ -264,13 +245,12 @@ refresh = function()
 	-- In the chat itself: the states are lines at the end of the conversation,
 	-- where the reply will appear: the agent working, then your next clip
 	-- being heard.
-	local transcript0 = frame.messages
 	-- each state laid out as a message: the name and time as a header, what is happening under it
-	local ghosts = transcript0.jobsGhosts
+	local ghosts = transcript.jobsGhosts
 	if not ghosts then
 		-- All pending turns are the player's. Their shared stone fills
 		-- the clip even after the last hearing line has been removed.
-		local foot = WC.ChildFrame("Frame", transcript0.content, true)
+		local foot = WC.ChildFrame("Frame", transcript.content, true)
 		foot:SetClipsChildren(true)
 		foot:Hide()
 		local band, divider = WC.Transcript.turnBand(foot, "you")
@@ -289,24 +269,14 @@ refresh = function()
 			divider:Hide()
 			ghosts[i] = { head = head, line = line, divider = divider }
 		end
-		transcript0.jobsGhosts = ghosts
+		transcript.jobsGhosts = ghosts
 	end
 	local items = {}
-	local dots = ("."):rep(math.floor(now * 2) % 4)
+	local dots = ("."):rep(transcript.clock % 4)
 	local stamp = "  |cff5c6370" .. date("%H:%M") .. "|r"
-	-- the run at work in view (the model's Work): one entry while it runs,
-	-- changed in place, holding the ids of every job it ran
-	local _, entry = model:Work(view)
-	local live = transcript0.live
-	if live and (live.slot ~= view or not entry or live.lead and entry.lead and live.lead ~= entry.lead) then
-		local word = live.slot == view and model:EndOf(live.ids)
-		caption(live.slot, nil)
-		transcript0:EndLive(live, WORDS[word], not word or word == "answered" or word == "too late")
-		live = nil
-	end
 	if entry then
 		if not live then
-			live = transcript0:AddLive("", "")
+			live = transcript:AddLive("", "")
 			live.slot, live.stamp = view, stamp
 		end
 		local label = WC.Companion.engineLabel and WC.Companion.engineLabel(view) or "Claude"
@@ -325,7 +295,7 @@ refresh = function()
 		local word = job.cancel and (GREY .. "cancelling|r") or ("%ds  hearing you%s"):format(WC.Jobs.Age(job.since), dots)
 		items[#items + 1] = { "|cff9ad5ffYou|r" .. stamp, word, hearing = not job.cancel, job = job }
 	end
-	local width = transcript0.Width and transcript0:Width() or 300
+	local width = transcript.Width and transcript:Width() or 300
 	local y = 0
 	local hearingLines = {}
 	for i, g in ipairs(ghosts) do
@@ -333,7 +303,7 @@ refresh = function()
 		if item then
 			g.divider:SetPoint("LEFT", ghosts.foot, "TOPLEFT", 0, -y)
 			g.divider:SetPoint("RIGHT", ghosts.foot, "TOPRIGHT", 0, -y)
-			g.divider:SetShown(i > 1 or #transcript0.rows > 0)
+			g.divider:SetShown(i > 1 or #transcript.rows > 0)
 			y = y + WC.Transcript.HALF_GAP
 			g.head:ClearAllPoints()
 			g.head:SetPoint("TOPLEFT", ghosts.foot, "TOPLEFT", WC.Transcript.PAD_X, -y)
@@ -354,7 +324,7 @@ refresh = function()
 			g.divider:Hide()
 		end
 	end
-	transcript0:SetPending(y)
+	transcript:SetPending(y)
 	for i, line in ipairs(hearingLines) do
 		local x = hearXs[i]
 		if not x then
@@ -364,7 +334,7 @@ refresh = function()
 		x.job = line.job
 		x:ClearAllPoints()
 		x:SetPoint("TOPRIGHT", ghosts.foot, "TOPLEFT", width - WC.Transcript.PAD_X, -(line.head.y - 3))
-		x:SetFrameLevel(transcript0.content:GetFrameLevel() + 5)
+		x:SetFrameLevel(transcript.content:GetFrameLevel() + 5)
 		x:Show()
 	end
 	for i = #hearingLines + 1, #hearXs do
@@ -372,14 +342,13 @@ refresh = function()
 		hearXs[i]:Hide()
 	end
 	-- queued messages, on their own lines
-	local transcript = frame.messages
 	local used = 0
 	local runningThere = WC.Jobs.Running(view)
 	local heard = model:Heard()
 	local list = model:Ordered()
 	for _, job in ipairs(list) do
 		local row = job.slot == view and job.state == "queued" and not job.cancel
-			and rowOf(job)
+			and rows[job.id]
 		if row then
 			used = used + 1
 			local pair = pairsPool[used]
@@ -415,23 +384,39 @@ refresh = function()
 	end
 end
 
--- not re-entered: adding the work's entry adds rows, and rows ask to refresh
-local refreshing = false
-WC.Jobs.Refresh = function()
+-- A hidden or locked view catches up from the saved history and current jobs.
+-- Keep only the request to repaint, never a queue of old display lines.
+function WC.Jobs.Refresh(turn)
 	local t = transcriptNow()
-	if refreshing or t and (t.batching or t.deferred) then return end
-	refreshing = true
-	WC.Perf.Call("Jobs refresh", refresh)
-	refreshing = false
+	if not t or not t.holding and not t.scroll:IsVisible() or not getModel() then return end
+	if InCombatLockdown() and not t.holding then
+		if not t.waiting then
+			t.waiting = true
+			WC.AfterCombat(function()
+				t.waiting = nil
+				WC.Jobs.Refresh()
+			end)
+		end
+		return
+	end
+	local view = WowCompanion_ViewSlot()
+	local history = WowCompanionAgentDB.log or {}
+	local rebuild = t.batching or t.last and history[t.last] ~= t.entry
+	if rebuild then
+		t:SavePosition(view)
+		t:Hold(true)
+		t:Clear()
+	end
+	if not t.holding then t:Batch(true) end
+	refresh(t, view, turn)
+	if rebuild then t:Hold(false, view) else t:Batch(false) end
 end
+
+WC.Module("JobTranscript"):On("JOBS_CHANGED", WC.Jobs.Refresh)
 
 WC.Jobs.Model = getModel
 
-
--- Chat's job actions and the window's controller legend: WindowKeys.lua binds the keys
--- (held square cancels the newest live message on release, triangle opens
--- ConvMenu.More) in free play and combat alike; this file draws the footer legend from
--- WC.Window.KeyPrompts(window) whenever the active tab or its prompts change.
+-- Chat's actions target the newest eligible job in the selected conversation.
 local function newest(state)
 	local view = WowCompanion_ViewSlot and WowCompanion_ViewSlot() or ""
 	if not getModel() or not model:Heard() then return end
@@ -460,7 +445,7 @@ function WC.Jobs.ResetCancel()
 end
 local function cancelTarget()
 	local job = newest()
-	if cancelHold and (job ~= cancelHold.job or job.state ~= cancelHold.state or job.slot ~= cancelHold.slot) then
+	if cancelHold and (not job or job.id ~= cancelHold.id or job.state ~= cancelHold.state or job.slot ~= cancelHold.slot) then
 		WC.Jobs.ResetCancel()
 	end
 	return job
@@ -469,7 +454,7 @@ function WC.Jobs.CancelPress(down)
 	local job = cancelTarget()
 	if down then
 		if not job or cancelHold then return end
-		cancelHold = { job = job, slot = job.slot, state = job.state, at = GetTime(), need = WC.HOLD }
+		cancelHold = { id = job.id, slot = job.slot, state = job.state, at = GetTime(), need = WC.HOLD }
 		WC.Send("LEGEND_HOLD", WC.HOLD)
 	elseif cancelHold then
 		local ready = WC.Style.Held(cancelHold, GetTime())
@@ -491,62 +476,3 @@ function WC.Jobs.SendNow()
 	local job = sendable()
 	if job then sendNow(job) end
 end
-local keyOwner = _G.WCJobsKeys or CreateFrame("Frame", "WCJobsKeys", UIParent)
-local elapsed = 0
-local lastTab, lastWidth, lastMeters, lastFocus, lastMenu
--- the legend's one order, whatever page gives the keys: cross, circle, square, triangle, the
--- sticks, the d-pad
-local LEGEND_ORDER = { PAD1 = 1, PAD2 = 2, PAD3 = 3, PAD4 = 4, PADLSTICK = 5, PADRSTICK = 6,
-	DIRPADVERTICAL = 7, DIRPADHORIZONTAL = 8 }
-local function inOrder(parts)
-	for i, pr in ipairs(parts) do pr.at = i end
-	table.sort(parts, function(a, b)
-		local x, y = LEGEND_ORDER[a[1]] or 9, LEGEND_ORDER[b[1]] or 9
-		if x ~= y then return x < y end
-		return a.at < b.at
-	end)
-	return parts
-end
-local legendTimed = WC.Perf.Wrap("Jobs keys", function(window, focused, menuOpen)
-	if menuOpen and not focused then WC.ConvMenu.Close() end
-	if not window.jobsLegend then
-		local foot = WC.ChildFrame("Frame", window, true)
-		foot:SetHeight(WC.Style.LEGEND.box)
-		foot:SetPoint("RIGHT", window, "BOTTOMRIGHT", -37, WC.Window.FOOT_MID)
-		WC.MarkIgnored(foot)
-		window.jobsLegend = { foot = foot, legend = WC.Style.Legend(foot, 0, 0) }
-	end
-	local parts = focused and not WC.Mouse() and not menuOpen and inOrder(WC.Window.KeyPrompts(window)) or {}
-	local legend = window.jobsLegend
-	local meters = window.usageMeters
-	local taken = meters and meters:IsShown() and (WC.Window.FOOT_PAD + meters:GetWidth() + 4) or WC.Style.HEAD_PAD + 6
-	local room = window:GetWidth() - 37 - taken
-	legend.foot:SetWidth(math.max(1, legend.legend:Set(parts, room)))
-	legend.foot:SetShown(#parts > 0)
-end)
-
--- Refit geometry and focus changes immediately. Sample dynamic prompts once per interval.
-keyOwner:SetScript("OnUpdate", function(_, dt)
-	local w = WC.Companion.built()
-	if not w or not WC.PanelShown(w) then return end
-	local p = WC.Panel and WC.Panel.Frame and WC.Panel.Frame()
-	local focus = WC.Mouse() and "mouse" or p and p:IsShown() and WC.IsFocused(p) and "panel" or WC.IsFocused(w) and "log"
-	local menu = WC.ConvMenu and WC.ConvMenu.Open()
-	local width = w:GetWidth()
-	local meters = w.usageMeters and w.usageMeters:IsShown() and w.usageMeters:GetWidth()
-	elapsed = elapsed + dt
-	if elapsed < 0.2 and lastTab == w.currentTab and lastWidth == width and lastMeters == meters
-		and lastFocus == focus and lastMenu == menu then return end
-	elapsed = 0
-	lastTab, lastWidth, lastMeters, lastFocus, lastMenu = w.currentTab, width, meters, focus, menu
-	legendTimed(w, focus, menu)
-end)
-keyOwner:SetScript("OnShow", function() elapsed = 0.2 end)
-WC.Module("JobsKeys"):On("COMBAT_CHANGED", function() elapsed = 0.2 end)
-
--- The focused page sends its hold duration, then nil on release or interruption.
-WC.Module("LegendHold"):On("LEGEND_HOLD", function(seconds)
-	local frame = WC.Companion.built()
-	local legend = frame and frame.jobsLegend
-	if legend then legend.legend:Hold(seconds) end
-end)

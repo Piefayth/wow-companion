@@ -7,31 +7,127 @@ import luagame
 
 link = Path(luagame.ROOT, "addon/WowCompanion_Link/Link.lua").read_text(encoding="utf-8")
 dispatch = link[link.index("-- One message,"):link.index("-- Running low on slots")]
-lua = luagame.runtime()
-lua.execute("""
-local seen, texts, presses = {}, 0, 0
-local handlers = {
-    log = function(m)
-        if seen[m.n] then return "held already" end
-        seen[m.n], texts = true, texts + 1
-    end,
-    press = function() presses = presses + 1 end,
-}
-local audit, report = function() end, error
-local WC = { Perf = { Call = function(_, fn, m) return pcall(fn, m) end }, Send = function() end }
-""" + dispatch + """
-for n = 1, 2 do
-    local line = { kind = "log", slot = "main", n = n }
-    local live = { kind = "log", slot = "main", n = n, andThen = { kind = "press" } }
-    if n == 1 then dispatch(line, "mailbox") end
-    dispatch(live, "write")
-    dispatch(line, "mailbox")
-    dispatch(live, "write again")
-    assert(texts == n and presses == n, ("delivery %d: texts=%d presses=%d"):format(n, texts, presses))
-end
-""")
+import harness_window
+from test_transcript_live import AGENT_GAME, JOBS_GAME
 
 addon = Path(luagame.ROOT, "addon")
+agent = addon / "WowCompanion_Agent"
+lua = harness_window.window([JOBS_GAME, AGENT_GAME, """
+handlers, errors = {}, {}
+WC.Problem=function() end
+WC.Link.Handle=function(k,fn) handlers[k]=fn end
+WC.Perf.Call=function(_,fn,...) return pcall(fn,...) end
+local send=WC.Send
+WC.Send=function(...)
+    local ok,err=pcall(send,...)
+    if not ok then errors[#errors+1]=err end
+end
+"""] + [(agent / f"{name}.lua").read_text(encoding="utf-8")
+        for name in ("Agent", "JobsModel", "Jobs", "Steps")])
+lua.execute(r"""
+local audit = function() end
+local function report(label,err) errors[#errors+1]=err end
+local current
+""" + dispatch + r"""
+WC.Link.HELD=HELD
+WC.Link.Current=function() return current end
+WC.Link.As=function(slot,fn,...) current=slot fn(...) current=nil end
+WC.Link.Run=function(step) return pcall(handlers[step.kind],step) end
+local queued, attempts = nil, {}
+WC.Sandbox={Busy=function() return true end,Queue=function(fn) queued=fn end}
+handlers.panel=function(step)
+    attempts[#attempts+1]=current
+    PAGE=step
+    if step.fail then error("step failed") end
+end
+local t=WC.Companion.window().messages
+t.scroll.IsVisible=function() return true end
+local db, model=WowCompanionAgentDB, WC.Jobs.Model()
+local line={kind="log",slot="",n=1,job=1,state="answered",text="one\ntwo\nthree"}
+model:Apply({job=1,state="running",slot="",lead=1,attempt=1})
+model:Preview({kind=2,slot="",lead=1,attempt=1,revision=1,spec={title="draft"}})
+line.andThen={kind="batch",steps={{kind="panel",title="done"}}}
+local label=WC.Conversations.Agent
+WC.Conversations.Agent=function() error("preparation") end
+dispatch(line,"write")
+assert(#errors==1 and errors[1]:find("preparation") and not db.log and not next(db.lines))
+assert(model:Running("") and PAGE.title=="draft" and not queued)
+WC.Conversations.Agent=label
+local add=t.Add
+t.Add=function()
+    assert(#db.log==3 and db.lines[""]==1 and model:Ended(1) and db.jobModel.jobs[1].state=="answered")
+    error("first paint")
+end
+dispatch(line,"write")
+t.Add=add
+dispatch(line,"retry")
+assert(#errors==2 and errors[2]:find("first paint"))
+assert(#db.log==3 and db.log[1].text=="one" and db.log[2].text=="two" and db.log[3].text=="three")
+assert(queued and PAGE.title=="draft" and #attempts==0)
+WowCompanion_SetConversation("other")
+queued(function() end)
+assert(PAGE.title=="done" and #attempts==1 and attempts[1]=="")
+WowCompanion_SetConversation("")
+assert(table.concat(t.currentTurn.raw,"\n")==line.text and not t.live and not t.batching)
+COMBAT=true
+dispatch({kind="log",slot="",n=2,text="before switch"},"write")
+WowCompanion_SetConversation("other")
+COMBAT=false
+AFTER()
+assert(#t.rows==0)
+for _,n in ipairs({2,1,2}) do
+    local mail={kind="log",slot="other",n=n,text="message "..n}
+    dispatch(mail,"mailbox")
+    if #db.log==5 then assert(db.lines.other==0 and db.lines.above.other[2]) end
+    mail.andThen={kind="panel",fail=n==1}
+    dispatch(mail,"live")
+    dispatch(mail,"live retry")
+end
+assert(#db.log==6 and db.lines.other==2 and not db.lines.above.other)
+assert(#attempts==3 and attempts[2]=="other" and attempts[3]=="other" and #errors==3)
+assert(errors[3]:find("step failed"))
+for size=299,301 do
+    local text=("x\n"):rep(size-1).."last"
+    dispatch({kind="log",slot="large",job=33,n=size-298,who="you",text=text},"large")
+    local count=0
+    for _,e in ipairs(db.log) do
+        if e.slot=="large" then
+            count=count+1
+            assert((count==1 and not e.continued and e.job==33) or (count>1 and e.continued))
+        end
+    end
+    assert(count==math.min(300,size))
+end
+WowCompanion_SetConversation("large")
+assert(t.currentTurn.job==33 and #t.currentTurn.raw==300 and t.currentTurn.raw[300]:find("truncated"))
+-- Cross the compaction boundary in the active view, with a second slot
+-- between turns. The retained prefix and copy buffer must agree on replay.
+WowCompanion_SetConversation("trim")
+local function lines(slot,n,size)
+    dispatch({kind="log",slot=slot,n=n,who="you",job=n,text=("a\n"):rep(size-1).."end"},"trim")
+end
+lines("trim",1,125)
+lines("other",3,1)
+lines("trim",2,175)
+lines("trim",3,1)
+local function retained()
+    local headers={}
+    for _,row in ipairs(t.rows) do
+        if row.raw then headers[#headers+1]=row end
+    end
+    assert(t.rows[1].entry.who=="summary" and #headers==2)
+    assert(headers[1].job==2 and #headers[1].raw==175 and headers[2].job==3 and #headers[2].raw==1)
+end
+retained()
+WowCompanion_SetConversation("other")
+WowCompanion_SetConversation("trim")
+retained()
+for i=1,9 do lines("slot"..i,1,299) end
+assert(#db.log==8*299 and db.log[1].slot=="slot2" and not db.log[1].continued)
+assert(#t.rows==0 and #errors==3)
+""")
+
+lua = luagame.runtime()
 lua.execute("""
 handlers, events, rows = {}, {}, {}
 local function noop() end
@@ -50,12 +146,15 @@ C_Timer = { NewTimer=function(_,fn) timeout=fn return {Cancel=noop} end,
 actual = {feedback="beep"}
 WC = {Link={Handle=function(k,h) handlers[k]=h end, Unheard=noop, Settings=function() return actual end},
     Perf={Call=function(_,fn,...) return pcall(fn,...) end}, Kept=function() return {} end,
-    Module=function() return {On=function(_,k,f) events[k]=f end} end,
+    Module=function() return {On=function(_,k,f)
+        local prev=events[k]
+        events[k]=function(...) if prev then prev(...) end f(...) end
+    end} end,
     SettingsPage={Add=function(r) rows[r.key]=r end}, Say=noop, Problem=noop, Send=noop,
     Style={FONT={},BRONZE={},DIM={},CLEAR=1}, Transcript={PAD_X=1}, ChildFrame=CreateFrame,
     Conversations={Wire=function(s) return s end,Label=function(s) return s end,list={}}}
 """)
-for name in ("Strip", "CompanionSettings"):
+for name in ("Strip", "Conversations", "CompanionSettings"):
     lua.execute((addon / f"WowCompanion_Link/{name}.lua").read_text(encoding="utf-8"))
 lua.execute(link[link.index("function handlers.notice"):link.index("-- dev_load >>>")])
 window = (addon / "WowCompanion_Agent/Window.lua").read_text(encoding="utf-8")

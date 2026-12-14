@@ -61,12 +61,12 @@ function M.new(deps)
 end
 
 function M:audit(what, slot, detail) if self.deps.audit then self.deps.audit(what, slot, detail) end end
-function M:changed()
+function M:changed(turn)
 	if self.membership then
 		self.membership = nil
 		if self.deps.demand then self.deps.demand(self.running > 0) end
 	end
-	if self.deps.changed then self.deps.changed() end
+	if self.deps.changed then self.deps.changed(turn) end
 end
 
 -- Keep only what can be read as history. A reload cannot restore a live
@@ -92,7 +92,6 @@ function M:advance(id, slot, state)
 	if job.state == "running" then
 		self.running, self.membership = self.running - 1, true
 		self:Drop(job)
-		job.closing = nil
 	elseif state == "running" then
 		self.running, self.membership = self.running + 1, true
 	end
@@ -112,7 +111,7 @@ local function newer(view, round, revision)
 	return view.round > (round or -1) or (view.round == round and view.revision > revision)
 end
 
-function M:Drop(job, promoting)
+function M:Drop(job)
 	if job.id ~= job.lead then return end
 	if job.reply or job.details then
 		job.reply, job.details = nil, nil
@@ -124,7 +123,7 @@ function M:Drop(job, promoting)
 	local draft = self.drafts[slot]
 	if draft and draft.lead == job.lead and draft.attempt == job.attempt then
 		self.drafts[slot] = nil
-		if draft.panelDraft and not promoting then self.deps.panel(slot) end
+		if draft.panelDraft then self.deps.panel(slot) end
 	end
 end
 
@@ -143,7 +142,7 @@ function M:Preview(view)
 	end
 	local slot = view.slot
 	local job = self.jobs[view.lead]
-	if not job or job.state ~= "running" or job.closing or job.slot ~= slot
+	if not job or job.state ~= "running" or job.slot ~= slot
 		or job.lead ~= job.id or job.attempt ~= view.attempt or not self:Heard() then return false end
 	local draft = self.drafts[slot]
 	if not draft or draft.lead ~= view.lead or draft.attempt ~= view.attempt then
@@ -231,58 +230,71 @@ function M:merge(entry, slot)
 	return job
 end
 
--- Between accepting a numbered final and JOB_MESSAGE no refresh may resurrect this group.
-function M:Closing(inbox, promoting)
-	local slot = inbox.slot or ""
-	local function ends(e)
-		local job = self.jobs[e.job]
-		if job and job.slot == slot and job.state == "running" and RANK[e.state] == 3 then
-			return job.lead or job.id
-		end
-	end
-	local lead = ends(inbox)
-	for _, e in ipairs(inbox.list or {}) do lead = lead or ends(e) end
-	if not lead then return end
-	for _, job in pairs(self.jobs) do
-		if job.slot == slot and job.state == "running" and (job.lead or job.id) == lead then
-			job.closing = true
-			self:Drop(job, promoting)
-		end
-	end
-	return lead
+local function copy(t)
+	local out = {}
+	for k, v in pairs(t or {}) do out[k] = v end
+	return out
 end
 
--- lines ---------------------------------------------------------------------
-
--- A numbered line arrives (a slot or the mailbox): true to apply it, false when
--- it is held already. `lines[slot]` is the highest number held with none missing
--- below it, which the PC confirms by at each save; `lines.above[slot]` holds the
--- numbers past a gap, so a line from the mailbox after a reload is not applied twice.
-function M:Hold(slot, n)
-	n = tonumber(n)
-	if not n then return true end
-	slot = slot or ""
-	local lines = self.lines
-	lines.above = lines.above or {}
-	local top = tonumber(lines[slot]) or 0
-	local above = lines.above[slot] or {}
-	if n <= top or above[n] then return false end
-	above[n] = true
-	while above[top + 1] do
-		top = top + 1
-		above[top] = nil
+-- Stage only jobs named by this delivery. A bad later entry must not publish
+-- an earlier transition, clear a draft or acknowledge part of a turn.
+function M:Prepare(inbox)
+	local slot, lines = inbox.slot or "", self.lines
+	local n = inbox.kind == "log" and tonumber(inbox.n)
+	local top, above
+	if n then
+		top = tonumber(lines[slot]) or 0
+		above = lines.above and lines.above[slot]
+		if n <= top or above and above[n] then return end
+		above = copy(above)
+		above[n] = true
+		while above[top + 1] do
+			top = top + 1
+			above[top] = nil
+		end
 	end
-	lines[slot] = top
-	lines.above[slot] = next(above) and above or nil
+	local clear = {}
+	local staged = setmetatable({
+		jobs = {}, store = { jobs = {} }, running = self.running,
+		views = copy(self.views), drafts = copy(self.drafts),
+		deps = { now = self.deps.now, wall = self.deps.wall, panel = function(key) clear[key] = true end },
+	}, M)
+	local function include(entry)
+		local id = tonumber(entry.job)
+		if self.jobs[id] and not staged.jobs[id] then staged.jobs[id] = copy(self.jobs[id]) end
+	end
+	include(inbox)
+	for _, e in ipairs(inbox.list or {}) do include(e) end
+	staged:mergeMessage(inbox)
+
+	-- The caller publishes history immediately before this callback-free merge.
+	return function(turn)
+		for id, job in pairs(staged.jobs) do self.jobs[id] = job end
+		for id, saved in pairs(staged.store.jobs) do self.store.jobs[id] = saved end
+		self.views, self.drafts = staged.views, staged.drafts
+		self.running, self.membership = staged.running, staged.membership
+		if n then
+			lines.above = lines.above or {}
+			lines[slot], lines.above[slot] = top, next(above) and above or nil
+		end
+		for key in pairs(clear) do
+			if not (turn and key == slot and turn.promoting) then self.deps.panel(key) end
+		end
+		self:changed(turn)
+	end
+end
+
+function M:Apply(inbox)
+	local commit = self:Prepare(inbox)
+	if not commit then return false end
+	commit()
 	return true
 end
-
--- messages ------------------------------------------------------------------
 
 -- any message about jobs: its own `job` and `state`, and any `list`; what a
 -- running job is doing (a `progress` text, a line's `pending`), and for how
 -- long (`since`: seconds it has already run, retold after a reload)
-function M:Apply(inbox)
+function M:mergeMessage(inbox)
 	local slot = inbox.slot
 	local job
 	if inbox.kind == "read" then
@@ -300,7 +312,6 @@ function M:Apply(inbox)
 		if tonumber(inbox.since) then job.since = self.deps.wall() - tonumber(inbox.since) * 1000 end
 		self:save(job)
 	end
-	self:changed()
 end
 
 -- The mailbox's job states at load, merged forward.
@@ -435,7 +446,7 @@ function M:Work(slot)
 	if not self:Heard() then
 		local away
 		for _, job in pairs(self.jobs) do
-			if not job.closing and job.slot == slot and (job.state == "hearing" or job.state == "running") then
+			if job.slot == slot and (job.state == "hearing" or job.state == "running") then
 				away = away or { ids = {}, away = true }
 				away.ids[#away.ids + 1] = job.id
 				if job.id == job.lead then away.lead = job.id end
@@ -447,7 +458,7 @@ function M:Work(slot)
 	local hearing = self:Hearing(slot)[1]
 	local work, textId
 	for _, job in pairs(self.jobs) do
-		if not job.closing and job.slot == slot and job.state == "running" then
+		if job.slot == slot and job.state == "running" then
 			work = work or { ids = {} }
 			work.ids[#work.ids + 1] = job.id
 			if not work.since or (job.since or 0) < work.since then work.since = job.since end

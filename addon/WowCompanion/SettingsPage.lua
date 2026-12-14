@@ -35,7 +35,7 @@ local Page = {}
 WC.SettingsPage = Page
 
 local K = WC.Kept("SettingsPage")
-local rows = {}
+local rows, spare = {}, {}
 K.rows = rows
 local headers = {} -- section name -> its name in the names well
 -- the controls 200 wide: Blizzard's 250 is for a 920-wide Settings window;
@@ -216,13 +216,11 @@ local function settingRow(row, step, prompt)
 	fs:SetWordWrap(false)
 	fs:SetTextColor(unpack(LABEL))
 	local function name() fs:SetText(textOf(row.label)) end
-	name()
-	if type(row.label) == "function" then r.refresh[#r.refresh + 1] = name end
-	if row.off then
-		local function grey() r:SetAlpha(row.off() and 0.5 or 1) end
-		grey()
-		r.refresh[#r.refresh + 1] = grey
+	r.refresh[1] = function()
+		name()
+		r:SetAlpha(row.off and row.off() and 0.5 or 1)
 	end
+	r.refresh[1]()
 	r:SetScript("OnEnter", function() describe(row) end)
 	r.OnRowFocus = function() describe(row) end
 	WC.SetCursorAnchor(r, LABEL_X - 4)
@@ -321,8 +319,11 @@ local function dropdown(row)
 		more:SetEnabled(at > 0 and at < #names)
 	end
 	dd:SetupMenu(function(_, root)
+		local set = row.set
 		for _, name in ipairs(row.options()) do
-			root:CreateRadio(name, function(n) return n == row.get() end, function(n) row.set(n) dd:SignalUpdate() end, name)
+			root:CreateRadio(name, function(n) return row.set == set and n == row.get() end, function(n)
+				if row.set == set then set(n) dd:SignalUpdate() end
+			end, name)
 		end
 	end)
 	dd:RegisterCallback(DropdownButtonMixin.Event.OnUpdate, paint, face)
@@ -335,11 +336,12 @@ local function dropdown(row)
 	lightCaps(r, less, more)
 	r.openChoices = function()
 		if row.off and row.off() then return end
-		local list = {}
+		local list, set = {}, row.set
 		for _, name in ipairs(row.options() or {}) do
 			local mark = name == row.get() and "* " or ""
 			list[#list + 1] = { mark .. tostring(name), function()
-				row.set(name)
+				if row.set ~= set then return end
+				set(name)
 				dd:SignalUpdate()
 				paint()
 			end }
@@ -439,11 +441,13 @@ local function button(row)
 	local r = settingRow(row)
 	local b = WC.Style.Button(r)
 	b:SetPoint("RIGHT", r, "RIGHT", -EDGE, 0)
-	local function fill() b:SetLabel(textOf(row.button)) end
+	local function fill()
+		b:SetLabel(textOf(row.button))
+		b:SetScript("OnClick", row.onClick)
+		r:SetScript("OnClick", row.onClick)
+	end
 	fill()
 	r.refresh[#r.refresh + 1] = fill
-	b:SetScript("OnClick", row.onClick)
-	r:SetScript("OnClick", row.onClick)
 	r.OnRowLit = function(on) b:SetLit(on) end
 	WC.MarkIgnored(b)
 	return r
@@ -492,8 +496,9 @@ local function key(row)
 	end
 	fill()
 	r.refresh[#r.refresh + 1] = fill
-	b:SetScript("OnClick", row.onClick)
-	r:SetScript("OnClick", row.onClick)
+	local function click() if row.onClick then row.onClick() end end
+	b:SetScript("OnClick", click)
+	r:SetScript("OnClick", click)
 	r.OnRowLit = function(on)
 		for _, g in ipairs(glow) do g:SetShown(on) end
 		word:SetTextColor(unpack(on and WC.Style.BRONZE_LIT or WC.Style.BRONZE))
@@ -553,11 +558,26 @@ local function header(name)
 	return h
 end
 
--- Every row made once; the page laid out again whenever one is added:
--- sections in the order of their first row, rows in order within each, a gap
--- and a divider between sections.
-local function sectionOf(e) return e.row.section or "General" end
-local function orderOf(e) return e.row.order or 50 end
+local function sectionOf(e) return e.row.section end
+local function identOf(e) return e.row.section .. ":" .. e.row.key end
+
+-- Layout, both input hosts and the page provider consume this same sequence.
+local function orderRows()
+	local first = {}
+	for _, e in ipairs(rows) do
+		local s = sectionOf(e)
+		e.order = textOf(e.row.order) or 50
+		first[s] = math.min(first[s] or math.huge, e.order)
+	end
+	table.sort(rows, function(a, b)
+		local sa, sb = sectionOf(a), sectionOf(b)
+		if first[sa] ~= first[sb] then return first[sa] < first[sb] end
+		if sa ~= sb then return sa < sb end
+		if a.order ~= b.order then return a.order < b.order end
+		return a.row.key < b.row.key
+	end)
+	return first
+end
 -- The vines and the scroll bar over the shadows of whatever window shows the page (WC.Style.OVER_SHADE),
 -- so the vines' joints read as joined; set on each show, as the page is moved into another frame,
 -- which resets levels set before
@@ -634,40 +654,29 @@ local function fading()
 	fade:SetShown(scroll:GetVerticalScroll() < content:GetHeight() - scroll:GetHeight() - 1)
 end
 scroll:HookScript("OnVerticalScroll", fading)
--- (a row whose making failed is said once, its half-made frame hidden, and not made again)
 local function makeRows()
-	for _, e in ipairs(rows) do
-		if not e.frame and not e.failed then
+	for i = #rows, 1, -1 do
+		local e = rows[i]
+		if not e.frame then
 			making = nil
-			local ok, made = pcall(KINDS[e.row.kind] or button, e.row)
+			local ok, made = pcall(KINDS[e.row.kind], e.row)
 			if ok then e.frame = made
 			else
-				e.failed = true
+				table.remove(rows, i)
 				if making then making:Hide() end
-				geterrorhandler()(("settings row %s: %s"):format(tostring(e.row.label), tostring(made)))
+				geterrorhandler()(("settings row %s: %s"):format(e.row.key, tostring(made)))
 			end
+			making = nil
 		end
 	end
 end
 local function layout()
 	makeRows()
-	local first = {}
-	for _, e in ipairs(rows) do
-		local s = sectionOf(e)
-		first[s] = math.min(first[s] or math.huge, orderOf(e))
-	end
+	local first = orderRows()
 	for name, h in pairs(headers) do
 		h:SetShown(first[name] ~= nil)
 		if not first[name] then h.top = nil h.band:Hide() h.divider:Hide() end
 	end
-	table.sort(rows, function(a, b)
-		local sa, sb = sectionOf(a), sectionOf(b)
-		if sa ~= sb then
-			if first[sa] ~= first[sb] then return first[sa] < first[sb] end
-			return sa < sb
-		end
-		return orderOf(a) < orderOf(b)
-	end)
 	fit()
 	local y, section, open, count = 6, nil, nil, 0
 	-- a section's band from the divider over it to the one under it
@@ -707,7 +716,7 @@ local function layout()
 	lift()
 	joints()
 	C_Timer.After(0, joints) -- once the new layout's positions are resolved
-	if K.padHost and page:IsShown() and not WC.Mouse() then Page.PadFocus(K.padHost) end
+	if K.padHost and page:IsVisible() and not WC.Mouse() then Page.PadFocus(K.padHost) end
 end
 -- a page resized is fitted and laid again
 page:SetScript("OnSizeChanged", function() if page:IsShown() then layout() end end)
@@ -720,12 +729,14 @@ local function readFacts()
 end
 local since = 0
 page:SetScript("OnShow", function()
-	layout()
+	WC.MountRows(not K.padHost and rows or nil)
 	describe(nil)
+	layout()
 	since = 0
 	readFacts()
 end)
 page:SetScript("OnHide", function()
+	WC.MountRows(nil)
 	Page.PadBlur()
 	if K.padHost and K.padHost.clearAnchor and not page:IsShown() then K.padHost.clearAnchor() end
 end)
@@ -736,40 +747,65 @@ page:SetScript("OnUpdate", function(_, elapsed)
 	readFacts()
 end)
 
--- Rows and their controls have one lifetime. Replacement and withdrawal retire the
--- frame together with its focus, sizing and value callbacks.
+local padLit
 local function withdraw(section, key)
 	for i, e in ipairs(rows) do
-		if e.row.section == section and (e.row.key or e.row.label) == key then
-			if e.frame then e.frame:Hide() end
-			if described == e.row then describe(nil) end
+		local row = e.row
+		if row.section == section and row.key == key then
 			table.remove(rows, i)
+			if described == row then describe(nil) end
+			if e.frame then
+				if padLit == e.frame then Page.PadBlur() end
+				e.frame:Hide()
+				-- Conversation buttons and dropdowns can be rebound. Discard all
+				-- references to the withdrawn definition, including menu actions.
+				if row.kind == "button" or row.kind == "dropdown" then
+					local pool = spare[row.kind] or {}
+					spare[row.kind] = pool
+					pool[#pool + 1] = e
+				end
+			end
+			for k in pairs(row) do row[k] = nil end
 			return true
 		end
 	end
 end
+local function arrange()
+	if page:IsShown() then layout() else orderRows() end
+end
 function Page.Remove(section, key)
-	if withdraw(section, key) and page:IsShown() then layout() end
+	if withdraw(section, key) then arrange() end
 end
 function Page.Add(definition)
-	local row = {}
+	local section = definition.section or "General"
+	local key = definition.key or assert(type(definition.label) == "string" and definition.label)
+	withdraw(section, key)
+	local pool = spare[definition.kind]
+	local e = pool and table.remove(pool) or { row = {} }
+	local row = e.row
 	for k, v in pairs(definition) do row[k] = v end
-	if row.off then
-		for _, verb in ipairs({ "set", "onClick" }) do
-			local fn = row[verb]
-			if fn then row[verb] = function(...) if not row.off() then return fn(...) end end end
+	row.key, row.section = key, section
+	for _, verb in ipairs({ "set", "onClick" }) do
+		local fn = definition[verb]
+		if fn then
+			local function run(...)
+				if row[verb] == run and not (row.off and row.off()) then return fn(...) end
+			end
+			row[verb] = run
 		end
 	end
-	withdraw(row.section, row.key or row.label)
-	rows[#rows + 1] = { row = row }
-	if page:IsShown() then layout() end
-	-- Callers can move a mounted row without rebuilding its frame and callbacks.
-	return row
+	rows[#rows + 1] = e
+	if e.frame then
+		for _, refresh in ipairs(e.frame.refresh) do refresh() end
+		e.frame:Show()
+	end
+	arrange()
 end
 -- how many rows were added (tools/load_all.py --again asks it: a second run adds none)
 function Page.Count() return #rows end
 
 function Page.Refresh()
+	arrange()
 	for _, e in ipairs(rows) do
 		if e.frame then
 			for _, refresh in ipairs(e.frame.refresh) do WC.Safely("a settings row's refresh", refresh) end
@@ -781,24 +817,13 @@ end
 -- Companion Settings pad controller: walks rows by stable identity, scrolls them into view,
 -- moves the window's cursorAnchor onto the active row (keeping the bronze pointer visible on
 -- fact rows too), steps sliders/dropdowns left/right, and opens dropdowns in ConvMenu.
-local padLit
-local function identOf(e)
-	return sectionOf(e) .. ":" .. tostring(e.row.key or e.row.label)
-end
-local function builtList()
-	local out = {}
-	for _, e in ipairs(rows) do
-		if e.frame and e.frame:IsShown() then out[#out + 1] = e end
-	end
-	return out
-end
-local function currentIndex(list)
+local function currentIndex()
 	if K.padIdent then
-		for i, e in ipairs(list) do
+		for i, e in ipairs(rows) do
 			if identOf(e) == K.padIdent then return i end
 		end
 	end
-	return #list > 0 and 1 or nil
+	return #rows > 0 and 1 or nil
 end
 local function scrollToRow(e)
 	if not (e and e.y) then return end
@@ -833,25 +858,23 @@ local function focusEntry(e, host)
 end
 function Page.PadFocus(host)
 	K.padHost = host or K.padHost
-	local list = builtList()
-	local idx = currentIndex(list)
-	focusEntry(idx and list[idx] or nil, K.padHost)
+	local idx = currentIndex()
+	focusEntry(idx and rows[idx] or nil, K.padHost)
 end
 function Page.PadBlur()
 	setPadLit(nil)
 end
 function Page.PadMove(dx, dy, host)
 	K.padHost = host or K.padHost
-	local list = builtList()
-	local idx = currentIndex(list)
+	local idx = currentIndex()
 	if not idx then return end
 	if dy and dy ~= 0 then
-		local nextIdx = math.max(1, math.min(#list, idx + dy))
-		focusEntry(list[nextIdx], K.padHost)
+		local nextIdx = math.max(1, math.min(#rows, idx + dy))
+		focusEntry(rows[nextIdx], K.padHost)
 		return
 	end
 	if dx and dx ~= 0 then
-		local e = list[idx]
+		local e = rows[idx]
 		if e and e.frame and e.frame.rowStep and not (e.row.off and e.row.off()) then
 			e.frame.rowStep(dx)
 			describe(e.row)
@@ -859,9 +882,8 @@ function Page.PadMove(dx, dy, host)
 	end
 end
 function Page.PadCrossDown()
-	local list = builtList()
-	local idx = currentIndex(list)
-	local e = idx and list[idx]
+	local idx = currentIndex()
+	local e = idx and rows[idx]
 	if not e or (e.row.off and e.row.off()) then return nil end
 	if e.frame and e.frame.openChoices then
 		e.frame.openChoices()
@@ -875,9 +897,8 @@ function Page.PadCrossDown()
 end
 function Page.PadPrompts()
 	local out = {}
-	local list = builtList()
-	local idx = currentIndex(list)
-	local e = idx and list[idx]
+	local idx = currentIndex()
+	local e = idx and rows[idx]
 	if e and not (e.row.off and e.row.off()) then
 		if e.frame and e.frame.rowStep then
 			out[#out + 1] = { "DIRPADHORIZONTAL", e.frame.rowPrompt or "Change" }
@@ -899,7 +920,7 @@ function Page.ScrollTo(section)
 		if name:lower() == want and h.top then
 			local most = math.max(0, (content:GetHeight() or 0) - (scroll:GetHeight() or 0))
 			scroll:SetVerticalScroll(math.max(0, math.min(most, h.top)))
-			for _, e in ipairs(builtList()) do
+			for _, e in ipairs(rows) do
 				if sectionOf(e):lower() == want then
 					focusEntry(e, K.padHost)
 					break
@@ -920,25 +941,14 @@ if WC.Pages and WC.Pages.Register then
 		return v
 	end
 	local function groupedSections()
-		local first, by, order = {}, {}, {}
+		local by, order = {}, {}
 		for _, e in ipairs(rows) do
 			local s = sectionOf(e)
-			local ord = orderOf(e)
 			if not by[s] then
 				by[s] = {}
-				first[s] = ord
 				order[#order + 1] = s
-			else
-				first[s] = math.min(first[s], ord)
 			end
 			by[s][#by[s] + 1] = e.row
-		end
-		table.sort(order, function(a, b)
-			if first[a] ~= first[b] then return first[a] < first[b] end
-			return a < b
-		end)
-		for _, list in pairs(by) do
-			table.sort(list, function(a, b) return (a.order or 50) < (b.order or 50) end)
 		end
 		return order, by
 	end
@@ -997,7 +1007,7 @@ if WC.Pages and WC.Pages.Register then
 				if r.kind == "button" and r.onClick then
 					local row = {
 						kind = "command",
-						key = "settings:btn:" .. matched .. ":" .. i,
+						key = "settings:btn:" .. matched .. ":" .. r.key,
 						name = label,
 						detail = off or callText(r.text),
 						right = callText(r.button) or "",
@@ -1029,7 +1039,9 @@ end
 
 -- frame is the page's area: its holder decides the margin; host is set when inside Companion
 function Page.ShowIn(frame, host)
+	Page.PadBlur()
 	K.padHost = host
+	WC.MountRows(not host and rows or nil)
 	page:SetParent(frame)
 	page:ClearAllPoints()
 	page:SetAllPoints()

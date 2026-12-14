@@ -25,17 +25,31 @@ local Pages = WC.Pages
 
 local K = WC.Kept("Core/Pages")
 K.providers = K.providers or {}
+K.destinations = K.destinations or {}
+
+-- Named operations also accept structured places from other tabs.
+function Pages.Opens(kind, fn, can)
+	K.destinations[kind] = { open = fn, can = can }
+end
+local function destination(kind, arg)
+	local d = K.destinations[kind]
+	if d and (not d.can or d.can(arg) == true) then return d.open, arg end
+end
+function Pages.CanOpen(kind, arg)
+	return destination(kind, arg) ~= nil
+end
+function Pages.Open(kind, arg, from)
+	local open = destination(kind, arg)
+	if open then return open(arg, from) end
+end
 
 function Pages.SetShowTab(fn) K.showTab = fn end
 function Pages.SetCanShowTab(fn) K.canShowTab = fn end
 function Pages.CanShowTab(name)
-	if K.canShowTab then return K.canShowTab(name) == true end
-	return true
+	return K.showTab ~= nil and (not K.canShowTab or K.canShowTab(name) == true)
 end
 function Pages.ShowTab(name)
-	if K.canShowTab and not K.canShowTab(name) then return false end
-	if K.showTab then return K.showTab(name) end
-	return false
+	return Pages.CanShowTab(name) and K.showTab(name) == true
 end
 
 local COMPENDIUM_THINGS = {
@@ -284,20 +298,31 @@ function Pages.TabOf(addr)
 	return prov and prov.tab or nil
 end
 
-function Pages.CanOpenTab(addr)
+-- A specific destination owns both availability and execution. A generic
+-- tab opener has no authority to substitute a front page for that target.
+local function resolveTab(addr)
 	local p = Pages.Parse(addr)
 	local prov = p and K.providers[p.domain]
-	if not (prov and prov.openTab) then return false end
-	if prov.tab and K.canShowTab and not K.canShowTab(prov.tab) then return false end
-	if prov.canTab then return prov.canTab(p) == true end
-	return true
+	if not prov or prov.tab and not Pages.CanShowTab(prov.tab) then return end
+	if p.domain == "counter" then
+		if p.kind == "sell" then return destination("selling", p.arg) end
+		if p.kind == "buy" then
+			if p.arg and not tonumber(p.arg) then return end
+			if p.arg then return destination("buy", tonumber(p.arg)) end
+			if not Pages.CanOpen("buy") then return end
+		end
+	end
+	if prov.canTab and prov.canTab(p) ~= true then return end
+	return prov.openTab, p
+end
+
+function Pages.CanOpenTab(addr)
+	return resolveTab(addr) ~= nil
 end
 
 function Pages.OpenInTab(addr, from)
-	local p = Pages.Parse(addr)
-	local prov = p and K.providers[p.domain]
-	if not (prov and prov.openTab) then return false end
-	if prov.tab and K.canShowTab and not K.canShowTab(prov.tab) then return false end
-	if prov.canTab and not prov.canTab(p) then return false end
-	return prov.openTab(p, from)
+	local open, arg = resolveTab(addr)
+	if not open then return false end
+	-- Named operations perform the navigation directly and can explicitly decline.
+	return open(arg, from) ~= false
 end

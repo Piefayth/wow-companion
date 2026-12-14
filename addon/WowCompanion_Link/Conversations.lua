@@ -45,6 +45,35 @@ function C.New()
 	C.Edit("new", settings.nextSlot)
 end
 
+function C.Index(slot)
+	for i, id in ipairs(C.list) do if slot == id then return i end end
+end
+
+-- Each contributor owns one section. Keep its controls on reorder and bind
+-- their order to the live directory, independent of status listener order.
+function C.SettingsRows(section, prefix, base, add)
+	local mounted = {}
+	local function sync()
+		for slot, key in pairs(mounted) do
+			if not C.Index(slot) then
+				WC.SettingsPage.Remove(section, key)
+				mounted[slot] = nil
+			end
+		end
+		for _, slot in ipairs(C.list) do
+			if not mounted[slot] then
+				local key = prefix .. C.Wire(slot)
+				mounted[slot] = key
+				add(slot, key, function() return base + (C.Index(slot) or 0) end)
+			end
+		end
+	end
+	sync()
+	WC.Module(prefix):On("COMPANION_STATUS", function(inbox)
+		if inbox.settings and inbox.settings.agents then WC.AfterCombat(sync) end
+	end)
+end
+
 -- the name a player reads
 function WC.Conversations.Label(slot)
 	local a = C.Agent(slot)

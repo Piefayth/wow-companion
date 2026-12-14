@@ -3,19 +3,18 @@
 -- last section. One shape for every tab (below): the header in the slate band the chosen tab
 -- joins (no window title; the Chat tab's conversations in it, ConvList.lua; each other page's
 -- own words in its p.host.head), the page's room under it, and under the room the foot with the
--- one legend every tab's keys go to (Jobs.lua, in one order). With the keyboard and mouse, the request
+-- one legend every tab's keys go to (WindowKeys.lua). With the keyboard and mouse, the request
 -- box under the chat: Enter draws `ask <conversation> <words>` on the strip, which the
 -- companion begins as it does a heard clip's words.
 -- What this file needs from Agent.lua comes
 -- through its named functions (WC.Companion.<verb>); what Agent.lua calls here is WC.Window.
 
--- The window and its registered tabs and openers survive dev-load.
+-- The window and its registered tabs survive dev-load.
 local K = WC.Kept("Window")
 K.added = K.added or {} -- { name, fill } from other addons, in the order they came, until it is built
-K.openers = K.openers or {}
 
 local effectiveModules = WC.Companion.modules
-local function newTranscript(...) return WC.Transcript.newTranscript(...) end
+WC.Window = WC.Window or {}
 
 -- Tabs on the top edge, slate plaques rising from under the window's top rim
 -- (plain WC.ChildFrame buttons registered in frame.Tabs + PanelTemplates_SetNumTabs).
@@ -31,44 +30,12 @@ function WC.Companion.AddTab(name, fill, opts)
 	if K.addTab then return K.addTab(name, fill, opts) end
 	K.added[#K.added + 1] = { name = name, fill = fill, opts = opts }
 end
--- The window's tabs by name, and links between them (the window design, section 1: a tool's row
--- naming a thing opens the thing's Compendium page with the tool beneath it). A tab that shows pages
--- registers what it opens: WC.Companion.Opens(kind, fn(arg, from), can(arg) -> whether it can open
--- now: a place that cannot be stood in now, as the Counter's Buy away from the house, is never a door
--- elsewhere: pressed, it opened and left at once, the link "did nothing", 2026-12-09);
--- WC.Companion.Open(kind, arg, from) asks it (nil when it cannot open now or nothing opens that kind:
--- the addon is not loaded); WC.Companion.CanOpen(kind, arg).
--- from = { key, tab, trail = { crumbs }, back = fn }: the place the link came from, back puts it again.
--- WC.Companion.ShowTab(name) chooses an available tab by its name (refuses combat-off tabs in a fight).
-function WC.Companion.Opens(kind, fn, can) K.openers[kind] = { fn = fn, can = can } end
-function WC.Companion.CanOpen(kind, arg)
-	local o = K.openers[kind]
-	return o ~= nil and (o.can == nil or o.can(arg) == true)
-end
-function WC.Companion.Open(kind, arg, from)
-	if WC.Companion.CanOpen(kind, arg) then return K.openers[kind].fn(arg, from) end
-end
--- (K.showTab, K.canShowTab and K.addTab: set once the window is built)
-function WC.Companion.ShowTab(name)
-	if K.canShowTab and not K.canShowTab(name) then return false end
-	if K.showTab then return K.showTab(name) end
-	return false
-end
-if WC.Pages and WC.Pages.SetCanShowTab then
-	WC.Pages.SetCanShowTab(function(name)
-		if K.canShowTab then return K.canShowTab(name) end
-		return not WC.InCombat()
-	end)
-end
-if WC.Pages and WC.Pages.SetShowTab then
-	WC.Pages.SetShowTab(function(name)
-		if K.canShowTab and not K.canShowTab(name) then return false end
-		if K.showTab then
-			return K.showTab(name) == true
-		end
-		return false
-	end)
-end
+-- Tabs register their typed destinations on the same owner as address links.
+WC.Companion.Opens = WC.Pages.Opens
+WC.Companion.CanOpen = WC.Pages.CanOpen
+WC.Companion.Open = WC.Pages.Open
+WC.Companion.ShowTab = WC.Pages.ShowTab
+
 -- Status, the settings page's last section: what is running and the problems, as facts
 -- read fresh while the page is shown (SettingsPage.lua), a short colour-blind-safe word
 -- for good or bad and grey detail (WC.Style.GOOD...). Added once a session: the settings page keeps
@@ -77,9 +44,9 @@ if not K.facts then
 	K.facts = true
 	local S = WC.Style
 	local order = 1000
-	local function fact(label, text, value)
+	local function fact(label, text, value, key)
 		order = order + 1
-		WC.SettingsPage.Add({ kind = "fact", section = "Status", order = order, label = label, text = text, value = value })
+		WC.SettingsPage.Add({ kind = "fact", section = "Status", order = order, key = key, label = label, text = text, value = value })
 	end
 	fact("Companion app", "Whether the companion on the PC is heard from: its heartbeat, the minimap button in colour.", function()
 		if not WC.Link.Unheard() then return S.GOOD .. "connected|r" end
@@ -146,7 +113,7 @@ if not K.facts then
 			local i = made
 			local function at() local p = WC.Problems()[i] return p and date("%H:%M", p.at) or "" end
 			local function said() local p = WC.Problems()[i] return p and S.BAD .. p.text .. "|r" or "" end
-			fact(at, said, said)
+			fact(at, said, said, "problem_" .. i)
 		end
 	end
 	fact("Problems", "The problems said in chat (each once), newest first, kept through reloads; each is a row below.", function()
@@ -160,7 +127,7 @@ end
 -- the rim stands on the frame's own bounds; inside its top the slate band the chosen tab joins
 -- holds the page's header (WC.Style.HEAD_H tall: the Chat tab's conversations, each other page's
 -- own words in its p.host.head; the close button at its right end) over its gold rule. The foot is
--- the band turned over: the same gold rule over the band's slate, which holds the legend (Jobs.lua:
+-- the band turned over: the same gold rule over the band's slate, which holds the legend (WindowKeys.lua:
 -- every page's keys; with the mouse only the Chat tab's, its badge and meters: the other tabs' foot is then
 -- MOUSE_FOOT tall). Between the two rules the page's room, from the rim's gold border to the other,
 -- each rule casting the same shadow into it (the page frame's pick, docs/looks.md 2026-12-10).
@@ -176,6 +143,71 @@ local BAND = 34 -- the band's foot, where the art's rule begins (28 inside the r
 -- holds the clearance)
 local RULE_FOOT, FOOT = 37, 32
 local RULE_H, MOUSE_FOOT = RULE_FOOT - BAND, 7
+local ASK_H, FOOT_TOP = 28, RIM + FOOT + RULE_H
+
+-- The two focus roots share one room. Only the secure bindings move protected
+-- visibility in lockdown. The unprotected content follows the actual root.
+function WC.Window.LayoutRoom(frame, publication)
+	local mouse, chat = WC.Mouse(), (frame.currentTab or 1) == 1
+	local ui = WC.Panel and WC.Panel.Prepare(frame)
+	local foot = frame.footRule
+	local visible, inset = false, 0
+	if ui then
+		local root, style = ui.root, WC.Style
+		local width = math.max(200, frame:GetWidth() - 2 * RIM)
+		local left = math.floor(width * style.SPLIT)
+		local right = math.max(120, width - left - style.SEAM)
+		ui.width, ui.height = right, frame:GetHeight() - RULE_FOOT - FOOT_TOP
+		local open = chat and frame:IsShown() and WC.Panel.IsOpen()
+		visible = open and (root:IsShown() or WC.CanShowPassive())
+		if visible and not root:IsShown() and WC.Panel.IsDraft() then
+			visible = (mouse or WC.IsFocused(frame)) and not WC.ConvMenu.Open()
+		end
+		if InCombatLockdown() then
+			if not mouse then visible = open and root:IsShown() end
+			ui.panel:SetShown(visible)
+		else
+			WC.Window.PublishSlots(frame)
+			ui.panel:Show()
+			root:SetFrameStrata(frame:GetFrameStrata() or "DIALOG")
+			root:SetFrameLevel(frame:GetFrameLevel() + 5)
+			root:SetScale(frame:GetScale() or 1)
+			root:ClearAllPoints()
+			root:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -RIM, -RULE_FOOT)
+			root:SetPoint("BOTTOMLEFT", frame, "BOTTOMRIGHT", -(RIM + right), FOOT_TOP)
+			if visible then
+				WC.ShowPassive(root)
+			elseif root:IsShown() then
+				local focused = not mouse and WC.IsFocused(root)
+				root:Hide()
+				if focused and frame:IsShown() and not WC.IsFocused(frame) then WC.ReturnFocus(frame) end
+			end
+			local hint = frame.LeftJumpHint
+			if hint then
+				hint:SetAlpha(mouse and 0 or 1)
+				hint:ClearAllPoints()
+				hint:SetPoint("CENTER", frame, "BOTTOM", visible and -math.floor((right + style.SEAM) / 2) or 0, WC.Window.FOOT_MID)
+			end
+		end
+		if visible then
+			inset = -(right + style.SEAM + RIM)
+			local x = RIM + left + style.SEAM / 2
+			ui.spineHost:SetFrameLevel(frame:GetFrameLevel() + style.OVER_SHADE)
+			ui.spine:ClearAllPoints()
+			ui.spine:SetPoint("TOP", frame, "TOPLEFT", x, -RULE_FOOT)
+			ui.spine:SetPoint("BOTTOM", foot, "TOPLEFT", x - RIM, 0)
+		end
+		ui.spineHost:SetShown(visible)
+	end
+	if chat then
+		frame.chatWell:SetPoint("BOTTOMRIGHT", foot, "TOPRIGHT", inset, mouse and ASK_H or 0)
+		frame.askWell:SetPoint("BOTTOMRIGHT", foot, "TOPRIGHT", inset, 0)
+	end
+	WC.Window.RefreshPage(frame)
+	if ui then
+		if visible then WC.Panel.Draw(publication) else WC.Panel.Deactivate() end
+	end
+end
 
 -- The tabs (tools/make_tab_art.py), each on a plaque drawn PLAQUE_W wide and
 -- stretched to its tab's width and TAB_GAP, its top PLAQUE_UP above the window's
@@ -490,7 +522,6 @@ local function buildTabs(frame, messages)
 	well:SetAllPoints()
 	frame.chatParts = frame.chatParts or {}
 	frame.convWell = well
-	-- Jobs reserves this whole group before fitting the controller legend.
 	local meters = CreateFrame("Frame", nil, frame)
 	meters:SetPoint("LEFT", frame, "BOTTOMLEFT", WC.Window.FOOT_PAD,
 		WC.Window.FOOT_MID + WC.Style.Line(WC.Style.SIZE.row))
@@ -597,7 +628,6 @@ local function buildTabs(frame, messages)
 	chatWell:SetScript("OnMouseUp", function(_, button) if button == "RightButton" then WC.Window.Menu() end end)
 	-- One Ask line, with the mouse, straight under the transcript on the foot's rule, a container's
 	-- hairline between; each conversation owns its native draft, caret and history.
-	local ASK_H = 28
 	local askWell = CreateFrame("Frame", nil, frame)
 	askWell:SetHeight(ASK_H)
 	askWell:SetPoint("BOTTOMLEFT", footRule, "TOPLEFT")
@@ -640,7 +670,7 @@ local function buildTabs(frame, messages)
 		box:SetScript("OnEnterPressed", function(self)
 			local sentRevision = revision
 			local text = strtrim(self:GetText())
-			if text == "" then return end
+			if text == "" or not WC.Conversations.Index(slot) then return end
 			local unheard = WC.Link.Unheard()
 			if unheard then
 				return WC.Problem(("%s: not sent, %s; the draft is kept"):format(WC.Conversations.Label(slot), unheard))
@@ -734,19 +764,13 @@ local function buildTabs(frame, messages)
 	-- the foot as tall as what it holds: the legend, or with the mouse the Chat tab's badge and meters (the
 	-- other tabs' foot MOUSE_FOOT tall); the transcript down to it, or to the Ask line over it.
 	-- foot is a texture and askWell/chatWell are unprotected frames, so this runs in combat too.
-	function frame.placeRoom()
+	function frame.placeRoom(publication)
 		local mouse, chat = WC.Mouse(), (frame.currentTab or 1) == 1
 		badge:EnableMouse(mouse)
 		foot:SetHeight(mouse and not chat and MOUSE_FOOT or FOOT)
 		askWell:SetShown(mouse and chat)
 		askLine:Fit()
-		-- Lay out at the final width only. A temporary full-width transcript
-		-- can shrink its scroll range past the line the reader is on.
-		if frame.chatWell and WC.Panel then
-			WC.Panel.PlaceRoom(frame)
-		else
-			chatWell:SetPoint("BOTTOMRIGHT", footRule, "TOPRIGHT", 0, mouse and ASK_H or 0)
-		end
+		WC.Window.LayoutRoom(frame, publication)
 	end
 
 	local requestBox = WC.Module("RequestBox")
@@ -761,14 +785,12 @@ local function buildTabs(frame, messages)
 	end)
 	local column, up, down = chatInsides(chatWell, messages)
 	for _, part in ipairs({ column, up, down }) do table.insert(frame.chatParts, part) end
-	frame.placeRoom()
 
 	-- the d-pad scrolls the chat (WindowKeys.lua): the arrows are the mouse's
 	WC.MarkIgnored(up)
 	WC.MarkIgnored(down)
 	WC.Companion.ConvList(frame, well, WowCompanion_ViewSlot())
 
-	-- each message's own panel (Jobs.lua) docks at the bottom of the chat
 	frame.chatWell = chatWell
 	frame.footRule = footRule
 	frame.askWell = askWell
@@ -954,7 +976,10 @@ local function buildTabs(frame, messages)
 	local function relabel()
 		for i, tab in ipairs(frame.Tabs or {}) do tab.Text:SetText(names[i]) end
 	end
-	frame:HookScript("OnSizeChanged", function() layTabs() end)
+	frame:HookScript("OnSizeChanged", function()
+		layTabs()
+		if frame:IsShown() then frame.placeRoom() end
+	end)
 	for idx, name in ipairs(TAB_NAMES) do makeTab(name, idx == 1) end
 	K.addTab = function(name, fill, opts)
 		if InCombatLockdown() then
@@ -1022,22 +1047,10 @@ local function buildTabs(frame, messages)
 		end
 		WC.FocusArt.Dress(frame, frame.Tabs[id].plaque)
 		local chat = id == 1
-		if chat then
-			messages.scroll:SetShown(true)
-			for _, part in ipairs(frame.chatParts or {}) do part:SetShown(true) end
-			for i, p in pairs(pages) do
-				if i ~= id then p:SetShown(false) end
-			end
-			room:SetShown(false)
-		else
-			room:SetShown(true)
-			if pages[id] then pages[id]:SetShown(true) end
-			messages.scroll:SetShown(false)
-			for _, part in ipairs(frame.chatParts or {}) do part:SetShown(false) end
-			for i, p in pairs(pages) do
-				if i ~= id then p:SetShown(false) end
-			end
-		end
+		for i, page in pairs(pages) do page:SetShown(i == id) end
+		room:SetShown(not chat)
+		for _, part in ipairs(frame.chatParts or {}) do part:SetShown(chat) end
+		messages.scroll:SetShown(chat)
 		frame.placeRoom()
 		if not InCombatLockdown() and frame.SetAttribute then
 			local combatTabs, combatIdx = 0, 1
@@ -1051,8 +1064,6 @@ local function buildTabs(frame, messages)
 			frame:SetAttribute("combatIdx", combatIdx)
 			frame:SetAttribute("onChat", chat)
 		end
-		if WC.Panel and WC.Panel.OnTab then WC.Panel.OnTab(frame, id) end
-		WC.Window.RefreshPage(frame)
 		WC.Window.AimPage(frame)
 	end
 	frame.pages = pages
@@ -1068,13 +1079,13 @@ local function buildTabs(frame, messages)
 		end
 	end
 	layTabs()
-	K.canShowTab = function(name)
+	WC.Pages.SetCanShowTab(function(name)
 		for i, n in ipairs(names) do
 			if n == name then return frame.TabAvailable(i) end
 		end
 		return false
-	end
-	K.showTab = function(name)
+	end)
+	WC.Pages.SetShowTab(function(name)
 		for i, n in ipairs(names) do
 			if n == name and frame.TabAvailable(i) then
 				frame.SelectTab(i)
@@ -1082,7 +1093,7 @@ local function buildTabs(frame, messages)
 			end
 		end
 		return false
-	end
+	end)
 	frame.SelectTab(1)
 end
 
@@ -1245,7 +1256,7 @@ local function buildLog()
 		end)
 	end
 
-	local messages = newTranscript(frame)
+	local messages = WC.Transcript.newTranscript(frame)
 	frame.messages = messages
 
 	-- 1.60.1 added a SmartNavigation API for exactly this: an addon can mark its own
@@ -1259,7 +1270,7 @@ local function buildLog()
 		if p and p.pad and p.pad.isSettings and not WC.Mouse() then
 			WC.SettingsPage.PadFocus(p.host)
 		end
-		if WC.Panel and WC.Panel.OnWindowShow then WC.Panel.OnWindowShow(frame) end
+		frame.placeRoom()
 	end)
 	WC.MarkFocusable(frame)
 	-- A real UI panel, so the controller's focus-cycle button reaches it like any
@@ -1402,7 +1413,7 @@ local function buildLog()
 		WowCompanionAgentDB.windowScale = k ~= 1 and k or nil
 		frame:SetScale(k)
 		cover()
-		if WC.Panel and WC.Panel.PlaceRoom then WC.Panel.PlaceRoom(frame) end
+		frame.placeRoom()
 	end
 	frame:SetScale(WowCompanionAgentDB.windowScale or 1)
 	function frame.SetDefaultSize(index)
@@ -1412,18 +1423,12 @@ local function buildLog()
 	applySize(WowCompanionAgentDB.windowSize or 2)
 
 	buildTabs(frame, messages)
-	if WCJobsKeys then
-		WCJobsKeys:SetParent(frame)
-		WC.MarkIgnored(WCJobsKeys)
-	end
+	WC.Window.MountLegend(frame)
 	WC.Window.FightReady(frame)
-	if WC.Panel and WC.Panel.Prepare then WC.Panel.Prepare(frame) end
 	return frame
 end
 
-
-WC.Window = WC.Window or {}
 WC.Window.buildLog = buildLog
--- the middle of the foot's slate, for the legend (Jobs.lua)
+-- The legend and usage meters share the same baseline.
 WC.Window.FOOT_MID = RIM + FOOT / 2
 WC.Window.FOOT_PAD = RIM + 6

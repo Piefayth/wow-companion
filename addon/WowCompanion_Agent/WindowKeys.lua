@@ -88,12 +88,31 @@ local function validateBindings(root)
 	end
 end
 
--- the conversation dir (1 or -1) on from the one in view, round the ends: the
--- d-pad's, and Tab's in the request box (Window.lua)
+-- The secure button and the ordinary handler step through the same publication.
+-- Conversations.Apply replaces its array, so the snapshot stays fixed in combat.
+function WC.Window.PublishSlots(w)
+	if not w or InCombatLockdown() then return end
+	local slots, view = WC.Conversations.list, WowCompanion_ViewSlot()
+	local selected = 1
+	for i, slot in ipairs(slots) do
+		if slot == view then selected = i end
+		w:SetAttribute("convPanel" .. i, WC.Panel.IsOpen(slot))
+	end
+	w:SetAttribute("convCount", #slots)
+	w:SetAttribute("convIdx", selected)
+	w:SetAttribute("panelWant", WC.Panel.IsOpen(view))
+	K.slots = slots
+end
+
 function WC.Window.StepConversation(dir)
-	local list, view = WC.Conversations.list, WowCompanion_ViewSlot()
+	local list = InCombatLockdown() and K.slots or WC.Conversations.list
+	local view = WowCompanion_ViewSlot()
 	for i, slot in ipairs(list) do
-		if slot == view then return WowCompanion_SetConversation(list[(i - 1 + dir) % #list + 1]) end
+		if slot == view then
+			local target = list[(i - 1 + dir) % #list + 1]
+			if WC.Conversations.Index(target) then WowCompanion_SetConversation(target) end
+			return
+		end
 	end
 end
 
@@ -373,7 +392,15 @@ local function dirHandler(dx, dy)
 			end
 			return
 		end
-		if down and dx ~= 0 and pad.step then pad.step(dx) end
+		if down and dx ~= 0 and pad.step then
+			if pad == chat.pad and InCombatLockdown() then
+				-- The secure click already advanced the index and applied its panel bit.
+				local slot = K.slots[w:GetAttribute("convIdx")]
+				if slot and WC.Conversations.Index(slot) then WowCompanion_SetConversation(slot) end
+			else
+				pad.step(dx)
+			end
+		end
 	end
 end
 
@@ -592,7 +619,7 @@ local function syncFocus(w)
 	end
 	updateFade(w, 0)
 	if root then aim(w, root) end
-	if WC.Panel and WC.Panel.OnFocusChanged then WC.Panel.OnFocusChanged() end
+	if w.placeRoom then w.placeRoom() end
 	paintGlyphs()
 	WC.FocusArt.Sync()
 end
@@ -755,7 +782,6 @@ winKeysMod:On("COMBAT_CHANGED", function(inCombat)
 	clearHeld()
 	local w = built()
 	if not w then return end
-	w.inCombat = inCombat
 	if not inCombat then validateBindings(focusedRoot(w)) end
 	if inCombat and not w.TabAvailable(w.currentTab or 1) then
 		w.SelectTab(w.NextAvailableTab(w.currentTab or 1, 1))
@@ -794,3 +820,69 @@ if existing then WC.Window.FightReady(existing) end
 local existingPanel = panelFrame()
 if existingPanel then WC.Window.PanelFightReady(existingPanel) end
 syncFocus(existing)
+
+local elapsed = 0
+local lastTab, lastWidth, lastMeters, lastFocus, lastMenu
+-- the legend's one order, whatever page gives the keys: cross, circle, square, triangle, the
+-- sticks, the d-pad
+local LEGEND_ORDER = { PAD1 = 1, PAD2 = 2, PAD3 = 3, PAD4 = 4, PADLSTICK = 5, PADRSTICK = 6,
+	DIRPADVERTICAL = 7, DIRPADHORIZONTAL = 8 }
+local function inOrder(parts)
+	for i, pr in ipairs(parts) do pr.at = i end
+	table.sort(parts, function(a, b)
+		local x, y = LEGEND_ORDER[a[1]] or 9, LEGEND_ORDER[b[1]] or 9
+		if x ~= y then return x < y end
+		return a.at < b.at
+	end)
+	return parts
+end
+local legendTimed = WC.Perf.Wrap("Window legend", function(window, focused, menuOpen)
+	if menuOpen and not focused then WC.ConvMenu.Close() end
+	if not window.jobsLegend then
+		local foot = WC.ChildFrame("Frame", window, true)
+		foot:SetHeight(WC.Style.LEGEND.box)
+		foot:SetPoint("RIGHT", window, "BOTTOMRIGHT", -37, WC.Window.FOOT_MID)
+		WC.MarkIgnored(foot)
+		window.jobsLegend = { foot = foot, legend = WC.Style.Legend(foot, 0, 0) }
+	end
+	local parts = focused and not WC.Mouse() and not menuOpen and inOrder(WC.Window.KeyPrompts(window)) or {}
+	local legend = window.jobsLegend
+	local meters = window.usageMeters
+	local taken = meters and meters:IsShown() and (WC.Window.FOOT_PAD + meters:GetWidth() + 4) or WC.Style.HEAD_PAD + 6
+	local room = window:GetWidth() - 37 - taken
+	legend.foot:SetWidth(math.max(1, legend.legend:Set(parts, room)))
+	legend.foot:SetShown(#parts > 0)
+end)
+
+-- Refit geometry and focus changes immediately. Sample dynamic prompts once per interval.
+local function updateLegend(owner, dt)
+	local w = owner:GetParent()
+	if not w or not WC.PanelShown(w) then return end
+	local p = WC.Panel and WC.Panel.Frame and WC.Panel.Frame()
+	local focus = WC.Mouse() and "mouse" or p and p:IsShown() and WC.IsFocused(p) and "panel" or WC.IsFocused(w) and "log"
+	local menu = WC.ConvMenu and WC.ConvMenu.Open()
+	local width = w:GetWidth()
+	local meters = w.usageMeters and w.usageMeters:IsShown() and w.usageMeters:GetWidth()
+	elapsed = elapsed + dt
+	if elapsed < 0.2 and lastTab == w.currentTab and lastWidth == width and lastMeters == meters
+		and lastFocus == focus and lastMenu == menu then return end
+	elapsed = 0
+	lastTab, lastWidth, lastMeters, lastFocus, lastMenu = w.currentTab, width, meters, focus, menu
+	legendTimed(w, focus, menu)
+end
+local function resetLegend() elapsed = 0.2 end
+local keyOwner = _G.WCJobsKeys or CreateFrame("Frame", "WCJobsKeys")
+keyOwner:SetScript("OnUpdate", updateLegend)
+keyOwner:SetScript("OnShow", resetLegend)
+function WC.Window.MountLegend(w)
+	keyOwner:SetParent(w)
+	WC.MarkIgnored(keyOwner)
+end
+WC.Module("WindowLegend"):On("COMBAT_CHANGED", resetLegend)
+
+-- The focused page sends its hold duration, then nil on release or interruption.
+WC.Module("LegendHold"):On("LEGEND_HOLD", function(seconds)
+	local frame = WC.Companion.built()
+	local legend = frame and frame.jobsLegend
+	if legend then legend.legend:Hold(seconds) end
+end)

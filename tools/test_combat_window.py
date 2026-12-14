@@ -364,8 +364,10 @@ WC.SettingsPage.Toggle(true)
 local standalone = _G.WowCompanionSettings
 assert(standalone and standalone:IsShown())
 local sRow
-for _, r in ipairs(rowsK.rows) do
-	if r.rowStep and r:IsVisible() then sRow = r break end
+assert(rowsK.mounted == WC.Kept("SettingsPage").rows)
+for _, entry in ipairs(rowsK.mounted) do
+	local r = entry.frame
+	if r and r.rowStep and r:IsVisible() then sRow = r break end
 end
 assert(sRow, "standalone Settings must have visible RowStop row")
 sRow.highlightLocked = true
@@ -561,6 +563,15 @@ WC.Panel.Open({
 		} },
 	},
 })
+do
+	local layouts, draws = 0, 0
+	local layout, build = WC.Window.LayoutRoom, WC.PanelBuild.Build
+	WC.Window.LayoutRoom = function(...) layouts = layouts+1 return layout(...) end
+	WC.PanelBuild.Build = function(...) draws = draws+1 return build(...) end
+	win.SelectTab(1)
+	assert(layouts==1 and draws==1, ("Chat selection laid out %d times and built %d documents"):format(layouts,draws))
+	WC.Window.LayoutRoom, WC.PanelBuild.Build = layout, build
+end
 local pRoot = _G.WowCompanionPanel
 assert(pRoot and pRoot:GetParent() == UIParent and pRoot:IsProtected(), "WowCompanionPanel must be a protected UIParent sibling")
 assert(pRoot.panelStop and FOCUSABLE_FRAMES[pRoot.panelStop], "WCPanelStop must be MarkFocusable")

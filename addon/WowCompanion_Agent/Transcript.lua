@@ -5,7 +5,6 @@
 -- through its named functions (WC.Companion.<verb>); what Agent.lua calls here is WC.Transcript.
 
 local K = WC.Kept("Agent/Transcript")
-local LOG_KEEP = WC.Companion.LOG_KEEP
 
 -- The transcript, laid out like a document rather than a chat log: each turn
 -- gets a small "Claude 20:45" header, and a reply is rendered from the little
@@ -166,8 +165,7 @@ local function releaseFlow(t, row)
 end
 local function release(t, row)
 	local pool = t.pool
-	-- its font string goes back to the pool and will carry another line: a holder
-	-- of this row (Jobs.lua's job.row) must see it is gone, not IsShown on the reused string
+	-- The font string can be reused as soon as the row is released.
 	row.released = true
 	if row.live then detachLive(t, row.live) end
 	if row.part == "body" then
@@ -905,7 +903,11 @@ function Transcript:SetPending(height)
 	self.pending = height
 	if self.holding then return end
 	local first = math.max(1, #self.rows)
-	if self.batching then self.first = math.min(first, self.first) return end
+	if self.batching then
+		self.first = math.min(first, self.first)
+		self.batching.pending = true
+		return
+	end
 	local width = self:Width()
 	if width then placeFrom(self, first, width, anchor(self)) end
 end
@@ -1071,13 +1073,11 @@ function Transcript:Add(entry)
 		self.code = false
 		if voice then
 			local stamp = date("%H:%M", at or time())
-			local name = who == "claude" and WC.Companion and WC.Companion.engineLabel
-				and WC.Companion.engineLabel(WowCompanion_ViewSlot()) or voice[1]
+			local name = entry.engine or voice[1]
 			local header = ("%s%s|r  |cff5c6370%s|r"):format(voice[2], name, stamp)
 			local row = self:Row(HEAD_FONT, header, 0, TURN_GAP, nil, nil, nil, who)
 			-- your own message's header carries its controls (Jobs.lua)
-			if who == "you" then row.you = true end
-			row.job = job
+			if who == "you" then row.you, row.job = true, job end
 			row.raw = {}
 			self.currentTurn = row
 			self.gap = 3
@@ -1103,24 +1103,16 @@ function Transcript:Add(entry)
 			row.enter = true
 		end
 	end
-	-- Trim complete turns so the pool never reuses part of a live entry.
-	if #self.rows > LOG_KEEP * 3 then
-		local first = LOG_KEEP + 1
-		while self.rows[first] and not self.rows[first].header do first = first + 1 end
-		if not self.rows[first] then first = LOG_KEEP + 1 end
-		local keep = {}
-		for i, row in ipairs(self.rows) do
-			local live = self.live
-			if i >= first or live and (row == live.head or row == live.line or row == live.body) then
-				keep[#keep + 1] = row
-			else
-				release(self, row)
-			end
-		end
-		self.rows = keep
-		self:Layout()
-	end
 	if edit then self:Batch(false) end
+end
+
+function Transcript:AppendHistory(slot)
+	local entries = WowCompanionAgentDB.log or {}
+	for i = (self.last or 0) + 1, #entries do
+		local entry = entries[i]
+		if (entry.slot or "") == slot then self:Add(entry) end
+	end
+	self.last, self.entry = #entries, entries[#entries]
 end
 
 -- The headline divides two regions within the displayed row. Clip the
@@ -1537,14 +1529,13 @@ function Transcript:Batch(on)
 	elseif self.batching then
 		local width = self:Width()
 		local ok, err = true
-		if width and not self.holding and (self.first <= #self.rows or self.batching.removed) then
+		if width and not self.holding and (self.first <= #self.rows or self.batching.removed or self.batching.pending) then
 			ok, err = pcall(placeFrom, self, self.first, width, self.batching)
 		end
 		local outgoing = self.batching.outgoing
 		self.batching, self.first = nil, nil
 		if outgoing then retire(self, outgoing) end
 		if not ok then error(err) end
-		if WC.Jobs then WC.Jobs.Refresh() end
 	end
 end
 
@@ -1586,7 +1577,7 @@ end
 function Transcript:Clear()
 	self.motion:Reset()
 	if self.batching and self.batching.outgoing then retire(self, self.batching.outgoing) end
-	self.deferred, self.batching, self.first = nil, nil, nil
+	self.last, self.entry, self.batching, self.first = nil, nil, nil, nil
 	for _, row in ipairs(self.rows) do release(self, row) end
 	self.turnBand, self.turnTop, self.currentTurn = nil, nil, nil
 	self.rows, self.height, self.code, self.gap = {}, PAD_TOP, false, nil
