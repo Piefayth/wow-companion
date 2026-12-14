@@ -84,6 +84,9 @@ do
 			if it and row.shown ~= false then
 				local press, cant = WC.Row.Action(it), WC.Row.Cant(it)
 				-- (with the mouse a thing is read whether or not it can act now: it is never dim for that)
+				if it.dest and it.action and it.action.hold then
+					out.rule = out.rule .. self:Top().id .. ":tap+hold:" .. tostring(it.key) .. " "
+				end
 				if (row.dim and press) or (cant and not it.dest and it.kind ~= "thing" and not row.dim)
 					or (it.kind == "thing" and (row.dim or row.inert))
 					or (row.dim and (self.chosen == it.key or row.chosen or row.lamp:IsShown() or not row.inert)) then

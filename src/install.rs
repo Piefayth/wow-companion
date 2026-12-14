@@ -545,6 +545,10 @@ mod tests {
                 if path.is_dir() {
                     rs_dirs.push(path);
                 } else if path.extension().is_some_and(|e| e == "rs") {
+                    // Developer-only MCP server wraps repo-only engineering tools that never ship.
+                    if path.ends_with(Path::new("mcp").join("dev.rs")) {
+                        continue;
+                    }
                     let text = fs::read_to_string(&path).unwrap();
                     let body = text.split("#[cfg(test)]").next().unwrap_or(&text);
                     for line in body.lines() {

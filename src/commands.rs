@@ -55,6 +55,9 @@ const COMMANDS: &[Command] = &[
         _ => None,
     }),
     command("mcp", "", "serve game, research and live draft tools over stdio", |a| a.is_empty().then(crate::mcp::serve)),
+    command("mcp", "--dev", "serve developer engineering tools over stdio (dev conversations and repo agents only)", |a| {
+        matches!(a, [flag] if flag == "--dev").then(crate::mcp::serve_dev)
+    }),
     command("follow-ups", "<ticket>", "pick up queued player messages for the calling launch", |a| match a {
         [ticket] => Some(agent::followups::command(ticket)),
         _ => None,
@@ -200,7 +203,8 @@ pub(crate) fn usage() -> String {
 }
 
 fn usage_for(can_load: bool) -> String {
-    let forms: Vec<_> = COMMANDS.iter().filter(|c| c.name != "dev-load" || can_load)
+    let is_dev = |c: &Command| c.name == "dev-load" || (c.name == "mcp" && c.args == "--dev");
+    let forms: Vec<_> = COMMANDS.iter().filter(|c| !is_dev(c) || can_load)
         .map(|c| (format!("{} {}", c.name, c.args).trim_end().to_string(), c.help)).collect();
     let width = forms.iter().map(|(form, _)| form.len()).max().unwrap_or(0);
     let mut out = String::from("usage: wow-companion <command> [args]\n");

@@ -14,26 +14,28 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-pub(crate) use wire::{ACTIVE, DETAIL, Helper, LABEL, PANEL, PREVIEW, STEPS, THOUGHT, Status, Step, View, clip};
+pub(crate) use wire::{ACTIVE, CONVERSATIONS, DETAIL, Helper, LABEL, PANEL, PREVIEW, STEPS, THOUGHT, Status, Step, View, clip};
 
 pub(crate) fn conversation(slot: &str) -> Option<u8> {
     wow_companion_voice::Slot::conversation(slot).map(wow_companion_voice::Slot::index)
 }
-use wire::{Batch, CONVERSATIONS};
+use wire::Batch;
 
 // Two confirmations, their gap and six frames at 60 Hz. Measure on the trial client.
 const SPACING: Duration = Duration::from_millis(650);
 // A missed check, two 150 ms confirmations, the idle gaps, and frame delays at 8 FPS.
 const COOLDOWN: Duration = Duration::from_millis(1250);
+const PANEL_POLL: Duration = Duration::from_millis(250);
 
 #[derive(Default)]
 struct Cell {
+    conv: u8,
     latest: View,
     activity: bool,
     chat: Option<usize>,
+    panel_rev: u32,
     panel: (u32, Vec<u8>),
     next_panel: Option<(u32, Vec<u8>)>,
-    panel_round: u32,
     repeat_panel: bool,
     repeat_chat: bool,
     chunk: Option<usize>,
@@ -58,8 +60,10 @@ impl Cell {
         let old = (self.latest.lead_job, self.latest.attempt);
         if key <= self.retired || key < old { return false }
         if key > old {
-            *self = Self::default();
             self.latest = View { conv: v.conv, lead_job: v.lead_job, attempt: v.attempt, ..View::default() };
+            self.activity = false;
+            self.chat = None;
+            self.repeat_chat = false;
         }
         true
     }
@@ -81,14 +85,20 @@ impl Cell {
         self.latest = v;
     }
 
-    fn panel(&mut self, v: &View, panel: (u32, Vec<u8>)) {
-        if panel.1.len() > PANEL || !self.accept(v) || v.round < self.latest.round { return }
-        if panel.0 <= self.next_panel.as_ref().unwrap_or(&self.panel).0 { return }
+    fn seed_panel(&mut self, bytes: Vec<u8>) {
+        if bytes.len() > PANEL || bytes.is_empty() { return }
+        self.panel_rev = self.panel_rev.saturating_add(1).max(1);
+        self.panel = (self.panel_rev, bytes);
+    }
+
+    fn set_panel(&mut self, bytes: Vec<u8>) {
+        if bytes.len() > PANEL { return }
+        self.panel_rev = self.panel_rev.saturating_add(1).max(1);
+        let edit = (self.panel_rev, bytes);
         if self.chunk.is_some_and(|i| i > 0) {
-            self.next_panel = Some(panel);
+            self.next_panel = Some(edit);
         } else {
-            self.panel = panel;
-            self.panel_round = v.round;
+            self.panel = edit;
             self.chunk = Some(0);
         }
     }
@@ -108,12 +118,11 @@ impl Cell {
             }
             2 if let Some(i) = self.chunk => {
                 let (revision, bytes) = &self.panel;
-                if !batch.push(&v.panel(self.panel_round, *revision, bytes, i), slots) { return false }
+                if !batch.push(&wire::panel_record(self.conv, *revision, bytes, i), slots) { return false }
                 if (i+1)*wire::CHUNK < bytes.len() {
                     self.chunk = Some(i+1);
                 } else if let Some(next) = self.next_panel.take() {
                     self.panel = next;
-                    self.panel_round = v.round;
                     self.repeat_panel = false;
                     self.chunk = Some(0);
                 } else {
@@ -135,7 +144,12 @@ struct Queue {
 
 impl Default for Queue {
     fn default() -> Self {
-        Self { cells: (0..CONVERSATIONS).map(|_| Cell::default()).collect(), first: 0, session: None, earliest: None }
+        Self {
+            cells: (0..CONVERSATIONS).map(|i| Cell { conv: i as u8, ..Cell::default() }).collect(),
+            first: 0,
+            session: None,
+            earliest: None,
+        }
     }
 }
 
@@ -148,7 +162,11 @@ impl Queue {
         if let Some(c) = self.cells.get_mut(conv as usize) {
             let key = (lead, attempt);
             if (c.latest.lead_job, c.latest.attempt) <= key {
-                *c = Cell { retired: c.retired.max(key), ..Cell::default() };
+                c.latest = View::default();
+                c.activity = false;
+                c.chat = None;
+                c.repeat_chat = false;
+                c.retired = c.retired.max(key);
             }
         }
     }
@@ -189,23 +207,14 @@ pub(crate) fn snapshot() {
     }
 }
 
-pub(crate) fn offer(view: View, panel: Option<(u32, Vec<u8>)>) {
+pub(crate) fn offer(view: View, panel: Option<Vec<u8>>) {
     if view.valid() {
         if let Some(q) = QUEUE.lock().unwrap().as_mut() {
             let cell = &mut q.cells[view.conv as usize];
-            if let Some(bytes) = panel { cell.panel(&view, bytes) }
+            if let Some(bytes) = panel { cell.set_panel(bytes) }
             cell.offer(view);
             MOVED.notify_one();
         }
-    }
-}
-
-pub(crate) fn panel(view: &View, bytes: (u32, Vec<u8>)) {
-    if let Some(q) = QUEUE.lock().unwrap().as_mut() {
-        if let Some(cell) = q.cells.get_mut(view.conv as usize) {
-            cell.panel(view, bytes);
-        }
-        MOVED.notify_one();
     }
 }
 
@@ -230,13 +239,18 @@ pub(crate) fn start(addons: &Path) -> io::Result<()> {
     let cleanup = leftover(&bank)?;
     bank.check()?;
     inbox::advertise_stream(Some(bank.join()));
-    *QUEUE.lock().unwrap() = Some(Queue::default());
+    let mut seen_panels = vec![0u32; CONVERSATIONS];
+    let mut queue = Queue::default();
+    for (conv, bytes) in crate::agent::draft::poll_panels(&mut seen_panels) {
+        queue.cells[conv as usize].seed_panel(bytes);
+    }
+    *QUEUE.lock().unwrap() = Some(queue);
     *worker = Some(
         thread::Builder::new()
             .name("stream".into())
             .spawn(move || {
                 let _withdraw = Withdraw;
-                if let Err(err) = run(&mut bank, cleanup) {
+                if let Err(err) = run(&mut bank, cleanup, seen_panels) {
                     eprintln!("stream stopped: {err}")
                 }
             })
@@ -300,8 +314,21 @@ fn clean(bank: &mut bank::Bank, times: &mut Cleanup, now: Instant) -> io::Result
     Ok(())
 }
 
-fn run(bank: &mut bank::Bank, mut cleanup: Cleanup) -> io::Result<()> {
+fn run(bank: &mut bank::Bank, mut cleanup: Cleanup, mut seen_panels: Vec<u32>) -> io::Result<()> {
+    let mut next_poll = Instant::now();
     loop {
+        let now = Instant::now();
+        if now >= next_poll {
+            let updates = crate::agent::draft::poll_panels(&mut seen_panels);
+            next_poll = now + PANEL_POLL;
+            if !updates.is_empty() {
+                if let Some(q) = QUEUE.lock().unwrap().as_mut() {
+                    for (conv, bytes) in updates {
+                        q.cells[conv as usize].set_panel(bytes);
+                    }
+                }
+            }
+        }
         let mut guard = QUEUE.lock().unwrap();
         let Some(q) = guard.as_mut() else {
             return Ok(());
@@ -322,15 +349,12 @@ fn run(bank: &mut bank::Bank, mut cleanup: Cleanup) -> io::Result<()> {
             .filter(|_| bank.state.next_slot <= wire::CAPACITY)
             .map(|d| cleanup[j as usize - 1].map_or(d, |t| t.max(d)));
         if !due.is_some_and(|d| d <= now) {
-            if let Some(t) = next.into_iter().chain(due).min() {
-                drop(
-                    MOVED
-                        .wait_timeout(guard, t.saturating_duration_since(now))
-                        .unwrap(),
-                );
-            } else {
-                drop(MOVED.wait(guard).unwrap());
-            }
+            let wake = next.into_iter().chain(due).chain(std::iter::once(next_poll)).min().unwrap();
+            drop(
+                MOVED
+                    .wait_timeout(guard, wake.saturating_duration_since(now))
+                    .unwrap(),
+            );
             continue;
         }
         let records = q.freeze(6.min((wire::CAPACITY + 1 - bank.state.next_slot) as usize));
@@ -447,9 +471,8 @@ mod tests {
     #[test]
     fn repeated_resync_and_replacement_finish_the_admitted_panel() {
         let mut q = Queue::default();
-        let v = wire::example(0);
         for rev in 1..=6 {
-            q.cells[0].panel(&v, (rev, vec![rev as u8; PANEL]));
+            q.cells[0].set_panel(vec![rev as u8; PANEL]);
             q.snapshot();
             q.snapshot();
             q.freeze(1);
@@ -502,7 +525,7 @@ mod tests {
             let mut v = wire::example(i as u8);
             v.preview = "x".repeat(PREVIEW);
             cell.offer(v.clone());
-            cell.panel(&v, (1, vec![1; PANEL]));
+            cell.set_panel(vec![1; PANEL]);
         }
         for i in 0..9 {
             assert_eq!(q.freeze(6).frames(1, 1+i, 1+6*i).unwrap().len(), 6);
@@ -517,19 +540,17 @@ mod tests {
     fn progressive_panels(dir: &std::path::Path) {
         use serde_json::json;
         let mut q = Queue::default();
-        let v = wire::example(0);
         let mut sections = Vec::new();
         let mut frames = Vec::new();
         for revision in 1..=3 {
             sections.push(json!({"kind":"list","entries":[{"to":format!("item:{revision}"),"label":"x".repeat(500)}]}));
             let bytes = crate::agent::panel::draft(&json!({"title":"Growing","sections":sections})).unwrap();
-            q.cells[0].panel(&v, (revision as u32 + 5, bytes));
+            q.cells[0].set_panel(bytes);
             frames.extend(q.freeze(6).frames(1, revision, frames.len() as u16 + 1).unwrap());
         }
         q.snapshot();
         frames.extend(q.freeze(6).frames(1, 4, frames.len() as u16 + 1).unwrap());
-        q.cells[0] = Cell::default();
-        q.cells[0].panel(&v, (9, vec![]));
+        q.cells[0].set_panel(vec![]);
         frames.extend(q.freeze(6).frames(1, 5, frames.len() as u16 + 1).unwrap());
         fs::write(dir.join("panels.bin"), frames.concat()).unwrap();
     }
@@ -543,15 +564,18 @@ mod tests {
             {"kind":"list","entries":[{"to":"item:8170","label":"a".repeat(1500)}]}
         ]})).unwrap();
         q.cells[0].offer(v.clone());
-        q.cells[0].panel(&v, (1, panel));
+        q.cells[0].set_panel(panel);
         let frames = q.freeze(6).frames(1,1,1).unwrap();
         assert!(!q.cells[0].dirty());
         assert!((2..=6).contains(&frames.len()));
         fs::write(dir.join("drafts.bin"), frames.concat()).unwrap();
         q.snapshot();
         assert_eq!(q.cells[0].chunk, Some(0));
-        q.cells[0].panel(&v, (2, vec![]));
+        q.cells[0].set_panel(vec![]);
         assert_eq!(q.cells[0].panel.0, 2);
-        assert_eq!(v.panel(0, 2, &[], 0)[22],1);
+        assert_eq!(wire::panel_record(0, 2, &[], 0)[22], 1);
+        // Retiring a finished job preserves the slot's live panel.
+        q.retire(0, 42, 1);
+        assert_eq!(q.cells[0].panel.0, 2);
     }
 }

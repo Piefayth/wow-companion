@@ -111,6 +111,8 @@ pub(super) struct Turn<'a> {
     pub(super) folder: &'a Path,
     /// The executable for this round's hooks and strip reader.
     pub(super) exe: &'a Path,
+    /// Developer conversation (`dev_load` on): also expose `wow_companion_dev` MCP tools.
+    pub(super) dev: bool,
 }
 
 impl Turn<'_> {
@@ -129,7 +131,18 @@ impl Turn<'_> {
             env[super::draft::LAUNCH] = id.into();
             env[super::followups::ROUND] = self.number.to_string().into();
         }
-        serde_json::json!({(crate::mcp::SERVER):{"command":self.exe,"args":["mcp"],"env":env}})
+        let mut map = serde_json::Map::new();
+        map.insert(
+            crate::mcp::SERVER.into(),
+            serde_json::json!({"command":self.exe,"args":["mcp"],"env":env}),
+        );
+        if self.dev {
+            map.insert(
+                crate::mcp::DEV_SERVER.into(),
+                serde_json::json!({"command":self.exe,"args":["mcp","--dev"],"env":env}),
+            );
+        }
+        Value::Object(map)
     }
 }
 
@@ -211,7 +224,7 @@ pub(super) struct Answer {
 
 fn read_stream(
     mut reader: Round,
-    draft: Option<super::draft::Draft>,
+    panel: Option<(super::draft::PanelStore, u32)>,
     follow: impl FnOnce(&mut dyn FnMut(Output)) -> io::Result<Followed>,
     end: impl FnOnce(Round, Ending) -> io::Result<Ended>,
     mut progress: impl FnMut(Progress),
@@ -226,7 +239,24 @@ fn read_stream(
     })? else { return Ok(None) };
     let (spoken, thread, context) = match end(reader, ending)? {
         Ended::Answered { answer, thread, context } => {
-            (super::spoken(&answer, draft.and_then(|file| file.final_panel()))?, thread, context)
+            let fallback = panel.as_ref().and_then(|(store, start)| store.final_since(*start));
+            let spoken = super::spoken(&answer, fallback)?;
+            if let Some((store, _)) = panel {
+                if !answer["panel"].is_null() {
+                    let _ = store.replace(Some(answer["panel"].clone()));
+                } else if let Some(steps) = answer["steps"].as_array() {
+                    for step in steps {
+                        if step.get("kind").and_then(Value::as_str) == Some("panel") {
+                            if step.get("close").and_then(Value::as_bool) == Some(true) {
+                                let _ = store.replace(None);
+                            } else if !step["panel"].is_null() {
+                                let _ = store.replace(Some(step["panel"].clone()));
+                            }
+                        }
+                    }
+                }
+            }
+            (spoken, thread, context)
         }
         Ended::OutOfSteps { thread, context } => (
             Spoken { followups: None, say: String::new(), inbox: None, look: false, fresh: false, modules: Vec::new(), out_of_steps: true },
@@ -399,6 +429,7 @@ impl Session {
                 turns: super::TURNS,
                 folder: &folder,
                 exe: &exe,
+                dev: crate::settings_page::dev_load(file, &self.slot),
             })?;
             command.env(wow_companion_settings::AGENT_SLOT, &self.slot);
             command.env_remove(super::draft::LAUNCH);
@@ -474,12 +505,15 @@ pub(super) fn complete(run: &Run, progress: impl FnMut(Progress), leave: impl Fn
         Phase::Thinking { .. } => None,
         Phase::Turn(state) => state.thread.as_deref(),
     };
-    let draft = match (&run.phase, run.attempt()) {
-        (Phase::Turn(_), Some(attempt)) => Some(super::draft::Panel.file(&crate::runs::folder(run.job)?, &run.slot, run.job, attempt)),
+    let panel = match (&run.phase, run.attempt()) {
+        (Phase::Turn(_), Some(_)) => super::draft::panel_store(&run.slot).ok().map(|s| {
+            let start = s.revision();
+            (s, start)
+        }),
         _ => None,
     };
     let answer = read_stream(
-        engine.reader(resumed), draft,
+        engine.reader(resumed), panel,
         |line| crate::runs::follow(run, leave, line),
         |reader, ending| reader.end(ending, &crate::runs::complaints(run)),
         progress,
@@ -945,6 +979,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
                         turns: super::super::TURNS,
                         folder: &folder,
                         exe: &exe,
+                        dev: mode == "dev-load",
                     })
                     .unwrap();
                 let frames: Vec<Value> = stdin
@@ -953,24 +988,36 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
                     .collect();
                 let first = &frames[0];
                 let arg = |key: &str| cmd.get_args().skip_while(|a| *a != key).nth(1).unwrap();
-                let (prompt_bytes, schema) = match name {
-                    "claude" => (
-                        fs::read(arg("--system-prompt-file")).unwrap().len()
-                            + fs::read(arg("--append-system-prompt-file")).unwrap().len()
-                            + frames[1]["message"]["content"].as_str().unwrap().len(),
-                        first["request"]["jsonSchema"].clone(),
-                    ),
+                let (prompt_bytes, schema, has_dev_mcp) = match name {
+                    "claude" => {
+                        let mcp: Value = serde_json::from_slice(&fs::read(arg("--mcp-config")).unwrap()).unwrap();
+                        (
+                            fs::read(arg("--system-prompt-file")).unwrap().len()
+                                + fs::read(arg("--append-system-prompt-file")).unwrap().len()
+                                + frames[1]["message"]["content"].as_str().unwrap().len(),
+                            first["request"]["jsonSchema"].clone(),
+                            mcp["mcpServers"].get(crate::mcp::DEV_SERVER).is_some(),
+                        )
+                    }
                     "codex" => (
                         first["thread"]["baseInstructions"].as_str().unwrap().len()
                             + first["turn"]["input"][0]["text"].as_str().unwrap().len(),
                         first["turn"]["outputSchema"].clone(),
+                        first["thread"]["config"]["mcp_servers"]
+                            .get(crate::mcp::DEV_SERVER)
+                            .is_some_and(|s| s.get("enabled") != Some(&Value::Bool(false))),
                     ),
-                    "agy" => (
-                        first["message"]["content"].as_str().unwrap().len(),
-                        serde_json::from_slice(&fs::read(arg("--json-schema")).unwrap()).unwrap(),
-                    ),
+                    "agy" => {
+                        let agent_md = fs::read_to_string(folder.join(".agents/agents/wow-companion.md")).unwrap();
+                        (
+                            first["message"]["content"].as_str().unwrap().len(),
+                            serde_json::from_slice(&fs::read(arg("--json-schema")).unwrap()).unwrap(),
+                            agent_md.contains(crate::mcp::DEV_SERVER),
+                        )
+                    }
                     _ => unreachable!(),
                 };
+                assert_eq!(has_dev_mcp, mode == "dev-load", "{name} {mode} dev MCP mismatch");
                 assert!(schema.is_object());
                 let reply_bytes = serde_json::to_vec(&schema).unwrap().len();
                 let total_bytes = prompt_bytes + reply_bytes + tools_bytes;
@@ -1012,7 +1059,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         let topic = fs::read_to_string(topics.join(DEV_LOAD_TOPIC)).unwrap();
         let hidden = |text: &str| {
             let lower = text.to_ascii_lowercase();
-            for term in ["dev-load", "dev_load", "hot-load", "hot load", "hotload", "preview.py"] {
+            for term in ["dev-load", "dev_load", "hot-load", "hot load", "hotload", "preview.py", "wow_companion_dev"] {
                 assert!(!lower.contains(term), "unexpected {term} in {text}");
             }
         };

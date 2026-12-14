@@ -24,8 +24,8 @@ hooks={};SlashCmdList={}; first='Other'; last='Tester'
 function UnitName() return first,last end
 WC.Module=function() M={Event=function(_,k,f) events[k]=f end};return M end;events={}
 Maps[3000]={name='lab',cont=1,north0=100,west0=200}
--- (a planner that never answers: no job runs here, so an aim stays planning)
-WC.Travel={Data={nodes={}}}
+-- (a planner that never answers: no job runs here, so an aim stays planning with no fabricated needle)
+WC.Travel={Data={nodes={}}, Dataset=function() return 1 end, Locate=function(c,x,y) return {c=c,p=1,a=1,x=x,y=y,z=0} end}
 """)
 L.execute(src_text)
 L.globals().ALLOW_FIRST,L.globals().ALLOW_LAST=ALLOW_FIRST,ALLOW_LAST
@@ -34,7 +34,7 @@ M:Enable();events.PLAYER_LOGIN();assert(not hooks.OnUpdate and not WCArrowIncide
 first,last=ALLOW_FIRST,ALLOW_LAST;events.PLAYER_LOGIN()
 PROVIDED.aim(3000,0,0,'real');ARROW_FRAME:OnUpdate(.2)
 local id,name,why,blank,r=WC.Arrow.Observation()
-assert(id and name=='real' and not why and r[2]=='planning' and r[3] and r[6]==0)
+assert(id and name=='real' and not why and r[2]=='planning' and r[3]==nil and r[6]==0)
 local real=WC.Arrow.Observation
 function bench(n,dt) for i=1,n do Clock=Clock+1000*dt;hooks.OnUpdate(nil,dt) end end
 measure=function() bench(100000,.2) end

@@ -450,7 +450,7 @@ function T.Lengths() return { AUCTION_DURATION_ONE, AUCTION_DURATION_TWO, AUCTIO
 local function inBags(item, original)
 	local loc, info, key
 	local ids, eligible = {}, 0
-	local eval = WC.BagsEval
+	local eval = WC.Use and WC.Use("bagsEval")
 	if not eval then return end
 	for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS do
 		for slot = 1, C_Container.GetContainerNumSlots(bag) do

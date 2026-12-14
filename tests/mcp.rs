@@ -86,9 +86,9 @@ fn tools_are_discoverable_and_reject_invalid_arguments_without_a_launch() {
         if name == "panel_draft" {
             let size = serde_json::to_vec(schema).unwrap().len();
             assert!(
-                size <= 11_590,
-                "panel input bytes: actual {size}, limit 11590, delta {:+}",
-                size as isize - 11_590
+                size <= 11_637,
+                "panel input bytes: actual {size}, limit 11637, delta {:+}",
+                size as isize - 11_637
             );
         }
         fn check_refs(schema: &Value, v: &Value) {
@@ -441,24 +441,27 @@ fn drafts_share_claims_and_recheck_the_leader_on_every_call() {
         drop(wrong);
         assert!(client.wait().unwrap().success());
     }
-    let panel = run.join("panel-1.json");
-    let snapshot = |file: &str| serde_json::from_slice::<Value>(&fs::read(run.join(file)).unwrap()).unwrap();
+    let panels = local.join("panels");
+    let panel_snap = |slot: &str| serde_json::from_slice::<Value>(&fs::read(panels.join(format!("{slot}.json"))).unwrap()).unwrap();
+    let run_snap = |file: &str| serde_json::from_slice::<Value>(&fs::read(run.join(file)).unwrap()).unwrap();
     let section = json!({"kind":"map","map":1});
     assert_eq!(call("panel_draft",json!({"sections":[section]}))["isError"], false);
-    fs::rename(&panel, panel.with_extension("claimed")).unwrap();
     assert_eq!(call("panel_draft",json!({"title":"Route"}))["isError"], false);
-    let saved = snapshot("panel-1.json");
-    assert_eq!(saved, json!([":42:1",2,{"sections":[section],"title":"Route"}]));
+    let saved = panel_snap("main");
+    assert_eq!(saved, json!([2,{"sections":[section],"title":"Route"}]));
     let error = call("panel_draft",json!({"sections":[{"kind":"map"}]}));
     assert_eq!(error["content"][0]["text"], "panel.sections[2].map: required");
-    for invalid in [json!({"title":null}), json!({"clear":true,"title":"lost"}), json!({"slot":"r1"})] {
+    for invalid in [json!({"title":null}), json!({"clear":true,"title":"lost"}), json!({"slot":"r1"}), json!({"conversation":"bogus"})] {
         assert_eq!(call("panel_draft",invalid)["isError"], true);
     }
-    assert_eq!(snapshot("panel-1.json"), saved);
+    assert_eq!(panel_snap("main"), saved);
     assert_eq!(call("panel_draft",json!({"replace":true,"views":[{"label":"Gear","to":"item:1"}]}))["isError"], false);
-    assert!(snapshot("panel-1.json")[2].get("sections").is_none());
+    assert!(panel_snap("main")[1].get("sections").is_none());
+    // Cross-conversation and idle panel updates work without any running leader on the target slot.
+    assert_eq!(call("panel_draft",json!({"conversation":"l1","title":"Board","sections":[section]}))["isError"], false);
+    assert_eq!(panel_snap("l1"), json!([1,{"title":"Board","sections":[section]}]));
     assert!(command().args(["panel-draft","main","--clear"]).status().unwrap().success());
-    assert!(snapshot("panel-1.json")[2].is_null());
+    assert!(panel_snap("main")[1].is_null());
 
     assert_eq!(call("chat_draft",json!({"text":"**Hi**"}))["isError"], false);
     std::thread::scope(|s| {
@@ -472,19 +475,20 @@ fn drafts_share_claims_and_recheck_the_leader_on_every_call() {
             });
         }
     });
-    assert_eq!(snapshot("panel-1.json")[2]["sections"], json!(vec![section; 4]));
+    assert_eq!(panel_snap("main")[1]["sections"], json!(vec![section; 4]));
     let error = call("chat_draft",json!({"append":true,"text":"x".repeat(16384)}));
     assert_eq!(error["content"][0]["text"], "Chat draft exceeds 16 KiB");
-    assert_eq!(snapshot("chat-1.json"), json!([":42:1",5,"**Hi**!!!!"]));
+    assert_eq!(run_snap("chat-1.json"), json!([":42:1",5,"**Hi**!!!!"]));
     assert!(command().args(["chat-draft","main","--clear"]).status().unwrap().success());
-    assert_eq!(snapshot("chat-1.json")[2], "");
+    assert_eq!(run_snap("chat-1.json")[2], "");
+    // Leader change still blocks stale chat_draft, while slot-owned panel_draft stays open.
     leader(2);
-    for name in ["panel_draft","chat_draft"] {
-        let error = call(name,json!({"clear":true}));
-        assert_eq!(error["isError"], true);
-        assert_eq!(error["content"][0]["text"], "draft must belong to this running launch");
-    }
-    assert!(!run.join("chat-2.json").exists() && !run.join("panel-2.json").exists());
+    let error = call("chat_draft",json!({"clear":true}));
+    assert_eq!(error["isError"], true);
+    assert_eq!(error["content"][0]["text"], "draft must belong to this running launch");
+    assert!(!run.join("chat-2.json").exists());
+    assert_eq!(call("panel_draft",json!({"clear":true}))["isError"], false);
+    assert!(panel_snap("main")[1].is_null());
     drop(call);
     assert!(child.wait().unwrap().success());
     fs::remove_dir_all(root).unwrap();

@@ -42,6 +42,21 @@ pub(crate) fn dev_load(file: &Settings, slot: &str) -> bool {
         && Roster::read(file).active.iter().any(|s| s.key() == slot)
 }
 
+/// No slot marker in a developer's terminal. A present, empty marker is Main.
+pub(crate) fn dev_permission(file: &Settings) -> std::io::Result<()> {
+    if let Some(slot) = std::env::var_os(wow_companion_settings::AGENT_SLOT) {
+        let slot = slot.to_string_lossy();
+        if !dev_load(file, &slot) {
+            let name = named(file, &slot);
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!("Live addon edits are off for the {name} conversation."),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn active(file: &Settings, wire: &str) -> Result<Slot, String> {
     Roster::read(file).active.into_iter().find(|s| s.wire() == wire)
         .ok_or_else(|| "There is no such open conversation.".into())

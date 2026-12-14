@@ -314,7 +314,10 @@ end
 -- from it, their runs closed
 local function stretch(f, sc, scope)
 	for key, i in pairs(sc.open) do
-		f.lives[key].runs[sc.sk][i].to = sc.k
+		local l = f.lives[key]
+		if l and l.runs and l.runs[sc.sk] and l.runs[sc.sk][i] then
+			l.runs[sc.sk][i].to = sc.k
+		end
 	end
 	sc.open = {}
 	sc.stretch = sc.stretch + 1
@@ -721,7 +724,7 @@ function T.Surfaces(f, npc, map, inst, art, service, top, left, m, node, claim, 
 						add(n.x,n.y,n.z,0,nil,{x=x,y=y,node=v.node,span=T.WINDOW})
 						seen[v.node] = true
 					end
-				elseif v.fixes and not f.lives[v.life].moving then
+				elseif v.fixes and f.lives[v.life] and not f.lives[v.life].moving then
 					local w = {x=x,y=y,entryX=v.enterY and top-v.enterY*m.h/1000,
 						entryY=v.enterX and left-v.enterX*m.w/1000,span=2*T.WINDOW}
 					for _, a in ipairs(v.fixes) do
@@ -1254,7 +1257,7 @@ function T.Places(f, map, m, id, pace)
 	local mine, last = {}, nil
 	for _, key in ipairs(f.livesOf[id] or {}) do
 		local l = f.lives[key]
-		if l.map == map then
+		if l and l.map == map then
 			mine[#mine + 1] = l
 			if l.last and (not last or l.last > last) then last = l.last end
 			placed(l.bounds, l)
@@ -1408,7 +1411,7 @@ function T.LiveEvidence(f,map,m,id,through,pace,prior)
 	for _,key in ipairs(sources) do
 		local l,state = f.lives[key],out.tails[key]
 		local old = prior and prior.tails[key]
-		if state~=old then
+		if l and state~=old then
 			local visits = shallow(old and old.groups)
 			local all = shallow(old and old.all)
 			local v = visits[#visits]
@@ -2126,7 +2129,7 @@ function T.Occupancy(f, map, m, id, pace, only, counted)
 	local lives = {}
 	for _, key in ipairs(f.livesOf[id] or {}) do
 		local l = f.lives[key]
-		if l.map == map and (not only or only[l]) then lives[#lives + 1] = l end
+		if l and l.map == map and (not only or only[l]) then lives[#lives + 1] = l end
 		if pace then pace() end
 	end
 	local function counts(P,i)

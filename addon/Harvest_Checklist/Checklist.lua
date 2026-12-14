@@ -408,11 +408,12 @@ function C.Read()
 	local _,chunks,install,manifest = harvestChunks()
 	local before = state.before
 	local saved = HarvestChecklistDB.checkpoint
-	local rejected
+	local rejected, usingArchive
 	local function reject(name)
 		if rejected or C.LoadLog.read~=log then return end
 		rejected,state.ready = true,nil
 		C.LoadLog.checkpointError = "Rejected "..name
+		if usingArchive then state.archiveRejected = true end
 		HarvestChecklistDB.checkpoint,HarvestChecklistDB.later = nil,nil
 		-- Re-enter through the same chronological reader. A damaged block
 		-- can be discovered long after publication, even during a live edit.
@@ -432,7 +433,8 @@ function C.Read()
 	local function pause() if spent() then coroutine.yield() end end
 	local function work()
 		mark("journal identity")
-		local source,base,head = K.Source(before,chunks,install,manifest,saved,pause,state)
+		local source,base,head,fromArchive = K.Source(before,chunks,install,manifest,saved,pause,state,not state.archiveRejected)
+		usingArchive = fromArchive
 		local cut = base and base.cut or 0
 		local scope,held = head and head.scope,head and head.held
 		if not base then
@@ -440,6 +442,7 @@ function C.Read()
 			if type(saved)~="table" or saved.format~=K.FORMAT then HarvestChecklistDB.checkpoint=nil end
 		else
 			log.restored = cut
+			if fromArchive then log.restoredFrom = "archive" end
 		end
 		state.source,state.total,state.done = source,source.bytes,head and head.bytes or 0
 		log.bytes,log.chunks,log.dropped = state.total,before,0
@@ -475,7 +478,7 @@ function C.Read()
 					end
 					state.at = at
 					while not read(each,spent) do coroutine.yield() end
-					tx.line = cursor.ordinal
+					tx.line = math.max(1, cursor.ordinal or 1)
 					stream.flush()
 					tx.line = nil
 					log.dropped = log.dropped+stream.dropped

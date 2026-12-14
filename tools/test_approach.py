@@ -164,11 +164,15 @@ local function aim(x)
     Maps[3000] = { name = "here", cont = 1, north0 = x, west0 = 120 }
     PROVIDED.aim(3000, 0, 0, "here")
 end
--- off the mesh (the ADT north of this one is none): no mapped footing
+-- off the mesh (the ADT north of this one is none): brief movement holds planning; at rest, no mapped footing
 p.north, p.west, p.speed = -12, 120, 7
 aim(40)
 for i = 1, 40 do tick(.01) end
+assert(words:GetText():find("Planning route", 1, true), words:GetText())
+p.speed = 0
+frame() RunJobs(100)
 assert(words:GetText():find("no mapped footing here", 1, true), words:GetText())
+p.speed = 7
 -- onto the ADT, in a fight: read in the background, never by a frame, and the way planned and drawn there (the arrow's
 -- jobs run in fights)
 Fight = true

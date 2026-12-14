@@ -1,0 +1,3 @@
+[mcp_servers.wow_companion_dev]
+command = "python"
+args = ["-I", "tools/mcp_dev.py"]

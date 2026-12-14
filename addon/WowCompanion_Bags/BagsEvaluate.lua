@@ -10,6 +10,7 @@ WC.Saved("WowCompanion_Bags", "WowCompanionBagsDB")
 
 WC.BagsEval = WC.BagsEval or {}
 local E = WC.BagsEval
+if WC.Provide then WC.Provide("bagsEval", "WowCompanion_Bags", E) end
 
 E.ORDER = { "equip", "sets", "quest", "use", "mats", "keep", "other", "auction", "sell" }
 E.TITLE = { equip = "Upgrades", sets = "Gear sets", quest = "Quest", use = "Consumables",

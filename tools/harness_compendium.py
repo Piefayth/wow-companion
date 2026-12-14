@@ -547,6 +547,10 @@ def reindex(lua, name):
     pack = lua.globals()[name]
     rows = {k: dict(pack[k].items()) for k in ("npc", "object", "quest", "mob", "item", "vendor", "trainer", "loot") if pack[k]}
     pack.index = lua.table_from(project(name, rows), recursive=True)
+    if name == "CompendiumEGLink":
+        from data.eglink_pack import reverse_index
+        rev = {k: list(pack[k].items()) if pack[k] else [] for k in ("quest", "flight", "encounter", "instance", "roll")}
+        pack.reverse = lua.table_from(reverse_index(rev), recursive=True)
 
 
 # Other players' records, as the data addon Compendium_EGLink holds them (tools/data/eglink_pack.py's
@@ -662,13 +666,7 @@ function unpackFold(saved)
         out[name]=root
         for field in pairs(fields) do
             local address=name.."."..field
-            local t={}
-            root[field]=t
-            for k,blob in pairs(saved.blocks[address]) do
-                local value,bytes,seq,line=K.Decode(address,k,blob)
-                assert(seq<=saved.cut and line>=1 and bytes>0)
-                t[k]=value
-            end
+            root[field]=K.UnpackDir(address,saved.blocks[address],saved.cut)
         end
     end
     return out

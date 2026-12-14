@@ -47,33 +47,36 @@ local range=120
 scroll:SetHeight(10)
 scroll.GetVerticalScrollRange=function() return range end
 local function show(title, found)
-    P.ShowDraft("", {title=title,lead="A summary",sections={
+    P.ApplyStream("", {title=title,lead="A summary",sections={
         {kind="facts",rows={{kind="count",label="Found",n=found or 42}}},
-        {kind="list",entries={{label="Read only",macro="/reload"}}},
-        {kind="actions",buttons={{label="Not yet",macro="/reload"}}}
+        {kind="list",entries={{label="Act now",macro="/reload"}}},
+        {kind="actions",buttons={{label="Ready",macro="/reload"}}}
     }})
 end
 local modal = {}
 WINDOW.currentTab = 2
 FOCUSED_FRAME = modal
 show("First")
-assert(FOCUSED_FRAME==modal and not P.Frame():IsShown() and P.HistoryCount()==0)
+assert(FOCUSED_FRAME==modal and not P.Frame():IsShown() and P.HistoryCount()==1)
 WINDOW.currentTab = 1
 WC.ConvMenu.Open=function() return true end
 show("Second")
-assert(FOCUSED_FRAME==modal and not P.Frame():IsShown())
+assert(FOCUSED_FRAME==modal and not P.Frame():IsShown() and P.HistoryCount()==1)
 WC.ConvMenu.Open=function() return false end
 FOCUS_LOG()
 assert(P.Frame():IsShown() and FOCUSED_FRAME==WINDOW and P.Title()=="Second")
 assert(K.ui.status:GetText():find("Live") and K.built.lines[1].text=="A summary")
+-- Live streamed panels are first-class persisted panels with interactive rows immediately.
+local interactive = 0
 for _,row in ipairs(K.built.laid) do
-    assert(not WC.Row.IsStop(row) and not row.action and not row.dest)
+    if WC.Row.IsStop(row) then interactive = interactive + 1 end
 end
+assert(interactive >= 2, "live panel rows should be interactive")
 local calls=LAYOUT_CALLS
 offset=37
 show("Third")
 assert(offset==37 and FOCUSED_FRAME==WINDOW and P.Title()=="Third" and calls==LAYOUT_CALLS)
-assert(P.HistoryCount()==0 and not WowCompanionAgentDB.panels[""].open)
+assert(P.HistoryCount()==1 and WowCompanionAgentDB.panels[""].open)
 local content, title = K.ui.content, K.ui.title
 local inset = K.ui.inset
 local function clip(self, on) self.clipping = on end
@@ -95,7 +98,7 @@ scroll.UpdateScrollChildRect=function() range=120 end
 show("Third",43)
 assert(title:GetAlpha()==1 and next(K.ui.fades.active), "only the changed fact should fade")
 step(0.04)
-assert(offset>37 and offset<120, "draft did not follow its old end")
+assert(offset>37 and offset<120, "live panel did not follow its old end")
 offset=12
 step(0.2)
 assert(offset==12 and not K.ui.motion:IsActive(), "scrolling up must disengage follow")
@@ -111,17 +114,22 @@ pooled:SetText("two")
 pooled:SetAlpha(0.55)
 step(0.2)
 assert(pooled:GetAlpha()==0.55 and not K.ui.motion:IsActive())
-if not MOUSE then FOCUS_PANEL() end
+if not MOUSE then
+    FOCUS_PANEL()
+    local firstChosen = P.Chosen()
+    assert(firstChosen, "focused live panel should choose an interactive stop")
+    local _,pad=P.Page()
+    pad.move(0,1)
+    assert(P.Chosen() ~= firstChosen, "live panel cursor should advance across stops")
+end
 local focus=FOCUSED_FRAME
 local _,pad=P.Page()
-pad.move(0,-1)
-assert(offset==0)
 range=120
 offset=35
 local counts={}
 for n=1,8 do counts[n]={kind="facts",rows={{kind="count",label="Found",n=n}}} end
 WC.Link.Run({kind="panel",title="Committed",sections=counts})
-assert(P.HistoryCount()==1 and P.Title()=="Committed" and not K.drafts[""])
+assert(P.HistoryCount()==1 and P.Title()=="Committed" and not P.IsLive())
 assert(FOCUSED_FRAME==focus and P.Frame():IsShown() and offset==35 and not K.ui.status:GetText():find("Live"))
 local function switch(slot)
     local previous=VIEW_SLOT
@@ -137,8 +145,9 @@ switch("l1")
 assert(offset==91)
 switch("")
 show("Temporary")
-P.ClearDraft("")
-assert(P.HistoryCount()==1 and P.Title()=="Committed" and P.Frame():IsShown())
+assert(P.HistoryCount()==2 and P.Title()=="Temporary" and P.IsLive())
+P.ApplyStream("", nil)
+assert(not P.IsOpen() and P.HistoryCount()==2)
 P.Close()
 assert(not P.IsOpen())
 COMBAT=true
@@ -148,27 +157,23 @@ COMBAT=false
 WC.Send("COMBAT_CHANGED",false)
 assert(P.Frame():IsShown() and P.Title()=="Deferred")
 COMBAT=true
-P.ClearDraft("")
+P.ApplyStream("", nil)
 assert(P.Frame():IsShown())
 COMBAT=false
 WC.Send("COMBAT_CHANGED",false)
-assert(not P.Frame():IsShown() and P.HistoryCount()==1 and P.LastTitle()=="Committed")
+assert(not P.Frame():IsShown() and P.LastTitle()=="Deferred")
 
--- Stream four revisions through the job model, including a burst inside a fade.
-local model = WC.JobsModel.new({store={},lines={},now=GetTime,wall=time,heard=function() return true end,
-    panel=function(slot,spec)
-        assert(spec, "panel cleared during promotion")
-        P.ShowDraft(slot,spec)
-    end})
-model:Mail({{job=42,state="running",slot="",lead=42,attempt=1}})
+-- Stream four revisions directly through STREAM_VIEW (kind=2) with no running job,
+-- including a burst inside a fade, then finalize in-place via Mail.
+local baseHist = P.HistoryCount()
 local function grow(n)
     local spec = {title="Investigation",sections={}}
     for i=1,n do
         spec.sections[i]={kind="facts",rows={{kind="count",label="Find "..i,n=i}}}
     end
     if n==4 then spec.sections[5]={kind="actions",buttons={{label="Open",to="item:8170"}}} end
-    assert(model:Preview({kind=2,slot="",lead=42,attempt=1,revision=n,spec=spec}))
-    assert(P.Frame():IsShown() and #K.built.items==0 and P.HistoryCount()==1)
+    WC.Send("STREAM_VIEW", {kind=2,slot="",lead=0,attempt=0,gen=7,revision=n,spec=spec})
+    assert(P.Frame():IsShown() and P.HistoryCount()==baseHist+1)
     return spec
 end
 local function label(n)
@@ -205,11 +210,13 @@ assert(third:GetAlpha()==1 and not next(K.ui.fades.active))
 assert(content:GetHeight()>h2 and not content.clipping)
 local final=grow(4)
 assert(label(1)==first and first:GetAlpha()==1 and label(4):GetAlpha()<1)
-model:Prepare({job=42,state="answered",slot=""})({slot="",promoting=true})
-assert(not model:Preview({kind=2,slot="",lead=42,attempt=1,revision=5,clear=true}))
+assert(K.built.items[1].name=="Open")
+-- Duplicate or older revision on the same generation is ignored.
+WC.Send("STREAM_VIEW", {kind=2,slot="",lead=0,attempt=0,gen=7,revision=3,clear=true})
+assert(P.Frame():IsShown())
 final.kind="panel"
 WC.Link.Run(final)
-assert(P.HistoryCount()==2 and not K.drafts[""] and K.built.items[1].name=="Open")
+assert(P.HistoryCount()==baseHist+1 and not P.IsLive() and K.built.items[1].name=="Open")
 assert(not content.clipping and K.ui.progress:Settled(), "a committed action was still clipped")
 assert(first:GetAlpha()==1 and title:GetAlpha()==1 and offset==17 and LAYOUT_CALLS==layouts)
 step(0.18)
@@ -218,7 +225,7 @@ assert(label(4):GetAlpha()==1 and not next(K.ui.fades.active))
 local function views(n)
     local spec={title="Views",views={}}
     for i=1,n do spec.views[i]={label="View "..i,sections={final.sections[i]}} end
-    P.ShowDraft("",spec)
+    P.ApplyStream("",spec)
     return spec
 end
 views(2)
@@ -233,22 +240,22 @@ chips={}
 K.ui.chips:EachText(function(fs) chips[#chips+1]=fs end)
 assert(chips[1]:GetAlpha()==1 and chips[2]:GetAlpha()==1 and chips[3]:GetAlpha()<1)
 assert(K.built.viewKey==2 and offset==21)
+local histBeforeViews = P.HistoryCount()
 page.kind="panel"
 WC.Link.Run(page)
-assert(K.built.viewKey==2 and offset==21 and P.HistoryCount()==3)
+assert(K.built.viewKey==2 and offset==21 and P.HistoryCount()==histBeforeViews)
 
 -- A map arrives above a settled section. Only the two edges move;
--- viewport redraws cannot restart the motion or create draft mouse hits.
+-- viewport redraws cannot restart the motion, and map pins stay interactive.
 local spec={title="Survey",sections={final.sections[1]}}
-P.ShowDraft("",spec)
+P.ApplyStream("",spec)
 step(0.2)
 assert(offset==0)
 local base=inset:GetHeight()
 local map=K.ui.mapView
 spec.sections[2]={kind="map",map=1451,marks={{x=50,y=40,label="Camp"}}}
-P.ShowDraft("",spec)
-assert(map.frame:IsVisible() and map.pins[1]:IsShown() and #map.hits==0)
-assert(not pad.squareLabel() and not K.built.placeSpot and not P.Chosen())
+P.ApplyStream("",spec)
+assert(map.frame:IsVisible() and map.pins[1]:IsShown())
 assert(inset.clipping and inset:GetHeight()==base and label(1):GetAlpha()==1)
 local mh=map.frame:GetHeight()
 local prior=map.Draw
@@ -257,15 +264,13 @@ step(0.09)
 local halfway=inset:GetHeight()
 assert(halfway>base and halfway<base+mh+WC.Style.PANEL_PAD and map.frame:GetHeight()==mh)
 map.Draw=prior
-P.ShowDraft("",spec)
+P.ApplyStream("",spec)
 assert(inset:GetHeight()==halfway)
 step(0.09)
 assert(inset:GetHeight()==base+mh+WC.Style.PANEL_PAD and not inset.clipping)
 assert(not K.ui.motion:IsActive(), "a duplicate publication restarted the clock")
 P.Open(spec,"")
 assert(not MOUSE or map.hits[1]:IsVisible())
-P.ShowDraft("",spec)
-assert(not MOUSE or not map.hits[1]:IsShown(), "a draft inherited a live pin")
 step(0.05)
 switch("l1")
 assert(not inset.clipping and not content.clipping and not K.ui.motion:IsActive())
@@ -279,13 +284,13 @@ for i=1,3 do facts.sections[i]=final.sections[i] end
 scroll:SetHeight(40)
 scroll.GetVerticalScrollRange=function() return math.max(0,content:GetHeight()-scroll:GetHeight()) end
 scroll.UpdateScrollChildRect=function() end
-P.ShowDraft("",facts)
+P.ApplyStream("",facts)
 step(0.2)
 offset=scroll:GetVerticalScrollRange()
 local endAt=offset
 assert(endAt>0)
 facts.sections[4]=final.sections[4]
-P.ShowDraft("",facts)
+P.ApplyStream("",facts)
 step(0.06)
 assert(offset>endAt and offset==scroll:GetVerticalScrollRange())
 offset=9
@@ -305,7 +310,7 @@ local function pageWith(n,withMap)
     local sections={}
     for i=1,n do sections[i]=counts[i] end
     if withMap then sections[n+1]=spec.sections[2] end
-    P.ShowDraft("",{title="Survey",sections=sections})
+    P.ApplyStream("",{title="Survey",sections=sections})
 end
 local function covered()
     local sc=K.ui.scroller
@@ -352,9 +357,9 @@ scroll.GetHeight=nil
 P.Open(facts,"")
 
 -- The chart is plotted once at full size. Its frame must not stretch
--- the axes as the reveal travels, even with a very short draft.
+-- the axes as the reveal travels, even with a very short live update.
 local chart=K.ui.chart
-P.ShowDraft("",{sections={{kind="chart",item=8170}}})
+P.ApplyStream("",{sections={{kind="chart",item=8170}}})
 assert(inset.clipping and chart:IsVisible() and not map.frame:IsShown())
 local height=chart:GetHeight()
 chart.Plot=function() error("chart replotted in a tick") end
@@ -2043,9 +2048,17 @@ w = crossWords()
 if w ~= "Cancel 4 for 12c" then bad("a secure act: cross says %s", tostring(w)) end
 press()
 if ran ~= true then bad("a secure act: ran %s, not inside the player's press", tostring(ran)) end
--- held: a tap does nothing, a hold acts on release
+-- Never combine tap-to-navigate (dest) and hold-to-act on the same row:
+-- an errand row on a panel list with a hold action drops the hold so it stays pure navigation,
+-- and opening errand:1 puts the hold action on its dedicated ACTIONS command row (no dest).
 PRESS = { words = "Cancel 4 for 12c", secure = true, hold = WC.HOLD, fn = function() ran = "held" end }
-on(1)
+local navIt = on(1)
+if navIt.action and navIt.action.hold then bad("panel row combined dest navigation with a hold action") end
+if crossWords() ~= "Cancel both Light Feather lots" then bad("hold-backed errand row in list did not stay pure navigation: %s", tostring(crossWords())) end
+press()
+if not (K.nav:Depth() == 2 and K.built.address == "errand:1") then bad("tapping errand row did not navigate to errand:1: %s", where()) end
+local actIt = on(1)
+if actIt.dest then bad("errand ACTIONS hold row must not have dest navigation") end
 ran = nil
 press()
 if ran then bad("a hold: a tap acted") end
@@ -2053,6 +2066,7 @@ WCWinCross:Click("LeftButton", true)
 NOW = NOW + 1
 WCWinCross:Click("LeftButton", false)
 if ran ~= "held" then bad("a hold: held past its time, nothing ran") end
+select(2, WC.Panel.Page()).circle()
 
 -- with the mouse, a thing's secure act is its verb at the panel's foot, clicked through its secure surface,
 -- run inside the player's press

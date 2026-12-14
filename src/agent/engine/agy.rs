@@ -62,7 +62,8 @@ const AGENT: &str = "wow-companion";
 /// What the step limit's hook ends a turn with, read back as out of steps.
 const OUT_OF_STEPS: &str = "WOW_COMPANION_OUT_OF_STEPS";
 /// The agent's tools; agy adds `IMPLIED` beside run_command.
-const TOOLS: [&str; 12] = [
+const TOOLS: [&str; 13] = [
+    "define_subagent",
     "invoke_subagent",
     "run_command",
     "read_file",
@@ -110,7 +111,7 @@ impl Engine for Agy {
             .ok_or_else(|| io::Error::other("the agy command is not on PATH: install the Antigravity CLI and sign in"))?;
         let agents = turn.folder.join(".agents");
         fs::create_dir_all(agents.join("agents"))?;
-        fs::write(agents.join("agents").join(format!("{AGENT}.md")), definition(turn.exe))?;
+        fs::write(agents.join("agents").join(format!("{AGENT}.md")), definition(turn.exe, turn.dev))?;
         fs::write(agents.join("hooks.json"), hooks(&turn.exe.display().to_string(), turn.slot, turn.turns).to_string())?;
         let schema = turn.folder.join("reply.json");
         fs::write(&schema, crate::agent::schema().to_string())?;
@@ -159,11 +160,15 @@ impl Engine for Agy {
 }
 
 // 1.5.30 freezes even the server config on resume. Inherit the live process
-// environment and declare only our server, without inheritMcp.
-fn definition(exe: &std::path::Path) -> String {
+// environment and declare only our servers, without inheritMcp.
+fn definition(exe: &std::path::Path, dev: bool) -> String {
     let tools: String = TOOLS.iter().map(|tool| format!("  - {tool}\n")).collect();
-    let servers = json!([{"name":crate::mcp::SERVER,"command":exe,"args":["mcp"]}]);
-    format!("---\nname: {AGENT}\ndescription: WoW Companion's agent\nmainAgent: true\nsubagent: false\nmcpServers: {servers}\ntools:\n{tools}---\n")
+    let mut servers = vec![json!({"name":crate::mcp::SERVER,"command":exe,"args":["mcp"]})];
+    if dev {
+        servers.push(json!({"name":crate::mcp::DEV_SERVER,"command":exe,"args":["mcp","--dev"]}));
+    }
+    let servers = Value::Array(servers);
+    format!("---\nname: {AGENT}\ndescription: WoW Companion's agent\nmainAgent: true\nsubagent: true\nmcpServers: {servers}\ntools:\n{tools}---\n")
 }
 
 /// The hooks, each this exe's `engine-hook agy ...`.
@@ -236,10 +241,15 @@ fn tool(call: &Value) -> Value {
     if name == "call_mcp_tool" {
         let field = |key: &str| args[key].as_str().unwrap_or_default();
         let (server, name) = (field("ServerName"), field("ToolName"));
-        let Some(tool) = crate::mcp::tool(server, name) else {
+        let arguments = args.get("Arguments").cloned().unwrap_or_else(|| json!({}));
+        let check = if let Some(tool) = crate::mcp::tool(server, name) {
+            tool.prepare(arguments)
+        } else if let Some(tool) = crate::mcp::dev::tool(server, name) {
+            tool.prepare(arguments)
+        } else {
             return json!({"decision":"deny","reason":format!("Unregistered MCP tool: {server}/{name}")});
         };
-        if let Err(e) = tool.prepare(args.get("Arguments").cloned().unwrap_or_else(|| json!({}))) {
+        if let Err(e) = check {
             return json!({"decision":"deny","reason":e.to_string()});
         }
     } else if !TOOLS.contains(&name) && name != IMPLIED {
@@ -711,12 +721,19 @@ mod tests {
     /// What a round writes to run: the definition's tools and the hooks, each this exe's.
     #[test]
     fn a_round_is_given_its_tools_and_hooks() {
-        let definition = definition(std::path::Path::new(r"C:\A B\wow-companion.exe"));
-        let servers = definition.lines().find_map(|l| l.strip_prefix("mcpServers: ")).unwrap();
+        let player_def = definition(std::path::Path::new(r"C:\A B\wow-companion.exe"), false);
+        let servers = player_def.lines().find_map(|l| l.strip_prefix("mcpServers: ")).unwrap();
         assert_eq!(serde_json::from_str::<Value>(servers).unwrap(),
             json!([{"name":"wow_companion","command":r"C:\A B\wow-companion.exe","args":["mcp"]}]));
-        assert!(!definition.contains("inheritMcp"));
-        assert!(definition.starts_with("---\nname: wow-companion\n") && definition.contains("  - finish\n"), "{definition}");
+        assert!(!player_def.contains("inheritMcp"));
+        assert!(player_def.contains("subagent: true") && player_def.contains("  - define_subagent\n"));
+        assert!(player_def.starts_with("---\nname: wow-companion\n") && player_def.contains("  - finish\n"), "{player_def}");
+        let dev_def = definition(std::path::Path::new(r"C:\A B\wow-companion.exe"), true);
+        let dev_servers = dev_def.lines().find_map(|l| l.strip_prefix("mcpServers: ")).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(dev_servers).unwrap(), json!([
+            {"name":"wow_companion","command":r"C:\A B\wow-companion.exe","args":["mcp"]},
+            {"name":"wow_companion_dev","command":r"C:\A B\wow-companion.exe","args":["mcp","--dev"]}
+        ]));
         let hooks = hooks(r"C:\A B\wow-companion.exe", "", "12");
         assert_eq!(hooks[AGENT]["PreInvocation"][0]["command"], r#""C:\A B\wow-companion.exe" engine-hook agy invocation 12"#);
         assert_eq!(hooks[AGENT]["Stop"][0]["command"], r#""C:\A B\wow-companion.exe" engine-hook agy stop main"#);
@@ -926,6 +943,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
                 turns,
                 folder: &folder,
                 exe: &exe,
+                dev: false,
             };
             let (mut agy, stdin) = Agy.start(&mut turn).unwrap();
             let mut child = agy

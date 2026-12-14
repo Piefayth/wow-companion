@@ -33,7 +33,7 @@ M.RANK = RANK
 local RETRY_MS, TRIES = 4000, 3
 
 function M.new(deps)
-	local m = setmetatable({ deps = deps, jobs = {}, views = {}, drafts = {}, running = 0 }, M)
+	local m = setmetatable({ deps = deps, jobs = {}, views = {}, drafts = {} }, M)
 	-- both are saved tables the caller owns: a table made here would be lost at
 	-- the next reload, and every line in the mailbox applied again
 	local store = assert(deps.store, "JobsModel: no store")
@@ -48,24 +48,16 @@ function M.new(deps)
 			m.jobs[id] = { id = id, slot = e.slot or "", state = e.state, asked = e.asked, at = deps.now(),
 				since = e.since, text = e.text, lead = e.lead, attempt = e.attempt,
 				mailRound = e.mailRound, mailRevision = e.mailRevision }
-			if e.state == "running" then
-				m.running = m.running + 1
-				if id == e.lead and e.attempt then
-					m.jobs[id].reply, m.jobs[id].details = e.reply, e.details
-				end
+			if e.state == "running" and id == e.lead and e.attempt then
+				m.jobs[id].reply, m.jobs[id].details = e.reply, e.details
 			end
 		end
 	end
-	if deps.demand then deps.demand(m.running > 0) end
 	return m
 end
 
 function M:audit(what, slot, detail) if self.deps.audit then self.deps.audit(what, slot, detail) end end
 function M:changed(turn)
-	if self.membership then
-		self.membership = nil
-		if self.deps.demand then self.deps.demand(self.running > 0) end
-	end
 	if self.deps.changed then self.deps.changed(turn) end
 end
 
@@ -90,10 +82,7 @@ function M:advance(id, slot, state)
 		self.jobs[id] = job
 	end
 	if job.state == "running" then
-		self.running, self.membership = self.running - 1, true
 		self:Drop(job)
-	elseif state == "running" then
-		self.running, self.membership = self.running + 1, true
 	end
 	job.state = state
 	-- when it began being heard, or worked on (wall ms): the board's seconds
@@ -123,16 +112,12 @@ function M:Drop(job)
 	local draft = self.drafts[slot]
 	if draft and draft.lead == job.lead and draft.attempt == job.attempt then
 		self.drafts[slot] = nil
-		if draft.panelDraft then self.deps.panel(slot) end
 	end
 end
 
 function M:Preview(view)
 	if not view then
 		if not next(self.views) and not next(self.drafts) then return false end
-		for slot, draft in pairs(self.drafts) do
-			if draft.panelDraft then self.deps.panel(slot) end
-		end
 		for _, previous in pairs(self.views) do
 			local job = self.jobs[previous.lead]
 			job.round, job.revision = nil, nil
@@ -140,6 +125,7 @@ function M:Preview(view)
 		self.views, self.drafts = {}, {}
 		return true
 	end
+	if view.kind == 2 then return false end
 	local slot = view.slot
 	local job = self.jobs[view.lead]
 	if not job or job.state ~= "running" or job.slot ~= slot
@@ -147,13 +133,6 @@ function M:Preview(view)
 	local draft = self.drafts[slot]
 	if not draft or draft.lead ~= view.lead or draft.attempt ~= view.attempt then
 		draft = { lead = view.lead, attempt = view.attempt }
-	end
-	if view.kind == 2 then
-		if view.revision <= (draft.panelRev or 0) then return false end
-		draft.panelRev, draft.panelDraft = view.revision, view.spec
-		self.drafts[slot] = draft
-		self.deps.panel(slot, view.spec)
-		return true
 	end
 	local reply = job.reply
 	if view.round < math.max(job.mailRound or 0, job.round or 0, draft.round or 0,
@@ -253,11 +232,10 @@ function M:Prepare(inbox)
 			above[top] = nil
 		end
 	end
-	local clear = {}
 	local staged = setmetatable({
-		jobs = {}, store = { jobs = {} }, running = self.running,
+		jobs = {}, store = { jobs = {} },
 		views = copy(self.views), drafts = copy(self.drafts),
-		deps = { now = self.deps.now, wall = self.deps.wall, panel = function(key) clear[key] = true end },
+		deps = { now = self.deps.now, wall = self.deps.wall },
 	}, M)
 	local function include(entry)
 		local id = tonumber(entry.job)
@@ -272,13 +250,9 @@ function M:Prepare(inbox)
 		for id, job in pairs(staged.jobs) do self.jobs[id] = job end
 		for id, saved in pairs(staged.store.jobs) do self.store.jobs[id] = saved end
 		self.views, self.drafts = staged.views, staged.drafts
-		self.running, self.membership = staged.running, staged.membership
 		if n then
 			lines.above = lines.above or {}
 			lines[slot], lines.above[slot] = top, next(above) and above or nil
-		end
-		for key in pairs(clear) do
-			if not (turn and key == slot and turn.promoting) then self.deps.panel(key) end
 		end
 		self:changed(turn)
 	end

@@ -121,9 +121,13 @@ pub(crate) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
 
 type Result<T> = std::result::Result<T, String>;
 
-// Draft edits can change just a header. The merged page must match one complete branch.
+// Panel edits can target any conversation and change just a header. The merged page must match one complete branch.
 pub(crate) fn edit_schema() -> Value {
-    let mut edit = object(json!({"replace":{"type":"boolean"},"clear":{"type":"boolean"}}), &[]);
+    let mut edit = object(json!({
+        "conversation":{"type":"string","minLength":1},
+        "replace":{"type":"boolean"},
+        "clear":{"type":"boolean"}
+    }), &[]);
     for branch in DEFINITIONS["page"]["anyOf"].as_array().unwrap() {
         edit["properties"].as_object_mut().unwrap().extend(branch["properties"].as_object().unwrap().clone());
     }

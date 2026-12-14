@@ -174,7 +174,8 @@ function WC.RowCross(on, host)
 		local h = on.hold
 		if it.action and it.action.wait and not it.action.landed and h and h.ident == it.ident and h.done and h.label then return { words = h.label, dim = true } end
 		local cant = R.Cant(it)
-		local open = not R.Fight(it.action) and host.open(it)
+		-- Never combine a hold action and a tap-to-navigate destination on the same row.
+		local open = not (it.action and it.action.hold) and not R.Fight(it.action) and host.open(it)
 		if open then return open end
 		if cant then return { words = cant, dim = true, cant = true } end
 	end

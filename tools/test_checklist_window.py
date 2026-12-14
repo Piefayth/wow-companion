@@ -3316,7 +3316,9 @@ local function look(where)
 	if words and words:find(",") then problem("%s: one status names more than one wait: %s", where, words) end
 	if model.waiting and not UI.header.progress.shown then problem("%s: a list held for what it waits on says nothing", where) end
 	if words and not UI.header.progress.shown then problem("%s: waiting on %s, no status shown", where, words) end
-	if not words and UI.header.progress.shown then problem("%s: a status shown with nothing arriving", where) end
+	local _, _, writing = C.ReadProgress()
+	local saving = writing and not writing.ended and not writing.error
+	if not words and not saving and UI.header.progress.shown then problem("%s: a status shown with nothing arriving", where) end
 	if UI.header.progress.shown and UI.header.state.shown and (UI.header.state.text or "") ~= "" then problem("%s: the status and a count both in the band", where) end
 	local key = tostring(nav:Top().place.set or nav:Top().place.kind) .. ":" .. tostring(nav:Top().filter)
 	-- Home holds still while its values arrive: the same rows, each where it was

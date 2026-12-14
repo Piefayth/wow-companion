@@ -1460,7 +1460,7 @@ WC.PanelShown = function() return true end
 WC.Board = {toastBoard=function() end,SetPoster=function() end}
 WC.Clip = function(s) return s end
 WC.Panel = {SetRunCaption=function(_,text) CAPTION=text end,
-    ShowDraft=function(_,spec) PAGE=spec end, ClearDraft=function() PAGE=nil end}
+    ApplyStream=function(_,spec) PAGE=spec end}
 C_Timer.NewTicker = function() return {Cancel=function() end} end
 WC.Saved = function() end
 WC.CursorLocked = function() return false end

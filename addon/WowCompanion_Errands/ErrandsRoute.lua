@@ -120,6 +120,9 @@ end
 function E.Row(e, distance, key)
 	local row = errandRow(e, distance, key)
 	row.dest = WC.Row.To("errand:" .. e.id)
+	-- Never combine tap-to-navigate (dest) and hold-to-act on the same row:
+	-- hold actions live on the dedicated ACTIONS command row inside errand:<id>.
+	if row.action and row.action.hold then row.action = nil end
 	return row
 end
 -- Beside an errand or a plan, one panel (its route's map over it): the place (a stop's name, a standing

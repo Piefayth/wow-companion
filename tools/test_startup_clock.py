@@ -70,17 +70,27 @@ local c=HarvestChecklist
 local warmed=false
 WC.StartupMark=function(k)
  if k=="Compendium warm" then
-  assert(c.BookIndex.claimsDone and c.BookIndex.namesDone and c.BookIndex.built)
-  for id,r in pairs(c.Recipes) do assert((c.BookIndex.ix.entries["recipe:"..id] ~= nil) == (c.BookIndex.recipeWitness(id) ~= nil),r[1]) end
+  assert(c.BookIndex.claimsDone and c.BookIndex.built)
+  assert(not c.BookIndex.namesDone, "search catalogue must stay lazy while nobody is searching")
   warmed=true
  end
 end
 c.Read()
 for i=1,12000 do
  for _,f in ipairs(FRAMES) do if f:IsShown() and f.scripts.OnUpdate then f.scripts.OnUpdate(f,0.05) end end
- if warmed then return "Empty journal, closed Compendium: all index phases completed in "..i.." simulated frames" end
+ if warmed then break end
 end
-error("Background stopped before full warm")
+assert(warmed, "Background stopped before Compendium warm")
+c.BookIndex.search("copper")
+c.BookStore.wake()
+for i=1,12000 do
+ for _,f in ipairs(FRAMES) do if f:IsShown() and f.scripts.OnUpdate then f.scripts.OnUpdate(f,0.05) end end
+ if c.BookIndex.namesDone and c.BookIndex.built then
+  for id,r in pairs(c.Recipes) do assert((c.BookIndex.ix.entries["recipe:"..id] ~= nil) == (c.BookIndex.recipeWitness(id) ~= nil),r[1]) end
+  return "Empty journal, closed Compendium: warmed lazily, then indexed items/recipes on first search in "..i.." frames"
+ end
+end
+error("Search catalogue did not build on demand")
 """))
 
 # Sparse membership is derived, not evidence. Every full-pack answer must still
@@ -113,11 +123,10 @@ for _,set in ipairs({c.BookStore.catalogue.npcs,c.BookStore.catalogue.objects}) 
 end
 local id=887777
 local claim={windows={merchant=true},offers={},takes={}}
-local initial=c.BookListModel.nearestAll().repair
 local e=c.BookStore.applyClaim("npc",id,claim)
 local function changed(plus,unknown)
- f.mark(e);local got=c.BookListModel.nearestAll().repair
- assert(got.all==initial.all+plus and got.unchecked==initial.unchecked+unknown,"stale at unchanged player position")
+ f.mark(e);local got=c.BookListModel.nearestAll({e}).repair
+ assert(got.all==plus and got.unchecked==unknown,"stale at unchanged player position")
 end
 changed(0,1);claim.repairs=true;changed(1,0);claim.repairs=false;changed(0,0)
 e.facts={repair=true};changed(1,0);e.facts.repair=nil;claim.windows.merchant=nil;changed(0,0)
@@ -148,34 +157,38 @@ local c=HarvestChecklist
 local now,job=0
 debugprofilestop=function()return now end
 GetTime=function()return now/1000 end
-WC.Background=function(fn)if not job then job=fn end end
-HarvestChecklistDB.checkpoint={cut=1}
-c.Checkpoint.Prefix=function() return function() return 1,true end end
-c.Checkpoint.Holds=function() return true end
-c.Checkpoint.Reader=function(_,mark)
- local calls=0
- return function()
-  mark("checkpoint read");now=now+2;calls=calls+1
-  if calls==3 then return true end
+local sched=WC.Schedule
+WC.Schedule=function(task,tier)
+ if task and task.key=="journal" then job=task.step; return end
+ return sched(task,tier)
+end
+local origSource=c.Checkpoint.Source
+c.Checkpoint.Source=function(...)
+ local args={...}
+ local pause=args[6]
+ for k=1,3 do
+  now=now+2
+  if k<3 then pause() end
  end
+ return origSource(unpack(args))
 end
 local line=c.Records.Line
 c.Records.Line=function(...) now=now+3;return line(...) end
 local count=0;c.OnSeen(function()count=count+1;now=now+1 end)
 c.Read()
 HARVEST_ON({kind="session",time=12345,start="reload",character="me",schema=18},true)
-for _=1,3 do now=now+10;job(now+2) end
+for _=1,2 do now=now+10;assert(not job(now+2)) end
 assert(not c.Ready() and count==0)
--- the read ends; then the checkpoint's parts, a call each (a part written ends the slice), and the live drain
 local calls=0
 repeat now=now+10;calls=calls+1 until job(now+10)
 assert(c.Ready())
 local r=c.LoadLog.read
--- Seven independent parts, then the live drain. No catalogue release callback.
-assert(calls==8 and r.wallMS==120 and r.work==10 and r.waitMS==110 and r.frames==11 and r.yields==10,table.concat({calls,r.wallMS,r.work,r.waitMS,r.frames,r.yields},","))
-assert(r.phases["checkpoint read"].ms==6 and r.phases["checkpoint read"].yields==2)
-local sum=0;for _,p in pairs(r.phases) do sum=sum+p.waitMS end;assert(sum==r.waitMS and r.phases["checkpoint read"].waitMS==20 and r.phases["checkpoint read"].maxSliceMS==2)
--- the cold fold's chunk is kept: the checkpoint written after the publication (the book's tell, 1)
-assert(r.phases["live drain"].ms==3 and r.phases.publish.ms==1 and r.phases["checkpoint write"].ms==0 and r.maxMS==3)
-return "Yielded restore, a refused checkpoint, publication, the checkpoint written and live drain all accounted; waits disjoint"
+assert(r.work==10 and r.work+r.waitMS==r.wallMS and r.frames==2+calls and r.yields==r.frames-1,
+ table.concat({calls,r.wallMS,r.work,r.waitMS,r.frames,r.yields},","))
+assert(r.phases["journal identity"].ms==6 and r.phases["journal identity"].yields==2)
+local sum=0;for _,p in pairs(r.phases) do sum=sum+p.waitMS end
+assert(sum==r.waitMS and r.phases["journal identity"].waitMS==20 and r.phases["journal identity"].maxSliceMS==2)
+assert(r.phases["live drain"].ms==3 and r.phases.publish.ms==1 and r.phases["checkpoint write"].ms==0 and r.maxMS==6,
+ table.concat({r.phases["live drain"].ms,r.phases.publish.ms,r.phases["checkpoint write"].ms,r.maxMS},","))
+return "Yielded identity, publication, checkpoint write and live drain all accounted; waits disjoint"
 '''))

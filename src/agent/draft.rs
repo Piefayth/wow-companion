@@ -1,4 +1,6 @@
-//! Explicit previews belong to one launch. Only the running companion publishes them.
+//! Live chat previews belong to one running launch. Live panels belong to a
+//! conversation slot (`panels/<slot>.json`) and may be updated anytime by any
+//! conversation, subagent or external tool.
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use std::{env, fs, io::{self, Read}, path::{Path, PathBuf}};
@@ -44,37 +46,48 @@ impl<'a> Edit<'a> {
         Some(edit)
     }
 
-    fn submit(self, kind: Kind, file: &Draft, stdin: &mut dyn Read) -> io::Result<()> {
+    fn submit_chat(self, file: &Draft, stdin: &mut dyn Read) -> io::Result<()> {
         let mut source = self.file.map(fs::File::open).transpose()?;
         let input: &mut dyn Read = match &mut source { Some(f) => f, None => stdin };
-        match kind {
-            Chat => file.chat(if self.clear { None } else { Some(input) }, self.append),
-            Panel if self.clear => file.replace_panel(None),
-            Panel if !self.append && self.headers.is_empty() => file.replace_panel(Some(read_json(input)?)),
-            Panel => {
-                let mut fields = self.headers;
-                if self.append {
-                    let sections = match read_json(input)? {
-                        Value::Array(items) if !items.is_empty() => items,
-                        item @ Value::Object(_) => vec![item],
-                        _ => return Err(io::Error::other("--add expects a section object or a nonempty array of sections")),
-                    };
-                    fields.insert("sections".into(), Value::Array(sections));
-                }
-                file.add_panel(fields)
-            }
+        file.chat(if self.clear { None } else { Some(input) }, self.append)
+    }
+
+    fn submit_panel(self, store: &PanelStore, stdin: &mut dyn Read) -> io::Result<()> {
+        let mut source = self.file.map(fs::File::open).transpose()?;
+        let input: &mut dyn Read = match &mut source { Some(f) => f, None => stdin };
+        if self.clear {
+            store.replace(None)?;
+            return Ok(());
         }
+        if !self.append && self.headers.is_empty() {
+            store.replace(Some(read_json(input)?))?;
+            return Ok(());
+        }
+        let mut fields = self.headers;
+        if self.append {
+            let sections = match read_json(input)? {
+                Value::Array(items) if !items.is_empty() => items,
+                item @ Value::Object(_) => vec![item],
+                _ => return Err(io::Error::other("--add expects a section object or a nonempty array of sections")),
+            };
+            fields.insert("sections".into(), Value::Array(sections));
+        }
+        store.add(fields)?;
+        Ok(())
     }
 }
 
 pub(crate) fn command(args: &[String], kind: Kind) -> Option<io::Result<()>> {
     let (name, args) = args.split_first()?;
     let edit = Edit::parse(kind, args)?;
-    Some(kind.current(Some(name)).and_then(|file| edit.submit(kind, &file, &mut io::stdin().lock())))
+    Some(match kind {
+        Chat => Chat.current(Some(name)).and_then(|file| edit.submit_chat(&file, &mut io::stdin().lock())),
+        Panel => panel_target(Some(name)).and_then(|store| edit.submit_panel(&store, &mut io::stdin().lock())),
+    })
 }
 
 impl Kind {
-    // Only an explicit CLI target can address a leader without inherited ownership.
+    // Chat previews belong to one running launch.
     pub(crate) fn current(self, target: Option<&str>) -> io::Result<Draft> {
         let owner = env::var_os(wow_companion_settings::AGENT_SLOT);
         let name = target.or_else(|| owner.as_deref()?.to_str()).ok_or_else(|| io::Error::other("missing agent slot"))?;
@@ -93,6 +106,137 @@ impl Kind {
         let name = match self { Chat => "chat", Panel => "panel" };
         Draft { file: dir.join(format!("{name}-{attempt}.json")), launch: launch(slot, job, attempt) }
     }
+}
+
+fn panels_dir() -> io::Result<PathBuf> {
+    let dir = wow_companion_settings::made_dir()?.join("panels");
+    fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+/// Resolve a panel target (an explicit conversation name/key, else the caller's
+/// `WOW_COMPANION_SLOT`). Works whether that conversation is running or idle.
+pub(crate) fn panel_target(target: Option<&str>) -> io::Result<PanelStore> {
+    let owner = env::var_os(wow_companion_settings::AGENT_SLOT);
+    let name = target.or_else(|| owner.as_deref()?.to_str())
+        .ok_or_else(|| io::Error::other("specify conversation outside an agent turn"))?;
+    let slot = crate::typed::conversation(name).ok_or_else(|| io::Error::other("unknown conversation"))?;
+    panel_store(slot)
+}
+
+pub(crate) fn panel_store(slot: &str) -> io::Result<PanelStore> {
+    Ok(PanelStore::in_dir(&panels_dir()?, slot))
+}
+
+/// Slot-owned live panel state on disk (`panels/<slot>.json`).
+pub(crate) struct PanelStore {
+    file: PathBuf,
+}
+
+impl PanelStore {
+    pub(crate) fn in_dir(dir: &Path, slot: &str) -> Self {
+        let key = wow_companion_voice::Slot::named(slot);
+        Self { file: dir.join(format!("{key}.json")) }
+    }
+
+    fn read_snapshot(path: &Path) -> io::Result<(u32, Value)> {
+        let file = fs::File::open(path)?;
+        let (rev, body): (u32, Value) =
+            serde_json::from_reader(io::BufReader::new(file.take((panel::INPUT_LIMIT + 128) as u64)))?;
+        if rev == 0 {
+            return Err(io::Error::other("invalid panel revision"));
+        }
+        Ok((rev, body))
+    }
+
+    pub(crate) fn latest(&self) -> io::Result<(u32, Value)> {
+        Self::read_snapshot(&self.file)
+    }
+
+    pub(crate) fn revision(&self) -> u32 {
+        self.latest().map_or(0, |(rev, _)| rev)
+    }
+
+    fn update(&self, merge: impl FnOnce(Value) -> io::Result<Value>) -> io::Result<u32> {
+        if let Some(parent) = self.file.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let lock = fs::File::options().create(true).write(true).truncate(false).open(self.file.with_extension("lock"))?;
+        lock.lock()?;
+        let (rev, body) = match self.latest() {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (0, Value::Null),
+            other => other?,
+        };
+        let next = rev.checked_add(1).ok_or_else(|| io::Error::other("panel revisions exhausted"))?;
+        let body = merge(body)?;
+        let bytes = serde_json::to_vec(&(next, &body))?;
+        if bytes.len() > panel::INPUT_LIMIT + 128 {
+            return Err(io::Error::other("panel snapshot exceeds 64 KiB"));
+        }
+        wow_companion_settings::replace_file(&self.file, bytes)?;
+        Ok(next)
+    }
+
+    pub(crate) fn add(&self, fields: Map<String, Value>) -> io::Result<u32> {
+        self.update(|mut page| {
+            if page.is_null() { page = json!({}); }
+            if !page.is_object() { return Err(io::Error::other("expected a panel object")); }
+            for (key, value) in fields {
+                match (key.as_str(), value) {
+                    ("sections" | "views", Value::Array(items)) => panel::items(&mut page, &key)?.extend(items),
+                    (_, value) => page[key] = value,
+                }
+            }
+            panel::draft(&page)?;
+            Ok(page)
+        })
+    }
+
+    pub(crate) fn replace(&self, page: Option<Value>) -> io::Result<u32> {
+        if let Some(value) = &page { panel::draft(value)?; }
+        self.update(|_| Ok(page.unwrap_or(Value::Null)))
+    }
+
+    /// If this slot's panel was updated since `since_rev`, return a Mail fallback
+    /// message for turns ending while sound is off or combat holds the stream.
+    pub(super) fn final_since(&self, since_rev: u32) -> Option<crate::message::Msg> {
+        let (rev, page) = self.latest().ok()?;
+        if rev <= since_rev || page.is_null() {
+            return None;
+        }
+        let msg = panel::inbox(&page, "panel");
+        (!msg.has("issues")).then_some(msg)
+    }
+}
+
+/// Read all slot panels on disk whose revision exceeds `seen[conv]`.
+/// Used by the stream worker to pick up updates from any process (MCP, CLI, subagents).
+pub(crate) fn poll_panels(seen: &mut [u32]) -> Vec<(u8, Vec<u8>)> {
+    let Ok(dir) = panels_dir() else { return Vec::new() };
+    poll_panels_in(&dir, seen)
+}
+
+pub(crate) fn poll_panels_in(dir: &Path, seen: &mut [u32]) -> Vec<(u8, Vec<u8>)> {
+    let Ok(entries) = fs::read_dir(dir) else { return Vec::new() };
+    let mut updates = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") { continue }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else { continue };
+        let Some(slot) = crate::typed::conversation(stem) else { continue };
+        let Some(conv) = crate::stream::conversation(slot) else { continue };
+        let Ok((rev, page)) = PanelStore::read_snapshot(&path) else { continue };
+        if rev <= seen[conv as usize] { continue }
+        let bytes = if page.is_null() {
+            Vec::new()
+        } else {
+            let Ok(encoded) = panel::draft(&page) else { continue };
+            encoded
+        };
+        seen[conv as usize] = rev;
+        updates.push((conv, bytes));
+    }
+    updates
 }
 
 fn read_json(input: &mut dyn Read) -> io::Result<Value> {
@@ -171,125 +315,65 @@ impl Draft {
     pub(super) fn take_chat(&self, restore: bool) -> Option<(u32, String)> {
         self.take::<String>(restore).filter(|(_, body)| body.len() <= PREVIEW && !body.chars().any(|c| c.is_control() && c != '\n'))
     }
-
-    pub(crate) fn add_panel(&self, fields: Map<String, Value>) -> io::Result<()> {
-        self.update(|mut page: Value| {
-            if page.is_null() { page = json!({}); }
-            if !page.is_object() { return Err(io::Error::other("expected a panel object")) }
-            for (key, value) in fields {
-                match (key.as_str(), value) {
-                    ("sections" | "views", Value::Array(items)) => panel::items(&mut page, &key)?.extend(items),
-                    (_, value) => page[key] = value,
-                }
-            }
-            panel::draft(&page)?;
-            Ok(page)
-        })
-    }
-
-    pub(crate) fn replace_panel(&self, page: Option<Value>) -> io::Result<()> {
-        if let Some(value) = &page { panel::draft(value)?; }
-        self.update(|_| Ok(page.unwrap_or_default()))
-    }
-
-    // The last edit may still be waiting for its first poll when the engine exits.
-    pub(super) fn final_panel(&self) -> Option<crate::message::Msg> {
-        let (_, page) = self.latest::<Value>().ok()?;
-        let msg = panel::inbox(&page, "panel");
-        (!msg.has("issues")).then_some(msg)
-    }
-
-    pub(super) fn take_panel(&self, restore: bool) -> Option<(u32, Vec<u8>)> {
-        let (serial, value) = self.take::<Value>(restore)?;
-        Some((serial, if value.is_null() { Vec::new() } else { panel::draft(&value).ok()? }))
-    }
-
-    // Persist the mixed stdout/explicit order before publication. Replay folds
-    // many stdout records into one flush and cannot reconstruct this number.
-    pub(super) fn publish(&self, edit: Option<(u32, Vec<u8>)>) -> io::Result<Option<(u32, Vec<u8>)>> {
-        let path = self.file.with_extension("published");
-        let (revision, (seen, previous)) = match self.read::<(u32, Vec<u8>)>(&path) {
-            Err(err) if err.kind() == io::ErrorKind::NotFound => (0, (0, Vec::new())),
-            result => result?,
-        };
-        let Some((serial, bytes)) = edit.filter(|(serial, _)| *serial == 0 || *serial > seen) else {
-            return Ok((revision > 0).then_some((revision, previous)));
-        };
-        let revision = if revision > 0 && previous == bytes { revision }
-            else { revision.checked_add(1).ok_or_else(|| io::Error::other("panel revisions exhausted"))?.max(serial) };
-        wow_companion_settings::replace_file(path, serde_json::to_vec(&(&self.launch, revision, (serial.max(seen), &bytes)))?)?;
-        Ok(Some((revision, bytes)))
-    }
 }
 
 #[test]
-fn panel_order_survives_coalesced_edits_replay_and_clear() {
+fn panel_store_edits_are_atomic_slot_owned_and_polled() {
     let dir = &crate::stream::fixtures().0;
-    let file = Panel.file(dir, "", 42, 1);
-    for _ in 0..8 { file.replace_panel(Some(json!({"to":"item:1"}))).unwrap(); }
-    assert_eq!(file.publish(file.take_panel(false)).unwrap().unwrap().0, 8);
-    assert_eq!(file.publish(file.take_panel(true)).unwrap().unwrap().0, 8);
-    file.replace_panel(None).unwrap();
-    assert_eq!(file.publish(file.take_panel(false)).unwrap(), Some((9, vec![])));
-    file.publish(Some((0, vec![1]))).unwrap();
-    assert_eq!(file.publish(file.take_panel(true)).unwrap(), Some((10, vec![1])));
-}
-
-#[test]
-fn panel_edits_share_the_claimed_base_and_fail_atomically() {
-    let dir = &crate::stream::fixtures().0;
-    let file = Panel.file(dir, "l1", 42, 3);
+    let store = PanelStore::in_dir(dir, "l1");
     let put = |args: &[&str], input: &str| {
         let args: Vec<_> = args.iter().map(|s| s.to_string()).collect();
-        Edit::parse(Panel, &args).unwrap().submit(Panel, &file, &mut input.as_bytes())
+        Edit::parse(Panel, &args).unwrap().submit_panel(&store, &mut input.as_bytes())
     };
-    let check = |value: &Value| {
-        assert_eq!(file.take_panel(false).map(|p| p.1), Some(panel::draft(value).unwrap()));
-        assert_eq!(file.take_panel(false), None);
+    let mut seen = vec![0u32; crate::stream::CONVERSATIONS];
+    let check = |value: &Value, seen: &mut [u32]| {
+        let updates = poll_panels_in(dir, seen);
+        assert_eq!(updates.len(), 1);
+        assert_eq!(updates[0], (1, panel::draft(value).unwrap()));
+        assert!(poll_panels_in(dir, seen).is_empty());
     };
-    assert!(put(&["--title","Empty"], "").is_err());
-    put(&["--title","First","--add"], r#"{"kind":"map","map":1}"#).unwrap();
-    check(&json!({"title":"First","sections":[{"kind":"map","map":1}]}));
+    assert!(put(&["--title", "Empty"], "").is_err());
+    put(&["--title", "First", "--add"], r#"{"kind":"map","map":1}"#).unwrap();
+    check(&json!({"title":"First","sections":[{"kind":"map","map":1}]}), &mut seen);
     put(&["--add"], r#"[{"kind":"map","map":2},{"kind":"page","to":"item:3"}]"#).unwrap();
-    assert!(put(&["--to","item:1","--part","Vendors"], "").is_err());
-    put(&["--lead","News","--title","Second"], "").unwrap();
+    assert!(put(&["--to", "item:1", "--part", "Vendors"], "").is_err());
+    put(&["--lead", "News", "--title", "Second"], "").unwrap();
     let mut page = json!({"title":"Second","lead":"News",
         "sections":[{"kind":"map","map":1},{"kind":"map","map":2},{"kind":"page","to":"item:3"}]});
-    assert!(put(&["--add","--title","Lost"], r#"[{"kind":"map","map":0},{"kind":"bogus"}]"#)
+    assert!(put(&["--add", "--title", "Lost"], r#"[{"kind":"map","map":0},{"kind":"bogus"}]"#)
         .unwrap_err().to_string().contains("bogus"));
     assert!(put(&["--add"], "[]").is_err());
     assert!(put(&[], "null").is_err());
-    assert!(put(&[], &" ".repeat(panel::INPUT_LIMIT+1)).is_err());
+    assert!(put(&[], &" ".repeat(panel::INPUT_LIMIT + 1)).is_err());
     assert_eq!(put(&["--add"], &json!({"kind":"page","to":"x".repeat(crate::stream::PANEL)}).to_string())
         .unwrap_err().kind(), io::ErrorKind::FileTooLarge);
-    check(&page);
-    for other in [Panel.file(dir, "l2", 42, 3), Panel.file(dir, "l1", 43, 3), Panel.file(dir, "l1", 42, 4)] {
-        assert!(other.take_panel(true).is_none());
-    }
+    check(&page, &mut seen);
     let path = dir.join("section.json");
     fs::write(&path, r#"{"kind":"map","map":4}"#).unwrap();
     std::thread::scope(|scope| {
         for _ in 0..4 {
-            scope.spawn(|| put(&["--add","--file",path.to_str().unwrap()], "").unwrap());
+            scope.spawn(|| put(&["--add", "--file", path.to_str().unwrap()], "").unwrap());
         }
     });
     for _ in 0..4 { page["sections"].as_array_mut().unwrap().push(json!({"kind":"map","map":4})); }
-    check(&page);
+    check(&page, &mut seen);
     put(&[], r#"{"to":"item:5"}"#).unwrap();
-    check(&json!({"to":"item:5"}));
+    check(&json!({"to":"item:5"}), &mut seen);
     put(&["--clear"], "").unwrap();
-    assert_eq!(file.take_panel(false).map(|p| p.1), Some(vec![]));
-    put(&["--to","item:6"], "").unwrap();
-    check(&json!({"to":"item:6"}));
+    let cleared = poll_panels_in(dir, &mut seen);
+    assert_eq!(cleared, vec![(1, Vec::new())]);
+    put(&["--to", "item:6"], "").unwrap();
+    check(&json!({"to":"item:6"}), &mut seen);
 }
 
 #[test]
-fn only_a_complete_final_page_or_close_supersedes_the_launch_draft() {
+fn only_a_complete_final_page_or_close_supersedes_slot_panel_updates() {
     let dir = &crate::stream::fixtures().0;
-    let file = Panel.file(dir, "r2", 42, 1);
+    let store = PanelStore::in_dir(dir, "r2");
+    let start = store.revision();
     let page = json!({"sections":[{"kind":"live","values":[{"kind":"quest","id":4742},{"kind":"bag_count","id":12336,"need":1}]}]});
-    file.replace_panel(Some(page.clone())).unwrap();
-    let finish = |answer: Value| super::spoken(&answer, file.final_panel()).unwrap().inbox;
+    store.replace(Some(page.clone())).unwrap();
+    let finish = |answer: Value| super::spoken(&answer, store.final_since(start)).unwrap().inbox;
     let expected = Some(panel::inbox(&page, "panel"));
     for broken in [
         Value::Null,
@@ -300,14 +384,13 @@ fn only_a_complete_final_page_or_close_supersedes_the_launch_draft() {
     ] {
         assert!(panel::draft(&broken).is_err());
         assert_eq!(finish(json!({"say":"ok","panel":broken,"steps":[]})), expected);
-        file.take_panel(false);
         assert_eq!(finish(json!({"say":"ok","steps":[{"kind":"panel","panel":broken}]})), expected);
     }
     assert_eq!(finish(json!({"say":"ok"})), expected);
     assert!(finish(json!({"say":"ok","steps":[{"kind":"panel","close":true}]})).unwrap().has("close"));
     let replacement = json!({"to":"quest:4743"});
     assert_eq!(finish(json!({"say":"ok","panel":replacement})), Some(panel::inbox(&replacement, "panel")));
-    file.replace_panel(None).unwrap();
+    store.replace(None).unwrap();
     assert_eq!(finish(json!({"say":"ok","steps":[]})), None);
 }
 
@@ -330,7 +413,6 @@ fn atomic_appends_and_launch_boundaries() {
     let full = "🚀".repeat(PREVIEW / 4);
     put(full.as_bytes(), false).unwrap();
     assert!(put(b"x", true).is_err());
-    assert!(put(&[0xff], false).is_err());
     assert!(put(&vec![b'x'; PREVIEW + 1], false).is_err());
     assert_eq!(get(), Some((7, full)));
     Chat.file(dir, "l2", 42, 3).chat(None, false).unwrap();

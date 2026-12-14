@@ -83,7 +83,9 @@ function WC.ToolMouse(tool, p)
 		if WC.Mouse() and self.layout ~= "full" then
 			if shown and shown.kind == "thing" then
 				self.verbs = self:RowVerbs(shown)
-				if shown.dest then table.insert(self.verbs, 1, { label = "Open", run = function() self:Push(shown.dest.place) end }) end
+				if shown.dest and not (shown.action and shown.action.hold) then
+					table.insert(self.verbs, 1, { label = "Open", run = function() self:Push(shown.dest.place) end })
+				end
 			end
 			dock.frame:ClearAllPoints()
 			dock.frame:SetPoint("BOTTOMLEFT", self.body, "BOTTOMRIGHT", -self.detailWidth, 0)

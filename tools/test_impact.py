@@ -1,0 +1,38 @@
+"""Focused tests for tools/impact.py."""
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import impact  # noqa: E402
+
+
+def main():
+    r = impact.analyze(["addon/WowCompanion_Nav/Arrow.lua"])
+    assert "WowCompanion_Nav" in r["addons"], r
+    assert "WowCompanion_Errands" in r["addon_dependents"], r
+    assert "WowCompanion_Nav:nav" in r["capability_consumers"], r
+    assert "tools/test_arrow.py" in r["tests_direct"], r
+    assert "tools/test_approach.py" in r["tests"], r
+    assert "tools/luarules.py" in r["linters"] and "tools/check_deps.py" in r["linters"], r
+    assert not r["shipping_index_affected"], r
+
+    r2 = impact.analyze(["addon/WowCompanion_Bags/BagsEvaluate.lua", "addon/WowCompanion_Errands/WowCompanion_Errands.toc"])
+    assert r2["shipping_index_affected"], r2
+    assert "the_shipping_index_is_current" in r2["cargo_filters"], r2
+    assert "WowCompanion_Bags:bagsEval" in r2["capability_consumers"], r2
+    assert "WowCompanion_Market" in r2["capability_consumers"]["WowCompanion_Bags:bagsEval"], r2
+    assert "tools/test_bags_evaluate.py" in r2["tests_direct"], r2
+    assert "tools/test_errands_route.py" in r2["tests"], r2
+    assert len(r2["tests"]) < 40, f"too broad: {len(r2['tests'])} tests"
+
+    r3 = impact.analyze(["src/backups.rs"])
+    assert "backups" in r3["rust_modules"], r3
+    assert "backups::" in r3["cargo_filters"], r3
+    assert "tools/check_deps.py" in r3["linters"], r3
+
+    print(f"test_impact: ok (Arrow={len(r['tests'])}, Bags+Errands={len(r2['tests'])}, backups.rs={len(r3['rust_dependents'])} rev deps)")
+
+
+if __name__ == "__main__":
+    main()
