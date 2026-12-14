@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "wow_companion_dev": {
+      "command": "./target/debug/wow-companion.exe",
+      "args": ["mcp", "--dev"]
+    }
+  }
+}

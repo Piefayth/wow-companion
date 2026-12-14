@@ -29,14 +29,7 @@ const SECONDS: f64 = 30.0;
 
 /// No slot marker in a developer's terminal. A present, empty marker is Main.
 pub(crate) fn permission(settings: &Settings) -> io::Result<()> {
-    if let Some(slot) = std::env::var_os(wow_companion_settings::AGENT_SLOT) {
-        let slot = slot.to_string_lossy();
-        if !crate::settings_page::dev_load(settings, &slot) {
-            let name = crate::settings_page::named(settings, &slot);
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("Live addon edits are off for the {name} conversation.")));
-        }
-    }
-    Ok(())
+    crate::settings_page::dev_permission(settings)
 }
 
 #[derive(Clone, Copy, PartialEq)]

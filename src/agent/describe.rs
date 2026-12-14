@@ -85,26 +85,40 @@ pub(super) fn child_summary(id: &str, summary: &str, progress: &mut dyn FnMut(Pr
 
 pub(super) fn mcp(server: &str, tool: &str) -> String {
     use crate::mcp::Tool::*;
-    match crate::mcp::tool(server, tool) {
-        Some(Draft(super::draft::Panel)) => "Updating live panel".into(),
-        Some(Draft(super::draft::Chat)) => "Updating live draft".into(),
-        Some(Lookup) => "Looking up Compendium".into(),
-        Some(Search) => "Searching Compendium".into(),
-        Some(Item) => "Checking item stats".into(),
-        Some(Harvest) => "Checking player records".into(),
-        Some(Recipe) => "Checking recipes".into(),
-        Some(Combat) => "Checking combat log".into(),
-        Some(Market) => "Checking market prices".into(),
-        Some(Economy) => "Calculating economy plan".into(),
-        Some(Journal) => "Checking research journal".into(),
-        Some(Game) => "Reading live game state".into(),
-        Some(Nav) => "Updating navigation".into(),
-        Some(Errand) => "Managing errands".into(),
-        Some(Cvar) => "Checking game settings".into(),
-        Some(Screenshot) => "Taking a screenshot".into(),
-        Some(Pickup) => "Reading follow-up".into(),
-        None => other(&format!("{server} / {tool}")),
+    use crate::mcp::dev::DevTool::*;
+    if let Some(kind) = crate::mcp::tool(server, tool) {
+        return match kind {
+            Draft(super::draft::Panel) => "Updating live panel",
+            Draft(super::draft::Chat) => "Updating live draft",
+            Lookup => "Looking up Compendium",
+            Search => "Searching Compendium",
+            Item => "Checking item stats",
+            Harvest => "Checking player records",
+            Recipe => "Checking recipes",
+            Combat => "Checking combat log",
+            Market => "Checking market prices",
+            Economy => "Calculating economy plan",
+            Journal => "Checking research journal",
+            Game => "Reading live game state",
+            Nav => "Updating navigation",
+            Errand => "Managing errands",
+            Cvar => "Checking game settings",
+            Screenshot => "Taking a screenshot",
+            Pickup => "Reading follow-up",
+        }.into();
     }
+    if let Some(kind) = crate::mcp::dev::tool(server, tool) {
+        return match kind {
+            Impact => "Checking change impact",
+            Triage => "Running Companion triage",
+            Verify => "Running repository checks",
+            Preview => "Capturing live UI preview",
+            DevLoad => "Hot-loading addon edits",
+            TaintAudit => "Running live taint audit",
+            HarvestArchive => "Managing Harvest archive",
+        }.into();
+    }
+    other(&format!("{server} / {tool}"))
 }
 
 pub(super) fn other(name: &str) -> String {
@@ -352,6 +366,14 @@ mod tests {
         assert_eq!(mcp("wow_companion", "errand_tool"), "Managing errands");
         assert_eq!(mcp("wow_companion", "cvar_tool"), "Checking game settings");
         assert_eq!(mcp("wow_companion", "pickup_followups"), "Reading follow-up");
+        assert_eq!(mcp("wow_companion_dev", "dev_impact"), "Checking change impact");
+        assert_eq!(mcp("wow_companion_dev", "dev_triage"), "Running Companion triage");
+        assert_eq!(mcp("wow_companion_dev", "dev_verify"), "Running repository checks");
+        assert_eq!(mcp("wow_companion_dev", "dev_preview"), "Capturing live UI preview");
+        assert_eq!(mcp("wow_companion_dev", "dev_load"), "Hot-loading addon edits");
+        assert_eq!(mcp("wow_companion_dev", "dev_taint_audit"), "Running live taint audit");
+        assert_eq!(mcp("wow_companion_dev", "dev_harvest_archive"), "Managing Harvest archive");
+        assert_eq!(mcp("wow_companion", "dev_impact"), "Using wow companion / dev impact");
         assert_eq!(mcp("other", "chat_draft"), "Using other / chat draft");
     }
 }

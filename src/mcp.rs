@@ -4,6 +4,8 @@ use serde_json::{Map, Value, json};
 use crate::{agent::{draft, panel}, compendium};
 
 pub(crate) const SERVER: &str = "wow_companion";
+pub(crate) use dev::SERVER as DEV_SERVER;
+pub(crate) mod dev;
 mod live;
 mod python;
 mod screenshot;
@@ -184,7 +186,7 @@ fn result(code: u32, bytes: &[u8]) -> io::Result<String> {
     Err(io::Error::other(text))
 }
 
-fn reply(line: &str) -> Option<Value> {
+fn reply(line: &str, dev: bool) -> Option<Value> {
     let error = |id: &Value, code: i32, message: &str| json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}});
     let Ok(mut request) = serde_json::from_str::<Value>(line) else {
         return Some(error(&Value::Null, -32700, "Parse error"))
@@ -196,6 +198,7 @@ fn reply(line: &str) -> Option<Value> {
     let params = &request["params"];
     let id = request.get("id")?; // Notifications never invoke tools or receive replies.
     if !id.is_number() && !id.is_string() { return Some(error(&Value::Null, -32600, "Invalid request")) }
+    let server = if dev { DEV_SERVER } else { SERVER };
     let result = match request["method"].as_str()? {
         "initialize" => {
             let version = match params["protocolVersion"].as_str() {
@@ -204,15 +207,25 @@ fn reply(line: &str) -> Option<Value> {
                 None => return Some(error(id, -32602, "Missing protocolVersion")),
             };
             json!({"protocolVersion":version,"capabilities":{"tools":{}},
-                "serverInfo":{"name":SERVER,"version":env!("CARGO_PKG_VERSION")}})
+                "serverInfo":{"name":server,"version":env!("CARGO_PKG_VERSION")}})
         }
         "ping" => json!({}),
-        "tools/list" => tools(),
+        "tools/list" => if dev { dev::tools() } else { tools() },
         "tools/call" => {
-            let Some(kind) = tool(SERVER, params["name"].as_str().unwrap_or_default()) else {
-                return Some(error(id, -32602, "Unknown tool"))
+            let name = params["name"].as_str().unwrap_or_default();
+            let arguments = args.unwrap_or_else(|| json!({}));
+            let prepared = if dev {
+                let Some(kind) = dev::tool(DEV_SERVER, name) else {
+                    return Some(error(id, -32602, "Unknown tool"))
+                };
+                kind.prepare(arguments)
+            } else {
+                let Some(kind) = tool(SERVER, name) else {
+                    return Some(error(id, -32602, "Unknown tool"))
+                };
+                kind.prepare(arguments)
             };
-            let response = kind.prepare(args.unwrap_or_else(|| json!({}))).and_then(|call| call());
+            let response = prepared.and_then(|call| call());
             let (text, failed) = match response {
                 Ok(text) => (text, false),
                 Err(e) => (e.to_string(), true),
@@ -224,11 +237,11 @@ fn reply(line: &str) -> Option<Value> {
     Some(json!({"jsonrpc":"2.0","id":id,"result":result}))
 }
 
-fn run(input: impl BufRead, mut output: impl Write) -> io::Result<()> {
+fn run(input: impl BufRead, mut output: impl Write, dev: bool) -> io::Result<()> {
     for line in input.lines() {
         let line = line?;
         if line.trim().is_empty() { continue }
-        if let Some(response) = reply(&line) {
+        if let Some(response) = reply(&line, dev) {
             writeln!(output, "{response}")?;
             output.flush()?;
         }
@@ -237,7 +250,12 @@ fn run(input: impl BufRead, mut output: impl Write) -> io::Result<()> {
 }
 
 pub(crate) fn serve() -> io::Result<()> {
-    run(io::stdin().lock(), io::stdout().lock())
+    run(io::stdin().lock(), io::stdout().lock(), false)
+}
+
+pub(crate) fn serve_dev() -> io::Result<()> {
+    crate::settings_page::dev_permission(&wow_companion_settings::Settings::load())?;
+    run(io::stdin().lock(), io::stdout().lock(), true)
 }
 
 #[test]
@@ -251,7 +269,7 @@ fn messages_are_framed_and_notifications_are_silent() {
 []
 {"jsonrpc":"2.0","method":"unknown","id":4}
 {"jsonrpc":"2.0","method":"tools/call","id":5,"params":{"name":"unknown"}}
-{"jsonrpc":"2.0","id":"last","method":"ping"}"#.as_slice(), &mut output).unwrap();
+{"jsonrpc":"2.0","id":"last","method":"ping"}"#.as_slice(), &mut output, false).unwrap();
     let replies: Vec<Value> = output.as_slice().lines().map(|line| serde_json::from_str(&line.unwrap()).unwrap()).collect();
     assert_eq!(replies.len(), 6);
     assert_eq!(replies[0]["result"]["protocolVersion"], "2025-06-18");
@@ -278,4 +296,25 @@ fn tools_expose_the_panel_grammar_without_a_target() {
     assert_eq!(schema["properties"]["sections"]["items"]["$ref"], "#/$defs/section");
     assert_eq!(schema["properties"]["views"]["items"]["$ref"], "#/$defs/view");
     assert_eq!(tools[1]["inputSchema"]["properties"]["text"]["type"], "string");
+}
+
+#[test]
+fn player_and_dev_servers_are_isolated() {
+    let mut player_out = Vec::new();
+    run(br#"
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"dev_impact"}}"#.as_slice(), &mut player_out, false).unwrap();
+    let player: Vec<Value> = player_out.as_slice().lines().map(|l| serde_json::from_str(&l.unwrap()).unwrap()).collect();
+    assert_eq!(player[0]["result"]["serverInfo"]["name"], SERVER);
+    assert_eq!(player[1]["error"]["code"], -32602);
+
+    let mut dev_out = Vec::new();
+    run(br#"
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}
+{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"panel_draft","arguments":{"clear":true}}}"#.as_slice(), &mut dev_out, true).unwrap();
+    let dev: Vec<Value> = dev_out.as_slice().lines().map(|l| serde_json::from_str(&l.unwrap()).unwrap()).collect();
+    assert_eq!(dev[0]["result"]["serverInfo"]["name"], DEV_SERVER);
+    assert_eq!(dev[1]["result"]["tools"].as_array().unwrap().len(), 7);
+    assert_eq!(dev[2]["error"]["code"], -32602);
 }
