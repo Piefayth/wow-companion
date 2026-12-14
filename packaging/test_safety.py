@@ -98,20 +98,30 @@ def dictation():
         answer(1)
         local lines = WowCompanionLinkDB.chatWaiting
         assert(lines[1] == "/p hi" and lines[2] == "/g hi")
-        assert(answer(1) == "no matching release")
+        -- Already-open chat box swallows WCTalkKey (no Bind), and still receives dictation
+        WowCompanionLinkDB.chatWaiting = {}
+        local held = ""
         local yes = function() return true end
-        focus = {HasFocus=yes, IsVisible=yes, IsObjectType=yes, GetText=function() return draft end,
-            GetAttribute=function(_, key) if key == "tellTarget" then return target end end}
-        target, draft = "A", "original"
-        WC.Chat.Bind(3, WC.Chat.Capture())
-        target = "B"
-        assert(answer(3) == "draft changed")
-        WC.Chat.Bind(4, WC.Chat.Capture())
-        draft = "different"
-        assert(answer(4) == "draft changed")
-        WC.Chat.Bind(5, WC.Chat.Capture())
+        focus = {HasFocus=yes, IsVisible=yes, IsObjectType=yes,
+            GetText=function() return held end,
+            SetText=function(_, v) held = v end}
+        channel = "/p"
+        assert(answer(99) == 'chat box holds "/p hi"')
+        assert(held == "/p hi")
+        -- Continuing a draft in an already-open chat box appends words
+        assert(answer(100) == 'chat box holds "/p hi hi"')
+        assert(held == "/p hi hi")
+        -- Opening chat while transcription is in flight still delivers to the open box
+        held = ""
         focus = nil
-        assert(answer(5) == "draft changed" and #lines == 2)
+        channel = "/g"
+        WC.Chat.Bind(3, WC.Chat.Capture())
+        focus = {HasFocus=yes, IsVisible=yes, IsObjectType=yes,
+            GetText=function() return held end,
+            SetText=function(_, v) held = v end}
+        assert(answer(3) == 'chat box holds "/g hi"')
+        assert(held == "/g hi")
+        focus = nil
     """)
 
 
