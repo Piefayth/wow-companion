@@ -41,9 +41,10 @@ in Python (tools/game.py).
 - **One item's history:** `market_query` with `history` and `item`: its floor and
   units listed at each of the last 30 scans, the book now, and the buyers between
   close scan pairs. Read it before calling a price high, low or a pattern.
-- **The whole house:** `market_query` with `board` shows each item in the
-  newest scan, one row each (a weapon or armour one row per version, its bonus IDs, once
-  scans record them). For the full TSV use `python -I tools/guard.py tools/market.py board [house]`.
+- **The house board** uses `market_query`. For example,
+  `{"mode":"board","items":[13760,13932],"top":10}` selects IDs before taking rows.
+  Without filters the first 50 rows appear. Versions of gear can occupy separate rows.
+  For analysis of the full TSV use `python -I tools/guard.py tools/market.py board [house]`.
   Money columns end in `_copper`. Each row gives the floor now and over 48 h and 7 days, units listed, buyers a
   day and their copper a day at the floor, days of
   buyers listed, the second price level, and from Blizzard's data (below) the last 24 h's
@@ -76,12 +77,13 @@ in Python (tools/game.py).
   for the 48 h before each house's newest: every tool above reads them beside the game's
   scans. Each is the house at some moment between the fetch before it and its own
   (`taken`); its bands table holds each band's least time left less that lag.
-- **The presses** (the player's; `send` nothing for them). Bids, buys, posts, cancellations and mail are errands
-  (errands.md), each pressed by its own press, made from its terms; there is no macro for them:
-  - A buy, `done={bought={item=,count=,limit=}}`, `limit` copper each: one press, bought only
+- **The player's presses** are errands (errands.md). Pass the following JSON fields to
+  `errand_tool` with `action` set to `add` and a task `text`. Use real listing IDs and prices.
+  Use `{"place":{"nearest":"auction"}}` for trades and `{"place":{"nearest":"mailbox"}}` for mail.
+  - A buy, `{"done":{"bought":{"item":13760,"count":5,"limit":310}}}`, caps average unit cost in copper per press. Buy only
     while the house's price is within it, else nothing and the step says why.
     Always give the limit for a trade.
-  - A post, `done={posted={item=,count=,each=,length=}}`, the one way to post: length 1 = 2 h,
+  - A post, `{"done":{"posted":{"item":13760,"count":5,"each":400,"length":1}}}`. Length 1 = 2 h,
     2 = 8 h (inferred), 3 = 24 h. It first checks what Blizzard's sell frame checks
     (the house takes the item; the game says whether it sells by quantity; units within
     `C_AuctionHouse.GetAvailablePostCount`; the deposit named and affordable; the
@@ -91,12 +93,12 @@ in Python (tools/game.py).
     selected, and its press posts against a look under 3 minutes old. A post is sent once and stays outstanding until the house answers or closes:
     presses meanwhile send nothing. A warning from the house (the coming maintenance)
     waits for the same press again.
-  - A bid, `done={bid={auction=auctionID,item=id,amount=copper}}`, names the listing and the
+  - A bid, `{"done":{"bid":{"auction":98765,"item":13760,"amount":300}}}`, names the listing and the
     amount. Its press shows the buyout price if the amount reaches it.
   - Cancelling is a cancel errand's own press (errands.md; no macro): it says the cost; the
     deposit is lost; the item comes back by mail. The record's `cancelled` line carries `by`
     as a buy's and a post's do.
-  - `done={collected={source='auction'}}` at a mailbox: every auction invoice's gold and items, and
+  - `{"done":{"collected":{"source":"auction"}}}` at a mailbox collects invoice gold, items and
     the returned posts, each recorded.
   - **The record of each post:** `post` lines with its number and `step` (sent, with
     the facts it was sent with; pressed; event: what the house, the throttle, UI errors
@@ -108,21 +110,18 @@ in Python (tools/game.py).
   read of the house (auction.md, Live listings). What our pages already read, with no new
   read: `game_read` in `lua` mode with `WC.Trade.LiveText(13760)`. Look before every
   post and buy; it is the fresh price, the scans are the history. Closed house: it says so.
-- **Several presses are an errands plan**: each buy an errand with
-  `done={bought={item=,count=,limit=}}`, the collect (`done={have=...}`) and each post
-  (`done={posted={item=,count=,each=,length=}}`) after it (`needs=`), routed; listings to take
-  down, `done={cancelled={item=,auctions={...}}}` (errands.md).
+- Group several presses in a routed plan. After buying, collect
+  with `{"done":{"have":{"item":13760,"count":5,"mail":"auction"}},"needs":17}`,
+  using the real purchase errand ID. Make each post depend on collection.
+  For cancellation use `{"done":{"cancelled":{"item":13760,"auctions":[98765]}}}`.
 
 ## Measured on Forever (2026-11-29)
 
 - **A bought commodity comes by mail** (~13 s), never the bags: buy, mailbox, post.
 - A cancelled listing comes back by mail; its deposit is lost (cancel cost was 0).
-- **The deposit differs per item and length, and is read, never inferred**: while the
-  house is open it quotes one live for any item, units and length
-  (`C_AuctionHouse.CalculateCommodityDeposit(itemID, length, units)`, or
-  `CalculateItemDeposit(itemLocation, length, units)` for an item that is not a
-  commodity), and every post through `WC.Trade` keeps the deposit charged in the trade
-  record (`posted ... deposit`). Score a post with those, never a guess or another item's.
+- Deposits depend on item, units and length. Use the game's live quote while the house
+  is open or the recorded charge in `WC.Trade.Text()` for matching terms. The sandbox
+  refuses direct auction API calls. Leave an unknown deposit explicit.
 - Odd-copper and 1-copper unit prices post with no warning.
 - Not measured: which of equal prices sells first. Read it from the record's first
   sales; until then a relist at a price others share is said to compete with them.

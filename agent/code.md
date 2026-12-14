@@ -94,18 +94,19 @@ name, impl, { addon = 'Folder', rank = n })`, every call into the addon under pc
 plus its integrations/<AddOn folder>.md (first line `# <folder>`; for an addon we wrote,
 an `Agents.md` in its own folder instead, which goes wherever the addon goes). A one-off `lua` step
 may still call an integration directly, guarded. Another addon's state (its
-SavedVariables files on disk) is as of the last reload, not now: read what the player is
-doing in it live, through its API and the strip.
+SavedVariables files on disk) is as of the last reload. Use `game_read` for listed getters.
+Other APIs need a sandbox-safe Lua step and a later read of its result.
 
 **Never private-server code or data** (the player's ban, 2026-12-04): no code, database, formula
 or figure from a server emulator or a private server's project (TrinityCore, CMaNGOS/MaNGOS and
 their classic-db, VMaNGOS, AnoCore, AzerothCore, or anything built from them), not to read, port,
 cite or check against. The game's own API, its client tables, Blizzard's UI, what play records
-(Harvest) and other players' records on the real servers (EG Link) are the sources.
+(Harvest) and other players' records on the real servers (EG Link and Drop Tables) are the sources.
+Compendium_Baseline fills gaps only. Identify each such reference as unverified on Forever.
 
 ## Speed and errors
 
-**Speed of our Lua** (Perf.lua, `WC.Perf`): `WC.Perf.Text()` read through the strip (or
+**Speed of our Lua** (Perf.lua, `WC.Perf`): `game_read` in `lua` mode with `WC.Perf.Text()` (or
 `python -I tools/guard.py tools/perf.py`, `reset`, `bench '<function>' n`) gives each addon's ms per frame
 (the game's profiler), our timed spans, and the saved spikes (frames over 5 ms: which
 addons, which spans ran, where). Every module's events and messages are spans already;
@@ -114,10 +115,14 @@ spike points, and prove a fix with `WC.Perf.Bench(fn, n)` before and after.
 
 ## Changing the companion
 
-This repository is the companion; you may read and change it, rebuild it (`cargo
-build`; a CUDA build wants `CUDAARCHS` set to the GPU's generation), and reinstall the
-addon (`cargo run -- install <AddOns>`, which needs a /reload, or a restart for new
-folders). It runs from a copy, so `cargo build` works while it runs; to move it onto the
+Build only in a developer checkout. Read the guarded Cargo command in the checkout's
+`CLAUDE.md` before building. Use its full `python -I tools/guard.py` prefix including
+the Cargo wrapper for every invocation. Never invoke Cargo directly. If the wrapper
+is missing, skip builds and report that limitation. The packaged app omits it.
+In worktrees append `test -j 2 --no-default-features`. In the main checkout append
+`build` (set `CUDAARCHS` for CUDA) or, for an authorized install from a clean commit,
+`run -- install <AddOns>`.
+Reload the UI, or restart the game for new folders. To switch the running companion to the
 new build, run `target/debug/wow-companion.exe restart`. It moves within seconds, even
 while you work: you keep running, the new copy delivers your answer, and the
 conversation carries over. A player's own PC-side program goes in `player/extensions/<name>/main.py`: the watcher
@@ -125,3 +130,12 @@ starts each with `pythonw` beside the companion and restarts it if it exits; it 
 when the process `WOW_COMPANION_PARENT` names is gone (src/extensions.rs). New ones start
 at the watcher's next start. When you build something other agents should call, add it to
 `agent/rules.md` (or the topic file it belongs in) so every conversation learns it.
+
+## Subagents & Handoff Contract
+Use foreground helpers for read-only exploration and independent diff verification. Await them.
+Give each writer a dedicated branch and worktree under `S:\wc-worktrees\<slot>-<slug>`, never `C:`.
+Assign disjoint files. Keep `player/` untouched in worktrees. Coordinate a single guarded build runner.
+Never install uncommitted changes. Coordinate live installs with the owner.
+Hand off the branch, HEAD and base SHAs, and absolute worktree path.
+State whether anything was installed, where, and which exact checks passed or failed.
+List outstanding risks and follow-ups, including who owns the merge.

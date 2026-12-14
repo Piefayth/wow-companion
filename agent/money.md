@@ -53,28 +53,12 @@ player real gold, and they act on it within seconds.
   Price each = `buyout / count`. Sort by price each, never by `buyout`.
 - `AuctionPost`'s `buyout` is **per unit**. Same word, other meaning: read the
   code at the place I use it.
-- The cost of a quantity, as measured working:
-
-```lua
-local s = WC.Market.Latest(WC.Market.Home())
-local t = {}
-for c, b in (s.items[id] or ""):gmatch("(%d+),(%d+),%d+") do
-	c, b = tonumber(c), tonumber(b)
-	if c > 0 and b > 0 then t[#t + 1] = { b / c, c } end
-end
-table.sort(t, function(x, y) return x[1] < y[1] end)
-local got, cost, last = 0, 0
-for _, x in ipairs(t) do
-	local n = math.min(x[2], qty - got)
-	got, cost, last = got + n, cost + n * x[1], x[1]
-	if got == qty then break end
-end
--- got < qty: not enough listed. Report got, cost, cost / got, last, and the scan's age.
-```
-
-- Check the answer: `cost / got` must lie between the lowest price each and `last`.
+- For a quantity use `market_query` with `history` and `item`. Walk the price levels
+  cheapest first. At each take up to the remaining quantity and add units × price each.
+  Report units covered, any shortfall, total, average (if any) and last price paid.
+  Check that the average lies between the first and last unit prices.
 - A scan is a past moment. Give its age, and expect the live price to differ.
-- **Selling price:** `WC.Market.Evidence(house, id)` (normal, sold, per day). One
+- **Selling price** comes from `game_read` with `mode:"market_evidence"`, `house` and `item`. One
   scan's high is a spike, not a price. No proven sale means say so and do not
   count it as income.
 - Plan and value on the house the profile names. Cuts, lengths and deposits come
@@ -105,15 +89,16 @@ end
 - An assumption a purchase depends on is resolved first, or the purchase is sized
   so being wrong costs little.
 
-Item acquisition records are available through `WC.Use("itemSource").sources(itemID)`.
-Each sample identifies its method, conditions, source and denominator.
+Use `compendium_lookup` for item sources and `economy_plan` with `farm_sources` for farm candidates.
+Check the method, conditions and denominator before quoting a rate. Compendium_Baseline
+links are unverified references and supply no rates.
 
 ## Farms
 
 A farm is worth what its goods fetch at the house; `economy_plan` with `farm` reads both ends (`tools/farm.py`'s
 docstring says what it reads and how a figure is made). Rates come from the player's own
-loot record and other players' on Forever (EG Link) counted together, every corpse with a
-known result; a row says how many corpses its figure rests on and marks fewer than 20 as few.
+loot record and other players' on Forever (EG Link and Drop Tables). Check the sample
+behind each figure and flag limited evidence.
 Name the character (`character`): its learned gathering professions determine which
 per-gather means are already in the kill total. Don't add them again. The estimate assumes
 sufficient skill; a creature's Mining or Herbalism needs a matched cast, not just a spell tag.
@@ -137,9 +122,9 @@ WowCompanion_Loot (account wide): kills, corpses opened or found
 empty, coin, items with stack sizes, skinning/herb/mine per creature, nodes, fishing per
 zone. Skinning, herbs and ore are also kept per Bountiful Harvest rank (the one Legacy
 talent that changes gathering; `[Bountiful Harvest n: ...]` in the text; gathers recorded
-before the rank was kept have none): compare rates at one rank. `WowCompanion_LootText(npcID)`
-(nil: everything) is the text to read through the strip. Prefer it over any database for
-farm advice once it has kills. A container's worth opened: `WC.LootData.Opening(id)`
-(worth, basis): a sealed writ (Journeyman 262888, Expert 262889, Artisan 262890) by its
+before the rank was kept have none). Compare rates at one rank. Use `game_read` in `loot`
+mode with `npc` for personal observations. Prefer those once the player has kills.
+In the same mode use `item` for a container's opening value, basis and missing data.
+A sealed writ (Journeyman 262888, Expert 262889, Artisan 262890) is valued by its
 tier's orders at auction, counted alike; a clam or other by the player's openings. The
 item tooltip shows it against the unopened price ("Open it" / "Sell it unopened").

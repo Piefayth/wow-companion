@@ -7,17 +7,12 @@ Read before any profession plan (leatherworking first, any craft).
 
 ## Recipes: from the game, never a guide
 
-Before recommending a recipe, read what it needs from the game:
-`C_TradeSkillUI.GetRecipeSchematic(id, false)` (reagents) and
-`C_TradeSkillUI.GetRecipeRequirements(id)` (a station such as Forever's Tanning Rack,
-which no town has: only a camp). Recipe ids come from
-`C_TradeSkillUI.GetFilteredRecipeIDs()`. Colours too: `GetRecipeInfo(id).relativeDifficulty`
-is right only for learned recipes (0 for every unlearned one); `maxTrivialLevel` (grey) is
-right for all. Forever moved trainer requirements, so a site's colour numbers are only
-trusted when its grey matches `maxTrivialLevel` (SeeMeta's trainer triples are
-yellow/green/grey). `IsPlayerSpell(craftSpellID)` says whether it is known,
-with no window open, and the schematic and requirements work without the window too. A
-plan that sends the player to buy for a craft they cannot make is worse than none.
+Use `recipe_lookup` with `recipe` for reagents, the teaching item and colour ranks.
+Check `game_read` in `lua` mode with `IsPlayerSpell(craftSpellID)` for knowledge.
+For live plans use `economy_plan` with `leveling_plan` to check station requirements
+such as Forever's Tanning Rack. Report unknown requirements before recommending a purchase.
+Judge skill gains against this build's grey rank. A closed profession window or
+an unlearned recipe can show zero difficulty.
 Count materials as `agent/bags.md` says.
 
 **Where a recipe comes from is in the game, never asked of the player and never guessed.**
@@ -25,21 +20,17 @@ Two kinds of fact, two sources:
 - **What the client holds: `recipe_lookup`** (the game's own tables for this
   exact build, with the server's changes to its items): `recipe` with a spell ID or name gives the reagents,
   colour ranks, what it makes and **the item that teaches it, with its skill need and bind, or
-  that no item does**; `item` with an ID or name what an item teaches or casts; `gamedata.py table <Table>
-  col=value` any table. Read it first, always: it is the truth, and it is complete.
+  that no item does**. Use `item` with an ID or name for what an item teaches or casts.
 - **What only the server knows (who trains, sells or drops it):** what was seen.
-  `WC.Use('itemSource').sources(patternID)` (the Compendium's sellers, method-specific loot samples, listed quest rewards
-  and recipes, each with its evidence source), Harvest's journal, by npc ID (`harvest_query`
+  `compendium_lookup` with the pattern item ID for recorded sellers, drops and quest rewards,
+  then Harvest's journal by NPC ID (`harvest_query`
   with `trainers` and NPC or spell IDs: every trainer the player opened, what it listed; `vendors`
   with NPC or item IDs: every vendor opened, each item's price, stack, stock and extended costs such
   as Merchant's Favor; `recipe_lookup` with `recipe` and `item` show them too), the auction scans (a
   bindless pattern listed there is bought there), Wowhead's Forever data where it reads.
   `status=nosource` means only that nothing was recorded, **never that a trainer teaches
-  it**. A craft no item teaches is a trainer's, but which trainer is known only from the
-  journal or a page that lists it: when none has, say it is not known and how to learn it
-  (open a trainer of the right rank), never name one. `WC.Use('itemSource').npc(id)` gives
-  the name, faction and places (map, x, y); its page in the Compendium the title (the
-  trainer's rank).
+  it**. Without a recorded trainer listing, report the gap. Use `compendium_lookup` for
+  the NPC's name and recorded places, and `nav_tool` with `find` for trainer titles.
 
 ## The tool first: `economy_plan`
 
@@ -97,11 +88,8 @@ bags + bank, Favor, gold. Every line must hold.
 - **Say what was not read** (a colour, a trainer's fee) instead of guessing.
 
 ## Facts from the game, never from the player
-- Recipes: `C_TradeSkillUI.GetRecipeSchematic(spell)` works with the window shut.
-  `GetRecipeInfo` gives learned=false and colour 0 for everything while the window is
-  shut: colours need it open, or the grey rank of the game's tables (`recipe_lookup` with `recipe`).
 - Pattern sources: `recipe_lookup` with `recipe` names the pattern item, then
-  `WC.Use('itemSource').sources(item)`.
+  `compendium_lookup` with the pattern item ID.
   **Some vendors sell for Merchant's Favor, not a gold cost** (the
   extended cost is in `harvest_query` with `vendors`), and some items need reputation with the
   vendor's faction: read that need (the merchant window, or the player at the vendor)
@@ -121,9 +109,8 @@ bags + bank, Favor, gold. Every line must hold.
   never by an id remembered from earlier.
 
 ## Materials
-- **Where a leather comes from is skinning first.** `WC.Use('itemSource').sources(item)`
-  holds the creatures other players skinned it from (Drop Tables' counts, `type = 'skin'`).
-  `WowCompanion_LootText()` has only
+- **Check skinning first for leather.** `compendium_lookup` for the item lists `skinnedFrom`
+  in crowd records. `game_read` in `loot` mode with `npc` covers only
   the beasts already skinned, at the levels the player was then: it says nothing of
   what their level now can skin. A farm for it: money.md's Farms (`tools/farm.py`
   carries the Classic skinning tables).
@@ -132,7 +119,7 @@ bags + bank, Favor, gold. Every line must hold.
   revealed writs of crafts the player can make and buy those. Writs are opened (Use),
   never handed in; only the finished crates go to the trade representative.
 - **Merchant's Favor per crate**: a Waylaid Crate's bundles are its tooltip
-  (`C_TooltipInfo.GetItemByID`, 248682-248713; ask twice, the first is uncached).
+  (`game_read` with `mode:"look"` and up to 12 IDs from 248682-248713. Retry uncached items).
   Waylaid crates are white (gathered) or green (crafted: Fabrics, Ingots, Parts);
   the Sealed crates come white, green and blue (248765/70/75 up). Favor per turn-in
   is in no data we can read (Wowhead shows the currency with

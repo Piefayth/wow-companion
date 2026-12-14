@@ -19,18 +19,16 @@ our own wrappers of them (`WC.Trade.Look`, `Browse`, `Buy`, `BuyListing`, `Post`
 and a query sent from agent code went unanswered and held the house's message throttle
 until the game was quit, every press at the house refused (2026-12-05; the same query from
 addon code was answered). `C_Mail` is refused.
-`WCAHResults()` returns the last search's rows (name, item key, count, price).
 
 **Live listings** (what the house lists now; a scan or Blizzard's hourly snapshot is a past
 moment). Our pages read the house as the player uses them (Sell's row under the cursor,
 a Buy page, Buy's shelves and Find), one query at a time, and what they read is kept:
-- `WC.Trade.LiveText(itemID[, house])` (agent Lua, through the strip), asking the house
+- `game_read` in `lua` mode with `WC.Trade.LiveText(itemID)` asks the house
   nothing: the newest look of that item at that house (default the house open, else the
   player's faction's), when it was read and how long ago, every unit the house listed, and its
   15 cheapest price levels as read (`3s10c x20`: each, in coins, and units; the player's own marked
   `(ours)`; a deep ladder is read a few batches deep, `full` false in the table); then what this visit's
   browses saw of it (units up, the cheapest each); "never read by our pages" when neither.
-  `WC.Trade.Live(itemID[, house])` returns the look's table and the browse's.
   A look is dropped once a purchase, post or cancel of ours changed that item's listings.
 - `game_read` with `mode:"look"` and `items` (1-12 IDs) has Market read those
   items at the house now and prints the same text for each when its read has ended, with why
@@ -41,10 +39,11 @@ a Buy page, Buy's shelves and Find), one query at a time, and what they read is 
   have the house open for a read.
 
 **Trading is Market's Trade.lua (`WC.Trade`), one buy, post and cancel, each recorded,
-and the mailbox Market's Mail.lua (`WC.Mail`, each auction take recorded)** (`WC.Trade.Text(n, "First Last")` through the strip: that character's record, and its gold and listings
-while it is logged in).
-Buying, posting and cancelling are errands (errands.md): `done={bought=...}`, `{posted=...}`,
-`{cancelled=...}` carry their terms, and each errand's own press acts on them (there is no buy, post
+and the mailbox Market's Mail.lua (`WC.Mail`, each auction take recorded)**. Use `game_read`
+in `lua` mode with `WC.Trade.Text(40, "First Last")` for that character's record, gold and listings
+while logged in. Use the same mode for the getters below.
+Buying, posting and cancelling are errands (errands.md). The `bought`, `posted` and
+`cancelled` conditions carry their terms, and each errand's own press acts on them (there is no buy, post
 or cancel macro); a panel shows one by its address, `errand:<id>`. A buy's `limit` (copper each, the
 mean of what one press buys) is checked against the house's quote at the press, else nothing and
 why. A commodity (leather, cloth, herbs) takes any quantity; any other item (gear, revealed writs)
@@ -52,27 +51,22 @@ is one listing at a time, its cheapest buyout of every version, quoted by its ow
 (length 1..3, 2 h/8 h/24 h) makes Blizzard's sell-frame checks first; its deposit and its price
 against the cheapest other listing are said; it is sent once and outstanding until the house
 answers or closes (trading.md); `game_read` with `mode:"look"` reads one item's listings now with no press.
-A bid errand names one auction from a live look: `done={bid={auction=auctionID,item=itemID,amount=copper}}`.
+A bid errand names one auction from a live look, e.g. `{"done":{"bid":{"auction":98765,"item":13760,"amount":310}}}`.
 Its press shows the exact bid or, when the amount reaches the buyout, the buyout price. A matching
 confirmed bid or a purchase of that auction within the amount completes it. The bids still open and their sum are `WC.Trade.OpenBids()` (from the record: a bid is over at a
 `bidEnd`, outbid: only what names its auction ends it; one nothing names again is `over` once no auction
 of its time can still run, its outcome not seen, or at a `bought` naming its auction, won); the house's own list of
 them as last read, each the player's or another's high bid, is `WC.Trade.Bids()` (our files ask the
-house for it as it opens and after each bid). At a mailbox, a `collected={source='auction'}` errand takes the auction invoices, refunds and returned posts. Modules hear AH_BOUGHT (itemID, quantity: any purchase the trade record
+house for it as it opens and after each bid). At a mailbox, a `{"done":{"collected":{"source":"auction"}}}` errand takes the auction invoices, refunds and returned posts. Modules hear AH_BOUGHT (itemID, quantity: any purchase the trade record
 saw, ours or Blizzard's window's; the game's COMMODITY_PURCHASED never fires here) and
 AUCTION_POSTED (the `posted` record with `auction`, `id`, `units`, `each`, `bid`, `length` and `by`), AH_GONE (auctionID, itemID, how: a listing of
 the player's off the house, "cancelled" by our press, "expired" or "unlisted") and AUCTION_POST_ENDED (item link, true
 when posted).
 
 **Auctioning the bags: `WCAuctionPost()`** (addon/WowCompanion_Bags/AuctionPost.lua),
-one item per press at the auction house, at the price scan's price for the length set:
-exactly what the bags' verdict puts in Auction (`WC.BagsEval.Verdict(bag, slot) ==
-'auction'`: never junk, keep, an upgrade, or held for a quest in the log
-(`WC.BagsEval.ForQuest`)), still worth it if it sells (the
-deposit comes back then; lost on expiry or cancel): price - the open house's cut
-(`WC.BagsEval.Cut()`, 5% or 15%) >= margin x vendor and the stack gains at least `gain`
-over vendoring it (`WC.BagsEval.Worth`; a no-vendor item counts vendor 0; the player's
-terms in `WC.BagsEval.Rule()`, default 1.25, 2 silver and the game's shortest length
+one item per press at the auction house, using the scanned price, configured duration and bags' Auction verdict. Junk, upgrades, items marked to keep and quest items
+are held back. An advised stack must beat the vendor value by the configured margin
+and gain after the house cut (default margin 1.25, gain 2 silver, shortest duration
 (2 h), set on the settings page's Auction rows). Give `/run WCAuctionPost()` as a
 panel action (each press posts the plan's first advised item through
 `WC.Trade.Post`;
@@ -81,11 +75,11 @@ now: no reload. **The Companion window's Counter tab** opens on its Counter; its
 (`WC.AuctionPlan()`: to post, held back with why, posted this visit), beside each item its price
 history, the sellers up now with the asking price standing among them, how many units are ahead of
 it and how long they take to leave. Hold cross to post at the displayed terms. The next item takes the cursor.
-Left and right step the asking price along the sellers (`WC.AuctionAsking(key)`). Triangle offers
+Left and right step the asking price along the sellers. Triangle offers
 Set up and Hold back. Set up focuses the pane's price, quantity and length. Cross on an unpriced
 item opens its form, and cross on a held item puts it back. With the mouse, select the item, edit
 the pane and click the named Post button. A post pressed there says its states on the row,
-not in chat (`WC.Trade.Posting()`, `WC.Trade.Posted()`, `WC.Trade.PostRefusal()` read them). Its Posts lists the player's auctions (beaten,
+and `WC.Trade.PostTrace()` gives the last post's record. Posts lists the player's auctions (beaten,
 first in line, running out; hold cross to cancel for the displayed fee), Buy the house's items to browse and
 what was bought this visit, and the Inbox what the mail holds of the house's. The player can press an errand
 on the Errands tab or on its row in an agent panel.
@@ -95,12 +89,9 @@ price at the player's faction's house (the cheapest now and how many are up, its
 middle half of its cheapest prices over the last 14 days, how many leave a day), and History opens
 its reads as a chart, one house at a time (up and down switch to the neutral one). Home's Market
 row lists the player's own (bags, auctions up) and the house's items by units
-leaving a day, under or over their usual band. All from Market.lua: the newest replicate scan or
-snapshot of each house (`WC.Market.Latest(WC.Market.Home())` / `(WC.Market.Neutral())`,
-`WC.Market.Cut(house)` 5% or 15%, `WC.House` in Engine.lua), `WC.Market.Evidence(house, id)`
-(normal, sold: the typical price of units proven gone, what the player's characters bought or
-cancelled left out; per day; a day of listings covered at least), `WC.Market.Series(house, id)`
-and `Times(house)`. Point the player at an item's page for its history.
+leaving a day, under or over their usual band. Use `game_read` in `market_evidence` mode
+with `house` and `item` for typical prices and estimated departures per day. The player's
+own buys and cancellations are excluded. Use `market_query` with `history` for scans.
 
 **The scans** (WowCompanion_Market): the player's Scan press on the Counter tab's Counter, or
 one an agent gives as a panel action (`/run WCMarketScan()`: at the house, one in 15 minutes across the account, the
