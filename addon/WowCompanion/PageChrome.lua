@@ -326,6 +326,66 @@ function WC.PageHeader(head, opts)
 	return h
 end
 
+-- Monotonic single-bar multi-stage wait controller for a PageHeader's progress bar.
+-- A wait spanning stages 1..N anchors at the first pending stage `from`, advancing
+-- strictly forward across stage handoffs. On completion during a settling draw
+-- (`drawn == true`), calls `progress:End(onEnded)` for the same owner, or hides
+-- immediately if the player navigated away.
+function WC.PageWait(progress, onEnded)
+	local wait = {}
+	local waitKey, ended
+	function wait:Update(owner, done, total, words, stage, stages, drawn, withPct)
+		if done == nil then
+			local w = self.current
+			if drawn and w then
+				self.current, waitKey = nil, nil
+				if w.place == owner then
+					ended = owner
+					progress:End(function()
+						ended = nil
+						if onEnded then onEnded() end
+					end)
+				else
+					progress:Hide()
+				end
+			elseif drawn and ended and ended ~= owner then
+				ended = nil
+				progress:Hide()
+			end
+			return false
+		end
+		stage, stages = stage or 1, stages or 1
+		local w = self.current
+		if not (w and w.place == owner) then
+			w = { place = owner, from = stage, f = 0 }
+			self.current, ended, waitKey = w, nil, nil
+		end
+		local measured = total ~= nil and total > 0
+		local share = measured and math.max(0, math.min(done, total) / total) or 0
+		local raw = (stage - w.from + share) / math.max(1, stages - w.from + 1)
+		w.f = math.max(w.f or 0, math.max(0, math.min(1, raw)))
+		if withPct and words and measured then
+			w.words = ("%s  %d%%"):format(words, math.min(99, math.floor(100 * w.f)))
+		else
+			w.words = words or ("%d%%"):format(math.floor(100 * w.f))
+		end
+		local key = w.f .. " " .. w.words
+		if key ~= waitKey then
+			waitKey = key
+			progress:Set(w.f, 1, w.words)
+		end
+		progress:Show()
+		return true
+	end
+	function wait:Cancel()
+		self.current, waitKey, ended = nil, nil, nil
+		progress:Hide()
+	end
+	function wait:Active() return self.current ~= nil end
+	function wait:Shown() return self.current ~= nil or progress:IsShown() end
+	return wait
+end
+
 function WC.VerbDock(parent, owner, opts)
 	local host = WC.ScrollHost(parent, { step = BUTTON_H + GAP })
 	local dock, shelf = host.scroll, host.content

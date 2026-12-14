@@ -63,7 +63,7 @@ local function factLines(it, subject)
 	local opts
 	placed, opts = presentation(e, map, placed)
 	if e.referenceOnly then out[#out+1] = C.Claims.REFERENCE
-	elseif e.unseen then out[#out + 1] = S.GREY .. "Others only|r"
+	elseif e.unseen and C.Ready() then out[#out + 1] = S.GREY .. "Others only|r"
 	elseif placed and placed.claimed then out[#out + 1] = S.GREY .. "Place: others'|r"
 	elseif map then
 		local n = #Store.othersAt(e, map)
@@ -253,12 +253,12 @@ function Preview.drawPeek(peek, y)
 		local pitch = S.SIZE.row + 2 * AIR
 		local costs, countW, costW = {}, 0, 0
 		for i, m in ipairs(mats) do
-			costs[i] = m.cost and S.Money(m.cost) or (m.checking and "checking" or "—")
+			costs[i] = m.cost and S.Money(m.cost) or (m.checking and Fmt.PENDING or "—")
 			countW = math.max(countW, Rows.measureText("row", ("x%g"):format(m.count), 0))
 			costW = math.max(costW, Rows.measureText("row", costs[i], 0))
 		end
 		local total = peek.total
-		local totalWords = total and (total.checking and "checking" or total.copper and S.Money(total.copper) or "Unpriced")
+		local totalWords = total and (total.checking and Fmt.PENDING or total.copper and S.Money(total.copper) or (C.Ready() and "Unpriced" or Fmt.PENDING))
 		if totalWords then costW = math.max(costW, Rows.measureText("row", totalWords, 0)) end
 		-- the rows the height holds, the total's line and a line of how many more kept
 		local foot = total and pitch + 6 or 0
@@ -363,6 +363,11 @@ local function previewContents()
 	UI.previewSubject, UI.previewWhere = nil, nil
 	if UI.previewRule then UI.previewRule:Hide() end
 	hidePeek()
+	if UI.model and UI.model.pendingModel then
+		Map.noMap()
+		Preview.clear()
+		return
+	end
 	local it = UI.items[UI.stops[Rows.shownStop()] or 0]
 	local top = nav:Top()
 	if UI.recordTip then UI.recordTip:Hide() end
@@ -380,7 +385,14 @@ local function previewContents()
 			return
 		end
 		local lines = link and Item.tip(it.link.item, link) or C.BookSpellModel.tip(id)
-		if #lines == 0 then return captions({ "Item details not available yet." }, -WELL_PAD) end
+		if #lines == 0 then
+			if link and it.link.item then
+				lines = Item.pendingTip(it.link.item)
+			else
+				if id then Fmt.want("spells", id); R.LoadSpell(id) end
+				return captions({ Fmt.PENDING }, -WELL_PAD)
+			end
+		end
 		UI.recordTip = UI.recordTip or S.TipBlock(UI.preview)
 		UI.recordTip:Set(lines, WELL_PAD, -WELL_PAD, math.max(1, UI.preview:GetWidth() - 2 * WELL_PAD),
 			math.max(1, UI.preview:GetHeight() - 2 * WELL_PAD))
@@ -427,7 +439,10 @@ local function previewContents()
 		end
 		-- A quote owns one caption throughout the visit, including an unavailable or pending read.
 		local quote = fullChart or top.place.kind == "thing" and top.place.key == "item:" .. item
-		if quote then table.insert(lines, 1, q and MK.quoteLabel(q) .. ": " .. MK.quoteWords(q) or "Listings: not checked") end
+		if quote then
+			local noQuote = UI.deferredQuote == top.place and "Listings: waiting for combat" or "Listings: not checked"
+			table.insert(lines, 1, q and MK.quoteLabel(q) .. ": " .. MK.quoteWords(q) or noQuote)
+		end
 		UI.chart:Show()
 		local summaryW = math.max(1, UI.preview:GetWidth() - 2 * MAP_INSET)
 		local span = Preview.CHART_RANGES[fullChart and (top.range or 3) or 3]
@@ -445,7 +460,7 @@ local function previewContents()
 		UI.chart:Inspect(WC.Mouse() and readTip or nil)
 		UI.chart:Plot(f and f.reads or {}, nil, cursor, span[1], nil, UI.chartShown == top.place.id)
 		UI.chartShown = top.place.id
-		if fullChart then return end
+		if fullChart then UI.factSummary:Hide(); return end
 		local startY = -(MAP_INSET + UI.chart:GetHeight() + WELL_PAD)
 		local maxH = math.max(0, UI.preview:GetHeight() + startY - MAP_INSET)
 		local y = UI.factSummary:Set(rows, MAP_INSET, startY, summaryW, maxH) - S.CLEAR
@@ -455,6 +470,20 @@ local function previewContents()
 	UI.chart:Hide()
 	UI.chartShown = nil
 	local pageThing = top.place.kind == "thing" and P.thingOf(top.place.key) or nil
+	-- Selected item rows on non-map pages (e.g. Recipe reagents/products without market history) preview their item card.
+	local rowItem = not pageThing and not linked and it and not it.e and (it.item or (it.link and it.link.item))
+	if rowItem then
+		Map.noMap()
+		Preview.clear()
+		local tip = Item.tip(rowItem)
+		local lines = #tip > 0 and tip or Item.pendingTip(rowItem)
+		UI.recordTip = UI.recordTip or S.TipBlock(UI.preview)
+		local tipW = math.max(1, UI.preview:GetWidth() - 2 * WELL_PAD)
+		local tipH = UI.recordTip:Set(lines, WELL_PAD, -WELL_PAD, tipW, math.max(1, UI.preview:GetHeight() - 2 * WELL_PAD))
+		local extra = it.whyLines or {}
+		if #extra > 0 then captions(extra, -(WELL_PAD + tipH + S.CLEAR)) end
+		return
+	end
 	local habitat = pageThing and it and it.zone and pageThing.maps[it.zone]
 	-- A specific point (e.g. a flight stop) owns its map even if it links to an NPC.
 	-- Otherwise resolve the selected record once for both the map and its captions.
@@ -512,13 +541,12 @@ local function previewContents()
 		lines = {}
 	else
 		lines = factLines(it, rowSubject)
-		if not sub and #lines == 0 and top.place.kind == "thing" then lines[1] = "Location unknown" end
+		if not sub and #lines == 0 and top.place.kind == "thing" then
+			lines[1] = (Store.known() and not UI.waiting) and "Location unknown" or Fmt.PENDING
+		end
 	end
 	local width = UI.mini:GetWidth()
-	local room = UI.preview:GetHeight() - 2 * MAP_INSET - WELL_PAD
-	local card = thingRows and UI.factSummary:Plan(thingRows, width, math.max(0, room - UI.baseMapH))
-	local height = card and math.min(width * 2/3, room - card.totalH) or UI.baseMapH
-	UI.mini:SetHeight(math.max(1, math.floor(height)))
+	UI.mini:SetHeight(math.max(1, math.floor(UI.baseMapH)))
 	if not sub or top.place.kind == "home" and not UI.homeRoom then Map.noMap() else Map.drawMap(sub) end
 	local y = -(UI.mini:IsShown() and (MAP_INSET + UI.mini:GetHeight() + WELL_PAD) or S.CLEAR)
 	y = captions(lines, y)
@@ -538,8 +566,7 @@ local function previewContents()
 	local rows = thingRows or zoneRows
 	if rows then
 		if zoneRows then y = y - S.SUMMARY.headH + WELL_PAD end
-		if card and UI.mini:IsShown() then UI.factSummary:Paint(card, MAP_INSET, y, width)
-		else UI.factSummary:Set(rows, MAP_INSET, y, width, math.max(0, UI.preview:GetHeight() + y - MAP_INSET)) end
+		UI.factSummary:Set(rows, MAP_INSET, y, width, math.max(0, UI.preview:GetHeight() + y - MAP_INSET))
 	else
 		UI.factSummary:Hide()
 	end
@@ -615,12 +642,6 @@ function Preview.build(view)
 	rim:SetAllPoints()
 	rim:SetFrameLevel(UI.marks:GetFrameLevel() + 2)
 	S.BarkRim(rim, -3, -3, -3, -3)
-	-- what the map still works out for the thing shown (Map.drawWorking, BookMap.lua), at its foot
-	UI.working = S.Progress(UI.mini)
-	UI.working:SetPoint("BOTTOMLEFT", 8, 8)
-	UI.working:SetPoint("BOTTOMRIGHT", -8, 8)
-	UI.working:SetFrameLevel(rim:GetFrameLevel() + 1)
-	UI.working:Hide()
 	WC.MarkIgnored(UI.mini)
 	UI.mapTools = CreateFrame("Frame", nil, UI.preview)
 	UI.mapTools:SetPoint("BOTTOMLEFT", 4, 0)

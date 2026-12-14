@@ -98,7 +98,7 @@ function Recipe.srcPlace(src, row)
 	local e = row and row.e or Store.entryOf(src)
 	if e then
 		local at, words = Fmt.lastSeen(e,Store.bestLocation(e))
-		return words ~= "no place" and words or nil
+		return words ~= "" and words or nil
 	end
 	local side, id = src:match("^(%a+):(%d+)$")
 	id = tonumber(id)
@@ -389,7 +389,7 @@ function Recipe.learnShort(spell)
 	end
 	if patterns then return "pattern, seller not known" end
 	if other then return "another of yours knows this" end
-	return "teacher not known"
+	return C.Ready() and "teacher not known" or Fmt.PENDING
 end
 -- a trainer of spell as a Learn it row: its name and zone, the lesson's price others recorded
 local function teacherRow(spell, npc)
@@ -465,7 +465,7 @@ function Recipe.makeItSection(spell)
 		for _, lot in ipairs(x.lots or {}) do
 			why[#why+1] = ("%s · %d for %s"):format(npcName(lot.npc), lot.stack, money(lot.lot))
 		end
-		local priceWords = x.need == 0 and "Ready" or x.cost and money(x.cost) or "Unpriced"
+		local priceWords = x.need == 0 and "Ready" or x.cost and money(x.cost) or (x.unread and Fmt.PENDING or "Unpriced")
 		local right = ("%s/%d   %s"):format(x.owned or "?", x.count, priceWords)
 		if x.short > 0 then right = right .. (" · %d short"):format(x.short) end
 		rows[#rows+1] = itemRow(x.id, right, { whyLines = why })
@@ -512,7 +512,7 @@ Recipe.NOBODY = "Nobody has been seen making or teaching it."
 function Recipe.recipeHead(spell)
 	local _, group = Recipe.recipeGroupOf(spell)
 	local rows = { { key = "head:recipe", kind = "fact", name = C.Recipes[spell][1], right = "", icon = Recipe.recipeIcon(spell), link = { spell = spell } } }
-	if not FX.recipeWitness(spell) then rows[2] = { key = "head:nobody", note = Recipe.NOBODY } end
+	if C.Ready() and not FX.recipeWitness(spell) then rows[2] = { key = "head:nobody", note = Recipe.NOBODY } end
 	return { label = group[1], right = "skill " .. Recipe.skillWords(spell), head = true, rows = rows }
 end
 function Recipe.recipeSections(spell)

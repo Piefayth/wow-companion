@@ -48,7 +48,7 @@ for i=1,2000 do
     for _,r in ipairs(u.items) do if r.key=="pending" then partial=true;assert(not r.dest) end end
     if not partial and not u.waiting and c.BookStore.mapsReady() then
         local _,_,write=c.ReadProgress()
-        assert(#u.stops>0 and (not u.header.progress:IsVisible() or write and not write.ended))
+        assert(#u.stops>0 and (not u.header.progress:IsVisible() or u.header.progress.ending or write and not write.ended))
         ready=i;break
     end
     assert(n:Depth()==depth and chrome()==initialChrome)

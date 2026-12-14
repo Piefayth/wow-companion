@@ -141,7 +141,7 @@ function F.Set(ix,key,fields)
 end
 
 -- The caller selects searchable item IDs. Only witnessed items get placeholders.
-function F.Catalogue(ids, recipes, names, pace, witnessed, ix)
+function F.Catalogue(ids, recipes, names, pace, witnessed, ix, onStep)
 	ix = ix or F.New()
 	local function put(key, name)
 		F.Set(ix, key, {name={name}})
@@ -153,6 +153,7 @@ function F.Catalogue(ids, recipes, names, pace, witnessed, ix)
 				put("spell:"..spell,HarvestChecklist.Spells.Name(spell))
 			end
 		end
+		if onStep then onStep() end
 		if pace then pace() end
 	end
 	if witnessed then
@@ -163,14 +164,18 @@ function F.Catalogue(ids, recipes, names, pace, witnessed, ix)
 	end
 	for id,name in names do
 		local n=tonumber(id)
-		if ids[n] then put("item:"..id,name); ids[n]=nil end
+		if ids[n] then
+			put("item:"..id,name); ids[n]=nil
+			if onStep then onStep() end
+		end
 		if pace then pace() end
 	end
 	for id,source in pairs(ids) do
 		if source=="witnessed" then
 			put("item:"..id, "Item "..id)
-			if pace then pace() end
 		end
+		if onStep then onStep() end
+		if pace then pace() end
 	end
 	return ix
 end

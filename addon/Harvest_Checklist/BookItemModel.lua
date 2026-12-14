@@ -32,13 +32,25 @@ function Item.tryOn(place)
 	end
 end
 
--- what an item is, as the game says it (the design: what it is first, as a creature's or a quest's):
--- its tooltip, Core's block (Style.ItemTip, the one read of the item: it asks the game for one it
--- has not sent); {} while the game has not answered (its arrival draws the page again)
 function Item.tip(id, link)
 	local lines = R.ItemTip(id, link)
-	if #lines == 0 then Fmt.askedItems[id] = Fmt.askedItems[id] or true end
+	if #lines == 0 then
+		Fmt.want("items", id)
+		R.LoadItem(id)
+	end
 	return lines
+end
+-- Schema-reserved item card shown while the game's tooltip has not arrived yet.
+function Item.pendingTip(id)
+	local S = WC.Style
+	local title = itemName(id) or C.Claims.ItemName(id) or Fmt.PENDING
+	return {
+		item = id,
+		icon = Fmt.itemIcon(id) or Fmt.NO_ICON,
+		pending = true,
+		{ left = title, colour = S.PARCHMENT },
+		{ left = Fmt.PENDING, colour = S.CAPTION },
+	}
 end
 -- What the characters' crafting made of item id (Book's b.made, b.crafts): how many times it was made
 -- and how many in all; each recipe crafted whose schematic makes it (the game's), its profession, how
@@ -101,7 +113,9 @@ function Item.craftSections(id)
 		local bonus = {}
 		for b in tostring(v.bonus or ""):gmatch("%d+") do bonus[#bonus + 1] = b end
 		local link = ("item:%d::::::%s::::::%s"):format(id, v.suffix or "", #bonus > 0 and (#bonus .. ":" .. table.concat(bonus, ":")) or "")
-		rows[#rows + 1] = { key = "variant:" .. k, name = R.ItemLinkName(link) or "A variant the game has not named", right = "",
+		local vname = R.ItemLinkName(link)
+		if not vname then Fmt.want("items", id); R.LoadItem(id) end
+		rows[#rows + 1] = { key = "variant:" .. k, name = vname or Fmt.PENDING, right = "",
 			cols = { tostring(v.n) }, link = { item = id } }
 	end
 	table.sort(rows, function(a, b) return a.name < b.name or (a.name == b.name and a.key < b.key) end)
@@ -118,7 +132,7 @@ function Item.itemSections(id, links, variant, block)
 	local q = links and links.quote
 	local out, gaps = {}, {}
 	local tip = Item.tip(id, variant)
-	if #tip > 0 then out[1] = { part = "item", label = "Item", right = "", rows = { { note = "", tip = tip, key = "it:tip" } } } end
+	out[1] = { part = "item", label = "Item", right = "", rows = { { note = "", tip = #tip > 0 and tip or Item.pendingTip(id), key = "it:tip" } } }
 	-- (the ways as last made; none before the first: Get it says it is checking)
 	local waySections = Item.itemWays(id)
 	local held = WC.LiveValue.Holdings(id)
@@ -162,7 +176,7 @@ function Item.itemSections(id, links, variant, block)
 				rows[#rows + 1] = { key = "price:now", name = "View listings", right = not q and f.cheapest and ("Last scan · %s, %d up"):format(money(f.cheapest), f.up) or "",
 					dest = WC.Row.Place({ kind = "link", open = "buy", arg = id, name = "Buy" }) }
 			end
-			table.insert(out, #tip > 0 and 2 or 1, { part = "price", label = "Price", right = q and MK.quoteLabel(q) or f.read and MK.ago(f.read) or "", rows = rows })
+			table.insert(out, 2, { part = "price", label = "Price", right = q and MK.quoteLabel(q) or f.read and MK.ago(f.read) or "", rows = rows })
 		end
 		-- Each disappearance belongs to the scan that observed it.
 		local parts, gone = { 0, 0, 0, 0 }, 0
@@ -252,17 +266,18 @@ local function inputs(id)
 	local loot = Src.Loot()
 	local lootRev, generation = loot and loot.revision, C.Claims.Generation()
 	local evidence = Recipe.itemFacts(id).evidence
-	local map, x, y = player()
-	local solves, names = Store.solves, C.NpcRevision()
+	local map = player()
+	local solves, names, itemNames, questNames = Store.solves, C.NpcRevision(), Store.itemNameRev, Store.questNameRev
 	return function(result)
 		if root ~= FX.personal or ready ~= C.Ready() or rev ~= FX.itemRevision[id] or loot ~= Src.Loot()
 			or lootRev ~= (loot and loot.revision) or generation ~= C.Claims.Generation()
-			or evidence ~= Recipe.itemFacts(id).evidence then return false end
+			or evidence ~= Recipe.itemFacts(id).evidence
+			or itemNames ~= Store.itemNameRev or questNames ~= Store.questNameRev then return false end
 		if result then
 			if result.pendingPlace and solves ~= Store.solves or result.hasNpc and names ~= C.NpcRevision() then return false end
 			if result.hasThing then
-				local m, a, b = player()
-				return map == m and x == a and y == b
+				local m = player()
+				return map == m
 			end
 		end
 		return true
@@ -289,11 +304,12 @@ function Item.itemWays(id)
 	end
 end
 L.reader("ways", { words = "Finding where it comes from",
+	forPlace = function(ent) return itemOf(ent.place) ~= nil end,
 	pending = function(ent)
 		local id = itemOf(ent.place)
 		return id and Store.pending("ways:" .. id)
 	end,
-	progress = function() return 0, 1 end, itemOf = itemOf }, 2)
+	progress = function() return 0, 0 end, itemOf = itemOf }, 2)
 function Item.reference(id, ways)
 	local b = C.Claims.BaselineItem(id)
 	if not b then return end
@@ -537,6 +553,7 @@ local BINDS = { "binds when picked up", "binds when equipped", "binds when used"
 local function itemEssentials(id)
 	local b = R.ItemBasics(id)
 	if not b.known then return "an item this game's data does not name" end
+	if not b.level then Fmt.want("items", id); R.LoadItem(id) end
 	local what = b.sub or b.type
 	if what and b.slot then what = ("%s %s"):format(what, b.slot:lower()) end
 	local out = {}
@@ -557,7 +574,7 @@ function Item.recipePeek(spell)
 	local _, group = Recipe.recipeGroupOf(spell)
 	local out = { icon = Recipe.recipeIcon(spell), name = r[1], sub = ("%s · skill %s"):format(group[1], Recipe.skillWords(spell)),
 		facts = {}, materials = {} }
-	if not FX.recipeWitness(spell) then out.presence = Recipe.NOBODY end
+	if C.Ready() and not FX.recipeWitness(spell) then out.presence = Recipe.NOBODY end
 	local facts, label = out.facts, nil
 	local function fact(kind, text, cost, quiet)
 		facts[#facts + 1] = { label = kind ~= label and kind or nil, text = text, cost = cost, quiet = quiet }
@@ -577,7 +594,9 @@ function Item.recipePeek(spell)
 			fact("Makes", what)
 		end
 	else
-		fact("Makes", R.SpellDescription(spell))
+		local desc = R.SpellDescription(spell)
+		if not desc then Fmt.want("spells", spell); R.LoadSpell(spell) end
+		fact("Makes", desc or Fmt.PENDING)
 	end
 	-- Learn: "You know this" first (an alt may still want the source), then the first way, its place,
 	-- its cost at the right
@@ -597,7 +616,7 @@ function Item.recipePeek(spell)
 			if s then fact("Learn", s.place and ("%s, %s"):format(s.name, s.place) or s.name, s.cost, true)
 			else fact("Learn", "seller not known", nil, true) end
 		elseif not mine then
-			fact("Learn", other and "Another of your characters knows this" or Recipe.LEARN_NONE)
+			fact("Learn", other and "Another of your characters knows this" or (C.Ready() and Recipe.LEARN_NONE or Fmt.PENDING))
 		end
 	end
 	-- the materials, count as Blizzard's reagent slots give it, and what all of each costs now
@@ -959,7 +978,9 @@ function Item.professionCatalog(ent, line, name)
 			out[#out + 1] = { key = "recipes:none", note = ("No %s recipe matches \"%s\"."):format(name, typed) }
 		end
 	elseif n == 0 then
-		out[#out + 1] = { key = "recipes:none", note = "Nobody has been seen making or teaching any of these yet: All recipes lists them." }
+		out[#out + 1] = C.Ready()
+			and { key = "recipes:none", note = "Nobody has been seen making or teaching any of these yet: All recipes lists them." }
+			or { key = "recipes:none", note = Fmt.PENDING, pending = "journal" }
 	end
 	return out, n, typed ~= ""
 end

@@ -346,8 +346,7 @@ end
 u.lay()
 u.push(c.BookPlaces.thing("npc:3"))
 local mapH, mapW = u.mini:GetHeight(), u.mini:GetWidth()
-local available = u.preview:GetHeight() - 4 - S.PANEL_PAD
-assert(mapH == math.floor(math.min(mapW*2/3, available-u.factSummary.layout.height)) + 0.48)
+assert(mapH == math.floor(u.baseMapH) + 0.48)
 local shown = u.shownOn
 assert(shown and shown.CW + 0.01 >= mapW and shown.CH + 0.01 >= mapH,
     "framed map canvas must cover viewport completely with zero bare-stone letterboxing")

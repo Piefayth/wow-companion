@@ -1064,7 +1064,7 @@ if WC.Pages and WC.Pages.Register then
 			ent.source,ent.part = ctx and ctx.source,ctx and ctx.part
 			local model = owner and List.prepare(ent,nil,ent.reader) or List.of(ent)
 			if not model then return end
-			if model.loading then return {title=parsed.raw,items={},lines={{loading={words="Reading records"}}},waiting=true,hasLive=true} end
+			if model.pendingModel then return {title=parsed.raw,items={},lines={{loading={words="Reading records"}}},waiting=true,hasLive=true} end
 			ent.order, ent.query, ent.shownRows = model.order, model.query, model.shownRows
 			return Store.read(ent.reader,bookPage,model,parsed,place,ctx)
 		end,

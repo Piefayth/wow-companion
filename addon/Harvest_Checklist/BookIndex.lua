@@ -524,6 +524,7 @@ function FX.work(spent, pace)
 	if FX.searching() and not FX.namesDone and C.Ready() then
 		if not FX.namesJob then
 			C.LoadLog.namesBuilds = (C.LoadLog.namesBuilds or 0) + 1
+			FX.namesAt, FX.namesTotal = 0, 0
 			FX.namesJob = coroutine.wrap(function()
 				local ix = FX.ix
 				local ids = C.Claims.ItemIds(pace)
@@ -531,11 +532,20 @@ function FX.work(spent, pace)
 					if type(id)=="number" then ids[id] = true end
 					pace()
 				end
-				C.Find.Catalogue(ids, C.Recipes, C.Sources.ItemNames(), pace, FX.recipeWitness, ix)
+				local total = 0
+				for _ in pairs(ids) do total = total + 1 end
+				for _ in pairs(C.Recipes) do total = total + 1 end
+				for _,kind in ipairs({"npc","object"}) do
+					for _ in C.Checkpoint.Keys(C.Journal("book")[kind.."s"]) do total = total + 1 end
+				end
+				FX.namesTotal = total
+				local function step() FX.namesAt = (FX.namesAt or 0) + 1 end
+				C.Find.Catalogue(ids, C.Recipes, C.Sources.ItemNames(), pace, FX.recipeWitness, ix, step)
 				for _,kind in ipairs({"npc","object"}) do
 					for id in C.Checkpoint.Keys(C.Journal("book")[kind.."s"]) do
 						local e = lookup(kind,id)
 						if e and FX.searchable(e) then FX.indexSet(ix,keyOf(e),FX.fields(e)) end
+						step()
 						pace()
 					end
 				end

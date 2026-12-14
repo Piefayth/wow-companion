@@ -20,7 +20,11 @@ function P.spell(id) return P.thing("spell:" .. id) end
 function P.spellName(id, info, packed)
 	info = info or R.SpellInfo(id)
 	if info and info.name then return info.name end
-	return packed and packed.name or C.Spells.Name(id) or R.SpellName(id) or ("Spell #" .. id)
+	local name = packed and packed.name or C.Spells.Name(id) or R.SpellName(id)
+	if name then return name end
+	Fmt.want("spells", id)
+	R.LoadSpell(id)
+	return "Spell #" .. id
 end
 function P.map(from) return { id = "map:" .. from.place.id, kind = "map", from = from } end
 -- an item's prices over time, given the whole page (the window design, 2.2)
@@ -72,9 +76,9 @@ function P.thingRow(e, map, here, px, py, service)
 		if here then
 			item.distance = true
 			item.dist = not pending and B.Distance(placed, px, py) or nil
-			item.right = pending and "finding" or whereWords(placed, px, py)
+			item.right = pending and Fmt.PENDING or whereWords(placed, px, py)
 		else
-			item.right = pending and "finding" or (placed and "" or "spot ?")
+			item.right = pending and Fmt.PENDING or (placed and "" or (Store.mapsReady() and "spot ?" or Fmt.PENDING))
 		end
 	else
 		item.map, item.right = Fmt.lastSeen(e,Store.bestLocation(e))
@@ -211,7 +215,7 @@ function P.thingName(key)
 	if side == "encounter" then
 		return Fmt.encounterName(id)
 	end
-	if side == "faction" then return R.FactionName(id) or ("Faction " .. id) end
+	if side == "faction" then return Fmt.factionName(id) or "Unknown faction" end
 	if side == "recipe" then return C.Recipes[id][1] end
 	if side == "credits" then return "Credits" end
 	if side == "questknown" then return ("%s: how we know"):format(questTitle(id) or "A quest") end

@@ -40,8 +40,9 @@ function Entity.heatRow(e, map, placed, opts)
 	local view = a and a.views and a.views[ground]
 	if view == nil then view = Store.heatView(e.npc..":"..map,placed) end
 	local most = view and view.most
+	local settled = C.Ready() and ((fresh and not a) or (view ~= nil and placed and placed.drawn ~= nil))
 	local value = most and ("%d of %d looks"):format(most[1], most[2])
-		or (fresh and not a or view ~= nil) and "no looks" or "…"
+		or settled and "no looks" or Fmt.PENDING
 	local sub = view and view.empty and view.empty > 0 and ("%d empty (%d+ looks)"):format(view.empty, Fmt.OCC_EMPTY) or nil
 	local row = { "Heat", value, role = "detail", sub = sub, hasSubSlot = true }
 	-- Reserve both widths before the occupancy job finishes. Each path point can
@@ -152,7 +153,7 @@ function Entity.thingFactRows(it, placed, opts)
 		end
 		if (e.opened or 0) > 0 and not openedShown then add("Opened", S.Count(e.opened), "detail") end
 	end
-	if e.unseen then
+	if e.unseen and C.Ready() then
 		add("", "Others only", "detail")
 	elseif placed and placed.claimed then
 		add("Place", "others'", "detail")
@@ -320,7 +321,7 @@ function Entity.sections(e)
 		if cp then
 			local repRows = {}
 			for i, r in ipairs(cp.rep) do
-				local fname = R.FactionName(r.faction) or ("Faction " .. r.faction)
+				local fname = Fmt.factionName(r.faction) or "Unknown faction"
 				local sign = r.change >= 0 and "+" or ""
 				local cond = join(", ", r.race, r.diplomat and ("Diplomat " .. r.diplomat) or nil, plural(r.count, "kill", "kills"))
 				repRows[#repRows + 1] = { key = "crep:" .. i .. ":" .. r.faction, name = fname,
@@ -623,7 +624,7 @@ function Entity.lootWays(e)
 		by[way], at[way] = by[way] or {}, at[way] or {}
 		local t = at[way][id]
 		if not t then
-			t = { id = id, name = Fmt.itemName(id), samples = {}, quests = {} }
+			t = { id = id, name = Fmt.itemName(id) or C.Claims.ItemName(id), samples = {}, quests = {} }
 			at[way][id], by[way][#by[way]+1] = t, t
 		end
 		t.samples[#t.samples+1] = words
@@ -733,7 +734,7 @@ function Entity.thingHowSections(e)
 	local CL, c = C.Claims, e.claims
 	P.referenceSource(rows, Entity.reference(e))
 	if e.unseen then
-		say("place", "You have not visited it.")
+		if C.Ready() then say("place", "You have not visited it.") end
 	else
 		local newest, at
 		for m, t in pairs(e.maps) do if not isWide(m) and (t or 0) > 0 and (not at or t > at) then newest, at = m, t end end

@@ -63,13 +63,22 @@ local function changed(kind, key, e, record, at)
 	if kind == "geometry" then
 		UI.heated = true
 	elseif kind == "item" then
-		wipe(Rows.kept)
-		if Fmt.askedItems[key] then
-			Fmt.askedItems[key] = nil
+		Rows.invalidateItem(key)
+		local wanted = (UI.wants and UI.wants.items[key]) or (Fmt.askedItems and Fmt.askedItems[key])
+		if wanted or (UI.recordTip and UI.recordTip.item == key) then
+			if UI.wants then UI.wants.items[key] = nil end
+			if Fmt.askedItems then Fmt.askedItems[key] = nil end
 			UI.soon()
 		end
 	elseif kind == "quest" then
-		UI.soon()
+		local wanted = not key or (UI.wants and UI.wants.quests[key]) or (Fmt.askedQuests and Fmt.askedQuests[key])
+		if wanted then
+			if UI.wants and key then UI.wants.quests[key] = nil end
+			if Fmt.askedQuests and key then Fmt.askedQuests[key] = nil end
+			UI.soon()
+		end
+	elseif kind == "npc" then
+		if UI.wants and next(UI.wants.npcs) then UI.soon() end
 	elseif kind == "map" then
 		if place.set == "zone" and place.arg == key then UI.listDirty = true end
 	elseif kind == "evidence" then
@@ -93,15 +102,30 @@ local function changed(kind, key, e, record, at)
 		local guide = GD.cur
 		if REACHED[record] and guide and guide.key == key and at and at >= guide.since then GD.found() end
 	elseif kind == "place" then
-		if not FX.asked() or place.kind~="home" or FX.hits[key] then touched[key] = true end
+		if not FX.asked() or place.kind ~= "home" or FX.hits[key] then
+			touched[key] = true
+		end
 	else
 		UI.listDirty = true
 	end
 	if (UI.heated or UI.listDirty) and UI.page and UI.page:IsVisible() then WC.Schedule(paint,0) end
 end
 -- a place's name on the trail: an item's in its quality's colour
-local function trailName(place)
-	local name = P.name(place)
+local function trailName(place, fast)
+	local name = place.name
+	if not name then
+		if fast and place.kind == "thing" then
+			local side, id = place.key:match("^(%a+):(%d+)$")
+			id = tonumber(id)
+			name = side == "npc" and (C.NpcLabel(id) or ("Creature " .. id))
+				or side == "item" and (R.ItemName(id) or C.Claims.ItemName(id) or "An item")
+				or side == "recipe" and C.Recipes[id] and C.Recipes[id][1]
+				or side == "quest" and (R.QuestTitle(id) or "A quest")
+				or P.name(place)
+		else
+			name = P.name(place)
+		end
+	end
 	local item = place.kind == "thing" and tonumber(place.key:match("^item:(%d+)$"))
 	local colour = item and ITEM_QUALITY_COLORS[R.ItemQuality(item) or -1]
 	return colour and (colour.hex .. name .. "|r") or name
@@ -119,18 +143,21 @@ end
 local function header(ent)
 	local place, model = ent.place, UI.model
 	local kind, verbs = place.kind, {}
+	local pendingModel = model and model.pendingModel
 	if WC.Mouse() and kind ~= "map" and kind ~= "chart" then
 		if spellFacet(ent) then
 			verbs[#verbs+1] = { label = "Source · " .. (ent.source or "Any"), run = function() UI.showMore(UI.page.host.head, UI.more()) end }
 		end
-		local map = Map.mapOf(ent)
+		local map = not pendingModel and Map.mapOf(ent) or nil
 		local e, side
-		if kind == "thing" then e, side = P.thingOf(place.key) end
+		if kind == "thing" then
+			if pendingModel then side = place.key:match("^(%a+):") else e, side = P.thingOf(place.key) end
+		end
 		if kind == "home" or place.set == "nearby" or place.set == "zone" or side == "npc" or side == "object" then
 			verbs[#verbs + 1] = { label = "Map", token = map, disabled = not (map and C.Map(map)),
 				run = function() UI.openSubjectMap(map) end }
 		end
-		if side == "npc" and E.heatKey and E.heatKey.npc == e.npc then
+		if side == "npc" and e and E.heatKey and E.heatKey.npc == e.npc then
 			verbs[#verbs + 1] = { label = UI.heat and "Hide heat" or "Show heat", also = UI.heat and "Show heat" or "Hide heat",
 				disabled = not (E.heatKey and e and E.heatKey.npc == e.npc), run = Map.toggleHeat }
 		end
@@ -142,7 +169,9 @@ local function header(ent)
 	end
 	local count = kind == "list" and (model.right or model.count)
 	local back = WC.Nav.BackLeaves(nav) and trailName(nav:Under().place) or nil
-	UI.header:Draw(WC.Nav.Crumbs(nav, trailName), not UI.waiting and count and (type(count) == "number" and S.Count(count) or count) or "",
+	local barred = UI.waiting or (UI.wait and UI.wait:Shown())
+	local function labelOf(pl) return trailName(pl, pendingModel and pl == place) end
+	UI.header:Draw(WC.Nav.Crumbs(nav, labelOf), not barred and count and (type(count) == "number" and S.Count(count) or count) or "",
 		nil, true, verbs, back)
 end
 
@@ -170,13 +199,16 @@ local function dock(ent)
 	UI.dock:Lay(verbs, ident, UI.dockWidth)
 end
 
-function UI.drawShown()
-	if UI.model and UI.model.loading then return end
+function UI.drawShown(deferHeader)
 	local ent = nav:Top()
 	local kind = ent.place.kind
+	if UI.wants then Fmt.setWants(UI.wants) end
 	if kind == "map" then Map.drawMapPlace(ent) else Rows.focus(); Preview.draw() end
 	if WC.Mouse() and kind ~= "map" and kind ~= "chart" then dock(ent) else UI.dock.frame:Hide() end
-	header(ent)
+	if not deferHeader then
+		header(ent)
+		if not WC.Mouse() then WC.Send("LEGEND_REFRESH") end
+	end
 end
 
 -- The rows of the things in keys made again in place (a record or a place of each since the page
@@ -257,20 +289,20 @@ WC.KeptEvents("HarvestChecklist/Price", "PLAYER_REGEN_ENABLED", function()
 	if UI.page and UI.page:IsVisible() and UI.deferredQuote == nav:Top().place then UI.priceVisit(UI.deferredQuote, true) end
 end)
 
--- A checkpoint can outlive the foreground work. Show its progress
--- without holding the page open or delaying interaction.
-local function progress(words,d,t,said)
-	local bar = UI.header.progress
-	if words then
-		bar:Set(d,t,("%s  %s"):format(words,said))
-	else
-		local _,_,write = C.ReadProgress()
-		if write and not write.ended and not write.error then
-			words = ("Saving journal checkpoint  %d%%"):format(math.floor(100*write.done/write.total))
-			bar:Set(write.done,write.total,words)
+local function updateWait(ent, drawn)
+	local words, d, t, _, stage, stages, measured = L.W.state()
+	local fg = words ~= nil
+	-- A checkpoint save can outlive foreground work; show it in the bar without holding UI.waiting.
+	if not words then
+		local _, _, write = C.ReadProgress()
+		if write and not write.ended and not write.error and (write.total or 0) > 0 then
+			words, d, t, stage, stages, measured = "Saving journal checkpoint", write.done or 0, write.total, 1, 1, true
 		end
 	end
-	bar:SetShown(words~=nil)
+	if UI.wait then UI.wait:Update(ent, words and d or nil, measured and t or 0, words, stage, stages, drawn, measured) end
+	UI.waiting = fg
+	L.W.log(fg)
+	return fg, words ~= nil
 end
 UI.draws = UI.draws or 0
 local function draw()
@@ -279,11 +311,8 @@ local function draw()
 
 	local ent = nav:Top()
 	if L.W.place~=ent then
-		Store.asking("rows",ent)
 		Store.asking("map",nil)
 		Store.visit(ent.place)
-	else
-		wipe(L.W.awaited)
 	end
 	UI.priceVisit(ent.place)
 	if ent.place.kind == "home" and ent.reorder and ent.order and ent.query == FX.query then FX.rerank() end
@@ -294,20 +323,21 @@ local function draw()
 		links = { quote = MK.visit, buy = canOpen and canOpen("buy", id), sell = canOpen and canOpen("selling", id) }
 	end
 	local model = List.prepare(ent,links,L.W)
+	UI.wants = model.wants or { items = {}, spells = {}, quests = {}, npcs = {} }
+	Fmt.setWants(UI.wants)
+	local queryChanged = ent.place.kind == "home" and model.query ~= ent.query
 	if model.after ~= ent.after then
 		ent.after, ent.row = model.after, 1
 		ent.cursor = not WC.Mouse() and model.query == ent.query and model.first or nil
 		UI.vscroll, UI.restoreScroll = 0, 0
 	end
+	if ent.place.kind == "home" and FX.asked(L.W.search) and model.first and not Editor.typing
+		and not WC.Mouse() and (queryChanged or not ent.cursor or ent.cursor == "home:find") then
+		ent.cursor, ent.row = nil, 2
+	end
 	ent.order, ent.query, ent.shownRows, ent.reorder = model.order, model.query, model.shownRows, nil
 	ent.place.items = nil
 	UI.model = model
-	local words, d, t, said = L.W.state()
-	UI.waiting = words ~= nil
-	progress(words,d,t,said)
-	UI.arriving = UI.waiting or model.waiting or false
-	L.W.log(UI.waiting)
-	if WC.StartupMark and not UI.arriving then WC.StartupMark("Shown page settled", ent.place.id) end
 	UI.listDirty,UI.heated = false,false
 	UI.chipBar:SetShown(model.chips ~= nil)
 	if model.chips then UI.chipBar:Set(model.chips, model.chip, UI.setFilter) end
@@ -343,7 +373,12 @@ local function draw()
 	else
 		Rows.show(model.items, ent)
 	end
-	UI.drawShown()
+	-- Update wait after preview/map layers are enqueued so initial map work joins the same bar.
+	UI.drawShown(true)
+	updateWait(ent, true)
+	header(ent)
+	if not WC.Mouse() then WC.Send("LEGEND_REFRESH") end
+	if WC.StartupMark and not UI.waiting and not model.waiting then WC.StartupMark("Shown page settled", ent.place.id) end
 	wipe(touched)
 	UI.drawnMap, UI.drawnX, UI.drawnY = player()
 	UI.drawnW, UI.drawnH = UI.page:GetWidth(), UI.page:GetHeight()
@@ -842,6 +877,9 @@ local function build(p)
 			if c.back then UI.handBack() elseif c.at then UI.popTo(c.at) elseif c.place then UI.push(c.place, true) end
 		end,
 	})
+	UI.wait = WC.PageWait(UI.header.progress, function()
+		if UI.page and UI.page:IsVisible() and UI.model then header(nav:Top()) end
+	end)
 	UI.chipBar = S.Chips(p)
 	UI.chipBar:SetPoint("TOPLEFT", WELL_PAD, -WELL_PAD)
 	UI.chipBar:SetPoint("TOPRIGHT", -WELL_PAD, -WELL_PAD)
@@ -883,7 +921,11 @@ do
 	end
 	WC.KeptEvents("HarvestChecklist/SpellData", "SPELL_DATA_LOAD_RESULT", function(_, _, id, ok)
 		id = R.Arrived("spell", id, ok)
-		if id and UI.page and UI.page:IsVisible() and (UI.previewSpell == id or nav:Top().place.key == "spell:" .. id) then UI.soon() end
+		if id and UI.page and UI.page:IsVisible()
+			and ((UI.wants and UI.wants.spells[id]) or UI.previewSpell == id or UI.peekSpell == id or nav:Top().place.key == "spell:" .. id) then
+			if UI.wants then UI.wants.spells[id] = nil end
+			UI.soon()
+		end
 	end)
 	WC.KeptEvents("HarvestChecklist/QuestLog", "QUEST_LOG_UPDATE", function()
 		if not (UI.page and UI.page:IsVisible()) then return end
@@ -1041,29 +1083,32 @@ function UI.bindPage(p)
 		setCircle()
 		E.follow()
 		Map.drawArrow()
-		-- (after the redraw a job's end brought, which asks the job after it: never a frame with none)
+		-- Tick the single header wait bar per frame (matching ToolPage.lua's showWait contract).
+		local ent = nav:Top()
+		local wasActive = UI.wait:Active()
+		local _, hasWork = updateWait(ent, false)
+		if wasActive and not hasWork then
+			UI.listDirty = true
+		elseif not wasActive and hasWork then
+			header(ent)
+		end
+		if UI.listDirty then
+			UI.since = 0
+			draw()
+			return
+		end
 		if UI.heated then
 			UI.heated = false
 			UI.drawShown()
 		end
-		Map.drawWorking()
 		UI.since = UI.since + elapsed
-		local settled = UI.arriving and not UI.model.loading and not Store.finding()
-		if settled or UI.listDirty then UI.since = 0.5 end
 		if UI.since < 0.5 then return end
 		UI.since = 0
-		-- Results publish atomically. A pending query changes only the
-		-- progress indicator until the next result replaces the old one.
-		local place = nav:Top().place
-		if UI.waiting and not UI.listDirty and not next(touched) then
-			local words, d, t, said = L.W.state()
-			if words then progress(words,d,t,said) return end
-		elseif not UI.waiting then progress() end
 		Preview.updateMapGuide()
 
 		local map, x, y = player()
 		local moved = x and (x ~= UI.drawnX or y ~= UI.drawnY) and UI.wordsMoved(map, x, y)
-		if UI.listDirty or map ~= UI.drawnMap or settled or p:GetWidth() ~= UI.drawnW or p:GetHeight() ~= UI.drawnH then
+		if map ~= UI.drawnMap or p:GetWidth() ~= UI.drawnW or p:GetHeight() ~= UI.drawnH then
 			draw()
 			return
 		end
@@ -1077,9 +1122,11 @@ function UI.bindPage(p)
 	end))
 	WC.KeptHook(UI, "pageHide", p, "OnHide", function()
 		UI.cross.Cancel()
+		if UI.wait then UI.wait:Cancel() end
+		UI.waiting = false
 		Store.focus(nil)
 		Store.follow("lookahead",1,{})
-		for _,name in ipairs({"map","rows","zone"}) do Store.asking(name,nil) end
+		Store.asking("map",nil)
 		Store.during = nil
 		if not p:IsShown() and p.host and p.host.clearAnchor then p.host.clearAnchor() end
 		MK.visit, UI.deferredQuote = nil, nil
@@ -1108,12 +1155,6 @@ function UI.bindPage(p)
 	UI.bus = UI.bus or WC.Module("Compendium")
 	local bus = UI.bus
 	bus:On("INPUT_MODE", function() if p:IsVisible() then MP.stop(UI.mini); draw() end end)
-	bus:On("ITEM_ARRIVED", function(ids)
-		if not p:IsVisible() then return end
-		local key = nav:Top().place.key
-		local id = type(key) == "string" and tonumber(key:match("^item:(%d+)$"))
-		if ids[id] or UI.recordTip and ids[UI.recordTip.item] then UI.soon() end
-	end)
 	bus:On("COMBAT_CHANGED", function(inCombat)
 		if inCombat then Editor.done(true) end
 		if p:IsVisible() then
@@ -1133,7 +1174,6 @@ function UI.bindPage(p)
 	changes:RegisterEvent("AUCTION_HOUSE_CLOSED")
 	changes:RegisterEvent("BAG_UPDATE_DELAYED")
 	changes:RegisterEvent("PLAYER_TARGET_CHANGED")
-	changes:RegisterEvent("QUEST_LOG_UPDATE")
 	changes:RegisterEvent("OWNED_AUCTIONS_UPDATED")
 	changes:SetScript("OnEvent", function(_, event)
 		if event == "AUCTION_HOUSE_CLOSED" then MK.visit = nil end

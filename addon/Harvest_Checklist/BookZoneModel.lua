@@ -213,19 +213,20 @@ local function questParties(q, ref, hidden, section, pmap, px, py)
 		end
 		return rows
 	end
+	local ready = C.Ready()
 	local gives = people("giver","givers")
 	local speaker = #gives > 0
 	for _,row in ipairs(referenceTargets(ref and ref.givers,"From")) do gives[#gives+1] = row end
 	section("given-by", "Given by", gives, "")
-	section("offered-inside", "Offered inside", inside("giver", hidden and hidden.offers, speaker and "" or "Giver not recorded"), "")
+	section("offered-inside", "Offered inside", inside("giver", hidden and hidden.offers, speaker and "" or (ready and "Giver not recorded" or Fmt.PENDING)), "")
 	local takes = people("recipient","enders")
-	local places = inside("recipient", hidden and hidden.takes, #takes == 0 and "Recipient unknown" or "")
+	local places = inside("recipient", hidden and hidden.takes, #takes == 0 and (ready and "Recipient unknown" or Fmt.PENDING) or "")
 	for _,row in ipairs(referenceTargets(ref and ref.enders,"To")) do takes[#takes+1] = row end
 	section("handed-in-at", "Turn in to", takes, "")
 	section(#takes > 0 and "turned-in-inside" or "handed-in-at", "Turn in inside", places, "")
 	if #takes > 0 or #places > 0 then return end
 
-	local ready, possible = C.Ready(), {}
+	local possible = {}
 	if ready then
 		for _, id in ipairs(Zone.possibleRecipients[q] or {}) do
 			local row = P.claimThingRow({ npc = id }, nil, pmap, px, py)
@@ -238,7 +239,7 @@ local function questParties(q, ref, hidden, section, pmap, px, py)
 	if #possible > 0 then
 		section("handed-in-at", #possible == 1 and "Possible recipient" or "Possible recipients", possible, "Not confirmed")
 	else
-		local name = ready and "Recipient unknown" or "Checking records…"
+		local name = ready and "Recipient unknown" or Fmt.PENDING
 		section("handed-in-at", "Turn in to", { WC.Row.Fact{ key = "q:recipient", name = name } }, "")
 	end
 end
@@ -295,7 +296,9 @@ function Zone.questSections(q,block)
 		end
 		for spell in tostring(h.spells or ""):gmatch("%d+") do
 			spell = tonumber(spell)
-			rows[#rows + 1] = { key = "q:spell:" .. spell, name = R.SpellName(spell) or "A spell the game has not sent yet",
+			local sname = R.SpellName(spell)
+			if not sname then Fmt.want("spells", spell); R.LoadSpell(spell) end
+			rows[#rows + 1] = { key = "q:spell:" .. spell, name = sname or Fmt.PENDING,
 				icon = R.SpellIcon(spell) or NO_ICON, right = "", link = { spell = spell }, dest = WC.Row.Place(P.spell(spell)) }
 		end
 		if (h.skill or 0) > 0 then rows[#rows + 1] = { key = "q:skill", name = "Skill points", right = tostring(h.skill) } end
@@ -307,7 +310,7 @@ function Zone.questSections(q,block)
 	rows = {}
 	for i, rep in ipairs(ti and ti.rewards or {}) do
 		rows[#rows+1] = WC.Row.Door{ key="reward:rep:" .. rep.faction .. ":" .. i,
-			name=R.FactionName(rep.faction) or ("Faction " .. rep.faction),
+			name=Fmt.factionName(rep.faction) or "Unknown faction",
 			right=rep.amount and ("%+d rep"):format(rep.amount) or WC.Style.UNKNOWN,
 			atlas="poi-town", dest = WC.Row.Place(P.thing("faction:" .. rep.faction)) }
 	end
@@ -433,7 +436,7 @@ function Zone.questHowSections(q)
 	if ti and (#ti.obs > 0 or #ti.rewards > 0) then
 		for _, r in ipairs(ti.rewards) do
 			if r.tier or r.override then
-				rows[#rows + 1] = { key = "qhow:rep:" .. r.faction, name = R.FactionName(r.faction) or ("Faction " .. r.faction),
+				rows[#rows + 1] = { key = "qhow:rep:" .. r.faction, name = Fmt.factionName(r.faction) or "Unknown faction",
 					right = join(", ", r.tier and "Tier " .. r.tier, r.override and "Override " .. r.override) }
 			end
 		end
@@ -451,7 +454,7 @@ function Zone.questHowSections(q)
 				o.sources and o.sources > 0 and ("%d+ players"):format(o.sources) or nil)
 			rows[#rows + 1] = { key = "cq:ti:" .. o.idx, name = cond ~= "" and cond or "Turn-in", right = pay }
 			for ri, r in ipairs(o.rep) do
-				local fname = R.FactionName(r.faction) or ("Faction " .. r.faction)
+				local fname = Fmt.factionName(r.faction) or "Unknown faction"
 				local rwords = join(", ", r.change and ("%s%d rep"):format(r.change >= 0 and "+" or "", r.change) or nil,
 					r.bonus and ("%+d bonus"):format(r.bonus) or nil,
 					r.to and ("to %d"):format(r.to) or nil)
@@ -753,7 +756,7 @@ function Zone.zoneQuestRows(map)
 	for _, z in ipairs(C.Claims.QuestsOn(map, Store.book.quests)) do
 		local q, c = z.quest, C.Claims.Quest(z.quest)
 		out[#out + 1] = { key = "quest:" .. q, quest = q, name = c and c.title or "A quest the game has not sent yet", atlas = ART.quest,
-			right = join("  ", c and c.level and c.level > 0 and ("level %d"):format(c.level) or nil, z.area and (R.AreaName(z.area) or ("area %d"):format(z.area)) or nil,
+			right = join("  ", c and c.level and c.level > 0 and ("level %d"):format(c.level) or nil, z.area and Fmt.areaName(z.area) or nil,
 				Fmt.otherSide(c and c.side)),
 			level = c and c.level or 0, link = { quest = q }, dest = WC.Row.Place(P.thing("quest:" .. q)), quiet = true, resolve = Zone.questName }
 	end
@@ -888,9 +891,8 @@ function Zone.claimQuestSections(q, c)
 	local questFacts, questLinks = {}, {}
 	if c then
 		if c.level then questFacts[#questFacts + 1] = { key = "cq:level", kind = "fact", name = "Level", right = c.minLevel and c.minLevel ~= c.level and ("%d, taken from %d"):format(c.level, c.minLevel) or tostring(c.level) } end
-		-- its log zone (the game's name of the area), whether it is for this character's race (when it is for
-		-- some races only)
-		if c.zone then questFacts[#questFacts + 1] = { key = "cq:zone", kind = "fact", name = "Log zone", right = R.AreaName(c.zone) or ("Area %d"):format(c.zone) } end
+		local areaName = c.zone and Fmt.areaName(c.zone) or nil
+		if areaName then questFacts[#questFacts + 1] = { key = "cq:zone", kind = "fact", name = "Log zone", right = areaName } end
 		if c.races and c.races ~= "*" then
 			local ours = C.Claims.ForRace(c.races, R.PlayerRace())
 			questFacts[#questFacts + 1] = { key = "cq:race", kind = "fact", name = "Race", right = ours and "yours" or ours == false and "not yours" or "some races" }

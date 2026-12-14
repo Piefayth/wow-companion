@@ -898,6 +898,7 @@ if K.legendTimer then K.legendTimer:Cancel(); K.legendTimer = nil end
 K.refreshLegend = refreshLegend
 if K.legendWindow then WC.Window.MountLegend(K.legendWindow) end
 WC.Module("WindowLegend"):On("COMBAT_CHANGED", refreshLegend)
+WC.Module("WindowLegend"):On("LEGEND_REFRESH", refreshLegend)
 
 -- The focused page sends its hold duration, then nil on release or interruption.
 WC.Module("LegendHold"):On("LEGEND_HOLD", function(seconds)

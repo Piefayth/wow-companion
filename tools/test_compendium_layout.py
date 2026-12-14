@@ -183,11 +183,7 @@ end
 local head = buttons(u.header.buttons)
 assert(head:find("Map") and not head:find("Guide"))
 local function stable()
-    assert(u.mini:GetHeight()>=u.baseMapH and u.chart:GetHeight()==chartH and mapH>0 and chartH>0)
-    if u.mini:IsShown() and u.factSummary.layout then
-        local free = u.preview:GetHeight()-4-S.PANEL_PAD-u.factSummary.layout.height
-        assert(u.mini:GetHeight()==math.floor(math.min(u.mini:GetWidth()*2/3,free)))
-    end
+    assert(u.mini:GetHeight()==math.floor(u.baseMapH) and u.chart:GetHeight()==chartH and mapH>0 and chartH>0)
     assert(u.preview.pts.BOTTOMRIGHT[2]==S.PANEL_PAD+u.dock.height)
     assert(u.dock.frame:IsShown() and u.dock.frame:GetHeight()==u.dock.height)
     assert(buttons(u.header.buttons)==head)
