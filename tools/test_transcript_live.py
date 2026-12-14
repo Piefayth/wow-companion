@@ -55,17 +55,19 @@ function watchViewport(t)
     local function check()
         local y,view=s:GetVerticalScroll(),s:GetHeight()
         local h=t.height+(t.extra or 0)
-        near(t.content:GetHeight(),h,"scroll child")
-        assert(sc:Slack()==0)
         local occupied=#t.rows>0 or (t.extra or 0)>0 or (t.pending or 0)>0
-        local gap=view-(occupied and h+WC.Transcript.HALF_GAP or 0)
+        local doc=occupied and h+WC.Transcript.HALF_GAP or h
+        near(t.content:GetHeight(),doc,"scroll child")
+        assert(sc:Slack()==0)
+        assert(t.seam.parent==s,"seam must not overhang scroll child")
+        local gap=view-(occupied and doc or 0)
         assert(t.inlay:IsShown()==(gap>0),"inlay beyond free space")
         assert(t.seam:IsShown()==(occupied and gap>=t.seam:GetHeight()/2))
         assert(t.shade:IsShown()==t.seam:IsShown())
-        if h>=view then
+        if doc>=view then
             assert(not t.inlay:IsShown() and not t.seam:IsShown() and not t.shade:IsShown())
         end
-        local bottom=math.max(0,h-view)
+        local bottom=math.max(0,doc-view)
         if sc:Mode()=="bottom" and sc.gap:Settled() then
             near(y,math.min(bottom,s:GetVerticalScrollRange()),"bottom pin")
         end
@@ -129,16 +131,16 @@ assert(t.empty.point[2]==scroll and t.empty.point[4]==-10 and t.empty.point[5]==
 assert(not t.seam:IsShown() and not t.shade:IsShown())
 t:Add({who="you",text="A short message"})
 stepMotion(.2)
-local edge = t.scroller:VisualHeight()+7
-assert(t.turnTop+t.turnBand:GetHeight()==t.height+7 and t.seam.point[5]==-7)
+local edge = t.scroller:VisualHeight()
+assert(edge==t.height+7 and t.turnTop+t.turnBand:GetHeight()==edge and t.seam.parent==scroll and t.seam.point[5]==-edge)
 for _,width in ipairs({980,526}) do
     for _,gap in ipairs({500,182,8,7,1,0,-32}) do
         scroll:SetSize(width,edge+gap)
         scroll:OnSizeChanged()
         assert(not t.empty:IsShown())
-        assert(t.content:GetHeight()==t.height, "decoration changed scroll range")
+        assert(t.content:GetHeight()==edge, "decoration changed scroll range")
         assert(t.seam:IsShown()==(gap>=8) and t.shade:IsShown()==t.seam:IsShown())
-        if gap>=8 then assert(t.shade.point[5]==-edge) end
+        if gap>=8 then assert(t.shade.point[5]==-edge and t.seam.point[5]==-edge) end
         assert(art:IsShown()==(gap>0))
         if gap>0 then
             assert(art:GetWidth()==width-20)
@@ -169,7 +171,7 @@ assert(t.height==full)
 stepMotion(0.06)
 assert(t.height<full and t.height>start)
 stepMotion(0.12)
-assert(art:IsShown() and t.seam:IsShown() and t.shade.point[5]==-t.scroller:VisualHeight()-7)
+assert(art:IsShown() and t.seam:IsShown() and t.shade.point[5]==-t.scroller:VisualHeight() and t.seam.point[5]==-t.scroller:VisualHeight())
 
 -- A plain conversation edit has no live job, activity line or drawer.
 t:Clear()
@@ -278,7 +280,7 @@ WC.Jobs.Apply({kind="progress",slot="",job=99,state="hearing"})
 WC.Jobs.Refresh()
 assert(t.pending>0 and t.extra==0)
 stepMotion(.05)
-assert(t.extra>0 and t.extra<t.pending and not t.empty:IsShown() and t.seam:IsShown() and t.shade.point[5]==-t.scroller:VisualHeight()-7)
+assert(t.extra>0 and t.extra<t.pending and not t.empty:IsShown() and t.seam:IsShown() and t.shade.point[5]==-t.scroller:VisualHeight() and t.seam.point[5]==-t.scroller:VisualHeight())
 stepMotion(.15)
 assert(t.extra==t.pending)
 WC.Jobs.Apply({kind="stopped",slot="",job=99,state="cancelled"})
@@ -1040,13 +1042,13 @@ assert(toggle:IsVisible() and t.ink:GetAlpha()==1, "Hide vanished before its dra
 frame(0.04)
 assert(t.ink:GetAlpha()>0.9 and t.ink:GetAlpha()<1, "Details jumped on its first frames")
 assert(last.bottom<t.height and t.height<before and offset<prev)
-assert(t.content:GetHeight()==t.scroller:VisualHeight() and t.content:GetHeight()==t.height and offset==t.scroll:GetVerticalScrollRange())
+assert(t.content:GetHeight()==t.scroller:VisualHeight() and t.content:GetHeight()==t.height+7 and offset==t.scroll:GetVerticalScrollRange())
 assert(t.turnBand:GetHeight()+t.turnTop==t.height+7)
 frame(0.15)
 assert(drawer:IsVisible() and t.ink:GetAlpha()<0.5 and t.ink:GetAlpha()>0)
 frame(0.2)
 assert(not toggle:IsVisible() and not drawer:IsVisible() and not t.edit and not t.ink.draft:IsShown())
-assert(t.content:GetHeight()==last.bottom and offset==t.scroll:GetVerticalScrollRange())
+assert(t.content:GetHeight()==last.bottom+7 and offset==t.scroll:GetVerticalScrollRange())
 
 start(20)
 draft(20,1,"Short")

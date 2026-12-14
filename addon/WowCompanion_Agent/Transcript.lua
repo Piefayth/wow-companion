@@ -444,27 +444,35 @@ function Transcript:FitContent()
 	local extra = self.extra or 0
 	local bottom = self.height + extra
 	local view = self.scroll:GetHeight() or 0
-	self.scroller:Commit(bottom)
-	self.paper:SetHeight(self.revealed or self.height + HALF_GAP)
+	local occupied = #self.rows > 0 or extra > 0 or (self.pending or 0) > 0
+	local edge = occupied and bottom + HALF_GAP or 0
+	self.scroller:Commit(occupied and edge or bottom)
+	self.paper:SetHeight(occupied and (self.revealed or self.height + HALF_GAP) or 1)
 	if self.live then self.ink:SetHeight(self.revealed or self.height + HALF_GAP) end
 	if self.jobsGhosts then
 		local foot = self.jobsGhosts.foot
-		local top = self.turnBand and self.height + HALF_GAP or 0
 		foot:SetShown(extra > 0)
-		foot:SetHeight(math.max(1, bottom + HALF_GAP - top))
-		foot:SetPoint("TOPLEFT", self.content, "TOPLEFT", 0, -top)
-		foot:SetPoint("TOPRIGHT", self.content, "TOPRIGHT", 0, -top)
+		if extra > 0 then
+			local top = self.turnBand and self.height + HALF_GAP or 0
+			foot:SetHeight(math.max(1, bottom + HALF_GAP - top))
+			foot:SetPoint("TOPLEFT", self.content, "TOPLEFT", 0, -top)
+			foot:SetPoint("TOPRIGHT", self.content, "TOPRIGHT", 0, -top)
+		else
+			foot:SetHeight(1)
+			foot:SetPoint("TOPLEFT", self.content, "TOPLEFT", 0, 0)
+			foot:SetPoint("TOPRIGHT", self.content, "TOPRIGHT", 0, 0)
+		end
 	end
 
-	local occupied = #self.rows > 0 or extra > 0 or (self.pending or 0) > 0
 	self.empty:SetShown(not occupied)
-	local edge = occupied and bottom + HALF_GAP or 0
 	local gap = view - edge
 	local width = (self.scroll:GetWidth() or 0) - WC.ScrollBar.WIDTH
 	local close = occupied and width > 0 and gap >= self.seam:GetHeight() / 2
 	self.seam:SetShown(close)
 	self.shade:SetShown(close)
 	if close then
+		self.seam:SetPoint("LEFT", self.scroll, "TOPLEFT", 0, -edge)
+		self.seam:SetPoint("RIGHT", self.scroll, "TOPRIGHT", 0, -edge)
 		self.shade:SetPoint("TOPLEFT", self.scroll, "TOPLEFT", 0, -edge)
 		self.shade:SetSize(width, math.min(12, gap))
 	end
@@ -512,9 +520,8 @@ local function newTranscript(parent)
 	t.inlay:SetTexture([[Interface\AddOns\WowCompanion_Agent\Art\Quiet-1]], "CLAMP", "CLAMP")
 	t.inlay:SetPoint("BOTTOMLEFT")
 	t.inlay:Hide()
-	t.seam = WC.ScrollBar.Divider(content)
-	t.seam:SetPoint("LEFT", content, "BOTTOMLEFT", 0, -HALF_GAP)
-	t.seam:SetPoint("RIGHT", content, "BOTTOMRIGHT", 0, -HALF_GAP)
+	t.seam = WC.ScrollBar.Divider(scroll)
+	t.seam:SetFrameLevel(content:GetFrameLevel() + 2)
 	t.seam:Hide()
 	t.shade = WC.Style.Unsnapped(scroll:CreateTexture(nil, "ARTWORK"))
 	t.shade:SetTexture([[Interface\Common\ShadowOverlay-Top]])

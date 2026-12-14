@@ -52,9 +52,10 @@ end
 local frames,folds,worst=0,0,0
 local function sweep(expand, dt, changes)
     folds=folds+1
-    local from,start=t.height,math.max(0,t.height-s:GetHeight())
+    local pad=WC.Transcript.HALF_GAP
+    local from,start=t.height,math.max(0,t.height+pad-s:GetHeight())
     local goal=expand and open or base
-    local dest=math.max(0,goal-s:GetHeight())
+    local dest=math.max(0,goal+pad-s:GetHeight())
     local line=live.line.y
     t:ToggleDetails(live)
     check("first edge",t.height,from)
@@ -72,9 +73,11 @@ local function sweep(expand, dt, changes)
         local edge=t.height-pos
         local u=math.min(1,elapsed/.32)
         local expected=u*u*(3-2*u)
-        local want=math.max(0,from+(goal-from)*expected-s:GetHeight())
+        local want=math.max(0,from+(goal-from)*expected+pad-s:GetHeight())
         local actual,planned=top(live.line.fs),line-want
         check("native measured end",pos,s:GetVerticalScrollRange())
+        check("content covers turn backing",t.content:GetHeight(),t.height+pad)
+        assert(t.seam.parent==s,"seam must not overhang scroll child")
         local error=math.abs((actual-lastY)-(planned-lastGoal))
         frames,worst=frames+1,math.max(worst,error)
         check("distance per frame",actual-lastY,planned-lastGoal)
@@ -263,7 +266,7 @@ check("smaller viewport",pos,s:GetVerticalScrollRange())
 local range=s.GetVerticalScrollRange
 function s:GetVerticalScrollRange() return range(self)+13 end
 s:SetVerticalScroll(s:GetVerticalScrollRange())
-local start=t.height-s:GetHeight()
+local start=t.height+WC.Transcript.HALF_GAP-s:GetHeight()
 draft(("words "):rep(220))
 local travel=t.edit.goal-t.height
 for i=1,20 do
@@ -271,13 +274,13 @@ for i=1,20 do
     local u=math.min(1,i/18)
     check("measured end throughout resize",pos,start+travel*u*u*(3-2*u))
 end
-check("bounded range",pos,t.height-s:GetHeight())
+check("bounded range",pos,t.height+WC.Transcript.HALF_GAP-s:GetHeight())
 -- A delayed range event can land after the animation, without a new
 -- message or an OnSizeChanged. No extra input should be necessary.
 function s:GetVerticalScrollRange() return range(self)+31 end
 s:OnScrollRangeChanged(0,s:GetVerticalScrollRange())
 frame(1/60)
-check("late range",pos,t.height-s:GetHeight())
+check("late range",pos,t.height+WC.Transcript.HALF_GAP-s:GetHeight())
 -- User input ends follow even across a resize and another revision.
 s:SetVerticalScroll(pos-48)
 local manual=pos
@@ -323,7 +326,7 @@ for _,height in ipairs({55,180,600}) do
             local u=math.min(1,i/18)
             local p=u*u*(3-2*u)
             check(who.." height",t.height,h+(finish-h)*p)
-            check(who.." scroll",pos,math.max(0,t.height-height))
+            check(who.." scroll",pos,math.max(0,t.height+WC.Transcript.HALF_GAP-height))
             if i>=18 then assert(not t.edit and t.scroller.gap:Settled(),who.." settled twice") end
         end
     end
@@ -335,7 +338,7 @@ local transitions=0
 local function pinnedFrame(dt)
     frame(dt)
     assert(t.height>=s:GetHeight() and t.scroller:Mode()=="bottom" and t.scroller.gap:Settled())
-    check("pinned conversation",pos,t.height-s:GetHeight())
+    check("pinned conversation",pos,t.height+WC.Transcript.HALF_GAP-s:GetHeight())
     transitions=transitions+1
 end
 local function finish(dt)
@@ -419,7 +422,7 @@ for _,count in ipairs({300,1}) do
         if full~=wasFull then crossings=crossings+1 end
         wasFull=full
         assert(t.inlay:IsShown()==(t.height+WC.Transcript.HALF_GAP<s:GetHeight()))
-        check("crossing",pos,math.max(0,t.height-s:GetHeight()))
+        check("crossing",pos,math.max(0,t.height+WC.Transcript.HALF_GAP-s:GetHeight()))
     end
     assert(crossings==1 and not t.edit)
 end
