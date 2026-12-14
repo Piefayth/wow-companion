@@ -3660,6 +3660,21 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			self.number:SetPoint("RIGHT", self.face, "RIGHT", -(EDGE + FIELD_ARROW + 3), 0)
 			self.number:Show()
 		end
+		local function syncBody(self)
+			local src = self.spine or self.state
+			local text = src and src.body
+			local hasBody = text ~= nil and text ~= ""
+			if hasBody and not self.body then
+				self.body = Style.Font(self.face, Style.FONT.bodySmall)
+				if self.body.SetSpacing then self.body:SetSpacing(Style.LINE_SPACING) end
+				self.body:SetWordWrap(true)
+				self.body:SetMaxLines(0)
+			end
+			if self.body then
+				self.body:SetText(hasBody and Style.Rich(text) or "")
+				self.body:SetShown(hasBody)
+			end
+		end
 		-- the row as a state row (Style.StateRow): state = { words, tone, count, away, body, active, rightStatus }; nil a plain row
 		function row:SetState(state)
 			self.state = state
@@ -3674,20 +3689,10 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				self.distance:SetJustifyH("RIGHT")
 				self.distance:SetWordWrap(false)
 			end
-			if state and state.body and state.body ~= "" and not self.body then
-				self.body = Style.Font(self.face, Style.FONT.bodySmall)
-				if self.body.SetSpacing then self.body:SetSpacing(Style.LINE_SPACING) end
-				self.body:SetWordWrap(true)
-				self.body:SetMaxLines(0)
-			end
 			if self.stateWords then
 				for _, fs in ipairs({ self.count, self.stateWords, self.distance }) do fs:SetShown(state ~= nil) end
 			end
-			if self.body and not self.spine then
-				local hasBody = state ~= nil and state.body ~= nil and state.body ~= ""
-				self.body:SetText(hasBody and Style.Rich(state.body) or "")
-				self.body:SetShown(hasBody)
-			end
+			syncBody(self)
 			if not state then
 				self:Paint()
 				return
@@ -3716,12 +3721,6 @@ function Style.List(content, onChoose, onOpen, onMenu)
 					halo = halo,
 				}
 			end
-			if spine and spine.body and spine.body ~= "" and not self.body then
-				self.body = Style.Font(self.face, Style.FONT.bodySmall)
-				if self.body.SetSpacing then self.body:SetSpacing(Style.LINE_SPACING) end
-				self.body:SetWordWrap(true)
-				self.body:SetMaxLines(0)
-			end
 			local art = self.spineArt
 			if not spine then
 				if art then
@@ -3730,21 +3729,15 @@ function Style.List(content, onChoose, onOpen, onMenu)
 					art.botWire:Hide()
 					art.halo:Hide()
 				end
-				if self.body and not (self.state and self.state.body and self.state.body ~= "") then
-					self.body:SetText("")
-					self.body:Hide()
-				end
+				syncBody(self)
 				self.right:SetFontObject(self.slab and Style.FONT.caption or Style.FONT.row)
+				self:Paint()
 				return
 			end
 			self.right:SetFontObject(Style.FONT.caption)
 			self.right:SetText(spine.right or "")
 			self.right:SetShown(spine.right ~= nil and spine.right ~= "")
-			if self.body then
-				local hasBody = spine.body ~= nil and spine.body ~= ""
-				self.body:SetText(hasBody and Style.Rich(spine.body) or "")
-				self.body:SetShown(hasBody)
-			end
+			syncBody(self)
 			self:Paint()
 		end
 		function row:SetChevron(on) self.chevron:SetShown(on and true or false) end

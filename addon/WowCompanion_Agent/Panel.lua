@@ -614,7 +614,12 @@ local function releaseWidgetSlot(ui, blockId)
 	if slot.inner then slot.inner:Hide() end
 	if slot.head then slot.head:Hide() end
 	if slot.fallbackLines then slot.fallbackLines:Hide() end
-	if slot.host then slot.host:Hide() end
+	if slot.host then
+		slot.host:Hide()
+		slot.host:ClearAllPoints()
+		slot.host:SetPoint("TOPLEFT", ui.page, "TOPLEFT", 0, 0)
+		slot.host:SetSize(1, 1)
+	end
 	slot.created, slot.state, slot.def, slot.name, slot.inner = nil, nil, nil, nil, nil
 	ui.widgetHosts[blockId] = nil
 	ui.widgetHostPool = ui.widgetHostPool or {}
@@ -952,7 +957,6 @@ draw = function(publication)
 	local lit = activeLit()
 	local function fillRow(row, it)
 		WC.PaintListRow(row, it, { lit = lit ~= nil and it.ident == lit, owner = owner, viewport = ui.scroll, hold = K.hold })
-		row:SetSpine(it.spine)
 		if not row.panelHoverHooked then
 			row.panelHoverHooked = true
 			row:HookScript("OnEnter", function(r)
@@ -1066,6 +1070,9 @@ draw = function(publication)
 			local view = ui.lineBlocks[bid]
 			view:Hide()
 			view.host:Hide()
+			view.host:ClearAllPoints()
+			view.host:SetPoint("TOPLEFT", ui.page, "TOPLEFT", 0, 0)
+			view.host:SetSize(1, 1)
 			ui.lineBlocks[bid] = nil
 			ui.lineSpare[#ui.lineSpare + 1] = view
 		end

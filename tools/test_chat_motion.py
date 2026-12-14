@@ -434,6 +434,69 @@ assert(t.height>s:GetHeight())
 t:EndLive(live,nil,true)
 coverage()
 assert(#t.rows==0 and t.empty:IsShown() and not t.edit and pos==0)
+-- WoW's UpdateScrollChildRect measures content UNION every child frame
+-- (including hidden frames with stale anchors/heights). Verify zero overhang
+-- across tall-draft -> short-reply (outgoing & non-outgoing), widen rewrap,
+-- Details collapse, and conversation switch.
+local function frameBottom(f)
+    if not f then return 0 end
+    local y = 0
+    if f.point then
+        local dy = type(f.point[2]) == "table" and f.point[5] or f.point[3]
+        y = -(dy or 0)
+    end
+    return y + (f:GetHeight() or 0)
+end
+local function assertNoChildOverhang(tag)
+    local ch = t.content:GetHeight()
+    local checks = {
+        paper = frameBottom(t.paper),
+        ink = frameBottom(t.ink),
+        draft = frameBottom(t.ink and t.ink.draft),
+        spareInk = frameBottom(t.spareInk),
+        spareDraft = frameBottom(t.spareInk and t.spareInk.draft),
+        foot = frameBottom(t.jobsGhosts and t.jobsGhosts.foot),
+    }
+    for name, bot in pairs(checks) do
+        assert(bot <= ch + 1e-5,
+            ("%s: %s overhangs content (%.1f > %.1f)"):format(tag, name, bot, ch))
+    end
+end
+-- 1. Tall draft + expanded Details -> short final answer (outgoing handoff)
+t:Clear()
+s:SetSize(340, 220)
+t:Add({who="you", text=("Question "):rep(60)})
+live = t:AddLive("Agent", "Working")
+draft(("Long streaming draft paragraph "):rep(180))
+frame(.2)
+t:ToggleDetails(live)
+frame(.4)
+t:Batch(true)
+t:EndLive(live, "Short final answer.", true)
+t:Add({who="claude", text="Short final answer."})
+t:Batch(false)
+frame(.4)
+assertNoChildOverhang("outgoing shrink")
+assert(t.ink:GetHeight() == 1 and t.ink.draft:GetHeight() == 1 and not t.ink.draft:IsShown(),
+    "idle ink and draft must park at 1px after outgoing retire")
+-- 2. Side panel closes (viewport widens 340 -> 640, text unwraps to half height)
+s:SetWidth(640)
+t:Layout()
+frame(.4)
+assertNoChildOverhang("panel close widen")
+-- 3. Non-outgoing EndLive (e.g. finished while hidden / queued row below)
+live = t:AddLive("Agent", "Working")
+draft(("Tall hidden draft "):rep(200))
+frame(.2)
+t:EndLive(live, "Tiny", true)
+t:Add({who="claude", text="Tiny"})
+frame(.4)
+assertNoChildOverhang("non-outgoing EndLive")
+-- 4. Conversation switch to a short conversation
+t:Clear()
+t:Add({who="you", text="Hi"})
+frame(.4)
+assertNoChildOverhang("switch to short")
 return folds,frames,worst,transitions
 """
 

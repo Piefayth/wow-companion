@@ -334,6 +334,7 @@ local function refresh(transcript, view, turn)
 	end
 	for i = #hearingLines + 1, #hearXs do
 		hearXs[i].job = nil
+		hearXs[i]:ClearAllPoints()
 		hearXs[i]:Hide()
 	end
 	-- queued messages, on their own lines
@@ -374,7 +375,9 @@ local function refresh(transcript, view, turn)
 		end)
 	end
 	for i = used + 1, #pairsPool do
+		pairsPool[i].x:ClearAllPoints()
 		pairsPool[i].x:Hide()
+		pairsPool[i].go:ClearAllPoints()
 		pairsPool[i].go:Hide()
 	end
 end

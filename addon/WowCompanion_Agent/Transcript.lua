@@ -125,6 +125,9 @@ local function closeDrawer(t, live)
 		end
 		t.motion:Release(f.thought)
 		f.total, f.shown, f.round, f.full, f.elapsed, f.depth = nil, nil, nil, nil, nil, nil
+		f:SetHeight(1)
+		f.clip:SetHeight(1)
+		f.track:SetHeight(1)
 		give(live.line.ink.drawers, f)
 		live.drawer = nil
 	end
@@ -169,6 +172,9 @@ local function release(t, row)
 	row.released = true
 	if row.live then detachLive(t, row.live) end
 	if row.part == "body" then
+		row.ink:ClearAllPoints()
+		row.ink:SetPoint("TOPLEFT")
+		row.ink:SetSize(1, 1)
 		row.ink:SetClipsChildren(false)
 		row.ink:Hide()
 	end
@@ -435,6 +441,25 @@ local function lastMessage(t)
 	end
 end
 
+-- Collapse an idle ink overlay to the top of content so ScrollFrame:UpdateScrollChildRect
+-- never measures stale live/outgoing frame height past the last turn.
+local function parkInk(ink)
+	if not ink then return end
+	ink:ClearAllPoints()
+	ink:SetPoint("TOPLEFT")
+	ink:SetPoint("TOPRIGHT")
+	ink:SetHeight(1)
+	ink:SetClipsChildren(false)
+	ink:SetAlpha(1)
+	if ink.draft then
+		ink.draft:ClearAllPoints()
+		ink.draft:SetPoint("TOPLEFT")
+		ink.draft:SetSize(1, 1)
+		ink.draft:SetClipsChildren(false)
+		ink.draft:Hide()
+	end
+end
+
 -- The seam belongs to the last turn. The inlay fills the remaining
 -- viewport, including the space revealed as a scrolling page comes to fit.
 local HALF_GAP = math.floor(TURN_GAP / 2)
@@ -444,9 +469,17 @@ function Transcript:FitContent()
 	local view = self.scroll:GetHeight() or 0
 	local occupied = #self.rows > 0 or extra > 0 or (self.pending or 0) > 0
 	local edge = occupied and bottom + HALF_GAP or 0
-	self.scroller:Commit(occupied and edge or bottom)
+	-- Size every child of content before Commit calls UpdateScrollChildRect,
+	-- otherwise shrinking pages inherit the old child bounding box.
 	self.paper:SetHeight(occupied and (self.revealed or self.height + HALF_GAP) or 1)
-	if self.live then self.ink:SetHeight(self.revealed or self.height + HALF_GAP) end
+	if self.live then
+		self.ink:SetHeight(self.revealed or self.height + HALF_GAP)
+	elseif not (self.outgoing and self.outgoing.line.ink == self.ink) then
+		parkInk(self.ink)
+	end
+	if self.spareInk and not (self.outgoing and self.outgoing.line.ink == self.spareInk) then
+		parkInk(self.spareInk)
+	end
 	if self.jobsGhosts then
 		local foot = self.jobsGhosts.foot
 		foot:SetShown(extra > 0)
@@ -461,6 +494,7 @@ function Transcript:FitContent()
 			foot:SetPoint("TOPRIGHT", self.content, "TOPRIGHT", 0, 0)
 		end
 	end
+	self.scroller:Commit(occupied and edge or bottom)
 
 	self.empty:SetShown(not occupied)
 	local gap = view - edge
@@ -489,7 +523,10 @@ local function newInk(content)
 	local ink = WC.ChildFrame("Frame", content, true)
 	ink:SetPoint("TOPLEFT")
 	ink:SetPoint("TOPRIGHT")
+	ink:SetHeight(1)
 	ink.draft = WC.ChildFrame("Frame", ink, true)
+	ink.draft:SetPoint("TOPLEFT")
+	ink.draft:SetSize(1, 1)
 	ink.draft:Hide()
 	ink.strings, ink.draft.strings, ink.drawers, ink.toggles = {}, {}, {}, {}
 	return ink
@@ -737,10 +774,7 @@ local function retire(t, old)
 	release(t, old.body)
 	release(t, old.line)
 	local ink = old.line.ink
-	ink:SetPoint("TOPLEFT")
-	ink:SetPoint("TOPRIGHT")
-	ink:SetClipsChildren(false)
-	ink:SetAlpha(1)
+	parkInk(ink)
 	if ink ~= t.ink then t.spareInk = ink end
 end
 
@@ -799,13 +833,13 @@ function Transcript:Paint()
 		old.line.fs:SetPoint("TOPLEFT", self.content, "TOPLEFT", PAD_X, -y)
 		ink:SetAlpha(p:Blend(edit.alpha, 0))
 	end
-	self:FitContent()
 	if done then
 		self.edit = nil
 		self.paper:SetClipsChildren(false)
 		self.ink:SetClipsChildren(false)
 		if old then retire(self, old) end
 	end
+	self:FitContent()
 end
 
 local function commitLayout(t, at, goal, instant, first, tail, top, priorEdge)
@@ -1583,6 +1617,8 @@ function Transcript:Clear()
 	self.rows, self.height, self.code, self.gap = {}, PAD_TOP, false, nil
 	self.quoting, self.quoteBar = nil, nil
 	self.live, self.extra, self.pending = nil, nil, nil
+	parkInk(self.ink)
+	parkInk(self.spareInk)
 	if not self.holding then self:FitContent() end
 end
 

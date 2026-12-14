@@ -3080,6 +3080,74 @@ def test_aesthetic_and_scroll():
     assert(not K.freeScroll and P.Chosen().key == "act_bot/act:1:Last Stop",
         "scrolling Up from bottom read-only region must return cleanly to Last Stop without skipping it")
 
+    -- 7. Regression: switching Spine -> Ledger must update recycled row.body on frame 1 (no ghost text),
+    -- and plan ledger rows with item/spell icons must use 24px hairline icons (never 32px bark rims).
+    local switchSpec = {
+        title = "Switch Check",
+        views = {
+            {
+                id = "spine",
+                label = "Spine",
+                sections = {
+                    {
+                        id = "sp",
+                        kind = "plan",
+                        style = "spine",
+                        label = "Pipeline",
+                        steps = {
+                            { id = "s1", label = "Spine One", state = "done", body = "SPINE_GHOST_ALPHA" },
+                            { id = "s2", label = "Spine Two", state = "active", body = "SPINE_GHOST_BETA" },
+                        },
+                    },
+                },
+            },
+            {
+                id = "ledger",
+                label = "Ledger",
+                sections = {
+                    {
+                        id = "lg",
+                        kind = "plan",
+                        style = "ledger",
+                        label = "Work Queue",
+                        steps = {
+                            { id = "l1", label = "Ledger One", state = "active", icon = 134400, body = "LEDGER_REAL_ALPHA" },
+                            { id = "l2", label = "Ledger Two", state = "queued", icon = 134400, body = "LEDGER_REAL_BETA" },
+                        },
+                    },
+                },
+            },
+        },
+    }
+    P.Open(switchSpec)
+    FOCUS_PANEL()
+    local function paintedBodies()
+        local out = {}
+        for _, row in pairs(K.ui.list.painted) do
+            if row:IsShown() and row.entry and row.entry.key then
+                out[row.entry.key] = { body = row.body and row.body:GetText() or "", iconSize = row.iconSize }
+            end
+        end
+        return out
+    end
+    local pSpine = paintedBodies()
+    assert(pSpine["sp/step:s1"] and pSpine["sp/step:s1"].body == "SPINE_GHOST_ALPHA",
+        "Spine view must render its own body, got " .. tostring(pSpine["sp/step:s1"] and pSpine["sp/step:s1"].body))
+    -- Switch to Ledger view via ViewSwitcher click (same frame, no LIVE_TICK)
+    local ledgerBtn
+    for _, b in ipairs(K.ui.chips.buttons or {}) do
+        if b:IsShown() and b.key == 2 then ledgerBtn = b end
+    end
+    assert(ledgerBtn ~= nil, "ViewSwitcher must expose ledger tab button")
+    ledgerBtn:GetScript("OnClick")(ledgerBtn)
+    local pLedger = paintedBodies()
+    assert(pLedger["lg/step:l1"] and pLedger["lg/step:l1"].body == "LEDGER_REAL_ALPHA",
+        "Spine -> Ledger must replace body immediately on frame 1, got " .. tostring(pLedger["lg/step:l1"] and pLedger["lg/step:l1"].body))
+    assert(pLedger["lg/step:l2"] and pLedger["lg/step:l2"].body == "LEDGER_REAL_BETA",
+        "Spine -> Ledger row 2 must replace body immediately on frame 1, got " .. tostring(pLedger["lg/step:l2"] and pLedger["lg/step:l2"].body))
+    assert(pLedger["lg/step:l1"].iconSize == 24 and pLedger["lg/step:l2"].iconSize == 24,
+        "Ledger rows must use 24px hairline icons, got " .. tostring(pLedger["lg/step:l1"].iconSize))
+
     P.Close()
     """)
 

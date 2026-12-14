@@ -721,7 +721,7 @@ local function buildPlanStep(out, sec, i, st, stages, state, spine, totalSteps, 
 		if st.icon then
 			row.icon = st.icon
 			row.atlas = st.atlas == true
-			row.iconSize = 32
+			row.iconSize = 24
 			row.tint = nil
 			row.iconAlpha = st.state == "queued" and 0.82 or 1
 		elseif stInfo and (not own or row.icon == "talents-node-circle-gray") then

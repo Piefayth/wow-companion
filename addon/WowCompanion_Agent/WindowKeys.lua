@@ -122,7 +122,8 @@ local chat = { pad = {
 		local w = built()
 		if not (w and w.messages) then return end
 		local s = w.messages.scroll
-		s:SetVerticalScroll(math.max(0, math.min(s:GetVerticalScrollRange(), s:GetVerticalScroll() + pixels)))
+		local range = w.messages.scroller and w.messages.scroller:Range() or s:GetVerticalScrollRange()
+		s:SetVerticalScroll(math.max(0, math.min(range, s:GetVerticalScroll() + pixels)))
 	end,
 	menu = true,
 	prompts = function()
