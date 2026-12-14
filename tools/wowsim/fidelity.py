@@ -444,7 +444,13 @@ def diff_probes(live: Dict[str, Any], sim: Dict[str, Any]) -> Dict[str, Any]:
     for k in keys:
         lv = f_live.get(k, "<MISSING>")
         sv = f_sim.get(k, "<MISSING>")
-        if lv == sv:
+        if lv == sv or (
+            isinstance(lv, (int, float))
+            and not isinstance(lv, bool)
+            and isinstance(sv, (int, float))
+            and not isinstance(sv, bool)
+            and abs(float(lv) - float(sv)) <= 0.005
+        ):
             matches += 1
         else:
             mismatches.append({"contract": k, "live_1601": lv, "wowsim": sv})

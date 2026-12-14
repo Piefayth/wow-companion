@@ -108,10 +108,65 @@ local function validParent(f, p)
 		p = p.parent
 	end
 end
+local OBJECT_PARENTS = {
+	Frame = "ScriptRegion",
+	Button = "Frame",
+	CheckButton = "Button",
+	EditBox = "Frame",
+	ScrollFrame = "Frame",
+	Slider = "Frame",
+	StatusBar = "Frame",
+	Cooldown = "Frame",
+	GameTooltip = "Frame",
+	Model = "Frame",
+	PlayerModel = "Model",
+	DressUpModel = "PlayerModel",
+	MessageFrame = "Frame",
+	ScrollingMessageFrame = "Frame",
+	SimpleHTML = "Frame",
+	Texture = "Region",
+	Line = "Texture",
+	MaskTexture = "Texture",
+	FontString = "Region",
+	ScriptRegion = "Region",
+	Region = "FrameScriptObject",
+	AnimationGroup = "FrameScriptObject",
+	Animation = "FrameScriptObject",
+	Alpha = "Animation",
+	Translation = "Animation",
+	Scale = "Animation",
+	Rotation = "Animation",
+	FrameScriptObject = "Object",
+	Font = "Object",
+}
+local KNOWN_SCRIPTS = {}
+for _, sn in ipairs({
+	"OnShow", "OnHide", "OnUpdate", "OnEvent", "OnClick", "PreClick", "PostClick",
+	"OnMouseDown", "OnMouseUp", "OnMouseWheel", "OnEnter", "OnLeave",
+	"OnDragStart", "OnDragStop", "OnReceiveDrag", "OnSizeChanged", "OnLoad",
+	"OnAttributeChanged", "OnKeyDown", "OnKeyUp", "OnGamePadButtonDown",
+	"OnGamePadButtonUp", "OnGamePadStick", "OnChar", "OnTextChanged",
+	"OnEnterPressed", "OnEscapePressed", "OnTabPressed", "OnSpacePressed",
+	"OnEditFocusGained", "OnEditFocusLost", "OnVerticalScroll", "OnHorizontalScroll",
+	"OnScrollRangeChanged", "OnValueChanged", "OnMinMaxChanged", "OnEnable", "OnDisable",
+	"OnTooltipSetItem", "OnTooltipSetSpell", "OnTooltipSetUnit", "OnTooltipCleared",
+	"OnPlay", "OnFinished", "OnStop", "OnLoop", "OnPause", "OnCooldownDone",
+	"OnHyperlinkClick", "OnHyperlinkEnter", "OnHyperlinkLeave", "OnDoubleClick",
+	"OnCursorChanged", "OnInputLanguageChanged", "OnArrowPressed",
+}) do KNOWN_SCRIPTS[sn] = true end
+
 local methods = {
 	GetObjectType = function(s) return s.kind end,
-	IsObjectType = function(s, k) return s.kind == k end,
+	IsObjectType = function(s, k)
+		local cur = s.kind
+		while cur do
+			if cur == k then return true end
+			cur = OBJECT_PARENTS[cur]
+		end
+		return false
+	end,
 	IsProtected = function(s) return s.isProtected == true end,
+	CanChangeProtectedState = function(s) return not (LOCKDOWN and not SECURE_EXEC and s.isProtected) end,
 	IsForbidden = function(s) return s.forbidden == true end,
 	GetName = function(s) return s.name end,
 	GetParent = function(s) return s.parent end,
@@ -145,6 +200,20 @@ local methods = {
 	SetFrameLevel = function(s,level) s.level=level end,
 	GetFrameStrata = function(s) return s.strata end, SetFrameStrata = function(s, st) s.strata = st end,
 	GetAlpha = function(s) return s.alpha end, SetAlpha = function(s, a) s.alpha = a end,
+	SetAlphaFromBoolean = function(s, cond, tAlpha, fAlpha)
+		s.alpha = cond and (tAlpha ~= nil and tAlpha or 1) or (fAlpha ~= nil and fAlpha or 0)
+	end,
+	GetEffectiveAlpha = function(s)
+		local a = s.alpha ~= nil and s.alpha or 1
+		if s.ignoreParentAlpha then return a end
+		local p = s.parent
+		while p do
+			a = a * (p.alpha ~= nil and p.alpha or 1)
+			if p.ignoreParentAlpha then break end
+			p = p.parent
+		end
+		return a
+	end,
 	SetIgnoreParentAlpha = function(s, on) s.ignoreParentAlpha = on and true or false end,
 	GetVerticalScroll = function(s) return s.vs or 0 end,
 	GetVerticalScrollRange = function(s) return s.range or 0 end,
@@ -221,29 +290,59 @@ local methods = {
 	SetTexture = function(s, file) s.atlas, s.texture = nil, file end,
 	SetPoint = function(s, ...)
 		checkProtected(s, "SetPoint")
-		local a1, a2 = ...
-		if s.isProtected and type(a2) == "table" and a2.kind == "Texture" then
+		local n = select("#", ...)
+		local a1, a2, a3, a4, a5 = ...
+		local point = a1 or "CENTER"
+		local rel, relPoint, x, y
+		if n <= 1 then
+			rel, relPoint, x, y = s.parent, point, 0, 0
+		elseif type(a2) == "number" then
+			rel, relPoint, x, y = s.parent, point, a2, a3 or 0
+		elseif n == 2 then
+			rel, relPoint, x, y = a2, point, 0, 0
+		elseif type(a3) == "number" then
+			rel, relPoint, x, y = a2, point, a3, a4 or 0
+		else
+			rel, relPoint, x, y = a2, a3 or point, a4 or 0, a5 or 0
+		end
+		if type(rel) == "string" then rel = _G[rel] end
+		if s.isProtected and type(rel) == "table" and rel.kind == "Texture" then
 			error("Protected frame " .. tostring(s.name or s.kind) .. " cannot anchor to a Texture!", 2)
 		end
-		s.points[#s.points + 1] = { ... }
-		s.point = s.points[#s.points]
-		local point, rel, _, x, y = ...
-		-- every point's offset, however it is given ((point, x, y) or (point, frame, point, x, y))
-		local px, py = x, y
-		if type(rel) == "number" then px, py = rel, _ end
+		s.allPoints = nil
+		for i = #s.points, 1, -1 do
+			if s.points[i][1] == point then table.remove(s.points, i) end
+		end
+		local rec = { point, rel, relPoint, x, y }
+		s.points[#s.points + 1] = rec
+		s.point = rec
 		s.pts = s.pts or {}
-		s.pts[point] = { px or 0, py or 0 }
+		s.pts[point] = { x or 0, y or 0 }
 		if type(rel) == "table" then s.anchor = rel end
-		if point == "TOPRIGHT" and type(rel) == "number" then s.rx, s.ry = rel, _ end
-		if point == "CENTER" and type(x) == "number" then s.cx, s.cy = x, y end
-		if point == "TOPLEFT" and type(x) == "number" then s.ox, s.oy = x, y end
+		if point == "TOPRIGHT" then s.rx, s.ry = x, y end
+		if point == "CENTER" then s.cx, s.cy = x, y end
+		if point == "TOPLEFT" then s.ox, s.oy = x, y end
 	end,
 	ClearAllPoints = function(s)
 		checkProtected(s, "ClearAllPoints")
 		s.pts, s.point, s.points, s.allPoints = nil, nil, {}, nil
 	end,
-	SetAllPoints = function(s, to) checkProtected(s, "SetAllPoints") s.allPoints = to or true end,
-	GetNumPoints = function(s) return #s.points end, GetPoint = function(s, i) return unpack(s.points[i] or {}) end,
+	SetAllPoints = function(s, to)
+		checkProtected(s, "SetAllPoints")
+		local target = (type(to) == "table" and to) or (type(to) == "string" and _G[to]) or s.parent
+		s.allPoints = to or true
+		s.points = {
+			{ "TOPLEFT", target, "TOPLEFT", 0, 0 },
+			{ "BOTTOMRIGHT", target, "BOTTOMRIGHT", 0, 0 },
+		}
+		s.point = s.points[2]
+	end,
+	GetNumPoints = function(s) return #s.points end,
+	GetPoint = function(s, i)
+		local p = s.points[i]
+		if not p then return nil end
+		return p[1], p[2], p[3], p[4], p[5]
+	end,
 	SetClampedToScreen = function(s, c) s.clamped = c end, IsClampedToScreen = function(s) return s.clamped end,
 	SetClampRectInsets = function() end, SetClipsChildren = function(s, on) s.clips = on end,
 	SetMovable = function() end, SetResizable = function() end, SetResizeBounds = function() end,
@@ -260,6 +359,39 @@ local methods = {
 	SetNormalTexture = function(s, t) s.normal = t end,
 	SetEnabled = function(s, on) s.enabled = on and true or false end, IsEnabled = function(s) return s.enabled end,
 	Enable = function(s) s.enabled = true end, Disable = function(s) s.enabled = false end,
+	GetChecked = function(s) return s.checked == true end,
+	SetChecked = function(s, on) s.checked = not not on end,
+	SetPromptInputIconKey = function(s, idx, key) s.promptInputIconKey = key or idx end,
+	SetPromptText = function(s, text) s.promptText = text end,
+	SetPromptTextColor = function(s, r, g, b, a) s.promptTextColor = { r, g, b, a or 1 } end,
+	RefreshInputPromptSize = function(s) end,
+	UpdateExtended = function(s) end,
+	IsExtended = function(s) return false end,
+	UpdateNewItem = function(s) end,
+	UpdateJunkItem = function(s) end,
+	UpdateQuestItem = function(s) end,
+	UpdateCooldown = function(s) end,
+	SetSwipeTexture = function(s, tex) s.swipeTexture = tex end,
+	SetSwipeColor = function(s, r, g, b, a) s.swipeColor = { r, g, b, a or 1 } end,
+	SetCooldown = function(s, start, dur) s.cooldownStart, s.cooldownDuration = start or 0, dur or 0 end,
+	SetDrawEdge = function(s, on) s.drawEdge = on and true or false end,
+	SetDrawBling = function(s, on) s.drawBling = on and true or false end,
+	SetHideCountdownNumbers = function(s, on) s.hideCountdown = on and true or false end,
+	SetReverseFill = function(s, on) s.reverseFill = on and true or false end,
+	GetReverseFill = function(s) return s.reverseFill == true end,
+	SetStartDelay = function(s, d) s.startDelay = tonumber(d) or 0 end,
+	GetStartDelay = function(s) return s.startDelay or 0 end,
+	SetEndDelay = function(s, d) s.endDelay = tonumber(d) or 0 end,
+	SetSmoothing = function(s, sm) s.smoothing = sm end,
+	SetScaleFrom = function(s, x, y) s.scaleFrom = { x or 1, y or 1 } end,
+	SetScaleTo = function(s, x, y) s.scaleTo = { x or 1, y or 1 } end,
+	SetOffset = function(s, x, y) s.animOffset = { x or 0, y or 0 } end,
+	SetDegrees = function(s, deg) s.degrees = tonumber(deg) or 0 end,
+	GetDegrees = function(s) return s.degrees or 0 end,
+	SetOrigin = function(s, point, x, y) s.animOrigin = { point, x or 0, y or 0 } end,
+	SetValueStep = function(s, v) s.valueStep = tonumber(v) or 0 end,
+	GetValueStep = function(s) return s.valueStep or 0 end,
+	HasScript = function(_, k) return KNOWN_SCRIPTS[k] == true end,
 	EnableMouse = function(s, on) s.mouse = on end, EnableMouseWheel = function() end,
 	IsHighlightLocked = function(s) return s.highlightLocked == true end,
 	LockHighlight = function(s) s.highlightLocked = true end,
@@ -318,6 +450,13 @@ local methods = {
 		return t
 	end,
 	SetTexCoord = function(s, ...) s.coords = {...} end,
+	GetTexCoord = function(s)
+		local c = s.coords
+		if not c then return 0, 0, 0, 1, 1, 0, 1, 1 end
+		if #c == 8 then return c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8] end
+		local l, r, t, b = c[1] or 0, c[2] or 1, c[3] or 0, c[4] or 1
+		return l, t, l, b, r, t, r, b
+	end,
 	SetGradient = function(s, ...) s.gradient = {...} end,
 	SetBlendMode = function(s, mode) s.blend = mode end,
 	SetRotation = function(s, angle) s.rotation = angle end,
@@ -325,8 +464,21 @@ local methods = {
 	IsEventRegistered = function(s, ev) return s.events[ev] == true end,
 	GetFrameRef = function(s, k) return s.attrs["ref-" .. k] end,
 	RegisterForClicks = function(s, ...) s.clicks = {...} end,
-	CreateAnimationGroup = function(s) return region(s, "AnimationGroup") end,
-	CreateAnimation = function(s) return region(s, "Animation") end,
+	GetTextureFileID = function(s) return type(s.texture) == "number" and s.texture or nil end,
+	SetFixedFrameStrata = function(s, on) s.fixedStrata = on and true or false end,
+	SetFixedFrameLevel = function(s, on) s.fixedLevel = on and true or false end,
+	CreateAnimationGroup = function(s)
+		local g = region(s, "AnimationGroup")
+		g._anims = {}
+		return g
+	end,
+	CreateAnimation = function(s, kind)
+		local a = region(s, kind or "Animation")
+		s._anims = s._anims or {}
+		s._anims[#s._anims + 1] = a
+		return a
+	end,
+	GetAnimations = function(s) return unpack(s._anims or {}) end,
 	SetTarget = function(s, t) s.parent.target = t end,
 	SetToAlpha = function(s, v) s.parent.to = v end,
 	Play = function(s) if s.target then s.target.alpha = s.to end end,
@@ -386,7 +538,7 @@ end
 
 local inert = [[
 	SetVertexOffset SetDesaturation SetFont SetSpacing SetIndentedWordWrap SetShadowColor SetShadowOffset CopyFontObject SetNormalFontObject
-	SetHighlightFontObject SetDisabledFontObject SetOrientation SetObeyStepOnDrag SetValueStep SetThumbTexture
+	SetHighlightFontObject SetDisabledFontObject SetOrientation SetObeyStepOnDrag SetThumbTexture
 	SetPushedTexture SetDisabledTexture SetHighlightTexture SetNormalAtlas SetPushedAtlas SetHighlightAtlas
 	SetDisabledAtlas SetHorizTile SetVertTile SetJustifyH SetJustifyV SetNonSpaceWrap SetTextScale
 	SetThickness SetStartPoint SetEndPoint SetBackdrop SetBackdropColor SetBackdropBorderColor SetOwner

@@ -168,7 +168,11 @@ C_Map.GetMapInfo = function(mapID) return W.get_map_info(mapID) end
 C_Map.GetMapWorldSize = function(mapID) return W.get_map_world_size(mapID) end
 
 -- Items & Async Cache
-function GetItemInfo(item) return W.get_item_info(item) end
+function GetItemInfo(item)
+	local n, link, q, ilvl, req, t, st, stack, eq, tex, sell, cid, scid, bt, exp, sid, craft = W.get_item_info(item)
+	if n == nil then return end
+	return n, link, q, ilvl, req, t, st, stack, eq, tex, sell, cid, scid, bt, exp, sid, craft
+end
 function GetItemInfoInstant(item) return W.get_item_info_instant(item) end
 function GetItemCount(item, includeBank) return W.get_item_count(item, includeBank) end
 function GetItemIcon(item) return W.get_item_icon(item) end

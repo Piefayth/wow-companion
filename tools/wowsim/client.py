@@ -27,6 +27,7 @@ from wowsim.boot import (  # noqa: E402
     discover_companion_addons,
     resolve_load_order,
 )
+from wowsim.framexml import apply_template, load_xml_file  # noqa: E402
 from wowsim.world import (  # noqa: E402
     AuctionListing,
     ItemDef,
@@ -231,14 +232,119 @@ function IsModifierKeyDown() return false end
 function IsShiftKeyDown() return false end
 function IsControlKeyDown() return false end
 function IsAltKeyDown() return false end
+function IsKeyDown() return false end
 function IsModifiedClick() return false end
+function issecure() return SECURE_EXEC == true end
+function tContains(tbl, item)
+	if type(tbl) ~= "table" then return false end
+	for _, v in pairs(tbl) do
+		if v == item then return true end
+	end
+	return false
+end
+function UnitClassBase(u)
+	local _, file = UnitClass(u)
+	return file
+end
+GAMEPAD_FACE_BOTTOM = "PAD1"
+GAMEPAD_FACE_RIGHT = "PAD2"
+GAMEPAD_FACE_LEFT = "PAD3"
+GAMEPAD_FACE_TOP = "PAD4"
+NUM_BAG_SLOTS = 4
+NUM_BANKBAGSLOTS = 6
+NUM_TOTAL_EQUIPPED_BAG_SLOTS = 4
+BACKPACK_CONTAINER = 0
+STARTING_BAG_INDEX = 0
+ENDING_BAG_INDEX = 4
+KEYRING_CONTAINER = -2
+INSTANCE_RESET_SUCCESS = "%s has been reset."
+function ContainerFrame_GetContainerNumSlots(bag) return C_Container.GetContainerNumSlots(bag) end
+function UnitHasVehicleUI() return false end
+function UnitGetIncomingHeals() return 0 end
+function UnitGetTotalAbsorbs() return 0 end
+function UnitGetTotalHealAbsorbs() return 0 end
+function UnitIsConnected() return true end
+function UnitInRange() return true, true end
+function UnitIsAFK() return false end
+function UnitIsDND() return false end
+function UnitPowerType() return 0, "MANA" end
+function UnitPower() return 100 end
+function UnitPowerMax() return 100 end
+function GetCursorInfo() return end
+function GetMoneyString(copper)
+	copper = math.floor(tonumber(copper) or 0)
+	local g = math.floor(copper / 10000)
+	local s = math.floor((copper % 10000) / 100)
+	local c = copper % 100
+	if g > 0 then return ("%dg %ds %dc"):format(g, s, c) end
+	if s > 0 then return ("%ds %dc"):format(s, c) end
+	return ("%dc"):format(c)
+end
+function UnitThreatSituation() return nil end
+function GetThreatStatusColor() return 1, 1, 1 end
+function UnitGroupRolesAssigned() return "NONE" end
+function GetRaidTargetIndex() return nil end
+function UnitIsGroupLeader() return false end
+function UnitIsGroupAssistant() return false end
+function GetReadyCheckStatus() return nil end
+function UnitHasIncomingResurrection() return false end
+function UnitPhaseReason() return nil end
+C_IncomingSummon = {
+	HasIncomingSummon = function() return false end,
+	IncomingSummonStatus = function() return 0 end,
+}
+PowerBarColor = {
+	[0] = { r = 0.0, g = 0.0, b = 1.0 },
+	[1] = { r = 1.0, g = 0.0, b = 0.0 },
+	[2] = { r = 1.0, g = 0.5, b = 0.25 },
+	[3] = { r = 1.0, g = 1.0, b = 0.0 },
+	MANA = { r = 0.0, g = 0.0, b = 1.0 },
+	RAGE = { r = 1.0, g = 0.0, b = 0.0 },
+	FOCUS = { r = 1.0, g = 0.5, b = 0.25 },
+	ENERGY = { r = 1.0, g = 1.0, b = 0.0 },
+}
+function IsFlying() return false end
+function IsActiveBattlefieldArena() return false end
+function GetAchievementNumCriteria() return 0 end
+function CreateAndInitFromMixin(mixin, ...)
+	local obj = CreateFromMixins(mixin)
+	if obj.Init then obj:Init(...) end
+	return obj
+end
+function RegisterUnitWatch(frame, asState)
+	if frame then frame._unitWatch = { asState = not not asState } end
+end
+function UnregisterUnitWatch(frame)
+	if frame then frame._unitWatch = nil end
+end
+InputDeviceIconSetManager = {
+	_callbacks = {},
+	GetIconForKey = function(_, key) return "Interface\\Buttons\\UI-Quickslot2" end,
+	GetAtlasForKey = function(_, key) return "gamepad_gen_a_32" end,
+	GetMarkupForKey = function(_, key) return tostring(key or "") end,
+	GetCurrentIconSet = function() return "Generic" end,
+	GetIconSet = function() return "Generic" end,
+	SetIconSet = function() end,
+	RegisterActiveInputDeviceIconSetUpdatedCallback = function(self, cb, owner)
+		self._callbacks[#self._callbacks + 1] = { cb = cb, owner = owner }
+	end,
+	UnregisterActiveInputDeviceIconSetUpdatedCallback = function(self, owner)
+		for i = #self._callbacks, 1, -1 do
+			if self._callbacks[i].owner == owner then table.remove(self._callbacks, i) end
+		end
+	end,
+}
 function GetBindingAction() return "" end
 function GetBindingKey() return nil end
 function SetOverrideBindingClick() end
 function ClearOverrideBindings() end
 function GetCVar(k) return SIM_CVARS[k] end
 function SetCVar(k, v) SIM_CVARS[k] = tostring(v) end
-function GetCVarBool(k) local v = SIM_CVARS[k] return v == "1" or v == "true" end
+function GetCVarBool(k)
+	local v = SIM_CVARS[k]
+	if v == nil then return nil end
+	return v == "1" or v == "true"
+end
 function PlaySound() return true, 0 end
 function PlaySoundFile() return true, -1 end
 function StopSound() end
@@ -574,6 +680,26 @@ C_GamePad = {
 	GetActiveDeviceID = function() return 1 end,
 	GetDeviceMappedState = function() return { labelStyle = "PS4" } end,
 	GetAllConfigIDs = function() return {} end,
+	ButtonBindingToIndex = function(binding)
+		local map = {
+			PAD1 = 1, PAD2 = 2, PAD3 = 3, PAD4 = 4,
+			PADLSHOULDER = 5, PADRSHOULDER = 6, PADLTRIGGER = 7, PADRTRIGGER = 8,
+			PADBACK = 9, PADFORWARD = 10, PADLSTICK = 11, PADRSTICK = 12,
+			PADDUP = 13, PADDDOWN = 14, PADDLEFT = 15, PADDRIGHT = 16,
+			PADSOCIAL = 17, PADSYSTEM = 18,
+		}
+		return map[tostring(binding or "")]
+	end,
+	ButtonIndexToBinding = function(idx)
+		local rev = {
+			"PAD1", "PAD2", "PAD3", "PAD4",
+			"PADLSHOULDER", "PADRSHOULDER", "PADLTRIGGER", "PADRTRIGGER",
+			"PADBACK", "PADFORWARD", "PADLSTICK", "PADRSTICK",
+			"PADDUP", "PADDDOWN", "PADDLEFT", "PADDRIGHT",
+			"PADSOCIAL", "PADSYSTEM",
+		}
+		return rev[tonumber(idx) or 0]
+	end,
 }
 C_Texture = {
 	GetAtlasInfo = function(name)
@@ -614,8 +740,10 @@ function SmartNavigation:UpdateParent(parent) end
 function SmartNavigation:SetTargetButtonForFrame(frame, btn) self._targets = self._targets or {} self._targets[frame] = btn end
 function SmartNavigation:ClearTargetButtonForFrame(frame) if self._targets then self._targets[frame] = nil end end
 function SmartNavigation:SelectButton(btn) self.currentButton = btn end
+function SmartNavigation:GetCurrentButton() return self.currentButton end
 function SmartNavigation_MarkFrameFocusable(frame) if frame then frame._focusable = true end end
 function SmartNavigation_MarkFrameIgnored(frame) if frame then frame._ignored = true end end
+function SmartNavigation_ClearIgnoreStatus(frame) if frame then frame._ignored = nil end end
 function SmartNavigation_SetFrameFocusable(frame, on) if frame then frame._focusable = not not on end end
 
 for _, fn in ipairs({
@@ -689,17 +817,34 @@ end
 UIPanelWindows, UISpecialFrames, StaticPopupDialogs = {}, {}, {}
 SlashCmdList, hash_SlashCmdList = {}, {}
 DropdownButtonMixin = { Event = { OnUpdate = "OnUpdate" } }
-MinimalSliderWithSteppersMixin = { Event = { OnValueChanged = "OnValueChanged" } }
+MinimalSliderWithSteppersMixin = {
+	Event = { OnValueChanged = "OnValueChanged" },
+	Label = { Left = 1, Right = 2, Top = 3, Min = 4, Max = 5 },
+}
 EventRegistry = { RegisterCallback = function() end, UnregisterCallback = function() end, TriggerEvent = function() end }
+function CreateSettingsListSectionHeaderInitializer(name, tooltip)
+	return { name = name, tooltip = tooltip, kind = "SectionHeader" }
+end
+function CreateSettingsButtonInitializer(name, buttonText, onClick, tooltip, addSearchTags)
+	return { name = name, buttonText = buttonText, onClick = onClick, tooltip = tooltip, addSearchTags = addSearchTags, kind = "Button" }
+end
 Settings = {
 	VarType = { Boolean = "boolean", String = "string", Number = "number" },
 	Default = { True = true, False = false },
-	RegisterCanvasLayoutCategory = function(frame, name) return { frame = frame, name = name, ID = name } end,
-	RegisterVerticalLayoutCategory = function(name) return { name = name, ID = name } end,
+	CommitFlag = { None = 0, ClientRestart = 1, ForceRestart = 2, GxRestart = 4, UpdateWindow = 8, SaveBindings = 16, Revertable = 32, Apply = 64, UIReload = 128 },
+	RegisterCanvasLayoutCategory = function(frame, name)
+		local layout = { _inits = {}, AddInitializer = function(self, init) self._inits[#self._inits + 1] = init end }
+		return { frame = frame, name = name, ID = name, _layout = layout }, layout
+	end,
+	RegisterVerticalLayoutCategory = function(name)
+		local layout = { _inits = {}, AddInitializer = function(self, init) self._inits[#self._inits + 1] = init end }
+		return { name = name, ID = name, _layout = layout }, layout
+	end,
 	RegisterAddOnSetting = function(cat, var, key, tbl, vtype, name, default)
 		if tbl and tbl[key] == nil then tbl[key] = default end
 		local s = { category = cat, variable = var, key = key, tbl = tbl, name = name, default = default }
 		function s:SetValueChangedCallback(fn) self._cb = fn end
+		function s:SetCommitFlags(...) self._commitFlags = { ... } end
 		function s:GetValue() return tbl and tbl[key] end
 		function s:SetValue(v)
 			if tbl then tbl[key] = v end
@@ -707,7 +852,29 @@ Settings = {
 		end
 		return s
 	end,
+	RegisterProxySetting = function(cat, var, vtype, name, default, getValue, setValue)
+		local s = { category = cat, variable = var, name = name, default = default, _get = getValue, _set = setValue }
+		function s:SetValueChangedCallback(fn) self._cb = fn end
+		function s:SetCommitFlags(...) self._commitFlags = { ... } end
+		function s:GetValue() return self._get and self._get() or self.default end
+		function s:SetValue(v)
+			if self._set then self._set(v) end
+			if self._cb then self._cb(self, v) end
+		end
+		return s
+	end,
+	CreateControlTextContainer = function()
+		local c = { _opts = {} }
+		function c:Add(val, label, tooltip) self._opts[#self._opts + 1] = { value = val, label = label, tooltip = tooltip } end
+		function c:GetData() return self._opts end
+		return c
+	end,
 	CreateCheckbox = function(cat, setting, tooltip) return { category = cat, setting = setting, tooltip = tooltip } end,
+	CreateDropdown = function(cat, setting, opts, tooltip) return { category = cat, setting = setting, options = opts, tooltip = tooltip } end,
+	CreateSlider = function(cat, setting, opts, tooltip) return { category = cat, setting = setting, options = opts, tooltip = tooltip } end,
+	CreateSliderOptions = function(lo, hi, step)
+		return { minValue = lo, maxValue = hi, steps = step, SetLabelFormatter = function() end }
+	end,
 	RegisterAddOnCategory = function() end,
 	OpenToCategory = function() end,
 }
@@ -1056,6 +1223,15 @@ C_Navigation = {
 	HasValidScreenPosition = function() return false end,
 	GetFrame = function() return nil end,
 }
+do
+	local _origFC = FrameCreated
+	FrameCreated = function(f, template)
+		if _origFC then _origFC(f, template) end
+		if template and SIM_PY and SIM_PY.apply_xml_template then
+			SIM_PY.apply_xml_template(f, tostring(template))
+		end
+	end
+end
 C_DateAndTime = {
 	GetCurrentCalendarTime = function()
 		return { year = 2026, month = 12, monthDay = 14, weekday = 2, hour = 12, minute = 0 }
@@ -1219,6 +1395,7 @@ class WoWSim:
         self.lua: Any = None
         self.loaded_addons: List[str] = []
         self._loaded_set: set[str] = set()
+        self._xml_templates: Dict[str, Any] = {}
         self.last_boot: Optional[BootReport] = None
         self.reload_count: int = 0
 
@@ -1299,6 +1476,10 @@ class WoWSim:
                 "topTexCoord": 0.0, "bottomTexCoord": 1.0,
             }
 
+        def apply_xml_template(frame: Any, tmpl: str) -> None:
+            if tmpl and self._xml_templates:
+                apply_template(self, frame, str(tmpl), self._xml_templates)
+
         api: Dict[str, Any] = {
             "load_addon": load_addon,
             "addon_exists": addon_exists,
@@ -1307,6 +1488,7 @@ class WoWSim:
             "addon_info": addon_info,
             "addon_is_lod": addon_is_lod,
             "get_atlas_info": get_atlas_info,
+            "apply_xml_template": apply_xml_template,
             "register_state_driver": None,
             "unregister_state_driver": None,
             "check_hw_event": None,
@@ -1329,6 +1511,7 @@ class WoWSim:
         # Run base WoW client environment passing SIM_PY callbacks as a real Lua table (no raw Python dict indexing)
         api = self._py_api()
         self._py_api_ref = api
+        self._xml_templates.clear()
         setup = self.lua.eval(f"function(...) {_SIM_BASE_LUA} end")
         setup(self.lua.table_from(api))
 
@@ -1397,19 +1580,23 @@ class WoWSim:
         ns = self.lua.table()
         g.SIM_ADDON_TABLES[name] = ns
 
-        for lua_path in spec.lua_files:
+        toc_files = spec.files if spec.files else spec.lua_files
+        for fpath in toc_files:
             # Modules.lua is gitignored player-local agent code that may hook
             # arbitrary third-party addons outside the simulated boot set.
             if (
                 not self._include_user_modules
                 and name == "WowCompanion_Agent"
-                and lua_path.name == "Modules.lua"
+                and fpath.name == "Modules.lua"
             ):
                 continue
             try:
-                self._execute_lua_file(lua_path, name, ns)
+                if fpath.suffix.lower() == ".xml":
+                    load_xml_file(self, fpath, name, ns, self._xml_templates)
+                else:
+                    self._execute_lua_file(fpath, name, ns)
             except Exception as exc:
-                g.SIM_LUA_ERRORS[len(g.SIM_LUA_ERRORS) + 1] = f"{name}/{lua_path.name}: {exc}"
+                g.SIM_LUA_ERRORS[len(g.SIM_LUA_ERRORS) + 1] = f"{name}/{fpath.name}: {exc}"
 
         if name == "WowCompanion":
             self._hook_wc_problem()

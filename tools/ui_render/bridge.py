@@ -269,7 +269,6 @@ do
 	end
 	local origSAP = m.SetAllPoints
 	function m.SetAllPoints(s, to)
-		s.points = {}
 		origSAP(s, to)
 		dirty()
 	end
@@ -425,10 +424,8 @@ do
 	function m.RegisterForDrag(s, ...) s.dragButtons = { ... } end
 	function m.DoesClipChildren(s) return s.clips == true end
 	m.RegisterUnitEvent = m.RegisterEvent
-	function m.HasScript() return true end
 	function m.SetFormattedText(s, fmt, ...) s:SetText(string.format(fmt, ...)) end
 	function m.GetLineHeight(s) local _, h = s:GetFont() return h or 12 end
-	function m.GetEffectiveAlpha(s) return s.alpha or 1 end
 	function m.GetSize(s) return s:GetWidth(), s:GetHeight() end
 	function m.GetNumChildren(s) return #(s.children or {}) end
 	function m.GetTexture(s) return s.texture end

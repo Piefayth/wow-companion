@@ -64,6 +64,11 @@ local function runProbe()
 		local emptyAfterWipe = (next(t) == nil)
 		local c = CopyTable({ x = { y = 7 } })
 		local m = CreateFromMixins({ a = 1 }, { b = 2 })
+		local tcTrue, tcFalse = "MISSING_FN", "MISSING_FN"
+		if type(tContains) == "function" then
+			tcTrue = tContains({ "x", "y" }, "y") and true or false
+			tcFalse = tContains({ "x", "y" }, "z") and true or false
+		end
 		return {
 			buildTypes = { type(b1), type(b2), type(b3), type(b4) },
 			tocInterface = type(b4) == "number" and b4 or nil,
@@ -71,8 +76,8 @@ local function runProbe()
 			strjoin = strjoin("-", "a", "b", "c"),
 			strtrim = strtrim("  hi \t "),
 			wipeEmpty = emptyAfterWipe,
-			tContainsTrue = type(tContains) == "function" and (tContains({ "x", "y" }, "y") and true or false) or "MISSING_FN",
-			tContainsFalse = type(tContains) == "function" and (tContains({ "x", "y" }, "z") and true or false) or "MISSING_FN",
+			tContainsTrue = tcTrue,
+			tContainsFalse = tcFalse,
 			copyTableVal = c.x and c.x.y,
 			mixinSum = (m.a or 0) + (m.b or 0),
 			bitBand = bit and bit.band(0xF3, 0x0F) or nil,

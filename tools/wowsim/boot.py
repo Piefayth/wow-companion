@@ -24,6 +24,7 @@ class AddonSpec:
     saved_variables: Tuple[str, ...] = ()
     saved_variables_per_char: Tuple[str, ...] = ()
     lua_files: Tuple[Path, ...] = ()
+    files: Tuple[Path, ...] = ()
     missing_files: Tuple[str, ...] = ()
     title: str = ""
     version: str = ""
@@ -33,12 +34,22 @@ def _split_csv(raw: str) -> List[str]:
     return [part.strip() for part in raw.split(",") if part.strip()]
 
 
-def parse_toc(addon_dir: Path) -> AddonSpec:
-    """Parse a real WoW .toc file (headers + ordered .lua file list)."""
+def _find_toc_path(addon_dir: Path) -> Optional[Path]:
+    """Locate `<Addon>.toc` or Forever/Classic flavor `.toc` (`_Vanilla.toc`, `_Classic.toc`, `_Mainline.toc`)."""
     name = addon_dir.name
-    toc_path = addon_dir / f"{name}.toc"
-    if not toc_path.is_file():
-        raise FileNotFoundError(f"Missing .toc file: {toc_path}")
+    for suffix in ("", "_Vanilla", "_Classic", "_Mainline"):
+        cand = addon_dir / f"{name}{suffix}.toc"
+        if cand.is_file():
+            return cand
+    return None
+
+
+def parse_toc(addon_dir: Path) -> AddonSpec:
+    """Parse a real WoW .toc file (headers + ordered .lua/.xml file list)."""
+    name = addon_dir.name
+    toc_path = _find_toc_path(addon_dir)
+    if toc_path is None:
+        raise FileNotFoundError(f"Missing .toc file in: {addon_dir}")
 
     group = ""
     title = ""
@@ -49,6 +60,7 @@ def parse_toc(addon_dir: Path) -> AddonSpec:
     sv: List[str] = []
     sv_char: List[str] = []
     lua_files: List[Path] = []
+    all_files: List[Path] = []
     missing_files: List[str] = []
 
     text = toc_path.read_text(encoding="utf-8-sig", errors="replace")
@@ -83,10 +95,13 @@ def parse_toc(addon_dir: Path) -> AddonSpec:
         if line.startswith("#"):
             continue
         rel = line.replace("\\", "/")
-        if rel.lower().endswith(".lua"):
+        low = rel.lower()
+        if low.endswith(".lua") or low.endswith(".xml"):
             fpath = addon_dir / rel
             if fpath.is_file():
-                lua_files.append(fpath)
+                all_files.append(fpath)
+                if low.endswith(".lua"):
+                    lua_files.append(fpath)
             else:
                 missing_files.append(rel)
 
@@ -101,6 +116,7 @@ def parse_toc(addon_dir: Path) -> AddonSpec:
         saved_variables=tuple(dict.fromkeys(sv)),
         saved_variables_per_char=tuple(dict.fromkeys(sv_char)),
         lua_files=tuple(lua_files),
+        files=tuple(all_files),
         missing_files=tuple(missing_files),
         title=title,
         version=version,
@@ -108,12 +124,12 @@ def parse_toc(addon_dir: Path) -> AddonSpec:
 
 
 def discover_all_addons(addon_root: Path) -> Dict[str, AddonSpec]:
-    """Discover every addon directory containing a matching <Name>.toc file."""
+    """Discover every addon directory containing a matching `.toc` file."""
     specs: Dict[str, AddonSpec] = {}
     if not addon_root.is_dir():
         return specs
     for entry in sorted(addon_root.iterdir(), key=lambda p: p.name):
-        if entry.is_dir() and (entry / f"{entry.name}.toc").is_file():
+        if entry.is_dir() and _find_toc_path(entry) is not None:
             specs[entry.name] = parse_toc(entry)
     return specs
 
