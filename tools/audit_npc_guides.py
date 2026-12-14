@@ -7,7 +7,7 @@ Raw report maps, not the UI's zone remapping. Inventory every NPC, explicitly
 separate areas and unplaced subjects. Exercise observed stationary centres
 through the panel and book for the first spot, Guide for siblings, then
 Aim login and the planner's approach check. Fixed
-continent starts with city overrides, lifts and passages, not an itinerary,
+continent starts with city overrides, docks, transfers and passages, not an itinerary,
 a measure of NPC presence, a faction check or proof of physical arrival.
 Compare like sources. Lost reachable spots, lost 3D evidence and new failures
 require review. A changed centre counts as a changed spot, not a near match.
@@ -98,8 +98,8 @@ end
 WC.Pages.Parse=function(key)
     return {domain='compendium',kind='thing',sub='npc',arg=key:match('^npc:(%d+)$')}
 end
-local starts={[1456]=T.Data.liftLinks[4171].stops[1],[1454]=T.Data.nodes[23],
-              [1458]=T.Data.liftLinks[20649].stops[2]}
+local starts={[1456]=T.Data.transfers[4171].stops[1],[1454]=T.Data.nodes[23],
+              [1458]=T.Data.transfers[20649].stops[2]}
 local function check(e,map,s,role)
     local id=e.npc
     local key="npc:"..id

@@ -323,8 +323,8 @@ def feed_a():
         else:
             unclassified_transports.append({"id": tid_k, "stops": stops})
 
-    # Lifts: total 49 TransportAnimation entries vs wired liftLinks vs classified companion/door/instance/prop
-    lift_links = {int(k) for k in D.liftLinks.keys()} if D.liftLinks else set()
+    # Lifts: total 49 TransportAnimation entries vs wired transfers vs classified companion/door/instance/prop
+    lift_links = {int(k) for k, link in D.transfers.items() if link.kind == "lift"}
     wired_lifts_list = []
     classified_unwired_lifts = []
     unclassified_lifts = []

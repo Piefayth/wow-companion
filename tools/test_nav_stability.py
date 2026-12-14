@@ -276,7 +276,7 @@ def test_m4_plan_determinism_and_bound_reuse():
         local function sig(legs)
             local out = {}
             for i, l in ipairs(legs) do
-                out[i] = table.concat({l.kind, tostring(l.node or l.transport or l.lift or ""),
+                out[i] = table.concat({l.kind, tostring(l.node or l.transport or l.transfer or ""),
                     l.at and ("%.2f"):format(l.at) or "-"}, ":")
             end
             return table.concat(out, "|")
@@ -420,7 +420,7 @@ def test_m6_transports_nstop_zephras_and_tram():
         end
         local function hasLift(legs, lid)
             for _, l in ipairs(legs or {}) do
-                if l.kind == "lift" and l.lift == lid then return true end
+                if l.kind == "lift" and l.transfer == lid then return true end
             end
             return false
         end
@@ -526,7 +526,7 @@ def test_m7_gnomeregan_lift_entrances_and_manifest():
         end
         local function hasLift(legs, lid)
             for _, l in ipairs(legs or {}) do
-                if l.kind == "lift" and l.lift == lid then return true end
+                if l.kind == "lift" and l.transfer == lid then return true end
             end
             return false
         end
@@ -671,7 +671,7 @@ def test_m9_stability_transports_lifts_ghost_and_reload():
 
         -- 4. Multi-modal transit lifecycles: plan -> carried/loading -> disembark -> immediate re-plan & steer
         local function dockPt(tr, k) local d = D.transports[tr].docks[k]; return {c=d.c, x=d.x, y=d.y, z=d.z} end
-        local function liftPt(id, k) local s = D.liftLinks[id].stops[k]; return {c=s.c, x=s.x, y=s.y, z=s.z} end
+        local function liftPt(id, k) local s = D.transfers[id].stops[k]; return {c=s.c, x=s.x, y=s.y, z=s.z} end
         local transits = {
             -- { name, side, fromPt, landPt, goalPt, expectKind }
             { "boat_t292", "Alliance",

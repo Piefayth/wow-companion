@@ -36,7 +36,7 @@ def travel(D, map_id):
     for n, node in sorted(D.nodes.items()):
         if node.c == map_id:
             yield f"n{n}", node.x, node.y, node.z
-    for prefix, links, field in (("t", D.transports, "docks"), ("l", D.liftLinks, "stops"), ("p", D.passages, "stops")):
+    for prefix, links, field in (("t", D.transports, "docks"), ("l", D.transfers, "stops"), ("p", D.passages, "stops")):
         for ident, link in sorted(links.items()):
             for i, stop in sorted((link[field] or {}).items()):
                 if stop.c == map_id:

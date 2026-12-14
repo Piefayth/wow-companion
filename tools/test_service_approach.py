@@ -158,9 +158,9 @@ for i=1,200 do
     test(247,y,253,y,0,false,246,y)
     -- Close enough to walk off the upper edge and back underneath.
     test(145,y,146,y,12,false,143,y)
-    T.Data.liftLinks[1]={seconds=5,stops={{c=1,x=105,y=y,z=0},{c=1,x=105,y=y,z=12}}}
+    T.Data.transfers[1]={kind="lift",seconds=5,stops={{c=1,x=105,y=y,z=0},{c=1,x=105,y=y,z=12}}}
     test(100,y,101,y,0,false,98,y)
-    T.Data.liftLinks[1]=nil
+    T.Data.transfers[1]=nil
         T.Data.passages[1]={stops={{c=1,x=105,y=y,z=0},{c=1,x=110,y=y,z=0}}}
         test(100,y,101,y,0,false,98,y)
         T.Data.passages[1]=nil

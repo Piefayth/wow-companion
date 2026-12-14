@@ -86,12 +86,12 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 			end
 		end
 	end
-	for id, lf in pairs(D.liftLinks or {}) do
+	for id, lf in pairs(D.transfers or {}) do
 		local okSide = not lf.side or lf.side == side or (lf.side == "Both" and (side == "Horde" or side == "Alliance"))
 		if okSide and not (speeds.ghost and lf.tram) then
 			for k, s in ipairs(lf.stops or {}) do
 				local p = place(s, "l" .. id .. "." .. k)
-				p.lift, p.stop, p.name = id, k, s.name
+				p.transfer, p.stop, p.name = id, k, s.name
 				places[#places + 1] = p
 			end
 		end
@@ -119,11 +119,11 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 			return a.stop < b.stop
 		end
 		if a.transport or b.transport then return a.transport ~= nil end
-		if a.lift and b.lift then
-			if a.lift ~= b.lift then return a.lift < b.lift end
+		if a.transfer and b.transfer then
+			if a.transfer ~= b.transfer then return a.transfer < b.transfer end
 			return a.stop < b.stop
 		end
-		if a.lift or b.lift then return a.lift ~= nil end
+		if a.transfer or b.transfer then return a.transfer ~= nil end
 		if a.passage and b.passage then
 			if a.passage ~= b.passage then return a.passage < b.passage end
 			return a.stop < b.stop
@@ -207,7 +207,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 					end
 					local t = math.min(walkEst,
 						f and f.seconds or math.huge, rideEst,
-						a.lift and a.lift == b.lift and D.liftLinks[a.lift].seconds or math.huge,
+						a.transfer and a.transfer == b.transfer and D.transfers[a.transfer].seconds or math.huge,
 						i == 1 and b.jump and ((b.jump.ready or 0) + (b.jump.cast or 10)) or math.huge)
 					if best + t < (h[i] or math.huge) then h[i] = best + t end
 				end
@@ -268,11 +268,11 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 	end
 	local function links(s, i, t)
 		local a = places[i]
-		if not (a.lift or a.passage) then return end
+		if not (a.transfer or a.passage) then return end
 		for j, p in ipairs(places) do
-			if j ~= i and a.lift and p.lift == a.lift then
-				local sec = D.liftLinks[a.lift].seconds
-				reach(j, t + sec, {kind="lift",from=s,lift=a.lift,name=p.name,seconds=sec})
+			if j ~= i and a.transfer and p.transfer == a.transfer then
+				local link = D.transfers[a.transfer]
+				reach(j, t + link.seconds, {kind=link.kind,from=s,transfer=a.transfer,name=p.name,seconds=link.seconds})
 			elseif j ~= i and a.passage and p.passage == a.passage then
 				local sec = math.sqrt((p.x-a.x)^2+(p.y-a.y)^2)/speeds.run
 				reach(j,t+sec,{kind="passage",from=s,seconds=sec})
@@ -288,7 +288,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 		if i == 1 then return "start" end
 		if p.node then return "n" .. p.node end
 		if p.transport then return "t" .. p.transport .. "." .. p.stop end
-		if p.lift then return "l" .. p.lift .. "." .. p.stop end
+		if p.transfer then return p.id end
 		if p.passage then return p.id end
 		if p.jump then return "j" .. p.jumpIndex end
 		if not p.boundary then return inn and "entrance" or "goal" end
@@ -454,7 +454,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 							end
 						end
 						table.insert(legs, 1, { kind = l.kind, to = places[placeOf(j)], node = l.node, name = l.name,
-							hops = l.hops, seconds = l.seconds, transport = l.transport, lift = l.lift, path = l.path, walk = l.walk, wait = l.wait, icon = l.icon })
+							hops = l.hops, seconds = l.seconds, transport = l.transport, transfer = l.transfer, path = l.path, walk = l.walk, wait = l.wait, icon = l.icon })
 						j = l.from
 					end
 					probe = unbounded or firstUnpriced

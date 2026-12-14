@@ -31,6 +31,46 @@ def area(points):
     return abs(np.linalg.det(np.stack((a[1:-1]-a[0], a[2:]-a[0]), axis=1)).sum()) / 2
 
 
+def jump_sweep(T, A, a, b, length, r, basis, origin):
+    """Bound both directions of a controlled jump. Test the lower arc against
+    ground and liquids and reserve headroom above the higher arc."""
+    peak = min(a.z, b.z) + bake.STEP
+    u, v = math.sqrt(peak - a.z), math.sqrt(peak - b.z)
+
+    def foot(x):
+        return peak - (u - (u + v) * min(1, max(0, x / length)))**2
+
+    radius = bake.RADIUS
+    supports = set()
+    for t, kind in zip(T, A):
+        if t[:, 2].max() < min(a.z, b.z):
+            continue
+        face = t.copy()
+        face[:, :2] = (face[:, :2] - origin) @ basis.T
+        part = list(face)
+        for i, (lo, hi) in enumerate(((-radius, length + radius), (-r, r))):
+            part = clip(clip(part, lambda p: p[i] - lo), lambda p: hi - p[i])
+        if not part:
+            continue
+        support = False
+        if kind == bake.A_GROUND and np.linalg.det(face[1:, :2] - face[0, :2]):
+            for x, z in ((0, a.z), (length, b.z)):
+                uv = np.linalg.solve((face[1:, :2] - face[0, :2]).T, [x, 0] - face[0, :2])
+                if min(uv) >= 0 and sum(uv) <= 1 and abs(face[0, 2] + uv @ (face[1:, 2] - face[0, 2]) - z) < .00001:
+                    support = True
+                    supports.add(x)
+        # An inclined floor can rise across the width of the feet. Obstacles
+        # and liquids must clear the entire swept body without this allowance.
+        allowance = r * math.tan(math.radians(bake.SLOPE)) if support else 0
+        # A concave parabola minus an affine face has its minimum at a vertex.
+        # Include both creases where the front or back of the body lands.
+        for edge in (radius, length - radius):
+            for side in (-1, 1):
+                for x, _, z in clip(part, lambda p: side * (p[0] - edge)):
+                    assert z <= min(foot(x-radius), foot(x+radius)) + allowance, ("jump obstructed", face)
+    assert len(supports) == 2, "missing takeoff or landing"
+
+
 def check(link, triangles):
     a, b = link.stops[1], link.stops[2]
     assert a.c == b.c
@@ -49,10 +89,19 @@ def check(link, triangles):
     assert not link.riseFrom or 0 < link.riseFrom < length
     slope = (b.z-a.z)/(length-(link.riseFrom or 0))
     assert abs(slope) <= math.tan(math.radians(bake.SLOPE)), "slope"
+    if link.motion == "leap":
+        assert abs(a.z-b.z) < bake.STEP
     if triangles is None:
         return
-    T, A = triangles(int(a.c), int(tx), int(ty))[:2]
+    geometry = triangles(int(a.c), int(tx), int(ty))
+    T, A = geometry[:2]
+    if link.motion == "leap":
+        liquid = geometry[2]
+        T, A = np.concatenate([T, liquid]), np.r_[A, np.zeros(len(liquid))]
     mask = (T.min(1) <= [*world.max(0), max(a.z,b.z)+bake.HEIGHT+bake.STEP]).all(1) & (T.max(1) >= [*world.min(0), min(a.z,b.z)-bake.STEP]).all(1)
+    if link.motion == "leap":
+        jump_sweep(T[mask], A[mask], a, b, length, r, basis, s)
+        return
     # Subdivide at the crease. Height relative to each plane is affine:
     # its extrema occur at clipped vertices, including vertical obstacles.
     tolerance = bake.STEP/2 if link.riseFrom else bake.CH
@@ -90,12 +139,12 @@ def check(link, triangles):
 
 
 def synthetic():
-    def sweep(faces, rise=0, failure=None):
+    def sweep(faces, rise=0, failure=None, motion=None):
         a = SimpleNamespace(c=1, x=10, y=10, z=0)
         b = SimpleNamespace(c=1, x=14, y=10, z=rise)
-        link = SimpleNamespace(stops={1:a, 2:b}, halfWidth=.5, riseFrom=None)
+        link = SimpleNamespace(stops={1:a, 2:b}, halfWidth=.5, riseFrom=None, motion=motion)
         try:
-            check(link, lambda *_: (np.array(faces), np.full(len(faces), bake.A_GROUND)))
+            check(link, lambda *_: (np.array(faces), np.full(len(faces), bake.A_GROUND), np.empty((0,3,3))))
         except AssertionError as error:
             if not failure or failure not in str(error):
                 raise
@@ -104,6 +153,10 @@ def synthetic():
 
     left = ramp(9, 12, 9, 11, 0, 0)
     right = ramp(12, 15, 9, 11, 0, 0)
+    gap = ramp(9, 11, 9, 11, 0, 0) + ramp(13, 15, 9, 11, 0, 0)
+    sweep(gap, motion="leap")
+    sweep(gap + wall(12, 9, 11, 0, 2), motion="leap", failure="jump obstructed")
+    sweep(left, motion="leap", failure="missing takeoff")
     sweep(left + right)
     sweep(left + right + wall(12, 10.6, 11, 0, 2), failure="blocked")
     sweep(left, failure="missing floor")

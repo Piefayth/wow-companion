@@ -900,7 +900,7 @@ local function within(px, pz, dx, dz)
 	local qx, qz = px - dx * CELLS, pz - dz * CELLS
 	if qx >= -r and qx <= CELLS + r and qz >= -r and qz <= CELLS + r then return qx, qz end
 end
-local function transit(p) return p.node or p.transport or p.lift or p.passage end
+local function transit(p) return p.node or p.transport or p.transfer or p.passage end
 
 local function failedTile(A) return A == "fail" and "unreadable" or A == false and "nowhere" or "unread" end
 
@@ -2816,7 +2816,7 @@ function T.InPassage(at, x, y, link, z, ze, crossing)
 	local d,t = segDist2(x,y,a.x,a.y,b.x,b.y)
 	if d > link.halfWidth^2 then return false end
 	local function floorAt(t)
-		if not link.riseFrom then return a.z end
+		if not link.riseFrom then return a.z + (b.z-a.z)*t end
 		local length = sqrt((b.x-a.x)^2+(b.y-a.y)^2)
 		return a.z+(b.z-a.z)*max(0,t*length-link.riseFrom)/(length-link.riseFrom)
 	end
@@ -3063,7 +3063,7 @@ local function localFloor(J, get, pin, at, tile, candidates, straight)
 	if not inside(w.entryX,w.entryY,w.entryX,w.entryY) then return false end
 	-- Local polygon adjacency alone cannot exclude a floor reached via
 	-- a lift or a surveyed connection across a break in the mesh.
-	for _, links in ipairs({T.Data.liftLinks or {}, T.Data.passages or {}}) do
+	for _, links in ipairs({T.Data.transfers or {}, T.Data.passages or {}}) do
 		for _, link in pairs(links) do
 			for _, stop in ipairs(link.stops) do
 				if stop.c == pin.c and inside(stop.x,stop.y,stop.x,stop.y) then return false end
@@ -3338,7 +3338,7 @@ function T.Approach(places, flights, memo, policy)
 					for j = 3, #places do
 						local q = places[j]
 						if i ~= j and not at[j] and (fl and q.node and fl[q.node] and fl[q.node].seconds
-							or p.transport and p.transport == q.transport or p.lift and p.lift == q.lift
+							or p.transport and p.transport == q.transport or p.transfer and p.transfer == q.transfer
 							or p.passage and p.passage == q.passage) then
 							at[j] = true
 						end
