@@ -548,6 +548,7 @@ PixelUtil = {
 C_CVar = {
 	GetCVar = GetCVar,
 	SetCVar = SetCVar,
+	SetTempCVar = SetCVar,
 	GetCVarBool = GetCVarBool,
 }
 C_Sound = {
@@ -1139,6 +1140,7 @@ class WoWSim:
         addons: Optional[Sequence[str]] = None,
         include_walk: bool = False,
         include_lod_at_boot: bool = False,
+        include_user_modules: bool = False,
         saved_vars: Optional[Dict[str, str]] = None,
         character: str = "Thrall",
         realm: str = "Dreamscythe",
@@ -1162,6 +1164,7 @@ class WoWSim:
         self.ui_scale = ui_scale
         self.hidpi = hidpi
         self._ui_enabled = bool(enable_ui)
+        self._include_user_modules = bool(include_user_modules)
         self.in_hardware_event: bool = False
 
         self.all_specs: Dict[str, AddonSpec] = discover_all_addons(self.addon_root)
@@ -1360,6 +1363,14 @@ class WoWSim:
         g.SIM_ADDON_TABLES[name] = ns
 
         for lua_path in spec.lua_files:
+            # Modules.lua is gitignored player-local agent code that may hook
+            # arbitrary third-party addons outside the simulated boot set.
+            if (
+                not self._include_user_modules
+                and name == "WowCompanion_Agent"
+                and lua_path.name == "Modules.lua"
+            ):
+                continue
             try:
                 self._execute_lua_file(lua_path, name, ns)
             except Exception as exc:

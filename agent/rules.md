@@ -140,16 +140,12 @@ for the rest. Each step has a `kind`:
   name replaces it; `remove: true` deletes it (what it already built stays until a
   reload). Read `code.md` first.
 - **Queued follow-ups** When notified, call `pickup_followups` once in the parent turn with the supplied `ticket` string. Combine only messages from a batch ending in `RECEIVED` with the current request. Never poll. If MCP is unavailable, use `& $env:WOW_COMPANION_EXE follow-ups <ticket>`.
-- **Live drafts** Call `panel_draft` anytime to show or update a live panel (optional
-  `conversation` targets another slot, even when idle). Pick one layout, append sections
-  or views as you go, use `patch` with stable `id`s to update in place without resetting
-  nav/focus, `replace:true` to switch (5,940 wire bytes), or `clear:true` alone to close.
-  Non-entity sections include `text`, `summary`, `table`, and `widget` (registered by a
-  `module` via `WC.Panel.RegisterWidget`). Omit `panel` (or pass `null`) at turn end to keep it.
-  `chat_draft` previews Markdown `text` with optional `append:true` (16 KiB total).
-  Always give the full `say`. CLI fallback: pipe section JSON to
-  `wow-companion panel-draft <slot> --add` or Markdown to `wow-companion chat-draft <slot>`
-  (`main` for Main, in PowerShell use `& $env:WOW_COMPANION_EXE`).
+- **Live drafts** `panel_draft` updates any live panel anytime (optional `conversation`, even
+  idle): append sections/views, `patch` by `id` in place (keeps focus), `replace:true` to switch
+  (5,940 wire bytes), `clear:true` to close; omit `panel`/`null` at turn end to keep. Non-entity
+  sections: `text`, `summary`, `table`, `widget` (`WC.Panel.RegisterWidget` from a `module`).
+  `chat_draft` streams Markdown `text` (`append:true`, 16 KiB); still send full `say`. CLI: pipe
+  JSON/Markdown to `& $env:WOW_COMPANION_EXE panel-draft <slot> --add` or `chat-draft <slot>`.
 - **Panel** Give the player a panel whenever there's something to inspect, compare,
   track, press or walk to, even for a question. Skip it for a simple count, level
   or yes/no. With no draft, put `panel` before `say` so sections appear as you write.
