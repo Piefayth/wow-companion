@@ -511,8 +511,10 @@ do
 		dirty()
 	end
 	function m.SetStatusBarColor(s, r, g, b, a)
-		s.statusBarColor = { r, g, b, a or 1 }
-		s:GetStatusBarTexture():SetVertexColor(r, g, b, a or 1)
+		if not s._sbTex then return end
+		s.statusBarColor = { r or 1, g or 1, b or 1, a or 1 }
+		s._sbTex:SetVertexColor(r or 1, g or 1, b or 1, a or 1)
+		dirty()
 	end
 	function m.SetMinMaxValues(s, lo, hi) s.minVal, s.maxVal = lo, hi dirty() end
 	function m.GetMinMaxValues(s) return s.minVal or 0, s.maxVal or 1 end

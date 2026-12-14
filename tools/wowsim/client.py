@@ -158,78 +158,6 @@ if not tostringall then
 	function tostringall(...) return _ts(select("#", ...), 1, ...) end
 end
 
--- Augment frame metatable with Blizzard methods missing from minimal luagame_ui.lua
-do
-	local mt = getmetatable(UIParent)
-	local m = mt and mt.__index
-	if type(m) == "table" then
-		if not m.RegisterUnitEvent then m.RegisterUnitEvent = m.RegisterEvent end
-		if not m.SetTextScale then m.SetTextScale = function(s, sc) s.textScale = tonumber(sc) or 1 end end
-		if not m.SetScale then m.SetScale = function(s, v) s.scale = v end end
-		if not m.SetIgnoreParentScale then m.SetIgnoreParentScale = function(s, on) s.ignoreParentScale = not not on end end
-		if not m.IsIgnoringParentScale then m.IsIgnoringParentScale = function(s) return s.ignoreParentScale == true end end
-		if not m.GetTextScale then m.GetTextScale = function(s) return s.textScale or 1 end end
-		if not m.SetFormattedText then m.SetFormattedText = function(s, fmt, ...) s:SetText(string.format(fmt, ...)) end end
-		if not m.GetNumChildren then m.GetNumChildren = function(s) return #(s.children or {}) end end
-		if not m.GetNumRegions then m.GetNumRegions = function(s) return 0 end end
-		if not m.HasScript then m.HasScript = function() return true end end
-		if not m.SetHitRectInsets then m.SetHitRectInsets = function(s, l, r, t, b) s.hitInsets = { l or 0, r or 0, t or 0, b or 0 } end end
-		if not m.GetHitRectInsets then m.GetHitRectInsets = function(s) local h = s.hitInsets return h and h[1] or 0, h and h[2] or 0, h and h[3] or 0, h and h[4] or 0 end end
-		if not m.SetTextInsets then m.SetTextInsets = function(s, l, r, t, b) s.textInsets = { l or 0, r or 0, t or 0, b or 0 } end end
-		if not m.SetMovable then m.SetMovable = function(s, on) s.movable = on end end
-		if not m.SetResizable then m.SetResizable = function(s, on) s.resizable = on end end
-		if not m.SetResizeBounds then m.SetResizeBounds = function(s, a, b, c, d) s.resizeBounds = { a, b, c, d } end end
-		if not m.SetClampedToScreen then m.SetClampedToScreen = function(s, on) s.clamped = on end end
-		if not m.EnableMouseWheel then m.EnableMouseWheel = function(s, on) s.mouseWheel = on end end
-		if not m.SetMouseMotionEnabled then m.SetMouseMotionEnabled = function(s, on) s.mouseMotion = on end end
-		if not m.SetMouseClickEnabled then m.SetMouseClickEnabled = function(s, on) s.mouseClick = on end end
-		if not m.IsMouseEnabled then m.IsMouseEnabled = function(s) return s.mouse == true end end
-		if not m.RegisterForDrag then m.RegisterForDrag = function(s, ...) s.dragButtons = { ... } end end
-		if not m.DoesClipChildren then m.DoesClipChildren = function(s) return s.clips == true end end
-		if not m.GetHorizontalScroll then m.GetHorizontalScroll = function(s) return s.hs or 0 end end
-		if not m.SetHorizontalScroll then m.SetHorizontalScroll = function(s, v) s.hs = v end end
-		if not m.GetVerticalScrollRange then m.GetVerticalScrollRange = function(s) return s.range or 0 end end
-		if not m.GetSize then m.GetSize = function(s) return s:GetWidth(), s:GetHeight() end end
-		if not m.GetEffectiveAlpha then m.GetEffectiveAlpha = function(s) return s.alpha or 1 end end
-		if not m.GetLineHeight then m.GetLineHeight = function() return 12 end end
-		if not m.GetNumLines then m.GetNumLines = function(s) local h = s:GetStringHeight() return h > 0 and math.max(1, math.floor(h / 12 + 0.5)) or 0 end end
-		if not m.GetTexture then m.GetTexture = function(s) return s.texture end end
-		if not m.GetNumber then m.GetNumber = function(s) return tonumber(s.text) or 0 end end
-		if not m.Insert then m.Insert = function(s, t) s:SetText(tostring(s.text or "") .. tostring(t or "")) end end
-		if not m.CreateMaskTexture then
-			m.CreateMaskTexture = function(s, n, layer, template, sub)
-				local t = s:CreateTexture(n, layer, template, sub)
-				t.kind = "MaskTexture"
-				return t
-			end
-		end
-		if not m.AddMaskTexture then m.AddMaskTexture = function(s, mask) s.masks = s.masks or {} s.masks[#s.masks + 1] = mask end end
-		if not m.SetDrawLayer then m.SetDrawLayer = function(s, layer, sub) s.drawLayer, s.drawSubLevel = layer, sub or 0 end end
-		if not m.GetDrawLayer then m.GetDrawLayer = function(s) return s.drawLayer or "ARTWORK", s.drawSubLevel or 0 end end
-		if not m.SetTextureSliceMargins then m.SetTextureSliceMargins = function(s, l, t, r, b) s.sliceMargins = { l or 0, t or 0, r or 0, b or 0 } end end
-		if not m.GetMinMaxValues then m.GetMinMaxValues = function(s) return s.minVal or 0, s.maxVal or 1 end end
-		if not m.GetValue then m.GetValue = function(s) return s.value or 0 end end
-		if not m.SetMinMaxValues then m.SetMinMaxValues = function(s, lo, hi) s.minVal, s.maxVal = lo, hi end end
-		if not m.SetValue then m.SetValue = function(s, v) s.value = v end end
-		if not m.SetOrientation then m.SetOrientation = function(s, o) s.orientation = o end end
-		if not m.GetOrientation then m.GetOrientation = function(s) return s.orientation or "HORIZONTAL" end end
-		if not m.SetStatusBarTexture then
-			m.SetStatusBarTexture = function(s, t) s.statusBarTexture = t if type(t) == "string" then s:GetStatusBarTexture():SetTexture(t) end end
-		end
-		if not m.SetStatusBarColor then
-			m.SetStatusBarColor = function(s, r, g, b, a) s.statusBarColor = { r, g, b, a or 1 } end
-		end
-		if not m.GetFontObject then m.GetFontObject = function(s) return type(s.font) == "string" and _G[s.font] or s.font end end
-		if not m.SetFixedFrameLevel then m.SetFixedFrameLevel = function(s, v) s._fixedLevel = not not v end end
-		if not m.HasFixedFrameLevel then m.HasFixedFrameLevel = function(s) return s._fixedLevel == true end end
-		if not m.SetHyperlinksEnabled then m.SetHyperlinksEnabled = function(s, on) s.hyperlinks = on end end
-		if not m.SetFading then m.SetFading = function() end end
-		if not m.SetMaxLines then m.SetMaxLines = function(s, n) s.maxLines = n end end
-		if not m.Clear then m.Clear = function(s) s._messages = {} end end
-		if not m.AddMessage then m.AddMessage = function(s, msg) s._messages = s._messages or {} s._messages[#s._messages + 1] = msg end end
-	end
-end
-
 function _SIM_COMPILE(src, name)
 	local fn, err = loadstring(src, name)
 	return fn, err or ""
@@ -375,8 +303,11 @@ C_UI = {
 		SIM_RELOAD_REQUESTED = true
 	end,
 	GetUIParent = function() return UIParent end,
+	GetWorldFrame = function() return WorldFrame end,
 	DoesAnyDisplayHaveNotch = function() return false end,
 	ShouldUIParentAvoidNotch = function() return false end,
+	GetTopLeftNotchSafeRegion = function() return 0, 0, 0, 0 end,
+	GetTopRightNotchSafeRegion = function() return 0, 0, 0, 0 end,
 }
 function BreakUpLargeNumbers(n)
 	local s = tostring(math.floor(tonumber(n) or 0))
@@ -524,10 +455,28 @@ C_AddOns = {
 		return false
 	end,
 	IsAddOnLoadable = function(name)
-		return C_AddOns.IsAddOnLoaded(name) or (SIM_PY and SIM_PY.has_addon and SIM_PY.has_addon(tostring(name)) == true) or false
+		return C_AddOns.IsAddOnLoaded(name) or (SIM_PY and SIM_PY.addon_exists and SIM_PY.addon_exists(tostring(name)) == true) or false
 	end,
-	DisableAddOn = function() end,
-	EnableAddOn = function() end,
+	DisableAddOn = function(name) SIM_DISABLED_ADDONS = SIM_DISABLED_ADDONS or {}; SIM_DISABLED_ADDONS[tostring(name)] = true end,
+	EnableAddOn = function(name) SIM_DISABLED_ADDONS = SIM_DISABLED_ADDONS or {}; SIM_DISABLED_ADDONS[tostring(name)] = nil end,
+	DisableAllAddOns = function() SIM_DISABLED_ADDONS = SIM_DISABLED_ADDONS or {}; SIM_DISABLED_ADDONS._all = true end,
+	EnableAllAddOns = function() SIM_DISABLED_ADDONS = {} end,
+	ResetAddOns = function() SIM_DISABLED_ADDONS = {} end,
+	ResetDisabledAddOns = function() SIM_DISABLED_ADDONS = {} end,
+	SaveAddOns = function() return true end,
+	GetAddOnName = function(idx) local n = C_AddOns.GetAddOnInfo(idx); return n end,
+	GetAddOnTitle = function(idx) local _, t = C_AddOns.GetAddOnInfo(idx); return t end,
+	GetAddOnNotes = function(idx) local _, _, notes = C_AddOns.GetAddOnInfo(idx); return notes end,
+	GetAddOnDependencies = function(idx) return end,
+	GetAddOnOptionalDependencies = function(idx) return end,
+	GetAddOnInterfaceVersion = function() return 16001 end,
+	GetAddOnSecurity = function() return "INSECURE" end,
+	GetAddOnLocalTable = function(name) return SIM_ADDON_TABLES[tostring(name)] end,
+	DoesAddOnHaveLoadError = function() return false end,
+	IsAddOnDefaultEnabled = function() return true end,
+	IsAddonVersionCheckEnabled = function() return true end,
+	SetAddonVersionCheck = function(on) SIM_ADDON_VER_CHECK = not not on end,
+	GetScriptsDisallowedForBeta = function() return false end,
 }
 LoadAddOn = C_AddOns.LoadAddOn
 IsAddOnLoaded = C_AddOns.IsAddOnLoaded
@@ -541,7 +490,9 @@ EnableAddOn = C_AddOns.EnableAddOn
 C_CVar = {
 	GetCVar = function(k) return SIM_CVARS[k] end,
 	SetCVar = function(k, v) SIM_CVARS[k] = v ~= nil and tostring(v) or nil; return true end,
-	SetTempCVar = function(k, v) SIM_CVARS[k] = v ~= nil and tostring(v) or nil; return true end,
+	SetTempCVar = function(k, v) SIM_TEMP_CVARS = SIM_TEMP_CVARS or {}; SIM_TEMP_CVARS[k] = SIM_CVARS[k]; SIM_CVARS[k] = v ~= nil and tostring(v) or nil; return true end,
+	RemoveTempCVar = function(k) if SIM_TEMP_CVARS and SIM_TEMP_CVARS[k] ~= nil then SIM_CVARS[k] = SIM_TEMP_CVARS[k]; SIM_TEMP_CVARS[k] = nil end end,
+	AreCVarsLoaded = function() return true end,
 	GetCVarBool = function(k)
 		local v = SIM_CVARS[k]
 		if v == nil then return nil end
@@ -555,14 +506,46 @@ C_CVar = {
 	GetCVarBitfield = function() return false end,
 	SetCVarBitfield = function() return true end,
 	RegisterCVar = function(k, v) if SIM_CVARS[k] == nil then SIM_CVARS[k] = v ~= nil and tostring(v) or "" end end,
-	ResetTestCVars = function() end,
+	ResetTestCVars = function() SIM_TEMP_CVARS = {} end,
+}
+C_System = {
+	GetFrameStack = function() return {} end,
 }
 C_Sound = {
 	PlaySound = PlaySound,
 	PlaySoundFile = PlaySoundFile,
 	StopSound = StopSound,
 	IsPlaying = function() return false end,
+	GetSoundScaledVolume = function() return 1.0 end,
+	PlayItemSound = function() return true, 0 end,
+	PlaySoundWithOptions = function() return true, 0 end,
+	PlayVocalErrorSound = function() return true, 0 end,
 }
+function Sound_GameSystem_GetNumOutputDrivers() return 1 end
+function Sound_GameSystem_GetOutputDriverNameByIndex(idx) return "System Default" end
+C_KeyBindings = {
+	GetBindingContextForAction = function() return 1 end,
+	GetCustomBindingType = function() return nil end,
+	ActivateCustomBinding = function(t, b) SIM_CUSTOM_BIND = { t, b } end,
+	DeactivateCustomBinding = function() SIM_CUSTOM_BIND = nil end,
+	GetBindingIndex = function() return nil end,
+}
+do
+	local _emLayouts = { activeLayout = 1, layouts = { { layoutName = "Modern", layoutType = 0, systems = {} } } }
+	local _emAcct = {}
+	local _emOpen = false
+	C_EditMode = {
+		GetLayouts = function() return _emLayouts end,
+		SaveLayouts = function(info) if type(info) == "table" then _emLayouts = info end end,
+		SetActiveLayout = function(idx) _emLayouts.activeLayout = tonumber(idx) or 1 end,
+		GetAccountSettings = function() return _emAcct end,
+		SetAccountSetting = function(k, v) _emAcct[k] = v end,
+		IsValidLayoutName = function(name) return type(name) == "string" and #name > 0 end,
+		ConvertLayoutInfoToString = function() return "" end,
+		ConvertStringToLayoutInfo = function() return { layoutName = "Imported", layoutType = 1, systems = {} } end,
+		OnEditModeExit = function() _emOpen = false end,
+	}
+end
 C_InputInterfaceStyle = {
 	GetCurrentStyle = function() return SIM_MOUSE_MODE and 0 or 1 end,
 	GetCurrentInputInterfaceStyle = function() return SIM_MOUSE_MODE and 0 or 1 end,
@@ -598,6 +581,16 @@ C_Texture = {
 		if SIM_PY and SIM_PY.get_atlas_info then return SIM_PY.get_atlas_info(tostring(name)) end
 		return { width = 32, height = 32, file = 0, leftTexCoord = 0, rightTexCoord = 1, topTexCoord = 0, bottomTexCoord = 1 }
 	end,
+	GetAtlasExists = function(name) return C_Texture.GetAtlasInfo(name) ~= nil end,
+	GetAtlasID = function() return 0 end,
+	GetAtlasElementID = function() return 0 end,
+	GetAtlasElements = function() return {} end,
+	GetFilenameFromFileDataID = function() return "" end,
+	IsTitleIconTextureReady = function() return false end,
+	GetTitleIconTexture = function(_, _, cb) if type(cb) == "function" then cb(false) end end,
+	SetTitleIconTexture = function() return false end,
+	ClearTitleIconTexture = function() return false end,
+	SetURLTexture = function() return false end,
 }
 
 -- Standard Blizzard global frames & fonts
@@ -719,68 +712,133 @@ end
 function CreateSettingsButtonInitializer(name, buttonText, onClick, tooltip, addSearchTags)
 	return { name = name, buttonText = buttonText, onClick = onClick, tooltip = tooltip, addSearchTags = addSearchTags, kind = "Button" }
 end
-Settings = {
-	VarType = { Boolean = "boolean", String = "string", Number = "number" },
-	Default = { True = true, False = false },
-	CommitFlag = { None = 0, ClientRestart = 1, ForceRestart = 2, GxRestart = 4, UpdateWindow = 8, SaveBindings = 16, Revertable = 32, Apply = 64, UIReload = 128 },
-	RegisterCanvasLayoutCategory = function(frame, name)
+do
+	local _categories, _settings, _openCat = {}, {}, nil
+	local function makeCategory(frame, name, parent)
 		local layout = { _inits = {}, AddInitializer = function(self, init) self._inits[#self._inits + 1] = init end }
-		return { frame = frame, name = name, ID = name, _layout = layout }, layout
-	end,
-	RegisterVerticalLayoutCategory = function(name)
-		local layout = { _inits = {}, AddInitializer = function(self, init) self._inits[#self._inits + 1] = init end }
-		return { name = name, ID = name, _layout = layout }, layout
-	end,
-	RegisterAddOnSetting = function(cat, var, key, tbl, vtype, name, default)
-		if tbl and tbl[key] == nil then tbl[key] = default end
-		local s = { category = cat, variable = var, key = key, tbl = tbl, name = name, default = default }
-		function s:SetValueChangedCallback(fn) self._cb = fn end
-		function s:SetCommitFlags(...) self._commitFlags = { ... } end
-		function s:GetValue() return tbl and tbl[key] end
-		function s:SetValue(v)
-			if tbl then tbl[key] = v end
-			if self._cb then self._cb(self, v) end
-		end
-		return s
-	end,
-	RegisterProxySetting = function(cat, var, vtype, name, default, getValue, setValue)
-		local s = { category = cat, variable = var, name = name, default = default, _get = getValue, _set = setValue }
-		function s:SetValueChangedCallback(fn) self._cb = fn end
-		function s:SetCommitFlags(...) self._commitFlags = { ... } end
-		function s:GetValue() return self._get and self._get() or self.default end
-		function s:SetValue(v)
-			if self._set then self._set(v) end
-			if self._cb then self._cb(self, v) end
-		end
-		return s
-	end,
-	CreateControlTextContainer = function()
-		local c = { _opts = {} }
-		function c:Add(val, label, tooltip) self._opts[#self._opts + 1] = { value = val, label = label, tooltip = tooltip } end
-		function c:GetData() return self._opts end
-		return c
-	end,
-	CreateCheckbox = function(cat, setting, tooltip) return { category = cat, setting = setting, tooltip = tooltip } end,
-	CreateDropdown = function(cat, setting, opts, tooltip) return { category = cat, setting = setting, options = opts, tooltip = tooltip } end,
-	CreateSlider = function(cat, setting, opts, tooltip) return { category = cat, setting = setting, options = opts, tooltip = tooltip } end,
-	CreateSliderOptions = function(lo, hi, step)
-		return { minValue = lo, maxValue = hi, steps = step, SetLabelFormatter = function() end }
-	end,
-	RegisterAddOnCategory = function() end,
-	OpenToCategory = function() end,
-}
-MenuUtil = {
-	CreateContextMenu = function(_, gen)
-		local root = {
-			CreateTitle = function() return {} end,
-			CreateButton = function() return {} end,
-			CreateDivider = function() return {} end,
-			CreateCheckbox = function() return {} end,
-			CreateRadio = function() return {} end,
+		local cat = {
+			frame = frame, name = name, ID = name, parent = parent, _layout = layout, _subcategories = {},
+			GetID = function(self) return self.ID end,
+			GetName = function(self) return self.name end,
+			SetOrder = function(self, o) self._order = o end,
+			GetSubcategories = function(self) return self._subcategories end,
 		}
-		if type(gen) == "function" then gen(nil, root) end
-	end,
-}
+		if parent and parent._subcategories then parent._subcategories[#parent._subcategories + 1] = cat end
+		_categories[name] = cat
+		return cat, layout
+	end
+	Settings = {
+		VarType = { Boolean = "boolean", String = "string", Number = "number" },
+		Default = { True = true, False = false },
+		CommitFlag = { None = 0, ClientRestart = 1, ForceRestart = 2, GxRestart = 4, UpdateWindow = 8, SaveBindings = 16, Revertable = 32, Apply = 64, UIReload = 128 },
+		RegisterCanvasLayoutCategory = function(frame, name) return makeCategory(frame, name, nil) end,
+		RegisterCanvasLayoutSubcategory = function(parentCat, frame, name) return makeCategory(frame, name, parentCat) end,
+		RegisterVerticalLayoutCategory = function(name) return makeCategory(nil, name, nil) end,
+		RegisterVerticalLayoutSubcategory = function(parentCat, name) return makeCategory(nil, name, parentCat) end,
+		RegisterAddOnSetting = function(cat, var, key, tbl, vtype, name, default)
+			if tbl and tbl[key] == nil then tbl[key] = default end
+			local s = { category = cat, variable = var, key = key, tbl = tbl, name = name, default = default }
+			function s:SetValueChangedCallback(fn) self._cb = fn end
+			function s:SetCommitFlags(...) self._commitFlags = { ... } end
+			function s:GetValue() return tbl and tbl[key] end
+			function s:SetValue(v)
+				if tbl then tbl[key] = v end
+				if self._cb then self._cb(self, v) end
+			end
+			_settings[var] = s
+			return s
+		end,
+		RegisterProxySetting = function(cat, var, vtype, name, default, getValue, setValue)
+			local s = { category = cat, variable = var, name = name, default = default, _get = getValue, _set = setValue }
+			function s:SetValueChangedCallback(fn) self._cb = fn end
+			function s:SetCommitFlags(...) self._commitFlags = { ... } end
+			function s:GetValue() return self._get and self._get() or self.default end
+			function s:SetValue(v)
+				if self._set then self._set(v) end
+				if self._cb then self._cb(self, v) end
+			end
+			_settings[var] = s
+			return s
+		end,
+		GetCategory = function(id) return _categories[id] end,
+		GetSetting = function(var) return _settings[var] end,
+		GetValue = function(var) local s = _settings[var] return s and s:GetValue() or nil end,
+		SetValue = function(var, v) local s = _settings[var] if s then s:SetValue(v) end end,
+		CreateControlTextContainer = function()
+			local c = { _opts = {} }
+			function c:Add(val, label, tooltip) self._opts[#self._opts + 1] = { value = val, label = label, tooltip = tooltip } end
+			function c:GetData() return self._opts end
+			return c
+		end,
+		CreateCheckbox = function(cat, setting, tooltip) return { category = cat, setting = setting, tooltip = tooltip } end,
+		CreateDropdown = function(cat, setting, opts, tooltip) return { category = cat, setting = setting, options = opts, tooltip = tooltip } end,
+		CreateSlider = function(cat, setting, opts, tooltip) return { category = cat, setting = setting, options = opts, tooltip = tooltip } end,
+		CreateSliderOptions = function(lo, hi, step)
+			return { minValue = lo, maxValue = hi, steps = step, SetLabelFormatter = function(self, ...) self._fmt = { ... } end }
+		end,
+		RegisterAddOnCategory = function(cat) if cat and cat.ID then _categories[cat.ID] = cat end end,
+		OpenToCategory = function(id) _openCat = id end,
+	}
+end
+do
+	local function makeMenuNode()
+		local n = { _children = {} }
+		function n:CreateTitle(t) local c = makeMenuNode(); c.title = t; self._children[#self._children + 1] = c; return c end
+		function n:CreateButton(t, cb, d) local c = makeMenuNode(); c.text, c.cb, c.data = t, cb, d; self._children[#self._children + 1] = c; return c end
+		function n:CreateDivider() local c = makeMenuNode(); c.divider = true; self._children[#self._children + 1] = c; return c end
+		function n:CreateSpacer() local c = makeMenuNode(); c.spacer = true; self._children[#self._children + 1] = c; return c end
+		function n:CreateCheckbox(t, isSel, setSel, d) local c = makeMenuNode(); c.text, c.isSel, c.setSel, c.data = t, isSel, setSel, d; self._children[#self._children + 1] = c; return c end
+		function n:CreateRadio(t, isSel, setSel, d) local c = makeMenuNode(); c.text, c.isSel, c.setSel, c.data = t, isSel, setSel, d; self._children[#self._children + 1] = c; return c end
+		function n:SetTooltip(fn) self._tooltip = fn; return self end
+		function n:SetEnabled(v) self._enabled = v; return self end
+		function n:AddInitializer(fn) self._init = fn; return self end
+		function n:SetScrollMode(h) self._scrollH = h; return self end
+		function n:SetTag(tag) self._tag = tag; return self end
+		return n
+	end
+	MenuUtil = {
+		CreateContextMenu = function(owner, gen)
+			local root = makeMenuNode()
+			if type(gen) == "function" then gen(owner, root) end
+			return root
+		end,
+		CreateRadioMenu = function(owner, isSelected, setSelected, ...)
+			local items = { ... }
+			if type(owner) == "table" and owner.SetupMenu then
+				owner:SetupMenu(function(_, root)
+					for _, entry in ipairs(items) do
+						if type(entry) == "table" then root:CreateRadio(entry[1], isSelected, setSelected, entry[2]) end
+					end
+				end)
+			end
+			return owner
+		end,
+		CreateCheckboxMenu = function(owner, isSelected, setSelected, ...)
+			local items = { ... }
+			if type(owner) == "table" and owner.SetupMenu then
+				owner:SetupMenu(function(_, root)
+					for _, entry in ipairs(items) do
+						if type(entry) == "table" then root:CreateCheckbox(entry[1], isSelected, setSelected, entry[2]) end
+					end
+				end)
+			end
+			return owner
+		end,
+		CreateButtonMenu = function(owner, ...)
+			local items = { ... }
+			if type(owner) == "table" and owner.SetupMenu then
+				owner:SetupMenu(function(_, root)
+					for _, entry in ipairs(items) do
+						if type(entry) == "table" then root:CreateButton(entry[1], entry[2], entry[3]) end
+					end
+				end)
+			end
+			return owner
+		end,
+		HookTooltipScripts = function(elem, fn) if type(elem) == "table" then elem._menuTooltip = fn end end,
+		SetElementText = function(elem, t) if type(elem) == "table" then elem.text = t end end,
+	}
+end
 
 -- Tooltip & standard chat/unit/world stubs (enriched by WorldState in M2)
 GameTooltip.lines = {}
@@ -822,8 +880,21 @@ function UnitSex(u) return 2 end
 function UnitFactionGroup(u) return "Horde", "Horde" end
 function UnitHealth(u) return 4200 end
 function UnitHealthMax(u) return 4200 end
+function UnitHealthPercent(u, includePredicted, curve)
+	local m = UnitHealthMax(u)
+	local p = (m and m > 0) and ((UnitHealth(u) or 0) / m) or 0
+	if type(curve) == "table" and curve.Evaluate then return curve:Evaluate(p) end
+	return p
+end
 function UnitPower(u) return 5400 end
 function UnitPowerMax(u) return 5400 end
+function UnitPowerPercent(u, powerType, unmodified, curve)
+	local m = UnitPowerMax(u, powerType)
+	local p = (m and m > 0) and ((UnitPower(u, powerType) or 0) / m) or 0
+	if type(curve) == "table" and curve.Evaluate then return curve:Evaluate(p) end
+	return p
+end
+function GetGameTime() return 12, 0 end
 function UnitXP(u) return 0 end
 function UnitXPMax(u) return 1 end
 function UnitIsDeadOrGhost(u) return false end
@@ -889,12 +960,17 @@ function HasSendMailItem() return false end
 function GetSendMailItem() return nil end
 function GetSendMailItemLink() return nil end
 function GetSendMailMoney() return 0 end
-C_Mail = {
-	IsCommandPending = function() return false end,
-	CanCheckInbox = function() return true, 0 end,
-	IsCODEnabled = function() return true end,
-	HasInboxMoney = function() return false end,
-}
+do
+	local _mailOpening = false
+	C_Mail = {
+		IsCommandPending = function() return false end,
+		CanCheckInbox = function() return true, 0 end,
+		IsCODEnabled = function() return true end,
+		HasInboxMoney = function() return false end,
+		GetCraftingOrderMailInfo = function() return nil end,
+		SetOpeningAll = function(on) _mailOpening = not not on end,
+	}
+end
 function HasNewMail() return false end
 function CheckInbox() end
 function GetSendMailPrice() return 30 end
@@ -988,58 +1064,269 @@ C_MapExplorationInfo = {
 	GetExploredMapTextures = function() return {} end,
 	GetExploredAreaIDsAtPosition = function() return {} end,
 }
-C_Container = {
-	GetContainerNumSlots = function(b) return b == 0 and 16 or 0 end,
-	GetContainerNumFreeSlots = function(b) return b == 0 and 16 or 0, 0 end,
-	GetContainerItemInfo = function() return nil end,
-	GetContainerItemID = function() return nil end,
-	GetContainerItemLink = function() return nil end,
-	PickupContainerItem = function() end,
-	UseContainerItem = function() end,
-	SplitContainerItem = function() end,
-	GetBagName = function(b) return b == 0 and "Backpack" or nil end,
-	ContainerIDToInventoryID = function(b) return 19 + b end,
+do
+	local _autosortBag, _autosortBank, _sortRTL, _insertLTR = false, false, false, false
+	local _bagFlags, _picked, _lastUsed, _split, _sortedAt, _sortedBankAt = {}, nil, nil, nil, 0, 0
+	C_Container = {
+		GetContainerNumSlots = function(b) return b == 0 and 16 or 0 end,
+		GetContainerNumFreeSlots = function(b) return b == 0 and 16 or 0, 0 end,
+		GetContainerFreeSlots = function(b)
+			local n = C_Container.GetContainerNumSlots(b)
+			local out = {}
+			for i = 1, n do if not C_Container.GetContainerItemInfo(b, i) then out[#out + 1] = i end end
+			return out
+		end,
+		GetContainerItemInfo = function() return nil end,
+		GetContainerItemID = function() return nil end,
+		GetContainerItemLink = function() return nil end,
+		GetContainerItemCooldown = function() return 0, 0, 1 end,
+		GetContainerItemDurability = function() return nil, nil end,
+		GetContainerItemPurchaseInfo = function() return 0, 0, 0, false, false end,
+		HasContainerItem = function(b, s) return C_Container.GetContainerItemInfo(b, s) ~= nil end,
+		IsContainerFiltered = function() return false end,
+		GetItemCooldown = function() return 0, 0, 1 end,
+		PickupContainerItem = function(b, s) _picked = { b, s } end,
+		UseContainerItem = function(b, s) _lastUsed = { b, s } end,
+		SplitContainerItem = function(b, s, q) _split = { b, s, q } end,
+		GetBagName = function(b) return b == 0 and "Backpack" or nil end,
+		ContainerIDToInventoryID = function(b) b = tonumber(b) or 0; if b >= 1 then return 30 + b end return nil end,
+		GetBackpackAutosortDisabled = function() return _autosortBag end,
+		SetBackpackAutosortDisabled = function(on) _autosortBag = not not on end,
+		GetBankAutosortDisabled = function() return _autosortBank end,
+		SetBankAutosortDisabled = function(on) _autosortBank = not not on end,
+		GetSortBagsRightToLeft = function() return _sortRTL end,
+		SetSortBagsRightToLeft = function(on) _sortRTL = not not on end,
+		GetInsertItemsLeftToRight = function() return _insertLTR end,
+		SetInsertItemsLeftToRight = function(on) _insertLTR = not not on end,
+		GetBagSlotFlag = function(b, f) return _bagFlags[tostring(b) .. ":" .. tostring(f)] == true end,
+		SetBagSlotFlag = function(b, f, on) _bagFlags[tostring(b) .. ":" .. tostring(f)] = not not on end,
+		SortBags = function() _sortedAt = GetTime() end,
+		SortBankBags = function() _sortedBankAt = GetTime() end,
+	}
+end
+do
+	local _itemLoadQueue = {}
+	local _ITEM_CLASSES = {
+		[0] = "Consumable", [1] = "Container", [2] = "Weapon", [3] = "Gem", [4] = "Armor",
+		[5] = "Reagent", [6] = "Projectile", [7] = "Trade Goods", [8] = "Item Enhancement",
+		[9] = "Recipe", [10] = "Money", [11] = "Quiver", [12] = "Quest", [13] = "Key",
+		[14] = "Permanent", [15] = "Miscellaneous", [16] = "Glyph", [17] = "Battle Pets",
+		[18] = "WoW Token", [19] = "Profession",
+	}
+	local _ITEM_SUBCLASSES = {
+		[0] = { [0] = "Explosives and Devices", [1] = "Potion", [2] = "Elixir", [3] = "Flask", [4] = "Scroll", [5] = "Food & Drink", [7] = "Bandage", [8] = "Other" },
+		[1] = { [0] = "Bag", [1] = "Soul Bag", [2] = "Herb Bag", [3] = "Enchanting Bag", [4] = "Engineering Bag", [5] = "Gem Bag", [6] = "Mining Bag", [7] = "Leatherworking Bag" },
+		[2] = { [0] = "One-Handed Axes", [1] = "Two-Handed Axes", [2] = "Bows", [3] = "Guns", [4] = "One-Handed Maces", [5] = "Two-Handed Maces", [6] = "Polearms", [7] = "One-Handed Swords", [8] = "Two-Handed Swords", [10] = "Staves", [13] = "Fist Weapons", [14] = "Miscellaneous", [15] = "Daggers", [16] = "Thrown", [18] = "Crossbows", [19] = "Wands", [20] = "Fishing Poles" },
+		[4] = { [0] = "Miscellaneous", [1] = "Cloth", [2] = "Leather", [3] = "Mail", [4] = "Plate", [5] = "Cosmetic", [6] = "Shields", [7] = "Librams", [8] = "Idols", [9] = "Totems" },
+		[7] = { [0] = "Trade Goods", [1] = "Parts", [2] = "Explosives", [3] = "Devices", [4] = "Jewelcrafting", [5] = "Cloth", [6] = "Leather", [7] = "Metal & Stone", [8] = "Cooking", [9] = "Herb", [10] = "Elemental", [11] = "Other", [12] = "Enchanting" },
+		[9] = { [0] = "Book", [1] = "Leatherworking", [2] = "Tailoring", [3] = "Engineering", [4] = "Blacksmithing", [5] = "Cooking", [6] = "Alchemy", [7] = "First Aid", [8] = "Enchanting", [9] = "Fishing" },
+		[15] = { [0] = "Junk", [1] = "Reagent", [2] = "Companion Pets", [3] = "Holiday", [4] = "Other", [5] = "Mount" },
+	}
+	C_Item = {
+		GetItemInfo = GetItemInfo,
+		GetItemInfoInstant = GetItemInfoInstant,
+		GetItemCount = GetItemCount,
+		GetItemClassInfo = function(c) return _ITEM_CLASSES[tonumber(c)] or "" end,
+		GetItemSubClassInfo = function(c, s)
+			local t = _ITEM_SUBCLASSES[tonumber(c)]
+			return (t and t[tonumber(s)]) or ""
+		end,
+		GetItemInventoryTypeByID = function() return 0 end,
+		GetItemInventoryType = function() return 0 end,
+		GetItemQualityColor = function(q)
+			local c = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[tonumber(q) or 1]
+			if c then return c.r, c.g, c.b, c.hex end
+			return 1, 1, 1, "|cffffffff"
+		end,
+		GetItemIconByID = function() return 134400 end,
+		GetItemIcon = function(loc) return 134400 end,
+		GetItemNameByID = function() return nil end,
+		GetItemName = function(loc) return nil end,
+		GetItemQualityByID = function() return 1 end,
+		GetItemQuality = function(loc) return 1 end,
+		GetItemMaxStackSizeByID = function() return 20 end,
+		GetItemMaxStackSize = function() return 20 end,
+		DoesItemExistByID = function(id) return tonumber(id) ~= nil and tonumber(id) > 0 end,
+		DoesItemExist = function(loc) return type(loc) == "table" and loc.IsValid and loc:IsValid() or false end,
+		GetItemID = function(loc) return type(loc) == "table" and loc._itemID or nil end,
+		GetItemLink = function(loc) return type(loc) == "table" and loc._link or nil end,
+		GetItemGUID = function(loc) return type(loc) == "table" and loc._guid or nil end,
+		GetStackCount = function() return 1 end,
+		IsItemLocked = function() return false end,
+		IsBound = function() return false end,
+		IsItemDataCachedByID = function() return false end,
+		IsItemDataCached = function() return true end,
+		RequestLoadItemDataByID = function(id) _itemLoadQueue[#_itemLoadQueue + 1] = id end,
+		RequestLoadItemData = function(loc) _itemLoadQueue[#_itemLoadQueue + 1] = loc end,
+		IsUsableItem = function() return false, false end,
+		IsEquippableItem = function() return false end,
+		IsDressableItemByID = function() return false end,
+		GetDetailedItemLevelInfo = function() return 0, false, 0 end,
+		GetCurrentItemLevel = function() return 0 end,
+		GetItemStats = function() return {} end,
+		GetItemSpell = function() return nil, nil end,
+		GetItemFamily = function() return 0 end,
+		GetItemCooldown = function() return 0, 0, 1 end,
+		GetItemSetInfo = function() return nil end,
+		GetItemUniquenessByID = function() return nil, nil end,
+	}
+	GetItemClassInfo = C_Item.GetItemClassInfo
+	GetItemSubClassInfo = C_Item.GetItemSubClassInfo
+	GetItemQualityColor = C_Item.GetItemQualityColor
+end
+do
+	local _bankDeposited, _bankOpen = 0, false
+	C_Bank = {
+		CanUseBank = function() return false end,
+		CanViewBank = function() return false end,
+		AreAnyBankTypesViewable = function() return false end,
+		CanDepositMoney = function() return false end,
+		CanWithdrawMoney = function() return false end,
+		CanPurchaseBankTab = function() return false end,
+		CloseBankFrame = function() _bankOpen = false end,
+		FetchDepositedMoney = function() return _bankDeposited end,
+		FetchMaxNumBankTabs = function() return 0 end,
+		FetchNumPurchasedBankTabs = function() return 0 end,
+		FetchPurchasedBankTabData = function() return {} end,
+		FetchBankLockedReason = function() return nil end,
+		DoesBankTypeSupportAutoDeposit = function() return false end,
+		DoesBankTypeSupportMoneyTransfer = function() return false end,
+		BankBagTypeAndIDToInvSlot = function(_, id) return 63 + (tonumber(id) or 0) end,
+		AutoDepositItemsIntoBank = function() return false end,
+		DepositMoney = function(_, amt) _bankDeposited = _bankDeposited + (tonumber(amt) or 0) end,
+		WithdrawMoney = function(_, amt) _bankDeposited = math.max(0, _bankDeposited - (tonumber(amt) or 0)) end,
+	}
+end
+C_Loot = {
+	GetLootRollDuration = function() return 60000 end,
+	IsLegacyLootModeEnabled = function() return false end,
 }
-C_Item = {
-	GetItemInfo = GetItemInfo,
-	GetItemInfoInstant = GetItemInfoInstant,
-	GetItemCount = GetItemCount,
-	GetItemIconByID = function() return 134400 end,
-	GetItemNameByID = function() return nil end,
-	GetItemQualityByID = function() return 1 end,
-	DoesItemExistByID = function() return true end,
-	IsItemDataCachedByID = function() return false end,
-	RequestLoadItemDataByID = function() end,
-	IsUsableItem = function() return false, false end,
-	IsEquippableItem = function() return false end,
-}
-C_Spell = {
-	GetSpellInfo = function() return nil end,
-	GetSpellName = function() return nil end,
-	GetSpellTexture = function() return 134400 end,
-	GetSpellCooldown = function() return { startTime = 0, duration = 0, isEnabled = true } end,
-	DoesSpellExist = function() return false end,
-	IsSpellDataCached = function() return true end,
-	RequestLoadSpellData = function() end,
-}
+do
+	local _spellLoadQueue, _spellPicked = {}, nil
+	C_Spell = {
+		GetSpellInfo = function() return nil end,
+		GetSpellName = function() return nil end,
+		GetSpellLink = function() return nil end,
+		GetSpellSubtext = function() return nil end,
+		GetSpellDescription = function() return "" end,
+		GetSpellTexture = function() return 134400 end,
+		GetSpellCooldown = function() return { startTime = 0, duration = 0, isEnabled = true, modRate = 1 } end,
+		GetSpellCooldownDuration = function() return C_DurationUtil.CreateDuration() end,
+		GetSpellCharges = function() return nil end,
+		GetSpellChargeDuration = function() return C_DurationUtil.CreateDuration() end,
+		GetSpellPowerCost = function() return {} end,
+		GetSpellCastCount = function() return 0 end,
+		GetSpellSkillLineAbilityRank = function() return nil end,
+		GetSpellLossOfControlCooldown = function() return 0, 0 end,
+		GetOverrideSpell = function(id) return id end,
+		DoesSpellExist = function() return false end,
+		IsSpellDataCached = function() return true end,
+		RequestLoadSpellData = function(id) _spellLoadQueue[#_spellLoadQueue + 1] = id end,
+		IsSpellUsable = function() return false, false end,
+		IsSpellPassive = function() return false end,
+		IsSpellHarmful = function() return false end,
+		IsSpellHelpful = function() return false end,
+		IsSpellInRange = function() return nil end,
+		IsCurrentSpell = function() return false end,
+		IsAutoRepeatSpell = function() return false end,
+		IsPressHoldReleaseSpell = function() return false end,
+		IsSpellDisabled = function() return false end,
+		SpellHasRange = function() return false end,
+		PickupSpell = function(id) _spellPicked = id end,
+	}
+end
 C_SpellBook = {
 	GetNumSpellBookSkillLines = function() return 0 end,
 	GetSpellBookSkillLineInfo = function() return nil end,
 	GetSpellBookItemInfo = function() return nil end,
 	GetSpellBookItemName = function() return nil end,
+	GetSpellBookItemType = function() return nil, nil end,
+	GetSpellBookItemTexture = function() return nil end,
+	GetSpellBookItemCooldown = function() return { startTime = 0, duration = 0, isEnabled = true, modRate = 1 } end,
+	GetSpellBookItemCharges = function() return nil end,
+	GetSpellBookItemDescription = function() return "" end,
+	GetSpellBookItemLink = function() return nil end,
+	GetSpellBookItemLevelLearned = function() return 0 end,
+	GetSpellBookItemAutoCast = function() return false, false end,
+	GetSpellBookItemCastCount = function() return 0 end,
+	GetSpellBookItemPowerCost = function() return {} end,
+	GetSpellBookItemTradeSkillLink = function() return nil end,
 	IsSpellKnown = function() return false end,
+	IsSpellInSpellBook = function() return false end,
+	IsSpellKnownOrInSpellBook = function() return false end,
+	FindBaseSpellByID = function(id) return id end,
+	FindSpellOverrideByID = function(id) return id end,
+	FindSpellBookSlotForSpell = function() return nil end,
+	GetSkillLineIndexByID = function() return nil end,
+	HasPetSpells = function() return false, nil end,
+	IsSpellBookItemHarmful = function() return false end,
+	IsSpellBookItemHelpful = function() return false end,
+	IsSpellBookItemOffSpec = function() return false end,
+	IsSpellBookItemPassive = function() return false end,
+	IsSpellBookItemUsable = function() return false, false end,
+	SpellBookItemHasRange = function() return false end,
+	IsSpellBookItemInRange = function() return nil end,
+	GetCurrentLevelSpells = function() return {} end,
+	ContainsAnyDisenchantSpell = function() return false end,
 }
-C_QuestLog = {
-	GetNumQuestLogEntries = function() return 0, 0 end,
-	GetInfo = function() return nil end,
-	GetQuestObjectives = function() return {} end,
-	IsQuestFlaggedCompleted = function() return false end,
-	IsOnQuest = function() return false end,
-	GetTitleForQuestID = function() return nil end,
-	GetAllCompletedQuestIDs = function() return {} end,
-	GetSelectedQuest = function() return 0 end,
-	GetLogIndexForQuestID = function() return nil end,
-}
+do
+	local _qSelected, _qWatches, _qWorldWatches, _qAbandon, _qLastLoad = 0, {}, {}, 0, nil
+	C_QuestLog = {
+		GetNumQuestLogEntries = function() return 0, 0 end,
+		GetInfo = function() return nil end,
+		GetQuestObjectives = function() return {} end,
+		IsQuestFlaggedCompleted = function() return false end,
+		IsOnQuest = function() return false end,
+		IsUnitOnQuest = function() return false end,
+		GetTitleForQuestID = function() return nil end,
+		GetAllCompletedQuestIDs = function() return {} end,
+		GetSelectedQuest = function() return _qSelected end,
+		SetSelectedQuest = function(id) _qSelected = tonumber(id) or 0 end,
+		GetLogIndexForQuestID = function() return nil end,
+		GetNumQuestWatches = function() return #_qWatches end,
+		GetQuestIDForQuestWatchIndex = function(i) return _qWatches[i] end,
+		AddQuestWatch = function(id) _qWatches[#_qWatches + 1] = id; return true end,
+		RemoveQuestWatch = function(id) return tDeleteItem(_qWatches, id) > 0 end,
+		GetNumWorldQuestWatches = function() return #_qWorldWatches end,
+		AddWorldQuestWatch = function(id) _qWorldWatches[#_qWorldWatches + 1] = id; return true end,
+		RemoveWorldQuestWatch = function(id) return tDeleteItem(_qWorldWatches, id) > 0 end,
+		GetQuestWatchType = function() return nil end,
+		SortQuestWatches = function() end,
+		GetMaxNumQuests = function() return 40 end,
+		GetMaxNumQuestsCanAccept = function() return 40 end,
+		GetQuestTagInfo = function() return nil end,
+		GetQuestType = function() return 0 end,
+		GetQuestDifficultyLevel = function() return 60 end,
+		GetSuggestedGroupSize = function() return 0 end,
+		GetTimeAllowed = function() return 0, 0 end,
+		IsComplete = function() return false end,
+		IsFailed = function() return false end,
+		IsPushableQuest = function() return false end,
+		IsQuestCalling = function() return false end,
+		IsQuestCriteriaForBounty = function() return false end,
+		IsQuestDisabledForSession = function() return false end,
+		IsQuestReplayable = function() return false end,
+		IsQuestReplayedRecently = function() return false end,
+		IsQuestTask = function() return false end,
+		IsQuestTrivial = function() return false end,
+		IsRepeatableQuest = function() return false end,
+		IsWorldQuest = function() return false end,
+		ReadyForTurnIn = function() return false end,
+		ShouldDisplayTimeRemaining = function() return false end,
+		SetAbandonQuest = function() _qAbandon = _qSelected end,
+		AbandonQuest = function() _qAbandon = 0 end,
+		CanAbandonQuest = function() return false end,
+		GetAbandonQuest = function() return _qAbandon end,
+		GetBountiesForMapID = function() return {} end,
+		GetNextWaypoint = function() return nil, nil, nil end,
+		GetNextWaypointForMap = function() return nil, nil end,
+		GetQuestsOnMap = function() return {} end,
+		RequestLoadQuestByID = function(id) _qLastLoad = id end,
+		GetQuestAdditionalHighlights = function() return 0, false, false, false, false end,
+		GetHeaderIndexForQuest = function() return nil end,
+		GetQuestTimers = function() return nil end,
+	}
+end
 C_AuctionHouse = {
 	GetNumReplicateItems = function() return 0 end,
 	GetReplicateItemInfo = function() return nil end,
@@ -1070,17 +1357,83 @@ C_AuctionHouse = {
 	CanCancelAuction = function() return true end,
 	GetCancelCost = function() return 0 end,
 }
-C_CurrencyInfo = {
-	GetCurrencyListSize = function() return 0 end,
-	GetCurrencyListInfo = function() return nil end,
-	GetCurrencyInfo = function() return nil end,
-	GetCoinTextureString = GetCoinTextureString,
-}
+do
+	local _currFilter, _currExp, _currBp, _currUnused = 0, nil, nil, nil
+	C_CurrencyInfo = {
+		GetCurrencyListSize = function() return 0 end,
+		GetCurrencyListInfo = function() return nil end,
+		GetCurrencyInfo = function() return nil end,
+		GetBasicCurrencyInfo = function() return nil end,
+		GetBackpackCurrencyInfo = function() return nil end,
+		GetCurrencyLink = function() return nil end,
+		GetCurrencyIDFromLink = function() return 0 end,
+		GetCurrencyInfoFromLink = function() return nil end,
+		GetCurrencyDescription = function() return "" end,
+		GetCoinIcon = function() return 133784 end,
+		GetCoinText = function(c) return tostring(c or 0) .. "c" end,
+		GetCoinTextureString = GetCoinTextureString,
+		ExpandCurrencyList = function(i, on) _currExp = { i, on } end,
+		SetCurrencyBackpack = function(i, on) _currBp = { i, on } end,
+		SetCurrencyUnused = function(i, on) _currUnused = { i, on } end,
+		DoesWarModeBonusApply = function() return false end,
+		GetCurrencyFilter = function() return _currFilter end,
+		SetCurrencyFilter = function(f) _currFilter = tonumber(f) or 0 end,
+		GetWarModeRewardBonus = function() return 0 end,
+	}
+end
 C_TooltipInfo = {
 	GetHyperlink = function() return nil end,
 	GetItemByID = function() return nil end,
 	GetBagItem = function() return nil end,
 	GetInventoryItem = function() return nil end,
+	GetUnit = function() return nil end,
+	GetSpellByID = function() return nil end,
+	GetAction = function() return nil end,
+	GetOwnedItemByID = function() return nil end,
+	GetMerchantItem = function() return nil end,
+	GetBuybackItem = function() return nil end,
+	GetInboxItem = function() return nil end,
+	GetSendMailItem = function() return nil end,
+	GetQuestItem = function() return nil end,
+	GetQuestLogItem = function() return nil end,
+	GetCurrencyByID = function() return nil end,
+	GetCurrencyToken = function() return nil end,
+	GetUnitBuff = function() return nil end,
+	GetUnitDebuff = function() return nil end,
+	GetUnitAura = function() return nil end,
+	GetUnitBuffByAuraInstanceID = function() return nil end,
+	GetUnitDebuffByAuraInstanceID = function() return nil end,
+	GetSpellBookItem = function() return nil end,
+	GetAchievementByID = function() return nil end,
+	GetToyByItemID = function() return nil end,
+	GetMountBySpellID = function() return nil end,
+	GetEquipmentSet = function() return nil end,
+	GetGuildBankItem = function() return nil end,
+	GetTradeTargetItem = function() return nil end,
+	GetTradePlayerItem = function() return nil end,
+	GetLootItem = function() return nil end,
+	GetLootRollItem = function() return nil end,
+	GetRecipeResultItem = function() return nil end,
+	GetRecipeReagentItem = function() return nil end,
+}
+C_XMLUtil = {
+	GetTemplateInfo = function(name)
+		if SIM_PY and SIM_PY.get_xml_template_info then return SIM_PY.get_xml_template_info(tostring(name or "")) end
+		return nil
+	end,
+	GetTemplates = function()
+		if SIM_PY and SIM_PY.list_xml_templates then return SIM_PY.list_xml_templates() end
+		return {}
+	end,
+}
+C_MerchantFrame = {
+	GetNumJunkItems = function() return 0 end,
+	IsSellAllJunkEnabled = function() return false end,
+	SellAllJunkItems = function() return false end,
+	GetBuybackItemID = function() return nil end,
+	GetItemInfo = function() return nil end,
+	GetMerchantCurrencies = function() return {} end,
+	IsMerchantItemRefundable = function() return false end,
 }
 C_GossipInfo = {
 	GetOptions = function() return {} end,
@@ -1140,20 +1493,91 @@ C_DateAndTime = {
 	end,
 	GetServerTimeLocal = function() return GetServerTime() end,
 }
-C_UnitAuras = {
-	GetBuffDataByIndex = function() return nil end,
-	GetDebuffDataByIndex = function() return nil end,
-	GetAuraDataByIndex = function() return nil end,
-	GetPlayerAuraBySpellID = function() return nil end,
-}
-C_ChatInfo = {
-	RegisterAddonMessagePrefix = function() return true end,
-	SendAddonMessage = function() return true end,
-}
-C_Reputation = {
-	GetNumFactions = function() return 0 end,
-	GetFactionDataByIndex = function() return nil end,
-}
+do
+	local _blocked, _privateAnchors, _nextAnchorID, _lastCancelled, _warnAnchor = {}, {}, 1, nil, nil
+	C_UnitAuras = {
+		GetBuffDataByIndex = function() return nil end,
+		GetDebuffDataByIndex = function() return nil end,
+		GetAuraDataByIndex = function() return nil end,
+		GetAuraDataBySlot = function() return nil end,
+		GetAuraDataByAuraInstanceID = function() return nil end,
+		GetAuraDataBySpellName = function() return nil end,
+		GetPlayerAuraBySpellID = function() return nil end,
+		GetUnitAuraBySpellID = function() return nil end,
+		GetUnitAuras = function() return {} end,
+		GetUnitAuraInstanceIDs = function() return {} end,
+		GetAuraSlots = function() return nil end,
+		GetCooldownAuraBySpellID = function() return nil end,
+		GetAuraDuration = function() return C_DurationUtil.CreateDuration() end,
+		GetAuraBaseDuration = function() return 0 end,
+		GetAuraCasterGUID = function() return nil end,
+		GetAuraApplicationDisplayCount = function() return "" end,
+		GetAuraDispelTypeColor = function() return CreateColor(1, 1, 1, 1) end,
+		DoesAuraHaveExpirationTime = function() return false end,
+		IsAuraFilteredOutByInstanceID = function() return false end,
+		AuraIsBigDefensive = function() return false end,
+		AuraIsPrivate = function() return false end,
+		CancelAuraByInstanceID = function(id) _lastCancelled = id end,
+		AddPrivateAuraAnchor = function(args) local id = _nextAnchorID; _nextAnchorID = id + 1; _privateAnchors[id] = args; return id end,
+		RemovePrivateAuraAnchor = function(id) _privateAnchors[id] = nil end,
+		SetPrivateWarningTextAnchor = function(a) _warnAnchor = a end,
+		AddBlockedAura = function(id) _blocked[id] = true end,
+		ClearBlockedAuras = function() _blocked = {} end,
+		WantsAlteredForm = function() return false end,
+	}
+end
+do
+	local _prefixes = {}
+	C_ChatInfo = {
+		RegisterAddonMessagePrefix = function(p) _prefixes[tostring(p)] = true; return true end,
+		IsAddonMessagePrefixRegistered = function(p) return _prefixes[tostring(p)] == true end,
+		GetRegisteredAddonMessagePrefixes = function() return table.keys(_prefixes) end,
+		SendAddonMessage = function() return true end,
+		SendAddonMessageLogged = function() return true end,
+		GetGeneralChannelID = function() return 1 end,
+		GetGeneralChannelLocalID = function() return 1 end,
+		GetChannelShortcut = function(i) return tostring(i or "") end,
+		GetChannelShortcutForChannelID = function(i) return tostring(i or "") end,
+		GetChannelInfoFromIdentifier = function() return nil end,
+		GetChannelRuleset = function() return 0 end,
+		GetChannelRulesetForChannelID = function() return 0 end,
+		GetChatTypeName = function(t) return tostring(t or "") end,
+		GetColorForChatType = function() return CreateColor(1, 1, 1, 1) end,
+		GetNumActiveChannels = function() return 0 end,
+		GetNumReservedChatWindows = function() return 3 end,
+		IsValidChatLine = function() return false end,
+		InChatMessagingLockdown = function() return false end,
+		AreOutgoingAddonChatMessagesRestricted = function() return false end,
+		CanPlayerSpeakLanguage = function() return true end,
+		ReplaceIconAndGroupExpressions = function(s) return tostring(s or "") end,
+		UncensorChatLine = function() end,
+		IsChatLineCensored = function() return false end,
+	}
+end
+do
+	local _repSel, _repWatch, _repExp, _repCol, _repAll = 0, 0, nil, nil, false
+	C_Reputation = {
+		GetNumFactions = function() return 0 end,
+		GetFactionDataByIndex = function() return nil end,
+		GetFactionDataByID = function() return nil end,
+		GetWatchedFactionData = function() return nil end,
+		GetGuildFactionData = function() return nil end,
+		GetSelectedFaction = function() return _repSel end,
+		SetSelectedFaction = function(i) _repSel = tonumber(i) or 0 end,
+		SetWatchedFactionByID = function(id) _repWatch = tonumber(id) or 0 end,
+		SetWatchedFactionByIndex = function(i) _repWatch = tonumber(i) or 0 end,
+		IsFactionParagon = function() return false end,
+		IsMajorFaction = function() return false end,
+		IsAccountWideReputation = function() return false end,
+		IsFactionActive = function() return true end,
+		ExpandFactionHeader = function(i) _repExp = i end,
+		CollapseFactionHeader = function(i) _repCol = i end,
+		ExpandAllFactionHeaders = function() _repAll = true end,
+		CollapseAllFactionHeaders = function() _repAll = false end,
+		GetReputationSortType = function() return 0 end,
+		AreLegacyReputationsShown = function() return false end,
+	}
+end
 C_TradeSkillUI = {
 	IsTradeSkillReady = function() return false end,
 	GetAllRecipeIDs = function() return {} end,
@@ -1327,10 +1751,138 @@ C_BattleNet = C_BattleNet or {
 	GetAccountInfoByGUID = function() return nil end,
 	GetGameAccountInfoByGUID = function() return nil end,
 }
-C_CombatLog = C_CombatLog or {
-	GetCurrentEventInfo = function() return nil end,
-	DoesObjectMatchFilter = function() return false end,
+do
+	local _clRet, _clLim, _clFilt, _clApplied, _clCleared, _clRefilt = 300, 300, true, false, false, false
+	C_CombatLog = C_CombatLog or {
+		GetCurrentEventInfo = function() return nil end,
+		DoesObjectMatchFilter = function() return false end,
+		ApplyFilterSettings = function() _clApplied = true end,
+		AreFilteredEventsEnabled = function() return _clFilt end,
+		SetFilteredEventsEnabled = function(on) _clFilt = not not on end,
+		ClearEntries = function() _clCleared = true end,
+		GetEntryRetentionTime = function() return _clRet end,
+		SetEntryRetentionTime = function(t) _clRet = tonumber(t) or 300 end,
+		GetMessageLimit = function() return _clLim end,
+		SetMessageLimit = function(n) _clLim = tonumber(n) or 300 end,
+		IsCombatLogRestricted = function() return false end,
+		RefilterEntries = function() _clRefilt = true end,
+	}
+end
+do
+	local _macroLast, _macroCb = nil, nil
+	C_Macro = C_Macro or {
+		GetMacroName = function() return nil end,
+		GetSelectedMacroIcon = function() return nil end,
+		RunMacroText = function(text) _macroLast = text end,
+		SetMacroExecuteLineCallback = function(cb) _macroCb = cb end,
+	}
+end
+do
+	local _eqIgnored, _eqSets, _eqSpec = {}, {}, nil
+	C_EquipmentSet = C_EquipmentSet or {
+		GetEquipmentSetIDs = function() return {} end,
+		GetNumEquipmentSets = function() return 0 end,
+		CanUseEquipmentSets = function() return true end,
+		GetEquipmentSetID = function() return nil end,
+		GetEquipmentSetInfo = function() return nil end,
+		GetItemIDs = function() return {} end,
+		GetItemLocations = function() return {} end,
+		GetIgnoredSlots = function() return _eqIgnored end,
+		IsSlotIgnoredForSave = function(s) return _eqIgnored[s] == true end,
+		IgnoreSlotForSave = function(s) _eqIgnored[s] = true end,
+		UnignoreSlotForSave = function(s) _eqIgnored[s] = nil end,
+		ClearIgnoredSlotsForSave = function() _eqIgnored = {} end,
+		CreateEquipmentSet = function(name, icon) _eqSets[name] = { name = name, icon = icon } end,
+		DeleteEquipmentSet = function(id) _eqSets[id] = nil end,
+		ModifyEquipmentSet = function(id, name, icon) _eqSets[id] = { name = name, icon = icon } end,
+		SaveEquipmentSet = function(id, icon) _eqSets[id] = { icon = icon } end,
+		UseEquipmentSet = function() return false end,
+		AssignSpecToEquipmentSet = function(id, spec) _eqSpec = { id, spec } end,
+		GetEquipmentSetAssignedSpec = function() return nil end,
+		GetEquipmentSetForSpec = function() return nil end,
+		EquipmentSetContainsLockedItems = function() return false end,
+	}
+end
+-- Additional Forever 1.60.1 C++ namespaces required by full-suite & skinner addons
+C_WowTokenPublic = C_WowTokenPublic or {
+	GetCurrentMarketPrice = function() return nil, 0 end,
+	UpdateMarketPrice = function() return false end,
+	GetCommerceSystemStatus = function() return false, 0, 0 end,
 }
+C_GuildInfo = C_GuildInfo or {
+	GuildRoster = function() return false end,
+	CanEditOfficerNote = function() return false end,
+	CanSpeakInGuildChat = function() return false end,
+	GetGuildRankOrder = function() return 0 end,
+	IsGuildOfficer = function() return false end,
+	GetGuildNewsInfo = function() return nil end,
+}
+C_Club = C_Club or {
+	GetSubscribedClubs = function() return {} end,
+	GetGuildClubId = function() return nil end,
+	GetClubInfo = function() return nil end,
+	GetStreams = function() return {} end,
+	GetStreamInfo = function() return nil end,
+	IsEnabled = function() return false end,
+}
+do
+	local _ctUnit = "player"
+	C_CombatText = C_CombatText or {
+		GetActiveUnit = function() return _ctUnit end,
+		GetCurrentEventInfo = function() return nil end,
+		SetActiveUnit = function(u) _ctUnit = tostring(u or "player") end,
+	}
+end
+C_ChatBubbles = C_ChatBubbles or {
+	GetAllChatBubbles = function() return {} end,
+}
+C_LootHistory = C_LootHistory or {
+	GetAllEncounterInfos = function() return {} end,
+	GetNumItems = function() return 0 end,
+}
+C_MythicPlus = C_MythicPlus or {
+	GetCurrentSeason = function() return 0 end,
+	GetOwnedKeystoneChallengeMapID = function() return nil end,
+	GetOwnedKeystoneLevel = function() return nil end,
+	GetSeasonBestForMap = function() return nil, nil end,
+	IsMythicPlusActive = function() return false end,
+	RequestMapInfo = function() return false end,
+}
+C_Heirloom = C_Heirloom or {
+	GetNumHeirlooms = function() return 0 end,
+	GetNumKnownHeirlooms = function() return 0 end,
+	IsItemHeirloom = function() return false end,
+	PlayerHasHeirloom = function() return false end,
+}
+C_LFGList = C_LFGList or {
+	HasActiveEntryInfo = function() return false end,
+	GetActiveEntryInfo = function() return nil end,
+	GetApplications = function() return {} end,
+	GetNumApplications = function() return 0, 0 end,
+	GetSearchResultInfo = function() return nil end,
+	HasSearchResultInfo = function() return false end,
+	GetAvailableActivityGroups = function() return {} end,
+}
+C_ToyBox = C_ToyBox or { GetNumToys = function() return 0 end, GetNumLearnedDisplayedToys = function() return 0 end, GetToyInfo = function() return nil end }
+C_TransmogCollection = C_TransmogCollection or { GetAppearanceSourceInfo = function() return nil end, PlayerHasTransmog = function() return false end }
+C_Calendar = C_Calendar or { GetNumPendingInvites = function() return 0 end, OpenCalendar = function() return false end }
+C_VoiceChat = C_VoiceChat or { IsLoggedIn = function() return false end, GetActiveChannelID = function() return nil end, GetProcesses = function() return {} end }
+C_AchievementInfo = C_AchievementInfo or { IsValidAchievement = function() return false end }
+C_EncounterJournal = C_EncounterJournal or { GetLootInfoByIndex = function() return nil end }
+C_MajorFactions = C_MajorFactions or { GetMajorFactionIDs = function() return {} end, GetMajorFactionData = function() return nil end }
+C_Garrison = C_Garrison or { HasGarrison = function() return false end, GetLandingPageGarrisonType = function() return 0 end }
+C_DelvesUI = C_DelvesUI or { HasActiveDelve = function() return false end }
+C_SocialRestrictions = C_SocialRestrictions or { IsMuted = function() return false end, IsSilenced = function() return false end, IsSquelched = function() return false end, IsChatDisabled = function() return false end }
+C_FriendList = C_FriendList or { GetNumFriends = function() return 0 end, GetNumOnlineFriends = function() return 0 end, GetFriendInfoByIndex = function() return nil end, ShowFriends = function() return false end }
+C_LossOfControl = C_LossOfControl or { GetActiveLossOfControlDataCount = function() return 0 end, GetActiveLossOfControlData = function() return nil end }
+C_CooldownViewer = C_CooldownViewer or { GetCooldownViewerCategorySet = function() return {} end, GetCooldownViewerCooldownInfo = function() return nil end, IsCooldownViewerAvailable = function() return false end }
+C_DamageMeter = C_DamageMeter or { IsDamageMeterAvailable = function() return false end, GetAvailableCombatSessions = function() return {} end }
+C_SpellActivationOverlay = C_SpellActivationOverlay or { IsSpellOverlayed = function() return false end }
+C_QuestSession = C_QuestSession or { HasJoined = function() return false end, Exists = function() return false end }
+C_WeeklyRewards = C_WeeklyRewards or { HasAvailableRewards = function() return false end, GetActivities = function() return {} end }
+C_SocialQueue = C_SocialQueue or { GetAllGroups = function() return {} end }
+C_BlackMarket = C_BlackMarket or { GetNumItems = function() return 0 end }
+C_SkillInfo = C_SkillInfo or { GetSkillLineInfo = function() return nil end }
 C_PetBattles = C_PetBattles or { IsInBattle = function() return false end }
 C_StorePublic = C_StorePublic or { IsEnabled = function() return false end, IsDisabledByParentalControls = function() return false end }
 C_PaperDollInfo = C_PaperDollInfo or {
@@ -1351,10 +1903,6 @@ C_PvP = C_PvP or {
 }
 C_StringUtil = C_StringUtil or {
 	TruncateWhenZero = function(v) return (v == 0 or v == nil) and "" or tostring(v) end,
-}
-C_EquipmentSet = C_EquipmentSet or {
-	GetEquipmentSetIDs = function() return {} end,
-	GetNumEquipmentSets = function() return 0 end,
 }
 C_MountJournal = C_MountJournal or {
 	GetMountIDs = function() return {} end,
@@ -1581,6 +2129,33 @@ class WoWSim:
                     run_onload=not self._defer_xml_onload,
                 )
 
+        def get_xml_template_info(name: str) -> Any:
+            elem = self._xml_templates.get(name)
+            if elem is None:
+                entry = self._xml_intrinsics.get(name)
+                if entry is not None:
+                    elem = entry[1]
+            if elem is None:
+                return None
+            tag = elem.tag.split("}", 1)[-1]
+            w = float(elem.attrib.get("width", 0) or 0)
+            h = float(elem.attrib.get("height", 0) or 0)
+            for child in elem:
+                if child.tag.split("}", 1)[-1] == "Size":
+                    w = float(child.attrib.get("x", w) or w)
+                    h = float(child.attrib.get("y", h) or h)
+            return self.lua.table_from({
+                "type": tag,
+                "width": w,
+                "height": h,
+                "inherits": elem.attrib.get("inherits", ""),
+                "numPoints": 0,
+            })
+
+        def list_xml_templates() -> Any:
+            names = sorted(set(self._xml_templates.keys()) | set(self._xml_intrinsics.keys()))
+            return self.lua.table_from(names)
+
         api: Dict[str, Any] = {
             "load_addon": load_addon,
             "addon_exists": addon_exists,
@@ -1592,6 +2167,8 @@ class WoWSim:
             "apply_xml_template": apply_xml_template,
             "resolve_xml_intrinsic": resolve_xml_intrinsic,
             "apply_xml_intrinsic": apply_xml_intrinsic,
+            "get_xml_template_info": get_xml_template_info,
+            "list_xml_templates": list_xml_templates,
             "register_state_driver": None,
             "unregister_state_driver": None,
             "check_hw_event": None,

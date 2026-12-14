@@ -142,9 +142,18 @@ local OBJECT_PARENTS = {
 	Model = "Frame",
 	PlayerModel = "Model",
 	DressUpModel = "PlayerModel",
+	CinematicModel = "PlayerModel",
+	TabardModel = "PlayerModel",
+	ModelScene = "Frame",
 	MessageFrame = "Frame",
 	ScrollingMessageFrame = "Frame",
 	SimpleHTML = "Frame",
+	ColorSelect = "Frame",
+	AuraContainer = "Frame",
+	Minimap = "Frame",
+	MovieFrame = "Frame",
+	Browser = "Frame",
+	OffScreenFrame = "Frame",
 	Texture = "Region",
 	Line = "Texture",
 	MaskTexture = "Texture",
@@ -191,9 +200,39 @@ local methods = {
 	IsForbidden = function(s) return s.forbidden == true end,
 	SetForbidden = function(s) s.forbidden = true end,
 	GetName = function(s) return s.name end,
+	GetDebugName = function(s) return s.name or (s.parentKey and ((s.parent and s.parent.GetDebugName and s.parent:GetDebugName() or "") .. "." .. s.parentKey)) or tostring(s) end,
+	GetParentKey = function(s) return s.parentKey end,
+	SetParentKey = function(s, k)
+		if s.parent and s.parentKey and s.parent[s.parentKey] == s then s.parent[s.parentKey] = nil end
+		s.parentKey = k
+		if s.parent and k then s.parent[k] = s end
+	end,
+	ClearParentKey = function(s)
+		if s.parent and s.parentKey and s.parent[s.parentKey] == s then s.parent[s.parentKey] = nil end
+		s.parentKey = nil
+	end,
+	IsObjectLoaded = function() return true end,
+	SetToDefaults = function(s) s.alpha, s.scale, s.shown = 1, 1, true end,
+	GetObjectTable = function(s) return s end,
+	HasSecretValues = function() return false end,
+	IsPreventingSecretValues = function() return false end,
+	AddAccessRestrictions = function(s, r) s._accessRestrictions = r end,
+	GetAccessRestrictions = function(s) return s._accessRestrictions or 0 end,
+	HasAnyAccessRestrictions = function(s) return (s._accessRestrictions or 0) ~= 0 end,
+	HasAccessConstraints = function(s) return (s._accessRestrictions or 0) ~= 0 end,
+	CanBeAccessedInContext = function() return true end,
+	AddForbiddenAspects = function(s, a) s._forbiddenAspects = a end,
+	GetForbiddenAspects = function(s) return s._forbiddenAspects or 0 end,
+	GetInheritableForbiddenAspects = function(s) return s._forbiddenAspects or 0 end,
+	HasAnyForbiddenAspects = function(s) return (s._forbiddenAspects or 0) ~= 0 end,
+	AddSecretAspect = function(s, a) s._secretAspects = s._secretAspects or {}; s._secretAspects[a] = true end,
+	HasSecretAspect = function(s, a) return s._secretAspects ~= nil and s._secretAspects[a] == true end,
+	HasAnySecretAspect = function(s) return s._secretAspects ~= nil and next(s._secretAspects) ~= nil end,
 	GetParent = function(s) return s.parent end,
 	GetChildren = function(s) return unpack(s.children or {}) end,
-	GetRegions = function() end,
+	GetNumChildren = function(s) return #(s.children or {}) end,
+	GetRegions = function(s) return unpack(s.regions or {}) end,
+	GetNumRegions = function(s) return #(s.regions or {}) end,
 	SetParent = function(s, p)
 		validParent(s, p)
 		if s.parent == p then return end
@@ -209,6 +248,7 @@ local methods = {
 		visibility(s, was)
 	end,
 	GetWidth = function(s) return s.w end, GetHeight = function(s) return s.h end,
+	GetSize = function(s) return s:GetWidth(), s:GetHeight() end,
 	SetWidth = function(s, w) checkProtected(s, "SetWidth") s.w = w end,
 	SetHeight = function(s, h) checkProtected(s, "SetHeight") s.h = h end,
 	SetSize = function(s, w, h) checkProtected(s, "SetSize") s.w, s.h = w, h end,
@@ -216,11 +256,46 @@ local methods = {
 	GetRight = function(s) return s.left + s.w end, GetBottom = function(s) return s.top - s.h end,
 	GetCenter = function(s) return s.left + s.w / 2, s.top - s.h / 2 end,
 	GetRect = function(s) return s.left, s.top - s.h, s.w, s.h end,
+	GetScaledRect = function(s)
+		local sc = s:GetEffectiveScale()
+		return s.left * sc, (s.top - s.h) * sc, s.w * sc, s.h * sc
+	end,
+	GetBoundsRect = function(s) return s:GetRect() end,
+	ResizeToBoundsRect = function(s) return s:GetRect() end,
+	IsRectValid = function(s) return (s.w or 0) > 0 and (s.h or 0) > 0 end,
+	Intersects = function(s, o)
+		if type(o) ~= "table" then return false end
+		local l1, b1, w1, h1 = s:GetRect()
+		local l2, b2, w2, h2 = o:GetRect()
+		return l1 < l2 + w2 and l1 + w1 > l2 and b1 < b2 + h2 and b1 + h1 > b2
+	end,
 	GetScale = function(s) return s.scale or 1 end, SetScale = function(s, v) checkProtected(s, "SetScale") s.scale = v end,
-	GetEffectiveScale = function(s) return s.scale or 1 end,
+	SetIgnoreParentScale = function(s, on) s.ignoreParentScale = not not on end,
+	IsIgnoringParentScale = function(s) return s.ignoreParentScale == true end,
+	GetEffectiveScale = function(s)
+		local sc = s.scale or 1
+		if s.ignoreParentScale then return sc end
+		local p = s.parent
+		while p do
+			sc = sc * (p.scale or 1)
+			if p.ignoreParentScale then break end
+			p = p.parent
+		end
+		return sc
+	end,
 	GetFrameLevel = function(s) return s.level or (s.parent and s.parent:GetFrameLevel()+1) or 1 end,
 	SetFrameLevel = function(s,level) s.level=level end,
+	GetRaisedFrameLevel = function(s) return s:GetFrameLevel() + 1 end,
+	GetHighestFrameLevel = function(s)
+		local hi = s:GetFrameLevel()
+		for _, c in ipairs(s.children or {}) do hi = math.max(hi, c:GetFrameLevel()) end
+		return hi
+	end,
+	SetUsingParentLevel = function(s, on) s.usingParentLevel = not not on end,
+	IsUsingParentLevel = function(s) return s.usingParentLevel == true end,
 	GetFrameStrata = function(s) return s.strata end, SetFrameStrata = function(s, st) s.strata = st end,
+	HasFixedFrameStrata = function(s) return s.fixedStrata == true end,
+	HasFixedFrameLevel = function(s) return s.fixedLevel == true end,
 	GetAlpha = function(s) return s.alpha end, SetAlpha = function(s, a) s.alpha = a end,
 	SetAlphaFromBoolean = function(s, cond, tAlpha, fAlpha)
 		s.alpha = cond and (tAlpha ~= nil and tAlpha or 1) or (fAlpha ~= nil and fAlpha or 0)
@@ -242,6 +317,11 @@ local methods = {
 	SetVerticalScroll = function(s, v)
 		if s.vs ~= v then s.vs = v TRIGGER(s, "OnVerticalScroll", v) end
 	end,
+	GetHorizontalScroll = function(s) return s.hs or 0 end,
+	SetHorizontalScroll = function(s, v)
+		if s.hs ~= v then s.hs = v TRIGGER(s, "OnHorizontalScroll", v) end
+	end,
+	GetHorizontalScrollRange = function(s) return s.hrange or 0 end,
 	-- a font string's height: 12 a line, its words wrapped at its width when it wraps (none when it
 	-- has no words); other regions 12
 	GetStringHeight = function(s)
@@ -252,7 +332,38 @@ local methods = {
 		if (s.maxLines or 0) > 0 then lines = math.min(lines, s.maxLines) end
 		return lines * 12
 	end,
+	GetLineHeight = function(s) return s.fontHeight or 12 end,
+	GetNumLines = function(s) local h = s:GetStringHeight() return h > 0 and math.max(1, math.floor(h / 12 + 0.5)) or 0 end,
+	GetWrappedWidth = function(s) return s:GetStringWidth() end,
+	IsTruncated = function(s) return (s.w or 0) > 0 and s:GetUnboundedStringWidth() > s.w end,
+	GetFieldSize = function(s) return s:GetStringWidth() end,
 	SetMaxLines = function(s, n) s.maxLines = n end,
+	GetMaxLines = function(s) return s.maxLines or 0 end,
+	CanWordWrap = function(s) return s.wraps ~= false end,
+	SetNonSpaceWrap = function(s, on) s.nonSpaceWrap = not not on end,
+	CanNonSpaceWrap = function(s) return s.nonSpaceWrap == true end,
+	SetIndentedWordWrap = function(s, on) s.indentedWordWrap = not not on end,
+	GetIndentedWordWrap = function(s) return s.indentedWordWrap == true end,
+	SetTextScale = function(s, sc) s.textScale = tonumber(sc) or 1 end,
+	GetTextScale = function(s) return s.textScale or 1 end,
+	SetFontHeight = function(s, h) s.fontHeight = tonumber(h) or 12 end,
+	GetFontHeight = function(s) local _, h = s:GetFont() return h or 12 end,
+	SetTextHeight = function(s, h) s.fontHeight = tonumber(h) or 12 end,
+	SetTextToFit = function(s, t) s:SetText(t) end,
+	ClearText = function(s) s:SetText("") end,
+	SetFormattedText = function(s, fmt, ...) s:SetText(string.format(fmt, ...)) end,
+	SetFixedColor = function(s, on) s.fixedColor = not not on end,
+	SetSmoothScaling = function(s, on) s.smoothScaling = not not on end,
+	GetSmoothScaling = function(s) return s.smoothScaling == true end,
+	SetScaleAnimationMode = function(s, m) s.scaleAnimMode = m end,
+	GetScaleAnimationMode = function(s) return s.scaleAnimMode or 0 end,
+	SetDesaturateEmbeddedTextures = function(s, on) s.desatEmbedded = not not on end,
+	OnColorsUpdated = function(s) end,
+	SetAlphaGradient = function(s, start, len) s.alphaGradient = { start or 0, len or 0 } return true end,
+	ClearAlphaGradient = function(s) s.alphaGradient = nil end,
+	GetAlphaGradient = function(s) local g = s.alphaGradient return g and g[1] or 0, g and g[2] or 0 end,
+	HasAlphaGradient = function(s) return s.alphaGradient ~= nil end,
+	GetFontObject = function(s) return type(s.font) == "string" and _G[s.font] or s.font end,
 	GetFont = function(s)
 		if s.fontFile then return s.fontFile, s.fontHeight or 12, s.fontFlags or "" end
 		if type(s.font) == "table" and s.font.GetFont then return s.font:GetFont() end
@@ -333,6 +444,13 @@ local methods = {
 		color[1], color[2], color[3], color[4] = r,g,b,a or 1
 		s.vertexColor, s.colour = color, color
 	end,
+	SetVertexColorFromBoolean = function(s, cond, tCol, fCol)
+		local c = cond and tCol or fCol
+		if type(c) == "table" then s:SetVertexColor(c.r or c[1] or 1, c.g or c[2] or 1, c.b or c[3] or 1, c.a or c[4] or 1) end
+	end,
+	SetVertexOffset = function(s, idx, x, y) s.vertexOffsets = s.vertexOffsets or {}; s.vertexOffsets[idx] = { x or 0, y or 0 } end,
+	GetVertexOffset = function(s, idx) local o = s.vertexOffsets and s.vertexOffsets[idx] return o and o[1] or 0, o and o[2] or 0 end,
+	ClearVertexOffsets = function(s) s.vertexOffsets = nil end,
 	SetTextColor = function(s, r, g, b, a)
 		local c = s.textColor
 		if not c then c = {} s.textColor = c end
@@ -350,10 +468,30 @@ local methods = {
 		end
 		return false
 	end,
+	IsMouseMotionFocus = function(s) return s:IsMouseOver() end,
 	SetDesaturated = function(s, on) s.desat = on and true or false end,
+	IsDesaturated = function(s) return s.desat == true end,
+	SetDesaturation = function(s, v) s.desaturation = tonumber(v) or 0; s.desat = s.desaturation > 0 end,
+	GetDesaturation = function(s) return s.desaturation or (s.desat and 1 or 0) end,
+	SetHorizTile = function(s, on) s.horizTile = not not on end,
+	GetHorizTile = function(s) return s.horizTile == true end,
+	SetVertTile = function(s, on) s.vertTile = not not on end,
+	GetVertTile = function(s) return s.vertTile == true end,
 	SetAtlas = function(s, name) s.atlas = name end,
 	SetColorTexture = function(s, r, g, b, a) s.atlas, s.texture, s.colour = nil, nil, { r, g, b, a } end,
 	SetTexture = function(s, file) s.atlas, s.texture = nil, file end,
+	GetTexture = function(s) return s.texture end,
+	GetTextureFilePath = function(s) return type(s.texture) == "string" and s.texture or nil end,
+	SetSpriteSheetCell = function(s, row, col, numRows, numCols) s.spriteCell = { row, col, numRows, numCols } end,
+	ClearTextureSlice = function(s) s.sliceMode, s.sliceMargins = nil, nil end,
+	SetMask = function(s, path) s.maskPath = path end,
+	AddMaskTexture = function(s, mask) s.masks = s.masks or {}; s.masks[#s.masks + 1] = mask end,
+	RemoveMaskTexture = function(s, mask)
+		if not s.masks then return end
+		for i = #s.masks, 1, -1 do if s.masks[i] == mask then table.remove(s.masks, i) end end
+	end,
+	GetMaskTexture = function(s, i) return s.masks and s.masks[i] or nil end,
+	GetNumMaskTextures = function(s) return #(s.masks or {}) end,
 	SetPoint = function(s, ...)
 		checkProtected(s, "SetPoint")
 		local n = select("#", ...)
@@ -409,9 +547,87 @@ local methods = {
 		if not p then return nil end
 		return p[1], p[2], p[3], p[4], p[5]
 	end,
-	SetClampedToScreen = function(s, c) s.clamped = c end, IsClampedToScreen = function(s) return s.clamped end,
-	SetClampRectInsets = function() end, SetClipsChildren = function(s, on) s.clips = on end,
-	SetMovable = function() end, SetResizable = function() end, SetResizeBounds = function() end,
+	GetPointByName = function(s, name)
+		for _, p in ipairs(s.points) do
+			if p[1] == name then return p[1], p[2], p[3], p[4], p[5] end
+		end
+	end,
+	ClearPoint = function(s, name)
+		for i = #s.points, 1, -1 do
+			if s.points[i][1] == name then table.remove(s.points, i) end
+		end
+	end,
+	AdjustPointsOffset = function(s, dx, dy)
+		for _, p in ipairs(s.points) do p[4], p[5] = (p[4] or 0) + (dx or 0), (p[5] or 0) + (dy or 0) end
+	end,
+	SetPointsOffset = function(s, x, y)
+		for _, p in ipairs(s.points) do p[4], p[5] = x or 0, y or 0 end
+	end,
+	ClearPointsOffset = function(s)
+		for _, p in ipairs(s.points) do p[4], p[5] = 0, 0 end
+	end,
+	SetClampedToScreen = function(s, c) s.clamped = not not c end,
+	IsClampedToScreen = function(s) return s.clamped == true end,
+	SetClampRectInsets = function(s, l, r, t, b) s.clampInsets = { l or 0, r or 0, t or 0, b or 0 } end,
+	GetClampRectInsets = function(s) local c = s.clampInsets return c and c[1] or 0, c and c[2] or 0, c and c[3] or 0, c and c[4] or 0 end,
+	SetClipsChildren = function(s, on) s.clips = not not on end,
+	DoesClipChildren = function(s) return s.clips == true end,
+	SetMovable = function(s, on) s.movable = not not on end,
+	IsMovable = function(s) return s.movable == true end,
+	SetResizable = function(s, on) s.resizable = not not on end,
+	IsResizable = function(s) return s.resizable == true end,
+	SetResizeBounds = function(s, minW, minH, maxW, maxH) s.resizeBounds = { minW or 0, minH or 0, maxW or 0, maxH or 0 } end,
+	GetResizeBounds = function(s) local r = s.resizeBounds return r and r[1] or 0, r and r[2] or 0, r and r[3] or 0, r and r[4] or 0 end,
+	SetToplevel = function(s, on) s.toplevel = not not on end,
+	IsToplevel = function(s) return s.toplevel == true end,
+	SetUserPlaced = function(s, on) s.userPlaced = not not on end,
+	IsUserPlaced = function(s) return s.userPlaced == true end,
+	SetDontSavePosition = function(s, on) s.dontSavePos = not not on end,
+	GetDontSavePosition = function(s) return s.dontSavePos == true end,
+	SetHitRectInsets = function(s, l, r, t, b) s.hitInsets = { l or 0, r or 0, t or 0, b or 0 } end,
+	GetHitRectInsets = function(s) local h = s.hitInsets return h and h[1] or 0, h and h[2] or 0, h and h[3] or 0, h and h[4] or 0 end,
+	SetIgnoringChildrenForBounds = function(s, on) s.ignoreChildBounds = not not on end,
+	IsIgnoringChildrenForBounds = function(s) return s.ignoreChildBounds == true end,
+	SetFlattensRenderLayers = function(s, on) s.flattenLayers = not not on end,
+	GetFlattensRenderLayers = function(s) return s.flattenLayers == true end,
+	GetEffectivelyFlattensRenderLayers = function(s) return s.flattenLayers == true end,
+	SetIsFrameBuffer = function(s, on) s.frameBuffer = not not on end,
+	IsFrameBuffer = function(s) return s.frameBuffer == true end,
+	SetDrawLayer = function(s, layer, sub) s.drawLayer, s.drawSubLevel = layer, sub or 0 end,
+	GetDrawLayer = function(s) return s.drawLayer or "ARTWORK", s.drawSubLevel or 0 end,
+	EnableDrawLayer = function(s, layer) s._disabledLayers = s._disabledLayers or {}; s._disabledLayers[layer] = false end,
+	DisableDrawLayer = function(s, layer) s._disabledLayers = s._disabledLayers or {}; s._disabledLayers[layer] = true end,
+	SetDrawLayerEnabled = function(s, layer, on) s._disabledLayers = s._disabledLayers or {}; s._disabledLayers[layer] = not on end,
+	IsDrawLayerEnabled = function(s, layer) return not (s._disabledLayers and s._disabledLayers[layer]) end,
+	SetHyperlinksEnabled = function(s, on) s.hyperlinks = not not on end,
+	GetHyperlinksEnabled = function(s) return s.hyperlinks == true end,
+	SetHyperlinkPropagateToParent = function(s, on) s.propHyperlinks = not not on end,
+	DoesHyperlinkPropagateToParent = function(s) return s.propHyperlinks == true end,
+	SetCollapsesLayout = function(s, on) s.collapsesLayout = not not on end,
+	CollapsesLayout = function(s) return s.collapsesLayout == true end,
+	IsCollapsed = function(s) return s.collapsesLayout == true and not s.shown end,
+	SetRoundLayoutToNearestPixel = function(s, on) s.roundLayout = not not on end,
+	GetRoundLayoutToNearestPixel = function(s) return s.roundLayout == true end,
+	IsAnchoringRestricted = function() return false end,
+	IsAnchoringSecret = function() return false end,
+	GetSourceLocation = function() return "" end,
+	FocusEnter = function(s) TRIGGER(s, "OnEnter") end,
+	FocusExit = function(s) TRIGGER(s, "OnLeave") end,
+	SetOnUpdateMode = function(s, m) s.onUpdateMode = m end,
+	GetOnUpdateMode = function(s) return s.onUpdateMode or 0 end,
+	SetWindow = function(s, w) s._window = w end,
+	GetWindow = function(s) return s._window end,
+	DesaturateHierarchy = function(s, v) s.desaturation = tonumber(v) or 0 end,
+	RotateTextures = function(s, rad) s.rotation = rad end,
+	IsDragging = function(s) return s.dragging == true end,
+	AbortDrag = function(s) s.dragging = false end,
+	InterceptStartDrag = function() return false end,
+	RegisterForDrag = function(s, ...) s.dragButtons = { ... } end,
+	RegisterForMouse = function(s, ...) s.mouseButtons = { ... } end,
+	SetMotionScriptsWhileDisabled = function(s, on) s.motionWhileDisabled = not not on end,
+	GetMotionScriptsWhileDisabled = function(s) return s.motionWhileDisabled == true end,
+	GetTextWidth = function(s) local fs = s.fontString return fs and fs:GetStringWidth() or (#tostring(s.text or "") * 6) end,
+	GetTextHeight = function(s) local fs = s.fontString return fs and fs:GetStringHeight() or 12 end,
 	StartMoving = function(s) checkProtected(s, "StartMoving") s.moving = true end,
 	StartSizing = function(s) checkProtected(s, "StartSizing") s.sizing = true end,
 	StopMovingOrSizing = function(s)
@@ -452,11 +668,174 @@ local methods = {
 	SetSwipeTexture = function(s, tex) s.swipeTexture = tex end,
 	SetSwipeColor = function(s, r, g, b, a) s.swipeColor = { r, g, b, a or 1 } end,
 	SetCooldown = function(s, start, dur) s.cooldownStart, s.cooldownDuration = start or 0, dur or 0 end,
+	SetCooldownDuration = function(s, dur) s.cooldownStart, s.cooldownDuration = GetTime(), dur or 0 end,
+	SetCooldownUNIX = function(s, start, dur) s.cooldownStart, s.cooldownDuration = start or 0, dur or 0 end,
+	SetCooldownFromExpirationTime = function(s, exp, dur) s.cooldownStart, s.cooldownDuration = (exp or 0) - (dur or 0), dur or 0 end,
+	SetCooldownFromDurationObject = function(s, obj)
+		if type(obj) == "table" and obj.GetTotalDuration then s.cooldownStart, s.cooldownDuration = GetTime(), obj:GetTotalDuration() or 0 end
+	end,
+	GetCooldownTimes = function(s) return (s.cooldownStart or 0) * 1000, (s.cooldownDuration or 0) * 1000 end,
+	GetCooldownDuration = function(s) return (s.cooldownDuration or 0) * 1000 end,
+	GetCooldownDisplayDuration = function(s) return (s.cooldownDuration or 0) * 1000 end,
+	SetDrawSwipe = function(s, on) s.drawSwipe = not not on end,
+	GetDrawSwipe = function(s) return s.drawSwipe ~= false end,
 	SetDrawEdge = function(s, on) s.drawEdge = on and true or false end,
+	GetDrawEdge = function(s) return s.drawEdge == true end,
 	SetDrawBling = function(s, on) s.drawBling = on and true or false end,
+	GetDrawBling = function(s) return s.drawBling ~= false end,
+	SetEdgeTexture = function(s, tex) s.edgeTexture = tex end,
+	SetEdgeColor = function(s, r, g, b, a) s.edgeColor = { r, g, b, a or 1 } end,
+	SetEdgeScale = function(s, sc) s.edgeScale = tonumber(sc) or 1 end,
+	GetEdgeScale = function(s) return s.edgeScale or 1 end,
+	SetBlingTexture = function(s, tex) s.blingTexture = tex end,
+	SetUseCircularEdge = function(s, on) s.circularEdge = not not on end,
+	SetUseAuraDisplayTime = function(s, on) s.useAuraDisplayTime = not not on end,
+	GetUseAuraDisplayTime = function(s) return s.useAuraDisplayTime == true end,
+	SetReverse = function(s, on) s.cdReverse = not not on end,
+	GetReverse = function(s) return s.cdReverse == true end,
 	SetHideCountdownNumbers = function(s, on) s.hideCountdown = on and true or false end,
+	GetHideCountdownNumbers = function(s) return s.hideCountdown == true end,
+	SetCountdownFont = function(s, f) s.countdownFont = f end,
+	GetCountdownFontString = function(s) return part(s, "countdownText") end,
+	SetCountdownAbbrevThreshold = function(s, t) s.cdAbbrev = tonumber(t) or 0 end,
+	GetCountdownAbbrevThreshold = function(s) return s.cdAbbrev or 0 end,
+	SetMinimumCountdownDuration = function(s, d) s.cdMinDur = tonumber(d) or 0 end,
+	GetMinimumCountdownDuration = function(s) return s.cdMinDur or 0 end,
+	SetTexCoordRange = function(s, lo, hi) s.cdTexRange = { lo, hi } end,
+	Resume = function(s) s._paused = false end,
+	SetPaused = function(s, on) s._paused = not not on end,
 	SetReverseFill = function(s, on) s.reverseFill = on and true or false end,
 	GetReverseFill = function(s) return s.reverseFill == true end,
+	-- StatusBar & Slider stateful methods
+	SetMinMaxValues = function(s, lo, hi) s.minVal, s.maxVal = tonumber(lo) or 0, tonumber(hi) or 1; TRIGGER(s, "OnMinMaxChanged", s.minVal, s.maxVal) end,
+	GetMinMaxValues = function(s) return s.minVal or 0, s.maxVal or 1 end,
+	SetValue = function(s, v) s.value = tonumber(v) or 0; TRIGGER(s, "OnValueChanged", s.value, false) end,
+	GetValue = function(s) return s.value or 0 end,
+	SetOrientation = function(s, o) s.orientation = o end,
+	GetOrientation = function(s) return s.orientation or "HORIZONTAL" end,
+	SetObeyStepOnDrag = function(s, on) s.obeyStep = not not on end,
+	GetObeyStepOnDrag = function(s) return s.obeyStep == true end,
+	SetStepsPerPage = function(s, n) s.stepsPerPage = tonumber(n) or 1 end,
+	GetStepsPerPage = function(s) return s.stepsPerPage or 1 end,
+	IsDraggingThumb = function(s) return s.draggingThumb == true end,
+	SetStatusBarTexture = function(s, t)
+		s.statusBarTexture = t
+		if type(t) == "string" or type(t) == "number" then
+			s._sbTex = s._sbTex or region(s, "Texture")
+			s._sbTex:SetTexture(t)
+		elseif type(t) == "table" then
+			s._sbTex = t
+		end
+	end,
+	SetStatusBarColor = function(s, r, g, b, a)
+		if not s._sbTex then return end
+		s.statusBarColor = { r or 1, g or 1, b or 1, a or 1 }
+		s._sbTex:SetVertexColor(r or 1, g or 1, b or 1, a or 1)
+	end,
+	GetStatusBarColor = function(s)
+		if not s._sbTex then return 1, 1, 1, 1 end
+		local c = s.statusBarColor
+		return c and c[1] or 1, c and c[2] or 1, c and c[3] or 1, c and c[4] or 1
+	end,
+	SetFillStyle = function(s, fs) s.fillStyle = fs end,
+	GetFillStyle = function(s) return s.fillStyle or "STANDARD" end,
+	SetRotatesTexture = function(s, on) s.rotatesTexture = not not on end,
+	GetRotatesTexture = function(s) return s.rotatesTexture == true end,
+	SetStatusBarDesaturated = function(s, on) s.sbDesat = not not on end,
+	IsStatusBarDesaturated = function(s) return s.sbDesat == true end,
+	SetStatusBarDesaturation = function(s, v) s.sbDesatVal = tonumber(v) or 0; s.sbDesat = s.sbDesatVal > 0 end,
+	GetStatusBarDesaturation = function(s) return s.sbDesatVal or (s.sbDesat and 1 or 0) end,
+	SetColorFill = function(s, r, g, b, a) s.statusBarColor = { r or 1, g or 1, b or 1, a or 1 } end,
+	SetRenderMode = function(s, m) s.renderMode = m end,
+	GetRenderMode = function(s) return s.renderMode or 0 end,
+	GetInterpolatedValue = function(s) return s.value or 0 end,
+	IsInterpolating = function() return false end,
+	SetToTargetValue = function() end,
+	SetTimerDuration = function(s, d) s.timerDuration = d end,
+	GetTimerDuration = function(s) return s.timerDuration end,
+	-- EditBox stateful methods
+	GetNumber = function(s) return tonumber(s.text) or 0 end,
+	SetNumber = function(s, n) s:SetText(tostring(tonumber(n) or 0)) end,
+	Insert = function(s, t) s:SetText(tostring(s.text or "") .. tostring(t or "")) end,
+	HasText = function(s) return type(s.text) == "string" and #s.text > 0 end,
+	GetNumLetters = function(s) return #tostring(s.text or "") end,
+	GetDisplayText = function(s) return tostring(s.text or "") end,
+	SetCursorPosition = function(s, pos) s.cursorPos = tonumber(pos) or 0 end,
+	GetCursorPosition = function(s) return s.cursorPos or #tostring(s.text or "") end,
+	GetUTF8CursorPosition = function(s) return s:GetCursorPosition() end,
+	HighlightText = function(s, a, b) s.highlightRange = { a or 0, b or #tostring(s.text or "") } end,
+	ClearHighlightText = function(s) s.highlightRange = nil end,
+	SetHighlightColor = function(s, r, g, b, a) s.highlightColor = { r or 1, g or 1, b or 1, a or 1 } end,
+	GetHighlightColor = function(s) local c = s.highlightColor return c and c[1] or 1, c and c[2] or 1, c and c[3] or 1, c and c[4] or 1 end,
+	SetAutoFocus = function(s, on) s.autoFocus = not not on end,
+	IsAutoFocus = function(s) return s.autoFocus ~= false end,
+	SetMultiLine = function(s, on) s.multiLine = not not on end,
+	IsMultiLine = function(s) return s.multiLine == true end,
+	SetNumeric = function(s, on) s.numeric = not not on end,
+	IsNumeric = function(s) return s.numeric == true end,
+	SetNumericFullRange = function(s, on) s.numericFullRange = not not on end,
+	IsNumericFullRange = function(s) return s.numericFullRange == true end,
+	SetPassword = function(s, on) s.password = not not on end,
+	IsPassword = function(s) return s.password == true end,
+	SetMaxLetters = function(s, n) s.maxLetters = tonumber(n) or 0 end,
+	GetMaxLetters = function(s) return s.maxLetters or 0 end,
+	SetMaxBytes = function(s, n) s.maxBytes = tonumber(n) or 0 end,
+	GetMaxBytes = function(s) return s.maxBytes or 0 end,
+	SetHistoryLines = function(s, n) s.historyMax = tonumber(n) or 0 end,
+	GetHistoryLines = function(s) return s.historyMax or 0 end,
+	AddHistoryLine = function(s, line) s._history = s._history or {}; s._history[#s._history + 1] = tostring(line or "") end,
+	ClearHistory = function(s) s._history = {} end,
+	SetTextInsets = function(s, l, r, t, b) s.textInsets = { l or 0, r or 0, t or 0, b or 0 } end,
+	GetTextInsets = function(s) local i = s.textInsets return i and i[1] or 0, i and i[2] or 0, i and i[3] or 0, i and i[4] or 0 end,
+	SetBlinkSpeed = function(s, sp) s.blinkSpeed = tonumber(sp) or 0.5 end,
+	GetBlinkSpeed = function(s) return s.blinkSpeed or 0.5 end,
+	SetAlphabeticOnly = function(s, on) s.alphaOnly = not not on end,
+	IsAlphabeticOnly = function(s) return s.alphaOnly == true end,
+	SetCountInvisibleLetters = function(s, on) s.countInvis = not not on end,
+	IsCountInvisibleLetters = function(s) return s.countInvis == true end,
+	SetSecureText = function(s, on) s.secureText = not not on end,
+	IsSecureText = function(s) return s.secureText == true end,
+	GetInputLanguage = function(s) return s.inputLang or "ROMAN" end,
+	ToggleInputLanguage = function(s) s.inputLang = (s.inputLang == "NATIVE") and "ROMAN" or "NATIVE" end,
+	IsInIMECompositionMode = function() return false end,
+	ResetInputMode = function() end,
+	SetVisibleTextByteLimit = function(s, n) s.visByteLimit = tonumber(n) or 0 end,
+	GetVisibleTextByteLimit = function(s) return s.visByteLimit or 0 end,
+	SetSecurityDisablePaste = function(s, on) s.secDisablePaste = not not on end,
+	SetSecurityDisableSetText = function(s, on) s.secDisableSetText = not not on end,
+	-- Line stateful methods
+	SetThickness = function(s, th) s.thickness = tonumber(th) or 1 end,
+	GetThickness = function(s) return s.thickness or 1 end,
+	SetStartPoint = function(s, pt, rel, x, y) s.startPoint = { pt or "CENTER", rel or s.parent, x or 0, y or 0 } end,
+	GetStartPoint = function(s) local p = s.startPoint if p then return p[1], p[2], p[3], p[4] end return "CENTER", s.parent, 0, 0 end,
+	SetEndPoint = function(s, pt, rel, x, y) s.endPoint = { pt or "CENTER", rel or s.parent, x or 0, y or 0 } end,
+	GetEndPoint = function(s) local p = s.endPoint if p then return p[1], p[2], p[3], p[4] end return "CENTER", s.parent, 0, 0 end,
+	SetHitRectThickness = function(s, th) s.hitRectThickness = tonumber(th) or 0 end,
+	GetHitRectThickness = function(s) return s.hitRectThickness or 0 end,
+	-- ColorSelect & SimpleHTML methods
+	SetColorRGB = function(s, r, g, b) s._rgb = { r or 1, g or 1, b or 1 } TRIGGER(s, "OnColorSelect", r, g, b) end,
+	GetColorRGB = function(s) local c = s._rgb return c and c[1] or 1, c and c[2] or 1, c and c[3] or 1 end,
+	SetColorHSV = function(s, h, sat, v) s._hsv = { h or 0, sat or 0, v or 1 } end,
+	GetColorHSV = function(s) local c = s._hsv return c and c[1] or 0, c and c[2] or 0, c and c[3] or 1 end,
+	SetColorAlpha = function(s, a) s._colorAlpha = tonumber(a) or 1 end,
+	GetColorAlpha = function(s) return s._colorAlpha ~= nil and s._colorAlpha or 1 end,
+	SetColorWheelTexture = function(s, t) setPartTexture(s, "colorWheel", t) end,
+	GetColorWheelTexture = function(s) return getPartTexture(s, "colorWheel") end,
+	ClearColorWheelTexture = function(s) s.colorWheel = nil end,
+	SetColorWheelThumbTexture = function(s, t) setPartTexture(s, "colorWheelThumb", t) end,
+	GetColorWheelThumbTexture = function(s) return getPartTexture(s, "colorWheelThumb") end,
+	SetColorValueTexture = function(s, t) setPartTexture(s, "colorValue", t) end,
+	GetColorValueTexture = function(s) return getPartTexture(s, "colorValue") end,
+	SetColorValueThumbTexture = function(s, t) setPartTexture(s, "colorValueThumb", t) end,
+	GetColorValueThumbTexture = function(s) return getPartTexture(s, "colorValueThumb") end,
+	SetColorAlphaTexture = function(s, t) setPartTexture(s, "colorAlpha", t) end,
+	GetColorAlphaTexture = function(s) return getPartTexture(s, "colorAlpha") end,
+	SetColorAlphaThumbTexture = function(s, t) setPartTexture(s, "colorAlphaThumb", t) end,
+	GetColorAlphaThumbTexture = function(s) return getPartTexture(s, "colorAlphaThumb") end,
+	GetContentHeight = function(s) return s.h or 12 end,
+	SetHyperlinkFormat = function(s, fmt) s.hyperlinkFormat = fmt end,
+	GetHyperlinkFormat = function(s) return s.hyperlinkFormat or "%s" end,
+	GetTextData = function(s) return { { text = tostring(s.text or "") } } end,
 	SetStartDelay = function(s, d) s.startDelay = tonumber(d) or 0 end,
 	GetStartDelay = function(s) return s.startDelay or 0 end,
 	SetEndDelay = function(s, d) s.endDelay = tonumber(d) or 0 end,
@@ -488,48 +867,323 @@ local methods = {
 	SetValueStep = function(s, v) s.valueStep = tonumber(v) or 0 end,
 	GetValueStep = function(s) return s.valueStep or 0 end,
 	HasScript = function(_, k) return KNOWN_SCRIPTS[k] == true end,
-	EnableMouse = function(s, on) s.mouse = on end, EnableMouseWheel = function() end,
+	EnableMouse = function(s, on) s.mouse = not not on; s.mouseClick = s.mouse; s.mouseMotion = s.mouse end,
+	IsMouseEnabled = function(s) return s.mouse == true end,
+	EnableMouseMotion = function(s, on) s.mouseMotion = not not on end,
+	SetMouseMotionEnabled = function(s, on) s.mouseMotion = not not on end,
+	IsMouseMotionEnabled = function(s) return s.mouseMotion == true end,
+	SetMouseClickEnabled = function(s, on) s.mouseClick = not not on end,
+	IsMouseClickEnabled = function(s) return s.mouseClick == true end,
+	EnableMouseWheel = function(s, on) s.mouseWheel = not not on end,
+	SetMouseWheelEnabled = function(s, on) s.mouseWheel = not not on end,
+	IsMouseWheelEnabled = function(s) return s.mouseWheel == true end,
 	IsHighlightLocked = function(s) return s.highlightLocked == true end,
+	SetHighlightLocked = function(s, on) s.highlightLocked = not not on end,
 	LockHighlight = function(s) s.highlightLocked = true end,
 	UnlockHighlight = function(s) s.highlightLocked = false end,
 	SetScrollChild = function(s, c) s.child = c end, GetScrollChild = function(s) return s.child end, UpdateScrollChildRect = function() end,
-	SetStatusBarTexture = function() end, SetStatusBarColor = function() end,
 	GetStatusBarTexture = function(s) s._sbTex = s._sbTex or region(s, "Texture") return s._sbTex end,
-	SetMinMaxValues = function() end, SetValue = function() end,
 	SetAttribute = function(s, k, v)
 		s.attrs[k] = v
 		TRIGGER(s, "OnAttributeChanged", k, v)
 	end,
 	GetAttribute = function(s, k) return s.attrs[k] end,
 	SetAttributeNoHandler = function(s, k, v) s.attrs[k] = v end,
+	ClearAttribute = function(s, k) s.attrs[k] = nil end,
+	ClearAttributes = function(s) s.attrs = {} end,
+	CanChangeAttribute = function(s) return not (LOCKDOWN and not SECURE_EXEC and s.isProtected) end,
+	ExecuteAttribute = function(s, name, ...)
+		local fn = s.attrs[name]
+		if type(fn) == "function" then return fn(s, ...) end
+	end,
 	SetPassThroughButtons = function(s, ...) s._passThroughButtons = { ... } end,
+	ShouldButtonPassThrough = function(s, btn)
+		for _, b in ipairs(s._passThroughButtons or {}) do if b == btn then return true end end
+		return false
+	end,
 	SetPropagateMouseMotion = function(s, on) s._propagateMouseMotion = not not on end,
+	CanPropagateMouseMotion = function(s) return s._propagateMouseMotion == true end,
+	SetPropagateMouseClicks = function(s, on) s._propagateMouseClicks = not not on end,
+	CanPropagateMouseClicks = function(s) return s._propagateMouseClicks == true end,
+	-- ScrollingMessageFrame / MessageFrame full stateful API
+	AddMessage = function(s, text, r, g, b, id, accessID, extraData)
+		s._messages = s._messages or {}
+		local maxL = s.maxLines or 120
+		if maxL > 0 and #s._messages >= maxL then table.remove(s._messages, 1) end
+		s._messages[#s._messages + 1] = { tostring(text or ""), r or 1, g or 1, b or 1, id, accessID, extraData, GetTime() }
+	end,
+	BackFillMessage = function(s, text, r, g, b, id, accessID, extraData)
+		s._messages = s._messages or {}
+		table.insert(s._messages, 1, { tostring(text or ""), r or 1, g or 1, b or 1, id, accessID, extraData, GetTime() })
+	end,
+	Clear = function(s) s._messages = {}; s._scrollOffset = 0; s.cooldownStart, s.cooldownDuration = 0, 0 end,
+	GetNumMessages = function(s) return #(s._messages or {}) end,
+	GetMessageInfo = function(s, i)
+		local m = s._messages and s._messages[i]
+		if m then return m[1], m[2], m[3], m[4], m[5], m[6], m[7] end
+	end,
+	ForEachMessage = function(s, fn)
+		for i, m in ipairs(s._messages or {}) do fn(m[1], m[2], m[3], m[4], m[5], m[6], m[7], i) end
+	end,
+	RemoveMessagesByPredicate = function(s, pred)
+		if not s._messages then return end
+		for i = #s._messages, 1, -1 do
+			local m = s._messages[i]
+			if pred(m[1], m[2], m[3], m[4], m[5]) then table.remove(s._messages, i) end
+		end
+	end,
+	AdjustMessageColors = function(s, fn)
+		for _, m in ipairs(s._messages or {}) do
+			local chg, r, g, b = fn(m[1], m[2], m[3], m[4], m[5])
+			if chg then m[2], m[3], m[4] = r, g, b end
+		end
+	end,
 	SetScrollAllowed = function(s, on) s._scrollAllowed = not not on end,
 	IsScrollAllowed = function(s) return s._scrollAllowed ~= false end,
+	GetMaxScrollRange = function(s) return math.max(0, #(s._messages or {}) - 1) end,
+	GetScrollOffset = function(s) return s._scrollOffset or 0 end,
+	SetScrollOffset = function(s, off)
+		local maxR = s:GetMaxScrollRange()
+		s._scrollOffset = math.max(0, math.min(maxR, tonumber(off) or 0))
+		if s._onScrollChanged then s._onScrollChanged(s, s._scrollOffset) end
+	end,
+	ScrollByAmount = function(s, delta) s:SetScrollOffset((s._scrollOffset or 0) + (tonumber(delta) or 0)) end,
+	ScrollUp = function(s) s:ScrollByAmount(1) end,
+	ScrollDown = function(s) s:ScrollByAmount(-1) end,
+	PageUp = function(s) s:ScrollByAmount(math.max(1, s:GetNumVisibleLines())) end,
+	PageDown = function(s) s:ScrollByAmount(-math.max(1, s:GetNumVisibleLines())) end,
+	ScrollToTop = function(s) s:SetScrollOffset(s:GetMaxScrollRange()) end,
+	ScrollToBottom = function(s) s:SetScrollOffset(0) end,
+	AtTop = function(s) return (s._scrollOffset or 0) >= s:GetMaxScrollRange() end,
+	AtBottom = function(s) return (s._scrollOffset or 0) == 0 end,
+	GetNumVisibleLines = function(s) return math.max(1, math.floor((s.h or 120) / 14)) end,
+	SetFading = function(s, on) s._fading = not not on end,
+	GetFading = function(s) return s._fading ~= false end,
+	SetTimeVisible = function(s, sec) s._timeVisible = tonumber(sec) or 120 end,
+	GetTimeVisible = function(s) return s._timeVisible or 120 end,
+	SetFadeDuration = function(s, sec) s._fadeDuration = tonumber(sec) or 3 end,
+	GetFadeDuration = function(s) return s._fadeDuration or 3 end,
+	SetFadePower = function(s, p) s._fadePower = tonumber(p) or 1 end,
+	GetFadePower = function(s) return s._fadePower or 1 end,
+	SetInsertMode = function(s, mode) s._insertMode = mode end,
+	GetInsertMode = function(s) return s._insertMode or "BOTTOM" end,
+	SetTextCopyable = function(s, on) s._copyable = not not on end,
+	IsTextCopyable = function(s) return s._copyable == true end,
+	IsSelectingText = function() return false end,
+	ResetAllFadeTimes = function(s) end,
+	HasMessageByID = function(s, id)
+		for _, m in ipairs(s._messages or {}) do if m[5] == id then return true end end
+		return false
+	end,
+	ResetMessageFadeByID = function(s, id) end,
+	GetFontStringByID = function(s, id) return part(s, "msg_" .. tostring(id)) end,
 	SetOnScrollChangedCallback = function(s, cb) s._onScrollChanged = cb end,
+	GetOnScrollChangedCallback = function(s) return s._onScrollChanged end,
 	AddOnDisplayRefreshedCallback = function(s, cb) s._onDisplayRefreshed = cb end,
+	-- MinimapFrame full API
 	SetMaskTexture = function(s, tex) s._maskTexture = tex end,
+	SetBlipTexture = function(s, tex) s._blipTexture = tex end,
+	SetIconTexture = function(s, tex) s._iconTexture = tex end,
+	SetPlayerTexture = function(s, tex) s._playerTexture = tex end,
+	SetIconScale = function(s, sc) s._iconScale = tonumber(sc) or 1 end,
+	GetZoom = function(s) return s._zoom or 0 end,
+	SetZoom = function(s, z) s._zoom = math.max(0, math.min(5, tonumber(z) or 0)) end,
+	GetZoomLevels = function(s) return 6 end,
+	PingLocation = function(s, x, y) s._ping = { tonumber(x) or 0, tonumber(y) or 0 } end,
+	GetPingPosition = function(s) local p = s._ping return p and p[1] or 0, p and p[2] or 0 end,
+	UpdateBlips = function() end,
+	UpdateMouseoverAtPoint = function() end,
+	SetUsingSoftCursor = function(s, on) s._softCursor = not not on end,
+	SetArchBlobInsideTexture = function(s, t) s._archInTex = t end,
+	SetArchBlobOutsideTexture = function(s, t) s._archOutTex = t end,
+	SetArchBlobRingTexture = function(s, t) s._archRingTex = t end,
+	SetArchBlobInsideAlpha = function(s, a) s._archInAlpha = a end,
+	SetArchBlobOutsideAlpha = function(s, a) s._archOutAlpha = a end,
+	SetArchBlobRingAlpha = function(s, a) s._archRingAlpha = a end,
+	SetArchBlobRingScalar = function(s, v) s._archRingScalar = v end,
+	SetQuestBlobInsideTexture = function(s, t) s._questInTex = t end,
+	SetQuestBlobOutsideTexture = function(s, t) s._questOutTex = t end,
+	SetQuestBlobRingTexture = function(s, t) s._questRingTex = t end,
+	SetQuestBlobInsideAlpha = function(s, a) s._questInAlpha = a end,
+	SetQuestBlobOutsideAlpha = function(s, a) s._questOutAlpha = a end,
+	SetQuestBlobRingAlpha = function(s, a) s._questRingAlpha = a end,
+	SetQuestBlobRingScalar = function(s, v) s._questRingScalar = v end,
+	SetTaskBlobInsideTexture = function(s, t) s._taskInTex = t end,
+	SetTaskBlobOutsideTexture = function(s, t) s._taskOutTex = t end,
+	SetTaskBlobRingTexture = function(s, t) s._taskRingTex = t end,
+	SetTaskBlobInsideAlpha = function(s, a) s._taskInAlpha = a end,
+	SetTaskBlobOutsideAlpha = function(s, a) s._taskOutAlpha = a end,
+	SetTaskBlobRingAlpha = function(s, a) s._taskRingAlpha = a end,
+	SetTaskBlobRingScalar = function(s, v) s._taskRingScalar = v end,
 	SetBlockingLoadsRequested = function(s, on) s._blockingLoads = not not on end,
+	IsBlockingLoadRequested = function(s) return s._blockingLoads == true end,
 	GetTitleText = function(s) return part(s, "titleText") end,
+	-- AuraContainer / CustomAuraContainer full Forever 1.60.1 API
 	AddAuraGroup = function(s, key, filter, opts)
 		s._auraGroups = s._auraGroups or {}
-		s._auraGroups[key] = { filter = filter, opts = opts }
+		local rec = { key = key, filter = filter, opts = opts or {}, enabled = true, maxFrameCount = (opts and opts.maxFrameCount) or 32, frames = {} }
+		s._auraGroups[key] = rec
+		return rec
 	end,
-	AddAuraSlot = function(s, key, opts)
-		s._auraSlots = s._auraSlots or {}
-		s._auraSlots[key] = opts
+	HasAuraGroup = function(s, key) return s._auraGroups ~= nil and s._auraGroups[key] ~= nil end,
+	GetAuraGroupFrame = function(s, key, idx)
+		local g = s._auraGroups and s._auraGroups[key]
+		if not g then return nil end
+		idx = idx or 1
+		if not g.frames[idx] then
+			local f = CreateFrame("Button", nil, s)
+			f:Hide()
+			if g.opts and type(g.opts.initializeFrame) == "function" then pcall(g.opts.initializeFrame, f) end
+			g.frames[idx] = f
+		end
+		return g.frames[idx]
 	end,
-	ClearAuraGroups = function(s) s._auraGroups = {} end,
+	GetAuraGroupFrameCount = function(s, key)
+		local g = s._auraGroups and s._auraGroups[key]
+		return g and #g.frames or 0
+	end,
+	IsAuraGroupEnabled = function(s, key) local g = s._auraGroups and s._auraGroups[key]; return g ~= nil and g.enabled ~= false end,
+	SetAuraGroupEnabled = function(s, key, on)
+		s._auraGroups = s._auraGroups or {}
+		local g = s._auraGroups[key]
+		if g then g.enabled = not not on end
+	end,
+	SetAuraGroupFilterString = function(s, key, filter)
+		local g = s._auraGroups and s._auraGroups[key]
+		if g then g.filter = filter end
+	end,
+	SetAuraGroupMaxFrameCount = function(s, key, cap)
+		s._auraGroups = s._auraGroups or {}
+		local g = s._auraGroups[key]
+		if g then g.maxFrameCount = tonumber(cap) or 0 end
+	end,
 	SetAuraGroupCandidateFilters = function(s, key, filters)
 		s._auraGroups = s._auraGroups or {}
 		if s._auraGroups[key] then s._auraGroups[key].candidateFilters = filters end
 	end,
+	SetAuraGroupSortMethod = function(s, key, method, dir)
+		local g = s._auraGroups and s._auraGroups[key]
+		if g then g.sortMethod, g.sortDirection = method, dir end
+	end,
+	SetAuraGroupLayout = function(s, key, layout)
+		s._auraGroups = s._auraGroups or {}
+		local g = s._auraGroups[key]
+		if g then g.layout = layout end
+	end,
+	ClearAuraGroups = function(s) s._auraGroups = {} end,
+	AddAuraSlot = function(s, key, filter, opts)
+		s._auraSlots = s._auraSlots or {}
+		local f = CreateFrame("Button", nil, s)
+		f:Hide()
+		local o = type(opts) == "table" and opts or (type(filter) == "table" and filter or {})
+		if type(o.initializeFrame) == "function" then pcall(o.initializeFrame, f) end
+		s._auraSlots[key] = { key = key, filter = filter, opts = o, enabled = true, frame = f }
+		return f
+	end,
+	GetAuraSlotFrame = function(s, key) local sl = s._auraSlots and s._auraSlots[key]; return sl and sl.frame or nil end,
+	IsAuraSlotEnabled = function(s, key) local sl = s._auraSlots and s._auraSlots[key]; return sl ~= nil and sl.enabled ~= false end,
+	SetAuraSlotEnabled = function(s, key, on) local sl = s._auraSlots and s._auraSlots[key]; if sl then sl.enabled = not not on end end,
+	SetAuraSlotFilterString = function(s, key, filter) local sl = s._auraSlots and s._auraSlots[key]; if sl then sl.filter = filter end end,
+	SetAuraSlotCandidateFilters = function(s, key, f) local sl = s._auraSlots and s._auraSlots[key]; if sl then sl.candidateFilters = f end end,
+	SetAuraSlotSortMethod = function(s, key, m, d) local sl = s._auraSlots and s._auraSlots[key]; if sl then sl.sortMethod, sl.sortDirection = m, d end end,
+	AddItemEnchantment = function(s, key, slot, opts)
+		s._itemEnchants = s._itemEnchants or {}
+		local f = CreateFrame("Button", nil, s)
+		f:Hide()
+		if type(opts) == "table" and type(opts.initializeFrame) == "function" then pcall(opts.initializeFrame, f) end
+		s._itemEnchants[key] = { key = key, slot = slot, opts = opts, enabled = true, frame = f }
+		return f
+	end,
+	GetItemEnchantmentFrame = function(s, key) local e = s._itemEnchants and s._itemEnchants[key]; return e and e.frame or nil end,
+	IsItemEnchantmentEnabled = function(s, key) local e = s._itemEnchants and s._itemEnchants[key]; return e ~= nil and e.enabled ~= false end,
+	SetItemEnchantmentEnabled = function(s, key, on) local e = s._itemEnchants and s._itemEnchants[key]; if e then e.enabled = not not on end end,
+	SetItemEnchantmentSortMethod = function(s, key, m, d) local e = s._itemEnchants and s._itemEnchants[key]; if e then e.sortMethod, e.sortDirection = m, d end end,
+	SetItemEnchantmentLayout = function(s, key, layout) local e = s._itemEnchants and s._itemEnchants[key]; if e then e.layout = layout end end,
+	ResetItemEnchantmentLayout = function(s, key) local e = s._itemEnchants and s._itemEnchants[key]; if e then e.layout = nil end end,
+	ClearItemEnchantments = function(s) s._itemEnchants = {} end,
+	GetAuraProcessingPolicy = function(s) return s._auraPolicy or 0 end,
+	SetAuraProcessingPolicy = function(s, p) s._auraPolicy = p end,
+	SetFlowLayoutAxis = function(s, v) s._flowAxis = v end,
+	GetFlowLayoutAxis = function(s) return s._flowAxis or 0 end,
+	SetFlowLayoutAnchorPoint = function(s, v) s._flowAnchor = v end,
+	GetFlowLayoutAnchorPoint = function(s) return s._flowAnchor or "TOPLEFT" end,
+	SetFlowLayoutGrowthDirection = function(s, v) s._flowGrowth = v end,
+	GetFlowLayoutGrowthDirection = function(s) return s._flowGrowth or 0 end,
+	SetFlowLayoutPadding = function(s, x, y) s._flowPadX, s._flowPadY = x or 0, y or 0 end,
+	GetFlowLayoutPadding = function(s) return s._flowPadX or 0, s._flowPadY or 0 end,
+	SetFlowLayoutMaximumLineSize = function(s, n) s._flowMaxLine = n end,
+	GetFlowLayoutMaximumLineSize = function(s) return s._flowMaxLine or 0 end,
+	ResetFlowLayoutOptions = function(s) s._flowAxis, s._flowAnchor, s._flowGrowth, s._flowPadX, s._flowPadY, s._flowMaxLine = nil, nil, nil, nil, nil, nil end,
+	IsEditModePreviewEnabled = function(s) return s._editModePreview == true end,
+	SetEditModePreviewEnabled = function(s, on) s._editModePreview = not not on end,
 	UpdateAllAuras = function(s) end,
-	GetZoom = function(s) return s._zoom or 0 end,
-	SetZoom = function(s, z) s._zoom = tonumber(z) or 0 end,
-	GetZoomLevels = function(s) return 6 end,
-	GetNumMessages = function(s) return #(s._messages or {}) end,
-	GetMessageInfo = function(s, i) local m = s._messages and s._messages[i] if m then return m[1], m[2], m[3], m[4] end end,
+	-- ModelScene & ModelSceneActor stateful methods
+	CreateActor = function(s, name, template)
+		s._actors = s._actors or {}
+		local a = region(s, "ModelSceneActor", name, template)
+		a.SetModelByFileID = function(self, id) self._modelFileID = id return true end
+		a.SetModelByPath = function(self, path) self._modelPath = path return true end
+		a.SetModelByUnit = function(self, u) self._modelUnit = u return true end
+		a.SetModelByCreatureDisplayID = function(self, id) self._displayID = id return true end
+		a.ClearModel = function(self) self._modelFileID, self._modelPath, self._modelUnit = nil, nil, nil end
+		a.GetModelFileID = function(self) return self._modelFileID end
+		a.GetModelPath = function(self) return self._modelPath end
+		a.SetPosition = function(self, x, y, z) self._pos = { x or 0, y or 0, z or 0 } end
+		a.GetPosition = function(self) local p = self._pos return p and p[1] or 0, p and p[2] or 0, p and p[3] or 0 end
+		a.SetYaw = function(self, v) self._yaw = v or 0 end
+		a.GetYaw = function(self) return self._yaw or 0 end
+		a.SetPitch = function(self, v) self._pitch = v or 0 end
+		a.GetPitch = function(self) return self._pitch or 0 end
+		a.SetRoll = function(self, v) self._roll = v or 0 end
+		a.GetRoll = function(self) return self._roll or 0 end
+		a.SetAnimation = function(self, anim, var, speed, off) self._anim = anim end
+		a.GetAnimation = function(self) return self._anim or 0 end
+		a.IsLoaded = function() return true end
+		a.SetSheathed = function(self, on) self._sheathed = not not on end
+		a.GetSheathed = function(self) return self._sheathed == true end
+		a.Dress = function() end
+		a.Undress = function() end
+		a.TryOn = function() return 0 end
+		s._actors[#s._actors + 1] = a
+		return a
+	end,
+	GetNumActors = function(s) return #(s._actors or {}) end,
+	GetActorAtIndex = function(s, i) return s._actors and s._actors[i] or nil end,
+	TakeActor = function(s) return s._actors and s._actors[1] or s:CreateActor() end,
+	SetCameraPosition = function(s, x, y, z) s._camPos = { x or 0, y or 0, z or 0 } end,
+	GetCameraPosition = function(s) local p = s._camPos return p and p[1] or 0, p and p[2] or 0, p and p[3] or 0 end,
+	SetCameraOrientationByYawPitchRoll = function(s, y, p, r) s._camYPR = { y or 0, p or 0, r or 0 } end,
+	SetCameraOrientationByAxisVectors = function(s, ...) s._camAxes = { ... } end,
+	SetCameraFieldOfView = function(s, fov) s._camFov = tonumber(fov) or 0.785 end,
+	GetCameraFieldOfView = function(s) return s._camFov or 0.785 end,
+	SetCameraNearClip = function(s, v) s._camNear = tonumber(v) or 0.1 end,
+	GetCameraNearClip = function(s) return s._camNear or 0.1 end,
+	SetCameraFarClip = function(s, v) s._camFar = tonumber(v) or 100 end,
+	GetCameraFarClip = function(s) return s._camFar or 100 end,
+	SetLightType = function(s, t) s._lightType = t end,
+	GetLightType = function(s) return s._lightType or 0 end,
+	SetLightPosition = function(s, x, y, z) s._lightPos = { x or 0, y or 0, z or 0 } end,
+	GetLightPosition = function(s) local p = s._lightPos return p and p[1] or 0, p and p[2] or 0, p and p[3] or 0 end,
+	SetLightDirection = function(s, x, y, z) s._lightDir = { x or 0, y or 0, z or -1 } end,
+	GetLightDirection = function(s) local p = s._lightDir return p and p[1] or 0, p and p[2] or 0, p and p[3] or -1 end,
+	SetLightAmbientColor = function(s, r, g, b) s._lightAmb = { r or 1, g or 1, b or 1 } end,
+	GetLightAmbientColor = function(s) local c = s._lightAmb return c and c[1] or 1, c and c[2] or 1, c and c[3] or 1 end,
+	SetLightDiffuseColor = function(s, r, g, b) s._lightDiff = { r or 1, g or 1, b or 1 } end,
+	GetLightDiffuseColor = function(s) local c = s._lightDiff return c and c[1] or 1, c and c[2] or 1, c and c[3] or 1 end,
+	SetLightVisible = function(s, on) s._lightVis = not not on end,
+	IsLightVisible = function(s) return s._lightVis ~= false end,
+	SetFogColor = function(s, r, g, b) s._fogCol = { r or 0, g or 0, b or 0 } end,
+	GetFogColor = function(s) local c = s._fogCol return c and c[1] or 0, c and c[2] or 0, c and c[3] or 0 end,
+	SetFogNear = function(s, v) s._fogNear = tonumber(v) or 0 end,
+	GetFogNear = function(s) return s._fogNear or 0 end,
+	SetFogFar = function(s, v) s._fogFar = tonumber(v) or 100 end,
+	GetFogFar = function(s) return s._fogFar or 100 end,
+	ClearFog = function(s) s._fogCol, s._fogNear, s._fogFar = nil, nil, nil end,
+	SetViewInsets = function(s, l, r, t, b) s._viewInsets = { l or 0, r or 0, t or 0, b or 0 } end,
+	GetViewInsets = function(s) local v = s._viewInsets return v and v[1] or 0, v and v[2] or 0, v and v[3] or 0, v and v[4] or 0 end,
+	SetViewTranslation = function(s, x, y) s._viewTrans = { x or 0, y or 0 } end,
+	GetViewTranslation = function(s) local v = s._viewTrans return v and v[1] or 0, v and v[2] or 0 end,
+	Project3DPointTo2D = function() return 0, 0, 0 end,
 	GetFontObjectForAlphabet = function(s, alpha) return s end,
 	SetUnit = function(s, u) s._unit = u end,
 	GetUnit = function(s) return s._unit end,
@@ -548,12 +1202,17 @@ local methods = {
 		return true
 	end,
 
-	EnableGamePadButton = function(s, on) s.pad = on end,
-	EnableKeyboard = function(s, on) s.kbd = on end,
+	EnableGamePadButton = function(s, on) s.pad = not not on end,
+	IsGamePadButtonEnabled = function(s) return s.pad == true end,
+	EnableGamePadStick = function(s, on) s.padStick = not not on end,
+	IsGamePadStickEnabled = function(s) return s.padStick == true end,
+	EnableKeyboard = function(s, on) s.kbd = not not on end,
+	IsKeyboardEnabled = function(s) return s.kbd == true end,
 	SetPropagateKeyboardInput = function(s, on)
 		assert(not (InCombatLockdown and InCombatLockdown()), "SetPropagateKeyboardInput called in combat")
-		s.prop = on
+		s.prop = not not on
 	end,
+	GetPropagateKeyboardInput = function(s) return s.prop == true end,
 	SetFocus = function(s)
 		if focus == s then return end
 		if focus then focus:ClearFocus() end
@@ -581,13 +1240,21 @@ local methods = {
 		t.drawSubLevel = tonumber(subLevel) or 0
 		s.textures = s.textures or {}
 		table.insert(s.textures, t)
+		s.regions = s.regions or {}
+		table.insert(s.regions, t)
 		local textures = rawget(_G, "TEXTURES")
 		if type(textures) == "table" then table.insert(textures, t) end
 		local fc = template and rawget(_G, "FrameCreated")
 		if type(fc) == "function" then fc(t, template) end
 		return t
 	end,
+	CreateMaskTexture = function(s, n, layer, template, subLevel)
+		local t = s:CreateTexture(n, layer, template, subLevel)
+		t.kind = "MaskTexture"
+		return t
+	end,
 	SetTexCoord = function(s, ...) s.coords = {...} end,
+	ResetTexCoord = function(s) s.coords = nil end,
 	GetTexCoord = function(s)
 		local c = s.coords
 		if not c then return 0, 0, 0, 1, 1, 0, 1, 1 end
@@ -597,7 +1264,9 @@ local methods = {
 	end,
 	SetGradient = function(s, ...) s.gradient = {...} end,
 	SetBlendMode = function(s, mode) s.blend = mode end,
-	SetRotation = function(s, angle) s.rotation = angle end,
+	GetBlendMode = function(s) return s.blend or "BLEND" end,
+	SetRotation = function(s, angle) s.rotation = tonumber(angle) or 0 end,
+	GetRotation = function(s) return s.rotation or 0 end,
 	GetAtlas = function(s) return s.atlas end,
 	IsEventRegistered = function(s, ev) return s.events[ev] == true end,
 	GetFrameRef = function(s, k) return s.attrs["ref-" .. k] end,
@@ -613,9 +1282,15 @@ local methods = {
 	CreateAnimationGroup = function(s, name, template)
 		local g = region(s, "AnimationGroup", name, template)
 		g._anims = {}
+		s._animGroups = s._animGroups or {}
+		s._animGroups[#s._animGroups + 1] = g
 		local fc = template and rawget(_G, "FrameCreated")
 		if type(fc) == "function" then fc(g, template) end
 		return g
+	end,
+	GetAnimationGroups = function(s) return unpack(s._animGroups or {}) end,
+	StopAnimating = function(s)
+		for _, g in ipairs(s._animGroups or {}) do g:Stop() end
 	end,
 	CreateAnimation = function(s, kind, name, template)
 		local a = region(s, kind or "Animation", name, template)
@@ -626,16 +1301,26 @@ local methods = {
 		return a
 	end,
 	GetAnimations = function(s) return unpack(s._anims or {}) end,
+	RemoveAnimations = function(s) s._anims = {} end,
 	SetTarget = function(s, t) s.target = t if s.parent then s.parent.target = t end end,
 	GetTarget = function(s) return s.target or (s.parent and s.parent.target) end,
 	SetToAlpha = function(s, v) s.toAlpha = tonumber(v) or 0 if s.parent then s.parent.to = s.toAlpha end end,
 	GetToAlpha = function(s) return s.toAlpha or 0 end,
-	Play = function(s) s._playing, s._paused = true, false if s.target then s.target.alpha = s.to end end,
-	Stop = function(s) s._playing, s._paused = false, false end,
-	Pause = function(s) s._paused = true end,
+	Play = function(s, reverse) s._playing, s._paused, s._reverse, s._pendingFinish = true, false, not not reverse, false if s.target then s.target.alpha = s.to end TRIGGER(s, "OnPlay") end,
+	Restart = function(s, reverse) s:Stop(); s:Play(reverse) end,
+	Stop = function(s) s._playing, s._paused, s._pendingFinish = false, false, false TRIGGER(s, "OnStop") end,
+	Finish = function(s) s._playing, s._paused, s._pendingFinish = false, false, false TRIGGER(s, "OnFinished") end,
+	Pause = function(s) s._paused = true TRIGGER(s, "OnPause") end,
+	SetPlaying = function(s, on) if on then s:Play() else s:Stop() end end,
 	IsPlaying = function(s) return s._playing == true end,
 	IsPaused = function(s) return s._paused == true end,
 	IsDone = function(s) return s._playing ~= true end,
+	IsPendingFinish = function(s) return s._pendingFinish == true end,
+	IsReverse = function(s) return s._reverse == true end,
+	GetElapsed = function(s) return s._playing and 0.016 or 0 end,
+	GetLoopState = function(s) return s._playing and (s._looping or "NONE") or "NONE" end,
+	SetAnimationSpeedMultiplier = function(s, m) s._speedMult = tonumber(m) or 1 end,
+	GetAnimationSpeedMultiplier = function(s) return s._speedMult or 1 end,
 	SetToFinalAlpha = function(s, on) s._toFinalAlpha = not not on end,
 	IsSetToFinalAlpha = function(s) return s._toFinalAlpha == true end,
 	GetProgress = function(s) return s._playing and 0.5 or 0 end,
@@ -652,6 +1337,8 @@ local methods = {
 		f.drawLayer = layer or "OVERLAY"
 		f.drawSubLevel = 0
 		f.font, f.fontString, f.w = font, true, 0
+		s.regions = s.regions or {}
+		table.insert(s.regions, f)
 		local fc = font and rawget(_G, "FrameCreated")
 		if type(fc) == "function" then fc(f, font) end
 		return f
@@ -661,6 +1348,8 @@ local methods = {
 		l.drawLayer = layer or "ARTWORK"
 		l.drawSubLevel = tonumber(subLevel) or 0
 		l.line = true
+		s.regions = s.regions or {}
+		table.insert(s.regions, l)
 		local fc = template and rawget(_G, "FrameCreated")
 		if type(fc) == "function" then fc(l, template) end
 		return l
@@ -682,19 +1371,31 @@ local methods = {
 	GetPushedTexture = function(s) return getPartTexture(s, "pushed") end,
 	GetHighlightTexture = function(s) return getPartTexture(s, "highlight") end,
 	GetDisabledTexture = function(s) return getPartTexture(s, "disabled") end,
+	ClearNormalTexture = function(s) s.normal = nil if PARTS[s] then PARTS[s].normal = nil end end,
+	ClearPushedTexture = function(s) s.pushed = nil if PARTS[s] then PARTS[s].pushed = nil end end,
+	ClearHighlightTexture = function(s) s.highlight = nil if PARTS[s] then PARTS[s].highlight = nil end end,
+	ClearDisabledTexture = function(s) s.disabled = nil if PARTS[s] then PARTS[s].disabled = nil end end,
 	SetFontString = function(s, f) s.fontString = f end,
 	GetFontString = function(s) return s.fontString or part(s, "text") end,
-	SetSnapToPixelGrid = function(s, on) s.snapped = on end, SetTexelSnappingBias = function(s, b) s.bias = b end,
+	SetSnapToPixelGrid = function(s, on) s.snapped = not not on end,
+	IsSnappingToPixelGrid = function(s) return s.snapped == true end,
+	SetTexelSnappingBias = function(s, b) s.bias = tonumber(b) or 0 end,
+	GetTexelSnappingBias = function(s) return s.bias or 0 end,
 	SetScript = function(s, k, fn) s.scripts[k] = fn watch(s, k, fn) end,
 	GetScript = function(s, k) return s.scripts[k] end,
+	ClearScripts = function(s) s.scripts = {}; s.hooks = {} end,
 	HookScript = function(s, k, fn)
 		s.hooks[k] = s.hooks[k] or {}
 		table.insert(s.hooks[k], fn)
 		watch(s, k, fn)
 	end,
 	RegisterEvent = function(s, ev) s.events[ev] = true end,
+	RegisterUnitEvent = function(s, ev) s.events[ev] = true end,
+	RegisterAllEvents = function(s) s._allEvents = true end,
+	RegisterEventCallback = function(s, ev, fn) s.events[ev] = true s._eventCallbacks = s._eventCallbacks or {}; s._eventCallbacks[ev] = fn end,
+	RegisterUnitEventCallback = function(s, ev, fn) s:RegisterEventCallback(ev, fn) end,
 	UnregisterEvent = function(s, ev) s.events[ev] = nil end,
-	UnregisterAllEvents = function(s) s.events = {} end,
+	UnregisterAllEvents = function(s) s.events = {}; s._allEvents = nil end,
 	Click = function(s, button, down)
 		TRIGGER(s, "PreClick", button, down)
 		TRIGGER(s, "OnClick", button, down)

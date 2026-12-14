@@ -27,7 +27,7 @@ class TestWoWSimFidelityAndMultiAddon(unittest.TestCase):
             [],
             f"WoWSim diverged from live Forever 1.60.1 ({diff['matched']}/{diff['total_contracts']}): {diff['mismatches']}",
         )
-        self.assertGreaterEqual(diff["total_contracts"], 100)
+        self.assertGreaterEqual(diff["total_contracts"], 220)
 
     def test_companion_and_simplecontroller_addons_boot_together(self) -> None:
         addon_root = TOOLS.parent / "addon"
@@ -321,7 +321,7 @@ class TestWoWSimFidelityAndMultiAddon(unittest.TestCase):
         self.assertEqual(lua.eval("DRUID_BEAR_FORM"), 8)
 
         # Real Blizzard ColorMixin / ClassColors / ColorConstants / PowerBarColor
-        self.assertEqual(lua.eval("RAID_CLASS_COLORS.SHAMAN.colorStr"), "ff0070de")
+        self.assertEqual(lua.eval("RAID_CLASS_COLORS.SHAMAN.colorStr"), "ff0070dd")
         self.assertEqual(lua.eval("CreateColor(1, 0.5, 0, 1):GenerateHexColor()"), "ffff8000")
         self.assertTrue(lua.eval("ITEM_QUALITY_COLORS[4] ~= nil and ITEM_QUALITY_COLORS[4].hex ~= nil"))
         self.assertTrue(lua.eval("NORMAL_FONT_COLOR ~= nil and NORMAL_FONT_COLOR.GetRGB ~= nil"))
