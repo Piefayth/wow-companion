@@ -43,7 +43,6 @@ pub(crate) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
     let of = reference("of");
     let part = reference("part");
     let metric = reference("metric");
-    let weight = reference("prominence");
     let strings = list(nonblank.clone());
     let sections = json!({"type":"array","minItems":1,"items":reference("section")});
     let views = json!({"type":"array","minItems":1,"items":reference("view")});
@@ -56,6 +55,7 @@ pub(crate) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
                 props[*key]["minItems"] = json!(1);
             }
         }
+        props["weight"] = reference("rank");
         kinds.push(tagged(&[kind], props, required));
     };
     section("page", json!({"to":nonblank,"part":part}), &["to"]);
@@ -66,8 +66,8 @@ pub(crate) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
     );
     section("inventory", json!({"item":positive}), &["item"]);
     section("chart", json!({"item":positive,"span":s,"line":i,"house":s}), &["item"]);
-    section("list", json!({"entries":list(reference("entry")),"weight":weight}), &["entries"]);
-    section("compare", json!({"items":strings,"current":strings,"metrics":list(metric.clone()),"weights":reference("weights"),"weight":weight}), &["items"]);
+    section("list", json!({"entries":list(reference("entry"))}), &["entries"]);
+    section("compare", json!({"items":strings,"current":strings,"metrics":list(metric.clone()),"weights":reference("weights")}), &["items"]);
     section("plan", json!({"style":{"type":"string","enum":["ledger","spine"]},"meta":s,"steps":list(reference("stop"))}), &["steps"]);
     section(
         "timeline",
@@ -79,8 +79,8 @@ pub(crate) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
     );
     section("live", json!({"values":list(reference("value"))}), &["values"]);
     section("actions", json!({"buttons":list(reference("button"))}), &["buttons"]);
-    section("facts", json!({"rows":list(reference("fact")),"weight":weight}), &["rows"]);
-    section("text", json!({"body":nonblank,"tone":tone,"style":{"type":"string","enum":["plaque","plain"]},"meta":s}), &["body"]);
+    section("facts", json!({"rows":list(reference("fact"))}), &["rows"]);
+    section("text", json!({"body":nonblank,"tone":tone,"meta":s}), &["body"]);
     section(
         "summary",
         json!({"items":list(object(json!({
@@ -106,8 +106,10 @@ pub(crate) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
     );
     section("widget", json!({"name":ident,"data":widget_data,"fallback":s}), &["name"]);
     let buttons: Vec<_> = ["macro", "guide", "pin", "to"].into_iter().map(|key| {
-        let mut props = json!({"id":id,"label":nonblank,"detail":s,"cost":b,"times":i,"open_tab":b});
+        let mut props = json!({"id":id,"label":nonblank,"detail":s});
         props[key] = if matches!(key, "guide" | "pin") { reference("place") } else { nonblank.clone() };
+        if key == "macro" { props["cost"] = b.clone(); }
+        if key == "to" { props["open_tab"] = b.clone(); }
         object(props, &[key, "label"])
     }).collect();
     json!({
@@ -115,10 +117,9 @@ pub(crate) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
         "icon":{"anyOf":[positive,nonblank]},
         "tone":{"type":"string","enum":["normal","dim","gold","good","bad"]},
         "state":{"type":"string","enum":["queued","running","done","blocked","failed"]},
-        "of":{"type":"string","description":"Optional WoW entity address such as npc:9019 to attach this fact to that row; omit for plain key-value rows"},
-        "part":{"type":"string","description":"Optional sub-tab on the target page (e.g. Vendors, Drops)"},
-        // a section's rows' weight in the panel's hierarchy: `lead` (heavier) or `aside` (lighter)
-        "prominence":{"type":"string","enum":["lead","aside"],"description":"Row prominence: lead (heavier) or aside (lighter)"},
+        "of":{"type":"string","description":"Row address, e.g. npc:9019"},
+        "part":{"type":"string","description":"Page tab, e.g. Vendors"},
+        "rank":{"type":"string","enum":["lead","aside"],"description":"Omit for open flow. Adjacent leads share a stage. Aside is quiet."},
         // what a value means, a compare's metric (PanelBuild's COMPARE_COL)
         "metric":{"type":"string","enum":["price","vendor","bags","ilvl","level","kills","windows","place","distance"]},
         "page":{"anyOf":[
@@ -771,18 +772,18 @@ fn aesthetic_pass_plan_timeline_text_and_ratio_round_trip_and_validate() {
             },
             {
                 "kind": "text",
-                "id": "t_plaque",
+                "id": "t_lead",
                 "label": "Callout",
                 "meta": "Updated 19:20",
-                "style": "plaque",
+                "weight": "lead",
                 "tone": "gold",
                 "body": "Stack on skull for cleave."
             },
             {
                 "kind": "text",
-                "id": "t_plain",
+                "id": "t_aside",
                 "meta": "Notes",
-                "style": "plain",
+                "weight": "aside",
                 "body": "Unboxed prose paragraph."
             },
             {
@@ -837,7 +838,9 @@ fn aesthetic_pass_plan_timeline_text_and_ratio_round_trip_and_validate() {
         json!({"sections":[{"kind":"timeline","stops":[{"label":"   "}]}]}),
         json!({"sections":[{"kind":"timeline","stops":[{"label":"Pull","state":"paused"}]}]}),
         json!({"sections":[{"kind":"timeline","stops":[{"label":"Pull","extra":1}]}]}),
-        // text.style enum
+        // removed text.style is rejected cleanly (weight: "lead" supplies the stage)
+        json!({"sections":[{"kind":"text","body":"Hi","style":"plaque"}]}),
+        json!({"sections":[{"kind":"text","body":"Hi","style":"plain"}]}),
         json!({"sections":[{"kind":"text","body":"Hi","style":"boxed"}]}),
         // facts ratio icon union
         json!({"sections":[{"kind":"facts","rows":[{"kind":"ratio","label":"R","n":1,"total":2,"icon":0}]}]}),
@@ -846,4 +849,101 @@ fn aesthetic_pass_plan_timeline_text_and_ratio_round_trip_and_validate() {
     ] {
         assert!(draft(&bad).is_err(), "expected error for {bad}");
     }
+}
+
+#[test]
+fn astra_weight_on_all_15_section_kinds_and_button_schema_cleanup() {
+    // Schema contract: rank replaces prominence, tightened of/part, all 15 section kinds carry weight.
+    assert!(DEFINITIONS.get("prominence").is_none());
+    assert_eq!(
+        DEFINITIONS["rank"],
+        json!({"type":"string","enum":["lead","aside"],"description":"Omit for open flow. Adjacent leads share a stage. Aside is quiet."})
+    );
+    assert_eq!(DEFINITIONS["of"]["description"], "Row address, e.g. npc:9019");
+    assert_eq!(DEFINITIONS["part"]["description"], "Page tab, e.g. Vendors");
+    let section_variants = DEFINITIONS["section"]["anyOf"].as_array().unwrap();
+    assert_eq!(section_variants.len(), 15);
+    for variant in section_variants {
+        assert_eq!(variant["properties"]["weight"], json!({"$ref":"#/$defs/rank"}), "{variant}");
+    }
+    let text_variant = section_variants.iter().find(|v| v["properties"]["kind"]["enum"][0] == "text").unwrap();
+    assert!(text_variant["properties"].get("style").is_none(), "{text_variant}");
+
+    // Every one of the 15 section kinds admits weight: "lead", "aside", omitted, and null (Codex strict).
+    let samples = [
+        json!({"kind":"page","id":"s_page","to":"npc:9019","part":"Drops"}),
+        json!({"kind":"map","id":"s_map","map":1451}),
+        json!({"kind":"inventory","id":"s_inv","item":8170}),
+        json!({"kind":"chart","id":"s_chart","item":8170}),
+        json!({"kind":"list","id":"s_list","entries":[{"id":"e1","text":"Row"}]}),
+        json!({"kind":"compare","id":"s_cmp","items":["item:8170"]}),
+        json!({"kind":"plan","id":"s_plan","style":"ledger","steps":[{"id":"p1","label":"Go"}]}),
+        json!({"kind":"timeline","id":"s_tl","stops":[{"id":"t1","label":"Pull"}]}),
+        json!({"kind":"live","id":"s_live","values":[{"kind":"gold"}]}),
+        json!({"kind":"actions","id":"s_act","buttons":[
+            {"id":"b1","label":"Cast","macro":"/cast Smelting","cost":true,"detail":"Costs mats"},
+            {"id":"b2","label":"Open","to":"counter:buy:8170","open_tab":true,"detail":"Review"},
+            {"id":"b3","label":"Go","guide":{"to":"npc:9019"}},
+            {"id":"b4","label":"Mark","pin":{"map":1451,"x":50.5,"y":40.25}}
+        ]}),
+        json!({"kind":"facts","id":"s_facts","rows":[{"kind":"ratio","label":"Pass","n":3,"total":4,"bar":true}]}),
+        json!({"kind":"text","id":"s_text","body":"Open prose."}),
+        json!({"kind":"summary","id":"s_sum","items":[{"label":"Tests","value":"48 / 48","tone":"good"}]}),
+        json!({"kind":"table","id":"s_tbl","columns":[{"title":"Item"}],"rows":[{"cells":["Runecloth"]}]}),
+        json!({"kind":"widget","id":"s_wid","name":"ticker_2","data":{"ok":true}}),
+    ];
+    assert_eq!(samples.len(), 15);
+    for w in ["lead", "aside"] {
+        let weighted: Vec<Value> = samples.iter().map(|s| {
+            let mut s = s.clone();
+            s["weight"] = json!(w);
+            s
+        }).collect();
+        let page = json!({"title":"Astra","sections":weighted});
+        let bytes = draft(&page).unwrap();
+        assert_eq!(decode_wire(&bytes).unwrap(), page);
+        let msg = inbox(&page, "panel");
+        assert!(!msg.has("issues"), "{}", msg.lua());
+        let lua = msg.lua();
+        assert_eq!(lua.matches(&format!(r#"weight = "{w}""#)).count(), 15, "{lua}");
+    }
+    // Null weight (Codex strict output for omitted optional fields) is accepted and omitted on wire/Lua.
+    let mut nulled = samples[11].clone();
+    nulled["weight"] = Value::Null;
+    let nulled_page = json!({"sections":[nulled]});
+    let decoded = decode_wire(&draft(&nulled_page).unwrap()).unwrap();
+    assert!(decoded["sections"][0].get("weight").is_none());
+    let lua = inbox(&nulled_page, "panel").lua();
+    assert!(!lua.contains("weight =") && !lua.contains("issues"), "{lua}");
+
+    // Invalid weights, text.style, weight on non-section tagged items, and removed/misplaced button fields fail cleanly.
+    for bad in [
+        json!({"sections":[{"kind":"text","body":"Hi","weight":"normal"}]}),
+        json!({"sections":[{"kind":"summary","weight":"plaque","items":[{"label":"A","value":"1"}]}]}),
+        json!({"sections":[{"kind":"facts","weight":"","rows":[{"kind":"text","label":"A","value":"1"}]}]}),
+        json!({"sections":[{"kind":"plan","weight":1,"steps":[{"label":"A"}]}]}),
+        json!({"sections":[{"kind":"widget","weight":"hero","name":"ok"}]}),
+        json!({"sections":[{"kind":"live","values":[{"kind":"gold","weight":"lead"}]}]}),
+        json!({"sections":[{"kind":"facts","rows":[{"kind":"text","label":"A","value":"1","weight":"lead"}]}]}),
+        json!({"sections":[{"kind":"text","body":"Hi","style":"plaque"}]}),
+        json!({"sections":[{"kind":"text","body":"Hi","style":"plain"}]}),
+        json!({"sections":[{"kind":"actions","buttons":[{"label":"Go","macro":"/wave","times":2}]}]}),
+        json!({"sections":[{"kind":"actions","buttons":[{"label":"Go","macro":"/wave","open_tab":true}]}]}),
+        json!({"sections":[{"kind":"actions","buttons":[{"label":"Go","to":"item:8170","cost":true}]}]}),
+        json!({"sections":[{"kind":"actions","buttons":[{"label":"Go","to":"item:8170","times":1}]}]}),
+        json!({"sections":[{"kind":"actions","buttons":[{"label":"Go","guide":{"to":"npc:9019"},"cost":true}]}]}),
+        json!({"sections":[{"kind":"actions","buttons":[{"label":"Go","pin":{"to":"npc:9019"},"open_tab":true}]}]}),
+    ] {
+        assert!(draft(&bad).is_err(), "expected error for {bad}");
+        assert!(inbox(&bad, "panel").has("issues"), "expected issues for {bad}");
+    }
+    // Specifically verify inbox strips text.style and reports it as unrecognized.
+    let style_msg = inbox(&json!({"sections":[{"kind":"text","body":"Hi","style":"plaque"}]}), "panel");
+    let style_lua = style_msg.lua();
+    assert!(style_lua.contains("sections[1].style: unrecognized field ignored") && !style_lua.contains("plaque"), "{style_lua}");
+
+    let shared_bytes = serde_json::to_vec(&super::spoken::schema()).unwrap().len();
+    let edit_bytes = serde_json::to_vec(&edit_schema()).unwrap().len();
+    assert!(shared_bytes <= 17_820, "shared schema bytes: {shared_bytes}");
+    assert!(edit_bytes <= 19_098, "panel_draft schema bytes: {edit_bytes}");
 }

@@ -823,3 +823,64 @@ fn panel_store_patch_supports_timeline_upsert_and_remove_item() {
     ]).is_err());
     assert_eq!(store.revision(), rev);
 }
+
+#[test]
+fn panel_store_patch_preserves_and_updates_section_weights_and_rejects_text_style() {
+    let dir = &crate::stream::fixtures().0;
+    let store = PanelStore::in_dir(dir, "r3");
+
+    // Adjacent leads share a stage, followed by open flow and aside.
+    store.patch(Map::new(), vec![
+        json!({"op":"upsert_section","section":{"kind":"facts","id":"build","weight":"lead","rows":[
+            {"kind":"ratio","id":"pass","label":"Controller pass","n":3,"total":4,"bar":true}
+        ]}}),
+        json!({"op":"upsert_section","section":{"kind":"summary","id":"tests","weight":"lead","items":[
+            {"id":"t1","label":"Tests","value":"48 / 48","tone":"good"}
+        ]}}),
+        json!({"op":"upsert_section","section":{"kind":"plan","id":"steps","style":"ledger","steps":[
+            {"id":"p1","label":"Verify"}
+        ]}}),
+        json!({"op":"upsert_section","section":{"kind":"timeline","id":"log","weight":"aside","stops":[
+            {"id":"m1","label":"Started","time":"19:00","state":"done"}
+        ]}}),
+        json!({"op":"upsert_section","section":{"kind":"text","id":"verdict","weight":"lead","body":"Ready to ship."}}),
+        json!({"op":"upsert_section","section":{"kind":"widget","id":"spark","weight":"aside","name":"ah_ticker","data":{"n":1}}}),
+    ]).unwrap();
+
+    // Patching an item or widget_data keeps the owning section's weight; upserting a section updates weight and order.
+    store.patch(Map::new(), vec![
+        json!({"op":"upsert_item","section_id":"tests","item":{"id":"t1","label":"Tests","value":"49 / 49","tone":"good"}}),
+        json!({"op":"widget_data","id":"spark","merge":true,"data":{"n":2}}),
+        json!({"op":"upsert_section","before":"tests","section":{"kind":"text","id":"divider","body":"Splits the lead run"}}),
+        json!({"op":"upsert_section","section":{"kind":"text","id":"verdict","body":"Demoted to open flow"}}),
+    ]).unwrap();
+
+    let (_, page) = store.latest().unwrap();
+    let sections = page["sections"].as_array().unwrap();
+    assert_eq!(sections[0]["id"], "build");
+    assert_eq!(sections[0]["weight"], "lead");
+    assert_eq!(sections[1]["id"], "divider");
+    assert!(sections[1].get("weight").is_none());
+    assert_eq!(sections[2]["id"], "tests");
+    assert_eq!(sections[2]["weight"], "lead");
+    assert_eq!(sections[2]["items"][0]["value"], "49 / 49");
+    assert_eq!(sections[4]["id"], "log");
+    assert_eq!(sections[4]["weight"], "aside");
+    assert_eq!(sections[5]["id"], "verdict");
+    assert!(sections[5].get("weight").is_none());
+    assert_eq!(sections[6]["id"], "spark");
+    assert_eq!(sections[6]["weight"], "aside");
+    assert_eq!(panel::decode_wire(&panel::draft(&page).unwrap()).unwrap(), page);
+
+    // Invalid weight or removed text.style fails cleanly without advancing revision.
+    let rev = store.revision();
+    for bad in [
+        vec![json!({"op":"upsert_section","section":{"kind":"text","id":"bad1","body":"Hi","style":"plaque"}})],
+        vec![json!({"op":"upsert_section","section":{"kind":"text","id":"bad2","body":"Hi","style":"plain"}})],
+        vec![json!({"op":"upsert_section","section":{"kind":"text","id":"bad3","body":"Hi","weight":"normal"}})],
+        vec![json!({"op":"upsert_section","section":{"kind":"actions","id":"bad4","weight":"loud","buttons":[{"label":"Go","to":"item:1"}]}})],
+    ] {
+        assert!(store.patch(Map::new(), bad).is_err());
+    }
+    assert_eq!(store.revision(), rev);
+}

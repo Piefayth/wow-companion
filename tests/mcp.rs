@@ -90,6 +90,15 @@ fn tools_are_discoverable_and_reject_invalid_arguments_without_a_launch() {
                 "panel input bytes: actual {size}, limit 19098, delta {:+}",
                 size as isize - 19_098
             );
+            assert!(schema["$defs"].get("prominence").is_none());
+            assert_eq!(schema["$defs"]["rank"]["enum"], json!(["lead", "aside"]));
+            let variants = schema["$defs"]["section"]["anyOf"].as_array().unwrap();
+            assert_eq!(variants.len(), 15);
+            for variant in variants {
+                assert_eq!(variant["properties"]["weight"], json!({"$ref":"#/$defs/rank"}));
+            }
+            let text_sec = variants.iter().find(|v| v["properties"]["kind"]["enum"][0] == "text").unwrap();
+            assert!(text_sec["properties"].get("style").is_none());
         }
         fn check_refs(schema: &Value, v: &Value) {
             match v {
@@ -451,10 +460,21 @@ fn drafts_share_claims_and_recheck_the_leader_on_every_call() {
     assert_eq!(saved, json!([2,{"sections":[section],"title":"Route"}]));
     let error = call("panel_draft",json!({"sections":[{"kind":"map"}]}));
     assert_eq!(error["content"][0]["text"], "panel.sections[2].map: required");
-    for invalid in [json!({"title":null}), json!({"clear":true,"title":"lost"}), json!({"slot":"r1"}), json!({"conversation":"bogus"})] {
+    for invalid in [
+        json!({"title":null}), json!({"clear":true,"title":"lost"}), json!({"slot":"r1"}), json!({"conversation":"bogus"}),
+        json!({"sections":[{"kind":"text","body":"Hi","style":"plaque"}]}),
+        json!({"sections":[{"kind":"text","body":"Hi","weight":"normal"}]}),
+    ] {
         assert_eq!(call("panel_draft",invalid)["isError"], true);
     }
     assert_eq!(panel_snap("main"), saved);
+    assert_eq!(call("panel_draft",json!({"replace":true,"sections":[
+        {"kind":"text","id":"t1","weight":"lead","body":"Stage"},
+        {"kind":"summary","id":"s1","weight":"lead","items":[{"label":"Tests","value":"48 / 48"}]},
+        {"kind":"facts","id":"f1","weight":"aside","rows":[{"kind":"text","label":"Note","value":"Quiet"}]}
+    ]}))["isError"], false);
+    assert_eq!(panel_snap("main")[1]["sections"][0]["weight"], "lead");
+    assert_eq!(panel_snap("main")[1]["sections"][2]["weight"], "aside");
     assert_eq!(call("panel_draft",json!({"replace":true,"views":[{"label":"Gear","to":"item:1"}]}))["isError"], false);
     assert!(panel_snap("main")[1].get("sections").is_none());
     // Cross-conversation and idle panel updates work without any running leader on the target slot.

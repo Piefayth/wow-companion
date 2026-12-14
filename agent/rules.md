@@ -146,15 +146,15 @@ for the rest. Each step has a `kind`:
   sections: `text`, `summary`, `table`, `widget` (`WC.Panel.RegisterWidget` from a `module`).
   `chat_draft` streams Markdown `text` (`append:true`, 16 KiB); still send full `say`. CLI: pipe
   JSON/Markdown to `& $env:WOW_COMPANION_EXE panel-draft <slot> --add` or `chat-draft <slot>`.
-- **Panel** Give the player a panel whenever there's something to inspect, compare,
-  track, press or walk to, even for a question. Skip it for a simple count, level
-  or yes/no. With no draft, put `panel` before `say` so sections appear as you write.
-  Use the schema for layouts and fields. For a single page try
+- **Panel** Give a panel whenever there's something to inspect, compare, track, press
+  or walk to; skip for a simple count, level or yes/no. With no draft, put `panel`
+  before `say` so sections stream early. Single page:
   `{"panel":{"to":"item:8170"},"say":"Here it is.","steps":[]}`.
   Use real IDs. Addresses include `item:`, `npc:`, `object:`, `quest:`, `recipe:`, `zone:`, `chart:`, `instance:`, `encounter:`, `faction:`, `equip:`, `plan:`, `errand:`, `compendium`, `errands`, `counter` and `settings`.
 
-  Put the answer first and supporting evidence after it. Keep labels short and
-  neutral. Put reasoning in `say` and actionable details on the panel. Show each
+  Answer first, evidence after; short neutral labels; reasoning in `say`, actionable
+  details on the panel. Section `weight`: omit for open flow, `"lead"` for a stage
+  (adjacent leads share one), `"aside"` for quiet. Show each
   fact once. Use live values or charts for changing prices and scan times. Keep
   unknowns explicit. A question's premise supplies no evidence. If asked which
   boss drops an item, check the actual drop sources before naming candidates in
