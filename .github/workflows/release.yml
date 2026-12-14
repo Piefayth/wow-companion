@@ -64,7 +64,7 @@ jobs:
           New-Item -ItemType Directory -Force docs/wow-ui-source | Out-Null
           git -C docs/wow-ui-source init
           git -C docs/wow-ui-source remote add origin https://github.com/Gethe/wow-ui-source
-          git -C docs/wow-ui-source fetch --depth 1 origin e52e9b10ac9a55e7e3a7956f407da0872bf8a922
+          git -C docs/wow-ui-source fetch --depth 1 origin 733304ddcbc8d5253be566457fd2e95f59985d76
           git -C docs/wow-ui-source checkout FETCH_HEAD
       - name: Every check
         run: python -I tools/guard.py tools/verify.py all --strict

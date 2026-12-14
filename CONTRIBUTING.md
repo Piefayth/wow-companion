@@ -47,7 +47,7 @@ from `player/profile.template.md` (`packaging/profile.template.md` in the reposi
      `python -I tools/guard.py tools/luarules.py`. The checkers use Blizzard's UI source at the revision pinned by CI.
      ```powershell
      git init docs/wow-ui-source
-     git -C docs/wow-ui-source fetch --depth 1 https://github.com/Gethe/wow-ui-source e52e9b10ac9a55e7e3a7956f407da0872bf8a922
+     git -C docs/wow-ui-source fetch --depth 1 https://github.com/Gethe/wow-ui-source 733304ddcbc8d5253be566457fd2e95f59985d76
      git -C docs/wow-ui-source checkout --detach FETCH_HEAD
      ```
    - Run `python -I tools/guard.py tools/verify.py all --strict` for the CI gate, including CPU

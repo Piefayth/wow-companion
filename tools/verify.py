@@ -355,7 +355,7 @@ def execute(checks, strict):
         sys.exit("Cargo is required")
     if not game.UI_SOURCE:
         sys.exit(game.UI_SOURCE_MISSING)
-    if luagame._source_commit() != "e52e9b10ac9a55e7e3a7956f407da0872bf8a922":
+    if luagame._source_commit() != "733304ddcbc8d5253be566457fd2e95f59985d76":
         sys.exit("Expected the pinned UI source revision from .github/workflows/ci.yml")
     missing = game.lacking() + [p for p in ("numpy", "scipy") if not importlib.util.find_spec(p)]
     if missing:
