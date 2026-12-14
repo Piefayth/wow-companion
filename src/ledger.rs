@@ -10,10 +10,6 @@
 //!   reads at every login and reload, carries every unconfirmed line and every
 //!   job's state: lines made while the game was closed are in the window when it
 //!   opens.
-//!
-//! Both are rewritten whole (a temporary file, then a rename) at every change,
-//! so neither is ever half written. A failure is reported (the window, `doctor`,
-//! the tray), never retried in the dark.
 
 use std::{fs, io, path::{Path, PathBuf}, sync::Mutex};
 use crate::{context::AGENT, session::Mailbox, jobs};
@@ -75,6 +71,10 @@ pub(crate) enum Submission<'a> {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Book {
     look: Option<Look>,
+    /// An accepted answer and its resume point share a single replacement.
+    /// Materialize under the conversation lock before the slot can run again.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    cursors: BTreeMap<String, (String, crate::conversation::Conversation)>,
     account: Option<Mailbox>,
     claims: BTreeMap<String, u64>,
     /// A claim retains its exact input until confirmation so a reused nonce cannot accept different words.
@@ -110,7 +110,7 @@ impl Book {
         if self.account.is_some() && self.account.as_ref() != account {
             return Err(io::Error::other("Link account differs from the request ledger, refusing reconciliation"));
         }
-        if self.account.is_none() && account.is_some() && (!self.lines.is_empty() || !self.jobs.is_empty()) {
+        if self.account.is_none() && *self != Book::default() {
             return Err(io::Error::other("unbound history cannot be assigned to a new account"));
         }
         self.account = account.cloned();
@@ -167,6 +167,10 @@ impl Book {
 
     fn state(&self, id: u64, slot: &str) -> Option<State> {
         self.jobs.iter().find(|(job, key, _)| *job == id && key == slot).map(|j| j.2)
+    }
+
+    pub(crate) fn owns_conversation(&self, slot: &str) -> bool {
+        self.leaders.contains_key(slot) || self.cursors.contains_key(slot) || self.resets.contains_key(slot)
     }
 
     pub(crate) fn leader(&self, slot: &str) -> Option<(u64, u32)> {
@@ -375,8 +379,8 @@ fn held_in(save: &str, owner: &str) -> Result<Held, String> {
                 // JobsModel.lua stores out-of-order line numbers past a gap under `lines.above`.
                 (Some(Lua::Text(k)), Lua::Table(_)) if k == "above" => continue,
                 (Some(Lua::Text(slot)), v) => match v.number() {
-                    Some(n) if n >= 0.0 && n < u64::MAX as f64 && n.fract() == 0.0 => {
-                        out.insert(slot.clone(), n as u64);
+                    Some(n) => {
+                        out.insert(slot.clone(), crate::session::count(n).ok_or("invalid saved line number")?);
                     }
                     _ => return Err("invalid saved line number"),
                 },
@@ -392,11 +396,11 @@ fn held_in(save: &str, owner: &str) -> Result<Held, String> {
             jobs.entries()
                 .iter()
                 .filter_map(|(key, job)| match key {
-                    Some(Lua::Number(id)) if State::from_name(&job.text_of("state")).is_some_and(State::ended) => Some(*id as u64),
+                    Some(Lua::Number(id)) if State::from_name(&job.text_of("state")).is_some_and(State::ended) => Some(crate::session::count(*id).filter(|id| *id > 0).ok_or("invalid saved job number")),
                     _ => None,
                 })
-                .collect()
-        })
+                .collect::<Result<Vec<_>, _>>()
+        }).transpose()?
         .unwrap_or_default();
     Ok(Held { lines, ended })
 }
@@ -464,8 +468,7 @@ fn problem(kind: &'static str, text: Option<String>) -> Option<String> {
 
 /// Atomically replace the durable book before exposing any transition effects.
 fn persist(path: &Path, book: &Book) -> io::Result<()> {
-    let bytes = serde_json::to_vec_pretty(book).map_err(io::Error::other)?;
-    wow_companion_settings::replace_file(path, &bytes)
+    disk::write(path, book)
 }
 
 /// The ledger as the running companion holds it, for the inbox: nothing when
@@ -507,15 +510,86 @@ fn say(addons: &Path, news: Vec<String>) {
     }
 }
 
-/// Only absence permits initialization. A broken store stays at its original
-/// path so a second startup cannot mistake failed recovery for a fresh install.
-pub(crate) fn read_store<T: serde::de::DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
-    let bytes = match fs::read(path) {
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
-        result => result.map_err(|err| io::Error::new(err.kind(), format!("{}: {err}", path.display())))?,
-    };
-    serde_json::from_slice(&bytes).map(Some)
-        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {err}", path.display())))
+/// The three PC records use the same top-level version. Only takeover
+/// supplies Link evidence, and only after all records pass may it write.
+pub(crate) mod disk {
+    use std::{fs, io, path::{Path, PathBuf}};
+    use serde_json::Value;
+
+    #[derive(serde::Serialize)]
+    struct Current<'a, T> {
+        v: u8,
+        #[serde(flatten)]
+        body: &'a T,
+    }
+
+    pub fn write(path: &Path, body: &impl serde::Serialize) -> io::Result<()> {
+        wow_companion_settings::replace_file(path, serde_json::to_vec(&Current { v: 1, body })?)
+    }
+
+    pub struct Snapshot {
+        path: PathBuf,
+        bytes: Vec<u8>,
+    }
+
+    impl Snapshot {
+        pub fn verify(&self) -> io::Result<bool> {
+            match fs::read(&self.path) {
+                Ok(bytes) if bytes == self.bytes => Ok(true),
+                Ok(_) => Err(io::Error::other(format!("{} contains a different recovery snapshot", self.path.display()))),
+                Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
+                Err(err) => Err(err),
+            }
+        }
+
+        pub fn save(&self) -> io::Result<()> {
+            if !self.verify()? {
+                wow_companion_settings::replace_file(&self.path, &self.bytes)?;
+                if !self.verify()? { return Err(io::Error::other("migration snapshot disappeared")) }
+            }
+            Ok(())
+        }
+    }
+
+    pub struct Record<T> {
+        pub body: T,
+        pub backup: Option<Snapshot>,
+        pub path_only: bool,
+    }
+
+    pub fn read<T: serde::de::DeserializeOwned>(path: &Path, proof: Option<(&Path, &crate::session::Session)>)
+        -> io::Result<Option<Record<T>>>
+    {
+        let bytes = match fs::read(path) {
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+            result => result.map_err(|err| io::Error::new(err.kind(), format!("{}: {err}", path.display())))?,
+        };
+        let invalid = |why: &str| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {why}", path.display()));
+        let mut json: Value = serde_json::from_slice(&bytes).map_err(|_| invalid("invalid or incomplete JSON"))?;
+        let legacy = match json.as_object_mut().ok_or_else(|| invalid("expected an object"))?.remove("v") {
+            None => true,
+            Some(v) if v.as_u64() == Some(1) => false,
+            Some(v) => return Err(invalid(&format!("unsupported version {}", v.as_u64().map_or("invalid".into(), |n| n.to_string())))),
+        };
+        let mut path_only = false;
+        if legacy && let Some((addons, session)) = proof {
+            let account = if json.get("session").is_some() { &mut json["session"] } else { &mut json };
+            if let Some(saved) = account.get_mut("account").filter(|v| v.is_string()) {
+                let owner = session.account.as_ref().ok_or_else(|| invalid("legacy account needs a verified Link mailOwner"))?;
+                if Path::new(saved.as_str().unwrap()) != owner.account.0
+                    || crate::context::Account::sole(addons).as_ref().ok() != Some(&owner.account)
+                {
+                    return Err(invalid("legacy account differs from Link or multiple Link accounts exist"));
+                }
+                *saved = serde_json::to_value(owner)?;
+                path_only = true;
+            }
+        }
+        let body = serde_json::from_value(json).map_err(|_| invalid("invalid record fields or unverified account"))?;
+        let backup = legacy.then(|| Snapshot { path: path.with_extension("json.bak"), bytes });
+        if proof.is_some() && let Some(snapshot) = &backup { snapshot.verify()?; }
+        Ok(Some(Record { body, backup, path_only }))
+    }
 }
 
 fn valid_claim(key: &str) -> bool {
@@ -523,29 +597,47 @@ fn valid_claim(key: &str) -> bool {
 }
 
 fn load(path: &Path) -> io::Result<Option<Book>> {
-    let Some(book) = read_store::<Book>(path)? else { return Ok(None) };
+    let Some(record) = disk::read::<Book>(path, None)? else { return Ok(None) };
+    validate(path, &record.body)?;
+    Ok(Some(record.body))
+}
+
+fn validate(path: &Path, book: &Book) -> io::Result<()> {
+    let jobs: BTreeSet<_> = book.jobs.iter().map(|(id, ..)| *id).collect();
+    let mut lines = BTreeSet::new();
     let numbered = |slot: &String, n: u64| n > 0 && book.next.get(slot).is_some_and(|next| n < *next);
-    if book.jobs.iter().any(|(id, _, _)| *id == 0 || *id == u64::MAX)
+    if book.cursors.iter().any(|(slot, (engine, cursor))| Slot::conversation(slot).map(Slot::key) != Some(slot)
+            || !crate::agent::engine::catalogs().any(|e| e.cli == engine) || cursor.thread.as_ref().is_none_or(|s| s.is_empty()))
+        || jobs.len() != book.jobs.len()
+        || book.jobs.iter().any(|(id, slot, state)| *id == 0 || *id == u64::MAX
+            || !(Slot::conversation(slot).map(Slot::key) == Some(slot) || (slot == Slot::DICTATION.key() && state.ended())))
+        || book.words.keys().any(|id| !jobs.contains(id))
         || book.claims.iter().any(|(key, id)| !valid_claim(key) || !book.words.contains_key(id))
         || book.leaders.iter().any(|(slot, l)| l.attempt == 0 || l.sent > 16 || book.state(l.lead, slot) != Some(State::Running))
-        || book.jobs.iter().any(|(id, _, state)| *state == State::Running && !book.words.contains_key(id))
+        || book.jobs.iter().any(|(id, slot, state)| *state == State::Running && (!book.words.contains_key(id) || !book.leaders.contains_key(slot)))
         || book.next.values().any(|n| *n == 0 || *n == u64::MAX)
-        || book.lines.iter().any(|line| !numbered(&line.slot, line.n))
+        || book.lines.iter().any(|line| !numbered(&line.slot, line.n) || !lines.insert((&line.slot, line.n)))
         || book.actions.iter().any(|(slot, n)| !numbered(slot, *n))
     {
         return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{}: inconsistent job or line numbers", path.display())));
     }
-    Ok(Some(book))
+    Ok(())
 }
 
-/// Called with the inbox locked. Its owner publishes only after reconciling
-/// the recovered ledger with the current session.
-pub(crate) fn open(session: &crate::session::Session, agents: bool, runs: &[(u64, String, u32)], issued: &BTreeSet<(String, u64)>, outlet: Outlet) -> io::Result<(Vec<Line>, Vec<String>)> {
-    if !agents {
-        return Ok((Vec::new(), Vec::new()));
-    }
-    let ledger_path = wow_companion_settings::made_dir()?.join("ledger.json");
-    let mut book = load(&ledger_path)?.unwrap_or_default();
+pub(crate) struct Recovery {
+    path: PathBuf,
+    book: Book,
+    pub backup: Option<disk::Snapshot>,
+}
+
+pub(crate) fn prepare(path: PathBuf, addons: &Path, session: &crate::session::Session) -> io::Result<Recovery> {
+    let (mut book, backup) = match disk::read::<Book>(&path, Some((addons, session)))? {
+        Some(record) => {
+            validate(&path, &record.body)?;
+            (record.body, record.backup)
+        }
+        None => (Book::default(), None),
+    };
     book.bind(session.account.as_ref())?;
     if let Some(owner) = &session.account && let Some(path) = owner.account.save(AGENT)? {
         let held = held_in(&savedvars::read(&path)?, &owner.id).map_err(|err| io::Error::other(format!("{}: {err}", path.display())))?;
@@ -553,22 +645,45 @@ pub(crate) fn open(session: &crate::session::Session, agents: bool, runs: &[(u64
             book.continue_above(lines);
         }
     }
-    for id in book.actions.difference(issued).cloned().collect::<Vec<_>>() {
-        book.outcome(&id, Some("expired before the companion recorded its delivery"));
+    Ok(Recovery { path, book, backup })
+}
+
+/// The engine subprocess fixtures have their own synthetic game and profile.
+#[cfg(test)]
+pub(crate) fn open(session: &crate::session::Session, agents: bool, runs: &[(u64, String, u32)], issued: &BTreeSet<(String, u64)>, outlet: Outlet) -> io::Result<(Vec<Line>, Vec<String>)> {
+    let local = wow_companion_settings::made_dir()?;
+    let addons = local.join("Interface/AddOns");
+    let saves = local.join("WTF/Account/Test/SavedVariables");
+    fs::create_dir_all(&saves)?;
+    fs::write(saves.join("WowCompanion_Link.lua"), format!(r#"WowCompanionLinkDB = {{["mailOwner"]="Player-Test",["loads"]={}}}"#, session.loads))?;
+    let verified = crate::session::Session::now(&addons)?;
+    prepare(local.join("ledger.json"), &addons, &verified)?.open(agents, runs, issued, outlet)
+}
+
+impl Recovery {
+    pub fn open(self, agents: bool, runs: &[(u64, String, u32)], issued: &BTreeSet<(String, u64)>, outlet: Outlet) -> io::Result<(Vec<Line>, Vec<String>)> {
+        let Self { path: ledger_path, mut book, backup } = self;
+        if !agents {
+            if backup.is_some() { persist(&ledger_path, &book)?; }
+            return Ok((Vec::new(), Vec::new()));
+        }
+        for id in book.actions.difference(issued).cloned().collect::<Vec<_>>() {
+            book.outcome(&id, Some("expired before the companion recorded its delivery"));
+        }
+        let recovered = book.recover(runs);
+        persist(&ledger_path, &book)?;
+        let mut queued: BTreeSet<_> = book.resets.keys().chain(book.cursors.keys()).cloned().collect();
+        for (id, slot, state) in book.jobs() {
+            jobs::resume_above(*id);
+            if !state.ended() { queued.insert(slot.clone()); }
+        }
+        let store = Store { book, ledger: ledger_path, outlet };
+        *LEDGER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(store);
+        if let Some(path) = problems_path() {
+            let _ = fs::remove_file(path);
+        }
+        Ok((recovered, queued.into_iter().collect()))
     }
-    let recovered = book.recover(runs);
-    persist(&ledger_path, &book)?;
-    let mut queued: BTreeSet<_> = book.resets.keys().cloned().collect();
-    for (id, slot, state) in book.jobs() {
-        jobs::resume_above(*id);
-        if !state.ended() { queued.insert(slot.clone()); }
-    }
-    let store = Store { book, ledger: ledger_path, outlet };
-    *LEDGER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(store);
-    if let Some(path) = problems_path() {
-        let _ = fs::remove_file(path);
-    }
-    Ok((recovered, queued.into_iter().collect()))
 }
 
 /// Number `line` in its conversation and keep it; handed back unnumbered when
@@ -591,6 +706,7 @@ pub(crate) fn number(addons: &Path, line: Line) -> Result<Line, Line> {
 impl Store {
     fn commit(&mut self, next: Book) -> io::Result<()> {
         if next == self.book { return Ok(()) }
+        if next.account.is_none() { return Err(io::Error::other("save Link with /reload before recording requests")); }
         persist(&self.ledger, &next)?;
         let previous = std::mem::replace(&mut self.book, next);
         for (slot, old) in &previous.leaders {
@@ -615,9 +731,15 @@ impl Store {
         Ok(effect)
     }
 
-    fn accept(&mut self, line: Line, lead: u64, edits: &[(String, Option<String>)], look: Option<Option<u128>>, reset: Option<&str>, receipt: Option<(u32, &[u64])>) -> io::Result<Option<Line>> {
+    fn accept(&mut self, line: Line, (lead, attempt): (u64, u32), edits: &[(String, Option<String>)],
+        look: Option<Option<u128>>, reset: Option<&str>, ids: &[u64], cursor: Option<(&str, crate::conversation::Conversation)>,
+    ) -> io::Result<Option<Line>> {
+        if self.book.leader(&line.slot) != Some((lead, attempt)) { return Ok(None) }
         let mut next = self.book.clone();
-        if let Some((attempt, ids)) = receipt { next.join(&line.slot, lead, attempt, ids); }
+        if !ids.is_empty() { next.join(&line.slot, lead, attempt, ids); }
+        if let Some((engine, state)) = cursor {
+            next.cursors.insert(line.slot.clone(), (engine.to_owned(), state));
+        }
         let Some(numbered) = next.finish(line, lead, State::Answered) else { return Ok(None) };
         for (name, code) in edits {
             if !crate::modules::valid_name(name) { return Err(io::Error::other(format!("{name:?} is not a module name"))); }
@@ -684,7 +806,16 @@ pub(crate) fn bind(session: &crate::session::Session) -> io::Result<()> {
 }
 
 pub(crate) fn begin(slot: &str) -> io::Result<Option<Work>> {
+    apply_cursor(slot)?;
     with_store(|store| store.change(|book| book.begin(slot))?)
+}
+
+fn apply_cursor(slot: &str) -> io::Result<()> {
+    with_store(|store| {
+        let Some((engine, cursor)) = store.book.cursors.get(slot) else { return Ok(()) };
+        cursor.save(engine, slot)?;
+        store.change(|book| { book.cursors.remove(slot); })
+    })
 }
 
 pub(crate) fn reserve_progress(slot: &str, lead: u64, attempt: u32, order: (u32, u32)) -> io::Result<bool> {
@@ -739,7 +870,7 @@ pub(crate) fn cancel(slot: &str, req: u64) -> io::Result<Vec<(u64, String, State
     }
     let Some(words) = jobs::heard(req, slot) else { return Ok(Vec::new()) };
     let end = (req, slot.to_owned(), State::Cancelled);
-    if let Some(store) = guard.as_mut() {
+    if let Some(store) = guard.as_mut().filter(|s| s.book.account.is_some()) {
         let line = store.change(|book| {
             book.jobs.push(end.clone());
             (!words.is_empty()).then(|| book.number(Line::new(slot, "you", &words).job(req, State::Cancelled)))
@@ -752,7 +883,7 @@ pub(crate) fn cancel(slot: &str, req: u64) -> io::Result<Vec<(u64, String, State
 
 pub(crate) fn dictate(job: u64) -> io::Result<bool> {
     let mut guard = LEDGER.lock().unwrap_or_else(|p| p.into_inner());
-    if let Some(store) = guard.as_mut() {
+    if let Some(store) = guard.as_mut().filter(|s| s.book.account.is_some()) {
         let slot = Slot::DICTATION.key();
         if store.book.state(job, slot).is_some() { return Ok(false) }
         store.change(|book| book.jobs.push((job, slot.into(), State::Answered)))?;
@@ -760,9 +891,25 @@ pub(crate) fn dictate(job: u64) -> io::Result<bool> {
     Ok(true)
 }
 
-pub(crate) fn accept(line: Line, lead: u64, edits: &[(String, Option<String>)], look: bool, reset: Option<&str>, receipt: Option<(u32, &[u64])>) -> io::Result<Option<Line>> {
+pub(crate) fn accept(run: &crate::runs::Run, line: Line, edits: &[(String, Option<String>)], look: bool, fresh: bool, ids: &[u64], cursor: crate::conversation::Conversation) -> io::Result<Option<Line>> {
     let look = look.then(|| crate::session::current().map(|s| s.began));
-    with_store(|store| store.accept(line, lead, edits, look, reset, receipt))
+    let attempt = run.attempt().ok_or_else(|| io::Error::other("no request for this turn"))?;
+    let accepted = with_store(|store| {
+        if !run.published()? || crate::agent::execution::leaving() {
+            return Ok(None);
+        }
+        let engine = run.engine.as_str();
+        store.accept(line, (run.job, attempt), edits, look, fresh.then_some(engine), ids, (!fresh).then_some((engine, cursor)))
+    })?;
+    if accepted.is_some() && let Err(err) = apply_cursor(&run.slot) {
+        eprintln!("accepted conversation cursor still pending: {err}");
+    }
+    Ok(accepted)
+}
+
+#[cfg(test)]
+pub(crate) fn accept_fixture(line: Line, lead: u64, ids: &[u64]) -> io::Result<Option<Line>> {
+    with_store(|store| store.accept(line, (lead, 1), &[], None, None, ids, None))
 }
 
 pub(crate) fn reset(slot: &str, engine: &str) -> io::Result<()> {
@@ -789,7 +936,7 @@ pub(crate) fn fail(lead: u64, quota: bool) -> io::Result<Option<Line>> {
 
 pub(crate) fn submit(submission: Submission, slot: &str, from: jobs::Sender, words: &str) -> io::Result<u64> {
     with_store(|store| {
-        let request = if crate::session::current().is_some_and(|s| s.account != store.book.account || s.account.is_none()) {
+        let request = if store.book.account.is_none() || crate::session::current().is_some_and(|s| s.account != store.book.account) {
             Err(io::Error::other("save Link with /reload before submitting requests"))
         } else {
             store.request(slot, from, words, submission)
@@ -820,6 +967,21 @@ pub(crate) fn apply_modules(addons: &Path) -> io::Result<()> {
     let mut next = store.book.clone();
     next.modules.clear();
     store.commit(next)
+}
+
+/// A dictation-only companion has no live ledger. Settle any outstanding
+/// receipts on disk before replacing the journal that proves issuance.
+pub(crate) fn settle<'a>(session: &crate::session::Session, items: impl Iterator<Item = (&'a (String, u64), Option<&'static str>)>) -> io::Result<()> {
+    let mut items = items.peekable();
+    if items.peek().is_none() { return Ok(()) }
+    if outlet().is_some() { return outcomes(items).map(drop); }
+    let path = wow_companion_settings::made_dir()?.join("ledger.json");
+    if let Some(mut book) = load(&path)? {
+        book.bind(session.account.as_ref())?;
+        for (id, why) in items { book.outcome(id, why); }
+        persist(&path, &book)?;
+    }
+    Ok(())
 }
 
 /// Resolve each promise and record its explanation in the same ledger replacement.
@@ -926,6 +1088,10 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
+    fn bound() -> Book {
+        Book { account: Some(Mailbox { account: crate::context::Account("A".into()), id: "Player-A".into() }), ..Book::default() }
+    }
+
     fn held(lines: &[(&str, u64)], ended: &[u64]) -> Held {
         Held { lines: Some(lines.iter().map(|(slot, n)| (slot.to_string(), *n)).collect()), ended: ended.to_vec() }
     }
@@ -949,11 +1115,11 @@ mod tests {
     #[test]
     fn a_failed_transition_exposes_no_state_or_effect_and_a_retry_commits_once() {
         let root = env::temp_dir().join(format!("wc-transition-{}", std::process::id()));
-        let mut store = Store { ledger: root.join("ledger.json"), book: Book::default(),
+        let mut store = Store { ledger: root.join("ledger.json"), book: bound(),
             outlet: Outlet { retire: |_,_,_| {}, rewrite: |_, _| unreachable!(), post: |_, _| unreachable!(), numbered: |_| unreachable!() } };
         let request = |s: &mut Store| s.request("l2", jobs::Sender::Player, "hello", Submission::Claim("17943"));
         assert!(request(&mut store).is_err());
-        assert_eq!(store.book, Book::default());
+        assert_eq!(store.book, bound());
         fs::create_dir(&root).unwrap();
         assert!(store.request("say", jobs::Sender::Player, "hello", Submission::Claim("17943")).is_err());
         let (job, Some(line)) = request(&mut store).unwrap() else { panic!() };
@@ -981,7 +1147,7 @@ mod tests {
         store.change(|b| b.cancel("l2", job)).unwrap();
         assert_eq!(RETIRED.load(SeqCst), job);
         store.book = load(&store.ledger).unwrap().unwrap();
-        assert!(store.accept(Line::new("l2", "claude", "late"), job, &[], None, None, None).unwrap().is_none());
+        assert!(store.accept(Line::new("l2", "claude", "late"), (job, 1), &[], None, None, &[], None).unwrap().is_none());
         assert_eq!(store.book.state(job, "l2"), Some(State::Cancelled));
         assert_eq!(store.book.lines.len(), 1);
         fs::remove_dir_all(root).unwrap();
@@ -1120,6 +1286,40 @@ mod tests {
     }
 
     #[test]
+    fn every_unowned_obligation_blocks_binding() {
+        let owner = bound().account.unwrap();
+        let empty = Book::default();
+        for mut book in [
+            Book { claims: BTreeMap::from([("claim".into(), 1)]), ..empty.clone() },
+            Book { next: BTreeMap::from([(String::new(), 2)]), ..empty.clone() },
+            Book { actions: BTreeSet::from([(String::new(), 1)]), ..empty.clone() },
+            Book { modules: BTreeMap::from([("Example".into(), None)]), ..empty.clone() },
+            Book { resets: BTreeMap::from([(String::new(), BTreeSet::new())]), ..empty.clone() },
+            Book { withdrawn: BTreeMap::from([(String::new(), vec!["hi".into()])]), ..empty.clone() },
+            Book { look: Some(Look { since: None, reply: 1 }), ..empty },
+        ] {
+            assert!(book.bind(Some(&owner)).is_err());
+        }
+    }
+
+    #[test]
+    fn running_jobs_need_their_own_leader_and_attempt() {
+        let mut book = bound();
+        book.queue(1, "r1", jobs::Sender::Player, "hello", None);
+        book.begin("r1").unwrap();
+        let path = env::temp_dir().join(format!("wc-orphan-{}.json", std::process::id()));
+        persist(&path, &book).unwrap();
+        assert_eq!(load(&path).unwrap().unwrap(), book);
+        book.leaders.clear();
+        persist(&path, &book).unwrap();
+        assert!(load(&path).is_err());
+        book.leaders.insert("l1".into(), Launch::first(1));
+        persist(&path, &book).unwrap();
+        assert!(load(&path).is_err());
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn a_different_account_cannot_confirm_lines_or_jobs() {
         let a = Mailbox { account: crate::context::Account("A".into()), id: "Player-A".into() };
         let mut book = Book::default();
@@ -1142,7 +1342,7 @@ mod tests {
     fn takeover_recovers_a_committed_typed_claim_once() {
         let root = env::temp_dir().join(format!("wc-claim-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
-        let mut store = Store { ledger: root.join("ledger.json"), book: Book::default(),
+        let mut store = Store { ledger: root.join("ledger.json"), book: bound(),
             outlet: Outlet { retire: |_,_,_| {}, rewrite: |_, _| unreachable!(), post: |_, _| unreachable!(), numbered: |_| unreachable!() } };
         let submit = |store: &mut Store| store.request("l2", jobs::Sender::Dev, "héllo", Submission::Claim("claim")).unwrap();
         let (job, Some(_)) = submit(&mut store) else { panic!() };
@@ -1157,20 +1357,20 @@ mod tests {
     #[test]
     fn only_a_durably_accepted_answer_owns_module_changes() {
         let root = env::temp_dir().join(format!("wc-accept-{}", std::process::id()));
-        let mut store = Store { ledger: root.join("ledger.json"), book: Book::default(),
+        let mut store = Store { ledger: root.join("ledger.json"), book: bound(),
             outlet: Outlet { retire: |_,_,_| {}, rewrite: |_, _| unreachable!(), post: |_, _| unreachable!(), numbered: |_| unreachable!() } };
         let answer = || Line::new("l2", "claude", "installed");
         let edit = [("Example".into(), Some("return 1".into()))];
         let state = |s| vec![(42, "l2".into(), s)];
         store.book.jobs = state(State::Cancelled);
-        assert!(store.accept(answer(), 42, &edit, None, Some("claude"), None).unwrap().is_none());
+        assert!(store.accept(answer(), (42, 1), &edit, None, Some("claude"), &[], None).unwrap().is_none());
         store.book.jobs = state(State::Running);
         store.book.leaders.insert("l2".into(), Launch::first(42));
         let before = store.book.clone();
-        assert!(store.accept(answer(), 42, &edit, None, Some("claude"), None).is_err());
+        assert!(store.accept(answer(), (42, 1), &edit, None, Some("claude"), &[], None).is_err());
         assert_eq!(store.book, before);
         fs::create_dir(&root).unwrap();
-        let reply = store.accept(answer(), 42, &edit, None, Some("claude"), None).unwrap().unwrap();
+        let reply = store.accept(answer(), (42, 1), &edit, None, Some("claude"), &[], None).unwrap().unwrap();
         let book = load(&store.ledger).unwrap().unwrap();
         assert_eq!(book.jobs, state(State::Answered));
         assert_eq!(book.lines, vec![reply]);
@@ -1183,17 +1383,17 @@ mod tests {
     fn a_reload_exchanges_the_accepted_look_for_one_recoverable_request() {
         let root = env::temp_dir().join(format!("wc-look-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
-        let mut store = Store { ledger: root.join("ledger.json"), book: Book::default(),
+        let mut store = Store { ledger: root.join("ledger.json"), book: bound(),
             outlet: Outlet { retire: |_,_,_| {}, rewrite: |_, _| unreachable!(), post: |_, _| unreachable!(), numbered: |_| unreachable!() } };
         let answer = || Line::new("", "claude", "Reload to see the result").steps(Some(Msg::new("reload")));
         let state = |state| vec![(1, String::new(), state)];
         let wait = Some(Look { since: Some(10), reply: 1 });
         store.book.jobs = state(State::Cancelled);
-        assert!(store.accept(answer(), 1, &[], Some(Some(10)), None, None).unwrap().is_none());
+        assert!(store.accept(answer(), (1, 1), &[], Some(Some(10)), None, &[], None).unwrap().is_none());
         assert!(store.book.look.is_none());
         store.book.jobs = state(State::Running);
         store.book.leaders.insert(String::new(), Launch::first(1));
-        store.accept(answer(), 1, &[], Some(Some(10)), None, None).unwrap().unwrap();
+        store.accept(answer(), (1, 1), &[], Some(Some(10)), None, &[], None).unwrap().unwrap();
         let reopen = |path: &Path| load(path).unwrap().unwrap();
         let waiting = reopen(&store.ledger);
         assert_eq!(waiting.look, wait);

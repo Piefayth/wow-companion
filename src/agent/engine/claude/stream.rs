@@ -5,7 +5,7 @@ use std::io;
 use serde_json::Value;
 
 use crate::agent::{Progress, Tool, describe as d};
-use crate::agent::engine::{Ended, Reader, append, memory_limit, no_result, say::{Json, Say, Strings}};
+use crate::agent::engine::{Ended, Reader, append, failure, quota, memory_limit, no_result, say::{Json, Say, Strings}};
 
 fn describe(id: &str, name: &str, input: &Value, progress: &mut dyn FnMut(Progress)) {
     if id.is_empty() { return }
@@ -251,7 +251,7 @@ impl Reader for Stream {
             }
             (Some("result"), _) if self.envelope.as_ref().is_none_or(|kept| !answers(kept)) => {
                 progress(if event["subtype"] == "error_max_turns" { Progress::Continuing }
-                    else if event["is_error"] == true { Progress::Problem { quota: event["api_error_status"] == 429 } }
+                    else if event["is_error"] == true { Progress::Problem { quota: quota(&event) } }
                     else { Progress::Finishing(event["structured_output"]["say"].as_str()) });
                 self.envelope = Some(event);
             }
@@ -260,7 +260,7 @@ impl Reader for Stream {
     }
 
     fn end(self: Box<Self>, ending: crate::runs::Ending, stderr: &str) -> io::Result<Ended> {
-        let envelope = self.envelope.ok_or_else(|| io::Error::other(no_result("claude", ending, stderr, &self.unread)))?;
+        let envelope = self.envelope.ok_or_else(|| failure(no_result("claude", ending, stderr, &self.unread), &Value::Null, stderr))?;
         let thread = envelope.get("session_id").and_then(Value::as_str).unwrap_or_default().to_owned();
         let window = self.model.and_then(|model| envelope.pointer(&format!("/modelUsage/{model}/contextWindow"))?.as_u64());
         let context = self.size.zip(window);
@@ -272,7 +272,7 @@ impl Reader for Stream {
             let reason = envelope.get("terminal_reason").or(envelope.get("subtype")).and_then(Value::as_str).unwrap_or("");
             let status = envelope.get("api_error_status").and_then(Value::as_u64).map(|status| format!(", API status {status}")).unwrap_or_default();
             let limit = memory_limit(ending).map(|limit| format!("{limit}; ")).unwrap_or_default();
-            return Err(io::Error::other(format!("{limit}claude reported an error: {said} ({reason}{status})")));
+            return Err(failure(format!("{limit}claude reported an error: {said} ({reason}{status})"), &envelope, stderr));
         }
         if let (false, Some((before, after, true))) = (answers(&envelope), self.compacted) {
             let say = format!("Compacted: {} to {} tokens.", thousands(before), thousands(after));

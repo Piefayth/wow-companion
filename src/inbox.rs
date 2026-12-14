@@ -122,7 +122,7 @@ impl Writes {
         let key = session.key();
         match kept {
             Some(writes) if writes.session == key => writes,
-            Some(writes) if writes.session.account == key.account && writes.session.number == key.number => {
+            Some(writes) if (writes.session.account.is_none() || writes.session.account == key.account) && writes.session.number == key.number => {
                 Writes { session: key, writes: vec![Vec::new(); writes.writes.len()], ..Writes::default() }
             }
             _ => Writes { session: key, ..Writes::default() },
@@ -204,27 +204,74 @@ fn state() -> io::Result<PathBuf> {
 }
 
 fn kept(path: &Path) -> io::Result<Option<Writes>> {
-    let Some(writes) = ledger::read_store::<Writes>(path)? else { return Ok(None) };
+    let Some(record) = ledger::disk::read::<Writes>(path, None)? else { return Ok(None) };
+    validate(path, &record.body)?;
+    Ok(Some(record.body))
+}
+
+fn validate(path: &Path, writes: &Writes) -> io::Result<()> {
     if writes.session.number == 0 || writes.writes.len() > SLOTS as usize
         || writes.asks.values().any(|n| *n == 0 || *n as usize > writes.writes.len())
         || writes.actions.iter().any(|(_, n)| *n == 0)
     {
         return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{}: inconsistent inbox session or write numbers", path.display())));
     }
-    Ok(Some(writes))
+    Ok(())
 }
 
-/// Recover both stores from one reading before any sender or watcher runs.
+struct Recovery {
+    ledger: ledger::Recovery,
+    old: Option<Writes>,
+    backup: Option<ledger::disk::Snapshot>,
+}
+
+fn prepare(local: &Path, addons: &Path, session: &Session) -> io::Result<Recovery> {
+    if !addons.join(MAILBOX).is_dir() {
+        return Err(io::Error::other(format!("missing {MAILBOX} addon")));
+    }
+    let path = local.join("inbox.json");
+    let (old, backup) = match ledger::disk::read::<Writes>(&path, Some((addons, session)))? {
+        None => (None, None),
+        Some(record) => {
+            let mut old = record.body;
+            validate(&path, &old)?;
+            if old.session.account.is_some() && old.session.account != session.account {
+                return Err(io::Error::other("inbox.json belongs to another Link account or mailOwner"));
+            }
+            if record.path_only || (old.session.account.is_none() && session.account.is_some()) {
+                if old.session.number > session.number() || (old.session.account.is_none() && !old.actions.is_empty()) {
+                    return Err(io::Error::other("inbox.json has unverified session or action ownership"));
+                }
+                // A pre-owner journal proves the bell position, never that
+                // executable messages may be delivered to the new owner.
+                old.writes.iter_mut().for_each(Vec::clear);
+                old.asks.clear();
+            }
+            (Some(old), record.backup)
+        }
+    };
+    let ledger = ledger::prepare(local.join("ledger.json"), addons, session)?;
+    Ok(Recovery { ledger, old, backup })
+}
+
+pub(crate) fn preflight(local: &Path, addons: &Path) -> io::Result<()> {
+    prepare(local, addons, &Session::now(addons)?).map(drop)
+}
+
+/// Re-read under exclusive ownership. Both original files must be recoverable
+/// before either replacement. A mixed pair after a crash follows the same path.
 pub(crate) fn recover(addons: &Path, agents: bool, runs: &[(u64, String, u32)], outlet: ledger::Outlet)
     -> io::Result<(Vec<crate::message::Line>, Vec<String>)>
 {
     let cursor = WRITING.lock().unwrap_or_else(|p| p.into_inner());
     let session = Session::now(addons)?;
-    let old = kept(&state()?)?;
+    let Recovery { ledger, old, backup } = prepare(&wow_companion_settings::made_dir()?, addons, &session)?;
+    for snapshot in [ledger.backup.as_ref(), backup.as_ref()].into_iter().flatten() { snapshot.save()?; }
     let empty = Default::default();
-    let issued = old.as_ref().filter(|w| w.session.account == session.account).map_or(&empty, |w| &w.actions);
-    let recovered = ledger::open(&session, agents, runs, issued, outlet)?;
+    let issued = old.as_ref().map_or(&empty, |w| &w.actions);
+    let recovered = ledger.open(agents, runs, issued, outlet)?;
     if let Some(current) = old.as_ref().filter(|w| w.session == session.key()) {
+        if backup.is_some() { keep(current)?; }
         let (lines, jobs) = ledger::running_mail();
         publish(cursor.as_ref(), addons, current, &lines, &jobs)?;
     } else {
@@ -234,7 +281,7 @@ pub(crate) fn recover(addons: &Path, agents: bool, runs: &[(u64, String, u32)], 
 }
 
 fn keep(writes: &Writes) -> io::Result<()> {
-    replace(&state()?, &serde_json::to_vec(writes).map_err(io::Error::other)?)
+    ledger::disk::write(&state()?, writes)
 }
 
 /// Why a send did not go out: `Later` is a moment's (the game writing its save
@@ -302,12 +349,15 @@ pub(crate) fn send(addons: &Path, messages: &[Msg]) -> Result<u32, Refused> {
 /// A new session's set starts empty: a ring left there by a send across a reload
 /// would be heard as a write. Holds the inbox; returns the writes.
 fn settled(cursor: Option<&Join>, addons: &Path, session: &Session, kept: Option<Writes>) -> io::Result<Writes> {
+    if kept.as_ref().is_some_and(|w| w.session.account.is_some() && w.session.account != session.account) {
+        return Err(io::Error::other("inbox.json belongs to another Link account"));
+    }
     crate::ledger::bind(session)?;
     if kept.as_ref().is_some_and(|writes| writes.session == session.key()) {
         return Ok(kept.expect("checked above"));
     }
     if let Some(old) = kept.as_ref().filter(|w| w.session.account == session.account) {
-        crate::ledger::outcomes(old.receipts(session))?;
+        crate::ledger::settle(session, old.receipts(session))?;
     }
     let writes = Writes::for_session(kept, session);
     let signals = addons.join(LINK).join("Signals");
@@ -379,6 +429,124 @@ fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
 mod tests {
     use super::*;
     use std::env;
+
+    // Pre-mailOwner records from the path-only schema. Only the installation
+    // path and process start vary with the isolated test environment.
+    const LEDGER: &str = r#"{
+        "look":null,"account":PATH,"claims":{"claim":42},"words":{"42":["player","hello"]},
+        "leaders":{"":{"lead":42,"attempt":1,"interrupted":true,"sent":0,"last":[0,0]}},
+        "withdrawn":{},"modules":{},"resets":{},"actions":[["",1]],"next":{"":2},
+        "lines":[{"slot":"","n":1,"who":"claude","text":"answer","ended":[],"queued":false}],
+        "jobs":[[42,"","running"]]
+    }"#;
+    const INBOX: &str = r#"{
+        "session":{"account":PATH,"number":8,"game":GAME},"actions":[["",1]],
+        "writes":[[[null,"{ kind = 'press' }",null]],[]],"asks":{"old":1}
+    }"#;
+
+    #[test]
+    fn upgrade_and_first_binding() {
+        let root = env::temp_dir().join(format!("wc-upgrade-{}", std::process::id()));
+        let output = std::process::Command::new(env::current_exe().unwrap())
+            .args(["--exact", "inbox::tests::upgrade_fixture", "--ignored", "--nocapture"])
+            .env("LOCALAPPDATA", &root).env("WC_UPGRADE_FIXTURE", &root).output().unwrap();
+        fs::remove_dir_all(root).unwrap();
+        assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("recovered twice"),
+            "{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    }
+
+    #[test]
+    #[ignore = "isolated companion profile created by upgrade_and_first_binding"]
+    fn upgrade_fixture() {
+        let root = PathBuf::from(env::var_os("WC_UPGRADE_FIXTURE").unwrap());
+        assert_eq!(PathBuf::from(env::var_os("LOCALAPPDATA").unwrap()), root);
+        let local = wow_companion_settings::made_dir().unwrap();
+        let addons = root.join("Interface/AddOns");
+        fs::create_dir_all(addons.join(MAILBOX)).unwrap();
+        let outlet = ledger::Outlet { retire: |_,_,_| {}, rewrite: |_,_| Ok(()), post: |_,_| {}, numbered: |_| unreachable!() };
+        let start = || recover(&addons, true, &[], outlet);
+        let ledger = local.join("ledger.json");
+        let inbox = local.join("inbox.json");
+        let json = |path: &Path| serde_json::from_slice::<serde_json::Value>(&fs::read(path).unwrap()).unwrap();
+        start().unwrap();
+        let initial = fs::read(&ledger).unwrap();
+        assert!(ledger::dictate(123).unwrap());
+        let job = crate::jobs::released(voice::Slot::MAIN, 1, std::time::Instant::now());
+        crate::jobs::words(job, "", "hello");
+        assert_eq!(ledger::cancel("", job).unwrap().len(), 1);
+        assert!(crate::jobs::heard(job, "").is_none());
+        assert_eq!(fs::read(&ledger).unwrap(), initial);
+        let account = root.join("WTF/Account/Test");
+        let saves = account.join("SavedVariables");
+        fs::create_dir_all(&saves).unwrap();
+        let link = saves.join("WowCompanion_Link.lua");
+        let agent = saves.join("WowCompanion_Agent.lua");
+        let save = |loads| fs::write(&link, format!(r#"WowCompanionLinkDB = {{["mailOwner"]="Player-A",["loads"]={loads},["actionReceipts"]={{[""]={{["1"]=true}}}}}}"#)).unwrap();
+        save(7);
+        let ui = Session::now(&addons).unwrap();
+        ledger::bind(&ui).unwrap();
+        assert_eq!(json(&ledger)["account"]["id"], "Player-A");
+        let path = serde_json::to_string(&account).unwrap();
+        let book = LEDGER.replace("PATH", &path);
+        let journal = INBOX.replace("PATH", &path).replace("GAME", &serde_json::to_string(&ui.game).unwrap());
+        let rejected = |a: &str, b: &str| {
+            fs::write(&ledger, a).unwrap();
+            fs::write(&inbox, b).unwrap();
+            assert!(start().is_err());
+            for (file, text) in [(&ledger, a), (&inbox, b)] {
+                assert_eq!(fs::read(file).unwrap(), text.as_bytes());
+                assert!(!file.with_extension("json.bak").exists());
+            }
+        };
+        fs::write(&agent, r#"WowCompanionAgentDB = {["mailOwner"]="Player-B"}"#).unwrap();
+        rejected(&book, &journal);
+        fs::write(&agent, r#"WowCompanionAgentDB = {["mailOwner"]="Player-A"}"#).unwrap();
+        let other = root.join("WTF/Account/Other/SavedVariables");
+        fs::create_dir_all(&other).unwrap();
+        fs::copy(&link, other.join("WowCompanion_Link.lua")).unwrap();
+        rejected(&book, &journal);
+        fs::remove_dir_all(other).unwrap();
+        let wrong = serde_json::json!({"account":account,"id":"Player-B"}).to_string();
+        rejected(&book.replace(&path, &wrong), &journal);
+        rejected(&book, &journal.replace(&path, &wrong));
+        rejected(&book.replace(&path, "\"elsewhere\""), &journal);
+        rejected(&book, &journal.replace(&path, "\"elsewhere\""));
+        for bad in [r#"{"v":99}"#, r#"{"v":1,"account":"#, "{"] {
+            rejected(bad, &journal);
+            rejected(&book, bad);
+        }
+        rejected(&book.replacen('{', r#"{"v":1,"#, 1), &journal);
+        rejected(&book, &journal.replacen('{', r#"{"v":1,"#, 1));
+        fs::write(&ledger, &book).unwrap();
+        fs::write(&inbox, &journal).unwrap();
+        fs::write(ledger.with_extension("json.bak"), "unrelated").unwrap();
+        assert!(preflight(&local, &addons).is_err());
+        fs::remove_file(ledger.with_extension("json.bak")).unwrap();
+        preflight(&local, &addons).unwrap();
+        assert!(!ledger.with_extension("json.bak").exists());
+        assert_eq!(start().unwrap().1, [""]);
+        for (file, text) in [(&ledger, &book), (&inbox, &journal)] {
+            assert_eq!(fs::read(file.with_extension("json.bak")).unwrap(), text.as_bytes());
+            assert_eq!(json(file)["v"], 1);
+        }
+        assert_eq!(json(&ledger)["claims"]["claim"], 42);
+        assert_eq!(json(&ledger)["account"]["id"], "Player-A");
+        assert_eq!(json(&inbox)["writes"], serde_json::json!([[],[]]));
+        assert_eq!(json(&inbox)["actions"], serde_json::json!([["",1]]));
+        assert!(!fs::read_to_string(super::path(&addons)).unwrap().contains("press"));
+        // A crash between replacements leaves the old inbox and new ledger.
+        fs::write(&inbox, journal).unwrap();
+        save(8);
+        start().unwrap();
+        assert_eq!(json(&inbox)["session"]["number"], 9);
+        assert_eq!(json(&inbox)["writes"], serde_json::json!([]));
+        assert_eq!(json(&ledger)["actions"], serde_json::json!([]));
+        assert_eq!(json(&ledger)["next"][""], 2);
+        let after = json(&ledger);
+        start().unwrap();
+        assert_eq!(json(&ledger), after);
+        println!("recovered twice");
+    }
 
     #[test]
     fn a_join_is_only_in_the_live_mail_render() {

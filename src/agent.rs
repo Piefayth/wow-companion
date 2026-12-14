@@ -98,7 +98,7 @@ pub struct Session {
 }
 
 struct Context {
-    engine: &'static str,
+    engine: String,
     thread: String,
     answered: std::time::Instant,
     tokens: u64,
@@ -260,7 +260,7 @@ pub(crate) fn reflect(slot: &str, setup: &str, said: &str, thinking: Option<&str
     let slot = crate::typed::conversation(slot).ok_or_else(|| io::Error::other("unknown conversation"))?;
     let owner = Conversation::lock_file(slot)?;
     owner.try_lock().map_err(|err| io::Error::other(format!("cannot own conversation {slot}: {err}")))?;
-    if crate::ledger::on_disk()?.leader(slot).is_some() {
+    if crate::ledger::on_disk()?.owns_conversation(slot) {
         return Err(io::Error::other("a running turn owns this conversation"));
     }
     let mut session = Session::command(slot)?;
@@ -292,6 +292,39 @@ impl Session {
     /// The conversation kept for one trigger slot ("" is the main one).
     pub fn resumed_slot(slot: &str) -> Self {
         Session { command: None, model: String::new(), thinking: String::new(), seen: None, offered: None, context: None, setup: String::new(), slot: slot.to_string() }
+    }
+
+    fn remember(&mut self, run: &crate::runs::Run, thread: String, usage: Option<(u64, u64)>) {
+        if let Some(context) = self.offered.take() { self.seen = Some(context); }
+        self.context = usage.map(|(tokens, window)| Context {
+            engine: run.engine.clone(), thread, answered: std::time::Instant::now(), tokens, window,
+        });
+    }
+
+    /// Commands own the conversation lock. A step-limited request can checkpoint
+    /// only the still-published round, under the same lock as cancellation.
+    fn checkpoint(&mut self, run: &crate::runs::Run, answer: engine::Answer) -> io::Result<Option<Spoken>> {
+        let crate::runs::Phase::Turn(state) = &run.phase else { return Ok(Some(answer.spoken)) };
+        let cursor = Conversation { thread: Some(answer.thread.clone()), ..state.clone() };
+        if let Some(attempt) = run.attempt() {
+            let saved = crate::ledger::with_owner(&run.slot, run.job, |owner| {
+                if owner != crate::ledger::RunOwner::Request(attempt) || execution::leaving()
+                    || !answer.spoken.out_of_steps || !run.published()? { return Ok(false) }
+                cursor.save(&run.engine, &run.slot)?;
+                Ok(true)
+            })?;
+            if !saved { return Ok(None) }
+        } else if self.slot != SCRATCH_SLOT {
+            cursor.save(&run.engine, &run.slot)?;
+        }
+        self.remember(run, answer.thread, answer.context);
+        Ok(Some(answer.spoken))
+    }
+
+    pub(crate) fn finish(&mut self, run: &crate::runs::Run, progress: impl FnMut(Progress), leave: impl Fn() -> bool) -> io::Result<Option<Spoken>> {
+        let Some(answer) = engine::complete(run, progress, &leave)? else { return Ok(None) };
+        if leave() { return Ok(None) }
+        self.checkpoint(run, answer)
     }
 
     pub(crate) fn usage(&self) -> Option<(u64, u64)> {
@@ -369,7 +402,7 @@ pub(crate) mod execution {
     static LEAVING: AtomicBool = AtomicBool::new(false);
     static OWNERS: RwLock<()> = RwLock::new(());
 
-    fn leaving() -> bool {
+    pub(crate) fn leaving() -> bool {
         LEAVING.load(Ordering::Acquire)
     }
 
@@ -402,10 +435,7 @@ pub(crate) mod execution {
             };
             let _working = crash::working_on(lead);
             let run = match launch {
-                None => match Run::recover(lead, &slot) {
-                    Ok(run) => run,
-                    Err(err) => { crash::failed(lead, &err)?; continue }
-                },
+                None => Run::recover(lead, &slot)?,
                 Some((jobs, said, think)) => {
                     voice::mark(&format!("agent starting [{slot}]"));
                     let started = match think {
@@ -438,33 +468,41 @@ pub(crate) mod execution {
     }
 
     fn follow(addons: &Path, session: &mut agent::Session, mut run: Run) -> io::Result<Option<crate::message::Line>> {
-        let slot = session.slot.clone();
-        let lead = run.job;
         let result = rounds(addons, session, &mut run);
-        if !ledger::active(&run) || result.is_err() {
-            run.cancel()?;
-        }
+        if !ledger::active(&run) || result.is_err() { run.cancel()?; }
         let Some(answer) = result? else { return Ok(None) };
-        if let Some((tokens, window)) = session.usage() {
-            send(&Msg::new("context").text("slot", &slot).int("tokens", tokens).int("window", window));
-        }
-        let line = crate::message::Line::new(&slot, "claude", &answer.say).steps(answer.inbox);
-        let look = answer.look && !answer.fresh && slot.is_empty();
-        let ids = run.attempt().and_then(|attempt| agent::followups::acknowledged(run.job, attempt, run.round, answer.followups.as_deref()));
-        ledger::accept(line, lead, &answer.modules, look, answer.fresh.then_some(run.engine.as_str()), run.attempt().zip(ids.as_deref()))
+        accept(session, &run, answer)
     }
 
-    fn rounds(addons: &Path, session: &mut agent::Session, run: &mut Run) -> io::Result<Option<agent::Spoken>> {
+    pub(super) fn accept(session: &mut agent::Session, run: &Run, completion: agent::engine::Answer) -> io::Result<Option<crate::message::Line>> {
+        let Phase::Turn(state) = &run.phase else { return Err(io::Error::other("expected an answer")) };
+        let answer = completion.spoken;
+        let slot = &run.slot;
+        let line = crate::message::Line::new(slot, "claude", &answer.say).steps(answer.inbox);
+        let look = answer.look && !answer.fresh && slot.is_empty();
+        let ids = run.attempt().and_then(|attempt| agent::followups::acknowledged(run.job, attempt, run.round, answer.followups.as_deref()));
+        let cursor = agent::Conversation { thread: Some(completion.thread.clone()), ..state.clone() };
+        let accepted = ledger::accept(run, line, &answer.modules, look, answer.fresh, ids.as_deref().unwrap_or_default(), cursor)?;
+        if accepted.is_some() {
+            session.remember(run, completion.thread, completion.context);
+            if let Some((tokens, window)) = session.usage() {
+                send(&Msg::new("context").text("slot", slot).int("tokens", tokens).int("window", window));
+            }
+        }
+        Ok(accepted)
+    }
+
+    fn rounds(addons: &Path, session: &mut agent::Session, run: &mut Run) -> io::Result<Option<agent::engine::Answer>> {
         loop {
             let dir = runs::folder(run.job)?;
             let stop = || leaving() || !ledger::active(run);
             let mut progress = agent::progress::Round::new(run, session.window(run), dir);
-            let result = session.finish(run, |fact| progress.reduce(fact), stop);
+            let result = agent::engine::complete(run, |fact| progress.reduce(fact), stop);
             if stop() { return Ok(None) }
             let (said, context) = match &run.phase {
                 Phase::Thinking { then } => {
                     match result {
-                        Ok(Some(thought)) => progress.handoff(&format!("thought: {}", thought.say)),
+                        Ok(Some(thought)) => progress.handoff(&format!("thought: {}", thought.spoken.say)),
                         Ok(None) => return Ok(None),
                         Err(err) if err.kind() == io::ErrorKind::QuotaExceeded => return Err(err),
                         Err(err) => {
@@ -476,7 +514,8 @@ pub(crate) mod execution {
                 }
                 Phase::Turn(_) => {
                     let Some(answer) = result? else { return Ok(None) };
-                    if !answer.out_of_steps { return Ok(Some(answer)) }
+                    if !answer.spoken.out_of_steps { return Ok(Some(answer)) }
+                    if session.checkpoint(run, answer)?.is_none() { return Ok(None) }
                     let round = run.round + 1;
                     if round > CONTINUES {
                         return Err(io::Error::other(format!(
@@ -526,7 +565,7 @@ mod tests {
         let mut session = Session::resumed_slot("t-idle");
         assert!(!session.due_on("first", Some("a")), "no answer heard this run");
         session.context = Some(super::Context {
-            tokens: 120_000, window: 1_000_000, engine: "first", thread: "a".into(),
+            tokens: 120_000, window: 1_000_000, engine: "first".into(), thread: "a".into(),
             answered: std::time::Instant::now() - IDLE_COMPACT,
         });
         assert!(!session.due_on("second", Some("a")));

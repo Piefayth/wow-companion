@@ -218,7 +218,9 @@ fn drive(mut config: Value, mut writer: impl Write, rx: std::sync::mpsc::Receive
             continue
         }
         let Some(id) = event["id"].as_u64() else { continue }; // steering responses use string IDs
-        if let Some(why) = event["error"]["message"].as_str() { return Err(io::Error::other(why.to_owned())) }
+        if !event["error"].is_null() {
+            return Ok(json!({"type":"turn/completed","turn":{"status":"failed","error":event["error"]}}));
+        }
         match id {
             1 => {
                 send(json!({"method":"initialized","params":{}}))?;
@@ -290,32 +292,12 @@ struct Stream {
     thread: Option<String>,
     message: Option<String>,
     draft: Option<(String, Say)>,
-    error: Option<String>,
+    error: Value,
     unread: Vec<String>,
     outcome: Option<Outcome>,
     context: Option<(u64, u64)>,
     finished_helpers: HashSet<String>,
     starts: HashSet<String>,
-}
-
-fn has_http_429(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    for (at, _) in text.match_indices("429") {
-        let left_digit = at > 0 && bytes[at - 1].is_ascii_digit();
-        let right_digit = at + 3 < bytes.len() && bytes[at + 3].is_ascii_digit();
-        if !left_digit && !right_digit {
-            return true;
-        }
-    }
-    false
-}
-
-fn is_quota_error(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    ["rate limit", "rate_limit", "quota", "usage limit", "too many requests", "account limit"]
-        .iter()
-        .any(|needle| lower.contains(needle))
-        || has_http_429(&lower)
 }
 
 fn receivers(item: &Value) -> impl Iterator<Item = &str> {
@@ -489,8 +471,8 @@ impl Reader for Stream {
                         Some(Outcome::Answered)
                     }
                     _ => {
-                        self.error = event["turn"]["error"]["message"].as_str().map(str::to_owned);
-                        progress(Progress::Problem { quota: self.error.as_deref().is_some_and(is_quota_error) });
+                        self.error = event["turn"]["error"].clone();
+                        progress(Progress::Problem { quota: super::quota(&self.error) });
                         None
                     }
                 };
@@ -502,12 +484,11 @@ impl Reader for Stream {
     fn end(self: Box<Self>, ending: Ending, stderr: &str) -> io::Result<Ended> {
         if self.outcome.is_none() || ending.exit.is_some_and(|code| code != 0) {
             let why = super::no_result("codex", ending, stderr, &self.unread);
-            let quota = self.error.as_deref().is_some_and(is_quota_error) || is_quota_error(stderr);
-            let msg = match self.error {
+            let msg = match self.error["message"].as_str() {
                 Some(error) => format!("{why}: {error}"),
                 None => why,
             };
-            return Err(if quota { io::Error::new(io::ErrorKind::QuotaExceeded, msg) } else { io::Error::other(msg) });
+            return Err(super::failure(msg, &self.error, stderr));
         }
         let thread = self.thread.unwrap_or_default();
         if matches!(self.outcome, Some(Outcome::OutOfSteps)) {
@@ -714,7 +695,7 @@ mod tests {
 {"type":"item/completed","item":{"id":"1","exitCode":5,"aggregatedOutput":"private"}}
 {"type":"item/completed","item":{"id":"2"}}
 {"type":"item/completed","item":{"type":"agentMessage","text":"{\"say\":\"hello\",\"steps\":[]}"}}
-{"type":"turn/completed","turn":{"status":"failed","error":{"message":"quota private"}}}"#);
+{"type":"turn/completed","turn":{"status":"failed","error":{"code":429,"message":"quota private"}}}"#);
         assert!(!format!("{v:?}").contains("private"));
         assert_eq!((v[2].active_tools, v[3].tool_event, v[4].active_tools), (2, 3, 0));
         assert_eq!(v[5].preview, "hello");
@@ -739,7 +720,7 @@ mod tests {
         assert!(matches!(read("t1", complete), Ok(Ended::Answered { .. })));
         assert!(read("t2", complete).is_err());
         assert!(read("t1", "").is_err());
-        let failed = r#"{"type":"turn/completed","turn":{"status":"failed","error":{"message":"account limit"}}}"#;
+        let failed = r#"{"type":"turn/completed","turn":{"status":"failed","error":{"codexErrorInfo":"usageLimitExceeded","message":"account limit"}}}"#;
         let err = read("t1", failed).err().unwrap();
         assert_eq!(err.kind(), io::ErrorKind::QuotaExceeded);
         assert!(err.to_string().contains("account limit"));
@@ -749,10 +730,9 @@ mod tests {
         let banner = reader.end(Ending { exit: Some(1), refused: 0 }, "").err().unwrap();
         assert_eq!(banner.kind(), io::ErrorKind::Other);
         assert!(banner.to_string().contains("auth token expired"), "{banner}");
-        // numbers containing "429" inside another integer (e.g. token counts or IDs) are not HTTP 429
-        assert!(!is_quota_error("processed 14290 tokens before exiting"));
-        assert!(is_quota_error("HTTP 429 Too Many Requests"));
-        assert!(is_quota_error("status=429"));
+        let benign = r#"{"type":"turn/completed","turn":{"status":"failed","error":{"message":"quota report: 429 tokens"}}}"#;
+        assert_eq!(read("t1", benign).err().unwrap().kind(), io::ErrorKind::Other);
+        assert_eq!(Codex.reader(None).end(Ending::default(), "status=429").err().unwrap().kind(), io::ErrorKind::Other);
     }
 
     #[test]
@@ -843,7 +823,7 @@ require('readline').createInterface({input:process.stdin}).on('line', line => {
         }
         let dir = wow_companion_settings::made_dir().unwrap();
         fs::write(dir.join("settings.toml"), "agent_cli_r1 = \"codex\"\nagent_model_r1 = \"gpt-6.2-astra\"\nagent_effort_r1 = \"medium\"").unwrap();
-        use crate::{ledger, jobs::Sender, message::Line};
+        use crate::{ledger, jobs::Sender, conversation::Conversation};
         let session = crate::session::Session { account: None, loads: 0, began: 0, game: None, actions: Default::default() };
         let outlet = ledger::Outlet { retire: |_,_,_| {}, rewrite: |_,_| Ok(()), post: |_,_| {}, numbered: |_| {} };
         ledger::open(&session, true, &[], &Default::default(), outlet).unwrap();
@@ -863,14 +843,24 @@ require('readline').createInterface({input:process.stdin}).on('line', line => {
             slot.setup = format!("setup {round}");
             let run = slot.start(job, 0, request, None).unwrap();
             let mut labels = Vec::new();
-            let answer = slot.finish(&run, |fact| match fact {
+            let before = Conversation::load("codex", "r1").unwrap();
+            let answer = super::super::complete(&run, |fact| match fact {
                 Progress::Child { label, .. } | Progress::Commentary(label) => labels.push(label.to_owned()),
                 Progress::End { id: "child", failed: true, .. } => labels.push("failed".into()),
                 _ => {}
             }, || false).unwrap().unwrap();
             assert_eq!(labels, ["Editing Atlas/Map.lua", "failed"]);
-            assert_eq!(answer.say, "hello");
-            ledger::accept(Line::new("r1", "claude", "hello"), job, &[], false, None, None).unwrap().unwrap();
+            assert_eq!(answer.spoken.say, "hello");
+            assert_eq!(Conversation::load("codex", "r1").unwrap(), before);
+            if round == 2 {
+                ledger::cancel("r1", job).unwrap();
+                assert!(crate::agent::execution::accept(&mut slot, &run, answer).unwrap().is_none());
+                assert_eq!(Conversation::load("codex", "r1").unwrap(), before);
+            } else {
+                crate::agent::execution::accept(&mut slot, &run, answer).unwrap().unwrap();
+                assert!(ledger::begin("r1").unwrap().is_none());
+                assert_eq!(Conversation::load("codex", "r1").unwrap().thread.as_deref(), Some("thread-1"));
+            }
             crate::runs::finished(job);
         }
         println!("slot completed");

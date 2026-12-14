@@ -10,7 +10,7 @@
 //! (vid:pid; unset with no controller), `talk`, `l1`, `l2`, `r1`, `r2`, `quick`,
 //! `say` (the talk button and the conversations' chords,
 //! `byte:mask+vk:0x..+... NAME+...`, set on the game's settings page),
-//! `feedback`, `chat`, `mic`, `cue`, `volume`, `agent`, `speech` (`whisper`,
+//! `feedback`, `mic`, `cue`, `volume`, `agent`, `speech` (`whisper`,
 //! `streaming` or `none`; unset is none: requests are typed), `model` (the
 //! Whisper model file) and `stream_model` (the streaming model's folder); and
 //! the tab order (`conversations`, space-separated keys, archived keys prefixed
@@ -112,7 +112,7 @@ pub const VERSION: &str = match option_env!("WOW_COMPANION_VERSION") {
 
 /// The run options a settings file may carry, in the order they are written.
 pub const OPTIONS: &[&str] =
-    &["pad", "talk", "l1", "l2", "r1", "r2", "quick", "say", "feedback", "chat", "mic", "cue", "volume", "agent", "speech", "model", "stream_model"];
+    &["pad", "talk", "l1", "l2", "r1", "r2", "quick", "say", "feedback", "mic", "cue", "volume", "agent", "speech", "model", "stream_model"];
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings {
@@ -125,7 +125,12 @@ impl Settings {
     }
 
     pub fn read() -> io::Result<Self> {
-        Self::read_at(&Self::path().ok_or_else(|| io::Error::other("LOCALAPPDATA is not set"))?)
+        Self::read_file("settings.toml")
+    }
+
+    fn read_file(name: &str) -> io::Result<Self> {
+        let path = dir().ok_or_else(|| io::Error::other("LOCALAPPDATA is not set"))?.join(name);
+        Self::read_at(&path).map_err(|err| io::Error::new(err.kind(), format!("{}: {err}", path.display())))
     }
 
     fn read_at(path: &Path) -> io::Result<Self> {
@@ -137,15 +142,21 @@ impl Settings {
     }
 
     pub fn load() -> Self {
-        Self::read().unwrap_or_else(|err| {
-            eprintln!("could not read settings.toml: {err}");
-            Self::default()
-        })
+        Self::read().unwrap_or_else(Self::report)
+    }
+
+    fn report(err: io::Error) -> Self {
+        eprintln!("Configuration unavailable: {err}");
+        Self::default()
     }
 
     pub fn parse(text: &str) -> io::Result<Self> {
-        toml::from_str(text).map(|entries| Self { entries })
-            .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))
+        let mut entries: BTreeMap<String, String> = toml::from_str(text)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "expected flat TOML with string values"))?;
+        if entries.remove("schema_version").is_some_and(|v| v != "1") {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "unsupported configuration schema_version"));
+        }
+        Ok(Self { entries })
     }
 
     pub fn get(&self, key: &str) -> Option<&str> {
@@ -167,7 +178,7 @@ impl Settings {
     }
 
     pub fn render(&self) -> String {
-        let mut out = String::from("# WoW Companion settings for this PC (the setup window writes this)\n");
+        let mut out = String::from("# WoW Companion settings for this PC (the setup window writes this)\nschema_version = \"1\"\n");
         let mut keys: Vec<&str> = vec!["addons", "engine"];
         keys.extend(OPTIONS);
         let extra: Vec<&str> =
@@ -305,6 +316,26 @@ mod tests {
         assert!(Settings::update_at(&path, |_| Ok(())).is_err());
         assert_eq!(fs::read_to_string(path).unwrap(), "broken file");
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn only_absence_defaults_and_schema_is_not_a_runtime_option() {
+        let root = env::temp_dir().join(format!("wc-schema-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        for name in ["settings.toml", "blizzard.toml", "harvest.toml"] {
+            let path = root.join(name);
+            assert_eq!(Settings::read_at(&path).unwrap(), Settings::default());
+            for bad in ["[broken", "schema_version = 1", "schema_version = \"99\"", "token = 3"] {
+                fs::write(&path, bad).unwrap();
+                assert_eq!(Settings::read_at(&path).unwrap_err().kind(), io::ErrorKind::InvalidData);
+                assert!(Settings::update_at(&path, |_| Ok(())).is_err());
+                assert_eq!(fs::read_to_string(&path).unwrap(), bad);
+            }
+        }
+        let settings = Settings::parse("schema_version = \"1\"\nunknown = \"kept\"").unwrap();
+        assert_eq!(settings.get("schema_version"), None);
+        assert_eq!(Settings::parse(&settings.render()).unwrap(), settings);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

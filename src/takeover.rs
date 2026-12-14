@@ -23,7 +23,7 @@ use crate::{
 
 pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
     let addons = companion.addons.clone();
-    let left = runs::left();
+    let left = runs::inventory(&wow_companion_settings::made_dir()?)?;
     let (recovered, queued) = inbox::recover(
         &addons,
         agents,
@@ -120,6 +120,7 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
 /// addon's data looks reset), and new Harvest chunks and auction scans are kept.
 /// On its own thread, after the take-over: the ledger is this copy's then.
 fn keep_saves(addons: &Path) {
+    let mut market = market::Index::new();
     let mut began = None;
     for session in session::subscribe() {
         let Some(owner) = &session.account else { continue };
@@ -132,7 +133,7 @@ fn keep_saves(addons: &Path) {
         }
         began = Some(save);
         ledger::confirm(addons, owner);
-        for note in backups::snapshot(account) {
+        for note in backups::snapshot(owner) {
             println!("  {note}");
             if note.starts_with("Your companion") {
                 let _ = post(addons, Line::new("", "error", &note));
@@ -147,8 +148,10 @@ fn keep_saves(addons: &Path) {
         // Kept, never a wake (the player, 2026-12-09): a reload after a manual scan
         // woke Trade too often, on data older than Blizzard's hourly snapshot. Only
         // the snapshot (auctions.rs `wake`) wakes the scan_watch conversation.
-        if let Some(ids) = market::keep(account) {
-            println!("  market: kept {}", ids.join(", "));
+        match market::keep(account, &mut market) {
+            Ok(ids) if !ids.is_empty() => println!("  market: kept {}", ids.join(", ")),
+            Err(err) => eprintln!("  market: {err}"),
+            _ => {}
         }
     }
 }

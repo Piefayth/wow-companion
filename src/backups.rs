@@ -1,33 +1,17 @@
-//! The game's save files for our addons, kept safe.
-//!
-//! WoW keeps one `.bak` of a save file. If a file ever fails to parse, the
-//! addon starts empty, and at the next logout the game writes that empty state
-//! over it: the player's history, settings and traces are gone. We never edit
-//! the save (lines made while the game is closed go to the mailbox,
-//! src/ledger.rs), so:
-//!
-//! - every save the game writes is copied here (the last `KEEP` per file);
-//! - a save whose load count went down (the addon loaded empty) is reported in
-//!   game, and `wow-companion restore-save` puts the newest good copy back with
-//!   the game closed, from this account's Link backups, with the file it replaces copied first
-//!   (`before_edit`).
+//! Keep the latest distinct saves and a separate undo history per source
+//! and owner. Load counts warn of resets but never select a restore point.
 
+use crate::{context::{Account, LINK}, session, savedvars};
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 /// Copies kept per save file, and separately per kind (game saves, our edits).
 const KEEP: usize = 10;
 
-/// `%LOCALAPPDATA%\wow-companion\backups\saves`
-pub(crate) fn dir() -> PathBuf {
-    wow_companion_settings::dir().unwrap_or_else(|| std::env::temp_dir().join("wow-companion")).join("backups").join("saves")
-}
-
 /// Account and character saves beneath the account selected by Link.
-fn saves(account: &crate::context::Account) -> Vec<PathBuf> {
+fn saves(account: &Account) -> Vec<PathBuf> {
     let mut found = Vec::new();
     walk(&account.0, 1, &mut found);
     found.sort();
@@ -51,107 +35,82 @@ fn walk(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
     }
 }
 
-/// Where one save file's copies go: its path under WTF\Account, flattened.
-fn folder_for(save: &Path) -> PathBuf {
-    let parts: Vec<String> = save
-        .components()
-        .rev()
-        .take_while(|part| part.as_os_str() != "Account")
-        .map(|part| part.as_os_str().to_string_lossy().into_owned())
-        .collect();
-    let name: Vec<String> = parts.into_iter().rev().filter(|part| part != "SavedVariables").collect();
-    dir().join(name.join("__"))
-}
-
-fn modified_secs(path: &Path) -> Option<u64> {
-    fs::metadata(path).ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok().map(|since| since.as_secs())
-}
-
-/// Copy every save file the game has written since the last look. Cheap when
-/// nothing changed (one stat per file); called when a save lands.
-pub(crate) fn snapshot(account: &crate::context::Account) -> Vec<String> {
-    let mut notes = Vec::new();
-    for save in saves(account) {
-        let Some(at) = modified_secs(&save) else { continue };
-        let folder = folder_for(&save);
-        let copy = folder.join(format!("{at}.lua"));
-        if copy.exists() {
-            continue;
-        }
-        let previous = newest(&folder, |name| !name.contains("-before-edit"));
-        if let Err(err) = fs::create_dir_all(&folder).and_then(|()| fs::copy(&save, &copy).map(|_| ())) {
-            notes.push(format!("save backup failed for {}: {err}", save.display()));
-            continue;
-        }
-        prune(&folder, |name| !name.contains("-before-edit"));
-        // the main save only: a reset there costs the player their history
-        if save.file_name().is_some_and(|name| name == "WowCompanion_Link.lua") {
-            if let (Some(previous), Ok(now)) = (previous, crate::savedvars::read(&save)) {
-                if let Ok(before) = crate::savedvars::read(&previous) {
-                    if let Some(why) = reset_suspected(&before, &now) {
-                        notes.push(format!(
-                            "Your companion's saved data looks reset by the last save ({why}). The last {KEEP} saves are kept in {}. With the game closed, run `wow-companion restore-save` (or ask an agent to) to put the newest good one back.",
-                            folder.display()
-                        ));
-                    }
-                }
+/// Mirror the canonical source path, including its volume. Encode the
+/// Windows prefix separately because it cannot itself be a directory name.
+fn folder_for(save: &Path, owner: &str) -> io::Result<PathBuf> {
+    let mut folder = wow_companion_settings::made_dir()?.canonicalize()?.join("backups").join("saves").join(owner);
+    for component in save.canonicalize()?.components() {
+        match component {
+            std::path::Component::Prefix(p) => {
+                let volume: String = p.as_os_str().as_encoded_bytes().iter().map(|b| format!("{b:02x}")).collect();
+                folder.push(volume);
             }
+            std::path::Component::Normal(name) => folder.push(name),
+            _ => {}
         }
     }
-    notes
+    if folder.try_exists()? && folder.canonicalize()? != folder {
+        return Err(io::Error::other("backup directory redirects outside the selected save history"));
+    }
+    Ok(folder)
 }
 
-/// A copy of `save` taken just before we edit it ourselves.
-pub(crate) fn before_edit(save: &Path) -> io::Result<PathBuf> {
-    let folder = folder_for(save);
-    fs::create_dir_all(&folder)?;
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|since| since.as_millis()).unwrap_or_default();
-    let copy = folder.join(format!("{now}-before-edit.lua"));
-    fs::copy(save, &copy)?;
-    prune(&folder, |name| name.contains("-before-edit"));
-    Ok(copy)
-}
-
-fn copies(folder: &Path, kind: impl Fn(&str) -> bool) -> Vec<PathBuf> {
-    let mut found: Vec<PathBuf> = fs::read_dir(folder)
-        .map(|entries| {
-            entries
-                .flatten()
-                .map(|entry| entry.path())
-                .filter(|path| path.extension().is_some_and(|ext| ext == "lua"))
-                .filter(|path| path.file_name().is_some_and(|name| kind(&name.to_string_lossy())))
-                .collect()
-        })
-        .unwrap_or_default();
-    // names start with a timestamp; oldest first
-    found.sort_by_key(|path| {
-        path.file_stem()
-            .map(|stem| stem.to_string_lossy().split('-').next().unwrap_or("0").parse::<u128>().unwrap_or(0))
-            .unwrap_or(0)
-    });
-    found
-}
-
-fn newest(folder: &Path, kind: impl Fn(&str) -> bool) -> Option<PathBuf> {
-    copies(folder, kind).pop()
-}
-
-fn prune(folder: &Path, kind: impl Fn(&str) -> bool) {
-    let all = copies(folder, kind);
-    if all.len() > KEEP {
-        for old in &all[..all.len() - KEEP] {
-            let _ = fs::remove_file(old);
+/// Only complete, numeric generations count. Staging files never enter
+/// retention or restore. Automatic snapshots and undo copies have separate histories.
+fn generations(folder: &Path) -> io::Result<Vec<u64>> {
+    let mut found = vec![];
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let path = entry.path();
+        if path.extension().is_some_and(|ext| ext == "lua")
+            && let Some(n) = path.file_stem().and_then(|s| s.to_str()).and_then(|s| s.parse().ok())
+            && entry.file_type()?.is_file()
+        {
+            found.push(n);
         }
     }
+    found.sort_unstable();
+    Ok(found)
 }
 
-/// `WowCompanionLinkDB.loads`: the addon adds one each time it loads its saved
-/// table, and nothing else writes it, so it only ever grows unless the addon
-/// loaded empty. Read at the table's top level only (the game writes nested
-/// tables without indentation, so depth is counted, strings skipped).
+fn archive(folder: &Path, bytes: &[u8]) -> io::Result<(PathBuf, Option<Vec<u8>>)> {
+    fs::create_dir_all(folder)?;
+    let lock = fs::File::options().read(true).write(true).create(true).truncate(false).open(folder.join("write.lock"))?;
+    lock.lock()?;
+    let all = generations(folder)?;
+    let last = all.last().copied().unwrap_or(0);
+    let previous = all.last().map(|n| fs::read(folder.join(format!("{n}.lua")))).transpose()?;
+    if previous.as_deref() == Some(bytes) { return Ok((folder.join(format!("{last}.lua")), None)) }
+    let next = last.checked_add(1).ok_or_else(|| io::Error::other("backup generations exhausted"))?;
+    let path = folder.join(format!("{next}.lua"));
+    wow_companion_settings::replace_file(&path, bytes)?;
+    for n in all.iter().rev().skip(KEEP - 1) { fs::remove_file(folder.join(format!("{n}.lua")))?; }
+    Ok((path, previous))
+}
+
+fn snapshot_one(save: &Path, owner: &session::Mailbox) -> io::Result<Option<String>> {
+    let folder = folder_for(save, &owner.id)?;
+    let bytes = fs::read(save)?;
+    let is_link = save.file_name().is_some_and(|name| name == "WowCompanion_Link.lua");
+    if is_link && link_owner(&bytes)? != owner.id { return Err(io::Error::other("Link mailOwner changed")) }
+    let (_, previous) = archive(&folder, &bytes)?;
+    if is_link && let Some(before) = previous
+        && let Some(why) = reset_suspected(&savedvars::source(&before), &savedvars::source(&bytes))
+    {
+        return Ok(Some(format!("Your companion's saved data looks reset ({why}). Review the last {KEEP} saves in {} before restoring with the game closed.", folder.display())));
+    }
+    Ok(None)
+}
+
+pub(crate) fn snapshot(owner: &session::Mailbox) -> Vec<String> {
+    saves(&owner.account).iter().filter_map(|save| {
+        snapshot_one(save, owner).unwrap_or_else(|err| Some(format!("save backup failed for {}: {err}", save.display())))
+    }).collect()
+}
+
 fn loads(save: &str) -> Option<u64> {
     let n = crate::savedvars::global(save, "WowCompanionLinkDB")?.get("loads")?.number()?;
-    (n >= 0.0 && n.fract() == 0.0).then_some(n as u64)
+    session::count(n)
 }
 
 /// Why `now` is a reset of `before`, if it is: the addon's load count went
@@ -168,43 +127,70 @@ pub(crate) fn reset_suspected(before: &str, now: &str) -> Option<String> {
     }
 }
 
-/// Read the bytes that will be restored and validate their provenance and Link schema.
-fn link_copy(folder: &Path, path: &Path) -> io::Result<(PathBuf, Vec<u8>, u64)> {
-    let path = path.canonicalize()?;
-    if path.parent() != Some(folder.canonicalize()?.as_path()) {
-        return Err(io::Error::other("choose a Link backup from this account's backup folder"));
-    }
-    let bytes = fs::read(&path)?;
-    let globals = crate::savedvars::globals(&crate::savedvars::source(&bytes)).map_err(io::Error::other)?;
-    let count = match globals.as_slice() {
-        [(name, db)] if name == "WowCompanionLinkDB" => db.get("loads").and_then(|v| v.number()),
+fn link_owner(bytes: &[u8]) -> io::Result<String> {
+    let globals = savedvars::globals(&savedvars::source(bytes)).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid Link save"))?;
+    match globals.as_slice() {
+        [(name, db)] if name == "WowCompanionLinkDB" => session::link(db).map(|link| link.id),
         _ => None,
-    }.filter(|n| *n >= 0.0 && n.fract() == 0.0)
-        .ok_or_else(|| io::Error::other("backup lacks the Link save and its load count"))?;
-    Ok((path, bytes, count as u64))
+    }.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Link save needs valid loads and mailOwner"))
 }
 
-/// Put the newest good copy of the main save back (`wow-companion restore-save
-/// [copy]`), with the game closed. Without a named copy: the sound copy with
-/// the highest load count, the last save before the count went down (newest
-/// of equals). The current file is copied first, so this can be undone.
-pub(crate) fn restore(addons: &Path, chosen: Option<&Path>) -> io::Result<()> {
-    if crate::game::running() {
-        return Err(io::Error::other("close the game first: it would overwrite the restored file at logout"));
+fn link_copy(folder: &Path, path: &Path, owner: &str) -> io::Result<Vec<u8>> {
+    let path = path.canonicalize()?;
+    let folder = folder.canonicalize()?;
+    if ![folder.clone(), folder.join("undo")].iter().any(|dir| path.parent() == Some(dir))
+        || path.extension().is_none_or(|ext| ext != "lua")
+    {
+        return Err(io::Error::other("choose a Link backup for this installation and account"));
     }
-    let save = crate::context::saved_variables(addons, crate::context::LINK).ok_or_else(|| io::Error::other("no WowCompanion_Link.lua save file found"))?;
-    let folder = folder_for(&save);
-    let (pick, bytes, _) = match chosen {
-        Some(path) => link_copy(&folder, path)?,
-        None => copies(&folder, |_| true).into_iter()
-            .filter_map(|path| link_copy(&folder, &path).ok())
-            .max_by_key(|(_, _, count)| *count)
-            .ok_or_else(|| io::Error::other(format!("no valid Link backup in {}", folder.display())))?,
-    };
-    let undo = before_edit(&save)?;
-    let temporary = save.with_extension("lua.companion");
-    fs::write(&temporary, bytes)?;
-    fs::rename(&temporary, &save)?;
+    let bytes = fs::read(path)?;
+    if link_owner(&bytes)? != owner { return Err(io::Error::new(io::ErrorKind::InvalidData, "backup mailOwner differs from Link")) }
+    Ok(bytes)
+}
+
+fn choose(folder: &Path, owner: &str, current: &[u8], chosen: Option<&Path>) -> io::Result<(PathBuf, Vec<u8>)> {
+    if let Some(path) = chosen { return Ok((path.into(), link_copy(folder, path, owner)?)) }
+    for n in generations(folder)?.into_iter().rev() {
+        let path = folder.join(format!("{n}.lua"));
+        match link_copy(folder, &path, owner) {
+            Ok(bytes) if bytes != current => return Ok((path, bytes)),
+            Ok(_) => {}
+            Err(err) if err.kind() == io::ErrorKind::InvalidData => {}
+            Err(err) => return Err(err),
+        }
+    }
+    Err(io::Error::other("no different, verified Link snapshot for this installation and owner"))
+}
+
+fn destination(addons: &Path) -> io::Result<PathBuf> {
+    let account = Account::sole(addons).map_err(|_| io::Error::other("restore requires exactly one Link account"))?;
+    let save = account.save(LINK)?.ok_or_else(|| io::Error::other("missing Link save"))?.canonicalize()?;
+    let root = addons.ancestors().nth(2).ok_or_else(|| io::Error::other("no game folder above AddOns"))?.canonicalize()?;
+    if addons.canonicalize()? != root.join("Interface").join("AddOns") {
+        return Err(io::Error::other("AddOns is outside the selected installation"));
+    }
+    let expected = root.join("WTF").join("Account").join(account.0.file_name().unwrap()).join("SavedVariables").join("WowCompanion_Link.lua");
+    if save != expected { return Err(io::Error::other("Link destination escapes the selected installation or account")) }
+    Ok(save)
+}
+
+pub(crate) fn restore(addons: &Path, chosen: Option<&Path>) -> io::Result<()> {
+    let closed = || crate::game::identity(addons) == crate::game::Identity::None;
+    if !closed() { return Err(io::Error::other("cannot confirm the game is closed")) }
+    let save = destination(addons)?;
+    let current = fs::read(&save)?;
+    let owner = link_owner(&current)?;
+    let folder = folder_for(&save, &owner)?;
+    let (pick, bytes) = choose(&folder, &owner, &current, chosen)?;
+    let history = folder.join("undo");
+    if history.try_exists()? && history.canonicalize()? != history {
+        return Err(io::Error::other("undo directory redirects outside the selected save history"));
+    }
+    let (undo, _) = archive(&history, &current)?;
+    if fs::read(&undo)? != current || destination(addons)? != save || fs::read(&save)? != current || !closed() {
+        return Err(io::Error::other("could not verify the undo copy or unchanged restore destination"));
+    }
+    wow_companion_settings::replace_file(&save, bytes)?;
     println!("restored {} from {}", save.display(), pick.display());
     println!("the file it replaced is kept as {}", undo.display());
     Ok(())
@@ -220,15 +206,16 @@ mod tests {
         let other = dir.join("other");
         fs::create_dir_all(&other).unwrap();
         let copy = dir.join("1.lua");
-        let valid = b"WowCompanionLinkDB = {[\"loads\"]=3,[\"cut\"]=\"\xff\"}";
+        let valid = b"WowCompanionLinkDB = {[\"mailOwner\"]=\"Player-A\",[\"loads\"]=3,[\"cut\"]=\"\xff\"}";
         fs::write(other.join("1.lua"), valid).unwrap();
-        assert!(link_copy(&dir, &other.join("1.lua")).is_err());
+        assert!(link_copy(&dir, &other.join("1.lua"), "Player-A").is_err());
         for invalid in ["WowCompanionAgentDB = {}", "WowCompanionLinkDB = {}", "WowCompanionLinkDB = {"] {
             fs::write(&copy, invalid).unwrap();
-            assert!(link_copy(&dir, &copy).is_err());
+            assert!(link_copy(&dir, &copy, "Player-A").is_err());
         }
         fs::write(&copy, valid).unwrap();
-        assert_eq!(link_copy(&dir, &copy).unwrap().1, valid);
+        assert!(link_copy(&dir, &copy, "Player-B").is_err());
+        assert_eq!(link_copy(&dir, &copy, "Player-A").unwrap(), valid);
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -276,10 +263,33 @@ mod tests {
     }
 
     #[test]
-    fn copies_of_one_save_are_kept_apart_from_another() {
-        let a = Path::new(r"S:\WoW\_forever_\WTF\Account\ACC\SavedVariables\WowCompanion.lua");
-        let b = Path::new(r"S:\WoW\_forever_\WTF\Account\ACC\91\Char-Name\SavedVariables\WowCompanion_Wheel.lua");
-        assert!(folder_for(a).ends_with("ACC__WowCompanion.lua"));
-        assert!(folder_for(b).ends_with("ACC__91__Char-Name__WowCompanion_Wheel.lua"));
+    fn identical_account_names_in_different_installs_have_distinct_histories() {
+        let root = std::env::temp_dir().join(format!("wc-backups-{}", std::process::id()));
+        let make = |install: &str| {
+            let addons = root.join(install).join("Interface").join("AddOns");
+            fs::create_dir_all(&addons).unwrap();
+            let dir = root.join(install).join("WTF/Account/A/SavedVariables");
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("WowCompanion_Link.lua"), "").unwrap();
+            folder_for(&destination(&addons).unwrap(), "Player-A").unwrap()
+        };
+        assert_ne!(make("first"), make("second"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn restores_the_latest_generation_even_when_loads_decrease() {
+        let root = std::env::temp_dir().join(format!("wc-generations-{}", std::process::id()));
+        let folder = root.join("copies");
+        let save = |n| format!(r#"WowCompanionLinkDB = {{["mailOwner"]="Player-A",["loads"]={n}}}"#);
+        let first = archive(&folder, save(90).as_bytes()).unwrap().0;
+        let second = archive(&folder, save(4).as_bytes()).unwrap().0;
+        assert_ne!(first, second);
+        fs::write(folder.join("3.lua.part"), "torn").unwrap();
+        fs::write(folder.join("4.lua"), "invalid").unwrap();
+        fs::write(folder.join("5.lua"), save(999).replace("Player-A", "Player-B")).unwrap();
+        assert_eq!(choose(&folder, "Player-A", b"", None).unwrap().0, second);
+        assert_eq!(choose(&folder, "Player-A", save(4).as_bytes(), None).unwrap().0, first);
+        fs::remove_dir_all(root).unwrap();
     }
 }

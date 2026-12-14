@@ -1,6 +1,6 @@
 //! Agent CLIs selected per conversation by `agent_cli_<conversation>` in settings.toml.
 //! Each run records its engine and the conversation snapshot offered to that process.
-//! Finishing a turn publishes its thread and prompt stamps together. Thinking uses
+//! A completed stream proposes a cursor for the turn owner to accept. Thinking uses
 //! fresh state. Optional engines have a persistent workspace per slot, a temporary
 //! one for thinking, and a linked executable for hooks across restarts.
 
@@ -28,7 +28,6 @@ fn append(buf: &mut String, text: &str) {
     buf.drain(..buf.ceil_char_boundary(buf.len().saturating_sub(DETAIL)));
 }
 
-// Optional engines can be removed with their module and registry entry.
 mod agy;
 mod codex;
 const ENGINES: &[&dyn Engine] = &[&agy::Agy, &codex::Codex];
@@ -134,6 +133,40 @@ impl Turn<'_> {
     }
 }
 
+/// Only provider error fields carry quota evidence. Diagnostic prose may
+/// contain arbitrary numbers, including job IDs and token counts.
+fn quota(error: &Value) -> bool {
+    ["api_error_status", "error_code", "code", "status", "statusCode", "httpStatusCode"]
+        .iter().any(|&key| error[key] == 429 || matches!(error[key].as_str(), Some("429" | "RESOURCE_EXHAUSTED")))
+        || error["codexErrorInfo"] == "usageLimitExceeded"
+        || error["codexErrorInfo"]["httpConnectionFailed"]["httpStatusCode"] == 429
+}
+
+fn failure(message: String, error: &Value, stderr: &str) -> io::Error {
+    let exceeded = quota(error) || stderr.lines().any(|line| {
+        let line = line.trim();
+        serde_json::from_str(line.strip_prefix("AGY_ERROR:").unwrap_or(line))
+            .is_ok_and(|detail| quota(&detail))
+    });
+    io::Error::new(if exceeded { io::ErrorKind::QuotaExceeded } else { io::ErrorKind::Other }, message)
+}
+
+#[test]
+fn structured_quota_stops_each_provider_even_without_stderr() {
+    for (name, event) in [
+        ("claude", r#"{"type":"result","is_error":true,"api_error_status":429}"#),
+        ("agy", r#"{"event":"result","result":{"status":"RESOURCE_EXHAUSTED"}}"#),
+        ("agy", r#"{"event":"result","result":{"status":"ERROR","error_code":429}}"#),
+        ("codex", r#"{"type":"turn/completed","turn":{"status":"failed","error":{"code":429}}}"#),
+    ] {
+        let mut reader = engine(name).unwrap().reader(None);
+        let mut warned = false;
+        reader.stream.line(event, &mut |p| warned |= matches!(p, Progress::Problem { quota: true }));
+        assert!(warned, "{name}");
+        assert_eq!(reader.end(Ending::default(), "").err().unwrap().kind(), io::ErrorKind::QuotaExceeded, "{name}");
+    }
+}
+
 /// Reads one round's stream, line by line as it is written.
 pub(super) trait Reader {
     fn line(&mut self, line: &str, progress: &mut dyn FnMut(Progress));
@@ -170,7 +203,7 @@ pub(super) enum Ended {
     OutOfSteps { thread: String, context: Option<(u64, u64)> },
 }
 
-struct Answer {
+pub(super) struct Answer {
     pub(super) spoken: Spoken,
     pub(super) thread: String,
     pub(super) context: Option<(u64, u64)>,
@@ -434,43 +467,30 @@ fn slot_folder(engine: &str, slot: &str) -> io::Result<PathBuf> {
     Ok(wow_companion_settings::made_dir()?.join("engines").join(format!("slot-{engine}-{key}")))
 }
 
-impl Session {
-    /// Follow the recorded engine even when settings have changed since the round began.
-    /// Leaving hands the files and process to the next companion without committing a reply.
-    pub fn finish(&mut self, run: &Run, progress: impl FnMut(Progress), leave: impl Fn() -> bool) -> io::Result<Option<Spoken>> {
-        let engine = engine(&run.engine)?;
-        let name = engine.name();
-        let resumed = match &run.phase {
-            Phase::Thinking { .. } => None,
-            Phase::Turn(state) => state.thread.as_deref(),
-        };
-        let draft = match (&run.phase, run.attempt()) {
-            (Phase::Turn(_), Some(attempt)) => Some(super::draft::Panel.file(&crate::runs::folder(run.job)?, &run.slot, run.job, attempt)),
-            _ => None,
-        };
-        let answer = read_stream(
-            engine.reader(resumed), draft,
-            |line| crate::runs::follow(run, leave, line),
-            |reader, ending| reader.end(ending, &crate::runs::complaints(run)),
-            progress,
-        )?;
-        let Some(answer) = answer else { return Ok(None) };
-        if let Phase::Turn(state) = &run.phase {
-            if self.slot != super::SCRATCH_SLOT {
-                Conversation { thread: Some(answer.thread.clone()), ..state.clone() }.save(name, &run.slot)?;
-            }
-            if let Some(context) = self.offered.take() {
-                self.seen = Some(context);
-            }
-            self.context = answer.context.map(|(tokens, window)| super::Context {
-                engine: name, thread: answer.thread, answered: std::time::Instant::now(), tokens, window,
-            });
-        } else if let Ok(stream) = crate::runs::transcript(run) {
-            super::append_thinking_log(&run.slot, run.job, namespace(name), &engine.thinking_log(stream));
-        }
-        Ok(Some(answer.spoken))
+/// Replay and validate without publishing the proposed thread or prompt stamps.
+pub(super) fn complete(run: &Run, progress: impl FnMut(Progress), leave: impl Fn() -> bool) -> io::Result<Option<Answer>> {
+    let engine = engine(&run.engine)?;
+    let resumed = match &run.phase {
+        Phase::Thinking { .. } => None,
+        Phase::Turn(state) => state.thread.as_deref(),
+    };
+    let draft = match (&run.phase, run.attempt()) {
+        (Phase::Turn(_), Some(attempt)) => Some(super::draft::Panel.file(&crate::runs::folder(run.job)?, &run.slot, run.job, attempt)),
+        _ => None,
+    };
+    let answer = read_stream(
+        engine.reader(resumed), draft,
+        |line| crate::runs::follow(run, leave, line),
+        |reader, ending| reader.end(ending, &crate::runs::complaints(run)),
+        progress,
+    )?;
+    if answer.is_some() && matches!(run.phase, Phase::Thinking { .. }) && let Ok(stream) = crate::runs::transcript(run) {
+        super::append_thinking_log(&run.slot, run.job, namespace(engine.name()), &engine.thinking_log(stream));
     }
+    Ok(answer)
+}
 
+impl Session {
     pub fn forget_on(&mut self, name: &str) -> io::Result<()> {
         match fs::remove_file(Conversation::path(name, &self.slot)?) {
             Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
@@ -785,7 +805,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         assert!(followups::acknowledged(lead, 1, 1, Some(&receipt)).is_none());
         let ids = followups::acknowledged(lead, 1, 0, Some(&receipt)).unwrap();
         assert_eq!(ids, [first, ticket]);
-        ledger::accept(Line::new("r1", "claude", "combined"), lead, &[], false, None, Some((1, &ids))).unwrap().unwrap();
+        ledger::accept_fixture(Line::new("r1", "claude", "combined"), lead, &ids).unwrap().unwrap();
         for id in [lead, first, ticket] { assert_eq!(ledger::state("r1", id)[0].2, State::Answered); }
         assert_eq!(ledger::state("r1", late)[0].2, State::Queued);
         assert!(!crate::strip::authorized(&edit));

@@ -22,9 +22,9 @@ fn snapshot() -> Option<Msg> {
     }).collect();
     let state_dir = Settings::path()?.parent()?.to_path_buf();
     cmd.arg(&state_dir).arg(serde_json::to_string(&slots).ok()?);
-    for engine in ["claude", "codex", "agy"] {
-        cmd.arg(platform::find_program(engine).unwrap_or_default());
-    }
+    let engines: std::collections::BTreeMap<_, _> = crate::agent::engine::catalogs()
+        .map(|e| (e.cli, platform::find_program(e.cli).unwrap_or_default())).collect();
+    cmd.arg(serde_json::to_string(&engines).ok()?);
     let tmp = std::env::temp_dir().join(format!("wc-usage-{}", std::process::id()));
     let _ = fs::create_dir_all(&tmp);
     let (in_p, out_p, err_p) = (tmp.join("in"), tmp.join("out"), tmp.join("err"));

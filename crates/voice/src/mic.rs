@@ -58,14 +58,47 @@ pub(crate) struct Microphone {
     pub(crate) endpoint: Option<String>,
 }
 
-/// Match the saved endpoint exactly, even when friendly names are identical.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Input {
+    id: Option<String>,
+    name: String,
+    pub label: String,
+}
+
+impl Input {
+    fn new(id: Option<String>, name: String) -> Self {
+        Self { id, label: name.clone(), name }
+    }
+
+    pub fn setting(&self) -> &str { self.id.as_deref().unwrap_or(&self.name) }
+
+    fn describe(device: &cpal::Device) -> Self {
+        let id = device.id().ok().map(|id| id.id().to_owned());
+        let name = device.description().map(|d| d.name().to_owned()).unwrap_or_default();
+        Self::new(id, name)
+    }
+
+    pub fn selected(inputs: &[Self], wanted: &str) -> io::Result<usize> {
+        if let Some(input) = inputs.iter().position(|d| d.id.as_deref() == Some(wanted)) {
+            return Ok(input);
+        }
+        let mut named = inputs.iter().enumerate().filter(|(_, d)| d.name == wanted);
+        let (index, _) = named.next().ok_or_else(disconnected)?;
+        if named.next().is_some() {
+            return Err(io::Error::other("Multiple microphones have that name. Select a specific input in Settings."));
+        }
+        Ok(index)
+    }
+}
+
+fn disconnected() -> io::Error { io::Error::other("Selected microphone is disconnected") }
+
 pub(crate) fn find_input(wanted: Option<&str>) -> io::Result<cpal::Device> {
     let host = cpal::default_host();
-    match wanted {
-        Some(id) => host.input_devices().map_err(io::Error::other)?
-            .find(|d| d.id().is_ok_and(|device| device.id() == id)),
-        None => host.default_input_device(),
-    }.ok_or_else(|| io::Error::other("Selected microphone is disconnected"))
+    let Some(wanted) = wanted else { return host.default_input_device().ok_or_else(disconnected) };
+    let mut devices: Vec<_> = host.input_devices().map_err(io::Error::other)?.collect();
+    let inputs: Vec<_> = devices.iter().map(Input::describe).collect();
+    Ok(devices.swap_remove(Input::selected(&inputs, wanted)?))
 }
 
 impl Microphone {
@@ -143,7 +176,8 @@ impl Microphone {
     /// Whether Windows still lists the device as an input: a headset taken by
     /// another device (a phone) is not, though its stream may not have failed yet.
     pub(crate) fn listed(&self) -> bool {
-        self.endpoint.as_ref().is_some_and(|id| input_names().contains(id))
+        self.endpoint.as_ref().is_some_and(|id| cpal::default_host().input_devices()
+            .is_ok_and(|mut devices| devices.any(|d| d.id().is_ok_and(|endpoint| endpoint.id() == id))))
     }
 
     pub(crate) fn start(&self) {
@@ -218,12 +252,40 @@ pub(crate) fn push(capture: &Arc<Mutex<Capture>>, samples: impl Iterator<Item = 
     }
 }
 
-/// Stable input endpoint IDs, including devices with duplicate display names.
-pub fn input_names() -> Vec<String> {
+/// The addon echoes the displayed string. A duplicate needs a stable,
+/// distinguishing suffix even if the order of enumeration changes.
+fn labels(mut inputs: Vec<Input>) -> Vec<Input> {
+    for i in 0..inputs.len() {
+        let name = &inputs[i].name;
+        let peers = || inputs.iter().filter(|other| other.name == *name);
+        if peers().count() == 1 { continue }
+        let Some(id) = &inputs[i].id else { continue };
+        let id = id.trim_end_matches('}');
+        let suffix = id.char_indices().rev().skip(5).map(|(at, _)| &id[at..])
+            .find(|suffix| peers().filter(|d| d.setting().trim_end_matches('}').ends_with(suffix)).count() == 1)
+            .unwrap_or(id);
+        inputs[i].label = format!("{name} [{suffix}]");
+    }
+    inputs
+}
+
+pub fn input_names() -> Vec<Input> {
     let Ok(devices) = cpal::default_host().input_devices() else { return Vec::new() };
-    devices
-        .filter_map(|device| device.id().ok().map(|id| id.id().to_string()))
-        .collect()
+    labels(devices.map(|d| Input::describe(&d)).filter(|d| !d.name.is_empty()).collect())
+}
+
+#[test]
+fn input_selection_is_exact_and_duplicate_labels_round_trip() {
+    let device = |id: &str, name: &str| Input::new(Some(id.into()), name.into());
+    let inputs = labels(vec![device("a123456}", "Headset"), device("b123456}", "Headset"),
+        device("third", "a123456}"), device("fourth", "AirPods Max")]);
+    assert_eq!(Input::selected(&inputs, "a123456}").unwrap(), 0);
+    assert_eq!(inputs[Input::selected(&inputs, "AirPods Max").unwrap()].setting(), "fourth");
+    assert!(Input::selected(&inputs, "Headset").unwrap_err().to_string().contains("Multiple"));
+    assert!(Input::selected(&inputs, "AirPods").unwrap_err().to_string().contains("disconnected"));
+    assert_eq!(inputs[3].label, "AirPods Max");
+    assert_ne!(inputs[0].label, inputs[1].label);
+    assert_eq!(inputs[0].label, "Headset [a123456]");
 }
 
 pub fn speakers() -> io::Result<()> {

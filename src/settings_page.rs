@@ -206,7 +206,7 @@ fn conversations(settings: Msg, file: &Settings, roster: &Roster, fallback: &str
 }
 
 /// Sent on connection, when settings or inputs change, and in reply to edits.
-pub(crate) fn status(mic: bool, mics: &[String]) -> Msg {
+pub(crate) fn status(mic: bool, mics: &[voice::Input]) -> Msg {
     let running = now();
     let mut settings = Msg::table();
     for (key, bound) in &running.keys {
@@ -214,9 +214,10 @@ pub(crate) fn status(mic: bool, mics: &[String]) -> Msg {
     }
     settings = settings.text("feedback", &running.feedback).text("speech", &running.speech);
     if let Some(mic) = &running.mic {
-        settings = settings.text("mic", mic);
+        let label = voice::Input::selected(mics, mic);
+        settings = settings.text("mic", label.map_or("Unavailable", |i| mics[i].label.as_str()));
     }
-    settings = settings.texts("engines", running.engines).texts("mics", mics.to_vec());
+    settings = settings.texts("engines", running.engines).texts("mics", mics.iter().map(|d| d.label.clone()).collect());
     let file = match Settings::read() {
         Ok(file) => file,
         Err(err) => {
@@ -632,7 +633,14 @@ pub(crate) fn set(key: &str, value: &str) -> Option<Msg> {
                 Err(format!("The {value} engine's model is not downloaded: download it in the setup window."))
             }
         }
-        "mic" if !value.is_empty() => apply("mic", value, running.mic.as_deref()),
+        "mic" if !value.is_empty() => {
+            let inputs = voice::input_names();
+            let mut matches = inputs.iter().filter(|d| d.label == value);
+            match (matches.next(), matches.next()) {
+                (Some(input), None) => apply("mic", input.setting(), running.mic.as_deref()),
+                _ => Err("Microphone disconnected or ambiguous. Select a listed input.".into()),
+            }
+        }
         _ => Err(format!("{key} cannot be {value:?}.")),
     };
     match result {

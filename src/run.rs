@@ -15,12 +15,24 @@ use crate::{
     session, takeover, voice_events,
 };
 
-/// Options given on the command line, then the settings file's: the first of a
-/// key found counts.
+/// Resolve each option once. The first explicit value wins over the file.
 pub(crate) fn with_settings(given: &[String], file: &Settings) -> Vec<String> {
-    let mut all = given.to_vec();
-    all.extend(file.options());
-    all
+    let mut keys = std::collections::BTreeSet::new();
+    given.iter().cloned().chain(file.options()).filter(|option| {
+        option.split_once('=').is_some_and(|(key, _)| keys.insert(key.to_owned()))
+    }).collect()
+}
+
+#[test]
+fn explicit_agent_replaces_the_saved_decision_in_both_directions() {
+    let mut file = Settings::default();
+    assert!(with_settings(&[], &file).is_empty());
+    for (saved, chosen) in [("off", "opus"), ("opus", "off")] {
+        file.set("agent", saved);
+        assert_eq!(with_settings(&[], &file), [format!("agent={saved}")]);
+        let cli = format!("agent={chosen}");
+        assert_eq!(with_settings(&[cli.clone(), "agent=other".into()], &file), [cli]);
+    }
 }
 
 /// The whole thing: controller, microphone, speech, the channel, and the
@@ -63,7 +75,8 @@ pub(crate) fn run(args: &[String]) -> io::Result<()> {
     }
     // dictation only (the setup window's agent "off"): no agent, so no conversation
     // and no ledger; what would be a line in one is said as a notice (channel::post)
-    let agents = !options.iter().any(|option| option.strip_prefix("agent=") == Some(wow_companion_settings::AGENT_OFF));
+    let model = options.iter().find_map(|option| option.strip_prefix("agent=")).unwrap_or_default();
+    let agents = model != wow_companion_settings::AGENT_OFF;
     // the in-game "companion" mark: beats while the voice loop is up, and stops
     // when a restart hands over
     let ready = || voice::READY.load(Ordering::SeqCst) && !voice::SHUTDOWN.load(Ordering::SeqCst);
@@ -73,10 +86,8 @@ pub(crate) fn run(args: &[String]) -> io::Result<()> {
     }
     // the same conversation as before a restart: it remembers what you were doing
     let mut main = agent::Session::resumed();
-    if let Some(chosen) = options.iter().find_map(|option| option.strip_prefix("agent=")) {
-        main.model = chosen.to_string();
-    }
     if agents {
+        main.model = model.to_owned();
         let choice = agent::engine::selection(&file, "main");
         println!("main agent: {} ({})", choice.cli, choice.model_or(&main.model).unwrap_or("default"));
         if let Some(model) = file.get("think_main") {
@@ -91,7 +102,7 @@ pub(crate) fn run(args: &[String]) -> io::Result<()> {
     let mut owner = None;
     let mut early = None;
     let take_over = || {
-        owner = Some(lifecycle::hold()?);
+        owner = Some(crate::restart::acquire(addons)?);
         let lifetime = match lifecycle::Lifetime::acquire() {
             Ok(life) => life,
             Err(reason) => {
