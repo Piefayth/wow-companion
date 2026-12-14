@@ -170,12 +170,15 @@ local function step()
 	local a = job.anchors[job.n]
 	if InCombatLockdown() or not ours(a.id) then return finish("interrupted") end
 	local inst,x,y = H.World()
-	if inst ~= job.inst or x ~= job.x or y ~= job.y or H.Read("height.falling", IsFalling()) ~= false
+	local moved = x ~= job.x or y ~= job.y
+	local still = job.stationary or job.rec
+	if inst ~= job.inst or (still and moved) or H.Read("height.falling", IsFalling()) ~= false
 		or H.Read("height.map", C_Map.GetBestMapForUnit("player")) ~= job.map then return finish("moved") end
+	job.x, job.y = x, y
 	local d = distance()
 	if d and d > 0 then
 		job.readings[#job.readings + 1] = { x = x, y = y, ax = a.x, ay = a.y, az = a.z, d = d }
-		if job.same then
+		if job.same and not moved then
 			H.Count("height.same")
 			H.Count(math.abs(job.same - d) <= SAME and "height.same.agree" or "height.same.differ")
 		end
@@ -228,7 +231,7 @@ function H.Height(done, rec, stationary)
 	table.sort(near, function(a, b) return a.h < b.h end)
 	for i = COUNT + 1, #near do near[i] = nil end
 	local job = { inst=inst, x=x, y=y, map=H.Read("height.map", C_Map.GetBestMapForUnit("player")), time=GetTime(),
-		anchors=near, n=1, readings={}, stationary=stationary, kept=remember(), done=done }
+		anchors=near, n=1, readings={}, stationary=stationary, rec=rec~=nil, kept=remember(), done=done }
 	if rec and not H.Write(rec, job) then return false, "busy" end
 	state.job = job
 	if pcall(track, job, near[1].id) then frame:Show() else finish("error") end

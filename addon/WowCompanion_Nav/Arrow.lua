@@ -710,7 +710,7 @@ local function background(a, field, work, urgent, reusable)
 			return false
 		end
 		if a[field] == job then a[field] = nil end
-		if t then phase(a, a.search and "search queued" or "awaiting display") end
+		if t then phase(a, a.search and "search queued" or a.way and "awaiting display" or a.floorQuery and "awaiting height" or "awaiting plan") end
 		if not ok then
 			if reusable then a.looker = nil
 			elseif field == "search" then
@@ -866,12 +866,15 @@ local function measure(a,c,x,y)
 	local ok,why = Harvest.Height(function(z,ze,sample)
 		if a.floorQuery ~= query or not (a.valid and a.valid() or aim==a) then return end
 		a.floorQuery = nil
-		if fix(a,c,x,y,z,ze,sample) then
+		local sc = sample and sample.c or c
+		local sx = sample and sample.x or x
+		local sy = sample and sample.y or y
+		if fix(a,sc,sx,sy,z,ze,sample) then
 			a.height = "measured"
-			locate(a,c,x,y)
+			locate(a,sc,sx,sy)
 		elseif not z and not (sample and sample.reason) then
 			local n,w,_,inst = UnitPosition("player")
-			if known(n,w,inst) and n==x and w==y and c==inst then a.height="unavailable" end
+			if known(n,w,inst) and n==sx and w==sy and sc==inst then a.height="unavailable" end
 		end
 		if not a.height or a.why=="floors" then a.floorWait=0.25 end
 	end)
@@ -879,6 +882,10 @@ local function measure(a,c,x,y)
 	if not ok then
 		a.floorQuery = nil
 		if why == "anchorless" then a.height="unavailable"
+		elseif (why == "fight" or why == "tooltip" or (type(why) == "string" and why:sub(1, 8) == "tracked."))
+			and a.why ~= "floors" and a.at and not a.at.off then
+			a.height = "deferred"
+			a.floorWait = 0.5
 		elseif why ~= "busy" then a.floorWait = 0.25 end
 	end
 end
@@ -1402,7 +1409,10 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 		t.lastFrame = tick
 	end
 	local falling = IsFalling()
-	if moved then aim.z,aim.ze,aim.height = nil,nil,nil end
+	if moved and not (cont == aim.zc and north == aim.zx and west == aim.zy) then
+		aim.z, aim.ze = nil, nil
+		aim.height = (aim.height == "measured" or aim.height == "continuous") and aim.at and not aim.at.off and "continuous" or nil
+	end
 	if not known(falling) then return suspend() end
 	local justLanded = false
 	if falling or aim.falling then
