@@ -20,6 +20,7 @@ function s:UpdateScrollChildRect()
         self:OnScrollRangeChanged(0,now)
     end
 end
+local coverage=watchViewport(t)
 local function frame(dt)
     stepMotion(dt)
 end
@@ -36,10 +37,6 @@ local function check(where, actual, expected)
 end
 -- Resolve the actual vertical anchors in the draw tree. The frame stand-ins'
 -- GetTop() is constant; model edges alone cannot tell us where the ink went.
-local function pixelCheck(where,actual,want)
-    assert(math.abs(actual-want)<=WC.Motion.Pixel(s)+1e-6,
-        ("%s: %.3f, expected %.3f on the pixel grid"):format(where,actual,want))
-end
 local function top(f)
     if f==t.content then return -pos end
     local a=assert(f.point,"unpositioned region")
@@ -61,13 +58,10 @@ local function sweep(expand, dt, changes)
     local line=live.line.y
     t:ToggleDetails(live)
     check("first edge",t.height,from)
-    pixelCheck("first scroll",pos,start)
+    check("first scroll",pos,start)
     local samples,prev,speed,elapsed,prevDt={},0,0,0,0
     local i=0
     local lastY,lastGoal=line-start,line-start
-    local prevScreen,prevPixel=line-pos,line-pos
-    local px=WC.Motion.Pixel(s)
-    local function snap(n) return math.floor(n/px+.5)*px end
     while elapsed<.4 do
         i=i+1
         local delta=type(dt)=="table" and dt[1+(i-1)%#dt] or dt
@@ -78,15 +72,9 @@ local function sweep(expand, dt, changes)
         local edge=t.height-pos
         local u=math.min(1,elapsed/.32)
         local expected=u*u*(3-2*u)
-        local want=start+(dest-start)*expected
-        local actual,planned=top(live.line.fs)+pos-t.scroller.offset:Get(),line-want
-        local endPx=snap(want)>0 and snap(want)+snap(s:GetHeight()) or snap(from+(goal-from)*expected-want)
-        local expectedScreen=line-math.max(0,endPx-s:GetHeight())
-        local screen=top(live.line.fs)
-        check("measured pixel travel",screen-prevScreen,expectedScreen-prevPixel)
+        local want=math.max(0,from+(goal-from)*expected-s:GetHeight())
+        local actual,planned=top(live.line.fs),line-want
         check("native measured end",pos,s:GetVerticalScrollRange())
-        prevScreen,prevPixel=screen,expectedScreen
-        pixelCheck("native travel",screen,planned)
         local error=math.abs((actual-lastY)-(planned-lastGoal))
         frames,worst=frames+1,math.max(worst,error)
         check("distance per frame",actual-lastY,planned-lastGoal)
@@ -114,17 +102,17 @@ local function sweep(expand, dt, changes)
             if f.shown==0 then check("single thought",top(f.thought),first) end
         end
         speed,prev=nextSpeed,p
-        samples[i]={p,actual}
+        samples[i]={p,t.height}
         check("headline",live.line.y,line)
         check("backing",live.head.turnTop+live.head.turn:GetHeight(),t.height+7)
-        pixelCheck("headline on screen",y,line-want)
-        pixelCheck("bottom on screen",edge,t.height-want)
+        check("headline on screen",y,line-want)
+        check("bottom on screen",edge,t.height-want)
         if changes and i<12 then changes(i) end
         check("paint after refresh",line-pos,y)
         check("edge after refresh",t.height-pos,edge)
     end
     check("settled height",t.height,goal)
-    pixelCheck("settled scroll",pos,dest)
+    check("settled scroll",pos,dest)
     assert(not t.edit and t.scroller.gap:Settled())
     return samples
 end
@@ -135,7 +123,7 @@ for _,room in ipairs({-90,0,60,190}) do
         local opened,closed=sweep(true,1/hz),sweep(false,1/hz)
         for i,f in ipairs(opened) do
             check("symmetric easing",f[1],closed[i][1])
-            check("symmetric travel",f[2]+closed[i][2],opened[#opened][2]+closed[#closed][2])
+            check("complementary extents",f[2]+closed[i][2],base+open)
         end
     end
 end
@@ -201,7 +189,10 @@ for _,hz in ipairs({30,60,120,144}) do
 end
 -- Interrupted folds and pending speech inherit the actual displayed
 -- frame, including the space between a short message and the viewport.
-t.jobsGhosts={foot=CreateFrame("Frame")}
+local foot=CreateFrame("Frame",nil,t.content)
+local band=foot:CreateTexture()
+band:SetAllPoints(foot)
+t.jobsGhosts={foot=foot,band=band}
 for _,room in ipairs({-120,60}) do
     s:SetHeight(base+room)
     s:SetVerticalScroll(s:GetVerticalScrollRange())
@@ -257,8 +248,8 @@ frame(.06)
 local title,bottom=live.line.y-pos,t.height-pos
 s:SetWidth(340)
 t:Layout()
-pixelCheck("rewrap headline",live.line.y-pos,title)
-pixelCheck("rewrap bottom",t.height-pos,bottom)
+check("rewrap headline",live.line.y-pos,title)
+check("rewrap bottom",t.height-pos,bottom)
 frame(.32)
 check("rewrap settled",pos,s:GetVerticalScrollRange())
 assert(not live.drawer)
@@ -268,26 +259,25 @@ s:SetHeight(s:GetHeight()-32)
 s:OnSizeChanged()
 frame(.2)
 check("smaller viewport",pos,s:GetVerticalScrollRange())
--- The ScrollFrame's range is authoritative after layout, even when
--- its extent differs from the predicted child height.
+-- A stale native range must never pull the last backing above the viewport.
 local range=s.GetVerticalScrollRange
 function s:GetVerticalScrollRange() return range(self)+13 end
 s:SetVerticalScroll(s:GetVerticalScrollRange())
-local start=pos
+local start=t.height-s:GetHeight()
 draft(("words "):rep(220))
 local travel=t.edit.goal-t.height
 for i=1,20 do
     frame(.01)
     local u=math.min(1,i/18)
-    pixelCheck("measured end throughout resize",pos,start+travel*u*u*(3-2*u))
+    check("measured end throughout resize",pos,start+travel*u*u*(3-2*u))
 end
-check("actual range",pos,s:GetVerticalScrollRange())
+check("bounded range",pos,t.height-s:GetHeight())
 -- A delayed range event can land after the animation, without a new
 -- message or an OnSizeChanged. No extra input should be necessary.
 function s:GetVerticalScrollRange() return range(self)+31 end
 s:OnScrollRangeChanged(0,s:GetVerticalScrollRange())
 frame(1/60)
-check("late range",pos,s:GetVerticalScrollRange())
+check("late range",pos,t.height-s:GetHeight())
 -- User input ends follow even across a resize and another revision.
 s:SetVerticalScroll(pos-48)
 local manual=pos
@@ -324,26 +314,128 @@ for _,height in ipairs({55,180,600}) do
     s:SetHeight(height)
     s:OnSizeChanged()
     for _,who in ipairs({"error","you","error","game","claude","you"}) do
-        local h,y=t.height,pos
+        local h=t.height
         t:Add({who=who,text=("wrap "):rep(30)})
         assert(t.edit and t.scroller.gap:Settled(),who.." bypassed layout")
         local finish=t.rows[#t.rows].bottom
-        local dest=math.max(0,finish-height)
         for i=0,30 do
             if i>0 then frame(.01) end
             local u=math.min(1,i/18)
             local p=u*u*(3-2*u)
             check(who.." height",t.height,h+(finish-h)*p)
-            pixelCheck(who.." scroll",pos,y+(dest-y)*p)
+            check(who.." scroll",pos,math.max(0,t.height-height))
             if i>=18 then assert(not t.edit and t.scroller.gap:Settled(),who.." settled twice") end
         end
     end
 end
-return folds,frames,worst
+-- Exercise real reply batches from a full page in both directions.
+-- A later turn inherits the displayed frame, including a partial reveal.
+s:SetSize(476,180)
+local transitions=0
+local function pinnedFrame(dt)
+    frame(dt)
+    assert(t.height>=s:GetHeight() and t.scroller:Mode()=="bottom" and t.scroller.gap:Settled())
+    check("pinned conversation",pos,t.height-s:GetHeight())
+    transitions=transitions+1
+end
+local function finish(dt)
+    local start,goal=t.height,t.edit.goal
+    local previous=start
+    for i=1,math.ceil(.36/dt) do
+        pinnedFrame(dt)
+        assert((goal-start)*(t.height-previous)>=-1e-6,"page reversed")
+        assert((goal-start)*(goal-t.height)>=-1e-6,"page overshot")
+        previous=t.height
+    end
+    check("one settle",t.height,goal)
+    assert(not t.edit and not t.outgoing and not t.paper.clips and not t.ink.clips)
+end
+for _,hz in ipairs({30,60,120,144}) do
+    local dt=1/hz
+    for _,grow in ipairs({true,false}) do
+        for _,insert in ipairs({"none","queued","live"}) do
+            t:Hold(true)
+            t:Clear()
+            t:Add({who="you",text=("Earlier question "):rep(120)})
+            live=t:AddLive("Agent","Working")
+            draft(("text "):rep(grow and 20 or 420))
+            t:Hold(false)
+            coverage()
+            assert(not t.edit and t.height>s:GetHeight())
+            t:ToggleDetails(live)
+            pinnedFrame(dt)
+            draft(("words "):rep(grow and 40 or 380))
+            for i=1,math.ceil(.09/dt) do pinnedFrame(dt) end
+            local before,scroll=t.height,pos
+            local text=grow and ("Final answer "):rep(320) or "Done"
+            t:Batch(true)
+            t:EndLive(live,text,true)
+            t:Add({who="claude",text=text})
+            t:Batch(false)
+            assert(t.outgoing==live and (t.edit.goal>before)==grow)
+            check("handoff height",t.height,before)
+            check("handoff scroll",pos,scroll)
+            local reveal=t.paper:GetHeight()
+            for i=1,math.ceil(.07/dt) do
+                pinnedFrame(dt)
+                local p=(t.height-before)/(t.edit.goal-before)
+                check("handoff ink",t.ink:GetAlpha(),1-p)
+                check("handoff reveal",t.paper:GetHeight(),reveal+(t.edit.goal-reveal)*p)
+            end
+            if insert~="none" then
+                local h,y,alpha,paper=t.height,pos,t.ink:GetAlpha(),t.paper:GetHeight()
+                if insert=="queued" then
+                    t:Add({who="you",text="A queued request"})
+                    assert(t.outgoing==live)
+                    check("queued alpha",t.ink:GetAlpha(),alpha)
+                    check("queued reveal",t.paper:GetHeight(),paper)
+                else
+                    local old=live
+                    live=t:AddLive("Agent","Writing")
+                    draft(("Follow-up "):rep(28))
+                    assert(t.outgoing==old and old.line.ink~=live.line.ink)
+                    check("live alpha",old.line.ink:GetAlpha(),alpha)
+                    check("live reveal",t.paper:GetHeight(),paper)
+                end
+                check("arrival height",t.height,h)
+                check("arrival scroll",pos,y)
+            end
+            finish(dt)
+        end
+    end
+end
+-- The inlay may enter only after the last backing clears the bottom.
+t:Clear()
+live=t:AddLive("Agent","Working")
+draft("Short")
+frame(.2)
+for _,count in ipairs({300,1}) do
+    local wasFull=t.height>=s:GetHeight()
+    draft(("word "):rep(count))
+    local crossings=0
+    for i=1,36 do
+        frame(1/144)
+        local full=t.height>=s:GetHeight()
+        if full~=wasFull then crossings=crossings+1 end
+        wasFull=full
+        assert(t.inlay:IsShown()==(t.height+WC.Transcript.HALF_GAP<s:GetHeight()))
+        check("crossing",pos,math.max(0,t.height-s:GetHeight()))
+    end
+    assert(crossings==1 and not t.edit)
+end
+t:Clear()
+live=t:AddLive("Agent","Working")
+draft(("word "):rep(300))
+frame(.2)
+assert(t.height>s:GetHeight())
+t:EndLive(live,nil,true)
+coverage()
+assert(#t.rows==0 and t.empty:IsShown() and not t.edit and pos==0)
+return folds,frames,worst,transitions
 """
 
 
 if __name__ == "__main__":
-    folds, frames, worst = window().execute(CASE)
+    folds, frames, worst, transitions = window().execute(CASE)
     print(f"Chat: {folds} folds, {frames} frames at 30/60/120/144 Hz and variable cadence; "
-          f"max headline displacement error {worst:.3g} UI units. Anchors, reversals and inserts passed.")
+          f"{transitions} reply frames, max headline displacement error {worst:.3g} UI units.")

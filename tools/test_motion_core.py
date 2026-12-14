@@ -25,7 +25,7 @@ function frame()
 end
 CreateFrame=frame
 function InCombatLockdown() return combat end
-WC={Style={Pixel=function(f) return f.unit or 1 end},Perf={Wrap=function(_,fn) return fn end},
+WC={Perf={Wrap=function(_,fn) return fn end},
     AfterCombat=function(fn) pending=fn end}
 function close(a,b) assert(math.abs(a-b)<1e-6,a.." vs "..b) end
 """
@@ -109,7 +109,7 @@ function s:SetVerticalScroll(v)
     receipt=receipt+1
     self.pos=math.min(self.range,math.max(0,v))
 end
-local sc=g:Scroll(s,child,{duration=.32,curve="smooth"})
+local sc=g:Scroll(s,child)
 function s:UpdateScrollChildRect()
     assert(m.Writing(self))
     local old=self.range
@@ -120,32 +120,50 @@ function s:UpdateScrollChildRect()
 end
 local height=g:Track({duration=.32,curve="smooth"})
 g:OnCommit(function() sc:Commit(height:Get()) end)
-for _,unit in ipairs({1,.5,.375}) do
-    s.unit=unit
+for _,view in ipairs({100,100.5,100.375}) do
+    s.h=view
     for _,start in ipairs({20,60,100,220}) do
-        height:Jump(start);sc:PinBottom(true);sc:SetTarget(start,{instant=true});g:Flush()
+        height:Jump(start);sc:PinBottom(true);g:Flush()
         for _,dest in ipairs({start+70,start}) do
             local from=height:Get()
-            height:To(dest);sc:SetTarget(dest)
+            height:To(dest)
             for i=1,16 do
                 receipt=0;m.Step(.02)
                 local u=i/16
                 local p=u*u*(3-2*u)
-                local y=math.max(0,from-100)*(1-p)+math.max(0,dest-100)*p
-                assert(receipt<=1 and math.abs(s.pos-y)<=unit+1e-8)
-                assert(math.abs(sc:VisualHeight()-s.pos-(height:Get()-y))<=unit+1e-8)
+                local h=from+(dest-from)*p
+                local y=math.max(0,h-s.h)
+                assert(receipt<=1)
+                close(child.h,h); close(sc:Slack(),0)
+                close(s.pos,y); close(sc:VisualHeight()-s.pos,math.min(s.h,h))
                 assert(sc:Mode()=="bottom" and not m.Writing(s))
             end
             close(sc:Slack(),0);idle()
         end
     end
 end
-s.unit=1
-sc.offset:Jump(.4);sc:Commit(100.6)
-close(sc:VisualHeight(),100);close(sc:Slack(),0)
+-- A bottom pin is a constraint even if the viewport moves during growth.
+for _,view in ipairs({100.375,100.6,100.125,99.75}) do
+    s.h=view
+    sc:Commit(100.6)
+    close(sc:VisualHeight(),100.6);close(sc:Slack(),0)
+    close(s.pos,math.max(0,100.6-view))
+end
+s.h=100
+height:Jump(200);g:Flush()
+s.pos=25
+assert(not sc:AtEnd())
+sc:PinBottom()
+for i=0,18 do
+    if i>0 then m.Step(.01) end
+    close(child.h,200);close(sc:Slack(),0)
+    local u=i/18
+    close(s.pos,25+75*u*u*(3-2*u))
+end
+idle()
 for _,native in ipairs({true,false}) do
     s.native=native
-    sc:PinBottom(true);sc:SetTarget(180,{instant=true});sc:Commit(180)
+    sc:PinBottom(true);sc:Commit(180)
     s.pos=s.pos-10;sc:Commit(220);assert(sc:Mode()=="free");close(s.pos,70)
     receipt=0;sc:Commit(130)
     close(s.pos,30);close(sc:VisualScroll(),30)

@@ -29,6 +29,7 @@ WRAPPING = GAME.replace(
     IsShown = function(s) return s.shown ~= false end,
     IsVisible = function(s) return s:IsShown() and (not s.parent or s.parent:IsVisible()) end,
     ClearAllPoints = function(s) s.point = nil end,
+    SetAllPoints = function(s, f) s.fill = f end,
     SetRotation = function(s, a) s.rotation = a end,
     SetAtlas = function(s, a) s.atlas = a end,
     SetClipsChildren = function(s, on) s.clips = on end,
@@ -42,6 +43,79 @@ WRAPPING = GAME.replace(
     "IsEnabled = function() return true end,",
     "IsEnabled = function(s) return s.enabled ~= false end,\n"
     "\tSetEnabled = function(s, on) s.enabled = on and true or false end,")
+
+VIEWPORT = r"""
+-- Read widget anchors after each synchronous publication and each driver tick.
+-- The stand-ins store the last SetPoint, including the divider's RIGHT anchor.
+function watchViewport(t)
+    local s, sc = t.scroll, t.scroller
+    local function near(a,b,what)
+        assert(math.abs(a-b)<1e-6, ("%s: %.8f vs %.8f"):format(what,a,b))
+    end
+    local function check()
+        local y,view=s:GetVerticalScroll(),s:GetHeight()
+        local h=t.height+(t.extra or 0)
+        near(t.content:GetHeight(),h,"scroll child")
+        assert(sc:Slack()==0)
+        local occupied=#t.rows>0 or (t.extra or 0)>0 or (t.pending or 0)>0
+        local gap=view-(occupied and h+WC.Transcript.HALF_GAP or 0)
+        assert(t.inlay:IsShown()==(gap>0),"inlay beyond free space")
+        assert(t.seam:IsShown()==(occupied and gap>=t.seam:GetHeight()/2))
+        assert(t.shade:IsShown()==t.seam:IsShown())
+        if h>=view then
+            assert(not t.inlay:IsShown() and not t.seam:IsShown() and not t.shade:IsShown())
+        end
+        local bottom=math.max(0,h-view)
+        if sc:Mode()=="bottom" and sc.gap:Settled() then
+            near(y,math.min(bottom,s:GetVerticalScrollRange()),"bottom pin")
+        end
+        assert(y<=bottom+1e-6,"scroll below document")
+        local edge=-y
+        for _,row in ipairs(t.rows) do
+            local band=row.turn
+            if band then
+                local a=band.point
+                assert(a[2]==t.content and a[3]:find("TOP"))
+                local top=-y-a[5]
+                if band:IsShown() then
+                    near(top,edge,"turn join")
+                    local rule=row.divider
+                    assert(rule:IsShown()==(top> -y))
+                    if rule:IsShown() then
+                        assert(rule.point[2]==band and rule.point[3]:find("TOP"))
+                        near(top-rule.point[5],edge,"divider")
+                    end
+                    edge=top+band:GetHeight()
+                else
+                    assert(top>=t.height+WC.Transcript.HALF_GAP-y and not row.divider:IsShown())
+                end
+            end
+        end
+        if (t.extra or 0)>0 then
+            local ghosts=t.jobsGhosts
+            local foot=ghosts.foot
+            assert(foot:IsShown() and foot.point[2]==t.content)
+            near(-y-foot.point[5],edge,"pending join")
+            assert(ghosts.band:IsShown() and ghosts.band.fill==foot)
+            edge=edge+foot:GetHeight()
+        end
+        if #t.rows>0 or (t.extra or 0)>0 then
+            assert(edge>=h-y-1e-6,"last backing ended before the document")
+            if h>=view then assert(edge>=view-1e-6,"exposed viewport bottom") end
+        end
+    end
+    local fit,step=t.FitContent,WC.Motion.Step
+    function t:FitContent()
+        fit(self)
+        check()
+    end
+    function WC.Motion.Step(dt)
+        step(dt)
+        check()
+    end
+    return check
+end
+"""
 
 INLAY = r"""
 local t = WC.Transcript.newTranscript(CreateFrame("Frame"))
@@ -62,10 +136,7 @@ for _,width in ipairs({980,526}) do
         scroll:SetSize(width,edge+gap)
         scroll:OnSizeChanged()
         assert(not t.empty:IsShown())
-        local px = WC.Motion.Pixel(scroll)
-        local function snap(n) return math.floor(n/px+.5)*px end
-        local offset = math.max(0,t.height-scroll:GetHeight())
-        assert(math.abs(t.content:GetHeight()-snap(offset)-snap(t.height-offset))<1e-6, "decoration changed scroll range")
+        assert(t.content:GetHeight()==t.height, "decoration changed scroll range")
         assert(t.seam:IsShown()==(gap>=8) and t.shade:IsShown()==t.seam:IsShown())
         if gap>=8 then assert(t.shade.point[5]==-edge) end
         assert(art:IsShown()==(gap>0))
@@ -84,12 +155,12 @@ local live=t:AddLive("Agent","Working")
 assert(not t.empty:IsShown())
 local start=t.height
 t:SetLive(live,"Reading","Agent",("Long paragraph. "):rep(800))
-assert(t.height==start and t.draftClip.clips and live.body.fs:GetParent()==t.draftClip)
+assert(t.height==start and t.ink.draft.clips and live.body.fs:GetParent()==t.ink.draft)
 stepMotion(0.045)
 local partial=t.height
 assert(partial>start and live.line.fs.point[5]==-live.line.y)
 stepMotion(0.15)
-assert(t.height>partial and not t.draftClip.clips)
+assert(t.height>partial and not t.ink.draft.clips)
 assert(t.height > scroll:GetHeight(), "draft must overflow even with simulated wrapping")
 assert(not art:IsShown() and not t.seam:IsShown())
 local full=t.height
@@ -544,7 +615,7 @@ local function released()
     assert(not toggle.label:IsVisible())
     for _,part in ipairs(f.times) do assert(not part:IsVisible()) end
     for _,part in ipairs(f.lines) do assert(not part:IsVisible()) end
-    assert(#t.pool.drawer==1 and #t.pool.toggle==1 and #t.pool.cancel==1)
+    assert(#t.ink.drawers==1 and #t.ink.toggles==1 and #t.pool.cancel==1)
 end
 WC.Jobs.Apply({kind="stopped",slot="",job=10,state="failed"})
 released()
@@ -615,6 +686,7 @@ s.GetVerticalScrollRange=function()
     return delayed and 0 or math.max(0,t.content:GetHeight()-s:GetHeight())
 end
 s.IsVisible=function() return true end
+local check=watchViewport(t)
 local function frame()
     stepMotion(0.016)
 end
@@ -624,6 +696,7 @@ local function resize(width)
 end
 local log={{slot="quick",who="you",text="One"},{slot="quick",who="claude",text="Two"}}
 for i=1,25 do log[#log+1]={slot="",who="you",text=("A long message. "):rep(20)} end
+for i=1,16 do log[#log+1]={slot="other",who="claude",text=("Different reply "):rep(16)} end
 WowCompanionAgentDB.log=log
 resize(968)
 WowCompanion_SetConversation("quick")
@@ -635,6 +708,25 @@ assert(wide>0 and offset==wide)
 resize(526)
 local narrow=s:GetVerticalScrollRange()
 assert(narrow>wide)
+local full={[""]=narrow}
+local show=t.inlay.Show
+t.inlay.Show=function() error("empty background during a full conversation switch") end
+for _,slot in ipairs({"other","","other",""}) do
+    WowCompanion_SetConversation(slot)
+    check()
+    assert(not t.edit and t.height>s:GetHeight() and offset==s:GetVerticalScrollRange())
+    full[slot]=full[slot] or offset
+    assert(offset==full[slot])
+    for i=1,24 do frame(); assert(not t.edit and offset==full[slot]) end
+end
+assert(full.other~=narrow)
+t:Add({who="claude",text=("Interrupted "):rep(70)})
+frame()
+assert(t.edit)
+WowCompanion_SetConversation("other")
+assert(not t.edit and offset==full.other)
+WowCompanion_SetConversation("")
+t.inlay.Show=show
 frame()
 assert(offset==narrow and t.scroller.gap:Settled(), "panel resize animated the restored transcript")
 WowCompanion_SetConversation("quick")
@@ -648,6 +740,7 @@ assert(offset==narrow and t.scroller.gap:Settled(), "late range animated the res
 WowCompanion_SetConversation("quick")
 WowCompanion_SetConversation("")
 offset=narrow-48
+assert(t.scroller:Sample()=="free")
 frame()
 assert(offset==narrow-48, "restore overrode a manual scroll")
 """
@@ -665,6 +758,7 @@ t.scroll.GetVerticalScrollRange=function(s) return math.max(0,t.content:GetHeigh
 t.scroll.SetVerticalScroll=function(_,y) offset=y end
 t.scroll.GetVerticalScroll=function() return offset end
 t.scroll.IsVisible=function() return visible end
+watchViewport(t)
 local function deliver(e)
     e.kind,e.slot="log",""
     local result=LOG(e)
@@ -829,7 +923,7 @@ AFTER()
 assert(not t.live and held.head.released and #WowCompanionAgentDB.log==8)
 assert(t.edit and t.ink.clips and not held.head.cancel)
 frame(0.4)
-assert(not t.edit and not t.draftClip:IsShown())
+assert(not t.edit and not t.ink.draft:IsShown())
 assert(offset==t.scroll:GetVerticalScrollRange())
 
 start(12)
@@ -946,13 +1040,13 @@ assert(toggle:IsVisible() and t.ink:GetAlpha()==1, "Hide vanished before its dra
 frame(0.04)
 assert(t.ink:GetAlpha()>0.9 and t.ink:GetAlpha()<1, "Details jumped on its first frames")
 assert(last.bottom<t.height and t.height<before and offset<prev)
-assert(t.content:GetHeight()==t.scroller:VisualHeight() and math.abs(t.content:GetHeight()-t.height)<=WC.Motion.Pixel(t.scroll) and offset==t.scroll:GetVerticalScrollRange())
+assert(t.content:GetHeight()==t.scroller:VisualHeight() and t.content:GetHeight()==t.height and offset==t.scroll:GetVerticalScrollRange())
 assert(t.turnBand:GetHeight()+t.turnTop==t.height+7)
 frame(0.15)
 assert(drawer:IsVisible() and t.ink:GetAlpha()<0.5 and t.ink:GetAlpha()>0)
 frame(0.2)
-assert(not toggle:IsVisible() and not drawer:IsVisible() and not t.edit and not t.draftClip:IsShown())
-assert(math.abs(t.content:GetHeight()-last.bottom)<=WC.Motion.Pixel(t.scroll) and offset==t.scroll:GetVerticalScrollRange())
+assert(not toggle:IsVisible() and not drawer:IsVisible() and not t.edit and not t.ink.draft:IsShown())
+assert(t.content:GetHeight()==last.bottom and offset==t.scroll:GetVerticalScrollRange())
 
 start(20)
 draft(20,1,"Short")
@@ -962,7 +1056,7 @@ local longer=final(20,15)
 longer.text=("The final reply is longer. "):rep(100)
 deliver(longer)
 local finish=t.rows[#t.rows].bottom
-assert(t.height==initial and finish>initial and not t.draftClip:IsShown())
+assert(t.height==initial and finish>initial and not t.ink.draft:IsShown())
 frame(0.04)
 assert(initial<t.height and t.height<finish and t.paper.clips)
 frame(0.4)
@@ -1038,6 +1132,21 @@ for i,delay in ipairs({.3,.04,0}) do
     frame(.3)
     assert(offset==t.scroll:GetVerticalScrollRange(),"pickup lost the last line")
 end
+
+-- No partial layout on the first visible frame after hidden streaming.
+local h=t.height
+visible=false
+local hidden=("A longer answer "):rep(180)
+draft(23,2,hidden)
+assert(t.height==h and t.live.text~=hidden)
+visible=true
+t.scroll:OnShow()
+assert(t.live.text==hidden and t.height>h and not t.edit)
+local shown=t.height
+for i=1,24 do
+    frame(1/60)
+    assert(t.height==shown and offset==t.scroll:GetVerticalScrollRange())
+end
 """
 
 
@@ -1045,6 +1154,7 @@ def window(extra=()):
     lua = luagame.runtime()
     luagame.strict(lua)
     lua.execute(WRAPPING)
+    lua.execute(VIEWPORT)
     lua.execute("""
         local module = WC.Module
         WC.Module = function(name, ...)

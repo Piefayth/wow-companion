@@ -287,27 +287,39 @@ ensureUI = function(frame)
 	ui.host = WC.ScrollHost(scrollHost)
 	local content = ui.host.content
 	ui.scroll, ui.content = ui.host.scroll, content
+	local page = WC.ChildFrame("Frame", content, true)
+	ui.page = page
 	local group = WC.Motion.Group(content)
 	ui.motion, ui.fades = group, group:Ink()
-	local travel = { mode = "ease", curve = "carry" }
-	ui.top, ui.body = group:Track(travel), group:Track(travel)
-	travel.viewportCommit = function() ui.inset:SetHeight(ui.top:Get()) end
-	ui.scroller = group:Scroll(ui.scroll, content, travel)
+	local progress = group:Track({ curve = "carry", value = 1 })
+	ui.progress = progress
+	ui.scroller = group:Scroll(ui.scroll, content, function()
+		ui.inset:SetHeight(progress:Blend(ui.fromTop, ui.top))
+	end)
 	ui.scroll:HookScript("OnScrollRangeChanged", function() ui.scroller:RangeChanged() end)
+	-- Replacement rows already have their measured height. While the
+	-- scroll child shrinks, keep the viewport inside that shorter page.
+	local function view()
+		local y, height = ui.scroll:GetVerticalScroll(), ui.scroll:GetHeight()
+		local at = math.min(y, math.max(0, page:GetHeight() - height))
+		page:SetPoint("TOPLEFT", content, "TOPLEFT", 0, at - y)
+		ui.list:View(at, height)
+	end
 	group:OnCommit(function()
 		if not ui.sizing and not ui.scroller:NeedsCommit() then return end
-		if not group:CanMove(ui.inset) then return end
-		ui.sizing = not ui.top:Settled() or not ui.body:Settled()
-		ui.inset:SetClipsChildren(not ui.top:Settled())
-		content:SetClipsChildren(ui.body:Get() < ui.body:Target())
-		ui.scroller:Commit(ui.body:Get())
+		if not group:CanMove(ui.inset) or not group:CanMove(page) then return end
+		ui.sizing = not progress:Settled()
+		ui.inset:SetClipsChildren(ui.sizing and ui.fromTop ~= ui.top)
+		content:SetClipsChildren(ui.sizing and ui.fromBody < ui.body)
+		ui.scroller:Commit(progress:Blend(ui.fromBody, ui.body))
+		view()
 		ui.host:Overflow()
 	end)
 
-	ui.tipBlock = S.TipBlock(content)
-	ui.lines = WC.Lines(content)
-	ui.tableLines = WC.Lines(content)
-	ui.list = S.List(content,
+	ui.tipBlock = S.TipBlock(page)
+	ui.lines = WC.Lines(page)
+	ui.tableLines = WC.Lines(page)
+	ui.list = S.List(page,
 		function(it) P.OnChoose(it) end,
 		function(it) P.OnOpen(it) end,
 		function(it, row)
@@ -321,7 +333,9 @@ ensureUI = function(frame)
 	ui.dock:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", S.PANEL_PAD, S.PANEL_PAD)
 	ui.dock:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -S.PANEL_PAD, S.PANEL_PAD)
 	ui.dock:Hide()
-	ui.scroll:HookScript("OnVerticalScroll", function(scroll) ui.list:View(scroll:GetVerticalScroll(), scroll:GetHeight()) end)
+	ui.scroll:HookScript("OnVerticalScroll", function(scroll)
+		if not WC.Motion.Writing(scroll) then view() end
+	end)
 
 	K.ui, K.panel, K.list = ui, panel, ui.list
 	WC.KeptHook(K, "size", frame, "OnSizeChanged", function()
@@ -634,30 +648,29 @@ local function selectRow(row)
 	if select then select(row) end
 end
 
--- One measured layout, two moving edges. A new picture makes room above
--- what was already readable; a new section opens below it, art and all.
--- An unchanged read-only page can finish unrolling through promotion.
--- Settle before enabling any map pins or row presses.
+-- The inset and scroll child change the available scroll distance together.
+-- A read-only promotion can finish the reveal. Actions must be ready now.
 local function fit(ui, top, body, publication)
-	local page, sc = K.built, ui.scroller
-	local same = ui.top:Target() == top and ui.body:Target() == body
-	local moving = not ui.top:Settled() or not ui.body:Settled()
+	local page, sc, progress = K.built, ui.scroller, ui.progress
+	local same = ui.top == top and ui.body == body
+	local moving = not progress:Settled()
 	local preserve = same and moving and (page.draft or not page.map and #page.items == 0)
 	local animate = publication and page.draft
-	if animate and publication.first then
-		ui.top:Jump(publication.titleBottom)
-		ui.body:Jump(1)
-	end
 	local instant = not (animate or preserve)
-	ui.top:To(top, instant)
-	ui.body:To(body, instant)
+	if not same or animate and publication.first then
+		ui.top, ui.body = top, body
+		ui.fromTop, ui.fromBody = ui.inset:GetHeight(), ui.content:GetHeight()
+		if animate and publication.first then ui.fromTop, ui.fromBody = publication.titleBottom, 1 end
+		progress:Restart(top + body - ui.fromTop - ui.fromBody, instant)
+	elseif instant then
+		progress:Jump(1)
+	end
 	if publication and publication.follow then
-		sc:PinBottom(instant)
-	elseif not preserve or publication then
+		sc:PinBottom(instant, animate and same and not moving)
+	elseif publication or not page.draft and not preserve then
 		sc:Release()
 	end
-	local view = math.max(1, ui.scroll:GetHeight() + ui.inset:GetHeight() - top)
-	sc:SetTarget(body, { instant = instant, viewport = view, catchUp = animate and same and not moving })
+	ui.sizing = true
 	ui.motion:Flush()
 end
 
@@ -830,6 +843,7 @@ draw = function(publication)
 	end
 
 	local function layContent(w)
+		ui.page:SetWidth(w)
 		local cy = 0
 		if built.tip and built.tip.lines and #built.tip.lines > 0 then
 			cy = cy - ui.tipBlock:Set(built.tip.lines, 0, cy, w) - 14
@@ -849,7 +863,7 @@ draw = function(publication)
 		local tables = not flowed and built.tableLines or {}
 		ui.tables = ui.tables or { ui.tableLines }
 		for i, rows in ipairs(tables) do
-			ui.tables[i] = ui.tables[i] or WC.Lines(ui.content)
+			ui.tables[i] = ui.tables[i] or WC.Lines(ui.page)
 			cy = ui.tables[i]:Lay(rows, w, cy) - 6
 		end
 		-- each room's lines measured at this width, then laid where the list put the room
@@ -857,7 +871,7 @@ draw = function(publication)
 		for i, it in ipairs(items) do
 			if it.block then
 				local n = #rooms + 1
-				ui.tables[n] = ui.tables[n] or WC.Lines(ui.content)
+				ui.tables[n] = ui.tables[n] or WC.Lines(ui.page)
 				items[i] = R.Block { block = it.block, room = 6 - ui.tables[n]:Lay(it.block, w, 0) }
 				rooms[n] = i
 			end
@@ -872,12 +886,12 @@ draw = function(publication)
 		else
 			ui.list:Lay({}, cy, 0, nil, false, fillRow, false)
 		end
-		return math.max(1, -cy + 8)
+		ui.page:SetHeight(math.max(1, -cy + 8))
+		return ui.page:GetHeight()
 	end
 
 	fit(ui, y, layContent(ui.host:Width(innerW)), publication)
 	if chosenAt and focused and not mouse then ui.host:InView(ui.list.tops, ui.list.labelTops, chosenAt) end
-	ui.list:View(ui.scroll:GetVerticalScroll(), math.max(1, ui.scroll:GetHeight() or 200))
 end
 
 -- Navigation helpers ---------------------------------------------------------
@@ -1230,7 +1244,8 @@ local function present(slot, keep)
 	local before = {}
 	-- A fresh page starts at the top. Only follow an already scrolled
 	-- draft whose reader is at the end, never a selected action.
-	local follow = scroll and ui.scroll:GetVerticalScrollRange() > 0 and ui.scroller:AtEnd()
+	local follow = scroll and ui.scroller:AtEnd()
+		and (ui.scroller:Mode() == "bottom" or ui.scroll:GetVerticalScrollRange() > 0)
 	if scroll then
 		panelText(ui, function(fs)
 			if fs:IsShown() then before[fs] = fs:GetText() end

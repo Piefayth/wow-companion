@@ -476,6 +476,7 @@ local scroll, offset = K.ui.scroll, 0
 scroll.SetVerticalScroll = function(_, y) offset = y end
 scroll.GetVerticalScroll = function() return offset end
 local range=120
+scroll:SetHeight(10)
 scroll.GetVerticalScrollRange=function() return range end
 local function show(title, found)
     P.ShowDraft("", {title=title,lead="A summary",sections={
@@ -550,7 +551,9 @@ assert(offset==0)
 range=120
 offset=35
 local after
-WC.Link.Run({kind="panel",title="Committed",sections={{kind="facts",rows={{kind="count",label="Found",n=50}}}}})
+local counts={}
+for n=1,8 do counts[n]={kind="facts",rows={{kind="count",label="Found",n=n}}} end
+WC.Link.Run({kind="panel",title="Committed",sections=counts})
 assert(P.HistoryCount()==1 and P.Title()=="Committed" and not K.drafts[""])
 assert(FOCUSED_FRAME==focus and P.Frame():IsShown() and offset==35 and not K.ui.status:GetText():find("Live"))
 local function switch(slot)
@@ -559,7 +562,7 @@ local function switch(slot)
     P.OnConversation(slot,previous)
 end
 switch("l1")
-P.Open({title="Other",sections={{kind="facts",rows={{kind="count",label="N",n=1}}}}},"l1")
+P.Open({title="Other",sections=counts},"l1")
 offset=91
 switch("")
 assert(offset==35 and P.Title()=="Committed","panel borrowed the other conversation's position")
@@ -641,7 +644,7 @@ assert(not model:Preview({kind=2,slot="",lead=42,attempt=1,revision=5,clear=true
 final.kind="panel"
 WC.Link.Run(final)
 assert(P.HistoryCount()==2 and not K.drafts[""] and K.built.items[1].name=="Open")
-assert(not content.clipping and K.ui.body:Settled() and K.ui.top:Settled(), "a committed action was still clipped")
+assert(not content.clipping and K.ui.progress:Settled(), "a committed action was still clipped")
 assert(first:GetAlpha()==1 and title:GetAlpha()==1 and offset==17 and LAYOUT_CALLS==layouts)
 step(0.18)
 assert(label(4):GetAlpha()==1 and not next(K.ui.fades.active))
@@ -707,7 +710,8 @@ assert(not inset.clipping and map.frame:IsVisible())
 -- takes the scroll, then finish the same reveal through a read-only commit.
 local facts={title="Tally",sections={}}
 for i=1,3 do facts.sections[i]=final.sections[i] end
-scroll.GetVerticalScrollRange=function() return math.max(0,content:GetHeight()-40) end
+scroll:SetHeight(40)
+scroll.GetVerticalScrollRange=function() return math.max(0,content:GetHeight()-scroll:GetHeight()) end
 scroll.UpdateScrollChildRect=function() end
 P.ShowDraft("",facts)
 step(0.2)
@@ -726,6 +730,60 @@ assert(content.clipping and content:GetHeight()==seen and offset==9)
 step(0.1)
 assert(not content.clipping and content:GetHeight()>seen and offset==9)
 assert(not K.ui.motion:IsActive())
+
+-- The map reduces the viewport while sections arrive below it. Reverse
+-- both sizes before they settle, then shrink and regrow across the pin.
+local room=base+mh+WC.Style.PANEL_PAD+40
+scroll.GetHeight=function() return room-inset:GetHeight() end
+local function pageWith(n,withMap)
+    local sections={}
+    for i=1,n do sections[i]=counts[i] end
+    if withMap then sections[n+1]=spec.sections[2] end
+    P.ShowDraft("",{title="Survey",sections=sections})
+end
+local function covered()
+    local sc=K.ui.scroller
+    assert(sc:Mode()=="bottom" and sc:Slack()==0 and sc.gap:Settled())
+    local h,view=content:GetHeight(),scroll:GetHeight()
+    assert(offset==math.max(0,h-view) and offset==sc:VisualScroll())
+    assert(h<view or h-offset>=view-1e-6)
+    local page=K.ui.page
+    local point=page.points[#page.points]
+    local top=-point[5]-offset
+    assert(point[2]==content and top<=0)
+    assert(top+page:GetHeight()>=math.min(view,page:GetHeight())-1e-6,"exposed panel below rows")
+    assert(K.ui.list.at==-top,"virtual rows lagged the page")
+    assert(not K.ui.host.fade:IsShown())
+end
+pageWith(7,true)
+step(.2)
+offset=scroll:GetVerticalScrollRange()
+assert(offset>0)
+local function resize(n,withMap,frames)
+    local h,y,top=content:GetHeight(),offset,inset:GetHeight()
+    pageWith(n,withMap)
+    covered()
+    assert(content:GetHeight()==h and offset==y and inset:GetHeight()==top)
+    local endAt=math.max(0,K.ui.body+K.ui.top-room)
+    for i=1,frames do
+        step(1/120)
+        covered()
+        assert((offset-y)*(endAt-y)>=-1e-6 and (endAt-offset)*(endAt-y)>=-1e-6)
+        y=offset
+        if i==4 then P.OnFocusChanged(); covered() end
+    end
+    if frames>=22 then
+        assert(math.abs(y-endAt)<1e-6 and not K.ui.motion:IsActive())
+    end
+end
+resize(5,false,7)
+resize(8,true,24)
+resize(1,false,24)
+assert(offset==0)
+resize(7,true,24)
+assert(offset>0)
+scroll.GetHeight=nil
+P.Open(facts,"")
 
 -- The chart is plotted once at full size. Its frame must not stretch
 -- the axes as the reveal travels, even with a very short draft.
@@ -2642,10 +2700,13 @@ def test_documented_panel_presses():
 
 
 def test_documented_inventory():
-    for name, subject in (("agent/rules.md", "`inventory`"), ("docs/ui-style.md", "**Holdings")):
-        with open(os.path.join(ROOT, name), encoding="utf-8") as guide:
-            row = next(line for line in guide if line.lstrip().startswith("- " + subject))
-            assert "one line" not in row.lower(), f"{name} promises a single line for multiple holdings"
+    with open(os.path.join(ROOT, "docs/ui-style.md"), encoding="utf-8") as guide:
+        row = next(line for line in guide if line.lstrip().startswith("- **Holdings"))
+        assert "each nonzero count on its own row" in row and "one line" not in row.lower()
+    with open(os.path.join(ROOT, "agent/rules.md"), encoding="utf-8") as guide:
+        for paragraph in guide.read().lower().split("\n\n"):
+            if "`inventory`" in paragraph or "holdings" in paragraph:
+                assert "one line" not in paragraph, "agent guidance promises a single line for multiple holdings"
 
 
 def test_uncached_icons():
