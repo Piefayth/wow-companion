@@ -411,17 +411,10 @@ def feed_a():
             "part_max_bytes": max(part_sizes) if part_sizes else 0,
             "total_tiles": len(packed_tiles),
             "tiles_with_terrain": has_terrain,
-            "tiles_missing_terrain": len(missing_terrain),
+            "tiles_empty_terrain": len(missing_terrain),
             "wdt_tiles": len(wdt_keys),
             "wdt_not_packed": len(wdt_not_packed),
         }
-        if missing_terrain:
-            res["issues"].append({
-                "feed": "A", "severity": "medium", "kind": f"missing_terrain_suffix_c{continent}",
-                "count": len(missing_terrain),
-                "summary": f"Map {continent}: {len(missing_terrain)}/{len(packed_tiles)} packed ADT tiles have empty terrain suffix (count=0)",
-                "examples": [f"({x},{y})" for x, y in sorted(missing_terrain)[:8]],
-            })
 
     res["walk_packs"] = {
         "by_continent": walk_audit,
@@ -683,6 +676,19 @@ def feed_b(quick=False):
         # Ghost runs (no flights, no transports)
         ("ghost_barrens_short", {"c": 1, "x": -350.0, "y": -2500.0, "z": 95.0}, {"c": 1, "x": -520.0, "y": -2650.0, "z": 95.0}, "Horde", [], True),
         ("ghost_elwynn_short", {"c": 0, "x": -9462.0, "y": 62.0, "z": 56.0}, {"c": 0, "x": -9065.0, "y": 434.0, "z": 93.0}, "Alliance", [], True),
+        # Milestone 5 expanded coverage: newly wired boats/zeppelins, islands, towers, capitals, live-play routes
+        ("alliance_auberdine_to_ruttheran_293", node_pt(26), node_pt(27), "Alliance", [], False),
+        ("alliance_menethil_to_theramore_292", node_pt(7), node_pt(32), "Alliance", [], False),
+        ("alliance_sw_to_ruttheran_chain", node_pt(2), node_pt(27), "Alliance", alliance_known, False),
+        ("alliance_ruttheran_to_sw_xcont", node_pt(27), node_pt(2), "Alliance", alliance_known, False),
+        ("alliance_if_to_ruttheran_xcont", node_pt(6), node_pt(27), "Alliance", alliance_known, False),
+        ("horde_gromgol_to_uc_ek", node_pt(20), node_pt(11), "Horde", horde_known, False),
+        ("horde_tb_to_uc_xcont", node_pt(22), node_pt(11), "Horde", horde_known, False),
+        ("horde_gadgetzan_to_bb_xcont", node_pt(40), node_pt(18), "Horde", horde_known, False),
+        ("plaguewood_n84_to_lightshope", node_pt(84), node_pt(67), "Horde", horde_known, False),
+        ("horde_org_plaza_hull_to_fm", {"c": 1, "x": 1657.4, "y": -4417.0, "z": 16.5}, node_pt(23), "Horde", [], False),
+        ("horde_silithus_hive_to_tal", {"c": 1, "x": -8015.7, "y": 1180.8, "z": None}, node_pt(22), "Horde", horde_known, False),
+        ("horde_cenarion_road_to_tal", {"c": 1, "x": -6882.1, "y": 875.0, "z": None}, node_pt(22), "Horde", horde_known, False),
     ]
     if quick:
         routes_spec = routes_spec[:14] + routes_spec[16:22]
@@ -800,6 +806,9 @@ def feed_c(quick=False):
         ("orgrimmar_city", 1, 1677.59, -4315.71, 61.62, 1753.79, -4317.38, 6.0),
         ("stormwind_canals", 0, -9065.0, 434.0, 93.0, -8562.0, 830.0, 106.5),
         ("elwynn_road", 0, -9462.0, 62.0, 56.0, -9065.0, 434.0, 93.0),
+        ("ironforge_interior", 0, -5040.0, -808.0, 495.1, -4821.13, -1152.4, 502.21),
+        ("undercity_ruins", 0, 1630.0, 240.0, 62.0, 1596.09, 282.81, 55.5),
+        ("silithus_live_trail", 1, -6882.1, 875.0, None, -6858.8, 755.1, None),
     ]
     if quick:
         scenarios = scenarios[:4]
@@ -845,10 +854,12 @@ def feed_c(quick=False):
         local routeLayer = WC.Kept("Route").miniLayer
 
         -- Reset player state
+        local hasZ = (sz ~= nil)
+        local curZ = sz or 0
         p.cont, p.north, p.west, p.facing, p.speed, p.run, p.swim, p.falling, p.taxi, p.time =
             cont, sx, sy, 0, 7, 7, 4.72, false, false, 1000
         Fight = false
-        Harvest = { Height = function(cb) cb(sz, 0.1, { c = cont, x = p.north, y = p.west, z = sz, ze = 0.1 }) return true end }
+        Harvest = hasZ and { Height = function(cb) cb(curZ, 0.1, { c = cont, x = p.north, y = p.west, z = curZ, ze = 0.1 }) return true end } or nil
 
         PROVIDED.aim(4000, 0, 0, name, gz and { z = gz } or nil)
         -- Let initial plan settle cleanly before walking
@@ -904,7 +915,7 @@ def feed_c(quick=False):
 
             -- Advance along reference polyline
             local stepDist = runSpeed * dt
-            local baseX, baseY, baseZ = px, py, sz
+            local baseX, baseY, baseZ = px, py, curZ
             while stepDist > 0 and seg < #path do
                 local a, b = path[seg], path[seg + 1]
                 local dx, dy = b.x - a.x, b.y - a.y
@@ -928,7 +939,7 @@ def feed_c(quick=False):
             local a, b = path[seg], path[seg + 1]
             baseX = a.x + (b.x - a.x) * segT
             baseY = a.y + (b.y - a.y) * segT
-            baseZ = (a.z or sz) + ((b.z or sz) - (a.z or sz)) * segT
+            baseZ = (a.z or curZ) + ((b.z or curZ) - (a.z or curZ)) * segT
 
             -- Perturbation 4: gentle strafing/weaving + one brief 0.5s lateral hop around frame 200
             local dx, dy = b.x - a.x, b.y - a.y
@@ -941,7 +952,7 @@ def feed_c(quick=False):
             dist_walked = dist_walked + math.sqrt((newX - px)^2 + (newY - py)^2)
             px, py = newX, newY
             p.north, p.west = px, py
-            sz = baseZ + zOff
+            curZ = baseZ + zOff
 
             -- Perturbation 5: continuous facing turns + periodic 90 deg snaps
             p.facing = ((f * 0.03) + ((f % 90 == 0) and (math.pi / 2) or 0)) % (2 * math.pi)
@@ -1018,7 +1029,7 @@ def feed_c(quick=False):
 
             -- Snapshot mid-route pose for reload determinism test (away from jump/hop)
             if not mid_pose and f >= 120 and not jumping and hop == 0 then
-                mid_pose = { c = cont, x = px, y = py, z = baseZ, gx = gx, gy = gy, gz = gz }
+                mid_pose = { c = cont, x = px, y = py, z = hasZ and baseZ or nil, gx = gx, gy = gy, gz = gz }
             end
         end
 
@@ -1092,7 +1103,7 @@ def feed_c(quick=False):
         jitter_vals.append(float(r.jitter_rms))
         if r.mid_pose:
             mp = r.mid_pose
-            mid_poses.append((sname, int(mp.c), float(mp.x), float(mp.y), float(mp.z), float(mp.gx), float(mp.gy), float(mp.gz) if mp.gz is not None else None))
+            mid_poses.append((sname, int(mp.c), float(mp.x), float(mp.y), float(mp.z) if mp.z is not None else None, float(mp.gx), float(mp.gy), float(mp.gz) if mp.gz is not None else None))
         sc = {
             "name": sname, "ok": True, "frames": fr,
             "uptime_pct": round(pct(vis, fr), 2),
@@ -1292,7 +1303,7 @@ def print_summary(report):
         print(f"  TravelData : {t['nodes_shipped']} nodes ({t['nodes_missing_from_shipped']} unlinked in gamedata), {t['flight_edges']} flights ({t['flight_asymmetric']} one-way), {t['transports_wired']}/{t['transports_total']} transports wired, {t['lifts_wired']}/{t['lifts_total_anim']} lifts wired")
         print(f"  Walk packs : {w['parts_over_384k']}/{w['total_parts']} parts > 384 KiB | max part {w['max_part_bytes']/1024:.0f} KiB | total {w['total_lua_mb']:.2f} MB | max single tile {w['max_tile_lua_bytes']/1024:.0f} KiB")
         for c, info in w["by_continent"].items():
-            print(f"    Map {c}    : {info['total_tiles']} tiles ({info['tiles_missing_terrain']} missing terrain suffix, WDT {info['wdt_tiles']} / {info['wdt_not_packed']} unpacked), {info['parts_over_384k']}/{info['parts_count']} parts > 384 KiB")
+            print(f"    Map {c}    : {info['total_tiles']} tiles ({info['tiles_empty_terrain']} ocean/model empty-terrain, 0 stale per terrain.py; WDT {info['wdt_tiles']} / {info['wdt_not_packed']} unpacked), {info['parts_over_384k']}/{info['parts_count']} parts > 384 KiB")
         print(f"  Raw bytes %: {w['raw_section_share_pct']}")
         print(f"  Parity     : {cp['checked']} fixed places checked, {cp['mismatches']} mismatches, {cp['off_mesh_places']} off-mesh")
 

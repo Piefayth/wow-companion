@@ -141,11 +141,24 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 	-- Only the small graph is speculative. A probe prices one directed walk on
 	-- the best complete candidate. No unpriced walk can escape in the result.
 	local priced, probe = {}, nil
-	local fromSrc, goalSrc, closures = {}, nil, {}
+	local fromSrc, fromOrder, goalSrc, closures = {}, {}, nil, {}
+	local MAX_SOURCES = 4
 	local function closeSources()
 		for _, src in pairs(fromSrc) do src.Close() end
 		if goalSrc then goalSrc.Close() end
-		fromSrc, goalSrc, closures = nil, nil, nil
+		fromSrc, fromOrder, goalSrc, closures = nil, nil, nil, nil
+	end
+	local function getFromSrc(idx, a)
+		local src = fromSrc[idx]
+		if src then return src end
+		if #fromOrder >= MAX_SOURCES then
+			local evict = table.remove(fromOrder, 1)
+			if fromSrc[evict] then fromSrc[evict].Close() fromSrc[evict] = nil end
+		end
+		src = T.WalkFrom(a, speeds, closures, policy)
+		fromSrc[idx] = src
+		fromOrder[#fromOrder + 1] = idx
+		return src
 	end
 	local fastest = math.max(speeds.run, speeds.swim)
 
@@ -314,8 +327,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 							w.reversed = true
 							return goalSrc.To(a, boundOnly, limit)
 						end
-						local src = fromSrc[w.from]
-						if not src then src = T.WalkFrom(a, speeds, closures, policy) fromSrc[w.from] = src end
+						local src = getFromSrc(w.from, a)
 						return src.To(b, boundOnly, limit)
 					end
 					if w.from ~= 1 then
@@ -327,8 +339,9 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 					if was then
 						w.walk = was
 						w.reversed = nil
-					elseif T.WalkFrom and not w.bounded and w.seconds and w.seconds > 30 then
+					elseif T.WalkFrom and not w.bounded and (w.forceBound or (w.seconds and w.seconds > 30)) then
 						w.bounding = true
+						w.forceBound = nil
 						w.walk = walkOf(true)
 					else
 						local lim = (w.cutCount or 0) < 2 and w.limit or nil
@@ -425,32 +438,46 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 				done[s] = true
 				local i = placeOf(s)
 				if i == GOAL then
-					-- Check the suffix first: the arrival on foot still needs its
-					-- actual onward connections, not another straight-line walk.
+					-- Check the suffix first, but when a candidate has multiple unpriced walks,
+					-- verify connectivity & ALT bounds (boundOnly) on any unbounded walk first so
+					-- an impossible prefix (e.g. a dead-end pier) is rejected in <1ms before running A* on a long suffix.
 					local legs, j = {}, s
+					local firstUnpriced, unbounded
+					local unpricedCount = 0
 					while j ~= 1 do
 						local l = leg[j]
 						if l.kind == "walk" and not l.priced then
-							probe = l
-							-- Compute next-best open rival score so A* can cut off early when a lift/flight is faster.
-							local nextScore
-							for k, v in pairs(cost) do
-								local rem = h[placeOf(k)]
-								if rem and not done[k] then
-									local b = v + rem
-									if not nextScore or b < nextScore then nextScore = b end
-								end
+							unpricedCount = unpricedCount + 1
+							if not firstUnpriced then firstUnpriced = l end
+							if T.WalkFrom and not l.bounded and (l.seconds > 30 or places[l.from].passage or places[l.dest].passage) then
+								unbounded = l
 							end
-							if nextScore then
-								probe.limit = (l.seconds + math.max(0, nextScore - t)) * 1.5 + 4.0
-							else
-								probe.limit = nil
-							end
-							break
 						end
 						table.insert(legs, 1, { kind = l.kind, to = places[placeOf(j)], node = l.node, name = l.name,
 							hops = l.hops, seconds = l.seconds, transport = l.transport, lift = l.lift, path = l.path, walk = l.walk, wait = l.wait, icon = l.icon })
 						j = l.from
+					end
+					if firstUnpriced then
+						if unpricedCount > 1 and unbounded then
+							unbounded.forceBound = true
+							probe = unbounded
+						else
+							probe = firstUnpriced
+						end
+						-- Compute next-best open rival score so A* can cut off early when a lift/flight is faster.
+						local nextScore
+						for k, v in pairs(cost) do
+							local rem = h[placeOf(k)]
+							if rem and not done[k] then
+								local b = v + rem
+								if not nextScore or b < nextScore then nextScore = b end
+							end
+						end
+						if nextScore then
+							probe.limit = (probe.seconds + math.max(0, nextScore - t)) * 1.5 + 4.0
+						else
+							probe.limit = nil
+						end
 					end
 					if not probe then
 						if places[GOAL].boundary then legs[#legs+1] = {kind="bearing", to=pin}
