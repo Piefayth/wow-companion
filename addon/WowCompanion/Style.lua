@@ -1117,8 +1117,7 @@ function Style.Container(owner)
 	end
 	return box
 end
--- Lead stage enclosure (Astra spec): dark Slate ("you") with bronze .49 hairframe,
--- lit top hairline .32 at +1, 2px top highlight .036, black lower lip .72, and pooled
+-- Lead stage enclosure: dark Slate ("you") with bronze hairframe and pooled
 -- internal bronze .30 hairline dividers between adjacent members. Drawn as textures on
 -- owner so child frames sit cleanly above it and combat never creates parented frames.
 -- Parks hidden textures at (0,0) 1x1 so retired stages never overhang scroll bounds.
@@ -1131,18 +1130,6 @@ function Style.Stage(owner)
 	local hair = Style.Hairframe(owner, stone, { Style.BRONZE[1], Style.BRONZE[2], Style.BRONZE[3], 0.49 })
 	hair:SetShown(false)
 	stage.hair = hair
-	local topLine = Style.Hairline(owner, "ARTWORK", 6)
-	topLine:SetVertexColor(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3], 0.32)
-	topLine:Hide()
-	stage.topLine = topLine
-	local topGlow = Style.Unsnapped(owner:CreateTexture(nil, "BACKGROUND", nil, 1))
-	topGlow:SetColorTexture(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3], 0.036)
-	topGlow:Hide()
-	stage.topGlow = topGlow
-	local botLip = Style.Unsnapped(owner:CreateTexture(nil, "ARTWORK", nil, 6))
-	botLip:SetColorTexture(0, 0, 0, 0.72)
-	botLip:Hide()
-	stage.botLip = botLip
 
 	local function park(t)
 		t:Hide()
@@ -1159,22 +1146,6 @@ function Style.Stage(owner)
 		stone:SetSize(w, h)
 		stone:Show()
 		hair:SetShown(true)
-
-		topLine:ClearAllPoints()
-		topLine:SetPoint("TOPLEFT", owner, "TOPLEFT", x + 1, top - 1)
-		topLine:SetWidth(w - 2)
-		topLine:Fit()
-		topLine:Show()
-
-		topGlow:ClearAllPoints()
-		topGlow:SetPoint("TOPLEFT", owner, "TOPLEFT", x + 1, top - 2)
-		topGlow:SetSize(w - 2, 2)
-		topGlow:Show()
-
-		botLip:ClearAllPoints()
-		botLip:SetPoint("TOPLEFT", owner, "TOPLEFT", x + 1, top - h + 2)
-		botLip:SetSize(w - 2, 1)
-		botLip:Show()
 
 		local count = dividers and #dividers or 0
 		for i = 1, count do
@@ -1197,9 +1168,6 @@ function Style.Stage(owner)
 	function stage:Hide()
 		park(stone)
 		hair:SetShown(false)
-		park(topLine)
-		park(topGlow)
-		park(botLip)
 		for _, d in ipairs(self.dividers) do park(d) end
 		self.shown = false
 	end
@@ -3508,7 +3476,8 @@ local function applyRowDim(row)
 	Style.Inert(row, row.wantInert or dim)
 	-- a field under the cursor is lit by its own rim (Style.Field), its word bright; a row by the lamp
 	local cells = row.number and row.number:IsShown() or row.money and row.money:IsShown() or row.slots and row.slots:IsShown()
-	row.lamp:SetShown(on and not row.isField and not cells and not away and not row.leadAction)
+	local mouseLead = row.leadAction and WC.Mouse()
+	row.lamp:SetShown(on and not row.isField and not cells and not away and not mouseLead)
 	row.lamp:Wash(held ~= "full")
 	-- row fill and lines: hairline, alternating band, share bar, left mark
 	if dim then
@@ -3580,11 +3549,7 @@ local function applyRowDim(row)
 	end
 	-- a state row's columns (Style.StateRow): its count in parchment, its words in their tone, its distance
 	if row.activeWash then
-		local showWash = not dim and row.state and row.state.active == true or false
-		if open then
-			row.activeWash:SetColorTexture(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3], 0.085)
-		end
-		row.activeWash:SetShown(showWash)
+		row.activeWash:SetShown(false)
 	end
 	if row.state and row.stateWords then
 		if dim then
@@ -4057,7 +4022,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				self.leadBtn = b
 			end
 			if self.leadBtn then
-				if action then
+				if action and WC.Mouse() then
 					local label = action.buttonLabel or ""
 					local fs = self.leadBtn:GetFontString()
 					self.leadBtn:SetText(label)
@@ -4074,7 +4039,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			end
 			self:Paint()
 		end
-		function row:SetChevron(on) self.chevron:SetShown(on and not self.leadAction and true or false) end
+		function row:SetChevron(on) self.chevron:SetShown(on and not (self.leadAction and WC.Mouse()) and true or false) end
 		function row:SetBar(share, colour)
 			self.barShare, self.barColour = share, colour
 			if share then
@@ -4329,15 +4294,17 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		if e.area then return 2 * PAD + math.ceil(Style.AREA_LINES * Style.SIZE.row * 1.25) end
 		if open and e.leadAction then
 			local la = e.leadAction
+			local mouse = WC.Mouse()
 			local btnLabel = la.buttonLabel or e.name or ""
 			local titleStr = la.title or e.name or ""
 			local detailStr = la.detail or e.detail or ""
-			if s.isLeadAction and s.laW == w and s.laBtn == btnLabel and s.laTitle == titleStr and s.laDetail == detailStr then
+			if s.isLeadAction and s.laW == w and s.laMouse == mouse and s.laBtn == btnLabel and s.laTitle == titleStr and s.laDetail == detailStr then
 				return s.measured
 			end
-			s.isLeadAction, s.laW, s.laBtn, s.laTitle, s.laDetail = true, w, btnLabel, titleStr, detailStr
-			local bw = math.ceil(wide("p12", btnLabel)) + 48
-			local avail = math.max(40, w - bw - 18)
+			s.isLeadAction, s.laW, s.laMouse, s.laBtn, s.laTitle, s.laDetail = true, w, mouse, btnLabel, titleStr, detailStr
+			local bw = mouse and (math.ceil(wide("p12", btnLabel)) + 48) or 0
+			local rightPad = mouse and (bw + 18) or 28
+			local avail = math.max(40, w - rightPad)
 			local titleH = math.ceil(high("p14", titleStr, avail, 2))
 			local bottom = titleH
 			if detailStr ~= "" then
@@ -4685,10 +4652,11 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		end
 		if open and row.leadAction then
 			local la = row.leadAction
-			local bw = row.leadBtn and row.leadBtn:GetWidth() or 120
-			local avail = math.max(40, w - bw - 18)
+			local mouse = WC.Mouse()
+			local bw = (mouse and row.leadBtn) and row.leadBtn:GetWidth() or 0
+			local avail = math.max(40, w - (mouse and (bw + 18) or 28))
 			row.right:Hide()
-			row.chevron:Hide()
+			row.chevron:SetShown(not mouse and row.entry and row.entry.kind == "door")
 			for _, fs in ipairs(row.cellFs or {}) do fs:Hide() end
 			row.text:ClearAllPoints()
 			row.text:SetFontObject(Style.PanelFont(14))
@@ -4713,8 +4681,11 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				row.detail:Hide()
 			end
 			if row.leadBtn then
-				row.leadBtn:ClearAllPoints()
-				row.leadBtn:SetPoint("CENTER", row.face, "TOPLEFT", w - bw / 2, -s.h / 2)
+				row.leadBtn:SetShown(mouse)
+				if mouse then
+					row.leadBtn:ClearAllPoints()
+					row.leadBtn:SetPoint("CENTER", row.face, "TOPLEFT", w - bw / 2, -s.h / 2)
+				end
 			end
 			row:Paint()
 			return

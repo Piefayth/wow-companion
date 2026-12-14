@@ -184,8 +184,11 @@ local function release(t, row)
 	releaseFlow(t, row)
 	for _, part in ipairs({ { row.fs, row.ink and row.ink.strings or pool.text }, { row.marker, pool.text }, { row.band, pool.band },
 		{ row.turn, pool.turn }, { row.divider, pool.divider }, { row.quoteBar, pool.quote },
-		{ row.rule, pool.rule }, { row.pic, pool.pic } }) do
-		if part[1] then give(part[2], part[1]) end
+		{ row.rule, pool.rule }, { row.pic, pool.pic }, { row.picBtn, pool.picBtn } }) do
+		if part[1] then
+			if part[1] == row.picBtn then part[1].shot = nil end
+			give(part[2], part[1])
+		end
 	end
 end
 
@@ -310,6 +313,50 @@ local function linksInView(scroll)
 		end
 	end
 	return out
+end
+local function shotsOf(t)
+	local out, pick = {}, nil
+	if not (t and t.rows) then return out, nil end
+	local top = t.scroll and t.scroll:GetTop()
+	local bottom = t.scroll and t.scroll:GetBottom()
+	for _, row in ipairs(t.rows) do
+		if row.shot then
+			local idx = #out + 1
+			out[idx] = row.shot
+			if top and bottom and row.pic and row.pic:IsVisible() then
+				local pt, pb = row.pic:GetTop(), row.pic:GetBottom()
+				if pt and pb and pb <= top and pt >= bottom then pick = idx end
+			end
+		end
+	end
+	return out, pick or (#out > 0 and #out or nil)
+end
+local function picButton(t)
+	return take(t.pool.picBtn, function()
+		local b = WC.ChildFrame("Button", t.paper, true)
+		b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+		b:SetScript("OnEnter", function(self)
+			if not self.shot then return end
+			GameTooltip:SetOwner(self, "ANCHOR_TOPLEFT")
+			GameTooltip:SetText("Click to inspect full size")
+			GameTooltip:Show()
+		end)
+		b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+		b:SetScript("OnClick", function(self, button)
+			if not self.shot then return end
+			if button == "RightButton" then return WC.Window.Menu() end
+			if WC.ShotView and WC.ShotView.Show then
+				local shots = shotsOf(t)
+				local at = #shots
+				for i, s in ipairs(shots) do
+					if s == self.shot then at = i break end
+				end
+				WC.ShotView.Show(shots, at)
+			end
+		end)
+		WC.MarkIgnored(b)
+		return b
+	end)
 end
 local function linkButton(t)
 	return take(t.pool.link, function()
@@ -538,7 +585,7 @@ local function newTranscript(parent)
 	content:SetSize(1, 1)
 	scroll:SetScrollChild(content)
 	local t = setmetatable({ scroll = scroll, content = content, rows = {}, height = PAD_TOP,
-		pool = { text = {}, band = {}, turn = {}, divider = {}, link = {}, quote = {}, rule = {}, pic = {},
+		pool = { text = {}, band = {}, turn = {}, divider = {}, link = {}, quote = {}, rule = {}, pic = {}, picBtn = {},
 			cancel = {} } }, Transcript)
 	-- Both text layers share the backing on content. While a reply
 	-- commits, the new text ends exactly where the outgoing ink begins.
@@ -672,6 +719,11 @@ function Transcript:Place(row, y, width)
 		row.pic:ClearAllPoints()
 		row.pic:SetPoint("TOPLEFT", origin, "TOPLEFT", PAD_X, -dy)
 		row.pic:SetSize(w, height)
+		if row.picBtn then
+			row.picBtn:ClearAllPoints()
+			row.picBtn:SetPoint("TOPLEFT", origin, "TOPLEFT", PAD_X, -dy)
+			row.picBtn:SetSize(w, height)
+		end
 	end
 	if row.quoteBar then
 		-- a quote's first line: its vine starts here and grows with the quote
@@ -982,7 +1034,7 @@ function Transcript:Row(font, text, indent, gap, r, g, b, owner, flow, part)
 	end
 	if owner then row.turn, row.divider = turnParts(self, owner) end
 	if self.nextPic then
-		row.pic, row.picW, row.picH = unpack(self.nextPic)
+		row.pic, row.picW, row.picH, row.shot, row.picBtn = unpack(self.nextPic)
 		self.nextPic = nil
 	end
 	self.gap = nil
@@ -1027,7 +1079,7 @@ function Transcript:Markdown(line, r, g, b)
 		return
 	end
 	-- a picture: a screenshot an agent cropped, at most its own pixels wide
-	local name, pw, ph = line:match("^%s*!%[[^%]]*%]%(shot:([%w_%-]+):(%d+)x(%d+)%)%s*$")
+	local caption, name, pw, ph = line:match("^%s*!%[([^%]]*)%]%(shot:([%w_%-]+):(%d+)x(%d+)%)%s*$")
 	if name then
 		pw, ph = tonumber(pw), tonumber(ph)
 		local function pow2(n) local p = 1 while p < n do p = p * 2 end return p end
@@ -1035,7 +1087,10 @@ function Transcript:Markdown(line, r, g, b)
 		pic:SetTexture([[Interface\AddOns\WowCompanion_Agent\Shots\]] .. name, "CLAMP", "CLAMP")
 		pic:SetTexCoord(0, pw / pow2(pw), 0, ph / pow2(ph))
 		local w = pw * WC.Style.Pixel(self.content)
-		self.nextPic = { pic, w, w * ph / pw }
+		local shot = { name = name, caption = caption, pw = pw, ph = ph }
+		local btn = picButton(self)
+		btn.shot = shot
+		self.nextPic = { pic, w, w * ph / pw, shot, btn }
 		self:Row(BODY_FONT, "", 0, PARA_GAP)
 		self.gap = PARA_GAP
 		return
@@ -1631,5 +1686,6 @@ WC.Transcript.turnBand = turnBand
 WC.Transcript.HALF_GAP = HALF_GAP
 WC.Transcript.markRow = markRow
 WC.Transcript.LinksInView = linksInView
+WC.Transcript.Shots = shotsOf
 WC.Transcript.CopyText = showCopy
 WC.Transcript.LastMessage = lastMessage

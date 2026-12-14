@@ -715,6 +715,11 @@ local function openMore(selected)
 	-- 4. Message & visible links
 	local last = WC.Transcript.LastMessage and WC.Transcript.LastMessage(frame.messages)
 	if last then list[#list + 1] = { "Copy last message", function() WC.Transcript.CopyText(last) end, noCombat = true } end
+	local shots, shotAt = WC.Transcript.Shots and WC.Transcript.Shots(frame.messages)
+	if shots and #shots > 0 and WC.ShotView and WC.ShotView.Show then
+		local label = #shots == 1 and "View image" or ("View images (%d)"):format(#shots)
+		list[#list + 1] = { label, function() WC.ShotView.Show(shots, shotAt) end, noCombat = true }
+	end
 	local links = WC.Transcript.LinksInView(frame.messages.scroll)
 	if #links == 1 then
 		list[#list + 1] = links[1]

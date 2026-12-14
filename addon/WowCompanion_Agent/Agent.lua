@@ -454,6 +454,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		-- clear) so SmartNavigation marks and WCWindowStop's permanent cursor anchor run synchronously.
 		WC.AfterCursor(initWindow)
 		if WC.ItemView and WC.ItemView.Prepare then WC.AfterCursor(WC.ItemView.Prepare) end
+		if WC.ShotView and WC.ShotView.Prepare then WC.AfterCursor(WC.ShotView.Prepare) end
 		WC.Link.SetUnread(unreadSet())
 		-- the last reply per conversation, as it stood when the reload saved
 		WC.Safely("the board's restore", function()

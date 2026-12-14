@@ -718,7 +718,6 @@ local function buildPlanStep(out, sec, i, st, stages, state, spine, totalSteps, 
 			rightStatus = true,
 		}
 		if stInfo and stInfo.done then row.done = true end
-		if stInfo and stInfo.active then row.mark = S.BRONZE_LIT end
 		if st.icon then
 			row.icon = st.icon
 			row.atlas = st.atlas == true
