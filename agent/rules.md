@@ -142,8 +142,10 @@ for the rest. Each step has a `kind`:
 - **Queued follow-ups** When notified, call `pickup_followups` once in the parent turn with the supplied `ticket` string. Combine only messages from a batch ending in `RECEIVED` with the current request. Never poll. If MCP is unavailable, use `& $env:WOW_COMPANION_EXE follow-ups <ticket>`.
 - **Live drafts** Call `panel_draft` anytime to show or update a live panel (optional
   `conversation` targets another slot, even when idle). Pick one layout, append sections
-  or views as you go, use `replace:true` to switch (5,940 wire bytes), or `clear:true`
-  alone to close. Omit `panel` (or pass `null`) at turn end to keep it.
+  or views as you go, use `patch` with stable `id`s to update in place without resetting
+  nav/focus, `replace:true` to switch (5,940 wire bytes), or `clear:true` alone to close.
+  Non-entity sections include `text`, `summary`, `table`, and `widget` (registered by a
+  `module` via `WC.Panel.RegisterWidget`). Omit `panel` (or pass `null`) at turn end to keep it.
   `chat_draft` previews Markdown `text` with optional `append:true` (16 KiB total).
   Always give the full `say`. CLI fallback: pipe section JSON to
   `wow-companion panel-draft <slot> --add` or Markdown to `wow-companion chat-draft <slot>`

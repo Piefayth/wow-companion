@@ -2025,6 +2025,17 @@ function Style.Summary(owner)
 		local p = plan(facts, w)
 		return p and p.totalH or 0
 	end
+	function summary:EachText(visit)
+		if self.head and self.head:IsShown() then
+			visit(self.head.text)
+			visit(self.head.right)
+		end
+		for _, f in ipairs(self.items) do
+			visit(f.label)
+			visit(f.value)
+			visit(f.sub)
+		end
+	end
 	function summary:Hide()
 		self.box:Hide()
 		if self.head then self.head:Hide() end
@@ -2603,7 +2614,8 @@ end
 -- what it does now), amber (Style.AMBER: blocked), grey (WoW's disabled colour: waiting on another
 -- step, done). A state row is never dim (row:SetDim is the page's: a state row's page never sets it).
 Style.AMBER = { 1, 0.66, 0.26 }
-Style.StateRow = { TONE = { normal = Style.CAPTION, gold = Style.GOLD, amber = Style.AMBER } }
+Style.StateRow = { TONE = { normal = Style.CAPTION, gold = Style.GOLD, amber = Style.AMBER,
+	good = Style.TONE.good, bad = Style.TONE.bad, dim = Style.CAPTION } }
 local stateSizes
 -- the columns' widths and the caption line's height, measured once
 function Style.StateRow.Sizes()

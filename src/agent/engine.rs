@@ -916,9 +916,9 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
             .unwrap()
             .len();
         for (name, caps) in [
-            ("claude", [(23585, 67866), (4278, 48559), (24799, 69080)]),
-            ("codex", [(23783, 72361), (4476, 53054), (24997, 73575)]),
-            ("agy", [(23811, 68092), (4504, 48785), (25025, 69306)]),
+            ("claude", [(23585, 79448), (4278, 60141), (24799, 80662)]),
+            ("codex", [(23783, 86924), (4476, 67617), (24997, 88138)]),
+            ("agy", [(23811, 79674), (4504, 60367), (25025, 80888)]),
         ] {
             for (mode, (prompt_cap, total_cap)) in
                 ["normal", "thinking", "dev-load"].into_iter().zip(caps)
@@ -1026,9 +1026,9 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
                     (
                         "schema",
                         reply_bytes,
-                        if name == "codex" { 16358 } else { 12061 },
+                        if name == "codex" { 24229 } else { 16951 },
                     ),
-                    ("tools", tools_bytes, 32220),
+                    ("tools", tools_bytes, 38912),
                     ("total", total_bytes, total_cap),
                 ] {
                     assert!(

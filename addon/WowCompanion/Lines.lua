@@ -199,6 +199,7 @@ function WC.Lines(parent)
 			for _, cell in pairs(f.cells) do visit(cell) end
 			for _, word in ipairs(f.tipWords or {}) do visit(word) end
 			for _, tip in ipairs(f.tipBlocks or {}) do tip:EachText(visit) end
+			if f.summary then f.summary:EachText(visit) end
 		end
 	end
 
