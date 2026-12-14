@@ -1,5 +1,4 @@
-"""Planted Compendium: a list held while its places are found (no rows, no command, its status shown),
-then read the lit button and open its destination using pad callbacks.
+"""Coverage can arrive while browsing. Walk the settled sections and open the lit destination.
 The frame stand-in does not resolve anchor sizes. Set the actual list viewport explicitly.
 """
 from pathlib import Path
@@ -31,35 +30,29 @@ end
 local function crossWords()
     for _,v in ipairs(p.pad.prompts()) do if v[1]=="PAD1" then return v[2] end end
 end
--- Hold the places back: the list waits on them, showing no rows, its status saying so; let go, its
--- rows show once, in their order, with nothing left waited on.
-local release=c.BookStore.solve
-c.BookStore.solve=function() return false end
+-- The viewport can expose known members while coverage is still pending.
 WINDOW=CreateFrame("Frame")
 p:Show()
 u.scroll:SetHeight(HEIGHT)
 c.BookMode(1)
--- Cold: no visible subject and no command. Repainting cannot manufacture one.
 local depth=n:Depth()
 local function chrome()
     local pos=u.body.pts.TOPLEFT
     return table.concat({pos[1],pos[2],u.header.back:GetWidth(),u.scroll:GetHeight(),u.content:GetWidth()},":")
 end
 local initialChrome=chrome()
-for i=1,3 do
-    tick()
-    assert(u.model.waiting and u.header.progress:IsVisible() and #u.stops==0 and not lamp() and not crossWords())
-    p.pad.move(0,1); p.pad.crossDown(); c.BookRedraw()
-    assert(n:Depth()==depth and u.vscroll==0 and chrome()==initialChrome)
-end
-c.BookStore.solve=release
 local ready
 for i=1,2000 do
     tick()
-    if #u.stops>0 then
-        assert(not u.model.waiting and not c.BookStore.finding() and not u.header.progress:IsVisible(),"rows shown while the list waits")
+    local partial=false
+    for _,r in ipairs(u.items) do if r.key=="pending" then partial=true;assert(not r.dest) end end
+    if not partial and not u.waiting and c.BookStore.mapsReady() then
+        local _,_,write=c.ReadProgress()
+        assert(#u.stops>0 and (not u.header.progress:IsVisible() or write and not write.ended))
         ready=i;break
     end
+    assert(n:Depth()==depth and chrome()==initialChrome)
+    if lamp() then assert(lamp().dest and crossWords()==c.BookPlaces.name(lamp().dest.place)) end
 end
 assert(ready and chrome()==initialChrome)
 local function walk(mode,heading)
@@ -116,6 +109,12 @@ local function walk(mode,heading)
     for i=#rows-1,1,-1 do step(-1,i) end
     return #rows
 end
+-- A return to the same reader holds its provisional grouping. Reopening starts a fresh distance ranking.
+local old=c.BookStore.loading.W
+p:Hide()
+assert(not c.BookStore.owners[old])
+p:Show()
+assert(c.BookStore.loading.W~=old)
 local nearby=walk(1,"Farther")
 for i,m in ipairs(c.BookModes) do
     if m.set=="recording" and m.filter=="all" then return ready,nearby,walk(i,"Never killed") end
@@ -127,4 +126,4 @@ error("missing Recording")
 if __name__ == "__main__":
     for h in (300, 100, 200):
         ready, nearby, todo = run(h)
-        print(f"Viewport {h}: {nearby} Nearby + {todo} Recording destinations both ways; rows shown once known, at {ready}; Cross, Back and redraw passed.")
+        print(f"Viewport {h}: {nearby} Nearby + {todo} Recording destinations both ways; coverage settled, at {ready}; Cross, Back and redraw passed.")

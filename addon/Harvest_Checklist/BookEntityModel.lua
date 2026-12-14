@@ -34,14 +34,14 @@ function Entity.heatRow(e, map, placed, opts)
 		return { "Here", opts.coverage, role="detail", sub=opts.detail, hasSubSlot=true }
 	end
 	if not (opts and opts.heat and not opts.fused and e.npc and map) then return end
-	local a = Store.heats[e.npc .. ":" .. map]
+	local a,fresh = C.Places.OccupancyKept(C.Facts(),map,e.npc)
 	local ground = placed and placed.drawn
 	if ground == nil then ground = opts.drawn or false end
 	local view = a and a.views and a.views[ground]
-	if view == nil and placed then view = placed.heat end
+	if view == nil then view = Store.heatView(e.npc..":"..map,placed) end
 	local most = view and view.most
 	local value = most and ("%d of %d looks"):format(most[1], most[2])
-		or (a == false or view ~= nil) and "no looks" or "…"
+		or (fresh and not a or view ~= nil) and "no looks" or "…"
 	local sub = view and view.empty and view.empty > 0 and ("%d empty (%d+ looks)"):format(view.empty, Fmt.OCC_EMPTY) or nil
 	local row = { "Heat", value, role = "detail", sub = sub, hasSubSlot = true }
 	-- Reserve both widths before the occupancy job finishes. Each path point can
@@ -350,7 +350,7 @@ end
 
 function Entity.whereRows(e)
 	local rows = {}
-	for _,z in ipairs(Store.locations(e,nil,"page")) do
+	for _,z in ipairs(Store.locations(e)) do
 		if not z.wide then
 			local name = zoneName(z.map)
 			rows[#rows+1] = {key="zone:" .. z.map, name=name, right=z.placed and z.placed.reference and C.Claims.REFERENCE or "",

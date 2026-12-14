@@ -2,12 +2,14 @@
 local D = {}
 WC.LootData = D
 local SOURCES = { { "skin", "Skinning", 393 }, { "herb", "Herbalism", 182 }, { "mine", "Mining", 186 } }
-local cache = {}
+local cache, givers = {}, {}
+local function revalue() wipe(cache) end
 
 -- The same tally backs the cached loot pages and the Compendium's source rows.
 D.revision = 0
 function D.Changed()
-	wipe(cache)
+	revalue()
+	wipe(givers)
 	D.revision = D.revision + 1
 end
 
@@ -21,9 +23,9 @@ local function cached(key, make)
 end
 
 local prices = WC.Module("LootPrices")
-prices:On("MARKET_SCAN", D.Changed)
-prices:Event("ITEM_DATA_LOAD_RESULT", D.Changed)
-prices:Event("SKILL_LINES_CHANGED", D.Changed)
+prices:On("MARKET_SCAN", revalue)
+prices:Event("ITEM_DATA_LOAD_RESULT", revalue)
+prices:Event("SKILL_LINES_CHANGED", revalue)
 
 function D.Price(item)
 	local p, value, house, at, basis = WC.Use("price")
@@ -199,27 +201,19 @@ function D.LootSamples(item, npc)
 	end
 	return out
 end
--- the creatures whose tallies hold an item at all (their corpses, a gathering, pickpocketing, a quest's
--- while one needed it), by ID, nothing made or priced; kept until the record changes (who gives an
--- item was looked for in every creature's model, each made and priced: most of an item's page in the
--- Compendium, 2026-12-09)
+-- Project the same unpriced observations, including group and quest windows.
 function D.Givers(item)
-	return cached("givers" .. item, function()
-		local out = {}
-		for id, m in pairs(WowCompanionLootDB and WowCompanionLootDB.mobs or {}) do
-			local live = m.n + m.e > 0
-			local has = live and m.i ~= nil and m.i[item] ~= nil
-			for _, g in pairs(live and not has and m.g or {}) do
-				if g.i and g.i[item] then has = true break end
-			end
-			for _, r in pairs(live and not has and m.q or {}) do
-				if r.id == item then has = true break end
-			end
-			if has then out[#out + 1] = id end
+	if givers[item] then return givers[item] end
+	local out, seen = {}, {}
+	for _,sample in ipairs(D.LootSamples(item)) do
+		local id = sample.npc
+		if id and not seen[id] then
+			out[#out+1],seen[id] = id,true
 		end
-		table.sort(out)
-		return out
-	end)
+	end
+	table.sort(out)
+	givers[item] = out
+	return out
 end
 -- the same creature's kills and corpses in a group (Loot.lua's party), apart: what a group's
 -- corpse holds for us is not what a lone kill's holds; nil with none

@@ -4,7 +4,10 @@ from harness_compendium import OPEN, bookmap
 
 
 def direct():
+    from data.eglink_pack import reverse_index
+    records = dict(quest=[(9, "a\tb\tc\td\te\tf\titem,2770,4")], flight=[], encounter=[], roll=[], instance=[])
     lua, _ = setup(17, plant=True, packs=True, closed=80)
+    lua.globals().REVERSE = lua.table_from(reverse_index(records), recursive=True)
     lua.execute(OPEN + """
         local all=pairs
         local quests=CompendiumEGLink.quest
@@ -12,7 +15,7 @@ def direct():
         pairs=function(t) assert(t~=quests,"quest scan on demand"); return all(t) end
         for _,key in ipairs({"item:2770","quest:8508","spell:133","recipe:2660","npc:11735","object:1731"}) do
             U.push(P.thing(key))
-            assert(#U.items>0 and S.active().place.key==key,key)
+            assert(#U.items>0 and C.BookNav:Top().place.key==key,key)
             assert(not C.Ready())
         end
         pairs=all
@@ -28,12 +31,12 @@ def direct():
         local read,n=C.BookPlaces.thingRow,0
         C.BookPlaces.thingRow=function(...) n=n+1; return read(...) end
         U.push(P.home())
-        assert(n==0 and size(S.owners.page.keys)==0)
+        assert(n==0 and size(S.owners[S.loading.W].keys)==0)
         for _,set in ipairs({"zone","nearby","todo"}) do
             n=0
             U.push(P.list(set,MAP,set))
             assert(n>0 and n<=#U.stops+1 and n<102,set.." read "..n)
-            assert(size(S.owners.page.keys)<=n)
+            assert(size(S.owners[S.loading.W].keys)<=n)
             assert(size(S.owners.lookahead.keys)<=16)
             local pending=false
             for _,it in ipairs(U.items) do if it.key=="pending" then pending=true end end
@@ -52,13 +55,13 @@ def direct():
         tick()
         assert(S.owners.focus.subject==current and S.owners.focus.hold[current])
         print("cold direct pages, viewport",n,#U.stops)
-        local legacy={quest={[9]="a\\tb\\tc\\td\\te\\tf\\titem,2770,4"}}
-        C.Sources.EGLink=function() return legacy end
-        assert(#C.Claims.QuestsAsking(2770)==0)
-        local steps=0
-        assert(C.Claims.IndexReverse(function() steps=steps+1 end))
+        assert(not C.Claims.BuildReverse and not C.Claims.IndexReverse)
+        C.Sources.EGLink=function() return {reverse={asks={}}} end
+        assert(not C.Claims.Reverse())
+        local pack={reverse=REVERSE}
+        C.Sources.EGLink=function() return pack end
         local row=C.Claims.QuestsAsking(2770)[1]
-        assert(steps>0 and row.quest==9 and row.amount==4)
+        assert(row.quest==9 and row.amount==4)
     """)
 
 
@@ -192,16 +195,21 @@ def ownership():
             e.maps[map]=map
             C.Places.Add(C.Facts(),{kind="vendor",npc=42,map=map,x=200,y=250},50,1)
         end
-        local row=S.locations(e,7,"panel")
-        assert(#row==1 and row[1].pending and size(S.jobs)==1 and not next(S.loading.W.awaited))
+        local one,two=S.mount(),S.mount()
+        local before=S.solves
+        local row=S.locations(e,7,one)
+        assert(#row==1 and row[1].pending and size(S.jobs)==1)
         local shared=S.jobs["place:42:7"]
-        assert(shared.askers.panel and not shared.askers.page)
-        S.asking("page",{})
-        S.placeOf(e,7,"guide")
-        S.asking("panel",{})
-        assert(shared==S.jobs["place:42:7"] and shared.askers.guide and not shared.askers.panel)
+        S.locations(e,7,two)
+        assert(shared.askers[one] and shared.askers[two])
+        assert(one.awaited["42:7"] and two.awaited["42:7"])
+        one.close()
+        assert(not S.owners[one] and not next(one.awaited))
+        assert(shared==S.jobs["place:42:7"] and shared.askers[two] and not shared.askers[one])
         S.runAllJobs()
-        assert(S.locations(e,7,"guide")[1].placed.spots[1] and not next(S.jobs))
+        assert(S.solves==before+1 and S.locations(e,7,two)[1].placed.spots[1] and not next(S.jobs))
+        two.close()
+        assert(not S.owners[two])
         assert(#S.locations(e)==3 and size(S.jobs)==2)
         S.runAllJobs()
         print("single-map demand, shared owners, replacement and failed read passed")

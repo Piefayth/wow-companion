@@ -146,13 +146,13 @@ def shipped():
         -- Regression: Home warm-reload refresh must keep showing the prior rendered model instead of strobing to pending.
         x.search("")
         c.journal.tx = { restored = true }
-        local homeEnt = { place = c.BookPlaces.home() }
-        local first = c.BookListModel.prepare(homeEnt, nil, "page")
+        local homeEnt, reader = { place = c.BookPlaces.home() }, s.mount()
+        local first = c.BookListModel.prepare(homeEnt, nil, reader)
         assert(first.loading and first.items[1] and first.items[1].key == "pending")
-        for i = 1, 200 do TICK(.05, true); if homeEnt.prepare and homeEnt.prepare.result then break end end
-        local ready = c.BookListModel.prepare(homeEnt, nil, "page")
+        for i = 1, 200 do TICK(.05, true); if reader.request.result then break end end
+        local ready = c.BookListModel.prepare(homeEnt, nil, reader)
         assert(not ready.loading and #ready.items > 1 and ready.items[1].key ~= "pending")
-        local refresh = c.BookListModel.prepare(homeEnt, nil, "page")
+        local refresh = c.BookListModel.prepare(homeEnt, nil, reader)
         assert(not refresh.loading and refresh.items == ready.items, "Home refresh flickered back to pending placeholder")
         return delta
     """)

@@ -17,7 +17,13 @@ local function frames()
     end
 end
 local function nofoot() assert(#p.pad.prompts()==0 and not p.pad.squareLabel(),"mouse pad action leaked") end
-local function fire(b,ev,...) b:GetScript(ev)(b,...) end
+local function fire(b,ev,...)
+    local script=b:GetScript(ev)
+    local hooks=b.hooks and b.hooks[ev]
+    assert(script or hooks,ev)
+    if script then script(b,...) end
+    for _,hook in ipairs(hooks or {}) do hook(b,...) end
+end
 local menu
 MenuUtil={CreateContextMenu=function(_,build)
     menu={}
@@ -34,8 +40,7 @@ assert(u.clearFind:IsVisible() and u.clearFind:GetParent()==field)
 fire(u.clearFind,"OnClick"); fire(u.editor.box,"OnTextChanged"); fire(u.editor.box,"OnEnterPressed")
 assert(fx.query=="" and not u.clearFind:IsShown())
 local function pressButton(b)
-    b:GetScript("OnMouseDown")(b,"LeftButton")
-    for _,h in ipairs(b.hooks and b.hooks.OnMouseDown or {}) do h(b,"LeftButton") end
+    fire(b,"OnMouseDown","LeftButton")
     fire(b,"OnClick","LeftButton")
 end
 local function headButton(label)
@@ -75,9 +80,7 @@ assert(u.dock.frame:IsShown(), "no verbs under the preview")
 local open=u.dock.buttons[1]
 fire(open,"OnMouseDown","LeftButton"); fire(open,"OnLeave"); fire(open,"OnClick","LeftButton"); assert(n:Top().place.kind~="thing" or n:Depth()==1, "a cancelled press opened")
 local depth=n:Depth()
-open:GetScript("OnMouseDown")(open,"LeftButton")
-for _,h in ipairs(open.hooks and open.hooks.OnMouseDown or {}) do h(open,"LeftButton") end
-fire(open,"OnClick","LeftButton")
+pressButton(open)
 assert(n:Depth()==depth+1, "Open did not go into the thing")
 u.pop(); frames()
 u.push(c.BookPlaces.thing("npc:900")); frames(); nofoot()

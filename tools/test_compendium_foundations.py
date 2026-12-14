@@ -38,7 +38,7 @@ def main():
         assert(not C.Ready())
         local external = assert(S.entryOf("npc:901"))
         assert(external.unseen and external.claims and not S.book.npcs[901])
-        assert(not FX.claimsDone and not FX.localItemsReady())
+        assert(not FX.claimsDone and not C.Ready())
         S.sliceEnd = math.huge
         S.placeOf(external, MAP)
         S.solve()

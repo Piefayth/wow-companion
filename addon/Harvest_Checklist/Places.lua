@@ -156,9 +156,9 @@ local function observed(f, npc, map, located, changed)
 	local key = npc .. ":" .. map
 	local r = f.rev[key] or { n = 0 }
 	f.rev[key] = r
-	local crossed = located and r.located and now.seq ~= r.located and HarvestChecklist.Fused
-	if crossed then
-		local through = HarvestChecklist.Fused.PackedThrough(HarvestChecklist.Fused.Header(npc,map),f)
+	local crossed
+	if located and r.located and now.seq ~= r.located and T.PackedThrough then
+		local through = T.PackedThrough(npc,map,f)
 		crossed = through and r.located <= through and (not now.seq or now.seq > through)
 	end
 	if located then r.located = now.seq or false end
@@ -284,9 +284,13 @@ local function plate(f, sc, l, key, rec)
 	while #ring > 0 and ring[1] < rec.ms - BURST_MS do table.remove(ring, 1) end
 	if #ring >= BURST then
 		-- culling: the path points round it untrusted (T.Occupancy's looks)
-		if sc.lastMap then
-			page(f,sc.lastMap,sc.lastI).ok[sc.lastI] = false
-			f.pathRev[sc.lastMap] = f.pathRev[sc.lastMap]+1
+		local map,i = sc.lastMap,sc.lastI
+		if map and page(f,map,i).ok[i] then
+			page(f,map,i).ok[i] = false
+			f.pathRev[map] = f.pathRev[map]+1
+			local looks = derived(f).looks[map]
+			if looks and i<=looks.final then derived(f).looks[map]=nil end
+			if T.PassDirty then T.PassDirty(map) end
 		end
 		sc.pending = true
 	end
@@ -963,7 +967,6 @@ local function sample(f, rec, scope)
 			end
 		end
 	end
-	if T.PassDirty then T.PassDirty(rec.map) end
 end
 
 byKind.session = function(f, rec, time, scope, reach)
@@ -1077,6 +1080,7 @@ byKind.at = function(f, rec, time, scope, reach)
 	local ofSk = f.stretches[key] or {}
 	f.stretches[key] = ofSk
 	ofSk[#ofSk + 1] = i
+	if T.PassDirty then T.PassDirty(rec.map) end
 	return true
 end
 byKind.vendor = function(f, rec, time, scope, reach)
@@ -1895,17 +1899,9 @@ end
 -- shown (measured: not always, 13% to 53% of the time none did; Places' header), so the counts are what
 -- the heat map and the guide show, never a cut of where it may stand. It was there at a look when a plate of one of its lives showed then and that life's
 -- sampled interaction distances, spell ranges and plate reach put the square's middle in its ring.
--- Older journals carry calm edge state forward until disturbed (l.from) or the plate leaves. A
--- holiday's creature only counts the looks made while its holiday was on. Counts, never a probability
--- without its sample: { step, looks (the map's looks, derived(f).looks[map].cells, shared by every creature),
--- outs (the looks of the stretches it was seen disturbed on, each the map's layer of that stretch,
--- derived(f).looks[map].of[stretch], shared too), less (with a holiday: every look it does not count), there },
--- each { [j] = { [i] = n } }, read through T.OccAt and T.OccEach; nil when nothing was looked at. pace as T.Places';
--- counted(n), when given, as each n of the map's path points not counted before is (T.Tiers' parts). Kept (derived(f).occ) until its edges
--- or the path grow: the looks of the map's path are counted once for every creature (derived(f).looks), each new
--- point added; a creature keeps only its own counts (each kept a copy of every square looked at, 1 to
--- 2.4 MB a creature, and a session's browsing kept them all: 103 MB in the replay, 2026-12-05). A kept
--- answer reads the map's looks as they stand, a point or two ahead of its own counts until made again.
+-- Older journals carry calm edge state forward until disturbed (l.from) or the plate leaves.
+-- A seasonal creature counts only looks during its holiday. All subjects at
+-- one path revision share the same immutable rows of look counts.
 local OCC_PACE = 8 -- path points between paces (each lays up to ~130 squares: 64 made a 15 ms slice once every creature's map made its occupancy, 2026-12-05)
 -- fn(i, j, d2, a, b) for each square within R of px, py: what fn lays into handed as a and b, so
 -- one function serves every point (a closure a path point was most of what an occupancy made the
@@ -1929,10 +1925,13 @@ local function bump(cells, i, j, n)
 	end
 	row[i] = (row[i] or 0) + n
 end
--- a square counted into cells, and into lay too when there is one
-local function count(i, j, _, cells, lay)
+local function count(i, j, _, cells, shared)
+	if shared and cells[j] and cells[j]==shared[j] then
+		local row = {}
+		for x,n in pairs(cells[j]) do row[x]=n end
+		cells[j] = row
+	end
 	bump(cells, i, j, 1)
-	if lay then bump(lay, i, j, 1) end
 end
 -- a square counted into there when its middle (d2 its square of yards away) is in one of ring's bands
 local function inRing(i, j, d2, ring, there)
@@ -1951,10 +1950,6 @@ function T.OccAt(a, i, j)
 	if not n then return 0, 0 end
 	local minus = a.less and a.less[j]
 	n = n - (minus and minus[i] or 0)
-	for _, lay in ipairs(a.outs or NONE) do
-		local r = lay[j]
-		n = n - (r and r[i] or 0)
-	end
 	local at = a.there[j]
 	return n, n > 0 and at and at[i] or 0
 end
@@ -2084,76 +2079,61 @@ function T.Crown(...)
 	job.Step(function() return true end)
 	return job.ways, job.best, job.under, job.unlooked, job.known
 end
--- T.Occupancy's answer kept for id on map and whether it still holds (true: nothing grew since)
+-- Finalize the prefix once. Only the last sample can still be withdrawn
+-- by the next burst. Copy just the rows changed since the previous read.
+local function looksAt(f,map,m,N,rev,pace,counted)
+	local maps = derived(f).looks
+	local L = maps[map]
+	if L and L.rev==rev then return L.cells end
+	local function extend(shared,first,last)
+		if first>last then return shared end
+		local cells = {}
+		for j,row in pairs(shared) do cells[j]=row end
+		for i=first,last do
+			local P = page(f,map,i)
+			if P.ok[i] then
+				squaresOf(P.x[i]/1000*m.w,P.y[i]/1000*m.h,Grid.REACH,Grid.SHAPE,count,cells,shared)
+			end
+			if pace and i%OCC_PACE==0 then pace() end
+		end
+		return cells
+	end
+	local prefix = extend(L and L.prefix or {},L and L.final+1 or 1,N-1)
+	local cells = extend(prefix,N,N)
+	if counted then counted(N-(L and L.n or 0)) end
+	if rev==f.pathRev[map] then maps[map]={n=N,final=N-1,rev=rev,prefix=prefix,cells=cells} end
+	return cells
+end
+local function current(c,f,map,id)
+	return c and c.rev==f.pathRev[map] and c.touched==(f.touched[id] or 0) and c.during==T.When(f,"npc:"..id)
+end
 function T.OccupancyKept(f, map, id)
 	local c = derived(f).occ[id .. ":" .. map]
-	local P = f.paths[map]
-	if not c then return nil, false end
-	return c.answer, c.touched == (f.touched[id] or 0) and c.n == (P and P.n or 0) and c.during == T.When(f, "npc:" .. id)
+	if current(c,f,map,id) then return c.answer,true end
+	return nil,false
 end
 function T.Occupancy(f, map, m, id, pace, only, counted)
 	local P = f.paths[map]
 	if not P then return nil end
-	local G = HarvestChecklist.Grid
-	local S, R = G.SHAPE, G.REACH
-	local N, touched = P.n, f.touched[id] or 0
-	-- the map's looks, every creature's, each point counted once
-	local L = derived(f).looks[map]
-	if not L then
-		L = { n = 0, cells = {}, of = {} }
-		derived(f).looks[map] = L
-	end
-	local told = L.n
-	while L.n < N do
-		L.n = L.n + 1
-		local i = L.n
-		local P = page(f,map,i)
-		if P.ok[i] then
-			squaresOf(P.x[i] / 1000 * m.w, P.y[i] / 1000 * m.h, R, S, count, L.cells, L.of[P.sk[i]])
-		end
-		if i % OCC_PACE == 0 then
-			if counted then counted(i - told) end
-			told = i
-			if pace then pace() end
-		end
-	end
-	if counted and L.n > told then counted(L.n - told) end
-	if pace then pace() end
+	local S, R = Grid.SHAPE, Grid.REACH
+	local N = P.n
 	local key = id .. ":" .. map .. (only and ":moving" or "")
-	local during = T.When(f, "npc:" .. id)
-	local c = derived(f).occ[key]
-	if c and c.touched == (f.touched[id] or 0) and c.n == N and c.during == during then return c.answer end
-	-- this creature's: the stretches it was seen disturbed on, and its holiday
-	local lives, out = {}, {}
+	local occ = derived(f).occ
+	if current(occ[key],f,map,id) then return occ[key].answer end
+	local c = {rev=f.pathRev[map],touched=f.touched[id] or 0,during=T.When(f,"npc:"..id)}
+	local looks = looksAt(f,map,m,N,c.rev,pace,counted)
+	if pace then pace() end
+	local lives = {}
 	for _, key in ipairs(f.livesOf[id] or {}) do
 		local l = f.lives[key]
 		if l.map == map and (not only or only[l]) then lives[#lives + 1] = l end
 		if pace then pace() end
 	end
-	local function counts(P,i) return P.ok[i] and not out[P.sk[i]] and (not during or T.During(during, f.holidays[P.ev[i]])) end
-	-- the looks it does not count, taken off the map's: the stretches it was seen disturbed on, each a
-	-- layer of the map's made once for every creature (a copy each, 220 KB a creature in a city, 11 MB
-	-- in the replay, 2026-12-05); with a holiday, every look outside it besides, its own
-	local less, outs = {}, nil
-	if next(out) and not during then
-		outs = {}
-		for sk in pairs(out) do
-			local lay = L.of[sk]
-			if not lay then
-				lay = {}
-				for q, i in ipairs(f.stretches[map..":"..sk] or NONE) do
-					local P = page(f,map,i)
-					if i <= L.n and P.ok[i] then
-						squaresOf(P.x[i] / 1000 * m.w, P.y[i] / 1000 * m.h, R, S, count, lay)
-					end
-					if pace and q % OCC_PACE == 0 then pace() end
-				end
-				L.of[sk] = lay
-				if pace then pace() end
-			end
-			outs[#outs + 1] = lay
-		end
-	elseif during then
+	local function counts(P,i)
+		return P.ok[i] and (not c.during or T.During(c.during,f.holidays[P.ev[i]]))
+	end
+	local less = {}
+	if c.during then
 		for i = 1, N do
 			local P = page(f,map,i)
 			if P.ok[i] and not counts(P,i) then
@@ -2167,7 +2147,7 @@ function T.Occupancy(f, map, m, id, pace, only, counted)
 	for _, l in ipairs(lives) do
 		for sk, list in pairs(l.runs or {}) do
 			local pts = f.stretches[map..":"..sk]
-			if pts and not out[sk] then
+			if pts then
 				for _, run in ipairs(list) do
 					local st = run
 					if #st > 0 then
@@ -2208,9 +2188,9 @@ function T.Occupancy(f, map, m, id, pace, only, counted)
 		squaresOf(P.x[i] / 1000 * m.w, P.y[i] / 1000 * m.h, R, S, inRing, rings[i], there)
 		if pace and n % OCC_PACE == 0 then pace() end
 	end
-	local answer = { step = S, looks = L.cells, outs = outs, less = next(less) and less or nil, there = there }
+	local answer = { step = S, looks = looks, less = next(less) and less or nil, there = there }
 	local any = false
-	for j, row in pairs(L.cells) do
+	for j, row in pairs(looks) do
 		for i in pairs(row) do
 			if T.OccAt(answer, i, j) > 0 then
 				any = true
@@ -2220,7 +2200,8 @@ function T.Occupancy(f, map, m, id, pace, only, counted)
 		if any then break end
 	end
 	if not any then answer = nil end
-	derived(f).occ[key] = { touched = touched, n = N, during = during, answer = answer }
+	if not current(c,f,map,id) then return end
+	c.answer,occ[key] = answer,c
 	return answer
 end
 

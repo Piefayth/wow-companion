@@ -608,7 +608,7 @@ local function talk(id,life,x,t)
     T.Add(f,{kind="dialog",what="merchant",src="npc",id=id,map=map,x=x,y=300,life=life},t,1,45)
 end
 local function npc(id)
-    S.packedMaps[id]={[map]=true}
+    C.BookIndex.packedMaps[id]={[map]=true}
     return S.entry("npc",id)
 end
 local kaja=npc(3322)
@@ -1015,27 +1015,27 @@ local slot = "fused:"..npc..":"..MAP
 local get = C.Fused.Get
 C.Fused.Get = function(...) coroutine.yield(); return get(...) end
 Store.sliceEnd = math.huge
-Store.heatWork("panel")
+WC.Step(Store.jobs[slot],math.huge)
 assert(coroutine.status(Store.jobs[slot].co) == "suspended")
 see(NOW+2)
 Store.sliceEnd = math.huge
-while Store.jobs[slot] do Store.heatWork("panel") end
+while Store.jobs[slot] do WC.Step(Store.jobs[slot],math.huge) end
 assert(not C.BookMap.peekFused(e,MAP), "superseded revision published")
 assert(PROVIDED.compendium.map("npc",npc,MAP).loading)
 -- A replacement facts object can have exactly the same numeric revision.
 Store.sliceEnd = math.huge
-Store.heatWork("panel")
+WC.Step(Store.jobs[slot],math.huge)
 assert(coroutine.status(Store.jobs[slot].co) == "suspended")
 local prior = C.Facts()
 local replacement = {}
 for k,v in pairs(prior) do replacement[k]=v end
 C.Facts = function() return replacement end
 Store.sliceEnd = math.huge
-while Store.jobs[slot] do Store.heatWork("panel") end
+while Store.jobs[slot] do WC.Step(Store.jobs[slot],math.huge) end
 C.Facts = function() return prior end
 assert(not C.BookMap.peekFused(e,MAP), "superseded facts published")
 assert(PROVIDED.compendium.map("npc",npc,MAP).loading)
-while Store.jobs[slot] do Store.heatWork("panel") end
+while Store.jobs[slot] do WC.Step(Store.jobs[slot],math.huge) end
 local final = PROVIDED.compendium.map("npc",npc,MAP)
 assert(#final.areas == 1 and not final.loading)
 assert(final.areas[1].fused.outline.n > 1 and final.areas[1].outline and not final.areas[1].fused.shape)

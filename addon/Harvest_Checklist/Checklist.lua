@@ -26,7 +26,7 @@ local state = C.journal
 if not state then
 	state = {
 		whole = {}, visited = {}, terrain = {}, drafting = {}, lifted = {}, heights = {}, clear = {}, stamps = {}, points = {},
-		listeners = {}, takers = {}, kinds = {}, maps = {}, kept = {},
+		listeners = {}, reducers = {}, takers = {}, kinds = {}, maps = {}, kept = {},
 		reads = {}, jobs = {}, reaches = {}, mapInstance = {}, changes = {}, total = 0, done = 0,
 	}
 	C.journal = state
@@ -76,22 +76,30 @@ local takers = state.takers
 -- which nothing here reads). tools/test_data_coverage.py fails on a kind some reader reads that is
 -- not here, so a taker cannot forget one.
 local KINDS = state.kinds
--- fn(...) for every record; kinds: the record kinds fn reads, a list (the journal's read skips
--- every kind no taker names; a live record reaches every taker)
-function C.OnRecord(fn, kinds)
-	takers[#takers + 1] = fn
+-- Only reducers edit the checkpoint. Subscribers see the finished record.
+function C.OnRecord(fn, kinds, writes)
+	local list = writes and state.reducers or takers
+	list[#list + 1] = fn
 	for _, k in ipairs(kinds) do KINDS[k] = true end
+end
+local function publish(tx)
+	if not tx then return end
+	local after = tx.after
+	tx.live,tx.after = nil,nil
+	if after then for _,send in ipairs(after) do send() end end
 end
 function C.RecordKinds() return KINDS end
 -- inside an instance (the session header's or the last instance line's type is not "none"):
 -- what is recorded there stands on no open-world map's cells, so the takers get it unplaced
-local function take(rec, time, character, reach, inside, scope, events)
+local function take(rec, time, character, reach, inside, scope, events, tx)
 	if inside and rec.map then
 		local copy = {}
 		for k, v in pairs(rec) do copy[k] = v end
 		copy.map = nil
 		rec = copy
 	end
+	for _, fn in ipairs(state.reducers) do fn(rec, time, character, reach, scope, events) end
+	publish(tx)
 	for _, fn in ipairs(takers) do fn(rec, time, character, reach, scope, events) end
 end
 
@@ -310,7 +318,7 @@ function state.tick()
 	local before = state.live.seen
 	if state.tx then state.tx.live = true end
 	state.live.flush(GetServerTime())
-	if state.tx then state.tx.live = nil end
+	publish(state.tx)
 	if state.live.seen ~= before then tell() end
 	if state.live.held() == 0 then clock:SetScript("OnUpdate", nil) end
 end
@@ -327,6 +335,7 @@ end
 function state.fold(rec, time)
 	local tx = state.tx
 	if tx then tx.live = true end
+	local changed
 	local now = within(rec)
 	if now ~= nil then state.inside = now end
 	if HOLIDAYS[rec.kind] then state.events = rec.events end
@@ -338,13 +347,13 @@ function state.fold(rec, time)
 		if rec.start == "login" or rec.start == "reload" or not state.liveScope then state.liveScope = rec.time end
 		local beforeSeen = state.live.seen
 		state.live.flush()
-		if state.live.seen ~= beforeSeen then tell() end
+		changed = state.live.seen ~= beforeSeen
 		state.live = path()
 	end
-	if walk(state.live, rec, time, state.plates, state.inside) then tell() end
+	changed = walk(state.live, rec, time, state.plates, state.inside) or changed
 	if not state.pending and state.live.held() > 0 then clock:SetScript("OnUpdate", state.tick) end
-	take(rec, time, state.liveWhose, state.plates.reach, state.inside, state.liveScope, state.events)
-	if tx then tx.live = nil end
+	take(rec, time, state.liveWhose, state.plates.reach, state.inside, state.liveScope, state.events, tx)
+	if changed then tell() end
 end
 if not state.onHarvest then C.Sources.OnHarvest(function(...) return state.onHarvest(...) end) end
 function state.onHarvest(_, written, line)
@@ -867,6 +876,19 @@ function C.ClearStamp(map) return stamps[map] or 0 end
 -- map's cells walked (seen whole), { [cell] = time (the server's, first) }, and its cells
 -- visited and never walked, { [cell] = missing } (G.Visit), neither holding an off cell
 function C.Whole(map) return terrain[map] and terrain[map].whole or state.whole[map] or {} end
+function C.WalkedShare(map)
+	local m = map and C.Map(map)
+	if not m then return nil end
+	local memo = state.zoneWalked
+	if not (memo and memo.map == map and memo.stamp == C.ClearStamp(map)) then
+		local walked, off = 0, 0
+		for _ in pairs(C.Whole(map)) do walked = walked + 1 end
+		for _ in pairs(C.Off(map)) do off = off + 1 end
+		memo = { map = map, stamp = C.ClearStamp(map), share = walked / math.max(1, m.cols * m.rows - off) }
+		state.zoneWalked = memo
+	end
+	return memo.share
+end
 function C.Visited(map) return terrain[map] and terrain[map].visited or state.visited[map] or {} end
 
 -- Where the player stands: uiMapID, and x, y in yards from the map's top left, on a

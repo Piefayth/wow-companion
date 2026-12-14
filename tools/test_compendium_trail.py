@@ -63,10 +63,10 @@ local G, K, Z = name(grull), name(kodo), ZONE_NAME
 
 -- Nearby > Grull > Where: the zone (across)
 home(); go(nearby); go(grull); go(zone)
-expect("Nearby > Grull > its zone", "Home > Zones > " .. Z, G, G)
+expect("Nearby > Grull > its zone", "Home > Browse > Zones > " .. Z, G, G)
 -- ... then a row of the zone (in)
 go(kodo)
-expect("... then Kodo from the zone's rows", "Home > Zones > " .. Z .. " > " .. K, nil, Z)
+expect("... then Kodo from the zone's rows", "Home > Browse > Zones > " .. Z .. " > " .. K, nil, Z)
 -- ... circle, circle: history
 UI.pop(); frames(); UI.pop(); frames()
 expect("... circle, circle", "Home > Nearby > " .. G, nil, "Nearby")
@@ -95,7 +95,7 @@ expect("Wolf > what it gives > an item", "Home > " .. name(material), gives, giv
 -- a zone's point of interest leading to another zone (across: not its own parent)
 local other = P.list("zone", NEIGHBOUR, "Other Zone")
 home(); go(zones); go(zone); go(other)
-expect("zone > Leads to another", "Home > Zones > Other Zone", Z, Z)
+expect("zone > Leads to another", "Home > Browse > Zones > Other Zone", Z, Z)
 
 -- the Map of a List: its pins go in; the Map of a record: its pins go across
 home(); go(nearby)
@@ -118,9 +118,9 @@ if backed ~= 1 or nav:Depth() ~= 1 then problems[#problems + 1] = "the tool's li
 -- a path crumb not on the stack opens its place across; back returns
 home(); go(nearby); go(grull); go(zone)
 crumb("Zones")
-expect("Zones crumb above an across zone", "Home > Zones", Z, Z)
+expect("Zones crumb above an across zone", "Home > Browse > Zones", Z, Z)
 UI.pop(); frames()
-expect("... circle", "Home > Zones > " .. Z, G, G)
+expect("... circle", "Home > Browse > Zones > " .. Z, G, G)
 -- Home's crumb: Home
 crumb("Home")
 local t, b = shown()

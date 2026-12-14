@@ -322,6 +322,9 @@ def check_baseline():
 local C = HarvestChecklist
 local Cl, Store, FX = C.Claims, C.BookStore, C.BookIndex
 local api = PROVIDED.compendium
+C.Read()
+for i=1,100 do TICK(.05,true) if Store.known() then break end end
+assert(Store.known())
 local function tagged(sections, text)
     for _, section in ipairs(sections) do
         for _, row in ipairs(section.rows) do
@@ -357,10 +360,12 @@ for _, id in ipairs({4742,4743,7848,4903,6501,6502,7761}) do
         if id==4742 or id==4743 then
             local inside
             for _,s in ipairs(sections) do if s.part=="offered-inside" then inside=s.rows[1] end end
-            assert((inside~=nil)==(id==4742) and (not inside or inside.right==""),id)
+            assert((inside~=nil)==(id==4742) and (not inside or inside.right=="Giver not recorded"),id)
             local q=api.thing("quest",id)
             assert(q.givers[1].id==giver and q.turnins[1].id==giver)
-            assert(q.starts.instances[1].name and q.ends.instances[1].name)
+            assert(q.givers[1].reference and q.turnins[1].reference)
+            assert(api.thing("npc",giver).instances[1].name)
+            assert(not q.starts.spots[1] and not q.ends.spots[1])
         end
     end
 end
@@ -400,7 +405,7 @@ for _, section in ipairs(source) do
     end
 end
 assert(credited)
-local own = C.Book.blank(42)
+local own = C.Book.blank(10299)
 own.offers[4742] = { mine="offer" }
 FX.byQuest[4742] = {own}
 assert(not C.BookZoneModel.reference(4742).givers)
@@ -415,7 +420,7 @@ local subject = C.BookPlaces.subject(npc,map)
 assert(subject.placed.reference and subject.placed.spots[1].x==pts[1].x*2)
 C.BookMap.placeLayers(subject,layer)
 C.Map = originalMap
-assert(layer.marks[1].other=="reference" and not layer.heatKey and not layer.fused)
+assert(layer.marks[1].other and layer.marks[1].locationKind=="reference" and not layer.heatKey and not layer.fused)
 assert(C.Fused.Lookup(14387,map)==before and not Cl.Npc(14387).points[map])
 local seen = C.Book.blank(14387)
 seen.maps[map] = 1
@@ -469,10 +474,10 @@ local original = CompendiumBaseline
 CompendiumBaseline = nil
 assert(not Cl.BaselineQuest(7848) and not Store.entry("npc",10296))
 CompendiumBaseline = original
-FX.work(function() return false end, function() end)
 for query,key in pairs({Vaelan="npc:10296", ["Attunement to the Core"]="quest:7848", ["Hand of Justice"]="item:11815"}) do
-    assert(FX.ix.entries[key],key)
     FX.search(query)
+    FX.work(function() return false end, function() end)
+    assert(FX.ix.entries[key] or Cl.BaselineName(key:match("^%a+"),tonumber(key:match("%d+$"))))
     Store.sliceEnd = math.huge
     for i=1,5 do Store.frameNo=Store.frameNo+1; Store.searchWork() end
     assert(FX.hits[key], query)

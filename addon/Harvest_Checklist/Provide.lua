@@ -61,7 +61,7 @@ local function candidates(e, service, requested, zone, owner)
 		end
 		if p then
 			local m = C.Map(map)
-			if p.moved and not Store.tiersFor(e,map,p,owner or "provider") then
+			if p.moved and not Store.tiersFor(e,map,p,owner or Store.reader() or "provider") then
 				out.incomplete = true
 				if not out.spots[1] and not p.spots[1] then out.pending = true end
 			end
@@ -79,7 +79,7 @@ local function candidates(e, service, requested, zone, owner)
 			end
 		end
 	end
-	local b = Store.baseline(e)
+	local b = C.Claims.Baseline(e)
 	for _,area in ipairs(b and b.instances or {}) do
 		out.instances[#out.instances+1] = {locationKind="instance", area=area,
 			name=Fmt.instanceName(area), source="baseline_unverified"}
@@ -151,18 +151,10 @@ WC.Provide("itemSource", "Compendium", itemSource, { rank = 10 })
 local NEED = { auction = "auction", bank = "bank", mailbox = "mailbox", flight = "flight", innkeeper = "inn",
 	stable = "stable", repair = "repair", class = "class" }
 local LIST = { vendor = "vendor", trainer = "trainer" }
--- whether trainer e teaches a profession's skill line, as other players' lessons record it
-local function teaches(e, line)
-	local t = e.npc and C.Claims.Trainer(e.npc)
-	for _, w in ipairs(t and t.rows or {}) do
-		if w.skill == line then return true end
-	end
-	return false
-end
 local function answers(e, kind, line)
 	if NEED[kind] then return FX.answers(e, FX.pick(NEED[kind])) == "yes" end
 	if not LIST[kind] or not B.Holds(e, LIST[kind]) then return false end
-	return line == nil or teaches(e, line)
+	return line == nil or kind == "trainer" and FX.professionsOf(e)[line] ~= nil
 end
 
 -- a thing's words for find: its name, title, roles and zones
@@ -172,13 +164,8 @@ local function rolesOf(e)
 	if B.Holds(e, "vendor") then out[#out + 1] = "vendor" end
 	if B.Holds(e, "trainer") then out[#out + 1] = "trainer" end
 	if B.Fact(e, "repair") or B.Claimed(e, "repair") then out[#out + 1] = "repair" end
-	local t = e.npc and C.Claims.Trainer(e.npc)
-	local lines = {}
-	for _, w in ipairs(t and t.rows or {}) do
-		if w.skill and w.skill > 0 and not lines[w.skill] then
-			lines[w.skill] = true
-			out[#out + 1] = "trainer:" .. w.skill
-		end
+	for line in pairs(FX.professionsOf(e)) do
+		out[#out + 1] = "trainer:" .. line
 	end
 	return out
 end
@@ -551,7 +538,7 @@ local function zoneSummary(mapID)
 	else
 		Store.wake()
 	end
-	local walked = C.WalkedShare and C.WalkedShare(mapID) or nil
+	local walked = C.WalkedShare(mapID) or nil
 	return {
 		kind = "zone", id = mapID, map = mapID, key = "zone:" .. mapID,
 		name = zoneName(mapID) or ("Zone " .. mapID),
@@ -572,17 +559,17 @@ local function thingMap(kind, id, requested, service)
 		C.Read()
 	end
 	if not e then return result end
-	local map = requested or Fmt.lastMap(e)
+	local map = requested or Store.lastMap(e)
 	local m = map and C.Map(map)
 	if not m then return result end
 	result.map = map
-	Store.asking("panel",keyOf(e)..":"..map)
-	local placed,pending = Store.placeOf(e,map,"panel")
+	local owner = Store.reader() or "provider"
+	local placed,pending = Store.placeOf(e,map,owner)
 	placed = Store.forService(e,map,placed,service)
 	if pending then loading("Finding where it stands")
 	elseif placed then
 		local layers = { marks = {} }
-		Map.placeLayers({ e = e, map = map, placed = placed }, layers, "panel")
+		Map.placeLayers({ e = e, map = map, placed = placed }, layers, owner)
 		for i, pin in ipairs(layers.marks) do
 			result.marks[i] = { x = pin.x / m.w * 100, y = pin.y / m.h * 100, atlas = pin.atlas,
 				lit = pin.lit, other = pin.other, locationKind=pin.locationKind, key = "spot:" .. i, label = result.name }
@@ -601,7 +588,7 @@ local function thingMap(kind, id, requested, service)
 			result.areas[#result.areas + 1] = { mw = m.w, mh = m.h, fill = layer.shape.fill, outline = layer.shape.outline,
 				fillColor = layer.fill, edgeColor = layer.edge, noEdge = not layer.edge }
 		end
-		local choice = candidates(e,service,map,nil,"panel")
+		local choice = candidates(e,service,map,nil,owner)
 		result.place = not choice.pending and choice.spots[1] or nil
 		if result.place then
 			result.place.name = result.name
@@ -727,7 +714,7 @@ WC.Provide("compendium", "Compendium", {
 		if C.Sources.TravelWaits() then C.Sources.LoadTravel() end
 		local facts = Zone.travelOn(map)
 		facts.pending = not C.Ready() or C.Sources.TravelWaits()
-		facts.walked = C.WalkedShare and C.WalkedShare(map)
+		facts.walked = C.WalkedShare(map)
 		facts.hostiles = {}
 		for _, e in ipairs(FX.byMap[map] or {}) do
 			if e.npc and e.personal and e.personal.maps[map] and B.Standing(e) == "hostile" then
@@ -801,7 +788,7 @@ if WC.Pages and WC.Pages.Register then
 
 	local function spotFromBookRow(r)
 		if r.e then
-			local answer = candidates(r.e,r.service,r.map,nil,"panel")
+			local answer = candidates(r.e,r.service,r.map)
 			local sp = not answer.pending and answer.spots[1]
 			if sp then sp.name = r.name or nameOf(r.e); return sp end
 		elseif r.placed and r.map then
@@ -919,7 +906,6 @@ if WC.Pages and WC.Pages.Register then
 		end
 		attachVisuals(page, parsed, ctx, model)
 		local pendingLabel = nil
-		local filled = 0
 		local part = ctx and ctx.part
 		local include = not part
 		for i, r in ipairs(model.items or {}) do
@@ -932,10 +918,7 @@ if WC.Pages and WC.Pages.Register then
 				include = not part or part == (r.part or r.key)
 				pendingLabel = include and r.heading:upper() or nil
 			elseif include and r.kind ~= "field" then
-				if r.resolve and (place.set == "spells" or filled < 40) then
-					filled = filled + 1
-					r = List.resolve(r)
-				end
+				if r.resolve then r = List.resolve(r) end
 				if r.tip and parsed.sub == "spell" then
 					page.tip = { link = parsed.raw, lines = r.tip }
 					pendingLabel = nil
@@ -995,7 +978,7 @@ if WC.Pages and WC.Pages.Register then
 		local r = {kind="door", key=(prefix or "")..parsed.raw, dest=WC.Row.To(parsed.raw), atlas=true, icon="poi-town"}
 		if parsed.kind=="zone" and id then
 			r.name = zoneName(id)
-			local walked = C.WalkedShare and C.WalkedShare(id)
+			local walked = C.WalkedShare(id)
 			r.right = walked and ("%d%%"):format(math.floor(walked*100+0.5))
 			r.pending = not C.Ready()
 		elseif parsed.kind~="thing" or not id then
@@ -1062,22 +1045,28 @@ if WC.Pages and WC.Pages.Register then
 	WC.Pages.Register("compendium", {
 		row = row,
 		tab = "Compendium",
+		close = function(owner)
+			local ent = entries[owner]
+			if ent then ent.reader.close(); entries[owner] = nil end
+		end,
 		build = function(parsed, ctx)
 			local place = placeFromParsed(parsed)
 			if not place then return nil end
 			local owner = ctx and ctx.owner
 			local ent = owner and entries[owner]
 			if not ent or ent.address ~= parsed.raw then
-				ent = { address = parsed.raw }
+				if ent then ent.reader.close() end
+				ent = { address = parsed.raw,reader = owner and Store.mount() }
 				if owner then entries[owner] = ent end
 			end
 			ent.place, ent.filter = place, ctx and ctx.viewKey
-			if owner then Item.retainWays(owner, place) end
-			local model = owner and List.prepare(ent,nil,"panelPage") or List.of(ent)
+			ent.find = ctx and ctx.find or place.kind=="home" and "" or nil
+			ent.source,ent.part = ctx and ctx.source,ctx and ctx.part
+			local model = owner and List.prepare(ent,nil,ent.reader) or List.of(ent)
 			if not model then return end
 			if model.loading then return {title=parsed.raw,items={},lines={{loading={words="Reading records"}}},waiting=true,hasLive=true} end
 			ent.order, ent.query, ent.shownRows = model.order, model.query, model.shownRows
-			return bookPage(model, parsed, place, ctx)
+			return Store.read(ent.reader,bookPage,model,parsed,place,ctx)
 		end,
 		canTab = function()
 			local Comp = C.Sources.Companion()

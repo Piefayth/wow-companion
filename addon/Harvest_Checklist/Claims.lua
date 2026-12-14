@@ -79,6 +79,15 @@ end
 -- the game's classification numbers (creature cache) as Harvest's words (UnitClassification's)
 local CLASS = { [0] = "normal", [1] = "elite", [2] = "rareelite", [3] = "worldboss", [4] = "rare", [5] = "trivial", [6] = "minus" }
 
+local forward = {byMap=true,byQuest=true,services=true,professions=true,tokens=true,members=true,items=true}
+local empty = {master={},boss={},asks={},encounter={},item={},hidden={}}
+local function directory(index,required)
+	if type(index)~="table" then return nil,"missing index" end
+	for name in pairs(required) do
+		if type(index[name])~="table" then return nil,"missing index: "..name end
+	end
+	return index
+end
 -- Replacing any pack invalidates the indexes and decoded records together.
 function Cl.Generation()
 	local d, t, b = data(), dt(), baseline()
@@ -88,7 +97,17 @@ function Cl.Generation()
 			loot = {}, item = {}, head = {}, route = {}, mob = {}, lootQuest = {}, encounter = {}, roll = {}, instance = {},
 			turnIn = {}, creaturePay = {}, factionRep = {} }
 		for _,rows in pairs(Cl.cache) do setmetatable(rows,{__mode="v"}) end
-
+		local cache = Cl.cache
+		cache.reverse,cache.reverseError = directory(d and d.reverse,empty)
+		cache.localIndexes,cache.allIndexes = {},{}
+		for _,pack in ipairs({d or false,t or false,b or false}) do
+			local ix = pack and directory(pack.index,forward)
+			if ix then
+				cache.allIndexes[#cache.allIndexes+1] = ix
+				if pack==b then cache.reference = ix
+				else cache.localIndexes[#cache.localIndexes+1] = ix end
+			end
+		end
 	end
 	return Cl.cache
 end
@@ -130,12 +149,8 @@ end
 -- Only Forever observations contribute to the local catalogue. A
 -- reference posting is a discovery aid, never evidence of a visit.
 function Cl.Indexes(includeReferences)
-	local out = {}
-	for _,read in ipairs({data,dt,baseline}) do
-		local pack = read()
-		if pack and pack.index and (includeReferences or read~=baseline) then out[#out+1]=pack.index end
-	end
-	return out
+	local c = Cl.Generation()
+	return includeReferences and c.allIndexes or c.localIndexes
 end
 local kindsByLetter = {n="npc",o="object",q="quest",i="item"}
 function Cl.Postings(text,visit,pace)
@@ -186,6 +201,9 @@ function Cl.BaselineNpc(id)
 end
 function Cl.BaselineObject(id)
 	return cached("object", id, function(f) return entity({}, f, 2) end, baseline, "refObject")
+end
+function Cl.Baseline(e)
+	return (e.npc and Cl.BaselineNpc or Cl.BaselineObject)(e.npc or e.object)
 end
 function Cl.BaselineItem(id)
 	return cached("item", id, function(f)
@@ -511,7 +529,7 @@ function Cl.Routes(node)
 end
 
 function Cl.Master(node)
-	return Cl.Reverse().master[node]
+	return (Cl.Reverse() or empty).master[node]
 end
 
 -- Vendor and trainer prices in copper at each observed standing, with Bartering ranks apart.
@@ -759,72 +777,64 @@ function Cl.Instances()
 	return out
 end
 
--- One producer for the pack builder and the sliced rebuild of older packs.
-function Cl.BuildReverse(d, pace)
-	local index = {master={}, boss={}, asks={}, encounter={}, item={}, hidden={}}
-	local function append(t,k,v)
-		local a = t[k] or {}
-		t[k], a[#a+1] = a, v
-	end
-	for npc, n in pairs(d.flight or {}) do index.master[tonumber(n)] = npc; pace() end
-	for id, s in pairs(d.encounter or {}) do
-		for _,npc in ipairs(ids(fields(s)[5])) do append(index.boss,npc,id) end
-		pace()
-	end
-	for q,s in pairs(d.quest or {}) do
-		for r in (fields(s)[7] or ""):gmatch("[^;]+") do
-			local id,n = r:match("^item,(%d+),?(%d*)")
-			if id then append(index.asks,tonumber(id),{quest=q,amount=tonumber(n) or 1}) end
+-- tools/data/eglink_pack.py loads this decoder alone to produce the six directories.
+if not HarvestChecklist.Sources then
+	local function BuildReverse(d)
+		local index = {master={}, boss={}, asks={}, encounter={}, item={}, hidden={}}
+		local function append(t,k,v)
+			local a = t[k] or {}
+			t[k], a[#a+1] = a, v
 		end
-		pace()
-	end
-	for key,s in pairs(d.roll or {}) do
-		local id = tonumber(tostring(key):match("^encounter:(%d+)|"))
-		if id then append(index.encounter,id,key) end
-		for it in (fields(s)[2] or ""):gmatch("(%d+),%d+,%d+") do append(index.item,tonumber(it),key) end
-		pace()
-	end
-	for inst,s in pairs(d.instance or {}) do
-		local f = fields(s)
-		for i,side in ipairs({"offers","takes"}) do
-			for q,v in (f[i+2] or ""):gmatch("(%d+),(%d+)") do
-				local id = tonumber(q)
-				local h = index.hidden[id] or {offers={},takes={}}
-				index.hidden[id] = h
-				table.insert(h[side],{instance=inst,visits=tonumber(v)})
+		for npc, n in pairs(d.flight or {}) do index.master[tonumber(n)] = npc end
+		for id, s in pairs(d.encounter or {}) do
+			for _,npc in ipairs(ids(fields(s)[5])) do append(index.boss,npc,id) end
+		end
+		for q,s in pairs(d.quest or {}) do
+			for r in (fields(s)[7] or ""):gmatch("[^;]+") do
+				local id,n = r:match("^item,(%d+),?(%d*)")
+				if id then append(index.asks,tonumber(id),{quest=q,amount=tonumber(n) or 1}) end
 			end
 		end
-		pace()
+		for key,s in pairs(d.roll or {}) do
+			local id = tonumber(tostring(key):match("^encounter:(%d+)|"))
+			if id then append(index.encounter,id,key) end
+			for it in (fields(s)[2] or ""):gmatch("(%d+),%d+,%d+") do append(index.item,tonumber(it),key) end
+		end
+		for inst,s in pairs(d.instance or {}) do
+			local f = fields(s)
+			for i,side in ipairs({"offers","takes"}) do
+				for q,v in (f[i+2] or ""):gmatch("(%d+),(%d+)") do
+					local id = tonumber(q)
+					local h = index.hidden[id] or {offers={},takes={}}
+					index.hidden[id] = h
+					table.insert(h[side],{instance=inst,visits=tonumber(v)})
+				end
+			end
+		end
+		for _,t in ipairs({index.boss,index.encounter,index.item}) do
+			for _,a in pairs(t) do table.sort(a) end
+		end
+		local function byInstance(a,b) return a.instance < b.instance end
+		for _,h in pairs(index.hidden) do
+			table.sort(h.offers,byInstance)
+			table.sort(h.takes,byInstance)
+		end
+		for _,a in pairs(index.asks) do table.sort(a,function(x,y) return x.quest < y.quest end) end
+		return index
 	end
-	for _,t in ipairs({index.boss,index.encounter,index.item}) do
-		for _,a in pairs(t) do table.sort(a); pace() end
-	end
-	local function byInstance(a,b) return a.instance < b.instance end
-	for _,h in pairs(index.hidden) do
-		table.sort(h.offers,byInstance)
-		table.sort(h.takes,byInstance)
-		pace()
-	end
-	for _,a in pairs(index.asks) do table.sort(a,function(x,y) return x.quest < y.quest end); pace() end
-	return index
+	return {BuildReverse=BuildReverse}
 end
-local empty = Cl.BuildReverse({},function() end)
+
 function Cl.Reverse()
 	local c = Cl.Generation()
-	return Cl.eg and Cl.eg.reverse or c.reverse or empty
+	if not Cl.eg then return empty end
+	return c.reverse,c.reverseError
 end
-function Cl.IndexReverse(pace)
-	local c = Cl.Generation()
-	if Cl.eg and not Cl.eg.reverse and not c.reverse then
-		c.reverse = Cl.BuildReverse(Cl.eg,pace)
-		return true
-	end
-end
-function Cl.BossEncounters(id) return Cl.Reverse().boss[id] or {} end
-function Cl.QuestsAsking(id) return Cl.Reverse().asks[id] or {} end
-function Cl.EncounterRolls(id) return Cl.Reverse().encounter[id] or {} end
-function Cl.ItemRolls(id) return Cl.Reverse().item[id] or {} end
-function Cl.HiddenQuest(id) return Cl.Reverse().hidden[id] end
+function Cl.BossEncounters(id) return (Cl.Reverse() or empty).boss[id] or {} end
+function Cl.QuestsAsking(id) return (Cl.Reverse() or empty).asks[id] or {} end
+function Cl.EncounterRolls(id) return (Cl.Reverse() or empty).encounter[id] or {} end
+function Cl.ItemRolls(id) return (Cl.Reverse() or empty).item[id] or {} end
+function Cl.HiddenQuest(id) return (Cl.Reverse() or empty).hidden[id] end
 
 -- Quest turn-in payouts (EG Link's turn_ins quests/withLegacy) and cache reward factions:
 -- { obs = { { idx, legacy, side, race, level, xp, money, maxLevel, xpDisabled, diplomat, repFrom,

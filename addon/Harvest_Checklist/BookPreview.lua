@@ -146,23 +146,6 @@ local function chartLines(ent, f)
 	end
 	return out, r, priced
 end
--- Under Home's map, the zone's facts (the player's pick of three: the mock's): how much of it is
--- walked, with its bar, then what Home counted there (UI.model.homeFacts); values on one edge. The
--- walked share is of the cells with ground to walk, counted again only when the map's clear
--- cells change. map nil hides them.
-function C.WalkedShare(map)
-	local m = map and C.Map(map)
-	if not m then return nil end
-	local memo = UI.zoneWalked
-	if not (memo and memo.map == map and memo.stamp == C.ClearStamp(map)) then
-		local walked, off = 0, 0
-		for _ in pairs(C.Whole(map)) do walked = walked + 1 end
-		for _ in pairs(C.Off(map)) do off = off + 1 end
-		memo = { map = map, stamp = C.ClearStamp(map), share = walked / math.max(1, m.cols * m.rows - off) }
-		UI.zoneWalked = memo
-	end
-	return memo.share
-end
 local function zoneFactRows(map)
 	local rows = {}
 	local share = C.WalkedShare(map)
@@ -480,7 +463,7 @@ local function previewContents()
 		-- a place of no thing (where a quest's objective ticked): its spots, marked with the row's art
 		sub = { map = it.map, placed = it.placed, atlas = it.atlas, set = UI.items }
 	elseif linked or (it and it.e and it.map) then
-		sub = P.subject(it.e or Store.entryOf(target), it.map, it.placed, it.service)
+		sub = Store.read(Store.loading.W,P.subject,it.e or Store.entryOf(target), it.map, it.placed, it.service)
 		if not sub then
 			Map.noMap()
 			Preview.clear()
@@ -491,13 +474,13 @@ local function previewContents()
 		sub.set = UI.items
 		rowSubject = sub
 	elseif it and it.zone then
-		sub = habitat and P.subject(pageThing, it.zone) or { map = it.zone, whole = true }
+		sub = habitat and Store.read(Store.loading.W,P.subject,pageThing, it.zone) or { map = it.zone, whole = true }
 	elseif top.place.kind == "thing" then
-		sub = P.subject(pageThing)
+		sub = Store.read(Store.loading.W,P.subject,pageThing)
 		if not pageThing then
 			for _, x in ipairs(UI.items) do
 				if x.e and x.map then
-					local placed = x.placed or placeOf(x.e, x.map,"page")
+					local placed = x.placed or placeOf(x.e,x.map,Store.loading.W)
 					if B.Place(placed) then
 						sub = { e = x.e, map = x.map, placed = placed, set = UI.items }
 						break

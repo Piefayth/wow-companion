@@ -4,7 +4,7 @@ local B, T, R, Fmt = C.Book, C.Places, C.Game, C.BookFormat
 local FX, Store = C.BookIndex, C.BookStore
 local keyOf, itemName, questTitle, nameOf, zoneName = Fmt.keyOf, Fmt.itemName, Fmt.questTitle, Fmt.nameOf, Fmt.zoneName
 local player, join, whereWords, NO_ICON = Fmt.player, Fmt.join, Fmt.whereWords, Fmt.NO_ICON
-local function placeOf(e,map) return Store.placeOf(e,map,"page") end
+local placeOf = Store.placeOf
 local P = WC.Kept("HarvestChecklist/BookPlaces")
 C.BookPlaces = P
 
@@ -38,7 +38,7 @@ end
 
 function P.referencePoints(e)
 	local points = {}
-	local b = Store.baseline(e)
+	local b = C.Claims.Baseline(e)
 	for map,pts in pairs(b and b.points or {}) do
 		local p = placeOf(e,map)
 		if p and p.reference then points[map] = pts end
@@ -52,7 +52,7 @@ function P.referencePlace(map, pts, prefix)
 end
 function P.subject(e, map, placed, service)
 	if not e then return end
-	map = map or Fmt.lastMap(e)
+	map = map or Store.lastMap(e)
 	if not map then return end
 	local pending
 	if not placed then placed,pending = placeOf(e,map) end
@@ -61,13 +61,12 @@ end
 
 P.WHERE = "Where"
 -- a thing seen on map as a row (here: on the player's map, its place asked and the distance said);
--- base: its Fmt.thingBase when made ahead
-function P.thingRow(e, map, here, px, py, keySuffix, base, service, read)
-	base = base or Fmt.thingBase(e)
-	local item = { key = keyOf(e) .. (keySuffix or ""), e = e, name = base.name, dest = WC.Row.Place(P.thing(keyOf(e))), map = map,
+function P.thingRow(e, map, here, px, py, service)
+	local base = Fmt.thingBase(e)
+	local item = { key = keyOf(e), e = e, name = base.name, dest = WC.Row.Place(P.thing(keyOf(e))), map = map,
 		mark = base.mark, unseen = base.unseen, offered = base.offered, ready = base.ready, atlas = base.atlas, icon = base.icon }
 	if map then
-		local placed,pending = (read or placeOf)(e,map)
+		local placed,pending = placeOf(e,map)
 		placed = Store.forService(e,map,placed,service)
 		item.placed, item.pending = placed, pending
 		if here then
@@ -78,7 +77,7 @@ function P.thingRow(e, map, here, px, py, keySuffix, base, service, read)
 			item.right = pending and "finding" or (placed and "" or "spot ?")
 		end
 	else
-		item.map, item.right = Fmt.lastSeen(e)
+		item.map, item.right = Fmt.lastSeen(e,Store.bestLocation(e))
 	end
 	return item
 end
