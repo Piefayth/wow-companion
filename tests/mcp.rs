@@ -52,7 +52,7 @@ fn tools_are_discoverable_and_reject_invalid_arguments_without_a_launch() {
     let (mut child, mut request) = rpc(cmd);
     let list = request("tools/list", json!({}));
     let bytes = serde_json::to_vec(&list).unwrap().len();
-    assert!(bytes <= 32230, "tools/list bytes: actual {bytes}, limit 32230, delta {:+}", bytes as isize - 32230);
+    assert!(bytes <= 38_922, "tools/list bytes: actual {bytes}, limit 38922, delta {:+}", bytes as isize - 38_922);
     let tools = list["tools"].as_array().unwrap();
     assert_eq!(tools.len(), 17);
     let shot = tools.iter().find(|t| t["name"] == "take_screenshot").unwrap();
@@ -86,9 +86,9 @@ fn tools_are_discoverable_and_reject_invalid_arguments_without_a_launch() {
         if name == "panel_draft" {
             let size = serde_json::to_vec(schema).unwrap().len();
             assert!(
-                size <= 11_637,
-                "panel input bytes: actual {size}, limit 11637, delta {:+}",
-                size as isize - 11_637
+                size <= 18_229,
+                "panel input bytes: actual {size}, limit 18229, delta {:+}",
+                size as isize - 18_229
             );
         }
         fn check_refs(schema: &Value, v: &Value) {

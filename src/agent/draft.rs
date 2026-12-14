@@ -197,6 +197,27 @@ impl PanelStore {
         self.update(|_| Ok(page.unwrap_or(Value::Null)))
     }
 
+    pub(crate) fn patch(&self, headers: Map<String, Value>, ops: Vec<Value>) -> io::Result<u32> {
+        if ops.is_empty() {
+            return Err(io::Error::other("patch: expected at least one operation"));
+        }
+        self.update(|mut page| {
+            if page.is_null() { page = json!({}); }
+            if !page.is_object() { return Err(io::Error::other("expected a panel object")); }
+            for (key, value) in headers {
+                match key.as_str() {
+                    "title" | "lead" if value.is_string() => { page[key] = value; }
+                    _ => return Err(io::Error::other(format!("patch: invalid header field {key}"))),
+                }
+            }
+            for (index, op) in ops.into_iter().enumerate() {
+                apply_patch_op(&mut page, op, &format!("patch[{}]", index + 1))?;
+            }
+            panel::draft(&page)?;
+            Ok(page)
+        })
+    }
+
     /// If this slot's panel was updated since `since_rev`, return a Mail fallback
     /// message for turns ending while sound is off or combat holds the stream.
     pub(super) fn final_since(&self, since_rev: u32) -> Option<crate::message::Msg> {
@@ -207,6 +228,211 @@ impl PanelStore {
         let msg = panel::inbox(&page, "panel");
         (!msg.has("issues")).then_some(msg)
     }
+}
+
+fn check_keys(obj: &Map<String, Value>, allowed: &[&str], ctx: &str) -> io::Result<()> {
+    for (key, value) in obj {
+        if !value.is_null() && !allowed.contains(&key.as_str()) {
+            return Err(io::Error::other(format!("{ctx}: unrecognized field {key}")));
+        }
+    }
+    Ok(())
+}
+
+fn req_id<'a>(obj: &'a Map<String, Value>, key: &str, ctx: &str) -> io::Result<&'a str> {
+    match obj.get(key).and_then(Value::as_str) {
+        Some(s) if !s.trim().is_empty() => Ok(s),
+        _ => Err(io::Error::other(format!("{ctx}: missing or blank {key}"))),
+    }
+}
+
+fn opt_id<'a>(obj: &'a Map<String, Value>, key: &str, ctx: &str) -> io::Result<Option<&'a str>> {
+    match obj.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) if !s.trim().is_empty() => Ok(Some(s.as_str())),
+        _ => Err(io::Error::other(format!("{ctx}: {key} must be a non-empty string"))),
+    }
+}
+
+fn find_by_id(items: &[Value], id: &str) -> Option<usize> {
+    items.iter().position(|item| item.get("id").and_then(Value::as_str) == Some(id))
+}
+
+fn item_array_key(kind: &str) -> Option<&'static str> {
+    match kind {
+        "plan" => Some("steps"),
+        "list" => Some("entries"),
+        "facts" => Some("rows"),
+        "summary" => Some("items"),
+        "table" => Some("rows"),
+        "actions" => Some("buttons"),
+        _ => None,
+    }
+}
+
+fn target_sections<'a>(page: &'a mut Value, view_id: Option<&str>, create: bool, ctx: &str) -> io::Result<&'a mut Vec<Value>> {
+    if let Some(vid) = view_id {
+        let views = page.get_mut("views").and_then(Value::as_array_mut)
+            .ok_or_else(|| io::Error::other(format!("{ctx}: panel has no views (view_id {vid:?})")))?;
+        let pos = find_by_id(views, vid)
+            .ok_or_else(|| io::Error::other(format!("{ctx}: view {vid:?} not found")))?;
+        views[pos].get_mut("sections").and_then(Value::as_array_mut)
+            .ok_or_else(|| io::Error::other(format!("{ctx}: view {vid:?} has no sections")))
+    } else if page.get("views").is_some_and(|v| !v.is_null()) && page.get("sections").is_none() {
+        Err(io::Error::other(format!("{ctx}: panel uses views; specify view_id")))
+    } else if create {
+        panel::items(page, "sections")
+    } else {
+        page.get_mut("sections").and_then(Value::as_array_mut)
+            .ok_or_else(|| io::Error::other(format!("{ctx}: panel has no sections")))
+    }
+}
+
+fn apply_patch_op(page: &mut Value, mut op_val: Value, ctx: &str) -> io::Result<()> {
+    let Some(obj) = op_val.as_object_mut() else {
+        return Err(io::Error::other(format!("{ctx}: expected a patch operation object")));
+    };
+    let op = obj.get("op").and_then(Value::as_str)
+        .ok_or_else(|| io::Error::other(format!("{ctx}: missing op")))?
+        .to_owned();
+    match op.as_str() {
+        "upsert_section" => {
+            check_keys(obj, &["op", "section", "view_id", "before", "after"], ctx)?;
+            let view_id = opt_id(obj, "view_id", ctx)?.map(str::to_owned);
+            let before = opt_id(obj, "before", ctx)?.map(str::to_owned);
+            let after = opt_id(obj, "after", ctx)?.map(str::to_owned);
+            if before.is_some() && after.is_some() {
+                return Err(io::Error::other(format!("{ctx}: specify at most one of before or after")));
+            }
+            let section = obj.remove("section")
+                .filter(Value::is_object)
+                .ok_or_else(|| io::Error::other(format!("{ctx}: missing section object")))?;
+            let sec_id = req_id(section.as_object().unwrap(), "id", &format!("{ctx}.section"))?.to_owned();
+            let sections = target_sections(page, view_id.as_deref(), true, ctx)?;
+            let existing = find_by_id(sections, &sec_id);
+            if let (Some(pos), None, None) = (existing, &before, &after) {
+                sections[pos] = section;
+            } else {
+                if let Some(pos) = existing {
+                    sections.remove(pos);
+                }
+                if let Some(anchor) = before.as_deref() {
+                    if let Some(idx) = find_by_id(sections, anchor) {
+                        sections.insert(idx, section);
+                    } else {
+                        sections.push(section);
+                    }
+                } else if let Some(anchor) = after.as_deref() {
+                    if let Some(idx) = find_by_id(sections, anchor) {
+                        sections.insert(idx + 1, section);
+                    } else {
+                        sections.push(section);
+                    }
+                } else {
+                    sections.push(section);
+                }
+            }
+        }
+        "remove_section" => {
+            check_keys(obj, &["op", "id", "view_id"], ctx)?;
+            let id = req_id(obj, "id", ctx)?.to_owned();
+            let view_id = opt_id(obj, "view_id", ctx)?.map(str::to_owned);
+            let sections = target_sections(page, view_id.as_deref(), false, ctx)?;
+            sections.retain(|s| s.get("id").and_then(Value::as_str) != Some(id.as_str()));
+        }
+        "upsert_item" => {
+            check_keys(obj, &["op", "section_id", "item", "view_id"], ctx)?;
+            let section_id = req_id(obj, "section_id", ctx)?.to_owned();
+            let view_id = opt_id(obj, "view_id", ctx)?.map(str::to_owned);
+            let item = obj.remove("item")
+                .filter(Value::is_object)
+                .ok_or_else(|| io::Error::other(format!("{ctx}: missing item object")))?;
+            let item_id = req_id(item.as_object().unwrap(), "id", &format!("{ctx}.item"))?.to_owned();
+            let sections = target_sections(page, view_id.as_deref(), false, ctx)?;
+            let pos = find_by_id(sections, &section_id)
+                .ok_or_else(|| io::Error::other(format!("{ctx}: section {section_id:?} not found")))?;
+            let kind = sections[pos].get("kind").and_then(Value::as_str).unwrap_or("");
+            let array_key = item_array_key(kind)
+                .ok_or_else(|| io::Error::other(format!("{ctx}: section {section_id:?} (kind {kind:?}) does not hold keyed items")))?;
+            let items = sections[pos].get_mut(array_key).and_then(Value::as_array_mut)
+                .ok_or_else(|| io::Error::other(format!("{ctx}: section {section_id:?} missing {array_key}")))?;
+            if let Some(idx) = find_by_id(items, &item_id) {
+                items[idx] = item;
+            } else {
+                items.push(item);
+            }
+        }
+        "remove_item" => {
+            check_keys(obj, &["op", "section_id", "id", "view_id"], ctx)?;
+            let section_id = req_id(obj, "section_id", ctx)?.to_owned();
+            let id = req_id(obj, "id", ctx)?.to_owned();
+            let view_id = opt_id(obj, "view_id", ctx)?.map(str::to_owned);
+            let sections = target_sections(page, view_id.as_deref(), false, ctx)?;
+            let pos = find_by_id(sections, &section_id)
+                .ok_or_else(|| io::Error::other(format!("{ctx}: section {section_id:?} not found")))?;
+            let kind = sections[pos].get("kind").and_then(Value::as_str).unwrap_or("");
+            let array_key = item_array_key(kind)
+                .ok_or_else(|| io::Error::other(format!("{ctx}: section {section_id:?} (kind {kind:?}) does not hold keyed items")))?;
+            let items = sections[pos].get_mut(array_key).and_then(Value::as_array_mut)
+                .ok_or_else(|| io::Error::other(format!("{ctx}: section {section_id:?} missing {array_key}")))?;
+            items.retain(|it| it.get("id").and_then(Value::as_str) != Some(id.as_str()));
+        }
+        "upsert_view" => {
+            check_keys(obj, &["op", "view"], ctx)?;
+            let view = obj.remove("view")
+                .filter(Value::is_object)
+                .ok_or_else(|| io::Error::other(format!("{ctx}: missing view object")))?;
+            let view_id = req_id(view.as_object().unwrap(), "id", &format!("{ctx}.view"))?.to_owned();
+            if page.get("sections").is_some_and(|v| !v.is_null()) && page.get("views").is_none() {
+                return Err(io::Error::other(format!("{ctx}: panel uses sections, not views")));
+            }
+            let views = panel::items(page, "views")?;
+            if let Some(pos) = find_by_id(views, &view_id) {
+                views[pos] = view;
+            } else {
+                views.push(view);
+            }
+        }
+        "remove_view" => {
+            check_keys(obj, &["op", "id"], ctx)?;
+            let id = req_id(obj, "id", ctx)?.to_owned();
+            let views = page.get_mut("views").and_then(Value::as_array_mut)
+                .ok_or_else(|| io::Error::other(format!("{ctx}: panel has no views")))?;
+            views.retain(|v| v.get("id").and_then(Value::as_str) != Some(id.as_str()));
+        }
+        "widget_data" => {
+            check_keys(obj, &["op", "id", "data", "merge", "view_id"], ctx)?;
+            let id = req_id(obj, "id", ctx)?.to_owned();
+            let view_id = opt_id(obj, "view_id", ctx)?.map(str::to_owned);
+            let merge = match obj.get("merge") {
+                None | Some(Value::Null) => false,
+                Some(Value::Bool(b)) => *b,
+                Some(_) => return Err(io::Error::other(format!("{ctx}: merge must be boolean"))),
+            };
+            let Value::Object(new_data) = obj.remove("data").unwrap_or(Value::Null) else {
+                return Err(io::Error::other(format!("{ctx}: missing data object")));
+            };
+            let sections = target_sections(page, view_id.as_deref(), false, ctx)?;
+            let pos = find_by_id(sections, &id)
+                .ok_or_else(|| io::Error::other(format!("{ctx}: section {id:?} not found")))?;
+            if sections[pos].get("kind").and_then(Value::as_str) != Some("widget") {
+                return Err(io::Error::other(format!("{ctx}: section {id:?} is not a widget")));
+            }
+            if merge {
+                if let Some(existing) = sections[pos].get_mut("data").and_then(Value::as_object_mut) {
+                    for (k, v) in new_data {
+                        existing.insert(k, v);
+                    }
+                } else {
+                    sections[pos]["data"] = Value::Object(new_data);
+                }
+            } else {
+                sections[pos]["data"] = Value::Object(new_data);
+            }
+        }
+        other => return Err(io::Error::other(format!("{ctx}: unknown op {other:?}"))),
+    }
+    Ok(())
 }
 
 /// Read all slot panels on disk whose revision exceeds `seen[conv]`.
@@ -419,4 +645,139 @@ fn atomic_appends_and_launch_boundaries() {
     assert_eq!(get(), Some((8, String::new())));
     put(b"fresh", true).unwrap();
     assert_eq!(get(), Some((9, "fresh".into())));
+}
+
+#[test]
+fn panel_store_patch_supports_all_keyed_ops_and_rejects_invalid_mutations() {
+    let dir = &crate::stream::fixtures().0;
+    let store = PanelStore::in_dir(dir, "r1");
+    let hdr = |title: &str, lead: &str| {
+        let mut m = Map::new();
+        m.insert("title".into(), json!(title));
+        m.insert("lead".into(), json!(lead));
+        m
+    };
+
+    // Patching an empty/non-existent panel with a destructive op fails cleanly
+    assert!(store.patch(Map::new(), vec![json!({"op":"remove_section","id":"missing"})]).is_err());
+    assert!(store.patch(Map::new(), vec![]).is_err());
+
+    // Seed initial panel via upsert_section + headers on an empty store
+    store.patch(hdr("Run", "Starting"), vec![
+        json!({"op":"upsert_section","section":{"kind":"text","id":"intro","body":"Step 0"}}),
+        json!({"op":"upsert_section","section":{"kind":"plan","id":"plan","steps":[
+            {"id":"s1","label":"Gather","state":"running","progress":{"n":1,"total":4}},
+            {"id":"s2","label":"Craft","state":"queued"}
+        ]}}),
+        json!({"op":"upsert_section","section":{"kind":"list","id":"items","entries":[
+            {"id":"e1","text":"Ore","right":"10g"}
+        ]}}),
+        json!({"op":"upsert_section","section":{"kind":"facts","id":"facts","rows":[
+            {"kind":"text","id":"f1","label":"Zone","value":"Tanaris"}
+        ]}}),
+        json!({"op":"upsert_section","section":{"kind":"summary","id":"sum","items":[
+            {"id":"k1","label":"Gold","value":"500g"}
+        ]}}),
+        json!({"op":"upsert_section","section":{"kind":"table","id":"tbl","columns":[{"title":"Name"}],"rows":[
+            {"id":"r1","cells":["Alpha"]}
+        ]}}),
+        json!({"op":"upsert_section","section":{"kind":"actions","id":"act","buttons":[
+            {"id":"b1","label":"Go","to":"item:10620"}
+        ]}}),
+        json!({"op":"upsert_section","section":{"kind":"widget","id":"w1","name":"ah_ticker","data":{"count":1,"stale":false}}}),
+    ]).unwrap();
+
+    // upsert_section before/after + in-place update + all 6 section kinds for upsert_item / remove_item + widget_data merge/replace
+    store.patch(hdr("Run", "Updated"), vec![
+        // Insert banner before "intro"
+        json!({"op":"upsert_section","before":"intro","section":{"kind":"text","id":"banner","body":"Live","tone":"gold"}}),
+        // Insert footer after "intro"
+        json!({"op":"upsert_section","after":"intro","section":{"kind":"text","id":"after_intro","body":"Mid"}}),
+        // Update "intro" in place
+        json!({"op":"upsert_section","section":{"kind":"text","id":"intro","body":"Step 1","tone":"good"}}),
+        // Remove "after_intro"
+        json!({"op":"remove_section","id":"after_intro"}),
+        // upsert_item across all 6 item-bearing kinds
+        json!({"op":"upsert_item","section_id":"plan","item":{"id":"s1","label":"Gather","state":"done","progress":{"n":4,"total":4}}}),
+        json!({"op":"remove_item","section_id":"plan","id":"s2"}),
+        json!({"op":"upsert_item","section_id":"items","item":{"id":"e2","text":"Bars","right":"25g"}}),
+        json!({"op":"upsert_item","section_id":"facts","item":{"id":"f2","kind":"ratio","label":"Done","n":4,"total":4,"bar":true}}),
+        json!({"op":"upsert_item","section_id":"sum","item":{"id":"k1","label":"Gold","value":"620g","tone":"good"}}),
+        json!({"op":"upsert_item","section_id":"tbl","item":{"id":"r2","cells":["Beta"]}}),
+        json!({"op":"upsert_item","section_id":"act","item":{"id":"b2","label":"Ping","macro":"/wave"}}),
+        // widget_data shallow merge preserves `stale` and updates `count`
+        json!({"op":"widget_data","id":"w1","merge":true,"data":{"count":5,"rate":1.5}}),
+    ]).unwrap();
+
+    let (_, page) = store.latest().unwrap();
+    let sections = page["sections"].as_array().unwrap();
+    assert_eq!(page["title"], "Run");
+    assert_eq!(page["lead"], "Updated");
+    assert_eq!(sections[0]["id"], "banner");
+    assert_eq!(sections[1]["id"], "intro");
+    assert_eq!(sections[1]["body"], "Step 1");
+    assert!(!sections.iter().any(|s| s["id"] == "after_intro"));
+    assert_eq!(sections.iter().find(|s| s["id"] == "plan").unwrap()["steps"].as_array().unwrap().len(), 1);
+    assert_eq!(sections.iter().find(|s| s["id"] == "items").unwrap()["entries"].as_array().unwrap().len(), 2);
+    assert_eq!(sections.iter().find(|s| s["id"] == "facts").unwrap()["rows"].as_array().unwrap().len(), 2);
+    assert_eq!(sections.iter().find(|s| s["id"] == "sum").unwrap()["items"][0]["value"], "620g");
+    assert_eq!(sections.iter().find(|s| s["id"] == "tbl").unwrap()["rows"].as_array().unwrap().len(), 2);
+    assert_eq!(sections.iter().find(|s| s["id"] == "act").unwrap()["buttons"].as_array().unwrap().len(), 2);
+    assert_eq!(sections.iter().find(|s| s["id"] == "w1").unwrap()["data"], json!({"count":5,"stale":false,"rate":1.5}));
+
+    // widget_data replace drops old keys
+    store.patch(Map::new(), vec![
+        json!({"op":"widget_data","id":"w1","data":{"only":42}}),
+    ]).unwrap();
+    let (_, page) = store.latest().unwrap();
+    assert_eq!(
+        page["sections"].as_array().unwrap().iter().find(|s| s["id"] == "w1").unwrap()["data"],
+        json!({"only":42})
+    );
+    // Wire round-trip check
+    let encoded = panel::draft(&page).unwrap();
+    assert_eq!(panel::decode_wire(&encoded).unwrap(), page);
+
+    // Multi-view panel: upsert_view, remove_view, and view_id-targeted section/item/widget ops
+    store.replace(Some(json!({
+        "title": "Views",
+        "views": [
+            {"id":"v1","label":"One","sections":[{"kind":"widget","id":"vw","name":"ticker","data":{"n":1}}]},
+            {"id":"v2","label":"Two","to":"item:10620"}
+        ]
+    }))).unwrap();
+    store.patch(Map::new(), vec![
+        json!({"op":"upsert_section","view_id":"v1","section":{"kind":"text","id":"vt","body":"Inside v1"}}),
+        json!({"op":"widget_data","view_id":"v1","id":"vw","merge":true,"data":{"extra":"ok"}}),
+        json!({"op":"upsert_view","view":{"id":"v3","label":"Three","lead":"Added","to":"item:12363"}}),
+        json!({"op":"remove_view","id":"v2"}),
+    ]).unwrap();
+    let (_, vpage) = store.latest().unwrap();
+    let views = vpage["views"].as_array().unwrap();
+    assert_eq!(views.len(), 2);
+    assert_eq!(views[0]["id"], "v1");
+    assert_eq!(views[0]["sections"][0]["data"], json!({"n":1,"extra":"ok"}));
+    assert_eq!(views[0]["sections"][1]["id"], "vt");
+    assert_eq!(views[1]["id"], "v3");
+    assert_eq!(panel::decode_wire(&panel::draft(&vpage).unwrap()).unwrap(), vpage);
+
+    // Error cases leave the stored snapshot unchanged
+    let rev_before = store.revision();
+    for bad in [
+        vec![json!({"op":"bogus"})],
+        vec![json!({"op":"upsert_section","view_id":"v1","section":{"kind":"text","body":"No id"}})],
+        vec![json!({"op":"remove_section","view_id":"v1"})],
+        vec![json!({"op":"upsert_item","view_id":"v1","section_id":"vt","item":{"id":"x"}})],
+        vec![json!({"op":"widget_data","view_id":"v1","id":"vt","data":{"a":1}})],
+        vec![json!({"op":"widget_data","view_id":"v1","id":"vw","data":{"BadKey":1}})],
+        vec![json!({"op":"upsert_view","view":{"label":"No id","to":"item:1"}})],
+        vec![json!({"op":"remove_view","id":"v1"}), json!({"op":"remove_view","id":"v3"})],
+    ] {
+        assert!(store.patch(Map::new(), bad).is_err());
+    }
+    assert_eq!(store.revision(), rev_before);
+
+    // Cleared panel rejects patch that leaves an invalid page
+    store.replace(None).unwrap();
+    assert!(store.patch(Map::new(), vec![json!({"op":"remove_view","id":"v1"})]).is_err());
 }

@@ -19,7 +19,17 @@ pub(crate) enum Value {
     Float(f64),
     Bool(bool),
     List(Vec<Value>),
+    Map(Vec<(String, Value)>),
     Msg(Msg),
+}
+
+fn lua_keyword(key: &str) -> bool {
+    matches!(
+        key,
+        "and" | "break" | "do" | "else" | "elseif" | "end" | "false" | "for" | "function"
+            | "if" | "in" | "local" | "nil" | "not" | "or" | "repeat" | "return" | "then"
+            | "true" | "until" | "while"
+    )
 }
 
 impl Value {
@@ -38,6 +48,23 @@ impl Value {
             Value::List(items) => {
                 let inner: Vec<String> = items.iter().map(Value::lua).collect();
                 if inner.is_empty() { "{ }".to_string() } else { format!("{{ {} }}", inner.join(", ")) }
+            }
+            Value::Map(entries) => {
+                if entries.is_empty() {
+                    "{ }".to_string()
+                } else {
+                    let inner: Vec<String> = entries
+                        .iter()
+                        .map(|(k, v)| {
+                            if lua_keyword(k) {
+                                format!("[{}] = {}", lua_string(k), v.lua())
+                            } else {
+                                format!("{k} = {}", v.lua())
+                            }
+                        })
+                        .collect();
+                    format!("{{ {} }}", inner.join(", "))
+                }
             }
             Value::Msg(msg) => msg.lua(),
         }

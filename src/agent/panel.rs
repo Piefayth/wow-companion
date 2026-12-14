@@ -17,7 +17,12 @@ fn list(items: Value) -> Value {
 
 fn tagged(kinds: &[&str], mut props: Value, required: &[&str]) -> Value {
     props["kind"] = json!({"type":"string","enum":kinds});
-    props["label"] = json!({"type":"string"});
+    if props.get("label").is_none() {
+        props["label"] = json!({"type":"string"});
+    }
+    if props.get("id").is_none() {
+        props["id"] = reference("id");
+    }
     let mut keys = vec!["kind"];
     keys.extend_from_slice(required);
     object(props, &keys)
@@ -28,13 +33,21 @@ pub(crate) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
     let i = json!({"type":"integer"});
     let n = json!({"type":"number"});
     let b = json!({"type":"boolean"});
-    let strings = list(s.clone());
+    let positive = json!({"type":"integer","minimum":1});
+    let positive_num = json!({"type":"number","exclusiveMinimum":0});
+    let nonblank = json!({"type":"string","minLength":1});
+    let id = reference("id");
+    let tone = reference("tone");
+    let state = reference("state");
+    let of = reference("of");
+    let part = reference("part");
+    let metric = reference("metric");
+    let weight = reference("prominence");
+    let strings = list(nonblank.clone());
     let sections = json!({"type":"array","minItems":1,"items":reference("section")});
     let views = json!({"type":"array","minItems":1,"items":reference("view")});
-    let positive = json!({"type":"integer","minimum":1});
-    let nonblank = json!({"type":"string","minLength":1});
-    // what a value means, a compare's metric (PanelBuild's COMPARE_COL)
-    let metric = json!({"type":"string","enum":["price","vendor","bags","ilvl","level","kills","windows","place","distance"]});
+    let ident = json!({"type":"string","minLength":1,"pattern":"^[a-z][a-z0-9_]*$"});
+    let widget_data = json!({"type":"object","description":"Keys ^[a-z][a-z0-9_]*$, no nulls, max depth 16"});
     let mut kinds = Vec::new();
     let mut section = |kind: &str, mut props: Value, required: &[&str]| {
         for key in required {
@@ -44,7 +57,7 @@ pub(crate) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
         }
         kinds.push(tagged(&[kind], props, required));
     };
-    section("page", json!({"to":nonblank,"part":s}), &["to"]);
+    section("page", json!({"to":nonblank,"part":part}), &["to"]);
     section(
         "map",
         json!({"map":i,"route":b,"marks":list(reference("mark")),"areas":list(reference("area"))}),
@@ -52,29 +65,60 @@ pub(crate) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
     );
     section("inventory", json!({"item":positive}), &["item"]);
     section("chart", json!({"item":positive,"span":s,"line":i,"house":s}), &["item"]);
-    // a section's rows' weight in the panel's hierarchy: `lead` (the answer's own things, heavier) or
-    // `aside` (what it points to, lighter); none, the ordinary weight
-    let weight = json!({"type":"string","enum":["lead","aside"]});
     section("list", json!({"entries":list(reference("entry")),"weight":weight}), &["entries"]);
     section("compare", json!({"items":strings,"current":strings,"metrics":list(metric.clone()),"weights":reference("weights"),"weight":weight}), &["items"]);
     section("plan", json!({"steps":list(reference("stop"))}), &["steps"]);
     section("live", json!({"values":list(reference("value"))}), &["values"]);
     section("actions", json!({"buttons":list(reference("button"))}), &["buttons"]);
     section("facts", json!({"rows":list(reference("fact")),"weight":weight}), &["rows"]);
+    section("text", json!({"body":nonblank,"tone":tone}), &["body"]);
+    section(
+        "summary",
+        json!({"items":list(object(json!({
+            "id":id,"label":nonblank,"value":nonblank,"sub":s,
+            "role":{"type":"string","enum":["lead","normal"]},
+            "tone":tone,"sample":s
+        }), &["label","value"]))}),
+        &["items"],
+    );
+    section(
+        "table",
+        json!({
+            "columns":list(object(json!({
+                "title":nonblank,
+                "align":{"type":"string","enum":["left","right"]},
+                "dim":b
+            }), &["title"])),
+            "rows":list(object(json!({
+                "id":id,"label":s,"cells":list(s.clone()),"tone":tone,"to":nonblank,"page":reference("page")
+            }), &["cells"]))
+        }),
+        &["columns","rows"],
+    );
+    section("widget", json!({"name":ident,"data":widget_data,"fallback":s}), &["name"]);
     let buttons: Vec<_> = ["macro", "guide", "pin", "to"].into_iter().map(|key| {
-        let mut props = json!({"label":nonblank,"detail":s,"cost":b,"times":i,"open_tab":b});
+        let mut props = json!({"id":id,"label":nonblank,"detail":s,"cost":b,"times":i,"open_tab":b});
         props[key] = if matches!(key, "guide" | "pin") { reference("place") } else { nonblank.clone() };
         object(props, &[key, "label"])
     }).collect();
     json!({
+        "id":{"type":"string","minLength":1,"description":"Stable key for live patching"},
+        "tone":{"type":"string","enum":["normal","dim","gold","good","bad"]},
+        "state":{"type":"string","enum":["queued","running","done","blocked","failed"]},
+        "of":{"type":"string","description":"Optional WoW entity address such as npc:9019 to attach this fact to that row; omit for plain key-value rows"},
+        "part":{"type":"string","description":"Optional sub-tab on the target page (e.g. Vendors, Drops)"},
+        // a section's rows' weight in the panel's hierarchy: `lead` (heavier) or `aside` (lighter)
+        "prominence":{"type":"string","enum":["lead","aside"],"description":"Row prominence: lead (heavier) or aside (lighter)"},
+        // what a value means, a compare's metric (PanelBuild's COMPARE_COL)
+        "metric":{"type":"string","enum":["price","vendor","bags","ilvl","level","kills","windows","place","distance"]},
         "page":{"anyOf":[
             object(json!({"sections":sections,"title":s,"lead":s}), &["sections"]),
             object(json!({"views":views,"title":s,"lead":s}), &["views"]),
-            object(json!({"to":nonblank,"part":s,"title":s,"lead":s}), &["to"])
+            object(json!({"to":nonblank,"part":part,"title":s,"lead":s}), &["to"])
         ]},
         "view":{"anyOf":[
-            object(json!({"label":nonblank,"sections":sections}), &["sections","label"]),
-            object(json!({"label":nonblank,"to":nonblank,"part":s}), &["to","label"])
+            object(json!({"id":id,"label":nonblank,"lead":s,"sections":sections}), &["sections","label"]),
+            object(json!({"id":id,"label":nonblank,"lead":s,"to":nonblank,"part":part}), &["to","label"])
         ]},
         "section":{"anyOf":kinds},
         "place":{"anyOf":[
@@ -84,12 +128,18 @@ pub(crate) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
         "mark":object(json!({"to":s,"x":n,"y":n,"label":s,"note":s}),&[]),
         "area":object(json!({"x":n,"y":n,"radius":n,"x0":n,"y0":n,"x1":n,"y1":n,"tone":s}),&[]),
         "entry":{"anyOf":[
-            object(json!({"to":nonblank,"label":s,"note":s,"detail":s}), &["to"]),
-            object(json!({"page":reference("page"),"label":s,"note":s,"detail":s}), &["page"]),
-            object(json!({"map":positive,"x":n,"y":n,"label":s,"note":s}), &["map","x","y"]),
-            object(json!({"macro":nonblank,"label":nonblank,"cost":b,"note":s}), &["macro","label"])
+            object(json!({"id":id,"to":nonblank,"label":s,"note":s,"detail":s,"right":s,"state":state,"tone":tone}), &["to"]),
+            object(json!({"id":id,"page":reference("page"),"label":s,"note":s,"detail":s,"right":s,"state":state,"tone":tone}), &["page"]),
+            object(json!({"id":id,"map":positive,"x":n,"y":n,"label":s,"note":s,"right":s,"state":state,"tone":tone}), &["map","x","y"]),
+            object(json!({"id":id,"macro":nonblank,"label":nonblank,"cost":b,"note":s,"right":s,"state":state,"tone":tone}), &["macro","label"]),
+            object(json!({"id":id,"text":nonblank,"detail":s,"note":s,"right":s,"state":state,"tone":tone}), &["text"])
         ]},
-        "stop":object(json!({"to":s,"need":i,"map":i,"x":n,"y":n,"label":s,"note":s,"macro":s,"cost":b}),&[]),
+        "stop":object(json!({
+            "id":id,"to":s,"need":i,"map":i,"x":n,"y":n,"label":s,"note":s,"body":s,
+            "macro":s,"cost":b,"state":state,
+            "progress":object(json!({"n":n,"total":positive_num}), &["n","total"]),
+            "page":reference("page")
+        }),&[]),
         "value":{"anyOf":[
             tagged(&["quest","spell_cd","item_cd","aura","reputation","equipped","errand"],json!({"id":positive}),&["id"]),
             tagged(&["bag_count","bank_count","currency"],json!({"id":positive,"need":positive}),&["id"]),
@@ -103,16 +153,18 @@ pub(crate) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
             tagged(&["countdown"],json!({"target":{"type":"integer","minimum":1,"description":"Absolute Unix time in seconds"}}),&["target"])
         ]},
         "button":{"anyOf":buttons},
-        // a fact is a thing (its own door and icon) or a typed value the panel formats: never words; a
+        // a fact is a thing (its own door and icon) or a typed value the panel formats; a
         // value's `of` names the thing it is of (an address), so its values join that thing's row; its
         // `metric` (a compare's: what the value means) lets the row state each meaning once
         "fact":{"anyOf":[
-            object(json!({"kind":{"type":"string","enum":["thing"]},"to":nonblank}),&["kind","to"]),
-            tagged(&["count","percent"],json!({"n":n,"of":s,"metric":metric}),&["label","n"]),
-            tagged(&["money"],json!({"copper":i,"of":s,"metric":metric}),&["label","copper"]),
-            tagged(&["date"],json!({"at":i,"of":s}),&["label","at"]),
-            tagged(&["change"],json!({"before":n,"after":n,"money":b,"of":s}),&["label","before","after"]),
-            tagged(&["none"],json!({"of":s,"metric":metric}),&["label"])
+            object(json!({"kind":{"type":"string","enum":["thing"]},"id":id,"to":nonblank}),&["kind","to"]),
+            tagged(&["count","percent"],json!({"n":n,"of":of,"metric":metric}),&["label","n"]),
+            tagged(&["money"],json!({"copper":i,"of":of,"metric":metric}),&["label","copper"]),
+            tagged(&["date"],json!({"at":i,"of":of}),&["label","at"]),
+            tagged(&["change"],json!({"before":n,"after":n,"money":b,"of":of}),&["label","before","after"]),
+            tagged(&["none"],json!({"of":of,"metric":metric}),&["label"]),
+            tagged(&["text"],json!({"label":nonblank,"value":s,"tone":tone,"of":of}),&["label","value"]),
+            tagged(&["ratio"],json!({"label":nonblank,"n":n,"total":positive_num,"bar":b,"tone":tone,"of":of}),&["label","n","total"])
         ]},
         "weights":object(json!({"source":{"type":"string","enum":["addon","profile","reasoning"]},"addon":s,"stats":{"type":"array","minItems":1,"items":reference("weight")}}),&["source","stats"]),
         "weight":object(json!({"stat":s,"weight":n}),&["stat","weight"])
@@ -121,18 +173,119 @@ pub(crate) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
 
 type Result<T> = std::result::Result<T, String>;
 
-// Panel edits can target any conversation and change just a header. The merged page must match one complete branch.
+fn patch_op_schema() -> Value {
+    let id = reference("id");
+    json!({"anyOf":[
+        object(json!({
+            "op":{"type":"string","enum":["upsert_section"]},
+            "section":reference("section"),
+            "view_id":id,
+            "before":id,
+            "after":id
+        }), &["op","section"]),
+        object(json!({
+            "op":{"type":"string","enum":["remove_section"]},
+            "id":id,
+            "view_id":id
+        }), &["op","id"]),
+        object(json!({
+            "op":{"type":"string","enum":["upsert_item"]},
+            "section_id":id,
+            "item":{"type":"object"},
+            "view_id":id
+        }), &["op","section_id","item"]),
+        object(json!({
+            "op":{"type":"string","enum":["remove_item"]},
+            "section_id":id,
+            "id":id,
+            "view_id":id
+        }), &["op","section_id","id"]),
+        object(json!({
+            "op":{"type":"string","enum":["upsert_view"]},
+            "view":reference("view")
+        }), &["op","view"]),
+        object(json!({
+            "op":{"type":"string","enum":["remove_view"]},
+            "id":id
+        }), &["op","id"]),
+        object(json!({
+            "op":{"type":"string","enum":["widget_data"]},
+            "id":id,
+            "data":{"type":"object"},
+            "merge":{"type":"boolean"},
+            "view_id":id
+        }), &["op","id","data"])
+    ]})
+}
+
+// Panel edits can target any conversation and change just a header or apply keyed patch ops.
+// The merged page must match one complete branch.
 pub(crate) fn edit_schema() -> Value {
     let mut edit = object(json!({
         "conversation":{"type":"string","minLength":1},
         "replace":{"type":"boolean"},
-        "clear":{"type":"boolean"}
+        "clear":{"type":"boolean"},
+        "patch":{
+            "type":"array",
+            "minItems":1,
+            "items":reference("patch_op"),
+            "description":"Keyed live updates (upsert/remove sections, items, views, or widget_data)"
+        }
     }), &[]);
     for branch in DEFINITIONS["page"]["anyOf"].as_array().unwrap() {
         edit["properties"].as_object_mut().unwrap().extend(branch["properties"].as_object().unwrap().clone());
     }
-    edit["$defs"] = DEFINITIONS.clone();
+    let mut defs = DEFINITIONS.clone();
+    defs["patch_op"] = patch_op_schema();
+    edit["$defs"] = defs;
     edit
+}
+
+pub(crate) fn valid_key(s: &str) -> bool {
+    let mut bytes = s.bytes();
+    let Some(first) = bytes.next() else { return false };
+    first.is_ascii_lowercase()
+        && s.len() <= u8::MAX as usize
+        && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+fn read_data(v: &Value, path: &str, depth: usize) -> Result<Lua> {
+    if depth > 16 {
+        return Err(format!("{path}: widget data nesting exceeds 16"));
+    }
+    match v {
+        Value::Null => Err(format!("{path}: null is not allowed in widget data")),
+        Value::Bool(b) => Ok(Lua::Bool(*b)),
+        Value::String(s) => Ok(Lua::Text(s.clone())),
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Ok(Lua::Int(i.into()))
+            } else if let Some(u) = n.as_u64() {
+                Ok(Lua::Int(u.into()))
+            } else if let Some(f) = n.as_f64().filter(|f| f.is_finite()) {
+                Ok(Lua::Float(f))
+            } else {
+                Err(format!("{path}: expected finite number"))
+            }
+        }
+        Value::Array(arr) => {
+            let mut out = Vec::with_capacity(arr.len());
+            for (index, item) in arr.iter().enumerate() {
+                out.push(read_data(item, &format!("{path}[{}]", index + 1), depth + 1)?);
+            }
+            Ok(Lua::List(out))
+        }
+        Value::Object(map) => {
+            let mut entries = Vec::with_capacity(map.len());
+            for (key, value) in map {
+                if !valid_key(key) {
+                    return Err(format!("{path}.{key}: key must match ^[a-z][a-z0-9_]*$"));
+                }
+                entries.push((key.clone(), read_data(value, &format!("{path}.{key}"), depth + 1)?));
+            }
+            Ok(Lua::Map(entries))
+        }
+    }
 }
 
 // Tags select a family. Where it has multiple shapes, their required fields
@@ -194,14 +347,26 @@ fn read(v: &Value, shape: &'static Value, path: &str, issues: &mut Vec<String>) 
     if shape["minimum"].as_i64().is_some_and(|min| v.as_i64().is_some_and(|n| n < min)) {
         return Err(format!("{path}: below minimum {}", shape["minimum"]));
     }
+    if shape["exclusiveMinimum"].as_f64().is_some_and(|min| v.as_f64().is_some_and(|n| !(n > min))) {
+        return Err(format!("{path}: must be greater than {}", shape["exclusiveMinimum"]));
+    }
     if shape["minLength"] == 1 && v.as_str().is_some_and(|s| s.trim().is_empty()) {
         return Err(format!("{path}: blank"));
+    }
+    if shape["pattern"] == "^[a-z][a-z0-9_]*$" && v.as_str().is_some_and(|s| !valid_key(s)) {
+        return Err(format!("{path}: must match ^[a-z][a-z0-9_]*$"));
     }
     let field = match ty {
         "string" => v.as_str().map(|s| Lua::Text(s.to_owned())),
         "boolean" => v.as_bool().map(Lua::Bool),
         "integer" => v.as_i64().map(|x| Lua::Int(x.into())),
         "number" => v.as_f64().map(Lua::Float),
+        "object" if shape.get("properties").is_none() => {
+            if !v.is_object() {
+                return Err(format!("{path}: expected object"));
+            }
+            Some(read_data(v, path, 0)?)
+        }
         "object" => Some(Lua::Msg(fields(Msg::table(), v, shape, path, issues)?)),
         "array" => {
             let arr = v.as_array().ok_or_else(|| format!("{path}: expected a list"))?;
@@ -209,15 +374,18 @@ fn read(v: &Value, shape: &'static Value, path: &str, issues: &mut Vec<String>) 
                 return Err(format!("{path}: expected at least one entry"));
             }
             // an entry that cannot be read is dropped with its indexed issue; its siblings stay
+            let item_type = shape["items"]["type"].as_str().or_else(|| {
+                shape["items"]["$ref"]
+                    .as_str()
+                    .and_then(|r| r.strip_prefix("#/$defs/"))
+                    .and_then(|name| DEFINITIONS[name]["type"].as_str())
+            });
             let mut out = Vec::new();
             for (index, item) in arr.iter().enumerate() {
-                if shape["items"]["type"] == "string" && item.as_str().is_some_and(|s| s.trim().is_empty()) {
-                    return Err(format!("{path}[{}]: blank", index + 1));
-                }
                 match read(item, &shape["items"], &format!("{path}[{}]", index + 1), issues) {
                     Ok(item) => out.push(item),
-                    // A comparison is positional. Dropping one cell would compare the wrong pair.
-                    Err(e) if shape["items"]["type"] == "string" => return Err(e),
+                    // Positional/enum string lists (compare items/current/metrics, table cells) cannot drop one entry.
+                    Err(e) if item_type == Some("string") => return Err(e),
                     Err(e) => issues.push(e),
                 }
             }
@@ -271,6 +439,15 @@ fn encode(v: &Lua, out: &mut Vec<u8>, depth: usize) -> io::Result<()> {
             out.push(4);
             length(out, items.len());
             for item in items { encode(item, out, depth+1)? }
+        }
+        Lua::Map(entries) => {
+            out.push(5);
+            length(out, entries.len());
+            for (key, value) in entries {
+                out.push(key.len() as u8);
+                out.extend(key.as_bytes());
+                encode(value, out, depth+1)?;
+            }
         }
         Lua::Msg(msg) => {
             out.push(5);
@@ -347,4 +524,182 @@ fn malformed_controls_never_reach_history() {
     for field in ["buttons[1]", "buttons[2]", "buttons[3]", "sections[2]", "sections[3]", "sections[4]", "sections[5]", "sections[6]"] {
         assert!(msg.contains(field), "{msg}");
     }
+}
+
+#[cfg(test)]
+pub(crate) fn decode_wire(bytes: &[u8]) -> Result<Value> {
+    fn take<'a>(bytes: &'a [u8], pos: &mut usize, n: usize) -> Result<&'a [u8]> {
+        if *pos + n > bytes.len() { return Err("unexpected EOF".into()) }
+        let slice = &bytes[*pos..*pos + n];
+        *pos += n;
+        Ok(slice)
+    }
+    fn u16_be(bytes: &[u8], pos: &mut usize) -> Result<usize> {
+        let s = take(bytes, pos, 2)?;
+        Ok(u16::from_be_bytes([s[0], s[1]]) as usize)
+    }
+    fn read_val(bytes: &[u8], pos: &mut usize, depth: usize) -> Result<Value> {
+        if depth > 32 { return Err("depth > 32".into()) }
+        let tag = take(bytes, pos, 1)?[0];
+        if tag <= 1 { return Ok(Value::Bool(tag == 1)) }
+        let n = u16_be(bytes, pos)?;
+        match tag {
+            2 => {
+                let s = std::str::from_utf8(take(bytes, pos, n)?).map_err(|e| e.to_string())?;
+                Ok(Value::String(s.to_owned()))
+            }
+            3 => {
+                let s = std::str::from_utf8(take(bytes, pos, n)?).map_err(|e| e.to_string())?;
+                let num: f64 = s.parse().map_err(|e: std::num::ParseFloatError| e.to_string())?;
+                if !num.is_finite() { return Err("non-finite number".into()) }
+                if let Ok(i) = s.parse::<i64>() {
+                    Ok(json!(i))
+                } else {
+                    Ok(json!(num))
+                }
+            }
+            4 => {
+                let mut out = Vec::with_capacity(n);
+                for _ in 0..n { out.push(read_val(bytes, pos, depth + 1)?); }
+                Ok(Value::Array(out))
+            }
+            5 => {
+                let mut map = serde_json::Map::new();
+                for _ in 0..n {
+                    let klen = take(bytes, pos, 1)?[0] as usize;
+                    let key = std::str::from_utf8(take(bytes, pos, klen)?).map_err(|e| e.to_string())?.to_owned();
+                    if !valid_key(&key) { return Err(format!("invalid wire key {key:?}")) }
+                    if map.contains_key(&key) { return Err(format!("duplicate wire key {key:?}")) }
+                    let val = read_val(bytes, pos, depth + 1)?;
+                    map.insert(key, val);
+                }
+                Ok(Value::Object(map))
+            }
+            _ => Err(format!("unknown wire tag {tag}")),
+        }
+    }
+    let mut pos = 0;
+    let spec = read_val(bytes, &mut pos, 0)?;
+    if pos != bytes.len() { return Err("trailing bytes".into()) }
+    let obj = spec.as_object().ok_or("root must be table")?;
+    if !obj.contains_key("to") && !obj.contains_key("sections") && !obj.contains_key("views") {
+        return Err("root missing to/sections/views".into());
+    }
+    Ok(spec)
+}
+
+#[test]
+fn v2_sections_facts_plan_list_and_views_round_trip_on_wire() {
+    let page = json!({
+        "title": "Market Desk",
+        "lead": "Live snapshot",
+        "views": [
+            {
+                "id": "overview",
+                "label": "Overview",
+                "lead": "Current scan summary",
+                "sections": [
+                    {"kind":"text","id":"intro","label":"Note","body":"Spread looks healthy.","tone":"good"},
+                    {"kind":"summary","id":"kpi","label":"Totals","items":[
+                        {"id":"gold","label":"Idle Gold","value":"1,420g","sub":"+85g today","role":"lead","tone":"gold","sample":"99,999g"},
+                        {"id":"stock","label":"Posted","value":"42","role":"normal","tone":"dim"}
+                    ]},
+                    {"kind":"table","id":"lots","label":"Top Lots","columns":[
+                        {"title":"Item","align":"left"},
+                        {"title":"Price","align":"right","dim":false},
+                        {"title":"Note","align":"left","dim":true}
+                    ],"rows":[
+                        {"id":"r1","label":"Ore","cells":["Thorium Ore","14g",""],"tone":"good","to":"item:10620"},
+                        {"id":"r2","cells":["Arcane Crystal","48g","Thin"],"tone":"gold","page":{"to":"item:12363"}}
+                    ]},
+                    {"kind":"widget","id":"spark","label":"Ticker","name":"ah_ticker_2","data":{
+                        "active": true,
+                        "count": 12,
+                        "ratio": 0.75,
+                        "tags": ["ore", "bar"],
+                        "nested": {"min_c": 100, "end": 200}
+                    },"fallback":"Ticker unavailable"},
+                    {"kind":"facts","id":"f1","rows":[
+                        {"kind":"thing","id":"t1","to":"npc:9019"},
+                        {"kind":"text","id":"ft1","label":"Status","value":"Ready","tone":"good"},
+                        {"kind":"text","id":"ft2","label":"Empty","value":"","of":"npc:9019"},
+                        {"kind":"ratio","id":"fr1","label":"Stock","n":12,"total":20,"bar":true,"tone":"gold","of":"npc:9019"}
+                    ]},
+                    {"kind":"plan","id":"p1","steps":[
+                        {"id":"s1","label":"Buy ore","state":"running","progress":{"n":3,"total":10},"body":"Watch undercuts","page":{"to":"item:10620"}},
+                        {"id":"s2","label":"Smelt","state":"queued","note":"At forge"}
+                    ]},
+                    {"kind":"list","id":"l1","entries":[
+                        {"id":"e1","text":"Plain read-only line","detail":"Subtext","note":"Note","right":"45g","state":"done","tone":"good"},
+                        {"id":"e2","to":"item:10620","right":"14g","state":"running","tone":"gold"},
+                        {"id":"e3","page":{"to":"item:12363"},"right":"48g","state":"blocked","tone":"dim"},
+                        {"id":"e4","map":1454,"x":50.5,"y":62.25,"right":"120 yd","state":"queued","tone":"normal"},
+                        {"id":"e5","macro":"/cast Smelting","label":"Smelt","right":"Ready","state":"failed","tone":"bad"}
+                    ]}
+                ]
+            },
+            {"id":"ref","label":"Ref","lead":"Compendium page","to":"item:10620","part":"Vendors"}
+        ]
+    });
+    let bytes = draft(&page).unwrap();
+    let decoded = decode_wire(&bytes).unwrap();
+    assert_eq!(decoded, page);
+
+    // Mail.lua path must quote Lua keywords like `end` inside widget.data
+    let lua = inbox(&page, "panel").lua();
+    assert!(lua.contains(r#"["end"] = 200"#), "{lua}");
+    assert!(!inbox(&page, "panel").has("issues"));
+}
+
+#[test]
+fn v2_validation_rejects_invalid_widget_data_ratios_and_ambiguous_entries() {
+    let bad_pages = [
+        // widget name must match ^[a-z][a-z0-9_]*$
+        json!({"sections":[{"kind":"widget","name":"BadName"}]}),
+        json!({"sections":[{"kind":"widget","name":"1bad"}]}),
+        json!({"sections":[{"kind":"widget","name":"a-b"}]}),
+        json!({"sections":[{"kind":"widget","name":" "}]}),
+        // widget data keys must match ^[a-z][a-z0-9_]*$
+        json!({"sections":[{"kind":"widget","name":"ok","data":{"BadKey":1}}]}),
+        json!({"sections":[{"kind":"widget","name":"ok","data":{"a-b":1}}]}),
+        json!({"sections":[{"kind":"widget","name":"ok","data":{"nested":{"1x":true}}}]}),
+        // widget data forbids nulls
+        json!({"sections":[{"kind":"widget","name":"ok","data":{"a":null}}]}),
+        json!({"sections":[{"kind":"widget","name":"ok","data":{"a":[1,null]}}]}),
+        // text blank body or invalid tone
+        json!({"sections":[{"kind":"text","body":"   "}]}),
+        json!({"sections":[{"kind":"text","body":"Hi","tone":"loud"}]}),
+        // summary empty items or blank label/value or bad role
+        json!({"sections":[{"kind":"summary","items":[]}]}),
+        json!({"sections":[{"kind":"summary","items":[{"label":" ","value":"1"}]}]}),
+        json!({"sections":[{"kind":"summary","items":[{"label":"A","value":"1","role":"huge"}]}]}),
+        // table empty columns/rows or non-string cell
+        json!({"sections":[{"kind":"table","columns":[],"rows":[{"cells":["a"]}]}]}),
+        json!({"sections":[{"kind":"table","columns":[{"title":"A"}],"rows":[]}]}),
+        json!({"sections":[{"kind":"table","columns":[{"title":"A"}],"rows":[{"cells":[123]}]}]}),
+        // fact ratio total must be > 0, label nonblank
+        json!({"sections":[{"kind":"facts","rows":[{"kind":"ratio","label":"R","n":1,"total":0}]}]}),
+        json!({"sections":[{"kind":"facts","rows":[{"kind":"ratio","label":"R","n":1,"total":-5}]}]}),
+        json!({"sections":[{"kind":"facts","rows":[{"kind":"text","label":" ","value":"v"}]}]}),
+        // plan stop progress total > 0 and valid state
+        json!({"sections":[{"kind":"plan","steps":[{"label":"S","progress":{"n":0,"total":0}}]}]}),
+        json!({"sections":[{"kind":"plan","steps":[{"label":"S","state":"stuck"}]}]}),
+        // list plain text entry conflicts with to/page/map/macro and rejects blank
+        json!({"sections":[{"kind":"list","entries":[{"text":"   "}]}]}),
+        json!({"sections":[{"kind":"list","entries":[{"text":"Row","to":"item:1"}]}]}),
+        json!({"sections":[{"kind":"list","entries":[{"text":"Row","page":{"to":"item:1"}}]}]}),
+    ];
+    for page in bad_pages {
+        assert!(draft(&page).is_err(), "expected error for {page}");
+    }
+
+    // Depth limit on widget.data: 16 nested levels ok, 17 rejected
+    let mut ok_data = json!(1);
+    for _ in 0..16 { ok_data = json!({"a": ok_data}); }
+    assert!(draft(&json!({"sections":[{"kind":"widget","name":"ok","data":ok_data}]})).is_ok());
+
+    let mut deep_data = json!(1);
+    for _ in 0..17 { deep_data = json!({"a": deep_data}); }
+    let err = draft(&json!({"sections":[{"kind":"widget","name":"ok","data":deep_data}]})).unwrap_err();
+    assert!(err.to_string().contains("16"), "{err}");
 }

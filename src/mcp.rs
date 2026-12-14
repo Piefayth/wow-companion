@@ -44,7 +44,7 @@ pub(crate) fn tool(server: &str, name: &str) -> Option<Tool> {
 fn definition(&(name, tool): &(&str, Tool)) -> Value {
     let kind = || json!({"type":"string","enum":compendium::KINDS});
     let (description, schema) = match tool {
-        Tool::Draft(draft::Panel) => ("Update a live panel (optional conversation). Pass to, sections or views; replace:true switches, clear:true closes.", panel::edit_schema()),
+        Tool::Draft(draft::Panel) => ("Update a live panel (optional conversation). Pass to, sections (text, summary, table, widget, facts, plan, list, actions, map, chart, live, compare, page), views, or keyed patch ops; replace:true switches, clear:true closes.", panel::edit_schema()),
         Tool::Draft(draft::Chat) => ("Preview Markdown in Chat (16 KiB total). Supply text to replace, append:true with text to extend, or clear:true alone.",
             json!({"type":"object","additionalProperties":false,"properties":{
                 "text":{"type":"string"},"append":{"type":"boolean"},"clear":{"type":"boolean"}
@@ -152,11 +152,21 @@ fn edit(kind: draft::Kind, mut args: Map<String, Value>) -> io::Result<Call> {
         }
         draft::Panel => {
             let replace = flag(&mut args, "replace")?;
-            if !clear && args.is_empty() { return Err(io::Error::other("supply panel fields")) }
+            let patch = match args.remove("patch") {
+                None => None,
+                Some(Value::Array(ops)) if !ops.is_empty() => Some(ops),
+                Some(Value::Array(_)) => return Err(io::Error::other("patch: expected at least one operation")),
+                Some(_) => return Err(io::Error::other("patch: expected an array of operations")),
+            };
+            if replace && patch.is_some() {
+                return Err(io::Error::other("cannot combine patch with replace:true"));
+            }
+            if !clear && patch.is_none() && args.is_empty() { return Err(io::Error::other("supply panel fields")) }
             for (key, value) in &args {
                 match key.as_str() {
-                    "title" | "lead" | "to" | "part" if value.is_string() => (),
-                    "sections" | "views" if value.is_array() => (),
+                    "title" | "lead" if value.is_string() => (),
+                    "to" | "part" if patch.is_none() && value.is_string() => (),
+                    "sections" | "views" if patch.is_none() && value.is_array() => (),
                     _ => return Err(io::Error::other(format!("Invalid panel field {key}"))),
                 }
             }
@@ -171,7 +181,13 @@ fn edit(kind: draft::Kind, mut args: Map<String, Value>) -> io::Result<Call> {
                     store.replace(None)?;
                     return Ok("Panel cleared".into())
                 }
-                if replace { store.replace(Some(Value::Object(args)))? } else { store.add(args)? };
+                if let Some(ops) = patch {
+                    store.patch(args, ops)?;
+                } else if replace {
+                    store.replace(Some(Value::Object(args)))?;
+                } else {
+                    store.add(args)?;
+                }
                 Ok("Panel updated".into())
             }))
         }
@@ -223,7 +239,7 @@ fn reply(line: &str, dev: bool) -> Option<Value> {
             let instructions = if dev {
                 "Developer engineering tools for this checkout (dev_impact, dev_triage, dev_verify, dev_preview, dev_load, dev_taint_audit, dev_harvest_archive)."
             } else {
-                "panel_draft updates any conversation's live in-game panel anytime (optional conversation key/name, even when idle; replace:true switches layout; clear:true closes). Sections: facts (rows: count|percent|money|date|change|none|thing), plan (steps with label/note), list (entries), actions (buttons), map, chart, live, compare, page. chat_draft streams Markdown for the active turn only."
+                "panel_draft updates any conversation's live in-game panel anytime (optional conversation key/name, even when idle; replace:true switches layout; clear:true closes; patch applies keyed upsert/remove/widget_data ops in place). Sections: text, summary, table, widget, facts (rows: text|ratio|count|percent|money|date|change|none|thing), plan (steps with state/progress/body/page), list (entries including plain text rows), actions (buttons), map, chart, live, compare, page. chat_draft streams Markdown for the active turn only."
             };
             json!({"protocolVersion":version,"capabilities":{"tools":{}},
                 "serverInfo":{"name":server,"version":env!("CARGO_PKG_VERSION")},
@@ -312,11 +328,29 @@ fn tools_expose_the_panel_grammar_without_a_target() {
         assert!(schema["properties"].get("slot").is_none());
     }
     let schema = &tools[0]["inputSchema"];
-    assert_eq!(schema["$defs"], *panel::DEFINITIONS);
+    for (name, def) in panel::DEFINITIONS.as_object().unwrap() {
+        assert_eq!(&schema["$defs"][name], def);
+    }
+    assert!(schema["$defs"]["patch_op"]["anyOf"].as_array().unwrap().len() == 7);
     assert_eq!(schema["properties"]["conversation"]["type"], "string");
     assert_eq!(schema["properties"]["sections"]["items"]["$ref"], "#/$defs/section");
     assert_eq!(schema["properties"]["views"]["items"]["$ref"], "#/$defs/view");
+    assert_eq!(schema["properties"]["patch"]["items"]["$ref"], "#/$defs/patch_op");
     assert_eq!(tools[1]["inputSchema"]["properties"]["text"]["type"], "string");
+}
+
+#[test]
+fn panel_draft_patch_rejects_conflicting_flags_and_accepts_valid_ops() {
+    let tool = Tool::Draft(draft::Panel);
+    let op = json!([{"op":"upsert_section","section":{"kind":"text","id":"s1","body":"Hi"}}]);
+    assert!(tool.prepare(json!({"patch":op,"title":"Desk","lead":"Live"})).is_ok());
+    assert!(tool.prepare(json!({"patch":op})).is_ok());
+    assert!(tool.prepare(json!({"patch":op,"clear":true})).is_err());
+    assert!(tool.prepare(json!({"patch":op,"replace":true})).is_err());
+    assert!(tool.prepare(json!({"patch":[]})).is_err());
+    assert!(tool.prepare(json!({"patch":"bad"})).is_err());
+    assert!(tool.prepare(json!({"patch":op,"sections":[]})).is_err());
+    assert!(tool.prepare(json!({"patch":op,"to":"item:1"})).is_err());
 }
 
 #[test]
