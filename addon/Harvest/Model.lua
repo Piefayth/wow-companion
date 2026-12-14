@@ -20,16 +20,11 @@
 -- skinnable only once nothing is left on it). Opening one already called empty or
 -- tagged says lootable again: the last line of a k is its result.
 --
--- A loot window's source is recorded once per life and kind of window; a stack of
--- containers shares one GUID, so an opening is told by how many are left, and a gathering's
--- strikes of one node by their casts (each its own successful cast, its cast GUID: a vein gives
--- several). A window again of the same is counted, not recorded (M.Window returns how many).
+-- A creature window is unique per life and kind. A gathering cast
+-- identifies a strike, and each item opening has its own window.
 --
--- A kill is ours when PARTY_KILL names the player or the pet as its killer (M.Kill). A corpse
--- whose loot window opens for us (a creature's, no cast: "kill") that no kill of ours names was
--- killed by someone else whose kill gives us its loot (a group's member, a blow not ours): it is a
--- kill too, made at the loot (late), as DropTables makes it (the Fable audit's 12), its time the
--- loot's.
+-- Only PARTY_KILL identifies our kills. A world corpse may belong to
+-- someone else or predate this recording epoch. Its loot can stand alone.
 local M = {}
 Harvest.Model = M
 
@@ -59,7 +54,7 @@ function M.new(store, emit)
 	store.lives = store.lives or {}
 	store.k = store.k or 0
 	for _, l in pairs(store.lives) do l.asked = true end
-	return { store = store, emit = emit, pend = {} }
+	return { store = store, emit = emit, pend = {}, seen = {} }
 end
 
 local function settle(m, l, result, by)
@@ -87,10 +82,9 @@ end
 function M.Kill(m, guid, now, rec)
 	local l = life(m, guid, now)
 	if l and l.k then return nil end
-	local store = m.store
-	store.k = store.k + 1
-	store.lives[guid] = { t = now, k = store.k, npc = rec.npc, solo = rec.group == 0 }
-	rec.kind, rec.k = "kill", store.k
+	m.store.k = m.store.k + (m.store.k < 0 and -1 or 1)
+	rec.kind, rec.k = "kill", m.store.k
+	m.store.lives[guid] = { t = now, k = rec.k, npc = rec.npc, solo = rec.group == 0 }
 	m.emit(rec)
 	return rec.k
 end
@@ -110,11 +104,9 @@ local function nothing(m, l, group, by)
 	end
 end
 
--- The game's answer to whether a kill's corpse holds loot for us (nil: no answer). A "no" for a
--- corpse asked before while an empty window waits (M.EmptyWindow) is that corpse's change.
+-- Whether a kill's corpse holds loot for us. Nil leaves the question open.
 function M.Verdict(m, guid, has, group)
 	local l = m.store.lives[guid]
-	if m.empty and has == false and m.empty.before[guid] then m.empty.flipped[guid] = true end
 	if not l or not l.k or l.asked or has == nil then return end
 	l.asked = true
 	if l.result then return end
@@ -138,20 +130,24 @@ function M.Expire(m, now)
 	for _, guid in ipairs(old) do over(m, guid, "expire") end
 end
 
--- A loot window read: one rec per source, each with window (its kind), src ("npc",
--- "object", "item", nil when its GUID names none of them), id, what it gave, its place, and
--- three fields that stay here: guid, left (how many of a container are left) and cast (the cast
--- GUID of the gathering that opened it). Returns how many sources were windows again of the same.
+-- Commit variants together with their accepted source. Item windows are
+-- already distinct openings, even if a stack has returned to an earlier size.
 function M.Window(m, now, group, recs)
 	m.payee = nil -- the coin that follows is this window's
 	local again = 0
 	for _, rec in ipairs(recs) do
-		local guid, left, cast = rec.guid, rec.left, rec.cast
-		rec.guid, rec.left, rec.cast = nil, nil, nil
+		local guid, cast, variants = rec.guid, rec.cast, rec.variants
+		rec.guid, rec.cast, rec.variants = nil, nil, nil
 		rec.kind = "loot"
-		if rec.window == "fish" or not rec.src then
-			-- a bobber is one cast's; a source with no name cannot be told from the next
+		local function emit()
 			m.emit(rec)
+			for _, v in ipairs(variants or {}) do
+				v.kind, v.window, v.src, v.id = "variant", rec.window, rec.src, rec.id
+				m.emit(v)
+			end
+		end
+		if rec.window == "fish" or rec.src == "item" or not rec.src then
+			emit()
 		else
 			local l = life(m, guid, now)
 			if not l then
@@ -159,17 +155,11 @@ function M.Window(m, now, group, recs)
 				m.store.lives[guid] = l
 			end
 			l.w = l.w or {}
-			local key = rec.src == "item" and "open" .. left or rec.src == "object" and cast and rec.window .. cast or rec.window
+			local key = rec.src == "object" and cast and rec.window .. cast or rec.window
 			if l.w[key] then
 				again = again + 1
 			else
 				l.w[key] = true
-				if rec.src == "npc" and rec.window == "kill" and not l.k then
-					local store = m.store
-					store.k = store.k + 1
-					l.k, l.npc, l.solo = store.k, rec.id, group == 0
-					m.emit({ kind = "kill", k = l.k, npc = rec.id, group = group, map = rec.map, x = rec.x, y = rec.y, late = true })
-				end
 				if rec.src == "npc" and l.k then
 					rec.k = l.k
 					if rec.window == "kill" then
@@ -178,57 +168,11 @@ function M.Window(m, now, group, recs)
 						nothing(m, l, group, "skin")
 					end
 				end
-				m.emit(rec)
+				emit()
 			end
 		end
 	end
 	return again
-end
-
--- An empty loot window no cast opened (a corpse opened, or a chest) has no source: the game lists
--- sources by slot, and it has none. Its corpse is told by the game's own answer changing: the
--- corpses called lootable that no kill window of ours opened are asked as it opens (ask(guid):
--- CanLootUnit's hasLoot, nil for no answer), and again as it closes (M.Shut), a UNIT_LOOT "no" in
--- between counting too (M.Verdict). The one corpse that held loot for us and holds none once the
--- window shut was the window's: a kill window that gave nothing (2026-12-04 audit's 2: 11 of 28
--- skinned kills had been called lootable and never opened, their empty windows unnamed, so drop
--- rates were over the windows that gave something). rec is the window's "empty" record.
-local function unopened(m)
-	local out = {}
-	for guid, l in pairs(m.store.lives) do
-		if l.k and l.result == "lootable" and not (l.w and l.w.kill) then out[#out + 1] = guid end
-	end
-	return out
-end
-
-function M.EmptyWindow(m, rec, ask)
-	local before = {}
-	for _, guid in ipairs(unopened(m)) do before[guid] = ask(guid) end
-	m.empty = { rec = rec, before = before, flipped = {} }
-end
-
--- The empty window shut: its corpse, when exactly one changed, recorded as its kill window with
--- nothing in it (M.Window: it counts in the creature's windows); else the empty line as it was.
--- When wait is true (at LOOT_CLOSED) and no corpse has flipped yet, keep m.empty alive so a
--- UNIT_LOOT(guid, false) arriving shortly after LOOT_CLOSED (measured ~75 ms later) can still tie
--- it, and return "wait". Returns "tied", "none", "several", "wait", or nil when none waited.
-function M.Shut(m, now, group, ask, wait)
-	local e = m.empty
-	if not e then return nil end
-	local hit, n = nil, 0
-	for guid, had in pairs(e.before) do
-		if had and m.store.lives[guid] and (e.flipped[guid] or ask(guid) == false) then hit, n = guid, n + 1 end
-	end
-	if n == 0 and wait then return "wait" end
-	m.empty = nil
-	if n ~= 1 then
-		m.emit(e.rec)
-		return n == 0 and "none" or "several"
-	end
-	local r = e.rec
-	M.Window(m, now, group, { { guid = hit, window = "kill", src = "npc", id = m.store.lives[hit].npc, group = group,
-		map = r.map, x = r.x, y = r.y, copper = 0, items = {}, currencies = {} } })
-	return "tied"
 end
 
 -- Containers opened with no loot window to read (2026-11-26, measured on Coin
@@ -346,29 +290,27 @@ function M.Height(readings)
 	-- Equal-height anchors give identical ranges at both mirrored heights.
 	if not distinct then return nil end
 	local function fit(z)
-		local sum, slope
 		for _ = 1, 30 do
-			local g, s = 0, 0
-			sum, slope = 0, 0
+			local sum, slope, gradient = 0, 0, 0
 			for i, r in ipairs(readings) do
 				local dz = z - r.az
 				local range = math.sqrt(h2[i] + dz * dz)
 				local miss, j = range - r.d, range > 0 and dz / range or 0
-				sum, slope, g, s = sum + miss * miss, slope + j * j, g + j * miss, s + j * j
+				sum, slope, gradient = sum + miss * miss, slope + j * j, gradient + j * miss
 			end
-			if s == 0 then break end
-			local step = g / s
+			if slope == 0 then break end
+			local step = gradient / slope
+			if math.abs(step) < 1e-4 then return z, sum, slope end
 			z = z - step
-			if math.abs(step) < 1e-4 then break end
 		end
-		return z, sum, slope
+		return nil, math.huge
 	end
 	local r = readings[near]
 	local up = math.sqrt(math.max(0, r.d * r.d - h2[near]))
 	local z, sum, slope = fit(r.az + up)
 	local z2, sum2, slope2 = fit(r.az - up)
 	if sum2 < sum then z, sum, slope = z2, sum2, slope2 end
-	if slope == 0 then return nil end
+	if not z then return nil end
 	return z, math.sqrt(sum / (n - 1) / slope)
 end
 
@@ -744,6 +686,7 @@ function M.TravelSpell(s, t, spell) s.spell, s.spellAt = spell, t end
 
 function M.TravelLoading(s, t, on)
 	if on then
+		M.TravelEnd(s, t)
 		s.loadAt = s.loadAt or t
 	elseif s.loadAt then
 		s.load, s.loadAt = (s.load or 0) + t - s.loadAt, nil
@@ -781,16 +724,16 @@ function M.TravelSample(s, p)
 		s.up, s.from = nil, nil
 	end
 	local dt = p.t - last.t
-	local moved = p.inst == last.inst and p.wx and last.wx and math.sqrt((p.wx - last.wx) ^ 2 + (p.wy - last.wy) ^ 2) or nil
+	local moved = p.inst and p.inst == last.inst and p.wx and p.wy and last.wx and last.wy and math.sqrt((p.wx - last.wx) ^ 2 + (p.wy - last.wy) ^ 2) or nil
 	local other = p.inst ~= nil and last.inst ~= nil and p.inst ~= last.inst
 	local loaded = s.load
 	s.load = nil
 	local jumped = other or (moved ~= nil and moved > 0 and (loaded ~= nil or dt > 0 and moved / dt > M.JUMP))
-	if jumped and not p.taxi and not last.taxi then
+	if jumped and p.taxi == false and last.taxi == false then
 		s.emit({ kind = "jump", spell = s.spell, ago = s.spellAt and round(p.t - s.spellAt, 100), load = round(loaded, 100),
 			from = last.map, fx = last.x, fy = last.y, map = p.map, x = p.x, y = p.y })
 	end
-	local fast = not jumped and p.taxi == false and moved ~= nil and dt > 0 and moved / dt > M.CARRIED
+	local fast = not jumped and last.taxi == false and p.taxi == false and moved ~= nil and dt > 0 and moved / dt > M.CARRIED
 	local carried = fast and p.speed == 0
 	local unexplained = fast and p.speed ~= nil and moved / dt > p.speed + M.CARRIED
 	if carried then

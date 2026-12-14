@@ -16,7 +16,7 @@
 local H = Harvest
 
 local function write(window, unit, rows, hid)
-	local src, id = H.Parse(H.Read("offer.guid", UnitGUID(unit)))
+	local src, id = H.Source(unit, "offer")
 	if not src then return end
 	table.sort(rows, function(a, b)
 		if a.state ~= b.state then return a.state < b.state end
@@ -30,20 +30,28 @@ end
 -- the window gives them beside an offered quest (gossip and greeting only)
 local function add(rows, quest, state, trivial, frequency, repeatable)
 	quest = H.Read("offer.quest", quest)
-	if not quest then return 1 end
+	if not quest or not state then return 1 end
 	rows[#rows + 1] = { quest = quest, state = state, trivial = H.Read("offer.trivial", trivial),
 		frequency = H.Read("offer.frequency", frequency), repeatable = H.Read("offer.repeatable", repeatable) }
 	return 0
 end
 
+local function activeState(answer)
+	local complete = H.Read("offer.complete", answer)
+	if complete ~= nil then return complete and "ready" or "active" end
+end
+
 local gossiping -- the gossip window is open
 local function gossip()
 	local rows, hid = {}, 0
-	for _, q in ipairs(C_GossipInfo.GetAvailableQuests() or {}) do
+	local available = H.Read("offer.available", C_GossipInfo.GetAvailableQuests())
+	local active = H.Read("offer.active", C_GossipInfo.GetActiveQuests())
+	if not available or not active then return end
+	for _, q in ipairs(available) do
 		hid = hid + add(rows, q.questID, "offer", q.isTrivial, q.frequency, q.repeatable)
 	end
-	for _, q in ipairs(C_GossipInfo.GetActiveQuests() or {}) do
-		hid = hid + add(rows, q.questID, H.Read("offer.complete", q.isComplete) and "ready" or "active")
+	for _, q in ipairs(active) do
+		hid = hid + add(rows, q.questID, activeState(q.isComplete))
 	end
 	write("gossip", "npc", rows, hid)
 end
@@ -63,7 +71,7 @@ H.Events("Offers", {
 		if not (active and available) then return end
 		local rows, hid = {}, 0
 		for i = 1, active do
-			hid = hid + add(rows, GetActiveQuestID(i), H.Read("offer.complete", (select(2, GetActiveTitle(i)))) and "ready" or "active")
+			hid = hid + add(rows, GetActiveQuestID(i), activeState(select(2, GetActiveTitle(i))))
 		end
 		for i = 1, available do
 			local trivial, frequency, repeatable, _, quest = GetAvailableQuestInfo(i)
@@ -79,7 +87,7 @@ H.Events("Offers", {
 	-- window does (the game opens it straight away when that quest is all it has for them)
 	QUEST_PROGRESS = function()
 		local rows = {}
-		write("progress", "questnpc", rows, add(rows, GetQuestID(), H.Read("offer.complete", IsQuestCompletable()) and "ready" or "active"))
+		write("progress", "questnpc", rows, add(rows, GetQuestID(), activeState(IsQuestCompletable())))
 	end,
 	QUEST_COMPLETE = function()
 		local rows = {}

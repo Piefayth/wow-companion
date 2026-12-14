@@ -24,6 +24,7 @@ import argparse
 from collections import defaultdict
 from datetime import datetime, timezone
 import json
+from hashlib import sha256
 from pathlib import Path
 import re
 import sys
@@ -165,14 +166,20 @@ def catalog(table, item_effects):
     return dict(spells=spells, items=items, itemsOf=items_of, talents=talents, talentsOf=talents_of)
 
 
+def positive_id(key):
+    if not isinstance(key, str) or not re.fullmatch("[1-9][0-9]*", key) or int(key) >= 2**53:
+        raise ValueError("expected a canonical positive integer ID")
+    return int(key)
+
+
 def observations(state):
     by_npc, casters = {}, defaultdict(list)
     for npc_text, creature in state["creatures"].items():
-        npc = int(npc_text)
+        npc = positive_id(npc_text)
         for spell, (_, start, cast, aura) in creature["spells"].items():
-            sid = int(spell)
+            sid = positive_id(spell)
             counts = [start, cast, aura]
-            if any(type(n) is not int or n < 0 for n in counts) or min(npc, sid) <= 0:
+            if any(type(n) is not int or n < 0 for n in counts):
                 raise ValueError("invalid creature/spell ID or event count")
             if total := sum(counts):
                 by_npc.setdefault(npc, {})[sid] = counts
@@ -192,7 +199,7 @@ def spell_rows(records, keys):
     return "local f\n" + "".join(f"f={meta}\n" + "".join(rows) for meta, rows in groups.items())
 
 
-def write_pack(out, indexes, built, build=None):
+def write_pack(out, indexes, built, build=None, source_hash=None):
     """Publish complete immutable Lua chunks by replacing their TOC last."""
     own = build is None
     addon = "Compendium_SpellsLocal" if own else "Compendium_Spells"
@@ -200,6 +207,8 @@ def write_pack(out, indexes, built, build=None):
     title = "Observed creature spells" if own else "Forever spells, auras and talents"
     fields = dict(schema=1, formatVersion=1, built=built,
                   provenance="combat log" if own else "Forever client tables and item effects")
+    if source_hash:
+        fields["sourceSha256"] = source_hash
     if build:
         fields["build"] = build
         flags = [r["kinds"] for r in indexes["spells"].values()]
@@ -228,15 +237,20 @@ def main():
         cmd.add_argument("--out", type=Path, required=True)
     local.add_argument("--combatlog", type=Path, default=Path(combatlog.STATE))
     args = parser.parse_args()
-    build = None
+    build = source_hash = None
     if args.command == "build-shipped":
         import gamedata
         import itemdb
         gamedata.BUILD = build = gamedata.bake_build()
         indexes = catalog(gamedata.table, itemdb.effects())
     else:
-        indexes = observations(json.loads(args.combatlog.read_bytes()))
-    write_pack(args.out, indexes, datetime.now(timezone.utc).date().isoformat(), build)
+        raw = args.combatlog.read_bytes()
+        state = json.loads(raw)
+        if state.get("ownership") != "npc":
+            raise ValueError("reindex combat logs with NPC ownership checks before publishing")
+        source_hash = sha256(raw).hexdigest()
+        indexes = observations(state)
+    write_pack(args.out, indexes, datetime.now(timezone.utc).date().isoformat(), build, source_hash)
     print(", ".join(f"{len(rows)} {key}" for key, rows in indexes.items()))
 
 

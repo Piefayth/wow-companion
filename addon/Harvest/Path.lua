@@ -6,20 +6,17 @@ local state = H.State("Path")
 local PERIOD = 0.5
 local MOVED = 5
 
-local function record(rec)
-	local waiting, why = H.Height(function(z, ze)
-		state.fixing = nil
-		if rec.kind == "at" then state.z, state.ze = z, ze end
-		H.Fixed(rec, z, ze)
-	end)
-	if waiting then state.fixing = true end
+local function record(rec, stationary)
+	local waiting, why = H.Height(H.Fixed, rec, stationary)
 	H.Count((rec.kind == "at" and "path" or rec.kind) .. "." .. (waiting and "free" or why))
-	H.Write(rec, waiting)
+	if not waiting then
+		if stationary then state.sample = state.sample - 1 else H.Write(rec) end
+	end
 end
 
 function H.Interaction(what, unit, repair)
-	local src, id = H.Parse(H.Read("interaction.guid", UnitGUID(unit)))
-	if src == "npc" and H.Read("interaction.controlled", UnitPlayerControlled(unit)) ~= false then return end
+	local src, id, guid = H.Source(unit, "interaction")
+	if not src and guid ~= false then return end
 	H.CancelHeight()
 	local map, x, y = H.Place()
 	local c, north, west = H.World()
@@ -27,7 +24,7 @@ function H.Interaction(what, unit, repair)
 		art=map and H.Read("interaction.art", C_Map.GetMapArtID(map)), inst=c, north=north, west=west,
 		ms=math.floor(GetTime()*1000 + 0.5) }
 	record(rec)
-	return rec
+	return rec, guid
 end
 
 local services = {}
@@ -45,10 +42,11 @@ H.Events("Path.services", {
 })
 
 local function snapshot(m, x, y)
-	state.sample = (state.sample or 0) + 1
+	local sequence = HarvestDB.on and state or H.model
+	sequence.sample = (sequence.sample or 0) + 1
 	local taxi = H.Read("path.taxi", UnitOnTaxi("player"))
 	local ghost = H.Read("path.ghost", UnitIsGhost("player"))
-	local rec = { kind = "at", map = m, x = x, y = y, sample = state.sample, ms = math.floor(GetTime() * 1000 + 0.5),
+	local rec = { kind = "at", map = m, x = x, y = y, sample = sequence.sample, ms = math.floor(GetTime() * 1000 + 0.5),
 		as = taxi and "taxi" or ghost and "ghost" or nil, mounted = H.Read("path.mounted", IsMounted()),
 		area = H.Areas(m, x, y), art = H.Read("path.art", C_Map.GetMapArtID(m)) }
 	H.PlateSettings(rec)
@@ -61,7 +59,7 @@ local function snapshot(m, x, y)
 end
 
 local function look()
-	if state.fixing then return end
+	if not H.State("Journal").why or H.State("Height").job then return end
 	local m, x, y = H.Place()
 	if not m then return end
 	if m ~= state.map or x and (not state.x or (x-state.x)^2 + (y-state.y)^2 > MOVED^2) then
@@ -74,16 +72,7 @@ local function look()
 	if not x or H.Read("path.speed", GetUnitSpeed("player")) ~= 0 then return end
 	-- A stationary check must not continually displace the player's own tracker.
 	if H.Read("path.tracking", C_SuperTrack.GetHighestPrioritySuperTrackingType()) then return end
-	state.fixing = H.Height(function(z, ze)
-		state.fixing = nil
-		if not z or not ze or state.z and math.abs(z-state.z) <= ze + state.ze then return end
-		local map,nx,ny = H.Place()
-		if map ~= m or nx ~= x or ny ~= y then return end
-		local rec = snapshot(m,x,y)
-		state.z, state.ze = z, ze
-		rec.z, rec.ze = z, ze
-		H.Write(rec)
-	end)
+	if HarvestDB.on then record(snapshot(m,x,y), true) end
 end
 
 local wait = 0

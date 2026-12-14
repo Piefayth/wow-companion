@@ -16,9 +16,7 @@
 -- had shown (life, schema 20: a target, mouse or soft sighting of a creature then goes on that life,
 -- never a place of its own), and where the player stood (its health is hidden out of a
 -- fight too: the combat log file has it, plan.md m6). Other players and their pets are never read past the kind of their GUID,
--- and a creature a player controls (a totem, a guardian: a Creature GUID like the world's) is
--- not written, only counted (unit.theirs): it is a player's, not the world's. Nor is one whose
--- answer the game hid (unit.controlled!): only the game's "no" makes a sighting the world's.
+-- and only an explicit world ownership answer permits a unit record.
 -- The "plate" records after a kill of their ID are what tools/harvest.py's `respawns` lists
 -- after the death, by place: the GUID names a life, never its spawn point (plan.md, m3).
 -- A dialog line carries the creature's life as Edges.lua numbers it (the player stands by it as its
@@ -28,12 +26,8 @@
 -- a "gossip" line of a gossip window's option IDs and icons.
 local H = Harvest
 
-local seen = {} -- way .. GUID, this session and quest state
-
--- the character's completed quests grew: each creature is written again, so what a place
--- shows can be told before and after (docs/proposals/checklist-quest-states.md, 6.3)
 H.On("Units", function(rec)
-	if rec.kind == "done" and rec.add and not rec.base then seen = {} end
+	if rec.kind == "done" and rec.add and not rec.base then H.model.seen = {} end
 end)
 
 -- the quests a unit counts for, as its tooltip lists them (a QuestTitle line each, carrying the
@@ -55,8 +49,8 @@ local function quests(unit)
 	return table.concat(ids, ",")
 end
 
-local function sighted(unit, via, guid)
-	local kind, npc = H.Parse(guid)
+local function sighted(unit, via, kind, npc, guid)
+	local seen = H.model.seen
 	if kind == "object" and via == "soft" then
 		-- a world object the player stood at (soft interact), looted or not: its ID and where
 		H.Count("soft.object")
@@ -66,14 +60,9 @@ local function sighted(unit, via, guid)
 		H.Write({ kind = "object", src = "object", id = npc, map = map, x = x, y = y })
 		return
 	end
-	if kind ~= "npc" then return end
-	local controlled = H.Read("unit.controlled", UnitPlayerControlled(unit))
-	if controlled ~= false then
-		if controlled then H.Count("unit.theirs") end
-		return
-	end
-	if seen[via .. guid] then return end
-	seen[via .. guid] = true
+	if kind ~= "npc" or seen[via .. guid] then return end
+	local behind
+	if via == "plate" then behind = H.Read("unit.behind", C_NamePlateManager.IsNamePlateUnitBehindCamera(unit)) end
 	local map, x, y = H.Place()
 	local related = H.Read("unit.related", C_QuestLog.UnitIsRelatedToActiveQuest(unit))
 	local combat, target, threat = H.Disturbed(unit, "unit")
@@ -84,20 +73,24 @@ local function sighted(unit, via, guid)
 		tap = H.Read("unit.tap", UnitIsTapDenied(unit)), them = H.Read("unit.them", UnitReaction("player", unit)),
 		sex = H.Read("unit.sex", UnitSex(unit)), pvp = H.Read("unit.pvp", UnitIsPVP(unit)),
 		uclass = H.Read("unit.uclass", (select(2, UnitClassBase(unit)))),
-		behind = via == "plate" and H.Read("unit.behind", C_NamePlateManager.IsNamePlateUnitBehindCamera(unit)) or nil,
-		drunk = H.drunk, ctype = H.Read("unit.ctype", (select(2, UnitCreatureType(unit)))), related = related,
+		behind = behind,
+		drunk = H.model.drunk, ctype = H.Read("unit.ctype", (select(2, UnitCreatureType(unit)))), related = related,
 		quests = related ~= false and quests(unit) or nil, combat = combat, target = target, threat = threat,
 		life = H.Life(guid) })
+	seen[via .. guid] = true
+end
+
+function H.PlateSight(unit, p)
+	sighted(unit, "plate", "npc", p.npc, p.guid)
 end
 
 local function token(unit, via)
-	return function() sighted(unit, via, H.Read("unit.guid." .. via, UnitGUID(unit))) end
+	return function() sighted(unit, via, H.Source(unit, "unit." .. via)) end
 end
 
 local function write(what, unit, any)
-	local guid = H.Read("dialog.guid", UnitGUID(unit))
-	local src, id = H.Parse(guid)
-	if not src and not any then return end
+	local src, id, guid = H.Source(unit, "dialog")
+	if not src and not (any and guid == false) then return end
 	local map, x, y = H.Place()
 	H.Write({ kind = "dialog", what = what, src = src, id = id, map = map, x = x, y = y, life = H.Life(guid) })
 end
@@ -123,10 +116,12 @@ end
 -- icon that replaces it where the game sets one, overrideIconID; schema 17): which services an
 -- NPC offers, without their text; once per change of an NPC's list in a session.
 local function gossip()
-	local src, id = H.Parse(H.Read("gossip.guid", UnitGUID("npc")))
+	local src, id = H.Source("npc", "gossip")
 	if not src then return end
 	local rows = {}
-	for _, o in ipairs(C_GossipInfo.GetOptions() or {}) do
+	local options = H.Read("gossip.options", C_GossipInfo.GetOptions())
+	if not options then return end
+	for _, o in ipairs(options) do
 		local option = H.Read("gossip.option", o.gossipOptionID)
 		if option then
 			rows[#rows + 1] = { option = option, icon = H.Read("gossip.icon", o.icon), override = H.Read("gossip.override", o.overrideIconID) }
@@ -142,7 +137,6 @@ H.Events("Units", {
 	UPDATE_MOUSEOVER_UNIT = token("mouseover", "mouse"),
 	PLAYER_SOFT_ENEMY_CHANGED = token("softenemy", "soft"),
 	PLAYER_SOFT_INTERACT_CHANGED = token("softinteract", "soft"),
-	NAME_PLATE_UNIT_ADDED = function(unit) sighted(unit, "plate", H.Read("unit.guid.plate", UnitGUID(unit))) end,
 	GOSSIP_SHOW = function() write("gossip", "npc") gossip() end,
 	PLAYER_INTERACTION_MANAGER_FRAME_SHOW = interaction,
 	ITEM_TEXT_BEGIN = dialog("text", "npc"),

@@ -77,6 +77,19 @@ def creature_id(guid):
     return None
 
 
+def world_actor(fields, guid):
+    """A GUID alone never proves control. Require the NPC bit and exclude ControlPlayer."""
+    npc = creature_id(guid)
+    if not npc:
+        return None
+    flags = [fields[i+2] for i in (1, 5) if fields[i] == guid and len(fields) > i+2]
+    try:
+        if flags and all(int(f, 16) & 0x300 == 0x200 for f in flags):
+            return npc
+    except ValueError:
+        return None
+
+
 def number(text):
     return int(float(text))
 
@@ -115,7 +128,7 @@ class Reader:
         layout = LAYOUTS.get(self.file["version"])
         if layout is None:
             return False
-        source, dest = creature_id(f[1]), creature_id(f[5])
+        source, dest = world_actor(f, f[1]), world_actor(f, f[5])
         if event in SPELLS and source:
             c = self.creature(source, f[2])
             s = c["spells"].setdefault(f[9], [f[10], 0, 0, 0])
@@ -123,7 +136,8 @@ class Reader:
         if event in DAMAGE or event in HEAL or event == "SPELL_CAST_SUCCESS":
             at = 9 + DAMAGE.get(event, 3)
             if self.file["advanced"]:
-                self.health(f[at], f[at + 3])
+                if world_actor(f, f[at]):
+                    self.health(f[at], f[at + 3])
                 at += layout["block"]
             if event in DAMAGE and dest:
                 amount, over = layout["damage"]
@@ -171,9 +185,13 @@ class Reader:
 def load():
     try:
         with open(STATE, encoding="utf-8") as f:
-            return json.load(f)
+            state = json.load(f)
+            if state.get("ownership") == "npc":
+                return state
     except FileNotFoundError:
-        return {"files": {}, "creatures": {}}
+        pass
+    # Pre-filter aggregates cannot establish control. Reindex from source lines.
+    return {"ownership": "npc", "files": {}, "creatures": {}}
 
 
 @contextmanager
@@ -229,9 +247,7 @@ def read_file(state, path):
         header = sha256(first).hexdigest()
         src.seek(0)
         entry = state["files"].get(name)
-        if entry and "header" not in entry and entry["born"] != os.fstat(src.fileno()).st_ctime:
-            raise ValueError(f"{name}: cannot verify the original file at the saved cursor")
-        if entry and entry.get("header", header) != header:
+        if entry and entry["header"] != header:
             history = state.setdefault("history", {}).setdefault(name, {})
             history[entry["header"]] = entry
             entry = history.pop(header, None)

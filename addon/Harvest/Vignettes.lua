@@ -10,9 +10,7 @@
 -- for) against "m15.some" (lists holding any).
 local H = Harvest
 
-local seen = {} -- vignette GUIDs, this session
-
--- whether the game gave this vignette's info (it is then done for the session)
+-- An unresolved position stays eligible for the next update.
 local function vignette(guid, map)
 	local info = C_VignetteInfo.GetVignetteInfo(guid)
 	if not info then return false end
@@ -31,13 +29,17 @@ local function vignette(guid, map)
 			if map == 0 then map = nil end
 		end
 	end
+	if not x then return false end
 	H.Write({ kind = "vignette", vignette = H.Read("vignette.id", info.vignetteID), src = src, id = id,
 		type = H.Read("vignette.type", info.type), quest = quest ~= 0 and quest or nil, map = map, x = x, y = y })
 	return true
 end
 
 local look = H.Calm(function()
-	local list = C_VignetteInfo.GetVignettes() or {}
+	local list = H.Read("vignette.list", C_VignetteInfo.GetVignettes())
+	if not list then return end
+	local seen = H.model.vignettes or {}
+	H.model.vignettes = seen
 	H.Count("m15.calls")
 	if #list > 0 then H.Count("m15.some") end
 	local map = H.Place()

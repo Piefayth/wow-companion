@@ -17,11 +17,7 @@ local known       -- the calendar has answered this session
 local now         -- the set as the header or the last record gave it (nil: unknown)
 
 local function key(set)
-	if not set then return "-" end
-	local ids = {}
-	for id in pairs(set) do ids[#ids + 1] = id end
-	table.sort(ids)
-	return table.concat(ids, ",")
+	return H.Model.Line({kind="events", events=set}, 0)
 end
 
 -- a CalendarTime as one number to compare: minutes since year 0
@@ -49,7 +45,8 @@ function H.Holidays()
 		local id, from, to = H.Read("holiday.id", e.eventID), H.Read("holiday.start", e.startTime), H.Read("holiday.end", e.endTime)
 		if kind == nil or (kind == "HOLIDAY" and not (id and from and to)) then return nil end
 		if kind == "HOLIDAY" and minutes(from) <= at and at <= minutes(to) then
-			out[id] = H.Read("holiday.icon", e.iconTexture) or 0
+			out[id] = H.ReadOr("holiday.icon", 0, e.iconTexture)
+			if out[id] == nil then return end
 		end
 	end
 	return out

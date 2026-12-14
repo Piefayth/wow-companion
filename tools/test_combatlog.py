@@ -103,6 +103,11 @@ def check():
     assert c["health"] == {"1000": 2}, c
     assert c["kills"] == 2 and c["sums"] == [700, 1000], c  # the first was hurt before: low
 
+    for flags in ("0x1101", "0x300", "0", "nil"):
+        controlled = mob(301, 1)
+        controlled[2] = flags
+        assert not run([spell("SPELL_CAST_SUCCESS", controlled, ME, "9672", "Frostbolt", block(controlled, 1, 1)),
+                        died(controlled)], ADVANCED)
     # a creature's spells, as source only
     t = mob(300, 1, "Murloc Tidehunter")
     c = run([

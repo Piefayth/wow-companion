@@ -10,13 +10,14 @@ Run with:
 
 Schema 4 stores independent location outlines, stationary pins and effort-normalized
 heat. The optional metadata suffix records origin, support, grid precision, motion
-and incompatible revisits. Only synchronous samples and explicitly identified historical paths enter heat.
+and incompatible revisits. Only complete synchronous samples enter heat.
 """
 import argparse
 import base64
 import json
 import zlib
 import math
+import re
 import sys
 import time
 from collections import Counter, defaultdict
@@ -295,9 +296,16 @@ def write_pack(out_dir, entries, journal, step, built, maps, namespace="mine", a
         f"\tschema = {SCHEMA}, formatVersion = {SCHEMA},",
         f'\tprovenance = "Harvest and combat logs ({namespace})",',
     ]
-    if namespace == "mine":
-        prefix = ", ".join(f"[{literal(k)}] = {n}" for k, n in sorted(journal.items()))
-        header_lines.append(f"\tjournal = {{{prefix}}},")
+    if journal and namespace != "mine":
+        raise ValueError("personal journal in shipped pack")
+    if journal:
+        if (not journal.get("install") or not journal.get("generation")
+                or type(journal.get("seq")) is not int or journal["seq"] < 1
+                or type(journal.get("root")) is not int or not re.fullmatch("[0-9a-f]{64}", journal.get("sha256", ""))):
+            raise ValueError("incomplete journal prefix")
+        header_lines.append(f"\tprefix = {literal(journal)},")
+    elif namespace == "mine":
+        header_lines.append("\tjournal = {},")
     header_lines += [
         f"\tstep = {STEP},",
         f"\tbuilt = {literal(str(built))},",
@@ -307,7 +315,20 @@ def write_pack(out_dir, entries, journal, step, built, maps, namespace="mine", a
     def chunks():
         if not split:
             header_lines.extend(f"\t\t[{literal(key)}] = {literal(val)}," for key, val in items)
-        yield "Init", "\n".join([*header_lines, "\t},", "}", ""])
+        # Fused accepts a local pack only when its journal is a table.
+        # Resolve it at use time, including after an in-session replacement.
+        guard = """
+local pack = CompendiumPlaces.mine
+local p = pack.prefix
+local through = {[p.install] = p.seq}
+setmetatable(pack, {__index = function(_, key)
+    if key ~= "journal" or not Harvest or not Harvest.Chunks then return end
+    local seq, _, install, m = Harvest.Chunks()
+    if install == p.install and m and m.install == install and m.generation == p.generation
+        and seq >= p.seq and m.cut and m.cut >= p.seq and m.roots and m.roots[p.seq] == p.root then return through end
+end})
+""" if journal else ""
+        yield "Init", "\n".join([*header_lines, "\t},", "}", guard])
         if split:
             for start in range(0, len(items), PER_FILE):
                 rows = (f"E[{literal(k)}] = {literal(v)}\n" for k, v in items[start:start + PER_FILE])
@@ -331,75 +352,37 @@ def calm_row(r, rungs):
 
 
 class Census:
-    """Historical edges can precede a delayed at with an earlier client clock."""
+    """Only a measured synchronous scan can contribute a pass."""
     def __init__(self):
         self.samples = defaultdict(list)
-        self.active = {}
-        self.pending = []
         self.stretch = 0
         self.last = None
 
     def reset(self):
-        self.active.clear()
-        self.pending.clear()
         self.last = None
 
-    def edge(self, r, rungs):
-        reading = None
-        if r.get("loading") is False and None not in (r.get("x"), r.get("y")):
-            reading = calm_row(r, rungs)
-        self.pending.append((r.get("ms"), r["life"], r["edge"], r["map"], reading))
-
-    def sample(self, r, frame, schema, addon, reach, rungs):
-        ms = r.get("ms")
-        n = len(self.pending)
-        while n and ms is not None and self.pending[n-1][0] is not None and self.pending[n-1][0] > ms:
-            n -= 1
-        for _, life, edge, ui, reading in self.pending[:n]:
-            if edge == "out":
-                self.active.pop(life, None)
-            elif edge == "in" or life in self.active:
-                self.active[life] = ui, reading
-        del self.pending[:n]
+    def sample(self, r, frame, rungs):
         ui, art, rows = r.get("map"), r.get("art"), r.get("rows")
-        # Addon 1 blocked the entire list even outside combat. Never downgrade
-        # unknown samples from the fixed recorder to historical observations.
-        historical = schema < 29 or (schema <= 31 and addon == 1 and r.get("restricted") is True
-                                     and rows is None and r.get("missing") is None)
-        valid = (frame and schema >= 19 and not r.get("as") and not r.get("loading")
-                 and None not in (r.get("x"), r.get("y")) and 0 <= r["x"] <= 1000 and 0 <= r["y"] <= 1000
-                 and (r["x"] or r["y"]))
-        if schema >= 29:
-            settings = dict(r, eligible=True) if historical else r
-            valid = (valid and art is not None and r.get("sample") is not None
-                     and pf.plate_reach(settings) == 45)
-        if historical:
-            valid = valid and reach is not None
-            protocol = "historical"
-        else:
-            valid = (valid and r.get("complete") is True and r.get("restricted") is False
-                     and r.get("missing") == 0 and rows is not None)
-            protocol = "synchronous"
-        if not valid:
-            self.last = None
+        if not (frame and ui is not None and art is not None and r.get("sample") is not None
+                and None not in (r.get("x"), r.get("y")) and 0 <= r["x"] <= 1000 and 0 <= r["y"] <= 1000
+                and (r["x"] or r["y"]) and not r.get("as") and pf.plate_reach(r) == 45
+                and r.get("complete") is True and r.get("restricted") is False
+                and r.get("missing") == 0 and rows is not None):
+            self.reset()
             return
-        if historical:
-            calm = [v for m, v in self.active.values() if m == ui and v]
-        else:
-            identities = {}
-            for row in rows:
-                reading = calm_row(row, rungs)
-                if reading:
-                    identities.setdefault(row["life"], reading)
-            calm = list(identities.values())
-        if self.last != (ui, art, protocol):
+        identities = {}
+        for row in rows:
+            reading = calm_row(row, rungs)
+            if reading:
+                identities.setdefault(row["life"], reading)
+        if self.last != (ui, art):
             self.stretch += 1
-        self.last = ui, art, protocol
-        self.samples[ui].append((self.stretch, art, protocol, r["x"]*frame.width/1000,
-                                 r["y"]*frame.height/1000, calm))
+        self.last = ui, art
+        self.samples[ui].append((self.stretch, art, "synchronous", r["x"]*frame.width/1000,
+                                 r["y"]*frame.height/1000, list(identities.values())))
 
 
-def extract_harvest(chunks, maps, *, personal=True):
+def extract_harvest(chunks, maps):
     """Read the location solve and ordered census from the same journal prefix.
     Only historical paths feed location interpolation. Passes never interpolate."""
     census = Census()
@@ -409,35 +392,29 @@ def extract_harvest(chunks, maps, *, personal=True):
     last_map = None
     scope, reach, rungs_id, rungs = 0, None, 0, {}
     life_guids = {}
-    journal = {}
     scope_anchors = defaultdict(list)
-
-    for seq, p in chunks:
+    install = None
+    for expected, (seq, text) in enumerate(chunks, 1):
+        if seq != expected:
+            raise ValueError(f"missing journal chunk {expected}")
+        if not install:
+            install = harvest.parse_line(text.partition("\n")[0]).get("install")
+        harvest.closed(text, install, seq)
         began, schema = None, 1
-        lines = (p.read_text(encoding="utf-8") if isinstance(p, Path) else p).splitlines()
-        if personal:
-            head = harvest.parse_line(lines[0]) if lines else {}
-            if seq == 0 and head.get("kind") == "session" and head.get("start") == "carried":
-                continue
-            install = head.get("install")
-            if (head.get("kind") != "session" or head.get("time") is None or not install
-                    or seq != journal.get(install, 0) + 1
-                    or harvest.parse_line(lines[-1])["kind"] != "count"):
-                raise ValueError(f"expected a contiguous, closed personal journal at chunk {seq}")
-            journal[install] = seq
+        lines = text.splitlines()
         for line in lines:
             if not line:
                 continue
             r = harvest.parse_line(line, schema)
             if r["kind"] == "session":
                 began, schema = r.get("time"), r.get("schema") or 1
-                if r.get("start") in ("login", "reload") or not scope:
-                    scope = began
-                if r.get("start") != "chunk":
+                if r.get("start") != "chunk" or not scope:
+                    scope = seq
+                    life_guids = {}
+                    rungs_id = 0
                     stretch += 1
                     last_map = None
                     census.reset()
-                addon = r.get("addon")
                 reach = pf.plate_reach(r)
                 continue
             if began is None:
@@ -448,15 +425,14 @@ def extract_harvest(chunks, maps, *, personal=True):
                 scope_anchors[scope].append(at - r["ms"] / 1000.0)
             kind = r["kind"]
             if kind == "at":
-                census.sample(r, maps.get(r.get("map")), schema, addon, reach, rungs.get(rungs_id, {}))
-            elif kind == "edge" and reach is not None:
-                census.edge(r, rungs.get(rungs_id, {}))
+                census.sample(r, maps.get(r.get("map")), rungs.get(rungs_id, {}))
+            r["life_guid"] = life_guids.get(r.get("life"), "")
             if kind == "life" and r.get("guid"):
-                life_guids[scope, r["life"]] = r["guid"]
+                life_guids[r["life"]] = r["guid"]
             elif kind == "rungs":
-                rungs_id += 1
+                rungs_id = len(rungs) + 1
                 rungs[rungs_id] = {row["spell"]: (row["min"], row["max"]) for row in r["rows"] or []}
-            elif kind in ("layer", "instance"):
+            elif kind in ("layer", "instance", "group"):
                 census.reset()
                 stretch += 1
             elif schema >= 29 and kind == "at":
@@ -470,7 +446,7 @@ def extract_harvest(chunks, maps, *, personal=True):
                 for row in r.get("rows") or ():
                     if any(row.get(k) is None for k in ("life", "npc", "tap", "dead", "combat", "threat", "mine")):
                         continue
-                    reading = dict(row, edge="sample", kind="edge", loading=r["loading"],
+                    reading = dict(row, life_guid=life_guids.get(row["life"], ""), edge="sample", kind="edge", loading=r["loading"],
                                    map=r["map"], x=r["x"], y=r["y"], ms=r["ms"])
                     raw_recs.append((scope, at, distance, rungs_id, reading, stretch))
             elif kind == "edge" and reach is None:
@@ -521,7 +497,7 @@ def extract_harvest(chunks, maps, *, personal=True):
             if r.get("src") == "npc" and r.get("facing") is not None and xy is not None and ui is not None:
                 s = pf.Soft()
                 s.scope, s.life = sc, r.get("life")
-                s.guid = life_guids.get((sc, s.life), "")
+                s.guid = r["life_guid"]
                 s.npc, s.ui, s.t = int(r["id"]), int(ui), epoch
                 s.soft, s.arc, s.reach = r.get("soft"), r.get("arc"), r.get("reach")
                 s.facing, s.xy = float(r["facing"]), xy
@@ -537,7 +513,7 @@ def extract_harvest(chunks, maps, *, personal=True):
         # edge
         e = pf.Edge()
         e.scope, e.life = sc, r.get("life")
-        e.guid = life_guids.get((sc, e.life), "")
+        e.guid = r["life_guid"]
         e.npc, e.ui, e.t = int(r["npc"]), ui, epoch
         e.edge, e.near = r.get("edge"), r.get("near")
         e.dead = None if r.get("dead") is None else int(r["dead"])
@@ -562,14 +538,14 @@ def extract_harvest(chunks, maps, *, personal=True):
         es.sort(key=lambda e: e.t)
         prev = None
         for e in es:
-            e.prev = (prev if prev is not None and e.edge != "in" and prev.ui == e.ui
+            e.prev = (prev if prev is not None and e.edge != "in" and prev.scope == e.scope and prev.ui == e.ui
                       and stretches.get(prev) == stretches.get(e) else None)
             prev = None if e.edge == "out" or e.loading == 1 else e
     for v in walk_path.values():
         v.sort()
     for v in soft_by_life.values():
         v.sort(key=lambda s: s.t)
-    return lives, rungs, kills, walk_path, soft_by_life, census, journal
+    return lives, rungs, kills, walk_path, soft_by_life, census
 
 
 def extract_logs(logs_dir, maps, offsets=None):
@@ -797,7 +773,7 @@ def build_entries(lives, rungs, kills, walk_path, soft_by_life, tracks, deaths, 
         if verbose:
             print(f"  map {ui}: {protocol}, {len(samples)} samples, {len(E)} cells, {sum(E.values())} passes", flush=True)
         frontier = defaultdict(dict)
-        if census.last and census.last[0] == ui and census.last[2] == "synchronous":
+        if census.last and census.last[0] == ui:
             index["art"] = census.last[1]
             index["open"] = ";".join(f"{j*nx+i}={d!r}" for (i,j), (d, _) in opened.items())
             for cell, (_, values) in opened.items():
@@ -863,6 +839,8 @@ def build_entries(lives, rungs, kills, walk_path, soft_by_life, tracks, deaths, 
 
 
 def build_cmd(args):
+    if args.namespace == "shipped" and (args.saved or args.harvest or args.through_chunk or args.logs or args.log_index):
+        raise ValueError("private journal and combat log inputs cannot be shipped")
     if args.step != STEP:
         raise ValueError(f"schema {SCHEMA} requires --step {STEP}, got {args.step!r}")
     t0 = time.perf_counter()
@@ -870,15 +848,22 @@ def build_cmd(args):
     lives, rungs, kills, walk_path, soft_by_life, census, journal = {}, {}, [], {}, {}, None, {}
     n_chunks = 0
     if args.saved or args.harvest or args.through_chunk:
-        if args.saved:
-            db, saved = harvest.numbered_journal()
-            if not db:
-                raise ValueError("Harvest SavedVariables not found")
-            chunks = sorted(saved.items())
-        else:
-            chunks = [(int(p.stem), p) for p in _archive_chunks(args.harvest, args.through_chunk)]
+        source = harvest.Journal()
+        source.refresh()
+        if not source.db:
+            raise ValueError("a verified Harvest save is required for a local prefix")
+        saved = source.chunks
+        journal = source.prefix
+        if not args.saved:
+            paths = _archive_chunks(args.harvest, args.through_chunk)
+            saved = harvest.archive_prefix(paths, saved, journal["install"])
+        chunks = {n: text for n, text in saved.items() if n > 0}
         n_chunks = len(chunks)
-        lives, rungs, kills, walk_path, soft_by_life, census, journal = extract_harvest(chunks, maps, personal=args.namespace == "mine")
+        if not n_chunks:
+            raise ValueError("empty journal prefix")
+        if n_chunks != journal["seq"]:
+            journal = harvest.verified_prefix(source.db, harvest.numbered(source.db["chunks"]), n_chunks)
+        lives, rungs, kills, walk_path, soft_by_life, census = extract_harvest(sorted(chunks.items()), maps)
         print(f"harvest: {n_chunks} chunks, {len(lives)} lives, {len(kills)} kills, "
               f"{sum(len(v) for v in soft_by_life.values())} soft, journal={journal}", flush=True)
 
@@ -940,6 +925,13 @@ def verify_cmd(args):
     lua, ms, size, toc = read_pack(args.pack)
     src = lua.globals().CompendiumPlaces
     pack = src.mine or src.shipped
+    if pack.prefix:
+        lua.execute("""
+            local p = CompendiumPlaces.mine.prefix
+            Harvest = { Chunks = function()
+                return p.seq, nil, p.install, {install=p.install, generation=p.generation, cut=p.seq, roots={[p.seq]=p.root}}
+            end }
+        """)
     F = lua.globals().HarvestChecklist.Fused
     if pack.schema != SCHEMA or pack.step != STEP:
         raise ValueError("wrong schema or grid step")

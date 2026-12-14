@@ -10,7 +10,7 @@ Run each command with python -I tools/guard.py tools/places_fusion.py <command> 
     measure  --dir DIR --lives LIVES.csv
              the intersections: pinned undisturbed positions of paired lives, sensor
              calibration per kind, creature movement measured in the log
-    score    --dir DIR --lives LIVES.csv --truth HOLDOUT.csv --data BUILD --through-chunk CHUNKS/1059.txt --cut DATE ...
+    score    --dir DIR --truth HOLDOUT.csv --data BUILD --through-chunk CHUNKS/1059.txt --cut DATE ...
              today's Places, logged cells, smoothed log density and the fused method on later
              days, each at 1, 2, 5 and 10 times the fewest cells holding them, at its own drawn
              size and at Places' drawn size
@@ -83,19 +83,19 @@ def log_lines(lines, maps, seg):
         t = pt.timestamp(when)
         src, dst = f[1], f[5]
         if event in ("UNIT_DIED", "UNIT_DESTROYED"):
-            if combatlog.creature_id(dst):
+            if combatlog.world_actor(f, dst):
                 yield "death", (dst, seg[0], t)
             continue
         if event in pt.ATTACK and src != dst and "0000000000000000" not in (src, dst):
             for guid in (src, dst):
-                if combatlog.creature_id(guid):
+                if combatlog.world_actor(f, guid):
                     hits[guid].add(t)
         ix = pt.BLOCK.get(event)
         if ix is None or len(f) < ix + 17:
             continue
         owner = f[ix]
         role = "both" if owner == src == dst else "src" if owner == src else "dst" if owner == dst else "other"
-        if combatlog.creature_id(owner):
+        if combatlog.world_actor(f, owner):
             points[owner].append((t, int(f[ix+16]), float(f[ix+14]), float(f[ix+15]), role, event))
         elif (owner == src and mine(src, f[3])) or (owner == dst and mine(dst, f[7])):
             frame = maps.get(int(f[ix+16]))
@@ -107,7 +107,7 @@ def log_lines(lines, maps, seg):
 
 def tracks(args):
     maps = pt.frames(args.data)
-    sizes = json.loads(args.prefixes.read_text())
+    files = json.loads(args.prefixes.read_text())["files"]
     args.out.mkdir(parents=True, exist_ok=True)
     seg = [0]
     counts = Counter()
@@ -118,16 +118,17 @@ def tracks(args):
         ow.writerow(OWN_FIELDS)
         dw.writerow(("guid", "seg", "epoch"))
         writers = dict(track=tw, own=ow, death=dw)
-        for name, size in sizes.items():
+        for name, entry in sorted(files.items()):
+            size = entry["offset"]
             with (args.logs/name).open("rb") as src:
-                if src.seek(0, 2) < size:
-                    raise ValueError(f"{name} shorter than snapshot")
+                if combatlog.prefix_hash(src, size).hexdigest() != entry["sha256"]:
+                    raise ValueError(f"{name}: indexed prefix changed")
                 src.seek(0)
                 for kind, row in log_lines(pt.prefix(src, size), maps, seg):
                     writers[kind].writerow(row)
                     counts[kind] += 1
             print(name, dict(counts), flush=True)
-    print(len(sizes), "files,", seg[0], "segments,", dict(counts))
+    print(len(files), "files,", seg[0], "segments,", dict(counts))
 
 
 class Clock:
@@ -177,7 +178,7 @@ def chunk_files(last):
     chunks = sorted((p for p in last.parent.glob("*.txt") if p.stem.isdigit() and int(p.stem) <= int(last.stem)),
                     key=lambda p: int(p.stem))
     for i, p in enumerate(chunks):
-        if int(p.stem) != int(chunks[0].stem) + i:
+        if int(p.stem) != (0 if chunks[0].stem == "0" else 1) + i:
             raise ValueError("archive has a missing chunk")
     return chunks
 
@@ -216,8 +217,9 @@ def journal(args):
             r = harvest.parse_line(line, schema)
             if r["kind"] == "session":
                 began, schema = r.get("time"), r.get("schema") or 1
-                if r.get("start") in ("login", "reload"):
-                    scope += 1
+                if r.get("start") != "chunk" or not scope:
+                    scope = int(p.stem)
+                    rungs_id = 0
                 reach = plate_reach(r)
                 continue
             if began is None:
@@ -229,11 +231,12 @@ def journal(args):
             if kind == "life" and r.get("guid"):
                 lives[scope, r["life"]] = r["guid"]
             elif kind == "rungs":
-                rungs_id += 1
+                rungs_id = len(rungs) + 1
                 rungs[rungs_id] = {row["spell"]: (row["min"], row["max"]) for row in r["rows"] or []}
             elif kind == "edge" and reach is None:
                 continue
             elif kind in ("edge", "at", "kill", "soft"):
+                r["guid"] = lives.get((scope, r.get("life")), "")
                 recs.append((scope, at, reach, rungs_id, r))
     clock.finish()
     args.out.mkdir(parents=True, exist_ok=True)
@@ -256,20 +259,20 @@ def journal(args):
             kind = r["kind"]
             counts[kind] += 1
             if kind == "at":
-                pw.writerow((scope, epoch, 0, r.get("map"), east, south, r.get("as")))
+                pw.writerow((scope, epoch, int(r.get("ms") is not None), r.get("map"), east, south, r.get("as")))
                 continue
             if kind == "kill":
                 kw.writerow((scope, epoch, r.get("npc"), r.get("map"), east, south, flag(r.get("late")), r.get("group")))
                 continue
             if kind == "soft":
                 if r.get("src") == "npc" and r.get("facing") is not None and east is not None:
-                    sw.writerow((scope, r.get("life"), lives.get((scope, r.get("life")), ""), r.get("id"),
+                    sw.writerow((scope, r.get("life"), r["guid"], r.get("id"),
                                  r.get("map"), epoch, r.get("soft"), r.get("arc"), r.get("reach"), r.get("facing"),
                                  east, south, r.get("near"), flag(r.get("combat")), flag(r.get("target")), r.get("threat")))
                 continue
             rng = r.get("range")
             rng = "" if rng is None else "|".join(f"{k}:{v}" for k, v in sorted(rng.items())) or "."
-            ew.writerow((scope, r.get("life"), lives.get((scope, r.get("life")), ""), r.get("npc"), r.get("map"),
+            ew.writerow((scope, r.get("life"), r["guid"], r.get("npc"), r.get("map"),
                          epoch, int(r.get("ms") is not None), r.get("edge"), r.get("near"), flag(r.get("dead")),
                          flag(r.get("loading")), east, south, r.get("alpha"), rng, flag(r.get("tap")),
                          flag(r.get("combat")), flag(r.get("target")), r.get("threat"), r.get("speed"),
@@ -328,7 +331,7 @@ def load_edges(folder):
         es.sort(key=lambda e: e.t)
         prev = None
         for e in es:
-            e.prev = prev if prev is not None and e.edge != "in" and prev.ui == e.ui else None
+            e.prev = prev if prev is not None and e.edge != "in" and prev.scope == e.scope and prev.ui == e.ui else None
             prev = None if e.edge == "out" or e.loading == 1 else e
     return lives
 
@@ -681,10 +684,11 @@ def death_pairs(kills, deaths, tracks, lives, maps=None, existing=None, tol=None
                 kill_cands[idx].add(lg)
                 death_cands[lg].add(idx)
 
-    life_by_scope_npc = defaultdict(list)
+    life_by_scope_npc = defaultdict(lambda: defaultdict(list))
     for key, es in lives.items():
-        if isinstance(key, str) and es:
-            life_by_scope_npc[es[0].scope, es[0].npc].append((key, es))
+        if isinstance(key, str):
+            for event in es:
+                life_by_scope_npc[event.scope, event.npc][key].append(event)
 
     # Step 2: link unique kill->log_guid to unique Harvest life active near death time
     cand_h = defaultdict(set)
@@ -697,7 +701,7 @@ def death_pairs(kills, deaths, tracks, lives, maps=None, existing=None, tol=None
             continue
         scope, kt, npc, ui, _, _ = kills[idx]
         dead_hits, active_hits = [], []
-        for hg, es in life_by_scope_npc.get((scope, npc), ()):
+        for hg, es in life_by_scope_npc[scope, npc].items():
             es_ui = [e for e in es if e.ui == ui]
             if not es_ui:
                 continue
@@ -1862,7 +1866,7 @@ def places_scores(d, step):
     return scores
 
 
-def score_cut(args, first_day, out_rows, summary, lives, tracks, deaths, pairs, rungs,
+def score_cut(args, first_day, out_rows, summary, lives, tracks, deaths, maps, rungs,
               kills=(), walk_path=None, soft_by_life=None):
     from datetime import datetime, time, timedelta, timezone
     import numpy as np
@@ -1879,7 +1883,7 @@ def score_cut(args, first_day, out_rows, summary, lives, tracks, deaths, pairs, 
     psig = measure_path_sigma(wp)
     sf = cut_soft(soft_by_life, cut)
     ks = [k for k in kills if k[1] < cut]
-    cut_pairs = death_pairs(ks, dth, tr, lv, existing=pairs)
+    cut_pairs = death_pairs(ks, dth, tr, lv, maps, plate_pairs(lv, tr, maps))
     pr = [r for r in paired_readings(lv, tr, dth, cut_pairs, rungs) if r["gap"] <= 10]
     stations, sr = station_readings(lv, tr, rungs)
     soft_samples = paired_soft_readings(sf, tr, dth, cut_pairs, stations)
@@ -1893,7 +1897,7 @@ def score_cut(args, first_day, out_rows, summary, lives, tracks, deaths, pairs, 
         X, Y = np.meshgrid(p["X0"] + ax, p["Y0"] + ax, indexing="ij")
         p["cells"] = cell_mass(X, Y, p["p"], step)
         p["p"] = None
-    vis = visit_posteriors(lv, sensors, rungs, expected, step, cut=cut, want=wanted,
+    vis = visit_posteriors(lv, sensors, rungs, expected, step, cut=cut,
                            walk_path=wp, path_sigma=psig, soft_by_life=sf)
     disp = [(d, w) for _, d, w in revisits(vis, step)]
     K = radial_kernel([d for d, _ in disp], step, [w for _, w in disp])
@@ -1970,7 +1974,7 @@ def score(args):
     folder = args.dir
     lives = load_edges(folder)
     tracks, deaths = load_tracks(folder)
-    pairs = load_pairs(args.lives)
+    maps = pt.frames(args.data)
     rungs = load_rungs(folder)
     kills = load_kills(folder)
     walk_path = load_path(folder, all_points=True)
@@ -1981,7 +1985,7 @@ def score(args):
         w.writerow(("cut", "npc", "map", "open_world", "harvest_lives", "method", "sample", "size", "day",
                     "lines", "hits", "needed_cells", "drawn_cells"))
         for cut in sorted(set(args.cut)):
-            score_cut(args, cut, w, summary, lives, tracks, deaths, pairs, rungs,
+            score_cut(args, cut, w, summary, lives, tracks, deaths, maps, rungs,
                       kills=kills, walk_path=walk_path, soft_by_life=soft_by_life)
             f.flush()
     with (folder/"fusion-cuts.json").open("w") as f:
@@ -2084,7 +2088,7 @@ def main():
     c.add_argument("--dir", type=Path, required=True)
     c.set_defaults(run=summarize)
     c = commands.add_parser("score")
-    for a in ("dir", "lives", "truth", "data", "through-chunk"):
+    for a in ("dir", "truth", "data", "through-chunk"):
         c.add_argument("--" + a, type=Path, required=True)
     from datetime import date
     c.add_argument("--cut", type=date.fromisoformat, action="append", required=True)

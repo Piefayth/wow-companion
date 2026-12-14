@@ -40,6 +40,14 @@ def soft_obs(t, facing, xy=(0.0, 0.0), soft="enemy", arc=1, reach=45.0):
 
 
 class FusionTest(unittest.TestCase):
+    def test_control_of_position_owner(self):
+        stamp = "12/11/2026 08:00:00.000-6  "
+        header = stamp+"COMBAT_LOG_VERSION,22,ADVANCED_LOG_ENABLED,1"
+        a, b = "Creature-0-1-1-1-7-0001", "Vehicle-0-1-1-1-8-0001"
+        for owner, flags, expected in ((a,"0x1101",0), (a,"0xa48",1), (b,"0xa48",0), (a,"nil",0)):
+            row = stamp+f"SPELL_CAST_SUCCESS,{a},x,{flags},0,{b},x,0x1101,0,1,x,1,{owner}"+",0"*16
+            self.assertEqual(len(list(pf.log_lines([header.encode(), row.encode()], {}, [0]))),expected)
+
     def test_flips_name_the_ring_and_rung_that_changed(self):
         a = edge(0, 9, "in", rng={5: 1, 6: 1})
         b = edge(1, 0, prev=a, rng={5: 0, 6: 1})
@@ -168,6 +176,15 @@ class FusionTest(unittest.TestCase):
         ]
         pairs = pf.death_pairs(kills, deaths, tracks, lives, tol=2.0)
         self.assertEqual(pairs, {"H-1": lg1})
+        earlier = edge(10, 9)
+        earlier.scope = 0
+        lives["H-1"].insert(0, earlier)
+        self.assertEqual(pf.death_pairs(kills, deaths, tracks, lives, tol=2.0), pairs)
+        late = edge(100.5, 9)
+        late.scope, late.guid, late.dead = 1, "future", 1
+        lives["future"] = [late]
+        tr, dth = pf.cut_tracks(tracks, deaths, 100.4)
+        self.assertEqual(pf.death_pairs(kills[:1], dth, tr, pf.cut_lives(lives,100.4), tol=2.0), pairs)
 
     def test_soft_cone_optional_and_tightens_ring_into_wedge(self):
         sensors_no_soft = mock_sensors()

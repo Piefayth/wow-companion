@@ -8,7 +8,7 @@
 -- filters was on, and such a list proves no absence. Another player's linked profession,
 -- a guild's and an NPC's crafting are not the character's and are left out.
 --
--- Crafts (M33): a "craft" line at each successful cast of a recipe the game knows as one
+-- Crafts (M33): a "craft" line at each successful cast of a learned recipe of a known profession
 -- (C_TradeSkillUI.GetRecipeInfo): the recipe, its colour to the character then
 -- (relativeDifficulty: 0 optimal, 1 medium, 2 easy, 3 trivial) and the profession's rank
 -- before it (the rank after it is Skills.lua's skill line), and where the player stood (schema 17:
@@ -18,10 +18,6 @@
 -- many). A reader pairs each craft with the made lines and skill line after it; the odds of a
 -- skill-up by colour come from those.
 local H = Harvest
-local M = H.Model
-
-local last = {} -- per skill line, its last record as a line with each ready time as "cools"
-
 -- whether any of the window's filters is on; nil when the game does not say
 local function filtered()
 	local T = C_TradeSkillUI
@@ -42,7 +38,8 @@ local function filtered()
 	local sources = H.Read("recipes.filter", C_PetJournal.GetNumPetSources())
 	if sources == nil then unknown = true end
 	for i = 1, sources or 0 do
-		if H.Read("recipes.filter", T.IsAnyRecipeFromSource(i)) then check(T.IsRecipeSourceTypeFiltered(i), true) end
+		local source = H.Read("recipes.filter", T.IsAnyRecipeFromSource(i))
+		if source == nil then unknown = true elseif source then check(T.IsRecipeSourceTypeFiltered(i), true) end
 	end
 	if on then return true end
 	if unknown then return nil end
@@ -68,30 +65,29 @@ local function read()
 	if not line or line == 0 then return end
 	local rank
 	H.Professions(function(l, r) if l == line then rank = r end end)
-	local now, rows, cools = GetServerTime(), {}, {}
-	for _, recipe in ipairs(T.GetFilteredRecipeIDs() or {}) do
-		local info = T.GetRecipeInfo(recipe)
-		if info and H.Read("recipes.learned", info.learned) then
-			local when = ready(recipe, now)
-			rows[#rows + 1] = { spell = recipe, ready = when }
-			cools[#cools + 1] = { spell = recipe, ready = when and "cools" }
-		end
+	local recipes, filter = H.Read("recipes.ids", T.GetFilteredRecipeIDs()), filtered()
+	if not recipes or filter == nil or not rank then return end
+	local now, rows = GetServerTime(), {}
+	for _, recipe in ipairs(recipes) do
+		recipe = H.Read("recipes.id", recipe)
+		local info = recipe and T.GetRecipeInfo(recipe)
+		local learned = info and H.Read("recipes.learned", info.learned)
+		if learned == nil then return end
+		if learned then rows[#rows + 1] = { spell = recipe, ready = ready(recipe, now) } end
 	end
-	local rec = { kind = "recipes", line = line, rank = rank, filtered = filtered() }
-	local key = M.Line({ kind = "recipes", line = line, rank = rank, filtered = rec.filtered, rows = cools }, 0)
-	if last[line] == key then return end
-	last[line] = key
-	rec.rows = rows
-	H.Write(rec)
+	local rec = { kind = "recipes", line = line, rank = rank, filtered = filter, rows = rows }
+	if H.Changed("recipes:" .. line, rec) then H.Write(rec) end
 end
 
 local function crafted(_, _, spell)
 	spell = H.Read("craft.spell", spell)
 	local info = spell and C_TradeSkillUI.GetRecipeInfo(spell)
-	if not info then return end
+	if not info or H.Read("craft.learned", info.learned) ~= true or H.Read("craft.recipe", info.recipeID) ~= spell then return end
 	local line = H.Read("craft.line", C_TradeSkillUI.GetTradeSkillLineForRecipe(spell))
+	if not line or line <= 0 then return end
 	local rank
-	if line then H.Professions(function(l, r) if l == line then rank = r end end) end
+	H.Professions(function(l, r) if l == line then rank = r end end)
+	if not rank or rank <= 0 then return end
 	local map, x, y = H.Place()
 	H.Write({ kind = "craft", spell = spell, color = H.Read("craft.color", info.relativeDifficulty), line = line, rank = rank,
 		map = map, x = x, y = y })

@@ -14,7 +14,7 @@
 -- Items not held answer no range (C_Item.IsItemInRange, run 10's Discover), so the rungs are the
 -- character's own spells.
 --
--- life names one creature's life within the UI session (a login or reload begins a new count): a
+-- life names one creature's life within the UI session (login, reload or a Record switch begins a new count): a
 -- number this file gives each GUID as its plate first comes, written once with the GUID as a "life"
 -- line, so the edges stay short and one GUID across reloads is one life (measured 2026-12-04 in the
 -- combat log: a creature keeps its GUID across logins on one layer, Thrall one over 4 logins in 2
@@ -53,20 +53,11 @@ state.lives = state.lives or {}   -- GUID -> life, this UI session
 state.count = state.count or 0
 state.plates = state.plates or {} -- unit -> identity and last rings, false while identity unread
 if state.loading == nil then state.loading = true end
-local lives, plates = state.lives, state.plates
-local rungs                       -- the spells asked, { spell, ... }; nil until read, again after SPELLS_CHANGED
+local plates = state.plates
+local rungs
 
 function H.Life(guid)
-	return guid and lives[guid]
-end
-
--- Session identities survive a recording gap. Define them again before any new references.
-function H.RecordEdges()
-	rungs = nil
-	for guid, life in pairs(lives) do
-		local _, npc = H.Parse(guid)
-		H.Write({ kind = "life", life = life, npc = npc, guid = guid })
-	end
+	return guid and state.lives[guid]
 end
 
 -- the spellbook's rungs: one spell for each distinct range, and its "rungs" record
@@ -153,6 +144,7 @@ local function identity(unit)
 	local controlled = H.Read("edge.controlled", UnitPlayerControlled(unit))
 	if controlled == nil then return false end
 	if controlled then return nil end
+	local lives = state.lives
 	if not lives[guid] then
 		state.count = state.count + 1
 		lives[guid] = state.count
@@ -183,17 +175,29 @@ local function edge(what, p, unit, near, range)
 	H.Write(rec)
 end
 
+local function enter(unit, added)
+	plates[unit] = false
+	local p = identity(unit)
+	plates[unit] = p
+	if not p then return end
+	p.near, p.range = H.Near(unit, "edge.near"), ranges(unit)
+	if added then edge("in", p, unit, p.near, p.range) end
+	H.PlateSight(unit, p)
+end
+
+function H.RecordEdges()
+	state.lives, state.count, rungs = {}, 0, nil
+	for unit in pairs(plates) do plates[unit] = false end
+	for unit in pairs(plates) do
+		if not pcall(enter, unit) then H.Count("edge.failed") end
+	end
+end
+
 H.Events("Edges", {
 	NAME_PLATE_UNIT_ADDED = function(unit)
 		unit = H.Read("edge.unit", unit)
 		if not unit then state.incomplete = true return end
-		plates[unit] = false
-		local p = identity(unit)
-		plates[unit] = p
-		if p then
-			p.near, p.range = H.Near(unit, "edge.near"), ranges(unit)
-			edge("in", p, unit, p.near, p.range)
-		end
+		enter(unit, true)
 	end,
 	NAME_PLATE_UNIT_REMOVED = function(unit)
 		unit = H.Read("edge.unit", unit)
@@ -201,7 +205,7 @@ H.Events("Edges", {
 		local p = plates[unit]
 		plates[unit] = nil
 		if not p then return end
-		if H.Read("edge.guid", UnitGUID(unit)) ~= p.guid then
+		if H.Read("edge.guid", UnitGUID(unit)) ~= p.guid or H.Read("edge.controlled", UnitPlayerControlled(unit)) ~= false then
 			H.Count("edge.gone")
 			return edge("out", p)
 		end
@@ -233,8 +237,8 @@ local function snapshot(rows, unit, p)
 	-- includeForbidden=false. Never access a forbidden frame or infer absence from it.
 	if not H.Read("path.plate", C_NamePlate.GetNamePlateForUnit(unit, false)) then return false end
 	if not p then
-		p = identity(unit)
-		plates[unit] = p
+		enter(unit)
+		p = plates[unit]
 		if not p then return p == nil end
 	elseif H.Read("edge.guid", UnitGUID(unit)) ~= p.guid or H.Read("edge.controlled", UnitPlayerControlled(unit)) ~= false then
 		return false
@@ -265,28 +269,29 @@ function H.Snapshot(rec)
 	if rec.complete or #rows > 0 then rec.rows = rows end
 end
 
-local function look()
-	for unit, p in pairs(plates) do
-		if p and H.Read("edge.guid", UnitGUID(unit)) == p.guid then
-			local near, range = H.Near(unit, "edge.near"), ranges(unit)
-			local moved = near and p.near and near ~= p.near
-			if moved or (range and p.range and not same(range, p.range)) then
-				edge(moved and "near" or "range", p, unit, near, range)
-			end
-			p.near, p.range = near, range
-		end
+local function poll(unit, p)
+	if not p then return enter(unit) end
+	if H.Read("edge.guid", UnitGUID(unit)) ~= p.guid or H.Read("edge.controlled", UnitPlayerControlled(unit)) ~= false then
+		plates[unit] = false
+		return
 	end
+	local near, range = H.Near(unit, "edge.near"), ranges(unit)
+	local moved = near and p.near and near ~= p.near
+	if moved or (range and p.range and not same(range, p.range)) then
+		edge(moved and "near" or "range", p, unit, near, range)
+	end
+	p.near, p.range = near, range
 end
 
 local wait = 0
-screen:SetScript("OnUpdate", function(self, elapsed)
+screen:SetScript("OnUpdate", function(_, elapsed)
 	wait = wait + elapsed
 	if wait < TOOLTIP_UPDATE_TIME or not H.model then return end
 	wait = 0
-	local ok, err = pcall(look)
-	if not ok then
-		-- once, not five times a second
-		self:SetScript("OnUpdate", nil)
-		error(err, 0)
+	for unit, p in pairs(plates) do
+		if not pcall(poll, unit, p) then
+			plates[unit] = false
+			H.Count("edge.failed")
+		end
 	end
 end)

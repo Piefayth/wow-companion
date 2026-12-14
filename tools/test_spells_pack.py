@@ -1,5 +1,4 @@
 """Offline extraction, query and Lua 5.1 compilation tests for both spell packs."""
-import json
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -12,6 +11,13 @@ import game
 import luagame
 import harness_compendium
 import spells_pack as pack
+
+
+def setUpModule():
+    settings = patch.object(game, "addons", return_value=None)
+    settings.start()
+    unittest.addModuleCleanup(settings.stop)
+
 
 ADDON = Path(luagame.ROOT) / "addon"
 SHIPPED = ADDON / "Compendium_Spells"
@@ -123,6 +129,13 @@ class SpellPacks(unittest.TestCase):
                          dict(spell=6, rank=2, tree=10, classId=8, classMask=128))
         self.assertEqual(data["talents"]["TraitNodeEntry:7"], [dict(spell=3, tree=40, classMask=129)])
         self.assertEqual(data["talents"]["TraitDefinition:21"], [dict(spell=8)])
+
+    def test_canonical_ids(self):
+        for bad in ("01", "0", "-1", "+1", " 1", "１", 1, str(2**53)):
+            spell = ["spell", 1, 0, 0]
+            for rows in ({bad: {"spells": {}}}, {"1": {"spells": {"1": spell, bad: spell}}}):
+                with self.assertRaises(ValueError):
+                    pack.observations({"creatures": rows})
 
     def test_observations(self):
         mine = observed()
@@ -271,37 +284,35 @@ class SpellPacks(unittest.TestCase):
                 end
             end
         """)
-        state = Path(game.HOME, "combatlog", "read.json")
-        if state.exists():
-            with TemporaryDirectory() as tmp:
-                local = Path(tmp) / "Compendium_SpellsLocal"
-                data = pack.observations(json.loads(state.read_bytes()))
-                pack.write_pack(local, data, "test")
-                self.measure(lua, local)
-                self.assertEqual(lua.eval("HarvestChecklist.Spells.Counts().seen"), len(data["bySpell"]))
-                lua.execute("""
-                    local S = HarvestChecklist.Spells
-                    for npc, raw in pairs(CompendiumSpells.mine.byNpc) do
-                        local previous
-                        for _, row in ipairs(S.OfCreature(npc)) do
-                            local counts = raw[row.spell]
-                            assert(row.start == counts[1] and row.cast == counts[2] and row.aura == counts[3])
-                            assert(row.total == row.start + row.cast + row.aura)
-                            assert(not previous or previous.total > row.total or
-                                (previous.total == row.total and previous.spell < row.spell))
-                            previous = row
-                            local found = false
-                            local casters = S.CastersOf(row.spell)
-                            for i, caster in ipairs(casters) do
-                                local last = casters[i-1]
-                                assert(not last or last.total > caster.total or
-                                    (last.total == caster.total and last.npc < caster.npc))
-                                found = found or (caster.npc == npc and caster.total == row.total)
-                            end
-                            assert(found and S.Get(row.spell).seen)
+        with TemporaryDirectory() as tmp:
+            local = Path(tmp) / "Compendium_SpellsLocal"
+            data = observed()
+            pack.write_pack(local, data, "test")
+            self.measure(lua, local)
+            self.assertEqual(lua.eval("HarvestChecklist.Spells.Counts().seen"), len(data["bySpell"]))
+            lua.execute("""
+                local S = HarvestChecklist.Spells
+                for npc, raw in pairs(CompendiumSpells.mine.byNpc) do
+                    local previous
+                    for _, row in ipairs(S.OfCreature(npc)) do
+                        local counts = raw[row.spell]
+                        assert(row.start == counts[1] and row.cast == counts[2] and row.aura == counts[3])
+                        assert(row.total == row.start + row.cast + row.aura)
+                        assert(not previous or previous.total > row.total or
+                            (previous.total == row.total and previous.spell < row.spell))
+                        previous = row
+                        local found = false
+                        local casters = S.CastersOf(row.spell)
+                        for i, caster in ipairs(casters) do
+                            local last = casters[i-1]
+                            assert(not last or last.total > caster.total or
+                                (last.total == caster.total and last.npc < caster.npc))
+                            found = found or (caster.npc == npc and caster.total == row.total)
                         end
+                        assert(found and S.Get(row.spell).seen)
                     end
-                """)
+                end
+            """)
 
 
 if __name__ == "__main__":

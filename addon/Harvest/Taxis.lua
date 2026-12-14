@@ -18,15 +18,16 @@
 -- node of that list its state (reach) and, where it can be flown to, its cost in copper (TaxiNodeCost of its
 -- slot, as Blizzard's flight map asks it) and the hops the game would fly there (schema 24: whether the
 -- server's route is the shortest track over the known nodes, own-navigation-plan M2), with the master's
--- ID and the player's place. The master's node is H.flightNode while its map is open and after
--- (H.flightShut, the GetTime it closed), which Travel.lua's flights are taken at.
+-- ID and the player's place. The master's node is H.model.flightNode while its map is open and after
+-- (H.model.flightShut, the GetTime it closed), which Travel.lua's flights are taken at.
 local H = Harvest
 
 local look = H.Calm(function()
 	local m = H.Place()
 	if not m then return end
 	local shown = C_TaxiMap.ShouldMapShowTaxiNodes(m)
-	local nodes = C_TaxiMap.GetTaxiNodesForMap(m) or {}
+	local nodes = H.Read("taxi.list", C_TaxiMap.GetTaxiNodesForMap(m))
+	if not nodes then return end
 	H.Count("m17.calls")
 	if #nodes > 0 then H.Count("m17.some") end
 	if not shown then
@@ -39,7 +40,8 @@ local look = H.Calm(function()
 		local undiscovered = H.Read("taxi.undiscovered", info.isUndiscovered)
 		local r = { node = H.Read("taxi.node", info.nodeID), x = x, y = y, faction = H.Read("taxi.faction", info.faction) }
 		if undiscovered ~= nil then r.known = not undiscovered end
-		if r.node then rows[#rows + 1] = r end
+		if not r.node or not x then return end
+		rows[#rows + 1] = r
 	end
 	table.sort(rows, function(a, b) return a.node < b.node end)
 	local rec = { kind = "taxi", map = m, rows = rows }
@@ -63,7 +65,9 @@ local function flight()
 	local m = H.Continent("flight.map")
 	if not m then return end
 	local rows, node, bySlot, slots = {}, nil, {}, {}
-	for _, info in ipairs(C_TaxiMap.GetAllTaxiNodes(m) or {}) do
+	local nodes = H.Read("flight.list", C_TaxiMap.GetAllTaxiNodes(m))
+	if not nodes then return end
+	for _, info in ipairs(nodes) do
 		local id, state = H.Read("flight.node", info.nodeID), H.Read("flight.state", info.state)
 		if id then
 			local slot = H.Read("flight.slot", info.slotIndex)
@@ -77,10 +81,10 @@ local function flight()
 	end
 	for r, slot in pairs(slots) do r.hops = hops(slot, bySlot) end
 	table.sort(rows, function(a, b) return a.node < b.node end)
-	local src, id = H.Parse(H.Read("flight.guid", UnitGUID("npc")))
+	local src, id = H.Source("npc", "flight")
 	local map, x, y = H.Place()
 	local rec = { kind = "flight", src = src, id = id, node = node, rows = rows }
-	H.flightNode, H.flightShut = node, nil
+	H.model.flightNode, H.model.flightShut = node, nil
 	if not H.Changed("flight" .. (node or "-"), rec) then return end
 	rec.map, rec.x, rec.y = map, x, y
 	H.Write(rec)
@@ -94,5 +98,5 @@ H.Events("Taxis", {
 	ZONE_CHANGED_INDOORS = look,
 	TAXI_NODE_STATUS_CHANGED = look,
 	TAXIMAP_OPENED = flight,
-	TAXIMAP_CLOSED = function() H.flightShut = GetTime() end,
+	TAXIMAP_CLOSED = function() H.model.flightShut = GetTime() end,
 })

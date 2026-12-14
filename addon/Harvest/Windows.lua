@@ -20,11 +20,9 @@
 -- window whose creature the game says is alive (UnitIsDead false while a token holds it) is
 -- no corpse: "living" (a pickpocket whose cast was missed), never kill loot. A window with no
 -- slots is an "empty" line (the cast's kind or fishing, and the place): a gather or catch that
--- gave nothing is a trial too. One no cast opened waits for its close: the one corpse whose
--- "holds loot for us" went from yes to no while it was open was its (Model.lua's EmptyWindow and
--- Shut), and it is that corpse's kill window, with nothing in it; with none or several it is the
--- empty line (counted: empty.tied, empty.none, empty.several). An item whose link carries a suffix or bonus IDs is also a
--- "variant" line (its source, the item, its suffix ID, its bonus IDs).
+-- gave nothing is a trial too. Empty windows without a source stay unnamed.
+-- A change in another corpse's loot state cannot identify an empty window.
+-- Variants belong to accepted sources only.
 --
 -- A "balk" records the world object selected for interaction during UI_ERROR_MESSAGE.
 -- That event names no cause. Its formatted text stays local, outside the journal.
@@ -74,7 +72,7 @@ local aim        -- what the cast was sent at (UNIT_SPELLCAST_SENT): its target'
                  -- target's and the target's GUIDs and names then
 -- A node cast must not turn the next creature's ordinary loot into ore or herbs.
 -- For a dual-source profession, require that very creature as the cast target.
-local function opens(kind, src, guid)
+local function opens(kind, src, guid, aim)
 	if kind == "herb" or kind == "mine" then
 		return src == "object" or src == "npc" and aim and aim.name and
 			(aim.soft == guid and aim.softName == aim.name or aim.target == guid and aim.targetName == aim.name)
@@ -102,104 +100,135 @@ local function variant(link)
 	if (suffix or 0) == 0 and #bonus == 0 then return nil end
 	return suffix ~= 0 and suffix or nil, #bonus > 0 and table.concat(bonus, ",") or nil
 end
--- whether a corpse holds loot for us now (CanLootUnit's hasLoot), for an empty window's corpse
-local function can(guid)
-	return H.Read("empty.can", (CanLootUnit(guid)))
+local window
+
+function H.ResetWindows()
+	window, cast, castGUID, castAt, aim, facing = nil, nil, nil, nil, nil, nil
 end
-local windowRead -- this window has been recorded
-local windowItem -- and its loot came out of an item (a container)
 
 -- What the cast that opened an empty window was aimed at: the soft target or the target as the cast
 -- was sent, the one whose name is the name the cast was sent at (a gathering clicked with the mouse is
 -- sent at what was clicked, whatever the soft target), still the same unit at the window, and of the
 -- kind the cast opens; else none
 -- (a guess is no source)
-local function aimed()
+local function aimed(cast, aim)
 	if not (aim and aim.name and cast) then return nil end
 	for _, u in ipairs({ { "softinteract", aim.soft, aim.softName }, { "target", aim.target, aim.targetName } }) do
 		local guid, name = u[2], u[3]
 		if guid and name == aim.name and H.Read("empty.now", UnitGUID(u[1])) == guid then
 			local src, id = H.Parse(guid)
-			if opens(cast, src, guid) then return src, id end
+			if opens(cast, src, guid, aim) and (src ~= "npc" or H.Read("empty.controlled", UnitPlayerControlled(u[1])) == false) then
+				return src, id
+			end
 		end
 	end
 end
 
--- final: the window has opened (LOOT_OPENED), so no slots is an empty window, not one not filled yet
-local function read(final)
-	local count = H.Read("loot.slots", GetNumLootItems())
-	local fishing = H.Read("loot.fishing", IsFishingLoot())
-	if not count or count < 1 then
-		if not final or not count then return false end
+-- Keep complete slots across READY and OPENED. Only an entirely readable
+-- slot can contribute quantities, and each slot contributes at most once.
+local function slot(i)
+	local kind = H.Read("loot.type", GetLootSlotType(i))
+	if kind == Enum.LootSlotType.None then return false end
+	local item, link, currency, own
+	if kind == Enum.LootSlotType.Item then
+		link = H.Read("loot.link", GetLootSlotLink(i))
+		item = link and H.Read("loot.item", C_Item.GetItemInfoInstant(link))
+		if not item then return end
+	elseif kind == Enum.LootSlotType.Currency then
+		currency = H.Read("loot.currency", (select(4, GetLootSlotInfo(i))))
+		if not currency then return end
+	elseif kind ~= Enum.LootSlotType.Money then return end
+	if item or currency then
+		own = H.Read("loot.quantity", (select(3, GetLootSlotInfo(i))))
+		if not own then return end
+	end
+	local sources = { GetLootSourceInfo(i) }
+	if #sources == 0 or #sources % 2 ~= 0 then return end
+	local given = 0
+	for j = 1, #sources, 2 do
+		local guid = H.Read("loot.source", sources[j])
+		local q = #sources == 2 and own or H.Read("loot.count", sources[j+1])
+		if not guid or not q then return end
+		sources[j+1] = q
+		given = given + q
+	end
+	return { item=item, link=link, currency=currency, sources=sources, odd=own and own ~= given }
+end
+
+local function read(final, closing)
+	if not window then
 		local map, x, y = H.Place()
-		local src, id = aimed()
-		local rec = { kind = "empty", window = fishing and "fish" or cast, map = map, x = x, y = y,
-			rank = HARVESTED[cast] and H.HarvestRank() or nil, src = src, id = id }
-		if rec.window then H.Write(rec)
-		else
-			local prev = M.Shut(H.model, GetServerTime(), H.Group(), can)
-			if prev then H.Count("empty." .. prev) end
-			M.EmptyWindow(H.model, rec, can)
-		end
-		cast, castGUID = nil, nil
-		return true
+		window = { slots={}, count=0, map=map, x=x, y=y, group=H.Group(), spell=cast, guid=castGUID,
+			aim=aim, facing=facing, age=castAt and math.floor((GetTime()-castAt)*10+0.5)/10 }
+		cast, castGUID, aim, castAt, facing = nil, nil, nil, nil, nil
 	end
-	local spell, castGUID0 = cast, castGUID
-	cast, castGUID = nil, nil
-	windowItem = false
-	local by, recs, hid, odd, taken, variants = {}, {}, 0, 0, 0, {}
-	for slot = 1, count do
-		local slotType = H.Read("loot.type", GetLootSlotType(slot))
-		local item, link, currency
-		if slotType == Enum.LootSlotType.Item then
-			link = H.Read("loot.link", GetLootSlotLink(slot))
-			item = link and C_Item.GetItemInfoInstant(link)
-		elseif slotType == Enum.LootSlotType.Currency then
-			currency = H.Read("loot.currency", (select(4, GetLootSlotInfo(slot))))
+	if window.read then return end
+	local count
+	if not closing then
+		count = H.Read("loot.slots", GetNumLootItems())
+		if window.fishing == nil then window.fishing = H.Read("loot.fishing", IsFishingLoot()) end
+		window.count = math.max(window.count, count or 0)
+		for i = 1, count or 0 do
+			if not window.slots[i] then window.slots[i] = slot(i) end
 		end
-		if item or currency or slotType == Enum.LootSlotType.Money then
-			local sources = { GetLootSourceInfo(slot) }
-			local given = 0
-			local own = (item or currency) and H.Read("loot.quantity", (select(3, GetLootSlotInfo(slot))))
-			local one = #sources == 2 and own
-			for j = 1, #sources, 2 do
-				local guid, q = H.Read("loot.source", sources[j]), H.Read("loot.count", sources[j + 1])
-				if one and guid then q = own end
-				if guid and q then
-					local rec = by[guid]
-					if not rec then
-						rec = { guid = guid, items = {}, currencies = {}, copper = 0 }
-						by[guid] = rec
-						recs[#recs + 1] = rec
-					end
-					if item then rec.items[item] = (rec.items[item] or 0) + q
-					elseif currency then rec.currencies[currency] = (rec.currencies[currency] or 0) + q
-					else rec.copper = rec.copper + q end
-					given = given + q
-					if item then
-						local suffix, bonus = variant(link)
-						if suffix or bonus then variants[#variants + 1] = { guid = guid, item = item, suffix = suffix, bonus = bonus } end
-					end
-				else
-					hid = hid + 1
+	end
+	local fishing, spell = window.fishing, window.spell
+	local map, x, y = window.map, window.x, window.y
+	if window.count == 0 then
+		if not final then return end
+		if count ~= 0 then return H.Count("loot.unresolved") end
+		window.read = true
+		local src, id = aimed(spell, window.aim)
+		H.Write({ kind = "empty", window = fishing and "fish" or spell, map = map, x = x, y = y,
+			rank = HARVESTED[spell] and H.HarvestRank() or nil, src = src, id = id })
+		return
+	end
+	local by, recs, hid, odd, taken = {}, {}, 0, 0, 0
+	for i = 1, window.count do
+		local s = window.slots[i]
+		if not s then
+			if not final then return end
+			if s == false then taken = taken + 1 else hid = hid + 1 end
+		else
+			if s.odd then odd = odd + 1 end
+			for j = 1, #s.sources, 2 do
+				local guid, q = s.sources[j], s.sources[j+1]
+				local rec = by[guid]
+				if not rec then
+					rec = { guid=guid, items={}, currencies={}, copper=0 }
+					by[guid] = rec
+					recs[#recs+1] = rec
 				end
+				if s.item then
+					rec.items[s.item] = (rec.items[s.item] or 0) + q
+					local suffix, bonus = variant(s.link)
+					if suffix or bonus then
+						rec.variants = rec.variants or {}
+						rec.variants[#rec.variants+1] = { item=s.item, suffix=suffix, bonus=bonus }
+					end
+				elseif s.currency then rec.currencies[s.currency] = (rec.currencies[s.currency] or 0) + q
+				else rec.copper = rec.copper + q end
 			end
-			if own and own ~= given then odd = odd + 1 end
-		elseif slotType == Enum.LootSlotType.None then
-			taken = taken + 1
-		else
-			hid = hid + 1
 		end
 	end
-	local group = H.Group()
-	local map, x, y = H.Place()
+	if #recs == 0 then recs[1] = { items={}, currencies={} } end
+	window.read = true
+	local group = window.group
 	for _, rec in ipairs(recs) do
 		rec.src, rec.id = H.Parse(rec.guid)
+		if rec.src == "npc" then
+			local unit = H.UnitOf(rec.guid)
+			if unit and H.Read("loot.controlled", UnitPlayerControlled(unit)) == false then
+				rec.dead = H.Read("loot.dead", UnitIsDead(unit))
+			else
+				rec.src, rec.id = nil, nil
+			end
+		end
 	end
 	-- the cast is this window's only if every source is what that cast opens
 	if spell then
 		for _, rec in ipairs(recs) do
-			if not opens(spell, rec.src, rec.guid) then
+			if not opens(spell, rec.src, rec.guid, window.aim) then
 				H.Count("cast.other")
 				spell = nil
 				break
@@ -207,39 +236,30 @@ local function read(final)
 		end
 	end
 	for _, rec in ipairs(recs) do
-		local unit = not fishing and not spell and rec.src == "npc" and H.UnitOf(rec.guid)
-		local alive = unit and H.Read("loot.dead", UnitIsDead(unit)) == false
-		rec.window = fishing and "fish" or spell or alive and "living" or rec.src == "npc" and "kill" or rec.src == "item" and "item" or "open"
+		if rec.src == "npc" and not spell and rec.dead == nil then rec.src, rec.id = nil, nil end
+		rec.window = fishing and "fish" or spell or rec.src == "npc" and (rec.dead and "kill" or "living")
+			or rec.src == "item" and "item" or rec.src and "open" or "unknown"
+		rec.dead = nil
 		rec.odd = odd > 0 and odd or nil
 		rec.group, rec.map, rec.x, rec.y = group, map, x, y
 		rec.rank = HARVESTED[rec.window] and H.HarvestRank() or nil
-		rec.facing = fishing and facing or nil
+		rec.facing = fishing and window.facing or nil
 		rec.area = fishing and H.Areas(map, x, y) or nil
-		rec.cast = spell and castGUID0 or nil
-		rec.age = spell and castAt and math.floor((GetTime() - castAt) * 10 + 0.5) / 10 or nil
+		rec.cast = spell and window.guid or nil
+		rec.age = spell and window.age or nil
 		rec.taken = taken > 0 and taken or nil
 		rec.hid = hid > 0 and hid or nil
 		if rec.src == "item" then
-			windowItem = true
-			rec.left = C_Item.GetItemCount(rec.id)
+			window.item = true
 		elseif rec.src == "npc" then
 			H.Tap(rec.guid)
 		end
 	end
 	for _ = 1, M.Window(H.model, GetServerTime(), group, recs) do H.Count("loot.again") end
-	for _, v in ipairs(variants) do
-		local src, id = H.Parse(v.guid)
-		H.Write({ kind = "variant", window = by[v.guid].window, src = src, id = id, item = v.item, suffix = v.suffix, bonus = v.bonus })
-	end
-	return true
 end
 
--- READY first; OPENED when READY saw nothing
-local function ready()
-	if not windowRead then windowRead = read(false) end
-end
-local function opened()
-	if not windowRead then windowRead = read(true) end
+function H.FinishWindows()
+	if window and not window.read then read(true, true) end
 end
 
 -- a cast that ended without success: the window that follows is not its
@@ -293,21 +313,12 @@ H.Events("Windows", {
 	end,
 	UNIT_SPELLCAST_FAILED = failed,
 	UNIT_SPELLCAST_INTERRUPTED = failed,
-	LOOT_READY = ready,
-	LOOT_OPENED = opened,
+	LOOT_READY = function() read(false) end,
+	LOOT_OPENED = function() read(true) end,
 	LOOT_CLOSED = function()
-		local tie = M.Shut(H.model, GetServerTime(), H.Group(), can, true)
-		if tie == "wait" then
-			local pending = H.model.empty
-			C_Timer.After(0.5, function()
-				if H.model.empty ~= pending then return end
-				local settled = M.Shut(H.model, GetServerTime(), H.Group(), can)
-				if settled then H.Count("empty." .. settled) end
-			end)
-		elseif tie then H.Count("empty." .. tie) end
-		M.Closed(H.model, windowRead and windowItem)
-		windowRead = false
-		cast, castGUID = nil, nil
+		H.FinishWindows()
+		M.Closed(H.model, window and window.item)
+		window = nil
 	end,
 }, { UNIT_SPELLCAST_SUCCEEDED = "player", UNIT_SPELLCAST_SENT = "player", UNIT_SPELLCAST_FAILED = "player",
 	UNIT_SPELLCAST_INTERRUPTED = "player" })

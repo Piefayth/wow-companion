@@ -11,7 +11,7 @@ local H = Harvest
 
 H.Events("Settings", {
 	PLAYER_LOGIN = function()
-		local name = ("Record (%.1f MB kept)"):format(H.Kept() / 1024 / 1024)
+		local name = ("Record (%.1f MiB of journal data at login)"):format(H.Kept() / 1024 / 1024)
 		local category = Settings.RegisterVerticalLayoutCategory("Harvest")
 		local setting = Settings.RegisterAddOnSetting(category, "HARVEST_ON", "on", HarvestDB,
 			Settings.VarType.Boolean, name, Settings.Default.True)

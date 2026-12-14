@@ -53,21 +53,35 @@ local function state(quest)
 	if failed == false and ready == false then return "held" end
 end
 
+-- Freeze the log and progress together. A missing row or objective cannot
+-- replace the last complete snapshot or establish a new progress baseline.
 local function read()
-	local rows = {}
-	for i = 1, C_QuestLog.GetNumQuestLogEntries() or 0 do
-		local q = C_QuestLog.GetInfo(i)
-		local quest = q and not q.isHeader and H.Read("log.id", q.questID)
-		if quest then
-			local open = {}
-			for index, o in ipairs(C_QuestLog.GetQuestObjectives(quest) or {}) do
-				if H.Read("log.type", o.type) == "item" and H.Read("log.finished", o.finished) == false then open[#open + 1] = index end
+	local n = H.Read("log.count", C_QuestLog.GetNumQuestLogEntries())
+	if not n then return end
+	local rows, progress = {}, {}
+	for i = 1, n do
+		local q = H.Read("log.row", C_QuestLog.GetInfo(i))
+		local header = q and H.ReadOr("log.header", false, q.isHeader)
+		if header == nil then return end
+		if not header then
+			local quest = H.Read("log.id", q.questID)
+			local status = quest and state(quest)
+			local objectives = status and H.Read("log.objectives", C_QuestLog.GetQuestObjectives(quest))
+			if not objectives then return end
+			local open, counts, needs = {}, {}, {}
+			for index, o in ipairs(objectives) do
+				local kind = H.Read("log.type", o.type)
+				local finished = H.Read("log.finished", o.finished)
+				if not kind or finished == nil then return end
+				if kind == "item" and not finished then open[#open + 1] = index end
+				counts[index], needs[index] = H.Read("progress.have", o.numFulfilled), H.Read("progress.need", o.numRequired)
 			end
-			rows[#rows + 1] = { quest = quest, state = state(quest), objectives = #open > 0 and table.concat(open, "+") or nil }
+			progress[quest] = {counts=counts, needs=needs}
+			rows[#rows + 1] = { quest = quest, state = status, objectives = #open > 0 and table.concat(open, "+") or nil }
 		end
 	end
 	table.sort(rows, function(a, b) return a.quest < b.quest end)
-	return rows
+	return rows, progress
 end
 
 -- the completed set as { [quest] = true }, nil when the game gave none or hid an ID (a set
@@ -89,18 +103,17 @@ end
 
 local entered, loaded -- PLAYER_ENTERING_WORLD, and a QUEST_LOG_UPDATE after it, this UI session
 local atWorld          -- m25: how many the set held at PLAYER_ENTERING_WORLD of a login
-local turned = {}      -- quests turned in since the set was last read
 
 local function done()
 	if not loaded then return end
 	local now = completed()
 	if not now then return end
-	for quest in pairs(turned) do
+	for quest in pairs(H.model.turned or {}) do
 		H.Count("m20.turnin")
 		if now[quest] then H.Count("m20.set") end
-		if C_QuestLog.IsQuestFlaggedCompleted(quest) then H.Count("m20.flag") end
+		if H.Read("done.flag", C_QuestLog.IsQuestFlaggedCompleted(quest)) then H.Count("m20.flag") end
 	end
-	turned = {}
+	H.model.turned = nil
 	local held = H.Held()
 	-- an empty set where the journal holds quests is a read before the game has the set (at a
 	-- logout, Questie found: the Fable audit's 10), never every quest dropped: no quest leaves the
@@ -111,52 +124,35 @@ local function done()
 end
 local calmDone = H.Calm(done)
 
-local fulfilled  -- quest -> { [objective] = numFulfilled } at the last read this session
-local recovering = {} -- quest -> true: held at a loading screen, its counts not taken until none reads lower
-local function stale(old, objectives, now)
-	if not old then return false end
-	if #objectives == 0 and next(old) then return true end
-	for index, have in pairs(now) do
-		if old[index] and have < old[index] then return true end
-	end
-	return false
-end
-local function ticks()
-	local first = not fulfilled
-	local now = {}
-	local map, x, y
-	for i = 1, C_QuestLog.GetNumQuestLogEntries() or 0 do
-		local q = C_QuestLog.GetInfo(i)
-		local quest = q and not q.isHeader and H.Read("progress.id", q.questID)
-		if quest then
-			local objectives, counts, needs = C_QuestLog.GetQuestObjectives(quest) or {}, {}, {}
-			for index, o in ipairs(objectives) do
-				local have = H.Read("progress.have", o.numFulfilled)
-				if have then counts[index], needs[index] = have, H.Read("progress.need", o.numRequired) end
-			end
-			local old = not first and fulfilled[quest]
-			if recovering[quest] and stale(old, objectives, counts) then
-				H.Count("progress.stale")
-				now[quest] = old
-			else
-				recovering[quest] = nil
-				now[quest] = counts
-				for index, have in pairs(counts) do
-					local was = old and old[index]
-					if was and have > was then
-						if not map then map, x, y = H.Place() end
-						H.Write({ kind = "progress", quest = quest, objective = index, have = have, need = needs[index], map = map, x = x, y = y })
-					end
+local function ticks(now)
+	local old = H.model.progress or {}
+	for quest, row in pairs(now) do
+		local prior = old[quest]
+		if prior then
+			for i, was in pairs(prior.counts) do
+				local have = row.counts[i]
+				if not have or prior.recovering and have < was then
+					now[quest] = prior
+					break
 				end
 			end
 		end
 	end
-	fulfilled = now
+	H.model.progress = now
+	local map, x, y
+	for quest, row in pairs(now) do
+		for i, have in pairs(row.counts) do
+			local was = old[quest] and old[quest].counts[i]
+			if was and have > was then
+				if not map then map, x, y = H.Place() end
+				H.Write({ kind="progress", quest=quest, objective=i, have=have, need=row.needs[i], map=map, x=x, y=y })
+			end
+		end
+	end
 end
--- a loading screen begins: every quest held until its counts recover
+
 local function loading()
-	recovering = {}
-	for quest in pairs(fulfilled or {}) do recovering[quest] = true end
+	for _, row in pairs(H.model.progress or {}) do row.recovering = true end
 end
 
 -- the quests on the player's map, each change of its list
@@ -164,10 +160,13 @@ local function questmap()
 	local map = H.Read("questmap.map", C_Map.GetBestMapForUnit("player"))
 	if not map then return end
 	local rows = {}
-	for _, q in ipairs(C_QuestLog.GetQuestsOnMap(map) or {}) do
+	local list = H.Read("questmap.list", C_QuestLog.GetQuestsOnMap(map))
+	if not list then return end
+	for _, q in ipairs(list) do
 		local quest = H.Read("questmap.quest", q.questID)
 		local x, y = H.Point("questmap", q)
-		if quest and x then rows[#rows + 1] = { quest = quest, x = x, y = y, type = H.Read("questmap.type", q.type) } end
+		if not quest or not x then return end
+		rows[#rows + 1] = { quest = quest, x = x, y = y, type = H.Read("questmap.type", q.type) }
 	end
 	table.sort(rows, function(a, b) return a.quest < b.quest or a.quest == b.quest and (a.x < b.x or a.x == b.x and a.y < b.y) end)
 	local rec = { kind = "questmap", map = map, rows = rows }
@@ -177,22 +176,22 @@ local calmQuestmap = H.Calm(questmap)
 H.MapChanged("Quests", function() if loaded then calmQuestmap() end end)
 
 -- a quest window is open, and which quest it shows (QUEST_DETAIL, QUEST_PROGRESS, QUEST_COMPLETE)
-local window
-local function shows() window = H.Read("refuse.quest", GetQuestID()) end
+local function shows() H.model.questWindow = H.Read("refuse.quest", GetQuestID()) end
 
-local last, quests -- the last log record's line, and its quests
 local function log()
 	if not loaded then return end
-	local rows = read()
+	local rows, progress = read()
+	if not rows then return end
+	ticks(progress)
 	local line = M.Line({ kind = "log", rows = rows }, 0)
-	if line == last then return end
-	last = line
+	if line == H.model.lastLog then return end
+	H.model.lastLog = line
 	H.Write({ kind = "log", rows = rows })
 	local ids = {}
 	for i, row in ipairs(rows) do ids[i] = row.quest end
 	ids = table.concat(ids, ",")
-	if ids ~= quests then
-		quests = ids
+	if ids ~= H.model.quests then
+		H.model.quests = ids
 		calmDone()
 	end
 end
@@ -200,7 +199,7 @@ end
 -- each chunk's start: the log again (a chunk read alone has it) and the set
 H.On("Quests", function(rec)
 	if rec.kind ~= "session" then return end
-	last = nil
+	H.model.lastLog = nil
 	log()
 	calmDone()
 end)
@@ -229,7 +228,6 @@ H.Events("Quests", {
 		end
 		loaded = true
 		log()
-		ticks()
 		calmQuestmap()
 	end,
 	ZONE_CHANGED_NEW_AREA = function() if loaded then calmQuestmap() end end,
@@ -238,8 +236,9 @@ H.Events("Quests", {
 	QUEST_DETAIL = shows,
 	QUEST_PROGRESS = shows,
 	QUEST_COMPLETE = shows,
-	QUEST_FINISHED = function() window = nil end,
+	QUEST_FINISHED = function() H.model.questWindow = nil end,
 	UI_ERROR_MESSAGE = function(kind)
+		local window = H.model.questWindow
 		if not window then return end
 		local name = GetGameMessageInfo(H.Read("refuse.type", kind) or -1)
 		name = H.Read("refuse.name", name)
@@ -248,7 +247,8 @@ H.Events("Quests", {
 	QUEST_TURNED_IN = function(quest, xp, coin)
 		quest = H.Read("done.turnin", quest)
 		if quest then
-			turned[quest] = true
+			H.model.turned = H.model.turned or {}
+			H.model.turned[quest] = true
 			H.Write({ kind = "turnin", quest = quest, xp = H.Read("turnin.xp", xp), coin = H.Read("turnin.coin", coin) })
 		end
 		C_Timer.After(1, calmDone)

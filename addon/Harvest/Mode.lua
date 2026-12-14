@@ -34,12 +34,14 @@ local function db()
 	return d
 end
 
--- name to value; a refusal (a fight at logout) leaves it, the flag cleared either way
+-- A failed restoration keeps its original value for the next attempt.
 local function set(name, value)
-	if C_CVar.GetCVar(name) == value then return end
+	if C_CVar.GetCVar(name) == value then return true end
 	ours = true
 	pcall(C_CVar.SetCVar, name, value)
 	ours = false
+	local actual = C_CVar.GetCVar(name)
+	return actual == value or tonumber(value) ~= nil and tonumber(actual) == tonumber(value)
 end
 
 -- what the mode wants now: name -> value
@@ -62,8 +64,7 @@ local function apply()
 	local d = db()
 	local want = wanted()
 	for name, value in pairs(d.modeKept) do
-		if not want[name] then
-			set(name, value)
+		if not want[name] and set(name, value) then
 			d.modeKept[name] = nil
 		end
 	end

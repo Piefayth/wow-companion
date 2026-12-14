@@ -38,8 +38,8 @@ def bake():
         if not i or int(i) <= 0:
             return
         i, at = int(i), at or 0
-        if at >= latest.get((i, source), 0):
-            latest[i, source] = at
+        if (at, why) > latest.get((i, source), (-1, "")):
+            latest[i, source] = at, why
             when = time.strftime("%Y-%m-%d", time.gmtime(at)) if at else ""
             seen[i][source] = (why + " " + when).strip()
 
@@ -76,7 +76,7 @@ def bake():
         quest = cl.Quest(q)
         for rewards in (quest["items"], quest.choices):
             for reward in rewards.values():
-                add(reward.item, "defined:quest", f"Listed in quest {q} reward data (not an observed offer)")
+                add(reward.item, "defined:eglink-quest", f"EG Link quest cache lists a reward for quest {q} (Forever {quest.build})")
     db, chunks = harvest.journal()
     if not db:
         raise ValueError("Missing Harvest journal")
@@ -99,7 +99,7 @@ def bake():
                         add(i, "observed:harvest-quest", f"Reward offered by quest {r.get('quest')}", r["at"])
     # Historical snapshots retain a positive low only when that item was listed.
     count = 0
-    for house in (Path(auctions.DIR) / "hist").glob("[0-9]*"):
+    for house in sorted((Path(auctions.DIR) / "hist").glob("[0-9]*")):
         for first, path in auctions.hist_since(int(house.name), 0):
             count += 1
             for line in Path(path).read_text().splitlines():
@@ -126,10 +126,14 @@ def bake():
 
 def publish(rows, batch, path):
     def summary(e):
-        if any(k.startswith("observed:") and k != "observed:ah" for k in e):
+        if any(k.startswith("observed:harvest-") for k in e):
             return "Recorded in play"
         if "observed:ah" in e:
             return "Seen at auction"
+        if any(k.startswith("observed:eglink-") for k in e):
+            return "Recorded by EG Link players"
+        if "defined:eglink-quest" in e:
+            return "EG Link quest data"
         return "Game data only"
 
     lines = []

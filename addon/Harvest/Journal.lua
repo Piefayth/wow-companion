@@ -80,7 +80,7 @@ function H.PlateSettings(rec)
 	for _, name in ipairs(CVARS) do rec[name] = H.Read("plates.setting", C_CVar.GetCVar(name)) end
 end
 
-local function session()
+local function session(now)
 	local version, build = GetBuildInfo()
 	local _, _, race = UnitRace("player")
 	local _, _, class = UnitClass("player")
@@ -89,7 +89,7 @@ local function session()
 	H.Professions(function(line, rank) prof[line] = rank end)
 	local rec = {
 		kind = "session", start = journal.why, schema = M.Schema.version, addon = H.VERSION, install = HarvestDB.install, character = HarvestCharacterDB.id,
-		time = GetServerTime(), build = version .. "." .. build, locale = GetLocale(),
+		time = now, build = version .. "." .. build, locale = GetLocale(),
 		faction = UnitFactionGroup("player"), race = H.Read("session.race", race), class = H.Read("session.class", class),
 		level = UnitLevel("player"), prof = prof, harvest = H.HarvestRank(),
 		xp = C_GameRules.GetForeverExperiencePreset(), mode = C_GameRules.GetCurrentGameModeRecordID(),
@@ -105,17 +105,14 @@ end
 -- One FIFO for height waits and nested writes. Reserve the path line at read time, so
 -- even a same-ms out or layer marker remains after it in the file and for subscribers.
 journal.queue = journal.queue or {}
-local queue, telling = journal.queue, false
+local queue = journal.queue
 local function deliver(rec, written, line)
-	if journal.fix or telling then
-		queue[#queue + 1] = { rec, written, line }
-		return
-	end
-	telling = true
-	H.Tell(rec, written, line)
+	if rec then queue[#queue + 1] = { rec, written, line } end
+	if journal.fix or journal.telling then return end
+	journal.telling = true
 	for _, item in ipairs(queue) do H.Tell(item[1], item[2], item[3]) end
-	if #queue > 0 then wipe(queue) end
-	telling = false
+	wipe(queue)
+	journal.telling = nil
 end
 
 local function append(line)
@@ -126,63 +123,78 @@ local function append(line)
 	end
 end
 
-function H.Fixed(rec, z, ze)
-	local fix = journal.fix
-	if not fix or fix.rec ~= rec then return end
+function H.Fixed(z, ze, _, job)
+	if not job or journal.fix ~= job then return end
 	journal.fix = nil
-	rec.z, rec.ze = z and math.floor(z * 10 + 0.5) / 10, ze and math.floor(ze * 100 + 0.5) / 100
-	local line = M.Line(rec, fix.dt)
-	journal.lines[fix.index] = line
-	for i = fix.index, #journal.lines do
+	local rec, state = job.rec, H.State("Path")
+	local keep = not job.stationary or z and ze and (not state.z or math.abs(z-state.z) > ze + state.ze)
+	if keep then
+		if rec.kind == "at" then state.z, state.ze = z, ze end
+		rec.z, rec.ze = z and math.floor(z * 10 + 0.5) / 10, ze and math.floor(ze * 100 + 0.5) / 100
+		local line = M.Line(rec, job.dt)
+		journal.lines[job.index] = line
+		table.insert(queue, 1, { rec, true, line })
+	else
+		table.remove(journal.lines, job.index)
+		state.sample = state.sample - 1
+	end
+	for i = job.index, #journal.lines do
 		journal.digest = M.Digest(journal.lines[i], M.Digest("\n", journal.digest))
 	end
-	deliver(rec, true, line)
+	deliver()
+end
+
+local function elapsed()
+	return math.floor(GetTime() - journal.start)
 end
 
 local function close()
-	if not journal.lines then return end
+	if journal.closing or not journal.lines then return end
 	-- A settings change or recording stop seals this sample under its original header.
-	if journal.fix then H.Fixed(journal.fix.rec) end
+	journal.closing = true
+	if journal.fix then H.CancelHeight() end
 	local rec = H.counts
 	H.counts = {}
 	rec.kind = "count"
-	append(M.Line(rec, GetServerTime() - journal.start))
+	append(M.Line(rec, elapsed()))
 	local d = HarvestDB
 	d.seq = d.seq + 1
 	d.chunks[d.seq] = table.concat(journal.lines, "\n")
 	local m = d.manifest
 	if m.cut == d.seq-1 then M.Commit(m,d.seq,#d.chunks[d.seq],journal.digest) end
-	journal.lines, journal.digest = nil, nil
+	journal.lines, journal.digest, journal.closing = nil, nil, nil
 end
 
 local function open(now)
-	journal.start, journal.lines = now, {}
-	local rec = session()
+	journal.start, journal.lines = GetTime(), {}
+	local rec = session(now)
 	append(M.Line(rec, 0))
 	deliver(rec, true, journal.lines[1])
 	M.Expire(H.model, now)
 end
 
 -- true when the record joins the journal (recording on)
-function H.Write(rec, waiting)
+function H.Write(rec, job)
+	if job and (journal.fix or journal.closing or journal.telling or not journal.why or not HarvestDB.on) then return false end
 	if not journal.why then
 		journal.early[#journal.early + 1] = rec
 		return HarvestDB.on
 	end
+	local line
 	if HarvestDB.on then
-		local now = GetServerTime()
-		if journal.lines and not journal.fix and now - journal.start >= CHUNK then close() end
-		if not journal.lines then open(now) end
-		local i, dt = #journal.lines + 1, now - journal.start
-		if waiting then
-			journal.fix = { rec = rec, index = i, dt = dt }
-			journal.lines[i] = false
+		if journal.lines and not journal.fix and not journal.closing and elapsed() >= CHUNK then close() end
+		if not journal.lines then open(GetServerTime()) end
+		if job then
+			job.rec, job.index, job.dt = rec, #journal.lines + 1, elapsed()
+			journal.fix = job
+			journal.lines[job.index] = false
 			return true
 		end
-		append(M.Line(rec, dt))
+		line = M.Line(rec, elapsed())
+		append(line)
 	end
-	deliver(rec, HarvestDB.on == true, HarvestDB.on and journal.lines[#journal.lines] or nil)
-	return HarvestDB.on
+	deliver(rec, line ~= nil, line)
+	return line ~= nil
 end
 
 -- What the journal last held of this character's state (its completed quests, its
@@ -194,16 +206,32 @@ function H.Held()
 	return c.held
 end
 
--- the Record setting changed
+-- The saved counter names only written kills. Live-only kills use negative
+-- keys so a subscriber cannot mistake them for a later recorded kill.
+local function epoch()
+	local d = HarvestDB
+	local busy = H.model and H.model.busy
+	H.model = M.new(d.on and d.live or { k = -1 }, H.Write)
+	H.model.busy = busy
+	H.counts, H.lists = {}, {}
+	H.mapListeners.last = nil
+	H.State("Path").map = nil
+end
+
 function H.Switched()
-	if HarvestDB.on then
+	H.CancelHeight()
+	close()
+	H.ResetWindows()
+	local d = HarvestDB
+	d.live = { k = d.live.k }
+	epoch()
+	if journal.early then wipe(journal.early) end
+	if d.on and journal.why then
 		journal.why = "on"
-		H.State("Path").map = nil
-		H.lists = {}
-		H.RecordEdges()
-	else
-		close()
+		open(GetServerTime())
 	end
+	H.RecordEdges()
+	H.RecordVendor()
 end
 
 function H.Kept()
@@ -274,7 +302,7 @@ frame:SetScript("OnEvent", function(_, event, a)
 		if d.on == nil then d.on = true end
 		HarvestCharacterDB = HarvestCharacterDB or {}
 		HarvestCharacterDB.id = HarvestCharacterDB.id or id()
-		H.model = M.new(d.live, H.Write)
+		epoch()
 	elseif event == "PLAYER_ENTERING_WORLD" then
 		if journal.why then return end
 		-- the session begins: its header first, then what was seen before it
@@ -283,12 +311,14 @@ frame:SetScript("OnEvent", function(_, event, a)
 		if HarvestDB.on then
 			open(now)
 		else
-			deliver(session(), false)
+			deliver(session(now), false)
 			M.Expire(H.model, now)
 		end
 		for _, rec in ipairs(journal.early) do H.Write(rec) end
 		journal.early = nil
 	else
+		H.EndTravel()
+		H.FinishWindows()
 		M.Expire(H.model, GetServerTime())
 		close()
 	end

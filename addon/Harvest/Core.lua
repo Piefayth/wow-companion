@@ -13,10 +13,8 @@
 -- mode is on, the nameplate settings it names (Mode.lua). Harvest (a working name) stands alone:
 -- it needs no other addon and has no window; other addons hear its records through H.On.
 --
--- What the world holds, never what a player brought: a creature a player controls (a totem, a
--- guardian, a companion) is counted and never journaled. Only UnitPlayerControlled's "no" makes
--- one the world's, a hidden answer withholds it, and a kill with no unit token is the world's only
--- when no player's spell can summon its creature (Summons.lua, Kills.lua, Units.lua).
+-- A world creature requires an explicit negative UnitPlayerControlled
+-- result. Unknown ownership cannot establish a sighting or a kill.
 --
 -- On the PC: the companion, where it runs, copies each closed chunk off the save as it lands
 -- (%LOCALAPPDATA%\wow-companion\harvest\<install>\<n>.txt; nothing is deleted from the save).
@@ -72,6 +70,16 @@ function H.Parse(guid)
 	if kind == "Creature" or kind == "Vehicle" then return "npc", id end
 	if kind == "GameObject" then return "object", id end
 	return nil
+end
+
+-- Only an explicit world ownership answer permits an NPC source.
+function H.Source(unit, site)
+	local guid = H.ReadOr(site .. ".guid", false, UnitGUID(unit))
+	if guid == false then return nil, nil, false end
+	local kind, id = H.Parse(guid)
+	if not kind then return end
+	if kind == "npc" and H.Read(site .. ".controlled", UnitPlayerControlled(unit)) ~= false then return end
+	return kind, id, guid
 end
 
 -- A position the game gave (anything with x and y, 0 to 1 across the map) in
@@ -240,7 +248,8 @@ local function professions(fn, ...)
 		local index = select(i, ...)
 		if index then
 			local _, _, rank, _, count, offset, line = GetProfessionInfo(index)
-			if line then fn(line, rank, count, offset) end
+			line = H.Read("profession.line", line)
+			if line then fn(line, H.Read("profession.rank", rank), count, offset) end
 		end
 	end
 end
@@ -317,5 +326,8 @@ calm:RegisterEvent("PLAYER_REGEN_ENABLED")
 calm:SetScript("OnEvent", function()
 	local due = H.waiting
 	H.waiting = {}
-	for fn in pairs(due) do fn() end
+	for fn in pairs(due) do
+		local ok, err = pcall(fn)
+		if not ok then geterrorhandler()(err) end
+	end
 end)

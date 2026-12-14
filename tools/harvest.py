@@ -61,6 +61,7 @@ quest item's rate here is over every corpse, and reads low.
 """
 import collections
 import glob
+from hashlib import sha256
 import io
 import json
 import math
@@ -123,6 +124,8 @@ def value(name, word, pair=":", sep=",", schema=SCHEMA):
     if word == "-":
         return None
     if name in FLAGS:
+        if word not in ("0", "1"):
+            raise ValueError(f"invalid {name} flag")
         return word == "1"
     if name in WORDS:
         return word
@@ -142,6 +145,8 @@ def parse_line(line, schema=SCHEMA):
                 continue
             rec[key] = None if v == "-" else int(v) if key != "install" and v.lstrip("-").isdigit() else v
         return rec
+    if not 1 <= schema <= SCHEMA:
+        raise ValueError(f"unsupported journal schema {schema}")
     fields = BEFORE.get(schema, {}).get(kind) or FIELDS.get(kind, [])
     for name, word in zip(fields, words):
         if name == "source":
@@ -207,13 +212,91 @@ class Chunk:
         return (row for _, row in rows)
 
 
+def numbered(values):
+    return dict(enumerate(values, 1)) if isinstance(values, list) else values
+
+
+def digest(data, root=1):
+    """Model.Digest on decoded wire bytes."""
+    for byte in data:
+        root = (root * 65599 + byte) % 4294967291
+    return root
+
+
+def closed(text, install, seq):
+    head = parse_line(text.partition("\n")[0])
+    if (head["kind"] != "session" or head["dt"] != 0 or head.get("time") is None
+            or not install or head.get("install") != install or not 1 <= head.get("schema", 1) <= SCHEMA
+            or parse_line(text.rpartition("\n")[2])["kind"] != "count"
+            or re.search(r"\n\d+ session |\n\d+ count[^\n]*\n", text)):
+        raise ValueError(f"invalid closed journal chunk {seq}")
+    return head
+
+
+def verified_prefix(db, chunks, through=None):
+    """Verify every link against the save. A filename alone cannot recover a missing chunk."""
+    install, seq = db.get("install"), db.get("seq")
+    m = db.get("manifest") or {}
+    generation = m.get("generation")
+    roots = numbered(m.get("roots") or {})
+    if (not isinstance(install, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", install)
+            or not isinstance(generation, str) or not generation or m.get("install") != install
+            or type(seq) is not int or seq < 0 or m.get("cut") != seq or len(roots) != seq
+            or len(chunks) != seq or sorted(chunks) != list(range(1, seq+1))):
+        raise ValueError("incomplete journal generation or sequence")
+    if through is None:
+        through = seq
+    if not 0 <= through <= seq:
+        raise ValueError("journal prefix past the save")
+    root, size, strong = 1, 0, sha256()
+    for n in range(1, through+1):
+        text = chunks[n]
+        closed(text, install, n)
+        raw = text.encode()
+        size += len(raw)
+        root = digest(f"{n}:{len(raw)}:{digest(raw)};".encode(), root)
+        if roots.get(n) != root:
+            raise ValueError(f"journal digest mismatch at chunk {n}")
+        strong.update(f"{n}:{len(raw)}:".encode())
+        strong.update(raw)
+    if through == seq and (size != m.get("bytes") or (seq and root != m.get("root"))):
+        raise ValueError("journal manifest does not match its prefix")
+    return dict(install=install, generation=generation, seq=through, root=root, sha256=strong.hexdigest())
+
+
+def archive_prefix(paths, saved, install):
+    """Only copies of the authoritative prefix and the separate carried import are valid."""
+    result = {}
+    expected = 1
+    for path in paths:
+        n = int(path.stem)
+        if path.stem != str(n) or n in result:
+            raise ValueError(f"ambiguous archive sequence {path.name}")
+        raw = path.read_bytes()
+        if n == 0:
+            text = raw.decode()
+            if not text:
+                raise ValueError("empty carried archive")
+            for i, line in enumerate(text.splitlines()):
+                if i == 0 or line.split(" ", 2)[1] == "session":
+                    head = parse_line(line)
+                    if (head["kind"] != "session" or head.get("start") != "carried"
+                            or head.get("install", install) != install):
+                        raise ValueError("invalid carried archive origin")
+            result[0] = text
+        else:
+            if n != expected or n not in saved or raw != saved[n].encode():
+                raise ValueError(f"archive conflict or gap at chunk {n}")
+            result[n] = saved[n]
+            expected += 1
+    return result
+
+
 class Journal:
-    """Share closed chunks across saves, including their lazily decoded records."""
+    """Index only verified bytes, sharing decoded rows within one generation."""
 
     def __init__(self):
-        self.save = self.db = None
-        self.archive = {}
-        self.saved = {}
+        self.save = self.db = self.prefix = None
         self.chunks = {}
         self.index = {}
 
@@ -222,35 +305,24 @@ class Journal:
         if not path:
             self.__init__()
             return
-        st = os.stat(path)
-        key = path, st.st_ino, st.st_mtime_ns, st.st_size
-        db, saved = self.db, self.saved
+        raw = Path(path).read_bytes()
+        key = sha256(raw).digest()
+        db, prefix = self.db, self.prefix
         if key != self.save:
-            db = saves.read(path).variables.get("HarvestDB")
-            chunks = (db or {}).get("chunks") or {}
-            saved = dict(enumerate(chunks, 1)) if isinstance(chunks, list) else chunks
-        folder = store(db) if db is not None else None
-        archive = {}
-        if folder and os.path.isdir(folder):
-            with os.scandir(folder) as files:
-                for entry in files:
-                    name = entry.name
-                    if name.endswith(".txt") and name[:-4].isdigit() and int(name[:-4]) not in saved:
-                        st = entry.stat()
-                        archive[int(name[:-4])] = entry.path, st.st_mtime_ns, st.st_size
-        if key == self.save and archive == self.archive:
-            return
-        chunks = saved.copy()
-        for seq, stamp in archive.items():
-            if self.archive.get(seq) == stamp:
-                chunks[seq] = self.chunks[seq]
-            else:
-                with open(stamp[0], encoding="utf-8", newline="") as src:
-                    chunks[seq] = src.read()
-        # A sequence can move between save and archive. Keep its index only for identical text.
-        self.index = {seq: index for seq, index in self.index.items() if self.chunks[seq] == chunks.get(seq)}
-        self.save, self.db, self.saved = key, db, saved
-        self.archive, self.chunks = archive, dict(sorted(chunks.items()))
+            db = saves.variables(raw.decode("utf-8-sig")).get("HarvestDB")
+            if not db:
+                self.__init__()
+                return
+            prefix = verified_prefix(db, numbered(db.get("chunks") or {}))
+        saved = numbered(db.get("chunks") or {})
+        paths = sorted((p for p in Path(store(db)).glob("*.txt") if p.stem.isdigit()), key=lambda p: int(p.stem))
+        archive = archive_prefix(paths, saved, db["install"])
+        chunks = dict(sorted((archive | saved).items()))
+        if not self.prefix or self.prefix["generation"] != prefix["generation"]:
+            self.index.clear()
+        else:
+            self.index = {n: index for n, index in self.index.items() if self.chunks[n] == chunks.get(n)}
+        self.save, self.db, self.prefix, self.chunks = key, db, prefix, chunks
 
     def select(self, kinds):
         wanted = {"session", *kinds.split()} if kinds else None
@@ -263,7 +335,7 @@ class Journal:
 
 
 def numbered_journal():
-    """HarvestDB and all chunks by sequence, including archived chunks no longer in the save."""
+    """Verified HarvestDB chunks by sequence, with carried imports at zero."""
     source = Journal()
     source.refresh()
     return source.db, source.chunks
@@ -279,8 +351,8 @@ def read():
     return records(journal()[1])
 
 
-def lists(recs, kind, key, money):
-    """Each NPC's vendor or trainer list by its records: {npc: {row[key]: row}}, each row
+def lists(recs, kind, money):
+    """Each NPC's vendor or trainer list by its records: {npc: {service ID: row}}, each row
     with `at`, when it was last seen. A list with nothing left out (and, for a trainer, its
     available and unavailable services both shown) is the whole list and replaces what the NPC had; any other only adds and
     updates rows, since what it lacks proves nothing (Errands' Sellers.lua keeps its index
@@ -302,12 +374,19 @@ def lists(recs, kind, key, money):
         reaction = rec.get("reaction")
         if reaction is None:
             reaction = react.get(rec["npc"])
-        whole = rec["hid"] is None and (kind == "vendor" or rec["filtered"] is False)
+        if rec["rows"] is None:
+            continue
+        whole = not rec["hid"] and (kind == "vendor" or rec["filtered"] is False)
         rows = {} if whole else out.get(rec["npc"], {})
         for row in rec["rows"]:
-            seen = by.setdefault((rec["npc"], row[key]), {})
-            seen[reaction] = row[money]
-            rows[row[key]] = dict(row, at=rec["at"], **{money + "s": dict(seen), money: max(seen.values())})
+            ident = row.get("item")
+            if kind == "trainer":
+                ident = row["spell"] if row["spell"] is not None else f"item:{ident}"
+                row = dict(row, type=rec.get("type"))
+            seen = by.setdefault((rec["npc"], ident, rec.get("type")), {})
+            if row[money] is not None:
+                seen[reaction] = row[money]
+            rows[ident] = dict(row, at=rec["at"], **{money + "s": dict(seen), money: max(seen.values(), default=None)})
         out[rec["npc"]] = rows
     return out
 
@@ -327,15 +406,15 @@ def reactions(recs):
 def vendors(recs):
     """What each vendor sells: {npc: {item: row}}, a row's price in copper for its stack,
     stock -1 for unlimited, and its extended cost (items, currencies: {id: n})."""
-    return lists(recs, "vendor", "item", "price")
+    return lists(recs, "vendor", "price")
 
 
 def trainers(recs):
-    """What each trainer teaches: {npc: {spell: row}}, a row's cost in copper, the level and
+    """Services by spell number or item:<number>. Pet trainers charge training points. Each row includes the level and
     skill rank it needs and its state (available, unavailable). Rows of services already
     known ("used") are wrong in this game (player/research/data-harvest/fields.md) and left out."""
     return {npc: {s: r for s, r in rows.items() if r["state"] != "used"}
-            for npc, rows in lists(recs, "trainer", "spell", "cost").items()}
+            for npc, rows in lists(recs, "trainer", "cost").items()}
 
 
 def handins(recs):
@@ -362,7 +441,7 @@ def offers(recs):
 
 
 def maps(recs, kind, key):
-    """A per-map list's rows ever seen: {map: {row[key]: row}}, each row as last seen, with
+    """A per-map list's rows ever seen: {map: {service ID: row}}, each row as last seen, with
     `at`. Rows only add: what a list lacks is what this character was offered then (quests
     done, a node unknown), not what the map holds."""
     out = defaultdict(dict)
@@ -404,13 +483,24 @@ class Tally:
     total and the stacks."""
 
     def __init__(self):
-        self.n = self.copper = self.mixed = 0
+        self.n = self.copper = self.mixed = self.busy = self.coins = self.known = 0
         self.items = defaultdict(lambda: [0, 0, Counter()])
 
-    def add(self, rec, items=True):
+    def add(self, rec):
         self.n += 1
-        self.copper += rec.get("copper") or 0
-        for item, q in (rec["items"] if items else {}).items():
+        if rec.get("busy"):
+            self.busy += 1
+            return
+        if rec.get("copper") is not None:
+            self.coins += 1
+            self.copper += rec["copper"]
+        if rec.get("mixed"):
+            self.mixed += 1
+            return
+        if rec.get("items") is None:
+            return
+        self.known += 1
+        for item, q in rec["items"].items():
             r = self.items[item]
             r[0], r[1] = r[0] + 1, r[1] + q
             r[2][q] += 1
@@ -431,16 +521,25 @@ class Creature:
 def facts(recs):
     """The journal's counts: creatures per bucket ("solo", "group"), every other kind of
     window per source, and how many windows were left out for a hidden slot."""
-    kills, last = {}, {}
-    for rec in recs:
-        if rec["kind"] == "kill":
-            kills[rec["k"]] = rec
-        elif rec["kind"] == "corpse":
-            last[rec["k"]] = rec
+    kills, last, trials = {}, {}, []
     opened, skinned = set(), set()
+    install = None
     for rec in recs:
-        if rec["kind"] == "loot" and rec.get("k") is not None:
-            (opened if rec["window"] == "kill" else skinned if rec["window"] == "skin" else set()).add(rec["k"])
+        kind = rec["kind"]
+        key = install, rec.get("k")
+        if kind == "session":
+            install = rec.get("install")
+        elif kind == "kill":
+            kills[key] = rec
+        elif kind == "corpse":
+            last[key] = rec
+        elif kind in ("loot", "container", "empty"):
+            trials.append((key, rec))
+            if kind == "loot" and rec.get("k") is not None:
+                if rec["window"] == "kill":
+                    opened.add(key)
+                elif rec["window"] == "skin":
+                    skinned.add(key)
     creatures = {"solo": defaultdict(Creature), "group": defaultdict(Creature)}
     for k, kill in kills.items():
         c = creatures["solo" if kill["group"] == 0 else "group"][kill["npc"]]
@@ -454,17 +553,21 @@ def facts(recs):
             c.unopened += 1
             c.skinned += k in skinned
     other, hidden = defaultdict(Tally), 0
-    for rec in recs:
+    for key, rec in trials:
         if rec["kind"] == "container":
-            # several opened at once: the coin is each one's own, the items nobody's
-            t = other[("container", "item", rec["id"])]
-            t.add(rec, items=not rec["mixed"])
-            t.mixed += bool(rec["mixed"])
-        elif rec["kind"] == "loot":
-            if rec["hid"]:
+            other[("container", "item", rec["id"])].add(rec)
+        elif rec["kind"] == "empty":
+            if rec["window"] and rec.get("src"):
+                other[(rec["window"], rec["src"], rec["id"])].add(dict(items={}, copper=0))
+        else:
+            if rec.get("hid") or rec.get("odd") or rec.get("taken"):
                 hidden += 1
             elif rec["window"] == "kill" and rec["src"] == "npc":
-                creatures["solo" if rec["group"] == 0 else "group"][rec["id"]].opened.add(rec)
+                kill = kills.get(key)
+                if not kill or kill["npc"] != rec["id"]:
+                    other[("unlinked kill", "npc", rec["id"])].add(rec)
+                else:
+                    creatures["solo" if kill["group"] == 0 else "group"][rec["id"]].opened.add(rec)
             elif rec["window"] == "fish":
                 # by the catch's area IDs where the line has them (schema 12), else its map
                 where = rec.get("area")
@@ -480,10 +583,10 @@ def item_lines(tally, first=None):
     """One line per item of a tally, most windows first; `first` is the first step's (had, of)."""
     out = []
     for item, (n, q, stacks) in sorted(tally.items.items(), key=lambda e: (-e[1][0], e[0])):
-        line = "    item %d: %s of its windows" % (item, pct(n, tally.n))
+        line = "    item %d: %s of its windows" % (item, pct(n, tally.known))
         if first and sum(first):
-            a, b = wilson(first[0], sum(first), Z975), wilson(n, tally.n, Z975)
-            line += "; per kill %.1f%% [%.1f-%.1f%%]" % (100 * first[0] / sum(first) * n / tally.n, 100 * a[0] * b[0], 100 * a[1] * b[1])
+            a, b = wilson(first[0], sum(first), Z975), wilson(n, tally.known, Z975)
+            line += "; per kill %.1f%% [%.1f-%.1f%%]" % (100 * first[0] / sum(first) * n / tally.known, 100 * a[0] * b[0], 100 * a[1] * b[1])
         out.append(line + "; %d in all (%s)" % (q, " ".join("%dx%d" % (s, t) for s, t in sorted(stacks.items()))))
     return out
 
@@ -505,20 +608,20 @@ def print_rates(recs, only=None):
                 first = (c.had, c.none)
                 print("    held loot: %s" % (pct(c.had, c.had + c.none) if sum(first) else "no corpse answered for with its tap read"))
             if c.opened.n:
-                print("    %s a corpse opened" % game.money(c.opened.copper / c.opened.n))
+                if c.opened.coins:
+                    print("    %s per known coin trial (%d)" % (game.money(c.opened.copper / c.opened.coins), c.opened.coins))
                 for line in item_lines(c.opened, first):
                     print(line)
     for (window, src, ident), t in sorted(other.items(), key=lambda e: (e[0][0], -e[1].n, str(e[0][2]))):
-        if only:
+        if only and (src != "npc" or ident != only):
             continue
-        mixed = ", %d with their items mixed (coin only)" % t.mixed if t.mixed else ""
-        print("%s %s %s: %d windows%s, %s each" % (window, src, ident, t.n, mixed, game.money(t.copper / t.n)))
-        of = Tally()
-        of.n, of.items = t.n - t.mixed, t.items
-        for line in item_lines(of):
+        mean = game.money(t.copper / t.coins) if t.coins else "unknown"
+        print(f"{window} {src} {ident}: {t.n} windows, {t.busy} busy, {t.mixed} mixed, "
+              f"{t.known} item trials, {t.coins} coin trials, mean coin {mean}")
+        for line in item_lines(t):
             print(line)
     if hidden and not only:
-        print("left out: %d window sources with a slot the game hid" % hidden)
+        print("left out: %d window sources with hidden, taken or inconsistent slots" % hidden)
 
 
 def counts(recs):
@@ -565,13 +668,12 @@ def print_measure(recs):
         total["rep.collapsed"], total["rep.none"]))
     print("layer moves (SHARD_TRANSFER): %d, in %d layer stretches" % (
         sum(r["kind"] == "layer" for r in recs), max(layered(recs), default=0)))
-    print("the path's height: each at record's fix taken (free) or why not, a session a line:")
+    print("path records and height attempts by session")
     sessions = path_tracking(recs)
     for began, who, c in sessions:
-        n = sum(c.values())
-        print("      %s %s: %d records, %s; %d heights read" % (
-            time.strftime("%m-%d %H:%M", time.localtime(began)) if began else "?", who or "-", n,
-            ", ".join("%s %d (%.0f%%)" % (k, v, 100.0 * v / n) for k, v in c.most_common() if k != "height"), c["height"]))
+        attempts = ", ".join(f"{k} {v}" for k, v in c.most_common() if k not in ("height", "records"))
+        print(f"      {stamp(began) if began else '?'} {who or '-'}: {c['records']} records, "
+              f"{c['height']} successful fixes, attempts by outcome {attempts}")
     if not sessions:
         print("      no session with heights counted yet (Harvest before schema 8)")
     print("read sites (reads, hidden by the game):")
@@ -581,18 +683,18 @@ def print_measure(recs):
 
 
 def path_tracking(recs):
-    """[(session's start time, character, Counter)]: per session (a login, reload or Record turned on,
-    with the chunks that continue it), its at records by what Height.lua said ("free": a fix started;
-    "fight", "dungeonnav", "unplaced"... why none could), and "height": the fixes that gave one.
-    Sessions that counted none are left out."""
+    """Count actual path lines separately from attempts and successful fixes."""
+    reasons = {"free", "fight", "dungeonnav", "unplaced", "anchorless", "busy", "restore", "tooltip", "falling", "inactive"}
     out, cur = [], None
     for rec in recs:
         if rec["kind"] == "session" and rec.get("start") != "chunk":
             cur = (rec.get("time"), rec.get("character"), Counter())
             out.append(cur)
+        elif rec["kind"] == "at" and cur:
+            cur[2]["records"] += 1
         elif rec["kind"] == "count" and cur:
             for key, n in rec.items():
-                if isinstance(n, int) and key.startswith("path."):
+                if isinstance(n, int) and key.startswith("path.") and (key[5:] in reasons or key.startswith("path.tracked.")):
                     cur[2][key[5:]] += n
                 elif key == "height" and isinstance(n, int):
                     cur[2]["height"] += n
@@ -636,7 +738,7 @@ def edges(recs):
     """Each creature's life with both a dialog spot and edges (Edges.lua): {life: {"npc", "spots": [(map,
     x, y, z)], "edges": [edge record with "z" and "reach"]}}, life its GUID where a life line named one
     (schema 15: one GUID across reloads is one life), else (UI session, number): a life is numbered
-    within a UI session (a login or reload begins one; a chunk or Record turned on continues it). A
+    within a UI session (only chunk continuations keep the scope). A
     dialog's spot is where the player stood as the creature's window opened. z is the height of the path's
     last point on that map in the UI session (the path writes one at most 5 thousandths of the map
     apart, so it is the player's height up to there), None where the path had none; reach the
@@ -650,13 +752,13 @@ def edges(recs):
     for rec in recs:
         kind = rec["kind"]
         if kind == "session":
-            if rec.get("start") in ("login", "reload"):
-                session, z = session + 1, {}
+            if rec.get("start") != "chunk":
+                session, z, rungs = session + 1, {}, {}
             reach = rec.get("nameplateMaxDistance")
         elif kind == "life" and rec["life"] is not None and rec["guid"] is not None:
             guids[(session, rec["life"])] = rec["guid"]
-        elif kind == "at" and rec.get("z") is not None:
-            z[rec["map"]] = rec["z"]
+        elif kind == "at":
+            z = {rec["map"]: rec.get("z")}
         elif kind == "rungs" and rec["rows"] is not None:
             rungs = {r["spell"]: (r["min"], r["max"]) for r in rec["rows"]}
         elif kind == "dialog" and rec.get("life") is not None and rec["src"] == "npc" and rec["x"] is not None:
@@ -787,31 +889,44 @@ def snapshot_counts(recs):
 
 
 def print_path(recs):
-    maps = defaultdict(lambda: {"n": 0, "xs": [], "ys": [], "zs": [], "walked": 0.0, "as": Counter()})
+    sizes = map_yards() if any(r["kind"] == "at" for r in recs) else {}
+    maps = defaultdict(lambda: {"n": 0, "xs": [], "ys": [], "zs": [], "walked": Counter(), "as": Counter()})
     before = None
     for rec in recs:
-        if rec["kind"] == "session":
-            before = None  # a new session: no step from the last one's end
-        if rec["kind"] != "at":
+        kind = rec["kind"]
+        if kind in ("jump", "layer", "instance") or kind == "session" and rec.get("start") != "chunk":
+            before = None
+        if kind != "at":
             continue
-        m = maps[rec["map"]]
+        ui = rec["map"]
+        m = maps[ui]
         m["n"] += 1
-        m["as"][rec["as"] or ("mounted" if rec.get("mounted") else "on foot")] += 1
+        mode = rec["as"] or ("mounted" if rec.get("mounted") else "on foot")
+        m["as"][mode] += 1
         if rec.get("z") is not None:
             m["zs"].append(rec["z"])
-        if rec["x"] is not None:
-            m["xs"].append(rec["x"])
-            m["ys"].append(rec["y"])
-            if before and before["map"] == rec["map"] and before["x"] is not None:
-                m["walked"] += math.hypot(rec["x"] - before["x"], rec["y"] - before["y"])
-        before = rec
+        x, y = rec["x"], rec["y"]
+        if x is None or y is None:
+            before = None
+            continue
+        m["xs"].append(x)
+        m["ys"].append(y)
+        if mode in ("taxi", "ghost") or rec.get("loading") or ui not in sizes:
+            before = None
+            continue
+        key = ui, rec.get("art"), mode
+        if before and before[0] == key:
+            w, h = sizes[ui]
+            m["walked"][mode] += math.hypot((x-before[1])*w, (y-before[2])*h) / 1000
+        before = key, x, y
     if not maps:
         print("no ground walked yet")
     for where, m in sorted(maps.items(), key=lambda e: -e[1]["n"]):
         extent = "x %.1f-%.1f%%, y %.1f-%.1f%%" % (min(m["xs"]) / 10, max(m["xs"]) / 10, min(m["ys"]) / 10, max(m["ys"]) / 10) if m["xs"] else "no position given there"
         height = ", %d with a height (%.1f to %.1f yd)" % (len(m["zs"]), min(m["zs"]), max(m["zs"])) if m["zs"] else ""
-        print("map %s: %d breadcrumbs (%s)%s, %s, path %.1f%% of the map's width" % (
-            where, m["n"], ", ".join("%s %d" % e for e in sorted(m["as"].items())), height, extent, m["walked"] / 10))
+        distance = ", ".join(f"{mode} {d:.1f} yd" for mode, d in sorted(m["walked"].items()))
+        print("map %s: %d breadcrumbs (%s)%s, %s, %s" % (
+            where, m["n"], ", ".join("%s %d" % e for e in sorted(m["as"].items())), height, extent, distance or "no measured ground segments"))
 
     for key, counts in snapshot_counts(recs).items():
         ui, art, mounted, travel, loading, restricted, eligible, *settings = key
@@ -858,10 +973,10 @@ def print_compare(recs):
         print("npc %d: journal %d corpses opened | Loot, all its time, %d opened + %d empty" % (
             npc, c.opened.n, m.get("n", 0), m.get("e", 0)))
         for item, (n, _, _) in sorted(c.opened.items.items(), key=lambda e: (-e[1][0], e[0])):
-            lo, hi = wilson(n, c.opened.n)
+            lo, hi = wilson(n, c.opened.known)
             r = theirs.get(item)
             print("    item %d: journal %d/%d opened [%.1f-%.1f%%] | Loot %s" % (
-                item, n, c.opened.n, 100 * lo, 100 * hi,
+                item, n, c.opened.known, 100 * lo, 100 * hi,
                 "%d/%d, %.1f%%" % (r, corpses, 100 * r / corpses) if r and corpses else "never"))
     if not shown:
         print("no creature in both yet")
@@ -881,11 +996,11 @@ def costs(row):
     return " + " + ", ".join(parts) if parts else ""
 
 
-def by_reaction(prices):
+def by_reaction(prices, format_cost=game.money):
     """A row's prices by the NPC's reaction, when they differ: "; by reaction 4 5s, 6 4s50c"."""
     if len(set(prices.values())) < 2:
         return ""
-    return "; by reaction " + ", ".join("%s %s" % ("?" if r is None else r, game.money(c)) for r, c in
+    return "; by reaction " + ", ".join("%s %s" % ("?" if r is None else r, format_cost(c)) for r, c in
                                         sorted(prices.items(), key=lambda e: (e[0] is None, e[0] or 0)))
 
 
@@ -945,17 +1060,19 @@ def print_stock(recs, only=None):
 def print_trainers(recs, only=None):
     shown = False
     for npc, rows in sorted(trainers(recs).items()):
-        rows = rows if only in (None, npc) else {s: r for s, r in rows.items() if s == only}
+        rows = rows if only in (None, npc) else {s: r for s, r in rows.items() if only in (r["spell"], r.get("item"))}
         if not rows:
             continue
         shown = True
         print("npc %d:" % npc)
-        for spell, r in sorted(rows.items()):
+        for r in sorted(rows.values(), key=lambda r: (r["spell"] is None, r["spell"] or r.get("item"))):
             need = ", ".join(p for p in ("level %s" % r["level"] if r["level"] else "",
                                          "skill %s" % r["rank"] if r["rank"] else "") if p)
-            cost = "?" if r["cost"] is None else game.money(r["cost"])
-            print("    spell %d: %s, %s%s (seen %s)%s" % (spell, cost, r["state"], ", needs " + need if need else "", when(r["at"]),
-                  by_reaction(r["costs"])))
+            service = f"spell {r['spell']}" if r["spell"] is not None else f"item {r['item']}"
+            unit = (lambda n: f"{n} training points") if r["type"] == 3 else game.money
+            cost = "?" if r["cost"] is None else unit(r["cost"])
+            print(f"    {service}: {cost}, {r['state']}{', needs ' + need if need else ''} "
+                  f"(trainer type {r['type']}, seen {when(r['at'])}){by_reaction(r['costs'], unit)}")
     if not shown:
         print("no trainer list holds it yet")
 
@@ -1041,22 +1158,22 @@ def respawns(recs):
     layer is not the one that died, RareScanner's gap; the Fable audit's 11)."""
     out, kills, plates = defaultdict(list), [], defaultdict(list)
     session = 0
-    for rec, stretch in zip(recs, layered(recs)):
+    for pos, (rec, stretch) in enumerate(zip(recs, layered(recs))):
         kind = rec["kind"]
         if (kind == "session" and rec.get("start") != "chunk") or (kind == "done" and rec["add"] and not rec["base"]):
             session += 1
         elif kind == "kill" and rec["at"] is not None:
-            kills.append(((session, stretch), rec))
-        elif kind == "unit" and rec["via"] == "plate" and rec.get("dead") is not True and rec["at"] is not None:
+            kills.append(((session, stretch), pos, rec))
+        elif kind == "unit" and rec["via"] == "plate" and rec.get("dead") is False and rec["at"] is not None:
             if rec["x"] is not None:
-                plates[((session, stretch), rec["npc"], rec["map"])].append((rec["at"], rec["x"], rec["y"]))
-    for session, kill in kills:
+                plates[((session, stretch), rec["npc"], rec["map"])].append((pos, rec["at"], rec["x"], rec["y"]))
+    for session, ordinal, kill in kills:
         k = {"at": kill["at"], "map": kill["map"], "x": kill["x"], "y": kill["y"], "seen": []}
         if kill["x"] is not None:
             nearest = None
-            for at, x, y in plates[(session, kill["npc"], kill["map"])]:
+            for pos, at, x, y in plates[(session, kill["npc"], kill["map"])]:
                 d = math.hypot(x - kill["x"], y - kill["y"])
-                if at > kill["at"] and (nearest is None or d < nearest):
+                if pos > ordinal and at >= kill["at"] and (nearest is None or d < nearest):
                     nearest = d
                     k["seen"].append((at - kill["at"], x, y))
         out[kill["npc"]].append(k)
@@ -1325,15 +1442,15 @@ def print_recipes(recs, who=None):
 
 
 def impossible(chunks):
-    """The lines no game could have written (M32), as (chunk number, line, why): a place off
+    """The lines no game could have written (M32), as (sequence, ordinal, line, why): a place off
     its map (outside 0 to 1000, or 0,0, the game's "none"), a kill number used twice in the
     journal (a chunk doubled; other lines may repeat honestly: a quest window's dialog), a creature
     level outside 1 to 63 (-1 is a boss's). Read, never dropped: what to do with one is the
     reader's."""
     out, kills = [], {}
-    for n, text in enumerate(chunks):
+    for n, text in chunks.items():
         schema = 1
-        for line in text.split("\n"):
+        for ordinal, line in enumerate(text.split("\n"), 1):
             if not line:
                 continue
             rec = parse_line(line, schema)
@@ -1341,27 +1458,28 @@ def impossible(chunks):
                 schema = rec.get("schema") or 1
             x, y = rec.get("x"), rec.get("y")
             if isinstance(x, (int, float)) and isinstance(y, (int, float)) and (not (0 <= x <= 1000 and 0 <= y <= 1000) or x == y == 0):
-                out.append((n, line, "a place off its map"))
+                out.append((n, ordinal, line, "a place off its map"))
             level = rec.get("level") if rec["kind"] == "unit" and not rec.get("drunk") else None
             if isinstance(level, int) and level != -1 and not 1 <= level <= 63:
-                out.append((n, line, "a level no creature has"))
+                out.append((n, ordinal, line, "a level no creature has"))
             if rec["kind"] == "kill" and rec.get("k") is not None:
                 if rec["k"] in kills:
-                    out.append((n, line, "kill number %s used before (chunk %d)" % (rec["k"], kills[rec["k"]])))
+                    out.append((n, ordinal, line, "kill number %s used before (chunk %d)" % (rec["k"], kills[rec["k"]])))
                 kills.setdefault(rec["k"], n)
     return out
 
 
 def print_check(chunks):
     found = impossible(chunks)
-    for n, line, why in found:
-        print("chunk %d: %s  (%s)" % (n, line, why))
+    for n, ordinal, line, why in found:
+        origin = "carried" if n == 0 else "save"
+        print(f"{origin} chunk {n} line {ordinal}: {line}  ({why})")
     print("%d lines no game could have written" % len(found))
 
 
 # Session headers always travel with their events for schema, time and character.
 QUESTS = "done log level"
-RATES = "kill corpse loot container"
+RATES = "kill corpse loot container empty"
 EDGES = "life at rungs dialog edge"
 READERS = {
     "vendors": ("unit vendor", print_vendors), "stock": ("vendor", print_stock),
@@ -1374,8 +1492,18 @@ BY_CHARACTER = {"recipes": ("recipes", print_recipes), "quests": (QUESTS, print_
 
 
 def query(source, argv):
+    if not isinstance(argv, list) or not all(isinstance(a, str) for a in argv):
+        raise ValueError("expected a list of arguments")
     what = argv[0] if argv else "all"
     args = argv[1:]
+    if what in READERS or what == "rates":
+        ids = [int(a) for a in args] or [None]
+    elif what not in BY_CHARACTER and what != "quest":
+        if what not in {"check", "measure", "path", "compare", "all"}:
+            raise ValueError(f"unknown Harvest action: {what}")
+        if args:
+            raise ValueError(f"{what} takes no arguments")
+        ids = [None]
     source.refresh()
     db, chunks = source.db, source.chunks.values()
     if what == "quest":
@@ -1388,20 +1516,19 @@ def query(source, argv):
         print("no journal yet: Harvest writes HarvestDB at the first reload or logout after it is installed")
         return
     if what == "check":
-        print_check(chunks)
+        print_check(source.chunks)
         return
     if what in BY_CHARACTER:
         kinds, show = BY_CHARACTER[what]
         show(source.select(kinds), " ".join(args) or None)
         return
-    ids = [int(a) for a in args] or [None]
     if what in READERS:
         kinds, show = READERS[what]
         recs = source.select(kinds)
         for only in ids:
             show(recs, only)
         return
-    kinds = {"rates": RATES, "compare": RATES, "path": "at kill",
+    kinds = {"rates": RATES, "compare": RATES, "path": "at kill jump layer instance",
              "measure": EDGES + " count unit done offer layer instance group kill"}
     recs = source.select(kinds.get(what))
     sessions = [r for r in recs if r["kind"] == "session"]

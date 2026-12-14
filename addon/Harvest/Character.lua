@@ -22,8 +22,8 @@
 --   DRUNK_MESSAGE_SELF1-4 or DRUNK_MESSAGE_ITEM_SELF2-4, matched against the client's own strings,
 --   nothing of the text kept): 0 sober, 1 tipsy, 2 drunk, 3 completely smashed. UnitLevel can
 --   read a creature's level wrong while drunk (Wowhead Looter's guard; unmeasured on Forever: the
---   Fable audit's 13), so Units.lua writes H.drunk with each sighting; nil until the game has told
---   one this UI session (none is said at login).
+--   Fable audit's 13), so Units.lua writes H.model.drunk with each sighting; nil until the first message
+--   in the recording epoch.
 local H = Harvest
 local M = H.Model
 
@@ -35,9 +35,9 @@ local function row(rows, seen, d)
 	if reaction then rows[#rows + 1] = { faction = faction, reaction = reaction, standing = H.Read("rep.standing", d.currentStanding) } end
 end
 
-local points = {} -- faction -> its points at the last read this session
-
 local function standings()
+	local points = H.model.points or {}
+	H.model.points = points
 	local held = H.Held()
 	local rows, seen = {}, {}
 	for i = 1, C_Reputation.GetNumFactions() or 0 do
@@ -80,30 +80,26 @@ end)
 
 -- the rested pool: GetXPExhaustion gives none (nil) when there is no pool
 local function pool()
-	local rested = GetXPExhaustion()
-	if rested == nil then return 0 end
-	return H.Read("xp.rested", rested)
+	return H.ReadOr("xp.rested", 0, GetXPExhaustion())
 end
 
-local xp, xpMax, xpLevel, xpPool -- at the last PLAYER_XP_UPDATE
 local function experience()
+	local prior = H.model.xp
 	local now, max, level = H.Read("xp", UnitXP("player")), H.Read("xp.max", UnitXPMax("player")), H.Read("xp.level", UnitLevel("player"))
 	if not (now and max and level) then
-		xp = nil
+		H.model.xp = nil
 		return
 	end
 	local rested = pool()
 	local gain
-	if xp and (now < xp or level == xpLevel + 1) then
-		-- a level-up: what the old level still needed, plus the new one's
-		gain = xpMax - xp + now
-		level = math.max(level, xpLevel + 1)
-	elseif xp and level == xpLevel then
-		gain = now - xp
+	if prior and (now < prior.xp or level == prior.level + 1) then
+		gain = prior.max - prior.xp + now
+		level = math.max(level, prior.level + 1)
+	elseif prior and level == prior.level then
+		gain = now - prior.xp
 	end
-	local was = xpPool
-	xp, xpMax, xpLevel, xpPool = now, max, level, rested
-	if gain and gain > 0 then H.Write({ kind = "gain", xp = gain, pool = was, rested = rested }) end
+	H.model.xp = {xp=now, max=max, level=level, pool=rested}
+	if gain and gain > 0 then H.Write({ kind = "gain", xp = gain, pool = prior.pool, rested = rested }) end
 end
 
 -- the game's drunk messages as patterns, by the state each tells
@@ -120,8 +116,8 @@ local function drunk(text)
 	if type(text) ~= "string" then return end
 	for _, d in ipairs(DRUNK) do
 		if text:find(d.pattern) then
-			if H.drunk ~= d.state then
-				H.drunk = d.state
+			if H.model.drunk ~= d.state then
+				H.model.drunk = d.state
 				H.Write({ kind = "drunk", degree = d.state })
 			end
 			return

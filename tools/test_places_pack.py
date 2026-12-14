@@ -13,12 +13,21 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import luagame
+import game
 import harness_compendium as book
 import places_fusion as pf
 import places_pack as pp
 import places_truth as pt
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def setUpModule():
+    settings = patch.object(game, "addons", return_value=None)
+    settings.start()
+    unittest.addModuleCleanup(settings.stop)
+
+
 ADDON = ROOT / "addon" / "Harvest_Checklist"
 CORE = ROOT / "addon" / "WowCompanion"
 
@@ -41,6 +50,13 @@ def _make_soft(t, facing, xy=(200.0, 200.0), npc=100, ui=1451, guid="H-1", scope
     s.t, s.soft, s.arc, s.reach, s.facing, s.xy = t, soft, arc, reach, facing, xy
     s.near, s.combat, s.target, s.threat, s.blur = None, 0, 0, -1, 0.0
     return s
+
+
+def prefix(lua, install, seq):
+    data = dict(install=install, generation="Gen", seq=seq, root=77, sha256="a"*64)
+    lua.globals().manifest = lua.table_from(dict(install=install, generation="Gen", cut=seq, roots={seq:77}), recursive=True)
+    lua.execute("Harvest={Chunks=function() return manifest.cut,nil,manifest.install,manifest end}")
+    return data
 
 
 def _fixture(lua):
@@ -160,20 +176,36 @@ class PlacesPackTest(unittest.TestCase):
     def test_closed_prefix(self):
         head = "0 session start=login install=000123 time=1000 schema=29"
         chunk = head + "\n0 count"
-        *_, boundary = pp.extract_harvest([(1, chunk), (2, chunk)], {})
-        self.assertEqual(boundary, {"000123": 2})
+        pp.extract_harvest([(1, chunk), (2, chunk)], {})
         for bad in ([(1, head)], [(1, chunk), (3, chunk)]):
             with self.assertRaises(ValueError):
                 pp.extract_harvest(bad, {})
         with tempfile.TemporaryDirectory() as tmp:
             lua = _load_fused_lua()
+            with self.assertRaisesRegex(ValueError, "incomplete journal prefix"):
+                pp.write_pack(tmp, {}, {"000123": 2}, 4, "test", {})
+            boundary = prefix(lua, "000123", 2)
             for path in pp.write_pack(tmp, {}, boundary, 4, "test", {}):
                 if path.suffix == ".lua":
                     lua.execute(path.read_bytes())
             header = lua.globals().CompendiumPlaces.mine
-            self.assertEqual(dict(header.journal), boundary)
+            self.assertEqual(dict(header.prefix), boundary)
+            self.assertEqual(dict(header.journal), {"000123": 2})
+            for change in ("manifest.generation='other'", "manifest.generation='Gen'; manifest.cut=1",
+                           "manifest.cut=2; manifest.roots[2]=78"):
+                lua.execute(change)
+                self.assertIsNone(header.journal)
+                self.assertTrue(lua.eval("HarvestChecklist.Fused.Packs() == nil"))
             self.assertEqual(header.formatVersion, pp.SCHEMA)
             self.assertIn("Harvest", header.provenance)
+
+    def test_shipped_rejects_private_inputs_before_reading(self):
+        from types import SimpleNamespace
+        for key in ("saved", "harvest", "through_chunk", "logs", "log_index"):
+            args = SimpleNamespace(namespace="shipped", saved=False, harvest=None, through_chunk=None, logs=None, log_index=None)
+            setattr(args, key, True)
+            with self.assertRaisesRegex(ValueError, "private"):
+                pp.build_cmd(args)
 
     def test_plate_contract(self):
         from types import SimpleNamespace
@@ -225,15 +257,15 @@ class PlacesPackTest(unittest.TestCase):
 
     def test_path_rows_by_life_and_stretch(self):
         from types import SimpleNamespace
-        head = "0 session start=login time=1000 schema=29 nameplateMaxDistance=45"
+        head = "0 session start=login time=1000 schema=29 install=A nameplateMaxDistance=45"
         at = "1 at 7 500 500 - - - - 4 1001 {} 0 1 0 0 45 1 1 1 1 1 {}"
         row = "1/123/0/0/0/-1/9/339*1+444*0/0/0/7"
         other = "2/123/0/0/0/-1/0/./0/0/7"
         chunk = "\n".join([head, "1 life 1 123 Creature-1", at.format(1, "1 0 " + row + "," + other),
                            at.format(2, "1 0 ."), "1 layer 7 500 500", at.format(3, "0 1 " + row),
                            at.format(4, "0 1 " + row.replace("/0/0/0/", "/-/0/0/"))])
-        lives, _, _, path, _, _, _ = pp.extract_harvest([(1, chunk)], {7: SimpleNamespace(width=1000, height=1000)}, personal=False)
-        self.assertEqual(set(lives), {"Creature-1", (1000, 2)})
+        lives, _, _, path, _, _ = pp.extract_harvest([(1, chunk+"\n1 count")], {7: SimpleNamespace(width=1000, height=1000)})
+        self.assertEqual(set(lives), {"Creature-1", (1, 2)})
         first, second = lives["Creature-1"]
         self.assertEqual((first.edge, first.near, first.range), ("sample", 9, {339: 1, 444: 0}))
         self.assertIsNone(second.prev)
@@ -248,26 +280,22 @@ class PlacesPackTest(unittest.TestCase):
                  nameplateShowEnemies=1, nameplateShowOffscreen=1)
         edge = dict(r, life=1, npc=123, near=9, edge="in", tap=False, dead=False, combat=False, threat=-1)
         c = pp.Census()
-        c.edge(edge, {})
-        c.edge(dict(edge, ms=11, edge="out"), {})
         broken = dict(r, eligible=False, complete=False, restricted=True, missing=None, rows=None)
-        c.sample(broken, frame, 31, 1, 45, {})
-        c.sample(dict(broken, ms=11), frame, 31, 1, 45, {})
-        first, second = c.samples[7]
-        self.assertEqual(first[-1], [(123,9,())])
-        self.assertFalse(second[-1])
-        c.sample(broken, frame, 31, 2, 45, {})
+        for schema in (29, 30, 31):
+            for addon in (1, 2):
+                c.sample(dict(broken, schema=schema, addon=addon), frame, {})
+        self.assertFalse(c.samples)
         for key, value in (("rows",None),("eligible",False),("complete",False),("restricted",True),
                            ("missing",1),("art",None),("loading",True),("as","taxi"),("x",None)):
-            c.sample(dict(r, **{key:value}), frame, 29, 2, 45, {})
-        c.sample(r, frame, 31, 2, 45, {})
-        self.assertEqual(len(c.samples[7]),3)
+            c.sample(dict(r, **{key:value}), frame, {})
+        c.sample(dict(r, rows=[edge]), frame, {})
+        self.assertEqual(len(c.samples[7]),1)
         self.assertEqual(c.samples[7][-1][2],"synchronous")
         E, Y, _ = pp.pass_counts(c.samples[7],frame)
-        self.assertEqual(set(E.values()),{2})
+        self.assertEqual(set(E.values()),{1})
         self.assertAlmostEqual(sum(Y[123].values())/pp.UNIT,1,places=6)
         _, stats = pp.build_entries({}, {}, [], {}, {}, {}, {}, {7:frame}, census=c)
-        self.assertEqual(stats["maps"][7]["protocol"], "mixed")
+        self.assertEqual(stats["maps"][7]["protocol"], "synchronous")
 
     def test_open_pass_matches_batch_and_empty_cools(self):
         from types import SimpleNamespace
@@ -276,12 +304,12 @@ class PlacesPackTest(unittest.TestCase):
         first = (1, 4, "synchronous", 206, 202, [row,row])
         c = pp.Census()
         c.samples[7] = [first]
-        c.last = (7,4,"synchronous")
+        c.last = (7,4)
         tracks = {"Creature-0-1-1-1-888-1":[(1,7,900,900,True,1,"hit","src")]}
         entries, stats = pp.build_entries({}, {}, [], {}, {}, tracks, {}, {7:m}, census=c)
         lua = _load_fused_lua()
         with tempfile.TemporaryDirectory() as tmp:
-            for path in pp.write_pack(tmp,entries,{"A":1},4,"test",stats["maps"]):
+            for path in pp.write_pack(tmp,entries,prefix(lua,"A",1),4,"test",stats["maps"]):
                 lua.execute(path.read_bytes())
             with patch.object(pt, "frames", return_value={7:m}):
                 pp.verify_cmd(SimpleNamespace(pack=Path(tmp), data=None))
@@ -1117,7 +1145,7 @@ assert(C.Grid.InShape(e.outline,4,4) and not e.shape)
             stamp = "12/11/2026 08:00:00.000-6  "
             (root / "WoWCombatLog-test.txt").write_text(
                 stamp + "COMBAT_LOG_VERSION,22,ADVANCED_LOG_ENABLED,1\n" +
-                stamp + "UNIT_DIED,0,x,x,x,Creature-0-1-1-1-4949-0001\n")
+                stamp + "UNIT_DIED,0,x,x,x,Creature-0-1-1-1-4949-0001,x,0xa48,0x0\n")
             args = Namespace(step=4, data=root, saved=False, harvest=None, through_chunk=None,
                              logs=root, log_index=None, out=root / "pack", namespace="mine", addon_name=None)
             with redirect_stdout(StringIO()) as log:

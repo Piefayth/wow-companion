@@ -23,10 +23,13 @@ local H = Harvest
 local M = H.Model
 
 local last -- the open window's last list, as a line without its time and place
+local giver
 local open -- the observation taken when this window opened
 
 local function costs(i, row)
-	for c = 1, H.Read("vendor.costs", GetMerchantItemCostInfo(i)) or 0 do
+	local count = H.Read("vendor.costs", GetMerchantItemCostInfo(i))
+	if not count then return false end
+	for c = 1, count do
 		local _, n, link = GetMerchantItemCostItem(i, c)
 		n, link = H.Read("vendor.cost", n), H.Read("vendor.costlink", link)
 		local kind, id = (link or ""):match("|H(%a+):(%d+)")
@@ -45,7 +48,8 @@ local function row(i)
 		usable = H.Read("vendor.usable", info.isUsable), items = {}, currencies = {},
 		purchasable = H.Read("vendor.purchasable", info.isPurchasable), queststart = H.Read("vendor.queststart", info.isQuestStartItem) }
 	if not (r.item and r.price and r.stack and r.stock and r.usable ~= nil) then return nil end
-	if H.Read("vendor.extended", info.hasExtendedCost) and not costs(i, r) then return nil end
+	local extended = H.Read("vendor.extended", info.hasExtendedCost)
+	if extended == nil or extended and not costs(i, r) then return nil end
 	return r
 end
 
@@ -60,8 +64,12 @@ end
 
 local function read()
 	if not open or open.src ~= "npc" then return end
+	local _, _, guid = H.Source("npc", "vendor")
+	if not guid or guid ~= giver then return end
+	local count = H.Read("vendor.rows", GetMerchantNumItems())
+	if not count then return waiting(true) end
 	local rows, hid = {}, 0
-	for i = 1, H.Read("vendor.rows", GetMerchantNumItems()) or 0 do
+	for i = 1, count do
 		local r = row(i)
 		if r then rows[#rows + 1] = r else hid = hid + 1 end
 	end
@@ -75,15 +83,21 @@ local function read()
 	H.Write(rec)
 end
 
+local function show()
+	last = nil
+	open, giver = H.Interaction("merchant", "npc", H.Read("vendor.repair", CanMerchantRepair()))
+	read()
+end
+
+function H.RecordVendor()
+	if open then show() end
+end
+
 H.Events("Vendors", {
-	MERCHANT_SHOW = function()
-		last = nil
-		open = H.Interaction("merchant", "npc", H.Read("vendor.repair", CanMerchantRepair()))
-		read()
-	end,
+	MERCHANT_SHOW = show,
 	MERCHANT_UPDATE = read,
 	MERCHANT_CLOSED = function()
-		open, last = nil, nil
+		open, last, giver = nil, nil, nil
 		waiting(false)
 	end,
 })

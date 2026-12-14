@@ -101,7 +101,6 @@ class World(Lua):
         self.first = {}      # GUID of a node or container -> when the model first heard of it
         self.expect = []     # loot records owed, as (life number or None, window, source id)
         self.lives = 0
-        self.late = set()    # kills made at the loot
         super().__init__()
 
     def note(self, rec):
@@ -157,9 +156,9 @@ class World(Lua):
                 if life and life.get("dead") and not self.gone(life) and (ours is None or ("k" in life) == ours)]
 
     def window(self, sources):
-        """sources: (life or None, guid, src, id, window, key, left[, cast GUID])"""
+        """sources: (life or None, guid, src, id, window, key[, cast GUID])"""
         recs, again = [], 0
-        for life, guid, src, ident, window, key, left, *cast in sources:
+        for life, guid, src, ident, window, key, *cast in sources:
             cast = cast[0] if cast else None
             once = (life["n"] if life else guid, key)
             if not life and window != "fish":
@@ -170,14 +169,9 @@ class World(Lua):
             if window != "fish" and once in self.sent:
                 again += 1
             if window == "fish" or once not in self.sent:
-                if life and window == "kill" and "k" not in life:
-                    # a corpse looted that no kill of ours named: a kill made at the loot (late)
-                    life["k"] = len(self.kills) + 1
-                    self.kills[life["k"]] = life
-                    self.late.add(life["k"])
                 self.expect.append((life and life.get("k"), window, ident))
             self.sent.add(once)
-            recs.append(self.table(guid=guid, src=src, id=ident, left=left, window=window, group=self.group, map=1413, x=501, y=499,
+            recs.append(self.table(guid=guid, src=src, id=ident, window=window, group=self.group, map=1413, x=501, y=499,
                                    cast=cast, copper=self.rng.randrange(50),
                                    items={2589: self.rng.randint(1, 3)} if self.rng.random() < 0.6 else {}))
         told = self.M.Window(self.m, self.now, self.group, self.lua.table_from(recs))
@@ -191,7 +185,7 @@ class World(Lua):
         some = self.rng.sample(with_loot, min(len(with_loot), self.rng.choice([1, 1, 1, 3])))
         for life in some:
             life["opened"] = True
-        self.window([(life, life["guid"], "npc", life["npc"], "kill", "kill", None) for life in some])
+        self.window([(life, life["guid"], "npc", life["npc"], "kill", "kill") for life in some])
 
     def skin(self):
         bare = [life for life in self.dead() if life["opened"] or not life["loot"]]
@@ -200,7 +194,7 @@ class World(Lua):
         life = self.rng.choice(bare)
         if self.rng.random() < 0.5 and "k" in life:
             self.M.Tap(self.m, life["guid"], life["tagged"])
-        self.window([(life, life["guid"], "npc", life["npc"], "skin", "skin", None)])
+        self.window([(life, life["guid"], "npc", life["npc"], "skin", "skin")])
 
     def others_kill(self):
         """Another player's kill, which we may open in a group or skin: no kill of ours."""
@@ -216,21 +210,21 @@ class World(Lua):
         guid = self.rng.choice(living)
         life = self.creatures[guid] or self.life(guid)
         self.creatures[guid] = life
-        self.window([(life, guid, "npc", life["npc"], "pick", "pick", None)])
+        self.window([(life, guid, "npc", life["npc"], "pick", "pick")])
 
     def node(self):
         # a vein gives several strikes, each its own cast; a window opened again is the same cast's
         guid = f"GameObject-0-1-2-3-1731-{self.rng.randrange(4):06X}"
         self.casts = getattr(self, "casts", 0) + (self.rng.random() < 0.7)
         cast = f"Cast-3-1-2-3-2575-{self.casts:010X}"
-        self.window([(None, guid, "object", 1731, "mine", "mine" + cast, None, cast)])
+        self.window([(None, guid, "object", 1731, "mine", "mine" + cast, cast)])
 
     def container(self):
         self.stack = getattr(self, "stack", 40) - 1
-        self.window([(None, "Item-1-0-ABCDEF", "item", 5523, "item", f"open{self.stack}", self.stack)])
+        self.window([(None, "Item-1-0-ABCDEF", "item", 5523, "item", f"open{self.stack}")])
 
     def fish(self):
-        self.window([(None, "GameObject-0-1-2-3-35591-000001", "object", 35591, "fish", "fish", None)])
+        self.window([(None, "GameObject-0-1-2-3-35591-000001", "object", 35591, "fish", "fish")])
 
     def reload(self):
         self.model()
@@ -260,9 +254,8 @@ class World(Lua):
         ks = [r["k"] for r in self.out if r["kind"] == "kill"]
         if ks != list(range(1, len(ks) + 1)) or len(ks) != len(self.kills):
             p.append(f"1 kills numbered {ks} for {len(self.kills)} kills")
-        late = {r["k"] for r in self.out if r["kind"] == "kill" and r.get("late")}
-        if late != self.late:
-            p.append(f"1 kills made at the loot {sorted(late)}, owed {sorted(self.late)}")
+        if any(r.get("late") for r in self.out):
+            p.append("1 an opening manufactured a kill")
         said = {}
         for r in self.out:
             if r["kind"] != "corpse":
@@ -287,10 +280,13 @@ class World(Lua):
             if r["kind"] == "loot" and r["window"] == "kill" and r.get("k") and said.get(r["k"]) != "lootable":
                 p.append(f"5 kill {r['k']} was opened and ended {said.get(r['k'])}")
         recs = [harvest.parse_line(r["line"]) for r in self.out]
-        creatures, _, _ = harvest.facts(recs)
+        creatures, other, _ = harvest.facts(recs)
         kills = sum(c.kills for b in creatures.values() for c in b.values())
         opened = sum(c.opened.n for b in creatures.values() for c in b.values())
-        if kills != len(ks) or opened != sum(1 for _, window, _ in got if window == "kill"):
+        unlinked = sum(t.n for (window, _, _), t in other.items() if window == "unlinked kill")
+        if unlinked != sum(1 for k, window, _ in got if window == "kill" and k is None):
+            p.append(f"6 the reader counts {unlinked} unlinked openings")
+        if kills != len(ks) or opened != sum(1 for k, window, _ in got if window == "kill" and k is not None):
             p.append(f"6 the reader counts {kills} kills and {opened} corpses opened")
         return p
 
@@ -804,37 +800,8 @@ def fixed():
 
 
 def emptied():
-    """An empty window no cast opened is its corpse's kill window, nothing in it, when exactly one
-    corpse called lootable and not opened by us went from loot to none while it was open (the
-    game's answer at its close, or a UNIT_LOOT "no" in between); with none or several, the empty
-    line (Model.lua's EmptyWindow and Shut)."""
     p = []
-    a, b = "Creature-0-1-2-3-9-0000A1", "Creature-0-1-2-3-8-0000B2"
-    for case, flip, after, want in (("asked again", None, {a: False, b: True}, "tied"),
-                                     ("UNIT_LOOT", a, {a: True, b: True}, "tied"),
-                                     ("both", None, {a: False, b: False}, "several"),
-                                     ("neither", None, {a: True, b: True}, "none")):
-        lua = Lua()
-        for guid, npc in ((a, 9), (b, 8)):
-            lua.M.Kill(lua.m, guid, 0, lua.table(npc=npc, group=0, map=1411, x=1, y=2))
-            lua.M.Verdict(lua.m, guid, True, 0)
-        before = len(lua.out)
-        lua.M.EmptyWindow(lua.m, lua.table(kind="empty", map=1411, x=5, y=6), lambda guid: True)
-        if len(lua.out) != before:
-            p.append(f"2 {case}: an empty window no cast opened was written before its close")
-        if flip:
-            lua.M.Verdict(lua.m, flip, False, 0)
-        tie = lua.M.Shut(lua.m, 10, 0, lambda guid: after[guid])
-        made = [(r["kind"], r.get("window"), r.get("k"), r.get("id"), r.get("items")) for r in lua.out[before:]]
-        expect = [("loot", "kill", 1, 9, {})] if want == "tied" else [("empty", None, None, None, None)]
-        if tie != want or made != expect:
-            p.append(f"2 {case}: an empty window's close said {tie} and wrote {made}, want {want} and {expect}")
-        if want == "tied":
-            c = harvest.facts([harvest.parse_line(r["line"]) for r in lua.out])[0]["solo"][9]
-            if (c.opened.n, dict(c.opened.items), c.unopened) != (1, {}, 0):
-                p.append(f"2 {case}: the tied empty window is not one opened corpse with nothing in it for harvest.py")
-        if lua.M.Shut(lua.m, 11, 0, lambda guid: False) is not None:
-            p.append(f"2 {case}: a second close found an empty window waiting")
+    a = "Creature-0-1-2-3-9-0000A1"
     # a lootable corpse never opened, then skinned, is counted apart, out of the rates
     lua = Lua()
     lua.M.Kill(lua.m, a, 0, lua.table(npc=9, group=0))
@@ -851,7 +818,7 @@ def impossible():
     chunk = "\n".join(["0 session schema=11 time=1", "1 kill 5 3242 0 1411 10 10", "2 kill 5 3242 0 1411 1001 10",
                        "3 unit plate 1 0 normal 2 1411 0 0", "4 unit plate 2 -1 elite 2 1411 4 5", "5 kill 6 3242 0 1411 3 3",
                        "6 dialog quest n7 1411 3 3", "6 dialog quest n7 1411 3 3"])
-    got = sorted((line.split(" ")[0], why.split(" (")[0]) for _, line, why in harvest.impossible([chunk]))
+    got = sorted((line.split(" ")[0], why.split(" (")[0]) for _, _, line, why in harvest.impossible({1: chunk}))
     want = [("2", "a place off its map"), ("2", "kill number 5 used before"), ("3", "a level no creature has"), ("3", "a place off its map")]
     return [] if got == want else [f"check listed {got}, want {want}"]
 
@@ -1106,7 +1073,6 @@ def empty_source():
         local H = Harvest
         local handlers = {}
         WRITTEN = {}
-        H.Model = { Shut = function() end, Closed = function() end, EmptyWindow = function() end, Window = function() return 0 end }
         function H.Events(_, h) for k, v in pairs(h) do handlers[k] = v end end
         function H.Count() end
         function H.Read(_, v) return v end
@@ -1126,6 +1092,7 @@ def empty_source():
         C_SpellBook = { GetSpellBookItemInfo = function(i) return { spellID = ({2366, 8613, 2575})[i] } end }
         GUIDS, NAMES = {}, {}
         UnitGUID = function(unit) return GUIDS[unit] end
+        UnitPlayerControlled = function() return false end
         UnitName = function(unit) return NAMES[unit] end
         GetNumLootItems = function() return 0 end
         IsFishingLoot = function() return false end
@@ -1152,16 +1119,13 @@ def empty_source():
     g.Fire("PLAYER_LOGIN")
     lua.execute("""
         Harvest.model = Harvest.Model.new({}, Harvest.Write)
-        C_Timer = { After = function(_, callback) settle = callback end }
+        local m = Harvest.model
+        Harvest.Model.Kill(m, "corpse", 100, {npc=9, group=0})
+        Harvest.Model.Verdict(m, "corpse", true, 0)
         Fire("LOOT_OPENED")
+        Harvest.Model.Verdict(m, "corpse", false, 0)
         Fire("LOOT_CLOSED")
-        Fire("LOOT_OPENED")
-        local nextWindow = Harvest.model.empty
-        settle()
-        assert(nextWindow and nextWindow == Harvest.model.empty)
-        Fire("LOOT_CLOSED")
-        settle()
-        assert(not Harvest.model.empty)
+        assert(#WRITTEN == 3 and WRITTEN[3].kind=="empty" and not WRITTEN[3].src)
     """)
     node, other, wolf = "GameObject-0-1-1-1-1617-0000000001", "GameObject-0-1-1-1-1618-0000000002", "Creature-0-1-1-1-2956-0000000003"
     cases = [
@@ -1188,7 +1152,8 @@ def empty_source():
         GetLootSlotInfo = function() return nil, nil, 2 end
         C_Item = { GetItemInfoInstant = function() return 101 end }
         Harvest.Tap = function() end
-        Harvest.UnitOf = function() end
+        Harvest.UnitOf = function() return "target" end
+        UnitIsDead = function() return true end
         local mob = "Creature-0-1-1-1-2956-0000000003"
         GetLootSourceInfo = function() return mob, 1 end
         for spell, kind in pairs({[2366]="herb", [2575]="mine"}) do
@@ -1381,9 +1346,8 @@ def travel(rng):
     return p
 
 
-def snapshots():
-    """Drive the real event handlers, journal and subscriber, including a delayed height."""
-    p = []
+def collector():
+    """A synthetic client for the real collector files."""
     lua = luagame.runtime()
     lua.execute("""
         TOOLTIP_UPDATE_TIME = 0.2
@@ -1460,9 +1424,20 @@ def snapshots():
         UnitExists = function(u) return UNITS[u] ~= nil end
         UnitThreatSituation = function(_, u) return UNITS[u] and UNITS[u].threat end
         GetUnitSpeed = function(u) return UNITS[u] and UNITS[u].speed or 0, 7 end
+        Enum.TooltipDataLineType = { QuestTitle = 1 }
+        C_NamePlateManager = { IsNamePlateUnitBehindCamera = function() return false end }
+        C_QuestLog = { UnitIsRelatedToActiveQuest = function() return false end }
+        function UnitClassification() end
+        function UnitCanAttack() end
+        function UnitSex() end
+        function UnitIsPVP() end
+        function UnitClassBase() end
+        function UnitCreatureType() end
         FRAMES = {}
         function CreateFrame()
             local f = { events = {}, scripts = {} }
+            function f:Show() self.shown = true end
+            function f:Hide() self.shown = false end
             function f:RegisterEvent(e) self.events[e] = true end
             function f:RegisterUnitEvent(e) self.events[e] = true end
             function f:UnregisterEvent(e) self.events[e] = nil end
@@ -1477,19 +1452,28 @@ def snapshots():
             end
         end
     """)
-    for file in ("Core", "Model", "Journal", "Edges", "Path", "Layers", "Kills", "Vendors"):
+    for file in ("Core", "Model", "Journal", "Units", "Edges", "Path", "Layers", "Kills", "Vendors", "Recipes", "Soft", "Windows", "Travel", "Handins"):
         lua.execute(open(os.path.join(os.path.dirname(MODEL), file + ".lua"), encoding="utf-8").read())
     lua.execute("""
         local H = Harvest
-        H.Summons = {}
         function H.Holidays() end
         function H.Professions() end
         function H.HarvestRank() end
-        function H.CancelHeight() end
+        local height = H.State("Height")
+        function H.CancelHeight()
+            if height.job then FIX() end
+        end
         C_SuperTrack = { GetHighestPrioritySuperTrackingType = function() end }
-        function H.Height(cb)
-            if WAIT then FIX = cb return true end
-            return false, "unplaced"
+        function H.Height(done, rec, stationary)
+            if not WAIT then return false, "unplaced" end
+            local job = {stationary=stationary}
+            assert(H.Write(rec, job))
+            height.job = job
+            function FIX(z, ze)
+                height.job = nil
+                done(z, ze, nil, job)
+            end
+            return true
         end
         LINES = {}
         H.On("test", function(rec, written, line)
@@ -1508,6 +1492,13 @@ def snapshots():
         FIRE("PLAYER_ENTERING_WORLD", true)
         FIRE("LOADING_SCREEN_DISABLED")
     """)
+    return lua
+
+
+def snapshots():
+    """Drive the real event handlers, journal and subscriber, including a delayed height."""
+    p = []
+    lua = collector()
     g = lua.globals()
 
     def step():
@@ -1623,7 +1614,7 @@ def snapshots():
     g.UNITS.npc.controlled = True
     g.FIRE("MERCHANT_SHOW")
     g.WAIT = False
-    g.FIRE("PARTY_KILL", "Player-1", "Creature-0-1-1-1-3242-0000AA")
+    g.FIRE("PARTY_KILL", "Player-1", one.guid)
     g.FIRE("PLAYER_LOGOUT")
     chunks = list(g.HarvestDB.chunks.values())
     recs = harvest.records(chunks)
@@ -1706,46 +1697,275 @@ def snapshots():
     return p
 
 
+def rerun_height():
+    lua = collector()
+    lua.execute("""
+        Enum.SuperTrackingMapPinType = {TaxiNode=1}
+        Enum.SuperTrackingType = {Quest=1,UserWaypoint=2,Content=3,Vignette=4,MapPin=5}
+        function debugprofilestop() return 0 end
+        function IsFalling() return false end
+        local function none() end
+        C_SuperTrack = {
+            GetHighestPrioritySuperTrackingType=function() if PIN then return 5 end end,
+            GetSuperTrackedQuestID=none, IsSuperTrackingUserWaypoint=none, GetSuperTrackedContent=none,
+            GetSuperTrackedVignette=none, GetSuperTrackedMapPin=function() if PIN then return 1,PIN end end,
+            SetSuperTrackedMapPin=function(_,id) assert(not COMBAT) PIN=id end,
+            ClearSuperTrackedMapPin=function() assert(not COMBAT and not FAILED) PIN=nil end,
+        }
+        C_Navigation={GetDistance=function() return PIN == 1 and 20 or 10 end}
+        function UnitPosition() return 0,0,0,1 end
+        Harvest.Anchors={[1]={1,0,0,0, 2,0,0,10}}
+        function TICK()
+            for i=1,6 do
+                NOW=NOW+.01
+                local frame=Harvest.Frame("Height")
+                if frame.shown then frame.scripts.OnUpdate() end
+            end
+        end
+    """)
+    with open(os.path.join(os.path.dirname(MODEL), "Height.lua"), encoding="utf-8") as src:
+        height = src.read()
+    lua.execute(height)
+    lua.execute("""
+        STEP()
+        FIRE("SHARD_TRANSFER")
+        assert(PIN and #LINES==1 and not Harvest.Write({kind="at"},{}))
+    """)
+    lua.execute(height)
+    lua.execute("""
+        TICK()
+        assert(not PIN and not Harvest.State("Journal").fix and not Harvest.State("Height").job)
+        STEP()
+        FIRE("SHARD_TRANSFER")
+        TICK()
+        assert(not PIN and #LINES==5)
+        local solve = Harvest.Model.Height
+        Harvest.Model.Height = function() error("solver") end
+        STEP()
+        TICK()
+        Harvest.Model.Height = solve
+        assert(not PIN and not Harvest.State("Journal").fix)
+        STEP()
+        COMBAT=true
+        FIRE("PLAYER_REGEN_DISABLED")
+        assert(PIN and not Harvest.State("Journal").fix)
+        COMBAT=false
+        FIRE("PLAYER_REGEN_ENABLED")
+        assert(not PIN)
+        STEP()
+        FAILED=true
+        FIRE("CVAR_UPDATE","nameplateMaxDistance")
+        assert(PIN and Harvest.State("Height").pending and not Harvest.State("Journal").fix)
+        FAILED=false
+        FIRE("PLAYER_REGEN_ENABLED")
+        assert(not PIN and not Harvest.State("Height").pending)
+
+        local calls = 0
+        function GetServerTime() calls=calls+1 return 10000-calls end
+        STEP()
+        assert(calls==1)
+        Harvest.On("nested", function(rec)
+            if rec.kind=="at" then Harvest.Write({kind="level", level=42}) end
+        end)
+        NOW=NOW+901
+        FIRE("SHARD_TRANSFER")
+        TICK()
+        assert(HarvestDB.seq==2 and HarvestDB.chunks[2]:find("901 layer"))
+        assert(Harvest.OpenLines()[2]=="0 level 42")
+        STEP()
+        FIRE("PLAYER_LOGOUT")
+        assert(not PIN)
+    """)
+    g = lua.globals()
+    recs = [harvest.parse_line(s) for s in g.LINES.values()]
+    assert [r["kind"] for r in recs[:5]] == ["session", "at", "layer", "at", "layer"]
+    assert recs[1]["z"] is None and recs[3]["z"] == 20
+    db = plain(g.HarvestDB)
+    harvest.verified_prefix(db, db["chunks"])
+    assert list(g.LINES.values()) == [s for _, c in sorted(db["chunks"].items()) for s in c.splitlines() if " count" not in s]
+
+
+def evidence():
+    lua = collector()
+    lua.execute("""
+        local H = Harvest
+        function H.Professions(fn) fn(165, 80) end
+        C_TradeSkillUI = {
+            GetRecipeInfo=function(id) return {recipeID=id, learned=id~=99} end,
+            GetTradeSkillLineForRecipe=function(id) return id==9850 and 134 or 165 end
+        }
+        for _, spell in ipairs({9850,99,2152}) do FIRE("UNIT_SPELLCAST_SUCCEEDED","player","Cast",spell) end
+        assert(#LINES==2 and LINES[2]:find(" craft 2152 "))
+        local creature = "Creature-0-1-1-1-123-1"
+        local u = { guid=creature, controlled=true, dead=true }
+        UNITS.target,UNITS.npc = u,u
+        FIRE("MERCHANT_SHOW")
+        FIRE("NAME_PLATE_UNIT_ADDED",SECRET)
+        UNITS.softenemy = {guid=SECRET}
+        FIRE("PLAYER_SOFT_ENEMY_CHANGED")
+        assert(#LINES==2)
+        Enum.LootSlotType = {Item=1,None=0}
+        function GetNumLootItems() return 1 end
+        function GetLootSlotType() return 1 end
+        function IsFishingLoot() return false end
+        function GetLootSlotLink() return LINK end
+        function GetLootSlotInfo() return nil,nil,2 end
+        function GetLootSourceInfo() return creature,1 end
+        C_Item = {GetItemInfoInstant=function() return 9768 end}
+        function loot()
+            LINK=SECRET
+            FIRE("LOOT_READY")
+            LINK="item:9768::::::::23:1484:::1:12720::::::"
+            FIRE("LOOT_OPENED")
+            FIRE("LOOT_CLOSED")
+        end
+        loot()
+        u.controlled,u.dead=false,SECRET
+        loot()
+        assert(not table.concat(LINES):find(" kill "))
+        u.dead=true
+        loot()
+        loot()
+        UNITS.nameplate1=u
+        u.forbidden=true
+        H.State("Edges").plates.nameplate1=false
+        POLL()
+        u.forbidden=false
+        POLL()
+        assert(H.Life(creature))
+        GetMerchantNumItems=function() return SECRET end
+        FIRE("MERCHANT_SHOW")
+        assert(not table.concat(LINES):find(" vendor "))
+        GetMerchantNumItems=function() return 0 end
+        FIRE("MERCHANT_UPDATE")
+        assert(table.concat(LINES):find(" vendor "))
+        UNITS.questnpc=u
+        function GetQuestID() return 27 end
+        function GetNumQuestItems() return SECRET end
+        function GetNumQuestRewards() return SECRET end
+        function GetNumQuestChoices() return 0 end
+        C_QuestInfoSystem = {GetQuestRewardCurrencies=function() return {} end, GetQuestRewardSpells=function() return {} end}
+        function GetRewardMoney() return 0 end
+        function GetRewardXP() return 0 end
+        function GetRewardSkillPoints() end
+        FIRE("QUEST_PROGRESS")
+        FIRE("QUEST_COMPLETE")
+        function GetNumQuestItems() return 0 end
+        FIRE("QUEST_PROGRESS")
+        FIRE("QUEST_COMPLETE")
+        assert(not table.concat(LINES):find(" handin "))
+        function GetNumQuestRewards() return 0 end
+        FIRE("QUEST_COMPLETE")
+        FIRE("QUEST_COMPLETE")
+    """)
+    recs = [harvest.parse_line(s) for s in lua.globals().LINES.values()]
+    assert [r["quest"] for r in recs if r["kind"]=="handin"] == [27]
+    assert [r["items"] for r in recs if r["kind"]=="loot" and r["src"]=="npc"] == [{9768:2}]
+    assert len([r for r in recs if r["kind"]=="variant" and r["src"]=="npc"]) == 1
+
+
 def journal_queries():
+    import io
+    import json
     import tempfile
     from pathlib import Path
     from unittest.mock import patch
+    from contextlib import redirect_stdout
 
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
-        save = root / "Harvest.lua"
-        def put(at):
-            save.write_text('HarvestDB={["chunks"]={[2]="0 session time=%d schema=18\\n3 level 42"}}' % at)
+        save = root / "synthetic.lua"
+        first = "0 session time=10 install=A schema=31 start=login\n1 level 41\n2 count"
+        second = "0 session time=20 install=A schema=31 start=chunk\n3 level 42\n4 count"
+
+        def put(generation="G", corrupt=0):
+            lua = Lua()
+            m = lua.table(bytes=0, roots={})
+            for n, text in enumerate((first, second), 1):
+                lua.M.Commit(m, n, len(text), lua.M.Digest(text))
+            save.write_text('HarvestDB={["install"]="A",["seq"]=2,["chunks"]={%s,%s},'
+                            '["manifest"]={["install"]="A",["generation"]="%s",["cut"]=2,'
+                            '["bytes"]=%d,["root"]=%d,["roots"]={%d,%d}}}' %
+                            (json.dumps(first), json.dumps(second), generation, m.bytes, m.root, m.roots[1]+corrupt, m.root))
+
+        def reject():
+            try:
+                journal.refresh()
+            except ValueError:
+                return
+            raise AssertionError("accepted unverified prefix")
+
         with patch.object(harvest.saves, "newest", return_value=save), patch.object(harvest, "store", return_value=root):
-            put(20)
+            put()
             journal = harvest.Journal()
             journal.refresh()
-            first = journal.select("level")
-            assert first[-1]["at"] == 23
-            with patch.object(harvest.saves, "read", side_effect=AssertionError), patch.object(harvest, "parse_line", side_effect=AssertionError):
+            last = journal.select("level")[-1]
+            assert last["at"] == 23
+            with patch.object(harvest.saves, "variables", side_effect=AssertionError), patch.object(harvest, "parse_line", side_effect=AssertionError):
                 journal.refresh()
-                assert journal.select("level offer")[-1] is first[-1]
-            older = root / "1.txt"
-            older.write_text("0 session time=10 schema=18\n2 level 41")
-            (root / "2.txt").write_text("0 session time=15 schema=18\n1 level 40")
+                assert journal.select("level offer")[-1] is last
+            older, later = root / "1.txt", root / "2.txt"
+            later.write_bytes(second.encode())
+            reject()
+            older.write_bytes(first.encode())
             journal.refresh()
-            both = journal.select("level")
-            assert [r["at"] for r in both] == [10, 12, 20, 23]
-            assert both[-1] is first[-1]
-            put(100)
-            with patch("harvest.open", side_effect=AssertionError, create=True):
-                journal.refresh()
-            changed = journal.select("level")
-            assert changed[1] is both[1] and changed[-1]["at"] == 103
-            older.unlink()
+            assert journal.select("level")[-1] is last
+            older.write_bytes(first.replace("41","40").encode())
+            reject()
+            older.write_bytes(first.encode())
+            tail = root / "3.txt"
+            tail.write_bytes(second.encode())
+            reject()
+            tail.unlink()
+            put(corrupt=1)
+            reject()
+            put("H")
+            journal.refresh()
+            assert journal.prefix["generation"] == "H" and journal.select("level")[-1] is not last
+            (root / "0.txt").write_text("0 session start=carried time=1")
+            journal.refresh()
+            assert list(journal.chunks) == [0,1,2]
             save.write_text("HarvestDB={}")
             journal.refresh()
-            assert [r["at"] for r in journal.select("level")] == [15, 16]
-            assert journal.select(None) == harvest.records(journal.chunks.values())
+            assert not journal.chunks
+
+    journal.db = {"install":"A", "schema":31}
+    journal.chunks = {3: "0 session schema=31 install=A time=1\n1 container 42 - - - 1\n"
+                         "1 trainer 42 1 2 3 0 - -/10/1/2/available/99,-/2/1/2/available/98,99/4/1/2/available/- 4 3\n"
+                         "3 unit plate 42 99"}
+    point = {"kind": "at", "map": 1, "x": 0, "y": 0, "as": None}
+    walk = [point, {"kind": "session", "start": "chunk"}, dict(point, x=3, y=8),
+            {**point, "x": 10, "as": "taxi"}, dict(point, y=30)]
+    with patch.object(harvest, "map_yards", return_value={1: (1000, 500)}), redirect_stdout(io.StringIO()) as out:
+        harvest.print_path(walk)
+    assert "on foot 5.0 yd" in out.getvalue()
+
+    with tempfile.TemporaryDirectory() as folder, patch.object(harvest.game, "addons", return_value=None):
+        import item_availability
+        file = Path(folder) / "Availability.lua"
+        rows = item_availability.derive({1: {"defined:eglink-quest": "Reward"},
+                                         2: {"observed:eglink-use": "Used"},
+                                         3: {"observed:harvest-loot": "Found"}},
+                                        {1: {"makes": [(4, 1)], "spell": 1}})
+        item_availability.publish(rows, "fixture", file)
+        contents = file.read_text()
+        for i, label in enumerate(("EG Link quest data", "Recorded by EG Link players", "Recorded in play", "Game data only"), 1):
+            assert f"{i}\t{label}\t" in contents
+    requests = [["rates"], ["trainers"], ["check"], ["bad-action"], ["trainers","98"]]
+    stdin = io.TextIOWrapper(io.BytesIO("".join(json.dumps(q)+"\n" for q in requests).encode()))
+    with patch.object(sys, "stdin", stdin), patch.object(journal, "refresh"), redirect_stdout(io.StringIO()) as out:
+        harvest.serve(journal)
+    replies = [json.loads(line) for line in out.getvalue().splitlines()]
+    assert [code for code, _ in replies] == [0,0,0,1,0], replies
+    assert "1 busy" in replies[0][1] and "0 item trials, 0 coin trials" in replies[0][1]
+    assert all(s in replies[1][1] for s in ("item 99", "item 98", "spell 99", "10 training points"))
+    assert "chunk 3 line 4" in replies[2][1] and "item 99" not in replies[4][1]
 
 
 def main():
     journal_queries()
+    rerun_height()
+    evidence()
     runs = int(sys.argv[1]) if len(sys.argv) > 1 else 300
     base = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     failed = 0

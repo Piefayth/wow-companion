@@ -16,11 +16,8 @@ local CVAR = { enemy = "Enemy", friend = "Friend", interact = "Interact" }
 
 local function changed(kind)
 	local unit = KINDS[kind]
-	local guid = H.Read("soft.guid", UnitGUID(unit))
-	local src, id = H.Parse(guid)
-	if guid and not src then return end -- another player, a pet: not the world's
-	if src == "npc" and H.Read("soft.controlled", UnitPlayerControlled(unit)) ~= false then return end
-	if src == "item" then return end
+	local src, id, guid = H.Source(unit, "soft")
+	if guid == nil or src == "item" then return end
 	local map, x, y = H.Place()
 	local facing = H.Read("soft.facing", GetPlayerFacing())
 	local combat, target, threat

@@ -15,10 +15,11 @@ H.Events("Encounters", {
 		units = H.Read("encounter.units", units)
 		for _, u in ipairs(type(units) == "table" and units or {}) do
 			local id = H.Read("encounter.creature", u.creatureID)
-			if id then creatures[#creatures + 1] = id end
+			if not id then creatures = nil break end
+			creatures[#creatures + 1] = id
 		end
 		success = H.Read("encounter.success", success)
 		H.Write({ kind = "encounter", id = H.Read("encounter.id", encounter), difficulty = H.Read("encounter.difficulty", difficulty),
-			size = H.Read("encounter.size", size), won = success and success == 1, creatures = #creatures > 0 and table.concat(creatures, ",") or nil })
+			size = H.Read("encounter.size", size), won = success and success == 1, creatures = creatures and #creatures > 0 and table.concat(creatures, ",") or nil })
 	end,
 })

@@ -21,25 +21,26 @@ local function map()
 	if info and not NO_QUESTS[info.mapType] then return m end
 end
 
-local asked -- the map last asked for
 local ask = H.Calm(function()
 	local m = map()
-	if not m or m == asked then return end
-	asked = m
+	if not m or m == H.model.asked then return end
+	H.model.asked = m
 	C_QuestLine.RequestQuestLinesForMap(m)
 end)
 
 local read = H.Calm(function()
 	local m = map()
-	if not m then return end
-	local lines = C_QuestLine.GetAvailableQuestLines(m) or {}
+	if not m or H.model.asked ~= m then return end
+	local lines = H.Read("questline.list", C_QuestLine.GetAvailableQuestLines(m))
+	if not lines then return end
 	H.Count("m16.calls")
 	if #lines > 0 then H.Count("m16.some") end
 	local rows = {}
 	for _, info in ipairs(lines) do
 		local x, y = H.Point("questline", info)
 		local r = { quest = H.Read("questline.quest", info.questID), line = H.Read("questline.line", info.questLineID), x = x, y = y }
-		if r.quest then rows[#rows + 1] = r end
+		if not r.quest or not x then return end
+		rows[#rows + 1] = r
 	end
 	table.sort(rows, function(a, b) return a.quest < b.quest end)
 	local rec = { kind = "questline", map = m, rows = rows }
@@ -54,7 +55,7 @@ H.Events("Questlines", {
 	ZONE_CHANGED_INDOORS = ask,
 	QUESTLINE_UPDATE = function(requestRequired)
 		if requestRequired then
-			asked = nil
+			H.model.asked = nil
 			ask()
 		else
 			read()

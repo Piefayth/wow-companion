@@ -11,62 +11,63 @@
 -- record, and the items asked are kept for it until then.
 local H = Harvest
 
-local asked   -- { quest, items } from the last progress window
-local written -- the quest whose reward window is written, until the window closes
+local function items(kind, count)
+	if not count then return end
+	local out = {}
+	for i = 1, count do
+		local _, _, n, _, _, item = GetQuestItemInfo(kind, i)
+		n, item = H.Read("handin.count", n), H.Read("handin.item", item)
+		if not n or not item then return end
+		out[item] = (out[item] or 0) + n
+	end
+	return out
+end
+
+local function current()
+	local quest = H.Read("handin.quest", GetQuestID())
+	local src, id, guid = H.Source("questnpc", "handin")
+	if not quest or not src then return end
+	local w = H.model.handin
+	if not w or w.quest ~= quest or w.guid ~= guid then
+		w = { quest=quest, src=src, id=id, guid=guid }
+		H.model.handin = w
+	end
+	return w
+end
 
 H.Events("Handins", {
 	QUEST_PROGRESS = function()
-		local quest = H.Read("handin.quest", GetQuestID())
-		local items = {}
-		for i = 1, H.Read("handin.asked", GetNumQuestItems()) or 0 do
-			local _, _, n, _, _, item = GetQuestItemInfo("required", i)
-			n, item = H.Read("handin.count", n), H.Read("handin.item", item)
-			if not n or not item then
-				asked = nil
-				return
-			end
-			items[item] = (items[item] or 0) + n
-		end
-		asked = quest and { quest = quest, items = items }
+		local w = current()
+		if not w then return end
+		w.items = items("required", H.Read("handin.asked", GetNumQuestItems())) or w.items
+		w.pending = not w.items
 	end,
 	QUEST_COMPLETE = function()
-		local quest = H.Read("handin.quest", GetQuestID())
-		if not quest or written == quest then return end
+		local w = current()
+		if not w or w.pending or w.written then return end
+		w.rewards = items("reward", H.Read("handin.rewards", GetNumQuestRewards())) or w.rewards
+		w.choices = items("choice", H.Read("handin.choices", GetNumQuestChoices())) or w.choices
+		if not w.rewards or not w.choices then return end
+		local rows = H.Read("handin.currencies", C_QuestInfoSystem.GetQuestRewardCurrencies(w.quest))
+		if not rows then return end
 		local currencies = {}
-		for _, c in ipairs(C_QuestInfoSystem.GetQuestRewardCurrencies(quest) or {}) do
+		for _, c in ipairs(rows) do
 			local id, n = H.Read("handin.currency", c.currencyID), H.Read("handin.amount", c.totalRewardAmount)
 			if not id or not n then return end
 			currencies[id] = (currencies[id] or 0) + n
 		end
-		local function offered(kind, count)
-			local out = {}
-			for i = 1, count or 0 do
-				local _, _, n, _, _, item = GetQuestItemInfo(kind, i)
-				n, item = H.Read("handin.reward.count", n), H.Read("handin.reward.item", item)
-				if not n or not item then return nil end
-				out[item] = (out[item] or 0) + n
-			end
-			return out
-		end
 		local spells = {}
-		for _, spell in ipairs(C_QuestInfoSystem.GetQuestRewardSpells(quest) or {}) do
+		for _, spell in ipairs(H.Read("handin.spells", C_QuestInfoSystem.GetQuestRewardSpells(w.quest)) or {}) do
 			spell = H.Read("handin.spell", spell)
-			if not spell then
-				spells = nil
-				break
-			end
+			if not spell then return end
 			spells[#spells + 1] = spell
 		end
-		if spells then table.sort(spells) end
-		local src, id = H.Parse(H.Read("handin.guid", UnitGUID("questnpc")))
-		H.Write({ kind = "handin", quest = quest, src = src, id = id,
-			items = asked and asked.quest == quest and asked.items or nil, currencies = currencies,
-			rewards = offered("reward", H.Read("handin.rewards", GetNumQuestRewards())),
-			choices = offered("choice", H.Read("handin.choices", GetNumQuestChoices())),
-			coin = H.Read("handin.coin", GetRewardMoney()), xp = H.Read("handin.xp", GetRewardXP()),
-			spells = spells and #spells > 0 and table.concat(spells, ",") or nil,
+		table.sort(spells)
+		H.Write({ kind = "handin", quest = w.quest, src = w.src, id = w.id, items = w.items, currencies = currencies,
+			rewards = w.rewards, choices = w.choices, coin = H.Read("handin.coin", GetRewardMoney()), xp = H.Read("handin.xp", GetRewardXP()),
+			spells = #spells > 0 and table.concat(spells, ",") or nil,
 			skill = H.Read("handin.skill", (select(3, GetRewardSkillPoints()))) })
-		written = quest
+		w.written = true
 	end,
-	QUEST_FINISHED = function() asked, written = nil, nil end,
+	QUEST_FINISHED = function() H.model.handin = nil end,
 })

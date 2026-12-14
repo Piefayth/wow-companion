@@ -21,8 +21,6 @@ local H = Harvest
 local M = H.Model
 
 local SHOWN = { "available", "unavailable" } -- the filters a whole list needs on
-local last -- the open window's last list, as a line without its time and place
-
 local function row(i)
 	local _, state, _, level = GetTrainerServiceInfo(i)
 	state = H.Read("trainer.state", state)
@@ -39,11 +37,11 @@ local function row(i)
 end
 
 local function read()
-	local src, npc = H.Parse(H.Read("trainer.guid", UnitGUID("npc")))
+	local src, npc = H.Source("npc", "trainer")
 	if src ~= "npc" then return end
 	local n = H.Read("trainer.rows", GetNumTrainerServices())
 	if not n then return end
-	if n == 0 and not last then return H.Count("trainer.unloaded") end
+	if n == 0 and not H.model.trainer then return H.Count("trainer.unloaded") end
 	local rows, hid = {}, 0
 	for i = 1, n do
 		local r = row(i)
@@ -59,14 +57,14 @@ local function read()
 	local rec = { kind = "trainer", npc = npc, rows = rows, filtered = filtered, hid = hid > 0 and hid or nil,
 		reaction = H.Read("trainer.reaction", UnitReaction("npc", "player")), type = H.Read("trainer.type", C_Trainer.GetTrainerType()) }
 	local line = M.Line(rec, 0)
-	if line == last then return end
-	last = line
+	if line == H.model.trainer then return end
+	H.model.trainer = line
 	rec.map, rec.x, rec.y = H.Place()
 	H.Write(rec)
 end
 
 H.Events("Trainers", {
-	TRAINER_SHOW = function() last = nil read() end,
+	TRAINER_SHOW = function() H.model.trainer = nil read() end,
 	TRAINER_UPDATE = read,
-	TRAINER_CLOSED = function() last = nil end,
+	TRAINER_CLOSED = function() H.model.trainer = nil end,
 })

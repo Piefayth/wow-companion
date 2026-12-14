@@ -22,7 +22,8 @@ local H = Harvest
 local look = H.Calm(function()
 	local m = H.Place()
 	if not m then return end
-	local ids = C_AreaPoiInfo.GetAreaPOIForMap(m) or {}
+	local ids = H.Read("poi.list", C_AreaPoiInfo.GetAreaPOIForMap(m))
+	if not ids then return end
 	H.Count("m18.calls")
 	if #ids > 0 then H.Count("m18.some") end
 	local rows = {}
@@ -32,8 +33,9 @@ local look = H.Calm(function()
 			local x, y = H.Point("poi", info.position)
 			local r = { poi = H.Read("poi.id", info.areaPoiID), x = x, y = y, texture = H.Read("poi.texture", info.textureIndex),
 				faction = H.Read("poi.faction", info.factionID), link = H.Read("poi.link", info.linkedUiMapID) }
-			if r.poi then rows[#rows + 1] = r end
-		end
+			if not r.poi or not x then return end
+			rows[#rows + 1] = r
+		else return end
 	end
 	table.sort(rows, function(a, b) return a.poi < b.poi end)
 	local rec = { kind = "poi", map = m, rows = rows }
@@ -41,23 +43,31 @@ local look = H.Calm(function()
 end)
 
 -- the server's list of the map's graveyards, as it answers
-local graveyards = H.Calm(function()
-	local m = H.Place()
-	if not m then return end
+local function readGraveyards(m)
 	local rows = {}
-	local graves = C_DeathInfo.GetGraveyardsForMap(m) or {}
+	local graves = H.Read("graveyard.list", C_DeathInfo.GetGraveyardsForMap(m))
+	if not graves then return end
 	H.Count("m37.graveyards")
 	if #graves > 0 then H.Count("m37.graveyards.some") end
 	for _, info in ipairs(graves) do
 		local x, y = H.Point("graveyard", info.position)
 		local r = { graveyard = H.Read("graveyard.id", info.graveyardID), poi = H.Read("graveyard.poi", info.areaPoiID), x = x, y = y,
 			selectable = H.Read("graveyard.selectable", info.isGraveyardSelectable) }
-		if r.graveyard then rows[#rows + 1] = r end
+		if not r.graveyard or not x then return end
+		rows[#rows + 1] = r
 	end
 	table.sort(rows, function(a, b) return a.graveyard < b.graveyard end)
 	local rec = { kind = "graveyard", map = m, rows = rows }
 	if H.Changed("graveyard" .. m, rec) then H.Write(rec) end
-end)
+end
+
+local function graveyards()
+	local map, model = H.Place(), H.model
+	if not map then return end
+	H.Calm(function()
+		if H.model == model and H.Place() == map then readGraveyards(map) end
+	end)()
+end
 
 H.MapChanged("Pois", look)
 H.Events("Pois", {

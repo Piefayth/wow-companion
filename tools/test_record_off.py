@@ -13,6 +13,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import luagame  # noqa: E402
+from test_harvest import collector, harvest
 import harness_checklist as tc  # noqa: E402
 
 ROOT = os.path.join(HERE, "..")
@@ -30,7 +31,74 @@ function HAND(rec, written) for _, fn in ipairs(fns) do fn(rec, written) end end
 """
 
 
+def epoch():
+    lua = collector()
+    lua.execute("""
+        local H = Harvest
+        local live = {}
+        H.On("off", function(r, written)
+            if not written then live[r.kind] = true end
+            if r.kind=="kill" then live.kills=(live.kills or 0)+1 end
+        end)
+        HarvestDB.on = false
+        H.Switched()
+        local function plate(n)
+            local token = "nameplate"..n
+            UNITS[token] = { guid="Creature-0-1-1-1-123-"..n, controlled=false, dead=false }
+            FIRE("NAME_PLATE_UNIT_ADDED", token)
+        end
+        plate(1)
+        FIRE("NAME_PLATE_UNIT_REMOVED", "nameplate1")
+        UNITS.nameplate1 = nil
+        plate(2)
+        UNITS.target = UNITS.nameplate2
+        FIRE("PLAYER_TARGET_CHANGED")
+        UNITS.npc = { guid="Creature-0-1-1-1-42-3", controlled=false }
+        FIRE("MERCHANT_SHOW")
+        local dead = "Creature-0-1-1-1-500-4"
+        FIRE("PARTY_KILL", "Player-1", dead)
+        assert(not live.kill)
+        UNITS.target = { guid=dead, dead=true, controlled=false }
+        FIRE("PARTY_KILL", "Player-1", dead)
+        UNITS.target = UNITS.nameplate2
+        H.model.drunk, H.model.flightNode, H.model.questWindow = 1, 50, 101
+        H.Count("offonly")
+        assert(live.life and live.kill and live.unit and live.vendor and HarvestDB.live.k == 0)
+        PX = .6
+        HarvestDB.on = true
+        H.Switched()
+        assert(not H.model.drunk and not H.model.flightNode and not H.model.questWindow)
+        FIRE("PLAYER_TARGET_CHANGED")
+        FIRE("MERCHANT_UPDATE")
+        UNITS.target = { guid=dead, dead=true, controlled=false }
+        Enum.LootSlotType = { Item=1, None=0 }
+        function GetNumLootItems() return 1 end
+        function IsFishingLoot() return false end
+        function GetLootSlotType() return 1 end
+        function GetLootSlotLink() return "item:101" end
+        function GetLootSlotInfo() return nil,nil,1 end
+        function GetLootSourceInfo() return dead,1 end
+        C_Item = { GetItemInfoInstant = function() return 101 end }
+        FIRE("LOOT_READY")
+        FIRE("LOOT_CLOSED")
+        FIRE("PLAYER_LOGOUT")
+        assert(live.kills == 1)
+    """)
+    chunk = lua.globals().HarvestDB.chunks[2]
+    assert "offonly" not in chunk and "Creature-0-1-1-1-123-1" not in chunk
+    recs = harvest.records([chunk])
+    life, = [r for r in recs if r["kind"] == "life"]
+    assert life["guid"].endswith("-2") and life["life"] == 1
+    units = [r for r in recs if r["kind"] == "unit"]
+    assert [(u["via"], u["life"]) for u in units] == [("plate", 1), ("target", 1)]
+    assert recs.index(life) < recs.index(units[0]) and units[0]["behind"] is False
+    assert [r["x"] for r in recs if r["kind"] == "vendor"] == [600]
+    assert not any(r.get("k") is not None or r["kind"] == "kill" for r in recs)
+    assert any(r["kind"] == "loot" and r["id"] == 500 for r in recs)
+
+
 def main():
+    epoch()
     fails = []
     # Loot: a kill made with Record off is tallied
     lua = luagame.runtime()
