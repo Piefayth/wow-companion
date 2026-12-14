@@ -160,15 +160,18 @@ class TestM2WorldEventsAndUI(unittest.TestCase):
         sim.equip_item(16, 99901)
         self.assertEqual(sim.lua.eval('GetInventoryItemID("player", 16)'), 99901)
 
-        # 4. Auction House buy & sell
+        # 4. Auction House buy & sell (real hardware-event protected actions)
         sim.open_ah()
         sim.seed_ah_listings([AuctionListing(101, 13468, 1, 10000, 15000, seller="HerbSeller")])
         self.assertEqual(sim.lua.eval('(GetNumAuctionItems("list"))'), 1)
-        sim.lua.execute('PlaceAuctionBid("list", 1, 15000)')
+        sim.hardware_event(sim.lua.execute, 'PlaceAuctionBid("list", 1, 15000)')
         self.assertEqual(sim.lua.eval("GetMoney()"), 35000)
         self.assertEqual(sim.lua.eval("(GetInboxNumItems())"), 1)
         # Post stack from bag
-        sim.lua.execute(f"C_Container.PickupContainerItem({bag}, {slot}) ClickAuctionSellItemButton() StartAuction(2000, 3000, 3, 20, 1)")
+        sim.hardware_event(
+            sim.lua.execute,
+            f"C_Container.PickupContainerItem({bag}, {slot}) ClickAuctionSellItemButton() StartAuction(2000, 3000, 3, 20, 1)",
+        )
         self.assertEqual(sim.lua.eval('(GetNumAuctionItems("owner"))'), 1)
         self.assertEqual(sim.lua.eval("GetItemCount(8170)"), 0)
         sim.close_ah()
@@ -180,13 +183,13 @@ class TestM2WorldEventsAndUI(unittest.TestCase):
         self.assertEqual(sim.lua.eval("GetMoney()"), 36234)
         sim.lua.execute("TakeInboxItem(2, 1)")
         self.assertEqual(sim.lua.eval("GetItemCount(13468)"), 1)
-        sim.lua.execute('SendMail("AltChar", "Supplies", "Enjoy")')
+        sim.hardware_event(sim.lua.execute, 'SendMail("AltChar", "Supplies", "Enjoy")')
         self.assertEqual(len(sim.world.sent_mail), 1)
         sim.close_mailbox()
 
         # 6. Merchant buy & repair
         sim.open_vendor([MerchantEntry(14047, 500, 5)], can_repair=True, repair_cost=1000)
-        sim.lua.execute("BuyMerchantItem(1, 2) RepairAllItems()")
+        sim.hardware_event(sim.lua.execute, "BuyMerchantItem(1, 2) RepairAllItems()")
         self.assertEqual(sim.lua.eval("GetItemCount(14047)"), 10)
         sim.close_vendor()
 
@@ -239,6 +242,102 @@ class TestM2WorldEventsAndUI(unittest.TestCase):
         self.assertEqual(audit["overlap_count"], 0, f"Overlaps: {audit['overlaps']}")
         self.assertEqual(audit["overflow_count"], 0, f"Overflows: {audit['overflows']}")
         self.assertEqual(sim.lua_errors, [], f"Post-render Lua errors: {sim.lua_errors}")
+
+
+class TestM3SecurityAndTaint(unittest.TestCase):
+    def test_combat_lockdown_traps_and_state_driver(self) -> None:
+        sim = WoWSim(addons=["WowCompanion"], enable_security=True)
+        sim.boot(initial_frames=1)
+        sim.lua.execute(r"""
+            secBtn = CreateFrame("Button", "M3SecBtn", UIParent, "SecureActionButtonTemplate")
+            secBtn:SetSize(40, 20)
+            secBtn:SetAttribute("type", "macro")
+            secBtn:SetAttribute("macrotext", "/wave")
+            drvFrame = CreateFrame("Frame", "M3DrvFrame", UIParent)
+            RegisterStateDriver(drvFrame, "visibility", "[combat] hide; show")
+        """)
+        self.assertTrue(sim.lua.eval("drvFrame:IsShown()"))
+
+        # Enter combat: state driver hides drvFrame legally under SECURE_EXEC
+        sim.enter_combat()
+        self.assertFalse(sim.lua.eval("drvFrame:IsShown()"))
+        self.assertEqual(sim.security.combat_violations, [])
+
+        # Every protected mutation during combat MUST raise ADDON_ACTION_BLOCKED
+        for stmt in (
+            "secBtn:Show()",
+            "secBtn:Hide()",
+            'secBtn:SetPoint("CENTER")',
+            "secBtn:SetSize(50, 50)",
+            "secBtn:SetScale(1.2)",
+            "secBtn:SetParent(drvFrame)",
+            'secBtn:SetAttribute("macrotext", "/dance")',
+            "secBtn:Disable()",
+        ):
+            with self.assertRaisesRegex(Exception, "ADDON_ACTION_BLOCKED"):
+                sim.lua.execute(stmt)
+
+        # Leave combat: state driver restores drvFrame and mutations succeed again
+        sim.leave_combat()
+        self.assertTrue(sim.lua.eval("drvFrame:IsShown()"))
+        sim.lua.execute('secBtn:SetSize(60, 30) secBtn:SetAttribute("macrotext", "/cheer")')
+        self.assertEqual(sim.lua.eval("secBtn:GetWidth()"), 60)
+
+    def test_hardware_event_traps_positive_and_negative(self) -> None:
+        sim = WoWSim(addons=["WowCompanion"], enable_security=True, enforce_hardware_events=True)
+        sim.boot(initial_frames=1)
+        sim.add_bag_item(8170, count=5)
+        sim.open_ah()
+        sim.seed_ah_listings([AuctionListing(1, 8170, 5, 100, 200)])
+        sim.open_vendor([MerchantEntry(14047, 100, 1)])
+        sim.lua.execute(r"""
+            hwBtn = CreateFrame("Button", "M3HwBtn", UIParent, "SecureActionButtonTemplate")
+            hwBtn:SetAttribute("type", "macro")
+            hwBtn:SetAttribute("macrotext", "/say hi")
+            HW_CLICKED = 0
+            hwBtn:SetScript("OnClick", function() HW_CLICKED = HW_CLICKED + 1 end)
+        """)
+
+        # Outside hardware event: every protected action MUST fail loudly
+        for stmt in (
+            "ReloadUI()",
+            'PlaceAuctionBid("list", 1, 200)',
+            "StartAuction(100, 200, 3, 1, 1)",
+            "CancelAuction(1)",
+            'SendMail("Alt", "Hi", "Body")',
+            "BuyMerchantItem(1, 1)",
+            "C_Container.UseContainerItem(0, 2)",
+            "hwBtn:Click()",
+        ):
+            with self.assertRaisesRegex(Exception, "ADDON_ACTION_FORBIDDEN"):
+                sim.lua.execute(stmt)
+
+        # Inside hardware event: protected actions succeed cleanly
+        sim.hardware_event(sim.lua.execute, "hwBtn:Click()")
+        self.assertEqual(sim.lua.eval("HW_CLICKED"), 1)
+        sim.hardware_event(sim.lua.execute, "BuyMerchantItem(1, 1)")
+        self.assertEqual(sim.lua.eval("GetItemCount(14047)"), 1)
+
+    def test_taint_audit_and_draw_loop_frame_leak_sentinel(self) -> None:
+        from wowsim.security import run_security_audit
+
+        res = run_security_audit()
+        self.assertTrue(res["combat_trap_enforced"])
+        self.assertEqual(res["combat_violations"], 0)
+        self.assertTrue(res["hw_event_trap_enforced"])
+        self.assertEqual(res["hw_event_violations"], 0)
+        self.assertTrue(res["taint_positive_control"], "TaintAudit positive control MUST detect C_Sound.probe = 1")
+        self.assertEqual(res["taint_writes"], 0, f"Blizzard-root taint writes: {res['taint_hits']}")
+        self.assertEqual(res["draw_loop_parented_frames"], 0, f"Parented frames in draw loop: {res['draw_loop_frames_sample']}")
+
+        # Positive control for draw-loop frame-leak sentinel
+        sim = WoWSim(addons=["WowCompanion"], enable_security=True)
+        sim.boot(initial_frames=1)
+        sim.security.start_draw_tracking()
+        sim.lua.execute('CreateFrame("Frame", "BadLeak", UIParent)')
+        leaks = sim.security.stop_draw_tracking()
+        self.assertEqual(len(leaks), 1)
+        self.assertEqual(leaks[0]["name"], "BadLeak")
 
 
 if __name__ == "__main__":

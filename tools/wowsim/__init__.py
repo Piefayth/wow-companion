@@ -8,6 +8,7 @@ from wowsim.boot import (
     resolve_load_order,
 )
 from wowsim.client import WoWSim
+from wowsim.security import SecurityEnforcer, TaintReport
 from wowsim.world import (
     AuctionListing,
     ItemDef,

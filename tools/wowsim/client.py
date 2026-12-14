@@ -37,6 +37,7 @@ from wowsim.world import (  # noqa: E402
     QuestObjective,
     WorldState,
 )
+from wowsim.security import SecurityEnforcer, TaintReport  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_ADDON_ROOT = REPO_ROOT / "addon"
@@ -377,11 +378,8 @@ Enum.TooltipDataLineType = {
 	RestrictedSkill = 5, RestrictedPvPMedal = 6, RestrictedReputation = 7, RestrictedSpellKnown = 8,
 	RestrictedLevel = 9, EquipSlot = 10, ItemName = 11, SellPrice = 12,
 }
-setmetatable(Enum, { __index = function(t, k)
-	local sub = setmetatable({}, { __index = function() return 0 end })
-	rawset(t, k, sub)
-	return sub
-end })
+local _ENUM_FALLBACK = setmetatable({}, { __index = function() return 0 end })
+setmetatable(Enum, { __index = function() return _ENUM_FALLBACK end })
 
 NORMAL_FONT_COLOR = CreateColor(1.0, 0.82, 0.0, 1)
 HIGHLIGHT_FONT_COLOR = CreateColor(1.0, 1.0, 1.0, 1)
@@ -1054,6 +1052,8 @@ class WoWSim:
         ui_scale: float = 1.0,
         hidpi: bool = False,
         enable_ui: bool = False,
+        enable_security: bool = True,
+        enforce_hardware_events: bool = True,
         world: Optional[WorldState] = None,
     ) -> None:
         self.addon_root = Path(addon_root)
@@ -1087,9 +1087,11 @@ class WoWSim:
         self.last_boot: Optional[BootReport] = None
         self.reload_count: int = 0
 
-        # Authoritative game world + optional security sentinel & lazy UI renderer
+        # Authoritative game world + security sentinel & lazy UI renderer
         self.world: WorldState = world if world is not None else WorldState(player_name=character, realm=realm)
-        self.security: Any = None
+        self.security: Optional[SecurityEnforcer] = (
+            SecurityEnforcer(enforce_hardware_events=enforce_hardware_events) if enable_security else None
+        )
         self._bridge: Any = None
         self._compositor: Any = None
         self._input: Any = None
