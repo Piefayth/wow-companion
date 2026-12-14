@@ -214,7 +214,7 @@ function needle.Guide(route, bearing, facing, elapsed, alpha, x, y, dist, tx, ty
 		local delta=(bearing-worldAngle+math.pi)%(2*math.pi)-math.pi
 		if x and x0 and true0 and d0 then
 			local turn=math.abs((bearing-true0+math.pi)%(2*math.pi)-math.pi)
-			if turn*math.min(dist,d0) <= 2*math.sqrt((x-x0)^2+(y-y0)^2)+1e-3 then
+			if turn <= 0.45 and turn*math.min(dist,d0) <= 2*math.sqrt((x-x0)^2+(y-y0)^2)+1e-3 then
 				delta=(true0-worldAngle+math.pi)%(2*math.pi)-math.pi
 			end
 		end
@@ -513,6 +513,24 @@ local function formatWait(sec)
 	return ("%ds"):format(sec)
 end
 WC.Saved("WowCompanion_Nav", "WowCompanionNavKnown")
+WC.Saved("WowCompanion_Nav", "WowCompanionNavDrops")
+local DROP_CAP = 200
+local lastDropAt = -10
+local function logDrop(reason, c, x, y, z, dest, falling, run, stepMs)
+	if not WowCompanionNavDrops then return end
+	if reason ~= "frame spike" and navClock - lastDropAt < 1.0 then return end
+	lastDropAt = navClock
+	local db = WowCompanionNavDrops
+	local idx = ((db.head or 0) % DROP_CAP) + 1
+	db.head = idx
+	local e = db[idx]
+	if not e then e = {} db[idx] = e end
+	local mounted = IsMounted and IsMounted() or (run and run > 8) or false
+	local indoor = IsIndoors and IsIndoors() or false
+	e.t, e.map, e.x, e.y, e.z = GetServerTime(), c, x, y, z
+	e.dest, e.reason, e.falling, e.mounted, e.indoor = dest, reason, falling and true or false, mounted and true or false, indoor and true or false
+	e.stepMs = stepMs and math.floor(stepMs * 100 + 0.5) / 100 or nil
+end
 function WC.Arrow.Jumps()
 	local out={}
 	for _,spell in ipairs(casts) do out[#out+1]=jump(spell) end
@@ -1182,6 +1200,17 @@ local function faster(candidate,way,x,y,at,run,swim)
 	local level, oldLevel = (candidate.legs.drops or 0)==0,(way.legs.drops or 0)==0
 	if level ~= oldLevel then return level end
 	if candidate.untimed ~= way.untimed then return not candidate.untimed end
+	-- Prevent near-tie walk-vs-walk challengers from reversing the player >90 degrees around an obstacle.
+	if candidate.walks > 0 and way.walks > 0 and way.hx and fresh < current and current - fresh < 1.0 then
+		local cx, cy = target(candidate, x, y, at)
+		if cx then
+			local a1 = math.atan2(way.hy - y, way.hx - x)
+			local a2 = math.atan2(cy - y, cx - x)
+			if math.abs((a2 - a1 + math.pi) % (2 * math.pi) - math.pi) > math.pi * 0.5 then
+				return false
+			end
+		end
+	end
 	-- An equally fast jump plan also renews the planner's bound for its walking rival.
 	return fresh < current or fresh == current and candidate.walks == 0 and way.walks == 0
 end
@@ -1314,6 +1343,7 @@ local function suspend()
 	frame:SetAlpha(0)
 end
 WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
+	local stepT0 = GetTimePreciseSec()
 	navClock = navClock + (elapsed or 0.016)
 	-- seen 2026-12-08: this ran with no aim on arriving at a guided NPC (WC.Aim.Release from another frame's
 	-- update lets the aim go and hides this frame); a frame without an aim stops here unless on a flight path
@@ -1374,7 +1404,11 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 	if not known(falling) then return suspend() end
 	if falling or aim.falling then
 		aim.z,aim.ze,aim.floorQuery,aim.height = nil,nil,nil,nil
-		if not falling or not aim.way then aim.at = nil end
+		if falling and not aim.falling then aim.fallStart = navClock end
+		-- Preserve horizontal/vertical floor continuity across normal jumps (< 1.35s) while following an active route;
+		-- longer falls (cliffs/ledges) clear aim.at so landing resolves the new floor cleanly.
+		if not aim.way or (not falling and (not aim.fallStart or navClock - aim.fallStart >= 1.35)) then aim.at = nil end
+		if not falling then aim.fallStart = nil end
 		if not aim.way then aim.search,aim.want = nil,true end
 		aim.falling = falling
 	end
@@ -1499,6 +1533,17 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 				if not stopped then a.retryWait = 1 end
 			end
 			if reason then
+				if reason == "lost route" then
+					if aim.thrashT and navClock - aim.thrashT <= 5.0 then
+						aim.thrashN = (aim.thrashN or 0) + 1
+						if aim.thrashN >= 3 then
+							logDrop("route thrash", cont, north, west, aim.z, aim.label, falling, run)
+							aim.thrashN, aim.thrashT = 0, navClock
+						end
+					else
+						aim.thrashN, aim.thrashT = 1, navClock
+					end
+				end
 				a.want,a.challenge = nil,nil
 				plan(a,reason,cont,north,west,run,swim,ghost)
 			end
@@ -1568,6 +1613,7 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 		else
 			local why = offGround and "Off mapped ground" or footWords(aim.why)
 			if here and aim.steering then missing(aim.steering,to,north,west,cont,why,aim.steering.frames) end
+			if here and not falling then logDrop(why, cont, north, west, aim.z, aim.label, falling, run) end
 			to.line,aim.paint = nil,nil
 			clearMap()
 			crown:SetAlpha(0)
@@ -1611,6 +1657,8 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 	elseif to.walk and (to.walk.drops or 0)>0 then words="ledge drop ahead" end
 	sayYards(yards,words)
 	timed("first direction")
+	local stepMs = (GetTimePreciseSec() - stepT0) * 1000
+	if stepMs > 16 then logDrop("frame spike", cont, north, west, aim.z, aim.label, falling, run, stepMs) end
 end)
 function WC.Arrow.At()
 	if not aim or carried or aim.suspended or not needle.shown then return end

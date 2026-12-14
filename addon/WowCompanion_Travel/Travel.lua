@@ -58,6 +58,23 @@ tr[302].vessel, tr[302].side, tr[302].docks = "zeppelin", "Horde", { -- 17965208
 	dock(1,1326.65,-4649.70,54,"Orgrimmar"),
 	dock(0,2070.39,287.66,98.3,"Undercity"),
 }
+-- Dry pier/tower anchors verified against client collision and shipped walk polygons (build 71346).
+tr[292].vessel, tr[292].side, tr[292].docks = "boat", "Alliance", {
+	dock(0,-3901.4,-599.7,5.29,"Menethil Harbor"),
+	dock(1,-4011.7,-4725.0,5.28,"Theramore"),
+}
+tr[293].vessel, tr[293].side, tr[293].docks = "boat", "Alliance", {
+	dock(1,8547.0,1024.0,5.80,"Rut'theran Village"),
+	dock(1,6580.2,758.9,5.96,"Auberdine"),
+}
+tr[295].vessel, tr[295].side, tr[295].docks = "boat", "Alliance", {
+	dock(0,-3718.2,-587.9,4.92,"Menethil Harbor"),
+	dock(1,6424.0,819.0,5.52,"Auberdine"),
+}
+tr[301].vessel, tr[301].side, tr[301].docks = "zeppelin", "Horde", {
+	dock(0,-12405.9,208.2,31.68,"Grom'gol"),
+	dock(0,2062.0,237.0,99.76,"Undercity"),
+}
 
 -- Expected wait + ride seconds of a periodic lift from TransportAnimation's period (ms) and frames.
 -- A single car departs once per period (mean wait period/2); twin counterweighted cars halve the interval.
@@ -101,6 +118,7 @@ D.surveys = {
 	{stops={dock(0,-5424.91,-2928.01,347.44), D.nodes[8]}},
 	{stops={dock(0,-8363.61,-2738.35,185.36), D.nodes[71]}},
 	{stops={dock(0,-6551.59,-1169.27,309.26), D.nodes[74]}},
+	{stops={dock(0,3000.71,-3052.1,116.47), D.nodes[84]}},
 }
 
 -- Surveyed ground missing a mesh connection. test_passages.py checks the
@@ -111,6 +129,9 @@ D.passages = {
 	-- Thunder Bluff: level doorway to the inner spiral, then the incline.
 	{ halfWidth=.5, riseFrom=4.25, stops={dock(1,-1196.25,21.5,164.852),
 		dock(1,-1191.25,29.75,168.319)} },
+	-- Menethil Harbor south pier seam (Theramore boat dock).
+	{ halfWidth=.5, stops={dock(0,-3884.5,-659.5,8.163),
+		dock(0,-3884.5,-660.0,8.154)} },
 }
 
 -- Lift links: top and bottom landings from the client's WMO elevator shafts, timed by TransportAnimation (D.lifts).

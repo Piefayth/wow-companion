@@ -46,7 +46,7 @@ def check(root, continent):
     changes = {}
     for key in keys:
         raw = tiles[key]
-        n = len(pack.unpack_tile(raw, marks)["terrain"]) * 2 + 2
+        n = 2 if len(pack.unpack_tile(raw, marks)["terrain"]) == 0 else pack.TERRAIN_BYTES + 2
         if raw[-n:] != expected[key]:
             x, y = key
             k = x + y*64
