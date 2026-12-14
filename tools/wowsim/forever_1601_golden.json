@@ -1,0 +1,156 @@
+{
+  "anchors": {
+    "afterClearCount": 0,
+    "allPoints1": "TOPLEFT",
+    "allPoints2": "BOTTOMRIGHT",
+    "allPointsCount": 2,
+    "centerArity": 5,
+    "centerPoint": "CENTER",
+    "centerRelIsParent": true,
+    "centerRelPoint": "CENTER",
+    "centerX": 0,
+    "centerY": 0,
+    "replaceCount": 1,
+    "replaceX": 5,
+    "short3Arity": 5,
+    "short3Point": "TOPLEFT",
+    "short3RelIsParent": true,
+    "short3RelPoint": "TOPLEFT",
+    "short3X": 12,
+    "short3Y": -8
+  },
+  "apis": {
+    "addonLoadedSig": {
+      "n": 2,
+      "types": [
+        "boolean",
+        "boolean"
+      ]
+    },
+    "bag0SlotsPos": true,
+    "bagOobNil": true,
+    "combatType": "boolean",
+    "cvarBoolMissingType": "nil",
+    "cvarMissingNil": true,
+    "hearthInstantSig": {
+      "n": 7,
+      "types": [
+        "number",
+        "string",
+        "string",
+        "string",
+        "number",
+        "number",
+        "number"
+      ]
+    },
+    "itemZeroSig": {
+      "n": 0,
+      "types": {}
+    },
+    "screenPos": true,
+    "uiParentScalePos": true,
+    "unitClassSig": {
+      "n": 3,
+      "types": [
+        "string",
+        "string",
+        "number"
+      ]
+    }
+  },
+  "core": {
+    "bitBand": 3,
+    "bitLshift": 32,
+    "buildTypes": [
+      "string",
+      "string",
+      "string",
+      "number"
+    ],
+    "copyTableVal": 7,
+    "hasCTimer": true,
+    "hasIsSecretValue": true,
+    "hasIsSecure": true,
+    "hasIsSecureVar": true,
+    "mixinSum": 3,
+    "strjoin": "a-b-c",
+    "strsplit": [
+      "a",
+      "",
+      "c"
+    ],
+    "strtrim": "hi",
+    "tContainsFalse": false,
+    "tContainsTrue": true,
+    "tocInterface": 16001,
+    "wipeEmpty": true
+  },
+  "frame": {
+    "afterHideChildShown": true,
+    "afterHideChildVisible": false,
+    "afterHideParentShown": false,
+    "afterShowChildVisible": true,
+    "alphaDefault": 1,
+    "canChangeProt": true,
+    "effAlpha": 0.251,
+    "effScaleRatio": 0.25,
+    "heightDefault": 0,
+    "isButton": false,
+    "isFrame": true,
+    "isRegion": true,
+    "levelDiff": 1,
+    "nameNil": true,
+    "numPointsDefault": 0,
+    "objType": "Frame",
+    "orphanParentNil": true,
+    "orphanShown": true,
+    "orphanVisible": true,
+    "parentIsUIParent": true,
+    "protectedType": "boolean",
+    "scaleDefault": 1,
+    "shownDefault": true,
+    "strataDefault": "MEDIUM",
+    "visibleDefault": true,
+    "widthDefault": 0
+  },
+  "scripts": {
+    "evtAfter": true,
+    "evtBefore": false,
+    "evtClear": false,
+    "evtUnreg": false,
+    "hasBogus": false,
+    "hasOnShow": true,
+    "order": [
+      "show1",
+      "showHook",
+      "hide1"
+    ]
+  },
+  "widgets": {
+    "btnClickBtn": "LeftButton",
+    "btnClickDownType": "boolean",
+    "btnEnBefore": true,
+    "btnEnDisabled": false,
+    "cbDefType": "boolean",
+    "cbDefVal": false,
+    "cbFalseVal": false,
+    "cbTrueVal": true,
+    "ebNum": 123,
+    "ebText": "123",
+    "fsEmptyZero": true,
+    "fsHelloPos": true,
+    "sbMax": 50,
+    "sbMin": 0,
+    "sbVal": 20,
+    "sfChildMatch": true,
+    "sfScroll": 25,
+    "slMax": 100,
+    "slMin": 0,
+    "slStep": 5,
+    "slVal": 40,
+    "txCoordArity": 8,
+    "txLayer": "ARTWORK",
+    "txSub": 2
+  }
+}
