@@ -36,6 +36,7 @@ local K = WC.Kept("Agent/Panel")
 K.historyLimit = 10
 K.streamRev = K.streamRev or {}
 K.dirty = K.dirty or {}
+K.widgets = K.widgets or {}
 -- slot -> true: a reload asked for this session (a look's, a `reload` step's, Link's running low),
 -- the Reload UI action on top of that conversation's panel until the reload itself clears it
 K.reload = K.reload or {}
@@ -90,6 +91,7 @@ local R = WC.Row
 
 -- Forward declarations
 local draw, ensureUI, pushPlace, pushAddress, popPlace, popTo, openHistory, closePanel, selectHistory, openInTab
+local releaseAllWidgets, releaseWidgetsByName, panelUsesWidget, findSubPage
 
 function P.Frame()
 	return K.ui and K.ui.root or _G.WowCompanionPanel
@@ -268,7 +270,7 @@ ensureUI = function(frame)
 		end
 	end)
 
-	-- Scrollable content area (TipBlock + Lines + Compare tables + Style.List)
+	-- Scrollable content area (TipBlock + Lines + Block containers + Widget hosts + Style.List)
 	local scrollHost = WC.ChildFrame("Frame", panel, true)
 	ui.scrollHost = scrollHost
 	ui.host = WC.ScrollHost(scrollHost)
@@ -280,10 +282,57 @@ ensureUI = function(frame)
 	ui.motion, ui.fades = group, group:Ink()
 	local progress = group:Track({ curve = "carry", value = 1 })
 	ui.progress = progress
+	ui.blockTargets = {}
+	ui.lineBlocks = {}
+	ui.lineSpare = {}
+	ui.widgetHosts = {}
+	ui.widgetHostPool = {}
 	ui.scroller = group:Scroll(ui.scroll, content, function()
 		ui.inset:SetHeight(progress:Blend(ui.fromTop, ui.top))
 	end)
 	ui.scroll:HookScript("OnScrollRangeChanged", function() ui.scroller:RangeChanged() end)
+	local function applyBlockOffsets()
+		local settled = progress:Settled()
+		for _, tr in pairs(ui.blockTargets or {}) do
+			local cy = progress:Blend(tr.fromY, tr.toY)
+			local ch = progress:Blend(tr.fromH, tr.toH)
+			tr.curY, tr.curH = cy, ch
+			if tr.frame and group:CanMove(tr.frame) then
+				tr.frame:ClearAllPoints()
+				tr.frame:SetPoint("TOPLEFT", page, "TOPLEFT", 0, cy)
+			elseif tr.kind == "list" then
+				local dy = cy - tr.toY
+				if dy ~= 0 or tr.shifted then
+					tr.shifted = dy ~= 0
+					for i = tr.firstIdx, tr.lastIdx do
+						local row = ui.list.painted[i]
+						local top = ui.list.tops[i]
+						if row and top and group:CanMove(row) then
+							local ry = top.y + dy
+							row:ClearAllPoints()
+							row:SetPoint("TOPLEFT", page, "TOPLEFT", 0, ry)
+							row:SetPoint("TOPRIGHT", page, "TOPRIGHT", 0, ry)
+						end
+					end
+					for _, lbl in ipairs(tr.labels or {}) do
+						if lbl.frame and lbl.frame:IsShown() and group:CanMove(lbl.frame) then
+							lbl.frame:ClearAllPoints()
+							lbl.frame:SetPoint("TOPLEFT", page, "TOPLEFT", lbl.x, lbl.baseY + dy)
+							lbl.frame:SetPoint("RIGHT", page, "RIGHT", -lbl.tail, 0)
+						end
+					end
+					for _, bx in ipairs(tr.boxes or {}) do
+						if bx.box then
+							bx.box:Set(bx.x, bx.baseY + dy, bx.w, bx.h)
+						end
+					end
+				end
+			end
+			if settled then
+				tr.fromY, tr.curY, tr.fromH, tr.curH = tr.toY, tr.toY, tr.toH, tr.toH
+			end
+		end
+	end
 	-- Replacement rows already have their measured height. While the
 	-- scroll child shrinks, keep the viewport inside that shorter page.
 	local function view()
@@ -291,6 +340,7 @@ ensureUI = function(frame)
 		local at = math.min(y, math.max(0, page:GetHeight() - height))
 		page:SetPoint("TOPLEFT", content, "TOPLEFT", 0, at - y)
 		ui.list:View(at, height)
+		if ui.sizing then applyBlockOffsets() end
 	end
 	group:OnCommit(function()
 		if not ui.sizing and not ui.scroller:NeedsCommit() then return end
@@ -300,12 +350,12 @@ ensureUI = function(frame)
 		content:SetClipsChildren(ui.sizing and ui.fromBody < ui.body)
 		ui.scroller:Commit(progress:Blend(ui.fromBody, ui.body))
 		view()
+		applyBlockOffsets()
 		ui.host:Overflow()
 	end)
 
 	ui.tipBlock = S.TipBlock(page)
 	ui.lines = WC.Lines(page)
-	ui.tableLines = WC.Lines(page)
 	ui.list = S.List(page,
 		function(it) P.OnChoose(it) end,
 		function(it) P.OnOpen(it) end,
@@ -351,7 +401,12 @@ local function setView(nav, key)
 		slotState().view = key
 	end
 	K.chosen = nil
-	if K.ui then K.ui.motion:Reset(); K.ui.list:Reset(); K.ui.scroll:SetVerticalScroll(0) end
+	if K.ui then
+		K.ui.blockTargets = {}
+		K.ui.motion:Reset()
+		K.ui.list:Reset()
+		K.ui.scroll:SetVerticalScroll(0)
+	end
 	draw()
 end
 
@@ -399,16 +454,28 @@ end
 local function layoutRows(page)
 	local built = setmetatable({ items = R.Displays(page.items) }, { __index = page })
 	local rows = built.items
+	local listRanges = {}
 	if page.flow and #page.flow > 0 then
 		rows = {}
-		for _, part in ipairs(page.flow) do
-			if part.lines then rows[#rows + 1] = R.Block { block = part.lines }
-			else
+		for idx, part in ipairs(page.flow) do
+			local bid = part.id or ("flow:" .. idx)
+			if part.lines then
+				rows[#rows + 1] = R.Block { block = part.lines, blockId = bid }
+			elseif part.widget then
+				rows[#rows + 1] = R.Block { panelWidget = part.widget, blockId = bid }
+			elseif part.items then
+				local firstIdx = #rows + 1
 				for i = part.items[1], part.items[2] do rows[#rows + 1] = built.items[i] end
+				if #rows >= firstIdx then
+					listRanges[#listRanges + 1] = { id = bid, firstIdx = firstIdx, lastIdx = #rows }
+				end
 			end
 		end
+	elseif #rows > 0 then
+		listRanges[1] = { id = "_items", firstIdx = 1, lastIdx = #rows }
 	end
 	built.laid = rows
+	built.listRanges = listRanges
 	return built
 end
 
@@ -535,10 +602,185 @@ local function layDock(ui, width, built)
 	return ui.verbs.height + S.PANEL_PAD
 end
 
--- The inset and scroll child change the available scroll distance together.
+-- Registered Widget Host (dev-load safe via K.widgets) -----------------------
+local function releaseWidgetSlot(ui, blockId)
+	local slot = ui and ui.widgetHosts and ui.widgetHosts[blockId]
+	if not slot then return end
+	if slot.created and slot.def then
+		local cleanup = slot.def.release or slot.def.destroy
+		if type(cleanup) == "function" then pcall(cleanup, slot.state, slot.inner) end
+	end
+	if slot.inner then slot.inner:Hide() end
+	if slot.head then slot.head:Hide() end
+	if slot.fallbackLines then slot.fallbackLines:Hide() end
+	if slot.host then slot.host:Hide() end
+	slot.created, slot.state, slot.def, slot.name, slot.inner = nil, nil, nil, nil, nil
+	ui.widgetHosts[blockId] = nil
+	ui.widgetHostPool = ui.widgetHostPool or {}
+	if slot.host then ui.widgetHostPool[#ui.widgetHostPool + 1] = slot end
+end
+
+releaseAllWidgets = function(ui)
+	if not (ui and ui.widgetHosts) then return end
+	local ids = {}
+	for bid in pairs(ui.widgetHosts) do ids[#ids + 1] = bid end
+	for _, bid in ipairs(ids) do releaseWidgetSlot(ui, bid) end
+end
+
+releaseWidgetsByName = function(name)
+	local ui = K.ui
+	if not (ui and ui.widgetHosts) then return end
+	local ids = {}
+	for bid, slot in pairs(ui.widgetHosts) do
+		if slot.name == name then ids[#ids + 1] = bid end
+	end
+	for _, bid in ipairs(ids) do releaseWidgetSlot(ui, bid) end
+end
+
+panelUsesWidget = function(name)
+	local built = K.built
+	if built and built.flow then
+		for _, part in ipairs(built.flow) do
+			if part.widget and part.widget.name == name then return true end
+		end
+	end
+	if K.ui and K.ui.widgetHosts then
+		for _, slot in pairs(K.ui.widgetHosts) do
+			if slot.name == name then return true end
+		end
+	end
+	return false
+end
+
+function P.RegisterWidget(name, def)
+	if type(name) ~= "string" or name == "" then
+		error("WC.Panel.RegisterWidget: name must be a non-empty string", 2)
+	end
+	if type(def) ~= "table" or type(def.create) ~= "function" or type(def.layout) ~= "function" then
+		error("WC.Panel.RegisterWidget: def must provide create and layout functions", 2)
+	end
+	if K.widgets[name] then releaseWidgetsByName(name) end
+	K.widgets[name] = def
+	if P.IsOpen() and panelUsesWidget(name) then draw() end
+end
+
+function P.UnregisterWidget(name)
+	if type(name) ~= "string" or name == "" then return end
+	local used = panelUsesWidget(name)
+	releaseWidgetsByName(name)
+	K.widgets[name] = nil
+	if used and P.IsOpen() then draw() end
+end
+
+local function mountWidget(ui, widget, w, built)
+	local bid = widget.id
+	local name = widget.name
+	local def = type(name) == "string" and K.widgets[name] or nil
+	ui.widgetHosts = ui.widgetHosts or {}
+	local slot = ui.widgetHosts[bid]
+	if not slot then
+		ui.widgetHostPool = ui.widgetHostPool or {}
+		slot = table.remove(ui.widgetHostPool)
+		if not slot then
+			local host = WC.ChildFrame("Frame", ui.page, true)
+			slot = { host = host }
+		end
+		ui.widgetHosts[bid] = slot
+	end
+	local function showFallback(msg, kind)
+		if slot.inner then slot.inner:Hide() end
+		if slot.head then slot.head:Hide() end
+		slot.fallbackLines = slot.fallbackLines or WC.Lines(slot.host)
+		local lines = {}
+		if widget.label and widget.label ~= "" then
+			lines[#lines + 1] = { kind = "head", text = widget.label:upper() }
+		end
+		lines[#lines + 1] = { text = msg, kind = kind }
+		local h = math.max(1, -slot.fallbackLines:Lay(lines, w, 0))
+		slot.host:SetSize(w, h)
+		slot.host:Show()
+		return slot.host, h
+	end
+	if not def then
+		if slot.created then
+			local cleanup = slot.def and (slot.def.release or slot.def.destroy)
+			if type(cleanup) == "function" then pcall(cleanup, slot.state, slot.inner) end
+			if slot.inner then slot.inner:Hide() end
+			slot.created, slot.state, slot.def, slot.name, slot.inner = nil, nil, nil, nil, nil
+		end
+		local msg = (type(widget.fallback) == "string" and widget.fallback ~= "") and widget.fallback
+			or ("Widget unavailable: " .. tostring(name or ""))
+		return showFallback(msg, "dim")
+	end
+	if def.live == true then built.hasLive = true end
+	local ctx = {
+		style = WC.Style,
+		motion = ui.motion,
+		inCombat = WC.InCombat,
+		open = pushAddress,
+		requestLayout = function() draw() end,
+	}
+	if not slot.created or slot.name ~= name or slot.def ~= def then
+		if slot.created and slot.def then
+			local cleanup = slot.def.release or slot.def.destroy
+			if type(cleanup) == "function" then pcall(cleanup, slot.state, slot.inner) end
+		end
+		if slot.inner then slot.inner:Hide() end
+		slot.created, slot.state, slot.def, slot.name = nil, nil, nil, nil
+		slot.inner = WC.ChildFrame("Frame", slot.host, true)
+		slot.inner:SetWidth(w)
+		local ok, state = pcall(def.create, slot.inner, ctx)
+		if not ok then
+			slot.inner:Hide()
+			slot.inner = nil
+			return showFallback("Widget error: " .. name, "bad")
+		end
+		slot.created, slot.state, slot.def, slot.name = true, state, def, name
+	end
+	if slot.fallbackLines then slot.fallbackLines:Hide() end
+	local headH = 0
+	if widget.label and widget.label ~= "" then
+		slot.head = slot.head or WC.Lines(slot.host)
+		headH = math.max(0, -slot.head:Lay({ { kind = "head", text = widget.label:upper() } }, w, 0))
+	elseif slot.head then
+		slot.head:Hide()
+	end
+	slot.inner:ClearAllPoints()
+	slot.inner:SetPoint("TOPLEFT", slot.host, "TOPLEFT", 0, -headH)
+	slot.inner:SetWidth(w)
+	local ok, wh = pcall(def.layout, slot.state, widget.data, w, ctx)
+	if not ok or type(wh) ~= "number" or wh < 0 or wh ~= wh then
+		slot.inner:Hide()
+		return showFallback("Widget error: " .. name, "bad")
+	end
+	slot.inner:SetHeight(math.max(1, wh))
+	slot.inner:Show()
+	local totalH = math.max(1, headH + wh)
+	slot.host:SetSize(w, totalH)
+	slot.host:Show()
+	return slot.host, totalH
+end
+
+local function acquireLineBlock(ui, blockId)
+	ui.lineBlocks = ui.lineBlocks or {}
+	ui.lineSpare = ui.lineSpare or {}
+	local view = ui.lineBlocks[blockId]
+	if not view then
+		view = table.remove(ui.lineSpare)
+		if not view then
+			local host = WC.ChildFrame("Frame", ui.page, true)
+			view = WC.Lines(host)
+			view.host = host
+		end
+		ui.lineBlocks[blockId] = view
+	end
+	return view
+end
+
+-- The inset, scroll child, and keyed block offsets share one clock.
 local function fit(ui, top, body, publication)
 	local page, sc, progress = K.built, ui.scroller, ui.progress
-	local same = ui.top == top and ui.body == body
+	local same = ui.top == top and ui.body == body and not ui.blocksMoved
 	local moving = not progress:Settled()
 	local live = activeRecord() and activeRecord().live
 	local preserve = same and moving and (live or not page.map and #page.items == 0)
@@ -548,7 +790,14 @@ local function fit(ui, top, body, publication)
 		ui.top, ui.body = top, body
 		ui.fromTop, ui.fromBody = ui.inset:GetHeight(), ui.content:GetHeight()
 		if animate and publication.first then ui.fromTop, ui.fromBody = publication.titleBottom, 1 end
-		progress:Restart(top + body - ui.fromTop - ui.fromBody, instant)
+		local travel = top + body - ui.fromTop - ui.fromBody
+		if travel == 0 and ui.blocksMoved then
+			for _, tr in pairs(ui.blockTargets or {}) do
+				local d = tr.toY - tr.fromY
+				if math.abs(d) > math.abs(travel) then travel = d end
+			end
+		end
+		progress:Restart(travel, instant)
 	elseif instant then
 		progress:Jump(1)
 	end
@@ -586,6 +835,7 @@ draw = function(publication)
 	else
 		-- When Chat (or world) has focus in controller mode: no row lit in panel.
 		chosenAt = nil
+		if K.chosen and not ui.list:Find(items, K.chosen) then K.chosen = nil end
 	end
 
 	-- the row read for: the chosen one, and with the mouse the one under the pointer (an errand reads its
@@ -733,8 +983,32 @@ draw = function(publication)
 			ui.tipBlock:Hide()
 		end
 
-		-- a page in the answer's order (built.flow) has its lines and tables in rooms among its rows;
-		-- another (a Compendium page's) its lines, then its tables, then its rows
+		local prevTargets = ui.blockTargets or {}
+		local nextTargets, blocksMoved = {}, false
+		local function bindTarget(id, target)
+			local prev = prevTargets[id]
+			if prev and prev.toY == target.toY and prev.toH == target.toH then
+				target.fromY = prev.fromY
+				target.fromH = prev.fromH
+				target.curY = prev.curY or target.toY
+				target.curH = prev.curH or target.toH
+			elseif prev then
+				target.fromY = prev.curY or prev.toY
+				target.fromH = prev.curH or prev.toH
+				target.curY = target.fromY
+				target.curH = target.fromH
+				if target.fromY ~= target.toY then blocksMoved = true end
+			else
+				target.fromY = target.toY
+				target.fromH = target.toH
+				target.curY = target.toY
+				target.curH = target.toH
+			end
+			nextTargets[id] = target
+		end
+
+		-- a page in the answer's order (built.flow) has its lines, tables, and widgets in keyed rooms
+		-- among its rows; another (a Compendium page's) its lines, then its tables, then its rows
 		local flowed = built.flow and #built.flow > 0
 		if not flowed and built.lines and #built.lines > 0 then
 			cy = ui.lines:Lay(built.lines, w, cy) - 6
@@ -742,32 +1016,148 @@ draw = function(publication)
 			ui.lines:Hide()
 		end
 
+		local usedLineBlocks, usedWidgets = {}, {}
+		ui.tables = {}
 		local tables = not flowed and built.tableLines or {}
-		ui.tables = ui.tables or { ui.tableLines }
 		for i, rows in ipairs(tables) do
-			ui.tables[i] = ui.tables[i] or WC.Lines(ui.page)
-			cy = ui.tables[i]:Lay(rows, w, cy) - 6
+			local bid = "_tbl:" .. i
+			local view = acquireLineBlock(ui, bid)
+			usedLineBlocks[bid] = true
+			ui.tables[#ui.tables + 1] = view
+			local bh = math.max(1, -view:Lay(rows, w, 0))
+			view.host:SetSize(w, bh)
+			view.host:Show()
+			bindTarget(bid, { kind = "lines", frame = view.host, toY = cy, toH = bh })
+			cy = cy - bh - 6
 		end
-		-- each room's lines measured at this width, then laid where the list put the room
+
+		-- Measure each flowed lines/widget block at this width into its own host frame, then lay
+		-- where the list puts the room so OnCommit can glide every block smoothly on ui.progress.
 		local rooms = {}
 		for i, it in ipairs(items) do
 			if it.block then
-				local n = #rooms + 1
-				ui.tables[n] = ui.tables[n] or WC.Lines(ui.page)
-				items[i] = R.Block { block = it.block, room = 6 - ui.tables[n]:Lay(it.block, w, 0) }
-				rooms[n] = i
+				local bid = it.blockId or ("_room:" .. i)
+				local view = acquireLineBlock(ui, bid)
+				usedLineBlocks[bid] = true
+				ui.tables[#ui.tables + 1] = view
+				local bh = math.max(1, -view:Lay(it.block, w, 0))
+				view.host:SetSize(w, bh)
+				view.host:Show()
+				items[i] = R.Block { block = it.block, blockId = bid, room = bh + 6 }
+				rooms[#rooms + 1] = { index = i, id = bid, kind = "lines", frame = view.host, h = bh }
+			elseif it.panelWidget then
+				local bid = it.blockId or it.panelWidget.id or ("_widget:" .. i)
+				usedWidgets[bid] = true
+				local host, bh = mountWidget(ui, it.panelWidget, w, built)
+				items[i] = R.Block { panelWidget = it.panelWidget, blockId = bid, room = bh + 6 }
+				rooms[#rooms + 1] = { index = i, id = bid, kind = "widget", frame = host, h = bh }
 			end
 		end
-		for i = math.max(#tables, #rooms) + 1, #ui.tables do ui.tables[i]:Hide() end
+
+		-- Retire unused line blocks and widget hosts cleanly
+		local dropLines = {}
+		for bid in pairs(ui.lineBlocks or {}) do
+			if not usedLineBlocks[bid] then dropLines[#dropLines + 1] = bid end
+		end
+		for _, bid in ipairs(dropLines) do
+			local view = ui.lineBlocks[bid]
+			view:Hide()
+			view.host:Hide()
+			ui.lineBlocks[bid] = nil
+			ui.lineSpare[#ui.lineSpare + 1] = view
+		end
+		local dropWidgets = {}
+		for bid in pairs(ui.widgetHosts or {}) do
+			if not usedWidgets[bid] then dropWidgets[#dropWidgets + 1] = bid end
+		end
+		for _, bid in ipairs(dropWidgets) do releaseWidgetSlot(ui, bid) end
 
 		if #items > 0 then
 			ui.list:Lay(items, cy, 0, nil, false, fillRow, chevrons)
 			ui.list:Through()
 			cy = ui.list.y
-			for n, i in ipairs(rooms) do ui.tables[n]:Lay(items[i].block, w, ui.list.tops[i].y) end
+			for _, rm in ipairs(rooms) do
+				local top = ui.list.tops[rm.index]
+				bindTarget(rm.id, { kind = rm.kind, frame = rm.frame, toY = top.y, toH = rm.h })
+			end
+			-- Map painted labels and run boxes to their list block so lower lists slide smoothly too
+			local labelByIndex = {}
+			local tops, laid = ui.list.tops, ui.list.laid or 0
+			local lo, hi = ui.list.lo or 0, ui.list.hi or 0
+			local a, z = 1, laid
+			while a < z do
+				local m = math.floor((a + z) / 2)
+				if -tops[m].y + tops[m].h < lo then a = m + 1 else z = m end
+			end
+			local nl = 0
+			for i = a, laid do
+				local s = tops[i]
+				local lt = ui.list.labelTops[i]
+				if -(lt and lt.y or s.y) > hi then break end
+				if lt then
+					nl = nl + 1
+					local l = ui.list.pool[nl]
+					if l then
+						labelByIndex[i] = {
+							frame = l,
+							x = (ui.list.indent or 0) + 8,
+							baseY = lt.y - (i == 1 and 0 or 20),
+							tail = ui.list.tail or 0,
+						}
+					end
+				end
+			end
+			local visibleBoxes = {}
+			local bIdx = 0
+			for _, run in ipairs(ui.list.runs or {}) do
+				if -run.y <= hi and -run.y + run.h >= lo then
+					bIdx = bIdx + 1
+					local bx = ui.list.boxes and ui.list.boxes[bIdx]
+					if bx then
+						visibleBoxes[#visibleBoxes + 1] = {
+							last = run.last,
+							box = bx,
+							x = ui.list.indent or 0,
+							baseY = run.y,
+							w = ui.list.width,
+							h = run.h,
+						}
+					end
+				end
+			end
+			for _, rng in ipairs(built.listRanges or {}) do
+				local firstTop = ui.list.tops[rng.firstIdx]
+				local lastTop = ui.list.tops[rng.lastIdx]
+				if firstTop and lastTop then
+					local lt = ui.list.labelTops[rng.firstIdx]
+					local toY = lt and lt.y or firstTop.y
+					local toH = toY - (lastTop.y - lastTop.h)
+					local labels, boxes = {}, {}
+					for i = rng.firstIdx, rng.lastIdx do
+						if labelByIndex[i] then labels[#labels + 1] = labelByIndex[i] end
+					end
+					for _, bx in ipairs(visibleBoxes) do
+						if bx.last and bx.last >= rng.firstIdx and bx.last <= rng.lastIdx then
+							boxes[#boxes + 1] = bx
+						end
+					end
+					bindTarget(rng.id, {
+						kind = "list",
+						firstIdx = rng.firstIdx,
+						lastIdx = rng.lastIdx,
+						labels = labels,
+						boxes = boxes,
+						toY = toY,
+						toH = toH,
+					})
+				end
+			end
 		else
 			ui.list:Lay({}, cy, 0, nil, false, fillRow, false)
 		end
+
+		ui.blockTargets = nextTargets
+		ui.blocksMoved = blocksMoved
 		ui.page:SetHeight(math.max(1, -cy + 8))
 		return ui.page:GetHeight()
 	end
@@ -785,7 +1175,11 @@ pushPlace = function(place)
 	top.scroll = K.ui and K.ui.scroll and K.ui.scroll:GetVerticalScroll() or 0
 	nav:Push(place)
 	K.chosen = nil
-	if K.ui then K.ui.list:Reset(); K.ui.scroll:SetVerticalScroll(0) end
+	if K.ui then
+		K.ui.blockTargets = {}
+		K.ui.list:Reset()
+		K.ui.scroll:SetVerticalScroll(0)
+	end
 	draw()
 end
 
@@ -799,7 +1193,10 @@ popPlace = function()
 	if not nav or nav:Depth() <= 1 then return end
 	local back = nav:Pop()
 	K.chosen = back and back.cursor or nil
-	if K.ui and back then K.ui.scroll:SetVerticalScroll(back.scroll or 0) end
+	if K.ui then
+		K.ui.blockTargets = {}
+		if back then K.ui.scroll:SetVerticalScroll(back.scroll or 0) end
+	end
 	draw()
 end
 
@@ -808,7 +1205,10 @@ popTo = function(depth)
 	if not nav then return end
 	local back = nav:PopTo(depth)
 	K.chosen = back and back.cursor or nil
-	if K.ui and back then K.ui.scroll:SetVerticalScroll(back.scroll or 0) end
+	if K.ui then
+		K.ui.blockTargets = {}
+		if back then K.ui.scroll:SetVerticalScroll(back.scroll or 0) end
+	end
 	draw()
 end
 
@@ -826,7 +1226,11 @@ selectHistory = function(idx)
 	st.open = true
 	K.nav = nil
 	K.chosen = nil
-	if K.ui then K.ui.list:Reset(); K.ui.scroll:SetVerticalScroll(0) end
+	if K.ui then
+		K.ui.blockTargets = {}
+		K.ui.list:Reset()
+		K.ui.scroll:SetVerticalScroll(0)
+	end
 	draw()
 end
 
@@ -843,6 +1247,10 @@ closePanel = function(slot)
 		K.nav = nil
 		K.chosen = nil
 		K.hovered = nil
+		if K.ui then
+			K.ui.blockTargets = {}
+			releaseAllWidgets(K.ui)
+		end
 		layout()
 	else
 		WC.Window.PublishSlots(WC.Companion.built())
@@ -1089,27 +1497,136 @@ function P.Navigate(addr, title)
 	pushAddress(addr, title)
 end
 
--- Compare actual painted strings across one publication. Both passes of
--- table measurement and any virtual row reuse are over before we fade.
+-- Compare actual painted strings by semantic key across one publication so
+-- unchanged blocks and rows never blink or re-fade when rows above shift.
 local function panelText(ui, visit)
-	visit(ui.title)
-	ui.chips:EachText(visit)
-	ui.tipBlock:EachText(visit)
-	ui.lines:EachText(visit)
-	for _, block in ipairs(ui.tables or {}) do block:EachText(visit) end
-	for _, label in ipairs(ui.list.pool) do
+	visit(ui.title, "title")
+	local chipIdx = 0
+	local views = K.built and K.built.views
+	ui.chips:EachText(function(fs)
+		chipIdx = chipIdx + 1
+		local v = views and views[chipIdx]
+		local cid = v and (v.id or v.name) or chipIdx
+		visit(fs, "chip:" .. tostring(cid))
+	end)
+	local tipIdx = 0
+	ui.tipBlock:EachText(function(fs)
+		tipIdx = tipIdx + 1
+		visit(fs, "tip:" .. tipIdx)
+	end)
+	local lineIdx = 0
+	ui.lines:EachText(function(fs)
+		lineIdx = lineIdx + 1
+		visit(fs, "lines:" .. lineIdx)
+	end)
+	for bid, block in pairs(ui.lineBlocks or {}) do
+		local slotIdx = 0
+		block:EachText(function(fs)
+			slotIdx = slotIdx + 1
+			visit(fs, "block:" .. tostring(bid) .. ":" .. slotIdx)
+		end)
+	end
+	for bid, slot in pairs(ui.widgetHosts or {}) do
+		if slot.head then
+			local hIdx = 0
+			slot.head:EachText(function(fs)
+				hIdx = hIdx + 1
+				visit(fs, "widget:" .. tostring(bid) .. ":head:" .. hIdx)
+			end)
+		end
+		if slot.fallbackLines then
+			local fIdx = 0
+			slot.fallbackLines:EachText(function(fs)
+				fIdx = fIdx + 1
+				visit(fs, "widget:" .. tostring(bid) .. ":fb:" .. fIdx)
+			end)
+		end
+	end
+	for i, label in ipairs(ui.list.pool) do
 		if label:IsShown() then
-			visit(label.text)
-			visit(label.right)
-			for _, column in ipairs(label.cols or {}) do visit(column) end
+			local lkey = "label:" .. tostring(label.text:GetText() or i)
+			visit(label.text, lkey .. ":text")
+			visit(label.right, lkey .. ":right")
+			for j, column in ipairs(label.cols or {}) do
+				visit(column, lkey .. ":col:" .. j)
+			end
 		end
 	end
 	for _, row in pairs(ui.list.painted) do
-		visit(row.text)
-		visit(row.detail)
-		visit(row.right)
-		for _, cell in ipairs(row.cellFs or {}) do visit(cell) end
+		local rkey = "row:" .. tostring(row.ident)
+		visit(row.text, rkey .. ":text")
+		visit(row.detail, rkey .. ":detail")
+		visit(row.right, rkey .. ":right")
+		if row.stateWords then visit(row.stateWords, rkey .. ":state") end
+		if row.count then visit(row.count, rkey .. ":count") end
+		if row.distance then visit(row.distance, rkey .. ":away") end
+		for j, cell in ipairs(row.cellFs or {}) do
+			visit(cell, rkey .. ":cell:" .. j)
+		end
 	end
+end
+
+local function resolveViewKey(oldSpec, prevKey, newSpec)
+	if not (newSpec and newSpec.views and #newSpec.views > 0) then return nil end
+	local prevId
+	if oldSpec and oldSpec.views and #oldSpec.views > 0 then
+		if type(prevKey) == "string" then
+			prevId = prevKey
+		else
+			local idx = tonumber(prevKey) or 1
+			local v = oldSpec.views[idx]
+			prevId = v and v.id
+		end
+	end
+	if prevId then
+		for i, v in ipairs(newSpec.views) do
+			if v.id == prevId then return i end
+		end
+	end
+	local idx = tonumber(prevKey)
+	if idx and idx >= 1 and idx <= #newSpec.views then return idx end
+	return nil
+end
+
+local function findSubPageInSections(sections, subId)
+	for _, sec in ipairs(sections or {}) do
+		if sec.kind == "list" then
+			for _, e in ipairs(sec.entries or {}) do
+				if type(e.page) == "table" then
+					if e.id == subId then return e.page, e.page.title or e.label end
+					local nested, nt = findSubPage(e.page, subId)
+					if nested then return nested, nt end
+				end
+			end
+		elseif sec.kind == "plan" then
+			for _, st in ipairs(sec.steps or {}) do
+				if type(st.page) == "table" then
+					if st.id == subId then return st.page, st.page.title or st.label end
+					local nested, nt = findSubPage(st.page, subId)
+					if nested then return nested, nt end
+				end
+			end
+		elseif sec.kind == "table" then
+			for _, r in ipairs(sec.rows or {}) do
+				if type(r.page) == "table" then
+					if r.id == subId then return r.page, r.page.title or r.label end
+					local nested, nt = findSubPage(r.page, subId)
+					if nested then return nested, nt end
+				end
+			end
+		end
+	end
+end
+
+findSubPage = function(spec, subId)
+	if type(spec) ~= "table" or not subId then return nil end
+	local found, title = findSubPageInSections(spec.sections, subId)
+	if found then return found, title end
+	for _, v in ipairs(spec.views or {}) do
+		found, title = findSubPageInSections(v.sections, subId)
+		if found then return found, title end
+	end
+	return nil
 end
 
 local function present(slot, keepLive)
@@ -1130,22 +1647,78 @@ local function present(slot, keepLive)
 	local follow = scroll and ui.scroller:AtEnd()
 		and (ui.scroller:Mode() == "bottom" or ui.scroll:GetVerticalScrollRange() > 0)
 	if scroll then
-		panelText(ui, function(fs)
-			if fs:IsShown() then before[fs] = fs:GetText() end
+		panelText(ui, function(fs, key)
+			if fs and fs:IsShown() then before[key] = fs:GetText() end
 		end)
 	elseif ui then
+		ui.blockTargets = {}
 		ui.motion:Reset()
 		ui.list:Reset()
 		ui.scroll:SetVerticalScroll(0)
 	end
 	cancelHold()
-	K.nav, K.chosen, K.hovered, K.built = nil, nil, nil, nil
+	if keep and K.nav then
+		local rootEntry = K.nav:Entry(1)
+		local oldRootSpec = rootEntry.place.spec
+		local newRootSpec = record.spec
+		local newViewKey = resolveViewKey(oldRootSpec, rootEntry.filter or slotState(slot).view, newRootSpec)
+		rootEntry.filter = newViewKey
+		slotState(slot).view = newViewKey
+		rootEntry.place.spec = newRootSpec
+		rootEntry.place.title = (newRootSpec and (newRootSpec.title or newRootSpec.to)) or rootEntry.place.title or "Panel"
+
+		local parentSpec = newRootSpec
+		for i = 2, K.nav:Depth() do
+			local entry = K.nav:Entry(i)
+			local place = entry and entry.place
+			if not place then break end
+			if place.address or place.isHistory then
+				parentSpec = nil
+			elseif place.subId then
+				local subSpec, subTitle = findSubPage(parentSpec, place.subId)
+				if not subSpec and parentSpec ~= newRootSpec then
+					subSpec, subTitle = findSubPage(newRootSpec, place.subId)
+				end
+				if subSpec then
+					entry.filter = resolveViewKey(place.spec, entry.filter, subSpec)
+					place.spec = subSpec
+					if subTitle then place.title = subTitle end
+					parentSpec = subSpec
+				else
+					local back = K.nav:PopTo(i - 1)
+					K.chosen = back and back.cursor or nil
+					if ui then
+						ui.blockTargets = {}
+						if back then ui.scroll:SetVerticalScroll(back.scroll or 0) end
+					end
+					break
+				end
+			else
+				local back = K.nav:PopTo(i - 1)
+				K.chosen = back and back.cursor or nil
+				if ui then
+					ui.blockTargets = {}
+					if back then ui.scroll:SetVerticalScroll(back.scroll or 0) end
+				end
+				break
+			end
+		end
+		K.hovered = nil
+		K.built = nil
+	else
+		if keep then
+			slotState(slot).view = resolveViewKey(prior.spec, slotState(slot).view, record.spec)
+		end
+		K.nav, K.chosen, K.hovered, K.built = nil, nil, nil, nil
+	end
 	if not frame or not frame:IsShown() or frame.currentTab ~= 1 then return WC.Window.PublishSlots(frame) end
 	layout({ first = not scroll, follow = follow, live = record and record.live })
 	ui = K.ui
 	if not ui or not ui.root:IsShown() then return end
-	panelText(ui, function(fs)
-		if fs:IsShown() then ui.fades:Reveal(fs, before[fs], false, fs:GetText()) end
+	panelText(ui, function(fs, key)
+		if fs and fs:IsShown() then
+			ui.fades:Reveal(fs, before[key], false, key .. "\0" .. (fs:GetText() or ""))
+		end
 	end)
 end
 
@@ -1215,6 +1788,7 @@ function P.OnConversation(slot, previous)
 			reading[previous] = record and { record = record, nav = K.nav,
 				chosen = K.chosen, y = ui.scroll:GetVerticalScroll() }
 		end
+		ui.blockTargets = {}
 		ui.motion:Reset()
 		ui.list:Reset()
 	end

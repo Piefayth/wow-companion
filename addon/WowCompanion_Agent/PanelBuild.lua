@@ -502,44 +502,115 @@ local function addCompare(out, sec)
 	out.hasLive = true
 end
 
+-- Shared formatting & step/entry state helpers
+local function numberWords(n)
+	return n == math.floor(n) and S.Count(n) or ("%.1f"):format(n)
+end
+
+local function splitParagraphs(body)
+	local out = {}
+	if type(body) ~= "string" then return out end
+	local s = body:gsub("\r\n", "\n"):gsub("\r", "\n")
+	local cur = {}
+	local function flush()
+		if #cur > 0 then
+			out[#out + 1] = table.concat(cur, "\n")
+			cur = {}
+		end
+	end
+	for line in (s .. "\n"):gmatch("([^\n]*)\n") do
+		local trimmed = line:match("^%s*(.-)%s*$")
+		if trimmed == "" then
+			flush()
+		else
+			cur[#cur + 1] = trimmed
+		end
+	end
+	flush()
+	return out
+end
+
+local PLAN_STATE = {
+	done = { words = "Done", tone = "good", icon = "common-icon-checkmark", tint = S.TONE.good, done = true },
+	running = { words = "Running", tone = "gold", icon = "talents-node-circle-gray", tint = S.GOLD },
+	blocked = { words = "Blocked", tone = "dim", icon = "talents-node-circle-gray" },
+	failed = { words = "Failed", tone = "bad", icon = "common-icon-redx", tint = S.TONE.bad },
+	queued = { words = "Queued", tone = "dim", icon = "talents-node-circle-gray" },
+}
+
+local function formatProgress(progress)
+	if type(progress) ~= "table" then return nil end
+	local n, total = tonumber(progress.n) or 0, tonumber(progress.total) or 0
+	return ("%s/%s"):format(numberWords(n), numberWords(total))
+end
+
 local function addList(out, sec)
 	local first = true
 	for idx, e in ipairs(sec.entries or {}) do
 		local row
+		local keyBase = e.id and ("item:" .. e.id) or nil
 		if e.to then
 			row = addressDoor(e.to, e.label, e.note or e.detail, "list:" .. idx .. ":")
+			if keyBase then row.key = keyBase end
 		elseif e.macro then
 			row = {
 				kind = "command",
-				key = "list:" .. idx .. ":" .. (e.label or e.macro),
+				key = keyBase or ("list:" .. idx .. ":" .. (e.label or e.macro)),
 				name = e.label or "Run",
-				detail = e.note,
+				detail = e.note or e.detail,
 				action = { words = e.label or "Run", macro = e.macro, hold = e.cost and WC.HOLD or nil, cost = e.cost == true },
 			}
 		elseif type(e.page) == "table" then
 			local subTitle = e.page.title or e.label or ("Option " .. idx)
 			row = {
 				kind = "door",
-				key = "list:page:" .. idx .. ":" .. subTitle,
+				key = keyBase or ("list:page:" .. idx .. ":" .. subTitle),
 				name = e.label or subTitle,
 				detail = e.note or e.detail,
-				dest = WC.Row.Place { id = "sub:" .. idx .. ":" .. subTitle, title = subTitle, spec = e.page },
+				dest = WC.Row.Place { id = "sub:" .. (e.id or (idx .. ":" .. subTitle)), subId = e.id, title = subTitle, spec = e.page },
 			}
 		elseif e.map and e.x and e.y then
 			local spot = shallow(e)
 			spot.name = e.label or spotLabel(e) or "A spot on the map"
 			row = {
 				kind = "thing",
-				key = ("list:%d:spot:%d:%.1f:%.1f"):format(idx, e.map, e.x, e.y),
+				key = keyBase or ("list:%d:spot:%d:%.1f:%.1f"):format(idx, e.map, e.x, e.y),
 				name = e.label or spot.name,
-				detail = e.note or spotLabel(spot),
+				detail = e.note or e.detail or spotLabel(spot),
 				right = WC.LiveValue.Distance(spot) or "",
 				icon = "Waypoint-MapPin-Untracked", atlas = true,
 				spot = spot,
 				secondary = WC.Aim.Guide("Panel", spot),
 			}
+		elseif e.text ~= nil or e.label ~= nil then
+			row = {
+				kind = "fact",
+				key = keyBase or ("list:text:" .. idx),
+				name = e.text or e.label or "",
+				detail = e.note or e.detail,
+			}
 		end
 		if row then
+			if e.right ~= nil then row.right = tostring(e.right) end
+			if e.tone ~= nil then row.tone = e.tone end
+			if e.state then
+				local stInfo = PLAN_STATE[e.state]
+				if stInfo then
+					local words = stInfo.words
+					if row.detail and row.detail ~= "" then words = words .. " - " .. row.detail end
+					row.state = {
+						words = words,
+						tone = stInfo.tone,
+						count = e.right ~= nil and tostring(e.right) or nil,
+					}
+					if not row.icon then
+						row.icon, row.atlas, row.iconSize, row.tint = stInfo.icon, true, 14, stInfo.tint
+					end
+					if stInfo.done then row.done = true end
+				elseif type(e.state) == "table" then
+					row.state = shallow(e.state)
+				end
+			end
 			if row.pending then out.waiting = true end
 			if first and sec.label then row.label, first = sec.label:upper(), false end
 			out.items[#out.items + 1] = row
@@ -548,56 +619,216 @@ local function addList(out, sec)
 	out.hasLive = true
 end
 
-local function addPlan(out, sec)
-	local stages, current, selected, nextSpot = {}
-	for i, st in ipairs(sec.steps or {}) do
-		local name,targetAddr = st.label,st.to
-		local spot = st.map and st.x and st.y and shallow(st) or nil
-		if spot then spot.name = name end
-		local macro = not targetAddr and st.macro
-		local own = targetAddr and WC.Pages.Row(targetAddr, "planstep:",st)
-		local done = own and (own.done or own.e and own.e.doneAt~=nil)
-		name = own and own.name or name or targetAddr or ("Step "..i)
-		spot = spot or own and own.spot
-		if own and own.pending then out.waiting = true end
-		if spot and spot.map then
-			if not current or current.map ~= spot.map then
-				current = { map = spot.map, stops = {}, marks={} }
-				stages[#stages + 1] = current
-			end
-			local chosen = not done and not selected
-			if chosen then selected, nextSpot = current, spot end
-			local stop = shallow(spot)
-			stop.n, stop.done, stop.chosen = i, done, chosen
-			stop.key, stop.label = "planstep:" .. i, name
-			if WC.LiveValue.LocationLabel(spot.locationKind) then
-				current.marks[#current.marks+1] = stop
-			else
-				current.stops[#current.stops+1] = stop
+local function buildPlanStep(out, sec, i, st, stages, state)
+	local name, targetAddr = st.label, st.to
+	local spot = st.map and st.x and st.y and shallow(st) or nil
+	if spot then spot.name = name end
+	local macro = not targetAddr and st.macro
+	local subPage = not targetAddr and not macro and type(st.page) == "table" and st.page or nil
+	local own = targetAddr and WC.Pages.Row(targetAddr, "planstep:", st)
+	local stInfo = st.state and PLAN_STATE[st.state]
+	local done = (stInfo and stInfo.done) or (own and (own.done or own.e and own.e.doneAt ~= nil)) or false
+	name = own and own.name or name or (subPage and subPage.title) or targetAddr or ("Step " .. i)
+	spot = spot or own and own.spot
+	if own and own.pending then out.waiting = true end
+	local stepKey = st.id and ("step:" .. st.id) or ("planstep:" .. i)
+	if spot and spot.map then
+		if not state.current or state.current.map ~= spot.map then
+			state.current = { map = spot.map, stops = {}, marks = {} }
+			stages[#stages + 1] = state.current
+		end
+		local chosen = not done and not state.selected
+		if chosen then state.selected, state.nextSpot = state.current, spot end
+		local stop = shallow(spot)
+		stop.n, stop.done, stop.chosen = i, done, chosen
+		stop.key, stop.label = stepKey, name
+		if WC.LiveValue.LocationLabel(spot.locationKind) then
+			state.current.marks[#state.current.marks + 1] = stop
+		else
+			state.current.stops[#state.current.stops + 1] = stop
+		end
+	else
+		state.current = nil
+	end
+	local dest = subPage and WC.Row.Place { id = "sub:" .. (st.id or i), subId = st.id, title = subPage.title or name, spec = subPage }
+		or WC.Row.To(targetAddr)
+	local row = own or {
+		kind = macro and "command" or ((targetAddr or subPage) and "door" or "thing"),
+		name = name,
+		icon = "talents-node-circle-gray",
+		atlas = true,
+		iconSize = 14,
+		dest = dest,
+	}
+	row.key = stepKey
+	row.mapMarkKey = spot and row.key or nil
+	if not row.e then
+		row.detail, row.spot = st.note or row.detail, spot
+		if stInfo then
+			local words = stInfo.words
+			if st.note and st.note ~= "" then words = words .. " - " .. st.note end
+			row.state = { words = words, tone = stInfo.tone }
+			if stInfo.done then row.done = true end
+			if not own or row.icon == "talents-node-circle-gray" then
+				row.icon, row.atlas, row.iconSize, row.tint = stInfo.icon, true, 14, stInfo.tint
 			end
 		else
-			current = nil
+			row.state = row.state or { words = done and "Done" or st.note or "", tone = done and "good" or "normal" }
 		end
-		local row = own or {kind=macro and "command" or (targetAddr and "door" or "thing"),
-			name=name,icon="talents-node-circle-gray",atlas=true,iconSize=14,dest=WC.Row.To(targetAddr)}
-		row.key = "planstep:"..i
-		row.mapMarkKey = spot and row.key or nil
-		if not row.e then
-			row.detail,row.spot = st.note or row.detail,spot
-			row.state = row.state or {words=done and "Done" or st.note or "",tone="normal"}
-			row.state.away = WC.LiveValue.Distance(spot) or ""
-			row.right,row.rightSample = nil,nil
-			row.secondary = WC.Aim.Guide("Panel",spot)
-			if macro then row.action = {words=name,macro=macro,hold=st.cost and WC.HOLD or nil,cost=st.cost==true} end
+		local prog = formatProgress(st.progress)
+		if prog then row.state.count = prog end
+		row.state.away = WC.LiveValue.Distance(spot) or ""
+		row.right, row.rightSample = nil, nil
+		row.secondary = WC.Aim.Guide("Panel", spot)
+		if macro then row.action = { words = name, macro = macro, hold = st.cost and WC.HOLD or nil, cost = st.cost == true } end
+	end
+	if i == 1 then row.label = (sec.label or "PLAN"):upper() end
+	out.items[#out.items + 1] = row
+end
+
+local function addText(out, sec)
+	local paras = splitParagraphs(sec.body)
+	if #paras == 0 then return end
+	if sec.label and sec.label ~= "" then
+		out.lines[#out.lines + 1] = { kind = "head", text = sec.label:upper() }
+	end
+	local kind = toneKind(sec.tone)
+	for _, p in ipairs(paras) do
+		out.lines[#out.lines + 1] = { text = p, kind = kind }
+	end
+end
+
+local function addSummary(out, sec)
+	local items = sec.items or {}
+	if #items == 0 then return end
+	if sec.label and sec.label ~= "" then
+		out.lines[#out.lines + 1] = { kind = "head", text = sec.label:upper() }
+	end
+	local summary = {}
+	for _, it in ipairs(items) do
+		summary[#summary + 1] = {
+			it.label or "",
+			it.value ~= nil and tostring(it.value) or "",
+			id = it.id,
+			sub = it.sub,
+			role = it.role,
+			tone = it.tone,
+			dim = it.tone == "dim" or nil,
+			sample = it.sample,
+		}
+	end
+	out.lines[#out.lines + 1] = { summary = summary }
+end
+
+local function addTable(out, sec)
+	local columns = sec.columns or {}
+	local rows = sec.rows or {}
+	if #columns == 0 and #rows == 0 then return end
+	local interactive = false
+	for _, r in ipairs(rows) do
+		if r.to or type(r.page) == "table" then
+			interactive = true
+			break
 		end
-		if i == 1 then row.label = (sec.label or "PLAN"):upper() end
-		out.items[#out.items + 1] = row
 	end
-	if #stages > 0 and not out.map then
-		out.stages, out.map, out.placeSpot = stages, selected or stages[1], nextSpot
-		if #stages > 1 then out.lines[#out.lines + 1] = { text = "Route stages", value = S.Count(#stages) } end
+	local hasLabels = false
+	for _, r in ipairs(rows) do
+		if r.label and r.label ~= "" then hasLabels = true break end
 	end
-	out.hasLive = true
+	if interactive then
+		local colStart = hasLabels and 1 or 2
+		local titles = {}
+		for j = colStart, #columns do
+			local c = columns[j]
+			local title = c.title or ""
+			titles[#titles + 1] = c.align == "left" and { text = title, left = true } or title
+		end
+		local heading = sec.label and sec.label:upper() or ""
+		for i, r in ipairs(rows) do
+			local firstCell = r.cells and r.cells[1]
+			if firstCell == "" then firstCell = nil end
+			local name = hasLabels and (r.label or "") or (firstCell ~= nil and tostring(firstCell) or S.UNKNOWN)
+			local key = r.id and ("tbl:" .. r.id) or ("tbl:" .. i)
+			local row
+			if r.to then
+				row = addressDoor(r.to, name ~= "" and name or nil, nil, "tbl:" .. i .. ":")
+				row.key = key
+				if name ~= "" then row.name = name end
+			elseif type(r.page) == "table" then
+				local subTitle = r.page.title or (name ~= "" and name) or ("Row " .. i)
+				row = {
+					kind = "door",
+					key = key,
+					name = name ~= "" and name or subTitle,
+					dest = WC.Row.Place { id = "sub:" .. (r.id or ("tbl:" .. i)), subId = r.id, title = subTitle, spec = r.page },
+				}
+			else
+				row = {
+					kind = "fact",
+					key = key,
+					name = name,
+				}
+			end
+			if r.tone then row.tone = r.tone end
+			if i == 1 then
+				row.label = #titles > 0 and { text = heading, cols = titles } or (heading ~= "" and heading or nil)
+			end
+			if #titles > 0 then
+				row.cells, row.parts = {}, {}
+				local words = {}
+				for j = colStart, #columns do
+					local ci = j - colStart + 1
+					local v = r.cells and r.cells[j]
+					if v == "" then v = nil elseif v ~= nil then v = tostring(v) end
+					row.cells[ci] = v
+					local ct = columns[j].title or ""
+					words[ci] = (ct ~= "" and (ct .. " ") or "") .. (v or S.UNKNOWN)
+					row.parts[ci] = { key = v and ("col:" .. j) or nil, words = words[ci] }
+				end
+				row.facts = table.concat(words, ", ")
+				row.right, row.rightSample, row.detail = nil, nil, nil
+			end
+			out.items[#out.items + 1] = row
+		end
+		return
+	end
+	local cols, leadingLeft, hasTitle = {}, not hasLabels, false
+	for j, c in ipairs(columns) do
+		local align = c.align or (j == 1 and not hasLabels and "left" or "right")
+		local side
+		if leadingLeft and align == "left" then
+			side = "left"
+		else
+			leadingLeft = false
+		end
+		local title = c.title or ""
+		if title ~= "" then hasTitle = true end
+		cols[j] = { title = title, align = align, dim = c.dim == true, side = side }
+	end
+	local tbl = { cols = cols, wrap = true, striped = true }
+	if (sec.label and sec.label ~= "") or hasTitle then
+		tbl[#tbl + 1] = { kind = "head", text = sec.label and sec.label:upper() or "", cols = #cols > 0 or nil }
+	end
+	for _, r in ipairs(rows) do
+		local cells = {}
+		local nCols = math.max(#cols, #(r.cells or {}))
+		for j = 1, nCols do
+			local v = r.cells and r.cells[j]
+			if v == "" or v == nil then
+				cells[j] = nil
+			else
+				cells[j] = tostring(v)
+			end
+		end
+		tbl[#tbl + 1] = {
+			id = r.id,
+			text = r.label or "",
+			cells = cells,
+			kind = toneKind(r.tone),
+		}
+	end
+	out.tableLines = out.tableLines or {}
+	out.tableLines[#out.tableLines + 1] = tbl
 end
 
 -- what of an item the account holds: each holder's non-zero places as its own fact row
@@ -755,15 +986,18 @@ local function addActions(out, sec, openInTab)
 end
 
 -- a typed fact's value as the panel says it: the agent gives the number, never the words
-local function numberWords(n)
-	return n == math.floor(n) and S.Count(n) or ("%.1f"):format(n)
-end
 local FACT = {
 	count = function(r) return numberWords(r.n) end,
 	percent = function(r) return (r.n >= 10 and "%.0f%%" or "%.1f%%"):format(r.n) end,
 	money = function(r) return S.Money(r.copper) end,
 	date = function(r) return r.at <= time() and S.Ago(r.at) or date("%b %d %H:%M", r.at) end,
 	none = function() return "None known", "dim" end,
+	text = function(r) return tostring(r.value or ""), toneKind(r.tone) end,
+	ratio = function(r)
+		local n, total = tonumber(r.n) or 0, tonumber(r.total) or 0
+		local progress = r.bar == true and (total > 0 and (n / total) or 0) or nil
+		return numberWords(n) .. " / " .. numberWords(total), toneKind(r.tone), progress
+	end,
 	change = function(r)
 		local say = r.money and S.Money or numberWords
 		local d = r.after - r.before
@@ -804,8 +1038,8 @@ local function addFacts(out, sec)
 		else
 			if not said and heading then out.lines[#out.lines + 1] = { kind = "head", text = heading } end
 			said = true
-			local value, kind = FACT[r.kind](r)
-			out.lines[#out.lines + 1] = { text = r.label, value = value, kind = kind }
+			local value, kind, progress = FACT[r.kind](r)
+			out.lines[#out.lines + 1] = { text = r.label, value = value, kind = kind or toneKind(r.tone), progress = progress }
 		end
 	end
 	if #subjects == 0 then return end
@@ -846,8 +1080,8 @@ end
 local RELOAD = { buttons = { { label = "Reload UI", macro = "/reload" } } }
 
 -- What a section added, in the answer's order (out.flow, Panel's layContent): its lines, its tables,
--- then its rows, each a part { lines = list } or { items = first, last } of out's
-local function flowOf(out, fn, answer)
+-- then its rows, each a keyed part { id = blockId, lines = list } or { id = blockId, items = { first, last } }.
+local function flowOf(out, fn, answer, blockId, keepLabel)
 	local l0, t0, i0 = #out.lines, #(out.tableLines or {}), #out.items
 	fn()
 	-- each thing once among the answer's own sections (the player, 2026-12-11): a door to a thing an
@@ -891,7 +1125,7 @@ local function flowOf(out, fn, answer)
 	for n = l0 + 1, #out.lines do
 		if out.lines[n].kind == "head" then heads[#heads + 1] = n end
 	end
-	local alone = #out.items - i0 == 1 and #(out.tableLines or {}) == t0 and #out.lines - l0 == #heads
+	local alone = not keepLabel and #out.items - i0 == 1 and #(out.tableLines or {}) == t0 and #out.lines - l0 == #heads
 	out.labels = out.labels or {}
 	if not answer then heads = {} end
 	for n = #heads, 1, -1 do
@@ -918,18 +1152,91 @@ local function flowOf(out, fn, answer)
 		if t and t ~= "" then out.labels[t] = true end
 	end
 	local flow = out.flow
-	if #out.lines > l0 then
+	local baseId = blockId or ("flow:" .. (#flow + 1))
+	local hasLines = #out.lines > l0
+	local numTables = #(out.tableLines or {}) - t0
+	if hasLines then
 		local lines = {}
 		for k = l0 + 1, #out.lines do lines[#lines + 1] = out.lines[k] end
-		flow[#flow + 1] = { lines = lines }
+		flow[#flow + 1] = { id = baseId, lines = lines }
 	end
-	for k = t0 + 1, #(out.tableLines or {}) do flow[#flow + 1] = { lines = out.tableLines[k] } end
-	if #out.items > i0 then flow[#flow + 1] = { items = { i0 + 1, #out.items } } end
+	for k = t0 + 1, #(out.tableLines or {}) do
+		local tn = k - t0
+		local tid = (not hasLines and tn == 1) and baseId or (baseId .. ":table:" .. tn)
+		flow[#flow + 1] = { id = tid, lines = out.tableLines[k] }
+	end
+	if #out.items > i0 then
+		local iid = (hasLines or numTables > 0) and (baseId .. ":items") or baseId
+		flow[#flow + 1] = { id = iid, items = { i0 + 1, #out.items } }
+	end
+end
+
+local function addPlan(out, sec, blockId)
+	local steps = sec.steps or {}
+	local hasBody = false
+	for _, st in ipairs(steps) do
+		if type(st.body) == "string" and #splitParagraphs(st.body) > 0 then
+			hasBody = true
+			break
+		end
+	end
+	local stages, state = {}, {}
+	if not hasBody then
+		flowOf(out, function()
+			for i, st in ipairs(steps) do
+				buildPlanStep(out, sec, i, st, stages, state)
+			end
+			if #stages > 0 and not out.map then
+				out.stages, out.map, out.placeSpot = stages, state.selected or stages[1], state.nextSpot
+				if #stages > 1 then out.lines[#out.lines + 1] = { text = "Route stages", value = S.Count(#stages) } end
+			end
+		end, true, blockId)
+		out.hasLive = true
+		return
+	end
+	local keepLabel = #steps > 1 or hasBody
+	local pending = {}
+	local chunk = 0
+	local function flushSteps()
+		if #pending == 0 then return end
+		chunk = chunk + 1
+		local batch = pending
+		pending = {}
+		local cid = chunk == 1 and blockId or (blockId .. ":chunk:" .. chunk)
+		flowOf(out, function()
+			for _, p in ipairs(batch) do
+				buildPlanStep(out, sec, p.i, p.st, stages, state)
+			end
+		end, true, cid, keepLabel)
+	end
+	for i, st in ipairs(steps) do
+		pending[#pending + 1] = { i = i, st = st }
+		local paras = splitParagraphs(st.body)
+		if #paras > 0 then
+			flushSteps()
+			local bodyId = blockId .. ":" .. (st.id or i) .. ":body"
+			flowOf(out, function()
+				for _, p in ipairs(paras) do
+					out.lines[#out.lines + 1] = { text = p, kind = "dim" }
+				end
+			end, true, bodyId)
+		end
+	end
+	flushSteps()
+	if #stages > 0 and not out.map then
+		out.stages, out.map, out.placeSpot = stages, state.selected or stages[1], state.nextSpot
+		if #stages > 1 then
+			flowOf(out, function()
+				out.lines[#out.lines + 1] = { text = "Route stages", value = S.Count(#stages) }
+			end, true, blockId .. ":stages")
+		end
+	end
+	out.hasLive = true
 end
 
 -- The game supplies the number of lines and deltas only once both pieces arrive.
 -- Keep the inspect doors ahead of that variable-height block in the section's flow.
-local function addGearCompare(out, sec)
+local function addGearCompare(out, sec, blockId)
 	local comparisons = {}
 	for i, raw in ipairs(sec.items) do
 		local worn = sec.current and gearPiece(sec.current[i])
@@ -956,7 +1263,7 @@ local function addGearCompare(out, sec)
 		for _, pair in ipairs(comparisons) do
 			for _, g in ipairs(pair) do inspect(g) end
 		end
-	end, true)
+	end, true, (blockId or "gear") .. ":inspect")
 	flowOf(out, function()
 		if sec.label then out.lines[#out.lines + 1] = { kind = "head", text = sec.label:upper() } end
 		local function pair(a, b)
@@ -977,7 +1284,7 @@ local function addGearCompare(out, sec)
 			for i = 1, #comparisons, 2 do pair(comparisons[i][1], comparisons[i + 1] and comparisons[i + 1][1]) end
 		end
 		if sec.weights then addWeights(out, sec.weights, comparisons) end
-	end, true)
+	end, true, blockId)
 	out.hasLive = true
 end
 
@@ -990,33 +1297,43 @@ function PB.Build(spec, viewKey, opts)
 		flow = {},
 		hasLive = false,
 	}
-	if opts.reload then flowOf(out, function() addActions(out, RELOAD) end) end
+	if opts.reload then flowOf(out, function() addActions(out, RELOAD) end, nil, "_reload") end
 	if not spec then return out end
-	-- the answer's lead, said first and above everything that supports it (WC.Lines' lead)
-	if type(spec.lead) == "string" and spec.lead ~= "" then
-		flowOf(out, function() out.lines[#out.lines + 1] = { kind = "lead", text = spec.lead } end)
+
+	local activeView
+	local sections = spec.sections or {}
+	local viewPage
+	if spec.views and #spec.views > 0 then
+		local vi
+		if type(viewKey) == "string" then
+			for i, v in ipairs(spec.views) do
+				if v.id == viewKey then vi = i break end
+			end
+		end
+		vi = vi or tonumber(viewKey) or 1
+		vi = math.max(1, math.min(vi, #spec.views))
+		out.views = {}
+		for i, v in ipairs(spec.views) do
+			out.views[i] = { key = i, id = v.id, name = v.label or ("View " .. i) }
+		end
+		out.viewKey = vi
+		activeView = spec.views[vi]
+		out.viewId = activeView.id
+		viewPage = activeView.to and activeView
+		sections = activeView.sections or {}
+	end
+
+	-- Per-view lead overrides root lead when present; root lead renders when view has no lead.
+	local lead = (activeView and activeView.lead ~= nil) and activeView.lead or spec.lead
+	if type(lead) == "string" and lead ~= "" then
+		flowOf(out, function() out.lines[#out.lines + 1] = { kind = "lead", text = lead } end, nil, "_lead")
 	end
 
 	if spec.to and (not spec.views or #spec.views == 0) and (not spec.sections or #spec.sections == 0) then
-		flowOf(out, function() addPage(out, spec, true, viewKey) end)
+		flowOf(out, function() addPage(out, spec, true, viewKey) end, nil, "_page")
 	else
-		local sections = spec.sections or {}
-		local viewPage
-		if spec.views and #spec.views > 0 then
-			local vi = tonumber(viewKey) or 1
-			vi = math.max(1, math.min(vi, #spec.views))
-			out.views = {}
-			for i, v in ipairs(spec.views) do
-				out.views[i] = { key = i, name = v.label or ("View " .. i) }
-			end
-			out.viewKey = vi
-			local v = spec.views[vi]
-			viewPage = v.to and v
-			sections = v.sections or {}
-		end
-
 		local owned = collectMarketOwned(sections, viewPage)
-		if viewPage then flowOf(out, function() addPage(out, viewPage, true, nil, owned) end) end
+		if viewPage then flowOf(out, function() addPage(out, viewPage, true, nil, owned) end, nil, "_viewpage") end
 		-- whether an earlier section lists the thing at addr (a row of it, a door to its page)
 		local function listed(addr)
 			local p = addr and WC.Pages.Parse(addr)
@@ -1030,6 +1347,7 @@ function PB.Build(spec, viewKey, opts)
 		for i, sec in ipairs(sections) do
 			local first, previousMap = #out.items + 1, out.map
 			local ty = sec.kind
+			local blockId = (type(sec.id) == "string" and sec.id ~= "") and sec.id or ("sec:" .. i)
 			-- each thing once among the answer's sections (R16 hoj-2: the Emperor a row of the compare,
 			-- then his whole page embedded below it, his place said again): a whole page of a thing an
 			-- earlier section lists is refused, that row being already the door to the page; a part of
@@ -1046,15 +1364,34 @@ function PB.Build(spec, viewKey, opts)
 				elseif ty == "chart" then addChart(out, sec, owned)
 				elseif ty == "list" then addList(out, sec)
 				elseif ty == "compare" then addCompare(out, sec)
-				elseif ty == "plan" then addPlan(out, sec)
 				elseif ty == "inventory" then addInventory(out, sec)
 				elseif ty == "live" then addLive(out, sec, owned)
 				elseif ty == "actions" then addActions(out, sec, opts.openInTab)
-				elseif ty == "facts" then addFacts(out, sec) end
+				elseif ty == "facts" then addFacts(out, sec)
+				elseif ty == "text" then addText(out, sec)
+				elseif ty == "summary" then addSummary(out, sec)
+				elseif ty == "table" then addTable(out, sec) end
 			end
-			if ty == "compare" and isGear(sec) then addGearCompare(out, sec)
-			else flowOf(out, addSection, ty ~= "page") end
-			local prefix = i .. "/"
+			if ty == "widget" then
+				out.hasWidgets = true
+				out.flow[#out.flow + 1] = {
+					id = blockId,
+					widget = {
+						id = blockId,
+						label = sec.label,
+						name = sec.name,
+						data = sec.data,
+						fallback = sec.fallback,
+					},
+				}
+			elseif ty == "plan" then
+				addPlan(out, sec, blockId)
+			elseif ty == "compare" and isGear(sec) then
+				addGearCompare(out, sec, blockId)
+			else
+				flowOf(out, addSection, ty ~= "page", blockId)
+			end
+			local prefix = (type(sec.id) == "string" and sec.id ~= "") and (sec.id .. "/") or (i .. "/")
 			-- the section's weight in the panel's hierarchy, on each of its rows (Style.List's weight). The
 			-- lead weight is one place in a panel: the first section that asks it and has rows; a later one
 			-- asking it is drawn ordinary (R16 brd: every list weighted lead, so nothing stood out)
