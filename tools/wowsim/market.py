@@ -200,7 +200,7 @@ local by, guid = nil, "copy1"
 PLAYERS = true
 local m = WC.PostModel.New({
 	players = function() return PLAYERS end,
-	trade = TRADE,
+	trade = type(TRADE) == "table" and TRADE or nil,
 	ah = ah, status = STATUS,
 	open = function() return house end,
 	busy = function() return busy end,
@@ -674,7 +674,7 @@ function ANSWER_ITEM(id)
 	itemReplies[id] = nil
 	for _, done in ipairs(replies) do done() end
 end
-LOOK, PENDING, MAILOPEN = nil, nil, false
+LOOK, LOOKING, FAILED, PENDING, MAILOPEN = nil, nil, nil, nil, false
 WC.Mail = {
 	Letters = function() return { { sender = "Bank Alt", subject = "Supplies" }, { sender = "Auction House", subject = "Auction sold" } }, 0 end,
 	Open = function() return MAILOPEN end,
@@ -994,6 +994,7 @@ MAILOPEN = true
 WC.Mail.CanCollect = function() return true end
 WC.Mail.CanCompose = function() return true end
 WC.Mail.House = function() end
+COLLECTED = nil
 WC.Mail.Collect = function(pick)
 	assert(WC.Pressing() and pick == WC.Mail.House)
 	COLLECTED = (COLLECTED or 0) + 1

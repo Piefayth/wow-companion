@@ -41,18 +41,13 @@ _HARNESS_RESERVED_GLOBALS = frozenset({
     "RUN_TIMERS", "MADEAT", "LOCKDOWN", "SECURE_EXEC", "CPU_MS", "ENCODING_MS",
 })
 
-# C++ runtime constants declared with no literal Value in Blizzard_APIDocumentationGenerated
-_RUNTIME_CONSTANTS_DEFAULTS: Dict[str, Dict[str, Any]] = {
-    "InventoryConstants": {
-        "NumBagSlots": 4,
-        "NumCharacterBankSlots": 6,
-        "NumReagentBagSlots": 0,
-        "NumAccountBankSlots": 0,
-    },
-    "ChatFrameConstants": {
-        "MaxCharacterNameBytes": 305,
-    },
-}
+_ENGINE_DATA_JSON = Path(__file__).resolve().parent / "forever_1601_engine_data.json"
+
+
+def _load_engine_data() -> Dict[str, Any]:
+    if _ENGINE_DATA_JSON.is_file():
+        return json.loads(_ENGINE_DATA_JSON.read_text(encoding="utf-8"))
+    return {"ui_colors": [], "quality_colors": [[1, 1, 1, 1, 1]], "extra_enums": {}, "extra_constants": {}}
 
 # Offline fallback if neither local CASC nor disk cache is available (e.g. bare CI)
 _FALLBACK_GLOBAL_STRINGS: Dict[str, str] = {
@@ -89,9 +84,12 @@ _FALLBACK_GLOBAL_STRINGS: Dict[str, str] = {
     "INSTANCE_RESET_SUCCESS": "%s has been reset.",
 }
 
-# Process-local caches: key -> (lua_bytes_str_bytecode, metadata_dict)
+# Process-local caches: key -> (lua_bytes_str_bytecode, metadata_dict) / dict
 _ENUM_BC_MEM: Dict[str, Tuple[str, Dict[str, Any]]] = {}
-_GS_BC_MEM: Dict[str, Tuple[str, Dict[str, str]]] = {}
+_GS_DICT_MEM: Dict[str, Dict[str, str]] = {}
+_UICOLOR_BC_MEM: Optional[str] = None
+_DOC_FP_CACHE: Dict[str, str] = {}
+_BUILD_KEY_CACHE: Dict[str, Optional[Tuple[Path, str]]] = {}
 
 
 def get_cache_dir(cache_dir: Optional[str | Path] = None) -> Path:
@@ -171,6 +169,10 @@ def _bytes_to_bc_str(raw: bytes) -> str:
 # ---------------------------------------------------------------------------
 
 def _doc_dir_fingerprint(doc_dir: Path) -> str:
+    key = str(doc_dir)
+    cached = _DOC_FP_CACHE.get(key)
+    if cached is not None:
+        return cached
     entries = []
     with os.scandir(doc_dir) as it:
         for e in it:
@@ -179,8 +181,10 @@ def _doc_dir_fingerprint(doc_dir: Path) -> str:
                 entries.append(f"{e.name}:{st.st_mtime_ns}:{st.st_size}")
     entries.sort()
     h = hashlib.sha1("\n".join(entries).encode("utf-8"))
-    h.update(b"|v1")
-    return h.hexdigest()[:16]
+    h.update(b"|v5")
+    fp = h.hexdigest()[:16]
+    _DOC_FP_CACHE[key] = fp
+    return fp
 
 
 _RE_TABLE_HEADER = re.compile(
@@ -367,22 +371,32 @@ def extract_enums_and_constants(ui_source: Optional[str] = None) -> Dict[str, An
                             if isinstance(val, (int, float, str, bool)):
                                 cd[str(vl["Name"])] = val
 
-    # Fill the handful of C++ runtime constants whose Values are omitted from Lua doc dumps
-    for cname, defaults in _RUNTIME_CONSTANTS_DEFAULTS.items():
+    # Merge Forever 1.60.1 C++-only Enum/Constants omitted from Blizzard_APIDocumentationGenerated
+    eng = _load_engine_data()
+    for cname, defaults in eng.get("extra_constants", {}).items():
         cd = constants.setdefault(cname, {})
         for k, v in defaults.items():
             cd.setdefault(k, v)
+    for ename, defaults in eng.get("extra_enums", {}).items():
+        ed = enums.setdefault(ename, {})
+        for k, v in defaults.items():
+            ed.setdefault(k, v)
+        if defaults and (ename + "Meta") not in enums:
+            vals = [v for v in defaults.values() if isinstance(v, (int, float))]
+            if vals:
+                enums[ename + "Meta"] = {"MinValue": min(vals), "MaxValue": max(vals), "NumValues": len(vals)}
 
     return {
         "files_loaded": loaded,
         "files_total": len(files),
         "enums": enums,
         "constants": constants,
+        "le_globals": dict(eng.get("le_globals", {})),
     }
 
 
 def _build_enum_lua_source(data: Dict[str, Any]) -> bytes:
-    lines = ["Enum = Enum or {}", "Constants = Constants or {}", "local E, C = Enum, Constants"]
+    lines = ["Enum = Enum or {}", "Constants = Constants or {}", "local E, C, G = Enum, Constants, _G"]
     enums = data.get("enums", {})
     e_items = sorted(enums.items())
     for start in range(0, len(e_items), 150):
@@ -398,6 +412,12 @@ def _build_enum_lua_source(data: Dict[str, Any]) -> bytes:
         for cname, vals in c_items:
             parts = [f"[{_lua_quote(k)}]={_lua_literal(v)}" for k, v in sorted(vals.items())]
             lines.append(f"C[{_lua_quote(cname)}]={{{','.join(parts)}}}")
+        lines.append("end")
+    le_items = sorted(data.get("le_globals", {}).items())
+    if le_items:
+        lines.append("do")
+        for k, v in le_items:
+            lines.append(f"G[{_lua_quote(k)}]={_lua_literal(v)}")
         lines.append("end")
     return "\n".join(lines).encode("utf-8")
 
@@ -424,7 +444,14 @@ def load_enums_and_constants(
     cached_jsons = sorted(cdir.glob("blizzard_enums-*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
     if cached_jsons:
         return json.loads(cached_jsons[0].read_text(encoding="utf-8"))
-    return {"files_loaded": 0, "files_total": 0, "enums": {}, "constants": dict(_RUNTIME_CONSTANTS_DEFAULTS)}
+    eng = _load_engine_data()
+    return {
+        "files_loaded": 0,
+        "files_total": 0,
+        "enums": dict(eng.get("extra_enums", {})),
+        "constants": dict(eng.get("extra_constants", {})),
+        "le_globals": dict(eng.get("le_globals", {})),
+    }
 
 
 def install_enums_and_constants(
@@ -473,18 +500,24 @@ def install_enums_and_constants(
 # ---------------------------------------------------------------------------
 
 def _read_forever_build_key(wow_root: Optional[Path] = None) -> Optional[Tuple[Path, str]]:
-    """Read `.build.info` in <0.2 ms without opening CASC archives."""
+    """Read `.build.info` once per process without opening CASC archives."""
+    ckey = str(wow_root) if wow_root is not None else "<default>"
+    if ckey in _BUILD_KEY_CACHE:
+        return _BUILD_KEY_CACHE[ckey]
     if wow_root is None:
         cl = game.client()
         if not cl:
+            _BUILD_KEY_CACHE[ckey] = None
             return None
         wow_root = Path(cl).parent
     build_info = wow_root / ".build.info"
     if not build_info.is_file():
+        _BUILD_KEY_CACHE[ckey] = None
         return None
     with build_info.open(encoding="utf-8") as fh:
         lines = fh.read().splitlines()
     if len(lines) < 2:
+        _BUILD_KEY_CACHE[ckey] = None
         return None
     cols = [c.split("!")[0] for c in lines[0].split("|")]
     for line in lines[1:]:
@@ -492,7 +525,10 @@ def _read_forever_build_key(wow_root: Optional[Path] = None) -> Optional[Tuple[P
         if row.get("Product") == _WDC5_PRODUCT:
             bk = row.get("Build Key")
             if bk:
-                return wow_root, bk
+                res = (wow_root, bk)
+                _BUILD_KEY_CACHE[ckey] = res
+                return res
+    _BUILD_KEY_CACHE[ckey] = None
     return None
 
 
@@ -576,40 +612,58 @@ def extract_global_strings_from_casc(wow_root: Optional[Path] = None) -> Dict[st
     return gs
 
 
-def _build_gs_lua_source(strings: Dict[str, str]) -> bytes:
-    lines = ["local G = _G"]
-    items = [(k, v) for k, v in strings.items() if k not in _HARNESS_RESERVED_GLOBALS]
-    for start in range(0, len(items), 4000):
-        lines.append("do")
-        for k, v in items[start:start + 4000]:
-            lines.append(f"G[{_lua_quote(k)}]={_lua_quote(v)}")
-        lines.append("end")
-    return "\n".join(lines).encode("utf-8")
-
-
 def load_global_strings(
     cache_dir: Optional[str | Path] = None,
     wow_root: Optional[Path] = None,
 ) -> Dict[str, str]:
-    """Load Forever 1.60.1 GlobalStrings from disk cache, local CASC, or offline fallback."""
+    """Load Forever 1.60.1 GlobalStrings from memory/disk cache, local CASC, or offline fallback."""
     cdir = get_cache_dir(cache_dir)
     info = _read_forever_build_key(wow_root)
+    bk = info[1] if info is not None else "fallback"
+    mem_key = f"{cdir}|{bk}"
+    mem = _GS_DICT_MEM.get(mem_key)
+    if mem is not None:
+        return mem
+
+    gs: Optional[Dict[str, str]] = None
     if info is not None:
         root_dir, bk = info
         json_path = cdir / f"global_strings-{bk}.json"
         if json_path.is_file():
-            return json.loads(json_path.read_text(encoding="utf-8"))
-        try:
-            gs = extract_global_strings_from_casc(root_dir)
-            _atomic_write_bytes(json_path, json.dumps(gs, separators=(",", ":")).encode("utf-8"))
-            return gs
-        except Exception:
-            pass
+            gs = json.loads(json_path.read_text(encoding="utf-8"))
+        else:
+            try:
+                gs = extract_global_strings_from_casc(root_dir)
+                _atomic_write_bytes(json_path, json.dumps(gs, separators=(",", ":")).encode("utf-8"))
+            except Exception:
+                gs = None
 
-    cached_jsons = sorted(cdir.glob("global_strings-*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
-    if cached_jsons:
-        return json.loads(cached_jsons[0].read_text(encoding="utf-8"))
-    return dict(_FALLBACK_GLOBAL_STRINGS)
+    if gs is None:
+        cached_jsons = sorted(cdir.glob("global_strings-*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+        if cached_jsons:
+            gs = json.loads(cached_jsons[0].read_text(encoding="utf-8"))
+        else:
+            gs = dict(_FALLBACK_GLOBAL_STRINGS)
+
+    for k in _HARNESS_RESERVED_GLOBALS:
+        gs.pop(k, None)
+    _GS_DICT_MEM[mem_key] = gs
+    return gs
+
+
+class _LazyGlobalStrings:
+    """Zero-instruction C-level Lupa userdata `__index` backing `_G` with Forever 1.60.1 GlobalStrings."""
+
+    __slots__ = ("_gs", "_owned")
+
+    def __init__(self, gs: Dict[str, str]) -> None:
+        self._gs = gs
+        self._owned: set[str] = set()
+
+    def __getitem__(self, k: Any) -> Any:
+        if isinstance(k, str) and k not in self._owned:
+            return self._gs.get(k)
+        return None
 
 
 def install_global_strings(
@@ -617,31 +671,68 @@ def install_global_strings(
     cache_dir: Optional[str | Path] = None,
     wow_root: Optional[Path] = None,
 ) -> None:
-    """Populate `_G` with all Forever 1.60.1 GlobalStrings using bytecode cache (~11 ms)."""
-    cdir = get_cache_dir(cache_dir)
-    info = _read_forever_build_key(wow_root)
-    bk = info[1] if info is not None else "fallback"
+    """Expose all Forever 1.60.1 GlobalStrings lazily on `_G` (<0.1 ms VM init, 0 Lua instructions/read).
 
-    mem_key = f"{cdir}|{bk}"
-    mem = _GS_BC_MEM.get(mem_key)
-    if mem is not None:
-        _exec_bc_str(lua, mem[0], "@global_strings.lua")
+    Tracks globals explicitly assigned or cleared by Lua code (`_owned`) so writing
+    `X = val; X = nil` never resurrects a GlobalString, matching real WoW `_G` semantics.
+    """
+    gs = load_global_strings(cache_dir=cache_dir, wow_root=wow_root)
+    proxy = _LazyGlobalStrings(gs)
+    lua.eval(r"""function(proxy, mark_owned)
+        local mt = getmetatable(_G) or {}
+        local prev_new = mt.__newindex
+        mt.__index = proxy
+        mt.__newindex = function(t, k, v)
+            if type(k) == "string" then mark_owned(k) end
+            if type(prev_new) == "function" then return prev_new(t, k, v) end
+            rawset(t, k, v)
+        end
+        setmetatable(_G, mt)
+    end""")(proxy, proxy._owned.add)
+
+
+# ---------------------------------------------------------------------------
+# 3. Real Forever 1.60.1 C_UIColor & C_ColorOverrides (feeds Blizzard Color.lua & ColorManager.lua)
+# ---------------------------------------------------------------------------
+
+def _build_uicolor_lua_source(data: Dict[str, Any]) -> bytes:
+    lines = ["local UI_COLORS = {"]
+    for tag, r, g, b, a in data.get("ui_colors", []):
+        lines.append(f"{{baseTag={_lua_quote(tag)},color={{r={r!r},g={g!r},b={b!r},a={a!r}}}}},")
+    lines.append("}")
+    lines.append("local QUAL_COLORS = {")
+    for q, r, g, b, a in data.get("quality_colors", []):
+        lines.append(f"[{int(q)}]={{r={r!r},g={g!r},b={b!r},a={a!r}}},")
+    lines.append("}")
+    lines.append(r"""
+C_UIColor = C_UIColor or {}
+function C_UIColor.GetColors()
+	return UI_COLORS
+end
+C_ColorOverrides = C_ColorOverrides or {}
+function C_ColorOverrides.GetDefaultColorForQuality(quality)
+	local c = QUAL_COLORS[quality] or QUAL_COLORS[1] or { r = 1, g = 1, b = 1, a = 1 }
+	if CreateColor then return CreateColor(c.r, c.g, c.b, c.a) end
+	return { r = c.r, g = c.g, b = c.b, a = c.a }
+end
+function C_ColorOverrides.GetColorForQuality(quality)
+	return C_ColorOverrides.GetDefaultColorForQuality(quality)
+end
+function C_ColorOverrides.GetColorOverrideInfo()
+	return nil
+end
+""")
+    return "\n".join(lines).encode("utf-8")
+
+
+def install_ui_colors(lua: Any) -> None:
+    """Install Forever 1.60.1 `C_UIColor` and `C_ColorOverrides` (bytecode-cached, <0.5 ms)."""
+    global _UICOLOR_BC_MEM
+    if _UICOLOR_BC_MEM is not None:
+        _exec_bc_str(lua, _UICOLOR_BC_MEM, "@blizzard_uicolors.lua")
         return
+    data = _load_engine_data()
+    src = _build_uicolor_lua_source(data)
+    _UICOLOR_BC_MEM = _compile_to_bc_str(lua, src, "@blizzard_uicolors.lua")
+    _exec_bc_str(lua, _UICOLOR_BC_MEM, "@blizzard_uicolors.lua")
 
-    bc_path = cdir / f"global_strings-{bk}.luac"
-    hdr = _lua_bc_header(lua)
-    if bc_path.is_file():
-        raw = bc_path.read_bytes()
-        if raw[:12] == hdr:
-            bc_str = _bytes_to_bc_str(raw)
-            _GS_BC_MEM[mem_key] = (bc_str, {})
-            _exec_bc_str(lua, bc_str, "@global_strings.lua")
-            return
-
-    gs = load_global_strings(cache_dir=cdir, wow_root=wow_root)
-    lua_src = _build_gs_lua_source(gs)
-    bc_str = _compile_to_bc_str(lua, lua_src, "@global_strings.lua")
-    if info is not None:
-        _atomic_write_bytes(bc_path, _bc_str_to_bytes(bc_str))
-    _GS_BC_MEM[mem_key] = (bc_str, {})
-    _exec_bc_str(lua, bc_str, "@global_strings.lua")

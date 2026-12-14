@@ -28,6 +28,7 @@ from wowsim.boot import (  # noqa: E402
     resolve_load_order,
 )
 from wowsim.blizzard_data import install_enums_and_constants, install_global_strings  # noqa: E402
+from wowsim.blizzard_shared import boot_blizzard_shared  # noqa: E402
 from wowsim.framexml import _apply_element_body, apply_template, load_xml_file  # noqa: E402
 from wowsim.world import (  # noqa: E402
     AuctionListing,
@@ -95,6 +96,7 @@ def spawn_base_vm(mouse_mode: bool = False, screen_w: int = 1280, screen_h: int 
     g.UIParent._pw = screen_w
     g.UIParent._ph = screen_h
     _run_sim_base_lua(lua, lua.table())
+    boot_blizzard_shared(lua)
     return lua
 
 
@@ -111,16 +113,7 @@ def load_addon_files(lua: Any, rel_paths: Sequence[str], addon_root: Path = DEFA
 _SIM_BASE_LUA = r"""
 local SIM_PY = ...
 
--- WoW Lua 5.1 engine global math/platform/frame-enumeration functions
-rad = rad or math.rad
-deg = deg or math.deg
-sin = sin or function(d) return math.sin(math.rad(d)) end
-cos = cos or function(d) return math.cos(math.rad(d)) end
-tan = tan or function(d) return math.tan(math.rad(d)) end
-asin = asin or function(x) return math.deg(math.asin(x)) end
-acos = acos or function(x) return math.deg(math.acos(x)) end
-atan = atan or function(x) return math.deg(math.atan(x)) end
-atan2 = atan2 or function(y, x) return math.deg(math.atan2(y, x)) end
+-- WoW Lua 5.1 platform & frame-enumeration C++ engine functions
 IsWindowsClient = IsWindowsClient or function() return true end
 IsMacClient = IsMacClient or function() return false end
 IsLinuxClient = IsLinuxClient or function() return false end
@@ -155,8 +148,7 @@ do
 		return raw_xpcall(function() return fn(unpack(args, 1, n)) end, err)
 	end
 end
--- WoW Lua 5.1 engine extensions: table.wipe and tostringall
-if wipe and not table.wipe then table.wipe = wipe end
+-- WoW Lua 5.1 engine extension: tostringall
 if not tostringall then
 	local function _ts(n, i, a, ...)
 		if i > n then return end
@@ -283,7 +275,6 @@ function GetTimePreciseSec() return GetTime() end
 function debugprofilestop() return CPU_MS() end
 function time(t) if t then return os.time(t) end return GetServerTime() end
 date = os.date
-function issecretvalue() return false end
 function issecurevariable(tbl, key)
 	if SIM_PY and SIM_PY.is_secure_var then
 		return SIM_PY.is_secure_var(tbl, key)
@@ -309,28 +300,13 @@ function IsAltKeyDown() return false end
 function IsKeyDown() return false end
 function IsModifiedClick() return false end
 function issecure() return SECURE_EXEC == true end
-function tContains(tbl, item)
-	if type(tbl) ~= "table" then return false end
-	for _, v in pairs(tbl) do
-		if v == item then return true end
-	end
-	return false
-end
 function UnitClassBase(u)
 	local _, file = UnitClass(u)
 	return file
 end
-GAMEPAD_FACE_BOTTOM = "PAD1"
-GAMEPAD_FACE_RIGHT = "PAD2"
-GAMEPAD_FACE_LEFT = "PAD3"
-GAMEPAD_FACE_TOP = "PAD4"
-NUM_BAG_SLOTS = 4
 NUM_BANKBAGSLOTS = 6
-NUM_TOTAL_EQUIPPED_BAG_SLOTS = 4
-BACKPACK_CONTAINER = 0
 STARTING_BAG_INDEX = 0
 ENDING_BAG_INDEX = 4
-KEYRING_CONTAINER = -2
 function ContainerFrame_GetContainerNumSlots(bag) return C_Container.GetContainerNumSlots(bag) end
 function UnitHasVehicleUI() return false end
 function UnitGetIncomingHeals() return 0 end
@@ -341,20 +317,14 @@ function UnitInRange() return true, true end
 function UnitIsAFK() return false end
 function UnitIsDND() return false end
 function UnitPowerType() return 0, "MANA" end
-function UnitPower() return 100 end
-function UnitPowerMax() return 100 end
 function GetCursorInfo() return end
-function GetMoneyString(copper)
-	copper = math.floor(tonumber(copper) or 0)
-	local g = math.floor(copper / 10000)
-	local s = math.floor((copper % 10000) / 100)
-	local c = copper % 100
-	if g > 0 then return ("%dg %ds %dc"):format(g, s, c) end
-	if s > 0 then return ("%ds %dc"):format(s, c) end
-	return ("%dc"):format(c)
-end
 function UnitThreatSituation() return nil end
-function GetThreatStatusColor() return 1, 1, 1 end
+function GetThreatStatusColor(status)
+	if status == 3 then return 1.0, 0.0, 0.0
+	elseif status == 2 then return 1.0, 0.6, 0.0
+	elseif status == 1 then return 1.0, 1.0, 0.47 end
+	return 0.69, 0.69, 0.69
+end
 function UnitGroupRolesAssigned() return "NONE" end
 function GetRaidTargetIndex() return nil end
 function UnitIsGroupLeader() return false end
@@ -366,24 +336,9 @@ C_IncomingSummon = {
 	HasIncomingSummon = function() return false end,
 	IncomingSummonStatus = function() return 0 end,
 }
-PowerBarColor = {
-	[0] = { r = 0.0, g = 0.0, b = 1.0 },
-	[1] = { r = 1.0, g = 0.0, b = 0.0 },
-	[2] = { r = 1.0, g = 0.5, b = 0.25 },
-	[3] = { r = 1.0, g = 1.0, b = 0.0 },
-	MANA = { r = 0.0, g = 0.0, b = 1.0 },
-	RAGE = { r = 1.0, g = 0.0, b = 0.0 },
-	FOCUS = { r = 1.0, g = 0.5, b = 0.25 },
-	ENERGY = { r = 1.0, g = 1.0, b = 0.0 },
-}
 function IsFlying() return false end
 function IsActiveBattlefieldArena() return false end
 function GetAchievementNumCriteria() return 0 end
-function CreateAndInitFromMixin(mixin, ...)
-	local obj = CreateFromMixins(mixin)
-	if obj.Init then obj:Init(...) end
-	return obj
-end
 function RegisterUnitWatch(frame, asState)
 	if frame then frame._unitWatch = { asState = not not asState } end
 end
@@ -411,103 +366,22 @@ function GetBindingAction() return "" end
 function GetBindingKey() return nil end
 function SetOverrideBindingClick() end
 function ClearOverrideBindings() end
-function GetCVar(k) return SIM_CVARS[k] end
-function SetCVar(k, v) SIM_CVARS[k] = tostring(v) end
-function GetCVarBool(k)
-	local v = SIM_CVARS[k]
-	if v == nil then return nil end
-	return v == "1" or v == "true"
-end
 function PlaySound() return true, 0 end
 function PlaySoundFile() return true, -1 end
 function StopSound() end
-function ReloadUI()
-	if SIM_PY and SIM_PY.check_hw_event then SIM_PY.check_hw_event("ReloadUI") end
-	SIM_RELOAD_REQUESTED = true
-end
+C_UI = {
+	Reload = function()
+		if SIM_PY and SIM_PY.check_hw_event then SIM_PY.check_hw_event("ReloadUI") end
+		SIM_RELOAD_REQUESTED = true
+	end,
+	GetUIParent = function() return UIParent end,
+	DoesAnyDisplayHaveNotch = function() return false end,
+	ShouldUIParentAvoidNotch = function() return false end,
+}
 function BreakUpLargeNumbers(n)
 	local s = tostring(math.floor(tonumber(n) or 0))
 	local rev = s:reverse():gsub("(%d%d%d)", "%1,"):reverse()
 	return (rev:gsub("^,", ""))
-end
-function strsplit(delim, s, pieces)
-	local out, start, count = {}, 1, 0
-	s = tostring(s or "")
-	while true do
-		if pieces and count + 1 >= pieces then out[#out + 1] = s:sub(start) break end
-		local a, b = s:find(delim, start, true)
-		if not a then out[#out + 1] = s:sub(start) break end
-		out[#out + 1] = s:sub(start, a - 1)
-		start = b + 1
-		count = count + 1
-	end
-	return unpack(out)
-end
-function strtrim(s) return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", "")) end
-function strjoin(sep, ...) return table.concat({ ... }, sep) end
-function tContains(t, v) for _, x in pairs(t) do if x == v then return true end end return false end
-function CopyTable(t, shallow, _seen)
-	if type(t) ~= "table" then return t end
-	if shallow then
-		local out = {}
-		for k, v in pairs(t) do out[k] = v end
-		return out
-	end
-	_seen = _seen or {}
-	if _seen[t] then return _seen[t] end
-	local out = {}
-	_seen[t] = out
-	for k, v in pairs(t) do
-		out[k] = type(v) == "table" and CopyTable(v, false, _seen) or v
-	end
-	return out
-end
-function Mixin(o, ...)
-	for i = 1, select("#", ...) do
-		local m = select(i, ...)
-		if type(m) == "table" then for k, v in pairs(m) do o[k] = v end end
-	end
-	return o
-end
-function CreateFromMixins(...) return Mixin({}, ...) end
-function CreateVector2D(x, y)
-	local v = { x = tonumber(x) or 0, y = tonumber(y) or 0 }
-	function v:GetXY() return self.x, self.y end
-	function v:SetXY(nx, ny) self.x, self.y = tonumber(nx) or 0, tonumber(ny) or 0 end
-	function v:ScaleBy(s) self.x, self.y = self.x * s, self.y * s end
-	function v:Add(o) self.x, self.y = self.x + o.x, self.y + o.y end
-	function v:Subtract(o) self.x, self.y = self.x - o.x, self.y - o.y end
-	function v:GetLengthSquared() return self.x * self.x + self.y * self.y end
-	function v:GetLength() return math.sqrt(self.x * self.x + self.y * self.y) end
-	function v:Clone() return CreateVector2D(self.x, self.y) end
-	return v
-end
-ColorMixin = ColorMixin or {}
-function ColorMixin:GetRGB() return self.r, self.g, self.b end
-function ColorMixin:GetRGBA() return self.r, self.g, self.b, self.a or 1 end
-function ColorMixin:GetRGBAsBytes()
-	return math.floor(self.r * 255 + 0.5), math.floor(self.g * 255 + 0.5), math.floor(self.b * 255 + 0.5)
-end
-function ColorMixin:GetRGBAAsBytes()
-	return math.floor(self.r * 255 + 0.5), math.floor(self.g * 255 + 0.5), math.floor(self.b * 255 + 0.5), math.floor((self.a or 1) * 255 + 0.5)
-end
-function ColorMixin:SetRGBA(r, g, b, a) self.r, self.g, self.b, self.a = r, g, b, a or 1 end
-function ColorMixin:SetRGB(r, g, b) self.r, self.g, self.b = r, g, b end
-function ColorMixin:IsEqualTo(other)
-	return other and self.r == other.r and self.g == other.g and self.b == other.b and (self.a or 1) == (other.a or 1)
-end
-function ColorMixin:GenerateHexColor()
-	local r, g, b, a = self:GetRGBAAsBytes()
-	return string.format("%02x%02x%02x%02x", a, r, g, b)
-end
-function ColorMixin:GenerateHexColorMarkup() return "|c" .. self:GenerateHexColor() end
-function ColorMixin:WrapTextInColorCode(t)
-	return ("|cff%02x%02x%02x%s|r"):format(
-		math.floor(self.r * 255 + 0.5), math.floor(self.g * 255 + 0.5), math.floor(self.b * 255 + 0.5), tostring(t or ""))
-end
-ColorMixin.__index = ColorMixin
-function CreateColor(r, g, b, a)
-	return setmetatable({ r = r or 1, g = g or 1, b = b or 1, a = a or 1 }, ColorMixin)
 end
 function hooksecurefunc(a, b, c)
 	if type(a) == "table" then
@@ -571,27 +445,6 @@ SIM_CVARS = {
 	useUiScale = "0",
 }
 
-TOOLTIP_UPDATE_TIME = 0.2
-BACKPACK_CONTAINER = 0
-NUM_BAG_SLOTS = 4
-NUM_TOTAL_EQUIPPED_BAG_SLOTS = 4
-ItemLocation = {
-	CreateFromBagAndSlot = function(self, bag, slot)
-		return {
-			bagID = bag,
-			slotIndex = slot,
-			IsBagAndSlot = function() return true end,
-			GetBagAndSlot = function(loc) return loc.bagID, loc.slotIndex end,
-			IsValid = function() return true end,
-		}
-	end,
-	CreateEmpty = function()
-		return {
-			IsBagAndSlot = function() return false end,
-			IsValid = function() return false end,
-		}
-	end,
-}
 function LoggingCombat(on)
 	if on ~= nil then SIM_COMBAT_LOG = not not on end
 	return SIM_COMBAT_LOG == true
@@ -636,38 +489,6 @@ TooltipDataProcessor = {
 	end,
 }
 
-NORMAL_FONT_COLOR = CreateColor(1.0, 0.82, 0.0, 1)
-HIGHLIGHT_FONT_COLOR = CreateColor(1.0, 1.0, 1.0, 1)
-GRAY_FONT_COLOR = CreateColor(0.5, 0.5, 0.5, 1)
-DISABLED_FONT_COLOR = CreateColor(0.5, 0.5, 0.5, 1)
-GREEN_FONT_COLOR = CreateColor(0.1, 1.0, 0.1, 1)
-RED_FONT_COLOR = CreateColor(1.0, 0.125, 0.125, 1)
-YELLOW_FONT_COLOR = CreateColor(1.0, 1.0, 0.0, 1)
-ITEM_QUALITY_COLORS = {
-	[0] = { r = 0.62, g = 0.62, b = 0.62, hex = "|cff9d9d9d" },
-	[1] = { r = 1.00, g = 1.00, b = 1.00, hex = "|cffffffff" },
-	[2] = { r = 0.12, g = 1.00, b = 0.00, hex = "|cff1eff00" },
-	[3] = { r = 0.00, g = 0.44, b = 0.87, hex = "|cff0070dd" },
-	[4] = { r = 0.64, g = 0.21, b = 0.93, hex = "|cffa335ee" },
-	[5] = { r = 1.00, g = 0.50, b = 0.00, hex = "|cffff8000" },
-}
-RAID_CLASS_COLORS = setmetatable({
-	WARRIOR = { r = 0.78, g = 0.61, b = 0.43, colorStr = "ffc79c6e" },
-	DRUID   = { r = 1.00, g = 0.49, b = 0.04, colorStr = "ffff7d0a" },
-	MAGE    = { r = 0.41, g = 0.80, b = 0.94, colorStr = "ff69ccf0" },
-	PRIEST  = { r = 1.00, g = 1.00, b = 1.00, colorStr = "ffffffff" },
-	ROGUE   = { r = 1.00, g = 0.96, b = 0.41, colorStr = "fffff569" },
-	HUNTER  = { r = 0.67, g = 0.83, b = 0.45, colorStr = "ffabd473" },
-	SHAMAN  = { r = 0.00, g = 0.44, b = 0.87, colorStr = "ff0070de" },
-	WARLOCK = { r = 0.58, g = 0.51, b = 0.79, colorStr = "ff9482c9" },
-	PALADIN = { r = 0.96, g = 0.55, b = 0.73, colorStr = "fff58cba" },
-}, { __index = function() return { r = 1, g = 1, b = 1, colorStr = "ffffffff" } end })
-
-SOUNDKIT = setmetatable({
-	IG_MAINMENU_OPEN = 850, IG_MAINMENU_CLOSE = 851, IG_MAINMENU_OPTION_CHECKBOX_ON = 856,
-	IG_CHARACTER_INFO_TAB = 841, UI_BNET_TOAST = 18019,
-}, { __index = function() return 0 end })
-
 -- C_AddOns (real LoD loader wired into Python WoWSim)
 C_AddOns = {
 	LoadAddOn = function(name)
@@ -702,34 +523,39 @@ C_AddOns = {
 		if SIM_PY and SIM_PY.addon_is_lod then return SIM_PY.addon_is_lod(tostring(name)) end
 		return false
 	end,
+	IsAddOnLoadable = function(name)
+		return C_AddOns.IsAddOnLoaded(name) or (SIM_PY and SIM_PY.has_addon and SIM_PY.has_addon(tostring(name)) == true) or false
+	end,
+	DisableAddOn = function() end,
+	EnableAddOn = function() end,
 }
 LoadAddOn = C_AddOns.LoadAddOn
 IsAddOnLoaded = C_AddOns.IsAddOnLoaded
 GetAddOnMetadata = C_AddOns.GetAddOnMetadata
 GetNumAddOns = C_AddOns.GetNumAddOns
 GetAddOnInfo = C_AddOns.GetAddOnInfo
+DisableAddOn = C_AddOns.DisableAddOn
+EnableAddOn = C_AddOns.EnableAddOn
 
--- Blizzard frame & UI infrastructure
-PixelUtil = {
-	GetPixelToUIUnitFactor = function()
-		local _, ph = GetPhysicalScreenSize()
-		return 768 / (ph and ph > 0 and ph or 768)
-	end,
-	GetNearestPixelSize = function(uiUnitSize, layoutScale, minPixels)
-		local _, ph = GetPhysicalScreenSize()
-		local f = 768 / (ph and ph > 0 and ph or 768)
-		local sc = (layoutScale and layoutScale > 0) and layoutScale or 1
-		local px = math.floor((uiUnitSize * sc) / f + 0.5)
-		if minPixels and px < minPixels then px = minPixels end
-		return px * f / sc
-	end,
-}
-
+-- Blizzard C++ UI/input/audio namespaces (CvarUtil.lua exposes global GetCVar/SetCVar/etc. on top of C_CVar)
 C_CVar = {
-	GetCVar = GetCVar,
-	SetCVar = SetCVar,
-	SetTempCVar = SetCVar,
-	GetCVarBool = GetCVarBool,
+	GetCVar = function(k) return SIM_CVARS[k] end,
+	SetCVar = function(k, v) SIM_CVARS[k] = v ~= nil and tostring(v) or nil; return true end,
+	SetTempCVar = function(k, v) SIM_CVARS[k] = v ~= nil and tostring(v) or nil; return true end,
+	GetCVarBool = function(k)
+		local v = SIM_CVARS[k]
+		if v == nil then return nil end
+		return v == "1" or v == "true"
+	end,
+	GetCVarDefault = function(k) return SIM_CVARS[k] end,
+	GetCVarInfo = function(k)
+		local v = SIM_CVARS[k]
+		return v, v, false, false, false, false, false
+	end,
+	GetCVarBitfield = function() return false end,
+	SetCVarBitfield = function() return true end,
+	RegisterCVar = function(k, v) if SIM_CVARS[k] == nil then SIM_CVARS[k] = v ~= nil and tostring(v) or "" end end,
+	ResetTestCVars = function() end,
 }
 C_Sound = {
 	PlaySound = PlaySound,
@@ -741,7 +567,6 @@ C_InputInterfaceStyle = {
 	GetCurrentStyle = function() return SIM_MOUSE_MODE and 0 or 1 end,
 	GetCurrentInputInterfaceStyle = function() return SIM_MOUSE_MODE and 0 or 1 end,
 }
-InputUtil = { IsGamepadUIEnabled = function() return not SIM_MOUSE_MODE end }
 C_GamePad = {
 	IsEnabled = function() return not SIM_MOUSE_MODE end,
 	GetActiveDeviceID = function() return 1 end,
@@ -887,26 +712,6 @@ DropdownButtonMixin = { Event = { OnUpdate = "OnUpdate" } }
 MinimalSliderWithSteppersMixin = {
 	Event = { OnValueChanged = "OnValueChanged" },
 	Label = { Left = 1, Right = 2, Top = 3, Min = 4, Max = 5 },
-}
-function CreateAnchor(point, rel, relPoint, x, y)
-	return { point = point, rel = rel, relPoint = relPoint, x = x or 0, y = y or 0 }
-end
-EventRegistry = {
-	cbs = {},
-	RegisterCallback = function(s, ev, fn, owner)
-		s.cbs[ev] = s.cbs[ev] or {}
-		s.cbs[ev][#s.cbs[ev] + 1] = { fn = fn, owner = owner }
-	end,
-	UnregisterCallback = function(s, ev, owner)
-		local list = s.cbs[ev]
-		if not list then return end
-		for i = #list, 1, -1 do
-			if list[i].owner == owner then table.remove(list, i) end
-		end
-	end,
-	TriggerEvent = function(s, ev, ...)
-		for _, c in ipairs(s.cbs[ev] or {}) do c.fn(c.owner, ...) end
-	end,
 }
 function CreateSettingsListSectionHeaderInitializer(name, tooltip)
 	return { name = name, tooltip = tooltip, kind = "SectionHeader" }
@@ -1263,6 +1068,7 @@ C_AuctionHouse = {
 	CalculateCommodityDeposit = function() return 100 end,
 	IsThrottledMessageSystemReady = function() return true end,
 	CanCancelAuction = function() return true end,
+	GetCancelCost = function() return 0 end,
 }
 C_CurrencyInfo = {
 	GetCurrencyListSize = function() return 0 end,
@@ -1434,127 +1240,9 @@ do
 	end
 end
 
--- Real Forever 1.60.1 SharedXML math/color/pool/binding/system helpers
-if not Clamp then
-	function Clamp(v, lo, hi)
-		if v > hi then return hi elseif v < lo then return lo end
-		return v
-	end
-end
-if not Saturate then function Saturate(v) return Clamp(v, 0, 1) end end
-if not Lerp then function Lerp(a, b, t) return (1 - t) * a + t * b end end
-if not Round then function Round(v) return v < 0 and math.ceil(v - 0.5) or math.floor(v + 0.5) end end
+-- Forever 1.60.1 C++ engine bindings & system APIs
 CreateFontFamily = CreateFontFamily or function(name, members) return CreateFont(name) end
-BAG_ITEM_QUALITY_COLORS = BAG_ITEM_QUALITY_COLORS or {
-	[0] = CreateColor(0.62, 0.62, 0.62, 1),
-	[1] = CreateColor(1.00, 1.00, 1.00, 1),
-	[2] = CreateColor(0.12, 1.00, 0.00, 1),
-	[3] = CreateColor(0.00, 0.44, 0.87, 1),
-	[4] = CreateColor(0.64, 0.21, 0.93, 1),
-	[5] = CreateColor(1.00, 0.50, 0.00, 1),
-	[6] = CreateColor(0.90, 0.80, 0.50, 1),
-	[7] = CreateColor(0.00, 0.80, 1.00, 1),
-}
-ITEM_QUALITY_COLORS = ITEM_QUALITY_COLORS or {
-	[0] = { r = 0.62, g = 0.62, b = 0.62, hex = "|cff9d9d9d", color = BAG_ITEM_QUALITY_COLORS[0] },
-	[1] = { r = 1.00, g = 1.00, b = 1.00, hex = "|cffffffff", color = BAG_ITEM_QUALITY_COLORS[1] },
-	[2] = { r = 0.12, g = 1.00, b = 0.00, hex = "|cff1eff00", color = BAG_ITEM_QUALITY_COLORS[2] },
-	[3] = { r = 0.00, g = 0.44, b = 0.87, hex = "|cff0070dd", color = BAG_ITEM_QUALITY_COLORS[3] },
-	[4] = { r = 0.64, g = 0.21, b = 0.93, hex = "|cffa335ee", color = BAG_ITEM_QUALITY_COLORS[4] },
-	[5] = { r = 1.00, g = 0.50, b = 0.00, hex = "|cffff8000", color = BAG_ITEM_QUALITY_COLORS[5] },
-	[6] = { r = 0.90, g = 0.80, b = 0.50, hex = "|cffe6cc80", color = BAG_ITEM_QUALITY_COLORS[6] },
-	[7] = { r = 0.00, g = 0.80, b = 1.00, hex = "|cff00ccff", color = BAG_ITEM_QUALITY_COLORS[7] },
-}
-PLAYER_FACTION_COLORS = PLAYER_FACTION_COLORS or {
-	[0] = CreateColor(0.90, 0.05, 0.07, 1),
-	[1] = CreateColor(0.29, 0.33, 0.91, 1),
-}
-if not CreateFramePool then
-	function CreateFramePool(frameType, parent, template, resetterFunc)
-		local pool = { activeObjects = {}, inactiveObjects = {}, numActiveObjects = 0 }
-		function pool:Acquire()
-			local obj = table.remove(self.inactiveObjects)
-			local isNew = false
-			if not obj then
-				obj = CreateFrame(frameType or "Frame", nil, parent, template)
-				isNew = true
-			end
-			self.activeObjects[obj] = true
-			self.numActiveObjects = self.numActiveObjects + 1
-			return obj, isNew
-		end
-		function pool:Release(obj)
-			if self.activeObjects[obj] then
-				self.activeObjects[obj] = nil
-				self.numActiveObjects = math.max(0, self.numActiveObjects - 1)
-				if resetterFunc then resetterFunc(self, obj) else obj:Hide(); obj:ClearAllPoints() end
-				self.inactiveObjects[#self.inactiveObjects + 1] = obj
-			end
-		end
-		function pool:ReleaseAll()
-			local toRelease = {}
-			for obj in pairs(self.activeObjects) do toRelease[#toRelease + 1] = obj end
-			for _, obj in ipairs(toRelease) do self:Release(obj) end
-		end
-		function pool:EnumerateActive() return pairs(self.activeObjects) end
-		function pool:GetNumActive() return self.numActiveObjects end
-		return pool
-	end
-end
-if not CreateTexturePool then
-	function CreateTexturePool(parent, layer, subLevel, template, resetterFunc)
-		local pool = { activeObjects = {}, inactiveObjects = {}, numActiveObjects = 0 }
-		function pool:Acquire()
-			local obj = table.remove(self.inactiveObjects)
-			local isNew = false
-			if not obj then obj = parent:CreateTexture(nil, layer, template, subLevel); isNew = true end
-			self.activeObjects[obj] = true
-			self.numActiveObjects = self.numActiveObjects + 1
-			return obj, isNew
-		end
-		function pool:Release(obj)
-			if self.activeObjects[obj] then
-				self.activeObjects[obj] = nil
-				self.numActiveObjects = math.max(0, self.numActiveObjects - 1)
-				if resetterFunc then resetterFunc(self, obj) else obj:Hide(); obj:ClearAllPoints() end
-				self.inactiveObjects[#self.inactiveObjects + 1] = obj
-			end
-		end
-		function pool:ReleaseAll()
-			for obj in pairs(self.activeObjects) do self:Release(obj) end
-		end
-		function pool:EnumerateActive() return pairs(self.activeObjects) end
-		return pool
-	end
-end
-if not CreateFontStringPool then
-	function CreateFontStringPool(parent, layer, subLevel, template, resetterFunc)
-		local pool = { activeObjects = {}, inactiveObjects = {}, numActiveObjects = 0 }
-		function pool:Acquire()
-			local obj = table.remove(self.inactiveObjects)
-			local isNew = false
-			if not obj then obj = parent:CreateFontString(nil, layer, template, subLevel); isNew = true end
-			self.activeObjects[obj] = true
-			self.numActiveObjects = self.numActiveObjects + 1
-			return obj, isNew
-		end
-		function pool:Release(obj)
-			if self.activeObjects[obj] then
-				self.activeObjects[obj] = nil
-				self.numActiveObjects = math.max(0, self.numActiveObjects - 1)
-				if resetterFunc then resetterFunc(self, obj) else obj:Hide(); obj:ClearAllPoints() end
-				self.inactiveObjects[#self.inactiveObjects + 1] = obj
-			end
-		end
-		function pool:ReleaseAll()
-			for obj in pairs(self.activeObjects) do self:Release(obj) end
-		end
-		function pool:EnumerateActive() return pairs(self.activeObjects) end
-		return pool
-	end
-end
 GetBindingText = GetBindingText or function(key) return tostring(key or "") end
-GetBindingName = GetBindingName or function(cmd) return tostring(cmd or "") end
 SetPortraitTextureFromCreatureDisplayID = SetPortraitTextureFromCreatureDisplayID or function() end
 IsUsingGamepad = IsUsingGamepad or function() return SIM_MOUSE_MODE == false end
 CanAutoSetGamePadCursorControl = CanAutoSetGamePadCursorControl or function() return false end
@@ -1585,79 +1273,10 @@ C_ChallengeMode = C_ChallengeMode or {}
 if not C_ChallengeMode.GetActiveKeystoneInfo then function C_ChallengeMode.GetActiveKeystoneInfo() return 0, {}, false end end
 if not C_ChallengeMode.IsChallengeModeActive then function C_ChallengeMode.IsChallengeModeActive() return false end end
 if not C_ChallengeMode.GetActiveChallengeMapID then function C_ChallengeMode.GetActiveChallengeMapID() return nil end end
-GetCVarBitfield = GetCVarBitfield or function() return false end
-SetCVarBitfield = SetCVarBitfield or function() return true end
-C_CVar = C_CVar or {}
-if not C_CVar.GetCVarInfo then
-	function C_CVar.GetCVarInfo(k)
-		local v = GetCVar and GetCVar(k) or nil
-		return v, v, false, false, false, false, false
-	end
-end
-if not C_CVar.GetCVarBitfield then C_CVar.GetCVarBitfield = GetCVarBitfield end
-if not C_CVar.SetCVarBitfield then C_CVar.SetCVarBitfield = SetCVarBitfield end
-if C_AddOns and not C_AddOns.IsAddOnLoadable then
-	function C_AddOns.IsAddOnLoadable(name)
-		local loaded = C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded(name)
-		return loaded or (SIM_PY and SIM_PY.has_addon and SIM_PY.has_addon(tostring(name)) == true) or false
-	end
-end
-if C_AddOns and not C_AddOns.DisableAddOn then function C_AddOns.DisableAddOn() end end
-if C_AddOns and not C_AddOns.EnableAddOn then function C_AddOns.EnableAddOn() end end
-DisableAddOn = DisableAddOn or (C_AddOns and C_AddOns.DisableAddOn) or function() end
-EnableAddOn = EnableAddOn or (C_AddOns and C_AddOns.EnableAddOn) or function() end
 GetCurrentBindingSet = GetCurrentBindingSet or function() return 1 end
 SaveBindings = SaveBindings or function() end
 GetNumTalentGroups = GetNumTalentGroups or function() return 1 end
 GetActiveTalentGroup = GetActiveTalentGroup or function() return 1 end
-INVSLOT_AMMO = INVSLOT_AMMO or 0
-INVSLOT_HEAD = INVSLOT_HEAD or 1
-INVSLOT_NECK = INVSLOT_NECK or 2
-INVSLOT_SHOULDER = INVSLOT_SHOULDER or 3
-INVSLOT_BODY = INVSLOT_BODY or 4
-INVSLOT_CHEST = INVSLOT_CHEST or 5
-INVSLOT_WAIST = INVSLOT_WAIST or 6
-INVSLOT_LEGS = INVSLOT_LEGS or 7
-INVSLOT_FEET = INVSLOT_FEET or 8
-INVSLOT_WRIST = INVSLOT_WRIST or 9
-INVSLOT_HAND = INVSLOT_HAND or 10
-INVSLOT_FINGER1 = INVSLOT_FINGER1 or 11
-INVSLOT_FINGER2 = INVSLOT_FINGER2 or 12
-INVSLOT_TRINKET1 = INVSLOT_TRINKET1 or 13
-INVSLOT_TRINKET2 = INVSLOT_TRINKET2 or 14
-INVSLOT_BACK = INVSLOT_BACK or 15
-INVSLOT_MAINHAND = INVSLOT_MAINHAND or 16
-INVSLOT_OFFHAND = INVSLOT_OFFHAND or 17
-INVSLOT_RANGED = INVSLOT_RANGED or 18
-INVSLOT_TABARD = INVSLOT_TABARD or 19
-INVSLOT_FIRST_EQUIPPED = INVSLOT_FIRST_EQUIPPED or 1
-INVSLOT_LAST_EQUIPPED = INVSLOT_LAST_EQUIPPED or 19
-FACTION_BAR_COLORS = FACTION_BAR_COLORS or {
-	[1] = { r = 0.8, g = 0.3, b = 0.22 },
-	[2] = { r = 0.8, g = 0.3, b = 0.22 },
-	[3] = { r = 0.75, g = 0.27, b = 0.0 },
-	[4] = { r = 0.9, g = 0.7, b = 0.0 },
-	[5] = { r = 0.0, g = 0.6, b = 0.1 },
-	[6] = { r = 0.0, g = 0.6, b = 0.1 },
-	[7] = { r = 0.0, g = 0.6, b = 0.1 },
-	[8] = { r = 0.0, g = 0.6, b = 0.1 },
-}
-PowerBarColor = PowerBarColor or {
-	MANA = { r = 0.0, g = 0.0, b = 1.0 },
-	RAGE = { r = 1.0, g = 0.0, b = 0.0 },
-	FOCUS = { r = 1.0, g = 0.5, b = 0.25 },
-	ENERGY = { r = 1.0, g = 1.0, b = 0.0 },
-	[0] = { r = 0.0, g = 0.0, b = 1.0 },
-	[1] = { r = 1.0, g = 0.0, b = 0.0 },
-	[2] = { r = 1.0, g = 0.5, b = 0.25 },
-	[3] = { r = 1.0, g = 1.0, b = 0.0 },
-}
-GetThreatStatusColor = GetThreatStatusColor or function(status)
-	if status == 3 then return 1.0, 0.0, 0.0
-	elseif status == 2 then return 1.0, 0.6, 0.0
-	elseif status == 1 then return 1.0, 1.0, 0.47 end
-	return 0.69, 0.69, 0.69
-end
 C_CurveUtil = C_CurveUtil or {}
 if not C_CurveUtil.CreateColorCurve then
 	function C_CurveUtil.CreateColorCurve()
@@ -1719,13 +1338,6 @@ C_PaperDollInfo = C_PaperDollInfo or {
 	GetInspectItemLevel = function() return 0 end,
 	OffhandHasShield = function() return false end,
 }
-C_ClassColor = C_ClassColor or {
-	GetClassColor = function(className)
-		local c = RAID_CLASS_COLORS and RAID_CLASS_COLORS[className]
-		if c then return CreateColor(c.r, c.g, c.b, 1) end
-		return CreateColor(1, 1, 1, 1)
-	end,
-}
 C_PartyInfo = C_PartyInfo or {
 	GetLootMethod = function() return 0, nil, nil end,
 	IsPartyWalkIn = function() return false end,
@@ -1739,16 +1351,6 @@ C_PvP = C_PvP or {
 }
 C_StringUtil = C_StringUtil or {
 	TruncateWhenZero = function(v) return (v == 0 or v == nil) and "" or tostring(v) end,
-}
-AuraUtil = AuraUtil or {
-	ForEachAura = function() end,
-	FindAuraByName = function() return nil end,
-	FindAura = function() return nil end,
-	ShouldSkipAuraUpdate = function() return false end,
-}
-C_ColorUtil = C_ColorUtil or {
-	WrapTextInColor = function(t, c) return c and c.WrapTextInColorCode and c:WrapTextInColorCode(t) or tostring(t or "") end,
-	WrapTextInColorCode = function(t, hex) return "|c" .. tostring(hex or "ffffffff") .. tostring(t or "") .. "|r" end,
 }
 C_EquipmentSet = C_EquipmentSet or {
 	GetEquipmentSetIDs = function() return {} end,
@@ -1764,47 +1366,10 @@ C_PetJournal = C_PetJournal or {
 C_ClubFinder = C_ClubFinder or {
 	IsEnabled = function() return false end,
 }
-ChatFrameUtil = ChatFrameUtil or {
-	ForEachChatWindow = function(cb) if ChatFrame1 and cb then cb(ChatFrame1) end end,
-	GetActiveWindow = function() return ChatFrame1EditBox end,
-	AddMessageEventFilter = function() end,
-	RemoveMessageEventFilter = function() end,
-	GetMessageEventFilters = function() return {} end,
-}
-MapUtil = MapUtil or {
-	GetDisplayableMapForPlayer = function() return C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player") or 1454 end,
-	GetMapParentInfo = function() return nil end,
-}
 if C_Spell and not C_Spell.GetSpellDescription then
 	function C_Spell.GetSpellDescription() return "" end
 end
 MoneyFrame_SetType = MoneyFrame_SetType or function() end
-FrameUtil = FrameUtil or {
-	RegisterFrameForEvents = function(f, evs)
-		if f and evs then for _, e in ipairs(evs) do f:RegisterEvent(e) end end
-	end,
-	UnregisterFrameForEvents = function(f, evs)
-		if f and evs then for _, e in ipairs(evs) do f:UnregisterEvent(e) end end
-	end,
-	RegisterFrameForUnitEvents = function(f, evs, ...)
-		if f and evs then for _, e in ipairs(evs) do f:RegisterUnitEvent(e, ...) end end
-	end,
-}
-CurveConstants = CurveConstants or {
-	ZeroToOne = 0,
-	ScaleTo100 = 1,
-}
-SecondsFormatter = SecondsFormatter or {
-	Abbreviation = { None = 0, Truncate = 1, OneLetter = 2 },
-	Interval = { Seconds = 1, Minutes = 2, Hours = 3, Days = 4 },
-}
-SecondsFormatterMixin = SecondsFormatterMixin or {
-	Init = function(self) end,
-	SetStripIntervalWhitespace = function(self, on) self._stripWs = not not on end,
-	SetMinInterval = function(self, v) self._minInterval = v end,
-	SetDesiredUnitCount = function(self, n) self._unitCount = n end,
-	Format = function(self, secs) return tostring(math.floor(tonumber(secs) or 0)) .. "s" end,
-}
 C_ActionBar = C_ActionBar or {
 	EnableActionRangeCheck = function() end,
 	FindSpellActionButtons = function() return {} end,
@@ -1839,28 +1404,13 @@ C_ActionBar = C_ActionBar or {
 	UsesActionText = function() return false end,
 }
 GetShapeshiftFormID = GetShapeshiftFormID or function() return nil end
-GetShapeshiftForm = GetShapeshiftForm or function() return 0 end
-GetNumShapeshiftForms = GetNumShapeshiftForms or function() return 0 end
 GetMacroIndexByName = GetMacroIndexByName or function() return 0 end
-GetNumMacros = GetNumMacros or function() return 0, 0 end
-C_NamePlate = C_NamePlate or {}
 if not C_NamePlate.GetNamePlates then function C_NamePlate.GetNamePlates() return {} end end
-if not C_NamePlate.GetNamePlateForUnit then function C_NamePlate.GetNamePlateForUnit() return nil end end
 C_FriendList = C_FriendList or {}
 if not C_FriendList.GetNumFriends then function C_FriendList.GetNumFriends() return 0 end end
 if not C_FriendList.GetNumOnlineFriends then function C_FriendList.GetNumOnlineFriends() return 0 end end
 if not C_FriendList.GetFriendInfoByIndex then function C_FriendList.GetFriendInfoByIndex() return nil end end
 if not C_FriendList.GetNumIgnores then function C_FriendList.GetNumIgnores() return 0 end end
-EventUtil = EventUtil or {
-	ContinueOnAddOnLoaded = function(name, cb)
-		if C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded(name) then
-			if type(cb) == "function" then cb() end
-		end
-	end,
-	ContinueOnPlayerLogin = function(cb)
-		if IsLoggedIn and IsLoggedIn() and type(cb) == "function" then cb() end
-	end,
-}
 """
 
 
@@ -2070,6 +1620,7 @@ class WoWSim:
         self._xml_intrinsics.clear()
         self._defer_xml_onload = False
         _run_sim_base_lua(self.lua, self.lua.table_from(api))
+        boot_blizzard_shared(self.lua)
 
         # Install WorldState, LinkBridge & optional UIBridge BEFORE SecurityEnforcer's Blizzard-root snapshot
         if self.world is not None:

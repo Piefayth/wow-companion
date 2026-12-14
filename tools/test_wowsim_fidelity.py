@@ -300,6 +300,80 @@ class TestWoWSimFidelityAndMultiAddon(unittest.TestCase):
             self.assertEqual(fb["ITEM_LEVEL"], "Item Level %d")
             self.assertEqual(fb["UNKNOWN"], "Unknown")
 
+    def test_blizzard_shared_core_boots_real_lua_fast(self) -> None:
+        import time
+        from wowsim.client import spawn_base_vm
+
+        # Warm bytecode caches once, then verify fresh VM spawn stays fast
+        spawn_base_vm()
+        t0 = time.perf_counter()
+        lua = spawn_base_vm()
+        dt_ms = (time.perf_counter() - t0) * 1000.0
+        self.assertLess(dt_ms, 80.0, f"Base VM + Blizzard SharedXML spawn too slow: {dt_ms:.1f} ms")
+        self.assertEqual(lua.eval("#SIM_LUA_ERRORS"), 0)
+
+        # Forever 1.60.1 (Camelot) project & constants from real Blizzard Lua
+        self.assertEqual(lua.eval("WOW_PROJECT_ID"), 18)
+        self.assertEqual(lua.eval("WOW_PROJECT_CAMELOT"), 18)
+        self.assertEqual(lua.eval("NUM_BAG_SLOTS"), 4)
+        self.assertEqual(lua.eval("INVSLOT_HEAD"), 1)
+        self.assertEqual(lua.eval("MAX_CLASSES"), 9)
+        self.assertEqual(lua.eval("DRUID_BEAR_FORM"), 8)
+
+        # Real Blizzard ColorMixin / ClassColors / ColorConstants / PowerBarColor
+        self.assertEqual(lua.eval("RAID_CLASS_COLORS.SHAMAN.colorStr"), "ff0070de")
+        self.assertEqual(lua.eval("CreateColor(1, 0.5, 0, 1):GenerateHexColor()"), "ffff8000")
+        self.assertTrue(lua.eval("ITEM_QUALITY_COLORS[4] ~= nil and ITEM_QUALITY_COLORS[4].hex ~= nil"))
+        self.assertTrue(lua.eval("NORMAL_FONT_COLOR ~= nil and NORMAL_FONT_COLOR.GetRGB ~= nil"))
+        self.assertTrue(lua.eval("PowerBarColor.MANA ~= nil and PowerBarColor.MANA.b > 0.9"))
+
+        # Real Blizzard SharedXML utilities (Pools, CallbackRegistry/EventRegistry, Vector2D, MathUtil, TableUtil, CvarUtil)
+        self.assertEqual(lua.eval("Clamp(15, 0, 10)"), 10)
+        self.assertAlmostEqual(lua.eval("Lerp(10, 20, 0.25)"), 12.5, places=5)
+        self.assertEqual(lua.eval("Round(2.6)"), 3)
+        self.assertEqual(lua.eval("CreateVector2D(3, 4):GetLength()"), 5)
+        self.assertEqual(
+            lua.eval("(function() local t = {10, 20, 30, 20}; local n = tDeleteItem(t, 20); return n * 100 + #t end)()"),
+            202,
+        )
+        self.assertTrue(
+            lua.eval(
+                "(function() "
+                "local p = CreateFramePool('Frame', UIParent); "
+                "local f, isNew = p:Acquire(); "
+                "local active = p:GetNumActive(); "
+                "p:Release(f); "
+                "return isNew == true and active == 1 and p:GetNumActive() == 0 "
+                "end)()"
+            )
+        )
+        self.assertTrue(
+            lua.eval(
+                "(function() "
+                "local hit = nil; "
+                "local owner = {}; "
+                "EventRegistry:RegisterCallback('M2_TEST_EVT', function(_, v) hit = v end, owner); "
+                "EventRegistry:TriggerEvent('M2_TEST_EVT', 'ok'); "
+                "EventRegistry:UnregisterCallback('M2_TEST_EVT', owner); "
+                "return hit == 'ok' "
+                "end)()"
+            )
+        )
+        for gname in (
+            "AnchorUtil",
+            "FrameUtil",
+            "EventUtil",
+            "SecondsFormatter",
+            "ChatFrameUtil",
+            "PixelUtil",
+            "ItemLocation",
+            "AuraUtil",
+            "MapUtil",
+            "CVarCallbackRegistry",
+            "SOUNDKIT",
+        ):
+            self.assertTrue(lua.eval(f"{gname} ~= nil"), f"Missing real Blizzard global {gname}")
+
 
 if __name__ == "__main__":
     unittest.main()

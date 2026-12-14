@@ -114,7 +114,122 @@ do
 	end
 	format = string.format
 end
+function string.trim(s, chars)
+	s = tostring(s or "")
+	if not chars then return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
+	local esc = chars:gsub("([%%%^%$%(%)%.%[%]%*%+%-%?])", "%%%1")
+	return (s:gsub("^[" .. esc .. "]+", ""):gsub("[" .. esc .. "]+$", ""))
+end
+function string.splittable(delim, s, pieces)
+	local out, start, count = {}, 1, 0
+	s = tostring(s or "")
+	delim = tostring(delim or "")
+	if delim == "" then return { s } end
+	local pat = "[" .. delim:gsub("([%%%^%$%(%)%.%[%]%*%+%-%?])", "%%%1") .. "]"
+	while true do
+		if pieces and count + 1 >= pieces then out[#out + 1] = s:sub(start) break end
+		local a, b = s:find(pat, start)
+		if not a then out[#out + 1] = s:sub(start) break end
+		out[#out + 1] = s:sub(start, a - 1)
+		start = b + 1
+		count = count + 1
+	end
+	return out
+end
+function string.split(delim, s, pieces)
+	return unpack(string.splittable(delim, s, pieces))
+end
+function string.join(sep, ...)
+	local n = select("#", ...)
+	if n == 0 then return "" end
+	local parts = {}
+	for i = 1, n do parts[i] = tostring(select(i, ...)) end
+	return table.concat(parts, sep or "")
+end
+strtrim, strsplit, strsplittable, strjoin = string.trim, string.split, string.splittable, string.join
+string.rtgsub = string.gsub
+function strconcat(...) return string.join("", ...) end
 tinsert, tremove, wipe = table.insert, table.remove, function(t) for k in pairs(t) do t[k] = nil end return t end
+-- WoW 12.1 / Forever 1.60.1 C++ engine table.* primitives
+table.wipe = wipe
+function table.create() return {} end
+function table.count(t) local n = 0 for _ in pairs(t) do n = n + 1 end return n end
+function table.isempty(t) return next(t) == nil end
+function table.indexof(t, item)
+	for i, v in ipairs(t) do if v == item then return i end end
+	return nil
+end
+function table.contains(t, item)
+	for _, v in pairs(t) do if v == item then return true end end
+	return false
+end
+function table.removeunordered(t, index)
+	local n = #t
+	if index >= 1 and index <= n then
+		local v = t[index]
+		t[index] = t[n]
+		t[n] = nil
+		return v
+	end
+end
+function table.removevalue(t, item)
+	local count, i = 0, 1
+	while i <= #t do
+		if t[i] == item then
+			table.remove(t, i)
+			count = count + 1
+		else
+			i = i + 1
+		end
+	end
+	return count
+end
+function table.keys(t)
+	local out = {}
+	for k in pairs(t) do out[#out + 1] = k end
+	return out
+end
+function table.values(t)
+	local out = {}
+	for _, v in pairs(t) do out[#out + 1] = v end
+	return out
+end
+tIndexOf, tContains, CountTable, TableIsEmpty = table.indexof, table.contains, table.count, table.isempty
+tUnorderedRemove, tDeleteItem, GetKeysArray, GetValuesArray = table.removeunordered, table.removevalue, table.keys, table.values
+-- WoW 12.1 / Forever 1.60.1 C++ engine math.* and Mixin primitives
+function math.clamp(v, lo, hi)
+	if v > hi then return hi elseif v < lo then return lo end
+	return v
+end
+function math.saturate(v) return math.clamp(v, 0, 1) end
+function math.lerp(a, b, t) return (1 - t) * a + t * b end
+function math.normalize(v, lo, hi)
+	if lo == hi then return 0 end
+	return (v - lo) / (hi - lo)
+end
+function math.round(v, sigDigits)
+	if sigDigits and sigDigits > 0 then
+		local mult = 10 ^ sigDigits
+		return (v < 0 and math.ceil(v * mult - 0.5) or math.floor(v * mult + 0.5)) / mult
+	end
+	return v < 0 and math.ceil(v - 0.5) or math.floor(v + 0.5)
+end
+function math.sign(v) return v > 0 and 1 or (v < 0 and -1 or 0) end
+function math.wrap(v, lo, hi)
+	local span = hi - lo
+	if span <= 0 then return lo end
+	return lo + ((v - lo) % span)
+end
+function Mixin(o, ...)
+	for i = 1, select("#", ...) do
+		local m = select(i, ...)
+		if type(m) == "table" then
+			for k, v in pairs(m) do o[k] = v end
+		end
+	end
+	return o
+end
+function CreateFromMixins(...) return Mixin({}, ...) end
 floor, ceil, abs, min, max, mod = math.floor, math.ceil, math.abs, math.min, math.max, math.fmod
 local function op(a, b, f)
 	local r, p = 0, 1

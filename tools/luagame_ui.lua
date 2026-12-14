@@ -1,5 +1,7 @@
 -- One state per runtime. Dispatch always uses the current script followed by its hooks.
 FRAMES, SHOWN, LEAKS = {}, {}, {}
+SECRET_MADE = false
+local rawget = rawget
 local focus, elapsed, timers = nil, 0, {}
 function TRIGGER(f, key, ...)
 	local fn = f.scripts[key]
@@ -114,7 +116,8 @@ end
 
 local function visibility(f, was)
 	if was == f:IsVisible() then return end
-	if type(OnVisibility) == "function" then OnVisibility(f, not was) end
+	local onVis = rawget(_G, "OnVisibility")
+	if type(onVis) == "function" then onVis(f, not was) end
 	TRIGGER(f, was and "OnHide" or "OnShow")
 	for _, child in ipairs(f.children) do
 		if child.shown then visibility(child, was) end
@@ -186,6 +189,7 @@ local methods = {
 	IsProtected = function(s) return s.isProtected == true end,
 	CanChangeProtectedState = function(s) return not (LOCKDOWN and not SECURE_EXEC and s.isProtected) end,
 	IsForbidden = function(s) return s.forbidden == true end,
+	SetForbidden = function(s) s.forbidden = true end,
 	GetName = function(s) return s.name end,
 	GetParent = function(s) return s.parent end,
 	GetChildren = function(s) return unpack(s.children or {}) end,
@@ -317,7 +321,8 @@ local methods = {
 		s.text = t
 		if type(t) == "string" and t ~= "" then SHOWN[#SHOWN + 1] = t end
 		-- (a test's watch of the words set: book_replay's waits, without walking every frame a frame)
-		if type(TEXTED) == "function" then TEXTED(s, t) end
+		local texted = rawget(_G, "TEXTED")
+		if type(texted) == "function" then texted(s, t) end
 	end,
 	IsIgnoringParentAlpha = function(s) return s.ignoreParentAlpha == true end,
 	SetWordWrap = function(s, on) s.wraps = on end,
@@ -337,7 +342,8 @@ local methods = {
 	-- the pointer is over a frame and every frame it stands in
 	IsMouseOver = function(s)
 		if s.over then return true end
-		local f = type(HOVER) == "table" and HOVER or nil
+		local hover = rawget(_G, "HOVER")
+		local f = type(hover) == "table" and hover or nil
 		while f do
 			if f == s then return true end
 			f = f.parent
@@ -490,7 +496,11 @@ local methods = {
 	SetStatusBarTexture = function() end, SetStatusBarColor = function() end,
 	GetStatusBarTexture = function(s) s._sbTex = s._sbTex or region(s, "Texture") return s._sbTex end,
 	SetMinMaxValues = function() end, SetValue = function() end,
-	SetAttribute = function(s, k, v) s.attrs[k] = v end, GetAttribute = function(s, k) return s.attrs[k] end,
+	SetAttribute = function(s, k, v)
+		s.attrs[k] = v
+		TRIGGER(s, "OnAttributeChanged", k, v)
+	end,
+	GetAttribute = function(s, k) return s.attrs[k] end,
 	SetAttributeNoHandler = function(s, k, v) s.attrs[k] = v end,
 	SetPassThroughButtons = function(s, ...) s._passThroughButtons = { ... } end,
 	SetPropagateMouseMotion = function(s, on) s._propagateMouseMotion = not not on end,
@@ -571,8 +581,10 @@ local methods = {
 		t.drawSubLevel = tonumber(subLevel) or 0
 		s.textures = s.textures or {}
 		table.insert(s.textures, t)
-		if type(TEXTURES) == "table" then table.insert(TEXTURES, t) end
-		if template and type(FrameCreated) == "function" then FrameCreated(t, template) end
+		local textures = rawget(_G, "TEXTURES")
+		if type(textures) == "table" then table.insert(textures, t) end
+		local fc = template and rawget(_G, "FrameCreated")
+		if type(fc) == "function" then fc(t, template) end
 		return t
 	end,
 	SetTexCoord = function(s, ...) s.coords = {...} end,
@@ -601,14 +613,16 @@ local methods = {
 	CreateAnimationGroup = function(s, name, template)
 		local g = region(s, "AnimationGroup", name, template)
 		g._anims = {}
-		if FrameCreated then FrameCreated(g, template) end
+		local fc = template and rawget(_G, "FrameCreated")
+		if type(fc) == "function" then fc(g, template) end
 		return g
 	end,
 	CreateAnimation = function(s, kind, name, template)
 		local a = region(s, kind or "Animation", name, template)
 		s._anims = s._anims or {}
 		s._anims[#s._anims + 1] = a
-		if FrameCreated then FrameCreated(a, template) end
+		local fc = template and rawget(_G, "FrameCreated")
+		if type(fc) == "function" then fc(a, template) end
 		return a
 	end,
 	GetAnimations = function(s) return unpack(s._anims or {}) end,
@@ -633,11 +647,13 @@ local methods = {
 		if layer ~= nil and type(layer) ~= "string" then error("bad argument #2 to 'CreateFontString' (string expected, got " .. type(layer) .. ")", 2) end
 		if font ~= nil and type(font) ~= "string" then error("bad argument #3 to 'CreateFontString' (string expected, got " .. type(font) .. ")", 2) end
 		local f = region(s, "FontString", n, font)
-		if type(CHAT) == "table" then table.insert(CHAT, f) end
+		local chat = rawget(_G, "CHAT")
+		if type(chat) == "table" then table.insert(chat, f) end
 		f.drawLayer = layer or "OVERLAY"
 		f.drawSubLevel = 0
 		f.font, f.fontString, f.w = font, true, 0
-		if font and type(FrameCreated) == "function" then FrameCreated(f, font) end
+		local fc = font and rawget(_G, "FrameCreated")
+		if type(fc) == "function" then fc(f, font) end
 		return f
 	end,
 	CreateLine = function(s, n, layer, template, subLevel)
@@ -645,7 +661,8 @@ local methods = {
 		l.drawLayer = layer or "ARTWORK"
 		l.drawSubLevel = tonumber(subLevel) or 0
 		l.line = true
-		if template and type(FrameCreated) == "function" then FrameCreated(l, template) end
+		local fc = template and rawget(_G, "FrameCreated")
+		if type(fc) == "function" then fc(l, template) end
 		return l
 	end,
 	SetNormalFontObject = function(s, f) s.normalFont = f end,
@@ -721,11 +738,15 @@ for k in inert:gmatch("%S+") do
 end
 Region.__index = methods
 REGION_METHODS, REGION_META = methods, Region
+local CANONICAL_KINDS = {}
+for k in pairs(OBJECT_PARENTS) do CANONICAL_KINDS[k:lower()] = k end
 function CreateFrame(kind, name, parent, template)
+	if type(kind) == "string" then kind = CANONICAL_KINDS[kind:lower()] or kind end
 	validParent(false, parent)
 	assert(not (parent and (BUILT or DRAWING)), "parented frame while drawing")
 	if DRAWING and type(MADE) == "number" then MADE = MADE + 1 end
-	if type(BeforeFrame) == "function" then BeforeFrame(kind, name, parent, template) end
+	local bf = rawget(_G, "BeforeFrame")
+	if type(bf) == "function" then bf(kind, name, parent, template) end
 	local f = region(parent, kind, name, template)
 	if template and parent == nil then
 		for part in template:gmatch("[^,%s]+") do
@@ -750,7 +771,8 @@ function CreateFrame(kind, name, parent, template)
 		function f:RegisterCallback() end
 	end
 
-	if type(FrameCreated) == "function" then FrameCreated(f, template) end
+	local fc = rawget(_G, "FrameCreated")
+	if type(fc) == "function" then fc(f, template) end
 	return f
 end
 function CreateFont(name) return region(nil, "Font", name) end

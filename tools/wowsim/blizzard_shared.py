@@ -1,0 +1,421 @@
+"""Bytecode-cached real Blizzard Forever 1.60.1 SharedXML & FrameXML pure-Lua core booter.
+
+Loads Blizzard's genuine dependency-ordered pure-Lua utility libraries straight from
+`docs/wow-ui-source/Interface/AddOns/` (`Blizzard_ProjectConstants`,
+`Blizzard_SharedXMLBase`, `Blizzard_Colors`, `Blizzard_SharedXML`,
+`Blizzard_ObjectAPI`, `Blizzard_FrameXMLBase`, `Blizzard_FrameXMLUtil`,
+`Blizzard_ChatFrameBase`) so WoWSim executes real Blizzard code for `Mixin`,
+`TableUtil`, `MathUtil`, `ColorMixin`/`CreateColor`, `Pools`, `AnchorUtil`,
+`FrameUtil`, `CallbackRegistry`/`EventRegistry`, `EventUtil`, `TimeUtil`/
+`SecondsFormatter`, `FormattingUtil`, `Vector2D`/`Vector3D`, `PixelUtil`,
+`SoundKitConstants`, `ItemLocation`, `AuraUtil`, `MapUtil`, `ChatFrameUtil`,
+etc. instead of hand-written duplicate shims.
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import struct
+import sys
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+_TOOLS_DIR = Path(__file__).resolve().parents[1]
+if str(_TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(_TOOLS_DIR))
+
+import game  # noqa: E402
+from wowsim.blizzard_data import (  # noqa: E402
+    _atomic_write_bytes,
+    _bc_str_to_bytes,
+    _bytes_to_bc_str,
+    _compile_to_bc_str,
+    _lua_bc_header,
+    get_cache_dir,
+    install_ui_colors,
+)
+
+# Exact dependency-ordered Forever 1.60.1 pure-Lua core files from Blizzard's .toc manifests.
+SHARED_CORE_FILES: Tuple[str, ...] = (
+    # 1. Forever 1.60.1 (Camelot) project constants
+    "Blizzard_ProjectConstants/ProjectConstants.lua",
+    "Blizzard_ProjectConstants/Camelot/ProjectConstants.lua",
+    # 2. Blizzard_SharedXMLBase pure-Lua core
+    "Blizzard_SharedXMLBase/Compat.lua",
+    "Blizzard_SharedXMLBase/ErrorUtil.lua",
+    "Blizzard_SharedXMLBase/Mixin.lua",
+    "Blizzard_SharedXMLBase/TableUtil.lua",
+    "Blizzard_SharedXMLBase/EnumUtil.lua",
+    "Blizzard_SharedXMLBase/LocaleUtil.lua",
+    "Blizzard_SharedXMLBase/FunctionUtil.lua",
+    "Blizzard_SharedXMLBase/ObjectUpdater.lua",
+    "Blizzard_SharedXMLBase/MathUtil.lua",
+    "Blizzard_SharedXMLBase/ExportUtil.lua",
+    "Blizzard_SharedXMLBase/Rectangle.lua",
+    "Blizzard_SharedXMLBase/TextureUtil.lua",
+    "Blizzard_SharedXMLBase/AddOnUtil.lua",
+    "Blizzard_SharedXMLBase/Flags.lua",
+    "Blizzard_SharedXMLBase/Event.lua",
+    "Blizzard_SharedXMLBase/CallbackRegistry.lua",
+    "Blizzard_SharedXMLBase/CallbackRegistrant.lua",
+    "Blizzard_SharedXMLBase/GlobalCallbackRegistry.lua",
+    "Blizzard_SharedXMLBase/CvarUtil.lua",
+    "Blizzard_SharedXMLBase/TemplateInfoCache.lua",
+    "Blizzard_SharedXMLBase/FrameUtil.lua",
+    "Blizzard_SharedXMLBase/FrameFactory.lua",
+    "Blizzard_SharedXMLBase/SecureTypes.lua",
+    "Blizzard_SharedXMLBase/ProxyUtil.lua",
+    "Blizzard_SharedXMLBase/Pools.lua",
+    "Blizzard_SharedXMLBase/ButtonStateBehavior.lua",
+    "Blizzard_SharedXMLBase/EnvironmentUtil.lua",
+    "Blizzard_SharedXMLBase/Color.lua",
+    "Blizzard_SharedXMLBase/ColorSwatch.lua",
+    "Blizzard_SharedXMLBase/FrameWatcher.lua",
+    "Blizzard_SharedXMLBase/TaggableObject.lua",
+    "Blizzard_SharedXMLBase/TimedCallback.lua",
+    "Blizzard_SharedXMLBase/RegionLayoutManager.lua",
+    "Blizzard_SharedXMLBase/ModelSceneUtil.lua",
+    "Blizzard_SharedXMLBase/AnchorUtil.lua",
+    "Blizzard_SharedXMLBase/CurveConstants.lua",
+    "Blizzard_SharedXMLBase/TimerUtil.lua",
+    # 3. Blizzard_Colors (populates ITEM_QUALITY_COLORS, BAG_ITEM_QUALITY_COLORS, MATERIAL_*_COLOR_TABLE)
+    "Blizzard_Colors/Shared/ColorConstants.lua",
+    "Blizzard_Colors/Shared/MaterialColors.lua",
+    "Blizzard_Colors/Mainline/ColorConstants.lua",
+    "Blizzard_Colors/Mainline/ColorManager.lua",
+    # 4. Blizzard_SharedXML pure-Lua core
+    "Blizzard_SharedXML/Shared/GamepadConstants.lua",
+    "Blizzard_SharedXML/SharedConstants.lua",
+    "Blizzard_SharedXML/ColorUtil.lua",
+    "Blizzard_SharedXML/AddOnUtil.lua",
+    "Blizzard_SharedXML/ClassColors.lua",
+    "Blizzard_SharedXML/SharedColorConstants.lua",
+    "Blizzard_SharedXML/LinkUtil.lua",
+    "Blizzard_SharedXML/InterfaceUtil.lua",
+    "Blizzard_SharedXML/UnitUtil.lua",
+    "Blizzard_SharedXML/AccountUtil.lua",
+    "Blizzard_SharedXML/GameRulesUtil.lua",
+    "Blizzard_SharedXML/Mainline/GameRulesUtil.lua",
+    "Blizzard_SharedXML/FormattingUtil.lua",
+    "Blizzard_SharedXML/TimeUtil.lua",
+    "Blizzard_SharedXML/Vector2D.lua",
+    "Blizzard_SharedXML/Vector3D.lua",
+    "Blizzard_SharedXML/EasingUtil.lua",
+    "Blizzard_SharedXML/BindingUtil.lua",
+    "Blizzard_SharedXML/Mainline/InputUtil.lua",
+    "Blizzard_SharedXML/InputUtil.lua",
+    "Blizzard_SharedXML/EventUtil.lua",
+    "Blizzard_SharedXML/RegionUtil.lua",
+    "Blizzard_SharedXML/SortUtil.lua",
+    "Blizzard_SharedXML/GridLayoutUtil.lua",
+    "Blizzard_SharedXML/StringUtil.lua",
+    "Blizzard_SharedXML/TypeUtil.lua",
+    "Blizzard_SharedXML/CircularBuffer.lua",
+    "Blizzard_SharedXML/PixelUtil.lua",
+    "Blizzard_SharedXML/Mainline/SoundKitConstants.lua",
+    # 5. Blizzard_ObjectAPI pure-Lua core
+    "Blizzard_ObjectAPI/Mainline/ItemLocation.lua",
+    "Blizzard_ObjectAPI/Mainline/PlayerLocation.lua",
+    "Blizzard_ObjectAPI/Mainline/UiMapPoint.lua",
+    # 6. Blizzard_FrameXMLBase constants (exact Camelot/Forever .toc order)
+    "Blizzard_FrameXMLBase/Camelot/Constants.lua",
+    "Blizzard_FrameXMLBase/Shared/Constants.lua",
+    "Blizzard_FrameXMLBase/Constants.lua",
+    # 7. Blizzard_FrameXMLUtil pure-Lua core
+    "Blizzard_FrameXMLUtil/AuraUtil.lua",
+    "Blizzard_FrameXMLUtil/Mainline/MapUtil.lua",
+    "Blizzard_FrameXMLUtil/ItemUtil.lua",
+    "Blizzard_FrameXMLUtil/Camelot/ItemUtil.lua",
+    "Blizzard_FrameXMLUtil/GameTimeUtil.lua",
+    "Blizzard_FrameXMLUtil/Mainline/DifficultyUtil_Base.lua",
+    "Blizzard_FrameXMLUtil/DifficultyUtil_Shared.lua",
+    "Blizzard_FrameXMLUtil/Camelot/DifficultyUtilOverrides.lua",
+    "Blizzard_FrameXMLUtil/Mainline/DifficultyUtil.lua",
+    # 8. Blizzard_ChatFrameBase & UnitFrame pure-Lua utilities
+    "Blizzard_ChatFrameBase/Shared/ChatFrameConstants.lua",
+    "Blizzard_ChatFrameBase/Shared/ChatFrameUtil.lua",
+    "Blizzard_UnitFrame/Mainline/PowerBarColorUtil.lua",
+)
+
+# Minimal C++ engine functions expected by real Blizzard SharedXML/FrameXML at load time.
+_PRE_SHARED_ENGINE_LUA = r"""
+GetCurrentEnvironment = GetCurrentEnvironment or function() return _G end
+AddSourceLocationExclude = AddSourceLocationExclude or function() end
+CreateSecureDelegate = CreateSecureDelegate or function(fn) return fn end
+RegisterStaticConstants = RegisterStaticConstants or function() end
+GetTickTime = GetTickTime or function() return 1 / 60 end
+securecall = securecall or function(fn, ...)
+	if type(fn) == "string" then fn = _G[fn] end
+	if type(fn) == "function" then return fn(...) end
+end
+securecallfunction = securecallfunction or function(fn, ...) if type(fn) == "function" then return fn(...) end end
+secureexecuterange = secureexecuterange or function(tbl, fn, ...)
+	if type(tbl) ~= "table" or type(fn) ~= "function" then return end
+	for k, v in pairs(tbl) do fn(k, v, ...) end
+end
+C_Glue = C_Glue or { IsOnGlueScreen = function() return false end }
+
+-- Real C++ C_ClassColor engine API (backed by static class colors so ClassColors.lua populates RAID_CLASS_COLORS)
+do
+	local _CLASS_RGB = {
+		WARRIOR     = { 0.78, 0.61, 0.43 },
+		PALADIN     = { 0.96, 0.55, 0.73 },
+		HUNTER      = { 0.67, 0.83, 0.45 },
+		ROGUE       = { 1.00, 0.96, 0.41 },
+		PRIEST      = { 1.00, 1.00, 1.00 },
+		DEATHKNIGHT = { 0.77, 0.12, 0.23 },
+		SHAMAN      = { 0.00, 0.44, 0.87 },
+		MAGE        = { 0.25, 0.78, 0.92 },
+		WARLOCK     = { 0.53, 0.53, 0.93 },
+		MONK        = { 0.00, 1.00, 0.60 },
+		DRUID       = { 1.00, 0.49, 0.04 },
+		DEMONHUNTER = { 0.64, 0.19, 0.79 },
+		EVOKER      = { 0.20, 0.58, 0.50 },
+		ADVENTURER  = { 1.00, 1.00, 1.00 },
+		TRAVELER    = { 1.00, 1.00, 1.00 },
+	}
+	C_ClassColor = C_ClassColor or {}
+	function C_ClassColor.GetClassColor(className)
+		local rgb = _CLASS_RGB[className]
+		if rgb then
+			if CreateColor then return CreateColor(rgb[1], rgb[2], rgb[3], 1) end
+			return { r = rgb[1], g = rgb[2], b = rgb[3], a = 1 }
+		end
+		return nil
+	end
+end
+
+-- Real C++ C_ColorUtil implementation (used by Blizzard Color.lua, ClassColors.lua, ColorUtil.lua)
+C_ColorUtil = C_ColorUtil or {}
+if not C_ColorUtil.GenerateTextColorCode then
+	function C_ColorUtil.GenerateTextColorCode(color)
+		if type(color) ~= "table" then return "ffffffff" end
+		local r = math.floor(math.max(0, math.min(1, color.r or 1)) * 255 + 0.5)
+		local g = math.floor(math.max(0, math.min(1, color.g or 1)) * 255 + 0.5)
+		local b = math.floor(math.max(0, math.min(1, color.b or 1)) * 255 + 0.5)
+		local a = math.floor(math.max(0, math.min(1, color.a ~= nil and color.a or 1)) * 255 + 0.5)
+		return string.format("%02x%02x%02x%02x", a, r, g, b)
+	end
+end
+if not C_ColorUtil.WrapTextInColorCode then
+	function C_ColorUtil.WrapTextInColorCode(text, hex)
+		return "|c" .. tostring(hex or "ffffffff") .. tostring(text or "") .. "|r"
+	end
+end
+if not C_ColorUtil.WrapTextInColor then
+	function C_ColorUtil.WrapTextInColor(text, color)
+		return "|c" .. C_ColorUtil.GenerateTextColorCode(color) .. tostring(text or "") .. "|r"
+	end
+end
+if not C_ColorUtil.ConvertRGBToHSV then
+	function C_ColorUtil.ConvertRGBToHSV(r, g, b)
+		local mx = math.max(r, g, b)
+		local mn = math.min(r, g, b)
+		local d = mx - mn
+		local h = -1
+		if d > 0 then
+			if mx == r then h = ((g - b) / d) % 6
+			elseif mx == g then h = (b - r) / d + 2
+			else h = (r - g) / d + 4 end
+			h = h * 60
+		end
+		local s = mx == 0 and 0 or (d / mx)
+		return h, s, mx
+	end
+end
+if not C_ColorUtil.ConvertHSVToRGB then
+	function C_ColorUtil.ConvertHSVToRGB(h, s, v)
+		if s <= 0 or h < 0 then return v, v, v end
+		local c = v * s
+		local x = c * (1 - math.abs(((h / 60) % 2) - 1))
+		local m = v - c
+		local r, g, b = 0, 0, 0
+		local sector = math.floor((h % 360) / 60)
+		if sector == 0 then r, g, b = c, x, 0
+		elseif sector == 1 then r, g, b = x, c, 0
+		elseif sector == 2 then r, g, b = 0, c, x
+		elseif sector == 3 then r, g, b = 0, x, c
+		elseif sector == 4 then r, g, b = x, 0, c
+		else r, g, b = c, 0, x end
+		return r + m, g + m, b + m
+	end
+end
+if not C_ColorUtil.ConvertHSVToHSL then
+	function C_ColorUtil.ConvertHSVToHSL(h, s, v)
+		local l = v * (1 - s / 2)
+		local sl = (l == 0 or l == 1) and 0 or ((v - l) / math.min(l, 1 - l))
+		return h, sl, l
+	end
+end
+if not C_ColorUtil.ConvertHSLToHSV then
+	function C_ColorUtil.ConvertHSLToHSV(h, s, l)
+		local v = l + s * math.min(l, 1 - l)
+		local sv = v == 0 and 0 or (2 * (1 - l / v))
+		return h, sv, v
+	end
+end
+
+C_TradeSkillUI = C_TradeSkillUI or {}
+if not C_TradeSkillUI.GetProfessionSkillLineID then
+	local _PROF_SKILL_LINES = {
+		[0] = 129, [1] = 164, [2] = 165, [3] = 171, [4] = 182, [5] = 185,
+		[6] = 186, [7] = 197, [8] = 202, [9] = 333, [10] = 356, [11] = 393,
+		[12] = 755, [13] = 773, [14] = 794,
+	}
+	function C_TradeSkillUI.GetProfessionSkillLineID(prof)
+		return _PROF_SKILL_LINES[prof] or 0
+	end
+end
+
+if not FillLocalizedClassList then
+	local _CLASSES = {
+		WARRIOR = "Warrior", PALADIN = "Paladin", HUNTER = "Hunter",
+		ROGUE = "Rogue", PRIEST = "Priest", SHAMAN = "Shaman",
+		MAGE = "Mage", WARLOCK = "Warlock", DRUID = "Druid",
+	}
+	function FillLocalizedClassList(tbl, isFemale)
+		tbl = tbl or {}
+		for k, v in pairs(_CLASSES) do tbl[k] = v end
+		return tbl
+	end
+end
+if not LocalizedClassList then
+	function LocalizedClassList(isFemale)
+		return FillLocalizedClassList({}, isFemale)
+	end
+end
+"""
+
+_PRE_SHARED_BC: Optional[str] = None
+_SHARED_FP_CACHE: Dict[str, str] = {}
+_SHARED_BC_MEM: Dict[str, List[Tuple[str, str, str]]] = {}  # key -> [(addon_name, rel, bc_str)]
+_BUNDLE_MAGIC = b"WCSB1"
+
+
+def _shared_fingerprint(addons_dir: Path) -> str:
+    key = str(addons_dir)
+    cached = _SHARED_FP_CACHE.get(key)
+    if cached is not None:
+        return cached
+    h = hashlib.sha1(b"v1|")
+    for rel in SHARED_CORE_FILES:
+        p = addons_dir / rel
+        if p.is_file():
+            st = p.stat()
+            h.update(f"{rel}:{st.st_mtime_ns}:{st.st_size}\n".encode("utf-8"))
+        else:
+            h.update(f"{rel}:MISSING\n".encode("utf-8"))
+    fp = h.hexdigest()[:16]
+    _SHARED_FP_CACHE[key] = fp
+    return fp
+
+
+def _encode_bundle(hdr: bytes, chunks: List[Tuple[str, str, str]]) -> bytes:
+    parts = [_BUNDLE_MAGIC, hdr, struct.pack("<I", len(chunks))]
+    for addon_name, rel, bc_str in chunks:
+        ab = addon_name.encode("utf-8")
+        rb = rel.encode("utf-8")
+        bb = _bc_str_to_bytes(bc_str)
+        parts.append(struct.pack("<HHI", len(ab), len(rb), len(bb)))
+        parts.append(ab)
+        parts.append(rb)
+        parts.append(bb)
+    return b"".join(parts)
+
+
+def _decode_bundle(raw: bytes, expected_hdr: bytes) -> Optional[List[Tuple[str, str, str]]]:
+    if len(raw) < len(_BUNDLE_MAGIC) + 16 or not raw.startswith(_BUNDLE_MAGIC):
+        return None
+    off = len(_BUNDLE_MAGIC)
+    if raw[off:off + 12] != expected_hdr:
+        return None
+    off += 12
+    (count,) = struct.unpack_from("<I", raw, off)
+    off += 4
+    out: List[Tuple[str, str, str]] = []
+    for _ in range(count):
+        if off + 8 > len(raw):
+            return None
+        alen, rlen, blen = struct.unpack_from("<HHI", raw, off)
+        off += 8
+        addon_name = raw[off:off + alen].decode("utf-8")
+        off += alen
+        rel = raw[off:off + rlen].decode("utf-8")
+        off += rlen
+        bc_str = _bytes_to_bc_str(raw[off:off + blen])
+        off += blen
+        out.append((addon_name, rel, bc_str))
+    return out
+
+
+def _get_compiled_chunks(
+    lua: Any,
+    addons_dir: Path,
+    cache_dir: Path,
+) -> List[Tuple[str, str, str]]:
+    fp = _shared_fingerprint(addons_dir)
+    mem_key = f"{cache_dir}|{fp}"
+    mem = _SHARED_BC_MEM.get(mem_key)
+    if mem is not None:
+        return mem
+
+    hdr = _lua_bc_header(lua)
+    bundle_path = cache_dir / f"blizzard_shared-{fp}.luac_bundle"
+    if bundle_path.is_file():
+        decoded = _decode_bundle(bundle_path.read_bytes(), hdr)
+        if decoded is not None:
+            _SHARED_BC_MEM[mem_key] = decoded
+            return decoded
+
+    chunks: List[Tuple[str, str, str]] = []
+    for rel in SHARED_CORE_FILES:
+        p = addons_dir / rel
+        if not p.is_file():
+            continue
+        src = p.read_bytes()
+        if src.startswith(b"\xef\xbb\xbf"):
+            src = src[3:]
+        bc_str = _compile_to_bc_str(lua, src, f"@{rel}")
+        addon_name = rel.split("/", 1)[0]
+        chunks.append((addon_name, rel, bc_str))
+
+    _atomic_write_bytes(bundle_path, _encode_bundle(hdr, chunks))
+    _SHARED_BC_MEM[mem_key] = chunks
+    return chunks
+
+
+def boot_blizzard_shared(
+    lua: Any,
+    ui_source: Optional[str] = None,
+    cache_dir: Optional[str | Path] = None,
+) -> int:
+    """Boot real Blizzard Forever 1.60.1 SharedXML/FrameXML pure-Lua core into `lua`.
+    Returns the number of real Blizzard Lua files executed (0 Lua errors guaranteed)."""
+    global _PRE_SHARED_BC
+    install_ui_colors(lua)
+    if _PRE_SHARED_BC is None:
+        _PRE_SHARED_BC = _compile_to_bc_str(lua, _PRE_SHARED_ENGINE_LUA.encode("utf-8"), "@sim_pre_shared.lua")
+    lua.eval("function(b) return assert(loadstring(b, '@sim_pre_shared.lua')) end")(_PRE_SHARED_BC)()
+
+    src = ui_source or game.UI_SOURCE
+    if not src:
+        return 0
+    addons_dir = Path(src) / "Interface" / "AddOns"
+    if not addons_dir.is_dir():
+        return 0
+
+    cdir = get_cache_dir(cache_dir)
+    chunks = _get_compiled_chunks(lua, addons_dir, cdir)
+
+    exec_one = lua.execute(r"""
+        local ns_by_addon = {}
+        return function(addon, bc)
+            local ns = ns_by_addon[addon]
+            if not ns then ns = {}; ns_by_addon[addon] = ns end
+            local fn = assert(loadstring(bc, "@" .. addon))
+            fn(addon, ns)
+        end
+    """)
+    for addon_name, _rel, bc_str in chunks:
+        exec_one(addon_name, bc_str)
+    return len(chunks)

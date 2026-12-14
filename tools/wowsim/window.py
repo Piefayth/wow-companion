@@ -576,7 +576,8 @@ def panel_runtime() -> Any:
 
 REAL_WINDOW_HARNESS = r"""
 NOW, CPU_TIME, LOCKDOWN, MOUSE, SECURE_EXEC = 1000.0, 100.0, START_LOCKDOWN == true, false, false
-RESTRICTED = LOCKDOWN and { [1] = true } or {}
+local COMBAT_RESTRICTION = Enum.AddOnRestrictionType.Combat
+RESTRICTED = LOCKDOWN and { [COMBAT_RESTRICTION] = true } or {}
 BINDINGS, DRIVERS, MENU_UTIL_CALLS, ANCHOR_CALLS, IGNORED_FRAMES, FOCUSABLE_FRAMES = {}, {}, 0, {}, {}, {}
 STOP_MOVING_CALLS, STOP_MOVING_IN_COMBAT, PARENTED_IN_COMBAT = 0, 0, 0
 function GetTime() return NOW end
@@ -709,7 +710,7 @@ local function runSnippet(frame, code, extra)
 	SECURE_EXEC = true
 	local env = {
 		self = makeHandle(frame),
-		PlayerInCombat = function() return LOCKDOWN or RESTRICTED[1] == true end,
+		PlayerInCombat = function() return LOCKDOWN or RESTRICTED[COMBAT_RESTRICTION] == true end,
 		pairs = pairs, ipairs = ipairs, tostring = tostring,
 	}
 	if extra then for k, v in pairs(extra) do env[k] = v end end
@@ -917,9 +918,9 @@ SMART_NAV_INPUT_DIRECTION = { Up = 1, Down = 2, Left = 3, Right = 4 }
 SmartNavigation = {
 	currentButton = nil,
 	Pointer = CreateFrame("Frame", nil, UIParent),
-	UpdateParent = function() if LOCKDOWN or RESTRICTED[1] then error("SmartNavigation:UpdateParent called under combat restriction", 2) end end,
+	UpdateParent = function() if LOCKDOWN or RESTRICTED[COMBAT_RESTRICTION] then error("SmartNavigation:UpdateParent called under combat restriction", 2) end end,
 	SetTargetButtonForFrame = function(_, _, btn)
-		if LOCKDOWN or RESTRICTED[1] then error("SmartNavigation:SetTargetButtonForFrame called under combat restriction", 2) end
+		if LOCKDOWN or RESTRICTED[COMBAT_RESTRICTION] then error("SmartNavigation:SetTargetButtonForFrame called under combat restriction", 2) end
 		if btn then SmartNavigation.currentButton = btn end
 	end,
 	SelectButton = function() end, ClearActiveFrames = function() end, UpdateCursorColor = function() end,
@@ -927,20 +928,20 @@ SmartNavigation = {
 }
 SmartNavigation.Pointer.Icon = { Cursor = SmartNavigation.Pointer:CreateTexture() }
 function SmartNavigation_MarkFrameFocusable(f)
-	if LOCKDOWN or RESTRICTED[1] then error("MarkFrameFocusable under combat restriction", 2) end
+	if LOCKDOWN or RESTRICTED[COMBAT_RESTRICTION] then error("MarkFrameFocusable under combat restriction", 2) end
 	FOCUSABLE_FRAMES[f] = true
 end
 function SmartNavigation_MarkFrameIgnored(f)
-	if LOCKDOWN or RESTRICTED[1] then error("MarkFrameIgnored under combat restriction", 2) end
+	if LOCKDOWN or RESTRICTED[COMBAT_RESTRICTION] then error("MarkFrameIgnored under combat restriction", 2) end
 	IGNORED_FRAMES[f] = true
 end
 function SmartNavigation_AddIgnoreInputNavigationOverride()
-	if LOCKDOWN or RESTRICTED[1] then error("HoldCursor under combat restriction", 2) end
+	if LOCKDOWN or RESTRICTED[COMBAT_RESTRICTION] then error("HoldCursor under combat restriction", 2) end
 end
 function SmartNavigation_MarkScrollFrameMaintainPreviousButtonOnScroll() end
 function SmartNavigation_SetCustomCursorAnchorPointForFrame(f, anchor)
-	if LOCKDOWN or RESTRICTED[1] then error("SetCursorAnchor under combat restriction", 2) end
-	ANCHOR_CALLS[#ANCHOR_CALLS + 1] = { frame = f, x = anchor.x, to = anchor.rel }
+	if LOCKDOWN or RESTRICTED[COMBAT_RESTRICTION] then error("SetCursorAnchor under combat restriction", 2) end
+	ANCHOR_CALLS[#ANCHOR_CALLS + 1] = { frame = f, x = anchor.offsetX or anchor.x, to = anchor.relativeTo or anchor.rel }
 end
 
 function START_FOCUS(w)
@@ -968,7 +969,7 @@ function SWITCH_TO_GAMEPAD_REAL()
 	FIRE("INPUT_DEVICE_INTERFACE_TRANSITION")
 end
 function ENTER_COMBAT_LATE(withDriver)
-	LOCKDOWN, RESTRICTED[1] = true, true
+	LOCKDOWN, RESTRICTED[COMBAT_RESTRICTION] = true, true
 	FIRE("PLAYER_REGEN_DISABLED")
 	if withDriver then SET_COMBAT_DRIVER(true) end
 end
@@ -983,12 +984,12 @@ function SET_COMBAT_DRIVER(on)
 end
 function ENTER_COMBAT()
 	FIRE("ADDON_RESTRICTION_STATE_CHANGED", Enum.AddOnRestrictionType.Combat, Enum.AddOnRestrictionState.Activating)
-	LOCKDOWN, RESTRICTED[1] = true, true
+	LOCKDOWN, RESTRICTED[COMBAT_RESTRICTION] = true, true
 	FIRE("PLAYER_REGEN_DISABLED")
 	SET_COMBAT_DRIVER(true)
 end
 function LEAVE_COMBAT()
-	LOCKDOWN, RESTRICTED[1] = false, false
+	LOCKDOWN, RESTRICTED[COMBAT_RESTRICTION] = false, false
 	SET_COMBAT_DRIVER(false)
 	FIRE("PLAYER_REGEN_ENABLED")
 	FIRE("ADDON_RESTRICTION_STATE_CHANGED", Enum.AddOnRestrictionType.Combat, Enum.AddOnRestrictionState.Inactive)
@@ -1031,7 +1032,7 @@ WowCompanionLinkDB = { loads = 1 }
 """
 
 COLD_LOCKDOWN_STARTUP_ASSERT = r"""
-assert(InCombatLockdown() == true and RESTRICTED[1] == true)
+assert(InCombatLockdown() == true and RESTRICTED[Enum.AddOnRestrictionType.Combat] == true)
 assert(_G.WCTalkKey == nil, "WCTalkKey must defer under lockdown")
 assert(_G.WCRowKeyOwner == nil, "WCRowKeyOwner must defer under lockdown")
 assert(_G.WCWinCross == nil, "WCWinCross must defer under lockdown")
@@ -1046,7 +1047,7 @@ WC.Send("LEGEND_HOLD", 0.5)
 assert(WC.Companion.window() == nil, "logFrame() must guard WC.CursorLocked() while Combat restriction is still active!")
 assert(WC.Companion.built() == nil, "Jobs.lua OnUpdate must NOT bypass WC.AfterCursor while Combat restriction is still active!")
 assert(not WC.ItemView.Ready(), "ItemView.Prepare must wait on WC.AfterCursor while Combat restriction is still active!")
-RESTRICTED[1] = false
+RESTRICTED[Enum.AddOnRestrictionType.Combat] = false
 FIRE("ADDON_RESTRICTION_STATE_CHANGED", Enum.AddOnRestrictionType.Combat, Enum.AddOnRestrictionState.Inactive)
 RUN_TIMERS()
 assert(_G.WCTalkKey ~= nil, "WCTalkKey did not build")
