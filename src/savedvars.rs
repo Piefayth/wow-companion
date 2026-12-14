@@ -1,6 +1,64 @@
 //! The game's SavedVariables, read as values: the one reader of the save file
 //! (the session, the ledger's confirmations, the agent's export, the backups).
 
+/// Lua 5.1 hard limit on distinct constants in a single compiled chunk (SavedVariables file).
+pub(crate) const LUA51_CONST_LIMIT: usize = 262_143;
+
+fn fnv1a_64(tag: u8, slice: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325 ^ (tag as u64);
+    for &b in slice {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+/// Count distinct string and numeric constants in a SavedVariables byte stream,
+/// matching Lua 5.1's per-chunk `Proto->k` deduplicated constant pool.
+pub(crate) fn constant_count(bytes: &[u8]) -> usize {
+    let mut seen = std::collections::HashSet::new();
+    let mut i = 0;
+    let n = bytes.len();
+    while i < n {
+        match bytes[i] {
+            b'-' if i + 1 < n && bytes[i + 1] == b'-' => {
+                i += 2;
+                while i < n && bytes[i] != b'\n' { i += 1; }
+            }
+            b'"' => {
+                let start = i;
+                i += 1;
+                while i < n {
+                    if bytes[i] == b'\\' {
+                        i = (i + 2).min(n);
+                    } else if bytes[i] == b'"' {
+                        i += 1;
+                        break;
+                    } else {
+                        i += 1;
+                    }
+                }
+                seen.insert(fnv1a_64(1, &bytes[start..i]));
+            }
+            b'0'..=b'9' => {
+                let prev_ident = i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+                let start = if !prev_ident && i > 0 && bytes[i - 1] == b'-' { i - 1 } else { i };
+                while i < n && (bytes[i].is_ascii_digit() || bytes[i] == b'.') { i += 1; }
+                if i < n && (bytes[i] == b'e' || bytes[i] == b'E') {
+                    i += 1;
+                    if i < n && (bytes[i] == b'+' || bytes[i] == b'-') { i += 1; }
+                    while i < n && bytes[i].is_ascii_digit() { i += 1; }
+                }
+                if !prev_ident {
+                    seen.insert(fnv1a_64(2, &bytes[start..i]));
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    seen.len()
+}
+
 /// A save can contain a Lua byte string cut inside a character. Represent
 /// malformed bytes with Lua decimal escapes until the string is decoded.
 pub(crate) fn source(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
@@ -279,5 +337,12 @@ mod tests {
         assert_eq!(db.get("loads").and_then(Lua::number), Some(308.0));
         assert_eq!(db.get("log").unwrap().entries()[0].1, Lua::Bytes(b"Settings \xe2".to_vec()));
         assert_eq!(Lua::parse(r#""雪\195\169""#).unwrap().0, Lua::Text("雪é".into()));
+    }
+
+    #[test]
+    fn constant_count_deduplicates_and_ignores_comments() {
+        let lua = b"DB = {\n[\"a\"] = \"x\",\n[\"b\"] = \"x\", -- [999] \"comment\"\n[\"c\"] = 42,\n[\"d\"] = 42,\n[\"e\"] = -3.5,\n}\n";
+        // Distinct constants: "a", "x", "b", "c", 42, "d", "e", -3.5 -> 8
+        assert_eq!(constant_count(lua), 8);
     }
 }

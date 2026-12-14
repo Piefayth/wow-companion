@@ -9,6 +9,10 @@ use std::{
 
 /// Copies kept per save file, and separately per kind (game saves, our edits).
 const KEEP: usize = 10;
+/// Smaller copy cap for large Harvest.lua journal saves (chunks are archived individually too).
+const KEEP_HARVEST: usize = 2;
+/// Warn when any SavedVariables file crosses this percentage of Lua 5.1's 262,143 constant ceiling.
+const CONST_WARN_PCT: usize = 50;
 
 /// Account and character saves beneath the account selected by Link.
 fn saves(account: &Account) -> Vec<PathBuf> {
@@ -28,7 +32,9 @@ fn walk(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
             }
         } else if path.parent().and_then(Path::file_name).is_some_and(|name| name == "SavedVariables") {
             let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-            if name.starts_with("WowCompanion") && name.ends_with(".lua") {
+            if name.ends_with(".lua")
+                && (name.starts_with("WowCompanion") || name.starts_with("Harvest") || name.starts_with("SimpleController"))
+            {
                 found.push(path);
             }
         }
@@ -73,7 +79,7 @@ fn generations(folder: &Path) -> io::Result<Vec<u64>> {
     Ok(found)
 }
 
-fn archive(folder: &Path, bytes: &[u8]) -> io::Result<(PathBuf, Option<Vec<u8>>)> {
+fn archive_limit(folder: &Path, bytes: &[u8], keep: usize) -> io::Result<(PathBuf, Option<Vec<u8>>)> {
     fs::create_dir_all(folder)?;
     let lock = fs::File::options().read(true).write(true).create(true).truncate(false).open(folder.join("write.lock"))?;
     lock.lock()?;
@@ -84,28 +90,63 @@ fn archive(folder: &Path, bytes: &[u8]) -> io::Result<(PathBuf, Option<Vec<u8>>)
     let next = last.checked_add(1).ok_or_else(|| io::Error::other("backup generations exhausted"))?;
     let path = folder.join(format!("{next}.lua"));
     wow_companion_settings::replace_file(&path, bytes)?;
-    for n in all.iter().rev().skip(KEEP - 1) { fs::remove_file(folder.join(format!("{n}.lua")))?; }
+    for n in all.iter().rev().skip(keep.saturating_sub(1)) { fs::remove_file(folder.join(format!("{n}.lua")))?; }
     Ok((path, previous))
 }
 
-fn snapshot_one(save: &Path, owner: &session::Mailbox) -> io::Result<Option<String>> {
-    let folder = folder_for(save, &owner.id)?;
+fn archive(folder: &Path, bytes: &[u8]) -> io::Result<(PathBuf, Option<Vec<u8>>)> {
+    archive_limit(folder, bytes, KEEP)
+}
+
+fn constant_warning(name: &str, bytes: &[u8]) -> Option<String> {
+    let count = savedvars::constant_count(bytes);
+    let pct = count * 100 / savedvars::LUA51_CONST_LIMIT;
+    if pct >= CONST_WARN_PCT {
+        Some(format!(
+            "Your companion's saved file {name} is at {pct}% of WoW's {} Lua constant limit ({count} constants). Run tools/triage.py --sv-only to inspect.",
+            savedvars::LUA51_CONST_LIMIT
+        ))
+    } else {
+        None
+    }
+}
+
+fn snapshot_one(save: &Path, owner: &session::Mailbox) -> io::Result<Vec<String>> {
     let bytes = fs::read(save)?;
-    let is_link = save.file_name().is_some_and(|name| name == "WowCompanion_Link.lua");
+    let name = save.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut notes = Vec::new();
+    if let Some(warn) = constant_warning(&name, &bytes) {
+        notes.push(warn);
+    }
+    let keep = if name.starts_with("WowCompanion") {
+        Some(KEEP)
+    } else if name == "Harvest.lua" {
+        Some(KEEP_HARVEST)
+    } else {
+        None
+    };
+    let Some(keep) = keep else { return Ok(notes) };
+    let folder = folder_for(save, &owner.id)?;
+    let is_link = name == "WowCompanion_Link.lua";
     if is_link && link_owner(&bytes)? != owner.id { return Err(io::Error::other("Link mailOwner changed")) }
-    let (_, previous) = archive(&folder, &bytes)?;
+    let (_, previous) = archive_limit(&folder, &bytes, keep)?;
     if is_link && let Some(before) = previous
         && let Some(why) = reset_suspected(&savedvars::source(&before), &savedvars::source(&bytes))
     {
-        return Ok(Some(format!("Your companion's saved data looks reset ({why}). Review the last {KEEP} saves in {} before restoring with the game closed.", folder.display())));
+        notes.push(format!("Your companion's saved data looks reset ({why}). Review the last {KEEP} saves in {} before restoring with the game closed.", folder.display()));
     }
-    Ok(None)
+    Ok(notes)
 }
 
 pub(crate) fn snapshot(owner: &session::Mailbox) -> Vec<String> {
-    saves(&owner.account).iter().filter_map(|save| {
-        snapshot_one(save, owner).unwrap_or_else(|err| Some(format!("save backup failed for {}: {err}", save.display())))
-    }).collect()
+    let mut out = Vec::new();
+    for save in saves(&owner.account) {
+        match snapshot_one(&save, owner) {
+            Ok(notes) => out.extend(notes),
+            Err(err) => out.push(format!("save backup failed for {}: {err}", save.display())),
+        }
+    }
+    out
 }
 
 fn loads(save: &str) -> Option<u64> {
@@ -290,6 +331,19 @@ mod tests {
         fs::write(folder.join("5.lua"), save(999).replace("Player-A", "Player-B")).unwrap();
         assert_eq!(choose(&folder, "Player-A", b"", None).unwrap().0, second);
         assert_eq!(choose(&folder, "Player-A", save(4).as_bytes(), None).unwrap().0, first);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn harvest_backup_retention_and_constant_warning() {
+        let root = std::env::temp_dir().join(format!("wc-harvest-keep-{}", std::process::id()));
+        let folder = root.join("harvest");
+        for i in 1..=4 {
+            let body = format!("HarvestDB = {{ [\"seq\"] = {i} }}\n");
+            archive_limit(&folder, body.as_bytes(), KEEP_HARVEST).unwrap();
+        }
+        assert_eq!(generations(&folder).unwrap(), vec![3, 4]);
+        assert!(constant_warning("Harvest_Checklist.lua", b"DB = { [\"a\"] = 1 }\n").is_none());
         fs::remove_dir_all(root).unwrap();
     }
 }
