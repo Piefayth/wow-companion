@@ -1,8 +1,8 @@
 {
   "mcpServers": {
     "dev": {
-      "command": "./target/debug/wow-companion.exe",
-      "args": ["mcp", "--dev"],
+      "command": "python",
+      "args": ["-I", "tools/mcp_dev.py"],
       "cwd": "../../.."
     }
   }
