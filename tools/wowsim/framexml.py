@@ -30,7 +30,8 @@ WIDGET_TAGS: Set[str] = {
     "SimpleHTML", "ColorSelect", "Minimap", "UnitPositionFrame",
     "TaxiRouteFrame", "QuestPOIFrame", "ScenarioPOIFrame",
     "ArchaeologyDigSiteFrame", "FogOfWarFrame", "OffScreenFrame",
-    "Browser", "Checkout", "MovieFrame", "ItemButton",
+    "Browser", "Checkout", "MovieFrame", "ItemButton", "DropdownButton",
+    "DropDownToggleButton", "AuraContainer", "ContainedAlertFrame",
     "EventFrame", "EventButton", "EventScrollFrame", "EventEditBox",
 }
 
@@ -162,6 +163,9 @@ def _ensure_xml_helpers(sim: Any) -> None:
                 arr = {}
                 parent[key] = arr
             end
+            for i = 1, #arr do
+                if arr[i] == obj then return end
+            end
             arr[#arr + 1] = obj
         end
         function _SIM_XML_RESOLVE_GLOBAL(path)
@@ -194,10 +198,46 @@ def _ensure_xml_helpers(sim: Any) -> None:
                 return cur(self, ...)
             end
         end
+        function _SIM_XML_SET_SCRIPT(obj, sname, handler, isIntrinsic, mode)
+            if not obj.SetScript then return end
+            if isIntrinsic then
+                if mode == "postcall" then
+                    obj._xmlPost = obj._xmlPost or {}
+                    obj._xmlPost[sname] = _SIM_XML_CHAIN_SCRIPT(obj._xmlPost[sname], handler, "append")
+                else
+                    obj._xmlPre = obj._xmlPre or {}
+                    obj._xmlPre[sname] = _SIM_XML_CHAIN_SCRIPT(obj._xmlPre[sname], handler, "append")
+                end
+            else
+                obj._xmlUser = obj._xmlUser or {}
+                if mode == "append" or mode == "prepend" then
+                    obj._xmlUser[sname] = _SIM_XML_CHAIN_SCRIPT(obj._xmlUser[sname], handler, mode)
+                else
+                    obj._xmlUser[sname] = handler
+                end
+            end
+            local pre = obj._xmlPre and obj._xmlPre[sname]
+            local usr = obj._xmlUser and obj._xmlUser[sname]
+            local post = obj._xmlPost and obj._xmlPost[sname]
+            local combined = usr
+            if pre then combined = _SIM_XML_CHAIN_SCRIPT(pre, combined, "append") end
+            if post then combined = _SIM_XML_CHAIN_SCRIPT(combined, post, "append") end
+            if combined then
+                obj:SetScript(sname, combined)
+            end
+        end
         function _SIM_XML_CALL_ONLOAD(frame)
+            local wasVis = frame.IsVisible and frame:IsVisible()
             local fn = frame.GetScript and frame:GetScript("OnLoad")
             if type(fn) == "function" then
                 fn(frame)
+            end
+            return wasVis and frame.IsVisible and frame:IsVisible() or false
+        end
+        function _SIM_XML_CALL_ONSHOW(frame)
+            local onShow = frame.GetScript and frame:GetScript("OnShow")
+            if type(onShow) == "function" then
+                onShow(frame)
             end
         end
     """, name="@sim_framexml_helpers.lua")
@@ -387,7 +427,14 @@ def _apply_attributes(sim: Any, obj: Any, attrs_elem: ET.Element) -> None:
         obj.SetAttribute(obj, aname, val)
 
 
-def _apply_scripts(sim: Any, obj: Any, scripts_elem: ET.Element, xml_path: Path, addon_name: str) -> None:
+def _apply_scripts(
+    sim: Any,
+    obj: Any,
+    scripts_elem: ET.Element,
+    xml_path: Path,
+    addon_name: str,
+    is_intrinsic: bool = False,
+) -> None:
     _ensure_xml_helpers(sim)
     g = sim.lua.globals()
     for sc in scripts_elem:
@@ -411,16 +458,15 @@ def _apply_scripts(sim: Any, obj: Any, scripts_elem: ET.Element, xml_path: Path,
 
         inherit_mode = (sc.attrib.get("inherit") or "").strip().lower()
         intrinsic_order = (sc.attrib.get("intrinsicOrder") or "").strip().lower()
-        if inherit_mode in ("append", "prepend"):
-            prev = obj.GetScript(obj, sname) if hasattr(obj, "GetScript") else None
-            handler = g._SIM_XML_CHAIN_SCRIPT(prev, handler, inherit_mode)
+        if is_intrinsic:
+            mode = intrinsic_order or "precall"
         elif intrinsic_order == "postcall":
-            prev = obj.GetScript(obj, sname) if hasattr(obj, "GetScript") else None
-            handler = g._SIM_XML_CHAIN_SCRIPT(prev, handler, "append")
+            mode = "append"
         elif intrinsic_order == "precall":
-            prev = obj.GetScript(obj, sname) if hasattr(obj, "GetScript") else None
-            handler = g._SIM_XML_CHAIN_SCRIPT(prev, handler, "prepend")
-        obj.SetScript(obj, sname, handler)
+            mode = "prepend"
+        else:
+            mode = inherit_mode
+        g._SIM_XML_SET_SCRIPT(obj, sname, handler, is_intrinsic, mode)
 
 
 def _apply_font_props(sim: Any, font_obj: Any, elem: ET.Element, templates: Dict[str, ET.Element]) -> None:
@@ -566,6 +612,9 @@ def _apply_texture_body(
     addon_name: str,
     templates: Dict[str, ET.Element],
 ) -> None:
+    tparent = tex.GetParent(tex) if hasattr(tex, "GetParent") else None
+    if tparent is not None:
+        _bind_parent_key(sim, tparent, tex, elem)
     _apply_mixins(sim, tex, elem)
     has_asset = False
     if "file" in elem.attrib:
@@ -626,7 +675,6 @@ def _create_texture_from_elem(
     else:
         tex = frame.CreateTexture(frame, rname, level, inh, sub_level)
     _apply_texture_body(sim, tex, reg_el, parent_name, xml_path, addon_name, templates)
-    _bind_parent_key(sim, frame, tex, reg_el)
     return tex
 
 
@@ -765,10 +813,16 @@ def _apply_animations(
 def _fire_onload(sim: Any, obj: Any, xml_path: Path, addon_name: str) -> None:
     _ensure_xml_helpers(sim)
     g = sim.lua.globals()
+    fire_show = False
     try:
-        g._SIM_XML_CALL_ONLOAD(obj)
+        fire_show = bool(g._SIM_XML_CALL_ONLOAD(obj))
     except Exception as exc:
         g.SIM_LUA_ERRORS[len(g.SIM_LUA_ERRORS) + 1] = f"{addon_name}/{xml_path.name}:OnLoad: {exc}"
+    if fire_show:
+        try:
+            g._SIM_XML_CALL_ONSHOW(obj)
+        except Exception as exc:
+            g.SIM_LUA_ERRORS[len(g.SIM_LUA_ERRORS) + 1] = f"{addon_name}/{xml_path.name}:OnShow: {exc}"
 
 
 def _apply_element_body(
@@ -780,6 +834,7 @@ def _apply_element_body(
     addon_ns: Any,
     templates: Dict[str, ET.Element],
     run_onload: bool = False,
+    is_intrinsic: bool = False,
 ) -> None:
     """Apply attributes, mixins, KeyValues, Attributes, size, anchors, layers, child frames,
     animations, and scripts to `frame`. Fires `OnLoad` only when `run_onload=True`."""
@@ -799,6 +854,9 @@ def _apply_element_body(
         return
 
     parent_name = _named_ancestor(frame)
+    fparent = frame.GetParent(frame) if hasattr(frame, "GetParent") else None
+    if fparent is not None:
+        _bind_parent_key(sim, fparent, frame, elem)
     _apply_mixins(sim, frame, elem)
 
     # Frame & widget scalar attributes
@@ -983,7 +1041,7 @@ def _apply_element_body(
         elif ct == "Animations":
             _apply_animations(sim, frame, ch, xml_path, addon_name, templates)
         elif ct == "Scripts":
-            _apply_scripts(sim, frame, ch, xml_path, addon_name)
+            _apply_scripts(sim, frame, ch, xml_path, addon_name, is_intrinsic=is_intrinsic)
 
     if run_onload:
         _fire_onload(sim, frame, xml_path, addon_name)
@@ -1004,6 +1062,7 @@ def apply_template(
     is_root = visited is None
     if visited is None:
         visited = set()
+    intrinsics: Dict[str, Tuple[str, ET.Element]] = getattr(sim, "_xml_intrinsics", {})
     for raw in template_names.split(","):
         tname = raw.strip()
         if not tname or tname in visited:
@@ -1012,6 +1071,13 @@ def apply_template(
         if el is None:
             continue
         visited.add(tname)
+        el_tag = _tag(el)
+        if el_tag in intrinsics and f"__intr:{el_tag}" not in visited:
+            visited.add(f"__intr:{el_tag}")
+            _apply_element_body(
+                sim, frame, intrinsics[el_tag][1], Path(f"<{el_tag}>"), "", None, templates,
+                run_onload=False, is_intrinsic=True,
+            )
         inh = el.attrib.get("inherits")
         if inh:
             apply_template(sim, frame, inh, templates, visited, run_onload=False)
@@ -1031,10 +1097,6 @@ def instantiate_widget(
 ) -> Any:
     g = sim.lua.globals()
     kind = _tag(elem)
-    intrinsics: Dict[str, Tuple[str, ET.Element]] = getattr(sim, "_xml_intrinsics", {})
-    intrinsic_el: Optional[ET.Element] = None
-    if kind in intrinsics:
-        kind, intrinsic_el = intrinsics[kind]
 
     parent_name = _named_ancestor(parent)
     name = _sub_parent(elem.attrib.get("name"), parent_name)
@@ -1043,7 +1105,7 @@ def instantiate_widget(
         parent = g[p_attr] if p_attr else g.UIParent
     inherits = elem.attrib.get("inherits")
 
-    # Defer template OnLoad until the concrete element's KeyValues, mixins, children & Scripts are applied
+    # Defer template/intrinsic OnLoad until the concrete element's KeyValues, mixins, children & Scripts are applied
     prev_defer = getattr(sim, "_defer_xml_onload", False)
     sim._defer_xml_onload = True
     try:
@@ -1051,9 +1113,6 @@ def instantiate_widget(
     finally:
         sim._defer_xml_onload = prev_defer
 
-    _bind_parent_key(sim, parent, frame, elem)
-    if intrinsic_el is not None:
-        _apply_element_body(sim, frame, intrinsic_el, xml_path, addon_name, addon_ns, templates, run_onload=False)
     _apply_element_body(sim, frame, elem, xml_path, addon_name, addon_ns, templates, run_onload=True)
     return frame
 

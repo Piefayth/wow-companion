@@ -234,6 +234,7 @@ local methods = {
 	GetRegions = function(s) return unpack(s.regions or {}) end,
 	GetNumRegions = function(s) return #(s.regions or {}) end,
 	SetParent = function(s, p)
+		if type(p) == "string" then p = _G[p] end
 		validParent(s, p)
 		if s.parent == p then return end
 		local was = s:IsVisible()
@@ -249,9 +250,9 @@ local methods = {
 	end,
 	GetWidth = function(s) return s.w end, GetHeight = function(s) return s.h end,
 	GetSize = function(s) return s:GetWidth(), s:GetHeight() end,
-	SetWidth = function(s, w) checkProtected(s, "SetWidth") s.w = w end,
-	SetHeight = function(s, h) checkProtected(s, "SetHeight") s.h = h end,
-	SetSize = function(s, w, h) checkProtected(s, "SetSize") s.w, s.h = w, h end,
+	SetWidth = function(s, w) checkProtected(s, "SetWidth") s.w, s._ew = w, w end,
+	SetHeight = function(s, h) checkProtected(s, "SetHeight") s.h, s._eh = h, h end,
+	SetSize = function(s, w, h) checkProtected(s, "SetSize") s.w, s.h, s._ew, s._eh = w, h, w, h end,
 	GetLeft = function(s) return s.left end, GetTop = function(s) return s.top end,
 	GetRight = function(s) return s.left + s.w end, GetBottom = function(s) return s.top - s.h end,
 	GetCenter = function(s) return s.left + s.w / 2, s.top - s.h / 2 end,
@@ -283,7 +284,7 @@ local methods = {
 		end
 		return sc
 	end,
-	GetFrameLevel = function(s) return s.level or (s.parent and s.parent:GetFrameLevel()+1) or 1 end,
+	GetFrameLevel = function(s) return s.level or (type(s.parent) == "table" and s.parent.GetFrameLevel and s.parent:GetFrameLevel() + 1) or 1 end,
 	SetFrameLevel = function(s,level) s.level=level end,
 	GetRaisedFrameLevel = function(s) return s:GetFrameLevel() + 1 end,
 	GetHighestFrameLevel = function(s)
@@ -430,6 +431,9 @@ local methods = {
 	GetText = function(s) return s.text end,
 	SetText = function(s, t)
 		s.text = t
+		if type(s.fontString) == "table" and s.fontString ~= s and s.fontString.SetText then
+			s.fontString:SetText(t)
+		end
 		if type(t) == "string" and t ~= "" then SHOWN[#SHOWN + 1] = t end
 		-- (a test's watch of the words set: book_replay's waits, without walking every frame a frame)
 		local texted = rawget(_G, "TEXTED")
@@ -478,7 +482,7 @@ local methods = {
 	SetVertTile = function(s, on) s.vertTile = not not on end,
 	GetVertTile = function(s) return s.vertTile == true end,
 	SetAtlas = function(s, name) s.atlas = name end,
-	SetColorTexture = function(s, r, g, b, a) s.atlas, s.texture, s.colour = nil, nil, { r, g, b, a } end,
+	SetColorTexture = function(s, r, g, b, a) s.atlas, s.texture, s.colour = nil, nil, { r, g, b, a or 1 } end,
 	SetTexture = function(s, file) s.atlas, s.texture = nil, file end,
 	GetTexture = function(s) return s.texture end,
 	GetTextureFilePath = function(s) return type(s.texture) == "string" and s.texture or nil end,
@@ -1443,6 +1447,7 @@ local CANONICAL_KINDS = {}
 for k in pairs(OBJECT_PARENTS) do CANONICAL_KINDS[k:lower()] = k end
 function CreateFrame(kind, name, parent, template)
 	if type(kind) == "string" then kind = CANONICAL_KINDS[kind:lower()] or kind end
+	if type(parent) == "string" then parent = _G[parent] end
 	validParent(false, parent)
 	assert(not (parent and (BUILT or DRAWING)), "parented frame while drawing")
 	if DRAWING and type(MADE) == "number" then MADE = MADE + 1 end

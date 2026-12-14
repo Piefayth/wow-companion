@@ -112,6 +112,41 @@ SHARED_CORE_FILES: Tuple[str, ...] = (
     "Blizzard_SharedXML/TypeUtil.lua",
     "Blizzard_SharedXML/CircularBuffer.lua",
     "Blizzard_SharedXML/PixelUtil.lua",
+    "Blizzard_SharedXML/Mainline/NineSliceLayouts.lua",
+    "Blizzard_SharedXML/Camelot/NineSliceLayouts.lua",
+    "Blizzard_SharedXML/NineSlice.lua",
+    "Blizzard_SharedXML/Backdrop.lua",
+    "Blizzard_SharedXML/TableBuilder.lua",
+    "Blizzard_SharedXML/Interpolator.lua",
+    "Blizzard_SharedXML/Shared/Frame/EventFrame.lua",
+    "Blizzard_SharedXML/Shared/Frame/EventButton.lua",
+    "Blizzard_SharedXML/Shared/Frame/EventEditBox.lua",
+    "Blizzard_SharedXML/Shared/Frame/EventScrollFrame.lua",
+    "Blizzard_SharedXML/DataProvider.lua",
+    "Blizzard_SharedXML/IndexRangeDataProvider.lua",
+    "Blizzard_SharedXML/TreeListDataProvider.lua",
+    "Blizzard_SharedXML/Shared/Scroll/ScrollUtil.lua",
+    "Blizzard_SharedXML/Shared/Scroll/ScrollController.lua",
+    "Blizzard_SharedXML/Shared/Scroll/ScrollBoxPadding.lua",
+    "Blizzard_SharedXML/Shared/Scroll/ScrollBoxViewUtil.lua",
+    "Blizzard_SharedXML/Shared/Scroll/ScrollBoxStride.lua",
+    "Blizzard_SharedXML/Shared/Scroll/ScrollBoxView.lua",
+    "Blizzard_SharedXML/Shared/Scroll/ScrollBoxListView.lua",
+    "Blizzard_SharedXML/Shared/Scroll/ScrollBoxLinearView.lua",
+    "Blizzard_SharedXML/Shared/Scroll/ScrollBoxBiaxalView.lua",
+    "Blizzard_SharedXML/Shared/Scroll/ScrollBoxTreeView.lua",
+    "Blizzard_SharedXML/Shared/Scroll/ScrollBoxSequenceView.lua",
+    "Blizzard_SharedXML/Shared/Scroll/ScrollBoxGridView.lua",
+    "Blizzard_SharedXML/Shared/Scroll/ScrollBox.lua",
+    "Blizzard_SharedXML/Shared/Scroll/ScrollBar.lua",
+    "Blizzard_SharedXML/Shared/Scroll/ScrollTemplates.lua",
+    "Blizzard_SharedXML/Shared/Scroll/TrimScrollBar.lua",
+    "Blizzard_SharedXML/Shared/Scroll/MinimalScrollBar.lua",
+    "Blizzard_SharedXML/Mainline/SharedUIPanelTemplates.lua",
+    "Blizzard_SharedXML/Camelot/SharedUIPanelTemplates.lua",
+    "Blizzard_SharedXML/PortraitFrame.lua",
+    "Blizzard_SharedXML/Shared/Button/UIPanelButtonTemplates.lua",
+    "Blizzard_SharedXML/HybridScrollFrame.lua",
     "Blizzard_SharedXML/Mainline/SoundKitConstants.lua",
     # 5. Blizzard_ObjectAPI pure-Lua core
     "Blizzard_ObjectAPI/Mainline/ItemLocation.lua",
@@ -134,7 +169,13 @@ SHARED_CORE_FILES: Tuple[str, ...] = (
     # 8. Blizzard_ChatFrameBase & UnitFrame pure-Lua utilities
     "Blizzard_ChatFrameBase/Shared/ChatFrameConstants.lua",
     "Blizzard_ChatFrameBase/Shared/ChatFrameUtil.lua",
+    "Blizzard_ChatFrameBase/Shared/ChatFrameFiltersSecure.lua",
+    "Blizzard_ChatFrameBase/Shared/ChatFrameFilters.lua",
     "Blizzard_UnitFrame/Mainline/PowerBarColorUtil.lua",
+    "Blizzard_AuctionHouseUI/Shared/Blizzard_AuctionData.lua",
+    "Blizzard_AuctionHouseUI/Camelot/Blizzard_AuctionData.lua",
+    "Blizzard_AuctionHouseUI/Shared/Blizzard_AuctionHouseUtil.lua",
+    "Blizzard_AuctionHouseUI/Shared/Blizzard_AuctionHouseCategoriesList.lua",
 )
 
 # Minimal C++ engine functions expected by real Blizzard SharedXML/FrameXML at load time.
@@ -289,7 +330,68 @@ end
 _PRE_SHARED_BC: Optional[str] = None
 _SHARED_FP_CACHE: Dict[str, str] = {}
 _SHARED_BC_MEM: Dict[str, List[Tuple[str, str, str]]] = {}  # key -> [(addon_name, rel, bc_str)]
+_SHARED_XML_CACHE: Dict[str, Tuple[Dict[str, Any], Dict[str, Tuple[str, Any]]]] = {}
 _BUNDLE_MAGIC = b"WCSB1"
+
+# Virtual-only Blizzard SharedXML template files (0 concrete frames; parsed once per process).
+SHARED_VIRTUAL_XML_FILES: Tuple[str, ...] = (
+    "Blizzard_SharedXML/Shared/Frame/EventFrame.xml",
+    "Blizzard_SharedXML/Shared/Frame/EventButton.xml",
+    "Blizzard_SharedXML/Shared/Frame/EventEditBox.xml",
+    "Blizzard_SharedXML/Shared/Frame/EventScrollFrame.xml",
+    "Blizzard_SharedXML/Shared/Scroll/ScrollBox.xml",
+    "Blizzard_SharedXML/Shared/Scroll/ScrollBar.xml",
+    "Blizzard_SharedXML/Shared/Scroll/ScrollTemplates.xml",
+    "Blizzard_SharedXML/Shared/Scroll/TrimScrollBar.xml",
+    "Blizzard_SharedXML/Shared/Scroll/MinimalScrollBar.xml",
+    "Blizzard_SharedXML/Shared/Button/UIPanelButtonTemplates.xml",
+    "Blizzard_SharedXML/Mainline/SharedUIPanelTemplates.xml",
+    "Blizzard_SharedXML/HybridScrollFrame.xml",
+    "Blizzard_AuctionHouseUI/Mainline/Blizzard_AuctionHouseCategoriesList.xml",
+)
+
+
+def install_shared_xml_templates(sim: Any, ui_source: Optional[str] = None) -> int:
+    """Register real Blizzard virtual XML templates (`WowScrollBoxList`, `MinimalScrollBar`,
+    `UIPanelButtonTemplate`, `UIPanelDynamicResizeButtonTemplate`, `InputBoxTemplate`, etc.)
+    into `sim._xml_templates` in ~0.01ms per VM (parsed once per process)."""
+    import xml.etree.ElementTree as ET
+    src = ui_source or game.UI_SOURCE
+    if not src:
+        return 0
+    addons_dir = Path(src) / "Interface" / "AddOns"
+    key = str(addons_dir)
+    cached = _SHARED_XML_CACHE.get(key)
+    if cached is None:
+        tmpls: Dict[str, Any] = {}
+        intrs: Dict[str, Tuple[str, Any]] = {}
+        if addons_dir.is_dir():
+            for rel in SHARED_VIRTUAL_XML_FILES:
+                p = addons_dir / rel
+                if not p.is_file():
+                    continue
+                try:
+                    root = ET.fromstring(p.read_text(encoding="utf-8-sig", errors="replace").lstrip())
+                except ET.ParseError:
+                    continue
+                for ch in root:
+                    tname = ch.attrib.get("name")
+                    if not tname:
+                        continue
+                    if ch.attrib.get("intrinsic", "").lower() == "true":
+                        ct = ch.tag.split("}", 1)[-1]
+                        base = intrs[ct][0] if ct in intrs else ct
+                        intrs[tname] = (base, ch)
+                    elif ch.attrib.get("virtual", "").lower() == "true":
+                        tmpls[tname] = ch
+        cached = (tmpls, intrs)
+        _SHARED_XML_CACHE[key] = cached
+    tmpls, intrs = cached
+    if tmpls:
+        sim._xml_templates.update(tmpls)
+    if intrs:
+        sim._xml_intrinsics.update(intrs)
+    return len(tmpls)
 
 
 def _shared_fingerprint(addons_dir: Path) -> str:

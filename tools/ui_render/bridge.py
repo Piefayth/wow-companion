@@ -217,7 +217,7 @@ do
 	function m.GetFrameStrata(s)
 		if s._strata then return s._strata end
 		local p = s.parent
-		while p do
+		while type(p) == "table" do
 			if p._strata then return p._strata end
 			p = p.parent
 		end
@@ -232,7 +232,7 @@ do
 	function m.HasFixedFrameLevel(s) return s._fixedLevel == true end
 	function m.GetFrameLevel(s)
 		if s._fixedLevel and s._fixedVal then return s._fixedVal end
-		if s.parent then
+		if type(s.parent) == "table" and s.parent.GetFrameLevel then
 			local pl = s.parent:GetFrameLevel()
 			if s._levelOffset ~= nil then return math.max(0, pl + s._levelOffset) end
 			return pl + 1
@@ -603,8 +603,8 @@ local function _jstr(s)
 	end) .. '"'
 end
 local function _jnum(v)
-	if v == nil then return "null" end
-	if v ~= v or v == math.huge or v == -math.huge then return "null" end
+	v = tonumber(v)
+	if v == nil or v ~= v or v == math.huge or v == -math.huge then return "null" end
 	return tostring(v)
 end
 local function _jval(v)
@@ -711,7 +711,10 @@ end
 
 function _UI_FIRE_SIZE(id, w, h)
 	local f = FRAMES[id]
-	if f then TRIGGER(f, "OnSizeChanged", w, h) end
+	if f then
+		local ok, err = pcall(TRIGGER, f, "OnSizeChanged", w, h)
+		if not ok and geterrorhandler then geterrorhandler()(err) end
+	end
 end
 """
 

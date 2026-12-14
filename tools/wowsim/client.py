@@ -28,7 +28,7 @@ from wowsim.boot import (  # noqa: E402
     resolve_load_order,
 )
 from wowsim.blizzard_data import install_enums_and_constants, install_global_strings  # noqa: E402
-from wowsim.blizzard_shared import boot_blizzard_shared  # noqa: E402
+from wowsim.blizzard_shared import boot_blizzard_shared, install_shared_xml_templates  # noqa: E402
 from wowsim.framexml import _apply_element_body, apply_template, load_xml_file  # noqa: E402
 from wowsim.world import (  # noqa: E402
     AuctionListing,
@@ -292,8 +292,27 @@ InputDeviceIconSetManager = {
 }
 function GetBindingAction() return "" end
 function GetBindingKey() return nil end
-function SetOverrideBindingClick() end
-function ClearOverrideBindings() end
+do
+	local _overrideBindings = {}
+	function SetOverrideBinding(owner, isPriority, key, command)
+		if owner and key then _overrideBindings[owner] = _overrideBindings[owner] or {}; _overrideBindings[owner][key] = command end
+	end
+	function SetOverrideBindingClick(owner, isPriority, key, buttonName, mouseClick)
+		SetOverrideBinding(owner, isPriority, key, "CLICK " .. tostring(buttonName or "") .. ":" .. tostring(mouseClick or "LeftButton"))
+	end
+	function SetOverrideBindingSpell(owner, isPriority, key, spellName)
+		SetOverrideBinding(owner, isPriority, key, "SPELL " .. tostring(spellName or ""))
+	end
+	function SetOverrideBindingItem(owner, isPriority, key, itemName)
+		SetOverrideBinding(owner, isPriority, key, "ITEM " .. tostring(itemName or ""))
+	end
+	function SetOverrideBindingMacro(owner, isPriority, key, macroName)
+		SetOverrideBinding(owner, isPriority, key, "MACRO " .. tostring(macroName or ""))
+	end
+	function ClearOverrideBindings(owner)
+		if owner then _overrideBindings[owner] = nil end
+	end
+end
 function PlaySound() return true, 0 end
 function PlaySoundFile() return true, -1 end
 function StopSound() end
@@ -395,6 +414,7 @@ C_Calendar = {
 	GetDayEvent = function() return nil end,
 	GetDate = function() return C_DateAndTime.GetCurrentCalendarTime() end,
 	SetAbsMonth = function() end,
+	GetNumPendingInvites = function() return 0 end,
 }
 C_GameRules = {
 	GetForeverExperiencePreset = function() return 1 end,
@@ -594,13 +614,48 @@ C_Texture = {
 }
 
 -- Standard Blizzard global frames & fonts
+local function _SIM_INIT_PANEL_TAB(tb)
+	if tb.Left then return tb end
+	tb:SetHeight(32)
+	tb.Left = tb:CreateTexture(nil, "BACKGROUND")
+	tb.Left:SetSize(10, 32)
+	tb.Left:SetPoint("TOPLEFT", tb, "TOPLEFT", 0, 0)
+	tb.Left:SetColorTexture(0.14, 0.14, 0.18, 0.95)
+	tb.Right = tb:CreateTexture(nil, "BACKGROUND")
+	tb.Right:SetSize(10, 32)
+	tb.Right:SetPoint("TOPRIGHT", tb, "TOPRIGHT", 0, 0)
+	tb.Right:SetColorTexture(0.14, 0.14, 0.18, 0.95)
+	tb.Middle = tb:CreateTexture(nil, "BACKGROUND")
+	tb.Middle:SetPoint("TOPLEFT", tb.Left, "TOPRIGHT", 0, 0)
+	tb.Middle:SetPoint("BOTTOMRIGHT", tb.Right, "BOTTOMLEFT", 0, 0)
+	tb.Middle:SetColorTexture(0.14, 0.14, 0.18, 0.95)
+	tb.LeftActive = tb:CreateTexture(nil, "BACKGROUND")
+	tb.LeftActive:SetSize(10, 32)
+	tb.LeftActive:SetPoint("TOPLEFT", tb, "TOPLEFT", 0, 0)
+	tb.LeftActive:SetColorTexture(0.26, 0.24, 0.18, 0.98)
+	tb.LeftActive:Hide()
+	tb.RightActive = tb:CreateTexture(nil, "BACKGROUND")
+	tb.RightActive:SetSize(10, 32)
+	tb.RightActive:SetPoint("TOPRIGHT", tb, "TOPRIGHT", 0, 0)
+	tb.RightActive:SetColorTexture(0.26, 0.24, 0.18, 0.98)
+	tb.RightActive:Hide()
+	tb.MiddleActive = tb:CreateTexture(nil, "BACKGROUND")
+	tb.MiddleActive:SetPoint("TOPLEFT", tb.LeftActive, "TOPRIGHT", 0, 0)
+	tb.MiddleActive:SetPoint("BOTTOMRIGHT", tb.RightActive, "BOTTOMLEFT", 0, 0)
+	tb.MiddleActive:SetColorTexture(0.26, 0.24, 0.18, 0.98)
+	tb.MiddleActive:Hide()
+	tb.Text = tb:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	tb.Text:SetPoint("CENTER", tb, "CENTER", 0, 2)
+	tb:SetFontString(tb.Text)
+	return tb
+end
 for _, n in ipairs({
 	"WorldFrame", "Minimap", "MinimapCluster", "ChatFrame1", "ChatFrame1EditBox",
 	"GameTooltip", "ItemRefTooltip", "ContainerFrameCombinedBags", "CharacterFrame", "PaperDollFrame", "TalkingHeadFrame", "ColorPickerFrame", "GlobalFXDialogModelScene",
 	"AuctionHouseFrame", "AuctionFrame", "MerchantFrame", "MailFrame", "SettingsPanel",
 	"WorldMapFrame", "EditModeManagerFrame", "SmartNavigation", "PlayerFrame", "TargetFrame",
 	"MainMenuBar", "GameMenuFrame", "GossipFrame", "QuestFrame", "SpellBookFrame",
-	"ObjectiveTrackerFrame", "CompactRaidFrameManager", "UIErrorsFrame", "StaticPopup1",
+	"ObjectiveTrackerFrame", "ProfessionsRecipeTracker", "CompactRaidFrameManager", "UIErrorsFrame", "StaticPopup1",
 }) do
 	if not _G[n] then
 		local f = CreateFrame("Frame", n, UIParent)
@@ -609,6 +664,67 @@ for _, n in ipairs({
 			or n == "GameMenuFrame" or n == "GossipFrame" or n == "QuestFrame"
 			or n == "GameTooltip" or n == "ItemRefTooltip" or n == "StaticPopup1" then
 			f:Hide()
+		end
+		if n == "QuestFrame" or n == "CharacterFrame" or n == "MerchantFrame" or n == "MailFrame"
+			or n == "GossipFrame" or n == "SpellBookFrame" or n == "AuctionHouseFrame"
+			or n == "SettingsPanel" or n == "WorldMapFrame" then
+			f.TitleContainer = CreateFrame("Frame", nil, f)
+			f.TitleContainer.TitleText = f.TitleContainer:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+			f.CloseButton = CreateFrame("Button", nil, f)
+		end
+		if n == "QuestFrame" then
+			local qr = CreateFrame("Frame", "QuestInfoRewardsFrame", f)
+			qr.MoneyFrame = CreateFrame("Frame", "QuestInfoMoneyFrame", qr)
+			CreateFrame("Frame", "QuestFrameDetailPanel", f)
+			CreateFrame("Frame", "QuestFrameRewardPanel", f)
+			CreateFrame("Frame", "QuestFrameGreetingPanel", f)
+			CreateFrame("Frame", "QuestFrameProgressPanel", f)
+			local qm = CreateFrame("ModelScene", "QuestModelScene", UIParent)
+			qm:Hide()
+		end
+		if n == "AuctionHouseFrame" then
+			f:SetSize(838, 538)
+			f:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+			f.Bg = f:CreateTexture(nil, "BACKGROUND")
+			f.Bg:SetAllPoints(f)
+			f.Bg:SetColorTexture(0.08, 0.08, 0.10, 0.96)
+			f.DisplayMode = { Buy = 1, ItemBuy = 2, CommoditiesBuy = 3, ItemSell = 4, CommoditiesSell = 5, Auctions = 6 }
+			f.Tabs = {}
+			local tabLabels = { "Buy", "Sell", "Auctions" }
+			for ti, lbl in ipairs(tabLabels) do
+				local tb = _SIM_INIT_PANEL_TAB(CreateFrame("Button", "AuctionHouseFrameTab" .. ti, f))
+				tb:SetSize(90, 32)
+				tb:SetText(lbl)
+				if ti == 1 then
+					tb:SetPoint("TOPLEFT", f, "BOTTOMLEFT", 12, 2)
+				else
+					tb:SetPoint("TOPLEFT", f.Tabs[ti - 1], "TOPRIGHT", 4, 0)
+				end
+				f.Tabs[ti] = tb
+			end
+			f.BuyTab, f.SellTab, f.AuctionsTab = f.Tabs[1], f.Tabs[2], f.Tabs[3]
+			f.SetTitle = function(self, t) self.TitleContainer.TitleText:SetText(tostring(t or "")) end
+			f.SetDisplayMode = function(self, mode) self.displayMode = mode end
+			f.GetDisplayMode = function(self) return self.displayMode end
+			f.ClearPostItem = function() end
+			f.IsVisible = function(self) return self.shown == true end
+			f.BrowseResultsFrame = CreateFrame("Frame", nil, f)
+			f.ItemBuyFrame = CreateFrame("Frame", nil, f)
+			f.CommoditiesBuyFrame = CreateFrame("Frame", nil, f)
+			f.ItemSellFrame = CreateFrame("Frame", nil, f)
+			f.CommoditiesSellFrame = CreateFrame("Frame", nil, f)
+			f.AuctionsFrame = CreateFrame("Frame", nil, f)
+			f.SearchBar = CreateFrame("Frame", nil, f)
+			f.MoneyFrameBorder = CreateFrame("Frame", nil, f)
+			f.MoneyFrameBorder.MoneyFrame = CreateFrame("Frame", nil, f.MoneyFrameBorder)
+			local mpf = CreateFrame("Frame", "AuctionHouseMultisellProgressFrame", UIParent)
+			mpf.ProgressBar = CreateFrame("StatusBar", nil, mpf)
+			mpf.Start = function(self, icon, total) self._icon, self._total = icon, total end
+			mpf.Refresh = function(self, cur, total) self._cur, self._total = cur, total end
+			mpf:Hide()
+		end
+		if n == "ProfessionsRecipeTracker" then
+			f.Header = CreateFrame("Frame", nil, f)
 		end
 	end
 end
@@ -669,21 +785,8 @@ GamepadMode = {
 	},
 }
 
--- PanelTemplates, Settings, EventRegistry, MenuUtil, SlashCmdList
-function PanelTemplates_SetNumTabs(frame, numTabs)
-	frame.numTabs = numTabs
-	if frame.FrameGlow and frame.Tabs and frame.Tabs[1] then
-		frame.FrameGlow:SetFrameLevel(math.max(0, frame.Tabs[1]:GetFrameLevel() - 1))
-	end
-end
-function PanelTemplates_SetTab(frame, id) frame.selectedTab = id end
-function PanelTemplates_GetSelectedTab(frame) return frame.selectedTab or 1 end
-function PanelTemplates_UpdateTabs() end
-function PanelTemplates_SelectTab(tab) tab._selected = true end
-function PanelTemplates_DeselectTab(tab) tab._selected = false end
-function ButtonFrameTemplate_HidePortrait(frame)
-	if frame.PortraitContainer then frame.PortraitContainer:Hide() end
-end
+-- PanelTemplates & ButtonFrameTemplate are provided by real Blizzard SharedUIPanelTemplates.lua
+GetAppropriateTooltip = GetAppropriateTooltip or function() return GameTooltip end
 function CloseSpecialWindows() end
 function ShowUIPanel(f)
 	if not f then return end
@@ -902,8 +1005,23 @@ function UnitIsDead(u) return false end
 function UnitIsGhost(u) return false end
 function UnitAffectingCombat(u) return LOCKDOWN == true end
 function UnitExists(u) return u == "player" end
+function UnitIsVisible(u) return u == "player" end
 function UnitIsPlayer(u) return u == "player" end
+function UnitCastingInfo() return nil end
+function UnitChannelInfo() return nil end
+function UnitCastingDuration() return nil end
+function UnitChannelDuration() return nil end
+function UnitPlayerControlled(u) return u == "player" end
+function UnitIsTapDenied() return false end
+function UnitInPartyIsAI() return false end
 function UnitIsUnit(a, b) return a == b end
+function GetAutoCompleteRealms() return {} end
+function SecureButton_GetUnit(frame)
+	return type(frame) == "table" and frame.GetAttribute and frame:GetAttribute("unit") or nil
+end
+function SecureButton_GetModifiedUnit(frame)
+	return SecureButton_GetUnit(frame)
+end
 function UnitOnTaxi() return false end
 function UnitPosition() return 1600.0, -4400.0, 0.0, 1 end
 function IsMounted() return false end
@@ -1006,8 +1124,18 @@ function GetReleaseTimeRemaining() return 0 end
 function GetNumBindings() return 0 end
 function GetActionInfo() return nil end
 function GetActionBarPage() return 1 end
+NUM_ACTIONBAR_BUTTONS = NUM_ACTIONBAR_BUTTONS or 12
+NUM_PET_ACTION_SLOTS = NUM_PET_ACTION_SLOTS or 10
+NUM_STANCE_SLOTS = NUM_STANCE_SLOTS or 10
 function GetShapeshiftForm() return 0 end
 function GetNumShapeshiftForms() return 0 end
+function PetHasActionBar() return false end
+function GetPetActionInfo() return nil end
+function GetPetActionCooldown() return 0, 0, 0 end
+function IsPetAttackAction() return false end
+function SetPortraitTexture(tex, unit)
+	if type(tex) == "table" and tex.SetTexture then tex:SetTexture("Interface\\Icons\\INV_Misc_QuestionMark") end
+end
 function HasAction() return false end
 function GetNumMacroIcons() return 0 end
 function GetNumMacros() return 0, 0 end
@@ -1019,7 +1147,36 @@ function GetSpellBookItemName() return nil end
 function GetTimeToWellRested() return nil end
 function GetXPExhaustion() return nil end
 function GetWatchedFactionInfo() return nil end
-function GetChannelList() return end
+do
+	local _channels = {}
+	function GetChannelList()
+		local out = {}
+		for i, name in ipairs(_channels) do
+			out[#out + 1] = i; out[#out + 1] = name; out[#out + 1] = false
+		end
+		return unpack(out)
+	end
+	function GetChannelName(idOrName)
+		if type(idOrName) == "number" then
+			return idOrName, _channels[idOrName], 0
+		end
+		for i, name in ipairs(_channels) do
+			if name == idOrName then return i, name, 0 end
+		end
+		return 0, nil, 0
+	end
+	function JoinChannelByName(name)
+		for i, n in ipairs(_channels) do if n == name then return i, name end end
+		_channels[#_channels + 1] = tostring(name or "")
+		return #_channels, _channels[#_channels]
+	end
+	JoinPermanentChannel = JoinChannelByName
+	function LeaveChannelByName(name)
+		for i = #_channels, 1, -1 do
+			if _channels[i] == name then table.remove(_channels, i) end
+		end
+	end
+end
 function GetNumFriends() return 0 end
 function GetNumGuildMembers() return 0, 0, 0 end
 function IsInGuild() return false end
@@ -1114,13 +1271,32 @@ do
 		[18] = "WoW Token", [19] = "Profession",
 	}
 	local _ITEM_SUBCLASSES = {
-		[0] = { [0] = "Explosives and Devices", [1] = "Potion", [2] = "Elixir", [3] = "Flask", [4] = "Scroll", [5] = "Food & Drink", [7] = "Bandage", [8] = "Other" },
-		[1] = { [0] = "Bag", [1] = "Soul Bag", [2] = "Herb Bag", [3] = "Enchanting Bag", [4] = "Engineering Bag", [5] = "Gem Bag", [6] = "Mining Bag", [7] = "Leatherworking Bag" },
-		[2] = { [0] = "One-Handed Axes", [1] = "Two-Handed Axes", [2] = "Bows", [3] = "Guns", [4] = "One-Handed Maces", [5] = "Two-Handed Maces", [6] = "Polearms", [7] = "One-Handed Swords", [8] = "Two-Handed Swords", [10] = "Staves", [13] = "Fist Weapons", [14] = "Miscellaneous", [15] = "Daggers", [16] = "Thrown", [18] = "Crossbows", [19] = "Wands", [20] = "Fishing Poles" },
+		[0] = { [0] = "Explosives", [1] = "Potions", [2] = "Elixirs", [3] = "Flasks", [4] = "Scrolls", [5] = "Food & Drink", [6] = "Permanent", [7] = "Bandages", [8] = "Other", [13] = "Draughts", [14] = "Devices", [15] = "Temporary" },
+		[1] = { [0] = "Bag", [1] = "Soul Bag", [2] = "Herb Bag", [3] = "Enchanting Bag", [4] = "Engineering Bag", [6] = "Mining Bag", [7] = "Leatherworking Bag", [9] = "Tackle Box", [10] = "Cooking Bag", [11] = "Reagent Bag", [12] = "Trinket Bag" },
+		[2] = { [0] = "One-Handed Axes", [1] = "Two-Handed Axes", [2] = "Bows", [3] = "Guns", [4] = "One-Handed Maces", [5] = "Two-Handed Maces", [6] = "Polearms", [7] = "One-Handed Swords", [8] = "Two-Handed Swords", [9] = "Warglaives", [10] = "Staves", [11] = "One-Handed Exotics", [12] = "Two-Handed Exotics", [13] = "Fist Weapons", [14] = "Miscellaneous", [15] = "Daggers", [16] = "Thrown", [17] = "Spears", [18] = "Crossbows", [19] = "Wands", [20] = "Fishing Pole" },
+		[3] = { [0] = "Jewelry(OBSOLETE)" },
 		[4] = { [0] = "Miscellaneous", [1] = "Cloth", [2] = "Leather", [3] = "Mail", [4] = "Plate", [5] = "Cosmetic", [6] = "Shields", [7] = "Librams", [8] = "Idols", [9] = "Totems" },
-		[7] = { [0] = "Trade Goods", [1] = "Parts", [2] = "Explosives", [3] = "Devices", [4] = "Jewelcrafting", [5] = "Cloth", [6] = "Leather", [7] = "Metal & Stone", [8] = "Cooking", [9] = "Herb", [10] = "Elemental", [11] = "Other", [12] = "Enchanting" },
+		[5] = { [0] = "Reagent" },
+		[6] = { [0] = "Wand(OBSOLETE)", [1] = "Bolt(OBSOLETE)", [2] = "Arrow", [3] = "Bullet", [4] = "Thrown(OBSOLETE)" },
+		[7] = { [0] = "Trade Goods (OBSOLETE)", [1] = "Parts", [2] = "Explosives (OBSOLETE)", [3] = "Devices (OBSOLETE)", [5] = "Cloth", [6] = "Leather", [7] = "Metal & Stone", [8] = "Cooking", [9] = "Herb", [10] = "Elemental", [11] = "Other", [12] = "Enchanting" },
+		[8] = { [0] = "Generic(OBSOLETE)" },
 		[9] = { [0] = "Book", [1] = "Leatherworking", [2] = "Tailoring", [3] = "Engineering", [4] = "Blacksmithing", [5] = "Cooking", [6] = "Alchemy", [7] = "First Aid", [8] = "Enchanting", [9] = "Fishing" },
-		[15] = { [0] = "Junk", [1] = "Reagent", [2] = "Companion Pets", [3] = "Holiday", [4] = "Other", [5] = "Mount" },
+		[10] = { [0] = "Money(OBSOLETE)" },
+		[11] = { [0] = "Quiver(OBSOLETE)", [1] = "Quiver(OBSOLETE)", [2] = "Quiver", [3] = "Ammo Pouch" },
+		[12] = { [0] = "Quest" },
+		[13] = { [0] = "Key", [1] = "Lockpick" },
+		[14] = { [0] = "Permanent" },
+		[15] = { [0] = "Junk", [1] = "Reagent", [2] = "Pet", [3] = "Holiday", [4] = "Other", [5] = "Mount" },
+		[17] = { [0] = "Humanoid", [1] = "Dragonkin", [2] = "Flying", [3] = "Undead", [4] = "Critter", [5] = "Magic", [6] = "Elemental", [7] = "Beast", [8] = "Aquatic", [9] = "Mechanical" },
+	}
+	local _ITEM_INVENTORY_SLOTS = {
+		[1] = "Head", [2] = "Neck", [3] = "Shoulder", [4] = "Shirt", [5] = "Chest",
+		[6] = "Waist", [7] = "Legs", [8] = "Feet", [9] = "Wrist", [10] = "Hands",
+		[11] = "Finger", [12] = "Trinket", [13] = "One-Hand", [14] = "Off Hand",
+		[15] = "Ranged", [16] = "Back", [17] = "Two-Hand", [18] = "Bag", [19] = "Tabard",
+		[20] = "Chest", [21] = "Main Hand", [22] = "Off Hand", [23] = "Held In Off-hand",
+		[24] = "Ammo", [25] = "Thrown", [26] = "Ranged", [27] = "Quiver", [28] = "Relic",
+		[29] = "Profession Tool",
 	}
 	C_Item = {
 		GetItemInfo = GetItemInfo,
@@ -1131,6 +1307,7 @@ do
 			local t = _ITEM_SUBCLASSES[tonumber(c)]
 			return (t and t[tonumber(s)]) or ""
 		end,
+		GetItemInventorySlotInfo = function(s) return _ITEM_INVENTORY_SLOTS[tonumber(s)] or "" end,
 		GetItemInventoryTypeByID = function() return 0 end,
 		GetItemInventoryType = function() return 0 end,
 		GetItemQualityColor = function(q)
@@ -1172,6 +1349,7 @@ do
 	}
 	GetItemClassInfo = C_Item.GetItemClassInfo
 	GetItemSubClassInfo = C_Item.GetItemSubClassInfo
+	GetItemInventorySlotInfo = C_Item.GetItemInventorySlotInfo
 	GetItemQualityColor = C_Item.GetItemQualityColor
 end
 do
@@ -1321,42 +1499,92 @@ do
 		GetNextWaypoint = function() return nil, nil, nil end,
 		GetNextWaypointForMap = function() return nil, nil end,
 		GetQuestsOnMap = function() return {} end,
+		GetMapForQuestPOIs = function() return C_Map.GetBestMapForUnit("player") end,
 		RequestLoadQuestByID = function(id) _qLastLoad = id end,
 		GetQuestAdditionalHighlights = function() return 0, false, false, false, false end,
 		GetHeaderIndexForQuest = function() return nil end,
 		GetQuestTimers = function() return nil end,
 	}
 end
-C_AuctionHouse = {
-	GetNumReplicateItems = function() return 0 end,
-	GetReplicateItemInfo = function() return nil end,
-	GetReplicateItemLink = function() return nil end,
-	GetReplicateItemTimeLeft = function() return 3 end,
-	ReplicateItems = function() end,
-	GetTimeLeftBandInfo = function(b) return 0, 1800 end,
-	PostItem = function() end,
-	PostCommodity = function() end,
-	PlaceBid = function() end,
-	CancelAuction = function() end,
-	GetNumOwnedAuctions = function() return 0 end,
-	GetOwnedAuctionInfo = function() return nil end,
-	QueryOwnedAuctions = function() end,
-	SendBrowseQuery = function() end,
-	GetBrowseResults = function() return {} end,
-	HasFullBrowseResults = function() return true end,
-	SendSearchQuery = function() end,
-	GetNumItemSearchResults = function() return 0 end,
-	GetItemSearchResultInfo = function() return nil end,
-	GetNumCommoditySearchResults = function() return 0 end,
-	GetCommoditySearchResultInfo = function() return nil end,
-	GetItemKeyInfo = function() return nil end,
-	MakeItemKey = function(id, lvl, suf, sp) return { itemID = id, itemLevel = lvl or 0, itemSuffix = suf or 0, battlePetSpeciesID = sp or 0 } end,
-	CalculateItemDeposit = function() return 100 end,
-	CalculateCommodityDeposit = function() return 100 end,
-	IsThrottledMessageSystemReady = function() return true end,
-	CanCancelAuction = function() return true end,
-	GetCancelCost = function() return 0 end,
-}
+do
+	local _AH_SUBCLASSES = {
+		[0]  = { 0, 1, 2, 3, 4, 5, 6, 7, 13, 14, 15, 8 },
+		[1]  = { 0, 1, 2, 3, 4, 6, 7, 10, 11, 12 },
+		[2]  = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 13, 14, 15, 16, 18, 19, 20 },
+		[3]  = { 0 },
+		[4]  = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 },
+		[5]  = { 0 },
+		[6]  = { 2, 3 },
+		[7]  = { 1, 5, 6, 7, 8, 9, 12, 10, 11 },
+		[8]  = { 0 },
+		[9]  = { 0, 1, 2, 3, 4, 5, 6, 7, 8 },
+		[10] = { 0 },
+		[11] = { 2, 3 },
+		[12] = { 0 },
+		[13] = { 0, 1 },
+		[14] = { 0 },
+		[15] = { 0, 1, 2, 3, 4, 5 },
+		[17] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 },
+	}
+	C_AuctionHouse = {
+		GetNumReplicateItems = function() return 0 end,
+		GetReplicateItemInfo = function() return nil end,
+		GetReplicateItemLink = function() return nil end,
+		GetReplicateItemTimeLeft = function() return 3 end,
+		ReplicateItems = function() end,
+		GetTimeLeftBandInfo = function(b) return 0, 1800 end,
+		PostItem = function() end,
+		PostCommodity = function() end,
+		CancelSell = function() end,
+		PlaceBid = function() end,
+		CancelAuction = function() end,
+		GetNumOwnedAuctions = function() return 0 end,
+		GetOwnedAuctionInfo = function() return nil end,
+		QueryOwnedAuctions = function() end,
+		GetNumBids = function() return 0 end,
+		GetBidInfo = function() return nil end,
+		QueryBids = function() end,
+		SendBrowseQuery = function() end,
+		RequestMoreBrowseResults = function() end,
+		GetBrowseResults = function() return {} end,
+		HasFullBrowseResults = function() return true end,
+		SendSearchQuery = function() end,
+		SendSellSearchQuery = function() end,
+		GetNumItemSearchResults = function() return 0 end,
+		GetItemSearchResultInfo = function() return nil end,
+		GetItemSearchResultsQuantity = function() return 0 end,
+		HasFullItemSearchResults = function() return true end,
+		GetNumCommoditySearchResults = function() return 0 end,
+		GetCommoditySearchResultInfo = function() return nil end,
+		GetCommoditySearchResultsQuantity = function() return 0 end,
+		HasFullCommoditySearchResults = function() return true end,
+		HasSearchResults = function() return false end,
+		GetItemKeyInfo = function() return nil end,
+		GetItemKeyFromItem = function(itemLoc) return { itemID = 0, itemLevel = 0, itemSuffix = 0, battlePetSpeciesID = 0 } end,
+		MakeItemKey = function(id, lvl, suf, sp) return { itemID = id, itemLevel = lvl or 0, itemSuffix = suf or 0, battlePetSpeciesID = sp or 0 } end,
+		CalculateItemDeposit = function() return 100 end,
+		CalculateCommodityDeposit = function() return 100 end,
+		GetAvailablePostCount = function() return 0 end,
+		GetAuctionItemSubClasses = function(cid)
+			local src = _AH_SUBCLASSES[cid]
+			if not src then return {} end
+			local out = {}
+			for i = 1, #src do out[i] = src[i] end
+			return out
+		end,
+		GetFilterGroups = function() return {} end,
+		IsThrottledMessageSystemReady = function() return true end,
+		CanCancelAuction = function() return true end,
+		GetCancelCost = function() return 0 end,
+		IsSellItemValid = function() return false end,
+		GetItemCommodityStatus = function() return 0 end,
+		RequestFavorites = function() end,
+		HasFavorites = function() return false end,
+		SearchForFavorites = function() end,
+		SearchForItemKeys = function() end,
+		CloseAuctionHouse = function() end,
+	}
+end
 do
 	local _currFilter, _currExp, _currBp, _currUnused = 0, nil, nil, nil
 	C_CurrencyInfo = {
@@ -1478,10 +1706,16 @@ C_Navigation = {
 	HasValidScreenPosition = function() return false end,
 	GetFrame = function() return nil end,
 }
+local _SIM_PENDING_INTRINSIC = nil
 do
 	local _origFC = FrameCreated
 	FrameCreated = function(f, template)
 		if _origFC then _origFC(f, template) end
+		local intr = _SIM_PENDING_INTRINSIC
+		_SIM_PENDING_INTRINSIC = nil
+		if intr and SIM_PY and SIM_PY.apply_xml_intrinsic then
+			SIM_PY.apply_xml_intrinsic(f, intr, template ~= nil and tostring(template) ~= "")
+		end
 		if template and SIM_PY and SIM_PY.apply_xml_template then
 			SIM_PY.apply_xml_template(f, tostring(template))
 		end
@@ -1581,6 +1815,12 @@ end
 C_TradeSkillUI = {
 	IsTradeSkillReady = function() return false end,
 	GetAllRecipeIDs = function() return {} end,
+	GetRecipesTracked = function() return {} end,
+	GetRecipeOutputItemData = function() return nil end,
+	GetItemReagentQualityInfo = function() return nil end,
+	GetItemCraftedQualityInfo = function() return nil end,
+	GetItemReagentQualityByItemInfo = function() return nil end,
+	GetItemCraftedQualityByItemInfo = function() return nil end,
 	GetTradeSkillDisplayName = function(line)
 		local names = { [129] = "First Aid", [164] = "Blacksmithing", [165] = "Leatherworking", [171] = "Alchemy", [182] = "Herbalism", [185] = "Cooking", [186] = "Mining", [197] = "Tailoring", [202] = "Engineering", [333] = "Enchanting", [356] = "Fishing", [393] = "Skinning" }
 		return names[line] or ("Skill " .. tostring(line))
@@ -1611,11 +1851,15 @@ do
 	function CreateFrame(kind, name, parent, template)
 		local origKind = kind
 		local intrinsicBase = SIM_PY and SIM_PY.resolve_xml_intrinsic and SIM_PY.resolve_xml_intrinsic(tostring(kind or ""))
-		if intrinsicBase then kind = intrinsicBase end
-		local f = origCF(kind, name, parent, template)
-		if intrinsicBase and SIM_PY and SIM_PY.apply_xml_intrinsic then
-			SIM_PY.apply_xml_intrinsic(f, tostring(origKind))
+		local prevIntr = _SIM_PENDING_INTRINSIC
+		if intrinsicBase then
+			kind = intrinsicBase
+			_SIM_PENDING_INTRINSIC = tostring(origKind)
+		else
+			_SIM_PENDING_INTRINSIC = nil
 		end
+		local f = origCF(kind, name, parent, template)
+		_SIM_PENDING_INTRINSIC = prevIntr
 		-- Real WoW Frames do not pre-populate .text (luagame_ui sets text="" on every region)
 		if kind ~= "FontString" and kind ~= "EditBox" then
 			f.text = nil
@@ -1629,6 +1873,10 @@ do
 			}
 		end
 		if type(template) == "string" then
+			if BackdropTemplateMixin and template:find("BackdropTemplate", 1, true) then
+				Mixin(f, BackdropTemplateMixin)
+				if f.OnBackdropLoaded then f:OnBackdropLoaded() end
+			end
 			if template:find("ButtonFrameTemplate", 1, true) then
 				if f.Bg then f.Bg.drawLayer, f.Bg.drawSubLevel = "BACKGROUND", -6 end
 				if f.NineSlice then
@@ -1639,6 +1887,13 @@ do
 					end
 				end
 			end
+			if template:find("PanelTabButtonTemplate", 1, true)
+				or template:find("PanelTopTabButtonTemplate", 1, true)
+				or template:find("AuctionHouseFrameTabTemplate", 1, true)
+				or template:find("AuctionHouseFrameTopTabTemplate", 1, true)
+				or template:find("AuctionHouseFrameDisplayModeTabTemplate", 1, true) then
+				_SIM_INIT_PANEL_TAB(f)
+			end
 			if template:find("GamepadBaseDialogTemplate", 1, true) then
 				local fg = origCF("Frame", nil, f)
 				fg:SetAllPoints(f)
@@ -1646,6 +1901,22 @@ do
 				fg.GlowTexture = fg:CreateTexture(nil, "BACKGROUND")
 				fg:Hide()
 				f.FrameGlow = fg
+			elseif template:find("MoneyInputFrameTemplate", 1, true) then
+				local gb = origCF("EditBox", nil, f)
+				local sb = origCF("EditBox", nil, f)
+				local cb = origCF("EditBox", nil, f)
+				f.GoldBox, f.SilverBox, f.CopperBox = gb, sb, cb
+				f.SetAmount = function(self, copper)
+					copper = math.floor(tonumber(copper) or 0)
+					self.GoldBox:SetNumber(math.floor(copper / 10000))
+					self.SilverBox:SetNumber(math.floor((copper % 10000) / 100))
+					self.CopperBox:SetNumber(copper % 100)
+				end
+				f.GetAmount = function(self)
+					return (self.GoldBox:GetNumber() or 0) * 10000 + (self.SilverBox:GetNumber() or 0) * 100 + (self.CopperBox:GetNumber() or 0)
+				end
+				f.Clear = function(self) self.GoldBox:SetText(""); self.SilverBox:SetText(""); self.CopperBox:SetText("") end
+				f.SetNextEditBox = function(self, nextBox) self.nextEditBox = nextBox end
 			elseif template:find("DropdownWithSteppers", 1, true) then
 				local dec = origCF("Button", nil, f)
 				local inc = origCF("Button", nil, f)
@@ -1865,7 +2136,6 @@ C_LFGList = C_LFGList or {
 }
 C_ToyBox = C_ToyBox or { GetNumToys = function() return 0 end, GetNumLearnedDisplayedToys = function() return 0 end, GetToyInfo = function() return nil end }
 C_TransmogCollection = C_TransmogCollection or { GetAppearanceSourceInfo = function() return nil end, PlayerHasTransmog = function() return false end }
-C_Calendar = C_Calendar or { GetNumPendingInvites = function() return 0 end, OpenCalendar = function() return false end }
 C_VoiceChat = C_VoiceChat or { IsLoggedIn = function() return false end, GetActiveChannelID = function() return nil end, GetProcesses = function() return {} end }
 C_AchievementInfo = C_AchievementInfo or { IsValidAchievement = function() return false end }
 C_EncounterJournal = C_EncounterJournal or { GetLootInfoByIndex = function() return nil end }
@@ -2094,24 +2364,28 @@ class WoWSim:
             spec = self.all_specs.get(name)
             return bool(spec and spec.load_on_demand)
 
-        def get_atlas_info(name: str) -> Optional[Dict[str, Any]]:
+        def get_atlas_info(name: str) -> Any:
             if self._bridge is not None:
                 info = self._bridge.assets.get_atlas_info(name)
                 if info is not None:
-                    return {
+                    return self.lua.table_from({
                         "width": info.override_width or info.width,
                         "height": info.override_height or info.height,
+                        "rawSize": self.lua.table_from({"x": info.width, "y": info.height}),
                         "file": info.file_id,
                         "leftTexCoord": info.u0,
                         "rightTexCoord": info.u1,
                         "topTexCoord": info.v0,
                         "bottomTexCoord": info.v1,
-                    }
-            return {
+                        "tilesHorizontally": bool(getattr(info, "tiles_horiz", False)),
+                        "tilesVertically": bool(getattr(info, "tiles_vert", False)),
+                    })
+            return self.lua.table_from({
                 "width": 32, "height": 32, "file": 0,
                 "leftTexCoord": 0.0, "rightTexCoord": 1.0,
                 "topTexCoord": 0.0, "bottomTexCoord": 1.0,
-            }
+                "tilesHorizontally": False, "tilesVertically": False,
+            })
 
         def apply_xml_template(frame: Any, tmpl: str) -> None:
             if tmpl and self._xml_templates:
@@ -2121,12 +2395,13 @@ class WoWSim:
             entry = self._xml_intrinsics.get(kind)
             return entry[0] if entry is not None else None
 
-        def apply_xml_intrinsic(frame: Any, kind: str) -> None:
+        def apply_xml_intrinsic(frame: Any, kind: str, has_template: bool = False) -> None:
             entry = self._xml_intrinsics.get(kind)
             if entry is not None:
                 _apply_element_body(
                     self, frame, entry[1], Path(f"<{kind}>"), "", None, self._xml_templates,
-                    run_onload=not self._defer_xml_onload,
+                    run_onload=(not self._defer_xml_onload and not has_template),
+                    is_intrinsic=True,
                 )
 
         def get_xml_template_info(name: str) -> Any:
@@ -2198,6 +2473,7 @@ class WoWSim:
         self._defer_xml_onload = False
         _run_sim_base_lua(self.lua, self.lua.table_from(api))
         boot_blizzard_shared(self.lua)
+        install_shared_xml_templates(self)
 
         # Install WorldState, LinkBridge & optional UIBridge BEFORE SecurityEnforcer's Blizzard-root snapshot
         if self.world is not None:
@@ -2217,7 +2493,7 @@ class WoWSim:
         return fn
 
     def _execute_lua_file(self, path: Path, addon_name: str, addon_ns: Any) -> None:
-        rel = path.relative_to(self.addon_root).as_posix()
+        rel = f"Interface/AddOns/{path.relative_to(self.addon_root).as_posix()}"
         loader = _compile_cached(self.lua, path, rel)
         loader(addon_name, addon_ns)
 
