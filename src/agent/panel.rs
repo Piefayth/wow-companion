@@ -37,6 +37,7 @@ pub(crate) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
     let positive_num = json!({"type":"number","exclusiveMinimum":0});
     let nonblank = json!({"type":"string","minLength":1});
     let id = reference("id");
+    let icon = reference("icon");
     let tone = reference("tone");
     let state = reference("state");
     let of = reference("of");
@@ -67,11 +68,19 @@ pub(crate) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
     section("chart", json!({"item":positive,"span":s,"line":i,"house":s}), &["item"]);
     section("list", json!({"entries":list(reference("entry")),"weight":weight}), &["entries"]);
     section("compare", json!({"items":strings,"current":strings,"metrics":list(metric.clone()),"weights":reference("weights"),"weight":weight}), &["items"]);
-    section("plan", json!({"steps":list(reference("stop"))}), &["steps"]);
+    section("plan", json!({"style":{"type":"string","enum":["ledger","spine"]},"meta":s,"steps":list(reference("stop"))}), &["steps"]);
+    section(
+        "timeline",
+        json!({
+            "meta":s,
+            "stops":list(object(json!({"id":id,"label":nonblank,"time":s,"state":state}), &["label"]))
+        }),
+        &["stops"],
+    );
     section("live", json!({"values":list(reference("value"))}), &["values"]);
     section("actions", json!({"buttons":list(reference("button"))}), &["buttons"]);
     section("facts", json!({"rows":list(reference("fact")),"weight":weight}), &["rows"]);
-    section("text", json!({"body":nonblank,"tone":tone}), &["body"]);
+    section("text", json!({"body":nonblank,"tone":tone,"style":{"type":"string","enum":["plaque","plain"]},"meta":s}), &["body"]);
     section(
         "summary",
         json!({"items":list(object(json!({
@@ -103,6 +112,7 @@ pub(crate) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
     }).collect();
     json!({
         "id":{"type":"string","minLength":1,"description":"Stable key for live patching"},
+        "icon":{"anyOf":[positive,nonblank]},
         "tone":{"type":"string","enum":["normal","dim","gold","good","bad"]},
         "state":{"type":"string","enum":["queued","running","done","blocked","failed"]},
         "of":{"type":"string","description":"Optional WoW entity address such as npc:9019 to attach this fact to that row; omit for plain key-value rows"},
@@ -136,6 +146,7 @@ pub(crate) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
         ]},
         "stop":object(json!({
             "id":id,"to":s,"need":i,"map":i,"x":n,"y":n,"label":s,"note":s,"body":s,
+            "icon":icon,"time":s,"status":s,
             "macro":s,"cost":b,"state":state,
             "progress":object(json!({"n":n,"total":positive_num}), &["n","total"]),
             "page":reference("page")
@@ -164,7 +175,7 @@ pub(crate) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
             tagged(&["change"],json!({"before":n,"after":n,"money":b,"of":of}),&["label","before","after"]),
             tagged(&["none"],json!({"of":of,"metric":metric}),&["label"]),
             tagged(&["text"],json!({"label":nonblank,"value":s,"tone":tone,"of":of}),&["label","value"]),
-            tagged(&["ratio"],json!({"label":nonblank,"n":n,"total":positive_num,"bar":b,"tone":tone,"of":of}),&["label","n","total"])
+            tagged(&["ratio"],json!({"label":nonblank,"n":n,"total":positive_num,"bar":b,"tone":tone,"note":s,"status":s,"icon":icon,"of":of}),&["label","n","total"])
         ]},
         "weights":object(json!({"source":{"type":"string","enum":["addon","profile","reasoning"]},"addon":s,"stats":{"type":"array","minItems":1,"items":reference("weight")}}),&["source","stats"]),
         "weight":object(json!({"stat":s,"weight":n}),&["stat","weight"])
@@ -293,6 +304,9 @@ fn read_data(v: &Value, path: &str, depth: usize) -> Result<Lua> {
 fn shape_for(v: &Value, name: &str, path: &str) -> Result<&'static Value> {
     let def = &DEFINITIONS[name];
     let Some(branches) = def["anyOf"].as_array() else { return Ok(def) };
+    if branches.iter().all(|b| b["type"] != "object") {
+        return Ok(def);
+    }
     let mut family = branches.iter().filter(|b| {
         b["properties"]["kind"]["enum"].as_array().is_none_or(|kinds| kinds.contains(&v["kind"]))
     }).peekable();
@@ -338,7 +352,7 @@ fn read(v: &Value, shape: &'static Value, path: &str, issues: &mut Vec<String>) 
                 return Ok(value);
             }
         }
-        return Err(format!("{path}: expected an ID"));
+        return Err(format!("{path}: expected a positive integer or non-empty string"));
     }
     let ty = shape["type"].as_str().unwrap();
     if shape["enum"].as_array().is_some_and(|values| !values.contains(v)) {
@@ -702,4 +716,134 @@ fn v2_validation_rejects_invalid_widget_data_ratios_and_ambiguous_entries() {
     for _ in 0..17 { deep_data = json!({"a": deep_data}); }
     let err = draft(&json!({"sections":[{"kind":"widget","name":"ok","data":deep_data}]})).unwrap_err();
     assert!(err.to_string().contains("16"), "{err}");
+}
+
+#[test]
+fn aesthetic_pass_plan_timeline_text_and_ratio_round_trip_and_validate() {
+    let page = json!({
+        "title": "Raid Prep",
+        "lead": "Evening schedule",
+        "sections": [
+            {
+                "kind": "timeline",
+                "id": "tl1",
+                "label": "Milestones",
+                "meta": "3 stops",
+                "stops": [
+                    {"id": "m1", "label": "Buffs", "time": "19:00", "state": "done"},
+                    {"id": "m2", "label": "Pull", "time": "19:20", "state": "running"},
+                    {"label": "Loot"}
+                ]
+            },
+            {
+                "kind": "plan",
+                "id": "p_spine",
+                "label": "Run Order",
+                "meta": "1 active, 2 steps",
+                "style": "spine",
+                "steps": [
+                    {
+                        "id": "s1",
+                        "label": "Flask up",
+                        "icon": 134400,
+                        "time": "19:20",
+                        "status": "Active",
+                        "state": "running",
+                        "progress": {"n": 1, "total": 2},
+                        "body": "Pop Titan before pull"
+                    },
+                    {
+                        "id": "s2",
+                        "label": "Summon stragglers",
+                        "icon": "Interface\\Icons\\Spell_Shadow_Twilight",
+                        "time": "19:25",
+                        "status": "Next",
+                        "state": "queued",
+                        "note": "Lock at entrance"
+                    }
+                ]
+            },
+            {
+                "kind": "plan",
+                "id": "p_ledger",
+                "style": "ledger",
+                "steps": [{"id": "l1", "label": "Repair"}]
+            },
+            {
+                "kind": "text",
+                "id": "t_plaque",
+                "label": "Callout",
+                "meta": "Updated 19:20",
+                "style": "plaque",
+                "tone": "gold",
+                "body": "Stack on skull for cleave."
+            },
+            {
+                "kind": "text",
+                "id": "t_plain",
+                "meta": "Notes",
+                "style": "plain",
+                "body": "Unboxed prose paragraph."
+            },
+            {
+                "kind": "facts",
+                "id": "f_meter",
+                "rows": [
+                    {
+                        "kind": "ratio",
+                        "id": "r1",
+                        "label": "Fire Protection",
+                        "n": 8,
+                        "total": 10,
+                        "bar": true,
+                        "tone": "good",
+                        "note": "2 left in bank",
+                        "status": "Ready",
+                        "icon": 134804
+                    },
+                    {
+                        "kind": "ratio",
+                        "id": "r2",
+                        "label": "Mana Pots",
+                        "n": 3,
+                        "total": 10,
+                        "bar": true,
+                        "tone": "bad",
+                        "note": "Restock before Rag",
+                        "status": "Low",
+                        "icon": "Interface\\Icons\\INV_Potion_76"
+                    }
+                ]
+            }
+        ]
+    });
+    let bytes = draft(&page).unwrap();
+    assert_eq!(decode_wire(&bytes).unwrap(), page);
+    assert!(!inbox(&page, "panel").has("issues"));
+
+    for bad in [
+        // plan.style enum + stop.icon union
+        json!({"sections":[{"kind":"plan","style":"cards","steps":[{"label":"A"}]}]}),
+        json!({"sections":[{"kind":"plan","steps":[{"label":"A","icon":0}]}]}),
+        json!({"sections":[{"kind":"plan","steps":[{"label":"A","icon":-3}]}]}),
+        json!({"sections":[{"kind":"plan","steps":[{"label":"A","icon":""}]}]}),
+        json!({"sections":[{"kind":"plan","steps":[{"label":"A","icon":"   "}]}]}),
+        json!({"sections":[{"kind":"plan","steps":[{"label":"A","icon":1.5}]}]}),
+        json!({"sections":[{"kind":"plan","steps":[{"label":"A","icon":true}]}]}),
+        // timeline requires nonempty stops with nonblank labels and valid states
+        json!({"sections":[{"kind":"timeline"}]}),
+        json!({"sections":[{"kind":"timeline","stops":[]}]}),
+        json!({"sections":[{"kind":"timeline","stops":[{}]}]}),
+        json!({"sections":[{"kind":"timeline","stops":[{"label":"   "}]}]}),
+        json!({"sections":[{"kind":"timeline","stops":[{"label":"Pull","state":"paused"}]}]}),
+        json!({"sections":[{"kind":"timeline","stops":[{"label":"Pull","extra":1}]}]}),
+        // text.style enum
+        json!({"sections":[{"kind":"text","body":"Hi","style":"boxed"}]}),
+        // facts ratio icon union
+        json!({"sections":[{"kind":"facts","rows":[{"kind":"ratio","label":"R","n":1,"total":2,"icon":0}]}]}),
+        json!({"sections":[{"kind":"facts","rows":[{"kind":"ratio","label":"R","n":1,"total":2,"icon":" "}]}]}),
+        json!({"sections":[{"kind":"facts","rows":[{"kind":"ratio","label":"R","n":1,"total":2,"icon":false}]}]}),
+    ] {
+        assert!(draft(&bad).is_err(), "expected error for {bad}");
+    }
 }

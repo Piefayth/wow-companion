@@ -44,7 +44,7 @@ pub(crate) fn tool(server: &str, name: &str) -> Option<Tool> {
 fn definition(&(name, tool): &(&str, Tool)) -> Value {
     let kind = || json!({"type":"string","enum":compendium::KINDS});
     let (description, schema) = match tool {
-        Tool::Draft(draft::Panel) => ("Update a live panel (optional conversation). Pass to, sections (text, summary, table, widget, facts, plan, list, actions, map, chart, live, compare, page), views, or keyed patch ops; replace:true switches, clear:true closes.", panel::edit_schema()),
+        Tool::Draft(draft::Panel) => ("Update a live panel (optional conversation). Pass to, sections (text, summary, table, timeline, widget, facts, plan, list, actions, map, chart, live, compare, page), views, or keyed patch ops; replace:true switches, clear:true closes.", panel::edit_schema()),
         Tool::Draft(draft::Chat) => ("Preview Markdown in Chat (16 KiB total). Supply text to replace, append:true with text to extend, or clear:true alone.",
             json!({"type":"object","additionalProperties":false,"properties":{
                 "text":{"type":"string"},"append":{"type":"boolean"},"clear":{"type":"boolean"}
@@ -239,7 +239,7 @@ fn reply(line: &str, dev: bool) -> Option<Value> {
             let instructions = if dev {
                 "Developer engineering tools for this checkout (dev_impact, dev_triage, dev_verify, dev_preview, dev_load, dev_taint_audit, dev_harvest_archive)."
             } else {
-                "panel_draft updates any conversation's live in-game panel anytime (optional conversation key/name, even when idle; replace:true switches layout; clear:true closes; patch applies keyed upsert/remove/widget_data ops in place). Sections: text, summary, table, widget, facts (rows: text|ratio|count|percent|money|date|change|none|thing), plan (steps with state/progress/body/page), list (entries including plain text rows), actions (buttons), map, chart, live, compare, page. chat_draft streams Markdown for the active turn only."
+                "panel_draft updates any conversation's live in-game panel anytime (optional conversation key/name, even when idle; replace:true switches layout; clear:true closes; patch applies keyed upsert/remove/widget_data ops in place). Sections: text, summary, table, timeline, widget, facts (rows: text|ratio|count|percent|money|date|change|none|thing), plan (steps with state/progress/body/page), list (entries including plain text rows), actions (buttons), map, chart, live, compare, page. chat_draft streams Markdown for the active turn only."
             };
             json!({"protocolVersion":version,"capabilities":{"tools":{}},
                 "serverInfo":{"name":server,"version":env!("CARGO_PKG_VERSION")},

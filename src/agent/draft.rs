@@ -261,6 +261,7 @@ fn find_by_id(items: &[Value], id: &str) -> Option<usize> {
 fn item_array_key(kind: &str) -> Option<&'static str> {
     match kind {
         "plan" => Some("steps"),
+        "timeline" => Some("stops"),
         "list" => Some("entries"),
         "facts" => Some("rows"),
         "summary" => Some("items"),
@@ -780,4 +781,45 @@ fn panel_store_patch_supports_all_keyed_ops_and_rejects_invalid_mutations() {
     // Cleared panel rejects patch that leaves an invalid page
     store.replace(None).unwrap();
     assert!(store.patch(Map::new(), vec![json!({"op":"remove_view","id":"v1"})]).is_err());
+}
+
+#[test]
+fn panel_store_patch_supports_timeline_upsert_and_remove_item() {
+    let dir = &crate::stream::fixtures().0;
+    let store = PanelStore::in_dir(dir, "r2");
+
+    store.patch(Map::new(), vec![
+        json!({"op":"upsert_section","section":{
+            "kind":"timeline","id":"tl","label":"Raid","meta":"2 stops",
+            "stops":[
+                {"id":"s1","label":"Buffs","time":"19:00","state":"running"},
+                {"id":"s2","label":"Pull","time":"19:20","state":"queued"}
+            ]
+        }})
+    ]).unwrap();
+
+    // Update s1 in place, append s3, remove s2
+    store.patch(Map::new(), vec![
+        json!({"op":"upsert_item","section_id":"tl","item":{"id":"s1","label":"Buffs","time":"19:00","state":"done"}}),
+        json!({"op":"upsert_item","section_id":"tl","item":{"id":"s3","label":"Boss","time":"19:30","state":"running"}}),
+        json!({"op":"remove_item","section_id":"tl","id":"s2"}),
+    ]).unwrap();
+
+    let (_, page) = store.latest().unwrap();
+    let stops = page["sections"][0]["stops"].as_array().unwrap();
+    assert_eq!(stops.len(), 2);
+    assert_eq!(stops[0]["state"], "done");
+    assert_eq!(stops[1]["id"], "s3");
+    assert_eq!(panel::decode_wire(&panel::draft(&page).unwrap()).unwrap(), page);
+
+    // Invalid stop upsert or removing all stops fails cleanly and preserves revision
+    let rev = store.revision();
+    assert!(store.patch(Map::new(), vec![
+        json!({"op":"upsert_item","section_id":"tl","item":{"id":"s1","label":"   "}})
+    ]).is_err());
+    assert!(store.patch(Map::new(), vec![
+        json!({"op":"remove_item","section_id":"tl","id":"s1"}),
+        json!({"op":"remove_item","section_id":"tl","id":"s3"}),
+    ]).is_err());
+    assert_eq!(store.revision(), rev);
 }
