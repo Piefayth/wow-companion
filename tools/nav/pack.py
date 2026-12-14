@@ -57,7 +57,7 @@ The tile ends with the bare terrain's 129² corner and 128² centre heights in t
 The map's part: reach (a byte a component: 2 walked to from a fixed place, 1 by a drop only, 0 not), drops (pairs
 of uint32 as planes: a component a drop leaves, the one it lands in) and parts (a byte an ADT, 64 x ty + tx, its
 part, 0 none), each zlib then base64, marks (the landmarks the labels are of, K), and places (for each fixed travel
-place of places.travel(map_id), { x, y, z or false, comp, ... } so T.Approach and T.Walk read no ADT to know its
+node, dock or lift, { x, y, z or false, comp, ... } so T.Approach and T.Walk read no ADT to know its
 components). Strings are zlib (C_EncodingUtil.DecompressString's) in base64 (DecodeBase64's).
 """
 import base64
@@ -354,10 +354,21 @@ def terrain_for(map_id, keys):
     return result
 
 
-def pack(M, K=None, log=None, B=None, travel=None):
-    """The mesh as strings: ({(tx, ty): an ADT's}, the map's part), with K landmarks (MARKS), or B's
-    (bound.labels(M, K)) when given. Each fixed travel place's standing components (places.travel(M.map_id))
-    are packed in head['places'] so T.Approach reads no ADT for flight masters, docks, entrances or lifts."""
+def fixed_contacts(map_id, tiles, head):
+    lua = places.walker()
+    directory = bytearray(4096)
+    rows = {}
+    for (tx, ty), blob in tiles.items():
+        key = ty * 64 + tx
+        directory[key] = 1
+        rows[key] = blob
+    lua.globals().WC.Travel.Maps[map_id] = lua.table_from(
+        dict(head, parts=text(directory), tiles=rows), recursive=True)
+    return places.contacts(lua, map_id)
+
+
+def pack(M, K=None, log=None, B=None):
+    """Serialize the mesh and derive fixed contacts from the final tile bytes."""
     K = MARKS if K is None else K
     B = B or bound.labels(M, K, log or (lambda s: None))
     used = np.zeros(len(M.reach), bool)
@@ -456,17 +467,12 @@ def pack(M, K=None, log=None, B=None, travel=None):
                           across(A, po, turn), B.reg[ki][po], (srows, slab), (grows, glab), (ipolys, ilab), K,
                           terrain[k])
         out[k] = chunked(body)
-    if travel is None and getattr(M, "map_id", None) is not None:
-        travel = places.travel(M.map_id)
-    place_comps = {}
-    for pid, x, y, z in travel or ():
-        gs = mesh.standing(M, x, y, z)
-        place_comps[pid] = (x, y, z, sorted({int(number[M.comp[g]]) for g in gs}))
     keep = M.comp_drops
     head = {"reach": chunked(M.reach[used].astype(np.uint8).tobytes()),
             "drops": chunked(planes(number[keep[:, 0]], 4) + planes(number[keep[:, 1]], 4)),
-            "components": int(used.sum()), "polygons": int(M.offset[-1]), "marks": K,
-            "places": place_comps}
+            "components": int(used.sum()), "polygons": int(M.offset[-1]), "marks": K}
+    if M.map_id is not None:
+        head["places"] = fixed_contacts(M.map_id, out, head)
     return out, head
 
 
@@ -574,11 +580,10 @@ def rechunk(map_id, root, chunk=CHUNK):
     import luagame
     main_path = os.path.join(root, addon(map_id), "Map.lua")
     with open(main_path, "r", encoding="ascii") as fh:
-        lines = fh.readlines()
-    places_raw = "".join(lines[1:])
+        header = fh.readline()
     lua = luagame.runtime()
     lua.execute("WC = { Travel = { Maps = {} } }")
-    lua.execute(lines[0])
+    lua.execute(header)
     m = lua.globals().WC.Travel.Maps[map_id]
     for name in sorted(os.listdir(root)):
         if name.startswith(addon(map_id) + "_"):
@@ -586,12 +591,12 @@ def rechunk(map_id, root, chunk=CHUNK):
                 lua.execute(fh.read())
     head = {"reach": chunked(read_blob(m.reach), chunk),
             "drops": chunked(read_blob(m.drops), chunk),
-            "marks": int(m.marks),
-            "places_raw": places_raw}
+            "marks": int(m.marks)}
     tiles = {}
     for key, val in m.tiles.items():
         k = int(key)
         tiles[(k % 64, k // 64)] = chunked(read_blob(val), chunk)
+    head["places"] = fixed_contacts(map_id, tiles, head)
     out = sources(map_id, tiles, head)
     names, total = _write_addons(map_id, root, out)
     return names, total, len(tiles)
@@ -599,56 +604,12 @@ def rechunk(map_id, root, chunk=CHUNK):
 
 def repack_places(map_id, root):
     """Update only Map.lua's places table from the already-packed tiles under root (no drop/bound recomputation)."""
-    import luagame
     main_path = os.path.join(root, addon(map_id), "Map.lua")
     with open(main_path, "r", encoding="ascii") as fh:
         first_line = fh.readline()
-    lua = luagame.runtime()
-    lua.execute("WC = { Travel = { Maps = {} } }")
+    lua = places.walker(root)
     lua.execute(first_line)
-    m = lua.globals().WC.Travel.Maps[map_id]
-    K = int(m.marks)
-    part_of = zlib.decompress(base64.b64decode(m.parts))
-    travel = places.travel(map_id)
-    need_keys = set()
-    for _, x, y, _ in travel:
-        tx, ty = 31 - math.floor(y / mesh.geometry.TILE), 31 - math.floor(x / mesh.geometry.TILE)
-        for dx in (-1, 0, 1):
-            for dy in (-1, 0, 1):
-                ntx, nty = tx + dx, ty + dy
-                if 0 <= ntx <= 63 and 0 <= nty <= 63 and part_of[nty * 64 + ntx] > 0:
-                    need_keys.add((ntx, nty))
-    loaded_parts = set()
-    for tx, ty in sorted(need_keys):
-        pno = part_of[ty * 64 + tx]
-        if pno not in loaded_parts:
-            loaded_parts.add(pno)
-            pfile = os.path.join(root, addon(map_id, pno), "Tiles.lua")
-            with open(pfile, "r", encoding="ascii") as fh:
-                lua.execute(fh.read())
-    M = mesh.Mesh()
-    M.adts = {}
-    keys = []
-    comps_list = []
-    offsets = [0]
-    for tx, ty in sorted(need_keys):
-        s = m.tiles[ty * 64 + tx]
-        if not s:
-            continue
-        u = unpack_tile(read_blob(s), K)
-        A = mesh.Adt.from_unpacked(tx, ty, u)
-        M.adts[(tx, ty)] = A
-        keys.append((tx, ty))
-        comps_list.append(u["comps"])
-        offsets.append(offsets[-1] + A.m)
-    M.keys = keys
-    M.index = {k: i for i, k in enumerate(keys)}
-    M.offset = np.array(offsets, np.int64)
-    M.comp = np.concatenate(comps_list) if comps_list else np.zeros(0, np.int64)
-    place_comps = {}
-    for pid, x, y, z in travel:
-        gs = mesh.standing(M, x, y, z)
-        place_comps[pid] = (x, y, z, sorted({int(M.comp[g]) for g in gs}))
+    place_comps = places.contacts(lua, map_id)
     body = checked_source(first_line + _places_lua(map_id, place_comps))
     with open(main_path, "w", encoding="ascii", newline="\n") as fh:
         fh.write(body)

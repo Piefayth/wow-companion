@@ -2563,7 +2563,7 @@ local function stepWalk(W, to, walk, J)
 	end
 	-- the start's components lead to the goal's (the map's drops), or there is no way
 	if not connected(W, W.fromComps, want, J) then walk.reason = "no way" return end
-	W.job, W.to, W.gx, W.gy, W.goals = walk, to, to.x, to.y, goals
+	W.to, W.gx, W.gy, W.goals = to, to.x, to.y, goals
 	-- the bound: the goal's regions with their goal points, and the goal's distance to each landmark: the least over
 	-- its region's exits of the way to the exit and the exit's (Goldenberg et al.'s bounds table), and of several
 	-- goals the most (a way to any of them is at least its distance to the landmark less theirs at most)
@@ -2922,7 +2922,7 @@ function T.WalkFrom(from, speeds, closures, policy)
 		function walk.Step(more)
 			if walk.done then return true end
 			local done = J.resume(more)
-			if done then walk.done, S.busy, J = true, false, nil end
+			if done then walk.done, J = true, nil end
 			return done
 		end
 		return walk
@@ -2932,15 +2932,7 @@ function T.WalkFrom(from, speeds, closures, policy)
 end
 
 function T.Walk(from, to, speeds)
-	local src = T.WalkFrom(from, speeds)
-	local walk = src.To(to)
-	local step = walk.Step
-	function walk.Step(more)
-		local done = step(more)
-		if done then src.Close() src = nil end
-		return done
-	end
-	return walk
+	return T.WalkFrom(from, speeds).To(to)
 end
 
 -- The arrow on a walk's corridor ---------------------------------------------------------------------------------

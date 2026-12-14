@@ -83,26 +83,6 @@ class Adt:
             self.hi = np.where(on, v, -(1 << 30)).max(1)
             self._buckets()
 
-    @classmethod
-    def from_unpacked(cls, tx, ty, u):
-        """Construct an Adt's geometry for standing() from pack.unpack_tile()'s dict."""
-        self = cls.__new__(cls)
-        self.tx, self.ty = tx, ty
-        cx, cy = geometry.corner(tx, ty)
-        self.x0, self.y0 = cx - geometry.TILE, cy - geometry.TILE
-        self.base = int(u["base"])
-        self.verts = u["verts"]
-        self.poly = u["poly"]
-        self.count = (self.poly >= 0).sum(1)
-        self.m = len(self.poly)
-        if self.m:
-            v = self.verts[np.maximum(self.poly, 0)]
-            on = (self.poly >= 0)[:, :, None]
-            self.lo = np.where(on, v, 1 << 30).min(1)
-            self.hi = np.where(on, v, -(1 << 30)).max(1)
-            self._buckets()
-        return self
-
     def _weld(self):
         """Open edges joined where another polygon's open edge runs the same two columns the other way,
         their heights agree within a climb at one end and on average (Recast's getCornerHeight takes
@@ -464,7 +444,7 @@ def join(map_id, log=print):
         p = bake.path(map_id, *key)
         if not os.path.exists(p):
             raise SystemExit("%d_%d is not baked: python -I tools/nav/bake.py %d" % (key + (map_id,)))
-        subs[key] = bake.load(p)[0]
+        subs[key] = bake.load(p)
     return joined(subs, places.seeds(map_id), log, map_id)
 
 
@@ -549,7 +529,7 @@ def _adt(key):
         if len(adts) > 200:
             adts.clear()
         p = bake.path(_work["map_id"], *key)
-        adts[key] = Adt(key[0], key[1], bake.load(p)[0]) if key in _work["index"] and os.path.exists(p) else None
+        adts[key] = Adt(key[0], key[1], bake.load(p)) if key in _work["index"] and os.path.exists(p) else None
     return adts[key]
 
 
@@ -662,41 +642,6 @@ def cells(A, polys=None):
         if len(fl) > 1:
             floors[int(c)] = fl
     return kinds, spread, floors
-
-
-def standing(M, x, y, z=None):
-    """Fixed transit contacts as in Walk.lua. Reject vertically ambiguous contacts."""
-    tx, ty = 31 - math.floor(y / geometry.TILE), 31 - math.floor(x / geometry.TILE)
-    if tx < 0 or tx > 63 or ty < 0 or ty > 63:
-        return []
-    A = M.adts.get((tx, ty))
-    if A is None or not A.m:
-        return []
-    px, pz = (y - A.y0) / CS, (x - A.x0) / CS
-    held = A.holding(np.array([px]), np.array([pz]))[0]
-    contacts = [(q, h) for q, h in held if z is None or abs((A.base + h) * CH - z) <= CLIMB * CH]
-    if contacts:
-        if len({h for _, h in contacts}) != 1:
-            return []
-        return [int(M.offset[M.index[tx, ty]] + q) for q, _ in contacts]
-    r = OFF / CS
-    best = None
-    for dx in (-1, 0, 1):
-        for dz in (-1, 0, 1):
-            qx, qz = px - dx * CELLS, pz - dz * CELLS
-            if (dx == 0 and dz == 0) or (-r <= qx <= CELLS + r and -r <= qz <= CELLS + r):
-                nk = (tx - dx, ty - dz)
-                B = M.adts.get(nk)
-                if B is None or not B.m:
-                    continue
-                for q, sx, sz, h in B.nearest(qx, qz, r):
-                    if z is not None and abs((B.base + h) * CH - z) > CLIMB * CH:
-                        continue
-                    dd = math.hypot(sx - qx, sz - qz)
-                    if dd <= r and (best is None or dd < best[0]):
-                        best = (dd, int(M.offset[M.index[nk]] + q))
-                    break
-    return [best[1]] if best is not None else []
 
 
 def locate(M, x, y, z=None):

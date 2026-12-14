@@ -42,14 +42,14 @@ function trip()
 -- (a way of the test's own, nothing wanted of the planner, its speeds the plan's: nothing plans)
  local a=state();a.want,a.run,a.swim=nil,7,4.72
 end
--- a frame with the corridor's point at bearing b (nil: none in sight), the player facing f: a way shown, the needle
--- never the planning circle (the socket) over it, and pointing wherever the way has been steered
+-- Only a current direction can drive the hand on the ground.
 function draw(b,f,dt)
  local w=state().way
  w.walk={tx=b and math.cos(b)*20,ty=b and math.sin(b)*20}
  Player.facing=f;ARROW_FRAME:OnUpdate(dt)
  local _,m,a=WC.Arrow.Display()
- assert(m=='route' and not socket:IsShown() and (a~=nil or b==nil and not w.hx))
+ assert(m=='route' and (a~=nil)==(b~=nil))
+ if b then assert(not socket:IsShown()) else assert(not WC.Arrow.At()) end
  return a
 end
 -- a frame with no floor to stand the player on: at rest under "Need your floor", the socket shown
@@ -60,7 +60,7 @@ function floors(f,dt)
 end
 function replan()
  state().way=nil; ARROW_FRAME:OnUpdate(1/60)
- assert(not socket:IsShown() and select(3,WC.Arrow.Display())~=nil and WC.Arrow.At()==nil)
+ assert(socket:IsShown() and select(3,WC.Arrow.Display())==nil and WC.Arrow.At()==nil)
 end
 """)
 wrap=lambda x: math.remainder(x,2*math.pi)
@@ -76,8 +76,7 @@ for hz in (30,60,144):
         assert err<=prev_err+1e-9
         prev_err=err
     assert prev_err<1e-3
-    # none in sight: the needle on the way's last point (bearing pi), the player turned to 1
-    assert abs(wrap(draw(None,1,dt)-(math.pi-1)))<1e-3
+    assert draw(None,1,dt) is None
     # no floor: at rest, and a fix after it shown at once
     L.globals().floors(1,dt)
     assert abs(draw(.7,1,dt)+.3)<1e-10
@@ -86,7 +85,7 @@ for hz in (30,60,144):
     got=wrap(draw(math.radians(-179),0,dt))
     assert abs(wrap(math.radians(-179)-got))<math.radians(2)
     L.globals().replan()
-print("PASS: shortest arc, half-turn <=0.5s, immediate facing, the way's last point held while none is in sight, no stale hand across floor loss/replan/re-aim.")
+print("PASS: shortest arc, half-turn <=0.5s, immediate facing, no stale hand across floor loss/replan/re-aim.")
 L.execute("""
 trip()
 local a;for i=1,60 do local k,v=debug.getupvalue(WC.Arrow.Display,i);if k=='aim' then a=v;break end end
@@ -218,8 +217,6 @@ PROVIDED.release()
 assert(clears == clearsBefore + 1, 'release did not clear minimap route')
 WC.Has, WC.Use, WC.Travel, Fight = origHas, origUse, nil, false
 """)
-# a way shown with no direction from where the player stands: its own words (its yards, here none), in a fight and out,
-# never "Finding direction..." over it (planned again every frame, it flashed so: Silithus, 2026-12-10)
 said = L.execute("""
 local words
 for _, m in pairs(Made) do if m.kind == "FontString" then words = words or m end end
@@ -228,6 +225,7 @@ local out = {}
 for _, fight in ipairs({ true, false }) do
 	Fight = fight
 	trip()
+	WC.Travel=LAB_TRAVEL
 	draw(nil, 0, 1/60)
 	out[#out + 1] = words:GetText()
 	PROVIDED.release()
@@ -235,14 +233,10 @@ end
 Fight = false
 return table.concat(out, " | ")
 """)
-assert said == "0 yd | 0 yd", said
-print("PASS: minimap route stays visible during replan, stays attached (from=true), and advances/paints in combat; no direction yet keeps the way's words.")
+assert said == "Finding direction... | Finding direction...", said
+print("PASS: minimap route stays visible during replan, stays attached (from=true), and advances/paints in combat; no stale distance without a direction.")
 
-# A replan, every frame of it (the player, 2026-12-10: "no planning text appears now, the arrow still becomes the
-# planning circle in those same places"): the way steered, then none of it in sight from where the player stands
-# (planned again, the plan answering 20 slices later), then the new way. Every frame the way is shown, its words are
-# its yards and its needle points at a point of it (the one it steered to last, held while none is in sight), never
-# the socket; the new way's needle at its own point from the frame it is shown.
+# Loss of contact withdraws the hand until the replacement is steerable.
 looks = L.execute("""
 local words
 for _, m in pairs(Made) do if m.kind == "FontString" then words = words or m end end
@@ -271,7 +265,7 @@ local a = aimOf()
 a.want, a.run, a.swim = nil, 7, 4.72
 local old = a.way
 old.walk = { tx = 20, ty = 0 }
-local held, shownNew, frames = 0, nil, {}
+local waiting, shownNew = 0, nil
 for f = 1, 60 do
 	if f == 10 then old.walk.tx = nil end -- none of the way in sight from here on
 	Player.north = Player.north + 0.1 -- (running on: each frame a new place)
@@ -284,19 +278,22 @@ for f = 1, 60 do
 	Jobs = {}
 	for _, j in ipairs(queued) do if not j(math.huge) then Jobs[#Jobs + 1] = j end end
 	assert(mode == "route" and w, "frame " .. f .. ": no way shown (" .. tostring(mode) .. ")")
-	assert(not socket:IsShown(), "frame " .. f .. ": the planning circle over the way")
-	assert(angle ~= nil, "frame " .. f .. ": no needle over the way")
-	assert(o[23] == w.hx and o[24] == w.hy, "frame " .. f .. ": the needle at a point not the way's")
-	assert(words:GetText():match("^%d+ yd"), "frame " .. f .. ": words " .. tostring(words:GetText()))
-	if w == old and f >= 10 then held = held + 1 end
+	if w == old and f >= 10 then
+		assert(not angle and not o[23] and not o[24] and not WC.Arrow.At())
+		assert(words:GetText()=="Finding direction...")
+		waiting = waiting + 1
+	else
+		assert(angle and not socket:IsShown() and o[23] == w.hx and o[24] == w.hy)
+		assert(words:GetText():match("^%d+ yd"))
+	end
 	if w ~= old and not shownNew then shownNew = f end
 end
-assert(plans == 1 and shownNew and held >= 10, ("plans %d, new way at frame %s, held %d"):format(plans, tostring(shownNew), held))
+assert(plans == 1 and shownNew and waiting >= 10)
 PROVIDED.release()
 WC.Travel = LAB_TRAVEL
-return ("%d frames held, the new way from frame %d"):format(held, shownNew)
+return waiting
 """)
-print("PASS: a replan, every frame: the way's words and its needle at its point, never the planning circle (%s)." % looks)
+print("PASS: no stale direction over %d replanning frames, then immediate guidance." % looks)
 
 if len(sys.argv)>1:
     with open(sys.argv[1],newline="",encoding="utf-8") as f: rows=list(csv.DictReader(f))

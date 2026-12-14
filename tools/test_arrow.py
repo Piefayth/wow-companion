@@ -1955,10 +1955,10 @@ def recovery_and_paint():
             Errands = {
                 Following=function() return nil end,
                 Plan = function() return { e1, e2, e3 } end,
-                Where = function(e) return e.at end,
+                RouteRecord = function() return RESULT end,
                 Here = function() return { map = 1, x = 0, y = 0 } end,
                 Get = function(id) return byId[id] end,
-                MarkRouted = function() end, SaveRoute = function() end,
+                MarkRouted = function() end, SaveRoute = function(_,r) RESULT=r end,
                 Changed = function() end,
                 MinutesText = function() return "1m" end,
             },
@@ -1997,8 +1997,9 @@ def recovery_and_paint():
         assert(s.c == 1 and s.x == 300 and s.y == 12 and s.z == 23, "the chosen surface was lost")
         assert(TEST_E[1].at.x == 1 and TEST_E[1].step == nil, "finish() mutated a completed errand")
         assert(TEST_E[2].at.x == 2 and TEST_E[2].step == nil, "finish() mutated a deleted errand")
-        assert(TEST_E[3].step == 1 and TEST_E[3].at.x == 30, "finish() did not update the remaining live errand")
-        TEST_E[3].at.surfaces = {}
+        assert(not TEST_E[3].step and TEST_E[3].at.x==3 and RESULT.sequence[1]==3)
+        assert(WC.Errands.Where(TEST_E[3]).x==30)
+        WC.Errands.Where(TEST_E[3]).surfaces = {}
         assert(not WC.Errands.Aim(TEST_E[3], true) and not WC.Aim.Holds("errands") and #AIMS == 2,
                "a rejected floor still aimed")
     """)

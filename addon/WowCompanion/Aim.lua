@@ -29,7 +29,7 @@ local pending
 local intent = WC.Kept("Aim/intent")
 local function commit(target)
 	local was = WowCompanionAimDB.target
-	intent.latest = target or {}
+	intent.latest = pending or target or {}
 	WowCompanionAimDB.target = target
 	local owner,key = target and target.owner,target and target.key
 	for _,fn in ipairs(told) do WC.Safely("aim changed",fn,owner,key,was and was.owner) end
@@ -37,7 +37,6 @@ local function commit(target)
 end
 
 local function clear()
-	pending = nil
 	local nav,pins = WC.Use("nav"),WC.Use("pins")
 	if nav and nav.release then nav.release() end
 	if pins and pins.clear then pins.clear(LAYER) end
@@ -145,6 +144,7 @@ function WC.Aim.Watch()
 end
 
 function WC.Aim.Hold(owner, key)
+	pending = nil
 	clear()
 	local target = commit({owner=owner,key=key})
 	return function() return WowCompanionAimDB.target == target end

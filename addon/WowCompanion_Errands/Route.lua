@@ -85,6 +85,42 @@ function E.Spots(e)
 	return pending and {} or out,pending,reason
 end
 
+-- Keep provider records in the session. Only stop keys enter the saved itinerary.
+local found = WC.Kept("Errands/Found")
+function E.Forget(id) found[id]=nil end
+local function nearestOf(list)
+	local best, bestYards
+	for _, s in ipairs(list) do
+		local y = WC.YardsTo(s.map,s.x,s.y)
+		if not best or (y and (not bestYards or y < bestYards)) then best, bestYards = s, y end
+	end
+	return best
+end
+function E.Resolve(e)
+	local spots,pending,why = E.Spots(e)
+	local fallback = e.place and e.place.sells and nearestOf(spots) or spots[1]
+	table.sort(spots,function(a,b) return a.stop<b.stop end)
+	local keys={}
+	for i,p in ipairs(spots) do keys[i]=p.stop end
+	local key = not pending and table.concat(keys,";")
+	local previous=found[e.id]
+	local result={spots=spots, fallback=fallback, key=key, why=why}
+	found[e.id]=result
+	return result,previous and previous.key~=key
+end
+function E.Where(e)
+	if not e.place or e.doneAt then return end
+	local f=found[e.id]
+	if not f then return end
+	if not f.key then return nil,true end
+	local route=e.plan and E.RouteRecord(e.plan)
+	local stop=route and route.stops and route.stops[e.id]
+	if stop then
+		for _,p in ipairs(f.spots) do if p.stop==stop then return p end end
+	end
+	return f.fallback
+end
+
 -- A prerequisite without a location still blocks the next destination.
 local function applicable(e)
 	if not e or e.doneAt or E.Get(e.id) ~= e then return false end
@@ -184,13 +220,10 @@ local function graph(plan)
 end
 
 local function resolve(row)
-	local choices,pending,why=E.Spots(row.e)
-	if pending then return false end
-	if #choices==0 then return nil,row.text..": "..(why or "no place found for it yet") end
-	table.sort(choices,function(a,b) return a.stop<b.stop end)
-	local stops={}
-	for i,p in ipairs(choices) do stops[i]=p.stop end
-	row.points,row.key=choices,table.concat(stops,";")
+	local f=E.Resolve(row.e)
+	if not f.key then return false end
+	if #f.spots==0 then return nil,row.text..": "..(f.why or "no place found for it yet") end
+	row.points,row.key=f.spots,f.key
 	return true
 end
 
@@ -353,13 +386,13 @@ local function commit(plan,g,best,quiet)
 	loose()
 	for _,step in ipairs(steps) do
 		local row,p=step.row,step.point
-		row.chosen=p
+		row.stop=p.stop
 		seq[#seq+1]=row
 		local prev=legs[#legs]
-		if prev and p.stop==prev.destination.stop then
+		if prev and p.stop==prev.stop then
 			prev.text=prev.text..", "..row.text
 		else
-			local leg={text=row.text,where=p.name,destination=p,jump=step.jump}
+			local leg={text=row.text,where=p.name,stop=p.stop,jump=step.jump}
 			if not step.untimed then leg.seconds=step.seconds end
 			legs[#legs+1]=leg
 			pins[#pins+1]=pin(row.e,p)
@@ -372,13 +405,12 @@ local function commit(plan,g,best,quiet)
 		local outcome=WC.Aim.Set("errands",first.id,pins,first.text)
 		if outcome~="accepted" and outcome~="deferred" and outcome~="pins-only" then return "Navigation unavailable" end
 	elseif E.Following()==plan then WC.Aim.Release("errands") end
-	local result={at=time(),legs=legs,sequence={}}
+	local result={at=time(),legs=legs,sequence={},stops={}}
 	if not best.untimed then result.total=best.time end
 	for i,row in ipairs(seq) do
 		result.sequence[i]=row.e.id
-		row.e.step,row.e.at,row.step,row.points=i,row.chosen,i,nil
+		result.stops[row.e.id]=row.stop
 	end
-	state.follow=WC.Aim.Holds("errands",first.id) and {plan=plan,id=first.id,graph=g} or nil
 	E.MarkRouted(plan)
 	E.SaveRoute(plan,result)
 	E.Changed()
@@ -425,7 +457,7 @@ function E.Route(plan,quiet,request)
 		job.trip=trip
 		if trip then
 			local best,reason=solve(g,levels,trip,pace)
-			if current(plan,g) and trip.valid() and owns() and not job.restart then
+			if owns() and not job.restart and trip.valid() and current(plan,g) then
 				if not best then E.SaveRoute(plan,nil) return reason end
 				return commit(plan,g,best,quiet)
 			end
@@ -456,22 +488,22 @@ function E.ResumeRoute(plan)
 	if E.CurrentStep(plan,true) then WC.Problem(plan .. ": " .. why) end
 end
 
+function E.RouteChanged(plan)
+	if not plan then return end
+	if state.job then
+		if state.job.plan==plan then state.job.restart=true return true end
+	elseif E.Following()==plan and E.Routed(plan) then
+		E.ResumeRoute(plan)
+		return true
+	end
+end
+
 local routing = WC.Module("ErrandsRouting")
 function routing:Enable()
 	local function refresh()
 		local plan=E.Following()
 		if plan and E.Routed(plan) and (not state.job or state.job.plan==plan and state.job.owns()) then E.ResumeRoute(plan) end
 	end
-	local function check()
-		local f=state.follow
-		if not f or state.job then return end
-		if not WC.Aim.Holds("errands",f.id) then state.follow=nil
-		elseif not current(f.plan,f.graph) then E.ResumeRoute(f.plan) end
-	end
-	self:On("ERRANDS_CHANGED",function()
-		if state.job then state.job.restart=true else check() end
-	end)
-	self:On("ERRANDS_MEASURED",check)
 	self:Event("PLAYER_LOGIN",refresh)
 	self:Event("TAXIMAP_OPENED",refresh)
 end

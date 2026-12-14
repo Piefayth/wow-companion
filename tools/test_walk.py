@@ -55,6 +55,7 @@ import bake  # noqa: E402
 import luagame  # noqa: E402
 import mesh  # noqa: E402
 import pack  # noqa: E402
+import places  # noqa: E402
 from geometry import TILE, WATER  # noqa: E402
 
 RUN, SWIM = 7.0, 4.72
@@ -693,8 +694,38 @@ end""")
     timing.ceiling("Walk frame CPU", worstFrame, FRAME)
 
 
+def fixed_contacts():
+    root = os.path.join(tw.ROOT, "addon")
+    total = 0
+    for c in (0, 1):
+        lua = places.walker(root)
+        with open(os.path.join(root, pack.addon(c), "Map.lua"), encoding="ascii") as f:
+            lua.execute(f.readline())
+        index = places.contacts(lua, c)
+        assert all(pid[0] in "ntl" for pid in index)
+        if c == 0:
+            assert index["n84"][3] == []
+        total += len(index)
+        lua.execute(pack._places_lua(c, index))
+        lua.execute("""
+            local T, c = WC.Travel, ...
+            for id,row in pairs(T.Maps[c].places) do
+                local p = {c=c,x=row[1],y=row[2],z=row[3] or nil,id=id,key=id,node=true}
+                local approach = T.Approach({p,p}, {}, {})
+                local done, found
+                repeat done, found = approach() until done
+                local w = T.Walk(p,p,{run=7,swim=4.72})
+                while not w.Step() do end
+                assert(w.Step() and (found ~= nil) == (w.seconds ~= nil), id)
+                assert((row[4] ~= nil) == (w.seconds ~= nil), id)
+            end
+        """, c)
+    check("fixed transit index agrees with self walks on both continents", total == 89)
+
+
 def main():
     if "--walks" not in sys.argv:
+        fixed_contacts()
         cases()
         units()
         arrow()
