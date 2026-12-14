@@ -2043,9 +2043,17 @@ w = crossWords()
 if w ~= "Cancel 4 for 12c" then bad("a secure act: cross says %s", tostring(w)) end
 press()
 if ran ~= true then bad("a secure act: ran %s, not inside the player's press", tostring(ran)) end
--- held: a tap does nothing, a hold acts on release
+-- Never combine tap-to-navigate (dest) and hold-to-act on the same row:
+-- an errand row on a panel list with a hold action drops the hold so it stays pure navigation,
+-- and opening errand:1 puts the hold action on its dedicated ACTIONS command row (no dest).
 PRESS = { words = "Cancel 4 for 12c", secure = true, hold = WC.HOLD, fn = function() ran = "held" end }
-on(1)
+local navIt = on(1)
+if navIt.action and navIt.action.hold then bad("panel row combined dest navigation with a hold action") end
+if crossWords() ~= "Cancel both Light Feather lots" then bad("hold-backed errand row in list did not stay pure navigation: %s", tostring(crossWords())) end
+press()
+if not (K.nav:Depth() == 2 and K.built.address == "errand:1") then bad("tapping errand row did not navigate to errand:1: %s", where()) end
+local actIt = on(1)
+if actIt.dest then bad("errand ACTIONS hold row must not have dest navigation") end
 ran = nil
 press()
 if ran then bad("a hold: a tap acted") end
@@ -2053,6 +2061,7 @@ WCWinCross:Click("LeftButton", true)
 NOW = NOW + 1
 WCWinCross:Click("LeftButton", false)
 if ran ~= "held" then bad("a hold: held past its time, nothing ran") end
+select(2, WC.Panel.Page()).circle()
 
 -- with the mouse, a thing's secure act is its verb at the panel's foot, clicked through its secure surface,
 -- run inside the player's press

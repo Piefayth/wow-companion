@@ -864,7 +864,8 @@ end
 function P.OnOpen(it)
 	if not it or not R.IsStop(it) then return end
 	if WC.Mouse() and it.kind == "thing" then
-		-- Double-click on a thing opens its linked address or inline sub-page
+		-- Double-click on a thing opens its linked address or inline sub-page (never on a hold-action row)
+		if it.action and it.action.hold then return end
 		local open = rowOpen(it)
 		if open then open.fn() end
 		return
@@ -886,7 +887,7 @@ function P.RowMenu(it)
 		-- the thing's own verbs first (an errand's Remove errand: the Errands tab's menu), then its page
 		-- where cross is its verb and not its way in
 		for _, m in ipairs(it.menu or {}) do out[#out + 1] = m end
-		local open = it.action and rowOpen(it)
+		local open = it.action and not it.action.hold and rowOpen(it)
 		if open then
 			out[#out + 1] = { "Open", open.fn }
 		end
