@@ -1,7 +1,7 @@
 {
   "mcpServers": {
     "dev": {
-      "command": "../../../target/debug/wow-companion.exe",
+      "command": "./target/debug/wow-companion.exe",
       "args": ["mcp", "--dev"],
       "cwd": "../../.."
     }
