@@ -15,8 +15,6 @@ K.active, K.batch, K.serial = K.active or {}, K.batch or {}, K.serial or 0
 K.owners, K.writers = K.owners or setmetatable({}, { __mode = "k" }), K.writers or {}
 local active, batch = K.active, K.batch
 M.Reduced = not not M.Reduced
-M.Pixel = WC.Style.Pixel
-local function round(v, unit) return math.floor(v / unit + 0.5) * unit end
 function M.CanMove(f)
 	if not f then return false end
 	if not InCombatLockdown() then return true end
@@ -136,7 +134,19 @@ function Track:To(v, now)
 	-- velocity through a reversal would move away from the new target.
 	local rate = self.velocity / (v - self.value)
 	self.slope = math.max(0, math.min(3, rate * self.duration))
-	self.velocity = math.max(0, math.min(5.83 / self.duration, rate)) * (v - self.value)
+	self.velocity = self.slope * (v - self.value) / self.duration
+end
+-- A layout has one clock. Carry its velocity in document units across
+-- revisions, even when some space moves between sections.
+function Track:Restart(travel, now)
+	local speed = self.velocity * (self.travel or 0)
+	self:Jump(0)
+	self.travel = travel
+	self.velocity = travel ~= 0 and speed / travel or 0
+	self:To(1, now)
+end
+function Track:Blend(from, to)
+	return to + (from - to) * (1 - self.value)
 end
 local function advance(t, dt)
 	if not t.running then return end
@@ -263,111 +273,95 @@ K.driver:SetScript("OnUpdate", #active > 0 and K.tick or nil)
 -- Only the commit owns the range. No fields are written onto the widget;
 -- a range callback raised synchronously cannot compete with its writer.
 function M.Writing(scroll) return K.writers[scroll] ~= nil end
-function Group:Scroll(s, content, opts)
-	opts = opts or {}
-	local sc = effect(self, Scroll, { frame = s, content = content, mode = "free",
-		offset = self:Track(opts), gap = self:Track(opts), opts = opts })
-	return sc
+function Group:Scroll(s, content, viewportCommit)
+	return effect(self, Scroll, { frame = s, content = content, mode = "free", height = content:GetHeight() or 1, distance = 0,
+		gap = self:Track({curve="carry"}), viewportCommit = viewportCommit })
+end
+-- A stale native range can restrict travel, never extend the page.
+function Scroll:Range()
+	local bottom = math.max(0, self.height - self.frame:GetHeight())
+	return math.min(bottom, self.frame:GetVerticalScrollRange()), bottom
 end
 function Scroll:Mode() return self.mode end
 function Scroll:VisualHeight() return self.height end
 function Scroll:VisualScroll() return self.y end
-function Scroll:Slack() return self.slack or 0 end
+function Scroll:Slack() return self.content:GetHeight() - self.height end
 function Scroll:Release()
-	self.mode, self.last, self.anchor = "free", nil, nil
-	self.offset:Jump(self.frame:GetVerticalScroll())
+	self.mode, self.last, self.anchor, self.catch = "free", nil, nil, nil
 	self.gap:Jump(0)
-	if self.opts.onYield then self.opts.onYield(self) end
 end
 function Scroll:Sample()
 	local s = self.frame
 	if self.last and not M.Writing(s) then
 		local y = s:GetVerticalScroll()
 		if y ~= self.last then
-			if y == s:GetVerticalScrollRange() then self.last = y else self:Release() end
+			if self.mode == "bottom" and y >= self:Range() then
+				self.last = y
+				self.gap:Jump(0)
+			else
+				self:Release()
+			end
 		end
 	end
 	return self.mode
 end
 function Scroll:AtEnd()
 	local s = self.frame
-	return self:Sample() == "bottom" or s:GetVerticalScroll() >= s:GetVerticalScrollRange() - (self.opts.endTolerance or 4)
+	return self:Sample() == "bottom" or s:GetVerticalScroll() >= self:Range()
 end
-function Scroll:PinBottom(now)
+function Scroll:PinBottom(now, catchUp)
 	local s = self.frame
-	if self.mode ~= "bottom" or now then
-		local range = s:GetVerticalScrollRange()
-		self.gap:Jump(now and 0 or math.max(0, range - s:GetVerticalScroll()))
-		self.offset:Jump(math.max(0,(self.goal or 0)-s:GetHeight()))
+	local y = s:GetVerticalScroll()
+	if now or self.mode ~= "bottom" then
+		self.gap:Jump(now and 0 or math.max(0, self:Range() - y))
+		self.gap:To(0)
 	end
-	self.mode, self.anchor, self.last = "bottom", nil, s:GetVerticalScroll()
+	self.catch = catchUp and self.gap:Settled() and y or nil
+	self.mode, self.anchor, self.last = "bottom", nil, y
+	self.verify = now and s:IsVisible()
 end
 function Scroll:PinAnchor(fn)
+	self:Release()
 	self.mode, self.anchor = "anchor", fn
 	self.last = self.frame:GetVerticalScroll()
-	self.offset:Jump(self.last)
-end
-function Scroll:SetTarget(h, opts)
-	local shift, now = opts and opts.shift or 0, opts and opts.instant
-	local view = opts and opts.viewport or self.frame:GetHeight()
-	if not (opts and opts.viewport) and self.view ~= view and self.mode == "bottom" then
-		self.offset:Jump(math.max(0,(self.goal or 0)-view))
-	end
-	self.view = view
-	self.goal, self.request = h, true
-	self.busy = now and self.mode == "bottom" and self.frame:IsVisible() or nil
-	self.catch = opts and opts.catchUp and self.mode == "bottom" and self.gap:Settled() and self.frame:GetVerticalScroll()
-	if self.mode == "free" then return end
-	self.offset:Shift(math.max(-self.offset:Get(), shift))
-	local target = self.anchor and self.anchor() or math.max(0,h-view)
-	if opts and opts.duration and target ~= self.offset:Target() then
-		self.offset.duration, self.gap.duration = opts.duration, opts.duration
-	end
-	self.offset:To(target,now)
-	self.gap:To(0,now)
 end
 function Scroll:RangeChanged()
-	if self.mode == "bottom" and not M.Writing(self.frame) and self:Sample() == "bottom"
-		and self.last ~= self.frame:GetVerticalScrollRange() then
+	if not M.Writing(self.frame) and self:Sample() == "bottom" and self.last ~= self:Range() then
 		self.request = true
 		self.group:Wake()
 	end
 end
 local function write(sc, h)
 	local s = sc.frame
-	if sc.opts.viewportCommit then sc.opts.viewportCommit() end
-	local unit, view = M.Pixel(s), s:GetHeight()
-	local at = sc.mode == "free" and s:GetVerticalScroll() or sc.offset:Get()
-	sc.applied, sc.distance = sc.offset:Get(), sc.gap:Get()
-	local y, edge = round(at,unit), round(h-at,unit)
-	local height = y + edge
-	local slack = sc.mode == "bottom" and y > 0 and math.max(0,round(view,unit)-edge) or 0
-	sc.height, sc.slack = height, slack
-	sc.content:SetHeight(math.max(1,height+slack))
+	if sc.viewportCommit then sc.viewportCommit() end
+	sc.height = math.max(1, h)
+	sc.content:SetHeight(sc.height)
 	s:UpdateScrollChildRect()
-	local range, actual = s:GetVerticalScrollRange(), s:GetVerticalScroll()
-	if sc.mode == "bottom" and sc.catch then
-		-- A text-only publication can change the native extent with no
-		-- track delta. Start from the reader's measured pre-write offset.
-		sc.gap:Jump(math.max(0,range-sc.catch))
-		sc.gap:To(0)
+	local range, bottom = sc:Range()
+	local actual = s:GetVerticalScroll()
+	local y = actual
+	if sc.mode == "bottom" then
+		if sc.catch then
+			sc.gap:Jump(math.max(0, range - sc.catch))
+			sc.gap:To(0)
+		end
+		y = range - sc.gap:Get()
+		-- A restored page can get its first native range a frame late.
+		if sc.verify and range < bottom then
+			sc.request = true
+			sc.group:Wake()
+		end
+	elseif sc.anchor then
+		y = sc.anchor()
 	end
-	sc.catch = nil
-	-- ScrollBar defers its native clamp to this writer even in free mode.
-	if sc.mode == "free" then y = actual
-	elseif sc.mode == "bottom" then y = range - round(sc.gap:Get(),unit)
-	else y = at end
-	y = math.max(0,math.min(range,y))
+	sc.catch, sc.verify, sc.distance = nil, nil, sc.gap:Get()
+	y = math.max(0, math.min(range, y))
 	if actual ~= y then s:SetVerticalScroll(y) end
 	sc.y = s:GetVerticalScroll()
 	if sc.mode ~= "free" then sc.last = sc.y end
 end
-function Scroll:advance()
-	if self.busy then self.request, self.busy = true, nil end
-end
-function Scroll:complete() self.busy = nil end
 function Scroll:NeedsCommit()
-	return self.request or self.applied ~= self.offset:Get() or self.distance ~= self.gap:Get()
+	return self.request or self.distance ~= self.gap:Get()
 end
 function Scroll:Commit(h)
 	local s = self.frame
@@ -378,11 +372,10 @@ function Scroll:Commit(h)
 	local ok, err = pcall(write, self, h)
 	K.writers[s] = nil
 	if not ok then error(err,0) end
-	if self.opts.onCommit then self.opts.onCommit(self,self.height,self.y,self.slack) end
 end
 function Scroll:Clear()
-	self.last, self.mode, self.anchor, self.slack = nil, "free", nil, 0
-	self.goal, self.view, self.busy, self.catch, self.request = nil, nil, nil, nil, nil
+	self:Release()
+	self.request, self.verify = nil, nil
 end
 
 -- Defer the entire geometry write, not a stale set of arguments. The next

@@ -268,10 +268,14 @@ refresh = function()
 	-- each state laid out as a message: the name and time as a header, what is happening under it
 	local ghosts = transcript0.jobsGhosts
 	if not ghosts then
-		-- Transcript owns the position and visible extent of pending speech.
+		-- All pending turns are the player's. Their shared stone fills
+		-- the clip even after the last hearing line has been removed.
 		local foot = WC.ChildFrame("Frame", transcript0.content, true)
 		foot:SetClipsChildren(true)
-		ghosts = { foot = foot }
+		foot:Hide()
+		local band, divider = WC.Transcript.turnBand(foot, "you")
+		band:SetAllPoints(foot)
+		ghosts = { foot = foot, band = band }
 		for i = 1, 4 do
 			-- the chat's own fonts (Transcript.lua)
 			local head = foot:CreateFontString(nil, "OVERLAY", "WowCompanionChatHead")
@@ -281,10 +285,9 @@ refresh = function()
 			line:SetWordWrap(false)
 			line:SetTextColor(0.6, 0.6, 0.6)
 			head:Hide() line:Hide()
-			-- each pending line is a turn like any other: its backing and divider
-			local band, divider = WC.Transcript.turnBand(foot, "you")
-			band:Hide() divider:Hide()
-			ghosts[i] = { head = head, line = line, band = band, divider = divider }
+			if i > 1 then divider = WC.ScrollBar.Divider(foot) end
+			divider:Hide()
+			ghosts[i] = { head = head, line = line, divider = divider }
 		end
 		transcript0.jobsGhosts = ghosts
 	end
@@ -328,9 +331,10 @@ refresh = function()
 	for i, g in ipairs(ghosts) do
 		local item = items[i]
 		if item then
-			-- halfway into the gap above, as a turn's backing (Transcript.lua); the first turn at the top
-			local top = (i == 1 and not transcript0.turnBand) and 0 or y + WC.Transcript.HALF_GAP
-			y = y + WC.Transcript.TURN_GAP
+			g.divider:SetPoint("LEFT", ghosts.foot, "TOPLEFT", 0, -y)
+			g.divider:SetPoint("RIGHT", ghosts.foot, "TOPRIGHT", 0, -y)
+			g.divider:SetShown(i > 1 or #transcript0.rows > 0)
+			y = y + WC.Transcript.HALF_GAP
 			g.head:ClearAllPoints()
 			g.head:SetPoint("TOPLEFT", ghosts.foot, "TOPLEFT", WC.Transcript.PAD_X, -y)
 			g.head:SetText(item[1])
@@ -342,21 +346,12 @@ refresh = function()
 			g.line:SetWidth(math.max(50, width - 2 * WC.Transcript.PAD_X))
 			g.line:SetText(item[2])
 			g.line:Show()
-			y = y + g.line:GetStringHeight()
-			WC.Transcript.ownBand(g.band, item[1]:find("You", 1, true) and "you" or "claude")
-			g.band:ClearAllPoints()
-			g.band:SetPoint("TOPLEFT", ghosts.foot, "TOPLEFT", 0, -top)
-			g.band:SetPoint("TOPRIGHT", ghosts.foot, "TOPRIGHT", 0, -top)
-			g.band:SetHeight(y + WC.Transcript.HALF_GAP - top)
-			g.divider:ClearAllPoints()
-			g.divider:SetPoint("LEFT", g.band, "TOPLEFT", 0, 0)
-			g.divider:SetPoint("RIGHT", g.band, "TOPRIGHT", 0, 0)
-			g.band:Show() g.divider:Show()
+			y = y + g.line:GetStringHeight() + WC.Transcript.HALF_GAP
 			if item.hearing then hearingLines[#hearingLines + 1] = { head = g.head, job = item.job } end
 		else
 			g.head:Hide()
 			g.line:Hide()
-			g.band:Hide() g.divider:Hide()
+			g.divider:Hide()
 		end
 	end
 	transcript0:SetPending(y)
