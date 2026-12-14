@@ -36,9 +36,35 @@ function K.UnpackDir(name, rows, cut)
 	return out
 end
 
+local function validCheckpoint(cand, before, install, m, verified, pause)
+	if type(cand)=="table" and cand.format==K.FORMAT and cand.build==R.Build()
+		and cand.install==install and (not verified or cand.generation==m.generation)
+		and type(cand.cut)=="number" and cand.cut>0 and cand.cut<=before
+		and cand.root and m.roots[cand.cut]==cand.root and type(cand.blocks)=="table" then
+		local ok, head = pcall(K.Decode,"head",cand.cut,cand.head)
+		if ok and type(head)=="table" and head.root==cand.root and head.install==install and type(head.bytes)=="number"
+			and head.generation==cand.generation and type(head.fields)=="table" and type(head.scalars)=="table"
+			and type(head.fields.book)=="table" and type(head.fields.book.flights)=="number" then
+			for scope,fields in pairs(head.fields) do
+				for field,count in pairs(fields) do
+					local rows = cand.blocks[scope.."."..field]
+					if type(rows)~="table" then return end
+					local n = 0
+					for _ in pairs(rows) do
+						n=n+1
+						if n%256==0 then pause() end
+					end
+					if count~=n then return end
+				end
+			end
+			return cand, head
+		end
+	end
+end
+
 -- Legacy journals have no proof of identity. Publish nothing from them
 -- until the numbered bytes through the candidate cut have been verified.
-function K.Source(before, chunks, install, manifest, saved, pause, progress)
+function K.Source(before, chunks, install, manifest, saved, pause, progress, allowArchive)
 	local m = manifest or {roots={},bytes=0,cut=0}
 	local verified = m.cut >= before
 	if not verified then
@@ -57,29 +83,15 @@ function K.Source(before, chunks, install, manifest, saved, pause, progress)
 		end
 		progress.hashing = nil
 	end
-	if type(saved)=="table" and saved.format==K.FORMAT and saved.build==R.Build()
-		and saved.install==install and (not verified or saved.generation==m.generation)
-		and type(saved.cut)=="number" and saved.cut>0 and saved.cut<=before
-		and saved.root and m.roots[saved.cut]==saved.root and type(saved.blocks)=="table" then
-		local ok, head = pcall(K.Decode,"head",saved.cut,saved.head)
-		if ok and type(head)=="table" and head.root==saved.root and head.install==install and type(head.bytes)=="number"
-			and head.generation==saved.generation and type(head.fields)=="table" and type(head.scalars)=="table"
-			and type(head.fields.book)=="table" and type(head.fields.book.flights)=="number" then
-			for scope,fields in pairs(head.fields) do
-				for field,count in pairs(fields) do
-					local rows = saved.blocks[scope.."."..field]
-					if type(rows)~="table" then return m end
-					local n = 0
-					for _ in pairs(rows) do
-						n=n+1
-						if n%256==0 then pause() end
-					end
-					if count~=n then return m end
-				end
-			end
-			return m,saved,head
+	local base, head = validCheckpoint(saved, before, install, m, verified, pause)
+	local fromArchive = false
+	if allowArchive ~= false and (not base or base.cut < before) and Src.Archive then
+		local arch, archHead = validCheckpoint(Src.Archive(), before, install, m, verified, pause)
+		if arch and (not base or arch.cut > base.cut) then
+			base, head, fromArchive = arch, archHead, true
 		end
 	end
+	if base then return m, base, head, fromArchive end
 	return m
 end
 
