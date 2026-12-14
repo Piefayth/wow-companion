@@ -1026,7 +1026,13 @@ function List.prepare(ent,links,reader)
 	end
 	if q.result then
 		q.last,q.result = q.result,nil
+		ent.prepared = { q = q, result = q.last }
 		return q.last
+	end
+	local kept = ent.prepared and ent.prepared.q and matches(ent.prepared.q,ent,links) and ent.prepared.result or nil
+	if kept and not q.last then
+		q.last = kept
+		if not ent.reorder then return kept end
 	end
 	local slot = "model:"..tostring(reader)
 	if not Store.pending(slot) then
@@ -1049,5 +1055,5 @@ function List.prepare(ent,links,reader)
 		end,q,nil,q.current)
 		job.reader = reader
 	end
-	return q.last or {items={{key="pending",note="Reading records"}},waiting=true,loading=true}
+	return q.last or kept or {items={{key="pending",note="Reading records"}},waiting=true,loading=true}
 end

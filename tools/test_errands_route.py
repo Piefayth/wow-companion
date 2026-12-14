@@ -737,6 +737,10 @@ def ownership():
     SCRIPTS.OnEvent(nil,"PLAYER_LEVEL_UP")
     assert(done.doneAt and not E.Measured(done.id) and not E.Where(done))
     assert(E.Plan("P")[1]==done and E.Plan("P")[2]==near)
+    -- Legacy saved routes without sequence/legs fields must not crash List() or RouteText()
+    E.SaveRoute("Legacy", { at = 1, stops = { "1454 57.5,53.9 Old stop" } })
+    assert(#E.List() >= 1)
+    assert(E.RouteText("Legacy"):find("Legacy", 1, true))
     """)
 
 

@@ -512,7 +512,7 @@ function E.RouteText(plan)
 	local r = E.RouteRecord(plan)
 	if not r then return plan .. ": not routed" end
 	local out = { ("%s, solved %s ago%s"):format(plan,E.MinutesText(time()-r.at),r.total and ": about "..E.MinutesText(r.total) or "") }
-	for i, l in ipairs(r.legs) do
+	for i, l in ipairs(r.legs or {}) do
 		out[#out + 1] = ("%d. %s%s%s  %s"):format(i, l.jump and (l.jump .. ", then ") or "",
 			l.text,l.where and (" ("..l.where..")") or "",l.seconds and E.MinutesText(l.seconds) or "time unknown")
 	end

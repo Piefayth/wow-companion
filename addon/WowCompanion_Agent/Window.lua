@@ -1174,7 +1174,6 @@ local function buildLog()
 	cursorAnchor:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT")
 	cursorAnchor:EnableMouse(false)
 	WC.MarkIgnored(cursorAnchor)
-	WC.SetCursorAnchor(windowStop, 0, cursorAnchor)
 	frame.windowStop = windowStop
 	frame.cursorAnchor = cursorAnchor
 

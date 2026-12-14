@@ -154,6 +154,11 @@ def shipped():
         assert(not ready.loading and #ready.items > 1 and ready.items[1].key ~= "pending")
         local refresh = c.BookListModel.prepare(homeEnt, nil, reader)
         assert(not refresh.loading and refresh.items == ready.items, "Home refresh flickered back to pending placeholder")
+        reader.close()
+        local reopenedReader = s.mount()
+        local reopened = c.BookListModel.prepare(homeEnt, nil, reopenedReader)
+        assert(not reopened.loading and reopened.items == ready.items, "Reopening Home flickered back to pending placeholder")
+        reopenedReader.close()
         return delta
     """)
     print("Idle Lua growth over packs and harness, KiB", round(idle, 1))

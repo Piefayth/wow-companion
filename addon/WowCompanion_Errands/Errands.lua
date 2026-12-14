@@ -496,7 +496,7 @@ E.SkillRank, E.ZoneName = skillRank, zoneName
 local function stepOrder()
 	local positions={}
 	for _,route in pairs(store().routes or {}) do
-		for i,id in ipairs(route.sequence) do positions[id]=i end
+		for i,id in ipairs(type(route)=="table" and route.sequence or {}) do positions[id]=i end
 	end
 	return function(a,b)
 		if a.doneAt~=b.doneAt then return (a.doneAt or math.huge)<(b.doneAt or math.huge) end

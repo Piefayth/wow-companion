@@ -842,7 +842,6 @@ function WC.ToolPage(p, home, name, messages, events)
 	else
 		WC.MarkFocusable(scroll)
 		WC.HoldCursor(scroll)
-		WC.SetCursorAnchor(scroll, 10, spot)
 	end
 	WC.MarkIgnored(content)
 	p:HookScript("OnShow", function()
