@@ -1674,14 +1674,13 @@ function Style.Yards(d) return Style.Count(d) .. " yd" end
 -- a column asked for never leaves a table because nothing fills it (the player, 2026-12-11)
 Style.UNKNOWN = "?"
 
--- The window's three sizes of words, each 1.25 times the one under it, and no more (the player,
--- 2026-12-05: sizes a unit apart read as mistakes; Blizzard's own step 10, 12, 14, 16, 20): TITLE
--- (20) where you are, in gold: a page's title, a slab's or a stop's name, a panel's heading; ROW (16)
--- everything read as content: a name, a value, a fact beside the rows, the legend's words, in
--- parchment; CAPTION (13) everything that supports: a second line, an age, a crumb, a chip, a tab's
--- name, parchment at 80%, never a mid-grey; CAPS the same size in gold capitals, a run's label.
--- Fonts of ours on the game's face. Words of two sizes on one line share a baseline: the smaller
--- stands Style.Baseline(larger, smaller) under the larger's middle.
+-- The window's four sizes of words on the game's face: TITLE (20) where you are, in gold (a page's
+-- title, a slab's or stop's name, a panel's heading, a lead metric); ROW (16) headings, names,
+-- values, facts and legends, in parchment; BODY (14) multi-line prose paragraphs with 5-unit line
+-- spacing, in softer parchment; CAPTION (13) short metadata (a second line, an age, a crumb, a
+-- chip, a tab's name), parchment at 80%; CAPS (13) gold capitals for a run's label. Words of two
+-- sizes on one line share a baseline: the smaller stands Style.Baseline(larger, smaller) under the
+-- larger's middle.
 Style.PARCHMENT = { 0.96, 0.92, 0.82 }
 Style.CAPTION = { 0.96, 0.92, 0.82, 0.8 }
 Style.BRASS = { 0.78, 0.54, 0.28 }
@@ -1689,16 +1688,16 @@ Style.SAGE = { 0.46, 0.72, 0.50 }
 Style.SAGE_TEXT = { 0.57, 0.82, 0.59 }
 Style.AMBER_TEXT = { 0.90, 0.69, 0.39 }
 Style.BAR_GOLD = { 0.78, 0.62, 0.32 }
-Style.PARA_GAP = 7
-Style.LINE_SPACING = 3
+Style.PARA_GAP = 10
+Style.LINE_SPACING = 5
 -- how many: the chart's volume strip and a rung's depth bar (cool, never the selection's bronze)
 Style.VOLUME = { 0.55, 0.68, 0.82 }
 Style.GOLD = { 1, 0.82, 0 }
 -- a value's tone as a colour where a change is drawn: better green, worse red (WC.Lines' facts and table
 -- cells; Style.GOOD and BAD are text escapes for words)
 Style.TONE = { good = { 0.55, 0.92, 0.55 }, bad = { 1, 0.5, 0.42 } }
-Style.FONT = { title = "WowCompanionFontTitle", row = "WowCompanionFontRow", caption = "WowCompanionFontCaption",
-	caps = "WowCompanionFontCaps" }
+Style.FONT = { title = "WowCompanionFontTitle", row = "WowCompanionFontRow", body = "WowCompanionFontBody",
+	caption = "WowCompanionFontCaption", caps = "WowCompanionFontCaps" }
 do
 	local face = GameFontNormal and GameFontNormal.GetFont and GameFontNormal:GetFont() or [[Fonts\FRIZQT__.TTF]]
 	local function font(name, size, colour)
@@ -1711,6 +1710,7 @@ do
 	end
 	font(Style.FONT.title, 20, Style.GOLD)
 	font(Style.FONT.row, 16, Style.PARCHMENT)
+	font(Style.FONT.body, 14, { 0.92, 0.90, 0.85, 0.86 })
 	font(Style.FONT.caption, 13, Style.CAPTION)
 	font(Style.FONT.caps, 13, Style.GOLD)
 end
@@ -3280,8 +3280,12 @@ local function applyRowDim(row)
 			if row.rawDetail ~= nil then row.detail:SetText(row.rawDetail) end
 			if row.rawRight ~= nil then row.right:SetText(row.rawRight) end
 		end
+		local hasBody = row.body and row.body:IsShown()
 		local c = row.isField and ((row.hint and not on) and Style.FIELD_HINT or Style.PARCHMENT)
-			or (row.slab and not on) and Style.NAME or on and Style.GOLD or Style.PARCHMENT
+			or (row.slab and not on) and Style.NAME
+			or on and Style.GOLD
+			or hasBody and Style.LABEL
+			or Style.PARCHMENT
 		if held == "full" or held == "landed" then c = Style.CHARGE_WHITE end
 		row.text:SetTextColor(c[1], c[2], c[3], away and 0.55 or 1)
 		row.detail:SetTextColor(Style.CAPTION[1], Style.CAPTION[2], Style.CAPTION[3], Style.CAPTION[4])
@@ -3299,7 +3303,8 @@ local function applyRowDim(row)
 	end
 	if row.spine and not dim then
 		local active = row.spine.state == "running" or row.spine.state == "active" or row.spine.state == "next"
-		local tc = on and Style.GOLD or active and Style.BRONZE_LIT or Style.PARCHMENT
+		local hasBody = row.body and row.body:IsShown()
+		local tc = (on or active) and Style.GOLD or hasBody and Style.LABEL or Style.PARCHMENT
 		row.text:SetTextColor(tc[1], tc[2], tc[3], 1)
 		local rc = active and Style.BRONZE_LIT or Style.CAPTION
 		row.right:SetTextColor(rc[1], rc[2], rc[3], rc[4] or 1)
@@ -3309,8 +3314,8 @@ local function applyRowDim(row)
 			row.body:SetTextColor(gr, gg, gb, 0.8)
 		else
 			local quiet = (row.state and row.state.tone == "dim") or (row.spine and row.spine.state == "queued")
-			local bc = quiet and Style.CAPTION or Style.PARCHMENT
-			row.body:SetTextColor(bc[1], bc[2], bc[3], bc[4] or 1)
+			local a = quiet and 0.74 or 0.88
+			row.body:SetTextColor(0.92, 0.90, 0.86, a)
 		end
 	end
 	-- chevron
@@ -3487,7 +3492,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		fs:SetPoint("TOPLEFT")
 		probe[face] = fs
 	end
-	local probeBody = content:CreateFontString(nil, "OVERLAY", Style.FONT.caption)
+	local probeBody = content:CreateFontString(nil, "OVERLAY", Style.FONT.body)
 	probeBody:SetAlpha(0)
 	probeBody:SetPoint("TOPLEFT")
 	if probeBody.SetSpacing then probeBody:SetSpacing(Style.LINE_SPACING) end
@@ -3956,9 +3961,9 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		if e.spine then
 			local sp = e.spine
 			local rightPad = list.tail
-			local leftX = 38
+			local leftX = 40
 			local rightStr = sp.right or ""
-			local rightW = rightStr ~= "" and (math.ceil(wide("caption", rightStr)) + 12) or 0
+			local rightW = rightStr ~= "" and (math.ceil(wide("caption", rightStr)) + 14) or 0
 			local titleRoom = math.max(1, w - leftX - rightPad - rightW)
 			local bodyW = math.max(1, w - leftX - rightPad)
 			local bodyStr = sp.body or ""
@@ -3966,9 +3971,9 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				and s.spineRight == rightStr and s.spineBody == bodyStr and s.spineLast == sp.last then return s.measured end
 			s.isSpine, s.spineW, s.spineTail, s.name, s.spineRight, s.spineBody, s.spineLast =
 				true, w, rightPad, e.name or "", rightStr, bodyStr, sp.last
-			local h = 6 + high("row", e.name or "", titleRoom, 2)
-			if bodyStr ~= "" then h = h + 6 + high("body", Style.Rich(bodyStr), bodyW, 0) end
-			h = math.max(Style.JOINT + 8, h + (sp.last and 8 or 18))
+			local h = 8 + high("row", e.name or "", titleRoom, 2)
+			if bodyStr ~= "" then h = h + 8 + high("body", Style.Rich(bodyStr), bodyW, 0) end
+			h = math.max(Style.JOINT + 10, h + (sp.last and 10 or 26))
 			s.measured = math.floor(h + 0.5)
 			return s.measured
 		end
@@ -4002,8 +4007,14 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		local room = math.max(1, words - rw)
 		local h = 2 * PAD
 		if state then
-			h = h + high("row", name, room, 2) + GAP + Style.StateRow.Sizes().line
-			if bodyStr ~= "" then h = h + 4 + high("body", Style.Rich(bodyStr), words, 0) end
+			if bodyStr ~= "" then
+				local bPad = 14
+				local statusW = math.ceil(wide("caption", e.state.words or "")) + 14
+				local titleRoom = math.max(1, words - statusW)
+				h = 2 * bPad + high("row", name, titleRoom, 2) + 7 + high("body", Style.Rich(bodyStr), words, 0)
+			else
+				h = h + high("row", name, room, 2) + GAP + Style.StateRow.Sizes().line
+			end
 		elseif inline and not grid and detail ~= "" then
 			local dw = math.min(math.ceil(wide("caption", detail)), math.floor(room / 2))
 			h = h + high("row", name, math.max(1, room - dw - 10), 1)
@@ -4315,26 +4326,26 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			elseif st == "blocked" then
 				art.joint.ring:SetVertexColor(Style.AMBER_TEXT[1], Style.AMBER_TEXT[2], Style.AMBER_TEXT[3], 0.95)
 			end
-			local leftX = 38
+			local leftX = 40
 			row.detail:ClearAllPoints()
 			row.detail:SetText("")
 			row.right:ClearAllPoints()
 			row.right:SetFontObject(Style.FONT.caption)
 			row.right:SetWidth(0)
 			row.right:SetMaxLines(1)
-			local rw = row.right:IsShown() and (math.ceil(row.right:GetStringWidth()) + 12) or 0
+			local rw = row.right:IsShown() and (math.ceil(row.right:GetStringWidth()) + 14) or 0
 			if row.right:IsShown() then
-				row.right:SetPoint("TOPRIGHT", row.face, "TOPRIGHT", -rightPad, -6 - Style.FACT.topDrop)
+				row.right:SetPoint("TOPRIGHT", row.face, "TOPRIGHT", -rightPad, -8 - Style.FACT.topDrop)
 			end
 			row.text:ClearAllPoints()
 			row.text:SetFontObject(Style.FONT.row)
 			row.text:SetMaxLines(2)
 			row.text:SetWidth(math.max(1, w - leftX - rightPad - rw))
-			row.text:SetPoint("TOPLEFT", leftX, -6 + Style.Line(Style.SIZE.row))
+			row.text:SetPoint("TOPLEFT", leftX, -8 + Style.Line(Style.SIZE.row))
 			if row.body and row.body:IsShown() then
 				local nameH = math.ceil(row.text:GetStringHeight())
-				local bodyTop = 6 + nameH + 6
-				row.body:SetFontObject(Style.FONT.caption)
+				local bodyTop = 8 + nameH + 8
+				row.body:SetFontObject(Style.FONT.body)
 				if row.body.SetSpacing then row.body:SetSpacing(Style.LINE_SPACING) end
 				row.body:ClearAllPoints()
 				row.body:SetPoint("TOPLEFT", row.face, "TOPLEFT", leftX, -bodyTop)
@@ -4415,33 +4426,46 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			-- a state row (Style.StateRow): its name and count over its words and distance, fixed columns
 			local z = Style.StateRow.Sizes()
 			local hasBody = row.body and row.body:IsShown()
+			local topPad = hasBody and 14 or PAD
 			if row.icon and row.iconed then
 				row.icon:ClearAllPoints()
 				if hasBody then
-					row.icon:SetPoint("CENTER", row.face, "TOPLEFT", INSET - 4 + row.iconSize / 2, -PAD - row.iconSize / 2 - 1)
+					row.icon:SetPoint("CENTER", row.face, "TOPLEFT", INSET - 4 + row.iconSize / 2, -topPad - row.iconSize / 2 - 1)
 				else
 					row.icon:SetPoint("CENTER", row.face, "LEFT", INSET - 4 + row.iconSize / 2, 0)
 				end
 			end
-			row.text:SetMaxLines(2)
-			row.text:SetWidth(math.max(1, w - lead - tail - z.count))
-			row.text:SetPoint("TOPLEFT", lead, -PAD + Style.Line(nameSize))
-			row.count:ClearAllPoints()
-			row.count:SetPoint("TOPRIGHT", row.face, "TOPRIGHT", -tail, -PAD + Style.Line(nameSize))
-			row.count:SetWidth(z.count)
-			row.stateWords:ClearAllPoints()
-			row.stateWords:SetPoint("TOPLEFT", row.text, "BOTTOMLEFT", 0, -GAP)
-			row.stateWords:SetWidth(math.max(1, w - lead - tail - z.away - 8))
-			row.distance:ClearAllPoints()
-			row.distance:SetJustifyH("RIGHT")
-			row.distance:SetPoint("TOPLEFT", row.stateWords, "TOPRIGHT", 8, 0)
-			row.distance:SetWidth(z.away)
 			if hasBody then
-				row.body:SetFontObject(Style.FONT.caption)
+				row.count:Hide()
+				row.distance:Hide()
+				row.stateWords:ClearAllPoints()
+				row.stateWords:SetWidth(0)
+				row.stateWords:SetJustifyH("RIGHT")
+				local sw = math.ceil(row.stateWords:GetStringWidth()) + 14
+				row.stateWords:SetPoint("TOPRIGHT", row.face, "TOPRIGHT", -tail, -topPad - Style.FACT.topDrop)
+				row.text:SetMaxLines(2)
+				row.text:SetWidth(math.max(1, w - lead - tail - sw))
+				row.text:SetPoint("TOPLEFT", lead, -topPad + Style.Line(nameSize))
+				row.body:SetFontObject(Style.FONT.body)
 				if row.body.SetSpacing then row.body:SetSpacing(Style.LINE_SPACING) end
 				row.body:ClearAllPoints()
-				row.body:SetPoint("TOPLEFT", row.stateWords, "BOTTOMLEFT", 0, -4)
+				row.body:SetPoint("TOPLEFT", row.text, "BOTTOMLEFT", 0, -7)
 				row.body:SetWidth(math.max(1, w - lead - tail))
+			else
+				row.stateWords:SetJustifyH("LEFT")
+				row.text:SetMaxLines(2)
+				row.text:SetWidth(math.max(1, w - lead - tail - z.count))
+				row.text:SetPoint("TOPLEFT", lead, -PAD + Style.Line(nameSize))
+				row.count:ClearAllPoints()
+				row.count:SetPoint("TOPRIGHT", row.face, "TOPRIGHT", -tail, -PAD + Style.Line(nameSize))
+				row.count:SetWidth(z.count)
+				row.stateWords:ClearAllPoints()
+				row.stateWords:SetPoint("TOPLEFT", row.text, "BOTTOMLEFT", 0, -GAP)
+				row.stateWords:SetWidth(math.max(1, w - lead - tail - z.away - 8))
+				row.distance:ClearAllPoints()
+				row.distance:SetJustifyH("RIGHT")
+				row.distance:SetPoint("TOPLEFT", row.stateWords, "TOPRIGHT", 8, 0)
+				row.distance:SetWidth(z.away)
 			end
 			row:Paint()
 			return

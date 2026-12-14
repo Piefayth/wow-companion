@@ -44,14 +44,14 @@ K.reload = K.reload or {}
 local CHART_LEAST = 110
 local LIVE_TICK = 0.5
 local PAD = S.PANEL_PAD              -- 8: universal well margin
-local LEFT = PAD + 8                 -- 16: panel's one left edge (Style.List LABEL_X / icons)
-local RIGHT = PAD + 12               -- 20: panel's right edge (Style.List EDGE)
+local LEFT = PAD + 14                -- 22: panel's one left edge
+local RIGHT = PAD + 14               -- 22: panel's right edge
 local HEAD_H = S.HEAD_H              -- 28: WC.PageHeader line height
 local VINE_H = 16                    -- medium vine piece height (line runs down the middle)
 local JOIN_SIZE = 80                 -- Vine-ThickTRightFromMediumPlain's square
-local SECTION_GAP = 20               -- room between sections (Style.List LABEL_ROOM)
-local STAGE_IN = 14                  -- lead band's inner vertical breathing from its medium vines
-local BAND_DIV_GAP = PAD + S.CLEAR   -- 12: air on each side of a lead band's internal hairline
+local SECTION_GAP = 26               -- room between sections
+local STAGE_IN = 18                  -- lead band's inner vertical breathing from its medium vines
+local BAND_DIV_GAP = 16              -- air on each side of a lead band's internal hairline
 local BAND_ROW_PAD = 2               -- flush margin between a lead row's Style.Lamp and its medium vine
 
 local function dbPanels()
@@ -403,10 +403,10 @@ ensureUI = function(frame)
 	headShadow:SetAllPoints()
 	ui.shadowHost = shadowHost
 
-	-- Window's own header part (WC.PageHeader): title or back arrow + trail, and right-aligned state.
+	-- Window's own header part (WC.PageHeader): title or back arrow + trail, and right-aligned live/wait state.
 	local headLine = WC.ChildFrame("Frame", head, true)
-	headLine:SetPoint("TOPLEFT", head, "TOPLEFT", PAD, -PAD)
-	headLine:SetPoint("TOPRIGHT", head, "TOPRIGHT", -PAD, -PAD)
+	headLine:SetPoint("TOPLEFT", head, "TOPLEFT", PAD, -(PAD + 4))
+	headLine:SetPoint("TOPRIGHT", head, "TOPRIGHT", -PAD, -(PAD + 4))
 	headLine:SetHeight(HEAD_H)
 	ui.headLine = headLine
 	ui.header = WC.PageHeader(headLine, {
@@ -418,8 +418,33 @@ ensureUI = function(frame)
 	ui.stateProbe = S.Font(headLine, S.FONT.row)
 	ui.stateProbe:Hide()
 
-	-- Views as plain caption-face words directly on the header stone (chosen gold, mirroring ConvList).
-	ui.chips = S.ViewWords(head)
+	-- Bottom page-index strip (shown when a panel has >1 views): keeps all view names visible at a
+	-- glance directly above the controller View hint without stacking a third tab row in the header.
+	local viewFoot = WC.ChildFrame("Frame", panel, true)
+	viewFoot:SetFrameLevel(panel:GetFrameLevel() + 6)
+	viewFoot:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", 0, 0)
+	viewFoot:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", 0, 0)
+	viewFoot:SetHeight(34)
+	local vfBg = viewFoot:CreateTexture(nil, "BACKGROUND", nil, 0)
+	S.Stone(vfBg, "claude", S.DEEPER)
+	vfBg:SetAllPoints()
+	local vfTint = S.HeaderBand(viewFoot)
+	vfTint:SetAllPoints()
+	local vfLine = S.Hairline(viewFoot, "ARTWORK", 4)
+	vfLine:SetPoint("TOPLEFT", viewFoot, "TOPLEFT", 0, 0)
+	vfLine:SetPoint("TOPRIGHT", viewFoot, "TOPRIGHT", 0, 0)
+	vfLine:SetVertexColor(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.34)
+	local vfShade = S.Unsnapped(viewFoot:CreateTexture(nil, "OVERLAY"))
+	vfShade:SetTexture([[Interface\Common\ShadowOverlay-Bottom]])
+	vfShade:SetAlpha(0.32)
+	vfShade:SetPoint("BOTTOMLEFT", viewFoot, "TOPLEFT", 0, 0)
+	vfShade:SetPoint("BOTTOMRIGHT", viewFoot, "TOPRIGHT", 0, 0)
+	vfShade:SetHeight(6)
+	viewFoot:Hide()
+	ui.viewFoot = viewFoot
+	ui.viewFootLine = vfLine
+
+	ui.chips = S.ViewWords(viewFoot)
 	ui.chips:Hide()
 
 	-- Upper visual components: MapView and Chart
@@ -1112,27 +1137,21 @@ draw = function(publication)
 	local rawH = ui.panel:GetHeight() or 0
 	local panelH = math.max(160, rawH > 40 and rawH or ui.height)
 
-	-- Panel head: WC.PageHeader (title or back arrow + trail, right-aligned state words)
-	-- and optional plain-word views under it, on darker cool header slate closed by a medium vine.
-	local st = slotState()
+	-- Panel head: one calm line via WC.PageHeader (title or back arrow + trail, right-aligned live/wait state)
+	-- on darker cool header slate closed by a medium vine. History lives in More, not a header counter.
 	local rec = activeRecord()
 	local isLive = rec and rec.live
-	local isHistory = not isLive and #st.history > 1
-	local stateWords, stateAge, stateTone
+	local stateWords, stateTone
 	if built.waiting then
 		stateWords = "Waiting"
 		stateTone = S.AMBER
 	elseif isLive then
 		stateWords = "Live"
 		stateTone = S.PARCHMENT
-	elseif isHistory then
-		stateAge = "Earlier"
-		stateWords = ("%d of %d"):format(st.active or 1, #st.history)
-		stateTone = S.PARCHMENT
 	end
-	local runCaption = (not stateAge) and (WC.Jobs and WC.Jobs.RunCaption(currentSlot()) or ui.runCaption) or nil
-	ui.headerShowsRun = (stateAge == nil)
-	local displayAge = stateAge or (runCaption and runCaption ~= "" and runCaption or nil)
+	local runCaption = WC.Jobs and WC.Jobs.RunCaption(currentSlot()) or ui.runCaption
+	ui.headerShowsRun = true
+	local displayAge = runCaption and runCaption ~= "" and runCaption or nil
 
 	local trailNames = {}
 	if K.nav and K.nav:Depth() > 1 then
@@ -1169,31 +1188,42 @@ draw = function(publication)
 
 	local views = built.views
 	local hasViews = views and #views > 1
-	local headY = PAD + HEAD_H
+	local headH = PAD + 4 + HEAD_H + PAD + 4
+	ui.headH = headH
+	ui.head:SetHeight(headH)
+
+	local viewFootH = 0
 	if hasViews then
 		ui.chips:ClearAllPoints()
-		ui.chips:SetPoint("TOPLEFT", ui.head, "TOPLEFT", LEFT, -(headY + S.CLEAR))
+		ui.chips:SetPoint("LEFT", ui.viewFoot, "LEFT", LEFT, 0)
 		ui.chips:SetWidth(math.max(60, fullW - LEFT - RIGHT))
 		local viewH = ui.chips:Set(views, built.viewKey, function(key)
 			local nav = ensureNav()
 			if nav then setView(nav, key) end
 		end)
+		viewFootH = math.max(34, viewH + 14)
+		ui.viewFoot:SetHeight(viewFootH)
+		ui.viewFootLine:Fit()
+		ui.viewFoot:Show()
 		ui.chips:Show()
-		headY = headY + S.CLEAR + viewH
 	else
+		ui.viewFoot:Hide()
 		ui.chips:Hide()
 	end
-	local headH = headY + PAD
-	ui.headH = headH
-	ui.head:SetHeight(headH)
 
 	local y = headH
-	if publication then publication.titleBottom = HEAD_H + 2 * PAD end
+	if publication then publication.titleBottom = headH end
 
 	local dockH = layDock(ui, innerW, built)
+	local footBottom = viewFootH + (dockH > 0 and (PAD + dockH) or 0)
+	if dockH > 0 then
+		ui.dock:ClearAllPoints()
+		ui.dock:SetPoint("BOTTOMLEFT", ui.panel, "BOTTOMLEFT", S.PANEL_PAD, S.PANEL_PAD + viewFootH)
+		ui.dock:SetPoint("BOTTOMRIGHT", ui.panel, "BOTTOMRIGHT", -S.PANEL_PAD, S.PANEL_PAD + viewFootH)
+	end
 
 	-- Optional upper visual: MapView or Chart (below the panel header inside ui.inset)
-	local availH = math.max(80, panelH - y - dockH - PAD)
+	local availH = math.max(80, panelH - y - footBottom - PAD)
 	if built.map then
 		ui.chart:Hide()
 		ui.mapView.frame:ClearAllPoints()
@@ -1230,7 +1260,7 @@ draw = function(publication)
 	-- and medium vines run edge-to-edge from the thick spine to the right rim.
 	ui.scrollHost:ClearAllPoints()
 	ui.scrollHost:SetPoint("TOPLEFT", ui.inset, "BOTTOMLEFT", 0, 0)
-	ui.scrollHost:SetPoint("BOTTOMRIGHT", ui.panel, "BOTTOMRIGHT", 0, dockH > 0 and (PAD + dockH) or 0)
+	ui.scrollHost:SetPoint("BOTTOMRIGHT", ui.panel, "BOTTOMRIGHT", 0, footBottom)
 
 	local lit = activeLit()
 	local function fillRow(row, it)
@@ -1505,7 +1535,7 @@ draw = function(publication)
 	end
 
 	local bodyH = layContent(fullW, fullW)
-	local scrollAvailH = math.max(1, panelH - y - (dockH > 0 and (PAD + dockH) or 0))
+	local scrollAvailH = math.max(1, panelH - y - footBottom)
 	if bodyH > scrollAvailH then
 		bodyH = layContent(fullW, math.max(120, fullW - WC.ScrollBar.ROOM))
 	end

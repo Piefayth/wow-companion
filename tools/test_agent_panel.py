@@ -231,9 +231,9 @@ end
 views(2)
 local chips={}
 K.ui.chips:EachText(function(fs) chips[#chips+1]=fs end)
-assert(#chips==2 and chips[1]:GetAlpha()<1 and inset.clipping)
+assert(#chips==2 and chips[1]:GetAlpha()<1 and K.ui.viewFoot:IsShown())
 pad.move(1,0)
-assert(not inset.clipping and chips[1]:GetAlpha()==1)
+assert(chips[1]:GetAlpha()==1)
 offset=21
 local page=views(3)
 chips={}
@@ -2797,10 +2797,10 @@ def test_aesthetic_and_scroll():
 
     -- 1. Shared Reading Typography, Palette & Style.Rich
     assert(S.FONT.title == "WowCompanionFontTitle" and S.FONT.row == "WowCompanionFontRow"
+        and S.FONT.body == "WowCompanionFontBody"
         and S.FONT.caption == "WowCompanionFontCaption" and S.FONT.caps == "WowCompanionFontCaps",
-        "existing Style.FONT faces must remain untouched")
-    assert(S.FONT.body == nil and S.FONT.bodySmall == nil,
-        "only the three TV Style.FONT sizes (20/16/13) must exist")
+        "Style.FONT faces (20/16/14/13) must exist")
+    assert(S.FONT.bodySmall == nil, "bodySmall must remain removed")
     assert(S.BRASS and S.SAGE and S.SAGE_TEXT and S.AMBER_TEXT, "calm semantic palette constants must exist")
     assert(S.Rich("Brew **four** in `Alchemy` now.") == "Brew |cffffdfa2four|r in |cff9ad5ffAlchemy|r now.",
         "Style.Rich must format **bold** and `code`")
@@ -2857,8 +2857,10 @@ def test_aesthetic_and_scroll():
     P.Open(richSpec)
     assert(P.Frame():IsShown())
 
-    -- Verify Forged Crown with Sculpted View Switcher (76px height, 29px shelf)
-    assert(K.ui.head:GetHeight() == 72, "header with 1-line views must be 72u tall (8+28+4+24+8), got " .. tostring(K.ui.head:GetHeight()))
+    -- Verify 1-line calm panel header (52u tall) and bottom view strip with all view names visible
+    assert(K.ui.head:GetHeight() == 52, "1-line panel header must be 52u tall (12+28+12), got " .. tostring(K.ui.head:GetHeight()))
+    assert(K.ui.viewFoot and K.ui.viewFoot:IsShown() and K.ui.viewFoot:GetHeight() >= 34,
+        "bottom view strip must be shown when panel has >1 views")
     local sw = K.ui.chips
     assert(sw:GetHeight() == S.CHIP_H, "plain view words must be CHIP_H tall")
     assert(sw.buttons and #sw.buttons == 2, "view words must create 2 buttons")
@@ -2886,7 +2888,7 @@ def test_aesthetic_and_scroll():
         and verdictJoined:find("|cffffdfa2eight|r", 1, true) and verdictJoined:find("|cff9ad5ffAlchemy|r", 1, true),
         "lead verdict must render heading, meta, and rich paragraphs via EachText: " .. verdictJoined)
 
-    -- Verify Open text section renders in Style.FONT.row with Style.Rich
+    -- Verify Open text section renders in Style.FONT.body with Style.Rich
     local openTexts = {}
     K.ui.lineBlocks["t_open"]:EachText(function(fs)
         if fs:IsShown() then openTexts[#openTexts + 1] = fs end
@@ -2894,7 +2896,7 @@ def test_aesthetic_and_scroll():
     local foundOpenBody = false
     for _, fs in ipairs(openTexts) do
         if fs:GetText():find("|cffffdfa2two spares|r", 1, true) then
-            assert(fs.font == S.FONT.row, "open prose must use Style.FONT.row")
+            assert(fs.font == S.FONT.body, "open prose must use Style.FONT.body")
             foundOpenBody = true
         end
     end
@@ -3170,7 +3172,8 @@ def test_aesthetic_and_scroll():
             { id = "t_aside", kind = "text", weight = "aside", label = "Footnote", body = "Quiet aside note." },
         },
     })
-    assert(K.ui.head:GetHeight() == 44, "header without views must be 44u (8+28+8), got " .. tostring(K.ui.head:GetHeight()))
+    assert(K.ui.head:GetHeight() == 52, "1-line panel header must be 52u (12+28+12), got " .. tostring(K.ui.head:GetHeight()))
+    assert(not K.ui.viewFoot:IsShown(), "bottom view strip must hide when panel has <=1 views")
     assert((K.ui.header.state:GetText() or "") == "", "static single panel must show empty state")
     -- Two adjacent leads share ONE LeadBand with 1 internal hairline divider and share header rule at top!
     local shownBands = 0
@@ -3201,7 +3204,8 @@ def test_aesthetic_and_scroll():
             } },
         },
     })
-    assert(K.ui.head:GetHeight() == 72, "header with 3 views must be 72u")
+    assert(K.ui.head:GetHeight() == 52, "1-line header stays 52u even with 3 views")
+    assert(K.ui.viewFoot:IsShown(), "bottom view strip must show with 3 views")
     assert(K.ui.header.state:GetText() == "Live", "live multi-view header must show Live")
     shownBands = 0
     for _, b in ipairs(K.ui.leadBands or {}) do if b:IsShown() then shownBands = shownBands + 1 end end
@@ -3237,10 +3241,10 @@ def test_aesthetic_and_scroll():
         end
     end
     assert(shownBands == 0, "empty lead run must draw 0 LeadBands")
-    -- History state ("Earlier" + "2 of 2") when multiple records exist and current is non-live
+    -- Multi-record static panel omits any top-right panel counter (history lives in More)
     P.Open({ title = "Final Record", sections = { { id = "fin", kind = "text", body = "Committed." } } })
-    assert(K.ui.header.age:GetText() == "Earlier" and K.ui.header.state:GetText() == "2 of 2",
-        "multi-record static panel must show Earlier 2 of 2, got " .. tostring(K.ui.header.age:GetText()) .. " " .. tostring(K.ui.header.state:GetText()))
+    assert((K.ui.header.age:GetText() or "") == "" and (K.ui.header.state:GetText() or "") == "",
+        "multi-record static panel must not show a panel counter in header, got " .. tostring(K.ui.header.age:GetText()) .. " " .. tostring(K.ui.header.state:GetText()))
     -- Non-lead 1-button actions section keeps authored heading
     local actKeep = PB.Build({ sections = { { kind = "actions", label = "Quick Tools", buttons = { { label = "Ping", macro = "/ping" } } } } })
     assert(actKeep.items[1].label == "QUICK TOOLS", "authored heading kept on single-button actions section")

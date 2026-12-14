@@ -167,13 +167,21 @@ function WC.Lines(parent, opts)
 	local pool, boxes = {}, {}
 	local probe = S.Font(parent, S.FONT.row)
 	local probeSmall = S.Font(parent, S.FONT.caption)
+	local probeTitle = S.Font(parent, S.FONT.title)
 	probe:Hide()
 	probeSmall:Hide()
+	probeTitle:Hide()
 	local function wide(text)
 		probe:SetWordWrap(false)
 		probe:SetWidth(0)
 		probe:SetText(text or "")
 		return probe:GetStringWidth()
+	end
+	local function wideTitle(text)
+		probeTitle:SetWordWrap(false)
+		probeTitle:SetWidth(0)
+		probeTitle:SetText(text or "")
+		return probeTitle:GetStringWidth()
 	end
 	local function wideSmall(text)
 		probeSmall:SetWordWrap(false)
@@ -237,18 +245,29 @@ function WC.Lines(parent, opts)
 		f.summaryCols = f.summaryCols or { items = {}, hRules = {} }
 		local sc = f.summaryCols
 		local aside = l.weight == "aside"
-		local valFont = aside and S.FONT.caption or S.FONT.row
-		local valMeasure = aside and wideSmall or wide
-
-		local hasSub, fitsAcross = false, true
-		for i, t in ipairs(items) do
-			local lbl = tostring(t[1] or "")
-			local val = tostring(t[2] or "")
-			local sub = tostring(t.sub or "")
-			if sub ~= "" then hasSub = true end
-			local _, dw = segment(x0, block, i, n)
-			local need = math.max(wideSmall(lbl), valMeasure(val), sub ~= "" and wideSmall(sub) or 0)
-			if need > dw - 8 then fitsAcross = false end
+		local isLead = l.weight == "lead"
+		local function checkFits(measure)
+			for i, t in ipairs(items) do
+				local lbl = tostring(t[1] or "")
+				local val = tostring(t[2] or "")
+				local sub = tostring(t.sub or "")
+				local _, dw = segment(x0, block, i, n)
+				local need = math.max(wideSmall(lbl), measure(val), sub ~= "" and wideSmall(sub) or 0)
+				if need > dw - 8 then return false end
+			end
+			return true
+		end
+		local hasSub = false
+		for _, t in ipairs(items) do
+			if tostring(t.sub or "") ~= "" then hasSub = true break end
+		end
+		local valFont, valSize, fitsAcross
+		if aside then
+			valFont, valSize, fitsAcross = S.FONT.caption, S.SIZE.caption, checkFits(wideSmall)
+		elseif isLead and checkFits(wideTitle) then
+			valFont, valSize, fitsAcross = S.FONT.title, S.SIZE.title, true
+		else
+			valFont, valSize, fitsAcross = S.FONT.row, S.SIZE.row, checkFits(wide)
 		end
 
 		local function slot(i)
@@ -265,8 +284,9 @@ function WC.Lines(parent, opts)
 		end
 
 		if fitsAcross then
-			local valY = y - (S.SIZE.caption + S.CLEAR)
-			local subY = valY - (aside and S.SIZE.caption or S.SIZE.row) - S.CLEAR
+			local labelGap = isLead and (S.CLEAR + 2) or S.CLEAR
+			local valY = y - (S.SIZE.caption + labelGap)
+			local subY = valY - valSize - S.CLEAR
 			for i, t in ipairs(items) do
 				local dx, dw = segment(x0, block, i, n)
 				local s = slot(i)
@@ -282,7 +302,7 @@ function WC.Lines(parent, opts)
 				s.label:SetPoint("TOPLEFT", parent, "TOPLEFT", dx, y)
 				s.label:SetWidth(colW)
 				s.label:SetText(lbl)
-				s.label:SetTextColor(S.CAPTION[1], S.CAPTION[2], S.CAPTION[3], S.CAPTION[4])
+				s.label:SetTextColor(S.LABEL[1], S.LABEL[2], S.LABEL[3], 1)
 				s.label:SetShown(lbl ~= "")
 
 				local vc = textTone(t.tone or (t.dim and "dim"), aside and S.CAPTION or S.PARCHMENT)
@@ -310,7 +330,7 @@ function WC.Lines(parent, opts)
 					s.sub:Hide()
 				end
 			end
-			local h = S.SIZE.caption + S.CLEAR + (aside and S.SIZE.caption or S.SIZE.row) + 2
+			local h = S.SIZE.caption + labelGap + valSize + 2
 			if hasSub then h = h + S.CLEAR + S.SIZE.caption end
 			return h
 		end
@@ -658,17 +678,17 @@ function WC.Lines(parent, opts)
 						f.verdictHead:Show()
 						headH = math.ceil(f.verdictHead:GetStringHeight())
 					end
-					cy = cy - math.max(S.SIZE.row, headH) - S.CLEAR
+					cy = cy - math.max(S.SIZE.row, headH) - 8
 				end
-				local paraColour = v.tone == "dim" and S.CAPTION or S.NAME_LIT
+				local paraColour = v.tone == "dim" and { 0.90, 0.88, 0.83, 0.78 } or { 0.94, 0.92, 0.87, 0.90 }
 				local paras = v.paras or {}
 				for idx, para in ipairs(paras) do
 					local fs = f.verdictParas[idx]
 					if not fs then
-						fs = S.Font(parent, S.FONT.row)
+						fs = S.Font(parent, S.FONT.body)
 						f.verdictParas[idx] = fs
 					end
-					fs:SetFontObject(S.FONT.row)
+					fs:SetFontObject(S.FONT.body)
 					if fs.SetSpacing then fs:SetSpacing(S.LINE_SPACING) end
 					fs:ClearAllPoints()
 					fs:SetPoint("TOPLEFT", parent, "TOPLEFT", tx, cy)
@@ -892,9 +912,9 @@ function WC.Lines(parent, opts)
 					y = y - 6
 				end
 				local aside = l.weight == "aside"
-				local face = aside and S.FONT.caption or S.FONT.row
-				local col = (aside or l.tone == "dim") and S.CAPTION
-					or (l.weight == "lead" and S.NAME_LIT or S.PARCHMENT)
+				local face = S.FONT.body
+				local col = (aside or l.tone == "dim") and { 0.90, 0.88, 0.83, 0.78 }
+					or (l.weight == "lead" and S.NAME_LIT or { 0.94, 0.92, 0.87, 0.90 })
 				f.left:SetFontObject(face)
 				if f.left.SetSpacing then f.left:SetSpacing(S.LINE_SPACING) end
 				f.left:SetTextColor(col[1], col[2], col[3], col[4] or 1)
@@ -924,7 +944,7 @@ function WC.Lines(parent, opts)
 					f.left:SetPoint("TOPLEFT", parent, "TOPLEFT", x0, y)
 					f.left:SetWidth(0)
 					f.left:SetText(text)
-					local hc = aside and S.CAPTION or S.GOLD
+					local hc = aside and S.LABEL or S.GOLD
 					f.left:SetTextColor(hc[1], hc[2], hc[3], hc[4] or 1)
 					f.left:Show()
 				else
@@ -949,7 +969,7 @@ function WC.Lines(parent, opts)
 				else
 					f.vine:Hide()
 				end
-				h = (under and 34 or 16) + (aside and 6 or 0)
+				h = (under and 34 or 16) + 8
 				if cols and l.cols then
 					local colH = 0
 					for j, c in ipairs(cols) do

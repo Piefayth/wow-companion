@@ -158,6 +158,8 @@ function Track:Restart(travel, now)
 	self:To(1, now)
 end
 function Track:Blend(from, to)
+	if self.value <= 0 then return from end
+	if self.value >= 1 then return to end
 	return to + (from - to) * (1 - self.value)
 end
 local function advance(t, dt)
