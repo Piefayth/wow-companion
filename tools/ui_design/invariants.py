@@ -672,7 +672,115 @@ def crawl_screen_input(
             message=f"Input crawl triggered {len(new_errs)} Lua error(s): {new_errs[0]}",
             evidence={"errors": list(new_errs[:5])},
         ))
+    if start_info.get("stop_count", 0) > 1 and len(report.pad_unique_stops) < 2:
+        report.violations.append(Violation(
+            rule="crawl.dpad_advances_cursor",
+            severity="error",
+            screen=screen,
+            message=(
+                f"Screen '{screen}' reports {start_info.get('stop_count')} stops but D-pad crawl "
+                f"visited only {len(report.pad_unique_stops)} unique stop(s)"
+            ),
+            evidence={"stop_count": start_info.get("stop_count"), "visited": report.pad_unique_stops},
+        ))
     return report
+
+
+def check_filmstrip_telemetry(
+    scenario_name: str,
+    frames: Sequence[Dict[str, Any]],
+    *,
+    is_home: bool = False,
+    max_row_jump_px: float = 8.0,
+) -> List[Violation]:
+    """Deterministic loading-filmstrip invariants promoted from the Compendium loading audit.
+
+    Checks across frame-by-frame telemetry captured during async transitions:
+      1. loading.no_settled_loading_leak: final settled frame must not remain stuck with
+         a progress bar at 0%, 'Working out where it is', 'Building the search 0%', etc.
+      2. loading.no_cross_frame_row_jump: named rows present in both an earlier frame and
+         the settled frame must not shift vertically by more than `max_row_jump_px`.
+      3. loading.no_stale_home_footer: non-Home subpages must not flash Home's 'Search'
+         footer legend on frame 0.
+      4. loading.no_raw_internal_ids: visible strings must not leak raw 'Map 1418',
+         'Area 1377', 'Faction 609', or malformed ', …' placeholders.
+    """
+    violations: List[Violation] = []
+    if not frames:
+        return violations
+
+    first = frames[0]
+    last = frames[-1]
+
+    # 1. No stuck loading indicators on the settled frame
+    stuck_bar = bool(last.get("bar_shown")) and (
+        "0%" in str(last.get("bar_text", "")) or last.get("ui_waiting")
+    )
+    stuck_working = [
+        t for t in last.get("placeholder_texts", [])
+        if any(k in str(t).lower() for k in ("working out", "building the search", "reading records"))
+    ]
+    if stuck_bar or stuck_working:
+        violations.append(Violation(
+            rule="loading.no_settled_loading_leak",
+            severity="error",
+            screen=f"filmstrip:{scenario_name}@settled",
+            message=(
+                f"Settled frame still shows active loading state "
+                f"(bar_shown={last.get('bar_shown')}, bar_text={last.get('bar_text')!r}, texts={stuck_working})"
+            ),
+            evidence={"bar_shown": last.get("bar_shown"), "bar_text": last.get("bar_text"), "texts": stuck_working},
+        ))
+
+    # 2. Cross-frame vertical layout jump check on matching named rows
+    first_rows = {
+        str(r.get("name", "")): float(r.get("y", 0.0))
+        for r in first.get("row_ys", [])
+        if str(r.get("name", "")).strip()
+    }
+    for r in last.get("row_ys", []):
+        rname = str(r.get("name", ""))
+        if rname and rname in first_rows:
+            dy = abs(float(r.get("y", 0.0)) - first_rows[rname])
+            if dy > max_row_jump_px:
+                violations.append(Violation(
+                    rule="loading.no_cross_frame_row_jump",
+                    severity="error",
+                    screen=f"filmstrip:{scenario_name}",
+                    message=f"Row '{rname}' jumped vertically by {dy:.1f}px between frame 0 and settled frame",
+                    evidence={"row": rname, "y_first": first_rows[rname], "y_last": float(r.get("y", 0.0)), "delta_y": dy},
+                ))
+                break
+
+    # 3. No stale Home footer ('Search' + 'Close') on frame 0 of non-Home subpages
+    if not is_home:
+        vis0 = [str(t) for t in first.get("visible_texts", [])]
+        if "Search" in vis0 and "Close" in vis0 and "Home" not in vis0[-6:]:
+            violations.append(Violation(
+                rule="loading.no_stale_home_footer",
+                severity="error",
+                screen=f"filmstrip:{scenario_name}@t0",
+                message="Non-Home subpage flashed Home's stale 'Search / Close' footer on frame 0",
+                evidence={"tail_texts": vis0[-6:]},
+            ))
+
+    # 4. No raw internal IDs or malformed ', …' in settled frame
+    raw_id_re = re.compile(r"\b(?:Map|Area|Faction)\s+\d+\b")
+    bad_tokens = []
+    for txt in last.get("visible_texts", []):
+        s = str(txt)
+        if raw_id_re.search(s) or s.strip().startswith(", …") or s.strip().startswith(", ..."):
+            bad_tokens.append(s)
+    if bad_tokens:
+        violations.append(Violation(
+            rule="loading.no_raw_internal_ids",
+            severity="error",
+            screen=f"filmstrip:{scenario_name}@settled",
+            message=f"Settled frame leaks raw internal IDs or malformed placeholders: {bad_tokens[:5]}",
+            evidence={"tokens": bad_tokens[:8]},
+        ))
+
+    return violations
 
 
 def check_loading_stability(

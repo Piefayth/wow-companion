@@ -14,6 +14,7 @@ if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
 from ui_design.invariants import (  # noqa: E402
+    check_filmstrip_telemetry,
     check_screen_invariants,
     check_style_purity,
     crawl_screen_input,
@@ -122,6 +123,52 @@ class UIDesignHarnessTests(unittest.TestCase):
             any(v.rule == "input.no_press_and_hold" for v in viols_bad),
             f"Expected input.no_press_and_hold violation, got: {viols_bad}",
         )
+
+    def test_promoted_filmstrip_invariants_catch_compendium_defect_classes(self) -> None:
+        frames = [
+            {
+                "bar_shown": True,
+                "bar_text": "Building the search 0%",
+                "ui_waiting": True,
+                "placeholder_texts": [],
+                "row_ys": [{"i": 1, "y": -10.0, "name": "Drops from Mushgog"}],
+                "visible_texts": ["Home > Black Lotus", "GET IT", "Search", "Close"],
+            },
+            {
+                "bar_shown": True,
+                "bar_text": "Building the search 0%",
+                "ui_waiting": True,
+                "placeholder_texts": ["Working out where it is"],
+                "row_ys": [{"i": 3, "y": -125.0, "name": "Drops from Mushgog"}],
+                "visible_texts": ["Home > Black Lotus", "Map 1418", ", …", "Faction 609"],
+            },
+        ]
+        viols = check_filmstrip_telemetry("synthetic_cold", frames, is_home=False)
+        rules = {v.rule for v in viols}
+        self.assertIn("loading.no_settled_loading_leak", rules)
+        self.assertIn("loading.no_cross_frame_row_jump", rules)
+        self.assertIn("loading.no_stale_home_footer", rules)
+        self.assertIn("loading.no_raw_internal_ids", rules)
+
+        clean_frames = [
+            {
+                "bar_shown": True,
+                "bar_text": "Loading 50%",
+                "ui_waiting": True,
+                "placeholder_texts": [],
+                "row_ys": [{"i": 3, "y": -125.0, "name": "Drops from Mushgog"}],
+                "visible_texts": ["Home > Black Lotus", "Black Lotus", "Home", "More"],
+            },
+            {
+                "bar_shown": False,
+                "bar_text": "",
+                "ui_waiting": False,
+                "placeholder_texts": [],
+                "row_ys": [{"i": 3, "y": -125.0, "name": "Drops from Mushgog"}],
+                "visible_texts": ["Home > Black Lotus", "Silithus", "Cenarion Circle", "Home", "More"],
+            },
+        ]
+        self.assertEqual(check_filmstrip_telemetry("synthetic_clean", clean_frames, is_home=False), [])
 
     def test_packet_and_review_pack_generation(self) -> None:
         with tempfile.TemporaryDirectory() as td:

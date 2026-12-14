@@ -131,6 +131,9 @@ def _capture_screen_set(
             sheet_path,
             header_title=f"WoWSim UI Packet ({len(sheet_items)} captures)",
             header_sub=", ".join(screens),
+            cols=min(3, len(sheet_items)),
+            thumb_w=600,
+            thumb_h=400,
         )
 
     entry_dicts = [asdict(e) for e in entries]
