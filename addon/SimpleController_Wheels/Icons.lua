@@ -7,66 +7,63 @@
 -- (CLAUDE.md), and set again by post-hooks whenever Blizzard sets them (the count
 -- otherwise follows the macro's old #showtooltip item), so its border, cooldown and
 -- pressed look stay its own.
-local _, SW = ...
+local events = WCWheel.icons
+if not events then
+	local _, SW = ...
+	events = CreateFrame("Frame")
+	WCWheel.icons = events
+	events.hooked = {}
+	-- Only the original addon load has the wheel's private namespace.
+	function events.lookup(slot)
+		local key = slot and SW.WheelOn(slot)
+		if key then return SW.WheelShown(key) end
+	end
+end
 
-local hooked = {} -- button -> true
-local applying = false
-
--- the slot a button shows: ours keep it as `slot`, Blizzard's as `action`
-local function slotOf(button) return button.slot or button.action end
-
-local function apply(button)
-	local slot = slotOf(button)
-	local key = slot and SW.WheelOn(slot)
-	if not key then return end
-	local icon, count = SW.WheelShown(key)
+function events.apply(button)
+	if events.applying then return end
+	local icon, count = events.lookup(button.slot or button.action)
 	if not icon then return end
-	applying = true
+	events.applying = true
 	button.icon:SetTexture(icon)
 	button.Count:SetText(count or "")
-	applying = false
+	events.applying = nil
 end
 
-local function watch(button)
-	if hooked[button] or not (button.icon and button.Count) then return end
-	hooked[button] = true
-	local function again() if not applying then apply(button) end end
-	-- rules: ok post-hooks on a button's icon and count: Blizzard's setter runs first, untouched
-	hooksecurefunc(button.icon, "SetTexture", again)
-	hooksecurefunc(button.Count, "SetText", again)
+local function refresh(button)
+	if not (button.icon and button.Count) then return end
+	if not events.hooked[button] then
+		events.hooked[button] = true
+		local function again() events.apply(button) end
+		hooksecurefunc(button.icon, "SetTexture", again)
+		hooksecurefunc(button.Count, "SetText", again)
+	end
+	events.apply(button)
 end
 
-local function eachButton(fn)
+function events.refresh()
 	for _, frame in ipairs({ GamepadMainActionBarFrame, GamepadActionBarEditFrame }) do
 		local unit = frame and frame.PageUnit
 		for _, bar in pairs(unit and unit.actionBars or {}) do
 			if type(bar) == "table" and type(bar.actionButtons) == "table" then
-				for _, button in ipairs(bar.actionButtons) do fn(button) end
+				for _, button in ipairs(bar.actionButtons) do refresh(button) end
 			end
 		end
 	end
-	SimpleController.EachActionButton(fn)
+	SimpleController.EachActionButton(refresh)
 end
 
-local function refresh()
-	eachButton(function(button)
-		watch(button)
-		apply(button)
-	end)
-end
-
--- after the game's own handlers have set the icons for the same change
+-- The irreversible hooks and pending timer dispatch to the current refresh.
+if events:GetScript("OnEvent") then return end
 local queued = false
 local function refreshSoon()
 	if queued then return end
 	queued = true
 	C_Timer.After(0, function()
 		queued = false
-		refresh()
+		events.refresh()
 	end)
 end
-
-local events = CreateFrame("Frame")
 for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "ACTIONBAR_SLOT_CHANGED", "ACTIONBAR_PAGE_CHANGED",
 	"UPDATE_BONUS_ACTIONBAR", "UPDATE_SHAPESHIFT_FORM", "UPDATE_MACROS", "MODIFIER_STATE_CHANGED",
 	"BAG_UPDATE_DELAYED" }) do
@@ -77,5 +74,4 @@ events:SetScript("OnEvent", refreshSoon)
 WCWheelRing:HookScript("OnAttributeChanged", function(_, name)
 	if name:find("-last-", 1, true) or name:find("-default-", 1, true) then refreshSoon() end
 end)
--- rules: ok post-hook on our own table
 hooksecurefunc(WCWheel, "Rebuild", refreshSoon)

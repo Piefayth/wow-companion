@@ -49,6 +49,7 @@ local KEYS = {
 }
 local BIND_SNIPPET = ""
 for _, k in ipairs(KEYS) do
+	k.action = "CLICK " .. k[2] .. ":LeftButton"
 	BIND_SNIPPET = BIND_SNIPPET .. ("owner:SetBindingClick(true, %q, %q)\n"):format(k[1], k[2])
 end
 
@@ -59,19 +60,15 @@ local function captureActive()
 	return K.capturePaused == true or (_G.WCBindCapture ~= nil and _G.WCBindCapture:IsShown())
 end
 local function focusedRoot(w)
-	if WC.Mouse() or captureActive() then return nil, nil end
+	if WC.Mouse() or captureActive() then return end
 	local p = panelFrame()
-	if p and p:IsShown() and WC.IsFocused(p) then return p, "panel" end
-	if w and w:IsShown() and WC.IsFocused(w) then return w, "log" end
-	return nil, nil
-end
-local function activeFocus(w)
-	return focusedRoot(w) ~= nil
+	if p and p:IsShown() and WC.IsFocused(p) then return p end
+	if w and w:IsShown() and WC.IsFocused(w) then return w end
 end
 local function glyphAlpha()
 	if WC.Mouse() then return 0 end
 	local w = built()
-	return activeFocus(w) and 1 or DIM
+	return focusedRoot(w) and 1 or DIM
 end
 local function paintGlyphs()
 	local a = glyphAlpha()
@@ -79,26 +76,16 @@ local function paintGlyphs()
 end
 
 local function applyBindings(owner)
-	if not owner or InCombatLockdown() then return end
 	ClearOverrideBindings(owner)
 	for _, k in ipairs(KEYS) do
 		SetOverrideBindingClick(owner, true, k[1], k[2])
 	end
 end
-local function clearBindings(owner)
-	if owner and not InCombatLockdown() then ClearOverrideBindings(owner) end
-end
-local function bindingsOurs()
+local function validateBindings(root)
+	if not root or InCombatLockdown() then return end
 	for _, k in ipairs(KEYS) do
-		if GetBindingAction(k[1], true) ~= ("CLICK " .. k[2] .. ":LeftButton") then return false end
+		if GetBindingAction(k[1], true) ~= k.action then return applyBindings(root) end
 	end
-	return true
-end
-local function anyBindingOurs()
-	for _, k in ipairs(KEYS) do
-		if GetBindingAction(k[1], true) == ("CLICK " .. k[2] .. ":LeftButton") then return true end
-	end
-	return false
 end
 
 -- the conversation dir (1 or -1) on from the one in view, round the ends: the
@@ -136,8 +123,8 @@ local function tabPage(w)
 end
 
 local function page(w)
-	local _, which = focusedRoot(w)
-	if which == "panel" and WC.Panel and WC.Panel.IsOpen() then
+	local root = focusedRoot(w)
+	if root and root ~= w and WC.Panel and WC.Panel.IsOpen() then
 		return WC.Panel.Page()
 	end
 	return tabPage(w)
@@ -177,8 +164,8 @@ local function othersDown(key)
 	return next(bases) ~= nil
 end
 
-local function aim(w, root, which)
-	if which == "panel" and root then
+local function aim(w, root)
+	if root ~= w then
 		local target = root.panelStop
 		if target then WC.AimCursor(root, target) end
 		WC.FocusArt.Sync()
@@ -194,8 +181,8 @@ end
 function WC.Window.AimPage(w)
 	w = w or built()
 	if not w then return end
-	local root, which = focusedRoot(w)
-	if root then aim(w, root, which) end
+	local root = focusedRoot(w)
+	if root then aim(w, root) end
 end
 
 -- Single-use WC.Press trampoline invoked by WCWinCross's /run WCWinPress() macro.
@@ -337,13 +324,13 @@ local function shoulderClick(key, dir)
 	return function(_, _, down)
 		local w = built()
 		if down then
-			if not activeFocus(w) then return end
+			if not focusedRoot(w) then return end
 			if WC.ConvMenu and WC.ConvMenu.Open() then return end
 			K.held, K.spoiled = key, talkHeld or othersDown(key)
 		elseif K.held == key then
 			local tap = not K.spoiled and not othersDown(key)
 			K.held = nil
-			if tap and activeFocus(w) and not (WC.ConvMenu and WC.ConvMenu.Open()) then
+			if tap and focusedRoot(w) and not (WC.ConvMenu and WC.ConvMenu.Open()) then
 				w.SelectTab(w.NextAvailableTab(w.currentTab or 1, dir))
 			end
 		end
@@ -353,7 +340,7 @@ end
 local function dirHandler(dx, dy)
 	return function(_, _, down)
 		local w = built()
-		if not activeFocus(w) then
+		if not focusedRoot(w) then
 			if not down then clearHeld() end
 			return
 		end
@@ -372,12 +359,14 @@ local function dirHandler(dx, dy)
 				return
 			end
 			K.moving, K.moveWait = { dx, dy }, MOVE_WAIT
+			keys:Show()
 			pad.move(dx, dy)
 			return
 		end
 		if dy ~= 0 and pad.scroll then
 			if down then
 				K.scrolling = dy
+				keys:Show()
 				pad.scroll(dy * SCROLL_TAP)
 			elseif K.scrolling == dy then
 				K.scrolling = nil
@@ -445,7 +434,7 @@ WC.AfterCombat(function()
 	backBtn = secureClickBtn("WCWinBack", "down", function(_, _, down)
 		if not down then return end
 		local w = built()
-		if not activeFocus(w) then return end
+		if not focusedRoot(w) then return end
 		if WC.ConvMenu and WC.ConvMenu.Open() then return WC.ConvMenu.Back() end
 		local _, pad = page(w)
 		if pad and pad.circle then return pad.circle() end
@@ -454,7 +443,7 @@ WC.AfterCombat(function()
 	end)
 	squareBtn = secureClickBtn("WCWinSquare", "both", function(_, _, down)
 		local w = built()
-		if not activeFocus(w) then return clearHeld() end
+		if not focusedRoot(w) then return clearHeld() end
 		local menu = WC.ConvMenu and WC.ConvMenu.Open()
 		local _, pad = page(w)
 		if pad == chat.pad and not menu and WC.Jobs and WC.Jobs.CancelPress then
@@ -495,7 +484,7 @@ WC.AfterCombat(function()
 		if not InCombatLockdown() then self:SetAttribute("macrotext", nil) end
 		K.pendingPress = nil
 		local w = built()
-		if not activeFocus(w) then
+		if not focusedRoot(w) then
 			clearHeld()
 			return
 		end
@@ -559,90 +548,69 @@ end
 -- Only Settings needs Blizzard's pointer. focusedRoot excludes mouse and capture.
 function WC.Window.PointerIdle()
 	local w = built()
-	local _, which = focusedRoot(w)
-	if which ~= "log" or (WC.ConvMenu and WC.ConvMenu.Open()) then return true end
+	if not w or focusedRoot(w) ~= w or (WC.ConvMenu and WC.ConvMenu.Open()) then return true end
 	local _, pad = tabPage(w)
 	return not (pad and pad.isSettings)
 end
 
-local function owns(w, f)
-	while f do
-		if f == w then return true end
-		f = f:GetParent()
-	end
-end
 local function lit(w, p)
 	return WC.Mouse()
 		or WC.IsFocused(w)
 		or (p ~= nil and p:IsShown() and WC.IsFocused(p))
 		or (WC.ConvMenu and WC.ConvMenu.Open())
-		or owns(w, GetCurrentKeyBoardFocus())
+end
+
+local function stepFade(frame, goal, step)
+	if not (frame and frame:IsShown()) then return false end
+	local a = frame:GetAlpha()
+	if a == goal then return false end
+	if step == 0 then return true end
+	a = a < goal and math.min(goal, a + step) or math.max(goal, a - step)
+	frame:SetAlpha(a)
+	return a ~= goal
+end
+
+local function updateFade(w, elapsed)
+	local p = panelFrame()
+	local goal = lit(w, p) and 1 or FADED
+	local step = elapsed * FADE_SPEED
+	local log = stepFade(w, goal, step)
+	local panel = stepFade(p, goal, step)
+	keys:SetShown(log or panel or K.scrolling ~= nil or K.moving ~= nil)
 end
 
 local function syncFocus(w)
 	if not w or (w.GetAttribute and w:GetAttribute("refocusing")) then return end
-	local root, which = focusedRoot(w)
-	if which == K.focusedRoot then return end
-	local prev = K.focusedRoot
-	K.focusedRoot = which
+	local root, prev = focusedRoot(w), K.focusedRoot
+	if root == prev then return updateFade(w, 0) end
+	K.focusedRoot = root
+	if prev and not InCombatLockdown() then ClearOverrideBindings(prev) end
+	validateBindings(root)
 	clearHeld(root ~= nil)
 	if prev and WC.ConvMenu and WC.ConvMenu.Open() and not WC.Mouse() then
 		WC.ConvMenu.Close()
 	end
-	if root then aim(w, root, which) end
+	updateFade(w, 0)
+	if root then aim(w, root) end
 	if WC.Panel and WC.Panel.OnFocusChanged then WC.Panel.OnFocusChanged() end
 	paintGlyphs()
 	WC.FocusArt.Sync()
 end
 
-local function onFocusLost()
-	local w = built()
-	if w and w.GetAttribute and w:GetAttribute("refocusing") then return end
-	if w then
-		syncFocus(w)
-		if not activeFocus(w) then
-			clearHeld()
-			if WC.ConvMenu and WC.ConvMenu.Open() and not WC.Mouse() then
-				WC.ConvMenu.Close()
-			end
-			paintGlyphs()
-			WC.FocusArt.Sync()
-		end
-	end
+local function focusChanged()
+	syncFocus(built())
 end
 
-local function stepFade(frame, key, bright, elapsed)
-	if frame and frame:IsShown() then
-		local goal = bright and 1 or FADED
-		K[key] = K[key] or goal
-		if K[key] ~= goal then
-			local step = FADE_SPEED * elapsed
-			K[key] = K[key] < goal and math.min(goal, K[key] + step) or math.max(goal, K[key] - step)
-		end
-		if frame:GetAlpha() ~= K[key] then frame:SetAlpha(K[key]) end
-	else
-		K[key] = nil
-	end
-end
-
+-- Secure glow scripts own combat transitions. Outside combat a binding
+-- change can displace an override without a change of focus.
+keys:RegisterEvent("UPDATE_BINDINGS")
+keys:SetScript("OnEvent", function() validateBindings(focusedRoot(built())) end)
+keys:Hide()
 keys:SetScript("OnUpdate", function(_, elapsed)
 	local w = built()
-	if not w then return end
-	local p = panelFrame()
-	local root, which = focusedRoot(w)
-	if not InCombatLockdown() then
-		if root == w then
-			if p then clearBindings(p) end
-			if not bindingsOurs() then applyBindings(w) end
-		elseif root == p then
-			clearBindings(w)
-			if not bindingsOurs() then applyBindings(p) end
-		elseif anyBindingOurs() then
-			clearBindings(w)
-			if p then clearBindings(p) end
-		end
-	end
-	if which ~= K.focusedRoot then syncFocus(w) end
+	if not w then return keys:Hide() end
+	local root = focusedRoot(w)
+	if root ~= K.focusedRoot then syncFocus(w) end
 	if root and not (WC.ConvMenu and WC.ConvMenu.Open()) then
 		local _, pad = page(w)
 		if K.scrolling and pad and pad.scroll then
@@ -658,9 +626,7 @@ keys:SetScript("OnUpdate", function(_, elapsed)
 	elseif K.scrolling or K.moving then
 		K.scrolling, K.moving, K.moveWait = nil, nil, nil
 	end
-	local bright = lit(w, p)
-	stepFade(w, "fade", bright, elapsed)
-	stepFade(p, "panelFade", bright, elapsed)
+	updateFade(w, elapsed)
 end)
 
 local function installGlowState(owner, stateName)
@@ -699,8 +665,9 @@ end
 -- WCWindowState (child of w.FrameGlow) binds all 11 keys on _onshow and clears on _onhide,
 -- and w's secure OnHide wrap clears all 11 keys and hides WowCompanionPanel when w itself hides.
 function WC.Window.FightReady(w)
-	WC.KeptHook(K, "winHide", w, "OnHide", onFocusLost)
-	if w.FrameGlow then WC.KeptHook(K, "glowHide", w.FrameGlow, "OnHide", onFocusLost) end
+	WC.KeptHook(K, "winShow", w, "OnShow", focusChanged)
+	WC.KeptHook(K, "winHide", w, "OnHide", focusChanged)
+	if w.FrameGlow then WC.KeptHook(K, "glowHide", w.FrameGlow, "OnHide", focusChanged) end
 	if EventRegistry and EventRegistry.RegisterCallback then
 		if K.refreshOwner and EventRegistry.UnregisterCallback then
 			EventRegistry:UnregisterCallback("Gamepad.RefreshFrameFocus", K.refreshOwner)
@@ -737,8 +704,9 @@ end
 -- Matching secure focus-binding state machine on WowCompanionPanel (UIParent sibling).
 function WC.Window.PanelFightReady(p, w)
 	if not p then return end
-	WC.KeptHook(K, "panelHide", p, "OnHide", onFocusLost)
-	if p.FrameGlow then WC.KeptHook(K, "panelGlowHide", p.FrameGlow, "OnHide", onFocusLost) end
+	WC.KeptHook(K, "panelShow", p, "OnShow", focusChanged)
+	WC.KeptHook(K, "panelHide", p, "OnHide", focusChanged)
+	if p.FrameGlow then WC.KeptHook(K, "panelGlowHide", p.FrameGlow, "OnHide", focusChanged) end
 	WC.AfterCombat(function()
 		p.panelState = installGlowState(p, "WCPanelState")
 		if not p.wcSecureOnHide then
@@ -752,56 +720,43 @@ function WC.Window.PanelFightReady(p, w)
 	end)
 end
 
-local winKeysMod = WC.Module("WindowKeys")
-winKeysMod:On("INPUT_MODE", function()
-	clearHeld()
-	if WC.ConvMenu and WC.ConvMenu.Open() then WC.ConvMenu.Close() end
+local function inputState()
 	local w, p = built(), panelFrame()
-	if not InCombatLockdown() then
-		if w and w.windowState then w.windowState:SetAttribute("mouse", WC.Mouse() and true or nil) end
-		if p and p.panelState then p.panelState:SetAttribute("mouse", WC.Mouse() and true or nil) end
-		if WC.Mouse() then
-			-- Never call EndFocus() from insecure Lua (taints isFocused and breaks /wc mousepreview).
-			-- In real Mkb mode Blizzard's ResetVars() leaves FrameGlow shown while unfocused; hide the
-			-- stale glow directly (writes no Lua field) so a later StartFocus() fires _onshow.
-			clearBindings(w)
-			clearBindings(p)
-			if not WC.mousePreview then
-				if w and w.FrameGlow then w.FrameGlow:Hide() end
-				if p and p.FrameGlow then p.FrameGlow:Hide() end
-			end
-		else
-			local root = focusedRoot(w)
-			if root then applyBindings(root) end
-		end
+	local mouse, paused = WC.Mouse() or nil, captureActive() or nil
+	local function set(owner, state)
+		if not state then return end
+		state:SetAttribute("mouse", mouse)
+		state:SetAttribute("paused", paused)
+		if mouse or paused then ClearOverrideBindings(owner) end
+		-- ResetVars leaves a stale glow in mouse mode. Hide it so StartFocus can fire again.
+		if mouse and not WC.mousePreview and owner.FrameGlow then owner.FrameGlow:Hide() end
 	end
-	if w then syncFocus(w) end
+	set(w, w and w.windowState)
+	set(p, p and p.panelState)
+end
+
+local winKeysMod = WC.Module("WindowKeys")
+local function inputChanged()
+	clearHeld()
+	WC.AfterCombat(inputState)
+	focusChanged()
 	paintGlyphs()
 	WC.FocusArt.Sync()
+end
+winKeysMod:On("INPUT_MODE", function()
+	if WC.ConvMenu and WC.ConvMenu.Open() then WC.ConvMenu.Close() end
+	inputChanged()
 end)
 winKeysMod:On("BIND_CAPTURE", function(active)
 	K.capturePaused = active and true or nil
-	clearHeld()
-	local w, p = built(), panelFrame()
-	if not InCombatLockdown() then
-		local paused = captureActive() and true or nil
-		if w and w.windowState then w.windowState:SetAttribute("paused", paused) end
-		if p and p.panelState then p.panelState:SetAttribute("paused", paused) end
-		if captureActive() then
-			clearBindings(w)
-			clearBindings(p)
-		else
-			local root = focusedRoot(w)
-			if root then applyBindings(root) end
-		end
-	end
-	paintGlyphs()
+	inputChanged()
 end)
 winKeysMod:On("COMBAT_CHANGED", function(inCombat)
 	clearHeld()
 	local w = built()
 	if not w then return end
 	w.inCombat = inCombat
+	if not inCombat then validateBindings(focusedRoot(w)) end
 	if inCombat and not w.TabAvailable(w.currentTab or 1) then
 		w.SelectTab(w.NextAvailableTab(w.currentTab or 1, 1))
 	else
@@ -838,3 +793,4 @@ local existing = built()
 if existing then WC.Window.FightReady(existing) end
 local existingPanel = panelFrame()
 if existingPanel then WC.Window.PanelFightReady(existingPanel) end
+syncFocus(existing)

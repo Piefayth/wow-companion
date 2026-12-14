@@ -15,12 +15,11 @@ function handlers.macro(inbox)
 	end
 	local index = GetMacroIndexByName(inbox.name)
 	if index and index > 0 then
-		EditMacro(index, inbox.name, inbox.icon, inbox.body) -- rules: ok known (code review 1.8): measured, then the rule or this line changes, stage 2
-		return ("edited macro %s at %d"):format(inbox.name, index)
+		return ("refused: macro %q already exists at %d"):format(inbox.name, index)
 	end
 	index = CreateMacro(inbox.name, inbox.icon or "INV_MISC_QUESTIONMARK", inbox.body, false)
 	-- not placed on a bar: that is a `bar` step's
-	return index and ("created macro %s at %d"):format(inbox.name, index) or "CreateMacro failed"
+	return index and index > 0 and ("created macro %s at %d"):format(inbox.name, index) or "refused: CreateMacro failed"
 end
 
 -- What a step did: a failure or a refusal ("in combat", "no macro named") is
@@ -98,7 +97,7 @@ end
 -- Put a spell, macro or item on a bar slot, or empty one.
 --
 -- Cleared by measurement, not assumed: PlaceAction and PutActionInSlot into the
--- slots the gamepad UI draws (189, 202) newly tainted 0 of ~265,000 variables and
+-- slots the gamepad UI draws (189, 202) newly tainted 0 of about 265,000 variables and
 -- raised no blocked-action notice. Configuration, out of combat, like a macro.
 --
 -- The step names what it believes the slot holds (`holds`: "spell 5179", "macro

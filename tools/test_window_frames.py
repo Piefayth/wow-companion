@@ -9,7 +9,7 @@ Style.Run's frame under a turn's divider). So every frame made while drawing
 goes through WC.ChildFrame (Engine.lua), which makes it with no parent.
 
 This loads the real Style.lua, ScrollBar.lua and Transcript.lua (and
-WC.ChildFrame cut from Engine.lua) under LuaJIT, on a stand-in of the game's
+WC.ChildFrame cut from Engine.lua) under Lua 5.1, on a stand-in of the game's
 frames whose CreateFrame fails when given a parent while drawing; builds the
 transcript, then draws every kind of line the transcript knows (headings,
 bullets, links, quotes, dividers, code, pictures, notes, the work entry), each
@@ -112,7 +112,6 @@ WC = {
 	HasAtlas = function() end, Mouse = function() return false end,
 	MarkFocusable = function() end, MarkIgnored = function() end, RereadCursor = function() end,
 	Companion = { LOG_KEEP = 300 },
-	FadeStacked = function(tex) return tex end, -- Window.lua's (the faded window's stacked stones)
 }
 """
 
@@ -788,7 +787,81 @@ end
 """
 
 
+def check_readings():
+    lua = luagame.runtime()
+    lua.execute("""
+        HIDDEN = {}
+        function issecretvalue(v) return v == HIDDEN end
+        function time() return 42 end
+        WC = { Style = { Count = tostring, QUEST = {log="log"} } }
+    """)
+    lua.execute(open(os.path.join(CORE, "LiveValue.lua"), encoding="utf-8").read())
+    lua.execute("""
+        local function read(kind) return WC.LiveValue.Read({kind=kind, id=1, need=3}) end
+        local function throws() error("restricted") end
+        local function missing(kind)
+            local r = read(kind)
+            assert(r.status=="unavailable" and r.progress==nil and r.done==nil and not r.state, kind)
+        end
+        C_CurrencyInfo = { GetCurrencyInfo = throws }
+        missing("currency")
+        local coin = {}
+        C_CurrencyInfo.GetCurrencyInfo = function() return coin end
+        missing("currency")
+        coin.quantity = HIDDEN
+        missing("currency")
+        coin.quantity = 0
+        local r = read("currency")
+        assert(r.value=="0 / 3" and r.progress==0 and r.done==false)
+
+        missing("xp")
+        assert(read("xp").label=="XP")
+        UnitXP, UnitXPMax, UnitLevel = throws, throws, throws
+        missing("xp")
+        local level, limit = 12, 100
+        UnitLevel = function() return level end
+        GetMaxPlayerLevel = function() return 60 end
+        UnitXPMax = function() return limit end
+        missing("xp")
+        UnitXP = function() return 0 end
+        r = read("xp")
+        assert(r.label=="Level 12" and r.progress==0 and r.value=="0%")
+        limit = 0
+        missing("xp")
+        level = 60
+        assert(read("xp").value=="Max")
+
+        C_Reputation = { GetFactionDataByID = throws }
+        missing("reputation")
+        local rep = {nextReactionThreshold=3}
+        C_Reputation.GetFactionDataByID = function() return rep end
+        missing("reputation")
+        rep.currentStanding = 0
+        assert(read("reputation").value=="0" and not read("reputation").progress)
+        rep.currentReactionThreshold = 0
+        assert(read("reputation").value=="0 / 3" and read("reputation").progress==0)
+        rep.nextReactionThreshold = HIDDEN
+        assert(read("reputation").value=="0" and not read("reputation").progress)
+
+        C_QuestLog = { IsQuestFlaggedCompleted=function() return false end, GetLogIndexForQuestID=function() return 1 end }
+        missing("quest")
+        assert(read("quest").mark=="log")
+        C_QuestLog.IsComplete = throws
+        missing("quest")
+        local complete
+        C_QuestLog.IsComplete = function() return complete end
+        missing("quest")
+        complete = HIDDEN
+        missing("quest")
+        complete = false
+        assert(read("quest").state=="accepted" and read("quest").status=="ready")
+        complete = true
+        assert(read("quest").state=="complete" and read("quest").value=="Ready")
+    """)
+
+
 def main():
+    check_readings()
     lua = luagame.runtime()
     luagame.strict(lua)
     lua.execute(GAME)

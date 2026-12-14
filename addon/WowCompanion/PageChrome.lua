@@ -141,6 +141,7 @@ local function macroSurface(tool, marker, viewport)
 			if not InCombatLockdown() then self:SetAttribute("macrotext1", nil) end
 			tool:Later()
 		end)
+		local x0, y0, w0, h0, l0, v0, bw0, bh0, k0, level0, layer0
 		function b:Position()
 			if InCombatLockdown() then return end
 			if not valid() then return self:Hide() end
@@ -149,9 +150,10 @@ local function macroSurface(tool, marker, viewport)
 			if not x or not l or v + bh <= y or v >= y + h then return self:Hide() end
 			local k = viewport:GetEffectiveScale() / UIParent:GetEffectiveScale()
 			local level, layer = marker:GetFrameLevel() + 4, viewport:GetFrameStrata()
-			local at = table.concat({ x, y, w, h, l, v, bw, bh, k, level, layer }, ":")
-			if at ~= self.at then
-				self.down, self.at = nil, at
+			if x ~= x0 or y ~= y0 or w ~= w0 or h ~= h0 or l ~= l0 or v ~= v0 or bw ~= bw0 or bh ~= bh0
+				or k ~= k0 or level ~= level0 or layer ~= layer0 then
+				self:Disarm()
+				x0, y0, w0, h0, l0, v0, bw0, bh0, k0, level0, layer0 = x, y, w, h, l, v, bw, bh, k, level, layer
 				clip:SetScale(k)
 				clip:SetFrameStrata(layer)
 				clip:SetFrameLevel(level)
@@ -162,7 +164,7 @@ local function macroSurface(tool, marker, viewport)
 				self:SetPoint("BOTTOMLEFT", clip, "BOTTOMLEFT", l - x, v - y)
 				self:SetSize(bw, bh)
 			end
-			self:Show()
+			if not self:IsShown() then self:Show() end
 		end
 		marker:HookScript("OnHide", function()
 			b:Disarm()
@@ -171,10 +173,8 @@ local function macroSurface(tool, marker, viewport)
 		marker:HookScript("OnUpdate", function() b:Position() end)
 	end
 	local label = marker.action.label
-	if not marker.entry and surface:GetText() ~= label then
-		surface:SetLabel(label)
-		surface.at = nil
-	end
+	-- The marker owns the size. SetLabel would resize the secure surface.
+	if not marker.entry and surface:GetText() ~= label then surface:SetText(label) end
 	surface:Position()
 end
 

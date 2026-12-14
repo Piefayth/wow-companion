@@ -14,23 +14,23 @@
 local SEND, BACK = GAMEPAD_FACE_BOTTOM, GAMEPAD_FACE_RIGHT
 local SEND_BUTTON, BACK_BUTTON = "InputFunctionBindingButton_" .. SEND, "InputFunctionBindingButton_" .. BACK
 
-local press = CreateFrame("Button", "SimpleControllerChatSend", UIParent, "SecureActionButtonTemplate")
-press:RegisterForClicks("AnyDown")
-press:SetAttribute("type", "macro")
-press:SetAttribute("macrotext", ("/click %s LeftButton true\n/click %s LeftButton true"):format(SEND_BUTTON, BACK_BUTTON))
+local owner = _G.SimpleControllerChatWatcher
+if not owner then
+	local press = CreateFrame("Button", "SimpleControllerChatSend", UIParent, "SecureActionButtonTemplate")
+	press:RegisterForClicks("AnyDown")
+	press:SetAttribute("type", "macro")
+	press:SetAttribute("macrotext", ("/click %s LeftButton true\n/click %s LeftButton true"):format(SEND_BUTTON, BACK_BUTTON))
+	owner = CreateFrame("Frame", "SimpleControllerChatWatcher")
+	owner:RegisterEvent("PLAYER_REGEN_DISABLED")
+end
 local BOUND = "CLICK SimpleControllerChatSend:LeftButton"
 
-local owner = CreateFrame("Frame")
-local armed = false
 local function disarm()
-	if not armed then return end
+	if not owner.armed then return end
 	ClearOverrideBindings(owner)
-	armed = false
+	owner.armed = nil
 end
--- a fight's first moment still takes our calls
-local fightBegins = CreateFrame("Frame")
-fightBegins:RegisterEvent("PLAYER_REGEN_DISABLED")
-fightBegins:SetScript("OnEvent", disarm)
+owner:SetScript("OnEvent", disarm)
 
 -- the chat box the controller is typing in: Blizzard's Send is on the confirm button then
 local function typing()
@@ -50,12 +50,11 @@ local function locked()
 	return kind == "pvp" or kind == "arena"
 end
 
-local watcher = CreateFrame("Frame")
-watcher:SetScript("OnUpdate", function()
+owner:SetScript("OnUpdate", function()
 	if InCombatLockdown() then return end
 	if locked() or not typing() then return disarm() end
-	if armed and GetBindingAction(SEND, true) == BOUND then return end
+	if owner.armed and GetBindingAction(SEND, true) == BOUND then return end
 	ClearOverrideBindings(owner)
 	SetOverrideBindingClick(owner, true, SEND, "SimpleControllerChatSend", "LeftButton")
-	armed = true
+	owner.armed = true
 end)

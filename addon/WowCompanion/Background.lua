@@ -24,6 +24,7 @@ end
 -- Each resumable product is its own queue link. Relinking never discards
 -- a suspended stack. A nil tier parks the product until its input arrives.
 K.ready = K.ready or {[0]={},{},{},{}}
+K.deferred = K.deferred or {}
 K.stats = K.stats or {steps=0,overruns=0,maxMS=0,frames=0,maxAge=0}
 WC.WorkStats = K.stats
 local function unlink(n)
@@ -128,14 +129,6 @@ local function serve(q, stop, target, onlyCombat)
 	end
 	return served, last
 end
-local function hasCombatJobs()
-	for _, q in ipairs({ K.urgent, K.jobs }) do
-		for i = 1, #q do
-			if K.combat[q[i]] then return true end
-		end
-	end
-	return false
-end
 local function headroom(start)
 	local cap = WC.SLICE
 	if not K.lastStart then return cap end
@@ -164,10 +157,9 @@ K.runner:SetScript("OnUpdate", function(self)
 	K.lastStart, K.slice = start, slice
 	local stats = K.stats
 	stats.frames,stats.live = stats.frames+1,0
-	local delayed = K.deferred
-	K.deferred = {}
-	while delayed and delayed.head do
-		local n = delayed.head
+	-- Drain before dispatch. Only dispatch adds to the deferred queue.
+	while K.deferred.head do
+		local n = K.deferred.head
 		unlink(n)
 		append(n,K.ready[n.tier])
 	end
@@ -177,7 +169,7 @@ K.runner:SetScript("OnUpdate", function(self)
 	local stop = start+slice
 	local workStop = stop-math.min(0.5,slice/4)
 	dispatch(workStop,1,fight)
-	local canRunJobs = (not fight and (#K.urgent > 0 or #K.jobs > 0)) or (fight and hasCombatJobs())
+	local canRunJobs = (#K.urgent > 0 or #K.jobs > 0) and (not fight or next(K.combat))
 	-- both want the frame: the draws' turn, then the jobs'
 	local draws = #K.first > 0
 	if draws and canRunJobs then
@@ -203,7 +195,7 @@ K.runner:SetScript("OnUpdate", function(self)
 		if #K.first == 0 and not ready(3) and not K.deferred.head then self:Hide() end
 		return
 	end
-	if fight and not hasCombatJobs() then
+	if fight and not next(K.combat) then
 		K.lastSpent = debugprofilestop() - start
 		if tally then tally.combat = (tally.combat or 0) + 1 end
 		return

@@ -17,7 +17,7 @@ measured clean) and all 8 findings from report-combat-design.md:
   2. Alt-Z UIParent:Hide()/Show() rapid flicker burst in combat clears/restores bindings
      cleanly and preserves active tab & w.cursorAnchor.
   3. Fight exit preserves open ConvMenu drawer in BOTH update orders; synchronous
-     onFocusLost cancels holds and direction repeats with zero OnUpdate ticks.
+     Focus loss cancels holds and direction repeats with zero OnUpdate ticks.
   4. Single WCWinCross (no [combat] state driver), decoupled pad.crossDown/crossUp/cancelHold,
      door-down -> row-1-macro-up non-misfire, non-tail-call WCWinPress() inside WC.Press.
   5. Settings tab on p.pad: WCBindCapture pauses overrides, bronze pointer stays visible on
@@ -203,7 +203,9 @@ function COMPETING_OWNERS(key)
 	end
 	return n
 end
+BIND_READS = 0
 function GetBindingAction(key)
+	BIND_READS = BIND_READS + 1
 	local btn = EFFECTIVE_BUTTON(key)
 	return btn and ("CLICK " .. btn .. ":LeftButton") or ""
 end
@@ -1004,7 +1006,9 @@ assert(not counterPage.failed, "Counter tab fill failed: " .. tostring(counterPa
 win:Show()
 local winKeysFrame = WC.Kept("Agent/WindowKeys").keys
 local rowsK = WC.Kept("Rows")
-local function tickWindowKeys(dt) winKeysFrame.scripts.OnUpdate(winKeysFrame, dt or 0.05) end
+local function tickWindowKeys(dt)
+	if winKeysFrame:IsVisible() then winKeysFrame.scripts.OnUpdate(winKeysFrame, dt or 0.05) end
+end
 local function tickRows(dt) rowsK.keys.scripts.OnUpdate(rowsK.keys, dt or 0.1) end
 local function tabByName(name)
 	for i, tab in ipairs(win.Tabs) do
@@ -1052,6 +1056,27 @@ assert(_G["_"] == nil, "WindowKeys OnUpdate must never write global `_`")
 assert(COUNT_BINDINGS(win) == 11 and TOTAL_BINDINGS() == 11, "w must be the sole owner of all 11 keys")
 assert(EFFECTIVE_BUTTON("PAD1") == "WCWinCross" and EFFECTIVE_BUTTON("PAD2") == "WCWinBack")
 assert(COMPETING_OWNERS("PAD1") == 1 and COMPETING_OWNERS("PADDLEFT") == 1)
+
+do
+	tickWindowKeys(1)
+	assert(not winKeysFrame:IsShown(), "idle input driver still active")
+	local prompts, reads, calls = WC.Window.KeyPrompts, BIND_READS, 0
+	WC.Window.KeyPrompts = function(w) calls = calls + 1 return prompts(w) end
+	for i = 1, 600 do
+		tickWindowKeys(1/60)
+		WCJobsKeys.scripts.OnUpdate(WCJobsKeys, 1/60)
+	end
+	WC.Window.KeyPrompts = prompts
+	assert(BIND_READS == reads and calls > 1 and calls <= 50, "idle binding reads or prompt churn")
+	ClearOverrideBindings(win)
+	FIRE_EVENT("UPDATE_BINDINGS")
+	assert(COUNT_BINDINGS(win) == 11 and BIND_READS > reads)
+	assert(PRESS_KEY("PADDDOWN", true) and winKeysFrame:IsShown())
+	tickWindowKeys(.05)
+	assert(PRESS_KEY("PADDDOWN", false))
+	tickWindowKeys(.05)
+	assert(not winKeysFrame:IsShown())
+end
 
 -- /wc mousepreview ON -> clears overrides without calling w:EndFocus(); combat entry (Activating -> locked)
 -- ends mousepreview BEFORE lockdown and restores all 11 bindings!
@@ -1669,16 +1694,42 @@ LEAVE_COMBAT()
 win:Show()
 START_FOCUS(win)
 
+-- Stationary secure buttons keep a press. A move invalidates it before release.
+do
+	assert(WC.MousePreview(true))
+	local v, marker = CreateFrame("Frame"), CreateFrame("Button")
+	local page = {}
+	local tool = {Top=function() return page end}
+	WC.RowPressSurface(tool, marker, {secure=true, label="Go"}, v)
+	local b = marker.surface
+	for _, down in ipairs(b.hooks.OnMouseDown) do down(b, "LeftButton") end
+	assert(b.down)
+	local concat = table.concat
+	table.concat = error
+	for i=1,600 do b:Position() end
+	table.concat = concat
+	assert(b.down)
+	marker.x = marker.x + 1
+	b:Position()
+	assert(not b.down)
+	assert(WC.MousePreview(false))
+end
+
 -- Background normal headroom slice (WC.SLICE)
 local bgK = WC.Kept("Background")
 local normalRan, combatRan, combatBudget = 0, 0, nil
 WC.Background(function() normalRan = normalRan + 1 return false end)
 WC.Background(function(stop) combatRan = combatRan + 1 combatBudget = stop - CPU_TIME return false end, nil, true, true)
+local runs, queue = 0, bgK.deferred
+WC.Schedule({step=function() runs = runs + 1 return true end}, 1)
 ENTER_COMBAT()
 bgK.lastStart = nil
 bgK.runner.scripts.OnUpdate(bgK.runner, 0.016)
 assert(normalRan == 0 and combatRan == 1 and math.abs(combatBudget - WC.SLICE) < 0.001)
+assert(runs == 0 and queue.head and queue == bgK.deferred)
 LEAVE_COMBAT()
+bgK.runner.scripts.OnUpdate(bgK.runner, 0.016)
+assert(runs == 1 and not queue.head and queue == bgK.deferred)
 
 -- Capture pre-dev-load hook identities so DEV_LOAD_RERUN_ASSERT proves closures were replaced!
 local preHooks = WC.Kept("Agent/WindowKeys").hooks
@@ -1706,7 +1757,7 @@ assert(COUNT_BINDINGS(win) == 11, "single owner bindings must survive dev-load")
 -- Verify WindowKeys.lua re-run re-bound FrameGlow OnHide, win OnHide, and Gamepad.RefreshFrameFocus to NEW closures!
 local wkK = WC.Kept("Agent/WindowKeys")
 assert(wkK.hooks.glowHide ~= PRE_DEVLOAD_GLOW_FN and wkK.hooks.winHide ~= PRE_DEVLOAD_WIN_FN,
-	"WindowKeys.lua dev-load must re-bind KeptHook targets to the new run's onFocusLost")
+	"WindowKeys.lua dev-load must re-bind KeptHook targets to the new run's focus handler")
 local rCbs = EventRegistry.cbs["Gamepad.RefreshFrameFocus"] or {}
 assert(#rCbs == 1 and rCbs[1].fn ~= PRE_DEVLOAD_REFRESH_FN,
 	"WindowKeys.lua dev-load must replace Gamepad.RefreshFrameFocus callback without duplicating")
@@ -1730,6 +1781,9 @@ assert(_G.WowCompanionCopyFrame:IsShown())
 assert(#(win.hooks.OnHide or {}) == hooksBefore, "Transcript.lua dev-load must NOT stack raw OnHide hooks")
 win:Hide()
 assert(not _G.WowCompanionCopyFrame:IsShown(), "Transcript KeptHook must still close CopyFrame on window hide")
+local reads = BIND_READS
+FIRE_EVENT("UPDATE_BINDINGS")
+assert(not wkK.keys:IsVisible() and not WCJobsKeys:IsVisible() and BIND_READS == reads)
 return "ok"
 """
 
@@ -2024,6 +2078,127 @@ CORE_AND_AGENT_FILES = (
 )
 
 
+def check_replays(lua):
+    def source(path):
+        with open(os.path.join(ROOT, "addon", path), encoding="utf-8") as f:
+            return f.read()
+
+    lua.execute("""
+        local p = { map=1411, x=12, y=14 }
+        local m = { p=p, yards=5, continent=1, north=3, west=4 }
+        local nav = { here=function() return 1, 0, 0 end }
+        WC.Use = function(cap) if cap=="nav" then return nav end end
+        function GetPlayerFacing() return 0 end
+        LISTS = 0
+        WC.Errands = {
+            List=function() LISTS=LISTS+1 return {{id=1,text="Travel"}} end,
+            Where=function() return p end, Measured=function() return m end,
+            TrackerHidden=function() return false end, State=function() return {words="Go"} end,
+            C_PLACE="",
+        }
+        WC.Tap.handler, WC.Trade = error, { As=error }
+    """)
+    tracker = source("WowCompanion_Errands/ErrandsTracker.lua")
+    lua.execute(tracker)
+    lua.execute('WC.Send("ERRANDS_CHANGED")')
+    lua.execute("""
+        TRACKER, COUNT = WowCompanionErrands, #ALL_FRAMES
+        assert(TRACKER:IsShown() and LISTS==1)
+    """)
+    for _ in range(3):
+        lua.execute('PREV = TRACKER:GetScript("OnUpdate")')
+        for name in ("WowCompanion/Tap.lua", "WowCompanion_Market/Coins.lua", "WowCompanion_Agent/Transcript.lua"):
+            lua.execute(source(name))
+        lua.execute(tracker)
+        lua.execute("""
+            local before = LISTS
+            WC.Send("ERRANDS_CHANGED")
+            local update = TRACKER:GetScript("OnUpdate")
+            assert(WowCompanionErrands==TRACKER and update~=PREV)
+            for i=1,200 do update(TRACKER, .05) end
+            assert(LISTS==before+1 and TRACKER.blocks[1].cells.where.yd==5)
+            assert(#ALL_FRAMES==COUNT and WC.Tap.handler==error and WC.Trade.As==error)
+        """)
+
+    lua.execute("""
+        WC.Link.Handle = function(kind, fn) if kind=="macro" then macro=fn end end
+        function GetMacroIndexByName(name) return name=="Taken" and 7 or 0 end
+        function CreateMacro(name) assert(name=="New") return 9 end
+        EditMacro = error
+    """)
+    lua.execute(source("WowCompanion_Agent/Steps.lua"))
+    lua.execute("""
+        assert(macro({name="Taken"}):match("^refused: .*already exists at 7"))
+        assert(macro({name="New"})=="created macro New at 9")
+    """)
+
+    lua.execute("""
+        Enum.AddOnProfilerMetric = {LastTime=1}
+        C_AddOnProfiler = {IsEnabled=function() return PROFILE end, GetTopKAddOnsForMetric=function()
+            assert(PROFILE)
+            return {{metricValue=PEAK, addOnName="Test"}}
+        end}
+        function GetRealZoneText() return "" end
+    """)
+    lua.execute(source("WowCompanion/Perf.lua"))
+    lua.execute("""
+        local k = WC.Kept("Perf")
+        local tick = k.watcher:GetScript("OnUpdate")
+        local function work() CPU_TIME = CPU_TIME + 1 end
+        WC.Perf.Call("off", work)
+        tick()
+        assert(WC.Perf.Used()==1 and not next(k.frame) and not next(k.last))
+        PROFILE, PEAK = true, 0
+        tick()
+        WC.Perf.Call("on", work)
+        tick()
+        PEAK = 6
+        WC.Perf.Call("on", work)
+        tick()
+        assert(WowCompanionDB.perf.spikes[1].spans=="on 2.0")
+        PROFILE = false
+        tick()
+        assert(not next(k.frame) and not next(k.last))
+    """)
+
+    # Controller addons receive their own private table only on the initial load.
+    lua = luagame.runtime()
+    luagame.strict(lua)
+    lua.execute(REAL_WINDOW_HARNESS)
+    lua.execute("""
+        assert(WC == nil)
+        GAMEPAD_FACE_BOTTOM, GAMEPAD_FACE_RIGHT = "PAD1", "PAD2"
+        WCWheel, WCWheelRing = {}, CreateFrame("Frame")
+        local button = {slot=1, icon={}, Count={}}
+        SimpleController = {EachActionButton=function(fn) fn(button) end}
+        HOOKS, LOOKUPS = 0, 0
+        hooksecurefunc = function(t, k, fn) HOOKS=HOOKS+1 end
+        button.icon.SetTexture = function(_, icon) assert(icon==22) end
+        button.Count.SetText = function() end
+        function IsInInstance() return false end
+        InputFunctionBindingButton_PAD1, InputFunctionBindingButton_PAD2 = {}, {}
+        ChatFrameUtil = {GetActiveWindow=function() return {HasFocus=function() return true end} end}
+        WHEELS = {WheelOn=function(slot) LOOKUPS=LOOKUPS+1 return slot end, WheelShown=function() return 22 end}
+        PRIVATE = setmetatable({}, {__index=error, __newindex=error})
+    """)
+    controllers = [source("SimpleController_" + file) for file in ("Spin/Spin.lua", "Keyboard/ChatSend.lua", "Wheels/Icons.lua")]
+    for i in range(4):
+        for chunk in controllers:
+            lua.execute(chunk, "controller", lua.globals().PRIVATE if i else lua.globals().WHEELS)
+        lua.execute("""
+            local n = LOOKUPS
+            FIRE_EVENT("UPDATE_MACROS")
+            COUNT_SC = COUNT_SC or #ALL_FRAMES
+            assert(#ALL_FRAMES==COUNT_SC and LOOKUPS==n+1)
+            assert(#WCWheelRing.hooks.OnAttributeChanged==1 and HOOKS==3)
+            local watcher = SimpleControllerChatWatcher
+            assert(SimpleControllerSpinDriver.events.PLAYER_LOGIN and watcher.scripts.OnUpdate)
+            watcher.scripts.OnUpdate(watcher)
+            assert(COUNT_BINDINGS(watcher)==1)
+        """)
+    lua.execute('FIRE_EVENT("PLAYER_REGEN_DISABLED"); assert(COUNT_BINDINGS(SimpleControllerChatWatcher)==0)')
+
+
 def main():
     bg_src = open(os.path.join(CORE, "Background.lua"), encoding="utf-8").read()
     assert "COMBAT_SLICE" not in bg_src, "Background.lua must not keep heuristic COMBAT_SLICE constant"
@@ -2051,6 +2226,7 @@ def main():
     ):
         lua.execute(open(path, encoding="utf-8").read())
     assert lua.execute(DEV_LOAD_RERUN_ASSERT) == "ok"
+    check_replays(lua)
 
     # Part 2: Cold startup directly under LOCKDOWN = true + Combat restriction outlasting regen
     lua_cold = luagame.runtime()

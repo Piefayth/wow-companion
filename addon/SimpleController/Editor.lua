@@ -607,10 +607,12 @@ local watcher = CreateFrame("Frame")
 watcher:SetScript("OnUpdate", function()
 	if InCombatLockdown() then return end
 	-- a press of an armed key: its binding has closed Blizzard's by now
-	for key, each in pairs(armed or {}) do
-		local down = IsKeyDown(key)
-		if down and not wasDown[key] then handing = { bringing = bringing, action = each.action } end
-		wasDown[key] = down
+	if armed then
+		for key, each in pairs(armed) do
+			local down = IsKeyDown(key)
+			if down and not wasDown[key] then handing = { bringing = bringing, action = each.action } end
+			wasDown[key] = down
+		end
 	end
 	local edit = GamepadActionBarEditFrame
 	local shown = edit ~= nil and edit:IsShown()

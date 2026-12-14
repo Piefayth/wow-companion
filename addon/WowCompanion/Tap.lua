@@ -4,7 +4,7 @@
 -- talk button's tap is this button (Link); there is no WoW binding of it
 -- (one in Key Bindings did nothing with the companion running).
 
-WC.Tap = {}
+WC.Tap = WC.Tap or {}
 
 function WC.Tap.Fire()
 	local fn = WC.Tap.handler

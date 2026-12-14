@@ -3,7 +3,19 @@
 -- (WC.Errands.State: its count, then its words in their tone), as every view of it says.
 local E = WC.Errands
 
-local tracker, liveTick
+local K = WC.Kept("Errands/Tracker")
+local tracker = K.tracker
+local liveTick
+local elapsed = 0
+local function update(_, dt)
+	elapsed = elapsed + dt
+	if elapsed >= 0.05 then
+		elapsed = 0
+		WC.Safely("errands tracker", liveTick)
+	end
+end
+if tracker and tracker:GetScript("OnUpdate") then tracker:SetScript("OnUpdate", update) end
+
 local function trackerFonts()
 	return _G.ObjectiveTrackerHeaderFont and "ObjectiveTrackerHeaderFont" or "GameFontNormal",
 		_G.ObjectiveTrackerLineFont and "ObjectiveTrackerLineFont" or "GameFontHighlightSmall"
@@ -40,14 +52,9 @@ local function buildTracker()
 	else
 		f.back:SetVertexColor(0, 0, 0, 0.45)
 	end
-	f.lines = {}
+	f.blocks = {}
 	f:Hide()
-	-- the arrows and yards live, 20 times a second while it shows
-	local at = 0
-	f:SetScript("OnUpdate", function(_, dt)
-		at = at + dt
-		if at >= 0.05 then at = 0 WC.Safely("errands tracker", liveTick) end
-	end)
+	K.tracker = f
 	return f
 end
 local function here(e)
@@ -78,7 +85,7 @@ local FACT_GLYPHS = {
 }
 local FACT_KEYS = { "where", "time" }
 -- the arrow: the minimap's own player arrow (Interface/Minimap/MinimapArrow)
-local ARROW, ARROW_SIZE, ARROW_TURN = "Interface/Minimap/MinimapArrow", 20, 0
+local ARROW, ARROW_SIZE = "Interface/Minimap/MinimapArrow", 20
 -- the tracker's measures, Blizzard's own (Blizzard_ObjectiveTracker: module header
 -- 26 tall, text at 7; blocks at x=20 from the module, 10 below the header; lines 4
 -- apart, blocks 10 after; the POI hangs left of the title)
@@ -89,20 +96,20 @@ local GLYPH, GLYPH_GAP, FACT_GAP = 14, 3, 12
 -- the time's column at a fixed x past the distance's widest ("99,999 yd" in the tracker's line font,
 -- measured once), never pushed along by the yards as they change; the distance (or the map's name)
 -- cut to its column
-local whereW
 local function whereWidth()
-	if not whereW then
+	if not tracker.whereW then
 		local probe = tracker:CreateFontString(nil, "OVERLAY", tracker.lineFont)
 		probe:SetText("99,999 yd")
-		whereW = math.ceil(probe:GetStringWidth()) + 2
+		tracker.whereW = math.ceil(probe:GetStringWidth()) + 2
 		probe:Hide()
 	end
-	return whereW
+	return tracker.whereW
 end
 local function facts(e)
 	local p = E.Where(e)
 	if not p then return nil end
 	local m = E.Measured(e.id)
+	if m and m.p ~= p then m = nil end
 	local out = {}
 	if m and m.yards then
 		out.where = E.C_PLACE .. WC.Style.Yards(m.yards) .. "|r"
@@ -111,7 +118,7 @@ local function facts(e)
 		out.where = E.C_PLACE .. (info and info.name or "") .. "|r"
 	end
 	if m and m.eta then out.time = E.C_TIME .. E.MinutesText(m.eta) .. "|r" end
-	return out
+	return out, m
 end
 -- a deadline (e.due) as one of our bars (WC.Style.Bar), the blue fill draining as the time runs
 -- out, and the clock time it ends at: never minutes left, which would read as the travel time
@@ -134,8 +141,10 @@ local function trackerIcon()
 		or WC.HasAtlas("QuestNormal") and "QuestNormal"
 end
 local function drawTracker()
-	tracker = tracker or buildTracker()
-	if E.TrackerHidden() then tracker:Hide() return end
+	if E.TrackerHidden() then
+		if tracker then tracker:Hide() end
+		return
+	end
 	-- A plan shows its guided step, or its first open step;
 	-- plans first, then this zone's errands, then newest
 	local list, at, planShown = {}, {}, {}
@@ -155,10 +164,24 @@ local function drawTracker()
 		if ha ~= hb then return ha end
 		return a.added > b.added
 	end)
-	tracker.blocks = tracker.blocks or {}
-	for _, l in ipairs(tracker.lines) do l:Hide() end
-	for _, bk in ipairs(tracker.blocks) do bk.icon:Hide() bk.title:Hide() bk.dash:Hide() for _, o in ipairs(bk.objs) do o:Hide() end for _, c in pairs(bk.cells) do c.glyph:Hide() c.text:Hide() end if bk.bar then bk.bar:Hide() bk.bar.label:Hide() end end
-	if #list == 0 then tracker:Hide() return end
+	if #list == 0 then
+		if tracker then tracker:Hide() end
+		return
+	end
+	tracker = tracker or buildTracker()
+	local direction, deadline = false, false
+	for _, bk in ipairs(tracker.blocks) do
+		bk.icon:Hide()
+		bk.title:Hide()
+		bk.dash:Hide()
+		if bk.objective then bk.objective:Hide() end
+		for _, c in pairs(bk.cells) do
+			c.target = nil
+			c.glyph:Hide()
+			c.text:Hide()
+		end
+		if bk.bar then bk.bar:Hide() bk.bar.label:Hide() end
+	end
 	local function fs(color)
 		local f = tracker:CreateFontString(nil, "OVERLAY", tracker.lineFont)
 		f:SetJustifyH("LEFT")
@@ -174,13 +197,12 @@ local function drawTracker()
 		if i > 6 then break end
 		local bk = tracker.blocks[i]
 		if not bk then
-			bk = { icon = tracker:CreateTexture(nil, "ARTWORK"), title = fs(T_TITLE), dash = fs(T_OBJ), objs = {}, cells = {} }
+			bk = { icon = tracker:CreateTexture(nil, "ARTWORK"), title = fs(T_TITLE), dash = fs(T_OBJ), cells = {} }
 			bk.icon:SetSize(18, 18)
 			bk.dash:SetWidth(0)
 			bk.dash:SetText(QUEST_DASH or "- ")
 			tracker.blocks[i] = bk
 		end
-		bk.eid = e.id
 		local title = bk.title
 		title:SetWidth(RIGHT - T) title:SetWordWrap(true) title:SetMaxLines(2)
 		title:SetText(e.plan or e.text)
@@ -204,8 +226,8 @@ local function drawTracker()
 		-- a plan's entry: its step's words before its state
 		if e.plan then text = ("%s: %s  %s"):format(E.StepText(e), e.text, text) end
 		if text ~= "" then
-			local o = bk.objs[1]
-			if not o then o = fs(T_OBJ) bk.objs[1] = o end
+			bk.objective = bk.objective or fs(T_OBJ)
+			local o = bk.objective
 			y = y - LINE_SPACING
 			o:SetWidth(RIGHT - V) o:SetWordWrap(true) o:SetMaxLines(2)
 			o:SetText(text)
@@ -220,7 +242,7 @@ local function drawTracker()
 		end
 		-- the travel facts: the first glyph takes the dash's place, as Blizzard's
 		-- check does; the time in its fixed column
-		local fx = facts(e)
+		local fx, measured = facts(e)
 		if fx then
 			y = y - LINE_SPACING
 			local rowH = 0
@@ -230,7 +252,6 @@ local function drawTracker()
 					if not c then
 						c = { glyph = tracker:CreateTexture(nil, "ARTWORK"), text = fs(T_OBJ) }
 						c.glyph:SetSize(GLYPH, GLYPH)
-						c.glyph:SetAlpha(0.9)
 						c.text:SetWidth(0)
 						bk.cells[key] = c
 					end
@@ -242,9 +263,10 @@ local function drawTracker()
 					c.text:ClearAllPoints()
 					c.text:SetPoint("TOPLEFT", tracker, "TOPLEFT", tx, y)
 					c.text:Show()
-					local live = key == "where" and E.Measured(e.id) and E.Measured(e.id).yards
-					c.live = live
-					if live then
+					c.target = key == "where" and measured and measured.yards and measured
+					if c.target then
+						direction = true
+						c.glyph:SetAlpha(0)
 						-- the live arrow takes the pin's place (sized to the atlas's shape)
 						c.glyph:SetTexture(ARROW)
 						c.glyph:SetTexCoord(0, 1, 0, 1)
@@ -257,6 +279,7 @@ local function drawTracker()
 						c.glyph:Show()
 					elseif WC.HasAtlas(FACT_GLYPHS[key]) then
 						c.glyph:SetSize(GLYPH, GLYPH)
+						c.glyph:SetAlpha(0.9)
 						c.glyph:SetRotation(0)
 						c.glyph:SetDesaturated(false)
 						c.glyph:SetVertexColor(1, 1, 1)
@@ -272,6 +295,7 @@ local function drawTracker()
 			lines = true
 		end
 		if e.due then
+			deadline = true
 			bk.bar = bk.bar or makeBar(fs(T_OBJ))
 			local b = bk.bar
 			y = y - LINE_SPACING - 2
@@ -288,43 +312,28 @@ local function drawTracker()
 		end
 		y = y - (lines and LINE_SPACING or 0) - BLOCK_SPACING
 	end
+	local nav = direction and WC.Use("nav")
+	tracker.here = nav and nav.here
+	tracker:SetScript("OnUpdate", (deadline or tracker.here) and update or nil)
 	tracker:SetHeight(-y)
 	tracker:Show()
 end
 
 -- The live arrow and yards beside each distance. Positions come from the nav
 -- capability; facing is 0 at north and grows counter-clockwise, as SetRotation does.
-local targets = {} -- errand id -> { c, n, w, map, x, y }
-local function targetOf(e, nav)
-	local p, t = E.Where(e), targets[e.id]
-	if t and t.map == p.map and t.x == p.x and t.y == p.y then return t end
-	t = { map = p.map, x = p.x, y = p.y }
-	local ok, c, n, w = pcall(nav.world, p.map, p.x, p.y)
-	if ok and c then t.c, t.n, t.w = c, n, w end
-	targets[e.id] = t
-	return t
-end
-local byId = {}
 liveTick = function()
-	if not tracker.blocks then return end
-	local nav = WC.Use("nav")
-	if not (nav and nav.here and nav.world) then return end
-	local ok, inst, pn, pw = pcall(nav.here)
-	local facing = GetPlayerFacing and GetPlayerFacing()
-	if not (ok and pn) then return end
-	wipe(byId)
-	for _, e in ipairs(E.List()) do byId[e.id] = e end
+	local ok, inst, pn, pw
+	if tracker.here then ok, inst, pn, pw = pcall(tracker.here) end
+	local facing = ok and GetPlayerFacing and GetPlayerFacing()
 	for _, bk in ipairs(tracker.blocks) do
 		if bk.bar and bk.bar:IsShown() then fillBar(bk.bar) end
-		local c = bk.cells and bk.cells.where
-		local e = bk.eid and byId[bk.eid]
-		if c and c.live and c.text:IsShown() and e and E.Where(e) then
-			local t = targetOf(e, nav)
-			if t.n and t.c == inst then
-				local dn, dw = t.n - pn, t.w - pw
+		local c = bk.cells.where
+		local t = c and c.target
+		if t and c.text:IsShown() then
+			if ok and pn and pw and inst and t.continent == inst and t.north and t.west then
+				local dn, dw = t.north - pn, t.west - pw
 				if facing then
-					c.rot = math.atan2(dw, dn) - facing
-					c.glyph:SetRotation(c.rot + ARROW_TURN)
+					c.glyph:SetRotation(math.atan2(dw, dn) - facing)
 					c.glyph:SetAlpha(0.9)
 				else
 					c.glyph:SetAlpha(0) -- no facing (an instance): no direction to give

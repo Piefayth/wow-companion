@@ -54,7 +54,7 @@ need(hasEnded, "quest 29 Where section missing separate 'Event ended here' row o
 local qo4921 = Cl.QuestObjectives(4921)
 need(qo4921 and qo4921.ticks[1] and qo4921.ticks[1].points[1413], "quest 4921 missing objective tick on Barrens 1413")
 local pt = qo4921 and qo4921.ticks[1] and qo4921.ticks[1].points[1413][1]
-need(pt and pt.y > 450, "quest 4921 tick spot should be at Beaten Corpse (y~503), not Mankrik (y~316)")
+need(pt and pt.y > 450, "quest 4921 tick spot should be at Beaten Corpse (y > 450)")
 local secs4921 = C.BookZoneModel.questSections(4921)
 local hasAdvanced, hasGossip = false, false
 for _, s in ipairs(secs4921) do

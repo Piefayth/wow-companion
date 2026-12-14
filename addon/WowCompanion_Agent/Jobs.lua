@@ -498,9 +498,7 @@ function WC.Jobs.SendNow()
 end
 local keyOwner = _G.WCJobsKeys or CreateFrame("Frame", "WCJobsKeys", UIParent)
 local elapsed = 0
-local lastTab, lastKeys
-local legendUpdate
-local legendTimed = WC.Perf.Wrap("Jobs keys", function() legendUpdate() end)
+local lastTab, lastWidth, lastMeters, lastFocus, lastMenu
 -- the legend's one order, whatever page gives the keys: cross, circle, square, triangle, the
 -- sticks, the d-pad
 local LEGEND_ORDER = { PAD1 = 1, PAD2 = 2, PAD3 = 3, PAD4 = 4, PADLSTICK = 5, PADRSTICK = 6,
@@ -514,36 +512,8 @@ local function inOrder(parts)
 	end)
 	return parts
 end
-keyOwner:SetScript("OnUpdate", function(_, dt)
-	elapsed = elapsed + dt
-	-- Refit before the next draw if the window, meters, focus or prompts changed.
-	local frame = WC.Companion.built()
-	local panel = WC.Panel and WC.Panel.Frame and WC.Panel.Frame()
-	local tab = frame and WC.PanelShown(frame) and frame.currentTab or 0
-	local keys = ""
-	if tab ~= 0 then
-		local said = { (panel and panel:IsShown() and WC.IsFocused(panel)) and "P" or "W",
-			frame:GetWidth(), frame.usageMeters and frame.usageMeters:GetWidth() or 0 }
-		for _, pr in ipairs(WC.Window.KeyPrompts(frame)) do said[#said + 1] = pr[1] .. pr[2] end
-		keys = table.concat(said, "|")
-	end
-	if elapsed < 0.2 and tab == lastTab and keys == lastKeys then return end
-	lastTab, lastKeys = tab, keys
-	elapsed = 0
-	legendTimed()
-end)
-legendUpdate = function()
-	local window = WC.Companion.built()
-	if not window then return end
-	local panel = WC.Panel and WC.Panel.Frame and WC.Panel.Frame()
-	local mouse = WC.Mouse()
-	local panelFocused = not mouse and panel ~= nil and panel:IsShown() and WC.IsFocused(panel)
-	local anyTab = mouse and window:IsShown() or WC.IsFocused(window) or panelFocused
-	local menuOpen = WC.ConvMenu and WC.ConvMenu.Open()
-	if menuOpen and not anyTab then
-		WC.ConvMenu.Close()
-		menuOpen = false
-	end
+local legendTimed = WC.Perf.Wrap("Jobs keys", function(window, focused, menuOpen)
+	if menuOpen and not focused then WC.ConvMenu.Close() end
 	if not window.jobsLegend then
 		local foot = WC.ChildFrame("Frame", window, true)
 		foot:SetHeight(WC.Style.LEGEND.box)
@@ -551,19 +521,33 @@ legendUpdate = function()
 		WC.MarkIgnored(foot)
 		window.jobsLegend = { foot = foot, legend = WC.Style.Legend(foot, 0, 0) }
 	end
-	local parts = {}
-	if not mouse and anyTab and not menuOpen then
-		for _, prompt in ipairs(WC.Window.KeyPrompts(window)) do parts[#parts + 1] = prompt end
-		parts = inOrder(parts)
-	end
+	local parts = focused and not WC.Mouse() and not menuOpen and inOrder(WC.Window.KeyPrompts(window)) or {}
 	local legend = window.jobsLegend
 	local meters = window.usageMeters
 	local taken = meters and meters:IsShown() and (WC.Window.FOOT_PAD + meters:GetWidth() + 4) or WC.Style.HEAD_PAD + 6
 	local room = window:GetWidth() - 37 - taken
 	legend.foot:SetWidth(math.max(1, legend.legend:Set(parts, room)))
 	legend.foot:SetShown(#parts > 0)
-end
-WC.Module("JobsKeys"):On("COMBAT_CHANGED", function() lastKeys = nil end)
+end)
+
+-- Refit geometry and focus changes immediately. Sample dynamic prompts once per interval.
+keyOwner:SetScript("OnUpdate", function(_, dt)
+	local w = WC.Companion.built()
+	if not w or not WC.PanelShown(w) then return end
+	local p = WC.Panel and WC.Panel.Frame and WC.Panel.Frame()
+	local focus = WC.Mouse() and "mouse" or p and p:IsShown() and WC.IsFocused(p) and "panel" or WC.IsFocused(w) and "log"
+	local menu = WC.ConvMenu and WC.ConvMenu.Open()
+	local width = w:GetWidth()
+	local meters = w.usageMeters and w.usageMeters:IsShown() and w.usageMeters:GetWidth()
+	elapsed = elapsed + dt
+	if elapsed < 0.2 and lastTab == w.currentTab and lastWidth == width and lastMeters == meters
+		and lastFocus == focus and lastMenu == menu then return end
+	elapsed = 0
+	lastTab, lastWidth, lastMeters, lastFocus, lastMenu = w.currentTab, width, meters, focus, menu
+	legendTimed(w, focus, menu)
+end)
+keyOwner:SetScript("OnShow", function() elapsed = 0.2 end)
+WC.Module("JobsKeys"):On("COMBAT_CHANGED", function() elapsed = 0.2 end)
 
 -- The focused page sends its hold duration, then nil on release or interruption.
 WC.Module("LegendHold"):On("LEGEND_HOLD", function(seconds)

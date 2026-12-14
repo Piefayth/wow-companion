@@ -9,25 +9,10 @@
 -- What this file needs from Agent.lua comes
 -- through its named functions (WC.Companion.<verb>); what Agent.lua calls here is WC.Window.
 
--- What the window holds is kept across this file's second run (WC.Kept: the window is built once,
--- by Agent.lua at login, and its tabs, openers and fade outlive the file run again): the functions
--- below are the new code's, what they read is the window as built.
+-- The window and its registered tabs and openers survive dev-load.
 local K = WC.Kept("Window")
-K.stacked = K.stacked or {}
 K.added = K.added or {} -- { name, fill } from other addons, in the order they came, until it is built
 K.openers = K.openers or {}
-
--- The faded window (WindowKeys.lua fade) is one layer of stone: the stones stacked over the backing (WC.FadeStacked registers them), hidden while faded
-function WC.FadeStacked(tex)
-	K.stacked[#K.stacked + 1] = tex
-	tex:SetAlpha(K.flat and 0 or 1)
-	return tex
-end
-function WC.WindowFlat(on)
-	if on == (K.flat or false) then return end
-	K.flat = on
-	for _, tex in ipairs(K.stacked) do tex:SetAlpha(on and 0 or 1) end
-end
 
 local effectiveModules = WC.Companion.modules
 local function newTranscript(...) return WC.Transcript.newTranscript(...) end
@@ -838,7 +823,6 @@ local function buildTabs(frame, messages)
 	-- so lying under the window hides none of it.
 	local names, tabCombat = {}, {}
 	local DIM_TAB = WC.Style.DIM_ALPHA or 0.45
-	function frame.TabCombat(id) return tabCombat[id] == true end
 	function frame.TabAvailable(id) return not WC.InCombat() or tabCombat[id] == true end
 	function frame.NextAvailableTab(from, dir)
 		local n = #names
@@ -1428,6 +1412,10 @@ local function buildLog()
 	applySize(WowCompanionAgentDB.windowSize or 2)
 
 	buildTabs(frame, messages)
+	if WCJobsKeys then
+		WCJobsKeys:SetParent(frame)
+		WC.MarkIgnored(WCJobsKeys)
+	end
 	WC.Window.FightReady(frame)
 	if WC.Panel and WC.Panel.Prepare then WC.Panel.Prepare(frame) end
 	return frame

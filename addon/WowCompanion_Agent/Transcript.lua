@@ -4,6 +4,7 @@
 -- What this needs from Agent.lua comes
 -- through its named functions (WC.Companion.<verb>); what Agent.lua calls here is WC.Transcript.
 
+local K = WC.Kept("Agent/Transcript")
 local LOG_KEEP = WC.Companion.LOG_KEEP
 
 -- The transcript, laid out like a document rather than a chat log: each turn
@@ -31,7 +32,8 @@ local PAD_X, PAD_TOP = WC.Style.HEAD_PAD, 8
 -- size; its heads ("You 21:10") and notes at the window's Small; a reply's own headings at Title
 -- and Body in gold. Fonts of ours copied from the game's, so each keeps its colour and shadow.
 local function chatFont(name, from, size)
-	local f = CreateFont(name)
+	local f = K[name] or CreateFont(name)
+	K[name] = f
 	f:CopyFontObject(from)
 	local face, _, flags = f:GetFont()
 	f:SetFont(face, size, flags)
@@ -52,7 +54,7 @@ local function ownBand(band, owner)
 	WC.Style.Stone(band, WC.Style.STONE[owner] and owner or "claude")
 end
 local function turnBand(content, owner)
-	local band = WC.FadeStacked(content:CreateTexture(nil, "BACKGROUND", nil, -1))
+	local band = content:CreateTexture(nil, "BACKGROUND", nil, -1)
 	ownBand(band, owner)
 	return band, WC.ScrollBar.Divider(content)
 end
@@ -79,7 +81,7 @@ local function fontString(t, font, parent)
 	return fs
 end
 local function turnParts(t, owner)
-	local band = take(t.pool.turn, function() return WC.FadeStacked(t.content:CreateTexture(nil, "BACKGROUND", nil, -1)) end)
+	local band = take(t.pool.turn, function() return t.content:CreateTexture(nil, "BACKGROUND", nil, -1) end)
 	ownBand(band, owner)
 	return band, take(t.pool.divider, function() return WC.ScrollBar.Divider(t.content) end)
 end
@@ -352,13 +354,7 @@ end
 
 -- A small read-only box for copying a message to the OS clipboard (WoW Lua has
 -- no clipboard API): pre-selected so Ctrl+C copies and closes it, Esc closes.
-local copyFrame, copyBox, copyText
-local function hideCopy()
-	if copyBox then copyBox:ClearFocus() end
-	if copyFrame then copyFrame:Hide() end
-end
-local function makeCopyFrame()
-	if copyFrame then return end
+if not K.copyFrame then
 	local f = CreateFrame("Frame", "WowCompanionCopyFrame", UIParent, "BackdropTemplate")
 	f:SetSize(460, 260)
 	f:SetFrameStrata("FULLSCREEN_DIALOG")
@@ -379,7 +375,7 @@ local function makeCopyFrame()
 	title:SetText("Copy message  |cff888888(Ctrl+C to copy, Esc to close)|r")
 	local closeBtn = CreateFrame("Button", nil, f, "UIPanelCloseButton")
 	closeBtn:SetPoint("TOPRIGHT", -4, -4)
-	closeBtn:SetScript("OnClick", hideCopy)
+	K.closeBtn = closeBtn
 	local sf = CreateFrame("ScrollFrame", nil, f, "UIPanelScrollFrameTemplate")
 	sf:SetPoint("TOPLEFT", 14, -34)
 	sf:SetPoint("BOTTOMRIGHT", -32, 14)
@@ -388,29 +384,33 @@ local function makeCopyFrame()
 	eb:SetAutoFocus(false)
 	eb:SetFontObject(BODY_FONT)
 	eb:SetWidth(408)
-	eb:SetScript("OnEscapePressed", hideCopy)
-	eb:SetScript("OnTextChanged", function(self, userInput)
-		if userInput and copyText then
-			self:SetText(copyText)
-			self:HighlightText()
-		end
-	end)
-	eb:SetScript("OnKeyDown", function(_, key)
-		if IsControlKeyDown() and (key == "C" or key == "X") then
-			C_Timer.After(0, hideCopy)
-		end
-	end)
 	sf:SetScrollChild(eb)
-	copyFrame, copyBox = f, eb
+	K.copyFrame, K.copyBox = f, eb
 end
-makeCopyFrame()
+local copyFrame, copyBox = K.copyFrame, K.copyBox
+local function hideCopy()
+	K.copyText = nil
+	copyBox:ClearFocus()
+	copyFrame:Hide()
+end
+K.closeBtn:SetScript("OnClick", hideCopy)
+copyBox:SetScript("OnEscapePressed", hideCopy)
+copyBox:SetScript("OnTextChanged", function(self, userInput)
+	if userInput and K.copyText then
+		self:SetText(K.copyText)
+		self:HighlightText()
+	end
+end)
+copyBox:SetScript("OnKeyDown", function(_, key)
+	if IsControlKeyDown() and (key == "C" or key == "X") then C_Timer.After(0, hideCopy) end
+end)
 
 local function showCopy(text)
 	if not text or text == "" or WC.InCombat() then return end
-	copyText = text
+	K.copyText = text
 	local win = WC.Companion and WC.Companion.built and WC.Companion.built()
 	if win then
-		WC.KeptHook(WC.Kept("Agent/Transcript"), "copyWinHide", win, "OnHide", hideCopy)
+		WC.KeptHook(K, "copyWinHide", win, "OnHide", hideCopy)
 	end
 	copyFrame:ClearAllPoints()
 	if win and win:IsShown() then
@@ -516,8 +516,8 @@ local function newTranscript(parent)
 	t.shade:SetAlpha(0.7)
 	t.shade:Hide()
 	t.motion = WC.Motion.Group(content, { onCommit = function() t:Paint() end })
-	local travel = { mode="ease", curve="carry", duration=.18 }
-	local fold = { mode="ease", curve="smooth", duration=.32 }
+	local travel = { curve="carry", duration=.18 }
+	local fold = { curve="smooth", duration=.32 }
 	t.base, t.suffix = t.motion:Track(travel), t.motion:Track(travel)
 	t.headline, t.speech = t.motion:Track(travel), t.motion:Track(travel)
 	t.depth, t.history = t.motion:Track(fold), t.motion:Track(travel)

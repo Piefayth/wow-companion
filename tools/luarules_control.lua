@@ -1,4 +1,4 @@
--- every line below breaks one rule tools/luarules.py knows; each must be reported
+-- Only the marked addon diagnostics should be reported.
 local f = CreateFrame("Frame", "WCControl", UIParent)
 ChatFrame_OpenChat("")                                   -- open-blizzard
 ChatFrame1EditBox.chatType = "PARTY"                     -- blizzard-write
@@ -33,4 +33,17 @@ local name = C_Item.GetItemNameByID(25)                 -- game-read
 local hidden = issecretvalue                             -- game-read
 local _, class = UnitClass("player")                     -- game-read
 C_Timer.After(1, fine)                                   -- a timer reads nothing: not reported
-CloseAllBags() -- rules: ok (the control's accepted line: not reported)
+CloseAllBags() -- rules: ok this line only
+EditMacro(1) -- macro-edit
+CloseAllBags() -- rules: ok(open-blizzard) this rule only
+CloseAllBags(); EditMacro(1) -- rules: ok(open-blizzard) -- macro-edit
+local quoted = "\"-- rules: ok"; EditMacro(1) -- macro-edit
+local single = '-- rules: ok(macro-edit)'; EditMacro(1) -- macro-edit
+local multi = [==[
+-- rules: ok
+]==]; EditMacro(1) -- macro-edit
+local long = [[-- rules: ok]]; EditMacro(1) -- macro-edit
+EditMacro(1) --[=[-- rules: ok]=] -- macro-edit
+EditMacro(1) -- rules: okay -- macro-edit
+EditMacro(1) -- rules: ok(macro-edit) only this occurrence
+EditMacro(1) -- macro-edit

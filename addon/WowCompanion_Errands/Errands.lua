@@ -487,8 +487,8 @@ local function measure(full)
 			if not m.p or m.p.stop ~= p.stop then m = {} end
 			m.p = p
 			measured[e.id] = m
-			local c, a, b = nav.world(p.map, p.x, p.y)
-			m.yards = c and WC.YardsBetween(hc, ha, hb, c, a, b) or nil
+			m.continent, m.north, m.west = nav.world(p.map, p.x, p.y)
+			m.yards = WC.YardsBetween(hc, ha, hb, m.continent, m.north, m.west)
 			if full then
 				-- Polestar plans the trip in the background and answers "busy" until
 				-- it has: ask again in 3 s while there is no answer, every 20 s after
