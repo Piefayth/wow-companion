@@ -425,7 +425,6 @@ function WC.PaintListRow(row, it, opts)
 	row:SetIcon(it.icon, it.atlas and true or nil, it.iconSize, it.tint)
 	if row.icon then row.icon:SetAlpha(it.iconAlpha or 1) end
 	row:SetRight(it.right)
-	row:SetLeadAction(it.leadAction)
 	row:SetSpine(it.spine)
 	row:SetState(it.state)
 	row:SetChevron(it.kind == "door" and not it.slab)

@@ -65,7 +65,7 @@ assert(FOCUSED_FRAME==modal and not P.Frame():IsShown() and P.HistoryCount()==1)
 WC.ConvMenu.Open=function() return false end
 FOCUS_LOG()
 assert(P.Frame():IsShown() and FOCUSED_FRAME==WINDOW and P.Title()=="Second")
-assert(K.ui.status:GetText() == "LIVE" and K.built.lines[1].text=="A summary")
+assert(K.ui.header.state:GetText() == "Live" and K.built.lines[1].text=="A summary")
 -- Live streamed panels are first-class persisted panels with interactive rows immediately.
 local interactive = 0
 for _,row in ipairs(K.built.laid) do
@@ -77,7 +77,7 @@ offset=37
 show("Third")
 assert(offset==37 and FOCUSED_FRAME==WINDOW and P.Title()=="Third" and calls==LAYOUT_CALLS)
 assert(P.HistoryCount()==1 and WowCompanionAgentDB.panels[""].open)
-local content, title = K.ui.content, K.ui.title
+local content, title = K.ui.content, K.ui.header.trail.buttons[1].text
 local inset = K.ui.inset
 local function clip(self, on) self.clipping = on end
 content.SetClipsChildren, inset.SetClipsChildren = clip, clip
@@ -130,7 +130,7 @@ local counts={}
 for n=1,8 do counts[n]={kind="facts",rows={{kind="count",label="Found",n=n}}} end
 WC.Link.Run({kind="panel",title="Committed",sections=counts})
 assert(P.HistoryCount()==1 and P.Title()=="Committed" and not P.IsLive())
-assert(FOCUSED_FRAME==focus and P.Frame():IsShown() and offset==35 and K.ui.status:GetText() ~= "LIVE")
+assert(FOCUSED_FRAME==focus and P.Frame():IsShown() and offset==35 and K.ui.header.state:GetText() ~= "Live")
 local function switch(slot)
     local previous=VIEW_SLOT
     VIEW_SLOT=slot
@@ -442,16 +442,16 @@ assert(WC.Panel.Title() == "Rugged Leather", "resolved title should be Rugged Le
 
 local K = WC.Kept("Agent/Panel")
 do
-	local status, focus, depth = K.ui.status:GetText(), FOCUSED_FRAME, K.nav:Depth()
+	local status, focus, depth = K.ui.header.state:GetText(), FOCUSED_FRAME, K.nav:Depth()
 	local history, calls = WC.Panel.HistoryCount(), LAYOUT_CALLS
 	local slot = WowCompanion_ViewSlot()
 	WC.Panel.SetRunCaption(slot, "Reading |Htest")
-	assert(K.ui.run:GetText()=="Reading ||Htest")
+	assert(K.ui.header.age:GetText()=="Reading ||Htest")
 	WC.Panel.SetRunCaption("wrong", "wrong")
-	assert(K.ui.run:GetText()=="Reading ||Htest" and K.ui.status:GetText()==status)
+	assert(K.ui.header.age:GetText()=="Reading ||Htest" and K.ui.header.state:GetText()==status)
 	assert(K.nav:Depth()==depth and WC.Panel.HistoryCount()==history and FOCUSED_FRAME==focus and LAYOUT_CALLS==calls)
 	WC.Panel.SetRunCaption(slot, nil)
-	assert(K.ui.run:GetText()=="")
+	assert(K.ui.header.age:GetText()=="")
 end
 WC.Link.Run({ kind = "panel", issues = { "steps[1].panel.sections[2].kind: required" } })
 assert(WC.Panel.Title() == "Rugged Leather" and LAST_RECORD[2]:find("sections[2]", 1, true))
@@ -533,7 +533,7 @@ do
 	assert(h.carried.count == 12 and not h.equipped.complete and not h.bags.count)
 	GetInventoryItemID = read
 end
-assert(not K.ui.subHead:IsShown(), "sub-trail stays hidden at panel root")
+assert(not K.ui.header.back:IsShown(), "back arrow stays hidden at panel root")
 for _, row in ipairs(K.list.rows or {}) do
 	assert(not row.chosen, "one cursor rule: no panel row lit while Chat holds focus")
 end
@@ -569,7 +569,7 @@ assert(pin.map == 1451 and pin.x == 53.3 and pin.y == 31.3)
 -- Follow link: item:8170 -> npc:11735 (depth 2)
 pad.crossDown()
 assert(K.nav:Depth() == 2 and K.built.title == "Stonelash Scorpid" and K.built.address == "npc:11735")
-assert(K.ui.subHead:IsShown(), "breadcrumb trail shows inside panel at depth > 1 in controller mode too")
+assert(K.ui.header.back:IsShown(), "breadcrumb back arrow shows inside panel header at depth > 1 in controller mode too")
 assert(K.ui.mapView.frame:IsShown(), "creature page should show its map")
 
 -- Follow link onward: npc:11735 -> zone:1451 (depth 3) with per-level view chips!
@@ -974,6 +974,7 @@ WC.Link.Run({ kind = "panel", sections = {
 		{ kind = "thing", to = "item:8170" }, { kind = "thing", to = "npc:9019" },
 		{ kind = "none", label = "Recorded kills", metric = "kills", of = "npc:9019" },
 		{ kind = "none", label = "Recorded place", metric = "place", of = "npc:9019" },
+		{ kind = "none", label = "Recorded drops", of = "npc:9019" },
 	} },
 } })
 FOCUS_PANEL()
@@ -982,7 +983,7 @@ do
 	assert(#list.runs == 1, "one section, one box, got " .. #list.runs .. " grid " .. tostring(list.tops[2].cols) .. " label " .. tostring(list.painted[2].entry.label and list.painted[2].entry.label.text))
 	for _, l in ipairs(list.pool) do assert(not l:IsShown(), "no label line in it") end
 	local boss = list.painted[2]
-	assert(boss.entry.dest.to == "npc:9019" and (list.tops[2].cols or boss.detail:GetText() == "None known: recorded kills, recorded place"),
+	assert(boss.entry.dest.to == "npc:9019" and boss.detail:GetText() == "None known: recorded kills, recorded place, recorded drops",
 		"nothing known said once, got " .. tostring(boss.detail:GetText()))
 end
 
@@ -1290,12 +1291,12 @@ do
 		assert(row and row.entry.dest.to == shPage.items[i].dest.to)
 		return row.points[1][5]
 	end
-	local y1, y2, titleW = doorY(1), doorY(2), ui.title:GetWidth()
-	assert(K.built.waiting and ui.status:GetText() == "WAITING")
+	local y1, y2, titleW = doorY(1), doorY(2), ui.header.trail.buttons[1].text:GetWidth()
+	assert(K.built.waiting and ui.header.state:GetText() == "Waiting")
 	items["item:252536"] = ready
 	WINDOW.placeRoom()
-	assert(not K.built.waiting and ui.status:GetText() ~= "WAITING")
-	assert(#tipsOf(K.built)[1].tips[2] > 1 and #tipsOf(K.built)[1].deltas > 0 and ui.title:GetWidth() == titleW)
+	assert(not K.built.waiting and ui.header.state:GetText() ~= "Waiting")
+	assert(#tipsOf(K.built)[1].tips[2] > 1 and #tipsOf(K.built)[1].deltas > 0 and ui.header.trail.buttons[1].text:GetWidth() == titleW)
 	assert(doorY(1) == y1 and doorY(2) == y2, "item data moved an inspect door")
 	equippedLinks[3] = nil
 	-- an item the game cannot send (or left unanswered) ends, never pending for good
@@ -2462,7 +2463,7 @@ def test_panel_v2():
     local sDone = byKey["p_main/step:st_done"]
     assert(sDone and sDone.done == true and sDone.icon == "common-icon-checkmark" and sDone.state.words == "Done" and sDone.state.tone == "sage" and sDone.state.count == "10/10")
     local sRun = byKey["p_main/step:st_run"]
-    assert(sRun and sRun.kind == "door" and sRun.dest.place.subId == "st_run" and sRun.state.words == "Active" and sRun.state.tone == "active" and sRun.state.active == true and sRun.mark == nil and sRun.state.count == "4/10")
+    assert(sRun and sRun.kind == "door" and sRun.dest.place.subId == "st_run" and sRun.state.words == "Active" and sRun.state.tone == "active" and sRun.mark == nil and sRun.state.count == "4/10")
     assert(sRun.state.body == "Visit the forge in Ironforge.\n\nKeep spare coal handy.", "plan step body lives inside the row, never breaking the container")
     local sBlk = byKey["p_main/step:st_blk"]
     assert(sBlk and sBlk.state.tone == "amber" and sBlk.state.words == "Blocked" and sBlk.state.body == "Need bars")
@@ -2798,8 +2799,8 @@ def test_aesthetic_and_scroll():
     assert(S.FONT.title == "WowCompanionFontTitle" and S.FONT.row == "WowCompanionFontRow"
         and S.FONT.caption == "WowCompanionFontCaption" and S.FONT.caps == "WowCompanionFontCaps",
         "existing Style.FONT faces must remain untouched")
-    assert(S.FONT.body == "WowCompanionFontBody" and S.FONT.bodySmall == "WowCompanionFontBodySmall",
-        "reading body fonts must be defined")
+    assert(S.FONT.body == nil and S.FONT.bodySmall == nil,
+        "only the three TV Style.FONT sizes (20/16/13) must exist")
     assert(S.BRASS and S.SAGE and S.SAGE_TEXT and S.AMBER_TEXT, "calm semantic palette constants must exist")
     assert(S.Rich("Brew **four** in `Alchemy` now.") == "Brew |cffffdfa2four|r in |cff9ad5ffAlchemy|r now.",
         "Style.Rich must format **bold** and `code`")
@@ -2857,26 +2858,25 @@ def test_aesthetic_and_scroll():
     assert(P.Frame():IsShown())
 
     -- Verify Forged Crown with Sculpted View Switcher (76px height, 29px shelf)
-    assert(K.ui.crown:GetHeight() == 76, "crown with view shelf must be 76px tall, got " .. tostring(K.ui.crown:GetHeight()))
+    assert(K.ui.head:GetHeight() == 72, "header with 1-line views must be 72u tall (8+28+4+24+8), got " .. tostring(K.ui.head:GetHeight()))
     local sw = K.ui.chips
-    assert(sw:GetHeight() == 29, "sculpted view switcher shelf must be 29px tall")
-    assert(sw.buttons and #sw.buttons == 2, "sculpted view switcher must create 2 buttons")
-    assert(sw.buttons[1].active and sw.buttons[1].tile:IsShown() and not sw.buttons[2].active and not sw.buttons[2].tile:IsShown(),
-        "only active view shows sculpted bronze tile")
+    assert(sw:GetHeight() == S.CHIP_H, "plain view words must be CHIP_H tall")
+    assert(sw.buttons and #sw.buttons == 2, "view words must create 2 buttons")
+    assert(sw.buttons[1].active and not sw.buttons[2].active, "only active view is marked active")
     local swTexts = {}
     sw:EachText(function(fs) swTexts[#swTexts + 1] = fs:GetText() end)
-    assert(#swTexts == 2 and swTexts[1] == "Overview" and swTexts[2] == "Spine Route", "EachText visits switcher labels")
+    assert(#swTexts == 2 and swTexts[1] == "Overview" and swTexts[2] == "Spine Route", "EachText visits view word labels")
 
-    -- Verify Lead uses Style.FONT.body (14pt FRIZQT__) + Style.Rich
+    -- Verify Lead uses Style.FONT.row (16pt FRIZQT__) + Style.Rich (strictly 20/16/13 scale)
     local leadTexts = {}
     K.ui.lineBlocks["_lead"]:EachText(function(fs)
         if fs:IsShown() then leadTexts[#leadTexts + 1] = fs end
     end)
-    assert(#leadTexts == 1 and leadTexts[1].font == S.FONT.body and leadTexts[1]:GetText():find("|cffffdfa2four more|r", 1, true),
-        "lead must render in Style.FONT.body with Style.Rich")
+    assert(#leadTexts == 1 and leadTexts[1].font == S.FONT.row and leadTexts[1]:GetText():find("|cffffdfa2four more|r", 1, true),
+        "lead must render in Style.FONT.row with Style.Rich")
 
-    -- Verify Lead Verdict (16pt gold title, 10pt bronze meta, 14pt paper body inside shared Style.Stage)
-    assert(K.ui.stages and K.ui.stages[1] and K.ui.stages[1]:IsShown(), "lead text section must sit inside a Style.Stage")
+    -- Verify Lead Verdict (row-face gold title, caption meta, row-face NAME_LIT body inside LeadBand)
+    assert(K.ui.leadBands and K.ui.leadBands[1] and K.ui.leadBands[1]:IsShown(), "lead text section must sit inside a LeadBand")
     local verdictTexts = {}
     K.ui.lineBlocks["t_lead"]:EachText(function(fs)
         if fs:IsShown() then verdictTexts[#verdictTexts + 1] = fs:GetText() end
@@ -2886,7 +2886,7 @@ def test_aesthetic_and_scroll():
         and verdictJoined:find("|cffffdfa2eight|r", 1, true) and verdictJoined:find("|cff9ad5ffAlchemy|r", 1, true),
         "lead verdict must render heading, meta, and rich paragraphs via EachText: " .. verdictJoined)
 
-    -- Verify Open text section renders unboxed 13pt FRIZQT__ with Style.Rich
+    -- Verify Open text section renders in Style.FONT.row with Style.Rich
     local openTexts = {}
     K.ui.lineBlocks["t_open"]:EachText(function(fs)
         if fs:IsShown() then openTexts[#openTexts + 1] = fs end
@@ -2894,13 +2894,13 @@ def test_aesthetic_and_scroll():
     local foundOpenBody = false
     for _, fs in ipairs(openTexts) do
         if fs:GetText():find("|cffffdfa2two spares|r", 1, true) then
-            assert(fs.font == S.PanelFont(13), "open prose must use 13pt panel FRIZQT__ font")
+            assert(fs.font == S.FONT.row, "open prose must use Style.FONT.row")
             foundOpenBody = true
         end
     end
     assert(foundOpenBody, "open text section must render rich body paragraph")
 
-    -- Verify Borderless Ratio Meter & Quiet Panel Facts (12pt label, 13pt toned value)
+    -- Verify Ratio Meter (Style.Progress + title/caption ratio) & Open Panel Facts (Style.FONT.row)
     local stockTexts = {}
     K.ui.lineBlocks["f_stock"]:EachText(function(fs)
         if fs:IsShown() then stockTexts[#stockTexts + 1] = fs end
@@ -2911,22 +2911,20 @@ def test_aesthetic_and_scroll():
         if tx:find("|cffffdfa2four|r", 1, true) then foundMeterNote = true end
         if tx == "Ready" then foundMeterStatus = true end
         if tx == "Healers" then
-            assert(fs.font == S.PanelFont(12), "plain fact label must use 12pt panel FRIZQT__ font")
+            assert(fs.font == S.FONT.row, "panel fact label must use Style.FONT.row")
             foundQuietLabel = true
         end
         if tx == "Mira, Tovan" then
-            assert(fs.font == S.PanelFont(13), "plain fact value must use 13pt panel FRIZQT__ font")
+            assert(fs.font == S.FONT.row, "panel fact value must use Style.FONT.row")
             foundTonedVal = true
         end
     end
     assert(foundMeterNote and foundMeterStatus and foundQuietLabel and foundTonedVal,
         "ratio meter note/status and panel facts must all render and be covered by EachText")
 
-    -- Verify Open Plan Ledger: NO Style.Container cages, in-row body, status override, active wash + 2px rail
-    assert(K.ui.list.open == true, "panel list must use open ruled mode")
-    for _, bx in ipairs(K.ui.list.boxes or {}) do
-        assert(not bx.stone:IsShown(), "open panel list must never draw Style.Container cages")
-    end
+    -- Verify Ordinary Plan Ledger uses standard Style.List + Style.Container + Style.StateRow (no Astra open mode / activeWash)
+    assert(K.ui.list.boxes and K.ui.list.boxes[1] and K.ui.list.boxes[1].stone:IsShown(),
+        "ordinary plan ledger rows must sit in standard Style.Container")
     local pRows = {}
     for _, row in pairs(K.ui.list.painted) do
         if row.entry and row.entry.key then pRows[row.entry.key] = row end
@@ -2934,27 +2932,27 @@ def test_aesthetic_and_scroll():
     local r1, r2, r3, r4 = pRows["p_work/step:st1"], pRows["p_work/step:st2"], pRows["p_work/step:st3"], pRows["p_work/step:st4"]
     assert(r1 and r2 and r3 and r4, "all 4 plan rows must be painted")
     assert(r1.body and r1.body:IsShown() and r1.body:GetText():find("|cffffdfa2Mira|r", 1, true), "step 1 rich body inside row")
-    assert(not r2.activeWash:IsShown() and not r2.mark:IsShown() and r2.stateWords:GetText() == "Active" and r2.count:GetText() == "8/12",
-        "running step must use Style.Lamp alone (no competing wash or left rail) while showing Active status and progress")
+    assert(not r2.activeWash and not r2.mark:IsShown() and r2.stateWords:GetText() == "Active" and r2.count:GetText() == "8/12",
+        "running step must use Style.Lamp alone (no activeWash or left rail) while showing Active status and progress")
     assert(r3.stateWords:GetText() == "Next" and r3.count:GetText() == "19:40", "status override and time must display")
     assert(r4.stateWords:GetText() == "Waiting" and r4.body:GetText() == "Wait for trade window.", "blocked step status override + note")
 
-    -- Verify Aside Horizontal Timeline renders stops, times, labels, covered by EachText
+    -- Verify Aside Vertical Milestone Timeline renders stops, times, labels in natural case, covered by EachText
     local tlTexts = {}
     K.ui.lineBlocks["tl_night"]:EachText(function(fs)
         if fs:IsShown() then tlTexts[#tlTexts + 1] = fs:GetText() end
     end)
     local tlJoined = table.concat(tlTexts, " | ")
-    assert(tlJoined:find("TONIGHT", 1, true) and tlJoined:find("Raid 20:00", 1, true)
+    assert(tlJoined:find("Tonight", 1, true) and tlJoined:find("Raid 20:00", 1, true)
         and tlJoined:find("19:20", 1, true) and tlJoined:find("Brew", 1, true) and tlJoined:find("Stone", 1, true),
-        "horizontal timeline must render heading, meta, times, and labels: " .. tlJoined)
+        "vertical timeline must render heading, meta, times, and labels: " .. tlJoined)
 
     -- Switch to Spine Route view (mouse click on button 2) and verify vertical spine + drill-in!
     MOUSE = true
     sw.buttons[2]:GetScript("OnClick")(sw.buttons[2])
     MOUSE = false
-    assert(K.built.viewKey == 2 and sw.buttons[2].active and sw.buttons[2].tile:IsShown() and not sw.buttons[1].active,
-        "clicking view switcher button must switch active view and sculpted tile")
+    assert(K.built.viewKey == 2 and sw.buttons[2].active and not sw.buttons[1].active,
+        "clicking view word must switch active view")
     assert(#K.ui.list.runs == 0, "vertical spine plan must render unboxed (zero Style.Container runs)")
     local spRows = {}
     for _, row in pairs(K.ui.list.painted) do
@@ -2962,8 +2960,8 @@ def test_aesthetic_and_scroll():
     end
     assert(spRows["p_spine/step:sp1"].spineArt and not spRows["p_spine/step:sp1"].spineArt.topWire:IsShown()
         and spRows["p_spine/step:sp1"].spineArt.botWire:IsShown(), "first spine node connects downward only")
-    assert(spRows["p_spine/step:sp2"].spineArt.topWire:IsShown() and spRows["p_spine/step:sp2"].spineArt.botWire:IsShown()
-        and not spRows["p_spine/step:sp2"].spineArt.halo:IsShown(), "active middle spine node connects both wires with clean ring (no fuzzy halo)")
+    assert(spRows["p_spine/step:sp2"].spineArt.topWire:IsShown() and spRows["p_spine/step:sp2"].spineArt.botWire:IsShown(),
+        "active middle spine node connects both wires")
     assert(spRows["p_spine/step:sp3"].spineArt.topWire:IsShown() and not spRows["p_spine/step:sp3"].spineArt.botWire:IsShown(),
         "last spine node connects upward only")
     -- Drill into spine step sp2 (page) and sp3 (item:8170) in controller mode!
@@ -3141,12 +3139,12 @@ def test_aesthetic_and_scroll():
     local pSpine = paintedBodies()
     assert(pSpine["sp/step:s1"] and pSpine["sp/step:s1"].body == "SPINE_GHOST_ALPHA",
         "Spine view must render its own body, got " .. tostring(pSpine["sp/step:s1"] and pSpine["sp/step:s1"].body))
-    -- Switch to Ledger view via ViewSwitcher click (same frame, no LIVE_TICK)
+    -- Switch to Ledger view via ViewWords click (same frame, no LIVE_TICK)
     local ledgerBtn
     for _, b in ipairs(K.ui.chips.buttons or {}) do
         if b:IsShown() and b.key == 2 then ledgerBtn = b end
     end
-    assert(ledgerBtn ~= nil, "ViewSwitcher must expose ledger tab button")
+    assert(ledgerBtn ~= nil, "ViewWords must expose ledger view button")
     ledgerBtn:GetScript("OnClick")(ledgerBtn)
     local pLedger = paintedBodies()
     assert(pLedger["lg/step:l1"] and pLedger["lg/step:l1"].body == "LEDGER_REAL_ALPHA",
@@ -3156,9 +3154,9 @@ def test_aesthetic_and_scroll():
     assert(pLedger["lg/step:l1"].iconSize == 24 and pLedger["lg/step:l2"].iconSize == 24,
         "Ledger rows must use 24px hairline icons, got " .. tostring(pLedger["lg/step:l1"].iconSize))
 
-    -- 8. Astra Forged Crown, Status Pill states, Shared Adjacent Lead Stages, Lead Action Banner & Zero Overhang
+    -- 8. Native Panel Header, State Words, Shared Lead Bands (with Medium Vines), Full-Bleed Lead Door Row & Zero Overhang
     WowCompanionAgentDB.panels[""] = { open = false, active = nil, view = nil, history = {} }
-    -- Static single panel: crown 42px, NO status badge shown!
+    -- Static single panel: header 44u (8+28+8), NO state text shown!
     P.Open({
         title = "Static Single",
         sections = {
@@ -3172,85 +3170,83 @@ def test_aesthetic_and_scroll():
             { id = "t_aside", kind = "text", weight = "aside", label = "Footnote", body = "Quiet aside note." },
         },
     })
-    assert(K.ui.crown:GetHeight() == 42, "crown without views must be 42px")
-    assert(not K.ui.statusPill:IsShown(), "static single panel must hide status pill")
-    -- Two adjacent leads share ONE Style.Stage with 1 internal divider!
-    local shownStages = 0
-    for _, stg in ipairs(K.ui.stages or {}) do if stg:IsShown() then shownStages = shownStages + 1 end end
-    assert(shownStages == 1, "2 adjacent leads must share 1 Style.Stage, got " .. tostring(shownStages))
-    assert(K.ui.stages[1].dividers[1] and K.ui.stages[1].dividers[1]:IsShown(), "shared stage must draw divider between adjacent members")
-    -- Inserting an open/aside section between two leads splits into TWO stages; an empty lead takes no space.
+    assert(K.ui.head:GetHeight() == 44, "header without views must be 44u (8+28+8), got " .. tostring(K.ui.head:GetHeight()))
+    assert((K.ui.header.state:GetText() or "") == "", "static single panel must show empty state")
+    -- Two adjacent leads share ONE LeadBand with 1 internal hairline divider and share header rule at top!
+    local shownBands = 0
+    for _, b in ipairs(K.ui.leadBands or {}) do if b:IsShown() then shownBands = shownBands + 1 end end
+    assert(shownBands == 1, "2 adjacent leads must share 1 LeadBand, got " .. tostring(shownBands))
+    assert(not K.ui.leadBands[1].topVine:IsShown() and K.ui.leadBands[1].botVine:IsShown(),
+        "opening LeadBand must share header closing medium vine as its top rule")
+    assert(K.ui.leadBands[1].dividers[1] and K.ui.leadBands[1].dividers[1]:IsShown(),
+        "shared LeadBand must draw quiet bronze hairline between adjacent members")
+    -- Inserting an open/aside section between two leads splits into TWO LeadBands; an empty lead takes no space.
     P.ApplyStream("", {
         title = "Split & Views",
         views = {
             { id = "v1", label = "Ledger", sections = {
-                { id = "l1", kind = "text", weight = "lead", label = "Lead One", meta = "Call", body = "First stage." },
+                { id = "l1", kind = "text", weight = "lead", label = "Lead One", meta = "Call", body = "First band." },
                 { id = "empty_lead", kind = "text", weight = "lead", body = "" },
                 { id = "mid", kind = "text", body = "Open divider section." },
-                { id = "cta", kind = "actions", weight = "lead", label = "Take four stacks of 10", buttons = {
+                { id = "cta", kind = "actions", weight = "lead", buttons = {
                     { label = "View listings", to = "counter:buy:8170", detail = "7g 20s total, 80s under budget." },
                 } },
             } },
             { id = "v2", label = "Trace", sections = {
                 { id = "empty_only", kind = "text", weight = "lead", body = "" },
-                { id = "plain_v2", kind = "text", body = "No lead stages here." },
+                { id = "plain_v2", kind = "text", body = "No lead bands here." },
             } },
             { id = "v3", label = "Brief", sections = {
                 { id = "plain_v3", kind = "text", body = "Brief view." },
             } },
         },
     })
-    assert(K.ui.crown:GetHeight() == 76, "crown with 3 views must be 76px")
-    assert(K.ui.statusPill:IsShown() and K.ui.status:GetText() == "LIVE" and K.ui.statusView:GetText() == "1/3" and K.ui.statusDiv:IsShown(),
-        "live multi-view pill must show 1/3 | LIVE")
-    shownStages = 0
-    for _, stg in ipairs(K.ui.stages or {}) do if stg:IsShown() then shownStages = shownStages + 1 end end
-    assert(shownStages == 2, "intervening open section must split leads into 2 stages, got " .. tostring(shownStages))
-    -- Lead single-action banner hides mouse-style Style.Button in controller mode (uses Style.Lamp + chevron)
-    -- and shows Style.Button only in mouse mode, staying interactive in both modes!
+    assert(K.ui.head:GetHeight() == 72, "header with 3 views must be 72u")
+    assert(K.ui.header.state:GetText() == "Live", "live multi-view header must show Live")
+    shownBands = 0
+    for _, b in ipairs(K.ui.leadBands or {}) do if b:IsShown() then shownBands = shownBands + 1 end end
+    assert(shownBands == 2, "intervening open section must split leads into 2 LeadBands, got " .. tostring(shownBands))
+    assert(K.ui.leadBands[2].topVine:IsShown() and K.ui.leadBands[2].botVine:IsShown(),
+        "second LeadBand must draw both top and bottom medium vines")
+    -- Lead action row is a standard bare door row (full band width so Style.Lamp fits edge-to-edge,
+    -- chevron shown, NO invented leadBtn in either controller or mouse mode).
     local ctaRow
     for _, row in pairs(K.ui.list.painted) do
-        if row.entry and row.entry.leadAction then ctaRow = row end
+        if row.entry and row.entry.key == "cta/act:1:View listings" then ctaRow = row end
     end
-    assert(ctaRow and (not ctaRow.leadBtn or not ctaRow.leadBtn:IsShown()) and ctaRow.chevron:IsShown(),
-        "controller mode must NOT show mouse-style Style.Button on lead action row")
+    assert(ctaRow and not ctaRow.leadBtn and ctaRow.chevron:IsShown(),
+        "lead action row must be a native door row with chevron and no invented leadBtn")
+    assert(ctaRow.points[1][4] == 0, "lead row must span full band width from x=0 so Style.Lamp fits the band")
     FOCUS_PANEL()
-    assert(P.Chosen() and P.Chosen().key == "cta/act:1:View listings", "lead action banner must be a real controller stop")
+    assert(P.Chosen() and P.Chosen().key == "cta/act:1:View listings", "lead action door must be a real controller stop")
     assert(ctaRow.lamp:IsShown(), "focused controller lead action row must light with Style.Lamp")
-    MOUSE = true
-    P.Draw()
-    for _, row in pairs(K.ui.list.painted) do
-        if row.entry and row.entry.leadAction then ctaRow = row end
-    end
-    assert(ctaRow and ctaRow.leadBtn and ctaRow.leadBtn:IsShown() and ctaRow.leadBtn:GetText() == "View listings",
-        "mouse mode must render Style.Button on lead action row")
-    MOUSE = false
-    P.Draw()
-    FOCUS_PANEL()
     pad.crossDown()
-    assert(K.nav:Depth() == 2 and K.built.address == "counter:buy:8170" and K.ui.subHead:IsShown(),
-        "Cross on lead action banner must drill into counter:buy:8170 with breadcrumb crown")
+    assert(K.nav:Depth() == 2 and K.built.address == "counter:buy:8170" and K.ui.header.back:IsShown(),
+        "Cross on lead action door must drill into counter:buy:8170 with PageHeader back arrow")
     pad.circle()
     assert(K.nav:Depth() == 1 and P.Chosen() and P.Chosen().key == "cta/act:1:View listings",
-        "Back must restore depth 1 and cursor on lead action banner")
-    -- Switch to view 2 (empty lead only -> 0 stages, retired stages parked at 0,0 1x1!)
+        "Back must restore depth 1 and cursor on lead action door")
+    -- Switch to view 2 (empty lead only -> 0 bands, retired bands parked at 0,0 1x1!)
     pad.move(1, 0)
-    assert(K.built.viewKey == 2 and K.ui.statusView:GetText() == "2/3", "view fraction updates to 2/3")
-    shownStages = 0
-    for _, stg in ipairs(K.ui.stages or {}) do
-        if stg:IsShown() then shownStages = shownStages + 1
+    assert(K.built.viewKey == 2, "D-pad right switches to view 2")
+    shownBands = 0
+    for _, b in ipairs(K.ui.leadBands or {}) do
+        if b:IsShown() then shownBands = shownBands + 1
         else
-            assert(stg.stone:GetWidth() <= 1 and stg.stone:GetHeight() <= 1, "retired stage must park at 1x1 to avoid scroll overhang")
+            assert(b.ground:GetWidth() <= 1 and b.ground:GetHeight() <= 1, "retired LeadBand must park at 1x1 to avoid scroll overhang")
         end
     end
-    assert(shownStages == 0, "empty lead run must draw 0 stages")
-    -- HISTORY a/b badge when multiple records exist and current is non-live
+    assert(shownBands == 0, "empty lead run must draw 0 LeadBands")
+    -- History state ("Earlier" + "2 of 2") when multiple records exist and current is non-live
     P.Open({ title = "Final Record", sections = { { id = "fin", kind = "text", body = "Committed." } } })
-    assert(K.ui.statusPill:IsShown() and K.ui.status:GetText() == "HISTORY 2/2",
-        "multi-record static panel must show HISTORY a/b, got " .. tostring(K.ui.status:GetText()))
+    assert(K.ui.header.age:GetText() == "Earlier" and K.ui.header.state:GetText() == "2 of 2",
+        "multi-record static panel must show Earlier 2 of 2, got " .. tostring(K.ui.header.age:GetText()) .. " " .. tostring(K.ui.header.state:GetText()))
     -- Non-lead 1-button actions section keeps authored heading
     local actKeep = PB.Build({ sections = { { kind = "actions", label = "Quick Tools", buttons = { { label = "Ping", macro = "/ping" } } } } })
     assert(actKeep.items[1].label == "QUICK TOOLS", "authored heading kept on single-button actions section")
+    -- Rejected Astra helpers must stay deleted
+    assert(S.ViewSwitcher == nil and S.Stage == nil and S.PanelFont == nil and S.PANEL_INK == nil,
+        "deleted Astra panel helpers must not exist on WC.Style")
 
     P.Close()
     """)

@@ -15,8 +15,8 @@
 --     Chat focused: no row lamp lit in panel; Cross is free on Chat, Circle closes window,
 --       Hold Square and release to cancel, Triangle opens More, D-pad scrolls / changes conversation.
 --     Panel focused (WC.Nav): panel glows, Style.Lamp lights the one cursor row;
---       drilled-in sub-places show Style.Trail inside the panel well; Up/Down walks Style.List
---       (or scrolls); Left/Right steps views (Style.ViewSwitcher) at any stack depth; Cross is WC.RowCross;
+--       drilled-in sub-places show Style.Trail inside the panel header; Up/Down walks Style.List
+--       (or scrolls); Left/Right steps views (Style.ViewWords) at any stack depth; Cross is WC.RowCross;
 --       Circle pops one level (or closes the Companion window at root out of combat, keeping the
 --       panel open; L2 returns to Chat; More -> Close panel dismisses the panel); Square is Guide me;
 --       Triangle is More.
@@ -43,13 +43,16 @@ K.reload = K.reload or {}
 
 local CHART_LEAST = 110
 local LIVE_TICK = 0.5
-local PANEL_PAD = 16
-local STAGE_PAD = 14
-local SECTION_GAP = 18
-local STAGE_DIV_ABOVE = 11
-local STAGE_DIV_BELOW = 12
-local CROWN_H = 42
-local CROWN_SHELF_BASE = 47
+local PAD = S.PANEL_PAD              -- 8: universal well margin
+local LEFT = PAD + 8                 -- 16: panel's one left edge (Style.List LABEL_X / icons)
+local RIGHT = PAD + 12               -- 20: panel's right edge (Style.List EDGE)
+local HEAD_H = S.HEAD_H              -- 28: WC.PageHeader line height
+local VINE_H = 16                    -- medium vine piece height (line runs down the middle)
+local JOIN_SIZE = 80                 -- Vine-ThickTRightFromMediumPlain's square
+local SECTION_GAP = 20               -- room between sections (Style.List LABEL_ROOM)
+local STAGE_IN = 14                  -- lead band's inner vertical breathing from its medium vines
+local BAND_DIV_GAP = PAD + S.CLEAR   -- 12: air on each side of a lead band's internal hairline
+local BAND_ROW_PAD = 2               -- flush margin between a lead row's Style.Lamp and its medium vine
 
 local function dbPanels()
 	if type(WowCompanionAgentDB) ~= "table" then return {} end
@@ -107,9 +110,12 @@ end
 -- Activity alone never changes panel geometry.
 function P.SetRunCaption(slot, caption)
 	local ui = K.ui
-	if not ui or not ui.run or slot ~= currentSlot() or not ui.root:IsShown() or not P.IsOpen(slot) then return end
+	if not ui or not ui.header or slot ~= currentSlot() or not ui.root:IsShown() or not P.IsOpen(slot) then return end
 	local literal = (caption or ""):gsub("[\r\n]", " "):gsub("|", "||")
-	ui.run:SetText(literal)
+	ui.runCaption = literal
+	if ui.headerShowsRun and ui.header.age then
+		ui.header.age:SetText(literal)
+	end
 end
 
 function P.Prepare(frame)
@@ -233,7 +239,97 @@ ensureUI = function(frame)
 	ui.covers = S.SpineCovers(spineHost, ui.spine)
 	ui.covers:SetFrameLevel(spineHost:GetFrameLevel() + 2)
 
-	-- Scrollable content area (TipBlock + Lines + Block containers + Widget hosts + Style.List + Lead Stages)
+	-- Lead band pool helper: darker warm stone ("you") full-width from spine to rim between two
+	-- medium vines, with optional quiet BRONZE hairlines between adjacent lead members.
+	local function makeLeadBand(ownerPage)
+		local band = { dividers = {} }
+		local ground = ownerPage:CreateTexture(nil, "BACKGROUND", nil, 0)
+		S.Stone(ground, "you")
+		ground:Hide()
+		band.ground = ground
+
+		local vineHost = WC.ChildFrame("Frame", ownerPage, true)
+		vineHost:SetAllPoints(ownerPage)
+		vineHost:SetFrameLevel(ownerPage:GetFrameLevel() + 12)
+		band.vineHost = vineHost
+
+		local function makeVine()
+			local v = WC.ChildFrame("Frame", vineHost, true)
+			v:SetHeight(VINE_H)
+			S.VineLine(v, "", false, false, true)
+			v:Hide()
+			return v
+		end
+		band.topVine = makeVine()
+		band.botVine = makeVine()
+
+		local function park(t)
+			t:Hide()
+			t:ClearAllPoints()
+			t:SetPoint("TOPLEFT", ownerPage, "TOPLEFT", 0, 0)
+			t:SetSize(1, 1)
+		end
+
+		function band:Set(topY, h, fullW, contentW, dividers, shareHeadTop)
+			h = math.max(4, h)
+			local botY = topY - h
+			ground:ClearAllPoints()
+			ground:SetPoint("TOPLEFT", ownerPage, "TOPLEFT", 0, topY)
+			ground:SetSize(fullW, h)
+			ground:Show()
+
+			local vineLeft = -S.SEAM / 2 + JOIN_SIZE / 2
+			local vineRight = fullW + 2.5
+			local vineW = math.max(2 * S.VINE_CAP, vineRight - vineLeft)
+
+			self.hasTop = not shareHeadTop
+			self.topY, self.botY = topY, botY
+			if self.hasTop then
+				band.topVine:ClearAllPoints()
+				band.topVine:SetPoint("LEFT", ownerPage, "TOPLEFT", vineLeft, topY)
+				band.topVine:SetWidth(vineW)
+				band.topVine:Show()
+			else
+				band.topVine:Hide()
+			end
+			band.botVine:ClearAllPoints()
+			band.botVine:SetPoint("LEFT", ownerPage, "TOPLEFT", vineLeft, botY)
+			band.botVine:SetWidth(vineW)
+			band.botVine:Show()
+
+			local divW = math.max(20, contentW - LEFT - RIGHT)
+			local count = dividers and #dividers or 0
+			for idx = 1, count do
+				local d = self.dividers[idx]
+				if not d then
+					d = S.Hairline(ownerPage, "ARTWORK", 6)
+					d:SetVertexColor(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], S.CONTAINER_LINE)
+					self.dividers[idx] = d
+				end
+				d:ClearAllPoints()
+				d:SetPoint("TOPLEFT", ownerPage, "TOPLEFT", LEFT, topY - dividers[idx])
+				d:SetWidth(divW)
+				d:Fit()
+				d:Show()
+			end
+			for idx = count + 1, #self.dividers do park(self.dividers[idx]) end
+			self.shown = true
+		end
+
+		function band:Hide()
+			park(ground)
+			band.topVine:Hide()
+			band.botVine:Hide()
+			for _, d in ipairs(self.dividers) do park(d) end
+			self.hasTop = false
+			self.shown = false
+		end
+
+		function band:IsShown() return self.shown == true end
+		return band
+	end
+
+	-- Scrollable content area (TipBlock + Lines + Block containers + Widget hosts + Style.List + Lead Bands)
 	local scrollHost = WC.ChildFrame("Frame", panel, true)
 	ui.scrollHost = scrollHost
 	ui.host = WC.ScrollHost(scrollHost)
@@ -242,99 +338,88 @@ ensureUI = function(frame)
 	local page = WC.ChildFrame("Frame", content, true)
 	ui.page = page
 
-	-- Fixed forged crown + optional upper visual inset (map/chart), sitting above scrollHost.
+	-- Fixed panel header + optional upper visual inset (map/chart), sitting above scrollHost.
 	ui.inset = WC.ChildFrame("Frame", panel, true)
 	ui.inset:SetFrameLevel(panel:GetFrameLevel() + 5)
 	ui.inset:SetPoint("TOPLEFT")
 	ui.inset:SetPoint("TOPRIGHT")
-	ui.inset:SetHeight(CROWN_H)
+	ui.inset:SetHeight(HEAD_H + 2 * PAD)
 
-	local crown = WC.ChildFrame("Frame", ui.inset, true)
-	crown:SetPoint("TOPLEFT", ui.inset, "TOPLEFT", 0, 0)
-	crown:SetPoint("TOPRIGHT", ui.inset, "TOPRIGHT", 0, 0)
-	crown:SetHeight(CROWN_H)
-	local crownStone = crown:CreateTexture(nil, "BACKGROUND", nil, 0)
-	S.Stone(crownStone, "you")
-	crownStone:SetAllPoints()
-	local seamTop = S.Unsnapped(crown:CreateTexture(nil, "ARTWORK", nil, 6))
-	seamTop:SetColorTexture(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.56)
-	seamTop:SetPoint("BOTTOMLEFT", crown, "BOTTOMLEFT", 0, 1)
-	seamTop:SetPoint("BOTTOMRIGHT", crown, "BOTTOMRIGHT", 0, 1)
-	seamTop:SetHeight(1)
-	local seamBot = S.Unsnapped(crown:CreateTexture(nil, "ARTWORK", nil, 6))
-	seamBot:SetColorTexture(0, 0, 0, 0.80)
-	seamBot:SetPoint("BOTTOMLEFT", crown, "BOTTOMLEFT", 0, 0)
-	seamBot:SetPoint("BOTTOMRIGHT", crown, "BOTTOMRIGHT", 0, 0)
-	seamBot:SetHeight(1)
-	ui.crown = crown
+	-- Panel header on the window's darker cool header slate (Style.DEEPER + HeaderBand).
+	local head = WC.ChildFrame("Frame", ui.inset, true)
+	head:SetPoint("TOPLEFT", ui.inset, "TOPLEFT", 0, 0)
+	head:SetPoint("TOPRIGHT", ui.inset, "TOPRIGHT", 0, 0)
+	head:SetHeight(HEAD_H + 2 * PAD)
+	local headBg = head:CreateTexture(nil, "BACKGROUND", nil, 0)
+	S.Stone(headBg, "claude", S.DEEPER)
+	headBg:SetAllPoints()
+	local headTint = S.HeaderBand(head)
+	headTint:SetAllPoints()
+	ui.head = head
 
-	-- Crown drop shadow sits on panel above scrollHost so inset clipping never cuts it off.
+	-- Closing medium vine growing out of the thick spine through its forged T, standing over
+	-- the spine and over the header's cast shadow.
+	local headMetal = WC.ChildFrame("Frame", spineHost, true)
+	WC.MarkIgnored(headMetal)
+	headMetal:EnableMouse(false)
+	headMetal:SetAllPoints(panel)
+	headMetal:SetFrameLevel(spineHost:GetFrameLevel() + 3)
+	local headJoin = S.Unsnapped(headMetal:CreateTexture(nil, "OVERLAY", nil, 2))
+	headJoin:SetTexture(S.Vine("ThickTRightFromMediumPlain"), "CLAMP", "CLAMP")
+	headJoin:SetSize(JOIN_SIZE, JOIN_SIZE)
+	headJoin:SetPoint("CENTER", head, "BOTTOMLEFT", -S.SEAM / 2, 0)
+	local headVine = WC.ChildFrame("Frame", headMetal, true)
+	headVine:SetHeight(VINE_H)
+	headVine:SetPoint("LEFT", head, "BOTTOMLEFT", -S.SEAM / 2 + JOIN_SIZE / 2, 0)
+	headVine:SetPoint("RIGHT", head, "BOTTOMRIGHT", 2.5, 0)
+	S.VineLine(headVine, "", false, false, true)
+	ui.headMetal = headMetal
+
+	-- Clipped spine-junction rail for scrolling lead-band medium vines.
+	local bandMetal = WC.ChildFrame("Frame", spineHost, true)
+	WC.MarkIgnored(bandMetal)
+	bandMetal:EnableMouse(false)
+	bandMetal:SetClipsChildren(true)
+	bandMetal:SetFrameLevel(spineHost:GetFrameLevel() + 3)
+	bandMetal:SetPoint("TOP", ui.scroll, "TOP", 0, 0)
+	bandMetal:SetPoint("BOTTOM", ui.scroll, "BOTTOM", 0, 0)
+	bandMetal:SetPoint("LEFT", ui.scroll, "LEFT", -S.SEAM / 2 - JOIN_SIZE / 2, 0)
+	bandMetal:SetWidth(JOIN_SIZE)
+	ui.bandMetal = bandMetal
+	ui.bandJoins = {}
+
+	-- Header's downward cast shadow (Window.lua's exact 12-unit ShadowOverlay-Top at 0.70),
+	-- sitting above scrollHost so scrolling stone passes underneath it cleanly.
 	local shadowHost = WC.ChildFrame("Frame", panel, true)
 	WC.MarkIgnored(shadowHost)
 	shadowHost:EnableMouse(false)
 	shadowHost:SetFrameLevel(panel:GetFrameLevel() + 8)
-	shadowHost:SetPoint("TOPLEFT", crown, "BOTTOMLEFT", 0, 0)
-	shadowHost:SetPoint("TOPRIGHT", crown, "BOTTOMRIGHT", 0, 0)
+	shadowHost:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, 0)
+	shadowHost:SetPoint("TOPRIGHT", head, "BOTTOMRIGHT", 0, 0)
 	shadowHost:SetHeight(12)
-	local crownShadow = S.Unsnapped(shadowHost:CreateTexture(nil, "OVERLAY"))
-	crownShadow:SetTexture([[Interface\Common\ShadowOverlay-Top]])
-	crownShadow:SetAlpha(0.70)
-	crownShadow:SetAllPoints()
+	local headShadow = S.Unsnapped(shadowHost:CreateTexture(nil, "OVERLAY"))
+	headShadow:SetTexture([[Interface\Common\ShadowOverlay-Top]])
+	headShadow:SetAlpha(0.70)
+	headShadow:SetAllPoints()
 	ui.shadowHost = shadowHost
 
-	-- Panel title (depth 1) and breadcrumb trail (depth > 1), inside the forged crown.
-	ui.title = S.Font(crown, S.PanelFont(15), S.PANEL_INK.title)
-	ui.title:SetJustifyH("LEFT")
-	ui.title:SetWordWrap(false)
-	ui.run = S.Font(crown, S.PanelFont(10), S.PANEL_INK.mute)
-	ui.run:SetJustifyH("RIGHT")
-	ui.run:SetWordWrap(false)
-	ui.run:SetWidth(112)
-
-	-- Compact 20px status pill (WAITING / LIVE / HISTORY a/b, optional view fraction + divider).
-	local pill = WC.ChildFrame("Frame", crown, true)
-	pill:SetHeight(20)
-	local pillBg = S.Unsnapped(pill:CreateTexture(nil, "BACKGROUND", nil, 2))
-	pillBg:SetColorTexture(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.09)
-	pillBg:SetAllPoints()
-	pill.hair = S.Hairframe(pill, pillBg, { S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.48 })
-	ui.statusView = S.Font(pill, S.PanelFont(11), S.PANEL_INK.paper)
-	ui.statusView:SetJustifyH("CENTER")
-	ui.statusView:SetJustifyV("MIDDLE")
-	ui.statusView:SetWordWrap(false)
-	ui.statusDiv = S.Unsnapped(pill:CreateTexture(nil, "ARTWORK", nil, 6))
-	ui.statusDiv:SetColorTexture(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.42)
-	ui.statusDiv:Hide()
-	ui.status = S.Font(pill, S.PanelFont(10), S.PANEL_INK.title)
-	ui.status:SetJustifyH("CENTER")
-	ui.status:SetJustifyV("MIDDLE")
-	ui.status:SetWordWrap(false)
-	pill:Hide()
-	ui.statusPill = pill
-
-	local subHead = WC.ChildFrame("Frame", crown, true)
-	subHead:SetHeight(24)
-	subHead:Hide()
-	ui.subHead = subHead
-	ui.subHeader = WC.PageHeader(subHead, {
+	-- Window's own header part (WC.PageHeader): title or back arrow + trail, and right-aligned state.
+	local headLine = WC.ChildFrame("Frame", head, true)
+	headLine:SetPoint("TOPLEFT", head, "TOPLEFT", PAD, -PAD)
+	headLine:SetPoint("TOPRIGHT", head, "TOPRIGHT", -PAD, -PAD)
+	headLine:SetHeight(HEAD_H)
+	ui.headLine = headLine
+	ui.header = WC.PageHeader(headLine, {
 		back = function() popPlace() end,
 		pick = function(c) if c.at then popTo(c.at) end end,
-		backOffset = -5,
-		backGap = 23,
-		trail = {
-			leafFont = S.PanelFont(15),
-			crumbFont = S.PanelFont(12),
-			leafSize = 15,
-			crumbSize = 12,
-			leafColor = S.PANEL_INK.title,
-			crumbColor = S.BRONZE,
-			sepColor = S.PANEL_INK.mute,
-			sep = 20,
-			rowH = 24,
-		},
+		inset = LEFT - PAD,
+		edge = RIGHT - PAD,
 	})
+	ui.stateProbe = S.Font(headLine, S.FONT.row)
+	ui.stateProbe:Hide()
 
-	ui.chips = S.ViewSwitcher(crown)
+	-- Views as plain caption-face words directly on the header stone (chosen gold, mirroring ConvList).
+	ui.chips = S.ViewWords(head)
 	ui.chips:Hide()
 
 	-- Upper visual components: MapView and Chart
@@ -361,19 +446,49 @@ ensureUI = function(frame)
 	ui.lineSpare = {}
 	ui.widgetHosts = {}
 	ui.widgetHostPool = {}
-	ui.stages = {}
+	ui.leadBands = {}
+	ui.makeLeadBand = makeLeadBand
 	ui.scroller = group:Scroll(ui.scroll, content, function()
 		ui.inset:SetHeight(progress:Blend(ui.fromTop, ui.top))
 	end)
 	ui.scroll:HookScript("OnScrollRangeChanged", function() ui.scroller:RangeChanged() end)
+
+	local function syncBandJoins()
+		local scrollY = ui.scroll:GetVerticalScroll() or 0
+		local pageTop = select(5, page:GetPoint(1)) or 0
+		local n = 0
+		local function placeJoin(bandY)
+			local visY = bandY + scrollY + pageTop
+			n = n + 1
+			local j = ui.bandJoins[n]
+			if not j then
+				j = S.Unsnapped(bandMetal:CreateTexture(nil, "OVERLAY", nil, 2))
+				j:SetTexture(S.Vine("ThickTRightFromMediumPlain"), "CLAMP", "CLAMP")
+				j:SetSize(JOIN_SIZE, JOIN_SIZE)
+				ui.bandJoins[n] = j
+			end
+			j:ClearAllPoints()
+			j:SetPoint("CENTER", bandMetal, "TOP", 0, visY)
+			j:Show()
+		end
+		for _, b in ipairs(ui.leadBands or {}) do
+			if b:IsShown() then
+				if b.hasTop then placeJoin(b.topY) end
+				placeJoin(b.botY)
+			end
+		end
+		for idx = n + 1, #ui.bandJoins do ui.bandJoins[idx]:Hide() end
+	end
+	ui.syncBandJoins = syncBandJoins
+
 	local function applyBlockOffsets()
 		local settled = progress:Settled()
 		for _, tr in pairs(ui.blockTargets or {}) do
 			local cy = progress:Blend(tr.fromY, tr.toY)
 			local ch = progress:Blend(tr.fromH, tr.toH)
 			tr.curY, tr.curH = cy, ch
-			if tr.kind == "stage" and tr.stage then
-				tr.stage:Set(tr.x or 0, cy, tr.w, ch, tr.dividers)
+			if tr.kind == "band" and tr.band then
+				tr.band:Set(cy, ch, tr.fullW, tr.contentW, tr.dividers, tr.shareHeadTop)
 			elseif tr.frame and group:CanMove(tr.frame) then
 				tr.frame:ClearAllPoints()
 				tr.frame:SetPoint("TOPLEFT", page, "TOPLEFT", tr.x or 0, cy)
@@ -381,15 +496,22 @@ ensureUI = function(frame)
 				local dy = cy - tr.toY
 				if dy ~= 0 or tr.shifted then
 					tr.shifted = dy ~= 0
+					local padL = ui.list.sidePad or 0
+					local padR = ui.list.rightPad or padL
 					for i = tr.firstIdx, tr.lastIdx do
 						local row = ui.list.painted[i]
 						local top = ui.list.tops[i]
 						if row and top and group:CanMove(row) then
 							local ry = top.y + dy
-							local ix = row.entry and row.entry.insetX or 0
+							local isLead = row.entry and row.entry.weight == "lead"
 							row:ClearAllPoints()
-							row:SetPoint("TOPLEFT", page, "TOPLEFT", ix, ry)
-							row:SetPoint("TOPRIGHT", page, "TOPRIGHT", -ix, ry)
+							if isLead then
+								row:SetPoint("TOPLEFT", page, "TOPLEFT", 0, ry)
+								row:SetPoint("TOPRIGHT", page, "TOPRIGHT", 0, ry)
+							else
+								row:SetPoint("TOPLEFT", page, "TOPLEFT", padL, ry)
+								row:SetPoint("TOPRIGHT", page, "TOPRIGHT", -padR, ry)
+							end
 						end
 					end
 					for _, lbl in ipairs(tr.labels or {}) do
@@ -410,6 +532,7 @@ ensureUI = function(frame)
 				tr.fromY, tr.curY, tr.fromH, tr.curH = tr.toY, tr.toY, tr.toH, tr.toH
 			end
 		end
+		syncBandJoins()
 	end
 	-- Replacement rows already have their measured height. While the
 	-- scroll child shrinks, keep the viewport inside that shorter page.
@@ -418,7 +541,7 @@ ensureUI = function(frame)
 		local at = math.min(y, math.max(0, page:GetHeight() - height))
 		page:SetPoint("TOPLEFT", content, "TOPLEFT", 0, at - y)
 		ui.list:View(at, height)
-		if ui.sizing then applyBlockOffsets() end
+		if ui.sizing then applyBlockOffsets() else syncBandJoins() end
 	end
 	group:OnCommit(function()
 		if not ui.sizing and not ui.scroller:NeedsCommit() then return end
@@ -442,7 +565,7 @@ ensureUI = function(frame)
 			if #menu > 0 then WC.ConvMenu.Show(menu, row or panel, root) end
 		end
 	)
-	ui.list.open = true
+	ui.list.sidePad = PAD
 	ui.list.clickContext = function() return K.nav and K.nav:Top(), currentSlot() end
 	ui.list.onDouble = function(it)
 		if it.kind == "thing" and it.ident == K.chosen then P.OnOpen(it) end
@@ -556,39 +679,48 @@ local function layoutRows(page)
 					id = bid,
 					weight = part.weight,
 					leadGroup = part.leadGroup,
+					isRows = part.items ~= nil,
 					firstIdx = firstIdx,
 					lastIdx = #rows,
 				}
 			end
 		end
-		-- Assign stage insets and section/member vertical rhythm from non-empty flow parts,
-		-- and collect contiguous runs sharing one authored leadGroup into shared Style.Stage specs.
+		-- Assign vertical rhythm from non-empty flow parts and collect contiguous authored
+		-- weight=="lead" runs into shared LeadBand specs. A lead band opening the document shares
+		-- the header's closing medium vine as its top rule; lead rows sit flush (2u) to their vines.
 		local curRun
 		for k, pt in ipairs(parts) do
 			local prev, nxt = parts[k - 1], parts[k + 1]
 			local isLead = pt.leadGroup ~= nil
 			local samePrev = isLead and prev ~= nil and prev.leadGroup == pt.leadGroup
 			local sameNext = isLead and nxt ~= nil and nxt.leadGroup == pt.leadGroup
+			local topPad = pt.isRows and BAND_ROW_PAD or STAGE_IN
+			local botPad = pt.isRows and BAND_ROW_PAD or STAGE_IN
 			local padBefore
 			if k == 1 then
-				padBefore = isLead and STAGE_PAD or 0
+				padBefore = isLead and topPad or STAGE_IN
 			elseif samePrev then
-				padBefore = STAGE_DIV_ABOVE + STAGE_DIV_BELOW
+				local prevGap = prev.isRows and BAND_ROW_PAD or BAND_DIV_GAP
+				local nextGap = pt.isRows and BAND_ROW_PAD or BAND_DIV_GAP
+				padBefore = prevGap + nextGap
 			else
-				padBefore = SECTION_GAP + (isLead and STAGE_PAD or 0)
+				padBefore = SECTION_GAP + (isLead and topPad or 0)
 			end
-			local padAfter = (isLead and not sameNext) and STAGE_PAD or 0
-			local insetX = isLead and STAGE_PAD or 0
+			local padAfter = (isLead and not sameNext) and botPad or 0
 			for r = pt.firstIdx, pt.lastIdx do
 				rows[r].padBefore = r == pt.firstIdx and padBefore or 0
 				rows[r].padAfter = r == pt.lastIdx and padAfter or 0
-				rows[r].insetX = insetX
 			end
 			if isLead then
 				if curRun and curRun.leadGroup == pt.leadGroup then
 					curRun.members[#curRun.members + 1] = pt
 				else
-					curRun = { id = "_stage:" .. pt.id, leadGroup = pt.leadGroup, members = { pt } }
+					curRun = {
+						id = "_band:" .. pt.id,
+						leadGroup = pt.leadGroup,
+						shareHeadTop = (k == 1),
+						members = { pt },
+					}
 					leadRuns[#leadRuns + 1] = curRun
 				end
 			else
@@ -975,144 +1107,98 @@ draw = function(publication)
 	selectRow(items[readAt])
 	syncMapSelection(built)
 
-	local pad = PANEL_PAD
 	local fullW = math.max(160, ui.width or ui.panel:GetWidth() or 300)
-	local innerW = math.max(120, fullW - 2 * pad)
+	local innerW = math.max(120, fullW - 2 * PAD)
 	local rawH = ui.panel:GetHeight() or 0
 	local panelH = math.max(160, rawH > 40 and rawH or ui.height)
 
-	-- Sculpted view switcher shelf inside crown when multiple views exist.
-	local views = built.views
-	local hasShelf = views and #views > 1
-	local viewIdx = 1
-	if hasShelf then
-		for i, v in ipairs(views) do
-			if v.key == built.viewKey then viewIdx = i break end
-		end
-		ui.chips:ClearAllPoints()
-		ui.chips:SetPoint("TOPLEFT", ui.crown, "TOPLEFT", pad, -37)
-		ui.chips:SetWidth(innerW)
-		local chH = ui.chips:Set(views, built.viewKey, function(key)
-			local nav = ensureNav()
-			if nav then setView(nav, key) end
-		end)
-		ui.chips:Show()
-		ui.crownH = CROWN_SHELF_BASE + (chH or S.VIEW_H)
-	else
-		ui.chips:Hide()
-		ui.crownH = CROWN_H
-	end
-	ui.crown:SetHeight(ui.crownH)
-	local cy = hasShelf and 19 or 21
-
-	-- Compact 20px right-aligned status pill (WAITING / LIVE / HISTORY a/b + optional view fraction).
+	-- Panel head: WC.PageHeader (title or back arrow + trail, right-aligned state words)
+	-- and optional plain-word views under it, on darker cool header slate closed by a medium vine.
 	local st = slotState()
 	local rec = activeRecord()
 	local isLive = rec and rec.live
 	local isHistory = not isLive and #st.history > 1
-	local settledWord = isLive and "LIVE"
-		or isHistory and ("HISTORY %d/%d"):format(st.active or 1, #st.history)
-		or nil
-	local statusWord = built.waiting and "WAITING" or settledWord
-	local viewCount = hasShelf and ("%d/%d"):format(viewIdx, #views) or nil
-	local function measurePill(word, vc)
-		if not word and not vc then return 0, 0, 0 end
-		local rightText = word or vc
-		local rightFont = word and S.PanelFont(10) or S.PanelFont(11)
-		ui.status:SetFontObject(rightFont)
-		ui.status:SetWidth(0)
-		ui.status:SetText(rightText)
-		local sw = math.ceil(ui.status:GetUnboundedStringWidth())
-		local nw = 0
-		if word and vc then
-			ui.statusView:SetFontObject(S.PanelFont(11))
-			ui.statusView:SetWidth(0)
-			ui.statusView:SetText(vc)
-			nw = math.ceil(ui.statusView:GetUnboundedStringWidth())
-		end
-		return sw + 18 + (nw > 0 and (nw + 17) or 0), sw, nw
+	local stateWords, stateAge, stateTone
+	if built.waiting then
+		stateWords = "Waiting"
+		stateTone = S.AMBER
+	elseif isLive then
+		stateWords = "Live"
+		stateTone = S.PARCHMENT
+	elseif isHistory then
+		stateAge = "Earlier"
+		stateWords = ("%d of %d"):format(st.active or 1, #st.history)
+		stateTone = S.PARCHMENT
 	end
-	local waitingW = (built.waiting or built.hasLive) and select(1, measurePill("WAITING", viewCount)) or 0
-	local settledW = settledWord and select(1, measurePill(settledWord, viewCount)) or 0
-	local pillW, sw, nw = measurePill(statusWord, viewCount)
-	if pillW > 0 then
-		ui.statusPill:ClearAllPoints()
-		ui.statusPill:SetPoint("TOPRIGHT", ui.crown, "TOPRIGHT", -pad, -(cy - 10))
-		ui.statusPill:SetSize(pillW, 20)
-		ui.statusPill.hair:SetShown(true)
-		local sc = (statusWord and not isHistory) and S.PANEL_INK.title
-			or statusWord and S.PANEL_INK.body
-			or S.PANEL_INK.paper
-		ui.status:SetTextColor(sc[1], sc[2], sc[3], 1)
-		ui.status:ClearAllPoints()
-		ui.status:SetPoint("CENTER", ui.statusPill, "RIGHT", -9 - sw / 2, 0)
-		ui.status:Show()
-		if statusWord and viewCount then
-			ui.statusView:SetTextColor(S.PANEL_INK.paper[1], S.PANEL_INK.paper[2], S.PANEL_INK.paper[3], 1)
-			ui.statusView:ClearAllPoints()
-			ui.statusView:SetPoint("CENTER", ui.statusPill, "LEFT", 9 + nw / 2, 0)
-			ui.statusView:Show()
-			ui.statusDiv:ClearAllPoints()
-			ui.statusDiv:SetPoint("LEFT", ui.statusPill, "LEFT", 17 + nw, 0)
-			ui.statusDiv:SetSize(S.Snap(ui.statusPill, S.HAIR), 12)
-			ui.statusDiv:Show()
-		else
-			ui.statusView:Hide()
-			ui.statusDiv:Hide()
-		end
-		ui.statusPill:Show()
-	else
-		ui.status:SetText("")
-		ui.statusView:Hide()
-		ui.statusDiv:Hide()
-		ui.statusPill:Hide()
-	end
+	local runCaption = (not stateAge) and (WC.Jobs and WC.Jobs.RunCaption(currentSlot()) or ui.runCaption) or nil
+	ui.headerShowsRun = (stateAge == nil)
+	local displayAge = stateAge or (runCaption and runCaption ~= "" and runCaption or nil)
 
-	-- Reserve steady width for pill (+12 gap); hide optional job caption first under pressure.
-	local pillReserve = math.max(pillW, waitingW, settledW)
-	local stateW = pillReserve > 0 and (pillReserve + 12) or 0
-	local runW = ui.run:GetWidth()
-	local room = innerW - stateW - runW - 10
-	local names
-	local fits = room >= ui.title:GetUnboundedStringWidthForText(built.title or "Panel")
+	local trailNames = {}
 	if K.nav and K.nav:Depth() > 1 then
-		names = {}
-		for i = 1, K.nav:Depth() do names[i] = K.nav:Entry(i).place.title or "Panel" end
-		fits = ui.subHeader.trail:Fits(names, room - 23)
-	end
-	ui.run:SetShown(fits)
-	ui.run:ClearAllPoints()
-	ui.run:SetPoint("RIGHT", ui.crown, "TOPRIGHT", -pad - stateW, -cy)
-	if fits then stateW = stateW + runW + 10 end
-	P.SetRunCaption(currentSlot(), WC.Jobs and WC.Jobs.RunCaption(currentSlot()))
-	if names then
-		ui.title:Hide()
-		ui.subHead:ClearAllPoints()
-		ui.subHead:SetPoint("TOPLEFT", ui.crown, "TOPLEFT", pad, -(cy - 12))
-		ui.subHead:SetPoint("TOPRIGHT", ui.crown, "TOPRIGHT", -pad - stateW, -(cy - 12))
-		ui.subHeader:Draw(names)
-		ui.subHead:Show()
+		for i = 1, K.nav:Depth() do
+			trailNames[i] = { text = K.nav:Entry(i).place.title or "Panel", at = i < K.nav:Depth() and i or nil }
+		end
 	else
-		ui.subHead:Hide()
-		ui.title:ClearAllPoints()
-		ui.title:SetPoint("TOPLEFT", ui.crown, "TOPLEFT", pad, -(cy - 8))
-		ui.title:SetWidth(math.max(1, innerW - stateW))
-		ui.title:SetText(built.title or "Panel")
-		ui.title:Show()
+		trailNames[1] = { text = built.title or "Panel" }
 	end
 
-	local y = ui.crownH
-	if publication then publication.titleBottom = CROWN_H end
+	local headLineW = math.max(80, fullW - 2 * PAD)
+	ui.headLine:SetWidth(headLineW)
+	local function measureState(words, age)
+		local sw = 0
+		if words and words ~= "" then
+			ui.stateProbe:SetFontObject(S.FONT.row)
+			ui.stateProbe:SetText(words)
+			sw = ui.stateProbe:GetStringWidth()
+		end
+		if age and age ~= "" then
+			ui.stateProbe:SetFontObject(S.FONT.caption)
+			ui.stateProbe:SetText(age)
+			sw = sw + (sw > 0 and 8 or 0) + ui.stateProbe:GetStringWidth()
+		end
+		return sw > 0 and (math.ceil(sw) + 1) or 0
+	end
+	local reserveW = math.max(
+		measureState(stateWords, displayAge),
+		(built.waiting or built.hasLive) and measureState("Waiting", nil) or 0
+	)
+	ui.header:Draw(trailNames, stateWords, displayAge, reserveW)
+	local sc = stateTone or S.PARCHMENT
+	ui.header.state:SetTextColor(sc[1], sc[2], sc[3], sc[4] or 1)
+
+	local views = built.views
+	local hasViews = views and #views > 1
+	local headY = PAD + HEAD_H
+	if hasViews then
+		ui.chips:ClearAllPoints()
+		ui.chips:SetPoint("TOPLEFT", ui.head, "TOPLEFT", LEFT, -(headY + S.CLEAR))
+		ui.chips:SetWidth(math.max(60, fullW - LEFT - RIGHT))
+		local viewH = ui.chips:Set(views, built.viewKey, function(key)
+			local nav = ensureNav()
+			if nav then setView(nav, key) end
+		end)
+		ui.chips:Show()
+		headY = headY + S.CLEAR + viewH
+	else
+		ui.chips:Hide()
+	end
+	local headH = headY + PAD
+	ui.headH = headH
+	ui.head:SetHeight(headH)
+
+	local y = headH
+	if publication then publication.titleBottom = HEAD_H + 2 * PAD end
 
 	local dockH = layDock(ui, innerW, built)
 
-	-- Optional upper visual: MapView or Chart (below the forged crown inside ui.inset)
-	local availH = math.max(80, panelH - y - dockH - S.PANEL_PAD)
+	-- Optional upper visual: MapView or Chart (below the panel header inside ui.inset)
+	local availH = math.max(80, panelH - y - dockH - PAD)
 	if built.map then
 		ui.chart:Hide()
 		ui.mapView.frame:ClearAllPoints()
-		ui.mapView.frame:SetPoint("TOPLEFT", ui.inset, "TOPLEFT", pad, -(y + 4))
-		ui.mapView.frame:SetPoint("TOPRIGHT", ui.inset, "TOPRIGHT", -pad, -(y + 4))
+		ui.mapView.frame:SetPoint("TOPLEFT", ui.inset, "TOPLEFT", PAD, -(y + 4))
+		ui.mapView.frame:SetPoint("TOPRIGHT", ui.inset, "TOPRIGHT", -PAD, -(y + 4))
 		local map = setmetatable({}, { __index = built.map })
 		map.onPick = function(entry)
 			if entry and entry.key then
@@ -1123,27 +1209,28 @@ draw = function(publication)
 		end
 		local mh = math.floor(availH * 0.44)
 		local shown, used = ui.mapView:Draw(map, innerW, mh)
-		if shown then y = y + used + S.PANEL_PAD end
+		if shown then y = y + used + PAD end
 	elseif built.chart then
 		ui.mapView:Hide()
 		local ch = math.max(CHART_LEAST, math.floor(availH * 0.36))
 		ui.chart:ClearAllPoints()
-		ui.chart:SetPoint("TOPLEFT", ui.inset, "TOPLEFT", pad, -(y + 4))
-		ui.chart:SetPoint("TOPRIGHT", ui.inset, "TOPRIGHT", -pad, -(y + 4))
+		ui.chart:SetPoint("TOPLEFT", ui.inset, "TOPLEFT", PAD, -(y + 4))
+		ui.chart:SetPoint("TOPRIGHT", ui.inset, "TOPRIGHT", -PAD, -(y + 4))
 		ui.chart:SetHeight(ch)
 		ui.chart:Words(built.chart.words or "none")
 		ui.chart:Plot(built.chart.reads, built.chart.line, nil, built.chart.span, time(), false)
 		ui.chart:Show()
-		y = y + ch + S.PANEL_PAD
+		y = y + ch + PAD
 	else
 		ui.mapView:Hide()
 		ui.chart:Hide()
 	end
 
-	-- Scrollable content region starts cleanly below the crown/inset; only the body scrolls.
+	-- Scrollable content region spans full panel width below the header/inset so lead bands
+	-- and medium vines run edge-to-edge from the thick spine to the right rim.
 	ui.scrollHost:ClearAllPoints()
-	ui.scrollHost:SetPoint("TOPLEFT", ui.inset, "BOTTOMLEFT", pad, 0)
-	ui.scrollHost:SetPoint("BOTTOMRIGHT", ui.panel, "BOTTOMRIGHT", -pad, dockH > 0 and (S.PANEL_PAD + dockH) or 0)
+	ui.scrollHost:SetPoint("TOPLEFT", ui.inset, "BOTTOMLEFT", 0, 0)
+	ui.scrollHost:SetPoint("BOTTOMRIGHT", ui.panel, "BOTTOMRIGHT", 0, dockH > 0 and (PAD + dockH) or 0)
 
 	local lit = activeLit()
 	local function fillRow(row, it)
@@ -1169,19 +1256,26 @@ draw = function(publication)
 
 	local chevrons = false
 	for _, it in ipairs(items) do
-		if it.kind == "door" and not it.leadAction then chevrons = true break end
+		if it.kind == "door" then chevrons = true break end
 	end
 
-	local function layContent(w)
+	local prevTargets = ui.blockTargets or {}
+	local function layContent(w, contentW)
+		ui.content:SetWidth(w)
 		ui.page:SetWidth(w)
-		local cy = -PANEL_PAD
-		if built.tip and built.tip.lines and #built.tip.lines > 0 then
-			cy = cy - ui.tipBlock:Set(built.tip.lines, 0, cy, w) - 14
+		local rightMargin = math.max(0, w - contentW)
+		ui.list.sidePad = PAD
+		ui.list.rightPad = PAD + rightMargin
+		local textW = math.max(60, contentW - LEFT - RIGHT)
+		local boxW = math.max(80, contentW - 2 * PAD)
+		local hasTip = built.tip and built.tip.lines and #built.tip.lines > 0
+		local cy = 0
+		if hasTip then
+			cy = -STAGE_IN - ui.tipBlock:Set(built.tip.lines, LEFT, -STAGE_IN, textW) - SECTION_GAP
 		else
 			ui.tipBlock:Hide()
 		end
 
-		local prevTargets = ui.blockTargets or {}
 		local nextTargets, blocksMoved = {}, false
 		local function bindTarget(id, target)
 			local prev = prevTargets[id]
@@ -1209,34 +1303,49 @@ draw = function(publication)
 		-- among its rows; another (a Compendium page's) its lines, then its tables, then its rows
 		local flowed = built.flow and #built.flow > 0
 		if not flowed and built.lines and #built.lines > 0 then
-			cy = ui.lines:Lay(built.lines, w, cy) - SECTION_GAP
+			if cy == 0 then cy = -STAGE_IN end
+			local lineHostX = built.lines.cols and PAD or LEFT
+			local lineW = built.lines.cols and boxW or textW
+			ui.lines:Hide()
+			local bid = "_rootlines"
+			local view = acquireLineBlock(ui, bid)
+			local bh = math.max(1, -view:Lay(built.lines, lineW, 0))
+			view.host:SetSize(lineW, bh)
+			view.host:Show()
+			bindTarget(bid, { kind = "lines", frame = view.host, x = lineHostX, toY = cy, toH = bh })
+			cy = cy - bh - SECTION_GAP
 		else
 			ui.lines:Hide()
 		end
 
 		local usedLineBlocks, usedWidgets = {}, {}
+		if not flowed and built.lines and #built.lines > 0 then
+			usedLineBlocks["_rootlines"] = true
+		end
 		ui.tables = {}
 		local tables = not flowed and built.tableLines or {}
 		for i, rows in ipairs(tables) do
+			if cy == 0 then cy = -STAGE_IN end
 			local bid = "_tbl:" .. i
 			local view = acquireLineBlock(ui, bid)
 			usedLineBlocks[bid] = true
 			ui.tables[#ui.tables + 1] = view
-			local bh = math.max(1, -view:Lay(rows, w, 0))
-			view.host:SetSize(w, bh)
+			local bh = math.max(1, -view:Lay(rows, boxW, 0))
+			view.host:SetSize(boxW, bh)
 			view.host:Show()
-			bindTarget(bid, { kind = "lines", frame = view.host, x = 0, toY = cy, toH = bh })
+			bindTarget(bid, { kind = "lines", frame = view.host, x = PAD, toY = cy, toH = bh })
 			cy = cy - bh - SECTION_GAP
 		end
 
-		-- Measure each flowed lines/widget block at its stage-adjusted width into its own host frame,
-		-- then lay where the list puts the room so OnCommit can glide every block smoothly on ui.progress.
+		-- Measure each flowed lines/widget block into its own host frame, then lay where
+		-- Style.List puts the room so OnCommit can glide every block smoothly on ui.progress.
 		local rooms = {}
 		for i, it in ipairs(items) do
 			if it.block then
 				local bid = it.blockId or ("_room:" .. i)
-				local insetX = it.insetX or 0
-				local bw = math.max(40, w - 2 * insetX)
+				local isTbl = it.block.cols ~= nil or it.block.striped == true
+				local bx = isTbl and PAD or LEFT
+				local bw = isTbl and boxW or textW
 				local view = acquireLineBlock(ui, bid)
 				usedLineBlocks[bid] = true
 				ui.tables[#ui.tables + 1] = view
@@ -1245,22 +1354,20 @@ draw = function(publication)
 				view.host:Show()
 				items[i] = R.Block {
 					block = it.block, blockId = bid, room = bh,
-					padBefore = it.padBefore, padAfter = it.padAfter, insetX = insetX,
+					padBefore = it.padBefore, padAfter = it.padAfter,
 					weight = it.weight, leadGroup = it.leadGroup,
 				}
-				rooms[#rooms + 1] = { index = i, id = bid, kind = "lines", frame = view.host, x = insetX, h = bh }
+				rooms[#rooms + 1] = { index = i, id = bid, kind = "lines", frame = view.host, x = bx, h = bh }
 			elseif it.panelWidget then
 				local bid = it.blockId or it.panelWidget.id or ("_widget:" .. i)
-				local insetX = it.insetX or 0
-				local bw = math.max(40, w - 2 * insetX)
 				usedWidgets[bid] = true
-				local host, bh = mountWidget(ui, it.panelWidget, bw, built)
+				local host, bh = mountWidget(ui, it.panelWidget, textW, built)
 				items[i] = R.Block {
 					panelWidget = it.panelWidget, blockId = bid, room = bh,
-					padBefore = it.padBefore, padAfter = it.padAfter, insetX = insetX,
+					padBefore = it.padBefore, padAfter = it.padAfter,
 					weight = it.weight, leadGroup = it.leadGroup,
 				}
-				rooms[#rooms + 1] = { index = i, id = bid, kind = "widget", frame = host, x = insetX, h = bh }
+				rooms[#rooms + 1] = { index = i, id = bid, kind = "widget", frame = host, x = LEFT, h = bh }
 			end
 		end
 
@@ -1285,8 +1392,8 @@ draw = function(publication)
 		end
 		for _, bid in ipairs(dropWidgets) do releaseWidgetSlot(ui, bid) end
 
-		local stageCount = 0
-		ui.stages = ui.stages or {}
+		local bandCount = 0
+		ui.leadBands = ui.leadBands or {}
 		if #items > 0 then
 			ui.list:Lay(items, cy, 0, nil, false, fillRow, chevrons)
 			ui.list:Through()
@@ -1295,7 +1402,8 @@ draw = function(publication)
 				local top = ui.list.tops[rm.index]
 				bindTarget(rm.id, { kind = rm.kind, frame = rm.frame, x = rm.x, toY = top.y, toH = rm.h })
 			end
-			-- Draw one shared Style.Stage per contiguous authored weight=="lead" run
+			-- Draw one shared LeadBand (dark "you" stone + medium vines + spine T-junctions)
+			-- per contiguous authored weight=="lead" run.
 			for _, run in ipairs(built.leadRuns or {}) do
 				local mFirst, mLast = run.members[1], run.members[#run.members]
 				local tFirst = mFirst and ui.list.tops[mFirst.firstIdx]
@@ -1304,30 +1412,35 @@ draw = function(publication)
 				if tFirst and tLast then
 					local firstTopY = ltFirst and ltFirst.y or tFirst.y
 					local lastBotY = tLast.y - tLast.h
-					local stageTop = firstTopY + STAGE_PAD
-					local stageBot = lastBotY - STAGE_PAD
-					local stageH = math.max(4, stageTop - stageBot)
+					local topPad = mFirst.isRows and BAND_ROW_PAD or STAGE_IN
+					local botPad = mLast.isRows and BAND_ROW_PAD or STAGE_IN
+					local shareHeadTop = run.shareHeadTop and not hasTip and not (built.map or built.chart)
+					local bandTop = shareHeadTop and 0 or (firstTopY + topPad)
+					local bandBot = lastBotY - botPad
+					local bandH = math.max(4, bandTop - bandBot)
 					local dividers = {}
 					for k = 1, #run.members - 1 do
 						local mk = run.members[k]
 						local tk = ui.list.tops[mk.lastIdx]
 						if tk then
-							local divY = (tk.y - tk.h) - STAGE_DIV_ABOVE
-							dividers[#dividers + 1] = stageTop - divY
+							local gap = mk.isRows and BAND_ROW_PAD or BAND_DIV_GAP
+							local divY = (tk.y - tk.h) - gap
+							dividers[#dividers + 1] = bandTop - divY
 						end
 					end
-					stageCount = stageCount + 1
-					ui.stages[stageCount] = ui.stages[stageCount] or S.Stage(ui.page)
-					local stg = ui.stages[stageCount]
-					stg:Set(0, stageTop, w, stageH, dividers)
+					bandCount = bandCount + 1
+					ui.leadBands[bandCount] = ui.leadBands[bandCount] or ui.makeLeadBand(ui.page)
+					local band = ui.leadBands[bandCount]
+					band:Set(bandTop, bandH, w, contentW, dividers, shareHeadTop)
 					bindTarget(run.id, {
-						kind = "stage",
-						stage = stg,
-						x = 0,
-						w = w,
+						kind = "band",
+						band = band,
+						fullW = w,
+						contentW = contentW,
 						dividers = dividers,
-						toY = stageTop,
-						toH = stageH,
+						shareHeadTop = shareHeadTop,
+						toY = bandTop,
+						toH = bandH,
 					})
 				end
 			end
@@ -1349,12 +1462,11 @@ draw = function(publication)
 					nl = nl + 1
 					local l = ui.list.pool[nl]
 					if l then
-						local insetX = items[i] and items[i].insetX or 0
 						labelByIndex[i] = {
 							frame = l,
-							x = (ui.list.indent or 0) + insetX,
+							x = (ui.list.indent or 0) + PAD + 8,
 							baseY = lt.y - (lt.room or 0),
-							tail = insetX,
+							tail = (ui.list.rightPad or PAD) + (ui.list.tail or 0),
 						}
 					end
 				end
@@ -1383,15 +1495,21 @@ draw = function(publication)
 		else
 			ui.list:Lay({}, cy, 0, nil, false, fillRow, false)
 		end
-		for k = stageCount + 1, #ui.stages do ui.stages[k]:Hide() end
+		for k = bandCount + 1, #ui.leadBands do ui.leadBands[k]:Hide() end
+		ui.syncBandJoins()
 
 		ui.blockTargets = nextTargets
 		ui.blocksMoved = blocksMoved
-		ui.page:SetHeight(math.max(1, -cy + PANEL_PAD))
+		ui.page:SetHeight(math.max(1, -cy + STAGE_IN))
 		return ui.page:GetHeight()
 	end
 
-	fit(ui, y, layContent(ui.host:Width(innerW)), publication)
+	local bodyH = layContent(fullW, fullW)
+	local scrollAvailH = math.max(1, panelH - y - (dockH > 0 and (PAD + dockH) or 0))
+	if bodyH > scrollAvailH then
+		bodyH = layContent(fullW, math.max(120, fullW - WC.ScrollBar.ROOM))
+	end
+	fit(ui, y, bodyH, publication)
 	if chosenAt and focused and not mouse and not K.freeScroll then ui.host:InView(ui.list.tops, ui.list.labelTops, chosenAt) end
 end
 
@@ -1804,7 +1922,11 @@ end
 -- Compare actual painted strings by semantic key across one publication so
 -- unchanged blocks and rows never blink or re-fade when rows above shift.
 local function panelText(ui, visit)
-	visit(ui.title, "title")
+	if ui.header and ui.header.trail then
+		for idx, b in ipairs(ui.header.trail.buttons or {}) do
+			if b:IsShown() then visit(b.text, "head:crumb:" .. idx) end
+		end
+	end
 	local chipIdx = 0
 	local views = K.built and K.built.views
 	ui.chips:EachText(function(fs)
