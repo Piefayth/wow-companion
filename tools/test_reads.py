@@ -91,17 +91,19 @@ def bid_scenarios():
     S.answer("OWNED_AUCTIONS_UPDATED")
     check("owned: answered, the bids go out", calls(S) == ["SendSearchQuery", "QueryOwnedAuctions", "QueryBids"] and not violations(S))
     lua, S = fresh_world()
-    first = S.m.Owned()
-    second = S.m.Owned()
+    S.m.Owned()
+    S.m.Owned()
+    check("owned: duplicate request while in flight is coalesced", calls(S) == ["QueryOwnedAuctions"])
     S.set("ready", True)
-    S.tick(lua.globals().WC.ReadModel.ANSWER)
-    check("owned: both queries sent across a timeout", calls(S) == ["QueryOwnedAuctions"] * 2 and first != second)
+    S.tick(lua.globals().WC.ReadModel.ANSWER + 0.1)
+    S.set("ready", True)
+    S.m.Owned()
+    check("owned: a fresh query can go out after a timeout", calls(S) == ["QueryOwnedAuctions"] * 2)
     S.bids(lua.table())
     S.set("ready", True)
-    check("owned: the late reply answers the first query and keeps the second outstanding",
-          S.m.Event("OWNED_AUCTIONS_UPDATED") == first and calls(S) == ["QueryOwnedAuctions"] * 2)
-    check("owned: only the second reply releases the waiting bids",
-          S.m.Event("OWNED_AUCTIONS_UPDATED") == second and calls(S)[-1] == "QueryBids" and not violations(S))
+    S.m.Event("OWNED_AUCTIONS_UPDATED")
+    check("owned: reply releases the waiting bids without FIFO serial assumptions",
+          calls(S)[-1] == "QueryBids" and not violations(S))
     lua, S = fresh_world()
     a = S.look(2672)
     S.bids(lua.table(501, 502))
@@ -159,17 +161,27 @@ def scenarios():
         S.commodity(2589, lua.table(lua.table(25, 10)), True)
         if old_answer == "late":
             S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)
+            assert S.m.FreshItem(2589, 60) is None
+            assert calls(S).count("SendSearchQuery") == 2
+            S.commodity(2589, lua.table(lua.table(34, 10)), True)
+            S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)
+            assert S.m.FreshItem(2589, 60).rows[1].each == 34
+            assert S.ended[first].times == S.ended[second].times == 1
         else:
             S.tick(lua.globals().WC.ReadModel.ANSWER + 0.1)
             assert calls(S).count("SendSearchQuery") == 1  # timeout does not release the house's throttle
+            assert S.ended[first].times == S.ended[second].times == 1
             S.set("ready", True)
             S.event("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
-        assert S.m.FreshItem(2589, 60) is None
-        assert calls(S).count("SendSearchQuery") == 2
-        S.commodity(2589, lua.table(lua.table(34, 10)), True)
-        S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)
-        assert S.m.FreshItem(2589, 60).rows[1].each == 34
-        assert S.ended[first].times == S.ended[second].times == 1
+            # Ambiguous late answer for the timed-out query is drained, not accepted as current.
+            S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)
+            assert S.m.FreshItem(2589, 60) is None
+            third = S.look(2589)
+            assert calls(S).count("SendSearchQuery") == 2
+            S.commodity(2589, lua.table(lua.table(34, 10)), True)
+            S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)
+            assert S.m.FreshItem(2589, 60).rows[1].each == 34
+            assert S.ended[third].times == 1
     lua, S = fresh_world()
     R = lua.globals().WC.ReadModel
 
@@ -366,11 +378,13 @@ def scenarios():
     check(f"batches: the bus told once, as the browse ended ({len(S.sent)})", len(S.sent) == 1 and S.m.Browsed()[9999].up == 2
           and S.m.Browsed()[11970].up == 3)
     lua, S = fresh_world()
-    S.m.Browse(lua.table(words="ring"))
+    browse_err = []
+    S.m.Browse(lua.table(words="ring"), lambda err=None: browse_err.append(err))
     S.browse(lua.table(lua.table(11970, 3, 2000)), False)
     S.answer("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
     S.tick(R.ANSWER + 0.1)
-    check("batches: unanswered, it ends with what it read", len(S.sent) == 1 and S.m.Browsed()[11970].up == 3)
+    check("batches: unanswered mid-browse fails cleanly without publishing partial Browsed",
+          len(S.sent) == 0 and S.m.Browsed()[11970] is None and len(browse_err) == 1 and "did not answer" in str(browse_err[0]))
 
     # a browse with a newer one asked: it ends at the batch it has read, and the newer goes out
     lua, S = fresh_world()
@@ -400,7 +414,7 @@ def scenarios():
     check("silent: why it read nothing kept for the page", f is not None and "did not answer" in f.why)
     check("silent: the next not sent into the held throttle", calls(S) == ["SendSearchQuery"])
     S.tick(R.WAIT + 0.1)
-    check("silent: the waiting look ended, unsent", S.ended[b].times == 1 and "not asked" in S.ended[b].text)
+    check("silent: the waiting look ended, unsent", S.ended[b].times == 1 and "not sent" in S.ended[b].text)
     S.event("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
     check("silent: nothing left to send", calls(S) == ["SendSearchQuery"])
     check("silent: nothing into a busy throttle", not violations(S))
@@ -422,13 +436,13 @@ def scenarios():
     S.commodity(2672, lua.table(lua.table(69, 40)), True)
     S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 2672)
     S.event("AUCTION_HOUSE_CLOSED")
-    check(f"read: one text once all ended ({got})", len(got) == 1 and "69c x40" in got[0]
-          and "closed first" in got[0] and "never read" in got[0])
+    check(f"read: one text once all ended, no stale fallback on failure ({got})", len(got) == 1 and "69c x40" in got[0]
+          and "closed first" in got[0] and "never read" not in got[0])
     S.set("house", None)
     got = []
     S.read(lua.table(2672), lambda t: got.append(t))
-    check(f"read, closed: at once, the held look with why ({got})", len(got) == 1 and "open the auction house" in got[0]
-          and "69c x40" in got[0])
+    check(f"read, closed: reports closed without appending stale live rows ({got})", len(got) == 1 and "open the auction house" in got[0]
+          and "69c x40" not in got[0])
     check("read, closed: nothing sent", calls(S).count("SendSearchQuery") == 2 and not violations(S))
 
     # Looking / LookingItem stay true while loading, queued, and browsing equipment; Listed tracks

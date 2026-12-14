@@ -63,7 +63,7 @@ function ah.GetItemSearchResultInfo(key, i)
 	local r = answered(key)[i]
 	-- { buyout, suffix, minBid, bid }: a buyout of 0 an auction with none (bid only), as the game's nil
 	return { buyoutAmount = r[1] ~= 0 and r[1] or nil, quantity = 1, auctionID = i, minBid = r[3], bidAmount = r[4],
-		itemLink = r[2] and ("item:%d:suffix%d"):format(key.itemID, r[2]) }
+		itemLink = r[2] and ("item:%d:suffix%d"):format(key.itemID, r[2]) or ("item:%d"):format(key.itemID) }
 end
 -- a listing of several batches: items[id].batches more ADDED answers before it is whole
 function ah.HasFullItemSearchResults(key)
