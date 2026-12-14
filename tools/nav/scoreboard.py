@@ -948,13 +948,29 @@ def feed_c(quick=False):
             p.time = 1000 + f * dt
             Clock = Clock + 16.667
 
-            -- Time steady-state Arrow+Route tick separately from background slice
+            -- Time steady-state Arrow+Route tick separately from one realistic 2ms background slice
             local t_tick0 = PY_CPU_MS()
             ARROW_FRAME:OnUpdate(dt)
             local rupd = routeLayer and rawget(routeLayer, "OnUpdate")
             if rupd then rupd(routeLayer, dt) end
             local t_arrow = PY_CPU_MS() - t_tick0
-            RunJobs(2)
+            -- Run ONE bounded 2.0 ms frame slice (matching Background.lua), not an unbounded drain loop
+            if #Jobs > 0 then
+                local real_dps = debugprofilestop
+                debugprofilestop = PY_CPU_MS
+                local deadline = PY_CPU_MS() + 2.0
+                local n = #Jobs
+                for _ = 1, n do
+                    if PY_CPU_MS() >= deadline then break end
+                    local j = table.remove(Jobs, 1)
+                    if Fight and not CombatJobs[j] then
+                        Jobs[#Jobs + 1] = j
+                    elseif not j(deadline) then
+                        Jobs[#Jobs + 1] = j
+                    end
+                end
+                debugprofilestop = real_dps
+            end
             local t_dt = PY_CPU_MS() - t_tick0
 
             arrow_ms[#arrow_ms + 1] = t_arrow

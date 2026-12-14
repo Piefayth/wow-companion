@@ -949,16 +949,17 @@ local function within(px, pz, dx, dz)
 end
 local function transit(p) return p.node or p.transport or p.lift end
 
+local function failedTile(A) return A == "fail" and "unreadable" or A == false and "nowhere" or "unread" end
+
 -- Surface references are meaningful only for their map, bake and contact point.
 -- A computed boundary from Approach already lies on its edge (subject to rounding).
 local function standing(get, point, out, allowEdge)
 	local x, y, z, ze = point.x, point.y, point.z, point.ze
 	local a, p = point.a, point.p
-	local function failed(A) return A == "fail" and "unreadable" or A == false and "nowhere" or "unread" end
 	if a or p then
 		if not (a and p and point.dataset and point.dataset == T.Dataset(point.c)) then return nil, "stale surface" end
 		local A = get(a)
-		if not A or A == "fail" then return nil, failed(A) end
+		if not A or A == "fail" then return nil, failedTile(A) end
 		if not A.pn[p] then return nil, "invalid surface" end
 		if point.contacts then
 			local candidates={}
@@ -984,7 +985,7 @@ local function standing(get, point, out, allowEdge)
 	local key = ty * 64 + tx
 	local A = get(key)
 	if A == false and not allowEdge then return nil, "no destination walking tile" end
-	if not A or A == "fail" then return nil, failed(A) end
+	if not A or A == "fail" then return nil, failedTile(A) end
 	local cand = {}
 	local m, level, rejectedGround = holding(A, x, y, cand, z, ze)
 	if level == false then return nil, "floors", A, cand end
@@ -1008,7 +1009,7 @@ local function standing(get, point, out, allowEdge)
 				local k = keyAt(tx - dx, ty - dz)
 				B = false
 				if k then B = get(k) end
-				if B == nil or B == "fail" then return nil, failed(B) end
+				if B == nil or B == "fail" then return nil, failedTile(B) end
 			end
 			if B then
 				local pn, pv, vx, vz = B.pn, B.pv, B.vx, B.vz
@@ -1096,9 +1097,9 @@ end
 -- (its middle, half its length), until polygon to, or without to the first polygon holding the point -> into VIS the
 -- polygons from from to it, how many; nil when none is reached
 local QK, QP, VIS = {}, {}, {}
-local function moveAlong(c, from, x0, y0, x, y, to)
+local function moveAlong(c, from, x0, y0, x, y, to, slack)
 	local cx, cy = (x0 + x) / 2, (y0 + y) / 2
-	local r = sqrt((x - x0) ^ 2 + (y - y0) ^ 2) / 2 + 0.001
+	local r = sqrt((x - x0) ^ 2 + (y - y0) ^ 2) / 2 + (slack or 0.001)
 	local r2 = r * r
 	QK[1], QP[1] = from, 0
 	local n, head, found = 1, 1, nil
@@ -1128,13 +1129,16 @@ local function moveAlong(c, from, x0, y0, x, y, to)
 	return m
 end
 
+local locC, locD
+local function locGet(key) return adt(locC, locD, key, nil) end
+local locOut, locPt = {}, {}
+
 function T.Locate(c, x, y, z, was, ze)
 	local d = T.Maps[c]
 	local state = packages[name(c)]
 	if not d and state == "absent" then return nil, "no map" end
 	if d and d.corrupt or not d and state == "corrupt" then return nil, "unreadable" end
 	if not d or not d.partOf then return nil, "unread" end
-	local function get(key) return adt(c, d, key, nil) end
 	local dataset = T.Dataset(c)
 	if not z and was and not was.off and was.c == c and was.dataset == dataset then
 		local A = adt(c, d, was.a, nil)
@@ -1151,7 +1155,9 @@ function T.Locate(c, x, y, z, was, ze)
 			-- neighbour holding the point, polygons over each other at a vertex three share put the player on one the move
 			-- never crossed into, and the corridor, moved as Detour's is, could not follow them there: planned again,
 			-- Silithus, tools/arrow_follow.py --busy, 2026-12-10)
-			local n = moveAlong(c, was.a * 65536 + was.p, was.x, was.y, x, y)
+			local fromKey = was.a * 65536 + was.p
+			local n = moveAlong(c, fromKey, was.x, was.y, x, y)
+			if not n then n = moveAlong(c, fromKey, was.x, was.y, x, y, nil, 0.5) end
 			if n then
 				local key = VIS[n]
 				return { c = c, dataset = dataset, a = floor(key / 65536), p = key % 65536, x = x, y = y }
@@ -1162,14 +1168,23 @@ function T.Locate(c, x, y, z, was, ze)
 			local _, _, _, h = nearestOn(A, was.p, px, pz)
 			z = h * CH
 		end
+	elseif not z and was and was.off and was.c == c and was.dataset == dataset then
+		-- Keep vertical floor lock while brushing a bridge/ramp parapet across consecutive frames
+		local A = adt(c, d, was.a, nil)
+		if A and A ~= "fail" then
+			local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
+			local _, _, _, h = nearestOn(A, was.p, px, pz)
+			z = h * CH
+		end
 	end
-	local out = {}
-	local m, why = standing(get, { x=x, y=y, z=z, ze=ze }, out, true)
+	locC, locD = c, d
+	locPt.x, locPt.y, locPt.z, locPt.ze = x, y, z, ze
+	local m, why = standing(locGet, locPt, locOut, true)
 	if not m then return nil, why end
-	local at={c=c,dataset=dataset,a=out[2],p=out[1],x=out[3],y=out[4],off=x~=out[3] or y~=out[4]}
+	local at={c=c,dataset=dataset,a=locOut[2],p=locOut[1],x=locOut[3],y=locOut[4],off=x~=locOut[3] or y~=locOut[4]}
 	if m>1 and not at.off then
 		at.contacts={}
-		for i=1,m do at.contacts[i]=out[4*i-3] end
+		for i=1,m do at.contacts[i]=locOut[4*i-3] end
 	end
 	return at
 end
@@ -2177,10 +2192,17 @@ end
 -- own ends.
 -- -> the index in items of the last corner's portal (i0 - 1 - #pre: none), and stop's index when it stopped
 local MIN_TARGET2 = 0.01 ^ 2 -- (yards: Detour's findCorners prunes corners this near the start, MIN_TARGET_DIST)
+local F_FROM, F_TO = { 0, 0 }, { 0, 0 }
 local function tri(ax, ay, bx, by, cx, cy) return (cx - ax) * (by - ay) - (bx - ax) * (cy - ay) end
 local function funnel(sx, sy, ex, ey, items, i0, i1, out, pace, marks, pre, stop)
-	-- (the ends are this call's own: a funnel paced across a yield never shares them with another)
-	local FROM, TO = { sx, sy }, { ex, ey }
+	-- (synchronous steering calls with pace==always reuse F_FROM/F_TO with zero allocation; paced calls allocate their own)
+	local FROM, TO
+	if pace == always then
+		F_FROM[1], F_FROM[2], F_TO[1], F_TO[2] = sx, sy, ex, ey
+		FROM, TO = F_FROM, F_TO
+	else
+		FROM, TO = { sx, sy }, { ex, ey }
+	end
 	local first = i0 - (pre and #pre or 0)
 	local last = i1 + 1 -- the end, as a portal of its own
 	local apex, left, right = FROM, FROM, FROM
@@ -3081,10 +3103,18 @@ local function mergeMoved(C, v, n)
 	return fv < n
 end
 -- dtMergeCorridorStartShortcut: v (from the corridor's first polygon) in place of the path up to the furthest of
--- them in it
+-- them in it; returns without allocating when v already matches the corridor prefix up to fp.
 local function mergeShortcut(C, v, n)
 	local fp, fv = furthest(C, v, n)
 	if not fp or fv <= 1 then return end
+	if fv == fp then
+		local nf, same = #C.front, true
+		for k = 1, fv - 1 do
+			local cur = k <= nf and C.front[k] or C.cells[C.ci + k - nf - 1][1]
+			if cur ~= v[k] then same = false break end
+		end
+		if same then return end
+	end
 	local front = {}
 	for k = 1, fv - 1 do front[#front + 1] = v[k] end
 	rejoin(C, fp, front)
@@ -3248,24 +3278,103 @@ function T.Steer(walk, at, x, y)
 		C.gx, C.gy = path[#path].x, path[#path].y
 	end
 	-- movePosition; over the corridor's next drop (moveOverOffmeshConnection) when the player stands on its landing's
-	-- polygon, or the move finds no way to them but one from that landing does
+	-- polygon, or the move finds no way to them but one from that landing does. For brief off-mesh projections (at.off),
+	-- move along the mesh to the projected point (at.x, at.y) while funneling from the player's true (x, y) for smooth rejoin.
+	local sx, sy = at.off and at.x or x, at.off and at.y or y
 	local key = at.a * 65536 + at.p
 	local c
 	for _, l in ipairs(C.landings) do if l > C.ci then c = l break end end
 	if c and cells[c][1] == key then
 		C.front, C.ci, C.pre = {}, c, nil
 	else
-		local n = moveAlong(C.inst, C.front[1] or cells[C.ci][1], C.x, C.y, x, y, key)
+		local fromKey = C.front[1] or cells[C.ci][1]
+		local n = moveAlong(C.inst, fromKey, C.x, C.y, sx, sy, key)
+		if not n then
+			local step = sqrt((sx - C.x) ^ 2 + (sy - C.y) ^ 2)
+			n = moveAlong(C.inst, fromKey, C.x, C.y, sx, sy, key, max(2.0, step * 0.5))
+		end
 		if not n and c then
 			local it = C.items[cells[c][2]]
-			n = moveAlong(C.inst, cells[c][1], it[2], it[3], x, y, key)
+			n = moveAlong(C.inst, cells[c][1], it[2], it[3], sx, sy, key)
+			if not n then
+				local step = sqrt((sx - it[2]) ^ 2 + (sy - it[3]) ^ 2)
+				n = moveAlong(C.inst, cells[c][1], it[2], it[3], sx, sy, key, max(2.0, step * 0.5))
+			end
 			if n then C.front, C.ci, C.pre = {}, c, nil end
 		end
-		if not n then return nil end
-		if mergeMoved(C, VIS, n) then C.left = (C.left or 0) + 1 topology(C, x, y) end
+		if n then
+			if mergeMoved(C, VIS, n) then C.left = (C.left or 0) + 1 topology(C, sx, sy) end
+		else
+			-- Jump/hop onto a corridor polygon or adjacent polygon within 15 yd without skipping a drop
+			local fp = placeOf(C, key)
+			local maxFp = c and (#C.front + c - C.ci) or nil
+			if fp and (not maxFp or fp <= maxFp) and (sx - C.x) ^ 2 + (sy - C.y) ^ 2 <= 225 then
+				rejoin(C, fp, {})
+			elseif (sx - C.x) ^ 2 + (sy - C.y) ^ 2 <= 225 then
+				-- Bounded A* reconnect from player's polygon to nearest corridor polygon ahead
+				local endKey, gx, gy = cells[#cells][1], C.gx, C.gy
+				local rn = 1
+				AK[1], AP[1], AC[1], AX[1], AY[1], AF[1] = key, 0, 0, sx, sy, OPEN
+				AT[1] = sqrt((sx - gx) ^ 2 + (sy - gy) ^ 2) * H_SCALE
+				AI[key] = 1
+				for _ = 1, ITER do
+					local best
+					for i = 1, rn do
+						if AF[i] == OPEN and (not best or AT[i] < AT[best]) then best = i end
+					end
+					if not best then break end
+					AF[best] = SHUT
+					local bk = AK[best]
+					local bfp = placeOf(C, bk)
+					if bfp and (not maxFp or bfp <= maxFp) then break end
+					if bk == endKey then break end
+					local A, p = polyAt(C.inst, bk)
+					local parent = AP[best] > 0 and AK[AP[best]]
+					for k = 0, A and around(C.inst, A, p) - 1 or -1 do
+						local nk = NB[5 * k + 1]
+						local i = AI[nk]
+						if nk ~= parent and not (i and AP[i] ~= 0 and AP[i] == AP[best]) then
+							if not i then
+								rn = rn + 1
+								i = rn
+								AI[nk], AK[i], AF[i] = i, nk, 0
+								AX[i], AY[i] = (NB[5 * k + 2] + NB[5 * k + 4]) / 2, (NB[5 * k + 3] + NB[5 * k + 5]) / 2
+							end
+							local cost = AC[best] + sqrt((AX[i] - AX[best]) ^ 2 + (AY[i] - AY[best]) ^ 2)
+							local h = sqrt((AX[i] - gx) ^ 2 + (AY[i] - gy) ^ 2) * H_SCALE
+							local total = cost + h
+							if not (AF[i] ~= 0 and total >= AT[i]) then
+								AP[i], AC[i], AT[i], AF[i] = best, cost, total, OPEN
+							end
+						end
+					end
+				end
+				local rfp, rfi
+				for i = 1, rn do
+					local hit = placeOf(C, AK[i])
+					if hit and (not maxFp or hit <= maxFp) and (not rfp or hit > rfp) then rfp, rfi = hit, i end
+				end
+				for i = 1, rn do AI[AK[i]] = nil end
+				if rfp and rfi then
+					local m, idx = 0, rfi
+					while idx > 0 do m, idx = m + 1, AP[idx] end
+					clear(RESV)
+					idx = rfi
+					for k = m, 1, -1 do RESV[k], idx = AK[idx], AP[idx] end
+					local front = {}
+					for k = 1, m - 1 do front[k] = RESV[k] end
+					rejoin(C, rfp, front)
+					C.left = (C.left or 0) + 1
+				else
+					return nil
+				end
+			else
+				return nil
+			end
+		end
 	end
-	C.x, C.y = x, y
-	local fx, fy, j, k, pk, i0 = corners(C, x, y)
+	C.x, C.y = sx, sy
+	local fx, fy, j, k, pk, i0 = corners(C, sx, sy)
 	if not fx then return nil end
 	-- optimizePathVisibility, toward the second corner (Detour's corners go on past the stretch's end: the path's)
 	local nx, ny
@@ -3276,16 +3385,16 @@ function T.Steer(walk, at, x, y)
 		local c = CORNERS[1]
 		nx, ny = c and c[1] or fx, c and c[2] or fy
 	end
-	local dist = sqrt((nx - x) ^ 2 + (ny - y) ^ 2)
+	local dist = sqrt((nx - sx) ^ 2 + (ny - sy) ^ 2)
 	if dist >= 0.01 then
 		local s = RANGE / dist
 		clear(RAY)
-		local clearLine, t = T.Sight(C.inst, at, x, y, x + (nx - x) * s, y + (ny - y) * s, RAY)
+		local clearLine, t = T.Sight(C.inst, at, sx, sy, sx + (nx - sx) * s, sy + (ny - sy) * s, RAY)
 		if (clearLine or t > 0.99) and #RAY > 1 then
 			local front, ci = C.front, C.ci
 			mergeShortcut(C, RAY, #RAY)
 			if C.front ~= front or C.ci ~= ci then
-				fx, fy, j, k, pk, i0 = corners(C, x, y)
+				fx, fy, j, k, pk, i0 = corners(C, sx, sy)
 				if not fx then return nil end
 			end
 		end
