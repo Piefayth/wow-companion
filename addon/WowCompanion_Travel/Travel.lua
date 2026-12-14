@@ -101,8 +101,8 @@ tr[11616].vessel, tr[11616].side, tr[11616].docks = "boat", "Alliance", {
 }
 
 -- Estimated ranking seconds (expected half-cycle wait + per-leg sailing + intermediate stop waits)
--- for unmeasured N-stop transport loops when tr.times is absent.
-local VESSEL_SPEED = 20.0
+-- for unmeasured N-stop transport loops when tr.times is absent (WoW vessels cruise at 30 yd/s).
+local VESSEL_SPEED = 30.0
 function T.TransportEstimate(id, fromStop, toStop)
 	local tr = D.transports and D.transports[id]
 	local stops = tr and tr.stops
@@ -222,6 +222,7 @@ local entranceZ = {
 	[70]  = 209.8,  -- Uldaman
 	[90]  = 257.7,  -- Gnomeregan (Hall of Gears underground via elevator 80023)
 	[109] = 22.1,   -- Sunken Temple
+	[129] = 48.0,   -- Razorfen Downs
 	[189] = 161.0,  -- Scarlet Monastery
 	[209] = 9.1,    -- Zul'Farrak
 	[230] = 167.4,  -- Blackrock Depths

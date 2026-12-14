@@ -781,11 +781,114 @@ def feed_b(quick=False):
         ("horde_org_plaza_hull_to_fm", {"c": 1, "x": 1657.4, "y": -4417.0, "z": 16.5}, node_pt(23), "Horde", [], False),
         ("horde_silithus_hive_to_tal", {"c": 1, "x": -8015.7, "y": 1180.8, "z": None}, node_pt(22), "Horde", horde_known, False),
         ("horde_cenarion_road_to_tal", {"c": 1, "x": -6882.1, "y": 875.0, "z": None}, node_pt(22), "Horde", horde_known, False),
+        # Milestone 10 expanded 100+ production stress matrix:
+        # 1) All remaining capital-to-capital & major hub pairs (both directions)
+        ("horde_uc_to_org_xcont", node_pt(11), node_pt(23), "Horde", horde_known, False),
+        ("horde_uc_to_tb_xcont", node_pt(11), node_pt(22), "Horde", horde_known, False),
+        ("horde_org_to_tb", node_pt(23), node_pt(22), "Horde", horde_known, False),
+        ("horde_tb_to_org", node_pt(22), node_pt(23), "Horde", horde_known, False),
+        ("alliance_if_to_sw", node_pt(6), node_pt(2), "Alliance", alliance_known, False),
+        ("alliance_theramore_to_sw_xcont", node_pt(32), node_pt(2), "Alliance", alliance_known, False),
+        ("alliance_auberdine_to_sw_xcont", node_pt(26), node_pt(2), "Alliance", alliance_known, False),
+        ("alliance_theramore_to_if_xcont", node_pt(32), node_pt(6), "Alliance", alliance_known, False),
+        ("alliance_ruttheran_to_if_xcont", node_pt(27), node_pt(6), "Alliance", alliance_known, False),
+        ("horde_gromgol_to_org_xcont", node_pt(20), node_pt(23), "Horde", horde_known, False),
+        ("horde_bb_to_org_xcont", node_pt(18), node_pt(23), "Horde", horde_known, False),
+        ("horde_org_to_bb_xcont", node_pt(23), node_pt(18), "Horde", horde_known, False),
+        ("horde_ratchet_to_bb_290", node_pt(80), node_pt(18), "Horde", [], False),
+        ("horde_bb_to_ratchet_290", node_pt(18), node_pt(80), "Horde", [], False),
+        # 2) Every wired boat, zeppelin, N-stop loop, tram, airship, and lift leg
+        ("alliance_theramore_to_menethil_292", node_pt(32), node_pt(7), "Alliance", [], False),
+        ("alliance_ruttheran_to_auberdine_293", node_pt(27), node_pt(26), "Alliance", [], False),
+        ("alliance_menethil_to_auberdine_11167", node_pt(7), node_pt(26), "Alliance", [], False),
+        ("alliance_auberdine_to_menethil_11167", node_pt(26), node_pt(7), "Alliance", [], False),
+        ("alliance_auberdine_to_southshore_11167", node_pt(26), node_pt(14), "Alliance", [], False),
+        ("alliance_southshore_to_auberdine_11167", node_pt(14), node_pt(26), "Alliance", [], False),
+        ("alliance_sw_to_auberdine_11616", node_pt(2), node_pt(26), "Alliance", [], False),
+        ("alliance_auberdine_to_sw_11616", node_pt(26), node_pt(2), "Alliance", [], False),
+        ("alliance_feathermoon_island_to_shore_303", node_pt(41), {"c": 1, "x": -4455.0, "y": 2430.0, "z": None}, "Alliance", [], False),
+        ("alliance_shore_to_feathermoon_303", {"c": 1, "x": -4455.0, "y": 2430.0, "z": None}, node_pt(41), "Alliance", [], False),
+        ("horde_steamwheedle_to_powderfuse_11391", node_pt(40), {"c": 0, "x": -8229.30, "y": -5786.79, "z": 6.25}, "Horde", [], False),
+        ("alliance_steamwheedle_to_powderfuse_11391", node_pt(39), {"c": 0, "x": -8229.30, "y": -5786.79, "z": 6.25}, "Alliance", [], False),
+        ("alliance_sw_to_if_tram_176080", node_pt(2), node_pt(6), "Alliance", [], False),
+        ("alliance_if_to_sw_tram_176080", node_pt(6), node_pt(2), "Alliance", [], False),
+        ("alliance_if_to_gnomeregan_80023", node_pt(6), {"c": 90, "x": 0.0, "y": 0.0}, "Alliance", [], False),
+        ("alliance_gnomeregan_to_if_80023", {"c": 0, "x": -5172.0, "y": 648.0, "z": 248.6}, node_pt(6), "Alliance", [], False),
+        ("horde_uc_lower_to_ruins_lift", {"c": 0, "x": 1594.7, "y": 291.75, "z": -41.25}, {"c": 0, "x": 1630.0, "y": 240.0, "z": 62.0}, "Horde", [], False),
+        ("horde_tb_upper_to_mulgore_lift", {"c": 1, "x": -1276.9, "y": 99.3, "z": 128.7}, {"c": 1, "x": -1556.6, "y": 145.3, "z": -7.9}, "Horde", [], False),
+        ("horde_1k_canyon_to_barrens_lift", {"c": 1, "x": -4664.24, "y": -1834.9, "z": -43.33}, {"c": 1, "x": -4660.73, "y": -1852.71, "z": 85.7}, "Horde", [], False),
+        # 3) Zephras Isle (Map 2991) inbound, outbound, and intra-isle routes
+        ("alliance_dalaran_to_zephras_11398", {"c": 0, "x": 533.80, "y": 423.21, "z": 110.25}, {"c": 2991, "x": 1960.0, "y": 700.0, "z": 649.5}, "Alliance", alliance_known, False),
+        ("alliance_zephras_to_dalaran_11398", {"c": 2991, "x": 1960.0, "y": 700.0, "z": 649.5}, {"c": 0, "x": 533.80, "y": 423.21, "z": 110.25}, "Alliance", alliance_known, False),
+        ("horde_tb_to_zephras_11457", {"c": 1, "x": -768.03, "y": 394.52, "z": 187.0}, {"c": 2991, "x": 1960.0, "y": 700.0, "z": 649.5}, "Horde", horde_known, False),
+        ("horde_zephras_to_tb_11457", {"c": 2991, "x": 1960.0, "y": 700.0, "z": 649.5}, {"c": 1, "x": -768.03, "y": 394.52, "z": 187.0}, "Horde", horde_known, False),
+        ("zephras_horde_to_alliance_dock", {"c": 2991, "x": 1961.98, "y": 1001.91, "z": 663.5}, {"c": 2991, "x": 1856.9, "y": 576.95, "z": 645.31}, "Horde", [], False),
+        ("zephras_alliance_to_horde_dock", {"c": 2991, "x": 1856.9, "y": 576.95, "z": 645.31}, {"c": 2991, "x": 1961.98, "y": 1001.91, "z": 663.5}, "Alliance", [], False),
+        # 4) Orgrimmar Valley of Honor & multi-floor dungeon entrances
+        ("horde_org_vos_to_voh", {"c": 1, "x": 1629.0, "y": -4373.0, "z": 31.2}, {"c": 1, "x": 1951.2, "y": -4690.5, "z": 25.7}, "Horde", [], False),
+        ("horde_org_voh_to_vos", {"c": 1, "x": 1951.2, "y": -4690.5, "z": 25.7}, {"c": 1, "x": 1629.0, "y": -4373.0, "z": 31.2}, "Horde", [], False),
+        ("alliance_sw_to_stockade_ent34", node_pt(2), {"c": 34, "x": 0.0, "y": 0.0}, "Alliance", alliance_known, False),
+        ("horde_uc_to_sm_ent189", node_pt(11), {"c": 189, "x": 0.0, "y": 0.0}, "Horde", horde_known, False),
+        ("alliance_if_to_brd_ent230", node_pt(6), {"c": 230, "x": 0.0, "y": 0.0}, "Alliance", alliance_known, False),
+        ("horde_uc_to_scholo_ent289", node_pt(11), {"c": 289, "x": 0.0, "y": 0.0}, "Horde", horde_known, False),
+        ("horde_lhc_to_strat_ent329", node_pt(67), {"c": 329, "x": 0.0, "y": 0.0}, "Horde", horde_known, False),
+        ("horde_org_to_rfc_ent389", node_pt(23), {"c": 389, "x": 0.0, "y": 0.0}, "Horde", horde_known, False),
+        ("horde_gadgetzan_to_zf_ent209", node_pt(40), {"c": 209, "x": 0.0, "y": 0.0}, "Horde", horde_known, False),
+        ("horde_xr_to_rfk_ent47", node_pt(25), {"c": 47, "x": 0.0, "y": 0.0}, "Horde", horde_known, False),
+        ("alliance_ss_to_sfk_ent33", node_pt(14), {"c": 33, "x": 0.0, "y": 0.0}, "Alliance", alliance_known, False),
+        # 5) Ghost corpse-run routes (0 flights/transports/tram/jumps)
+        ("ghost_durotar_walk", {"c": 1, "x": 315.0, "y": -4740.0, "z": 9.5}, {"c": 1, "x": 1350.0, "y": -4380.0, "z": None}, "Horde", horde_known, True),
+        ("ghost_mulgore_walk", {"c": 1, "x": -2280.6, "y": -371.0, "z": -9.56}, {"c": 1, "x": -1556.6, "y": 145.3, "z": -7.9}, "Horde", horde_known, True),
+        ("ghost_dun_morogh_walk", {"c": 0, "x": -5590.0, "y": 460.0, "z": None}, {"c": 0, "x": -5040.0, "y": -808.0, "z": 495.1}, "Alliance", alliance_known, True),
+        ("ghost_sw_to_elwynn", node_pt(2), {"c": 0, "x": -9462.0, "y": 62.0, "z": 56.0}, "Alliance", alliance_known, True),
+        # 6) Cross-zone EK & Kalimdor stress matrix across all major zones, islands & towers
+        ("horde_org_to_everlook", node_pt(23), node_pt(53), "Horde", horde_known, False),
+        ("horde_org_to_silithus", node_pt(23), node_pt(72), "Horde", horde_known, False),
+        ("horde_org_to_ungoro", node_pt(23), node_pt(79), "Horde", horde_known, False),
+        ("horde_org_to_campmojache", node_pt(23), node_pt(42), "Horde", horde_known, False),
+        ("horde_org_to_shadowprey", node_pt(23), node_pt(38), "Horde", horde_known, False),
+        ("horde_org_to_splintertree", node_pt(23), node_pt(61), "Horde", horde_known, False),
+        ("horde_org_to_valormok", node_pt(23), node_pt(44), "Horde", horde_known, False),
+        ("horde_org_to_bloodvenom", node_pt(23), node_pt(48), "Horde", horde_known, False),
+        ("horde_org_to_sunrock", node_pt(23), node_pt(29), "Horde", horde_known, False),
+        ("horde_org_to_freewind", node_pt(23), node_pt(30), "Horde", horde_known, False),
+        ("horde_moonglade_to_tb_oneway", {"c": 1, "x": 7785.5, "y": -2403.5, "z": 489.56}, node_pt(22), "Horde", horde_known, False),
+        ("horde_uc_to_lightshope", node_pt(11), node_pt(67), "Horde", horde_known, False),
+        ("horde_uc_to_revantusk", node_pt(11), node_pt(76), "Horde", horde_known, False),
+        ("horde_uc_to_hammerfall", node_pt(11), node_pt(17), "Horde", horde_known, False),
+        ("horde_uc_to_tarrenmill", node_pt(11), node_pt(13), "Horde", horde_known, False),
+        ("horde_uc_to_stonard", node_pt(11), node_pt(56), "Horde", horde_known, False),
+        ("horde_uc_to_flamecrest", node_pt(11), node_pt(70), "Horde", horde_known, False),
+        ("horde_uc_to_thorium", node_pt(11), node_pt(75), "Horde", horde_known, False),
+        ("horde_plaguewood_to_uc", node_pt(84), node_pt(11), "Horde", horde_known, False),
+        ("alliance_sw_to_darkshire", node_pt(2), node_pt(12), "Alliance", alliance_known, False),
+        ("alliance_sw_to_lakeshire", node_pt(2), node_pt(5), "Alliance", alliance_known, False),
+        ("alliance_sw_to_nethergarde", node_pt(2), node_pt(45), "Alliance", alliance_known, False),
+        ("alliance_sw_to_morgansvigil", node_pt(2), node_pt(71), "Alliance", alliance_known, False),
+        ("alliance_if_to_thelsamar", node_pt(6), node_pt(8), "Alliance", alliance_known, False),
+        ("alliance_if_to_thorium", node_pt(6), node_pt(74), "Alliance", alliance_known, False),
+        ("alliance_if_to_refugepointe", node_pt(6), node_pt(16), "Alliance", alliance_known, False),
+        ("alliance_if_to_aeriepeak", node_pt(6), node_pt(43), "Alliance", alliance_known, False),
+        ("alliance_if_to_chillwind", node_pt(6), node_pt(66), "Alliance", alliance_known, False),
+        ("alliance_if_to_lightshope", node_pt(6), node_pt(67), "Alliance", alliance_known, False),
+        ("alliance_plaguewood_to_chillwind", node_pt(84), node_pt(66), "Alliance", alliance_known, False),
+        ("alliance_auberdine_to_astranaar", node_pt(26), node_pt(28), "Alliance", alliance_known, False),
+        ("alliance_auberdine_to_everlook", node_pt(26), node_pt(52), "Alliance", alliance_known, False),
+        ("alliance_auberdine_to_talonbranch", node_pt(26), node_pt(65), "Alliance", alliance_known, False),
+        ("alliance_auberdine_to_nijel", node_pt(26), node_pt(37), "Alliance", alliance_known, False),
+        ("alliance_auberdine_to_feathermoon", node_pt(26), node_pt(41), "Alliance", alliance_known, False),
+        ("alliance_auberdine_to_silithus", node_pt(26), node_pt(73), "Alliance", alliance_known, False),
+        ("alliance_theramore_to_ungoro", node_pt(32), node_pt(79), "Alliance", alliance_known, False),
+        ("alliance_theramore_to_talrendis", node_pt(32), node_pt(64), "Alliance", alliance_known, False),
+        ("alliance_moonglade_to_ruttheran_oneway", node_pt(62), node_pt(27), "Alliance", alliance_known, False),
+        ("alliance_silithus_to_sw_xcont", node_pt(73), node_pt(2), "Alliance", alliance_known, False),
+        ("horde_silithus_to_uc_xcont", node_pt(72), node_pt(11), "Horde", horde_known, False),
     ]
     if quick:
         routes_spec = routes_spec[:14] + routes_spec[16:22]
 
     plan_fn = lua.eval("""function(from, to, side, known, ghost, slice_ms)
+        collectgarbage("collect")
         local T = WC.Travel
         local ks = nil
         if known and #known > 0 then
@@ -841,8 +944,8 @@ def feed_b(quick=False):
             solved += 1
         else:
             failed.append({"route": rname, "reason": why, "ms": round(ms, 1)})
-        # Warm run & determinism check (sliced 3ms vs unsliced 100000ms) on first 10 routes
-        if idx < 10:
+        # Warm run & determinism check (sliced 3ms vs unsliced 100000ms) on 20 diverse routes
+        if idx < 15 or idx in (36, 48, 60, 72, 95):
             det_checks += 1
             ok2, why2, ms2, _, _, sig2, sec2, _ = plan_fn(
                 lua.table_from(src), lua.table_from(dst), side, k_tbl, ghost, 100000.0

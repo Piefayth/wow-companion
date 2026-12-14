@@ -26,7 +26,7 @@ Log in and /reload once to save a mailbox identity. Each local history belongs
 to one saved account and install. The running companion listens for its global
 Talk binding until paused or quit. Setup only records during a focused test.
 
-## Addons (405)
+## Addons (406)
 
 - `Compendium_Baseline` (8 files): Unverified Classic/Forever reference baseline (quests, NPCs, objects, items) used strictly as a Tier 3 fallback when your play and Forever player records lack a fact. Structured facts derived from QuestieDB-Forever v1.1.14 (GPL-3.0).
 - `Compendium_DropTables` (6 files): What Forever Drop Tables' players' corpses held on World of Warcraft: Forever (drops, coin, skinning, where they were killed), for the Compendium. Data from Forever Drop Tables contributors (https://github.com/valcheffnet/DropTables), CC BY-SA 4.0.
@@ -127,6 +127,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - `WowCompanion_Walk0_168` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
 - `WowCompanion_Walk0_169` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
 - `WowCompanion_Walk0_17` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk0_170` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
 - `WowCompanion_Walk0_18` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
 - `WowCompanion_Walk0_19` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
 - `WowCompanion_Walk0_2` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.

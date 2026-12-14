@@ -739,6 +739,73 @@ def test_m9_stability_transports_lifts_ghost_and_reload():
     print("ok   M9: stacked floors, SW balcony, IF curb continuity, 6 transit lifecycles, and ghost-mode invariants")
 
 
+def test_m10_exact_region_field_rfd_nstop_and_determinism():
+    """Milestone 10: RFD entranceZ=48, VESSEL_SPEED=30 N-stop t11167/t11391, Moonglade n63, and exact sliced/unsliced determinism."""
+    lua, _ = harness_arrow.shipped_mesh()
+    import luagame
+    lua.globals().PY_CPU_MS = luagame.cpu_ms
+    lua.execute("""
+        local T = WC.Travel
+        local D = T.Data
+        local hold = {}
+
+        -- 1. Razorfen Downs (ENT 129) has verified floor height z=48.0 and exact T.Locate parity
+        local rfd = D.entrances[129]
+        assert(rfd and rfd.z == 48.0, "M10 RFD entranceZ missing")
+        while not T.Load(rfd.c, rfd.x, rfd.y, hold) do end
+        local atRfd, whyRfd = T.Locate(rfd.c, rfd.x, rfd.y, rfd.z)
+        assert(atRfd and not atRfd.off, "M10 RFD exact locate failed: " .. tostring(whyRfd))
+
+        -- 2. VESSEL_SPEED=30 makes t11167 N-stop Menethil -> Auberdine & Auberdine -> Southshore take the boat cleanly
+        local function plan_pair(fromPt, toPt, side, knownFn, sliceMs)
+            collectgarbage("collect")
+            local t0 = PY_CPU_MS()
+            local job = T.Plan(fromPt, toPt, 1000, knownFn, {run=14, swim=4.72}, {}, side)
+            local ws = 0
+            repeat
+                local s0 = PY_CPU_MS()
+                local dl = s0 + (sliceMs or 100000)
+                local done = job.Step(function() return PY_CPU_MS() < dl end)
+                local dt = PY_CPU_MS() - s0
+                if dt > ws then ws = dt end
+            until done
+            return job, PY_CPU_MS() - t0, ws
+        end
+        local function node(id) local n = D.nodes[id] return {c=n.c, x=n.x, y=n.y, z=n.z} end
+        local allH = function(id) local n = D.nodes[id] return n and (n.side == "H" or n.side == "B") end
+        local allA = function(id) local n = D.nodes[id] return n and (n.side == "A" or n.side == "B") end
+
+        local checks = {
+            {"t11167_menethil_auberdine", node(7), node(26), "Alliance", nil, "ride"},
+            {"t11167_auberdine_southshore", node(26), node(14), "Alliance", nil, "ride"},
+            {"t11391_steamwheedle_powderfuse", node(40), {c=0, x=-8229.30, y=-5786.79, z=6.25}, "Horde", nil, "ride"},
+            {"moonglade_n63_tb_oneway", {c=1, x=7785.5, y=-2403.5, z=489.56}, node(22), "Horde", allH, "flight"},
+            {"if_gnomeregan_lift", node(6), {c=90, x=0, y=0}, "Alliance", nil, "lift"},
+            {"uc_sm_ent189", node(11), {c=189, x=0, y=0}, "Horde", allH, "lift"},
+            {"silithus_uc_xcont", node(72), node(11), "Horde", allH, "ride"},
+            {"if_brd_ent230", node(6), {c=230, x=0, y=0}, "Alliance", allA, "flight"},
+        }
+        for _, tc in ipairs(checks) do
+            local label, src, dst, side, kfn, expectKind = tc[1], tc[2], tc[3], tc[4], tc[5], tc[6]
+            local j1, ms1, ws1 = plan_pair(src, dst, side, kfn, 3.0)
+            local j2, _, _ = plan_pair(src, dst, side, kfn, 100000.0)
+            assert(j1.legs and j2.legs, "M10 " .. label .. " failed: " .. tostring(j1.reason))
+            assert(#j1.legs == #j2.legs and math.abs(j1.legs.seconds - j2.legs.seconds) < 1e-4,
+                "M10 " .. label .. " sliced vs unsliced mismatch")
+            local saw = false
+            for i = 1, #j1.legs do
+                assert(j1.legs[i].kind == j2.legs[i].kind, "M10 " .. label .. " leg kind drift")
+                if j1.legs[i].kind == expectKind then saw = true end
+                assert(not (i > 1 and j1.legs[i].kind == "flight" and j1.legs[i-1].kind == "flight"),
+                    "M10 " .. label .. " flight->flight chain")
+            end
+            assert(saw, "M10 " .. label .. " missing expected " .. expectKind)
+            assert(ws1 <= 8.0, string.format("M10 %s worst slice %.2fms > 8ms", label, ws1))
+        end
+    """)
+    print("ok   M10: RFD entranceZ=48, t11167/t11391 VESSEL_SPEED=30, Moonglade n63, and exact sliced/unsliced determinism")
+
+
 if __name__ == "__main__":
     import gc
     for fn in (
@@ -752,6 +819,7 @@ if __name__ == "__main__":
         test_m7_gnomeregan_lift_entrances_and_manifest,
         test_m8_harvest_footing_terrain_capture_and_valley_of_honor,
         test_m9_stability_transports_lifts_ghost_and_reload,
+        test_m10_exact_region_field_rfd_nstop_and_determinism,
     ):
         fn()
         gc.collect()

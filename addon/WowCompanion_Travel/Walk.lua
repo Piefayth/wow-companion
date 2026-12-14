@@ -49,11 +49,13 @@
 --                          component-dependent cells from the same samples. A cell holds a polygon where the polygon holds one of the cell's
 --                          4 x 4 sample points (every 2 cells of the mesh, at their middles); the polygon's
 --                          surface there is its height at those points, their mean
---   T.WalkFrom(from, speeds, closures, policy) -> S.To(to) returns a walk job (T.Walk's shape).
---                          Optional closures share complete reachability inside one search. A handle
---                          reuses the exact closed shortest-path tree and re-keys the open frontier across
---                          sequential targets from the same start (exact by consistency of the ALT bound); S.Close()
---                          releases the search state.
+--   T.WalkFrom(from, speeds, closures, policy, hold) -> S.To(to) returns a walk job.
+--                          Supply hold to prepare and retain corridors for steering.
+--                          S.To(to, true, price) refines a lower bound up to the quoted price.
+--                          S.To(to, false, limit) may return a lower bound on the sampled
+--                          optimum in .cutoff when the optimum exceeds limit.
+--                          Sequential targets reuse the source's labels and open frontier.
+--                          S.Close() releases the search state.
 --   T.Walk(from, to, speeds) -> a job: job.Step(more) works while more() and is true when done; then job.seconds
 --                          (nil: no way) and job.path ({ { x, y, z, swim, drop }, ... }: from, each corner, to; swim
 --                          the yards swum from the point before, omitted on dry stretches; drop: reached by a drop
@@ -67,19 +69,16 @@
 --     point, every point of each polygon it is in (for a portal, the side other than the one crossed to reach it: by
 --     the triangle inequality on a convex uniform-speed polygon the incoming side was already relaxed directly from
 --     the parent) costs the straight line over the polygon's speed (run on ground, swim on water); a takeoff leads
---     only to its landing, run over the flat. The estimate is the bound (below, at "The bound": the landmarks' labels
---     through the exits of a point's region, and the straight line), in yards over the faster speed, computed eagerly
---     for loaded ADTs and lazily on first pop for landings in unread ADTs: consistent, so the goal's first pop is the
---     fastest way over that graph (job.searched its seconds, job.expanded the points expanded; the least f open is no
---     bound on the straightened way's seconds, so the planner bounds a walk by its straight line alone).
+--     only to its landing. Level walks price regions backwards and crossings forwards.
+--     Directed walks search from the source. job.searched is the optimum over sampled
+--     crossings. Only a bound valid for the pulled path can price an itinerary.
 --     The way found is straightened: cut at its fixed points (the places, each landing, each portal between ground
 --     and water), each stretch pulled tight through its portals at the baked takeoff point, then each shore
 --     crossing slid along its portal to where the two speeds' seconds are least (golden section), and the funnel
 --     again, until nothing moves by MOVED yards or ROUNDS rounds. Its seconds are each leg's flat length over its
 --     stretch's speed, a drop's leg run: never more than the search's.
 --     Between two askings of more() a walk does one unit of work at most: a load, a piece (up to CHUNK raw bytes) of
---     an ADT inflated, a slice of its decoding (DECODE items), 64 of the map's component drops, 64 relaxations of a
---     region's exits valued, a slice of the straightening.
+--     an ADT inflated, a slice of its decoding (DECODE items), 64 of the map's component drops, a polygon expansion, a slice of the straightening.
 --   T.Locate(c, x, y, z, was, ze)  A new measurement always resolves afresh against local contact heights.
 --                          Without one, continuity follows portals from was until a discontinuity.
 --                          -> a place { c, a (ADT key), p (polygon), dataset, x, y } or nil, and why: "floors"
@@ -276,17 +275,12 @@ local CH = 0.25 -- yards a voxel
 local NVP = 6
 local CLIMB = 6 -- voxels: Recast's whole voxels of STEP 1.6 yd
 local SPACING = 10 -- cells: a drop's takeoffs are the middles of pieces of an open edge, ceil(its cells * 2 / SPACING)
-local LAND_REACH = 1.3 -- cells: a landing lies on its polygon or within this of it (bake.py's MAX_ERR, mesh.py's LAND_REACH)
-local UNREACHED = 65535 -- a label that reaches no landmark (tools/nav/bound.py)
--- Proposed, for the player's approval (docs/proposals/navmesh.md): crossing points every CROSS yards of a portal;
--- a place off the mesh joined to its nearest point within OFF yards; the straightening's slide stops when no
--- crossing moves by MOVED yards, or after ROUNDS rounds
 local CROSS = 8
 local OFF = 3
 local MOVED, ROUNDS = 1e-4, 4
 local DECODE = 256 -- items an ADT's decoding takes between two askings of more()
 local LSUB = 16
-local LSTEP = CELLS / LSUB -- 64 cells a locate bucket (built incrementally during "polys" decoding)
+local LSTEP = CELLS / LSUB
 
 -- the key of ADT (tx, ty), nil off the 64 x 64 grid (a key one more or less is the next ADT of the row only inside it)
 local function keyAt(tx, ty)
@@ -301,27 +295,23 @@ local function beyondKey(A, dir)
 	if dir == 1 then return keyAt(A.txi + 1, A.ty) elseif dir == 2 then return keyAt(A.txi - 1, A.ty)
 	elseif dir == 3 then return keyAt(A.txi, A.ty + 1) else return keyAt(A.txi, A.ty - 1) end
 end
--- a seam overlap's world end points on A's side (its border dir) and heights: ax, ay, az, bx, by, bz
-local function seamEnds(A, dir, s)
-	local hz0, hz1 = s.za0 * CH, s.za1 * CH
+local function seamSpan(A, dir, lo, hi)
 	if dir <= 2 then
 		local y = A.y0 + (dir == 1 and 0 or CELLS) * CS
-		return A.x0 + s.lo * CS, y, hz0, A.x0 + s.hi * CS, y, hz1
+		return A.x0 + lo * CS, y, A.x0 + hi * CS, y
 	end
 	local x = A.x0 + (dir == 3 and 0 or CELLS) * CS
-	return x, A.y0 + s.lo * CS, hz0, x, A.y0 + s.hi * CS, hz1
+	return x, A.y0 + lo * CS, x, A.y0 + hi * CS
+end
+
+local function seamEnds(A, s)
+	local ax,ay,bx,by = seamSpan(A,s.dir,s.lo,s.hi)
+	return ax,ay,s.za0*CH,bx,by,s.za1*CH
 end
 
 -- ADTs ----------------------------------------------------------------------------------------------------------
--- An ADT read (A) keeps its bytes (A.b, pack.py's layout) and reads most of them where they lie (Detour's tiles are
--- used in place, with no decoding). Decoded whole: the vertices (vx, vz, vh: voxels with its base), by polygon pn its
--- count, pw water, pc its component, pv its vertices by edge e = (p - 1) * NVP + j, each vertex's edges (out, nxt: the
--- shared-vertex rule's lists), each polygon's drops (d0, d1: its first and last, of its own ADT's and then the others',
--- numbered on), the seams (by edge: seam, each overlap's record with its crossing points' labels) and the drop groups
--- into other ADTs (groups). Worked out when first asked: a polygon's neighbours (nb, ne: neighbours()) and its drops'
--- points (dropsOf()). A polygon's region is reg(A, p), read in place; each region's exits (the bound's) are collected
--- during seams, groups and exits decoding. Read in stages, a slice of DECODE items at a time by whoever asks first
--- (decode()).
+-- Decode geometry once. Only contact queries need the locate grid. Only directed
+-- walks and steering need the drop index. Landmark planes stay in the blob.
 local KEEP = 16
 local adts = setmetatable({}, { __mode = "v" })
 local kept, tick = {}, 0
@@ -346,9 +336,11 @@ local function u32(b, pos)
 end
 local function u16(b, pos) return byte(b, pos) + byte(b, pos + 1) * 256 end
 
--- polygon p of A's region in its ADT
-local function reg(A, p) return plane2(A.b, A.org, A.np, p) end
--- an overlap of cols columns' crossing points (tools/nav/bound.py's crossings())
+local delta, sign = {}, {}
+for i = 0, 255 do
+	delta[i], sign[i] = unzigzag(i), i % 2 == 0 and 128 or -128
+end
+
 local function seamPoints(cols) return max(1, ceil(cols * CS / CROSS)) end
 
 -- the ADT's bytes read into its arrays, one slice a call; true when read, nil when its bytes are not what its counts say
@@ -384,26 +376,11 @@ local function decode(A)
 		A.of = A.ok + np
 		A.oo = A.of + 2 * np
 		if A.oo > A.endMesh then return nil end
-		A.vx, A.vz, A.vh, A.pn, A.pw, A.pc, A.pv, A.out, A.tail = {}, {}, {}, {}, {}, {}, {}, {}, {}
-		A.stage, A.at, A.x, A.z, A.y = "verts", 1, 0, 0, 0
+		A.vx, A.vz, A.vh, A.pn, A.pw, A.pc, A.pv, A.out, A.nxt = {}, {}, {}, {}, {}, {}, {}, {}, {}
+		A.stage, A.at, A.x, A.z, A.y, A.others = "count", 1, 0, 0, 0, 0
 		return true
 	end
 	local at, stop = A.at, A.at + DECODE - 1
-	if A.stage == "verts" then
-		local nv, o = A.nv, A.ov
-		stop = min(stop, nv)
-		local vx, vz, vh, out, tail, x, z, y = A.vx, A.vz, A.vh, A.out, A.tail, A.x, A.z, A.y
-		for i = at, stop do
-			x = (x + unzigzag(plane2(b, o, nv, i))) % 65536
-			z = (z + unzigzag(plane2(b, o + 2 * nv, nv, i))) % 65536
-			y = (y + unzigzag(plane2(b, o + 4 * nv, nv, i))) % 65536
-			vx[i], vz[i], vh[i], out[i], tail[i] = x, z, A.base + y, false, false
-		end
-		A.x, A.z, A.y = x, z, y
-		if stop < nv then A.at = stop + 1 return true end
-		A.stage, A.at, A.others = "count", 1, 0
-		return true
-	end
 	if A.stage == "count" then
 		-- the polygons' vertices past their first: where the fields after them begin
 		local np, kat, total = A.np, A.ok, A.others
@@ -420,90 +397,77 @@ local function decode(A)
 		A.oj = A.ol[3] + 10 * A.nl[3]
 		A.os = A.oj + 6 * A.nj
 		if A.os + 9 * A.ns > A.endMesh then return nil end
-		local loc = {}
-		for i = 1, LSUB * LSUB do loc[i] = false end
-		A.loc = loc
-		A.stage, A.at, A.f, A.k, A.k0 = "polys", 1, 0, 0, 0
+		A.stage, A.at = "verts", 1
+		return true
+	end
+	if A.stage == "verts" then
+		local nv, o = A.nv, A.ov
+		stop = min(stop, nv)
+		local vx, vz, vh, out, x, z, y = A.vx, A.vz, A.vh, A.out, A.x, A.z, A.y
+		local base, lo, hi = A.base, delta, sign
+		local a, c, d, e, f = o+nv, o+2*nv, o+3*nv, o+4*nv, o+5*nv
+		for i = at, stop do
+			local u, v, w = byte(b,o+i), byte(b,c+i), byte(b,e+i)
+			x = x + lo[u] + hi[u]*byte(b,a+i)
+			z = z + lo[v] + hi[v]*byte(b,d+i)
+			y = (y + lo[w] + hi[w]*byte(b,f+i)) % 65536
+			vx[i], vz[i], vh[i], out[i] = x, z, base+y, false
+		end
+		A.x, A.z, A.y = x, z, y
+		if stop < nv then A.at = stop + 1 return true end
+		A.stage, A.at, A.components = "components", 1, {}
+		return true
+	end
+	if A.stage == "components" then
+		local nc, cc, size = A.nc, A.components, #A.map.fixed
+		stop = min(stop, nc)
+		for i = at, stop do
+			local c = planes(b, A.occ, nc, i)
+			if c >= size then return nil end
+			cc[i] = c
+		end
+		if stop < nc then A.at = stop + 1 return true end
+		A.stage, A.at, A.f, A.k = "polys", 1, 1, 0
 		return true
 	end
 	if A.stage == "polys" then
-		-- DECODE vertices of polygons a slice, building the 16 x 16 locate grid A.loc in lockstep
-		local np = A.np
-		local pn, pw, pv, vx, vz, loc, f, k = A.pn, A.pw, A.pv, A.vx, A.vz, A.loc, A.f, A.k
-		local kat, fat, oat = A.ok, A.of, A.oo
-		local total = A.others
-		stop = np
-		for p = at, np do
-			if k - A.k0 >= DECODE then stop = p - 1 break end
-			local kind = byte(b, kat + p)
+		-- pack.order rotates each polygon to its least vertex. Other indices
+		-- are nonnegative offsets. Prepend edges as we read their vertices.
+		local np, nv, pn, pw, pv, pc = A.np, A.nv, A.pn, A.pw, A.pv, A.pc
+		local out, nxt, cc, f, k = A.out, A.nxt, A.components, A.f, A.k
+		local kat, fat, oat, cat = A.ok, A.of, A.oo, A.oc
+		local fh, oh, ch = fat+np, oat+A.others, cat+np
+		stop = min(at+127, np)
+		for p = at, stop do
+			local kind = byte(b, kat+p)
 			local n = kind % 4 + 3
-			pn[p], pw[p] = n, kind >= 4
-			f = (f + plane2(b, fat, np, p)) % 65536
-			local e = (p - 1) * NVP
-			local v1 = f + 1
-			if v1 > A.nv then return nil end
-			pv[e + 1] = v1
-			local x0, x1, z0, z1 = vx[v1], vx[v1], vz[v1], vz[v1]
-			for j = 2, n do
-				k = k + 1
-				local v = (f + plane2(b, oat, total, k)) % 65536 + 1
-				if v > A.nv then return nil end
-				pv[e + j] = v
-				local xv, zv = vx[v], vz[v]
-				if xv < x0 then x0 = xv elseif xv > x1 then x1 = xv end
-				if zv < z0 then z0 = zv elseif zv > z1 then z1 = zv end
+			f = f + byte(b,fat+p) + byte(b,fh+p)*256
+			local component = cc[1 + byte(b,cat+p) + byte(b,ch+p)*256]
+			if not component or f > nv then return nil end
+			pn[p], pw[p], pc[p] = n, kind >= 4, component
+			local e = (p-1)*NVP
+			pv[e+1], nxt[e+1], out[f] = f, out[f], e+1
+			for j = e+2, e+n do
+				k = k+1
+				local v = f + byte(b,oat+k) + byte(b,oh+k)*256
+				if v > nv then return nil end
+				pv[j], nxt[j], out[v] = v, out[v], j
 			end
-			-- Fill unused slots so A.pv stays 100% dense in Lua 5.1's array part (never spills to hash on triangles)
-			for j = n + 1, NVP do pv[e + j] = 0 end
-			local component = plane2(b, A.oc, np, p) + 1
-			if component > A.nc then return nil end
-			A.pc[p] = planes(b, A.occ, A.nc, component)
-			if A.pc[p] >= #A.map.fixed then return nil end
-			local bx0, bx1 = max(0, floor(x0 / LSTEP)), min(LSUB - 1, floor(x1 / LSTEP))
-			local bz0, bz1 = max(0, floor(z0 / LSTEP)), min(LSUB - 1, floor(z1 / LSTEP))
-			for bx = bx0, bx1 do
-				local row = bx * LSUB + 1
-				for bz = bz0, bz1 do
-					local idx = row + bz
-					local bucket = loc[idx]
-					if not bucket then bucket = {} loc[idx] = bucket end
-					bucket[#bucket + 1] = p
-				end
-			end
+			-- Close shorter rings in the unused slots so a reverse-edge
+			-- lookup only wraps at the end of the fixed stride.
+			for j = e+n+1, e+NVP do pv[j], nxt[j] = f, false end
 		end
-		A.f, A.k, A.k0 = f, k, k
+		A.f, A.k = f, k
 		if stop < np then A.at = stop + 1 return true end
-		A.stage, A.at, A.nxt, A.surfaced = "list", 1, {}, true
-		return true
-	end
-	if A.stage == "list" then
-		-- each vertex's edges in ascending order of polygon and edge (pack.py's paired(): edge a -> c is across the
-		-- first edge c -> a), built forward into dense 1-based arrays so out/nxt/tail never spill into hash tables
-		local np, pn, pv, out, nxt, tail, work = A.np, A.pn, A.pv, A.out, A.nxt, A.tail, 0
-		local p = at
-		while p <= np do
-			if work >= DECODE then A.at = p return true end
-			local n, e = pn[p], (p - 1) * NVP
-			for j = 1, NVP do nxt[e + j] = false end
-			for j = 1, n do
-				local ej = e + j
-				local a = pv[ej]
-				local t = tail[a]
-				if t then nxt[t] = ej else out[a] = ej end
-				tail[a] = ej
-			end
-			work = work + n
-			p = p + 1
-		end
-		A.tail = nil
+		A.components, A.surfaced = nil, true
 		A.jn, A.nb, A.ne, A.paired = {}, {}, {}, {}
 		A.stage, A.at = "joins", 1
 		return true
 	end
 	if A.stage == "joins" then
-		-- the edges joined otherwise than the rule: polygon * 8 + edge across, 0 none (sliced for hash-insert GC)
+		-- the edges joined otherwise than the rule: polygon * 8 + edge across, 0 none
 		local o, k, np = A.oj, A.nj, A.np
-		stop = min(at + 15, k)
+		stop = min(stop, k)
 		for i = at, stop do
 			local q, j = plane2(b, o, k, i) + 1, byte(b, o + 2 * k + i) + 1
 			local r, s = plane2(b, o + 3 * k, k, i), byte(b, o + 5 * k + i) + 1
@@ -511,39 +475,36 @@ local function decode(A)
 			A.jn[(q - 1) * NVP + j] = r * 8 + (r > 0 and s or 0)
 		end
 		if stop < k then A.at = stop + 1 return true end
-		A.stage, A.at, A.r0, A.r1, A.poly = "drops", 1, { {}, {}, {} }, { {}, {}, {} }, 0
+		A.stage, A.at, A.seam, A.pts = "seams", 1, {}, 0
+		return true
+	end
+	if A.stage == "drops" and not A.r0 then
+		A.r0, A.r1, A.poly = { {}, {}, {} }, { {}, {}, {} }, 0
 		A.tx, A.tz, A.lx, A.lz, A.lk, A.lq, A.dj = {}, {}, {}, {}, {}, {}, {}
 		return true
 	end
 	if A.stage == "drops" then
-		-- each polygon's run in each list (r0, r1: its first and last drop), capped at 8 new hash keys a slice
+		-- each polygon's run in each list (r0, r1: its first and last drop)
 		local nd = A.nd
 		stop = min(stop, nd)
-		local poly, list, first, made = A.poly, A.list or 1, A.first or 0, 0
+		local poly, list, first = A.poly, A.list or 1, A.first or 0
 		for k = at, stop do
 			while k > first + A.nl[list] do first, list, poly = first + A.nl[list], list + 1, 0 end
 			poly = (poly + plane2(b, A.ol[list], A.nl[list], k - first)) % 65536
 			local p = poly + 1
 			if p > A.np then return nil end
 			local r0, r1 = A.r0[list], A.r1[list]
-			if not r0[p] then r0[p] = k made = made + 1 end
+			if not r0[p] then r0[p] = k end
 			r1[p] = k
-			if made >= 8 then stop = k break end
 		end
 		A.poly, A.list, A.first = poly, list, first
 		if stop < nd then A.at = stop + 1 return true end
-		A.stage, A.at, A.list, A.first = "seams", 1, nil, nil
+		A.stage = "ready"
 		return true
 	end
 	if A.stage == "seams" then
-		-- the seams over the ADT's borders, 64 rows a slice, each overlap's record on its polygon's edge (both sides
-		-- pack their own) and its crossing points added to its region's exits
-		local ns, o = A.ns, A.os
-		if at == 1 then
-			A.seam, A.slab, A.sflab, A.groups, A.glab, A.gflab, A.ip, A.ilab, A.exits, A.pts = {}, {}, {}, {}, {}, {}, {}, {}, {}, 0
-		end
-		local exits, pts = A.exits, A.pts
-		stop = min(at + 3, ns)
+		local ns, o, pts = A.ns, A.os, A.pts
+		stop = min(at + 63, ns)
 		for i = at, stop do
 			local dir = byte(b, o + i)
 			local p, j = plane2(b, o + ns, ns, i) + 1, byte(b, o + 3 * ns + i) + 1
@@ -560,159 +521,50 @@ local function decode(A)
 			local slope = (hc - ha) / span
 			local ok = beyondKey(A, dir)
 			if not ok then return nil end
-			local hk, hp = A.key, p
-			if dir == 1 or dir == 3 then hk, hp = ok, q end
 			local m = seamPoints(hi - lo)
 			local s = { lo = lo, hi = hi, za0 = ha + slope * (lo - ca), za1 = ha + slope * (hi - ca), dir = dir,
-				a = A.key, p = p, oa = ok, op = q,
-				k = (((hk * 2 + (dir <= 2 and 0 or 1)) * 65536 + hp) * 1024 + lo) * 8, lab = pts, m = m }
+				a = A.key, oa = ok, op = q, m = m }
 			local list = A.seam[e + j]
 			if not list then list = {} A.seam[e + j] = list end
 			list[#list + 1] = s
-			local ax, ay, _, bx, by = seamEnds(A, dir, s)
-			local r = reg(A, p)
-			local ex = exits[r]
-			if not ex then ex = {} exits[r] = ex end
-			local en = #ex
-			local dx, dy = bx - ax, by - ay
-			for c0 = 0, m - 1 do
-				local f = (c0 + 0.5) / m
-				local x, y = ax + dx * f, ay + dy * f
-				ex[en + 1], ex[en + 2], ex[en + 3], ex[en + 4], ex[en + 5], ex[en + 6] = x, y, x, y, 1, pts + c0
-				en = en + 6
-			end
 			pts = pts + m
 		end
 		A.pts = pts
 		if stop < ns then A.at = stop + 1 return true end
-		o = o + 9 * ns
-		A.olab = o
-		A.osflab = o + 2 * A.K * pts
-		A.og = o + 4 * A.K * pts
-		A.stage, A.at, A.gpoly = "groups", 1, 0
-		return true
-	end
-	if A.stage == "groups" then
-		-- the drop groups into other ADTs, 64 rows a slice, added to their regions' exits
-		local ng, o = A.ng, A.og
-		local poly, exits = A.gpoly, A.exits
-		stop = min(at + 3, ng)
-		for i = at, stop do
-			poly = (poly + plane2(b, o, ng, i)) % 65536
-			local code = byte(b, o + 3 * ng + i)
-			local lk = keyAt(A.txi + floor(code / 3) - 1, A.ty + code % 3 - 1)
-			local p, j = poly + 1, byte(b, o + 2 * ng + i) + 1
-			local g = { p = p, j = j, lk = lk, lq = plane2(b, o + 4 * ng, ng, i) + 1,
-				w = byte(b, o + 6 * ng + i), lab = i - 1 }
-			if not lk or p > A.np or j > A.pn[p] then return nil end
-			A.groups[i] = g
-			local e = (p - 1) * NVP
-			local a, c = A.pv[e + j], A.pv[e + j % A.pn[p] + 1]
-			local xa, xc, ya, yc = wx(A, a), wx(A, c), wy(A, a), wy(A, c)
-			local r = reg(A, p)
-			local ex = exits[r]
-			if not ex then ex = {} exits[r] = ex end
-			local en = #ex
-			ex[en + 1], ex[en + 2], ex[en + 3], ex[en + 4], ex[en + 5], ex[en + 6] =
-				xa < xc and xa or xc, ya < yc and ya or yc, xa > xc and xa or xc, ya > yc and ya or yc, 2, g
-		end
-		A.gpoly = poly
-		if stop < ng then A.at = stop + 1 return true end
-		o = o + 7 * ng
-		A.oglab = o
-		A.ogflab = o + 2 * A.K * ng
-		A.oi = o + 4 * A.K * ng
-		if A.oi + 2 * (1 + A.K) * A.ni ~= A.endMesh then return nil end
-		A.stage, A.at, A.v, A.gpoly = "inlands", 1, 0, nil
-		return true
-	end
-	if A.stage == "inlands" then
-		-- incoming cross-ADT landing polygons, delta-coded into a dense 1-based array
-		local ni, o = A.ni, A.oi
-		stop = min(stop, ni)
-		local ip, v = A.ip, A.v
-		for i = at, stop do
-			v = (v + plane2(b, o, ni, i)) % 65536
-			local q = v + 1
-			if q > A.np then return nil end
-			ip[i] = q
-		end
-		A.v = v
-		if stop < ni then A.at = stop + 1 return true end
-		A.oilab = o + 2 * ni
-		A.stage, A.at, A.v = "labels", 1, 0
-		return true
-	end
-	if A.stage == "labels" then
-		-- seam points' backward/forward labels, drop groups' backward/forward labels, then incoming landings' forward
-		-- labels: each landmark's run of differences, DECODE a slice, stored landmark-major in dense 1-based arrays
-		local K, pts, ng, ni = A.K, A.pts, A.ng, A.ni
-		local nS, nG, nI = K * pts, K * ng, K * ni
-		local total = 2 * nS + 2 * nG + nI
-		stop = min(stop, total)
-		local v = A.v
-		for t = at, stop do
-			local lab, o, n, c = A.slab, A.olab, pts, t - 1
-			if c >= nS then
-				c = c - nS
-				if c < nS then lab, o, n = A.sflab, A.osflab, pts
-				else
-					c = c - nS
-					if c < nG then lab, o, n = A.glab, A.oglab, ng
-					else
-						c = c - nG
-						if c < nG then lab, o, n = A.gflab, A.ogflab, ng
-						else lab, o, n, c = A.ilab, A.oilab, ni, c - nG end
-					end
-				end
-			end
-			local i, m = floor(c / n) + 1, c % n + 1
-			if m == 1 then v = 0 lab[i] = {} end
-			v = (v + unzigzag(plane2(b, o + 2 * n * (i - 1), n, m))) % 65536
-			lab[i][m] = v
-		end
-		A.v = v
-		if stop < total then A.at = stop + 1 return true end
-		A.stage, A.at, A.seen, A.v = "exits", 1, {}, nil
-		return true
-	end
-	if A.stage == "exits" then
-		-- the ADT's own inter-region drops added to each region's exits (capped at 4 new tables or 32 drops a slice
-		-- so a pending Lua 5.1 GC sweep never runs more than a few incremental steps before more() is checked)
-		local exits, nd, o = A.exits, A.nl[2], A.ol[2]
-		stop = min(at + 31, nd)
-		local poly, lq, seen, made = A.ep or 0, A.elq or 0, A.seen, 0
-		for k = at, stop do
-			local dp = plane2(b, o, nd, k)
-			poly = (poly + dp) % 65536
-			if k == 1 or dp ~= 0 then lq = 0 end
-			lq = (lq + unzigzag(plane2(b, o + 8 * nd, nd, k))) % 65536
-			local p = poly + 1
-			local q = lq + 1
-			local j = byte(b, o + 2 * nd + k) + 1
-			if q > A.np or p > A.np or j > A.pn[p] then return nil end
-			local id = ((p - 1) * NVP + j) * 65536 + q
-			if not seen[id] then
-				seen[id] = true
-				made = made + 1
-				local e = (p - 1) * NVP
-				local a, c = A.pv[e + j], A.pv[e + j % A.pn[p] + 1]
-				local xa, xc, ya, yc = wx(A, a), wx(A, c), wy(A, a), wy(A, c)
-				local r = reg(A, p)
-				local ex = exits[r]
-				if not ex then ex = {} exits[r] = ex made = made + 1 end
-				local en = #ex
-				ex[en + 1], ex[en + 2], ex[en + 3], ex[en + 4], ex[en + 5], ex[en + 6] =
-					xa < xc and xa or xc, ya < yc and ya or yc, xa > xc and xa or xc, ya > yc and ya or yc, 3, q
-				if made >= 4 then stop = k break end
-			end
-		end
-		A.ep, A.elq = poly, lq
-		if stop < nd then A.at = stop + 1 return true end
-		A.stage, A.seen, A.ep, A.elq = "ready", nil, nil, nil
+		local K = A.K
+		if o + 9*ns + 4*K*pts + (7+4*K)*A.ng + 2*(1+K)*A.ni ~= A.endMesh then return nil end
+		A.stage, A.at = "drops", 1
 		return true
 	end
 	return true
+end
+
+local function indexSurface(A)
+	local loc, pv, vx, vz = A.buckets, A.pv, A.vx, A.vz
+	if not loc then loc = {} A.buckets = loc end
+	local at = A.indexAt or 1
+	local stop = min(at+127, A.np)
+	for p = at, stop do
+		local e = (p-1)*NVP
+		local v = pv[e+1]
+		local x0, x1, z0, z1 = vx[v], vx[v], vz[v], vz[v]
+		for j = e+2, e+A.pn[p] do
+			local u = pv[j]
+			local x, z = vx[u], vz[u]
+			if x < x0 then x0 = x elseif x > x1 then x1 = x end
+			if z < z0 then z0 = z elseif z > z1 then z1 = z end
+		end
+		for bx = floor(x0/LSTEP), min(LSUB-1,floor(x1/LSTEP)) do
+			local row = bx*LSUB+1
+			for bz = floor(z0/LSTEP), min(LSUB-1,floor(z1/LSTEP)) do
+				local bucket = loc[row+bz]
+				if not bucket then bucket = {} loc[row+bz] = bucket end
+				bucket[#bucket+1] = p
+			end
+		end
+	end
+	A.indexAt = stop+1
+	if stop == A.np then A.loc, A.buckets = loc, nil end
 end
 
 -- polygon p of A's neighbours worked out (nb, ne: the polygon across each edge and its edge there): the shared-vertex
@@ -728,13 +580,11 @@ local function neighbours(A, p)
 			if q > 0 then nb[e + j], ne[e + j] = floor(q / 8), q % 8 end
 		else
 			local a, c = pv[e + j], pv[e + j % n + 1]
+			-- Lists run backwards. The last match is the first packed edge.
 			local x = out[c]
 			while x do
-				local r = floor((x - 1) / NVP) + 1
-				local s = x - (r - 1) * NVP
-				if pv[(r - 1) * NVP + s % pn[r] + 1] == a then
-					nb[e + j], ne[e + j] = r, s
-					break
+				if pv[x%NVP==0 and x-NVP+1 or x+1] == a then
+					nb[e+j],ne[e+j] = floor((x-1)/NVP)+1,(x-1)%NVP+1
 				end
 				x = nxt[x]
 			end
@@ -779,18 +629,21 @@ local function dropsOf(A, p)
 	return true
 end
 
--- ADT key of inst's map d, read or being read, nil while not ready (each call does one slice of its reading: ask
--- again), false where the map holds none, "fail" when it cannot be read. hold: the caller's own, kept while it
--- works; without one nothing is loaded or read (a frame's look). surface: its polygons, their vertices and
--- components are enough (A.surfaced: read so far; where a place stands and on what component, T.Approach's
--- question); the rest of the reading waits for a walk that needs it
+-- Readers request region IDs, portal geometry, point location, or full steering
+-- data. A call with a hold advances one stage. A frame without one only looks.
+local function ready(A, surface)
+	if surface == "regions" then return A.os end
+	if surface == "mesh" then return A.stage == "drops" or A.stage == "ready" end
+	return A.loc and (surface or A.stage == "ready")
+end
+
 local function adt(inst, d, key, hold, surface)
 	if key < 0 or key > 4095 then return false end
 	local id = inst * 4096 + key
 	local A = hold and hold[id] or adts[id]
 	if A and A.map ~= d then A = nil end
 	if A and A.stage == "fail" then return "fail" end
-	if A and (A.stage == "ready" or surface and A.surfaced) then
+	if A and ready(A, surface) then
 		tick = tick + 1
 		A.tick = tick
 		if hold then
@@ -824,16 +677,14 @@ local function adt(inst, d, key, hold, surface)
 	-- (the first stage's inflate is counted on its own, and may wait for a frame of its own: not timed here)
 	local tr = A.stage ~= "src" and T.Tracing
 	local t0 = tr and tr.clock()
-	local ok = decode(A)
+	local ok = true
+	if A.surfaced and surface ~= "mesh" and not A.loc then indexSurface(A) else ok = decode(A) end
 	if tr then tr.trace.decodeMs = (tr.trace.decodeMs or 0) + tr.clock() - t0 end
 	if not ok then A.stage, A.surfaced, A.b, A.src = "fail", nil, nil, nil return "fail" end
-	if surface and A.surfaced then return A end
 	return nil
 end
 
 -- Point location -------------------------------------------------------------------------------------------------
--- Every ADT builds its 16 x 16 locate bucket index A.loc incrementally during "polys" decoding, so T.Locate,
--- T.Approach, T.Walk and T.Reach all query point location in O(1) without ever stalling a frame.
 -- Triangle fan contact height in voxels at this point, including boundary edges.
 local function holds(A, p, px, pz)
 	local e, n, pv, vx, vz, vh = (p - 1) * NVP, A.pn[p], A.pv, A.vx, A.vz, A.vh
@@ -1175,7 +1026,7 @@ local NODES, STACK = 64, 48 -- moveAlongSurface's: the tiny node pool's size and
 -- polygon key (ADT * 65536 + polygon) of map c, read already: its ADT and number
 local function polyAt(c, key)
 	local d = T.Maps[c]
-	local A = d and adt(c, d, floor(key / 65536), nil)
+	local A = d and adt(c, d, floor(key / 65536), nil, "mesh")
 	if type(A) == "table" then return A, key % 65536 end
 end
 -- the polygons across polygon p of A's edges (Detour's links; map c's ADTs read already), into NB: key and the portal's
@@ -1195,8 +1046,8 @@ local function around(c, A, p)
 		local list = A.seam[e + j]
 		for i = 1, list and #list or 0 do
 			local s = list[i]
-			if type(adt(c, d, s.oa, nil)) == "table" then
-				local ax, ay, _, bx, by = seamEnds(A, s.dir, s)
+			if type(adt(c, d, s.oa, nil, "mesh")) == "table" then
+				local ax, ay, bx, by = seamSpan(A,s.dir,s.lo,s.hi)
 				NB[m + 1], NB[m + 2], NB[m + 3], NB[m + 4], NB[m + 5] = s.oa * 65536 + s.op, ax, ay, bx, by
 				m = m + 5
 			end
@@ -1248,7 +1099,7 @@ local function moveAlong(c, from, x0, y0, x, y, to, slack)
 end
 
 local locC, locD
-local function locGet(key) return adt(locC, locD, key, nil) end
+local function locGet(key) return adt(locC, locD, key, nil, true) end
 local locOut, locPt, locCand = {}, {}, {}
 
 function T.Locate(c, x, y, z, was, ze)
@@ -1260,7 +1111,7 @@ function T.Locate(c, x, y, z, was, ze)
 	local dataset = T.Dataset(c)
 	local synthZ, wasComp = false, nil
 	if not z and was and not was.off and was.c == c and was.dataset == dataset then
-		local A = adt(c, d, was.a, nil)
+		local A = adt(c, d, was.a, nil, true)
 		if A and A ~= "fail" then
 			wasComp = A.pc[was.p]
 			local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
@@ -1290,7 +1141,7 @@ function T.Locate(c, x, y, z, was, ze)
 		end
 	elseif not z and was and was.off and was.c == c and was.dataset == dataset then
 		-- Keep vertical floor lock while brushing a bridge/ramp parapet across consecutive frames
-		local A = adt(c, d, was.a, nil)
+		local A = adt(c, d, was.a, nil, true)
 		if A and A ~= "fail" then
 			wasComp = A.pc[was.p]
 			local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
@@ -1681,708 +1532,294 @@ function T.GroundRead(inst, key, reach, more)
 end
 
 -- The walk ------------------------------------------------------------------------------------------------------
--- A point of the search is numbered 1..W.n as it is found (W.idx: its key to its number, SHARDS 1-based tables by
--- key; internal portal crossings are allocated contiguously per edge and cached in W.ebase / W.em without hashing).
--- Point fields are kept in chunked-4096 structure-of-arrays tables (1-based outer chunk b, 1-based offset o):
--- PX, PY, PZ (world), PKND (PORTAL, LANDING, START, GOAL), PA1, PP1 (and for a portal PA2, PP2: ADT keys and
--- polygons), PAUX (a portal's edge number in the lower-numbered polygon, or its seam record; a landing's drop index),
--- PG, PPAR (the point come from), PVIA (the polygon crossed to it, key * 65536 + polygon), PSHUT (closed), PH (cached
--- estimate in yards) and HPOS (current 1-based index in the open heap, nil when not open).
--- Chunking at 4,096 keeps every table small enough that Lua 5.1's array doubling and atomic table-mark never spike a
--- frame. A drop's takeoff is no point of its own: its landing is reached across the takeoff's polygon at the seconds
--- of both; a landing is its cell middle on its polygon, one point however many drops land there. Keys: a seam's
--- KIND + under 2^46, a landing's 2 * KIND + under KIND, the starts' 3 * KIND + i, the goal's 4 * KIND.
-local PORTAL, LANDING, START, GOAL = 1, 3, 4, 5
-local KIND = 2 ^ 48
-local SHARDS = 1021
-local CHUNK = 4096
-local INV_CHUNK = 1 / CHUNK
+-- A crossing row stores x, y, both polygon keys, the edge or seam,
+-- seconds, parent, incoming polygon, heap position, priority and region.
 local huge = math.huge
-
-local chunkPool, heapPool, edgePool, shardPool = {}, {}, {}, {}
-local MAX_POOL_CHUNKS, MAX_POOL_HEAPS, MAX_POOL_EDGES, MAX_POOL_SHARDS = 16, 6, 12, 128
-
-local function popEdgeTable()
-	local n = #edgePool
-	if n > 0 then
-		local t = edgePool[n]
-		edgePool[n] = nil
-		return t
+local function push(H, n, f)
+	local i = n[9]
+	if not i then
+		i = H.n+1
+		H.n = i
 	end
-	return {}
+	while i > 1 do
+		local j = floor((i+2)*0.25)
+		local p = H[j]
+		if p[10] <= f then break end
+		H[i], p[9] = p, i
+		i = j
+	end
+	H[i], n[9], n[10] = n, i, f
 end
 
-local function popShardTable()
-	local n = #shardPool
-	if n > 0 then
-		local t = shardPool[n]
-		shardPool[n] = nil
-		return t
-	end
-	return {}
-end
-
-local function ensureChunk(W, b)
-	local n = #chunkPool
-	if n > 0 then
-		local c = chunkPool[n]
-		chunkPool[n] = nil
-		W.PX[b], W.PY[b], W.PZ[b], W.PKND[b] = c[1], c[2], c[3], c[4]
-		W.PA1[b], W.PP1[b], W.PA2[b], W.PP2[b] = c[5], c[6], c[7], c[8]
-		W.PG[b], W.PPAR[b], W.PVIA[b], W.PSHUT[b] = c[9], c[10], c[11], c[12]
-		W.PAUX[b], W.PH[b], W.HPOS[b] = c[13], c[14], c[15]
-		W.pace()
-		return
-	end
-	W.PX[b], W.PY[b], W.PZ[b], W.PKND[b] = {}, {}, {}, {}
-	W.pace()
-	W.PA1[b], W.PP1[b], W.PA2[b], W.PP2[b] = {}, {}, {}, {}
-	W.pace()
-	W.PG[b], W.PPAR[b], W.PVIA[b], W.PSHUT[b] = {}, {}, {}, {}
-	W.pace()
-	W.PAUX[b], W.PH[b], W.HPOS[b] = {}, {}, {}
-	W.pace()
-end
-
-local function releaseFrontier(W)
-	if not W or W.closed then return end
-	W.closed = true
-	local total = W.n
-	local nb = #W.PX
-	for b = 1, nb do
-		if #chunkPool < MAX_POOL_CHUNKS then
-			local used = min(CHUNK, total - (b - 1) * CHUNK)
-			local PG, PSHUT, PAUX, PH, HPOS = W.PG[b], W.PSHUT[b], W.PAUX[b], W.PH[b], W.HPOS[b]
-			for i = 1, used do
-				PG[i], PSHUT[i], PAUX[i], PH[i], HPOS[i] = nil, nil, nil, nil, nil
-			end
-			chunkPool[#chunkPool + 1] = {
-				W.PX[b], W.PY[b], W.PZ[b], W.PKND[b],
-				W.PA1[b], W.PP1[b], W.PA2[b], W.PP2[b],
-				PG, W.PPAR[b], W.PVIA[b], PSHUT, PAUX, PH, HPOS,
-			}
+local function sink(H, i, n)
+	local last = H.n
+	local f = n[10]
+	while true do
+		local j = i*4-2
+		if j > last then break end
+		local m = j
+		local p = H[j]
+		for k = j+1,min(j+3,last) do
+			local q = H[k]
+			if q[10] < p[10] then m,p = k,q end
 		end
+		if f <= p[10] then break end
+		H[i], p[9] = p, i
+		i = m
 	end
-	for _, et in pairs(W.edge) do
-		if #edgePool < MAX_POOL_EDGES then
-			for k in pairs(et) do et[k] = nil end
-			edgePool[#edgePool + 1] = et
-		end
-	end
-	for _, st in pairs(W.idx) do
-		if #shardPool < MAX_POOL_SHARDS then
-			for k in pairs(st) do st[k] = nil end
-			shardPool[#shardPool + 1] = st
-		end
-	end
-	if W.heap and W.heap.release then W.heap.release() end
+	H[i], n[9] = n, i
 end
 
-local function newPoint(W, x, y, z, kind, a1, p1, a2, p2, aux)
-	local n = W.n + 1
-	W.n = n
-	local j = n - 1
-	local b = floor(j * INV_CHUNK) + 1
-	local o = n - (b - 1) * CHUNK
-	if not W.PX[b] then ensureChunk(W, b) end
-	W.PX[b][o], W.PY[b][o], W.PZ[b][o], W.PKND[b][o] = x, y, z, kind
-	W.PA1[b][o], W.PP1[b][o], W.PA2[b][o], W.PP2[b][o], W.PAUX[b][o] = a1, p1, a2, p2, aux
-	if o == 129 or o == 257 or o == 513 or o == 1025 or o == 2049 then W.pace() end
-	return n
+-- A search owns its buffers until Close. Recycling a page releases
+-- a thousand rows at once, without a long cleanup slice.
+local pointPages, polygonPages = {}, {}
+local function nextPage(buffer)
+	local pool = buffer.pool
+	local page = pool[#pool] or {}
+	if #pool > 0 then pool[#pool] = nil end
+	buffer[#buffer+1],buffer.page = page,page
+	return 1
 end
 
-local function pointByKey(W, key, x, y, z, kind, a1, p1, a2, p2, aux)
-	local shard = key % SHARDS + 1
-	local idx = W.idx[shard]
-	if not idx then idx = popShardTable() W.idx[shard] = idx end
-	local n = idx[key]
-	if n then return n end
-	n = newPoint(W, x, y, z, kind, a1, p1, a2, p2, aux)
-	idx[key] = n
-	return n
+local function release(buffer)
+	local pool = buffer.pool
+	for i = 1,min(#buffer,8-#pool) do pool[#pool+1] = buffer[i] end
 end
 
-local function getField(T, n)
-	local b = floor((n - 1) * INV_CHUNK) + 1
-	return T[b][n - (b - 1) * CHUNK]
-end
-
--- The search's open points: a flat 1-based 4-ary min-heap by f (greater g first on ties) with in-place decrease-key
--- via chunked HPOS. The live frontier stays small (under 10k even on cross-continent walks), so flat 1-based SoA
--- arrays avoid paging math without risking a GC frame spike, and decrease-key eliminates stale duplicate pops.
-local function makeHeap(HPOS)
-	local hid, hf, hg
-	local pn = #heapPool
-	if pn > 0 then
-		local h = heapPool[pn]
-		heapPool[pn] = nil
-		hid, hf, hg = h[1], h[2], h[3]
+local function point(W, x, y, a, b, aux, region)
+	local buf = W.points
+	local i = buf.at+1
+	if i > 1024 then i = nextPage(buf) end
+	buf.at = i
+	local n = buf.page[i]
+	if n then
+		n[1], n[2], n[3], n[4], n[5] = x, y, a, b, aux
+		n[6], n[7], n[9], n[11] = nil, nil, nil, region
 	else
-		hid, hf, hg = {}, {}, {}
+		n = {x,y,a,b,aux,nil,nil,nil,nil,nil,region}
+		buf.page[i] = n
 	end
-	local H = { n = 0 }
-	function H.release()
-		if #heapPool < MAX_POOL_HEAPS and hid then
-			heapPool[#heapPool + 1] = { hid, hf, hg }
-		end
-		hid, hf, hg = nil, nil, nil
-	end
-	function H.pushOrDec(id, f, gg)
-		local j = id - 1
-		local b = floor(j * INV_CHUNK) + 1
-		local o = id - (b - 1) * CHUNK
-		local hp = HPOS[b]
-		local i = hp[o]
-		if i then
-			if f > hf[i] or (f == hf[i] and gg <= hg[i]) then return end
-		else
-			i = H.n + 1
-			H.n = i
-		end
-		while i > 1 do
-			local p = floor((i + 2) * 0.25)
-			local pf = hf[p]
-			if pf < f or (pf == f and (hg[p] > gg or hg[p] == gg and hid[p] < id)) then break end
-			local pid = hid[p]
-			hid[i], hf[i], hg[i] = pid, pf, hg[p]
-			local pb = floor((pid - 1) * INV_CHUNK) + 1
-			HPOS[pb][pid - (pb - 1) * CHUNK] = i
-			i = p
-		end
-		hid[i], hf[i], hg[i] = id, f, gg
-		hp[o] = i
-	end
-	function H.pop()
-		local id, f = hid[1], hf[1]
-		local b = floor((id - 1) * INV_CHUNK) + 1
-		HPOS[b][id - (b - 1) * CHUNK] = nil
-		local n = H.n
-		local lid, lf, lg = hid[n], hf[n], hg[n]
-		n = n - 1
-		H.n = n
-		if n == 0 then return id, f end
-		local i = 1
-		while true do
-			local c1 = 4 * i - 2
-			if c1 > n then break end
-			local m, mf = c1, hf[c1]
-			local c2 = c1 + 1
-			if c2 <= n then
-				local f2 = hf[c2]
-				if f2 < mf or (f2 == mf and (hg[c2] > hg[m] or hg[c2] == hg[m] and hid[c2] < hid[m])) then m, mf = c2, f2 end
-				local c3 = c1 + 2
-				if c3 <= n then
-					local f3 = hf[c3]
-					if f3 < mf or (f3 == mf and (hg[c3] > hg[m] or hg[c3] == hg[m] and hid[c3] < hid[m])) then m, mf = c3, f3 end
-					local c4 = c1 + 3
-					if c4 <= n then
-						local f4 = hf[c4]
-						if f4 < mf or (f4 == mf and (hg[c4] > hg[m] or hg[c4] == hg[m] and hid[c4] < hid[m])) then m, mf = c4, f4 end
-					end
-				end
-			end
-			if lf < mf or (lf == mf and (lg > hg[m] or lg == hg[m] and lid < hid[m])) then break end
-			local mid = hid[m]
-			hid[i], hf[i], hg[i] = mid, mf, hg[m]
-			local mb = floor((mid - 1) * INV_CHUNK) + 1
-			HPOS[mb][mid - (mb - 1) * CHUNK] = i
-			i = m
-		end
-		hid[i], hf[i], hg[i] = lid, lf, lg
-		local lb = floor((lid - 1) * INV_CHUNK) + 1
-		HPOS[lb][lid - (lb - 1) * CHUNK] = i
-		return id, f
-	end
-	-- Re-key every open node for a new target on the same single-source search (dropping any previous GOAL node),
-	-- pushing lazily at straight-line distance (PH cleared); O(H.n) bottom-up 4-ary Floyd heapify.
-	function H.rekey(W, pace)
-		local PX, PY, PG, PKND = W.PX, W.PY, W.PG, W.PKND
-		local gx, gy, fast = W.gx, W.gy, W.fast
-		local m = 0
-		for i = 1, H.n do
-			local id = hid[i]
-			local j = id - 1
-			local b = floor(j * INV_CHUNK) + 1
-			local o = id - (b - 1) * CHUNK
-			if PKND[b][o] == GOAL then
-				HPOS[b][o] = nil
-			else
-				m = m + 1
-				local dx, dy = gx - PX[b][o], gy - PY[b][o]
-				local g = PG[b][o]
-				hid[m], hf[m], hg[m] = id, g + sqrt(dx * dx + dy * dy) * fast, g
-				HPOS[b][o] = m
-			end
-			if i % 256 == 0 then pace() end
-		end
-		for i = m + 1, H.n do hid[i], hf[i], hg[i] = nil, nil, nil end
-		H.n = m
-		for start = floor((m + 2) * 0.25), 1, -1 do
-			local i = start
-			local id, f, g = hid[i], hf[i], hg[i]
-			while true do
-				local c1 = 4 * i - 2
-				if c1 > m then break end
-				local k, kf = c1, hf[c1]
-				local c2 = c1 + 1
-				if c2 <= m then
-					local f2 = hf[c2]
-					if f2 < kf or (f2 == kf and (hg[c2] > hg[k] or hg[c2] == hg[k] and hid[c2] < hid[k])) then k, kf = c2, f2 end
-					local c3 = c1 + 2
-					if c3 <= m then
-						local f3 = hf[c3]
-						if f3 < kf or (f3 == kf and (hg[c3] > hg[k] or hg[c3] == hg[k] and hid[c3] < hid[k])) then k, kf = c3, f3 end
-						local c4 = c1 + 3
-						if c4 <= m then
-							local f4 = hf[c4]
-							if f4 < kf or (f4 == kf and (hg[c4] > hg[k] or hg[c4] == hg[k] and hid[c4] < hid[k])) then k, kf = c4, f4 end
-						end
-					end
-				end
-				if f < kf or (f == kf and (g > hg[k] or g == hg[k] and id < hid[k])) then break end
-				local kid = hid[k]
-				hid[i], hf[i], hg[i] = kid, kf, hg[k]
-				local kb = floor((kid - 1) * INV_CHUNK) + 1
-				HPOS[kb][kid - (kb - 1) * CHUNK] = i
-				i = k
-			end
-			hid[i], hf[i], hg[i] = id, f, g
-			local ib = floor((id - 1) * INV_CHUNK) + 1
-			HPOS[ib][id - (ib - 1) * CHUNK] = i
-			if start % 256 == 0 then pace() end
-		end
-	end
-	return H
+	return n
 end
 
--- The bound (tools/nav/bound.py's relaxed graph; docs/proposals/navmesh.md): a point's estimate is the most of the
--- straight line to the goal and the least, over the exits of its region, of the yards to the exit (its box) and the
--- exit's own: a seam point's from its labels (the landmarks' differential bound, max(0, label - the goal's)), a group
--- into another ADT's its arc and its landing polygon's labels, a group into another region here its arc and the
--- landing polygon's box's estimate there; in a goal's region the yards to the goal point too. Yards, times the walk's
--- 1 / the faster speed. Consistent (each part is; the most of them too), so the first pop of the goal is the fastest.
-local function boxbox(a0, b0, a1, b1, x0, y0, x1, y1)
-	local dx = x0 > a1 and x0 - a1 or (a0 > x1 and a0 - x1 or 0)
-	local dy = y0 > b1 and y0 - b1 or (b0 > y1 and b0 - y1 or 0)
-	return sqrt(dx * dx + dy * dy)
-end
--- the two-direction ALT bound from landmark-major backward blab[1..K][m] (d(u, L)) and forward flab[1..K][m] (d(L, u))
-local function piLab(W, blab, flab, m)
-	local K, v, cp, cf = W.K, 0, W.cp, W.cf
-	for i = 1, K do
-		local c = cp[i]
-		if c then
-			local L = blab[i][m]
-			if L == UNREACHED then return huge end
-			local d = L - c
-			if d > v then v = d end
-		end
-		local f = cf[i]
-		if f then
-			local L = flab[i][m]
-			if L ~= UNREACHED then
-				local d = f - L
-				if d > v then v = d end
-			end
-		end
+-- Register the same samples on both sides as soon as either polygon
+-- is expanded. A neighbouring tile need not have been decoded yet.
+local function polygon(W,key,p)
+	local tile = W.tiles[key]
+	if not tile then tile = {} W.tiles[key] = tile end
+	local list = tile[p]
+	if list then return list end
+	local buf = W.polygons
+	local i = buf.at+1
+	if i > 1024 then i = nextPage(buf) end
+	buf.at = i
+	list = buf.page[i]
+	if list then
+		list.region = false
+		for j = 1,#list do list[j] = nil end
+	else
+		list = {region=false}
+		buf.page[i] = list
 	end
-	return v
-end
--- polygon q of A's box, widened by LAND_REACH (where every landing on it lies): x0, y0, x1, y1
-local function landBox(A, q)
-	local e, n, pv, vx, vz = (q - 1) * NVP, A.pn[q], A.pv, A.vx, A.vz
-	local x0, x1, z0, z1 = CELLS, 0, CELLS, 0
-	for j = 1, n do
-		local v = pv[e + j]
-		local xv, zv = vx[v], vz[v]
-		if xv < x0 then x0 = xv end
-		if xv > x1 then x1 = xv end
-		if zv < z0 then z0 = zv end
-		if zv > z1 then z1 = zv end
-	end
-	return A.x0 + (z0 - LAND_REACH) * CS, A.y0 + (x0 - LAND_REACH) * CS, A.x0 + (z1 + LAND_REACH) * CS, A.y0 + (x1 + LAND_REACH) * CS
+	tile[p] = list
+	return list
 end
 
-local hBox
--- region r of A's exits with their own estimates, by estimate (x0, y0, x1, y1, estimate: five numbers an exit), once a walk
-local function valued(W, A, r)
-	local per = W.rx[A.id]
-	if not per then per = {} W.rx[A.id] = per end
-	local got = per[r]
-	if got then return got end
-	local list = A.exits[r] or NONE
-	local vals, idx = {}, {}
-	local nlist, ne = #list, 0
-	for i = 1, nlist, 6 do
-		local kind, ref = list[i + 4], list[i + 5]
-		local v
-		if kind == 1 then v = piLab(W, A.slab, A.sflab, ref + 1)
-		elseif kind == 2 then v = ref.w + piLab(W, A.glab, A.gflab, ref.lab + 1)
-		else
-			local x0, y0, x1, y1 = landBox(A, ref)
-			v = boxbox(list[i], list[i + 1], list[i + 2], list[i + 3], x0, y0, x1, y1) + hBox(W, A, reg(A, ref), x0, y0, x1, y1)
-		end
-		ne = ne + 1
-		idx[ne], vals[ne] = ne, v
-		if ne % 32 == 0 then W.pace() end
-	end
-	-- In-place heapsort on idx[1..ne] by vals[idx[k]] (O(n log n) worst-case, zero allocations, paced)
-	for i = floor(ne * 0.5), 1, -1 do
-		local k = i
-		local id = idx[k]
-		local vk = vals[id]
-		while true do
-			local c = k + k
-			if c > ne then break end
-			local cid = idx[c]
-			local vc = vals[cid]
-			if c < ne then
-				local c2id = idx[c + 1]
-				local vc2 = vals[c2id]
-				if vc2 > vc then c, cid, vc = c + 1, c2id, vc2 end
-			end
-			if vc <= vk then break end
-			idx[k] = cid
-			k = c
-		end
-		idx[k] = id
-		if i % 64 == 0 then W.pace() end
-	end
-	for n = ne, 2, -1 do
-		local id = idx[n]
-		local vk = vals[id]
-		idx[n] = idx[1]
-		local m = n - 1
-		local k = 1
-		while true do
-			local c = k + k
-			if c > m then break end
-			local cid = idx[c]
-			local vc = vals[cid]
-			if c < m then
-				local c2id = idx[c + 1]
-				local vc2 = vals[c2id]
-				if vc2 > vc then c, cid, vc = c + 1, c2id, vc2 end
-			end
-			if vc <= vk then break end
-			idx[k] = cid
-			k = c
-		end
-		idx[k] = id
-		if n % 64 == 0 then W.pace() end
-	end
-	local out = {}
-	local m = 0
-	for n = 1, ne do
-		local k = idx[n]
-		local vi = vals[k]
-		if vi < huge then
-			local i = (k - 1) * 6 + 1
-			out[m + 1], out[m + 2], out[m + 3], out[m + 4], out[m + 5] = list[i], list[i + 1], list[i + 2], list[i + 3], vi
-			m = m + 5
-		end
-		if n % 32 == 0 then W.pace() end
-	end
-	per[r] = out
-	W.pace()
-	return out
-end
-
--- Exact sub-tile exit filter for point queries in hBox: divides an ADT into BSUB x BSUB buckets and prunes exits
--- whose minimum possible value over the bucket exceeds the minimum worst-case value U over the bucket (exact by
--- convexity of distance to a box and the triangle inequality; docs/proposals/navmesh.md).
-local BSUB = 16
-local BSTEP = TILE / BSUB
-local function bucketExits(W, A, r, list, bx, by)
-	local rk = A.id * 65536 + r
-	local bmap = W.rb[rk]
-	if not bmap then bmap = {} W.rb[rk] = bmap end
-	local bk = bx * BSUB + by + 1
-	local sub = bmap[bk]
-	if sub then return sub end
-	local c0, d0 = A.x0 + bx * BSTEP, A.y0 + by * BSTEP
-	local c1, d1 = c0 + BSTEP, d0 + BSTEP
-	local nlist = #list
-	if nlist <= 25 then bmap[bk] = list return list end
-	local U = huge
-	for m = 1, nlist, 5 do
-		if m % 320 == 1 and m > 1 then W.pace() end
-		local v = list[m + 4]
-		if v >= U then break end
-		local a0, b0, a1, b1 = list[m], list[m + 1], list[m + 2], list[m + 3]
-		local dx0 = a0 > c0 and a0 - c0 or (c0 > a1 and c0 - a1 or 0)
-		local dx1 = a0 > c1 and a0 - c1 or (c1 > a1 and c1 - a1 or 0)
-		local mdx = dx0 > dx1 and dx0 or dx1
-		local dy0 = b0 > d0 and b0 - d0 or (d0 > b1 and d0 - b1 or 0)
-		local dy1 = b0 > d1 and b0 - d1 or (d1 > b1 and d1 - b1 or 0)
-		local mdy = dy0 > dy1 and dy0 or dy1
-		local cand = v + sqrt(mdx * mdx + mdy * mdy)
-		if cand < U then U = cand end
-	end
-	local out = {}
-	local k = 0
-	local U2 = U + 1e-6
-	for m = 1, nlist, 5 do
-		if m % 320 == 1 and m > 1 then W.pace() end
-		local v = list[m + 4]
-		if v > U2 then break end
-		local a0, b0, a1, b1 = list[m], list[m + 1], list[m + 2], list[m + 3]
-		local dx = a0 > c1 and a0 - c1 or (c0 > a1 and c0 - a1 or 0)
-		local dy = b0 > d1 and b0 - d1 or (d0 > b1 and d0 - b1 or 0)
-		local room = U2 - v
-		if dx * dx + dy * dy <= room * room then
-			out[k + 1], out[k + 2], out[k + 3], out[k + 4], out[k + 5] = a0, b0, a1, b1, v
-			k = k + 5
-			if k % 20 == 0 then W.pace() end
-		end
-	end
-	bmap[bk] = out
-	W.pace()
-	return out
-end
-
--- the bound from a box (a point: x0 = x1, y0 = y1) in region r of A; with under, once it is known to be no more than
--- under, a value no more than under (the caller takes the most of the two)
-function hBox(W, A, r, x0, y0, x1, y1, under)
-	local best = huge
-	local goals = W.gr[A.key]
-	goals = goals and goals[r]
-	if goals then
-		for i = 1, #goals do
-			local gp = goals[i]
-			local d = boxbox(x0, y0, x1, y1, gp[1], gp[2], gp[1], gp[2])
-			if d < best then best = d end
-		end
-	end
-	local list = valued(W, A, r)
-	if under then
-		if best <= under then return best end
-		if list[1] then
-			local d = boxbox(x0, y0, x1, y1, list[1], list[2], list[3], list[4]) + list[5]
-			if d <= under then return d end
-			if d < best then best = d end
-		end
-	end
-	if x0 == x1 and y0 == y1 and #list > 25 then
-		local bx = floor((x0 - A.x0) / BSTEP)
-		local by = floor((y0 - A.y0) / BSTEP)
-		if bx >= 0 and bx < BSUB and by >= 0 and by < BSUB then
-			list = bucketExits(W, A, r, list, bx, by)
-		end
-	end
-	for m = 1, #list, 5 do
-		local v = list[m + 4]
-		if v >= best then break end
-		-- (the way to the exit compared squared, its root taken only when it is the least)
-		local dx = list[m] > x1 and list[m] - x1 or (x0 > list[m + 2] and x0 - list[m + 2] or 0)
-		local dy = list[m + 1] > y1 and list[m + 1] - y1 or (y0 > list[m + 3] and y0 - list[m + 3] or 0)
-		local room = best - v
-		local dd = dx * dx + dy * dy
-		if dd < room * room then best = sqrt(dd) + v end
-	end
-	return best
-end
-
--- deferred estimate (yards) for a landing whose ADT was unread when first discovered; get(key) reads the ADT
-local function estimate(W, b, o, get)
-	local x, y = W.PX[b][o], W.PY[b][o]
-	local dx, dy = W.gx - x, W.gy - y
-	local h = sqrt(dx * dx + dy * dy)
-	local A = get(W.PA1[b][o])
-	if not A then return h end
-	local v = hBox(W, A, reg(A, W.PP1[b][o]), x, y, x, y, h)
-	return v > h and v or h
-end
-
--- Fresh and reused frontiers choose the same parent on a tied goal.
-local function relaxGoal(W,via,n,g)
-	local b=floor((W.goal-1)*INV_CHUNK)+1
-	local o=W.goal-(b-1)*CHUNK
-	if W.PSHUT[b][o] then return end
-	local old,polygon=W.PG[b][o],W.PVIA[b][o]
-	if not old or g<old or g==old and (via<polygon or via==polygon and n<W.PPAR[b][o]) then
-		W.PG[b][o],W.PPAR[b][o],W.PVIA[b][o],W.PH[b][o]=g,n,via,0
-		W.heap.pushOrDec(W.goal,g,g)
+local function cross(W,list,other,via,there,aux,x,y,dx,dy,m)
+	for i = 1,m do
+		local t = (i-0.5)/m
+		local v = point(W,x+dx*t,y+dy*t,via,there,aux,list.region)
+		list[#list+1],other[#other+1] = v,v
 	end
 end
 
--- every point of polygon p of A, relaxed from point n (at chunk nb_n, offset no_n) at the polygon's speed;
--- self_edge is n's internal edge number when n is an internal portal crossing (skipped on non-shore edges: exact by
--- triangle inequality because n's parent on the same-speed incoming side already relaxed all crossings on self_edge).
-local function expandPolygon(W, n, nb_n, no_n, A, p, self_edge)
-	local wp = A.pw[p]
-	local inv = wp and W.ss or W.sr
-	local gn = W.PG[nb_n][no_n]
-	local x, y = W.PX[nb_n][no_n], W.PY[nb_n][no_n]
-	local gx, gy, fast = W.gx, W.gy, W.fast
-	local via = A.key * 65536 + p
-	local e, cnt, pv = (p - 1) * NVP, A.pn[p], A.pv
-	local PX, PY, PG, PH, PSHUT, PPAR, PVIA = W.PX, W.PY, W.PG, W.PH, W.PSHUT, W.PPAR, W.PVIA
-	local pushOrDec = W.heap.pushOrDec
-	local vx, vz, vh, x0, y0 = A.vx, A.vz, A.vh, A.x0, A.y0
-	local edgeMap = W.edge[A.id]
-	if not edgeMap then edgeMap = popEdgeTable() W.edge[A.id] = edgeMap end
-	neighbours(A, p)
-	local nb, ne = A.nb, A.ne
-	local reg_p = reg(A, p)
-	for j = 1, cnt do
-		local ej = e + j
-		local q = nb[ej]
+local function portals(W,A,p,list)
+	neighbours(A,p)
+	local base, e, count = A.key*65536, (p-1)*NVP, A.pn[p]
+	local via, pv, tile = base+p, A.pv, W.tiles[A.key]
+	local vx,vz,x0,y0 = A.vx,A.vz,A.x0,A.y0
+	list.region = base+plane2(A.b,A.org,A.np,p)
+	for j = 1,count do
+		local ej = e+j
+		local q = A.nb[ej]
 		if q then
-			local edge = p < q and ej or ((q - 1) * NVP + ne[ej])
-			if edge ~= self_edge or wp ~= A.pw[q] then
-				local packed = edgeMap[edge]
-				local id0, m
-				if packed then
-					m = packed % 1024
-					id0 = (packed - m) / 1024
-				else
-					-- the crossing points along the edge as the lower-numbered polygon winds it, allocated contiguously
-					local a, c = pv[ej], pv[e + j % cnt + 1]
-					if q < p then a, c = c, a end
-					local ax, ay = x0 + vz[a] * CS, y0 + vx[a] * CS
-					local bx, by = x0 + vz[c] * CS, y0 + vx[c] * CS
-					local ex, ey = bx - ax, by - ay
-					m = max(1, ceil(sqrt(ex * ex + ey * ey) / CROSS))
-					local ha, hd = vh[a], vh[c] - vh[a]
-					id0 = W.n + 1
-					local pmin, pmax = p < q and p or q, p < q and q or p
-					for k = 0, m - 1 do
-						local f = (k + 0.5) / m
-						newPoint(W, ax + ex * f, ay + ey * f, (ha + hd * f) * CH, PORTAL, A.key, pmin, A.key, pmax, edge)
-					end
-					edgeMap[edge] = id0 * 1024 + m
-				end
-				local id1 = id0 + m - 1
-				local cb = floor((id0 - 1) * INV_CHUNK) + 1
-				local pxb, pyb, pgb, phb, psh, ppr, pvi = PX[cb], PY[cb], PG[cb], PH[cb], PSHUT[cb], PPAR[cb], PVIA[cb]
-				local base_off = (cb - 1) * CHUNK
-				for id = id0, id1 do
-					local co = id - base_off
-					if co > CHUNK then
-						cb = cb + 1
-						base_off = (cb - 1) * CHUNK
-						co = id - base_off
-						pxb, pyb, pgb, phb, psh, ppr, pvi = PX[cb], PY[cb], PG[cb], PH[cb], PSHUT[cb], PPAR[cb], PVIA[cb]
-					end
-					if id ~= n and not psh[co] then
-						W.relaxed = W.relaxed + 1
-						if W.relaxed % 64 == 0 then W.pace() end
-						local px, py = pxb[co], pyb[co]
-						local dx, dy = px - x, py - y
-						local g = gn + sqrt(dx * dx + dy * dy) * inv
-						local old = pgb[co]
-						if not old or g < old then
-							pgb[co], ppr[co], pvi[co] = g, n, via
-							local h = phb[co]
-							if not h then
-								local hx, hy = gx - px, gy - py
-								h = sqrt(hx * hx + hy * hy)
-								local v = hBox(W, A, reg_p, px, py, px, py, h)
-								if v > h then h = v end
-								phb[co] = h
-							end
-							pushOrDec(id, g + h * fast, g)
-						end
-					end
-				end
+			local other = tile[q] or polygon(W,A.key,q)
+			if not other.region then
+				local edge = p<q and ej or (q-1)*NVP+A.ne[ej]
+				local a,b = pv[edge],pv[edge%NVP==0 and edge-NVP+1 or edge+1]
+				local x,y = x0+vz[a]*CS,y0+vx[a]*CS
+				local dx,dy = x0+vz[b]*CS-x,y0+vx[b]*CS-y
+				cross(W,list,other,via,base+q,edge,x,y,dx,dy,max(1,ceil(sqrt(dx*dx+dy*dy)/CROSS)))
 			end
 		end
-		local list = A.seam[ej]
-		if list then
-			for si = 1, #list do
-				local s = list[si]
-				local ax, ay, az, bx, by, bz = seamEnds(A, s.dir, s)
-				local m = s.m
-				local ex, ey, ez = bx - ax, by - ay, bz - az
-				for k = 0, m - 1 do
-					local f = (k + 0.5) / m
-					local px, py = ax + ex * f, ay + ey * f
-					local id = pointByKey(W, KIND + s.k + k, px, py, az + ez * f, PORTAL, s.a, s.p, s.oa, s.op)
-					local cb = floor((id - 1) * INV_CHUNK) + 1
-					local co = id - (cb - 1) * CHUNK
-					if not W.PAUX[cb][co] then W.PAUX[cb][co] = s end
-					if id ~= n and not PSHUT[cb][co] then
-						W.relaxed = W.relaxed + 1
-						if W.relaxed % 64 == 0 then W.pace() end
-						local dx, dy = px - x, py - y
-						local g = gn + sqrt(dx * dx + dy * dy) * inv
-						local old = PG[cb][co]
-						if not old or g < old then
-							PG[cb][co], PPAR[cb][co], PVIA[cb][co] = g, n, via
-							local h = PH[cb][co]
-							if not h then
-								local hx, hy = gx - px, gy - py
-								h = sqrt(hx * hx + hy * hy)
-								local v = piLab(W, A.slab, A.sflab, s.lab + k + 1)
-								if v > h then h = v end
-								PH[cb][co] = h
-							end
-							pushOrDec(id, g + h * fast, g)
-						end
-					end
+		local seams = A.seam[ej]
+		if seams then
+			for i = 1,#seams do
+				local s = seams[i]
+				local other = polygon(W,s.oa,s.op)
+				if not other.region then
+					local x,y,bx,by = seamSpan(A,s.dir,s.lo,s.hi)
+					cross(W,list,other,via,s.oa*65536+s.op,s,x,y,bx-x,by-y,s.m)
 				end
 			end
 		end
 	end
-	if W.drops and not wp and (A.r0[1][p] or A.r0[2][p] or A.r0[3][p]) then
-		if not dropsOf(A, p) then error("an ADT's drops are not what they say", 0) end
-		-- (a takeoff's drops are in a run: the way to it worked out once; its own ADT's, then into the others)
-		local px, py, to
-		local sr, hold, inst4096 = W.sr, W.hold, W.inst4096
-		local txA, tzA, lxA, lzA, lkA, lqA = A.tx, A.tz, A.lx, A.lz, A.lk, A.lq
-		for list = 1, 3 do
-			local k0, k1 = A.r0[list][p], A.r1[list][p]
-			if k0 then
-				for k = k0, k1 do
-					local tx, ty = x0 + tzA[k] * CS, y0 + txA[k] * CS
-					if tx ~= px or ty ~= py then
-						px, py = tx, ty
-						local dx, dy = tx - x, ty - y
-						to = sqrt(dx * dx + dy * dy) * inv
-					end
-					-- the landing's cell in its own ADT's frame, and its middle from there (the same point from every ADT)
-					local lk, cx, cz = lkA[k], floor(lxA[k]) % CELLS, floor(lzA[k]) % CELLS
-					local lx, ly = (31 - floor(lk / 64)) * TILE + (cz + 0.5) * CS, (31 - lk % 64) * TILE + (cx + 0.5) * CS
-					local lq = lqA[k]
-					local id = pointByKey(W, 2 * KIND + ((lk * 65536 + lq) * CELLS + cx) * CELLS + cz, lx, ly, nil, LANDING, lk, lq)
-					local cb = floor((id - 1) * INV_CHUNK) + 1
-					local co = id - (cb - 1) * CHUNK
-					if not PSHUT[cb][co] then
-						W.relaxed = W.relaxed + 1
-						if W.relaxed % 64 == 0 then W.pace() end
-						local ddx, ddy = lx - tx, ly - ty
-						local g = gn + to + sqrt(ddx * ddx + ddy * ddy) * sr
-						local old = PG[cb][co]
-						if not old or g < old then
-							PG[cb][co], PPAR[cb][co], PVIA[cb][co], W.PAUX[cb][co] = g, n, via, k
-							local h = PH[cb][co]
-							if not h then
-								local hx, hy = gx - lx, gy - ly
-								h = sqrt(hx * hx + hy * hy)
-								-- Eager when landing ADT is already ready; stay lazy for unread ADTs (never load on relax)
-								if not old then
-									local B = lk == A.key and A or hold[inst4096 + lk]
-									if B and B.stage == "ready" then
-										local v = hBox(W, B, reg(B, lq), lx, ly, lx, ly, h)
-										if v > h then h = v end
-										PH[cb][co] = h
-									end
-								end
-							end
-							pushOrDec(id, g + h * fast, g)
-						end
-					end
+end
+
+local BSTEP = TILE/16
+local DIAM = sqrt(2)*BSTEP
+local function cheaper(a,b) return a[6]<b[6] end
+local function potential(W,v)
+	local x,y = v[1],v[2]
+	local dx,dy = W.gx-x,W.gy-y
+	local h = sqrt(dx*dx+dy*dy)
+	if W.drops then return h*W.fast end
+	local id = v[11]
+	local list = W.filters[id]
+	if not list then
+		list = {}
+		for row in pairs(W.field.entries[id] or NONE) do list[#list+1] = row end
+		table.sort(list,cheaper)
+		W.filters[id]=list
+	end
+	if #list>4 then
+		local ix,iy=floor(x/BSTEP),floor(y/BSTEP)
+		local bucket=ix*2048+iy
+		local cell=list.cells
+		if not cell then cell={} list.cells=cell end
+		local choices=cell[bucket]
+		if not choices then
+			choices={}
+			local x0,y0=(ix+0.5)*BSTEP,(iy+0.5)*BSTEP
+			local upper=huge
+			local scores=W.scores
+			for i=1,#list do
+				local row=list[i]
+				if row[6]>upper then break end
+				local a=row[1]
+				local dx=x0<a[1] and a[1]-x0 or x0>a[3] and x0-a[3] or 0
+				local dy=y0<a[2] and a[2]-y0 or y0>a[4] and y0-a[4] or 0
+				local f=row[6]+sqrt(dx*dx+dy*dy)
+				if f<=upper then
+					choices[#choices+1]=row
+					scores[#choices]=f
+					if f+DIAM<upper then upper=f+DIAM end
 				end
 			end
+			-- Each distance changes by at most half the diagonal
+			-- from the centre. Prune against the final minimum.
+			local n = 0
+			for i = 1,#choices do
+				if scores[i] <= upper then n = n+1 choices[n] = choices[i] end
+			end
+			for i = n+1,#choices do choices[i] = nil end
+			cell[bucket]=choices
+		end
+		list=choices
+	end
+	local best = huge
+	for i=1,#list do
+		local row=list[i]
+		local g=row[6]
+		if g>=best then break end
+		local a=row[1]
+		local dx = x<a[1] and a[1]-x or x>a[3] and x-a[3] or 0
+		local dy = y<a[2] and a[2]-y or y>a[4] and y-a[4] or 0
+		local d = dx*dx+dy*dy
+		local room = best-g
+		if d<room*room then
+			best = g+sqrt(d)
+			if best<=h+W.offset then return h*W.fast end
 		end
 	end
+	return max(h,best-W.offset)*W.fast
+end
+
+local function finishAt(W,n,via,g)
 	local gp = W.goals[via]
-	if gp then
-		W.relaxed = W.relaxed + 1
-		local dx,dy=gp[1]-x,gp[2]-y
-		relaxGoal(W,via,n,gn+sqrt(dx*dx+dy*dy)*inv+gp[3])
+	if not gp then return end
+	local dx,dy = gp[1]-n[1],gp[2]-n[2]
+	local cost = g+sqrt(dx*dx+dy*dy)*gp[4]+gp[3]
+	if cost < W.best then
+		W.best, W.meet, W.last = cost,n,via
 	end
+end
+
+local function descend(W,A,p,n,via)
+	if not (A.r0[1][p] or A.r0[2][p] or A.r0[3][p]) then return end
+	if not dropsOf(A,p) then error("invalid drop",0) end
+	for list = 1,3 do
+		local k0,k1 = A.r0[list][p],A.r1[list][p]
+		if k0 then
+			for k = k0,k1 do
+				local lk = A.lk[k]
+				local cx,cz = floor(A.lx[k])%CELLS,floor(A.lz[k])%CELLS
+				local land = lk*65536+A.lq[k]
+				local id = (land*CELLS+cx)*CELLS+cz
+				local v = W.landings[id]
+				if not v then
+					local x = (31-floor(lk/64))*TILE+(cz+0.5)*CS
+					local y = (31-lk%64)*TILE+(cx+0.5)*CS
+					v = point(W,x,y,land)
+					W.landings[id] = v
+				end
+				if v[9] ~= 0 then
+					local tx,ty = A.x0+A.tz[k]*CS,A.y0+A.tx[k]*CS
+					local dx,dy = tx-n[1],ty-n[2]
+					local ex,ey = v[1]-tx,v[2]-ty
+					local g = n[6]+(sqrt(dx*dx+dy*dy)+sqrt(ex*ex+ey*ey))*W.sr
+					if not v[6] or g < v[6] then
+						v[5],v[6],v[7],v[8] = k,g,n,via
+						push(W.open,v,g+potential(W,v))
+					end
+				end
+				if k%32 == 0 then W.pace() end
+			end
+		end
+	end
+end
+
+local function expand(W,n,via,H)
+	local key,p = floor(via/65536),via%65536
+	local tile = W.tiles[key]
+	local list = tile and tile[p] or polygon(W,key,p)
+	tile = W.tiles[key]
+	local A = tile.A
+	if not A then
+		A = W.get(key)
+		if not A then return false end
+		tile.A = A
+	end
+	if not list.region then portals(W,A,p,list) end
+	local inv = A.pw[p] and W.ss or W.sr
+	local x,y,cost = n[1],n[2],n[6]
+	for i = 1,#list do
+		local v = list[i]
+		local old = v[6]
+		if not old or old > cost then
+			local dx,dy = x-v[1],y-v[2]
+			local g = cost+sqrt(dx*dx+dy*dy)*inv
+			if not old or g < old then
+				local f
+				if old and v[9] ~= 0 then f = v[10]+(g-old)
+				else
+					if old and W.field and v[10] < W.best and v[10] > W.checked then
+						-- A lower price reached a point already expanded. Bring
+						-- the region search up to its old priority before retrying.
+						W.checked = v[10]
+						if not W.field.advance(W.checked) then return false end
+					end
+					v[9]=nil
+					f = g+potential(W,v)
+				end
+				v[6],v[7],v[8] = g,n,via
+				push(H,v,f)
+			end
+		end
+	end
+	if W.goals[via] then finishAt(W,n,via,cost) end
+	if W.drops and not A.pw[p] then descend(W,A,p,n,via) end
+	return true
 end
 
 -- the polygon key's centroid (x, y)
@@ -2513,36 +1950,28 @@ local function pulled(items, run, pace)
 	return pts
 end
 
-local function straighten(W, chain, pace)
+local function straighten(W, chain, vias, pace)
 	local run = W.run
 	local items = {}
 	local s = chain[1]
-	local sx, sy, sz = getField(W.PX, s), getField(W.PY, s), getField(W.PZ, s)
+	local sx, sy, sz = s[1], s[2], W.from.z
 	items[1] = { "F", W.from.x, W.from.y, sz, false, run }
 	if sx ~= W.from.x or sy ~= W.from.y then items[2] = { "F", sx, sy, sz, false, run } end
 	W.startItem = #items
 	for idx = 2, #chain do
 		local n = chain[idx]
-		local via = getField(W.PVIA, n)
+		local via = vias[idx]
 		local sp = W.speed(via)
-		local kind = getField(W.PKND, n)
-		if kind == PORTAL then
-			local aux, ax, ay, az, bx, by, bz = getField(W.PAUX, n)
+		if n[4] then
+			local aux, ax, ay, az, bx, by, bz = n[5]
 			if type(aux) == "table" then
-				ax, ay, az, bx, by, bz = seamEnds(W.adtOf(aux.a), aux.dir, aux)
+				ax, ay, az, bx, by, bz = seamEnds(W.adtOf(aux.a), aux)
 			else
-				local A = W.adtOf(getField(W.PA1, n))
-				local p, j = floor((aux - 1) / NVP) + 1, (aux - 1) % NVP + 1
-				local a, c = A.pv[aux], A.pv[(p - 1) * NVP + j % A.pn[p] + 1]
+				local A = W.adtOf(floor(n[3]/65536))
+				local a, c = A.pv[aux], A.pv[aux%NVP==0 and aux-NVP+1 or aux+1]
 				ax, ay, az, bx, by, bz = wx(A, a), wy(A, a), A.vh[a] * CH, wx(A, c), wy(A, c), A.vh[c] * CH
 			end
-			local nxt = chain[idx + 1] and getField(W.PVIA, chain[idx + 1])
-			local fr = via
-			local to = nxt
-			if not to then
-				local k1, k2 = getField(W.PA1, n) * 65536 + getField(W.PP1, n), getField(W.PA2, n) * 65536 + getField(W.PP2, n)
-				to = k1 == via and k2 or k1
-			end
+			local fr, to = via, vias[idx+1]
 			if fr ~= to then
 				local fa, fp = W.adtOf(floor(fr / 65536)), fr % 65536
 				local ta, tp = W.adtOf(floor(to / 65536)), to % 65536
@@ -2557,30 +1986,30 @@ local function straighten(W, chain, pace)
 				-- a shore portal begins where the search crossed it
 				local lx, ly = right[1] - left[1], right[2] - left[2]
 				local L2 = lx * lx + ly * ly
-				local t0 = L2 > 0 and max(0, min(1, ((getField(W.PX, n) - left[1]) * lx + (getField(W.PY, n) - left[2]) * ly) / L2)) or 0.5
+				local t0 = L2 > 0 and max(0, min(1, ((n[1] - left[1]) * lx + (n[2] - left[2]) * ly) / L2)) or 0.5
 				if sf ~= st then items[#items + 1] = { "S", left, right, sf, st, t0, fr, to }
 				else items[#items + 1] = { "P", left, right, sp, fr, to } end
 			end
-		elseif kind == LANDING then
+		elseif idx < #chain then
 			-- Only the sampled midpoint has a verified landing.
-			local A, p, k = W.adtOf(floor(via / 65536)), via % 65536, getField(W.PAUX, n)
+			local A, p, k = W.adtOf(floor(via / 65536)), via % 65536, n[5]
 			local e = (p - 1) * NVP
 			local a, c = A.pv[e + A.dj[k]], A.pv[e + A.dj[k] % A.pn[p] + 1]
 			local ex, ez, eh = A.vx[c] - A.vx[a], A.vz[c] - A.vz[a], A.vh[c] - A.vh[a]
 			local L2 = ex * ex + ez * ez
 			local t = ((A.tx[k] - A.vx[a]) * ex + (A.tz[k] - A.vz[a]) * ez) / L2
 			local takeoff = { A.x0 + A.tz[k]*CS, A.y0 + A.tx[k]*CS, (A.vh[a]+t*eh)*CH }
-			local nx, ny = getField(W.PX, n), getField(W.PY, n)
-			local land, q = W.adtOf(getField(W.PA1,n)), getField(W.PP1,n)
+			local nx, ny = n[1], n[2]
+			local land, q = W.adtOf(floor(n[3]/65536)), n[3]%65536
 			local px,pz = (ny-land.y0)/CS, (nx-land.x0)/CS
 			local _, h = holds(land,q,px,pz)
 			if not h then h = select(4, nearestOn(land,q,px,pz)) end
 			local nz = h * CH
 			items[#items + 1] = { "P", takeoff, takeoff, sp, via, false, drop = true }
 			items[#items + 1] = { "F", nx, ny, nz, true, run, node = idx }
-		elseif kind == GOAL then
+		else
 			local gp = W.goals[via]
-			local nz = getField(W.PZ, n)
+			local nz = W.to.z
 			if gp and (gp[1] ~= W.to.x or gp[2] ~= W.to.y) then
 				items[#items + 1] = { "F", gp[1], gp[2], nz, false, sp }
 				items[#items + 1] = { "F", W.to.x, W.to.y, nz, false, run }
@@ -2663,66 +2092,6 @@ local function packedComps(d, p)
 	return set
 end
 
--- Relax any already-closed point on goal polygon `via` into W.goal (exact closed-set reuse when switching targets
--- on a single-source search: Koenig & Likhachev / Goldberg & Harrelson). Every closed point on `via` is a START on
--- `via`, an internal portal crossing on one of `via`'s edges, a seam crossing on one of `via`'s edges, or a closed
--- LANDING on `via`.
-local function relaxClosedGoal(W, via, gp, pace)
-	local key, p = floor(via / 65536), via % 65536
-	local A = W.hold[W.inst4096 + key]
-	if not A then return end
-	local inv = A.pw[p] and W.ss or W.sr
-	local PX,PY,PG,PSHUT=W.PX,W.PY,W.PG,W.PSHUT
-	local gpx, gpy, gpCost = gp[1], gp[2], gp[3]
-	local function tryClosed(n)
-		local nb = floor((n - 1) * INV_CHUNK) + 1
-		local no = n - (nb - 1) * CHUNK
-		if PSHUT[nb][no] then
-			local dx, dy = gpx - PX[nb][no], gpy - PY[nb][no]
-			relaxGoal(W,via,n,PG[nb][no]+sqrt(dx*dx+dy*dy)*inv+gpCost)
-		end
-	end
-	for i = 1, #W.starts do
-		local n = W.starts[i]
-		local nb = floor((n - 1) * INV_CHUNK) + 1
-		local no = n - (nb - 1) * CHUNK
-		if W.PA1[nb][no] * 65536 + W.PP1[nb][no] == via then tryClosed(n) end
-	end
-	neighbours(A, p)
-	local e, cnt, nb, ne = (p - 1) * NVP, A.pn[p], A.nb, A.ne
-	local edgeMap = W.edge[A.id]
-	for j = 1, cnt do
-		local ej = e + j
-		local q = nb[ej]
-		if q and edgeMap then
-			local edge = p < q and ej or ((q - 1) * NVP + ne[ej])
-			local packed = edgeMap[edge]
-			if packed then
-				local m = packed % 1024
-				local id0 = (packed - m) / 1024
-				for id = id0, id0 + m - 1 do tryClosed(id) end
-			end
-		end
-		local list = A.seam[ej]
-		if list then
-			for si = 1, #list do
-				local s = list[si]
-				for k = 0, s.m - 1 do
-					local kkey = KIND + s.k + k
-					local shard = W.idx[kkey % SHARDS + 1]
-					local id = shard and shard[kkey]
-					if id then tryClosed(id) end
-				end
-			end
-		end
-	end
-	local landed = W.closedLandings[via]
-	if landed then
-		for i = 1, #landed do tryClosed(landed[i]) end
-	end
-	pace()
-end
-
 -- A failed directed search has exhausted all drops from this exact set. Only then
 -- can another target use the result. Packed and measured sources may differ.
 local function connected(W, from, want, J)
@@ -2751,6 +2120,285 @@ local function connected(W, from, want, J)
 	return r.any
 end
 
+-- Relax a tile region to free space. A crossing of a continuous seam
+-- belongs to an interval, whose distance to any other interval is a
+-- lower bound even after the funnel has moved the crossing.
+local function exits(A,r)
+	if not A.gates then
+		local gates = {}
+		local b,o,n = A.b,A.os,A.ns
+		for i = 1,n do
+			local dir = byte(b,o+i)
+			local p = plane2(b,o+n,n,i)+1
+			local q = plane2(b,o+7*n,n,i)+1
+			local lo = plane2(b,o+4*n,n,i)
+			local len = byte(b,o+6*n+i)
+			if p > A.np or dir < 1 or dir > 4 then return nil end
+			local region = plane2(b,A.org,A.np,p)
+			local list = gates[region]
+			if not list then list = {} gates[region] = list end
+			local ax,ay,bx,by = seamSpan(A,dir,lo,lo+len)
+			local key = beyondKey(A,dir)
+			if not key then return nil end
+			local prev = list[#list]
+			if prev and prev[5]==key and prev[3]==ax and prev[4]==ay and bx-prev[1]+by-prev[2]<=BSTEP then
+				prev[3],prev[4] = bx,by
+				prev[#prev+1] = q
+			else list[#list+1] = {ax,ay,bx,by,key,q} end
+			if i%64 == 0 then running.pace() end
+		end
+		A.gates = gates
+	end
+	return A.gates[r] or NONE
+end
+
+local function gap(a,b)
+	local x,y = max(0,a[1]-b[3],b[1]-a[3]),max(0,a[2]-b[4],b[2]-a[4])
+	return sqrt(x*x+y*y)
+end
+
+local function outside(b,A,r)
+	if not b.region then
+		local region = plane2(A.b,A.org,A.np,b[6])
+		for j=7,#b do
+			if plane2(A.b,A.org,A.np,b[j]) ~= region then region = -1 break end
+		end
+		b.region = region
+	end
+	return b.region ~= r
+end
+local function range(a,x,y)
+	local dx,dy,ex,ey = x-a[1],y-a[2],x-a[3],y-a[4]
+	return sqrt(dx*dx+dy*dy),sqrt(ex*ex+ey*ey)
+end
+
+-- Connected pieces in a tile containing an endpoint. A piece can be
+-- crossed for no less than the distance between its entry and exit.
+local function piece(A,p)
+	local ids = A.pieces
+	if not ids then ids = {} A.pieces = ids end
+	if ids[p] then return ids[p] end
+	local pv,vx,vz = A.pv,A.vx,A.vz
+	local first = pv[(p-1)*NVP+1]
+	local bx,bz = floor(vx[first]/32),floor(vz[first]/32)
+	local queue,group,seen = {p},{},{[p]=true}
+	local head = 1
+	while head<=#queue do
+		local u = queue[head]
+		neighbours(A,u)
+		local e,n = (u-1)*NVP,A.pn[u]
+		for j = 1,n do
+			local q = A.nb[e+j]
+			if q and not seen[q] then
+				local v = pv[(q-1)*NVP+1]
+				if floor(vx[v]/32)==bx and floor(vz[v]/32)==bz then
+					seen[q]=true
+					queue[#queue+1]=q
+				else
+					local a,b = pv[e+j],pv[e+j%n+1]
+					local x,y,x1,y1 = wx(A,a),wy(A,a),wx(A,b),wy(A,b)
+					group[#group+1]={x,y,x1,y1,A.key,q}
+				end
+			end
+			local list = A.seam[e+j]
+			if list then
+				for i=1,#list do
+					local s=list[i]
+					local x,y,x1,y1 = seamSpan(A,s.dir,s.lo,s.hi)
+					group[#group+1]={x,y,x1,y1,s.oa,s.op}
+				end
+			end
+		end
+		head=head+1
+		if head%32==0 then running.pace() end
+	end
+	-- A suspended reader must never expose a partial list of exits.
+	if ids[p] then return ids[p] end
+	for i = 1,#queue do ids[queue[i]] = group end
+	return group
+end
+
+-- From an endpoint, every route out of its tile must reach some
+-- boundary. Charge nonnegative excess over the straight line. For
+-- segments a,b and unit u, |b-a| >= u.(b-a). The distance to the
+-- other endpoint is bounded above by its chord on a and below by
+-- its supporting line on b. Thus both extrema are at endpoints.
+local function escape(A,p,x,y,tx,ty)
+	local dx,dy=tx-x,ty-y
+	local h=sqrt(dx*dx+dy*dy)
+	local H,seen = {n=0},{}
+	push(H,{{x,y,x,y,A.key,p},nil,nil,nil,h,h,h},h)
+	while H.n>0 do
+		local row,tail = H[1],H[H.n]
+		H[H.n],H.n,row[9] = nil,H.n-1,nil
+		if H.n > 0 then sink(H,1,tail) end
+		local a,g = row[1],row[6]
+		if a[5]~=A.key then return g end
+		local list = piece(A,a[6])
+		local ax,ay,bx,by = a[1],a[2],a[3],a[4]
+		for j = 1,#list do
+			local b = list[j]
+			local v = seen[b]
+			if (not v or v[6]>g) and (b[5]~=A.key or not row[4] or A.pieces[b[6]]~=row[4]) then
+				if not v then
+					local h1,h2 = range(b,tx,ty)
+					local dx,dy = tx-(b[1]+b[3])*0.5,ty-(b[2]+b[4])*0.5
+					local d = sqrt(dx*dx+dy*dy)
+					local skew = d > 0 and (dx*(b[3]-b[1])+dy*(b[4]-b[2]))*0.5/d or 0
+					v={b,nil,nil,list,h1,huge,h2,d+skew,nil,nil,d-skew}
+					seen[b]=v
+				end
+				local dx,dy = (b[1]+b[3])-(ax+bx),(b[2]+b[4])-(ay+by)
+				local d = sqrt(dx*dx+dy*dy)
+				local t = g
+				if d > 0 then
+					dx,dy = dx/d,dy/d
+					local b0 = dx*(b[1]-ax)+dy*(b[2]-ay)+v[8]
+					local b1 = dx*(b[3]-ax)+dy*(b[4]-ay)+v[11]
+					local a1 = dx*(bx-ax)+dy*(by-ay)+row[7]
+					local extra = (b0 < b1 and b0 or b1)-(row[5]>a1 and row[5] or a1)
+					if extra > 0 then t = t+extra end
+				end
+				if t < v[6] then
+					v[6] = t
+					push(H,v,t)
+				end
+			end
+		end
+		running.pace()
+	end
+	return huge
+end
+
+-- Reverse search over region boundaries. Every path through a region
+-- costs at least the length of its chord at the faster speed. Erasing
+-- repeated visits to the same region can only shorten that relaxation.
+--
+-- A gate carries a constant lower bound [6] and an affine one with ends
+-- [11,12]. Project a chord onto the line between gate centres. The
+-- minimum over the input gate occurs at an end or the intersection of
+-- the bounds. Propagate both ends, rounding down to eighths of a yard.
+-- Take componentwise minima over arrivals. [13] bounds the envelope
+-- from above, so a costlier arrival cannot improve it.
+local function field(W)
+	local first,last = huge,huge
+	local H,seen,targets,entries = {n=0},{},{},{}
+	local start = {W.gx,W.gy,W.gx,W.gy}
+	local dest = {W.from.x,W.from.y,W.from.x,W.from.y}
+	local best = huge
+	local s = W.fromStands
+	for i = 0,s.m-1 do
+		local p,key = s.out[4*i+1],s.out[4*i+2]
+		local A = W.adtOf(key)
+		targets[key*65536+plane2(A.b,A.org,A.np,p)] = true
+		for via in pairs(W.goals) do
+			if floor(via/65536)==key then first,last=0,0 end
+		end
+	end
+	if first>0 then
+		for i = 0,s.m-1 do
+			local p,key,x,y = s.out[4*i+1],s.out[4*i+2],s.out[4*i+3],s.out[4*i+4]
+			local A = W.get(key)
+			if not A then return end
+			first = min(first,escape(A,p,x,y,W.gx,W.gy))
+		end
+	end
+	for via,gp in pairs(W.goals) do
+		local v = {W.gx,W.gy,W.gx,W.gy,floor(via/65536),via%65536}
+		if last>0 then
+			local A = W.get(v[5])
+			if not A then return end
+			last=min(last,escape(A,v[6],gp[1],gp[2],W.from.x,W.from.y))
+		end
+		push(H,{v,[6]=0,[11]=0,[12]=0},gap(v,dest))
+	end
+	local result = {entries=entries,heap=H,x=W.gx,y=W.gy,goal=W.to}
+	local function visit(row, A, r)
+		local key,a,g = A.key,row[1],row[6]
+		local rid = key*65536+r
+		local group = entries[rid]
+		if not group then group = {} entries[rid] = group end
+		group[row] = true
+		if W.filters and W.filters[rid] then
+			result.dirty = true
+			if #W.filters[rid] == 0 then result.opened = true end
+			W.filters[rid] = nil
+		end
+		if targets[rid] then best = min(best,g+gap(a,dest)) end
+		local list = exits(A,r)
+		if not list then return false end
+		local back = row[2]
+		local ax,ay,bx,by = a[1],a[2],a[3],a[4]
+		for j = 1,#list do
+			local b = list[j]
+			local v = seen[b]
+			if (not v or v[13] > g) and (b[5] ~= back or outside(b,row[3],row[4])) then
+				local dx = b[1]>bx and b[1]-bx or ax>b[3] and ax-b[3] or 0
+				local dy = b[2]>by and b[2]-by or ay>b[4] and ay-b[4] or 0
+				local t = g+sqrt(dx*dx+dy*dy)
+				if not v or v[13] > t then
+					if not v then
+						v = {b,key,A,r,gap(b,start),huge,gap(b,dest),nil,nil,nil,huge,huge,huge}
+						seen[b] = v
+					end
+					if t < v[5] then t = v[5] end
+					local ux,uy = b[1]+b[3]-ax-bx,b[2]+b[4]-ay-by
+					local d = sqrt(ux*ux+uy*uy)
+					if d>0 then ux,uy=ux/d,uy/d end
+					local skew = ux*(bx-ax)+uy*(by-ay)
+					local ga,gb = row[11],row[12]
+					local low = min(max(ga,g),max(gb,g)-skew)
+					if (ga-g)*(gb-g)<0 then low=min(low,g-skew*(g-ga)/(gb-ga)) end
+					local u,z = low+ux*(b[1]-ax)+uy*(b[2]-ay),low+ux*(b[3]-ax)+uy*(b[4]-ay)
+					if u<=t and z<=t then u,z=t,t end
+					u,z=floor(u*8)*0.125,floor(z*8)*0.125
+					local scalar = max(floor(t*8)*0.125,min(u,z))
+					if u < v[11] or z < v[12] or scalar < v[6] then
+						v[11],v[12] = min(v[11],u),min(v[12],z)
+						v[6] = min(scalar,v[6])
+						v[13] = max(v[6],v[11],v[12])
+						push(H,v,v[6]+v[7])
+					end
+				end
+			end
+		end
+		return true
+	end
+
+	function result.advance(untilCost,limit)
+		local J = running
+		result.opened = false
+		while H.n > 0 do
+			local row,tail = H[1],H[H.n]
+			if untilCost then
+				if (row[10]-W.offset)*W.fast > untilCost or untilCost == huge and result.opened then break end
+			elseif row[10] >= best then break end
+			local a = row[1]
+			local key = a[5]
+			if limit and not W.hold[W.inst4096+key] then
+				local price = max(first-W.offset,row[10]-W.offset)*W.fast
+				if price > limit then return price,true end
+			end
+			H[H.n],H.n,row[9] = nil,H.n-1,nil
+			if H.n > 0 then sink(H,1,tail) end
+			local A = need(J,W.inst,W.d,key,W.hold,"regions")
+			if not A then return nil end
+			local previous
+			for k = 6,#a do
+				if a[k] > A.np then return nil end
+				local r = plane2(A.b,A.org,A.np,a[k])
+				if r ~= previous then
+					previous = r
+					if not visit(row,A,r) then return nil end
+					J.pace()
+				end
+			end
+		end
+		return max(first-W.offset,result.goal==W.to and last or 0,best-W.offset)*W.fast
+	end
+	return result
+end
+
 local function stepWalk(W, to, walk, J, boundOnly, limit)
 	if to.c ~= W.inst then walk.reason = "different maps" return end
 	local d = W.d
@@ -2767,8 +2415,9 @@ local function stepWalk(W, to, walk, J, boundOnly, limit)
 		if not connected(W, pf, pt, J) then walk.reason = "no way" return end
 	end
 	local inst, hold = W.inst, W.hold
-	local function get(key) return need(J, inst, d, key, hold) end
-	local contact = contacts(J, inst, d, hold)
+	local function get(key) return need(J, inst, d, key, hold, not W.drops and "mesh") end
+	W.get = get
+	local contact = contacts(J, inst, d, hold, true)
 	if not W.fromComps then
 		local out = {}
 		local m, why = standing(contact, W.from, out, transit(W.from))
@@ -2792,286 +2441,131 @@ local function stepWalk(W, to, walk, J, boundOnly, limit)
 	for i = 0, gm - 1 do
 		local p, key, x, y = gout[4 * i + 1], gout[4 * i + 2], gout[4 * i + 3], gout[4 * i + 4]
 		local dx, dy = x - to.x, y - to.y
-		goals[key * 65536 + p] = { x, y, sqrt(dx * dx + dy * dy) * W.sr }
+		goals[key * 65536 + p] = { x, y, sqrt(dx * dx + dy * dy) * W.sr, hold[inst * 4096 + key].pw[p] and W.ss or W.sr }
 		want[hold[inst * 4096 + key].pc[p]] = true
 	end
 	-- the start's components lead to the goal's (the map's drops), or there is no way
 	if not connected(W, W.fromComps, want, J) then walk.reason = "no way" return end
 	W.to, W.gx, W.gy, W.goals = to, to.x, to.y, goals
-	-- the bound: the goal's regions with their goal points, and the goal's distance to each landmark: the least over
-	-- its region's exits of the way to the exit and the exit's (Goldenberg et al.'s bounds table), and of several
-	-- goals the most (a way to any of them is at least its distance to the landmark less theirs at most)
-	W.K, W.cp, W.gr, W.rx = d.marks or 0, {}, {}, {}
-	W.cf, W.rb = {}, {}
-	for gk, gp in pairs(goals) do
-		local key, p = floor(gk / 65536), gk % 65536
-		local r = reg(hold[inst * 4096 + key], p)
-		local byKey = W.gr[key] or {}
-		W.gr[key] = byKey
-		byKey[r] = byKey[r] or {}
-		byKey[r][#byKey[r] + 1] = gp
+	if not W.drops then
+		W.filters = nil
+		-- Each region allows a straight chord all the way to the requested
+		-- coordinates, including any off-mesh leg. By the triangle inequality
+		-- the field to one goal bounds another in the same region after
+		-- subtracting their separation. Escape from the goal uses its own mesh.
+		local region
+		for via in pairs(goals) do
+			local A = W.adtOf(floor(via/65536))
+			local id = A.key*65536+plane2(A.b,A.org,A.np,via%65536)
+			if region and region~=id then region=to break end
+			region=id
+		end
+		local cached = W.fields[region]
+		if not cached then
+			cached = field(W)
+			if not cached then walk.reason = "unreadable" return end
+			W.fields[region] = cached
+		end
+		W.field = cached
+		local dx,dy = cached.x-W.gx,cached.y-W.gy
+		W.offset = sqrt(dx*dx+dy*dy)
+		walk.bound,walk.pending = W.field.advance(nil,boundOnly and limit)
+		if not walk.bound then walk.reason = "unreadable" return end
+		if walk.bound == huge then walk.reason = "no way" return end
 	end
-	-- the way from a box in region r of A to each landmark, through the region's exits: a seam point's label, a group
-	-- into another ADT's arc and label, a group into another region here its arc and its landing box's way (cached on
-	-- immutable A); each a way of the relaxed graph, so no less than the box's distance there
-	local function toMarks(A, r, x0, y0, x1, y1)
-		local out = {}
-		for i = 1, W.K do out[i] = huge end
-		local list = A.exits[r] or NONE
-		local memo = A.toMarksMemo
-		if not memo then memo = {} A.toMarksMemo = memo end
-		for m = 1, #list, 6 do
-			local kind, ref = list[m + 4], list[m + 5]
-			local d = boxbox(x0, y0, x1, y1, list[m], list[m + 1], list[m + 2], list[m + 3])
-			local sub, lab, idx, add = nil, nil, 0, d
-			if kind == 1 then lab, idx = A.slab, ref + 1
-			elseif kind == 2 then lab, idx, add = A.glab, ref.lab + 1, d + ref.w
+	if boundOnly then return end
+	W.best, W.meet, W.last = huge, nil, nil
+	W.checked = walk.bound or 0
+	local open = W.open
+	local function rekey()
+		if W.field then W.field.dirty = false end
+		for i = 1,open.n do
+			local v = open[i]
+			v[10] = v[6]+potential(W,v)
+			if i%128 == 0 then J.pace() end
+		end
+		for i = floor((open.n+2)*0.25),1,-1 do
+			sink(open,i,open[i])
+			if i%64 == 0 then J.pace() end
+		end
+	end
+	W.filters = {}
+	rekey()
+	local s = W.fromStands
+	for i = 0,s.m-1 do
+		local p,key,x,y = s.out[4*i+1],s.out[4*i+2],s.out[4*i+3],s.out[4*i+4]
+		local via = key*65536+p
+		local start = W.starts[i]
+		if not start then
+			local dx,dy = x-W.from.x,y-W.from.y
+			start = {x,y,via,nil,nil,sqrt(dx*dx+dy*dy)*W.sr}
+			W.starts[i] = start
+			if not expand(W,start,via,open) then walk.reason = "unreadable" return end
+		else finishAt(W,start,via,start[6]) end
+		J.pace()
+	end
+	for gk in pairs(goals) do
+		local tile = W.tiles[floor(gk/65536)]
+		local list = tile and tile[gk%65536] or NONE
+		for i = 1,#list do
+			local v = list[i]
+			if v[6] then finishAt(W,v,gk,v[6]) end
+		end
+		local landed = W.closedLandings[gk] or NONE
+		for i = 1,#landed do finishAt(W,landed[i],gk,landed[i][6]) end
+		J.pace()
+	end
+	while open.n > 0 do
+		local n = open[1]
+		if n[10] >= W.best or limit and n[10] > limit then
+			-- Every cheaper route has a reverse entry below the incumbent
+			-- in each region it visits. Refresh affected priorities before
+			-- accepting a route or certifying a sampled cutoff.
+			local stop = min(W.best,limit or huge)
+			if W.field and not W.field.advance(stop) then walk.reason = "unreadable" return end
+			if W.field and W.field.dirty then
+				rekey()
 			else
-				local q0, q1, q2, q3 = landBox(A, ref)
-				sub = memo[ref]
-				if not sub then
-					sub = toMarks(A, reg(A, ref), q0, q1, q2, q3)
-					memo[ref] = sub
+				if limit and W.best > limit then
+					local h = W.field and W.field.heap
+					walk.cutoff = min(n[10],W.best,h and h.n > 0 and (h[1][10]-W.offset)*W.fast or huge)
+					return
 				end
-				add = d + boxbox(list[m], list[m + 1], list[m + 2], list[m + 3], q0, q1, q2, q3)
+				break
 			end
-			for i = 1, W.K do
-				local L
-				if sub then L = sub[i] else L = lab[i][idx] if L == UNREACHED then L = huge end end
-				if add + L < out[i] then out[i] = add + L end
-			end
-			if m % 384 == 1 then J.pace() end
-		end
-		return out
-	end
-	-- Share a budget counter across regions and recursive calls, even short lists.
-	local remaining = 32
-	local function landmarkStep()
-		remaining = remaining - 1
-		if remaining == 0 then remaining = 32 J.pace() end
-	end
-	-- Incoming cross-ADT landing polygons and intra-ADT inter-region drops depend only on immutable ADT geometry A;
-	-- cache on A itself (freed automatically on LRU eviction) instead of rebuilding per WalkFrom.To() call.
-	local function ensureIn(A)
-		local ic = A.inCross
-		if ic then return ic, A.inDrop end
-		ic = {}
-		local idr = {}
-		for idx = 1, A.ni do
-			local rq = reg(A, A.ip[idx])
-			local list = ic[rq]
-			if not list then list = {} ic[rq] = list end
-			list[#list + 1] = idx
-			landmarkStep()
-		end
-		for rsrc, list in pairs(A.exits) do
-			for m = 1, #list, 6 do
-				if list[m + 4] == 3 then
-					local q = list[m + 5]
-					local rq = reg(A, q)
-					local dl = idr[rq]
-					if not dl then dl = {} idr[rq] = dl end
-					-- Keep a reference to the existing exit instead of copying its box.
-					local n = #dl
-					dl[n+1], dl[n+2], dl[n+3], dl[n+4] = list, m, rsrc, false
-				end
-				landmarkStep()
-			end
-		end
-		A.inCross, A.inDrop = ic, idr
-		return ic, idr
-	end
-	-- lower bound on distance from each landmark to a box in region r of A, over all entries of r: its seam points,
-	-- incoming cross-ADT landing polygons, and incoming intra-ADT inter-region drops (acyclic region DAG, memoized)
-	local function fromMarks(A, r, x0, y0, x1, y1)
-		local out = {}
-		for i = 1, W.K do out[i] = huge end
-		local list = A.exits[r] or NONE
-		for m = 1, #list, 6 do
-			if list[m + 4] == 1 then
-				local ref = list[m + 5] + 1
-				local d = boxbox(x0, y0, x1, y1, list[m], list[m + 1], list[m + 2], list[m + 3])
-				for i = 1, W.K do
-					local L = A.sflab[i][ref]
-					if L ~= UNREACHED and d + L < out[i] then out[i] = d + L end
-				end
-			end
-			landmarkStep()
-		end
-		local ic, idr = ensureIn(A)
-		local cList = ic[r]
-		if cList then
-			for k = 1, #cList do
-				local idx = cList[k]
-				local q0, q1, q2, q3 = landBox(A, A.ip[idx])
-				local d = boxbox(x0, y0, x1, y1, q0, q1, q2, q3)
-				for i = 1, W.K do
-					local L = A.ilab[i][idx]
-					if L ~= UNREACHED and d + L < out[i] then out[i] = d + L end
-				end
-				landmarkStep()
-			end
-		end
-		local dList = idr[r]
-		if dList then
-			for k = 1, #dList, 4 do
-				landmarkStep()
-				local dr, m, sub = dList[k], dList[k+1], dList[k+3]
-				if not sub then
-					sub = fromMarks(A, dList[k+2], dr[m], dr[m+1], dr[m+2], dr[m+3])
-					dList[k+3] = sub
-				end
-				local q0, q1, q2, q3 = landBox(A, dr[m+5])
-				local add = boxbox(dr[m], dr[m+1], dr[m+2], dr[m+3], q0, q1, q2, q3) + boxbox(q0, q1, q2, q3, x0, y0, x1, y1)
-				for i = 1, W.K do
-					local L = sub[i]
-					if L < huge and add + L < out[i] then out[i] = add + L end
-				end
-			end
-		end
-		return out
-	end
-	if W.K > 0 then
-		local most, least = {}, {}
-		for i = 1, W.K do most[i], least[i] = 0, huge end
-		for key, byKey in pairs(W.gr) do
-			local A = hold[inst * 4096 + key]
-			for r, gps in pairs(byKey) do
-				for _, gp in ipairs(gps) do
-					local toM = toMarks(A, r, gp[1], gp[2], gp[1], gp[2])
-					local frM = fromMarks(A, r, gp[1], gp[2], gp[1], gp[2])
-					for i = 1, W.K do
-						if toM[i] > most[i] then most[i] = toM[i] end
-						if frM[i] < least[i] then least[i] = frM[i] end
-					end
-				end
-			end
-		end
-		for i = 1, W.K do
-			if most[i] < huge then W.cp[i] = most[i] end
-			if least[i] < huge then W.cf[i] = least[i] end
-		end
-	end
-	if boundOnly then
-		local s = W.fromStands
-		local minF
-		for i = 0, s.m - 1 do
-			local p, key, x, y = s.out[4 * i + 1], s.out[4 * i + 2], s.out[4 * i + 3], s.out[4 * i + 4]
-			local dx, dy = x - W.from.x, y - W.from.y
-			local g = sqrt(dx * dx + dy * dy) * W.sr
-			local hx, hy = W.gx - x, W.gy - y
-			local h = sqrt(hx * hx + hy * hy)
-			local A = hold[W.inst4096 + key]
-			local v = hBox(W, A, reg(A, p), x, y, x, y, h)
-			if v > h then h = v end
-			local f = g + h * W.fast
-			if not minF or f < minF then minF = f end
-		end
-		walk.bound = minF
-		return
-	end
-	W.goalSeq = W.goalSeq + 1
-	W.goal = pointByKey(W, 4 * KIND + W.goalSeq, to.x, to.y, to.z, GOAL)
-	local heap = W.heap
-	local pop, pushOrDec = heap.pop, heap.pushOrDec
-	if not W.ready then
-		local s = W.fromStands
-		for i = 0, s.m - 1 do
-			local p, key, x, y = s.out[4 * i + 1], s.out[4 * i + 2], s.out[4 * i + 3], s.out[4 * i + 4]
-			local n = pointByKey(W, 3 * KIND + i, x, y, W.from.z, START, key, p)
-			W.starts[#W.starts + 1] = n
-			local b = floor((n - 1) * INV_CHUNK) + 1
-			local o = n - (b - 1) * CHUNK
-			local dx, dy = x - W.from.x, y - W.from.y
-			local g = sqrt(dx * dx + dy * dy) * W.sr
-			W.PG[b][o], W.PPAR[b][o] = g, 0
-			local hx, hy = W.gx - x, W.gy - y
-			local h = sqrt(hx * hx + hy * hy)
-			local A = hold[W.inst4096 + key]
-			local v = hBox(W, A, reg(A, p), x, y, x, y, h)
-			if v > h then h = v end
-			W.PH[b][o] = h
-			pushOrDec(n, g + h * W.fast, g)
-		end
-		W.ready = true
-	else
-		for b = 1, #W.PX do W.PH[b] = {} end
-		heap.rekey(W, J.pace)
-		for gk, gp in pairs(goals) do
-			relaxClosedGoal(W, gk, gp, J.pace)
-		end
-	end
-	local PSHUT, PH, PG, PKND, PA1, PP1, PA2, PP2, PAUX, PVIA =
-		W.PSHUT, W.PH, W.PG, W.PKND, W.PA1, W.PP1, W.PA2, W.PP2, W.PAUX, W.PVIA
-	local fast, goal, pops = W.fast, W.goal, 0
-	while heap.n > 0 do
-		local n, f = pop()
-		pops = pops + 1
-		if pops % 64 == 0 then J.pace() end
-		local b = floor((n - 1) * INV_CHUNK) + 1
-		local o = n - (b - 1) * CHUNK
-		-- Open nodes without a cached bound (unread cross-ADT landings, or re-keyed frontier nodes) compute their bound on first pop
-		local h = PH[b][o]
-		local due = true
-		if not h then
-			h = estimate(W, b, o, get)
-			PH[b][o] = h
-			local f2 = PG[b][o] + h * fast
-			if f2 > f then pushOrDec(n, f2, PG[b][o]) due = false end
-		end
-		if due then
-			if limit and f > limit and n ~= goal then
-				pushOrDec(n, f, PG[b][o])
-				walk.cutoff = f
-				return
-			end
-			PSHUT[b][o] = true
-			if n == goal then break end
-			walk.expanded = walk.expanded + 1
-			local kind = PKND[b][o]
-			if kind == PORTAL then
-				local via = PVIA[b][o]
-				local aux = PAUX[b][o]
-				local self_edge = type(aux) == "number" and aux or nil
-				-- Skip the incoming polygon: its parent already relaxed every point of it directly (triangle inequality)
-				local a1, p1 = PA1[b][o], PP1[b][o]
-				if a1 * 65536 + p1 ~= via then
-					local A1 = get(a1)
-					if A1 == nil then walk.reason = "unreadable" return end
-					if A1 then expandPolygon(W, n, b, o, A1, p1, self_edge) end
-				end
-				local a2, p2 = PA2[b][o], PP2[b][o]
-				if a2 * 65536 + p2 ~= via then
-					local A2 = get(a2)
-					if A2 == nil then walk.reason = "unreadable" return end
-					if A2 then expandPolygon(W, n, b, o, A2, p2, self_edge) end
-				end
+		else
+			local last = open[open.n]
+			open[open.n],open.n,n[9] = nil,open.n-1,0
+			if open.n > 0 then sink(open,1,last) end
+			local via = n[3]
+			if n[4] then
+				if via == n[8] then via = n[4] end
 			else
-				local a1, p1 = PA1[b][o], PP1[b][o]
-				if kind == LANDING then
-					local via = a1 * 65536 + p1
-					local list = W.closedLandings[via]
-					if not list then list = {} W.closedLandings[via] = list end
-					list[#list + 1] = n
-				end
-				local A1 = get(a1)
-				if A1 == nil then walk.reason = "unreadable" return end
-				if A1 then expandPolygon(W, n, b, o, A1, p1, nil) end
+				local landed = W.closedLandings[via]
+				if not landed then landed = {} W.closedLandings[via] = landed end
+				landed[#landed+1] = n
 			end
+			walk.expanded = walk.expanded+1
+			if not expand(W,n,via,open) then walk.reason = "unreadable" return end
 			J.pace()
 		end
 	end
-	if not getField(PSHUT, goal) then walk.reason = "no way" return end
-	local back, n = {}, goal
-	while n ~= 0 do
-		back[#back + 1] = n
-		n = getField(W.PPAR, n)
-		if #back % 1024 == 0 then J.pace() end
+	if not W.meet then walk.reason = "no way" return end
+	if limit and W.best > limit then walk.cutoff = W.best return end
+	walk.searched = W.best
+	local back,n = {},W.meet
+	while n do
+		back[#back+1] = n
+		n = n[7]
+		if #back%256 == 0 then J.pace() end
 	end
-	local chain = {}
-	for i = #back, 1, -1 do chain[#chain + 1] = back[i] end
-	walk.searched = getField(PG, goal)
-	local pts, items = straighten(W, chain, J.pace)
+	local chain,via = {},{}
+	for j = #back,1,-1 do
+		local v = back[j]
+		chain[#chain+1],via[#chain+1] = v,v[8]
+	end
+	chain[#chain+1],via[#chain+1] = {},W.last
+	local pts, items = straighten(W, chain, via, J.pace)
 	local seconds, path = 0, {}
 	for i, p in ipairs(pts) do
 		local q = { x = p.x, y = p.y, z = p.z }
@@ -3088,13 +2582,13 @@ local function stepWalk(W, to, walk, J, boundOnly, limit)
 	end
 	-- the corridor: the polygons crossed in order (cells: { key * 65536 + polygon, the item it is entered at }), the
 	-- items, and each fixed item's point in the path
-	local cells, at = { { getField(PA1, chain[1]) * 65536 + getField(PP1, chain[1]), W.startItem } }, {}
+	local cells, at = { { chain[1][3], W.startItem } }, {}
 	for i, it in ipairs(items) do
 		-- (a takeoff's portal enters no cell: the landing's is the landing's own, the next stretch's start)
 		if (it[1] == "P" and not it.drop) or it[1] == "S" then cells[#cells + 1] = { it[#it], i }
 		elseif it[1] == "F" and it[5] then
 			local n = chain[it.node]
-			cells[#cells + 1] = { getField(PA1, n) * 65536 + getField(PP1, n), i }
+			cells[#cells + 1] = { n[3], i }
 		end
 		if i % 8 == 0 then J.pace() end
 	end
@@ -3123,26 +2617,23 @@ local function stepWalk(W, to, walk, J, boundOnly, limit)
 		if k % 8 == 0 then J.pace() end
 	end
 	if d ~= T.Maps[inst] then walk.reason = "stale surface" return end
-	local last = getField(W.PVIA, goal)
+	local last = via[#chain]
 	local first = chain[1]
 	walk.seconds, walk.path = seconds, path
-	walk.startpoint = { c=inst, dataset=T.Dataset(inst), a=getField(PA1, first), p=getField(PP1, first), x=W.from.x, y=W.from.y }
+	walk.startpoint = { c=inst, dataset=T.Dataset(inst), a=floor(first[3]/65536), p=first[3]%65536, x=W.from.x, y=W.from.y }
 	walk.endpoint = { c=inst, dataset=T.Dataset(inst), a=floor(last / 65536), p=last % 65536, x=to.x, y=to.y }
 	walk.corridor = { cells = cells, items = items, at = at, cum = cum, corner = corner, inst = inst,
 		run = W.run, swim = W.swim, adts = adts }
 end
 
--- Reusable single-source multi-target search: S = T.WalkFrom(from, speeds); S.To(to) returns a walk job that reuses
--- the exact closed shortest-path tree and re-keys the open frontier across sequential targets from `from`.
 local function frontier(from, speeds, closures, drops)
-	local HPOS = {}
-	local W = { inst = from.c, inst4096 = from.c * 4096, from = from, drops = drops,
+	local fast = 1/max(speeds.run,speeds.swim)
+	local W = { inst = from.c, from = from, drops = drops,
 		run = speeds.run, swim = speeds.swim, sr = 1 / speeds.run, ss = 1 / speeds.swim,
-		fast = 1 / max(speeds.run, speeds.swim),
-		heap = makeHeap(HPOS), idx = {}, n = 0, hold = {}, closures = closures or {},
-		PX = {}, PY = {}, PZ = {}, PKND = {}, PA1 = {}, PP1 = {}, PA2 = {}, PP2 = {},
-		PG = {}, PPAR = {}, PVIA = {}, PSHUT = {}, PAUX = {}, PH = {}, HPOS = HPOS,
-		edge = {}, starts = {}, closedLandings = {}, goalSeq = 0 }
+		fast = fast, inst4096 = from.c*4096, hold = {}, closures = closures or {},
+		open = {n=0}, tiles = {}, starts = {}, landings = {}, closedLandings = {},
+		fields = {}, scores = {},
+		points = {pool=pointPages,at=1024}, polygons = {pool=polygonPages,at=1024} }
 	W.adtOf = function(key) return W.hold[W.inst4096 + key] end
 	W.speed = function(via)
 		if not via then return W.run end
@@ -3154,7 +2645,7 @@ end
 
 -- Components are exactly the portal and seam closure. Keep the level
 -- frontier separate from the one that also explores one-way descents.
-function T.WalkFrom(from, speeds, closures, policy)
+function T.WalkFrom(from, speeds, closures, policy, hold)
 	local S, sources = {}, {}
 	local function search(mode,to,walk,J,boundOnly,limit)
 		local W = sources[mode]
@@ -3162,7 +2653,7 @@ function T.WalkFrom(from, speeds, closures, policy)
 			W = frontier(from,speeds,closures,mode=="fastest")
 			sources[mode] = W
 		end
-		W.pace, W.relaxed = J.pace, 0
+		W.pace = J.pace
 		stepWalk(W,to,walk,J,boundOnly,limit)
 	end
 	function S.To(to, boundOnly, limit)
@@ -3174,6 +2665,9 @@ function T.WalkFrom(from, speeds, closures, policy)
 			if not policy and walk.reason=="no way" then
 				walk.reason = nil
 				search("fastest",to,walk,J,boundOnly,limit)
+			end
+			if hold then
+				while not T.Hold(walk,hold) do J.pace() end
 			end
 			S.busy = false
 		end)
@@ -3187,7 +2681,10 @@ function T.WalkFrom(from, speeds, closures, policy)
 	end
 	function S.Close()
 		if sources then
-			for _, W in pairs(sources) do releaseFrontier(W) end
+			for _, W in pairs(sources) do
+				release(W.points)
+				release(W.polygons)
+			end
 			sources = nil
 		end
 	end
@@ -3195,7 +2692,7 @@ function T.WalkFrom(from, speeds, closures, policy)
 end
 
 function T.Walk(from, to, speeds)
-	return T.WalkFrom(from, speeds).To(to)
+	return T.WalkFrom(from, speeds, nil, nil, {}).To(to)
 end
 
 -- The arrow on a walk's corridor ---------------------------------------------------------------------------------
@@ -3215,7 +2712,7 @@ local RES = 32 -- polygons a ray's path holds (Detour's optimizePathVisibility a
 function T.Sight(c, at, x, y, tx, ty, res)
 	if at.c ~= c or at.dataset ~= T.Dataset(c) then return false, 0 end
 	local d = T.Maps[c]
-	local A = d and adt(c, d, at.a, nil)
+	local A = d and adt(c, d, at.a, nil, "mesh")
 	if type(A) ~= "table" then return false, 0 end
 	local p, t, run = at.p, 0, 0
 	if res then res[1] = at.a * 65536 + p end
@@ -3247,7 +2744,7 @@ function T.Sight(c, at, x, y, tx, ty, res)
 				local sm = list[i]
 				local along = sm.dir <= 2 and sz + out * dz or sx + out * dx
 				if along >= sm.lo and along <= sm.hi then
-					local O = adt(c, d, sm.oa, nil)
+					local O = adt(c, d, sm.oa, nil, "mesh")
 					if type(O) == "table" then B, q = O, sm.op end
 					break
 				end
