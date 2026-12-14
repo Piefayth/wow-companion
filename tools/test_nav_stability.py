@@ -241,24 +241,24 @@ def test_m3_n84_parity_and_orgrimmar_hull():
     print("ok   M3: 100% places parity (n84), Orgrimmar 3D hull band, Menethil South Pier + transports 292/293/295/301")
 
 
-def test_m4_plan_determinism_and_cutoff_optimality():
+def test_m4_plan_determinism_and_bound_reuse():
     """Milestone 4 regressions:
-    1) Work-optimal WalkFrom f-cutoff (limit) preserves the closed tree and matches fresh Walk identically on resume.
+    1) WalkFrom boundOnly pre-probe + full search reuse matches a fresh Walk identically.
     2) Sliced vs unsliced T.Plan produces 100% identical legs and seconds on cross-continent and vertical lift routes.
-    3) Reverse goalSrc sharing + f-cutoff produces valid forward paths and arrival endpoints (T.Arrived).
+    3) Reverse goalSrc sharing produces valid forward paths and arrival endpoints (T.Arrived).
     """
     lua, _ = harness_arrow.shipped_mesh()
     lua.execute("""
         local T = WC.Travel
         local D = T.Data
         local more = function() return true end
-        -- 1. WalkFrom f-cutoff resume exactness
+        -- 1. WalkFrom boundOnly pre-probe + resume exactness
         local a = {c=0, x=-9462.0, y=62.0, z=56.0}
         local b = {c=0, x=D.nodes[2].x, y=D.nodes[2].y, z=D.nodes[2].z}
         local src = T.WalkFrom(a, {run=14, swim=4.72}, nil, "level")
-        local cut = src.To(b, false, 45.0)
-        while not cut.Step(more) do end
-        assert(cut.cutoff and cut.cutoff > 45.0, "expected f-cutoff > 45s")
+        local bnd = src.To(b, true, 45.0)
+        while not bnd.Step(more) do end
+        assert(bnd.bound and bnd.bound > 45.0, "expected lower bound > 45s")
         local resumed = src.To(b)
         while not resumed.Step(more) do end
         local fresh = T.WalkFrom(a, {run=14, swim=4.72}, nil, "level").To(b)
@@ -310,7 +310,7 @@ def test_m4_plan_determinism_and_cutoff_optimality():
             end
         end
     """)
-    print("ok   M4: WalkFrom f-cutoff resume exactness, reverse goalSrc endpoints, sliced==unsliced determinism")
+    print("ok   M4: WalkFrom boundOnly resume exactness, reverse goalSrc endpoints, sliced==unsliced determinism")
 
 
 def test_m5_silithus_live_clips_and_zeppelin_301():
@@ -813,7 +813,7 @@ if __name__ == "__main__":
         test_silithus_corridor_continuity_and_zero_snap,
         test_drop_telemetry_ring_buffer,
         test_m3_n84_parity_and_orgrimmar_hull,
-        test_m4_plan_determinism_and_cutoff_optimality,
+        test_m4_plan_determinism_and_bound_reuse,
         test_m5_silithus_live_clips_and_zeppelin_301,
         test_m6_transports_nstop_zephras_and_tram,
         test_m7_gnomeregan_lift_entrances_and_manifest,

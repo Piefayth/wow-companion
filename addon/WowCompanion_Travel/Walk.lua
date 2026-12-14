@@ -52,8 +52,6 @@
 --   T.WalkFrom(from, speeds, closures, policy, hold) -> S.To(to) returns a walk job.
 --                          Supply hold to prepare and retain corridors for steering.
 --                          S.To(to, true, price) refines a lower bound up to the quoted price.
---                          S.To(to, false, limit) may return a lower bound on the sampled
---                          optimum in .cutoff when the optimum exceeds limit.
 --                          Sequential targets reuse the source's labels and open frontier.
 --                          S.Close() releases the search state.
 --   T.Walk(from, to, speeds) -> a job: job.Step(more) works while more() and is true when done; then job.seconds
@@ -1666,8 +1664,6 @@ local function portals(W,A,p,list)
 	end
 end
 
-local BSTEP = TILE/16
-local DIAM = sqrt(2)*BSTEP
 local function cheaper(a,b) return a[6]<b[6] end
 local function potential(W,v)
 	local x,y = v[1],v[2]
@@ -1681,41 +1677,6 @@ local function potential(W,v)
 		for row in pairs(W.field.entries[id] or NONE) do list[#list+1] = row end
 		table.sort(list,cheaper)
 		W.filters[id]=list
-	end
-	if #list>4 then
-		local ix,iy=floor(x/BSTEP),floor(y/BSTEP)
-		local bucket=ix*2048+iy
-		local cell=list.cells
-		if not cell then cell={} list.cells=cell end
-		local choices=cell[bucket]
-		if not choices then
-			choices={}
-			local x0,y0=(ix+0.5)*BSTEP,(iy+0.5)*BSTEP
-			local upper=huge
-			local scores=W.scores
-			for i=1,#list do
-				local row=list[i]
-				if row[6]>upper then break end
-				local a=row[1]
-				local dx=x0<a[1] and a[1]-x0 or x0>a[3] and x0-a[3] or 0
-				local dy=y0<a[2] and a[2]-y0 or y0>a[4] and y0-a[4] or 0
-				local f=row[6]+sqrt(dx*dx+dy*dy)
-				if f<=upper then
-					choices[#choices+1]=row
-					scores[#choices]=f
-					if f+DIAM<upper then upper=f+DIAM end
-				end
-			end
-			-- Each distance changes by at most half the diagonal
-			-- from the centre. Prune against the final minimum.
-			local n = 0
-			for i = 1,#choices do
-				if scores[i] <= upper then n = n+1 choices[n] = choices[i] end
-			end
-			for i = n+1,#choices do choices[i] = nil end
-			cell[bucket]=choices
-		end
-		list=choices
 	end
 	local best = huge
 	for i=1,#list do
@@ -2123,6 +2084,7 @@ end
 -- Relax a tile region to free space. A crossing of a continuous seam
 -- belongs to an interval, whose distance to any other interval is a
 -- lower bound even after the funnel has moved the crossing.
+local GATE_MAX = TILE / 16
 local function exits(A,r)
 	if not A.gates then
 		local gates = {}
@@ -2141,7 +2103,7 @@ local function exits(A,r)
 			local key = beyondKey(A,dir)
 			if not key then return nil end
 			local prev = list[#list]
-			if prev and prev[5]==key and prev[3]==ax and prev[4]==ay and bx-prev[1]+by-prev[2]<=BSTEP then
+			if prev and prev[5]==key and prev[3]==ax and prev[4]==ay and bx-prev[1]+by-prev[2]<=GATE_MAX then
 				prev[3],prev[4] = bx,by
 				prev[#prev+1] = q
 			else list[#list+1] = {ax,ay,bx,by,key,q} end
@@ -2167,109 +2129,6 @@ local function outside(b,A,r)
 	end
 	return b.region ~= r
 end
-local function range(a,x,y)
-	local dx,dy,ex,ey = x-a[1],y-a[2],x-a[3],y-a[4]
-	return sqrt(dx*dx+dy*dy),sqrt(ex*ex+ey*ey)
-end
-
--- Connected pieces in a tile containing an endpoint. A piece can be
--- crossed for no less than the distance between its entry and exit.
-local function piece(A,p)
-	local ids = A.pieces
-	if not ids then ids = {} A.pieces = ids end
-	if ids[p] then return ids[p] end
-	local pv,vx,vz = A.pv,A.vx,A.vz
-	local first = pv[(p-1)*NVP+1]
-	local bx,bz = floor(vx[first]/32),floor(vz[first]/32)
-	local queue,group,seen = {p},{},{[p]=true}
-	local head = 1
-	while head<=#queue do
-		local u = queue[head]
-		neighbours(A,u)
-		local e,n = (u-1)*NVP,A.pn[u]
-		for j = 1,n do
-			local q = A.nb[e+j]
-			if q and not seen[q] then
-				local v = pv[(q-1)*NVP+1]
-				if floor(vx[v]/32)==bx and floor(vz[v]/32)==bz then
-					seen[q]=true
-					queue[#queue+1]=q
-				else
-					local a,b = pv[e+j],pv[e+j%n+1]
-					local x,y,x1,y1 = wx(A,a),wy(A,a),wx(A,b),wy(A,b)
-					group[#group+1]={x,y,x1,y1,A.key,q}
-				end
-			end
-			local list = A.seam[e+j]
-			if list then
-				for i=1,#list do
-					local s=list[i]
-					local x,y,x1,y1 = seamSpan(A,s.dir,s.lo,s.hi)
-					group[#group+1]={x,y,x1,y1,s.oa,s.op}
-				end
-			end
-		end
-		head=head+1
-		if head%32==0 then running.pace() end
-	end
-	-- A suspended reader must never expose a partial list of exits.
-	if ids[p] then return ids[p] end
-	for i = 1,#queue do ids[queue[i]] = group end
-	return group
-end
-
--- From an endpoint, every route out of its tile must reach some
--- boundary. Charge nonnegative excess over the straight line. For
--- segments a,b and unit u, |b-a| >= u.(b-a). The distance to the
--- other endpoint is bounded above by its chord on a and below by
--- its supporting line on b. Thus both extrema are at endpoints.
-local function escape(A,p,x,y,tx,ty)
-	local dx,dy=tx-x,ty-y
-	local h=sqrt(dx*dx+dy*dy)
-	local H,seen = {n=0},{}
-	push(H,{{x,y,x,y,A.key,p},nil,nil,nil,h,h,h},h)
-	while H.n>0 do
-		local row,tail = H[1],H[H.n]
-		H[H.n],H.n,row[9] = nil,H.n-1,nil
-		if H.n > 0 then sink(H,1,tail) end
-		local a,g = row[1],row[6]
-		if a[5]~=A.key then return g end
-		local list = piece(A,a[6])
-		local ax,ay,bx,by = a[1],a[2],a[3],a[4]
-		for j = 1,#list do
-			local b = list[j]
-			local v = seen[b]
-			if (not v or v[6]>g) and (b[5]~=A.key or not row[4] or A.pieces[b[6]]~=row[4]) then
-				if not v then
-					local h1,h2 = range(b,tx,ty)
-					local dx,dy = tx-(b[1]+b[3])*0.5,ty-(b[2]+b[4])*0.5
-					local d = sqrt(dx*dx+dy*dy)
-					local skew = d > 0 and (dx*(b[3]-b[1])+dy*(b[4]-b[2]))*0.5/d or 0
-					v={b,nil,nil,list,h1,huge,h2,d+skew,nil,nil,d-skew}
-					seen[b]=v
-				end
-				local dx,dy = (b[1]+b[3])-(ax+bx),(b[2]+b[4])-(ay+by)
-				local d = sqrt(dx*dx+dy*dy)
-				local t = g
-				if d > 0 then
-					dx,dy = dx/d,dy/d
-					local b0 = dx*(b[1]-ax)+dy*(b[2]-ay)+v[8]
-					local b1 = dx*(b[3]-ax)+dy*(b[4]-ay)+v[11]
-					local a1 = dx*(bx-ax)+dy*(by-ay)+row[7]
-					local extra = (b0 < b1 and b0 or b1)-(row[5]>a1 and row[5] or a1)
-					if extra > 0 then t = t+extra end
-				end
-				if t < v[6] then
-					v[6] = t
-					push(H,v,t)
-				end
-			end
-		end
-		running.pace()
-	end
-	return huge
-end
-
 -- Reverse search over region boundaries. Every path through a region
 -- costs at least the length of its chord at the faster speed. Erasing
 -- repeated visits to the same region can only shorten that relaxation.
@@ -2281,7 +2140,6 @@ end
 -- Take componentwise minima over arrivals. [13] bounds the envelope
 -- from above, so a costlier arrival cannot improve it.
 local function field(W)
-	local first,last = huge,huge
 	local H,seen,targets,entries = {n=0},{},{},{}
 	local start = {W.gx,W.gy,W.gx,W.gy}
 	local dest = {W.from.x,W.from.y,W.from.x,W.from.y}
@@ -2291,28 +2149,12 @@ local function field(W)
 		local p,key = s.out[4*i+1],s.out[4*i+2]
 		local A = W.adtOf(key)
 		targets[key*65536+plane2(A.b,A.org,A.np,p)] = true
-		for via in pairs(W.goals) do
-			if floor(via/65536)==key then first,last=0,0 end
-		end
 	end
-	if first>0 then
-		for i = 0,s.m-1 do
-			local p,key,x,y = s.out[4*i+1],s.out[4*i+2],s.out[4*i+3],s.out[4*i+4]
-			local A = W.get(key)
-			if not A then return end
-			first = min(first,escape(A,p,x,y,W.gx,W.gy))
-		end
-	end
-	for via,gp in pairs(W.goals) do
+	for via in pairs(W.goals) do
 		local v = {W.gx,W.gy,W.gx,W.gy,floor(via/65536),via%65536}
-		if last>0 then
-			local A = W.get(v[5])
-			if not A then return end
-			last=min(last,escape(A,v[6],gp[1],gp[2],W.from.x,W.from.y))
-		end
 		push(H,{v,[6]=0,[11]=0,[12]=0},gap(v,dest))
 	end
-	local result = {entries=entries,heap=H,x=W.gx,y=W.gy,goal=W.to}
+	local result = {entries=entries,heap=H,x=W.gx,y=W.gy}
 	local function visit(row, A, r)
 		local key,a,g = A.key,row[1],row[6]
 		local rid = key*65536+r
@@ -2376,7 +2218,7 @@ local function field(W)
 			local a = row[1]
 			local key = a[5]
 			if limit and not W.hold[W.inst4096+key] then
-				local price = max(first-W.offset,row[10]-W.offset)*W.fast
+				local price = (row[10]-W.offset)*W.fast
 				if price > limit then return price,true end
 			end
 			H[H.n],H.n,row[9] = nil,H.n-1,nil
@@ -2394,7 +2236,7 @@ local function field(W)
 				end
 			end
 		end
-		return max(first-W.offset,result.goal==W.to and last or 0,best-W.offset)*W.fast
+		return max(0,best-W.offset)*W.fast
 	end
 	return result
 end
@@ -2452,7 +2294,7 @@ local function stepWalk(W, to, walk, J, boundOnly, limit)
 		-- Each region allows a straight chord all the way to the requested
 		-- coordinates, including any off-mesh leg. By the triangle inequality
 		-- the field to one goal bounds another in the same region after
-		-- subtracting their separation. Escape from the goal uses its own mesh.
+		-- subtracting their separation.
 		local region
 		for via in pairs(goals) do
 			local A = W.adtOf(floor(via/65536))
@@ -2517,22 +2359,12 @@ local function stepWalk(W, to, walk, J, boundOnly, limit)
 	end
 	while open.n > 0 do
 		local n = open[1]
-		if n[10] >= W.best or limit and n[10] > limit then
+		if n[10] >= W.best then
 			-- Every cheaper route has a reverse entry below the incumbent
 			-- in each region it visits. Refresh affected priorities before
-			-- accepting a route or certifying a sampled cutoff.
-			local stop = min(W.best,limit or huge)
-			if W.field and not W.field.advance(stop) then walk.reason = "unreadable" return end
-			if W.field and W.field.dirty then
-				rekey()
-			else
-				if limit and W.best > limit then
-					local h = W.field and W.field.heap
-					walk.cutoff = min(n[10],W.best,h and h.n > 0 and (h[1][10]-W.offset)*W.fast or huge)
-					return
-				end
-				break
-			end
+			-- accepting a route.
+			if W.field and not W.field.advance(W.best) then walk.reason = "unreadable" return end
+			if W.field and W.field.dirty then rekey() else break end
 		else
 			local last = open[open.n]
 			open[open.n],open.n,n[9] = nil,open.n-1,0
@@ -2551,7 +2383,6 @@ local function stepWalk(W, to, walk, J, boundOnly, limit)
 		end
 	end
 	if not W.meet then walk.reason = "no way" return end
-	if limit and W.best > limit then walk.cutoff = W.best return end
 	walk.searched = W.best
 	local back,n = {},W.meet
 	while n do
@@ -2632,7 +2463,7 @@ local function frontier(from, speeds, closures, drops)
 		run = speeds.run, swim = speeds.swim, sr = 1 / speeds.run, ss = 1 / speeds.swim,
 		fast = fast, inst4096 = from.c*4096, hold = {}, closures = closures or {},
 		open = {n=0}, tiles = {}, starts = {}, landings = {}, closedLandings = {},
-		fields = {}, scores = {},
+		fields = {},
 		points = {pool=pointPages,at=1024}, polygons = {pool=polygonPages,at=1024} }
 	W.adtOf = function(key) return W.hold[W.inst4096 + key] end
 	W.speed = function(via)
