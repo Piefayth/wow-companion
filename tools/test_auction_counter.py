@@ -524,6 +524,47 @@ SimpleControllerKeyboard = nil
 C_Timer.After = after2
 -- the frame after: the draw the typing asked for is made
 for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
+-- 5-state Sell machine: CHECKING + NO ANSWER sections, honest headers/door, sequential background queue, explicit Retry
+do
+	local kept, keptAsk, keptUnits, keptMarks = PLAN, ASK, UNITS, MARKS
+	ASK, UNITS, MARKS = {}, {}, {}
+	while LOOK_ANSWER do LOOK_ANSWER() end
+	PLAN = {
+		{ key = "4234", id = 4234, link = "L4234", name = "Heavy Leather", q = 20, deposit = 12, checking = true, why = "checking" },
+		{ key = "2318", id = 2318, link = "L2318", name = "Light Leather", q = 10, deposit = 6, checking = true, why = "checking" },
+		{ key = "3820", id = 3820, link = "L3820", name = "Stranglekelp", q = 3, deposit = 2, failed = true, why = "no answer" },
+	}
+	NOLOOKS, ASKED_LOOKS, FAILED = true, {}, { [3820] = { why = "timeout" } }
+	tool:Home()
+	out.sell_door_checking = rowOf("selling").detail
+	tool:Push(rowOf("selling").dest.place)
+	out.sell_checking_labels = rowOf("sell:4234").label .. "|" .. rowOf("sell:3820").label
+	out.sell_checking_head = select(2, tool:Top().head())
+	out.sell_checking_rows = rowOf("sell:4234").right .. "|" .. rowOf("sell:2318").right .. "|" .. rowOf("sell:3820").right
+	out.sell_checking_asked1 = table.concat(ASKED_LOOKS, ",")
+	-- Selecting a NO ANSWER row must not re-ask the house until the player presses Retry listings
+	tool.chosen = "sell:3820"
+	tool:Draw()
+	out.sell_failed_no_reask = #ASKED_LOOKS
+	out.sell_failed_prompt = prompt("PAD1")
+	-- Finishing 4234 moves it to TO POST and automatically advances the background queue to 2318
+	LOOK_ANSWER()
+	PLAN[1] = { key = "4234", id = 4234, link = "L4234", name = "Heavy Leather", q = 20, p = 185, post = true, deposit = 12 }
+	tool:Draw()
+	out.sell_checking_head2 = select(2, tool:Top().head())
+	out.sell_checking_next = tostring(LOOKING) .. "|" .. rowOf("sell:2318").right
+	-- Finishing 2318 drains CHECKING cleanly without retrying 3820
+	LOOK_ANSWER()
+	PLAN[2] = { key = "2318", id = 2318, link = "L2318", name = "Light Leather", q = 10, p = 110, post = true, deposit = 6 }
+	tool:Draw()
+	out.sell_checking_done = tostring(LOOKING) .. "|" .. table.concat(ASKED_LOOKS, ",")
+	-- Pressing Cross (Retry listings) on the NO ANSWER row explicitly retries it
+	FAILED = nil
+	pad.crossDown()
+	out.sell_failed_retried = tostring(LOOKING)
+	if LOOK_ANSWER then LOOK_ANSWER() end
+	NOLOOKS, FAILED, PLAN, ASK, UNITS, MARKS = nil, nil, kept, keptAsk, keptUnits, keptMarks
+end
 -- Finish the selected stock's house read before visiting Buy.
 tool:Home()
 while LOOK_ANSWER do LOOK_ANSWER() end
@@ -3615,6 +3656,16 @@ def main():
     want("no post with no price", o["unpriced_post"], None)
     want("a price typed: the post is pressable", o["priced_post"], "hold")
     want("a coin typed on an unpriced kind is its price", o["unpriced_typed"], 85)
+    want("Front Counter Sell door counts unchecked and unanswered separately from no price", o["sell_door_checking"], "2 to check, 1 no answer")
+    want("Sell groups unchecked under CHECKING and failed under NO ANSWER", o["sell_checking_labels"], "CHECKING|NO ANSWER")
+    want("Sell header says Checking N while items are checking", o["sell_checking_head"], "Checking 2")
+    want("Sell rows show Reading, Waiting, and No answer honestly", o["sell_checking_rows"], "Reading|Waiting|No answer")
+    want("Sell asks one live look at a time", o["sell_checking_asked1"], "4234")
+    want("selecting a NO ANSWER row does not re-ask and offers Retry listings", (o["sell_failed_no_reask"], o["sell_failed_prompt"]), (1, "Retry listings"))
+    want("Sell header totals ready items alongside remaining checking count", o["sell_checking_head2"], "1 to post   3700c   1 checking")
+    want("Sell background queue advances to next unchecked item automatically", o["sell_checking_next"], "2318|Reading")
+    want("Sell background queue stops once all unchecked items finish without retrying failed", o["sell_checking_done"], "nil|4234,2318")
+    want("pressing Retry listings on NO ANSWER retries that item", o["sell_failed_retried"], "3820")
     want("a cancel's cross is the hold button", o["cancel_button"], "hold")
     want("the legend says the cancel is held", o["cancel_prompt"], "Cancel for 12c held")
     want("a tap cancels nothing", o["cancel_tapped"], 0)

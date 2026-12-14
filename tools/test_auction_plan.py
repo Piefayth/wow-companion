@@ -78,6 +78,7 @@ WC = {
 		LookFailed = function(id) return FAIL == id end,
 		Looking = function(id) return id == PENDING end,
 		Fresh = function(id)
+			if UNCHECKED and UNCHECKED[id] then return nil end
 			if LOOK and id == LOOK.id then return LOOK end
 			if id ~= FAIL then
 				for _, b in ipairs(BAG) do
@@ -162,8 +163,26 @@ def main():
     lua.execute('LOOK.rows={} WCAuctionPost("Leather")')
     assert not len(lua.eval("POSTS")) and "Leather q25 max25 no price" in plan()
     lua.execute('LOOK=nil FAIL=1 WCAuctionPost("Leather")')
-    assert not len(lua.eval("POSTS")) and "Leather q25 max25 no price" in plan()
-    lua.execute('FAIL=nil SAID={}')
+    assert not len(lua.eval("POSTS")) and "Leather q25 max25 no answer" in plan()
+    # Unchecked live stock is "checking" (not "no price"), partial live look is "no answer",
+    # and refreshing an already-verified item keeps its section stable until the refresh lands.
+    lua.execute('FAIL=nil UNCHECKED={[1]=true} POSTS={}')
+    assert "Leather q25 max25 checking" in plan()
+    lua.execute('local p=WC.AuctionPlan(); for _,e in ipairs(p) do if e.key=="Leather" then assert(e.checking and not e.unpriced and not e.failed and not e.blocked) end end')
+    lua.execute('WCAuctionPost("Leather")')
+    assert not len(lua.eval("POSTS"))
+    lua.execute('UNCHECKED=nil LOOK={id=1, full=false, rows={{each=73}}}')
+    assert "Leather q25 max25 no answer" in plan()
+    lua.execute('local p=WC.AuctionPlan(); for _,e in ipairs(p) do if e.key=="Leather" then assert(e.failed and not e.unpriced and not e.checking) end end')
+    # Gear waiting on owned listings is checking, not a hard block
+    lua.execute('LOOK=nil PENDING=999')
+    lua.execute('local p=WC.AuctionPlan(); for _,e in ipairs(p) do if e.key=="Ring" then assert(e.checking and e.why=="reading listings" and not e.blocked) end end')
+    lua.execute('PENDING=nil')
+    # Already-verified item keeps its price/section while a refresh look is in flight
+    lua.execute('assert(WC.AuctionPlan()[2].post and WC.AuctionPlan()[2].p == 100)')
+    lua.execute('UNCHECKED={[1]=true} PENDING=1')
+    lua.execute('local p=WC.AuctionPlan(); for _,e in ipairs(p) do if e.key=="Leather" then assert(e.post and e.p==100 and not e.checking) end end')
+    lua.execute('UNCHECKED=nil PENDING=nil SAID={}')
 
     # the player's own: how many, how long, a price for what has none
     lua.execute('WC.AuctionUnits("Leather", 8) WC.AuctionUnits("Ring", 9) WC.AuctionLasts("Leather", 3) WC.AuctionAsking("Oddity", 250)')

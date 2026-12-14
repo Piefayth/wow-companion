@@ -587,7 +587,7 @@ local function homeFacts(ready, count, distance, todo)
 		{ "To do", ready and S.Count(todo) or "…", role = "secondary" },
 	}
 end
-function List.homeItems(ent)
+function List.homeItems(ent, loading)
 	local pmap = player()
 	local out = {}
 	local reader = Store.reader()
@@ -601,7 +601,7 @@ function List.homeItems(ent)
 		result.waiting = search.job~=nil
 		return result
 	end
-	local known = pmap and Store.mapsReady()
+	local known = not loading and pmap and Store.mapsReady()
 	local by = List.nearestAll(known and FX.byMap[pmap] or {})
 	local nHere, nearest, nd, finding = 0, nil, nil, false
 	local _, px, py = player()
@@ -670,7 +670,7 @@ function List.homeItems(ent)
 		out[#out + 1] = tile
 	end
 	if known and px and here==0 and not finding then nearestHead.right = "none on this map" end
-	return { items = out, homeFacts = homeFacts(placedHere, nHere, nd, todo) }
+	return { items = out, homeFacts = homeFacts(placedHere, nHere, nd, todo), waiting = loading and true or nil }
 end
 
 -- A zone can show quests and landmarks before the journal or other players' records arrive.
@@ -1055,5 +1055,10 @@ function List.prepare(ent,links,reader)
 		end,q,nil,q.current)
 		job.reader = reader
 	end
-	return q.last or kept or {items={{key="pending",note="Reading records"}},waiting=true,loading=true}
+	if q.last or kept then return q.last or kept end
+	if place.kind == "home" then
+		q.skeleton = q.skeleton or Store.read(reader, List.homeItems, ent, true)
+		return q.skeleton
+	end
+	return {items={{key="pending",note="Reading records"}},waiting=true,loading=true}
 end

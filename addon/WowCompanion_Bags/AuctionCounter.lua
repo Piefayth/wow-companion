@@ -290,19 +290,44 @@ local selling = K.selling or { id = "selling", title = "Sell", empty = "Nothing 
 	hidden = X.StopInspecting }
 -- The header totals the stock already read for this draw.
 local sellPlan = {}
-function selling.head()
-	local n, total = 0, 0
+local function checkNextSell()
+	if not (open() and not T().Looking()) then return end
+	local tool = X.tool
+	if not (tool and tool:Top() == selling and tool.page.scroll:IsVisible()) then return end
 	for _, e in ipairs(sellPlan) do
-		if e.post then n, total = n + 1, total + (WC.AuctionAsking(e.key) or e.p) * e.q end
+		if e.checking then
+			local key, as = lookOf(e)
+			if as and not T().Fresh(as) and not T().LookFailed(as) and not T().Looking(as) then
+				T().Look(e.id, function() if X.tool then X.tool:Later() end end, key)
+				return as
+			end
+		end
 	end
-	return gold(), n > 0 and ("%d to post   %s"):format(n, money(total)) or "None to post"
+end
+function selling.head()
+	local n, total, checking, failed = 0, 0, 0, 0
+	for _, e in ipairs(sellPlan) do
+		if e.post then n, total = n + 1, total + (WC.AuctionAsking(e.key) or e.p) * e.q
+		elseif e.checking then checking = checking + 1
+		elseif e.failed then failed = failed + 1 end
+	end
+	if n > 0 and checking > 0 then
+		return gold(), ("%d to post   %s   %d checking"):format(n, money(total), checking)
+	elseif n > 0 then
+		return gold(), ("%d to post   %s"):format(n, money(total))
+	elseif checking > 0 then
+		return gold(), ("Checking %d"):format(checking)
+	elseif failed > 0 then
+		return gold(), ("%d no answer"):format(failed)
+	end
+	return gold(), "None to post"
 end
 function selling.items()
 	sellPlan = WC.AuctionPlan()
 	local posting = T().Posting()
-	-- each row under its own heading: grouped by what the heading says (the plan's order is by post,
-	-- worth and value, in which a blocked kind with no price stood among the unpriced, under NO PRICE)
-	local runs = { post = {}, unpriced = {}, held = {} }
+	-- each row under its own heading: grouped by what the heading says (unchecked stock stays under
+	-- CHECKING and unanswered queries under NO ANSWER, never under NO PRICE or HELD BACK)
+	local runs = { post = {}, checking = {}, failed = {}, unpriced = {}, held = {} }
 	for _, e in ipairs(sellPlan) do
 		local asking = WC.AuctionAsking(e.key) or e.p
 		-- The stock row and its form share the same post terms.
@@ -324,6 +349,15 @@ function selling.items()
 			end
 			row.step = function(dir) WC.AuctionAsking(e.key, stepPrice(e, asking, dir)) end
 			row.stepWords, row.menu = "Price", SELL_MENU
+		elseif e.checking then
+			runs.checking[#runs.checking + 1] = row
+			local _, as = lookOf(e)
+			row.right = (e.why == "reading listings" or T().Looking(as)) and "Reading" or "Waiting"
+			row.action = { words = "Post", wait = true }
+		elseif e.failed then
+			runs.failed[#runs.failed + 1] = row
+			row.right = "No answer"
+			row.action = RETRY_LOOK
 		elseif e.unpriced then
 			-- Start on the price field when the house has no price.
 			runs.unpriced[#runs.unpriced + 1] = row
@@ -341,7 +375,7 @@ function selling.items()
 		end
 	end
 	local out = {}
-	for _, r in ipairs({ { runs.post, "TO POST" }, { runs.unpriced, "NO PRICE" }, { runs.held, "HELD BACK" } }) do
+	for _, r in ipairs({ { runs.post, "TO POST" }, { runs.checking, "CHECKING" }, { runs.failed, "NO ANSWER" }, { runs.unpriced, "NO PRICE" }, { runs.held, "HELD BACK" } }) do
 		for i, row in ipairs(r[1]) do
 			if i == 1 then row.label = r[2] end
 			out[#out + 1] = row
@@ -359,15 +393,38 @@ function selling.items()
 end
 function selling.resolve(row, chosen)
 	if chosen and row.e then
-		row.look, row.check = wantSell(row.e)
-		if not row.look then
+		local _, as = lookOf(row.e)
+		if row.e.failed and not T().Looking(as) then
+			row.look, row.check = nil, "no answer"
 			row.step = false
-			if row.e.unpriced then row.right = row.check == "reading" and "Reading" or "No answer" end
+			row.right, row.action = "No answer", RETRY_LOOK
+		else
+			row.look, row.check = wantSell(row.e)
+			if row.e.checking then
+				row.step = false
+				row.right = (row.check == "reading" or row.e.why == "reading listings" or T().Looking(as)) and "Reading" or "Waiting"
+			elseif row.e.failed then
+				row.step = false
+				row.right, row.action = "Reading", { words = "Retry listings", wait = true }
+			elseif not row.look then
+				row.step = false
+				if row.e.unpriced then row.right = row.check == "reading" and "Reading" or "No answer" end
+			end
 		end
+	elseif row.e and row.e.checking then
+		local key, as = lookOf(row.e)
+		if open() and not T().Looking() and as and not T().Fresh(as) and not T().LookFailed(as) then
+			local tool = X.tool
+			if tool and tool:Top() == selling and tool.page.scroll:IsVisible() then
+				T().Look(row.e.id, function() if X.tool then X.tool:Later() end end, key)
+			end
+		end
+		row.right = (row.e.why == "reading listings" or T().Looking(as)) and "Reading" or "Waiting"
 	end
 	if row.asking then standing(row, chosen) end
 end
 function selling.panel(t, item)
+	checkNextSell()
 	if not (item and item.e) then
 		X.StopInspecting()
 		return t:Lines({})
@@ -587,14 +644,18 @@ function counter.items()
 	-- Sell's rows by where they stand there: to post, with no price, held back (a door that said
 	-- "none" over two rows held back read as the bags' items missing from Sell, the player, 2026-12-06)
 	frontPlan = WC.AuctionPlan()
-	local post, about, unpriced, held = 0, 0, 0, 0
+	local post, about, checking, failed, unpriced, held = 0, 0, 0, 0, 0, 0
 	for _, e in ipairs(frontPlan) do
 		if e.post then post, about = post + 1, about + (WC.AuctionAsking(e.key) or e.p) * e.q
+		elseif e.checking then checking = checking + 1
+		elseif e.failed then failed = failed + 1
 		elseif e.unpriced then unpriced = unpriced + 1
 		else held = held + 1 end
 	end
 	local sells = {}
 	if post > 0 then sells[#sells + 1] = ("%d to post"):format(post) end
+	if checking > 0 then sells[#sells + 1] = ("%d to check"):format(checking) end
+	if failed > 0 then sells[#sells + 1] = ("%d no answer"):format(failed) end
 	if unpriced > 0 then sells[#sells + 1] = ("%d no price"):format(unpriced) end
 	if held > 0 then sells[#sells + 1] = ("%d held back"):format(held) end
 	local posts, active = B.PostSummary(house())
@@ -773,13 +834,14 @@ local function itemLine(id, name, units, value)
 end
 function behind.selling(lines)
 	itemTable(lines, "asking")
-	-- what is to post, then what Sell holds that is not, each with why: every bag item the house takes
-	-- is under one of Sell's headings, and the door says so
-	local posts, rest, total = {}, {}, 0
+	-- what is to post, what still needs a live check, then what Sell holds that is not
+	local posts, checking, rest, total = {}, {}, {}, 0
 	for _, e in ipairs(frontPlan) do
 		if e.post then
 			posts[#posts + 1] = e
 			total = total + (WC.AuctionAsking(e.key) or e.p) * e.q
+		elseif e.checking then
+			checking[#checking + 1] = e
 		else
 			rest[#rest + 1] = e
 		end
@@ -787,8 +849,13 @@ function behind.selling(lines)
 	local runs = { { label = "TO POST", items = posts, pictured = true,
 		line = function(e) return itemLine(e.id, e.name, e.q, money((WC.AuctionAsking(e.key) or e.p) * e.q)) end,
 		total = #posts > 1 and { text = "Total", value = money(total), kind = "title" } or nil } }
+	if #checking > 0 then
+		runs[#runs + 1] = { label = "TO CHECK", items = checking, pictured = true, line = function(e)
+			return { text = e.name or itemName(e.id), icon = C_Item.GetItemIconByID(e.id), value = e.why == "reading listings" and "reading" or "open Sell" }
+		end }
+	end
 	if #rest > 0 then
-		runs[2] = { label = "NOT TO POST", items = rest, pictured = true, line = function(e)
+		runs[#runs + 1] = { label = "NOT TO POST", items = rest, pictured = true, line = function(e)
 			return { text = e.name or itemName(e.id), icon = C_Item.GetItemIconByID(e.id), value = e.why }
 		end }
 	end

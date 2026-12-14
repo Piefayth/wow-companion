@@ -3,6 +3,7 @@
 local E = WC.BagsEval
 local press = WC.Press -- Core's gate, taken at load (Engine.lua)
 local failed = {} -- kind -> true: refused this visit, passed over
+local seen = {} -- kind -> { p = low }: last verified live price this visit, kept only while a refresh is in flight
 -- this visit's posts as they ended, newest last: { link, q, each, ok } (Sell's POSTED THIS VISIT);
 -- the asking price each kind was set to on Sell (left and right along the ladder), kind -> each
 local visit, asking = {}, {}
@@ -45,6 +46,7 @@ M:On("AUCTION_POST_ENDED", function(link, ok, post)
 	local q = post and post.units or nil
 	local each = post and post.each or nil
 	if not ok and post and post.quiet and post.how == "failed" then failed[key] = true end
+	seen[key] = nil
 	visit[#visit + 1] = { link = link, q = q, each = each, ok = ok and true or false }
 	WC.Send("AUCTION_PLAN_CHANGED")
 end)
@@ -54,6 +56,7 @@ local money = WC.Style.Money
 
 WC.KeptEvents("Bags/AuctionPost", { "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED" }, function(_, event)
 	wipe(failed)
+	wipe(seen)
 	if event == "AUCTION_HOUSE_SHOW" then wipe(visit) wipe(asking) wipe(marks) wipe(units) wipe(lasts) wipe(bids) end
 	WC.Send("AUCTION_PLAN_CHANGED")
 end)
@@ -83,19 +86,29 @@ local function whyNot(e)
 	return "gain under " .. WC.Style.Money(r.gain), lines
 end
 
-local function planPrice(price, open, id, link, loc)
-	if not open then return price.auction(link) end
+local function planPrice(price, open, id, link, loc, key)
+	if not open then return price.auction(link), "ready" end
 	local _, as = WC.Trade.LookKey(id, loc)
 	local l = WC.Trade.Fresh(as)
-	if not l or not l.full or l.partial or WC.Trade.Looking(as) then return nil end
-	local want = link and WC.Market and WC.Market.Version and WC.Market.Version(link) or nil
-	local low
-	for _, r in ipairs(l.rows) do
-		if r.each and r.each > 0 and (not want or (r.link and WC.Market.Version(r.link) or "") == want) then
-			if not low or r.each < low then low = r.each end
+	if l and l.full and not l.partial then
+		local want = link and WC.Market and WC.Market.Version and WC.Market.Version(link) or nil
+		local low
+		for _, r in ipairs(l.rows) do
+			if r.each and r.each > 0 and (not want or (r.link and WC.Market.Version(r.link) or "") == want) then
+				if not low or r.each < low then low = r.each end
+			end
 		end
+		seen[key] = { p = low }
+		return low, "ready"
 	end
-	return low
+	if WC.Trade.Looking(as) then
+		local prev = seen[key]
+		if prev then return prev.p, "ready" end
+		return nil, "checking"
+	end
+	seen[key] = nil
+	if l or WC.Trade.LookFailed(as) then return nil, "failed" end
+	return nil, "checking"
 end
 
 function WC.AuctionPlan()
@@ -119,11 +132,11 @@ function WC.AuctionPlan()
 					e.copies = e.copies + 1
 					if e.commodity then e.q = e.q + info.stackCount end
 				elseif key then
-					local p = planPrice(price, open, info.itemID, info.hyperlink, loc)
+					local p, priceState = planPrice(price, open, info.itemID, info.hyperlink, loc, key)
 					local got, status = false, nil
 					if open then got, status = pcall(C_AuctionHouse.GetItemCommodityStatus, loc) end
 					e = { key = key, id = info.itemID, link = info.hyperlink, name = info.itemName, bag = bag, slot = slot,
-						q = info.stackCount, copies = 1, p = p and math.floor(p) or nil, v = price.vendor(info.itemID),
+						q = info.stackCount, copies = 1, p = p and math.floor(p) or nil, priceState = priceState, v = price.vendor(info.itemID),
 						-- the house knows only while it is open: away, an item counts as a commodity
 						commodity = not (got and status == Enum.ItemCommodityStatus.Item),
 						verdict = v, reason = reason, candidate = candidate ~= nil }
@@ -156,7 +169,6 @@ function WC.AuctionPlan()
 		if e.candidate and e.worth then e.verdict = "auction" end
 		e.up = not e.commodity and (up[e.key] or up[e.id]) or nil
 		if e.max < 1 then e.blocked = "no stock"
-		elseif open and not e.commodity and not complete then e.blocked = "reading listings"
 		elseif e.up then e.blocked = "one up already"
 		elseif not e.v then e.blocked = "vendor value unknown"
 		elseif failed[e.key] then
@@ -166,6 +178,12 @@ function WC.AuctionPlan()
 		end
 		if e.blocked then
 			e.why = e.blocked
+		elseif open and not e.commodity and not complete then
+			e.checking, e.why = true, "reading listings"
+		elseif not asking[e.key] and e.priceState == "checking" then
+			e.checking, e.why = true, "checking"
+		elseif not asking[e.key] and e.priceState == "failed" then
+			e.failed, e.why = true, "no answer"
 		elseif not each then
 			e.why, e.unpriced = "no price", true
 		elseif not e.worth or e.verdict ~= "auction" and not asking[e.key] then
@@ -177,14 +195,16 @@ function WC.AuctionPlan()
 	for _, e in ipairs(plan) do
 		if marks[e.key] == "hold" and e.post then
 			e.post, e.why, e.held = false, "held by you", true
-		elseif marks[e.key] == "post" and not e.post and not e.blocked and not e.unpriced then
+		elseif marks[e.key] == "post" and not e.post and not e.blocked and not e.checking and not e.failed and not e.unpriced then
 			e.post, e.why = true, nil
 		end
 	end
 	table.sort(plan, function(a, b)
 		if a.post ~= b.post then return a.post == true end
 		if a.worth ~= b.worth then return a.worth == true end
-		return (asking[a.key] or a.p or 0) * a.q > (asking[b.key] or b.p or 0) * b.q
+		local va, vb = (asking[a.key] or a.p or 0) * a.q, (asking[b.key] or b.p or 0) * b.q
+		if va ~= vb then return va > vb end
+		return (a.name or a.key) < (b.name or b.key)
 	end)
 	return plan
 end
@@ -192,6 +212,8 @@ end
 function WC.AuctionCanPost(e)
 	if not e then return false, "Gone" end
 	if e.blocked then return false, "Not taken" end
+	if e.checking then return false, "Checking" end
+	if e.failed then return false, "No answer" end
 	-- what the plan holds back is never posted by one press: put it back first (the player's mark),
 	-- then it posts as any other (the Auction critique, 2026-12-04: the end of the list handed cross
 	-- to a kept item as "Post anyway")

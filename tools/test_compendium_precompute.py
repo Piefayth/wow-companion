@@ -143,15 +143,17 @@ def shipped():
         c.BookRecipeModel.itemFacts=function() return {types={{key="defined:eglink-quest"}}} end
         assert(c.BookItemModel.howDoorSection(999999).rows[1].name=="From EG Link quest data")
         c.BookRecipeModel.itemFacts=facts
-        -- Regression: Home warm-reload refresh must keep showing the prior rendered model instead of strobing to pending.
+        -- Regression: Home never blanks to a pending placeholder on first open, refresh, or reopen.
         x.search("")
         c.journal.tx = { restored = true }
         local homeEnt, reader = { place = c.BookPlaces.home() }, s.mount()
         local first = c.BookListModel.prepare(homeEnt, nil, reader)
-        assert(first.loading and first.items[1] and first.items[1].key == "pending")
+        assert(first.waiting and not first.loading and #first.items > 1 and first.items[1].key == "home:find",
+            "Home first open blanked to pending placeholder")
+        assert(c.BookListModel.prepare(homeEnt, nil, reader) == first, "Home skeleton reallocated while waiting")
         for i = 1, 200 do TICK(.05, true); if reader.request.result then break end end
         local ready = c.BookListModel.prepare(homeEnt, nil, reader)
-        assert(not ready.loading and #ready.items > 1 and ready.items[1].key ~= "pending")
+        assert(not ready.waiting and not ready.loading and #ready.items > 1 and ready.items[1].key == "home:find")
         local refresh = c.BookListModel.prepare(homeEnt, nil, reader)
         assert(not refresh.loading and refresh.items == ready.items, "Home refresh flickered back to pending placeholder")
         reader.close()
