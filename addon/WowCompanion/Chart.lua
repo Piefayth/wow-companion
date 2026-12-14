@@ -32,8 +32,21 @@ function WC.ChartQuote(reads, look, house, id)
 	end
 end
 
-function WC.ChartLayout(reads, from, to, line, w, h, strip)
-	local out = { dots = {}, bars = {}, ticks = {} }
+-- Reuse the chart's point storage across frames. Only the visible prefix
+-- belongs to this projection; a pooled dot must not retain an old read.
+local function point(out, list)
+	local i = out.used + 1
+	local p = out.pool[i]
+	if not p then p = {}; out.pool[i] = p end
+	out.used, list[#list+1] = i, p
+	return p
+end
+function WC.ChartLayout(reads, from, to, line, w, h, strip, out)
+	out = out or { dots = {}, bars = {}, ticks = {}, pool = {} }
+	for i, p in ipairs(out.dots) do p.read, p.radius, out.dots[i] = nil, nil, nil end
+	for i=1,#out.bars do out.bars[i] = nil end
+	for i=1,#out.ticks do out.ticks[i] = nil end
+	out.lo, out.hi, out.lineY, out.used = nil, nil, nil, 0
 	if to <= from or w <= 0 or h <= strip then return out end
 	local lo, hi, most = nil, nil, 0
 	for _, r in ipairs(reads) do
@@ -48,21 +61,26 @@ function WC.ChartLayout(reads, from, to, line, w, h, strip)
 	local pad = (hi - lo) * PAD
 	lo, hi = math.max(0, lo - pad), hi + pad
 	out.lo, out.hi = lo, hi
-	local function x(t) return (t - from) / (to - from) * w end
-	local function y(v) return strip + (v - lo) / (hi - lo) * (h - strip) end
+	local sx, sy = w / (to - from), (h - strip) / (hi - lo)
 	for _, r in ipairs(reads) do
 		if r.t >= from and r.t <= to then
-			if r.low then out.dots[#out.dots + 1] = { x = x(r.t), y = y(r.low), t = r.t, read = r } end
+			local x = (r.t-from)*sx
+			if r.low then
+				local d = point(out, out.dots)
+				d.x, d.y, d.t, d.read = x, strip+(r.low-lo)*sy, r.t, r
+			end
 			if strip > 0 and most > 0 and (r.gone or 0) > 0 then
-				out.bars[#out.bars + 1] = { x = x(r.t), h = math.max(1, r.gone / most * (strip - 2)) }
+				local b = point(out, out.bars)
+				b.x, b.h = x, math.max(1, r.gone / most * (strip - 2))
 			end
 		end
 	end
 	for i = 0, 2 do
 		local v = lo + (hi - lo) * i / 2
-		out.ticks[#out.ticks + 1] = { y = y(v), value = v }
+		local tick = point(out, out.ticks)
+		tick.y, tick.value = strip+(v-lo)*sy, v
 	end
-	if line then out.lineY = y(line) end
+	if line then out.lineY = strip+(line-lo)*sy end
 	return out
 end
 
@@ -83,7 +101,8 @@ end
 WC.ChartLabel = short
 local GUTTER, GUTTER_PAD = 44, 8 -- the least room left of the plot for the axis' labels; a label's clearance from the frame
 
-local EASE = 12 -- how quickly the range comes to its target, a second's share (exponential)
+local SPAN_TAU = 1/12
+local DOT_COLOR = { 0.82, 0.62, 0.36 }
 local STRIP = 28 -- the strip of what left, under the prices on the same time axis
 
 function WC.Chart(parent)
@@ -111,7 +130,6 @@ function WC.Chart(parent)
 	local words = text("CENTER")
 	words:SetPoint("CENTER", plot)
 	local left, right = text("LEFT"), text("RIGHT")
-	left:SetPoint("TOPLEFT", plot, "BOTTOMLEFT", 0, -5) -- clear of the volume bars over it
 	right:SetPoint("TOPRIGHT", plot, "BOTTOMRIGHT", 0, -5)
 	-- the price line's own price, in gold in the axis' gutter on its line: never over the dots
 	local tag = c:CreateFontString(nil, "OVERLAY", S.FONT.caps)
@@ -135,7 +153,12 @@ function WC.Chart(parent)
 	end
 
 	local reads, line, cursor, say = {}, nil, nil, "No prices read yet."
-	local from, to, goal -- the range shown, and where it is going ({ from, to })
+	local leftTime, rightTime
+	local motion = WC.Motion.Group(c, { arrived = function()
+		return math.abs(leftTime:Target()-leftTime:Get()) < 30 and math.abs(rightTime:Target()-rightTime:Get()) < 30
+	end })
+	local spanTrack = { curve="exp", tau=SPAN_TAU }
+	leftTime, rightTime = motion:Track(spanTrack), motion:Track(spanTrack)
 	local visible, inspect, pointed
 	local function sample()
 		local x, y = GetCursorPosition()
@@ -167,88 +190,73 @@ function WC.Chart(parent)
 		plot:SetScript("OnHide", callback and leave)
 		if callback and plot:IsVisible() and plot:IsMouseOver() then enter() end
 	end
-	local draw
-	function draw()
+	local lay
+	local function draw()
 		for i = 1, n do pool[i]:Hide() end
 		n, visible = 0, nil
 		local w, h = plot:GetWidth(), plot:GetHeight()
-		if not from or w <= 0 then return end
-		local lay = WC.ChartLayout(reads, from, to, line, w, h, STRIP)
+		local from, to = leftTime:Get(), rightTime:Get()
+		if from >= to or w <= 0 then return end
+		-- Project into a unit span first. The gutter translates artwork,
+		-- never the measuring viewport or its OnSizeChanged handler.
+		lay = WC.ChartLayout(reads, from, to, line, 1, h, STRIP, lay)
 		local has = #lay.dots > 0
 		words:SetShown(not has)
 		words:SetText(say)
+		local need = GUTTER
 		for i, t in ipairs(ticks) do
 			local k = lay.ticks[i]
 			-- a tick the line's price would overlap gives way to it
 			t:SetShown(has and k ~= nil and not (lay.lineY and math.abs(k.y - lay.lineY) < 12))
 			if k then
-				t:ClearAllPoints()
-				t:SetPoint("RIGHT", plot, "BOTTOMLEFT", -4, k.y)
 				t:SetText(short(k.value))
-				rect(0, k.y, w, 1, S.BRONZE, 0.14)
+				need = math.max(need, math.ceil(t:GetStringWidth()) + 4 + GUTTER_PAD)
 			end
+		end
+		tag:SetShown(lay.lineY ~= nil)
+		if lay.lineY then
+			tag:SetText(short(line))
+			need = math.max(need, math.ceil(tag:GetStringWidth()) + 4 + GUTTER_PAD)
+		end
+		c.gutter = need
+		local inset = need - GUTTER
+		w = math.max(1, w-inset)
+		left:SetPoint("TOPLEFT", plot, "BOTTOMLEFT", inset, -5)
+		for i, k in ipairs(lay.ticks) do
+			ticks[i]:SetPoint("RIGHT", plot, "BOTTOMLEFT", inset-4, k.y)
+			rect(inset, k.y, w, 1, S.BRONZE, 0.14)
 		end
 		left:SetText(date("%b %d", from) or "")
 		right:SetText(to >= time() - 600 and "now" or date("%b %d", to) or "")
 		-- what left, a second series in a cooler tone
-		for _, b in ipairs(lay.bars) do rect(b.x - 1, 0, 3, b.h, S.VOLUME, 0.7, "ARTWORK") end
-		tag:SetShown(lay.lineY ~= nil)
+		for _, b in ipairs(lay.bars) do rect(inset+b.x*w-1, 0, 3, b.h, S.VOLUME, 0.7, "ARTWORK") end
 		if lay.lineY then
-			rect(0, lay.lineY - 0.5, w, 1, S.GOLD, 1, "ARTWORK")
-			tag:ClearAllPoints()
-			tag:SetPoint("RIGHT", plot, "BOTTOMLEFT", -4, lay.lineY)
-			tag:SetText(short(line))
-		end
-		-- the plot gives its labels the room the widest of them needs: laid again at the new width
-		-- (its OnSizeChanged) when that is not the room it has
-		local need = GUTTER
-		for i, t in ipairs(ticks) do
-			if lay.ticks[i] then need = math.max(need, math.ceil(t:GetStringWidth()) + 4 + GUTTER_PAD) end
-		end
-		if lay.lineY then need = math.max(need, math.ceil(tag:GetStringWidth()) + 4 + GUTTER_PAD) end
-		if need ~= c.gutter then
-			c.gutter = need
-			plot:SetPoint("TOPLEFT", need, -12)
-			return draw()
+			rect(inset, lay.lineY - 0.5, w, 1, S.GOLD, 1, "ARTWORK")
+			tag:SetPoint("RIGHT", plot, "BOTTOMLEFT", inset-4, lay.lineY)
 		end
 		local newest = lay.dots[#lay.dots]
 		for _, d in ipairs(lay.dots) do
+			d.x = inset+d.x*w
 			local lit = cursor == d.read or (not cursor and d == newest)
 			local size = lit and DOT + 2 or DOT
 			d.radius = size / 2
-			rect(d.x - size / 2, d.y - size / 2, size, size, lit and S.HEAD or { 0.82, 0.62, 0.36 }, 1, "OVERLAY")
+			rect(d.x - size / 2, d.y - size / 2, size, size, lit and S.HEAD or DOT_COLOR, 1, "OVERLAY")
 			if cursor == d.read then rect(d.x, 0, 1, h, S.HEAD, 0.5, "ARTWORK") end
 		end
 		visible = lay.dots
 	end
-	local function ease(_, dt)
-		if not goal then
-			c:SetScript("OnUpdate", nil)
-			return
-		end
-		local k = 1 - math.exp(-EASE * dt)
-		from, to = from + (goal[1] - from) * k, to + (goal[2] - to) * k
-		if math.abs(goal[1] - from) < 30 and math.abs(goal[2] - to) < 30 then
-			from, to, goal = goal[1], goal[2], nil
-		end
-		draw()
-	end
+	motion:OnCommit(draw)
 	function c:Words(text) say = text end
 	function c:Plot(newReads, newLine, newCursor, span, now, eased)
 		reads, line, cursor = newReads or {}, newLine, newCursor
 		now = now or time()
 		local first = reads[1] and reads[1].t or now - 86400
 		local a = span and now - span or math.min(first, now - 3600)
-		if eased and from then
-			-- the new reads at the span shown, eased to the new span from the next frame
-			goal = { a, now }
-			c:SetScript("OnUpdate", ease)
-			draw()
-		else
-			from, to, goal = a, now, nil
-			c:SetScript("OnUpdate", nil)
-			draw()
-		end
+		-- Only a span change for this subject inherits the visible range.
+		local instant = not eased or leftTime:Get() >= rightTime:Get()
+		leftTime:To(a, instant)
+		rightTime:To(now, instant)
+		motion:Flush()
 	end
 	plot:SetScript("OnSizeChanged", draw)
 	return c

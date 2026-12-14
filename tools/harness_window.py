@@ -643,9 +643,9 @@ def panel_runtime():
         os.path.join(BAGS, "AuctionCounter.lua"),
         os.path.join(BAGS, "MailPlaces.lua"),
         os.path.join(BAGS, "CounterPages.lua"),
+        os.path.join(CORE, "Motion.lua"),
         os.path.join(AGENT, "WindowKeys.lua"),
         os.path.join(AGENT, "PanelBuild.lua"),
-        os.path.join(CORE, "Motion.lua"),
         os.path.join(AGENT, "Panel.lua"),
     ):
         lua.execute(open(path, encoding="utf-8").read())
@@ -1339,7 +1339,7 @@ assert(not WC.ItemView.Ready(), "ItemView must defer under lockdown")
 -- must NEVER build WowCompanionLog prematurely while Combat restriction is still active!
 LOCKDOWN = false
 FIRE("PLAYER_REGEN_ENABLED")
-_G.WCJobsKeys.scripts.OnUpdate(_G.WCJobsKeys, 0.3)
+assert(not WC.Kept("Agent/WindowKeys").legendTimer)
 WC.Jobs.Refresh()
 WC.Send("LEGEND_HOLD", 0.5)
 assert(WC.Companion.window() == nil, "logFrame() must guard WC.CursorLocked() while Combat restriction is still active!")

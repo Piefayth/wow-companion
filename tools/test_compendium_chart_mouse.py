@@ -76,11 +76,33 @@ plot:GetScript("OnEnter")(plot); assert(events[#events]==990)
 x=x+7; plot:GetScript("OnUpdate")(plot); assert(events[#events]==false,"gap reported a read")
 x=d.x
 c:Plot(reads,nil,nil,10,1000,true)
-c:GetScript("OnUpdate")(c,2); plot:GetScript("OnUpdate")(plot)
+assert(not c:GetScript("OnUpdate"))
+for _=1,20 do WC.Motion.Step(1/60) end
+plot:GetScript("OnUpdate")(plot)
 assert(not events[#events],"old point still hit in new range")
 x=WC.ChartLayout(reads,990,1000,nil,160,140,28).dots[1].x
 plot:GetScript("OnUpdate")(plot); assert(events[#events]==990)
 c:Inspect(nil); assert(not events[#events] and not plot:GetScript("OnUpdate"))
+local layoutFn, left, right = WC.ChartLayout
+WC.ChartLayout=function(rs,a,b,...)
+    left,right=a,b
+    return layoutFn(rs,a,b,...)
+end
+c:Plot(reads,nil,nil,1000,1100,true)
+WC.Motion.Step(2)
+local k=math.exp(-12*.05)
+assert(math.abs(left-(100+890*k))<1e-6 and math.abs(right-(1100-100*k))<1e-6)
+local old=left
+c:Plot(reads,nil,nil,2000,1100,true)
+assert(left==old)
+c:Hide()
+assert(left==-900 and right==1100)
+c:Show()
+c:Plot(reads,nil,nil,500,1100,true)
+c:Plot(reads,nil,nil,800,1200,false)
+WC.Motion.Step(.04)
+assert(left==400 and right==1200,"stale span crossed into the replacement chart")
+WC.ChartLayout=layoutFn
 MOUSE=false; u.lay(); C.BookRedraw()
 assert(not u.chartHouse:IsShown() and not u.chartRange:IsShown())
 p.pad.move(0,1); assert(n:Top().place.house=="Neutral","pad house command changed")

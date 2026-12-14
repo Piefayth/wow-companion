@@ -482,6 +482,7 @@ def setup(seed, plant=False, claims=False, chunks=None, packs=False, closed=0, h
     lua.execute("WC.Problem = WC.Problem or function(text) error(text, 0) end")
     lua.execute(Path(CORE, "ItemNames.lua").read_text(encoding="utf-8"))
     lua.execute(Path(CORE, "Style.lua").read_text(encoding="utf-8"))
+    lua.execute(Path(CORE, "Motion.lua").read_text(encoding="utf-8"))
     lua.execute(Path(CORE, "LiveValue.lua").read_text(encoding="utf-8"))
     luagame.rows(lua)
     # money as plain copper, the tests' words for it (as harness_counter's); Style's own kept as STYLE_MONEY

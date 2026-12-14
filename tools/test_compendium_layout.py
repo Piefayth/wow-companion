@@ -13,6 +13,27 @@ for i = 1, 150 do TICK(.6) end
 u.shift:SetSize(968, 612)
 u.preview:SetSize(600, 500)
 u.scroll:SetHeight(500)
+-- Push, pop, push again before the previous flight finishes. No measuring
+-- viewport may be driven by a translated layer or a stale navigation entry.
+local before=u.draws
+local w,h=u.shift:GetWidth(),u.shift:GetHeight()
+assert(not u.shift:GetScript("OnSizeChanged"))
+for _,dir in ipairs({1,-1,1}) do
+    u.slide(dir)
+    assert(u.shift:GetAlpha()>=.65 and u.shift.ox*dir>0)
+    WC.Motion.Step(.025)
+end
+for i=4,18 do
+    WC.Motion.Step(1/120)
+    local px=S.Pixel(u.shift)
+    local expected=math.floor(24*(1-i/18)^3/px+.5)*px
+    assert(math.abs(u.shift.ox-expected)<1e-6 and u.shift:GetAlpha()>=.65)
+end
+assert(u.draws==before and u.shift:GetWidth()==w and u.shift:GetHeight()==h)
+assert(not u.motion:IsActive() and u.shift.ox==0 and u.shift:GetAlpha()==1)
+u.slide(-1);u.body:Hide()
+assert(not u.motion:IsActive() and u.shift.ox==0 and u.shift:GetAlpha()==1)
+u.body:Show()
 -- Home links by identity only. Changing the target must replace the preview
 -- even though the selected shortcut keeps its position and key.
 local function target(id)

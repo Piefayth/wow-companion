@@ -79,7 +79,7 @@ def load():
     luagame.engine(lua, "ChildFrame")
     # Errands' own words for a failed press and its press as a row takes it (shared module upvalues)
     luagame.errands_offers(lua)
-    for path in (os.path.join(CORE, "ItemNames.lua"), os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"), os.path.join(CORE, "Chart.lua"),
+    for path in (os.path.join(CORE, "ItemNames.lua"), os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "Motion.lua"), os.path.join(CORE, "ScrollBar.lua"), os.path.join(CORE, "Chart.lua"),
                  os.path.join(CORE, "Lines.lua"), os.path.join(CORE, "MapView.lua"),
                  os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "Row.lua"), os.path.join(CORE, "PageChrome.lua"), os.path.join(CORE, "ToolPage.lua"), os.path.join(CORE, "ToolMouse.lua"),
                  os.path.join(ROOT, "addon", "WowCompanion_Errands", "ErrandsRoute.lua")):

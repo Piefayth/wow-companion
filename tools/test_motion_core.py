@@ -54,6 +54,35 @@ for _,hz in ipairs({30,60,120,144}) do
     t:Destroy()
 end
 local x=g:Track({curve="carry"})
+-- The map and chart use one arrival boundary for all dimensions.
+for _,hz in ipairs({30,60,120,144}) do
+    local pan,zoom
+    local camera=m.Group(a,{arrived=function()
+        return math.abs(pan:Get()-pan:Target())<.001 and math.abs(zoom:Get()-zoom:Target())<.001
+    end})
+    pan=camera:Track({curve="exp",tau=.09})
+    zoom=camera:Track({curve="exp",tau=.09,log=true,value=1})
+    pan:To(100);zoom:To(4)
+    run(hz/6,1/hz)
+    local k=1-math.exp(-1/6/.09)
+    close(pan:Get(),100*k);close(zoom:Get(),4^k)
+    local here=pan:Get()
+    pan:To(-50);close(pan:Get(),here)
+    run(hz*2,1/hz);idle();close(pan:Get(),-50);close(zoom:Get(),4)
+    camera:Destroy()
+end
+local spring
+local fades=m.Group(a,{arrived=function() return math.abs(spring:Get()-spring:Target())<.00001 end})
+spring=fades:Track({curve="spring",duration=.18})
+spring:To(100);m.Step(.05);m.Step(.01)
+local k=5.83/.18*.06
+close(spring:Get(),100*(1-(1+k)*math.exp(-k)))
+spring:To(60)
+for i=1,80 do local v=spring:Get();m.Step(.01);assert(spring:Get()>=v and spring:Get()<=60) end
+idle()
+spring:To(0);m.Step(.02);spring:To(100)
+assert(spring:Velocity()==0)
+fades:Destroy();idle()
 x:To(100)
 m.Step(2)
 local u=.05/.18

@@ -134,28 +134,25 @@ end
 -- when frames were made (the stand-in keeps thousands: walking them all every frame made a replay
 -- minutes long)
 local updaters, scanned = {}, -1
-local EASE = C.BookMap.E.frame
+local motion = WC.Kept("Motion").driver
 local function frames(n, dt)
 	for _ = 1, n do
 		if #FRAMES ~= scanned then
 			updaters, scanned = {}, #FRAMES
 			for _, f in ipairs(FRAMES) do
-				if f.scripts.OnUpdate and f ~= EASE and f ~= C.BookSlide then updaters[#updaters + 1] = f end
+				if f.scripts.OnUpdate and f ~= motion then updaters[#updaters + 1] = f end
 			end
 		end
 		for _, f in ipairs(updaters) do
 			local u = f.scripts.OnUpdate
 			if u then u(f, dt or 0.6) end
 		end
-		-- the map's ease and the slide, which set their OnUpdate only while they move, timed apart
-		for _, f in ipairs({ EASE, C.BookSlide }) do
-			local u = f.scripts.OnUpdate
-			if u then
-				local t = CLOCK()
-				u(f, dt or 0.6)
-				local ms = (CLOCK() - t) * 1000
-				if f == EASE then EASES, EASE_MS = (EASES or 0) + 1, math.max(EASE_MS or 0, ms) end
-			end
+		-- Include all shared motion work on frames that advance the camera.
+		if motion.scripts.OnUpdate then
+			local camera, t = C.BookMap.E.easing, CLOCK()
+			WC.Motion.Step(dt or .6)
+			local ms = (CLOCK() - t) * 1000
+			if camera then EASES, EASE_MS = (EASES or 0) + 1, math.max(EASE_MS or 0, ms) end
 		end
 		RUN_TIMERS()
 	end
@@ -529,7 +526,7 @@ for i, it in ipairs(stops()) do
 	if it.e and it.placed and it.map == MAP and #it.placed.spots > 0 and spans < 60 then
 		HarvestChecklist.BookList.choose(i)
 		for _ = 1, 120 do
-			if not EASE.scripts.OnUpdate then break end
+			if not C.BookMap.E.easing then break end
 			frames(1, 1 / 60)
 		end
 		local canvas = UI.canvas
@@ -862,7 +859,7 @@ do
 		page.pad.move(d[1], d[2])
 		worst = math.max(worst, (CLOCK() - t2) * 1000)
 		for _ = 1, 40 do
-			if not EASE.scripts.OnUpdate then break end
+			if not C.BookMap.E.easing then break end
 			frames(1, 1 / 60)
 		end
 	end
@@ -1218,7 +1215,7 @@ def run(texts, character, map_, x, y, preread, hide=(), market=None):
     walking(lua, map_)
     engine = open(os.path.join(CORE, "Engine.lua"), encoding="utf-8").read()
     lua.execute(re.search(r"(?ms)^(\s*)function WC\.ChildFrame\(.*?^\1end$", engine).group(0))
-    for name in ("ItemNames.lua", "Background.lua", "Style.lua", "Nav.lua", "Chart.lua", "Aim.lua"):
+    for name in ("ItemNames.lua", "Background.lua", "Style.lua", "Motion.lua", "Nav.lua", "Chart.lua", "Aim.lua"):
         lua.execute(open(os.path.join(CORE, name), encoding="utf-8").read())
     lua.execute("WC.Problem = WC.Problem or function(text) error(text, 0) end")  # a job that throws: a failure here
     lua.execute(open(os.path.join(ROOT, "addon", "Harvest", "Model.lua"), encoding="utf-8").read())

@@ -236,6 +236,7 @@ WC = {
 	MarkFocusable = function() end, MarkIgnored = function() end, HoldCursor = function() end, SetCursorAnchor = function() end,
 	MarkTextScroll = function() end, RereadCursor = function() end,
 	HidePanel = function() end,
+	PanelShown = function(f) return f:IsShown() end,
 	House = { Here = function() return "Horde" end, Cut = function() return 0.05 end, Pays = function(t) return t end },
 	Stats = { Middle = function() return 0 end },
 	Link = { Unheard = function() return UNHEARD end },

@@ -229,8 +229,8 @@ WC.JobsModel = { new = function() return { jobs=jobs, Heard=function() return tr
 WC.Window.MountLegend(CHAT)
 local wk = WC.Kept("Agent/WindowKeys").keys
 local function tick()
-    wk:GetScript("OnUpdate")(wk, 0.05)
-    WCJobsKeys:GetScript("OnUpdate")(WCJobsKeys, 1)
+    assert(not wk:GetScript("OnUpdate"))
+    WC.Kept("Agent/WindowKeys").legendTimer:fire()
 end
 tick()
 assert(BOUND.PAD3=="WCWinSquare" and BOUND.PAD4=="WCWinTriangle" and BOUND.PAD1=="WCWinCross" and not BOUND.PADLSTICK)
@@ -281,7 +281,7 @@ FIGHT=false
 CANCELLED=nil
 square(false)
 assert(not CANCELLED,"an extra release cancelled twice")
-MOUSE=true; tick(); assert(not next(BOUND) and #PROMPTS==0)
+MOUSE=true; WC.Send("INPUT_MODE"); assert(not next(BOUND) and #PROMPTS==0 and not WC.Kept("Agent/WindowKeys").legendTimer)
 """)
 
 
