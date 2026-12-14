@@ -19,6 +19,7 @@
 -- (T.Tracing), the walking maps' reads (Walk.lua: loads, inflates, their ms, decodeMs).
 local T = WC.Travel
 local D = T.Data
+local function doneStep() return true end
 
 -- Cache by the complete geometric constraint. The caller's destination stays on the
 -- itinerary even when an entrance or a boundary is the last routable point.
@@ -140,10 +141,11 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 	-- Only the small graph is speculative. A probe prices one directed walk on
 	-- the best complete candidate. No unpriced walk can escape in the result.
 	local priced, probe = {}, nil
-	local fromSrc, closures = {}, {}
+	local fromSrc, goalSrc, closures = {}, nil, {}
 	local function closeSources()
 		for _, src in pairs(fromSrc) do src.Close() end
-		fromSrc, closures = nil, nil
+		if goalSrc then goalSrc.Close() end
+		fromSrc, goalSrc, closures = nil, nil, nil
 	end
 	local fastest = math.max(speeds.run, speeds.swim)
 
@@ -302,11 +304,19 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 				if not w.walk then
 					local a, b = places[w.from], places[w.dest]
 					local was
-					local function walkOf(boundOnly)
+					-- Under drop-free ("level") policy, the mesh is strictly symmetric: share one
+					-- reverse WalkFrom(GOAL) closed tree across all non-start places walking into GOAL.
+					local useGoal = T.WalkFrom and policy == "level" and w.dest == GOAL and w.from ~= 1 and not b.boundary
+					local function walkOf(boundOnly, limit)
 						if not T.WalkFrom then return T.Walk(a, b, speeds) end
+						if useGoal then
+							if not goalSrc then goalSrc = T.WalkFrom(b, speeds, closures, policy) end
+							w.reversed = true
+							return goalSrc.To(a, boundOnly, limit)
+						end
 						local src = fromSrc[w.from]
 						if not src then src = T.WalkFrom(a, speeds, closures, policy) fromSrc[w.from] = src end
-						return src.To(b, boundOnly)
+						return src.To(b, boundOnly, limit)
 					end
 					if w.from ~= 1 then
 						local key = policy .. a.key .. ">" .. b.key
@@ -316,11 +326,13 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 					end
 					if was then
 						w.walk = was
+						w.reversed = nil
 					elseif T.WalkFrom and not w.bounded and w.seconds and w.seconds > 30 then
 						w.bounding = true
 						w.walk = walkOf(true)
 					else
-						w.walk = walkOf(false)
+						local lim = (w.cutCount or 0) < 2 and w.limit or nil
+						w.walk = walkOf(false, lim)
 					end
 					if trace and not w.bounding then
 						w.rec = { from = name(w.from), to = name(w.dest), yards = math.floor(math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2) + 0.5),
@@ -345,7 +357,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 				end
 				if w.bounding then
 					local bw = w.walk
-					w.bounding, w.walk, w.bounded = nil, nil, true
+					w.bounding, w.walk, w.bounded, w.reversed = nil, nil, true, nil
 					if bw.reason == "unreadable" then
 						job.reason = "walking map unreadable"
 						closeSources()
@@ -364,6 +376,17 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 							cost[1], probe = 0, nil
 						end
 					end
+				elseif w.walk.cutoff then
+					-- A* proved searched seconds >= cutoff without reaching goal: tighten lower bound
+					-- conservatively (cutoff - 4s) / 1.5 and let cheaper rivals (e.g. lifts) price first.
+					local cut = w.walk.cutoff
+					if w.rec then w.rec.expanded, w.rec.reason = w.walk.expanded, "cutoff" end
+					w.walk, w.reversed, w.limit = nil, nil, nil
+					w.cutCount = (w.cutCount or 0) + 1
+					local lb = (cut - 4.0) / 1.5
+					if lb > w.seconds + 1e-6 then w.seconds = lb end
+					for i in pairs(cost) do cost[i], leg[i], done[i] = nil, nil, nil end
+					cost[1], probe = 0, nil
 				else
 					if w.rec then w.rec.expanded, w.rec.seconds, w.rec.reason = w.walk.expanded, w.walk.seconds, w.walk.reason end
 					if w.walk.reason == "unreadable" then
@@ -371,7 +394,15 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 						closeSources()
 						return true
 					end
-					w.priced, w.seconds, w.path = true, w.walk.seconds, w.walk.path
+					if w.reversed then
+						w.reversed = nil
+						if w.walk.seconds and w.walk.path then
+							local p, rev = w.walk.path, {}
+							for k = #p, 1, -1 do rev[#rev + 1] = p[k] end
+							w.walk = { seconds = w.walk.seconds, path = rev, endpoint = w.walk.startpoint, drops = 0, done = true, Step = doneStep }
+						end
+					end
+					w.priced, w.seconds, w.path, w.limit = true, w.walk.seconds, w.walk.path, nil
 					if w.seconds and w.key then kept[w.key] = w.walk end
 					if policy=="level" and (not w.seconds or (w.walk.drops or 0)>0) then
 						job.blocked, w.seconds = true,nil
@@ -399,7 +430,24 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 					local legs, j = {}, s
 					while j ~= 1 do
 						local l = leg[j]
-						if l.kind == "walk" and not l.priced then probe = l break end
+						if l.kind == "walk" and not l.priced then
+							probe = l
+							-- Compute next-best open rival score so A* can cut off early when a lift/flight is faster.
+							local nextScore
+							for k, v in pairs(cost) do
+								local rem = h[placeOf(k)]
+								if rem and not done[k] then
+									local b = v + rem
+									if not nextScore or b < nextScore then nextScore = b end
+								end
+							end
+							if nextScore then
+								probe.limit = (l.seconds + math.max(0, nextScore - t)) * 1.5 + 4.0
+							else
+								probe.limit = nil
+							end
+							break
+						end
 						table.insert(legs, 1, { kind = l.kind, to = places[placeOf(j)], node = l.node, name = l.name,
 							hops = l.hops, seconds = l.seconds, transport = l.transport, lift = l.lift, path = l.path, walk = l.walk, wait = l.wait, icon = l.icon })
 						j = l.from

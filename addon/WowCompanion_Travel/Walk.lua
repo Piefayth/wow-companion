@@ -2614,7 +2614,7 @@ local function connected(W, from, want, J)
 	return r.any
 end
 
-local function stepWalk(W, to, walk, J, boundOnly)
+local function stepWalk(W, to, walk, J, boundOnly, limit)
 	if to.c ~= W.inst then walk.reason = "different maps" return end
 	local d = W.d
 	if not d then
@@ -2884,6 +2884,11 @@ local function stepWalk(W, to, walk, J, boundOnly)
 			if f2 > f then pushOrDec(n, f2, PG[b][o]) due = false end
 		end
 		if due then
+			if limit and f > limit and n ~= goal then
+				pushOrDec(n, f, PG[b][o])
+				walk.cutoff = f
+				return
+			end
 			PSHUT[b][o] = true
 			if n == goal then break end
 			walk.expanded = walk.expanded + 1
@@ -2983,7 +2988,9 @@ local function stepWalk(W, to, walk, J, boundOnly)
 	end
 	if d ~= T.Maps[inst] then walk.reason = "stale surface" return end
 	local last = getField(W.PVIA, goal)
+	local first = chain[1]
 	walk.seconds, walk.path = seconds, path
+	walk.startpoint = { c=inst, dataset=T.Dataset(inst), a=getField(PA1, first), p=getField(PP1, first), x=W.from.x, y=W.from.y }
 	walk.endpoint = { c=inst, dataset=T.Dataset(inst), a=floor(last / 65536), p=last % 65536, x=to.x, y=to.y }
 	walk.corridor = { cells = cells, items = items, at = at, cum = cum, corner = corner, inst = inst,
 		run = W.run, swim = W.swim, adts = adts }
@@ -3013,24 +3020,24 @@ end
 -- frontier separate from the one that also explores one-way descents.
 function T.WalkFrom(from, speeds, closures, policy)
 	local S, sources = {}, {}
-	local function search(mode,to,walk,J,boundOnly)
+	local function search(mode,to,walk,J,boundOnly,limit)
 		local W = sources[mode]
 		if not W then
 			W = frontier(from,speeds,closures,mode=="fastest")
 			sources[mode] = W
 		end
 		W.pace, W.relaxed = J.pace, 0
-		stepWalk(W,to,walk,J,boundOnly)
+		stepWalk(W,to,walk,J,boundOnly,limit)
 	end
-	function S.To(to, boundOnly)
+	function S.To(to, boundOnly, limit)
 		local walk = { expanded = 0, drops = 0 }
 		local J = job(function(J)
 			if S.busy then error("WalkFrom: concurrent target search", 0) end
 			S.busy = true
-			search(policy or "level",to,walk,J,boundOnly)
+			search(policy or "level",to,walk,J,boundOnly,limit)
 			if not policy and walk.reason=="no way" then
 				walk.reason = nil
-				search("fastest",to,walk,J,boundOnly)
+				search("fastest",to,walk,J,boundOnly,limit)
 			end
 			S.busy = false
 		end)

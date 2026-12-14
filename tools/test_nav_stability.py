@@ -241,9 +241,82 @@ def test_m3_n84_parity_and_orgrimmar_hull():
     print("ok   M3: 100% places parity (n84), Orgrimmar 3D hull band, Menethil South Pier + transports 292/293/295/301")
 
 
+def test_m4_plan_determinism_and_cutoff_optimality():
+    """Milestone 4 regressions:
+    1) Work-optimal WalkFrom f-cutoff (limit) preserves the closed tree and matches fresh Walk identically on resume.
+    2) Sliced vs unsliced T.Plan produces 100% identical legs and seconds on cross-continent and vertical lift routes.
+    3) Reverse goalSrc sharing + f-cutoff produces valid forward paths and arrival endpoints (T.Arrived).
+    """
+    lua, _ = harness_arrow.shipped_mesh()
+    lua.execute("""
+        local T = WC.Travel
+        local D = T.Data
+        local more = function() return true end
+        -- 1. WalkFrom f-cutoff resume exactness
+        local a = {c=0, x=-9462.0, y=62.0, z=56.0}
+        local b = {c=0, x=D.nodes[2].x, y=D.nodes[2].y, z=D.nodes[2].z}
+        local src = T.WalkFrom(a, {run=14, swim=4.72}, nil, "level")
+        local cut = src.To(b, false, 45.0)
+        while not cut.Step(more) do end
+        assert(cut.cutoff and cut.cutoff > 45.0, "expected f-cutoff > 45s")
+        local resumed = src.To(b)
+        while not resumed.Step(more) do end
+        local fresh = T.WalkFrom(a, {run=14, swim=4.72}, nil, "level").To(b)
+        while not fresh.Step(more) do end
+        assert(resumed.seconds and math.abs(resumed.seconds - fresh.seconds) < 1e-6,
+            ("resumed %.6f ~= fresh %.6f"):format(resumed.seconds or -1, fresh.seconds or -1))
+        src.Close()
+
+        -- 2. Sliced vs unsliced determinism + reverse goalSrc endpoint validity on UC/Great Lift/xcont
+        local h_set, a_set = {}, {}
+        for k, v in pairs(D.nodes) do
+            if v.side == "H" or v.side == "B" then h_set[k] = true end
+            if v.side == "A" or v.side == "B" then a_set[k] = true end
+        end
+        local function sig(legs)
+            local out = {}
+            for i, l in ipairs(legs) do
+                out[i] = table.concat({l.kind, tostring(l.node or l.transport or l.lift or ""),
+                    l.at and ("%.2f"):format(l.at) or "-"}, ":")
+            end
+            return table.concat(out, "|")
+        end
+        local function solve(fr, to, side, ks, stride)
+            local n = 0
+            local job = T.Plan(fr, to, 1000, ks, {run=14, swim=4.72}, {}, side)
+            while not job.Step(function() n = n + 1 return stride == 0 or (n % stride ~= 0) end) do end
+            assert(job.legs, "plan failed: " .. tostring(job.reason))
+            return job.legs
+        end
+        local cases = {
+            { {c=0,x=1630.0,y=240.0,z=62.0}, {c=0,x=1594.7,y=291.75,z=-41.25}, "Horde", nil },
+            { {c=1,x=-4660.73,y=-1852.71,z=85.7}, {c=1,x=-4664.24,y=-1834.9,z=-43.33}, "Horde", nil },
+            { D.nodes[23], D.nodes[11], "Horde", function(n) return h_set[n] end },
+            { D.nodes[2], D.nodes[26], "Alliance", function(n) return a_set[n] end },
+        }
+        for ci, c in ipairs(cases) do
+            local fr = {c=c[1].c, x=c[1].x, y=c[1].y, z=c[1].z}
+            local to = {c=c[2].c, x=c[2].x, y=c[2].y, z=c[2].z}
+            local whole = solve(fr, to, c[3], c[4], 0)
+            local sliced = solve(fr, to, c[3], c[4], 5)
+            assert(sig(whole) == sig(sliced), ("case %d sliced mismatch: %s vs %s"):format(ci, sig(whole), sig(sliced)))
+            local last = whole[#whole]
+            if last.kind == "walk" then
+                assert(last.walk and last.walk.endpoint and last.walk.endpoint.dataset == T.Dataset(to.c),
+                    "case " .. ci .. " missing valid arrival endpoint")
+                local p = last.path
+                assert(p and #p >= 2 and math.abs(p[#p].x - to.x) < 1e-3 and math.abs(p[#p].y - to.y) < 1e-3,
+                    "case " .. ci .. " last walk path does not end at destination")
+            end
+        end
+    """)
+    print("ok   M4: WalkFrom f-cutoff resume exactness, reverse goalSrc endpoints, sliced==unsliced determinism")
+
+
 if __name__ == "__main__":
     test_jump_landing_and_parapet_floor_lock()
     test_silithus_corridor_continuity_and_zero_snap()
     test_drop_telemetry_ring_buffer()
     test_m3_n84_parity_and_orgrimmar_hull()
+    test_m4_plan_determinism_and_cutoff_optimality()
     print("test_nav_stability: OK")
