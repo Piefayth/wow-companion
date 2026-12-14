@@ -620,7 +620,47 @@ mod tests {
             assert!(sec["required"].as_array().unwrap().contains(&json!("weight")));
         }
         let strict_bytes = serde_json::to_vec(&schema).unwrap().len();
-        assert!(strict_bytes <= 25_662, "codex strict schema bytes: {strict_bytes}");
+        assert!(strict_bytes <= 25_692, "codex strict schema bytes: {strict_bytes}");
+
+        // Every object node in OpenAI's strict schema must close additionalProperties and require every property.
+        fn assert_openai_strict(node: &Value, path: &str) {
+            let Some(obj) = node.as_object() else { return };
+            if obj.contains_key("$ref") {
+                assert_eq!(obj.len(), 1, "{path}: $ref must have no sibling keywords: {node}");
+                return;
+            }
+            if obj.get("type").and_then(Value::as_str) == Some("object") {
+                assert_eq!(
+                    obj.get("additionalProperties"),
+                    Some(&json!(false)),
+                    "{path}: additionalProperties must be false for a strict schema"
+                );
+                let props = obj.get("properties").and_then(Value::as_object)
+                    .unwrap_or_else(|| panic!("{path}: strict object must declare properties"));
+                let req: HashSet<&str> = obj.get("required").and_then(Value::as_array)
+                    .unwrap_or_else(|| panic!("{path}: strict object must declare required"))
+                    .iter().map(|v| v.as_str().expect("required key string")).collect();
+                let keys: HashSet<&str> = props.keys().map(String::as_str).collect();
+                assert_eq!(req, keys, "{path}: required keys must match properties");
+                for (k, v) in props {
+                    assert_openai_strict(v, &format!("{path}.properties.{k}"));
+                }
+            }
+            if let Some(items) = obj.get("items") {
+                assert_openai_strict(items, &format!("{path}.items"));
+            }
+            if let Some(branches) = obj.get("anyOf").and_then(Value::as_array) {
+                for (i, b) in branches.iter().enumerate() {
+                    assert_openai_strict(b, &format!("{path}.anyOf[{i}]"));
+                }
+            }
+            if let Some(defs) = obj.get("$defs").and_then(Value::as_object) {
+                for (k, v) in defs {
+                    assert_openai_strict(v, &format!("{path}.$defs.{k}"));
+                }
+            }
+        }
+        assert_openai_strict(&schema, "$");
     }
 
     #[test]

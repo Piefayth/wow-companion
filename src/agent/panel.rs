@@ -47,7 +47,7 @@ pub(crate) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
     let sections = json!({"type":"array","minItems":1,"items":reference("section")});
     let views = json!({"type":"array","minItems":1,"items":reference("view")});
     let ident = json!({"type":"string","minLength":1,"pattern":"^[a-z][a-z0-9_]*$"});
-    let widget_data = json!({"type":"object","description":"Keys ^[a-z][a-z0-9_]*$, no nulls, max depth 16"});
+    let widget_data = reference("data");
     let mut kinds = Vec::new();
     let mut section = |kind: &str, mut props: Value, required: &[&str]| {
         for key in required {
@@ -179,7 +179,8 @@ pub(crate) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
             tagged(&["ratio"],json!({"label":nonblank,"n":n,"total":positive_num,"bar":b,"tone":tone,"note":s,"status":s,"icon":icon,"of":of}),&["label","n","total"])
         ]},
         "weights":object(json!({"source":{"type":"string","enum":["addon","profile","reasoning"]},"addon":s,"stats":{"type":"array","minItems":1,"items":reference("weight")}}),&["source","stats"]),
-        "weight":object(json!({"stat":s,"weight":n}),&["stat","weight"])
+        "weight":object(json!({"stat":s,"weight":n}),&["stat","weight"]),
+        "data":{"type":"string","description":"JSON object; keys ^[a-z][a-z0-9_]*$, no nulls, max depth 16"}
     })
 });
 
@@ -223,7 +224,7 @@ fn patch_op_schema() -> Value {
         object(json!({
             "op":{"type":"string","enum":["widget_data"]},
             "id":id,
-            "data":{"type":"object"},
+            "data":reference("data"),
             "merge":{"type":"boolean"},
             "view_id":id
         }), &["op","id","data"])
@@ -259,6 +260,16 @@ pub(crate) fn valid_key(s: &str) -> bool {
     first.is_ascii_lowercase()
         && s.len() <= u8::MAX as usize
         && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+pub(super) fn parse_widget_data(v: &Value, path: &str) -> Result<serde_json::Map<String, Value>> {
+    let raw = v.as_str().ok_or_else(|| format!("{path}: expected JSON object string"))?;
+    let parsed: Value = serde_json::from_str(raw)
+        .map_err(|e| format!("{path}: invalid JSON: {e}"))?;
+    match parsed {
+        Value::Object(map) => Ok(map),
+        _ => Err(format!("{path}: expected JSON object string")),
+    }
 }
 
 fn read_data(v: &Value, path: &str, depth: usize) -> Result<Lua> {
@@ -340,6 +351,10 @@ fn fields(mut msg: Msg, value: &Value, shape: &'static Value, path: &str, issues
 
 fn read(v: &Value, shape: &'static Value, path: &str, issues: &mut Vec<String>) -> Result<Lua> {
     if let Some(name) = shape["$ref"].as_str().and_then(|s| s.strip_prefix("#/$defs/")) {
+        if name == "data" {
+            let map = parse_widget_data(v, path)?;
+            return read_data(&Value::Object(map), path, 0);
+        }
         let def = shape_for(v, name, path)?;
         if name == "section" && v["kind"] == "compare" && !v["current"].is_null()
             && v["current"].as_array().map(Vec::len) != v["items"].as_array().map(Vec::len) {
@@ -376,12 +391,6 @@ fn read(v: &Value, shape: &'static Value, path: &str, issues: &mut Vec<String>) 
         "boolean" => v.as_bool().map(Lua::Bool),
         "integer" => v.as_i64().map(|x| Lua::Int(x.into())),
         "number" => v.as_f64().map(Lua::Float),
-        "object" if shape.get("properties").is_none() => {
-            if !v.is_object() {
-                return Err(format!("{path}: expected object"));
-            }
-            Some(read_data(v, path, 0)?)
-        }
         "object" => Some(Lua::Msg(fields(Msg::table(), v, shape, path, issues)?)),
         "array" => {
             let arr = v.as_array().ok_or_else(|| format!("{path}: expected a list"))?;
@@ -627,13 +636,13 @@ fn v2_sections_facts_plan_list_and_views_round_trip_on_wire() {
                         {"id":"r1","label":"Ore","cells":["Thorium Ore","14g",""],"tone":"good","to":"item:10620"},
                         {"id":"r2","cells":["Arcane Crystal","48g","Thin"],"tone":"gold","page":{"to":"item:12363"}}
                     ]},
-                    {"kind":"widget","id":"spark","label":"Ticker","name":"ah_ticker_2","data":{
+                    {"kind":"widget","id":"spark","label":"Ticker","name":"ah_ticker_2","data":json!({
                         "active": true,
                         "count": 12,
                         "ratio": 0.75,
                         "tags": ["ore", "bar"],
                         "nested": {"min_c": 100, "end": 200}
-                    },"fallback":"Ticker unavailable"},
+                    }).to_string(),"fallback":"Ticker unavailable"},
                     {"kind":"facts","id":"f1","rows":[
                         {"kind":"thing","id":"t1","to":"npc:9019"},
                         {"kind":"text","id":"ft1","label":"Status","value":"Ready","tone":"good"},
@@ -658,7 +667,12 @@ fn v2_sections_facts_plan_list_and_views_round_trip_on_wire() {
     });
     let bytes = draft(&page).unwrap();
     let decoded = decode_wire(&bytes).unwrap();
-    assert_eq!(decoded, page);
+    let mut expected = page.clone();
+    expected["views"][0]["sections"][3]["data"] = json!({
+        "active": true, "count": 12, "ratio": 0.75,
+        "tags": ["ore", "bar"], "nested": {"min_c": 100, "end": 200}
+    });
+    assert_eq!(decoded, expected);
 
     // Mail.lua path must quote Lua keywords like `end` inside widget.data
     let lua = inbox(&page, "panel").lua();
@@ -674,13 +688,15 @@ fn v2_validation_rejects_invalid_widget_data_ratios_and_ambiguous_entries() {
         json!({"sections":[{"kind":"widget","name":"1bad"}]}),
         json!({"sections":[{"kind":"widget","name":"a-b"}]}),
         json!({"sections":[{"kind":"widget","name":" "}]}),
-        // widget data keys must match ^[a-z][a-z0-9_]*$
-        json!({"sections":[{"kind":"widget","name":"ok","data":{"BadKey":1}}]}),
-        json!({"sections":[{"kind":"widget","name":"ok","data":{"a-b":1}}]}),
-        json!({"sections":[{"kind":"widget","name":"ok","data":{"nested":{"1x":true}}}]}),
-        // widget data forbids nulls
-        json!({"sections":[{"kind":"widget","name":"ok","data":{"a":null}}]}),
-        json!({"sections":[{"kind":"widget","name":"ok","data":{"a":[1,null]}}]}),
+        // widget data must be a JSON object string whose keys match ^[a-z][a-z0-9_]*$ and contain no nulls
+        json!({"sections":[{"kind":"widget","name":"ok","data":{"a":1}}]}),
+        json!({"sections":[{"kind":"widget","name":"ok","data":"not json"}]}),
+        json!({"sections":[{"kind":"widget","name":"ok","data":"[1,2]"}]}),
+        json!({"sections":[{"kind":"widget","name":"ok","data":r#"{"BadKey":1}"#}]}),
+        json!({"sections":[{"kind":"widget","name":"ok","data":r#"{"a-b":1}"#}]}),
+        json!({"sections":[{"kind":"widget","name":"ok","data":r#"{"nested":{"1x":true}}"#}]}),
+        json!({"sections":[{"kind":"widget","name":"ok","data":r#"{"a":null}"#}]}),
+        json!({"sections":[{"kind":"widget","name":"ok","data":r#"{"a":[1,null]}"#}]}),
         // text blank body or invalid tone
         json!({"sections":[{"kind":"text","body":"   "}]}),
         json!({"sections":[{"kind":"text","body":"Hi","tone":"loud"}]}),
@@ -711,11 +727,11 @@ fn v2_validation_rejects_invalid_widget_data_ratios_and_ambiguous_entries() {
     // Depth limit on widget.data: 16 nested levels ok, 17 rejected
     let mut ok_data = json!(1);
     for _ in 0..16 { ok_data = json!({"a": ok_data}); }
-    assert!(draft(&json!({"sections":[{"kind":"widget","name":"ok","data":ok_data}]})).is_ok());
+    assert!(draft(&json!({"sections":[{"kind":"widget","name":"ok","data":ok_data.to_string()}]})).is_ok());
 
     let mut deep_data = json!(1);
     for _ in 0..17 { deep_data = json!({"a": deep_data}); }
-    let err = draft(&json!({"sections":[{"kind":"widget","name":"ok","data":deep_data}]})).unwrap_err();
+    let err = draft(&json!({"sections":[{"kind":"widget","name":"ok","data":deep_data.to_string()}]})).unwrap_err();
     assert!(err.to_string().contains("16"), "{err}");
 }
 
@@ -890,7 +906,7 @@ fn astra_weight_on_all_15_section_kinds_and_button_schema_cleanup() {
         json!({"kind":"text","id":"s_text","body":"Open prose."}),
         json!({"kind":"summary","id":"s_sum","items":[{"label":"Tests","value":"48 / 48","tone":"good"}]}),
         json!({"kind":"table","id":"s_tbl","columns":[{"title":"Item"}],"rows":[{"cells":["Runecloth"]}]}),
-        json!({"kind":"widget","id":"s_wid","name":"ticker_2","data":{"ok":true}}),
+        json!({"kind":"widget","id":"s_wid","name":"ticker_2","data":r#"{"ok":true}"#}),
     ];
     assert_eq!(samples.len(), 15);
     for w in ["lead", "aside"] {
@@ -901,7 +917,9 @@ fn astra_weight_on_all_15_section_kinds_and_button_schema_cleanup() {
         }).collect();
         let page = json!({"title":"Astra","sections":weighted});
         let bytes = draft(&page).unwrap();
-        assert_eq!(decode_wire(&bytes).unwrap(), page);
+        let mut expected = page.clone();
+        expected["sections"][14]["data"] = json!({"ok":true});
+        assert_eq!(decode_wire(&bytes).unwrap(), expected);
         let msg = inbox(&page, "panel");
         assert!(!msg.has("issues"), "{}", msg.lua());
         let lua = msg.lua();

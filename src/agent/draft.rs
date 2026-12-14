@@ -410,26 +410,29 @@ fn apply_patch_op(page: &mut Value, mut op_val: Value, ctx: &str) -> io::Result<
                 Some(Value::Bool(b)) => *b,
                 Some(_) => return Err(io::Error::other(format!("{ctx}: merge must be boolean"))),
             };
-            let Value::Object(new_data) = obj.remove("data").unwrap_or(Value::Null) else {
-                return Err(io::Error::other(format!("{ctx}: missing data object")));
-            };
+            let new_data = panel::parse_widget_data(&obj.remove("data").unwrap_or(Value::Null), ctx)
+                .map_err(io::Error::other)?;
             let sections = target_sections(page, view_id.as_deref(), false, ctx)?;
             let pos = find_by_id(sections, &id)
                 .ok_or_else(|| io::Error::other(format!("{ctx}: section {id:?} not found")))?;
             if sections[pos].get("kind").and_then(Value::as_str) != Some("widget") {
                 return Err(io::Error::other(format!("{ctx}: section {id:?} is not a widget")));
             }
-            if merge {
-                if let Some(existing) = sections[pos].get_mut("data").and_then(Value::as_object_mut) {
-                    for (k, v) in new_data {
-                        existing.insert(k, v);
-                    }
-                } else {
-                    sections[pos]["data"] = Value::Object(new_data);
+            let merged = if merge {
+                let mut existing = match sections[pos].get("data").filter(|v| !v.is_null()) {
+                    Some(v) => panel::parse_widget_data(v, ctx).map_err(io::Error::other)?,
+                    None => Map::new(),
+                };
+                for (k, v) in new_data {
+                    existing.insert(k, v);
                 }
+                existing
             } else {
-                sections[pos]["data"] = Value::Object(new_data);
-            }
+                new_data
+            };
+            sections[pos]["data"] = Value::String(
+                serde_json::to_string(&Value::Object(merged)).map_err(io::Error::other)?,
+            );
         }
         other => return Err(io::Error::other(format!("{ctx}: unknown op {other:?}"))),
     }
@@ -685,7 +688,7 @@ fn panel_store_patch_supports_all_keyed_ops_and_rejects_invalid_mutations() {
         json!({"op":"upsert_section","section":{"kind":"actions","id":"act","buttons":[
             {"id":"b1","label":"Go","to":"item:10620"}
         ]}}),
-        json!({"op":"upsert_section","section":{"kind":"widget","id":"w1","name":"ah_ticker","data":{"count":1,"stale":false}}}),
+        json!({"op":"upsert_section","section":{"kind":"widget","id":"w1","name":"ah_ticker","data":r#"{"count":1,"stale":false}"#}}),
     ]).unwrap();
 
     // upsert_section before/after + in-place update + all 6 section kinds for upsert_item / remove_item + widget_data merge/replace
@@ -707,7 +710,7 @@ fn panel_store_patch_supports_all_keyed_ops_and_rejects_invalid_mutations() {
         json!({"op":"upsert_item","section_id":"tbl","item":{"id":"r2","cells":["Beta"]}}),
         json!({"op":"upsert_item","section_id":"act","item":{"id":"b2","label":"Ping","macro":"/wave"}}),
         // widget_data shallow merge preserves `stale` and updates `count`
-        json!({"op":"widget_data","id":"w1","merge":true,"data":{"count":5,"rate":1.5}}),
+        json!({"op":"widget_data","id":"w1","merge":true,"data":r#"{"count":5,"rate":1.5}"#}),
     ]).unwrap();
 
     let (_, page) = store.latest().unwrap();
@@ -724,32 +727,37 @@ fn panel_store_patch_supports_all_keyed_ops_and_rejects_invalid_mutations() {
     assert_eq!(sections.iter().find(|s| s["id"] == "sum").unwrap()["items"][0]["value"], "620g");
     assert_eq!(sections.iter().find(|s| s["id"] == "tbl").unwrap()["rows"].as_array().unwrap().len(), 2);
     assert_eq!(sections.iter().find(|s| s["id"] == "act").unwrap()["buttons"].as_array().unwrap().len(), 2);
-    assert_eq!(sections.iter().find(|s| s["id"] == "w1").unwrap()["data"], json!({"count":5,"stale":false,"rate":1.5}));
+    let w1_data: Value = serde_json::from_str(
+        sections.iter().find(|s| s["id"] == "w1").unwrap()["data"].as_str().unwrap()
+    ).unwrap();
+    assert_eq!(w1_data, json!({"count":5,"stale":false,"rate":1.5}));
 
     // widget_data replace drops old keys
     store.patch(Map::new(), vec![
-        json!({"op":"widget_data","id":"w1","data":{"only":42}}),
+        json!({"op":"widget_data","id":"w1","data":r#"{"only":42}"#}),
     ]).unwrap();
     let (_, page) = store.latest().unwrap();
     assert_eq!(
         page["sections"].as_array().unwrap().iter().find(|s| s["id"] == "w1").unwrap()["data"],
-        json!({"only":42})
+        json!(r#"{"only":42}"#)
     );
-    // Wire round-trip check
+    // Wire round-trip check (widget.data decodes as a table on the wire)
     let encoded = panel::draft(&page).unwrap();
-    assert_eq!(panel::decode_wire(&encoded).unwrap(), page);
+    let mut expected = page.clone();
+    expected["sections"].as_array_mut().unwrap().iter_mut().find(|s| s["id"] == "w1").unwrap()["data"] = json!({"only":42});
+    assert_eq!(panel::decode_wire(&encoded).unwrap(), expected);
 
     // Multi-view panel: upsert_view, remove_view, and view_id-targeted section/item/widget ops
     store.replace(Some(json!({
         "title": "Views",
         "views": [
-            {"id":"v1","label":"One","sections":[{"kind":"widget","id":"vw","name":"ticker","data":{"n":1}}]},
+            {"id":"v1","label":"One","sections":[{"kind":"widget","id":"vw","name":"ticker","data":r#"{"n":1}"#}]},
             {"id":"v2","label":"Two","to":"item:10620"}
         ]
     }))).unwrap();
     store.patch(Map::new(), vec![
         json!({"op":"upsert_section","view_id":"v1","section":{"kind":"text","id":"vt","body":"Inside v1"}}),
-        json!({"op":"widget_data","view_id":"v1","id":"vw","merge":true,"data":{"extra":"ok"}}),
+        json!({"op":"widget_data","view_id":"v1","id":"vw","merge":true,"data":r#"{"extra":"ok"}"#}),
         json!({"op":"upsert_view","view":{"id":"v3","label":"Three","lead":"Added","to":"item:12363"}}),
         json!({"op":"remove_view","id":"v2"}),
     ]).unwrap();
@@ -757,10 +765,13 @@ fn panel_store_patch_supports_all_keyed_ops_and_rejects_invalid_mutations() {
     let views = vpage["views"].as_array().unwrap();
     assert_eq!(views.len(), 2);
     assert_eq!(views[0]["id"], "v1");
-    assert_eq!(views[0]["sections"][0]["data"], json!({"n":1,"extra":"ok"}));
+    let vw_data: Value = serde_json::from_str(views[0]["sections"][0]["data"].as_str().unwrap()).unwrap();
+    assert_eq!(vw_data, json!({"n":1,"extra":"ok"}));
     assert_eq!(views[0]["sections"][1]["id"], "vt");
     assert_eq!(views[1]["id"], "v3");
-    assert_eq!(panel::decode_wire(&panel::draft(&vpage).unwrap()).unwrap(), vpage);
+    let mut vexpected = vpage.clone();
+    vexpected["views"][0]["sections"][0]["data"] = json!({"n":1,"extra":"ok"});
+    assert_eq!(panel::decode_wire(&panel::draft(&vpage).unwrap()).unwrap(), vexpected);
 
     // Error cases leave the stored snapshot unchanged
     let rev_before = store.revision();
@@ -769,8 +780,8 @@ fn panel_store_patch_supports_all_keyed_ops_and_rejects_invalid_mutations() {
         vec![json!({"op":"upsert_section","view_id":"v1","section":{"kind":"text","body":"No id"}})],
         vec![json!({"op":"remove_section","view_id":"v1"})],
         vec![json!({"op":"upsert_item","view_id":"v1","section_id":"vt","item":{"id":"x"}})],
-        vec![json!({"op":"widget_data","view_id":"v1","id":"vt","data":{"a":1}})],
-        vec![json!({"op":"widget_data","view_id":"v1","id":"vw","data":{"BadKey":1}})],
+        vec![json!({"op":"widget_data","view_id":"v1","id":"vt","data":r#"{"a":1}"#})],
+        vec![json!({"op":"widget_data","view_id":"v1","id":"vw","data":r#"{"BadKey":1}"#})],
         vec![json!({"op":"upsert_view","view":{"label":"No id","to":"item:1"}})],
         vec![json!({"op":"remove_view","id":"v1"}), json!({"op":"remove_view","id":"v3"})],
     ] {
@@ -844,13 +855,13 @@ fn panel_store_patch_preserves_and_updates_section_weights_and_rejects_text_styl
             {"id":"m1","label":"Started","time":"19:00","state":"done"}
         ]}}),
         json!({"op":"upsert_section","section":{"kind":"text","id":"verdict","weight":"lead","body":"Ready to ship."}}),
-        json!({"op":"upsert_section","section":{"kind":"widget","id":"spark","weight":"aside","name":"ah_ticker","data":{"n":1}}}),
+        json!({"op":"upsert_section","section":{"kind":"widget","id":"spark","weight":"aside","name":"ah_ticker","data":r#"{"n":1}"#}}),
     ]).unwrap();
 
     // Patching an item or widget_data keeps the owning section's weight; upserting a section updates weight and order.
     store.patch(Map::new(), vec![
         json!({"op":"upsert_item","section_id":"tests","item":{"id":"t1","label":"Tests","value":"49 / 49","tone":"good"}}),
-        json!({"op":"widget_data","id":"spark","merge":true,"data":{"n":2}}),
+        json!({"op":"widget_data","id":"spark","merge":true,"data":r#"{"n":2}"#}),
         json!({"op":"upsert_section","before":"tests","section":{"kind":"text","id":"divider","body":"Splits the lead run"}}),
         json!({"op":"upsert_section","section":{"kind":"text","id":"verdict","body":"Demoted to open flow"}}),
     ]).unwrap();
@@ -870,7 +881,9 @@ fn panel_store_patch_preserves_and_updates_section_weights_and_rejects_text_styl
     assert!(sections[5].get("weight").is_none());
     assert_eq!(sections[6]["id"], "spark");
     assert_eq!(sections[6]["weight"], "aside");
-    assert_eq!(panel::decode_wire(&panel::draft(&page).unwrap()).unwrap(), page);
+    let mut expected = page.clone();
+    expected["sections"][6]["data"] = json!({"n": 2});
+    assert_eq!(panel::decode_wire(&panel::draft(&page).unwrap()).unwrap(), expected);
 
     // Invalid weight or removed text.style fails cleanly without advancing revision.
     let rev = store.revision();
