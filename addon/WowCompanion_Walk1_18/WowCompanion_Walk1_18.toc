@@ -3,7 +3,7 @@
 ## Notes: A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
 ## Group: WowCompanion
 ## LoadOnDemand: 1
-## Dependencies: WowCompanion, WowCompanion_Travel
+## Dependencies: WowCompanion_Walk1
 ## Author: WoW Companion
 
 Tiles.lua
