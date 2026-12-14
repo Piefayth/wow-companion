@@ -331,6 +331,9 @@ end
 -- strictly forward across stage handoffs. On completion during a settling draw
 -- (`drawn == true`), calls `progress:End(onEnded)` for the same owner, or hides
 -- immediately if the player navigated away.
+-- Defer showing the bar on unmeasured waits shorter than ONSET so warm 1-2 frame
+-- page transitions never flash a bar + fade-out.
+local WAIT_ONSET = 0.15
 function WC.PageWait(progress, onEnded)
 	local wait = {}
 	local waitKey, ended
@@ -339,13 +342,13 @@ function WC.PageWait(progress, onEnded)
 			local w = self.current
 			if drawn and w then
 				self.current, waitKey = nil, nil
-				if w.place == owner then
+				if w.shown and w.place == owner then
 					ended = owner
 					progress:End(function()
 						ended = nil
 						if onEnded then onEnded() end
 					end)
-				else
+				elseif w.shown then
 					progress:Hide()
 				end
 			elseif drawn and ended and ended ~= owner then
@@ -355,9 +358,11 @@ function WC.PageWait(progress, onEnded)
 			return false
 		end
 		stage, stages = stage or 1, stages or 1
+		local now = GetTime and GetTime() or 0
 		local w = self.current
 		if not (w and w.place == owner) then
-			w = { place = owner, from = stage, f = 0 }
+			if ended or (w and w.shown) then progress:Hide() end
+			w = { place = owner, from = stage, f = 0, at = now, shown = false }
 			self.current, ended, waitKey = w, nil, nil
 		end
 		local measured = total ~= nil and total > 0
@@ -369,6 +374,10 @@ function WC.PageWait(progress, onEnded)
 		else
 			w.words = words or ("%d%%"):format(math.floor(100 * w.f))
 		end
+		if not w.shown and not measured and (now - w.at) < WAIT_ONSET then
+			return true
+		end
+		w.shown = true
 		local key = w.f .. " " .. w.words
 		if key ~= waitKey then
 			waitKey = key
@@ -382,7 +391,7 @@ function WC.PageWait(progress, onEnded)
 		progress:Hide()
 	end
 	function wait:Active() return self.current ~= nil end
-	function wait:Shown() return self.current ~= nil or progress:IsShown() end
+	function wait:Shown() return (self.current ~= nil and self.current.shown == true) or progress:IsShown() end
 	return wait
 end
 

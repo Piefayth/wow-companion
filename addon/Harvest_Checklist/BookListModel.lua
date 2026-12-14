@@ -422,6 +422,21 @@ function List.nearestAll(entries)
 	for _,p in ipairs(FX.PICKS) do
 		by[p.key] = {here=0,all=0,unchecked=0}
 	end
+	local function note(r, slot, e, d, available)
+		local was = r[slot]
+		if d and (not was or d < was.dist or d == was.dist and Fmt.keyOf(e) < Fmt.keyOf(was.e)) then
+			r[slot] = { e = e, dist = d, placed = available, map = pmap }
+		end
+	end
+	local function anchorDist(available, e, key, allowRef)
+		if not available or (available.reference and not allowRef) then return nil end
+		for _, anchor in ipairs(Store.anchors(available, pmap, e, key)) do
+			if anchor.kind == "spot" and (not anchor.surfaces or next(anchor.surfaces))
+				or allowRef and anchor.kind == "reference" then
+				return anchor.yards
+			end
+		end
+	end
 	local function tally(e, membership)
 		local here = pmap and e.maps[pmap]
 		local placed, solved, finding
@@ -436,28 +451,48 @@ function List.nearestAll(entries)
 					placed, finding = Store.placeOf(e,pmap)
 				end
 				local available = Store.forService(e,pmap,placed,key)
-				local d
-				if available and not available.reference then
-					for _,anchor in ipairs(Store.anchors(available,pmap,e,key)) do
-						if anchor.kind=="spot" and (not anchor.surfaces or next(anchor.surfaces)) then
-							d = anchor.yards
-							break
-						end
-					end
-				end
+				local d = anchorDist(available, e, key, false)
 				-- an answer here whose place is still being found: the nearest not known yet
 				if finding then r.finding = true end
-				local slot = a == "yes" and "best" or "near"
-				local was = r[slot]
-				if d and (not was or d < was.dist or d == was.dist and Fmt.keyOf(e) < Fmt.keyOf(was.e)) then
-					r[slot] = { e = e, dist = d, placed = available, map = pmap }
-				end
+				note(r, a == "yes" and "best" or "near", e, d, available)
 			end
 		end
 	end
 	for _, e in ipairs(entries or FX.byMap[pmap] or {}) do
 		local membership = FX.answersOf(e)
 		if next(membership) and not Fmt.otherSide(Fmt.npcSide(e)) then tally(e,membership) end
+	end
+	-- Baseline reference services fill any unverified nearest slot on the current map
+	-- so NPCs like unvisited innkeepers show honestly as "? <yd>" instead of "--".
+	if entries == nil and pmap then
+		local ref = C.Claims.Generation().reference
+		local onMap = ref and ref.byMap and ref.byMap[pmap]
+		if onMap then
+			C.Claims.Postings(onMap, function(kind, id)
+				if kind ~= "npc" then return end
+				local b = C.Claims.BaselineNpc(id)
+				if not (b and b.npcFlags and b.npcFlags ~= 0 and b.points[pmap]) then return end
+				local e = Store.entry("npc", id)
+				if not e or Fmt.otherSide(Fmt.npcSide(e)) then return end
+				local hints = FX.serviceHints(e, b)
+				if not next(hints) then return end
+				local placed = e.maps[pmap] and Store.placeOf(e, pmap) or nil
+				local refPlaced = Store.reference(pmap, b.points[pmap])
+				if not (placed or refPlaced) then return end
+				for key in pairs(hints) do
+					local r = by[key]
+					if r then
+						local available = placed and Store.forService(e, pmap, placed, key) or nil
+						local d = anchorDist(available, e, key, true)
+						if not d and refPlaced then
+							available = refPlaced
+							d = anchorDist(available, e, key, true)
+						end
+						note(r, "near", e, d, available)
+					end
+				end
+			end)
+		end
 	end
 	return by
 end
@@ -616,7 +651,7 @@ function List.homeItems(ent, loading, prevItems)
 		return result
 	end
 	local known = not loading and pmap and Store.mapsReady()
-	local by = List.nearestAll(known and FX.byMap[pmap] or {})
+	local by = known and List.nearestAll() or List.nearestAll({})
 	local nHere, nearest, nd, finding = 0, nil, nil, false
 	local _, px, py = player()
 	local todo = 0

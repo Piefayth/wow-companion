@@ -195,6 +195,58 @@ def scenario_compendium_interactive(screenshot: Optional[Path] = None) -> Dict[s
     pad_after = not bool(sim.lua.eval("WC.Mouse()"))
     sim.tick(0.05, frames=3)
 
+    # 3. Baseline fallback on Home Nearest grid: standing next to Calandrath in Cenarion Hold (Silithus 1451)
+    #    must show Innkeeper as "? <yd>" (npc:15174) rather than dimming it to "--".
+    sim.move_to(1451, 0.518, 0.391, zone="Silithus", subzone="Cenarion Hold")
+    sim.lua.execute('local P = HarvestChecklist.BookPlaces; WC.Companion.Open("compendium", P.home())', name="@sc2_silithus.lua")
+    sim.tick(0.05, frames=8)
+    calandrath_ok = bool(sim.lua.eval(r"""
+        (function()
+            local by = HarvestChecklist.BookListModel.nearestAll()
+            local inn = by and by.inn and (by.inn.best or by.inn.near)
+            if not (inn and inn.e and inn.e.npc == 15174 and inn.dist and inn.dist < 50) then return false end
+            local C = HarvestChecklist
+            local UI = C.BookUI
+            if not UI then
+                for _, v in pairs(C) do if type(v) == "table" and v.header and v.model then UI = v; break end end
+            end
+            for _, it in ipairs(UI and UI.model and UI.model.items or {}) do
+                if it.key == "pick:inn" then
+                    return not it.quiet and it.e and it.e.npc == 15174 and it.right ~= "--" and it.right:find("yd") ~= nil
+                end
+            end
+            return false
+        end)()
+    """))
+
+    # 4. Warm navigation under restored checkpoint: fast hops must not flash the header progress bar.
+    sim.lua.execute(r"""
+        local C = HarvestChecklist
+        C.journal.tx = C.journal.tx or {}
+        C.journal.tx.restored = true
+    """, name="@sc2_restored.lua")
+    warm_bar_flashes = 0
+    for wlabel, wcode in [
+        ("warm_npc", 'WC.Companion.Open("thing", "npc:3310")'),
+        ("warm_quest", 'WC.Companion.Open("thing", "quest:8318")'),
+        ("warm_home", 'local P = HarvestChecklist.BookPlaces; WC.Companion.Open("compendium", P.home())'),
+    ]:
+        sim.lua.execute(wcode, name=f"@sc2_{wlabel}.lua")
+        for _ in range(8):
+            shown = bool(sim.lua.eval(r"""
+                (function()
+                    for _, v in pairs(HarvestChecklist) do
+                        if type(v) == "table" and v.header and v.header.progress then
+                            return v.header.progress:IsShown() == true
+                        end
+                    end
+                    return false
+                end)()
+            """))
+            if shown:
+                warm_bar_flashes += 1
+            sim.tick(0.016, frames=1)
+
     draw_frames = sim.security.stop_draw_tracking()
     audit = sim.audit_layout()
 
@@ -202,12 +254,16 @@ def scenario_compendium_interactive(screenshot: Optional[Path] = None) -> Dict[s
         "visited": visited,
         "mouse_toggle_ok": mouse_after,
         "controller_toggle_ok": pad_after,
+        "calandrath_inn_ok": calandrath_ok,
+        "warm_bar_flashes": warm_bar_flashes,
         "layout_overlaps": len(audit.get("overlaps", [])),
         "layout_overflows": len(audit.get("overflows", [])),
         "assertions_ok": (
             len(visited) == 6
             and mouse_after
             and pad_after
+            and calandrath_ok
+            and warm_bar_flashes == 0
             and len(audit.get("overlaps", [])) == 0
             and len(audit.get("overflows", [])) == 0
         ),
