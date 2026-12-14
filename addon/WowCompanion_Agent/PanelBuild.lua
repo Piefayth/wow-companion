@@ -46,24 +46,12 @@ local function resolvePlace(p)
 		point.name = p.name or spotLabel(p)
 		return point
 	end
-	local targetKind, targetId = nil, nil
-	if p.to and WC.Pages and WC.Pages.Parse then
-		local parsed = WC.Pages.Parse(p.to)
-		if parsed and parsed.domain == "compendium" and parsed.kind == "thing" then
-			targetKind, targetId = parsed.sub, tonumber(parsed.arg)
-		end
-	elseif p.npc then
-		targetKind, targetId = "npc", tonumber(p.npc)
-	elseif p.object then
-		targetKind, targetId = "object", tonumber(p.object)
-	end
-	if targetKind and targetId then
-		local comp = cap("compendium")
-		local info = comp and comp.thing and comp.thing(targetKind,targetId)
-		local choices = info
-		if info and targetKind=="quest" then choices = info.inLog and info.ends or info.starts end
-		local sp = choices and choices.spots and choices.spots[1]
-		if sp then sp.name=p.name or sp.name or info.name; return sp end
+	local addr = p.to or (p.npc and "npc:"..p.npc) or (p.object and "object:"..p.object)
+	local row = addr and WC.Pages.Row(addr,"place:",p)
+	if row and row.spot then
+		local spot = shallow(row.spot)
+		spot.name = p.name or spot.name or row.name
+		return spot
 	end
 	return nil
 end
@@ -77,15 +65,9 @@ function PB.Pin(spot, label)
 	end }
 end
 
--- A canonical Companion address as a Style.List row: the row its own tab draws (WC.Pages.Row: an errand
--- is the Errands tab's row, its name and state its own, never the agent's label), else a door enriched
--- with live game/Compendium/Market data.
 local function addressDoor(addr, label, detail, keyPrefix)
-	local own = WC.Pages.Row(addr, keyPrefix or "link:")
-	if own then return own end
-	local parsed = WC.Pages and WC.Pages.Parse and WC.Pages.Parse(addr)
-	local name, right, icon, atlas, spot, rightSample = label, nil, nil, false, nil, nil
-	local comp = cap("compendium")
+	local parsed = WC.Pages.Parse(addr)
+	local name, right, icon, atlas = label, nil, nil, false
 	local mk = cap("market")
 	local er = cap("errands")
 
@@ -104,64 +86,14 @@ local function addressDoor(addr, label, detail, keyPrefix)
 				right = "Empty"
 			end
 		end
-		if parsed and parsed.domain == "compendium" and parsed.kind == "thing" then
-			local num = parsed.itemID or tonumber(parsed.arg)
-			if parsed.sub == "item" and num then
-				local linkName
-				if parsed.link and C_Item and C_Item.GetItemInfo then
-					local ok, n = pcall(C_Item.GetItemInfo, parsed.link)
-					if ok and type(n) == "string" and not (issecretvalue and issecretvalue(n)) then linkName = n end
-				end
-				name = name or linkName or WC.ItemName(num) or ("Item " .. num)
-				icon = WC.ItemIcon(num)
-				local m = mk and mk.item and mk.item(num)
-				local held = WC.LiveValue and WC.LiveValue.Held and WC.LiveValue.Held(num)
-				local bags = held and held.bags
-				right = m and m.floor and S.Money(m.floor) or (bags and bags > 0 and S.Count(bags) or "")
-			elseif (parsed.sub == "npc" or parsed.sub == "object") and num then
-				local info = comp and comp.thing and comp.thing(parsed.sub, num)
-				name = name or (info and info.name) or (parsed.sub .. " " .. num)
-				atlas, icon = true, (info and info.atlas) or (parsed.sub == "object" and "vignetteloot" or "vignettekill")
-				spot = info and info.spots and info.spots[1]
-				local yd = spot and (spot.yards or WC.YardsTo(spot.map, spot.x, spot.y))
-				right = yd and S.Yards(yd) or ""
-				rightSample = S.YARD_SAMPLE
-				detail = detail or (info and info.where) or (spot and spotLabel(spot))
-			elseif parsed.sub == "encounter" and num then
-				local info = comp and comp.thing and comp.thing("encounter", num)
-				name = name or (info and info.name) or ("Encounter " .. num)
-				atlas, icon = true, "vignettekill"
-				right = info and info.kills and info.kills > 0 and (S.Count(info.kills) .. " kills") or ""
-				detail = detail or (info and info.place) or nil
-			elseif parsed.sub == "instance" and num then
-				local info = comp and comp.thing and comp.thing("instance", num)
-				name = name or (info and info.name) or ("Instance " .. num)
-				atlas, icon = true, "poi-town"
-			elseif parsed.sub == "faction" and num then
-				local info = comp and comp.thing and comp.thing("faction", num)
-				name = name or (info and info.name) or ("Faction " .. num)
-				atlas, icon = true, "poi-town"
-			elseif parsed.sub == "quest" and num then
-				local lv = WC.LiveValue.Read({ kind = "quest", id = num, label = name })
-				name, right, atlas, icon = lv.label, lv.value, true, lv.mark or S.QUEST.offered
-				local info = comp and comp.thing and comp.thing("quest", num)
-				local choices = info and (info.inLog and info.ends or info.starts)
-				spot = choices and choices.spots[1]
-			elseif parsed.sub == "recipe" and num then
-				name = name or (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(num)) or ("Recipe " .. num)
-				icon = C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(num)
-				local known = (IsSpellKnown and IsSpellKnown(num)) or (C_SpellBook and C_SpellBook.IsSpellKnown and C_SpellBook.IsSpellKnown(num))
-				right = known and "Known" or ""
+		local row = WC.Pages.Row(addr,keyPrefix or "link:")
+		if row then
+			if parsed.domain=="compendium" then
+				row.name,row.detail = label or row.name,detail or row.detail
 			end
-		elseif parsed.domain == "compendium" and parsed.kind == "zone" and tonumber(parsed.arg) then
-			local z = comp and comp.zone and comp.zone(parsed.arg)
-			name = name or (z and z.name) or (C_Map and C_Map.GetMapInfo and (C_Map.GetMapInfo(parsed.arg) or {}).name) or ("Zone " .. parsed.arg)
-			right = z and z.walked and ("%d%%"):format(math.floor(z.walked * 100 + 0.5)) or ""
-			atlas, icon = true, "poi-town"
-		elseif parsed.domain == "compendium" then
-			name = name or parsed.raw
-			atlas, icon = true, "poi-town"
-		elseif parsed.domain == "chart" then
+			return row
+		end
+		if parsed.domain == "chart" then
 			name = name or ((WC.ItemName(parsed.arg) or ("Item " .. parsed.arg)) .. " Prices")
 			icon = WC.ItemIcon(parsed.arg)
 			local m = mk and mk.item and mk.item(parsed.arg, parsed.sub)
@@ -198,13 +130,11 @@ local function addressDoor(addr, label, detail, keyPrefix)
 		key = (keyPrefix or "link:") .. tostring(addr or name or ""),
 		name = name or tostring(addr or ""),
 		detail = detail,
-		right = right, rightSample = rightSample,
+		right = right,
 		icon = icon,
 		atlas = atlas,
 		dest = WC.Row.To(addr),
-		spot = spot,
 	}
-	row.secondary = WC.Aim.Guide("Panel", spot)
 	return row
 end
 
@@ -284,7 +214,7 @@ local function addMap(out, sec)
 			spot = subject.place
 			view.loading = subject.loading or view.loading
 			for _, area in ipairs(subject.areas or {}) do view.areas[#view.areas + 1] = area end
-			if not sec.route then
+			if not sec.route or spot and WC.LiveValue.LocationLabel(spot.locationKind) then
 				for _, pin in ipairs(subject.marks or {}) do
 					pin = shallow(pin)
 					pin.key, pin.label = key, name
@@ -294,19 +224,18 @@ local function addMap(out, sec)
 		elseif spot and not sec.route then
 			view.marks[#view.marks + 1] = { x = spot.x, y = spot.y, atlas = atlas, key = key, label = name }
 		end
-		if sec.route and spot then
+		local numbered = sec.route and spot and not WC.LiveValue.LocationLabel(spot.locationKind)
+		if numbered then
 			view.stops[#view.stops + 1] = { n = i, x = spot.x, y = spot.y, key = key, label = name, chosen = i == 1 }
 		end
-		local yd = spot and WC.YardsTo(mapID, spot.x, spot.y)
-		-- where it is the map shows, and its distance the row's right: the line under its name the
-		-- answer's own words, never its coordinates
+		if spot and spot.locationKind=="area" then view.legend = WC.LiveValue.LocationLabel("area") end
 		local detail = spot and mark.note
 			or (not spot and (subject and subject.loading and subject.loading.words or "No recorded position on this map")) or nil
 		out.items[#out.items + 1] = {
 			kind = mark.to and "door" or "thing", key = key, dest = WC.Row.To(mark.to),
 			label = i == 1 and (sec.label or (sec.route and "ROUTE" or "MARKS")) or nil,
-			name = sec.route and ("%d. %s"):format(i, name) or name, detail = detail,
-			right = yd and S.Yards(yd) or "", rightSample = S.YARD_SAMPLE, icon = atlas, atlas = true,
+			name = numbered and ("%d. %s"):format(i, name) or name, detail = detail,
+			right = WC.LiveValue.Distance(spot) or "", icon = atlas, atlas = true,
 			spot = spot, mapMarkKey = key, secondary = WC.Aim.Guide("Panel", spot),
 		}
 		out.placeSpot = out.placeSpot or spot
@@ -597,20 +526,21 @@ local function addList(out, sec)
 				dest = WC.Row.Place { id = "sub:" .. idx .. ":" .. subTitle, title = subTitle, spec = e.page },
 			}
 		elseif e.map and e.x and e.y then
-			local spot = { map = e.map, x = e.x, y = e.y, name = e.label or spotLabel(e) or "A spot on the map" }
-			local yd = WC.YardsTo(e.map, e.x, e.y)
+			local spot = shallow(e)
+			spot.name = e.label or spotLabel(e) or "A spot on the map"
 			row = {
 				kind = "thing",
 				key = ("list:%d:spot:%d:%.1f:%.1f"):format(idx, e.map, e.x, e.y),
 				name = e.label or spot.name,
 				detail = e.note or spotLabel(spot),
-				right = yd and S.Yards(yd) or "", rightSample = S.YARD_SAMPLE,
+				right = WC.LiveValue.Distance(spot) or "",
 				icon = "Waypoint-MapPin-Untracked", atlas = true,
 				spot = spot,
 				secondary = WC.Aim.Guide("Panel", spot),
 			}
 		end
 		if row then
+			if row.pending then out.waiting = true end
 			if first and sec.label then row.label, first = sec.label:upper(), false end
 			out.items[#out.items + 1] = row
 		end
@@ -619,51 +549,20 @@ local function addList(out, sec)
 end
 
 local function addPlan(out, sec)
-	local steps = sec.steps or {}
-	local comp = cap("compendium")
 	local stages, current, selected, nextSpot = {}
-	for i, st in ipairs(steps) do
-		local done, statusWords, tone, countText, mark, icon = false, nil, "normal"
-		local name = st.label
-		local targetAddr = st.to
-		local p = targetAddr and WC.Pages and WC.Pages.Parse and WC.Pages.Parse(targetAddr)
+	for i, st in ipairs(sec.steps or {}) do
+		local name,targetAddr = st.label,st.to
 		local spot = st.map and st.x and st.y and shallow(st) or nil
 		if spot then spot.name = name end
-		-- a step its address's own tab draws as a row (an errand: the Errands tab's) is that row
 		local macro = not targetAddr and st.macro
-		local own = targetAddr and WC.Pages.Row(targetAddr, "planstep:")
-		if own then
-			name, done, spot = own.name, own.e and own.e.doneAt ~= nil, own.spot or spot
-		elseif p and p.domain == "compendium" and p.kind == "thing" and p.sub == "quest" and tonumber(p.arg) then
-			local qid = tonumber(p.arg)
-			local lv = WC.LiveValue.Read({ kind = "quest", id = qid, label = name })
-			name, done, statusWords, tone, mark = lv.label, lv.done == true, lv.value, lv.tone or "normal", lv.mark
-			if not spot and comp and comp.thing then
-				local quest = comp.thing("quest", qid)
-				local choices = quest and (quest.inLog and quest.ends or quest.starts)
-				spot = choices and choices.spots[1]
-			end
-		elseif p and p.domain == "compendium" and p.kind == "thing" and p.sub == "item" and tonumber(p.arg) then
-			local lv = WC.LiveValue.Read({ kind = "bag_count", id = tonumber(p.arg), need = st.need or 1, label = name })
-			name, done, icon = lv.label, lv.done == true, lv.icon
-			if lv.status == "unavailable" then statusWords, tone = "Inventory unavailable", "dim"
-			else countText, statusWords, tone = lv.value, done and "Done" or "Collect", done and "normal" or "gold" end
-		elseif p and p.domain == "compendium" and p.kind == "thing" and p.sub == "recipe" and tonumber(p.arg) then
-			local sid = tonumber(p.arg)
-			name = name or (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(sid)) or ("Spell " .. sid)
-			done = (IsSpellKnown and IsSpellKnown(sid)) or (C_SpellBook and C_SpellBook.IsSpellKnown and C_SpellBook.IsSpellKnown(sid)) or false
-			statusWords = done and "Done" or "Learn"
-		elseif p and p.domain == "compendium" and p.kind == "thing" and (p.sub == "npc" or p.sub == "object") and tonumber(p.arg) then
-			local view = comp and comp.map and comp.map(p.sub, tonumber(p.arg), st.map, st.service)
-			name = name or (view and view.name) or targetAddr
-			spot = spot or view and view.place
-		end
-
-		name = name or ("Step " .. i)
-		local yd = spot and WC.YardsTo(spot.map, spot.x, spot.y)
+		local own = targetAddr and WC.Pages.Row(targetAddr, "planstep:",st)
+		local done = own and (own.done or own.e and own.e.doneAt~=nil)
+		name = own and own.name or name or targetAddr or ("Step "..i)
+		spot = spot or own and own.spot
+		if own and own.pending then out.waiting = true end
 		if spot and spot.map then
 			if not current or current.map ~= spot.map then
-				current = { map = spot.map, stops = {} }
+				current = { map = spot.map, stops = {}, marks={} }
 				stages[#stages + 1] = current
 			end
 			local chosen = not done and not selected
@@ -671,28 +570,25 @@ local function addPlan(out, sec)
 			local stop = shallow(spot)
 			stop.n, stop.done, stop.chosen = i, done, chosen
 			stop.key, stop.label = "planstep:" .. i, name
-			current.stops[#current.stops + 1] = stop
+			if WC.LiveValue.LocationLabel(spot.locationKind) then
+				current.marks[#current.marks+1] = stop
+			else
+				current.stops[#current.stops+1] = stop
+			end
 		else
 			current = nil
 		end
-		local row = own or {
-			kind = macro and "command" or (targetAddr and "door" or "thing"),
-			key = "planstep:" .. i,
-			name = name, detail = st.note,
-			icon = icon or mark or (done and "common-icon-checkmark" or "talents-node-circle-gray"),
-			atlas = not icon, iconSize = not icon and 14 or nil,
-			tint = not (icon or mark) and (done and S.BRONZE_LIT or { S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.6 }) or nil,
-			state = { words = statusWords or (done and "Done" or st.note or ""), tone = tone, count = countText, away = yd and S.Yards(math.floor(yd + 0.5)) or "" },
-			dest = WC.Row.To(targetAddr),
-			spot = spot, mapMarkKey = spot and ("planstep:" .. i) or nil,
-		}
-		if own then
-			row.key, row.mapMarkKey = "planstep:" .. i, spot and ("planstep:" .. i) or nil
-		else
-			if macro then
-				row.action = { words = name, macro = macro, hold = st.cost and WC.HOLD or nil, cost = st.cost == true }
-			end
-			row.secondary = WC.Aim.Guide("Panel", spot)
+		local row = own or {kind=macro and "command" or (targetAddr and "door" or "thing"),
+			name=name,icon="talents-node-circle-gray",atlas=true,iconSize=14,dest=WC.Row.To(targetAddr)}
+		row.key = "planstep:"..i
+		row.mapMarkKey = spot and row.key or nil
+		if not row.e then
+			row.detail,row.spot = st.note or row.detail,spot
+			row.state = row.state or {words=done and "Done" or st.note or "",tone="normal"}
+			row.state.away = WC.LiveValue.Distance(spot) or ""
+			row.right,row.rightSample = nil,nil
+			row.secondary = WC.Aim.Guide("Panel",spot)
+			if macro then row.action = {words=name,macro=macro,hold=st.cost and WC.HOLD or nil,cost=st.cost==true} end
 		end
 		if i == 1 then row.label = (sec.label or "PLAN"):upper() end
 		out.items[#out.items + 1] = row

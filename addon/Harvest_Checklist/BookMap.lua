@@ -200,13 +200,13 @@ placeMarks = function()
 				-- a mark of ours drawn as the game atlas it names, with its tint (Style.Mark)
 				local atlas, tint = S.Mark(k.atlas)
 				for _, tex in ipairs({ sh, t }) do
-					if k.other == "reference" then tex:SetTexture([[Interface\Minimap\MiniMap-TrackingBorder]])
+					if k.locationKind == "reference" then tex:SetTexture([[Interface\Minimap\MiniMap-TrackingBorder]])
 					elseif atlas and WC.HasAtlas(atlas) then tex:SetAtlas(atlas)
 					elseif k.file then tex:SetTexture(k.file)
 					else tex:SetColorTexture(S.BRONZE_LIT[1], S.BRONZE_LIT[2], S.BRONZE_LIT[3], 0.95) end
 					tex:SetSize(size, size)
 				end
-				t:SetDesaturated(tint ~= nil or k.other == "reference")
+				t:SetDesaturated(tint ~= nil or k.locationKind == "reference")
 				t:SetVertexColor(tint and tint[1] or 1, tint and tint[2] or 1, tint and tint[3] or 1)
 				t:SetAlpha(k.other and 0.5 or 1)
 				sh:SetVertexColor(0, 0, 0)
@@ -788,14 +788,15 @@ function E.follow()
 end
 -- Compare the actual pin stream. Rows and their enclosing lists may be new on every draw.
 local function pin(layers, p, e, atlas, lit, other)
+	local kind = layers.reference and "reference" or "spot"
 	if layers == E then
 		E.pinCount = E.pinCount + 1
 		local old = E.marks[E.pinCount]
-		if old and old.x == p.x and old.y == p.y and old.e == e and old.atlas == atlas and old.lit == lit and old.other == other then return end
+		if old and old.x == p.x and old.y == p.y and old.e == e and old.atlas == atlas and old.lit == lit and old.other == other and old.locationKind == kind then return end
 		E.laid = nil
-		E.marks[E.pinCount] = { x=p.x, y=p.y, e=e, atlas=atlas, lit=lit, other=other }
+		E.marks[E.pinCount] = { x=p.x, y=p.y, e=e, atlas=atlas, lit=lit, other=other, locationKind=kind }
 	else
-		layers.marks[#layers.marks + 1] = { x=p.x, y=p.y, e=e, atlas=atlas, lit=lit, other=other }
+		layers.marks[#layers.marks + 1] = { x=p.x, y=p.y, e=e, atlas=atlas, lit=lit, other=other, locationKind=kind }
 	end
 end
 -- The panel and Book share the same marks and layers.
@@ -808,7 +809,7 @@ function Map.placeLayers(sub, layers, asker, heat)
 	if asker then Store.asking(asker,layers.thing) end
 	if layers.reference then
 		layers.thing = nil
-		for _, p in ipairs(placed.spots) do pin(layers, p, nil, nil, true, "reference") end
+		for _, p in ipairs(placed.spots) do pin(layers, p, nil, nil, true, true) end
 		return
 	end
 	if placed and placed.observations then

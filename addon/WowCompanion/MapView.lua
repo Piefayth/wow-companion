@@ -398,6 +398,7 @@ function MV:Draw(spec, width, maxHeight)
 
 	-- Point marks (pins with soft shadow + Blizzard gold ring on lit pin)
 	local markN, ringed = 0, nil
+	local legends = {}
 	for _, k in ipairs(spec.marks or {}) do
 		if k.x and k.y then
 			markN = markN + 1
@@ -414,9 +415,13 @@ function MV:Draw(spec, width, maxHeight)
 			local size = k.lit and (PIN * 1.3) or dimSize
 			t:SetDrawLayer(k.lit and "OVERLAY" or "ARTWORK", 2)
 			-- a mark of ours drawn as the game atlas it names, with its tint (Style.Mark)
+			local label = WC.LiveValue.LocationLabel(k.locationKind)
+			if label then legends[k.locationKind] = label end
 			local atlas, tint = S.Mark(k.atlas)
 			for _, tex in ipairs({ sh, t }) do
-				if atlas and WC.HasAtlas(atlas) then
+				if k.locationKind=="reference" then tex:SetTexture([[Interface\Minimap\MiniMap-TrackingBorder]])
+				elseif k.locationKind=="area" then tex:SetAtlas("Waypoint-MapPin-Untracked")
+				elseif atlas and WC.HasAtlas(atlas) then
 					tex:SetAtlas(atlas)
 				elseif k.file then
 					tex:SetTexture(k.file)
@@ -425,7 +430,7 @@ function MV:Draw(spec, width, maxHeight)
 				end
 				tex:SetSize(size, size)
 			end
-			t:SetDesaturated(tint ~= nil)
+			t:SetDesaturated(tint ~= nil or label~=nil)
 			t:SetVertexColor(tint and tint[1] or 1, tint and tint[2] or 1, tint and tint[3] or 1)
 			t:SetAlpha(k.other and 0.5 or 1)
 			sh:SetVertexColor(0, 0, 0)
@@ -441,6 +446,18 @@ function MV:Draw(spec, width, maxHeight)
 			placeHit(px, py, size, k)
 		end
 	end
+	local legend = legends.reference
+	local area = legends.area or spec.legend~=legend and spec.legend
+	if area then legend = legend and legend.." · "..area or area end
+	if legend then
+		if not self.legend then
+			self.legend = ov:CreateFontString(nil,"OVERLAY","GameFontNormalSmall")
+			self.legend:SetPoint("BOTTOMLEFT",ov,"BOTTOMLEFT",6,6)
+		end
+		self.legend:SetText(legend)
+		self.legend:Show()
+	elseif self.legend then self.legend:Hide() end
+
 	for i = markN + 1, #self.pins do
 		self.pins[i]:Hide()
 		self.shadows[i]:Hide()

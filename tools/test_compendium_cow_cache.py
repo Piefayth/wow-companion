@@ -50,7 +50,12 @@ end
 function destinations()
     settle()
     local result={}
-    for kind,set in pairs(S.catalogue) do
+    local all={npcs={},objects={}}
+    X.each(function(e)
+        local side=e.npc and all.npcs or all.objects
+        side[e.npc or e.object]=e
+    end,function() end)
+    for kind,set in pairs(all) do
         local entities={}
         result[kind]=entities
         for id,e in pairs(set) do
@@ -504,16 +509,27 @@ def scale(chunks):
         local elapsed=untilDone(C.Ready)
         local first=CPU_MS()-before
         local page=CPU_MS()
+        local beforeReads=count
         C.BookNav:Push(C.BookPlaces.thing("npc:7"))
     """+OPEN+"""
-        assert(#U.items>0 and S.active().place.key=="npc:7" and S.entry("npc",7).personal)
+        assert(count==beforeReads,"click decoded "..(count-beforeReads).." blocks")
+        assert(#U.items>0 and S.active().place.key=="npc:7")
         local interactive=CPU_MS()-page
+        untilDone(function() return not U.model.loading end)
+        assert(S.entry("npc",7).personal)
         local reads=count
         for _,j in pairs(S.jobs) do assert(not j.place or j.entry.npc==7) end
         local p,n=detail(7,7)
         assert(p.moved and RAW==0 and S.solves==0 and not C.LoadLog.read.kept)
         assert(not rawget(X.byMap,77),"opened an unrelated map list")
         assert(first+interactive<=10 and elapsed+n<=6 and reads<30,first+interactive)
+        for _,place in ipairs({P.thing("item:159"),P.list("zone",77,"Remote")}) do
+            local before=count
+            U.push(place)
+            assert(count==before,place.id.." decoded "..(count-before).." blocks during push")
+            untilDone(function() return not U.model.loading end)
+            assert(#U.items>0 and S.active().place.id==place.id and not C.LoadLog.jobError)
+        end
         return elapsed,n,first,interactive,reads,C.LoadLog.read.maxMS,peak,WC.WorkStats.maxJob,WC.WorkStats.maxMS
     """)
     print(f"Scale with both SV parses {load:.3f} ms, frames to ready + detail, ready/page CPU, reads, peak journal slice and tick",metrics)
@@ -536,8 +552,10 @@ def scale(chunks):
     print("Scale suffix bytes, fold and write CPU ms, changed blocks",plus.execute("""
         debugprofilestop=CPU_MS
         C.Read() finish()
-        local r=C.LoadLog.read
-        assert(RAW==1 and r.restored==OLD and r.kept.blocks==5 and r.kept.ended)
+        local r,d=C.LoadLog.read,HarvestChecklistDB
+        -- The new map owns its own sighting page in addition to the root.
+        assert(d.checkpoint.blocks["places.seenAt"]["npc:8:77"])
+        assert(RAW==1 and r.restored==OLD and r.kept.blocks==6 and r.kept.ended)
         assert(#X.byMap[77]==1395 and X.byMap[77][1395].npc==8)
         return #HarvestDB.chunks[OLD+1],r.phases.suffix.ms,r.phases["checkpoint write"].ms,r.kept.blocks
     """))

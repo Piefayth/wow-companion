@@ -5,7 +5,7 @@ local C = HarvestChecklist
 local R, Src = C.Game, C.Sources
 local K = C.Checkpoint or {}
 C.Checkpoint = K
-K.FORMAT = 16
+K.FORMAT = 17
 K.BUDGET = 4 * 1024 * 1024
 
 -- Legacy journals have no proof of identity. Publish nothing from them
@@ -127,11 +127,22 @@ function K.Keys(t)
 		if i<=limit then return added[i] end
 	end
 end
+function K.Has(t,key)
+	local d = getmetatable(t)
+	return rawget(t,key)~=nil or d and d.blocks and (d.blocks[key]~=nil or d.values[key]~=nil)
+end
+-- Yield between reads in scheduled models. Lua 5.1 cannot yield inside __index.
+local readers = setmetatable({},{__mode="k"})
+function K.Slice(pause) readers[coroutine.running()]=pause end
+function K.Pace()
+	local pause=readers[coroutine.running()]
+	if pause then pause() end
+end
 function K.Each(t)
 	local keys = K.Keys(t)
 	return function()
 		local k = keys()
-		if k~=nil then return k,t[k] end
+		if k~=nil then K.Pace(); return k,t[k] end
 	end
 end
 function K.Pin(t,key,delta)
@@ -200,7 +211,7 @@ local function directory(tx,name,blocks,count)
 end
 
 function K.Open(roots,saved,head,reject)
-	local tx = {dirs={},changes=0,bytes=0,roots=roots,reject=reject,cut=saved and saved.cut or 0,
+	local tx = {restored=saved~=nil,dirs={},changes=0,bytes=0,roots=roots,reject=reject,cut=saved and saved.cut or 0,
 		sizes=setmetatable({},{__mode="k"})}
 	local blocks = saved and saved.blocks or {}
 	for scope,root in pairs(roots) do

@@ -88,6 +88,12 @@ end
 caps.nav.aim=function(map,x,y,label,p)
     assert(not drawn and p.map==map and p.x==x and p.y==y)
     drawn=p
+    return "accepted"
+end
+WC.Pages.Row=function(key)
+    local p=WC.Pages.Parse(key)
+    local r=caps.compendium.thing(p.sub,tonumber(p.arg))
+    return {spot=r.spots[1],name=r.name}
 end
 WC.Pages.Parse=function(key)
     return {domain='compendium',kind='thing',sub='npc',arg=key:match('^npc:(%d+)$')}
@@ -170,7 +176,7 @@ local function check(e,map,s,role)
             drawn=nil
             login()
             verify()
-            assert(drawn.locationKind=="spot" and drawn.radius==anchor.r)
+            assert(drawn.locationKind=="spot" and drawn.radius==nil)
         end
     end
     local c,_,top,left,w,h=unpack(maps[map])

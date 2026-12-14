@@ -715,9 +715,10 @@ byKind.taxi = function(b, rec, time, character)
 	return "map", rec.map
 end
 -- Travel measurements retain their own endpoints. A flight landing has a place but no destination node.
+B.TRAVEL_PAGE = 16
 local function travel(b, rec, time, character, kind)
 	b.travel = b.travel or {}
-	local mine = b.travel[character] or {}
+	local mine = b.travel[character] or {count=0}
 	b.travel[character] = mine
 	if kind == "bound" then
 		if newer(mine.bound, time) then mine.bound = { t = time, src = rec.src, id = rec.id, map = rec.map, x = rec.x, y = rec.y, area = rec.area } end
@@ -739,7 +740,10 @@ local function travel(b, rec, time, character, kind)
 				row.spell, row.ago, row.load = rec.spell, rec.ago, rec.load
 			end
 		end
-		mine[#mine + 1] = row
+		local key = character..":"..math.floor(mine.count/B.TRAVEL_PAGE)
+		local page = b.travel[key] or {}
+		page[#page+1] = row
+		b.travel[key],mine.count = page,mine.count+1
 	end
 	return "map", rec.map
 end

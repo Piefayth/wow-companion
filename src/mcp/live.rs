@@ -183,8 +183,9 @@ send({item=a.item,worth=worth,basis=basis,missing=missing})"#,
             r#"
 local nav = WC.Use("nav")
 a.max, a.limit = a.limit, nil
-local found = nav and nav.find and nav.find(a)
-if not found then return fail("Place search unavailable") end
+if not (nav and nav.find) then return fail("Place search unavailable") end
+local found, pending = nav.find(a)
+if pending then return fail("Place search pending") end
 send(found)"#,
         ),
         (Tool::Nav, "clear") => (
@@ -222,9 +223,9 @@ send(result)"#,
                     r#"
 local p, result = resolve(a.to)
 if not p or result.locationKind ~= "spot" then return fail("Aim requires a supported spot: "..tostring(result.locationKind)) end
-if not WC.Has("nav","aim") then return fail("Navigation unavailable") end
 if p.surfaces and not next(p.surfaces) then return fail("Destination floor unknown") end
-WC.Aim.Set("panel",a.to or result.name,{p},result.name)
+result.outcome = WC.Aim.Set("panel",a.to or result.name,{p},result.name)
+if result.outcome == "rejected" then return fail("Navigation rejected the destination") end
 send(result)"#,
                 )
             }

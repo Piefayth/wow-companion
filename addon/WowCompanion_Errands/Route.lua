@@ -55,13 +55,13 @@ function E.Spots(e)
 			for _,s in ipairs(choices or {point}) do take(s) end
 			pending = waiting
 		end
-		return out,pending,reason
+		return pending and {} or out,pending,reason
 	end
 	local src = WC.Use("itemSource")
 	local function add(kind, id, side)
 		local rec = src and src[kind] and src[kind](id,p.service or (p.sells and "vendor"))
 		if not rec or side and rec.faction and not rec.faction:find(side,1,true) then return end
-		pending = pending or rec.pending
+		pending = pending or rec.pending or p.sells and rec.incomplete
 		for _,spawn in ipairs(rec.spawns or {}) do take(spawn,kind,id,rec.name) end
 	end
 	if p.sells then
@@ -69,7 +69,10 @@ function E.Spots(e)
 		local side = faction == "Horde" and "H" or faction == "Alliance" and "A"
 		if not side then return out end
 		local seen = {}
-		for _, row in ipairs(src and src.sources and src.sources(p.sells) or {}) do
+		if not (src and src.sources) then return out,false,"Item sources unavailable" end
+		local sources,ready = src.sources(p.sells)
+		if ready==false then return out,true end
+		for _, row in ipairs(sources or {}) do
 			if row.type == "vendor" and row.npc and not seen[row.npc] then
 				seen[row.npc] = true
 				add("npc", row.npc, side)
@@ -77,7 +80,7 @@ function E.Spots(e)
 		end
 	elseif p.npc then add("npc", p.npc)
 	elseif p.object then add("object", p.object) end
-	return out,pending,reason
+	return pending and {} or out,pending,reason
 end
 
 -- A prerequisite without a location still blocks the next destination.
@@ -102,7 +105,8 @@ function E.Aim(e, quiet)
 		if not quiet then WC.Problem(why) end
 		return nil, why
 	end
-	local p = E.Where(e)
+	local p,pending = E.Where(e)
+	if pending then return nil,"Finding location" end
 	local unknown = p and p.surfaces and not next(p.surfaces)
 	if unknown or not (p and p.map and p.x and p.y and WC.Aim.Can()) then
 		if WC.Aim.Holds("errands", e.id) then WC.Aim.Release("errands") end
@@ -122,9 +126,17 @@ function E.Aim(e, quiet)
 	for _, other in ipairs(e.plan and E.Plan(e.plan) or {}) do
 		if other ~= e and not other.doneAt then pin(other, E.Where(other)) end
 	end
-	WC.Aim.Set("errands", e.id, pins, e.text)
-	if not quiet then WC.Say("Arrow: " .. e.text) end
-	return true
+	local outcome = WC.Aim.Set("errands", e.id, pins, e.text)
+	if outcome=="rejected" then
+		local why=e.text..": Navigation unavailable"
+		if not quiet then WC.Problem(why) end
+		return nil,why
+	end
+	if not quiet then
+		if outcome=="accepted" then WC.Say("Arrow: "..e.text)
+		elseif outcome=="pins-only" then WC.Say("Pinned: "..e.text) end
+	end
+	return true,outcome
 end
 
 -- the sets of stops 1..n that can be done first (every stop's pre within the
@@ -231,7 +243,6 @@ local function finish(j)
 	local n = #j.groups
 	local order, total = solve(n, j.G, j.D, j.J, j.pre, j.layers)
 	if not order then
-		WC.Aim.Release("route")
 		local why = ("%s: No route through its stops%s."):format(j.plan,
 			#j.noway > 0 and (" (none to " .. table.concat(j.noway, ", ") .. ")") or "")
 		if j.floor then
@@ -275,7 +286,7 @@ local function finish(j)
 			isLoose[e.id] = true
 		end
 	end
-	if #seq == 0 then WC.Aim.Release("route") return "No open stops" end
+	if #seq == 0 then return "No open stops" end
 	for i, e in ipairs(seq) do e.step = i end
 	-- every leg the solve was given is kept with it, so an order that looks wrong
 	-- is checked against the times it came from
@@ -290,7 +301,7 @@ local function finish(j)
 		j.groups[j.G[k]][1].text, node.name and (" at " .. node.name) or "") end
 	E.SaveRoute(j.plan, { at = time(), legs = legs, total = total, given = given, stops = at,
 		from = ("%d %.1f,%.1f"):format(j.here.map, j.here.x, j.here.y) })
-	if not (firstOpen and E.Aim(firstOpen)) then WC.Aim.Release("route") end
+	if firstOpen then E.Aim(firstOpen) end
 	E.Changed()
 	if j.say then WC.Say(("%s: %d stops, about %s."):format(j.plan, #legs, E.MinutesText(total))) end
 end
@@ -305,7 +316,7 @@ local function stop(why)
 	state.job = nil
 	asker:Hide()
 	if not j then return end
-	if j.owns() then WC.Aim.Release("route") end
+
 	if j.request then j.request.finish(why) end
 end
 asker:SetScript("OnUpdate", function()
@@ -318,7 +329,7 @@ asker:SetScript("OnUpdate", function()
 		asker:Hide()
 		local ok,why = E.Route(j.plan,j.quiet,j.request)
 		if not ok then
-			if j.owns() then WC.Aim.Release("route") end
+
 			if j.request then j.request.finish(why) else WC.Problem(why) end
 		end
 		return
@@ -351,7 +362,7 @@ asker:SetScript("OnUpdate", function()
 	local ok, why = pcall(finish, j)
 	if not ok then
 		why = "Routing failed: " .. tostring(why)
-		if j.owns() then WC.Aim.Release("route") end
+
 		WC.Problem(why)
 	end
 	if j.request then j.request.finish(why) end
@@ -374,7 +385,7 @@ function E.Route(plan, quiet, request)
 				local list, seen = {}, {}
 				local choices,pending,reason = E.Spots(e)
 				if pending then
-					state.job = {owns=WC.Aim.Hold("route",plan), plan=plan, request=request, pending=true, quiet=quiet}
+					state.job = {owns=WC.Aim.Watch(), plan=plan, request=request, pending=true, quiet=quiet}
 					asker:Show()
 					return true
 				end
@@ -510,7 +521,7 @@ function E.Route(plan, quiet, request)
 		J[#J + 1] = entry
 		for b = 1, #nodes do asks[#asks + 1] = { from = jp, to = b, into = entry.T } end
 	end
-	state.job = { owns = WC.Aim.Hold("route", plan), plan = plan, here = here, nodes = nodes, G = G, groups = groups, D = D, J = J, asks = asks, ask = 1,
+	state.job = { owns = WC.Aim.Watch(), plan = plan, here = here, nodes = nodes, G = G, groups = groups, D = D, J = J, asks = asks, ask = 1,
 		request = request, say = not quiet, pre = pre, layers = layers, loose = loose, noway = {} }
 	asker:Show()
 	return true
@@ -520,10 +531,7 @@ function E.ResumeRoute(plan)
 	local ok, why = E.Route(plan, true)
 	if ok then return end
 	if E.CurrentStep(plan) then WC.Problem(plan .. ": " .. why) end
-	WC.Aim.Release("route")
-	if E.Following() == plan then WC.Aim.Release("errands") end
 end
-WC.Aim.RestoreWith("route", E.ResumeRoute)
 
 -- Install guidance with the route's live providers. An updated flight chart
 -- invalidates every leg, including those already polled during this solve.

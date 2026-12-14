@@ -87,6 +87,7 @@ function Cl.Generation()
 		Cl.cache = { refQuest = {}, refNpc = {}, refObject = {}, refItem = {}, also = {}, npc = {}, object = {}, quest = {}, questText = {}, questObj = {}, vendor = {}, trainer = {},
 			loot = {}, item = {}, head = {}, route = {}, mob = {}, lootQuest = {}, encounter = {}, roll = {}, instance = {},
 			turnIn = {}, creaturePay = {}, factionRep = {} }
+		for _,rows in pairs(Cl.cache) do setmetatable(rows,{__mode="v"}) end
 
 	end
 	return Cl.cache
@@ -124,22 +125,24 @@ function Cl.PackedName(kind, id)
 end
 function Cl.BaselineName(kind, id)
 	local b = baseline()
-	return firstColumn(b and b[kind][id])
+	return firstColumn(b and b[kind] and b[kind][id])
 end
--- Index titles directly from the first column, once per named record.
-function Cl.Names(kind,visit,pace)
-	local d,b = data(),baseline()
-	local packed = d and d[kind] or {}
-	local refs = b and b[kind] or {}
-	for id,row in pairs(packed) do
-		local name = firstColumn(row) or firstColumn(refs[id])
-		if name then visit(id,name) end
-		pace()
+-- Only Forever observations contribute to the local catalogue. A
+-- reference posting is a discovery aid, never evidence of a visit.
+function Cl.Indexes(includeReferences)
+	local out = {}
+	for _,read in ipairs({data,dt,baseline}) do
+		local pack = read()
+		if pack and pack.index and (includeReferences or read~=baseline) then out[#out+1]=pack.index end
 	end
-	for id,row in pairs(refs) do
-		local name = not packed[id] and firstColumn(row)
-		if name then visit(id,name) end
-		pace()
+	return out
+end
+local kindsByLetter = {n="npc",o="object",q="quest",i="item"}
+function Cl.Postings(text,visit,pace)
+	if not text then return end
+	for letter,id in text:gmatch("([noqi])(%d+)") do
+		visit(kindsByLetter[letter],tonumber(id))
+		if pace then pace() end
 	end
 end
 function Cl.InstanceName(area)
@@ -665,13 +668,9 @@ function Cl.ItemSeen(id)
 	return false
 end
 function Cl.ItemIds(pace)
-	local d, t = data(), dt()
 	local has = {}
-	for _, index in ipairs({ d and d.item or {}, t and t.item or {} }) do
-		for id in pairs(index) do
-			if Cl.ItemSeen(id) then has[id] = true end
-			if pace then pace() end
-		end
+	for _,index in ipairs(Cl.Indexes(true)) do
+		Cl.Postings(index.items[1],function(_,id) has[id]=true end,pace)
 	end
 	for id, observed in HarvestChecklist.Sources.ItemEvidenceRows() do
 		if observed then has[id] = "witnessed" end

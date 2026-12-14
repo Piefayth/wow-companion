@@ -46,7 +46,13 @@ WORDY = re.compile(r"not on this map|\bagain\b|\.\.\.|\u2026|questions in this z
 # "All" door past five rows; Home's tiles by line; a trail too long folds into "N more"; the Map
 # (steps by direction, one cursor with its list, unwalked ground under fog); the preview's ease;
 # records arriving keep the cursor and the rows; an aim lets go on arrival; the search typed.
-BOOK = r"""
+AIM_PROVIDER = r"""
+local use,has=WC.Use,WC.Has
+WC.Use=function(k) if k=="nav" then return {aim=function() return "accepted" end} end return use(k) end
+WC.Has=function(k,m) return k=="nav" and m=="aim" or has(k,m) end
+"""
+
+BOOK = AIM_PROVIDER + r"""
 local C = HarvestChecklist
 local page = BOOKPAGE
 local UI, nav, B = C.BookUI, C.BookNav, C.Book
@@ -1591,7 +1597,7 @@ C_Item.GetItemInfo, C_TooltipInfo.GetHyperlink = info, tip
 return problems
 """
 
-CLAIMS_CHECK = r"""
+CLAIMS_CHECK = AIM_PROVIDER + r"""
 local C = HarvestChecklist
 local UI, B = C.BookUI, C.Book
 local problems = {}
@@ -3445,24 +3451,16 @@ def startup_page():
 
 
 def hidden_loading():
-    """A long map solve must neither block unrelated search records nor be starved by them."""
+    """The hidden tab publishes membership without solving the current zone."""
     lua = startup_page()
     return lua.execute("""
         local c = HarvestChecklist
         c.Read(); c.BookStore.wake()
-        local atFirstClaim
-        local solve = c.Places.Places
-        c.Places.Places = function(...)
-            CLOCK = CLOCK + WC.SLICE
-            coroutine.yield()
-            return solve(...)
-        end
+        local solves = c.BookStore.solves
         for i = 1, 6000 do
             startupFrame(1/60)
-            local fx = c.BookIndex
-            if not atFirstClaim and fx.claims.n > 0 then atFirstClaim = c.BookStore.solves end
-            if c.LoadLog.warm and c.LoadLog.warm.ended and fx.built then
-                return atFirstClaim and atFirstClaim < c.BookStore.solves
+            if c.BookStore.known() and c.BookIndex.built then
+                return c.BookStore.solves == solves and not c.BookIndex.namesJob
             end
         end
         return false
@@ -3568,7 +3566,7 @@ def main():
     rnd = random.Random(seed)
     problems, kinds, texts = secret_first(), set(), 0
     if not hidden_loading():
-        problems.append("hidden tab: search made no progress alongside the map or never finished")
+        problems.append("hidden tab: membership never published or speculative work ran")
     if not cold_search():
         problems.append("cold search: typing before the index loaded did not return the recorded item")
     # the AddOns list shows the .toc's title and notes

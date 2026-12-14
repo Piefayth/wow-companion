@@ -585,13 +585,14 @@ def test_saved_npc_approach():
             lookups=lookups+1
             if not ready then return false end
             if p.service=="bank" then return nil,visits end
-            if named then return {contact},visits,{x=46.7,y=50.1,radius=11.6} end
+            if named then return {contact},visits,{x=46.7,y=50.1,r=11.6} end
             return {contact},visits
         end
         local last
         PROVIDED.aim = function(map,x,y,label,p)
             drawn=drawn+1
             last=p
+            return "accepted"
         end
         WowCompanionAimDB.target={owner="compendium",key="npc:2995",points={pin()}}
         AIM_EVENTS.PLAYER_LOGIN()
@@ -599,7 +600,7 @@ def test_saved_npc_approach():
         ready=true
         assert(pending() and drawn==1 and last.surfaces[1]==contact and last.visits==visits)
         assert(last==WowCompanionAimDB.target.points[1] and not last.z)
-        assert(last.x==46.7 and last.y==50.1 and last.radius==11.6)
+        assert(last.x==46.7 and last.y==50.1 and not last.radius)
         local explicit=pin()
         explicit.z=176.6
         local before=lookups
@@ -610,7 +611,7 @@ def test_saved_npc_approach():
         WC.Aim.Set("Panel","service",{other})
         assert(last.visits==visits and not last.surfaces)
         ready=false
-        WC.Aim.Set("Panel","old",{pin()})
+        assert(WC.Aim.Set("Panel","old",{pin()})=="deferred" and WC.Aim.Holds("Panel","service"))
         WC.Aim.Set("Panel","new",{{map=1456,x=1,y=2,label="New"}})
         ready=true
         assert(pending() and last.label=="New" and drawn==4)

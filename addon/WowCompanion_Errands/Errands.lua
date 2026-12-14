@@ -449,7 +449,8 @@ local function nearestOf(list)
 	return best
 end
 local function resolve(e)
-	local spots = E.Spots(e)
+	local spots,pending = E.Spots(e)
+	if pending then found[e.id]=false; return end
 	local current = e.at
 	e.at = nil
 	for _,s in ipairs(spots) do
@@ -460,6 +461,7 @@ end
 function E.Where(e)
 	local p = e.place
 	if not p then return nil end
+	if found[e.id]==false then return nil,true end
 	if e.at then return e.at end
 	if p.nearest or p.npc or p.object or p.sells then return found[e.id] end
 	return p
@@ -476,8 +478,8 @@ local function measure(full)
 		if full and e.place then
 			local old = E.Where(e)
 			resolve(e)
-			local new = E.Where(e)
-			if WC.Aim.Holds("errands",e.id) and (not new or not old or new.stop ~= old.stop) then
+			local new,pending = E.Where(e)
+			if not pending and WC.Aim.Holds("errands",e.id) and (not new or not old or new.stop ~= old.stop) then
 				if new then E.Aim(e,true) else WC.Aim.Hold("errands",e.id) end
 			end
 		end

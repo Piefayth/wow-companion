@@ -221,6 +221,7 @@ local function dock(ent)
 end
 
 function UI.drawShown()
+	if UI.model and UI.model.loading then return end
 	local ent = nav:Top()
 	local kind = ent.place.kind
 	if kind == "map" then Map.drawMapPlace(ent) else Rows.focus(); Preview.draw() end
@@ -341,7 +342,7 @@ local function draw()
 		local canOpen = Src.Companion().CanOpen
 		links = { quote = MK.visit, buy = canOpen and canOpen("buy", id), sell = canOpen and canOpen("selling", id) }
 	end
-	local model = List.of(ent, links)
+	local model = List.prepare(ent,links,"page")
 	if model.after ~= ent.after then
 		ent.after, ent.row = model.after, 1
 		ent.cursor = not WC.Mouse() and model.query == ent.query and model.first or nil
@@ -1117,7 +1118,7 @@ function UI.bindPage(p)
 		-- (after the redraw a job's end brought, which asks the job after it: never a frame with none)
 		Map.drawWorking()
 		UI.since = UI.since + elapsed
-		local settled = UI.arriving and not Store.finding()
+		local settled = UI.arriving and not UI.model.loading and not Store.finding()
 		if settled or UI.listDirty then UI.since = 0.5 end
 		if UI.since < 0.5 then return end
 		UI.since = 0
@@ -1150,8 +1151,8 @@ function UI.bindPage(p)
 		UI.cross.Cancel()
 		Store.focus(nil)
 		Store.follow("lookahead",1,{})
-		for _,name in ipairs({"map","page","rows","item","spells"}) do Store.asking(name,nil) end
-		L.W.place = nil
+		for _,name in ipairs({"map","page","rows","item","spells","zone"}) do Store.asking(name,nil) end
+		Store.during,L.W.place = nil,nil
 		if not p:IsShown() and p.host and p.host.clearAnchor then p.host.clearAnchor() end
 		MK.visit, UI.deferredQuote = nil, nil
 		UI.hoverAt = nil

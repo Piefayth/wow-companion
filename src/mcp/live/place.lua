@@ -11,10 +11,19 @@ local function resolve(to)
 	if not to then return a, location(a) end
 	local kind, id = to:match("^(%a+):(%d+)$")
 	local comp = WC.Use("compendium")
-	local info = comp and comp.thing and comp.thing(kind, tonumber(id))
-	if not info then return nil, {locationKind="absent",name=to} end
-	local role = kind=="quest" and (a.role or (info.inLog and "ends" or "starts"))
+	if not (comp and comp.thing) then return nil,{name=to,locationKind="unavailable"} end
+	local info = comp.thing(kind,tonumber(id))
+	if not info then return nil,{name=to,locationKind="absent"} end
+	local role
+	if kind=="quest" then
+		role = a.role
+		if not role then
+			if info.inLog==nil then return nil,{name=info.name,locationKind="role_unknown",starts=info.starts,ends=info.ends} end
+			role = info.inLog and "ends" or "starts"
+		end
+	end
 	local choice = role and info[role] or info
+	if choice.pending then return nil,{name=info.name,locationKind="pending",pending=true,role=role} end
 	local p = choice.spots and choice.spots[1]
 	local result = p and location(p,p.name or info.name) or {name=info.name,locationKind=choice.locationKind}
 	result.role, result.instances = role or nil, choice.instances

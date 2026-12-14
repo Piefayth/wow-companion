@@ -472,14 +472,15 @@ function T.Plan(from,to,now,knows,speeds,kept,side,jumps,trace,clock)
 	local job, i, current, best = {}, 1
 	function job.Step(more)
 		local s = surfaces[i]
-		if s and ((s.x == nil) ~= (s.y == nil) or s.c and s.c ~= to.c) then
-			job.reason = "invalid surface"
+		if s and (type(s)~="table" or type(s.c)~="number" or s.c~=to.c or type(s.x)~="number" or type(s.y)~="number"
+			or not (type(s.z)=="number" or s.a and s.p and s.dataset)) then
+			job.reason = job.reason or T.UNKNOWN_FLOOR
 			i = i+1
 			if surfaces[i] then return false end
 		elseif s then
 			if not current then
-				current = plan({c=s.c or to.c, x=s.x or to.x, y=s.y or to.y, z=s.z, ze=s.ze,
-					a=s.a, p=s.p, dataset=s.dataset, radius=s.radius or to.radius, interaction=true, window=s.window})
+				current = plan({c=s.c, x=s.x, y=s.y, z=s.z, ze=s.ze,
+					a=s.a, p=s.p, dataset=s.dataset, radius=s.radius, interaction=true, window=s.window})
 				job.scheduled = job.scheduled or current.scheduled
 			end
 			if not current.Step(more) then return false end
