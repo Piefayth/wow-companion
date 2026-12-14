@@ -187,7 +187,7 @@ local function check(e,map,s,role)
     local c,_,top,left,w,h=unpack(maps[map])
     local p={c=c,x=top-y*h/100,y=left-x*w/100,point=drawn,surfaces=drawn.surfaces,visits=drawn.visits}
     local start=starts[map] or T.Data.nodes[c==1 and 23 or 11]
-    return (transportOnly and "passed" or endpoint(start,p)),p.surfaces and "3D" or p.visits and "visits" or "XY"
+    return endpoint(start,p),p.surfaces and "3D" or p.visits and "visits" or "XY"
 end
 function census()
     local index={}
@@ -275,7 +275,7 @@ end
 """
 
 
-def audit(lua, transport_only=False):
+def audit(lua):
     addon = Path(plan_replay.ADDON)
 
     def load(name):
@@ -294,7 +294,6 @@ def audit(lua, transport_only=False):
     load("WowCompanion_Agent/PanelBuild")
     lua.execute(CHECK)
     g = lua.globals()
-    g.transportOnly = transport_only
     cases = sorted((r[2], r[1], r[3]) for r in g.census().values())
     print(len({r[1] for r in cases}), "NPCs,", len(cases), "inventory rows", flush=True)
     rows = []

@@ -172,14 +172,15 @@ threshold(43, -747.11479, -2213.62102, 14.95961) -- WMO 109550, portal 3
 threshold(129, -4661.58434, -2530.36567, 81.97356) -- WMO 109496, portal 1
 threshold(349, -1422.71004, 2936.17339, 135.23324) -- WMO 109381, portal 0
 
--- Each pair shares a convex polygon. The first contact fixes the
--- polygon for the second where triangulation distorts the floor.
+-- Each surveyed segment lies in one convex polygon. The measured
+-- floor at either end can differ from the triangle fan.
 D.surveys = {
 	{stops={dock(0,-5424.91,-2928.01,347.44), D.nodes[8]}},
 	{stops={dock(0,-8363.61,-2738.35,185.36), D.nodes[71]}},
 	{stops={dock(0,-6551.59,-1169.27,309.26), D.nodes[74]}},
 	{stops={dock(0,3000.71,-3052.1,116.47), D.nodes[84]}},
 	{stops={dock(1,-747,-2221,17.2531), D.entrances[43]}},
+	{stops={dock(1,7788.25,-2403.25,489.71906), D.nodes[63]}},
 }
 
 -- Surveyed ground missing a mesh connection. test_passages.py checks the

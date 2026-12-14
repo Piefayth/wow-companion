@@ -859,20 +859,24 @@ local function contactsAt(A, px, pz, out, z, ze, only, measured, elevation)
 	end
 	return m, level
 end
--- Match the exact surveyed endpoint. The control must resolve uniquely
--- in the same convex polygon. Never adjust another floor or nearby XY.
+-- A surveyed segment identifies one polygon by its control point.
+-- On stacked geometry the control height must select it uniquely.
 local surveys = {}
-for _, survey in ipairs(T.Data and T.Data.surveys or {}) do
-	local b = survey.stops[2]
-	if b then surveys[b.x] = survey.stops end
+for _,survey in ipairs(T.Data and T.Data.surveys or {}) do
+	for _,p in ipairs(survey.stops) do surveys[p.x] = survey.stops end
 end
 local function holding(A, x, y, out, z, ze, only)
 	local px,pz = (y-A.y0)/CS, (x-A.x0)/CS
 	local survey = z and surveys[x]
-	if survey and survey[2].c == A.inst and survey[2].y == y then
-		local a, control = survey[1], {}
-		if contactsAt(A,(a.y-A.y0)/CS,(a.x-A.x0)/CS,control,a.z) == 1 then
-			return contactsAt(A,px,pz,out,z,ze,only,control[1],survey[2].z/CH)
+	if survey then
+		for _,p in ipairs(survey) do
+			if p.c==A.inst and p.x==x and p.y==y then
+				local a,control = survey[1],{}
+				local u,v = (a.y-A.y0)/CS,(a.x-A.x0)/CS
+				local n = contactsAt(A,u,v,control)
+				if n>1 then n=contactsAt(A,u,v,control,a.z) end
+				if n==1 then return contactsAt(A,px,pz,out,z,ze,only,control[1],p.z/CH) end
+			end
 		end
 	end
 	return contactsAt(A,px,pz,out,z,ze,only)
@@ -3232,10 +3236,11 @@ function T.Approach(places, flights, memo, policy)
 				key=point.key .. "/" .. tile.key .. "/" .. table.concat(floors,",")}
 		end
 		pin = resolve(pin)
-		-- Keep every qualified report until reachability identifies a witness.
+		-- A single-floor visit is better evidence than an ambiguous
+		-- centre. If all reports are stacked, price the centre's floors.
 		local visits
-		if mapPin and issue == "nowhere" and pin.visits then
-			local found={}
+		if mapPin and (issue == "nowhere" or pin.floors) and pin.visits then
+			local found,prior,original={},target,issue
 			for _, v in ipairs(pin.visits) do
 				if v.c == pin.c and (v.x-pin.x)^2+(v.y-pin.y)^2 <= v.span^2 then
 					local q = {c=v.c,x=v.x,y=v.y,visit=true,
@@ -3243,7 +3248,7 @@ function T.Approach(places, flights, memo, policy)
 					target, d, issue, tile, candidates = surface(q)
 					q = resolve(q)
 					if issue=="unreadable" then return nil,"destination walking map unreadable" end
-					if not issue then
+					if not issue and not (pin.floors and q.floors) then
 						for comp in pairs(target) do
 							if not found[comp] or q.key<found[comp].key then found[comp]=q end
 						end
@@ -3251,7 +3256,7 @@ function T.Approach(places, flights, memo, policy)
 				end
 			end
 			if next(found) then target,visits,issue=found,found,nil
-			else issue,target="nowhere",{} end
+			else issue,target=original,prior end
 		end
 		if issue == "floors" then return nil, T.UNKNOWN_FLOOR end
 		if issue == "unreadable" then return nil, "destination walking map unreadable" end

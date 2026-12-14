@@ -1,13 +1,14 @@
-"""Autonomous navigation self-discovery harness and Pareto scoreboard (Feeds A, B, C, D).
+"""Autonomous navigation self-discovery harness and Pareto scoreboard (Feeds A through E).
 
-    python -I tools/guard.py tools/nav/scoreboard.py [--feeds ABCD] [--json path] [--quick]
+    python -I tools/guard.py tools/nav/scoreboard.py [--feeds ABCDE] [--json path] [--quick]
 
 Read-only against game CASC storage and local SavedVariables. Runs heavy Lua 5.1
-workloads sequentially so memory stays well within 32 GB RAM.
+world plans in independent Lua states. The UI evidence pipeline runs once.
 """
 import argparse
 import base64
 import collections
+from concurrent.futures import ThreadPoolExecutor
 import glob
 import json
 import math
@@ -27,6 +28,7 @@ ROOT = TOOLS.parent
 ADDON = ROOT / "addon"
 sys.path[:0] = [str(HERE), str(TOOLS)]
 
+import audit_npc_guides  # noqa: E402
 import casc  # noqa: E402
 import game  # noqa: E402
 import gamedata  # noqa: E402
@@ -517,7 +519,7 @@ def feed_a():
             r_comps = [] if comp is None else [int(comp)]
             if p_comps != r_comps:
                 parity_mismatches.append({"id": pid, "c": continent, "packed": p_comps, "runtime": r_comps, "status": status})
-            if comp is None:
+            if status != "exact":
                 off_mesh_places.append({"id": pid, "c": continent, "x": round(x, 1), "y": round(y, 1), "z": round(z, 1) if z is not None else None, "why": status})
 
     res["contact_parity"] = {
@@ -538,7 +540,7 @@ def feed_a():
         res["issues"].append({
             "feed": "A", "severity": "high", "kind": "off_mesh_travel_places",
             "count": len(off_mesh_places),
-            "summary": f"{len(off_mesh_places)}/{checked_places} fixed travel places fail T.Locate (no mapped footing/floors)",
+            "summary": f"{len(off_mesh_places)}/{checked_places} fixed travel places lack exact footing",
             "examples": [f"{x['id']} c{x['c']} ({x['x']},{x['y']},{x['z']}) why={x['why']}" for x in off_mesh_places[:6]],
         })
 
@@ -715,20 +717,16 @@ def feed_b(quick=False):
         "harvest_walked": harvest_res,
         "compendium_npcs": npc_res,
     }
-    if harvest_res["total"] > 0 and harvest_res["nowhere"] > 0:
-        res["issues"].append({
-            "feed": "B", "severity": "high", "kind": "harvest_walked_nowhere",
-            "count": harvest_res["nowhere"],
-            "summary": f"{harvest_res['nowhere']}/{harvest_res['total']} real player-walked Harvest points returned 'nowhere' (exact={harvest_res['exact_pct']}%, footing={harvest_res['footing_pct']}%)",
-            "examples": harvest_res["top_miss_tiles"][:5] + harvest_res["miss_examples"][:4],
-        })
-    if npc_res["nowhere"] > 0:
-        res["issues"].append({
-            "feed": "B", "severity": "medium", "kind": "compendium_npc_nowhere",
-            "count": npc_res["nowhere"],
-            "summary": f"{npc_res['nowhere']}/{npc_res['total']} Compendium service NPCs returned 'nowhere' (floors={npc_res['floors']}, footing={npc_res['footing_pct']}%)",
-            "examples": npc_res["top_miss_tiles"][:5] + npc_res["miss_examples"][:4],
-        })
+    for name, corpus in res["corpora"].items():
+        for reason in ("floors", "nowhere", "other"):
+            count = corpus[reason]
+            if count:
+                res["issues"].append({
+                    "feed": "B", "severity": "medium" if reason == "floors" else "high",
+                    "kind": f"{name}_{reason}", "count": count,
+                    "summary": f"{name} raw footing {reason} at {count}/{corpus['total']} points",
+                    "examples": [v for v in corpus["top_miss_tiles"] if reason in v],
+                })
 
     # Routing matrix: intra-zone, cross-zone, lifts, passages, cross-continent, ghost
     # Coordinates are real travel nodes / known landmarks on Maps 0 & 1
@@ -1401,12 +1399,153 @@ def feed_c(quick=False):
         "gc_kib_per_1k_mean": round(statistics.mean(gc_rates) if gc_rates else 0.0, 1),
         "gc_kib_per_1k_max": round(max(gc_rates) if gc_rates else 0.0, 1),
     }
+    if not quick:
+        started = time.perf_counter()
+        harness_arrow.moving_cold_start(())
+        res["uncharted_cold_start_s"] = round(time.perf_counter()-started, 2)
     res["elapsed_s"] = round(time.perf_counter() - t0, 2)
     return res
 
 
+MATRIX = """
+local C,T=HarvestChecklist,WC.Travel
+local D=T.Data
+local cities={[1453]=2,[1454]=23,[1455]=6,[1456]=22,[1457]=27,[1458]=11}
+local function reference(kind,id,ui,pts)
+    local placed=C.BookStore.reference(ui,pts)
+    local anchor
+    for _,a in ipairs(C.BookStore.anchors(placed,ui,{[kind]=id})) do
+        if a.spot==placed.spots[1] then anchor=a break end
+    end
+    local c,_,top,left,w,h=unpack(maps[ui])
+    local spot={[kind]=id,map=ui,locationKind=anchor.kind,x=100*anchor.x/w,y=100*anchor.y/h}
+    drawn=nil
+    WC.Aim.Guide("Panel",spot).fn()
+    assert(drawn and drawn.locationKind=="reference" and drawn[kind]==id and drawn.map==ui)
+    return {point=drawn,c=c,x=top-drawn.y*h/100,y=left-drawn.x*w/100}
+end
+function baseline()
+    local rows={}
+    for _,kind in ipairs({"npc","object"}) do
+        local byMap={}
+        for id in pairs(CompendiumBaseline[kind]) do
+            for ui,pts in pairs(C.Claims.Baseline({[kind]=id}).points) do
+                if maps[ui] then
+                    local ids=byMap[ui] or {}
+                    byMap[ui],ids[#ids+1]=ids,id
+                end
+            end
+        end
+        for ui,ids in pairs(byMap) do
+            table.sort(ids)
+            local full=ui==2521 or cities[ui] and kind=="npc"
+            local group=(ui==2521 and "zephras" or cities[ui] and "city" or "outdoor").."_"..kind
+            -- One primary reference per entity and map. Sample both ends
+            -- of every other map's sorted ID list, before examining terrain.
+            for i,id in ipairs(ids) do
+                if full or i==1 or i==#ids then
+                    local pts=C.Claims.Baseline({[kind]=id}).points[ui]
+                    rows[#rows+1]={group,ui,id,reference(kind,id,ui,pts)}
+                end
+            end
+        end
+    end
+    return rows
+end
+function regional(ui,p)
+    p.city=cities[ui]
+    if p.point and p.point.npc then p.own=C.Claims.Flight(p.point.npc) end
+    return p
+end
+"""
+
+
+def plan_batch(jobs):
+    lua = audit_npc_guides.plan_replay.runtime(60)
+    solve = lua.execute("""
+local T=WC.Travel
+local D=T.Data
+local function origin(p)
+    if p.c==2991 then return "t11457.2",D.transports[11457].docks[2],"Horde" end
+    local own=p.own
+    local best,dist
+    for id,v in pairs(D.nodes) do
+        if v.c==p.c and id~=own then
+            local d=(v.x-p.x)^2+(v.y-p.y)^2
+            if d>0 and (not best or d<dist or d==dist and id<best) then best,dist=id,d end
+        end
+    end
+    if p.city and p.city~=own then best=p.city end
+    local n=assert(D.nodes[best])
+    return "n"..best,n,n.side=="H" and "Horde" or "Alliance"
+end
+local cache,previous
+return function(p,side)
+    local name,from,faction=origin(D.entrances[p.c] or p)
+    if previous~=name then cache,previous={},name end
+    local j=T.Plan(from,p,0,nil,{run=7,swim=4.72},cache,side or faction)
+    while not j.Step(function() return true end) do end
+    local legs=j.legs
+    if not legs then return name,j.reason or "no plan",-1 end
+    local last=legs[#legs]
+    local status=last.kind=="bearing" and "edge" or last.kind=="enter" and "entrance"
+        or last.to.floors and "unverified" or last.to.visit and "visit"
+        or legs.surface and "observed" or "single"
+    if last.to.floors or last.to.visit then assert(not T.Arrived(legs,last.walk.endpoint)) end
+    return name,status,legs.drops
+end
+""")
+    return [[group, ui, entity, side, *solve(lua.table_from(p, recursive=True), side)]
+            for group, ui, entity, p, side in jobs]
+
+
 def feed_d():
-    """Feed D: Read-only inspector for live-play incident / drop logs in local SavedVariables."""
+    """No known flights. Use city hubs, otherwise the nearest distinct regional master or island dock."""
+    start = time.perf_counter()
+    lua = audit_npc_guides.runtime(False)
+    g = lua.globals()
+    lua.execute("""
+        services={}
+        function endpoint(_,p)
+            local q=p.point
+            if q.service then services[#services+1]={q.service,q.map,q.npc,p} end
+            return "queued"
+        end
+    """)
+    inventory = audit_npc_guides.audit(lua)
+    for pack in ("Init", "npc", "object"):
+        lua.execute((ADDON / "Compendium_Baseline" / f"Data_{pack}.lua").read_bytes())
+    lua.execute(MATRIX)
+    jobs = [(r[1], r[2], r[3], audit_npc_guides.plan_replay._copy(g.regional(r[2], r[4])), None)
+            for rows in (g.services, g.baseline()) for r in rows.values()]
+    assert len(g.services) == sum(r[3] != "direct" for r in inventory)
+    for mid in g.WC.Travel.Data.entrances.keys():
+        for side in ("Alliance", "Horde"):
+            jobs.append(("entrance", 0, mid, dict(c=mid, x=0, y=0), side))
+    groups = collections.defaultdict(collections.Counter)
+    results, issues = [], []
+    jobs.sort(key=lambda j: (j[1], j[0], j[2], j[4] or ""))
+    # Keep neighboring goals together for reuse of decoded tiles.
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        for batch in pool.map(plan_batch, (jobs[i:i+64] for i in range(0, len(jobs), 64))):
+            results.extend(batch)
+            for group, _, _, _, _, status, _ in batch:
+                groups[group][status] += 1
+            print(f"  {len(results)}/{len(jobs)} plans, {time.perf_counter()-start:.1f}s", flush=True)
+    for kind, rows in (("failed", [r for r in results if r[-1] < 0]),
+                       ("edge", [r for r in results if r[-2] == "edge"]),
+                       ("drops", [r for r in results if r[-1] > 0])):
+        if rows:
+            issues.append({"feed": "D", "kind": kind, "severity": "high" if kind == "failed" else "medium",
+                           "summary": f"{len(rows)}/{len(results)} Guide plans with outcome {kind}",
+                           "count": len(rows), "examples": rows[:6]})
+    return {"groups": groups, "total": len(results), "solved": sum(r[-1]>=0 for r in results),
+            "columns": ["group", "ui", "id", "requested_side", "origin", "status", "drops"],
+            "results": results, "issues": issues, "elapsed_s": round(time.perf_counter()-start, 2)}
+
+
+def feed_e():
+    """Feed E: Read-only inspector for live-play incident / drop logs in local SavedVariables."""
     t0 = time.perf_counter()
     res = {"issues": [], "incidents": [], "nav_drops": []}
     client = game.client()
@@ -1473,14 +1612,14 @@ def feed_d():
     res["nav_drop_reasons"] = dict(drop_counts)
     if res["incidents"]:
         res["issues"].append({
-            "feed": "D", "severity": "high", "kind": "live_play_incidents",
+            "feed": "E", "severity": "high", "kind": "live_play_incidents",
             "count": len(res["incidents"]),
             "summary": f"{len(res['incidents'])} real live-play incidents recorded in WCArrowIncidents: {dict(cause_counts)}",
             "examples": [f"{i['cause']} -> {i['destination']} at {i['pose']}" for i in res["incidents"][:6]],
         })
     if res["nav_drops"]:
         res["issues"].append({
-            "feed": "D", "severity": "high", "kind": "live_play_nav_drops",
+            "feed": "E", "severity": "high", "kind": "live_play_nav_drops",
             "count": len(res["nav_drops"]),
             "summary": f"{len(res['nav_drops'])} live-play drop/spike telemetry entries in WowCompanionNavDrops: {dict(drop_counts)}",
             "examples": [str(x) for x in res["nav_drops"][:5]],
@@ -1492,7 +1631,7 @@ def feed_d():
 def rank_issues(report):
     sev_order = {"critical": 0, "high": 1, "medium": 2, "low": 3}
     issues = []
-    for k in ("feed_a", "feed_b", "feed_c", "feed_d"):
+    for k in ("feed_a", "feed_b", "feed_c", "feed_d", "feed_e"):
         if k in report:
             issues.extend(report[k].get("issues", []))
     issues.sort(key=lambda i: (sev_order.get(i.get("severity", "low"), 9), -i.get("count", 0)))
@@ -1540,7 +1679,12 @@ def print_summary(report):
 
     if "feed_d" in report:
         d = report["feed_d"]
-        print(f"\n[Feed D] Live-Play Drop Telemetry ({d.get('elapsed_s', 0)}s)")
+        print(f"\n[Feed D] Compendium Guide to Plan ({d['elapsed_s']}s)")
+        for group, counts in d["groups"].items():
+            print(f"  {group:22s} {counts}")
+    if "feed_e" in report:
+        d = report["feed_e"]
+        print(f"\n[Feed E] Live-Play Drop Telemetry ({d.get('elapsed_s', 0)}s)")
         print(f"  WCArrowIncidents: {len(d.get('incidents', []))} clips {d.get('incident_causes', {})}")
         print(f"  WowCompanionNavDrops: {len(d.get('nav_drops', []))} entries {d.get('nav_drop_reasons', {})}")
 
@@ -1556,14 +1700,13 @@ def print_summary(report):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--feeds", default="ABCD", help="Subset of feeds to run (default: ABCD)")
+    parser.add_argument("--feeds", default="ABCDE", help="Subset of feeds to run (default: ABCDE)")
     parser.add_argument("--quick", action="store_true", help="Smaller sweep for fast iteration")
     parser.add_argument("--json", type=Path, help="Write machine-readable JSON report to this path")
     args = parser.parse_args()
 
     feeds = args.feeds.upper()
     report = {"quick": args.quick, "timestamp": time.strftime("%Y-%m-%d %H:%M:%S")}
-    # Remove unused travel import if not called; keep clean for check_deps.py
     if "A" in feeds:
         print("Running Feed A (CASC & Pack audit)...", flush=True)
         report["feed_a"] = feed_a()
@@ -1574,8 +1717,11 @@ def main():
         print("Running Feed C (60 Hz Movement & Perf sim)...", flush=True)
         report["feed_c"] = feed_c(quick=args.quick)
     if "D" in feeds:
-        print("Running Feed D (Live-play drop telemetry)...", flush=True)
+        print("Running Feed D (Compendium Guide to Plan)...", flush=True)
         report["feed_d"] = feed_d()
+    if "E" in feeds:
+        print("Running Feed E (Live-play drop telemetry)...", flush=True)
+        report["feed_e"] = feed_e()
     report["top_issues"] = rank_issues(report)
     print_summary(report)
     if args.json:
