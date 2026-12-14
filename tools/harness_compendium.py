@@ -710,6 +710,7 @@ def setup(seed, plant=False, claims=False, chunks=None, packs=False, closed=0, h
     lua.execute(Path(CORE, "Nav.lua").read_text(encoding="utf-8"))
     lua.execute(Path(CORE, "Chart.lua").read_text(encoding="utf-8"))
     lua.execute(Path(CORE, "Aim.lua").read_text(encoding="utf-8"))
+    lua.execute(Path(CORE, "Pages.lua").read_text(encoding="utf-8"))
     M = lua.execute(Path(ROOT, "addon", "Harvest", "Model.lua").read_text(encoding="utf-8"), name="@Model.lua")
     if plant:
         chunks, now = planted(lua, M)

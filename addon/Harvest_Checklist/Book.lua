@@ -177,7 +177,7 @@ function B.OnZone(rec, z)
 end
 
 function B.Facts()
-	return { npcs = {}, objects = {}, quests = {} }
+	return { npcs = {}, objects = {}, quests = {}, flights = {} }
 end
 
 local GATHER = { herb = 182, mine = 186 }
@@ -355,9 +355,9 @@ local function counts(v)
 	return out
 end
 -- a point once per whole thousandth of the map into list
-local function pointInto(lists, map, x, y, time)
+local function pointInto(lists, map, x, y, time, source)
 	if not (map and x and y) then return end
-	local l = lists[map] or { has = {} }
+	local l = lists[map] or { has = {}, source = source }
 	lists[map] = l
 	keepPoint(l, x, y, time)
 end
@@ -597,12 +597,12 @@ byKind.progress = function(b, rec, time, character, kind)
 	return "quest", rec.quest
 end
 byKind.questmap = function(b, rec, time, character, kind)
-	-- where a map put each quest: its quest areas (questmap), its quest lines' offers (questline)
+	-- Map markers describe search areas. Only interactions establish a spot.
 	if not (rec.map and type(rec.rows) == "table") then return nil end
 	for _, row in ipairs(rec.rows) do
 		if row.quest then
 			local qf = questOf(b, row.quest)
-			pointInto(kind == "questmap" and qf.areas or qf.lines, rec.map, row.x, row.y, time)
+			pointInto(kind == "questmap" and qf.areas or qf.lines, rec.map, row.x, row.y, time, kind)
 			if kind == "questline" and row.line then
 				local at = timesOf(qf)
 				latest(qf, at, "line", row.line, time)
@@ -754,16 +754,19 @@ byKind.poi = function(b, rec, time, character, kind)
 	return "map", rec.map
 end
 byKind.graveyard = byKind.poi
--- A flight master's flight map as a character read it: e.flights[character] = their newest { node (its
--- own), rows = { { node, reach (Enum.FlightPathState), cost, hops ("a+b": the nodes the game flies
--- through, the last the node itself) } }, t }; b.nodes[node] = { npc, t } the master newest read at
--- each node
+-- Store each chart once, under its character and master. The node index
+-- names the last master read there, independent of the character.
 byKind.flight = function(b, rec, time, character)
 	local e, side = giverOf(b, rec, time)
 	if not e then return nil end
 	seen(e, rec, time)
-	e.flights = e.flights or {}
-	if newer(e.flights[character], time) then e.flights[character] = { node = rec.node, rows = type(rec.rows) == "table" and rec.rows or {}, t = time } end
+	local charts = b.flights[character] or {}
+	local key = side=="npc" and rec.id or -rec.id
+	if newer(charts[key], time) then
+		charts[key] = {node=rec.node, rows=type(rec.rows)=="table" and rec.rows or {}, t=time}
+		b.flights[character] = charts
+		if newer(e.chart,time) then e.chart = {who=character,t=time} end
+	end
 	if rec.node and side == "npc" then
 		b.nodes = b.nodes or {}
 		if newer(b.nodes[rec.node], time) then b.nodes[rec.node] = { npc = rec.id, t = time } end

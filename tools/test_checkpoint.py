@@ -25,7 +25,7 @@ function same(a,b,path)
         return
     end
     for k,v in K.Each(a) do same(v,b[k],path.."."..k) end
-    for k in K.Each(b) do assert(a[k]~=nil,path.." extra field "..k) end
+    for k in K.Keys(b) do assert(a[k]~=nil,path.." extra field "..k) end
 end
 function unpackFold(saved)
     local head=K.Decode("head",saved.cut,saved.head)
@@ -100,7 +100,7 @@ def exercise(seed, chunks, cut):
     warm.execute("""
         assert(C.LoadLog.read.restored==HarvestDB.seq and not C.LoadLog.read.kept)
         compare(HarvestChecklistDB.checkpoint)
-        for map in K.Each(C.Stores().clear) do assert(C.ClearStamp(map)>0) end
+        for map in K.Keys(C.Stores().clear) do assert(C.ClearStamp(map)>0) end
     """)
     later = world(seed, chunks, saved)
     assert later.eval("C.LoadLog.read.restored") == cut

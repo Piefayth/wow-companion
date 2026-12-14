@@ -334,7 +334,7 @@ end
 
 function Entity.whereRows(e)
 	local rows = {}
-	for _,z in ipairs(Store.locations(e)) do
+	for _,z in ipairs(Store.locations(e,nil,"page")) do
 		if not z.wide then
 			local name = zoneName(z.map)
 			rows[#rows+1] = {key="zone:" .. z.map, name=name, right=z.placed and z.placed.reference and C.Claims.REFERENCE or "",

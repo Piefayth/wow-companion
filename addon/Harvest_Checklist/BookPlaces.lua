@@ -4,7 +4,7 @@ local B, T, R, Fmt = C.Book, C.Places, C.Game, C.BookFormat
 local FX, Store = C.BookIndex, C.BookStore
 local keyOf, itemName, questTitle, nameOf, zoneName = Fmt.keyOf, Fmt.itemName, Fmt.questTitle, Fmt.nameOf, Fmt.zoneName
 local player, join, whereWords, NO_ICON = Fmt.player, Fmt.join, Fmt.whereWords, Fmt.NO_ICON
-local placeOf, pace = Store.placeOf, Store.pace
+local function placeOf(e,map) return Store.placeOf(e,map,"page") end
 local P = WC.Kept("HarvestChecklist/BookPlaces")
 C.BookPlaces = P
 
@@ -29,7 +29,7 @@ function P.chart(id, house) return { id = "chart:" .. id, kind = "chart", item =
 function P.referenceRow(kind, id, role)
 	local key = kind .. ":" .. id
 	return { key="ref:" .. role .. ":" .. key, name=role == "" and P.thingName(key) or role .. " " .. P.thingName(key), right=C.Claims.REFERENCE,
-		unseen=true, dest=WC.Row.Place(P.thing(key)), link=(kind=="quest" or kind=="item") and {[kind]=id} or nil }
+		unseen=true, relation="baseline_unverified", dest=WC.Row.Place(P.thing(key)), link=(kind=="quest" or kind=="item") and {[kind]=id} or nil }
 end
 function P.referenceSource(rows, ref)
 	if not ref then return end
@@ -142,14 +142,15 @@ local function levelKey(e, what) return (e.npc and "npc" or "object") .. what ..
 P.LEVEL_SIDE = { npcloot = "loot", objectloot = "loot", npcknown = "known", objectknown = "known" }
 -- the key of the thing a level is of ("npcloot", 12 -> "npc:12")
 function P.levelOwner(side, id) return (side:gsub("loot$", ""):gsub("known$", "")) .. ":" .. id end
--- a quest's page: who gives it and who takes it
--- points of a map (thousandths) as a place of no thing: its spots, as an object's (B.ObjectSpots); nil
--- on a map with no size (an instance)
+-- A map hint supports the marked grid cells only, with no measured reach.
 function P.pointsPlace(map, pts)
 	local m = C.Map(map)
 	if not (m and pts and #pts > 0) then return nil end
 	local yd = {}
 	for i, p in ipairs(pts) do yd[i] = { x = p.x / 1000 * m.w, y = p.y / 1000 * m.h } end
+	if pts.source then
+		return {spots={}, areas={{shape=C.Grid.Discs(yd,0)}}, source=pts.source}
+	end
 	return { spots = B.ObjectSpots(yd, T.WINDOW), areas = {} }
 end
 -- a row for a thing other players' records name (an NPC's or object's ID): its page when the book

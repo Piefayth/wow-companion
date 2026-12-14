@@ -492,7 +492,7 @@ CompendiumPlaces = {
             e_thrall = F.Get(4949, 1451)
             self.assertTrue(e_thrall.stationary)
             self.assertEqual((e_thrall.meta.origin, e_thrall.meta.support, e_thrall.meta.radius), ("station", 2, 4))
-            self.assertEqual(F.Header(11737, 1451)[0].meta.motion, "speed")
+            self.assertEqual(F.Header(11737, 1451).meta.motion, "speed")
             self.assertEqual(e_thrall.outline.n, 1)
             self.assertFalse(e_thrall.shape)
 

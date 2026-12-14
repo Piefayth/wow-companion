@@ -497,7 +497,7 @@ local function previewContents()
 		if not pageThing then
 			for _, x in ipairs(UI.items) do
 				if x.e and x.map then
-					local placed = x.placed or placeOf(x.e, x.map)
+					local placed = x.placed or placeOf(x.e, x.map,"page")
 					if B.Place(placed) then
 						sub = { e = x.e, map = x.map, placed = placed, set = UI.items }
 						break

@@ -101,30 +101,46 @@ Zone.possibleRecipients = {
 	[7926] = { 14828 }, -- "Gelvas Grimgate"; Gelvas Grimegate handles Faire ticket redemption
 }
 
--- Filter once for both the page and the in-game reader. A start item does not identify the speaker.
+-- Evidence belongs to a particular role and entity. An offer says
+-- nothing about the recipient, even when both names match.
+function Zone.parties(q,field)
+	local list,seen = {},{}
+	local function add(t,source)
+		local key = keyOf(t)
+		if not seen[key] then
+			seen[key] = true
+			list[#list+1] = {entity=t,source=source}
+		end
+	end
+	local observed = field=="givers" and B.Gives or B.Takes
+	for _,e in ipairs(FX.byQuest[q] or {}) do
+		if observed(e,q) then add(e,"personal") end
+	end
+	local c = C.Claims.Quest(q)
+	for _,t in ipairs(c and c[field] or {}) do
+		if t.npc or t.object then add(t,"players") end
+	end
+	return list,seen
+end
 function Zone.reference(q)
 	local b = C.Claims.BaselineQuest(q)
 	if not b then return end
 	local c, qo = C.Claims.Quest(q) or {}, C.Claims.QuestObjectives(q) or {}
 	local Q = B.Quest(Store.book, q)
-	local gives, takes = next(c.givers or {}), next(c.enders or {})
-	for _, e in ipairs(FX.byQuest[q] or {}) do
-		gives, takes = gives or B.Gives(e,q), takes or B.Takes(e,q)
-	end
 	local ref = {}
 	if not c.title and not R.QuestTitle(q) then ref.title = b.title end
 	if not c.level then ref.level = b.level end
 	if not c.minLevel then ref.minLevel = b.minLevel end
 	if not c.zone and b.zone ~= "" then ref.zone = b.zone end
-	if not gives then
-		for _, t in ipairs(b.givers) do
-			if not (t.item and qo.startItem) then
-				ref.givers = ref.givers or {}
-				ref.givers[#ref.givers+1] = t
+	for _,field in ipairs({"givers","enders"}) do
+		local _,seen = Zone.parties(q,field)
+		for _,t in ipairs(b[field]) do
+			if t.item and not qo.startItem or not t.item and not seen[keyOf(t)] then
+				ref[field] = ref[field] or {}
+				ref[field][#ref[field]+1] = t
 			end
 		end
 	end
-	if not takes and #b.enders > 0 then ref.enders = b.enders end
 	if not next(c.prev or {}) then
 		if #b.pre > 0 then ref.pre = b.pre end
 		if #b.group > 0 then ref.group = b.group end
@@ -167,27 +183,23 @@ local function referenceTargets(list, role)
 	return rows
 end
 
--- Deduplicate within a role, not across roles. A place recorded without
--- a speaker is evidence of the place only, even if we also know a speaker.
-local function questParties(q, c, ref, hidden, section, pmap, px, py)
-	local function people(role, observed, others)
-		local rows, seen = {}, {}
-		local function add(t, row)
-			local key = keyOf(t)
-			if seen[key] then return end
-			seen[key] = true
-			row = row or P.claimThingRow(t, nil, pmap, px, py)
-			row.key = role .. ":" .. key
+-- Order entire parties before listing any one party’s alternate locations.
+function Zone.byParty(a,b)
+	if a.relation~=b.relation then return a.relation=="personal" end
+	local x,y = a.dist or a.yards or math.huge,b.dist or b.yards or math.huge
+	if x~=y then return x<y end
+	return a.partyID<b.partyID or a.partyID==b.partyID and a.key<b.key
+end
+local function questParties(q, ref, hidden, section, pmap, px, py)
+	local function people(role,field)
+		local rows = {}
+		for _,edge in ipairs(Zone.parties(q,field)) do
+			local t = edge.entity
+			local row = P.claimThingRow(t,nil,pmap,px,py)
+			row.key,row.relation,row.partyID = role..":"..keyOf(t),edge.source,t.npc or t.object
 			rows[#rows+1] = row
 		end
-		for _, e in ipairs(FX.byQuest[q] or {}) do
-			if observed(e, q) then
-				local here = pmap and e.maps[pmap]
-				add(e, P.thingRow(e, here and pmap or nil, not not here, px, py))
-			end
-		end
-		for _, t in ipairs(others or {}) do add(t) end
-		table.sort(rows, byDistance)
+		table.sort(rows,Zone.byParty)
 		return rows
 	end
 	local function inside(role, visits, unknown)
@@ -201,18 +213,14 @@ local function questParties(q, c, ref, hidden, section, pmap, px, py)
 		end
 		return rows
 	end
-	local gives = people("giver", B.Gives, c and c.givers)
+	local gives = people("giver","givers")
 	local speaker = #gives > 0
-	for i,row in ipairs(referenceTargets(ref and ref.givers, "From")) do
-		gives[#gives+1] = row
-		local t = ref.givers[i]
-		if t.npc or t.object then speaker = true end
-	end
+	for _,row in ipairs(referenceTargets(ref and ref.givers,"From")) do gives[#gives+1] = row end
 	section("given-by", "Given by", gives, "")
 	section("offered-inside", "Offered inside", inside("giver", hidden and hidden.offers, speaker and "" or "Giver not recorded"), "")
-	local takes = people("recipient", B.Takes, c and c.enders)
-	for _,row in ipairs(referenceTargets(ref and ref.enders,"To")) do takes[#takes+1] = row end
+	local takes = people("recipient","enders")
 	local places = inside("recipient", hidden and hidden.takes, #takes == 0 and "Recipient unknown" or "")
+	for _,row in ipairs(referenceTargets(ref and ref.enders,"To")) do takes[#takes+1] = row end
 	section("handed-in-at", "Turn in to", takes, "")
 	section(#takes > 0 and "turned-in-inside" or "handed-in-at", "Turn in inside", places, "")
 	if #takes > 0 or #places > 0 then return end
@@ -262,7 +270,7 @@ function Zone.questSections(q,block)
 	local c, ti = block and block.quest or C.Claims.Quest(q), C.Claims.TurnIn(q)
 	local hidden = block and block.hidden or C.Claims.HiddenQuest(q)
 	local ref = Zone.reference(q)
-	questParties(q, c, ref, hidden, section, pmap, px, py)
+	questParties(q, ref, hidden, section, pmap, px, py)
 	rows = rewardFacts(c, ti)
 	local function items(mine, cached, prefix)
 		local ids = {}
@@ -466,7 +474,7 @@ function Zone.nodeName(node)
 	local T = C.Sources.Travel()
 	local n = T and T.Data and T.Data.nodes and T.Data.nodes[node]
 	if n and n.name then return n.name end
-	for map in C.Checkpoint.Each(Store.book.taxis or {}) do
+	for map in C.Checkpoint.Keys(Store.book.taxis or {}) do
 		local live = R.TaxiNodes(map)[node]
 		if live and live.name then return live.name end
 	end
@@ -483,13 +491,17 @@ function Zone.nodeRow(node)
 	it.key = "fl:" .. node
 	return it
 end
--- A flight master's flight map (Book's e.flights, this character's newest read, else another
+-- A flight master's flight map (this character's newest read, else another
 -- character's, the section saying so): each node it reaches (Zone.nodeRow) with its cost and the stops
 -- the game's route makes on the way, by name; the nodes it cannot reach counted. Returns the rows,
 -- their columns and whether the read is another character's
 function Zone.flightRows(e)
-	local f, other = Fmt.mineElseNewest(e.flights)
-	if not f then return {}, nil, false end
+	if not e.chart then return {}, nil, false end
+	local key,charts = e.npc or -e.object,Store.book.flights
+	local mine = charts[me()]
+	local f = mine and mine[key]
+	local other = not f
+	if other then f = charts[e.chart.who][key] end
 	local reachable, unreachable = R.FlightState("Reachable"), R.FlightState("Unreachable")
 	local rows, cannot = {}, 0
 	for _, r in ipairs(f.rows) do
@@ -573,9 +585,7 @@ function Zone.travelOn(map)
 		end
 	end
 	local nodes, chartsByNode = {}, {}
-	for _, master in C.Checkpoint.Each(b.nodes or {}) do
-		local e = b.npcs[master.npc]
-		local chart = e and e.flights and e.flights[who]
+	for _,chart in pairs(b.flights[who] or {}) do
 		local old = chart and chartsByNode[chart.node]
 		if chart and chart.node and (not old or (chart.t or 0) > (old.t or 0)) then chartsByNode[chart.node] = chart end
 	end

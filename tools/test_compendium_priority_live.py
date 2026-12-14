@@ -51,6 +51,10 @@ def direct():
             local pending=false
             for _,it in ipairs(U.items) do if it.key=="pending" then pending=true end end
             assert(pending or U.waiting)
+            if set~="todo" then
+                assert(not U.model.count)
+                for _,row in ipairs(U.items) do if row.heading then assert(not row.right) end end
+            end
         end
         local R=C.BookList
         R.choose(1)
@@ -159,7 +163,76 @@ def priority():
     """)
 
 
+def ownership():
+    lua = _load_bookmap_lua()
+    lua.execute("""
+        local C=HarvestChecklist
+        local S,P=C.BookStore,C.BookPlaces
+        local function size(set) local n=0 for _ in pairs(set) do n=n+1 end return n end
+        local ids={}
+        for i=1,17 do ids[i]=P.thing("recipe:"..(800000+i)) end
+        S.follow("lookahead",1,ids)
+        local old=S.jobs["read:"..ids[1].key]
+        local generation=C.Claims.Generation()
+        CompendiumBaseline={meta={}}
+        assert(C.Claims.Generation()~=generation)
+        local first={}
+        for i=1,16 do first[i]=ids[i] end
+        S.follow("visited",2,first)
+        local job=S.jobs["read:"..ids[1].key]
+        assert(job~=old and not old.queue and job.tier==1 and job.askers.visited)
+        assert(size(S.owners.lookahead.keys)==16)
+        S.sliceEnd=math.huge
+        S.resolve(job)
+        assert(S.jobs["read:"..ids[17].key])
+        S.runAllJobs()
+        assert(size(S.owners.lookahead.hold)==17 and size(S.owners.visited.hold)==16)
+
+        local block,failed=S.block,false
+        WC.Problem=function(msg) assert(msg:find("failed read")) failed=true end
+        S.block=function(p)
+            if p==ids[1] then coroutine.yield() error("failed read") end
+            return block(p)
+        end
+        CompendiumBaseline=nil
+        S.follow("lookahead",1,ids)
+        S.runAllJobs()
+        assert(failed and not next(S.owners.lookahead.keys) and S.owners.lookahead.hold[ids[17].key])
+        S.block=block
+
+        local e=C.Book.blank(42)
+        S.book.npcs[42]=e
+        for map=7,9 do
+            e.maps[map]=map
+            C.Places.Add(C.Facts(),{kind="vendor",npc=42,map=map,x=200,y=250},50,1)
+        end
+        local row=S.locations(e,7,"panel")
+        assert(#row==1 and row[1].pending and size(S.jobs)==1 and not next(S.loading.W.awaited))
+        local shared=S.jobs["place:42:7"]
+        assert(shared.askers.panel and not shared.askers.page)
+        S.asking("page",{})
+        S.placeOf(e,7,"guide")
+        S.asking("panel",{})
+        assert(shared==S.jobs["place:42:7"] and shared.askers.guide and not shared.askers.panel)
+        S.runAllJobs()
+        assert(S.locations(e,7,"guide")[1].placed.spots[1] and not next(S.jobs))
+        assert(#S.locations(e)==3 and size(S.jobs)==2)
+        S.runAllJobs()
+        print("single-map demand, shared owners, replacement and failed read passed")
+    """)
+
+
 def find():
+    lua, _ = setup(17, plant=True, claims=True, closed=50)
+    lua.execute(OPEN + """
+        X.search("Claimed")
+        S.sliceEnd=math.huge
+        X.work(function() return false end,function() end)
+        assert(not X.claimsDone and S.searchWork())
+        for _,key in ipairs({"quest:777","npc:900","object:903"}) do
+            assert(X.hits[key],key)
+        end
+    """)
     lua, _ = setup(17, plant=True, claims=True)
     lua.execute(OPEN + """
         local calls=C.LoadLog.lookups or 0
@@ -298,5 +371,6 @@ def live():
 if __name__ == "__main__":
     direct()
     priority()
+    ownership()
     find()
     live()

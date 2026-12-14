@@ -115,15 +115,32 @@ function Cl.BaselineIds(kind)
 	local b = baseline()
 	return pairs(b and b[kind] or {})
 end
+local function firstColumn(row)
+	return row and row:match("^[^\t]+")
+end
 function Cl.PackedName(kind, id)
 	local d = data()
-	local row = d and d[kind] and d[kind][id]
-	return row and row:match("^[^\t]+")
+	return firstColumn(d and d[kind] and d[kind][id])
 end
 function Cl.BaselineName(kind, id)
 	local b = baseline()
-	local s = b and b[kind][id]
-	return s and s:match("^[^\t]+")
+	return firstColumn(b and b[kind][id])
+end
+-- Index titles directly from the first column, once per named record.
+function Cl.Names(kind,visit,pace)
+	local d,b = data(),baseline()
+	local packed = d and d[kind] or {}
+	local refs = b and b[kind] or {}
+	for id,row in pairs(packed) do
+		local name = firstColumn(row) or firstColumn(refs[id])
+		if name then visit(id,name) end
+		pace()
+	end
+	for id,row in pairs(refs) do
+		local name = not packed[id] and firstColumn(row)
+		if name then visit(id,name) end
+		pace()
+	end
 end
 function Cl.InstanceName(area)
 	local b = baseline()
