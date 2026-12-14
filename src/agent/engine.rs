@@ -828,6 +828,153 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
     }
 
     #[test]
+    fn first_turn_payloads() {
+        let (out, own) = in_own_companion(
+            "agent::engine::tests::measure_turns",
+            &[("claude.cmd", ""), ("agy.cmd", "")],
+        );
+        std::fs::remove_dir_all(own.root).unwrap();
+        assert!(
+            out.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    #[test]
+    #[ignore = "run in isolation by first_turn_payloads"]
+    fn measure_turns() {
+        use serde_json::Value;
+        use std::fs;
+        use wow_companion_settings::{Settings, home, made_dir};
+        assert!(std::env::var_os(OWN).is_some());
+        let player = crate::data::dir();
+        fs::create_dir(&player).unwrap();
+        for file in ["profile.md", "findings.md", "notes-main.md"] {
+            fs::write(player.join(file), "Fixture\n").unwrap();
+        }
+        let folder = made_dir().unwrap();
+        let exe = home().join("wow-companion.exe");
+        let tools = crate::mcp::tools();
+        assert_eq!(tools["tools"].as_array().unwrap().len(), 17);
+        let tools_bytes = serde_json::to_vec(tools["tools"].as_array().unwrap())
+            .unwrap()
+            .len();
+        for (name, caps) in [
+            ("claude", [(23585, 67866), (4278, 48559), (24799, 69080)]),
+            ("codex", [(23783, 72361), (4476, 53054), (24997, 73575)]),
+            ("agy", [(23811, 68092), (4504, 48785), (25025, 69306)]),
+        ] {
+            for (mode, (prompt_cap, total_cap)) in
+                ["normal", "thinking", "dev-load"].into_iter().zip(caps)
+            {
+                let thinking = mode == "thinking";
+                let mut settings = Settings::read().unwrap();
+                settings.set(
+                    "dev_load_main",
+                    if mode == "dev-load" { "on" } else { "off" },
+                );
+                let mut state = super::Conversation::default();
+                let mut session = Session::resumed();
+                session.setup = "game: Game\nAddOns: AddOns\nsaved variables: Saves\nthis project: Project\nhelper: Helper".into();
+                let message = if thinking {
+                    "hello".into()
+                } else {
+                    session.message("hello", None, name, &mut state).unwrap()
+                };
+                let rules =
+                    home()
+                        .join("agent")
+                        .join(if thinking { "think.md" } else { "rules.md" });
+                let appended =
+                    super::super::appended_prompt(&settings, &session, &mut state.notes).unwrap();
+                // Only the two temporary paths and checkout line endings vary.
+                for file in [&rules, &appended] {
+                    let text = fs::read_to_string(file)
+                        .unwrap()
+                        .replace("\r\n", "\n")
+                        .replace(
+                            &crate::data::notes_file("").display().to_string(),
+                            "player/notes-main.md",
+                        )
+                        .replace(
+                            &session
+                                .file("character", "txt")
+                                .unwrap()
+                                .display()
+                                .to_string(),
+                            "character.txt",
+                        );
+                    fs::write(file, text).unwrap();
+                }
+                let (cmd, stdin) = super::engine(name)
+                    .unwrap()
+                    .start(&mut super::Turn {
+                        slot: "",
+                        model: None,
+                        effort: None,
+                        state: &mut state,
+                        rules: &rules,
+                        appended: &appended,
+                        message: &message,
+                        thinking,
+                        launch: None,
+                        number: 0,
+                        source: &exe,
+                        turns: super::super::TURNS,
+                        folder: &folder,
+                        exe: &exe,
+                    })
+                    .unwrap();
+                let frames: Vec<Value> = stdin
+                    .lines()
+                    .map(|line| serde_json::from_str(line).unwrap())
+                    .collect();
+                let first = &frames[0];
+                let arg = |key: &str| cmd.get_args().skip_while(|a| *a != key).nth(1).unwrap();
+                let (prompt_bytes, schema) = match name {
+                    "claude" => (
+                        fs::read(arg("--system-prompt-file")).unwrap().len()
+                            + fs::read(arg("--append-system-prompt-file")).unwrap().len()
+                            + frames[1]["message"]["content"].as_str().unwrap().len(),
+                        first["request"]["jsonSchema"].clone(),
+                    ),
+                    "codex" => (
+                        first["thread"]["baseInstructions"].as_str().unwrap().len()
+                            + first["turn"]["input"][0]["text"].as_str().unwrap().len(),
+                        first["turn"]["outputSchema"].clone(),
+                    ),
+                    "agy" => (
+                        first["message"]["content"].as_str().unwrap().len(),
+                        serde_json::from_slice(&fs::read(arg("--json-schema")).unwrap()).unwrap(),
+                    ),
+                    _ => unreachable!(),
+                };
+                assert!(schema.is_object());
+                let reply_bytes = serde_json::to_vec(&schema).unwrap().len();
+                let total_bytes = prompt_bytes + reply_bytes + tools_bytes;
+                for (part, actual, limit) in [
+                    ("prompt", prompt_bytes, prompt_cap),
+                    (
+                        "schema",
+                        reply_bytes,
+                        if name == "codex" { 16358 } else { 12061 },
+                    ),
+                    ("tools", tools_bytes, 32220),
+                    ("total", total_bytes, total_cap),
+                ] {
+                    assert!(
+                        actual > 0 && actual <= limit,
+                        "{name} {mode} {part} bytes: actual {actual}, limit {limit}, delta {:+}",
+                        actual as isize - limit as isize
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn only_an_enabled_conversation_receives_the_live_edit_topic() {
         let (out, own) = in_own_companion("agent::engine::tests::assemble_gated_requests", &[]);
         std::fs::remove_dir_all(own.root).unwrap();

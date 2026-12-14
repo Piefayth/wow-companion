@@ -5,13 +5,12 @@ a test's stand-in of a frame can refuse one that does not exist instead of answe
 misspelt name with nothing.
 
     import luagame
-    lua = luagame.runtime()         # unpack_returned_tuples=True
-    luagame.strict(lua)             # then Known(name) and Unknown(name) in Lua
+    lua = luagame.runtime()         # frame-free, for reducers
+    ui = luagame.ui()               # client widgets, events, timers and vocabulary
 
 A frame's time is the work it did, never the wall clock: `CPU_MS()` in the runtime (and
 `cpu_ms()` here) is this thread's CPU time in milliseconds, so a test's frame limit means what
-the game's does (the Lua's own cost) and holds while other processes take the CPU (test_all
-runs every check side by side). `os.clock` is no measure of that on Windows, where the C
+the game's does (the Lua's own cost) and holds while other processes take the CPU. `os.clock` is no measure of that on Windows, where the C
 runtime's clock() is wall time since the process began.
 
 known() is read from docs/api-1.60.1-signatures.txt (Blizzard's documentation of the client's
@@ -368,23 +367,40 @@ end
 """
 
 
+def ui(**kw):
+    """A fresh client runtime with the pinned widget vocabulary and deterministic frames."""
+    lua = runtime(**kw)
+    strict(lua)
+    lua.execute(Path(HERE, "luagame_ui.lua").read_bytes(), name="@luagame_ui.lua")
+    return lua
+
+
+ENGINE = Path(ROOT, "addon/WowCompanion/Engine.lua").read_text(encoding="utf-8")
+
+
+def engine(lua, *methods):
+    """Boot Core, or install only the named Core functions in a domain's own WC."""
+    if not methods:
+        lua.execute(ENGINE, name="@Engine.lua")
+        return
+    for name in methods:
+        part = re.search(r"(?ms)^(\s*)function WC\.%s\(.*?^\1end$" % name, ENGINE)
+        if not part:
+            raise ValueError(f"WC.{name} missing in Engine.lua")
+        lua.execute(part[0], name="@Engine.lua")
+
+
 def gate(lua):
     """Core's gate (Engine.lua's block between its markers: WC.AgentCode, WC.AsAgent, WC.Press,
     WC.Pressing) into a test's runtime, with the game's debugstack stood in for; WC is made when the
     test has none yet."""
-    engine = open(os.path.join(ROOT, "addon", "WowCompanion", "Engine.lua"), encoding="utf-8").read()
-    block = re.search(r"(?s)-- gate >>>.*?\n(.*?)-- <<< gate", engine)
+    block = re.search(r"(?s)-- gate >>>.*?\n(.*?)-- <<< gate", ENGINE)
     if not block:
         raise SystemExit("Engine.lua's gate block (between its markers) was not found")
     lua.execute(DEBUGSTACK)
     lua.execute("WC = WC or {} " + block.group(1))
-    combat_off = re.search(r"(?ms)^(\s*)function WC\.CombatOff\(.*?^\1end$", engine)
-    if not combat_off:
-        raise SystemExit("Engine.lua's WC.CombatOff was not found")
-    lua.execute(
-        "if not WC.InCombat then function WC.InCombat() return InCombatLockdown and InCombatLockdown() == true or false end end\n"
-        + combat_off.group(0)
-    )
+    lua.execute("if not WC.InCombat then function WC.InCombat() return InCombatLockdown and InCombatLockdown() == true or false end end")
+    engine(lua, "CombatOff")
 
 
 def focus_lua():
@@ -393,8 +409,7 @@ def focus_lua():
     Window.lua places it: a page's focus is asked of the page, never of a frame a stand-in calls
     focused whatever it is given (every harness did, and cross on a secure row did nothing in game
     while the tests passed, 2026-12-09). Lua text, run after the test's CreateFrame and UIParent."""
-    engine = open(os.path.join(ROOT, "addon", "WowCompanion", "Engine.lua"), encoding="utf-8").read()
-    parts = [re.search(r"(?ms)^(\s*)%s.*?^\1end$" % head, engine) for head in
+    parts = [re.search(r"(?ms)^(\s*)%s.*?^\1end$" % head, ENGINE) for head in
              (r"local function manager\(\)", r"function WC\.IsFocused\(")]
     if not all(parts):
         raise SystemExit("Engine.lua's manager() or WC.IsFocused was not found")
@@ -516,14 +531,13 @@ def _kept(name, make):
     sig = hashlib.sha1(Path(__file__).read_bytes() + commit.encode())
     sig.update(Path(ROOT, "docs", "api-1.60.1-signatures.txt").read_bytes())
     path = os.path.join(ROOT, "target", "luagame", "%s-%s.txt" % (name, sig.hexdigest()))
-    if os.path.exists(path):
-        return set(Path(path).read_text(encoding="utf-8").split())
-    names = make()
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path + ".%d" % os.getpid(), "w", encoding="utf-8") as f:
-        f.write("\n".join(sorted(names)))
-    os.replace(path + ".%d" % os.getpid(), path)
-    return names
+    import guard
+    with guard.produce(path) as stage:
+        if stage is None:
+            return set(Path(path).read_text(encoding="utf-8").split())
+        names = make()
+        stage.write("\n".join(sorted(names)).encode())
+        return names
 
 
 def widget():

@@ -59,15 +59,12 @@ def prefix(lua, install, seq):
     return data
 
 
-def _fixture(lua):
-    lua.globals().PACK_MAP = lua.table_from(dict(nx=250,ny=250,exposure="",protocol="none"))
-    lua.globals().ENTRY = lambda pins, i, j: "\t".join((
-        f"1,1,0,calm,{int(bool(pins))},0",pins,"","",pp.spans({(i,j):1}),""))
+from harness_compendium import spatial_fixture, bookmap
 
 
 def _load_fused_lua():
     lua = luagame.runtime()
-    _fixture(lua)
+    spatial_fixture(lua)
     lua.execute(luagame.ENCODING)
     lua.execute((ADDON / "Game.lua").read_text(encoding="utf-8"))
     lua.execute((ADDON / "Grid.lua").read_text(encoding="utf-8"))
@@ -81,44 +78,6 @@ HarvestChecklist.Sources = {
 }
 """)
     lua.execute((ADDON / "Fused.lua").read_text(encoding="utf-8"))
-    return lua
-
-
-def _load_bookmap_lua():
-    lua, _ = book.setup(20261211, plant=True)
-    _fixture(lua)
-    lua.execute("""
-local C = HarvestChecklist
-local Store = C.BookStore
-C.Map = function() return {w=1000,h=1000,cols=50,rows=50} end
-C.Game.ArtLayers = function()
-    if not FAIL_FRAME then return {{layerWidth=1002,layerHeight=668,tileWidth=256,tileHeight=256}} end
-end
-C.BookFormat.player = function() end
-C.BookFormat.entryAtlas = function() return "atlas" end
-local prepare = Store.prepare
-PREPARE_CALLS = 0
-Store.prepare = function(p) PREPARE_CALLS = PREPARE_CALLS+1; return prepare(p) end
-function RESOLVE(e,map)
-    Store.sliceEnd = math.huge
-    for i=1,8 do
-        local p,pending = Store.placeOf(e,map)
-        if not pending then return p end
-        Store.solve()
-        Store.resolve()
-    end
-    error("position failed to settle")
-end
-function Store.runAllJobs()
-    local ran = 0
-    Store.sliceEnd = math.huge
-    while next(Store.jobs) do if Store.heatWork() then ran=ran+1 end end
-    return ran
-end
-WC.Use = function(name) return PROVIDED[name] end
-WC.Has = function(name,method) return PROVIDED[name] and (not method or PROVIDED[name][method]) end
-""")
-    lua.execute((ADDON / "BookMap.lua").read_text(encoding="utf-8"))
     return lua
 
 
@@ -525,7 +484,7 @@ CompendiumPlaces = {
             self.assertFalse(e_thrall.shape)
 
     def test_pins_replace_density_but_movement_preserves_the_entire_view(self):
-        lua = _load_bookmap_lua()
+        lua = bookmap()
         lua.execute("""
 local C = HarvestChecklist
 local Map = C.BookMap
@@ -565,7 +524,7 @@ assert(area.fused and area.drawn==area.fused.outline and #area.marks==0)
                   [(t, 1454, 110., 210., False, 1, "SPELL_CAST_SUCCESS", "src") for t in (1., 2.)]
                   for npc in old}
         rebuilt, _ = pp.build_entries({}, {}, [], {}, {}, tracks, {}, {1454: pt.Frame(1, 1000., 1000., 1000., 1000.)})
-        lua = _load_bookmap_lua()
+        lua = bookmap()
         eg = ADDON.parent / "Compendium_EGLink"
         for file in (eg / "Compendium_EGLink.toc").read_text().splitlines():
             if file.startswith(("Data_Init_", "Data_npc_")):
@@ -630,7 +589,7 @@ end
 """)
 
     def test_resolver_walk_by_siblings_and_provider(self):
-        lua = _load_bookmap_lua()
+        lua = bookmap()
         lua.execute("""
 local C, map = HarvestChecklist,1454
 local T,S = C.Places,C.BookStore
@@ -706,7 +665,7 @@ end
 """)
 
     def test_empty_pass_refreshes_a_published_map(self):
-        lua = _load_bookmap_lua()
+        lua = bookmap()
         lua.execute("""
 local C = HarvestChecklist
 local T,Map,Store = C.Places,C.BookMap,C.BookStore
@@ -787,7 +746,7 @@ assert(latest.cursor==5 and latest.E[125][125]==5)
         - noMap() clears E.heatKey, E.drawn, E.weak, E.fused when frame() fails.
         - Switching subjects cancels previously queued legacy occupancy jobs.
         """
-        lua = _load_bookmap_lua()
+        lua = bookmap()
         lua.execute("""
 CompendiumPlaces = {
     shipped = {
@@ -943,7 +902,7 @@ CompendiumPlaces = {
     def test_mapview_paced_fused_rendering_and_shared_color(self):
         """Verify WC.MapView paces large fused grids across OnUpdate frames using cap.paintDensity
         and cancels cleanly on Hide()."""
-        lua = _load_bookmap_lua()
+        lua = bookmap()
         lua.execute("""
 local _clock = 0
 function WC.Background(job) DRAW = job end
@@ -1022,7 +981,7 @@ for _, v in ipairs(rgba) do assert(type(v) == "number") end
 
     def test_registered_panel_discards_superseded_job(self):
         lua, _ = book.setup(20261211, plant=True)
-        _fixture(lua)
+        spatial_fixture(lua)
         lua.globals().RAW = lua.globals().ENTRY("",0,0)
         lua.execute("""
 local C = HarvestChecklist

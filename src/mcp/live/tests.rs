@@ -1,6 +1,64 @@
 use super::{REPLY, Request, Tool, Value, compile, expression, json, lua, response};
 use Tool::*;
 
+#[test]
+fn documented_live_reads_match_discovery() {
+    use std::collections::BTreeSet;
+    fn unique(names: &str, count: usize) -> BTreeSet<&str> {
+        let mut set = BTreeSet::new();
+        for name in names.split_whitespace() {
+            assert!(set.insert(name), "duplicate {name}");
+        }
+        assert_eq!(set.len(), count);
+        set
+    }
+    let doc = include_str!("../../../agent/code.md");
+    let registry = unique(super::GETTERS, 58);
+    let (_, tail) = doc.split_once("```game_read-getters").unwrap();
+    let list = crate::mcp::tools();
+    let game = list["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "game_read")
+        .unwrap();
+    let fields = &game["inputSchema"]["properties"];
+    for names in [
+        tail.split_once("```").unwrap().0,
+        fields["code"]["description"].as_str().unwrap(),
+    ] {
+        let actual = unique(names, 58);
+        assert!(
+            actual == registry,
+            "missing {:?}, extra {:?}",
+            registry.difference(&actual),
+            actual.difference(&registry)
+        );
+    }
+    let modes = fields["mode"]["enum"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect::<Vec<_>>();
+    let expected = "bags character look loot lua market_evidence travel";
+    assert_eq!(modes.len(), 7);
+    assert_eq!(
+        modes.into_iter().collect::<BTreeSet<_>>(),
+        unique(expected, 7)
+    );
+    assert!(doc.contains(&format!("`{expected}`")));
+    let mut count = 0;
+    for example in include_str!("../../../agent/rules.md")
+        .split("```game_read-lua")
+        .skip(1)
+    {
+        expression(example.split_once("```").unwrap().0.trim()).unwrap();
+        count += 1;
+    }
+    assert!(count > 0);
+}
+
 fn request(tool: Tool, args: Value) -> Request {
     compile(tool, args.as_object().unwrap().clone()).unwrap()
 }
@@ -161,11 +219,8 @@ fn generated_requests_run_in_the_game_sandbox() {
     let mut child = Command::new("python").args(["-I","-c",r#"
 import sys,json
 sys.path.insert(0,"tools")
-import test_sandbox as s
-lua=s.luagame.runtime()
-lua.execute(s.STAND_IN)
-s.luagame.gate(lua)
-lua.execute(open(s.SANDBOX, encoding="utf8").read())
+from harness_sandbox import sandbox
+lua=sandbox()
 lua.execute(r"""
 WC.Jobs={Model=function() return {Job=function() return {slot='',state='running',lead=1,attempt=1} end} end}
 WowCompanion_Strip={Send=function(t) assert(not RESULT) RESULT=t end}

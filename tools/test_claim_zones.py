@@ -24,7 +24,7 @@ function drain()
  if x.built and x.qh>x.qt then
    if not WC.Kept('Background').runner:IsShown() then return i end
  end end;error('work did not drain') end
-function timer()local t=TIMERS;TIMERS={};for _,f in ipairs(t)do f()end;return drain() end
+function timer() RUN_TIMERS() return drain() end
 PUBLISHED=0;local apply=c.BookStore.applyClaim;c.BookStore.applyClaim=function(...)PUBLISHED=PUBLISHED+1;return apply(...)end
 """)
 b.reindex(L,"CompendiumEGLink")

@@ -39,901 +39,14 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
 
-ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-CORE = os.path.join(ROOT, "addon", "WowCompanion")
-LINK = os.path.join(ROOT, "addon", "WowCompanion_Link")
-AGENT = os.path.join(ROOT, "addon", "WowCompanion_Agent")
+from harness_window import (AGENT, CORE, ROOT, CORE_AND_AGENT_FILES, COLD_LOCKDOWN_STARTUP_ASSERT,
+                            REAL_WINDOW_HARNESS, combat_window)
+from harness_compendium import world
+
 CHECKLIST = os.path.join(ROOT, "addon", "Harvest_Checklist")
 
-
-REAL_WINDOW_HARNESS = r"""
-NOW = 1000.0
-CPU_TIME = 100.0
-LOCKDOWN = START_LOCKDOWN == true
-MOUSE = false
-SECURE_EXEC = false
-RESTRICTED = LOCKDOWN and { [1] = true } or {}
-EVENT_LOG = {}
-BINDINGS = {}
-DRIVERS = {}
-MENU_UTIL_CALLS = 0
-ANCHOR_CALLS = {}
-IGNORED_FRAMES = {}
-FOCUSABLE_FRAMES = {}
-STOP_MOVING_CALLS = 0
-STOP_MOVING_IN_COMBAT = 0
-PARENTED_IN_COMBAT = 0
-EVENT_FRAMES = {}
-ALL_FRAMES = {}
-
-local function log(msg) EVENT_LOG[#EVENT_LOG + 1] = msg end
-
-local function checkProtected(f, op)
-	if LOCKDOWN and not SECURE_EXEC and f and f.isProtected then
-		error("Protected call " .. op .. " on " .. tostring(f.name or f.kind) .. " during combat lockdown", 2)
-	end
-end
-
-function InCombatLockdown() return LOCKDOWN end
-function UnitAffectingCombat() return LOCKDOWN end
-function GetTime() return NOW end
-function time() return math.floor(NOW) end
-date = os.date
-function debugprofilestop() return CPU_TIME end
-function issecretvalue() return false end
-function wipe(t) for k in pairs(t) do t[k] = nil end return t end
-function strtrim(s) return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", "")) end
-function geterrorhandler() return function(e) error(tostring(e), 0) end end
-function IsLoggedIn() return true end
-function IsModifierKeyDown() return false end
-function IsShiftKeyDown() return false end
-function IsModifiedClick() return false end
-function GetPhysicalScreenSize() return 1920, 1080 end
-function GetCursorPosition() return 500, 500 end
-function GetMouseFoci() return {} end
-function GetCurrentKeyBoardFocus() return nil end
-function BreakUpLargeNumbers(n) return tostring(n) end
-function GetMoney() return 500000 end
-function UnitFactionGroup() return "Horde" end
-function UnitExists() return false end
-function PlaySound() end
-function CreateColor(r, g, b, a) return { r = r, g = g, b = b, a = a or 1 } end
-function CreateAnchor(point, rel, relPoint, x, y) return { point = point, rel = rel, relPoint = relPoint, x = x or 0, y = y or 0 } end
-function PanelTemplates_SetNumTabs(f, n) f.numTabs = n end
-function PanelTemplates_SetTab() error("PanelTemplates_SetTab must not be called by Window.lua SelectTab", 2) end
-UI_PANEL_LEFT = nil
-function ShowUIPanel(f)
-	if LOCKDOWN and not SECURE_EXEC then error("ShowUIPanel in combat lockdown", 2) end
-	if f and f.name and UIPanelWindows[f.name] and UIPanelWindows[f.name].area == "left" then
-		UI_PANEL_LEFT = f
-	end
-	f:Show()
-end
-function HideUIPanel(f)
-	if not f then return end
-	if LOCKDOWN and not SECURE_EXEC then error("HideUIPanel in combat lockdown", 2) end
-	if UI_PANEL_LEFT == f then UI_PANEL_LEFT = nil end
-	f:Hide()
-end
-function CloseAllWindows()
-	if UI_PANEL_LEFT then HideUIPanel(UI_PANEL_LEFT) end
-end
-DropdownButtonMixin = { Event = { OnUpdate = "OnUpdate" } }
-MinimalSliderWithSteppersMixin = { Event = { OnValueChanged = "OnValueChanged" } }
-
-Enum = {
-	AddOnRestrictionType = { Combat = 1, Chat = 2 },
-	AddOnRestrictionState = { Inactive = 0, Activating = 1, Active = 2 },
-	InputDeviceInterfaceType = { Mkb = 0, Gamepad = 1 },
-	ItemClass = { Weapon = 2, Armor = 4 },
-	TooltipDataLineType = { Blank = 1, SellPrice = 11, ItemName = 22, Separator = 23 },
-}
-C_InputInterfaceStyle = { GetCurrentStyle = function() return MOUSE and 0 or 1 end }
-C_RestrictedActions = { IsAddOnRestrictionActive = function(t) return RESTRICTED[t] == true end }
-InputUtil = { IsGamepadUIEnabled = function() return not MOUSE end }
-C_Texture = { GetAtlasInfo = function() return { width = 16, height = 16 } end }
-C_AddOns = {
-	IsAddOnLoaded = function() return true end,
-	GetNumAddOns = function() return 0 end,
-	GetAddOnInfo = function() return nil end,
-	LoadAddOn = function() return false end,
-}
-C_Timer = { After = function(_, fn) fn() end }
-C_Item = { IsItemDataCachedByID = function() return true end, GetItemInfo = function() return "Rugged Leather", "|Hitem:8170|h[Rugged Leather]|h" end, GetItemIconByID = function() return 134400 end, GetItemCount = function() return 0 end }
-C_Spell = { GetSpellLink = function(id) return "|Hspell:" .. tostring(id) .. "|h[Spell]|h" end }
-C_TooltipInfo = { GetHyperlink = function() return nil end }
-C_CurrencyInfo = { GetCoinTextureString = function(c) return tostring(c) .. "c" end }
-C_Map = { GetBestMapForUnit = function() return 1411 end, GetPlayerMapPosition = function() return { GetXY = function() return 0.5, 0.5 end } end }
-PixelUtil = { GetPixelToUIUnitFactor = function() return 1 end }
-MenuUtil = {
-	CreateContextMenu = function(owner, fn)
-		MENU_UTIL_CALLS = MENU_UTIL_CALLS + 1
-		if LOCKDOWN then error("MenuUtil.CreateContextMenu called during combat!", 2) end
-		if fn then
-			local m = {
-				CreateTitle = function() end,
-				CreateButton = function() return { SetEnabled = function() end } end,
-				CreateRadio = function() return { SetEnabled = function() end } end,
-			}
-			fn(owner, m)
-		end
-	end,
-}
-
-function hooksecurefunc(tbl, name, hook)
-	if type(tbl) == "table" and type(name) == "string" then
-		local orig = tbl[name]
-		tbl[name] = function(...)
-			local r = orig and { orig(...) } or {}
-			hook(...)
-			return unpack(r)
-		end
-	end
-end
-
-BIND_SEQ = 0
-function ClearOverrideBindings(owner)
-	if LOCKDOWN and not SECURE_EXEC then
-		error("ClearOverrideBindings called insecurely in combat on " .. tostring(owner and owner.name or owner), 2)
-	end
-	BINDINGS[owner] = {}
-end
-function SetOverrideBindingClick(owner, _, key, btn)
-	if LOCKDOWN and not SECURE_EXEC then
-		error("SetOverrideBindingClick called insecurely in combat on " .. tostring(owner and owner.name or owner), 2)
-	end
-	BIND_SEQ = BIND_SEQ + 1
-	BINDINGS[owner] = BINDINGS[owner] or {}
-	BINDINGS[owner][key] = { btn = btn, seq = BIND_SEQ }
-end
-function EFFECTIVE_BUTTON(key)
-	local best, bestSeq
-	for _, map in pairs(BINDINGS) do
-		local e = map[key]
-		if e and (not bestSeq or e.seq > bestSeq) then
-			best, bestSeq = e.btn, e.seq
-		end
-	end
-	return best
-end
-function COMPETING_OWNERS(key)
-	local n = 0
-	for _, map in pairs(BINDINGS) do
-		if map[key] then n = n + 1 end
-	end
-	return n
-end
-BIND_READS = 0
-function GetBindingAction(key)
-	BIND_READS = BIND_READS + 1
-	local btn = EFFECTIVE_BUTTON(key)
-	return btn and ("CLICK " .. btn .. ":LeftButton") or ""
-end
-function COUNT_BINDINGS(owner)
-	local n = 0
-	for _ in pairs(BINDINGS[owner] or {}) do n = n + 1 end
-	return n
-end
-function TOTAL_BINDINGS()
-	local n = 0
-	for _, map in pairs(BINDINGS) do
-		for _ in pairs(map) do n = n + 1 end
-	end
-	return n
-end
-LAST_MACRO_RAN = nil
-function PRESS_KEY(key, down)
-	local btnName = EFFECTIVE_BUTTON(key)
-	if not btnName then return false end
-	local b = _G[btnName]
-	assert(b, "bound button missing: " .. tostring(btnName))
-	b:Click("LeftButton", down)
-	return true
-end
-
-local function makeHandle(frame)
-	return {
-		GetFrameRef = function(_, name)
-			local target = frame.frameRefs and frame.frameRefs[name]
-			return target and makeHandle(target) or nil
-		end,
-		GetAttribute = function(_, k) return frame:GetAttribute(k) end,
-		IsShown = function() return frame:IsShown() end,
-		IsVisible = function() return frame:IsVisible() end,
-		ClearBindings = function() BINDINGS[frame] = {} end,
-		SetBindingClick = function(_, _, key, btn)
-			BIND_SEQ = BIND_SEQ + 1
-			BINDINGS[frame] = BINDINGS[frame] or {}
-			BINDINGS[frame][key] = { btn = btn, seq = BIND_SEQ }
-		end,
-		GetParent = function() return frame.parent and makeHandle(frame.parent) or nil end,
-		Hide = function()
-			local prev = SECURE_EXEC
-			SECURE_EXEC = true
-			frame:Hide()
-			SECURE_EXEC = prev
-		end,
-		Show = function()
-			local prev = SECURE_EXEC
-			SECURE_EXEC = true
-			frame:Show()
-			SECURE_EXEC = prev
-		end,
-		SetAttribute = function(_, k, v) frame.attrs[k] = v end,
-	}
-end
-
-local function runSnippet(frame, code, extra)
-	if not code or code == "" then return end
-	local prev = SECURE_EXEC
-	SECURE_EXEC = true
-	local env = {
-		self = makeHandle(frame),
-		PlayerInCombat = function() return LOCKDOWN or RESTRICTED[1] == true end,
-		pairs = pairs, ipairs = ipairs, tostring = tostring,
-	}
-	if extra then for k, v in pairs(extra) do env[k] = v end end
-	local fn = assert(loadstring(code, "secure-snippet"))
-	setfenv(fn, env)
-	local ok, err = pcall(fn)
-	SECURE_EXEC = prev
-	if not ok then error("Secure snippet failed: " .. tostring(err), 2) end
-end
-
-function SecureHandlerSetFrameRef(frame, label, target)
-	if LOCKDOWN and not SECURE_EXEC then error("SecureHandlerSetFrameRef in combat", 2) end
-	frame.frameRefs = frame.frameRefs or {}
-	frame.frameRefs[label] = target
-	frame.attrs = frame.attrs or {}
-	frame.attrs["frameref-" .. label] = target
-end
-
-function SecureHandlerWrapScript(frame, handler, header, snippet)
-	if LOCKDOWN and not SECURE_EXEC then error("SecureHandlerWrapScript in combat", 2) end
-	frame.wrapped = frame.wrapped or {}
-	frame.wrapped[handler] = { header = header, snippet = snippet }
-end
-
-function RegisterStateDriver(frame, state, expr)
-	if LOCKDOWN and not SECURE_EXEC then error("RegisterStateDriver in combat", 2) end
-	DRIVERS[#DRIVERS + 1] = { frame = frame, state = state, expr = expr }
-	if state == "visibility" and expr == "[combat] show; hide" then
-		local prev = SECURE_EXEC
-		SECURE_EXEC = true
-		frame:SetShown(LOCKDOWN)
-		SECURE_EXEC = prev
-	end
-end
-
-local Region = {}
-local function makeRegion(parent, kind, name, template)
-	local prot = template and template:find("Secure") ~= nil or false
-	local r = setmetatable({
-		parent = parent, kind = kind, name = name, template = template,
-		isProtected = prot,
-		w = 560, h = 340, x = 16, y = 400, text = "", shown = true, alpha = 1,
-		enabled = true, level = 1, strata = "DIALOG",
-		scripts = {}, hooks = {}, events = {}, attrs = {}, points = {},
-		children = {}, frameRefs = {}, wrapped = {},
-	}, Region)
-	if parent and parent.children then parent.children[#parent.children + 1] = r end
-	if name then _G[name] = r end
-	ALL_FRAMES[#ALL_FRAMES + 1] = r
-	return r
-end
-
-local function propagateVisibility(f, wasVis)
-	local nowVis = f:IsVisible()
-	if nowVis == wasVis then return end
-	if nowVis then
-		if f.template and f.template:find("SecureHandlerShowHideTemplate") and f.attrs._onshow then
-			runSnippet(f, f.attrs._onshow)
-		end
-		if f.scripts.OnShow then f.scripts.OnShow(f) end
-		for _, h in ipairs(f.hooks.OnShow or {}) do h(f) end
-	else
-		if f.wrapped and f.wrapped.OnHide then
-			runSnippet(f, f.wrapped.OnHide.snippet)
-		end
-		if f.template and f.template:find("SecureHandlerShowHideTemplate") and f.attrs._onhide then
-			runSnippet(f, f.attrs._onhide)
-		end
-		if f.scripts.OnHide then f.scripts.OnHide(f) end
-		for _, h in ipairs(f.hooks.OnHide or {}) do h(f) end
-	end
-	for _, child in ipairs(f.children or {}) do
-		if child.shown then propagateVisibility(child, wasVis) end
-	end
-end
-
-local methods = {
-	GetObjectType = function(s) return s.kind end,
-	IsObjectType = function(s, k) return s.kind == k end,
-	IsProtected = function(s) return s.isProtected == true end,
-	IsForbidden = function() return false end,
-	GetName = function(s) return s.name end,
-	GetParent = function(s) return s.parent end,
-	GetChildren = function(s) return unpack(s.children or {}) end,
-	GetRegions = function() end,
-	SetParent = function(s, p)
-		checkProtected(s, "SetParent")
-		if s.parent and s.parent.children then
-			for i = #s.parent.children, 1, -1 do
-				if s.parent.children[i] == s then table.remove(s.parent.children, i) end
-			end
-		end
-		s.parent = p
-		if p and p.children then p.children[#p.children + 1] = s end
-	end,
-	GetWidth = function(s) return s.w end, GetHeight = function(s) return s.h end,
-	SetWidth = function(s, w) checkProtected(s, "SetWidth") s.w = w end,
-	SetHeight = function(s, h) checkProtected(s, "SetHeight") s.h = h end,
-	SetSize = function(s, w, h) checkProtected(s, "SetSize") s.w, s.h = w, h end,
-	GetLeft = function(s) return s.x end, GetTop = function(s) return s.y end,
-	GetRight = function(s) return s.x + s.w end, GetBottom = function(s) return s.y - s.h end,
-	GetCenter = function(s) return s.x + s.w / 2, s.y - s.h / 2 end,
-	GetRect = function(s) return s.x, s.y - s.h, s.w, s.h end,
-	GetScale = function(s) return s.scale or 1 end, SetScale = function(s, v) checkProtected(s, "SetScale") s.scale = v end,
-	GetEffectiveScale = function(s) return s.scale or 1 end,
-	GetFrameLevel = function(s) return s.level end, SetFrameLevel = function(s, l) s.level = l end,
-	GetFrameStrata = function(s) return s.strata end, SetFrameStrata = function(s, st) s.strata = st end,
-	GetAlpha = function(s) return s.alpha end, SetAlpha = function(s, a) s.alpha = a end,
-	SetIgnoreParentAlpha = function(s, on) s.ignoreParentAlpha = on and true or false end,
-	IsIgnoringParentAlpha = function(s) return s.ignoreParentAlpha == true end,
-	GetText = function(s) return s.text end, SetText = function(s, t) s.text = t or "" end,
-	GetStringWidth = function(s) return #tostring(s.text or "") * 6 end,
-	GetUnboundedStringWidth = function(s) return #tostring(s.text or "") * 6 end,
-	GetUnboundedStringWidthForText = function(_, t) return #tostring(t or "") * 6 end,
-	GetStringHeight = function() return 14 end,
-	GetFont = function() return "font", 12, "" end,
-	SetFont = function() end, SetSpacing = function() end, SetIndentedWordWrap = function() end,
-	SetShadowColor = function() end, SetShadowOffset = function() end,
-	SetFontObject = function(s, f) s.font = f end, CopyFontObject = function() end,
-	SetFontString = function(s, fs) s.fontString = fs end,
-	GetFontString = function(s) s.fontString = s.fontString or makeRegion(s, "FontString") return s.fontString end,
-	SetNormalFontObject = function() end, SetHighlightFontObject = function() end, SetDisabledFontObject = function() end,
-	SetTextColor = function(s, r, g, b, a) s.textColor = { r, g, b, a or 1 } end,
-	GetTextColor = function(s) local c = s.textColor or { 1, 1, 1, 1 } return c[1], c[2], c[3], c[4] end,
-	SetVertexColor = function(s, r, g, b, a) s.vc = { r, g, b, a or 1 } end,
-	GetVertexColor = function(s) local c = s.vc or { 1, 1, 1, 1 } return c[1], c[2], c[3], c[4] end,
-	SetTexture = function(s, t) s.texture = t end, SetTexCoord = function() end,
-	SetTexelSnappingBias = function() end, SetSnapToPixelGrid = function() end, SetBlendMode = function() end,
-	SetGradient = function() end, SetRotation = function() end, AddMaskTexture = function() end,
-	CreateMaskTexture = function(s) return makeRegion(s, "MaskTexture") end,
-	SetOrientation = function() end, SetObeyStepOnDrag = function() end, SetValueStep = function() end,
-	SetThumbTexture = function() end, GetThumbTexture = function(s) return makeRegion(s, "Texture") end,
-	GetValue = function(s) return s.val or 0 end, GetMinMaxValues = function() return 0, 100 end,
-	SetAtlas = function(s, a) s.atlas = a end, GetAtlas = function(s) return s.atlas end,
-	SetColorTexture = function(s, r, g, b, a) s.colour = { r, g, b, a } end,
-	SetNormalTexture = function() end, SetPushedTexture = function() end,
-	SetDisabledTexture = function() end, SetHighlightTexture = function() end,
-	SetNormalAtlas = function() end, SetPushedAtlas = function() end,
-	SetHighlightAtlas = function() end, SetDisabledAtlas = function() end,
-	GetNormalTexture = function(s) return makeRegion(s, "Texture") end,
-	GetPushedTexture = function(s) return makeRegion(s, "Texture") end,
-	GetHighlightTexture = function(s) return makeRegion(s, "Texture") end,
-	GetDisabledTexture = function(s) return makeRegion(s, "Texture") end,
-	SetDesaturated = function() end, SetHorizTile = function() end, SetVertTile = function() end,
-	SetJustifyH = function() end, SetJustifyV = function() end,
-	SetWordWrap = function() end, SetNonSpaceWrap = function() end, SetMaxLines = function() end, SetTextScale = function() end,
-	SetThickness = function() end, SetStartPoint = function() end, SetEndPoint = function() end,
-	SetBackdrop = function() end, SetBackdropColor = function() end, SetBackdropBorderColor = function() end,
-	SetOwner = function() end, SetHyperlink = function() end,
-	SetPoint = function(s, ...)
-		checkProtected(s, "SetPoint")
-		local a1, a2 = ...
-		if s.isProtected and type(a2) == "table" and a2.kind == "Texture" then
-			error("Protected frame " .. tostring(s.name or s.kind) .. " cannot anchor to a Texture!", 2)
-		end
-		s.points[#s.points + 1] = { ... }
-	end,
-	ClearAllPoints = function(s) checkProtected(s, "ClearAllPoints") s.points = {} end,
-	SetAllPoints = function(s, to) checkProtected(s, "SetAllPoints") s.allPoints = to or true end,
-	GetNumPoints = function(s) return #s.points end, GetPoint = function(s, i) return unpack(s.points[i] or {}) end,
-	SetClampedToScreen = function(s, c) s.clamped = c end, IsClampedToScreen = function(s) return s.clamped end,
-	SetClampRectInsets = function() end, SetClipsChildren = function(s, on) s.clips = on end,
-	SetMovable = function() end, SetResizable = function() end, SetResizeBounds = function() end,
-	StartMoving = function(s) checkProtected(s, "StartMoving") s.moving = true end,
-	StartSizing = function(s) checkProtected(s, "StartSizing") s.sizing = true end,
-	StopMovingOrSizing = function(s)
-		STOP_MOVING_CALLS = STOP_MOVING_CALLS + 1
-		if LOCKDOWN and not SECURE_EXEC then STOP_MOVING_IN_COMBAT = STOP_MOVING_IN_COMBAT + 1 end
-		checkProtected(s, "StopMovingOrSizing")
-		s.moving, s.sizing = false, false
-	end,
-	SetID = function(s, id) s.id = id end, GetID = function(s) return s.id or 0 end,
-	SetButtonState = function() end,
-	SetEnabled = function(s, on) s.enabled = on and true or false end, IsEnabled = function(s) return s.enabled end,
-	Enable = function(s) s.enabled = true end, Disable = function(s) s.enabled = false end,
-	EnableMouse = function(s, on) s.mouse = on end, EnableMouseWheel = function() end,
-	SetMouseMotionEnabled = function() end, SetMouseClickEnabled = function() end,
-	SetMotionScriptsWhileDisabled = function() end,
-	RegisterForDrag = function() end, RegisterForClicks = function() end, SetHitRectInsets = function() end,
-	SetAutoFocus = function() end, SetHistoryLines = function() end,
-	SetMultiLine = function() end, SetMaxLetters = function() end, HighlightText = function() end, SetCursorPosition = function() end,
-	SetFocus = function(s) s.hasFocus = true end, ClearFocus = function(s) s.hasFocus = false end,
-	HasFocus = function(s) return s.hasFocus == true end, AddHistoryLine = function() end,
-	IsHighlightLocked = function(s) return s.highlightLocked == true end,
-	LockHighlight = function(s) s.highlightLocked = true end,
-	UnlockHighlight = function(s) s.highlightLocked = false end,
-	SetVerticalScroll = function(s, v) s.vscroll = v end, GetVerticalScroll = function(s) return s.vscroll or 0 end,
-	GetVerticalScrollRange = function(s) return s.vrange or 200 end,
-	SetScrollChild = function(s, c) s.scrollChild = c end, UpdateScrollChildRect = function() end,
-	SetStatusBarTexture = function() end, SetStatusBarColor = function() end,
-	GetStatusBarTexture = function(s) s._sbTex = s._sbTex or makeRegion(s, "Texture") return s._sbTex end,
-	SetMinMaxValues = function() end, SetValue = function() end,
-	EnableGamePadButton = function() end, EnableKeyboard = function() end, SetPropagateKeyboardInput = function() end,
-	SetAttribute = function(s, k, v) s.attrs[k] = v end, GetAttribute = function(s, k) return s.attrs[k] end,
-	SetupMenu = function() end, OverrideText = function() end, GenerateMenu = function() end,
-	SetDefaultText = function() end, UpdateText = function() end, SetSelectionText = function() end,
-	RegisterCallback = function() end, SetSteppersShown = function() end, Init = function() end,
-	OnStepperClicked = function() end, SignalUpdate = function() end, MouseDown = function() end, MouseUp = function() end,
-	IsShown = function(s) return s.shown == true end,
-	IsVisible = function(s)
-		local f = s
-		while f do
-			if not f.shown then return false end
-			f = f.parent
-		end
-		return true
-	end,
-	Show = function(s)
-		checkProtected(s, "Show")
-		local was = s:IsVisible()
-		s.shown = true
-		propagateVisibility(s, was)
-	end,
-	Hide = function(s)
-		checkProtected(s, "Hide")
-		local was = s:IsVisible()
-		s.shown = false
-		if s.onHideLog then log(s.onHideLog) end
-		propagateVisibility(s, was)
-	end,
-	SetShown = function(s, on)
-		if on then s:Show() else s:Hide() end
-	end,
-	CreateTexture = function(s) return makeRegion(s, "Texture") end,
-	CreateFontString = function(s, n, layer, tpl)
-		if n ~= nil and type(n) ~= "string" then error("bad argument #1 to 'CreateFontString' (string expected, got " .. type(n) .. ")", 2) end
-		if layer ~= nil and type(layer) ~= "string" then error("bad argument #2 to 'CreateFontString' (string expected, got " .. type(layer) .. ")", 2) end
-		if tpl ~= nil and type(tpl) ~= "string" then error("bad argument #3 to 'CreateFontString' (string expected, got " .. type(tpl) .. ")", 2) end
-		return makeRegion(s, "FontString")
-	end,
-	CreateLine = function(s) return makeRegion(s, "Line") end,
-	SetScript = function(s, k, fn) s.scripts[k] = fn end,
-	GetScript = function(s, k) return s.scripts[k] end,
-	HookScript = function(s, k, fn) s.hooks[k] = s.hooks[k] or {} s.hooks[k][#s.hooks[k] + 1] = fn end,
-	RegisterEvent = function(s, ev) s.events[ev] = true EVENT_FRAMES[s] = true end,
-	UnregisterEvent = function(s, ev) s.events[ev] = nil end,
-	UnregisterAllEvents = function(s) s.events = {} end,
-	Click = function(s, btn, down)
-		if down == nil then down = true end
-		if s.template and s.template:find("SecureHandlerClickTemplate") and s.attrs._onclick then
-			runSnippet(s, s.attrs._onclick, {
-				button = btn or "LeftButton",
-				down = down,
-				PlayerInCombat = function() return LOCKDOWN end,
-			})
-			for _, h in ipairs(s.hooks.OnClick or {}) do h(s, btn or "LeftButton", down) end
-			return
-		end
-		if s.wrapped and s.wrapped.PreClick then
-			runSnippet(s, s.wrapped.PreClick.snippet, {
-				owner = makeHandle(s.wrapped.PreClick.header),
-				button = btn or "LeftButton",
-				down = down,
-				PlayerInCombat = function() return LOCKDOWN end,
-			})
-		end
-		if s.scripts.PreClick then s.scripts.PreClick(s, btn or "LeftButton", down) end
-		-- Faithful SecureActionButtonTemplate macro dispatch on useOnKeyDown edge
-		if s.attrs.type == "macro" then
-			local onDown = s.attrs.useOnKeyDown ~= false
-			local text = s.attrs.macrotext
-			if text and text ~= "" and down == onDown then
-				LAST_MACRO_RAN = text
-				local run = text:match("^/run (.+)$")
-				if run then assert(loadstring(run))() end
-			end
-		end
-		if s.scripts.OnClick then s.scripts.OnClick(s, btn or "LeftButton", down) end
-		for _, h in ipairs(s.hooks.OnClick or {}) do h(s, btn or "LeftButton", down) end
-		if s.scripts.PostClick then s.scripts.PostClick(s, btn or "LeftButton", down) end
-	end,
-}
-Region.__index = function(s, k)
-	if methods[k] then return methods[k] end
-	return nil
-end
-
-UIParent = makeRegion(nil, "Frame", "UIParent")
--- Faithful Blizzard_UIParent/UIParent.lua:5-11 + Blizzard_Game/Shared/Game.lua:91-93:
--- UIParent:Show() triggers UI.TopLevelParentShown -> CloseAllWindows() -> HideUIPanel(left) securely!
-UIParent:SetScript("OnShow", function()
-	EventRegistry:TriggerEvent("UI.TopLevelParentShown")
-end)
-UIParent:SetScript("OnHide", function()
-	EventRegistry:TriggerEvent("UI.TopLevelParentHidden")
-end)
-GameTooltip = makeRegion(UIParent, "Frame", "GameTooltip")
-GameTooltip.SetOwner = function() end
-GameTooltip.SetText = function() end
-GameTooltip.AddLine = function() end
-GameTooltip.IsOwned = function() return false end
-GameTooltip.SetHyperlink = function() end
-UIPanelWindows = {}
-UISpecialFrames = {}
-SlashCmdList = {}
-PlaySoundFile = function() return false end
-GetBindingKey = function() end
-SetBinding = function() end
-SetBindingClick = function() end
-GetBindingName = function(a) return a end
-SaveBindings = function() end
-GetCurrentBindingSet = function() return 1 end
-GetFramerate = function() return 60 end
-GamepadReticle = makeRegion(UIParent, "Frame", "GamepadReticle")
-GamepadReticle.shown = true
-GamepadMainActionBarFrame = makeRegion(UIParent, "Frame", "GamepadMainActionBarFrame", "SecureFrameTemplate")
-GamepadMainActionBarFrame.shown = true
-EventRegistry = {
-	cbs = {},
-	RegisterCallback = function(s, ev, fn, owner)
-		s.cbs[ev] = s.cbs[ev] or {}
-		s.cbs[ev][#s.cbs[ev] + 1] = { fn = fn, owner = owner }
-	end,
-	UnregisterCallback = function(s, ev, owner)
-		local list = s.cbs[ev]
-		if not list then return end
-		for i = #list, 1, -1 do
-			if list[i].owner == owner then table.remove(list, i) end
-		end
-	end,
-	TriggerEvent = function(s, ev, ...)
-		for _, c in ipairs(s.cbs[ev] or {}) do c.fn(c.owner, ...) end
-	end,
-}
-EventRegistry:RegisterCallback("UI.TopLevelParentShown", function()
-	CloseAllWindows()
-end, "Blizzard_Game")
-
-function CreateFont(name) return makeRegion(nil, "Font", name) end
-for _, fn in ipairs({
-	"GameFontHighlight", "GameFontHighlightSmall", "GameFontNormal", "GameFontNormalSmall",
-	"GameFontNormalLarge", "ChatFontNormal", "GameFontDisableSmall", "GameFontHighlightMed2",
-	"WowCompanionChatHead", "WowCompanionChatBody",
-}) do CreateFont(fn) end
-GRAY_FONT_COLOR = { r = 0.5, g = 0.5, b = 0.5 }
-
-local function underBuiltWindow(p)
-	local win = _G.WowCompanionLog
-	while p do
-		if p == win then return true end
-		p = p.parent
-	end
-	return false
-end
-CHECK_LATE_TAB_PARENTED = false
-function CreateFrame(kind, name, parent, template)
-	if LOCKDOWN and not SECURE_EXEC then
-		if template and template:find("Secure") then
-			error("Protected CreateFrame(" .. tostring(name or template) .. ") during combat lockdown", 2)
-		end
-		if parent ~= nil and (CHECK_PARENTED or underBuiltWindow(parent)) then
-			PARENTED_IN_COMBAT = PARENTED_IN_COMBAT + 1
-			error("Parented CreateFrame(" .. tostring(name or kind) .. ") during combat lockdown!", 2)
-		end
-	elseif CHECK_LATE_TAB_PARENTED and parent ~= nil and underBuiltWindow(parent) and not (template and template:find("Secure")) then
-		error("Parented CreateFrame(" .. tostring(name or kind) .. ") under built window (must use WC.ChildFrame)!", 2)
-	end
-	local f = makeRegion(parent, kind, name, template)
-	if template and (template:find("FocusFramesInterfaceTemplate") or template:find("ButtonFrameTemplate")) then
-		f.FrameGlow = makeRegion(f, "Frame")
-		f.FrameGlow.GlowTexture = makeRegion(f.FrameGlow, "Texture")
-		f.FrameGlow.shown = false
-		f.LeftJumpHint = makeRegion(f, "Frame")
-		f.LeftJumpHint.shown = false
-		f.RightJumpHint = makeRegion(f, "Frame")
-		f.RightJumpHint.shown = false
-		f.FocusJumpHint = makeRegion(f, "Frame")
-		f.FocusJumpHint.shown = false
-		f.EndFocus = function() error("Insecure code must NEVER call EndFocus()!", 2) end
-	end
-	if template and template:find("GamepadBaseDialogTemplate") then
-		f:HookScript("OnShow", function(self)
-			if not MOUSE and not GamepadMode.FrameControlsManager._bypassBaseDialog then
-				local prev = SECURE_EXEC
-				SECURE_EXEC = true
-				GamepadMode.FrameControlsManager:FrameShown(self)
-				SECURE_EXEC = prev
-			end
-		end)
-		f:HookScript("OnHide", function(self)
-			if not self:IsShown() and not MOUSE then
-				local prev = SECURE_EXEC
-				SECURE_EXEC = true
-				GamepadMode.FrameControlsManager:FrameHidden(self)
-				SECURE_EXEC = prev
-			end
-		end)
-	end
-	if template and template:find("ButtonFrameTemplate") then
-		f.NineSlice = makeRegion(f, "Frame")
-		for _, n in ipairs({ "TopLeftCorner", "TopRightCorner", "BottomLeftCorner", "BottomRightCorner",
-			"TopEdge", "BottomEdge", "LeftEdge", "RightEdge" }) do
-			f.NineSlice[n] = makeRegion(f.NineSlice, "Texture")
-		end
-		f.Bg = makeRegion(f, "Texture")
-		f.Inset = makeRegion(f, "Frame")
-		f.TitleContainer = makeRegion(f, "Frame")
-		f.CloseButton = makeRegion(f, "Button")
-		f.SetTitle = function() end
-	end
-	if template and parent == nil then
-		-- WC.ChildFrame creates parentless before SetParent; any template whose OnLoad/OnShow
-		-- indexes self:GetParent() (e.g. PanelTopTabButtonTemplate -> SharedUIPanelTemplates.lua:265)
-		-- crashes in live WoW. Only templates verified parentless-safe in docs/wow-ui-source are allowed.
-		local PARENTLESS_SAFE = {
-			SecureFrameTemplate = true,
-			SecureActionButtonTemplate = true,
-			SecureHandlerStateTemplate = true,
-			SecureHandlerClickTemplate = true,
-			SecureHandlerShowHideTemplate = true,
-			InputIconTextureFrameTemplate = true,
-		}
-		for part in template:gmatch("[^,%s]+") do
-			if not PARENTLESS_SAFE[part] then
-				error("parentless CreateFrame with unverified template: " .. tostring(part), 2)
-			end
-		end
-	end
-	if template and template:find("Metal2DropdownWithSteppersAndLabelTemplate") then
-		f.Dropdown = makeRegion(f, "Button")
-		f.Dropdown.Text = makeRegion(f.Dropdown, "FontString")
-		f.DecrementButton = makeRegion(f, "Button")
-		f.IncrementButton = makeRegion(f, "Button")
-		f.Label = makeRegion(f, "FontString")
-		f.Init = function() end
-	end
-	return f
-end
-
-GamepadMode = {
-	FrameControlsManager = {
-		isUIFocused = false,
-		focusedFrame = nil,
-		shownFrames = {},
-		_focus = function(self, f)
-			local prev = SECURE_EXEC
-			SECURE_EXEC = true
-			if self.focusedFrame and self.focusedFrame ~= f and self.focusedFrame.FrameGlow then
-				self.focusedFrame.FrameGlow:Hide()
-			end
-			self.isUIFocused = f ~= nil
-			self.focusedFrame = f
-			if f and f.FrameGlow then f.FrameGlow:Show() end
-			SECURE_EXEC = prev
-			EventRegistry:TriggerEvent("Gamepad.RefreshFrameFocus")
-		end,
-		FrameHidden = function(self, f)
-			if LOCKDOWN and not SECURE_EXEC then error("FrameHidden called in combat lockdown", 2) end
-			for i = #self.shownFrames, 1, -1 do
-				if self.shownFrames[i] == f then table.remove(self.shownFrames, i) end
-			end
-			if self.focusedFrame == f then
-				local prev = SECURE_EXEC
-				SECURE_EXEC = true
-				if f.FrameGlow then f.FrameGlow:Hide() end
-				SECURE_EXEC = prev
-				if #self.shownFrames > 0 and self.isUIFocused then
-					self:_focus(self.shownFrames[1])
-				else
-					self.focusedFrame = nil
-					self.isUIFocused = false
-					EventRegistry:TriggerEvent("Gamepad.RefreshFrameFocus")
-				end
-			elseif #self.shownFrames == 0 then
-				self.focusedFrame = nil
-				self.isUIFocused = false
-				EventRegistry:TriggerEvent("Gamepad.RefreshFrameFocus")
-			end
-		end,
-		FrameShown = function(self, f, _, shouldFocus)
-			if LOCKDOWN and not SECURE_EXEC then error("FrameShown called in combat lockdown", 2) end
-			for _, cur in ipairs(self.shownFrames) do
-				if cur == f then return false end
-			end
-			self.shownFrames[#self.shownFrames + 1] = f
-			-- Sort left-to-right: WowCompanionLog before WowCompanionPanel
-			table.sort(self.shownFrames, function(a, b)
-				local ax = a.name == "WowCompanionPanel" and 590 or (a.x + a.w / 2)
-				local bx = b.name == "WowCompanionPanel" and 590 or (b.x + b.w / 2)
-				return ax < bx
-			end)
-			if shouldFocus == nil then shouldFocus = true end
-			self.isUIFocused = true
-			if shouldFocus then
-				self:_focus(f)
-			else
-				EventRegistry:TriggerEvent("Gamepad.RefreshFrameFocus")
-			end
-			return true
-		end,
-		FocusNextFrame = function(self)
-			for i, f in ipairs(self.shownFrames) do
-				if f == self.focusedFrame and i < #self.shownFrames then
-					local nxt = self.shownFrames[i + 1]
-					if nxt:IsShown() then self:_focus(nxt); return true end
-					return false
-				end
-			end
-			return false
-		end,
-		FocusPreviousFrame = function(self)
-			for i, f in ipairs(self.shownFrames) do
-				if f == self.focusedFrame and i > 1 then
-					local prv = self.shownFrames[i - 1]
-					if prv:IsShown() then self:_focus(prv); return true end
-					return false
-				end
-			end
-			return false
-		end,
-	},
-}
-SMART_NAV_INPUT_DIRECTION = { Up = 1, Down = 2, Left = 3, Right = 4 }
-SmartNavigation = {
-	currentButton = nil,
-	Pointer = makeRegion(UIParent, "Frame"),
-	UpdateParent = function()
-		if LOCKDOWN or RESTRICTED[1] then error("SmartNavigation:UpdateParent called under combat restriction", 2) end
-	end,
-	SetTargetButtonForFrame = function(_, _, btn)
-		if LOCKDOWN or RESTRICTED[1] then error("SmartNavigation:SetTargetButtonForFrame called under combat restriction", 2) end
-		if btn then
-			SmartNavigation.currentButton = btn
-			log("aim:" .. tostring(btn.name or btn.kind))
-		end
-	end,
-	SelectButton = function() end,
-	ClearActiveFrames = function() end,
-	UpdateCursorColor = function() end,
-	SetOverrideIconAtlas = function() end,
-	ClearOverrideIconAtlas = function() end,
-}
-SmartNavigation.Pointer.Icon = { Cursor = makeRegion(SmartNavigation.Pointer, "Texture") }
-function SmartNavigation_MarkFrameFocusable(f)
-	if LOCKDOWN or RESTRICTED[1] then error("MarkFrameFocusable under combat restriction", 2) end
-	FOCUSABLE_FRAMES[f] = true
-end
-function SmartNavigation_MarkFrameIgnored(f)
-	if LOCKDOWN or RESTRICTED[1] then error("MarkFrameIgnored under combat restriction", 2) end
-	IGNORED_FRAMES[f] = true
-end
-function SmartNavigation_AddIgnoreInputNavigationOverride()
-	if LOCKDOWN or RESTRICTED[1] then error("HoldCursor under combat restriction", 2) end
-end
-function SmartNavigation_MarkScrollFrameMaintainPreviousButtonOnScroll() end
-function SmartNavigation_SetCustomCursorAnchorPointForFrame(f, anchor)
-	if LOCKDOWN or RESTRICTED[1] then error("SetCursorAnchor under combat restriction", 2) end
-	ANCHOR_CALLS[#ANCHOR_CALLS + 1] = { frame = f, x = anchor.x, to = anchor.rel }
-end
-
-function START_FOCUS(w)
-	local m = GamepadMode.FrameControlsManager
-	local found = false
-	for _, f in ipairs(m.shownFrames) do if f == w then found = true break end end
-	if not found then m.shownFrames[#m.shownFrames + 1] = w end
-	m:_focus(w)
-end
-function END_FOCUS(w)
-	local m = GamepadMode.FrameControlsManager
-	m.isUIFocused = false
-	m.focusedFrame = nil
-	local prev = SECURE_EXEC
-	SECURE_EXEC = true
-	if w and w.FrameGlow then w.FrameGlow:Hide() end
-	SECURE_EXEC = prev
-	EventRegistry:TriggerEvent("Gamepad.RefreshFrameFocus")
-end
-function SWITCH_TO_MOUSE_REAL()
-	GamepadMode.FrameControlsManager.isUIFocused = false
-	GamepadMode.FrameControlsManager.focusedFrame = nil
-	GamepadMode.FrameControlsManager.shownFrames = {}
-	MOUSE = true
-	FIRE_EVENT("INPUT_DEVICE_INTERFACE_TRANSITION")
-end
-function SWITCH_TO_GAMEPAD_REAL()
-	MOUSE = false
-	FIRE_EVENT("INPUT_DEVICE_INTERFACE_TRANSITION")
-end
-function ENTER_COMBAT_LATE(withDriver)
-	LOCKDOWN = true
-	RESTRICTED[1] = true
-	FIRE_EVENT("PLAYER_REGEN_DISABLED")
-	if withDriver then SET_COMBAT_DRIVER(true) end
-end
-function FIRE_EVENT(ev, ...)
-	for f in pairs(EVENT_FRAMES) do
-		if f.events[ev] and f.scripts.OnEvent then f.scripts.OnEvent(f, ev, ...) end
-	end
-end
-function SET_COMBAT_DRIVER(on)
-	for _, d in ipairs(DRIVERS) do
-		if d.state == "fight" and d.frame.attrs["_onstate-fight"] then
-			runSnippet(d.frame, d.frame.attrs["_onstate-fight"], { newstate = on and "combat" or "free" })
-		elseif d.state == "visibility" and d.expr == "[combat] show; hide" then
-			local prev = SECURE_EXEC
-			SECURE_EXEC = true
-			d.frame:SetShown(on)
-			SECURE_EXEC = prev
-		end
-	end
-end
-function ENTER_COMBAT()
-	FIRE_EVENT("ADDON_RESTRICTION_STATE_CHANGED", Enum.AddOnRestrictionType.Combat, Enum.AddOnRestrictionState.Activating)
-	LOCKDOWN = true
-	RESTRICTED[1] = true
-	FIRE_EVENT("PLAYER_REGEN_DISABLED")
-	SET_COMBAT_DRIVER(true)
-end
-function LEAVE_COMBAT()
-	LOCKDOWN = false
-	RESTRICTED[1] = false
-	SET_COMBAT_DRIVER(false)
-	FIRE_EVENT("PLAYER_REGEN_ENABLED")
-	FIRE_EVENT("ADDON_RESTRICTION_STATE_CHANGED", Enum.AddOnRestrictionType.Combat, Enum.AddOnRestrictionState.Inactive)
-end
-
-WowCompanionDB = {}
-WowCompanionAgentDB = {}
-WowCompanion_Glyph = function(k) return "[" .. k .. "]" end
-VIEW_SLOT = ""
-function WowCompanion_ViewSlot() return VIEW_SLOT end
-function WowCompanion_SetConversation(slot)
-	VIEW_SLOT = slot
-	if WC and WC.Panel and WC.Panel.OnConversation then WC.Panel.OnConversation(slot) end
-end
-STRIP_CMDS = {}
-WowCompanion_Strip = { Command = function(cmd) STRIP_CMDS[#STRIP_CMDS + 1] = cmd end }
-"""
-
-POST_ENGINE_STUBS = r"""
-WC.Perf = {
-	Wrap = function(_, fn) return fn end,
-	Call = function(_, fn, ...) return pcall(fn, ...) end,
-}
-WC.Say = function() end
-WC.Problem = function(msg) error("WC.Problem: " .. tostring(msg), 2) end
-WC.Problems = function() return {} end
-WC.ProviderProblems = function() return {} end
-WC.Chat = { Line = function() end }
-WC.Tap = { Fire = function() end }
-WC.Pad = { State = function() return nil, {} end, Chord = function() return {} end }
-WC.Companion = {
-	LOG_KEEP = 300,
-	modules = function() return {} end,
-	clear = function() end,
-	compacting = function() return false end,
-	CanRename = function() return true end,
-	Rename = function() RENAMED = (RENAMED or 0) + 1 end,
-	ConvList = function() end,
-	seen = function() end,
-}
-WC.CanType = function() return false end
-"""
-
-POST_LINK_STUBS = r"""
-WC.Link.UNHEARD = "companion not heard from"
-WC.Link.Unheard = function() return nil end
-WC.Link.SetUnread = function() end
-WC.Link.Settings = function() return { talk = "PADBACK", feedback = "beep", engines = { "whisper" }, mics = { "Mic" } } end
-WowCompanion_Strip = { Command = function() end }
-WowCompanionLinkDB = { loads = 1 }
-"""
-
 TEST_SUITE = r"""
+LOGIN()
 local win
 WC.Companion.built = function() return win end
 WC.Companion.window = function()
@@ -1069,7 +182,7 @@ do
 	WC.Window.KeyPrompts = prompts
 	assert(BIND_READS == reads and calls > 1 and calls <= 50, "idle binding reads or prompt churn")
 	ClearOverrideBindings(win)
-	FIRE_EVENT("UPDATE_BINDINGS")
+	FIRE("UPDATE_BINDINGS")
 	assert(COUNT_BINDINGS(win) == 11 and BIND_READS > reads)
 	assert(PRESS_KEY("PADDDOWN", true) and winKeysFrame:IsShown())
 	tickWindowKeys(.05)
@@ -1163,7 +276,7 @@ do
 	local function repaint(label, alpha)
 		pointer:Show()
 		assert(select(4, tex:GetVertexColor()) == alpha, label)
-		pointer:SetPoint()
+		pointer:SetPoint("CENTER")
 		pointer:SetAlpha(1)
 		tex:SetAlpha(1)
 		assert(select(4, tex:GetVertexColor()) == alpha, label)
@@ -1352,8 +465,8 @@ errandsTool:Draw()
 assert(PRESS_KEY("PAD4", true) and WC.ConvMenu.Open())
 LOCKDOWN = false
 RESTRICTED[1] = false
-FIRE_EVENT("PLAYER_REGEN_ENABLED")
-FIRE_EVENT("ADDON_RESTRICTION_STATE_CHANGED", Enum.AddOnRestrictionType.Combat, Enum.AddOnRestrictionState.Inactive)
+FIRE("PLAYER_REGEN_ENABLED")
+FIRE("ADDON_RESTRICTION_STATE_CHANGED", Enum.AddOnRestrictionType.Combat, Enum.AddOnRestrictionState.Inactive)
 SET_COMBAT_DRIVER(false)
 for _ = 1, 4 do tickWindowKeys(0.05) end
 assert(COUNT_BINDINGS(win) == 11 and EFFECTIVE_BUTTON("PAD1") == "WCWinCross" and EFFECTIVE_BUTTON("PAD2") == "WCWinBack")
@@ -1709,26 +822,28 @@ do
 	for i=1,600 do b:Position() end
 	table.concat = concat
 	assert(b.down)
-	marker.x = marker.x + 1
+	marker.left = marker.left + 1
 	b:Position()
 	assert(not b.down)
 	assert(WC.MousePreview(false))
 end
 
 -- Background normal headroom slice (WC.SLICE)
-local bgK = WC.Kept("Background")
+LOCKDOWN = true
+function InCombatLockdown() return LOCKDOWN end
 local normalRan, combatRan, combatBudget = 0, 0, nil
 WC.Background(function() normalRan = normalRan + 1 return false end)
 WC.Background(function(stop) combatRan = combatRan + 1 combatBudget = stop - CPU_TIME return false end, nil, true, true)
+local bgK = WC.Kept("Background")
 local runs, queue = 0, bgK.deferred
 WC.Schedule({step=function() runs = runs + 1 return true end}, 1)
 ENTER_COMBAT()
 bgK.lastStart = nil
-bgK.runner.scripts.OnUpdate(bgK.runner, 0.016)
+TICK(0.016, true)
 assert(normalRan == 0 and combatRan == 1 and math.abs(combatBudget - WC.SLICE) < 0.001)
 assert(runs == 0 and queue.head and queue == bgK.deferred)
 LEAVE_COMBAT()
-bgK.runner.scripts.OnUpdate(bgK.runner, 0.016)
+TICK(0.016, true)
 assert(runs == 1 and not queue.head and queue == bgK.deferred)
 
 -- Capture pre-dev-load hook identities so DEV_LOAD_RERUN_ASSERT proves closures were replaced!
@@ -1782,46 +897,11 @@ assert(#(win.hooks.OnHide or {}) == hooksBefore, "Transcript.lua dev-load must N
 win:Hide()
 assert(not _G.WowCompanionCopyFrame:IsShown(), "Transcript KeptHook must still close CopyFrame on window hide")
 local reads = BIND_READS
-FIRE_EVENT("UPDATE_BINDINGS")
+FIRE("UPDATE_BINDINGS")
 assert(not wkK.keys:IsVisible() and not WCJobsKeys:IsVisible() and BIND_READS == reads)
 return "ok"
 """
 
-COLD_LOCKDOWN_STARTUP_ASSERT = r"""
--- Finding 7: Cold reload under LOCKDOWN = true AND Combat restriction outlasting PLAYER_REGEN_ENABLED!
-assert(InCombatLockdown() == true and RESTRICTED[1] == true)
-assert(_G.WCTalkKey == nil, "WCTalkKey must defer under lockdown")
-assert(_G.WCRowKeyOwner == nil, "WCRowKeyOwner must defer under lockdown")
-assert(_G.WCWinCross == nil, "WCWinCross must defer under lockdown")
-FIRE_EVENT("PLAYER_LOGIN")
-assert(WC.Companion.built() == nil, "Companion window must defer under lockdown")
-assert(not WC.ItemView.Ready(), "ItemView must defer under lockdown")
-
--- PLAYER_REGEN_ENABLED fires while Combat restriction STILL active!
--- WC.AfterCursor must keep initWindow & ItemView.Prepare queued AND Jobs.lua OnUpdate / Refresh / window()
--- must NEVER build WowCompanionLog prematurely while Combat restriction is still active!
-LOCKDOWN = false
-FIRE_EVENT("PLAYER_REGEN_ENABLED")
-_G.WCJobsKeys.scripts.OnUpdate(_G.WCJobsKeys, 0.3)
-WC.Jobs.Refresh()
-WC.Send("LEGEND_HOLD", 0.5)
-assert(WC.Companion.window() == nil, "logFrame() must guard WC.CursorLocked() while Combat restriction is still active!")
-assert(WC.Companion.built() == nil, "Jobs.lua OnUpdate must NOT bypass WC.AfterCursor while Combat restriction is still active!")
-assert(not WC.ItemView.Ready(), "ItemView.Prepare must wait on WC.AfterCursor while Combat restriction is still active!")
-
--- Now Combat restriction lifts -> everything builds synchronously with zero errors!
-RESTRICTED[1] = false
-FIRE_EVENT("ADDON_RESTRICTION_STATE_CHANGED", Enum.AddOnRestrictionType.Combat, Enum.AddOnRestrictionState.Inactive)
-assert(_G.WCTalkKey ~= nil, "WCTalkKey did not build")
-assert(_G.WCRowKeyOwner ~= nil, "WCRowKeyOwner did not build")
-assert(_G.WCWinCross ~= nil, "WCWinCross did not build")
-assert(WC.Companion.built() ~= nil, "Companion window did not build after Combat restriction cleared")
-assert(_G.WCTalkKey:GetAttribute("frameref-fightTap") == WC.Companion.built(), "WCTalkKey fightTap not wired")
-assert(WC.Companion.built().windowState == _G.WCWindowState, "WCWindowState not built")
-assert(WC.Companion.built().windowStop ~= nil and FOCUSABLE_FRAMES[WC.Companion.built().windowStop], "WCWindowStop not marked focusable")
-assert(WC.ItemView.Ready(), "ItemView did not build")
-return "ok"
-"""
 
 MODEL_PICKER = r"""
 local win = WC.Companion.window()
@@ -1954,128 +1034,28 @@ assert(STRIP_CMDS[4] == "set agent_cli_l1 one bright high" and WowCompanion_View
 return "ok"
 """
 
-CHECKLIST_COLD_TEST = r"""
-NOW, CPU_TIME = 1000, 100
-LOCKDOWN = true
-function InCombatLockdown() return LOCKDOWN end
-function GetTime() return NOW end
-function debugprofilestop() CPU_TIME = CPU_TIME + 0.05 return CPU_TIME end
-function issecretvalue() return false end
-function geterrorhandler() return function(e) error(tostring(e), 0) end end
-function debugstack() return "ChecklistTest:1" end
-function wipe(t) for k in pairs(t) do t[k] = nil end return t end
-
-local Frame = {}
-Frame.__index = Frame
-function Frame:Show() self.shown = true end
-function Frame:Hide() self.shown = false end
-function Frame:IsShown() return self.shown end
-function Frame:SetScript(k, fn) self.scripts[k] = fn end
-function Frame:RegisterEvent(e) self.events[e] = true end
-function Frame:UnregisterAllEvents() self.events = {} end
-function CreateFrame()
-	return setmetatable({ shown = true, scripts = {}, events = {} }, Frame)
-end
-local KEPT = {}
-WC = {
-	Kept = function(k) KEPT[k] = KEPT[k] or {} return KEPT[k] end,
-	Saved = function(_, g) _G[g] = _G[g] or {} end,
-	Problem = function(msg) error(msg, 2) end,
-	InCombat = function() return LOCKDOWN end,
-}
-HarvestDB = {
-	seq = 2,
-	chunks = {
-		[1] = "s\t100\tlogin\tc1\t1\t1\t1\t1\t41\n",
-		[2] = "s\t200\treload\tc1\t1\t1\t1\t1\t41\n",
-	},
-}
-HarvestChecklist = {
-	Grid = {
-		Plates = function() return { reach = 41 } end,
-		Path = function() return { add = function() end, flush = function() end, held = function() return 0 end, dropped = 0, seen = 0, due = math.huge } end,
-	},
-	Game = { Build = function() return "1.60.1" end, PlayerMap = function() return nil end, CVar = function() return "1" end, MapSize = function() return nil end },
-	Checkpoint = {
-		FORMAT = 16,
-		Source = function(before, chunks)
-			local bytes = 0
-			for i = 1, before do bytes = bytes + #(chunks[i] or "") end
-			return { bytes = bytes, roots = {}, generation = 1 }, nil, nil
-		end,
-		Open = function() return {} end,
-		Freeze = function() return function() return { format = 16, generation = 1 } end end,
-	},
-	Records = {
-		Reader = function(text)
-			local done = false
-			return function(each)
-				if done then return true end
-				done = true
-				each({ kind = "session", time = 100, start = "login", character = "c1" }, 100)
-				return true
-			end, function() return done and #text or 0 end
-		end,
-		Line = function() end,
-	},
-	Sources = {
-		HasGround = function() return false end,
-		HarvestChunks = function() return 2, HarvestDB.chunks, "test-install" end,
-		OpenLines = function() return {} end,
-		OnHarvest = function() end,
-	},
-	Facts = function() return {} end,
-}
-"""
 
 CHECKLIST_COLD_ASSERT = r"""
 local C = HarvestChecklist
-local bgK = WC.Kept("Background")
+LOCKDOWN = true
+function InCombatLockdown() return LOCKDOWN end
 local interactive = 0
 WC.Schedule({ key = "combat_p0", combat = true, step = function() interactive = interactive + 1 return true end }, 0)
 C.Read()
-for _ = 1, 5 do bgK.runner.scripts.OnUpdate(bgK.runner, 0.016) end
+for _ = 1, 5 do TICK(0.016, true) end
 assert(interactive == 1, "combat-opted P0 work must run during combat lockdown")
 assert(not C.Ready(), "cold P3 journal read must pause in combat")
 LOCKDOWN = false
 for _ = 1, 20 do
 	if C.Ready() then break end
-	bgK.runner.scripts.OnUpdate(bgK.runner, 0.016)
+	TICK(0.016, true)
 end
 assert(C.Ready(), "cold P3 journal read must resume and finish after combat ends")
+finish()
+assert(HarvestChecklistDB.checkpoint.format == C.Checkpoint.FORMAT)
+compare(HarvestChecklistDB.checkpoint)
 return "ok"
 """
-
-CORE_AND_AGENT_FILES = (
-    os.path.join(CORE, "Aim.lua"),
-    os.path.join(CORE, "Background.lua"),
-    os.path.join(CORE, "Style.lua"),
-    os.path.join(CORE, "ScrollBar.lua"),
-    os.path.join(CORE, "Chart.lua"),
-    os.path.join(CORE, "Lines.lua"),
-    os.path.join(CORE, "MapView.lua"),
-    os.path.join(CORE, "ItemNames.lua"),
-    os.path.join(CORE, "LiveValue.lua"),
-    os.path.join(CORE, "Nav.lua"),
-    os.path.join(CORE, "Pages.lua"),
-    os.path.join(CORE, "Rows.lua"),
-    os.path.join(CORE, "SettingsPage.lua"),
-    os.path.join(LINK, "Conversations.lua"),
-    os.path.join(LINK, "CompanionSettings.lua"),
-    os.path.join(CORE, "ToolMouse.lua"),
-    os.path.join(CORE, "Row.lua"), os.path.join(CORE, "PageChrome.lua"), os.path.join(CORE, "ToolPage.lua"),
-    os.path.join(AGENT, "FocusArt.lua"),
-    os.path.join(AGENT, "ItemView.lua"),
-    os.path.join(CORE, "Motion.lua"),
-    os.path.join(AGENT, "Transcript.lua"),
-    os.path.join(AGENT, "Window.lua"),
-    os.path.join(AGENT, "WindowKeys.lua"),
-    os.path.join(AGENT, "ConvMenu.lua"),
-    os.path.join(AGENT, "JobsModel.lua"),
-    os.path.join(AGENT, "Jobs.lua"),
-    os.path.join(AGENT, "PanelBuild.lua"),
-    os.path.join(AGENT, "Panel.lua"),
-)
 
 
 def check_replays(lua):
@@ -2102,7 +1082,7 @@ def check_replays(lua):
     lua.execute(tracker)
     lua.execute('WC.Send("ERRANDS_CHANGED")')
     lua.execute("""
-        TRACKER, COUNT = WowCompanionErrands, #ALL_FRAMES
+        TRACKER, COUNT = WowCompanionErrands, #FRAMES
         assert(TRACKER:IsShown() and LISTS==1)
     """)
     for _ in range(3):
@@ -2117,7 +1097,7 @@ def check_replays(lua):
             assert(WowCompanionErrands==TRACKER and update~=PREV)
             for i=1,200 do update(TRACKER, .05) end
             assert(LISTS==before+1 and TRACKER.blocks[1].cells.where.yd==5)
-            assert(#ALL_FRAMES==COUNT and WC.Tap.handler==error and WC.Trade.As==error)
+            assert(#FRAMES==COUNT and WC.Tap.handler==error and WC.Trade.As==error)
         """)
 
     lua.execute("""
@@ -2162,8 +1142,7 @@ def check_replays(lua):
     """)
 
     # Controller addons receive their own private table only on the initial load.
-    lua = luagame.runtime()
-    luagame.strict(lua)
+    lua = luagame.ui()
     lua.execute(REAL_WINDOW_HARNESS)
     lua.execute("""
         assert(WC == nil)
@@ -2187,16 +1166,17 @@ def check_replays(lua):
             lua.execute(chunk, "controller", lua.globals().PRIVATE if i else lua.globals().WHEELS)
         lua.execute("""
             local n = LOOKUPS
-            FIRE_EVENT("UPDATE_MACROS")
-            COUNT_SC = COUNT_SC or #ALL_FRAMES
-            assert(#ALL_FRAMES==COUNT_SC and LOOKUPS==n+1)
+            FIRE("UPDATE_MACROS")
+            RUN_TIMERS()
+            COUNT_SC = COUNT_SC or #FRAMES
+            assert(#FRAMES==COUNT_SC and LOOKUPS==n+1)
             assert(#WCWheelRing.hooks.OnAttributeChanged==1 and HOOKS==3)
             local watcher = SimpleControllerChatWatcher
             assert(SimpleControllerSpinDriver.events.PLAYER_LOGIN and watcher.scripts.OnUpdate)
             watcher.scripts.OnUpdate(watcher)
             assert(COUNT_BINDINGS(watcher)==1)
         """)
-    lua.execute('FIRE_EVENT("PLAYER_REGEN_DISABLED"); assert(COUNT_BINDINGS(SimpleControllerChatWatcher)==0)')
+    lua.execute('FIRE("PLAYER_REGEN_DISABLED"); assert(COUNT_BINDINGS(SimpleControllerChatWatcher)==0)')
 
 
 def main():
@@ -2204,14 +1184,7 @@ def main():
     assert "COMBAT_SLICE" not in bg_src, "Background.lua must not keep heuristic COMBAT_SLICE constant"
 
     # Part 1: Full real Companion window, Option A single-owner architecture + dev-load re-run
-    lua = luagame.runtime()
-    luagame.strict(lua)
-    lua.execute(luagame.DEBUGSTACK)
-    lua.execute("START_LOCKDOWN = false\n" + REAL_WINDOW_HARNESS)
-    lua.execute(open(os.path.join(CORE, "Engine.lua"), encoding="utf-8").read())
-    lua.execute(POST_ENGINE_STUBS)
-    lua.execute(open(os.path.join(LINK, "Link.lua"), encoding="utf-8").read())
-    lua.execute(POST_LINK_STUBS)
+    lua = combat_window(False)
     for path in CORE_AND_AGENT_FILES:
         lua.execute(open(path, encoding="utf-8").read())
     lua.execute("CHECK_PARENTED = true")
@@ -2229,14 +1202,7 @@ def main():
     check_replays(lua)
 
     # Part 2: Cold startup directly under LOCKDOWN = true + Combat restriction outlasting regen
-    lua_cold = luagame.runtime()
-    luagame.strict(lua_cold)
-    lua_cold.execute(luagame.DEBUGSTACK)
-    lua_cold.execute("START_LOCKDOWN = true\n" + REAL_WINDOW_HARNESS)
-    lua_cold.execute(open(os.path.join(CORE, "Engine.lua"), encoding="utf-8").read())
-    lua_cold.execute(POST_ENGINE_STUBS)
-    lua_cold.execute(open(os.path.join(LINK, "Link.lua"), encoding="utf-8").read())
-    lua_cold.execute(POST_LINK_STUBS)
+    lua_cold = combat_window(True)
     lua_cold.execute("WC.Board = { toastBoard = function() end, SetPoster = function() end } WC.Export = { Context = function() end, NoteForms = function() end } WC.Sandbox = { loadModules = function() end }")
     cold_files = list(CORE_AND_AGENT_FILES)
     cold_files.insert(cold_files.index(os.path.join(AGENT, "Window.lua")), os.path.join(AGENT, "Agent.lua"))
@@ -2248,11 +1214,8 @@ def main():
     assert lua_cold.execute(MODEL_PICKER) == "ok"
 
     # Part 3: Cold Checklist.lua journal read in combat + BookMap overlapping pin chooser in combat
-    lua2 = luagame.runtime()
-    luagame.strict(lua2)
-    lua2.execute(CHECKLIST_COLD_TEST)
-    lua2.execute(open(os.path.join(CORE, "Background.lua"), encoding="utf-8").read())
-    lua2.execute(open(os.path.join(CHECKLIST, "Checklist.lua"), encoding="utf-8").read())
+    lua2 = world(71346, ["s\t100\tlogin\tc1\t1\t1\t1\t1\t41\n",
+                         "s\t200\treload\tc1\t1\t1\t1\t1\t41\n"], start=False)
     assert lua2.execute(CHECKLIST_COLD_ASSERT) == "ok"
 
     bookmap_src = open(os.path.join(CHECKLIST, "BookMap.lua"), encoding="utf-8").read()

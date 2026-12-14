@@ -15,21 +15,19 @@ UA = {"User-Agent": "wow-companion data import"}
 def cached(source, revision, path, url):
     """The bytes of url, cached under source/revision/path."""
     out = os.path.join(HOME, source, revision, *path.split("/"))
-    if os.path.exists(out):
-        with open(out, "rb") as f:
-            return f.read()
-    os.makedirs(os.path.dirname(out), exist_ok=True)
-    for attempt in range(4):
-        try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=120) as r:
-                data = r.read()
-            break
-        except Exception:
-            if attempt == 3:
-                raise
-            time.sleep(2 * (attempt + 1))
-    tmp = out + ".part"
-    with open(tmp, "wb") as f:
-        f.write(data)
-    os.replace(tmp, out)
-    return data
+    import guard
+    with guard.produce(out) as stage:
+        if stage is None:
+            with open(out, "rb") as f:
+                return f.read()
+        for attempt in range(4):
+            try:
+                with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=120) as r:
+                    data = r.read()
+                break
+            except Exception:
+                if attempt == 3:
+                    raise
+                time.sleep(2 * (attempt + 1))
+        stage.write(data)
+        return data

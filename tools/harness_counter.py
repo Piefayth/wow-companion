@@ -11,16 +11,12 @@ CORE = os.path.join(ROOT, "addon", "WowCompanion")
 BAGS = os.path.join(ROOT, "addon", "WowCompanion_Bags")
 
 GAME = r"""
-REGIONS = {}
+REGIONS = FRAMES
 -- Dispatch the real surface's mouse scripts, including the macro on its physical release.
 function MOUSE_EVENT(marker, event)
 	local surface = marker.surface
 	local b = surface and surface:IsVisible() and surface or marker
-	local function fire(name)
-		local f = b:GetScript(name)
-		if f then f(b, "LeftButton") end
-		for _, hook in ipairs(b.hooks[name] or {}) do hook(b, "LeftButton") end
-	end
+	local function fire(name) TRIGGER(b, name, "LeftButton") end
 	if b == surface and event == "OnClick" then
 		fire("PreClick")
 		local text = b:GetAttribute("macrotext1")
@@ -80,143 +76,27 @@ function HOVER_ROW(tool, row, on)
 	local b = row.surface and row.surface:IsVisible() and row.surface or row
 	HOVER = on and b or nil
 	local event = on and "OnEnter" or "OnLeave"
-	if b.scripts[event] then b.scripts[event](b) end
-	for _, h in ipairs(b.hooks[event] or {}) do h(b) end
+	TRIGGER(b, event)
 	tool:Draw()
 end
-local Region = {}
-local function region(parent, kind)
-	local r = setmetatable({ parent = parent, kind = kind, w = 400, h = 300, text = "", shown = true, scripts = {}, hooks = {},
-		points = {}, attrs = {} }, Region)
-	REGIONS[#REGIONS + 1] = r
-	return r
-end
-local methods = {
-	GetWidth = function(s) return s.w end, GetHeight = function(s) return s.h end,
-	SetWidth = function(s, w) s.w = w end, SetHeight = function(s, h) s.h = h end,
-	SetSize = function(s, w, h) s.w, s.h = w, h end,
-	GetFrameLevel = function() return 1 end, GetEffectiveScale = function() return 1 end,
-	GetVerticalScroll = function(s) return s.vs or 0 end, SetVerticalScroll = function(s, v) s.vs = v end,
-	GetVerticalScrollRange = function() return 0 end,
-	GetStringHeight = function(s)
-		local lines = 0
-		for line in ((s.text or "") .. "\n"):gmatch("(.-)\n") do
-			local wrap = WRAPS and s.wraps and (s.w or 0) > 0
-			lines = lines + (wrap and math.max(1, math.ceil(#line * 6 / s.w)) or 1)
-		end
-		return 12 * lines
-	end,
-	SetWordWrap = function(s, on) s.wraps = on end,
-	GetStringWidth = function(s) return #(s.text or "") * 6 end,
-	GetUnboundedStringWidthForText = function(_, t) return #t * 6 end,
-	GetText = function(s) return s.text end, SetText = function(s, t) s.text = t end,
-	SetTextColor = function(s, r, g, b, a)
-		local c = s.textColor
-		if not c then c = {} s.textColor = c end
-		c[1], c[2], c[3], c[4] = r, g, b, a or 1
-	end,
-	GetTextColor = function(s) local c = s.textColor if not c then return 1, 1, 1, 1 end return c[1], c[2], c[3], c[4] end,
-	SetVertexColor = function(s, r, g, b, a)
-		local c = s.vertexColor
-		if not c then c = {} s.vertexColor = c end
-		c[1], c[2], c[3], c[4] = r, g, b, a or 1
-	end,
-	SetDesaturated = function(s, on) s.desat = on and true or false end,
-	GetAlpha = function(s) return s.alpha or 1 end,
-	SetAlpha = function(s, a) s.alpha = a end,
-	GetRect = function(s) return 0,0,s.w or 100,s.h or 100 end,
-	GetTop = function() return 100 end, GetBottom = function() return 0 end, GetRight = function(s) return s.w end,
-	-- the pointer is over a frame and every frame it stands in
-	IsMouseOver = function(s)
-		local f = HOVER
-		while f do
-			if f == s then return true end
-			f = f.parent
-		end
-		return false
-	end,
-	SetPoint = function(s, ...) s.points[#s.points + 1] = { ... } end,
-	ClearAllPoints = function(s) s.points = {} end,
-	Show = function(s) s.shown = true end, Hide = function(s) s.shown = false end,
-	SetShown = function(s, on) s.shown = on and true or false end,
-	IsShown = function(s) return s.shown end,
-	IsVisible = function(s) local f = s while f do if not f.shown then return false end f = f.parent end return true end,
-	GetParent = function(s) return s.parent end, SetParent = function(s, p) s.parent = p end,
-	SetTexture = function(s, t) s.texture = t end, SetAtlas = function(s, a) s.atlas = a end,
-	SetColorTexture = function(s, r, g, b, a) s.colour = { r, g, b, a } end,
-	CreateTexture = function(s) return region(s, "Texture") end,
-	CreateFontString = function(s, n, layer, tpl)
-		if n ~= nil and type(n) ~= "string" then error("bad argument #1 to 'CreateFontString' (string expected, got " .. type(n) .. ")", 2) end
-		if layer ~= nil and type(layer) ~= "string" then error("bad argument #2 to 'CreateFontString' (string expected, got " .. type(layer) .. ")", 2) end
-		if tpl ~= nil and type(tpl) ~= "string" then error("bad argument #3 to 'CreateFontString' (string expected, got " .. type(tpl) .. ")", 2) end
-		return region(s, "FontString")
-	end,
-	CreateLine = function(s) return region(s, "Line") end,
-	GetNormalTexture = function(s) return region(s) end, GetPushedTexture = function(s) return region(s) end,
-	GetHighlightTexture = function(s) return region(s) end, GetDisabledTexture = function(s) return region(s) end,
-	IsEnabled = function() return true end,
-	SetScript = function(s, k, f) s.scripts[k] = f end, GetScript = function(s, k) return s.scripts[k] end,
-	HookScript = function(s, k, f) s.hooks[k] = s.hooks[k] or {} table.insert(s.hooks[k], f) end,
-	SetAttribute = function(s, k, v) s.attrs[k] = v end, GetAttribute = function(s, k) return s.attrs[k] end,
-	RegisterForClicks = function(s, ...) s.clicks = { ... } end,
-	IsProtected = function(s) return s.template == "SecureActionButtonTemplate" end,
-	-- a click as the game makes it (Button:Click, a binding's or /click's): PreClick, then a secure
-	-- macro button's macro on the edge it acts on (SecureActionButton_OnClick), else OnClick; PostClick
-	Click = function(s, button, down)
-		local function each(k, ...)
-			if s.scripts[k] then s.scripts[k](s, ...) end
-			for _, h in ipairs(s.hooks[k] or {}) do h(s, ...) end
-		end
-		down = down and true or false
-		each("PreClick", button, down)
-		if s.template and s.template:find("SecureActionButtonTemplate",1,true) then
-			if down == SecureActionButton_ShouldUseOnKeyDown(s) then
-				for line in tostring(s.attrs.macrotext1 or s.attrs.macrotext or ""):gmatch("[^\n]+") do
-					local run = line:match("^/run (.*)$")
-					local name, edge = line:match("^/click (%S+) LeftButton ?(%S*)$")
-					if run then assert(loadstring(run))()
-					elseif name then _G[name]:Click("LeftButton", edge == "true")
-					else error("a macro line the stand-in cannot run: " .. line) end
-				end
+function FrameCreated(f, template)
+	if not template or not template:find("SecureActionButtonTemplate",1,true) then return end
+	function f:Click(button, down)
+		down = not not down
+		TRIGGER(self, "PreClick", button, down)
+		if down == SecureActionButton_ShouldUseOnKeyDown(self) then
+			for line in tostring(self.attrs.macrotext1 or self.attrs.macrotext or ""):gmatch("[^\n]+") do
+				local run = line:match("^/run (.*)$")
+				local name, edge = line:match("^/click (%S+) LeftButton ?(%S*)$")
+				if run then assert(loadstring(run))()
+				elseif name then _G[name]:Click("LeftButton", edge == "true")
+				else error("a macro line the stand-in cannot run: " .. line) end
 			end
-		else
-			each("OnClick", button, down)
 		end
-		each("PostClick", button, down)
-	end,
-	SetScrollChild = function(s, c) s.child = c end,
-	SetSnapToPixelGrid = function(s, on) s.snapped = on end, SetTexelSnappingBias = function(s, b) s.bias = b end,
-	RegisterEvent = function(s, e) s.events = s.events or {} s.events[e] = true end,
-}
-Region.__index = function(s, k)
-	if methods[k] then return methods[k] end
-	-- a bare widget answers the client's widget methods; a frame made from a template its mixins' too
-	if type(k) == "string" and (Widget(k) or (rawget(s, "template") and Known(k))) then return function() end end
+		TRIGGER(self, "PostClick", button, down)
+	end
 end
 function RegisterStateDriver() end
-function counterMouseEvent(marker,event)
-	local b=assert(marker.surface)
-	if event=="OnClick" then b:Click("LeftButton",false);return end
-	if b.scripts[event] then b.scripts[event](b,"LeftButton") end
-	for _,fn in ipairs(b.hooks[event] or {}) do fn(b,"LeftButton") end
-end
-function CreateFrame(kind, name, parent, template)
-	local f = region(parent, kind)
-	f.template = template
-	if name then _G[name] = f end
-	return f
-end
-function CreateFont(name) local f = region() _G[name] = f return f end
-for _, font in ipairs({ "GameFontHighlight", "GameFontHighlightSmall", "GameFontNormal", "GameFontNormalSmall",
-	"GameFontNormalLarge", "ChatFontNormal", "GameFontDisableSmall", "GameFontHighlightMed2" }) do
-	_G[font] = region()
-end
--- the game's tooltip: whose it is and what item it shows
-GameTooltip = region()
-GameTooltip.shown = false
-function GameTooltip:SetOwner(owner) self.owner, self.link, self.points = owner, nil, {} end
-function GameTooltip:IsOwned(f) return self.owner == f end
-function GameTooltip:SetHyperlink(link) self.link, self.sets = link, (self.sets or 0) + 1 end
 -- what the tooltip shows on the row lit (or with the mouse, hovered): its item, else why not
 function TIP(row)
 	if not GameTooltip.shown then return "hidden" end
@@ -224,8 +104,6 @@ function TIP(row)
 	return GameTooltip.link
 end
 GRAY_FONT_COLOR = { r = 0.5, g = 0.5, b = 0.5 }
-UIParent = region()
-wipe = function(t) for k in pairs(t) do t[k] = nil end return t end
 BreakUpLargeNumbers = function(n)
 	local s = tostring(n)
 	local out = s:reverse():gsub("(%d%d%d)", "%1,"):reverse()
@@ -346,7 +224,6 @@ GetMoney = function() return GOLD end
 GOLD = 100000
 UnitName = function() return "Penny", "Fayth" end
 GetInventoryItemLink = function() return "worn-belt" end
-C_Timer = { After = function() end }
 FIGHT = false
 InCombatLockdown = function() return FIGHT end
 Enum = { ItemClass = { Weapon = 2, Armor = 4 }, AuctionHouseError = { ItemNotFound = 1, NotEnoughMoney = 2 },
@@ -661,20 +538,11 @@ def load():
     """The Counter's tab as the game builds it: the stand-in game (GAME), Market's reads and posting,
     Core's gate and the Counter's files, its page (PAGE) placed in the window's well, unbuilt
     (TAB(PAGE) builds it)."""
-    lua = luagame.runtime()
-    luagame.strict(lua)
+    lua = luagame.ui()
     lua.execute(GAME)
     lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Market", "ReadModel.lua"), encoding="utf-8").read())
     luagame.gate(lua)
-    engine = open(os.path.join(CORE, "Engine.lua"), encoding="utf-8").read()
-    child = re.search(r"(?ms)^(\s*)function WC\.ChildFrame\(.*?^\1end$", engine)
-    if not child:
-        sys.exit("WC.ChildFrame not found in Engine.lua")
-    lua.execute(child.group(0))
-    pointed = re.search(r"(?ms)^(\s*)function WC\.Pointed\(.*?^\1end$", engine)
-    if not pointed:
-        sys.exit("WC.Pointed not found in Engine.lua")
-    lua.execute(pointed.group(0))
+    luagame.engine(lua, "ChildFrame", "Pointed")
     # the errands the Errands tab presses at the house (tools/test_errands_house.py): a bought errand of
     # each shape, a list of items and one item with a count (a list-only reader threw on the one-item
     # one, 2026-12-05), a post that failed and a visit, their state Errands' own (the offers block)

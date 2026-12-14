@@ -9,7 +9,7 @@ if __name__ == "__main__":
     lua.execute(r"""
 local C,p=HarvestChecklist,BOOKPAGE
 local u,n=C.BookUI,C.BookNav
-MOUSE=false; p:Show(); p:GetScript("OnShow")(p)
+MOUSE=false; p:Show()
 C.BookMode(1); u.scroll:SetHeight(100)
 local items,pressed={},0
 local function facts(count)

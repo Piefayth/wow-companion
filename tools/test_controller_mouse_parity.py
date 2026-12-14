@@ -17,7 +17,7 @@ SCBAGS = os.path.join(ROOT, "addon", "SimpleController_Bags")
 
 
 def test_rename_and_bind_combat():
-    lua = luagame.runtime()
+    lua = luagame.ui()
     lua.execute(r"""
         local combat = false
         InCombatLockdown = function() return combat end
@@ -25,47 +25,8 @@ def test_rename_and_bind_combat():
         C_Timer = { After = function(d, fn) fn() end }
         strtrim = function(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
         GetBindingAction = function() return "" end
-        local function mkFrame(kind, name, parent)
-            local f = { kind=kind, name=name, parent=parent, shown=true, text="", focus=false, scripts={}, hooks={}, events={}, attrs={} }
-            function f:SetSize() end
-            function f:SetAutoFocus() end
-            function f:SetMaxLetters() end
-            function f:SetAllPoints() end
-            function f:SetFrameStrata() end
-            function f:SetFrameLevel() end
-            function f:SetScale() end
-            function f:GetEffectiveScale() return 1 end
-            function f:GetFrameStrata() return "DIALOG" end
-            function f:GetFrameLevel() return 10 end
-            function f:ClearAllPoints() end
-            function f:SetPoint() end
-            function f:Show() self.shown = true end
-            function f:Hide() self.shown = false end
-            function f:IsShown() return self.shown end
-            function f:GetText() return self.text end
-            function f:SetText(t) self.text = t or "" end
-            function f:SetFocus() self.focus = true end
-            function f:ClearFocus() self.focus = false end
-            function f:HasFocus() return self.focus end
-            function f:HighlightText() end
-            function f:EnableGamePadButton(on) self.pad = on end
-            function f:EnableKeyboard(on) self.kbd = on end
-            function f:EnableMouse(on) self.mouse = on end
-            function f:SetPropagateKeyboardInput(on)
-                assert(not combat, "SetPropagateKeyboardInput called in combat")
-                self.prop = on
-            end
-            function f:SetScript(k, fn) self.scripts[k] = fn end
-            function f:HookScript(k, fn) self.hooks[k] = self.hooks[k] or {}; table.insert(self.hooks[k], fn) end
-            function f:RegisterEvent(e) self.events[e] = true end
-            function f:UnregisterAllEvents() self.events = {} end
-            if name then _G[name] = f end
-            return f
-        end
-        CreateFrame = mkFrame
-        UIParent = mkFrame("Frame", "UIParent")
-        local win = mkFrame("Frame", "WowCompanionLog")
-        win.convTitle = mkFrame("Frame", nil, win)
+        local win = CreateFrame("Frame", "WowCompanionLog")
+        win.convTitle = CreateFrame("Frame", nil, win)
         win.convButtons = { [""] = win.convTitle }
         WowCompanion_ViewSlot = function() return "" end
         WowCompanion_Glyph = function(k) return k end
@@ -121,7 +82,7 @@ def test_rename_and_bind_combat():
 
 
 def test_standin_and_window_combat_lock():
-    lua = luagame.runtime()
+    lua = luagame.ui()
     lua.execute(r"""
         local combat, afterQ = false, {}
         InCombatLockdown = function() return combat end
@@ -129,48 +90,10 @@ def test_standin_and_window_combat_lock():
         geterrorhandler = function() return function(e) error(e, 0) end end
         SetUIPanelAttribute = function() end
         GetUIPanelLayoutAttribute = function() return 0 end
-        local frames = {}
-        local function mkFrame(kind, name, parent)
-            local f = { kind=kind, name=name, parent=parent, shown=false, w=600, h=400, scale=1, alpha=1,
-                scripts={}, hooks={}, events={}, anims={} }
-            function f:Show() self.shown = true end
-            function f:Hide()
-                self.shown = false
-                for _, h in ipairs(self.hooks.OnHide or {}) do h(self) end
-            end
-            function f:IsShown() return self.shown end
-            function f:GetWidth() return self.w end
-            function f:GetHeight() return self.h end
-            function f:GetScale() return self.scale end
-            function f:SetSize(w, h) self.w, self.h = w, h end
-            function f:SetScript(k, fn) self.scripts[k] = fn end
-            function f:HookScript(k, fn) self.hooks[k] = self.hooks[k] or {}; table.insert(self.hooks[k], fn) end
-            function f:RegisterEvent(e) self.events[e] = true end
-            function f:UnregisterAllEvents() self.events = {} end
-            function f:UnregisterEvent(e) self.events[e] = nil end
-            function f:CreateAnimationGroup()
-                local g = { target=nil, to=1 }
-                function g:SetLooping() end
-                function g:SetToFinalAlpha() end
-                function g:CreateAnimation()
-                    local a = {}
-                    function a:SetTarget(t) g.target = t end
-                    function a:SetFromAlpha() end
-                    function a:SetToAlpha(v) g.to = v end
-                    function a:SetDuration() end
-                    return a
-                end
-                function g:Play() if g.target then g.target.alpha = g.to end end
-                function g:Stop() end
-                return g
-            end
-            frames[#frames + 1] = f
-            return f
-        end
-        CreateFrame = mkFrame
-        local theirs = mkFrame("Frame", "BlizzAH")
-        local win = mkFrame("Frame", "WowCompanionLog")
+        local theirs = CreateFrame("Frame", "BlizzAH")
+        local win = CreateFrame("Frame", "WowCompanionLog")
         win.AtLeast = function() end
+        theirs:Hide() win:Hide()
         CLOSED_BY_DEF, SHOWS = 0, 0
         OPEN_PLACE = true
         WC = { 
@@ -182,11 +105,6 @@ def test_standin_and_window_combat_lock():
             OutOfCycle = function() end,
             AfterCombat = function(fn) if combat then afterQ[#afterQ + 1] = fn else fn() end end,
         }
-        function FIRE(ev)
-            for _, f in ipairs(frames) do
-                if f.events[ev] and f.scripts.OnEvent then f.scripts.OnEvent(f, ev) end
-            end
-        end
         THEIRS, WIN, AFTERQ = theirs, win, afterQ
         SET_COMBAT = function(v) combat = v end
     """)
@@ -222,8 +140,7 @@ def test_standin_and_window_combat_lock():
 
 
 def test_style_typing_convmenu_and_bags_mode():
-    lua = luagame.runtime()
-    luagame.strict(lua)
+    lua = luagame.ui()
     lua.execute(r"""
         local combat, mouse, padEnabled = false, false, false
         InCombatLockdown = function() return combat end
@@ -244,74 +161,10 @@ def test_style_typing_convmenu_and_bags_mode():
         CreateColor = function() return {} end
         wipe = function(t) for k in pairs(t) do t[k] = nil end return t end
         IsShiftKeyDown = function() return false end
-        local Region = {}
-        local mk
-        local methods = {
-            SetSize = function(s, w, h) s.w, s.h = w, h end,
-            SetWidth = function(s, w) s.w = w end, SetHeight = function(s, h) s.h = h end,
-            GetWidth = function(s) return s.w end, GetHeight = function(s) return s.h end,
-            GetFrameLevel = function(s) return s.level end, SetFrameLevel = function(s, l) s.level = l end,
-            GetEffectiveScale = function() return 1 end, GetFrameStrata = function() return "DIALOG" end,
-            Show = function(s) s.shown = true end, Hide = function(s) s.shown = false end,
-            SetShown = function(s, on) s.shown = not not on end, IsShown = function(s) return s.shown end,
-            IsVisible = function(s) local p = s while p do if not p.shown then return false end p = p.parent end return true end,
-            GetParent = function(s) return s.parent end, SetParent = function(s, p) s.parent = p end,
-            SetScript = function(s, k, fn) s.scripts[k] = fn end, GetScript = function(s, k) return s.scripts[k] end,
-            HookScript = function(s, k, fn) s.hooks[k] = s.hooks[k] or {}; table.insert(s.hooks[k], fn) end,
-            RegisterEvent = function(s, e) s.events[e] = true if e == "INPUT_DEVICE_INTERFACE_TRANSITION" then modeWatch = s end end,
-            EnableMouse = function(s, on) s.mouse = on end,
-            SetAttribute = function(s, k, v) s.attrs[k] = v end, GetAttribute = function(s, k) return s.attrs[k] end,
-            GetFrameRef = function(s, k) return s.attrs["ref-" .. k] end,
-            SetText = function(s, t) s.text = t or "" end, GetText = function(s) return s.text end,
-            GetStringWidth = function(s) return #s.text * 6 end,
-            GetUnboundedStringWidth = function(s) return #s.text * 6 end,
-            GetUnboundedStringWidthForText = function(_, t) return #(t or "") * 6 end,
-            GetStringHeight = function() return 14 end,
-            SetAlpha = function(s, a) s.alpha = a end, GetAlpha = function(s) return s.alpha end,
-            GetTextColor = function() return 1, 1, 1, 1 end,
-            IsEnabled = function() return true end,
-            CreateTexture = function(s) return mk("Texture", nil, s) end,
-            CreateFontString = function(s) return mk("FontString", nil, s) end,
-            GetNormalTexture = function(s) return mk("Texture", nil, s) end,
-            GetPushedTexture = function(s) return mk("Texture", nil, s) end,
-            GetHighlightTexture = function(s) return mk("Texture", nil, s) end,
-            GetDisabledTexture = function(s) return mk("Texture", nil, s) end,
-            CreateAnimationGroup = function()
-                local g = { target=nil, to=1 }
-                function g:SetToFinalAlpha() end
-                function g:CreateAnimation()
-                    local a = {}
-                    function a:SetTarget(t) g.target = t end
-                    function a:SetFromAlpha() end
-                    function a:SetToAlpha(v) g.to = v end
-                    function a:SetDuration() end
-                    return a
-                end
-                function g:Play() if g.target then g.target.alpha = g.to end end
-                function g:Stop() end
-                return g
-            end,
-        }
-        Region.__index = function(s, k)
-            if methods[k] then return methods[k] end
-            if type(k) == "string" and (Widget(k) or (rawget(s, "template") and Known(k))) then return function() end end
-        end
-        mk = function(kind, name, parent, template)
-            local f = setmetatable({ kind=kind, name=name, parent=parent, template=template, shown=true, w=200, h=40, text="", alpha=1,
-                scripts={}, hooks={}, events={}, attrs={}, mouse=true, level=1 }, Region)
-            if name then _G[name] = f end
-            return f
-        end
-        CreateFrame = mk
-        CreateFont = function(n) return mk("Font", n) end
-        for _, fn in ipairs({ "GameFontHighlight", "GameFontHighlightSmall", "GameFontNormal", "GameFontNormalSmall",
-            "GameFontNormalLarge", "ChatFontNormal", "GameFontDisableSmall", "GameFontHighlightMed2" }) do mk("Font", fn) end
-        UIParent = mk("Frame", "UIParent")
-        GameTooltip = mk("Frame", "GameTooltip")
         GRAY_FONT_COLOR = { r=0.5, g=0.5, b=0.5 }
-        ContainerFrameCombinedBags = mk("Frame", "ContainerFrameCombinedBags")
-        CharacterFrame = mk("Frame", "CharacterFrame")
-        LootFrame = mk("Frame", "LootFrame")
+        ContainerFrameCombinedBags = CreateFrame("Frame", "ContainerFrameCombinedBags")
+        CharacterFrame = CreateFrame("Frame", "CharacterFrame")
+        LootFrame = CreateFrame("Frame", "LootFrame")
         BUS = {}
         LINKED = {}
         WC = { 
@@ -325,7 +178,6 @@ def test_style_typing_convmenu_and_bags_mode():
             HasAtlas = function() return true end,
             MarkFocusable = function() end, MarkIgnored = function() end, RereadCursor = function() end,
             FadeStacked = function(t) return t end,
-            ChildFrame = function(k, p, q, n, t) local f = mk(k, n, nil, t); f:SetParent(p); return f end,
             ChatLink = function(tip) if LINK_ON and tip then LINKED[#LINKED + 1] = tip return true end return false end,
             Module = function() return { On = function(_, ev, fn) BUS[ev] = BUS[ev] or {}; table.insert(BUS[ev], fn) end } end,
             Send = function(ev, ...) for _, fn in ipairs(BUS[ev] or {}) do fn(...) end end,
@@ -337,6 +189,7 @@ def test_style_typing_convmenu_and_bags_mode():
         SimpleControllerBags = {}
     """)
     luagame.gate(lua)
+    luagame.engine(lua, "ChildFrame")
     lua.execute(open(os.path.join(CORE, "Background.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(CORE, "Style.lua"), encoding="utf-8").read())
     lua.execute("WC.Perf = { Wrap = function(_, fn) return fn end }")
@@ -390,12 +243,12 @@ def test_style_typing_convmenu_and_bags_mode():
             fn()
         end
         SET_PAD(true)
-        modeWatch.scripts.OnEvent()
+        FIRE("INPUT_DEVICE_INTERFACE_TRANSITION")
         CharacterFrame:Hide()
         SimpleControllerBagsPanelRider:Hide()
         edge(SimpleControllerBagsRider, "_onshow")
         SET_PAD(false)
-        modeWatch.scripts.OnEvent()
+        FIRE("INPUT_DEVICE_INTERFACE_TRANSITION")
         edge(SimpleControllerBagsClock, "_onattributechanged", "state-tick", 0)
         assert(not bags:IsShown() and ContainerFrameCombinedBags:IsShown(), "mouse inherited a controller bag opening")
     """)

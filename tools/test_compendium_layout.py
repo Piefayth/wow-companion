@@ -9,7 +9,6 @@ local c, p, S = HarvestChecklist, BOOKPAGE, WC.Style
 local u, rows, list, P = c.BookUI, c.BookList, c.BookListModel, c.BookPlaces
 MOUSE = true
 p:Show()
-p.scripts.OnShow(p)
 for i = 1, 150 do TICK(.6) end
 u.shift:SetSize(968, 612)
 u.preview:SetSize(600, 500)

@@ -1,11 +1,16 @@
-﻿"""Check each surveyed opening as a continuous swept body, not just a line of sample points.
+"""Check the shipped openings and exercise a continuous body sweep on synthetic geometry.
+Add --local-geometry to certify the sweeps against installed client collision.
 
     python -I tools/guard.py tools/test_passages.py
 """
+import argparse
+import hashlib
 import math
+from pathlib import Path
+from types import SimpleNamespace
 import numpy as np
 import plan_replay
-from test_walkmaps import bake, TILE
+from harness_walk import bake, TILE, ramp, wall
 
 
 def clip(points, distance):
@@ -26,11 +31,12 @@ def area(points):
     return abs(np.linalg.det(np.stack((a[1:-1]-a[0], a[2:]-a[0]), axis=1)).sum()) / 2
 
 
-def check(link):
+def check(link, triangles):
     a, b = link.stops[1], link.stops[2]
     assert a.c == b.c
     s, e = np.array([a.x, a.y]), np.array([b.x, b.y])
     length = np.linalg.norm(e-s)
+    assert length > 0 and (link.halfWidth or 0) >= 0
     u = (e-s)/length
     basis = np.array([u, [-u[1], u[0]]])
     # Includes a full body radius at each end and across the whole steerable strip.
@@ -40,14 +46,16 @@ def check(link):
     world = s + np.array(box) @ basis
     (ty, tx) = 31 - np.floor(world[0]/TILE).astype(int)
     assert np.all(31-np.floor(world/TILE) == (ty,tx))
-    T, A = bake.inputs(int(a.c),int(tx),int(ty))[:2]
     assert not link.riseFrom or 0 < link.riseFrom < length
+    slope = (b.z-a.z)/(length-(link.riseFrom or 0))
+    assert abs(slope) <= math.tan(math.radians(bake.SLOPE)), "slope"
+    if triangles is None:
+        return
+    T, A = triangles(int(a.c), int(tx), int(ty))[:2]
     mask = (T.min(1) <= [*world.max(0), max(a.z,b.z)+bake.HEIGHT+bake.STEP]).all(1) & (T.max(1) >= [*world.min(0), min(a.z,b.z)-bake.STEP]).all(1)
     # Subdivide at the crease. Height relative to each plane is affine:
     # its extrema occur at clipped vertices, including vertical obstacles.
     tolerance = bake.STEP/2 if link.riseFrom else bake.CH
-    slope = (b.z-a.z)/(length-(link.riseFrom or 0))
-    assert abs(slope) <= math.tan(math.radians(bake.SLOPE))
     uncovered = [box]
     heights = []
     for t, kind in zip(T[mask], A[mask]):
@@ -63,7 +71,7 @@ def check(link):
         offsets = [p[2]-a.z-slope*max(0,p[0]-(link.riseFrom or 0)) for p in part]
         if min(offsets) > bake.HEIGHT+tolerance or max(offsets) < -tolerance:
             continue
-        assert kind == bake.A_GROUND and max(map(abs, offsets))<=tolerance, (t,offsets)
+        assert kind == bake.A_GROUND and max(map(abs, offsets))<=tolerance, ("blocked", t, offsets)
         heights.extend(zs)
         # Subtract the projected counterclockwise ground triangle. Each outside
         # piece is still convex and is tested against the remaining triangles.
@@ -77,16 +85,45 @@ def check(link):
                     rest.append(outside)
                 poly = clip(poly,side)
         uncovered = rest
-    assert math.isclose(sum(map(area,uncovered)),0,abs_tol=1e-12),sum(map(area,uncovered))
+    assert math.isclose(sum(map(area,uncovered)),0,abs_tol=1e-12), ("missing floor", sum(map(area, uncovered)))
     print('Clear %.3f yd x %.3f yd swept rectangle; floor %.4f..%.4f yd' % (length+2*r,2*r,min(heights),max(heights)))
 
 
-if __name__ == '__main__':
+def synthetic():
+    def sweep(faces, rise=0, failure=None):
+        a = SimpleNamespace(c=1, x=10, y=10, z=0)
+        b = SimpleNamespace(c=1, x=14, y=10, z=rise)
+        link = SimpleNamespace(stops={1:a, 2:b}, halfWidth=.5, riseFrom=None)
+        try:
+            check(link, lambda *_: (np.array(faces), np.full(len(faces), bake.A_GROUND)))
+        except AssertionError as error:
+            if not failure or failure not in str(error):
+                raise
+        else:
+            assert not failure, failure
+
+    left = ramp(9, 12, 9, 11, 0, 0)
+    right = ramp(12, 15, 9, 11, 0, 0)
+    sweep(left + right)
+    sweep(left + right + wall(12, 10.6, 11, 0, 2), failure="blocked")
+    sweep(left, failure="missing floor")
+    sweep(left + ramp(12.01, 15, 9, 11, 0, 0), failure="missing floor")
+    sweep(left + right, rise=5, failure="slope")
+    sweep(ramp(9, 15, 9, 11, 0, 1.25), rise=1)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--local-geometry", action="store_true", help="certify every crossing against installed client collision")
+    local = parser.parse_args().local_geometry
+    synthetic()
     lua = plan_replay.runtime(60)
-    for link in lua.eval("WC.Travel.Data.passages").values():
-        check(link)
-    for link in lua.eval("WC.Travel.Data.surveys").values():
-        check(link)
+    data = lua.globals().WC.Travel.Data
+    assert len(data.passages) and len(data.surveys)
+    links = [*data.passages.values(), *data.surveys.values()]
+    for link in links:
+        check(link, bake.inputs if local else None)
+    for link in data.surveys.values():
         lua.eval("""function(link)
             local T,hold=WC.Travel,{}
             local a,b=unpack(link.stops)
@@ -97,3 +134,9 @@ if __name__ == '__main__':
             local other=T.Locate(b.c,b.x,b.y,b.z+10)
             assert(not other or other.off or other.p~=at.p)
         end""")(link)
+    print(f"Synthetic sweep and shipped positions passed for {len(links)} links")
+    if local:
+        storage, _ = bake.setup(int(links[0].stops[1].c))
+        source = Path(plan_replay.ADDON) / "WowCompanion_Travel"
+        definitions = hashlib.sha256(b"".join((source / f).read_bytes() for f in ["Travel.lua", "TravelData.lua"]))
+        print("Local geometry certified", storage.version, bake.settings(storage), definitions.hexdigest())

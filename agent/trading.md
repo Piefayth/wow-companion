@@ -117,7 +117,7 @@ in Python (tools/game.py).
 
 ## Measured on Forever (2026-11-29)
 
-- **A bought commodity comes by mail** (~13 s), never the bags: buy, mailbox, post.
+- **A bought commodity comes by mail**, never the bags: buy, mailbox, post.
 - A cancelled listing comes back by mail; its deposit is lost (cancel cost was 0).
 - Deposits depend on item, units and length. Use the game's live quote while the house
   is open or the recorded charge in `WC.Trade.Text()` for matching terms. The sandbox

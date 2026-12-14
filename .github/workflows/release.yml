@@ -31,7 +31,7 @@ env:
   WOW_COMPANION_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('{0} at {1}', github.ref_name, github.sha) }}
 
 jobs:
-  # Every check of the repository (tools/test_all.py): the Python suites, the Lua checkers,
+  # Every check of the repository (tools/verify.py): the Python suites, the Lua checkers,
   # the dependency checker and cargo test (CPU build: no GPU toolkit on the runner). A
   # release is built only when it passes.
   test:
@@ -67,7 +67,7 @@ jobs:
           git -C docs/wow-ui-source fetch --depth 1 origin e52e9b10ac9a55e7e3a7956f407da0872bf8a922
           git -C docs/wow-ui-source checkout FETCH_HEAD
       - name: Every check
-        run: python -I tools/guard.py tools/test_all.py --cargo-cpu --strict
+        run: python -I tools/guard.py tools/verify.py all --strict
 
   windows:
     needs: test

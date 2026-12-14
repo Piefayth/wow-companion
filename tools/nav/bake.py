@@ -31,7 +31,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import guard  # noqa: E402,F401
+import guard  # noqa: E402
 import gamedata  # noqa: E402
 import numpy as np  # noqa: E402
 
@@ -99,23 +99,25 @@ def folder(map_id):
 
 def compiler():
     """rcbake.exe, built when older than any of its sources (MSVC's x64 tools, found by vswhere)."""
-    if os.path.exists(EXE) and os.path.getmtime(EXE) >= max(os.path.getmtime(f) for f in SOURCES):
-        return EXE
-    vswhere = os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), "Microsoft Visual Studio", "Installer", "vswhere.exe")
-    root = subprocess.run([vswhere, "-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
-                           "-property", "installationPath"], capture_output=True, text=True, check=True).stdout.strip()
-    vcvars = os.path.join(root, "VC", "Auxiliary", "Build", "vcvars64.bat")
-    obj = os.path.join(TARGET, "obj")
-    tmp = os.path.join(TARGET, "tmp")
-    os.makedirs(obj, exist_ok=True)
-    os.makedirs(tmp, exist_ok=True)
-    env = dict(os.environ, TEMP=tmp, TMP=tmp)
-    cpp = [f for f in SOURCES if f.endswith(".cpp")]
-    script = os.path.join(tmp, "rcbake.cmd")
-    with open(script, "w") as fh:
-        fh.write('@call "%s" >nul\r\n@cl /nologo /O2 /EHsc /MD /std:c++17 /I"%s" /Fo"%s\\\\" %s /Fe"%s"\r\n' % (
-            vcvars, os.path.join(HERE, "recast", "Include"), obj, " ".join('"%s"' % f for f in cpp), EXE))
-    subprocess.run(["cmd", "/d", "/c", script], env=env, check=True, cwd=TARGET, stdout=subprocess.DEVNULL)
+    import tempfile
+    with guard.locked(EXE):
+        if os.path.exists(EXE) and os.path.getmtime(EXE) >= max(os.path.getmtime(f) for f in SOURCES):
+            return EXE
+        with tempfile.TemporaryDirectory(dir=TARGET) as tmp:
+            vswhere = os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), "Microsoft Visual Studio", "Installer", "vswhere.exe")
+            root = subprocess.run([vswhere, "-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+                                   "-property", "installationPath"], capture_output=True, text=True, check=True).stdout.strip()
+            vcvars = os.path.join(root, "VC", "Auxiliary", "Build", "vcvars64.bat")
+            obj = os.path.join(tmp, "obj")
+            os.makedirs(obj, exist_ok=True)
+            env = dict(os.environ, TEMP=tmp, TMP=tmp)
+            cpp = [f for f in SOURCES if f.endswith(".cpp")]
+            script = os.path.join(tmp, "rcbake.cmd")
+            with open(script, "w") as fh:
+                fh.write('@call "%s" >nul\r\n@cl /nologo /O2 /EHsc /MD /std:c++17 /I"%s" /Fo"%s\\\\" %s /Fe"%s"\r\n' % (
+                    vcvars, os.path.join(HERE, "recast", "Include"), obj, " ".join('"%s"' % f for f in cpp), os.path.join(tmp, "rcbake.exe")))
+            subprocess.run(["cmd", "/d", "/c", script], env=env, check=True, cwd=TARGET, stdout=subprocess.DEVNULL)
+            os.replace(os.path.join(tmp, "rcbake.exe"), EXE)
     return EXE
 
 

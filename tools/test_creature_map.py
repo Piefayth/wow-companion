@@ -4,12 +4,12 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import harness_compendium as book
-from test_places_pack import _fixture
+from harness_compendium import spatial_fixture
 
 
 def main():
     lua, _ = book.setup(7, plant=True, claims=True)
-    _fixture(lua)
+    spatial_fixture(lua)
     for path in (Path(book.CORE) / "Pages.lua", Path(book.CORE) / "MapView.lua", Path(book.ADDON) / "Provide.lua"):
         lua.execute(path.read_text(encoding="utf-8"))
     lua.execute("""

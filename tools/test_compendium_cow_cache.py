@@ -3,9 +3,9 @@ from pathlib import Path
 from time import perf_counter
 import json
 
-from test_checkpoint import inputs, plain, world
-from test_compendium_priority_live import OPEN
-from test_places_pack import _fixture
+from harness_checklist import snapshot as plain
+import timing
+from harness_compendium import OPEN, inputs, spatial_fixture, world
 
 SEED = 71346
 TRUST = """
@@ -254,9 +254,11 @@ def warm(chunks):
     sv = "HarvestChecklistDB="+literal(saved)+"\nHarvestDB.manifest="+literal(manifest)
     t0 = perf_counter()
     lua = world(SEED, chunks, start=False)
+    built = perf_counter()
     lua.execute(sv)
     load = (perf_counter()-t0)*1000
-    assert load<500,load
+    print(f"World {(built-t0)*1000:.3f} ms, decode {load-(built-t0)*1000:.3f} ms")
+    timing.ceiling("Warm restore wall", load, 500, exclusive=True)
     print("Checklist serialized bytes",len(literal(saved).encode()))
     lua.execute(DETAIL+"OLD=HarvestDB.seq\n"+TRAP)
     metrics = lua.execute("""
@@ -278,10 +280,11 @@ def warm(chunks):
         assert(p and p.moved and not p.tiers and not S.stale["7:7"])
         assert(not C.LoadLog.read.kept and C.LoadLog.read.restored==OLD)
         assert(S.solves==0 and RAW==0 and writes==0)
-        assert(ready<=10 and frames+n<=6,table.concat({ready,frames,n,reads},","))
+        assert(frames+n<=6,table.concat({ready,frames,n,reads},","))
         C.Game.Unpack,C.Game.Pack=unpack,pack
         return frames,n,ready,initial
     """)
+    timing.ceiling("Warm ready CPU", metrics[2], 10)
     print(f"Warm harness with SV parse {load:.3f} ms, frames to personal, extra frames to saved detail, CPU ms, reads", metrics)
     lua.execute("""
         local p=S.places["7:7"]
@@ -493,8 +496,10 @@ def scale(chunks):
     sv="HarvestChecklistDB="+projection+"\nHarvestDB="+literal(plain(g.HarvestDB))
     t0=perf_counter()
     lua=world(SEED,[],start=False)
+    built = perf_counter()
     lua.execute(sv+"\nC.journal.before=HarvestDB.seq")
-    load=(perf_counter()-t0)*1000
+    load = (perf_counter()-t0)*1000
+    print(f"World {(built-t0)*1000:.3f} ms, decode {load-(built-t0)*1000:.3f} ms")
     lua.execute(DETAIL+"OLD=HarvestDB.seq\n"+TRAP)
     metrics=lua.execute("""
         local count,unpack=0,C.Game.Unpack
@@ -525,7 +530,7 @@ def scale(chunks):
         local p,n=detail(7,7)
         assert(p.moved and RAW==0 and S.solves==0 and not C.LoadLog.read.kept)
         assert(not rawget(X.byMap,77),"opened an unrelated map list")
-        assert(first+interactive<=10 and elapsed+n<=6 and reads<30,first+interactive)
+        assert(elapsed+n<=6 and reads<30,table.concat({elapsed,n,reads},"," ))
         for _,place in ipairs({P.thing("item:159"),P.list("zone",77,"Remote")}) do
             local before=count
             U.push(place)
@@ -536,7 +541,8 @@ def scale(chunks):
         return elapsed,n,first,interactive,reads,C.LoadLog.read.maxMS,peak,WC.WorkStats.maxJob,WC.WorkStats.maxMS
     """)
     print(f"Scale with both SV parses {load:.3f} ms, frames to ready + detail, ready/page CPU, reads, peak journal slice and tick",metrics)
-    assert load<=500,load
+    timing.ceiling("Scale restore wall", load, 500)
+    timing.ceiling("Scale ready and interactive CPU", metrics[2]+metrics[3], 10)
     plus=world(SEED,[],start=False)
     plus.execute(sv+"""
         local d,M=HarvestDB,Harvest.Model
@@ -599,13 +605,13 @@ def heat():
         return t
     """
     cold=world(SEED,[text],start=False)
-    _fixture(cold)
+    spatial_fixture(cold)
     cold.execute(TRUST+"C.Read() finish()")
     expected=plain(cold.execute(pack))
     saved=plain(cold.globals().HarvestChecklistDB)
     assert saved["later"]["places"]["4:7"]["passes"]
     warm=world(SEED,[text],saved,plain(cold.globals().HarvestDB.manifest))
-    _fixture(warm)
+    spatial_fixture(warm)
     warm.execute('C.Places.Pass=function() error("replayed covered disk") end')
     assert plain(warm.execute(pack))==expected
     print("Paged passes, exposure, winners, density cells, ranks and outline agree")

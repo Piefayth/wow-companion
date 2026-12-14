@@ -9,7 +9,7 @@ if __name__ == "__main__":
     lua.execute(r"""
 local C,p = HarvestChecklist,BOOKPAGE
 local u,n = C.BookUI,C.BookNav
-p:Show(); p:GetScript("OnShow")(p)
+p:Show()
 MOUSE=true
 u.push(C.BookPlaces.chart(101))
 local ent = n:Top()

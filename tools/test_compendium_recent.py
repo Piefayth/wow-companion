@@ -13,7 +13,6 @@ def main():
         C = HarvestChecklist
         U, L, P = C.BookUI, C.BookListModel, C.BookPlaces
         BOOKPAGE:Show()
-        BOOKPAGE:GetScript("OnShow")(BOOKPAGE)
         U.shift:SetSize(968,612)
         U.preview:SetSize(500,500)
         U.scroll:SetHeight(500)

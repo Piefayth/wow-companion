@@ -255,3 +255,157 @@ TRUSTED = {"kind": "session", "schema": 17, "time": 1, "start": "login", "namepl
 CALM = {"tap": False, "combat": False, "target": False, "threat": -1}
 
 
+def snapshot(value):
+    """A Lua value as Python: tables as dicts."""
+    if hasattr(value, "items") and not isinstance(value, dict):
+        return {k: snapshot(v) for k, v in value.items()}
+    return value
+
+
+def collector():
+    """A synthetic client for the real collector files."""
+    lua = luagame.runtime()
+    lua.execute("""
+        TOOLTIP_UPDATE_TIME = 0.2
+        NOW = 10.0
+        COMBAT = false
+        PX, PY = 0.500, 0.500
+        UNITS, SECRET, MAP = {}, {}, 1413
+        function issecretvalue(v) return rawequal(v, SECRET) end
+        function wipe(t) for k in pairs(t) do t[k] = nil end end
+        function GetServerTime() return 1000 + math.floor(NOW) end
+        function UnitOnTaxi() return TAXI == true end
+        function UnitIsGhost() return GHOST == true end
+        function IsMounted() return MOUNTED == true end
+        function GetBuildInfo() return "1", "2" end
+        function UnitRace() end
+        function UnitClass() end
+        function UnitFactionGroup() end
+        function GetLocale() end
+        function UnitLevel() end
+        function GetNumGroupMembers() return 0 end
+        function IsInRaid() return false end
+        function GetInstanceInfo() return nil, "none" end
+        C_GameRules = { GetForeverExperiencePreset = function() end, GetCurrentGameModeRecordID = function() end }
+        C_CVar = { GetCVar = function(name)
+            if name == "nameplateMaxDistance" then return "45.000000" end
+            if name == "nameplateShowEnemies" and HIDDEN then return "0" end
+            return "1"
+        end }
+        C_Secrets = { HasSecretRestrictions = function() return SECRETS == true end }
+        C_RestrictedActions = { IsAddOnRestrictionActive = function() return RESTRICTED == true end }
+        C_MapExplorationInfo = { GetExploredAreaIDsAtPosition = function() return {17} end }
+        GetTime = function() return NOW end
+        InCombatLockdown = function() return COMBAT end
+        geterrorhandler = function() return error end
+        strsplit = function(sep, s)
+            local out = {}
+            for part in (s .. sep):gmatch("([^" .. sep .. "]*)" .. sep) do out[#out + 1] = part end
+            return unpack(out)
+        end
+        CreateVector2D = function(x, y) return { x = x, y = y } end
+        C_Map = {
+            GetBestMapForUnit = function() return MAP end, GetMapArtID = function() return MAP+1 end,
+            GetPlayerMapPosition = function() return { x = PX, y = PY } end,
+        }
+        C_NamePlate = { GetNamePlateForUnit = function(u, includeForbidden)
+            assert(includeForbidden == false)
+            if UNITS[u].hidden then return nil end
+            return { GetAlpha = function() return 1 end }
+        end }
+        C_SpellBook = { GetNumSpellBookSkillLines = function() return 1 end,
+            GetSpellBookSkillLineInfo = function() return { itemIndexOffset = 0, numSpellBookItems = 1 } end,
+            GetSpellBookItemInfo = function() return { itemType = 1, isPassive = false, spellID = 339 } end }
+        function UnitPosition() return 1753.78555322, -4317.38351367, 0, 1 end
+        function GetMerchantNumItems() return 0 end
+        function UnitReaction() return 5 end
+        function CanMerchantRepair() return true end
+        Enum = { PlayerInteractionType = { Banker=1, Merchant=2 }, AddOnRestrictionType = { Combat = 1 }, SpellBookSpellBank = { Player = 0 }, SpellBookItemType = { Spell = 1 }, UIMapType = { Continent = 2 } }
+        C_Spell = { GetSpellInfo = function() return { minRange = 0, maxRange = 30 } end,
+            IsSpellHelpful = function() return false end, IsSpellHarmful = function() return true end,
+            IsSpellInRange = function(_, u) return UNITS[u] and UNITS[u].inRange end }
+        CheckInteractDistance = function(u, i)
+            if i == 3 and UNITS[u].hiddenRing then return SECRET end
+            return UNITS[u] and UNITS[u].near and (UNITS[u].near % (2 ^ i) >= 2 ^ (i - 1)) or false end
+        UnitGUID = function(u)
+            if u == "player" then return "Player-1" end
+            READS = (READS or 0) + 1
+            if UNITS[u] and UNITS[u].forbidden then error("forbidden") end
+            return UNITS[u] and UNITS[u].guid
+        end
+        UnitPlayerControlled = function(u) return UNITS[u] and UNITS[u].controlled end
+        UnitIsDead = function(u) return UNITS[u] and UNITS[u].dead end
+        UnitIsTapDenied = function(u) return UNITS[u] and UNITS[u].tap end
+        UnitAffectingCombat = function(u) return UNITS[u] and UNITS[u].combat end
+        UnitExists = function(u) return UNITS[u] ~= nil end
+        UnitThreatSituation = function(_, u) return UNITS[u] and UNITS[u].threat end
+        GetUnitSpeed = function(u) return UNITS[u] and UNITS[u].speed or 0, 7 end
+        Enum.TooltipDataLineType = { QuestTitle = 1 }
+        C_NamePlateManager = { IsNamePlateUnitBehindCamera = function() return false end }
+        C_QuestLog = { UnitIsRelatedToActiveQuest = function() return false end }
+        function UnitClassification() end
+        function UnitCanAttack() end
+        function UnitSex() end
+        function UnitIsPVP() end
+        function UnitClassBase() end
+        function UnitCreatureType() end
+        FRAMES = {}
+        function CreateFrame()
+            local f = { events = {}, scripts = {} }
+            function f:Show() self.shown = true end
+            function f:Hide() self.shown = false end
+            function f:RegisterEvent(e) self.events[e] = true end
+            function f:RegisterUnitEvent(e) self.events[e] = true end
+            function f:UnregisterEvent(e) self.events[e] = nil end
+            function f:UnregisterAllEvents() self.events = {} end
+            function f:SetScript(k, fn) self.scripts[k] = fn end
+            FRAMES[#FRAMES + 1] = f
+            return f
+        end
+        function FIRE(event, ...)
+            for _, f in ipairs(FRAMES) do
+                if f.events[event] and f.scripts.OnEvent then f.scripts.OnEvent(f, event, ...) end
+            end
+        end
+    """)
+    for file in ("Core", "Model", "Journal", "Units", "Edges", "Path", "Layers", "Kills", "Vendors", "Recipes", "Soft", "Windows", "Travel", "Handins"):
+        lua.execute(open(os.path.join(os.path.dirname(MODEL), file + ".lua"), encoding="utf-8").read())
+    lua.execute("""
+        local H = Harvest
+        function H.Holidays() end
+        function H.Professions() end
+        function H.HarvestRank() end
+        local height = H.State("Height")
+        function H.CancelHeight()
+            if height.job then FIX() end
+        end
+        C_SuperTrack = { GetHighestPrioritySuperTrackingType = function() end }
+        function H.Height(done, rec, stationary)
+            if not WAIT then return false, "unplaced" end
+            local job = {stationary=stationary}
+            assert(H.Write(rec, job))
+            height.job = job
+            function FIX(z, ze)
+                height.job = nil
+                done(z, ze, nil, job)
+            end
+            return true
+        end
+        LINES = {}
+        H.On("test", function(rec, written, line)
+            if written then LINES[#LINES+1] = line end
+        end)
+        function STEP()
+            PX = PX + .01
+            local f = H.Frame("Path")
+            f.scripts.OnUpdate(f, .5)
+        end
+        function POLL()
+            local f = H.Frame("Edges.screen")
+            f.scripts.OnUpdate(f, .2)
+        end
+        FIRE("ADDON_LOADED", "Harvest")
+        FIRE("PLAYER_ENTERING_WORLD", true)
+        FIRE("LOADING_SCREEN_DISABLED")
+    """)
+    return lua

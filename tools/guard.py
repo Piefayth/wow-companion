@@ -8,11 +8,12 @@ The launcher joins the job before it creates the tool's interpreter. Its childre
 limits before Python starts. The worker sets up the package path before executing the tool.
 Call contain(total_gb=8) for a tighter shared budget (builds and the test suite).
 
-On Windows the process joins a Job Object of its own (a process already in one, test_all's, nests
+On Windows the process joins a Job Object of its own (a process already in one, verify's, nests
 inside it): the job's per-process limit makes an allocation past it fail (Python's MemoryError,
 lupa's LuaMemoryError), said by the excepthook below as the memory limit it is; its priority class
 is BELOW_NORMAL for this process and every one it starts. Elsewhere RLIMIT_AS and nice do the same.
 """
+from contextlib import contextmanager
 import os
 import sys
 
@@ -194,6 +195,48 @@ def contain(process_gb=PROCESS_GB, total_gb=None):
         _posix(process_gb)
     _limits.update(process_gb=process_gb, total_gb=total_gb, niced=True)
     sys.excepthook = _say_limit
+
+
+@contextmanager
+def locked(path):
+    """Serialize publishers of a shared file, including separate verifier processes."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(os.fspath(path) + ".lock", "a+b") as handle:
+        if os.name == "nt":
+            import errno
+            import msvcrt
+            while True:
+                try:
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+                    break
+                except OSError as error:
+                    if error.errno != errno.EACCES:
+                        raise
+        else:
+            import fcntl
+            fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+
+
+@contextmanager
+def produce(path):
+    """Yield a private stream only to the first producer of an immutable cache entry."""
+    import tempfile
+    if os.path.exists(path):
+        yield None
+        return
+    with locked(path):
+        if os.path.exists(path):
+            yield None
+            return
+        stage = tempfile.NamedTemporaryFile(dir=os.path.dirname(path), delete=False)
+        try:
+            with stage:
+                yield stage
+            os.replace(stage.name, path)
+        finally:
+            if os.path.exists(stage.name):
+                os.unlink(stage.name)
 
 
 def packages():

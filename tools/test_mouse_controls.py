@@ -14,7 +14,6 @@ has reads nil), and holds:
   - Talk feedback offers rumble only with a controller to rumble.
 """
 import os
-import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -25,69 +24,7 @@ CORE = os.path.join(ROOT, "addon", "WowCompanion")
 LINK = os.path.join(ROOT, "addon", "WowCompanion_Link")
 
 GAME = r"""
-local Region = {}
-local function region(parent, kind)
-	return setmetatable({ parent = parent, kind = kind, w = 200, h = 300, text = "", shown = true, scripts = {}, hooks = {},
-		points = {}, attrs = {}, enabled = true, state = "NORMAL", level = 1 }, Region)
-end
-local methods = {
-	GetWidth = function(s) return s.w end, GetHeight = function(s) return s.h end,
-	SetWidth = function(s, w) s.w = w end, SetHeight = function(s, h) s.h = h end,
-	SetSize = function(s, w, h) s.w, s.h = w, h end,
-	GetFrameLevel = function(s) return s.level end, SetFrameLevel = function(s, l) s.level = l end,
-	GetEffectiveScale = function() return 1 end,
-	GetVerticalScroll = function(s) return s.vs or 0 end,
-	SetVerticalScroll = function(s, v)
-		s.vs = v
-		for _, h in ipairs(s.hooks.OnVerticalScroll or {}) do h(s, v) end
-	end,
-	GetVerticalScrollRange = function(s) return s.range or 0 end,
-	GetStringHeight = function() return 12 end, GetStringWidth = function(s) return #(s.text or "") * 6 end,
-	GetText = function(s) return s.text end, SetText = function(s, t) s.text = t end,
-	GetTop = function(s) return s.top or 300 end, GetLeft = function(s) return s.left or 0 end,
-	SetPoint = function(s, ...) s.points[#s.points + 1] = { ... } end, ClearAllPoints = function(s) s.points = {} end,
-	Show = function(s) s.shown = true end, Hide = function(s) s.shown = false end,
-	SetShown = function(s, on) s.shown = on and true or false end, IsShown = function(s) return s.shown end,
-	IsVisible = function(s) return s.shown end,
-	GetParent = function(s) return s.parent end, SetParent = function(s, p) s.parent = p end,
-	CreateTexture = function(s) return region(s, "Texture") end, CreateFontString = function(s) return region(s, "FontString") end,
-	SetScript = function(s, k, f) s.scripts[k] = f end, GetScript = function(s, k) return s.scripts[k] end,
-	HookScript = function(s, k, f) s.hooks[k] = s.hooks[k] or {} table.insert(s.hooks[k], f) end,
-	SetAttribute = function(s, k, v) s.attrs[k] = v end, GetAttribute = function(s, k) return s.attrs[k] end,
-	SetEnabled = function(s, on) s.enabled = on and true or false end, IsEnabled = function(s) return s.enabled end,
-	Enable = function(s) s.enabled = true end, Disable = function(s) s.enabled = false end,
-	GetButtonState = function(s) return s.state end,
-	SetNormalTexture = function(s, t) s.normal = t end,
-	IsMouseOver = function(s) return s.over end,
-	RegisterForClicks = function(s, ...) s.clicks = { ... } end,
-	EnableMouse = function(s, on) s.mouse = on end,
-}
-Region.__index = function(s, k)
-	if methods[k] then return methods[k] end
-	if type(k) == "string" and (Widget(k) or (rawget(s, "template") and Known(k))) then return function() end end
-end
-FRAMES = {}
-function CreateFrame(kind, name, parent, template)
-	local f = region(parent, kind)
-	f.template = template
-	if name then _G[name] = f end
-	-- Blizzard's slider with steppers keeps the value (SettingsPage's slider sets it)
-	if template == "MinimalSliderWithSteppersTemplate" then
-		function f:Init(v, lo, hi, steps) self.value, self.lo, self.hi, self.steps = v, lo, hi, steps end
-		function f:SetValue(v) self.value = v SLID = v end
-		function f:RegisterCallback() end
-	end
-	FRAMES[#FRAMES + 1] = f
-	return f
-end
-function CreateFont(name) local f = region() _G[name] = f return f end
-for _, font in ipairs({ "GameFontHighlight", "GameFontHighlightSmall", "GameFontNormal", "GameFontNormalSmall",
-	"GameFontNormalLarge", "ChatFontNormal", "GameFontDisableSmall", "GameFontHighlightMed2" }) do
-	_G[font] = region()
-end
-UIParent = region()
-Minimap = region()
-GameTooltip = region()
+Minimap = CreateFrame("Frame")
 MinimalSliderWithSteppersMixin = { Event = { OnValueChanged = 1 } }
 CURSOR = { 0, 0 }
 GetCursorPosition = function() return CURSOR[1], CURSOR[2] end
@@ -138,12 +75,12 @@ local one = scroll:GetVerticalScroll()
 out.clicked = ("%d %s"):format(one, tostring(greyed(up)))
 -- held: the first step at the press's release, the repeats while it stays pushed
 down.scripts.OnMouseDown(down, "LeftButton")
-down.state = "PUSHED"
+down.buttonState = "PUSHED"
 down.scripts.OnUpdate(down, 0.3)
 local early = scroll:GetVerticalScroll()
 down.scripts.OnUpdate(down, 0.2)
 local repeated = scroll:GetVerticalScroll()
-down.state, down.over = "NORMAL", true
+down.buttonState, down.over = "NORMAL", true
 down.scripts.OnMouseUp(down, "LeftButton")
 down.scripts.OnClick(down)
 out.held = ("%s %s %s"):format(tostring(early == one), tostring(repeated > one), tostring(scroll:GetVerticalScroll() == repeated))
@@ -152,9 +89,9 @@ out.bottom = ("%d %s"):format(scroll:GetVerticalScroll(), tostring(greyed(down))
 -- a hold let go off the arrow leaves no swallowed click behind
 scroll:SetVerticalScroll(0)
 down.scripts.OnMouseDown(down, "LeftButton")
-down.state = "PUSHED"
+down.buttonState = "PUSHED"
 down.scripts.OnUpdate(down, 0.5)
-down.state, down.over = "NORMAL", false
+down.buttonState, down.over = "NORMAL", false
 down.scripts.OnMouseUp(down, "LeftButton")
 local was = scroll:GetVerticalScroll()
 down.scripts.OnClick(down)
@@ -324,14 +261,9 @@ return out
 
 
 def main():
-    lua = luagame.runtime()
-    luagame.strict(lua)
+    lua = luagame.ui()
     lua.execute(GAME)
-    engine = open(os.path.join(CORE, "Engine.lua"), encoding="utf-8").read()
-    child = re.search(r"(?ms)^(\s*)function WC\.ChildFrame\(.*?^\1end$", engine)
-    if not child:
-        sys.exit("WC.ChildFrame not found in Engine.lua")
-    lua.execute(child.group(0))
+    luagame.engine(lua, "ChildFrame")
     luagame.gate(lua)
     for name in ("Style.lua", "ScrollBar.lua", "Rows.lua", "SettingsPage.lua"):
         lua.execute(open(os.path.join(CORE, name), encoding="utf-8").read())

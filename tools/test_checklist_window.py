@@ -18,19 +18,14 @@ the maps' palette is held to floors (contrast()).
 import itertools
 import multiprocessing
 import os
-from pathlib import Path
 import random
 import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import luagame  # noqa: E402
 
-import harness_checklist as tc  # noqa: E402,F401
-from harness_compendium import (  # noqa: E402,F401
-    ADDON, BOOK_LOOT, BUILD, CLAIMS, CORE, FILES, GAME, H, HIDEABLE, HERE, MAP, ROOT, SAMPLE,
-    SECRETS, TIP_SHAPES, W, WEST, journal, planted, setup,
-)
+from harness_compendium import ADDON, MAP, ROOT, SAMPLE, W, WEST, setup
+
 BANNED = re.compile(r"\b(complete|completed|done|finished)\b", re.I)
 DESIGN_WORDS = re.compile(r"^(Heat: )?…$|^Checking what is known…$|^[^,]+(, [^,]+)+…$|Players have finished it;|Nobody has been seen finishing it\.|^quest reward, quest not seen done$")
 WORDY = re.compile(r"not on this map|\bagain\b|\.\.\.|\u2026|questions in this zone|\d+ open, \d+ answered", re.I)
@@ -355,8 +350,7 @@ local function check(where, press)
 end
 -- the window, which has the controller's focus
 WINDOW = CreateFrame("Frame")
-page.shown = true
-page.scripts.OnShow(page)
+page:Show()
 frames(3)
 -- the page at the three window sizes with the controller, the default with the mouse
 local SIZES = { { false, 740, 400 }, { false, 530, 254 }, { false, 950, 600 }, { true, 740, 400 } }
@@ -1214,7 +1208,6 @@ do
 			local own = (it and it.e and it.map and it.e ~= e7) or UI.chart:IsShown()
 			if not own then
 				local shown = false
-				-- (the stand-in's clock: 1.5 ms a read of it, so a slice is a few steps of the tiers)
 				for _ = 1, 3000 do
 					frames(1, 1 / 60)
 					local pl = C.BookStore.placeOf(e7, MAP)
@@ -1618,8 +1611,7 @@ function SECTIONS_MADE(key) -- (a global: the chunk is at its 200 locals)
 	end
 	return C.BookListModel.sectionsOf(key)
 end
-BOOKPAGE.shown = true
-BOOKPAGE.scripts.OnShow(BOOKPAGE)
+BOOKPAGE:Show()
 for _ = 1, 600 do
 	frames(1)
 	if C.BookIndex.claimsDone and not C.BookStore.finding() then break end
@@ -1642,8 +1634,8 @@ if not row then
 	problem("Nearby holds no row of the claimed vendor: %s", table.concat(keys, ","))
 else
 	if math.abs((row.icon.alpha or 1) - 0.6) > 0.01 then problem("the claimed vendor's icon at alpha %s, not fainter", tostring(row.icon.alpha)) end
-	-- the game's name first; theirs while the game has none
-	local want = C.NpcNamed(900) and C.NpcName(900) or "Claimed Vendor"
+	-- Flight node 5 belongs to the Horde. The faction follows the resolved creature name.
+	local want = (C.NpcNamed(900) and C.NpcName(900) or "Claimed Vendor") .. " · Horde"
 	if row.entry.name ~= want then problem("the claimed vendor's row named %s, want %s", tostring(row.entry.name), want) end
 end
 for i, b in pairs(UI.painted) do
@@ -2187,8 +2179,8 @@ local function checkCols(b, s, where)
 		problem("%s: row %s's name has %d beside its columns, under its longest word's %d", where, tostring(it.key), nameRoom, floor)
 	end
 	local nameW = wide(b.name.text)
-	if nameW + 1 > nameRoom and (b.name.nowrap or (b.name.maxLines or 0) > 0) then problem("%s: row %s's name cut", where, tostring(it.key)) end
-	if under ~= "" and (b.right.nowrap or (b.right.maxLines or 0) > 0 or (b.right.w or 0) > 0) then problem("%s: row %s's Where cut", where, tostring(it.key)) end
+	if nameW + 1 > nameRoom and (b.name.wraps == false or (b.name.maxLines or 0) > 0) then problem("%s: row %s's name cut", where, tostring(it.key)) end
+	if under ~= "" and (b.right.wraps == false or (b.right.maxLines or 0) > 0 or (b.right.w or 0) > 0) then problem("%s: row %s's Where cut", where, tostring(it.key)) end
 	local underRoom = below and room or nameRoom
 	local lines = math.ceil(math.max(nameW, 1) / math.max(1, nameRoom)) + (below and 1 or 0) + (under ~= "" and math.ceil(wide(under) / math.max(1, underRoom)) or 0)
 	if not s or s.h < lines * 12 then problem("%s: row %s %s high for %d lines", where, tostring(it.key), tostring(s and s.h), lines) end
@@ -2222,7 +2214,7 @@ for _, size in ipairs({ { 740, 400 }, { 530, 254 }, { 950, 600 } }) do
 						checkCols(b, s, where)
 					elseif b.form == "two" or b.form == "factTwo" or b.form == "factKVTwo" then
 						local lines = math.ceil(nameW / room) + math.ceil(rightW / room)
-						if b.name.nowrap or b.right.nowrap or (b.name.maxLines or 0) > 0 or (b.right.maxLines or 0) > 0 or (b.name.w or 0) > 0 or (b.right.w or 0) > 0 then
+						if b.name.wraps == false or b.right.wraps == false or (b.name.maxLines or 0) > 0 or (b.right.maxLines or 0) > 0 or (b.name.w or 0) > 0 or (b.right.w or 0) > 0 then
 							problem("%s: two-line row %s cut to a width or a line count", where, tostring(it.key))
 						end
 						if not s or s.h < lines * 12 then problem("%s: two-line row %s %s high for %d lines", where, tostring(it.key), tostring(s and s.h), lines) end
@@ -2538,7 +2530,7 @@ do
 		for _, m in ipairs(peek.materials) do
 			local f = at[m.name] and table.remove(at[m.name], 1)
 			if f then
-				if not (f.nowrap and f.maxLines == 1) then problem("%s: the material %q may wrap", why, m.name) end
+				if not (f.wraps == false and f.maxLines == 1) then problem("%s: the material %q may wrap", why, m.name) end
 				local y = f.pts.TOPLEFT[2]
 				if last and pitch and math.abs((last - y) - pitch) > 0.01 then problem("%s: the materials' rows are not one pitch (%s at %s, %s under the last)", why, m.name, tostring(y), tostring(pitch)) end
 				if last then pitch = last - y end
@@ -3384,8 +3376,7 @@ local function look(where)
 	if shownRows > bound then problem("%s: %d row frames for %d rows, a view %d high", where, shownRows, stops, C.BookList.viewH()) end
 end
 WINDOW = CreateFrame("Frame")
-BOOKPAGE.shown = true
-BOOKPAGE.scripts.OnShow(BOOKPAGE)
+BOOKPAGE:Show()
 local steps = 0
 local function step(where)
 	at = at % #turn + 1
@@ -3412,10 +3403,8 @@ for k, name in ipairs(ORDER) do
 		step(("%s let go (%d of %d)"):format(name, k, #ORDER))
 		local words, now = C.BookStore.loading.W.state()
 		if name == "places" and n == 3 and C.Ready() and words then
-			BOOKPAGE.shown = false
-			BOOKPAGE.scripts.OnHide(BOOKPAGE)
-			BOOKPAGE.shown = true
-			BOOKPAGE.scripts.OnShow(BOOKPAGE)
+			BOOKPAGE:Hide()
+			BOOKPAGE:Show()
 			local _, after = C.BookStore.loading.W.state()
 			if after and now and after > now and C.BookStore.solves == solves then
 				problem("reopened: the bar at %d of 1000, held from before (%d) with nothing solved", after, now)
@@ -3481,7 +3470,7 @@ def cold_search():
         end
         local index = fx.work
         fx.work = function(...) if tried then return index(...) end end
-        BOOKPAGE.shown = true; BOOKPAGE.scripts.OnShow(BOOKPAGE)
+        BOOKPAGE:Show()
         fx.search("claimed cloth")
         for i = 1, 6000 do
             startupFrame(0.05)
@@ -3563,6 +3552,7 @@ def secret_first():
 def main():
     worlds = int(sys.argv[1]) if len(sys.argv) > 1 else 40
     seed = int(sys.argv[2]) if len(sys.argv) > 2 else random.randrange(1 << 30)
+    print(f"Checklist seed {seed}", flush=True)
     rnd = random.Random(seed)
     problems, kinds, texts = secret_first(), set(), 0
     if not hidden_loading():
@@ -3585,29 +3575,30 @@ def main():
     # 5) and 258380279 (seed 902336620's world 16) stand the player in two overlapping areas at once;
     # 1045363872 (seed 13's world 25) and 788754710 (seed 15's world 8) stand the player at the middle
     # of the area gone to, inside a nearer-listed one too (the area gone to wins the tie)
+    repeat = min(1, len(jobs) - 1)
     jobs += [(601491366, False), (775365019, False), (661718012, False), (258380279, False),
              (1045363872, False), (788754710, False)]
     # and the first random world again, in a Lua state of its own: a seed draws the same words every
     # time (Nearby's and Home's walks once asked the places in their entries' addresses' order, which
     # differ from state to state, and the same seed failed different worlds from run to run)
     again = len(jobs)
-    jobs.append(jobs[1])
+    jobs.append(jobs[repeat])
     # and the page's readers let go in every order (LOADING)
     orders = list(itertools.permutations(["journal", "search", "places", "market"]))
-    with multiprocessing.Pool(max(1, min(4, (os.cpu_count() or 2) - 1))) as pool:
+    with multiprocessing.Pool(max(1, min(int(os.getenv("WC_TEST_WORKERS", "4")), (os.cpu_count() or 2) - 1))) as pool:
         waits = pool.map_async(loading, orders)
         claimed = pool.apply_async(claims_world, (rnd.randrange(1 << 30),))
         results = pool.starmap(world, jobs)
         problems.extend(claimed.get())
         for found in waits.get():
             problems.extend(found)
-    if sorted(map(str, results[again][0])) != sorted(map(str, results[1][0])) or results[again][3] != results[1][3]:
-        problems.append("world 1 drawn twice from its seed %d drew different words (%d and %d texts): a walk in an order "
-                        "that is not the seed's" % (jobs[1][0], results[1][3], results[again][3]))
+    if sorted(map(str, results[again][0])) != sorted(map(str, results[repeat][0])) or results[again][3] != results[repeat][3]:
+        problems.append("world drawn twice from its seed %d drew different words (%d and %d texts): a walk in an order "
+                        "that is not the seed's" % (jobs[repeat][0], results[repeat][3], results[again][3]))
     for i, (shown, world_problems, views, count) in enumerate(results[:again]):
         listed |= views
         texts += count
-        problems.extend("world %d: %s" % (i, p) for p in world_problems)
+        problems.extend("world %d seed %d: %s" % (i, jobs[i][0], p) for p in world_problems)
         for text in shown:
             # the item page's design (player/research/presence-user-first-2026-12-08.md) says these as they are
             text = DESIGN_WORDS.sub("", text)

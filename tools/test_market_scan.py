@@ -14,57 +14,13 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import auction_catalogue
-import luagame  # noqa: E402
-
-ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-STANDIN = r"""
-local any = setmetatable({}, { __index = function() return function() end end })
-CLOCK, NOW = 0, 1800000000
-debugprofilestop = function() CLOCK = CLOCK + 0.5 return CLOCK end
-time = function() return NOW end
-WC = { Saved = function() end, House = { Here = function() return "Horde" end, Cut = function() return 0.05 end },
-	Say = function() end, Send = function() end, Style = any, Stats = { Middle = function() return nil end },
-	Trade = { Mine = function() return {}, {} end }, Provide = function(_, _, t) PRICE = t end,
-	-- Core's item ask (ItemNames.lua): every item's data on its way
-	ItemAsk = function() return true end,
-	-- every scan here is the player's press
-	Pressing = function() return true end }
-WowCompanionMarketDB = {}
-TIMERS = {}
-C_Timer = { After = function(s, fn) if s > 1 then TIMEOUT = fn else TIMERS[#TIMERS + 1] = fn end end }
-local frame = setmetatable({ RegisterEvent = function() end, SetScript = function(self, _, fn) EVENT = fn end }, { __index = any })
-CreateFrame = function() return frame end
-C_Map = { GetBestMapForUnit = function() return nil end }
-Enum = { ItemClass = { Weapon = 2, Armor = 4 } }
--- items over 400 are armour, each listing a version (its link's bonus)
-C_Item = { GetItemInfoInstant = function(id) return id, nil, nil, nil, nil, id > 400 and 4 or 7 end, RequestLoadItemDataByID = function() end }
-function LINK(id, bonus) return "item:" .. table.concat({ id, "", "", "", "", "", "", "", "", "", "", "", "1", bonus }, ":") end
-UnitFactionGroup = function() return "Horde" end
-LIST = {}
-C_AuctionHouse = setmetatable({
-	ReplicateItems = function() end,
-	GetNumReplicateItems = function() return #LIST end,
-	GetTimeLeftBandInfo = function(band) return band * 1800 end,
-	GetReplicateItemTimeLeft = function() return 3 end,
-	-- a listing's link: gear whose data the game has not sent (r[5]: asks left) has none until then
-	GetReplicateItemLink = function(i)
-		local r = LIST[i + 1]
-		if r[5] and r[5] > 0 then r[5] = r[5] - 1 return nil end
-		return r[4] and LINK(r[1], r[4]) or nil
-	end,
-	GetReplicateItemInfo = function(i)
-		local r = LIST[i + 1]
-		return nil, nil, r[2], nil, nil, nil, nil, nil, nil, r[3], nil, nil, nil, nil, nil, nil, r[1]
-	end,
-}, { __index = any })
-"""
+from harness_reads import ROOT, scan_world
 
 CHECK = r"""
 local M = WC.Market
 local out = {}
 -- a whole read of 400 items to begin with
-EVENT(nil, "AUCTION_HOUSE_SHOW")
+FIRE("AUCTION_HOUSE_SHOW")
 local function scan(at, price, late)
 	NOW = at
 	LIST = {}
@@ -79,7 +35,7 @@ local function scan(at, price, late)
 		for id = 421, 425 do LIST[#LIST + 1] = { id, 1, price + id, 1003, 3 } end
 	end
 	assert(M.Scan())
-	EVENT(nil, "REPLICATE_ITEM_LIST_UPDATE")
+	FIRE("REPLICATE_ITEM_LIST_UPDATE")
 end
 local function frames(watch)
 	local n = 0
@@ -179,39 +135,28 @@ end
 request({})
 TIMEOUT()
 failed()
-EVENT(nil, "REPLICATE_ITEM_LIST_UPDATE")
+FIRE("REPLICATE_ITEM_LIST_UPDATE")
 assert(M.Latest("Horde") == prior)
 for _, rows in ipairs({{}, {{1,1,100},{nil,1,50}}, {{2,1,nil}}}) do
 	request(rows)
-	EVENT(nil, "REPLICATE_ITEM_LIST_UPDATE")
+	FIRE("REPLICATE_ITEM_LIST_UPDATE")
 	failed()
 end
 request({{401, 1, 50}})
-EVENT(nil, "REPLICATE_ITEM_LIST_UPDATE")
+FIRE("REPLICATE_ITEM_LIST_UPDATE")
 assert(M.ScanState().state == "resolving")
 TIMEOUT()
 failed()
 scan(NOW + 3600, 500)
-EVENT(nil, "AUCTION_HOUSE_CLOSED")
+FIRE("AUCTION_HOUSE_CLOSED")
 frames()
 assert(M.ScanState().state == "interrupted" and M.Latest("Horde") == prior)
 return out
 """
 
 
-def codec(lua):
-    lua.globals().ENCODE = lambda text, _: auction_catalogue.encode(text)
-    lua.globals().DECODE = auction_catalogue.decode
-    lua.execute("""Enum.CompressionMethod={Zlib=1}
-        InCombatLockdown=function() return false end
-        C_EncodingUtil={EncodeBase64=function(v) return v end, DecodeBase64=function(v) return v end,
-            CompressString=ENCODE, DecompressString=DECODE}""")
-
-
 def main():
-    lua = luagame.runtime(unpack_returned_tuples=False)
-    lua.execute(STANDIN)
-    codec(lua)
+    lua = scan_world(unpack_returned_tuples=False)
     for name in ("HouseLog.lua", "Market.lua"):
         lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Market", name), encoding="utf-8").read())
     lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Market", "Price.lua"), encoding="utf-8").read())

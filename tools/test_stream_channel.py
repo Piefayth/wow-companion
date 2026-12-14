@@ -1,9 +1,9 @@
-"""Offline FSB2 oracle. Run the guarded Rust tests first with the same temp root."""
+"""Offline FSB2 oracle. Rust supplies a private directory for its cross-language cases."""
 import io
 import random
 import struct
 import unittest
-import tempfile
+import sys
 import zlib
 from pathlib import Path
 
@@ -16,7 +16,6 @@ SCALES = (.53, .60, .64, .71, .75, .85, .90, 1, 1.10, 1.15, 1.25, 1.33)
 HEADER = struct.Struct(">4sBIHHHHH")
 PREFIX = struct.Struct(">BBQIIIBBBHHHBBBB")
 ONE = b"\x81"
-FIXTURES = Path(tempfile.gettempdir()) / "wc-stream-tests"
 RAMP = bytes(range(256)) + bytes.fromhex("29058c73")
 STARTUP = (LINK.parent / "WowCompanion/Startup.lua").read_bytes().split(b"-- kept >>>")[1].split(b"\n", 1)[1].split(b"-- <<< kept")[0]
 
@@ -233,13 +232,13 @@ def runtime():
     return lua
 
 
-class Channel(unittest.TestCase):
+class RustChannel(unittest.TestCase):
     def test_fonts(self):
         lua = runtime()
         g = lua.globals()
         blank = (ROOT / "src/stream/blank.ttf").read_bytes()
         for key in ["Cal", "0", "37", "1043", "Batch"]:
-            data = (FIXTURES / (key + ".ttf")).read_bytes()
+            data = (self.fixtures / (key + ".ttf")).read_bytes()
             self.assertEqual(len(data), 9996)
             self.assertEqual(sum(struct.unpack(">2499I", data)) & 0xffffffff, 0xb1b0afba)
             table = {name: (start, n) for name, _, start, n in
@@ -283,7 +282,7 @@ class Channel(unittest.TestCase):
     def rust_frames(self, name):
         lua = runtime()
         g = lua.globals()
-        frames = (FIXTURES / name).read_bytes()
+        frames = (self.fixtures / name).read_bytes()
         index = 0
         while frames:
             index += 1
@@ -350,6 +349,25 @@ class Channel(unittest.TestCase):
             assert(not panel and not next(model.drafts) and not model.store.jobs[42].reply)
         """)
 
+    def test_activity(self):
+        g = runtime().globals()
+        frame = (self.fixtures / "activity.bin").read_bytes()
+        self.assertEqual(HEADER.unpack_from(frame)[-2:], (1000, 1000))
+        status, views, _ = g.decode(frame, 5)
+        self.assertEqual(status, b"done")
+        v = views[1]
+        self.assertEqual((v.total_steps, v.active_tools, v.active_helpers, len(v.steps)), (65535, 1, 1, 8))
+        self.assertEqual((v.detail, v.caption, v.thought), (b"x"*160, b"c"*112, "🚀".encode()*35))
+        h = v.steps[1]
+        self.assertEqual((h.tool, h.status, h.secs, h.id, h.label, h.child),
+                         (6, 1, 65535, 42, b"Researcher", "é".encode()*23))
+        for i in range(2, 9):
+            s = v.steps[i]
+            self.assertEqual((s.tool, s.status, s.secs, s.label),
+                             (1, 3 if i == 2 else 2, 65535, "é".encode()*32))
+
+
+class Channel(unittest.TestCase):
     def test_join_at_next_cursor_preserves_admitted_batch(self):
         lua = runtime()
         g = lua.globals()
@@ -447,22 +465,8 @@ class Channel(unittest.TestCase):
             self.assertEqual(g.decode(packet(raw=raw, compress=n > 1020), 1)[0], b"done")
         print("FSB2: header, record, UTF-8, pipe, CRC, length and 53-bit boundaries")
 
-    def test_activity(self):
+    def test_activity_steps(self):
         g = runtime().globals()
-        frame = (FIXTURES / "activity.bin").read_bytes()
-        self.assertEqual(HEADER.unpack_from(frame)[-2:], (1000, 1000))
-        status, views, _ = g.decode(frame, 5)
-        self.assertEqual(status, b"done")
-        v = views[1]
-        self.assertEqual((v.total_steps, v.active_tools, v.active_helpers, len(v.steps)), (65535, 1, 1, 8))
-        self.assertEqual((v.detail, v.caption, v.thought), (b"x"*160, b"c"*112, "🚀".encode()*35))
-        h = v.steps[1]
-        self.assertEqual((h.tool, h.status, h.secs, h.id, h.label, h.child),
-                         (6, 1, 65535, 42, b"Researcher", "é".encode()*23))
-        for i in range(2, 9):
-            s = v.steps[i]
-            self.assertEqual((s.tool, s.status, s.secs, s.label),
-                             (1, 3 if i == 2 else 2, 65535, "é".encode()*32))
 
         def step(tool=1, status=2, label=b"x"):
             return struct.pack(">BBHB", tool, status, 123, len(label)) + label
@@ -820,4 +824,10 @@ class Channel(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
+    if sys.argv[1:2] == ["--fixtures"]:
+        RustChannel.fixtures = Path(sys.argv.pop(2))
+        sys.argv.pop(1)
+        suite = RustChannel
+    else:
+        suite = Channel
+    unittest.main(defaultTest=suite.__name__, verbosity=2)

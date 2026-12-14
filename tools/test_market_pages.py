@@ -5,8 +5,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).parent))
 import auction_catalogue as cat
-import luagame
-from test_market_scan import STANDIN, codec
+from harness_reads import scan_world
 
 ADDON = Path(__file__).resolve().parents[1] / "addon"
 
@@ -27,9 +26,7 @@ def constants(lua, source):
 
 
 def main():
-    lua = luagame.runtime()
-    lua.execute(STANDIN)
-    codec(lua)
+    lua = scan_world()
     lua.execute((ADDON / "WowCompanion_Market/Market.lua").read_text())
     rows = [(i, f"1,{i*913},3,15:2;10,{i*513},4") for i in range(10001, 14001)]
     rows.append((20000, ";".join(["3,300,2"] * 7000)))
@@ -44,7 +41,7 @@ def main():
         db.quick,db.chart,db.prices={},{},{}
         db.scans={{house="Horde",taken=200,items=original}}
         db.history={Horde={times={100,200},items={[10001]="100,20,,0,0,0;200,30,20:2,2,3,100"}}}
-        EVENT(nil,"PLAYER_LOGIN")
+        FIRE("PLAYER_LOGIN")
         while #TIMERS>0 do table.remove(TIMERS,1)() end
         assert(not (db.quick or db.chart or db.prices))
         assert(#WC.Market.Series("Horde",10001)==2)
@@ -67,7 +64,7 @@ def main():
         verify()
         db.scans[1].items=original
         C_EncodingUtil.CompressString=function() return "invalid" end
-        EVENT(nil,"PLAYER_LOGIN")
+        FIRE("PLAYER_LOGIN")
         while #TIMERS>0 do table.remove(TIMERS,1)() end
         assert(db.scans[1].items==original)
     """)

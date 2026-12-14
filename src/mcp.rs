@@ -81,7 +81,7 @@ fn definition(&(name, tool): &(&str, Tool)) -> Value {
     }})
 }
 
-fn tools() -> Value {
+pub(crate) fn tools() -> Value {
     json!({"tools":TOOLS.iter().map(definition).collect::<Vec<_>>()})
 }
 

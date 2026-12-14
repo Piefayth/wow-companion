@@ -368,8 +368,32 @@ fn publish(
 }
 
 #[cfg(test)]
-pub(crate) fn fixtures() -> std::path::PathBuf {
-    std::env::temp_dir().join("wc-stream-tests")
+pub(crate) struct Fixtures(pub std::path::PathBuf);
+
+#[cfg(test)]
+impl Drop for Fixtures {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn fixtures() -> Fixtures {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    loop {
+        let name = format!(
+            "wc-stream-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
+        let path = std::env::temp_dir().join(name);
+        match fs::create_dir(&path) {
+            Ok(()) => return Fixtures(path),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => panic!("creating {}: {e}", path.display()),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -377,8 +401,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn exact_prefix_edit_replaces_an_unfinished_draft() {
-        fs::create_dir_all(fixtures()).unwrap();
+    fn rust_frames_decode_in_lua() {
+        let dir = &fixtures().0;
+        ttf::tests::fixed_layout_and_independent_checksums(dir);
+        wire::tests::maximum_activity_roundtrip(dir);
+        wire::tests::limits_and_unicode(dir);
+        exact_prefix_edit_replaces_an_unfinished_draft(dir);
+        progressive_panels(dir);
+        concurrent_drafts(dir);
+        let decoded = std::process::Command::new("python")
+            .args([
+                "-I",
+                "tools/guard.py",
+                "tools/test_stream_channel.py",
+                "--fixtures",
+            ])
+            .arg(dir)
+            .output()
+            .unwrap();
+        assert!(
+            decoded.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&decoded.stdout),
+            String::from_utf8_lossy(&decoded.stderr)
+        );
+    }
+
+    fn exact_prefix_edit_replaces_an_unfinished_draft(dir: &std::path::Path) {
         for (name, unit) in [("ascii", "a"), ("utf8", "界")] {
             let mut q = Queue::default();
             let mut v = wire::example(0);
@@ -391,7 +440,7 @@ mod tests {
             q.cells[0].offer(v);
             assert_eq!(q.cells[0].chat, Some(0));
             frames.extend(q.freeze(6).frames(1,2,7).unwrap());
-            fs::write(fixtures().join(format!("prefix-{name}.bin")), frames.concat()).unwrap();
+            fs::write(dir.join(format!("prefix-{name}.bin")), frames.concat()).unwrap();
         }
     }
 
@@ -465,8 +514,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn progressive_panels() {
+    fn progressive_panels(dir: &std::path::Path) {
         use serde_json::json;
         let mut q = Queue::default();
         let v = wire::example(0);
@@ -483,12 +531,10 @@ mod tests {
         q.cells[0] = Cell::default();
         q.cells[0].panel(&v, (9, vec![]));
         frames.extend(q.freeze(6).frames(1, 5, frames.len() as u16 + 1).unwrap());
-        fs::create_dir_all(fixtures()).unwrap();
-        fs::write(fixtures().join("panels.bin"), frames.concat()).unwrap();
+        fs::write(dir.join("panels.bin"), frames.concat()).unwrap();
     }
 
-    #[test]
-    fn concurrent_drafts() {
+    fn concurrent_drafts(dir: &std::path::Path) {
         let mut q = Queue::default();
         let mut v = wire::example(0);
         v.preview = "Growing 🚀\n".repeat(180);
@@ -501,8 +547,7 @@ mod tests {
         let frames = q.freeze(6).frames(1,1,1).unwrap();
         assert!(!q.cells[0].dirty());
         assert!((2..=6).contains(&frames.len()));
-        fs::create_dir_all(fixtures()).unwrap();
-        fs::write(fixtures().join("drafts.bin"), frames.concat()).unwrap();
+        fs::write(dir.join("drafts.bin"), frames.concat()).unwrap();
         q.snapshot();
         assert_eq!(q.cells[0].chunk, Some(0));
         q.cells[0].panel(&v, (2, vec![]));

@@ -9,36 +9,8 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import plan_replay
-import test_walk as walk
+import harness_walk as walk
 
-# Client C_Map map origin, size and art, build 71346. The journal uses thousandths.
-READER = """
-local P = HarvestChecklist.Places
-maps={
- [1454]={1,2176,2273.8771972656,-3680.6010742188,1402.6044921875,935.41662597656},
- [1458]={0,2163,1877.9453125,873.19262695312,959.375,640.10412597656},
- [1449]={1,2184,-5966.6665039062,533.33331298828,3699.9997558594,2466.6665039062},
- [1416]={0,2133,1500,783.33331298828,2800,1866.6666259766},
- [1451]={1,2177,-5958.333984375,2537.5,3483.333984375,2322.916015625}}
-function surfaces(f,id,map,service,art,confirmed)
-    local c,a,x,y,w,h=unpack(maps[map])
-    return P.Surfaces(f,id,map,c,art or a,service,x,y,{w=w,h=h},nil,nil,confirmed)
-end
-function reader()
-    local f, scope, inside = P.Facts()
-    local kinds={instance=true}
-    for _,k in ipairs(P.KINDS) do kinds[k]=true end
-    local function take(r,t)
-        if r.kind=="session" then
-            if r.start=="login" or r.start=="reload" or not scope then scope=r.time end
-            inside=r.instance and r.instance~="none"
-        elseif r.kind=="instance" then inside=r.type and r.type~="none" end
-        if inside then r.map=nil end
-        P.Add(f,r,t,scope,45)
-    end
-    return f,function(ch) HarvestChecklist.Records.Reader(ch,kinds)(take) end
-end
-"""
 
 KARETH = """
 local head="0 session schema=29 time=100 start=login nameplateMaxDistance=45 nameplateShowAll=1 nameplateShowEnemies=1 nameplateShowFriendlyNpcs=1 nameplateShowEnemyMinus=1 nameplateShowOffscreen=1"
@@ -201,11 +173,11 @@ def main():
     for name in ("Harvest/Model", "Harvest_Checklist/Grid", "Harvest_Checklist/Sources",
                  "Harvest_Checklist/Records", "Harvest_Checklist/Places"):
         lua.execute(Path(plan_replay.ADDON, name + ".lua").read_text(encoding="utf8"))
-    lua.execute(READER)
+    lua.execute(plan_replay.READER)
     print("Kareth from directly above: %.2f yd, no arrival; exact window supersedes" % lua.execute(KARETH))
     lua.execute(CITY)
     print("Lumak, Sana, Doras, Michael Garrett: full routes to the expected floors, no false arrival")
-    t = walk.tw
+    t = walk
     terrain = t.ground() + t.slab(249.9, 250.1, -20, 300, 6, 0, under=False) + t.ground(12, x1=150)
     walk.game(t.one(terrain), arrow=False).execute(SCENE)
     print("3200 checks: open floor, thin wall, unmapped seam, stacked decks, drops, lifts, passages, cache reuse")

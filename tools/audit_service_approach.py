@@ -16,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import plan_replay
 from places_truth import frames
-from test_service_approach import READER
+from plan_replay import READER
 
 
 def runtime(journal):

@@ -1,6 +1,7 @@
 """Exercise Compendium spell pages, the session observer and the native item action offline."""
 from pathlib import Path
 
+import timing
 from harness_compendium import ADDON, setup
 
 
@@ -13,7 +14,6 @@ def main():
         MOUSE = true
         function GameTooltip:SetSpellByID(id) self.spell=id end
         BOOKPAGE:Show()
-        BOOKPAGE.scripts.OnShow(BOOKPAGE)
         UI.shift:SetSize(968,612)
         UI.preview:SetSize(600,500)
         UI.scroll:SetHeight(500)
@@ -82,13 +82,13 @@ def main():
     for name in (pack / "Compendium_Spells.toc").read_text().splitlines():
         if name.endswith(".lua"):
             lua.execute((pack / name).read_bytes(), name=name)
-    lua.execute("""
+    peak = lua.execute("""
         assert(listener == WC.KeptFrame("HarvestChecklist/SpellRecent"))
         assert(oldListener ~= listener:GetScript("OnEvent") and H.size==4)
         CompendiumSpells.mine = {schema=1,byNpc={[4]={[133]={1,2,3}}},bySpell={[133]={{4,6}}}}
         local tile=recentEffects()
         assert(tile.right=="4" and #FX.spells().rows==0)
-        debugprofilestop=function() return CPU_MS() end
+        debugprofilestop=CPU_MS
         WC.SLICE=3
         local peak, frames = 0,0
         function measured(label,fn)
@@ -97,7 +97,6 @@ def main():
             local ms=CPU_MS()-start
             peak=math.max(peak,ms)
             frames=frames+1
-            if ms>WC.SLICE then error(("%s frame %d took %.3f ms CPU"):format(label,frames,ms)) end
         end
         function frame() TICK(1/60,true) end
         function settle(what)
@@ -184,6 +183,7 @@ def main():
         end
         FX.search("")
         print(("31,176 spells, %d measured frames, %.3f ms CPU peak"):format(frames,peak))
+        return peak
     """)
     # HIDDEN enables a leak tracer on every frame method for the remainder of the world.
     lua.execute("""
@@ -337,6 +337,7 @@ def main():
         assert(H.plates["nameplate1"] == nil)
         print("Spell history, secrets, links, preview, provider and native mouse/pad actions passed.")
     """)
+    timing.ceiling("Spell frame CPU", peak, 3)
 
 
 if __name__ == "__main__":

@@ -108,11 +108,10 @@ local u, P, nav = C.BookUI, C.BookPlaces, C.BookNav
 WC.Companion.window = function() return WINDOW end
 WINDOW.currentTab, WINDOW.pages = 2, { [2] = p }
 function WINDOW:GetAlpha() return 1 end -- the window full, as it is while focused (WindowKeys' fade)
-p:Show(); p:GetScript("OnShow")(p); C.BookMode(1)
+p:Show(); C.BookMode(1)
 local function frames(n)
 	for _ = 1, n do
-		for _, f in ipairs(FRAMES) do if f.scripts.OnUpdate then f.scripts.OnUpdate(f, 0.6) end end
-		local due = TIMERS; TIMERS = {}; for _, fn in ipairs(due) do fn() end
+		TICK(0.6)
 	end
 end
 frames(100)

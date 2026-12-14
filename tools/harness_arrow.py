@@ -129,3 +129,34 @@ def game(lua):
     luagame.strict(lua)
     lua.execute(STAND_IN)
 
+
+def shipped_mesh():
+    import base64
+    import zlib
+    lua = luagame.runtime()
+    game(lua)
+    addon = os.path.dirname(os.path.dirname(ARROW))
+    travel = os.path.join(addon, "WowCompanion_Travel")
+    for name in ("TravelData.lua", "Travel.lua", "Plan.lua", "Walk.lua"):
+        lua.execute(open(os.path.join(travel, name), encoding="utf-8").read())
+    lua.execute(open(ARROW, encoding="utf-8").read())
+    g = lua.globals()
+    loaded = {"loads": 0, "inflates": 0, "ms": 0.0}
+
+    def load(name):
+        t = luagame.cpu_ms()
+        file = "Tiles.lua" if "_" in name[len("WowCompanion_Walk"):] else "Map.lua"
+        lua.execute(open(os.path.join(addon, name, file), encoding="utf-8").read())
+        loaded["loads"] += 1
+        loaded["ms"] += luagame.cpu_ms() - t
+
+    def inflate(s):
+        t = luagame.cpu_ms()
+        b = zlib.decompress(base64.b64decode(s))
+        loaded["inflates"] += 1
+        loaded["ms"] += luagame.cpu_ms() - t
+        return b
+
+    g.WC.Travel.Game = lua.table(AddOnExists=lambda name: os.path.isdir(os.path.join(addon, name)),
+                                 LoadAddOn=load, Inflate=inflate)
+    return lua, loaded

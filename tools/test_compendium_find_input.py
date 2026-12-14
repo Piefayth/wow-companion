@@ -1,9 +1,8 @@
 """Home Search via a real painted row in the planted full-window fixture, not FX.search().
-Only the EditBox's native focus/text notifications and optional keyboard close are simulated.
+Only the EditBox's native text notifications and optional keyboard close are simulated.
 """
 from pathlib import Path
 import sys
-from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import harness_compendium as window
 
@@ -15,19 +14,13 @@ SimpleControllerKeyboard = {
 """
 
 def case(mouse, keyboard):
-    with patch.object(window, "GAME", window.GAME + (KEYBOARD if keyboard else "")):
-        lua, _ = window.setup(480815610, plant=True, claims=True)
+    lua, _ = window.setup(480815610, plant=True, claims=True, before_load=KEYBOARD if keyboard else "")
     lua.globals().MOUSE = mouse
     return lua.execute(r"""
 local c,p=HarvestChecklist,BOOKPAGE
 local u,n,fx=c.BookUI,c.BookNav,c.BookIndex
 local box=WowCompanionFindBox
-GameTooltip.SetItemByID=function() end -- native tooltip method missing from the frame stand-in
-local focused, caret
-box.SetFocus=function(self) assert(self:IsVisible()); focused=self end
-box.ClearFocus=function(self)
-    if focused then focused=nil; self:GetScript("OnEditFocusLost")(self) end
-end
+local caret
 box.SetCursorPosition=function(_,pos) caret=pos end
 local set=box.SetText
 box.SetText=function(self,t)
@@ -36,15 +29,11 @@ box.SetText=function(self,t)
     if changed then self:GetScript("OnTextChanged")(self,false) end
 end
 local function input(t)
-    assert(focused==box and box:IsVisible() and u.editor.typing,"no focused editor for native input")
+    assert(GetCurrentKeyBoardFocus()==box and box:IsVisible() and u.editor.typing,"no focused editor for native input")
     caret=#t; set(box,t); box:GetScript("OnTextChanged")(box,true)
 end
 local function tick()
-    for _,f in ipairs(FRAMES) do
-        local fn=f:GetScript("OnUpdate")
-        if fn and f:IsVisible() then fn(f,0.05) end
-    end
-    local due=TIMERS; TIMERS={}; for _,fn in ipairs(due) do fn() end
+    TICK(0.05, true)
 end
 local function row(key)
     for _,b in ipairs(u.rowPool) do if b:IsVisible() and b.entry.key==key then return b end end
@@ -75,20 +64,20 @@ local function edit()
     home()
     local r=assert(row("home:find"),"Home lacks painted Search")
     activate(r)
-    assert(focused==box and u.editor.typing and box:IsVisible() and u.editor.boxRow==r)
+    assert(GetCurrentKeyBoardFocus()==box and u.editor.typing and box:IsVisible() and u.editor.boxRow==r)
 end
 local function released()
-    assert(not focused and not u.editor.typing and not box:IsShown(),"editor did not release")
+    assert(not GetCurrentKeyBoardFocus() and not u.editor.typing and not box:IsShown(),"editor did not release")
 end
 local fieldTop
 local function pending(q)
-    home(); assert(fx.want==q and box:GetText()==q and u.editor.typing and focused==box)
+    home(); assert(fx.want==q and box:GetText()==q and u.editor.typing and GetCurrentKeyBoardFocus()==box)
     local r=assert(row("home:find"))
     assert(r.oy==fieldTop and box.anchor==r and caret==#q,"editing position changed")
     assert(r==u.editor.boxRow and box.covers==r.name and r.name:GetText()==q and (MOUSE or r.isLit))
     for _,it in ipairs(u.items) do assert(it.note~="0 matches","false miss while pending") end
 end
-WINDOW=CreateFrame("Frame"); p:Show(); p:GetScript("OnShow")(p)
+WINDOW=CreateFrame("Frame"); p:Show()
 edit(); fieldTop=row("home:find").oy; assert(not fx.built,"fixture already warm")
 input("unmatched old words"); input("claimed cloth")
 local waited=0
@@ -118,11 +107,11 @@ edit(); assert(box:GetText()=="ware 200" and caret==#"ware 200")
 box:ClearFocus(); released()
 if SimpleControllerKeyboard then
     assert(keyboardClosed,"optional keyboard close not registered")
-    edit(); keyboardClosed(p); assert(focused==box); keyboardClosed(box); released()
+    edit(); keyboardClosed(p); assert(GetCurrentKeyBoardFocus()==box); keyboardClosed(box); released()
 end
 edit()
-p:Hide(); p:GetScript("OnHide")(p); released()
-p:Show(); p:GetScript("OnShow")(p); tick(); home()
+p:Hide(); released()
+p:Show(); tick(); home()
 assert(row("home:find").name:GetText()=="ware 200")
 if MOUSE then
     assert(u.clearFind:IsVisible()); u.clearFind:GetScript("OnClick")(u.clearFind,"LeftButton")
@@ -133,7 +122,7 @@ tick(); assert(fx.want=="" and row("home:nearby"))
 edit(); input("claimed cloth")
 if MOUSE then
     assert(u.clearFind:IsVisible()); u.clearFind:GetScript("OnClick")(u.clearFind,"LeftButton")
-    assert(focused==box and box:GetText()=="" and row("home:nearby")); input("claimed cloth")
+    assert(GetCurrentKeyBoardFocus()==box and box:GetText()=="" and row("home:nearby")); input("claimed cloth")
 end
 box:GetScript("OnEscapePressed")(box); released()
 for i=1,50 do tick() end

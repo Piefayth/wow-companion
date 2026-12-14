@@ -24,12 +24,35 @@ fn start(cmd: Command) -> (std::process::Child, impl FnMut(&str, Value) -> Value
     (child, move |name, arguments| request("tools/call", json!({"name":name,"arguments":arguments})))
 }
 
+fn annotations(tool: &Value, expected: [bool; 4]) -> Result<(), &'static str> {
+    let hints = &tool["annotations"];
+    if hints["title"].as_str().is_none_or(|s| s.trim().is_empty()) {
+        return Err("title");
+    }
+    for (key, value) in [
+        "readOnlyHint",
+        "destructiveHint",
+        "idempotentHint",
+        "openWorldHint",
+    ]
+    .into_iter()
+    .zip(expected)
+    {
+        if hints[key].as_bool() != Some(value) {
+            return Err(key);
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn tools_are_discoverable_and_reject_invalid_arguments_without_a_launch() {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_wow-companion"));
     cmd.env_remove("WOW_COMPANION_SLOT").env_remove("WOW_COMPANION_LAUNCH");
     let (mut child, mut request) = rpc(cmd);
     let list = request("tools/list", json!({}));
+    let bytes = serde_json::to_vec(&list).unwrap().len();
+    assert!(bytes <= 32230, "tools/list bytes: actual {bytes}, limit 32230, delta {:+}", bytes as isize - 32230);
     let tools = list["tools"].as_array().unwrap();
     assert_eq!(tools.len(), 17);
     let shot = tools.iter().find(|t| t["name"] == "take_screenshot").unwrap();
@@ -38,18 +61,36 @@ fn tools_are_discoverable_and_reject_invalid_arguments_without_a_launch() {
     assert_eq!(props["crop"]["default"], "full");
     assert_eq!(props["crop"]["enum"], json!(["window","full"]));
     assert_eq!(props["name"]["pattern"], "^[A-Za-z0-9_-]{1,48}$");
-    for name in ["panel_draft","chat_draft","compendium_lookup","compendium_search","item_info",
-        "harvest_query","recipe_lookup","creature_combat","market_query","economy_plan","journal_query",
-        "game_read","nav_tool","errand_tool","cvar_tool","pickup_followups","take_screenshot"] {
-        let tool = tools.iter().find(|t| t["name"] == name).unwrap();
-        let hints = &tool["annotations"];
-        assert!(!hints["title"].as_str().unwrap().is_empty());
-        for k in ["readOnlyHint","destructiveHint","idempotentHint","openWorldHint"] {
-            assert!(hints[k].is_boolean(), "{name}: {k}");
-        }
-        assert_eq!(hints["readOnlyHint"], matches!(name, "compendium_lookup"|"compendium_search"|"item_info"|
-            "harvest_query"|"recipe_lookup"|"creature_combat"|"market_query"|"economy_plan"|"game_read"));
+    assert_eq!(tools.iter().map(|t| t["name"].as_str().unwrap()).collect::<std::collections::BTreeSet<_>>().len(), 17);
+    for tool in tools {
+        let name = tool["name"].as_str().unwrap();
+        let expected = match name {
+            "compendium_lookup" | "compendium_search" | "item_info" | "recipe_lookup" |
+            "creature_combat" | "market_query" => [true, false, true, false],
+            "harvest_query" | "economy_plan" | "game_read" => [true, false, true, true],
+            "panel_draft" | "chat_draft" | "journal_query" | "pickup_followups" => [false, true, false, false],
+            "nav_tool" | "errand_tool" => [false, true, false, true],
+            "cvar_tool" => [false, true, true, true],
+            "take_screenshot" => [false, false, false, true],
+            _ => panic!("unclassified tool {name}"),
+        };
+        assert!(!tool["description"].as_str().unwrap().trim().is_empty(), "{name}");
+        assert_eq!(annotations(tool, expected), Ok(()), "{name}");
+        let mut invalid = tool.clone();
+        invalid["annotations"]["readOnlyHint"] = json!(expected[0].to_string());
+        assert_eq!(annotations(&invalid, expected), Err("readOnlyHint"));
+        let mut invalid = tool.clone();
+        invalid["annotations"].as_object_mut().unwrap().remove("title");
+        assert_eq!(annotations(&invalid, expected), Err("title"));
         let schema = &tool["inputSchema"];
+        if name == "panel_draft" {
+            let size = serde_json::to_vec(schema).unwrap().len();
+            assert!(
+                size <= 11_590,
+                "panel input bytes: actual {size}, limit 11590, delta {:+}",
+                size as isize - 11_590
+            );
+        }
         fn check_refs(schema: &Value, v: &Value) {
             match v {
                 Value::Array(a) => a.iter().for_each(|v| check_refs(schema,v)),

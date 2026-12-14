@@ -29,12 +29,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import harness_compendium as book  # noqa: E402
 
 SEED = 20261209
-# frames from the page's open to its shape and its heat, on the stand-in's clock (1.5 ms a read of it,
-# so a frame's slice is a few steps of a job, its layers laid over several); measured 2026-12-09: a first
-# session's at most 294 (creature 7's shape: it has none until where it walks is made), after a reload a
-# shape 11 frames after its place answered and a heat map 40 (the frames their layers take to lay here);
-# 2026-12-10, creature 7 given a spot apart from where it walks (two pieces to lay): its shape 312 frames in
-# a first session, 18 after a reload
+# Frame bounds on the virtual profiler clock.
 LIMIT = 400
 RELOADED = {"shape": 22, "heat": 55}
 # each page: its key, whether it has a shape, whether it has a heat map
@@ -186,7 +181,7 @@ def session(saved, closed):
         lua.globals().HarvestChecklistDB = to_lua(lua, saved)
     lua.execute("""local c = HarvestChecklist
         c.Read(); c.BookStore.wake()
-        BOOKPAGE.shown = true; BOOKPAGE.scripts.OnShow(BOOKPAGE)
+        BOOKPAGE:Show()
         for _ = 1, 200000 do
             if c.Ready() and not (c.LoadLog.read.kept and not c.LoadLog.read.kept.ended) then break end
             TICK(1 / 60, true)

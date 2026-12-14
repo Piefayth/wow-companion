@@ -19,11 +19,10 @@ WALKS = r"""
 local C, page = HarvestChecklist, BOOKPAGE
 local UI, nav, P = C.BookUI, C.BookNav, C.BookPlaces
 MOUSE = false
-page:Show(); page:GetScript("OnShow")(page)
+page:Show()
 local function frames()
 	for _ = 1, 60 do
-		for _, f in ipairs(FRAMES) do if f.scripts.OnUpdate then f.scripts.OnUpdate(f, 0.6) end end
-		local due = TIMERS; TIMERS = {}; for _, fn in ipairs(due) do fn() end
+		TICK(0.6)
 	end
 end
 frames()

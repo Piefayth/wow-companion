@@ -5,117 +5,11 @@ targets, heartbeat loss and the final handoff with later messages and combat.
 Run with python -I tools/guard.py tools/test_transcript_live.py (needs lupa).
 """
 import os
-import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import luagame  # noqa: E402
-from test_window_frames import AGENT, CORE, GAME, ROOT  # noqa: E402
+from harness_window import AGENT, LINK, window
 
-LINK = os.path.join(ROOT, "addon", "WowCompanion_Link")
-
-WRAPPING = GAME.replace(
-    "GetStringHeight = function() return 12 end,",
-    "GetStringHeight = function(s)\n"
-    "\t\tif s.wraps == false or not (s.w and s.w > 0) then return 12 end\n"
-    "\t\treturn 12 * math.max(1, math.ceil(#tostring(s.text or '') * 6 / s.w))\n"
-    "\tend,\n"
-    "\tSetWordWrap = function(s, on) s.wraps = on end,\n"
-    "\tSetMaxLines = function(s, n) s.maxLines = n end,\n"
-    "\tGetUnboundedStringWidth = function(s) return #s.text * 6 end,").replace(
-    "IsVisible = function() return true end, IsShown = function() return true end,",
-    """Show = function(s) s.shown = true end, Hide = function(s) s.shown = false end,
-    SetShown = function(s, value) s.shown = value end,
-    IsShown = function(s) return s.shown ~= false end,
-    IsVisible = function(s) return s:IsShown() and (not s.parent or s.parent:IsVisible()) end,
-    ClearAllPoints = function(s) s.point = nil end,
-    SetAllPoints = function(s, f) s.fill = f end,
-    SetRotation = function(s, a) s.rotation = a end,
-    SetAtlas = function(s, a) s.atlas = a end,
-    SetClipsChildren = function(s, on) s.clips = on end,
-    CreateTexture = function(s)
-        local tex = region(s)
-        s.textures = s.textures or {}
-        table.insert(s.textures, tex)
-        return tex
-    end,""").replace(
-    "CreateTexture = function(s) return region(s) end,", "").replace(
-    "IsEnabled = function() return true end,",
-    "IsEnabled = function(s) return s.enabled ~= false end,\n"
-    "\tSetEnabled = function(s, on) s.enabled = on and true or false end,")
-
-VIEWPORT = r"""
--- Read widget anchors after each synchronous publication and each driver tick.
--- The stand-ins store the last SetPoint, including the divider's RIGHT anchor.
-function watchViewport(t)
-    local s, sc = t.scroll, t.scroller
-    local function near(a,b,what)
-        assert(math.abs(a-b)<1e-6, ("%s: %.8f vs %.8f"):format(what,a,b))
-    end
-    local function check()
-        local y,view=s:GetVerticalScroll(),s:GetHeight()
-        local h=t.height+(t.extra or 0)
-        near(t.content:GetHeight(),h,"scroll child")
-        assert(sc:Slack()==0)
-        local occupied=#t.rows>0 or (t.extra or 0)>0 or (t.pending or 0)>0
-        local gap=view-(occupied and h+WC.Transcript.HALF_GAP or 0)
-        assert(t.inlay:IsShown()==(gap>0),"inlay beyond free space")
-        assert(t.seam:IsShown()==(occupied and gap>=t.seam:GetHeight()/2))
-        assert(t.shade:IsShown()==t.seam:IsShown())
-        if h>=view then
-            assert(not t.inlay:IsShown() and not t.seam:IsShown() and not t.shade:IsShown())
-        end
-        local bottom=math.max(0,h-view)
-        if sc:Mode()=="bottom" and sc.gap:Settled() then
-            near(y,math.min(bottom,s:GetVerticalScrollRange()),"bottom pin")
-        end
-        assert(y<=bottom+1e-6,"scroll below document")
-        local edge=-y
-        for _,row in ipairs(t.rows) do
-            local band=row.turn
-            if band then
-                local a=band.point
-                assert(a[2]==t.content and a[3]:find("TOP"))
-                local top=-y-a[5]
-                if band:IsShown() then
-                    near(top,edge,"turn join")
-                    local rule=row.divider
-                    assert(rule:IsShown()==(top> -y))
-                    if rule:IsShown() then
-                        assert(rule.point[2]==band and rule.point[3]:find("TOP"))
-                        near(top-rule.point[5],edge,"divider")
-                    end
-                    edge=top+band:GetHeight()
-                else
-                    assert(top>=t.height+WC.Transcript.HALF_GAP-y and not row.divider:IsShown())
-                end
-            end
-        end
-        if (t.extra or 0)>0 then
-            local ghosts=t.jobsGhosts
-            local foot=ghosts.foot
-            assert(foot:IsShown() and foot.point[2]==t.content)
-            near(-y-foot.point[5],edge,"pending join")
-            assert(ghosts.band:IsShown() and ghosts.band.fill==foot)
-            edge=edge+foot:GetHeight()
-        end
-        if #t.rows>0 or (t.extra or 0)>0 then
-            assert(edge>=h-y-1e-6,"last backing ended before the document")
-            if h>=view then assert(edge>=view-1e-6,"exposed viewport bottom") end
-        end
-    end
-    local fit,step=t.FitContent,WC.Motion.Step
-    function t:FitContent()
-        fit(self)
-        check()
-    end
-    function WC.Motion.Step(dt)
-        step(dt)
-        check()
-    end
-    return check
-end
-"""
 
 INLAY = r"""
 local t = WC.Transcript.newTranscript(CreateFrame("Frame"))
@@ -134,7 +28,7 @@ assert(t.turnTop+t.turnBand:GetHeight()==t.height+7 and t.seam.point[5]==-7)
 for _,width in ipairs({980,526}) do
     for _,gap in ipairs({500,182,8,7,1,0,-32}) do
         scroll:SetSize(width,edge+gap)
-        scroll:OnSizeChanged()
+        TRIGGER(scroll,"OnSizeChanged")
         assert(not t.empty:IsShown())
         assert(t.content:GetHeight()==t.height, "decoration changed scroll range")
         assert(t.seam:IsShown()==(gap>=8) and t.shade:IsShown()==t.seam:IsShown())
@@ -207,12 +101,13 @@ stepMotion(0.04)
 assert(t.height > below and live.line.fs:GetText()=="Reading")
 local fs = live.body.fs
 assert(fs:GetAlpha() < 1)
-t.content:OnHide()
-assert(fs:GetAlpha()==1 and not t.motion:IsActive() and not t.content.OnUpdate)
+t.content:Hide()
+assert(fs:GetAlpha()==1 and not t.motion:IsActive() and not t.content:GetScript("OnUpdate"))
+t.content:Show()
 t:SetLive(live, "", "Claude", "replacement")
 assert(fs:GetAlpha()<1)
 t:Clear()
-assert(fs:GetAlpha()==1 and not t.motion:IsActive() and not t.content.OnUpdate and not next(t.fades.active))
+assert(fs:GetAlpha()==1 and not t.motion:IsActive() and not t.content:GetScript("OnUpdate") and not next(t.fades.active))
 local original="Café ❤️ 😄 ✓ ✗" .. string.char(7) .. "end"
 local readable="Café [love] :D [ok] [failed] end"
 live=t:AddLive("Claude","Reading")
@@ -252,15 +147,11 @@ WC.Conversations = { Agent = function() end, Wire = function(k) return k == "" a
 -- every button Jobs.lua makes, to find the X on the running job's line
 BUTTONS = {}
 WC.MarkIgnored = function(b) b.ignored = true end
-local childFrame = WC.ChildFrame
-WC.ChildFrame = function(kind, ...)
-	local f = childFrame(kind, ...)
-	if kind == "Button" then
+function FrameCreated(f)
+	if f.kind == "Button" then
 		BUTTONS[#BUTTONS + 1] = f
 		f.SetNormalAtlas = function(self, atlas) self.icon = atlas end
-		f.SetScript = function(self, key, fn) self[key] = fn end
 	end
-	return f
 end
 """
 
@@ -351,7 +242,7 @@ WC.Jobs.Refresh()
 local live = t.live
 assert(live.body.fs:GetText()=="Already visible" and not live.view)
 assert(live.line.fs:GetText():find(WC.Link.UNHEARD) and not live.head.cancel:IsEnabled())
-live.toggle:OnClick("LeftButton")
+live.toggle:Click("LeftButton")
 assert(live.drawer.times[1]:GetText():find("Last seen"))
 HEARD=true
 WC.Jobs.Mail({{slot="",job=id,state="running",lead=id,attempt=1}})
@@ -427,14 +318,14 @@ collapsed()
 assert(not live.toggle)
 activity({},0,"First","First")
 collapsed()
-live.toggle:OnClick("LeftButton")
+live.toggle:Click("LeftButton")
 assert(live.drawer.thought:GetText():find("First") and not live.drawer.track:IsVisible())
 assert(live.drawer.clip.clips and live.drawer.thought:IsVisible())
 assert(t.height==height)
 stepMotion(0.32)
 balanced()
 local opened=t.height
-live.toggle:OnClick("LeftButton")
+live.toggle:Click("LeftButton")
 stepMotion(0.04)
 assert(t.height>height and t.height<opened)
 stepMotion(0.28)
@@ -477,7 +368,7 @@ local y = body.y
 COMBAT=true
 detailsCombat(true)
 assert(not toggle:IsEnabled() and not toggle.hoverLight:IsShown() and toggle:GetAlpha()<1 and line.fs:GetAlpha()==1)
-toggle:OnClick("LeftButton")
+toggle:Click("LeftButton")
 assert(not live.drawer)
 COMBAT=false
 detailsCombat(false)
@@ -514,17 +405,17 @@ local openHeight,openDrawer=t.height,f:GetHeight()
 stepMotion(0.04)
 local interrupted=t.height
 assert(interrupted<openHeight and f:IsVisible() and f:GetHeight()<openDrawer)
-toggle:OnClick("LeftButton")
+toggle:Click("LeftButton")
 assert(t.height==interrupted and live.drawer==f)
 stepMotion(0.04)
 assert(t.height>interrupted and t.height<openHeight)
 local reversing=t.height
-toggle:OnClick("LeftButton")
+toggle:Click("LeftButton")
 assert(t.height==reversing)
 stepMotion(0.32)
 assert(not f:IsVisible() and not live.drawer and not t.paper.clips)
 balanced()
-toggle:OnClick("LeftButton")
+toggle:Click("LeftButton")
 stepMotion(0.32)
 local same=step(2,"Same label")
 local initial=f:GetHeight()
@@ -627,7 +518,7 @@ live=start(11)
 WC.Jobs.Preview({kind=0,slot="",lead=11,attempt=1,round=0,revision=1,phase=1,tool_event=0,
     caption="Thinking",detail="Next",steps={},total_steps=0,active_tools=0,active_helpers=0,thought="Next"})
 assert(live.toggle==toggle and not live.drawer and live.head.cancel==x)
-toggle:OnClick("LeftButton")
+toggle:Click("LeftButton")
 assert(live.drawer==f and not f.lines[2]:IsVisible())
 WC.Jobs.Preview({kind=1,slot="",lead=11,attempt=1,round=1,revision=1,offset=0,total=3,text="new"})
 assert(live.toggle==toggle and live.drawer==f and f:IsVisible() and live.body.fs:GetText()=="new")
@@ -692,7 +583,7 @@ local function frame()
 end
 local function resize(width)
     s:SetSize(width,622)
-    s:OnSizeChanged()
+    TRIGGER(s,"OnSizeChanged")
 end
 local log={{slot="quick",who="you",text="One"},{slot="quick",who="claude",text="Two"}}
 for i=1,25 do log[#log+1]={slot="",who="you",text=("A long message. "):rep(20)} end
@@ -816,7 +707,7 @@ frame(0.15)
 goal=t.scroll:GetVerticalScrollRange()
 assert(goal>halfway and offset==goal)
 assert(offset==t.scroll:GetVerticalScrollRange() and live.body.fs:GetAlpha()==1)
-assert(not t.motion:IsActive() and not t.content.OnUpdate)
+assert(not t.motion:IsActive() and not t.content:GetScript("OnUpdate"))
 assert(live.head.fs:GetText():find("2 active") and live.head.fs:GetText():find("1 helper"))
 assert(live.head.fs:GetText():find("2 steps") and live.line.fs:GetText():find("Writing"))
 WC.Send("STREAM_VIEW",{kind=0,slot="",lead=10,attempt=1,round=0,revision=4,phase=2,
@@ -844,7 +735,7 @@ end
 assert(live.body.fs:GetText():sub(-9)=="é||🚀\n")
 assert(#WowCompanionAgentDB.log==1 and not WowCompanionAgentDB.unread)
 WC.Jobs.Refresh,t.Place,t.Markdown=refresh,place,markdown
-live.toggle:OnClick("LeftButton")
+live.toggle:Click("LeftButton")
 local opened=live.drawer
 assert(opened and offset==fixed)
 frame(0.32)
@@ -854,10 +745,10 @@ WC.Send("JOB_MESSAGE",{kind="progress",slot="",job=10,lead=10,attempt=1,round=0,
 assert(live.line.fs:GetText():find("line ||Tliteral",1,true) and live.body.fs:GetText():find("Heading") and not CAPTION)
 assert(live.drawer==opened and t.height==priorHeight and offset==fixed)
 assert(opened.times[1]:GetText():find("Last seen"))
-live.toggle:OnClick("LeftButton")
+live.toggle:Click("LeftButton")
 draft(10,101,"pending")
 assert(not fs.edge and fs:GetAlpha()<1, "replacement inherited the append mask")
-live.toggle:OnClick("LeftButton")
+live.toggle:Click("LeftButton")
 local inset, toggle = live.drawer, live.toggle
 assert(inset:IsVisible())
 for id=11,15 do deliver({who="you",text="later",job=id,state="queued",n=id-9}) end
@@ -866,14 +757,14 @@ for _,row in ipairs(t.rows) do if row.job==11 then stable=row end end
 frame(0.2)
 offset=t.scroll:GetVerticalScrollRange()
 local priorY,priorH=stable.y,t.height
-toggle:OnClick("LeftButton")
+toggle:Click("LeftButton")
 assert(t.height==priorH and stable.y==priorY and inset:IsVisible(), "queued turn snapped on close")
 frame(0.04)
 assert(stable.y<priorY and t.height<priorH and inset:IsVisible())
 assert(math.abs((stable.y-priorY)-(t.height-priorH))<0.001)
 frame(0.28)
 assert(not inset:IsVisible() and offset==t.scroll:GetVerticalScrollRange())
-toggle:OnClick("LeftButton")
+toggle:Click("LeftButton")
 frame(0.32)
 assert(stable.y==priorY and t.height==priorH and inset:IsVisible())
 offset=stable.y+3
@@ -963,7 +854,7 @@ t.Place=function(self,row,...)
     assert(row~=old.body, "opening Details laid out the long message again")
     return place(self,row,...)
 end
-old.toggle:OnClick("LeftButton")
+old.toggle:Click("LeftButton")
 assert(t.scroll:GetVerticalScrollRange()==tail and offset==tail and old.body.y==firstY)
 frame(0.04)
 local middle=offset
@@ -994,7 +885,7 @@ local function click(atlas, id)
     for _,b in ipairs(BUTTONS) do
         if b.shown and b.icon==atlas and b.job.id==id then
             assert(b:IsEnabled())
-            return b:OnClick()
+            return b:Click()
         end
     end
     error("missing button for job "..id)
@@ -1019,7 +910,7 @@ assert(table.concat(commands,",")=="now main 18,cancel main 18,cancel main 13")
 deliver(final(13,13))
 start(19)
 draft(19,1,"Short")
-t.live.toggle:OnClick("LeftButton")
+t.live.toggle:Click("LeftButton")
 frame(0.32)
 offset=t.scroll:GetVerticalScrollRange()
 draft(19,2,("Wrapping reply "):rep(100))
@@ -1067,7 +958,7 @@ assert(t.height==finish and not t.paper.clips and not t.edit)
 start(21)
 draft(21,1,"Short")
 local live=t.live
-live.toggle:OnClick("LeftButton")
+live.toggle:Click("LeftButton")
 frame(0.32)
 local drawer,button=live.drawer,live.toggle
 local before,edge=t.height,live.body.bottom
@@ -1082,7 +973,7 @@ assert(alpha>0 and alpha<1 and t.paper:GetHeight()>edge and t.paper:GetHeight()<
 t:Layout()
 assert(t.ink:GetAlpha()==alpha and drawer:IsVisible(), "panel layout cut the fade short")
 t.scroll:SetWidth(t.scroll:GetWidth()-80)
-t.scroll:OnSizeChanged()
+TRIGGER(t.scroll,"OnSizeChanged")
 assert(t.ink:GetAlpha()==alpha and drawer:IsVisible() and t.edit)
 local shown,scroll,reveal=t.height,offset,t.paper:GetHeight()
 t:Add({who="game",text="Step completed"})
@@ -1105,7 +996,7 @@ start(22)
 local same="First paragraph.\n\nSecond paragraph."
 draft(22,1,same)
 assert(t.live.toggle:IsEnabled())
-t.live.toggle:OnClick("LeftButton")
+t.live.toggle:Click("LeftButton")
 frame(0.3)
 local done=final(22,17)
 done.text=same
@@ -1140,7 +1031,7 @@ local hidden=("A longer answer "):rep(180)
 draft(23,2,hidden)
 assert(t.height==h and t.live.text~=hidden)
 visible=true
-t.scroll:OnShow()
+TRIGGER(t.scroll,"OnShow")
 assert(t.live.text==hidden and t.height>h and not t.edit)
 local shown=t.height
 for i=1,24 do
@@ -1150,39 +1041,7 @@ end
 """
 
 
-def window(extra=()):
-    lua = luagame.runtime()
-    luagame.strict(lua)
-    lua.execute(WRAPPING)
-    lua.execute(VIEWPORT)
-    lua.execute("""
-        local module = WC.Module
-        WC.Module = function(name, ...)
-            if name ~= "ActivityDetails" then return module(name, ...) end
-            return { On = function(_, event, fn)
-                assert(event == "COMBAT_CHANGED")
-                detailsCombat = fn
-            end }
-        end
-    """)
-    luagame.gate(lua)
-    engine = open(os.path.join(CORE, "Engine.lua"), encoding="utf-8").read()
-    child = re.search(r"(?ms)^(\s*)function WC\.ChildFrame\(.*?^\1end$", engine)
-    if not child:
-        sys.exit("WC.ChildFrame not found in Engine.lua")
-    lua.execute(child.group(0))
-    for path in (os.path.join(CORE, "ItemNames.lua"), os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"),
-                 os.path.join(CORE, "Row.lua"), os.path.join(CORE, "Motion.lua"),
-                 os.path.join(AGENT, "Transcript.lua")):
-        lua.execute(open(path, encoding="utf-8").read())
-    for chunk in extra:
-        lua.execute(chunk)
-    return lua
-
-
 def main():
-    if "GetStringHeight = function(s)" not in WRAPPING or "SetEnabled" not in WRAPPING:
-        sys.exit("the stand-in's GetStringHeight or IsEnabled was not found in test_window_frames.GAME")
     failed = 0
     window().execute(INLAY)
     got = window().execute(LIVE)

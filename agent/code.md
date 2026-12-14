@@ -94,7 +94,26 @@ name, impl, { addon = 'Folder', rank = n })`, every call into the addon under pc
 plus its integrations/<AddOn folder>.md (first line `# <folder>`; for an addon we wrote,
 an `Agents.md` in its own folder instead, which goes wherever the addon goes). A one-off `lua` step
 may still call an integration directly, guarded. Another addon's state (its
-SavedVariables files on disk) is as of the last reload. Use `game_read` for listed getters.
+SavedVariables files on disk) is as of the last reload. Use `game_read` for live state.
+
+## Live reads
+
+Choose a `game_read` mode from `bags character look loot lua market_evidence travel`.
+In `lua` mode, these are the available getters.
+
+```game_read-getters
+GetMoney GetTime time GetServerTime GetZoneText GetSubZoneText GetRealZoneText GetBindLocation
+UnitName UnitClass UnitRace UnitLevel UnitXP UnitXPMax UnitHealth UnitHealthMax UnitPower
+UnitPowerMax UnitGUID UnitFactionGroup GetInventoryItemID GetInventoryItemLink
+GetInventoryItemDurability C_Item.GetItemCount C_Item.GetItemInfo C_Item.GetItemStats
+C_Container.GetContainerItemLink C_Container.GetContainerItemInfo C_Container.GetContainerNumSlots
+C_Map.GetBestMapForUnit C_Map.GetMapInfo C_Map.GetPlayerMapPosition C_QuestLog.GetInfo
+C_QuestLog.GetNumQuestLogEntries C_QuestLog.GetQuestObjectives C_QuestLog.IsComplete
+C_Spell.GetSpellInfo C_Spell.GetSpellCooldown C_CurrencyInfo.GetCurrencyInfo C_CVar.GetCVar
+WC.Professions WC.QuestState WC.LiveValue.Holdings WC.Style.ItemTip WC.Trade.Text WC.Trade.LiveText WC.Trade.PostTrace
+WC.Errands.RouteText WC.Errands.RouteRecord WowCompanion_ExportText WowCompanion_ErrorsText
+WC.Perf.Text WC.Trade.OpenBids WC.Trade.Bids WC.AuctionPlan WC.Market.ScanWait IsPlayerSpell WCChatText
+```
 Other APIs need a sandbox-safe Lua step and a later read of its result.
 
 **Never private-server code or data** (the player's ban, 2026-12-04): no code, database, formula

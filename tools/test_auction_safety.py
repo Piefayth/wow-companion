@@ -5,15 +5,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import harness_reads
 import luagame
-import test_post
-import test_purchase
 
 
 def order():
     lua = luagame.runtime()
-    lua.execute(test_purchase.FAKE + "TRADE = {} G.trade = TRADE")
-    lua.execute(test_purchase.DRIVER)
-    _, seller = test_post.fresh_world(lua)
+    lua.execute(harness_reads.PURCHASE_GAME + "TRADE = {} G.trade = TRADE")
+    lua.execute(harness_reads.PURCHASE_DRIVER)
+    _, seller = harness_reads.post_world(lua)
     lua.globals().seller = seller
     return lua
 

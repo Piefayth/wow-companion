@@ -8,7 +8,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path("tools").resolve(
 import numpy as np
 import bake
 import casc
-import test_arrow
+import harness_arrow
 
 
 def variants():
@@ -32,7 +32,7 @@ def variants():
 
 
 def footing():
-    lua, _ = test_arrow.shipped_mesh()
+    lua, _ = harness_arrow.shipped_mesh()
     lua.execute("""
         local T,keep=WC.Travel,{}
         for _,p in ipairs({{-6827.1,758.5,44,46.891}, {-6822.8,742.7,42.54,45.598}}) do
@@ -49,7 +49,7 @@ def footing():
 
 
 def closures():
-    lua, _ = test_arrow.shipped_mesh()
+    lua, _ = harness_arrow.shipped_mesh()
     lua.execute("""
         local T,cache=WC.Travel,{}
         local function node(i)
@@ -81,7 +81,7 @@ def closures():
 
 
 def gap(stop):
-    lua, _ = test_arrow.shipped_mesh()
+    lua, _ = harness_arrow.shipped_mesh()
     lua.execute("""
         local stop=...
         local T,p=WC.Travel,Player

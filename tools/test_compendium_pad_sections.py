@@ -15,11 +15,7 @@ def run(height):
 local c,p=HarvestChecklist,BOOKPAGE
 local u,n=c.BookUI,c.BookNav
 local function tick()
-    for _,f in ipairs(FRAMES) do
-        local fn=f.scripts.OnUpdate
-        if f.shown and fn then fn(f,1/60) end
-    end
-    local due=TIMERS; TIMERS={}; for _,fn in ipairs(due) do fn() end
+    TICK(1/60, true)
 end
 local function lamp()
     local lit
@@ -40,7 +36,7 @@ end
 local release=c.BookStore.solve
 c.BookStore.solve=function() return false end
 WINDOW=CreateFrame("Frame")
-p:Show(); p.scripts.OnShow(p)
+p:Show()
 u.scroll:SetHeight(HEIGHT)
 c.BookMode(1)
 -- Cold: no visible subject and no command. Repainting cannot manufacture one.

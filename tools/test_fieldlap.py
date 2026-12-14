@@ -9,8 +9,7 @@ from nav.fieldlap import report
 R=Path(__file__).resolve().parents[1]
 SRC=Path(game.DATA)/"addons"/"WowCompanion_Preferences"/"FieldLap.lua"
 if not SRC.is_file():
-    print(f"SKIP: private addon absent ({SRC})")
-    sys.exit(0)
+    sys.exit(f"private addon absent ({SRC})")
 src_text=SRC.read_text(encoding="utf-8")
 m=re.search(r'first~="([^"]+)"\s+or\s+\w+~="([^"]+)"',src_text)
 assert m,"character gate not found in FieldLap.lua"

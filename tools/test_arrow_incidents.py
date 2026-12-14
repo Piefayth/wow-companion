@@ -4,11 +4,10 @@ python -I tools/guard.py tools/test_arrow_incidents.py
 import re,sys,time
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-import game,luagame,test_arrow as ar
+import game,luagame,harness_arrow as ar
 SRC=Path(game.DATA)/"addons"/"WowCompanion_Preferences"/"ArrowIncidents.lua"
 if not SRC.is_file():
-    print(f"SKIP: private addon absent ({SRC})")
-    sys.exit(0)
+    sys.exit(f"private addon absent ({SRC})")
 src_text=SRC.read_text(encoding="utf-8")
 m=re.search(r'first~="([^"]+)"\s+or\s+\w+~="([^"]+)"',src_text)
 assert m,"character gate not found in ArrowIncidents.lua"

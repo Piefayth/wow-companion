@@ -271,15 +271,11 @@ worktree's): the companion's files are the nearest folder holding its exe (`wow_
 file: every addon, player addon and module file), `python -I tools/guard.py tools/luaglobals.py` (globals
 nothing defines) and `python -I tools/guard.py tools/luarules.py` (the game-code rules below, checked in our
 code; `rules: ok <why>` in a comment accepts a line; `--self-test` after changing a rule).
-**`python -I tools/guard.py tools/test_all.py`** runs every check, a few side by side, each timed (every
-`tools/test_*.py`, the three Lua checkers, the dependency checker and `cargo test --workspace`;
-`--no-cargo` without the build); the release workflow runs it and builds only when it passes. Each
-check's CPU is held to its budget (`BUDGETS` there): one grown slower fails, its time said. A check
-that passed and whose every input is as it was then is not run again: its inputs are what it read,
-recorded while it ran (`tools/inputs.py`: files, listings, stats, import lookups, environment,
-registry, by every process it started), kept in the checkout's own `target/test_all/`; one whose
-reads were not all recorded (cargo, git, powershell) always runs; `--all` (and `--strict`, CI's)
-runs everything.
+**`python -I tools/guard.py tools/verify.py all --strict`** runs the full CI and release gate.
+Choose `compendium`, `agent`, `nav`, `market`, `motion`, `mcp` or `--changed` for focused checks.
+Add `--plan` to inspect coverage. Every area includes the Lua and dependency checks and CPU workspace
+tests. Full verification also tests setup. Without `--strict`, successful checks with complete,
+unchanged recorded inputs can be reused from `target/verify/`.
 **A reload of every addon of ours, off the game** (`python -I tools/guard.py tools/load_all.py [--open]`): the
 installed addons in the game's order on this PC's real saves, then a minute of frames, each file,
 save, handler and frame timed, a call past 3 s stopped with its stack, the run stopped at 2.5 GB
@@ -289,7 +285,7 @@ play, and never crash an application): every Python tool runs inside `tools/guar
 memory limit a process (a leak stops that process alone, its memory limit said) and below-normal
 priority for it and all it starts. Start tools through `python -I tools/guard.py <script> [args]`.
 The interpreter inherits the job before loading the tool (`tools/test_guard.py` checks its first import); builds go through `python -I tools/guard.py tools/cargo.py <args>` (below normal, -j 2, a memory limit),
-never a bare `cargo`.
+including local tests.
 **No data we hold goes unread** (`python -I tools/guard.py tools/test_data_coverage.py`, `--table` for each shape,
 its count and its readers): every field of Harvest's records, every field, part and form of the data
 addons' records and every loot key form is read by some reader of the Compendium or Loot, or listed
@@ -301,7 +297,7 @@ with its reason in `tools/data_coverage_allow.txt` ("gap: Gn" until a page shows
 
 - `wow-companion run` (options from `settings.toml`, written by the setup window; `run
   <AddOns> mic=<name> …` overrides them) starts the companion. It runs from a copy (with its
-  DLLs) under `%LOCALAPPDATA%\wow-companion\bin`, so `cargo build` works while it runs.
+  DLLs) under `%LOCALAPPDATA%\wow-companion\bin`, so the workspace can build while it runs.
   **Conversation tabs** use stable keys. The `conversations` setting orders tabs and
   keeps archived keys with a leading minus. In FSB2 the destination byte assigns
   0 through 5 to main, l1, l2, r1, r2 and quick, then 6 through 254 to c1 through c249.

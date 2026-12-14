@@ -19,20 +19,17 @@ and the arrow; where the player stands (T.Locate) on a deck over the ground; and
      from it (from the point alone the way began on another floor: "Finding direction..." for good, 2026-12-10);
      Orgrimmar's gate deck walked into its parapet with no height stays on the deck (the ground under it, 2026-12-10)
 """
-import math
-import os
-import sys
 from pathlib import Path
+import math
+import sys
 
-import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import test_walk as w  # noqa: E402  (imports guard)
+import harness_walk as tw  # noqa: E402  (imports guard)
 import luagame  # noqa: E402
 
-tw = w.tw
-problems = w.problems
-check = w.check
+problems = tw.problems
+check = tw.check
 
 
 def cliff():
@@ -62,7 +59,7 @@ def cliff():
                     d, x, z = dd, a[0] + t * ex, a[2] + t * ez
             if best is None or d < best[0]:
                 best = (d, A.x0 + z * mesh.CS, A.y0 + x * mesh.CS)
-    L = w.game(M)
+    L = tw.game(M)
     g = L.globals()
     g.EDGE_X, g.EDGE_Y = best[1], best[2]
     L.execute("""
@@ -150,7 +147,7 @@ assert(PLANS == plans and #Jobs == 0 and ROUTES[#ROUTES].lines[1].kind == "beari
 
 def footing():
     deck = tw.ground(0.0) + tw.slab(100, 140, 100, 140, 20.0, 19.0)
-    L = w.game(tw.one(deck))
+    L = tw.game(tw.one(deck))
     L.execute("""
 local T, p = WC.Travel, Player
 local from = {}

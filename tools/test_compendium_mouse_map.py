@@ -11,7 +11,7 @@ local C, p = HarvestChecklist, BOOKPAGE
 local u, n, stores = C.BookUI, C.BookNav, C.BookMap
 local e = stores.E
 MOUSE = true
-p:Show(); p.scripts.OnShow(p)
+p:Show()
 C.BookMode(1)
 for i=1,100 do p.scripts.OnUpdate(p, 0.6) end
 local x, y = 100, 120
@@ -123,7 +123,7 @@ assert(u.mapGround,"ground not found"); assert(u.mapGuide:IsShown(),"ground with
 local key=("ground:%d:%d"):format(ent.place.map,u.mapGround.cell)
 local guide=u.mapGuide
 local function clickGuide()
-    guide.scripts.OnMouseDown(guide,"LeftButton"); guide.scripts.OnMouseUp(guide,"LeftButton"); guide.scripts.OnClick(guide)
+    TRIGGER(guide, "OnMouseDown", "LeftButton"); TRIGGER(guide, "OnMouseUp", "LeftButton"); guide:Click("LeftButton")
 end
 clickGuide(); assert(WC.Aim.Holds("compendium",key),"local guide did not aim at selected ground")
 clickGuide(); assert(not WC.Aim.Holds("compendium",key),"local guide did not stop")

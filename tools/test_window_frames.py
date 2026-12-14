@@ -18,102 +18,14 @@ clear and a replay, the pending lines' turn backing, a list's rows, a vine
 and a button. A positive control first proves the stand-in does fail.
 """
 import os
-import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
 
-ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-CORE = os.path.join(ROOT, "addon", "WowCompanion")
-AGENT = os.path.join(ROOT, "addon", "WowCompanion_Agent")
+from harness_window import ROOT, CORE, AGENT, GAME
 MARKET = os.path.join(ROOT, "addon", "WowCompanion_Market")
 
-GAME = r"""
-DRAWING, MADE = false, 0
-InCombatLockdown = function() return false end
-function stepMotion(dt)
-    local pieces=math.max(1,math.ceil(dt/.05))
-    for i=1,pieces do WC.Motion.Step(dt/pieces) end
-end
-local Region = {}
-local function region(parent)
-	return setmetatable({ parent = parent, w = 400, h = 300, text = "" }, Region)
-end
-local methods = {
-	GetAlpha = function(s) return s.alpha or 1 end, SetAlpha = function(s, a) s.alpha = a end,
-	SetScript = function(s, k, f) s[k] = f end,
-    HookScript = function(s,k,f)
-        local old=s[k]
-        s[k]=function(...) if old then old(...) end; f(...) end
-    end,
-	GetWidth = function(s) return s.w end, GetHeight = function(s) return s.h end,
-	SetWidth = function(s, w) s.w = w end, SetHeight = function(s, h) s.h = h end,
-	SetSize = function(s, w, h) s.w, s.h = w, h end,
-	GetFrameLevel = function() return 1 end, GetEffectiveScale = function() return 1 end,
-	GetVerticalScroll = function() return 0 end, GetVerticalScrollRange = function() return 0 end,
-	GetStringHeight = function() return 12 end, GetStringWidth = function(s) return #tostring(s.text or "") * 6 end,
-	SetPoint = function(s, ...) s.point = { ... } end,
-	GetUnboundedStringWidthForText = function(_, t) return #t * 6 end,
-	GetText = function(s) return s.text end, SetText = function(s, t) s.text = t end,
-	GetTextColor = function() return 1, 1, 1 end,
-	GetTop = function() return 100 end, GetBottom = function() return 0 end,
-	IsVisible = function() return true end, IsShown = function() return true end,
-	GetParent = function(s) return s.parent end, SetParent = function(s, p) s.parent = p end,
-	CreateTexture = function(s) return region(s) end,
-	CreateFontString = function(s, n, layer, tpl)
-		if n ~= nil and type(n) ~= "string" then error("bad argument #1 to 'CreateFontString' (string expected, got " .. type(n) .. ")", 2) end
-		if layer ~= nil and type(layer) ~= "string" then error("bad argument #2 to 'CreateFontString' (string expected, got " .. type(layer) .. ")", 2) end
-		if tpl ~= nil and type(tpl) ~= "string" then error("bad argument #3 to 'CreateFontString' (string expected, got " .. type(tpl) .. ")", 2) end
-		local fs = region(s)
-		if CHAT then CHAT[#CHAT + 1] = fs end
-		return fs
-	end,
-	SetFontObject = function(s, font) s.font = font end,
-	GetNormalTexture = function(s) return region(s) end, GetPushedTexture = function(s) return region(s) end,
-	GetHighlightTexture = function(s) return region(s) end, GetDisabledTexture = function(s) return region(s) end,
-	IsEnabled = function() return true end,
-}
--- a method of the game's (luagame.strict) this does not keep is a no-op, a name no frame has
--- reads nil, so calling a misspelt one fails as in the game; a field never set reads nil, as on the game's frames
-Region.__index = function(s, k)
-	if methods[k] then return methods[k] end
-	-- a bare widget answers the client's widget methods; a frame made from a template its mixins' too
-	if type(k) == "string" and (Widget(k) or (rawget(s, "template") and Known(k))) then return function() end end
-end
-function CreateFrame(kind, name, parent, template)
-	if parent ~= nil and DRAWING then
-		error("a " .. kind .. " made with a parent while drawing:\n" .. debug.traceback(), 2)
-	end
-	if DRAWING then MADE = MADE + 1 end
-	local f = region(parent)
-	if name then _G[name] = f end
-	return f
-end
-function CreateFont(name) local f = region() _G[name] = f return f end
-for _, font in ipairs({ "GameFontHighlight", "GameFontHighlightSmall", "GameFontNormal", "GameFontNormalSmall",
-	"GameFontNormalLarge", "ChatFontNormal", "GameFontDisableSmall", "GameFontHighlightMed2" }) do
-	_G[font] = region()
-end
-GameTooltip = region()
-wipe = function(t) for k in pairs(t) do t[k] = nil end return t end
-C_Spell = { GetSpellTexture = function() return 136096 end }
-C_Item = { IsItemDataCachedByID = function() return true end, GetItemIconByID = function() return 135349 end, GetItemQualityByID = function() return 4 end,
-	GetItemQualityColor = function() return 0.64, 0.21, 0.93 end }
-C_Timer = { After = function() end }
-date, time = os.date, os.time
-GetPhysicalScreenSize = function() return 3840, 2160 end
-IsShiftKeyDown = function() return false end
-CreateColor = function() return {} end
-hooksecurefunc = function() end
-WC = {
-	Perf = { Wrap = function(_,fn) return fn end },
-	Module = function() return { On = function() end } end,
-	HasAtlas = function() end, Mouse = function() return false end,
-	MarkFocusable = function() end, MarkIgnored = function() end, RereadCursor = function() end,
-	Companion = { LOG_KEEP = 300 },
-}
-"""
 
 DRAW = r"""
 local window = CreateFrame("Frame", "WowCompanionLog")
@@ -253,119 +165,8 @@ for _, word in ipairs({ "2s", "35s", "999s" }) do still(narrow, ticking, "l2", w
 # age, banner, gold, status or conversation buttons at any window width or longest breadcrumbs.
 HEAD_GAME = r"""
 DRAWING, MADE = false, 0
-local BUS, EVENT_FRAMES = {}, {}
-local Region = {}
-local function region(parent, kind)
-	return setmetatable({ parent = parent, kind = kind, w = 400, h = 28, text = "", shown = true, alpha = 1,
-		scripts = {}, hooks = {}, points = {}, attrs = {}, events = {} }, Region)
-end
-local methods = {
-	GetWidth = function(s) return s.w end, GetHeight = function(s) return s.h end,
-	SetWidth = function(s, w) s.w = w end, SetHeight = function(s, h) s.h = h end,
-	SetSize = function(s, w, h) s.w, s.h = w, h end,
-	GetFrameLevel = function(s) return s.level or 1 end, SetFrameLevel = function(s, l) s.level = l end,
-	GetEffectiveScale = function() return 1 end, GetScale = function() return 1 end,
-	GetVerticalScroll = function(s) return s.vs or 0 end, SetVerticalScroll = function(s, v) s.vs = v end,
-	GetVerticalScrollRange = function() return 0 end,
-	GetStringHeight = function() return 12 end, GetStringWidth = function(s) return #tostring(s.text or "") * 6 end,
-	GetUnboundedStringWidthForText = function(_, t) return #tostring(t or "") * 6 end,
-	GetText = function(s) return s.text end, SetText = function(s, t) s.text = t or "" end,
-	SetTextColor = function(s, r, g, b, a) s.textColor = { r, g, b, a or 1 } end,
-	GetTextColor = function(s) local c = s.textColor if not c then return 1, 1, 1, 1 end return c[1], c[2], c[3], c[4] end,
-	SetVertexColor = function(s, r, g, b, a) s.vertexColor = { r, g, b, a or 1 } end,
-	SetDesaturated = function(s, on) s.desat = on and true or false end,
-	GetAlpha = function(s) return s.alpha or 1 end, SetAlpha = function(s, a) s.alpha = a end,
-	SetTexture = function(s, t) s.texture = t end, SetAtlas = function(s, a) s.atlas = a end,
-	SetColorTexture = function(s, r, g, b, a) s.colour = { r, g, b, a } end,
-	SetPoint = function(s, ...) s.point = { ... } s.points[#s.points + 1] = { ... } end,
-	ClearAllPoints = function(s) s.point, s.points, s.allPoints = nil, {}, nil end,
-	SetAllPoints = function(s, to) s.allPoints = to or true end,
-	Show = function(s)
-		s.shown = true
-		if s.scripts.OnShow then s.scripts.OnShow(s) end
-		for _, h in ipairs(s.hooks.OnShow or {}) do h(s) end
-	end,
-	Hide = function(s) s.shown = false end,
-	SetShown = function(s, on)
-		local was = s.shown
-		s.shown = on and true or false
-		if s.shown and not was then
-			if s.scripts.OnShow then s.scripts.OnShow(s) end
-			for _, h in ipairs(s.hooks.OnShow or {}) do h(s) end
-		end
-	end,
-	IsShown = function(s) return s.shown end,
-	IsVisible = function(s) local f = s while f do if not f.shown then return false end f = f.parent end return true end,
-	IsMouseOver = function() return false end,
-	GetParent = function(s) return s.parent end, SetParent = function(s, p) s.parent = p end,
-	GetTop = function() return 100 end, GetBottom = function() return 0 end, GetRight = function(s) return s.w end,
-	GetLeft = function() return 0 end,
-	CreateTexture = function(s) local t = region(s, "Texture") TEXTURES[#TEXTURES + 1] = t return t end,
-	CreateFontString = function(s, n, layer, tpl)
-		if n ~= nil and type(n) ~= "string" then error("bad argument #1 to 'CreateFontString' (string expected, got " .. type(n) .. ")", 2) end
-		if layer ~= nil and type(layer) ~= "string" then error("bad argument #2 to 'CreateFontString' (string expected, got " .. type(layer) .. ")", 2) end
-		if tpl ~= nil and type(tpl) ~= "string" then error("bad argument #3 to 'CreateFontString' (string expected, got " .. type(tpl) .. ")", 2) end
-		return region(s, "FontString")
-	end,
-	CreateLine = function(s) return region(s, "Line") end,
-	GetNormalTexture = function(s) return region(s, "Texture") end,
-	GetPushedTexture = function(s) return region(s, "Texture") end,
-	GetHighlightTexture = function(s) return region(s, "Texture") end,
-	GetDisabledTexture = function(s) return region(s, "Texture") end,
-	IsEnabled = function() return true end,
-	SetScript = function(s, k, f) s.scripts[k] = f end, GetScript = function(s, k) return s.scripts[k] end,
-	HookScript = function(s, k, f) s.hooks[k] = s.hooks[k] or {} table.insert(s.hooks[k], f) end,
-	SetAttribute = function(s, k, v) s.attrs[k] = v end, GetAttribute = function(s, k) return s.attrs[k] end,
-	RegisterEvent = function(s, e) s.events[e] = true EVENT_FRAMES[s] = true end,
-	UnregisterAllEvents = function(s) s.events = {} end,
-	SetID = function(s, id) s.id = id end, GetID = function(s) return s.id or 1 end,
-	SetFontObject = function(s, f) s.font = f end,
-	SetWordWrap = function(s, on) s.wraps = on end,
-	GetObjectType = function(s) return s.kind end,
-	SetClipsChildren = function(s, on) s.clips = on end,
-	SetTexCoord = function(s, ...) s.coords = { ... } end,
-	SetBlendMode = function(s, mode) s.blend = mode end,
-	SetGradient = function(s, ...) s.gradient = { ... } end,
-}
-Region.__index = function(s, k)
-	if methods[k] then return methods[k] end
-	if type(k) == "string" and (Widget(k) or (rawget(s, "template") and Known(k))) then return function() end end
-end
-function CreateFrame(kind, name, parent, template)
-	if parent ~= nil and DRAWING then
-		error("a " .. kind .. " made with a parent while drawing:\n" .. debug.traceback(), 2)
-	end
-	if DRAWING then MADE = MADE + 1 end
-	local f = region(parent, kind)
-	f.template = template
-	if name then _G[name] = f end
-	if template and parent == nil then
-		for part in template:gmatch("[^,%s]+") do
-			if part == "PanelTopTabButtonTemplate" or part == "PanelTabButtonTemplate" then
-				error(part .. " cannot be created parentless (PanelTabButtonMixin:OnShow indexes self:GetParent())", 2)
-			end
-		end
-	end
-	if template and template:find("ButtonFrameTemplate", 1, true) then
-		f.NineSlice = region(f, "Frame")
-		-- its border's pieces, each a texture (dressed in our frame art)
-		for _, piece in ipairs({ "TopLeftCorner", "TopRightCorner", "BottomLeftCorner", "BottomRightCorner",
-			"TopEdge", "BottomEdge", "LeftEdge", "RightEdge" }) do f.NineSlice[piece] = f.NineSlice:CreateTexture() end
-		f.TitleContainer = region(f, "Frame")
-		f.CloseButton = region(f, "Button")
-		f.Bg = region(f, "Texture")
-	end
-	return f
-end
-function CreateFont(name) local f = region(nil, "Font") _G[name] = f return f end
-for _, font in ipairs({ "GameFontHighlight", "GameFontHighlightSmall", "GameFontNormal", "GameFontNormalSmall",
-	"GameFontNormalLarge", "ChatFontNormal", "GameFontDisableSmall", "GameFontHighlightMed2" }) do
-	_G[font] = region(nil, "Font")
-end
-UIParent = region(nil, "Frame")
-UIParent.w, UIParent.h = 1920, 1080
-GameTooltip = region(nil, "GameTooltip")
-GameTooltip.IsOwned = function() return false end
+local BUS = {}
+UIParent:SetSize(1920, 1080)
 GRAY_FONT_COLOR = { r = 0.5, g = 0.5, b = 0.5 }
 UIPanelWindows = {}
 ATTACHMENTS_MAX_SEND, ATTACHMENTS_MAX_RECEIVE = 12, 12
@@ -396,7 +197,6 @@ HasNewMail = function() return HAS_NEW_MAIL end
 UnitFactionGroup = function() return "Horde" end
 C_Map = { GetBestMapForUnit = function() return nil end, GetPlayerMapPosition = function() return nil end }
 C_Mail = { IsCommandPending = function() return false end }
-C_Timer = { After = function() end }
 C_Item = { IsItemDataCachedByID = function() return true end, GetItemInfo = function() return nil end, GetItemIconByID = function() return 134400 end }
 C_TooltipInfo = { GetHyperlink = function() return nil end }
 C_CurrencyInfo = { GetCoinTextureString = function(c) return tostring(c) .. "c" end }
@@ -413,11 +213,6 @@ WowCompanion_Strip = { Command = function() end }
 strtrim = function(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
 geterrorhandler = function() return function(e) error(e, 0) end end
 
-function FIRE(ev, ...)
-	for f in pairs(EVENT_FRAMES) do
-		if f.events[ev] and f.scripts.OnEvent then f.scripts.OnEvent(f, ev, ...) end
-	end
-end
 
 WC = {
 	Saved = function() end,
@@ -449,7 +244,7 @@ WC = {
 		Label = function(k) return k == "" and "Main" or ("Conv " .. k) end, Wire = function(k) return k end },
 	Pad = { Chord = function(k) return k == "" and { "PADSOCIAL" } or { "PAD" .. k } end },
 	Companion = { LOG_KEEP = 300, modules = function() return {} end, clear = function() end },
-	SettingsPage = { Add = function(row) SETTINGS_ROWS[#SETTINGS_ROWS + 1] = row end, ShowIn = function() end },
+	SettingsPage = { PadBlur = function() end, Add = function(row) SETTINGS_ROWS[#SETTINGS_ROWS + 1] = row end, ShowIn = function() end },
 	FocusArt = { Dress = function() end },
 	IsFocused = function() return false end,
 	Perf = { Wrap = function(_, fn) return fn end },
@@ -862,15 +657,10 @@ def check_readings():
 
 def main():
     check_readings()
-    lua = luagame.runtime()
-    luagame.strict(lua)
+    lua = luagame.ui()
     lua.execute(GAME)
     luagame.gate(lua)
-    engine = open(os.path.join(CORE, "Engine.lua"), encoding="utf-8").read()
-    child = re.search(r"(?ms)^(\s*)function WC\.ChildFrame\(.*?^\1end$", engine)
-    if not child:
-        sys.exit("WC.ChildFrame not found in Engine.lua")
-    lua.execute(child.group(0))
+    luagame.engine(lua, "ChildFrame")
     for path in (os.path.join(CORE, "ItemNames.lua"), os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"),
                  os.path.join(CORE, "Motion.lua"),
                  os.path.join(AGENT, "Transcript.lua")):
@@ -880,11 +670,10 @@ def main():
     lua.execute(CONV)
 
     # Header indicators across all tabs (Chat, Settings, Errands, Counter)
-    hl = luagame.runtime()
-    luagame.strict(hl)
+    hl = luagame.ui()
     hl.execute(HEAD_GAME)
     luagame.gate(hl)
-    hl.execute(child.group(0))
+    luagame.engine(hl, "ChildFrame")
     for path in (os.path.join(CORE, "ItemNames.lua"), os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "Nav.lua"),
                  os.path.join(CORE, "Chart.lua"), os.path.join(CORE, "Lines.lua"), os.path.join(CORE, "MapView.lua"), os.path.join(CORE, "ScrollBar.lua"), os.path.join(CORE, "Row.lua"), os.path.join(CORE, "PageChrome.lua"), os.path.join(CORE, "ToolPage.lua"), os.path.join(CORE, "ToolMouse.lua"),
                  os.path.join(MARKET, "Market.lua"), os.path.join(MARKET, "Mail.lua"),

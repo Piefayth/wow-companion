@@ -50,7 +50,7 @@ them.
 - `python -I tools/guard.py tools/luaglobals.py --notes`: count.
 - `WC.Core.` uses per addon file; lines per file (addon and `src/`), largest
   five each.
-- `cargo build` warnings for the workspace.
+- Workspace build warnings and the result of `python -I tools/guard.py tools/verify.py all --strict`.
 
 ## The report
 

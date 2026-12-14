@@ -1,7 +1,6 @@
 """Verify the actual PC and in-game projections. Optional argv[1]: frozen audit control directory."""
-import json
-import os
 from pathlib import Path
+import json
 import sys
 from time import perf_counter
 from tempfile import TemporaryDirectory
@@ -136,19 +135,17 @@ def main():
         local function notes(id) local t={} for _,r in ipairs(rows(id)) do if r.note then t[#t+1]=r.note end end return table.concat(t,"|") end
         local function keys(id) local t={} for _,r in ipairs(rows(id)) do t[#t+1]=r.key end return table.concat(t,",") end
         c.Game.Recipe=function() return nil end;c.BookRecipeModel.recipes[987654]=nil -- the stub above's schematic has no reagents
-        BOOKPAGE:Show(); BOOKPAGE:GetScript("OnShow")(BOOKPAGE)
+        BOOKPAGE:Show()
         for _=1,400 do
             if c.Ready() then break end
-            for _,f in ipairs(FRAMES) do if f.scripts.OnUpdate then f.scripts.OnUpdate(f,0.6) end end
-            local due=TIMERS; TIMERS={}; for _,fn in ipairs(due) do fn() end
+            TICK(0.6)
         end
         assert(c.Ready(), "the journal is read")
         -- and other players' records applied, the book known (c.BookStore.known): their reader driven
         -- on between frames too (the stand-in's clock gives it one record a frame)
         for _=1,4000 do
             if c.BookIndex.claimsDone then break end
-            for _,f in ipairs(FRAMES) do if f.scripts.OnUpdate then f.scripts.OnUpdate(f,0.6) end end
-            local due=TIMERS; TIMERS={}; for _,fn in ipairs(due) do fn() end
+            TICK(0.6)
             for _=1,20 do c.BookStore.claimWork() end
         end
         assert(c.BookIndex.claimsDone, "the book is known")
@@ -197,8 +194,7 @@ def main():
         local function made(key,id)
             for _=1,4000 do
                 if c.BookItemModel.itemWays(id) then break end
-                for _,f in ipairs(FRAMES) do if f.scripts.OnUpdate then f.scripts.OnUpdate(f,0.6) end end
-                local due=TIMERS; TIMERS={}; for _,fn in ipairs(due) do fn() end
+                TICK(0.6)
             end
             return c.BookListModel.sectionsOf(key)
         end
@@ -226,8 +222,7 @@ def main():
         local owner = {}
         local function tick(n)
             for _=1,n do
-                for _,f in ipairs(FRAMES) do if f.scripts.OnUpdate then f.scripts.OnUpdate(f,0.6) end end
-                local due=TIMERS; TIMERS={}; for _,fn in ipairs(due) do fn() end
+                TICK(0.6)
             end
         end
         -- Before C.Ready(): item page resolves packed facts quickly, keeps waiting=true for local journal
@@ -274,8 +269,7 @@ def main():
         assert(runs == 0, "unrelated global churn must not rebuild itemWays: " .. runs)
         c.BookItemModel.itemWaySections = origBuild
         -- Compendium tab settles on item:424242 without waiting for global claimsDone
-        BOOKPAGE.shown = true
-        BOOKPAGE:GetScript("OnShow")(BOOKPAGE)
+        BOOKPAGE:Show()
         c.BookUI.push(c.BookPlaces.thing("item:424242"))
         tick(10)
         assert(not c.BookStore.finding() and not c.BookUI.waiting, "Compendium tab item page settles without claimsDone")
@@ -369,19 +363,17 @@ def main():
     for name in ("Items.lua", "Data.lua"):
         w2.execute((root / name).read_text(encoding="utf-8-sig"))
     w2.execute(r"""local c=HarvestChecklist
-        BOOKPAGE:Show(); BOOKPAGE:GetScript("OnShow")(BOOKPAGE)
+        BOOKPAGE:Show()
         for _=1,400 do
             if c.Ready() then break end
-            for _,f in ipairs(FRAMES) do if f.scripts.OnUpdate then f.scripts.OnUpdate(f,0.6) end end
-            local due=TIMERS; TIMERS={}; for _,fn in ipairs(due) do fn() end
+            TICK(0.6)
         end
         assert(c.Ready(), "the journal is read")
         -- and other players' records applied, the book known (c.BookStore.known): their reader driven
         -- on between frames too (the stand-in's clock gives it one record a frame)
         for _=1,4000 do
             if c.BookIndex.claimsDone then break end
-            for _,f in ipairs(FRAMES) do if f.scripts.OnUpdate then f.scripts.OnUpdate(f,0.6) end end
-            local due=TIMERS; TIMERS={}; for _,fn in ipairs(due) do fn() end
+            TICK(0.6)
             for _=1,20 do c.BookStore.claimWork() end
         end
         assert(c.BookIndex.claimsDone, "the book is known")

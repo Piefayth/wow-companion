@@ -26,7 +26,6 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import luagame  # noqa: E402
 import timing  # noqa: E402
 
 from harness_counter import CORE, ROOT, load  # noqa: E402

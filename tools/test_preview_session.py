@@ -14,7 +14,8 @@ from PIL import Image
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import guard
 import preview
-from test_preview import GAME, LINK, NEW_STYLE, STYLE, luagame
+import luagame
+from harness_preview import GAME, LINK, NEW_STYLE, STYLE
 
 
 WIDGETS = """

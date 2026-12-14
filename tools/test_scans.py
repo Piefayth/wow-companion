@@ -7,7 +7,6 @@ The shape and band numbers, the bands narrowed by the fetch's lag (market.py's b
 then auctions.py's own), one count for a scan and a snapshot within a minute, what is
 kept, and board, dips, history, sales and journal previews run on them."""
 import contextlib
-import gzip
 import io
 import os
 import random
@@ -204,7 +203,7 @@ def check_reads():
     text = auctions.api_lua(auctions.settings(), now, {})
     lua = luagame.runtime(unpack_returned_tuples=False)
     lua.execute(MARKET_STANDIN)
-    from test_market_scan import codec
+    from harness_reads import codec
     codec(lua)
     # the game's own history: two scans older than every snapshot, the first from before counts were kept
     lua.execute("WowCompanionMarketDB = { history = { Horde = { times = { %d, %d }, listed = { [%d] = 41 }, items = {} } } }"

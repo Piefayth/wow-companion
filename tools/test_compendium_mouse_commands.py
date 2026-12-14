@@ -10,11 +10,10 @@ if __name__ == "__main__":
 local c,p=HarvestChecklist,BOOKPAGE
 local u,n=c.BookUI,c.BookNav
 MOUSE=true
-p:Show(); p:GetScript("OnShow")(p)
+p:Show()
 local function frames()
     for i=1,120 do
-        for _,f in ipairs(FRAMES) do if f.scripts.OnUpdate then f.scripts.OnUpdate(f,0.6) end end
-        local due=TIMERS; TIMERS={}; for _,fn in ipairs(due) do fn() end
+        TICK(0.6)
     end
 end
 local function nofoot() assert(#p.pad.prompts()==0 and not p.pad.squareLabel(),"mouse pad action leaked") end

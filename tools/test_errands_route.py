@@ -24,9 +24,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import luagame  # noqa: E402
-from harness_counter import GAME, page_widths  # noqa: E402,F401
-from harness_errands import CORE, ERRANDS, ROOT, load  # noqa: E402,F401
+from harness_errands import CORE, ROOT, load
 
 WALK = r"""
 TAB(PAGE)
@@ -693,11 +691,6 @@ def main():
         SetOverrideBindingClick, ClearOverrideBindings = function() end, function() end
         WC.FocusArt = { Sync = function() end }
         WC.Keys = function() end
-        local page=WC.Kept("Agent/ConvMenu").page
-        local make=page.CreateFontString
-        function page:CreateFontString(...)
-            local f=make(self,...); f.GetUnboundedStringWidth=f.GetStringWidth; return f
-        end
         WC.Companion.built = function() return PAGE end
         local n = 0
         local list = {{"Remove",function() n=n+1 end,hold=WC.HOLD},{"Guide",function() end}}

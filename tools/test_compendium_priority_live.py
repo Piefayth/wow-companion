@@ -1,19 +1,6 @@
 """Guarded release checks for Compendium foreground, lookahead and live passes."""
 from harness_compendium import setup
-from test_places_pack import _load_bookmap_lua
-
-
-OPEN = """
-C=HarvestChecklist
-S,X,P,U=C.BookStore,C.BookIndex,C.BookPlaces,C.BookUI
-BOOKPAGE:Show()
-BOOKPAGE.scripts.OnShow(BOOKPAGE)
-U.shift:SetSize(968,612)
-U.preview:SetSize(600,500)
-U.scroll:SetSize(320,500)
-function size(t) local n=0 for _ in pairs(t) do n=n+1 end return n end
-function tick() TICK(1/60,true) end
-"""
+from harness_compendium import OPEN, bookmap
 
 
 def direct():
@@ -102,7 +89,6 @@ def priority():
         for i=1,200 do if #order==9 then break end tick() end
         assert(table.concat(order,",")=="input,links,zone,identity,fold,claims,search,write,solve")
         BOOKPAGE:Hide()
-        BOOKPAGE.scripts.OnHide(BOOKPAGE)
         local a={}
         for i=1,20 do a[i]=P.thing("item:"..(900000+i)) end
         S.follow("lookahead",1,a)
@@ -164,7 +150,7 @@ def priority():
 
 
 def ownership():
-    lua = _load_bookmap_lua()
+    lua = bookmap()
     lua.execute("""
         local C=HarvestChecklist
         local S,P=C.BookStore,C.BookPlaces
@@ -260,7 +246,7 @@ def find():
 
 
 def live():
-    lua = _load_bookmap_lua()
+    lua = bookmap()
     lua.execute("""
         local c=HarvestChecklist
         local t,m,s,g=c.Places,c.BookMap,c.BookStore,c.Grid

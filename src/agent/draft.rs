@@ -224,9 +224,8 @@ impl Draft {
 
 #[test]
 fn panel_order_survives_coalesced_edits_replay_and_clear() {
-    let dir = crate::stream::fixtures().join(format!("replay-{}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
-    let file = Panel.file(&dir, "", 42, 1);
+    let dir = &crate::stream::fixtures().0;
+    let file = Panel.file(dir, "", 42, 1);
     for _ in 0..8 { file.replace_panel(Some(json!({"to":"item:1"}))).unwrap(); }
     assert_eq!(file.publish(file.take_panel(false)).unwrap().unwrap().0, 8);
     assert_eq!(file.publish(file.take_panel(true)).unwrap().unwrap().0, 8);
@@ -234,14 +233,12 @@ fn panel_order_survives_coalesced_edits_replay_and_clear() {
     assert_eq!(file.publish(file.take_panel(false)).unwrap(), Some((9, vec![])));
     file.publish(Some((0, vec![1]))).unwrap();
     assert_eq!(file.publish(file.take_panel(true)).unwrap(), Some((10, vec![1])));
-    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn panel_edits_share_the_claimed_base_and_fail_atomically() {
-    let dir = crate::stream::fixtures().join(format!("panel-{}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
-    let file = Panel.file(&dir, "l1", 42, 3);
+    let dir = &crate::stream::fixtures().0;
+    let file = Panel.file(dir, "l1", 42, 3);
     let put = |args: &[&str], input: &str| {
         let args: Vec<_> = args.iter().map(|s| s.to_string()).collect();
         Edit::parse(Panel, &args).unwrap().submit(Panel, &file, &mut input.as_bytes())
@@ -266,7 +263,7 @@ fn panel_edits_share_the_claimed_base_and_fail_atomically() {
     assert_eq!(put(&["--add"], &json!({"kind":"page","to":"x".repeat(crate::stream::PANEL)}).to_string())
         .unwrap_err().kind(), io::ErrorKind::FileTooLarge);
     check(&page);
-    for other in [Panel.file(&dir, "l2", 42, 3), Panel.file(&dir, "l1", 43, 3), Panel.file(&dir, "l1", 42, 4)] {
+    for other in [Panel.file(dir, "l2", 42, 3), Panel.file(dir, "l1", 43, 3), Panel.file(dir, "l1", 42, 4)] {
         assert!(other.take_panel(true).is_none());
     }
     let path = dir.join("section.json");
@@ -284,14 +281,12 @@ fn panel_edits_share_the_claimed_base_and_fail_atomically() {
     assert_eq!(file.take_panel(false).map(|p| p.1), Some(vec![]));
     put(&["--to","item:6"], "").unwrap();
     check(&json!({"to":"item:6"}));
-    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn only_a_complete_final_page_or_close_supersedes_the_launch_draft() {
-    let dir = crate::stream::fixtures().join(format!("finish-panel-{}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
-    let file = Panel.file(&dir, "r2", 42, 1);
+    let dir = &crate::stream::fixtures().0;
+    let file = Panel.file(dir, "r2", 42, 1);
     let page = json!({"sections":[{"kind":"live","values":[{"kind":"quest","id":4742},{"kind":"bag_count","id":12336,"need":1}]}]});
     file.replace_panel(Some(page.clone())).unwrap();
     let finish = |answer: Value| super::spoken(&answer, file.final_panel()).unwrap().inbox;
@@ -314,22 +309,20 @@ fn only_a_complete_final_page_or_close_supersedes_the_launch_draft() {
     assert_eq!(finish(json!({"say":"ok","panel":replacement})), Some(panel::inbox(&replacement, "panel")));
     file.replace_panel(None).unwrap();
     assert_eq!(finish(json!({"say":"ok","steps":[]})), None);
-    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn atomic_appends_and_launch_boundaries() {
-    let dir = crate::stream::fixtures().join(format!("chat-{}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
-    let put = |mut bytes: &[u8], append| Chat.file(&dir, "l2", 42, 3).chat(Some(&mut bytes), append);
-    let get = || Chat.file(&dir, "l2", 42, 3).take_chat(false);
+    let dir = &crate::stream::fixtures().0;
+    let put = |mut bytes: &[u8], append| Chat.file(dir, "l2", 42, 3).chat(Some(&mut bytes), append);
+    let get = || Chat.file(dir, "l2", 42, 3).take_chat(false);
     put("\u{feff}a\r\n🚀".as_bytes(), false).unwrap();
     put(b"\t\0b", true).unwrap();
-    assert!(Chat.file(&dir, "l2", 42, 4).take_chat(false).is_none());
+    assert!(Chat.file(dir, "l2", 42, 4).take_chat(false).is_none());
     assert_eq!(get(), Some((2, "a\n🚀  b".into())));
     assert_eq!(get(), None);
-    assert!(Chat.file(&dir, "l1", 42, 3).take_chat(true).is_none());
-    assert!(Chat.file(&dir, "l2", 43, 3).take_chat(true).is_none());
+    assert!(Chat.file(dir, "l1", 42, 3).take_chat(true).is_none());
+    assert!(Chat.file(dir, "l2", 43, 3).take_chat(true).is_none());
     std::thread::scope(|s| {
         for _ in 0..4 { s.spawn(|| put(b"!", true).unwrap()); }
     });
@@ -340,9 +333,8 @@ fn atomic_appends_and_launch_boundaries() {
     assert!(put(&[0xff], false).is_err());
     assert!(put(&vec![b'x'; PREVIEW + 1], false).is_err());
     assert_eq!(get(), Some((7, full)));
-    Chat.file(&dir, "l2", 42, 3).chat(None, false).unwrap();
+    Chat.file(dir, "l2", 42, 3).chat(None, false).unwrap();
     assert_eq!(get(), Some((8, String::new())));
     put(b"fresh", true).unwrap();
     assert_eq!(get(), Some((9, "fresh".into())));
-    fs::remove_dir_all(dir).unwrap();
 }

@@ -234,13 +234,15 @@ character knows.
 
 ## Reading the game live
 
-Use `game_read` in the turn. The strip takes about 49 KB per call. Narrow large reads.
+Use `game_read`. Narrow reads to fit the strip (49 KB per call).
 - `character` reads location, XP, gold, skills, gear and quest log. `bags` takes an optional item ID or name.
 - `look` takes `items` (1-12 IDs) for links and tooltips. With the auction house open it also reads current listings. Check for missing data or a failed quote.
 - `lua` accepts a read-only expression in `code`, such as `return GetInventoryItemLink("player",16)` or
-  `WC.Style.ItemTip(GetInventoryItemLink("player",16))`. Use the listed getters, literal arguments,
-  arithmetic and arrays. Batch related reads in one call, for example
-  `{{WC.QuestState(4742)},{WC.QuestState(4743)},WC.LiveValue.Holdings(12219)}`.
+  `WC.Style.ItemTip(GetInventoryItemLink("player",16))`. See [getters](code.md#live-reads). Use literals,
+  arithmetic and arrays. Batch reads in one call
+  ```game_read-lua
+  {{WC.QuestState(4742)},{WC.QuestState(4743)},WC.LiveValue.Holdings(12219)}
+  ```
   Keep the inner braces for each quest's state, status and timestamp. Check coverage
   before reporting an empty bank. The tool sends the result. Never embed commands or a strip send.
 - Use `nav_tool` for place search, arrows and pins, and `errand_tool` for tasks and routes (`errands.md`).

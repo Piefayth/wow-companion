@@ -44,13 +44,18 @@ from `player/profile.template.md` (`packaging/profile.template.md` in the reposi
    and Vulkan SDK `1.3.296.0` only for `--features vulkan`; the first build also fetches
    prebuilt `sherpa-onnx` DLLs):
    - Lua: `python -I tools/guard.py tools/luacheck.py <file>`, `python -I tools/guard.py tools/luaglobals.py`,
-     `python -I tools/guard.py tools/luarules.py` (they need Blizzard's UI source:
-     `git clone --depth 1 -b forever https://github.com/Gethe/wow-ui-source docs/wow-ui-source`).
-   - Rust (CPU, no GPU toolkit needed): `cargo test --workspace --no-default-features --locked`
-     and `cargo test --manifest-path crates/setup/Cargo.toml --locked` (default features enable
-     CUDA, which also needs the CUDA Toolkit and `CUDAARCHS`).
-   - Everything at once: `python -I tools/guard.py tools/test_all.py --cargo-cpu` (add `--strict` to fail on
-     any skipped check, as CI does).
+     `python -I tools/guard.py tools/luarules.py`. The checkers use Blizzard's UI source at the revision pinned by CI.
+     ```powershell
+     git init docs/wow-ui-source
+     git -C docs/wow-ui-source fetch --depth 1 https://github.com/Gethe/wow-ui-source e52e9b10ac9a55e7e3a7956f407da0872bf8a922
+     git -C docs/wow-ui-source checkout --detach FETCH_HEAD
+     ```
+   - Run `python -I tools/guard.py tools/verify.py all --strict` for the CI gate, including CPU
+     workspace tests and setup. Use `python -I tools/guard.py tools/verify.py --changed --plan`
+     to inspect the checks for local changes. Remove `--plan` to run them.
+   - Before publishing terrain, certify every crossing with
+     `python -I tools/guard.py tools/test_passages.py --local-geometry` and check
+     `python -I tools/guard.py tools/nav/terrain.py` against the installed client.
    - Every rule in `docs/game-code-rules.md` holds for game code; a change that breaks
      one is not taken, however well it works.
    - Remove what the change replaces, in the same change: the old path, its settings,

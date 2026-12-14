@@ -2,7 +2,6 @@
 stood in for (MAIL), the page (PAGE) placed in the window's well; the
 tool is the test's to make (tools/test_mail_places.py, tools/test_window_cross.py)."""
 import os
-import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -22,9 +21,6 @@ GetInboxItemLink = function(index, slot) return ("inbox:%d:%d"):format(index,slo
 GetSendMailItemLink = function(slot)
 	for _, it in ipairs(ATTACHED) do if it.slot == slot then return it.link or ("item:" .. it.id) end end
 end
-TIMERS = {}
-C_Timer = { After = function(_, fn) TIMERS[#TIMERS + 1] = fn end }
-function RUN_TIMERS() local t = TIMERS TIMERS = {} for _, fn in ipairs(t) do fn() end end
 MAILOPEN, CALLS = false, {}
 local function call(s) CALLS[#CALLS + 1] = s end
 function TAKECALLS() local s = table.concat(CALLS, " | ") CALLS = {} return s end
@@ -125,17 +121,11 @@ GetCVarBool = function() return false end
 
 
 def load():
-    lua = luagame.runtime()
-    luagame.strict(lua)
+    lua = luagame.ui()
     lua.execute(counter.GAME)
     lua.execute(MAIL)
     luagame.gate(lua)
-    engine = open(os.path.join(CORE, "Engine.lua"), encoding="utf-8").read()
-    child = re.search(r"(?ms)^(\s*)function WC\.ChildFrame\(.*?^\1end$", engine)
-    if not child:
-        sys.exit("WC.ChildFrame not found in Engine.lua")
-    lua.execute(child.group(0))
-    lua.execute(re.search(r"(?ms)^(\s*)function WC\.Pointed\(.*?^\1end$", engine)[0])
+    luagame.engine(lua, "ChildFrame", "Pointed")
     for path in (os.path.join(CORE, "ItemNames.lua"), os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"),
                  os.path.join(CORE, "Chart.lua"), os.path.join(CORE, "Lines.lua"), os.path.join(CORE, "MapView.lua"), os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "Row.lua"), os.path.join(CORE, "PageChrome.lua"), os.path.join(CORE, "ToolPage.lua"), os.path.join(CORE, "ToolMouse.lua"), os.path.join(CORE, "Typing.lua"),
                  os.path.join(BAGS, "AuctionBuy.lua"), os.path.join(BAGS, "AuctionBuying.lua"),

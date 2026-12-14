@@ -133,17 +133,14 @@ impl Template {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
-    #[test]
-    fn fixed_layout_and_independent_checksums() {
+    pub(in crate::stream) fn fixed_layout_and_independent_checksums(dir: &std::path::Path) {
         let mut dst = FONT.calibration();
         assert_eq!(
             &FONT.extract(&dst).unwrap()[256..260],
             &[0x29, 5, 0x8c, 0x73]
         );
-        let dir = super::super::fixtures();
-        std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("Cal.ttf"), &dst).unwrap();
         for n in [CELLS, 37, 0] {
             let bytes = (0..n).map(|i| i as u8).collect::<Vec<_>>();
