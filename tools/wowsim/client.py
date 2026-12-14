@@ -37,6 +37,7 @@ from wowsim.world import (  # noqa: E402
     QuestObjective,
     WorldState,
 )
+from wowsim.link import LinkBridge  # noqa: E402
 from wowsim.security import SecurityEnforcer, TaintReport  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -74,6 +75,9 @@ do
 	if type(m) == "table" then
 		if not m.RegisterUnitEvent then m.RegisterUnitEvent = m.RegisterEvent end
 		if not m.SetTextScale then m.SetTextScale = function(s, sc) s.textScale = tonumber(sc) or 1 end end
+		if not m.SetScale then m.SetScale = function(s, v) s.scale = v end end
+		if not m.SetIgnoreParentScale then m.SetIgnoreParentScale = function(s, on) s.ignoreParentScale = not not on end end
+		if not m.IsIgnoringParentScale then m.IsIgnoringParentScale = function(s) return s.ignoreParentScale == true end end
 		if not m.GetTextScale then m.GetTextScale = function(s) return s.textScale or 1 end end
 		if not m.SetFormattedText then m.SetFormattedText = function(s, fmt, ...) s:SetText(string.format(fmt, ...)) end end
 		if not m.GetNumChildren then m.GetNumChildren = function(s) return #(s.children or {}) end end
@@ -139,6 +143,18 @@ end
 function _SIM_COMPILE(src, name)
 	local fn, err = loadstring(src, name)
 	return fn, err or ""
+end
+
+if C_Timer and not C_Timer.NewTimer then
+	function C_Timer.NewTimer(delay, fn)
+		local timer = { cancelled = false }
+		function timer:Cancel() self.cancelled = true end
+		function timer:IsCancelled() return self.cancelled == true end
+		C_Timer.After(delay, function()
+			if not timer.cancelled then fn(timer) end
+		end)
+		return timer
+	end
 end
 
 -- Core error & diagnostics capture
@@ -241,6 +257,18 @@ function Mixin(o, ...)
 	return o
 end
 function CreateFromMixins(...) return Mixin({}, ...) end
+function CreateVector2D(x, y)
+	local v = { x = tonumber(x) or 0, y = tonumber(y) or 0 }
+	function v:GetXY() return self.x, self.y end
+	function v:SetXY(nx, ny) self.x, self.y = tonumber(nx) or 0, tonumber(ny) or 0 end
+	function v:ScaleBy(s) self.x, self.y = self.x * s, self.y * s end
+	function v:Add(o) self.x, self.y = self.x + o.x, self.y + o.y end
+	function v:Subtract(o) self.x, self.y = self.x - o.x, self.y - o.y end
+	function v:GetLengthSquared() return self.x * self.x + self.y * self.y end
+	function v:GetLength() return math.sqrt(self.x * self.x + self.y * self.y) end
+	function v:Clone() return CreateVector2D(self.x, self.y) end
+	return v
+end
 function CreateColor(r, g, b, a)
 	local c = { r = r or 1, g = g or 1, b = b or 1, a = a or 1 }
 	function c:GetRGB() return self.r, self.g, self.b end
@@ -318,6 +346,26 @@ Constants = {
 	LegacyConsts = {},
 	InventoryConstants = { NumBagSlots = 4 },
 }
+BACKPACK_CONTAINER = 0
+NUM_BAG_SLOTS = 4
+NUM_TOTAL_EQUIPPED_BAG_SLOTS = 4
+ItemLocation = {
+	CreateFromBagAndSlot = function(self, bag, slot)
+		return {
+			bagID = bag,
+			slotIndex = slot,
+			IsBagAndSlot = function() return true end,
+			GetBagAndSlot = function(loc) return loc.bagID, loc.slotIndex end,
+			IsValid = function() return true end,
+		}
+	end,
+	CreateEmpty = function()
+		return {
+			IsBagAndSlot = function() return false end,
+			IsValid = function() return false end,
+		}
+	end,
+}
 function LoggingCombat(on)
 	if on ~= nil then SIM_COMBAT_LOG = not not on end
 	return SIM_COMBAT_LOG == true
@@ -344,6 +392,10 @@ C_GameRules = {
 	GetCurrentGameModeRecordID = function() return 1 end,
 	IsHardcoreActive = function() return false end,
 	GetActiveGameMode = function() return 1 end,
+}
+C_PlayerInteractionManager = {
+	IsInteractingWithNpcOfType = function() return false end,
+	ClearInteraction = function() end,
 }
 C_QuestLine = {
 	RequestQuestLinesForMap = function() end,
@@ -689,6 +741,7 @@ function IsMounted() return false end
 function IsIndoors() return false end
 function IsOutdoors() return true end
 function IsSwimming() return false end
+function IsFalling() return false end
 function IsResting() return true end
 function IsInInstance() return false, "none" end
 function IsInGroup() return false end
@@ -803,8 +856,12 @@ C_Map = {
 	GetMapInfo = function(id) return { mapID = id, name = id == 1454 and "Orgrimmar" or ("Map " .. tostring(id)), mapType = 3, parentMapID = 1414 } end,
 	GetMapChildrenInfo = function() return {} end,
 	GetMapWorldSize = function() return 1400, 933 end,
-	GetWorldPosFromMapPos = function(id, pos) return 1, { x = 1600, y = -4400 } end,
-	GetMapPosFromWorldPos = function() return 1454, { x = 0.5, y = 0.65, GetXY = function(s) return s.x, s.y end } end,
+	GetWorldPosFromMapPos = function(id, pos)
+		local mx = (type(pos) == "table" and tonumber(pos.x)) or 0.5
+		local my = (type(pos) == "table" and tonumber(pos.y)) or 0.65
+		return 1, CreateVector2D(1600 + (mx - 0.5) * 1400, -4400 + (my - 0.65) * 935)
+	end,
+	GetMapPosFromWorldPos = function() return 1454, CreateVector2D(0.5, 0.65) end,
 	GetUserWaypoint = function() return nil end,
 	HasUserWaypoint = function() return false end,
 	ClearUserWaypoint = function() end,
@@ -936,7 +993,23 @@ C_DeathInfo = {
 }
 C_SuperTrack = {
 	IsSuperTrackingAnything = function() return false end,
+	GetHighestPrioritySuperTrackingType = function() return nil end,
+	GetSuperTrackedQuestID = function() return 0 end,
+	IsSuperTrackingUserWaypoint = function() return false end,
+	GetSuperTrackedContent = function() return nil, nil end,
+	GetSuperTrackedVignette = function() return nil end,
+	GetSuperTrackedMapPin = function() return nil, nil end,
+	SetSuperTrackedQuestID = function() end,
 	SetSuperTrackedUserWaypoint = function() end,
+	SetSuperTrackedContent = function() end,
+	SetSuperTrackedVignette = function() end,
+	SetSuperTrackedMapPin = function() end,
+	ClearAllSuperTracked = function() end,
+}
+C_Navigation = {
+	GetDistance = function() return 0 end,
+	HasValidScreenPosition = function() return false end,
+	GetFrame = function() return nil end,
 }
 C_DateAndTime = {
 	GetCurrentCalendarTime = function()
@@ -1055,6 +1128,7 @@ class WoWSim:
         enable_security: bool = True,
         enforce_hardware_events: bool = True,
         world: Optional[WorldState] = None,
+        link: Optional[LinkBridge] = None,
     ) -> None:
         self.addon_root = Path(addon_root)
         self.character = character
@@ -1087,8 +1161,9 @@ class WoWSim:
         self.last_boot: Optional[BootReport] = None
         self.reload_count: int = 0
 
-        # Authoritative game world + security sentinel & lazy UI renderer
+        # Authoritative game world, PC <-> Game link bridge, security sentinel & lazy UI renderer
         self.world: WorldState = world if world is not None else WorldState(player_name=character, realm=realm)
+        self.link: LinkBridge = link if link is not None else LinkBridge()
         self.security: Optional[SecurityEnforcer] = (
             SecurityEnforcer(enforce_hardware_events=enforce_hardware_events) if enable_security else None
         )
@@ -1098,13 +1173,15 @@ class WoWSim:
 
     # ---- Python callbacks exposed to Lua as SIM_PY ----
     def _py_api(self) -> Dict[str, Any]:
-        all_names = sorted(self.all_specs.keys())
+        all_names = sorted(self.all_specs.keys()) + self.link.slot_names
 
         def load_addon(name: str) -> Tuple[bool, Optional[str]]:
+            if self.link.is_slot_addon(name):
+                return self.link.load_slot_addon(name)
             return self.load_addon(name)
 
         def addon_exists(name: str) -> bool:
-            return name in self.all_specs
+            return name in self.all_specs or self.link.is_slot_addon(name)
 
         def addon_metadata(name: str, field: str) -> Optional[str]:
             spec = self.all_specs.get(name)
@@ -1124,15 +1201,21 @@ class WoWSim:
 
         def addon_info(idx: Any) -> Tuple[Any, ...]:
             if isinstance(idx, str):
+                name = idx
                 spec = self.all_specs.get(idx)
             else:
                 i = int(idx) - 1
-                spec = self.all_specs[all_names[i]] if 0 <= i < len(all_names) else None
-            if not spec:
-                return (None, None, None, False, "MISSING", "INSECURE", False)
-            return (spec.name, spec.title or spec.name, "", True, spec.load_on_demand, "INSECURE", False)
+                name = all_names[i] if 0 <= i < len(all_names) else None
+                spec = self.all_specs.get(name) if name else None
+            if spec is not None:
+                return (spec.name, spec.title or spec.name, "", True, spec.load_on_demand, "INSECURE", False)
+            if name and self.link.is_slot_addon(name):
+                return (name, name, "", True, True, "INSECURE", False)
+            return (None, None, None, False, "MISSING", "INSECURE", False)
 
         def addon_is_lod(name: str) -> bool:
+            if self.link.is_slot_addon(name):
+                return True
             spec = self.all_specs.get(name)
             return bool(spec and spec.load_on_demand)
 
@@ -1182,17 +1265,19 @@ class WoWSim:
         g.UIParent._pw = self.screen_w
         g.UIParent._ph = self.screen_h
 
-        # Run base WoW client environment passing SIM_PY callbacks
+        # Run base WoW client environment passing SIM_PY callbacks as a real Lua table (no raw Python dict indexing)
+        api = self._py_api()
+        self._py_api_ref = api
         setup = self.lua.eval(f"function(...) {_SIM_BASE_LUA} end")
-        setup(self._py_api())
+        setup(self.lua.table_from(api))
 
-        # Attach lazy UIBridge early when UI rendering is requested from frame 0
-        if self._ui_enabled:
-            self._attach_ui_bridge()
-
-        # Install stateful WorldState & SecurityEnforcer hooks before any addon runs
+        # Install WorldState, LinkBridge & optional UIBridge BEFORE SecurityEnforcer's Blizzard-root snapshot
         if self.world is not None:
             self.world.bind(self)
+        if self.link is not None:
+            self.link.bind(self)
+        if self._ui_enabled:
+            self._attach_ui_bridge()
         if self.security is not None:
             self.security.bind(self)
 
@@ -1305,7 +1390,9 @@ class WoWSim:
                     xpcall(function() TICK(dt, shown) end, eh)
                 end
             """, name="@sim_tick.lua")
-        for _ in range(n):
+        for i in range(n):
+            if i == 1 and self._bridge is not None and g.UI_DIRTY:
+                self._bridge.ensure_layout()
             g._SIM_TICK(dt, shown_only)
         if self._bridge is not None:
             self._bridge.ensure_layout()
@@ -1606,7 +1693,18 @@ class WoWSim:
         self.lua.globals().SIM_MOUSE_MODE = self.mouse_mode
         if self._input is not None:
             self.lua.globals()._UI_MOUSE = self.mouse_mode
+        self.fire_event("INPUT_INTERFACE_STYLE_CHANGED")
         self.fire_event("INPUT_METHOD_CHANGED")
+        self.lua.execute(r"""
+            if WC and WC.Send then pcall(WC.Send, "INPUT_MODE_CHANGED", WC.Mouse()) end
+            local w = WC and WC.Companion and WC.Companion.window and WC.Companion.window()
+            if w and w:IsShown() then
+                if WC.Window and WC.Window.LayoutRoom then pcall(WC.Window.LayoutRoom, w) end
+                if WC.Window and WC.Window.RefreshTabs then pcall(WC.Window.RefreshTabs, w) end
+                TRIGGER(w, "OnSizeChanged", w:GetWidth(), w:GetHeight())
+            end
+        """, name="@sim_input_mode.lua")
+        self.tick(1.0 / 60.0, frames=2)
 
     # ---- Lazy 1:1 UI Bridge, Compositor & Hardware-Event Input Integration ----
     @property
@@ -1626,16 +1724,28 @@ class WoWSim:
     def open_companion(self, tab: Optional[str] = None) -> Any:
         """Open WowCompanionLog via Blizzard ShowUIPanel and optionally switch to a tab."""
         self.lua.execute(r"""
-            if not WowCompanionLog and WC and WC.Window and WC.Window.Show then
+            local w = WC and WC.Companion and WC.Companion.window and WC.Companion.window()
+            if not w and WC and WC.Window and WC.Window.Show then
                 WC.Window.Show()
+                w = WowCompanionLog
             end
-            if WowCompanionLog then
-                ShowUIPanel(WowCompanionLog)
+            if w then
+                w:ClearAllPoints()
+                w:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+                ShowUIPanel(w)
+                TRIGGER(w, "OnSizeChanged", w:GetWidth(), w:GetHeight())
             end
         """, name="@sim_open_companion.lua")
         if tab:
             self.lua.eval("function(t) if WC and WC.Companion and WC.Companion.ShowTab then WC.Companion.ShowTab(t) end end")(tab)
-        self.tick(1.0 / 60.0, frames=3)
+        self.tick(1.0 / 60.0, frames=4)
+        if self._bridge is not None:
+            self._bridge.ensure_layout()
+            self.lua.execute(r"""
+                local w = WC and WC.Companion and WC.Companion.window and WC.Companion.window()
+                if w and w:IsShown() then TRIGGER(w, "OnSizeChanged", w:GetWidth(), w:GetHeight()) end
+            """, name="@sim_open_resize.lua")
+            self.tick(1.0 / 60.0, frames=2)
         return self.window_frame()
 
     def _attach_ui_bridge(self) -> None:
@@ -1651,6 +1761,8 @@ class WoWSim:
             ui_scale=self.ui_scale,
             pixel_ratio=pr,
         )
+        self._bridge.install_wow_asset_apis()
+        self._bridge.bind_real_map_art()
         self._compositor = Compositor(self._bridge)
         self._input = InputController(self)
 

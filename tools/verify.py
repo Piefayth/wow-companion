@@ -41,6 +41,7 @@ BUDGETS = {
     "test_profession_spells": 20,
     "test_offline_ui": 110,
     "test_wowsim": 20,
+    "test_wowsim_e2e": 30,
 }
 
 
@@ -73,7 +74,7 @@ BASE = {
     "agent": suites("""
         agent_panel agent_usage bar_step combat_window conversation_mouse_focus dynamic_tabs export impact
         jobs link_receipts preview preview_lock preview_session providers sandbox saveguard startup_clock
-        stream_channel transcript_live triage usage_hover window_frames wowsim
+        stream_channel transcript_live triage usage_hover window_frames wowsim wowsim_e2e
     """),
     "nav": suites("""
         approach arrow arrow_display arrow_incidents crown fieldlap nav/itineraries nav/terrain
@@ -182,6 +183,8 @@ def areas_for(path):
     if root == "tools":
         if folder == "nav":
             return {N, C}
+        if folder == "wowsim":
+            return {A, P}
         if Path(tail).name.startswith("test_") and tail.endswith(".py"):
             return {a for a in BASE if tail in BASE[a] | EXTRA[a]} or ALL
         if folder == "data" or tail in {"harvest.py", "combatlog.py"} or (

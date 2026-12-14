@@ -221,7 +221,7 @@ fn reply(line: &str, dev: bool) -> Option<Value> {
                 None => return Some(error(id, -32602, "Missing protocolVersion")),
             };
             let instructions = if dev {
-                "Developer engineering tools for this checkout (dev_impact, dev_triage, dev_verify, dev_preview, dev_load, dev_taint_audit, dev_harvest_archive)."
+                "Developer engineering tools for this checkout (dev_impact, dev_triage, dev_verify, dev_preview, dev_load, dev_taint_audit, dev_harvest_archive, dev_sim)."
             } else {
                 "panel_draft updates any conversation's live in-game panel anytime (optional conversation key/name, even when idle; replace:true switches layout; clear:true closes). Sections: facts (rows: count|percent|money|date|change|none|thing), plan (steps with label/note), list (entries), actions (buttons), map, chart, live, compare, page. chat_draft streams Markdown for the active turn only."
             };
@@ -336,6 +336,6 @@ fn player_and_dev_servers_are_isolated() {
 {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"panel_draft","arguments":{"clear":true}}}"#.as_slice(), &mut dev_out, true).unwrap();
     let dev: Vec<Value> = dev_out.as_slice().lines().map(|l| serde_json::from_str(&l.unwrap()).unwrap()).collect();
     assert_eq!(dev[0]["result"]["serverInfo"]["name"], DEV_SERVER);
-    assert_eq!(dev[1]["result"]["tools"].as_array().unwrap().len(), 7);
+    assert_eq!(dev[1]["result"]["tools"].as_array().unwrap().len(), 8);
     assert_eq!(dev[2]["error"]["code"], -32602);
 }

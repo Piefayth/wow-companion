@@ -29,6 +29,9 @@ BLIZZARD_TAINT_ROOTS: Tuple[str, ...] = (
     "C_Calendar",
     "C_QuestLine",
     "C_TaxiMap",
+    "C_PlayerInteractionManager",
+    "C_SuperTrack",
+    "C_Navigation",
     "PixelUtil",
 )
 
@@ -249,10 +252,11 @@ function issecurevariable(a, b)
 		or key == "scale" or (type(key) == "string" and key:sub(1, 1) == "_")) then
 		return true, nil
 	end
-	-- Ignore GameTooltip runtime display fields populated legitimately by Blizzard's own Tooltip API methods
+	-- Ignore GameTooltip runtime display/layout fields populated legitimately by Blizzard's C++ layout & Tooltip APIs
 	if tbl == GameTooltip and (key == "lines" or key == "owner" or key == "ownerAnchor" or key == "ownerX"
 		or key == "ownerY" or key == "link" or key == "itemID" or key == "bag" or key == "slot"
 		or key == "unit" or key == "shown" or key == "points" or key == "children"
+		or key == "w" or key == "h" or key == "left" or key == "top"
 		or (type(key) == "string" and key:sub(1, 1) == "_")) then
 		return true, nil
 	end
@@ -305,9 +309,11 @@ class SecurityEnforcer:
     def bind(self, sim: Any) -> None:
         self._sim = sim
         self.hw_violations = []
+        cb = self.py_callbacks()
+        self._cb_ref = cb
         roots_tbl = sim.lua.table_from(list(BLIZZARD_TAINT_ROOTS))
         setup = sim.lua.eval(f"function(...) {_SECURITY_LUA} end")
-        setup(self.py_callbacks(), roots_tbl)
+        setup(sim.lua.table_from(cb), roots_tbl)
         # Snapshot Blizzard roots right before any addon Lua runs
         sim.lua.globals()._SIM_SNAPSHOT_BLIZZARD_ROOTS()
 
