@@ -27,6 +27,16 @@ from wowsim.boot import (  # noqa: E402
     discover_companion_addons,
     resolve_load_order,
 )
+from wowsim.world import (  # noqa: E402
+    AuctionListing,
+    ItemDef,
+    MailEntry,
+    MailItem,
+    MerchantEntry,
+    QuestEntry,
+    QuestObjective,
+    WorldState,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_ADDON_ROOT = REPO_ROOT / "addon"
@@ -520,6 +530,9 @@ SmartNavigation.Pointer = SmartNavigation.Pointer or CreateFrame("Frame", nil, S
 SmartNavigation.Pointer.Icon = SmartNavigation.Pointer.Icon or CreateFrame("Frame", nil, SmartNavigation.Pointer)
 SmartNavigation.Pointer.Icon.Cursor = SmartNavigation.Pointer.Icon.Cursor or SmartNavigation.Pointer.Icon:CreateTexture(nil, "OVERLAY")
 function SmartNavigation:UpdateParent(parent) end
+function SmartNavigation:SetTargetButtonForFrame(frame, btn) self._targets = self._targets or {} self._targets[frame] = btn end
+function SmartNavigation:ClearTargetButtonForFrame(frame) if self._targets then self._targets[frame] = nil end end
+function SmartNavigation:SelectButton(btn) self.currentButton = btn end
 function SmartNavigation_MarkFrameFocusable(frame) if frame then frame._focusable = true end end
 function SmartNavigation_MarkFrameIgnored(frame) if frame then frame._ignored = true end end
 function SmartNavigation_SetFrameFocusable(frame, on) if frame then frame._focusable = not not on end end
@@ -578,6 +591,20 @@ function ButtonFrameTemplate_HidePortrait(frame)
 	if frame.PortraitContainer then frame.PortraitContainer:Hide() end
 end
 function CloseSpecialWindows() end
+function ShowUIPanel(f)
+	if not f then return end
+	f:Show()
+	if GamepadMode and GamepadMode.FrameControlsManager and not SIM_MOUSE_MODE then
+		GamepadMode.FrameControlsManager:SetFocus(f)
+	end
+end
+function HideUIPanel(f)
+	if not f then return end
+	f:Hide()
+	if GamepadMode and GamepadMode.FrameControlsManager and GamepadMode.FrameControlsManager.focusedFrame == f then
+		GamepadMode.FrameControlsManager:ClearFocus()
+	end
+end
 UIPanelWindows, UISpecialFrames, StaticPopupDialogs = {}, {}, {}
 SlashCmdList, hash_SlashCmdList = {}, {}
 DropdownButtonMixin = { Event = { OnUpdate = "OnUpdate" } }
@@ -1026,6 +1053,8 @@ class WoWSim:
         screen_h: int = 800,
         ui_scale: float = 1.0,
         hidpi: bool = False,
+        enable_ui: bool = False,
+        world: Optional[WorldState] = None,
     ) -> None:
         self.addon_root = Path(addon_root)
         self.character = character
@@ -1035,6 +1064,8 @@ class WoWSim:
         self.screen_h = screen_h
         self.ui_scale = ui_scale
         self.hidpi = hidpi
+        self._ui_enabled = bool(enable_ui)
+        self.in_hardware_event: bool = False
 
         self.all_specs: Dict[str, AddonSpec] = discover_all_addons(self.addon_root)
         if addons is None:
@@ -1056,8 +1087,8 @@ class WoWSim:
         self.last_boot: Optional[BootReport] = None
         self.reload_count: int = 0
 
-        # Extension hooks (wired in M2/M3/M4 cleanly without circular imports)
-        self.world: Any = None
+        # Authoritative game world + optional security sentinel & lazy UI renderer
+        self.world: WorldState = world if world is not None else WorldState(player_name=character, realm=realm)
         self.security: Any = None
         self._bridge: Any = None
         self._compositor: Any = None
@@ -1152,6 +1183,10 @@ class WoWSim:
         # Run base WoW client environment passing SIM_PY callbacks
         setup = self.lua.eval(f"function(...) {_SIM_BASE_LUA} end")
         setup(self._py_api())
+
+        # Attach lazy UIBridge early when UI rendering is requested from frame 0
+        if self._ui_enabled:
+            self._attach_ui_bridge()
 
         # Install stateful WorldState & SecurityEnforcer hooks before any addon runs
         if self.world is not None:
@@ -1257,8 +1292,9 @@ class WoWSim:
             """, name="@sim_fire.lua")
         g._SIM_FIRE(event, *args)
 
-    def tick(self, dt: float = 1.0 / 60.0, frames: int = 1, shown_only: bool = True) -> None:
+    def tick(self, dt: float = 1.0 / 60.0, frames: int = 1, shown_only: bool = True, steps: Optional[int] = None) -> None:
         """Advance client clock, OnUpdate scripts, and due C_Timers in deterministic steps."""
+        n = steps if steps is not None else frames
         g = self.lua.globals()
         if g._SIM_TICK is None:
             self.lua.execute(r"""
@@ -1267,8 +1303,10 @@ class WoWSim:
                     xpcall(function() TICK(dt, shown) end, eh)
                 end
             """, name="@sim_tick.lua")
-        for _ in range(frames):
+        for _ in range(n):
             g._SIM_TICK(dt, shown_only)
+        if self._bridge is not None:
+            self._bridge.ensure_layout()
 
     def boot(self, is_reload: bool = False, initial_frames: int = 3) -> BootReport:
         """Boot all configured addons in exact .toc order and pump initial frames."""
@@ -1391,3 +1429,273 @@ class WoWSim:
 
     def clear_errors(self) -> None:
         self.lua.execute("SIM_LUA_ERRORS = {} SIM_PROBLEMS = {}")
+
+    # ---- Stateful Game World Mutators (fire real WoW events) ----
+    def register_item(
+        self,
+        item_id: int,
+        name: str,
+        quality: int = 1,
+        ilvl: int = 50,
+        vendor_price: int = 100,
+        icon: int = 134400,
+        cached: bool = True,
+        **kw: Any,
+    ) -> ItemDef:
+        idef = ItemDef(item_id=item_id, name=name, quality=quality, ilvl=ilvl, vendor_price=vendor_price, icon=icon, cached=cached, **kw)
+        self.world.register_item(idef)
+        return idef
+
+    def deliver_item_info(self, item_id: Optional[int] = None) -> List[int]:
+        return self.world.deliver_item_info(item_id)
+
+    def move_to(
+        self,
+        map_id: int,
+        x: float,
+        y: float,
+        facing: Optional[float] = None,
+        zone: Optional[str] = None,
+        subzone: Optional[str] = None,
+    ) -> None:
+        self.world.move_to(map_id, x, y, facing=facing, zone=zone, subzone=subzone)
+
+    def set_money(self, copper: int) -> None:
+        self.world.set_money(copper)
+
+    def add_bag_item(self, item_id: int, count: int = 1, bag: int = 0, slot: Optional[int] = None) -> Tuple[int, int]:
+        return self.world.add_bag_item(item_id, count=count, bag=bag, slot=slot)
+
+    def remove_bag_item(self, bag: int, slot: int, count: Optional[int] = None) -> None:
+        self.world.remove_bag_item(bag, slot, count=count)
+
+    def equip_item(self, slot_id: int, item_id: Optional[int]) -> None:
+        self.world.equip_item(slot_id, item_id)
+
+    def open_ah(self) -> None:
+        self.world.ah_open = True
+        g = self.lua.globals()
+        if g.AuctionFrame is not None:
+            g.AuctionFrame.Show(g.AuctionFrame)
+        self.fire_event("AUCTION_HOUSE_SHOW")
+
+    def close_ah(self) -> None:
+        self.world.ah_open = False
+        g = self.lua.globals()
+        if g.AuctionFrame is not None:
+            g.AuctionFrame.Hide(g.AuctionFrame)
+        self.fire_event("AUCTION_HOUSE_CLOSED")
+
+    def seed_ah_listings(self, listings: Sequence[AuctionListing]) -> None:
+        self.world.ah_listings = list(listings)
+        if self.world.ah_open:
+            self.fire_event("AUCTION_ITEM_LIST_UPDATE")
+
+    def open_mailbox(self) -> None:
+        self.world.mail_open = True
+        g = self.lua.globals()
+        if g.MailFrame is not None:
+            g.MailFrame.Show(g.MailFrame)
+        self.fire_event("MAIL_SHOW")
+        self.fire_event("MAIL_INBOX_UPDATE")
+
+    def close_mailbox(self) -> None:
+        self.world.mail_open = False
+        g = self.lua.globals()
+        if g.MailFrame is not None:
+            g.MailFrame.Hide(g.MailFrame)
+        self.fire_event("MAIL_CLOSED")
+
+    def receive_mail(
+        self,
+        sender: str,
+        subject: str,
+        money: int = 0,
+        items: Optional[List[Tuple[int, int]]] = None,
+        body: str = "",
+    ) -> MailEntry:
+        mail_items = [MailItem(iid, cnt) for iid, cnt in (items or [])]
+        return self.world.add_mail(sender=sender, subject=subject, money=money, items=mail_items, body=body)
+
+    def open_vendor(
+        self,
+        items: Sequence[MerchantEntry] = (),
+        can_repair: bool = True,
+        repair_cost: int = 0,
+    ) -> None:
+        self.world.merchant_open = True
+        self.world.merchant_items = list(items)
+        self.world.merchant_can_repair = can_repair
+        self.world.merchant_repair_cost = repair_cost
+        g = self.lua.globals()
+        if g.MerchantFrame is not None:
+            g.MerchantFrame.Show(g.MerchantFrame)
+        self.fire_event("MERCHANT_SHOW")
+        self.fire_event("MERCHANT_UPDATE")
+
+    def close_vendor(self) -> None:
+        self.world.merchant_open = False
+        g = self.lua.globals()
+        if g.MerchantFrame is not None:
+            g.MerchantFrame.Hide(g.MerchantFrame)
+        self.fire_event("MERCHANT_CLOSED")
+
+    def accept_quest(
+        self,
+        quest_id: int,
+        title: str,
+        objectives: Sequence[Tuple[str, int]] = (),
+        level: int = 60,
+    ) -> QuestEntry:
+        entry = QuestEntry(
+            quest_id=int(quest_id),
+            title=title,
+            level=level,
+            objectives=[QuestObjective(text=t, required=int(r)) for t, r in objectives],
+        )
+        self.world.quests[entry.quest_id] = entry
+        self.fire_event("QUEST_ACCEPTED", entry.quest_id)
+        self.fire_event("QUEST_LOG_UPDATE")
+        return entry
+
+    def update_quest_objective(self, quest_id: int, index: int, fulfilled: int) -> None:
+        q = self.world.quests.get(int(quest_id))
+        if q is None or not (0 <= index < len(q.objectives)):
+            return
+        q.objectives[index].fulfilled = int(fulfilled)
+        self.fire_event("QUEST_LOG_UPDATE")
+
+    def complete_quest(self, quest_id: int) -> None:
+        qid = int(quest_id)
+        self.world.quests.pop(qid, None)
+        self.world.completed_quests.add(qid)
+        self.fire_event("QUEST_TURNED_IN", qid, 0, 0)
+        self.fire_event("QUEST_LOG_UPDATE")
+
+    def enter_combat(self) -> None:
+        self.world.in_combat = True
+        self.lua.globals().LOCKDOWN = True
+        if self.security is not None:
+            self.security.evaluate_state_drivers()
+        self.fire_event("PLAYER_REGEN_DISABLED")
+
+    def leave_combat(self) -> None:
+        self.world.in_combat = False
+        self.lua.globals().LOCKDOWN = False
+        if self.security is not None:
+            self.security.evaluate_state_drivers()
+        self.fire_event("PLAYER_REGEN_ENABLED")
+
+    def die(self) -> None:
+        self.world.is_dead = True
+        self.world.health = 0
+        self.fire_event("PLAYER_DEAD")
+
+    def resurrect(self) -> None:
+        self.world.is_dead = False
+        self.world.is_ghost = False
+        self.world.health = self.world.health_max
+        self.fire_event("PLAYER_ALIVE")
+        self.fire_event("PLAYER_UNGHOST")
+
+    def set_input_mode(self, mode: str) -> None:
+        m = mode.strip().lower()
+        self.mouse_mode = (m == "mouse")
+        self.lua.globals().SIM_MOUSE_MODE = self.mouse_mode
+        if self._input is not None:
+            self.lua.globals()._UI_MOUSE = self.mouse_mode
+        self.fire_event("INPUT_METHOD_CHANGED")
+
+    # ---- Lazy 1:1 UI Bridge, Compositor & Hardware-Event Input Integration ----
+    @property
+    def mode(self) -> str:
+        return "mouse" if self.mouse_mode else "controller"
+
+    @property
+    def bridge(self) -> Any:
+        if self._bridge is None:
+            self.enable_ui()
+        return self._bridge
+
+    def window_frame(self) -> Any:
+        g = self.lua.globals()
+        return g.WowCompanionLog
+
+    def open_companion(self, tab: Optional[str] = None) -> Any:
+        """Open WowCompanionLog via Blizzard ShowUIPanel and optionally switch to a tab."""
+        self.lua.execute(r"""
+            if not WowCompanionLog and WC and WC.Window and WC.Window.Show then
+                WC.Window.Show()
+            end
+            if WowCompanionLog then
+                ShowUIPanel(WowCompanionLog)
+            end
+        """, name="@sim_open_companion.lua")
+        if tab:
+            self.lua.eval("function(t) if WC and WC.Companion and WC.Companion.ShowTab then WC.Companion.ShowTab(t) end end")(tab)
+        self.tick(1.0 / 60.0, frames=3)
+        return self.window_frame()
+
+    def _attach_ui_bridge(self) -> None:
+        from ui_render.bridge import UIBridge
+        from ui_render.compositor import Compositor
+        from ui_render.input import InputController
+
+        pr = (self.screen_h / 768.0) if self.hidpi else 1.0
+        self._bridge = UIBridge(
+            self.lua,
+            screen_w=self.screen_w,
+            screen_h=self.screen_h,
+            ui_scale=self.ui_scale,
+            pixel_ratio=pr,
+        )
+        self._compositor = Compositor(self._bridge)
+        self._input = InputController(self)
+
+    def enable_ui(self) -> Any:
+        """Lazily attach tools/ui_render/ (UIBridge, Compositor, InputController) onto this VM."""
+        self._ui_enabled = True
+        if self.lua is not None and self._bridge is None:
+            self._attach_ui_bridge()
+        return self._bridge
+
+    def screenshot(self, path: Optional[Path | str] = None, crop_window: bool = False, pad: int = 16) -> Any:
+        """Render a crisp 1:1 PNG via tools/ui_render/ Compositor (lazily initializes UIBridge)."""
+        self.enable_ui()
+        self._bridge.ensure_layout()
+        win = self.window_frame() if crop_window else None
+        img = self._compositor.render(crop_to_frame=win, crop_pad=pad)
+        if path is not None:
+            p = Path(path)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            img.save(p)
+        return img
+
+    def audit_layout(self) -> Dict[str, Any]:
+        self.enable_ui()
+        return self._bridge.audit()
+
+    def hardware_event(self, fn: Any, *args: Any, **kw: Any) -> Any:
+        """Run a callable inside a simulated WoW hardware event (click/key/pad)."""
+        prev = self.in_hardware_event
+        self.in_hardware_event = True
+        if self.lua is not None:
+            self.lua.globals().SIM_IN_HARDWARE_EVENT = True
+        try:
+            return fn(*args, **kw)
+        finally:
+            self.in_hardware_event = prev
+            if self.lua is not None:
+                self.lua.globals().SIM_IN_HARDWARE_EVENT = prev
+
+    def click(self, x: float, y: float, button: str = "LeftButton") -> Any:
+        self.enable_ui()
+        return self.hardware_event(self._input.click, x, y, button=button)
+
+    def press_pad(self, button: str) -> Any:
+        self.enable_ui()
+        return self.hardware_event(self._input.pad_press, button)
+
+    def press_key(self, key: str) -> Any:
+        self.enable_ui()
+        return self.hardware_event(self._input.key_press, key)

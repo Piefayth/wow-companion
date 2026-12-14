@@ -8,11 +8,29 @@ from wowsim.boot import (
     resolve_load_order,
 )
 from wowsim.client import WoWSim
+from wowsim.world import (
+    AuctionListing,
+    ItemDef,
+    MailEntry,
+    MailItem,
+    MerchantEntry,
+    QuestEntry,
+    QuestObjective,
+    WorldState,
+)
 
 __all__ = [
     "AddonSpec",
+    "AuctionListing",
+    "ItemDef",
     "LUA51_CONST_LIMIT",
+    "MailEntry",
+    "MailItem",
+    "MerchantEntry",
+    "QuestEntry",
+    "QuestObjective",
     "WoWSim",
+    "WorldState",
     "count_lua51_constants",
     "discover_companion_addons",
     "parse_toc",
