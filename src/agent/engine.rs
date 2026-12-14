@@ -983,7 +983,9 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
                         first["thread"]["baseInstructions"].as_str().unwrap().len()
                             + first["turn"]["input"][0]["text"].as_str().unwrap().len(),
                         first["turn"]["outputSchema"].clone(),
-                        first["thread"]["config"]["mcp_servers"].get(crate::mcp::DEV_SERVER).is_some(),
+                        first["thread"]["config"]["mcp_servers"]
+                            .get(crate::mcp::DEV_SERVER)
+                            .is_some_and(|s| s.get("enabled") != Some(&Value::Bool(false))),
                     ),
                     "agy" => {
                         let agent_md = fs::read_to_string(folder.join(".agents/agents/wow-companion.md")).unwrap();

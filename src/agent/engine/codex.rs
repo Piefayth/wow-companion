@@ -36,9 +36,13 @@ impl Engine for Codex {
             base.push_str(&warning);
         }
         let round = turn.round(turn.model.unwrap_or("codex"));
+        let mut servers = turn.servers(&round);
+        if !turn.dev {
+            servers[crate::mcp::DEV_SERVER] = json!({"enabled": false});
+        }
         let mut thread = json!({
             "approvalPolicy":"never", "sandbox":"danger-full-access",
-            "baseInstructions":base, "config":{"project_doc_max_bytes":0,"mcp_servers":turn.servers(&round)},
+            "baseInstructions":base, "config":{"project_doc_max_bytes":0,"mcp_servers":servers},
             "cwd":wow_companion_settings::home(), "model":turn.model
         });
         if let Some(id) = &turn.state.thread {
