@@ -614,15 +614,6 @@ fn set_conversation(file: &mut Settings, key: &str, value: &str) -> Result<(), S
 /// Save conversation settings immediately. Voice changes are acknowledged by the voice loop.
 pub(crate) fn set(key: &str, value: &str) -> Option<Msg> {
     let value = value.trim();
-    if key == "voice" {
-        let fields: Vec<_> = value.split_whitespace().collect();
-        if let [job, press, wire] = fields.as_slice()
-            && let (Ok(job), Ok(press), Some(slot)) = (job.parse(), press.parse(), Slot::conversation(wire))
-        {
-            crate::jobs::confirm(job, press, slot.key());
-        }
-        return None;
-    }
     if key.starts_with("tab_") || key.starts_with("name_") || key.starts_with("dev_load_") || key.starts_with("agent_") {
         let saved = Roster::update(|file| set_conversation(file, key, value).map_err(std::io::Error::other));
         return Some(match saved {

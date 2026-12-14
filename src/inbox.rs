@@ -225,7 +225,7 @@ struct Recovery {
     backup: Option<ledger::disk::Snapshot>,
 }
 
-fn prepare(local: &Path, addons: &Path, session: &Session) -> io::Result<Recovery> {
+fn prepare(local: &Path, addons: &Path, session: &Session, agents: bool) -> io::Result<Recovery> {
     if !addons.join(MAILBOX).is_dir() {
         return Err(io::Error::other(format!("missing {MAILBOX} addon")));
     }
@@ -250,12 +250,15 @@ fn prepare(local: &Path, addons: &Path, session: &Session) -> io::Result<Recover
             (Some(old), record.backup)
         }
     };
-    let ledger = ledger::prepare(local.join("ledger.json"), addons, session)?;
+    let ledger = ledger::prepare(local.join("ledger.json"), addons, session, agents)?;
     Ok(Recovery { ledger, old, backup })
 }
 
 pub(crate) fn preflight(local: &Path, addons: &Path) -> io::Result<()> {
-    prepare(local, addons, &Session::now(addons)?).map(drop)
+    let agents = wow_companion_settings::Settings::read()
+        .ok()
+        .is_none_or(|s| s.get("agent") != Some(wow_companion_settings::AGENT_OFF));
+    prepare(local, addons, &Session::now(addons)?, agents).map(drop)
 }
 
 /// Re-read under exclusive ownership. Both original files must be recoverable
@@ -265,7 +268,7 @@ pub(crate) fn recover(addons: &Path, agents: bool, runs: &[(u64, String, u32)], 
 {
     let cursor = WRITING.lock().unwrap_or_else(|p| p.into_inner());
     let session = Session::now(addons)?;
-    let Recovery { ledger, old, backup } = prepare(&wow_companion_settings::made_dir()?, addons, &session)?;
+    let Recovery { ledger, old, backup } = prepare(&wow_companion_settings::made_dir()?, addons, &session, agents)?;
     for snapshot in [ledger.backup.as_ref(), backup.as_ref()].into_iter().flatten() { snapshot.save()?; }
     let empty = Default::default();
     let issued = old.as_ref().map_or(&empty, |w| &w.actions);
@@ -471,7 +474,7 @@ mod tests {
         start().unwrap();
         let initial = fs::read(&ledger).unwrap();
         assert!(ledger::dictate(123).unwrap());
-        let job = crate::jobs::released(voice::Slot::MAIN, 1, std::time::Instant::now());
+        let (job, _) = crate::jobs::released(voice::Slot::MAIN, std::time::Instant::now());
         crate::jobs::words(job, "", "hello");
         assert_eq!(ledger::cancel("", job).unwrap().len(), 1);
         assert!(crate::jobs::heard(job, "").is_none());

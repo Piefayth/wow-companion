@@ -56,8 +56,14 @@ impl Engine {
         let (process, input, output) = platform::piped(&command, 8 << 30, 8 << 30)?;
         let (feed, queue) = mpsc::sync_channel(FEED_QUEUE);
         let (loaded, ready) = mpsc::channel();
+        // Drain merged stdout/stderr continuously on its own thread so native C++/GPU
+        // logs >4 KiB never deadlock while `pump` writes audio into stdin.
+        let (replies_tx, replies_rx) = mpsc::channel();
+        std::thread::Builder::new().name("speech stdout".into()).spawn(move || {
+            drain_replies(output, replies_tx);
+        })?;
         std::thread::Builder::new().name("speech pipe".into()).spawn(move || {
-            if let Err(err) = pump(input, output, loaded, queue) { eprintln!("speech worker: {err}"); }
+            if let Err(err) = pump(input, replies_rx, loaded, queue) { eprintln!("speech worker: {err}"); }
         })?;
         let engine = Engine { _process: process, feed, streaming: speech == "streaming" };
         Ok(Loading { engine, ready, deadline: Instant::now() + DEADLINE })
@@ -93,19 +99,41 @@ impl Engine {
     }
 }
 
-// Native diagnostics also use the output pipe. Only framed JSON is a reply.
-fn reply(output: &mut impl BufRead) -> io::Result<String> {
-    for line in output.lines() {
-        if let Some(json) = line?.strip_prefix("WC-SPEECH ") {
-            return serde_json::from_str::<Result<String, String>>(json).map_err(io::Error::other)?.map_err(io::Error::other);
+// Native diagnostics also use the output pipe (and may contain Windows ANSI
+// non-UTF-8 bytes). Read raw lines lossily and forward only framed JSON replies.
+fn drain_replies(output: impl Read, tx: Sender<io::Result<String>>) {
+    let mut reader = BufReader::new(output);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf) {
+            Ok(0) => break,
+            Ok(_) => {
+                let line = String::from_utf8_lossy(&buf);
+                let trimmed = line.trim_end_matches(['\r', '\n']);
+                if let Some(json) = trimmed.strip_prefix("WC-SPEECH ") {
+                    let parsed = serde_json::from_str::<Result<String, String>>(json)
+                        .map_err(io::Error::other)
+                        .and_then(|res| res.map_err(io::Error::other));
+                    if tx.send(parsed).is_err() {
+                        break;
+                    }
+                }
+            }
+            Err(err) => {
+                let _ = tx.send(Err(err));
+                break;
+            }
         }
     }
-    Err(io::Error::other("speech process exited"))
 }
 
-fn pump(mut input: impl Write, output: impl Read, loaded: Reply, queue: Receiver<Feed>) -> io::Result<()> {
-    let mut output = BufReader::new(output);
-    let ready = reply(&mut output);
+fn next_reply(replies: &Receiver<io::Result<String>>) -> io::Result<String> {
+    replies.recv().unwrap_or_else(|_| Err(io::Error::other("speech process exited")))
+}
+
+fn pump(mut input: impl Write, replies: Receiver<io::Result<String>>, loaded: Reply, queue: Receiver<Feed>) -> io::Result<()> {
+    let ready = next_reply(&replies);
     let ok = ready.is_ok();
     if loaded.send(ready).is_err() || !ok { return Ok(()) }
     for item in queue {
@@ -115,7 +143,7 @@ fn pump(mut input: impl Write, output: impl Read, loaded: Reply, queue: Receiver
             Feed::Cancel => (b'C', vec![]),
             Feed::Finish(done) => {
                 input.write_all(b"F")?;
-                let answer = reply(&mut output);
+                let answer = next_reply(&replies);
                 let failed = answer.is_err();
                 let _ = done.send(answer);
                 if failed { break }
@@ -205,8 +233,10 @@ mod tests {
             replies.push(reply);
         }
         assert!(send.try_send(Feed::Cancel).is_err());
-        let output = b"native log\nWC-SPEECH {\"Ok\":\"\"}\nWC-SPEECH {\"Ok\":\"one\"}\n";
-        pump(io::sink(), output.as_slice(), loaded, queue).unwrap();
+        let output = b"native log \xff\xfe non-utf8\nWC-SPEECH {\"Ok\":\"\"}\nWC-SPEECH {\"Ok\":\"one\"}\n";
+        let (tx, rx) = mpsc::channel();
+        drain_replies(output.as_slice(), tx);
+        pump(io::sink(), rx, loaded, queue).unwrap();
         assert!(ready.try_recv().unwrap().is_ok());
         assert_eq!(replies[0].try_recv().unwrap().unwrap(), "one");
         assert!(replies[1].try_recv().unwrap().is_err());

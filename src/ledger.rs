@@ -630,7 +630,7 @@ pub(crate) struct Recovery {
     pub backup: Option<disk::Snapshot>,
 }
 
-pub(crate) fn prepare(path: PathBuf, addons: &Path, session: &crate::session::Session) -> io::Result<Recovery> {
+pub(crate) fn prepare(path: PathBuf, addons: &Path, session: &crate::session::Session, agents: bool) -> io::Result<Recovery> {
     let (mut book, backup) = match disk::read::<Book>(&path, Some((addons, session)))? {
         Some(record) => {
             validate(&path, &record.body)?;
@@ -639,7 +639,7 @@ pub(crate) fn prepare(path: PathBuf, addons: &Path, session: &crate::session::Se
         None => (Book::default(), None),
     };
     book.bind(session.account.as_ref())?;
-    if let Some(owner) = &session.account && let Some(path) = owner.account.save(AGENT)? {
+    if agents && let Some(owner) = &session.account && let Some(path) = owner.account.save(AGENT)? {
         let held = held_in(&savedvars::read(&path)?, &owner.id).map_err(|err| io::Error::other(format!("{}: {err}", path.display())))?;
         if let Some(lines) = &held.lines {
             book.continue_above(lines);
@@ -657,7 +657,7 @@ pub(crate) fn open(session: &crate::session::Session, agents: bool, runs: &[(u64
     fs::create_dir_all(&saves)?;
     fs::write(saves.join("WowCompanion_Link.lua"), format!(r#"WowCompanionLinkDB = {{["mailOwner"]="Player-Test",["loads"]={}}}"#, session.loads))?;
     let verified = crate::session::Session::now(&addons)?;
-    prepare(local.join("ledger.json"), &addons, &verified)?.open(agents, runs, issued, outlet)
+    prepare(local.join("ledger.json"), &addons, &verified, agents)?.open(agents, runs, issued, outlet)
 }
 
 impl Recovery {
@@ -1101,7 +1101,7 @@ mod tests {
         let guard = LEDGER.lock().unwrap_or_else(|p| p.into_inner());
         let (send, receive) = std::sync::mpsc::channel();
         let pad = std::thread::spawn(move || {
-            let id = jobs::released(Slot::conversation("c235").unwrap(), jobs::next_id(), std::time::Instant::now());
+            let (id, _) = jobs::released(Slot::conversation("c235").unwrap(), std::time::Instant::now());
             assert_eq!(jobs::words(id, "c235", "hello"), Some((id, true)));
             assert_eq!(jobs::release(id, "c235").as_deref(), Some("hello"));
             send.send(()).unwrap();

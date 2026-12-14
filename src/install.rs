@@ -268,20 +268,35 @@ fn write_changed(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 fn remove_stale(files: &Files, name: &str, installed: &Path) -> io::Result<()> {
-    fn walk(files: &Files, prefix: &str, dir: &Path, keep: &[&str]) -> io::Result<()> {
+    // Compare keys case-insensitively on Windows NTFS so a file whose casing changed
+    // is never deleted right after copy_dir updated it in place.
+    let expected: std::collections::HashSet<String> = files
+        .keys()
+        .map(|k| if cfg!(windows) { k.to_ascii_lowercase() } else { k.clone() })
+        .collect();
+    fn walk(expected: &std::collections::HashSet<String>, prefix: &str, dir: &Path, keep: &[&str]) -> io::Result<()> {
         for entry in fs::read_dir(dir)? {
             let entry = entry?;
             let name = entry.file_name();
             if name == wow_companion_settings::changes::OWNER || keep.iter().any(|k| name.eq_ignore_ascii_case(k)) { continue }
             let key = format!("{prefix}/{}", name.to_string_lossy());
+            let lookup = if cfg!(windows) { key.to_ascii_lowercase() } else { key.clone() };
             if entry.file_type()?.is_dir() {
-                walk(files, &key, &entry.path(), &[])?;
-                if fs::read_dir(entry.path())?.next().is_none() { fs::remove_dir(entry.path())?; }
-            } else if !files.contains_key(&key) { fs::remove_file(entry.path())?; }
+                walk(expected, &key, &entry.path(), &[])?;
+                if fs::read_dir(entry.path())?.next().is_none() {
+                    if let Err(err) = fs::remove_dir(entry.path()) {
+                        eprintln!("  warning: could not remove stale dir {}: {err}", entry.path().display());
+                    }
+                }
+            } else if !expected.contains(&lookup) {
+                if let Err(err) = fs::remove_file(entry.path()) {
+                    eprintln!("  warning: could not remove stale file {} (game may hold it): {err}", entry.path().display());
+                }
+            }
         }
         Ok(())
     }
-    walk(files, name, installed, generated(name))
+    walk(&expected, name, installed, generated(name))
 }
 
 /// Publish immutable chunks before switching the manifest.

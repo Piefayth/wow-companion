@@ -155,11 +155,13 @@ local function selection()
 	return active
 end
 talk:On("TALK_DOWN", selection)
-talk:On("TALK_UP", function(clip)
-	if clip and active then clip.slot = active.slot end
+talk:On("TALK_UP", function()
 	active = nil
 end)
 
-function WowCompanion_PadSlot() return (active or latch()).slot end
+function WowCompanion_PadSlot()
+	if active then return active:Update() end
+	return latch().slot
+end
 
 WC.Pad = { State = padState, Chord = chordOf, Latch = selection }

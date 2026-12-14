@@ -16,15 +16,13 @@ use crate::{
 };
 
 pub(crate) fn edge(edge: voice::Edge, agents: bool) -> u64 {
-    let voice::Edge::Release(slot, press, at) = edge else {
-        let id = jobs::next_id();
-        let _ = deliver(Out::Now(Msg::new("voice_press").int("press", id)));
-        return id;
-    };
+    let voice::Edge::Release(slot, at) = edge;
     let slot = if agents { slot } else { Slot::DICTATION };
-    let job = jobs::released(slot, press, at);
-    let _ = deliver(Out::Now(Msg::new("heard").int("job", job).int("press", press)
-        .text("slot", slot.key()).text("state", State::Hearing.name())));
+    let (job, new) = jobs::released(slot, at);
+    if new {
+        let _ = deliver(Out::Now(Msg::new("heard").int("job", job)
+            .text("slot", slot.key()).text("state", State::Hearing.name())));
+    }
     job
 }
 
@@ -95,11 +93,6 @@ pub(crate) fn on(companion: &Companion, agents: bool, event: Event) -> io::Resul
                     match jobs::gathered(job, jobs::JOIN, voice::press().filter(|(s, _)| s.key() == slot).map(|(_, at)| at)) {
                         None => continue,
                         Some(Ok(words)) => break words,
-                        Some(Err(State::Failed)) => {
-                            jobs::release(job, slot);
-                            let _ = deliver(Out::Line(Line::new(slot, "error", "Could not confirm the displayed destination. Nothing was sent.").job(job, State::Failed)));
-                            return;
-                        }
                         Some(Err(_)) => return,
                     }
                 };

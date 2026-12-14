@@ -212,6 +212,10 @@ impl Changes {
     fn find_in(addons: Option<&Path>, ledger: &str, agent: &str, data: Option<PathBuf>) -> io::Result<Changes> {
         let mut changes = Changes::default();
         for root in roots_in(ledger) {
+            // Skip retired/deleted WoW installs cleanly instead of blocking uninstall forever.
+            if matches!(fs::symlink_metadata(&root), Err(e) if e.kind() == io::ErrorKind::NotFound) {
+                continue;
+            }
             let folders = owned(&root).map_err(|err| io::Error::other(format!("{}: {err}", root.display())))?;
             let mut owners = save_owners(ledger);
             owners.extend(folders.iter().cloned());

@@ -266,8 +266,7 @@ pub use targets::{Roster, Slot};
 use targets::Picker;
 
 pub enum Edge {
-    Press,
-    Release(Slot, u64, Instant),
+    Release(Slot, Instant),
 }
 
 /// What the voice loop tells the companion, in the order it happens to a clip.
@@ -418,7 +417,6 @@ pub fn listen(
     let mut pad_used = false;
     let mut failed = false;
     let mut pressed_at = Instant::now();
-    let mut press_id = 0;
     // the opening pulse waits until a press has outlasted a tap: a tap (which
     // the game handles itself, opening the window) stays silent, and feeling
     // the pulse means "this is a hold, I'm listening"
@@ -566,9 +564,15 @@ pub fn listen(
                 }
             }
         }
-        // A broken stream ends its own clip. No replacement may inherit the press.
+        // A broken stream ends its own clip. A stalled (non-broken) stream only
+        // tears down and attempts Bluetooth reconnect between presses on the
+        // HEAL_EVERY cadence, with a settle delay before reopening.
         let mut reconnect = None;
-        if microphone.as_ref().is_some_and(|mic| mic.broken() || mic.stalled()) {
+        let broken = microphone.as_ref().is_some_and(Microphone::broken);
+        let heal_stall = !broken && !holding
+            && microphone.as_ref().is_some_and(|mic| mic.stalled() && mic.listed())
+            && healed_at.is_none_or(|at| at.elapsed() > HEAL_EVERY);
+        if broken || heal_stall {
             if holding {
                 holding = false;
                 blocked = true;
@@ -577,9 +581,10 @@ pub fn listen(
                 let _ = heard(Event::Unheard(picker.slot, "Microphone interrupted. Release and try again."));
             }
             let mic = microphone.take().unwrap();
-            if mic.stalled() && !mic.broken() && mic.listed() && healed_at.is_none_or(|at| at.elapsed() > HEAL_EVERY) {
+            if heal_stall {
                 healed_at = Some(Instant::now());
                 reconnect = mic.endpoint;
+                let _ = heard(Event::Notice("Microphone stalled; reconnecting Bluetooth audio."));
             }
             retry_mic = Instant::now();
         }
@@ -598,7 +603,13 @@ pub fn listen(
                 let wanted = wanted_mic.clone();
                 let (tx, rx) = std::sync::mpsc::channel();
                 thread::spawn(move || {
-                    if let Some(id) = reconnect { let _ = reconnect_bluetooth_audio(&id); }
+                    if let Some(id) = reconnect {
+                        if reconnect_bluetooth_audio(&id).is_ok() {
+                            // Give Windows Bluetooth HFP time to tear down and re-enumerate
+                            // before reopening the WASAPI endpoint.
+                            thread::sleep(Duration::from_millis(1500));
+                        }
+                    }
                     let _ = tx.send(Microphone::open(wanted.as_deref()));
                 });
                 opening = Some(rx);
@@ -688,7 +699,6 @@ pub fn listen(
             (true, false) => {
                 pressed_at = Instant::now();
                 picker = Picker::start(pick);
-                press_id = edge(Edge::Press);
                 pad_used = keys.talk.as_ref().is_some_and(|t| t.presses.iter().any(|b| matches!(b, pad::Button::Pad(_))));
                 mic.start();
                 failed = !engine.start(mic.rate);
@@ -746,7 +756,7 @@ pub fn listen(
                     // Every clip goes to the engine; none is judged by volume: a
                     // floor on level would drop a real, quiet sentence without a
                     // word to the player.
-                    let job = edge(Edge::Release(slot, press_id, pressed_at));
+                    let job = edge(Edge::Release(slot, pressed_at));
                     let (done, reply) = std::sync::mpsc::channel();
                     results.push_back(Pending { job, slot, level, seconds, reply,
                         deadline: Instant::now() + DEADLINE });

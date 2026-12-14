@@ -93,36 +93,22 @@ local current
 -- out on both edges so the board and chat wheel can follow the hold.
 local TAP_MAX = 0.35
 local downAt
-local press, released
-local function confirmVoice(clip)
-	local heard = clip.heard
-	if not heard or not clip.slot then return end
-	if heard.slot == "say" then
-		if clip.slot == "say" then WC.Chat.Bind(heard.job, clip.context) end
-	elseif heard.slot == clip.slot then
-		local slot = clip.slot == "" and "main" or clip.slot
-		WowCompanion_Strip.Command(("set voice %.0f %.0f %s"):format(heard.job, heard.press, slot))
-	end
-end
+local lastDictation
 
 local fightTap
 local function talkEdge(keystate)
 	if keystate == "down" then
 		downAt = GetTime()
-		press = nil
 		WC.Send("TALK_DOWN")
 		return
 	end
 	local held = downAt and GetTime() - downAt
 	downAt = nil
-	WC.Send("TALK_UP", press)
-	if press and held and held >= TAP_MAX then
-		released = press
-		if WC.AgentsOff then released.slot = "say" end
-		if released.slot == "say" then released.context = WC.Chat.Capture() end
-		confirmVoice(released)
+	local slot = WC.AgentsOff and "say" or (WowCompanion_PadSlot and WowCompanion_PadSlot())
+	WC.Send("TALK_UP")
+	if held and held >= TAP_MAX and slot == "say" then
+		lastDictation = WC.Chat.Capture()
 	end
-	press = nil
 	if held and held < TAP_MAX and not fightTap() then WC.Tap.Fire() end
 end
 -- In a fight a tap shows or hides the window given as the button's frame ref
@@ -183,16 +169,10 @@ local TALK_ACTION = "CLICK WCTalkKey:LeftButton"
 
 -- A clip let go, named by the job the PC made for it: its state goes out as
 -- every job's does (JOB_MESSAGE), to the window's model and dictation's wait.
-function handlers.voice_press(inbox)
-	if downAt then press = { id = inbox.press } end
-	return "voice press"
-end
-
 function handlers.heard(inbox)
-	local clip = released and released.id == inbox.press and released or press
-	if clip and clip.id == inbox.press and not clip.heard then
-		clip.heard = inbox
-		confirmVoice(clip)
+	if inbox.slot == "say" and lastDictation then
+		WC.Chat.Bind(inbox.job, lastDictation)
+		lastDictation = nil
 	end
 	return "heard"
 end

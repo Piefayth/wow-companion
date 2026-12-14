@@ -85,18 +85,26 @@ do
 		end)
 
 		-- the Companion key down and up (TALK_DOWN, TALK_UP; Link.lua): the ring
-		-- shows once L1 and R1 are both held with it, a moment late is fine
+		-- shows once L1 and R1 are both held with it (or after TAP_MAX in
+		-- AgentsOff mode, so quick Compendium taps never flash the wheel).
 		local watch = _G["WCChatRingWatch"] or CreateFrame("Frame", "WCChatRingWatch")
 		watch:Hide()
-		watch:SetScript("OnUpdate", function(self)
-			if not ring:IsShown() and (WC.AgentsOff or WowCompanion_PadSlot() == WC.Conversations.DICTATION) then
+		watch:SetScript("OnUpdate", function(self, elapsed)
+			self.t = (self.t or 0) + (elapsed or 0)
+			local open = WC.AgentsOff and self.t >= 0.35
+				or (not WC.AgentsOff and WowCompanion_PadSlot() == WC.Conversations.DICTATION)
+			if not ring:IsShown() and open then
 				ring.pick = current()
 				look:Open(nil, entries, nil, true)
 				ring:Show()
+				self:Hide()
+			elseif not WC.AgentsOff and self.t >= 0.6 then
+				self:Hide()
 			end
 		end)
 		local talk = WC.Module("ChatRing")
 		talk:On("TALK_DOWN", function()
+			watch.t = 0
 			watch:Show()
 		end)
 		talk:On("TALK_UP", function()

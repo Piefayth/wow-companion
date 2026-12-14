@@ -56,20 +56,28 @@ def selection():
     lua.execute((root / "addon/WowCompanion_Link/Pad.lua").read_text(encoding="utf8"))
     lua.execute("""
         WowCompanion_Strip = {Command = function(words) sent = words end}
+        local bound = {}
+        WC.Chat = {
+            Capture = function() return { channel = "/p" } end,
+            Bind = function(job, ctx) bound[job] = ctx end,
+        }
+        -- Quick tap or regular agent voice hold never emits dead strip commands.
         NOW = 1
         WCTalkKey:Click("LeftButton", true)
-        assert(WC.Link.Run({kind="voice_press", press=9}))
         NOW = 2
         WCTalkKey:Click("LeftButton", false)
-        assert(WC.Link.Run({kind="heard", slot="l1", press=9, job=10}))
+        assert(WC.Link.Run({kind="heard", slot="l1", job=10}))
         assert(sent == nil)
-        WCTalkKey:Click("LeftButton", true)
-        assert(WC.Link.Run({kind="voice_press", press=11}))
-        assert(WC.Link.Run({kind="heard", slot="", press=11, job=12}))
-        assert(sent == nil)
+        -- Dictation hold captures channel on release and binds it on `heard`.
+        WC.AgentsOff = true
         NOW = 3
+        WCTalkKey:Click("LeftButton", true)
+        NOW = 4
         WCTalkKey:Click("LeftButton", false)
-        assert(sent == "set voice 12 11 main", tostring(sent))
+        assert(WC.Link.Run({kind="heard", slot="say", job=12}))
+        assert(bound[12] and bound[12].channel == "/p")
+        assert(sent == nil)
+        WC.AgentsOff = nil
     """)
 
 
