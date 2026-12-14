@@ -46,9 +46,9 @@ pub(crate) fn next_id() -> u64 {
 /// admitted by its start time regardless of its duration or recognition time.
 pub(crate) const JOIN: Duration = Duration::from_millis(500);
 
-pub(crate) fn released(slot: wow_companion_voice::Slot, press: u64, start: Instant) -> u64 {
+pub(crate) fn released(slot: wow_companion_voice::Slot, _press: u64, start: Instant) -> u64 {
     let join = slot != wow_companion_voice::Slot::DICTATION;
-    record(slot.key(), join, start, join.then_some(press)).0
+    record(slot.key(), join, start, None).0
 }
 
 pub(crate) fn confirm(job: u64, press: u64, slot: &str) {
@@ -220,6 +220,14 @@ pub const COMPACT: &str = "/compact";
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn voice_release_does_not_stall_without_lua_confirmation() {
+        let id = released(wow_companion_voice::Slot::MAIN, 777, Instant::now());
+        assert_eq!(words(id, "", "check my bags"), Some((id, true)));
+        assert_eq!(gathered(id, Duration::ZERO, None), Some(Ok("check my bags".into())));
+        release(id, "");
+    }
 
     #[test]
     fn long_continuation_and_destination_confirmation_are_per_press() {

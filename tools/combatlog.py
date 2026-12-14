@@ -262,7 +262,7 @@ def read_file(state, path):
         for raw in src:
             if not raw.endswith(b"\n"):
                 break
-            text = raw.decode("utf-8")
+            text = raw.decode("utf-8", errors="replace")
             if not reader.line(text):
                 entry["stopped"] = text.split("  ", 1)[-1].strip()[:80]
                 break

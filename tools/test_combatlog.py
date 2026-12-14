@@ -202,6 +202,10 @@ def check_snapshot():
             assert combatlog.read()[0]["creatures"]["101"]["kills"] == 2
             path.write_bytes(raw)
             assert combatlog.read()[0]["creatures"]["101"]["kills"] == 2
+            # Non-UTF-8 byte in a combat log line (e.g. legacy 0xDA) must not crash reading
+            bad = logs / "WoWCombatLog-badbyte.txt"
+            bad.write_bytes(HEADER.encode() + died(mob(102, 1, "X")).encode().replace(b"X", b"\xda"))
+            assert combatlog.read()[0]["creatures"]["102"]["kills"] == 1
 
 
 check_snapshot()
