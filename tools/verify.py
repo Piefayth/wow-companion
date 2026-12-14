@@ -39,6 +39,8 @@ BUDGETS = {
     "test_compendium_cow_cache": 15,
     "test_presence_batch": 15,
     "test_profession_spells": 20,
+    "test_offline_ui": 110,
+    "test_wowsim": 20,
 }
 
 
@@ -64,18 +66,18 @@ BASE = {
         compendium_pad_read compendium_pad_sections compendium_passive_facts compendium_precompute
         compendium_priority_live compendium_providers compendium_quotes compendium_recent
         compendium_row_input compendium_spells compendium_trail compendium_wave3 creature_map
-        data_coverage drop_geography eglink_gaps eglink_pack harvest harvest_mode loot lootdata map_look
+        data_coverage drop_geography eglink_gaps eglink_pack harvest harvest_archive harvest_mode loot lootdata map_look
         map_overlays npc_identity pack_publish places_fusion places_pack places_truth plates
         presence_batch profession_spells record_off sim_places soft_cone spells_pack terrain_publish
     """),
     "agent": suites("""
-        agent_panel agent_usage bar_step combat_window conversation_mouse_focus dynamic_tabs export jobs
-        link_receipts preview preview_lock preview_session providers sandbox saveguard startup_clock
-        stream_channel transcript_live usage_hover window_frames
+        agent_panel agent_usage bar_step combat_window conversation_mouse_focus dynamic_tabs export impact
+        jobs link_receipts preview preview_lock preview_session providers sandbox saveguard startup_clock
+        stream_channel transcript_live triage usage_hover window_frames wowsim
     """),
     "nav": suites("""
         approach arrow arrow_display arrow_incidents crown fieldlap nav/itineraries nav/terrain
-        nav_corpse npc_guides passages plan route service_approach thunder_bluff travel walk walkmaps
+        nav_corpse nav_stability npc_guides passages plan route service_approach thunder_bluff travel walk walkmaps
     """),
     "market": suites("""
         auction_catalogue auction_counter auction_house auction_plan auction_safety auctions
@@ -86,7 +88,7 @@ BASE = {
     """),
     "motion": suites("""
         background bars_layout chat_motion controller_mouse_parity input_parity lamp_scale motion_core
-        mouse_buttons mouse_controls nav page_chrome return_focus sc_collections simplecontroller tabs
+        mouse_buttons mouse_controls nav offline_ui page_chrome return_focus sc_collections simplecontroller tabs
         window_cross
     """),
     "mcp": set(),
