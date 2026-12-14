@@ -45,6 +45,7 @@ class AddonSpec:
     missing_files: Tuple[str, ...] = ()
     title: str = ""
     version: str = ""
+    metadata: Tuple[Tuple[str, str], ...] = ()
 
 
 def _split_csv(raw: str) -> List[str]:
@@ -79,6 +80,7 @@ def parse_toc(addon_dir: Path) -> AddonSpec:
     lua_files: List[Path] = []
     all_files: List[Path] = []
     missing_files: List[str] = []
+    meta_dict: Dict[str, str] = {}
 
     text = toc_path.read_text(encoding="utf-8-sig", errors="replace")
     for raw_line in text.splitlines():
@@ -92,6 +94,11 @@ def parse_toc(addon_dir: Path) -> AddonSpec:
             key, val = body.split(":", 1)
             key = key.strip()
             val = val.strip()
+            parsed_val = _parse_toc_file_line(val)
+            if parsed_val is None:
+                continue
+            val = parsed_val
+            meta_dict[key.lower()] = val
             if key == "Group":
                 group = val
             elif key == "Title":
@@ -140,6 +147,7 @@ def parse_toc(addon_dir: Path) -> AddonSpec:
         missing_files=tuple(missing_files),
         title=title,
         version=version,
+        metadata=tuple(meta_dict.items()),
     )
 
 

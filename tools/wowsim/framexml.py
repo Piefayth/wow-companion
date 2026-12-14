@@ -348,17 +348,29 @@ def load_xml_file(
                 inc_path = xml_path.parent / rel
                 if inc_path.is_file():
                     if inc_path.suffix.lower() == ".lua":
-                        sim._execute_lua_file(inc_path, addon_name, addon_ns)
+                        try:
+                            sim._execute_lua_file(inc_path, addon_name, addon_ns)
+                        except Exception as exc:
+                            g.SIM_LUA_ERRORS[len(g.SIM_LUA_ERRORS) + 1] = f"{addon_name}/{inc_path.name}: {exc}"
                     else:
-                        load_xml_file(sim, inc_path, addon_name, addon_ns, templates, seen)
+                        try:
+                            load_xml_file(sim, inc_path, addon_name, addon_ns, templates, seen)
+                        except Exception as exc:
+                            g.SIM_LUA_ERRORS[len(g.SIM_LUA_ERRORS) + 1] = f"{addon_name}/{inc_path.name}: {exc}"
         elif ct == "Script":
             rel = child.attrib.get("file", "").replace("\\", "/")
             if rel:
                 lua_path = xml_path.parent / rel
                 if lua_path.is_file():
-                    sim._execute_lua_file(lua_path, addon_name, addon_ns)
+                    try:
+                        sim._execute_lua_file(lua_path, addon_name, addon_ns)
+                    except Exception as exc:
+                        g.SIM_LUA_ERRORS[len(g.SIM_LUA_ERRORS) + 1] = f"{addon_name}/{lua_path.name}: {exc}"
             elif child.text and child.text.strip():
-                sim.lua.execute(child.text)
+                try:
+                    sim.lua.execute(child.text)
+                except Exception as exc:
+                    g.SIM_LUA_ERRORS[len(g.SIM_LUA_ERRORS) + 1] = f"{addon_name}/{xml_path.name}: {exc}"
         elif ct == "Font":
             fname = child.attrib.get("name")
             if fname and g.CreateFont is not None:

@@ -442,6 +442,7 @@ local methods = {
 	GetZoomLevels = function(s) return 6 end,
 	GetNumMessages = function(s) return #(s._messages or {}) end,
 	GetMessageInfo = function(s, i) local m = s._messages and s._messages[i] if m then return m[1], m[2], m[3], m[4] end end,
+	GetFontObjectForAlphabet = function(s, alpha) return s end,
 	SetUnit = function(s, u) s._unit = u end,
 	GetUnit = function(s) return s._unit end,
 	Refresh = function(s) end,

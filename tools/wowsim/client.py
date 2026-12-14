@@ -94,6 +94,38 @@ def load_addon_files(lua: Any, rel_paths: Sequence[str], addon_root: Path = DEFA
 _SIM_BASE_LUA = r"""
 local SIM_PY = ...
 
+-- WoW Lua 5.1 engine global math/platform/frame-enumeration functions
+rad = rad or math.rad
+deg = deg or math.deg
+sin = sin or function(d) return math.sin(math.rad(d)) end
+cos = cos or function(d) return math.cos(math.rad(d)) end
+tan = tan or function(d) return math.tan(math.rad(d)) end
+asin = asin or function(x) return math.deg(math.asin(x)) end
+acos = acos or function(x) return math.deg(math.acos(x)) end
+atan = atan or function(x) return math.deg(math.atan(x)) end
+atan2 = atan2 or function(y, x) return math.deg(math.atan2(y, x)) end
+IsWindowsClient = IsWindowsClient or function() return true end
+IsMacClient = IsMacClient or function() return false end
+IsLinuxClient = IsLinuxClient or function() return false end
+if not EnumerateFrames then
+	function EnumerateFrames(cur)
+		if not FRAMES then return nil end
+		if cur == nil then return FRAMES[1] end
+		for i = 1, #FRAMES do
+			if FRAMES[i] == cur then return FRAMES[i + 1] end
+		end
+		return nil
+	end
+end
+
+-- WoW 12.1 / Forever 1.60.1 secret-value engine predicates
+issecretvalue = issecretvalue or function() return false end
+issecrettable = issecrettable or function() return false end
+canaccessvalue = canaccessvalue or function() return true end
+canaccesstable = canaccesstable or function() return true end
+canaccessobject = canaccessobject or function() return true end
+scrubsecretvalues = scrubsecretvalues or function(...) return ... end
+
 -- WoW's Lua 5.1 engine forwards extra arguments through xpcall(fn, err, ...), unlike stock Lua 5.1.
 do
 	local raw_xpcall = xpcall
@@ -398,10 +430,20 @@ end
 function strtrim(s) return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", "")) end
 function strjoin(sep, ...) return table.concat({ ... }, sep) end
 function tContains(t, v) for _, x in pairs(t) do if x == v then return true end end return false end
-function CopyTable(t)
+function CopyTable(t, shallow, _seen)
 	if type(t) ~= "table" then return t end
+	if shallow then
+		local out = {}
+		for k, v in pairs(t) do out[k] = v end
+		return out
+	end
+	_seen = _seen or {}
+	if _seen[t] then return _seen[t] end
 	local out = {}
-	for k, v in pairs(t) do out[k] = type(v) == "table" and CopyTable(v) or v end
+	_seen[t] = out
+	for k, v in pairs(t) do
+		out[k] = type(v) == "table" and CopyTable(v, false, _seen) or v
+	end
 	return out
 end
 function Mixin(o, ...)
@@ -424,15 +466,32 @@ function CreateVector2D(x, y)
 	function v:Clone() return CreateVector2D(self.x, self.y) end
 	return v
 end
+ColorMixin = ColorMixin or {}
+function ColorMixin:GetRGB() return self.r, self.g, self.b end
+function ColorMixin:GetRGBA() return self.r, self.g, self.b, self.a or 1 end
+function ColorMixin:GetRGBAsBytes()
+	return math.floor(self.r * 255 + 0.5), math.floor(self.g * 255 + 0.5), math.floor(self.b * 255 + 0.5)
+end
+function ColorMixin:GetRGBAAsBytes()
+	return math.floor(self.r * 255 + 0.5), math.floor(self.g * 255 + 0.5), math.floor(self.b * 255 + 0.5), math.floor((self.a or 1) * 255 + 0.5)
+end
+function ColorMixin:SetRGBA(r, g, b, a) self.r, self.g, self.b, self.a = r, g, b, a or 1 end
+function ColorMixin:SetRGB(r, g, b) self.r, self.g, self.b = r, g, b end
+function ColorMixin:IsEqualTo(other)
+	return other and self.r == other.r and self.g == other.g and self.b == other.b and (self.a or 1) == (other.a or 1)
+end
+function ColorMixin:GenerateHexColor()
+	local r, g, b, a = self:GetRGBAAsBytes()
+	return string.format("%02x%02x%02x%02x", a, r, g, b)
+end
+function ColorMixin:GenerateHexColorMarkup() return "|c" .. self:GenerateHexColor() end
+function ColorMixin:WrapTextInColorCode(t)
+	return ("|cff%02x%02x%02x%s|r"):format(
+		math.floor(self.r * 255 + 0.5), math.floor(self.g * 255 + 0.5), math.floor(self.b * 255 + 0.5), tostring(t or ""))
+end
+ColorMixin.__index = ColorMixin
 function CreateColor(r, g, b, a)
-	local c = { r = r or 1, g = g or 1, b = b or 1, a = a or 1 }
-	function c:GetRGB() return self.r, self.g, self.b end
-	function c:GetRGBA() return self.r, self.g, self.b, self.a end
-	function c:WrapTextInColorCode(t)
-		return ("|cff%02x%02x%02x%s|r"):format(
-			math.floor(self.r * 255 + 0.5), math.floor(self.g * 255 + 0.5), math.floor(self.b * 255 + 0.5), tostring(t or ""))
-	end
-	return c
+	return setmetatable({ r = r or 1, g = g or 1, b = b or 1, a = a or 1 }, ColorMixin)
 end
 function hooksecurefunc(a, b, c)
 	if type(a) == "table" then
@@ -748,7 +807,7 @@ C_Texture = {
 -- Standard Blizzard global frames & fonts
 for _, n in ipairs({
 	"WorldFrame", "Minimap", "MinimapCluster", "ChatFrame1", "ChatFrame1EditBox",
-	"GameTooltip", "ItemRefTooltip", "ContainerFrameCombinedBags", "CharacterFrame", "PaperDollFrame",
+	"GameTooltip", "ItemRefTooltip", "ContainerFrameCombinedBags", "CharacterFrame", "PaperDollFrame", "TalkingHeadFrame", "ColorPickerFrame", "GlobalFXDialogModelScene",
 	"AuctionHouseFrame", "AuctionFrame", "MerchantFrame", "MailFrame", "SettingsPanel",
 	"WorldMapFrame", "EditModeManagerFrame", "SmartNavigation", "PlayerFrame", "TargetFrame",
 	"MainMenuBar", "GameMenuFrame", "GossipFrame", "QuestFrame", "SpellBookFrame",
@@ -956,6 +1015,12 @@ function GameTooltip:SetOwner(owner, anchor, x, y)
 end
 function GameTooltip:IsOwned(owner) return self.owner == owner and self:IsShown() end
 function GameTooltip:GetOwner() return self.owner end
+if ColorPickerFrame then
+	ColorPickerFrame.GetColorRGB = ColorPickerFrame.GetColorRGB or function() return 1, 1, 1 end
+	ColorPickerFrame.GetColorAlpha = ColorPickerFrame.GetColorAlpha or function() return 1 end
+	ColorPickerFrame.Content = ColorPickerFrame.Content or CreateFrame("Frame", nil, ColorPickerFrame)
+	ColorPickerFrame.Content.ColorPicker = ColorPickerFrame.Content.ColorPicker or CreateFrame("Frame", nil, ColorPickerFrame.Content)
+end
 function GameTooltip:SetText(t, r, g, b) self.lines = { { left = t, lr = r, lg = g, lb = b } } end
 function GameTooltip:AddLine(t, r, g, b, wrap) self.lines[#self.lines + 1] = { left = t, lr = r, lg = g, lb = b, wrap = wrap } end
 function GameTooltip:AddDoubleLine(l, r, lr, lg, lb, rr, rg, rb)
@@ -969,6 +1034,7 @@ function GameTooltip:SetInventoryItem(u, s) self.unit, self.slot = u, s end
 
 -- Baseline player/world/inventory/economy APIs (replaced/backed by WorldState in M2)
 function UnitName(u) if u == "player" then return "Thrall" end return nil end
+function UnitNameUnmodified(u) return UnitName(u) end
 function UnitFullName(u) if u == "player" then return "Thrall", "Dreamscythe" end return nil end
 function GetRealmName() return "Dreamscythe" end
 function GetNormalizedRealmName() return "Dreamscythe" end
@@ -976,6 +1042,7 @@ function UnitGUID(u) if u == "player" then return "Player-5827-00000001" end ret
 function UnitClass(u) return "Shaman", "SHAMAN", 7 end
 function UnitRace(u) return "Orc", "Orc", 2 end
 function UnitLevel(u) return 60 end
+function UnitSex(u) return 2 end
 function UnitFactionGroup(u) return "Horde", "Horde" end
 function UnitHealth(u) return 4200 end
 function UnitHealthMax(u) return 4200 end
@@ -1407,21 +1474,27 @@ end
 if not Saturate then function Saturate(v) return Clamp(v, 0, 1) end end
 if not Lerp then function Lerp(a, b, t) return (1 - t) * a + t * b end end
 if not Round then function Round(v) return v < 0 and math.ceil(v - 0.5) or math.floor(v + 0.5) end end
-if not CreateColor then
-	local ColorMixin = {}
-	function ColorMixin:GetRGB() return self.r, self.g, self.b end
-	function ColorMixin:GetRGBA() return self.r, self.g, self.b, self.a or 1 end
-	function ColorMixin:GetRGBAsBytes() return Round(self.r * 255), Round(self.g * 255), Round(self.b * 255) end
-	function ColorMixin:GetRGBAAsBytes() return Round(self.r * 255), Round(self.g * 255), Round(self.b * 255), Round((self.a or 1) * 255) end
-	function ColorMixin:SetRGBA(r, g, b, a) self.r, self.g, self.b, self.a = r, g, b, a or 1 end
-	function ColorMixin:GenerateHexColor() return string.format("%02x%02x%02x%02x", self:GetRGBAAsBytes()) end
-	function ColorMixin:GenerateHexColorMarkup() return "|c" .. self:GenerateHexColor() end
-	function ColorMixin:WrapTextInColorCode(t) return self:GenerateHexColorMarkup() .. tostring(t) .. "|r" end
-	ColorMixin.__index = ColorMixin
-	function CreateColor(r, g, b, a)
-		return setmetatable({ r = r or 1, g = g or 1, b = b or 1, a = a or 1 }, ColorMixin)
-	end
-end
+CreateFontFamily = CreateFontFamily or function(name, members) return CreateFont(name) end
+BAG_ITEM_QUALITY_COLORS = BAG_ITEM_QUALITY_COLORS or {
+	[0] = CreateColor(0.62, 0.62, 0.62, 1),
+	[1] = CreateColor(1.00, 1.00, 1.00, 1),
+	[2] = CreateColor(0.12, 1.00, 0.00, 1),
+	[3] = CreateColor(0.00, 0.44, 0.87, 1),
+	[4] = CreateColor(0.64, 0.21, 0.93, 1),
+	[5] = CreateColor(1.00, 0.50, 0.00, 1),
+	[6] = CreateColor(0.90, 0.80, 0.50, 1),
+	[7] = CreateColor(0.00, 0.80, 1.00, 1),
+}
+ITEM_QUALITY_COLORS = ITEM_QUALITY_COLORS or {
+	[0] = { r = 0.62, g = 0.62, b = 0.62, hex = "|cff9d9d9d", color = BAG_ITEM_QUALITY_COLORS[0] },
+	[1] = { r = 1.00, g = 1.00, b = 1.00, hex = "|cffffffff", color = BAG_ITEM_QUALITY_COLORS[1] },
+	[2] = { r = 0.12, g = 1.00, b = 0.00, hex = "|cff1eff00", color = BAG_ITEM_QUALITY_COLORS[2] },
+	[3] = { r = 0.00, g = 0.44, b = 0.87, hex = "|cff0070dd", color = BAG_ITEM_QUALITY_COLORS[3] },
+	[4] = { r = 0.64, g = 0.21, b = 0.93, hex = "|cffa335ee", color = BAG_ITEM_QUALITY_COLORS[4] },
+	[5] = { r = 1.00, g = 0.50, b = 0.00, hex = "|cffff8000", color = BAG_ITEM_QUALITY_COLORS[5] },
+	[6] = { r = 0.90, g = 0.80, b = 0.50, hex = "|cffe6cc80", color = BAG_ITEM_QUALITY_COLORS[6] },
+	[7] = { r = 0.00, g = 0.80, b = 1.00, hex = "|cff00ccff", color = BAG_ITEM_QUALITY_COLORS[7] },
+}
 PLAYER_FACTION_COLORS = PLAYER_FACTION_COLORS or {
 	[0] = CreateColor(0.90, 0.05, 0.07, 1),
 	[1] = CreateColor(0.29, 0.33, 0.91, 1),
@@ -1559,6 +1632,14 @@ if C_AddOns and not C_AddOns.IsAddOnLoadable then
 		return loaded or (SIM_PY and SIM_PY.has_addon and SIM_PY.has_addon(tostring(name)) == true) or false
 	end
 end
+if C_AddOns and not C_AddOns.DisableAddOn then function C_AddOns.DisableAddOn() end end
+if C_AddOns and not C_AddOns.EnableAddOn then function C_AddOns.EnableAddOn() end end
+DisableAddOn = DisableAddOn or (C_AddOns and C_AddOns.DisableAddOn) or function() end
+EnableAddOn = EnableAddOn or (C_AddOns and C_AddOns.EnableAddOn) or function() end
+GetCurrentBindingSet = GetCurrentBindingSet or function() return 1 end
+SaveBindings = SaveBindings or function() end
+GetNumTalentGroups = GetNumTalentGroups or function() return 1 end
+GetActiveTalentGroup = GetActiveTalentGroup or function() return 1 end
 INVSLOT_AMMO = INVSLOT_AMMO or 0
 INVSLOT_HEAD = INVSLOT_HEAD or 1
 INVSLOT_NECK = INVSLOT_NECK or 2
@@ -1610,6 +1691,8 @@ GetThreatStatusColor = GetThreatStatusColor or function(status)
 end
 Constants = Constants or {}
 rawset(Constants, "MacroConsts", { MAX_ACCOUNT_MACROS = 120, MAX_CHARACTER_MACROS = 30 })
+rawset(Constants, "ChatFrameConstants", { MaxChatWindows = 10, DefaultChatWindowIndex = 1 })
+rawset(Constants, "CurrencyConsts", { CURRENCY_ID_GOLD = 0 })
 rawset(Constants, "LegacyConsts", {
 	LEGACY_REWARD_TRACK_FACTION_ID = 2802,
 	LEGACY_POINTS_TRAIT_CURRENCY_ID = 4225,
@@ -1644,6 +1727,107 @@ if not C_CurveUtil.CreateCurve then
 end
 C_QuestLog = C_QuestLog or {}
 if not C_QuestLog.GetQuestTimers then function C_QuestLog.GetQuestTimers() return nil end end
+C_UIFileAsset = C_UIFileAsset or {}
+if not C_UIFileAsset.IsKnownFile then function C_UIFileAsset.IsKnownFile(path) return type(path) == "string" and path ~= "" end end
+ClassicExpansionAtLeast = ClassicExpansionAtLeast or function(lvl) return (tonumber(lvl) or 0) <= 0 end
+ClassicExpansionAtMost = ClassicExpansionAtMost or function(lvl) return (tonumber(lvl) or 0) >= 0 end
+GetExpansionLevel = GetExpansionLevel or function() return 0 end
+GetAccountExpansionLevel = GetAccountExpansionLevel or function() return 0 end
+GetServerExpansionLevel = GetServerExpansionLevel or function() return 0 end
+GetMaxLevelForExpansionLevel = GetMaxLevelForExpansionLevel or function() return 60 end
+GetMaxPlayerLevel = GetMaxPlayerLevel or function() return 60 end
+BASE_MOVEMENT_SPEED = BASE_MOVEMENT_SPEED or 7
+ITEM_LEVEL = ITEM_LEVEL or "Item Level %d"
+ITEM_MIN_LEVEL = ITEM_MIN_LEVEL or "Requires Level %d"
+TOOLTIP_UNIT_LEVEL = TOOLTIP_UNIT_LEVEL or "Level %s"
+TOOLTIP_UNIT_LEVEL_CLASS = TOOLTIP_UNIT_LEVEL_CLASS or "Level %s %s"
+TOOLTIP_UNIT_LEVEL_RACE_CLASS = TOOLTIP_UNIT_LEVEL_RACE_CLASS or "Level %s %s %s"
+MOUSE_LABEL = MOUSE_LABEL or "Mouse"
+NUM_CHAT_WINDOWS = NUM_CHAT_WINDOWS or 10
+GetNumClasses = GetNumClasses or function() return 9 end
+local _SIM_CLASSES = {
+	[1] = { "Warrior", "WARRIOR", 1 }, [2] = { "Paladin", "PALADIN", 2 }, [3] = { "Hunter", "HUNTER", 3 },
+	[4] = { "Rogue", "ROGUE", 4 }, [5] = { "Priest", "PRIEST", 5 }, [7] = { "Shaman", "SHAMAN", 7 },
+	[8] = { "Mage", "MAGE", 8 }, [9] = { "Warlock", "WARLOCK", 9 }, [11] = { "Druid", "DRUID", 11 },
+}
+GetClassInfo = GetClassInfo or function(i) local c = _SIM_CLASSES[i] if c then return c[1], c[2], c[3] end end
+C_BattleNet = C_BattleNet or {
+	GetFriendNumGameAccounts = function() return 0 end,
+	GetFriendAccountInfo = function() return nil end,
+	GetAccountInfoByGUID = function() return nil end,
+	GetGameAccountInfoByGUID = function() return nil end,
+}
+C_CombatLog = C_CombatLog or {
+	GetCurrentEventInfo = function() return nil end,
+	DoesObjectMatchFilter = function() return false end,
+}
+C_PetBattles = C_PetBattles or { IsInBattle = function() return false end }
+C_StorePublic = C_StorePublic or { IsEnabled = function() return false end, IsDisabledByParentalControls = function() return false end }
+C_PaperDollInfo = C_PaperDollInfo or {
+	GetMinItemLevel = function() return 0 end,
+	GetInspectItemLevel = function() return 0 end,
+	OffhandHasShield = function() return false end,
+}
+C_ClassColor = C_ClassColor or {
+	GetClassColor = function(className)
+		local c = RAID_CLASS_COLORS and RAID_CLASS_COLORS[className]
+		if c then return CreateColor(c.r, c.g, c.b, 1) end
+		return CreateColor(1, 1, 1, 1)
+	end,
+}
+C_PartyInfo = C_PartyInfo or {
+	GetLootMethod = function() return 0, nil, nil end,
+	IsPartyWalkIn = function() return false end,
+}
+C_PvP = C_PvP or {
+	IsWarModeDesired = function() return false end,
+	IsWarModeFeatureEnabled = function() return false end,
+	IsBattleground = function() return false end,
+	IsArena = function() return false end,
+	GetZonePVPInfo = function() return "friendly", false, nil end,
+}
+C_StringUtil = C_StringUtil or {
+	TruncateWhenZero = function(v) return (v == 0 or v == nil) and "" or tostring(v) end,
+}
+AuraUtil = AuraUtil or {
+	ForEachAura = function() end,
+	FindAuraByName = function() return nil end,
+	FindAura = function() return nil end,
+	ShouldSkipAuraUpdate = function() return false end,
+}
+LEVEL_GAINED = LEVEL_GAINED or "Level %d"
+C_ColorUtil = C_ColorUtil or {
+	WrapTextInColor = function(t, c) return c and c.WrapTextInColorCode and c:WrapTextInColorCode(t) or tostring(t or "") end,
+	WrapTextInColorCode = function(t, hex) return "|c" .. tostring(hex or "ffffffff") .. tostring(t or "") .. "|r" end,
+}
+C_EquipmentSet = C_EquipmentSet or {
+	GetEquipmentSetIDs = function() return {} end,
+	GetNumEquipmentSets = function() return 0 end,
+}
+C_MountJournal = C_MountJournal or {
+	GetMountIDs = function() return {} end,
+	GetNumMounts = function() return 0 end,
+}
+C_PetJournal = C_PetJournal or {
+	GetNumPets = function() return 0, 0 end,
+}
+C_ClubFinder = C_ClubFinder or {
+	IsEnabled = function() return false end,
+}
+ChatFrameUtil = ChatFrameUtil or {
+	ForEachChatWindow = function(cb) if ChatFrame1 and cb then cb(ChatFrame1) end end,
+	GetActiveWindow = function() return ChatFrame1EditBox end,
+	AddMessageEventFilter = function() end,
+	RemoveMessageEventFilter = function() end,
+	GetMessageEventFilters = function() return {} end,
+}
+MapUtil = MapUtil or {
+	GetDisplayableMapForPlayer = function() return C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player") or 1454 end,
+	GetMapParentInfo = function() return nil end,
+}
+if C_Spell and not C_Spell.GetSpellDescription then
+	function C_Spell.GetSpellDescription() return "" end
+end
 MoneyFrame_SetType = MoneyFrame_SetType or function() end
 FrameUtil = FrameUtil or {
 	RegisterFrameForEvents = function(f, evs)
@@ -1832,6 +2016,9 @@ class WoWSim:
                 return spec.title or spec.name
             if f == "group":
                 return spec.group or None
+            for k, v in spec.metadata:
+                if k == f:
+                    return v
             return None
 
         def num_addons() -> int:
