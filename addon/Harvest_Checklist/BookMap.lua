@@ -294,46 +294,34 @@ local function blend(n, top)
 	local a, b = LOOK.heatLow, LOOK.heatHigh
 	return a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t, a[4] + (b[4] - a[4]) * t
 end
--- Keep the last heat visible while the occupancy changes. Its saved
--- layer depends on the shape, season and the walks that supplied it.
+-- The saved layer and its occupancy must describe the same walk and season.
 function Map.heatView(hk, a, d, placed)
 	local k = d or false
 	local key = hk.npc .. ":" .. hk.map
 	local kept = a and a.views and a.views[k]
 	if kept ~= nil then
-		if placed then placed.heat = kept end
-		UI.heatShown = { key = key, v = kept or nil }
+		Store.setHeat(key,placed,kept)
 		return kept or nil
 	end
 	if a then
 		Store.want("map", "view:" .. key, Store.RANK.view, function()
 			local v = Store.occView(a, d, pace) or false
 			return function()
-				if placed then placed.heat = v end
+				Store.setHeat(key,placed,v)
 				Store.keep(key,"heat")
 			end
-		end, a, k, function() return Store.heats[key] == a and E.drawn == d and E.sub and E.sub.placed == placed end)
+		end, a, k, function() return C.Places.OccupancyKept(C.Facts(),hk.map,hk.npc) == a and E.drawn == d and E.sub and E.sub.placed == placed end)
 	end
-	if placed and placed.heat ~= nil then return placed.heat or nil end
-	-- the same creature's last, whatever ground it was held to (each re-solve draws a new ground)
-	local last = UI.heatShown
-	return last and last.key == key and last.v or nil
+	return Store.heatView(key,placed) or nil
 end
--- the open edge of hk's creature's Weakly ground d (Store.openEdge) from its occupancy a, made in the heat map's
--- slice after it; while a new occupancy's is made, the last made for the same shape stays shown (one
--- made only after each new occupancy blinked off and on as the player walked, d32a8fb); nil until made.
--- The last shown is the shown creature's alone (one a creature, every creature's was kept)
+-- The open edge uses the same occupancy as the layer it borders.
 function Map.openFor(hk, a, d)
 	if not (a and d) then return nil end
-	local key = hk.npc .. ":" .. hk.map
 	local kept = a.open and a.open[d]
-	if kept ~= nil then
-		UI.openShown = { key = key, d = d, v = kept or nil }
-		return kept or nil
-	end
-	Store.want("map", "open:" .. key, Store.RANK.open, function() Store.openEdge(a, d, hk.map, pace) end, a, d)
-	local last = UI.openShown
-	return last and last.key == key and last.v or nil
+	if kept ~= nil then return kept or nil end
+	Store.want("map","open:"..hk.npc..":"..hk.map,Store.RANK.open,function()
+		Store.openEdge(a,d,hk.map,pace)
+	end,a,d,function() return C.Places.OccupancyKept(C.Facts(),hk.map,hk.npc)==a end)
 end
 -- the layer's lines at k pixels a yard: their thickness, which the frame's scale k widens, set back
 function laid.thicken(l, k)
@@ -1285,7 +1273,7 @@ function Map.mapOf(ent)
 	if p.set == "zone" and type(p.arg) == "number" then return p.arg end
 	if p.kind == "thing" then
 		local e = P.thingOf(p.key)
-		if e then return Fmt.lastMap(e) end
+		if e then return Store.lastMap(e) end
 	end
 	return player()
 end

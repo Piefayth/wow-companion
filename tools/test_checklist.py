@@ -1384,6 +1384,32 @@ def plate_samples(check):
                  speed=0, runspeed=7, range={339: 1}) for i in range(1, 7)]
     sample = dict(settings, kind="at", map=7, art=1, x=500, y=500, ms=20000, sample=1, mounted=False,
                   eligible=True, restricted=False, complete=True, loading=False, missing=0, rows=rows)
+    # A fifth edge can revoke the last look without growing the path.
+    first = [(1, head), (2, dict(sample, ms=1000, rows=[]))]
+    burst = [(2, dict(kind="edge", edge="in", map=7, art=1, x=500, y=500, npc=11, life=i, loading=False, ms=1000+i))
+             for i in range(1, 6)]
+    for warm in (False, True):
+        g = fold_world(first, [])
+        c = g.HarvestChecklist
+        f, m = c.Facts(), c.Grid.Map(600, 600)
+        held = c.Places.Occupancy(f, 7, m, 9) if warm else None
+        for t, rec in burst:
+            g.NOW = t
+            g.LIVE(to_lua(g._LUA, rec))
+        check(f.paths[7].n == 1 and f.pathRev[7] == 2 and not f.paths[7].ok[1], "burst missed provisional point")
+        check(not c.Places.OccupancyKept(f, 7, 9)[1], "revoked occupancy still fresh")
+        check(c.Places.Occupancy(f, 7, m, 9) is None, "warm and cold occupancy disagree")
+        if warm:
+            check(c.Places.OccAt(held, 75, 75) == (1, 0), "published denominator mutated")
+
+    for cut in (0, len(first), len(first) + len(burst)):
+        events = first + burst
+        g = fold_world(events[:cut], events[cut:])
+        c = g.HarvestChecklist
+        f, m = c.Facts(), c.Grid.Map(600, 600)
+        check(f.pathRev[7] == 2 and not f.paths[7].ok[1], "burst did not revoke the look")
+        check(c.Places.Occupancy(f, 7, m, 9) is None, "revoked look survived replay")
+
     recs = [(1, head), (2, dict(kind="rungs", rows=[dict(spell=339, min=0, max=5)])), (20, sample),
             (21, dict(sample, sample=2, rows=[])),
             (22, dict(sample, sample=3, x=800, complete=False, missing=1, rows=[dict(rows[0], tap=None)])),

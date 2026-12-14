@@ -132,11 +132,6 @@ function Fmt.zoneName(map)
 end
 -- whether map is a continent, the world or the cosmos (no zone a thing is seen in: onZone)
 function Fmt.isWide(map) return Fmt.wide(map) == true end
-function Fmt.lastMap(e)
-	local row = C.BookStore.bestLocation(e)
-	return row and row.map
-end
-
 -- the player's map and place on it in yards (nil while the game hides it)
 function Fmt.player()
 	local map = R.PlayerMap()
@@ -494,7 +489,7 @@ end
 local function context(e)
 	local boss = Fmt.placeWords(e.npc and Fmt.bossSpots(e.npc))
 	if boss then return boss end
-	local b = C.BookStore.baseline(e)
+	local b = C.Claims.Baseline(e)
 	if not b then return end
 	local area = b.instances[1]
 	return area and "Inside " .. Fmt.instanceName(area) or Fmt.referenceZone(b.zone), C.Claims.REFERENCE
@@ -503,8 +498,7 @@ function Fmt.context(e)
 	local place, source = context(e)
 	if place then return Fmt.join(" · ",place,source) end
 end
-function Fmt.lastSeen(e)
-	local row = C.BookStore.bestLocation(e)
+function Fmt.lastSeen(e,row)
 	if row then return row.map, Fmt.zoneName(row.map) end
 	return nil, context(e) or "no place"
 end

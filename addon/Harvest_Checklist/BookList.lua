@@ -935,7 +935,7 @@ local function layOn(enough,L,pace)
 		local i, it = L.i, items[L.i]
 		-- Only our display at this exact position survives a reflow.
 		if it.entries ~= items or it.index ~= i then
-			it = Row.Display(List.resolve(it), items, i, L.here)
+			it = Row.Display(C.BookStore.read(C.BookStore.loading.W,List.resolve,it), items, i, L.here)
 			items[i] = it
 		end
 		L.cols.to(i)

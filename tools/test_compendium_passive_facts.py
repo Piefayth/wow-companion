@@ -181,12 +181,10 @@ do
     local store, entity = c.BookStore, c.BookEntityModel
     local e = store.book.npcs[4]
     local key = e.npc .. ":" .. pmap
-    local was = store.heats[key]
-    store.heats[key] = nil
-    local before = entity.heatRow(e, pmap, nil, {heat=true})
-    store.heats[key] = {views={[false]={most={4,10},empty=3}}}
-    local after = entity.heatRow(e, pmap, nil, {heat=true})
-    store.heats[key] = was
+    local p = {}
+    local before = entity.heatRow(e, pmap, p, {heat=true})
+    store.setHeat(key,p,{most={4,10},empty=3})
+    local after = entity.heatRow(e, pmap, p, {heat=true})
     assert(before.sample and before.subSample and after.sub)
     for _, width in ipairs({200, 300, 605}) do
         assert(sm:Measure({fRows.Away, before}, width) == sm:Measure({fRows.Away, after}, width))

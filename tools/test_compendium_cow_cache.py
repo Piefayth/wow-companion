@@ -521,7 +521,7 @@ def scale(chunks):
         C.BookNav:Push(C.BookPlaces.thing("npc:7"))
     """+OPEN+"""
         assert(count==beforeReads,"click decoded "..(count-beforeReads).." blocks")
-        assert(#U.items>0 and S.active().place.key=="npc:7")
+        assert(#U.items>0 and C.BookNav:Top().place.key=="npc:7")
         local interactive=CPU_MS()-page
         untilDone(function() return not U.model.loading end)
         assert(S.entry("npc",7).personal)
@@ -536,7 +536,7 @@ def scale(chunks):
             U.push(place)
             assert(count==before,place.id.." decoded "..(count-before).." blocks during push")
             untilDone(function() return not U.model.loading end)
-            assert(#U.items>0 and S.active().place.id==place.id and not C.LoadLog.jobError)
+            assert(#U.items>0 and C.BookNav:Top().place.id==place.id and not C.LoadLog.jobError)
         end
         return elapsed,n,first,interactive,reads,C.LoadLog.read.maxMS,peak,WC.WorkStats.maxJob,WC.WorkStats.maxMS
     """)

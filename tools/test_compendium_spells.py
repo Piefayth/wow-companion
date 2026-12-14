@@ -87,7 +87,7 @@ def main():
         assert(oldListener ~= listener:GetScript("OnEvent") and H.size==4)
         CompendiumSpells.mine = {schema=1,byNpc={[4]={[133]={1,2,3}}},bySpell={[133]={{4,6}}}}
         local tile=recentEffects()
-        assert(tile.right=="4" and #FX.spells().rows==0)
+        assert(tile.right=="4" and #C.BookSpellModel.catalogue().rows==0)
         debugprofilestop=CPU_MS
         WC.SLICE=3
         local peak, frames = 0,0
@@ -119,7 +119,7 @@ def main():
             end
         end
         local clientTotal = total
-        total = #FX.spells().extra
+        total = #C.BookSpellModel.catalogue().extra
         for id in pairs(CompendiumSpells.shipped.spells) do
             if FX.spellSeen(id) then total=total+1 end
         end
@@ -144,7 +144,7 @@ def main():
                 n=clientTotal
                 assert(find(UI.model.items,"spell:68") and find(UI.model.items,"spell:9743"))
             else
-                for _,r in ipairs(FX.spells().rows) do
+                for _,r in ipairs(C.BookSpellModel.catalogue().rows) do
                     local live=H.evidence[r.id]
                     if FX.spellSeen(r.id) and (k=="all" or bit.band(bit.bor(r.kinds,live and live.kinds or 0),C.Spells.Kinds[k])~=0) then n=n+1 end
                 end

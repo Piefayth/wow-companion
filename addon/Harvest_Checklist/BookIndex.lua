@@ -27,31 +27,6 @@ function FX.questSeen(id)
 	return C.Journal("book").quests[id] or C.Claims.QuestSeen(id)
 end
 
--- Spell packs can be replaced independently of the journal. The name pass
--- is shared by Home and the browser, started only on demand. Keep a dense
--- vector, avoiding a large hash resize and client calls for packed names.
-function FX.spells()
-	local src = Src.Spells() or {}
-	local c = FX.catalog
-	if not c or c.db ~= src.shipped or c.mine ~= src.mine or c.book ~= C.Journal("book") then
-		c = { db = src.shipped, mine = src.mine, book = C.Journal("book"), total = src.shipped and src.shipped.counts and src.shipped.counts.total or 0, rows = {} }
-		FX.catalog = c
-	end
-	local H, S = C.SpellRecent, C.Spells
-	if not c.live or c.revision ~= H.revision then
-		c.live, c.extra, c.views, c.revision = {}, {}, {}, H.revision
-		c.count = c.base
-		for id, v in pairs(H.evidence) do
-			c.live[id] = {kinds=v.kinds, seen=v.seen}
-			if not S.Has(id) then
-				local name = R.SpellName(id) or ("Spell #" .. id)
-				c.extra[#c.extra+1] = C.BookSpellModel.spec(id,name,nil,v.kinds)
-			end
-			if c.count and not c.verified[id] then c.count = c.count + 1 end
-		end
-	end
-	return c
-end
 function FX.indexSpell(id)
 	local key = "spell:" .. id
 	if C.Spells.Observed(id) or C.Spells.Has(id) and FX.recipeWitness(id) then
@@ -60,81 +35,58 @@ function FX.indexSpell(id)
 		C.Find.Remove(FX.ix,key)
 	end
 end
--- Check the clock between batches of cheap name comparisons.
-FX.SPELL_BATCH = 16
-function FX.collect(c, pace)
-	if c.ready then return end
-	if not c.read then
-		c.read = coroutine.wrap(function()
-			local verified, n = {}, 0
-			C.Spells.Each(function(id, name, kinds, seen, subtext)
-				if seen or FX.recipeWitness(id) then
-					if seen then FX.indexSpell(id) end
-					verified[id], n = #c.rows + 1, n + 1
-				end
-				local rows = c.rows
-				rows[#rows + 1] = C.BookSpellModel.spec(id,name,nil,kinds,seen,subtext)
-				if #rows % FX.SPELL_BATCH == 0 then coroutine.yield() end
-			end)
-			c.verified, c.base, c.count, c.total = verified, n, n, #c.rows
-			for id in pairs(c.live) do if not verified[id] then c.count = c.count + 1 end end
-			return true
-		end)
-	end
-	while not c.ready do
-		c.ready = c.read()
-		if c.ready then c.read = nil else pace() end
-	end
-end
-
--- A catalogue row and a search match both need an address only when
--- shown or breaking a tie. Interning every address resizes Lua's string
--- table in one unsliceable step.
-FX.spellAddress = { __index = function(r, k) if k == "key" then return "spell:" .. r.spell end end }
-
 -- Resolve only the requested posting. Personal pages retain observation
 -- order. Wide-map projections and live edits join the same address set.
 local POSTINGS = 64
-local function add(list,e)
-	if not e or list[e] then return end
-	list[#list+1],list[e] = e,true
-end
+local relations = {"byItem","byMap","byQuest","services"}
 FX.extra = FX.extra or {}
-function FX.posting(name,id,pause)
-	local index=FX[name]
-	local cached=rawget(index,id)
-	if cached then return cached end
-	if not id then return end
-	local list = {}
-	local function take(kind,n)
-		local e = C.BookStore.entry(kind,n)
-		if pause then pause() end
-		if e and not e.referenceOnly and (name~="byMap" or e.maps[id]) then add(list,e) end
+function FX.resetPostings()
+	FX.revisions = {}
+	for _,name in ipairs(relations) do
+		FX.revisions[name] = {}
+		wipe(FX[name])
 	end
+	FX.itemRevision = FX.revisions.byItem
+end
+local function invalidate(name,id)
+	local rev = FX.revisions[name]
+	rev[id] = (rev[id] or 0)+1
+	FX[name][id] = nil
+end
+local lookup
+FX.packedMaps = FX.packedMaps or {}
+local function readPosting(name,id,pause)
 	local pages = FX.personal[name]
 	local tail = pages[id]
+	local start,limit = tail and tail.start,tail and #tail
+	local list,seen = {},{}
+	local function take(kind,n)
+		local key = kind..":"..n
+		if seen[key] then return end
+		seen[key] = true
+		local e = lookup(kind,n)
+		if e and not e.referenceOnly and (name~="byMap" or e.maps[id]) then
+			list[#list+1],list[e] = e,true
+		end
+		if pause then pause() end
+	end
+	local function address(key)
+		local kind,n = key:match("^(%a+):(%d+)$")
+		take(kind,tonumber(n))
+	end
 	if tail then
-		for offset=0,tail.start,POSTINGS do
-			local page = offset==tail.start and tail or pages[id..":"..offset]
-			for _,key in ipairs(page) do
-				local kind,n = key:match("^(%a+):(%d+)$")
-				take(kind,tonumber(n))
-			end
+		for offset=0,start,POSTINGS do
+			local page = offset==start and tail or pages[id..":"..offset]
+			for i=1,offset==start and limit or POSTINGS do address(page[i]) end
 		end
 	end
 	if name=="byMap" then
-		for addr in pairs(FX.extra[id] or {}) do
-			local kind,n = addr:match("^(%a+):(%d+)$")
-			take(kind,tonumber(n))
-		end
+		for key in pairs(FX.extra[id] or {}) do address(key) end
 	end
 	for _,pack in ipairs(C.Claims.Indexes()) do
 		if pack[name] then C.Claims.Postings(pack[name][id],take) end
 	end
-	if #list>0 then index[id]=list return list end
-end
-for _,name in ipairs({"byItem","byMap","byQuest","services"}) do
-	FX[name]=setmetatable(FX[name] or {},{__mode="v",__index=function(_,id) return FX.posting(name,id) end})
+	return list
 end
 function FX.each(visit,pace)
 	local seen = {}
@@ -142,59 +94,52 @@ function FX.each(visit,pace)
 		local key = kind..":"..id
 		if seen[key] then return end
 		seen[key]=true
-		local e = C.BookStore.entry(kind,id)
+		local e = lookup(kind,id)
 		if e then visit(e) end
 	end
 	for _,kind in ipairs({"npc","object"}) do
-		for id in C.Checkpoint.Keys(C.BookStore.book[kind.."s"]) do take(kind,id); pace() end
+		for id in C.Checkpoint.Keys(C.Journal("book")[kind.."s"]) do take(kind,id); pace() end
 		for _,pack in ipairs(C.Claims.Indexes()) do C.Claims.Postings(pack.members[kind],take,pace) end
 	end
-	for id in pairs(C.BookStore.packedMaps) do take("npc",id); pace() end
+	for id in pairs(FX.packedMaps) do take("npc",id); pace() end
 end
-FX.itemRevision = FX.itemRevision or {}
-FX.localItems = FX.localItems or { done = false }
-local function fileUnder(name,id,e)
-	local list = rawget(FX[name],id)
-	if list then add(list,e) end
+function FX.posting(name,id,pause)
+	if not id then return end
+	while true do
+		local index = FX[name]
+		local cached = rawget(index,id)
+		if cached then return cached end
+		local root,rev,pack = FX.personal,FX.revisions[name],C.Claims.Generation()
+		local before = rev[id]
+		local list = readPosting(name,id,pause)
+		if root==FX.personal and rev==FX.revisions[name] and before==rev[id] and pack==C.Claims.Generation() then
+			if #list>0 then index[id]=list return list end
+			return
+		end
+	end
 end
-local function fileItem(id, e)
-	local list = rawget(FX.byItem,id)
-	if list then add(list,e) end
-	FX.itemRevision[id] = (FX.itemRevision[id] or 0)+1
+function FX.install(entry)
+	lookup = entry
+	for _,name in ipairs(relations) do
+		FX[name]=setmetatable({},{__mode="v",__index=function(_,id) return FX.posting(name,id) end})
+	end
+	FX.resetPostings()
 end
 local function eachItem(e,visit)
 	for _, w in ipairs(e.vendor and e.vendor.rows or {}) do if w.item then visit(w.item,e) end end
 	for _, w in ipairs(e.trainer and e.trainer.rows or {}) do if w.item then visit(w.item,e) end end
 	for id in pairs(e.gave or {}) do visit(id,e) end
 end
-function FX.localItemsReady()
-	return C.Ready() == true and FX.localItems.done == true
-end
 function FX.projectMaps(e)
 	for map in pairs(e.maps) do
 		local extra = FX.extra[map] or {}
 		local key = keyOf(e)
 		if not extra[key] then
-			FX.extra[map],extra[key],FX.byMap[map] = extra,true,nil
+			FX.extra[map],extra[key] = extra,true
+			invalidate("byMap",map)
 		end
 	end
 end
--- Browse reference candidates without filing them in the live service index.
-function FX.serviceList(key)
-	local p = FX.pick(key)
-	local seen = FX.services[p and p.sells and "vendor" or key] or {}
-	local pack = Src.Baseline()
-	local refs = pack and pack.index and pack.index.services[key]
-	if not refs then return seen end
-	local list = {}
-	for i,e in ipairs(seen) do list[i] = e end
-	C.Claims.Postings(refs,function(kind,id)
-		local e = C.BookStore.entry(kind,id)
-		if e and not seen[e] then list[#list+1] = e end
-	end)
-	return list
-end
-
 -- Full counts are only requested by the zone browser.
 FX.counts = FX.counts or { n = {}, marks = {}, none = 0, of = {}, due = {}, di = 0, unsure = {} }
 local zc = FX.counts
@@ -203,7 +148,7 @@ function FX.resetCounts()
 	FX.counts,FX.zonesCaught = zc,false
 end
 function FX.recount(e)
-	if zc.started then add(zc.due,e) end
+	if zc.started and e and not zc.due[e] then zc.due[#zc.due+1],zc.due[e]=e,true end
 end
 -- e's count taken out
 local function uncount(e)
@@ -265,11 +210,11 @@ local function countDue(stop)
 end
 -- the background's share (a slice of the frame's): whether a count changed, or the counts first
 -- caught up after a reload (FX.zonesCaught, below)
-function FX.countWork(spent)
+function FX.countWork(spent,pace)
 	if not zc.started then
 		zc.started=true
 		zc.scan=coroutine.wrap(function()
-			FX.each(count,C.BookStore.pace)
+			FX.each(count,pace)
 			return true
 		end)
 	end
@@ -278,7 +223,7 @@ function FX.countWork(spent)
 		zc.scan=nil
 	end
 	local changed = countDue(spent)
-	if not FX.zonesCaught and FX.localItemsReady() and FX.claimsDone and zc.di >= #zc.due then
+	if not FX.zonesCaught and C.Ready() and FX.claimsDone and zc.di >= #zc.due then
 		FX.zonesCaught = true
 		return true
 	end
@@ -287,26 +232,25 @@ end
 function FX.counted() return zc.started and not zc.scan and zc.di >= #zc.due end
 -- the counts as they stand: { n = { [map] = things }, marks = { [map] = things marked }, none = things
 -- with no map on record }
-function FX.zoneCounts()
+function FX.zoneCounts(entryOf)
 	local rev = C.NpcRevision()
 	for key in pairs(zc.unsure) do
 		local c = zc.of[key]
-		if c.wide or c.rev ~= rev then FX.recount(C.BookStore.entryOf(key)) end
+		if c.wide or c.rev ~= rev then FX.recount(entryOf(key)) end
 	end
 	countDue()
 	return zc
 end
 -- entry e to be indexed again, in the background (and its answers to the needs asked again)
-function FX.mark(e, fromRecord)
-	for map in pairs(e.maps) do fileUnder("byMap",map,e) end
-	for _,quests in ipairs({e.offers,e.handins}) do
-		for id in pairs(quests) do fileUnder("byQuest",id,e) end
+function FX.mark(e, fromRecord, previous)
+	if fromRecord then
+		local affected = {}
+		for _,row in ipairs(previous or {}) do if row.item then affected[row.item]=true end end
+		eachItem(e,function(id) affected[id]=true end)
+		for id in pairs(affected) do invalidate("byItem",id) end
 	end
-	if fromRecord then eachItem(e,fileItem) end
 	FX.recount(e)
 	FX.ans[e] = nil
-	for id in pairs(FX.answersOf(e)) do fileUnder("services",id,e) end
-	if B.Holds(e,"trainer") then fileUnder("services","trainer",e) end
 	local key = keyOf(e)
 	if FX.dirty[key] then return end
 	FX.dirty[key] = e
@@ -353,6 +297,7 @@ function FX.project(index,e)
 		end
 		tail[#tail+1] = key
 		pages[id] = tail
+		if C.Ready() and name~="byItem" then invalidate(name,id) end
 	end
 	for m in pairs(e.maps) do post("byMap",m) end
 	if B.Holds(e,"trainer") then post("services","trainer") end
@@ -527,6 +472,7 @@ function FX.indexItemArrived(id)
 	return false
 end
 function FX.syncSpells()
+	FX.spellRevision = (FX.spellRevision or 0)+1
 	if FX.namesJob or FX.namesDone then FX.pendingSpells = true end
 end
 local function hasPendingSync()
@@ -575,7 +521,7 @@ end
 function FX.work(spent, pace)
 	if spent() then return end
 	FX.claimsPlaced()
-	if FX.asked() and not FX.namesDone and C.Ready() then
+	if FX.searching() and not FX.namesDone and C.Ready() then
 		if not FX.namesJob then
 			C.LoadLog.namesBuilds = (C.LoadLog.namesBuilds or 0) + 1
 			FX.namesJob = coroutine.wrap(function()
@@ -587,8 +533,8 @@ function FX.work(spent, pace)
 				end
 				C.Find.Catalogue(ids, C.Recipes, C.Sources.ItemNames(), pace, FX.recipeWitness, ix)
 				for _,kind in ipairs({"npc","object"}) do
-					for id in C.Checkpoint.Keys(C.BookStore.book[kind.."s"]) do
-						local e = C.BookStore.entry(kind,id)
+					for id in C.Checkpoint.Keys(C.Journal("book")[kind.."s"]) do
+						local e = lookup(kind,id)
 						if e and FX.searchable(e) then FX.indexSet(ix,keyOf(e),FX.fields(e)) end
 						pace()
 					end
@@ -625,62 +571,63 @@ function FX.work(spent, pace)
 	end
 	if start then C.LoadLog.entriesMS = (C.LoadLog.entriesMS or 0) + debugprofilestop() - start end
 	local built = false
-	if FX.qh > FX.qt and FX.claimsDone and FX.localItemsReady() and (not FX.asked() or FX.namesDone) then
+	if FX.qh > FX.qt and FX.claimsDone and C.Ready() and (not FX.searching() or FX.namesDone) then
 		FX.q, FX.qh, FX.qt = {}, 1, 0
 		built = not FX.built
 		FX.built = true
 		if built then
-			if FX.asked() then C.BookStore.dirty('rerank'); C.BookStore.dirty('list') end
 			if WC.StartupMark then WC.StartupMark("Search index built") end
+			return FX.searching()
 		end
 	end
 end
 
 -- A live query subscribes to its catalogue. A changed posting can add, replace
 -- or remove exactly one hit. A new query owns a separate result set.
-function FX.subscribe()
+FX.searches = setmetatable({},{__mode="k"})
+function FX.subscribe(schedule)
 	C.Find.Subscribe(FX.ix,function(key,e)
-		local j = FX.subscription
-		if not j then return end
-		if not j.hits[key] and not (e and C.Find.Matches(e,j.qs)) then return end
-		if not j.pending[key] then
-			j.pending[key] = true
-			if j.m then table.insert(j.m.keys,key) end
+		for s in pairs(FX.searches) do
+			local j = s.subscription
+			if not j.pending[key] and (j.hits[key] or e and C.Find.Matches(e,j.qs)) then
+				j.pending[key] = true
+				if j.m then table.insert(j.m.keys,key) end
+				s.job = j
+				schedule()
+			end
 		end
-		FX.job = j
-		C.BookStore.search()
 	end)
 end
-FX.subscribe()
-function FX.search(text)
+function FX.search(text,s)
+	s = s or FX
 	text = (text or ""):match("^%s*(.-)%s*$")
-	if text == FX.want then return end
-	if text ~= FX.query then FX.pages = {} end
-	FX.want,FX.prepared = text,nil
+	if text == s.want then return end
+	s.pages = {}
+	s.want = text
 	local words = C.Find.Words(text)
 	if #words == 0 then
-		FX.job, FX.subscription, FX.query, FX.hits, FX.n, FX.top = nil, nil, text, {}, 0, {}
+		s.job,s.subscription,FX.searches[s] = nil,nil,nil
+		s.hits,s.n,s.top,s.query = {},0,{},""
 	else
 		-- what the words match is asked in the job's first slice, never in the keypress
 		if not FX.namesDone then FX.built=false end
-		FX.job = { text=text, qs=words, i=1, hits={}, rows={}, pending={}, n=0, heap={} }
-		FX.subscription = FX.job
-		C.BookStore.search()
+		s.job = { text=text, qs=words, i=1, hits={}, rows={}, pending={}, n=0, heap={} }
+		s.subscription,FX.searches[s] = s.job,true
 	end
 	return true
 end
-function FX.page(step)
-	if FX.job then return end
-	if step > 0 then table.insert(FX.pages, FX.top[#FX.top])
-	else table.remove(FX.pages) end
-	FX.rerank()
+function FX.page(step,s)
+	if s.job then return end
+	if step > 0 then table.insert(s.pages, s.top[#s.top])
+	else table.remove(s.pages) end
+	FX.rerank(s)
 end
-function FX.rerank()
-	if FX.query == "" or FX.job then return end
-	local j = FX.subscription
+function FX.rerank(s)
+	s = s or FX
+	if s.query == "" or s.job then return end
+	local j = s.subscription
 	if not j then return end
-	j.rerank, j.rebuild, FX.job = true, true, j
-	C.BookStore.search()
+	j.rerank, j.rebuild, s.job = true, true, j
 end
 -- the bounded heap: its root the worst kept (F.Before's last), at most FX.SHOWN
 function FX.heapUp(h, i)
@@ -715,7 +662,8 @@ function FX.keep(h, it)
 	end
 end
 -- whether words are asked: Home then shows what they match under its search row, in its own place
-function FX.asked() return (FX.want or FX.query or "") ~= "" or FX.job ~= nil end
+function FX.searching() return next(FX.searches)~=nil end
+function FX.asked(s) return FX.searches[s or FX]~=nil end
 
 -- The quick picks: a need, and what answers it: a service, or a fact of a kind of thing (Book's
 -- B.FACTS: a vendor that repairs; a trainer of a kind the game gave, C_Trainer.GetTrainerType, 0
@@ -740,20 +688,17 @@ FX.PICKS = {
 	{ key = "food", icon = [[Interface\Icons\INV_Drink_07]], name = "Food and drink", short = "Food & Drink", atlas = "crosshair_buy_32", of = "vendor", sells = "food" },
 }
 FX.DEFAULT_PICKS = { "vendor", "repair", "mailbox", "bank", "flight", "inn", "auction", "class", "profession", "stable" }
-local function pickByKey(key)
-	for _, p in ipairs(FX.PICKS) do if p.key == key then return p end end
-end
 function FX.HomePicks()
 	local saved = HarvestChecklistDB and HarvestChecklistDB.homePicks
 	local keys = (type(saved) == "table" and #saved == #FX.DEFAULT_PICKS) and saved or FX.DEFAULT_PICKS
 	local out = {}
 	for i, k in ipairs(keys) do
-		out[i] = pickByKey(k) or pickByKey(FX.DEFAULT_PICKS[i])
+		out[i] = FX.pick(k) or FX.pick(FX.DEFAULT_PICKS[i])
 	end
 	return out
 end
 function FX.SetHomePick(slot, key)
-	if not pickByKey(key) or slot < 1 or slot > #FX.DEFAULT_PICKS then return end
+	if not FX.pick(key) or slot < 1 or slot > #FX.DEFAULT_PICKS then return end
 	HarvestChecklistDB = HarvestChecklistDB or {}
 	local cur = HarvestChecklistDB.homePicks
 	if type(cur) ~= "table" or #cur ~= #FX.DEFAULT_PICKS then

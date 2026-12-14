@@ -847,7 +847,7 @@ table.sort(B.RECORD_KINDS)
 -- Fold one of Harvest's records (Model.lua's shape, live or read back) written at the server's
 -- time into b, by the character whose session it is (HarvestCharacterDB's ID; "?" when none).
 -- Returns what it changed: "npc" or "object" and its ID, "quest" and the quest a quest's own record
--- (a turn-in, an objective's tick) names; nil for none.
+-- (a turn-in, an objective's tick) names. Encounters also return bosses.
 function B.Add(b, rec, time, character)
 	character = character or "?"
 	local add = byKind[rec.kind]

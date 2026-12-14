@@ -97,7 +97,7 @@ end
 function Recipe.srcPlace(src, row)
 	local e = row and row.e or Store.entryOf(src)
 	if e then
-		local at, words = Fmt.lastSeen(e)
+		local at, words = Fmt.lastSeen(e,Store.bestLocation(e))
 		return words ~= "no place" and words or nil
 	end
 	local side, id = src:match("^(%a+):(%d+)$")
@@ -155,7 +155,7 @@ end
 -- whether no source is known (the row then in the unseen slate). Cheap: the newest scan, the
 -- evidence pack's facts and other players' item index only, never the journal's every entry.
 function Recipe.itemWayShort(id)
-	local localReady = FX.localItemsReady()
+	local localReady = C.Ready()
 	local f = Recipe.itemFacts(id)
 	local Mk = Src.Market()
 	local house = Mk and MK.house()
@@ -242,7 +242,7 @@ end
 local function wareIn(rows, id)
 	for _, w in ipairs(rows or {}) do if w.item == id then return w end end
 end
--- Keep the actual lot price. Limited stock and an unknown standing cannot fund a plan.
+-- Only unlimited stock at a known standing supports a purchase estimate.
 local function wareTerms(npc, w, mine)
 	if not w then return end
 	local standing = not mine and Store.standingWith(npc)
@@ -306,7 +306,7 @@ local function purchase(x, house)
 		filled = i
 	end
 	x.short, x.cost = n - filled, filled > 0 and costs[filled] or nil
-	x.unread = x.short > 0 and not FX.localItemsReady()
+	x.unread = x.short > 0 and not C.Ready()
 	while seller[filled] do
 		local shop = seller[filled]
 		x.lots = x.lots or {}
@@ -441,7 +441,7 @@ function Recipe.learnItSection(spell)
 				atlas = ATLAS.vendor, dest = WC.Row.Place(P.thing(P.GET_KEY.sell .. ":" .. item)) }
 		end
 	end
-	if not FX.localItemsReady() then
+	if not C.Ready() then
 		rows[#rows+1] = { key = "learn:checking", note = Recipe.CHECKING, pending = true }
 	elseif #teachers == 0 and not patterns and not mine then
 		rows[#rows + 1] = { key = "learn:none", note = Recipe.LEARN_NONE }

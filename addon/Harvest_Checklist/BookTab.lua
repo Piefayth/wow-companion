@@ -28,74 +28,21 @@ local UI = WC.Kept("HarvestChecklist/BookTab")
 C.BookUI = UI
 local firstLoad = UI.mount == nil
 if firstLoad then
-	UI.touched, UI.rowSaid, UI.editor = {}, {}, {}
+	UI.touched, UI.editor = {}, {}
 	UI.pinShown, UI.fogShown, UI.fogLaid = {}, 0, {}
 	UI.name = "Compendium"
 	WC.RowOwner(UI.name, UI)
 	Map.bind(UI, nav)
 	Rows.bind(UI, nav)
 end
-local Editor, touched, rowSaid = UI.editor, UI.touched, UI.rowSaid
+local Editor, touched = UI.editor, UI.touched
 local keyOf, player = Fmt.keyOf, Fmt.player
-local whereWords, todosOf = Fmt.whereWords, Fmt.todosOf
+local whereWords = Fmt.whereWords
 local WELL_PAD = S.PANEL_PAD
 local function window() local Comp = Src.Companion() return Comp and Comp.window and Comp.window() end
 
 -- the rows column's width at the page's width (the design, section 6: one rule at every size)
 local function split(w) return math.floor(math.max(240, math.min(340, w * 0.55))) end
--- what a row says, as one text: its name, its words at the right, its marks (a record draws the
--- page again only when this changed for a row of the place shown)
-local function sig(it)
-	return ("%s|%s|%s|%s|%s"):format(it.name or "", it.right or "", tostring(it.mark), tostring(it.offered), tostring(it.ready))
-end
--- rowSaying(e): what e's rows in the place shown say now, nil where that place holds none: asked of
--- that one entry, never of the whole place (a record of each creature in a crowd would rebuild
--- every row for each); a thing's own page says something new for any record of it
-local function rowSaying(e)
-	local ent = nav:Top()
-	local place = ent.place
-	local key = keyOf(e)
-	-- (Home's and Zones' counts are of everything: they are taken as the page is drawn, never
-	-- again for each record, which in a crowd would count everything for each)
-	if (place.kind == "home" and not FX.asked()) or place.set == "zones" then return rowSaid[key] end
-	if place.set == "haul" or place.set == "haulhere" then
-		local D = Src.Loot()
-		return D and D.Haul and tostring(D.Haul("session")) or rowSaid[key]
-	end
-	if place.kind == "thing" then
-		local owner = place.key
-		if owner == key then return true end
-		return rowSaid[key]
-	end
-	local pmap = UI.drawnMap
-	local px, py = UI.drawnX, UI.drawnY
-	local filter = ent.filter or "all"
-	local row
-	if place.set == "nearby" or place.set == "zone" then
-		local map = place.set == "nearby" and pmap or place.arg
-		if map and e.maps[map] and B.Holds(e, filter) then row = P.thingRow(e, map, map == pmap, px, py) end
-	elseif place.set == "pick" then
-		row = List.pickRow(e, FX.pick(place.arg), pmap, px, py)
-	elseif place.kind == "home" then
-		if FX.hits[key] then
-			local here = pmap and e.maps[pmap]
-			row = P.thingRow(e, here and pmap or nil, here and true or false, px, py)
-		end
-	elseif B.TASKS[place.set] then
-		if pmap and e.maps[pmap] and B.Holds(e, "all") then
-			local base = P.thingRow(e, pmap, true, px, py)
-			local secs = {}
-			for _, td in ipairs(todosOf(e, base.placed, place.set)) do
-				if (filter == "all" or filter == td.key) and not secs[td.key] then secs[td.key] = true end
-			end
-			local words = {}
-			for _, t in ipairs(B.TASKS[ent.place.set]) do if secs[t.key] then words[#words + 1] = t.key .. "|" .. sig(base) end end
-			return #words > 0 and table.concat(words, ";") or nil
-		end
-	end
-	return row and sig(row) or nil
-end
-
 -- A changed membership needs the whole list. A changed value only needs its row.
 local REACHED = { dialog = true, vendor = true, trainer = true, offer = true, handin = true, kill = true, loot = true }
 local paint = {key="Compendium paint",combat=true}
@@ -110,7 +57,7 @@ function paint.step()
 	end
 	return true
 end
-Store.OnDirty(function(kind, key, e, record, at)
+local function changed(kind, key, e, record, at)
 	local place = nav:Top().place
 	if kind=="list" and key and place.kind=="home" and FX.asked() and not FX.hits[key] then return end
 	if kind == "geometry" then
@@ -129,15 +76,18 @@ Store.OnDirty(function(kind, key, e, record, at)
 		local sub = E.sub
 		if sub and sub.e and (not key or sub.e.npc==key) and sub.map==e and UI.page and UI.page:IsVisible() then
 			if Map.usesFused(sub) then Map.refresh = true
-			elseif key then touched[keyOf(sub.e)] = true end
+			elseif key then touched[keyOf(sub.e)] = true
+			else UI.heated = true end
 		end
 	elseif kind == "rerank" then
 		if place.kind == "home" then nav:Top().order = nil end
 	elseif kind == "record" then
 		if e then
-			local said, saying = rowSaid[key], rowSaying(e)
-			if said ~= saying then
-				if said and saying then touched[key] = true else UI.listDirty = true end
+			if place.set=="haul" or place.set=="haulhere" then UI.listDirty = true
+			elseif place.kind=="thing" then
+				if place.key==key then UI.listDirty = true end
+			elseif place.set~="zones" and (place.kind~="home" or FX.hits[key]) then
+				touched[key] = true
 			end
 		end
 		local guide = GD.cur
@@ -148,7 +98,7 @@ Store.OnDirty(function(kind, key, e, record, at)
 		UI.listDirty = true
 	end
 	if (UI.heated or UI.listDirty) and UI.page and UI.page:IsVisible() then WC.Schedule(paint,0) end
-end)
+end
 -- a place's name on the trail: an item's in its quality's colour
 local function trailName(place)
 	local name = P.name(place)
@@ -276,7 +226,7 @@ function UI.patch(keys)
 	local relay, repaint
 	for key in pairs(keys) do
 		local e = Store.entryOf(key)
-		local rows = e and List.rowsOf(nav:Top(), e)
+		local rows = e and Store.read(L.W,List.rowsOf,ent,e)
 		if rows == nil and e then return false end
 		-- the rows it has shown and those it has now: the same keys, else the list is made again
 		for k in pairs(byEntry[key] or {}) do if not (rows and rows[k]) then return false end end
@@ -286,10 +236,6 @@ function UI.patch(keys)
 				if Rows.replace(i, new) then relay = true end
 				if UI.slots[i] then repaint = true end
 			end
-		end
-		if e then
-			local said = rowSaying(e)
-			if said ~= nil then rowSaid[key] = said end
 		end
 	end
 	if relay then Rows.layRows() elseif repaint then Rows.paint() end
@@ -332,9 +278,14 @@ local function draw()
 	UI.draws = UI.draws + 1
 
 	local ent = nav:Top()
-	L.W.at(ent)
+	if L.W.place~=ent then
+		Store.asking("rows",ent)
+		Store.asking("map",nil)
+		Store.visit(ent.place)
+	else
+		wipe(L.W.awaited)
+	end
 	UI.priceVisit(ent.place)
-	Item.retainWays(ent, ent.place)
 	if ent.place.kind == "home" and ent.reorder and ent.order and ent.query == FX.query then FX.rerank() end
 	local links
 	local id = ent.place.kind == "thing" and tonumber(ent.place.key:match("^item:(%d+)$"))
@@ -342,7 +293,7 @@ local function draw()
 		local canOpen = Src.Companion().CanOpen
 		links = { quote = MK.visit, buy = canOpen and canOpen("buy", id), sell = canOpen and canOpen("selling", id) }
 	end
-	local model = List.prepare(ent,links,"page")
+	local model = List.prepare(ent,links,L.W)
 	if model.after ~= ent.after then
 		ent.after, ent.row = model.after, 1
 		ent.cursor = not WC.Mouse() and model.query == ent.query and model.first or nil
@@ -396,25 +347,6 @@ local function draw()
 	wipe(touched)
 	UI.drawnMap, UI.drawnX, UI.drawnY = player()
 	UI.drawnW, UI.drawnH = UI.page:GetWidth(), UI.page:GetHeight()
-	-- (each entry's rows' words as rowSaying says them, from the rows just made: To do's a section
-	-- each, in task order; a thing's page's are its own)
-	wipe(rowSaid)
-	if ent.place.set == "spells" then return end
-	local secs = {}
-	for _, it in ipairs(model.items) do
-		local k = it.e and keyOf(it.e)
-		if k and it.todo then
-			secs[k] = secs[k] or {}
-			secs[k][it.todo] = sig(it)
-		elseif k and rowSaid[k] == nil then
-			rowSaid[k] = sig(it)
-		end
-	end
-	for k, by in pairs(secs) do
-		local words = {}
-		for _, t in ipairs(B.TASKS[ent.place.set]) do if by[t.key] then words[#words + 1] = t.key .. "|" .. by[t.key] end end
-		rowSaid[k] = table.concat(words, ";")
-	end
 end
 draw = WC.Perf.Wrap("Compendium", draw)
 C.BookRedraw = function() draw() end -- the window test draws after sizing the trail
@@ -643,7 +575,7 @@ function UI.more(it, current)
 			return entries
 		end
 		if it and it.e and it.map and it.placed and WC.Aim.Can() then
-			local sub = P.subject(it.e, it.map, it.placed, it.service)
+			local sub = Store.read(L.W,P.subject,it.e, it.map, it.placed, it.service)
 			if sub and #GD.places(sub.placed) > 0 then
 				add("Guide me", function() GD.start(sub) end)
 			end
@@ -700,12 +632,12 @@ end
 local function subjectRow()
 	if nav:Top().place.kind == "map" then
 		local c = UI.mapChosen
-		return c and P.subject(c.e, nav:Top().place.map, c.placed)
+		return c and Store.read(L.W,P.subject,c.e, nav:Top().place.map, c.placed)
 	end
 	local it = UI.items[UI.stops[WC.Mouse() and UI.sel or Rows.padStop()] or 0]
-	if it and it.e and it.map then return P.subject(it.e, it.map, it.placed, it.service) end
+	if it and it.e and it.map then return Store.read(L.W,P.subject,it.e, it.map, it.placed, it.service) end
 	local top = nav:Top().place
-	if top.kind == "thing" then return P.subject((P.thingOf(top.key))) end
+	if top.kind == "thing" then return Store.read(L.W,P.subject,(P.thingOf(top.key))) end
 end
 
 GD.subject = function()
@@ -789,7 +721,7 @@ function UI.openSubjectMap(map, r)
 		place.subject = { map = map, travel = r.travel, name = r.name, cols = r.cols, atlas = r.atlas, key = r.key, placed = r.placed }
 	else
 		local e = r and r.e or top.place.kind == "thing" and P.thingOf(top.place.key)
-		place.subject = P.subject(e, map, r and r.placed, r and r.service)
+		place.subject = Store.read(L.W,P.subject,e, map, r and r.placed, r and r.service)
 	end
 	UI.push(place)
 end
@@ -1104,11 +1036,13 @@ function UI.bindPage(p)
 	local function setCircle() p.pad.circle = (UI.model and UI.model.clear and Editor.clear) or ((nav:Depth() > 1 or nav:ReturnTo()) and UI.pop) or (FX.asked() and Editor.clear) or nil end
 	if hadPad then setCircle() end
 	UI.since = UI.since or 0
-	Store.watch(function() return nav:Top() end, function() return p:IsVisible() end, function()
+	local function foreground()
 		Map.refreshLive()
 		if UI.waiting and not Store.spent() then Rows.reserve() end
 		Map.fogMore()
-	end)
+	end
+	if L.W then L.W.close() end
+	L.W = Store.mount(changed,Rows.stage,foreground)
 	p:SetScript("OnUpdate", WC.Perf.Wrap("Compendium tick", function(_, elapsed)
 		-- its work queued in the background while it is shown (a job's error drops it from the queue)
 		Store.wake()
@@ -1134,14 +1068,12 @@ function UI.bindPage(p)
 		local map, x, y = player()
 		local moved = x and (x ~= UI.drawnX or y ~= UI.drawnY) and UI.wordsMoved(map, x, y)
 		if UI.listDirty or map ~= UI.drawnMap or settled or p:GetWidth() ~= UI.drawnW or p:GetHeight() ~= UI.drawnH then
-			UI.solved = false
 			draw()
 			return
 		end
 		-- places solved and records of things shown, while the things listed stayed: their rows made
 		-- again in place (the whole page only when they cannot be)
-		if UI.solved or next(touched) then
-			UI.solved = false
+		if next(touched) then
 			if not UI.patch(touched) then return draw() end
 			wipe(touched)
 		end
@@ -1151,17 +1083,19 @@ function UI.bindPage(p)
 		UI.cross.Cancel()
 		Store.focus(nil)
 		Store.follow("lookahead",1,{})
-		for _,name in ipairs({"map","page","rows","item","spells","zone"}) do Store.asking(name,nil) end
-		Store.during,L.W.place = nil,nil
+		for _,name in ipairs({"map","rows","zone"}) do Store.asking(name,nil) end
+		Store.during = nil
 		if not p:IsShown() and p.host and p.host.clearAnchor then p.host.clearAnchor() end
 		MK.visit, UI.deferredQuote = nil, nil
 		UI.hoverAt = nil
 		Rows.rowTip(nil)
-		L.W.reset()
+		L.W.close()
+		L.W = nil
 		Editor.done(true)
 		Store.wake()
 	end)
 	WC.KeptHook(UI, "pageShow", p, "OnShow", function()
+		if not L.W then L.W = Store.mount(changed,Rows.stage,foreground) end
 		if p.host and p.host.setAnchor then p.host.setAnchor(10, UI.painted[UI.sel] or UI.shift) end
 		C.Read()
 		-- a place that depends on where the player stands is sorted again as it is looked at anew

@@ -22,10 +22,68 @@ local function spellDetails(r)
 	r.key = r.dest.place.key
 	r.icon = R.SpellIcon(r.spell) or Fmt.NO_ICON
 end
+-- A catalogue row and a search match both need an address only when
+-- shown or breaking a tie. Interning every address resizes Lua's string
+-- table in one unsliceable step.
+local spellAddress = { __index = function(r, k) if k == "key" then return "spell:" .. r.spell end end }
+
 function M.spec(id,name,right,kinds,seen,subtext)
 	return setmetatable({kind="door",spell=id,name=name,resolve=spellDetails,right=right,
-		id=id,kinds=kinds,seen=seen,subtext=subtext}, FX.spellAddress)
+		id=id,kinds=kinds,seen=seen,subtext=subtext}, spellAddress)
 end
+local catalog
+-- Spell packs can be replaced independently of the journal. The name pass
+-- is shared by Home and the browser, started only on demand. Keep a dense
+-- vector, avoiding a large hash resize and client calls for packed names.
+function M.catalogue()
+	local src = C.Sources.Spells() or {}
+	local c = catalog
+	if not c or c.db ~= src.shipped or c.mine ~= src.mine or c.spellRevision ~= FX.spellRevision or c.book ~= C.Journal("book") then
+		c = { spellRevision = FX.spellRevision, db = src.shipped, mine = src.mine, book = C.Journal("book"), total = src.shipped and src.shipped.counts and src.shipped.counts.total or 0, rows = {} }
+		catalog = c
+	end
+	if not c.live or c.revision ~= H.revision then
+		c.live, c.extra, c.views, c.revision = {}, {}, {}, H.revision
+		c.searches = setmetatable({},{__mode="v"})
+		c.count = c.base
+		for id, v in pairs(H.evidence) do
+			c.live[id] = {kinds=v.kinds, seen=v.seen}
+			if not S.Has(id) then
+				local name = R.SpellName(id) or ("Spell #" .. id)
+				c.extra[#c.extra+1] = M.spec(id,name,nil,v.kinds)
+			end
+			if c.count and not c.verified[id] then c.count = c.count + 1 end
+		end
+	end
+	return c
+end
+-- Check the clock between batches of cheap name comparisons.
+local SPELL_BATCH = 16
+local function collect(c, pace)
+	if c.ready then return end
+	if not c.read then
+		c.read = coroutine.wrap(function()
+			local verified, n = {}, 0
+			C.Spells.Each(function(id, name, kinds, seen, subtext)
+				if seen or FX.recipeWitness(id) then
+					if seen then FX.indexSpell(id) end
+					verified[id], n = #c.rows + 1, n + 1
+				end
+				local rows = c.rows
+				rows[#rows + 1] = M.spec(id,name,nil,kinds,seen,subtext)
+				if #rows % SPELL_BATCH == 0 then coroutine.yield() end
+			end)
+			c.verified, c.base, c.count, c.total = verified, n, n, #c.rows
+			for id in pairs(c.live) do if not verified[id] then c.count = c.count + 1 end end
+			return true
+		end)
+	end
+	while not c.ready do
+		c.ready = c.read()
+		if c.ready then c.read = nil else pace() end
+	end
+end
+
 function M.row(id, name, right, source)
 	local r = { spell = id, name = name or P.spellName(id), right = right }
 	spellDetails(r)
@@ -60,18 +118,14 @@ local function finish(items, recent)
 	end
 end
 
--- Keep the sort across keystrokes. Publish complete arrays, one per
--- unfiltered chip and only the most recent search. Rows shared across
--- results are specs, never display slots.
+-- Share immutable spell rows across views. Each query owns its sort and membership.
 local function before(a, b)
 	if a.lower == b.lower then return a.id < b.id end
 	return a.lower < b.lower
 end
 local function build(c, request)
-	local pace = Store.pace
-	-- The full browser directory grows in one allocation slice per frame.
-	-- Live IDs and the independent search index remain available meanwhile.
-	FX.collect(c,function() if Store.spent() then coroutine.yield("frame") end end)
+	local function pace() if Store.spent() then coroutine.yield("frame") end end
+	collect(c,pace)
 	local text, filter = request.text, request.filter
 	local needle, mask = C.Find.Lower(text), S.Kinds[filter]
 	local source = request.source
@@ -89,7 +143,7 @@ local function build(c, request)
 			r.lower = r.lower or C.Find.Lower(r.name)
 			if needle=="" or r.lower:find(needle,1,true) or r.id==numeric then order[#order+1] = r end
 		end
-		if i % FX.SPELL_BATCH == 0 then request.at = i pace() end
+		if i % SPELL_BATCH == 0 then request.at = i pace() end
 	end
 	local sort = WC.Sorting(order, before)
 	while not WC.SortSome(sort, 400) do request.share = sort.share pace() end
@@ -98,25 +152,29 @@ local function build(c, request)
 		if i % 128 == 0 then pace() end
 	end
 	finish(items)
-	C.BookList.stage(items,pace)
+	for who in pairs(Store.jobs[request.slot].askers) do
+		if type(who)=="table" and who.stage then who.stage(items,pace) end
+	end
 	-- Publish in a fresh frame so laying out the viewport has the full slice.
 	coroutine.yield("frame")
-	return function()
+	return function(askers)
 		request.items = items
-		if text == "" then c.views[request.view] = items end
-		Store.dirty("list")
+		for who in pairs(askers) do
+			if type(who)=="table" and who.spell==request and who.notify then who.notify("list") end
+		end
 	end
 end
 Store.loading.reader("spells", {
 	words = "Finding spells",
-	pending = function(ent)
-		local q = M.request
-		return ent.place.set == "spells" and q and Store.pending("spells") and q.source == ent.source and q.filter == (ent.filter or "all") and q.text == (ent.find or "")
+	pending = function(ent,reader)
+		local q = reader.spell
+		return ent.place.set=="spells" and q and Store.pending(q.slot)
 	end,
-	progress = function()
-		local c = M.request.catalog
+	progress = function(_,_,reader)
+		local q = reader.spell
+		local c = q.catalog
 		-- Three phases: names, sort, membership.
-		return #c.rows + c.total * (M.request.share or 0) + (M.request.at or 0), 3 * c.total
+		return #c.rows + c.total * (q.share or 0) + (q.at or 0), 3 * c.total
 	end,
 })
 
@@ -128,29 +186,35 @@ function M.list(ent)
 		{ key = "all", name = "Verified" }, { key = "spell", name = "Spells" }, { key = "aura", name = "Auras" },
 		{ key = "client", name = "All client" },
 	}
-	local c = FX.spells()
-	local items
+	local reader = Store.reader()
+	local c = M.catalogue()
+	local items,held
 	if filter == "recent" then
-		M.request = nil
 		items = recentRows(text)
 		table.insert(items, 1, field(text))
 		finish(items, true)
 	else
-		items = text == "" and c.views[view] or nil
-		if items then M.request = nil else
-			local q = M.request
-			if not q or q.live ~= c.live or q.view ~= view or q.text ~= text or not q.items and not Store.pending("spells") then
-				local last = q and q.view == view and q.text == text and (q.items or q.last)
-				q = { catalog = c, live = c.live, view = view, source = ent.source, filter = filter, text = text, last = last }
-				M.request = q
-				Store.want("spells", "spells", Store.RANK.spells, function() return build(c, q) end, q, nil,
-					function() return M.request == q and c == FX.spells() and q.live == c.live end)
-				Store.wake()
+		local views = text=="" and c.views or c.searches
+		local key = view..":"..text
+		local q = views[key]
+		if not q then
+			q = {catalog=c,live=c.live,source=ent.source,filter=filter,text=text,slot="spells:"..key}
+			views[key] = q
+		end
+		if reader then
+			local last = reader.spell
+			if last and last~=q and last.filter==filter and last.source==ent.source and last.text==text then
+				reader.lastSpells = last.items
 			end
-			items = q.items
+			reader.spell,held = q,reader.lastSpells
+		end
+		items = q.items
+		if not items then
+			Store.want(reader or "provider",q.slot,Store.RANK.spells,function() return build(c,q) end,q,nil,
+				function() return c==M.catalogue() and q.live==c.live end)
+			Store.wake()
 		end
 	end
-	local held = M.request and M.request.last
 	return { items = items or held or { field(text) }, waiting = not items, chips = chips, chip = filter,
 		clear = text ~= "", count = items and items.count }
 end

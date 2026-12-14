@@ -230,7 +230,7 @@ def main():
         local p0 = WC.Pages.Resolve("item:159", { owner = owner })
         assert(p0 and p0.waiting, "frame 0 starts sliced itemWays job")
         c.BookStore.sliceEnd=math.huge
-        c.BookStore.heatWork("item")
+        WC.Step(c.BookStore.jobs["ways:159"],math.huge)
         assert(not c.Ready(), "journal still reading during early packed check")
         local p1 = WC.Pages.Resolve("item:159", { owner = owner })
         assert(p1 and p1.waiting, "local journal still pending must remain explicit")
@@ -240,17 +240,11 @@ def main():
         assert(hasVendor and hasLocalLoad, "packed vendor shown immediately beside explicit journal loading")
         local k1 = WC.Pages.Resolve("known:159", { owner = owner })
         assert(k1 and k1.waiting and #k1.lines > 0, "known:159 shows records with explicit pending local evidence")
-        -- Finish C.Ready() + simulated checkpoint-restored local item indexing WITHOUT waiting for global claimsDone
+        -- The fold publishes even empty postings while global claims are paused.
         local origClaim = c.BookStore.claimWork
         c.BookStore.claimWork = function() return false end
         for _=1,400 do if c.Ready() then break end tick(1) end
-        -- Simulate checkpoint restore wiping FX.byItem and requiring c.BookStore.localItemWork()
-        c.LoadLog.read.restored = true
-        fx.byItem, fx.itemRevision, fx.localItems = {}, {}, { done = false }
-        assert(c.Ready() and not fx.localItemsReady() and not fx.claimsDone)
-        c.BookStore.wake()
-        for _=1,20 do if fx.localItemsReady() then break end tick(1) end
-        assert(fx.localItemsReady() and not fx.claimsDone, "local item index ready while global claims paused")
+        assert(c.Ready() and not fx.claimsDone and select(2,c.BookStore.itemSources(424242)))
         local p2 = WC.Pages.Resolve("item:159", { owner = owner })
         for _=1,30 do local w=c.BookItemModel.itemWays(159); if w and not w.localPending then break end tick(1) end
         local p3 = WC.Pages.Resolve("item:159", { owner = owner })

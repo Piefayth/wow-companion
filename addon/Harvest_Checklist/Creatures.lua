@@ -14,7 +14,7 @@ function C.Facts() return state.facts end
 C.Kept("places", state, "facts", T.Facts)
 if not state.listening then
 	state.listening = true
-	C.OnRecord(function(rec, time, _, reach, scope, events) T.Add(state.facts, rec, time, scope, reach, events) end, T.KINDS)
+	C.OnRecord(function(rec, time, _, reach, scope, events) T.Add(state.facts, rec, time, scope, reach, events) end, T.KINDS, true)
 end
 
 -- Only a tooltip can supply a game name. Packed labels are display fallbacks

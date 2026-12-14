@@ -49,7 +49,12 @@ flayer.npc, flayer.name, flayer.maps = 11737, "Stonelash Flayer", { [1451] = NOW
 store.book.npcs[11737] = flayer
 flayer = assert(store.entry("npc",11737))
 local habitat = { spots = { { x = 100, y = 100, r = 0 } }, areas = {} }
+c.Facts().rev["11737:1451"] = {n=1}
 store.places["11737:1451"] = habitat
+local function showsHabitat(subject)
+    return subject.e==flayer and subject.map==1451 and subject.placed.source=="range"
+        and subject.placed.spots[1]==habitat.spots[1]
+end
 c.Map = function(id) return originalMap(id == 1451 and MAP or id) end
 local casters = c.Spells.CastersOf
 c.Spells.CastersOf = function(id)
@@ -63,7 +68,7 @@ local function hover(key)
     error(key)
 end
 hover("npc:11737")
-assert(u.previewSubject.e == flayer and u.previewSubject.map == 1451 and u.previewSubject.placed == habitat)
+assert(showsHabitat(u.previewSubject))
 hover("npc:999999")
 assert(not u.previewSubject and not u.mini:IsShown() and u.facts[1]:GetText()=="Location unknown")
 c.Spells.CastersOf = casters
@@ -73,13 +78,13 @@ c.BookLootModel.killWorth = function() return 1788, {worth=1978}, 0, 762, 0 end
 flayer.kills = 992
 u.push(P.thing("npc:11737"))
 assert(u.items[u.stops[1]].key=="zone:1451")
-assert(u.previewSubject.e==flayer and u.previewSubject.placed==habitat)
+assert(showsHabitat(u.previewSubject))
 assert(u.factSummary.layout and u.factSummary.layout.leads==1, "initial habitat must show the creature card")
 assert(u.factSummary.items[1].label:GetText()=="Est. kill worth")
 c.BookLootModel.killWorth = worth
 MOUSE = true
 for _, a in ipairs(u.more()) do if a[1]=="Map" then a[2]() break end end
-assert(c.BookNav:Top().place.map == 1451 and u.mapChosen.e == flayer and u.mapChosen.placed == habitat)
+assert(c.BookNav:Top().place.map == 1451 and showsHabitat(u.mapChosen))
 u.pop()
 u.openSubjectMap(MAP, { travel=true, map=MAP, placed=habitat, key="route", name="Flight" })
 assert(u.mapChosen.travel and not c.BookGuide.label())

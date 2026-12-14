@@ -241,30 +241,21 @@ local GATHER_WAY = { [182] = "herb", [186] = "mine" }
 -- An item's sources can be a thousand rows. One sliced job serves every reader.
 -- Open navigation entries retain results. Jobs retain their inputs until completion.
 Item.ways = Item.ways or setmetatable({}, { __mode = "v" })
-Item.wayReaders = Item.wayReaders or setmetatable({}, { __mode = "k" })
-local ways, readers = Item.ways, Item.wayReaders
+local ways = Item.ways
 -- the item a page is of (its page, a way's level or its list, How we know), nil for another page
 local function itemOf(place)
 	local side, id = tostring(place.key or place.arg or ""):match("^(%a+):(%d+)")
 	if side == "item" or side == "known" or P.GET_SIDE[side] then return tonumber(id) end
 end
-function Item.retainWays(owner, place)
-	local id = itemOf(place)
-	if not (owner and id) then return end
-	local w = ways[id] or {}
-	ways[id] = w
-	local held = readers[owner] or {}
-	readers[owner], held[id] = held, w
-end
 local function inputs(id)
-	local ready, rev = FX.localItemsReady(), FX.itemRevision[id]
+	local ready, rev, root = C.Ready(), FX.itemRevision[id], FX.personal
 	local loot = Src.Loot()
 	local lootRev, generation = loot and loot.revision, C.Claims.Generation()
 	local evidence = Recipe.itemFacts(id).evidence
 	local map, x, y = player()
 	local solves, names = Store.solves, C.NpcRevision()
 	return function(result)
-		if ready ~= FX.localItemsReady() or rev ~= FX.itemRevision[id] or loot ~= Src.Loot()
+		if root ~= FX.personal or ready ~= C.Ready() or rev ~= FX.itemRevision[id] or loot ~= Src.Loot()
 			or lootRev ~= (loot and loot.revision) or generation ~= C.Claims.Generation()
 			or evidence ~= Recipe.itemFacts(id).evidence then return false end
 		if result then
@@ -280,10 +271,13 @@ end
 function Item.itemWays(id)
 	local w = ways[id] or {}
 	ways[id] = w
+	local reader = Store.reader()
+	if reader then reader.ways = w end
 	local slot = "ways:" .. id
-	if not (w.valid and w.valid(w.sections)) and not Store.pending(slot) then
+	if w.valid and w.valid(w.sections) then return w.sections end
+	do
 		local valid, made = inputs(id)
-		Store.want("item", slot, Store.RANK.item, function()
+		Store.want(reader or "item", slot, Store.RANK.item, function()
 			made = Item.itemWaySections(id, Store.pace)
 			made.by = Item.waySources(made)
 			return function()
@@ -293,7 +287,6 @@ function Item.itemWays(id)
 		end, w, nil, function() return valid(made) end)
 		Store.wake()
 	end
-	return w.sections
 end
 L.reader("ways", { words = "Finding where it comes from",
 	pending = function(ent)
@@ -316,7 +309,7 @@ function Item.reference(id, ways)
 	if next(ref) then ref.source = C.Claims.BaselineSource(); return ref end
 end
 function Item.itemWaySections(id, pace)
-	local localPending = not FX.localItemsReady()
+	local localPending = not C.Ready()
 	local out = { localPending = localPending }
 	local function section(label, rows, way)
 		if #rows == 0 then return end

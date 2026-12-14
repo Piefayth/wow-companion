@@ -139,7 +139,55 @@ def postings():
     """)
 
 
+def personal_evidence():
+    import luagame
+    lua = luagame.runtime()
+    lua.execute("""
+        EVENTS = {}
+        WC = {
+            Module=function() return {On=function(_,_,fn) SCAN=fn end,
+                Event=function(_,event,fn) EVENTS[event]=fn end} end,
+            Use=function() error("factual query requested a valuation") end
+        }
+        function wipe(t) for k in pairs(t) do t[k]=nil end end
+        WowCompanionLootDB={party={}}
+    """)
+    lua.execute((Path(__file__).resolve().parents[1] / "addon/WowCompanion_Loot/LootData.lua").read_bytes())
+    lua.execute("""
+        local D=WC.LootData
+        WowCompanionLootDB.party[4000]={n=3,e=1,i={[99]={n=2,q=5}}}
+        local sample=D.LootSamples(99)[1]
+        assert(sample.npc==4000 and sample.group and sample.of==4 and sample.quantity==5)
+        local ids,rev=D.Givers(99),D.revision
+        assert(#ids==1 and ids[1]==4000)
+        SCAN()
+        EVENTS.SKILL_LINES_CHANGED()
+        EVENTS.ITEM_DATA_LOAD_RESULT()
+        assert(D.revision==rev and D.Givers(99)==ids)
+        WowCompanionLootDB.party[4000]=nil
+        D.Changed()
+        assert(D.revision>rev and #D.Givers(99)==0)
+    """)
+    lua, _ = setup(17, chunks=[])
+    lua.execute("""
+        local C,nav=HarvestChecklist,PROVIDED.nav
+        local S=C.BookStore
+        C.Read()
+        for i=1,100 do TICK(.05,true) if S.known() then break end end
+        local rec={kind="trainer",npc=900,type=2,rows={{spell=2660}},map=MAP,x=100,y=200}
+        C.journal.fold(rec,20)
+        local line=assert(C.ProfessionSpells[2660])
+        assert(C.BookIndex.professionsOf(S.entry("npc",900))[line]=="ours")
+        nav.nearest("trainer",line)
+        S.sliceEnd=math.huge
+        S.solve()
+        local nearest=assert(nav.nearest("trainer",line))
+        assert(nearest.npc==900 and not nav.nearest("trainer",line+1))
+    """)
+
+
 def main():
+    personal_evidence()
     quest_evidence()
     postings()
     lua, _ = setup(17, plant=True, packs=True)

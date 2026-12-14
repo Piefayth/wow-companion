@@ -25,9 +25,9 @@ MapOverlays.lua
 MapArt.lua
 BookFormat.lua
 BookIndex.lua
+Fused.lua
 BookStore.lua
 BookMarket.lua
-Fused.lua
 BookPlaces.lua
 BookLootModel.lua
 BookRecipeModel.lua

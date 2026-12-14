@@ -2,13 +2,120 @@
 from harness_compendium import setup
 
 
+def publications():
+    lua, _ = setup(17, chunks=[], headless=True)
+    lua.execute("""
+        local C=HarvestChecklist
+        local S,X,I,L=C.BookStore,C.BookIndex,C.BookItemModel,C.BookListModel
+        C.Read()
+        for i=1,100 do TICK(.05,true) if S.known() then break end end
+        assert(S.known())
+        local function sell(npc,item,time)
+            S.onRecord({kind="vendor",npc=npc,rows={{item=item,price=500}}},time or 1,"me")
+        end
+        for i=1,64 do sell(i,88) end
+        local read=coroutine.wrap(function()
+            return X.posting("byItem",88,coroutine.yield)
+        end)
+        assert(not read())
+        sell(65,88)
+        local held
+        repeat held=read() until held
+        local seen={}
+        for _,e in ipairs(held) do assert(not seen[e.npc]); seen[e.npc]=true end
+        assert(#held==65 and seen[65] and X.byItem[88]==held)
+        sell(66,88)
+        assert(#held==65 and #X.byItem[88]==66)
+        local function ways(id)
+            S.sliceEnd=math.huge
+            I.itemWays(id)
+            while S.jobs["ways:"..id] do WC.Step(S.jobs["ways:"..id],math.huge) end
+            return assert(I.itemWays(id))
+        end
+        sell(70,99)
+        assert(ways(99)[1].rows[1].src=="npc:70")
+        local rev=X.itemRevision[99]
+        sell(70,100,2)
+        assert(X.itemRevision[99]>rev and not I.itemWays(99))
+        assert(#ways(99)==0 and ways(100)[1].rows[1].src=="npc:70")
+
+        local tx=assert(C.journal.tx)
+        local calls={}
+        local observer=S.mount(function(kind)
+            assert(not tx.live)
+            calls[kind]=true
+        end)
+        C.OnRecord(function() assert(not tx.live); calls.read=true end,{})
+        C.journal.fold({kind="vendor",npc=71,rows={{item=99}}},3)
+        assert(calls.read and calls.record)
+        observer.close()
+
+        local one,two=S.mount(),S.mount()
+        local frost={place=C.BookPlaces.spells(),find="frost"}
+        local fire={place=C.BookPlaces.spells(),find="fire"}
+        L.prepare(frost,nil,one)
+        L.prepare(fire,nil,two)
+        local old,other=one.spell,two.spell
+        assert(old~=other and S.jobs[old.slot] and S.jobs[other.slot])
+        frost.find="fire"
+        L.prepare(frost,nil,one)
+        assert(not S.jobs[old.slot] and one.spell==other and S.jobs[other.slot].askers[one])
+        one.close()
+        assert(S.jobs[other.slot].askers[two])
+        two.close()
+        assert(not S.jobs[other.slot])
+
+        one,two=S.mount(),S.mount()
+        C.Find.Set(X.ix,"item:900001",{name={"Frost"}})
+        C.Find.Set(X.ix,"item:900002",{name={"Fire"}})
+        L.prepare({place=C.BookPlaces.home(),find="frost"},nil,one)
+        L.prepare({place=C.BookPlaces.home(),find="fire"},nil,two)
+        for i=1,500 do
+            TICK(.05,true)
+            if not one.search.job and not two.search.job then break end
+        end
+        assert(one.search.hits["item:900001"] and not one.search.hits["item:900002"])
+        assert(two.search.hits["item:900002"] and not two.search.hits["item:900001"])
+        local closed=one.search
+        one.close()
+        assert(not X.asked(closed) and X.asked(two.search))
+        two.close()
+        assert(not X.searching())
+
+        tx.restored=true
+        local a,b=S.mount(nil,coroutine.yield),S.mount(nil,coroutine.yield)
+        local first={place=C.BookPlaces.spells(),find="frost"}
+        local second={place=C.BookPlaces.spells(),find="arcane"}
+        L.of=function(input) return {items={{name=input.find}}} end
+        local function resume(reader)
+            WC.Step(assert(S.jobs["model:"..tostring(reader)]),math.huge)
+        end
+        L.prepare(first,nil,a)
+        L.prepare(second,nil,b)
+        resume(a)
+        resume(b)
+        first.find="fire"
+        resume(a)
+        assert(not a.request.result and a.request.find=="frost")
+        L.prepare(first,nil,a)
+        resume(a)
+        resume(a)
+        assert(L.prepare(first,nil,a).items[1].name=="fire")
+        a.close()
+        resume(b)
+        assert(L.prepare(second,nil,b).items[1].name=="arcane")
+        b.close()
+    """)
+
+
 def main():
+    publications()
     lua, _ = setup(17, plant=True, headless=True)
     lua.execute("""
         local C = HarvestChecklist
         local store, list, item = C.BookStore, C.BookListModel, C.BookItemModel
         assert(HarvestChecklist.BookState == nil and C.BookUI == nil and C.BookNav == nil)
-        assert(not C.BookMap and not C.BookGuide and C.Fused and not store.active())
+        assert(not C.BookMap and not C.BookGuide and C.Fused and not store.loading.W)
         local home = {place=C.BookPlaces.home()}
         local function summary(ready)
             local model = list.homeItems(home)
@@ -48,7 +155,7 @@ def main():
         end
         local before, count = facts(false)
         assert(before[2] == "…" and before.hasSubSlot and not before.sub)
-        store.heats["4:"..MAP] = {views={[p.drawn or false]={most={4,10}, empty=3}}}
+        store.setHeat("4:"..MAP,p,{most={4,10},empty=3})
         local after, n = facts(false)
         assert(n == count and after[2] == "4 of 10 looks" and after.hasSubSlot)
         assert(after.sub == "3 empty (10+ looks)" and not facts(true))
