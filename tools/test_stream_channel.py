@@ -778,16 +778,18 @@ class Channel(unittest.TestCase):
         lua.execute((LINK/"Link.lua").read_bytes())
         lua.execute(b"""
             WC.Link.Unheard=function() return nil end
+            function UnitGUID() return "Player-1" end
             local poll, link=frames[2],frames[3]
             link:OnEvent("ADDON_LOADED","WowCompanion_Link")
-            WowCompanion_Mail={session=1,bell=3,stream=ad(1,1)}
+            WowCompanionLinkDB.mailOwner="Player-1"
+            WowCompanion_Mail={owner="Player-1",session=1,bell=3,stream=ad(1,1)}
             C_AddOns={GetNumAddOns=function() return 8 end,GetAddOnInfo=function() return "WowCompanion_S001" end,
                 LoadAddOn=function() WowCompanion_Mail=mail return true end}
             link:OnEvent("PLAYER_ENTERING_WORLD")
             WC.Send("STREAM_DEMAND",true)
             assert(not WC.Stream.State().armed)
             local function receive(n,k)
-                mail={session=1,bell=n,stream=ad(k,k)}
+                mail={owner="Player-1",session=1,bell=n,stream=ad(k,k)}
                 t=t+.11 poll:OnUpdate(.11)
                 t=t+.03 poll:OnUpdate(.03)
             end
