@@ -475,7 +475,7 @@ function C.Read()
 					end
 					state.at = at
 					while not read(each,spent) do coroutine.yield() end
-					tx.line = cursor.ordinal
+					tx.line = math.max(1, cursor.ordinal or 1)
 					stream.flush()
 					tx.line = nil
 					log.dropped = log.dropped+stream.dropped

@@ -190,9 +190,11 @@ local function directory(tx,name,blocks,count)
 			local n = d.cache[key]
 			if n then v=n.value else v=d.weak[key] end
 			if v==nil then
+				if tx.rejected then return end
 				local ok,bytes,seq,line
 				ok,v,bytes,seq,line = pcall(K.Decode,name,key,d.blocks[key])
 				if not ok or not seq or seq>tx.cut or not line or line<1 then
+					tx.rejected = true
 					tx.reject(name)
 					return
 				end
