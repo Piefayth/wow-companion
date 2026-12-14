@@ -2,9 +2,7 @@
 block, on the game's Lua 5.1 with Core's gate (tools/luagame.py). A file run again is the addon's own
 code: what holds its published table (`local S = WC.Style`) sees the new code, and its own functions
 read and write through to that table; a press of the player's through a function it defined acts, while
-agent code calling the same function is still refused; its private table refuses use, said with the
-file's name; a file of an addon the game has not loaded is skipped; a fight or the game's restriction
-runs nothing, and nothing runs past its due.
+agent code calling the same function is still refused. Check ownership, validation and rollback across a batch.
 """
 import os
 import re
@@ -17,6 +15,7 @@ import luagame  # noqa: E402
 LINK = os.path.join(luagame.ROOT, "addon", "WowCompanion_Link", "Link.lua")
 
 GAME = r"""
+WowCompanion_Build = "stamp"
 WC = { Held = function() return HELD end }
 FIGHT = nil
 SENT = {}
@@ -50,13 +49,16 @@ function WC.Counter.Post() press("Post", WC.Counter.Act) end
 """
 
 
-def dev_load(lua, files, due=2000):
+def dev_load(lua, files, due=2000, holder="A", previous=None, build="stamp", restore=False):
     g = lua.globals()
     g.SENT = lua.table()
-    msg = lua.eval("function(files, due) local t = {} for i, f in ipairs(files) do t[i] = { path = f[1], text = f[2] } end "
-                   "return { kind = 'dev_load', files = t, key = 'k', due = due } end")(
-        lua.table_from([lua.table_from(f) for f in files]), due)
-    g.DEV_LOAD(msg)
+    g.SEQ = (g.SEQ or 0) + 1
+    changes = [dict(path=p, text=t, installed=STYLE if p == "WowCompanion/Style.lua" else "") for p, t in files]
+    msg = dict(key="k", due=due, changes=changes, holder=holder, build=build, restore=restore,
+               previous=previous or (g.WCPreview.id if g.WCPreview else "none"), preview=str(g.SEQ))
+    if not holder:
+        msg["lease"] = 30
+    g.DEV_LOAD(lua.table_from(msg, recursive=True))
     return [line for text in g.SENT.values() for line in str(text).split("\n")]
 
 
@@ -85,10 +87,15 @@ def main():
     want((name, new) == ("new 0.5", "new field"), "what took the table at its load sees the new code: %s %s" % (name, new))
     lua.execute('WC.Style.Remember("kept")')
     want(lua.eval("OLD.remembered") == "kept", "the file's own functions write through to the table every file holds")
-    # the installed copy put back: its values and functions again (a field only the worktree's copy set
-    # stays until a reload)
-    dev_load(lua, [("WowCompanion/Style.lua", STYLE)])
-    want(lua.eval("PAGE_DRAWS()") == ("old 1", "new field"), "the installed copy run again puts its code back")
+    for args in [dict(holder="B"), dict(holder=None), dict(build="stale"), dict(previous="none"), dict(holder="B", restore=True)]:
+        said = dev_load(lua, [("WowCompanion/Style.lua", "RAN = true")], **args)
+        want(said[1].startswith(("BUSY ", "OWNER ")) and not g.RAN and lua.eval("WC.Style.NEW") == "new field",
+             "refuse competing or stale edit %s: %s" % (args, said))
+    said = dev_load(lua, [], restore=True)
+    want(said[1].startswith("RESTORED:") and lua.eval("PAGE_DRAWS()") == ("old 1", None), "installed exports restored")
+    for path, text in [("WowCompanion/Invalid.lua", "invalid ="), ("WowCompanion_Travel/Plan.lua", "")]:
+        said = dev_load(lua, [("WowCompanion/Style.lua", "RAN = true"), (path, text)])
+        want(said[1].startswith("BUSY ") and not g.RAN, "validate every file before starting: %s" % said)
 
     # the press check: a press of the player's (a macro's chunk) through a function a dev_load defined
     # acts; agent code calling it is refused, as before
@@ -105,12 +112,10 @@ def main():
     lua.execute("WC.Counter.Act()")
     want(not list(lua.eval("DID").values()), "the act with no press round it did nothing")
 
-    # the private table refuses, the error naming the file; another addon's file not loaded is skipped
-    said = dev_load(lua, [("WowCompanion/Private.lua", "local _, ns = ...\nns.x = 1\n"), ("WowCompanion_Travel/Plan.lua", "RAN = true")])
-    want(said[1] == "LOADED WowCompanion/Private.lua", "the files run: %s" % said)
+    said = dev_load(lua, [("WowCompanion/Style.lua", NEW_STYLE), ("WowCompanion/Private.lua", "local _, ns = ...\nns.x = 1\n")])
+    want(said[1].startswith("BUSY ") and lua.eval("PAGE_DRAWS()") == ("old 1", None), "failed batch rolled back: %s" % said)
     want(any(line.startswith("x1 Interface\\AddOns\\WowCompanion\\Private.lua:2:") and "private table" in line for line in said),
          "the private table's refusal names the file and line: %s" % said)
-    want(any(line.startswith("SKIPPED WowCompanion_Travel/Plan.lua") for line in said) and not g.RAN, "a file of an addon not loaded is skipped")
 
     # a fight runs nothing and says so; past its due nothing runs and nothing is said
     g.HELD = "the player is in a fight"
@@ -119,6 +124,13 @@ def main():
     g.HELD = None
     said = dev_load(lua, [("WowCompanion/Style.lua", "RAN = true")], due=999)
     want(said == [] and not g.RAN, "past its due nothing runs: %s" % said)
+
+    bad = dict(key="k", previous=g.WCPreview.id, holder="A", preview="broken", build="stamp", due=2000,
+               changes=[dict(path="WowCompanion/Style.lua", text="error('apply')", installed="error('undo')")])
+    reply = g.DEV_LOAD(lua.table_from(bad, recursive=True))
+    want("RELOAD REQUIRED" in reply and "undo" in reply, "report an incomplete rollback")
+    said = dev_load(lua, [("WowCompanion/Style.lua", "RAN = true")])
+    want("RELOAD REQUIRED" in said[1] and not g.RAN, "incomplete rollback blocks further edits")
 
     for p in problems:
         print("PROBLEM " + p)

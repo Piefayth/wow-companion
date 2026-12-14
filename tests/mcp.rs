@@ -254,6 +254,20 @@ fn journal_writes_stay_in_the_test_install_and_show_only_previews_scores() {
     assert_eq!(call("journal_query",json!({"action":"resolve"}))["isError"],false);
     let saved: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     assert_eq!(saved["predictions"]["P1"]["outcome"],true);
+
+    let writers: Vec<_> = (0..4).map(|i| {
+        let (mut writer, mut ask) = start(command("5000"));
+        std::thread::spawn(move || {
+            let reply = ask("journal_query", json!({"action":"question","of":"money","subject":format!("q{i}")}));
+            drop(ask);
+            assert!(writer.wait().unwrap().success());
+            assert_eq!(reply["isError"],false,"{reply}");
+        })
+    }).collect();
+    for writer in writers { writer.join().unwrap(); }
+    let money: Value = serde_json::from_slice(&fs::read(root.join("player/journal-money.json")).unwrap()).unwrap();
+    assert_eq!(money["questions"].as_object().unwrap().len(), 4);
+    assert_eq!(money["next"]["Q"], 5);
     drop(call);
     assert!(child.wait().unwrap().success());
     fs::remove_dir_all(root).unwrap();
@@ -451,7 +465,7 @@ fn live_calls_recheck_ownership_and_pick_up_only_the_ticketed_prefix() {
     save(1,"queued");
     let command = || {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_wow-companion"));
-        cmd.env("LOCALAPPDATA",&root).env("WOW_COMPANION_SLOT","").env("WOW_COMPANION_ROUND","turn test")
+        cmd.env("LOCALAPPDATA",&root).env("WOW_COMPANION_SLOT","").env("WOW_COMPANION_ROUND","turn test").env("WOW_COMPANION_ROUND_NUMBER","0")
             .env("WOW_COMPANION_LAUNCH",":42:1");
         cmd
     };
@@ -501,23 +515,13 @@ fn live_calls_recheck_ownership_and_pick_up_only_the_ticketed_prefix() {
     let (mut child,mut call) = start(command());
     for (tool,args) in &writes { offline(&call(tool,args.clone())) }
     assert_eq!(call("pickup_followups",json!({"ticket":"999"}))["isError"],true);
-    assert!(!run.join("pickup-1").exists());
-    std::thread::scope(|scope| {
-        let result = scope.spawn(|| call("pickup_followups",pickup.clone()));
-        let path = run.join("pickup-1");
-        let start = std::time::Instant::now();
-        while !path.exists() {
-            assert!(start.elapsed().as_secs()<2);
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        assert_eq!(fs::read_to_string(&path).unwrap(),"[43]");
-        save(1,"running");
-        fs::remove_file(path).unwrap();
-        let r = result.join().unwrap();
-        assert_eq!(r["isError"],false,"{r}");
-        let text = r["content"][0]["text"].as_str().unwrap();
-        assert!(text.contains("add \"this\"\nline") && !text.contains("later") && text.ends_with("RECEIVED\n"));
-    });
+    let result = call("pickup_followups",pickup.clone());
+    assert_eq!(result["isError"],false,"{result}");
+    let text = result["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("add \"this\"\nline") && !text.contains("later") && text.ends_with("RECEIVED\n"));
+    assert!(text.contains("42:1:0:43"));
+    assert_eq!(fs::read_to_string(run.join("offer-1-0-43")).unwrap(),"[43]");
+    assert_eq!(serde_json::from_slice::<Value>(&fs::read(&ledger).unwrap()).unwrap()["jobs"][1][2], "queued");
     assert_eq!(call("pickup_followups",pickup)["isError"],true);
     save(2,"running");
     for (tool,args) in writes { denied(call(tool,args)) }

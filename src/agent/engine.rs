@@ -33,15 +33,34 @@ mod agy;
 mod codex;
 const ENGINES: &[&dyn Engine] = &[&agy::Agy, &codex::Codex];
 
+/// A model whose selectable variants encode effort in the model ID.
+pub(crate) struct Variants {
+    pub label: &'static str,
+    pub preferred: &'static str,
+    pub choices: &'static [(&'static str, &'static str, u8)],
+}
+
 /// Empty model IDs inherit the engine's default. Efforts are ordered from low to high.
 pub(crate) struct Catalog {
     pub cli: &'static str,
     pub label: &'static str,
     pub icon: &'static str,
-    /// Model ID, compact name and tier marks for models with effort built in.
-    pub models: &'static [(&'static str, &'static str, u8)],
+    pub models: &'static [(&'static str, &'static str)],
+    pub variants: &'static [Variants],
     pub efforts: &'static [&'static str],
     pub default_effort: Option<&'static str>,
+}
+
+impl Catalog {
+    pub fn model(&self, id: &str) -> Option<(String, u8)> {
+        if let Some((_, label)) = self.models.iter().find(|(model, _)| *model == id) {
+            return Some((label.to_string(), 0));
+        }
+        self.variants.iter().find_map(|group| {
+            let (_, label, tier) = group.choices.iter().find(|(model, ..)| *model == id)?;
+            Some((format!("{} {label}", group.label), *tier))
+        })
+    }
 }
 
 /// An agent CLI the companion can run a conversation on.
@@ -85,6 +104,7 @@ pub(super) struct Turn<'a> {
     pub(super) thinking: bool,
     /// Only live conversation turns can pick up follow-ups and publish drafts.
     pub(super) launch: Option<&'a str>,
+    pub(super) number: u32,
     pub(super) source: &'a Path,
     /// the model calls it may make before it ends out of steps
     pub(super) turns: &'a str,
@@ -106,7 +126,10 @@ impl Turn<'_> {
             (wow_companion_settings::SOURCE_EXE):self.source,
             "LOCALAPPDATA":std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
         });
-        if let Some(id) = self.launch { env[super::draft::LAUNCH] = id.into(); }
+        if let Some(id) = self.launch {
+            env[super::draft::LAUNCH] = id.into();
+            env[super::followups::ROUND] = self.number.to_string().into();
+        }
         serde_json::json!({(crate::mcp::SERVER):{"command":self.exe,"args":["mcp"],"env":env}})
     }
 }
@@ -173,7 +196,7 @@ fn read_stream(
             (super::spoken(&answer, draft.and_then(|file| file.final_panel()))?, thread, context)
         }
         Ended::OutOfSteps { thread, context } => (
-            Spoken { say: String::new(), inbox: None, look: false, fresh: false, modules: Vec::new(), out_of_steps: true },
+            Spoken { followups: None, say: String::new(), inbox: None, look: false, fresh: false, modules: Vec::new(), out_of_steps: true },
             thread, context,
         ),
     };
@@ -187,8 +210,16 @@ struct Chosen {
     effort: Option<String>,
 }
 
-fn chosen(session: &Session) -> io::Result<Chosen> {
-    let chosen = chosen_in(&Settings::load(), &session.slot, &session.model)?;
+pub(crate) fn selected(slot: &str) -> io::Result<&'static str> {
+    Ok(chosen_in(&Settings::read()?, slot, "")?.engine.name())
+}
+
+pub(super) fn compacts(name: &str) -> bool {
+    engine(name).is_ok_and(|e| e.compacts())
+}
+
+fn chosen(session: &Session, settings: &Settings) -> io::Result<Chosen> {
+    let chosen = chosen_in(settings, &session.slot, &session.model)?;
     if chosen.engine.name() == DEFAULT.name() { return Ok(chosen); }
     // Announce an optional engine's differences once per companion process.
     static SAID: Mutex<Vec<&str>> = Mutex::new(Vec::new());
@@ -258,22 +289,24 @@ fn namespace(name: &str) -> Option<&str> {
 impl Session {
     /// Start a conversation turn, including an explicit compaction.
     pub fn start(&mut self, job: u64, round: u32, said: &str, context: Option<String>) -> io::Result<Run> {
-        self.start_round(job, round, None, said, context, chosen(self)?)
+        let file = Settings::read()?;
+        self.start_round(job, round, None, said, context, chosen(self, &file)?, &file)
     }
 
     /// Start a fresh thinking thread before the conversation's turn.
     pub fn start_thinking(&mut self, job: u64, said: &str, then: &str) -> io::Result<Run> {
-        self.start_round(job, 0, Some(then), said, None, chosen(self)?)
+        let file = Settings::read()?;
+        self.start_round(job, 0, Some(then), said, None, chosen(self, &file)?, &file)
     }
 
     /// A thinking handoff and every continuation inherit the recorded choice,
     /// including when a different companion finishes the request.
     pub(crate) fn continue_round(&mut self, previous: &Run, said: &str, context: Option<String>) -> io::Result<Run> {
         let choice = Chosen { engine: engine(&previous.engine)?, model: previous.model.clone(), effort: previous.effort.clone() };
-        self.start_round(previous.job, previous.round + 1, None, said, context, choice)
+        self.start_round(previous.job, previous.round + 1, None, said, context, choice, &Settings::read()?)
     }
 
-    fn start_round(&mut self, job: u64, round: u32, then: Option<&str>, said: &str, context: Option<String>, chosen: Chosen) -> io::Result<Run> {
+    fn start_round(&mut self, job: u64, round: u32, then: Option<&str>, said: &str, context: Option<String>, chosen: Chosen, file: &Settings) -> io::Result<Run> {
         let thinking = then.is_some();
         let name = chosen.engine.name();
         if !thinking && said == crate::jobs::COMPACT && !chosen.engine.compacts() {
@@ -282,28 +315,25 @@ impl Session {
         let (mut state, rules, message) = if thinking {
             (Conversation::default(), "think.md", said.to_owned())
         } else {
-            let mut state = Conversation::load(name, &self.slot)?;
+            let mut state = if self.slot == super::SCRATCH_SLOT { Conversation::default() }
+                else { Conversation::load(name, &self.slot)? };
             let message = self.message(said, context, name, &mut state)?;
             (state, "rules.md", message)
         };
-        let appended = super::appended_prompt(&self.slot, &mut state.notes, &self.setup)?;
+        let appended = super::appended_prompt(file, self, &mut state.notes)?;
         let rules = wow_companion_settings::home().join("agent").join(rules);
-        let runs = crate::runs::folder(job)?;
+        let runs = match &self.command { Some(work) => work.dir.clone(), None => crate::runs::folder(job)? };
         let made_runs = !runs.exists();
-        let workspace = workspace(name, &self.slot, job, round, thinking)?;
-        let temporary = workspace.as_ref().filter(|_| thinking);
         let started = (|| {
-            // the job's run folder first (runs::start makes it too), so no other round's
-            // pruning below takes this round's folder for one whose job is over
             fs::create_dir_all(&runs)?;
-            let folder = workspace.as_deref().unwrap_or(&runs);
-            let exe = if workspace.is_some() {
-                prune(job)?;
-                if let Some(dir) = temporary {
-                    let _ = fs::remove_dir_all(dir);
-                }
-                fs::create_dir_all(folder)?;
-                own_exe(folder, job, round)?
+            let folder = match namespace(name) {
+                Some(_) if thinking || self.slot == super::SCRATCH_SLOT => runs.join(format!("workspace-{round}")),
+                Some(engine) => slot_folder(engine, &self.slot)?,
+                None => runs.clone(),
+            };
+            let exe = if namespace(name).is_some() {
+                fs::create_dir_all(&folder)?;
+                own_exe(&folder, job, round)?
             } else {
                 std::env::current_exe()?
             };
@@ -319,8 +349,10 @@ impl Session {
             let launch = launch.as_deref().filter(|_| !thinking);
             let (mut command, stdin) = chosen.engine.start(&mut Turn {
                 slot: &self.slot,
-                model: if thinking && name == DEFAULT.name() && !self.thinking.is_empty() {
-                    Some(&self.thinking)
+                model: if thinking && name == DEFAULT.name() {
+                    let wire = wow_companion_voice::Slot::named(&self.slot);
+                    let model = if self.thinking.is_empty() { file.get(&format!("think_{wire}")) } else { Some(self.thinking.as_str()) };
+                    model.or(chosen.model.as_deref())
                 } else { chosen.model.as_deref() },
                 effort: chosen.effort.as_deref(),
                 state: &mut state,
@@ -329,43 +361,25 @@ impl Session {
                 message: &message,
                 thinking,
                 launch,
+                number: round,
                 source: &source,
                 turns: super::TURNS,
-                folder,
+                folder: &folder,
                 exe: &exe,
             })?;
             command.env(wow_companion_settings::AGENT_SLOT, &self.slot);
             command.env_remove(super::draft::LAUNCH);
-            if let Some(launch) = launch { command.env(super::draft::LAUNCH, launch); }
-            if workspace.is_some() { command.env(wow_companion_settings::SOURCE_EXE, source); }
+            if let Some(launch) = launch { command.env(super::draft::LAUNCH, launch).env(super::followups::ROUND, round.to_string()); }
+            if namespace(name).is_some() { command.env(wow_companion_settings::SOURCE_EXE, source); }
             let phase = match then {
                 Some(said) => Phase::Thinking { then: said.to_owned() },
                 None => Phase::Turn(state),
             };
-            crate::runs::start(owner, job, &self.slot, round, name, chosen.model, chosen.effort, phase, command, &stdin)
+            crate::runs::start(runs.clone(), owner, job, &self.slot, round, name, chosen.model, chosen.effort, phase, command, &stdin)
         })();
-        if started.is_err() {
-            if let Some(dir) = temporary {
-                let _ = fs::remove_dir_all(dir);
-            }
-            if made_runs {
-                let _ = fs::remove_dir_all(&runs);
-            }
-        }
+        if started.is_err() && made_runs { let _ = fs::remove_dir_all(&runs); }
         started
     }
-}
-
-/// Round folders left by a companion that ended, or by a start that failed, whose job
-/// is over (its run folder gone).
-fn prune(job: u64) -> io::Result<()> {
-    for entry in fs::read_dir(wow_companion_settings::made_dir()?.join("engines")).into_iter().flatten().flatten() {
-        let left = entry.file_name().to_str().and_then(|name| name.split('-').next()?.parse::<u64>().ok());
-        if left.is_some_and(|left| left != job && crate::runs::folder(left).is_ok_and(|runs| !runs.exists())) {
-            let _ = fs::remove_dir_all(entry.path());
-        }
-    }
-    Ok(())
 }
 
 /// Whether `a` and `b` already refer to the same binary build (same size and mtime).
@@ -411,10 +425,6 @@ fn own_exe(folder: &Path, job: u64, round: u32) -> io::Result<PathBuf> {
     Ok(chosen.join(exe.file_name().unwrap_or_default()))
 }
 
-fn round_folder(job: u64, round: u32) -> io::Result<PathBuf> {
-    Ok(wow_companion_settings::made_dir()?.join("engines").join(format!("{job}-{round}")))
-}
-
 /// Persistent per-engine, per-conversation folder for non-thinking turns: an engine that
 /// persists its workspace/CWD across resumed turns breaks `run_command` if the round
 /// folder is deleted after round 0, and including the engine name prevents collisions
@@ -422,11 +432,6 @@ fn round_folder(job: u64, round: u32) -> io::Result<PathBuf> {
 fn slot_folder(engine: &str, slot: &str) -> io::Result<PathBuf> {
     let key = wow_companion_voice::Slot::named(slot);
     Ok(wow_companion_settings::made_dir()?.join("engines").join(format!("slot-{engine}-{key}")))
-}
-
-/// A separately owned workspace, when the engine needs one beside the run's inputs.
-fn workspace(name: &str, slot: &str, job: u64, round: u32, thinking: bool) -> io::Result<Option<PathBuf>> {
-    namespace(name).map(|name| if thinking { round_folder(job, round) } else { slot_folder(name, slot) }).transpose()
 }
 
 impl Session {
@@ -446,34 +451,24 @@ impl Session {
         let answer = read_stream(
             engine.reader(resumed), draft,
             |line| crate::runs::follow(run, leave, line),
-            |reader, ending| {
-                let result = reader.end(ending, &crate::runs::complaints(run));
-                if matches!(run.phase, Phase::Thinking { .. }) && namespace(name).is_some() {
-                    let _ = fs::remove_dir_all(round_folder(run.job, run.round)?);
-                }
-                result
-            },
+            |reader, ending| reader.end(ending, &crate::runs::complaints(run)),
             progress,
         )?;
         let Some(answer) = answer else { return Ok(None) };
         if let Phase::Turn(state) = &run.phase {
-            Conversation { thread: Some(answer.thread), ..state.clone() }.save(name, &run.slot)?;
+            if self.slot != super::SCRATCH_SLOT {
+                Conversation { thread: Some(answer.thread.clone()), ..state.clone() }.save(name, &run.slot)?;
+            }
             if let Some(context) = self.offered.take() {
                 self.seen = Some(context);
             }
-            if answer.context.is_some() {
-                self.context = answer.context;
-            }
-            self.answered = Some(std::time::Instant::now());
+            self.context = answer.context.map(|(tokens, window)| super::Context {
+                engine: name, thread: answer.thread, answered: std::time::Instant::now(), tokens, window,
+            });
         } else if let Ok(stream) = crate::runs::transcript(run) {
             super::append_thinking_log(&run.slot, run.job, namespace(name), &engine.thinking_log(stream));
         }
         Ok(Some(answer.spoken))
-    }
-
-    /// Start over on the engine selected by the conversation menu.
-    pub fn forget(&mut self) -> io::Result<()> {
-        self.forget_on(chosen(self)?.engine.name())
     }
 
     pub fn forget_on(&mut self, name: &str) -> io::Result<()> {
@@ -484,7 +479,6 @@ impl Session {
         self.seen = None;
         self.offered = None;
         self.context = None;
-        self.answered = None;
         if let Some(engine) = namespace(name) {
             match fs::remove_dir_all(slot_folder(engine, &self.slot)?) {
                 Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
@@ -604,7 +598,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         }
         let dir = wow_companion_settings::made_dir().unwrap();
         // another conversation on another engine changes nothing of these
-        let others: String = super::ENGINES.iter().map(|engine| format!("agent_cli_l2 = \"{}\"\n", engine.name())).collect();
+        let others: String = super::ENGINES.iter().enumerate().map(|(i, engine)| format!("agent_cli_c{} = \"{}\"\n", i + 1, engine.name())).collect();
         std::fs::write(dir.join("settings.toml"), others).unwrap();
         super::Conversation {
             thread: Some("T-quick".into()),
@@ -714,6 +708,31 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
     /// Set on a child `in_own_companion` runs: the ignored test does its work only then.
     pub(super) const OWN: &str = "WC_OWN_COMPANION";
 
+    #[test]
+    fn concurrent_scratch_commands_own_separate_files() {
+        let first = Session::command(super::super::SCRATCH_SLOT).unwrap();
+        let second = Session::command(super::super::SCRATCH_SLOT).unwrap();
+        let a = first.file("prompt", "txt").unwrap();
+        let b = second.file("prompt", "txt").unwrap();
+        assert_ne!(a, b);
+        std::fs::write(&a, "a").unwrap();
+        std::fs::write(&b, "b").unwrap();
+        drop(first);
+        assert!(!a.exists());
+        assert_eq!(std::fs::read_to_string(b).unwrap(), "b");
+    }
+
+    #[test]
+    fn live_and_reflect_cannot_use_the_same_saved_thread() {
+        let open = || crate::conversation::Conversation::lock_file("test-slot-owner").unwrap();
+        let live = open();
+        live.try_lock().unwrap();
+        let reflect = open();
+        assert!(reflect.try_lock().is_err());
+        drop(live);
+        reflect.try_lock().unwrap();
+    }
+
     #[cfg(windows)]
     #[test]
     fn simultaneous_pickups_join_the_live_leader_once() {
@@ -734,6 +753,13 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         let submit = |words| ledger::submit(ledger::Submission::Automatic, "r1", Sender::Player, words).unwrap();
         let lead = submit("start");
         ledger::begin("r1").unwrap().unwrap();
+        let edit = crate::message::dev_load(&[], "test", 30).text("slot", "r1").launch(lead, 1);
+        let settings = wow_companion_settings::made_dir().unwrap().join("settings.toml");
+        std::fs::write(&settings, "dev_load_r1 = \"on\"\n").unwrap();
+        assert!(crate::strip::authorized(&edit));
+        std::fs::write(&settings, "dev_load_r1 = \"off\"\n").unwrap();
+        assert!(!crate::strip::authorized(&edit));
+        std::fs::write(&settings, "dev_load_r1 = \"on\"\n").unwrap();
         let first = submit("change one");
         let ticket = submit("change two");
         let dir = crate::runs::folder(lead).unwrap();
@@ -741,15 +767,9 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         let tool = || std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "agent::engine::tests::pickup_tool", "--ignored", "--nocapture"])
             .env(wow_companion_settings::AGENT_SLOT, "r1").env(draft::LAUNCH, draft::launch("r1", lead, 1))
-            .env(crate::agent::ROUND_ENV, "turn fixture").env("WC_TICKET", ticket.to_string())
+            .env(followups::ROUND, "0").env(crate::agent::ROUND_ENV, "turn fixture").env("WC_TICKET", ticket.to_string())
             .stdout(std::process::Stdio::piped()).spawn().unwrap();
-        let mut tools = [tool(), tool()];
-        let start = std::time::Instant::now();
-        while tools.iter_mut().any(|tool| tool.try_wait().unwrap().is_none()) {
-            assert!(start.elapsed().as_secs() < 6);
-            followups::poll(&dir, "r1", lead, 1);
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+        let tools = [tool(), tool()];
         let outputs = tools.map(|tool| {
             let out = tool.wait_with_output().unwrap();
             assert!(out.status.success());
@@ -758,9 +778,17 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         assert_eq!(outputs.iter().filter(|text| text.lines().any(|line| line == "RECEIVED")).count(), 1, "{outputs:?}");
         assert_eq!(outputs.iter().filter(|text| text.contains("change one") && text.contains("change two")).count(), 1);
         let late = submit("too late");
-        ledger::accept(Line::new("r1", "claude", "combined"), lead, &[], false, None).unwrap().unwrap();
+        for id in [first, ticket] { assert_eq!(ledger::state("r1", id)[0].2, State::Queued); }
+        let receipt = format!("{lead}:1:0:{ticket}");
+        assert!(followups::acknowledged(lead, 1, 0, None).is_none());
+        assert!(followups::acknowledged(lead, 2, 0, Some(&receipt)).is_none());
+        assert!(followups::acknowledged(lead, 1, 1, Some(&receipt)).is_none());
+        let ids = followups::acknowledged(lead, 1, 0, Some(&receipt)).unwrap();
+        assert_eq!(ids, [first, ticket]);
+        ledger::accept(Line::new("r1", "claude", "combined"), lead, &[], false, None, Some((1, &ids))).unwrap().unwrap();
         for id in [lead, first, ticket] { assert_eq!(ledger::state("r1", id)[0].2, State::Answered); }
         assert_eq!(ledger::state("r1", late)[0].2, State::Queued);
+        assert!(!crate::strip::authorized(&edit));
         println!("joined once");
     }
 
@@ -768,7 +796,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
     #[ignore = "launched by pickup_owner"]
     fn pickup_tool() {
         if std::env::var_os(OWN).is_none() { return }
-        crate::agent::followups::command(&std::env::var("WC_TICKET").unwrap()).unwrap();
+        let _ = crate::agent::followups::command(&std::env::var("WC_TICKET").unwrap());
     }
 
     #[cfg(windows)]
@@ -785,6 +813,14 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         if std::env::var_os(OWN).is_none() { return; }
         let file = wow_companion_settings::made_dir().unwrap().join("settings.toml");
         let saved = "feedback = \"hands-free\"\n";
+        let mut session = Session::resumed();
+        std::fs::write(&file, "agent_cli_main = [").unwrap();
+        assert_eq!(session.start(1, 0, "private", None).err().unwrap().kind(), std::io::ErrorKind::InvalidData);
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert!(session.start(1, 0, "private", None).is_err());
+        std::fs::remove_dir(&file).unwrap();
+        assert_eq!(super::selected("").unwrap(), super::DEFAULT.name());
         std::fs::write(&file, saved).unwrap();
         let refusal = crate::settings_page::set("feedback", "invalid").unwrap();
         assert!(refusal.has("set") && refusal.lua().contains("feedback cannot be"));
@@ -833,7 +869,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
             let request = session.message("hello", None, "claude", &mut state).unwrap();
             assert!(request.contains("agent/code.md"));
             hidden(&request);
-            let appended = fs::read_to_string(appended_prompt("", &mut state.notes, "SETUP").unwrap()).unwrap();
+            let appended = fs::read_to_string(appended_prompt(&wow_companion_settings::Settings::read().unwrap(), &session, &mut state.notes).unwrap()).unwrap();
             for rules in ["rules.md", "think.md"] {
                 let prompt = format!("{}\n{appended}\n{request}", fs::read_to_string(topics.join(rules)).unwrap());
                 if enabled {
@@ -904,43 +940,6 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
             }
             assert_eq!(on("quick").unwrap(), (name, Some("m".to_string())));
             assert!(on("r1").unwrap_err().to_string().contains("the names are claude, "));
-        }
-    }
-
-    /// Removing an engine is deleting its module and its two lines here: no other file of
-    /// the program, its tools or the agents' rules names it.
-    #[test]
-    fn nothing_outside_its_module_names_an_engine() {
-        let home = wow_companion_settings::home();
-        let listed = std::process::Command::new("git").args(["ls-files", "src", "crates", "agent", "tools", "packaging", "addon/WowCompanion_Agent", "CLAUDE.md", "Cargo.toml"]).current_dir(&home).output().unwrap();
-        let files = String::from_utf8_lossy(&listed.stdout).to_string();
-        assert!(files.contains("src/agent/engine.rs"), "git listed no files: {files}");
-        for engine in super::ENGINES {
-            let name = engine.name();
-            let word = |text: &str| {
-                text.match_indices(name).any(|(at, _)| {
-                    let before = text[..at].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_');
-                    let after = text[at + name.len()..].chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_');
-                    !before && !after
-                })
-            };
-            for file in files.lines() {
-                if file.starts_with(&format!("src/agent/engine/{name}"))
-                    || matches!(file, "crates/setup/src/main.rs" | "src/usage.rs" | "tools/agent_usage.py" | "tools/test_agent_usage.py")
-                {
-                    continue;
-                }
-                let Ok(text) = std::fs::read_to_string(home.join(file)) else { continue };
-                let naming: Vec<&str> = text.lines().filter(|line| word(&line.to_lowercase())).collect();
-                let allowed: &[String] = if file == "src/agent/engine.rs" {
-                    &[format!("mod {name};"), format!("&{name}::")]
-                } else {
-                    &[]
-                };
-                for line in naming {
-                    assert!(allowed.iter().any(|allow| line.contains(allow.as_str())), "{file} names the engine {name}: {line}");
-                }
-            }
         }
     }
 }

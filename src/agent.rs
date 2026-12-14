@@ -32,7 +32,7 @@ const AUTOCOMPACT_PCT: u64 = 20;
 /// inside a request: 70 compactions of about 50 s each did (2026-11-22).
 pub const IDLE_COMPACT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 /// `think`'s conversation: no conversation the player talks to.
-const SCRATCH_SLOT: &str = "think";
+pub(crate) const SCRATCH_SLOT: &str = "think";
 /// Which round of a request a run is and its model ("thinking <model>", "turn <model>"):
 /// tools/journal.py records it with each prediction, so each is scored by who made it.
 const ROUND_ENV: &str = "WOW_COMPANION_ROUND";
@@ -79,42 +79,35 @@ pub(super) fn append_thinking_log(slot: &str, job: u64, engine: Option<&str>, bo
 /// that it changed and where each section is, when it differs from what this
 /// thread last saw.
 ///
-/// Every session is a conversation kept in its slot's files (`resumed_slot`,
-/// `scratch`); there is no blank one: a default session was Main's, and `think`
-/// made with it replaced Main's conversation with its own (2026-11-12).
+/// Scratch commands have private files and never resume a player's thread.
 pub struct Session {
     /// Default engine model when the conversation has no override.
     pub model: String,
-    /// the thinking time's `--model`: settings.toml's `think_<conversation>` (`think_main` for
-    /// Main), each conversation's own; empty means `model`
+    /// Optional command override for the per-conversation thinking model.
     pub thinking: String,
     /// The engine name and the character context last delivered to it.
     seen: Option<(String, String)>,
     /// the context in the request now in flight, adopted once it succeeds
     offered: Option<(String, String)>,
-    /// how full the conversation is after its last answer: tokens, of the
-    /// model's window
-    pub context: Option<(u64, u64)>,
-    /// when its last answer came
-    answered: Option<std::time::Instant>,
+    context: Option<Context>,
     /// where the game, its saved variables and this project are (setup), in every request's prompt
     pub setup: String,
     /// Stable key for the conversation and its files. Main uses the empty string.
     pub slot: String,
+    pub(crate) command: Option<crate::runs::Workspace>,
 }
 
-/// `<name>.<ext>` for the main conversation, `<name>-<slot>.<ext>` for another,
-/// in the companion's folder.
+struct Context {
+    engine: &'static str,
+    thread: String,
+    answered: std::time::Instant,
+    tokens: u64,
+    window: u64,
+}
+
 fn slot_file(slot: &str, name: &str, ext: &str) -> io::Result<std::path::PathBuf> {
     let dir = wow_companion_settings::made_dir()?;
     Ok(dir.join(if slot.is_empty() { format!("{name}.{ext}") } else { format!("{name}-{slot}.{ext}") }))
-}
-
-/// The character as the conversation's agent reads it: the export, Lua errors
-/// and integrations (context.rs), its own file so a conversation's line numbers
-/// are the ones it was told.
-fn character_file(slot: &str) -> io::Result<std::path::PathBuf> {
-    slot_file(slot, "character", "txt")
 }
 
 /// What the message says of a changed character: the export's stamp and where
@@ -196,8 +189,9 @@ fn notes_age(seen: &mut Option<Notes>, notes: &std::path::Path) -> Option<String
 /// is (its name as the player gave it, and its key), the player's profile and findings, their standing
 /// rules for work (`player_rules`), its enabled tool, its notes, and where their character is.
 /// The CLI takes one file to append.
-fn appended_prompt(slot: &str, seen: &mut Option<Notes>, setup: &str) -> io::Result<std::path::PathBuf> {
-    let settings = wow_companion_settings::Settings::load();
+fn appended_prompt(settings: &wow_companion_settings::Settings, session: &Session, seen: &mut Option<Notes>) -> io::Result<std::path::PathBuf> {
+    let slot = session.slot.as_str();
+    let setup = &session.setup;
     let mut text = String::new();
     text.push_str(&format!(
         "# This conversation\n\n{} (key `{}`)\n\n",
@@ -236,10 +230,10 @@ fn appended_prompt(slot: &str, seen: &mut Option<Notes>, setup: &str) -> io::Res
          since the game launched and the integrations installed, is in {}. A message that opens with \
          <character> means it changed since your last one and says where each section is: read the \
          sections the request needs.\n",
-        character_file(slot)?.display()
+        session.file("character", "txt")?.display()
     ));
     text.push_str(&format!("\n# Where things are\n\n{setup}\n"));
-    let file = slot_file(slot, "agent-prompt", "md")?;
+    let file = session.file("agent-prompt", "md")?;
     std::fs::write(&file, text)?;
     Ok(file)
 }
@@ -263,17 +257,23 @@ fn append_work_rules(text: &mut String, settings: &wow_companion_settings::Setti
 /// own turn, each on its model if given. What each does is printed and nothing is sent;
 /// the thinking's stream is kept in `think-<slot>.log`, the turn goes on the slot's thread.
 pub(crate) fn reflect(slot: &str, setup: &str, said: &str, thinking: Option<&str>, turn: Option<&str>) -> io::Result<()> {
-    let mut session = Session::resumed_slot(slot);
+    let slot = crate::typed::conversation(slot).ok_or_else(|| io::Error::other("unknown conversation"))?;
+    let owner = Conversation::lock_file(slot)?;
+    owner.try_lock().map_err(|err| io::Error::other(format!("cannot own conversation {slot}: {err}")))?;
+    if crate::ledger::on_disk()?.leader(slot).is_some() {
+        return Err(io::Error::other("a running turn owns this conversation"));
+    }
+    let mut session = Session::command(slot)?;
     session.setup = setup.to_string();
     let said = Sender::Companion.said(said);
     let shown = |event: Progress| if let Progress::Start { label: doing, .. } = event { println!("  ... {doing}") };
     session.thinking = thinking.unwrap_or_default().to_string();
     session.model = turn.unwrap_or_default().to_string();
+    let id = session.command.as_ref().unwrap().id;
+    let mut run = session.start_thinking(id, &said, &said)?;
     for round in 0..2 {
-        let id = crate::jobs::now_ms() as u64;
-        let run = if round == 0 { session.start_thinking(id, &said, &said)? } else { session.start(id, 1, &said, None)? };
+        if round == 1 { run = session.continue_round(&run, &said, None)?; }
         let answer = session.finish(&run, shown, || false);
-        crate::runs::finished(id);
         let answer = answer?.ok_or_else(|| io::Error::other("the run was left"))?;
         println!("{}: {}", if round == 0 { "thought" } else { "said" }, answer.say);
         if let Some(inbox) = &answer.inbox {
@@ -291,31 +291,46 @@ impl Session {
 
     /// The conversation kept for one trigger slot ("" is the main one).
     pub fn resumed_slot(slot: &str) -> Self {
-        // each conversation's own thinking model: a model chosen for one (the player keeps Fable for
-        // the trading conversation's thinking alone, 2026-12-08) is no other's
-        let key = if slot.is_empty() { "main" } else { slot };
-        let thinking = wow_companion_settings::Settings::load().get(&format!("think_{key}")).unwrap_or_default().to_string();
-        Session { model: String::new(), thinking, seen: None, offered: None, context: None, answered: None, setup: String::new(), slot: slot.to_string() }
+        Session { command: None, model: String::new(), thinking: String::new(), seen: None, offered: None, context: None, setup: String::new(), slot: slot.to_string() }
+    }
+
+    pub(crate) fn usage(&self) -> Option<(u64, u64)> {
+        self.context.as_ref().map(|c| (c.tokens, c.window))
     }
 
     /// Whether to compact it now, in the background: idle IDLE_COMPACT since its
     /// last answer and past half the point where it would compact in a request.
     pub fn idle_compaction_due(&self) -> bool {
-        let (Some((tokens, window)), Some(answered)) = (self.context, self.answered) else { return false };
-        if answered.elapsed() < IDLE_COMPACT || (tokens as u128) * 200 < (window as u128) * AUTOCOMPACT_PCT as u128 {
-            return false;
-        }
-        // Only the default engine supports the companion's idle compaction request.
-        let key = wow_companion_voice::Slot::named(&self.slot);
-        let defaults = wow_companion_settings::Settings::default();
-        wow_companion_settings::Settings::read().is_ok_and(|settings| engine::selection(&settings, key).cli == engine::selection(&defaults, key).cli)
+        if self.context.is_none() { return false }
+        let Ok(name) = engine::selected(&self.slot) else { return false };
+        if !engine::compacts(name) { return false }
+        let Ok(state) = Conversation::load(name, &self.slot) else { return false };
+        self.due_on(name, state.thread.as_deref())
     }
 
-    /// A conversation of its own for `think`, begun afresh; `forget` it when done.
-    pub fn scratch() -> io::Result<Self> {
-        let mut session = Self::resumed_slot(SCRATCH_SLOT);
-        session.forget()?;
+    fn due_on(&self, engine: &str, thread: Option<&str>) -> bool {
+        self.context.as_ref().is_some_and(|c| c.engine == engine && thread == Some(&c.thread)
+            && c.answered.elapsed() >= IDLE_COMPACT
+            && (c.tokens as u128) * 200 >= (c.window as u128) * AUTOCOMPACT_PCT as u128)
+    }
+
+    fn window(&self, run: &crate::runs::Run) -> Option<u64> {
+        let crate::runs::Phase::Turn(state) = &run.phase else { return None };
+        let c = self.context.as_ref()?;
+        (c.engine == run.engine && state.thread.as_ref() == Some(&c.thread)).then_some(c.window)
+    }
+
+    pub(crate) fn command(slot: &str) -> io::Result<Self> {
+        let mut session = Self::resumed_slot(slot);
+        session.command = Some(crate::runs::Workspace::reserve()?);
         Ok(session)
+    }
+
+    fn file(&self, name: &str, ext: &str) -> io::Result<std::path::PathBuf> {
+        match &self.command {
+            Some(work) => Ok(work.dir.join(format!("{name}.{ext}"))),
+            None => slot_file(&self.slot, name, ext),
+        }
     }
 
     /// The request as its conversation is told it: the character when it changed since
@@ -327,7 +342,7 @@ impl Session {
         let fresh = context.filter(|context| said != COMPACT && !self.seen.as_ref().is_some_and(|(key, last)| state.thread.is_some() && key == engine && last == context));
         let message = match &fresh {
             Some(context) => {
-                std::fs::write(character_file(&self.slot)?, context)?;
+                std::fs::write(self.file("character", "txt")?, context)?;
                 format!("<character>\n{}\n</character>\n\n{said}", character_note(context))
             }
             None => said.to_string(),
@@ -367,23 +382,31 @@ pub(crate) mod execution {
 
     /// A committed stop is observed even when it precedes process publication.
     /// No cancellation thread needs a PID or a conversation lock.
-    pub(crate) fn begin(addons: &Path, session: &mut agent::Session, deliver: impl Fn(crate::message::Line, bool)) -> io::Result<()> {
+    pub(crate) fn begin(addons: &Path, session: &mut agent::Session, deliver: impl Fn(crate::message::Line)) -> io::Result<()> {
+        let file = crate::conversation::Conversation::lock_file(&session.slot)?;
+        file.lock()?;
         let _owner = OWNERS.read().unwrap_or_else(|p| p.into_inner());
         let slot = session.slot.clone();
         if leaving() { return Ok(()) }
-        if ledger::apply_reset(&slot, |engine| session.forget_on(engine))? {
-            send(&Msg::new("context").text("slot", &slot).flag("fresh", true));
-        }
         while !leaving() {
             let Some(work) = ledger::begin(&slot)? else { break };
-            let lead = match &work { Work::Resume(id) => *id, Work::Launch { lead, .. } => *lead };
+            let (lead, launch) = match work {
+                Work::Reset(engine) => {
+                    session.forget_on(&engine)?;
+                    ledger::reset_done(&slot, &engine)?;
+                    send(&Msg::new("context").text("slot", &slot).flag("fresh", true));
+                    continue;
+                }
+                Work::Resume(id) => (id, None),
+                Work::Launch { lead, jobs, said, think } => (lead, Some((jobs, said, think))),
+            };
             let _working = crash::working_on(lead);
-            let run = match work {
-                Work::Resume(_) => match Run::recover(lead, &slot) {
+            let run = match launch {
+                None => match Run::recover(lead, &slot) {
                     Ok(run) => run,
                     Err(err) => { crash::failed(lead, &err)?; continue }
                 },
-                Work::Launch { jobs, said, think, .. } => {
+                Some((jobs, said, think)) => {
                     voice::mark(&format!("agent starting [{slot}]"));
                     let started = match think {
                         Some(note) => session.start_thinking(lead, &note, &said),
@@ -405,10 +428,8 @@ pub(crate) mod execution {
                 Ok(None) if leaving() => break,
                 Ok(None) => runs::finished(lead),
                 Ok(Some(line)) => {
-                    let reset = ledger::apply_reset(&slot, |engine| session.forget_on(engine));
-                    deliver(line, matches!(reset, Ok(true)));
+                    deliver(line);
                     runs::finished(lead);
-                    reset?;
                 }
                 Err(err) => crash::failed(lead, &err)?,
             }
@@ -424,19 +445,20 @@ pub(crate) mod execution {
             run.cancel()?;
         }
         let Some(answer) = result? else { return Ok(None) };
-        if let Some((tokens, window)) = session.context {
+        if let Some((tokens, window)) = session.usage() {
             send(&Msg::new("context").text("slot", &slot).int("tokens", tokens).int("window", window));
         }
         let line = crate::message::Line::new(&slot, "claude", &answer.say).steps(answer.inbox);
         let look = answer.look && !answer.fresh && slot.is_empty();
-        ledger::accept(line, lead, &answer.modules, look, answer.fresh.then_some(run.engine.as_str()))
+        let ids = run.attempt().and_then(|attempt| agent::followups::acknowledged(run.job, attempt, run.round, answer.followups.as_deref()));
+        ledger::accept(line, lead, &answer.modules, look, answer.fresh.then_some(run.engine.as_str()), run.attempt().zip(ids.as_deref()))
     }
 
     fn rounds(addons: &Path, session: &mut agent::Session, run: &mut Run) -> io::Result<Option<agent::Spoken>> {
         loop {
             let dir = runs::folder(run.job)?;
             let stop = || leaving() || !ledger::active(run);
-            let mut progress = agent::progress::Round::new(run, session.context.map(|(_, w)| w), dir);
+            let mut progress = agent::progress::Round::new(run, session.window(run), dir);
             let result = session.finish(run, |fact| progress.reduce(fact), stop);
             if stop() { return Ok(None) }
             let (said, context) = match &run.phase {
@@ -502,15 +524,20 @@ mod tests {
     #[test]
     fn an_idle_conversation_past_half_its_compaction_point_is_due() {
         let mut session = Session::resumed_slot("t-idle");
-        session.context = Some((120_000, 1_000_000));
-        assert!(!session.idle_compaction_due(), "no answer heard this run");
-        session.answered = Some(std::time::Instant::now() - IDLE_COMPACT);
-        assert!(session.idle_compaction_due());
-        session.context = Some((90_000, 1_000_000));
-        assert!(!session.idle_compaction_due(), "under half of the 200k where it compacts by itself");
-        session.context = Some((120_000, 1_000_000));
-        session.answered = Some(std::time::Instant::now());
-        assert!(!session.idle_compaction_due(), "answered just now");
+        assert!(!session.due_on("first", Some("a")), "no answer heard this run");
+        session.context = Some(super::Context {
+            tokens: 120_000, window: 1_000_000, engine: "first", thread: "a".into(),
+            answered: std::time::Instant::now() - IDLE_COMPACT,
+        });
+        assert!(!session.due_on("second", Some("a")));
+        assert!(!session.due_on("first", Some("b")));
+        assert!(session.due_on("first", Some("a")));
+        session.context.as_mut().unwrap().tokens = 90_000;
+        assert!(!session.due_on("first", Some("a")), "under half of the 200k where it compacts by itself");
+        let c = session.context.as_mut().unwrap();
+        c.tokens = 120_000;
+        c.answered = std::time::Instant::now();
+        assert!(!session.due_on("first", Some("a")), "answered just now");
     }
 
     #[test]

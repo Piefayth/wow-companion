@@ -77,19 +77,10 @@ pub(crate) fn phantom(text: &str) -> bool {
     PHANTOMS.contains(&plain.trim())
 }
 
-/// A clip for the Whisper thread, and what it made of one.
 pub(crate) struct Job {
-    pub(crate) slot: crate::Slot,
     pub(crate) clip: Vec<f32>,
     pub(crate) prompt: String,
-    pub(crate) level: f32,
-    pub(crate) seconds: f32,
-}
-pub(crate) struct Done {
-    pub(crate) slot: crate::Slot,
-    pub(crate) level: f32,
-    pub(crate) seconds: f32,
-    pub(crate) result: io::Result<String>,
+    pub(crate) done: std::sync::mpsc::Sender<io::Result<String>>,
 }
 
 pub(crate) fn transcribe(whisper: &WhisperContext, clip: &[f32], prompt: &str) -> io::Result<String> {

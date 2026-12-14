@@ -138,29 +138,27 @@ impl Writes {
     ///   ask, so it has applied that write and every one before;
     /// - every message past its due, which the game would not run.
     fn add(&mut self, messages: &[Msg], now: u64) -> u32 {
-        for key in messages.iter().filter_map(message::outdated_by) {
-            for write in &mut self.writes {
-                write.retain(|Kept(outdated_by, ..)| outdated_by.as_ref() != Some(&key));
+        let n = self.writes.len() as u32 + 1;
+        let mut write = Vec::new();
+        for msg in messages.iter().filter(|msg| crate::strip::authorized(msg)) {
+            let outdated = message::outdated_by(msg);
+            if outdated.is_some() {
+                for previous in &mut self.writes {
+                    previous.retain(|Kept(key, ..)| key != &outdated);
+                }
             }
-        }
-        for id in messages.iter().filter_map(message::read_of) {
-            if let Some(applied) = self.asks.remove(id) {
+            if let Some(id) = message::read_of(msg) && let Some(applied) = self.asks.remove(id) {
                 self.writes.iter_mut().take(applied as usize).for_each(Vec::clear);
                 self.asks.retain(|_, n| *n > applied);
             }
+            if let Some(id) = msg.answer() { self.asks.insert(id.to_string(), n); }
+            self.actions.extend(msg.action_receipt());
+            write.push(Kept(outdated, msg.lua(), message::due(msg)));
         }
-        for write in &mut self.writes {
-            write.retain(|Kept(.., due)| due.is_none_or(|due| due >= now));
+        for previous in &mut self.writes {
+            previous.retain(|Kept(.., due)| due.is_none_or(|due| due >= now));
         }
-        let n = self.writes.len() as u32 + 1;
-        self.asks.extend(messages.iter().filter_map(|msg| Some((msg.answer()?.to_string(), n))));
-        self.actions.extend(messages.iter().filter_map(Msg::action_receipt));
-        self.writes.push(
-            messages
-                .iter()
-                .map(|msg| Kept(message::outdated_by(msg), msg.lua(), message::due(msg)))
-                .collect(),
-        );
+        self.writes.push(write);
         n
     }
 
@@ -439,17 +437,17 @@ mod tests {
     fn a_dev_load_leaves_the_last_dev_load_alone_of_the_earlier_writes() {
         let mut writes = Writes::for_session(None, &session(7, Some(1)));
         let load = |text: &str| crate::message::dev_load(&[("WowCompanion/Style.lua".into(), text.into())], "1", 9);
-        writes.add(&[load("preview"), Msg::new("heard").int("job", 2)], 0);
+        writes.add(&[load("first edit"), Msg::new("heard").int("job", 2)], 0);
         writes.add(&[load("installed")], 0);
         let lua = writes.lua(&[], &[], None);
-        assert!(!lua.contains("preview") && lua.contains("installed") && lua.contains("heard"), "{lua}");
+        assert!(!lua.contains("first edit") && lua.contains("installed") && lua.contains("heard"), "{lua}");
         // kept as it was across a companion taking over
         assert_eq!(serde_json::from_slice::<Writes>(&serde_json::to_vec(&writes).unwrap()).unwrap(), writes);
     }
 
     /// An ask's dev_load, as src/strip.rs sends one: answered under `id`, due at `due`.
     fn ask_load(id: &str, bytes: usize, due: u64) -> Msg {
-        crate::message::dev_load(&[("WowCompanion/Style.lua".into(), "x".repeat(bytes))], id, due).answered_under(id)
+        crate::message::dev_load(&[("WowCompanion/Style.lua".into(), "x".repeat(bytes))], id, due)
     }
 
     #[test]

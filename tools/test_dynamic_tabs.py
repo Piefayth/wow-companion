@@ -84,6 +84,30 @@ assert(WowCompanion_ViewSlot()=="c9" and win.convButtons.c9 and win.modelBadge.a
 assert(win:GetAttribute("convCount")==15)
 assert(WC.ConvMenu.Open() and WCConvMenu.list[2][1]:find("Model") and WCConvMenu.list[3][1]=="Rename")
 choose("Use Tab c9")
+settings.catalog = {
+    {cli="one",label="Example",efforts={},models={
+        {id="",short="Default"}, {id="solo",short="Solo High"},
+        {short="Renamed", preferred="c9", variants={{id="small",label="Swift"},{id="c9",label="Deep"}}}
+    }},
+    {cli="two",label="Other",preferred="",efforts={"","strong"},models={{id="",short="Default"}}}
+}
+command=nil
+WC.ConvMenu.Models("c9")
+assert(WCConvMenu.list[WCConvMenu.sel][1]:find("Renamed"))
+pad("PAD1")
+assert(not command and WCConvMenu.list[WCConvMenu.sel][1]:find("Deep"))
+choose("Swift")
+assert(command=="set agent_cli_c9 one small")
+WC.ConvMenu.Models("c9")
+choose("Example · Default")
+assert(command=="set agent_cli_c9 one -")
+WC.ConvMenu.Models("c9")
+choose("Example · Solo High")
+assert(command=="set agent_cli_c9 one solo")
+WC.ConvMenu.Models("c9")
+choose("Other · Default")
+choose("Auto")
+assert(command=="set agent_cli_c9 two - -")
 pad("PADDRIGHT")
 assert(WowCompanion_ViewSlot()=="")
 pad("PADDLEFT")

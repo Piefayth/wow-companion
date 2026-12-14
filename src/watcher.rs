@@ -52,7 +52,6 @@ pub(crate) fn start() -> io::Result<()> {
         Err(err) if err.kind() == io::ErrorKind::TimedOut => return Ok(()),
         result => result?,
     };
-    let _ = fs::remove_file(file("quit.request")?);
     crate::auctions::start();
     crate::combatlog::start();
     crate::data::start();
@@ -82,14 +81,15 @@ fn setup_exe() -> Option<PathBuf> {
         .find(|exe| exe.exists())
 }
 
-fn launch() -> io::Result<()> {
-    let mut command = std::process::Command::new(source());
-    // never the marker of a companion copy this watcher may have been started from
-    // (a watcher restarted from inside a running companion inherits it): with it, `run`
-    // takes itself for a copy, runs from the build and locks it against rebuilding
-    // (2026-12-02)
-    command.arg("run").env(lifecycle::WATCHED, "1").env_remove(wow_companion_settings::SOURCE_EXE);
-    platform::hide_window(&mut command).spawn().map(|_| ())
+fn launch(game: &platform::Process) -> io::Result<std::process::Child> {
+    // Track the actual mic owner throughout startup, including before it opens the mutex.
+    let source = source();
+    let copy = crate::restart::copy_aside(&source, &format!("companion-{}", std::process::id()))?;
+    let mut command = std::process::Command::new(copy);
+    command.arg("run").env(wow_companion_settings::SOURCE_EXE, source)
+        .env_remove("WOW_COMPANION_READY_FILE")
+        .env(lifecycle::WATCHED, format!("{}:{}", game.pid, game.started()));
+    platform::hide_window(&mut command).spawn()
 }
 
 fn say(look: Look, tip: &str, said: &mut Option<(Look, String)>) {
@@ -108,14 +108,13 @@ fn watch(choices: mpsc::Receiver<Choice>) {
     let mut said = None;
     // when we last started it, or first saw it running (unix ms)
     let mut since: Option<u128> = None;
-    let mut launched: Option<Instant> = None;
+    let mut launched: Option<std::process::Child> = None;
     let mut relaunches: Vec<Instant> = Vec::new();
     let mut was_running = false;
     let mut played = false;
     let mut gave_up = false;
     // stopped on purpose (`stop`) while the game runs: not again until it restarts
     let mut quiet = false;
-    let mut asked_to_stop = false;
     loop {
         while let Ok(choice) = choices.try_recv() {
             match choice {
@@ -136,30 +135,30 @@ fn watch(choices: mpsc::Receiver<Choice>) {
                     }
                 }
                 Choice::Quit => {
-                    let _ = file("quit.request").and_then(|path| fs::write(path, ""));
+                    let _ = lifecycle::stop_request().and_then(|path| fs::write(path, ""));
                 }
             }
         }
         let running = lifecycle::running();
-        // Quit (the menu, or `wow-companion stop`): the companion first, cleanly
-        if file("quit.request").map(|path| path.exists()).unwrap_or(false) {
-            if running {
-                if !asked_to_stop {
-                    asked_to_stop = true;
-                    let _ = lifecycle::stop_request().and_then(|path| fs::write(path, ""));
-                }
-                say(Look::Starting, "stopping once nothing is in flight", &mut said);
-                thread::sleep(Duration::from_millis(500));
+        if launched.as_mut().is_some_and(|child| matches!(child.try_wait(), Ok(Some(_)))) {
+            launched = None;
+            was_running = true;
+        }
+        if lifecycle::stop_request().is_ok_and(|path| path.exists()) {
+            if running || launched.is_some() {
+                say(Look::Starting, "stopping once speech is gathered", &mut said);
+                thread::sleep(Duration::from_millis(250));
                 continue;
             }
-            let _ = file("quit.request").and_then(fs::remove_file);
+            let _ = lifecycle::stop_request().and_then(fs::remove_file);
             let _ = file("status.txt").and_then(fs::remove_file);
             tray::close();
             return;
         }
-        let game = platform::process_count("Wow.exe") > 0;
+        let client = platform::Process::find("Wow.exe");
+        let game = client.is_some();
         played |= game;
-        if played && !game && !running {
+        if played && !game && !running && launched.is_none() {
             played = false;
             let settings = wow_companion_settings::Settings::load();
             if settings.get("agent") != Some(wow_companion_settings::AGENT_OFF) {
@@ -179,7 +178,6 @@ fn watch(choices: mpsc::Receiver<Choice>) {
                 since.get_or_insert_with(jobs::now_ms);
             }
             was_running = true;
-            launched = None;
             let paused = lifecycle::pause_file().map(|path| path.exists()).unwrap_or(false);
             // what the ledger reports (src/ledger.rs: a save it could not read, a
             // file it could not write) is said on the icon too
@@ -207,16 +205,10 @@ fn watch(choices: mpsc::Receiver<Choice>) {
                 }
             }
         }
-        // started, but never took its lock: a failed start counts as a crash
-        if let Some(at) = launched {
-            if at.elapsed() < Duration::from_secs(60) {
-                say(Look::Starting, "starting", &mut said);
-                thread::sleep(Duration::from_secs(1));
-                continue;
-            }
-            launched = None;
-            crash::note("watcher: the companion did not come up within a minute of starting");
-            relaunch(&mut relaunches, &mut gave_up);
+        if launched.is_some() {
+            say(Look::Starting, "starting", &mut said);
+            thread::sleep(Duration::from_millis(250));
+            continue;
         }
         if gave_up {
             say(Look::GaveUp, "stopped 3 times in 10 minutes; restart WoW to try again (crash.log)", &mut said);
@@ -225,9 +217,9 @@ fn watch(choices: mpsc::Receiver<Choice>) {
         } else if quiet {
             say(Look::Waiting, "stopped; starts again with the next game", &mut said);
         } else {
-            match launch() {
-                Ok(()) => {
-                    launched = Some(Instant::now());
+            match launch(client.as_ref().unwrap()) {
+                Ok(child) => {
+                    launched = Some(child);
                     since = Some(jobs::now_ms());
                     say(Look::Starting, "starting", &mut said);
                 }

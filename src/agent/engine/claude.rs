@@ -29,7 +29,8 @@ impl Engine for Claude {
     fn catalog(&self) -> super::Catalog {
         super::Catalog {
             cli: "claude", label: "Claude", icon: "Model-Claude-1",
-            models: &[("", "Default", 0), ("sonnet", "Sonnet", 0), ("opus", "Opus", 0)],
+            models: &[("", "Default"), ("sonnet", "Sonnet"), ("opus", "Opus")],
+            variants: &[],
             efforts: &["low", "medium", "high"], default_effort: Some(DEFAULT_EFFORT),
         }
     }
@@ -159,7 +160,10 @@ console.log(JSON.stringify({type: 'result', session_id: args[args.indexOf('--eff
         let mut session = Session::resumed_slot("l1");
         let reply = session.finish(&recovered, |_| {}, || false).unwrap().unwrap();
         assert_eq!(reply.say, "turn-model");
-        assert_eq!(session.context, Some((120, 1000)));
+        let context = session.context.as_mut().unwrap();
+        assert_eq!((context.tokens, context.window), (120, 1000));
+        context.answered -= crate::agent::IDLE_COMPACT;
+        assert!(!session.idle_compaction_due(), "the selected engine changed");
         let state = Conversation::load("claude", "l1").unwrap();
         assert_eq!(state.thread.as_deref(), Some("low"));
         assert!(state.rules_seen.is_some());
@@ -170,14 +174,19 @@ console.log(JSON.stringify({type: 'result', session_id: args[args.indexOf('--eff
         recovered.engine = "unknown".into();
         assert!(session.finish(&recovered, |_| {}, || false).err().unwrap().to_string().contains("unknown"));
         fs::write(&settings, configured).unwrap();
-        session.context = Some((10, 200));
+        let context = session.context.as_mut().unwrap();
+        context.answered -= crate::agent::IDLE_COMPACT;
+        assert!(session.idle_compaction_due());
+        let context = session.context.as_mut().unwrap();
+        (context.tokens, context.window) = (10, 200);
         session.thinking = "thinking-model".into();
         let thinking = session.start_thinking(42, "consider", "next request").unwrap();
         assert!(matches!(runs::left().into_iter().find(|r| r.job == thinking.job).unwrap().phase,
             runs::Phase::Thinking { then } if then == "next request"));
         let reply = session.finish(&thinking, |_| {}, || false).unwrap().unwrap();
         assert_eq!(reply.say, "thinking-model");
-        assert_eq!(session.context, Some((10, 200)));
+        let context = session.context.as_ref().unwrap();
+        assert_eq!((context.tokens, context.window), (10, 200));
         assert_eq!(Conversation::load("claude", "l1").unwrap(), state);
         let log = fs::read_to_string(dir.join("think-l1.log")).unwrap();
         assert!(log.starts_with("\n=== thinking time, job 42 ===\n"));
@@ -194,7 +203,7 @@ console.log(JSON.stringify({type: 'result', session_id: args[args.indexOf('--eff
         assert!(matches!(published.phase, runs::Phase::Turn(s) if s.thread.as_deref() == Some("low")));
         assert!(matches!(&next.phase, runs::Phase::Turn(s) if s.notes.as_ref().unwrap().requests == 2));
         session.finish(&next, |_| {}, || false).unwrap().unwrap();
-        session.forget().unwrap();
+        session.forget_on("claude").unwrap();
         let fresh = session.start(44, 0, "start again", None).unwrap();
         assert!(matches!(&fresh.phase, runs::Phase::Turn(s) if s.thread.is_none() && s.notes.as_ref().unwrap().requests == 1));
         crate::runs::follow(&fresh, || false, |_| {}).unwrap();
@@ -279,7 +288,7 @@ console.log(JSON.stringify(result));
             let mut next = Session::resumed_slot(slot);
             next.model = "changed".into();
             let delivered = std::cell::Cell::new(0);
-            execution::begin(&dir, &mut next, |reply, _| {
+            execution::begin(&dir, &mut next, |reply| {
                 assert_eq!(reply.text, "original");
                 assert_eq!(reply.job, Some((id, State::Answered)));
                 assert!(reopen().is_empty(), "after commit the surviving stream has no work");

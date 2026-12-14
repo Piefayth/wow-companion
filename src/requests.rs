@@ -1,6 +1,6 @@
 //! Request entry points and live delivery of committed replies.
 
-use std::{fs, io, path::Path, sync::Mutex, thread, time::Instant};
+use std::{fs, io, path::Path, time::Instant};
 use crate::{agent, channel::{post, send}, context::agent_context, typed::{asked, conversation}, jobs, agent::execution};
 use crate::message::{job_entry, Line, Msg};
 
@@ -33,12 +33,10 @@ fn cancel_request(slot: &str, req: u64, now: bool) -> io::Result<()> {
 /// "WCCMD <nonce> cancel|now <slot> <job>", a message's Cancel or Send now,
 /// "fresh <slot>" (the conversation menu's Start over), "compact <slot>",
 /// "ask <slot> <words>" (the Chat tab's request box), and the settings page's
-/// `bind` and `set` (src/settings_page.rs). `session` finds a conversation's
-/// session. `submit` returns the durable job for a submission key.
+/// `bind` and `set` (src/settings_page.rs).
 pub(crate) fn command(
     line: &str,
-    addons: &Path,
-    session: impl Fn(&str) -> std::sync::Arc<Mutex<agent::Session>>,
+    begin: impl Fn(&str) -> io::Result<()>,
     submit: impl Fn(&str, &str, &str) -> io::Result<u64>,
 ) -> io::Result<Option<u64>> {
     // the settings page's answer (src/settings_page.rs), if a command has one
@@ -55,19 +53,13 @@ pub(crate) fn command(
             cancel_request(if *slot == "say" { "say" } else { target(slot)? },
                 req.parse().map_err(io::Error::other)?, *verb == "now")?;
         }
-        // forgotten once a request it is running ends: a session is held for
-        // the whole request, so the wait is on a thread of its own
-        ["WCCMD", _nonce, "fresh", slot] => {
+        ["WCCMD", _, "fresh", slot] => {
             let slot = target(slot)?;
-            let (held, addons) = (session(slot), addons.to_path_buf());
-            thread::spawn(move || {
-                let mut held = held.lock().unwrap_or_else(|p| p.into_inner());
-                let reset = if slot.is_empty() { crate::ledger::forget_look() } else { Ok(()) };
-                match reset.and_then(|()| held.forget()) {
-                    Ok(()) => started_over(slot),
-                    Err(err) => post(&addons, Line::new(slot, "error", &format!("Could not start over: {err}"))),
-                }
-            });
+            let engine = agent::engine::selected(slot)?;
+            crate::ledger::reset(slot, engine)?;
+            if let Err(err) = begin(slot) {
+                crate::logfile::failed(&format!("reset [{slot}] stays queued for recovery: {err}"));
+            }
         }
         ["WCCMD", key, "compact", slot] => return submit(key, target(slot)?, jobs::COMPACT).map(Some),
         ["WCCMD", key, "ask", slot, ..] => {
@@ -92,16 +84,15 @@ pub(crate) fn command(
 
 /// Serve the game's existing command uplink via `strip::serve`.
 pub(crate) fn watch_commands(
-    addons: &Path,
-    session: impl Fn(&str) -> std::sync::Arc<Mutex<agent::Session>>,
+    begin: impl Fn(&str) -> io::Result<()>,
     submit: impl Fn(&str, &str, &str) -> io::Result<u64>,
 ) {
-    crate::strip::serve(|line| command(&line, addons, &session, &submit))
+    crate::strip::serve(|line| command(&line, &begin, &submit))
 }
 
 #[test]
 fn command_submission_keeps_the_original_key_without_a_screen_reader() {
-    let job = command("WCCMD 17943 ask l2 hello", Path::new("."), |_| unreachable!(), |key, slot, text| {
+    let job = command("WCCMD 17943 ask l2 hello", |_| unreachable!(), |key, slot, text| {
         assert_eq!((key, slot, text), ("17943", "l2", "hello"));
         Ok(42)
     });
@@ -109,7 +100,7 @@ fn command_submission_keeps_the_original_key_without_a_screen_reader() {
 }
 
 /// The only copy of a committed reply with live steps goes to the sender.
-pub(crate) fn deliver(addons: &Path, reply: Line, fresh: bool) {
+pub(crate) fn deliver(addons: &Path, reply: Line) {
     if let Err(err) = crate::ledger::apply_modules(addons) {
         let why = format!("was withheld because committed module files are pending ({err})");
         if reply.steps.is_some() {
@@ -120,26 +111,19 @@ pub(crate) fn deliver(addons: &Path, reply: Line, fresh: bool) {
         crate::channel::numbered(reply.steps(None));
         return;
     }
-    if fresh { started_over(&reply.slot); }
     crate::channel::numbered(reply);
-}
-
-/// A conversation started over: the game empties its chat and shows its
-/// context as empty.
-fn started_over(slot: &str) {
-    send(&Msg::new("context").text("slot", slot).flag("fresh", true));
 }
 
 /// The agent's answer to `spoken`, sent nowhere. `keep`, a folder: the run's
 /// stream and stderr are copied there with `answer.json` (say, the Lua it would
 /// send, its context, seconds), for tools/eval.py.
 pub(crate) fn think(addons: &Path, spoken: &str, keep: Option<&Path>) -> io::Result<()> {
-    let mut session = agent::Session::scratch()?;
+    let mut session = agent::Session::command(agent::SCRATCH_SLOT)?;
     session.setup = agent::setup(addons);
     let started = Instant::now();
     let context = agent_context(addons);
     // a run of its own, with no job: its folder goes when it is done
-    let id = jobs::now_ms() as u64;
+    let id = session.command.as_ref().unwrap().id;
     let run = session.start(id, 0, &crate::jobs::Sender::Player.said(spoken), context)?;
     let answer = session.finish(
         &run,
@@ -152,20 +136,18 @@ pub(crate) fn think(addons: &Path, spoken: &str, keep: Option<&Path>) -> io::Res
         || false,
     );
     if let Some(keep) = keep {
-        crate::runs::keep(id, keep)?;
+        crate::runs::keep(&run.dir, keep)?;
     }
-    crate::runs::finished(id);
-    session.forget_on(&run.engine)?;
     let answer = answer?.ok_or_else(|| io::Error::other("the run was left"))?;
     let seconds = started.elapsed().as_secs_f32();
     let lua = answer.inbox.as_ref().map(Msg::lua);
     println!("({seconds:.1}s) say: {}", answer.say);
     println!("would send: {}", lua.as_deref().unwrap_or("nothing"));
-    if let Some((tokens, window)) = session.context {
+    if let Some((tokens, window)) = session.usage() {
         println!("context: {tokens} of {window} tokens");
     }
     if let Some(keep) = keep {
-        let (tokens, window) = session.context.unzip();
+        let (tokens, window) = session.usage().unzip();
         let json = serde_json::json!({ "say": answer.say, "lua": lua, "look": answer.look, "fresh": answer.fresh,
             "tokens": tokens, "window": window, "seconds": seconds });
         fs::write(keep.join("answer.json"), serde_json::to_string_pretty(&json)?)?;

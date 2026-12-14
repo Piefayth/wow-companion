@@ -313,6 +313,24 @@ class Channel(unittest.TestCase):
             assert(not model.store.jobs[42].panelDraft and clears==0)
         """)
 
+    def test_pending_chat_truncated_to_its_exact_prefix(self):
+        for name, unit in [("ascii", b"a"), ("utf8", "界".encode())]:
+            lua = self.rust_frames(f"prefix-{name}.bin")
+            lua.globals().expected = unit * (4950 // len(unit))
+            lua.execute(b"""
+                assert(start(1,1)) calibrated()
+                play(true) play(true) drain(1)
+                play(true) play(true) drain(2)
+                local text = ""
+                for _, v in ipairs(views) do
+                    if v.kind == 1 and v.total == 4950 then
+                        assert(v.offset == #text and #v.text > 0)
+                        text = text .. v.text
+                    end
+                end
+                assert(text == expected and WC.Stream.State().armed)
+            """)
+
     def test_rust_drafts(self):
         lua = self.rust_frames("drafts.bin")
         g = lua.globals()
@@ -330,6 +348,24 @@ class Channel(unittest.TestCase):
             assert(model.store.jobs[42].reply.text==expected and not model.store.jobs[42].panelDraft)
             model:Apply({slot="",list={{job=42,state="failed"}}})
             assert(not panel and not next(model.drafts) and not model.store.jobs[42].reply)
+        """)
+
+    def test_join_at_next_cursor_preserves_admitted_batch(self):
+        lua = runtime()
+        g = lua.globals()
+        g.files[1] = packet(end=2)
+        g.files[2] = packet(2, 1, raw=ONE + record(1))
+        lua.execute(b"""
+            WowCompanion_Strip={Command=function() error("unexpected resync") end}
+            assert(start(1,1)) calibrated() play(true) play(true)
+            for i=1,500 do
+                tick()
+                if WC.Stream.State().slot==2 then break end
+            end
+            assert(WC.Stream.State().slot==2 and #views==1)
+            assert(start(3,2) and start(3,2))
+            drain(1)
+            assert(#views==2 and WC.Stream.State().next_seq==2 and WC.Stream.State().next_slot==3)
         """)
 
     def test_panel_gap_clear_and_resync(self):

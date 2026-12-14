@@ -31,8 +31,11 @@ struct Cell {
     latest: View,
     activity: bool,
     chat: Option<usize>,
-    panel: Vec<u8>,
-    panel_rev: u32,
+    panel: (u32, Vec<u8>),
+    next_panel: Option<(u32, Vec<u8>)>,
+    panel_round: u32,
+    repeat_panel: bool,
+    repeat_chat: bool,
     chunk: Option<usize>,
     retired: (u64, u32),
 }
@@ -44,8 +47,10 @@ impl Cell {
 
     fn snapshot(&mut self) {
         self.activity = self.latest.revision > 0;
-        self.chat = self.activity.then_some(0);
-        self.chunk = (self.panel_rev > 0).then_some(0);
+        if self.chat.is_some_and(|at| at > 0) { self.repeat_chat = true; }
+        else if self.activity { self.chat = Some(0); }
+        if self.chunk.is_some_and(|at| at > 0) { self.repeat_panel = true; }
+        else if self.panel.0 > 0 { self.chunk = Some(0); }
     }
 
     fn accept(&mut self, v: &View) -> bool {
@@ -64,9 +69,11 @@ impl Cell {
         let old = &self.latest;
         if (v.round, v.revision) <= (old.round, old.revision) { return }
         let offset = self.chat.unwrap_or(old.preview.len());
-        if old.round != v.round || !v.preview.starts_with(&old.preview[..offset])
+        if old.round != v.round || (self.chat.is_some() && v.preview.len() == offset && offset > 0)
+            || !v.preview.starts_with(&old.preview[..offset])
             || (v.omitted != old.omitted && v.preview.len() == offset) {
             self.chat = Some(0);
+            self.repeat_chat = false;
         } else if v.preview.len() != offset {
             self.chat = Some(offset);
         }
@@ -74,12 +81,16 @@ impl Cell {
         self.latest = v;
     }
 
-    fn panel(&mut self, v: &View, bytes: Vec<u8>) {
-        if bytes.len() > PANEL || !self.accept(v) || v.round < self.latest.round { return }
-        if self.panel_rev > 0 && self.panel == bytes { return }
-        self.panel = bytes;
-        self.panel_rev += 1;
-        self.chunk = Some(0);
+    fn panel(&mut self, v: &View, panel: (u32, Vec<u8>)) {
+        if panel.1.len() > PANEL || !self.accept(v) || v.round < self.latest.round { return }
+        if panel.0 <= self.next_panel.as_ref().unwrap_or(&self.panel).0 { return }
+        if self.chunk.is_some_and(|i| i > 0) {
+            self.next_panel = Some(panel);
+        } else {
+            self.panel = panel;
+            self.panel_round = v.round;
+            self.chunk = Some(0);
+        }
     }
 
     fn emit(&mut self, lane: usize, batch: &mut Batch, slots: usize) -> bool {
@@ -92,11 +103,22 @@ impl Cell {
             1 if let Some(at) = self.chat => {
                 let (record, end) = v.chat(at);
                 if !batch.push(&record, slots) { return false }
-                self.chat = (end < v.preview.len()).then_some(end);
+                self.chat = if end < v.preview.len() { Some(end) }
+                    else { std::mem::take(&mut self.repeat_chat).then_some(0) };
             }
             2 if let Some(i) = self.chunk => {
-                if !batch.push(&v.panel(self.panel_rev, &self.panel, i), slots) { return false }
-                self.chunk = ((i+1)*wire::CHUNK < self.panel.len()).then_some(i+1);
+                let (revision, bytes) = &self.panel;
+                if !batch.push(&v.panel(self.panel_round, *revision, bytes, i), slots) { return false }
+                if (i+1)*wire::CHUNK < bytes.len() {
+                    self.chunk = Some(i+1);
+                } else if let Some(next) = self.next_panel.take() {
+                    self.panel = next;
+                    self.panel_round = v.round;
+                    self.repeat_panel = false;
+                    self.chunk = Some(0);
+                } else {
+                    self.chunk = std::mem::take(&mut self.repeat_panel).then_some(0);
+                }
             }
             _ => {}
         }
@@ -167,7 +189,7 @@ pub(crate) fn snapshot() {
     }
 }
 
-pub(crate) fn offer(view: View, panel: Option<Vec<u8>>) {
+pub(crate) fn offer(view: View, panel: Option<(u32, Vec<u8>)>) {
     if view.valid() {
         if let Some(q) = QUEUE.lock().unwrap().as_mut() {
             let cell = &mut q.cells[view.conv as usize];
@@ -178,7 +200,7 @@ pub(crate) fn offer(view: View, panel: Option<Vec<u8>>) {
     }
 }
 
-pub(crate) fn panel(view: &View, bytes: Vec<u8>) {
+pub(crate) fn panel(view: &View, bytes: (u32, Vec<u8>)) {
     if let Some(q) = QUEUE.lock().unwrap().as_mut() {
         if let Some(cell) = q.cells.get_mut(view.conv as usize) {
             cell.panel(view, bytes);
@@ -355,6 +377,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn exact_prefix_edit_replaces_an_unfinished_draft() {
+        fs::create_dir_all(fixtures()).unwrap();
+        for (name, unit) in [("ascii", "a"), ("utf8", "界")] {
+            let mut q = Queue::default();
+            let mut v = wire::example(0);
+            v.preview = unit.repeat(6000 / unit.len());
+            q.cells[0].offer(v.clone());
+            let mut frames = q.freeze(6).frames(1,1,1).unwrap();
+            assert_eq!(q.cells[0].chat, Some(4950));
+            v.preview.truncate(4950);
+            v.revision += 1;
+            q.cells[0].offer(v);
+            assert_eq!(q.cells[0].chat, Some(0));
+            frames.extend(q.freeze(6).frames(1,2,7).unwrap());
+            fs::write(fixtures().join(format!("prefix-{name}.bin")), frames.concat()).unwrap();
+        }
+    }
+
+    #[test]
+    fn repeated_resync_and_replacement_finish_the_admitted_panel() {
+        let mut q = Queue::default();
+        let v = wire::example(0);
+        for rev in 1..=6 {
+            q.cells[0].panel(&v, (rev, vec![rev as u8; PANEL]));
+            q.snapshot();
+            q.snapshot();
+            q.freeze(1);
+            if rev < 6 {
+                assert_eq!(q.cells[0].panel.0, 1);
+                assert_eq!(q.cells[0].chunk, Some(rev as usize));
+            }
+        }
+        assert_eq!(q.cells[0].panel.0, 6);
+        assert_eq!(q.cells[0].chunk, Some(0));
+        q.freeze(6);
+        assert!(!q.cells[0].dirty());
+    }
+
+    #[test]
     fn growing_replaced_and_joined() {
         let mut q = Queue::default();
         let mut v = wire::example(0);
@@ -363,8 +424,8 @@ mod tests {
         assert_eq!(q.freeze(6).frames(1,1,1).unwrap().len(), 6);
         assert_eq!(q.cells[0].chat, Some(wire::CHUNK * 5));
         q.snapshot();
-        assert_eq!(q.cells[0].chat, Some(0));
-        for _ in 0..3 { q.freeze(6); }
+        assert_eq!(q.cells[0].chat, Some(wire::CHUNK * 5));
+        for _ in 0..6 { q.freeze(6); }
         assert!(!q.cells[0].dirty());
         v.preview.push('🚀');
         v.revision += 1;
@@ -392,7 +453,7 @@ mod tests {
             let mut v = wire::example(i as u8);
             v.preview = "x".repeat(PREVIEW);
             cell.offer(v.clone());
-            cell.panel(&v, vec![1; PANEL]);
+            cell.panel(&v, (1, vec![1; PANEL]));
         }
         for i in 0..9 {
             assert_eq!(q.freeze(6).frames(1, 1+i, 1+6*i).unwrap().len(), 6);
@@ -414,12 +475,13 @@ mod tests {
         for revision in 1..=3 {
             sections.push(json!({"kind":"list","entries":[{"to":format!("item:{revision}"),"label":"x".repeat(500)}]}));
             let bytes = crate::agent::panel::draft(&json!({"title":"Growing","sections":sections})).unwrap();
-            q.cells[0].panel(&v, bytes);
+            q.cells[0].panel(&v, (revision as u32 + 5, bytes));
             frames.extend(q.freeze(6).frames(1, revision, frames.len() as u16 + 1).unwrap());
         }
         q.snapshot();
         frames.extend(q.freeze(6).frames(1, 4, frames.len() as u16 + 1).unwrap());
-        q.cells[0].panel(&v, vec![]);
+        q.cells[0] = Cell::default();
+        q.cells[0].panel(&v, (9, vec![]));
         frames.extend(q.freeze(6).frames(1, 5, frames.len() as u16 + 1).unwrap());
         fs::create_dir_all(fixtures()).unwrap();
         fs::write(fixtures().join("panels.bin"), frames.concat()).unwrap();
@@ -435,7 +497,7 @@ mod tests {
             {"kind":"list","entries":[{"to":"item:8170","label":"a".repeat(1500)}]}
         ]})).unwrap();
         q.cells[0].offer(v.clone());
-        q.cells[0].panel(&v, panel);
+        q.cells[0].panel(&v, (1, panel));
         let frames = q.freeze(6).frames(1,1,1).unwrap();
         assert!(!q.cells[0].dirty());
         assert!((2..=6).contains(&frames.len()));
@@ -443,8 +505,8 @@ mod tests {
         fs::write(fixtures().join("drafts.bin"), frames.concat()).unwrap();
         q.snapshot();
         assert_eq!(q.cells[0].chunk, Some(0));
-        q.cells[0].panel(&v, vec![]);
-        assert_eq!(q.cells[0].panel_rev, 2);
-        assert_eq!(v.panel(2, &[], 0)[22],1);
+        q.cells[0].panel(&v, (2, vec![]));
+        assert_eq!(q.cells[0].panel.0, 2);
+        assert_eq!(v.panel(0, 2, &[], 0)[22],1);
     }
 }

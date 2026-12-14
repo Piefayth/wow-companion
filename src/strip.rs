@@ -273,70 +273,32 @@ pub(crate) fn look(items: Vec<u32>) -> io::Result<Vec<u8>> {
 /// agent code, whose queries the house left unanswered, holding its throttle until
 /// the game was quit, 2026-12-05), or addon files run again as the addons' own
 /// code (`dev-load`: each its path under AddOns and its text).
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Ask {
     Lua(String, Option<(u64, u32)>),
     Look(Vec<u32>),
-    DevLoad(Vec<(String, String)>),
-    Preview { id: String, previous: String, seconds: u32, build: String, files: Vec<(String, String, String)> },
+    Edit { previous: String, build: String, action: Edit, files: Vec<(String, String, String)> },
     Lease { owner: String, release: bool },
 }
 
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum Edit {
+    Preview { id: String, seconds: u32 },
+    Load(String),
+    Restore(String),
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Request {
+    slot: String,
+    launch: Option<(u64, u32)>,
+    expires: SystemTime,
+    seconds: f64,
+    what: Ask,
+}
+
 impl Ask {
-    /// The ask as its file holds it: the seconds to watch, its kind, the asking
-    /// conversation, each on a line, then the body.
-    fn file(&self, seconds: f64, slot: &str) -> String {
-        match self {
-            Ask::Lua(lua, owner) => format!("{seconds}\nlua\n{slot}\n{}", serde_json::json!([lua, owner])),
-            Ask::Look(items) => {
-                let items: Vec<String> = items.iter().map(u32::to_string).collect();
-                format!("{seconds}\nlook\n{slot}\n{}", items.join(" "))
-            }
-            Ask::DevLoad(files) => format!("{seconds}\ndev_load\n{slot}\n{}", serde_json::json!(files)),
-            Ask::Preview { id, previous, seconds: lease, build, files } =>
-                format!("{seconds}\npreview\n{slot}\n{}", serde_json::json!([id, previous, lease, build, files])),
-            Ask::Lease { owner, release } => format!("{seconds}\nlease\n{slot}\n{}", serde_json::json!([owner, release])),
-        }
-    }
-
-    /// An ask's file read back: its seconds, conversation and ask.
-    fn parse(text: &str) -> Result<(f64, String, Ask), String> {
-        let mut parts = text.splitn(4, '\n');
-        let (Some(seconds), Some(kind), Some(slot), Some(body)) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
-            return Err("an ask without its seconds, kind, conversation and body".into());
-        };
-        let seconds: f64 = seconds.trim().parse().map_err(|_| "an ask without its seconds")?;
-        if !seconds.is_finite() || seconds < 0.0 || Instant::now().checked_add(Duration::try_from_secs_f64(seconds + 60.0).map_err(|e| e.to_string())?).is_none() {
-            return Err("invalid strip timeout".into());
-        }
-        let ask = match kind.trim() {
-            "lua" => {
-                let (lua, owner) = serde_json::from_str(body).map_err(|err| format!("invalid Lua request: {err}"))?;
-                Ask::Lua(lua, owner)
-            }
-            "look" => Ask::Look(
-                body.split_whitespace()
-                    .map(|item| item.parse().map_err(|_| format!("a look at {item:?}, not an item ID")))
-                    .collect::<Result<_, _>>()?,
-            ),
-            "dev_load" => Ask::DevLoad(serde_json::from_str(body).map_err(|err| format!("a dev_load without its files: {err}"))?),
-            "preview" => {
-                let (id, previous, seconds, build, files) = serde_json::from_str(body).map_err(|err| format!("invalid preview: {err}"))?;
-                Ask::Preview { id, previous, seconds, build, files }
-            }
-            "lease" => {
-                let (owner, release) = serde_json::from_str(body).map_err(|err| format!("invalid lease request: {err}"))?;
-                Ask::Lease { owner, release }
-            }
-            other => return Err(format!("an ask of no known kind: {other}")),
-        };
-        Ok((seconds, slot.trim().to_string(), ask))
-    }
-
-    /// The message for the game, its strip to open with read `id` (answered
-    /// under it: `Msg::answered_under`), watched for `seconds` from now.
-    fn message(&self, slot: &str, id: &str, seconds: f64) -> crate::message::Msg {
-        let due = || SystemTime::now().duration_since(UNIX_EPOCH).map(|at| at.as_secs()).unwrap_or_default() + seconds.ceil() as u64;
+    pub(crate) fn message(&self, slot: &str, id: &str, due: u64) -> crate::message::Msg {
         let msg = match self {
             Ask::Lua(lua, owner) => {
                 let mut msg = crate::message::Msg::new("lua");
@@ -344,21 +306,25 @@ impl Ask {
                     msg = msg.text("slot", slot);
                 }
                 if let Some((lead, attempt)) = owner {
-                    msg = msg.launch(*lead, *attempt).int("due", due());
+                    msg = msg.launch(*lead, *attempt).int("due", due);
                 }
                 msg.text("code", &tagged(lua, id))
             }
             Ask::Look(items) => crate::message::Msg::new("look")
                 .ints("items", items.iter().map(|&item| i128::from(item)).collect())
                 .text("key", id),
-            Ask::DevLoad(files) => crate::message::dev_load(files, id, due()),
             Ask::Lease { owner, release } => crate::message::Msg::new("dev_load").text("owner", owner)
-                .flag("release", *release).text("key", id).int("due", due()),
-            Ask::Preview { id: owner, previous, seconds, build, files } => {
+                .flag("release", *release).text("key", id).int("due", due),
+            Ask::Edit { previous, build, files, action } => {
+                let msg = Msg::new("dev_load").text("previous", previous).text("build", build);
+                let msg = match action {
+                    Edit::Preview { id, seconds } => msg.text("preview", id).int("lease", *seconds),
+                    Edit::Load(holder) => msg.text("holder", holder).text("preview", id),
+                    Edit::Restore(holder) => msg.text("holder", holder).flag("restore", true),
+                };
                 let changes = files.iter().map(|(path, text, back)| crate::message::Msg::table()
                     .text("path", path).text("text", text).text("installed", back)).collect();
-                crate::message::Msg::new("dev_load").text("preview", owner).text("previous", previous).int("lease", *seconds).text("build", build)
-                    .list("changes", changes).text("key", id).int("due", due())
+                msg.list("changes", changes).text("key", id).int("due", due)
             }
         };
         msg.answered_under(id)
@@ -375,10 +341,20 @@ pub(crate) fn ask(what: Ask, seconds: f64) -> io::Result<Vec<u8>> {
     if !crate::lifecycle::serves_here() {
         return Err(io::Error::other(if crate::game::running() { "Companion is not running" } else { "Game is not running" }));
     }
-    let slot = std::env::var(wow_companion_settings::AGENT_SLOT).unwrap_or_default();
+    let slot = std::env::var(wow_companion_settings::AGENT_SLOT);
+    let launch = match &what {
+        Ask::Lua(_, launch) => *launch,
+        Ask::Edit { .. } | Ask::Lease { .. } if slot.is_ok() || std::env::var_os(crate::agent::draft::LAUNCH).is_some() => {
+            let (_, _, lead, attempt) = crate::agent::live_turn()?;
+            Some((lead, attempt))
+        }
+        _ => None,
+    };
     let timeout = Duration::try_from_secs_f64(seconds + 60.0).map_err(io::Error::other)?;
     let deadline = Instant::now().checked_add(timeout).ok_or_else(|| io::Error::other("invalid strip deadline"))?;
-    let dir = crate::typed::submit(&wow_companion_settings::made_dir()?.join("strip-asks"), &what.file(seconds, &slot))?;
+    let expires = SystemTime::now().checked_add(timeout).ok_or_else(|| io::Error::other("invalid strip deadline"))?;
+    let request = Request { slot: slot.unwrap_or_default(), launch, expires, seconds, what };
+    let dir = crate::typed::submit(&wow_companion_settings::made_dir()?.join("strip-asks"), &serde_json::to_string(&request)?)?;
     loop {
         let expired = Instant::now() >= deadline;
         // Cancellation and completion compete for the same file. If neither
@@ -438,8 +414,7 @@ pub(crate) fn serve_asks() -> io::Result<()> {
     thread::Builder::new().name("strip asks".into()).spawn(move || loop {
         if let Err(err) = crate::typed::drain(&root, |taken, claim| {
             answer(taken, claim, |text| {
-                let (seconds, slot, what) = Ask::parse(text)?;
-                serve_one(&slot, &what, seconds)
+                serve_one(serde_json::from_str(text).map_err(|e| format!("invalid strip request: {e}"))?)
             })
         }) {
             eprintln!("strip ask: {err}");
@@ -464,26 +439,45 @@ fn takeover_never_replays_claimed_strip_actions_or_recreates_cancelled_answers()
     fs::remove_dir_all(root).unwrap();
 }
 
-/// `slot`: the asking agent's conversation, empty for a caller outside one.
-fn serve_one(slot: &str, what: &Ask, seconds: f64) -> Result<Vec<u8>, String> {
+fn serve_one(Request { slot, launch, expires, seconds, what }: Request) -> Result<Vec<u8>, String> {
     if !crate::game::running() {
         return Err("Game is not running".into());
     }
     // a fresh id per read; the serving thread takes one ask at a time
     let id = SystemTime::now().duration_since(UNIX_EPOCH).map(|at| at.as_nanos()).unwrap_or_default().to_string();
     let waiter = reads_dir().and_then(|dir| Waiter::register(&dir, &id)).map_err(|err| err.to_string())?;
-    // Another strip may have occupied the channel since the model made the call.
-    if let Ask::Lua(_, Some(owner)) = what {
-        if crate::ledger::on_disk().map_err(|e| e.to_string())?.leader(slot) != Some(*owner) {
-            return Err("This launch is no longer running".into());
-        }
+    if launch.is_some() && crate::ledger::leader(&slot) != launch {
+        return Err("This launch is no longer running".into());
     }
-    let msg = what.message(slot, &id, seconds);
+    let now = SystemTime::now();
+    let end = now.checked_add(Duration::try_from_secs_f64(seconds).map_err(|e| e.to_string())?)
+        .ok_or("invalid strip timeout")?.min(expires);
+    let seconds = end.duration_since(now).map_err(|_| "strip request expired")?.as_secs_f64();
+    let due = end.duration_since(UNIX_EPOCH).map_err(|e| e.to_string())?.as_secs();
+    let mut msg = what.message(&slot, &id, due);
+    if let Some((lead, attempt)) = launch && msg.kind() == Some("dev_load") {
+        msg = msg.text("slot", &slot).launch(lead, attempt);
+    }
     channel::send(&msg);
     waiter.wait(seconds).map_err(|why| match msg.kind() {
         Some("dev_load") => format!("no answer in {seconds:.0} s ({why}): WowCompanion_Link answers it from a load that has it (a reload since its install); past that moment the game runs none of it"),
         _ => "Timed out waiting for game".into(),
     })
+}
+
+/// Check at publication, including retries after a blocked mailbox write.
+pub(crate) fn authorized(msg: &Msg) -> bool {
+    if msg.kind() != Some("dev_load") { return true }
+    let Some(slot) = msg.slot() else { return true }; // developer terminal
+    let current = crate::ledger::leader(slot).is_some_and(|(lead, attempt)|
+        msg.int_of("lead") == Some(lead.into()) && msg.int_of("attempt") == Some(attempt.into()));
+    if current && wow_companion_settings::Settings::read().is_ok_and(|file| crate::settings_page::dev_load(&file, slot)) {
+        return true;
+    }
+    if let Some(id) = msg.answer() && let Ok(dir) = reads_dir() {
+        let _ = file_read(&dir, id, b"BUSY launch ended or live edits disabled");
+    }
+    false
 }
 
 /// A command is decoded first. A request gets a positive read only after the
@@ -735,42 +729,41 @@ mod tests {
     /// code's house queries held the house's throttle, 2026-12-05).
     #[test]
     fn an_ask_crosses_as_a_file_and_a_look_reaches_the_game_as_items() {
-        let files = vec![("WowCompanion/Style.lua".to_string(), "local S = {}\r\nS.A = \"x\"\n".to_string())];
-        for (ask, slot) in [(Ask::Lua("a\nb".into(), None), "l2"), (Ask::Look(vec![2672, 13760]), ""), (Ask::Look(vec![]), "main"), (Ask::DevLoad(files.clone()), "")] {
-            let file = ask.file(12.5, slot);
-            assert_eq!(Ask::parse(&file), Ok((12.5, slot.to_string(), ask)));
+        for ask in [Ask::Lua("a\nb".into(), None), Ask::Look(vec![2672, 13760]), Ask::Look(vec![])] {
+            assert_eq!(serde_json::from_slice::<Ask>(&serde_json::to_vec(&ask).unwrap()).unwrap(), ask);
         }
-        assert!(Ask::parse("10\nlook\n\n2672 bat").is_err(), "a word that is no item is refused");
-        let look = Ask::Look(vec![2672, 13760]).message("l2", "42", 10.0).lua();
+        assert!(serde_json::from_str::<Ask>(r#"{"Look":[2672,"bat"]}"#).is_err());
+        let look = Ask::Look(vec![2672, 13760]).message("l2", "42", 10).lua();
         assert_eq!(look, "{ kind = \"look\", items = { 2672, 13760 }, key = \"42\" }");
-        let lua = Ask::Lua("x()".into(), None).message("l2", "42", 10.0).lua();
+        let lua = Ask::Lua("x()".into(), None).message("l2", "42", 10).lua();
         assert!(lua.contains("kind = \"lua\", slot = \"l2\", code = ") && lua.contains("WCREQ 42"), "{lua}");
         let owned = Ask::Lua("send(42)".into(), Some((42, 3)));
-        assert_eq!(Ask::parse(&owned.file(10.0,"l1")).unwrap().2, owned);
-        let msg = owned.message("l1", "8", 10.0);
+        let msg = owned.message("l1", "8", 10);
         assert_eq!((msg.int_of("lead"), msg.int_of("attempt")), (Some(42),Some(3)));
         assert!(crate::message::due(&msg).is_some());
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i128;
-        let load = Ask::DevLoad(files).message("", "42", 30.0);
+        let edit = Ask::Edit { previous: "old".into(), build: "stamp".into(), action: Edit::Load("mine".into()),
+            files: vec![("Core/Style.lua".into(), "changed".into(), "installed".into())] };
+        let load = edit.message("", "42", 30);
         assert_eq!(load.kind(), Some("dev_load"));
-        assert!((now + 30..=now + 31).contains(&load.int_of("due").unwrap()), "{}", load.lua());
+        assert_eq!(load.int_of("due"), Some(30));
+        assert!(load.has("holder") && load.has("changes") && load.has("previous"));
     }
 
     #[test]
     fn a_preview_keeps_its_lease_and_each_installed_copy_through_the_channel() {
-        let ask = Ask::Preview { id: "next".into(), previous: "old".into(), seconds: 120, build: "stamp".into(),
+        let ask = Ask::Edit { action: Edit::Preview { id: "next".into(), seconds: 120 }, previous: "old".into(), build: "stamp".into(),
             files: vec![("Core/Style.lua".into(), "changed".into(), "installed".into())] };
-        let (_, _, parsed) = Ask::parse(&ask.file(30.0, "")).unwrap();
+        let parsed: Ask = serde_json::from_slice(&serde_json::to_vec(&ask).unwrap()).unwrap();
         assert_eq!(parsed, ask);
-        let msg = parsed.message("", "read", 30.0);
+        let msg = parsed.message("", "read", 30);
         assert_eq!(msg.kind(), Some("dev_load"));
         assert!(msg.has("changes") && !msg.has("files"), "an older Link must run nothing");
-        assert!(msg.lua().contains(r#"preview = "next", previous = "old", lease = 120, build = "stamp", changes = { { path = "Core/Style.lua", text = "changed", installed = "installed" } }"#));
+        assert!(msg.lua().contains(r#"previous = "old", build = "stamp", preview = "next", lease = 120, changes = { { path = "Core/Style.lua", text = "changed", installed = "installed" } }"#));
         for release in [false, true] {
             let lease = Ask::Lease { owner: "next".into(), release };
-            let (_, _, parsed) = Ask::parse(&lease.file(30.0, "")).unwrap();
+            let parsed: Ask = serde_json::from_slice(&serde_json::to_vec(&lease).unwrap()).unwrap();
             assert_eq!(parsed, lease);
-            assert!(parsed.message("", "read", 30.0).lua().contains(&format!(r#"owner = "next", release = {release}"#)));
+            assert!(parsed.message("", "read", 30).lua().contains(&format!(r#"owner = "next", release = {release}"#)));
         }
     }
 

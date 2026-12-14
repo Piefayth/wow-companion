@@ -92,12 +92,13 @@ pub(crate) fn run_from_copy() -> io::Result<Option<io::Result<()>>> {
 }
 
 /// A failed candidate must be gone before a later handover can release the mutex.
-fn ready(child: &mut std::process::Child, flag: &Path, timeout: Duration) -> io::Result<()> {
+fn ready(child: &mut std::process::Child, flag: &Path, timeout: Duration, lifetime: &lifecycle::Lifetime) -> io::Result<()> {
     let deadline = Instant::now() + timeout;
     let result = (|| loop {
         if let Some(status) = child.try_wait()? {
             return Err(io::Error::other(format!("replacement exited with {status}")));
         }
+        if let Some(why) = lifetime.exit() { return Err(io::Error::other(why)); }
         if Instant::now() >= deadline {
             return Err(io::Error::new(io::ErrorKind::TimedOut, "replacement did not become ready"));
         }
@@ -125,50 +126,42 @@ fn late_replacement_cannot_inherit_a_later_handover() {
     let mut cmd = std::process::Command::new("python");
     cmd.args(["-I", "-c", "import time; time.sleep(10)"]);
     let mut child = wow_companion_settings::platform::hide_window(&mut cmd).spawn().unwrap();
-    assert_eq!(ready(&mut child, &flag, Duration::ZERO).unwrap_err().kind(), io::ErrorKind::TimedOut);
+    assert_eq!(ready(&mut child, &flag, Duration::ZERO, &lifecycle::Lifetime::from_identity(None).unwrap()).unwrap_err().kind(), io::ErrorKind::TimedOut);
     assert!(child.try_wait().unwrap().is_some());
     assert!(!flag.exists());
 }
 
-pub(crate) fn watch_for_restart(args: Vec<String>) {
-    let (Ok(request), Some(source)) = (restart_request(), env::var_os(wow_companion_settings::SOURCE_EXE)) else { return };
-    loop {
-        thread::sleep(Duration::from_secs(1));
-        if !request.exists() || !lifecycle::idle() {
-            continue;
+pub(crate) fn replace(lifetime: &lifecycle::Lifetime) -> bool {
+    let (Ok(request), Some(source)) = (restart_request(), env::var_os(wow_companion_settings::SOURCE_EXE)) else { return false };
+    if !request.exists() { return false }
+    // copy the new build now; if it is mid-build the copy fails, so try again
+    let Ok(next) = copy_aside(Path::new(&source), &format!("companion-next-{}", std::process::id())) else {
+        return false;
+    };
+    println!("restarting onto the new build");
+    // Both mics stay open until the replacement has its mutex handle.
+    let flag = next.with_extension("ready");
+    if let Err(err) = fs::remove_file(&flag) {
+        if err.kind() != io::ErrorKind::NotFound {
+            eprintln!("cannot clear {}: {err}", flag.display());
+            return false;
         }
-        // copy the new build now; if it is mid-build the copy fails, so try again
-        let Ok(next) = copy_aside(Path::new(&source), &format!("companion-next-{}", std::process::id())) else {
-            continue;
-        };
-        let _ = fs::remove_file(&request);
-        println!("restarting onto the new build");
-        // Both mics stay open until the replacement has its mutex handle.
-        let flag = next.with_extension("ready");
-        if let Err(err) = fs::remove_file(&flag) {
-            if err.kind() != io::ErrorKind::NotFound {
-                eprintln!("cannot clear {}: {err}", flag.display());
-                continue;
-            }
-        }
-        let mut cmd = std::process::Command::new(&next);
-        cmd.args(&args)
-            .env(wow_companion_settings::SOURCE_EXE, &source)
-            .env("WOW_COMPANION_READY_FILE", &flag);
-        let mut child = match wow_companion_settings::platform::hide_window(&mut cmd).spawn() {
-            Ok(child) => child,
-            Err(err) => {
-                eprintln!("restart failed: {err}");
-                continue;
-            }
-        };
-        if let Err(err) = ready(&mut child, &flag, Duration::from_secs(120)) {
-            eprintln!("restart failed, still running this build: {err}");
-            continue;
-        }
-        lifecycle::wind_down();
-        println!("handed over to the new build");
-        lifecycle::exited("handover");
-        crate::logfile::exit(0);
     }
+    let mut cmd = std::process::Command::new(&next);
+    cmd.args(env::args_os().skip(1))
+        .env(wow_companion_settings::SOURCE_EXE, &source)
+        .env("WOW_COMPANION_READY_FILE", &flag);
+    let mut child = match wow_companion_settings::platform::hide_window(&mut cmd).spawn() {
+        Ok(child) => child,
+        Err(err) => {
+            eprintln!("restart failed: {err}");
+            return false;
+        }
+    };
+    if let Err(err) = ready(&mut child, &flag, Duration::from_secs(120), lifetime) {
+        eprintln!("restart failed, still running this build: {err}");
+        return false;
+    }
+    let _ = fs::remove_file(request);
+    true
 }

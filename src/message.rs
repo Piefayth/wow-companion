@@ -130,14 +130,17 @@ impl Msg {
         })
     }
 
+    pub(crate) fn slot(&self) -> Option<&str> {
+        self.fields.iter().find_map(|(key, value)| match value {
+            Value::Text(slot) if *key == "slot" => Some(slot.as_str()),
+            _ => None,
+        })
+    }
+
     /// Only a numbered live reply spends an action receipt.
     pub(crate) fn action_receipt(&self) -> Option<(String, u64)> {
         if !self.has("andThen") { return None }
-        let slot = self.fields.iter().find_map(|(key, value)| match value {
-            Value::Text(slot) if *key == "slot" => Some(slot.clone()),
-            _ => None,
-        })?;
-        Some((slot, self.int_of("n")?.try_into().ok()?))
+        Some((self.slot()?.into(), self.int_of("n")?.try_into().ok()?))
     }
 
     pub(crate) fn has(&self, key: &str) -> bool {
@@ -317,14 +320,12 @@ pub(crate) fn read_of(msg: &Msg) -> Option<&str> {
     })
 }
 
-/// Addon files run again in the game as the addon's own code (`wow-companion
-/// dev-load`, src/dev_load.rs; Link.lua's dev_load): each its path under AddOns
-/// (`WowCompanion/Style.lua`) and its text, in the order the game loads them.
-/// The answer is a strip opening with read `key`; past `due` (unix seconds),
-/// when nobody waits for it any more, the game runs none of it.
+#[cfg(test)]
 pub(crate) fn dev_load(files: &[(String, String)], key: &str, due: u64) -> Msg {
-    let files = files.iter().map(|(path, text)| Msg::table().text("path", path).text("text", text)).collect();
-    Msg::new("dev_load").list("files", files).text("key", key).int("due", due)
+    crate::strip::Ask::Edit {
+        action: crate::strip::Edit::Load("tree".into()), previous: "none".into(), build: "stamp".into(),
+        files: files.iter().map(|(path, text)| (path.clone(), text.clone(), "original".into())).collect(),
+    }.message("", key, due)
 }
 
 /// Expiry of a dev load or turn-owned strip, in Unix seconds.
@@ -405,7 +406,7 @@ mod tests {
         let msg = dev_load(&files, "17", 1_800_000_000);
         assert_eq!(
             msg.lua(),
-            r#"{ kind = "dev_load", files = { { path = "WowCompanion/Style.lua", text = "local S = {}\nS.A = \"x\"" }, { path = "WowCompanion_Bags/AuctionCounter.lua", text = "-- b" } }, key = "17", due = 1800000000 }"#
+            r#"{ kind = "dev_load", previous = "none", build = "stamp", holder = "tree", preview = "17", changes = { { path = "WowCompanion/Style.lua", text = "local S = {}\nS.A = \"x\"", installed = "original" }, { path = "WowCompanion_Bags/AuctionCounter.lua", text = "-- b", installed = "original" } }, key = "17", due = 1800000000 }"#
         );
         assert_eq!(outdated_by(&msg).as_deref(), Some("dev_load"));
         assert_eq!(outdated_by(&Msg::new("progress").int("job", 3)).as_deref(), Some("progress 3"));

@@ -64,7 +64,7 @@ impl Companion {
         let (session, addons) = (self.session(slot), self.addons.clone());
         thread::Builder::new().name(format!("requests [{slot}]")).spawn(move || {
             let mut held = session.lock().unwrap_or_else(|p| p.into_inner());
-            if let Err(err) = execution::begin(&addons, &mut held, |line, fresh| requests::deliver(&addons, line, fresh)) {
+            if let Err(err) = execution::begin(&addons, &mut held, |line| requests::deliver(&addons, line)) {
                 crate::logfile::failed(&format!("request in [{}] could not proceed: {err}", held.slot));
             }
         })?;

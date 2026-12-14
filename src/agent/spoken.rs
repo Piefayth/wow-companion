@@ -16,6 +16,7 @@ pub(super) fn schema() -> Value {
         "say":   { "type": "string" },
         "look":  { "type": "boolean" },
         "fresh": { "type": "boolean" },
+        "followups": { "type": "string", "description": "Receipt from the latest pickup answered in this turn" },
         "steps": {
           "type": "array",
           "items": {
@@ -56,6 +57,7 @@ pub struct Spoken {
     /// the player asked to start this conversation over: after this answer it
     /// begins anew
     pub fresh: bool,
+    pub followups: Option<String>,
     /// `module` steps, stored in modules/ before sending: name, and code or None
     /// to remove (src/modules.rs)
     pub modules: Vec<(String, Option<String>)>,
@@ -108,7 +110,8 @@ pub(super) fn spoken(command: &Value, draft: Option<Msg>) -> io::Result<Spoken> 
         1 => built.pop(),
         _ => Some(Msg::new("batch").list("steps", built)),
     };
-    Ok(Spoken { say, inbox, look, fresh, modules, out_of_steps: false })
+    let followups = command["followups"].as_str().map(str::to_owned);
+    Ok(Spoken { followups, say, inbox, look, fresh, modules, out_of_steps: false })
 }
 
 /// One step as the message the addon's dispatch accepts.
@@ -169,7 +172,7 @@ mod tests {
         use serde_json::json;
         let schema = super::schema();
         let props = &schema["properties"];
-        assert_eq!(props.as_object().unwrap().keys().collect::<Vec<_>>(), ["fresh", "look", "panel", "say", "steps"]);
+        assert_eq!(props.as_object().unwrap().keys().collect::<Vec<_>>(), ["followups", "fresh", "look", "panel", "say", "steps"]);
         assert_eq!(props["panel"], json!({"$ref":"#/$defs/page"}));
         assert_eq!(schema["required"], json!(["say","steps"]));
         let mut answer = json!({"panel":{"to":"item:1"},"say":"hi","steps":[]});

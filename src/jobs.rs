@@ -79,9 +79,9 @@ pub(crate) fn hear(slot: &str, join: bool) -> (u64, bool) {
 /// A clip's words came back (empty when it held none). Returns the job they
 /// joined and whether this was the first words in it (so its gatherer starts),
 /// or None when the job was cancelled meanwhile and the words are dropped.
-pub(crate) fn words(slot: &str, text: &str) -> Option<(u64, bool)> {
+pub(crate) fn words(id: u64, slot: &str, text: &str) -> Option<(u64, bool)> {
     clips(|jobs| {
-        let (&id, job) = jobs.iter_mut().find(|(_, job)| job.slot == slot && job.clips > 0)?;
+        let job = jobs.get_mut(&id).filter(|job| job.slot == slot && job.clips > 0)?;
         job.clips -= 1;
         crate::audit::note("words", slot, &format!("{id} {}", text.trim()));
         if job.cancelled {
@@ -103,8 +103,8 @@ pub(crate) fn words(slot: &str, text: &str) -> Option<(u64, bool)> {
     })
 }
 
-pub(crate) fn empty(slot: &str) -> Option<u64> {
-    let (id, _) = words(slot, "")?;
+pub(crate) fn empty(id: u64, slot: &str) -> Option<u64> {
+    let (id, _) = words(id, slot, "")?;
     clips(|jobs| (!jobs.contains_key(&id)).then_some(id))
 }
 
@@ -209,9 +209,20 @@ pub const COMPACT: &str = "/compact";
 mod tests {
     use super::*;
 
-    /// Two clips in flight, let go 1.6 s apart: separate jobs, each new one
-    /// says so (its `heard` names it, so its cancel names its job), and each
-    /// clip's words go to its own job.
+    #[test]
+    fn failed_joined_clip_releases_only_its_own_job() {
+        let (first, _) = hear("t-worker", true);
+        assert_eq!(hear("t-worker", true), (first, false));
+        assert_eq!(words(first, "t-worker", "one"), Some((first, true)));
+        let (next, _) = hear("t-worker", false);
+        assert_eq!(words(next, "t-worker", "two"), Some((next, true)));
+        assert!(gathered(first, Duration::ZERO, false).is_none());
+        assert_eq!(empty(first, "t-worker"), None);
+        assert_eq!(gathered(first, Duration::ZERO, false), Some(Ok("one".into())));
+        assert_eq!(release(next, "t-worker").as_deref(), Some("two"));
+        release(first, "t-worker");
+    }
+
     #[test]
     fn two_clips_in_flight_stay_two_and_a_cancel_names_its_own() {
         let (first, new) = hear("t-two", true);
@@ -221,9 +232,9 @@ mod tests {
         let (second, new) = hear("t-two", true);
         assert!(new && first != second, "a clip let go later is its own message");
         // words come back in order: the first clip's (two clips) then the second's
-        assert_eq!(words("t-two", "one"), Some((first, true)));
-        assert_eq!(words("t-two", "more"), Some((first, false)));
-        assert_eq!(words("t-two", "two"), Some((second, true)));
+        assert_eq!(words(first, "t-two", "one"), Some((first, true)));
+        assert_eq!(words(first, "t-two", "more"), Some((first, false)));
+        assert_eq!(words(second, "t-two", "two"), Some((second, true)));
         // cancelling the first leaves the second alone
         assert!(release(first, "t-two").is_some());
         assert!(hearing("t-two"));
@@ -233,9 +244,9 @@ mod tests {
     fn clips_gather_into_one_job_and_a_cancel_drops_late_words() {
         let (id, _) = hear("t-hear", true);
         assert_eq!(hear("t-hear", true), (id, false), "a second clip joins the first");
-        assert_eq!(words("t-hear", "open my"), Some((id, true)));
+        assert_eq!(words(id, "t-hear", "open my"), Some((id, true)));
         release(id, "t-hear");
-        assert_eq!(words("t-hear", "bags"), None);
+        assert_eq!(words(id, "t-hear", "bags"), None);
         // the next clip is a new job
         assert_ne!(hear("t-hear", true).0, id);
     }
@@ -244,9 +255,9 @@ mod tests {
     fn gathering_waits_for_every_clip_then_seals() {
         let (id, _) = hear("t-gather", true);
         hear("t-gather", true);
-        words("t-gather", "one");
+        words(id, "t-gather", "one");
         assert!(gathered(id, Duration::ZERO, false).is_none(), "a clip is still out");
-        words("t-gather", "two");
+        words(id, "t-gather", "two");
         assert_eq!(gathered(id, Duration::ZERO, false), Some(Ok("one two".to_string())));
         assert_eq!(release(id, "t-gather").as_deref(), Some("one two"));
     }
@@ -254,7 +265,7 @@ mod tests {
     #[test]
     fn a_clip_with_no_words_ends_its_job() {
         let (id, _) = hear("t-empty", true);
-        assert_eq!(empty("t-empty"), Some(id));
+        assert_eq!(empty(id, "t-empty"), Some(id));
         assert!(!hearing("t-empty"));
     }
 
@@ -275,17 +286,17 @@ mod tests {
     #[test]
     fn accepting_dictated_words_ends_the_job_in_the_same_transition() {
         let (id, _) = hear("say", false);
-        assert_eq!(words("say", "hello"), Some((id, true)));
+        assert_eq!(words(id, "say", "hello"), Some((id, true)));
         assert!(release(id, "say").is_none());
         let (next, _) = hear("say", false);
         release(next, "say");
-        assert_eq!(words("say", "too late"), None);
+        assert_eq!(words(next, "say", "too late"), None);
     }
 
     #[test]
     fn dictation_clips_never_join() {
         let (first, _) = hear("t-dictate", false);
-        assert_eq!(words("t-dictate", "hello"), Some((first, true)));
+        assert_eq!(words(first, "t-dictate", "hello"), Some((first, true)));
         let (second, new) = hear("t-dictate", false);
         assert!(new && second != first, "each dictation clip is its own job");
     }

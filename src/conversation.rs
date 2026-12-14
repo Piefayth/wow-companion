@@ -19,6 +19,13 @@ pub(crate) struct Notes {
 }
 
 impl Conversation {
+    /// Both the companion and reflect must own this slot while using its saved thread.
+    pub fn lock_file(slot: &str) -> io::Result<fs::File> {
+        let key = wow_companion_voice::Slot::named(slot);
+        fs::File::options().read(true).write(true).create(true).truncate(false)
+            .open(wow_companion_settings::made_dir()?.join(format!("conversation-{key}.lock")))
+    }
+
     pub fn path(engine: &str, slot: &str) -> io::Result<PathBuf> {
         let key = wow_companion_voice::Slot::named(slot);
         Ok(wow_companion_settings::made_dir()?.join(format!("conversation-{engine}-{key}.json")))
