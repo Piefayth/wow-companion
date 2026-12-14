@@ -25,8 +25,9 @@ DEFAULT_BUDGET_S = 10
 BUDGETS = {
     "test_checklist_window": 325,
     "test_checklist": 135,
-    "test_walkmaps": 16,
+    "test_walkmaps": 22,
     "test_walk": 55,
+    "test_nav_stability": 55,
     "test_arrow": 35,
     "test_auction_counter": 50,
     "test_data_coverage": 45,

@@ -56,7 +56,7 @@ WC.Row={Command=function(r) return r end,Address=noop,Kind=function() return "do
 WC.Pages={Register=function(key,api) if key=="compendium" then pages=api end end}
 C.BookPlaces={list=function(set) return {set=set} end,name=function() return "Test" end}
 C.BookListModel={of=function() return {items={bookRow}} end}
-WC.Style={}
+WC.Style={TONE={}}
 WC.Background=function(fn) assert(not pending) pending=fn end
 """
 BIND = """
