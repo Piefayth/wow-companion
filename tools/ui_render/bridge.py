@@ -18,55 +18,207 @@ from ui_render.text import FontEngine, TextLayout
 
 _BRIDGE_LUA = r"""
 -- Opt-in UI_ENGINE method upgrades installed onto REGION_METHODS only when UIBridge attaches.
--- Keeps standard luagame_ui.lua zero-overhead for all existing headless unit tests.
+-- Uses fast pure-Lua memoized recursive WoW anchor resolution for O(depth) Lua GetRect/GetWidth/GetHeight
+-- queries (microseconds, zero full-tree Python roundtrips), while UIBridge syncs full layout + clip rects
+-- for rendering, hit-testing, and auditing.
 do
 	local m = REGION_METHODS
-	local function dirty() UI_DIRTY = true end
+	UI_GEN = 1
+	local function dirty()
+		UI_DIRTY = true
+		UI_GEN = UI_GEN + 1
+	end
 	local function wrapDirty(name)
 		local orig = m[name]
 		if not orig then return end
 		m[name] = function(s, ...)
 			UI_DIRTY = true
+			UI_GEN = UI_GEN + 1
 			return orig(s, ...)
 		end
 	end
 
-	-- Wrap rect/geometry getters with fast cached Lua path when not dirty
+	local PFRAC_X = { TOPLEFT = 0, TOP = 0.5, TOPRIGHT = 1, LEFT = 0, CENTER = 0.5, RIGHT = 1, BOTTOMLEFT = 0, BOTTOM = 0.5, BOTTOMRIGHT = 1 }
+	local PFRAC_Y = { TOPLEFT = 1, TOP = 1, TOPRIGHT = 1, LEFT = 0.5, CENTER = 0.5, RIGHT = 0.5, BOTTOMLEFT = 0, BOTTOM = 0, BOTTOMRIGHT = 0 }
+
+	local function solveAxis(lo, hi, mid, fallback, defStart)
+		if lo and hi then
+			if hi < lo then hi = lo end
+			return lo, hi
+		end
+		if lo and mid then
+			local half = math.max(0, mid - lo)
+			return lo, lo + 2 * half
+		end
+		if hi and mid then
+			local half = math.max(0, hi - mid)
+			return hi - 2 * half, hi
+		end
+		local sz = math.max(0, fallback or 0)
+		if lo then return lo, lo + sz end
+		if hi then return hi - sz, hi end
+		if mid then return mid - sz * 0.5, mid + sz * 0.5 end
+		return defStart, defStart + sz
+	end
+
+	local function solveFrame(s)
+		if not s then return 0, 0, 1280, 800, 1 end
+		if s._gen == UI_GEN and s._rl ~= nil then
+			return s._rl, s._rb, s._rr, s._rt, s._ss
+		end
+		if s == UIParent then
+			local w, h, sc = s._ew or s.w or 1280, s._eh or s.h or 800, s.scale or 1
+			s._rl, s._rb, s._rr, s._rt, s._ss, s._gen = 0, 0, w, h, sc, UI_GEN
+			s._sl, s._sb, s._sw, s._sh = 0, 0, w / sc, h / sc
+			return 0, 0, w, h, sc
+		end
+		if s._visiting == UI_GEN then
+			return s._rl or 0, s._rb or 0, s._rr or 0, s._rt or 0, s._ss or 1
+		end
+		s._visiting = UI_GEN
+
+		local p = s.parent
+		local pl, pb, pr, pt, psc = solveFrame(p or UIParent)
+		local sc = p and (psc * (s.scale or 1)) or (s.scale or 1)
+		if sc <= 1e-6 then sc = 1 end
+
+		-- ScrollChild special placement
+		if p and p.kind == "ScrollFrame" and p.child == s then
+			local sw = (s._ew and s._ew > 0) and (s._ew * sc) or (pr - pl)
+			local sh = (s._eh and s._eh > 0) and (s._eh * sc) or (pt - pb)
+			local l = pl - (p.hs or 0) * psc
+			local t = pt + (p.vs or 0) * psc
+			local r, b = l + sw, t - sh
+			s._rl, s._rb, s._rr, s._rt, s._ss, s._gen = l, b, r, t, sc, UI_GEN
+			s._sl, s._sb, s._sw, s._sh = l / sc, b / sc, (r - l) / sc, (t - b) / sc
+			s.left, s.top, s.w, s.h = s._sl, s._sb + s._sh, s._sw, s._sh
+			s._visiting = nil
+			return l, b, r, t, sc
+		end
+
+		local ap = s.allPoints
+		local hl, hr, hm, vb, vt, vm
+		local hasExpH, hasExpV = false, false
+
+		if ap then
+			local tgt = (ap == true) and (p or UIParent) or ap
+			local tl, tb, tr, tt = solveFrame(tgt)
+			hl, hr, vb, vt = tl, tr, tb, tt
+			hasExpH, hasExpV = true, true
+		else
+			local pts = s.points
+			local pn = pts and #pts or 0
+			for k = 1, pn do
+				local ptName = tostring(pts[k][1] or "CENTER"):upper()
+				if ptName:find("LEFT") or ptName:find("RIGHT") then hasExpH = true end
+				if ptName:find("TOP") or ptName:find("BOTTOM") then hasExpV = true end
+			end
+			for k = 1, pn do
+				local a = pts[k]
+				local ptName = tostring(a[1] or "CENTER"):upper()
+				local a2, a3, a4, a5 = a[2], a[3], a[4], a[5]
+				local rel, relPt, ox, oy = p or UIParent, ptName, 0, 0
+				if type(a2) == "number" then
+					ox, oy = a2, a3 or 0
+				elseif type(a2) == "table" then
+					rel = a2
+					if type(a3) == "number" then ox, oy = a3, a4 or 0
+					elseif type(a3) == "string" then relPt, ox, oy = a3:upper(), a4 or 0, a5 or 0 end
+				elseif type(a2) == "string" then
+					rel = _G[a2] or p or UIParent
+					if type(a3) == "number" then ox, oy = a3, a4 or 0
+					elseif type(a3) == "string" then relPt, ox, oy = a3:upper(), a4 or 0, a5 or 0 end
+				end
+				local rl, rb, rr, rt = solveFrame(rel)
+				local fx, fy = PFRAC_X[relPt] or 0.5, PFRAC_Y[relPt] or 0.5
+				local ax = rl + (rr - rl) * fx + (ox or 0) * sc
+				local ay = rb + (rt - rb) * fy + (oy or 0) * sc
+				if ptName:find("LEFT") then hl = ax
+				elseif ptName:find("RIGHT") then hr = ax
+				elseif not hasExpH then hm = ax end
+				if ptName:find("TOP") then vt = ay
+				elseif ptName:find("BOTTOM") then vb = ay
+				elseif not hasExpV then vm = ay end
+			end
+		end
+
+		local fw = (s._ew and s._ew > 0) and (s._ew * sc) or 0
+		if fw == 0 and s.kind == "FontString" and s.text and s.text ~= "" then
+			fw = UI_ENGINE.unbounded_width(s, s.text) * sc
+		end
+		local l, r = solveAxis(hl, hr, hm, fw, pl)
+		local fh = (s._eh and s._eh > 0) and (s._eh * sc) or 0
+		if fh == 0 and s.kind == "FontString" then
+			s._rl, s._rr, s._sw = l, r, (r - l) / sc
+			fh = UI_ENGINE.string_height(s) * sc
+		end
+		local b, t = solveAxis(vb, vt, vm, fh, pb)
+
+		s._rl, s._rb, s._rr, s._rt, s._ss, s._gen = l, b, r, t, sc, UI_GEN
+		s._sl, s._sb, s._sw, s._sh = l / sc, b / sc, (r - l) / sc, (t - b) / sc
+		s.left, s.top, s.w, s.h = s._sl, s._sb + s._sh, s._sw, s._sh
+		s._visiting = nil
+		return l, b, r, t, sc
+	end
+	_UI_SOLVE_FRAME = solveFrame
+
+	-- Wrap rect/geometry getters with instant O(depth) pure-Lua memoized solver!
 	function m.GetRect(s)
-		if UI_DIRTY or not s._sw then return UI_ENGINE.rect(s) end
+		solveFrame(s)
 		return s._sl, s._sb, s._sw, s._sh
 	end
 	function m.GetWidth(s)
-		if UI_DIRTY or not s._sw then local _, _, w = UI_ENGINE.rect(s) return w end
+		if s._ew and (not s.allPoints) and #(s.points or {}) < 2 then return s._ew end
+		solveFrame(s)
 		return s._sw
 	end
 	function m.GetHeight(s)
-		if UI_DIRTY or not s._sh then local _, _, _, h = UI_ENGINE.rect(s) return h end
+		if s._eh and (not s.allPoints) and #(s.points or {}) < 2 then return s._eh end
+		solveFrame(s)
 		return s._sh
 	end
-	function m.GetLeft(s)
-		if UI_DIRTY or not s._sl then local l = UI_ENGINE.rect(s) return l end
-		return s._sl
+	function m.GetLeft(s) solveFrame(s) return s._sl end
+	function m.GetBottom(s) solveFrame(s) return s._sb end
+	function m.GetRight(s) solveFrame(s) return s._sl + s._sw end
+	function m.GetTop(s) solveFrame(s) return s._sb + s._sh end
+	function m.GetCenter(s) solveFrame(s) return s._sl + s._sw * 0.5, s._sb + s._sh * 0.5 end
+	function m.GetEffectiveScale(s) solveFrame(s) return s._ss end
+
+	-- Exact WoW FrameStrata inheritance: children inherit parent's strata unless SetFrameStrata was called
+	function m.SetFrameStrata(s, st) s._strata, s.strata = st, st end
+	function m.GetFrameStrata(s)
+		if s._strata then return s._strata end
+		local p = s.parent
+		while p do
+			if p._strata then return p._strata end
+			p = p.parent
+		end
+		return s.strata or "MEDIUM"
 	end
-	function m.GetBottom(s)
-		if UI_DIRTY or not s._sb then local _, b = UI_ENGINE.rect(s) return b end
-		return s._sb
+
+	-- Exact WoW FrameLevel inheritance: dynamic parent + offset (zero stale propagation!)
+	function m.SetFixedFrameLevel(s, v)
+		s._fixedLevel = not not v
+		if s._fixedLevel then s._fixedVal = s:GetFrameLevel() end
 	end
-	function m.GetRight(s)
-		if UI_DIRTY or not s._sw then local l, _, w = UI_ENGINE.rect(s) return l + w end
-		return s._sl + s._sw
+	function m.HasFixedFrameLevel(s) return s._fixedLevel == true end
+	function m.GetFrameLevel(s)
+		if s._fixedLevel and s._fixedVal then return s._fixedVal end
+		if s.parent then
+			local pl = s.parent:GetFrameLevel()
+			if s._levelOffset ~= nil then return math.max(0, pl + s._levelOffset) end
+			return pl + 1
+		end
+		return s.level or 1
 	end
-	function m.GetTop(s)
-		if UI_DIRTY or not s._sh then local _, b, _, h = UI_ENGINE.rect(s) return b + h end
-		return s._sb + s._sh
-	end
-	function m.GetCenter(s)
-		if UI_DIRTY or not s._sw then local l, b, w, h = UI_ENGINE.rect(s) return l + w / 2, b + h / 2 end
-		return s._sl + s._sw / 2, s._sb + s._sh / 2
-	end
-	function m.GetEffectiveScale(s)
-		if UI_DIRTY or not s._ss then return UI_ENGINE.effective_scale(s) end
-		return s._ss
+	function m.SetFrameLevel(s, lvl)
+		lvl = math.max(0, math.floor(tonumber(lvl) or 1))
+		s.level = lvl
+		if s._fixedLevel then
+			s._fixedVal = lvl
+		elseif s.parent then
+			s._levelOffset = lvl - s.parent:GetFrameLevel()
+		end
 	end
 
 	-- Explicit size tracking distinct from default w=400,h=300
@@ -214,6 +366,7 @@ do
 	function m.SetColorTexture(s, r, g, b, a) s.atlas, s.texture, s.colour = nil, nil, { r, g, b, a or 1 } end
 	function m.SetHorizTile(s, on) s.horizTile = on and true or false end
 	function m.SetVertTile(s, on) s.vertTile = on and true or false end
+	function m.SetTextureSliceMargins(s, l, t, r, b) s.sliceMargins = { l or 0, t or 0, r or 0, b or 0 } end
 	function m.SetDesaturation(s, v) s.desaturation = v s.desat = (v or 0) > 0 end
 	function m.SetThickness(s, t) s.thickness = t end
 	function m.SetStartPoint(s, pt, rel, x, y) s.startPoint = { pt, rel, x or 0, y or 0 } end
@@ -232,6 +385,22 @@ do
 	function m.SetMouseClickEnabled(s, on) s.mouseClick = on end
 	function m.RegisterForDrag(s, ...) s.dragButtons = { ... } end
 	function m.DoesClipChildren(s) return s.clips == true end
+	m.RegisterUnitEvent = m.RegisterEvent
+	function m.HasScript() return true end
+	function m.SetFormattedText(s, fmt, ...) s:SetText(string.format(fmt, ...)) end
+	function m.GetLineHeight(s) local _, h = s:GetFont() return h or 12 end
+	function m.GetEffectiveAlpha(s) return s.alpha or 1 end
+	function m.GetSize(s) return s:GetWidth(), s:GetHeight() end
+	function m.GetNumChildren(s) return #(s.children or {}) end
+	function m.GetTexture(s) return s.texture end
+	function m.GetNumber(s) return tonumber(s.text) or 0 end
+	function m.Insert(s, t) s:SetText(tostring(s.text or "") .. tostring(t or "")) end
+	function m.CreateMaskTexture(s, n, layer, template, subLevel)
+		local t = m.CreateTexture(s, n, layer, template, subLevel)
+		t.kind = "MaskTexture"
+		return t
+	end
+	function m.AddMaskTexture(s, mask) s.masks = s.masks or {} s.masks[#s.masks + 1] = mask end
 	function m.SetNormalTexture(s, t)
 		s.normal = t
 		if type(t) == "string" then local p = s:GetNormalTexture() p:SetTexture(t) p:SetAllPoints(s) end
@@ -282,6 +451,44 @@ do
 		self.owner, self.ownerAnchor, self.ownerX, self.ownerY = owner, anchor or "ANCHOR_RIGHT", x or 0, y or 0
 		self.link, self.points, self.lines = nil, {}, {}
 	end
+
+	-- Wrap CreateFrame to provide standard Blizzard XML template children (GamepadBaseDialogTemplate,
+	-- Metal2DropdownWithSteppersAndLabelTemplate)
+	local origCFGlobal = CreateFrame
+	function CreateFrame(kind, name, parent, template)
+		local f = origCFGlobal(kind, name, parent, template)
+		if type(template) == "string" then
+			if template:find("GamepadBaseDialogTemplate", 1, true) then
+				local fg = origCFGlobal("Frame", nil, f)
+				fg:SetAllPoints(f)
+				fg.GlowTexture = fg:CreateTexture(nil, "BACKGROUND")
+				fg:Hide()
+				f.FrameGlow = fg
+			elseif template:find("DropdownWithSteppers", 1, true) then
+				local dec = origCFGlobal("Button", nil, f)
+				dec:SetSize(24, 24)
+				dec:SetPoint("LEFT", f, "LEFT", 0, 0)
+				local inc = origCFGlobal("Button", nil, f)
+				inc:SetSize(24, 24)
+				inc:SetPoint("RIGHT", f, "RIGHT", 0, 0)
+				local dd = origCFGlobal("Button", nil, f)
+				dd:SetHeight(24)
+				dd:SetPoint("LEFT", dec, "RIGHT", 2, 0)
+				dd:SetPoint("RIGHT", inc, "LEFT", -2, 0)
+				dd.SetupMenu = function(self, gen) self._menuGen = gen end
+				dd.OverrideText = function(self, t) self._text = t end
+				dd.GenerateMenu = function() end
+				dd.SignalUpdate = function() end
+				dd.RegisterCallback = function() end
+				dd.SetSelectionText = function() end
+				f.DecrementButton = dec
+				f.IncrementButton = inc
+				f.Dropdown = dd
+				f.Label = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+			end
+		end
+		return f
+	end
 end
 
 -- Compact Lua-side helpers installed when UIBridge attaches to a luagame.ui() runtime.
@@ -290,6 +497,8 @@ function _UI_COLLECT_NODES()
 	local out = {}
 	for i = 1, n do
 		local f = FRAMES[i]
+		local kind = f.kind
+		if kind ~= "Font" and kind ~= "AnimationGroup" and kind ~= "Animation" then
 		local p = f.parent
 		local pid = p and MADEAT(p) or 0
 		local sc = f.child and MADEAT(f.child) or 0
@@ -312,17 +521,18 @@ function _UI_COLLECT_NODES()
 			end
 		end
 		local fontName = type(f.font) == "string" and f.font or (type(f.font) == "table" and f.font.name or nil)
-		out[i] = {
-			i, f.kind, f.name, pid, f.shown == true,
+		out[#out + 1] = {
+			i, kind, f.name, pid, f.shown == true,
 			f._ew, f._eh, f.scale or 1, f.alpha or 1, f.ignoreParentAlpha == true,
-			f.clips == true, f.kind == "ScrollFrame", sc, f.hs or 0, f.vs or 0,
+			f.clips == true, kind == "ScrollFrame", sc, f.hs or 0, f.vs or 0,
 			ap, pdata,
 			f.text, fontName, f.fontFile, f.fontHeight, f.fontFlags,
 			f.wraps ~= false, f.maxLines or 0, f.nonSpaceWrap == true, f.indentedWordWrap == true,
 			f.spacing or 0, f.justifyH, f.justifyV, f.atlas, f.texture
 		}
+		end
 	end
-	return out, n, MADEAT(UIParent)
+	return out, #out, MADEAT(UIParent)
 end
 
 function _UI_APPLY_SOLVED(flat)
@@ -427,11 +637,15 @@ class UIBridge:
                 return None
             return self.lua.table_from(info.to_wow_dict())
 
+        # Wrap Python callables in real Lua functions so `type(fn) == "function"` holds in Lua (e.g. Harvest_Checklist/Game.lua!)
+        wrap_lua = self.lua.eval("function(py) return function(...) return py(...) end end")
+        lua_atlas_fn = wrap_lua(get_atlas_info)
+
         c_tex = g.C_Texture
         if c_tex is None:
-            g.C_Texture = self.lua.table_from({"GetAtlasInfo": get_atlas_info})
+            g.C_Texture = self.lua.table_from({"GetAtlasInfo": lua_atlas_fn})
         else:
-            c_tex.GetAtlasInfo = get_atlas_info
+            c_tex.GetAtlasInfo = lua_atlas_fn
 
         def get_gamepad_icon(key):
             if not key:
@@ -439,7 +653,7 @@ class UIBridge:
             return self.assets.get_gamepad_atlas(str(key), self.gamepad_style)
 
         g.InputIconTextureSetUtility = self.lua.table_from({
-            "GetNormalActiveInputIconButtonTexture": get_gamepad_icon,
+            "GetNormalActiveInputIconButtonTexture": wrap_lua(get_gamepad_icon),
         })
 
         # Expose map art helper functions for scenes that want real WoW zone map tiles
@@ -469,7 +683,7 @@ class UIBridge:
         self._map_art_helpers = (get_map_art_id, get_map_art_layers, get_map_art_layer_textures)
 
     def bind_real_map_art(self) -> None:
-        """Attach real CASC UiMapArtTile getters onto C_Map (keeping any existing C_Map methods)."""
+        """Attach real CASC UiMapArtTile getters onto C_Map as genuine Lua functions."""
         g = self.lua.globals()
         c_map = g.C_Map
         if c_map is None:
@@ -478,6 +692,7 @@ class UIBridge:
         orig_id = c_map.GetMapArtID
         orig_layers = c_map.GetMapArtLayers
         orig_tex = c_map.GetMapArtLayerTextures
+        wrap_lua = self.lua.eval("function(py) return function(...) return py(...) end end")
 
         def _art_id(mid):
             v = get_id(mid)
@@ -493,9 +708,9 @@ class UIBridge:
                 return v
             return orig_tex(mid, idx) if orig_tex else v
 
-        c_map.GetMapArtID = _art_id
-        c_map.GetMapArtLayers = _layers
-        c_map.GetMapArtLayerTextures = _textures
+        c_map.GetMapArtID = wrap_lua(_art_id)
+        c_map.GetMapArtLayers = wrap_lua(_layers)
+        c_map.GetMapArtLayerTextures = wrap_lua(_textures)
 
     def set_screen_size(self, width: float, height: float, ui_scale: Optional[float] = None) -> None:
         self.solver.screen_w = float(width)
@@ -807,9 +1022,12 @@ class UIBridge:
                 # Check if 2-point horizontal stretch constrained this FontString
                 pts = region.points
                 if region.allPoints or (pts is not None and len(pts) >= 2):
-                    _, _, sw, _ = self._lua_rect(region)
-                    if sw > 0:
-                        max_w = sw
+                    if region._sw is not None and float(region._sw) > 0:
+                        max_w = float(region._sw)
+                    else:
+                        _, _, sw, _ = region.GetRect(region)
+                        if sw > 0:
+                            max_w = float(sw)
         return self.fonts.layout_text(
             txt, fpath, fheight, default_color=color,
             max_width=max_w,

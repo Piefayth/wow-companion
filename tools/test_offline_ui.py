@@ -139,6 +139,7 @@ def test_anchor_nine_points_and_stretch() -> None:
     s2l, s2b, s2w, s2h = g.sib2.GetRect(g.sib2)
     near(s2l, 200 + 10 + 80 + 15, label="sib2.left")
     near(s2b, 650 - 10 - 40, label="sib2.bottom")
+    bridge.ensure_layout()
     assert bridge.solved  # sanity
 
 
@@ -186,6 +187,7 @@ def test_scale_scroll_clip_and_size_cycle_guard() -> None:
     """)
     g = lua.globals()
     # Initial scroll = 0: sf top = 700 - 20 = 680; row top = 680 - 50 = 630
+    bridge.ensure_layout()
     near(g.row.GetTop(g.row), 630.0, label="row.top scroll=0")
     near(g.sf.GetVerticalScrollRange(g.sf), 900.0 - 260.0, label="sf.range")
     # Cycle guard MUST cap OnSizeChanged calls (<= 4 per solve pass)

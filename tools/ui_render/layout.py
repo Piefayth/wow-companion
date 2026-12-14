@@ -226,6 +226,12 @@ class LayoutSolver:
         self.fonts = font_engine or FontEngine(self.assets)
 
     def _font_params(self, node: LayoutNode) -> Tuple[str, float, str, float, Tuple[float, float, float, float]]:
+        if node.font_file:
+            fpath = node.font_file
+            fheight = node.font_height if (node.font_height is not None and node.font_height > 0) else 12.0
+            fflags = node.font_flags or ""
+            spacing = node.line_spacing or 0.0
+            return fpath, fheight, fflags, spacing, (1.0, 1.0, 1.0, 1.0)
         spec: FontSpec = self.assets.get_font_spec(node.font_object) if node.font_object else self.assets.get_font_spec("GameFontNormal")
         fpath = node.font_file or spec.font
         fheight = node.font_height if (node.font_height is not None and node.font_height > 0) else spec.height
@@ -361,8 +367,19 @@ class LayoutSolver:
                 )
                 continue
 
+            # In WoW, unanchored Regions (e.g., hidden width-measurement FontStrings with 0 SetPoints)
+            # have no valid screen rect and are never rendered.
+            if not anchors and nd.kind in ("FontString", "Texture"):
+                visible = False
+
             h_cons: Dict[str, float] = {}
             v_cons: Dict[str, float] = {}
+            # In WoW, a pure edge point like RIGHT/LEFT only constrains vertical CENTER if no
+            # explicit TOP/BOTTOM anchor is present (and TOP/BOTTOM only constrains horizontal
+            # CENTER if no explicit LEFT/RIGHT anchor is present). Otherwise TOPLEFT + RIGHT +
+            # SetHeight(36) stretches horizontally while preserving the explicit height!
+            has_explicit_h = any(("LEFT" in a.point.upper() or "RIGHT" in a.point.upper()) for a in anchors)
+            has_explicit_v = any(("TOP" in a.point.upper() or "BOTTOM" in a.point.upper()) for a in anchors)
             for a in anchors:
                 rel_r = solved.get(a.rel_id, parent_r) if a.rel_id is not None else parent_r
                 rx, ry = rel_r.anchor_xy(a.rel_point)
@@ -373,20 +390,20 @@ class LayoutSolver:
                     h_cons["LEFT"] = ax
                 elif "RIGHT" in pt:
                     h_cons["RIGHT"] = ax
-                else:
+                elif not has_explicit_h:
                     h_cons["CENTER"] = ax
                 if "TOP" in pt:
                     v_cons["TOP"] = ay
                 elif "BOTTOM" in pt:
                     v_cons["BOTTOM"] = ay
-                else:
+                elif not has_explicit_v:
                     v_cons["CENTER"] = ay
 
             # Stage 1: Determine fallback width & solve horizontal span
             fallback_w = 0.0
             if nd.explicit_w is not None and nd.explicit_w > 0:
                 fallback_w = nd.explicit_w * eff_scale
-            elif nd.kind == "FontString":
+            elif nd.kind == "FontString" and visible and nd.text:
                 fpath, fheight, _, spacing, fcolor = self._font_params(nd)
                 pre = self.fonts.layout_text(
                     nd.text, fpath, fheight * eff_scale, default_color=fcolor,
@@ -405,26 +422,31 @@ class LayoutSolver:
             tlayout: Optional[TextLayout] = None
             fallback_h = 0.0
             if nd.kind == "FontString":
-                fpath, fheight, _, spacing, fcolor = self._font_params(nd)
-                # Constrain wrap width only when explicit width or 2 horizontal constraints exist
-                has_constrained_w = (nd.explicit_w is not None and nd.explicit_w > 0) or (len(h_cons) >= 2)
-                wrap_w = solved_w if has_constrained_w else 0.0
-                tlayout = self.fonts.layout_text(
-                    nd.text, fpath, fheight * eff_scale, default_color=fcolor,
-                    max_width=wrap_w,
-                    word_wrap=nd.word_wrap,
-                    max_lines=nd.max_lines,
-                    non_space_wrap=nd.non_space_wrap,
-                    indented_word_wrap=nd.indented_word_wrap,
-                    line_spacing=spacing * eff_scale,
-                )
-                if not has_constrained_w:
-                    # Re-solve horizontal alignment with exact text width
-                    left, right = _solve_axis(h_cons, tlayout.string_width, parent_r.left, is_vertical=False)
-                if nd.explicit_h is not None and nd.explicit_h > 0:
+                if visible and nd.text:
+                    fpath, fheight, _, spacing, fcolor = self._font_params(nd)
+                    # Constrain wrap width only when explicit width or 2 horizontal constraints exist
+                    has_constrained_w = (nd.explicit_w is not None and nd.explicit_w > 0) or (len(h_cons) >= 2)
+                    wrap_w = solved_w if has_constrained_w else 0.0
+                    tlayout = self.fonts.layout_text(
+                        nd.text, fpath, fheight * eff_scale, default_color=fcolor,
+                        max_width=wrap_w,
+                        word_wrap=nd.word_wrap,
+                        max_lines=nd.max_lines,
+                        non_space_wrap=nd.non_space_wrap,
+                        indented_word_wrap=nd.indented_word_wrap,
+                        line_spacing=spacing * eff_scale,
+                    )
+                    if not has_constrained_w:
+                        # Re-solve horizontal alignment with exact text width
+                        left, right = _solve_axis(h_cons, tlayout.string_width, parent_r.left, is_vertical=False)
+                    if nd.explicit_h is not None and nd.explicit_h > 0:
+                        fallback_h = nd.explicit_h * eff_scale
+                    else:
+                        fallback_h = tlayout.string_height if tlayout.string_height > 0 else tlayout.line_height
+                elif nd.explicit_h is not None and nd.explicit_h > 0:
                     fallback_h = nd.explicit_h * eff_scale
                 else:
-                    fallback_h = tlayout.string_height if tlayout.string_height > 0 else tlayout.line_height
+                    fallback_h = (nd.font_height or 12.0) * eff_scale
             elif nd.explicit_h is not None and nd.explicit_h > 0:
                 fallback_h = nd.explicit_h * eff_scale
             elif nd.kind == "Texture" and nd.atlas:
@@ -515,8 +537,9 @@ def audit_layout(
             if pr.width >= 40.0 and not pr.clip_rect == (pr.left, pr.bottom, pr.right, pr.top):
                 if r.text_layout and not r.text_layout.truncated and drawn_w > 0:
                     if (tx0 < pr.left - 6.0 or tx1 > pr.right + 6.0) and pr.width < screen_w * 0.99:
-                        # Exclude labels intentionally anchored outside a small marker/glyph
-                        if not any(a.rel_id != nd.parent_id for a in nd.anchors):
+                        # Exclude labels intentionally anchored outside their parent (e.g., L1/R1 bumper glyphs beside tabs)
+                        starts_inside = (tx1 > pr.left + 1.0) and (tx0 < pr.right - 1.0)
+                        if starts_inside and not any(a.rel_id != nd.parent_id for a in nd.anchors):
                             overflows.append({
                                 "node_id": nid,
                                 "text": txt[:60],

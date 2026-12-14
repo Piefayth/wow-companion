@@ -85,6 +85,7 @@ class FontEngine:
         self._ft_cache: Dict[Tuple[str, int], ImageFont.FreeTypeFont] = {}
         self._measure_cache: Dict[Tuple[str, int, str], float] = {}
         self._metrics_cache: Dict[Tuple[str, int], Tuple[float, float, float]] = {}
+        self._layout_cache: Dict[Tuple[Any, ...], TextLayout] = {}
 
     def get_ft_font(self, wow_font_path: str, height: float) -> Tuple[ImageFont.FreeTypeFont, str, int]:
         ttf = self.assets.resolve_font_file(wow_font_path)
@@ -332,11 +333,9 @@ class FontEngine:
                 color=run.color,
                 link=run.link,
             )]
-        # Split into alternating word & whitespace tokens (or characters if non_space_wrap)
-        if non_space_wrap:
-            tokens = list(run.text)
-        else:
-            tokens = re.findall(r"\s+|\S+", run.text)
+        # Always prefer word boundaries (spaces); non_space_wrap only allows breaking a single
+        # token mid-word when that token itself exceeds max_width (handled in layout_text).
+        tokens = re.findall(r"\s+|\S+", run.text)
         out: List[MeasuredPiece] = []
         for tok in tokens:
             w = self.measure_plain(tok, font_path, height)
@@ -406,6 +405,15 @@ class FontEngine:
                 string_width=0.0, string_height=0.0, line_height=line_h,
                 ascent=ascent, descent=descent, truncated=False,
             )
+
+        ckey = (
+            text, font_path, round(height, 2),
+            round(default_color[0], 3), round(default_color[1], 3), round(default_color[2], 3), round(default_color[3], 3),
+            round(max_width, 1), word_wrap, max_lines, non_space_wrap, indented_word_wrap, round(line_spacing, 2),
+        )
+        cached = self._layout_cache.get(ckey)
+        if cached is not None:
+            return cached
 
         runs = self.parse_markup(text, default_color=default_color, font_height=height)
         if not runs:
@@ -539,7 +547,7 @@ class FontEngine:
             string_w = wrapped_w
         total_h = sum(ln.height for ln in lines) + max(0, len(lines) - 1) * max(0.0, line_spacing)
 
-        return TextLayout(
+        res = TextLayout(
             lines=lines,
             unbounded_width=unbounded_w,
             wrapped_width=wrapped_w,
@@ -550,6 +558,10 @@ class FontEngine:
             descent=descent,
             truncated=truncated,
         )
+        if len(self._layout_cache) > 8192:
+            self._layout_cache.clear()
+        self._layout_cache[ckey] = res
+        return res
 
     def render_layout(
         self,
