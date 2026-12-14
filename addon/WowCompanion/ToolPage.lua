@@ -245,8 +245,8 @@ function WC.ToolPage(p, home, name, messages, events)
 		end
 		if item.dest and not R.Action(item) then tool:Push(item.dest.place) end
 	end
-	list = S.List(content, choose, open, function(item)
-		if WC.Mouse() then return tool:VerbMenu(item, list:RowOf(item.ident)) end
+	list = S.List(content, choose, open, function(item, row)
+		if WC.Mouse() then choose(item, row); return tool:VerbMenu(item, list:RowOf(item.ident)) end
 		WC.Send("PAGE_MENU")
 	end)
 	-- a double-click opens the thing its first click selected (never a door's: its first click already

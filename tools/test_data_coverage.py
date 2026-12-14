@@ -288,7 +288,7 @@ def harvest_shapes(lua, M):
                 shapes.setdefault("harvest:%s.%s" % (kind, n), set()).add(s)
     # the session header (Journal.lua's session() and its nameplate settings)
     journal = open(os.path.join(HARVEST, "Journal.lua"), encoding="utf-8").read()
-    head = re.search(r"local function session\(\).*?local rec = \{(.*?)\n\t\}", journal, re.S).group(1)
+    head = re.search(r"local function session\([^)]*\).*?local rec = \{(.*?)\n\t\}", journal, re.S).group(1)
     cvars = re.findall(r'"(\w+)"', re.search(r"local CVARS = \{(.*?)\}", journal, re.S).group(1))
     header = sorted(set(re.findall(r"(?<![\w.])(\w+) = ", head)) - {"kind"}) + cvars
     for k in header:

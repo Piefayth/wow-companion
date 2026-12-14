@@ -184,10 +184,11 @@ def main():
     want("a lone step's refusal", lua.eval("HANDLERS.bar(%s)" % lua_step(25, "empty", holds="macro Forms")),
          "refused: slot 25 holds macro Food, not macro Forms")
 
-    rules = open(os.path.join(ROOT, "agent", "rules.md"), encoding="utf-8").read()
+    rules = open(os.path.join(ROOT, "agent", "rules.md"), encoding="utf-8").read() + "\n" + \
+        open(os.path.join(ROOT, "agent", "gear.md"), encoding="utf-8").read()
     for example in ('"spell 5179"', '"macro Forms"', '"empty"'):
         if example not in rules:
-            fails.append(f"agent/rules.md does not show a bar step's holds as {example}")
+            fails.append(f"agent/rules.md or agent/gear.md does not show a bar step's holds as {example}")
 
     for f in fails:
         print("FAIL", f)

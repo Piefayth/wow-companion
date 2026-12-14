@@ -20,6 +20,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 GAME_WORDS = {"addon/WowCompanion_Items/Data.lua"}
+GAME_WORD_PREFIXES = ("addon/Compendium_EGLink/Data_questText_",)
 WORD = re.compile(r"\bfunds?\b", re.I)
 LITERAL = re.compile(r'"([A-Za-z0-9+/=]+)"')
 
@@ -44,7 +45,7 @@ def main():
     named = []
     files = shipped()
     for path in files:
-        if path in GAME_WORDS:
+        if path in GAME_WORDS or path.startswith(GAME_WORD_PREFIXES):
             continue
         try:
             text = open(os.path.join(ROOT, path), encoding="utf-8").read()

@@ -3718,17 +3718,22 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		end
 		row:SetChosen(false)
 		row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-		local function forget(b) b.press = nil end
+		local function forget(b) b.press, b.lastPress = nil, nil end
 		local function context()
 			if list.clickContext then return list.clickContext() end
 			return content
+		end
+		local function placeId(d)
+			if not d then return nil end
+			if type(d.place) == "table" and d.place.id ~= nil then return d.place.id end
+			return d.place
 		end
 		row:SetScript("OnMouseDown", function(b, button)
 			forget(b)
 			local item = b.entry
 			if not WC.Mouse() or not item or item ~= list.entries[b.at] then return end
 			local dest = item.dest
-			local p = { ident = b.ident, token = item.mouseToken, to = dest and dest.to, place = dest and dest.place }
+			local p = { ident = b.ident, token = item.mouseToken, to = dest and dest.to, place = placeId(dest) }
 			if item.action then p.terms = WC.Row.Terms(item, item.action, b.ident) end
 			p.page, p.subject = context()
 			p.item, p.key, p.button, p.tip, p.kind = item, item.key, button, item.tip, item.kind
@@ -3737,15 +3742,15 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		row:HookScript("OnHide", forget)
 		row:HookScript("OnLeave", forget)
 		local function release(b, button, double)
-			local p, item = b.press, b.entry
-			forget(b)
-			if not p or button ~= p.button or not WC.Mouse() or not b:IsVisible() or item ~= p.item
-				or item ~= list.entries[b.at] or item.key ~= p.key or b.ident ~= p.ident
-				or item.kind ~= p.kind or item.tip ~= p.tip then return end
+			local p, item = double and (b.press or b.lastPress) or b.press, b.entry
+			if double then forget(b) else b.press, b.lastPress = nil, p end
+			if not p or button ~= p.button or not WC.Mouse() or not b:IsVisible() or not item
+				or (not double and item ~= p.item) or item ~= list.entries[b.at] or item.key ~= p.key
+				or b.ident ~= p.ident or item.kind ~= p.kind or item.tip ~= p.tip then return end
 			local page, subject = context()
 			local dest = item.dest
 			if page ~= p.page or subject ~= p.subject or p.token ~= item.mouseToken
-				or p.to ~= (dest and dest.to) or p.place ~= (dest and dest.place) then return end
+				or p.to ~= (dest and dest.to) or p.place ~= placeId(dest) then return end
 			if item.action or p.terms then
 				if not item.action or not WC.Row.Same(p.terms, WC.Row.Terms(item, item.action, b.ident)) then return end
 			end

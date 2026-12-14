@@ -529,7 +529,8 @@ function Cl.Routes(node)
 end
 
 function Cl.Master(node)
-	return (Cl.Reverse() or empty).master[node]
+	local rev = Cl.Reverse()
+	return rev and rev.master and rev.master[node]
 end
 
 -- Vendor and trainer prices in copper at each observed standing, with Bartering ranks apart.
@@ -825,16 +826,17 @@ if not HarvestChecklist.Sources then
 	return {BuildReverse=BuildReverse}
 end
 
+local EMPTY_REV = { boss = {}, asks = {}, encounter = {}, item = {}, hidden = {}, master = {} }
 function Cl.Reverse()
 	local c = Cl.Generation()
-	if not Cl.eg then return empty end
+	if not Cl.eg then return EMPTY_REV end
 	return c.reverse,c.reverseError
 end
-function Cl.BossEncounters(id) return (Cl.Reverse() or empty).boss[id] or {} end
-function Cl.QuestsAsking(id) return (Cl.Reverse() or empty).asks[id] or {} end
-function Cl.EncounterRolls(id) return (Cl.Reverse() or empty).encounter[id] or {} end
-function Cl.ItemRolls(id) return (Cl.Reverse() or empty).item[id] or {} end
-function Cl.HiddenQuest(id) return (Cl.Reverse() or empty).hidden[id] end
+function Cl.BossEncounters(id) return (Cl.Reverse() or EMPTY_REV).boss[id] or {} end
+function Cl.QuestsAsking(id) return (Cl.Reverse() or EMPTY_REV).asks[id] or {} end
+function Cl.EncounterRolls(id) return (Cl.Reverse() or EMPTY_REV).encounter[id] or {} end
+function Cl.ItemRolls(id) return (Cl.Reverse() or EMPTY_REV).item[id] or {} end
+function Cl.HiddenQuest(id) return (Cl.Reverse() or EMPTY_REV).hidden[id] end
 
 -- Quest turn-in payouts (EG Link's turn_ins quests/withLegacy) and cache reward factions:
 -- { obs = { { idx, legacy, side, race, level, xp, money, maxLevel, xpDisabled, diplomat, repFrom,

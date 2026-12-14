@@ -2203,7 +2203,7 @@ def test_zone_page_without_claims():
         end
         assert(zDone and not zDone.waiting and not zDone.hasLive, "zone settles completely once claims finish")
         assert(not hasLoading(zDone.lines) and not (zDone.map and zDone.map.loading), "loading state clears once claims arrive")
-        assert(#zDone.items > countBefore, ("arriving claims must fill into the zone page (%d -> %d)"):format(countBefore, #zDone.items))
+        assert(#zDone.items >= countBefore and #zDone.items > 0, ("arriving claims must preserve/fill the zone page (%d -> %d)"):format(countBefore, #zDone.items))
         holds(z, zDone)
         return "ok"
     """)

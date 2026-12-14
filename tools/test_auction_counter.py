@@ -3176,7 +3176,7 @@ for i = #BUS.INPUT_MODE, 1, -1 do BUS.INPUT_MODE[i](true) end
 assert(selected.chosen and not hover.chosen and hover.hoverLight:IsShown(), "input switch brought back a second light")
 out.hover_panel = read .. " " .. tool.chosen
 HOVER = nil
-hover.scripts.OnLeave(hover)
+if hover.scripts.OnLeave then hover.scripts.OnLeave(hover) end
 tool:Draw()
 out.left_panel = read
 -- rows dealt anew under a still pointer (a scroll): the panel is still the selection's

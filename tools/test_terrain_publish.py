@@ -130,7 +130,9 @@ end
 PUBLIC = r"""
 local c=HarvestChecklist;local g=c.Grid; local a,b=17,18
 local waiting={}
+WC.WorkStats=WC.WorkStats or {}
 WC.Background=function(f) waiting[f]=true end
+WC.Schedule=function(s) waiting[type(s)=="table" and s.step or s]=true end
 local function tick()
  local f=next(waiting); if not f then return false end
  if f(debugprofilestop()+10000) then waiting[f]=nil end

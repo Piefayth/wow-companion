@@ -8,7 +8,7 @@ import luagame
 link = Path(luagame.ROOT, "addon/WowCompanion_Link/Link.lua").read_text(encoding="utf-8")
 dispatch = link[link.index("-- One message,"):link.index("-- Running low on slots")]
 import harness_window
-from test_transcript_live import AGENT_GAME, JOBS_GAME
+from harness_window import AGENT_GAME, JOBS_GAME
 
 addon = Path(luagame.ROOT, "addon")
 agent = addon / "WowCompanion_Agent"

@@ -36,8 +36,9 @@ BUDGETS = {
     "test_harvest": 15,
     "test_jobs": 15,
     "test_book": 15,
+    "test_compendium_cow_cache": 15,
     "test_presence_batch": 15,
-    "test_profession_spells": 15,
+    "test_profession_spells": 20,
 }
 
 

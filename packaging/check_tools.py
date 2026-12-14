@@ -38,7 +38,8 @@ def farm_modes(root):
     from io import StringIO
 
     assert Path(eglink_pack.__file__).is_relative_to(root)
-    with patch.object(eglink_pack.eglink, "builds", return_value=[]):
+    with (patch.object(eglink_pack.eglink, "builds", return_value=[]),
+          patch.object(eglink_pack.gamedata, "table", return_value=[])):
         assert isinstance(eglink_pack.combined(), eglink_pack.Pack)
     Path(farm.gd.HOME, "character.txt").write_text("name: Example\nlevel: 10\nfaction: Horde\n")
     with (patch.object(farm, "zones", return_value={}), patch.object(farm, "creature_types", return_value={}),

@@ -8,7 +8,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from harness_window import AGENT, LINK, window
+from harness_window import AGENT, AGENT_GAME, JOBS_GAME, LINK, window
 
 
 INLAY = r"""
@@ -122,43 +122,7 @@ assert(entry.text==original and t.currentTurn.raw[1]==original, "source and copy
 return "grew"
 """
 
-# what Jobs.lua reads of the rest of the addon and the game, stood in
-JOBS_GAME = r"""
-HEARD, COMBAT = false, false
-InCombatLockdown = function() return COMBAT end
-WC.AfterCombat = function(fn) if COMBAT then AFTER = fn else fn() end end
-WowCompanion_ViewSlot = function() return "" end
-WowCompanionAgentDB = {}
-GetTime = function() return 100 end
-UIParent = CreateFrame("Frame")
-CANCEL = "Cancel"
-WC.Safely = function(_, fn, ...) return fn(...) end
--- every strip drawn, by its words
-DRAWN = {}
-WC.Perf = { Call = function(name, fn, text, ...)
-	if name == "Link strip draw" then DRAWN[#DRAWN + 1] = text return true end
-	return fn(text, ...)
-end, Wrap = function(_, fn) return fn end }
-C_Timer.NewTimer = function() return { Cancel = function() end } end
-local listeners={}
-WC.Module = function() return {On=function(_,key,fn)
-    listeners[key]=listeners[key] or {}
-    table.insert(listeners[key],fn)
-end} end
-WC.Send = function(key,...) for _,fn in ipairs(listeners[key] or {}) do fn(...) end end
-WC.Link = { Audit = function() end, Handle = function() end, UNHEARD = "companion not heard from",
-	Unheard = function() return not HEARD and "companion not heard from" or nil end }
-WC.Conversations = { Agent = function() end, Wire = function(k) return k == "" and "main" or k end }
--- every button Jobs.lua makes, to find the X on the running job's line
-BUTTONS = {}
-WC.MarkIgnored = function(b) b.ignored = true end
-function FrameCreated(f)
-	if f.kind == "Button" then
-		BUTTONS[#BUTTONS + 1] = f
-		f.SetNormalAtlas = function(self, atlas) self.icon = atlas end
-	end
-end
-"""
+# JOBS_GAME imported from harness_window
 
 HEARTBEAT = r"""
 local window = CreateFrame("Frame", "WowCompanionLog")
@@ -542,32 +506,7 @@ for _,pool in pairs(t.pool) do
 end
 """
 
-AGENT_GAME = r"""
-WC.Tap = {}
-WC.Conversations.list = {""}
-WC.Conversations.Label = function() return "Main" end
-WC.Link.Slash = function() end
-WC.Link.HELD = "held"
-WC.Link.Current = function() return "" end
-WC.Link.SetUnread = function() end
-WC.Link.Handle = function(kind,fn) if kind=="log" then LOG=fn end end
-WC.PanelShown = function() return true end
-WC.Board = {toastBoard=function() end,SetPoster=function() end}
-WC.Clip = function(s) return s end
-WC.Panel = {SetRunCaption=function(_,text) CAPTION=text end,
-    ShowDraft=function(_,spec) PAGE=spec end, ClearDraft=function() PAGE=nil end}
-C_Timer.NewTicker = function() return {Cancel=function() end} end
-WC.Saved = function() end
-WC.CursorLocked = function() return false end
-WC.Window = {buildLog=function()
-    local f = CreateFrame("Frame","WowCompanionLog")
-    f.convButtons, f.usageMeters = {}, {Paint=function() end}
-    f.selectAsk=function() end
-    f.messages=WC.Transcript.newTranscript(f)
-    return f
-end}
-HEARD=true
-"""
+# AGENT_GAME imported from harness_window
 
 SWITCH = r"""
 local t=WC.Companion.window().messages

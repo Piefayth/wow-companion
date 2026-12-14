@@ -341,7 +341,7 @@ function state.fold(rec, time)
 	if HOLIDAYS[rec.kind] then state.events = rec.events end
 	if rec.kind == "session" then
 		-- Each session header opens one chunk, even when drained after later chunks close.
-		state.liveSeq = state.liveSeq + 1
+		state.liveSeq = (state.liveSeq or 0) + 1
 		rec.seq = state.liveSeq
 		state.plates, state.liveWhose = G.Plates(rec), rec.character
 		if rec.start == "login" or rec.start == "reload" or not state.liveScope then state.liveScope = rec.time end

@@ -12361,7 +12361,7 @@ hooksecurefunc	read	no			18	18
 import	unknown	no			30	36		
 includes	blizzard-lua	no			19	22		
 instanceOf	blizzard-lua	no			3	3		
-ipairs	read	no			2441	2808		
+ipairs	read	no			2442	2809		
 ipairs_reverse	blizzard-lua	no			32	35		
 issecrettable	dormant	yes	SecureHooksAllowed=false	AllowedWhenUntainted	0	0		issecrettable(table: LuaValueReference) -> isSecretOrContentsSecret: bool
 issecretvalue	read	yes	SecureHooksAllowed=false	AllowedWhenUntainted	34	34		issecretvalue(value: LuaValueReference) -> isSecret: bool
@@ -12379,7 +12379,7 @@ mod	read	no			67	81
 newproxy	read	no			14	14		
 next	read	no			296	351		
 nop	blizzard-lua	no			77	81		
-pairs	read	no			1007	1137		
+pairs	read	no			1008	1138		
 pcall	read	no			23	24		
 pcallwithenv	dormant	no			0	0		
 print	read	no	wiki:framexml		87	87		

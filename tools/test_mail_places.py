@@ -176,7 +176,7 @@ do
 	local b=assert(tool.list:RowOf("mail:6:Bank Alt:gold")); HOVER=b; if b.scripts.OnEnter then b.scripts.OnEnter(b) end; tool:Draw()
 	-- hover takes the faint light alone (Style.RowHover), never the lamp or the selection (2026-12-08)
 	assert(not b.chosen and b.hoverLight:IsShown() and tool.chosen==chosen)
-	HOVER=nil; b.scripts.OnLeave(b); assert(not b.chosen)
+	HOVER=nil; if b.scripts.OnLeave then b.scripts.OnLeave(b) end; assert(not b.chosen)
 	WC.Mouse=was; tool:Draw()
 end
 out.inbox = rows()
