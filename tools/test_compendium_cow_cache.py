@@ -556,7 +556,7 @@ def scale(chunks):
         assert(count==beforeReads,"click decoded "..(count-beforeReads).." blocks")
         assert(#U.items>0 and C.BookNav:Top().place.key=="npc:7")
         local interactive=CPU_MS()-page
-        untilDone(function() return not U.model.loading end)
+        untilDone(function() return not U.model.pendingModel end)
         assert(S.entry("npc",7).personal)
         local reads=count
         for _,j in pairs(S.jobs) do assert(not j.place or j.entry.npc==7) end
@@ -568,7 +568,7 @@ def scale(chunks):
             local before=count
             U.push(place)
             assert(count==before,place.id.." decoded "..(count-before).." blocks during push")
-            untilDone(function() return not U.model.loading end)
+            untilDone(function() return not U.model.pendingModel end)
             assert(#U.items>0 and C.BookNav:Top().place.id==place.id and not C.LoadLog.jobError)
         end
         return elapsed,n,first,interactive,reads,C.LoadLog.read.maxMS,peak,WC.WorkStats.maxJob,WC.WorkStats.maxMS

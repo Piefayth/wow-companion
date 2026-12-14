@@ -81,7 +81,10 @@ local function mapInfo(info)
 end
 function R.MapInfo(map) return mapInfo((ask(C_Map.GetMapInfo, map))) end
 -- the map the game puts at x, y (0-1) of map
-function R.MapAt(map, x, y) return mapInfo((ask(C_Map.GetMapInfoAtPosition, map, x, y))) end
+function R.MapAt(map, x, y)
+	if type(C_Map and C_Map.GetMapInfoAtPosition) ~= "function" then return false end
+	return mapInfo((ask(C_Map.GetMapInfoAtPosition, map, x, y)))
+end
 -- the same map's ID alone, no table made (the walking maps' read asks it of every cell)
 function R.MapIDAt(map, x, y)
 	local info = tab((ask(C_Map.GetMapInfoAtPosition, map, x, y)))
@@ -100,6 +103,7 @@ function R.MapSize(map)
 end
 -- where map lies on onMap: x0, x1, y0, y1 (0-1), or nil
 function R.MapRect(map, onMap)
+	if type(C_Map and C_Map.GetMapRectOnMap) ~= "function" then return false end
 	local x0, x1, y0, y1 = ask(C_Map.GetMapRectOnMap, map, onMap)
 	x0, x1, y0, y1 = num(x0), num(x1), num(y0), num(y1)
 	if not (x0 and x1 and y0 and y1) then return nil end
@@ -305,10 +309,11 @@ function R.AreaPoiName(map, poi)
 	local info = tab((ask(C_AreaPoiInfo and C_AreaPoiInfo.GetAreaPOIInfo, map, poi)))
 	return info and str(info.name)
 end
--- a faction's name (C_Reputation.GetFactionDataByID), nil when the game does not name it
+-- a faction's name (C_Reputation.GetFactionDataByID or Classic GetFactionInfoByID), nil when unknown
 function R.FactionName(id)
 	local data = tab((ask(C_Reputation and C_Reputation.GetFactionDataByID, id)))
-	return data and str(data.name)
+	if data and str(data.name) then return str(data.name) end
+	return str((ask(_G.GetFactionInfoByID, id)))
 end
 -- this character's live standing with faction id (C_Reputation.GetFactionDataByID):
 -- { name, reaction, standing, min, max } or nil when unknown or hidden

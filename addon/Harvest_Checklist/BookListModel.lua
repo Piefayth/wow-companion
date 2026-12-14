@@ -109,13 +109,12 @@ local function onMap(ent, map, filter, isZone)
 		if held and held.map==map and held.x==px and held.y==py and held.filter==filter then
 			ent.order = held.order
 		end
-		local partial = pending or ent and not ent.reorder and ent.order and ent.order.partial
+		local partial = pending
 		local o = orderRows(ent, items, byDistance, function(it)
 			if partial then return "here" end
 			if it.dist == nil then return "none" end
 			return it.dist <= NEAR and "near" or "far"
 		end, not partial)
-		o.partial = partial
 		if reader and reader.request and reader.request.current() then
 			reader.nearby = {map=map,x=px,y=py,filter=filter,order=o}
 		end
@@ -178,6 +177,7 @@ end
 local function haulList(ent)
 	local D = Src.Loot()
 	if not (D and D.Haul) then return { { note = "Tallies not loaded", key = "note" } }, false, "" end
+	if not C.Ready() then return { { key = "pending", kind = "fact", name = Fmt.PENDING, quiet = true } }, true, "" end
 	local scope = (ent.filter or "all") == "all" and "session" or "all"
 	local out, sum = {}, { missing = 0 }
 	for _, r in ipairs(D.Haul(scope).runs) do
@@ -206,6 +206,7 @@ local function haulHere(map)
 	return { heading = "Your haul here", right = appraisal(sum, rows), key = "head:haul" }, rows, count
 end
 local function haulHereList(ent)
+	if not C.Ready() then return { { key = "pending", kind = "fact", name = Fmt.PENDING, quiet = true } }, true end
 	local head, rows = haulHere(ent.place.arg)
 	if not head then return { { note = "Gone", key = "note" } }, false end
 	local out = { head }
@@ -270,7 +271,9 @@ end
 -- record last, under "Not recorded". The counts are FX's, kept as records come (FX.zoneCounts); none
 -- shown until they have caught up after a reload (the page's status says what it waits on)
 local function zonesList(ent)
-	if not (Store.mapsReady() and FX.zonesCaught) then return {}, true end
+	if not (Store.mapsReady() and FX.zonesCaught) then
+		return { { key = "pending", kind = "fact", name = Fmt.PENDING, quiet = true } }, true
+	end
 	local pmap = player()
 	local counts = FX.zoneCounts(Store.entryOf)
 	local none = counts.none
@@ -497,11 +500,18 @@ local function hitRow(row)
 	if it.resolve then it.resolve(it); it.resolve = nil end
 	for k,v in pairs(it) do row[k] = v end
 end
-local function findRows(ent, out,result)
-	-- (nothing answered yet: the status in the band says what it waits on)
-	if result.query == nil or result.query == "" then return end
+local function findRows(ent, out, result, prevItems)
+	-- Retain prior rows (SWR) while the first query computes; never blank the well.
+	if result.query == nil or result.query == "" then
+		if prevItems and #prevItems > 1 then
+			for i = 2, #prevItems do out[#out + 1] = prevItems[i] end
+		else
+			out[#out + 1] = { key = "pending", kind = "fact", name = Fmt.PENDING, quiet = true }
+		end
+		return
+	end
 	-- the whole index answered, or what of it is built so far (said in the band, and by the count)
-	local whole = Store.mapsReady() and FX.built
+	local whole = Store.mapsReady() and FX.built and not result.job
 	local function page(step, words)
 		out[#out + 1] = WC.Row.Command { key = "page:" .. step, name = words,
 			action = { words = words, fn = function() FX.page(step,result) Store.wake() end } }
@@ -519,9 +529,12 @@ local function findRows(ent, out,result)
 	ent.after, ent.first = result.top.after, items[1] and items[1].key
 	-- Store.searchWork already sorted the heap in Find.Before order.
 	local o = orderRows(ent, items, nil, function() return "hits" end, whole)
-	local count = plural(result.n, "match", "matches") .. (whole and "" or " so far")
-	for _, it in ipairs(grouped(items, o, { { key = "hits", name = count } })) do out[#out + 1] = it end
-	if result.n == 0 then out[#out + 1] = { note = whole and "0 matches" or "Coverage pending", key = "note" } end
+	local heading = whole and "Matches" or "Matches so far"
+	for _, it in ipairs(grouped(items, o, { { key = "hits", name = heading } })) do out[#out + 1] = it end
+	if result.n == 0 then
+		out[#out + 1] = whole and { note = "0 matches", key = "note" }
+			or { key = "pending", kind = "fact", name = Fmt.PENDING, quiet = true }
+	end
 	if (result.top.count or 0) > #result.top then page(1, "Next results") end
 end
 function List.sectionsOf(key, links, variant)
@@ -566,7 +579,7 @@ local function thingList(ent)
 	local out = {}
 	-- (nil while what it is made of is made: the page's status says so)
 	local sections = List.sectionsOf(key, ent.links, ent.place.to)
-	if not sections then return out, true end
+	if not sections then return { { key = "pending", kind = "fact", name = Fmt.PENDING, quiet = true } }, true end
 	for _, s in ipairs(sections) do
 		local part = s.part or s.way
 		out[#out + 1] = WC.Row.Block { heading = s.label, part = part, right = s.right,
@@ -574,7 +587,7 @@ local function thingList(ent)
 		for _, r in ipairs(s.rows) do out[#out + 1] = r end
 	end
 	if #out == 0 then
-		if not C.Ready() then return {{key="pending",note="Coverage pending"}}, true end
+		if not C.Ready() then return { { key = "pending", kind = "fact", name = Fmt.PENDING, quiet = true } }, true end
 		out[1] = { note = "Nothing more known", key = "note" }
 	end
 	return out, false
@@ -582,12 +595,12 @@ end
 
 local function homeFacts(ready, count, distance, todo)
 	return {
-		{ "Things", ready and S.Count(count) or "…", role = "secondary" },
-		{ "Nearest", ready and (distance and yards(distance) or "--") or "…", role = "secondary", sample = S.YARD_SAMPLE },
-		{ "To do", ready and S.Count(todo) or "…", role = "secondary" },
+		{ "Things", ready and S.Count(count) or Fmt.PENDING, role = "secondary", dim = not ready or nil },
+		{ "Nearest", ready and (distance and yards(distance) or "--") or Fmt.PENDING, role = "secondary", sample = S.YARD_SAMPLE, dim = not ready or nil },
+		{ "To do", ready and S.Count(todo) or Fmt.PENDING, role = "secondary", dim = not ready or nil },
 	}
 end
-function List.homeItems(ent, loading)
+function List.homeItems(ent, loading, prevItems)
 	local pmap = player()
 	local out = {}
 	local reader = Store.reader()
@@ -596,9 +609,10 @@ function List.homeItems(ent, loading)
 	out[1] = { key = "home:find", name = typed ~= "" and typed or "Search", kind = "field", widget = { type = "search" }, placeholder = typed == "",
 		asked = FX.asked(search) }
 	if FX.asked(search) then
-		local result = { items = out, homeFacts = homeFacts(), after = ent.after, order = ent.order, query = ent.query, reorder = ent.reorder }
-		findRows(result,out,search)
-		result.waiting = search.job~=nil
+		local facts = ent.homeFacts or homeFacts()
+		local result = { items = out, homeFacts = facts, after = ent.after, order = ent.order, query = ent.query, reorder = ent.reorder }
+		findRows(result, out, search, prevItems)
+		result.waiting = (search.job ~= nil or not FX.built) or nil
 		return result
 	end
 	local known = not loading and pmap and Store.mapsReady()
@@ -620,7 +634,7 @@ function List.homeItems(ent, loading)
 	end
 	local D = Src.Loot()
 	local sessionWorth, sessionStart
-	if D and D.Haul then
+	if D and D.Haul and C.Ready() then
 		local _, _, worth = haulList({ filter = "all" })
 		sessionWorth = worth
 		sessionStart = D.Haul("session").at
@@ -637,7 +651,7 @@ function List.homeItems(ent, loading)
 	out[#out + 1] = { heading = pmap and zoneName(pmap) or "Here", key = "head:here" }
 	out[#out + 1] = { key = "home:nearby", name = "Nearby", dest = WC.Row.Place(P.list("nearby", nil, "Nearby")), icon = [[Interface\Icons\INV_Misc_Map_01]],
 		rightSample = S.COUNT_SAMPLE .. "   " .. S.YARD_SAMPLE,
-		right = not known and "" or (placedHere and nearest) and ("%d   %s"):format(nHere, yards(nd)) or tostring(nHere) }
+		right = not pmap and "" or not known and Fmt.PENDING or (placedHere and nearest) and ("%d   %s"):format(nHere, yards(nd)) or tostring(nHere) }
 	out[#out + 1] = { key = "home:session", name = "Session", dest = WC.Row.Place(P.list("session", nil, "Session")), icon = [[Interface\Icons\INV_Misc_PocketWatch_01]],
 		right = join("   ", sessionAge(), sessionWorth) }
 	out[#out + 1] = { key = "home:browse", name = "Browse", dest = WC.Row.Place(P.list("browse", nil, "Browse")), icon = [[Interface\Icons\INV_Misc_Book_09]], right = "" }
@@ -650,11 +664,12 @@ function List.homeItems(ent, loading)
 	if npc then door("target", C.NpcName(npc), P.thing("npc:" .. npc), nil, "Target") end
 	local nearestHead = { heading = "Nearest", key = "head:nearest" }
 	out[#out + 1] = nearestHead
-	local here = 0
+	local here, tileFinding = 0, false
 	-- a tile: the nearest answer here; else the nearest thing here that might answer but no record
 	-- has checked ("?" and its distance; the preview names it and what would check it)
 	for slotIdx, p in ipairs(FX.HomePicks()) do
 		local best, _, _, near, _, pfinding = List.nearest(p, by)
+		if pfinding then tileFinding = true end
 		-- its nearest known once the book is and its answers' places here are found
 		local settled = known and px and not pfinding
 		local sub = settled and (best or near) or nil
@@ -664,13 +679,15 @@ function List.homeItems(ent, loading)
 			-- then a tile is "not known yet", never "none" (visual critique r3)
 			quiet = settled and not sub }
 		if sub and not best then tile.unchecked, tile.lead = true, "?" end
-		tile.right = (not settled and "") or (sub and List.led(tile, yards(sub.dist)))
+		tile.right = (not settled and Fmt.PENDING) or (sub and List.led(tile, yards(sub.dist)))
 			or "--"
 		if sub then here = here + 1 end
 		out[#out + 1] = tile
 	end
-	if known and px and here==0 and not finding then nearestHead.right = "none on this map" end
-	return { items = out, homeFacts = homeFacts(placedHere, nHere, nd, todo), waiting = loading and true or nil }
+	if known and px and here==0 and not finding and not tileFinding then nearestHead.right = "none on this map" end
+	local facts = homeFacts(placedHere, nHere, nd, todo)
+	if ent then ent.homeFacts = facts end
+	return { items = out, homeFacts = facts, waiting = (loading or not placedHere or tileFinding) and true or nil }
 end
 
 -- A zone can show quests and landmarks before the journal or other players' records arrive.
@@ -719,7 +736,9 @@ function List.marketName(it)
 	local full = List.heldRow(it.item, it.facts)
 	it.name, it.icon, it.right = full.name, full.icon, full.right
 end
-L.reader("market", { words = "Reading the market", pending = MK.pending, progress = MK.progress,
+L.reader("market", { words = "Reading the market",
+	forPlace = function(ent) return ent.place.set == "market" end,
+	pending = MK.pending, progress = MK.progress,
 	work = function(ent) return MK.work(ent.place, ent.filter, List.marketRow) end })
 
 -- Read on entry, not on Home or on every repaint. A new post must not move
@@ -804,14 +823,18 @@ local function model(ent)
 			items, n, clear = Item.professionCatalog(ent, place.arg, place.name or R.SkillLineName(place.arg) or "this profession")
 			return { items = items, chips = chips, chip = ent.filter or "all", count = n, clear = clear }
 		else
+			local ready = C.Ready()
 			for line, ids in pairs(C.LineRecipes) do
 				local name = R.SkillLineName(line) or ("Skill " .. line)
 				local confirmed = 0
-				for _, spell in ipairs(ids) do if FX.recipeWitness(spell) then confirmed = confirmed + 1 end end
-				items[#items + 1] = { key = "line:" .. line, name = name, right = plural(confirmed, "recipe", "recipes"),
+				if ready then
+					for _, spell in ipairs(ids) do if FX.recipeWitness(spell) then confirmed = confirmed + 1 end end
+				end
+				items[#items + 1] = { key = "line:" .. line, name = name, right = ready and plural(confirmed, "recipe", "recipes") or Fmt.PENDING,
 					icon = C.ProfessionIcons and C.ProfessionIcons[line] or nil, dest = WC.Row.Place(P.list("recipes", line, name)) }
 			end
 			table.sort(items, byName)
+			waiting = not ready
 		end
 	elseif set == "profession" then
 		items, waiting = List.professionTrainers(ent, place.arg)
@@ -836,19 +859,20 @@ local function model(ent)
 		local by = List.nearestAll()
 		local map,x = player()
 		local known = map and x and Store.mapsReady()
-		local items = {}
+		local items, anyFinding = {}, false
 		for _, p in ipairs(FX.PICKS) do
 			local best, _, _, near, _, pfinding = List.nearest(p, by)
+			if pfinding then anyFinding = true end
 			local settled = known and not pfinding
 			local sub = settled and (best or near) or nil
 			local row = { key = "pick:" .. p.key, service = p.key, pick = p, name = p.name, icon = p.icon,
 				dest = WC.Row.Place(P.list("pick", p.key, p.name)), e = sub and sub.e, map = sub and sub.map, placed = sub and sub.placed }
 			if sub and not best then row.unchecked, row.lead = true, "?" end
-			row.right = (not settled and "") or (sub and List.led(row, yards(sub.dist)))
+			row.right = (not settled and Fmt.PENDING) or (sub and List.led(row, yards(sub.dist)))
 				or "--"
 			items[#items + 1] = row
 		end
-		return { items = items }
+		return { items = items, waiting = (not known or anyFinding) or nil }
 	elseif set == "dungeons" then
 		local items = {}
 		for _, inst in ipairs(C.Claims and C.Claims.Instances and C.Claims.Instances() or {}) do
@@ -931,12 +955,12 @@ local function model(ent)
 	end
 	items = items or {}
 	if set == "zone" then items = zoneRows(ent, items) end
-	-- Visible members are useful before every position has been resolved.
-	if (waiting or claimsPending) and (set=="nearby" or set=="zone" or B.TASKS[set]) then
-		items[#items+1] = {key="pending",note="Coverage pending"}
+	-- Visible members are useful before every position has been resolved; never blank the well.
+	if (waiting or claimsPending) and #items == 0 then
+		items[1] = { key = "pending", kind = "fact", name = Fmt.PENDING, quiet = true }
+	elseif (waiting or claimsPending) and (set=="nearby" or set=="zone" or B.TASKS[set]) then
+		items[#items+1] = { key = "pending", kind = "fact", name = Fmt.PENDING, quiet = true }
 		waiting = false
-	elseif waiting and not ent.shownRows then
-		return { items = {}, chips = chips, chip = ent.filter or "all", waiting = true, right = right }
 	end
 	local rows = 0
 	for _, it in ipairs(items) do
@@ -1004,10 +1028,66 @@ local function matches(q,ent,links)
 		and (q.links==links or q.links and links and q.links.quote==links.quote
 			and q.links.buy==links.buy and q.links.sell==links.sell)
 end
+local function staticChips(place)
+	if place.kind ~= "list" then return nil end
+	local set = place.set
+	if set == "nearby" or set == "zone" then return KIND_CHIPS end
+	if B.TASKS[set] then return taskChips[set] end
+	if set == "haul" then return HAUL_CHIPS end
+	if set == "market" then return MK.CHIPS end
+	if set == "recipes" and place.arg then return Item.RECIPE_CHIPS end
+	if set == "spells" then
+		return {
+			{ key = "recent", name = "Recent " .. C.SpellRecent.size, sample = "Recent " .. C.SpellRecent.limit },
+			{ key = "all", name = "Verified" }, { key = "spell", name = "Spells" }, { key = "aura", name = "Auras" },
+			{ key = "client", name = "All client" },
+		}
+	end
+end
+local function keepField(held, ent)
+	if not (held and held.items and held.items[1] and held.items[1].kind == "field") then return held end
+	local typed = ent.find or ""
+	local f = held.items[1]
+	f.name = typed ~= "" and typed or (ent.place.set == "spells" and "Search spells" or ("Search " .. (ent.place.name or "recipes")))
+	f.placeholder, f.asked = typed == "", typed ~= ""
+	held.chip, held.waiting = ent.filter or "all", true
+	return held
+end
+local function coldItems(ent)
+	local place = ent.place
+	if place.set == "spells" or (place.set == "recipes" and place.arg) then
+		local typed = ent.find or ""
+		local key = place.set == "spells" and "spells:find" or "recipes:find"
+		local hint = place.set == "spells" and "Search spells" or ("Search " .. (place.name or "recipes"))
+		return {
+			{ key = key, name = typed ~= "" and typed or hint, kind = "field", widget = { type = "search" }, placeholder = typed == "", asked = typed ~= "" },
+			{ key = "pending", kind = "fact", name = Fmt.PENDING, quiet = true },
+		}
+	end
+	return { { key = "pending", kind = "fact", name = Fmt.PENDING, quiet = true } }
+end
+local function buildModel(reader, ent, links, prevItems)
+	local awaited = {}
+	local wants = { items = {}, spells = {}, quests = {}, npcs = {} }
+	local prevWants = Fmt.wants
+	if reader then reader.awaited = awaited end
+	Fmt.setWants(wants)
+	local result
+	if ent.place.kind == "home" then result = Store.read(reader, List.homeItems, ent, false, prevItems)
+	else result = Store.read(reader, List.of, ent, links) end
+	Fmt.setWants(prevWants)
+	result.awaited = awaited
+	result.wants = wants
+	if reader then reader.awaited = awaited end
+	return result
+end
 function List.prepare(ent,links,reader)
 	local q = reader.request
-	if not q or reader.place~=ent or not matches(q,ent,links) then
+	local sameEnt = reader.place == ent
+	if not q or not sameEnt or not matches(q,ent,links) then
+		local held = sameEnt and q and (q.last or q.held) or nil
 		q = snapshot(ent,links)
+		q.held = held and keepField(held, ent) or nil
 		Store.asking(reader,q.place)
 		reader.reset()
 		if reader.search then FX.searches[reader.search],reader.search = nil,nil end
@@ -1016,22 +1096,28 @@ function List.prepare(ent,links,reader)
 			FX.search(q.find,reader.search)
 			Store.wake()
 		end
-		reader.request,reader.place,reader.spell,reader.lastSpells,reader.ways = q,ent,nil,nil,nil
+		if not sameEnt then reader.lastSpells = nil end
+		reader.request,reader.place,reader.spell,reader.ways = q,ent,nil,nil
 		q.current = function() return reader.request==q and matches(q,ent,links) end
 	end
 	local place = q.place
 	if not (q.tx and q.tx.restored) or place.kind=="chart" or place.kind=="map"
 		or place.kind=="home" and FX.asked(reader.search) then
-		return Store.read(reader,List.of,ent,links)
+		local prevItems = q.held and q.held.items or q.last and q.last.items or nil
+		local res = buildModel(reader, ent, links, prevItems)
+		q.last = res
+		return res
 	end
 	if q.result then
-		q.last,q.result = q.result,nil
+		q.last,q.result,q.held = q.result,nil,nil
 		ent.prepared = { q = q, result = q.last }
+		reader.awaited = q.last.awaited or {}
 		return q.last
 	end
 	local kept = ent.prepared and ent.prepared.q and matches(ent.prepared.q,ent,links) and ent.prepared.result or nil
 	if kept and not q.last then
 		q.last = kept
+		reader.awaited = kept.awaited or {}
 		if not ent.reorder then return kept end
 	end
 	local slot = "model:"..tostring(reader)
@@ -1041,12 +1127,19 @@ function List.prepare(ent,links,reader)
 			local map = place.set=="zone" and place.arg or (place.set=="nearby" or place.kind=="home") and input.map
 			C.Checkpoint.Slice(Store.pace)
 			local side,id = (place.key or ""):match("^(%a+):(%d+)$")
-			local posting
-			if map then posting = FX.posting("byMap",map,Store.pace)
-			elseif side=="quest" then posting = FX.posting("byQuest",tonumber(id),Store.pace)
-			elseif side=="item" then posting = FX.posting("byItem",tonumber(id),Store.pace) end
-			local result = List.of(input,input.links)
+			if map then FX.posting("byMap",map,Store.pace)
+			elseif side=="quest" then FX.posting("byQuest",tonumber(id),Store.pace)
+			elseif side=="item" then FX.posting("byItem",tonumber(id),Store.pace) end
+			local awaited = {}
+			local wants = { items = {}, spells = {}, quests = {}, npcs = {} }
+			reader.awaited = awaited
+			local prevWants = Fmt.wants
+			Fmt.setWants(wants)
+			local result = List.of(input, input.links)
+			Fmt.setWants(prevWants)
 			C.Checkpoint.Slice(nil)
+			result.awaited = awaited
+			result.wants = wants
 			if reader.stage then reader.stage(result.items,Store.pace) end
 			return function()
 				q.result = result
@@ -1055,10 +1148,17 @@ function List.prepare(ent,links,reader)
 		end,q,nil,q.current)
 		job.reader = reader
 	end
-	if q.last or kept then return q.last or kept end
+	local fallback = q.last or kept or q.held
+	if fallback then
+		reader.awaited = fallback.awaited or reader.awaited
+		return fallback
+	end
 	if place.kind == "home" then
 		q.skeleton = q.skeleton or Store.read(reader, List.homeItems, ent, true)
+		q.skeleton.awaited = q.skeleton.awaited or {}
+		reader.awaited = q.skeleton.awaited
 		return q.skeleton
 	end
-	return {items={{key="pending",note="Reading records"}},waiting=true,loading=true}
+	return { items = coldItems(ent), chips = staticChips(place), chip = ent.filter or "all",
+		waiting = true, pendingModel = true, awaited = {}, wants = { items = {}, spells = {}, quests = {}, npcs = {} } }
 end

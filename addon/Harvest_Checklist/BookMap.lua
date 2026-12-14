@@ -181,12 +181,12 @@ local function frame(map, box)
 	local camera = ent.place.kind == "map" and ent.camera
 	if camera then cx, cy, px = camera.x, camera.y, math.max(whole, camera.px) end
 	cx, cy = E.bound(cx, cy, px, m, layer, VW, VH)
-	local glide = not camera and sameMap and E.cur.VW == VW and E.cur.layer == layer
+	local glide = not camera and sameMap and E.cur.hadBox and E.cur.VW == VW and E.cur.layer == layer
 	if not sameMap then
 		E.cur, E.target = {map=map, m=m}, {}
 		E.easing = false
 	end
-	E.cur.layer, E.cur.VW, E.cur.VH = layer, VW, VH
+	E.cur.layer, E.cur.VW, E.cur.VH, E.cur.hadBox = layer, VW, VH, box ~= nil
 	E.target.cx, E.target.cy, E.target.px = cx, cy, px
 	cameraTo(cx, cy, px, not glide)
 	return true
@@ -599,29 +599,27 @@ function Map.toggleHeat()
 	UI.heat = not UI.heat
 	UI.drawShown()
 end
--- What the map still works out for the thing shown, said in its own space (UI.working, at its foot;
--- the player, 2026-12-09: the shape and the heat map "take ages ... no indication it is loading"): of
--- what is not drawn yet (its shape; where a mover walks; the heat map while it is on), the map's jobs
--- making it (Store.jobs, the map's asking: the one truth of what is being made) and its layers being laid,
--- each a part of the wait; a job that tells its own parts (the tiers: T.Tiers' told) counts as those. What is drawn and being made again (a re-solve's, the last drawn standing
--- in) is no wait. One bar a wait (a thing shown): its share the parts done of those it has waited on,
--- never back; its words the first part still made; ended when none is. Drawn each frame the page is
--- (cheap: the few jobs and layers).
-Map.WORKING = { shape = "Working out where it is", walks = "Working out where it walks", heat = "Working out the heat" }
-Map.WORKING_ORDER = { "shape", "walks", "heat" }
+-- Initial map work (shape, walks, heat) not yet drawn reports into Compendium's
+-- single header progress bar via Store.loading.R ("map"). Live re-solves of an
+-- already-drawn layer are strictly filtered out by `missing[p]`.
+local MAP_WORDS = { shape = "Working out where it is", walks = "Working out where it walks", heat = "Working out the heat" }
+local MAP_ORDER = { "shape", "walks", "heat" }
 local PART = { extent = "shape", fill = "shape", fused = "shape", outline = "shape", edge = "shape", tiers = "walks" }
-function Map.mapParts()
-	local parts, onMap = {}, nav:Top().place.kind == "map"
-	if E.reference then return parts end
+function Map.waitState()
+	local onMap = nav and nav:Top() and nav:Top().place.kind == "map"
+	if E.reference then return nil end
 	local placed = E.sub and E.sub.e and E.sub.placed
-	if not (UI.mini:IsShown() and (placed or E.fused)) then return parts end
+	if not (UI and UI.mini and UI.mini:IsShown() and (placed or E.fused)) then return nil end
 	local drawn = {}
 	for _, l in ipairs(laid.pool) do
 		if l.on then drawn[l.kind] = true end
 	end
-	local missing = { shape = not (drawn.fill or drawn.fused), walks = placed and Store.walksUnknown(placed) or false, heat = not drawn.heat }
+	local missing = {
+		shape = not (drawn.fill or drawn.fused),
+		walks = placed and Store.walksUnknown(placed) or false,
+		heat = UI.heat and not drawn.heat or false,
+	}
 	local function part(kind)
-		-- the occupancy serves the heat map when it is on, else the Map's open edge; the open edge is the Map's
 		local p
 		if kind == "occupancy" then p = UI.heat and "heat" or onMap and "walks" or nil
 		elseif kind == "open" then p = onMap and "walks" or nil
@@ -629,54 +627,46 @@ function Map.mapParts()
 		else p = PART[kind] end
 		return p and missing[p] and p or nil
 	end
-	local sizes = {}
+	local seen, done, total, counted, any = {}, 0, 0, true, false
 	Store.eachJob("map", function(slot, size)
 		local p = part(slot:match("^(%a+):"))
 		if p then
-			parts["job:" .. slot] = p
-			sizes["job:" .. slot] = size
+			any, seen[p] = true, true
+			if size and size[2] and size[2] > 0 then
+				done = done + math.min(size[1] or 0, size[2])
+				total = total + size[2]
+			else
+				counted = false
+			end
 		end
 	end)
 	for _, l in ipairs(laid.jobs or {}) do
-		local p = PART[l.kind] or part(l.kind)
-		if p then parts["lay:" .. tostring(l.slot)] = p end
+		local p = part(l.kind)
+		if p then
+			any, seen[p] = true, true
+			counted = false
+		end
 	end
-	return parts, sizes
-end
-function Map.drawWorking()
-	local bar = UI.working
-	local parts, sizes = Map.mapParts()
-	local w = E.work
-	if not (w and w.thing == E.thing) then
-		w = { thing = E.thing, seen = {}, n = 0, shown = 0 }
-		E.work = w
-	end
-	local left, said, counted = 0, {}, true
-	for name, kind in pairs(parts) do
-		-- a part of parts of its own (the tiers' sightings) counts each of them
-		local s = sizes[name]
-		if not s or s[2] <= 0 then counted = false end
-		local size, done = s and math.max(1, s[2]) or 1, s and s[1] or 0
-		local was = w.seen[name] or 0
-		if size > was then w.seen[name], w.n = size, w.n + size - was end
-		left = left + math.max(0, size - done)
-		said[kind] = true
-	end
-	if left == 0 then
-		if bar:IsShown() and not bar.ending then bar:End() end
-		E.work = nil
-		return
-	end
+	if not any then return nil end
 	local words
-	for _, kind in ipairs(Map.WORKING_ORDER) do
-		if said[kind] then words = Map.WORKING[kind] break end
+	for _, kind in ipairs(MAP_ORDER) do
+		if seen[kind] then words = MAP_WORDS[kind] break end
 	end
-	local f = math.max(w.shown, (w.n - left) / w.n)
-	w.shown = f
-	w.words = counted and ("%s  %d%%"):format(words, math.floor(f * 100)) or words
-	bar:Set(counted and math.floor(f * 1000) or 0, 1000, w.words)
-	bar:Show()
+	if counted and total > 0 then return words, done, total end
+	return words, 0, 0
 end
+Store.loading.reader("map", {
+	words = function() return (Map.waitState()) or MAP_WORDS.shape end,
+	forPlace = function(ent)
+		local k = ent.place.kind
+		return k == "map" or k == "thing" or k == "home" or ent.place.set == "nearby" or ent.place.set == "zone"
+	end,
+	pending = function() return Map.waitState() ~= nil end,
+	progress = function()
+		local _, d, t = Map.waitState()
+		return d or 0, t or 0
+	end,
+})
 
 -- One published view per requesting surface (Book map or side panel). Surfaces showing
 -- the same subject share the record and the worker slot.
@@ -884,7 +874,7 @@ end
 
 local function drawMap(sub)
 	if not (sub and sub.map and C.Map(sub.map)) then
-		if UI.arriving and E.page == nav:Top() then return end
+		if UI.waiting and E.page == nav:Top() then return end
 		return noMap()
 	end
 	E.page = nav:Top()
@@ -1098,7 +1088,7 @@ function Map.drawMapPlace(ent)
 		local all = UI.factLines(chosen, sub)
 		lines = { join("  ", all[1], all[2]), join("  ", all[3], all[#all] ~= all[3] and all[#all] or nil) }
 	else
-		lines = { ent.place.fromPointer and (zoneName(map) or "Map") or "None here" }
+		lines = { ent.place.fromPointer and (zoneName(map) or "Map") or ((not UI.waiting and Store.mapsReady()) and "None here" or Fmt.PENDING) }
 	end
 	for i = 1, 8 do
 		local f = UI.facts[i]

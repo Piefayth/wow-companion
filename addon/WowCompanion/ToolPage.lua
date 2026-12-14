@@ -43,56 +43,17 @@ function WC.ToolPage(p, home, name, messages, events)
 	chips:SetPoint("TOPLEFT", WELL_PAD, -WELL_PAD)
 	chips:SetPoint("TOPRIGHT", -WELL_PAD, -WELL_PAD)
 	chips:Hide()
-	-- The bar is the page's one wait (the player, 2026-12-09: "double loading bars that wait on multiple
-	-- states"): a place waiting on work done in stages (a read built, then sorted, then its rows made)
-	-- says which stage of how many (stage, stages: 1, 1 unless given), and the bar spans every stage left
-	-- from the one it was first shown at this visit, each an equal share, done of total within it. So a
-	-- chain of waits is one bar that only moves forward and ends full as the last stage does, never a
-	-- second bar starting again from nothing. Words given are said on it (a wait that cannot be measured:
-	-- "Scan asked"), else how far along it is. tool.wait = { place, from, f, words } while the bar shows.
-	-- A wait that ends goes with the draw that shows what it waited for (drawn: the Draw's call), never a
-	-- frame before it: a bar gone with the rows not yet drawn was a blank page for a frame or two. Its
-	-- bar then shows its end (progress:End) and leaves the band to the age; a place left mid-wait takes
-	-- its bar with it, never shown full.
-	local waitKey, ended -- ended: the place whose bar is showing its end
+	-- One monotonic multi-stage progress bar (PageChrome.lua's WC.PageWait).
 	local header, scroll
+	local pageWait = WC.PageWait(progress, function()
+		if scroll:IsVisible() then header(tool:Top(), tool.wait ~= nil) end
+	end)
 	local function showWait(place, drawn)
 		local done, total, words, stage, stages
 		if place.progress then done, total, words, stage, stages = place.progress(tool) end
-		if done == nil then
-			local w = tool.wait
-			if drawn and w then
-				tool.wait, waitKey = nil, nil
-				if w.place == place then
-					ended = place
-					progress:End(function()
-						ended = nil
-						if scroll:IsVisible() then header(tool:Top(), tool.wait ~= nil) end
-					end)
-				else
-					progress:Hide()
-				end
-			elseif drawn and ended and ended ~= place then
-				ended = nil
-				progress:Hide()
-			end
-			return false
-		end
-		stage, stages, total = stage or 1, stages or 1, math.max(1, total or 1)
-		local w = tool.wait
-		if not (w and w.place == place) then
-			w = { place = place, from = stage }
-			tool.wait, ended = w, nil
-		end
-		w.f = (stage - w.from + math.min(done, total) / total) / (stages - w.from + 1)
-		w.words = words or ("%d%%"):format(math.floor(100 * w.f))
-		local key = w.f .. "" .. w.words
-		if key ~= waitKey then
-			waitKey = key
-			progress:Set(w.f, 1, w.words)
-		end
-		progress:Show()
-		return true
+		local on = pageWait:Update(place, done, total, words, stage, stages, drawn)
+		tool.wait = pageWait.current
+		return on
 	end
 
 	-- the body: the rows' column, a thin vine, the picture column

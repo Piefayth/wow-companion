@@ -249,6 +249,12 @@ local function thingPage(where)
 			if n > 6 then longSections = longSections + 1 end
 		end
 	end
+	if key:find("^item:") then
+		C.BookList.layAll()
+		local step = math.max(1, C.BookList.viewH())
+		for y = 0, C.BookList.most(), step do C.BookList.setScroll(y) end
+		C.BookList.setScroll(0)
+	end
 end
 local depthSeen = 0
 -- One place's walk: the trail and circle's words, what a list holds and in what order, the cursor
@@ -3318,7 +3324,7 @@ local function look(where)
 	if words and not UI.header.progress.shown then problem("%s: waiting on %s, no status shown", where, words) end
 	local _, _, writing = C.ReadProgress()
 	local saving = writing and not writing.ended and not writing.error
-	if not words and not saving and UI.header.progress.shown then problem("%s: a status shown with nothing arriving", where) end
+	if not words and not saving and UI.header.progress.shown and not UI.header.progress.ending then problem("%s: a status shown with nothing arriving", where) end
 	if UI.header.progress.shown and UI.header.state.shown and (UI.header.state.text or "") ~= "" then problem("%s: the status and a count both in the band", where) end
 	local key = tostring(nav:Top().place.set or nav:Top().place.kind) .. ":" .. tostring(nav:Top().filter)
 	-- Home holds still while its values arrive: the same rows, each where it was
@@ -3354,8 +3360,12 @@ local function look(where)
 	b.lead, b.share, b.found, b.asked = words, share or 0, found, asked
 	local stops = #UI.stops
 	if everRows[key] and stops == 0 then problem("%s: %s showed rows, now none", where, key) end
-	-- the rows shown stay, in their order (what arrives after goes after them, or under its heading)
-	local now, pos = {}, {}
+	-- Rows stay in order within each phase; Nearby re-groups once when places settle (preserving every row).
+	local now, pos, allKeys = {}, {}, {}
+	local settled = not (nav:Top().order and nav:Top().order.settled == false)
+	for _, it in ipairs(UI.items) do
+		if it and it.key and not it.heading then allKeys[it.key] = true end
+	end
 	for i, s in ipairs(UI.stops) do
 		local it = UI.items[s]
 		now[i] = it and it.key
@@ -3363,15 +3373,21 @@ local function look(where)
 	end
 	local was = everRows[key]
 	if was then
-		local last = 0
-		for _, k in ipairs(was) do
-			local p = pos[k]
-			if not p then problem("%s: %s's row %s went", where, key, k) break end
-			if p < last then problem("%s: %s's rows moved (%s)", where, key, k) break end
-			last = p
+		if not was.settled and settled then
+			for _, k in ipairs(was) do
+				if not allKeys[k] then problem("%s: %s's row %s went on settle", where, key, k) break end
+			end
+		else
+			local last = 0
+			for _, k in ipairs(was) do
+				local p = pos[k]
+				if not p then problem("%s: %s's row %s went", where, key, k) break end
+				if p < last then problem("%s: %s's rows moved (%s)", where, key, k) break end
+				last = p
+			end
 		end
 	end
-	if stops > 0 then everRows[key] = now end
+	if stops > 0 then now.settled = settled; everRows[key] = now end
 	-- a list's frames are what its view holds, never one a row (the Market's 7,597 made 7,597)
 	local shownRows = 0
 	for _, b in ipairs(UI.rowPool) do if b.shown then shownRows = shownRows + 1 end end

@@ -36,25 +36,51 @@ function Fmt.wide(map)
 	end
 	return w
 end
--- Page interests control redraws only. Game owns request lifetimes.
-Fmt.askedItems, Fmt.askedQuests = Fmt.askedItems or {}, Fmt.askedQuests or {}
-local askedItems, askedQuests = Fmt.askedItems, Fmt.askedQuests
+-- Canonical inline loading dingo for Context B (single pending value inside a known layout).
+Fmt.PENDING = "…"
+
+-- Page-scoped interest sets control arrival redraws. Game owns request lifetimes.
+Fmt.wants = Fmt.wants or { items = {}, spells = {}, quests = {}, npcs = {} }
+Fmt.askedItems = Fmt.wants.items
+Fmt.askedQuests = Fmt.wants.quests
+function Fmt.want(kind, id)
+	if not id then return end
+	local set = Fmt.wants and Fmt.wants[kind]
+	if set then set[id] = true end
+end
+function Fmt.setWants(w)
+	Fmt.wants = w or { items = {}, spells = {}, quests = {}, npcs = {} }
+	Fmt.askedItems = Fmt.wants.items
+	Fmt.askedQuests = Fmt.wants.quests
+	return Fmt.wants
+end
 -- A cost, recipe or chat link can have a name without an icon.
 function Fmt.itemIcon(id)
 	local icon = R.ItemIcon(id)
-	if not icon then askedItems[id] = true end
+	if not icon then
+		Fmt.want("items", id)
+		R.LoadItem(id)
+	end
 	return icon
 end
 -- an item's name in its quality's colour; nil while the game has not sent it
 function Fmt.itemName(id)
 	local name = R.ItemName(id)
 	if not name then
-		askedItems[id] = true
+		Fmt.want("items", id)
 		R.LoadItem(id)
 		return nil
 	end
 	local colour = ITEM_QUALITY_COLORS[R.ItemQuality(id) or 1]
 	return colour and (colour.hex .. name .. "|r") or name
+end
+function Fmt.areaName(area)
+	if not area then return nil end
+	return R.AreaName(area) or C.Claims.InstanceName(area) or nil
+end
+function Fmt.factionName(id)
+	if not id then return nil end
+	return R.FactionName(id) or nil
 end
 function Fmt.referenceName(kind,id)
 	local name = C.Claims.BaselineName(kind,id)
@@ -63,7 +89,7 @@ end
 local function knownQuestTitle(q)
 	local title = R.QuestTitle(q)
 	if title then return title end
-	askedQuests[q] = true
+	Fmt.want("quests", q)
 	R.LoadQuest(q)
 	return C.Claims.PackedName("quest", q)
 end
@@ -98,7 +124,9 @@ function Fmt.best(e)
 end
 function Fmt.nameOf(e, what)
 	if e.npc then
-		return C.NpcLabel(e.npc,e.claims) or C.Claims.BaselineName("npc",e.npc) or "Creature "..e.npc
+		local n = C.NpcLabel(e.npc, e.claims)
+		if not C.NpcGameName(e.npc) then Fmt.want("npcs", e.npc) end
+		return n or C.Claims.BaselineName("npc",e.npc) or "Creature "..e.npc
 	end
 	if what and Fmt.SERVICE[what] then return Fmt.SERVICE[what] end
 	-- the object's own name as other players' games gave it (EG Link's object cache): the game's word
@@ -209,7 +237,12 @@ function Fmt.wares(e)
 	return ("%s, most %s"):format(head, order2[1])
 end
 -- a creature's title as the game gives it (Creatures.lua's C.NpcTitle): nil for an object or none
-function Fmt.titleOf(e) return e.npc and (C.NpcTitle(e.npc) or (e.claims and e.claims.title)) or nil end
+function Fmt.titleOf(e)
+	if not e.npc then return nil end
+	local t = C.NpcTitle(e.npc)
+	if not t then Fmt.want("npcs", e.npc) end
+	return t or (e.claims and e.claims.title) or nil
+end
 function Fmt.gapsOf(e) return B.Gaps(e, Fmt.titleOf(e)) end
 
 -- A quest at giver e as it stands for this character, from the game's live log and the records:
@@ -358,8 +391,17 @@ end
 function Fmt.wareCost(w, own, one)
 	local parts = { (one and Fmt.priceAt or Fmt.prices)(w.cost, own, w.stack) }
 	for _, c in ipairs(w.costs or {}) do
-		local name = c.item and (R.ItemName(c.item) or C.Claims.ItemName(c.item))
-			or c.currency and R.CurrencyName(c.currency)
+		local name
+		if c.item then
+			name = R.ItemName(c.item)
+			if not name then
+				Fmt.want("items", c.item)
+				R.LoadItem(c.item)
+				name = C.Claims.ItemName(c.item)
+			end
+		elseif c.currency then
+			name = R.CurrencyName(c.currency)
+		end
 		parts[#parts + 1] = ("%d %s"):format(c.n, name or "unnamed")
 	end
 	return Fmt.join("  ", unpack(parts))
@@ -500,7 +542,7 @@ function Fmt.context(e)
 end
 function Fmt.lastSeen(e,row)
 	if row then return row.map, Fmt.zoneName(row.map) end
-	return nil, context(e) or "no place"
+	return nil, context(e) or ""
 end
 function Fmt.referenceZone(zone)
 	if not zone or zone == "" then return end
@@ -513,8 +555,15 @@ end
 -- the names of the first few things, "A, B…" (plain text: captions read in Style.CAPTION)
 function Fmt.names(list, n)
 	local out = {}
-	for i = 1, math.min(n, #list) do out[i] = (list[i].name or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") end
-	return table.concat(out, ", ") .. (#list > n and "…" or "")
+	for i = 1, #list do
+		local name = (list[i].name or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+		if name ~= "" then
+			out[#out + 1] = name
+			if #out >= n then break end
+		end
+	end
+	if #out == 0 then return Fmt.PENDING end
+	return table.concat(out, ", ") .. (#list > #out and "…" or "")
 end
 -- a day as the item page says one: "4 Dec"
 function Fmt.dayWords(t)

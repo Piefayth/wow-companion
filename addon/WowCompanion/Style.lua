@@ -1568,6 +1568,7 @@ function Style.Progress(parent)
 	local text = Style.Font(bar.over, Style.FONT.caption)
 	text:SetPoint("CENTER")
 	text:SetJustifyH("CENTER")
+	bar.text = text
 	local motion, fade, gone
 	local function reset()
 		if not bar.ending then return end
@@ -1586,12 +1587,15 @@ function Style.Progress(parent)
 	end
 	function bar:Set(done, total, words)
 		if self.ending then reset(); motion:Flush() end
-		self:Value(math.min(done, total), math.max(1, total))
-		text:SetText(words or "")
+		local clamped, denom = math.min(done, total), math.max(1, total)
+		self:Value(clamped, denom)
+		self.value, self.words = clamped / denom, words or ""
+		text:SetText(self.words)
 	end
 	function bar:End(callback)
 		reset()
 		self:Value(1, 1)
+		self.value, self.words = 1, "100%"
 		text:SetText("100%")
 		self.ending, gone = true, callback
 		motion = motion or WC.Motion.Group(self, {onCommit=commit})
@@ -1853,7 +1857,9 @@ function Style.Summary(owner)
 		fs:SetMaxLines(w > 0 and 0 or 1)
 		fs:SetWidth(w)
 		fs:SetText(text)
-		return math.ceil(w > 0 and fs:GetStringHeight() or fs:GetStringWidth())
+		local out = math.ceil(w > 0 and fs:GetStringHeight() or fs:GetStringWidth())
+		fs:SetText("")
+		return out
 	end
 	local function ensureHead()
 		if summary.head then return summary.head end
@@ -2118,6 +2124,7 @@ function Style.Summary(owner)
 		for _, b in ipairs(self.bars) do b:Hide() end
 		for _, r in ipairs(self.rules) do r:Hide() end
 		for _, r in ipairs(self.vRules) do r:Hide() end
+		for _, fs in pairs(probes) do fs:SetText("") end
 		self.layout = nil
 	end
 	function summary:Plan(facts, w, maxH) return plan(facts, w, maxH) end

@@ -296,7 +296,9 @@ function Rows.gauge(face, text, w)
 	fs:SetMaxLines(0)
 	fs:SetWidth(w)
 	fs:SetText(text)
-	return fs:GetStringHeight()
+	local h = fs:GetStringHeight()
+	fs:SetText("")
+	return h
 end
 -- Intrinsic width (w=0) or wrapped height. Share the same bounded
 -- measurements between the row, its heading and the preview.
@@ -386,6 +388,11 @@ local function measureRow(it, s, W)
 	local value = fact and "row" or "caption"
 	local width = hasValue and metric(it, value, 0, right) + WELL_PAD or 0
 	local base = fact and S.FACT.rowH or ROW_H
+	if it.distance and not it.prefix then
+		-- Lock plain distance rows to one right-aligned column (S.YARD_SAMPLE); never drop distance to line 2.
+		s.two = false
+		return base
+	end
 	s.two = Rows.measureText(face, name, 0) + width + 1 > room
 	if not s.two then return base end
 	local lines = hasValue and metric(it, value, room, right) + UNDER or 0
@@ -794,21 +801,16 @@ function Rows.focus()
 	C.BookStore.focus(destination(UI.items[UI.stops[Rows.shownStop()]]))
 end
 local function viewport(first,last)
-	local list,rows = {},{}
+	local list = {}
 	local function add(i)
 		local p = destination(UI.items[i])
 		if p then list[#list+1] = p end
 	end
 	if first then
-		for i=first,last do
-			add(i)
-			local row = UI.items[i]
-			if row.pending and row.e and row.map then rows[row.e] = row.map end
-		end
+		for i=first,last do add(i) end
 		add(first-1)
 		add(last+1)
 	end
-	C.BookStore.visiblePlaces(rows)
 	C.BookStore.follow("lookahead",1,list)
 end
 function Rows.paint()
@@ -900,12 +902,22 @@ local function inView(i)
 end
 
 
--- the layout as numbers: each item's top, height and place (a heading's, a row's, a tile's on its
--- line), the stops in order, each line's stops (the d-pad's up and down), laid from the top as far as
--- asked (UI.rowsLaid: where it stands). Kept with its items while they live (Rows.kept): a list made once
--- (the market's) comes back to its layout at a pop, as far as it was laid, never laid again (7,000
--- rows laid at every pop back to a Market list, 30 ms, 2026-12-09)
 Rows.kept = Rows.kept or setmetatable({}, { __mode = "k" })
+-- Invalidate only cached layouts whose items reference itemID (never global wipe).
+function Rows.invalidateItem(itemID)
+	if not itemID then return end
+	for specs, L in pairs(Rows.kept) do
+		local hit = false
+		for _, it in ipairs(L.items or {}) do
+			if it.item == itemID or (it.link and it.link.item == itemID)
+				or (it.tip and it.tip.item == itemID) or it.key == "item:" .. itemID then
+				hit = true
+				break
+			end
+		end
+		if hit then Rows.kept[specs] = nil end
+	end
+end
 -- the layout's tables as the page reads them (UI.stops, UI.slots...) from lay state L
 local function useLay(L)
 	UI.rowsLaid = L
@@ -1068,7 +1080,7 @@ function Rows.show(specs, ent)
 				elseif Rows.ident(i) == ent.cursor then at = i
 				else i = i + 1 end
 			end
-			if at then want = at elseif mouse or UI.arriving then want = nil end
+			if at then want = at elseif mouse then want = nil end
 		end
 		-- the mouse's selection is never a door, tile or command the cursor stood on
 		if want and (ent.cursor or visibleSlot(UI.slotOf[want], UI.restoreScroll or UI.vscroll))

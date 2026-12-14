@@ -115,20 +115,15 @@ return function(key, hasShape, hasHeat, limit, reloaded, within)
 			end
 			if reloaded and hasHeat and type(E.sub.placed.heat) ~= "table" then problem("%s after a reload: its heat map not kept with its place", key) end
 		end
-		-- (the bar is drawn by the page's tick, before the frame's background asks the next job)
-		-- what it should draw and has not yet, once its place answered: said on the map (a frame after: the
-		-- bar is drawn by the page's tick, before the frame's background asks the next job)
-		local working = UI.working and UI.working:IsShown() and not UI.working.ending
+		local bar = UI.header and UI.header.progress
+		local working = bar and bar:IsShown() and not bar.ending
 		local part = answered and (hasShape and not shape and "shape" or hasHeat and not heat and "heat") or nil
-		if part and not working and silent then problem("%s, frame %d: its %s not drawn and the map says nothing", key, i, part) end
+		if part and not working and silent then problem("%s, frame %d: its %s not drawn and the header bar says nothing", key, i, part) end
 		silent = part and not working
-		local f = E.work and E.work.shown
+		local f = working and UI.wait and UI.wait.f or nil
 		if f and out.was and f < out.was then problem("%s, frame %d: the bar went back from %.2f to %.2f", key, i, out.was, f) end
 		out.was = f
-		-- while it works out where it walks, the bar moves with its parts: the share at the stage's first
-		-- frame and its last, and the longest it stood still (it stood at three quarters through all of
-		-- it, the player, 2026-12-10)
-		if working and E.work and E.work.words and E.work.words:find("^" .. C.BookMap.WORKING.walks) then
+		if working and bar.words and bar.words:find("^Working out where it walks") then
 			local w = out.walks or { from = f, frames = 0, still = 0, run = 0 }
 			out.walks = w
 			w.frames, w.to = w.frames + 1, f

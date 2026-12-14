@@ -36,8 +36,9 @@ function MK.priceVisit(p, refresh)
 	t.LookItem(id, function(l, why)
 		local M = Src.Market()
 		if MK.visit ~= q or not M or M.Open() ~= house then return end
-		q.wait = false
-		if not why and l and l.at and l.id == id and l.house == house and l.full and not l.partial then q.look = l end
+		local look
+		if not why and l and l.at and l.id == id and l.house == house and l.full and not l.partial then look = l end
+		MK.visit = { place = p, house = house, id = id, wait = false, look = look }
 		Store.dirty("list")
 	end)
 end
@@ -247,6 +248,7 @@ function MK.work(place, filter, row)
 	end
 	if #o.rows == 0 then o.rows[1] = { note = "None", key = "note" } end
 	MK.made[filter], MK.making[filter] = o.rows, nil
+	if MK.staleMade then MK.staleMade[filter] = nil end
 	return true
 end
 -- how far the shown list is, of twice its items: its items read, then gathered, sorted and made into rows
@@ -266,7 +268,8 @@ function MK.pending(ent)
 	local filter = ent.filter
 	return ent.place.set == "market" and LISTS[filter] ~= nil and Src.Market() ~= nil and MK.queue ~= nil and not MK.made[filter]
 end
--- the reads changed (a new scan or snapshot): every list made again when next asked
+-- the reads changed (a new scan or snapshot): every list made again when next asked,
+-- holding previous rows (MK.staleMade) for stale-while-revalidate until the rebuild finishes
 function MK.fresh()
 	local Mk = Src.Market()
 	local house = MK.house()
@@ -274,10 +277,30 @@ function MK.fresh()
 	local at = latest and latest.taken
 	if MK.at ~= at or MK.home ~= house then
 		MK.at, MK.home = at, house
+		MK.staleMade = MK.made or {}
 		MK.summary, MK.queue, MK.reads, MK.making, MK.made = {}, nil, {}, {}, {}
 	end
 	return latest
 end
+function MK.onItemArrived(id)
+	local f = MK.summary and MK.summary[id]
+	if not (f and f.name == "\255") then return end
+	local name = R.ItemName(id)
+	if not name then return end
+	f.name = name
+	if MK.made and MK.made.every then
+		MK.staleMade = MK.staleMade or {}
+		MK.staleMade.every = MK.made.every
+		MK.made.every = nil
+	end
+	if MK.making then MK.making.every = nil end
+end
+MK.bus = MK.bus or WC.Module("HarvestChecklist/BookMarket")
+MK.bus:On("ITEM_ARRIVED", function(ids)
+	for id, ok in pairs(ids or {}) do
+		if ok then MK.onItemArrived(id) end
+	end
+end)
 function MK.bankState()
 	if R.BankOpen() then return { open = true } end
 	local at = Store.book.banked and Store.book.banked[me()]
@@ -364,10 +387,13 @@ function MK.list(place, filter, heldRow)
 		if #out == 0 then out[1] = { note = "None of yours read", key = "note" } end
 		return out, false, ("%s   %s"):format(MK.house(), MK.ago(latest.taken))
 	end
-	-- its rows not made yet: nothing shown but the page's one status (the market's reader)
+	-- its rows not made yet: retain prior rows (SWR) or show a structured placeholder under the header bar
 	if not MK.queue then MK.queue = Mk.Items(MK.house()) end
 	local made = MK.made[filter]
-	if not made then return {}, true end
+	if not made then
+		local held = MK.staleMade and MK.staleMade[filter]
+		return held or { { key = "pending", kind = "fact", name = Fmt.PENDING or "…", quiet = true } }, true
+	end
 	return made, false, ("%s   %s"):format(MK.house(), MK.ago(latest.taken))
 end
 

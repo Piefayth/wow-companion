@@ -166,6 +166,7 @@ local function build(c, request)
 end
 Store.loading.reader("spells", {
 	words = "Finding spells",
+	forPlace = function(ent) return ent.place.set == "spells" end,
 	pending = function(ent,reader)
 		local q = reader.spell
 		return ent.place.set=="spells" and q and Store.pending(q.slot)
@@ -203,10 +204,8 @@ function M.list(ent)
 		end
 		if reader then
 			local last = reader.spell
-			if last and last~=q and last.filter==filter and last.source==ent.source and last.text==text then
-				reader.lastSpells = last.items
-			end
-			reader.spell,held = q,reader.lastSpells
+			if last and last.items then reader.lastSpells = last.items end
+			reader.spell, held = q, reader.lastSpells
 		end
 		items = q.items
 		if not items then
@@ -215,7 +214,19 @@ function M.list(ent)
 			Store.wake()
 		end
 	end
-	return { items = items or held or { field(text) }, waiting = not items, chips = chips, chip = filter,
+	local shown = items
+	if not shown then
+		if held and #held > 0 then
+			if held[1] and held[1].kind == "field" then
+				held[1].name = text ~= "" and text or "Search spells"
+				held[1].placeholder, held[1].asked = text == "", text ~= ""
+			end
+			shown = held
+		else
+			shown = { field(text), { key = "pending", kind = "fact", name = Fmt.PENDING or "…", quiet = true } }
+		end
+	end
+	return { items = shown, waiting = not items, chips = chips, chip = filter,
 		clear = text ~= "", count = items and items.count }
 end
 

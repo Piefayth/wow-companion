@@ -116,7 +116,7 @@ end
 local ready = C.Ready
 C.Ready = function() return false end
 local pending = section(8320, "handed-in-at")[1]
-need(pending and not pending.dest and pending.name:find("Checking"), "premature answer while reading journal")
+need(pending and not pending.dest and pending.name == C.BookFormat.PENDING, "premature answer while reading journal")
 C.Ready = function() return true end
 for q, id in pairs({[8320]=15270, [7926]=14828}) do
 	local rows, title, status = section(q, "handed-in-at")
