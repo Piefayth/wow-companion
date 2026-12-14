@@ -675,9 +675,16 @@ def test_live_workbench_e2e_journeys() -> None:
         post("/api/size", {"size": "medium"})
         journeys.append({"name": "panel_focus_menu_combat_resize", "status": "pass"})
 
-        # ── Journey 4: Frame Inspector, Hot-Reload (< 500ms), Snapshot & --compare Diff ──
+        # ── Journey 4: Frame Inspector, Hot-Reload (< 500ms), Display Switch, Snapshot & --compare Diff ──
         insp = post("/api/inspect", {"x": 640, "y": 400})
         assert insp["count"] > 0 and "strata" in insp["stack"][0] and "wow_rect" in insp["stack"][0]
+
+        # Live HiDPI display preset switch (1080p -> 0 overlaps, then restore default 1280x800)
+        st_1080 = post("/api/display", {"preset": "1080p"})
+        assert st_1080["canvas_size"] == [1920, 1080] and st_1080["hidpi"] is True
+        assert st_1080["overlaps"] == 0, f"1080p HiDPI overlaps: {st_1080['overlaps']}"
+        st_def = post("/api/display", {"preset": "default"})
+        assert st_def["canvas_size"] == [1280, 800] and st_def["hidpi"] is False
 
         rl = post("/api/reload", {"files": [os.path.join(app.worktree, "addon", "WowCompanion", "Chart.lua")]})
         assert not rl["errors"], f"hot-reload errors: {rl['errors']}"
@@ -723,12 +730,176 @@ def test_live_workbench_e2e_journeys() -> None:
         srv.server_close()
 
 
+def test_font_parity_linebox_baseline_fallback_and_flags() -> None:
+    """Verify exact WoW 1.0*H line box, 0.71*H baseline, Unicode cmap fallback, MONOCHROME, OUTLINE & non_space_wrap."""
+    from PIL import Image
+
+    fe = FontEngine()
+    friz = r"Fonts\FRIZQT__.TTF"
+
+    # 1. Exact WoW line box (1.0 * H) and baseline (0.71 * H / 0.29 * H)
+    for h in (13.0, 16.0, 20.0, 32.0):
+        asc, desc, lh = fe.font_metrics(friz, h)
+        near(lh, h, eps=1e-6, label=f"line_h({h})")
+        near(asc, h * 0.71, eps=1e-6, label=f"ascent({h})")
+        near(desc, h * 0.29, eps=1e-6, label=f"descent({h})")
+        lay = fe.layout_text("Rugged Leather", friz, h)
+        near(lay.string_height, h, eps=1e-6, label=f"single-line height({h})")
+
+    # 2. Multi-font TrueType cmap fallback: chars absent from FRIZQT__ must split to a fallback font
+    primary_ttf = fe.assets.resolve_font_file(friz)
+    runs = fe._split_fallback_runs("Title ─ ✓ ▸", primary_ttf)
+    assert len(runs) >= 2, f"expected Unicode fallback runs, got {runs}"
+    fb_ttfs = [ttf for _sub, ttf in runs if os.path.normcase(ttf) != os.path.normcase(primary_ttf)]
+    assert fb_ttfs, f"expected at least one non-FRIZQT fallback font in {runs}"
+    # Verify fallback characters actually rasterize non-empty ink
+    c_fb = Image.new("RGBA", (120, 40), (0, 0, 0, 0))
+    lay_fb = fe.layout_text("─ ✓ ▸", friz, 16.0)
+    fe.render_layout(c_fb, lay_fb, (4, 8, 116, 28), friz, 16.0, justify_v="TOP")
+    assert np.asarray(c_fb)[..., 3].max() > 0, "Unicode fallback characters rendered blank"
+
+    # 3. Baseline alignment: 20pt "Home" at y=10 and 13pt "Items" shifted down by (20-13)*0.71 share the exact baseline
+    c_base = Image.new("RGBA", (200, 60), (0, 0, 0, 0))
+    lay20 = fe.layout_text("HHHH", friz, 20.0)
+    lay13 = fe.layout_text("HHHH", friz, 13.0)
+    fe.render_layout(c_base, lay20, (10, 10, 100, 30), friz, 20.0, justify_v="TOP")
+    fe.render_layout(c_base, lay13, (110, 10 + (20.0 - 13.0) * 0.71, 190, 30), friz, 13.0, justify_v="TOP")
+    arr = np.asarray(c_base)[..., 3]
+    y_bot_20 = int(np.where(arr[:, 10:100].max(axis=1) > 40)[0].max())
+    y_bot_13 = int(np.where(arr[:, 110:190].max(axis=1) > 40)[0].max())
+    assert abs(y_bot_20 - y_bot_13) <= 1, f"baseline mismatch: 20pt bot={y_bot_20}, 13pt bot={y_bot_13}"
+
+    # 4. MONOCHROME (1-bit alpha only) vs smooth anti-aliased alpha, and OUTLINE vs THICKOUTLINE ink density
+    c_aa = Image.new("RGBA", (120, 40), (0, 0, 0, 0))
+    c_mono = Image.new("RGBA", (120, 40), (0, 0, 0, 0))
+    c_out = Image.new("RGBA", (120, 40), (0, 0, 0, 0))
+    c_thick = Image.new("RGBA", (120, 40), (0, 0, 0, 0))
+    lay_f = fe.layout_text("Orgrimmar", friz, 16.0)
+    fe.render_layout(c_aa, lay_f, (8, 8, 112, 24), friz, 16.0, flags="")
+    fe.render_layout(c_mono, lay_f, (8, 8, 112, 24), friz, 16.0, flags="MONOCHROME")
+    fe.render_layout(c_out, lay_f, (8, 8, 112, 24), friz, 16.0, flags="OUTLINE")
+    fe.render_layout(c_thick, lay_f, (8, 8, 112, 24), friz, 16.0, flags="THICKOUTLINE")
+    aa_alphas = set(np.unique(np.asarray(c_aa)[..., 3]).tolist())
+    mono_alphas = set(np.unique(np.asarray(c_mono)[..., 3]).tolist())
+    assert len(aa_alphas) > 4, f"expected smooth anti-aliased alphas, got {aa_alphas}"
+    assert mono_alphas.issubset({0, 255}) and 255 in mono_alphas, f"MONOCHROME must be 1-bit alpha, got {mono_alphas}"
+    n_aa = int((np.asarray(c_aa)[..., 3] > 20).sum())
+    n_out = int((np.asarray(c_out)[..., 3] > 20).sum())
+    n_thick = int((np.asarray(c_thick)[..., 3] > 20).sum())
+    assert n_thick > n_out > n_aa, f"expected THICKOUTLINE ({n_thick}) > OUTLINE ({n_out}) > plain ({n_aa})"
+
+    # 5. non_space_wrap=False preserves a single word intact; non_space_wrap=True breaks mid-word
+    lay_nowrap = fe.layout_text("YOURS", friz, 16.0, max_width=24.0, word_wrap=True, non_space_wrap=False)
+    lay_break = fe.layout_text("YOURS", friz, 16.0, max_width=24.0, word_wrap=True, non_space_wrap=True)
+    assert len(lay_nowrap.lines) == 1, f"non_space_wrap=False must not split single word: {lay_nowrap.lines}"
+    assert len(lay_break.lines) >= 2, f"non_space_wrap=True must wrap single wide word: {lay_break.lines}"
+
+
+def test_hidpi_pixel_ratio_and_hit_testing() -> None:
+    """Verify WoW HiDPI pixel_ratio (phys_h/768), Style.Pixel hairline, logical/physical parity, and 4K hit-testing."""
+    lua = luagame.ui()
+    pr = 2160.0 / 768.0  # 2.8125 at 4K
+    ui_scale = 0.71
+    eff_phys = ui_scale * pr  # 1.996875 px per logical UI unit
+    bridge = UIBridge(lua, screen_w=3840, screen_h=2160, ui_scale=ui_scale, pixel_ratio=pr)
+    comp = Compositor(bridge)
+
+    class _Mini4K:
+        def __init__(self, lua_rt, ui_bridge):
+            self.lua = lua_rt
+            self.bridge = ui_bridge
+            self.screen_w = 3840
+            self.screen_h = 2160
+            self.mode = "mouse"
+
+        def tick(self, dt=1.0 / 60.0, steps=1):
+            self.bridge.ensure_layout()
+
+        def window_frame(self):
+            return None
+
+    lua.execute(r"""
+        _UI_CURSOR_X, _UI_CURSOR_Y, _UI_MOUSE_FOCI = 0, 0, {}
+        _UI_SHIFT, _UI_CTRL, _UI_ALT, _UI_MOUSE = false, false, false, true
+        LUA_ERRORS = {}
+        function geterrorhandler() return function(e) LUA_ERRORS[#LUA_ERRORS + 1] = tostring(e) end end
+        function GetCursorPosition() return _UI_CURSOR_X, _UI_CURSOR_Y end
+        function GetPhysicalScreenSize() return UIParent._pw, UIParent._ph end
+        GamepadMode = { FrameControlsManager = { GetFocusedFrame = function() return nil end } }
+        CLICKED = 0
+
+        win = CreateFrame("Frame", "HiDPIWin", UIParent)
+        win:SetSize(760, 520)
+        win:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+
+        -- 1-physical-pixel hairline via exact Style.Pixel() formula: 768 / phys_h / GetEffectiveScale()
+        local pxUnit = 768 / select(2, GetPhysicalScreenSize()) / win:GetEffectiveScale()
+        line = win:CreateTexture(nil, "OVERLAY")
+        line:SetColorTexture(1, 0.85, 0.2, 1)
+        line:SetHeight(pxUnit)
+        line:SetPoint("TOPLEFT", win, "TOPLEFT", 10, -20)
+        line:SetPoint("TOPRIGHT", win, "TOPRIGHT", -10, -20)
+
+        fs = win:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        fs:SetPoint("TOPLEFT", win, "TOPLEFT", 16, -40)
+        fs:SetText("14|TInterface\\MoneyFrame\\UI-SilverIcon:14:14:2:0|t")
+        wLua = fs:GetUnboundedStringWidth()
+
+        btn = CreateFrame("Button", "HiDPIBtn", win)
+        btn:SetSize(120, 40)
+        btn:SetPoint("TOPLEFT", win, "TOPLEFT", 30, -90)
+        btn:EnableMouse(true)
+        btn:SetScript("OnClick", function() CLICKED = CLICKED + 1 end)
+    """)
+    g = lua.globals()
+
+    # Logical scale & dimensions
+    near(g.UIParent.GetEffectiveScale(g.UIParent), ui_scale, eps=1e-4, label="UIParent.effScale")
+    near(g.win.GetEffectiveScale(g.win), ui_scale, eps=1e-4, label="win.effScale")
+    wl, wb, ww, wh = g.win.GetRect(g.win)
+    near(ww, 760.0, eps=0.05, label="win.logical_w")
+    near(wh, 520.0, eps=0.05, label="win.logical_h")
+
+    # Physical solved rect matches 760 * eff_phys
+    bridge.ensure_layout()
+    win_r = bridge.solved[int(g.MADEAT(g.win))]
+    near(win_r.width, 760.0 * eff_phys, eps=0.5, label="win.phys_w")
+    near(win_r.height, 520.0 * eff_phys, eps=0.5, label="win.phys_h")
+
+    # FontString logical width matches physical solved width / eff_phys (including scaled inline coin!)
+    fs_r = bridge.solved[int(g.MADEAT(g.fs))]
+    near(float(g.wLua), fs_r.width / eff_phys, eps=0.15, label="4K FontString logical vs physical width")
+
+    # 1-physical-pixel hairline renders crisp & visible on 4K canvas
+    img = comp.render(background=(0, 0, 0, 255))
+    assert img.size == (3840, 2160)
+    line_r = bridge.solved[int(g.MADEAT(g.line))]
+    lx0, ly0, lx1, ly1 = line_r.to_screen_box(2160)
+    band = np.asarray(img.crop((int(lx0) + 10, int(ly0) - 2, int(lx1) - 10, int(ly1) + 3)))
+    lit_rows = int((band[..., 0].max(axis=1) > 150).sum())
+    assert 1 <= lit_rows <= 2, f"expected crisp 1px hairline at 4K, got {lit_rows} lit rows"
+
+    # 4K Hit-testing & GetCursorPosition() / GetEffectiveScale() parity
+    inp = InputController(_Mini4K(lua, bridge))
+    btn_r = bridge.solved[int(g.MADEAT(g.btn))]
+    bx0, by0, bx1, by1 = btn_r.to_screen_box(2160)
+    cx, cy = (bx0 + bx1) * 0.5, (by0 + by1) * 0.5
+    inp.click(cx, cy)
+    assert g.CLICKED == 1, f"4K button click failed: CLICKED={g.CLICKED}"
+    cur_x, cur_y = g.GetCursorPosition()
+    bl, bb, bw, bh = g.btn.GetRect(g.btn)
+    near(cur_x / ui_scale, bl + bw * 0.5, eps=0.5, label="4K GetCursorPosition/scale x")
+    near(cur_y / ui_scale, bb + bh * 0.5, eps=0.5, label="4K GetCursorPosition/scale y")
+
+
 def main() -> int:
     tests = [
         test_feed_a_assets,
         test_anchor_nine_points_and_stretch,
         test_scale_scroll_clip_and_size_cycle_guard,
         test_freetype_markup_and_wrapping,
+        test_font_parity_linebox_baseline_fallback_and_flags,
+        test_hidpi_pixel_ratio_and_hit_testing,
         test_layout_sanity_auditor,
         test_hittest_occlusion_clip_scroll_hover,
         test_compositor_strata_alpha_add_texcoord_clip,

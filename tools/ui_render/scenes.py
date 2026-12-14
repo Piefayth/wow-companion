@@ -47,6 +47,41 @@ SIZE_PRESETS: Dict[str, Tuple[int, int, int]] = {
     "large": (3, 980, 700),
 }
 
+DISPLAY_PRESETS: Dict[str, Tuple[int, int, float, bool]] = {
+    # name -> (phys_w, phys_h, default_ui_scale, hidpi)
+    "default": (1280, 800, 1.0, False),
+    "720p": (1280, 720, 1.0, True),
+    "1080p": (1920, 1080, 1.0, True),
+    "1440p": (2560, 1440, 0.85, True),
+    "4k": (3840, 2160, 0.71, True),
+}
+
+
+def parse_display_spec(
+    res: Optional[str] = None,
+    ui_scale: Optional[float] = None,
+    hidpi: Optional[bool] = None,
+) -> Tuple[int, int, float, bool]:
+    """Parse a resolution string like '4k', '1080p', '2560x1440', or None into (w, h, ui_scale, hidpi)."""
+    if not res:
+        w, h, sc, hd = DISPLAY_PRESETS["default"]
+    else:
+        key = res.strip().lower()
+        if key in DISPLAY_PRESETS:
+            w, h, sc, hd = DISPLAY_PRESETS[key]
+        elif "x" in key:
+            parts = key.split("x", 1)
+            w, h = max(320, int(parts[0])), max(240, int(parts[1]))
+            sc = 1.0
+            hd = True
+        else:
+            raise ValueError(f"Unknown resolution spec: {res!r} (use 720p, 1080p, 1440p, 4k, or WxH)")
+    if ui_scale is not None:
+        sc = max(0.4, min(2.0, float(ui_scale)))
+    if hidpi is not None:
+        hd = bool(hidpi)
+    return w, h, sc, hd
+
 ALL_SCREENS: List[str] = [
     "chat",
     "panel",
@@ -134,7 +169,7 @@ date = os.date
 function issecretvalue() return false end
 function GetLocale() return "enUS" end
 function GetBuildInfo() return CLIENT_VERSION, CLIENT_BUILD, "Dec 14 2026", 16001 end
-function GetPhysicalScreenSize() return UIParent:GetWidth(), UIParent:GetHeight() end
+function GetPhysicalScreenSize() return UIParent._pw or UIParent:GetWidth(), UIParent._ph or UIParent:GetHeight() end
 function GetScreenWidth() return UIParent:GetWidth() end
 function GetScreenHeight() return UIParent:GetHeight() end
 
@@ -1256,6 +1291,8 @@ class CompanionSession:
         worktree_root: Optional[str] = None,
         screen_w: int = 1280,
         screen_h: int = 800,
+        ui_scale: float = 1.0,
+        hidpi: bool = False,
         size: str = "medium",
         mode: str = "controller",
         use_real_saves: bool = False,
@@ -1263,8 +1300,11 @@ class CompanionSession:
     ):
         self.worktree_root = os.path.abspath(worktree_root or WORKTREE_ROOT)
         self.assets = assets or get_store()
-        self.screen_w = screen_w
-        self.screen_h = screen_h
+        self.screen_w = int(screen_w)
+        self.screen_h = int(screen_h)
+        self.ui_scale = float(ui_scale)
+        self.hidpi = bool(hidpi)
+        self.pixel_ratio = (float(self.screen_h) / 768.0) if self.hidpi else 1.0
         self.size_name = size
         self.mode = mode
         self.use_real_saves = use_real_saves
@@ -1283,7 +1323,8 @@ class CompanionSession:
             self.lua,
             screen_w=self.screen_w,
             screen_h=self.screen_h,
-            ui_scale=1.0,
+            ui_scale=self.ui_scale,
+            pixel_ratio=self.pixel_ratio,
             assets=self.assets,
         )
         self.compositor = Compositor(self.bridge)
@@ -1464,6 +1505,39 @@ class CompanionSession:
             g.TICK(dt, True)
             self.lua.execute("if WC and WC.Motion and WC.Motion.Step then WC.Motion.Step(" + str(float(dt)) + ") end")
         self.bridge.ensure_layout()
+
+    def set_display(
+        self,
+        screen_w: int,
+        screen_h: int,
+        ui_scale: float = 1.0,
+        hidpi: bool = True,
+    ) -> None:
+        """Switch physical display resolution and WoW UI scale live, re-fitting hairlines and layout."""
+        self.screen_w = max(320, int(screen_w))
+        self.screen_h = max(240, int(screen_h))
+        self.ui_scale = max(0.4, min(2.0, float(ui_scale)))
+        self.hidpi = bool(hidpi)
+        self.pixel_ratio = (float(self.screen_h) / 768.0) if self.hidpi else 1.0
+        self.bridge.set_screen_size(
+            self.screen_w,
+            self.screen_h,
+            ui_scale=self.ui_scale,
+            pixel_ratio=self.pixel_ratio,
+        )
+        self.lua.execute(r"""
+            FIRE("DISPLAY_SIZE_CHANGED")
+            FIRE("UI_SCALE_CHANGED")
+            local w = WC and WC.Companion and WC.Companion.window and WC.Companion.window()
+            if w then
+                w:ClearAllPoints()
+                w:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+                if WC.Window and WC.Window.LayoutRoom then pcall(WC.Window.LayoutRoom, w) end
+                if WC.Window and WC.Window.RefreshTabs then pcall(WC.Window.RefreshTabs, w) end
+                TRIGGER(w, "OnSizeChanged", w:GetWidth(), w:GetHeight())
+            end
+        """)
+        self.tick(0.05, steps=3)
 
     def set_size(self, size_or_wh: Any) -> None:
         if isinstance(size_or_wh, str):

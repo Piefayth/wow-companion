@@ -216,12 +216,14 @@ class LayoutSolver:
         screen_w: float = 1280.0,
         screen_h: float = 720.0,
         ui_scale: float = 1.0,
+        pixel_ratio: float = 1.0,
         assets: Optional[AssetStore] = None,
         font_engine: Optional[FontEngine] = None,
     ):
         self.screen_w = float(screen_w)
         self.screen_h = float(screen_h)
         self.ui_scale = float(ui_scale)
+        self.pixel_ratio = max(1e-4, float(pixel_ratio))
         self.assets = assets or get_store()
         self.fonts = font_engine or FontEngine(self.assets)
 
@@ -316,9 +318,11 @@ class LayoutSolver:
             visit(nid)
 
         solved: Dict[int, SolvedRect] = {}
+        root_nd = nodes.get(root_id)
+        root_ui_scale = (root_nd.scale if (root_nd is not None and root_nd.scale) else self.ui_scale) or 1.0
         root_rect = SolvedRect(
             left=0.0, bottom=0.0, right=self.screen_w, top=self.screen_h,
-            eff_scale=self.ui_scale, eff_alpha=1.0, visible=True,
+            eff_scale=root_ui_scale * self.pixel_ratio, eff_alpha=1.0, visible=True,
             clip_rect=(0.0, 0.0, self.screen_w, self.screen_h),
         )
         solved[root_id] = root_rect
@@ -408,6 +412,7 @@ class LayoutSolver:
                 pre = self.fonts.layout_text(
                     nd.text, fpath, fheight * eff_scale, default_color=fcolor,
                     max_width=0.0, word_wrap=False, line_spacing=spacing * eff_scale,
+                    markup_scale=eff_scale,
                 )
                 fallback_w = pre.unbounded_width
             elif nd.kind == "Texture" and nd.atlas:
@@ -435,6 +440,7 @@ class LayoutSolver:
                         non_space_wrap=nd.non_space_wrap,
                         indented_word_wrap=nd.indented_word_wrap,
                         line_spacing=spacing * eff_scale,
+                        markup_scale=eff_scale,
                     )
                     if not has_constrained_w:
                         # Re-solve horizontal alignment with exact text width
@@ -532,13 +538,14 @@ def audit_layout(
         # Check horizontal overflow beyond parent bounds when unclipped and unconstrained
         if nd.parent_id is not None and nd.parent_id in solved:
             pr = solved[nd.parent_id]
-            # Only flag significant overflow (> 6px) when parent has substantial width (> 40px)
+            sc = max(1.0, r.eff_scale)
+            # Only flag significant overflow (> 6 logical UI units) when parent has substantial width (> 40 UI units)
             # and is not a tiny icon/anchor container or clipped scroll child
-            if pr.width >= 40.0 and not pr.clip_rect == (pr.left, pr.bottom, pr.right, pr.top):
+            if pr.width >= 40.0 * sc and not pr.clip_rect == (pr.left, pr.bottom, pr.right, pr.top):
                 if r.text_layout and not r.text_layout.truncated and drawn_w > 0:
-                    if (tx0 < pr.left - 6.0 or tx1 > pr.right + 6.0) and pr.width < screen_w * 0.99:
+                    if (tx0 < pr.left - 6.0 * sc or tx1 > pr.right + 6.0 * sc) and pr.width < screen_w * 0.99:
                         # Exclude labels intentionally anchored outside their parent (e.g., L1/R1 bumper glyphs beside tabs)
-                        starts_inside = (tx1 > pr.left + 1.0) and (tx0 < pr.right - 1.0)
+                        starts_inside = (tx1 > pr.left + 1.0 * sc) and (tx0 < pr.right - 1.0 * sc)
                         if starts_inside and not any(a.rel_id != nd.parent_id for a in nd.anchors):
                             overflows.append({
                                 "node_id": nid,
@@ -555,10 +562,11 @@ def audit_layout(
             id_b, nd_b, r_b, bb = visible_fs[j]
             if r_a.clip_rect != r_b.clip_rect:
                 continue
-            # Require meaningful 2D intersection (> 3px in BOTH axes)
+            # Require meaningful 2D intersection (> 3 logical UI units in BOTH axes)
+            tol = 3.0 * max(1.0, min(r_a.eff_scale, r_b.eff_scale))
             ix = min(ba[2], bb[2]) - max(ba[0], bb[0])
             iy = min(ba[3], bb[3]) - max(ba[1], bb[1])
-            if ix > 3.0 and iy > 3.0:
+            if ix > tol and iy > tol:
                 overlaps.append({
                     "a_id": id_a, "a_text": nd_a.text[:50], "a_box": [round(v, 1) for v in ba],
                     "b_id": id_b, "b_text": nd_b.text[:50], "b_box": [round(v, 1) for v in bb],

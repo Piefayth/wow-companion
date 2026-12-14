@@ -345,11 +345,26 @@ class Compositor:
             nid = int(g.MADEAT(crop_to_frame) or 0)
             r = self.bridge.solved.get(nid)
             if r is not None:
+                sc = max(1.0, r.eff_scale)
+                pad_px = int(round(crop_pad * sc))
                 x0, y0, x1, y1 = r.to_screen_box(sh)
-                cx0 = max(0, int(math.floor(x0)) - crop_pad)
-                cy0 = max(0, int(math.floor(y0)) - crop_pad)
-                cx1 = min(sw, int(math.ceil(x1)) + crop_pad)
-                cy1 = min(sh, int(math.ceil(y1)) + crop_pad)
+                # Include nearby visible attached chrome (top tab strip, L1/R1 bumpers, FrameGlow)
+                wx0, wy0, wx1, wy1 = x0, y0, x1, y1
+                reach = 56.0 * sc
+                for _sr, _lv, _ord, fid, f, fr in draw_frames:
+                    if fid == nid or fid == self.bridge.root_id:
+                        continue
+                    fx0, fy0, fx1, fy1 = fr.to_screen_box(sh)
+                    if fx1 > fx0 and fy1 > fy0 and (fx1 - fx0) < sw * 0.98 and (fy1 - fy0) < sh * 0.98:
+                        if fx0 >= wx0 - reach and fx1 <= wx1 + reach and fy0 >= wy0 - reach and fy1 <= wy1 + reach:
+                            x0 = min(x0, fx0)
+                            y0 = min(y0, fy0)
+                            x1 = max(x1, fx1)
+                            y1 = max(y1, fy1)
+                cx0 = max(0, int(math.floor(x0)) - pad_px)
+                cy0 = max(0, int(math.floor(y0)) - pad_px)
+                cx1 = min(sw, int(math.ceil(x1)) + pad_px)
+                cy1 = min(sh, int(math.ceil(y1)) + pad_px)
                 if cx1 > cx0 and cy1 > cy0:
                     img = img.crop((cx0, cy0, cx1, cy1))
         return img
@@ -390,6 +405,13 @@ class Compositor:
         y1 = int(round(sy1))
         dw = x1 - x0
         dh = y1 - y0
+        # Guarantee 1-physical-pixel hairlines (Style.Pixel()) never vanish due to subpixel rounding
+        if dw == 0 and (sx1 - sx0) > 0.25:
+            x1 = x0 + 1
+            dw = 1
+        if dh == 0 and (sy1 - sy0) > 0.25:
+            y1 = y0 + 1
+            dh = 1
         if dw <= 0 or dh <= 0:
             return
 
@@ -426,7 +448,11 @@ class Compositor:
         slice_margins = reg.sliceMargins
         coords = reg.coords
         if slice_margins is not None:
-            ml, mt, mr, mb = int(slice_margins[1]), int(slice_margins[2]), int(slice_margins[3]), int(slice_margins[4])
+            sc = rect.eff_scale
+            ml = int(round(float(slice_margins[1]) * sc))
+            mt = int(round(float(slice_margins[2]) * sc))
+            mr = int(round(float(slice_margins[3]) * sc))
+            mb = int(round(float(slice_margins[4]) * sc))
             arr = _render_9slice(img, dw, dh, (ml, mt, mr, mb))
         elif coords is not None and len(coords) == 8:
             cvals = [float(coords[i]) for i in range(1, 9)]
@@ -514,12 +540,13 @@ class Compositor:
         sh: int,
     ) -> None:
         bd = frame.backdrop
+        sc = rect.eff_scale
         sx0, sy0, sx1, sy1 = rect.to_screen_box(sh)
         insets = bd["insets"]
-        il = float(insets["left"] or 0) if insets else 0.0
-        ir = float(insets["right"] or 0) if insets else 0.0
-        it = float(insets["top"] or 0) if insets else 0.0
-        ib = float(insets["bottom"] or 0) if insets else 0.0
+        il = float(insets["left"] or 0) * sc if insets else 0.0
+        ir = float(insets["right"] or 0) * sc if insets else 0.0
+        it = float(insets["top"] or 0) * sc if insets else 0.0
+        ib = float(insets["bottom"] or 0) * sc if insets else 0.0
         bx0, by0, bx1, by1 = int(round(sx0 + il)), int(round(sy0 + it)), int(round(sx1 - ir)), int(round(sy1 - ib))
 
         bg_file = bd["bgFile"]
@@ -529,7 +556,7 @@ class Compositor:
             if img is not None:
                 bw, bh = bx1 - bx0, by1 - by0
                 tile = bool(bd["tile"])
-                tile_sz = float(bd["tileSize"] or img.size[0] or 16)
+                tile_sz = float(bd["tileSize"] or img.size[0] or 16) * sc
                 if tile and tile_sz > 0:
                     arr = _sample_tiled(img, bw, bh, 0.0, bw / tile_sz, 0.0, bh / tile_sz)
                 else:
@@ -546,8 +573,8 @@ class Compositor:
         edge_file = bd["edgeFile"]
         if edge_file:
             bcol = _lua_color(frame.backdropBorderColor, (0.65, 0.55, 0.35, 1.0))
-            edge_sz = max(1, int(round(float(bd["edgeSize"] or 12))))
-            t = max(1, min(3, edge_sz // 5))
+            edge_sz = max(1, int(round(float(bd["edgeSize"] or 12) * sc)))
+            t = max(1, min(int(round(3 * max(1.0, sc))), edge_sz // 5))
             c = (bcol[0], bcol[1], bcol[2], bcol[3] * rect.eff_alpha)
             ex0, ey0, ex1, ey1 = int(round(sx0)), int(round(sy0)), int(round(sx1)), int(round(sy1))
             _blend_solid(fb, ex0, ey0, ex1, ey0 + t, c, clip)
@@ -633,17 +660,19 @@ class Compositor:
             non_space_wrap=bool(reg.nonSpaceWrap),
             indented_word_wrap=bool(reg.indentedWordWrap),
             line_spacing=spacing * sc,
+            markup_scale=sc,
         )
         if not layout.lines:
             return
 
         # Render tightly onto a small scratch canvas clipped to `clip`, then blend into `fb`
         cx0, cy0, cx1, cy1 = clip
-        pad = 6
-        ox0 = max(cx0, int(math.floor(sx0)) - pad)
-        oy0 = max(cy0, int(math.floor(sy0)) - pad)
-        ox1 = min(cx1, int(math.ceil(max(sx1, sx0 + layout.wrapped_width))) + pad)
-        oy1 = min(cy1, int(math.ceil(max(sy1, sy0 + layout.string_height))) + pad)
+        pad_x = 6 + int(math.ceil(abs(sh_off[0]) * sc)) + int(math.ceil(2.0 * sc))
+        pad_y = max(8, int(math.ceil(layout.line_height * 0.4))) + int(math.ceil(abs(sh_off[1]) * sc)) + int(math.ceil(2.0 * sc))
+        ox0 = max(cx0, int(math.floor(sx0)) - pad_x)
+        oy0 = max(cy0, int(math.floor(sy0)) - pad_y)
+        ox1 = min(cx1, int(math.ceil(max(sx1, sx0 + layout.wrapped_width))) + pad_x)
+        oy1 = min(cy1, int(math.ceil(max(sy1, sy0 + layout.string_height))) + pad_y)
         if ox1 <= ox0 or oy1 <= oy0:
             return
         scratch = Image.new("RGBA", (ox1 - ox0, oy1 - oy0), (0, 0, 0, 0))
@@ -657,6 +686,7 @@ class Compositor:
             line_spacing=spacing * sc,
             shadow_offset=(sh_off[0] * sc, sh_off[1] * sc),
             shadow_color=sh_col,
+            stroke_scale=sc,
         )
         _blend_rect(fb, np.asarray(scratch, dtype=np.uint8), ox0, oy0, clip)
 
@@ -672,21 +702,22 @@ class Compositor:
         focused = bool(frame.HasFocus(frame))
         if not txt and not focused:
             return
+        sc = rect.eff_scale
         sx0, sy0, sx1, sy1 = rect.to_screen_box(sh)
         insets = frame.textInsets
-        il = float(insets[1] or 0) if insets else 4.0
-        ir = float(insets[2] or 0) if insets else 4.0
-        it = float(insets[3] or 0) if insets else 2.0
-        ib = float(insets[4] or 0) if insets else 2.0
+        il = (float(insets[1] or 0) if insets else 4.0) * sc
+        ir = (float(insets[2] or 0) if insets else 4.0) * sc
+        it = (float(insets[3] or 0) if insets else 2.0) * sc
+        ib = (float(insets[4] or 0) if insets else 2.0) * sc
         bx0, by0, bx1, by1 = sx0 + il, sy0 + it, sx1 - ir, sy1 - ib
         if bx1 <= bx0 or by1 <= by0:
             return
 
         fpath, fheight, fflags, spacing, fcolor, sh_off, sh_col = self.bridge._resolve_lua_font(frame)
-        sc = rect.eff_scale
         layout = self.bridge.fonts.layout_text(
             txt, fpath, fheight * sc, default_color=fcolor,
             max_width=0.0, word_wrap=False, line_spacing=spacing * sc,
+            markup_scale=sc,
         )
         cx0, cy0, cx1, cy1 = clip
         ic = (max(cx0, int(bx0)), max(cy0, int(by0)), min(cx1, int(bx1)), min(cy1, int(by1)))
@@ -700,13 +731,15 @@ class Compositor:
                 font_path=fpath, height=fheight * sc, flags=fflags,
                 alpha=rect.eff_alpha, justify_h="LEFT", justify_v="MIDDLE",
                 shadow_offset=(sh_off[0] * sc, sh_off[1] * sc), shadow_color=sh_col,
+                stroke_scale=sc,
             )
             _blend_rect(fb, np.asarray(scratch, dtype=np.uint8), ic[0], ic[1], ic)
         if focused:
-            caret_x = int(round(bx0 + layout.unbounded_width + 1))
+            caret_x = int(round(bx0 + layout.unbounded_width + max(1.0, sc)))
+            caret_w = max(2, int(round(2.0 * sc)))
             caret_h = max(10, int(round(fheight * sc)))
             caret_y0 = int(round((by0 + by1 - caret_h) * 0.5))
-            _blend_solid(fb, caret_x, caret_y0, caret_x + 2, caret_y0 + caret_h, (1.0, 0.9, 0.55, 0.95), ic)
+            _blend_solid(fb, caret_x, caret_y0, caret_x + caret_w, caret_y0 + caret_h, (1.0, 0.9, 0.55, 0.95), ic)
 
     def _draw_tooltip(self, fb: np.ndarray, gt: Any, sw: int, sh: int) -> None:
         lines_tbl = gt.lines
@@ -724,20 +757,21 @@ class Compositor:
         if not entries:
             return
 
-        pad = 10
-        max_w = 340.0
+        ts = max(0.5, self.bridge.solver.ui_scale * self.bridge.solver.pixel_ratio)
+        pad = int(round(10 * ts))
+        max_w = 340.0 * ts
         fpath = r"Fonts\FRIZQT__.TTF"
         row_layouts = []
         content_w = 0.0
         content_h = 0.0
         for idx, (ltxt, rtxt, lc, rc) in enumerate(entries):
-            fh = 14.0 if idx == 0 else 12.0
-            ll = self.bridge.fonts.layout_text(ltxt, fpath, fh, default_color=lc, max_width=max_w, word_wrap=True)
-            rl = self.bridge.fonts.layout_text(rtxt, fpath, fh, default_color=rc, max_width=max_w, word_wrap=False) if rtxt else None
-            rw = ll.wrapped_width + ((rl.unbounded_width + 16.0) if rl else 0.0)
-            rh = max(ll.string_height, rl.string_height if rl else 0.0, fh + 2.0)
+            fh = (14.0 if idx == 0 else 12.0) * ts
+            ll = self.bridge.fonts.layout_text(ltxt, fpath, fh, default_color=lc, max_width=max_w, word_wrap=True, markup_scale=ts)
+            rl = self.bridge.fonts.layout_text(rtxt, fpath, fh, default_color=rc, max_width=max_w, word_wrap=False, markup_scale=ts) if rtxt else None
+            rw = ll.wrapped_width + ((rl.unbounded_width + 16.0 * ts) if rl else 0.0)
+            rh = max(ll.string_height, rl.string_height if rl else 0.0, fh + 2.0 * ts)
             content_w = max(content_w, rw)
-            content_h += rh + (3.0 if idx > 0 else 0.0)
+            content_h += rh + (3.0 * ts if idx > 0 else 0.0)
             row_layouts.append((ll, rl, fh, rh))
 
         tw = int(math.ceil(content_w)) + pad * 2
@@ -745,49 +779,53 @@ class Compositor:
 
         # Anchor relative to owner (default ANCHOR_RIGHT / ANCHOR_TOPRIGHT)
         g = self.bridge.lua.globals()
-        tx, ty = 40, 40
+        tx, ty = int(round(40 * ts)), int(round(40 * ts))
         if gt.owner is not None:
             oid = int(g.MADEAT(gt.owner) or 0)
             orec = self.bridge.solved.get(oid)
             if orec is not None:
                 ox0, oy0, ox1, oy1 = orec.to_screen_box(sh)
                 anchor = str(gt.ownerAnchor or "ANCHOR_RIGHT").upper()
+                gap = int(round(6 * ts))
                 if "LEFT" in anchor:
-                    tx = int(ox0) - tw - 6
+                    tx = int(ox0) - tw - gap
                 elif "TOPRIGHT" in anchor:
                     tx = int(ox1) - tw
-                    ty = int(oy0) - th - 6
+                    ty = int(oy0) - th - gap
                 elif "TOP" in anchor:
                     tx = int((ox0 + ox1 - tw) * 0.5)
-                    ty = int(oy0) - th - 6
+                    ty = int(oy0) - th - gap
                 else:
-                    tx = int(ox1) + 8
+                    tx = int(ox1) + int(round(8 * ts))
                     ty = int(oy0)
         tx = max(6, min(sw - tw - 6, tx))
         ty = max(6, min(sh - th - 6, ty))
         full_clip = (0, 0, sw, sh)
         _blend_solid(fb, tx, ty, tx + tw, ty + th, (0.05, 0.06, 0.09, 0.94), full_clip)
         bcol = (0.76, 0.62, 0.30, 0.95)
-        _blend_solid(fb, tx, ty, tx + tw, ty + 2, bcol, full_clip)
-        _blend_solid(fb, tx, ty + th - 2, tx + tw, ty + th, bcol, full_clip)
-        _blend_solid(fb, tx, ty, tx + 2, ty + th, bcol, full_clip)
-        _blend_solid(fb, tx + tw - 2, ty, tx + tw, ty + th, bcol, full_clip)
+        bw_px = max(1, int(round(2 * ts)))
+        _blend_solid(fb, tx, ty, tx + tw, ty + bw_px, bcol, full_clip)
+        _blend_solid(fb, tx, ty + th - bw_px, tx + tw, ty + th, bcol, full_clip)
+        _blend_solid(fb, tx, ty, tx + bw_px, ty + th, bcol, full_clip)
+        _blend_solid(fb, tx + tw - bw_px, ty, tx + tw, ty + th, bcol, full_clip)
 
         scratch = Image.new("RGBA", (tw, th), (0, 0, 0, 0))
         cy = float(pad)
         for idx, (ll, rl, fh, rh) in enumerate(row_layouts):
             if idx > 0:
-                cy += 3.0
+                cy += 3.0 * ts
             self.bridge.fonts.render_layout(
                 scratch, ll, box=(pad, cy, tw - pad, cy + rh),
                 font_path=fpath, height=fh, justify_h="LEFT", justify_v="TOP",
-                shadow_offset=(1.0, -1.0), shadow_color=(0.0, 0.0, 0.0, 1.0),
+                shadow_offset=(1.0 * ts, -1.0 * ts), shadow_color=(0.0, 0.0, 0.0, 1.0),
+                stroke_scale=ts,
             )
             if rl is not None:
                 self.bridge.fonts.render_layout(
                     scratch, rl, box=(pad, cy, tw - pad, cy + rh),
                     font_path=fpath, height=fh, justify_h="RIGHT", justify_v="TOP",
-                    shadow_offset=(1.0, -1.0), shadow_color=(0.0, 0.0, 0.0, 1.0),
+                    shadow_offset=(1.0 * ts, -1.0 * ts), shadow_color=(0.0, 0.0, 0.0, 1.0),
+                    stroke_scale=ts,
                 )
             cy += rh
         _blend_rect(fb, np.asarray(scratch, dtype=np.uint8), tx, ty, full_clip)

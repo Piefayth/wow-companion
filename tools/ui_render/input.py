@@ -281,9 +281,10 @@ class InputController:
 
     def _update_lua_cursor_and_foci(self, sx: float, sy: float, stack: List[Tuple[int, Any, SolvedRect]]) -> None:
         wx, wy = self._to_wow(sx, sy)
+        pr = max(1e-4, float(getattr(self.bridge.solver, "pixel_ratio", 1.0)))
         g = self.lua.globals()
-        g._UI_CURSOR_X = wx
-        g._UI_CURSOR_Y = wy
+        g._UI_CURSOR_X = wx / pr
+        g._UI_CURSOR_Y = wy / pr
         foci = self.lua.table()
         for idx, (_nid, f, _r) in enumerate(stack, start=1):
             foci[idx] = f

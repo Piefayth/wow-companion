@@ -34,7 +34,7 @@ if _TOOLS not in sys.path:
 
 from ui_render.assets import AssetStore, get_store  # noqa: E402
 from ui_render.input import InputController  # noqa: E402
-from ui_render.scenes import ALL_SCREENS, SIZE_PRESETS, CompanionSession, WORKTREE_ROOT  # noqa: E402
+from ui_render.scenes import ALL_SCREENS, SIZE_PRESETS, CompanionSession, WORKTREE_ROOT, parse_display_spec  # noqa: E402
 
 THINK_DIR = os.environ.get("WC_UI_THINK_DIR", r"S:\wc-think\offline-ui-goal")
 SNAPSHOT_DIR = os.path.join(THINK_DIR, "proof", "snapshots")
@@ -91,6 +91,10 @@ class WorkbenchApp:
         screen: str = "compendium:home",
         size: str = "medium",
         mode: str = "controller",
+        screen_w: int = 1280,
+        screen_h: int = 800,
+        ui_scale: float = 1.0,
+        hidpi: bool = False,
         use_real_saves: bool = False,
         watch: bool = True,
     ):
@@ -101,6 +105,10 @@ class WorkbenchApp:
 
         self.session = CompanionSession(
             worktree_root=self.worktree,
+            screen_w=screen_w,
+            screen_h=screen_h,
+            ui_scale=ui_scale,
+            hidpi=hidpi,
             size=size,
             mode=mode,
             use_real_saves=use_real_saves,
@@ -114,6 +122,10 @@ class WorkbenchApp:
         if self.compare_worktree and os.path.isdir(os.path.join(self.compare_worktree, "addon")):
             self.compare_session = CompanionSession(
                 worktree_root=self.compare_worktree,
+                screen_w=screen_w,
+                screen_h=screen_h,
+                ui_scale=ui_scale,
+                hidpi=hidpi,
                 size=size,
                 mode=mode,
                 use_real_saves=use_real_saves,
@@ -245,6 +257,9 @@ class WorkbenchApp:
                 "combat": s.combat,
                 "real_saves": s.use_real_saves,
                 "canvas_size": [s.screen_w, s.screen_h],
+                "ui_scale": s.ui_scale,
+                "pixel_ratio": round(s.pixel_ratio, 4),
+                "hidpi": s.hidpi,
                 "frame_seq": self.frame_seq,
                 "boot_ms": s.boot_ms,
                 "render_ms": self.last_render_ms,
@@ -295,13 +310,33 @@ class WorkbenchApp:
             self._bump()
         return self.get_state()
 
+    def set_display(
+        self,
+        screen_w: int,
+        screen_h: int,
+        ui_scale: float = 1.0,
+        hidpi: bool = True,
+    ) -> Dict[str, Any]:
+        with self.lock:
+            self.session.set_display(screen_w, screen_h, ui_scale=ui_scale, hidpi=hidpi)
+            if self.compare_session is not None:
+                self.compare_session.set_display(screen_w, screen_h, ui_scale=ui_scale, hidpi=hidpi)
+            self._bump()
+        return self.get_state()
+
     def set_real_saves(self, use_real_saves: bool) -> Dict[str, Any]:
         with self.lock:
             scr = self.session.current_screen
             sz = self.session.size_name
             md = self.session.mode
+            sw, sh = self.session.screen_w, self.session.screen_h
+            sc, hd = self.session.ui_scale, self.session.hidpi
             self.session = CompanionSession(
                 worktree_root=self.worktree,
+                screen_w=sw,
+                screen_h=sh,
+                ui_scale=sc,
+                hidpi=hd,
                 size=sz,
                 mode=md,
                 use_real_saves=bool(use_real_saves),
@@ -442,6 +477,20 @@ h3 { margin: 0 0 6px 0; font-size: 11px; text-transform: uppercase; letter-spaci
   <button id="szSmall" data-size="small">S</button>
   <button id="szMed" data-size="medium">M</button>
   <button id="szLarge" data-size="large">L</button>
+  <select id="resSel" title="Display resolution">
+    <option value="default">1280x800 (1x)</option>
+    <option value="720p">1280x720 (720p)</option>
+    <option value="1080p">1920x1080 (1080p)</option>
+    <option value="1440p">2560x1440 (1440p)</option>
+    <option value="4k">3840x2160 (4K HiDPI)</option>
+  </select>
+  <select id="scaleSel" title="WoW UI scale">
+    <option value="0.65">Scale 0.65</option>
+    <option value="0.71">Scale 0.71</option>
+    <option value="0.85">Scale 0.85</option>
+    <option value="1.0">Scale 1.00</option>
+    <option value="1.25">Scale 1.25</option>
+  </select>
   <button id="modeBtn">Controller</button>
   <button id="combatBtn" class="danger">Combat: OFF</button>
   <button id="savesBtn">Fixtures</button>
@@ -506,6 +555,8 @@ const cmpCanvas = document.getElementById('cmpCanvas');
 const cmpCtx = cmpCanvas.getContext('2d');
 const cmpSel = document.getElementById('cmpSel');
 const screenSel = document.getElementById('screenSel');
+const resSel = document.getElementById('resSel');
+const scaleSel = document.getElementById('scaleSel');
 const statPill = document.getElementById('statPill');
 const inspEl = document.getElementById('inspector');
 
@@ -526,6 +577,7 @@ function drawImageTo(targetCtx, targetCanvas, url) {
     img.onload = () => {
       if (targetCanvas.width !== img.width || targetCanvas.height !== img.height) {
         targetCanvas.width = img.width; targetCanvas.height = img.height;
+        if (targetCanvas === canvas) { overlay.width = img.width; overlay.height = img.height; }
       }
       targetCtx.clearRect(0, 0, targetCanvas.width, targetCanvas.height);
       targetCtx.drawImage(img, 0, 0);
@@ -575,6 +627,18 @@ function applyState(st) {
   const savesBtn = document.getElementById('savesBtn');
   savesBtn.textContent = st.real_saves ? 'Real Saves' : 'Fixtures';
   savesBtn.classList.toggle('active', !!st.real_saves);
+  if (st.canvas_size) {
+    const [cw, ch] = st.canvas_size;
+    const p = (!st.hidpi && cw === 1280 && ch === 800) ? 'default'
+      : (cw === 1280 && ch === 720) ? '720p'
+      : (cw === 1920 && ch === 1080) ? '1080p'
+      : (cw === 2560 && ch === 1440) ? '1440p'
+      : (cw === 3840 && ch === 2160) ? '4k' : 'default';
+    resSel.value = p;
+  }
+  if (st.ui_scale !== undefined) {
+    scaleSel.value = String(st.ui_scale);
+  }
   cmpSel.style.display = st.compare_enabled ? 'inline-block' : 'none';
   const ok = st.lua_error_count === 0 && st.missing_assets === 0 && st.overlaps === 0;
   statPill.className = 'pill ' + (ok ? 'ok' : 'err');
@@ -641,6 +705,13 @@ window.addEventListener('keydown', async (ev) => {
 });
 
 screenSel.onchange = async () => applyState(await api('/api/goto', { screen: screenSel.value }));
+resSel.onchange = async () => applyState(await api('/api/display', { preset: resSel.value }));
+scaleSel.onchange = async () => applyState(await api('/api/display', {
+  width: state.canvas_size ? state.canvas_size[0] : 1280,
+  height: state.canvas_size ? state.canvas_size[1] : 800,
+  ui_scale: parseFloat(scaleSel.value),
+  hidpi: !!state.hidpi,
+}));
 document.querySelectorAll('[data-size]').forEach(b => b.onclick = async () => applyState(await api('/api/size', { size: b.dataset.size })));
 document.getElementById('modeBtn').onclick = async () => applyState(await api('/api/mode', { mode: state.mode === 'mouse' ? 'controller' : 'mouse' }));
 document.getElementById('combatBtn').onclick = async () => applyState(await api('/api/combat', { combat: !state.combat }));
@@ -749,6 +820,20 @@ def make_handler(app: WorkbenchApp):
                     self._send_json(app.set_size(str(body.get("size", "medium"))))
             elif path == "/api/mode":
                 self._send_json(app.set_mode(str(body.get("mode", "controller"))))
+            elif path == "/api/display":
+                if "preset" in body and body["preset"]:
+                    w, h, sc, hd = parse_display_spec(
+                        str(body["preset"]),
+                        ui_scale=float(body["ui_scale"]) if "ui_scale" in body and body["ui_scale"] is not None else None,
+                        hidpi=bool(body["hidpi"]) if "hidpi" in body and body["hidpi"] is not None else None,
+                    )
+                    self._send_json(app.set_display(w, h, ui_scale=sc, hidpi=hd))
+                else:
+                    w = int(body.get("width", app.session.screen_w))
+                    h = int(body.get("height", app.session.screen_h))
+                    sc = float(body.get("ui_scale", app.session.ui_scale))
+                    hd = bool(body.get("hidpi", True))
+                    self._send_json(app.set_display(w, h, ui_scale=sc, hidpi=hd))
             elif path == "/api/combat":
                 self._send_json(app.set_combat(bool(body.get("combat", False))))
             elif path == "/api/saves":
@@ -791,18 +876,30 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--screen", default="compendium:home", help="Initial screen ID")
     ap.add_argument("--size", default="medium", choices=list(SIZE_PRESETS.keys()), help="Initial window size")
     ap.add_argument("--mode", default="controller", choices=["controller", "mouse"], help="Initial input mode")
+    ap.add_argument("--res", default="", help="Display resolution preset (default, 720p, 1080p, 1440p, 4k) or WxH")
+    ap.add_argument("--ui-scale", type=float, default=None, help="WoW UI scale factor")
+    ap.add_argument("--hidpi", action="store_true", help="Enable WoW phys_h/768 HiDPI pixel ratio scaling")
     ap.add_argument("--real-saves", action="store_true", help="Load read-only WoW SavedVariables")
     ap.add_argument("--compare", default="", help="Optional second worktree path for live A/B compare & pixel diff")
     ap.add_argument("--no-watch", action="store_true", help="Disable addon/**/*.lua file watcher")
     ap.add_argument("--open", action="store_true", help="Open browser automatically on startup")
     args = ap.parse_args(argv)
 
+    screen_w, screen_h, ui_scale, hidpi = parse_display_spec(
+        args.res or None,
+        ui_scale=args.ui_scale,
+        hidpi=True if args.hidpi else None,
+    )
     app = WorkbenchApp(
         worktree=WORKTREE_ROOT,
         compare_worktree=args.compare or None,
         screen=args.screen,
         size=args.size,
         mode=args.mode,
+        screen_w=screen_w,
+        screen_h=screen_h,
+        ui_scale=ui_scale,
+        hidpi=hidpi,
         use_real_saves=args.real_saves,
         watch=not args.no_watch,
     )

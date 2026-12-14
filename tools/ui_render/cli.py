@@ -23,7 +23,7 @@ _TOOLS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _TOOLS not in sys.path:
     sys.path.insert(0, _TOOLS)
 
-from ui_render.scenes import ALL_SCREENS, SIZE_PRESETS, CompanionSession  # noqa: E402
+from ui_render.scenes import ALL_SCREENS, SIZE_PRESETS, CompanionSession, parse_display_spec  # noqa: E402
 
 DEFAULT_PROOF_DIR = r"S:\wc-think\offline-ui-goal\proof"
 
@@ -95,6 +95,13 @@ def render_one(
         "size": size,
         "mode": mode,
         "combat": combat,
+        "display": {
+            "width": session.screen_w,
+            "height": session.screen_h,
+            "ui_scale": session.ui_scale,
+            "pixel_ratio": round(session.pixel_ratio, 4),
+            "hidpi": session.hidpi,
+        },
         "out": out_path,
         "image_size": list(img.size),
         "goto_ms": round((t1 - t0) * 1000.0, 1),
@@ -118,9 +125,21 @@ def run_matrix(
     use_real_saves: bool = False,
     include_variants: bool = True,
     crop: bool = True,
+    screen_w: int = 1280,
+    screen_h: int = 800,
+    ui_scale: float = 1.0,
+    hidpi: bool = False,
 ) -> Dict[str, Any]:
     os.makedirs(out_dir, exist_ok=True)
-    session = CompanionSession(size="medium", mode="controller", use_real_saves=use_real_saves)
+    session = CompanionSession(
+        screen_w=screen_w,
+        screen_h=screen_h,
+        ui_scale=ui_scale,
+        hidpi=hidpi,
+        size="medium",
+        mode="controller",
+        use_real_saves=use_real_saves,
+    )
     results: List[Dict[str, Any]] = []
 
     # 1. Full 23-screen primary matrix (medium / controller)
@@ -198,13 +217,16 @@ def main(argv: List[str] | None = None) -> int:
     ap.add_argument("--screen", default="compendium:home", help="Screen ID to render (see --list-screens)")
     ap.add_argument("--size", default="medium", choices=list(SIZE_PRESETS.keys()), help="Window size preset")
     ap.add_argument("--mode", default="controller", choices=["controller", "mouse"], help="Input mode")
+    ap.add_argument("--res", default="", help="Display resolution preset (default, 720p, 1080p, 1440p, 4k) or WxH")
+    ap.add_argument("--ui-scale", type=float, default=None, help="WoW UI scale factor (e.g. 0.71 for 4K, 1.0 for 1080p)")
+    ap.add_argument("--hidpi", action="store_true", help="Enable WoW phys_h/768 HiDPI pixel ratio scaling")
     ap.add_argument("--combat", action="store_true", help="Render in Combat Lockdown state")
     ap.add_argument("--real-saves", action="store_true", help="Read read-only WoW SavedVariables instead of fixtures")
     ap.add_argument("--out", default="", help="Output PNG path for single-screen render")
     ap.add_argument("--matrix", action="store_true", help="Render & audit the full 23-screen matrix (+ variants)")
     ap.add_argument("--no-variants", action="store_true", help="Skip S/M/L & Mouse variant sweep in --matrix")
     ap.add_argument("--out-dir", default=os.path.join(DEFAULT_PROOF_DIR, "matrix"), help="Output directory for --matrix")
-    ap.add_argument("--no-crop", action="store_true", help="Render full 1280x800 canvas instead of cropping to window")
+    ap.add_argument("--no-crop", action="store_true", help="Render full display canvas instead of cropping to window")
     ap.add_argument("--list-screens", action="store_true", help="List all supported screen IDs and exit")
     args = ap.parse_args(argv)
 
@@ -213,12 +235,22 @@ def main(argv: List[str] | None = None) -> int:
             print(s)
         return 0
 
+    screen_w, screen_h, ui_scale, hidpi = parse_display_spec(
+        args.res or None,
+        ui_scale=args.ui_scale,
+        hidpi=True if args.hidpi else None,
+    )
+
     if args.matrix:
         summary = run_matrix(
             out_dir=args.out_dir,
             use_real_saves=args.real_saves,
             include_variants=not args.no_variants,
             crop=not args.no_crop,
+            screen_w=screen_w,
+            screen_h=screen_h,
+            ui_scale=ui_scale,
+            hidpi=hidpi,
         )
         ok = (
             summary["missing_assets"] == 0
@@ -231,7 +263,15 @@ def main(argv: List[str] | None = None) -> int:
         return 0 if ok else 1
 
     out_path = args.out or os.path.join(DEFAULT_PROOF_DIR, f"{args.screen.replace(':', '_')}_{args.size}_{args.mode}.png")
-    session = CompanionSession(size=args.size, mode=args.mode, use_real_saves=args.real_saves)
+    session = CompanionSession(
+        screen_w=screen_w,
+        screen_h=screen_h,
+        ui_scale=ui_scale,
+        hidpi=hidpi,
+        size=args.size,
+        mode=args.mode,
+        use_real_saves=args.real_saves,
+    )
     rec = render_one(session, args.screen, args.size, args.mode, out_path, combat=args.combat, crop=not args.no_crop)
     print(json.dumps(rec, indent=2))
     return 0 if (rec["missing_textures"] + rec["missing_atlases"] + rec["missing_fonts"] == 0 and rec["overlap_count"] == 0) else 1

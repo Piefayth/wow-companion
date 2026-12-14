@@ -67,9 +67,13 @@ do
 			return s._rl, s._rb, s._rr, s._rt, s._ss
 		end
 		if s == UIParent then
-			local w, h, sc = s._ew or s.w or 1280, s._eh or s.h or 800, s.scale or 1
+			local pr = s._pr or 1
+			local w, h = s._pw or s._ew or s.w or 1280, s._ph or s._eh or s.h or 800
+			local sc = (s.scale or 1) * pr
+			if sc <= 1e-6 then sc = 1 end
 			s._rl, s._rb, s._rr, s._rt, s._ss, s._gen = 0, 0, w, h, sc, UI_GEN
 			s._sl, s._sb, s._sw, s._sh = 0, 0, w / sc, h / sc
+			s.w, s.h = s._sw, s._sh
 			return 0, 0, w, h, sc
 		end
 		if s._visiting == UI_GEN then
@@ -168,12 +172,12 @@ do
 		return s._sl, s._sb, s._sw, s._sh
 	end
 	function m.GetWidth(s)
-		if s._ew and (not s.allPoints) and #(s.points or {}) < 2 then return s._ew end
+		if s ~= UIParent and s._ew and (not s.allPoints) and #(s.points or {}) < 2 then return s._ew end
 		solveFrame(s)
 		return s._sw
 	end
 	function m.GetHeight(s)
-		if s._eh and (not s.allPoints) and #(s.points or {}) < 2 then return s._eh end
+		if s ~= UIParent and s._eh and (not s.allPoints) and #(s.points or {}) < 2 then return s._eh end
 		solveFrame(s)
 		return s._sh
 	end
@@ -182,7 +186,11 @@ do
 	function m.GetRight(s) solveFrame(s) return s._sl + s._sw end
 	function m.GetTop(s) solveFrame(s) return s._sb + s._sh end
 	function m.GetCenter(s) solveFrame(s) return s._sl + s._sw * 0.5, s._sb + s._sh * 0.5 end
-	function m.GetEffectiveScale(s) solveFrame(s) return s._ss end
+	function m.GetEffectiveScale(s)
+		solveFrame(s)
+		local pr = (UIParent and UIParent._pr) or 1
+		return (s._ss or 1) / pr
+	end
 
 	-- Exact WoW FrameStrata inheritance: children inherit parent's strata unless SetFrameStrata was called
 	function m.SetFrameStrata(s, st) s._strata, s.strata = st, st end
@@ -587,6 +595,7 @@ class UIBridge:
         screen_w: float = 1280.0,
         screen_h: float = 720.0,
         ui_scale: float = 1.0,
+        pixel_ratio: float = 1.0,
         assets: Optional[AssetStore] = None,
         gamepad_style: str = "Shapes",
     ):
@@ -595,7 +604,7 @@ class UIBridge:
         self.fonts = FontEngine(self.assets)
         self.solver = LayoutSolver(
             screen_w=screen_w, screen_h=screen_h, ui_scale=ui_scale,
-            assets=self.assets, font_engine=self.fonts,
+            pixel_ratio=pixel_ratio, assets=self.assets, font_engine=self.fonts,
         )
         self.gamepad_style = gamepad_style
         self.nodes: Dict[int, LayoutNode] = {}
@@ -628,14 +637,18 @@ class UIBridge:
             "solve": self.ensure_layout,
         })
 
-        # Set UIParent explicit screen dimensions
+        # Set UIParent physical screen dimensions & HiDPI pixel ratio
         uip = g.UIParent
-        uip.w = self.solver.screen_w
-        uip.h = self.solver.screen_h
-        uip._ew = self.solver.screen_w
-        uip._eh = self.solver.screen_h
+        eff = max(1e-6, self.solver.ui_scale * self.solver.pixel_ratio)
+        uip._pw = self.solver.screen_w
+        uip._ph = self.solver.screen_h
+        uip._pr = self.solver.pixel_ratio
+        uip._ew = None
+        uip._eh = None
+        uip.w = self.solver.screen_w / eff
+        uip.h = self.solver.screen_h / eff
         uip.left = 0
-        uip.top = self.solver.screen_h
+        uip.top = self.solver.screen_h / eff
         uip.scale = self.solver.ui_scale
 
         # Install real C_Texture.GetAtlasInfo & gamepad helpers
@@ -728,19 +741,33 @@ class UIBridge:
         c_map.GetMapArtLayers = wrap_lua(_layers)
         c_map.GetMapArtLayerTextures = wrap_lua(_textures)
 
-    def set_screen_size(self, width: float, height: float, ui_scale: Optional[float] = None) -> None:
+    def set_screen_size(
+        self,
+        width: float,
+        height: float,
+        ui_scale: Optional[float] = None,
+        pixel_ratio: Optional[float] = None,
+    ) -> None:
         self.solver.screen_w = float(width)
         self.solver.screen_h = float(height)
         if ui_scale is not None:
             self.solver.ui_scale = float(ui_scale)
-        uip = self.lua.globals().UIParent
-        uip.w = self.solver.screen_w
-        uip.h = self.solver.screen_h
-        uip._ew = self.solver.screen_w
-        uip._eh = self.solver.screen_h
-        uip.top = self.solver.screen_h
+        if pixel_ratio is not None:
+            self.solver.pixel_ratio = max(1e-4, float(pixel_ratio))
+        g = self.lua.globals()
+        uip = g.UIParent
+        eff = max(1e-6, self.solver.ui_scale * self.solver.pixel_ratio)
+        uip._pw = self.solver.screen_w
+        uip._ph = self.solver.screen_h
+        uip._pr = self.solver.pixel_ratio
+        uip._ew = None
+        uip._eh = None
+        uip.w = self.solver.screen_w / eff
+        uip.h = self.solver.screen_h / eff
+        uip.top = self.solver.screen_h / eff
         uip.scale = self.solver.ui_scale
-        self.lua.globals().UI_DIRTY = True
+        g.UI_GEN = int(g.UI_GEN or 1) + 1
+        g.UI_DIRTY = True
 
     def _resolve_lua_font(self, region: Any) -> Tuple[str, float, str, float, Tuple[float, float, float, float], Tuple[float, float], Tuple[float, float, float, float]]:
         """Resolve effective (font_file, height, flags, spacing, color, shadow_offset, shadow_color) for a Lua FontString/Font."""
@@ -998,13 +1025,24 @@ class UIBridge:
         sc = r.eff_scale if r.eff_scale > 1e-6 else 1.0
         return (r.left / sc, r.bottom / sc, r.width / sc, r.height / sc)
 
+    def _eff_phys_scale(self, region: Any) -> float:
+        """Return effective physical pixels per logical UI unit for `region`."""
+        sc = self.solver.pixel_ratio
+        cur = region
+        guard = 0
+        while cur is not None and guard < 32:
+            sc *= float(cur.scale or 1.0)
+            cur = cur.parent
+            guard += 1
+        return max(1e-4, sc)
+
     def _lua_effective_scale(self, region: Any) -> float:
         if self.lua.globals().UI_DIRTY or not self.solved:
             self.ensure_layout(fire_size_events=False)
         nid = self._madeat(region)
         r = self.solved.get(int(nid)) if nid else None
         if r is not None:
-            return r.eff_scale
+            return r.eff_scale / self.solver.pixel_ratio
         # Direct ancestor product fallback
         sc = 1.0
         cur = region
@@ -1044,6 +1082,7 @@ class UIBridge:
                         _, _, sw, _ = region.GetRect(region)
                         if sw > 0:
                             max_w = float(sw)
+        eff_phys = self._eff_phys_scale(region)
         return self.fonts.layout_text(
             txt, fpath, fheight, default_color=color,
             max_width=max_w,
@@ -1052,6 +1091,8 @@ class UIBridge:
             non_space_wrap=bool(region.nonSpaceWrap),
             indented_word_wrap=bool(region.indentedWordWrap),
             line_spacing=spacing,
+            pixel_scale=eff_phys,
+            markup_scale=1.0,
         )
 
     def _lua_unbounded_width(self, region: Any, text: Any = None) -> float:

@@ -17,14 +17,117 @@ Supports:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import math
+import os
 import re
-from typing import Any, Dict, List, Optional, Tuple
+import struct
+from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 
 from PIL import Image, ImageDraw, ImageFont
 
 from ui_render.assets import AssetStore, FontSpec, get_store
 
 RGBA = Tuple[float, float, float, float]
+
+# Empirically measured WoW FontString line-box invariants (see addon/WowCompanion/Style.lua:1616-1673):
+# - Every FontString line box has exact height 1.0 * font_height (NOT FreeType ascent + descent).
+# - The glyph baseline sits 0.71 * font_height below the box top (0.29 * font_height above the box foot).
+# - Inline |T / |A coins align their top with digit cap top and extend ~0.19 * font_height below baseline.
+WOW_BASELINE_FRAC = 0.71
+WOW_INLINE_DESC_FRAC = 0.12
+
+_SYSTEM_FALLBACK_FONTS: Tuple[str, ...] = (
+    r"C:\Windows\Fonts\seguisym.ttf",
+    r"C:\Windows\Fonts\segoeui.ttf",
+    r"C:\Windows\Fonts\arial.ttf",
+)
+
+
+def _read_ttf_cmap(ttf_path: str) -> FrozenSet[int]:
+    """Zero-dependency TrueType/OpenType `cmap` Unicode coverage reader (formats 4 and 12)."""
+    try:
+        with open(ttf_path, "rb") as fh:
+            data = fh.read()
+    except OSError:
+        return frozenset()
+    if len(data) < 12:
+        return frozenset()
+    sfnt_ver = data[:4]
+    if sfnt_ver not in (b"\x00\x01\x00\x00", b"OTTO", b"true"):
+        return frozenset()
+    num_tables = struct.unpack_from(">H", data, 4)[0]
+    cmap_off = None
+    for i in range(num_tables):
+        pos = 12 + i * 16
+        if pos + 16 > len(data):
+            break
+        tag, _chk, off, _length = struct.unpack_from(">4sIII", data, pos)
+        if tag == b"cmap":
+            cmap_off = off
+            break
+    if cmap_off is None or cmap_off + 4 > len(data):
+        return frozenset()
+
+    num_sub = struct.unpack_from(">H", data, cmap_off + 2)[0]
+    fmt12_off = None
+    fmt4_off = None
+    for i in range(num_sub):
+        rec = cmap_off + 4 + i * 8
+        if rec + 8 > len(data):
+            break
+        plat, enc, sub_rel = struct.unpack_from(">HHI", data, rec)
+        sub_off = cmap_off + sub_rel
+        if sub_off + 2 > len(data):
+            continue
+        fmt = struct.unpack_from(">H", data, sub_off)[0]
+        if fmt == 12 and (plat, enc) in ((3, 10), (0, 4)):
+            fmt12_off = sub_off
+        elif fmt == 4 and (plat, enc) in ((3, 1), (0, 3), (0, 0)):
+            if fmt4_off is None or (plat, enc) == (3, 1):
+                fmt4_off = sub_off
+
+    chars = set()
+    if fmt12_off is not None and fmt12_off + 16 <= len(data):
+        n_groups = struct.unpack_from(">I", data, fmt12_off + 12)[0]
+        gpos = fmt12_off + 16
+        for _ in range(n_groups):
+            if gpos + 12 > len(data):
+                break
+            s_cp, e_cp, _gid = struct.unpack_from(">III", data, gpos)
+            gpos += 12
+            if e_cp - s_cp <= 65536:
+                chars.update(range(s_cp, e_cp + 1))
+        if chars:
+            return frozenset(chars)
+
+    if fmt4_off is not None and fmt4_off + 14 <= len(data):
+        seg_count_x2 = struct.unpack_from(">H", data, fmt4_off + 6)[0]
+        seg_count = seg_count_x2 // 2
+        end_off = fmt4_off + 14
+        start_off = end_off + seg_count_x2 + 2
+        delta_off = start_off + seg_count_x2
+        range_off = delta_off + seg_count_x2
+        if range_off + seg_count_x2 <= len(data):
+            for i in range(seg_count):
+                ec = struct.unpack_from(">H", data, end_off + 2 * i)[0]
+                sc = struct.unpack_from(">H", data, start_off + 2 * i)[0]
+                if sc == 0xFFFF and ec == 0xFFFF:
+                    continue
+                ro = struct.unpack_from(">H", data, range_off + 2 * i)[0]
+                delta = struct.unpack_from(">h", data, delta_off + 2 * i)[0]
+                if ro == 0:
+                    for cp in range(sc, ec + 1):
+                        if ((cp + delta) & 0xFFFF) != 0:
+                            chars.add(cp)
+                else:
+                    base = range_off + 2 * i + ro
+                    for cp in range(sc, ec + 1):
+                        gidx_pos = base + 2 * (cp - sc)
+                        if gidx_pos + 2 <= len(data):
+                            gid = struct.unpack_from(">H", data, gidx_pos)[0]
+                            if gid != 0:
+                                chars.add(cp)
+    return frozenset(chars)
 
 
 @dataclass
@@ -84,56 +187,157 @@ class FontEngine:
         self.assets = assets or get_store()
         self._ft_cache: Dict[Tuple[str, int], ImageFont.FreeTypeFont] = {}
         self._measure_cache: Dict[Tuple[str, int, str], float] = {}
-        self._metrics_cache: Dict[Tuple[str, int], Tuple[float, float, float]] = {}
+        self._cap_cache: Dict[Tuple[str, int], float] = {}
+        self._cmap_cache: Dict[str, FrozenSet[int]] = {}
+        self._fallback_ttfs: Optional[List[str]] = None
         self._layout_cache: Dict[Tuple[Any, ...], TextLayout] = {}
 
-    def get_ft_font(self, wow_font_path: str, height: float) -> Tuple[ImageFont.FreeTypeFont, str, int]:
-        ttf = self.assets.resolve_font_file(wow_font_path)
-        px = max(6, int(round(height or 12.0)))
-        key = (ttf, px)
+    def _get_ft_by_path(self, ttf_path: str, px: int) -> ImageFont.FreeTypeFont:
+        key = (ttf_path, px)
         ft = self._ft_cache.get(key)
         if ft is None:
-            ft = ImageFont.truetype(ttf, px)
+            ft = ImageFont.truetype(ttf_path, px)
             self._ft_cache[key] = ft
-        return ft, ttf, px
+        return ft
+
+    def _get_ttf_cmap(self, ttf_path: str) -> FrozenSet[int]:
+        cmap = self._cmap_cache.get(ttf_path)
+        if cmap is None:
+            cmap = _read_ttf_cmap(ttf_path)
+            self._cmap_cache[ttf_path] = cmap
+        return cmap
+
+    def _get_fallback_ttfs(self) -> List[str]:
+        if self._fallback_ttfs is not None:
+            return self._fallback_ttfs
+        seen = set()
+        chain: List[str] = []
+
+        def add_path(p: Optional[str]) -> None:
+            if not p or not os.path.isfile(p):
+                return
+            norm = os.path.normcase(os.path.abspath(p))
+            if norm not in seen:
+                seen.add(norm)
+                chain.append(p)
+
+        for wow_font in (
+            r"Fonts\FRIZQT__.TTF",
+            r"Fonts\ARIALN.TTF",
+            r"Fonts\MORPHEUS.TTF",
+            r"Fonts\skurri.ttf",
+        ):
+            try:
+                add_path(self.assets.resolve_font_file(wow_font))
+            except Exception:
+                pass
+        font_dir = getattr(self.assets, "font_dir", None)
+        if font_dir and os.path.isdir(font_dir):
+            for fn in sorted(os.listdir(font_dir)):
+                if fn.lower().endswith((".ttf", ".otf")):
+                    add_path(os.path.join(font_dir, fn))
+        for sys_ttf in _SYSTEM_FALLBACK_FONTS:
+            add_path(sys_ttf)
+        self._fallback_ttfs = chain
+        return chain
+
+    def _split_fallback_runs(self, text: str, primary_ttf: str) -> List[Tuple[str, str]]:
+        """Split text into contiguous (substr, ttf_path) runs so missing glyphs cleanly fall back without .notdef boxes."""
+        if not text or text.isascii():
+            return [(text, primary_ttf)]
+        primary_cmap = self._get_ttf_cmap(primary_ttf)
+        if not primary_cmap:
+            return [(text, primary_ttf)]
+        # Fast scan: if every non-ASCII character is in primary_cmap, zero extra work
+        needs_fb = False
+        for ch in text:
+            cp = ord(ch)
+            if cp >= 128 and cp not in primary_cmap:
+                needs_fb = True
+                break
+        if not needs_fb:
+            return [(text, primary_ttf)]
+
+        fb_chain = self._get_fallback_ttfs()
+        runs: List[Tuple[str, str]] = []
+        cur_ttf = primary_ttf
+        buf: List[str] = []
+        for ch in text:
+            cp = ord(ch)
+            if cp < 128 or cp in primary_cmap:
+                want = primary_ttf
+            else:
+                want = primary_ttf
+                for fb_ttf in fb_chain:
+                    if cp in self._get_ttf_cmap(fb_ttf):
+                        want = fb_ttf
+                        break
+            if want != cur_ttf and buf:
+                runs.append(("".join(buf), cur_ttf))
+                buf = [ch]
+                cur_ttf = want
+            else:
+                if not buf:
+                    cur_ttf = want
+                buf.append(ch)
+        if buf:
+            runs.append(("".join(buf), cur_ttf))
+        return runs
+
+    def get_ft_font(self, wow_font_path: str, height: float, pixel_scale: float = 1.0) -> Tuple[ImageFont.FreeTypeFont, str, int]:
+        ttf = self.assets.resolve_font_file(wow_font_path)
+        px = max(6, int(round((height or 12.0) * pixel_scale)))
+        return self._get_ft_by_path(ttf, px), ttf, px
 
     def font_metrics(self, wow_font_path: str, height: float) -> Tuple[float, float, float]:
-        """Return (ascent, descent, line_height) in pixels for the given WoW font + height."""
-        ft, ttf, px = self.get_ft_font(wow_font_path, height)
-        key = (ttf, px)
-        cached = self._metrics_cache.get(key)
-        if cached is not None:
-            return cached
-        ascent, descent = ft.getmetrics()
-        # WoW line height is close to ascent + descent (with small floor of px)
-        line_h = float(max(px, ascent + descent))
-        res = (float(ascent), float(descent), line_h)
-        self._metrics_cache[key] = res
-        return res
+        """Return exact WoW (ascent, descent, line_height) in caller units for the given font + height."""
+        line_h = float(height or 12.0)
+        ascent = line_h * WOW_BASELINE_FRAC
+        descent = line_h - ascent
+        return (ascent, descent, line_h)
 
-    def measure_plain(self, text: str, wow_font_path: str, height: float) -> float:
+    def cap_height(self, wow_font_path: str, height: float, pixel_scale: float = 1.0) -> float:
+        """Return uppercase cap height (distance from baseline to top of 'H') in caller units."""
+        ft, ttf, px = self.get_ft_font(wow_font_path, height, pixel_scale=pixel_scale)
+        key = (ttf, px)
+        raw = self._cap_cache.get(key)
+        if raw is None:
+            try:
+                bbox = ft.getbbox("H", anchor="ls")
+                raw = float(max(1, -bbox[1])) if bbox else float(px) * 0.69
+            except Exception:
+                raw = float(px) * 0.69
+            self._cap_cache[key] = raw
+        return raw / pixel_scale
+
+    def measure_plain(self, text: str, wow_font_path: str, height: float, pixel_scale: float = 1.0) -> float:
         if not text:
             return 0.0
-        ft, ttf, px = self.get_ft_font(wow_font_path, height)
+        ft, ttf, px = self.get_ft_font(wow_font_path, height, pixel_scale=pixel_scale)
         key = (ttf, px, text)
-        w = self._measure_cache.get(key)
-        if w is not None:
-            return w
-        try:
-            w = float(ft.getlength(text))
-        except Exception:
-            bbox = ft.getbbox(text)
-            w = float(bbox[2] - bbox[0]) if bbox else 0.0
-        if len(self._measure_cache) > 16384:
-            self._measure_cache.clear()
-        self._measure_cache[key] = w
-        return w
+        raw_w = self._measure_cache.get(key)
+        if raw_w is None:
+            runs = self._split_fallback_runs(text, ttf)
+            total = 0.0
+            for sub, sub_ttf in runs:
+                sub_ft = ft if sub_ttf == ttf else self._get_ft_by_path(sub_ttf, px)
+                try:
+                    total += float(sub_ft.getlength(sub))
+                except Exception:
+                    bbox = sub_ft.getbbox(sub)
+                    total += float(bbox[2] - bbox[0]) if bbox else 0.0
+            raw_w = total
+            if len(self._measure_cache) > 16384:
+                self._measure_cache.clear()
+            self._measure_cache[key] = raw_w
+        return raw_w / pixel_scale
 
     def parse_markup(
         self,
         text: str,
         default_color: RGBA = (1.0, 1.0, 1.0, 1.0),
         font_height: float = 12.0,
+        markup_scale: float = 1.0,
     ) -> List[TextRun]:
         """Parse WoW inline escapes into flat styled runs."""
         if not text:
@@ -221,12 +425,16 @@ class FontEngine:
                     tex_path = parts[0] if parts else ""
                     h = _safe_float(parts[1], 0.0) if len(parts) > 1 else 0.0
                     w = _safe_float(parts[2], 0.0) if len(parts) > 2 else 0.0
-                    xoff = _safe_float(parts[3], 0.0) if len(parts) > 3 else 0.0
-                    yoff = _safe_float(parts[4], 0.0) if len(parts) > 4 else 0.0
+                    xoff = (_safe_float(parts[3], 0.0) if len(parts) > 3 else 0.0) * markup_scale
+                    yoff = (_safe_float(parts[4], 0.0) if len(parts) > 4 else 0.0) * markup_scale
                     if h <= 0:
                         h = font_height
+                    else:
+                        h *= markup_scale
                     if w <= 0:
                         w = h
+                    else:
+                        w *= markup_scale
                     uv = None
                     if len(parts) >= 11:
                         tw = _safe_float(parts[5], 0.0)
@@ -264,16 +472,17 @@ class FontEngine:
                     atlas_name = parts[0] if parts else ""
                     h = _safe_float(parts[1], 0.0) if len(parts) > 1 else 0.0
                     w = _safe_float(parts[2], 0.0) if len(parts) > 2 else 0.0
-                    xoff = _safe_float(parts[3], 0.0) if len(parts) > 3 else 0.0
-                    yoff = _safe_float(parts[4], 0.0) if len(parts) > 4 else 0.0
+                    xoff = (_safe_float(parts[3], 0.0) if len(parts) > 3 else 0.0) * markup_scale
+                    yoff = (_safe_float(parts[4], 0.0) if len(parts) > 4 else 0.0) * markup_scale
                     info = self.assets.get_atlas_info(atlas_name)
                     if h <= 0 and w <= 0:
                         if info:
-                            h = float(info.override_height or info.height or font_height)
-                            w = float(info.override_width or info.width or h)
+                            h = float(info.override_height or info.height or 0.0) * markup_scale or font_height
+                            w = float(info.override_width or info.width or 0.0) * markup_scale or h
                         else:
                             h = w = font_height
                     elif h <= 0:
+                        w *= markup_scale
                         if info and (info.override_width or info.width):
                             aw = float(info.override_width or info.width)
                             ah = float(info.override_height or info.height or aw)
@@ -281,12 +490,16 @@ class FontEngine:
                         else:
                             h = w
                     elif w <= 0:
+                        h *= markup_scale
                         if info and (info.override_height or info.height):
                             aw = float(info.override_width or info.width or 1)
                             ah = float(info.override_height or info.height)
                             w = h * (aw / ah)
                         else:
                             w = h
+                    else:
+                        h *= markup_scale
+                        w *= markup_scale
                     runs.append(TextRun(
                         kind="atlas", asset=atlas_name, width=w, height=h,
                         xoff=xoff, yoff=yoff, color=color_stack[-1], link=link_stack[-1],
@@ -318,7 +531,14 @@ class FontEngine:
         flush_buf()
         return runs
 
-    def _tokenize_run(self, run: TextRun, font_path: str, height: float, non_space_wrap: bool) -> List[MeasuredPiece]:
+    def _tokenize_run(
+        self,
+        run: TextRun,
+        font_path: str,
+        height: float,
+        non_space_wrap: bool,
+        pixel_scale: float = 1.0,
+    ) -> List[MeasuredPiece]:
         if run.kind in ("texture", "atlas"):
             # WoW inline textures advance by width + xoff
             return [MeasuredPiece(
@@ -338,16 +558,23 @@ class FontEngine:
         tokens = re.findall(r"\s+|\S+", run.text)
         out: List[MeasuredPiece] = []
         for tok in tokens:
-            w = self.measure_plain(tok, font_path, height)
+            w = self.measure_plain(tok, font_path, height, pixel_scale=pixel_scale)
             out.append(MeasuredPiece(
                 kind="text", text=tok, color=run.color, width=w, height=height, link=run.link,
             ))
         return out
 
-    def _truncate_line(self, line: LayoutLine, max_width: float, font_path: str, height: float) -> LayoutLine:
+    def _truncate_line(
+        self,
+        line: LayoutLine,
+        max_width: float,
+        font_path: str,
+        height: float,
+        pixel_scale: float = 1.0,
+    ) -> LayoutLine:
         if line.width <= max_width or max_width <= 0:
             return line
-        ell_w = self.measure_plain("...", font_path, height)
+        ell_w = self.measure_plain("...", font_path, height, pixel_scale=pixel_scale)
         budget = max(0.0, max_width - ell_w)
         kept: List[MeasuredPiece] = []
         used = 0.0
@@ -365,14 +592,14 @@ class FontEngine:
                         lo, hi = 0, len(p.text)
                         while lo < hi:
                             mid = (lo + hi + 1) // 2
-                            if self.measure_plain(p.text[:mid], font_path, height) <= rem:
+                            if self.measure_plain(p.text[:mid], font_path, height, pixel_scale=pixel_scale) <= rem:
                                 lo = mid
                             else:
                                 hi = mid - 1
                         if lo > 0:
                             sub = p.text[:lo].rstrip()
                             if sub:
-                                sw = self.measure_plain(sub, font_path, height)
+                                sw = self.measure_plain(sub, font_path, height, pixel_scale=pixel_scale)
                                 kept.append(MeasuredPiece(kind="text", text=sub, color=p.color, width=sw, height=height, link=p.link))
                                 used += sw
                 break
@@ -397,6 +624,8 @@ class FontEngine:
         non_space_wrap: bool = False,
         indented_word_wrap: bool = False,
         line_spacing: float = 0.0,
+        pixel_scale: float = 1.0,
+        markup_scale: float = 1.0,
     ) -> TextLayout:
         ascent, descent, line_h = self.font_metrics(font_path, height)
         if not text:
@@ -410,12 +639,13 @@ class FontEngine:
             text, font_path, round(height, 2),
             round(default_color[0], 3), round(default_color[1], 3), round(default_color[2], 3), round(default_color[3], 3),
             round(max_width, 1), word_wrap, max_lines, non_space_wrap, indented_word_wrap, round(line_spacing, 2),
+            round(pixel_scale, 3), round(markup_scale, 3),
         )
         cached = self._layout_cache.get(ckey)
         if cached is not None:
             return cached
 
-        runs = self.parse_markup(text, default_color=default_color, font_height=height)
+        runs = self.parse_markup(text, default_color=default_color, font_height=height, markup_scale=markup_scale)
         if not runs:
             return TextLayout(
                 lines=[], unbounded_width=0.0, wrapped_width=0.0,
@@ -439,17 +669,17 @@ class FontEngine:
             pw = 0.0
             for r in para:
                 if r.kind == "text":
-                    pw += self.measure_plain(r.text, font_path, height)
+                    pw += self.measure_plain(r.text, font_path, height, pixel_scale=pixel_scale)
                 else:
                     pw += max(0.0, r.width + r.xoff)
-                toks.extend(self._tokenize_run(r, font_path, height, non_space_wrap))
+                toks.extend(self._tokenize_run(r, font_path, height, non_space_wrap, pixel_scale=pixel_scale))
             if pw > unbounded_w:
                 unbounded_w = pw
             para_tokens.append(toks)
 
         # 2. Wrap lines if max_width > 0 and word_wrap is True
         lines: List[LayoutLine] = []
-        indent_w = self.measure_plain("  ", font_path, height) if indented_word_wrap else 0.0
+        indent_w = self.measure_plain("  ", font_path, height, pixel_scale=pixel_scale) if indented_word_wrap else 0.0
         truncated = False
 
         for toks in para_tokens:
@@ -462,7 +692,7 @@ class FontEngine:
                 max_h = max([line_h] + [t.height for t in toks])
                 line = LayoutLine(pieces=toks, width=total_w, height=max_h)
                 if max_width > 0 and total_w > max_width:
-                    line = self._truncate_line(line, max_width, font_path, height)
+                    line = self._truncate_line(line, max_width, font_path, height, pixel_scale=pixel_scale)
                     truncated = True
                 lines.append(line)
                 continue
@@ -472,11 +702,12 @@ class FontEngine:
             cur_h = line_h
             is_cont = False
 
+            wrap_tol = 0.5 * max(1.0, markup_scale)
             for tok in toks:
                 is_ws = tok.kind == "text" and tok.text.strip() == ""
                 if not cur_pieces and is_ws and is_cont:
                     continue
-                if cur_pieces and cur_w + tok.width > max_width + 0.25:
+                if cur_pieces and cur_w + tok.width > max_width + wrap_tol:
                     if is_ws:
                         # Drop trailing space on wrap
                         continue
@@ -488,19 +719,19 @@ class FontEngine:
                     if indent_w > 0:
                         cur_pieces.append(MeasuredPiece(kind="text", text="  ", color=tok.color, width=indent_w, height=height))
 
-                # Handle a single token wider than max_width
-                if tok.kind == "text" and tok.width > max_width + 0.25 and not cur_pieces:
+                # Handle a single token wider than max_width: only break mid-word when non_space_wrap is enabled!
+                if non_space_wrap and tok.kind == "text" and tok.width > max_width + wrap_tol and not cur_pieces:
                     rem = tok.text
                     while rem:
                         lo, hi = 1, len(rem)
                         while lo < hi:
                             mid = (lo + hi + 1) // 2
-                            if self.measure_plain(rem[:mid], font_path, height) <= max_width:
+                            if self.measure_plain(rem[:mid], font_path, height, pixel_scale=pixel_scale) <= max_width:
                                 lo = mid
                             else:
                                 hi = mid - 1
                         part = rem[:lo]
-                        pw = self.measure_plain(part, font_path, height)
+                        pw = self.measure_plain(part, font_path, height, pixel_scale=pixel_scale)
                         rem = rem[lo:]
                         if rem:
                             lines.append(LayoutLine(
@@ -533,13 +764,13 @@ class FontEngine:
             if max_width > 0:
                 last = lines[-1]
                 # Ensure ellipsis appears even if line fit max_width
-                ell_w = self.measure_plain("...", font_path, height)
+                ell_w = self.measure_plain("...", font_path, height, pixel_scale=pixel_scale)
                 if last.width + ell_w <= max_width:
                     lc = last.pieces[-1].color if last.pieces else default_color
                     last.pieces.append(MeasuredPiece(kind="text", text="...", color=lc, width=ell_w, height=height))
                     last.width += ell_w
                 else:
-                    lines[-1] = self._truncate_line(last, max_width, font_path, height)
+                    lines[-1] = self._truncate_line(last, max_width, font_path, height, pixel_scale=pixel_scale)
 
         wrapped_w = max((ln.width for ln in lines), default=0.0)
         string_w = min(unbounded_w, max_width) if max_width > 0 else unbounded_w
@@ -578,6 +809,7 @@ class FontEngine:
         shadow_offset: Tuple[float, float] = (0.0, 0.0),
         shadow_color: RGBA = (0.0, 0.0, 0.0, 0.0),
         clip_rect: Optional[Tuple[int, int, int, int]] = None,
+        stroke_scale: float = 1.0,
     ) -> None:
         """Render a measured TextLayout onto an RGBA Pillow canvas (top-down pixel coords)."""
         if not layout.lines or alpha <= 0.001:
@@ -608,25 +840,41 @@ class FontEngine:
         else:
             cur_y = by0 + (bh - layout.string_height) * 0.5
 
-        ft, _, _ = self.get_ft_font(font_path, height)
+        ft, primary_ttf, px = self.get_ft_font(font_path, height)
+        cap_h = self.cap_height(font_path, height)
         flags_u = (flags or "").upper()
-        stroke_w = 2 if "THICKOUTLINE" in flags_u else (1 if "OUTLINE" in flags_u else 0)
-        sx, sy = shadow_offset
-        # WoW shadow y is positive-up, so negate for top-down screen coords
-        has_shadow = (sx != 0 or sy != 0) and shadow_color[3] > 0.01
-        sh_dx, sh_dy = sx, -sy
+        if "THICKOUTLINE" in flags_u:
+            stroke_w = max(2, int(round(2.0 * stroke_scale)))
+        elif "OUTLINE" in flags_u:
+            stroke_w = max(1, int(round(1.0 * stroke_scale)))
+        else:
+            stroke_w = 0
+        is_mono = "MONOCHROME" in flags_u
 
-        # Create a tight scratch overlay clipped to the intersection of text area + clip rect
-        pad = 4 + stroke_w + int(max(abs(sh_dx), abs(sh_dy)))
-        ox0 = max(cx0, int(bx0) - pad)
-        oy0 = max(cy0, int(min(by0, cur_y)) - pad)
-        ox1 = min(cx1, int(max(bx1, bx0 + layout.wrapped_width)) + pad)
-        oy1 = min(cy1, int(max(by1, cur_y + layout.string_height)) + pad)
+        sx, sy = shadow_offset
+        # WoW shadow y is positive-up, so negate for top-down screen coords; snap to integer pixels for crisp drop shadows
+        has_shadow = (abs(sx) > 1e-4 or abs(sy) > 1e-4) and shadow_color[3] > 0.01
+        sh_dx = float(round(sx))
+        sh_dy = float(round(-sy))
+        if has_shadow and sh_dx == 0.0 and abs(sx) >= 0.4:
+            sh_dx = 1.0 if sx > 0 else -1.0
+        if has_shadow and sh_dy == 0.0 and abs(sy) >= 0.4:
+            sh_dy = -1.0 if sy > 0 else 1.0
+
+        # Create a tight scratch overlay clipped to the intersection of text area + clip rect.
+        # Vertical padding ensures ascenders/descenders/outlines/shadows never clip even at exact 1.0*H boxes.
+        pad_x = 4 + stroke_w + int(math.ceil(abs(sh_dx)))
+        pad_y = max(6, int(math.ceil(layout.line_height * 0.35))) + stroke_w + int(math.ceil(abs(sh_dy)))
+        ox0 = max(cx0, int(math.floor(bx0)) - pad_x)
+        oy0 = max(cy0, int(math.floor(min(by0, cur_y))) - pad_y)
+        ox1 = min(cx1, int(math.ceil(max(bx1, bx0 + layout.wrapped_width))) + pad_x)
+        oy1 = min(cy1, int(math.ceil(max(by1, cur_y + layout.string_height))) + pad_y)
         if ox1 <= ox0 or oy1 <= oy0:
             return
 
         overlay = Image.new("RGBA", (ox1 - ox0, oy1 - oy0), (0, 0, 0, 0))
         draw = ImageDraw.Draw(overlay)
+        draw.fontmode = "1" if is_mono else "L"
         jh = (justify_h or "LEFT").upper()
 
         for ln in layout.lines:
@@ -637,32 +885,47 @@ class FontEngine:
             else:
                 cur_x = bx0
 
+            # Exact WoW baseline within the line box (0.71 * line_height below text box top)
+            text_top = cur_y + (ln.height - layout.line_height) * 0.5
+            baseline_y = text_top + layout.ascent
+
             for p in ln.pieces:
                 if p.kind == "text":
                     if p.text:
                         lx = cur_x - ox0
-                        ly = cur_y - oy0
+                        ly = baseline_y - oy0
                         r, g, b, pa = p.color
                         fa = max(0, min(255, int(round(pa * alpha * 255))))
                         fill = (int(round(r * 255)), int(round(g * 255)), int(round(b * 255)), fa)
+                        sfill = None
                         if has_shadow:
                             sr, sg, sb, sa = shadow_color
                             sfill = (
                                 int(round(sr * 255)), int(round(sg * 255)), int(round(sb * 255)),
                                 max(0, min(255, int(round(sa * pa * alpha * 255)))),
                             )
-                            draw.text((lx + sh_dx, ly + sh_dy), p.text, font=ft, fill=sfill)
-                        if stroke_w > 0:
-                            sfill = (0, 0, 0, fa)
-                            draw.text(
-                                (lx, ly), p.text, font=ft, fill=fill,
-                                stroke_width=stroke_w, stroke_fill=sfill,
-                            )
-                        else:
-                            draw.text((lx, ly), p.text, font=ft, fill=fill)
+                        runs = self._split_fallback_runs(p.text, primary_ttf)
+                        run_x = lx
+                        for sub, sub_ttf in runs:
+                            sub_ft = ft if sub_ttf == primary_ttf else self._get_ft_by_path(sub_ttf, px)
+                            if sfill is not None:
+                                draw.text((run_x + sh_dx, ly + sh_dy), sub, font=sub_ft, fill=sfill, anchor="ls")
+                            if stroke_w > 0:
+                                draw.text(
+                                    (run_x, ly), sub, font=sub_ft, fill=fill,
+                                    stroke_width=stroke_w, stroke_fill=(0, 0, 0, fa), anchor="ls",
+                                )
+                            else:
+                                draw.text((run_x, ly), sub, font=sub_ft, fill=fill, anchor="ls")
+                            if len(runs) > 1:
+                                try:
+                                    run_x += float(sub_ft.getlength(sub))
+                                except Exception:
+                                    bb = sub_ft.getbbox(sub)
+                                    run_x += float(bb[2] - bb[0]) if bb else 0.0
                     cur_x += p.width
                 else:
-                    # Inline texture or atlas
+                    # Inline texture or atlas aligned to WoW's cap-to-baseline icon box
                     iw = max(1, int(round(p.width - p.xoff)))
                     ih = max(1, int(round(p.height)))
                     if p.kind == "atlas":
@@ -679,8 +942,9 @@ class FontEngine:
                         if p.tint is not None or alpha < 0.999:
                             img = _tint_image(img, p.tint, alpha)
                         ix = int(round(cur_x + p.xoff - ox0))
-                        # Vertically center inline icon against line height (WoW yoff is positive-up)
-                        iy = int(round(cur_y + (ln.height - ih) * 0.5 - p.yoff - oy0))
+                        icon_box_top = baseline_y - cap_h
+                        icon_box_h = cap_h + WOW_INLINE_DESC_FRAC * layout.line_height
+                        iy = int(round(icon_box_top + (icon_box_h - ih) * 0.5 - p.yoff - oy0))
                         overlay.alpha_composite(img, (ix, iy))
                     cur_x += p.width
 
