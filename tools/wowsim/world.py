@@ -137,6 +137,7 @@ function UnitClass(u) return W.unit_class(u) end
 function UnitRace(u) return W.unit_race(u) end
 function UnitLevel(u) return W.unit_level(u) end
 function UnitFactionGroup(u) return W.unit_faction(u) end
+function UnitExists(u) return W.unit_exists(u) end
 function UnitHealth(u) return W.unit_health(u) end
 function UnitHealthMax(u) return W.unit_health_max(u) end
 function UnitPower(u) return W.unit_power(u) end
@@ -177,16 +178,68 @@ C_Item.GetItemCount = GetItemCount
 C_Item.GetItemIconByID = GetItemIcon
 C_Item.GetItemNameByID = function(id) local n = W.get_item_info(id) return n end
 C_Item.GetItemQualityByID = function(id) local _, _, q = W.get_item_info(id) return q end
+C_Item.GetItemQualityColor = function(q)
+	local c = ITEM_QUALITY_COLORS[tonumber(q) or 1] or ITEM_QUALITY_COLORS[1]
+	return c.r, c.g, c.b, c.hex
+end
+C_Item.GetDetailedItemLevelInfo = function(item)
+	local _, _, _, ilvl = W.get_item_info(item)
+	return ilvl
+end
+C_Item.GetItemMaxStackSizeByID = function(id) return W.get_item_max_stack(id) end
 C_Item.IsItemDataCachedByID = function(id) return W.is_item_cached(id) end
 C_Item.DoesItemExistByID = function(id) return W.does_item_exist(id) end
+C_Item.DoesItemExist = function(loc) return W.does_item_exist_loc(loc) end
+C_Item.GetItemGUID = function(loc) return W.get_item_guid(loc) end
+C_Item.IsLocked = function(loc) return W.is_item_locked(loc) end
+C_Item.IsBound = function(loc) return false end
 C_Item.RequestLoadItemDataByID = function(id) W.request_item_data(id) end
+
+-- Real Blizzard ItemMixin (CreateFromItemID / CreateFromBagAndSlot with async ContinueOnItemLoad)
+do
+	local waiters = {}
+	local wf = CreateFrame("Frame")
+	wf:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+	wf:SetScript("OnEvent", function(_, _, itemID, ok)
+		local list = waiters[itemID]
+		if not list then return end
+		waiters[itemID] = nil
+		if ok then
+			for _, fn in ipairs(list) do pcall(fn) end
+		end
+	end)
+	local function makeItemObj(id)
+		return {
+			itemID = id,
+			GetItemID = function(s) return s.itemID end,
+			IsItemDataCached = function(s) return s.itemID ~= nil and C_Item.IsItemDataCachedByID(s.itemID) end,
+			ContinueOnItemLoad = function(s, fn)
+				if type(fn) ~= "function" then return end
+				if s.itemID and C_Item.IsItemDataCachedByID(s.itemID) then
+					fn()
+				elseif s.itemID then
+					waiters[s.itemID] = waiters[s.itemID] or {}
+					waiters[s.itemID][#waiters[s.itemID] + 1] = fn
+					C_Item.RequestLoadItemDataByID(s.itemID)
+				end
+			end,
+		}
+	end
+	Item = {
+		CreateFromItemID = function(_, id) return makeItemObj(tonumber(id)) end,
+		CreateFromBagAndSlot = function(_, bag, slot) return makeItemObj(C_Container.GetContainerItemID(bag, slot)) end,
+	}
+end
 
 -- Containers & Inventory
 C_Container.GetContainerNumSlots = function(b) return W.bag_num_slots(b) end
 C_Container.GetContainerNumFreeSlots = function(b) return W.bag_num_free_slots(b), 0 end
+C_Container.CalculateTotalNumberOfFreeBagSlots = function() return W.bag_total_free_slots() end
 C_Container.GetContainerItemID = function(b, s) return W.bag_item_id(b, s) end
 C_Container.GetContainerItemLink = function(b, s) return W.bag_item_link(b, s) end
 C_Container.GetContainerItemInfo = function(b, s) return W.bag_item_info(b, s) end
+C_Container.GetContainerItemQuestInfo = function(b, s) return { isQuestItem = false, questID = nil, isActive = false } end
+C_Container.GetContainerItemEquipmentSetInfo = function(b, s) return false end
 C_Container.UseContainerItem = function(b, s) return W.use_bag_item(b, s) end
 C_Container.PickupContainerItem = function(b, s) return W.pickup_bag_item(b, s) end
 function GetInventoryItemID(u, slot) return W.get_equipped_id(u, slot) end
@@ -239,12 +292,41 @@ end
 function CancelAuction(idx) return W.ah_cancel_auction(idx) end
 function GetOwnerAuctionItems() return W.ah_query_owner() end
 
--- C_AuctionHouse replicate mirror
+-- C_AuctionHouse backed by authoritative WorldState
 C_AuctionHouse.GetNumReplicateItems = function() return W.ah_num_replicate() end
 C_AuctionHouse.GetReplicateItemInfo = function(idx) return W.ah_replicate_info(idx) end
 C_AuctionHouse.GetReplicateItemLink = function(idx) return W.ah_replicate_link(idx) end
 C_AuctionHouse.GetReplicateItemTimeLeft = function(idx) return W.ah_replicate_time_left(idx) end
 C_AuctionHouse.ReplicateItems = function() return W.ah_replicate() end
+C_AuctionHouse.IsSellItemValid = function(loc) return W.ah_is_sell_valid(loc) end
+C_AuctionHouse.SupportsCopperValues = function() return true end
+C_AuctionHouse.GetItemCommodityStatus = function() return Enum.ItemCommodityStatus.Item end
+C_AuctionHouse.GetItemKeyFromItem = function(loc) return W.ah_item_key_from_loc(loc) end
+C_AuctionHouse.GetAvailablePostCount = function(loc) return W.ah_available_post_count(loc) end
+C_AuctionHouse.GetItemKeyInfo = function(key) return W.ah_item_key_info(key) end
+C_AuctionHouse.GetPostItemDeposit = function() return 350 end
+C_AuctionHouse.CalculateItemDeposit = function() return 350 end
+C_AuctionHouse.CalculateCommodityDeposit = function() return 350 end
+C_AuctionHouse.HasFullItemSearchResults = function() return true end
+C_AuctionHouse.HasFullOwnedAuctionResults = function() return true end
+C_AuctionHouse.HasFullBidResults = function() return true end
+C_AuctionHouse.HasSearchResults = function() return false end
+C_AuctionHouse.RequestMoreItemSearchResults = function() end
+C_AuctionHouse.SendBrowseQuery = function(q) return W.ah_send_browse(q) end
+C_AuctionHouse.GetBrowseResults = function() return W.ah_browse_results() end
+C_AuctionHouse.SendSearchQuery = function(key) return W.ah_send_search(key) end
+C_AuctionHouse.RefreshItemSearchResults = function(key) return W.ah_send_search(key) end
+C_AuctionHouse.GetNumItemSearchResults = function(key) return W.ah_num_search_results(key) end
+C_AuctionHouse.GetItemSearchResultsQuantity = function(key) return W.ah_search_results_qty(key) end
+C_AuctionHouse.GetItemSearchResultInfo = function(key, idx) return W.ah_search_result_info(key, idx) end
+C_AuctionHouse.GetOwnedAuctions = function() return W.ah_owned_auctions() end
+C_AuctionHouse.GetNumOwnedAuctions = function() return W.ah_num_owned() end
+C_AuctionHouse.GetOwnedAuctionInfo = function(idx) return W.ah_owned_info(idx) end
+C_AuctionHouse.QueryOwnedAuctions = function() return W.ah_query_owned_modern() end
+C_AuctionHouse.GetBids = function() return W.ah_bids() end
+C_AuctionHouse.GetNumBids = function() return W.ah_num_bids() end
+C_AuctionHouse.GetBidInfo = function(idx) return W.ah_bid_info(idx) end
+C_AuctionHouse.QueryBids = function() return W.ah_query_bids_modern() end
 
 -- Mailbox
 function GetInboxNumItems() return W.mail_num_items() end
@@ -351,6 +433,9 @@ class WorldState:
         self.ah_next_id: int = 1000
         self.ah_sell_cursor: Optional[Tuple[int, int]] = None  # (bag, slot) on cursor
         self.ah_sell_slot: Optional[Tuple[int, int]] = None    # (bag, slot) placed in sell box
+        self.ah_search_defer: bool = False
+        self.pending_ah_searches: List[Dict[str, Any]] = []
+        self._last_browse_query: str = ""
 
         self.mail_open: bool = False
         self.inbox: List[MailEntry] = []
@@ -456,6 +541,7 @@ class WorldState:
             if bs is None:
                 return None
             idef = self.items.get(bs.item_id)
+            cached = bool(idef and idef.cached)
             return self._lua_table({
                 "iconFileID": idef.icon if idef else 134400,
                 "stackCount": bs.count,
@@ -463,6 +549,7 @@ class WorldState:
                 "quality": idef.quality if idef else 1,
                 "isReadable": False,
                 "hasLoot": False,
+                "itemName": idef.name if cached else None,
                 "hyperlink": idef.link() if idef else f"|Hitem:{bs.item_id}|h[Item {bs.item_id}]|h",
                 "isFiltered": False,
                 "hasNoValue": (idef.vendor_price == 0) if idef else False,
@@ -610,6 +697,228 @@ class WorldState:
             )
             self._fire("AUCTION_OWNED_LIST_UPDATE")
 
+        def _loc_bag_slot(loc: Any) -> Optional[Tuple[int, int]]:
+            if loc is None:
+                return None
+            try:
+                b = loc["bagID"]
+                s = loc["slotIndex"]
+                if b is not None and s is not None:
+                    return (int(b), int(s))
+            except Exception:
+                return None
+            return None
+
+        def ah_is_sell_valid(loc: Any) -> bool:
+            bs_pair = _loc_bag_slot(loc)
+            if bs_pair is None:
+                return False
+            return bs_pair[1] in self.bags.get(bs_pair[0], {})
+
+        def ah_item_key_from_loc(loc: Any) -> Any:
+            bs_pair = _loc_bag_slot(loc)
+            if bs_pair is None:
+                return None
+            bs = self.bags.get(bs_pair[0], {}).get(bs_pair[1])
+            if bs is None:
+                return None
+            return self._lua_table({"itemID": bs.item_id, "itemLevel": 0, "itemSuffix": 0})
+
+        def ah_available_post_count(loc: Any) -> int:
+            bs_pair = _loc_bag_slot(loc)
+            if bs_pair is None:
+                return 0
+            bs = self.bags.get(bs_pair[0], {}).get(bs_pair[1])
+            return bs.count if bs is not None else 0
+
+        def get_item_guid(loc: Any) -> Optional[str]:
+            bs_pair = _loc_bag_slot(loc)
+            if bs_pair is None:
+                return None
+            bs = self.bags.get(bs_pair[0], {}).get(bs_pair[1])
+            if bs is None:
+                return None
+            return f"Item-5827-0-{bs_pair[0]}-{bs_pair[1]}-{bs.item_id}"
+
+        def is_item_locked(loc: Any) -> bool:
+            bs_pair = _loc_bag_slot(loc)
+            if bs_pair is None:
+                return False
+            bs = self.bags.get(bs_pair[0], {}).get(bs_pair[1])
+            return bool(bs.locked) if bs is not None else False
+
+        def ah_item_key_info(key: Any) -> Any:
+            if key is None:
+                return None
+            iid = key["itemID"]
+            if iid is None:
+                return None
+            idef = self.items.get(int(iid))
+            if idef is None or not idef.cached:
+                return None
+            return self._lua_table({
+                "itemName": idef.name,
+                "quality": idef.quality,
+                "iconFileID": idef.icon,
+                "isCommodity": False,
+                "isEquipment": False,
+            })
+
+        def _key_item_id(key: Any) -> Optional[int]:
+            if key is None:
+                return None
+            try:
+                iid = key["itemID"]
+                return int(iid) if iid is not None else None
+            except Exception:
+                return None
+
+        def _search_matches(key: Any) -> List[AuctionListing]:
+            iid = _key_item_id(key)
+            if iid is None:
+                return []
+            return [a for a in self.ah_listings if a.item_id == iid]
+
+        def _schedule_lua(fn: Any) -> None:
+            if self._sim is not None and self._sim.lua is not None:
+                c_timer = self._sim.lua.globals().C_Timer
+                if c_timer is not None and c_timer.After is not None:
+                    c_timer.After(0, fn)
+                    return
+            fn()
+
+        def ah_send_browse(q: Any) -> None:
+            if not self.ah_open:
+                return
+            words = ""
+            if q is not None:
+                try:
+                    words = str(q["searchString"] or "").strip().lower()
+                except Exception:
+                    words = ""
+            self._last_browse_query = words
+
+            def _reply() -> None:
+                if not self.ah_open:
+                    return
+                self._fire("AUCTION_HOUSE_THROTTLED_MESSAGE_SENT")
+                self._fire("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+                self._fire("AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED")
+                self._fire("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
+            _schedule_lua(_reply)
+
+        def ah_browse_results() -> Any:
+            by_id: Dict[int, Dict[str, Any]] = {}
+            q = self._last_browse_query
+            for a in self.ah_listings:
+                idef = self.items.get(a.item_id)
+                if q and idef and q not in idef.name.lower():
+                    continue
+                each = max(1, int(a.buyout // max(1, a.count))) if a.buyout > 0 else 0
+                cur = by_id.get(a.item_id)
+                if cur is None:
+                    by_id[a.item_id] = {
+                        "itemKey": {"itemID": a.item_id, "itemLevel": 0, "itemSuffix": 0},
+                        "totalQuantity": a.count,
+                        "minPrice": each,
+                    }
+                else:
+                    cur["totalQuantity"] += a.count
+                    if each > 0 and (cur["minPrice"] == 0 or each < cur["minPrice"]):
+                        cur["minPrice"] = each
+            return self._lua_table(list(by_id.values()))
+
+        def ah_send_search(key: Any) -> None:
+            iid = _key_item_id(key)
+            if iid is None or not self.ah_open:
+                return
+            kdict = {"itemID": iid, "itemLevel": 0, "itemSuffix": 0}
+            if self.ah_search_defer:
+                self.pending_ah_searches.append(kdict)
+                self._fire("AUCTION_HOUSE_THROTTLED_MESSAGE_SENT")
+                return
+            def _reply() -> None:
+                if not self.ah_open:
+                    return
+                ktbl = self._lua_table(kdict)
+                self._fire("AUCTION_HOUSE_THROTTLED_MESSAGE_SENT")
+                self._fire("ITEM_SEARCH_RESULTS_UPDATED", ktbl)
+                self._fire("AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED")
+                self._fire("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
+            _schedule_lua(_reply)
+
+        def ah_search_result_info(key: Any, idx: int) -> Any:
+            rows = _search_matches(key)
+            i = int(idx) - 1
+            if not (0 <= i < len(rows)):
+                return None
+            a = rows[i]
+            each_buy = max(1, int(a.buyout // max(1, a.count))) if a.buyout > 0 else 0
+            each_bid = max(1, int(a.min_bid // max(1, a.count))) if a.min_bid > 0 else 0
+            return self._lua_table({
+                "auctionID": a.auction_id,
+                "itemKey": {"itemID": a.item_id, "itemLevel": 0, "itemSuffix": 0},
+                "quantity": a.count,
+                "buyoutAmount": each_buy,
+                "minBid": each_bid,
+                "timeLeft": a.time_left,
+                "containsOwnerItem": a.is_owner,
+                "owners": [a.seller],
+            })
+
+        def _owned_rows() -> List[Dict[str, Any]]:
+            out: List[Dict[str, Any]] = []
+            for a in self.ah_listings:
+                if a.is_owner:
+                    out.append({
+                        "auctionID": a.auction_id,
+                        "itemKey": {"itemID": a.item_id, "itemLevel": 0, "itemSuffix": 0},
+                        "quantity": a.count,
+                        "buyoutAmount": a.buyout,
+                        "bidAmount": a.bid_amount,
+                        "status": 0,
+                        "timeLeftSeconds": 28800,
+                    })
+            return out
+
+        def _bid_rows() -> List[Dict[str, Any]]:
+            out: List[Dict[str, Any]] = []
+            for a in self.ah_listings:
+                if a.bid_amount > 0 and not a.is_owner:
+                    out.append({
+                        "auctionID": a.auction_id,
+                        "itemKey": {"itemID": a.item_id, "itemLevel": 0, "itemSuffix": 0},
+                        "quantity": a.count,
+                        "bidAmount": a.bid_amount,
+                        "buyoutAmount": a.buyout,
+                        "timeLeftSeconds": 7200,
+                    })
+            return out
+
+        def ah_query_owned_modern() -> None:
+            if not self.ah_open:
+                return
+            def _reply() -> None:
+                if not self.ah_open:
+                    return
+                self._fire("AUCTION_HOUSE_THROTTLED_MESSAGE_SENT")
+                self._fire("OWNED_AUCTIONS_UPDATED")
+                self._fire("AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED")
+                self._fire("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
+            _schedule_lua(_reply)
+
+        def ah_query_bids_modern() -> None:
+            if not self.ah_open:
+                return
+            def _reply() -> None:
+                if not self.ah_open:
+                    return
+                self._fire("AUCTION_HOUSE_THROTTLED_MESSAGE_SENT")
+                self._fire("BIDS_UPDATED")
+                self._fire("AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED")
+                self._fire("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
+            _schedule_lua(_reply)
+
         def mail_header(idx: int) -> Any:
             i = int(idx) - 1
             if not (0 <= i < len(self.inbox)):
@@ -726,7 +1035,8 @@ class WorldState:
             "unit_class": lambda u: self.player_class if u == "player" else (None, None, None),
             "unit_race": lambda u: self.race if u == "player" else (None, None, None),
             "unit_level": lambda u: self.level if u == "player" else 0,
-            "unit_faction": lambda u: (self.faction, self.faction) if u == "player" else (None, None),
+            "unit_faction": lambda u: (self.faction, self.faction) if u in ("player", "npc") else (None, None),
+            "unit_exists": lambda u: (u == "player") or (u == "npc" and (self.ah_open or self.merchant_open)),
             "unit_health": lambda u="player", *_: self.health if u == "player" else 0,
             "unit_health_max": lambda u="player", *_: self.health_max if u == "player" else 0,
             "unit_power": lambda u="player", *_: self.power if u == "player" else 0,
@@ -751,11 +1061,16 @@ class WorldState:
             "get_item_info_instant": get_item_info_instant,
             "get_item_count": get_item_count,
             "get_item_icon": lambda item: (self.items[self._parse_item_id(item)].icon if self._parse_item_id(item) in self.items else 134400),
+            "get_item_max_stack": lambda iid: (self.items[int(iid)].stack_size if int(iid) in self.items else 20),
             "is_item_cached": lambda iid: bool(int(iid) in self.items and self.items[int(iid)].cached),
             "does_item_exist": lambda iid: int(iid) in self.items,
+            "does_item_exist_loc": ah_is_sell_valid,
+            "get_item_guid": get_item_guid,
+            "is_item_locked": is_item_locked,
             "request_item_data": lambda iid: self.pending_item_loads.append(int(iid)) if int(iid) not in self.pending_item_loads else None,
             "bag_num_slots": lambda b: self.bag_sizes.get(int(b), 0),
             "bag_num_free_slots": lambda b: max(0, self.bag_sizes.get(int(b), 0) - len(self.bags.get(int(b), {}))),
+            "bag_total_free_slots": lambda: sum(max(0, self.bag_sizes.get(b, 0) - len(self.bags.get(b, {}))) for b in self.bag_sizes),
             "bag_item_id": lambda b, s: self.bags.get(int(b), {}).get(int(s)).item_id if self.bags.get(int(b), {}).get(int(s)) else None,
             "bag_item_link": lambda b, s: (self.items[self.bags[int(b)][int(s)].item_id].link() if (int(b) in self.bags and int(s) in self.bags[int(b)] and self.bags[int(b)][int(s)].item_id in self.items) else None),
             "bag_item_info": bag_item_info,
@@ -801,6 +1116,24 @@ class WorldState:
             "ah_replicate_link": lambda idx: (self.items[self.ah_listings[int(idx)].item_id].link() if (0 <= int(idx) < len(self.ah_listings) and self.ah_listings[int(idx)].item_id in self.items) else None),
             "ah_replicate_time_left": lambda idx: self.ah_listings[int(idx)].time_left if 0 <= int(idx) < len(self.ah_listings) else 3,
             "ah_replicate": lambda: self._fire("REPLICATE_ITEM_LIST_UPDATE") if self.ah_open else None,
+            "ah_is_sell_valid": ah_is_sell_valid,
+            "ah_item_key_from_loc": ah_item_key_from_loc,
+            "ah_available_post_count": ah_available_post_count,
+            "ah_item_key_info": ah_item_key_info,
+            "ah_send_browse": ah_send_browse,
+            "ah_browse_results": ah_browse_results,
+            "ah_send_search": ah_send_search,
+            "ah_num_search_results": lambda key: len(_search_matches(key)),
+            "ah_search_results_qty": lambda key: sum(a.count for a in _search_matches(key)),
+            "ah_search_result_info": ah_search_result_info,
+            "ah_owned_auctions": lambda: self._lua_table(_owned_rows()),
+            "ah_num_owned": lambda: len(_owned_rows()),
+            "ah_owned_info": lambda idx: self._lua_table(_owned_rows()[int(idx) - 1]) if 1 <= int(idx) <= len(_owned_rows()) else None,
+            "ah_query_owned_modern": ah_query_owned_modern,
+            "ah_bids": lambda: self._lua_table(_bid_rows()),
+            "ah_num_bids": lambda: len(_bid_rows()),
+            "ah_bid_info": lambda idx: self._lua_table(_bid_rows()[int(idx) - 1]) if 1 <= int(idx) <= len(_bid_rows()) else None,
+            "ah_query_bids_modern": ah_query_bids_modern,
             "mail_num_items": lambda: (len(self.inbox), len(self.inbox)),
             "mail_header": mail_header,
             "mail_item": mail_item,
@@ -924,6 +1257,29 @@ class WorldState:
         else:
             self.equipped[slot_id] = int(item_id)
             self._fire("PLAYER_EQUIPMENT_CHANGED", slot_id, True)
+
+    def deliver_ah_searches(self, item_id: Optional[int] = None) -> List[int]:
+        """Deliver deferred C_AuctionHouse item search responses to Lua."""
+        delivered: List[int] = []
+        keep: List[Dict[str, Any]] = []
+        for kdict in list(self.pending_ah_searches):
+            iid = int(kdict["itemID"])
+            if item_id is not None and iid != int(item_id):
+                keep.append(kdict)
+                continue
+            delivered.append(iid)
+            ktbl = self._lua_table(kdict)
+            self._fire("ITEM_SEARCH_RESULTS_UPDATED", ktbl)
+            self._fire("AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED")
+            self._fire("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
+        self.pending_ah_searches = keep
+        return delivered
+
+    def clear_inbox(self) -> None:
+        self.inbox.clear()
+        self.has_new_mail = False
+        if self.mail_open:
+            self._fire("MAIL_INBOX_UPDATE")
 
     def add_mail(self, sender: str, subject: str, money: int = 0, items: Optional[List[MailItem]] = None, body: str = "") -> MailEntry:
         self.mail_next_id += 1

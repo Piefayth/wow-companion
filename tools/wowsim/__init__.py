@@ -10,6 +10,22 @@ from wowsim.boot import (
 from wowsim.client import WoWSim
 from wowsim.link import LinkBridge
 from wowsim.security import SecurityEnforcer, TaintReport
+from wowsim.storyboard import (
+    FILMSTRIP_SCENARIOS,
+    STORYBOARD_ORDER,
+    CaptureEntry,
+    DiffEntry,
+    DiffReport,
+    FilmstripFrame,
+    FilmstripReport,
+    FilmstripStep,
+    StoryboardReport,
+    compare_images,
+    diff_storyboards,
+    generate_storyboard,
+    record_filmstrip,
+    run_filmstrip,
+)
 from wowsim.world import (
     AuctionListing,
     ItemDef,
@@ -24,6 +40,13 @@ from wowsim.world import (
 __all__ = [
     "AddonSpec",
     "AuctionListing",
+    "CaptureEntry",
+    "DiffEntry",
+    "DiffReport",
+    "FILMSTRIP_SCENARIOS",
+    "FilmstripFrame",
+    "FilmstripReport",
+    "FilmstripStep",
     "ItemDef",
     "LUA51_CONST_LIMIT",
     "LinkBridge",
@@ -32,12 +55,19 @@ __all__ = [
     "MerchantEntry",
     "QuestEntry",
     "QuestObjective",
+    "STORYBOARD_ORDER",
     "SecurityEnforcer",
+    "StoryboardReport",
     "TaintReport",
     "WoWSim",
     "WorldState",
+    "compare_images",
     "count_lua51_constants",
+    "diff_storyboards",
     "discover_companion_addons",
+    "generate_storyboard",
     "parse_toc",
+    "record_filmstrip",
     "resolve_load_order",
+    "run_filmstrip",
 ]

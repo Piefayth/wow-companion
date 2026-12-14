@@ -250,7 +250,7 @@ def _to_lua(lua: Any, obj: Any) -> Any:
     return obj
 
 
-_LINK_HOOKS_LUA = r"""
+_LINK_SOUND_STRIP_LUA = r"""
 local LINK_PY = ...
 
 -- Wire PlaySoundFile / C_Sound.IsPlaying / StopSound to LinkBridge (installed before TaintAudit snapshot)
@@ -287,7 +287,40 @@ do
 		end
 		return f
 	end
+end
 
+-- Hook WowCompanionStrip:Show to decode the real drawn RGB pixel cells into LinkBridge
+function _SIM_INSTALL_STRIP_HOOK()
+	if not WowCompanionStrip or WowCompanionStrip._simStripHooked then return end
+	WowCompanionStrip._simStripHooked = true
+	local origShow = WowCompanionStrip.Show
+	function WowCompanionStrip:Show()
+		origShow(self)
+		local out = {}
+		for _, child in ipairs(self.children or {}) do
+			local colTable = child.colour or child.color
+			if child.kind == "Texture" and child.shown and colTable and child.points and child.points[1] then
+				local pt = child.points[1]
+				local x = tonumber(pt[4]) or 0
+				local y = tonumber(pt[5]) or 0
+				local col = math.floor(x / 4 + 0.5)
+				local row = math.floor(y / 4 + 0.5)
+				local idx = row * 256 + col
+				local r = math.floor((colTable[1] or 0) * 255 + 0.5)
+				local g = math.floor((colTable[2] or 0) * 255 + 0.5)
+				local b = math.floor((colTable[3] or 0) * 255 + 0.5)
+				out[idx] = { r, g, b }
+			end
+		end
+		LINK_PY.on_strip_drawn(out)
+	end
+end
+"""
+
+_LINK_STREAM_FONT_HOOKS_LUA = r"""
+local LINK_PY = ...
+-- Wrap REGION_METHODS font-meter queries for WowCompanionStreamMeterFont (safe to re-apply after UIBridge)
+do
 	local mt = getmetatable(UIParent)
 	local m = mt and mt.__index
 	if type(m) == "table" then
@@ -318,33 +351,6 @@ do
 			end
 			return origGetStringWidth(self)
 		end
-	end
-end
-
--- Hook WowCompanionStrip:Show to decode the real drawn RGB pixel cells into LinkBridge
-function _SIM_INSTALL_STRIP_HOOK()
-	if not WowCompanionStrip or WowCompanionStrip._simStripHooked then return end
-	WowCompanionStrip._simStripHooked = true
-	local origShow = WowCompanionStrip.Show
-	function WowCompanionStrip:Show()
-		origShow(self)
-		local out = {}
-		for _, child in ipairs(self.children or {}) do
-			local colTable = child.colour or child.color
-			if child.kind == "Texture" and child.shown and colTable and child.points and child.points[1] then
-				local pt = child.points[1]
-				local x = tonumber(pt[4]) or 0
-				local y = tonumber(pt[5]) or 0
-				local col = math.floor(x / 4 + 0.5)
-				local row = math.floor(y / 4 + 0.5)
-				local idx = row * 256 + col
-				local r = math.floor((colTable[1] or 0) * 255 + 0.5)
-				local g = math.floor((colTable[2] or 0) * 255 + 0.5)
-				local b = math.floor((colTable[3] or 0) * 255 + 0.5)
-				out[idx] = { r, g, b }
-			end
-		end
-		LINK_PY.on_strip_drawn(out)
 	end
 end
 """
@@ -393,19 +399,21 @@ class LinkBridge:
 
         cb = self._py_callbacks()
         self._cb_ref = cb
-        setup = sim.lua.eval(f"function(...) {_LINK_HOOKS_LUA} end")
-        setup(sim.lua.table_from(cb))
+        self._cb_lua_tbl = sim.lua.table_from(cb)
+        setup = sim.lua.eval(f"function(...) {_LINK_SOUND_STRIP_LUA} end")
+        setup(self._cb_lua_tbl)
+        self.install_stream_font_hooks()
 
         # On reload (or pre-connected boot), seed WowCompanion_Mail just like WowCompanion_Mailbox/Mail.lua on disk
         if self.connected:
             self._seed_startup_mail()
 
-    def rebind_stream_meter(self) -> None:
-        """Re-wrap `GetStringWidth`/`GetFont` after lazy `UIBridge` attachment so FSB2 meter keeps working."""
-        if self.sim is None or self.sim.lua is None or not getattr(self, "_cb_ref", None):
+    def install_stream_font_hooks(self) -> None:
+        """Install (or re-wrap after UIBridge attaches) FSB2 font-meter hooks on REGION_METHODS."""
+        if self.sim is None or self.sim.lua is None or getattr(self, "_cb_lua_tbl", None) is None:
             return
-        setup = self.sim.lua.eval(f"function(...) {_LINK_HOOKS_LUA} end")
-        setup(self.sim.lua.table_from(self._cb_ref))
+        fn = self.sim.lua.eval(f"function(...) {_LINK_STREAM_FONT_HOOKS_LUA} end")
+        fn(self._cb_lua_tbl)
 
     def _current_loads(self) -> int:
         if self.sim is None or self.sim.lua is None:
@@ -587,10 +595,10 @@ class LinkBridge:
         # Ensure Status.lua observes two distinct heartbeat bells ("a" then "b") so changedAt is set
         self.heartbeat_bell = "a"
         if pump:
-            self.sim.tick(0.25, frames=6)  # ~1.5 s -> check(1)/check(2) see "a"
+            self.sim.tick(0.25, frames=6, sync_layout=False)  # 1.5 s -> check(1)/check(2) see "a"
             self.heartbeat_bell = "b"
-            self.sim.tick(0.25, frames=6)  # ~1.5 s -> check(1)/check(2) see "b"
-            self.sim.tick(0.25, frames=5)  # decide() sees change -> COMPANION_HEARD(true)
+            self.sim.tick(0.25, frames=6, sync_layout=False)  # 1.5 s -> check(1)/check(2) see "b"
+            self.sim.tick(0.25, frames=5, sync_layout=False)  # decide() sees change -> COMPANION_HEARD(true)
 
     def disconnect(self) -> None:
         """Take the simulated PC companion offline (clears heartbeat bells)."""
@@ -617,7 +625,7 @@ class LinkBridge:
             # Ensure Strip hook is installed if Strip has been drawn or before dev_load draws it
             self._install_strip_capture_on_send()
             # Poll takes up to 0.5 s when unheard or 0.1 s when heard, plus 0.02 s ASK delay
-            self.sim.tick(0.05, frames=14)
+            self.sim.tick(0.05, frames=14, sync_layout=False)
             self._ensure_strip_hook()
         return self.bell
 
@@ -664,7 +672,7 @@ class LinkBridge:
             # Deliver a real Mail write whose inbox.stream advertises (next_slot, next_seq)
             self.send_mail([{"kind": "status", "settings": {"speech": "none"}}], pump=True)
         # Pump ticks so Cal.ttf calibration finishes (if not calibrated yet)
-        self.sim.tick(0.05, frames=6)
+        self.sim.tick(0.05, frames=6, sync_layout=False)
         return self.stream_state()
 
     def stream_state(self) -> Dict[str, Any]:
@@ -699,7 +707,7 @@ class LinkBridge:
         """Advance client time in realistic steps until Stream.lua finishes decoding staged batches."""
         self._install_strip_capture_on_send()
         for _ in range(max_steps):
-            self.sim.tick(step_dt, frames=1)
+            self.sim.tick(step_dt, frames=1, sync_layout=False)
             st = self.stream_state()
             if st.get("armed") and not st.get("decoding") and st.get("next_slot") == self.stream_next_slot:
                 break
