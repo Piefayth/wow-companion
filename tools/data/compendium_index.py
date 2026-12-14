@@ -50,7 +50,7 @@ for _,kind in ipairs({"npc","object","quest"}) do
                         for line in pairs(X.professionsOf(e)) do post(out.professions,line,addr) end
                     end
                     for _,p in ipairs(X.PICKS) do
-                        if not p.sells and not p.riding and X.answers(e,p)~="no" then
+                        if not p.sells and X.answers(e,p)~="no" then
                             post(out.services,p.key,addr)
                         end
                     end
@@ -71,7 +71,7 @@ def project(name, pack):
     lua.execute("""
         WC={Style={QUEST={}},Kept=function() return {} end,Perf={Wrap=function(_,fn) return fn end}}
         Enum={UIMapType={Cosmic=0,World=1,Continent=2}}
-        HarvestChecklist={Places={},Sources={EGLink=function() return CompendiumEGLink end,
+        HarvestChecklist={Places={},NpcTitle=function(_,c) return c and c.title end,Sources={EGLink=function() return CompendiumEGLink end,
             Baseline=function() return CompendiumBaseline end,DropTables=function() return CompendiumDropTables end}}
     """)
     for module in ("Book", "Claims", "Find", "BookFormat", "BookIndex"):

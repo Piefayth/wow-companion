@@ -63,6 +63,38 @@ def shipped():
         assert(name:find(c.Claims.REFERENCE,1,true),name)
         c.Game.QuestTitle=function() return "Client title" end
         assert(PROVIDED.compendium.questName(7848)=="Client title")
+        -- Regression: title-only riding trainers whose coords live in Baseline (e.g. Kar Stormsinger 3690 in Mulgore 1412)
+        -- must appear in Riding Trainers with their Mulgore reference location intact.
+        local ridingById = {}
+        for _, e in ipairs(x.serviceList("riding")) do
+            if e.npc then ridingById[e.npc] = e end
+        end
+        for _, id in ipairs({3690, 4732, 4753, 4773, 7953, 265756}) do
+            assert(ridingById[id], "missing riding trainer npc:" .. id)
+        end
+        local ridingPage = c.BookListModel.of({ place = c.BookPlaces.list("pick", "riding", "Riding trainer") })
+        local karRow
+        for _, row in ipairs(ridingPage.items) do
+            if row.e and row.e.npc == 3690 then karRow = row; break end
+        end
+        assert(karRow, "Kar Stormsinger (3690) missing from Riding Trainers pick list")
+        local karLocs = s.locations(karRow.e)
+        local sawMulgore = false
+        for _, loc in ipairs(karLocs) do
+            if loc.map == 1412 and loc.placed and loc.placed.reference then sawMulgore = true end
+        end
+        assert(sawMulgore, "Kar Stormsinger (3690) missing Mulgore (1412) Baseline reference location")
+        -- Regression: Home warm-reload refresh must keep showing the prior rendered model instead of strobing to pending.
+        x.search("")
+        c.journal.tx = { restored = true }
+        local homeEnt = { place = c.BookPlaces.home() }
+        local first = c.BookListModel.prepare(homeEnt, nil, "page")
+        assert(first.loading and first.items[1] and first.items[1].key == "pending")
+        for i = 1, 200 do TICK(.05, true); if homeEnt.prepare and homeEnt.prepare.result then break end end
+        local ready = c.BookListModel.prepare(homeEnt, nil, "page")
+        assert(not ready.loading and #ready.items > 1 and ready.items[1].key ~= "pending")
+        local refresh = c.BookListModel.prepare(homeEnt, nil, "page")
+        assert(not refresh.loading and refresh.items == ready.items, "Home refresh flickered back to pending placeholder")
         return delta
     """)
     print("Idle Lua growth over packs and harness, KiB", round(idle, 1))

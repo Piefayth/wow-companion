@@ -1023,6 +1023,7 @@ function List.prepare(ent,links,owner)
 	if pending and pending.filter==ent.filter and pending.tx==tx and (pending.result or Store.pending(pending.slot)) then
 		if pending.result then
 			ent.prepare=nil
+			ent.prepared={filter=ent.filter,tx=tx,result=pending.result}
 			return pending.result
 		end
 	else
@@ -1050,6 +1051,10 @@ function List.prepare(ent,links,owner)
 				if owner=="page" then Store.dirty("list") end
 			end
 		end,request,nil,current)
+	end
+	local kept = ent.prepared
+	if kept and kept.filter==ent.filter and kept.tx==tx and kept.result then
+		return kept.result
 	end
 	return {items={{key="pending",note="Reading records"}},waiting=true,loading=true}
 end

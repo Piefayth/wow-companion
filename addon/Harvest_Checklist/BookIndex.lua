@@ -181,7 +181,7 @@ function FX.projectMaps(e)
 end
 function FX.serviceList(key)
 	local p = FX.pick(key)
-	return FX.services[p and p.sells and "vendor" or p and p.riding and "trainer" or key] or {}
+	return FX.services[p and p.sells and "vendor" or key] or {}
 end
 
 -- Full counts are only requested by the zone browser.
@@ -350,7 +350,7 @@ function FX.project(index,e)
 		for id in pairs(t) do post("byQuest",id) end
 	end
 	for _,p in ipairs(FX.PICKS) do
-		if not p.riding and not p.sells and FX.answers(e,p)~="no" then post("services",p.key) end
+		if not p.sells and FX.answers(e,p)~="no" then post("services",p.key) end
 	end
 	local words = {}
 	for _,text in ipairs(FX.serviceWords(e)) do words[text]=C.Find.Words(text) end
