@@ -400,6 +400,13 @@ class LinkBridge:
         if self.connected:
             self._seed_startup_mail()
 
+    def rebind_stream_meter(self) -> None:
+        """Re-wrap `GetStringWidth`/`GetFont` after lazy `UIBridge` attachment so FSB2 meter keeps working."""
+        if self.sim is None or self.sim.lua is None or not getattr(self, "_cb_ref", None):
+            return
+        setup = self.sim.lua.eval(f"function(...) {_LINK_HOOKS_LUA} end")
+        setup(self.sim.lua.table_from(self._cb_ref))
+
     def _current_loads(self) -> int:
         if self.sim is None or self.sim.lua is None:
             return 1

@@ -113,6 +113,10 @@ const COMMANDS: &[Command] = &[
             crate::dev_load::Mode::Preview { id, previous, seconds: seconds.parse().ok().filter(|s| *s > 0)? })),
         _ => None,
     }),
+    command("sim-stream", "<dir>", "headless FSB2 TTF font pump for WoWSim full-stack tests", |a| match a {
+        [dir] => Some(crate::stream::sim_stream(Path::new(dir))),
+        _ => None,
+    }),
     command("restore-save", "[file]", "the newest good copy of the save file back, game closed", |a| match a {
         [] | [_] => Some(addons(None).and_then(|addons| backups::restore(&addons, a.first().map(Path::new)))),
         _ => None,
@@ -203,7 +207,7 @@ pub(crate) fn usage() -> String {
 }
 
 fn usage_for(can_load: bool) -> String {
-    let is_dev = |c: &Command| c.name == "dev-load" || (c.name == "mcp" && c.args == "--dev");
+    let is_dev = |c: &Command| c.name == "dev-load" || c.name == "sim-stream" || (c.name == "mcp" && c.args == "--dev");
     let forms: Vec<_> = COMMANDS.iter().filter(|c| !is_dev(c) || can_load)
         .map(|c| (format!("{} {}", c.name, c.args).trim_end().to_string(), c.help)).collect();
     let width = forms.iter().map(|(form, _)| form.len()).max().unwrap_or(0);

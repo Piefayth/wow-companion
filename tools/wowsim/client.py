@@ -1300,10 +1300,10 @@ class WoWSim:
         # Install WorldState, LinkBridge & optional UIBridge BEFORE SecurityEnforcer's Blizzard-root snapshot
         if self.world is not None:
             self.world.bind(self)
-        if self.link is not None:
-            self.link.bind(self)
         if self._ui_enabled:
             self._attach_ui_bridge()
+        if self.link is not None:
+            self.link.bind(self)
         if self.security is not None:
             self.security.bind(self)
 
@@ -1799,6 +1799,8 @@ class WoWSim:
         self._bridge.bind_real_map_art()
         self._compositor = Compositor(self._bridge)
         self._input = InputController(self)
+        if self.link is not None and self.lua is not None and getattr(self.link, "_cb_ref", None) is not None:
+            self.link.rebind_stream_meter()
 
     def enable_ui(self) -> Any:
         """Lazily attach tools/ui_render/ (UIBridge, Compositor, InputController) onto this VM."""

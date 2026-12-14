@@ -391,6 +391,96 @@ fn publish(
     Ok(at)
 }
 
+/// Headless FSB2 font pump for full-stack offline simulation (`tools/wowsim/rust_bridge.py`).
+/// Reads JSON line ops on stdin, polls real `PanelStore` files from `LOCALAPPDATA`, encodes
+/// real `Queue`/`wire`/`ttf` frames into `dir/Bank/NNNNN.ttf`, and prints JSON emission lines.
+pub(crate) fn sim_stream(dir: &Path) -> io::Result<()> {
+    use std::io::{BufRead, Write};
+    let bank_dir = dir.join("Bank");
+    fs::create_dir_all(&bank_dir)?;
+    fs::write(dir.join("Cal.ttf"), ttf::FONT.calibration())?;
+    let mut seen_panels = vec![0u32; CONVERSATIONS];
+    let mut queue = Queue::default();
+    let generation: u32 = 1;
+    let mut next_seq: u16 = 1;
+    let mut next_slot: u16 = 1;
+    let mut font = vec![0u8; ttf::BLANK.len()];
+    let mut out = io::stdout().lock();
+    writeln!(out, "{}", serde_json::json!({
+        "ready": true,
+        "join": { "v": 2, "generation": generation, "capacity": wire::CAPACITY, "next_slot": next_slot, "next_seq": next_seq }
+    }))?;
+    out.flush()?;
+
+    let flush = |queue: &mut Queue, next_seq: &mut u16, next_slot: &mut u16, font: &mut Vec<u8>| -> io::Result<Vec<serde_json::Value>> {
+        let mut emitted = Vec::new();
+        while queue.cells.iter().any(Cell::dirty) && *next_slot <= wire::CAPACITY {
+            let room = 6.min((wire::CAPACITY + 1 - *next_slot) as usize);
+            let batch = queue.freeze(room);
+            let frames = batch.frames(generation, *next_seq, *next_slot)?;
+            let seq = *next_seq;
+            let first = *next_slot;
+            let b = bell(seq);
+            let mut files = Vec::with_capacity(frames.len());
+            for (i, frame) in frames.iter().enumerate() {
+                let slot = first + i as u16;
+                ttf::FONT.encode(frame, font)?;
+                let path = bank_dir.join(format!("{slot:05}.ttf"));
+                fs::write(&path, &*font)?;
+                files.push(serde_json::json!({ "slot": slot, "file": path.display().to_string() }));
+            }
+            *next_slot += frames.len() as u16;
+            *next_seq += 1;
+            emitted.push(serde_json::json!({ "seq": seq, "bell": b, "first_slot": first, "frames": files }));
+        }
+        Ok(emitted)
+    };
+
+    for line in io::stdin().lock().lines() {
+        let line = line?;
+        if line.trim().is_empty() { continue }
+        let req: serde_json::Value = serde_json::from_str(&line).map_err(io::Error::other)?;
+        match req.get("op").and_then(|v| v.as_str()) {
+            Some("poll") => {
+                for (conv, bytes) in crate::agent::draft::poll_panels(&mut seen_panels) {
+                    queue.cells[conv as usize].set_panel(bytes);
+                }
+                let emitted = flush(&mut queue, &mut next_seq, &mut next_slot, &mut font)?;
+                writeln!(out, "{}", serde_json::json!({ "ok": true, "emitted": emitted, "next_seq": next_seq, "next_slot": next_slot }))?;
+            }
+            Some("view") => {
+                let slot_name = req.get("slot").and_then(|v| v.as_str()).unwrap_or("");
+                let conv = conversation(slot_name).ok_or_else(|| io::Error::other(format!("unknown slot {slot_name}")))?;
+                let view = View {
+                    conv,
+                    lead_job: req.get("lead").and_then(|v| v.as_u64()).unwrap_or(1),
+                    attempt: req.get("attempt").and_then(|v| v.as_u64()).unwrap_or(1) as u32,
+                    round: req.get("round").and_then(|v| v.as_u64()).unwrap_or(0) as u32,
+                    revision: req.get("revision").and_then(|v| v.as_u64()).unwrap_or(1) as u32,
+                    phase: req.get("phase").and_then(|v| v.as_u64()).unwrap_or(1) as u8,
+                    detail: req.get("detail").and_then(|v| v.as_str()).unwrap_or("").into(),
+                    caption: req.get("caption").and_then(|v| v.as_str()).unwrap_or("").into(),
+                    preview: req.get("preview").and_then(|v| v.as_str()).unwrap_or("").into(),
+                    ..View::default()
+                };
+                if !view.valid() { return Err(io::Error::other("invalid stream view")); }
+                queue.cells[conv as usize].offer(view);
+                let emitted = flush(&mut queue, &mut next_seq, &mut next_slot, &mut font)?;
+                writeln!(out, "{}", serde_json::json!({ "ok": true, "emitted": emitted, "next_seq": next_seq, "next_slot": next_slot }))?;
+            }
+            Some("snapshot") => {
+                queue.snapshot();
+                let emitted = flush(&mut queue, &mut next_seq, &mut next_slot, &mut font)?;
+                writeln!(out, "{}", serde_json::json!({ "ok": true, "emitted": emitted, "next_seq": next_seq, "next_slot": next_slot }))?;
+            }
+            Some("quit") => break,
+            other => return Err(io::Error::other(format!("unknown sim-stream op: {other:?}"))),
+        }
+        out.flush()?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 pub(crate) struct Fixtures(pub std::path::PathBuf);
 
