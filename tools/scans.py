@@ -59,8 +59,12 @@ def listing_rows(store):
 
 
 def archived_items(scan):
-    items, versions = {}, {}
+    items, versions, unlinked = {}, {}, 0
     for item, raw in listing_rows(scan["items"]):
+        if item == 0 and "unlinked" in scan:
+            # Listings the client could not tie to an item: counted in n, not a good.
+            unlinked = raw.count(";") + 1
+            continue
         if item in items or item <= 0:
             raise ValueError("invalid market item ID")
         listings = [s.split(",") for s in raw.split(";")]
@@ -69,7 +73,7 @@ def archived_items(scan):
             for fields, listing in zip(listings, rows):
                 versions.setdefault((item, fields[3] if len(fields) > 3 else ""), []).append(listing)
     if "pages" in scan["items"] or "n" in scan:
-        if sum(map(len, items.values())) != scan["n"]:
+        if sum(map(len, items.values())) + unlinked != scan["n"]:
             raise ValueError("incomplete market scan")
     return items, versions
 
