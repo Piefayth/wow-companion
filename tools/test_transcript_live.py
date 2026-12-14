@@ -629,8 +629,8 @@ assert(live.body.fs:GetText()=="combat")
 COMBAT=false
 local body="# Heading\n\n- **Bold** and `code` |T\n"..("A longer paragraph here.\n\n"):rep(80)
 draft(10,3,body)
-WC.Send("STREAM_VIEW",{kind=2,slot="",lead=10,attempt=1,revision=1,spec={title="First"}})
-assert(PAGE.title=="First" and t.live==live)
+WC.Send("STREAM_VIEW",{kind=2,slot="",lead=0,attempt=0,revision=1,spec={title="First"}})
+assert(t.live==live)
 local rendered=live.body.fs:GetText()
 for _,word in ipairs({"|cffffd100Heading","•","|cfff4ecdcBold","|cff9ad5ffcode","||T"}) do
     assert(rendered:find(word,1,true),word)
@@ -709,8 +709,8 @@ assert(stable.y==priorY and t.height==priorH and inset:IsVisible())
 offset=stable.y+3
 draft(10,102,("More text "):rep(200))
 assert(offset==stable.y+3)
-WC.Send("STREAM_VIEW",{kind=2,slot="",lead=10,attempt=1,revision=2,spec={title="Second"}})
-assert(PAGE.title=="Second" and t.live==live)
+WC.Send("STREAM_VIEW",{kind=2,slot="",lead=0,attempt=0,revision=2,spec={title="Second"}})
+assert(t.live==live)
 -- Pickup leaves the player header plain without disturbing the next queued message.
 local function queueIcons(id)
     local count=0
@@ -733,19 +733,17 @@ assert(not t.live and live.head.released and live.body.released and not t.batchi
 assert(not toggle:IsVisible() and not inset:IsVisible())
 assert(WC.Jobs.Model():Ended(10) and WC.Jobs.Model():Ended(15))
 assert(not t.batching and not t.live and offset==stable.y+3 and stable.job==11)
-assert(PAGE.title=="Second" and not next(WC.Jobs.Model().drafts)) -- until Link runs the step
-PAGE=nil
+assert(not next(WC.Jobs.Model().drafts))
 assert(#WowCompanionAgentDB.log==7 and WowCompanionAgentDB.log[7].text=="**Final**")
 assert(deliver(answer)==WC.Link.HELD and #WowCompanionAgentDB.log==7)
 start(11)
 draft(11,1,"never commit")
-WC.Send("STREAM_VIEW",{kind=2,slot="",lead=11,attempt=1,revision=1,spec={title="Temporary"}})
-assert(PAGE.title=="Temporary")
+WC.Send("STREAM_VIEW",{kind=2,slot="",lead=0,attempt=0,revision=3,spec={title="Temporary"}})
 local held=t.live
 offset=t.scroll:GetVerticalScrollRange()-4
 COMBAT=true
 deliver(final(11,8))
-assert(#WowCompanionAgentDB.log==8 and t.live==held and not PAGE)
+assert(#WowCompanionAgentDB.log==8 and t.live==held)
 COMBAT=false
 AFTER()
 assert(not t.live and held.head.released and #WowCompanionAgentDB.log==8)

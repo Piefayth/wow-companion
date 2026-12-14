@@ -374,14 +374,13 @@ states in the character's `AddOns.txt`, written by `C_AddOns.SaveAddOns()` and r
   For queued follow-ups each engine announces a ticket. Only the parent turn picks it up
   with the supplied command; unclaimed messages stay queued.
   Without a draft, a top-level `panel` before `say` streams by section or view.
-  **Live drafts** On multi-tool turns call `panel_draft` as soon as the main IDs or
-  findings are known. Send changed headers and new `sections` or `views` arrays, or
-  `replace:true` for a full page (5,940 wire bytes). `chat_draft` takes Markdown `text`
-  and optional `append:true` (16 KiB). Both accept `clear:true` alone. The launch supplies
-  the slot. If unavailable, pipe section JSON to `wow-companion panel-draft <slot> --add`
-  or Markdown to `wow-companion chat-draft <slot>`. Only the stream worker writes fonts.
-  Mail commits the last valid draft when the final panel is absent, null or malformed.
-  Only a complete replacement or explicit close supersedes it. Always finish with the full `say`.
+  **Live panels & drafts** Panels belong to a conversation slot (`panels/<slot>.json`),
+  not a running job: `panel_draft` (with optional `conversation`) updates any slot's live
+  panel anytime—even when idle—over the FSB2 font stream (`kind = 2`, 5,940 wire bytes,
+  zero Mail slots) straight into `WowCompanionAgentDB.panels[slot]`. `chat_draft` stays
+  launch-scoped (`text`, optional `append:true`, 16 KiB). Both accept `clear:true` alone.
+  CLI fallback: `wow-companion panel-draft <slot> --add` or `chat-draft <slot>`. Always
+  finish a turn with the full `say`.
   Compendium includes recorded quest instructions. Use Harvest for personal observations
   and batch current quest and item reads through `game_read`.
 - **The heartbeat**: while the companion runs, one of two `pulse` bells swaps every 4 s, and

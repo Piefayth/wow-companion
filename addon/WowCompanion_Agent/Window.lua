@@ -160,7 +160,7 @@ function WC.Window.LayoutRoom(frame, publication)
 		ui.width, ui.height = right, frame:GetHeight() - RULE_FOOT - FOOT_TOP
 		local open = chat and frame:IsShown() and WC.Panel.IsOpen()
 		visible = open and (root:IsShown() or WC.CanShowPassive())
-		if visible and not root:IsShown() and WC.Panel.IsDraft() then
+		if visible and not root:IsShown() and WC.Panel.IsLive() then
 			visible = (mouse or WC.IsFocused(frame)) and not WC.ConvMenu.Open()
 		end
 		if InCombatLockdown() then

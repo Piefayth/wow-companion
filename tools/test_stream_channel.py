@@ -167,7 +167,6 @@ function tick()
   assert(cpu<=5+cost*2+0.0001,"over budget")
 end
 function start(k,q)
-  WC.Send("STREAM_DEMAND",true)
   writes=writes+1
   return WC.Stream.Join(ad(k,q),writes)
 end
@@ -295,21 +294,23 @@ class RustChannel(unittest.TestCase):
     def test_rust_panels_grow_resync_and_clear(self):
         lua = self.rust_frames("panels.bin")
         lua.execute(b"""
-            local updates = {}
-            local model = WC.JobsModel.new({store={},lines={},now=GetTime,wall=time,heard=function() return true end,
-                panel=function(_,v) updates[#updates+1] = v and #v.sections or 0 end})
-            model:Mail({{job=42,state="running",slot="",lead=42,attempt=1}})
+            -- Panels stream independently of any running job (lead=0, attempt=0).
             assert(start(1,1)) calibrated()
+            local updates, lastRev = {}, 0
             for seq=1,5 do
                 play(true) play(true) drain(seq)
-                assert(#views==seq and views[seq].kind==2)
-                assert(model:Preview(views[seq]) == (seq~=4))
+                local v = views[seq]
+                assert(#views==seq and v.kind==2 and v.lead==0 and v.attempt==0)
+                if v.revision > lastRev then
+                    lastRev = v.revision
+                    updates[#updates+1] = v.spec and #v.spec.sections or 0
+                end
                 if seq<=3 then
-                    assert(updates[seq]==seq and #views[seq].spec.sections[1].entries[1].label==500)
+                    assert(updates[seq]==seq and #v.spec.sections[1].entries[1].label==500)
                 end
             end
-            assert(#updates==4 and updates[4]==0 and not model:Preview(views[3]))
-            assert(not model.store.jobs[42].panelDraft and clears==0)
+            -- seq 4 was a duplicate snapshot (same revision), seq 5 cleared.
+            assert(#updates==4 and updates[4]==0 and clears==0)
         """)
 
     def test_pending_chat_truncated_to_its_exact_prefix(self):
@@ -338,15 +339,22 @@ class RustChannel(unittest.TestCase):
         lua.execute(b"""
             assert(start(1,1)) calibrated() play(true) play(true) drain(1)
             local panel
-            local model = WC.JobsModel.new({store={},lines={},now=GetTime,wall=time,heard=function() return true end,
-                panel=function(_,v) panel=v end})
+            local model = WC.JobsModel.new({store={},lines={},now=GetTime,wall=time,heard=function() return true end})
             model:Mail({{job=42,state="running",slot="",lead=42,attempt=1}})
-            for _,v in ipairs(views) do assert(model:Preview(v)) end
+            for _,v in ipairs(views) do
+                if v.kind == 2 then
+                    panel = v.spec
+                    assert(not model:Preview(v))
+                else
+                    assert(model:Preview(v))
+                end
+            end
             assert(model.views[""].caption=="Hi" and model:Job(42).reply.text==expected)
             assert(panel.title=="Live" and panel.sections[1].rows[1].n==42 and #panel.sections[2].entries[1].label==1500)
-            assert(model.store.jobs[42].reply.text==expected and not model.store.jobs[42].panelDraft)
+            assert(model.store.jobs[42].reply.text==expected)
+            -- Failing the job clears its chat reply, never the slot's live panel.
             model:Apply({slot="",list={{job=42,state="failed"}}})
-            assert(not panel and not next(model.drafts) and not model.store.jobs[42].reply)
+            assert(panel.title=="Live" and not next(model.drafts) and not model.store.jobs[42].reply)
         """)
 
     def test_activity(self):
@@ -537,7 +545,7 @@ class Channel(unittest.TestCase):
                 """)
             elif case == 5:
                 mode = rng.choice([b"combat=true", b"held=true", b"stale=true", b"volume='0'", b"sound='0'",
-                                   b"bg='0' focus=false", b"WC.Send('STREAM_DEMAND',false)",
+                                   b"bg='0' focus=false",
                                    b"frames[1]:OnEvent('LOADING_SCREEN_ENABLED')", b"failSound=true"])
                 lua.execute(b"t=t+.26 tick() "+mode+b"""
                     t=t+.16 mask=true table.remove(timers,1)()
@@ -560,7 +568,7 @@ class Channel(unittest.TestCase):
                 lua.execute(b"""
                     play(true) drain(q)
                     assert(#views==last-k+1 and #binds==#views and WC.Stream.State().next_slot==last+1)
-                    WC.Send("STREAM_DEMAND",false) tick()
+                    frames[1]:OnEvent("PLAYER_REGEN_DISABLED") tick()
                     assert(not WC.Stream.State().armed and next(active)==nil)
                 """)
         print("500 adversarial schedules, seed 1600171346")
@@ -617,7 +625,6 @@ class Channel(unittest.TestCase):
             WowCompanion_Build="update"
             WowCompanionLinkDB.stream={generation=1,spent=floor}
             WC.Stream.Bootstrap(false,ad(3,3))
-            WC.Send("STREAM_DEMAND",true)
             local wrong=ad(3,3)
             wrong.build="update" wrong.v=3
             assert(not WC.Stream.Join(wrong,1) and WC.Stream.State().reason=="unavailable")
@@ -711,14 +718,13 @@ class Channel(unittest.TestCase):
             end
         """)
 
-    def test_model_demand_and_disarm(self):
+    def test_stream_stays_armed_while_idle_and_rearms_after_combat(self):
         lua = runtime()
         lua.execute((LINK.parent / "WowCompanion_Agent/JobsModel.lua").read_bytes())
         lua.globals().files[1] = packet()
         lua.execute(b"""
             local model=WC.JobsModel.new({store={},lines={},now=GetTime,wall=time,
-                heard=function() return not stale end,
-                demand=function(v) WC.Send("STREAM_DEMAND",v) end})
+                heard=function() return not stale end})
             local send=WC.Send
             WC.Send=function(key,v)
                 send(key,v)
@@ -731,11 +737,16 @@ class Channel(unittest.TestCase):
             stale=true tick()
             assert(not next(model.views) and not WC.Stream.State().armed)
             stale=false
-            assert(WC.Stream.Join(ad(2,2),2))
+            WC.Send("COMPANION_HEARD",true)
+            assert(WC.Stream.State().armed)
+            -- Finishing all jobs keeps Stream armed for idle/cross-slot panel updates.
             model:Apply({job=42,state="answered",slot=""})
-            local count=#sounds
-            for i=1,100 do t=t+1 tick() end
-            assert(not WC.Stream.State().armed and not next(active) and #sounds==count)
+            assert(WC.Stream.State().armed)
+            -- Combat pauses Stream; leaving combat re-arms and requests resync.
+            combat=true frames[1]:OnEvent("PLAYER_REGEN_DISABLED")
+            assert(not WC.Stream.State().armed)
+            combat=false frames[1]:OnEvent("PLAYER_REGEN_ENABLED")
+            assert(WC.Stream.State().armed)
         """)
 
     def test_blizzard_ownership(self):
@@ -768,7 +779,7 @@ class Channel(unittest.TestCase):
             assert(audit()==1)
             C_Sound.control=nil
             assert(start(1,1)) calibrated() play(true) play(true) drain(1)
-            WC.Send("STREAM_DEMAND",false)
+            WC.Stream.Stop("done")
             for name,root in pairs(secure) do
                 assert(_G[name]==root)
                 for k,v in pairs(before[root]) do assert(root[k]==v) end
@@ -790,7 +801,6 @@ class Channel(unittest.TestCase):
             C_AddOns={GetNumAddOns=function() return 8 end,GetAddOnInfo=function() return "WowCompanion_S001" end,
                 LoadAddOn=function() WowCompanion_Mail=mail return true end}
             link:OnEvent("PLAYER_ENTERING_WORLD")
-            WC.Send("STREAM_DEMAND",true)
             assert(not WC.Stream.State().armed)
             local function receive(n,k)
                 mail={owner="Player-1",session=1,bell=n,stream=ad(k,k)}

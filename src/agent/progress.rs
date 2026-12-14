@@ -50,16 +50,10 @@ enum Chat {
 }
 
 #[derive(Default)]
-enum Page {
-    #[default]
-    Open,
-    Explicit,
-    Answer(Option<Vec<u8>>),
-}
-
-#[derive(Default)]
 pub(super) struct Round {
     dir: PathBuf,
+    panel_dir: Option<PathBuf>,
+    panel_start: u32,
     chat: Chat,
     slot: String,
     window: Option<u64>,
@@ -70,13 +64,14 @@ pub(super) struct Round {
     disabled: bool,
     context: Option<Msg>,
     fallback: String,
-    panel: Page,
+    panel: Option<Vec<u8>>,
 }
 
 impl Round {
     pub(super) fn new(run: &Run, window: Option<u64>, dir: PathBuf) -> Self {
+        let panel_start = draft::panel_store(&run.slot).map_or(0, |s| s.revision());
         let mut state = Self {
-            slot: run.slot.clone(), window, dir,
+            slot: run.slot.clone(), window, dir, panel_start,
             view: View {
                 conv: stream::conversation(&run.slot).unwrap(),
                 lead_job: run.job, attempt: run.attempt().unwrap(), round: run.round,
@@ -89,11 +84,17 @@ impl Round {
             Phase::Turn(_) if run.round > 0 => state.show(6, "Continuing", ""),
             Phase::Turn(_) => state.show(0, "Starting", ""),
         }
-        // Restore the explicit base before replaying stdout. Otherwise its
-        // first flush could erase the draft or rewind the revision counter.
+        // Restore the explicit chat base before replaying stdout.
         state.read_chat(true);
-        if let Some(bytes) = state.read_panel(true) { stream::panel(&state.view, bytes); }
         state
+    }
+
+    fn panel_explicit(&self) -> bool {
+        let rev = match &self.panel_dir {
+            Some(dir) => draft::PanelStore::in_dir(dir, &self.slot).revision(),
+            None => draft::panel_store(&self.slot).map_or(0, |s| s.revision()),
+        };
+        rev > self.panel_start
     }
 
     fn snapshot(&self, now: Instant) -> View {
@@ -109,24 +110,7 @@ impl Round {
         let v = &mut self.view;
         if v.attempt == 0 { return }
         if self.disabled { return }
-        if let Some(panel) = self.read_panel(false) {
-            stream::panel(&self.view, panel);
-        }
         if self.read_chat(false) { stream::offer(self.snapshot(now), None); }
-    }
-
-    fn panel_file(&self) -> draft::Draft {
-        draft::Panel.file(&self.dir, &self.slot, self.view.lead_job, self.view.attempt)
-    }
-
-    fn read_panel(&mut self, restore: bool) -> Option<(u32, Vec<u8>)> {
-        if matches!(self.panel, Page::Answer(_)) { return None }
-        let file = self.panel_file();
-        let edit = file.take_panel(restore);
-        if let Some((_, bytes)) = &edit {
-            self.panel = if bytes.is_empty() { Page::Open } else { Page::Explicit };
-        } else if !restore { return None }
-        file.publish(edit).unwrap_or_else(|e| { eprintln!("panel snapshot: {e}"); None })
     }
 
     fn read_chat(&mut self, restore: bool) -> bool {
@@ -190,8 +174,8 @@ impl Round {
             Ready => if self.view.phase == 0 { self.show(1, "Thinking", "") },
             Thinking(text) => self.show(1, "Thinking", text),
             Commentary(text) => self.show(2, "Activity", text),
-            // A prefix cannot establish that the rest of the replacement is valid.
-            Panel(bytes) => if !matches!(self.panel, Page::Explicit) { self.panel = Page::Answer(Some(bytes)) },
+            // A prefix cannot override an explicit slot panel update made during this turn.
+            Panel(bytes) => if !self.panel_explicit() { self.panel = Some(bytes) },
             Draft(text, omitted) => {
                 // Tool boundaries and the opening of StructuredOutput can
                 // supply empty snapshots before the first real say delta.
@@ -271,7 +255,7 @@ impl Round {
                 self.chat = Chat::Answer;
                 self.view.preview.clear();
                 self.view.omitted = false;
-                self.panel = Page::Answer(Some(Vec::new()));
+                self.panel = None;
                 self.show(8, if quota { "Quota reached" } else { "Problem" }, "");
             }
             Record => match self.view.revision.checked_add(1) {
@@ -285,12 +269,7 @@ impl Round {
                     self.fallback.clone_from(&self.view.caption);
                     self.mail(self.fallback.clone(), false);
                 }
-                let panel = match &mut self.panel {
-                    Page::Open | Page::Explicit => None,
-                    Page::Answer(pending) => pending.take(),
-                };
-                let panel = panel.and_then(|bytes| self.panel_file().publish(Some((0, bytes)))
-                    .unwrap_or_else(|e| { eprintln!("panel snapshot: {e}"); None }));
+                let panel = if self.panel_explicit() { self.panel = None; None } else { self.panel.take() };
                 stream::offer(self.snapshot(now), panel);
             }
         }
@@ -323,32 +302,40 @@ mod tests {
     use super::*;
 
     #[test]
-    fn explicit_panel_survives_answer_prefixes_until_cleared() {
+    fn explicit_panel_survives_answer_prefixes() {
         use Progress::*;
         let dir = &stream::fixtures().0;
-        let file = draft::Panel.file(dir, "", 42, 1);
-        let mut r = Round { dir: dir.clone(), view: View { lead_job: 42, attempt: 1, ..View::default() }, ..Round::default() };
+        let store = draft::PanelStore::in_dir(dir, "");
+        let start = store.revision();
+        let mut r = Round {
+            dir: dir.clone(),
+            panel_dir: Some(dir.clone()),
+            panel_start: start,
+            view: View { lead_job: 42, attempt: 1, ..View::default() },
+            ..Round::default()
+        };
         let page = serde_json::json!({"to":"item:1"});
-        file.replace_panel(Some(page.clone())).unwrap();
-        let expected = crate::agent::panel::draft(&page).unwrap();
-        assert_eq!(r.read_panel(false), Some((1, expected.clone())));
+        store.replace(Some(page.clone())).unwrap();
+        assert!(r.panel_explicit());
         r.reduce(Start { id: "tool", tool: Tool::Command, label: "Checking", row: None });
         r.reduce(Draft("", false));
         r.reduce(End { id: "tool", failed: false, secs: None });
         r.reduce(Draft("Writing", false));
-        assert_eq!(r.read_panel(true), Some((1, expected)));
         let final_page = crate::agent::panel::draft(&serde_json::json!({"to":"item:2"})).unwrap();
         r.reduce(Panel(final_page.clone()));
-        assert!(matches!(r.panel, Page::Explicit));
-        file.replace_panel(None).unwrap();
-        assert_eq!(r.read_panel(false), Some((2, Vec::new())));
-        r.reduce(Panel(final_page.clone()));
-        r.reduce(Draft("", false));
-        r.reduce(Finishing(None));
-        assert!(matches!(&r.panel, Page::Answer(Some(bytes)) if *bytes == final_page));
-        r.reduce(Problem { quota: false });
-        assert!(matches!(&r.panel, Page::Answer(Some(bytes)) if bytes.is_empty()));
-        assert!(r.read_panel(false).is_none());
+        assert!(r.panel.is_none());
+        // Fresh round with no explicit panel accepts stdout answer prefixes.
+        let mut fresh = Round {
+            dir: dir.clone(),
+            panel_dir: Some(dir.clone()),
+            panel_start: store.revision(),
+            view: View { lead_job: 43, attempt: 1, ..View::default() },
+            ..Round::default()
+        };
+        fresh.reduce(Panel(final_page.clone()));
+        assert_eq!(fresh.panel.as_deref(), Some(final_page.as_slice()));
+        fresh.reduce(Problem { quota: false });
+        assert!(fresh.panel.is_none());
     }
 
     #[test]

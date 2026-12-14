@@ -316,12 +316,11 @@ def previews():
     lua.execute("WC = {}")
     lua.execute(open(MODEL, encoding="utf-8").read())
     lua.execute(r"""
-        local store, lines, demand, changed = {}, {}, {}, 0
-        local panel, resync = nil, 0
+        local store, lines, changed = {}, {}, 0
+        local resync = 0
         local deps = {store=store, lines=lines, now=function() return 0 end, wall=function() return 0 end,
             heard=function() return true end, changed=function() changed=changed+1 end,
-            demand=function(running) demand[#demand+1]=running end,
-            panel=function(_, spec) panel=spec end, resync=function() resync=resync+1 end}
+            resync=function() resync=resync+1 end}
         local m = WC.JobsModel.new(deps)
         local function view(round, revision, attempt, slot, lead)
             return m:Preview({slot=slot or "",lead=lead or 10,attempt=attempt or 1,round=round,revision=revision,
@@ -336,7 +335,6 @@ def previews():
         m:Apply(start(10,1))
         m:Apply(start(12,1))
         assert(not m:StatusOf(m:Job(12)) and not m:StatusOf(m:Job(10)))
-        assert(#demand==3 and not demand[1] and demand[2] and demand[3])
         local before = changed
         assert(not view(0,1,1,"l2") and not view(0,1,1,"",12))
         assert(view(0,5) and not view(0,4) and not view(0,5) and view(1,1) and not view(0,99))
@@ -350,16 +348,12 @@ def previews():
         assert(not chat(2,8,"gap") and not chat(2,6,"orphan") and resync==2)
         assert(chat(2,0,"new") and not chat(1,0,"old") and chat(3,3,"er"))
         assert(m:Job(10).reply.text=="newer" and m.views[""].caption=="editing")
-        local function page(rev, spec)
-            return m:Preview({kind=2,slot="",lead=10,attempt=1,revision=rev,spec=spec})
-        end
-        assert(page(1,{title="First"}) and panel.title=="First")
-        assert(page(2,nil) and not panel and not page(1,{}))
-        assert(page(3,{title="Second"}) and m:Job(10).reply.text=="newer")
-        assert(store.jobs[10].reply.text=="newer" and not store.jobs[10].prefix and not store.jobs[10].panelDraft)
+        -- Panel records (kind=2) are owned directly by Panel.lua, never JobsModel.
+        assert(not m:Preview({kind=2,slot="",lead=0,attempt=0,revision=1,spec={title="First"}}))
+        assert(store.jobs[10].reply.text=="newer" and not store.jobs[10].prefix)
         assert(changed==before and not next(lines) and store.jobs[10].text=="thinking")
         assert(not store.jobs[10].preview and not store.jobs[10].revision and m:Job(10).text=="thinking")
-        assert(m:Preview(nil) and not m:Preview(nil) and not panel and not next(m.drafts) and view(1,1) and view(1,2))
+        assert(m:Preview(nil) and not m:Preview(nil) and not next(m.drafts) and view(1,1) and view(1,2))
         assert(m:Job(10).reply.text=="newer" and not chat(2,0,"old"))
         local fallback={kind="progress",slot="",job=10,lead=10,attempt=1,round=1,revision=3,text="reading"}
         m:Apply(fallback)
@@ -390,7 +384,7 @@ def previews():
         m:Apply(ending)
         local _, work=m:Work("")
         assert(not work and not next(m.views))
-        assert(not demand[#demand] and not view(0,3,2))
+        assert(not view(0,3,2))
         m:Apply(start(10,3))
         assert(not m:Running(""))
     """)

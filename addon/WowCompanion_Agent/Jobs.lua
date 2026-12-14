@@ -5,7 +5,7 @@
 --   queued:  Send now (ends the running request so this one starts), Cancel
 --   working: Cancel (ends the agent)
 -- Commands use Link's command sink. Mail owns job transitions. Stream paints
--- only the active entry and its transient panel.
+-- the active job entry and slot-owned live panels.
 
 local K = WC.Kept("Agent/Jobs")
 
@@ -40,11 +40,6 @@ local function getModel()
 		store = WowCompanionAgentDB.jobModel,
 		lines = WowCompanionAgentDB.lines,
 		resync = function() WC.Stream.Resync() end,
-		panel = function(slot, spec)
-			if spec then WC.Panel.ShowDraft(slot, spec)
-			else WC.Panel.ClearDraft(slot) end
-		end,
-		demand = function(running) WC.Send("STREAM_DEMAND", running) end,
 		changed = function(turn) WC.Send("JOBS_CHANGED", turn) end,
 	})
 	return model

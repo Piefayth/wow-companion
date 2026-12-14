@@ -44,7 +44,7 @@ pub(crate) fn tool(server: &str, name: &str) -> Option<Tool> {
 fn definition(&(name, tool): &(&str, Tool)) -> Value {
     let kind = || json!({"type":"string","enum":compendium::KINDS});
     let (description, schema) = match tool {
-        Tool::Draft(draft::Panel) => ("Show a page now. Choose to, sections or views. Append to the same layout or use replace:true to switch. Finish with panel null to keep it. Use clear:true alone to discard.", panel::edit_schema()),
+        Tool::Draft(draft::Panel) => ("Update a live panel (optional conversation). Pass to, sections or views; replace:true switches, clear:true closes.", panel::edit_schema()),
         Tool::Draft(draft::Chat) => ("Preview Markdown in Chat (16 KiB total). Supply text to replace, append:true with text to extend, or clear:true alone.",
             json!({"type":"object","additionalProperties":false,"properties":{
                 "text":{"type":"string"},"append":{"type":"boolean"},"clear":{"type":"boolean"}
@@ -120,6 +120,15 @@ impl Tool {
 
 fn edit(kind: draft::Kind, mut args: Map<String, Value>) -> io::Result<Call> {
     let clear = flag(&mut args, "clear")?;
+    let conversation = if matches!(kind, draft::Panel) {
+        match args.remove("conversation") {
+            None => None,
+            Some(Value::String(s)) if !s.trim().is_empty() => Some(s),
+            _ => return Err(io::Error::other("conversation: expected non-empty string")),
+        }
+    } else {
+        None
+    };
     if clear && !args.is_empty() { return Err(io::Error::other("use clear:true alone")) }
     match kind {
         draft::Chat => {
@@ -151,14 +160,19 @@ fn edit(kind: draft::Kind, mut args: Map<String, Value>) -> io::Result<Call> {
                     _ => return Err(io::Error::other(format!("Invalid panel field {key}"))),
                 }
             }
-            Ok(Box::new(move || {
-                let file = kind.current(None)?;
-                if clear {
-                    file.replace_panel(None)?;
-                    return Ok("Panel draft cleared".into())
+            if let Some(ref target) = conversation {
+                if crate::typed::conversation(target).is_none() {
+                    return Err(io::Error::other("unknown conversation"));
                 }
-                if replace { file.replace_panel(Some(Value::Object(args)))? } else { file.add_panel(args)? }
-                Ok("Panel draft updated".into())
+            }
+            Ok(Box::new(move || {
+                let store = draft::panel_target(conversation.as_deref())?;
+                if clear {
+                    store.replace(None)?;
+                    return Ok("Panel cleared".into())
+                }
+                if replace { store.replace(Some(Value::Object(args)))? } else { store.add(args)? };
+                Ok("Panel updated".into())
             }))
         }
     }
@@ -293,6 +307,7 @@ fn tools_expose_the_panel_grammar_without_a_target() {
     }
     let schema = &tools[0]["inputSchema"];
     assert_eq!(schema["$defs"], *panel::DEFINITIONS);
+    assert_eq!(schema["properties"]["conversation"]["type"], "string");
     assert_eq!(schema["properties"]["sections"]["items"]["$ref"], "#/$defs/section");
     assert_eq!(schema["properties"]["views"]["items"]["$ref"], "#/$defs/view");
     assert_eq!(tools[1]["inputSchema"]["properties"]["text"]["type"], "string");

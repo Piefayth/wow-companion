@@ -99,7 +99,7 @@ local function records(body, e, check)
 		assert(kind <= 2 and conv < 255 and high <= 0x1fffff)
 		local lead = high*4294967296 + uint(4)
 		local attempt, round, revision = uint(4), uint(4), uint(4)
-		assert(lead > 0 and attempt > 0 and revision > 0)
+		assert(revision > 0 and (kind == 2 or (lead > 0 and attempt > 0)))
 		local v = { kind = kind, slot = original[conv+1] or ("c" .. (conv - 5)), lead = lead,
 			attempt = attempt, round = round, revision = revision }
 		if kind == 0 then
@@ -156,12 +156,11 @@ local function records(body, e, check)
 				v.clear, e.panels[conv] = true, nil
 			else
 				if idx == 0 then
-					part = { lead = lead, attempt = attempt, revision = revision, count = chunks }
+					part = { revision = revision, count = chunks }
 					e.panels[conv] = part
 				end
 				local data = take(n)
-				if not part or part.lead ~= lead or part.attempt ~= attempt or part.revision ~= revision
-					or part.count ~= chunks or idx ~= #part then
+				if not part or part.revision ~= revision or part.count ~= chunks or idx ~= #part then
 					e.panels[conv], v.gap = nil, true
 				else
 					part[idx+1] = data

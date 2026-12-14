@@ -185,16 +185,23 @@ impl View {
         dst.extend(&self.preview.as_bytes()[offset..end]);
         (dst, end)
     }
+}
 
-    pub fn panel(&self, round: u32, revision: u32, bytes: &[u8], index: usize) -> Vec<u8> {
-        let mut dst = self.header(2, round, revision);
-        let end = ((index + 1) * CHUNK).min(bytes.len());
-        let data = &bytes[index * CHUNK..end];
-        dst.extend([bytes.is_empty() as u8, index as u8, bytes.len().div_ceil(CHUNK).max(1) as u8]);
-        dst.extend((data.len() as u16).to_be_bytes());
-        dst.extend(data);
-        dst
-    }
+/// Slot-owned panel stream record (`kind = 2`). Panels belong to a conversation
+/// slot rather than a running job, so `lead`, `attempt` and `round` are zero.
+pub fn panel_record(conv: u8, revision: u32, bytes: &[u8], index: usize) -> Vec<u8> {
+    let mut dst = Vec::with_capacity(HEADER + 5 + CHUNK.min(bytes.len()));
+    dst.extend([2, conv]);
+    dst.extend(0u64.to_be_bytes());
+    dst.extend(0u32.to_be_bytes());
+    dst.extend(0u32.to_be_bytes());
+    dst.extend(revision.to_be_bytes());
+    let end = ((index + 1) * CHUNK).min(bytes.len());
+    let data = &bytes[index * CHUNK..end];
+    dst.extend([bytes.is_empty() as u8, index as u8, bytes.len().div_ceil(CHUNK).max(1) as u8]);
+    dst.extend((data.len() as u16).to_be_bytes());
+    dst.extend(data);
+    dst
 }
 
 #[derive(Default)]

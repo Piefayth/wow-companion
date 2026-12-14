@@ -224,7 +224,7 @@ pub(super) struct Answer {
 
 fn read_stream(
     mut reader: Round,
-    draft: Option<super::draft::Draft>,
+    panel: Option<(super::draft::PanelStore, u32)>,
     follow: impl FnOnce(&mut dyn FnMut(Output)) -> io::Result<Followed>,
     end: impl FnOnce(Round, Ending) -> io::Result<Ended>,
     mut progress: impl FnMut(Progress),
@@ -239,7 +239,24 @@ fn read_stream(
     })? else { return Ok(None) };
     let (spoken, thread, context) = match end(reader, ending)? {
         Ended::Answered { answer, thread, context } => {
-            (super::spoken(&answer, draft.and_then(|file| file.final_panel()))?, thread, context)
+            let fallback = panel.as_ref().and_then(|(store, start)| store.final_since(*start));
+            let spoken = super::spoken(&answer, fallback)?;
+            if let Some((store, _)) = panel {
+                if !answer["panel"].is_null() {
+                    let _ = store.replace(Some(answer["panel"].clone()));
+                } else if let Some(steps) = answer["steps"].as_array() {
+                    for step in steps {
+                        if step.get("kind").and_then(Value::as_str) == Some("panel") {
+                            if step.get("close").and_then(Value::as_bool) == Some(true) {
+                                let _ = store.replace(None);
+                            } else if !step["panel"].is_null() {
+                                let _ = store.replace(Some(step["panel"].clone()));
+                            }
+                        }
+                    }
+                }
+            }
+            (spoken, thread, context)
         }
         Ended::OutOfSteps { thread, context } => (
             Spoken { followups: None, say: String::new(), inbox: None, look: false, fresh: false, modules: Vec::new(), out_of_steps: true },
@@ -488,12 +505,15 @@ pub(super) fn complete(run: &Run, progress: impl FnMut(Progress), leave: impl Fn
         Phase::Thinking { .. } => None,
         Phase::Turn(state) => state.thread.as_deref(),
     };
-    let draft = match (&run.phase, run.attempt()) {
-        (Phase::Turn(_), Some(attempt)) => Some(super::draft::Panel.file(&crate::runs::folder(run.job)?, &run.slot, run.job, attempt)),
+    let panel = match (&run.phase, run.attempt()) {
+        (Phase::Turn(_), Some(_)) => super::draft::panel_store(&run.slot).ok().map(|s| {
+            let start = s.revision();
+            (s, start)
+        }),
         _ => None,
     };
     let answer = read_stream(
-        engine.reader(resumed), draft,
+        engine.reader(resumed), panel,
         |line| crate::runs::follow(run, leave, line),
         |reader, ending| reader.end(ending, &crate::runs::complaints(run)),
         progress,

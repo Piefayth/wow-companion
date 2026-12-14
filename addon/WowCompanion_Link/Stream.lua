@@ -1,5 +1,5 @@
 -- Only live Mail can arm a watch. Saved state can only rule paths out.
--- STREAM_DEMAND(bool) comes from the job model. STREAM_VIEW(nil) retires live data.
+-- STREAM_VIEW(nil) retires live job previews when the stream pauses.
 local K = WC.Kept("Link/Stream")
 local S = WC.Kept("Link/StreamAPI")
 WC.Stream = S
@@ -34,7 +34,7 @@ if K.watch then
 end
 
 local function eligible()
-	if not K.demand or K.loading or InCombatLockdown() or WC.Held() or WC.Link.Unheard() then return false end
+	if K.loading or InCombatLockdown() or WC.Held() or WC.Link.Unheard() then return false end
 	local get = C_CVar.GetCVar
 	local volume = tonumber(get("Sound_MasterVolume"))
 	local bg = get("Sound_EnableSoundWhenGameIsInBG")
@@ -80,12 +80,14 @@ local function join(j, write)
 	end
 	if not K.gen then
 		K.gen = j.generation
+		K.capacity = j.capacity
 		K.dir = root .. ("Stream\\%08x\\"):format(K.gen)
 		local saved = WowCompanionLinkDB.stream
 		local known = type(saved) == "table" and saved.generation == K.gen and integer(saved.spent, 0, 8192)
 		K.spent = known and saved.spent or 0
 		if K.repeated or (K.boot == K.gen and not known) then exclude(math.min(k, 8192)) end
 	end
+	K.capacity = j.capacity
 	if k > j.capacity or not eligible() then
 		S.Stop("inactive")
 		K.first, K.seq = k, q
@@ -173,6 +175,7 @@ local function tick(busy, deadline)
 			if view.gap then
 				S.Resync()
 			else
+				view.gen = w.generation
 				WC.Send("STREAM_VIEW", view)
 			end
 			if K.watch ~= w then return end
@@ -229,16 +232,24 @@ function S.State()
 		slot = w and w.slot, decoding = w and w.task ~= nil, playing = K.play ~= nil }
 end
 
+local function rearm()
+	if K.watch or not eligible() or not (K.gen and K.first and K.seq and K.capacity) then return end
+	if K.first > K.capacity or K.first <= K.spent then return end
+	if not cancel() then return S.Stop("sound") end
+	K.reason = nil
+	K.watch = { slot = K.first, seq = K.seq, generation = K.gen, capacity = K.capacity, seen = {}, streak = 0 }
+	S.Resync()
+end
+
 local bus = WC.Module("Stream")
-bus:On("STREAM_DEMAND", function(running)
-	K.demand = running == true
-	if not K.demand then S.Stop("idle") end
+bus:On("COMPANION_HEARD", function(heard)
+	if heard then rearm() else S.Stop("heartbeat") end
 end)
-bus:On("COMPANION_HEARD", function(heard) if not heard then S.Stop("heartbeat") end end)
-WC.KeptEvents("Link/Stream", { "LOADING_SCREEN_ENABLED", "LOADING_SCREEN_DISABLED", "PLAYER_REGEN_DISABLED",
-	"UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED", "PLAYER_LOGOUT" }, function(_, event)
+WC.KeptEvents("Link/Stream", { "LOADING_SCREEN_ENABLED", "LOADING_SCREEN_DISABLED",
+	"PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED", "PLAYER_LOGOUT" }, function(_, event)
 	if event == "LOADING_SCREEN_ENABLED" then K.loading = true end
-	if event == "LOADING_SCREEN_DISABLED" then K.loading = false return end
+	if event == "LOADING_SCREEN_DISABLED" then K.loading = false rearm() return end
+	if event == "PLAYER_REGEN_ENABLED" then rearm() return end
 	if event == "UI_SCALE_CHANGED" or event == "DISPLAY_SIZE_CHANGED" then K.scale = nil end
 	S.Stop(event)
 end)

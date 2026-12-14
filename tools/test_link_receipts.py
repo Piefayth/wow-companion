@@ -45,7 +45,7 @@ t.scroll.IsVisible=function() return true end
 local db, model=WowCompanionAgentDB, WC.Jobs.Model()
 local line={kind="log",slot="",n=1,job=1,state="answered",text="one\ntwo\nthree"}
 model:Apply({job=1,state="running",slot="",lead=1,attempt=1})
-model:Preview({kind=2,slot="",lead=1,attempt=1,revision=1,spec={title="draft"}})
+WC.Panel.ApplyStream("", {title="draft"})
 line.andThen={kind="batch",steps={{kind="panel",title="done"}}}
 local label=WC.Conversations.Agent
 WC.Conversations.Agent=function() error("preparation") end

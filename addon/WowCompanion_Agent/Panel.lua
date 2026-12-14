@@ -34,7 +34,8 @@ local P = WC.Panel
 
 local K = WC.Kept("Agent/Panel")
 K.historyLimit = 10
-K.drafts = K.drafts or {}
+K.streamRev = K.streamRev or {}
+K.dirty = K.dirty or {}
 -- slot -> true: a reload asked for this session (a look's, a `reload` step's, Link's running low),
 -- the Reload UI action on top of that conversation's panel until the reload itself clears it
 K.reload = K.reload or {}
@@ -67,8 +68,6 @@ end
 -- the open panel's record; with none open, a reload asked for is a panel of its own
 local RELOAD_ONLY = { spec = { title = "Reload" } }
 local function activeRecord(slot)
-	local draft = K.drafts[slot or currentSlot()]
-	if draft and not draft.dismissed then return draft end
 	local st = slotState(slot)
 	if st.open and st.active then return st.history[st.active] end
 	if K.reload[slot or currentSlot()] then return RELOAD_ONLY end
@@ -337,11 +336,11 @@ end
 local function ensureNav()
 	local rec = activeRecord()
 	if not rec then K.nav = nil; return nil end
-	local rootId = rec.draft and "root:live" or rec == RELOAD_ONLY and "root:reload" or "root:" .. tostring(slotState().active)
+	local rootId = rec == RELOAD_ONLY and "root:reload" or "root:" .. tostring(slotState().active)
 	if not K.nav or K.nav:Entry(1).place.spec ~= rec.spec then
 		local title = (rec.spec and (rec.spec.title or rec.spec.to)) or "Panel"
 		K.nav = WC.Nav.New({ id = rootId, title = title, spec = rec.spec })
-		K.nav:Entry(1).filter = (rec.draft and rec or slotState()).view
+		K.nav:Entry(1).filter = slotState().view
 	end
 	return K.nav
 end
@@ -349,9 +348,7 @@ end
 local function setView(nav, key)
 	nav:Top().filter = key
 	if nav:Depth() == 1 then
-		local rec = activeRecord()
-		local st = rec.draft and rec or slotState()
-		st.view = key
+		slotState().view = key
 	end
 	K.chosen = nil
 	if K.ui then K.ui.motion:Reset(); K.ui.list:Reset(); K.ui.scroll:SetVerticalScroll(0) end
@@ -387,7 +384,6 @@ local function buildCurrent()
 		end
 	else
 		built = PB.Build(place.spec, top.filter, {
-			draft = isRoot and place.id == "root:live",
 			reload = isRoot and K.reload[currentSlot()],
 			openInTab = openInTab,
 		})
@@ -480,9 +476,9 @@ function P.Deactivate()
 	selectRow(nil)
 end
 
-function P.IsDraft()
+function P.IsLive()
 	local record = activeRecord()
-	return record and record.draft
+	return record and record.live
 end
 
 local function layout(publication)
@@ -491,7 +487,6 @@ local function layout(publication)
 end
 
 local function panelVerbs(built, it)
-	if activeRecord().draft then return { { label = "Close", run = closePanel } } end
 	local verbs = {}
 	if it and it.kind == "thing" then
 		local open = rowOpen(it)
@@ -541,13 +536,13 @@ local function layDock(ui, width, built)
 end
 
 -- The inset and scroll child change the available scroll distance together.
--- A read-only promotion can finish the reveal. Actions must be ready now.
 local function fit(ui, top, body, publication)
 	local page, sc, progress = K.built, ui.scroller, ui.progress
 	local same = ui.top == top and ui.body == body
 	local moving = not progress:Settled()
-	local preserve = same and moving and (page.draft or not page.map and #page.items == 0)
-	local animate = publication and page.draft
+	local live = activeRecord() and activeRecord().live
+	local preserve = same and moving and (live or not page.map and #page.items == 0)
+	local animate = publication and publication.live
 	local instant = not (animate or preserve)
 	if not same or animate and publication.first then
 		ui.top, ui.body = top, body
@@ -559,7 +554,7 @@ local function fit(ui, top, body, publication)
 	end
 	if publication and publication.follow then
 		sc:PinBottom(instant, animate and same and not moving)
-	elseif publication or not page.draft and not preserve then
+	elseif publication or not live and not preserve then
 		sc:Release()
 	end
 	ui.sizing = true
@@ -608,7 +603,7 @@ draw = function(publication)
 
 	-- Both the title and the trail leave the same room for pending items and history.
 	local st = slotState()
-	local count = activeRecord().draft and "|cffcda86aLive|r" or #st.history > 1 and ("%d/%d"):format(st.active or 1, #st.history) or ""
+	local count = activeRecord().live and "|cffcda86aLive|r" or #st.history > 1 and ("%d/%d"):format(st.active or 1, #st.history) or ""
 	local waiting = WC.ITEM_WAIT .. (count ~= "" and "  " or "") .. count
 	ui.status:SetText(waiting)
 	local stateW = math.ceil(ui.status:GetStringWidth()) + pad
@@ -672,7 +667,7 @@ draw = function(publication)
 		ui.mapView.frame:SetPoint("TOPLEFT", ui.panel, "TOPLEFT", pad, -y)
 		ui.mapView.frame:SetPoint("TOPRIGHT", ui.panel, "TOPRIGHT", -pad, -y)
 		local map = setmetatable({}, { __index = built.map })
-		map.onPick = not built.draft and function(entry)
+		map.onPick = function(entry)
 			if entry and entry.key then
 				K.chosen = entry.key
 				draw()
@@ -824,7 +819,6 @@ openHistory = function()
 end
 
 selectHistory = function(idx)
-	K.drafts[currentSlot()] = nil
 	local st = slotState()
 	if not st.history[idx] then return end
 	st.active = idx
@@ -839,10 +833,12 @@ end
 closePanel = function(slot)
 	slot = slot or currentSlot()
 	local st = slotState(slot)
-	local draft = K.drafts[slot]
-	if draft then draft.dismissed = true end
 	st.open = false
 	K.reload[slot] = nil
+	if InCombatLockdown() then
+		K.dirty[slot] = true
+		return
+	end
 	if slot == currentSlot() then
 		K.nav = nil
 		K.chosen = nil
@@ -1116,18 +1112,21 @@ local function panelText(ui, visit)
 	end
 end
 
--- Transient pages share the window and its row pool, never the saved stack.
-local function present(slot)
-	if InCombatLockdown() then return end
+local function present(slot, keepLive)
+	if InCombatLockdown() then
+		K.dirty[slot] = true
+		return
+	end
+	K.dirty[slot] = nil
 	local frame = WC.Companion.built()
 	if slot ~= currentSlot() then return WC.Window.PublishSlots(frame) end
 	local ui = K.ui
 	local prior, record = ui and ui.record, activeRecord()
-	local keep = prior and prior.draft and record and ui.slot == slot
+	local keep = keepLive and prior and record and ui.slot == slot
 	local scroll = keep and ui.root:IsShown() and ui.scroll:GetVerticalScroll()
 	local before = {}
 	-- A fresh page starts at the top. Only follow an already scrolled
-	-- draft whose reader is at the end, never a selected action.
+	-- live panel whose reader is at the end.
 	local follow = scroll and ui.scroller:AtEnd()
 		and (ui.scroller:Mode() == "bottom" or ui.scroll:GetVerticalScrollRange() > 0)
 	if scroll then
@@ -1142,7 +1141,7 @@ local function present(slot)
 	cancelHold()
 	K.nav, K.chosen, K.hovered, K.built = nil, nil, nil, nil
 	if not frame or not frame:IsShown() or frame.currentTab ~= 1 then return WC.Window.PublishSlots(frame) end
-	layout({ first = not scroll, follow = follow })
+	layout({ first = not scroll, follow = follow, live = record and record.live })
 	ui = K.ui
 	if not ui or not ui.root:IsShown() then return end
 	panelText(ui, function(fs)
@@ -1150,23 +1149,35 @@ local function present(slot)
 	end)
 end
 
-function P.ShowDraft(slot, spec)
-	local old = K.drafts[slot]
-	if old and old.dismissed then return end
-	K.drafts[slot] = { draft = true, spec = spec, view = old and old.view }
-	present(slot)
-end
-
-function P.ClearDraft(slot)
-	if not K.drafts[slot] then return end
-	K.drafts[slot] = nil
-	present(slot)
+-- Live streamed panel update: persisted directly in WowCompanionAgentDB.panels[slot].
+-- Updating an open live panel refreshes the top entry in place without flooding history.
+function P.ApplyStream(slot, spec)
+	slot = slot or currentSlot()
+	if type(spec) ~= "table" then
+		closePanel(slot)
+		return
+	end
+	local st = slotState(slot)
+	local saved = copyData(spec)
+	saved.kind = nil
+	saved.slot = nil
+	local top = st.open and st.active == #st.history and st.history[st.active]
+	if top and top.live then
+		top.at = time()
+		top.spec = saved
+		present(slot, true)
+	else
+		st.history[#st.history + 1] = { at = time(), spec = saved, live = true }
+		while #st.history > K.historyLimit do table.remove(st.history, 1) end
+		st.active = #st.history
+		st.view = nil
+		st.open = true
+		present(slot, false)
+	end
 end
 
 function P.Open(spec, slot)
 	slot = slot or WC.Link.Current() or currentSlot()
-	local draft = K.drafts[slot]
-	K.drafts[slot] = nil
 	local st = slotState(slot)
 	if type(spec) ~= "table" or spec.close == true then
 		closePanel(slot)
@@ -1175,13 +1186,20 @@ function P.Open(spec, slot)
 	local saved = copyData(spec)
 	saved.kind = nil
 	saved.slot = nil
-	st.history[#st.history + 1] = { at = time(), spec = saved }
-	while #st.history > K.historyLimit do table.remove(st.history, 1) end
-	st.active = #st.history
-	local keep = draft and not draft.dismissed
-	st.view = keep and draft.view or nil
-	st.open = true
-	present(slot)
+	local top = st.open and st.active == #st.history and st.history[st.active]
+	local wasLive = top and top.live
+	if wasLive then
+		top.at = time()
+		top.spec = saved
+		top.live = nil
+	else
+		st.history[#st.history + 1] = { at = time(), spec = saved }
+		while #st.history > K.historyLimit do table.remove(st.history, 1) end
+		st.active = #st.history
+		st.view = nil
+		st.open = true
+	end
+	present(slot, wasLive)
 	return ("panel opened: %s"):format(saved.title or saved.to or "Panel")
 end
 
@@ -1217,7 +1235,6 @@ P.Draw = draw
 WC.Link.Handle("panel", function(inbox)
 	for _, issue in ipairs(inbox.issues or {}) do WC.Sandbox.Record("panel", issue) end
 	if inbox.issues and not (inbox.to or inbox.sections or inbox.views) then
-		P.ClearDraft(inbox.slot or WC.Link.Current() or currentSlot())
 		return "panel declined"
 	end
 	return P.Open(inbox, inbox.slot)
@@ -1253,12 +1270,23 @@ K.events:SetScript("OnUpdate", function(_, dt)
 end)
 
 local mod = WC.Module("AgentPanel")
+mod:On("STREAM_VIEW", function(view)
+	if not view or view.kind ~= 2 then return end
+	if view.gen and view.gen ~= K.streamGen then
+		K.streamGen = view.gen
+		K.streamRev = {}
+	end
+	local slot = view.slot or ""
+	if view.revision <= (K.streamRev[slot] or 0) then return end
+	K.streamRev[slot] = view.revision
+	P.ApplyStream(slot, view.clear and nil or view.spec)
+end)
 mod:On("COMBAT_CHANGED", function(inCombat)
 	if inCombat then
 		cancelHold()
 		hideSurfaces()
-	elseif K.ui and K.ui.slot == currentSlot() and K.ui.record ~= activeRecord() then
-		return present(currentSlot())
+	elseif K.dirty[currentSlot()] or (K.ui and K.ui.slot == currentSlot() and K.ui.record ~= activeRecord()) then
+		return present(currentSlot(), true)
 	end
 	layout()
 end)
