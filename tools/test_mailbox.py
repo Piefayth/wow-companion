@@ -948,10 +948,11 @@ end""")
         PENDING = nil
         TICK(8)
         assert(WC.Mail.Collection().status == "interrupted" and not WC.Mail.CanCollect())
-        C_Mail.IsCommandPending = pending
+        -- While the server command is still pending, an inbox update must not clear interrupted prematurely
         FIRE("MAIL_INBOX_UPDATE")
         assert(not WC.Mail.CanCollect() and COLLECTED() == "")
-        FIRE("MAIL_FAILED", 5504)
+        -- Once no command is pending and the inbox confirms the item did not land, clear the deadlock without recording a collection
+        C_Mail.IsCommandPending = pending
         FIRE("MAIL_INBOX_UPDATE")
         assert(WC.Mail.CanCollect() and COLLECTED() == "")
     """)

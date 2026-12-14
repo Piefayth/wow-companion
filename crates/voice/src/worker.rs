@@ -11,6 +11,10 @@ use wow_companion_settings::platform;
 pub(super) const DEADLINE: Duration = Duration::from_secs(120);
 pub(super) const MAX_PENDING: usize = 4;
 const MAX_FRAME: usize = 16 * 1024 * 1024;
+// WASAPI delivers about 10 ms capture packets; 2048 slots give roughly 20 s of
+// burst headroom when a previous clip is finishing or the CPU is busy, without
+// letting a wedged worker grow memory unboundedly.
+const FEED_QUEUE: usize = 2048;
 
 type Reply = Sender<io::Result<String>>;
 enum Feed {
@@ -50,7 +54,7 @@ impl Engine {
         let mut command = std::process::Command::new(std::env::current_exe()?);
         command.args(["run", "speech-worker", speech, path]);
         let (process, input, output) = platform::piped(&command, 8 << 30, 8 << 30)?;
-        let (feed, queue) = mpsc::sync_channel(64);
+        let (feed, queue) = mpsc::sync_channel(FEED_QUEUE);
         let (loaded, ready) = mpsc::channel();
         std::thread::Builder::new().name("speech pipe".into()).spawn(move || {
             if let Err(err) = pump(input, output, loaded, queue) { eprintln!("speech worker: {err}"); }

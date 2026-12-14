@@ -320,6 +320,22 @@ impl Pending {
     }
 }
 
+/// Automatic worker restarts allowed within RESTART_WINDOW before giving up
+/// and asking the user to re-select the engine.
+const MAX_AUTO_RESTARTS: usize = 3;
+const RESTART_WINDOW: Duration = Duration::from_secs(60);
+
+fn allow_auto_restart(history: &mut std::collections::VecDeque<Instant>, now: Instant) -> bool {
+    while history.front().is_some_and(|at| now.saturating_duration_since(*at) > RESTART_WINDOW) {
+        history.pop_front();
+    }
+    if history.len() >= MAX_AUTO_RESTARTS {
+        return false;
+    }
+    history.push_back(now);
+    true
+}
+
 fn save_speech(choice: &str, heard: &mut impl FnMut(Event) -> io::Result<()>) -> bool {
     let pending = CHANGES.lock().unwrap();
     if pending.iter().any(|(key, _)| key == "speech") { return false }
@@ -410,6 +426,7 @@ pub fn listen(
     let mut retry_pad = Instant::now();
     let mut retry_mic = Instant::now();
     let mut healed_at: Option<Instant> = None;
+    let mut worker_restarts = std::collections::VecDeque::<Instant>::new();
     loop {
         // One admitted generation at a time. A timeout retires every queued
         // clip on that process, so later requests cannot pile up behind it.
@@ -440,16 +457,28 @@ pub fn listen(
         }
         if failed {
             failed = false;
+            let previous = speech_of(&options).to_owned();
             engine = None;
             set_speech(&mut options, "none");
             publish(&options);
             microphone = None;
             if holding { holding = false; blocked = true; end_press(); }
+            let restarting = previous != "none" && allow_auto_restart(&mut worker_restarts, Instant::now());
+            let why = if restarting {
+                "Speech engine interrupted; restarting automatically."
+            } else {
+                "Speech worker stopped. Re-select the engine to retry."
+            };
             for pending in results.drain(..) {
-                let _ = heard(Event::Empty(pending.job, pending.slot, "Speech worker stopped. Re-select the engine to retry."));
+                let _ = heard(Event::Empty(pending.job, pending.slot, why));
             }
             PENDING.store(0, Ordering::SeqCst);
-            let _ = heard(Event::Notice("Speech stopped. Type requests or re-select the engine to restart."));
+            if restarting {
+                eprintln!("speech worker restarting automatically ({previous})");
+                requested = Some((previous, false));
+            } else {
+                let _ = heard(Event::Notice("Speech stopped. Type requests or re-select the engine to restart."));
+            }
         }
         if SHUTDOWN.load(Ordering::SeqCst) {
             for pending in results.drain(..) {
@@ -746,6 +775,17 @@ pub fn listen(
 #[cfg(test)]
 mod slot_tests {
     use super::{pad, Event, Keys, Slot};
+
+    #[test]
+    fn transient_worker_failures_auto_restart_up_to_budget() {
+        let mut history = std::collections::VecDeque::new();
+        let t0 = super::Instant::now();
+        assert!(super::allow_auto_restart(&mut history, t0));
+        assert!(super::allow_auto_restart(&mut history, t0 + super::Duration::from_secs(5)));
+        assert!(super::allow_auto_restart(&mut history, t0 + super::Duration::from_secs(10)));
+        assert!(!super::allow_auto_restart(&mut history, t0 + super::Duration::from_secs(15)));
+        assert!(super::allow_auto_restart(&mut history, t0 + super::Duration::from_secs(65)));
+    }
 
     #[test]
     fn worker_exit_fails_only_its_outstanding_clips() {
