@@ -77,8 +77,10 @@ def archived_items(scan):
 @cache
 def archive(path):
     views = []
-    for s in saves.read(path).variables["WowCompanionMarketDB"]["scans"]:
-        house = s.get("house") or s["id"].split("@")[0].split()[-1]
+    # Some saves hold no scans; older copies wrote the house with a leading space.
+    for s in saves.read(path).variables["WowCompanionMarketDB"].get("scans", []):
+        house = (s.get("house") or s["id"].split("@")[0].split()[-1]).strip()
+        s = {**s, "house": house}
         views.append((s, Scan(lambda s=s: archived_items(s), house, s["taken"], s["bands"])))
     return views
 
