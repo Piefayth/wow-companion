@@ -678,7 +678,7 @@ def main():
                  os.path.join(CORE, "Chart.lua"), os.path.join(CORE, "Lines.lua"), os.path.join(CORE, "MapView.lua"), os.path.join(CORE, "ScrollBar.lua"), os.path.join(CORE, "Row.lua"), os.path.join(CORE, "PageChrome.lua"), os.path.join(CORE, "ToolPage.lua"), os.path.join(CORE, "ToolMouse.lua"),
                  os.path.join(MARKET, "Market.lua"), os.path.join(MARKET, "Mail.lua"),
                  os.path.join(CORE, "Motion.lua"),
-                 os.path.join(AGENT, "Transcript.lua"), os.path.join(AGENT, "ConvList.lua"), os.path.join(AGENT, "Window.lua"),
+                 os.path.join(AGENT, "Transcript.lua"), os.path.join(AGENT, "ConvList.lua"), os.path.join(CORE, "Pages.lua"), os.path.join(AGENT, "Window.lua"),
                  os.path.join(AGENT, "WindowKeys.lua")):
         hl.execute(open(path, encoding="utf-8").read())
     hl.globals().WINDOW_SRC = open(os.path.join(AGENT, "Window.lua"), encoding="utf-8").read()

@@ -66,6 +66,77 @@ local function choose(label, duration)
     error("missing menu entry "..label)
 end
 status()
+do
+    win.SelectTab(#win.Tabs)
+    local page = WC.Kept("SettingsPage")
+    local function check()
+        local i=0
+        local commands = WC.Pages.Resolve("settings:Models").items
+        for _,e in ipairs(page.rows) do
+            if e.row.section=="Models" then
+                i=i+1
+                local key="agent_model_"..settings.agents[i].slot
+                assert(e.row.key==key and commands[i].key=="settings:btn:Models:"..key)
+                if i==2 then assert(e.y and e.frame:IsVisible()) end
+            end
+        end
+        assert(i==#settings.agents and #commands==i)
+        return commands[2]
+    end
+    local original=check()
+    WC.SettingsPage.ScrollTo("Models")
+    WC.SettingsPage.PadMove(0,1)
+    local selected=page.padIdent
+    assert(selected=="Models:agent_model_l1")
+    settings.agents[2],settings.agents[3]=settings.agents[3],settings.agents[2]
+    status()
+    assert(check().key~=original.key and selected==page.padIdent)
+    local function button()
+        for _,e in ipairs(page.rows) do if e.row.key=="agent_model_l1" then return e.frame end end
+    end
+    local frame=button()
+    for i=1,3 do
+        local removed=table.remove(settings.agents,3)
+        status()
+        check()
+        assert(not button() and not frame:IsShown() and page.padIdent~=selected)
+        table.insert(settings.agents,3,removed)
+        status()
+        assert(button()==frame)
+        original.action.fn()
+        assert(not WC.ConvMenu.Open(), "a retired command reached a rebound control")
+    end
+    settings.agents[2],settings.agents[3]=settings.agents[3],settings.agents[2]
+    status()
+    win.SelectTab(1)
+end
+do
+    WC.Panel.Open({title="B",sections={{kind="facts",rows={{kind="count",label="Test",n=1}}}}},"l1")
+    local panel=WC.Panel.Frame()
+    assert(win:GetAttribute("convPanel2") and not win:GetAttribute("convPanel3"))
+    ENTER_COMBAT()
+    settings.agents[2],settings.agents[3]=settings.agents[3],settings.agents[2]
+    status()
+    pad("PADDRIGHT")
+    assert(WowCompanion_ViewSlot()=="l1" and panel:IsShown() and win:GetAttribute("convIdx")==2)
+    pad("PADDRIGHT")
+    assert(WowCompanion_ViewSlot()=="l2" and not panel:IsShown() and win:GetAttribute("convIdx")==3)
+    pad("PADDLEFT")
+    assert(WowCompanion_ViewSlot()=="l1" and panel:IsShown())
+    LEAVE_COMBAT()
+    assert(win:GetAttribute("convIdx")==3 and win:GetAttribute("convPanel3"))
+    WC.Panel.Close("l1")
+    ENTER_COMBAT()
+    local removed=table.remove(settings.agents,3)
+    status()
+    assert(WowCompanion_ViewSlot()=="")
+    table.insert(settings.agents,2,removed)
+    status(nil,"l2")
+    assert(WowCompanion_ViewSlot()=="")
+    LEAVE_COMBAT()
+    assert(WowCompanion_ViewSlot()=="l2" and win:GetAttribute("convIdx")==3)
+    WowCompanion_SetConversation("")
+end
 assert(win.newConversation == nil, "no + New button in header")
 pad("PAD4")
 choose("New conversation")

@@ -140,7 +140,12 @@ WC.Perf = { Call = function(name, fn, text, ...)
 	return fn(text, ...)
 end, Wrap = function(_, fn) return fn end }
 C_Timer.NewTimer = function() return { Cancel = function() end } end
-WC.Send = function() end
+local listeners={}
+WC.Module = function() return {On=function(_,key,fn)
+    listeners[key]=listeners[key] or {}
+    table.insert(listeners[key],fn)
+end} end
+WC.Send = function(key,...) for _,fn in ipairs(listeners[key] or {}) do fn(...) end end
 WC.Link = { Audit = function() end, Handle = function() end, UNHEARD = "companion not heard from",
 	Unheard = function() return not HEARD and "companion not heard from" or nil end }
 WC.Conversations = { Agent = function() end, Wire = function(k) return k == "" and "main" or k end }
@@ -538,9 +543,6 @@ end
 """
 
 AGENT_GAME = r"""
-local on = {}
-WC.Module = function() return {On=function(_,key,fn) on[key]=fn end} end
-WC.Send = function(key,...) if on[key] then on[key](...) end end
 WC.Tap = {}
 WC.Conversations.list = {""}
 WC.Conversations.Label = function() return "Main" end
@@ -652,9 +654,7 @@ t.scroll.IsVisible=function() return visible end
 watchViewport(t)
 local function deliver(e)
     e.kind,e.slot="log",""
-    local result=LOG(e)
-    if result~=WC.Link.HELD then WC.Send("JOB_MESSAGE",e) end
-    return result
+    return LOG(e)
 end
 local function start(id,lead)
     WC.Send("JOB_MESSAGE",{kind="progress",started=true,state="running",job=id,lead=lead or id,attempt=1,slot="",text="thinking"})
@@ -666,7 +666,7 @@ local function draft(id,n,text)
     WC.Send("STREAM_VIEW",{kind=1,slot="",lead=id,attempt=1,round=0,revision=n,offset=0,total=#text,text=text})
 end
 local function final(id,n)
-    return {job=id,state="answered",list={{job=id,state="answered"}},who="claude",text="**Final**",n=n}
+    return {kind="log",job=id,state="answered",list={{job=id,state="answered"}},who="claude",text="**Final**",n=n}
 end
 deliver({who="you",text="first",job=10,state="queued",n=1})
 start(10)
@@ -790,11 +790,9 @@ local answer=final(10,7)
 answer.list[2]={job=15,state="answered"}
 answer.andThen={kind="batch",steps={{kind="panel",title="Committed"}}}
 assert(LOG(answer)~=WC.Link.HELD)
-assert(not t.live and live.head.released and live.body.released and t.batching and not CAPTION)
+assert(not t.live and live.head.released and live.body.released and not t.batching and not CAPTION)
 assert(not toggle:IsVisible() and not inset:IsVisible())
-WC.Jobs.Refresh()
-assert(not t.live)
-WC.Send("JOB_MESSAGE",answer)
+assert(WC.Jobs.Model():Ended(10) and WC.Jobs.Model():Ended(15))
 assert(not t.batching and not t.live and offset==stable.y+3 and stable.job==11)
 assert(PAGE.title=="Second" and not next(WC.Jobs.Model().drafts)) -- until Link runs the step
 PAGE=nil

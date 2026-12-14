@@ -176,7 +176,6 @@ bus:On("COMPANION_HEARD", function(heard)
 end)
 bus:On("COMPANION_STATUS", function(inbox)
 	local now = type(inbox.settings) == "table" and inbox.settings or {}
-	if now.agents then WC.AfterCombat(K.syncRows) end
 	for key, edit in pairs(K.pending) do
 		local refusal = inbox.set or inbox.bind
 		if not inbox.submission or inbox.submission == edit.key then
@@ -283,7 +282,7 @@ local function current(key)
 	return K.pending[key] and K.pending[key].value or now and now[key]
 end
 local function valueRow(key, order, label, what, options, section)
-	return WC.SettingsPage.Add({
+	WC.SettingsPage.Add({
 		kind = "dropdown", section = section or SECTION, order = order, key = key, label = label, off = WC.Link.Unheard,
 		text = note(key, what),
 		options = options,
@@ -317,46 +316,8 @@ valueRow("mic", 112, "Microphone", "The input the companion listens on.",
 		return list
 	end)
 
-local function addConversation(i, slot)
-	local model = WC.SettingsPage.Add({
-		kind = "button", section = "Models", order = i, key = "agent_model_" .. WC.Conversations.Wire(slot),
-		label = function() return WC.Conversations.Label(slot) end,
-		button = function() return WC.Conversations.ModelName(WC.Conversations.Agent(slot)) end,
-		text = function()
-			local agent = WC.Conversations.Agent(slot)
-			if not agent then return "Waiting for model settings." end
-			return WC.Conversations.ModelTitle(agent) .. "\nApplies to the next request. Each engine resumes its own thread."
-		end,
-		off = function()
-			if not WC.ConvMenu then return "Agent disabled" end
-			return WC.Link.Unheard() or not WC.Conversations.Agent(slot) and "Not reported" or nil
-		end,
-		onClick = function() WC.ConvMenu.Models(slot) end,
-	})
-	local permission = valueRow("dev_load_" .. WC.Conversations.Wire(slot), 120 + i, function() return WC.Conversations.Label(slot) end,
+WC.Conversations.SettingsRows("Live addon edits", "dev_load_", 120, function(slot, key, order)
+	valueRow(key, order, function() return WC.Conversations.Label(slot) end,
 		"Allow this conversation to run its edited addon files in the current game session. Applies at its next request.",
 		function() return { "off", "on" } end, "Live addon edits")
-	return { model = model, permission = permission, order = i }
-end
-
-local mounted = {}
-function K.syncRows()
-	local current = {}
-	for i, slot in ipairs(WC.Conversations.list) do
-		local rows = mounted[slot] or addConversation(i, slot)
-		if rows.order ~= i then
-			rows.order, rows.model.order, rows.permission.order = i, i, 120 + i
-		end
-		current[slot] = rows
-	end
-	for slot in pairs(mounted) do
-		if not current[slot] then
-			local wire = WC.Conversations.Wire(slot)
-			WC.SettingsPage.Remove("Models", "agent_model_" .. wire)
-			WC.SettingsPage.Remove("Live addon edits", "dev_load_" .. wire)
-		end
-	end
-	mounted = current
-end
-K.syncRows()
-
+end)

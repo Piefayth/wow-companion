@@ -62,7 +62,7 @@ class Sim:
         self.deps = self.lua.table_from({"now": lambda: sim.t, "wall": lambda: 1.79e12 + sim.t,
                                          "heard": lambda: True, "command": command,
                                          "store": self.lua.table(), "lines": self.lua.table(),
-                                         "changed": lambda: None})
+                                         "changed": lambda turn: None})
         self.m = self.model.new(self.deps)
 
     def reload(self):
@@ -100,12 +100,11 @@ class Sim:
     def game_receive(self, msg):
         t = self.lua.table_from({k: (self.lua.table_from([self.lua.table_from(e) for e in v]) if k == "list" else v)
                                  for k, v in msg.items()})
-        if msg["kind"] == "log" and not self.m.Hold(self.m, msg["slot"], msg["n"]):
+        if not self.m.Apply(self.m, t):
             return
         if msg["kind"] == "log":
             key = (msg["slot"], msg["n"])
             self.applied[key] = self.applied.get(key, 0) + 1
-        self.m.Apply(self.m, t)
 
     def new_id(self):
         # ids are wall-clock ms, as the PC's are: a reload keeps a day of them
@@ -284,7 +283,7 @@ def heartbeat():
     deps = lua.table_from({"now": lambda: state["t"], "wall": lambda: 1.79e12 + state["t"],
                            "heard": lambda: state["heard"],
                            "command": lambda verb, slot, ident: state["drawn"].append(verb),
-                           "store": lua.table(), "lines": lua.table(), "changed": lambda: None})
+                           "store": lua.table(), "lines": lua.table(), "changed": lambda turn: None})
     m = model.new(deps)
     p = []
     job = 1_790_000_000_000
@@ -388,10 +387,9 @@ def previews():
         m:Apply(start(10,1))
         assert(not next(m.views) and not view(2,1) and view(0,1,2))
         local ending={slot="",list={{job=10,state="answered"},{job=12,state="answered"}}}
-        assert(m:Closing(ending)==10 and not view(0,2,2))
-        local _, closing=m:Work("")
-        assert(not closing and not next(m.views))
         m:Apply(ending)
+        local _, work=m:Work("")
+        assert(not work and not next(m.views))
         assert(not demand[#demand] and not view(0,3,2))
         m:Apply(start(10,3))
         assert(not m:Running(""))

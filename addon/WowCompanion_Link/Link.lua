@@ -646,7 +646,11 @@ local function dispatch(inbox, label)
 			inbox.text and (" " .. tostring(inbox.text):sub(1, 60)) or ""))
 	end
 	local ok, result = WC.Perf.Call("Link handle " .. tostring(inbox.kind), handler, inbox)
-	if not ok then report(label, "error: " .. tostring(result)) end
+	if not ok then
+		current = nil
+		report(label, "error: " .. tostring(result))
+		return
+	end
 	if result ~= HELD and (inbox.job or inbox.list) then WC.Send("JOB_MESSAGE", inbox) end
 	-- A reply and the action it describes are one thought, so they ride in one
 	-- message: two sends would mean two bells and two seconds of waiting between
@@ -881,6 +885,7 @@ WC.Link = {
 	TAP_MAX = TAP_MAX,
 	-- Status.lua: the heartbeat went stale (false) or fresh again (true)
 	Heartbeat = heartbeat,
+	MailOwner = function() return WowCompanionLinkDB.mailOwner end,
 	HELD = HELD,
 	Handle = function(kind, fn) handlers[kind] = fn end,
 	Run = function(step)

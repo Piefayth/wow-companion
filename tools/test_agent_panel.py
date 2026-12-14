@@ -13,13 +13,28 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import harness_compendium  # noqa: E402
 import luagame  # noqa: E402
-from harness_window import panel_runtime
+import harness_window
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 CORE = os.path.join(ROOT, "addon", "WowCompanion")
 AGENT = os.path.join(ROOT, "addon", "WowCompanion_Agent")
 ERRANDS = os.path.join(ROOT, "addon", "WowCompanion_Errands")
 BAGS = os.path.join(ROOT, "addon", "WowCompanion_Bags")
+
+
+def panel_runtime():
+    lua = harness_window.panel_runtime()
+    with open(os.path.join(AGENT, "Window.lua"), encoding="utf-8") as source:
+        window = source.read()
+    lua.execute(window[window.index("local RIM ="):window.index("local TAB_ART")] + """
+        WC.CanShowPassive = function() return true end
+        function WINDOW.UpdateTabCombat() end
+        function WINDOW.placeRoom(publication) WC.Window.LayoutRoom(WINDOW, publication) end
+        WC.Module("RequestBox"):On("INPUT_MODE", function() WINDOW.placeRoom() end)
+        function FOCUS_LOG() FOCUSED_FRAME = WINDOW WINDOW.placeRoom() end
+        function FOCUS_PANEL() FOCUSED_FRAME = WowCompanionPanel WINDOW.placeRoom() end
+    """)
+    return lua
 
 
 DRAFTS = r"""
@@ -103,7 +118,6 @@ pad.move(0,-1)
 assert(offset==0)
 range=120
 offset=35
-local after
 local counts={}
 for n=1,8 do counts[n]={kind="facts",rows={{kind="count",label="Found",n=n}}} end
 WC.Link.Run({kind="panel",title="Committed",sections=counts})
@@ -127,18 +141,17 @@ P.ClearDraft("")
 assert(P.HistoryCount()==1 and P.Title()=="Committed" and P.Frame():IsShown())
 P.Close()
 assert(not P.IsOpen())
-WC.AfterCombat=function(fn) if COMBAT then after=fn else fn() end end
 COMBAT=true
 show("Deferred")
 assert(not P.Frame():IsShown())
 COMBAT=false
-after()
+WC.Send("COMBAT_CHANGED",false)
 assert(P.Frame():IsShown() and P.Title()=="Deferred")
 COMBAT=true
 P.ClearDraft("")
 assert(P.Frame():IsShown())
 COMBAT=false
-after()
+WC.Send("COMBAT_CHANGED",false)
 assert(not P.Frame():IsShown() and P.HistoryCount()==1 and P.LastTitle()=="Committed")
 
 -- Stream four revisions through the job model, including a burst inside a fade.
@@ -192,7 +205,7 @@ assert(third:GetAlpha()==1 and not next(K.ui.fades.active))
 assert(content:GetHeight()>h2 and not content.clipping)
 local final=grow(4)
 assert(label(1)==first and first:GetAlpha()==1 and label(4):GetAlpha()<1)
-assert(model:Closing({job=42,state="answered",slot=""},true)==42)
+model:Prepare({job=42,state="answered",slot=""})({slot="",promoting=true})
 assert(not model:Preview({kind=2,slot="",lead=42,attempt=1,revision=5,clear=true}))
 final.kind="panel"
 WC.Link.Run(final)
@@ -323,7 +336,7 @@ local function resize(n,withMap,frames)
         covered()
         assert((offset-y)*(endAt-y)>=-1e-6 and (endAt-offset)*(endAt-y)>=-1e-6)
         y=offset
-        if i==4 then P.OnFocusChanged(); covered() end
+        if i==4 then WINDOW.placeRoom(); covered() end
     end
     if frames>=22 then
         assert(math.abs(y-endAt)<1e-6 and not K.ui.motion:IsActive())
@@ -377,8 +390,8 @@ assert(WC.Pages.FromPlace({ kind = "list", set = "zone", arg = 1451 }) == "zone:
 assert(WC.Pages.FromPlace({ kind = "link", open = "buy", arg = 8170 }) == "counter:buy:8170")
 assert(WC.Pages.FromPlace({ kind = "chart", item = 8170 }) == "chart:8170")
 
--- Window build calls WC.Panel.PlaceRoom(WINDOW) before drawing
-WC.Panel.PlaceRoom(WINDOW)
+-- Mount the room before the first publication.
+WINDOW.placeRoom()
 do
 	WRAPS = true
 	-- a long label and a wrapped value (a live value's words) lay without overlap at any width
@@ -528,12 +541,12 @@ assert(WINDOW.convWell:IsShown(), "Chat header band stays intact when Panel is f
 -- another tab: the Chat tab's header (its conversation tabs) is never shown there
 WINDOW.currentTab = 2
 FOCUS_LOG()
-WC.Panel.OnTab(WINDOW, 2)
+WINDOW.placeRoom()
 assert(not WINDOW.convWell:IsShown(), "convWell stays hidden on another tab")
-WC.Panel.PlaceRoom(WINDOW)
+WINDOW.placeRoom()
 assert(not WINDOW.convWell:IsShown(), "convWell stays hidden on another tab after a relayout")
 WINDOW.currentTab = 1
-WC.Panel.OnTab(WINDOW, 1)
+WINDOW.placeRoom()
 FOCUS_PANEL()
 assert(WC.Panel.Chosen().name == "Stonelash Scorpid")
 
@@ -585,6 +598,32 @@ assert(K.nav:Depth() == 1 and K.built.title == "Rugged Leather" and WC.Panel.Cho
 assert(pad.circle == nil, "pad.circle must be nil at panel root so WindowKeys closes the Companion window")
 WC.Panel.Close()
 assert(not WC.Panel.IsOpen() and not WC.Panel.Focused(), "WC.Panel.Close dismisses the panel")
+
+-- The Counter provider also offers a generic front. It cannot authorize Buy.
+do
+	local pages, calls, available = WC.Pages, 0, false
+	local from = {tab="Chat"}
+	pages.Opens("buy", function(id, source)
+		assert(id == 123 and source == from)
+		calls = calls + 1
+	end, function() return available end)
+	local addr = "counter:buy:123"
+	OPENED_TAB = nil
+	assert(not pages.CanOpenTab(addr) and not pages.OpenInTab(addr, from) and not OPENED_TAB)
+	available = true
+	assert(pages.CanOpenTab(addr))
+	available = false
+	assert(not pages.OpenInTab(addr, from) and calls == 0 and not OPENED_TAB)
+	available = true
+	pages.SetCanShowTab(function() return false end)
+	assert(not pages.CanOpenTab(addr) and not pages.OpenInTab(addr, from))
+	pages.SetCanShowTab(nil)
+	assert(pages.OpenInTab("buy:123", from) and calls == 1 and not OPENED_TAB)
+	local show = WC.Kept("Core/Pages").showTab
+	pages.SetShowTab(nil)
+	assert(not pages.CanOpenTab(addr) and not pages.OpenInTab(addr, from) and calls == 1)
+	pages.SetShowTab(show)
+end
 
 -- 2. Cross-tab addresses: Errands (front, plan, errand), Counter (front, posts, sell, buy, inbox), Settings, Equip
 for _, check in ipairs({
@@ -965,7 +1004,7 @@ pad.move(0, 1)
 n, at = lit()
 assert(n == 1 and at.label == "SKINNED", ("the cursor moves onto the skinned row alone, got %d lit"):format(n))
 assert(WC.Panel.Chosen().label == "SKINNED", "the chosen row is the skinned one")
-WC.Panel.PlaceRoom(WINDOW)
+WINDOW.placeRoom()
 n, at = lit()
 assert(n == 1 and at.label == "SKINNED", "a redraw keeps the cursor on the skinned row")
 pad.crossDown()
@@ -997,7 +1036,7 @@ do
 	assert(WC.Panel.Chosen().key == K.built.map.marks[1].key)
 	local chosen = WC.Panel.Chosen().ident
 	ready = true
-	WC.Panel.PlaceRoom(WINDOW)
+	WINDOW.placeRoom()
 	assert(WC.Panel.Chosen().ident == chosen and K.built.items[2].ident == chosen)
 	assert(K.built.items[1].key == K.built.map.marks[1].key and K.built.items[2].key ~= K.built.map.marks[1].key)
 	pad.crossDown()
@@ -1249,7 +1288,7 @@ do
 	local y1, y2, titleW = doorY(1), doorY(2), ui.title:GetWidth()
 	assert(K.built.waiting and ui.status:GetText():find(WC.ITEM_WAIT, 1, true))
 	items["item:252536"] = ready
-	WC.Panel.OnFocusChanged()
+	WINDOW.placeRoom()
 	assert(not K.built.waiting and not ui.status:GetText():find(WC.ITEM_WAIT, 1, true))
 	assert(#tipsOf(K.built)[1].tips[2] > 1 and #tipsOf(K.built)[1].deltas > 0 and ui.title:GetWidth() == titleW)
 	assert(doorY(1) == y1 and doorY(2) == y2, "item data moved an inspect door")
@@ -2217,7 +2256,39 @@ def test_uncached_icons():
     """)
 
 
+def test_recycled_panel_row():
+    panel_runtime().execute("""
+    local K = WC.Kept("Agent/Panel")
+    MOUSE = true
+    WC.PanelBuild.Build = function()
+        return { title="Items", items={
+            WC.Row.Thing({key="a",name="A",dest=WC.Row.To("item:8170")}),
+            WC.Row.Thing({key="b",name="B",dest=WC.Row.To("item:14047")}),
+        } }
+    end
+    WC.Panel.Open({title="Items"})
+    local list = K.ui.list
+    local row = list.painted[1]
+    local a, b = row.entry, list.painted[2].entry
+    assert(a.kind=="thing" and b.kind=="thing")
+    local choose = WC.Panel.OnChoose
+    local chosen, opened
+    WC.Panel.OnChoose=function(it) chosen=it choose(it) end
+    WC.Panel.OnOpen=function(it) opened=it end
+    local function click(script) row:GetScript(script)(row, "LeftButton") end
+    click("OnMouseDown")
+    row.entry,list.entries[row.at]=b,b
+    click("OnClick")
+    assert(not chosen and not opened)
+    row.entry,list.entries[row.at]=a,a
+    click("OnMouseDown")
+    click("OnClick")
+    assert(chosen==a and not opened, "the selection redraw cannot dispatch a second operation")
+    """)
+
+
 def main():
+    test_recycled_panel_row()
     test_uncached_icons()
     test_documented_panel_presses()
     lua = panel_runtime()

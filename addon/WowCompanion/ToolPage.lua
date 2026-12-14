@@ -255,7 +255,7 @@ function WC.ToolPage(p, home, name, messages, events)
 		if WC.Mouse() and item.ident == tool.chosen and item.kind == "thing" and item.dest then tool:Push(item.dest.place) end
 	end
 	-- a click acts only on the row and place its press began on (Style.List)
-	list.clickContext = function() return tool.nav:Top() end
+	list.clickContext = function() return tool.nav:Top(), tool.formSubject end
 	tool.list = list
 	WC.ToolMouse(tool, p)
 	-- a row's item (it.tip, its link) on a place with no panel: the game's own tooltip for it, on the
@@ -370,8 +370,8 @@ function WC.ToolPage(p, home, name, messages, events)
 	formScroll = formHost.scroll
 	local formContent = formHost.content
 	formScroll:Hide()
-	formList = S.List(formContent, function() end, function(it) open(it, formList:RowOf(it.ident)) end)
-	formList.clickContext = function() return tool.formSubject end
+	formList = S.List(formContent, nil, open)
+	formList.clickContext = list.clickContext
 	formScroll:SetScript("OnVerticalScroll", function(self)
 		formList:View(self:GetVerticalScroll(), self:GetHeight())
 	end)

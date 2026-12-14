@@ -96,7 +96,46 @@ local function rowClick(row, button)
 end
 local listing = t.list:RowOf("listing")
 local before = count
+local chosen, opened, menus, links = 0, 0, 0, 0
+local list=WC.Style.List(PAGE, function() chosen=chosen+1 end, function() opened=opened+1 end,
+    function() menus=menus+1 end)
+list.onDouble=function() opened=opened+1 end
+local subject={}
+list.clickContext=function() return page,subject end
+list:View(0,300)
+local a,b=items()[1],items()[1]
+a.dest = WC.Row.To("item:1")
+b.key="other"
+list:Lay({a},0,0,0,false,function(r,e) r:SetLines(e.name) end)
+local r=list:RowOf("listing")
+local link=WC.ChatLink
+WC.ChatLink=function() links=links+1 return false end
+for _,release in ipairs({"OnClick","OnDoubleClick"}) do
+    for _,button in ipairs({"LeftButton","RightButton"}) do
+        for _,change in ipairs({
+            function() r.entry,list.entries[1]=b,b end,
+            function() a.action.expect=a.action.expect+1 end,
+            function() subject={} end,
+            function() a.dest.to=a.dest.to.."2" end,
+            function() event(r,"OnLeave") end,
+            function() event(r,"OnHide") end,
+        }) do
+            event(r,"OnMouseDown",button)
+            change()
+            event(r,release,button)
+            r.entry,list.entries[1]=a,a
+        end
+    end
+end
+assert(chosen+opened+menus+links==0, "a stale press reached a mouse operation")
+rowClick(r,"LeftButton")
+assert(chosen==1 and opened==0 and links==1)
+event(r,"OnMouseDown","LeftButton")
+event(r,"OnDoubleClick","LeftButton")
+assert(opened==1 and chosen==1 and links==2)
+WC.ChatLink=link
 rowClick(listing, "LeftButton")
+event(listing, "OnMouseDown", "LeftButton")
 event(listing, "OnDoubleClick", "LeftButton")
 assert(t.chosen == "listing" and not listing.surface and count == before)
 local dock, header, guide, inspect
@@ -187,6 +226,7 @@ WC.JobsModel = { new = function() return { jobs=jobs, Heard=function() return tr
         with open(os.path.join(agent, name), encoding="utf-8") as source:
             lua.execute(source.read())
     lua.execute(r"""
+WC.Window.MountLegend(CHAT)
 local wk = WC.Kept("Agent/WindowKeys").keys
 local function tick()
     wk:GetScript("OnUpdate")(wk, 0.05)

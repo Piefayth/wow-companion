@@ -26,7 +26,7 @@ PLAN = {
 	{ key = "4234", id = 4234, link = "L4234", name = "Heavy Leather", q = 20, p = 185, post = true, deposit = 12 },
 	{ key = "9", id = 9, name = "Old Boots", q = 1, p = 50, post = false, why = "keep: worn" },
 }
-LOOK = { id = 4234, commodity = true, rows = { { each = 179, units = 12 }, { each = 185, units = 20 } } }
+LOOK = { id = 4234, commodity = true, full = true, rows = { { each = 179, units = 12 }, { each = 185, units = 20 } } }
 LISTINGS = { { auction = 1, id = 4234, units = 10, each = 180, total = 1800, status = "active", left = 7000 },
 	{ auction = 4, id = 4234, units = 2, each = 500, total = 1000, status = "sold", left = 1500 } }
 BIDS_READ = { at = NOW - 120, rows = {
@@ -67,6 +67,18 @@ WINDOW.currentTab, WINDOW.pages = 2, { [2] = PAGE }
 for _, h in ipairs(PAGE.hooks.OnShow or {}) do h(PAGE) end
 MISSES = {}
 CROSS_WALK(tool, PAGE, "Counter", MISSES, RUN_TIMERS)
+-- A letter's destructive command lives in its form, entered via Open in More.
+for _, row in ipairs(tool.items) do
+    if row.fields and WC.Row.IsStop(row) then
+        tool.chosen = row.ident
+        tool:Draw()
+        tool:EnterForm()
+        assert(tool.formFocus)
+        CROSS_WALK(tool, PAGE, "Letter", MISSES, RUN_TIMERS)
+        tool:Pop()
+        break
+    end
+end
 tool:Push(WC.MailPlaces.send)
 CROSS_WALK(tool, PAGE, "Counter", MISSES, RUN_TIMERS)
 return table.concat(MISSES, "\n")
@@ -169,7 +181,7 @@ return table.concat(misses, "\n")
 def main():
     # each walk, and the row shapes (WALKED: kind/press/door/field) it must have stood on
     walks = ((harness_counter.load, COUNTER, ("[command/secure//]", "[thing/hold//]", "[command/hold//]", "[thing/fn//]")),
-             (harness_mail.load, MAIL, ("[thing/hold//]", "[command/hold//]", "[command/fn//]")),
+             (harness_mail.load, MAIL, ("[thing/hold//]", "[command/hold//field]", "[command/fn//]")),
              (harness_errands.load, ERRANDS, ("[thing/secure//]",)),
              (lambda: harness_compendium.setup(17, plant=True)[0], COMPENDIUM, ()))
     misses = []

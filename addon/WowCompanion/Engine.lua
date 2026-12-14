@@ -484,6 +484,11 @@ do
 		if not frame:IsShown() then frame:Show() end
 		if panel and InCombatLockdown() then owe(key("panel", frame), rejoin(frame)) end
 	end
+	function WC.CanShowPassive()
+		local m = manager()
+		return WC.Mouse() or not m or m.isUIFocused == true
+	end
+
 	-- A companion to an already focused window. Register without focus before
 	-- BaseDialog's OnShow: FrameShown ignores a frame already in the cycle.
 	function WC.ShowPassive(frame)
@@ -699,7 +704,7 @@ do
 	--   pins:  set(layer, points), clear(layer); point { map, x, y, label }; route(lines, marks), the arrow's way
 	--          (Providers/Pins.lua; WowCompanion_Pins' Route.lua)
 	-- A module may declare WC.Module("Name", { wants = { "nav" } }): when nothing
-	-- provides one, the board says what it needs, and WC.List() shows it.
+	-- provides one, the board says what it needs, and the provider can change as addons start.
 	-- A provider is one file in Providers/ (WC.Provide below); one tied to an
 	-- addon counts only while that addon is loaded, checked at each call, so the
 	-- load order between us and it never matters. Every call into the other addon
