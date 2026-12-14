@@ -220,8 +220,14 @@ fn reply(line: &str, dev: bool) -> Option<Value> {
                 Some(_) => "2025-11-25",
                 None => return Some(error(id, -32602, "Missing protocolVersion")),
             };
+            let instructions = if dev {
+                "Developer engineering tools for this checkout (dev_impact, dev_triage, dev_verify, dev_preview, dev_load, dev_taint_audit, dev_harvest_archive)."
+            } else {
+                "panel_draft updates any conversation's live in-game panel anytime (optional conversation key/name, even when idle; replace:true switches layout; clear:true closes). Sections: facts (rows: count|percent|money|date|change|none|thing), plan (steps with label/note), list (entries), actions (buttons), map, chart, live, compare, page. chat_draft streams Markdown for the active turn only."
+            };
             json!({"protocolVersion":version,"capabilities":{"tools":{}},
-                "serverInfo":{"name":server,"version":env!("CARGO_PKG_VERSION")}})
+                "serverInfo":{"name":server,"version":env!("CARGO_PKG_VERSION")},
+                "instructions":instructions})
         }
         "ping" => json!({}),
         "tools/list" => if dev { dev::tools() } else { tools() },

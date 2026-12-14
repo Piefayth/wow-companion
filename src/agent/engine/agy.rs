@@ -62,7 +62,8 @@ const AGENT: &str = "wow-companion";
 /// What the step limit's hook ends a turn with, read back as out of steps.
 const OUT_OF_STEPS: &str = "WOW_COMPANION_OUT_OF_STEPS";
 /// The agent's tools; agy adds `IMPLIED` beside run_command.
-const TOOLS: [&str; 12] = [
+const TOOLS: [&str; 13] = [
+    "define_subagent",
     "invoke_subagent",
     "run_command",
     "read_file",
@@ -167,7 +168,7 @@ fn definition(exe: &std::path::Path, dev: bool) -> String {
         servers.push(json!({"name":crate::mcp::DEV_SERVER,"command":exe,"args":["mcp","--dev"]}));
     }
     let servers = Value::Array(servers);
-    format!("---\nname: {AGENT}\ndescription: WoW Companion's agent\nmainAgent: true\nsubagent: false\nmcpServers: {servers}\ntools:\n{tools}---\n")
+    format!("---\nname: {AGENT}\ndescription: WoW Companion's agent\nmainAgent: true\nsubagent: true\nmcpServers: {servers}\ntools:\n{tools}---\n")
 }
 
 /// The hooks, each this exe's `engine-hook agy ...`.
@@ -725,6 +726,7 @@ mod tests {
         assert_eq!(serde_json::from_str::<Value>(servers).unwrap(),
             json!([{"name":"wow_companion","command":r"C:\A B\wow-companion.exe","args":["mcp"]}]));
         assert!(!player_def.contains("inheritMcp"));
+        assert!(player_def.contains("subagent: true") && player_def.contains("  - define_subagent\n"));
         assert!(player_def.starts_with("---\nname: wow-companion\n") && player_def.contains("  - finish\n"), "{player_def}");
         let dev_def = definition(std::path::Path::new(r"C:\A B\wow-companion.exe"), true);
         let dev_servers = dev_def.lines().find_map(|l| l.strip_prefix("mcpServers: ")).unwrap();
