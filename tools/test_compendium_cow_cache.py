@@ -3,9 +3,9 @@ from pathlib import Path
 from time import perf_counter
 import json
 
-from harness_checklist import snapshot as plain
+from wowsim.compendium import snapshot as plain
 import timing
-from harness_compendium import OPEN, inputs, spatial_fixture, world
+from wowsim.compendium import OPEN, inputs, spatial_fixture, world
 
 SEED = 71346
 TRUST = """

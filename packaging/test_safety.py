@@ -8,7 +8,7 @@ from unittest.mock import patch, MagicMock
 
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / "tools"))
-import harness_window as harness
+from wowsim import window as harness
 
 
 def link():

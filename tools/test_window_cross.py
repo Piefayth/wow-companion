@@ -13,9 +13,8 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import harness_compendium  # noqa: E402
-import harness_counter  # noqa: E402
-import harness_errands  # noqa: E402
+from wowsim import compendium as sim_compendium  # noqa: E402
+from wowsim import market as sim_market  # noqa: E402
 import window_cross  # noqa: E402
 
 # the Counter at the house with something to post, bids, posts, an item's Buy page, and a mailbox
@@ -179,10 +178,10 @@ return table.concat(misses, "\n")
 
 def main():
     # each walk, and the row shapes (WALKED: kind/press/door/field) it must have stood on
-    walks = ((harness_counter.load, COUNTER, ("[command/secure//]", "[thing/hold//]", "[command/hold//]", "[thing/fn//]")),
-             (harness_counter.load_mail, MAIL, ("[thing/hold//]", "[command/hold//field]", "[command/fn//]")),
-             (harness_errands.load, ERRANDS, ("[thing/secure//]",)),
-             (lambda: harness_compendium.setup(17, plant=True)[0], COMPENDIUM, ()))
+    walks = ((sim_market.load_counter, COUNTER, ("[command/secure//]", "[thing/hold//]", "[command/hold//]", "[thing/fn//]")),
+             (sim_market.load_mail, MAIL, ("[thing/hold//]", "[command/hold//field]", "[command/fn//]")),
+             (sim_market.load_errands_route, ERRANDS, ("[thing/secure//]",)),
+             (lambda: sim_compendium.setup(17, plant=True)[0], COMPENDIUM, ()))
     misses = []
     for load, walk, shapes in walks:
         lua = load()

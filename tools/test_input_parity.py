@@ -3,7 +3,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from harness_errands import load
+from wowsim.market import load_errands_route as load
 
 
 def main():

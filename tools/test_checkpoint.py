@@ -2,8 +2,8 @@
 import random
 import sys
 
-from harness_compendium import inputs, world
-from harness_checklist import snapshot as plain
+from wowsim.compendium import inputs, world
+from wowsim.compendium import snapshot as plain
 
 
 def exercise(seed, chunks, cut):

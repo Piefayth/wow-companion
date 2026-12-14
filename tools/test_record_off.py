@@ -14,7 +14,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import luagame  # noqa: E402
 import harvest
-import harness_checklist as tc  # noqa: E402
+from wowsim import compendium as tc  # noqa: E402
 
 ROOT = os.path.join(HERE, "..")
 

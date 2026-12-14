@@ -1,30 +1,35 @@
-"""Window, transcript and panel fixtures."""
+"""Window, Transcript, Agent Panel, and Combat Lockdown test runtimes on WoWSim's base VM."""
+from __future__ import annotations
+
 import os
 from pathlib import Path
+from typing import Any, Iterable
 
 import luagame
-from harness_counter import GAME as COUNTER
-from wowsim.client import load_addon_files, spawn_base_vm
+from wowsim.client import DEFAULT_ADDON_ROOT, REPO_ROOT, load_addon_files, spawn_base_vm
+from wowsim.market import COUNTER_GAME as COUNTER
 
-ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-CORE = os.path.join(ROOT, "addon", "WowCompanion")
-AGENT = os.path.join(ROOT, "addon", "WowCompanion_Agent")
-LINK = os.path.join(ROOT, "addon", "WowCompanion_Link")
-BAGS = os.path.join(ROOT, "addon", "WowCompanion_Bags")
-ERRANDS = os.path.join(ROOT, "addon", "WowCompanion_Errands")
+ROOT = str(REPO_ROOT)
+CORE = str(DEFAULT_ADDON_ROOT / "WowCompanion")
+AGENT = str(DEFAULT_ADDON_ROOT / "WowCompanion_Agent")
+LINK = str(DEFAULT_ADDON_ROOT / "WowCompanion_Link")
+BAGS = str(DEFAULT_ADDON_ROOT / "WowCompanion_Bags")
+ERRANDS = str(DEFAULT_ADDON_ROOT / "WowCompanion_Errands")
 
 GAME = r"""
 DRAWING, MADE = false, 0
 function stepMotion(dt)
-    local pieces=math.max(1,math.ceil(dt/.05))
-    for i=1,pieces do WC.Motion.Step(dt/pieces) end
+	local pieces = math.max(1, math.ceil(dt / 0.05))
+	for i = 1, pieces do WC.Motion.Step(dt / pieces) end
 end
-C_Spell = { GetSpellTexture = function() return 136096 end }
-C_Item = { IsItemDataCachedByID = function() return true end, GetItemIconByID = function() return 135349 end, GetItemQualityByID = function() return 4 end,
-	GetItemQualityColor = function() return 0.64, 0.21, 0.93 end }
+C_Spell.GetSpellTexture = function() return 136096 end
+C_Item.IsItemDataCachedByID = function() return true end
+C_Item.GetItemIconByID = function() return 135349 end
+C_Item.GetItemQualityByID = function() return 4 end
+C_Item.GetItemQualityColor = function() return 0.64, 0.21, 0.93 end
 GetPhysicalScreenSize = function() return 3840, 2160 end
 WC = {
-	Perf = { Wrap = function(_,fn) return fn end },
+	Perf = { Wrap = function(_, fn) return fn end },
 	Module = function() return { On = function() end } end,
 	HasAtlas = function() end, Mouse = function() return false end,
 	MarkFocusable = function() end, MarkIgnored = function() end, RereadCursor = function() end,
@@ -32,84 +37,81 @@ WC = {
 }
 """
 
-
 VIEWPORT = r"""
--- Read widget anchors after each synchronous publication and each driver tick.
--- The stand-ins store the last SetPoint, including the divider's RIGHT anchor.
 function watchViewport(t)
-    local s, sc = t.scroll, t.scroller
-    local function near(a,b,what)
-        assert(math.abs(a-b)<1e-6, ("%s: %.8f vs %.8f"):format(what,a,b))
-    end
-    local function check()
-        local y,view=s:GetVerticalScroll(),s:GetHeight()
-        local h=t.height+(t.extra or 0)
-        local occupied=#t.rows>0 or (t.extra or 0)>0 or (t.pending or 0)>0
-        local doc=occupied and h+WC.Transcript.HALF_GAP or h
-        near(t.content:GetHeight(),doc,"scroll child")
-        assert(sc:Slack()==0)
-        assert(t.seam.parent==s,"seam must not overhang scroll child")
-        local gap=view-(occupied and doc or 0)
-        assert(t.inlay:IsShown()==(gap>0),"inlay beyond free space")
-        assert(t.seam:IsShown()==(occupied and gap>=t.seam:GetHeight()/2))
-        assert(t.shade:IsShown()==t.seam:IsShown())
-        if doc>=view then
-            assert(not t.inlay:IsShown() and not t.seam:IsShown() and not t.shade:IsShown())
-        end
-        local bottom=math.max(0,doc-view)
-        if sc:Mode()=="bottom" and sc.gap:Settled() then
-            near(y,math.min(bottom,s:GetVerticalScrollRange()),"bottom pin")
-        end
-        assert(y<=bottom+1e-6,"scroll below document")
-        local edge=-y
-        for _,row in ipairs(t.rows) do
-            local band=row.turn
-            if band then
-                local a=band.point
-                assert(a[2]==t.content and a[3]:find("TOP"))
-                local top=-y-a[5]
-                if band:IsShown() then
-                    near(top,edge,"turn join")
-                    local rule=row.divider
-                    assert(rule:IsShown()==(top> -y))
-                    if rule:IsShown() then
-                        assert(rule.point[2]==band and rule.point[3]:find("TOP"))
-                        near(top-rule.point[5],edge,"divider")
-                    end
-                    edge=top+band:GetHeight()
-                else
-                    assert(top>=t.height+WC.Transcript.HALF_GAP-y and not row.divider:IsShown())
-                end
-            end
-        end
-        if (t.extra or 0)>0 then
-            local ghosts=t.jobsGhosts
-            local foot=ghosts.foot
-            assert(foot:IsShown() and foot.point[2]==t.content)
-            near(-y-foot.point[5],edge,"pending join")
-            assert(ghosts.band:IsShown() and ghosts.band.allPoints==foot)
-            edge=edge+foot:GetHeight()
-        end
-        if #t.rows>0 or (t.extra or 0)>0 then
-            assert(edge>=h-y-1e-6,"last backing ended before the document")
-            if h>=view then assert(edge>=view-1e-6,"exposed viewport bottom") end
-        end
-    end
-    local fit,step=t.FitContent,WC.Motion.Step
-    function t:FitContent()
-        fit(self)
-        check()
-    end
-    function WC.Motion.Step(dt)
-        step(dt)
-        check()
-    end
-    return check
+	local s, sc = t.scroll, t.scroller
+	local function near(a, b, what)
+		assert(math.abs(a - b) < 1e-6, ("%s: %.8f vs %.8f"):format(what, a, b))
+	end
+	local function check()
+		local y, view = s:GetVerticalScroll(), s:GetHeight()
+		local h = t.height + (t.extra or 0)
+		local occupied = #t.rows > 0 or (t.extra or 0) > 0 or (t.pending or 0) > 0
+		local doc = occupied and h + WC.Transcript.HALF_GAP or h
+		near(t.content:GetHeight(), doc, "scroll child")
+		assert(sc:Slack() == 0)
+		assert(t.seam.parent == s, "seam must not overhang scroll child")
+		local gap = view - (occupied and doc or 0)
+		assert(t.inlay:IsShown() == (gap > 0), "inlay beyond free space")
+		assert(t.seam:IsShown() == (occupied and gap >= t.seam:GetHeight() / 2))
+		assert(t.shade:IsShown() == t.seam:IsShown())
+		if doc >= view then
+			assert(not t.inlay:IsShown() and not t.seam:IsShown() and not t.shade:IsShown())
+		end
+		local bottom = math.max(0, doc - view)
+		if sc:Mode() == "bottom" and sc.gap:Settled() then
+			near(y, math.min(bottom, s:GetVerticalScrollRange()), "bottom pin")
+		end
+		assert(y <= bottom + 1e-6, "scroll below document")
+		local edge = -y
+		for _, row in ipairs(t.rows) do
+			local band = row.turn
+			if band then
+				local a = band.point
+				assert(a[2] == t.content and a[3]:find("TOP"))
+				local top = -y - a[5]
+				if band:IsShown() then
+					near(top, edge, "turn join")
+					local rule = row.divider
+					assert(rule:IsShown() == (top > -y))
+					if rule:IsShown() then
+						assert(rule.point[2] == band and rule.point[3]:find("TOP"))
+						near(top - rule.point[5], edge, "divider")
+					end
+					edge = top + band:GetHeight()
+				else
+					assert(top >= t.height + WC.Transcript.HALF_GAP - y and not row.divider:IsShown())
+				end
+			end
+		end
+		if (t.extra or 0) > 0 then
+			local ghosts = t.jobsGhosts
+			local foot = ghosts.foot
+			assert(foot:IsShown() and foot.point[2] == t.content)
+			near(-y - foot.point[5], edge, "pending join")
+			assert(ghosts.band:IsShown() and ghosts.band.allPoints == foot)
+			edge = edge + foot:GetHeight()
+		end
+		if #t.rows > 0 or (t.extra or 0) > 0 then
+			assert(edge >= h - y - 1e-6, "last backing ended before the document")
+			if h >= view then assert(edge >= view - 1e-6, "exposed viewport bottom") end
+		end
+	end
+	local fit, step = t.FitContent, WC.Motion.Step
+	function t:FitContent()
+		fit(self)
+		check()
+	end
+	function WC.Motion.Step(dt)
+		step(dt)
+		check()
+	end
+	return check
 end
 """
 
 
-def window(extra=()):
+def window(extra: Iterable[str] = ()) -> Any:
     lua = spawn_base_vm()
     lua.execute(GAME)
     lua.execute(VIEWPORT)
@@ -143,12 +145,6 @@ InCombatLockdown = function() return COMBAT == true end
 WC.Mouse = function() return MOUSE end
 WC.Saved = function(_, key) _G[key] = _G[key] or {} end
 WC.HOLD = 0.8
-WC.Kept = WC.Kept or function(k) WC._kept = WC._kept or {} WC._kept[k] = WC._kept[k] or {} return WC._kept[k] end
-WC.KeptHook = WC.KeptHook or function(K, name, f, script, fn)
-	K._hooks, K._hooked = K._hooks or {}, K._hooked or {}
-	K._hooks[name] = fn
-	if not K._hooked[name] then K._hooked[name] = true f:HookScript(script, function(...) if K._hooks[name] then K._hooks[name](...) end end) end
-end
 local function itemName(id) return ({ [8170] = "Rugged Leather", [14047] = "Runecloth", [3730] = "Big Bear Meat" })[id] or ("Item " .. tostring(id)) end
 WC.HasAtlas = function() return true end
 WC.FadeStacked = function(t) return t end
@@ -169,7 +165,6 @@ GetInventoryItemLink = function(_, slot) return slot == 16 and "item:8170" or ni
 IsSpellKnown = function(id) return id == 2018 end
 C_Spell.GetSpellName = function(id) return id == 2018 and "Blacksmithing" or ("Spell " .. id) end
 C_Spell.GetSpellTexture = function() return 136241 end
-C_Spell.GetSpellCooldown = function() return { startTime = 0, duration = 0, isEnabled = true } end
 C_Item.GetItemIconByID = function(id) return 134250 + (tonumber(id) or 0) % 10 end
 C_Item.IsItemDataCachedByID = function() return true end
 C_Item.GetItemInfo = function(id) return itemName(id), "item:" .. tostring(id), 1, 50, 0, "Trade Goods", "Leather", 20, "", 134256, 500 end
@@ -179,7 +174,7 @@ C_Container.GetContainerNumSlots = function() return 1 end
 C_Container.GetContainerItemID = function() return 8170 end
 C_Container.GetContainerNumFreeSlots = function(b) return b == 0 and 8 or 0 end
 C_Container.GetItemCooldown = function() return 0, 0, 1 end
-GetTimePreciseSec, GetServerTime, UnitPosition = GetTime, function() return 0 end, function() return 0, 0, 0, 1 end
+GetServerTime, UnitPosition = function() return 0 end, function() return 0, 0, 0, 1 end
 C_Map.GetWorldPosFromMapPos = function(map, pos) assert(map == 1451) return 1, { GetXY = function() return pos.x * 100, pos.y * 100 end } end
 C_Map.GetMapInfo = function(id) return { name = id == 1451 and "Silithus" or ("Zone " .. tostring(id)) } end
 C_Map.GetBestMapForUnit = function() return 1451 end
@@ -189,17 +184,9 @@ C_QuestLog.GetLogIndexForQuestID = function(id) return id == 9002 and 1 or nil e
 C_QuestLog.GetTitleForQuestID = function(id) return "Quest " .. tostring(id) end
 C_QuestLog.GetQuestObjectives = function(id) return id == 9002 and { { text = "0/10 Scorpid Stingers", finished = false } } or {} end
 
--- Capabilities & tab stubs
-AIMED = nil
-PINNED = nil
-OPENED_TAB = nil
-SHOWN_TAB = nil
-LINK_HANDLERS = {}
-VIEW_SLOT = ""
+AIMED, PINNED, OPENED_TAB, SHOWN_TAB = nil, nil, nil, nil
+LINK_HANDLERS, VIEW_SLOT, WowCompanionAgentDB = {}, "", {}
 WowCompanion_ViewSlot = function() return VIEW_SLOT end
-WowCompanionAgentDB = {}
-
--- Guard: nothing in the panel may ever invoke WowCompanion_Strip.Command!
 WowCompanion_Strip = {
 	Command = function(req)
 		error("panel must never call WowCompanion_Strip.Command: " .. tostring(req), 2)
@@ -308,7 +295,7 @@ local CAPS = {
 	},
 }
 for cap, impl in pairs(CAPS) do WC.Provide(cap, "Fixture", impl) end
-C_AddOns = { IsAddOnLoaded = function(name) return name == "Polestar" or name == "WowCompanion_Nav" end }
+C_AddOns.IsAddOnLoaded = function(name) return name == "Polestar" or name == "WowCompanion_Nav" end
 Polestar = { Pins = { SetLayer = function(layer, pins)
 	if layer ~= "WowCompanion.aim" then
 		PINNED = { map = pins[1].map, label = pins[1].tooltip }
@@ -329,11 +316,6 @@ WC.Link = {
 }
 WC.Window = {}
 WC.FocusArt = { Sync = function() end }
-ClearOverrideBindings = ClearOverrideBindings or function() end
-SetOverrideBindingClick = SetOverrideBindingClick or function() end
-GetBindingAction = GetBindingAction or function() return "" end
-SecureHandlerSetFrameRef = SecureHandlerSetFrameRef or function() end
-SecureHandlerWrapScript = SecureHandlerWrapScript or function() end
 WC.Perf = { Wrap = function(_, fn) return fn end, Trace = function() end, Describe = function() end }
 FOCUSED_FRAME = nil
 WC.IsFocused = function(f) return FOCUSED_FRAME ~= nil and f == FOCUSED_FRAME end
@@ -349,7 +331,6 @@ WC.Say = function() end
 WC.AfterCombat = function(fn) if not COMBAT then fn() end end
 WC.ConvMenu = { Open = function() return false end, Show = function(menu, anchor, owner) LAST_MENU, MENU_ANCHOR, MENU_OWNER = menu, anchor, owner end }
 
--- Errands / Market / Counter globals for real ErrandsPages.lua & CounterPages.lua!
 local skin = { id = 7, plan = "Silithus", text = "Skin scorpids", done = { have = { item = 8170, count = 20 } },
 	place = { npc = 11735 }, note = "North camp" }
 WC.Errands = {
@@ -377,7 +358,6 @@ WC.Trade = {
 WC.Mail = { Open = function() return false end, Letters = function() return { { subject = "Auction successful", sender = "Auction House", money = 18050, items = { { id = 14047, n = 20 } } } }, 0, NOW - 120 end }
 WC.AuctionPlan = function() return { { key = "8170", id = 8170, name = "Rugged Leather", q = 12, p = 1464, post = true } } end
 
--- Stand-in Companion window frame
 WINDOW = CreateFrame("Frame", "WowCompanionLog", UIParent)
 WINDOW:SetSize(820, 560)
 WINDOW.currentTab = 1
@@ -405,37 +385,35 @@ WC.Companion = {
 	ShowTab = function(name) SHOWN_TAB = name end,
 	CanOpen = function(kind, arg) return kind == "compendium" or kind == "thing" or kind == "errands" or kind == "counter" or kind == "chart" end,
 	Open = function(kind, arg, from) OPENED_TAB = { kind = kind, arg = arg, from = from } end,
-	-- the Errands tab is never opened here: ErrandsRoute.lua is loaded for the errand's row (WC.Errands.Row)
 	AddTab = function() end,
 }
 """
 
 REGISTER_STUB_COMPENDIUM = r"""
--- Register a stub Compendium + Chart + Settings WC.Pages provider mirroring Harvest_Checklist/Provide.lua
 local S = WC.Style
-WC.Pages.SetShowTab(function(name) SHOWN_TAB = name; return true end)
+WC.Pages.SetShowTab(function(name) SHOWN_TAB = name return true end)
 WC.Pages.Register("compendium", {
 	tab = "Compendium",
-	row = function(p,key,step)
-		local id=tonumber(p.arg)
-		local comp=WC.Use("compendium")
-		local info=id and comp.thing(p.sub,id)
-		local r={name=info and info.name or p.raw,key=key..p.raw,kind="door",dest=WC.Row.To(p.raw),
-			spot=info and info.spots and info.spots[1],detail=info and info.where}
-		if step and step.service then r.spot=comp.map(p.sub,id,step.map,step.service).place end
-		if p.sub=="item" then
-			r.name,r.icon=WC.ItemName(id),WC.ItemIcon(id)
+	row = function(p, key, step)
+		local id = tonumber(p.arg)
+		local comp = WC.Use("compendium")
+		local info = id and comp.thing(p.sub, id)
+		local r = { name = info and info.name or p.raw, key = key .. p.raw, kind = "door", dest = WC.Row.To(p.raw),
+			spot = info and info.spots and info.spots[1], detail = info and info.where }
+		if step and step.service then r.spot = comp.map(p.sub, id, step.map, step.service).place end
+		if p.sub == "item" then
+			r.name, r.icon = WC.ItemName(id), WC.ItemIcon(id)
 			if step then
-				local lv=WC.LiveValue.Read({kind="bag_count",id=id,need=step.need or 1})
-				r.state={words=lv.done and "Done" or "Collect",count=lv.value}
-				r.done=lv.done
+				local lv = WC.LiveValue.Read({ kind = "bag_count", id = id, need = step.need or 1 })
+				r.state = { words = lv.done and "Done" or "Collect", count = lv.value }
+				r.done = lv.done
 			end
-		elseif p.sub=="quest" then
-			local lv=WC.LiveValue.Read({kind="quest",id=id})
-			r.done,r.name,r.icon,r.atlas=lv.done,lv.label,lv.mark or S.QUEST.offered,true
-			r.state={words=lv.value,tone=lv.tone}
+		elseif p.sub == "quest" then
+			local lv = WC.LiveValue.Read({ kind = "quest", id = id })
+			r.done, r.name, r.icon, r.atlas = lv.done, lv.label, lv.mark or S.QUEST.offered, true
+			r.state = { words = lv.value, tone = lv.tone }
 		end
-		r.secondary=WC.Aim.Guide("Panel",r.spot)
+		r.secondary = WC.Aim.Guide("Panel", r.spot)
 		return r
 	end,
 	build = function(parsed, ctx)
@@ -536,13 +514,10 @@ WC.Pages.Register("settings", {
 			items = {}, hasLive = true,
 		}
 	end,
-	openTab = function() WC.Pages.ShowTab("Settings"); return true end,
+	openTab = function() WC.Pages.ShowTab("Settings") return true end,
 })
 """
 
-
-# every list the panel draws, held as each is laid and viewed (luagame.rows): its rows each their own
-# identity, one of them lit
 EVERY_LIST = r"""
 ROW_PROBLEMS = {}
 local List = WC.Style.List
@@ -562,7 +537,7 @@ end
 """
 
 
-def panel_runtime():
+def panel_runtime() -> Any:
     lua = spawn_base_vm()
     lua.execute(COUNTER)
     luagame.engine(lua, "ChildFrame")
@@ -587,7 +562,7 @@ def panel_runtime():
         "WowCompanion_Agent/WindowKeys.lua", "WowCompanion_Agent/PanelBuild.lua", "WowCompanion_Agent/Panel.lua",
     ))
     lua.execute(REGISTER_STUB_COMPENDIUM)
-    window_src = open(os.path.join(AGENT, "Window.lua"), encoding="utf-8").read()
+    window_src = Path(AGENT, "Window.lua").read_text(encoding="utf-8")
     lua.execute(window_src[window_src.index("local RIM ="):window_src.index("local TAB_ART")] + """
         WC.CanShowPassive = function() return true end
         function WINDOW.UpdateTabCombat() end
@@ -619,7 +594,6 @@ function LOGIN()
 end
 GetPhysicalScreenSize, GetCursorPosition = function() return 1920, 1080 end, function() return 500, 500 end
 GetMoney, UnitExists = function() return 500000 end, function() return false end
-function CreateAnchor(point, rel, relPoint, x, y) return { point = point, rel = rel, relPoint = relPoint, x = x or 0, y = y or 0 } end
 function PanelTemplates_SetTab() error("PanelTemplates_SetTab must not be called by Window.lua SelectTab", 2) end
 UI_PANEL_LEFT = nil
 function ShowUIPanel(f)
@@ -634,8 +608,6 @@ function HideUIPanel(f)
 	f:Hide()
 end
 function CloseAllWindows() if UI_PANEL_LEFT then HideUIPanel(UI_PANEL_LEFT) end end
-Enum.AddOnRestrictionState = { Inactive = 0, Activating = 1, Active = 2 }
-Enum.ItemClass = { Weapon = 2, Armor = 4 }
 Enum.TooltipDataLineType = { Blank = 1, SellPrice = 11, ItemName = 22, Separator = 23 }
 C_InputInterfaceStyle.GetCurrentStyle = function() return MOUSE and 0 or 1 end
 C_RestrictedActions.IsAddOnRestrictionActive = function(t) return RESTRICTED[t] == true end
@@ -645,7 +617,6 @@ C_AddOns.IsAddOnLoaded = function() return true end
 C_Item.IsItemDataCachedByID = function() return true end
 C_Item.GetItemInfo = function() return "Rugged Leather", "|Hitem:8170|h[Rugged Leather]|h" end
 C_Spell.GetSpellLink = function(id) return "|Hspell:" .. tostring(id) .. "|h[Spell]|h" end
-C_CurrencyInfo.GetCoinTextureString = function(c) return tostring(c) .. "c" end
 C_Map.GetBestMapForUnit = function() return 1411 end
 PixelUtil.GetPixelToUIUnitFactor = function() return 1 end
 MenuUtil = {
@@ -659,7 +630,7 @@ MenuUtil = {
 	end,
 }
 
-BIND_SEQ = 0
+BIND_SEQ, BIND_READS, LAST_MACRO_RAN = 0, 0, nil
 function ClearOverrideBindings(owner)
 	if LOCKDOWN and not SECURE_EXEC then
 		error("ClearOverrideBindings called insecurely in combat on " .. tostring(owner and owner.name or owner), 2)
@@ -678,20 +649,15 @@ function EFFECTIVE_BUTTON(key)
 	local best, bestSeq
 	for _, map in pairs(BINDINGS) do
 		local e = map[key]
-		if e and (not bestSeq or e.seq > bestSeq) then
-			best, bestSeq = e.btn, e.seq
-		end
+		if e and (not bestSeq or e.seq > bestSeq) then best, bestSeq = e.btn, e.seq end
 	end
 	return best
 end
 function COMPETING_OWNERS(key)
 	local n = 0
-	for _, map in pairs(BINDINGS) do
-		if map[key] then n = n + 1 end
-	end
+	for _, map in pairs(BINDINGS) do if map[key] then n = n + 1 end end
 	return n
 end
-BIND_READS = 0
 function GetBindingAction(key)
 	BIND_READS = BIND_READS + 1
 	local btn = EFFECTIVE_BUTTON(key)
@@ -704,12 +670,9 @@ function COUNT_BINDINGS(owner)
 end
 function TOTAL_BINDINGS()
 	local n = 0
-	for _, map in pairs(BINDINGS) do
-		for _ in pairs(map) do n = n + 1 end
-	end
+	for _, map in pairs(BINDINGS) do for _ in pairs(map) do n = n + 1 end end
 	return n
 end
-LAST_MACRO_RAN = nil
 function PRESS_KEY(key, down)
 	local btnName = EFFECTIVE_BUTTON(key)
 	if not btnName then return false end
@@ -735,22 +698,11 @@ local function makeHandle(frame)
 			BINDINGS[frame][key] = { btn = btn, seq = BIND_SEQ }
 		end,
 		GetParent = function() return frame.parent and makeHandle(frame.parent) or nil end,
-		Hide = function()
-			local prev = SECURE_EXEC
-			SECURE_EXEC = true
-			frame:Hide()
-			SECURE_EXEC = prev
-		end,
-		Show = function()
-			local prev = SECURE_EXEC
-			SECURE_EXEC = true
-			frame:Show()
-			SECURE_EXEC = prev
-		end,
+		Hide = function() local prev = SECURE_EXEC SECURE_EXEC = true frame:Hide() SECURE_EXEC = prev end,
+		Show = function() local prev = SECURE_EXEC SECURE_EXEC = true frame:Show() SECURE_EXEC = prev end,
 		SetAttribute = function(_, k, v) frame.attrs[k] = v end,
 	}
 end
-
 local function runSnippet(frame, code, extra)
 	if not code or code == "" then return end
 	local prev = SECURE_EXEC
@@ -767,7 +719,6 @@ local function runSnippet(frame, code, extra)
 	SECURE_EXEC = prev
 	if not ok then error("Secure snippet failed: " .. tostring(err), 2) end
 end
-
 function SecureHandlerSetFrameRef(frame, label, target)
 	if LOCKDOWN and not SECURE_EXEC then error("SecureHandlerSetFrameRef in combat", 2) end
 	frame.frameRefs = frame.frameRefs or {}
@@ -775,113 +726,65 @@ function SecureHandlerSetFrameRef(frame, label, target)
 	frame.attrs = frame.attrs or {}
 	frame.attrs["frameref-" .. label] = target
 end
-
 function SecureHandlerWrapScript(frame, handler, header, snippet)
 	if LOCKDOWN and not SECURE_EXEC then error("SecureHandlerWrapScript in combat", 2) end
 	frame.wrapped = frame.wrapped or {}
 	frame.wrapped[handler] = { header = header, snippet = snippet }
 end
-
 function RegisterStateDriver(frame, state, expr)
 	if LOCKDOWN and not SECURE_EXEC then error("RegisterStateDriver in combat", 2) end
 	DRIVERS[#DRIVERS + 1] = { frame = frame, state = state, expr = expr }
 	if state == "visibility" and expr == "[combat] show; hide" then
-		local prev = SECURE_EXEC
-		SECURE_EXEC = true
-		frame:SetShown(LOCKDOWN)
-		SECURE_EXEC = prev
+		local prev = SECURE_EXEC SECURE_EXEC = true frame:SetShown(LOCKDOWN) SECURE_EXEC = prev
 	end
 end
-
-
 function OnVisibility(f, showing)
-    if not showing and f.wrapped and f.wrapped.OnHide then runSnippet(f, f.wrapped.OnHide.snippet) end
-    local key = showing and "_onshow" or "_onhide"
-    if f.template and f.template:find("SecureHandlerShowHideTemplate") and f.attrs[key] then
-        runSnippet(f, f.attrs[key])
-    end
+	if not showing and f.wrapped and f.wrapped.OnHide then runSnippet(f, f.wrapped.OnHide.snippet) end
+	local key = showing and "_onshow" or "_onhide"
+	if f.template and f.template:find("SecureHandlerShowHideTemplate") and f.attrs[key] then
+		runSnippet(f, f.attrs[key])
+	end
 end
 local function secureClick(s, btn, down)
-		if down == nil then down = true end
-		if s.template and s.template:find("SecureHandlerClickTemplate") and s.attrs._onclick then
-			runSnippet(s, s.attrs._onclick, {
-				button = btn or "LeftButton",
-				down = down,
-				PlayerInCombat = function() return LOCKDOWN end,
-			})
-			for _, h in ipairs(s.hooks.OnClick or {}) do h(s, btn or "LeftButton", down) end
-			return
-		end
-		if s.wrapped and s.wrapped.PreClick then
-			runSnippet(s, s.wrapped.PreClick.snippet, {
-				owner = makeHandle(s.wrapped.PreClick.header),
-				button = btn or "LeftButton",
-				down = down,
-				PlayerInCombat = function() return LOCKDOWN end,
-			})
-		end
-		if s.scripts.PreClick then s.scripts.PreClick(s, btn or "LeftButton", down) end
-		-- Faithful SecureActionButtonTemplate macro dispatch on useOnKeyDown edge
-		if s.attrs.type == "macro" then
-			local onDown = s.attrs.useOnKeyDown ~= false
-			local text = s.attrs.macrotext
-			if text and text ~= "" and down == onDown then
-				LAST_MACRO_RAN = text
-				local run = text:match("^/run (.+)$")
-				if run then assert(loadstring(run))() end
-			end
-		end
-		if s.scripts.OnClick then s.scripts.OnClick(s, btn or "LeftButton", down) end
+	if down == nil then down = true end
+	if s.template and s.template:find("SecureHandlerClickTemplate") and s.attrs._onclick then
+		runSnippet(s, s.attrs._onclick, { button = btn or "LeftButton", down = down, PlayerInCombat = function() return LOCKDOWN end })
 		for _, h in ipairs(s.hooks.OnClick or {}) do h(s, btn or "LeftButton", down) end
-		if s.scripts.PostClick then s.scripts.PostClick(s, btn or "LeftButton", down) end
+		return
+	end
+	if s.wrapped and s.wrapped.PreClick then
+		runSnippet(s, s.wrapped.PreClick.snippet, {
+			owner = makeHandle(s.wrapped.PreClick.header), button = btn or "LeftButton", down = down,
+			PlayerInCombat = function() return LOCKDOWN end,
+		})
+	end
+	if s.scripts.PreClick then s.scripts.PreClick(s, btn or "LeftButton", down) end
+	if s.attrs.type == "macro" then
+		local onDown = s.attrs.useOnKeyDown ~= false
+		local text = s.attrs.macrotext
+		if text and text ~= "" and down == onDown then
+			LAST_MACRO_RAN = text
+			local run = text:match("^/run (.+)$")
+			if run then assert(loadstring(run))() end
+		end
+	end
+	if s.scripts.OnClick then s.scripts.OnClick(s, btn or "LeftButton", down) end
+	for _, h in ipairs(s.hooks.OnClick or {}) do h(s, btn or "LeftButton", down) end
+	if s.scripts.PostClick then s.scripts.PostClick(s, btn or "LeftButton", down) end
 end
--- Faithful Blizzard_UIParent/UIParent.lua:5-11 + Blizzard_Game/Shared/Game.lua:91-93:
--- UIParent:Show() triggers UI.TopLevelParentShown -> CloseAllWindows() -> HideUIPanel(left) securely!
-UIParent:SetScript("OnShow", function()
-	EventRegistry:TriggerEvent("UI.TopLevelParentShown")
-end)
-UIParent:SetScript("OnHide", function()
-	EventRegistry:TriggerEvent("UI.TopLevelParentHidden")
-end)
-UIPanelWindows = {}
-UISpecialFrames = {}
-SlashCmdList = {}
+UIParent:SetScript("OnShow", function() EventRegistry:TriggerEvent("UI.TopLevelParentShown") end)
+UIParent:SetScript("OnHide", function() EventRegistry:TriggerEvent("UI.TopLevelParentHidden") end)
 PlaySoundFile = function() return false end
-GetBindingKey = function() end
-SetBinding = function() end
-SetBindingClick = function() end
+SetBinding, SetBindingClick, SaveBindings = function() end, function() end, function() end
 GetBindingName = function(a) return a end
-SaveBindings = function() end
 GetCurrentBindingSet = function() return 1 end
-GetFramerate = function() return 60 end
 GamepadReticle = CreateFrame("Frame", "GamepadReticle", UIParent)
 GamepadReticle.shown = true
 GamepadMainActionBarFrame = CreateFrame("Frame", "GamepadMainActionBarFrame", UIParent, "SecureFrameTemplate")
 GamepadMainActionBarFrame.shown = true
-EventRegistry = {
-	cbs = {},
-	RegisterCallback = function(s, ev, fn, owner)
-		s.cbs[ev] = s.cbs[ev] or {}
-		s.cbs[ev][#s.cbs[ev] + 1] = { fn = fn, owner = owner }
-	end,
-	UnregisterCallback = function(s, ev, owner)
-		local list = s.cbs[ev]
-		if not list then return end
-		for i = #list, 1, -1 do
-			if list[i].owner == owner then table.remove(list, i) end
-		end
-	end,
-	TriggerEvent = function(s, ev, ...)
-		for _, c in ipairs(s.cbs[ev] or {}) do c.fn(c.owner, ...) end
-	end,
-}
-EventRegistry:RegisterCallback("UI.TopLevelParentShown", function()
-	CloseAllWindows()
-end, "Blizzard_Game")
-
+EventRegistry:RegisterCallback("UI.TopLevelParentShown", function() CloseAllWindows() end, "Blizzard_Game")
 CreateFont("WowCompanionChatHead")
 CreateFont("WowCompanionChatBody")
-GRAY_FONT_COLOR = { r = 0.5, g = 0.5, b = 0.5 }
 
 local function underBuiltWindow(p)
 	local win = _G.WowCompanionLog
@@ -905,53 +808,35 @@ function BeforeFrame(kind, name, parent, template)
 		error("Parented CreateFrame(" .. tostring(name or kind) .. ") under built window (must use WC.ChildFrame)!", 2)
 	end
 	if template and parent == nil then
-		-- WC.ChildFrame creates parentless before SetParent; any template whose OnLoad/OnShow
-		-- indexes self:GetParent() (e.g. PanelTopTabButtonTemplate -> SharedUIPanelTemplates.lua:265)
-		-- crashes in live WoW. Only templates verified parentless-safe in docs/wow-ui-source are allowed.
 		local PARENTLESS_SAFE = {
-			SecureFrameTemplate = true,
-			SecureActionButtonTemplate = true,
-			SecureHandlerStateTemplate = true,
-			SecureHandlerClickTemplate = true,
-			SecureHandlerShowHideTemplate = true,
-			InputIconTextureFrameTemplate = true,
+			SecureFrameTemplate = true, SecureActionButtonTemplate = true, SecureHandlerStateTemplate = true,
+			SecureHandlerClickTemplate = true, SecureHandlerShowHideTemplate = true, InputIconTextureFrameTemplate = true,
 		}
 		for part in template:gmatch("[^,%s]+") do
-			if not PARENTLESS_SAFE[part] then
-				error("parentless CreateFrame with unverified template: " .. tostring(part), 2)
-			end
+			if not PARENTLESS_SAFE[part] then error("parentless CreateFrame with unverified template: " .. tostring(part), 2) end
 		end
 	end
 end
 function FrameCreated(f, template)
-    f.Click = secureClick
+	f.Click = secureClick
 	if template and (template:find("FocusFramesInterfaceTemplate") or template:find("ButtonFrameTemplate")) then
 		f.FrameGlow = CreateFrame("Frame", nil, f)
 		f.FrameGlow.GlowTexture = f.FrameGlow:CreateTexture()
 		f.FrameGlow.shown = false
-		f.LeftJumpHint = CreateFrame("Frame", nil, f)
-		f.LeftJumpHint.shown = false
-		f.RightJumpHint = CreateFrame("Frame", nil, f)
-		f.RightJumpHint.shown = false
-		f.FocusJumpHint = CreateFrame("Frame", nil, f)
-		f.FocusJumpHint.shown = false
+		f.LeftJumpHint = CreateFrame("Frame", nil, f); f.LeftJumpHint.shown = false
+		f.RightJumpHint = CreateFrame("Frame", nil, f); f.RightJumpHint.shown = false
+		f.FocusJumpHint = CreateFrame("Frame", nil, f); f.FocusJumpHint.shown = false
 		f.EndFocus = function() error("Insecure code must NEVER call EndFocus()!", 2) end
 	end
 	if template and template:find("GamepadBaseDialogTemplate") then
 		f:HookScript("OnShow", function(self)
 			if not MOUSE and not GamepadMode.FrameControlsManager._bypassBaseDialog then
-				local prev = SECURE_EXEC
-				SECURE_EXEC = true
-				GamepadMode.FrameControlsManager:FrameShown(self)
-				SECURE_EXEC = prev
+				local prev = SECURE_EXEC SECURE_EXEC = true GamepadMode.FrameControlsManager:FrameShown(self) SECURE_EXEC = prev
 			end
 		end)
 		f:HookScript("OnHide", function(self)
 			if not self:IsShown() and not MOUSE then
-				local prev = SECURE_EXEC
-				SECURE_EXEC = true
-				GamepadMode.FrameControlsManager:FrameHidden(self)
-				SECURE_EXEC = prev
+				local prev = SECURE_EXEC SECURE_EXEC = true GamepadMode.FrameControlsManager:FrameHidden(self) SECURE_EXEC = prev
 			end
 		end)
 	end
@@ -971,70 +856,46 @@ end
 
 GamepadMode = {
 	FrameControlsManager = {
-		isUIFocused = false,
-		focusedFrame = nil,
-		shownFrames = {},
+		isUIFocused = false, focusedFrame = nil, shownFrames = {},
 		_focus = function(self, f)
-			local prev = SECURE_EXEC
-			SECURE_EXEC = true
-			if self.focusedFrame and self.focusedFrame ~= f and self.focusedFrame.FrameGlow then
-				self.focusedFrame.FrameGlow:Hide()
-			end
-			self.isUIFocused = f ~= nil
-			self.focusedFrame = f
+			local prev = SECURE_EXEC SECURE_EXEC = true
+			if self.focusedFrame and self.focusedFrame ~= f and self.focusedFrame.FrameGlow then self.focusedFrame.FrameGlow:Hide() end
+			self.isUIFocused, self.focusedFrame = f ~= nil, f
 			if f and f.FrameGlow then f.FrameGlow:Show() end
 			SECURE_EXEC = prev
 			EventRegistry:TriggerEvent("Gamepad.RefreshFrameFocus")
 		end,
 		FrameHidden = function(self, f)
 			if LOCKDOWN and not SECURE_EXEC then error("FrameHidden called in combat lockdown", 2) end
-			for i = #self.shownFrames, 1, -1 do
-				if self.shownFrames[i] == f then table.remove(self.shownFrames, i) end
-			end
+			for i = #self.shownFrames, 1, -1 do if self.shownFrames[i] == f then table.remove(self.shownFrames, i) end end
 			if self.focusedFrame == f then
-				local prev = SECURE_EXEC
-				SECURE_EXEC = true
+				local prev = SECURE_EXEC SECURE_EXEC = true
 				if f.FrameGlow then f.FrameGlow:Hide() end
 				SECURE_EXEC = prev
-				if #self.shownFrames > 0 and self.isUIFocused then
-					self:_focus(self.shownFrames[1])
-				else
-					self.focusedFrame = nil
-					self.isUIFocused = false
-					EventRegistry:TriggerEvent("Gamepad.RefreshFrameFocus")
-				end
+				if #self.shownFrames > 0 and self.isUIFocused then self:_focus(self.shownFrames[1])
+				else self.focusedFrame, self.isUIFocused = nil, false EventRegistry:TriggerEvent("Gamepad.RefreshFrameFocus") end
 			elseif #self.shownFrames == 0 then
-				self.focusedFrame = nil
-				self.isUIFocused = false
+				self.focusedFrame, self.isUIFocused = nil, false
 				EventRegistry:TriggerEvent("Gamepad.RefreshFrameFocus")
 			end
 		end,
 		FrameShown = function(self, f, _, shouldFocus)
 			if LOCKDOWN and not SECURE_EXEC then error("FrameShown called in combat lockdown", 2) end
-			for _, cur in ipairs(self.shownFrames) do
-				if cur == f then return false end
-			end
+			for _, cur in ipairs(self.shownFrames) do if cur == f then return false end end
 			self.shownFrames[#self.shownFrames + 1] = f
-			-- Sort left-to-right: WowCompanionLog before WowCompanionPanel
 			table.sort(self.shownFrames, function(a, b)
-				local ax = a.name == "WowCompanionPanel" and 590 or a:GetCenter()
-				local bx = b.name == "WowCompanionPanel" and 590 or b:GetCenter()
-				return ax < bx
+				return (a.name == "WowCompanionPanel" and 590 or a:GetCenter()) < (b.name == "WowCompanionPanel" and 590 or b:GetCenter())
 			end)
 			if shouldFocus == nil then shouldFocus = true end
 			self.isUIFocused = true
-			if shouldFocus then
-				self:_focus(f)
-			else
-				EventRegistry:TriggerEvent("Gamepad.RefreshFrameFocus")
-			end
+			if shouldFocus then self:_focus(f) else EventRegistry:TriggerEvent("Gamepad.RefreshFrameFocus") end
 			return true
 		end,
 		FocusNextFrame = function(self)
 			for i, f in ipairs(self.shownFrames) do
 				if f == self.focusedFrame and i < #self.shownFrames then
 					local nxt = self.shownFrames[i + 1]
-					if nxt:IsShown() then self:_focus(nxt); return true end
+					if nxt:IsShown() then self:_focus(nxt) return true end
 					return false
 				end
 			end
@@ -1044,7 +905,7 @@ GamepadMode = {
 			for i, f in ipairs(self.shownFrames) do
 				if f == self.focusedFrame and i > 1 then
 					local prv = self.shownFrames[i - 1]
-					if prv:IsShown() then self:_focus(prv); return true end
+					if prv:IsShown() then self:_focus(prv) return true end
 					return false
 				end
 			end
@@ -1056,20 +917,13 @@ SMART_NAV_INPUT_DIRECTION = { Up = 1, Down = 2, Left = 3, Right = 4 }
 SmartNavigation = {
 	currentButton = nil,
 	Pointer = CreateFrame("Frame", nil, UIParent),
-	UpdateParent = function()
-		if LOCKDOWN or RESTRICTED[1] then error("SmartNavigation:UpdateParent called under combat restriction", 2) end
-	end,
+	UpdateParent = function() if LOCKDOWN or RESTRICTED[1] then error("SmartNavigation:UpdateParent called under combat restriction", 2) end end,
 	SetTargetButtonForFrame = function(_, _, btn)
 		if LOCKDOWN or RESTRICTED[1] then error("SmartNavigation:SetTargetButtonForFrame called under combat restriction", 2) end
-		if btn then
-			SmartNavigation.currentButton = btn
-		end
+		if btn then SmartNavigation.currentButton = btn end
 	end,
-	SelectButton = function() end,
-	ClearActiveFrames = function() end,
-	UpdateCursorColor = function() end,
-	SetOverrideIconAtlas = function() end,
-	ClearOverrideIconAtlas = function() end,
+	SelectButton = function() end, ClearActiveFrames = function() end, UpdateCursorColor = function() end,
+	SetOverrideIconAtlas = function() end, ClearOverrideIconAtlas = function() end,
 }
 SmartNavigation.Pointer.Icon = { Cursor = SmartNavigation.Pointer:CreateTexture() }
 function SmartNavigation_MarkFrameFocusable(f)
@@ -1098,18 +952,14 @@ function START_FOCUS(w)
 end
 function END_FOCUS(w)
 	local m = GamepadMode.FrameControlsManager
-	m.isUIFocused = false
-	m.focusedFrame = nil
-	local prev = SECURE_EXEC
-	SECURE_EXEC = true
+	m.isUIFocused, m.focusedFrame = false, nil
+	local prev = SECURE_EXEC SECURE_EXEC = true
 	if w and w.FrameGlow then w.FrameGlow:Hide() end
 	SECURE_EXEC = prev
 	EventRegistry:TriggerEvent("Gamepad.RefreshFrameFocus")
 end
 function SWITCH_TO_MOUSE_REAL()
-	GamepadMode.FrameControlsManager.isUIFocused = false
-	GamepadMode.FrameControlsManager.focusedFrame = nil
-	GamepadMode.FrameControlsManager.shownFrames = {}
+	GamepadMode.FrameControlsManager.isUIFocused, GamepadMode.FrameControlsManager.focusedFrame, GamepadMode.FrameControlsManager.shownFrames = false, nil, {}
 	MOUSE = true
 	FIRE("INPUT_DEVICE_INTERFACE_TRANSITION")
 end
@@ -1118,8 +968,7 @@ function SWITCH_TO_GAMEPAD_REAL()
 	FIRE("INPUT_DEVICE_INTERFACE_TRANSITION")
 end
 function ENTER_COMBAT_LATE(withDriver)
-	LOCKDOWN = true
-	RESTRICTED[1] = true
+	LOCKDOWN, RESTRICTED[1] = true, true
 	FIRE("PLAYER_REGEN_DISABLED")
 	if withDriver then SET_COMBAT_DRIVER(true) end
 end
@@ -1128,46 +977,35 @@ function SET_COMBAT_DRIVER(on)
 		if d.state == "fight" and d.frame.attrs["_onstate-fight"] then
 			runSnippet(d.frame, d.frame.attrs["_onstate-fight"], { newstate = on and "combat" or "free" })
 		elseif d.state == "visibility" and d.expr == "[combat] show; hide" then
-			local prev = SECURE_EXEC
-			SECURE_EXEC = true
-			d.frame:SetShown(on)
-			SECURE_EXEC = prev
+			local prev = SECURE_EXEC SECURE_EXEC = true d.frame:SetShown(on) SECURE_EXEC = prev
 		end
 	end
 end
 function ENTER_COMBAT()
 	FIRE("ADDON_RESTRICTION_STATE_CHANGED", Enum.AddOnRestrictionType.Combat, Enum.AddOnRestrictionState.Activating)
-	LOCKDOWN = true
-	RESTRICTED[1] = true
+	LOCKDOWN, RESTRICTED[1] = true, true
 	FIRE("PLAYER_REGEN_DISABLED")
 	SET_COMBAT_DRIVER(true)
 end
 function LEAVE_COMBAT()
-	LOCKDOWN = false
-	RESTRICTED[1] = false
+	LOCKDOWN, RESTRICTED[1] = false, false
 	SET_COMBAT_DRIVER(false)
 	FIRE("PLAYER_REGEN_ENABLED")
 	FIRE("ADDON_RESTRICTION_STATE_CHANGED", Enum.AddOnRestrictionType.Combat, Enum.AddOnRestrictionState.Inactive)
 end
 
-WowCompanionDB = {}
-WowCompanionAgentDB = {}
+WowCompanionDB, WowCompanionAgentDB, STRIP_CMDS, VIEW_SLOT = {}, {}, {}, ""
 WowCompanion_Glyph = function(k) return "[" .. k .. "]" end
-VIEW_SLOT = ""
 function WowCompanion_ViewSlot() return VIEW_SLOT end
 function WowCompanion_SetConversation(slot)
 	VIEW_SLOT = slot
 	if WC and WC.Panel and WC.Panel.OnConversation then WC.Panel.OnConversation(slot) end
 end
-STRIP_CMDS = {}
 WowCompanion_Strip = { Command = function(cmd) STRIP_CMDS[#STRIP_CMDS + 1] = cmd end }
 """
 
 POST_ENGINE_STUBS = r"""
-WC.Perf = {
-	Wrap = function(_, fn) return fn end,
-	Call = function(_, fn, ...) return pcall(fn, ...) end,
-}
+WC.Perf = { Wrap = function(_, fn) return fn end, Call = function(_, fn, ...) return pcall(fn, ...) end }
 WC.Say = function() end
 WC.Problem = function(msg) error("WC.Problem: " .. tostring(msg), 2) end
 WC.Problems = function() return {} end
@@ -1176,14 +1014,9 @@ WC.Chat = { Line = function() end }
 WC.Tap = { Fire = function() end }
 WC.Pad = { State = function() return nil, {} end, Chord = function() return {} end }
 WC.Companion = {
-	LOG_KEEP = 300,
-	modules = function() return {} end,
-	clear = function() end,
-	compacting = function() return false end,
-	CanRename = function() return true end,
-	Rename = function() RENAMED = (RENAMED or 0) + 1 end,
-	ConvList = function() end,
-	seen = function() end,
+	LOG_KEEP = 300, modules = function() return {} end, clear = function() end,
+	compacting = function() return false end, CanRename = function() return true end,
+	Rename = function() RENAMED = (RENAMED or 0) + 1 end, ConvList = function() end, seen = function() end,
 }
 WC.CanType = function() return false end
 """
@@ -1198,7 +1031,6 @@ WowCompanionLinkDB = { loads = 1 }
 """
 
 COLD_LOCKDOWN_STARTUP_ASSERT = r"""
--- Finding 7: Cold reload under LOCKDOWN = true AND Combat restriction outlasting PLAYER_REGEN_ENABLED!
 assert(InCombatLockdown() == true and RESTRICTED[1] == true)
 assert(_G.WCTalkKey == nil, "WCTalkKey must defer under lockdown")
 assert(_G.WCRowKeyOwner == nil, "WCRowKeyOwner must defer under lockdown")
@@ -1206,10 +1038,6 @@ assert(_G.WCWinCross == nil, "WCWinCross must defer under lockdown")
 LOGIN()
 assert(WC.Companion.built() == nil, "Companion window must defer under lockdown")
 assert(not WC.ItemView.Ready(), "ItemView must defer under lockdown")
-
--- PLAYER_REGEN_ENABLED fires while Combat restriction STILL active!
--- WC.AfterCursor must keep initWindow & ItemView.Prepare queued AND Jobs.lua OnUpdate / Refresh / window()
--- must NEVER build WowCompanionLog prematurely while Combat restriction is still active!
 LOCKDOWN = false
 FIRE("PLAYER_REGEN_ENABLED")
 assert(not WC.Kept("Agent/WindowKeys").legendTimer)
@@ -1218,8 +1046,6 @@ WC.Send("LEGEND_HOLD", 0.5)
 assert(WC.Companion.window() == nil, "logFrame() must guard WC.CursorLocked() while Combat restriction is still active!")
 assert(WC.Companion.built() == nil, "Jobs.lua OnUpdate must NOT bypass WC.AfterCursor while Combat restriction is still active!")
 assert(not WC.ItemView.Ready(), "ItemView.Prepare must wait on WC.AfterCursor while Combat restriction is still active!")
-
--- The first unrestricted frame runs the deferred module starts.
 RESTRICTED[1] = false
 FIRE("ADDON_RESTRICTION_STATE_CHANGED", Enum.AddOnRestrictionType.Combat, Enum.AddOnRestrictionState.Inactive)
 RUN_TIMERS()
@@ -1235,38 +1061,21 @@ return "ok"
 """
 
 CORE_AND_AGENT_FILES = (
-    os.path.join(CORE, "Aim.lua"),
-    os.path.join(CORE, "Background.lua"),
-    os.path.join(CORE, "Style.lua"),
-    os.path.join(CORE, "ScrollBar.lua"),
-    os.path.join(CORE, "Chart.lua"),
-    os.path.join(CORE, "Lines.lua"),
-    os.path.join(CORE, "MapView.lua"),
-    os.path.join(CORE, "ItemNames.lua"),
-    os.path.join(CORE, "LiveValue.lua"),
-    os.path.join(CORE, "Nav.lua"),
-    os.path.join(CORE, "Pages.lua"),
-    os.path.join(CORE, "Rows.lua"),
-    os.path.join(CORE, "SettingsPage.lua"),
-    os.path.join(LINK, "Conversations.lua"),
-    os.path.join(LINK, "CompanionSettings.lua"),
-    os.path.join(CORE, "ToolMouse.lua"),
+    os.path.join(CORE, "Aim.lua"), os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"),
+    os.path.join(CORE, "ScrollBar.lua"), os.path.join(CORE, "Chart.lua"), os.path.join(CORE, "Lines.lua"),
+    os.path.join(CORE, "MapView.lua"), os.path.join(CORE, "ItemNames.lua"), os.path.join(CORE, "LiveValue.lua"),
+    os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "Pages.lua"), os.path.join(CORE, "Rows.lua"),
+    os.path.join(CORE, "SettingsPage.lua"), os.path.join(LINK, "Conversations.lua"),
+    os.path.join(LINK, "CompanionSettings.lua"), os.path.join(CORE, "ToolMouse.lua"),
     os.path.join(CORE, "Row.lua"), os.path.join(CORE, "PageChrome.lua"), os.path.join(CORE, "ToolPage.lua"),
-    os.path.join(AGENT, "FocusArt.lua"),
-    os.path.join(AGENT, "ItemView.lua"),
-    os.path.join(CORE, "Motion.lua"),
-    os.path.join(AGENT, "Transcript.lua"),
-    os.path.join(AGENT, "Window.lua"),
-    os.path.join(AGENT, "WindowKeys.lua"),
-    os.path.join(AGENT, "ConvMenu.lua"),
-    os.path.join(AGENT, "JobsModel.lua"),
-    os.path.join(AGENT, "Jobs.lua"),
-    os.path.join(AGENT, "PanelBuild.lua"),
-    os.path.join(AGENT, "Panel.lua"),
+    os.path.join(AGENT, "FocusArt.lua"), os.path.join(AGENT, "ItemView.lua"), os.path.join(CORE, "Motion.lua"),
+    os.path.join(AGENT, "Transcript.lua"), os.path.join(AGENT, "Window.lua"), os.path.join(AGENT, "WindowKeys.lua"),
+    os.path.join(AGENT, "ConvMenu.lua"), os.path.join(AGENT, "JobsModel.lua"), os.path.join(AGENT, "Jobs.lua"),
+    os.path.join(AGENT, "PanelBuild.lua"), os.path.join(AGENT, "Panel.lua"),
 )
 
 
-def combat_engine(locked):
+def combat_engine(locked: bool) -> Any:
     lua = spawn_base_vm()
     lua.globals().START_LOCKDOWN = locked
     lua.execute(REAL_WINDOW_HARNESS)
@@ -1275,9 +1084,9 @@ def combat_engine(locked):
     return lua
 
 
-def combat_window(locked):
+def combat_window(locked: bool) -> Any:
     lua = combat_engine(locked)
-    lua.execute(Path(LINK, "Link.lua").read_bytes())
+    load_addon_files(lua, ("WowCompanion_Link/Link.lua",))
     lua.execute(POST_LINK_STUBS)
     return lua
 
@@ -1287,29 +1096,24 @@ HEARD, COMBAT = false, false
 InCombatLockdown = function() return COMBAT end
 WC.AfterCombat = function(fn) if COMBAT then AFTER = fn else fn() end end
 WowCompanion_ViewSlot = function() return "" end
-WowCompanionAgentDB = {}
+WowCompanionAgentDB, DRAWN, BUTTONS = {}, {}, {}
 GetTime = function() return 100 end
-UIParent = CreateFrame("Frame")
 CANCEL = "Cancel"
 WC.Safely = function(_, fn, ...) return fn(...) end
--- every strip drawn, by its words
-DRAWN = {}
 WC.Perf = { Call = function(name, fn, text, ...)
 	if name == "Link strip draw" then DRAWN[#DRAWN + 1] = text return true end
 	return fn(text, ...)
 end, Wrap = function(_, fn) return fn end }
 C_Timer.NewTimer = function() return { Cancel = function() end } end
-local listeners={}
-WC.Module = function() return {On=function(_,key,fn)
-    listeners[key]=listeners[key] or {}
-    table.insert(listeners[key],fn)
-end} end
-WC.Send = function(key,...) for _,fn in ipairs(listeners[key] or {}) do fn(...) end end
+local listeners = {}
+WC.Module = function() return { On = function(_, key, fn)
+	listeners[key] = listeners[key] or {}
+	table.insert(listeners[key], fn)
+end } end
+WC.Send = function(key, ...) for _, fn in ipairs(listeners[key] or {}) do fn(...) end end
 WC.Link = { Audit = function() end, Handle = function() end, UNHEARD = "companion not heard from",
 	Unheard = function() return not HEARD and "companion not heard from" or nil end }
 WC.Conversations = { Agent = function() end, Wire = function(k) return k == "" and "main" or k end }
--- every button Jobs.lua makes, to find the X on the running job's line
-BUTTONS = {}
 WC.MarkIgnored = function(b) b.ignored = true end
 function FrameCreated(f)
 	if f.kind == "Button" then
@@ -1321,27 +1125,26 @@ end
 
 AGENT_GAME = r"""
 WC.Tap = {}
-WC.Conversations.list = {""}
+WC.Conversations.list = { "" }
 WC.Conversations.Label = function() return "Main" end
 WC.Link.Slash = function() end
 WC.Link.HELD = "held"
 WC.Link.Current = function() return "" end
 WC.Link.SetUnread = function() end
-WC.Link.Handle = function(kind,fn) if kind=="log" then LOG=fn end end
+WC.Link.Handle = function(kind, fn) if kind == "log" then LOG = fn end end
 WC.PanelShown = function() return true end
-WC.Board = {toastBoard=function() end,SetPoster=function() end}
+WC.Board = { toastBoard = function() end, SetPoster = function() end }
 WC.Clip = function(s) return s end
-WC.Panel = {SetRunCaption=function(_,text) CAPTION=text end,
-    ApplyStream=function(_,spec) PAGE=spec end}
-C_Timer.NewTicker = function() return {Cancel=function() end} end
+WC.Panel = { SetRunCaption = function(_, text) CAPTION = text end, ApplyStream = function(_, spec) PAGE = spec end }
+C_Timer.NewTicker = function() return { Cancel = function() end } end
 WC.Saved = function() end
 WC.CursorLocked = function() return false end
-WC.Window = {buildLog=function()
-    local f = CreateFrame("Frame","WowCompanionLog")
-    f.convButtons, f.usageMeters = {}, {Paint=function() end}
-    f.selectAsk=function() end
-    f.messages=WC.Transcript.newTranscript(f)
-    return f
-end}
-HEARD=true
+WC.Window = { buildLog = function()
+	local f = CreateFrame("Frame", "WowCompanionLog")
+	f.convButtons, f.usageMeters = {}, { Paint = function() end }
+	f.selectAsk = function() end
+	f.messages = WC.Transcript.newTranscript(f)
+	return f
+end }
+HEARD = true
 """

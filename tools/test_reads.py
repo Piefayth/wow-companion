@@ -22,7 +22,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
 
-from harness_reads import FAKE, MODEL, ROOT, fresh_world  # noqa: E402,F401
+from wowsim.market import FAKE, MODEL, ROOT, fresh_world  # noqa: E402,F401
 
 failures = []
 

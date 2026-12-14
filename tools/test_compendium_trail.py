@@ -11,7 +11,7 @@ leaves the trail) and what circle's prompt names (always the place behind: histo
 from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from harness_compendium import setup, MAP  # noqa: E402
+from wowsim.compendium import setup, MAP  # noqa: E402
 
 NEIGHBOUR = 77
 

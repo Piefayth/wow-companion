@@ -1,5 +1,5 @@
 """The actual Compendium page, with changing details over shared, immutable list specs."""
-from harness_compendium import setup
+from wowsim.compendium import setup
 
 
 if __name__ == "__main__":

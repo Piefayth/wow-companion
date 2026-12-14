@@ -18,7 +18,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import harness_compendium as tw  # noqa: E402
+from wowsim import compendium as tw  # noqa: E402
 
 
 def check_gap4(lua, problems):

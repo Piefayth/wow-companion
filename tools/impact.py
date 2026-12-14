@@ -87,7 +87,7 @@ def _tool_paths():
     paths = {}
     for p in glob.glob(os.path.join(HERE, "*.py")):
         paths[os.path.basename(p)[:-3]] = p
-    for sub in ("art", "data", "nav"):
+    for sub in ("art", "data", "nav", "wowsim"):
         for p in glob.glob(os.path.join(HERE, sub, "*.py")):
             paths[f"{sub}/{os.path.basename(p)[:-3]}"] = p
     return paths
@@ -124,7 +124,11 @@ def _test_coverage_map(parts, tool_graph, tool_paths):
     direct_addons, direct_files = {}, {}
     for mod, path in tool_paths.items():
         addons_hit, files_hit = set(), set()
-        if mod not in INFRA_MODS and (mod.rsplit("/", 1)[-1].startswith("test_") or mod.startswith("harness_")):
+        if mod not in INFRA_MODS and (
+            mod.rsplit("/", 1)[-1].startswith("test_")
+            or mod.startswith("harness_")
+            or mod.startswith("wowsim/")
+        ):
             for literal in _code_strings(path):
                 matched_specific = False
                 for m in ADDON_PATH_RE.finditer(literal):
@@ -194,6 +198,28 @@ def _repo_index():
         _, rust_graph = cd.rust()
         _, tool_graph = cd.tools()
         tool_paths = _tool_paths()
+        # Include wowsim/* imports in tool_graph so impact tracks migrated harnesses accurately.
+        tool_graph = {k: set(v) for k, v in tool_graph.items()}
+        for mod, path in tool_paths.items():
+            tool_graph.setdefault(mod, set())
+            try:
+                tree = ast.parse(open(path, encoding="utf-8-sig", errors="replace").read(), filename=path)
+            except SyntaxError:
+                continue
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        tgt = alias.name.replace(".", "/")
+                        if tgt in tool_paths and tgt != mod:
+                            tool_graph[mod].add(tgt)
+                elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                    base = node.module.replace(".", "/")
+                    if base in tool_paths and base != mod:
+                        tool_graph[mod].add(base)
+                    for alias in node.names:
+                        cand = f"{base}/{alias.name}"
+                        if cand in tool_paths and cand != mod:
+                            tool_graph[mod].add(cand)
         _, cap_consumers, by_addon_prov, _ = _capability_graph(parts)
         bus_listeners = {}
         for aname, a in parts.items():

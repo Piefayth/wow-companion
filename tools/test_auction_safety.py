@@ -3,15 +3,15 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-import harness_reads
+from wowsim import market as sim_market
 import luagame
 
 
 def order():
     lua = luagame.runtime()
-    lua.execute(harness_reads.PURCHASE_GAME + "TRADE = {} G.trade = TRADE")
-    lua.execute(harness_reads.PURCHASE_DRIVER)
-    _, seller = harness_reads.post_world(lua)
+    lua.execute(sim_market.PURCHASE_GAME + "TRADE = {} G.trade = TRADE")
+    lua.execute(sim_market.PURCHASE_DRIVER)
+    _, seller = sim_market.post_world(lua)
     lua.globals().seller = seller
     return lua
 
@@ -167,7 +167,7 @@ def main():
         M.Event("AUCTION_HOUSE_PURCHASE_COMPLETED", 222)
         assert(not M.Pending())
     """)
-    lua, h = harness_reads.fresh_world()
+    lua, h = sim_market.fresh_world()
     first = h.look(20)
     h.m.Stale(20)
     second = h.look(20)

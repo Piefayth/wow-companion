@@ -5,7 +5,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).parent))
 import auction_catalogue as cat
-from harness_reads import scan_world
+from wowsim.market import scan_world
 
 ADDON = Path(__file__).resolve().parents[1] / "addon"
 

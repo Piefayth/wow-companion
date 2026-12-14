@@ -11,9 +11,9 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import harness_compendium  # noqa: E402
+from wowsim import compendium as sim_compendium  # noqa: E402
 import luagame  # noqa: E402
-import harness_window
+from wowsim import window as sim_window
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 CORE = os.path.join(ROOT, "addon", "WowCompanion")
@@ -23,7 +23,7 @@ BAGS = os.path.join(ROOT, "addon", "WowCompanion_Bags")
 
 
 def panel_runtime():
-    lua = harness_window.panel_runtime()
+    lua = sim_window.panel_runtime()
     with open(os.path.join(AGENT, "Window.lua"), encoding="utf-8") as source:
         window = source.read()
     lua.execute(window[window.index("local RIM ="):window.index("local TAB_ART")] + """
@@ -2145,7 +2145,7 @@ def test_errands_in_panel():
 
 def test_zone_page_without_claims():
     """Fix 3: a zone page draws within 5 frames with claims not loaded, marks loading, then fills in."""
-    lua, _ = harness_compendium.setup(71309, plant=True, claims=True)
+    lua, _ = sim_compendium.setup(71309, plant=True, claims=True)
     for path in (
         os.path.join(CORE, "Pages.lua"),
         os.path.join(ROOT, "addon", "Harvest_Checklist", "Provide.lua"),

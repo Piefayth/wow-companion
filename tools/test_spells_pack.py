@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import game
 import luagame
 import timing
-import harness_compendium
+from wowsim import compendium as sim_compendium
 import spells_pack as pack
 
 
@@ -155,7 +155,7 @@ class SpellPacks(unittest.TestCase):
             pack.write_pack(shipped, fixture(), "fixture", "fixture-build")
             self.assertNotIn("private", "".join(p.read_text() for p in local.iterdir()))
             for order in ((local, shipped), (shipped, local)):
-                lua, _ = harness_compendium.setup(17)
+                lua, _ = sim_compendium.setup(17)
                 lua.execute("""
                     S = HarvestChecklist.Spells
                     assert(not S.HasAny() and not S.Get(1))

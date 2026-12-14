@@ -6,7 +6,7 @@ import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from harness_errands import CORE, load
+from wowsim.market import CORE, load_errands_route as load
 
 
 def main():

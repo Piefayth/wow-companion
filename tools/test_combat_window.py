@@ -39,10 +39,10 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
 
-from harness_window import (AGENT, CORE, ROOT, CORE_AND_AGENT_FILES, COLD_LOCKDOWN_STARTUP_ASSERT,
-                            REAL_WINDOW_HARNESS, combat_window)
+from wowsim.window import (AGENT, CORE, ROOT, CORE_AND_AGENT_FILES, COLD_LOCKDOWN_STARTUP_ASSERT,
+                           REAL_WINDOW_HARNESS, combat_window)
 from wowsim.client import spawn_base_vm
-from harness_compendium import world
+from wowsim.compendium import world
 
 CHECKLIST = os.path.join(ROOT, "addon", "Harvest_Checklist")
 

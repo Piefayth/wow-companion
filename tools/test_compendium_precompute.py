@@ -3,7 +3,7 @@ from hashlib import sha256
 from time import perf_counter
 
 from data.compendium_index import ADDON, regenerate
-from harness_compendium import setup
+from wowsim.compendium import setup
 
 
 def shipped():

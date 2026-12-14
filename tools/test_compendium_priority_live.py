@@ -1,6 +1,6 @@
 """Guarded release checks for Compendium foreground, lookahead and live passes."""
-from harness_compendium import setup
-from harness_compendium import OPEN, bookmap
+from wowsim.compendium import setup
+from wowsim.compendium import OPEN, bookmap
 
 
 def direct():

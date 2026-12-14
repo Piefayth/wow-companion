@@ -2,14 +2,13 @@
 import unittest
 from pathlib import Path
 
-import harness_counter
-import harness_errands
-from harness_window import panel_runtime
+from wowsim import market as sim_market
+from wowsim.window import panel_runtime
 
 
 class PageChromeTests(unittest.TestCase):
     def test_progress_reuse(self):
-        harness_counter.load().execute("""
+        sim_market.load_counter().execute("""
             local bar=WC.Style.Progress(UIParent)
             local gone=0
             local function done() gone=gone+1 end
@@ -29,7 +28,7 @@ class PageChromeTests(unittest.TestCase):
         """)
 
     def test_row_precedence_and_purity(self):
-        harness_counter.load().execute("""
+        sim_market.load_counter().execute("""
             local R, fight = WC.Row, false
             WC.InCombat = function() return fight end
             for _, kind in ipairs({"Door", "Thing", "Field", "Command", "Fact", "Block"}) do
@@ -69,7 +68,7 @@ class PageChromeTests(unittest.TestCase):
         """)
 
     def test_list_owns_layout(self):
-        harness_counter.load().execute(r"""
+        sim_market.load_counter().execute(r"""
             local S = WC.Style
             local function frozen(t)
                 return setmetatable({}, {__index=t, __newindex=function(_, k) error("list wrote " .. k) end})
@@ -110,7 +109,7 @@ class PageChromeTests(unittest.TestCase):
         """)
 
     def test_tool_chart_header_and_gutter(self):
-        harness_counter.load().execute("""
+        sim_market.load_counter().execute("""
             WC.Mouse = function() return true end
             local R, long, working, old = WC.Row, false, false, "now"
             local thing = R.Thing {key="x", name="Selected", menu={{"Open notes", function() end}}}
@@ -149,7 +148,7 @@ class PageChromeTests(unittest.TestCase):
         """)
 
     def test_release_compares_typed_terms(self):
-        harness_counter.load().execute("""
+        sim_market.load_counter().execute("""
             local R = WC.Row
             local function offer(expect, macro, revision)
                 return R.Terms({ident="item", mouseToken=revision}, {words="Buy", expect=expect, macro=macro})
@@ -161,7 +160,7 @@ class PageChromeTests(unittest.TestCase):
         """)
 
     def test_confirmation_revalidates_secure_release(self):
-        harness_counter.load().execute("""
+        sim_market.load_counter().execute("""
             WC.Mouse = function() return true end
             local page, term, count = {}, "A", 0
             local owner = {name="TestConfirm", Top=function() return page end, Later=function() end}
@@ -222,7 +221,7 @@ class PageChromeTests(unittest.TestCase):
         """)
 
     def test_errands_map_without_a_position(self):
-        harness_errands.load().execute("""
+        sim_market.load_errands_route().execute("""
             TAB(PAGE)
             local t = TOOL
             t.chosen="errand:9"
@@ -250,7 +249,7 @@ class PageChromeTests(unittest.TestCase):
         """)
 
     def test_counter_reload_keeps_open_search(self):
-        lua = harness_counter.load()
+        lua = sim_market.load_counter()
         lua.execute("""
             TAB(PAGE)
             for _, fn in ipairs(PAGE.hooks.OnShow or {}) do fn(PAGE) end
@@ -266,11 +265,11 @@ class PageChromeTests(unittest.TestCase):
             end
         """)
         for name in ("AuctionBuying.lua", "AuctionCounter.lua"):
-            lua.execute(Path(harness_counter.BAGS, name).read_text(encoding="utf-8"))
+            lua.execute(Path(sim_market.BAGS, name).read_text(encoding="utf-8"))
         lua.execute("checkReload()")
 
     def test_sell_queries_only_during_selected_refresh(self):
-        harness_counter.load().execute("""
+        sim_market.load_counter().execute("""
             PLAN = {{key="a",id=4234,name="Stock",q=1,p=100,post=true,link="item:4234",deposit=2}}
             NOLOOKS = true
             TAB(PAGE)

@@ -43,7 +43,7 @@ MODEL = os.path.join(HERE, "..", "addon", "Harvest", "Model.lua")
 KEEP = 1800
 
 
-from harness_checklist import snapshot as plain, collector
+from wowsim.compendium import snapshot as plain, collector
 
 
 class Lua:

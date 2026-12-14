@@ -20,7 +20,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
-import harness_reads  # noqa: E402 (its stand-in of the house, for a purchase through the real reads)
+from wowsim import market as sim_market  # noqa: E402
 
 ENDS = {"bought", "bid", "failed", "unavailable", "refused", "cancelled", "expired", "closed"}
 RANK = {"asked": 1, "quoted": 2, "sent": 3}
@@ -28,8 +28,8 @@ RANK = {"asked": 1, "quoted": 2, "sent": 3}
 
 def world():
     lua = luagame.runtime()
-    lua.execute(harness_reads.PURCHASE_GAME)
-    lua.execute(harness_reads.PURCHASE_DRIVER)
+    lua.execute(sim_market.PURCHASE_GAME)
+    lua.execute(sim_market.PURCHASE_DRIVER)
     return lua
 
 
@@ -351,7 +351,7 @@ def scenarios():
     g.COMMODITY = False
     g.M.Buy(11970, 1)
     assert failures(lua) == [(None, "Choose a listing")] and not calls(lua) and not g.M.Pending()
-    reads, S = harness_reads.fresh_world()
+    reads, S = sim_market.fresh_world()
     reads.globals().AH = S.ah
     reads.execute("""
         local get = AH.GetItemSearchResultInfo
@@ -476,14 +476,14 @@ def scenarios():
 
     # Bank's #881: the displayed book cannot survive a refused quote or failed confirmation.
     for quote in (20, 35):
-        lua, S = harness_reads.fresh_world()
+        lua, S = sim_market.fresh_world()
         S.look(2589)
         S.commodity(2589, lua.table(lua.table(25, 10)), True)
         S.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)
         assert S.m.FreshItem(2589, 60).rows[1].each == 25
-        lua.execute(harness_reads.PURCHASE_GAME)
+        lua.execute(sim_market.PURCHASE_GAME)
         lua.globals().G.stale = S.m.Stale
-        lua.execute(harness_reads.PURCHASE_DRIVER)
+        lua.execute(sim_market.PURCHASE_DRIVER)
         m = lua.globals().M
         m.Buy(2589, 1, 30, None, True, 25)
         m.Event("COMMODITY_PRICE_UPDATED", quote, quote)

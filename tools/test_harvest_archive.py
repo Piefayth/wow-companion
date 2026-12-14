@@ -6,8 +6,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import harvest_archive as ha  # noqa: E402
-from harness_compendium import inputs, world  # noqa: E402
-from harness_checklist import snapshot as plain  # noqa: E402
+from wowsim.compendium import inputs, world  # noqa: E402
+from wowsim.compendium import snapshot as plain  # noqa: E402
 
 
 def main():

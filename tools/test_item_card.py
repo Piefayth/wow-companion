@@ -3,7 +3,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from harness_counter import load  # noqa: E402
+from wowsim.market import load_counter as load  # noqa: E402
 
 load().execute(r"""
 local S = WC.Style

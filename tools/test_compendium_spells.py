@@ -2,7 +2,7 @@
 from pathlib import Path
 
 import timing
-from harness_compendium import ADDON, setup
+from wowsim.compendium import ADDON, setup
 
 
 def main():

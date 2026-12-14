@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import harness_compendium as window
+from wowsim import compendium as window
 
 
 def world():

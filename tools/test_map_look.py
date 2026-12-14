@@ -4,7 +4,7 @@ stars first, the new shape and the heat map each taking ages with no word that t
 
     python -I tools/guard.py tools/test_map_look.py
 
-The planted world (harness_compendium's, other players' records too), the heat map on, four sessions in a
+The planted world (wowsim.compendium's, other players' records too), the heat map on, four sessions in a
 row, each a reload of the one before (its saves carried over: the journal's checkpoint and the places
 kept apart; the third's read of a chunk closed since writes a new checkpoint), each opening, once the session's checkpoint is written (as the player opens it a while after a
 reload), the page of creature 4 (known by an area, looked at: a shape and a heat map), of creature 7 (it
@@ -26,7 +26,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import harness_compendium as book  # noqa: E402
+from wowsim import compendium as book  # noqa: E402
 
 SEED = 20261209
 # Frame bounds on the virtual profiler clock.

@@ -28,7 +28,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import timing  # noqa: E402
 
-from harness_counter import CORE, ROOT, load  # noqa: E402
+from wowsim.market import CORE, ROOT, load_counter as load  # noqa: E402
 
 WALK = r"""
 -- cross held on the chosen row for seconds, then let go: via pad.crossDown/crossUp

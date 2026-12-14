@@ -64,9 +64,9 @@ def _compile_cached(lua: Any, path: Path, rel: str) -> Any:
     return fn
 
 
-def spawn_base_vm(mouse_mode: bool = False, screen_w: int = 1280, screen_h: int = 800) -> Any:
+def spawn_base_vm(mouse_mode: bool = False, screen_w: int = 1280, screen_h: int = 800, **ui_kwargs: Any) -> Any:
     """Spawn a lightweight Lua 5.1 UI runtime pre-populated with WoWSim's baseline Blizzard APIs."""
-    lua = luagame.ui()
+    lua = luagame.ui(**ui_kwargs)
     lua.execute(luagame.ENCODING, name="@luagame_encoding.lua")
     lua.execute(luagame.DEBUGSTACK, name="@luagame_debugstack.lua")
     g = lua.globals()
@@ -372,6 +372,7 @@ function strsplit(delim, s, pieces)
 end
 function strtrim(s) return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", "")) end
 function strjoin(sep, ...) return table.concat({ ... }, sep) end
+function tContains(t, v) for _, x in pairs(t) do if x == v then return true end end return false end
 function CopyTable(t)
 	if type(t) ~= "table" then return t end
 	local out = {}
@@ -542,6 +543,13 @@ Enum.UIMapType = { Cosmic = 0, World = 1, Continent = 2, Zone = 3, Dungeon = 4, 
 Enum.FlightPathState = { Current = 0, Reachable = 1, Unreachable = 2 }
 Enum.FlightPathFaction = { Neutral = 0, Horde = 1, Alliance = 2 }
 Enum.ItemQuality = { Poor = 0, Standard = 1, Good = 2, Rare = 3, Epic = 4, Legendary = 5 }
+Enum.ItemClass = { Weapon = 2, Armor = 4 }
+Enum.InventoryType = { IndexChestType = 5, IndexWaistType = 6, IndexFingerType = 11, IndexRobeType = 20 }
+Enum.AuctionHouseError = { ItemNotFound = 1, NotEnoughMoney = 2 }
+Enum.AddOnRestrictionState = { Inactive = 0, Activating = 1, Active = 2 }
+Enum.SpellBookSpellBank = { Player = 0 }
+Enum.SpellBookItemType = { Spell = 1 }
+Enum.PlayerInteractionType = { TradePartner = 1, Merchant = 5, Banker = 8, GuildBanker = 10, MailInfo = 17, Auctioneer = 21 }
 Enum.ItemCommodityStatus = { Unknown = 0, Item = 1, Commodity = 2 }
 Enum.PlayerInteractionType = setmetatable({
 	TradePartner = 1, Gossip = 3, QuestGiver = 4, Merchant = 5, TaxiNode = 6,
@@ -567,6 +575,10 @@ Enum.TooltipDataLineType = {
 	RestrictedLevel = 9, EquipSlot = 10, ItemName = 11, SellPrice = 12,
 }
 local _ENUM_FALLBACK = setmetatable({}, { __index = function() return 0 end })
+local _ENUM_SUB_MT = { __index = function() return 0 end }
+for _, v in pairs(Enum) do
+	if type(v) == "table" and not getmetatable(v) then setmetatable(v, _ENUM_SUB_MT) end
+end
 setmetatable(Enum, { __index = function() return _ENUM_FALLBACK end })
 
 NORMAL_FONT_COLOR = CreateColor(1.0, 0.82, 0.0, 1)
@@ -574,7 +586,7 @@ HIGHLIGHT_FONT_COLOR = CreateColor(1.0, 1.0, 1.0, 1)
 GRAY_FONT_COLOR = CreateColor(0.5, 0.5, 0.5, 1)
 DISABLED_FONT_COLOR = CreateColor(0.5, 0.5, 0.5, 1)
 GREEN_FONT_COLOR = CreateColor(0.1, 1.0, 0.1, 1)
-RED_FONT_COLOR = CreateColor(1.0, 0.1, 0.1, 1)
+RED_FONT_COLOR = CreateColor(1.0, 0.125, 0.125, 1)
 YELLOW_FONT_COLOR = CreateColor(1.0, 1.0, 0.0, 1)
 ITEM_QUALITY_COLORS = {
 	[0] = { r = 0.62, g = 0.62, b = 0.62, hex = "|cff9d9d9d" },
@@ -821,7 +833,26 @@ MinimalSliderWithSteppersMixin = {
 	Event = { OnValueChanged = "OnValueChanged" },
 	Label = { Left = 1, Right = 2, Top = 3, Min = 4, Max = 5 },
 }
-EventRegistry = { RegisterCallback = function() end, UnregisterCallback = function() end, TriggerEvent = function() end }
+function CreateAnchor(point, rel, relPoint, x, y)
+	return { point = point, rel = rel, relPoint = relPoint, x = x or 0, y = y or 0 }
+end
+EventRegistry = {
+	cbs = {},
+	RegisterCallback = function(s, ev, fn, owner)
+		s.cbs[ev] = s.cbs[ev] or {}
+		s.cbs[ev][#s.cbs[ev] + 1] = { fn = fn, owner = owner }
+	end,
+	UnregisterCallback = function(s, ev, owner)
+		local list = s.cbs[ev]
+		if not list then return end
+		for i = #list, 1, -1 do
+			if list[i].owner == owner then table.remove(list, i) end
+		end
+	end,
+	TriggerEvent = function(s, ev, ...)
+		for _, c in ipairs(s.cbs[ev] or {}) do c.fn(c.owner, ...) end
+	end,
+}
 function CreateSettingsListSectionHeaderInitializer(name, tooltip)
 	return { name = name, tooltip = tooltip, kind = "SectionHeader" }
 end
@@ -1173,6 +1204,7 @@ C_CurrencyInfo = {
 	GetCurrencyListSize = function() return 0 end,
 	GetCurrencyListInfo = function() return nil end,
 	GetCurrencyInfo = function() return nil end,
+	GetCoinTextureString = GetCoinTextureString,
 }
 C_TooltipInfo = {
 	GetHyperlink = function() return nil end,
@@ -1274,6 +1306,17 @@ C_Minimap = {
 	GetNumTrackingTypes = function() return 0 end,
 	GetTrackingInfo = function() return nil end,
 }
+C_PlayerInfo = { CanUseItem = function() return true end }
+C_CreatureInfo = {
+	GetCreatureTypeInfo = function() return nil end,
+	GetClassInfo = function() return nil end,
+}
+C_Secrets = { HasSecretRestrictions = function() return false end }
+C_NamePlate = { GetNamePlateForUnit = function() return nil end }
+C_NamePlateManager = { IsNamePlateUnitBehindCamera = function() return false end }
+FACTION_HORDE, FACTION_ALLIANCE = "Horde", "Alliance"
+FACTION_STANDING_LABEL4, FACTION_STANDING_LABEL5, FACTION_STANDING_LABEL6 = "Neutral", "Friendly", "Honored"
+FACTION_STANDING_LABEL7, FACTION_STANDING_LABEL8 = "Revered", "Exalted"
 
 -- Augment CreateFrame to attach Blizzard XML template children (GamepadBaseDialogTemplate, ButtonFrameTemplate, etc.)
 do

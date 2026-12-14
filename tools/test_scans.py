@@ -209,7 +209,7 @@ def check_reads():
     text = auctions.api_lua(auctions.settings(), now, {})
     lua = luagame.runtime(unpack_returned_tuples=False)
     lua.execute(MARKET_STANDIN)
-    from harness_reads import codec
+    from wowsim.market import codec
     codec(lua)
     # the game's own history: two scans older than every snapshot, the first from before counts were kept
     lua.execute("WowCompanionMarketDB = { history = { Horde = { times = { %d, %d }, listed = { [%d] = 41 }, items = {} } } }"

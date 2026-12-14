@@ -23,7 +23,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
 
-from harness_window import ROOT, CORE, AGENT, GAME
+from wowsim.window import ROOT, CORE, AGENT, GAME
 from wowsim.client import spawn_base_vm
 MARKET = os.path.join(ROOT, "addon", "WowCompanion_Market")
 

@@ -24,7 +24,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from harness_compendium import ADDON, MAP, ROOT, SAMPLE, W, WEST, setup
+from wowsim.compendium import ADDON, MAP, ROOT, SAMPLE, W, WEST, setup
 
 BANNED = re.compile(r"\b(complete|completed|done|finished)\b", re.I)
 DESIGN_WORDS = re.compile(r"^(Heat: )?…$|^Checking what is known…$|^[^,]+(, [^,]+)+…$|Players have finished it;|Nobody has been seen finishing it\.|^quest reward, quest not seen done$")

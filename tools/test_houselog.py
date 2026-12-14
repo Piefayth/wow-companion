@@ -9,7 +9,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from harness_reads import ROOT, scan_world
+from wowsim.market import ROOT, scan_world
 
 MARKET = os.path.join(ROOT, "addon", "WowCompanion_Market")
 

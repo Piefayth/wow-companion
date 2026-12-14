@@ -3,8 +3,8 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import harness_compendium as book
-from harness_compendium import spatial_fixture
+from wowsim import compendium as book
+from wowsim.compendium import spatial_fixture
 
 
 def main():

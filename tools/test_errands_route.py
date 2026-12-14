@@ -25,7 +25,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame
-from harness_errands import CORE, ROOT, KIND_GAME, load, load_errands
+from wowsim.market import CORE, ROOT, load_errands, load_errands_route as load
 
 WALK = r"""
 TAB(PAGE)
@@ -677,9 +677,7 @@ def destinations():
 
 
 def ownership():
-    lua = luagame.runtime()
-    lua.execute(KIND_GAME)
-    load_errands(lua)
+    lua = load_errands()
     lua.execute("""
     local E, A, nav = WC.Errands, WC.Aim, WC.Use("nav")
     local jobs, trips, ready = {}, 0, false

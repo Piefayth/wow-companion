@@ -30,7 +30,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 import game  # noqa: E402
-import harness_compendium as hc  # noqa: E402
+from wowsim import compendium as hc  # noqa: E402
 import luagame  # noqa: E402
 import triage  # noqa: E402
 
