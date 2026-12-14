@@ -9,22 +9,9 @@
 -- ask). Only the scans Market asks for are read: a list another addon asks for raises
 -- the same event as the item data of one being read, and nothing tells them apart.
 --
--- WowCompanionMarketDB.scans: the last KEEP per house, oldest first, each
---   { id = "<house>@<time>", house, taken, n listings, versions = 1 (its gear
---     rows carry their bonuses; scans without it never read them), bands = { [band] =
---     its fewest seconds left, 0 to 3 }, items = { [itemID] =
---     "count,buyout,band[,bonuses];..." } }
---     (a listing's band is one above the bands table's: 1 short .. 4 very long;
---     bonuses: a weapon's or armour's bonus IDs from its link, "a:b", which on
---     Forever name its random suffix, "of the Bear" (versions share one item ID);
---     absent only when it has none)
--- The PC copies each new one for good (src/market.rs, %LOCALAPPDATA%\
--- wow-companion\market), so the game keeps only enough for one comparison.
---
--- WowCompanionMarketDB.history[house]: what those comparisons found, one record
--- per scan, never trimmed: it is the price database.
---   { times = { taken, ... }, listed = { [taken] = how many items that scan listed },
---     items = { [itemID] = "taken,low,each:units ...,eligible,stock,gap;..." } }
+-- Each scan keeps its headers and pages of count,buyout,band[,bonuses] listings.
+-- History pages keep taken,low,each:units ...,eligible,stock,gap records.
+-- Both retain the original semicolon-separated strings, including every gear version.
 -- low the lowest price each (0: none listed); each:units the units proven to
 -- have left at that price since the scan before: at each price, those that
 -- could not have expired by this scan, less all now listed there (any of them
@@ -210,6 +197,76 @@ local function after(raw, last)
 	end
 	return #keep > 0 and table.concat(keep, ";") or nil
 end
+-- One directory and one decoded page per open store. Only the encoded arrays
+-- belong to SavedVariables. Lua 5.1 pairs does not follow __index.
+local function inflate(bytes)
+	local e = C_EncodingUtil
+	return assert(e.DecompressString(e.DecodeBase64(bytes), Enum.CompressionMethod.Zlib))
+end
+local function encode(raw)
+	local e = C_EncodingUtil
+	local bytes = e.EncodeBase64(e.CompressString(raw, Enum.CompressionMethod.Zlib))
+	assert(inflate(bytes) == raw, "Market page verification failed")
+	return bytes
+end
+local function writer()
+	local store = { pages = {}, directory = {} }
+	local lines, ids, size = {}, {}, 0
+	local function flush()
+		if size == 0 then return end
+		local i = #store.pages + 1
+		store.pages[i], store.directory[i] = encode(table.concat(lines)), encode(table.concat(ids, ","))
+		lines, ids, size = {}, {}, 0
+	end
+	return function(id, value)
+		if not id then flush() return store end
+		assert(type(id) == "number" and id > 0 and id == math.floor(id) and not value:find("\n"))
+		local row = id .. "\t" .. value .. "\n"
+		if size + #row > 48000 then flush() end
+		size = size + #row
+		lines[#lines + 1], ids[#ids + 1] = row, id
+	end
+end
+local function open(store)
+	if not store or not store.pages or getmetatable(store) then return store end
+	local ids, index, first = {}, {}, {}
+	assert(#store.pages == #store.directory)
+	for i, bytes in ipairs(store.directory) do
+		first[i] = #ids + 1
+		local names = inflate(bytes)
+		for name in names:gmatch("[^,]+") do
+			local id = assert(tonumber(name))
+			assert(id > 0 and not index[id])
+			ids[#ids + 1], index[id] = id, i
+		end
+		assert(#ids >= first[i] and table.concat(ids, ",", first[i]) == names)
+	end
+	first[#store.pages + 1] = #ids + 1
+	local page, rows
+	return setmetatable(store, { __index = function(t, id)
+		if id == "ids" then return ids end
+		local i = index[id]
+		if not i then return end
+		if page ~= i then
+			local raw, nextRows, at = inflate(t.pages[i]), {}, first[i]
+			for key, value in raw:gmatch("([^\t\n]+)\t([^\n]*)\n") do
+				local k = assert(tonumber(key))
+				assert(k == ids[at])
+				nextRows[k], at = value, at + 1
+			end
+			assert(at == first[i + 1] and raw:sub(-1) == "\n")
+			page, rows = i, nextRows
+		end
+		return rows[id]
+	end })
+end
+local function itemIDs(items)
+	if items.ids then return items.ids end
+	local ids = {}
+	for id in pairs(items) do ids[#ids + 1] = id end
+	table.sort(ids)
+	return ids
+end
 local function historyOf(h)
 	local own = WowCompanionMarketDB.history and WowCompanionMarketDB.history[h]
 	local a = api(h)
@@ -224,8 +281,8 @@ local function historyOf(h)
 	for _, t in ipairs(extra and extra.times or {}) do
 		if t > last then times[#times + 1] = t end
 	end
-	v = { own = own, n = n, api = extra, times = times, last = last, mine = own and own.items or {},
-		extra = #times > n and extra.items or nil,
+	v = { own = own, n = n, api = extra, times = times, last = last, mine = own and open(own.items) or {},
+		extra = #times > n and open(extra.items) or nil,
 		whole = extra ~= nil and extra.times[1] > last, -- every record of Blizzard's is newer: no filtering
 		evidence = {}, -- [id] = Evidence's answer, false for none
 		series = {} } -- the item whose records were asked last: { id, all }
@@ -246,43 +303,49 @@ local function record(scan, prev, done)
 	local db = WowCompanionMarketDB
 	db.history = db.history or {}
 	local h = db.history[scan.house] or { times = {}, items = {} }
-	db.history[scan.house] = h
 	local mine, cancels = WC.Trade.Mine(scan.house, prev and prev.taken or scan.taken, scan.taken)
-	local staged = {} -- id -> its records with this scan's, until they join the history
-	-- how many items the read listed, beside its time: the scan itself is kept only a while, and a
-	-- page that lists the reads says each one's size (WC.Market.Reads)
-	local n = 0
-	for _ in pairs(scan.items) do n = n + 1 end
-	local ids, seen = {}, {}
-	for _, from in ipairs({ scan.items, prev and prev.items or {}, h.items }) do
-		for id in pairs(from) do
+	local old, before = open(h.items), prev and open(prev.items) or {}
+	local history, listings = writer(), writer()
+	local ids, seen, n = {}, {}, 0
+	for _, from in ipairs({ scan.items, before, old }) do
+		for _, id in ipairs(itemIDs(from)) do
 			if not seen[id] then seen[id] = true ids[#ids + 1] = id end
 		end
 	end
+	table.sort(ids)
 	local gap = prev and scan.taken - prev.taken
 	work.stage, work.done, work.of = 3, 0, #ids
-	local function step()
-		if reading ~= scan then return end
+	local function advance()
 		local stop = debugprofilestop() + BUDGET
-		while #ids > 0 and debugprofilestop() < stop do
-			local id = ids[#ids]
-			ids[#ids] = nil
+		while work.done < #ids and debugprofilestop() < stop do
+			work.done = work.done + 1
+			local id = ids[work.done]
+			local text = old[id]
+			if scan.items[id] then listings(id, scan.items[id]) n = n + 1 end
 			local low = lowest(scan.items[id])
 			local left, eligible, stock = {}, 0, 0
-			if prev then left, eligible, stock = leftBetween(prev.items[id], scan.items[id], prev.bands, gap, mine[id], cancels[id]) end
+			if prev then left, eligible, stock = leftBetween(before[id], scan.items[id], prev.bands, gap, mine[id], cancels[id]) end
 			if low > 0 or eligible > 0 then
 				local r = written({ taken = scan.taken, low = low, left = left, eligible = eligible, stock = stock,
 					gap = eligible > 0 and gap or 0 })
-				staged[id] = h.items[id] and (h.items[id] .. ";" .. r) or r
+				text = text and (text .. ";" .. r) or r
 			end
+			if text then history(id, text) end
 		end
-		work.done = work.of - #ids
-		if #ids > 0 then return C_Timer.After(0, step) end
-		for id, text in pairs(staged) do h.items[id] = text end
+		if work.done < #ids then return false end
+		local rows, records = listings(), history()
+		scan.items, h.items = rows, records
+		db.history[scan.house] = h
 		h.times[#h.times + 1] = scan.taken
 		h.listed = h.listed or {}
 		h.listed[scan.taken] = n
-		done()
+		return true
+	end
+	local function step()
+		if reading ~= scan then return end
+		local ok, ready = pcall(advance)
+		if not ok then return endScan("failed", "Could not verify market pages") end
+		if ready then done() else C_Timer.After(0, step) end
 	end
 	step()
 end
@@ -413,8 +476,47 @@ local function read(scan, from, total)
 	end
 end
 
-WC.KeptEvents("Market/Market", { "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "REPLICATE_ITEM_LIST_UPDATE" }, function(_, event)
-	if event == "AUCTION_HOUSE_SHOW" then
+-- A failed conversion leaves every original payload intact. A scan that
+-- finishes during conversion has already published its own replacement.
+local function compact()
+	local db = WowCompanionMarketDB
+	db.quick, db.prices, db.chart, db.postTrace, db.mailAt = nil, nil, nil, nil, nil
+	local todo = {}
+	for _, group in ipairs({db.history or {}, db.scans or {}}) do
+		for _, data in pairs(group) do
+			if not data.items.pages then todo[#todo + 1] = data end
+		end
+	end
+	local data, source, ids, write, at
+	local function advance()
+		local stop = debugprofilestop() + BUDGET
+		while debugprofilestop() < stop do
+			if not data then
+				data = table.remove(todo)
+				if not data then return true end
+				source, ids, write, at = data.items, itemIDs(data.items), writer(), 1
+			end
+			local id = ids[at]
+			if id then
+				write(id, source[id])
+				at = at + 1
+			else
+				if data.items == source then data.items = write() views = {} end
+				data = nil
+			end
+		end
+	end
+	local function step()
+		local ok, finished = pcall(advance)
+		if not ok then WC.Say("Market conversion failed. Original records retained.")
+		elseif not finished then C_Timer.After(0, step) end
+	end
+	step()
+end
+
+WC.KeptEvents("Market/Market", { "PLAYER_LOGIN", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "REPLICATE_ITEM_LIST_UPDATE" }, function(_, event)
+	if event == "PLAYER_LOGIN" then compact()
+	elseif event == "AUCTION_HOUSE_SHOW" then
 		if asked or reading then endScan("interrupted", "House changed") end
 		house = WC.House.Here()
 		local map = C_Map.GetBestMapForUnit("player")
@@ -458,7 +560,7 @@ local function rate(list, from, price)
 			seconds = seconds + r.gap
 		end
 	end
-	return seconds > 0 and units / seconds or 0
+	if seconds > 0 then return units / seconds end
 end
 
 -- What the history says of an item, from all its records (see Evidence below)
@@ -478,9 +580,10 @@ local function evidenceOf(hist, all)
 		end
 	end
 	if not listed then return nil end
-	local normal, sold = WC.Stats.Middle(heldAt, days), WC.Stats.Middle(at, gone)
+	local normal = days > 0 and WC.Stats.Middle(heldAt, days) or nil
+	local sold, observed = WC.Stats.Middle(at, gone), rate(list, from)
 	return { days = days / 86400, normal = normal, sold = sold, gone = gone,
-		perDay = rate(list, from) * 86400 }
+		perDay = observed and observed * 86400 }
 end
 
 -- An item's records; each read of them keeps the item's evidence, which holds
@@ -541,9 +644,10 @@ end
 -- Each reads Blizzard's snapshots with the game's scans (historyOf): Latest(house, own)
 -- the game's alone with own.
 -- A seed lives only in its snapshot, bound to the reducer contract digest.
-local CATALOGUE_FORMAT = "dc4cb2f526b17ad112917befea764cb850503c593aebcd71d453ef72358baa2d"
+local CATALOGUE_FORMAT = "3872cb5e7827bc44bb5fbcb07dbc0dc3ed26b2c936714d8950f4f780010b6639"
 WC.Market = {
 	MIN_DAYS = 1,
+	ItemIDs = itemIDs,
 	LISTING = LISTING,
 	Bonuses = bonusesOf,
 	-- an item's version, the one definition: its link's bonus IDs ("" with none), as the reads key their
@@ -554,6 +658,7 @@ WC.Market = {
 	-- of it, "Wait 14:32"); the page asks it for its row and Scan asks it first, so the two cannot disagree
 	CanScan = function()
 		if not house then return false, "Not here" end
+		if InCombatLockdown() then return false, "Combat" end
 		if reading or asked then return false, "Reading" end
 		local wait = math.ceil(WC.Market.ScanWait())
 		if wait > 0 then return false, ("Wait %d:%02d"):format(math.floor(wait / 60), wait % 60) end
@@ -573,7 +678,10 @@ WC.Market = {
 		end)
 		WowCompanionMarketDB.scanAsked = time()
 		-- the ask recorded as it is made (HouseLog.lua)
-		WC.HouseLog.Wrap(C_AuctionHouse).ReplicateItems()
+		if not pcall(WC.HouseLog.Wrap(C_AuctionHouse).ReplicateItems) then
+			endScan("failed", "Replication refused")
+			return nil, outcome.reason
+		end
 		return true
 	end,
 	-- seconds until the server allows the next scan (0: now)
@@ -602,6 +710,7 @@ WC.Market = {
 		for _, s in ipairs(WowCompanionMarketDB.scans or {}) do
 			if s.house == h and (not best or s.taken > best.taken) then best = s end
 		end
+		if best then open(best.items) end
 		return best
 	end,
 	-- A seed lives only in its snapshot. A local scan never inherits its listings.
@@ -610,32 +719,16 @@ WC.Market = {
 		local a = api(h)
 		if a and a.scan == scan and a.catalogue and a.catalogue.format == CATALOGUE_FORMAT then return a.catalogue end
 	end,
-	CatalogueBlock = function(h, bytes)
-		local a = api(h)
-		local e = C_EncodingUtil
-		local raw = e.DecompressString(e.DecodeBase64(bytes), Enum.CompressionMethod.Zlib)
-		local view = historyOf(h)
-		local seed = a.catalogue
-		if seed.view ~= view or seed.valid == nil then
-			local times = view and view.times or {}
-			seed.view, seed.valid = view, #times == #seed.times
-			for i=1,#times do if seed.times[i] ~= times[i] then seed.valid=false; break end end
-		end
+	CatalogueBlock = function(h, bytes, stop)
 		local rows = {}
-		for line in raw:gmatch("[^\n]+") do
-			local id, up, low, normal, rate, days, sold, gone, witness =
-				line:match("^(%d+)\t(%d+)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t(.*)$")
+		local view = historyOf(h)
+		for line in inflate(bytes):gmatch("[^\n]+") do
+			local id, up, low = line:match("^(%d+)\t(%d+)\t(%d*)$")
 			id = assert(tonumber(id))
-			local nNormal, nRate, nDays, nSold, nGone = tonumber(normal), tonumber(rate), tonumber(days), tonumber(sold), tonumber(gone)
-			local verified = seed.valid and (view and view.mine[id] or "") == witness
-			if verified and view and view.evidence[id] == nil then
-				if nDays then
-					view.evidence[id] = { days = nDays, normal = nNormal, sold = nSold, gone = nGone, perDay = nRate }
-				else
-					view.evidence[id] = false
-				end
-			end
-			rows[#rows+1] = {id=id, up=tonumber(up), low=tonumber(low), normal=nNormal, perDay=nRate, verified=verified}
+			if stop and debugprofilestop() >= stop then stop = coroutine.yield() end
+			local ev = view and evidence(view, id)
+			rows[#rows+1] = {id=id, up=tonumber(up), low=tonumber(low), verified=true,
+				normal=ev and ev.normal, perDay=ev and ev.perDay}
 		end
 		return rows
 	end,
@@ -660,8 +753,9 @@ WC.Market = {
 				if got > 0 then units, sales = units + got, sales + 1 end
 			end
 		end
-		local perHour = rate(list, from, price) * 3600
-		if units == 0 or perHour <= 0 then return nil end
+		local observed = rate(list, from, price)
+		if units == 0 or not observed or observed <= 0 then return nil end
+		local perHour = observed * 3600
 		local ahead = 0
 		for count, buyout in (latest.items[id] or ""):gmatch(LISTING) do
 			count, buyout = tonumber(count), tonumber(buyout)
@@ -678,6 +772,7 @@ WC.Market = {
 			if s.house == h then out[#out + 1] = s end
 		end
 		if api(h) and api(h).scan then out[#out + 1] = api(h).scan end
+		for _, scan in ipairs(out) do open(scan.items) end
 		table.sort(out, function(a, b) return a.taken < b.taken end)
 		return out
 	end,
@@ -707,11 +802,7 @@ WC.Market = {
 				r = { taken = s.taken, hourly = s.api == true }
 				at[s.taken], out[#out + 1] = r, r
 			end
-			if not listed[s] then
-				local n = 0
-				for _ in pairs(s.items) do n = n + 1 end
-				listed[s] = n
-			end
+			if not listed[s] then listed[s] = #itemIDs(s.items) end
 			r.items = r.items or listed[s]
 		end
 		table.sort(out, function(a, b) return a.taken > b.taken end)
@@ -728,8 +819,8 @@ WC.Market = {
 	Items = function(h)
 		local hist, out = historyOf(h), {}
 		if not hist then return out end
-		for id in pairs(hist.mine) do out[#out + 1] = id end
-		for id in pairs(hist.extra or {}) do
+		for _, id in ipairs(itemIDs(hist.mine)) do out[#out + 1] = id end
+		for _, id in ipairs(itemIDs(hist.extra or {})) do
 			if not hist.mine[id] then out[#out + 1] = id end
 		end
 		return out

@@ -1,0 +1,179 @@
+"""Mutation ownership, terminal evidence and query provenance under Lua 5.1."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+import harness_reads
+import luagame
+import test_post
+import test_purchase
+
+
+def order():
+    lua = luagame.runtime()
+    lua.execute(test_purchase.FAKE + "TRADE = {} G.trade = TRADE")
+    lua.execute(test_purchase.DRIVER)
+    _, seller = test_post.fresh_world(lua)
+    lua.globals().seller = seller
+    return lua
+
+
+def trade():
+    lua = luagame.runtime()
+    lua.execute("""
+        local function noop() end
+        local function yes() return true end
+        local function no() return false end
+        WC={Trade={Coins=tostring},Market={Open=function() return "Horde" end}, HouseLog={Wrap=function(v) return v end},
+            Pressing=yes, AgentCode=no, Send=noop, Say=noop}
+        WowCompanionMarketDB={}
+        Enum={AuctionStatus={Active=1,Sold=2}}
+        time=function() return 1000 end
+        GetTime=time
+        UnitName=function() return "Seller" end
+        UnitGUID=UnitName
+        GetMoney=function() return 500 end
+        C_Item={GetItemInfo=function() return "Leather", "item:1" end}
+        InCombatLockdown=function() return COMBAT end
+        C_Timer={After=noop}
+        function CreateFrame()
+            return {RegisterEvent=noop,SetScript=function(_,k,fn) if k=="OnEvent" then event=fn end end}
+        end
+        local function row(status,n)
+            return {status=status,quantity=n,itemLink="item:1",itemKey={itemID=1},auctionID=20,buyoutAmount=100}
+        end
+        rows={row(1,2)}
+        function partial() rows={row(1,1), row(2,1)} end
+        function sold() rows={row(2,2)} end
+        C_AuctionHouse={IsThrottledMessageSystemReady=yes, QueryOwnedAuctions=noop,QueryBids=noop,
+            HasFullOwnedAuctionResults=yes, GetNumOwnedAuctions=function() return #rows end,
+            GetOwnedAuctionInfo=function(i) return rows[i] end, CanCancelAuction=yes,GetCancelCost=function() return 5 end,
+            CancelAuction=function(id) cancelled=id end, GetNumBids=function() return 0 end, HasFullBidResults=yes,
+            MakeItemKey=function(id) return {itemID=id} end,GetItemKeyInfo=function() return {isCommodity=true} end,
+            StartCommoditiesPurchase=noop,GetQuoteDurationRemaining=function() return 4 end,
+            ConfirmCommoditiesPurchase=function() confirmed=true end,CancelCommoditiesPurchase=noop}
+    """)
+    for name in ("ReadModel", "PostModel", "PurchaseModel", "Trade"):
+        lua.execute((Path(__file__).resolve().parents[1] / f"addon/WowCompanion_Market/{name}.lua").read_text())
+    lua.execute("""
+        local T=WC.Trade
+        event(nil,"AUCTION_HOUSE_SHOW")
+        event(nil,"OWNED_AUCTIONS_UPDATED")
+        event(nil,"BIDS_UPDATED")
+        assert(T.CanCancel(20))
+        T.AskOwned()
+        assert(not T.CanCancel(20))
+        partial()
+        event(nil,"OWNED_AUCTIONS_UPDATED")
+        assert(not T.Gone(20) and T.CanCancel(20))
+        T.Buy(2,2,nil,nil,true,100)
+        T.Cancel(20)
+        assert(not cancelled)
+        COMBAT=true
+        event(nil,"PLAYER_REGEN_DISABLED")
+        event(nil,"COMMODITY_PRICE_UPDATED",50,100)
+        assert(not confirmed)
+        COMBAT=false
+        T.Cancel(20)
+        assert(cancelled==20)
+        T.Buy(2,2,nil,nil,true,100)
+        event(nil,"COMMODITY_PRICE_UPDATED",50,100)
+        assert(not confirmed)
+        event(nil,"AUCTION_CANCELED")
+        assert(T.Cancelling())
+        sold()
+        event(nil,"OWNED_AUCTIONS_UPDATED")
+        assert(not T.Cancelling() and T.Gone(20)=="sold")
+        for _,r in ipairs(T.Record()) do assert(r.ev~="cancelled") end
+    """)
+
+
+def main():
+    trade()
+    order().execute("""
+        M.Buy(2672, 2, nil, nil, true, 100, 12)
+        assert(M.Sending())
+        seller.press(2672, 2, 50, 1)
+        assert(#seller.calls == 0)
+        BUSY = true
+        M.Event("COMMODITY_PRICE_UPDATED", 50, 100)
+        assert(#CALLS == 1 and not M.Pending())
+        BUSY = false
+        seller.set("needs", true)
+        seller.press(2672, 2, 50, 1)
+        assert(seller.outstanding() == "warned")
+        M.Buy(2672, 2, nil, nil, true, 100)
+        M.Event("COMMODITY_PRICE_UPDATED", 50, 100)
+        assert(#CALLS == 1)
+    """)
+    for changed in ("OPEN=false", "GOLD=99", "HELD=0", "M.Pending().n=1", "M.Cancel('withdraw')"):
+        order().execute("""
+            M.Buy(2672, 2, 50, nil, true, 100)
+            READY=false
+            M.Event("COMMODITY_PRICE_UPDATED", 50, 100)
+            %s
+            READY=true
+            M.Event("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
+            M.Tick()
+            for _,c in ipairs(CALLS) do assert(c.name ~= "Confirm") end
+        """ % changed)
+    order().execute("""
+        M.Buy(2672, 2, nil, nil, true, 100)
+        CLOCK=6 M.Tick()
+        assert(not M.Pending())
+        M.Buy(2672, 2, nil, nil, true, 100)
+        M.Event("COMMODITY_PRICE_UPDATED", 50, 100)
+        M.Event("AUCTION_HOUSE_CLOSED")
+        M.Buy(2672, 2, nil, nil, true, 100)
+        M.Event("COMMODITY_PRICE_UPDATED", 50, 100)
+        M.Event("COMMODITY_PURCHASE_SUCCEEDED")
+        assert(M.Pending().unresolved)
+        local n=0
+        for _,c in ipairs(CALLS) do if c.name=="Confirm" then n=n+1 end end
+        assert(n==1)
+    """)
+    order().execute("""
+        BID_SUMS={}
+        M.Bid(222, 45, 10)
+        M.Event("BID_ADDED")
+        M.Event("AUCTION_HOUSE_SHOW_ERROR", 1)
+        M.Event("AUCTION_HOUSE_PURCHASE_COMPLETED", 333)
+        assert(M.Pending().auctionID==222)
+        M.Event("AUCTION_HOUSE_PURCHASE_COMPLETED", 222)
+        assert(not M.Pending())
+    """)
+    lua, h = harness_reads.fresh_world()
+    first = h.look(20)
+    h.m.Stale(20)
+    second = h.look(20)
+    h.tick(6)
+    h.commodity(20, lua.table(lua.table(450, 1)), True)
+    h.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 20)
+    assert h.m.FreshItem(20) is None and h.ended[first].times == h.ended[second].times == 1
+    h.look(20)
+    h.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 20)
+    assert h.m.FreshItem(20).rows[1].each == 450
+    h.commodity(25, lua.table(lua.table(500, 1)), True)
+    h.look(25)
+    h.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 25)
+    answers = []
+    h.read(lua.table(25), answers.append)
+    h.tick(6)
+    assert len(answers) == 1 and "did not answer" in answers[0] and "500" not in answers[0]
+    assert "500" in h.m.LiveText(25)
+    h.set("ready", True)
+    h.owned()
+    h.tick(6)
+    h.set("ready", True)
+    h.owned()
+    h.answer("OWNED_AUCTIONS_UPDATED")
+    assert h.m.Out()[0] is None
+    h.set("ready", False)
+    h.bids(lua.table())
+    h.tick(lua.globals().WC.ReadModel.WAIT + 1)
+    assert h.bidsEnded[1] == "Bids query not sent"
+    print("auction safety: ownership, deferred confirmation, close and read deadlines passed")
+
+
+if __name__ == "__main__":
+    main()

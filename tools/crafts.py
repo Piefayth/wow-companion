@@ -72,21 +72,32 @@ def vendors():
 
 def purchase(n, levels, offers):
     """Least cost for at least n units. Each house unit can be used only once."""
-    costs = [(0, [])]
+    costs = {0: (0, [])}
+    bought = total = 0
     for each, units in levels:
-        for _ in range(min(n + 1 - len(costs), units)):
-            costs.append((costs[-1][0] + each, [f"house x{len(costs)}"]))
-        if len(costs) > n:
+        for _ in range(min(n - bought, units)):
+            bought += 1
+            total += each
+            costs[bought] = total, [("house", bought, total)]
+        if bought == n:
             break
-    for need in range(1, n + 1):
-        choices = costs[need:need + 1]
-        for price, stack, seller in offers:
-            subtotal, plan = costs[max(0, need - stack)]
-            choices.append((subtotal + price, plan + [f"{seller} x{stack}"]))
-        if not choices:
-            break
-        costs[need:need + 1] = [min(choices)]
-    return costs[-1][0], costs[-1][1], n + 1 - len(costs)
+    for price, stack, seller, *limit in offers:
+        if stack <= 0 or price < 0:
+            raise ValueError("invalid vendor offer")
+        available = limit[0] if limit else -1
+        unlimited = available == -1
+        # Ascending updates can reuse this lot. Descending updates spend it once.
+        for _ in range(1 if unlimited else min(available // stack, -(-n // stack))):
+            for have in (range(n) if unlimited else range(n - 1, -1, -1)):
+                if have not in costs:
+                    continue
+                cost, plan = costs[have]
+                count = min(n, have + stack)
+                if count not in costs or cost + price < costs[count][0]:
+                    costs[count] = cost + price, plan + [(seller, stack, price)]
+    got = max(costs)
+    cost, plan = costs[got]
+    return cost, plan, n - got
 
 
 def reagent_cost(reagents, book, shops):
@@ -99,7 +110,7 @@ def reagent_cost(reagents, book, shops):
         cost, plan, short = purchase(int(n), levels, shops.get(item, []))
         missing += short
         total += cost
-        detail = ", ".join(plan)
+        detail = ", ".join(f"{seller} x{count}" for seller, count, _ in plan)
         if plan:
             detail += " " + game.money(cost)
         if short:
@@ -149,6 +160,7 @@ def known(spells, items):
 # --- the table --------------------------------------------------------------------------------------
 
 def rows(house):
+    house = house.capitalize()
     trainers = harvest.trainers(harvest.read())
     lst = sorted((s for s in market.scans(int(time.time()) - 3 * 86400).values()
                   if s["house"].lower() == house.lower()), key=lambda s: s["taken"])
@@ -180,7 +192,7 @@ def row_of(c, book, dem, covered, shops, trainers, cut):
                used=c["used"], learn=c["learn"] if c["learn"] is not None else min(ranks, default=None), yellow=c["yellow"], grey=c["grey"], how="; ".join(how) or "none seen",
                cooldown_h=float("%.3g" % (c["cooldown"] / 3.6e6)) if c["cooldown"] else None, shared=c["shared"],
                cost_copper=None if cost is None else round(cost), inputs=inputs)
-    if c["makes"]:
+    if len(c["makes"]) == 1 and c["makes"][0][1] > 0:
         (item, qty), = c["makes"]
         lv = book.get(int(item), [])
         row.update(makes=item, makes_name=itemdb.name(item) or "?", qty=qty,
@@ -206,7 +218,7 @@ def main(argv):
             flags[a[2:]] = next(it, None)
         else:
             args.append(a)
-    house = args[0] if args else game.house()
+    house = (args[0] if args else game.house()).capitalize()
     table, newest, covered = rows(house)
     if "known" in flags:
         who, have = known([r["spell"] for r in table if not r["used"]], {r["used"] for r in table if r["used"]})
@@ -232,7 +244,8 @@ def main(argv):
         lo, hi = (int(x) for x in flags["rank"].split("-"))
         keep = [r for r in keep if lo <= (r["learn"] or r["yellow"] or 0) <= hi]
     if flags.get("min-demand"):
-        keep = [r for r in keep if (r.get("filled_day") or 0) + (r.get("cheap_day") or 0) >= float(flags["min-demand"])]
+        keep = [r for r in keep if r.get("filled_day") is not None and r.get("cheap_day") is not None
+                and r["filled_day"] + r["cheap_day"] >= float(flags["min-demand"])]
     if "known" in flags:
         keep = [r for r in keep if r["known"]]
     if keep is table and "sort" not in flags and "stdout" not in flags:

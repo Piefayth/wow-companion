@@ -8,7 +8,7 @@
 -- It moves the old bag's items into free slots of the other ordinary bags, one
 -- at a time, waiting for each to settle; equips the new bag (PutItemInBag, as
 -- Blizzard's bag slot does), and puts the old bag where the new one was. Out of
--- combat only; a fight stops it and anything on the cursor goes back.
+-- combat only; a fight stops it. Never clear the player’s cursor.
 local M = WC.Module('BagSwap')
 
 local function say(text)
@@ -61,9 +61,15 @@ end
 local function ordinary(b) local _, fam = C_Container.GetContainerNumFreeSlots(b) return (fam or 0) == 0 end
 local function equipped(b) return GetInventoryItemID('player', C_Container.ContainerIDToInventoryID(b)) ~= nil end
 
+local function identity(bag, slot)
+  local loc = slot and ItemLocation:CreateFromBagAndSlot(bag, slot)
+    or ItemLocation:CreateFromEquipmentSlot(C_Container.ContainerIDToInventoryID(bag))
+  if loc:IsValid() then return C_Item.GetItemGUID(loc) end
+end
+
 local function plan(what, into)
   if InCombatLockdown() then return nil, 'not in a fight' end
-  if CursorHasItem() then return nil, 'you are holding an item; put it down first' end
+  if GetCursorInfo() then return nil, 'you are holding an item; put it down first' end
   local list = spares()
   if #list == 0 then return nil, 'no spare bag in your bags' end
   local new
@@ -78,7 +84,7 @@ local function plan(what, into)
   local target
   if into then
     target = tonumber(into)
-    if not target or target < 1 or target > 4 then return nil, 'bag slot must be 1 to 4' end
+    if not target or target % 1 ~= 0 or target < 1 or target > 4 then return nil, 'bag slot must be 1 to 4' end
   else
     for b = 1, 4 do if not equipped(b) then target = b break end end
     if not target then
@@ -89,8 +95,12 @@ local function plan(what, into)
     end
     if not target then return nil, ('%s (%d slots) is no bigger than any bag you wear'):format(new.name, new.size) end
   end
-  local p = { new = new, target = target, moves = {} }
+  new.guid = identity(new.bag, new.slot)
+  if not new.guid then return nil, 'spare bag unavailable' end
+  local p = { new = new, target = target, moves = {}, oldGuid = identity(target) }
   if not equipped(target) then return p end
+  if not p.oldGuid then return nil, 'equipped bag unavailable' end
+  p.oldID = GetInventoryItemID('player', C_Container.ContainerIDToInventoryID(target))
   -- the old bag's items, and where each goes (ordinary bags only, not the target)
   local free = {}
   for b = 0, 4 do
@@ -105,7 +115,9 @@ local function plan(what, into)
     if C_Container.GetContainerItemInfo(target, s) then
       items = items + 1
       local to = free[items]
-      if to then p.moves[#p.moves + 1] = { target, s, to[1], to[2] } end
+      local guid = identity(target, s)
+      if not guid then return nil, 'item unavailable' end
+      if to then p.moves[#p.moves + 1] = { target, s, to[1], to[2], guid } end
     end
   end
   p.old = C_Container.GetBagName(target) or ('bag ' .. target)
@@ -122,62 +134,60 @@ local run
 local driver = CreateFrame('Frame')
 local function stop(why)
   driver:SetScript('OnUpdate', nil)
-  if CursorHasItem() then ClearCursor() end
   if why then say(why) end
   run = nil
 end
-local function locked(b, s)
+-- Pickup and drop share one call stack. A cursor found on a later
+-- frame belongs to the player, even if it holds the same item ID.
+local function lift(b, s, guid)
   local info = C_Container.GetContainerItemInfo(b, s)
-  return info and info.isLocked
-end
-local function busy()
-  if CursorHasItem() then return true end
-  for b = 0, 4 do
-    for s = 1, C_Container.GetContainerNumSlots(b) or 0 do if locked(b, s) then return true end end
-  end
-end
-local function where(id, size)
-  for b = 0, 4 do
-    for s = 1, C_Container.GetContainerNumSlots(b) or 0 do
-      local info = C_Container.GetContainerItemInfo(b, s)
-      if info and info.itemID == id then return b, s end
-    end
-  end
+  if not info or info.isLocked or GetCursorInfo() or identity(b, s) ~= guid then return false end
+  C_Container.PickupContainerItem(b, s)
+  local kind, id, link = GetCursorInfo()
+  return kind == 'item' and id == info.itemID and link and link == info.hyperlink
 end
 
 local function step()
-  if InCombatLockdown() then return stop('stopped: a fight began. Nothing is lost; ask again after.') end
-  if GetTime() > run.deadline then return stop('stopped: the bags did not settle. Ask again to finish.') end
-  if busy() and run.phase ~= 'drop' then return end
+  local changed = 'stopped: bags or cursor changed. Review before trying again.'
+  if InCombatLockdown() or GetCursorInfo() then return stop(changed) end
+  if GetTime() > run.deadline then return stop('stopped: the bags did not settle.') end
   local p = run.p
-  if run.phase == 'move' then
-    local m = p.moves[run.i]
-    if not m then run.phase = 'equip' return end
-    C_Container.PickupContainerItem(m[1], m[2])
-    C_Container.PickupContainerItem(m[3], m[4])
-    run.i = run.i + 1
-  elseif run.phase == 'equip' then
-    local b, s = where(p.new.id)
-    if not b then return stop('stopped: the new bag moved out of reach.') end
-    run.from = { b, s }
-    C_Container.PickupContainerItem(b, s)
-    PutItemInBag(C_Container.ContainerIDToInventoryID(p.target))
-    run.phase = 'drop'
-  elseif run.phase == 'drop' then
-    -- the old bag, if one was swapped out, is on the cursor: where the new one was
-    if CursorHasItem() then
-      C_Container.PickupContainerItem(run.from[1], run.from[2])
-      run.phase = 'done'
-      return
-    end
-    run.phase = 'done'
-  elseif run.phase == 'done' then
-    local n = C_Container.GetContainerNumSlots(p.target) or 0
-    stop(('done: bag %d is now %s, %d slots.'):format(p.target, C_Container.GetBagName(p.target) or p.new.name, n))
+  local b, s = p.new.bag, p.new.slot
+  if run.equipped then
+    if identity(p.target) ~= p.new.guid or identity(b, s) ~= p.oldGuid then return stop(changed) end
+    return stop(('done: bag %d is now %s, %d slots.'):format(p.target, p.new.name, C_Container.GetContainerNumSlots(p.target)))
   end
+  if identity(p.target) ~= p.oldGuid then return stop(changed) end
+  local last = p.moves[run.i - 1]
+  if last then
+    local dest = C_Container.GetContainerItemInfo(last[3], last[4])
+    if dest and dest.isLocked then return end
+    if C_Container.GetContainerItemInfo(last[1], last[2]) or identity(last[3], last[4]) ~= last[5] then return stop(changed) end
+  end
+  local m = p.moves[run.i]
+  if m then
+    if C_Container.GetContainerItemInfo(m[3], m[4]) or not lift(m[1], m[2], m[5])
+      or C_Container.GetContainerItemInfo(m[3], m[4]) then return stop(changed) end
+    C_Container.PickupContainerItem(m[3], m[4])
+    if m[5] == p.new.guid then p.new.bag, p.new.slot = m[3], m[4] end
+    run.i = run.i + 1
+    return
+  end
+  for i = 1, C_Container.GetContainerNumSlots(p.target) do
+    if C_Container.GetContainerItemInfo(p.target, i) then return stop(changed) end
+  end
+  if not lift(b, s, p.new.guid) then return stop(changed) end
+  PutItemInBag(C_Container.ContainerIDToInventoryID(p.target))
+  if p.oldGuid then
+    local kind, id = GetCursorInfo()
+    if kind ~= 'item' or id ~= p.oldID or C_Container.GetContainerItemInfo(b, s) then return stop(changed) end
+    C_Container.PickupContainerItem(b, s)
+  end
+  run.equipped = true
 end
 
-function WCSwapBag(what, into, dry)
+local press = WC.Press
+local function start(what, into, dry)
   if run then return say('a swap is already running') end
   local p, why = plan(what, into)
   if not p then return say(why) end
@@ -187,7 +197,7 @@ function WCSwapBag(what, into, dry)
     or ('%s (%d) goes into the empty bag slot %d.'):format(p.new.name, p.new.size, p.target)
   if dry then return say('would do: ' .. text) end
   say(text)
-  run = { p = p, i = 1, phase = 'move', deadline = GetTime() + 30 + #p.moves }
+  run = { p = p, i = 1, deadline = GetTime() + 30 + #p.moves }
   local wait = 0
   driver:SetScript('OnUpdate', function(_, dt)
     wait = wait + dt
@@ -196,6 +206,10 @@ function WCSwapBag(what, into, dry)
     local ok, err = pcall(step)
     if not ok then stop('stopped: ' .. tostring(err)) end
   end)
+end
+
+function WCSwapBag(what, into, dry)
+  press('WCSwapBag', start, what, into, dry)
 end
 
 function M:Enable() end

@@ -216,6 +216,7 @@ local function letterActions(row)
 	local word = m.canDelete and "Delete" or "Return"
 	local last = command("end", word, word, select(2, WC.Mail.CanAct(m)), true,
 		m.canDelete and WC.Mail.Delete or WC.Mail.Return)
+	last.action.confirm = ("%s %s from %s?"):format(word, m.subject, m.sender)
 	last.label = "MAIL"
 	fields[#fields+1] = last
 	local primary
@@ -520,24 +521,31 @@ function sendPlace.items(t)
 	-- the send: the player's press; its sum what leaves the bags now (a COD's money is asked of the
 	-- receiver, never paid here)
 	local terms = sendTerms()
-	local cost = WC.Mail.Postage() + (d.cod and 0 or d.money)
-	local words = "Send for " .. money(cost)
+	local _, reason, review = WC.Mail.CanSend()
+	local postage = WC.Mail.Postage()
+	local cost = postage and postage + (d.cod and 0 or d.money)
+	local words = cost and "Send for " .. money(cost) or "Reading postage"
+	local summary = { words, "to " .. d.to, d.subject }
+	for _, it in ipairs(attached) do summary[#summary + 1] = itemWords(it.name, it.n) end
+	if d.cod then summary[#summary + 1] = "COD " .. money(d.money) end
 	local s = WC.Mail.Sending()
-	local state = s and GetTime() - s.at < SAID_FOR and (s.state == "out" and "Sending" or s.state == "sent" and "Sent" or s.why) or nil
-	out[#out + 1] = WC.Row.Command { key = "send", name = words, right = money(cost), detail = state or saying("send:send"), label = "SEND",
+	local state = s and s.state == "unknown" and s.why or s and GetTime() - s.at < SAID_FOR and (s.state == "out" and "Sending" or s.state == "sent" and "Sent" or s.why) or nil
+	local cant = next(invalid) and "Check amount" or reason or not terms and "Reading"
+	local row = cant and WC.Row.Command or WC.Row.Thing
+	out[#out + 1] = row { key = "send", verbRows = 2, name = words, right = cost and money(cost), detail = state or saying("send:send"), label = "SEND",
 		-- the send out and unanswered, then answered (the row's own light for each: Style.Charge)
 		landed = state == "Sent" and s.at or nil,
-		action = { wait = s and s.state == "out", cant = next(invalid) and "Check amount" or select(2, WC.Mail.CanSend()) or not terms and "Reading",
-			words = words, secure = true, hold = WC.HOLD, expect = terms, fn = function()
+		action = { wait = s and s.state == "out", cant = cant,
+			words = words, confirm = table.concat(summary, " ") .. "?", secure = true, hold = WC.HOLD, expect = terms, fn = function()
 			if not terms or d ~= WC.Mail.draft or next(invalid) or terms ~= sendTerms() then return end
-			local ok, why = WC.Mail.Send()
+			local ok, why = WC.Mail.Send(review)
 			if not ok then say("send:send", why) end
 		end } }
 	return out
 end
 function sendPlace.panel(t)
 	local d = WC.Mail.draft
-	local lines = { { text = "Postage", value = money(WC.Mail.Postage()) } }
+	local lines = { { text = "Postage", value = WC.Mail.Postage() and money(WC.Mail.Postage()) or "Reading" } }
 	if d.money > 0 then lines[#lines + 1] = { text = d.cod and "COD" or "Money", value = money(d.money) } end
 	if notice then lines[#lines+1] = { text = notice } end
 	t:Lines(lines)

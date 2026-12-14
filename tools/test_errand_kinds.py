@@ -6,12 +6,12 @@ refused with its own words and its right shape accepted; the events registered a
 own; a visit is seen at the window it names and a point reached on the two-second look; every
 change (an errand added, edited, removed, done) is told on the bus as ERRANDS_CHANGED, which what
 shows the errands draws from; a step's press is the errand's: the auction house's press it runs is
-named to Market (WC.Trade.By), its failure (AH_PRESS_FAILED) kept on the errand with why, open, in
+identified by its errand ID, its failure (AH_PRESS_FAILED) kept on the errand with why, open, in
 E.List() and the export, until it is pressed again or done, and what it buys counts toward it first;
 a cancel is done as each listing it names leaves the house (what the record already ended had at
 Add, a listing of another item refused), its progress in the export; what a step takes out of the
 mail is done by what the bags hold, however it was taken (no press of ours needed);
-and every kind is named, `kind=`, in the agents' rules (agent/*.md),
+and every kind appears as a JSON key in the agents' rules (agent/*.md),
 so a kind the agents cannot learn of fails here.
 """
 import glob
@@ -52,7 +52,7 @@ WC = {
 	Send = function(msg) SENT[msg] = (SENT[msg] or 0) + 1 end,
 	Export = { Section = function(_, fn) EXPORT = fn end },
 	-- the player's listings as the house last sent them, and how each listing that left did (Trade.Gone)
-	Trade = { By = function(who) NAMED = who end, Listings = function() return LISTINGS end, Gone = function(auction) return GONE[auction] end },
+	Trade = { Listings = function() return LISTINGS end, Gone = function(auction) return GONE[auction] end },
 	Say = function() end,
 	Safely = function(_, f) return f() end,
 	Market = { Latest = function() return nil end, Open = function() return nil end },
@@ -231,7 +231,7 @@ def main():
     # a step's press and what became of it
     lua.execute("for _, m in ipairs(MODULES) do if m.Enable then m:Enable() end end")
     lua.execute("""
-MEAT = WC.Errands.Add{ text = 'Buy 200 Big Bear Meat', done = { bought = { item = 3730, count = 200, limit = 149 } } }
+MEAT = WC.Errands.Add{ text = 'Buy 200 Big Bear Meat', done = { bought = { item = 3730, count = 200, limit = 149, house = 'Horde' } } }
 OTHER = WC.Errands.Add{ text = 'Buy 200 more', done = { bought = { item = 3730, count = 200 } } }
 """)
     lua.execute("""
@@ -281,7 +281,8 @@ WC.Say = say
     want("each drop said", sorted(lua.eval("table.concat(SAID, '|')").split("|")),
          ["Errand dropped, its terms were a macro's (add it again): Old buy", "Errand dropped, its terms were a macro's (add it again): Old collect", "Errand dropped, its terms were a macro's (add it again): Old post"])
     lua.execute("WC.Errands.Pressing(WC.Errands.Get(MEAT))")
-    want("a step's press named to Market as its errand's", lua.eval("NAMED == MEAT"), True)
+    lua.execute("HEARS.AH_BOUGHT(3730, 1, MEAT, 'Neutral')")
+    want("a purchase at another house cannot fill the order", lua.eval("WC.Errands.Get(MEAT).done.bought.got"), 0)
     told("a step's press failed", "HEARS.AH_PRESS_FAILED(MEAT, '200 quoted at 1s77c each, limit 1s49c')")
     want("the failure kept on the errand", lua.eval("WC.Errands.Get(MEAT).failed and WC.Errands.Get(MEAT).failed.why"),
          "200 quoted at 1s77c each, limit 1s49c")
@@ -294,10 +295,10 @@ WC.Say = say
     told("a failed step pressed again", "WC.Errands.Pressing(WC.Errands.Get(MEAT))")
     want("pressed again, its failure goes", lua.eval("WC.Errands.Get(MEAT).failed"), None)
     lua.execute("HEARS.AH_PRESS_FAILED(MEAT, 'not 200 listed')")
-    lua.execute("HEARS.AH_BOUGHT(3730, 200, MEAT)")
+    lua.execute("HEARS.AH_BOUGHT(3730, 200, MEAT, 'Horde')")
     want("bought counts toward the errand that pressed", lua.eval("WC.Errands.Get(MEAT).doneAt ~= nil"), True)
     want("its failure goes when it is done", lua.eval("WC.Errands.Get(MEAT).failed"), None)
-    want("the other errand for that item untouched", lua.eval("WC.Errands.Get(OTHER).doneAt"), None)
+    want("the unrestricted order receives only the neutral purchase", lua.eval("WC.Errands.Get(OTHER).done.bought.got"), 1)
 
     lua.execute("""
         local E = WC.Errands
@@ -433,8 +434,8 @@ HAUL = WC.Errands.Add{ text = 'Collect the leather', place = { nearest = 'mailbo
 
     rules = "".join(open(p, encoding="utf-8").read() for p in glob.glob(os.path.join(ROOT, "agent", "*.md")))
     for kind in CASES:
-        if not re.search(r"\b" + kind + r"\s*=", rules):
-            fails.append(f"agent/*.md never names {kind}=")
+        if not re.search(rf'"{kind}"\s*:', rules):
+            fails.append(f"agent/*.md never names JSON key {kind}")
 
     with open(os.path.join(ROOT, "docs", "proposals", "ah-trading.md"), encoding="utf-8") as source:
         design = source.read().split("## The design", 1)[1]

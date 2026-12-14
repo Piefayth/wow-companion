@@ -2,14 +2,8 @@
 needs lupa).
 
 addon/WowCompanion_Bags/AuctionPost.lua on a stand-in of the bags, the house and Market's prices:
-  - every unbound item the house takes is in the plan; one the reads have no price for is unpriced
-    (no post) until the player asks a price for it, then it posts at that price;
-  - a post lists all of a commodity and one of an item, or what the player set (WC.AuctionUnits),
-    never more than the house's own count; its length is the plan's or the player's (WC.AuctionLasts);
-  - a copy of an item up already is said (up) and never blocks the next post (the player, 2026-12-05:
-    one copy at a time must not apply): the press posts the second copy;
-  - the press is a quiet one, at the asking price, for the units and length shown;
-  - what the plan holds back is not posted by a press; an unpriced kind is not posted by a press.
+  - only eligible stock is offered, at the price and quantity shown
+  - gear requires complete ownership and no active copy of the same version
 """
 import os
 import sys
@@ -73,15 +67,24 @@ WC = {
 		vendor = function(id) return VENDOR[id] end,
 	} end,
 	BagsEval = {
+		Eligible = function(v) return v ~= "keep" end,
 		Verdict = function(_, slot) return BAG[slot].verdict or "auction", "why" end,
 		Worth = function(p, v) return p * 0.95 > v end,
 		Rule = function() return { margin = 1.1, gain = 0, length = 1 } end,
 		House = function() return house end, TITLE = {},
 	},
-	Trade = { Post = POST, Listings = function() return LISTINGS end, Lengths = function() return { "2 Hours", "8 Hours", "24 Hours" } end,
+	Trade = { Post = POST, Listings = function() return LISTINGS, {complete = not PENDING} end, Lengths = function() return { "2 Hours", "8 Hours", "24 Hours" } end,
 		LookKey = function(id) return nil, id end,
 		LookFailed = function(id) return FAIL == id end,
-		Fresh = function(id) if LOOK and id == LOOK.id then return LOOK end end,
+		Looking = function(id) return id == PENDING end,
+		Fresh = function(id)
+			if LOOK and id == LOOK.id then return LOOK end
+			if id ~= FAIL then
+				for _, b in ipairs(BAG) do
+					if b.id == id then return {full=true, rows={{each=PRICE[b.link]}}} end
+				end
+			end
+		end,
 		CanPost = function() return true end },
 	AuctionLength = { For = function() return 2 end },
 	SettingsPage = { Add = function() end },
@@ -129,7 +132,7 @@ def main():
     HOUSE(true)
     """)
     want("the plan: all of a commodity, one of an item, the unpriced, the kept; nothing bound",
-         plan(), "Ring q1 max2 post len2 | Leather q25 max25 post len2 | Heirloom q1 max1 keep len2 | Oddity q1 max1 no price len1")
+         plan(), "Ring q1 max1 post len2 | Leather q25 max25 post len2 | Oddity q1 max1 no price len1")
 
     lua.execute('LOOK = { id=1, full=true, rows={{each=73}} }')
     assert lua.eval('WC.AuctionPlan()[2].p') == 73
@@ -142,17 +145,20 @@ def main():
     # the player's own: how many, how long, a price for what has none
     lua.execute('WC.AuctionUnits("Leather", 8) WC.AuctionUnits("Ring", 9) WC.AuctionLasts("Leather", 3) WC.AuctionAsking("Oddity", 250)')
     want("the player's units (never past the house's count), length and price",
-         plan(), "Ring q2 max2 post len2 | Leather q8 max25 post len3 | Oddity q1 max1 post len1 | Heirloom q1 max1 keep len2")
+         plan(), "Ring q1 max1 post len2 | Leather q8 max25 post len3 | Oddity q1 max1 post len2")
     lua.execute('WCAuctionPost("Leather") WCAuctionPost("Oddity")')
     want("the press: quiet, the units, price and length shown",
-         list(lua.eval("POSTS").values()), ["Leather x8 at 100 for 3 quiet", "Oddity x1 at 250 for 1 quiet"])
+         list(lua.eval("POSTS").values()), ["Leather x8 at 100 for 3 quiet", "Oddity x1 at 250 for 2 quiet"])
 
-    # a copy up already: said, and the next copy still posts
-    lua.execute('POSTS = {} WC.AuctionUnits("Ring", 1) LISTINGS = { { status = "active", link = "Ring", id = 2 } }')
-    want("a copy up already is said, never a block",
-         plan().split(" | ")[0], "Ring q1 max2 post up len2")
-    lua.execute('WCAuctionPost("Ring")')
-    want("the second copy posts", list(lua.eval("POSTS").values()), ["Ring x1 at 5000 for 2 quiet"])
+    lua.execute('POSTS = {} LISTINGS = { { status = "active", link = "Ring", id = 2 } }')
+    assert "one up already" in plan()
+    lua.execute('WCAuctionPost("Ring"); LISTINGS={}; PENDING=2; WCAuctionPost("Ring"); PENDING=nil')
+    lua.execute('WC.AuctionAsking("Heirloom", 9000); WC.AuctionMark("Heirloom","post"); WCAuctionPost("Heirloom")')
+    lua.execute('WC.AuctionAsking("Leather", 1); WCAuctionPost("Leather")')
+    assert "vendor pays more" in plan() and not len(lua.eval("POSTS"))
+    lua.execute('BAG[2].verdict="keep"; WC.AuctionAsking("Leather", 100)')
+    assert "Leather q8 max20" in plan()
+    lua.execute('BAG[2].verdict=nil')
     # a starting bid set on its Sell page goes with the post, and none again posts with none
     lua.execute('POSTS = {} WC.AuctionBid("Ring", 1200) WCAuctionPost("Ring") WC.AuctionBid("Ring", false) WCAuctionPost("Ring")')
     want("the kind's starting bid is the post's", list(lua.eval("POSTS").values()), ["Ring x1 at 5000 for 2 quiet bid 1200", "Ring x1 at 5000 for 2 quiet"])
@@ -172,7 +178,7 @@ def main():
     want("non-Sell failed post: records exact units/each without blocking Sell",
          lua.eval('WC.AuctionVisit()[1].q .. ":" .. WC.AuctionVisit()[1].each .. ":" .. (WC.AuctionPlan()[2].blocked or "ok")'),
          "3:777:ok")
-    lua.execute('WCAuctionPost("Leather") BUS.AUCTION_POST_ENDED("Leather", false, { link = "Leather", units = 25, each = 100 })')
+    lua.execute('WCAuctionPost("Leather") BUS.AUCTION_POST_ENDED("Leather", false, { link = "Leather", units = 25, each = 100, quiet = true, how = "failed" })')
     want("Sell failed post: blocks item for this visit and records exact units/each",
          lua.eval('(function() local b for _, e in ipairs(WC.AuctionPlan()) do if e.key == "Leather" then b = e.blocked end end return WC.AuctionVisit()[2].q .. ":" .. WC.AuctionVisit()[2].each .. ":" .. (b or "ok") end)()'),
          "25:100:refused this visit")
@@ -181,7 +187,7 @@ def main():
         print("FAIL", p)
     if problems:
         return 1
-    print("auction plan: everything sellable listed, the player's price, units and length posted, a copy up never a block")
+    print("auction plan: everything sellable listed, the player's price, units and length posted, one gear copy per version")
     return 0
 
 

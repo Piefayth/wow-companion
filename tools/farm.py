@@ -220,9 +220,11 @@ def kind(it):
     return "other"
 
 
-def house_scans(days, house=None):
+FARM_HOUSE = "Horde"
+
+
+def house_scans(days, house):
     since = market.now() - (days + 1) * 86400
-    house = house or "Horde"
     scans = sorted((s for s in market.scans(since).values() if s["house"] == house and s["taken"] >= since + 86400),
                    key=lambda s: s["taken"])
     if not scans:
@@ -232,7 +234,7 @@ def house_scans(days, house=None):
 
 def left_house(days):
     """Units, copper and scan pairs with departures, cause unknown."""
-    scans = house_scans(days)
+    scans = house_scans(days, FARM_HOUSE)
     left = collections.defaultdict(lambda: [0, 0.0, 0])
     for a, b in zip(scans, scans[1:]):
         for item, (units, copper) in market.gone(a, b).items():
@@ -243,7 +245,8 @@ def left_house(days):
 
 
 class Values:
-    def __init__(self, house):
+    def __init__(self):
+        house = FARM_HOUSE
         self.scan = house_scans(PRICE_DAYS, house)[-1]
         self.demand, _ = market.demand(house)
         self.cut = market.CUT.get(house, 0.05)
@@ -252,7 +255,7 @@ class Values:
         it = itemdb.get(item)
         vendor = it.sell if it else None
         price, basis = market.valuation(self.scan["items"].get(item, ()), it and it.stack, self.demand.get(item))
-        net = price and price * (1 - self.cut)
+        net = price * (1 - self.cut) if basis in ("stack", "filled") else None
         if net and net > (vendor or 0):
             return net, basis
         return (vendor, "vendor") if vendor else (None, "price unknown")
@@ -401,12 +404,22 @@ def where(points, maps):
     return name, (sum(x for x, _ in dense) / len(dense), sum(y for _, y in dense) / len(dense))
 
 
-def candidates(level, band, zone_text, pack, maps, side):
+def bleed(r, types):
+    if types.get(r.get("ctype")) == "Elemental":
+        return "elemental excluded"
+    if r.get("bleedImmune") is True:
+        return "bleed immune"
+    return "bleed immunity unknown" if r.get("bleedImmune") is not False else "bleeds"
+
+
+def candidates(level, band, zone_text, pack, maps, side, types):
     """Creatures other players killed in the open world (a zone's map), of normal kind, not
     critters, that the character's side can attack, within the levels."""
     for nid, r in pack.npc.items():
         lv = sorted(r["levels"])
         if not lv or lv[-1] < level - band or lv[0] > level + band:
+            continue
+        if bleed(r, types) in ("elemental excluded", "bleed immune"):
             continue
         if not normal(r) or r.get("ctype") == CRITTER or not attackable(r, side):
             continue
@@ -440,12 +453,12 @@ def rank(args):
     (at, name, own_level, cls, side, skills, file), found = character(who)
     level = int(rest[0]) if rest else own_level
     record, saved = loot_record()
-    v = Values(side)
+    v = Values()
     pack, maps, types = eglink_pack.combined(), zones(), creature_types()
     theirs = their_totals(pack, gd.spell_names())
     mobs = record.get("mobs") or {}
     rows, unknown = [], []
-    for nid, r, lv, (zone, centre) in candidates(level, band, zone_text, pack, maps, side):
+    for nid, r, lv, (zone, centre) in candidates(level, band, zone_text, pack, maps, side, types):
         mine = my_totals(mobs[nid]) if nid in mobs else None
         t = pooled(mine, theirs.get(nid))
         if not t["drop"]["n"]:
@@ -454,10 +467,10 @@ def rank(args):
         each, by, drops, unpriced = worth(t, v, skills)
         yours = mine["drop"]["n"] if mine else 0
         rows.append(dict(per_kill=each, corpses=t["drop"]["n"], yours=yours, name=r.get("name") or f"creature {nid}",
-                         levels=lv, zone=zone, centre=centre, drops=drops, type=types.get(r.get("ctype"), "type unknown"),
+                         levels=lv, zone=zone, centre=centre, drops=drops, type=types.get(r.get("ctype"), "type unknown") + ", " + bleed(r, types),
                          breakdown=breakdown(t, by),
                          unpriced=unpriced))
-    rows.sort(key=lambda r: (r[order] is None, -(r[order] or 0), r["name"]))
+    rows.sort(key=lambda r: (order == "per_kill" and bool(r["unpriced"]), r[order] is None, -(r[order] or 0), r["name"]))
     age = (market.now() - v.scan["taken"]) / 3600
     print("Farms for level %d (creatures %d-%d), %s. The character: %s (level %d %s, %s, %s), its export of %s"
           % (level, level - band, level + band, side, name, own_level, cls, file, professions(skills),
@@ -468,7 +481,7 @@ def rank(args):
             f[1], f[2], f[3], professions(f[5]), time.strftime("%Y-%m-%d %H:%M", time.localtime(f[0]))) for f in others_)
               + ". --character NAME takes one.")
     print("Estimated per resolved solo kill, sorted by %s. %s scan %.1f h old. Loot saved %s." %
-          (order, side, age, time.strftime("%Y-%m-%d %H:%M", time.localtime(saved))))
+          (order, FARM_HOUSE, age, time.strftime("%Y-%m-%d %H:%M", time.localtime(saved))))
     print("Others' records from EG Link (Efficient Games, CC BY 4.0). Auction estimates assume sale after cut.")
     print(GATHER_NOTE)
     for r in rows[:top]:
@@ -498,7 +511,7 @@ def one(args):
     what = " ".join(args)
     (_, name, _, _, side, skills, _), _ = character(who)
     record, _ = loot_record()
-    v = Values(side)
+    v = Values()
     pack = eglink_pack.combined()
     if what.isdigit():
         nid = int(what)
@@ -512,7 +525,7 @@ def one(args):
     m = (record.get("mobs") or {}).get(nid)
     print("%s (%d), %s" % (r.get("name") or (m or {}).get("name") or "creature %d" % nid, nid,
                            creature_types().get(r.get("ctype"), "type unknown")))
-    print(f"{name}: {professions(skills)}. {GATHER_NOTE}")
+    print(f"{name}: {professions(skills)}. {bleed(r, creature_types())}. {GATHER_NOTE}")
     mine = my_totals(m) if m else None
     theirs = their_totals(pack, gd.spell_names()).get(nid)
     for label, t in (("yours", mine), ("other players' (EG Link)", theirs), ("together", pooled(mine, theirs))):
@@ -520,7 +533,7 @@ def one(args):
             print("%s: no corpse recorded" % label)
             continue
         each, by, drops, unpriced = worth(t, v, skills)
-        print("%s: %d corpses, %s estimate %s per kill" % (label, t["drop"]["n"], side, estimate(each, unpriced, v)))
+        print("%s: %d corpses, %s estimate %s per kill" % (label, t["drop"]["n"], FARM_HOUSE, estimate(each, unpriced, v)))
         if len(by) > 1:
             print("  included: " + breakdown(t, by))
         for c, i, q, _ in drops[:10]:
@@ -597,7 +610,7 @@ def sources(args):
         at = where(r["died"] or r["pts"], maps) if (r["died"] or r["pts"]) else None
         cls = r.get("class", r.get("cls"))
         about = ["%d-%d" % (lv[0], lv[-1]) if lv else "", "" if cls in NORMAL or cls is None else str(cls),
-                 types.get(r.get("ctype"), "type unknown")]
+                 types.get(r.get("ctype"), "type unknown"), bleed(r, types)]
         return "%s (%s, %s)" % (r.get("name") or "creature %d" % nid, " ".join(a for a in about if a),
                                 at[0] if at else "no zone known")
 
@@ -623,7 +636,10 @@ def sources(args):
         low = min((b / n for n, b, _ in scans[-1]["items"].get(item, ()) if n > 0 and b > 0), default=None)
         name = itemdb.name(item) or "item %d" % item
         print()
-        print("%s (%d): %d left in %d of %d pairs, %s%s; last scan low %s" % (
+        if len(scans) < 2:
+            print(f"{name} ({item}): departures unknown, no scan pairs")
+        else:
+            print("%s (%d): %d left in %d of %d pairs, %s%s; last scan low %s" % (
             name, item, units, pairs, len(scans) - 1, game.money(copper),
             " at %s each" % game.money(copper / units) if units else "", game.money(low) if low else "none listed"))
         ways = known.get(item, [])

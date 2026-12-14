@@ -545,7 +545,7 @@ out.front_first = tool.items[1] and tool.items[1].key
 -- beside them. Quantity steps with left and right and is typed with cross; Buy is one press, the
 -- secure one, asking the house for that many with the sum the page showed (the model buys when the
 -- quote is identical)
-LOOK = { id = 4234, commodity = true, rows = { { each = 179, units = 12 }, { each = 185, units = 20 }, { each = 186, units = 40 } } }
+LOOK = { id = 4234, commodity = true, full = true, rows = { { each = 179, units = 12 }, { each = 185, units = 20 }, { each = 186, units = 40 } } }
 local function shown(want)
 	for _, r in ipairs(REGIONS) do
 		if r.kind == "FontString" and r.text == want and r:IsVisible() then return true end
@@ -681,7 +681,7 @@ out.cancelled = CANCELLED
 -- an item that is not a commodity: its actual listings, each a row with what is its own; one press
 -- buys the one chosen
 AUCTION_TIME_LEFT3 = "Long"
-LOOK = { id = 9999, commodity = false, rows = { { each = 95, units = 3, auctionID = 501, link = "cinch-monkey", left = 2, owner = "Grukk", owners = 2 },
+LOOK = { id = 9999, commodity = false, full = true, rows = { { each = 95, units = 3, auctionID = 501, link = "cinch-monkey", left = 2, owner = "Grukk", owners = 2 },
 	{ each = 110, units = 1, auctionID = 502, link = "cinch-bear", left = 2 } },
 	bids = { { auctionID = 601, minBid = 50, bid = 45, units = 1, left = 2, link = "cinch-owl" } } }
 tool:Push(WC.AuctionBuying.BuyPlace(9999))
@@ -689,6 +689,9 @@ assert(#tool.items==0, "cached auctions leaked on entry")
 ANSWER_ITEM(9999); tool:Draw()
 out.gear_rows = rows()
 out.gear_tip = ITEM()
+assert(WC.AuctionBuying.ListingOrder(9999,501).buy(LOOK.rows[1]).cant == "Check quantity")
+LOOK.rows[1].units = 1
+tool:Draw()
 -- one name: the panel's item block names the item, no line of the panel names it again (a shelf's
 -- row, a listing, a Bid page)
 function NAMED_AGAIN()
@@ -746,7 +749,7 @@ out.pressed_listing = PRESSED[#PRESSED]
 -- buy executes"): what an item is was guessed from the look in hand, and with none, from its class
 do
 	local look0 = LOOK
-	LOOK = { id = 8888, commodity = false, rows = { { each = 70, units = 5, auctionID = 801, link = "knapsack", left = 2, owner = "Gretatty", owners = 4 },
+	LOOK = { id = 8888, commodity = false, full = true, rows = { { each = 70, units = 1, auctionID = 801, link = "knapsack", left = 2, owner = "Gretatty", owners = 4 },
 		{ each = 75, units = 1, auctionID = 802, link = "knapsack", left = 2 } }, bids = {} }
 	tool:Push(WC.AuctionBuying.BuyPlace(8888))
 	ANSWER_ITEM(8888); tool:Draw()
@@ -766,7 +769,7 @@ do
 		tostring(tool:Top() == place), rows(), tostring(select(2, place.head())))
 	RECORD = nil
 	-- the new look in: its listings again, the one bought gone
-	LOOK = { id = 8888, commodity = false, rows = { { each = 75, units = 1, auctionID = 802, link = "knapsack", left = 2 } }, bids = {} }
+	LOOK = { id = 8888, commodity = false, full = true, rows = { { each = 75, units = 1, auctionID = 802, link = "knapsack", left = 2 } }, bids = {} }
 	ANSWER_ITEM(8888); tool:Draw()
 	out.bag_read_again = rows()
 	-- Expiry under a hold removes listings and disarms the press.
@@ -1749,7 +1752,7 @@ assert(#tool.items == 0 and tool:Top().empty == "Reading listings")
 ANSWER_ITEM(9999)
 tool:Pop()
 -- live: a look's listings grouped by their versions the same way, each version's listings its own
-LOOK = { id = 9999, commodity = false, rows = {
+LOOK = { id = 9999, commodity = false, full = true, rows = {
 	{ each = 95, units = 1, auctionID = 701, link = "item:9999::::::::60:1484:::1:1001:::::", left = 2 },
 	{ each = 99, units = 1, auctionID = 702, link = "item:9999::::::::60:1484:::1:1002:::::", left = 2 },
 	{ each = 130, units = 1, auctionID = 703, link = "item:9999::::::::60:1484:::1:1001:::::", left = 2 } }, bids = {} }
@@ -2771,7 +2774,7 @@ do
 	checkWalk("posts away")
 	OPEN = "Horde"
 	-- Buy: a commodity's Buy, a listing's, a bid; and non-commodity away (0 usable rows: valid scroll stop)
-	LOOK = { id = 4234, commodity = true, rows = { { each = 179, units = 12 }, { each = 185, units = 20 } } }
+	LOOK = { id = 4234, commodity = true, full = true, rows = { { each = 179, units = 12 }, { each = 185, units = 20 } } }
 	tool:Home()
 	tool:Push(WC.AuctionBuying.BuyPlace(4234))
 	ANSWER_ITEM(4234); tool:Draw()
@@ -2789,7 +2792,7 @@ do
 		faults[#faults + 1] = "page one-stop: scroll must be held and content ignored"
 	end
 	OPEN = "Horde"
-	LOOK = { id = 9999, commodity = false, rows = { { each = 95, units = 1, auctionID = 501, link = "cinch-monkey", left = 2, minBid = 40 },
+	LOOK = { id = 9999, commodity = false, full = true, rows = { { each = 95, units = 1, auctionID = 501, link = "cinch-monkey", left = 2, minBid = 40 },
 		{ each = 120, units = 1, auctionID = 502, link = "cinch-monkey", left = 2 } },
 		bids = { { minBid = 50, auctionID = 601, link = "cinch-monkey", left = 2, mine = true },
 			{ minBid = 60, auctionID = 602, link = "cinch-monkey", left = 2 } } }
@@ -2899,7 +2902,7 @@ do
 		if r.inert then faults[#faults + 1] = "undim look: row stayed inert" end
 	end
 	-- Refresh (square) is gone while a look is out
-	LOOK = { id = 3820, commodity = true, rows = { { each = 179, units = 12 } } }
+	LOOK = { id = 3820, commodity = true, full = true, rows = { { each = 179, units = 12 } } }
 	tool:Home()
 	tool:Push(WC.AuctionBuying.BuyPlace(3820))
 	tool:Draw()
@@ -3228,7 +3231,7 @@ do
 	local n = #PRESSED
 	use:GetScript("OnMouseDown")(use, "LeftButton")
 	use:GetScript("OnClick")(use, "LeftButton")
-	assert(WC.AuctionAsking("9999:1003") == 120 and tool:Top().id == "selling" and #PRESSED == n)
+	assert(not WC.AuctionAsking("9999:1003") and tool:Top().id == "selling" and #PRESSED == n)
 	tool:Home(); PLAN = keep
 end
 -- Inspecting, hovering, and a stale fee cannot cancel. One named click cancels only the selected auction.
@@ -3273,7 +3276,7 @@ end
 LISTINGS = nil
 -- Inspection never buys. Only the button on the selected listing commits,
 -- on an ordinary mouse click (and not on a release dragged off the target).
-LOOK = { id = 9999, commodity = false, rows = { { each = 95, units = 3, auctionID = 501, link = "cinch-monkey", left = 2 },
+LOOK = { id = 9999, commodity = false, full = true, rows = { { each = 95, units = 1, auctionID = 501, link = "cinch-monkey", left = 2 },
 	{ each = 110, units = 1, auctionID = 502, link = "cinch-bear", left = 2 }, { each = 130, units = 1, auctionID = 503, link = "cinch-owl", left = 2, mine = true } } }
 tool:Home()
 tool:Push(WC.AuctionBuying.BuyPlace(9999))
@@ -3311,7 +3314,7 @@ do
 	assert(field("amount").money.active==2, "Tab did not move to silver")
 end
 -- Editing quantity and inspecting the total do not submit a commodity order.
-LOOK = { id = 4234, commodity = true, rows = { { each = 179, units = 12 }, { each = 185, units = 20 } } }
+LOOK = { id = 4234, commodity = true, full = true, rows = { { each = 179, units = 12 }, { each = 185, units = 20 } } }
 tool:Home()
 tool:Push(WC.AuctionBuying.BuyPlace(4234))
 ANSWER_ITEM(4234); tool:Draw()
@@ -3594,7 +3597,7 @@ def main():
     want("an unpriced plain item says nothing of versions", o["unpriced_plain"], "nil")
     want("an unpriced gear version says none of it is up", o["version_row"], "none up")
     want("other versions are scan references, not live listings", o["version_panel"], "V1001=Scan: 95c|V1002=Scan: 120c")
-    want("cross on a version prices this one at its cheapest", o["version_priced"], 120)
+    want("another version is inspection only", o["version_priced"], None)
     want("and goes back to the Sell page", o["version_back"], "sell:9999:1003")
     want("a gear version's ladder: that version's rungs alone", o["version_ladder"], "95cx1,110cx1")
     want("an unpriced row's cross is no secure press", o["unpriced_button"], None)
@@ -3719,7 +3722,7 @@ def main():
     want("live: a version's listings alone, each its own row", o["live_version_rows"], "versions,listing:701,listing:703")
     want("the lit listing's item in the panel is its own link", o["gear_tip"], "cinch-monkey")
     want("a listing's row: what differs, its price, how many alike, its seller, its time left; never the item named a row each",
-         o["gear_row"], "95c|x3  Grukk +1|Long")
+         o["gear_row"], "95c|Grukk +1|Long")
     want("a listing: one held press buys", (o["gear_buy_words"], o["gear_button"]), ("Buy for 95c", "hold"))
     want("a bag's listing held and bought: its listings throughout, never a commodity's Quantity and Buy", o["bag_bought"],
          "listing:801,listing:802, listing:801,listing:802 then listing 801 70, the same place true, then bought reading")

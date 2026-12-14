@@ -201,9 +201,11 @@ def check_reads():
     Read through the real Market.lua (WC.Market.Reads), as the Counter tab's Scan panel reads it."""
     import luagame
     now = T0 + 19 * H + 600
-    text = auctions.api_lua(auctions.settings(), now=now)
+    text = auctions.api_lua(auctions.settings(), now, {})
     lua = luagame.runtime(unpack_returned_tuples=False)
     lua.execute(MARKET_STANDIN)
+    from test_market_scan import codec
+    codec(lua)
     # the game's own history: two scans older than every snapshot, the first from before counts were kept
     lua.execute("WowCompanionMarketDB = { history = { Horde = { times = { %d, %d }, listed = { [%d] = 41 }, items = {} } } }"
                 % (T0 - 9 * H, T0 - 8 * H, T0 - 8 * H))
@@ -225,13 +227,26 @@ def check_reads():
     assert reads[-2:] == ["%d:scan:41" % (T0 - 8 * H), "%d:scan:nil" % (T0 - 9 * H)], reads[-2:]
     # five days on, none of those snapshots' prices is given to the game any more (two days of
     # them are), yet every one is still a read it lists, with its size: the list leaves none out
-    later = auctions.api_lua(auctions.settings(), now=now + 5 * 86400)
+    later = auctions.api_lua(auctions.settings(), now + 5 * 86400, {})
     assert "history = { times = {  }" in later, later[later.find("history = {"):][:80]
     kept = later[later.find("reads = {"):later.find("history = {")]
     assert kept.count("] = 2") == 19, kept
     # the counts are kept beside the records, one a record, none for a record no longer kept
     counts = auctions.hist_counts(HORDE)
     assert len(counts) == 19 and set(counts.values()) == {2}, counts
+
+
+def check_packed():
+    packed = auctions.pages([(100, "10,1000,4;13,1300,3"), (200, "1,800,3;1,900,4,1:2")])
+    text = GAME_SCAN % (T0, 13, 1300, T0)
+    data = packed.replace("pages=", '["pages"] = ').replace("directory=", '["directory"] = ')
+    text = text.replace('[100] = "10,1000,4;13,1300,3",', data).replace(
+        '["versions"]', '["house"] = "Horde", ["n"] = 4, ["versions"]')
+    with open(os.path.join(BASE, "market", str(T0) + ".lua"), "w", encoding="utf-8") as f:
+        f.write(text)
+    row = fresh()[f"Horde@{T0}"]
+    assert row["items"][100] == [(10, 1000, 4), (13, 1300, 3)]
+    assert row["versions"] == {(200, ""): [(1, 800, 3)], (200, "1:2"): [(1, 900, 4)]}
 
 
 def check_no_client():
@@ -251,6 +266,7 @@ if __name__ == "__main__":
         check_reads()
         check_once()
         check_no_client()
+        check_packed()
         print("scans: all checks pass")
     finally:
         shutil.rmtree(HOME, ignore_errors=True)

@@ -674,13 +674,20 @@ do
 	WC.Mail.draft.to, WC.Mail.draft.subject, WC.Mail.draft.body = "Friend One", "Hello", "Test"
 	ATTACHED = {{slot=1,id=9999,n=1,name="Cinch",link="item:9999:variantA"}}
 	tool:Draw()
-	local send = assert(tool.list:RowOf("send"))
+	clickRow("send")
+	local function sendButton()
+		return button(tool.list:RowOf("send").entry.action.words)
+	end
+	local send = sendButton()
 	fire(send,"OnMouseDown"); WC.Mail.draft.to = "Friend Two"; fire(send,"OnClick")
 	assert(TAKECALLS()=="","recipient changed under mouse")
-	tool:Draw(); send = assert(tool.list:RowOf("send")); fire(send,"OnMouseDown")
+	tool:Draw(); send = sendButton(); fire(send,"OnMouseDown")
 	ATTACHED[1].link="item:9999:variantB"; fire(send,"OnClick")
 	assert(TAKECALLS()=="","attachment variant changed under mouse")
-	tool:Draw(); send = assert(tool.list:RowOf("send")); fire(send,"OnMouseDown"); fire(send,"OnClick")
+	tool:Draw(); send = sendButton(); fire(send,"OnMouseDown"); fire(send,"OnClick")
+	assert(TAKECALLS()=="" and tool.confirming, "first click sent without review")
+	send = sendButton()
+	fire(send,"OnMouseDown"); fire(send,"OnClick")
 	assert(TAKECALLS()=="send Friend Two "..WC.Mail.draft.money..(WC.Mail.draft.cod and " cod" or ""),"fresh mail was not sent")
 	-- Late text/chart, even while pressed, cannot move the button or swap it for
 	-- a different pooled one: the verbs stand in their own dock at the panel's foot. Check the anchors:
@@ -875,7 +882,7 @@ def main():
     ml.execute(r"""
         FIRE("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", Enum.PlayerInteractionType.MailInfo)
         WC.Mail.draft.to, WC.Mail.draft.subject = "Bank Alt", "Hello"
-        function doSend() return WC.Press("test", function() assert(WC.Mail.Send()) end) end
+        function doSend() return WC.Press("test", function() assert(WC.Mail.Send(select(3, WC.Mail.CanSend()))) end) end
         doSend()
         FIRE("MAIL_SEND_SUCCESS")
     """)
@@ -885,29 +892,47 @@ def main():
 
     ml.execute("""
         local M, E = WC.Mail, WC.Errands
+        local cod, count, link = 10, 3, "item:25:a"
+        GetInboxNumItems = function() return 1, 1 end
+        InboxItemCanDelete = function() return true end
+        GetInboxHeaderInfo = function() return nil,nil,"Someone","Hello",0,cod,30,1,false,nil,nil,true,false end
+        GetInboxItem = function(_, i) if i == 1 then return "Kit",25,nil,count end end
+        GetInboxItemLink = function() return link end
+        C_Container = { CalculateTotalNumberOfFreeBagSlots = function() return 1 end }
+        TakeInboxItem = function() error("stale mail dispatched") end
+        local m = M.Inbox()[1]
+        assert(M.CanTake(m, m.items[1]))
+        local function changed()
+            WC.Press("take", function() assert(not M.Take(m, m.items[1])) end)
+        end
+        cod = 20
+        changed()
+        cod, count = 10, 1
+        changed()
+        count, link = 3, "item:25:b"
+        changed()
+        GetInboxNumItems = function() return 0,0 end
         local id = assert(E.Add{ text="Mail", done={sent={to="Bank Alt",items={[25]=3},money=75}} })
         HasSendMailItem = function(i) return i == 1 end
         GetSendMailItem = function() return "Kit", 25, nil, 3 end
-        for _, result in ipairs({"MAIL_FAILED", "MAIL_SEND_SUCCESS"}) do
-            M.draft.to, M.draft.money, M.draft.by = "Bank Alt", 75, id
-            doSend()
-            FIRE("MAIL_CLOSED")
-            assert(not M.Open() and M.Sending().state == "out")
-            FIRE("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", 17)
-            assert(M.Sending().state == "out")
-            FIRE("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", 17)
-            M.draft.to = "New draft"
-            assert(not M.CanSend() and M.Sending().by == id)
-            FIRE(result)
-            FIRE("MAIL_SEND_SUCCESS")
-            assert(M.draft.to == "New draft")
-            if result == "MAIL_FAILED" then
-                assert(M.Sending().state == "failed" and M.Sending().why == "Failed")
-                assert(not E.Get(id).doneAt and SENT.MAIL_SENT == 1)
-            else
-                assert(M.Sending().state == "sent" and SENT.MAIL_SENT == 2 and E.Get(id).doneAt)
-            end
-        end
+        local link = "item:25:a"
+        GetSendMailItemLink = function() return link end
+        M.draft.to, M.draft.money, M.draft.by = "Bank Alt", 75, id
+        local _, _, review = M.CanSend()
+        link = "item:25:b"
+        local function changed() WC.Press("changed", function() assert(not M.Send(review)) end) end
+        changed()
+        M.draft.money = 1.5
+        assert(not M.CanSend())
+        M.draft.money = 75
+        doSend()
+        FIRE("MAIL_CLOSED")
+        assert(not M.Open() and M.Sending().state == "unknown")
+        FIRE("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", 17)
+        M.draft.to = "New draft"
+        FIRE("MAIL_SEND_SUCCESS")
+        assert(not M.CanSend() and M.Sending().state == "unknown")
+        assert(M.draft.to == "New draft" and not E.Get(id).doneAt and SENT.MAIL_SENT == 1)
     """)
 
     # a sold item's id from its exact name, through the real item table

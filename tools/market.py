@@ -80,12 +80,22 @@ def valuation(rows, stack, cell):
         return cell["clearing_copper"], "filled"
     if not stack or stack < 1:
         return None, None
-    price = None
+    needed, price = stack, None
     for price, units in sorted((b / n, n) for n, b, _ in rows if n > 0 and b > 0):
         stack -= units
         if stack <= 0:
-            break
-    return price, "stack" if price else None
+            return price, "stack"
+    return (price, f"thin {needed - stack}/{needed}") if price else (None, None)
+
+
+def buyer_rate(pairs, item):
+    seconds = units = 0
+    for a, b in pairs:
+        left = buyers(a, b, item)
+        if left is not None:
+            units += left
+            seconds += b["taken"] - a["taken"]
+    return units * 86400 / seconds if seconds else None
 
 
 def last_two():
@@ -144,7 +154,7 @@ def dips(house=None):
     MIN_SEEN of them), and at least RATE units a day leaving at the floor over the
     pairs of scans in those hours under PAIR_MAX apart (12 h of them at least).
     Every unit listed under the line, its cost, and what it brings at the median."""
-    house = house or game.house()
+    house = (house or game.house()).capitalize()
     lst = sorted((s for s in scans().values() if s["house"].lower() == house.lower()), key=lambda s: s["taken"])
     if len(lst) < 2:
         print(f"{house}: fewer than two scans archived")
@@ -176,8 +186,8 @@ def dips(house=None):
         lv = levels(rows)
         if not lv or lv[0][0] > (1 - DIP) * med:
             continue
-        rate = sum(buyers(a, b, item) or 0 for a, b in pairs) / hours * 24
-        if rate < RATE:
+        rate = buyer_rate(pairs, item)
+        if rate is None or rate < RATE:
             continue
         line = int((1 - DIP) * med)
         under = [(each, n) for each, n in lv if each <= line]
@@ -217,7 +227,7 @@ def board(house=None, stdout=False):
     its `side`s and `demand_row`), the item's units a day (every version) filled, cheap,
     dear and alone, and the mean and median copper each of filled and cheap (the hours it
     covers are printed)."""
-    house = house or game.house()
+    house = (house or game.house()).capitalize()
     lst = sorted((s for s in scans().values() if s["house"].lower() == house.lower()), key=lambda s: s["taken"])
     if len(lst) < 2:
         print(f"{house}: fewer than two scans archived")
@@ -250,7 +260,7 @@ def board(house=None, stdout=False):
                 continue
             f48 = sorted(floors48[item])
             med = f48[len(f48) // 2] if f48 else None
-            rate = sum(buyers(a, b, item) or 0 for a, b in pairs) / hours * 24 if hours else None
+            rate = buyer_rate(pairs, item)
             listed = sum(n for _, n in lv)
             row = (*(item if isinstance(item, tuple) else (item, "")), itemdb.name(item[0] if isinstance(item, tuple) else item) or "", int(item in stack), lv[0][0], "" if med is None else med,
                    min(floors7[item]), max(floors7[item]), listed,
@@ -273,7 +283,7 @@ def history(wanted, house=None, last=30):
     now (each, units), and the buyers between scan pairs under PAIR_MAX apart;
     a weapon or armour with versions in the newest scan, every version, then each
     (`goods`)."""
-    house = house or game.house()
+    house = (house or game.house()).capitalize()
     import time
     lst = sorted((s for s in scans().values() if s["house"].lower() == house.lower()), key=lambda s: s["taken"])
     if not lst:
