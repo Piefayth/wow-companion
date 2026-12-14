@@ -1,7 +1,7 @@
 """Cross as the player presses it, through the window's real bindings (WindowKeys.lua): the walk the
 tool pages' tests share (tools/test_window_cross.py).
 
-WindowKeys binds cross each frame to what the page in view says (pad.crossButton, else its cross),
+WindowKeys routes cross to what the page in view says (pad.crossButton, else its cross),
 and the window's legend says what cross does (pad.prompts). The walk goes down every stop of a
 place with the d-pad, one row of each kind (its kind, its press's shape, whether it is a door) at
 a time, lets WindowKeys bind, presses the button cross is bound to as the game would (a secure
@@ -38,11 +38,12 @@ SecureHandlerWrapScript = SecureHandlerWrapScript or function() end
 """
 
 WALK = r"""
--- WindowKeys' frame: the one that binds each frame
-local KEYS = WC.Kept and WC.Kept("Agent/WindowKeys").keys
-assert(KEYS and KEYS.scripts and KEYS.scripts.OnUpdate, "WindowKeys' frame not found")
--- a frame passes: WindowKeys binds as the page in view says
-function CROSS_TICK() KEYS.scripts.OnUpdate(KEYS, 0.016) end
+-- Direction repeats have no frame callback while idle.
+local KEYS = assert(WC.Kept("Agent/WindowKeys").keys)
+function CROSS_TICK()
+	if KEYS.scripts.OnUpdate then KEYS.scripts.OnUpdate(KEYS, 0.016) end
+	WC.Motion.Step(.016)
+end
 local tick = CROSS_TICK
 -- a script of a button's run as the game runs it, its hooks after (stand-ins that keep them apart)
 function CROSS_SCRIPT(b, name, ...)

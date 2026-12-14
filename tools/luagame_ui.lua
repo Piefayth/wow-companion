@@ -19,6 +19,17 @@ C_Timer = {}
 function C_Timer.After(delay, fn)
 	timers[#timers + 1] = { due = elapsed + delay, fire = fn }
 end
+function C_Timer.NewTicker(delay, fn)
+	local ticker = {}
+	function ticker:Cancel() self.cancelled=true end
+	function ticker:fire() if not self.cancelled then fn(self) end end
+	function ticker.tick()
+		ticker:fire()
+		if not ticker.cancelled then C_Timer.After(delay, ticker.tick) end
+	end
+	C_Timer.After(delay, ticker.tick)
+	return ticker
+end
 function RUN_TIMERS(untilTime)
 	local pending = timers
 	timers = {}

@@ -51,7 +51,7 @@ function M.Group(owner, opts)
 	K.serial = K.serial + 1
 	local g = setmetatable({ owner = owner, order = opts.order or 20, id = K.serial,
 		tracks = {}, effects = {}, bindings = {}, active = false,
-		commit = opts.onCommit, settle = opts.onSettle }, Group)
+		commit = opts.onCommit, settle = opts.onSettle, arrived = opts.arrived }, Group)
 	if opts.settleOnHide ~= false then
 		local slot = K.owners[owner]
 		if not slot then
@@ -94,9 +94,13 @@ function Group:Bind(widget, key)
 end
 function Group:Track(o)
 	o = o or {}
+	if o.curve == "spring" or o.curve == "exp" then
+		assert(self.arrived, "asymptotic tracks need a shared arrival test")
+	end
 	local v = o.value or 0
 	local t = setmetatable({ group = self, value = v, target = v, velocity = 0,
-		duration = o.duration or .18, curve = o.curve,
+		duration = o.duration or .18, curve = o.curve, delay = o.delay or 0,
+		tau = o.tau, log = o.log,
 		done = o.onSettle, binding = o.binding }, Track)
 	self.tracks[#self.tracks + 1] = t
 	return t
@@ -129,12 +133,20 @@ function Track:To(v, now)
 	self.group:Wake()
 	self.target, self.pending = v, nil
 	if now or v == self.value then return finish(self) end
-	self.from, self.elapsed, self.running, self.span = self.value, 0, true, self.duration
+	self.from, self.elapsed, self.running, self.span = self.value, -self.delay, true, self.duration
 	-- Project the incoming tangent onto the monotone domain. Preserving
 	-- velocity through a reversal would move away from the new target.
 	local rate = self.velocity / (v - self.value)
-	self.slope = math.max(0, math.min(3, rate * self.duration))
-	self.velocity = self.slope * (v - self.value) / self.duration
+	if self.curve == "spring" then
+		self.w = 5.83 / self.span
+		self.velocity = math.max(0, math.min(self.w, rate)) * (v - self.value)
+	elseif self.curve == "exp" then
+		assert(self.tau > 0, "glide requires a positive time constant")
+		assert(not self.log or self.value > 0 and v > 0, "log glide requires positive endpoints")
+	else
+		self.slope = math.max(0, math.min(3, rate * self.span))
+		self.velocity = self.slope * (v - self.value) / self.span
+	end
 end
 -- A layout has one clock. Carry its velocity in document units across
 -- revisions, even when some space moves between sections.
@@ -151,8 +163,26 @@ end
 local function advance(t, dt)
 	if not t.running then return end
 	t.elapsed = t.elapsed + dt
+	if t.elapsed <= 0 then return end
+	if t.curve == "exp" then
+		local e = math.exp(-t.elapsed / t.tau)
+		t.value = t.log and t.target * (t.from/t.target)^e or t.target + (t.from-t.target)*e
+		t.velocity = t.log and t.value * math.log(t.target/t.value)/t.tau or (t.target-t.value)/t.tau
+		return
+	elseif t.curve == "spring" then
+		dt = math.min(t.elapsed,dt)
+		local x, w = t.value-t.target, t.w
+		local e, c = math.exp(-w*dt), t.velocity+w*x
+		t.value, t.velocity = t.target+(x+c*dt)*e, (c-w*(x+c*dt))*e
+		return
+	end
 	if t.elapsed >= t.span - 1e-12 then return finish(t) end
 	local u = t.elapsed / t.span
+	if t.curve == "linear" then
+		t.value = t.from + (t.target-t.from)*u
+		t.velocity = (t.target-t.from)/t.span
+		return
+	end
 	local slope = t.curve == "smooth" and 0 or t.curve == "carry" and t.slope or 3
 	local p = u*u*(3-2*u) + slope*u*(1-u)^2
 	t.velocity = (t.target-t.from) / t.span * (1-u) * (6*u+slope*(1-3*u))
@@ -248,6 +278,14 @@ local function step(dt)
 	for i=1,n do
 		local g = batch[i]
 		for j=1,#g.tracks do advance(g.tracks[j], dt) end
+		-- A camera or time span is one projection. Finish all its coordinates
+		-- together, in the caller's units, before publishing any of them.
+		if g.arrived and g.arrived() then
+			for j=1,#g.tracks do
+				local t = g.tracks[j]
+				if t.running then finish(t) end
+			end
+		end
 		for j=1,#g.effects do
 			local fx = g.effects[j]
 			if fx.advance then fx:advance(dt) end

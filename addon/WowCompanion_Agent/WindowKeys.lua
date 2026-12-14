@@ -27,7 +27,7 @@
 local SCROLL_SPEED, SCROLL_TAP = 700, 24 -- pixels/s held, and on tap
 local MOVE_WAIT, MOVE_EVERY = 0.3, 0.05  -- held move initial delay, then repeat interval
 local DIM = 0.35                         -- shoulder glyph alpha while unfocused
-local FADED, FADE_SPEED = 0.55, 4
+local FADED = 0.55
 
 local K = WC.Kept("Agent/WindowKeys")
 K.keys = K.keys or CreateFrame("Frame")
@@ -149,10 +149,18 @@ local function page(w)
 	return tabPage(w)
 end
 
+local repeatHeld
+local function repeats()
+	local active = K.scrolling or K.moving
+	keys:SetScript("OnUpdate", active and repeatHeld or nil)
+	keys:SetShown(not not active)
+end
+
 local function clearHeld(keepShoulder)
 	if WC.Jobs and WC.Jobs.ResetCancel then WC.Jobs.ResetCancel() end
 	if not keepShoulder then K.held, K.spoiled = nil, nil end
 	K.scrolling, K.moving, K.moveWait = nil, nil, nil
+	repeats()
 	K.armed, K.pendingPress = nil, nil
 	local w = built()
 	if w then
@@ -166,11 +174,13 @@ end
 function WC.Window.RefreshPage(w)
 	local anchor, _, header = tabPage(w)
 	local previous = w.activeHeader or w.convWell
-	if w.activePage ~= anchor or previous ~= header then clearHeld() end
+	local changed = w.activePage ~= anchor or previous ~= header
+	if changed then clearHeld() end
 	w.activePage = anchor
 	if previous ~= header and previous then previous:Hide() end
 	if header then header:Show() end
 	w.activeHeader = header
+	if changed and K.refreshLegend then K.refreshLegend() end
 end
 
 -- any button but `key`; a stick's directions are movement, not presses
@@ -363,36 +373,34 @@ local function dirHandler(dx, dy)
 			if not down then clearHeld() end
 			return
 		end
+		-- A press can change the page or open a menu before its release.
+		-- Retire the matching repeat independently of the new page's keys.
+		if not down then
+			if K.moving and K.moving[1] == dx and K.moving[2] == dy then K.moving = nil end
+			if K.scrolling == dy then K.scrolling = nil end
+			repeats()
+			return
+		end
 		if WC.ConvMenu and WC.ConvMenu.Open() then
-			if down then
-				if dy ~= 0 then WC.ConvMenu.Step(dy)
-				elseif dx ~= 0 then WC.ConvMenu.Close() end
-			end
+			if dy ~= 0 then WC.ConvMenu.Step(dy)
+			elseif dx ~= 0 then WC.ConvMenu.Close() end
 			return
 		end
 		local _, pad = page(w)
 		if not pad then return end
 		if pad.move then
-			if not down then
-				if K.moving and K.moving[1] == dx and K.moving[2] == dy then K.moving = nil end
-				return
-			end
 			K.moving, K.moveWait = { dx, dy }, MOVE_WAIT
-			keys:Show()
+			repeats()
 			pad.move(dx, dy)
 			return
 		end
 		if dy ~= 0 and pad.scroll then
-			if down then
-				K.scrolling = dy
-				keys:Show()
-				pad.scroll(dy * SCROLL_TAP)
-			elseif K.scrolling == dy then
-				K.scrolling = nil
-			end
+			K.scrolling = dy
+			repeats()
+			pad.scroll(dy * SCROLL_TAP)
 			return
 		end
-		if down and dx ~= 0 and pad.step then
+		if dx ~= 0 and pad.step then
 			if pad == chat.pad and InCombatLockdown() then
 				-- The secure click already advanced the index and applied its panel bit.
 				local slot = K.slots[w:GetAttribute("convIdx")]
@@ -587,29 +595,34 @@ local function lit(w, p)
 		or (WC.ConvMenu and WC.ConvMenu.Open())
 end
 
-local function stepFade(frame, goal, step)
-	if not (frame and frame:IsShown()) then return false end
-	local a = frame:GetAlpha()
-	if a == goal then return false end
-	if step == 0 then return true end
-	a = a < goal and math.min(goal, a + step) or math.max(goal, a - step)
-	frame:SetAlpha(a)
-	return a ~= goal
+-- Only opacity changes here, including in combat. Keep both panes on
+-- the same timeline, even when the panel opens halfway through a fade.
+local function paintFade(group)
+	local alpha = K.opacity:Get()
+	group.owner:SetAlpha(alpha)
+	local panel = panelFrame()
+	if panel and panel:IsShown() then panel:SetAlpha(alpha) end
 end
-
-local function updateFade(w, elapsed)
-	local p = panelFrame()
-	local goal = lit(w, p) and 1 or FADED
-	local step = elapsed * FADE_SPEED
-	local log = stepFade(w, goal, step)
-	local panel = stepFade(p, goal, step)
-	keys:SetShown(log or panel or K.scrolling ~= nil or K.moving ~= nil)
+local function updateFade(w)
+	if not K.fade then
+		K.fade = WC.Motion.Group(w, { arrived = function()
+			return math.abs(K.opacity:Get()-K.opacity:Target()) < .001
+		end })
+		K.opacity = K.fade:Track({curve="spring", duration=.12, value=w:GetAlpha()})
+	end
+	K.fade:OnCommit(paintFade)
+	K.opacity:To(lit(w, panelFrame()) and 1 or FADED)
+	K.fade:Flush()
 end
 
 local function syncFocus(w)
 	if not w or (w.GetAttribute and w:GetAttribute("refocusing")) then return end
 	local root, prev = focusedRoot(w), K.focusedRoot
-	if root == prev then return updateFade(w, 0) end
+	if root == prev then
+		updateFade(w)
+		if K.refreshLegend then K.refreshLegend() end
+		return
+	end
 	K.focusedRoot = root
 	if prev and not InCombatLockdown() then ClearOverrideBindings(prev) end
 	validateBindings(root)
@@ -617,9 +630,10 @@ local function syncFocus(w)
 	if prev and WC.ConvMenu and WC.ConvMenu.Open() and not WC.Mouse() then
 		WC.ConvMenu.Close()
 	end
-	updateFade(w, 0)
+	updateFade(w)
 	if root then aim(w, root) end
 	if w.placeRoom then w.placeRoom() end
+	if K.refreshLegend then K.refreshLegend() end
 	paintGlyphs()
 	WC.FocusArt.Sync()
 end
@@ -632,10 +646,9 @@ end
 -- change can displace an override without a change of focus.
 keys:RegisterEvent("UPDATE_BINDINGS")
 keys:SetScript("OnEvent", function() validateBindings(focusedRoot(built())) end)
-keys:Hide()
-keys:SetScript("OnUpdate", function(_, elapsed)
+repeatHeld = function(_, elapsed)
 	local w = built()
-	if not w then return keys:Hide() end
+	if not w then return clearHeld() end
 	local root = focusedRoot(w)
 	if root ~= K.focusedRoot then syncFocus(w) end
 	if root and not (WC.ConvMenu and WC.ConvMenu.Open()) then
@@ -650,11 +663,12 @@ keys:SetScript("OnUpdate", function(_, elapsed)
 				pad.move(K.moving[1], K.moving[2])
 			end
 		end
-	elseif K.scrolling or K.moving then
+	else
 		K.scrolling, K.moving, K.moveWait = nil, nil, nil
+		repeats()
 	end
-	updateFade(w, elapsed)
-end)
+end
+repeats()
 
 local function installGlowState(owner, stateName)
 	local glow = owner.FrameGlow or owner
@@ -821,8 +835,6 @@ local existingPanel = panelFrame()
 if existingPanel then WC.Window.PanelFightReady(existingPanel) end
 syncFocus(existing)
 
-local elapsed = 0
-local lastTab, lastWidth, lastMeters, lastFocus, lastMenu
 -- the legend's one order, whatever page gives the keys: cross, circle, square, triangle, the
 -- sticks, the d-pad
 local LEGEND_ORDER = { PAD1 = 1, PAD2 = 2, PAD3 = 3, PAD4 = 4, PADLSTICK = 5, PADRSTICK = 6,
@@ -854,31 +866,37 @@ local legendTimed = WC.Perf.Wrap("Window legend", function(window, focused, menu
 	legend.foot:SetShown(#parts > 0)
 end)
 
--- Refit geometry and focus changes immediately. Sample dynamic prompts once per interval.
-local function updateLegend(owner, dt)
-	local w = owner:GetParent()
-	if not w or not WC.PanelShown(w) then return end
-	local p = WC.Panel and WC.Panel.Frame and WC.Panel.Frame()
-	local focus = WC.Mouse() and "mouse" or p and p:IsShown() and WC.IsFocused(p) and "panel" or WC.IsFocused(w) and "log"
-	local menu = WC.ConvMenu and WC.ConvMenu.Open()
-	local width = w:GetWidth()
-	local meters = w.usageMeters and w.usageMeters:IsShown() and w.usageMeters:GetWidth()
-	elapsed = elapsed + dt
-	if elapsed < 0.2 and lastTab == w.currentTab and lastWidth == width and lastMeters == meters
-		and lastFocus == focus and lastMenu == menu then return end
-	elapsed = 0
-	lastTab, lastWidth, lastMeters, lastFocus, lastMenu = w.currentTab, width, meters, focus, menu
-	legendTimed(w, focus, menu)
+-- Geometry and focus are events. Only the visible controller legend
+-- needs a clock, for prompts whose words change while a key is held.
+local function refreshLegend()
+	local w = K.legendWindow
+	local visible = w and w:IsVisible() and WC.PanelShown(w)
+	local p = visible and panelFrame()
+	local focus = visible and (WC.Mouse() and "mouse" or p and p:IsShown() and WC.IsFocused(p) and "panel" or WC.IsFocused(w) and "log")
+	local menu = visible and WC.ConvMenu and WC.ConvMenu.Open()
+	if focus and focus ~= "mouse" and not menu then
+		if not K.legendTimer then K.legendTimer = C_Timer.NewTicker(.2, refreshLegend) end
+	elseif K.legendTimer then
+		K.legendTimer:Cancel()
+		K.legendTimer = nil
+	end
+	if visible then legendTimed(w, focus, menu) end
 end
-local function resetLegend() elapsed = 0.2 end
-local keyOwner = _G.WCJobsKeys or CreateFrame("Frame", "WCJobsKeys")
-keyOwner:SetScript("OnUpdate", updateLegend)
-keyOwner:SetScript("OnShow", resetLegend)
 function WC.Window.MountLegend(w)
-	keyOwner:SetParent(w)
-	WC.MarkIgnored(keyOwner)
+	K.legendWindow = w
+	WC.KeptHook(K, "legendSize", w, "OnSizeChanged", refreshLegend)
+	if w.usageMeters then WC.KeptHook(K, "meterSize", w.usageMeters, "OnSizeChanged", refreshLegend) end
+	local menu = _G.WCConvMenu
+	if menu then
+		WC.KeptHook(K, "menuShow", menu, "OnShow", refreshLegend)
+		WC.KeptHook(K, "menuHide", menu, "OnHide", refreshLegend)
+	end
+	refreshLegend()
 end
-WC.Module("WindowLegend"):On("COMBAT_CHANGED", resetLegend)
+if K.legendTimer then K.legendTimer:Cancel(); K.legendTimer = nil end
+K.refreshLegend = refreshLegend
+if K.legendWindow then WC.Window.MountLegend(K.legendWindow) end
+WC.Module("WindowLegend"):On("COMBAT_CHANGED", refreshLegend)
 
 -- The focused page sends its hold duration, then nil on release or interruption.
 WC.Module("LegendHold"):On("LEGEND_HOLD", function(seconds)

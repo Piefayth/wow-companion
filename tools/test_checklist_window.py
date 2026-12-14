@@ -139,11 +139,12 @@ end
 -- the preview's lit pins (the chosen thing's, larger, never a shadow or the arrow) and ring
 -- the preview's camera brought to rest (pins are placed where the view shows them)
 local function rest()
-	local E = C.BookMap.E.frame
+	local E = C.BookMap.E
 	for _ = 1, 600 do
-		if not E.scripts.OnUpdate then return end
-		E.scripts.OnUpdate(E, 1 / 60)
+		if not E.easing then return end
+		WC.Motion.Step(1 / 60)
 	end
+	problem("map camera never settled")
 end
 local function lit()
 	rest()
@@ -611,7 +612,7 @@ for i, idx in ipairs(UI.stops) do
 end
 if a and b then
 	C.BookList.choose(a)
-	while E.frame.scripts.OnUpdate do E.frame.scripts.OnUpdate(E.frame, 1 / 60) end
+	rest()
 	local initial = E.cur
 	local x, y, px = initial.cx, initial.cy, initial.px
 	C.BookList.choose(b)
@@ -621,8 +622,8 @@ if a and b then
 		local function gaps() return target.cx - cur.cx, target.cy - cur.cy, math.log(target.px / cur.px) end
 		local gx, gy, gp = gaps()
 		local steps = 0
-		while E.frame.scripts.OnUpdate and steps < 600 do
-			E.frame.scripts.OnUpdate(E.frame, 1 / 60)
+		while E.easing and steps < 600 do
+			WC.Motion.Step(1 / 60)
 			steps = steps + 1
 			local nx, ny, np = gaps()
 			for _, pair in ipairs({ { gx, nx, "centre x" }, { gy, ny, "centre y" }, { gp, np, "scale" } }) do
@@ -632,7 +633,7 @@ if a and b then
 			end
 			gx, gy, gp = nx, ny, np
 		end
-		if E.frame.scripts.OnUpdate then problem("an ease still running after %d frames", steps)
+		if E.easing then problem("an ease still running after %d frames", steps)
 		elseif steps == 0 and (x ~= target.cx or y ~= target.cy or px ~= target.px) then problem("an ease: a new framing was shown at once")
 		elseif steps > 60 then problem("an ease took %d frames, over a second", steps) end
 		EASED = steps
@@ -652,7 +653,7 @@ if a then
 	local px = s.x + 60
 	local function at() return { x = px / mm.w, y = s.y / mm.h } end
 	C_Map.GetPlayerMapPosition = function(map) if map == MAP then return at() end end
-	local function tick() page.scripts.OnUpdate(page, 1 / 60) local u = E.frame.scripts.OnUpdate if u then u(E.frame, 1 / 60) end end
+	local function tick() page.scripts.OnUpdate(page, 1 / 60) WC.Motion.Step(1 / 60) end
 	tick()
 	local held = 0
 	for _ = 1, 30 do
@@ -667,8 +668,8 @@ if a then
 	end
 	if held > 0 then problem("walking: the preview's target lagged the player on %d of 30 frames (it steps)", held) end
 	local n = 0
-	while E.frame.scripts.OnUpdate and n < 120 do tick() n = n + 1 end
-	if E.frame.scripts.OnUpdate then problem("walking: the ease still running %d frames after the player stopped", n) end
+	while E.easing and n < 120 do tick() n = n + 1 end
+	if E.easing then problem("walking: the ease still running %d frames after the player stopped", n) end
 	C_Map.GetPlayerMapPosition = was
 	frames(2)
 end
@@ -683,19 +684,19 @@ do
 	end
 	if it then
 		page.pad.crossDown()
-		local s = C.BookSlide
+		local s = UI.motion
 		local first = UI.shift.ox
-		if not (s.scripts.OnUpdate and first and first > 0) then problem("a push did not slide in from the right")
+		if not (s:IsActive() and first and first > 0) then problem("a push did not slide in from the right")
 		else
-			s.scripts.OnUpdate(s, 1)
-			if s.scripts.OnUpdate or UI.shift.ox ~= 0 then problem("the slide did not end still") end
+			for _=1,9 do WC.Motion.Step(1/60) end
+			if s:IsActive() or UI.shift.ox ~= 0 then problem("the slide did not end still") end
 		end
 		page.pad.circle()
-		if not (C.BookSlide.scripts.OnUpdate) then problem("a pop did not slide") end
-		C.BookSlide.scripts.OnUpdate(C.BookSlide, 1)
+		if not s:IsActive() or UI.shift.ox >= 0 then problem("a pop did not slide") end
+		for _=1,9 do WC.Motion.Step(1/60) end
 		if UI.model.chips then
 			page.pad.move(1, 0)
-			if C.BookSlide.scripts.OnUpdate then problem("a change of filter slid") end
+			if s:IsActive() then problem("a change of filter slid") end
 		end
 	end
 end

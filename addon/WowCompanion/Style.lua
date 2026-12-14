@@ -1495,28 +1495,37 @@ function Style.Progress(parent)
 	local text = Style.Font(bar.over, Style.FONT.caption)
 	text:SetPoint("CENTER")
 	text:SetJustifyH("CENTER")
-	local function stop()
-		bar.ending = nil
-		bar:SetScript("OnUpdate", nil)
+	local motion, fade, gone
+	local function reset()
+		if not bar.ending then return end
+		bar.ending, gone, fade = nil, nil, nil
+		motion:Release(bar)
 		bar:SetAlpha(1)
 	end
+	local function commit()
+		if fade then bar:SetAlpha(fade:Get()) end
+	end
+	local function ended()
+		local notify = gone
+		reset()
+		bar:Hide()
+		if notify then notify() end
+	end
 	function bar:Set(done, total, words)
-		stop()
+		if self.ending then reset(); motion:Flush() end
 		self:Value(math.min(done, total), math.max(1, total))
 		text:SetText(words or "")
 	end
-	function bar:End(gone)
+	function bar:End(callback)
+		reset()
 		self:Value(1, 1)
 		text:SetText("100%")
-		local t = 0
-		self.ending = true
-		self:SetScript("OnUpdate", function(_, dt)
-			t = t + dt
-			if t < END_HOLD + END_FADE then return self:SetAlpha(math.min(1, 1 - (t - END_HOLD) / END_FADE)) end
-			stop()
-			self:Hide()
-			if gone then gone() end
-		end)
+		self.ending, gone = true, callback
+		motion = motion or WC.Motion.Group(self, {onCommit=commit})
+		fade = motion:Track({binding=motion:Bind(self, {}), value=1, curve="linear",
+			delay=END_HOLD, duration=END_FADE, onSettle=ended})
+		fade:To(0)
+		motion:Flush()
 	end
 	return bar
 end

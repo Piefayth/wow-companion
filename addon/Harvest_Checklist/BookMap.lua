@@ -20,7 +20,7 @@ local PIN, DIM_PIN = 16, C.MapArt.LOOK.dimSize
 local LOOK = C.MapArt.LOOK -- the maps' one palette: a place's inside and edge, the heat map
 local G = C.Grid
 
-local E = Map.E or { EASE = 0.09, frame = CreateFrame("Frame"), marks = {} }
+local E = Map.E or { marks = {} }
 local pins, shadows = Map.pins or {}, Map.shadows or {}
 local function texture(pool, i, layer, sub)
 	local t = pool[i]
@@ -49,9 +49,10 @@ end
 
 local function noMap()
 	Store.asking("map",nil)
+	if E.motion then E.motion:Release(UI.canvas) end
+	E.binding, E.layersChanged, E.cur = nil, nil, nil
 	UI.mini:Hide()
-	UI.shownOn, E.cur, E.target, E.scale, E.easing, E.sub = nil, nil, nil, nil, false, nil
-	E.frame:SetScript("OnUpdate", nil)
+	UI.shownOn, E.target, E.scale, E.easing, E.sub = nil, nil, nil, false, nil
 	E.marks = {}
 	hideFrom(pins, 0)
 	hideFrom(shadows, 0)
@@ -64,13 +65,13 @@ local function noMap()
 	UI.arrow:Hide()
 end
 
--- the canvas and the art at framing s; true when its scale changed (the marks are then placed again)
+-- Move the canvas, not its viewport. Keep the displayed geometry for
+-- pointer hits and marks without allocating a new table every frame.
 function E.apply(s)
 	local m, layer, VW, VH = s.m, s.layer, s.VW, s.VH
 	local scale = s.px * m.w / layer.layerWidth
 	local CW, CH = layer.layerWidth * scale, layer.layerHeight * scale
-	local rescaled = scale ~= E.scale
-	if rescaled then
+	if scale ~= E.scale then
 		E.scale = scale
 		UI.canvas:SetSize(CW, CH)
 		UI.art:Layout(scale)
@@ -82,30 +83,57 @@ function E.apply(s)
 	UI.canvas:SetPoint("TOPLEFT", UI.view, "TOPLEFT", ox, -oy)
 	UI.ox, UI.oy = ox, oy
 	UI.art:Cull(-ox / CW, -oy / CH, (VW - ox) / CW, (VH - oy) / CH)
-	UI.shownOn = { map = s.map, m = m, CW = CW, CH = CH }
-	return rescaled
+	local on = UI.shownOn or {}
+	on.map, on.m, on.CW, on.CH = s.map, m, CW, CH
+	UI.shownOn = on
 end
 local placeMarks
-function E.step(_, dt)
-	if not (E.cur and E.target) then return end
-	local k = 1 - math.exp(-math.max(dt, 0) / E.EASE)
-	E.cur.cx = E.cur.cx + (E.target.cx - E.cur.cx) * k
-	E.cur.cy = E.cur.cy + (E.target.cy - E.cur.cy) * k
-	E.cur.px = E.cur.px * (E.target.px / E.cur.px) ^ k
-	local settled = math.abs(E.target.cx - E.cur.cx) * E.cur.px < 0.5 and math.abs(E.target.cy - E.cur.cy) * E.cur.px < 0.5
-		and math.abs(E.target.px / E.cur.px - 1) * math.max(E.cur.VW, E.cur.VH) < 0.5
-	if settled then
-		E.cur.cx, E.cur.cy, E.cur.px = E.target.cx, E.target.cy, E.target.px
-		E.frame:SetScript("OnUpdate", nil)
-	end
-	-- mid-ease the fog and the shapes are only scaled, at any scale; laid again as it settles
-	E.easing = not settled
-	E.apply(E.cur)
-	if UI.fogMap then Map.drawFog() end
+-- The three coordinates share one half-pixel arrival boundary. Until
+-- then, scale the existing fog and shapes instead of laying them out.
+function E.arrived()
+	local s = E.cur
+	if not s then return true end
+	local px = E.zoom:Get()
+	return math.abs(E.x:Target()-E.x:Get())*px < .5
+		and math.abs(E.y:Target()-E.y:Get())*px < .5
+		and math.abs(E.zoom:Target()/px-1)*math.max(s.VW,s.VH) < .5
+end
+function E.paint(group)
+	local s = E.cur
+	if not s or not group:CanMove(UI.canvas) then return end
+	local moving = not (E.x:Settled() and E.y:Settled() and E.zoom:Settled())
+	local arrived = E.easing and not moving
+	E.easing = moving
+	s.cx, s.cy, s.px = E.x:Get(), E.y:Get(), E.zoom:Get()
+	E.apply(s)
+	if E.layersChanged then
+		E.layersChanged = nil
+		Map.layShapes()
+	elseif UI.fogMap then Map.drawFog() end
 	placeMarks()
 	drawArrow()
-	-- the chosen pin's ring pulses once as the camera arrives
-	if settled and UI.ring and UI.ring:IsShown() and UI.ring.pulse then UI.ring.pulse:Play() end
+	if arrived and UI.mini:IsVisible() and not WC.Motion.Reduced and UI.ring and UI.ring:IsShown() and UI.ring.pulse then
+		UI.ring.pulse:Play()
+	end
+end
+local function cameraTo(cx, cy, px, now)
+	if not E.motion then
+		E.motion = WC.Motion.Group(UI.mini, {
+			arrived = function() return E.arrived() end,
+			onCommit = function(g) E.paint(g) end,
+		})
+	end
+	local binding = E.motion:Bind(UI.canvas, E.cur.map)
+	if E.binding ~= binding then
+		E.binding = binding
+		local pan = {curve="exp", tau=.09, binding=binding}
+		E.x, E.y = E.motion:Track(pan), E.motion:Track(pan)
+		E.zoom = E.motion:Track({curve="exp", tau=.09, log=true, value=1, binding=binding})
+		now = true
+	end
+	E.x:To(cx, now)
+	E.y:To(cy, now)
+	E.zoom:To(px, now)
 end
 
 -- the view of map framing box (yards: x0, y0, x1, y1, or nil for the whole map): the box with a
@@ -153,18 +181,15 @@ local function frame(map, box)
 	local camera = ent.place.kind == "map" and ent.camera
 	if camera then cx, cy, px = camera.x, camera.y, math.max(whole, camera.px) end
 	cx, cy = E.bound(cx, cy, px, m, layer, VW, VH)
-	E.target = { map = map, m = m, layer = layer, VW = VW, VH = VH, cx = cx, cy = cy, px = px }
-	if camera and E.cur and sameMap then
-		E.cur.cx, E.cur.cy, E.cur.px, E.cur.VW, E.cur.VH = cx, cy, px, VW, VH
-	elseif E.cur and sameMap and E.cur.VW == VW and E.cur.layer == layer then
-		E.cur.VH = VH
-	else
-		E.cur = { map = map, m = m, layer = layer, VW = VW, VH = VH, cx = cx, cy = cy, px = E.target.px }
+	local glide = not camera and sameMap and E.cur.VW == VW and E.cur.layer == layer
+	if not sameMap then
+		E.cur, E.target = {map=map, m=m}, {}
+		E.easing = false
 	end
-	E.easing = E.cur.cx ~= E.target.cx or E.cur.cy ~= E.target.cy or E.cur.px ~= E.target.px
-	E.frame:SetScript("OnUpdate", E.easing and E.step or nil)
-	E.apply(E.cur)
-	return UI.shownOn
+	E.cur.layer, E.cur.VW, E.cur.VH = layer, VW, VH
+	E.target.cx, E.target.cy, E.target.px = cx, cy, px
+	cameraTo(cx, cy, px, not glide)
+	return true
 end
 
 -- the marks at the framing shown: each pin its icon over its own soft shadow (no plate behind it,
@@ -772,7 +797,9 @@ function E.follow()
 	local pmap, px, py = player()
 	if pmap ~= sub.map or not px or (px == E.atX and py == E.atY) then return end
 	E.atX, E.atY = px, py
-	frame(sub.map, boxOf(sub))
+	if frame(sub.map, boxOf(sub)) and E.zoom:Settled() and E.x:Settled() and E.y:Settled() then
+		E.motion:Flush()
+	end
 end
 -- Compare the actual pin stream. Rows and their enclosing lists may be new on every draw.
 local function pin(layers, p, e, atlas, lit, other)
@@ -876,9 +903,8 @@ local function drawMap(sub)
 	Map.placeLayers(sub, E, "map", UI.heat)
 	for i = #E.marks, E.pinCount + 1, -1 do E.marks[i], E.laid = nil, nil end
 	if E.laid ~= E.marks then E.pinRevision = (E.pinRevision or 0) + 1 end
-	Map.layShapes()
-	placeMarks()
-	drawArrow()
+	E.layersChanged = true
+	E.motion:Flush()
 end
 
 -- the preview's lines: what the subject is, where it stands, what is still unknown ("?"); never its
@@ -1241,11 +1267,9 @@ function MP.camera(x, y, wx, wy, px)
 	s.cx, s.cy = E.bound(wx + (0.5 - x / s.VW) * rw, wy + (0.5 - y / s.VH) * rh, px, s.m, s.layer, s.VW, s.VH)
 	s.px = px
 	ent.camera = { x = s.cx, y = s.cy, px = px }
-	E.target, E.easing = s, false
-	E.apply(s)
-	Map.drawFog()
-	placeMarks()
-	drawArrow()
+	E.target.cx, E.target.cy, E.target.px, E.easing = s.cx, s.cy, s.px, false
+	cameraTo(s.cx, s.cy, px, true)
+	E.motion:Flush()
 end
 function MP.world(x, y)
 	local f = UI.shownOn

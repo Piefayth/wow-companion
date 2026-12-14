@@ -753,8 +753,6 @@ def main():
     walk = lua.execute(WALK)
     o = walk(lua.eval("TOOL"))
     # Actual triangle drawer input: hold in place, abort on moving off, never commit twice.
-    lua.execute("WC.Perf = { Wrap = function(_, fn) return fn end }")
-    lua.execute(open(os.path.join(CORE, "Motion.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Agent", "ConvMenu.lua"), encoding="utf-8").read())
     lua.execute("""
         GetCursorPosition = function() return 0, 0 end

@@ -120,7 +120,9 @@ win:Show()
 local winKeysFrame = WC.Kept("Agent/WindowKeys").keys
 local rowsK = WC.Kept("Rows")
 local function tickWindowKeys(dt)
-	if winKeysFrame:IsVisible() then winKeysFrame.scripts.OnUpdate(winKeysFrame, dt or 0.05) end
+	if winKeysFrame:IsVisible() then winKeysFrame.scripts.OnUpdate(winKeysFrame, dt or .05) end
+	local n=math.ceil((dt or .05)/.05)
+	for i=1,n do WC.Motion.Step((dt or .05)/n) end
 end
 local function tickRows(dt) rowsK.keys.scripts.OnUpdate(rowsK.keys, dt or 0.1) end
 local function tabByName(name)
@@ -172,12 +174,13 @@ assert(COMPETING_OWNERS("PAD1") == 1 and COMPETING_OWNERS("PADDLEFT") == 1)
 
 do
 	tickWindowKeys(1)
-	assert(not winKeysFrame:IsShown(), "idle input driver still active")
+	assert(not winKeysFrame:IsShown() and not winKeysFrame.scripts.OnUpdate, "idle input driver still active")
+	local timer=assert(WC.Kept("Agent/WindowKeys").legendTimer)
 	local prompts, reads, calls = WC.Window.KeyPrompts, BIND_READS, 0
 	WC.Window.KeyPrompts = function(w) calls = calls + 1 return prompts(w) end
 	for i = 1, 600 do
 		tickWindowKeys(1/60)
-		WCJobsKeys.scripts.OnUpdate(WCJobsKeys, 1/60)
+		if i%12==0 then timer:fire() end
 	end
 	WC.Window.KeyPrompts = prompts
 	assert(BIND_READS == reads and calls > 1 and calls <= 50, "idle binding reads or prompt churn")
@@ -710,6 +713,13 @@ tickWindowKeys(1.0)
 assert(math.abs(win:GetAlpha() - 1.0) < 0.02 and math.abs(pRoot:GetAlpha() - 1.0) < 0.02,
 	("Panel focused must keep BOTH panes at 1.0: win=%.2f panel=%.2f"):format(win:GetAlpha(), pRoot:GetAlpha()))
 END_FOCUS(pRoot)
+for i=1,12 do
+	tickWindowKeys(1/120)
+	local k=5.83/.12*i/120
+	local want=.55+.45*(1+k)*math.exp(-k)
+	assert(math.abs(win:GetAlpha()-want)<1e-6 and win:GetAlpha()==pRoot:GetAlpha())
+	assert(not winKeysFrame.scripts.OnUpdate and not WC.Kept("Agent/WindowKeys").legendTimer)
+end
 tickWindowKeys(1.0)
 assert(math.abs(win:GetAlpha() - 0.55) < 0.02 and math.abs(pRoot:GetAlpha() - 0.55) < 0.02,
 	("Unfocused Companion must fade BOTH panes to 0.55: win=%.2f panel=%.2f"):format(win:GetAlpha(), pRoot:GetAlpha()))
@@ -909,7 +919,7 @@ win:Hide()
 assert(not _G.WowCompanionCopyFrame:IsShown(), "Transcript KeptHook must still close CopyFrame on window hide")
 local reads = BIND_READS
 FIRE("UPDATE_BINDINGS")
-assert(not wkK.keys:IsVisible() and not WCJobsKeys:IsVisible() and BIND_READS == reads)
+assert(not wkK.keys:IsVisible() and not wkK.legendTimer and not wkK.keys.scripts.OnUpdate and BIND_READS == reads)
 return "ok"
 """
 
@@ -992,7 +1002,7 @@ assert(not menu:IsShown() and STRIP_CMDS[1] == "set agent_cli_main two green")
 for _, width in ipairs({980, 760, 560, 320}) do
 	win:SetWidth(width)
 	meters:Paint(1, 2, 3, nil, nil, nil, nil, nil, settings.agents[1])
-	WCJobsKeys.scripts.OnUpdate(WCJobsKeys, 0.016)
+	TRIGGER(win,"OnSizeChanged",width,win:GetHeight())
 	local foot = win.jobsLegend.foot
 	local edge = width + foot.points[1][4] - foot:GetWidth()
 	assert(meters.points[1][4] + meters:GetWidth() + 4 <= edge, "legend overlap at " .. width)

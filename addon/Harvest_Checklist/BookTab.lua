@@ -376,31 +376,22 @@ function UI.retext(map, x, y)
 	UI.drawShown()
 	UI.drawnX, UI.drawnY = x, y
 end
--- The slide (the design, section 3: going in moves): the body comes in from the right over 0.15 s,
--- 24 units of travel with a fade, on a push; from the left on a pop. A change of filter, which is
--- not depth, does not slide.
-local SLIDE, TRAVEL = 0.15, 24
-UI.slider = UI.slider or CreateFrame("Frame")
-local function slid(k)
-	local ease = 1 - (1 - k) * (1 - k)
-	UI.body:SetAlpha(ease)
-	UI.shift:ClearAllPoints()
-	UI.shift:SetPoint("TOPLEFT", UI.body, "TOPLEFT", UI.slideDir * TRAVEL * (1 - ease), 0)
-	UI.shift:SetPoint("BOTTOMRIGHT", UI.body, "BOTTOMRIGHT", UI.slideDir * TRAVEL * (1 - ease), 0)
+-- Only a change in navigation depth moves the page. The body owns
+-- measurement; the presentation layer translates without changing size.
+local function placePage(shift, x)
+	local pixel = S.Pixel(shift)
+	x = math.floor(x / pixel + .5) * pixel
+	shift:SetPoint("TOPLEFT", UI.body, "TOPLEFT", x, 0)
 end
-local function slideTick(self, dt)
-	UI.slideT = UI.slideT + math.max(dt, 0)
-	local k = math.min(1, UI.slideT / SLIDE)
-	slid(k)
-	if k >= 1 then self:SetScript("OnUpdate", nil) end
-end
-if UI.slider:GetScript("OnUpdate") then UI.slider:SetScript("OnUpdate", slideTick) end
 function UI.slide(dir)
-	UI.slideT, UI.slideDir = 0, dir
-	slid(0)
-	UI.slider:SetScript("OnUpdate", slideTick)
+	if not UI.motion then
+		UI.motion = WC.Motion.Group(UI.body)
+		UI.swap = UI.motion:Swap({place=placePage, duration=.15, travel=24, minAlpha=.65})
+	end
+	UI.motion:Bind(UI.shift, nav:Top())
+	UI.swap:Nudge(UI.shift, dir)
+	UI.motion:Flush()
 end
-C.BookSlide = UI.slider -- the window test steps it
 
 -- Moving through places -------------------------------------------------------------------------
 -- the top entry's memory kept (its scroll), then a push: the place cross names, going in or across
@@ -860,7 +851,7 @@ local function build(p)
 	-- the slide moves this, inside the body
 	UI.shift = CreateFrame("Frame", nil, UI.body)
 	UI.shift:SetPoint("TOPLEFT")
-	UI.shift:SetPoint("BOTTOMRIGHT")
+	UI.shift:SetSize(UI.body:GetWidth(), UI.body:GetHeight())
 	UI.dark = S.Well(UI.shift, "you", S.DEEPER)
 	UI.light = S.Well(UI.shift, "claude")
 	Rows.build(UI.shift)
@@ -992,7 +983,8 @@ function UI.bindPage(p)
 	UI.scroll:SetScript("OnMouseWheel", function(_, delta)
 		Rows.setScroll(UI.vscroll - delta * (S.SIZE.row + 2 * WELL_PAD))
 	end)
-	UI.shift:SetScript("OnSizeChanged", function()
+	UI.body:SetScript("OnSizeChanged", function(_, width, height)
+		UI.shift:SetSize(width, height)
 		UI.lay()
 		UI.listDirty = true
 	end)
