@@ -33,7 +33,6 @@ pub(crate) fn loudness(clip: &[f32]) -> f32 {
 pub(crate) struct Capture {
     pub(crate) recording: bool,
     limit: usize,
-    overflow: bool,
     pub(crate) samples: Vec<f32>,
     // when start() was called, and when the first samples after it arrived: the
     // gap is how long the headset took to switch into hands-free and deliver
@@ -42,8 +41,9 @@ pub(crate) struct Capture {
     // the last time the stream delivered anything, recording or not: a live
     // stream delivers every few milliseconds, so a gap means the link is dead
     pub(crate) last: Instant,
-    // how many raw samples of this recording a streaming engine has taken so far
-    pub(crate) taken: usize,
+    // mono frames and squared-amplitude sum drained by a streaming engine
+    frames: usize,
+    energy: f64,
 }
 
 pub(crate) struct Microphone {
@@ -101,6 +101,29 @@ pub(crate) fn find_input(wanted: Option<&str>) -> io::Result<cpal::Device> {
     Ok(devices.swap_remove(Input::selected(&inputs, wanted)?))
 }
 
+impl Capture {
+    /// Drain complete interleaved frames into mono samples while updating
+    /// running frame count and squared-amplitude energy.
+    pub(crate) fn drain_mono(&mut self, channels: u16) -> Vec<f32> {
+        let channels = channels.max(1) as usize;
+        let whole = self.samples.len() - self.samples.len() % channels;
+        if whole == 0 {
+            return Vec::new();
+        }
+        let mut mono = Vec::with_capacity(whole / channels);
+        let mut energy = 0.0f64;
+        for frame in self.samples[..whole].chunks(channels) {
+            let sample = frame.iter().sum::<f32>() / channels as f32;
+            energy += (sample as f64) * (sample as f64);
+            mono.push(sample);
+        }
+        self.samples.drain(..whole);
+        self.frames += mono.len();
+        self.energy += energy;
+        mono
+    }
+}
+
 impl Microphone {
     // One stream open for the whole session, gated by a flag. Opening a stream takes
     // long enough that doing it per press would clip the first word.
@@ -130,20 +153,28 @@ impl Microphone {
 
         let capture = Arc::new(Mutex::new(Capture {
             recording: false,
-            limit: (rate as usize * channels as usize * 60).min(16 * 1024 * 1024),
-            overflow: false,
+            // Safety cap on un-drained audio (10 min for batch Whisper). Streaming
+            // drains every poll via `take_new()`, so long rambles stay tiny in RAM.
+            limit: (rate as usize * channels as usize * 600).min(64 * 1024 * 1024),
             samples: Vec::new(),
             started: None,
             first: None,
             last: Instant::now(),
-            taken: 0,
+            frames: 0,
+            energy: 0.0,
         }));
         let sink = Arc::clone(&capture);
         let dead = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&dead);
-        // A callback error invalidates the whole clip, including buffered audio.
+        // An underrun/overrun is a hiccup and the stream carries on; anything else
+        // means the device went away (a headset dropping hands-free reports
+        // DeviceNotAvailable) and the stream will never deliver again.
         let fail = move |err: cpal::Error| {
-            if !flag.swap(true, Ordering::AcqRel) { eprintln!("microphone error: {err}"); }
+            if !matches!(err.kind(), cpal::ErrorKind::Xrun | cpal::ErrorKind::DeviceChanged)
+                && !flag.swap(true, Ordering::AcqRel)
+            {
+                eprintln!("microphone error: {err}");
+            }
         };
         let stream = match config.sample_format() {
             cpal::SampleFormat::F32 => device.build_input_stream(
@@ -170,7 +201,7 @@ impl Microphone {
     }
 
     pub(crate) fn broken(&self) -> bool {
-        self.dead.load(Ordering::Acquire) || self.capture.lock().unwrap().overflow
+        self.dead.load(Ordering::Acquire)
     }
 
     /// Whether Windows still lists the device as an input: a headset taken by
@@ -183,8 +214,8 @@ impl Microphone {
     pub(crate) fn start(&self) {
         let mut capture = self.capture.lock().unwrap();
         capture.samples.clear();
-        capture.overflow = false;
-        capture.taken = 0;
+        capture.frames = 0;
+        capture.energy = 0.0;
         capture.recording = true;
         capture.started = Some(Instant::now());
         capture.first = None;
@@ -207,21 +238,26 @@ impl Microphone {
         self.capture.lock().unwrap().recording = false;
     }
 
-    /// For a streaming engine: what this recording captured since the last call,
-    /// mixed to mono, whole frames only, at the device's own rate (`rate`; the
-    /// engine resamples). Called while the button is held and once more after
-    /// `end`, so together the calls hand over every sample exactly once.
+    /// For a streaming engine: drain what this recording captured since the last
+    /// call, mixed to mono, whole frames only, at the device's own rate (`rate`;
+    /// the engine resamples). Draining keeps memory flat regardless of duration.
     pub(crate) fn take_new(&self) -> Vec<f32> {
+        self.capture.lock().unwrap().drain_mono(self.channels)
+    }
+
+    /// End a streaming recording after the final `take_new()`, returning
+    /// `(seconds, rms_level)` without retaining or resampling the full clip.
+    pub(crate) fn finish_streaming(&self) -> (f32, f32) {
         let mut capture = self.capture.lock().unwrap();
-        let channels = self.channels.max(1) as usize;
-        let whole = capture.samples.len() - capture.samples.len() % channels;
-        let start = capture.taken.min(whole);
-        let mono = capture.samples[start..whole]
-            .chunks(channels)
-            .map(|frame| frame.iter().sum::<f32>() / channels as f32)
-            .collect();
-        capture.taken = whole;
-        mono
+        capture.recording = false;
+        capture.samples.clear();
+        let seconds = capture.frames as f32 / self.rate.max(1) as f32;
+        let level = if capture.frames == 0 {
+            0.0
+        } else {
+            (capture.energy / capture.frames as f64).sqrt() as f32
+        };
+        (seconds, level)
     }
 
     pub(crate) fn stop(&self) -> Vec<f32> {
@@ -238,13 +274,12 @@ pub(crate) fn push(capture: &Arc<Mutex<Capture>>, samples: impl Iterator<Item = 
     capture.last = Instant::now();
     if capture.recording {
         let before = capture.samples.len();
-        let room = capture.limit - before;
-        capture.samples.extend(samples.take(room + 1));
-        if capture.samples.len() > capture.limit {
+        let room = capture.limit.saturating_sub(before);
+        capture.samples.extend(samples.take(room));
+        if capture.samples.len() >= capture.limit {
+            // Stop appending at the safety cap, keeping what was already recorded
+            // and leaving the mic stream intact.
             capture.recording = false;
-            capture.overflow = true;
-            capture.samples.clear();
-            return;
         }
         if capture.first.is_none() && capture.samples.len() > before {
             capture.first = Some(Instant::now());
@@ -498,16 +533,32 @@ mod capture_tests {
     use super::*;
 
     #[test]
-    fn overflow_discards_the_whole_recording_and_stops_capture() {
+    fn buffer_cap_keeps_recorded_audio_and_stops_growing() {
         let capture = Arc::new(Mutex::new(Capture {
-            recording: true, limit: 2, overflow: false, samples: vec![],
-            started: Some(Instant::now()), first: None, last: Instant::now(), taken: 0,
+            recording: true, limit: 2, samples: vec![],
+            started: Some(Instant::now()), first: None, last: Instant::now(), frames: 0, energy: 0.0,
         }));
-        push(&capture, [1., 2.].into_iter());
-        assert_eq!(capture.lock().unwrap().samples.len(), 2);
-        push(&capture, [3.].into_iter());
-        push(&capture, [4.].into_iter());
+        push(&capture, [1., 2., 3., 4.].into_iter());
         let clip = capture.lock().unwrap();
-        assert!(clip.overflow && !clip.recording && clip.samples.is_empty());
+        assert!(!clip.recording && clip.samples == vec![1., 2.]);
+    }
+
+    #[test]
+    fn streaming_drain_keeps_buffer_bounded_beyond_limit() {
+        let capture = Arc::new(Mutex::new(Capture {
+            recording: true, limit: 8, samples: vec![],
+            started: Some(Instant::now()), first: None, last: Instant::now(), frames: 0, energy: 0.0,
+        }));
+        // Simulate 10 chunks of 2 stereo frames (40 samples > limit 8), draining after each.
+        let mut drained = Vec::new();
+        for _ in 0..10 {
+            push(&capture, [0.5, 0.5, -0.5, -0.5].into_iter());
+            let mut c = capture.lock().unwrap();
+            assert!(c.recording);
+            drained.extend(c.drain_mono(2));
+        }
+        let c = capture.lock().unwrap();
+        assert!(c.recording && c.samples.is_empty() && c.frames == 20 && drained.len() == 20);
+        assert!(((c.energy / c.frames as f64).sqrt() - 0.5).abs() < 1e-6);
     }
 }

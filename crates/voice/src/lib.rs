@@ -574,7 +574,7 @@ pub fn listen(
                 blocked = true;
                 end_press();
                 failed = engine.as_ref().is_some_and(|e| !e.cancel());
-                let _ = heard(Event::Unheard(picker.slot, "Microphone interrupted or recording limit reached. Release and try again."));
+                let _ = heard(Event::Unheard(picker.slot, "Microphone interrupted. Release and try again."));
             }
             let mic = microphone.take().unwrap();
             if mic.stalled() && !mic.broken() && mic.listed() && healed_at.is_none_or(|at| at.elapsed() > HEAL_EVERY) {
@@ -711,7 +711,15 @@ pub fn listen(
                     let _ = heard(Event::Unheard(slot, "Recording interrupted. Nothing was sent."));
                     continue;
                 }
-                let clip = mic.stop();
+                let (clip, seconds, level) = if engine.streaming {
+                    let (seconds, level) = mic.finish_streaming();
+                    (Vec::new(), seconds, level)
+                } else {
+                    let clip = mic.stop();
+                    let seconds = clip.len() as f32 / WHISPER_RATE as f32;
+                    let level = loudness(&clip);
+                    (clip, seconds, level)
+                };
                 if beeps {
                     // falling fifth on release: rising means live, falling means it has it
                     cue(cue_device.clone(), cue_volume, &CUE_SHUT);
@@ -721,7 +729,6 @@ pub fn listen(
                     // none after a tap, which never got the opening pulse either
                     rumble(&[(0, PULSE_SOFT, PULSE_SOFT), (80, 0, 0)]);
                 }
-                let seconds = clip.len() as f32 / WHISPER_RATE as f32;
                 if mic.broken() || blocked {
                     failed = !engine.cancel();
                     let _ = heard(Event::Unheard(slot, "Recording cancelled. Nothing was sent."));
@@ -739,7 +746,6 @@ pub fn listen(
                     // Every clip goes to the engine; none is judged by volume: a
                     // floor on level would drop a real, quiet sentence without a
                     // word to the player.
-                    let level = loudness(&clip);
                     let job = edge(Edge::Release(slot, press_id, pressed_at));
                     let (done, reply) = std::sync::mpsc::channel();
                     results.push_back(Pending { job, slot, level, seconds, reply,

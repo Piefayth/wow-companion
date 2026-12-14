@@ -78,8 +78,18 @@ impl Engine {
     pub fn cancel(&self) -> bool { !self.streaming || self.send(Feed::Cancel) }
 
     pub fn finish(&self, clip: Vec<f32>, done: Reply) -> bool {
-        (self.streaming || (self.send(Feed::Start(mic::WHISPER_RATE, transcribe::prompt(&vocabulary())))
-            && self.send(Feed::Audio(clip)))) && self.send(Feed::Finish(done))
+        if !self.streaming {
+            if !self.send(Feed::Start(mic::WHISPER_RATE, transcribe::prompt(&vocabulary()))) {
+                return false;
+            }
+            // Chunk below MAX_FRAME (16 MiB) so multi-minute Whisper clips never trip framing.
+            for chunk in clip.chunks(1_000_000) {
+                if !self.send(Feed::Audio(chunk.to_vec())) {
+                    return false;
+                }
+            }
+        }
+        self.send(Feed::Finish(done))
     }
 }
 
