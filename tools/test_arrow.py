@@ -73,7 +73,7 @@ sys.path.insert(0, HERE)
 import luagame  # noqa: E402  (contained)
 import timing  # noqa: E402
 
-from harness_arrow import ARROW, game, shipped_mesh  # noqa: E402,F401
+from harness_arrow import ARROW, game, moving_cold_start, shipped_mesh  # noqa: E402,F401
 
 
 # the walking maps' stand-in: WALK_MODE "none" (no way), "throw" (an error), "straight" (a straight line at run speed),
@@ -396,7 +396,7 @@ def floors():
     lua, _ = shipped_mesh()
     lua.execute("""
         function WC.Kept() return {} end
-        function WC.Module() return {} end
+        function WC.Module() return {On=function() end} end
         local use = WC.Use
         function WC.Use(cap) if cap == "nav" then return PROVIDED end return use(cap) end
         ARROW_FRAME.IsVisible = ARROW_FRAME.IsShown
@@ -2196,102 +2196,13 @@ def tour_contacts():
     """)
 
 
-def moving_cold_start():
-    """Cold start while moving, in combat, or over a tooltip must never deadlock on single-floor ground,
-    while stacked multi-floor spots still require a verified height fix."""
-    lua, _ = shipped_mesh()
-    lua.execute("""
-        local T, p = WC.Travel, Player
-        local sx, sy, sz = -6830.1, 742.5, 42.3
-        local tx, ty, tz = -1197.21, 29.71, 176.95
-        Maps[4100] = { name = "Tal", cont = 1, north0 = tx, west0 = ty }
-        ARROW_FRAME.IsVisible = ARROW_FRAME.IsShown
-        ARROW_FRAME.GetEffectiveAlpha = function(self) return self.alpha end
-        local hold = {}
-        while not T.Load(1, sx, sy, hold) do end
-        while not T.Load(1, tx, ty, hold) do end
-
-        -- 1. Riding continuously across 4-frame Harvest.Height: works in BOTH OnUpdate orders
-        for _, heightBeforeArrow in ipairs({ true, false }) do
-            local pending
-            Harvest = { Height = function(cb)
-                pending = { cb = cb, n = 0 }
-                return true
-            end }
-            p.cont, p.north, p.west, p.facing, p.speed, p.run, p.swim, p.falling, p.taxi, p.time =
-                1, sx, sy, 0, 14, 14, 4.72, false, false, 1000
-            PROVIDED.aim(4100, 0, 0, "Tal", { z = tz })
-            local gotRoute = false
-            for f = 1, 90 do
-                Clock = Clock + 16.667
-                p.north = p.north - 0.12 -- riding at ~7.2 yd/s
-                local function tickHeight()
-                    if pending then
-                        pending.n = pending.n + 1
-                        if pending.n >= 4 then
-                            local cb = pending.cb
-                            pending = nil
-                            cb(sz, 0.05, { c = 1, x = p.north, y = p.west, z = sz, ze = 0.05 })
-                        end
-                    end
-                end
-                if heightBeforeArrow then
-                    tickHeight()
-                    ARROW_FRAME:OnUpdate(1 / 60)
-                else
-                    ARROW_FRAME:OnUpdate(1 / 60)
-                    tickHeight()
-                end
-                RunJobs(3)
-                local _, m, h = WC.Arrow.Display()
-                if m == "route" and h then gotRoute = true break end
-            end
-            assert(gotRoute, "moving cold start deadlocked (heightBeforeArrow=" .. tostring(heightBeforeArrow) .. ")")
-            PROVIDED.release()
-        end
-
-        -- 2. Single-floor ground while height is blocked by combat/tooltip: defers height and plans immediately
-        for _, why in ipairs({ "fight", "tooltip" }) do
-            Harvest = { Height = function() return false, why end }
-            p.cont, p.north, p.west, p.facing, p.speed, p.run, p.swim, p.falling, p.taxi, p.time =
-                1, sx, sy, 0, 14, 14, 4.72, false, false, 1000
-            PROVIDED.aim(4100, 0, 0, "Tal", { z = tz })
-            local gotRoute = false
-            for _ = 1, 90 do
-                Clock = Clock + 16.667
-                ARROW_FRAME:OnUpdate(1 / 60)
-                RunJobs(3)
-                local _, m, h = WC.Arrow.Display()
-                if m == "route" and h then gotRoute = true break end
-            end
-            assert(gotRoute, "single-floor start deadlocked when Harvest.Height returned " .. why)
-            PROVIDED.release()
-        end
-
-        -- 3. Multi-floor stacked spot while height is blocked by combat: MUST NOT route blindly
-        local fx, fy = -2064.300048828125, -369.3000183105469
-        while not T.Load(1, fx, fy, hold) do end
-        Harvest = { Height = function() return false, "fight" end }
-        p.cont, p.north, p.west, p.facing, p.speed, p.run, p.swim, p.falling, p.taxi, p.time =
-            1, fx, fy, 0, 0, 14, 4.72, false, false, 1000
-        PROVIDED.aim(4100, 0, 0, "Tal", { z = tz })
-        for _ = 1, 15 do
-            Clock = Clock + 16.667
-            ARROW_FRAME:OnUpdate(1 / 60)
-            RunJobs(3)
-        end
-        local a, m, h = WC.Arrow.Display()
-        assert(a.why == "floors" and not a.height and m ~= "route" and not h,
-            "stacked multi-floor start routed blindly during combat: " .. tostring(m))
-        PROVIDED.release()
-    """)
-    print("ok   Moving cold-start height (both frame orders), combat/tooltip single-floor fallback, and multi-floor safety")
-
-
 if __name__ == "__main__":
     loader()
     tour_contacts()
-    moving_cold_start()
+    # Cenarion Hold to Tal with the recorded flight chart. Feed C also
+    # runs every frame order and height state with no flight knowledge.
+    moving_cold_start((10, 11, 13, 17, 18, 20, 21, 22, 23, 25, 29, 30, 38, 40, 42, 44,
+                       48, 53, 55, 56, 58, 61, 69, 70, 72, 75, 76, 77, 79, 80, 559, 3203, 3242))
     stationary()
     contention()
     floor_dispatch()

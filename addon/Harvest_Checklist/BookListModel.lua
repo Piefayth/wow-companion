@@ -955,10 +955,10 @@ local function model(ent)
 	end
 	items = items or {}
 	if set == "zone" then items = zoneRows(ent, items) end
-	-- Visible members are useful before every position has been resolved; never blank the well.
+	-- Zone progress belongs to its map. A temporary item would displace a stable row.
 	if (waiting or claimsPending) and #items == 0 then
 		items[1] = { key = "pending", kind = "fact", name = Fmt.PENDING, quiet = true }
-	elseif (waiting or claimsPending) and (set=="nearby" or set=="zone" or B.TASKS[set]) then
+	elseif (waiting or claimsPending) and (set=="nearby" or B.TASKS[set]) then
 		items[#items+1] = { key = "pending", kind = "fact", name = Fmt.PENDING, quiet = true }
 		waiting = false
 	end

@@ -55,7 +55,7 @@ local function draw(target,points)
 			and (named and target==WowCompanionAimDB.target or not (first.surfaces or first.world or first.z or first.p or first.observation)) then
 			local surfaces,visits,centre = nav.spotApproach(first,named)
 			if surfaces==false then return false,visits end
-			if named and not surfaces and not visits then surfaces={} end
+			if named and not (centre or surfaces or visits) then surfaces={} end
 			first.surfaces,first.visits = surfaces,visits
 			if centre then
 				first.x,first.y = centre.x,centre.y

@@ -702,7 +702,9 @@ def fixed_contacts():
         with open(os.path.join(root, pack.addon(c), "Map.lua"), encoding="ascii") as f:
             lua.execute(f.readline())
         index = places.contacts(lua, c)
-        assert all(pid[0] in "ntl" and v[3] for pid, v in index.items())
+        assert all(pid[0] in "ntlp" and v[3] for pid, v in index.items())
+        reach = pack.read_blob(lua.globals().WC.Travel.Maps[c].reach)
+        assert {i for i, level in enumerate(reach) if level == mesh.WALK} == {v[3][0] for v in index.values()}
         if c == 0:
             assert index["n84"][3] == [348]
         total += len(index)

@@ -457,7 +457,7 @@ local function sayYards(yards, doing)
 	yardsShown, doingShown = whole, doing
 end
 
-local DOING = { flight = "fly to %s", ride = "board", lift = "take lift to %s", passage = "through passage", enter = "enter", bearing = "to mapped edge", jump = "Cast %s" }
+local DOING = { flight = "fly to %s", ride = "board", lift = "take lift to %s", portal = "take portal to %s", passage = "through passage", leap = "jump across the gap", enter = "enter", bearing = "to mapped edge", jump = "Cast %s" }
 
 -- Landings are observed after a successful cast and a world transition.
 -- An inn or spell name cannot establish either coordinates or floor.
@@ -593,9 +593,9 @@ local function laterLegs(way, pace)
 				if not joinAfter then pts[#pts + 1] = { x = D.nodes[hop].x, y = D.nodes[hop].y } end
 			end
 			lines[#lines + 1] = { c = prev.c, kind = "flight", later = true, pts = pts }
-		elseif l.kind == "ride" or l.kind == "lift" then
+		elseif l.kind == "ride" or l.kind == "lift" or l.kind == "portal" then
 			marks[#marks + 1] = { c = prev.c, x = prev.x, y = prev.y }
-			if l.to.c == prev.c then
+			if l.kind ~= "portal" and l.to.c == prev.c then
 				lines[#lines + 1] = { c = prev.c, kind = "ride", later = true, pts = { { x = prev.x, y = prev.y }, { x = l.to.x, y = l.to.y } } }
 			end
 		end
@@ -741,7 +741,7 @@ local function wayOf(legs, cont, now, pace)
 		if l.kind == "passage" then
 			l.yards = distance(l.to.x,l.to.y,legs[i-1].to)
 			if not way.text then
-				way.passage, way.text = l, DOING.passage
+				way.passage, way.text = l, DOING[WC.Travel.Data.passages[l.to.passage].motion or "passage"]
 				way.path[#way.path+1] = l.to
 			end
 		elseif l.kind == "walk" then
@@ -765,7 +765,7 @@ local function wayOf(legs, cont, now, pace)
 			elseif l.kind == "ride" and l.to.name then
 				way.text = "wait; board " .. WC.Travel.Data.transports[l.transport].vessel .. " to " .. l.to.name
 				way.crossing = "If aboard, leave when docked at " .. l.to.name
-			elseif l.kind == "lift" and l.lift and WC.Travel.Data.liftLinks and WC.Travel.Data.liftLinks[l.lift] and WC.Travel.Data.liftLinks[l.lift].tram then
+			elseif l.kind == "lift" and l.transfer and WC.Travel.Data.transfers and WC.Travel.Data.transfers[l.transfer] and WC.Travel.Data.transfers[l.transfer].tram then
 				way.text = "take Deeprun Tram to " .. (l.name or "")
 			end
 		end
@@ -801,6 +801,7 @@ local function wayOf(legs, cont, now, pace)
 		end
 	end
 	local last = legs[#legs]
+	if not way.text and last.to and (last.to.floors or last.to.visits) then way.text = "floor unverified" end
 	if not way.text and (legs.surface and legs.surface.window or last.to and last.to.visit) then way.text = "recorded approach" end
 	if last.kind == "bearing" then
 		way.gap = distance(last.to.x, last.to.y, legs[#legs-1].to)

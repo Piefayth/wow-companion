@@ -37,7 +37,7 @@ def runtime(journal):
     with (data / "UiMapXMapArt.csv").open(encoding="utf-8-sig") as f:
         art = {int(r["UiMapID"]): int(r["UiMapArtID"]) for r in csv.DictReader(f) if not int(r["PhaseID"])}
     for ui, m in frames(data).items():
-        if m.instance in (0, 1):
+        if m.instance in (0, 1, 2991):
             g.maps[ui] = lua.table_from([m.instance, art.get(ui), *m[1:]])
     if journal:
         import harvest
@@ -91,17 +91,21 @@ function endpoint(start,p)
     local reason
     for _,s in ipairs(p.surfaces or {p}) do
         local pin={c=s.c,x=s.x,y=s.y,z=s.z,ze=s.ze,window=s.window,
-            visits=s.visits,key="goal",interaction=p.surfaces~=nil}
+            locationKind=p.point and p.point.locationKind,visits=s.visits,key="goal",interaction=p.surfaces~=nil}
         local places={start,pin}
-        for kind,links in pairs({lift=T.Data.liftLinks,passage=T.Data.passages}) do
-            for id,link in pairs(links) do
-                for j,v in ipairs(link.stops) do
-                    if v.c==s.c then
-                        places[#places+1]={c=v.c,x=v.x,y=v.y,z=v.z,[kind]=id,key=kind..id.."/"..j}
-                    end
+        local function add(kind,prefix,id,stops)
+            for j,v in ipairs(stops) do
+                if v.c==s.c then
+                    local key=prefix..id.."."..j
+                    places[#places+1]={c=v.c,x=v.x,y=v.y,z=v.z,[kind]=id,key=key,id=key}
                 end
             end
         end
+        for id,tr in pairs(T.Data.transports) do
+            if tr.docks and tr.side then add("transport","t",id,tr.docks) end
+        end
+        for id,tr in pairs(T.Data.transfers) do add("transfer","l",id,tr.stops) end
+        for id,tr in ipairs(T.Data.passages) do add("passage","p",id,tr.stops) end
         local step=T.Approach(places,function() end,{})
         local done,q
         repeat done,q,reason=step(function() return true end) until done
@@ -110,8 +114,8 @@ function endpoint(start,p)
     return reason or "boundary"
 end
 function cities()
-    local starts={[1456]=T.Data.liftLinks[4171].stops[1],[1454]=T.Data.nodes[23],
-        [1458]=T.Data.liftLinks[20649].stops[2]}
+    local starts={[1456]=T.Data.transfers[4171].stops[1],[1454]=T.Data.nodes[23],
+        [1458]=T.Data.transfers[20649].stops[2]}
     local rows={}
     for id in pairs(CompendiumEGLink.npc) do
         local q=C.Claims.Npc(id)
@@ -162,7 +166,7 @@ def main():
         for id, ui, x, y, role, name in guides:
             assert ui == 1456
             pin = g.goal(id, ui, x, y, role)
-            print(id, name, role, "3D" if pin.surfaces else "map", g.run(g.WC.Travel.Data.liftLinks[4171].stops[1], pin))
+            print(id, name, role, "3D" if pin.surfaces else "map", g.run(g.WC.Travel.Data.transfers[4171].stops[1], pin))
     else:
         rows = sorted(tuple(r[i] for i in range(1, 5)) for r in g.flights().values())
         for r in rows:

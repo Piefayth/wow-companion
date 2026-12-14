@@ -859,39 +859,57 @@ local function contactsAt(A, px, pz, out, z, ze, only, measured, elevation)
 	end
 	return m, level
 end
--- Match the exact surveyed endpoint. The control must resolve uniquely
--- in the same convex polygon. Never adjust another floor or nearby XY.
+-- A surveyed segment identifies one polygon by its control point.
+-- On stacked geometry the control height must select it uniquely.
 local surveys = {}
-for _, survey in ipairs(T.Data and T.Data.surveys or {}) do
-	local b = survey.stops[2]
-	if b then surveys[b.x] = survey.stops end
+for _,survey in ipairs(T.Data and T.Data.surveys or {}) do
+	for _,p in ipairs(survey.stops) do surveys[p.x] = survey.stops end
 end
 local function holding(A, x, y, out, z, ze, only)
 	local px,pz = (y-A.y0)/CS, (x-A.x0)/CS
 	local survey = z and surveys[x]
-	if survey and survey[2].c == A.inst and survey[2].y == y then
-		local a, control = survey[1], {}
-		if contactsAt(A,(a.y-A.y0)/CS,(a.x-A.x0)/CS,control,a.z) == 1 then
-			return contactsAt(A,px,pz,out,z,ze,only,control[1],survey[2].z/CH)
+	if survey then
+		for _,p in ipairs(survey) do
+			if p.c==A.inst and p.x==x and p.y==y then
+				local a,control = survey[1],{}
+				local u,v = (a.y-A.y0)/CS,(a.x-A.x0)/CS
+				local n = contactsAt(A,u,v,control)
+				if n>1 then n=contactsAt(A,u,v,control,a.z) end
+				if n==1 then return contactsAt(A,px,pz,out,z,ze,only,control[1],p.z/CH) end
+			end
 		end
 	end
 	return contactsAt(A,px,pz,out,z,ze,only)
 end
 -- the nearest point of polygon p of A's edges to (px, pz), its distance (cells) and its height there (voxels)
-local function nearestOn(A, p, px, pz)
+local function nearestOn(A, p, px, pz, z, ze)
 	local e, n, pv, vx, vz, vh = (p - 1) * NVP, A.pn[p], A.pv, A.vx, A.vz, A.vh
 	local best, bx, bz, bh
 	for j = 1, n do
 		local a, c = pv[e + j], pv[e + j % n + 1]
 		local ex, ez = vx[c] - vx[a], vz[c] - vz[a]
-		local L = ex * ex + ez * ez
-		local t = L == 0 and 0 or max(0, min(1, ((px - vx[a]) * ex + (pz - vz[a]) * ez) / L))
-		local qx, qz = vx[a] + t * ex, vz[a] + t * ez
-		local dx, dz = qx - px, qz - pz
-		local dd = dx * dx + dz * dz
-		if not best or dd < best then best, bx, bz, bh = dd, qx, qz, vh[a] + t * (vh[c] - vh[a]) end
+		-- Project onto the part of each edge inside the contact band.
+		-- Its unconstrained nearest point can be above a ramp landing.
+		local lo,hi,dh = 0,1,vh[c]-vh[a]
+		if z then
+			if dh==0 then
+				if not compatible(vh[a],z,ze) then hi=-1 end
+			else
+				local mid = (z/CH-vh[a])/dh
+				local half = (CLIMB+(ze or 0)/CH)/abs(dh)
+				lo,hi = max(0,mid-half),min(1,mid+half)
+			end
+		end
+		if lo<=hi then
+			local L = ex * ex + ez * ez
+			local t = L == 0 and lo or max(lo, min(hi, ((px - vx[a]) * ex + (pz - vz[a]) * ez) / L))
+			local qx, qz = vx[a] + t * ex, vz[a] + t * ez
+			local dx, dz = qx - px, qz - pz
+			local dd = dx * dx + dz * dz
+			if not best or dd < best then best, bx, bz, bh = dd, qx, qz, vh[a] + t * dh end
+		end
 	end
-	return bx, bz, sqrt(best), bh
+	if best then return bx, bz, sqrt(best), bh end
 end
 -- the point px, pz (cells) of an ADT in the cells of the one dx, dz over from it (dx along vx), where it is within OFF
 -- yards of that one: the ADTs a place off the mesh is looked for in (standing, T.Load)
@@ -900,7 +918,7 @@ local function within(px, pz, dx, dz)
 	local qx, qz = px - dx * CELLS, pz - dz * CELLS
 	if qx >= -r and qx <= CELLS + r and qz >= -r and qz <= CELLS + r then return qx, qz end
 end
-local function transit(p) return p.node or p.transport or p.lift end
+local function transit(p) return p.node or p.transport or p.transfer or p.passage end
 
 local function failedTile(A) return A == "fail" and "unreadable" or A == false and "nowhere" or "unread" end
 
@@ -913,6 +931,14 @@ local function standing(get, point, out, allowEdge, candBuf, wasComp)
 		if not (a and p and point.dataset and point.dataset == T.Dataset(point.c)) then return nil, "stale surface" end
 		local A = get(a)
 		if not A or A == "fail" then return nil, failedTile(A) end
+		if point.floors then
+			for i,q in ipairs(point.floors) do
+				if not A.pn[q] or not holds(A,q,(y-A.y0)/CS,(x-A.x0)/CS) then return nil,"invalid surface" end
+				local j=(i-1)*4
+				out[j+1],out[j+2],out[j+3],out[j+4]=q,a,x,y
+			end
+			return #point.floors
+		end
 		if not A.pn[p] then return nil, "invalid surface" end
 		if point.contacts then
 			local candidates = candBuf or {}
@@ -982,8 +1008,8 @@ local function standing(get, point, out, allowEdge, candBuf, wasComp)
 						if zv < z0 then z0 = zv elseif zv > z1 then z1 = zv end
 					end
 					if x1 >= qx0 and x0 <= qx1 and z1 >= qz0 and z0 <= qz1 then
-						local sx, sz, dd, h = nearestOn(B, q, qx, qz)
-						if dd <= r and compatible(h, z, ze) and (not rejectedGround or abs(h - rejectedGround) * CH > 6.5) then
+						local sx, sz, dd, h = nearestOn(B, q, qx, qz, z, ze)
+						if dd and dd <= r and (not rejectedGround or abs(h - rejectedGround) * CH > 6.5) then
 							if wasComp and pc[q] == wasComp then
 								if not bdS or dd < bdS then
 									bqS, bkS, bxS, byS, bdS = q, B.key, B.x0 + sz * CS, B.y0 + sx * CS, dd
@@ -1138,13 +1164,11 @@ function T.Locate(c, x, y, z, was, ze)
 			z, synthZ = h * CH, true
 		end
 	elseif not z and was and was.off and was.c == c and was.dataset == dataset then
-		-- Keep vertical floor lock while brushing a bridge/ramp parapet across consecutive frames
-		local A = adt(c, d, was.a, nil, true)
-		if A and A ~= "fail" then
+		local A = adt(c,d,was.a,nil,true)
+		if A and A~="fail" then
 			wasComp = A.pc[was.p]
-			local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
-			local _, _, _, h = nearestOn(A, was.p, px, pz)
-			z, synthZ = h * CH, true
+			local _,_,_,h = nearestOn(A,was.p,(was.y-A.y0)/CS,(was.x-A.x0)/CS)
+			z, synthZ = h*CH,true
 		end
 	end
 	locC, locD = c, d
@@ -2816,7 +2840,7 @@ function T.InPassage(at, x, y, link, z, ze, crossing)
 	local d,t = segDist2(x,y,a.x,a.y,b.x,b.y)
 	if d > link.halfWidth^2 then return false end
 	local function floorAt(t)
-		if not link.riseFrom then return a.z end
+		if not link.riseFrom then return a.z + (b.z-a.z)*t end
 		local length = sqrt((b.x-a.x)^2+(b.y-a.y)^2)
 		return a.z+(b.z-a.z)*max(0,t*length-link.riseFrom)/(length-link.riseFrom)
 	end
@@ -3018,44 +3042,28 @@ end
 -- its drops worked out
 T.Mesh = { adt = adt, neighbours = neighbours, dropsOf = dropsOf }
 
--- A bare XY can intersect geometry no walk can reach (e.g. a detached roof).
--- Keep everything reachable from ANY baked travel seed, plus the actual start
--- and every possible landing on this map, including jumps and one-way drops.
--- Never rank floors by distance, height or cost. This is not an NPC observation.
-local function pinContact(J, places, src, surface, d, A, cand, pin)
-	local contact, level
-	local function include(p)
-		local _, h = holds(A, p, (pin.y - A.y0) / CS, (pin.x - A.x0) / CS)
-		if contact then return level == h and A.pc[contact] == A.pc[p] end
-		contact, level = p, h
-		return true
-	end
-	-- Two already accessible levels settle the question without loading any landings.
-	for _, p in ipairs(cand) do
-		if byte(d.fixed, A.pc[p] + 1) > 0 and not include(p) then return end
-	end
+-- Prefer contacts accessible without dropping. A start or jump can also
+-- put the player on a component outside the fixed travel network.
+local function pinContact(places, src, surface, d, A, cand, pin)
 	local extra = {}
-	local function seed(c)
-		if byte(d.fixed, c + 1) == 0 then extra[c] = true end
-	end
-	if places[1].c == pin.c then for c in pairs(src) do seed(c) end end
+	if places[1].c == pin.c then for c in pairs(src) do extra[c] = true end end
 	for i = 3, #places do
-		if places[i].c == pin.c then
-			local set, _, why, tile, possible = surface(places[i])
-			if why == "floors" then
-				for _, p in ipairs(possible) do seed(tile.pc[p]) end
-			elseif why then return
-			else for c in pairs(set) do seed(c) end end
-			J.pace()
+		local place = places[i]
+		if place.jump and place.c == pin.c then
+			local set = surface(place)
+			for c in pairs(set) do extra[c] = true end
 		end
 	end
-	local r = reaching(extra, NONE)
-	r.beyond = true
-	while not reachSome(d, r, NONE, J.more) do coroutine.yield() end
-	for _, p in ipairs(cand) do
-		if r.got[A.pc[p]] and not include(p) then return end
+	local floors, level, stacked = {}
+	for _,p in ipairs(cand) do
+		local c = A.pc[p]
+		if extra[c] or byte(d.fixed, c + 1) == 2 then
+			local _, h = holds(A, p, (pin.y - A.y0) / CS, (pin.x - A.x0) / CS)
+			if floors[1] and (level ~= h or A.pc[floors[1]] ~= c) then stacked = true end
+			floors[#floors+1],level = p,h
+		end
 	end
-	return contact
+	return floors,stacked
 end
 
 -- Resolve the exact endpoint before pricing walks. Only an unconstrained pin
@@ -3079,7 +3087,7 @@ local function localFloor(J, get, pin, at, tile, candidates, straight)
 	if not inside(w.entryX,w.entryY,w.entryX,w.entryY) then return false end
 	-- Local polygon adjacency alone cannot exclude a floor reached via
 	-- a lift or a surveyed connection across a break in the mesh.
-	for _, links in ipairs({T.Data.liftLinks or {}, T.Data.passages or {}}) do
+	for _, links in ipairs({T.Data.transfers or {}, T.Data.passages or {}}) do
 		for _, link in pairs(links) do
 			for _, stop in ipairs(link.stops) do
 				if stop.c == pin.c and inside(stop.x,stop.y,stop.x,stop.y) then return false end
@@ -3210,19 +3218,29 @@ function T.Approach(places, flights, memo, policy)
 				target, d, issue = surface(pin)
 			end
 		end
+		-- A map location can guide to any viable floor. A world contact
+		-- or an interaction must identify a surface without route costs.
+		local mapPin = (pin.visits or pin.locationKind) and not (pin.z or pin.a or pin.interaction or pin.window)
 		local function resolve(point)
-			if issue ~= "floors" or point.z or point.interaction then return point end
-			local p = pinContact(J, places, src, surface, d, tile, candidates, point)
-			if not p then return point end
-			target[tile.pc[p]], issue = true, nil
-			return {c=point.c,x=point.x,y=point.y,visit=point.visit,radius=point.radius,
-				a=tile.key,p=p,dataset=T.Dataset(point.c),key=point.key .. "/" .. tile.key .. "/" .. p}
+			if issue ~= "floors" or point.z or point.interaction or point.a then return point end
+			local floors,stacked = pinContact(places, src, surface, d, tile, candidates, point)
+			if not floors[1] then
+				if mapPin then issue="nowhere" end
+				return point
+			end
+			if stacked and not mapPin then return point end
+			for _,p in ipairs(floors) do target[tile.pc[p]]=true end
+			issue=nil
+			return {c=point.c,x=point.x,y=point.y,visit=point.visit,visits=point.visits,radius=point.radius,
+				a=tile.key,p=floors[1],floors=stacked and floors,dataset=T.Dataset(point.c),
+				key=point.key .. "/" .. tile.key .. "/" .. table.concat(floors,",")}
 		end
 		pin = resolve(pin)
-		-- Keep every qualified report until reachability identifies a witness.
+		-- A single-floor visit is better evidence than an ambiguous
+		-- centre. If all reports are stacked, price the centre's floors.
 		local visits
-		if (issue == "floors" or issue == "nowhere") and pin.visits and not (pin.z or pin.interaction or pin.a) then
-			local original,prior,found=issue,target,{}
+		if mapPin and (issue == "nowhere" or pin.floors) and pin.visits then
+			local found,prior,original={},target,issue
 			for _, v in ipairs(pin.visits) do
 				if v.c == pin.c and (v.x-pin.x)^2+(v.y-pin.y)^2 <= v.span^2 then
 					local q = {c=v.c,x=v.x,y=v.y,visit=true,
@@ -3230,7 +3248,7 @@ function T.Approach(places, flights, memo, policy)
 					target, d, issue, tile, candidates = surface(q)
 					q = resolve(q)
 					if issue=="unreadable" then return nil,"destination walking map unreadable" end
-					if not issue then
+					if not issue and not (pin.floors and q.floors) then
 						for comp in pairs(target) do
 							if not found[comp] or q.key<found[comp].key then found[comp]=q end
 						end
@@ -3254,6 +3272,15 @@ function T.Approach(places, flights, memo, policy)
 				if set[comp] and (not best or q.key<best.key) then best=q end
 			end
 			return best
+		end
+		-- Exact portal components are also the level itinerary's walk edges.
+		if policy=="level" then
+			local sets = {src,target}
+			for i=3,#places do
+				local p = places[i]
+				sets[i] = packedComps(T.Maps[p.c],p)
+			end
+			places.components = sets
 		end
 		local direct=start.c==pin.c and arrival(src)
 		if direct then return direct end
@@ -3354,7 +3381,7 @@ function T.Approach(places, flights, memo, policy)
 					for j = 3, #places do
 						local q = places[j]
 						if i ~= j and not at[j] and (fl and q.node and fl[q.node] and fl[q.node].seconds
-							or p.transport and p.transport == q.transport or p.lift and p.lift == q.lift
+							or p.transport and p.transport == q.transport or p.transfer and p.transfer == q.transfer
 							or p.passage and p.passage == q.passage) then
 							at[j] = true
 						end
@@ -3363,7 +3390,7 @@ function T.Approach(places, flights, memo, policy)
 				end
 			end
 			for inst, walk in pairs(reaches) do
-				if policy~="level" and walk.queue[walk.head] then
+				if not mapPin and policy~="level" and walk.queue[walk.head] then
 					while not reachSome(maps[inst], walk, {}, J.more) do coroutine.yield() end
 					return true
 				end
@@ -3403,8 +3430,10 @@ function T.Approach(places, flights, memo, policy)
 			J.pace()
 		until not step()
 		local r = reaches[pin.c]
-		if policy=="level" then return nil,"requires descent" end
-		if visits or pin.interaction or pin.a or pin.z then return nil, "no route to destination surface" end
+		-- The closest edge for a map pin belongs to the same drop-free
+		-- closure as its candidate floors. Never descend to a buried edge.
+		if policy=="level" and not (mapPin and r) then return nil,"requires descent" end
+		if not mapPin and (pin.interaction or pin.a or pin.z) then return nil, "no route to destination surface" end
 		if not r then return end
 		local points,why = nearest(r.got)
 		if not points then return nil,why end

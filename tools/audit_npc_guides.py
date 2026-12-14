@@ -7,7 +7,7 @@ Raw report maps, not the UI's zone remapping. Inventory every NPC, explicitly
 separate areas and unplaced subjects. Exercise observed stationary centres
 through the panel and book for the first spot, Guide for siblings, then
 Aim login and the planner's approach check. Fixed
-continent starts with city overrides, lifts and passages, not an itinerary,
+continent starts with city overrides, docks, transfers and passages, not an itinerary,
 a measure of NPC presence, a faction check or proof of physical arrival.
 Compare like sources. Lost reachable spots, lost 3D evidence and new failures
 require review. A changed centre counts as a changed spot, not a near match.
@@ -98,8 +98,13 @@ end
 WC.Pages.Parse=function(key)
     return {domain='compendium',kind='thing',sub='npc',arg=key:match('^npc:(%d+)$')}
 end
-local starts={[1456]=T.Data.liftLinks[4171].stops[1],[1454]=T.Data.nodes[23],
-              [1458]=T.Data.liftLinks[20649].stops[2]}
+local starts={[1456]=T.Data.transfers[4171].stops[1],[1454]=T.Data.nodes[23],
+              [1458]=T.Data.transfers[20649].stops[2]}
+for _,tr in pairs(T.Data.transports) do
+    for _,dock in ipairs(tr.docks or {}) do
+        if dock.c==2991 then starts[2521]=dock end
+    end
+end
 local function check(e,map,s,role)
     local id=e.npc
     local key="npc:"..id
@@ -180,9 +185,9 @@ local function check(e,map,s,role)
         end
     end
     local c,_,top,left,w,h=unpack(maps[map])
-    local p={c=c,x=top-y*h/100,y=left-x*w/100,surfaces=drawn.surfaces,visits=drawn.visits}
+    local p={c=c,x=top-y*h/100,y=left-x*w/100,point=drawn,surfaces=drawn.surfaces,visits=drawn.visits}
     local start=starts[map] or T.Data.nodes[c==1 and 23 or 11]
-    return (transportOnly and "passed" or endpoint(start,p)),p.surfaces and "3D" or p.visits and "visits" or "XY"
+    return endpoint(start,p),p.surfaces and "3D" or p.visits and "visits" or "XY"
 end
 function census()
     local index={}
@@ -270,7 +275,7 @@ end
 """
 
 
-def audit(lua, transport_only=False):
+def audit(lua):
     addon = Path(plan_replay.ADDON)
 
     def load(name):
@@ -289,7 +294,6 @@ def audit(lua, transport_only=False):
     load("WowCompanion_Agent/PanelBuild")
     lua.execute(CHECK)
     g = lua.globals()
-    g.transportOnly = transport_only
     cases = sorted((r[2], r[1], r[3]) for r in g.census().values())
     print(len({r[1] for r in cases}), "NPCs,", len(cases), "inventory rows", flush=True)
     rows = []

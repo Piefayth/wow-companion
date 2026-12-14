@@ -90,6 +90,17 @@ def test_silithus_corridor_continuity_and_zero_snap():
             assert(cx, string.format("Silithus Steer lost corridor at (%.1f, %.1f) poly=%d", pt[1], pt[2], at.p))
         end
 
+        -- Cenarion Hold inn floor, above the lower sheet on polygon 265.
+        local inn=T.Walk({c=1,x=-6863.2,y=725,z=45.66211},{c=1,x=-6858.8,y=755.1},{run=14,swim=4.72})
+        while not inn.Step(function() return true end) do end
+        assert(inn.seconds)
+        local contact
+        for i=0,20 do
+            local x,y=-6864.4+i*.2,717.9+i*.2
+            contact=assert(T.Locate(1,x,y,i==0 and 45.66211 or nil,contact))
+            assert(contact.p~=265 and contact.p~=459 and T.Steer(inn,contact,x,y), "lost inn corridor")
+        end
+
         -- Point-blank corner pass must NOT snap > 35 deg in a single frame
         local p = Player
         Maps[4001] = { name = "Snap", cont = 1, north0 = -7586.5, west0 = 1269.3 }
@@ -167,7 +178,7 @@ def test_drop_telemetry_ring_buffer():
 
 def test_m3_n84_parity_and_orgrimmar_hull():
     """Milestone 3 regressions:
-    1) Every packed place in Walk0/Walk1 Map.lua matches runtime T.Locate (0 mismatches, including n84).
+    1) Every packed place in all three packs Map.lua matches runtime T.Locate (0 mismatches, including n84).
     2) Non-planar Orgrimmar Valley of Strength WMO/over-cave polygon (p=1833) resolves real ground heights
        while still rejecting wrong heights and preserving strict bare-terrain rejection.
     3) Menethil South Pier passage + newly wired transports (292, 293, 295, 301) resolve and plan cleanly.
@@ -176,16 +187,19 @@ def test_m3_n84_parity_and_orgrimmar_hull():
     lua.execute("""
         local T = WC.Travel
         local D = T.Data
-        -- 1. n84 Plaguewood Tower parity + full Map 0 / Map 1 places parity
-        for _, c in ipairs({0, 1}) do
+        local excluded={[0]="n36",[1]="n2930",[2991]="n3361"}
+        for _, c in ipairs({0, 1, 2991}) do
             while T.WalkMaps(c) == true do end
             local m = assert(T.Maps[c])
             local hold = {}
+            assert(not m.places[excluded[c]])
+            if c==0 then assert(m.fixed:byte(24207+1)~=2) end
             for pid, entry in pairs(m.places) do
+                assert(m.fixed:byte(entry[4]+1)==2,pid.." cannot be walked")
                 local x, y, z = entry[1], entry[2], entry[3] or nil
                 while not T.Load(c, x, y, hold) do end
                 local at, why = T.Locate(c, x, y, z)
-                assert(at, ("place %s on c=%d failed Locate: %s"):format(pid, c, tostring(why)))
+                assert(at and not at.off, ("place %s on c=%d failed Locate: %s"):format(pid, c, tostring(why)))
                 local comp = hold[c * 4096 + at.a].pc[at.p]
                 assert(entry[4] == comp, ("place %s parity mismatch: packed=%s runtime=%s"):format(pid, tostring(entry[4]), tostring(comp)))
             end
@@ -276,7 +290,7 @@ def test_m4_plan_determinism_and_bound_reuse():
         local function sig(legs)
             local out = {}
             for i, l in ipairs(legs) do
-                out[i] = table.concat({l.kind, tostring(l.node or l.transport or l.lift or ""),
+                out[i] = table.concat({l.kind, tostring(l.node or l.transport or l.transfer or ""),
                     l.at and ("%.2f"):format(l.at) or "-"}, ":")
             end
             return table.concat(out, "|")
@@ -420,7 +434,7 @@ def test_m6_transports_nstop_zephras_and_tram():
         end
         local function hasLift(legs, lid)
             for _, l in ipairs(legs or {}) do
-                if l.kind == "lift" and l.lift == lid then return true end
+                if l.kind == "lift" and l.transfer == lid then return true end
             end
             return false
         end
@@ -526,11 +540,12 @@ def test_m7_gnomeregan_lift_entrances_and_manifest():
         end
         local function hasLift(legs, lid)
             for _, l in ipairs(legs or {}) do
-                if l.kind == "lift" and l.lift == lid then return true end
+                if l.kind == "lift" and l.transfer == lid then return true end
             end
             return false
         end
 
+        local hold={}
         -- 1. Ironforge -> Gnomeregan underground (ent 90, comp 31789) rides elevator 80023
         local ifn = D.nodes[6]
         local legs_g, why_g = solve({c=ifn.c,x=ifn.x,y=ifn.y,z=ifn.z}, {c=90, x=0, y=0}, "Alliance")
@@ -540,7 +555,14 @@ def test_m7_gnomeregan_lift_entrances_and_manifest():
         local legs_gb, why_gb = solve({c=gbot.c,x=gbot.x,y=gbot.y,z=gbot.z}, {c=ifn.c,x=ifn.x,y=ifn.y,z=ifn.z}, "Alliance")
         assert(legs_gb and hasLift(legs_gb, 80023), "Gnomeregan -> IF did not use elevator 80023: " .. tostring(why_gb))
 
-        -- 2. All newly Z-enriched multi-floor dungeon entrances solve cleanly
+        for _,mid in ipairs({43,129,229,349}) do
+            local e=assert(D.entrances[mid])
+            while not T.Load(e.c,e.x,e.y,hold) do end
+            local at=assert(T.Locate(e.c,e.x,e.y,assert(e.z)))
+            assert(not at.off and at.a and at.p)
+        end
+
+        -- Cross-zone entrance routes
         local cases = {
             { 34, 2, "Alliance" },   -- Stormwind Stockade
             { 189, 11, "Horde" },    -- Scarlet Monastery
@@ -671,7 +693,7 @@ def test_m9_stability_transports_lifts_ghost_and_reload():
 
         -- 4. Multi-modal transit lifecycles: plan -> carried/loading -> disembark -> immediate re-plan & steer
         local function dockPt(tr, k) local d = D.transports[tr].docks[k]; return {c=d.c, x=d.x, y=d.y, z=d.z} end
-        local function liftPt(id, k) local s = D.liftLinks[id].stops[k]; return {c=s.c, x=s.x, y=s.y, z=s.z} end
+        local function liftPt(id, k) local s = D.transfers[id].stops[k]; return {c=s.c, x=s.x, y=s.y, z=s.z} end
         local transits = {
             -- { name, side, fromPt, landPt, goalPt, expectKind }
             { "boat_t292", "Alliance",
@@ -740,7 +762,7 @@ def test_m9_stability_transports_lifts_ghost_and_reload():
 
 
 def test_m10_exact_region_field_rfd_nstop_and_determinism():
-    """Milestone 10: RFD entranceZ=48, VESSEL_SPEED=30 N-stop t11167/t11391, Moonglade n63, and exact sliced/unsliced determinism."""
+    """Milestone 10: RFD threshold, VESSEL_SPEED=30 N-stop t11167/t11391, Moonglade n63, and exact sliced/unsliced determinism."""
     lua, _ = harness_arrow.shipped_mesh()
     import luagame
     lua.globals().PY_CPU_MS = luagame.cpu_ms
@@ -749,9 +771,9 @@ def test_m10_exact_region_field_rfd_nstop_and_determinism():
         local D = T.Data
         local hold = {}
 
-        -- 1. Razorfen Downs (ENT 129) has verified floor height z=48.0 and exact T.Locate parity
+        -- 1. Razorfen Downs WMO 109496, portal 1. The corpse point at 48 is below the entrance.
         local rfd = D.entrances[129]
-        assert(rfd and rfd.z == 48.0, "M10 RFD entranceZ missing")
+        assert(rfd and rfd.x==-4661.58434 and rfd.y==-2530.36567 and rfd.z==81.97356, "RFD threshold")
         while not T.Load(rfd.c, rfd.x, rfd.y, hold) do end
         local atRfd, whyRfd = T.Locate(rfd.c, rfd.x, rfd.y, rfd.z)
         assert(atRfd and not atRfd.off, "M10 RFD exact locate failed: " .. tostring(whyRfd))
@@ -803,7 +825,7 @@ def test_m10_exact_region_field_rfd_nstop_and_determinism():
             assert(ws1 <= 8.0, string.format("M10 %s worst slice %.2fms > 8ms", label, ws1))
         end
     """)
-    print("ok   M10: RFD entranceZ=48, t11167/t11391 VESSEL_SPEED=30, Moonglade n63, and exact sliced/unsliced determinism")
+    print("ok   M10: RFD threshold, t11167/t11391 VESSEL_SPEED=30, Moonglade n63, and exact sliced/unsliced determinism")
 
 
 if __name__ == "__main__":

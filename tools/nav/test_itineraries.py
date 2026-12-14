@@ -18,7 +18,7 @@ local T=WC.Travel
 local D=T.Data
 local function at(x) return {c=1,x=x,y=0,wait=2} end
 D.nodes={[8]=at(6),[9]=at(49)}
-D.liftLinks={[1]={stops={at(10),at(44)},seconds=5}}
+D.transfers={[1]={kind="lift",stops={at(10),at(44)},seconds=5}}
 D.passages={{stops={at(50),at(55)}}}
 D.transports={[2]={side='Both',docks={at(4),at(52)},stops={at(4),at(52)},times={phase=0,period=40,leave={0,20}}}}
 T.FlightsFrom=function(i) return i==8 and {[9]={seconds=fly,hops={9}}} or {} end

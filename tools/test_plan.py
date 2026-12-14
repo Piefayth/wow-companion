@@ -82,7 +82,7 @@ def main():
     run, place = lua.eval("run"), lua.eval("place")
     nodes = {int(n): (int(e.c), float(e.x), float(e.y)) for n, e in D.nodes.items()}
     ground_links = []
-    for links in (D.liftLinks, D.passages):
+    for links in (D.transfers, D.passages):
         for link in links.values():
             if link.side and str(link.side) != "test":
                 continue

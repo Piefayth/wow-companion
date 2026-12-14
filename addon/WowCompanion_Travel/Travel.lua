@@ -34,7 +34,7 @@ T.Data = D
 function T.Arrived(legs, at)
 	if legs and legs.surface and legs.surface.window then return false end
 	local last = legs and legs[#legs]
-	if last and last.to and last.to.visit then return false end
+	if last and last.to and (last.to.visit or last.to.visits or last.to.floors) then return false end
 	local e = last and last.kind == "walk" and last.walk and last.walk.endpoint
 	return not not (e and at and not at.off and e.c == at.c and e.dataset == T.Dataset(e.c) and at.dataset == e.dataset
 		and at.a == e.a and at.p == e.p and (at.x-e.x)^2 + (at.y-e.y)^2 <= (last.to.radius or 0)^2)
@@ -162,14 +162,25 @@ function T.LiftSeconds(id, cars)
 	return lf.period / (2000 * (cars or 1)) + ride
 end
 
--- Short, surveyed ground segments within one convex walk polygon. The
--- first end agrees with the mesh and the other is a client taxi node.
--- test_passages.py checks the entire body sweep, not just the two heights.
+-- Outdoor WMO thresholds. Map.csv corpse markers can be behind
+-- collision (Wailing Caverns) or below the doorway (Maraudon).
+local function threshold(id, x, y, z)
+	local e = D.entrances[id]
+	if e then e.x, e.y, e.z = x, y, z end
+end
+threshold(43, -747.11479, -2213.62102, 14.95961) -- WMO 109550, portal 3
+threshold(129, -4661.58434, -2530.36567, 81.97356) -- WMO 109496, portal 1
+threshold(349, -1422.71004, 2936.17339, 135.23324) -- WMO 109381, portal 0
+
+-- Each surveyed segment lies in one convex polygon. The measured
+-- floor at either end can differ from the triangle fan.
 D.surveys = {
 	{stops={dock(0,-5424.91,-2928.01,347.44), D.nodes[8]}},
 	{stops={dock(0,-8363.61,-2738.35,185.36), D.nodes[71]}},
 	{stops={dock(0,-6551.59,-1169.27,309.26), D.nodes[74]}},
 	{stops={dock(0,3000.71,-3052.1,116.47), D.nodes[84]}},
+	{stops={dock(1,-747,-2221,17.2531), D.entrances[43]}},
+	{stops={dock(1,7788.25,-2403.25,489.71906), D.nodes[63]}},
 }
 
 -- Surveyed ground missing a mesh connection. test_passages.py checks the
@@ -192,12 +203,36 @@ D.passages = {
 	-- Orgrimmar Valley of Honor bridge seam (reconnects 1,493-polygon Valley of Honor district c202421 to c141).
 	{ halfWidth=.5, stops={dock(1,1896.0,-4607.0,33.89),
 		dock(1,1896.0,-4612.0,33.89)} },
+	-- Timbermaw Hold, between Felwood, Moonglade and Winterspring.
+	{ halfWidth=.05, stops={dock(1,7030,-2114,608.0959), dock(1,7030,-2115,608.362)} },
+	{ halfWidth=.25, stops={dock(1,6918.25,-2280.5,590.0753), dock(1,6917,-2280.5,590.1477)} },
+	-- Both mouths of the Darkwhisper Gorge tunnel into Hyjal.
+	{ halfWidth=.1, stops={dock(1,4734.75,-4659.75,877.4836), dock(1,4734.25,-4659.75,877.5074)} },
+	{ halfWidth=.25, stops={dock(1,4662,-4663,881.3362), dock(1,4661.75,-4663,881.3958)} },
+	-- Blackrock Spire.
+	{ halfWidth=.25, stops={dock(0,-7547.75,-1229.75,285.5094), dock(0,-7548.25,-1229.75,285.5002)} },
+	-- Maraudon.
+	{ halfWidth=.5, stops={dock(1,-1422.7,2929.75,136.0412), dock(1,-1422.7,2929.5,136.0773)} },
+	-- Razorfen Downs.
+	{ halfWidth=.25, stops={dock(1,-4703.25,-2360.25,88.7719), dock(1,-4703.75,-2360.25,88.7749)} },
+	{ halfWidth=.1, stops={dock(1,-4639.75,-2378.5,86.7323), dock(1,-4641.75,-2378.5,86.6751)} },
+	-- Ironforge bank and Darnassus auction house and tailoring shop.
+	{ halfWidth=.05, stops={dock(0,-4908.25,-977.5,501.44031), dock(0,-4908,-977.5,501.44031)} },
+	{ halfWidth=.05, stops={dock(1,9862.75,2319.25,1321.5875), dock(1,9862.75,2319,1321.5875)} },
+	{ halfWidth=.05, stops={dock(1,10077.5,2290.75,1331.80135), dock(1,10077.5,2291,1331.69916)} },
+	-- Bloodvenom bridge. The broken deck spans harmful liquid.
+	{ motion="leap", halfWidth=.1, stops={
+		dock(1,5252.75,-326,318.64177), dock(1,5250,-323.625,317.86058)} },
 }
 
--- Lift links: top and bottom landings from the client's WMO elevator shafts, plus Deeprun Tram (Map 369),
--- timed by TransportAnimation (D.lifts).
-local function lift(id, cars, a, b) return { anim = id, seconds = T.LiftSeconds(id, cars), stops = { a, b } } end
-D.liftLinks = {
+-- Two-stop transfers use the same graph edge in both directions.
+local function lift(id, cars, a, b) return { kind = "lift", anim = id, seconds = T.LiftSeconds(id, cars), stops = { a, b } } end
+D.transfers = {
+	-- AreaTrigger 542 and 527. Instant transfer, excluding client load time.
+	[542] = { kind = "portal", seconds = 0, stops = {
+		dock(1, 8799.41, 969.787, 30.3393, "Rut'theran Village"),
+		dock(1, 9947.48, 2630.04, 1318.5987, "Darnassus"),
+	} },
 	[20649] = lift(20649, 1, dock(0, 1596.09, 282.81, 55.50, "Ruins of Lordaeron"), dock(0, 1594.70, 291.75, -41.25, "Undercity")),
 	[20652] = lift(20652, 1, dock(0, 1595.31, 197.92, 55.50, "Ruins of Lordaeron"), dock(0, 1593.49, 188.80, -41.25, "Undercity")),
 	[20655] = lift(20655, 1, dock(0, 1553.39, 240.63, 55.50, "Ruins of Lordaeron"), dock(0, 1544.44, 241.58, -41.25, "Undercity")),
@@ -207,7 +242,7 @@ D.liftLinks = {
 	-- Gnomeregan outer entrance elevator (Map 0, Dun Morogh -> Hall of Gears underground cavern, dz=100.1 yd).
 	[80023] = lift(80023, 1, dock(0, -5172.0, 648.0, 349.00, "Dun Morogh"), dock(0, -5172.0, 648.0, 248.60, "Gnomeregan")),
 	-- Deeprun Tram (Map 369): two counterweighted 3-car tracks (176080..176085, 143.3s period, 58.6s ride) + ~25s station portal walks.
-	[176080] = { anim = 176080, tram = true, side = "Alliance", seconds = T.LiftSeconds(176080, 2) + 25, stops = {
+	[176080] = { kind = "lift", anim = 176080, tram = true, side = "Alliance", seconds = T.LiftSeconds(176080, 2) + 25, stops = {
 		dock(0, -8351.56, 520.83, 92.00, "Stormwind"),
 		dock(0, -4838.63, -1323.44, 502.00, "Ironforge"),
 	} },
@@ -222,9 +257,9 @@ local entranceZ = {
 	[70]  = 209.8,  -- Uldaman
 	[90]  = 257.7,  -- Gnomeregan (Hall of Gears underground via elevator 80023)
 	[109] = 22.1,   -- Sunken Temple
-	[129] = 48.0,   -- Razorfen Downs
 	[189] = 161.0,  -- Scarlet Monastery
 	[209] = 9.1,    -- Zul'Farrak
+	[229] = 285.7461, -- Blackrock Spire
 	[230] = 167.4,  -- Blackrock Depths
 	[289] = 90.8,   -- Scholomance
 	[309] = 92.5,   -- Zul'Gurub

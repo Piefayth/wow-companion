@@ -310,9 +310,10 @@ def shipped():
             return T.Plan(origin, goal, 0, known.__contains__, speed, lua.table(), "Horde")
 
         if org:
-            bare = plan()
-            check("3 stacked pin requires a floor", finish(bare) is None and bare.reason == T.UNKNOWN_FLOOR)
-            # Synthetic contact on the lower floor. A 35-yard contact here is on polygon 1848.
+            bare = finish(plan())
+            check("3 stacked pin excludes the buried drop-only sheet",
+                  bare and bare[len(bare)].walk.endpoint.p == 1833 and bare.drops == 0)
+            # A measured contact on the same floor must give the same result.
             goal.surfaces = lua.table_from([lua.table(c=1, x=x, y=y, z=18, ze=0.1)])
         legs = finish(plan())
         end = legs[len(legs)]
