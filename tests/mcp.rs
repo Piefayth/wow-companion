@@ -166,7 +166,7 @@ fn game_tools_read_offline_fixtures_and_share_one_stdio_stream() {
         "SkillLine,Spell,TrivialSkillLineRankLow,TrivialSkillLineRankHigh,AcquireMethod\n164,123,25,50,1\n").unwrap();
     fs::write(tables.join("SpellEffect.csv"),
         "SpellID,Effect,EffectItemType,DifficultyID,EffectBasePointsF\n123,24,11815,0,1\n").unwrap();
-    fs::write(local.join("combatlog/read.json"), json!({"creatures":{
+    fs::write(local.join("combatlog/read.json"), json!({"ownership":"npc","creatures":{
         "101":{"name":"Test Critter","kills":3,"health":{},"sums":[],"spells":{}},
         "102":{"name":"記".repeat(60000),"kills":1,"health":{},"sums":[],"spells":{}}
     }}).to_string()).unwrap();
@@ -189,7 +189,7 @@ fn game_tools_read_offline_fixtures_and_share_one_stdio_stream() {
         ("harvest_query",json!({"action":"quest","query":"Seal of Ascension"}),"Quest 4742"),
         ("creature_combat",json!({"query":"Test Critter"}),"3 kills seen"),
         ("market_query",json!({"mode":"board","house":"hORDE","items":[11815],"top":1}),"Hand of Justice"),
-        ("economy_plan",json!({"mode":"crafts","house":"hOrDe","skill":164,"rank":"1-50","min_demand":0}),"123 Test Craft"),
+        ("economy_plan",json!({"mode":"crafts","house":"hOrDe","skill":164,"rank":"1-50"}),"123 Test Craft"),
         ("journal_query",json!({"action":"show","of":"mcp_test_empty"}),"Beliefs:"),
     ] {
         let result = call(name,args);
@@ -215,7 +215,7 @@ fn journal_writes_stay_in_the_test_install_and_show_only_previews_scores() {
         fs::create_dir_all(root.join(dir)).unwrap();
     }
     fs::write(root.join("agent/rules.md"), "").unwrap();
-    for name in ["guard","game","journal","scans","saves","scan_math","auctions","itemdb","gamedata"] {
+    for name in ["guard","game","journal","scans","saves","scan_math","auctions","auction_catalogue","itemdb","gamedata"] {
         let path = format!("tools/{name}.py");
         fs::copy(&path,root.join(&path)).unwrap();
     }
