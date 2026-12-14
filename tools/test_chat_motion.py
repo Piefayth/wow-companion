@@ -44,7 +44,7 @@ local function top(f)
     if type(relative)~="table" then relative,point,dy=f:GetParent(),a[1],a[3] end
     local function edge(obj,key)
         if key:find("TOP") then return 0 end
-        local h=obj.text~="" and obj:GetStringHeight() or obj:GetHeight()
+        local h=(obj.kind=="FontString" and obj.text and obj.text~="") and obj:GetStringHeight() or obj:GetHeight()
         return key:find("BOTTOM") and h or h/2
     end
     return top(relative)+edge(relative,point or a[1])-edge(f,a[1])-(dy or 0)

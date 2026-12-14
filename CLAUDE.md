@@ -410,7 +410,8 @@ The codebase keeps **player tools** and **developer tools** on separate surfaces
   - `dev_load` (`wow-companion dev-load`): hot-load or restore edited Lua files in the running game without `/reload`.
   - `dev_taint_audit` (`tools/taint_audit.py`): live Blizzard global/frame taint audit via the strip.
   - `dev_harvest_archive` (`tools/harvest_archive.py`): inspect, compile, or safely prune `Harvest.lua` into the offline `Harvest_Archive` LoD pack (refuses `--prune` while WoW is running).
-- **Access boundary:** `wow_companion_dev` is gated by `src/settings_page.rs::dev_permission`. It is available to external repo coding agents (via `.mcp.json`, no `WOW_COMPANION_SLOT` set) and to in-game conversations only when `dev_load_<slot>` is enabled. Repo-only scripts (`impact.py`, `triage.py`, `verify.py`, `harvest_archive.py`) never ship in end-user releases.
+  - `dev_sim` (`tools/wowsim/cli.py`): run the offline simulated WoW client (list/run all 6 full-addon E2E scenarios, cold+warm `sim.reload()` SV roundtrips, combat/hw-event/`TaintAudit.lua` checks, and optional 1:1 PNG screenshot).
+- **Access boundary:** `wow_companion_dev` is gated by `src/settings_page.rs::dev_permission`. It is available to external repo coding agents (via `.mcp.json`, no `WOW_COMPANION_SLOT` set) and to in-game conversations only when `dev_load_<slot>` is enabled. Repo-only scripts (`impact.py`, `triage.py`, `verify.py`, `harvest_archive.py`, `wowsim/cli.py`) never ship in end-user releases.
 
 ## The agent
 

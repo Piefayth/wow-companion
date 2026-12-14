@@ -19,6 +19,7 @@ pub(crate) enum DevTool {
     DevLoad,
     TaintAudit,
     HarvestArchive,
+    Sim,
 }
 
 const TOOLS: &[(&str, DevTool)] = &[
@@ -29,6 +30,7 @@ const TOOLS: &[(&str, DevTool)] = &[
     ("dev_load", DevTool::DevLoad),
     ("dev_taint_audit", DevTool::TaintAudit),
     ("dev_harvest_archive", DevTool::HarvestArchive),
+    ("dev_sim", DevTool::Sim),
 ];
 
 const VERIFY_AREAS: &[&str] = &["compendium", "agent", "nav", "market", "all"];
@@ -118,6 +120,19 @@ fn definition(&(name, tool): &(&str, DevTool)) -> Value {
             }}),
             "Manage Harvest archive",
             false, true, false, true,
+        ),
+        DevTool::Sim => (
+            "Run the offline simulated WoW client (tools/wowsim/): list or execute full-addon E2E scenarios, verify cold-boot + sim.reload() SavedVariables roundtrips, run combat/hardware-event/TaintAudit.lua checks, and optionally capture a 1:1 UI PNG screenshot.",
+            json!({"type":"object","additionalProperties":false,"properties":{
+                "scenario":text(),
+                "list":{"type":"boolean"},
+                "reload":{"type":"boolean"},
+                "taint":{"type":"boolean"},
+                "screenshot":text(),
+                "json":{"type":"boolean"}
+            }}),
+            "Run WoW client simulation",
+            true, false, true, false,
         ),
     };
     json!({"name":name,"description":description,"inputSchema":schema,"annotations":{
@@ -408,6 +423,53 @@ fn argv(tool: DevTool, mut args: Map<String, Value>) -> io::Result<Invocation> {
                 args: out,
             })
         }
+        DevTool::Sim => {
+            let scenario = non_empty_string(&mut args, "scenario")?;
+            if let Some(ref s) = scenario {
+                if s.starts_with('-') {
+                    return Err(io::Error::other("scenario cannot start with '-'"));
+                }
+            }
+            let list = flag(&mut args, "list")?;
+            let reload = flag(&mut args, "reload")?;
+            let taint = flag(&mut args, "taint")?;
+            let screenshot = non_empty_string(&mut args, "screenshot")?;
+            if let Some(ref p) = screenshot {
+                if p.starts_with('-') {
+                    return Err(io::Error::other("screenshot cannot start with '-'"));
+                }
+            }
+            let as_json = flag(&mut args, "json")?;
+            reject_unknown(&args)?;
+            if list && (scenario.is_some() || reload || taint || screenshot.is_some()) {
+                return Err(io::Error::other("list cannot be combined with scenario, reload, taint or screenshot"));
+            }
+            let mut out = Vec::new();
+            if list {
+                out.push("--list".into());
+            }
+            if let Some(s) = scenario {
+                out.push("--scenario".into());
+                out.push(s);
+            }
+            if reload {
+                out.push("--reload".into());
+            }
+            if taint {
+                out.push("--taint".into());
+            }
+            if let Some(p) = screenshot {
+                out.push("--screenshot".into());
+                out.push(p);
+            }
+            if as_json {
+                out.push("--json".into());
+            }
+            Ok(Invocation {
+                target: Target::Python { script: "wowsim/cli.py", timeout_s: 120, total_gb: 8 },
+                args: out,
+            })
+        }
     }
 }
 
@@ -534,6 +596,18 @@ mod tests {
         check(DevTool::HarvestArchive, json!({}), Some("harvest_archive.py"), &["--dry-run"]);
         check(DevTool::HarvestArchive, json!({"mode":"build"}), Some("harvest_archive.py"), &[]);
         check(DevTool::HarvestArchive, json!({"mode":"prune"}), Some("harvest_archive.py"), &["--prune"]);
+        check(DevTool::Sim, json!({"list":true,"json":true}), Some("wowsim/cli.py"), &["--list", "--json"]);
+        check(
+            DevTool::Sim,
+            json!({"scenario":"compendium_interactive","taint":true,"screenshot":"S:/shot.png","json":true}),
+            Some("wowsim/cli.py"),
+            &["--scenario", "compendium_interactive", "--taint", "--screenshot", "S:/shot.png", "--json"],
+        );
+        check(DevTool::Sim, json!({"reload":true}), Some("wowsim/cli.py"), &["--reload"]);
+
+        assert!(argv(DevTool::Sim, json!({"list":true,"reload":true}).as_object().unwrap().clone()).is_err());
+        assert!(argv(DevTool::Sim, json!({"scenario":"--bad"}).as_object().unwrap().clone()).is_err());
+        assert!(argv(DevTool::Sim, json!({"screenshot":"--bad"}).as_object().unwrap().clone()).is_err());
 
         assert!(argv(DevTool::Verify, json!({"areas":["nav"],"changed":true}).as_object().unwrap().clone()).is_err());
         assert!(argv(DevTool::Verify, json!({"base":"main"}).as_object().unwrap().clone()).is_err());

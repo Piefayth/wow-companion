@@ -183,23 +183,51 @@ def _reverse_graph(graph):
     return rev
 
 
+_REPO_INDEX = None
+
+
+def _repo_index():
+    global _REPO_INDEX
+    if _REPO_INDEX is None:
+        parts = cd.addons()
+        _, addon_graph = cd.addon_violations(parts)
+        _, rust_graph = cd.rust()
+        _, tool_graph = cd.tools()
+        tool_paths = _tool_paths()
+        _, cap_consumers, by_addon_prov, _ = _capability_graph(parts)
+        bus_listeners = {}
+        for aname, a in parts.items():
+            for msg in a["listens"]:
+                bus_listeners.setdefault(msg, set()).add(aname)
+        _REPO_INDEX = (
+            parts,
+            rust_graph,
+            tool_paths,
+            _reverse_graph(addon_graph),
+            _reverse_graph(rust_graph),
+            _reverse_graph(tool_graph),
+            cap_consumers,
+            by_addon_prov,
+            bus_listeners,
+            _test_coverage_map(parts, tool_graph, tool_paths),
+        )
+    return _REPO_INDEX
+
+
 def analyze(files):
     normed = sorted({_norm(f) for f in files if f.strip()})
-    parts = cd.addons()
-    _, addon_graph = cd.addon_violations(parts)
-    _, rust_graph = cd.rust()
-    _, tool_graph = cd.tools()
-    tool_paths = _tool_paths()
-    rev_addon = _reverse_graph(addon_graph)
-    rev_rust = _reverse_graph(rust_graph)
-    rev_tool = _reverse_graph(tool_graph)
-    _, cap_consumers, by_addon_prov, _ = _capability_graph(parts)
-
-    # Bus listeners map
-    bus_listeners = {}
-    for aname, a in parts.items():
-        for msg in a["listens"]:
-            bus_listeners.setdefault(msg, set()).add(aname)
+    (
+        parts,
+        rust_graph,
+        tool_paths,
+        rev_addon,
+        rev_rust,
+        rev_tool,
+        cap_consumers,
+        by_addon_prov,
+        bus_listeners,
+        tests_map,
+    ) = _repo_index()
 
     touched_addons = set()
     touched_addon_files = set()
@@ -260,7 +288,6 @@ def analyze(files):
     tool_dependents = sorted({d for m in touched_tools for d in rev_tool.get(m, ())} - touched_tools)
 
     # Select minimal tests
-    tests_map = _test_coverage_map(parts, tool_graph, tool_paths)
     direct_tests, addon_tests, tool_tests = set(), set(), set()
     for tmod, info in tests_map.items():
         if tmod in touched_tools or (info["mods"] & touched_tools):

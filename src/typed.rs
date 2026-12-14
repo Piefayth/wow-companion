@@ -137,9 +137,14 @@ pub(crate) fn receive(root: &Path, mut dispatch: impl FnMut(&str, &str, Sender, 
 }
 
 /// A new command can only target an open conversation.
-pub(crate) fn conversation(named: &str) -> Option<&'static str> {
+fn conversation_in(roster: &voice::Roster, named: &str) -> Option<&'static str> {
     let slot = voice::Slot::conversation(named)?;
-    voice::Roster::read(&wow_companion_settings::Settings::read().ok()?).active.contains(&slot).then(|| slot.key())
+    roster.active.contains(&slot).then(|| slot.key())
+}
+
+pub(crate) fn conversation(named: &str) -> Option<&'static str> {
+    let roster = voice::Roster::read(&wow_companion_settings::Settings::read().ok()?);
+    conversation_in(&roster, named)
 }
 
 /// An `ask` command's words: the line after "WCCMD <nonce> ask <slot> ", trimmed;
@@ -154,10 +159,11 @@ mod command_tests {
 
     #[test]
     fn a_typed_ask_names_its_conversation_and_keeps_its_words_whole() {
-        assert_eq!(conversation("main"), Some(""));
-        assert_eq!(conversation("L2"), Some("l2"));
-        assert_eq!(conversation("quick"), Some("quick"));
-        assert_eq!(conversation("say"), None, "dictation is no conversation");
+        let roster = voice::Roster::read(&wow_companion_settings::Settings::parse("").unwrap());
+        assert_eq!(conversation_in(&roster, "main"), Some(""));
+        assert_eq!(conversation_in(&roster, "L2"), Some("l2"));
+        assert_eq!(conversation_in(&roster, "quick"), Some("quick"));
+        assert_eq!(conversation_in(&roster, "say"), None, "dictation is no conversation");
         assert_eq!(asked("WCCMD 17943 ask l2 sell the ore  then mail it "), Some("sell the ore  then mail it"));
         assert_eq!(asked("WCCMD 17943 ask main   "), None);
         assert_eq!(asked("WCCMD 17943 ask main"), None);

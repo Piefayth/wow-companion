@@ -4,7 +4,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
-from harness_counter import GAME, page_widths  # noqa: E402
+from harness_counter import CORE_TOOL_FILES, GAME, page_widths  # noqa: E402
+from wowsim.client import load_addon_files, spawn_base_vm  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 CORE = os.path.join(ROOT, "addon", "WowCompanion")
@@ -71,20 +72,14 @@ end
 
 
 def load():
-    lua = luagame.ui()
+    lua = spawn_base_vm()
     lua.execute(GAME)
     lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Market", "ReadModel.lua"), encoding="utf-8").read())
     luagame.gate(lua)
     lua.execute(ERRANDS)
     luagame.engine(lua, "ChildFrame")
-    # Errands' own words for a failed press and its press as a row takes it (shared module upvalues)
     luagame.errands_offers(lua)
-    for path in (os.path.join(CORE, "ItemNames.lua"), os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "Motion.lua"), os.path.join(CORE, "ScrollBar.lua"), os.path.join(CORE, "Chart.lua"),
-                 os.path.join(CORE, "Lines.lua"), os.path.join(CORE, "MapView.lua"),
-                 os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "Row.lua"), os.path.join(CORE, "PageChrome.lua"), os.path.join(CORE, "ToolPage.lua"), os.path.join(CORE, "ToolMouse.lua"),
-                 os.path.join(ROOT, "addon", "WowCompanion_Errands", "ErrandsRoute.lua")):
-        lua.execute(open(path, encoding="utf-8").read())
-    # the ToolPage's tool: WC.ToolPage is wrapped to keep what it returns
+    load_addon_files(lua, (*CORE_TOOL_FILES[:-3], "WowCompanion_Errands/ErrandsRoute.lua"))
     lua.execute("local make = WC.ToolPage function WC.ToolPage(...) TOOL = make(...) return TOOL end")
     lua.execute("PAGE = CreateFrame('Frame', nil, WELL) PAGE.host = { head = CreateFrame('Frame', nil, PAGE) }")
     lua.execute("PAGE_WIDTHS = { %s }" % ", ".join(str(w) for w in page_widths()))

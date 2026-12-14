@@ -1,0 +1,581 @@
+"""Six end-to-end simulated WoW scenarios exercising all production addons together.
+
+Scenarios:
+  1. cold_warm_reload       — Cold boot -> populate Harvest/Errands/Panel -> sim.reload() -> warm verify
+  2. compendium_interactive — Compendium Search/Item/NPC/Quest/Zone/Map + Mouse <-> Controller + layout audit
+  3. counter_async_ah_mail  — Uncached AH items -> loading state -> GET_ITEM_INFO_RECEIVED -> HW Post/Buy -> reload
+  4. errands_nav_combat     — Errand + nav arrow + player movement + combat lockdown mid-UI + recovery
+  5. agent_chat_live_panels — Real FSB2 kind=2 panel on idle slot -> combat -> leave combat resync -> reload persist
+  6. dev_load_hot_reload    — Real Link.lua dev_load over Mail bells + Strip RGB decode + clean restore (0 leaks)
+"""
+from __future__ import annotations
+
+import time
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional
+
+from wowsim.client import REPO_ROOT, WoWSim
+from wowsim.world import AuctionListing
+
+PROOF_DIR = Path(r"S:\wc-think\wowsim-goal\proof")
+
+
+def _finalize_scenario(
+    name: str,
+    sim: WoWSim,
+    t0: float,
+    details: Dict[str, Any],
+    draw_frames: Optional[List[Dict[str, Any]]] = None,
+    screenshot_path: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Run standing TaintAudit.lua + error/problem checks and produce a scenario result dict."""
+    taint = sim.security.run_taint_audit() if sim.security is not None else None
+    taint_writes = len(taint.hits) if taint is not None else 0
+    lua_errors = list(sim.lua_errors)
+    wc_problems = list(sim.wc_problems)
+    draw_count = len(draw_frames) if draw_frames is not None else 0
+
+    saved_shot: Optional[str] = None
+    if screenshot_path is not None:
+        sim.screenshot(screenshot_path, crop_window=True)
+        saved_shot = str(screenshot_path)
+
+    ok = (
+        len(lua_errors) == 0
+        and len(wc_problems) == 0
+        and taint_writes == 0
+        and draw_count == 0
+        and bool(details.get("assertions_ok", True))
+    )
+    return {
+        "name": name,
+        "ok": ok,
+        "wall_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+        "lua_errors": lua_errors,
+        "wc_problems": wc_problems,
+        "taint_writes": taint_writes,
+        "taint_details": taint.hits if taint is not None else [],
+        "draw_loop_frames": draw_count,
+        "screenshot": saved_shot,
+        "details": details,
+    }
+
+
+def scenario_cold_warm_reload(screenshot: Optional[Path] = None) -> Dict[str, Any]:
+    """Scenario 1: Cold boot -> populate Harvest + Errands + Panel -> sim.reload() -> warm verify."""
+    t0 = time.perf_counter()
+    sim = WoWSim()
+    cold = sim.boot()
+
+    # Populate Harvest movement, Errands entry, Panel record, and a Companion setting
+    sim.move_to(1454, 0.50, 0.55, facing=1.2, zone="Orgrimmar", subzone="Valley of Strength")
+    sim.tick(0.05, frames=6)
+    sim.lua.execute(r"""
+        -- Add a real Errand via WC.Errands.Add (exact production schema: text + place + done)
+        local eid, ewhy = WC.Errands.Add({
+            text = "Gather Rugged Leather",
+            place = { map = 1454, x = 0.52, y = 0.58 },
+            done = { have = { item = 8170, count = 40 } },
+        })
+        assert(eid, "Errands.Add failed: " .. tostring(ewhy))
+        _SIM_EID = eid
+        -- Open a real side panel on main slot (persisted to WowCompanionAgentDB.panels[""])
+        WC.Panel.Open({
+            title = "Orgrimmar Prep",
+            lead = "Saved across /reload",
+            sections = {
+                { kind = "facts", label = "Status", rows = {
+                    { label = "Bags", kind = "count", n = 4 },
+                }},
+            },
+        }, "")
+        -- Persist a setting flag in WowCompanionDB
+        WowCompanionDB = WowCompanionDB or {}
+        WowCompanionDB._e2eSetting = "warm-verified"
+    """, name="@sc1_populate.lua")
+    sim.tick(0.05, frames=4)
+
+    # Full VM teardown + SavedVariables serialization + warm reload
+    warm = sim.reload()
+
+    # Open Companion window on the warm VM and verify non-blank state + restored stores
+    sim.open_companion("Compendium")
+    sim.tick(0.05, frames=4)
+
+    check = sim.lua.eval(r"""(function()
+        local errands = WC.Errands and WC.Errands.List and WC.Errands.List() or {}
+        local foundErrand = false
+        for _, e in ipairs(errands) do
+            if e.text == "Gather Rugged Leather" then foundErrand = true end
+        end
+        local panelSaved = WowCompanionAgentDB and WowCompanionAgentDB.panels and WowCompanionAgentDB.panels[""]
+            and WowCompanionAgentDB.panels[""].open == true
+        local settingOk = WowCompanionDB and WowCompanionDB._e2eSetting == "warm-verified"
+        local checklistLoaded = HarvestChecklist ~= nil and type(HarvestChecklist.Ready) == "function"
+        local win = WC.Companion and WC.Companion.window and WC.Companion.window()
+        local winShown = win ~= nil and win:IsShown()
+        return {
+            found_errand = foundErrand,
+            panel_saved = panelSaved,
+            setting_ok = settingOk,
+            checklist_loaded = checklistLoaded,
+            win_shown = winShown,
+            errand_count = #errands,
+        }
+    end)()""")
+    details = {str(k): check[k] for k in check}
+    details["cold_addons"] = len(cold.addons_loaded)
+    details["warm_addons"] = len(warm.addons_loaded)
+    details["reload_sv_files"] = len(warm.sv_files)
+    details["reload_max_sv_consts"] = warm.max_sv_consts
+    details["assertions_ok"] = (
+        details["found_errand"]
+        and details["panel_saved"]
+        and details["setting_ok"]
+        and details["checklist_loaded"]
+        and details["win_shown"]
+        and len(cold.lua_errors) == 0
+        and len(warm.lua_errors) == 0
+    )
+    return _finalize_scenario("cold_warm_reload", sim, t0, details, screenshot_path=screenshot)
+
+
+def scenario_compendium_interactive(screenshot: Optional[Path] = None) -> Dict[str, Any]:
+    """Scenario 2: Compendium Search -> Item/NPC/Quest/Zone/Map -> Mouse <-> Controller + layout audit."""
+    t0 = time.perf_counter()
+    sim = WoWSim(enable_ui=True, mouse_mode=False)
+    sim.boot()
+
+    # Seed realistic items & zone context so Compendium places have rich live data
+    sim.register_item(8170, "Rugged Leather", quality=1, ilvl=50, vendor_price=500, icon=134256)
+    sim.register_item(14047, "Runecloth", quality=1, ilvl=50, vendor_price=400, icon=132903)
+    sim.add_bag_item(8170, count=20)
+    sim.move_to(1454, 0.50, 0.55, zone="Orgrimmar", subzone="Valley of Strength")
+
+    sim.open_companion("Compendium")
+    sim.tick(0.05, frames=6)
+
+    # Start tracking draw-loop parented frames across real navigation & mode switches
+    sim.security.start_draw_tracking()
+    visited: List[str] = []
+    # 1. Home + Search query
+    sim.lua.execute(r"""
+        local P = HarvestChecklist.BookPlaces
+        WC.Companion.Open("compendium", P.home())
+    """, name="@sc2_home.lua")
+    sim.tick(0.05, frames=3)
+    visited.append("home")
+
+    # 2. Item, NPC, Quest, Zone, and Map places
+    places = [
+        ("item", 'WC.Companion.Open("thing", "item:8170")'),
+        ("npc", 'WC.Companion.Open("thing", "npc:3310")'),
+        ("quest", 'WC.Companion.Open("thing", "quest:8318")'),
+        ("zone", 'local P = HarvestChecklist.BookPlaces; WC.Companion.Open("compendium", P.list("zone", 1454, "Orgrimmar"))'),
+        ("map", r'''
+            local P = HarvestChecklist.BookPlaces
+            local from = HarvestChecklist.BookNav and HarvestChecklist.BookNav:Top()
+            local mplace = P.map(from)
+            mplace.map = 1454
+            WC.Companion.Open("compendium", mplace)
+        '''),
+    ]
+    for label, lua_code in places:
+        sim.lua.execute(lua_code, name=f"@sc2_{label}.lua")
+        sim.tick(0.05, frames=3)
+        visited.append(label)
+
+    # Return to home and toggle Mouse <-> Controller cleanly
+    sim.lua.execute('local P = HarvestChecklist.BookPlaces; WC.Companion.Open("compendium", P.home())', name="@sc2_back.lua")
+    sim.tick(0.05, frames=3)
+
+    sim.set_input_mode("mouse")
+    mouse_after = bool(sim.lua.eval("WC.Mouse()"))
+    sim.set_input_mode("controller")
+    pad_after = not bool(sim.lua.eval("WC.Mouse()"))
+    sim.tick(0.05, frames=3)
+
+    draw_frames = sim.security.stop_draw_tracking()
+    audit = sim.audit_layout()
+
+    details: Dict[str, Any] = {
+        "visited": visited,
+        "mouse_toggle_ok": mouse_after,
+        "controller_toggle_ok": pad_after,
+        "layout_overlaps": len(audit.get("overlaps", [])),
+        "layout_overflows": len(audit.get("overflows", [])),
+        "assertions_ok": (
+            len(visited) == 6
+            and mouse_after
+            and pad_after
+            and len(audit.get("overlaps", [])) == 0
+            and len(audit.get("overflows", [])) == 0
+        ),
+    }
+    return _finalize_scenario("compendium_interactive", sim, t0, details, draw_frames=draw_frames, screenshot_path=screenshot)
+
+
+def scenario_counter_async_ah_mail(screenshot: Optional[Path] = None) -> Dict[str, Any]:
+    """Scenario 3: Uncached AH items -> loading state -> GET_ITEM_INFO_RECEIVED -> HW Post/Buy -> reload."""
+    t0 = time.perf_counter()
+    sim = WoWSim()
+    sim.boot()
+
+    # Register an uncached item (GetItemInfo returns nil until GET_ITEM_INFO_RECEIVED arrives)
+    sim.register_item(13468, "Black Lotus", quality=2, ilvl=60, vendor_price=2500, icon=134207, cached=False)
+    sim.register_item(8170, "Rugged Leather", quality=1, ilvl=50, vendor_price=500, icon=134256, cached=True)
+    sim.add_bag_item(13468, count=3)
+    sim.add_bag_item(8170, count=20)
+    sim.set_money(500000)  # 50g
+
+    sim.open_ah()
+    sim.seed_ah_listings([
+        AuctionListing(auction_id=1, item_id=13468, count=1, min_bid=42000, buyout=45000, seller="HerbSeller"),
+        AuctionListing(auction_id=2, item_id=8170, count=20, min_bid=25000, buyout=28000, seller="Skinner"),
+    ])
+
+    sim.open_companion("Counter")
+    sim.lua.execute('WC.Companion.Open("counter", { kind = "sell" })', name="@sc3_sell.lua")
+    sim.tick(0.05, frames=3)
+
+    # Verify explicit uncached state before GET_ITEM_INFO_RECEIVED
+    before_name = sim.lua.eval("(GetItemInfo(13468))")
+    uncached_initially = (before_name is None)
+
+    # Deliver async item info -> fires GET_ITEM_INFO_RECEIVED
+    delivered = sim.deliver_item_info(13468)
+    sim.tick(0.05, frames=3)
+    after_name = sim.lua.eval("(GetItemInfo(13468))")
+    settled_after = (after_name == "Black Lotus")
+
+    # Verify non-hardware-event PlaceAuctionBid is blocked by security trap
+    blocked_without_hw = not bool(sim.lua.eval('(pcall(PlaceAuctionBid, "list", 1, 45000))'))
+
+    # Hardware-event Buy & Post succeed and mutate authoritative WorldState
+    money_before = sim.world.money
+    sim.hardware_event(lambda: sim.lua.execute('PlaceAuctionBid("list", 1, 45000)'))
+    bought_ok = (sim.world.money == money_before - 45000) and (len(sim.world.ah_listings) == 1)
+
+    bag_slot = sim.add_bag_item(8170, count=5)
+    sim.hardware_event(lambda: sim.lua.execute(
+        f'C_Container.PickupContainerItem({bag_slot[0]}, {bag_slot[1]}) '
+        'ClickAuctionSellItemButton() '
+        'StartAuction(1200, 1500, 1, 5, 1)'
+    ))
+    owner_auctions = [a for a in sim.world.ah_listings if a.is_owner]
+    posted_ok = (len(owner_auctions) == 1)
+
+    # Open mailbox & verify buyout mail + an additional incoming mail
+    sim.open_mailbox()
+    sim.receive_mail("Auction House", "Auction sale pending: Rugged Leather", money=1500)
+    inbox_count = int(sim.lua.eval("(GetInboxNumItems())"))
+    sim.tick(0.05, frames=3)
+
+    # Verify reload persists Market/Counter SavedVariables cleanly
+    sim.close_mailbox()
+    sim.close_ah()
+    warm = sim.reload()
+
+    details: Dict[str, Any] = {
+        "uncached_initially": uncached_initially,
+        "delivered_ids": delivered,
+        "settled_after": settled_after,
+        "blocked_without_hw": blocked_without_hw,
+        "bought_ok": bought_ok,
+        "posted_ok": posted_ok,
+        "inbox_count": inbox_count,
+        "reload_errors": len(warm.lua_errors),
+        "assertions_ok": (
+            uncached_initially
+            and settled_after
+            and blocked_without_hw
+            and bought_ok
+            and posted_ok
+            and inbox_count >= 2
+            and len(warm.lua_errors) == 0
+        ),
+    }
+    return _finalize_scenario("counter_async_ah_mail", sim, t0, details, screenshot_path=screenshot)
+
+
+def scenario_errands_nav_combat(screenshot: Optional[Path] = None) -> Dict[str, Any]:
+    """Scenario 4: Add errand -> aim nav arrow -> walk -> combat lockdown mid-UI -> recovery."""
+    t0 = time.perf_counter()
+    sim = WoWSim()
+    sim.boot()
+
+    sim.move_to(1454, 0.45, 0.60, facing=0.0, zone="Orgrimmar", subzone="Valley of Strength")
+    sim.open_companion("Errands")
+
+    # Add an errand and aim the nav arrow toward it
+    sim.lua.execute(r"""
+        local eid, ewhy = WC.Errands.Add({
+            text = "Visit Orgrimmar Auctioneer",
+            place = { map = 1454, x = 0.55, y = 0.62 },
+            done = { have = { item = 13468, count = 5 } },
+        })
+        assert(eid, "Errands.Add failed: " .. tostring(ewhy))
+        _SIM_ERRAND_ID = eid
+        if WC.Arrow and WC.Arrow.Look then
+            WC.Arrow.Look({ map = 1454, x = 0.55, y = 0.62, title = "Auctioneer" })
+        end
+        WC.Companion.Open("errands", { kind = "front" })
+    """, name="@sc4_errand.lua")
+    sim.tick(0.05, frames=4)
+
+    # Walk player along waypoints toward destination
+    for x, y in ((0.48, 0.605), (0.51, 0.61), (0.54, 0.618)):
+        sim.move_to(1454, x, y, facing=0.1)
+        sim.tick(0.05, frames=3)
+
+    # Enter combat mid-UI -> verify InCombatLockdown + 0 ADDON_ACTION_BLOCKED errors
+    sim.enter_combat()
+    sim.tick(0.05, frames=6)
+    in_combat_flag = bool(sim.lua.eval("InCombatLockdown()"))
+    combat_errors = list(sim.lua_errors)
+
+    # Move during combat (nav updates must remain combat-safe!)
+    sim.move_to(1454, 0.55, 0.62, facing=0.2)
+    sim.tick(0.05, frames=4)
+
+    # Leave combat -> verify clean recovery & complete/remove errand
+    sim.leave_combat()
+    sim.tick(0.05, frames=6)
+    left_combat_flag = not bool(sim.lua.eval("InCombatLockdown()"))
+
+    sim.lua.execute(r"""
+        if _SIM_ERRAND_ID and WC.Errands and WC.Errands.Remove then
+            WC.Errands.Remove(_SIM_ERRAND_ID)
+        end
+    """, name="@sc4_complete.lua")
+    sim.tick(0.05, frames=3)
+    remaining = int(sim.lua.eval("#(WC.Errands.List() or {})"))
+
+    details: Dict[str, Any] = {
+        "in_combat_flag": in_combat_flag,
+        "combat_errors": len(combat_errors),
+        "left_combat_flag": left_combat_flag,
+        "remaining_errands": remaining,
+        "assertions_ok": (
+            in_combat_flag
+            and len(combat_errors) == 0
+            and left_combat_flag
+            and remaining == 0
+        ),
+    }
+    return _finalize_scenario("errands_nav_combat", sim, t0, details, screenshot_path=screenshot)
+
+
+def scenario_agent_chat_live_panels(screenshot: Optional[Path] = None) -> Dict[str, Any]:
+    """Scenario 5: FSB2 kind=2 live panel on idle slot -> combat -> leave combat resync -> reload persist."""
+    t0 = time.perf_counter()
+    sim = WoWSim()
+    sim.link.connect(pump=False)  # Pre-seed Mail.lua & mailOwner before boot (like an active session)
+    sim.boot()
+    sim.link.connect(pump=True)   # Establish real pulse-a/b heartbeat -> COMPANION_HEARD(true)
+
+    sim.open_companion("Chat")
+    sim.tick(0.05, frames=3)
+
+    # Verify companion is heard through real Status.lua heartbeat
+    heard = (sim.lua.eval("WC.Link.Unheard()") is None)
+
+    # Stream FSB2 kind=2 live panel onto an IDLE conversation slot (lead=0, attempt=0)
+    rev1 = sim.link.stream_panel(
+        slot="",
+        spec={
+            "title": "Live Raid Prep",
+            "lead": "Streamed over FSB2 kind=2 on idle slot",
+            "sections": [
+                {
+                    "kind": "facts",
+                    "label": "Checklist",
+                    "rows": [
+                        {"label": "Elixirs", "kind": "count", "n": 5},
+                        {"label": "Flasks", "kind": "count", "n": 2},
+                    ],
+                },
+                {
+                    "kind": "list",
+                    "label": "Supplies",
+                    "items": [
+                        {"to": "item:8170", "note": "Rugged Leather"},
+                    ],
+                },
+            ],
+        },
+        lead=0,
+        attempt=0,
+    )
+    sim.tick(0.05, frames=4)
+
+    panel_open_1 = bool(sim.lua.eval('WC.Panel and WC.Panel.IsOpen("")'))
+    panel_title_1 = sim.lua.eval('WC.Panel and WC.Panel.Title("")')
+
+    # Enter combat: Stream.lua must stop cleanly, zero ADDON_ACTION_BLOCKED errors
+    sim.enter_combat()
+    sim.tick(0.05, frames=4)
+    stream_stopped_in_combat = not bool(sim.link.stream_state().get("armed"))
+
+    # Stage a second live panel revision while in combat (delivered once combat ends & Stream re-arms)
+    rev2 = sim.link.stream_panel(
+        slot="",
+        spec={
+            "title": "Post-Combat Raid Prep",
+            "lead": "Resynced cleanly after PLAYER_REGEN_ENABLED",
+            "sections": [
+                {
+                    "kind": "facts",
+                    "label": "Updated",
+                    "rows": [
+                        {"label": "Elixirs", "kind": "count", "n": 8},
+                    ],
+                },
+            ],
+        },
+        lead=0,
+        attempt=0,
+        pump=False,
+    )
+
+    # Leave combat: PLAYER_REGEN_ENABLED re-arms Stream & emits resync on WowCompanionStrip
+    sim.link.pop_strips()
+    sim.leave_combat()
+    sim.tick(0.05, frames=3)
+    strips_after_combat = sim.link.pop_strips()
+    resync_sent = any("stream" in s for s in strips_after_combat)
+
+    # Pump Stream.lua so the staged post-combat FSB2 revision decodes and updates Panel.lua
+    sim.link.pump_stream()
+    sim.tick(0.05, frames=4)
+    panel_title_2 = sim.lua.eval('WC.Panel and WC.Panel.Title("")')
+
+    # Real sim.reload() -> verify panel persisted in WowCompanionAgentDB.panels[""]
+    warm = sim.reload()
+    persisted_title = sim.lua.eval(r"""
+        (WowCompanionAgentDB and WowCompanionAgentDB.panels and WowCompanionAgentDB.panels[""]
+            and WowCompanionAgentDB.panels[""].history
+            and WowCompanionAgentDB.panels[""].history[WowCompanionAgentDB.panels[""].active]
+            and WowCompanionAgentDB.panels[""].history[WowCompanionAgentDB.panels[""].active].spec
+            and WowCompanionAgentDB.panels[""].history[WowCompanionAgentDB.panels[""].active].spec.title) or nil
+    """)
+
+    details: Dict[str, Any] = {
+        "heard": heard,
+        "rev1": rev1,
+        "panel_open_1": panel_open_1,
+        "panel_title_1": panel_title_1,
+        "stream_stopped_in_combat": stream_stopped_in_combat,
+        "resync_sent": resync_sent,
+        "rev2": rev2,
+        "panel_title_2": panel_title_2,
+        "persisted_title": persisted_title,
+        "reload_errors": len(warm.lua_errors),
+        "assertions_ok": (
+            heard
+            and panel_open_1
+            and panel_title_1 == "Live Raid Prep"
+            and stream_stopped_in_combat
+            and resync_sent
+            and panel_title_2 == "Post-Combat Raid Prep"
+            and persisted_title == "Post-Combat Raid Prep"
+            and len(warm.lua_errors) == 0
+        ),
+    }
+    return _finalize_scenario("agent_chat_live_panels", sim, t0, details, screenshot_path=screenshot)
+
+
+def scenario_dev_load_hot_reload(screenshot: Optional[Path] = None) -> Dict[str, Any]:
+    """Scenario 6: Deliver edited Lua file through real Link.lua dev_load + Strip decode + clean restore."""
+    t0 = time.perf_counter()
+    sim = WoWSim()
+    sim.link.connect(pump=False)
+    sim.boot()
+    sim.link.connect(pump=True)
+
+    target_rel = "WowCompanion_Market/Coins.lua"
+    target_path = REPO_ROOT / "addon" / target_rel
+    original_src = target_path.read_text(encoding="utf-8")
+    edited_src = original_src + "\nWC._SIM_DEVLOAD_MARKER = 'live-v2'\n"
+
+    frames_before = int(sim.lua.eval("#FRAMES"))
+
+    # Deliver edited file over real Mail bell + virtual slot addon -> Link.lua devLoad -> Strip pixel decode
+    load_reply = sim.link.dev_load(
+        changes=[{"path": target_rel, "text": edited_src, "installed": original_src}],
+        key="sc6-load",
+        holder="sim-agent",
+        preview="sc6-v2",
+    )
+    marker_after_load = sim.lua.eval("WC._SIM_DEVLOAD_MARKER")
+
+    # Restore via real Mail bell + devLoad restore -> Strip pixel decode
+    restore_reply = sim.link.dev_restore(key="sc6-restore", holder="sim-agent")
+    marker_after_restore = sim.lua.eval("WC._SIM_DEVLOAD_MARKER")
+    frames_after = int(sim.lua.eval("#FRAMES"))
+
+    # Note: Strip.lua lazily allocates WowCompanionStrip + its pixel-cell pool on first Send(),
+    # so re-run a second load+restore cycle and verify ZERO additional frames leak on steady-state dev_load!
+    steady_before = int(sim.lua.eval("#FRAMES"))
+    load_reply_2 = sim.link.dev_load(
+        changes=[{"path": target_rel, "text": edited_src, "installed": original_src}],
+        key="sc6-load-2",
+        holder="sim-agent",
+        preview="sc6-v3",
+    )
+    restore_reply_2 = sim.link.dev_restore(key="sc6-restore-2", holder="sim-agent")
+    steady_after = int(sim.lua.eval("#FRAMES"))
+    leaked_widgets = steady_after - steady_before
+
+    details: Dict[str, Any] = {
+        "load_reply": load_reply,
+        "marker_after_load": marker_after_load,
+        "restore_reply": restore_reply,
+        "marker_after_restore": marker_after_restore,
+        "frames_before": frames_before,
+        "frames_after": frames_after,
+        "leaked_widgets_steady": leaked_widgets,
+        "assertions_ok": (
+            ("LOADED " + target_rel) in load_reply
+            and marker_after_load == "live-v2"
+            and "RESTORED" in restore_reply
+            and marker_after_restore is None
+            and ("LOADED " + target_rel) in load_reply_2
+            and "RESTORED" in restore_reply_2
+            and leaked_widgets == 0
+        ),
+    }
+    return _finalize_scenario("dev_load_hot_reload", sim, t0, details, screenshot_path=screenshot)
+
+
+SCENARIOS: Dict[str, Callable[[Optional[Path]], Dict[str, Any]]] = {
+    "cold_warm_reload": scenario_cold_warm_reload,
+    "compendium_interactive": scenario_compendium_interactive,
+    "counter_async_ah_mail": scenario_counter_async_ah_mail,
+    "errands_nav_combat": scenario_errands_nav_combat,
+    "agent_chat_live_panels": scenario_agent_chat_live_panels,
+    "dev_load_hot_reload": scenario_dev_load_hot_reload,
+}
+
+
+def run_scenario(name: str, screenshot: Optional[Path] = None) -> Dict[str, Any]:
+    if name not in SCENARIOS:
+        raise KeyError(f"Unknown WoWSim scenario {name!r}; available: {', '.join(SCENARIOS)}")
+    return SCENARIOS[name](screenshot)
+
+
+def run_all_scenarios(save_proof_shots: bool = False) -> Dict[str, Any]:
+    results: List[Dict[str, Any]] = []
+    passed = 0
+    for name in SCENARIOS:
+        shot = (PROOF_DIR / f"m4_{name}.png") if (save_proof_shots and name == "compendium_interactive") else None
+        res = run_scenario(name, screenshot=shot)
+        results.append(res)
+        if res["ok"]:
+            passed += 1
+    return {
+        "passed": passed,
+        "total": len(results),
+        "all_ok": passed == len(results),
+        "results": results,
+    }

@@ -16,7 +16,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import harness_compendium  # noqa: E402
 import harness_counter  # noqa: E402
 import harness_errands  # noqa: E402
-import harness_mail  # noqa: E402
 import window_cross  # noqa: E402
 
 # the Counter at the house with something to post, bids, posts, an item's Buy page, and a mailbox
@@ -181,7 +180,7 @@ return table.concat(misses, "\n")
 def main():
     # each walk, and the row shapes (WALKED: kind/press/door/field) it must have stood on
     walks = ((harness_counter.load, COUNTER, ("[command/secure//]", "[thing/hold//]", "[command/hold//]", "[thing/fn//]")),
-             (harness_mail.load, MAIL, ("[thing/hold//]", "[command/hold//field]", "[command/fn//]")),
+             (harness_counter.load_mail, MAIL, ("[thing/hold//]", "[command/hold//field]", "[command/fn//]")),
              (harness_errands.load, ERRANDS, ("[thing/secure//]",)),
              (lambda: harness_compendium.setup(17, plant=True)[0], COMPENDIUM, ()))
     misses = []

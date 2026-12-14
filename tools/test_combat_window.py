@@ -41,6 +41,7 @@ import luagame  # noqa: E402
 
 from harness_window import (AGENT, CORE, ROOT, CORE_AND_AGENT_FILES, COLD_LOCKDOWN_STARTUP_ASSERT,
                             REAL_WINDOW_HARNESS, combat_window)
+from wowsim.client import spawn_base_vm
 from harness_compendium import world
 
 CHECKLIST = os.path.join(ROOT, "addon", "Harvest_Checklist")
@@ -1163,7 +1164,7 @@ def check_replays(lua):
     """)
 
     # Controller addons receive their own private table only on the initial load.
-    lua = luagame.ui()
+    lua = spawn_base_vm()
     lua.execute(REAL_WINDOW_HARNESS)
     lua.execute("""
         assert(WC == nil)
