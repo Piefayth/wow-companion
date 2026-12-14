@@ -7,12 +7,12 @@ import luagame
 
 link = Path(luagame.ROOT, "addon/WowCompanion_Link/Link.lua").read_text(encoding="utf-8")
 dispatch = link[link.index("-- One message,"):link.index("-- Running low on slots")]
-import harness_window
-from harness_window import AGENT_GAME, JOBS_GAME
+from wowsim import window as sim_window
+from wowsim.window import AGENT_GAME, JOBS_GAME
 
 addon = Path(luagame.ROOT, "addon")
 agent = addon / "WowCompanion_Agent"
-lua = harness_window.window([JOBS_GAME, AGENT_GAME, """
+lua = sim_window.window([JOBS_GAME, AGENT_GAME, """
 handlers, errors = {}, {}
 WC.Problem=function() end
 WC.Link.Handle=function(k,fn) handlers[k]=fn end

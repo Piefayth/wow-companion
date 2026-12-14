@@ -14,7 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import luagame
 import game
-import harness_compendium as book
+from wowsim import compendium as book
 import places_fusion as pf
 import places_pack as pp
 import places_truth as pt
@@ -59,7 +59,7 @@ def prefix(lua, install, seq):
     return data
 
 
-from harness_compendium import spatial_fixture, bookmap
+from wowsim.compendium import spatial_fixture, bookmap
 
 
 def _load_fused_lua():

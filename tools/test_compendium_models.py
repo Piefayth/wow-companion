@@ -1,5 +1,5 @@
 """Compendium data, jobs and summaries run without a window or a navigation stack."""
-from harness_compendium import setup
+from wowsim.compendium import setup
 
 
 def publications():

@@ -12,7 +12,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from harness_reads import post_world
+from wowsim.market import post_world
 
 RANK = {"sent": 1, "warned": 2, "confirmed": 3, "withdrawn": 5, "created": 5, "failed": 5, "closed": 5}
 POSTS = ("PostItem", "PostCommodity")

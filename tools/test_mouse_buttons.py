@@ -22,9 +22,8 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import harness_compendium  # noqa: E402
-import harness_counter  # noqa: E402
-import harness_errands  # noqa: E402
+from wowsim import compendium as sim_compendium  # noqa: E402
+from wowsim import market as sim_market  # noqa: E402
 
 WALK = r"""
 local function fire(b, ev, ...)
@@ -245,10 +244,10 @@ return table.concat(misses, "\n"), doors
 
 
 def main():
-    walks = (("Counter", harness_counter.load, COUNTER, True),
-             ("the mailbox", harness_counter.load_mail, MAIL, True),
-             ("Errands", harness_errands.load, ERRANDS, False),
-             ("the Compendium", lambda: harness_compendium.setup(17, plant=True)[0], COMPENDIUM, True))
+    walks = (("Counter", sim_market.load_counter, COUNTER, True),
+             ("the mailbox", sim_market.load_mail, MAIL, True),
+             ("Errands", sim_market.load_errands_route, ERRANDS, False),
+             ("the Compendium", lambda: sim_compendium.setup(17, plant=True)[0], COMPENDIUM, True))
     misses = []
     for name, load, walk, buttons in walks:
         lua = load()

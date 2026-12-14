@@ -8,7 +8,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from harness_window import AGENT, AGENT_GAME, JOBS_GAME, LINK, window
+from wowsim.window import AGENT, AGENT_GAME, JOBS_GAME, LINK, window
 
 
 INLAY = r"""
@@ -122,7 +122,7 @@ assert(entry.text==original and t.currentTurn.raw[1]==original, "source and copy
 return "grew"
 """
 
-# JOBS_GAME imported from harness_window
+# JOBS_GAME imported from wowsim.window
 
 HEARTBEAT = r"""
 local window = CreateFrame("Frame", "WowCompanionLog")
@@ -506,7 +506,7 @@ for _,pool in pairs(t.pool) do
 end
 """
 
-# AGENT_GAME imported from harness_window
+# AGENT_GAME imported from wowsim.window
 
 SWITCH = r"""
 local t=WC.Companion.window().messages

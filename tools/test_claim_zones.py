@@ -2,7 +2,7 @@
 from pathlib import Path as P
 import sys,time
 sys.path.insert(0,str(P(__file__).resolve().parent))
-import harness_compendium as b
+from wowsim import compendium as b
 L,_=b.setup(71309,chunks=[],packs=True);g=L.globals();c=g.HarvestChecklist
 g.STAGE=0
 L.execute("""local c=HarvestChecklist;local r=c.Game;local orig=r.MapInfo

@@ -22,9 +22,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
-from harness_counter import ROOT  # noqa: E402
-from harness_counter import load_mail as load  # noqa: E402
-from harness_errands import KIND_GAME, load_errands  # noqa: E402
+from wowsim.market import ROOT, load_errands, load_mail as load  # noqa: E402
 
 
 WALK = r"""
@@ -839,9 +837,7 @@ def main():
 
     # real Mail.lua: after our own Send succeeds, draft.kept is set so the Send door reads "none"
     # while draft.to still remembers the recipient for the next mail's To field
-    ml = luagame.runtime()
-    ml.execute(KIND_GAME)
-    load_errands(ml)
+    ml = load_errands()
     ml.execute("for _, m in ipairs(MODULES) do if m.Enable then m:Enable() end end")
     ml.execute(r"""
         local events

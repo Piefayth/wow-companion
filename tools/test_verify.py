@@ -71,7 +71,9 @@ class Planner(unittest.TestCase):
             "addon/WowCompanion/Row.lua": "motion compendium agent market",
             "addon/WowCompanion/Row.lua.bak": "all",
             "addon/WowCompanion_Errands/X.lua": "market mcp motion nav",
-            "tools/harness_counter.py": "market mcp motion",
+            "tools/wowsim/market.py": "market mcp motion",
+            "tools/wowsim/compendium.py": "compendium",
+            "tools/wowsim/window.py": "agent mcp motion",
             "tools/naval/x.py": "all",
         }
         for path, rows in cases.items():

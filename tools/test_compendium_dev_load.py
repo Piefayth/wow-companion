@@ -1,7 +1,7 @@
 """Re-run the Compendium while its journal is reading and again with a populated page open."""
 from pathlib import Path
 
-from harness_compendium import ADDON, FILES, setup
+from wowsim.compendium import ADDON, FILES, setup
 
 
 def main():

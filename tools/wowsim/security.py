@@ -203,8 +203,8 @@ local function snapTable(t, seen)
 	local snap = {}
 	for k, v in next, t do
 		snap[k] = (v == nil) and NIL_SENTINEL or v
-		-- Descend into nested Blizzard subtables (e.g. Enum.*), skip huge frame trees
-		if type(v) == "table" and rawget(v, "kind") == nil then
+		-- Descend into nested Blizzard subtables (e.g. Enum.*), skip simulator-internal frame trees
+		if type(v) == "table" and rawget(v, "kind") == nil and not (rawget(t, "kind") ~= nil and k == "children") then
 			snapTable(v, seen)
 		end
 	end

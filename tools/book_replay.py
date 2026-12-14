@@ -54,7 +54,8 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import luagame  # noqa: E402 (Lua 5.1 as the client runs it, and the stand-ins' strict names)
-from harness_compendium import ADDON, CORE, FILES, GAME, HIDEABLE, SECRETS  # noqa: E402
+from wowsim.client import spawn_base_vm  # noqa: E402
+from wowsim.compendium import ADDON, CORE, FILES, GAME, HIDEABLE, SECRETS  # noqa: E402
 
 ROOT = os.path.join(HERE, "..")
 
@@ -1200,7 +1201,7 @@ def walking(lua, map_):
 
 
 def run(texts, character, map_, x, y, preread, hide=(), market=None):
-    lua = luagame.ui()
+    lua = spawn_base_vm()
     g = lua.globals()
     g.MAP, g.CHILD, g.PARENT, g.NEIGHBOUR, g.MW, g.MH = map_, -9, -1, -77, 1400.0, 933.0
     g.SEED = 1

@@ -1,7 +1,7 @@
 """Run the keyboard's real history through Home, Recent and item detail."""
 from pathlib import Path
 
-from harness_compendium import CORE, setup
+from wowsim.compendium import CORE, setup
 
 
 def main():

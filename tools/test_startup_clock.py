@@ -63,7 +63,7 @@ assert(not WC.StartupText():find("World to map/index", 1, true))
 print("One monotonic run; no fabricated first uses; first observed time retained")
 # No observed creatures, while recipe data still needs indexing: an empty place/entry
 # queue must not park the hidden book between its claims and static-data phases.
-import harness_compendium as book
+from wowsim import compendium as book
 game, _ = book.setup(71309, chunks=[])
 print(game.execute("""
 local c=HarvestChecklist

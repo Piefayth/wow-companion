@@ -184,21 +184,25 @@ def areas_for(path):
         if folder == "nav":
             return {N, C}
         if folder == "wowsim":
-            return {A, P, M, O}
+            if file == "compendium.py":
+                return {C}
+            if file == "market.py":
+                return {M, P, O}
+            if file == "window.py":
+                return {A, P, O}
+            return {A, P, M, O, C}
         if Path(tail).name.startswith("test_") and tail.endswith(".py"):
             return {a for a in BASE if tail in BASE[a] | EXTRA[a]} or ALL
         if folder == "data" or tail in {"harvest.py", "combatlog.py"} or (
                 not file and tail.startswith("places_") and tail.endswith(".py")):
             return {C, M, P, N}
-        if tail in {"harness_checklist.py", "harness_compendium.py", "spells_pack.py", "pack_publish.py"}:
+        if tail in {"spells_pack.py", "pack_publish.py"}:
             return {C}
         if tail in {"panel_contract.txt", "preview.py", "agent_usage.py", "shot.ps1"}:
             return {A, P}
         if tail in {"harness_arrow.py", "harness_walk.py", "arrow_follow.py", "plan_replay.py",
                     "audit_npc_guides.py", "audit_service_approach.py"}:
             return {N}
-        if tail in {"harness_counter.py", "harness_reads.py", "harness_errands.py"}:
-            return {M, P, O}
         if tail in {"items.py", "itemdb.py", "item_availability.py"}:
             return {M, P, C}
         if tail in {"market.py", "auctions.py", "auction_catalogue.py", "scan_math.py", "scans.py",

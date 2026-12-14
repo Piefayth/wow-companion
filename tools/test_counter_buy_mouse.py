@@ -4,12 +4,12 @@ import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import luagame
-from harness_counter import BAGS, CORE, GAME
+from wowsim.client import spawn_base_vm
+from wowsim.market import BAGS, CORE, COUNTER_GAME as GAME
 
 
 def main():
-    lua = luagame.ui()
+    lua = spawn_base_vm()
     lua.execute(GAME)
     lua.execute((Path(CORE).parent / "WowCompanion_Market" / "ReadModel.lua").read_text(encoding="utf8"))
     lua.execute("""

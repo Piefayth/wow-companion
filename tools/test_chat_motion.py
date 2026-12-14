@@ -1,5 +1,5 @@
 """Replay actual transcript frames, measuring what moves relative to the viewport."""
-from harness_window import window
+from wowsim.window import window
 
 
 CASE = r"""

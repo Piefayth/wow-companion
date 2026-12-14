@@ -61,7 +61,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402 (Lua 5.1 as the client runs it; CPU_MS, the work a slice did)
 import guard  # noqa: E402 (16: the process's memory, run to run)
 
-from harness_checklist import (  # noqa: E402,F401
+from wowsim.compendium import (  # noqa: E402,F401
     ADDON, BACKGROUND, CALM, CANON, GRID, HERE, MODEL, SCHEMA, STAGE, TRUSTED, WHAT,
     fold_world, ids, plain, record, to_lua,
 )

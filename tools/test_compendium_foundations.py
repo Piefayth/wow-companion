@@ -1,5 +1,5 @@
 """Cold direct reads, invalidated work, reward applicability and interaction-qualified maps."""
-from harness_compendium import setup
+from wowsim.compendium import setup
 
 
 def main():

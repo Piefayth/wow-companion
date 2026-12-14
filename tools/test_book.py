@@ -69,7 +69,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import luagame  # noqa: E402
-import harness_checklist as tc  # noqa: E402 (the record generator, plain, to_lua)
+from wowsim import compendium as tc  # noqa: E402 (the record generator, plain, to_lua)
 
 ADDON = os.path.join(HERE, "..", "addon", "Harvest_Checklist")
 FIND_FIELDS = ["name", "title", "service", "ware", "lesson", "drop", "gave", "quest", "zone"]
@@ -845,8 +845,7 @@ def main():
         def keyset(v):
             v = plain(v)
             return set(v.keys()) if isinstance(v, dict) else set(range(1, len(v or []) + 1))
-        import harness_compendium
-        world, _ = harness_compendium.setup(1, chunks=[], packs=True)
+        world, _ = tc.setup(1, chunks=[], packs=True)
         world.execute("""
             HarvestChecklist.Game.MapInfo=function(m) return {mapID=m,mapType=3} end
             -- Publish the empty cut before delivering live records.

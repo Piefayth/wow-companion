@@ -1,5 +1,5 @@
 """Exercise the published search pages, nearest services and quote boundaries."""
-from harness_compendium import setup
+from wowsim.compendium import setup
 
 
 def main():

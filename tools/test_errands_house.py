@@ -1,7 +1,7 @@
 """The Errands tab at the auction house (python -I tools/guard.py tools/test_errands_house.py; needs lupa).
 
 This exercises the Errands tab's shared rows and Errands.lua's offers on the Counter's
-stand-in of the house (tools/harness_counter.py: Market's reads, the real PurchaseModel and PostModel,
+stand-in of the house (tools/wowsim/market.py: Market's reads, the real PurchaseModel and PostModel,
 Core's real gate), the tab's standing errands a list buy, a one-item buy, a post that failed, a visit and
 a cancel, and walks each act as the player does it:
   - with the controller: selecting a buy reads its listings (its row glints), a tap spends nothing, a
@@ -18,7 +18,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from harness_counter import CORE, ROOT, load  # noqa: E402
+from wowsim.market import CORE, ROOT, load_counter as load  # noqa: E402
 
 # what the tab asks of Errands beyond the harness's errands (the offers block is Errands.lua's own)
 ERRANDS = r"""

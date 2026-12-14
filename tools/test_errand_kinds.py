@@ -20,11 +20,9 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import luagame  # noqa: E402
-from harness_reads import post_world  # noqa: E402
+from wowsim.market import load_errands, post_world  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-from harness_errands import KIND_GAME, load_errands
 
 # each kind: a wrong shape (refused with words naming the kind) and a right one not yet true
 CASES = {
@@ -47,9 +45,7 @@ CASES = {
 
 
 def main():
-    lua = luagame.runtime()
-    lua.execute(KIND_GAME)
-    lua.execute("""
+    lua = load_errands(before="""
         local use = WC.Use
         WC.Use = function(cap)
             local impl = use(cap)
@@ -61,7 +57,6 @@ def main():
         end
         WC.Has = function(cap, method) return (WC.Use(cap) or {})[method] end
     """)
-    load_errands(lua)
     lua.execute("""
         local E = WC.Errands
         MODULES[1]:Enable()
