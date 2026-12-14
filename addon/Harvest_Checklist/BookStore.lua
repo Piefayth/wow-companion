@@ -114,7 +114,7 @@ function Store.itemSources(id)
 	return FX.byItem[id] or {}, FX.localItemsReady()
 end
 function Store.services(kind)
-	return FX.serviceList(kind), Store.mapsReady()
+	return FX.services[kind] or {}, Store.mapsReady()
 end
 function Store.visits(e,map)
 	if not (e and e.npc) then return end
@@ -817,6 +817,13 @@ local function made(kind, e, map, asker)
 end
 function Store.baseline(e)
 	return (e.npc and C.Claims.BaselineNpc or C.Claims.BaselineObject)(e.npc or e.object)
+end
+-- A list can show distance to a reference without adding it to e.maps.
+function Store.located(e,map)
+	if not map then return false end
+	if e.maps[map] then return true end
+	local b = Store.baseline(e)
+	return b and b.points[map] ~= nil
 end
 function Store.reference(map, pts)
 	local m = C.Map(map)
@@ -1574,7 +1581,7 @@ local function score(j,key)
 	if thing then
 		if not e then return end
 		local map,x,y = player()
-		local here = map and e.maps[map]
+		local here = Store.located(e,map)
 		local at = not here and Store.bestLocation(e)
 		row.here, row.e, row.name = here,e,row.name or nameOf(e)
 		row.dist = here and B.Distance(Store.peekPlace(e,map),x,y) or nil

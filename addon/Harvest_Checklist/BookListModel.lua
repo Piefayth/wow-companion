@@ -309,15 +309,15 @@ local function zonesList(ent)
 	return grouped(items, o, groups), false
 end
 
--- e's row in need p's list, nil when it neither answers nor is unchecked: an unchecked one's row
--- leads with what would check it ("open its shop", its lead: kept before the distance as the
--- player walks) and its preview says what that would tell
+-- Only the browser fills missing service facts from the reference pack.
 function List.pickRow(e, p, pmap, px, py)
 	local a = FX.answers(e, p)
+	if a ~= "yes" and e.npc and FX.serviceHints(e, C.Claims.BaselineNpc(e.npc))[p.key] then a = "reference" end
 	if a == "no" then return nil end
-	local here = pmap and e.maps[pmap]
-	local it = P.thingRow(e, here and pmap or nil, here and true or false, px, py, nil, nil, p.key)
+	local here = Store.located(e,pmap)
+	local it = P.thingRow(e, here and pmap, here, px, py, nil, nil, p.key)
 	it.service = p.key
+	if a == "reference" then it.relation = "baseline_unverified" end
 	it.elsewhere = not here
 	if a == "unchecked" then
 		local check = FX.check(p)
@@ -330,7 +330,6 @@ end
 -- a row's words with its lead (List.pickRow's) before them
 function List.led(it, words)
 	if it.prefix then return join("  ", it.prefix, words) end
-	if it.suffix then return join(", ", words, it.suffix) end
 	if not it.lead then return words end
 	if it.tile then return it.lead .. " " .. words end
 	return (words and words ~= "") and (it.lead .. ", " .. words) or it.lead
@@ -373,14 +372,14 @@ function List.professionLevel(ent)
 	local pmap, px, py = player()
 	local count, unchecked = {}, {}
 	for _, e in ipairs(FX.serviceList("trainer")) do
-		if B.Holds(e, "trainer") then
+		if B.Holds(e, "trainer") or FX.serviceHints(e, C.Claims.BaselineNpc(e.npc)).trainer then
 			local kind, any = FX.trainerKind(e), false
 			for line in pairs(FX.professionsOf(e)) do
 				count[line], any = (count[line] or 0) + 1, true
 			end
 			if not any and (kind == nil or kind == TRAINER.profession or next(FX.lessonLines(e))) then
-				local here = pmap and e.maps[pmap]
-				local it = P.thingRow(e, here and pmap or nil, here and true or false, px, py)
+				local here = Store.located(e,pmap)
+				local it = P.thingRow(e, here and pmap, here, px, py)
 				it.elsewhere, it.unchecked, it.lead = not here, true, "open its lessons"
 				it.right = List.led(it, it.right)
 				unchecked[#unchecked + 1] = it
@@ -402,17 +401,15 @@ function List.professionLevel(ent)
 	end
 	return out, not Store.known()
 end
--- A profession's trainers (its skill line's; theirs saying so): here nearest first, then by zone
+-- A profession's trainers by skill line, nearest first, then by zone.
 function List.professionTrainers(ent, line)
 	local pmap, px, py = player()
 	local items = {}
 	for _, e in ipairs(FX.serviceList("trainer")) do
-		local whose = FX.professionsOf(e)[line]
-		if whose then
-			local here = pmap and e.maps[pmap]
-			local it = P.thingRow(e, here and pmap or nil, here and true or false, px, py)
+		if FX.professionsOf(e)[line] then
+			local here = Store.located(e,pmap)
+			local it = P.thingRow(e, here and pmap, here, px, py)
 			it.service, it.elsewhere = "trainer", not here
-			if whose == "theirs" and not e.unseen then it.suffix, it.right = "others", join(", ", it.right, "others") end
 			items[#items + 1] = it
 		end
 	end
@@ -424,9 +421,9 @@ function List.professionTrainers(ent, line)
 	return grouped(items, o, PICK_GROUPS), not Store.known()
 end
 
--- Home and Services share one pass over the current map.
+-- Home and Services recommend usable stops. Both factions remain browsable.
 function List.nearestAll(entries)
-	local pmap, px, py = player()
+	local pmap = player()
 	local by = {}
 	for _,p in ipairs(FX.PICKS) do
 		by[p.key] = {here=0,all=0,unchecked=0}
@@ -466,7 +463,7 @@ function List.nearestAll(entries)
 	end
 	for _, e in ipairs(entries or FX.byMap[pmap] or {}) do
 		local membership = FX.answersOf(e)
-		tally(e,membership)
+		if next(membership) and not Fmt.otherSide(Fmt.npcSide(e)) then tally(e,membership) end
 	end
 	return by
 end
@@ -493,7 +490,7 @@ local function hitRow(row)
 	elseif l.quest then
 		local ref = not C.Claims.Quest(l.quest) and not Store.book.quests[l.quest]
 		it = { key=l.key, name=l.name, link={quest=l.quest}, atlas=Fmt.ART.quest, unseen=ref,
-			dest=WC.Row.Place(P.thing(l.key)), right=ref and C.Claims.REFERENCE or "Quest" }
+			dest=WC.Row.Place(P.thing(l.key)), right="Quest" }
 	elseif l.recipe then
 		it = { key=l.key, name=C.Recipes[l.recipe][1], link={spell=l.recipe},
 			dest = WC.Row.Place(P.thing(l.key)), resolve=recipeHit, why="recipe" }
@@ -505,7 +502,6 @@ local function hitRow(row)
 	else
 		it = P.thingRow(l.e, l.here and pmap or nil, l.here and true or false, px, py, nil, l.base, nil, placeOf)
 		it.why = l.why or FX.why(l.e, l.hit)
-		if l.e.referenceOnly then it.right = C.Claims.REFERENCE end
 	end
 	if it.resolve then it.resolve(it); it.resolve = nil end
 	for k,v in pairs(it) do row[k] = v end

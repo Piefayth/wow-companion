@@ -628,6 +628,7 @@ function Item.howDoorSection(id, ref)
 	for _, fact in ipairs(f.types or {}) do
 		if fact.key:match("^observed:eglink%-") then add("other players' records")
 		elseif fact.key == "observed:ah" then add("the auction house")
+		elseif fact.key == "defined:eglink-quest" then add("EG Link quest data")
 		elseif fact.key:match("^defined:") then add("the game's own data")
 		else add("your play") end
 	end
@@ -867,12 +868,13 @@ function Item.claimItemSections(id, thingRow, pace)
 	if next(counted) then out[#out + 1] = { part = "source", label = "Source" .. DT, right = "", rows = Loot.dropSourceRows({ beta = beta, corpses = corpses }, "cidt"), way = "how" } end
 	return out
 end
--- a search hit's item row painted: its icon and the game's name (coloured by quality) once sent
+-- Search shows the acquisition method when known. Attribution lives on the item page.
 function Item.itemHit(it)
 	local full = itemRow(it.item, "")
 	it.icon = full.icon
 	if full.name ~= "An item the game has not sent yet" then it.name = full.name end
-	it.right, it.unseen = Recipe.itemWayShort(it.item)
+	local way, unseen = Recipe.itemWayShort(it.item)
+	it.right, it.unseen = way == C.Claims.REFERENCE and "Item" or way, unseen
 end
 -- A profession's page, a catalog for looking things up (player/research/profession-catalog-design-
 -- 2026-12-08.md): never leveling runs or earnings. The chips the player's of 2026-12-08: what was

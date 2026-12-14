@@ -19,7 +19,7 @@ OUT = ADDON / "Compendium_Baseline"
 SOURCE = Path(tempfile.gettempdir()) / "tier3-baseline/QuestieDB-Forever/QuestieDB"
 VERSION = "1.1.14"
 COMMIT = "1fe38c78a2b4cebe09f8d8a0e50181f0d59681b3"
-PACKED = "2026-12-12"
+PACKED = "2026-12-13"
 
 
 def decode(data):
@@ -225,8 +225,9 @@ def pack(source):
     def links(kind, key):
         return (compact(index[kind, key]) for index in (starts, ends, loot))
 
-    emit("npc", ((k, r.get(1), r.get(4), r.get(5), r.get(6), zone(r.get(9)), locations(r.get(7)), *links("n", k))
-                 for k, r in rows("Npc", 7)))
+    emit("npc", ((k, r.get(1), r.get(4), r.get(5), r.get(6), zone(r.get(9)), locations(r.get(7)),
+                  *links("n", k), r.get(13), r.get(14), r.get(15))
+                 for k, r in rows("Npc", 7, 13, 14, 15)))
     emit("object", ((k, r.get(1), locations(r.get(4)), *links("o", k)) for k, r in rows("Object", 4)))
     write("Data_Init.lua", f'''CompendiumBaseline = {{
     meta = {{ source = "QuestieDB-Forever v{VERSION}", commit = "{COMMIT}", licence = "GPL-3.0", packed = "{PACKED}" }},
@@ -250,6 +251,9 @@ Data_object.lua
 Data_item.lua
 {index}
 """)
+    for old in OUT.glob("Data_Index_*.lua"):
+        if old.name != index:
+            old.unlink()
     write("LICENSE-DATA.txt", f"""Structured facts reduced and repacked by WoW Companion on {PACKED}.
 QuestieDB-Forever v{VERSION}, QuestieDB contributors
 https://github.com/Questie/QuestieDB/tree/{COMMIT}

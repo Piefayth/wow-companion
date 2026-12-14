@@ -179,9 +179,20 @@ function FX.projectMaps(e)
 		end
 	end
 end
+-- Browse reference candidates without filing them in the live service index.
 function FX.serviceList(key)
 	local p = FX.pick(key)
-	return FX.services[p and p.sells and "vendor" or key] or {}
+	local seen = FX.services[p and p.sells and "vendor" or key] or {}
+	local pack = Src.Baseline()
+	local refs = pack and pack.index and pack.index.services[key]
+	if not refs then return seen end
+	local list = {}
+	for i,e in ipairs(seen) do list[i] = e end
+	C.Claims.Postings(refs,function(kind,id)
+		local e = C.BookStore.entry(kind,id)
+		if e and not seen[e] then list[#list+1] = e end
+	end)
+	return list
 end
 
 -- Full counts are only requested by the zone browser.
@@ -361,7 +372,7 @@ end
 -- waits for it (FX.waitItem, FX.waitQuest); Creatures publishes NPC changes by ID.
 function FX.fields(e)
 	local key = keyOf(e)
-	local f = { name = {}, title = {}, service = {}, ware = {}, lesson = {}, drop = {}, gave = {}, quest = {}, zone = {} }
+	local f = { name = {}, title = {}, service = FX.serviceWords(e), ware = {}, lesson = {}, drop = {}, gave = {}, quest = {}, zone = {} }
 	local function item(id, into)
 		local name = R.ItemName(id)
 		if name then into[#into + 1] = name return end
@@ -371,11 +382,14 @@ function FX.fields(e)
 	end
 	if e.npc then
 		f.name[1], f.title[1] = C.NpcFields(e.npc,e.claims)
-		f.name[1] = f.name[1] or C.Claims.BaselineName("npc", e.npc)
+		local b = C.Claims.BaselineNpc(e.npc)
+		if b then
+			f.name[1], f.title[1] = f.name[1] or b.name, f.title[1] or b.title
+			for _,label in pairs(FX.serviceHints(e,b)) do f.service[#f.service+1] = label end
+		end
 	else
 		f.name[1] = C.Claims.PackedName("object",e.object) or C.Claims.BaselineName("object",e.object) or nameOf(e)
 	end
-	f.service = FX.serviceWords(e)
 	local record = e.personal and FX.personal.search[key]
 	f.postings = record and record.words
 	for line in pairs(FX.professionsOf(e)) do
@@ -780,27 +794,13 @@ local function vendorSells(e, kind)
 	end
 	return seen and "no" or "unchecked"
 end
-local function isRidingTrainer(e)
-	if not e.npc then return "no" end
-	local title = Fmt.titleOf(e)
-	if type(title) == "string" and (title:find("Riding Trainer", 1, true) or title:find("Riding Instructor", 1, true)) then
-		return "yes"
-	end
-	local cl = C.Claims and C.Claims.Trainer and C.Claims.Trainer(e.npc)
-	if cl then
-		for _, w in ipairs(cl) do
-			local n = type(w) == "table" and (w.name or (w.spell and R.SpellName and R.SpellName(w.spell)))
-			if type(n) == "string" and (n:find("Riding", 1, true) or n:find("Horsemanship", 1, true) or n:find("Mechanostrider Piloting", 1, true)) then
-				return "yes"
-			end
-		end
-	end
-	return "no"
+local function ridingTitle(title)
+	return title and (title:match("Riding Instructor$") or title:match("Riding Trainer$") or title=="Mechanostrider Pilot")
 end
 -- whether e answers need p: "yes", "no", or "unchecked" (a thing of the need's kind whose fact no
 -- record has said)
 function FX.answers(e, p)
-	if p.riding then return isRidingTrainer(e) end
+	if p.riding then return ridingTitle(Fmt.titleOf(e)) and "yes" or "no" end
 	if p.services then
 		for w in pairs(p.services) do
 			if B.Offers(e, w) then return "yes" end
@@ -811,9 +811,28 @@ function FX.answers(e, p)
 	if p.sells then return vendorSells(e, p.sells) end
 	if not p.fact then return "yes" end
 	local v = B.Fact(e, p.fact)
-	if v == nil then v = B.Claimed(e, p.fact) end -- other players' word, its row said as theirs
+	if v == nil then v = B.Claimed(e, p.fact) end
 	if v == nil then return "unchecked" end
 	return v == p.want and "yes" or "no"
+end
+-- QuestieDB Forever npcFlags. Missing bits give no evidence against a service.
+local FLAGS = {vendor=4, flight=8, trainer=16, inn=128, bank=256, auction=4096, stable=8192, repair=16384}
+function FX.serviceHints(e,b)
+	local out = {}
+	if not (b and b.npcFlags) then return out end
+	for key, bit in pairs(FLAGS) do
+		if math.floor(b.npcFlags / bit) % 2 == 1 then
+			if key=="trainer" then
+				if not B.Holds(e,key) then out.trainer = "Trainer" end
+				if ridingTitle(b.title) and not Fmt.titleOf(e) then out.riding = "Riding trainer" end
+			else
+				local p = FX.pick(key)
+				local known = p.fact and (B.Fact(e,p.fact)~=nil or B.Claimed(e,p.fact)~=nil)
+				if not known and FX.answers(e,p)~="yes" then out[key] = p.name end
+			end
+		end
+	end
+	return out
 end
 -- Keep an inverted index for nearest-service lookups. Recheck candidates on read.
 FX.ans = FX.ans or setmetatable({},{__mode="k"})

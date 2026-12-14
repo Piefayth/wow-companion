@@ -30,7 +30,15 @@ for _,kind in ipairs({"npc","object","quest"}) do
                 for m in pairs(t or {}) do post(out.byMap,m,addr) end
             end
             if reference then
-                maps((kind=="npc" and cl.BaselineNpc or cl.BaselineObject)(id).points)
+                local b=(kind=="npc" and cl.BaselineNpc or cl.BaselineObject)(id)
+                maps(b.points)
+                if kind=="npc" then
+                    words(b.title,addr)
+                    for key,label in pairs(X.serviceHints(B.blank(id),b)) do
+                        post(out.services,key,addr)
+                        words(label,addr)
+                    end
+                end
             else
                 local raw=(kind=="npc" and cl.Npc or cl.Object)(id)
                 -- A skinning-only report can add map evidence to a member
