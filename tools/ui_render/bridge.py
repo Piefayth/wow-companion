@@ -100,6 +100,25 @@ do
 			return l, b, r, t, sc
 		end
 
+		-- StatusBar intrinsic fill texture placement (spans [0, frac] along bar orientation)
+		if p and p.kind == "StatusBar" and p._sbTex == s then
+			local lo = tonumber(p.minVal) or 0
+			local hi = p.maxVal ~= nil and tonumber(p.maxVal) or 1
+			local val = tonumber(p.value) or 0
+			local frac = (hi <= lo) and 0 or math.max(0, math.min(1, (val - lo) / (hi - lo)))
+			local l, b, r, t = pl, pb, pr, pt
+			if tostring(p.orientation or "HORIZONTAL"):upper() == "VERTICAL" then
+				t = pb + (pt - pb) * frac
+			else
+				r = pl + (pr - pl) * frac
+			end
+			s._rl, s._rb, s._rr, s._rt, s._ss, s._gen = l, b, r, t, sc, UI_GEN
+			s._sl, s._sb, s._sw, s._sh = l / sc, b / sc, (r - l) / sc, (t - b) / sc
+			s.left, s.top, s.w, s.h = s._sl, s._sb + s._sh, s._sw, s._sh
+			s._visiting = nil
+			return l, b, r, t, sc
+		end
+
 		local ap = s.allPoints
 		local hl, hr, hm, vb, vt, vm
 		local hasExpH, hasExpV = false, false
@@ -479,19 +498,28 @@ do
 		if h then return h[1], h[2], h[3], h[4] end
 		return 0, 0, 0, 0
 	end
-	function m.SetStatusBarTexture(s, t)
+	function m.SetStatusBarTexture(s, t, layer)
 		s.statusBarTexture = t
-		local st = s:GetStatusBarTexture()
-		if type(t) == "string" then st:SetTexture(t) end
+		if type(t) == "table" then
+			s._sbTex = t
+			if layer then t.drawLayer = layer end
+		else
+			local st = s:GetStatusBarTexture()
+			if type(t) == "string" or type(t) == "number" then st:SetTexture(t) end
+			st.drawLayer = layer or st.drawLayer or "ARTWORK"
+		end
+		dirty()
 	end
 	function m.SetStatusBarColor(s, r, g, b, a)
 		s.statusBarColor = { r, g, b, a or 1 }
 		s:GetStatusBarTexture():SetVertexColor(r, g, b, a or 1)
 	end
-	function m.SetMinMaxValues(s, lo, hi) s.minVal, s.maxVal = lo, hi end
+	function m.SetMinMaxValues(s, lo, hi) s.minVal, s.maxVal = lo, hi dirty() end
 	function m.GetMinMaxValues(s) return s.minVal or 0, s.maxVal or 1 end
-	function m.SetValue(s, v) s.value = v end
+	function m.SetValue(s, v) s.value = v dirty() end
 	function m.GetValue(s) return s.value or 0 end
+	function m.SetOrientation(s, o) s.orientation = o dirty() end
+	function m.GetOrientation(s) return s.orientation or "HORIZONTAL" end
 	function m.AddLine(s, t, r, g, b, wrap)
 		s.lines = s.lines or {}
 		s.lines[#s.lines + 1] = { left = t, lr = r, lg = g, lb = b, wrap = wrap }
@@ -587,6 +615,7 @@ function _UI_COLLECT_NODES()
 			end
 		end
 		local fontName = type(f.font) == "string" and f.font or (type(f.font) == "table" and f.font.name or nil)
+		local sbTex = (kind == "StatusBar" and f._sbTex) and MADEAT(f._sbTex) or 0
 		out[#out + 1] = {
 			i, kind, f.name, pid, f.shown == true,
 			f._ew, f._eh, f.scale or 1, f.alpha or 1, f.ignoreParentAlpha == true,
@@ -594,7 +623,8 @@ function _UI_COLLECT_NODES()
 			ap, pdata,
 			f.text, fontName, f.fontFile, f.fontHeight, f.fontFlags,
 			f.wraps ~= false, f.maxLines or 0, f.nonSpaceWrap == true, f.indentedWordWrap == true,
-			f.spacing or 0, f.justifyH, f.justifyV, f.atlas, f.texture
+			f.spacing or 0, f.justifyH, f.justifyV, f.atlas, f.texture,
+			kind == "StatusBar", sbTex, f.minVal or 0, f.maxVal ~= nil and f.maxVal or 1, f.value or 0, f.orientation or "HORIZONTAL"
 		}
 		end
 	end
@@ -989,6 +1019,12 @@ class UIBridge:
                 justify_v=row[29],
                 atlas=row[30],
                 texture=row[31],
+                is_status_bar=bool(row[32]),
+                status_bar_tex_id=int(row[33]) if row[33] else None,
+                sb_min=float(row[34] or 0.0),
+                sb_max=float(row[35] if row[35] is not None else 1.0),
+                sb_val=float(row[36] or 0.0),
+                sb_orientation=str(row[37] or "HORIZONTAL"),
             )
         return nodes, int(root_id)
 

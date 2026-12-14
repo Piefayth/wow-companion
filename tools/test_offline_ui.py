@@ -1015,6 +1015,113 @@ def test_hidpi_pixel_ratio_and_hit_testing() -> None:
     near(cur_y / ui_scale, bb + bh * 0.5, eps=0.5, label="4K GetCursorPosition/scale y")
 
 
+def test_statusbar_intrinsic_fill_spark_and_cross_frame_draw_layers() -> None:
+    """Verify StatusBar intrinsic _sbTex fill + anchored spark vertical alignment, cross-frame
+    (strata, frameLevel, drawLayer, drawSubLevel) draw order, and non-bleeding BILINEAR UV crops."""
+    from PIL import Image
+    from ui_render.compositor import _sample_tiled
+
+    lua = luagame.ui()
+    bridge = UIBridge(lua, screen_w=640, screen_h=480)
+    comp = Compositor(bridge)
+    lua.execute(r"""
+        -- 1. Horizontal StatusBar with unanchored _sbTex + spark anchored ("CENTER", _sbTex, "RIGHT")
+        bar = CreateFrame("StatusBar", "TestBar", UIParent)
+        bar:SetSize(200, 20)
+        bar:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 40, -40)
+        bar:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
+        bar:SetStatusBarColor(0.2, 0.8, 0.3, 1.0)
+        bar:SetMinMaxValues(0, 100)
+        bar:SetValue(50)
+
+        spark = bar:CreateTexture(nil, "OVERLAY")
+        spark:SetColorTexture(1.0, 0.9, 0.2, 1.0)
+        spark:SetSize(8, 12)
+        spark:SetPoint("CENTER", bar:GetStatusBarTexture(), "RIGHT")
+
+        -- 2. Vertical StatusBar at 25%
+        vbar = CreateFrame("StatusBar", "TestVBar", UIParent)
+        vbar:SetSize(20, 100)
+        vbar:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 280, -40)
+        vbar:SetOrientation("VERTICAL")
+        vbar:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
+        vbar:SetMinMaxValues(0, 100)
+        vbar:SetValue(25)
+
+        -- 3. Cross-frame drawLayer/subLevel order at identical (strata, frameLevel)
+        frameA = CreateFrame("Frame", "LayerFrameA", UIParent)
+        frameA:SetFrameStrata("DIALOG")
+        frameA:SetFrameLevel(21)
+        frameA:SetSize(80, 40)
+        frameA:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 40, -120)
+        texBorder = frameA:CreateTexture(nil, "BORDER", nil, 0)
+        texBorder:SetColorTexture(1, 0, 0, 1)
+        texBorder:SetPoint("TOPLEFT", frameA, "TOPLEFT", 0, 0)
+        texBorder:SetSize(40, 40)
+        texBgHi = frameA:CreateTexture(nil, "BACKGROUND", nil, 5)
+        texBgHi:SetColorTexture(0, 1, 0, 1)
+        texBgHi:SetPoint("TOPRIGHT", frameA, "TOPRIGHT", 0, 0)
+        texBgHi:SetSize(40, 40)
+
+        -- Created AFTER frameA at the SAME (DIALOG, 21), but lower layer BACKGROUND:1 -> must draw BEHIND both!
+        frameB = CreateFrame("Frame", "LayerFrameB", UIParent)
+        frameB:SetFrameStrata("DIALOG")
+        frameB:SetFrameLevel(21)
+        frameB:SetSize(80, 40)
+        frameB:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 40, -120)
+        texBgLo = frameB:CreateTexture(nil, "BACKGROUND", nil, 1)
+        texBgLo:SetColorTexture(0, 0, 1, 1)
+        texBgLo:SetAllPoints(frameB)
+    """)
+    g = lua.globals()
+    img = comp.render(background=(0, 0, 0, 255))
+    arr = np.asarray(img)
+
+    # StatusBar horizontal fill & spark alignment
+    bar_r = bridge.solved[int(g.MADEAT(g.bar))]
+    tex_r = bridge.solved[int(g.MADEAT(g.bar._sbTex))]
+    spk_r = bridge.solved[int(g.MADEAT(g.spark))]
+    assert tex_r.visible, "StatusBar _sbTex must be visible when value > min"
+    near(tex_r.width, 100.0, eps=0.1, label="StatusBar fill width at 50%")
+    near(tex_r.height, 20.0, eps=0.1, label="StatusBar fill height")
+    near(spk_r.center_x, bar_r.left + 100.0, eps=0.1, label="Spark center_x at fill tip")
+    near(spk_r.center_y, bar_r.center_y, eps=0.1, label="Spark center_y vertically centered on bar")
+
+    # Rendered pixels: left fill green, spark yellow at tip (x=140, y=50), right unfilled black (x=200, y=50)
+    assert arr[50, 80, 1] > 180 and arr[50, 80, 0] < 80, f"expected green bar fill, got {arr[50, 80]}"
+    assert arr[50, 140, 0] > 220 and arr[50, 140, 1] > 200, f"expected centered yellow spark, got {arr[50, 140]}"
+    assert arr[50, 200, :3].max() == 0, f"expected unfilled bar right half to be black, got {arr[50, 200]}"
+
+    # Value == 0 hides fill while keeping spark vertically centered at left edge
+    lua.execute("bar:SetValue(0)")
+    bridge.ensure_layout()
+    tex_r0 = bridge.solved[int(g.MADEAT(g.bar._sbTex))]
+    spk_r0 = bridge.solved[int(g.MADEAT(g.spark))]
+    assert not tex_r0.visible, "StatusBar _sbTex must be hidden when value == min"
+    near(spk_r0.center_y, bar_r.center_y, eps=0.1, label="Spark center_y stays centered at 0%")
+
+    # Vertical StatusBar at 25%
+    vbar_r = bridge.solved[int(g.MADEAT(g.vbar))]
+    vtex_r = bridge.solved[int(g.MADEAT(g.vbar._sbTex))]
+    assert vtex_r.visible
+    near(vtex_r.height, 25.0, eps=0.1, label="Vertical StatusBar fill height at 25%")
+    near(vtex_r.bottom, vbar_r.bottom, eps=0.1, label="Vertical StatusBar anchored at bottom")
+
+    # Cross-frame drawLayer/subLevel order at (DIALOG, 21)
+    assert arr[140, 60, 0] == 255 and arr[140, 60, 2] == 0, f"frameA BORDER:0 must beat frameB BACKGROUND:1, got {arr[140, 60]}"
+    assert arr[140, 100, 1] == 255 and arr[140, 100, 2] == 0, f"frameA BACKGROUND:5 must beat frameB BACKGROUND:1, got {arr[140, 100]}"
+
+    # Non-wrapping UV crop clamping + BILINEAR: two stacked 4px bands (alpha=255 and alpha=40) must not bleed or overshoot
+    src = np.zeros((8, 16, 4), dtype=np.uint8)
+    src[0:4, :, :] = (255, 255, 255, 255)
+    src[4:8, :, :] = (255, 255, 255, 40)
+    pil_src = Image.fromarray(src, "RGBA")
+    band_top = _sample_tiled(pil_src, 16, 2, 0.0, 1.0, 0.0, 0.5)
+    band_bot = _sample_tiled(pil_src, 16, 2, 0.0, 1.0, 0.5, 1.0)
+    assert int(band_top[..., 3].min()) == 255, f"top UV band bled into bottom band: {band_top[..., 3]}"
+    assert int(band_bot[..., 3].max()) == 40, f"bottom UV band bled into top band: {band_bot[..., 3]}"
+
+
 def main() -> int:
     tests = [
         test_feed_a_assets,
@@ -1027,6 +1134,7 @@ def main() -> int:
         test_hittest_occlusion_clip_scroll_hover,
         test_compositor_strata_alpha_add_texcoord_clip,
         test_compositor_shadow_bg_layer_vertexcolor_mask_and_lines,
+        test_statusbar_intrinsic_fill_spark_and_cross_frame_draw_layers,
         test_live_workbench_e2e_journeys,
     ]
     for fn in tests:

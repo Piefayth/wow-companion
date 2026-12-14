@@ -2,8 +2,7 @@
 
 Renders any live Lua UI tree bound via UIBridge with exact WoW visual semantics:
 - Strata ordering: WORLD < BACKGROUND < LOW < MEDIUM < HIGH < DIALOG < FULLSCREEN < FULLSCREEN_DIALOG < TOOLTIP
-- Frame ordering within strata: (frameLevel, creationOrder)
-- Region ordering within frame: DrawLayer (BACKGROUND < BORDER < ARTWORK < OVERLAY < HIGHLIGHT) -> (drawSubLevel, creationOrder)
+- Frame & region draw ordering: (strata, frameLevel, drawLayer, drawSubLevel, frameOrder, regionOrder)
 - Alpha inheritance (honoring SetIgnoreParentAlpha)
 - Nested clipping (ScrollFrame viewports & SetClipsChildren)
 - Solid textures, SetGradient (HORIZONTAL/VERTICAL with CreateColor), SetVertexColor tinting
@@ -103,7 +102,7 @@ def _blend_rect(
     d = fb[dy0:dy1, dx0:dx1].astype(np.float32)
 
     if additive:
-        out_rgb = np.minimum(255.0, d[..., :3] + s[..., :3] * sa)
+        out_rgb = np.minimum(255.0, d[..., :3] + s[..., :3] * sa + 0.5)
         out_a = np.maximum(d[..., 3:4], s[..., 3:4])
         fb[dy0:dy1, dx0:dx1, :3] = out_rgb.astype(np.uint8)
         fb[dy0:dy1, dx0:dx1, 3:4] = out_a.astype(np.uint8)
@@ -141,9 +140,9 @@ def _blend_solid(
     sr, sg, sb = r * 255.0, g * 255.0, b * 255.0
     if additive:
         d = fb[dy0:dy1, dx0:dx1, :3].astype(np.float32)
-        d[..., 0] = np.minimum(255.0, d[..., 0] + sr * a)
-        d[..., 1] = np.minimum(255.0, d[..., 1] + sg * a)
-        d[..., 2] = np.minimum(255.0, d[..., 2] + sb * a)
+        d[..., 0] = np.minimum(255.0, d[..., 0] + sr * a + 0.5)
+        d[..., 1] = np.minimum(255.0, d[..., 1] + sg * a + 0.5)
+        d[..., 2] = np.minimum(255.0, d[..., 2] + sb * a + 0.5)
         fb[dy0:dy1, dx0:dx1, :3] = d.astype(np.uint8)
         return
     if a >= 0.999:
@@ -180,7 +179,7 @@ def _sample_tiled(img: Image.Image, dst_w: int, dst_h: int, u0: float, u1: float
     if sw <= 0 or sh <= 0:
         return np.zeros((max(1, dst_h), max(1, dst_w), 4), dtype=np.uint8)
 
-    # Fast path: standard full or cropped sub-image without tiling -> Pillow LANCZOS/BILINEAR for crisp edges!
+    # Non-wrapping UV path: crop to UV sub-rect first so BILINEAR never bleeds across texture atlas/band seams
     if 0.0 <= min(u0, u1) and max(u0, u1) <= 1.0001 and 0.0 <= min(v0, v1) and max(v0, v1) <= 1.0001:
         flip_x = u0 > u1
         flip_y = v0 > v1
@@ -196,8 +195,7 @@ def _sample_tiled(img: Image.Image, dst_w: int, dst_h: int, u0: float, u1: float
         if flip_y:
             sub = sub.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
         if sub.size != (dst_w, dst_h):
-            resample = Image.Resampling.BILINEAR if (dst_w > sub.size[0] * 2 or dst_h > sub.size[1] * 2) else Image.Resampling.LANCZOS
-            sub = sub.resize((dst_w, dst_h), resample)
+            sub = sub.resize((dst_w, dst_h), Image.Resampling.BILINEAR)
         res = np.asarray(sub, dtype=np.uint8)
     else:
         # Repeating / tiled UV path (WoW slate, vines, rock, bars) with separable GPU-style bilinear sampling
@@ -301,52 +299,44 @@ class Compositor:
         frames_tbl = g.FRAMES
         n_frames = len(frames_tbl)
 
-        # Group visible frames & collect their draw lists
-        # Each frame has strata_rank, level, creation_order
-        draw_frames: List[Tuple[int, int, int, int, Any, SolvedRect]] = []
-        frame_regions: Dict[int, List[Tuple[int, int, int, int, Any, SolvedRect]]] = {}
+        # Collect visible frames and build one unified draw queue ordered by WoW's exact pipeline:
+        # (strata, frameLevel, drawLayer, drawSubLevel, frameCreationOrder, regionCreationOrder)
+        visible_frames: Dict[int, Tuple[int, int, Any, SolvedRect, Tuple[int, int, int, int]]] = {}
+        regions_by_parent: Dict[int, List[Tuple[int, int, int, Any, SolvedRect]]] = {}
 
-        # First collect regions grouped by parent frame id
         for nid in range(1, n_frames + 1):
             f = frames_tbl[nid]
             r = self.bridge.solved.get(nid)
             if not r or not r.visible or r.eff_alpha <= 0.001:
                 continue
             kind = str(f.kind or "Frame")
-            if kind in ("AnimationGroup", "Animation", "Font", "MaskTexture"):
+            if kind in ("AnimationGroup", "Animation", "Font", "MaskTexture", "GameTooltip"):
                 continue
             if kind in ("Texture", "FontString", "Line"):
                 pid = int(g.MADEAT(f.parent) or 0) if f.parent is not None else 0
                 layer_name = str(f.drawLayer or ("OVERLAY" if kind == "FontString" else "ARTWORK")).upper()
                 layer_rank = LAYER_ORDER.get(layer_name, 2)
                 sub = int(f.drawSubLevel or 0)
-                frame_regions.setdefault(pid, []).append((layer_rank, sub, nid, nid, f, r))
+                regions_by_parent.setdefault(pid, []).append((layer_rank, sub, nid, f, r))
             else:
-                if kind == "GameTooltip":
-                    continue  # Composited last on TOOLTIP strata
+                fclip = self._screen_clip(r.clip_rect, sw, sh)
+                if fclip[2] <= fclip[0] or fclip[3] <= fclip[1]:
+                    continue
                 strata = str(f.GetFrameStrata(f) or "MEDIUM").upper()
                 srank = STRATA_ORDER.get(strata, 3)
                 level = int(f.GetFrameLevel(f) or 1)
-                draw_frames.append((srank, level, nid, nid, f, r))
+                visible_frames[nid] = (srank, level, f, r, fclip)
 
-        draw_frames.sort(key=lambda t: (t[0], t[1], t[2]))
-
-        # Pillow Image wrapper used for text/line drawing synced cleanly with `fb`
-        # We composite textures into `fb` directly, and flush text/lines through a PIL view when needed
-        for _srank, _level, _ord, fid, frame, frect in draw_frames:
-            fclip = self._screen_clip(frect.clip_rect, sw, sh)
-            if fclip[2] <= fclip[0] or fclip[3] <= fclip[1]:
-                continue
-
-            # 1. Backdrop (if SetBackdrop was called on this frame)
+        # Op tags: 0=backdrop_bg, 1=backdrop_edge, 2=texture, 3=line, 4=fontstring, 5=editbox
+        draw_ops: List[Tuple[int, int, int, int, int, int, int, Any, SolvedRect, Tuple[int, int, int, int]]] = []
+        for fid, (srank, level, frame, frect, fclip) in visible_frames.items():
             if frame.backdrop is not None:
-                self._draw_backdrop(fb, frame, frect, fclip, sw, sh)
+                draw_ops.append((srank, level, 0, -9, fid, 0, 0, frame, frect, fclip))
+                draw_ops.append((srank, level, 1, 0, fid, 0, 1, frame, frect, fclip))
 
-            # 2. Frame's own regions in exact DrawLayer / drawSubLevel / creation order
-            regs = frame_regions.get(fid)
+            regs = regions_by_parent.get(fid)
             if regs:
-                regs.sort(key=lambda t: (t[0], t[1], t[2]))
-                for layer_rank, _sub, _rord, rid, reg, rrect in regs:
+                for layer_rank, sub, rid, reg, rrect in regs:
                     # Honor button state textures & HIGHLIGHT layer visibility rule
                     if layer_rank == 4:
                         try:
@@ -366,17 +356,32 @@ class Compositor:
                         continue
                     rkind = str(reg.kind)
                     if rkind == "Texture":
-                        self._draw_texture(fb, reg, rrect, rclip, sh, status_bar_parent=(frame if str(frame.kind) == "StatusBar" and frame._sbTex == reg else None))
+                        draw_ops.append((srank, level, layer_rank, sub, fid, rid, 2, reg, rrect, rclip))
                     elif rkind == "Line":
-                        self._draw_line(fb, reg, rrect, rclip, sh)
+                        draw_ops.append((srank, level, layer_rank, sub, fid, rid, 3, reg, rrect, rclip))
                     elif rkind == "FontString":
-                        self._draw_fontstring(fb, reg, rrect, rclip, sh)
+                        draw_ops.append((srank, level, layer_rank, sub, fid, rid, 4, reg, rrect, rclip))
 
-            # 3. EditBox text & focus caret (when EditBox has text or keyboard focus)
             if str(frame.kind) == "EditBox":
-                self._draw_editbox(fb, frame, frect, fclip, sh)
+                draw_ops.append((srank, level, 3, 1, fid, fid, 5, frame, frect, fclip))
 
-        # 4. Floating GameTooltip (TOOLTIP strata, always on top)
+        draw_ops.sort(key=lambda t: (t[0], t[1], t[2], t[3], t[4], t[5]))
+
+        for _sr, _lv, _lr, _sub, _fid, _rid, op, obj, rect, clip in draw_ops:
+            if op == 2:
+                self._draw_texture(fb, obj, rect, clip, sh)
+            elif op == 4:
+                self._draw_fontstring(fb, obj, rect, clip, sh)
+            elif op == 3:
+                self._draw_line(fb, obj, rect, clip, sh)
+            elif op == 0:
+                self._draw_backdrop_bg(fb, obj, rect, clip, sh)
+            elif op == 1:
+                self._draw_backdrop_edge(fb, obj, rect, clip, sh)
+            elif op == 5:
+                self._draw_editbox(fb, obj, rect, clip, sh)
+
+        # Floating GameTooltip (TOOLTIP strata, always on top)
         gt = g.GameTooltip
         if gt is not None and gt.IsShown(gt):
             self._draw_tooltip(fb, gt, sw, sh)
@@ -392,7 +397,7 @@ class Compositor:
                 # Include nearby visible attached chrome (top tab strip, L1/R1 bumpers, FrameGlow)
                 wx0, wy0, wx1, wy1 = x0, y0, x1, y1
                 reach = 56.0 * sc
-                for _sr, _lv, _ord, fid, f, fr in draw_frames:
+                for fid, (_sr, _lv, _f, fr, _fc) in visible_frames.items():
                     if fid == nid or fid == self.bridge.root_id:
                         continue
                     fx0, fy0, fx1, fy1 = fr.to_screen_box(sh)
@@ -427,19 +432,8 @@ class Compositor:
         rect: SolvedRect,
         clip: Tuple[int, int, int, int],
         sh: int,
-        status_bar_parent: Any = None,
     ) -> None:
         sx0, sy0, sx1, sy1 = rect.to_screen_box(sh)
-        # StatusBar fill clipping by current value / [min, max]
-        if status_bar_parent is not None:
-            lo = float(status_bar_parent.minVal or 0.0)
-            hi = float(status_bar_parent.maxVal if status_bar_parent.maxVal is not None else 1.0)
-            val = float(status_bar_parent.value or 0.0)
-            frac = 0.0 if hi <= lo else max(0.0, min(1.0, (val - lo) / (hi - lo)))
-            if frac <= 0.0:
-                return
-            sx1 = sx0 + (sx1 - sx0) * frac
-
         x0 = int(round(sx0))
         y0 = int(round(sy0))
         x1 = int(round(sx1))
@@ -604,16 +598,18 @@ class Compositor:
         ramp = v1 * (1.0 - t) + v2 * t
         return np.clip(np.broadcast_to(ramp, (dh, dw, 4)) + 0.5, 0.0, 255.0).astype(np.uint8)
 
-    def _draw_backdrop(
+    def _draw_backdrop_bg(
         self,
         fb: np.ndarray,
         frame: Any,
         rect: SolvedRect,
         clip: Tuple[int, int, int, int],
-        sw: int,
         sh: int,
     ) -> None:
         bd = frame.backdrop
+        bg_file = bd["bgFile"]
+        if not bg_file:
+            return
         sc = rect.eff_scale
         sx0, sy0, sx1, sy1 = rect.to_screen_box(sh)
         insets = bd["insets"]
@@ -622,39 +618,49 @@ class Compositor:
         it = float(insets["top"] or 0) * sc if insets else 0.0
         ib = float(insets["bottom"] or 0) * sc if insets else 0.0
         bx0, by0, bx1, by1 = int(round(sx0 + il)), int(round(sy0 + it)), int(round(sx1 - ir)), int(round(sy1 - ib))
-
-        bg_file = bd["bgFile"]
+        if bx1 <= bx0 or by1 <= by0:
+            return
         bg_col = _lua_color(frame.backdropColor, (0.08, 0.08, 0.11, 0.92))
-        if bg_file and bx1 > bx0 and by1 > by0:
-            img = self.bridge.assets.load_texture_image(bg_file)
-            if img is not None:
-                bw, bh = bx1 - bx0, by1 - by0
-                tile = bool(bd["tile"])
-                tile_sz = float(bd["tileSize"] or img.size[0] or 16) * sc
-                if tile and tile_sz > 0:
-                    arr = _sample_tiled(img, bw, bh, 0.0, bw / tile_sz, 0.0, bh / tile_sz)
-                else:
-                    arr = _sample_tiled(img, bw, bh, 0.0, 1.0, 0.0, 1.0)
-                farr = arr.astype(np.float32)
-                farr[..., 0] *= bg_col[0]
-                farr[..., 1] *= bg_col[1]
-                farr[..., 2] *= bg_col[2]
-                farr[..., 3] *= bg_col[3] * rect.eff_alpha
-                _blend_rect(fb, np.clip(farr + 0.5, 0, 255).astype(np.uint8), bx0, by0, clip)
+        img = self.bridge.assets.load_texture_image(bg_file)
+        if img is not None:
+            bw, bh = bx1 - bx0, by1 - by0
+            tile = bool(bd["tile"])
+            tile_sz = float(bd["tileSize"] or img.size[0] or 16) * sc
+            if tile and tile_sz > 0:
+                arr = _sample_tiled(img, bw, bh, 0.0, bw / tile_sz, 0.0, bh / tile_sz)
             else:
-                _blend_solid(fb, bx0, by0, bx1, by1, (bg_col[0], bg_col[1], bg_col[2], bg_col[3] * rect.eff_alpha), clip)
+                arr = _sample_tiled(img, bw, bh, 0.0, 1.0, 0.0, 1.0)
+            farr = arr.astype(np.float32)
+            farr[..., 0] *= bg_col[0]
+            farr[..., 1] *= bg_col[1]
+            farr[..., 2] *= bg_col[2]
+            farr[..., 3] *= bg_col[3] * rect.eff_alpha
+            _blend_rect(fb, np.clip(farr + 0.5, 0, 255).astype(np.uint8), bx0, by0, clip)
+        else:
+            _blend_solid(fb, bx0, by0, bx1, by1, (bg_col[0], bg_col[1], bg_col[2], bg_col[3] * rect.eff_alpha), clip)
 
-        edge_file = bd["edgeFile"]
-        if edge_file:
-            bcol = _lua_color(frame.backdropBorderColor, (0.65, 0.55, 0.35, 1.0))
-            edge_sz = max(1, int(round(float(bd["edgeSize"] or 12) * sc)))
-            t = max(1, min(int(round(3 * max(1.0, sc))), edge_sz // 5))
-            c = (bcol[0], bcol[1], bcol[2], bcol[3] * rect.eff_alpha)
-            ex0, ey0, ex1, ey1 = int(round(sx0)), int(round(sy0)), int(round(sx1)), int(round(sy1))
-            _blend_solid(fb, ex0, ey0, ex1, ey0 + t, c, clip)
-            _blend_solid(fb, ex0, ey1 - t, ex1, ey1, c, clip)
-            _blend_solid(fb, ex0, ey0, ex0 + t, ey1, c, clip)
-            _blend_solid(fb, ex1 - t, ey0, ex1, ey1, c, clip)
+    def _draw_backdrop_edge(
+        self,
+        fb: np.ndarray,
+        frame: Any,
+        rect: SolvedRect,
+        clip: Tuple[int, int, int, int],
+        sh: int,
+    ) -> None:
+        bd = frame.backdrop
+        if not bd["edgeFile"]:
+            return
+        sc = rect.eff_scale
+        sx0, sy0, sx1, sy1 = rect.to_screen_box(sh)
+        bcol = _lua_color(frame.backdropBorderColor, (0.65, 0.55, 0.35, 1.0))
+        edge_sz = max(1, int(round(float(bd["edgeSize"] or 12) * sc)))
+        t = max(1, min(int(round(3 * max(1.0, sc))), edge_sz // 5))
+        c = (bcol[0], bcol[1], bcol[2], bcol[3] * rect.eff_alpha)
+        ex0, ey0, ex1, ey1 = int(round(sx0)), int(round(sy0)), int(round(sx1)), int(round(sy1))
+        _blend_solid(fb, ex0, ey0, ex1, ey0 + t, c, clip)
+        _blend_solid(fb, ex0, ey1 - t, ex1, ey1, c, clip)
+        _blend_solid(fb, ex0, ey0, ex0 + t, ey1, c, clip)
+        _blend_solid(fb, ex1 - t, ey0, ex1, ey1, c, clip)
 
     def _draw_line(
         self,

@@ -83,6 +83,13 @@ class LayoutNode:
     # Texture/Atlas intrinsic size fallback
     atlas: Optional[str] = None
     texture: Optional[Any] = None
+    # StatusBar intrinsic fill texture state
+    is_status_bar: bool = False
+    status_bar_tex_id: Optional[int] = None
+    sb_min: float = 0.0
+    sb_max: float = 1.0
+    sb_val: float = 0.0
+    sb_orientation: str = "HORIZONTAL"
 
 
 @dataclass
@@ -281,11 +288,14 @@ class LayoutSolver:
         return solved
 
     def _solve_once(self, nodes: Dict[int, LayoutNode], root_id: int) -> Dict[int, SolvedRect]:
-        # Map scrollChild -> parent ScrollFrame
+        # Map scrollChild -> parent ScrollFrame and _sbTex -> parent StatusBar
         scroll_host_of: Dict[int, int] = {}
+        sb_host_of: Dict[int, int] = {}
         for nid, nd in nodes.items():
             if nd.is_scroll_frame and nd.scroll_child_id is not None:
                 scroll_host_of[nd.scroll_child_id] = nid
+            if nd.is_status_bar and nd.status_bar_tex_id is not None:
+                sb_host_of[nd.status_bar_tex_id] = nid
 
         # Compute topological evaluation order (parents + anchor relativeTo targets first)
         order: List[int] = []
@@ -302,6 +312,8 @@ class LayoutSolver:
                     visit(nd.parent_id)
                 if nid in scroll_host_of and scroll_host_of[nid] in nodes:
                     visit(scroll_host_of[nid])
+                if nid in sb_host_of and sb_host_of[nid] in nodes:
+                    visit(sb_host_of[nid])
                 if nd.all_points_target is not None:
                     tgt = nd.parent_id if nd.all_points_target == -1 else nd.all_points_target
                     if tgt is not None and tgt in nodes:
@@ -368,6 +380,27 @@ class LayoutSolver:
                 solved[nid] = SolvedRect(
                     left=left, bottom=bottom, right=right, top=top,
                     eff_scale=eff_scale, eff_alpha=eff_alpha, visible=visible, clip_rect=clip,
+                )
+                continue
+
+            # StatusBar intrinsic fill texture: spans [0, frac] along bar orientation even with 0 explicit anchors
+            if nid in sb_host_of:
+                host_id = sb_host_of[nid]
+                host_nd = nodes[host_id]
+                host_r = solved.get(host_id, parent_r)
+                lo, hi, val = host_nd.sb_min, host_nd.sb_max, host_nd.sb_val
+                frac = 0.0 if hi <= lo else max(0.0, min(1.0, (val - lo) / (hi - lo)))
+                if host_nd.sb_orientation.upper() == "VERTICAL":
+                    left, right = host_r.left, host_r.right
+                    bottom, top = host_r.bottom, host_r.bottom + host_r.height * frac
+                else:
+                    left, right = host_r.left, host_r.left + host_r.width * frac
+                    bottom, top = host_r.bottom, host_r.top
+                solved[nid] = SolvedRect(
+                    left=left, bottom=bottom, right=right, top=top,
+                    eff_scale=eff_scale, eff_alpha=eff_alpha,
+                    visible=bool(visible and frac > 0.0),
+                    clip_rect=host_r.clip_rect,
                 )
                 continue
 
