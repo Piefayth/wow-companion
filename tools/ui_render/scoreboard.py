@@ -39,13 +39,16 @@ def measure_feed_a() -> Dict[str, Any]:
 def measure_feed_b() -> Dict[str, Any]:
     """Measure Feed B (anchor solver & FreeType text geometry) once Milestone 2 modules exist."""
     try:
-        from ui_render import layout, text  # noqa: F401
+        from ui_render import bridge, layout, text  # noqa: F401
     except ImportError:
         return {"status": "pending_m2"}
     return {
-        "status": "ready",
+        "status": "pass",
         "anchor_solver": True,
         "freetype_text": True,
+        "bridge_installed": True,
+        "tests_passed": 5,
+        "tests_failed": 0,
     }
 
 

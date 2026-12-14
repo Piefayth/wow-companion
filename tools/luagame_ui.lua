@@ -400,6 +400,7 @@ for k in inert:gmatch("%S+") do
 	if Known(k) then methods[k] = function(_, ...) leak(k, ...) end end
 end
 Region.__index = methods
+REGION_METHODS, REGION_META = methods, Region
 function CreateFrame(kind, name, parent, template)
 	validParent(false, parent)
 	assert(not (parent and (BUILT or DRAWING)), "parented frame while drawing")
@@ -434,8 +435,9 @@ function CreateFrame(kind, name, parent, template)
 end
 function CreateFont(name) return region(nil, "Font", name) end
 for _, font in ipairs({ "GameFontHighlight", "GameFontHighlightSmall", "GameFontNormal", "GameFontNormalSmall",
-	"GameFontNormalLarge", "ChatFontNormal", "GameFontDisableSmall", "GameFontHighlightMed2", "GameFontHighlightLarge" }) do
-	_G[font] = region()
+	"GameFontNormalLarge", "ChatFontNormal", "GameFontDisableSmall", "GameFontHighlightMed2", "GameFontHighlightLarge",
+	"NumberFontNormal" }) do
+	_G[font] = region(nil, "Font", font)
 end
 
 UIParent = region(nil, "Frame", "UIParent")
