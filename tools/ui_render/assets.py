@@ -462,8 +462,18 @@ class AssetStore:
         self.missing_fonts: set = set()
         self.missing_textures: set = set()
         self.missing_atlases: set = set()
+        self.extra_addon_roots: List[str] = []
 
         self._load_all()
+
+    def add_addon_root(self, root: str) -> None:
+        norm = os.path.abspath(root)
+        default_root = os.path.abspath(os.path.join(self.worktree_root, "addon"))
+        if norm != default_root and norm not in self.extra_addon_roots:
+            self.extra_addon_roots.insert(0, norm)
+            # Clear cached misses so newly registered addon textures resolve cleanly
+            for k in [k for k, v in self._texture_cache.items() if v is None]:
+                del self._texture_cache[k]
 
     @property
     def casc(self) -> casc.Storage:
@@ -814,20 +824,22 @@ class AssetStore:
         return table.get(key)
 
     def resolve_addon_texture(self, spec: str) -> Optional[str]:
-        """Resolve Interface\\AddOns\\<Addon>\\<rel> inside the current worktree."""
+        """Resolve Interface\\AddOns\\<Addon>\\<rel> across registered addon roots and the repo addon/ dir."""
         norm = spec.replace("/", "\\")
         low = norm.lower()
         prefix = "interface\\addons\\"
         if not low.startswith(prefix):
             return None
-        rest = norm[len(prefix):]
-        candidate = os.path.join(self.worktree_root, "addon", *rest.split("\\"))
-        if os.path.isfile(candidate):
-            return candidate
-        for ext in (".tga", ".TGA", ".blp", ".BLP", ".png", ".PNG"):
-            p = candidate + ext
-            if os.path.isfile(p):
-                return p
+        parts = norm[len(prefix):].split("\\")
+        roots = [*self.extra_addon_roots, os.path.join(self.worktree_root, "addon")]
+        for base in roots:
+            candidate = os.path.join(base, *parts)
+            if os.path.isfile(candidate):
+                return candidate
+            for ext in (".tga", ".TGA", ".blp", ".BLP", ".png", ".PNG"):
+                p = candidate + ext
+                if os.path.isfile(p):
+                    return p
         return None
 
     def resolve_texture(self, spec: Any) -> Tuple[str, Any]:

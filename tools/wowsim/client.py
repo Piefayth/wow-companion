@@ -56,6 +56,8 @@ def _compile_cached(lua: Any, path: Path, rel: str) -> Any:
         if fn is not None:
             return fn
     src = path.read_bytes()
+    if src.startswith(b"\xef\xbb\xbf"):
+        src = src[3:]
     fn, err = g._SIM_COMPILE(src, f"@{rel}")
     if fn is None:
         raise SyntaxError(f"Lua compile error in {rel}: {err}")
@@ -91,6 +93,29 @@ def load_addon_files(lua: Any, rel_paths: Sequence[str], addon_root: Path = DEFA
 # Stateful world APIs (M2), security traps (M3), and UIBridge (lazy) layer cleanly on top.
 _SIM_BASE_LUA = r"""
 local SIM_PY = ...
+
+-- WoW's Lua 5.1 engine forwards extra arguments through xpcall(fn, err, ...), unlike stock Lua 5.1.
+do
+	local raw_xpcall = xpcall
+	function xpcall(fn, err, ...)
+		local n = select("#", ...)
+		if n == 0 then
+			return raw_xpcall(fn, err)
+		end
+		local args = { ... }
+		return raw_xpcall(function() return fn(unpack(args, 1, n)) end, err)
+	end
+end
+-- WoW Lua 5.1 engine extensions: table.wipe and tostringall
+if wipe and not table.wipe then table.wipe = wipe end
+if not tostringall then
+	local function _ts(n, i, a, ...)
+		if i > n then return end
+		if i == n then return tostring(a) end
+		return tostring(a), _ts(n, i + 1, ...)
+	end
+	function tostringall(...) return _ts(select("#", ...), 1, ...) end
+end
 
 -- Augment frame metatable with Blizzard methods missing from minimal luagame_ui.lua
 do
@@ -930,6 +955,7 @@ function GameTooltip:SetOwner(owner, anchor, x, y)
 	self:Show()
 end
 function GameTooltip:IsOwned(owner) return self.owner == owner and self:IsShown() end
+function GameTooltip:GetOwner() return self.owner end
 function GameTooltip:SetText(t, r, g, b) self.lines = { { left = t, lr = r, lg = g, lb = b } } end
 function GameTooltip:AddLine(t, r, g, b, wrap) self.lines[#self.lines + 1] = { left = t, lr = r, lg = g, lb = b, wrap = wrap } end
 function GameTooltip:AddDoubleLine(l, r, lr, lg, lb, rr, rg, rb)
@@ -1370,6 +1396,184 @@ do
 		return f
 	end
 end
+
+-- Real Forever 1.60.1 SharedXML math/color/pool/binding/system helpers
+if not Clamp then
+	function Clamp(v, lo, hi)
+		if v > hi then return hi elseif v < lo then return lo end
+		return v
+	end
+end
+if not Saturate then function Saturate(v) return Clamp(v, 0, 1) end end
+if not Lerp then function Lerp(a, b, t) return (1 - t) * a + t * b end end
+if not Round then function Round(v) return v < 0 and math.ceil(v - 0.5) or math.floor(v + 0.5) end end
+if not CreateColor then
+	local ColorMixin = {}
+	function ColorMixin:GetRGB() return self.r, self.g, self.b end
+	function ColorMixin:GetRGBA() return self.r, self.g, self.b, self.a or 1 end
+	function ColorMixin:GetRGBAsBytes() return Round(self.r * 255), Round(self.g * 255), Round(self.b * 255) end
+	function ColorMixin:GetRGBAAsBytes() return Round(self.r * 255), Round(self.g * 255), Round(self.b * 255), Round((self.a or 1) * 255) end
+	function ColorMixin:SetRGBA(r, g, b, a) self.r, self.g, self.b, self.a = r, g, b, a or 1 end
+	function ColorMixin:GenerateHexColor() return string.format("%02x%02x%02x%02x", self:GetRGBAAsBytes()) end
+	function ColorMixin:GenerateHexColorMarkup() return "|c" .. self:GenerateHexColor() end
+	function ColorMixin:WrapTextInColorCode(t) return self:GenerateHexColorMarkup() .. tostring(t) .. "|r" end
+	ColorMixin.__index = ColorMixin
+	function CreateColor(r, g, b, a)
+		return setmetatable({ r = r or 1, g = g or 1, b = b or 1, a = a or 1 }, ColorMixin)
+	end
+end
+PLAYER_FACTION_COLORS = PLAYER_FACTION_COLORS or {
+	[0] = CreateColor(0.90, 0.05, 0.07, 1),
+	[1] = CreateColor(0.29, 0.33, 0.91, 1),
+}
+if not CreateFramePool then
+	function CreateFramePool(frameType, parent, template, resetterFunc)
+		local pool = { activeObjects = {}, inactiveObjects = {}, numActiveObjects = 0 }
+		function pool:Acquire()
+			local obj = table.remove(self.inactiveObjects)
+			local isNew = false
+			if not obj then
+				obj = CreateFrame(frameType or "Frame", nil, parent, template)
+				isNew = true
+			end
+			self.activeObjects[obj] = true
+			self.numActiveObjects = self.numActiveObjects + 1
+			return obj, isNew
+		end
+		function pool:Release(obj)
+			if self.activeObjects[obj] then
+				self.activeObjects[obj] = nil
+				self.numActiveObjects = math.max(0, self.numActiveObjects - 1)
+				if resetterFunc then resetterFunc(self, obj) else obj:Hide(); obj:ClearAllPoints() end
+				self.inactiveObjects[#self.inactiveObjects + 1] = obj
+			end
+		end
+		function pool:ReleaseAll()
+			local toRelease = {}
+			for obj in pairs(self.activeObjects) do toRelease[#toRelease + 1] = obj end
+			for _, obj in ipairs(toRelease) do self:Release(obj) end
+		end
+		function pool:EnumerateActive() return pairs(self.activeObjects) end
+		function pool:GetNumActive() return self.numActiveObjects end
+		return pool
+	end
+end
+if not CreateTexturePool then
+	function CreateTexturePool(parent, layer, subLevel, template, resetterFunc)
+		local pool = { activeObjects = {}, inactiveObjects = {}, numActiveObjects = 0 }
+		function pool:Acquire()
+			local obj = table.remove(self.inactiveObjects)
+			local isNew = false
+			if not obj then obj = parent:CreateTexture(nil, layer, template, subLevel); isNew = true end
+			self.activeObjects[obj] = true
+			self.numActiveObjects = self.numActiveObjects + 1
+			return obj, isNew
+		end
+		function pool:Release(obj)
+			if self.activeObjects[obj] then
+				self.activeObjects[obj] = nil
+				self.numActiveObjects = math.max(0, self.numActiveObjects - 1)
+				if resetterFunc then resetterFunc(self, obj) else obj:Hide(); obj:ClearAllPoints() end
+				self.inactiveObjects[#self.inactiveObjects + 1] = obj
+			end
+		end
+		function pool:ReleaseAll()
+			for obj in pairs(self.activeObjects) do self:Release(obj) end
+		end
+		function pool:EnumerateActive() return pairs(self.activeObjects) end
+		return pool
+	end
+end
+if not CreateFontStringPool then
+	function CreateFontStringPool(parent, layer, subLevel, template, resetterFunc)
+		local pool = { activeObjects = {}, inactiveObjects = {}, numActiveObjects = 0 }
+		function pool:Acquire()
+			local obj = table.remove(self.inactiveObjects)
+			local isNew = false
+			if not obj then obj = parent:CreateFontString(nil, layer, template, subLevel); isNew = true end
+			self.activeObjects[obj] = true
+			self.numActiveObjects = self.numActiveObjects + 1
+			return obj, isNew
+		end
+		function pool:Release(obj)
+			if self.activeObjects[obj] then
+				self.activeObjects[obj] = nil
+				self.numActiveObjects = math.max(0, self.numActiveObjects - 1)
+				if resetterFunc then resetterFunc(self, obj) else obj:Hide(); obj:ClearAllPoints() end
+				self.inactiveObjects[#self.inactiveObjects + 1] = obj
+			end
+		end
+		function pool:ReleaseAll()
+			for obj in pairs(self.activeObjects) do self:Release(obj) end
+		end
+		function pool:EnumerateActive() return pairs(self.activeObjects) end
+		return pool
+	end
+end
+GetBindingText = GetBindingText or function(key) return tostring(key or "") end
+GetBindingName = GetBindingName or function(cmd) return tostring(cmd or "") end
+SetPortraitTextureFromCreatureDisplayID = SetPortraitTextureFromCreatureDisplayID or function() end
+IsUsingGamepad = IsUsingGamepad or function() return SIM_MOUSE_MODE == false end
+CanAutoSetGamePadCursorControl = CanAutoSetGamePadCursorControl or function() return false end
+SetGamePadCursorControl = SetGamePadCursorControl or function() end
+IsGamePadCursorControlEnabled = IsGamePadCursorControlEnabled or function() return false end
+UnitInVehicle = UnitInVehicle or function() return false end
+BNGetNumFriends = BNGetNumFriends or function() return 0, 0, 0, 0 end
+C_GameRules = C_GameRules or {}
+if not C_GameRules.IsGameRuleActive then function C_GameRules.IsGameRuleActive() return false end end
+C_DurationUtil = C_DurationUtil or {}
+if not C_DurationUtil.CreateDuration then
+	function C_DurationUtil.CreateDuration()
+		local d = { _start = 0, _dur = 0 }
+		function d:SetTimeFromStart(s, dur) self._start, self._dur = s or 0, dur or 0 end
+		function d:SetTimeSpan(s, e) self._start, self._dur = s or 0, math.max(0, (e or 0) - (s or 0)) end
+		function d:GetTotalDuration() return self._dur end
+		function d:GetElapsedDuration() return math.max(0, (GetTime and GetTime() or 0) - self._start) end
+		function d:GetRemainingDuration() return math.max(0, self._dur - self:GetElapsedDuration()) end
+		function d:IsZero() return self._dur <= 0 end
+		function d:Reset() self._start, self._dur = 0, 0 end
+		return d
+	end
+end
+C_SpecializationInfo = C_SpecializationInfo or {}
+if not C_SpecializationInfo.GetSpecialization then function C_SpecializationInfo.GetSpecialization() return 1 end end
+if not C_SpecializationInfo.GetSpecializationInfo then function C_SpecializationInfo.GetSpecializationInfo() return 0, "", "", 0, "DAMAGER" end end
+C_ChallengeMode = C_ChallengeMode or {}
+if not C_ChallengeMode.GetActiveKeystoneInfo then function C_ChallengeMode.GetActiveKeystoneInfo() return 0, {}, false end end
+if not C_ChallengeMode.IsChallengeModeActive then function C_ChallengeMode.IsChallengeModeActive() return false end end
+if not C_ChallengeMode.GetActiveChallengeMapID then function C_ChallengeMode.GetActiveChallengeMapID() return nil end end
+GetCVarBitfield = GetCVarBitfield or function() return false end
+SetCVarBitfield = SetCVarBitfield or function() return true end
+C_CVar = C_CVar or {}
+if not C_CVar.GetCVarInfo then
+	function C_CVar.GetCVarInfo(k)
+		local v = GetCVar and GetCVar(k) or nil
+		return v, v, false, false, false, false, false
+	end
+end
+GetShapeshiftFormID = GetShapeshiftFormID or function() return nil end
+GetShapeshiftForm = GetShapeshiftForm or function() return 0 end
+GetNumShapeshiftForms = GetNumShapeshiftForms or function() return 0 end
+GetMacroIndexByName = GetMacroIndexByName or function() return 0 end
+GetNumMacros = GetNumMacros or function() return 0, 0 end
+C_NamePlate = C_NamePlate or {}
+if not C_NamePlate.GetNamePlates then function C_NamePlate.GetNamePlates() return {} end end
+if not C_NamePlate.GetNamePlateForUnit then function C_NamePlate.GetNamePlateForUnit() return nil end end
+C_FriendList = C_FriendList or {}
+if not C_FriendList.GetNumFriends then function C_FriendList.GetNumFriends() return 0 end end
+if not C_FriendList.GetNumOnlineFriends then function C_FriendList.GetNumOnlineFriends() return 0 end end
+if not C_FriendList.GetFriendInfoByIndex then function C_FriendList.GetFriendInfoByIndex() return nil end end
+if not C_FriendList.GetNumIgnores then function C_FriendList.GetNumIgnores() return 0 end end
+EventUtil = EventUtil or {
+	ContinueOnAddOnLoaded = function(name, cb)
+		if C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded(name) then
+			if type(cb) == "function" then cb() end
+		end
+	end,
+	ContinueOnPlayerLogin = function(cb)
+		if IsLoggedIn and IsLoggedIn() and type(cb) == "function" then cb() end
+	end,
+}
 """
 
 
@@ -2081,6 +2285,8 @@ class WoWSim:
             ui_scale=self.ui_scale,
             pixel_ratio=pr,
         )
+        if self.addon_root is not None:
+            self._bridge.assets.add_addon_root(str(self.addon_root))
         self._bridge.install_wow_asset_apis()
         self._bridge.bind_real_map_art()
         # Re-wrap LinkBridge's FSB2 stream font-meter hook on top of UIBridge's REGION_METHODS
