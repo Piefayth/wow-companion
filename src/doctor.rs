@@ -32,7 +32,7 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
     let ready = crate::context::Account::sole(addons).is_ok() && crate::game::supported(addons).unwrap_or(false)
         && matches!(identity, Identity::Single { .. });
     line(ready, "optional progress stream", if ready { "Client matches. Check the stream log for bank readiness." }
-        else { "Needs one saved Link account, one matching Forever client on 1.60.1.71346 and a prepared bank. Restart after install. Local browsing remains available." });
+        else { "Needs one saved Link account, one matching active Forever client and a prepared bank. Restart after install. Local browsing remains available." });
     // the lock the running companion holds
     let companion = crate::lifecycle::running();
     line(companion, "companion", if companion { "running" } else { "not running: start it with `start` (or `run`)" });

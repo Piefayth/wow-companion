@@ -94,7 +94,7 @@ pub fn readiness(client: &Path) -> std::io::Result<String> {
         1 => "One Link save. Use /reload after installing.",
         _ => "Multiple Link saves. Tied saves prevent selection. Live progress needs a single account.",
     };
-    Ok(format!("{status} Forever {}. Optional progress needs 1.60.1.71346, one matching running game and a prepared bank. Run Doctor to check. Local browsing works offline.", active_build(client).unwrap_or_default()))
+    Ok(format!("{status} Forever {}. Optional progress needs one matching active Forever game and a prepared bank. Run Doctor to check. Local browsing works offline.", active_build(client).unwrap_or_default()))
 }
 
 /// The AddOns folder of a client folder (made by install when a fresh game has none).

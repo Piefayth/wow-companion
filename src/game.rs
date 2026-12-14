@@ -49,7 +49,7 @@ pub(crate) fn supported(addons: &Path) -> std::io::Result<bool> {
         let get = |key| row.clone().find(|(name, _)| *name == key).map(|(_, value)| value);
         (get("Product") == Some("wowf") && get("Active") == Some("1")).then(|| get("Version"))
     });
-    Ok(active.next() == Some(Some("1.60.1.71346")) && active.next().is_none())
+    Ok(active.next().flatten().is_some_and(|v| !v.is_empty()) && active.next().is_none())
 }
 
 /// When the running game started, or None when it does not run.
@@ -101,9 +101,11 @@ mod tests {
         let manifest = dir.join(".build.info");
         for (rows, ok) in [
             ("wowf|1|1.60.1.71346", true),
+            ("wowf|1|1.60.1.71427", true),
+            ("wowf|1|", false),
             ("wowf|0|1.60.1.71346", false),
             ("wow|1|1.60.1.71346", false),
-            ("wowf|1|1.60.1.71346\nwowf|1|1.60.1.71347", false),
+            ("wowf|1|1.60.1.71346\nwowf|1|1.60.1.71427", false),
         ] {
             fs::write(&manifest, format!("Product!STRING|Active!DEC|Version!STRING\n{rows}")).unwrap();
             assert_eq!(supported(&addons).unwrap(), ok);
