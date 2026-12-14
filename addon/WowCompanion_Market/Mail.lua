@@ -331,9 +331,16 @@ local function sendOut() return sending ~= nil and sending.state == "out" end
 -- done with it (nothing else says so)
 local commands = WC.KeptFrame("Market/Mail.commands")
 commands:Hide()
+local function resolveInterrupted()
+	if not interrupted or C_Mail.IsCommandPending() then return end
+	local l = interrupted
+	interrupted = nil
+	if not l.failed and landed(l) and l.rec then WC.Trade.Note("collected", l.rec) end
+end
 commands:SetScript("OnUpdate", function(self)
 	if C_Mail.IsCommandPending() then return end
 	self:Hide()
+	if interrupted and open and inboxUpdated then resolveInterrupted(); changed() end
 	WC.Send("MAIL_COMMAND")
 end)
 -- something of ours or the game's is out at the mailbox (a command of the game's found pending is
@@ -643,11 +650,9 @@ local function keepReading()
 	WowCompanionMarketDB.mailSeen = WowCompanionMarketDB.mailSeen or {}
 	WowCompanionMarketDB.mailSeen[me()] = { at = time(), letters = letters, more = more }
 	if interrupted and not C_Mail.IsCommandPending() then
-		local l = interrupted
-		if l.failed or landed(l) then
-			interrupted = nil
-			if not l.failed and l.rec then WC.Trade.Note("collected", l.rec) end
-		end
+		resolveInterrupted()
+	elseif interrupted and C_Mail.IsCommandPending() then
+		commands:Show()
 	end
 end
 
