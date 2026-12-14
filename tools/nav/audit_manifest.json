@@ -93,5 +93,22 @@
     "84->85": { "status": "verified_one_way", "cost": 0, "evidence": "EPL Plaguewood Tower -> Northpass Tower free spectral gryphon flight; no reverse TaxiPath in client DB2." },
     "84->86": { "status": "verified_one_way", "cost": 0, "evidence": "EPL Plaguewood Tower -> Eastwall Tower free spectral gryphon flight; no reverse TaxiPath in client DB2." },
     "84->87": { "status": "verified_one_way", "cost": 0, "evidence": "EPL Plaguewood Tower -> Crown Guard Tower free spectral gryphon flight; no reverse TaxiPath in client DB2." }
+  },
+  "harvest_full_corpus_audit": {
+    "build": "1.60.1.71346",
+    "total_harvest_on_foot_points": 56247,
+    "compendium_service_npc_spots": 4959,
+    "compendium_npc_nowhere": 0,
+    "harvest_nowhere_before_m8": 1459,
+    "harvest_nowhere_after_m8": 502,
+    "unresolved_real_ground_clusters": 0,
+    "remaining_nowhere_breakdown": {
+      "transport_midair": { "count": 155, "evidence": "Orgrimmar/Undercity/Grom'gol zeppelin rides in midair 25-100 yd above terrain/water (UnitOnTaxi is false on zeppelins so Harvest records as=None)." },
+      "midair_above_casc": { "count": 136, "evidence": "Jumping/falling/Orgrimmar Flight Tower/Thunder Bluff elevator midair 3.5-524 yd above nearest CASC triangle." },
+      "no_z_off_mesh_xy": { "count": 47, "evidence": "31 points in Mount Hyjal c1(36,23) magma lake (liquid kind 3 MAGMA, intentionally unwalkable) plus 16 points on >50 deg cliff slopes." },
+      "steep_bare_terrain_slope_lag": { "count": 43, "evidence": "Silithus hive dunes and Searing Gorge Cauldron rim where exact CASC contactHeight differs from Harvest Z by 2.2-4.0 yd due to 2D zone-map rounding and async SuperTrack Z lag." },
+      "below_or_near_miss_casc_lag": { "count": 99, "evidence": "Async SuperTrack height lag (1.5-6.0 yd off exact CASC WMO floor: 43 below, 33 near-miss 2.6-3.0 yd, 23 within 1.5-2.6 yd of exact captured WMO terrain surface) while running on Orgrimmar ramps/stairs." },
+      "isolated_singletons": { "count": 22, "evidence": "Scattered non-clustered singletons across 56,247 points (9 under M2 props, 5 multi-deck Orgrimmar WMO edges, 7 steep cliff edges, 1 Hyjal multi-layer rim); 0 spatial clusters." }
+    }
   }
 }

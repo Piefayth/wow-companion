@@ -956,6 +956,7 @@ local function contactsAt(A, px, pz, out, z, ze, only, measured, elevation)
 	end
 	if single and (not only or only == single) then
 		local ground = single ~= measured and contactHeight(A, single, px, pz)
+		if ground and abs(ground - height) * CH > 20.0 then ground = nil end
 		local h = ground or height
 		if compatible(h, z, ze) then
 			out[1] = single
@@ -963,18 +964,31 @@ local function contactsAt(A, px, pz, out, z, ze, only, measured, elevation)
 		end
 		if ground then return 0, nil, ground end
 	end
-	-- Fallback for non-planar polygons without bare terrain (e.g. warped WMO/over-cave plazas):
-	-- check exact 3D vertex convex-hull Z-band so arbitrary v1 fan triangulation never rejects valid ground.
+	-- Fallback for stacked/curved WMO & covered-terrain polygons when fan height misses the true surface:
+	-- (1) exact CASC contactHeight if the polygon belongs to that surface layer (within 6.5 yd of its fan height),
+	-- (2) exact 3D vertex convex-hull Z-band (hullBand) for warped n >= 4 polygons without a surface height.
 	if m == 0 and z then
 		local tol = CLIMB * CH + (ze or 0)
+		local surf
 		for _, p in ipairs(list) do
-			if (not only or only == p) and p ~= measured and A.pn[p] >= 4 and holds(A, p, px, pz) then
-				local zlo, zhi = hullBand(A, p, px, pz)
-				if zlo and z >= zlo * CH - tol and z <= zhi * CH + tol then
-					local h = max(zlo, min(zhi, z / CH))
-					m = m + 1
-					out[m] = p
-					if level == nil then level = h elseif level ~= h then level = false end
+			if (not only or only == p) and p ~= measured then
+				local inside, fh = holds(A, p, px, pz)
+				if inside then
+					if not A.pw[p] and surf == nil then surf = contactHeight(A, p, px, pz) or false end
+					local g = not A.pw[p] and surf
+					if g and abs(g - fh) * CH <= 6.5 and compatible(g, z, ze) then
+						m = m + 1
+						out[m] = p
+						if level == nil then level = g elseif level ~= g then level = false end
+					elseif A.pn[p] >= 4 then
+						local zlo, zhi = hullBand(A, p, px, pz)
+						if zlo and z >= zlo * CH - tol and z <= zhi * CH + tol then
+							local h = max(zlo, min(zhi, z / CH))
+							m = m + 1
+							out[m] = p
+							if level == nil then level = h elseif level ~= h then level = false end
+						end
+					end
 				end
 			end
 		end

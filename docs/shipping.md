@@ -26,7 +26,7 @@ Log in and /reload once to save a mailbox identity. Each local history belongs
 to one saved account and install. The running companion listens for its global
 Talk binding until paused or quit. Setup only records during a focused test.
 
-## Addons (397)
+## Addons (405)
 
 - `Compendium_Baseline` (8 files): Unverified Classic/Forever reference baseline (quests, NPCs, objects, items) used strictly as a Tier 3 fallback when your play and Forever player records lack a fact. Structured facts derived from QuestieDB-Forever v1.1.14 (GPL-3.0).
 - `Compendium_DropTables` (6 files): What Forever Drop Tables' players' corpses held on World of Warcraft: Forever (drops, coin, skinning, where they were killed), for the Compendium. Data from Forever Drop Tables contributors (https://github.com/valcheffnet/DropTables), CC BY-SA 4.0.
@@ -425,6 +425,14 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - `WowCompanion_Walk1_97` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
 - `WowCompanion_Walk1_98` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
 - `WowCompanion_Walk1_99` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk2991` (2 files): Where one can walk, from the game client's own terrain, buildings and models (tools/nav), for finding the way and the Compendium. Loaded when this map is first asked about.
+- `WowCompanion_Walk2991_1` (2 files): A stretch of the walking maps of Zephras Isle, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk2991_2` (2 files): A stretch of the walking maps of Zephras Isle, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk2991_3` (2 files): A stretch of the walking maps of Zephras Isle, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk2991_4` (2 files): A stretch of the walking maps of Zephras Isle, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk2991_5` (2 files): A stretch of the walking maps of Zephras Isle, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk2991_6` (2 files): A stretch of the walking maps of Zephras Isle, loaded when a tile in it is first asked about.
+- `WowCompanion_Walk2991_7` (2 files): A stretch of the walking maps of Zephras Isle, loaded when a tile in it is first asked about.
 
 ## Agent (12)
 

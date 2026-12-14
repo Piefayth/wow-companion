@@ -169,63 +169,197 @@ def tile(map_id, tx, ty):
     return cache[key]
 
 
+def _wmo_surface_quads(wmo_tris, x0, y0):
+    """Vectorized lowest walkable floor Z on a tile's 129x129 outer & 128x128 inner grid for a large outdoor WMO."""
+    n = np.cross(wmo_tris[:, 1] - wmo_tris[:, 0], wmo_tris[:, 2] - wmo_tris[:, 0])
+    L = np.linalg.norm(n, axis=1)
+    ok = (L > 0) & (n[:, 2] >= math.cos(math.radians(SLOPE)) * L)
+    wt = wmo_tris[ok]
+    if not len(wt):
+        return None, None, None
+
+    def rasterize(gx_off, gz_off, shape):
+        nz, nx = shape
+        xs, ys, zs = wt[:, :, 0], wt[:, :, 1], wt[:, :, 2]
+        iz0 = np.clip(np.ceil((xs.min(1) - x0) / UNIT - gz_off).astype(np.int32), 0, nz - 1)
+        iz1 = np.clip(np.floor((xs.max(1) - x0) / UNIT - gz_off).astype(np.int32), 0, nz - 1)
+        ix0 = np.clip(np.ceil((ys.min(1) - y0) / UNIT - gx_off).astype(np.int32), 0, nx - 1)
+        ix1 = np.clip(np.floor((ys.max(1) - y0) / UNIT - gx_off).astype(np.int32), 0, nx - 1)
+        ns_z, ns_x = iz1 - iz0 + 1, ix1 - ix0 + 1
+        m = (ns_z > 0) & (ns_x > 0)
+        if not m.any():
+            return np.full(shape, np.nan, np.float32)
+        xs, ys, zs = xs[m], ys[m], zs[m]
+        iz0, ix0, ns_z, ns_x = iz0[m], ix0[m], ns_z[m], ns_x[m]
+        counts = ns_z * ns_x
+        total = int(counts.sum())
+        tri_id = np.repeat(np.arange(len(counts), dtype=np.int32), counts)
+        starts = np.cumsum(counts) - counts
+        local = np.arange(total, dtype=np.int32) - np.repeat(starts, counts)
+        nx_rep = np.repeat(ns_x, counts)
+        gz = np.repeat(iz0, counts) + (local // nx_rep)
+        gx = np.repeat(ix0, counts) + (local % nx_rep)
+        wx = x0 + (gz + gz_off) * UNIT
+        wy = y0 + (gx + gx_off) * UNIT
+        ax, ay, az = xs[tri_id, 0], ys[tri_id, 0], zs[tri_id, 0]
+        bx, by, bz = xs[tri_id, 1], ys[tri_id, 1], zs[tri_id, 1]
+        cx, cy, cz = xs[tri_id, 2], ys[tri_id, 2], zs[tri_id, 2]
+        den = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
+        vd = np.abs(den) > 1e-9
+        gz, gx, wx, wy = gz[vd], gx[vd], wx[vd], wy[vd]
+        ax, ay, az, bx, by, bz, cx, cy, cz, den = (
+            ax[vd], ay[vd], az[vd], bx[vd], by[vd], bz[vd], cx[vd], cy[vd], cz[vd], den[vd]
+        )
+        inv = 1.0 / den
+        l1 = ((by - cy) * (wx - cx) + (cx - bx) * (wy - cy)) * inv
+        l2 = ((cy - ay) * (wx - cx) + (ax - cx) * (wy - cy)) * inv
+        l3 = 1.0 - l1 - l2
+        hit = (l1 >= -1e-5) & (l2 >= -1e-5) & (l3 >= -1e-5)
+        gz, gx = gz[hit], gx[hit]
+        hz = (l1[hit] * az[hit] + l2[hit] * bz[hit] + l3[hit] * cz[hit]).astype(np.float32)
+        zmin = np.full(shape, np.inf, np.float32)
+        np.minimum.at(zmin, (gz, gx), hz)
+        return np.where(np.isfinite(zmin), zmin, np.nan)
+
+    outer = rasterize(0.0, 0.0, (129, 129))
+    inner = rasterize(0.5, 0.5, (128, 128))
+    c00, c10, c01, c11 = outer[:-1, :-1], outer[1:, :-1], outer[:-1, 1:], outer[1:, 1:]
+    has_all = np.isfinite(inner) & np.isfinite(c00) & np.isfinite(c10) & np.isfinite(c01) & np.isfinite(c11)
+    qmin = np.minimum(np.minimum(c00, c10), np.minimum(c01, c11))
+    qmax = np.maximum(np.maximum(c00, c10), np.maximum(c01, c11))
+    valid = has_all & (qmax - qmin <= 8.0) & (inner >= qmin - 4.0) & (inner <= qmax + 4.0)
+    return outer, inner, valid
+
+
 def bare_terrain(map_id, keys):
-    """Retain terrain outside projected collision triangles' boxes and liquids.
-    A placement can cross tile borders, so mask in world coordinates."""
+    """Retain terrain outside projected collision triangles' boxes and liquids, ignoring high overhead canopies
+    (> 30 yd above terrain) and capturing smooth outdoor city WMO ground floors where ADT terrain is covered.
+    Single pass over CASC tiles; a placement can cross tile borders, so mask in world coordinates."""
     _, tiles = setup(map_id)
     models = _state["models"]
     wanted = set(keys)
     if not wanted:
         return
     ground, seen, bounds = {}, set(), {}
-    # A whole model box masks bare ground under empty parts of the box.
-    # Accumulate rectangles by their corners; account for the body radius.
     indices = np.array(sorted(wanted))[:, ::-1]
     lo_tile = (63-indices.max(0))*128
     size = (64-indices.min(0))*128 - lo_tile
     origin_xy = (lo_tile-4096)*UNIT
-    cover = np.zeros(size+1, np.int32)
+    chunk_zmax = np.full((64 * 16, 64 * 16), np.inf, np.float32)
+    placements = []
+    # Single pass over tiles so CASC ADTs are never evicted and re-read.
     for tx, ty in sorted(tiles):
         t = tile(map_id, tx, ty)
         if (tx, ty) in wanted:
             ground[tx, ty] = t.quads
-        for key, (name, pos, rot, scale, doodads) in t.placements.items():
-            if key in seen:
-                continue
-            seen.add(key)
-            model = (key[0], name, doodads)
-            if model not in bounds:
-                if key[0] == "m2":
-                    tris = models.m2(name)
-                else:
-                    tris = np.concatenate((models.wmo(name, doodads), models.liquid(name)[0]))
-                if not len(tris):
-                    bounds[model] = None
-                else:
-                    lo, hi = tris.min((0, 1)), tris.max((0, 1))
-                    bounds[model] = ((lo.astype(float)+hi)/2, (hi.astype(float)-lo)/2, tris)
-            if bounds[model] is None:
-                continue
-            center, extent, tris = bounds[model]
-            mat, origin = geometry.placement(pos, rot, scale)
-            xy = mat[:2] @ center + origin[:2]
-            radius = np.abs(mat[:2]) @ extent + RADIUS
-            if np.any(xy+radius < origin_xy) or np.any(xy-radius >= origin_xy+size*UNIT):
-                continue
-            world = tris @ mat[:2].T + origin[:2]
-            i,j = np.clip(np.floor((world.min(1)-RADIUS)/UNIT).astype(int)+4096-lo_tile, 0, size).T
-            u,v = np.clip(np.floor((world.max(1)+RADIUS)/UNIT).astype(int)+4097-lo_tile, 0, size).T
-            np.add.at(cover,(i,j),1)
-            np.add.at(cover,(i,v),-1)
-            np.add.at(cover,(u,j),-1)
-            np.add.at(cover,(u,v),1)
-    cover.cumsum(0,out=cover)
-    cover.cumsum(1,out=cover)
+            inner, there = t.quads[1], t.quads[2]
+            cz = np.where(there, inner, -np.inf).reshape(16, 8, 16, 8).max((1, 3))
+            ci, cj = (63 - ty) * 16, (63 - tx) * 16
+            chunk_zmax[ci:ci + 16, cj:cj + 16] = np.where(np.isfinite(cz), cz, np.inf)
+        for key, pl in t.placements.items():
+            if key not in seen:
+                seen.add(key)
+                placements.append((key, pl))
+    cover = np.zeros(size+1, np.int32)
+    large_wmos = []  # (xy_lo, xy_hi, world_walkable_wmo_tris)
+    cos_slope = math.cos(math.radians(SLOPE))
+    for key, (name, pos, rot, scale, doodads) in placements:
+        model = (key[0], name, doodads)
+        if model not in bounds:
+            if key[0] == "m2":
+                tris = models.m2(name)
+                wtris = None
+            else:
+                wtris = models.wmo(name, doodads)
+                tris = np.concatenate((wtris, models.liquid(name)[0]))
+            if not len(tris):
+                bounds[model] = None
+            else:
+                lo, hi = tris.min((0, 1)), tris.max((0, 1))
+                bounds[model] = ((lo.astype(float)+hi)/2, (hi.astype(float)-lo)/2, tris, wtris)
+        if bounds[model] is None:
+            continue
+        center, extent, tris, wtris = bounds[model]
+        mat, origin = geometry.placement(pos, rot, scale)
+        xy = mat[:2] @ center + origin[:2]
+        radius = np.abs(mat[:2]) @ extent + RADIUS
+        if np.any(xy+radius < origin_xy) or np.any(xy-radius >= origin_xy+size*UNIT):
+            continue
+        mat32 = mat.astype(np.float32)
+        org32 = origin.astype(np.float32)
+        world_xy = tris @ mat32[:2].T + org32[:2]
+        is_city_wmo = wtris is not None and len(wtris) >= 50000
+        if is_city_wmo:
+            # Major city WMOs (e.g. Orgrimmar over dummy ADT ground) always mask underlying terrain.
+            wxy = world_xy
+        else:
+            # Exclude overhead canopies (> 30 yd above local terrain max, e.g. trees and Nordrassil) so bare ground stays valid.
+            world_z = tris @ mat32[2].T + org32[2]
+            tri_zmin = world_z.min(1)
+            mid_xy = world_xy.mean(1)
+            ci = np.clip(np.floor(mid_xy[:, 0] / (UNIT * 8)).astype(np.int32) + 512, 0, 1023)
+            cj = np.clip(np.floor(mid_xy[:, 1] / (UNIT * 8)).astype(np.int32) + 512, 0, 1023)
+            wxy = world_xy[tri_zmin <= chunk_zmax[ci, cj] + 30.0]
+        if len(wxy):
+            i, j = np.clip(np.floor((wxy.min(1)-RADIUS)/UNIT).astype(int)+4096-lo_tile, 0, size).T
+            u, v = np.clip(np.floor((wxy.max(1)+RADIUS)/UNIT).astype(int)+4097-lo_tile, 0, size).T
+            np.add.at(cover, (i, j), 1)
+            np.add.at(cover, (i, v), -1)
+            np.add.at(cover, (u, j), -1)
+            np.add.at(cover, (u, v), 1)
+        # Pre-transform walkable triangles ONCE per major outdoor city WMO (>= 50k tris)
+        if is_city_wmo:
+            wt = wtris @ mat32.T + org32
+            n = np.cross(wt[:, 1] - wt[:, 0], wt[:, 2] - wt[:, 0])
+            L = np.linalg.norm(n, axis=1)
+            ok = (L > 0) & (n[:, 2] >= cos_slope * L)
+            if ok.any():
+                wt_ok = wt[ok]
+                large_wmos.append((xy - radius, xy + radius, wt_ok, wt_ok[:, :, 0].min(1), wt_ok[:, :, 0].max(1), wt_ok[:, :, 1].min(1), wt_ok[:, :, 1].max(1)))
+    cover.cumsum(0, out=cover)
+    cover.cumsum(1, out=cover)
     for (tx, ty), (outer, inner, there, wet) in ground.items():
         i, j = (63-ty)*128-lo_tile[0], (63-tx)*128-lo_tile[1]
         valid = there & (cover[i:i+128, j:j+128] == 0)
         if len(wet):
             valid[wet[:, 0].astype(int), wet[:, 1].astype(int)] = False
+        # Supplement covered non-wet quads of major city WMOs without altering any existing bare-terrain corner
+        if large_wmos:
+            cx, cy = geometry.corner(tx, ty)
+            x0, y0 = cx - geometry.TILE, cy - geometry.TILE
+            tlo, thi = np.array([x0, y0]), np.array([cx, cy])
+            parts = []
+            for wlo, whi, wt_ok, xmn, xmx, ymn, ymx in large_wmos:
+                if np.all(whi >= tlo) and np.all(wlo <= thi):
+                    m = (xmx >= x0) & (xmn <= cx) & (ymx >= y0) & (ymn <= cy)
+                    if m.any():
+                        parts.append(wt_ok[m])
+            if parts:
+                wouter, winner, wvalid = _wmo_surface_quads(np.concatenate(parts), x0, y0)
+                if wvalid is not None and wvalid.any():
+                    if len(wet):
+                        wi, wj, wz = wet[:, 0].astype(int), wet[:, 1].astype(int), wet[:, 2]
+                        # Only mask WMO quads actually submerged by liquid (not dummy ADT water far underneath a city WMO)
+                        sub = wz > np.where(np.isfinite(winner[wi, wj]), winner[wi, wj], -1e9) - SWIM
+                        if sub.any():
+                            wvalid[wi[sub], wj[sub]] = False
+                    bare_c = np.zeros((129, 129), bool)
+                    bare_c[:-1, :-1] |= valid
+                    bare_c[1:, :-1] |= valid
+                    bare_c[:-1, 1:] |= valid
+                    bare_c[1:, 1:] |= valid
+                    safe_q = (~valid) & wvalid & (~bare_c[:-1, :-1]) & (~bare_c[1:, :-1]) & (~bare_c[:-1, 1:]) & (~bare_c[1:, 1:])
+                    if safe_q.any():
+                        outer = outer.copy()
+                        inner = inner.copy()
+                        fill_c = np.zeros((129, 129), bool)
+                        fill_c[:-1, :-1] |= safe_q
+                        fill_c[1:, :-1] |= safe_q
+                        fill_c[:-1, 1:] |= safe_q
+                        fill_c[1:, 1:] |= safe_q
+                        outer = np.where(fill_c, wouter, outer)
+                        inner = np.where(safe_q, winner, inner)
+                        valid = valid | safe_q
         yield (tx, ty), outer, inner, valid
 
 

@@ -189,6 +189,9 @@ D.passages = {
 	-- Thunder Bluff Skycutter landing deck seam (t11457 Zephras Isle airship).
 	{ halfWidth=.5, stops={dock(1,-754.60,388.14,190.016),
 		dock(1,-753.55,388.62,190.016)} },
+	-- Orgrimmar Valley of Honor bridge seam (reconnects 1,493-polygon Valley of Honor district c202421 to c141).
+	{ halfWidth=.5, stops={dock(1,1896.0,-4607.0,33.89),
+		dock(1,1896.0,-4612.0,33.89)} },
 }
 
 -- Lift links: top and bottom landings from the client's WMO elevator shafts, plus Deeprun Tram (Map 369),

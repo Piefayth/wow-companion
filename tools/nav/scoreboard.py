@@ -641,23 +641,56 @@ def feed_b(quick=False):
 
     # Corpus 1: Travel fixed places + dungeon entrances + AreaPOIs
     travel_pts = []
-    for c in (0, 1):
+    for c in (0, 1, 2991):
+        if not (ADDON / f"WowCompanion_Walk{c}" / "Map.lua").is_file():
+            continue
         for pid, x, y, z in places.travel(D, c):
             travel_pts.append({"c": c, "x": x, "y": y, "z": z, "label": pid})
     for mid in sorted(int(k) for k in D.entrances.keys()):
         e = D.entrances[mid]
-        if int(e.c) in (0, 1):
-            travel_pts.append({"c": int(e.c), "x": float(e.x), "y": float(e.y), "z": None, "label": f"ent:{mid} {e.name}"})
+        if int(e.c) in (0, 1, 2991):
+            ez = float(e.z) if e.z is not None else None
+            travel_pts.append({"c": int(e.c), "x": float(e.x), "y": float(e.y), "z": ez, "label": f"ent:{mid} {e.name}"})
     travel_res = sweep_corpus("travel_and_entrances", travel_pts)
 
-    # Corpus 2: Harvest player-walked coordinates (read-only; degrade gracefully)
+    # Corpus 2: Harvest player-walked coordinates (read-only; falls back to archived .txt chunks if live save mid-session)
     harvest_pts = []
     try:
+        raw_by_c = {}
+        try:
+            for c in (0, 1):
+                raw_by_c[c] = walkedpath.points(c)
+        except Exception:
+            import harvest as _harvest
+            ui_rows, _ = _local_csv_table("UiMapAssignment")
+            regs = {}
+            for ui, rows in gamedata.by(ui_rows, "UiMapID").items():
+                a = rows[0]
+                whole = [float(a[k]) for k in ("UiMin_0", "UiMin_1", "UiMax_0", "UiMax_1")] == [0, 0, 1, 1]
+                if len(rows) == 1 and whole and int(a["MapID"]) in (0, 1):
+                    regs[int(ui)] = (int(a["MapID"]), [float(a["Region_%d" % i]) for i in range(6)])
+            hroot = Path(os.environ.get("LOCALAPPDATA", "")) / "wow-companion" / "harvest"
+            chunks = []
+            if hroot.is_dir():
+                for inst_dir in sorted(hroot.iterdir()):
+                    if inst_dir.is_dir():
+                        for fp in sorted((x for x in inst_dir.glob("*.txt") if x.stem.isdigit()), key=lambda x: int(x.stem)):
+                            chunks.append(fp.read_text(encoding="utf-8", errors="replace"))
+            raw_by_c = {0: [], 1: []}
+            for rec in _harvest.records(chunks):
+                if rec["kind"] != "at" or rec.get("as") or rec.get("x") is None:
+                    continue
+                reg = regs.get(rec.get("map"))
+                if not reg:
+                    continue
+                mc, r = reg
+                wide, tall = r[4] - r[1], r[3] - r[0]
+                wx = r[3] - rec["y"] / 1000.0 * tall
+                wy = r[4] - rec["x"] / 1000.0 * wide
+                raw_by_c[mc].append((wx, wy, rec.get("z"), max(wide, tall) / 2000.0 * 1.5))
         for c in (0, 1):
-            raw = walkedpath.points(c)
-            # Deduplicate spatially to ~5 yd cells so every distinct place walked is tested fairly
             seen = set()
-            for x, y, z, err in raw:
+            for x, y, z, err in raw_by_c.get(c, ()):
                 cell = (int(x // 5), int(y // 5), int(z // 5) if z is not None else None)
                 if cell in seen:
                     continue
