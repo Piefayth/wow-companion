@@ -214,7 +214,7 @@ fn game_tools_read_offline_fixtures_and_share_one_stdio_stream() {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
     for t in [now-3600, now] {
         fs::write(local.join(format!("market/{t}.lua")), format!(
-            r#"["scans"] = {{ {{ ["id"] = "Horde@{t}", ["taken"] = {t}, ["items"] = {{ [11815] = "1,500,1" }} }} }}"#
+            r#"WowCompanionMarketDB = {{ ["scans"] = {{ {{ ["id"] = "Horde@{t}", ["taken"] = {t}, ["bands"] = {{}}, ["items"] = {{ [11815] = "1,500,1" }} }} }} }}"#
         )).unwrap();
     }
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_wow-companion"));
@@ -262,7 +262,7 @@ fn journal_writes_stay_in_the_test_install_and_show_only_previews_scores() {
     }
     fs::write(root.join("wow-companion/character.txt"), "faction: Horde").unwrap();
     fs::write(root.join("wow-companion/market/5000.lua"),
-        r#"["scans"] = { { ["id"] = "Horde@5000", ["taken"] = 5000, ["items"] = { [42] = "1,500,1" } } }"#).unwrap();
+        r#"WowCompanionMarketDB = { ["scans"] = { { ["id"] = "Horde@5000", ["taken"] = 5000, ["bands"] = {}, ["items"] = { [42] = "1,500,1" } } } }"#).unwrap();
     let command = |time: &str| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_wow-companion"));
         cmd.env("WOW_COMPANION_SOURCE_EXE",root.join("wow-companion.exe"))

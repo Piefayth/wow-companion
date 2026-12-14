@@ -653,6 +653,15 @@ def panel_runtime():
             luagame.rows(lua)
             lua.execute(EVERY_LIST)
     lua.execute(REGISTER_STUB_COMPENDIUM)
+    window_src = open(os.path.join(AGENT, "Window.lua"), encoding="utf-8").read()
+    lua.execute(window_src[window_src.index("local RIM ="):window_src.index("local TAB_ART")] + """
+        WC.CanShowPassive = function() return true end
+        function WINDOW.UpdateTabCombat() end
+        function WINDOW.placeRoom(publication) WC.Window.LayoutRoom(WINDOW, publication) end
+        WC.Module("RequestBox"):On("INPUT_MODE", function() WINDOW.placeRoom() end)
+        function FOCUS_LOG() FOCUSED_FRAME = WINDOW WINDOW.placeRoom() end
+        function FOCUS_PANEL() FOCUSED_FRAME = WowCompanionPanel WINDOW.placeRoom() end
+    """)
     return lua
 
 
