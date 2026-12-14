@@ -712,7 +712,7 @@ def check_filmstrip_telemetry(
     first = frames[0]
     last = frames[-1]
 
-    # 1. No stuck loading indicators on the settled frame
+    # 1. No stuck loading indicators or bare ellipsis placeholders on the settled frame
     stuck_bar = bool(last.get("bar_shown")) and (
         "0%" in str(last.get("bar_text", "")) or last.get("ui_waiting")
     )
@@ -720,16 +720,26 @@ def check_filmstrip_telemetry(
         t for t in last.get("placeholder_texts", [])
         if any(k in str(t).lower() for k in ("working out", "building the search", "reading records"))
     ]
-    if stuck_bar or stuck_working:
+    stuck_ellipses = [
+        str(t).strip() for t in last.get("visible_texts", [])
+        if str(t).strip() in ("…", "...")
+    ]
+    if stuck_bar or stuck_working or stuck_ellipses:
         violations.append(Violation(
             rule="loading.no_settled_loading_leak",
             severity="error",
             screen=f"filmstrip:{scenario_name}@settled",
             message=(
                 f"Settled frame still shows active loading state "
-                f"(bar_shown={last.get('bar_shown')}, bar_text={last.get('bar_text')!r}, texts={stuck_working})"
+                f"(bar_shown={last.get('bar_shown')}, bar_text={last.get('bar_text')!r}, "
+                f"texts={stuck_working}, bare_ellipses={len(stuck_ellipses)})"
             ),
-            evidence={"bar_shown": last.get("bar_shown"), "bar_text": last.get("bar_text"), "texts": stuck_working},
+            evidence={
+                "bar_shown": last.get("bar_shown"),
+                "bar_text": last.get("bar_text"),
+                "texts": stuck_working,
+                "bare_ellipses": len(stuck_ellipses),
+            },
         ))
 
     # 2. Cross-frame vertical layout jump check on matching named rows

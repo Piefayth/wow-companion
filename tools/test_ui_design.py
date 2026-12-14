@@ -1,6 +1,7 @@
 """Unit and integration tests for the self-improving WoWSim UI design harness."""
 from __future__ import annotations
 
+import ast
 import json
 import shutil
 import sys
@@ -13,6 +14,8 @@ REPO_ROOT = TOOLS_DIR.parent
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
+from ui_design.cli import build_parser  # noqa: E402
+from ui_design.filmstrips import SUITES, compare_filmstrip_suites  # noqa: E402
 from ui_design.invariants import (  # noqa: E402
     check_filmstrip_telemetry,
     check_screen_invariants,
@@ -170,6 +173,12 @@ class UIDesignHarnessTests(unittest.TestCase):
         ]
         self.assertEqual(check_filmstrip_telemetry("synthetic_clean", clean_frames, is_home=False), [])
 
+        bare_ellipsis_frames = [
+            {"bar_shown": False, "bar_text": "", "ui_waiting": False, "placeholder_texts": [], "row_ys": [], "visible_texts": ["Home", "Things", "…"]},
+        ]
+        bare_viols = check_filmstrip_telemetry("synthetic_ellipsis", bare_ellipsis_frames, is_home=True)
+        self.assertEqual([v.rule for v in bare_viols], ["loading.no_settled_loading_leak"])
+
     def test_packet_and_review_pack_generation(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             out = Path(td) / "run1"
@@ -193,6 +202,70 @@ class UIDesignHarnessTests(unittest.TestCase):
             self.assertTrue(review["mechanical_passed"], f"Review failed: {review['errors']}")
             self.assertTrue(Path(review["diff_sheet_path"]).is_file())
             self.assertTrue(Path(review["review_md"]).is_file())
+
+    def test_filmstrip_suite_comparison_and_cli(self) -> None:
+        self.assertIn("compendium_loading", SUITES)
+        parser = build_parser()
+        ns = parser.parse_args([
+            "filmstrip",
+            "--suite", "compendium_loading",
+            "--out", "out_dir",
+            "--only", "01_cold_home",
+            "--compare", "before.json",
+        ])
+        self.assertEqual(ns.cmd, "filmstrip")
+        self.assertEqual(ns.only, ["01_cold_home"])
+        self.assertEqual(ns.compare, "before.json")
+
+        # Compile-check the reusable run_workflow audit script (top-level await allowed)
+        audit_src = (TOOLS_DIR / "ui_design" / "audit_workflow.py").read_text(encoding="utf-8")
+        compile(audit_src, "audit_workflow.py", "exec", flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
+
+        with tempfile.TemporaryDirectory() as td:
+            before_p = Path(td) / "before.json"
+            after_p = Path(td) / "after.json"
+            before_p.write_text(json.dumps({
+                "suite": "compendium_loading",
+                "scenarios": [
+                    {
+                        "name": "01_cold_home",
+                        "violations": [
+                            {"rule": "loading.no_settled_loading_leak", "screen": "01_cold_home", "severity": "error", "message": "stuck"},
+                        ],
+                    },
+                    {
+                        "name": "03_cold_item_cache",
+                        "violations": [
+                            {"rule": "loading.no_cross_frame_row_jump", "screen": "03_cold_item_cache", "severity": "error", "message": "jump"},
+                        ],
+                    },
+                ],
+            }), encoding="utf-8")
+            after_p.write_text(json.dumps({
+                "suite": "compendium_loading",
+                "scenarios": [
+                    {"name": "01_cold_home", "violations": []},
+                    {"name": "03_cold_item_cache", "violations": []},
+                ],
+            }), encoding="utf-8")
+            diff = compare_filmstrip_suites(before_p, after_p)
+            self.assertEqual(diff["before_total"], 2)
+            self.assertEqual(diff["after_total"], 0)
+            self.assertTrue(diff["improved"])
+            self.assertTrue(diff["all_clear"])
+            self.assertEqual(diff["unrun_before_scenarios"], [])
+
+            # Partial --only run must not claim all_clear when BEFORE scenarios were skipped
+            partial_p = Path(td) / "partial.json"
+            partial_p.write_text(json.dumps({
+                "suite": "compendium_loading",
+                "scenarios": [{"name": "01_cold_home", "violations": []}],
+            }), encoding="utf-8")
+            pdiff = compare_filmstrip_suites(before_p, partial_p)
+            self.assertEqual(pdiff["before_total"], 1)
+            self.assertEqual(pdiff["before_full_total"], 2)
+            self.assertEqual(pdiff["unrun_before_scenarios"], ["03_cold_item_cache"])
+            self.assertFalse(pdiff["all_clear"])
 
 
 if __name__ == "__main__":

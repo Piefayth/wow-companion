@@ -1,11 +1,12 @@
 """Unified CLI for the self-improving WoWSim UI design harness.
 
 Subcommands:
-  check    Run executable mechanical invariants + gamepad/mouse input crawl
-  packet   Capture Visual Anchor Design Packet (Before PNGs + Gold Siblings + Taste Ledger)
-  compare  Capture After PNGs, run invariants + crawl, build Before/After/Diff Review Pack
-  rubric   Print the Taste Ledger brief for designer or a specific adversarial critic role
-  verdict  Ingest a player approval/rejection into docs/ui-taste.json (self-improvement step)
+  check      Run executable mechanical invariants + gamepad/mouse input crawl
+  packet     Capture Visual Anchor Design Packet (Before PNGs + Gold Siblings + Taste Ledger)
+  compare    Capture After PNGs, run invariants + crawl, build Before/After/Diff Review Pack
+  filmstrip  Run a scored async loading filmstrip suite and optional Before/After comparison
+  rubric     Print the Taste Ledger brief for designer or a specific adversarial critic role
+  verdict    Ingest a player approval/rejection into docs/ui-taste.json (self-improvement step)
 """
 from __future__ import annotations
 
@@ -19,6 +20,10 @@ TOOLS_DIR = Path(__file__).resolve().parent.parent
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
+from ui_design.filmstrips import (  # noqa: E402
+    SUITES,
+    compare_filmstrip_suites,
+)
 from ui_design.invariants import DEFAULT_SWEEP_SCREENS, run_invariant_sweep  # noqa: E402
 from ui_design.packet import build_design_packet, build_review_pack  # noqa: E402
 from ui_design.taste import load_taste_ledger, record_verdict  # noqa: E402
@@ -123,6 +128,34 @@ def cmd_verdict(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_filmstrip(args: argparse.Namespace) -> int:
+    runner = SUITES[args.suite]
+    report = runner(Path(args.out), only=args.only)
+    payload = {
+        "suite": report["suite"],
+        "out_dir": report["out_dir"],
+        "passed": report["passed"],
+        "total_violations": report["total_violations"],
+        "scenarios": [
+            {
+                "name": s["name"],
+                "passed": s["passed"],
+                "violation_count": s["violation_count"],
+                "sheet_path": s["sheet_path"],
+                "rules": [v["rule"] for v in s["violations"]],
+            }
+            for s in report["scenarios"]
+        ],
+    }
+    if args.compare:
+        payload["comparison"] = compare_filmstrip_suites(
+            Path(args.compare),
+            Path(args.out) / "suite_report.json",
+        )
+    print(json.dumps(payload, indent=2))
+    return 0 if report["passed"] else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="ui_design", description="WoWSim Self-Improving UI Design Harness")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -170,6 +203,13 @@ def build_parser() -> argparse.ArgumentParser:
     pv.add_argument("--screenshot", default=None)
     pv.add_argument("--model", default=None)
     pv.set_defaults(func=cmd_verdict)
+
+    pf = sub.add_parser("filmstrip", help="Run a scored async loading filmstrip suite and optional BEFORE comparison")
+    pf.add_argument("--suite", default="compendium_loading", choices=sorted(SUITES.keys()))
+    pf.add_argument("--out", required=True)
+    pf.add_argument("--only", nargs="+", help="Optional subset of scenario names")
+    pf.add_argument("--compare", default=None, help="Optional BEFORE suite_report.json / all_scenarios.json to diff violations")
+    pf.set_defaults(func=cmd_filmstrip)
     return p
 
 

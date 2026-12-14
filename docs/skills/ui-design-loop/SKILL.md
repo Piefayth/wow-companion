@@ -55,6 +55,29 @@ For single-agent CLIs (Claude Code / Codex), spawn 3 separate read-only reviewer
 
 Revise until all 3 critics approve with zero blocking defects, then present the Before/After/Diff PNGs to the user.
 
+## Async Loading Filmstrips & Fast Parallel Audits
+
+For loading-state or multi-file UI audits, capture scored 600×400 filmstrip sheets in one command (honest `PASS`/`FAIL` badges backed by `check_filmstrip_telemetry` — catches stuck `0%` bars, >8 px row jumps, frame-0 stale footers, and raw internal IDs):
+
+```powershell
+python tools/ui_design/cli.py filmstrip --suite compendium_loading --out <scratch_dir> [--compare <before/suite_report.json>]
+```
+
+Then run the fast parallel-cluster audit workflow (`tools/ui_design/audit_workflow.py`) so code reading fans out across 3–4 small module clusters in parallel with visual filmstrip inspection instead of bottlenecking on one sequential reader:
+
+```python
+run_workflow(
+    ScriptPath="S:/github/wow-companion/tools/ui_design/audit_workflow.py",
+    Description="UI Audit: <title>",
+    Args={
+        "title": "<title>",
+        "focus": "<questions/failure modes>",
+        "clusters": [{"name": "Cluster A", "files": ["..."]}],
+        "filmstrip_dir": "<scratch_dir>",
+    },
+)
+```
+
 ## Step 5: Self-Improve From Every User Verdict
 
 After the user approves, tweaks, or rejects a design, **always** ingest the verdict back into `docs/ui-taste.json`:
