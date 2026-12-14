@@ -25,6 +25,7 @@ Panel.lua
 Chords.lua
 Export.lua
 ItemView.lua
+ShotView.lua
 LinkCatcher.lua
 ModuleSaves.lua
 Modules.lua

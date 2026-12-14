@@ -2462,7 +2462,7 @@ def test_panel_v2():
     local sDone = byKey["p_main/step:st_done"]
     assert(sDone and sDone.done == true and sDone.icon == "common-icon-checkmark" and sDone.state.words == "Done" and sDone.state.tone == "sage" and sDone.state.count == "10/10")
     local sRun = byKey["p_main/step:st_run"]
-    assert(sRun and sRun.kind == "door" and sRun.dest.place.subId == "st_run" and sRun.state.words == "Active" and sRun.state.tone == "active" and sRun.state.active == true and sRun.mark == S.BRONZE_LIT and sRun.state.count == "4/10")
+    assert(sRun and sRun.kind == "door" and sRun.dest.place.subId == "st_run" and sRun.state.words == "Active" and sRun.state.tone == "active" and sRun.state.active == true and sRun.mark == nil and sRun.state.count == "4/10")
     assert(sRun.state.body == "Visit the forge in Ironforge.\n\nKeep spare coal handy.", "plan step body lives inside the row, never breaking the container")
     local sBlk = byKey["p_main/step:st_blk"]
     assert(sBlk and sBlk.state.tone == "amber" and sBlk.state.words == "Blocked" and sBlk.state.body == "Need bars")
@@ -2934,8 +2934,8 @@ def test_aesthetic_and_scroll():
     local r1, r2, r3, r4 = pRows["p_work/step:st1"], pRows["p_work/step:st2"], pRows["p_work/step:st3"], pRows["p_work/step:st4"]
     assert(r1 and r2 and r3 and r4, "all 4 plan rows must be painted")
     assert(r1.body and r1.body:IsShown() and r1.body:GetText():find("|cffffdfa2Mira|r", 1, true), "step 1 rich body inside row")
-    assert(r2.activeWash:IsShown() and r2.mark:IsShown() and r2.stateWords:GetText() == "Active" and r2.count:GetText() == "8/12",
-        "running step must show active wash, 2px bronze left rail, Active status, and progress")
+    assert(not r2.activeWash:IsShown() and not r2.mark:IsShown() and r2.stateWords:GetText() == "Active" and r2.count:GetText() == "8/12",
+        "running step must use Style.Lamp alone (no competing wash or left rail) while showing Active status and progress")
     assert(r3.stateWords:GetText() == "Next" and r3.count:GetText() == "19:40", "status override and time must display")
     assert(r4.stateWords:GetText() == "Waiting" and r4.body:GetText() == "Wait for trade window.", "blocked step status override + note")
 
@@ -3206,15 +3206,27 @@ def test_aesthetic_and_scroll():
     shownStages = 0
     for _, stg in ipairs(K.ui.stages or {}) do if stg:IsShown() then shownStages = shownStages + 1 end end
     assert(shownStages == 2, "intervening open section must split leads into 2 stages, got " .. tostring(shownStages))
-    -- Lead single-action banner renders Style.Button inside stage AND stays interactive for controller Cross + mouse!
+    -- Lead single-action banner hides mouse-style Style.Button in controller mode (uses Style.Lamp + chevron)
+    -- and shows Style.Button only in mouse mode, staying interactive in both modes!
     local ctaRow
     for _, row in pairs(K.ui.list.painted) do
         if row.entry and row.entry.leadAction then ctaRow = row end
     end
-    assert(ctaRow and ctaRow.leadBtn and ctaRow.leadBtn:IsShown() and ctaRow.leadBtn:GetText() == "View listings",
-        "lead single-action CTA must render Style.Button")
+    assert(ctaRow and (not ctaRow.leadBtn or not ctaRow.leadBtn:IsShown()) and ctaRow.chevron:IsShown(),
+        "controller mode must NOT show mouse-style Style.Button on lead action row")
     FOCUS_PANEL()
     assert(P.Chosen() and P.Chosen().key == "cta/act:1:View listings", "lead action banner must be a real controller stop")
+    assert(ctaRow.lamp:IsShown(), "focused controller lead action row must light with Style.Lamp")
+    MOUSE = true
+    P.Draw()
+    for _, row in pairs(K.ui.list.painted) do
+        if row.entry and row.entry.leadAction then ctaRow = row end
+    end
+    assert(ctaRow and ctaRow.leadBtn and ctaRow.leadBtn:IsShown() and ctaRow.leadBtn:GetText() == "View listings",
+        "mouse mode must render Style.Button on lead action row")
+    MOUSE = false
+    P.Draw()
+    FOCUS_PANEL()
     pad.crossDown()
     assert(K.nav:Depth() == 2 and K.built.address == "counter:buy:8170" and K.ui.subHead:IsShown(),
         "Cross on lead action banner must drill into counter:buy:8170 with breadcrumb crown")
