@@ -28,6 +28,9 @@ pub(crate) fn with_settings(given: &[String], file: &Settings) -> Vec<String> {
 /// conversation, and L1+R1 dictates into the chat box. With speech off
 /// (`speech=none`) the same companion runs on typed requests alone.
 pub(crate) fn run(args: &[String]) -> io::Result<()> {
+    if let [mode, speech, model] = args && mode == "speech-worker" {
+        return voice::worker(speech, model);
+    }
     let file = Settings::read()?;
     let (addons, given) = match args.split_first() {
         Some((path, rest)) => (Path::new(path), rest),
@@ -101,7 +104,7 @@ pub(crate) fn run(args: &[String]) -> io::Result<()> {
         lifecycle::watch(addons, lifetime);
         Ok(())
     };
-    voice::listen(options, take_over, |slot| voice_events::released(slot, agents), |event| voice_events::on(&companion, agents, event))?;
+    voice::listen(options, take_over, |edge| voice_events::edge(edge, agents), |event| voice_events::on(&companion, agents, event))?;
     if let Some(reason) = early {
         lifecycle::exited(reason);
         return Ok(());

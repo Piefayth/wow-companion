@@ -436,6 +436,7 @@ local function toggleWindow(context)
 		local book = context and WC.Use("compendium")
 		local key = book and book.context and book.context()
 		reveal(frame)
+		if WC.AgentsOff then WC.Companion.ShowTab("Compendium") end
 		if key and WC.Companion.CanOpen("thing", key) then WC.Companion.Open("thing", key) end
 	end
 end
@@ -548,6 +549,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		end)
 		loadModules()
 	elseif event == "PLAYER_LOGOUT" then
+		WowCompanionAgentDB.mailOwner = WowCompanionLinkDB.mailOwner
 		WC.Export.Context()
 		-- the board lives in memory only; keep it for the next session to show
 		WC.Safely("the board's save", function()

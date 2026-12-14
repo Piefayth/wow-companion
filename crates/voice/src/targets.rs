@@ -66,6 +66,14 @@ impl Roster {
 
     pub fn publish(self) { *CURRENT.lock().unwrap() = self; }
 
+    /// Admission and roster edits serialize on the same lock. A release
+    /// registers its recognition job before clearing the hold.
+    pub fn update(edit: impl FnOnce(&mut Settings) -> std::io::Result<()>) -> std::io::Result<()> {
+        let mut current = CURRENT.lock().unwrap();
+        *current = Self::read(&Settings::update(edit)?);
+        Ok(())
+    }
+
     pub(super) fn pick(self, chord: Option<&str>) -> Picker {
         let mut pick = Picker { roster: self, slot: Slot::MAIN, browsing: false };
         if let Some(key) = chord { pick.press(key); }
@@ -83,7 +91,9 @@ pub(super) struct Picker {
 
 impl Picker {
     pub fn start(chord: Option<&str>) -> Self {
-        CURRENT.lock().unwrap().clone().pick(chord)
+        let roster = CURRENT.lock().unwrap();
+        super::HOLDING.store(true, std::sync::atomic::Ordering::SeqCst);
+        roster.clone().pick(chord)
     }
 
     // First shoulder jumps to its pin. Repeat to browse, then either shoulder

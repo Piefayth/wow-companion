@@ -32,7 +32,7 @@ pub fn missing(dir: &Path) -> Vec<String> {
     FILES
         .iter()
         .chain(std::iter::once(&BPE_VOCAB))
-        .filter(|file| !dir.join(file).is_file())
+        .filter(|file| !dir.join(file).metadata().is_ok_and(|m| m.is_file() && m.len() > 0))
         .map(|file| file.to_string())
         .collect()
 }
@@ -57,6 +57,8 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         assert_eq!(missing(&dir).len(), 5);
         fs::write(dir.join("tokens.txt"), "").unwrap();
+        assert!(missing(&dir).contains(&"tokens.txt".to_string()));
+        fs::write(dir.join("tokens.txt"), "a 0\n").unwrap();
         assert!(!missing(&dir).contains(&"tokens.txt".to_string()));
         fs::remove_dir_all(&dir).unwrap();
     }

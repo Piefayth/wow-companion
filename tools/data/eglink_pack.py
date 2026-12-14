@@ -36,8 +36,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import eglink  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from compendium_index import indexed
-from pack_publish import claims_chunks, publish_pack  # noqa: E402
 import gamedata  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -959,6 +957,9 @@ def reverse_index(records):
 
 
 def write(pack):
+    from compendium_index import indexed
+    from pack_publish import claims_chunks, publish_pack
+
     recs = pack.records()
     metadata = dict(reverse=reverse_index(recs), formatVersion=1, provenance="EG Link", licence="CC BY 4.0", builds=pack.builds,
                     repo=eglink.REPO, commit=eglink.COMMIT, product=eglink.PRODUCT, credit=eglink.CREDIT)

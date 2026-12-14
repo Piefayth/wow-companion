@@ -129,6 +129,7 @@ function Latch:Hint()
 end
 
 function Latch:Update()
+	if WC.AgentsOff then return "say" end
 	local now = down(self.all)
 	local key = best(now, self.all, self.down)
 	if key then self:Press(key) end
@@ -140,11 +141,25 @@ local function latch()
 	local c = WC.Conversations
 	local all = chords()
 	local pick = setmetatable({ down = down(all), slot = "", all = all, list = c.list, pins = c.pins }, Latch)
+	if WC.AgentsOff then pick.slot = "say" return pick end
 	local key = best(pick.down, pick.all)
 	if key then pick:Press(key) end
 	return pick
 end
 
-function WowCompanion_PadSlot() return latch().slot end
+-- The board and release must read the same latched selection.
+local active
+local talk = WC.Module("TalkSelection")
+local function selection()
+	active = active or latch()
+	return active
+end
+talk:On("TALK_DOWN", selection)
+talk:On("TALK_UP", function(clip)
+	if clip and active then clip.slot = active.slot end
+	active = nil
+end)
 
-WC.Pad = { State = padState, Chord = chordOf, Latch = latch }
+function WowCompanion_PadSlot() return (active or latch()).slot end
+
+WC.Pad = { State = padState, Chord = chordOf, Latch = selection }

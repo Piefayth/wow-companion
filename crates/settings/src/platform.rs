@@ -270,9 +270,17 @@ mod imp {
     #[link(name = "user32")]
     unsafe extern "system" {
         fn EnumWindows(callback: extern "system" fn(isize, isize) -> i32, param: isize) -> i32;
+        fn GetForegroundWindow() -> isize;
         fn GetWindowThreadProcessId(window: isize, pid: *mut u32) -> u32;
         fn IsWindowVisible(window: isize) -> i32;
         fn GetWindow(window: isize, command: u32) -> isize;
+    }
+
+    pub fn foreground(image: &str) -> bool {
+        let mut pid = 0;
+        // SAFETY: the query writes one process ID, or leaves it zero.
+        unsafe { GetWindowThreadProcessId(GetForegroundWindow(), &mut pid); }
+        pid != 0 && pids(image).is_ok_and(|ids| ids.contains(&pid))
     }
 
     const GW_OWNER: u32 = 4;
@@ -411,6 +419,9 @@ pub fn process_count(image: &str) -> usize {
 pub fn windowed_count(image: &str) -> usize {
     imp::windowed_count(image)
 }
+
+#[cfg(windows)]
+pub use imp::foreground;
 
 /// Claude Code's `claude` command, the agents: a native install's claude.exe or an
 /// npm install's claude.cmd (Rust's Command finds only an .exe by a bare name).
@@ -665,6 +676,8 @@ impl Contained {
 }
 
 pub use contain::{capture, piped};
+#[cfg(windows)]
+pub use contain::capture_input;
 
 impl Drop for Contained {
     fn drop(&mut self) {
@@ -958,12 +971,21 @@ mod contain {
     }
 
     pub fn capture(command: &Command, timeout: std::time::Duration, limit: u64, each: u64, total: u64) -> io::Result<(u32, Vec<u8>)> {
-        use std::{fs::File, io::Read};
-        let input = File::open("NUL")?;
+        capture_input(command, timeout, limit, each, total, None)
+    }
+
+    pub fn capture_input(command: &Command, timeout: std::time::Duration, limit: u64, each: u64, total: u64, bytes: Option<Vec<u8>>) -> io::Result<(u32, Vec<u8>)> {
+        use std::{fs::File, io::{Read, Write}};
+        let input = if let Some(bytes) = bytes {
+            let (reader, mut writer) = io::pipe()?;
+            std::thread::Builder::new().spawn(move || writer.write_all(&bytes))?;
+            File::from(OwnedHandle::from(reader))
+        } else { File::open("NUL")? };
         let (mut read, write) = io::pipe()?;
         let write = File::from(OwnedHandle::from(write));
         let (child, job) = spawn_hidden(command, &input, &write, &write, 0x0800_0000, each, total,
             None::<fn(&super::Process, &Contained) -> io::Result<()>>)?;
+        drop(input);
         drop(write);
         let drain = std::thread::Builder::new().spawn(move || -> io::Result<_> {
             let mut bytes = Vec::new();

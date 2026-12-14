@@ -122,7 +122,8 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
 fn keep_saves(addons: &Path) {
     let mut began = None;
     for session in session::subscribe() {
-        let Some(account) = &session.account else { continue };
+        let Some(owner) = &session.account else { continue };
+        let account = &owner.account;
         let save = (account.clone(), session.began, session.loads);
         if began.as_ref() == Some(&save) { continue }
         if let Err(err) = ledger::bind(&session) {
@@ -130,7 +131,7 @@ fn keep_saves(addons: &Path) {
             continue;
         }
         began = Some(save);
-        ledger::confirm(addons, account);
+        ledger::confirm(addons, owner);
         for note in backups::snapshot(account) {
             println!("  {note}");
             if note.starts_with("Your companion") {

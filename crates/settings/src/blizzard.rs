@@ -33,22 +33,12 @@ pub fn is_set() -> bool {
 }
 
 pub fn save(client: &Settings) -> io::Result<PathBuf> {
-    let path = path().ok_or_else(|| io::Error::other("LOCALAPPDATA is not set"))?;
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?;
-    }
-    fs::write(&path, render(client))?;
+    let path = crate::made_dir()?.join("blizzard.toml");
+    Settings::update_at(&path, |file| {
+        for key in KEYS { file.set(key, client.get(key).unwrap_or_default()); }
+        Ok(())
+    })?;
     Ok(path)
-}
-
-fn render(client: &Settings) -> String {
-    let mut out = String::from("# Blizzard's API client for the auction data, this PC only (the setup window writes this)\n");
-    for key in KEYS {
-        if let Some(value) = client.get(key) {
-            out.push_str(&format!("{key} = \"{value}\"\n"));
-        }
-    }
-    out
 }
 
 /// The API region the game connects to: `SET portal "US"` in the client folder's
@@ -69,11 +59,8 @@ mod tests {
         for (key, value) in [("ruleset", "2"), ("client_id", "made-up-id"), ("client_secret", "made-up-secret"), ("region", "us")] {
             client.set(key, value);
         }
-        let text = render(&client);
-        assert!(text.ends_with(
-            "client_id = \"made-up-id\"\nclient_secret = \"made-up-secret\"\nregion = \"us\"\nruleset = \"2\"\n"
-        ));
-        assert_eq!(Settings::parse(&text).unwrap(), Settings::parse(&render(&Settings::parse(&text).unwrap())).unwrap());
+        client.set("client_secret", "a\"b\\c\n[other]");
+        assert_eq!(Settings::parse(&client.render()).unwrap(), client);
     }
 
     #[test]

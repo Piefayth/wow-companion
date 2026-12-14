@@ -21,7 +21,6 @@ pub(crate) const LINK: &str = "WowCompanion_Link";
 /// lines, jobModel, links) and the generated Modules.lua.
 pub(crate) const AGENT: &str = "WowCompanion_Agent";
 
-/// Agent can be retired by a settings change while the game is running.
 /// A new stamp qualifies only if both ends of the stream are still installed.
 pub(crate) fn stream_build(addons: &Path) -> io::Result<String> {
     use wow_companion_settings::changes::OWNER;

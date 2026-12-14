@@ -5,10 +5,8 @@
 -- handler registered for its kind (WC.Link.Handle): this file handles the
 -- channel's own and the chat box's (Chat.lua); WowCompanion_Agent registers the
 -- agents'. Addon files run again (dev_load) are no handler's: only a write
--- of the PC's reaches them (below). With the agents off, Core and Link are the dictation product: the setup
--- window's agent "Off" (agent = "off"), where install leaves out every addon that requires
--- the Agent (by the .tocs) and the companion sends everything said to the chat box, with no
--- conversation and no ledger; what would be a line is a `notice` message, shown here.
+-- of the PC's reaches them (below). Agent Off keeps the Compendium window host and dictation.
+-- The PC runs no agent and sends no conversation history in this mode.
 -- Link needs Core. WowCompanion_Mailbox (needs Link) holds the inbox, Mail.lua, written by
 -- the PC; Signals/ the bells, written there by the PC (src/bells.rs); Build.lua (WowCompanion_Build) is the build
 -- install stamped, its commit and a hash of the installed files (install::build_id), never
@@ -95,17 +93,37 @@ local current
 -- out on both edges so the board and chat wheel can follow the hold.
 local TAP_MAX = 0.35
 local downAt
+local press, released
+local function confirmVoice(clip)
+	local heard = clip.heard
+	if not heard or not clip.slot then return end
+	if heard.slot == "say" then
+		if clip.slot == "say" then WC.Chat.Bind(heard.job, clip.context) end
+	elseif heard.slot == clip.slot then
+		local slot = clip.slot == "" and "main" or clip.slot
+		WowCompanion_Strip.Command(("set voice %.0f %.0f %s"):format(heard.job, heard.press, slot))
+	end
+end
+
 local fightTap
 local function talkEdge(keystate)
 	if keystate == "down" then
 		downAt = GetTime()
+		press = nil
 		WC.Send("TALK_DOWN")
 		return
 	end
 	local held = downAt and GetTime() - downAt
 	downAt = nil
-	WC.Send("TALK_UP")
-	if held and held <= TAP_MAX and not fightTap() then WC.Tap.Fire() end
+	WC.Send("TALK_UP", press)
+	if press and held and held >= TAP_MAX then
+		released = press
+		if WC.AgentsOff then released.slot = "say" end
+		if released.slot == "say" then released.context = WC.Chat.Capture() end
+		confirmVoice(released)
+	end
+	press = nil
+	if held and held < TAP_MAX and not fightTap() then WC.Tap.Fire() end
 end
 -- In a fight a tap shows or hides the window given as the button's frame ref
 -- "fightTap" (the Companion window, WindowKeys.lua), from secure code: our
@@ -165,7 +183,17 @@ local TALK_ACTION = "CLICK WCTalkKey:LeftButton"
 
 -- A clip let go, named by the job the PC made for it: its state goes out as
 -- every job's does (JOB_MESSAGE), to the window's model and dictation's wait.
-function handlers.heard()
+function handlers.voice_press(inbox)
+	if downAt then press = { id = inbox.press } end
+	return "voice press"
+end
+
+function handlers.heard(inbox)
+	local clip = released and released.id == inbox.press and released or press
+	if clip and clip.id == inbox.press and not clip.heard then
+		clip.heard = inbox
+		confirmVoice(clip)
+	end
 	return "heard"
 end
 
@@ -662,6 +690,13 @@ end
 -- earlier session are never handled again. `bell` is what the poll saw when it
 -- took the slot (check); every take is audited with it.
 local floor
+-- A load count only orders writes within an account. Never learn an owner
+-- from Mail.lua, which is shared by every login on this client.
+local function ourMail(mail)
+	local id = WowCompanionLinkDB.mailOwner
+	return type(id) == "string" and id:match("^Player%-.+") and type(mail) == "table" and mail.owner == id
+end
+
 local function receive(bell)
 	local slot = nextSlot
 	nextSlot = nextSlot + 1
@@ -673,7 +708,7 @@ local function receive(bell)
 		report("slot " .. slot, "failed: " .. tostring(reason))
 		return
 	end
-	local last = inbox.session == WowCompanionLinkDB.loads and tonumber(inbox.bell) or 0
+	local last = ourMail(inbox) and inbox.session == WowCompanionLinkDB.loads and tonumber(inbox.bell) or 0
 	if last <= applied then
 		channel.empty = channel.empty + 1
 		audit("take", "", ("slot=%d nothing newer than %d %s"):format(slot, applied, bell))
@@ -802,7 +837,11 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		-- built and refilled by then): the inbox (the mailbox's Mail.lua,
 		-- src/inbox.rs), its lines (every one the game has not saved yet) applied
 		-- as a write's; then the bells, polled until the session ends
-		local mail = WowCompanion_Mail
+		local mail = ourMail(WowCompanion_Mail) and WowCompanion_Mail
+		if not WowCompanionLinkDB.mailOwner then
+			WowCompanionLinkDB.mailOwner = UnitGUID("player")
+			say("Use /reload once to save this account before receiving companion messages.")
+		end
 		if type(mail) == "table" and type(mail.session) == "number" and mail.session >= 1
 			and mail.session % 1 == 0 and type(mail.bell) == "number" and mail.bell % 1 == 0
 			and mail.bell >= 0 and mail.bell <= BELLS and WC.Stream then

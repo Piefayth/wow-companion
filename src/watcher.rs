@@ -155,7 +155,11 @@ fn watch(choices: mpsc::Receiver<Choice>) {
             tray::close();
             return;
         }
-        let client = platform::Process::find("Wow.exe");
+        let client = wow_companion_settings::Settings::read().ok().and_then(|settings| {
+            let addons = std::path::Path::new(settings.get("addons")?);
+            let crate::game::Identity::Single { pid, .. } = crate::game::identity(addons) else { return None };
+            platform::Process::open(pid)
+        });
         let game = client.is_some();
         played |= game;
         if played && !game && !running && launched.is_none() {

@@ -1,25 +1,68 @@
-//! What the companion put on this PC, so the setup window can show it and take it
-//! all back out.
-//!
-//! Install registers an AddOns root before writing there. Each managed folder carries
-//! its own ownership file from creation until retirement. Uninstall removes:
-//! - marked addon folders in registered roots.
-//! - those addons' saved data in the game's WTF folder (`<folder>.lua` and the
-//!   game's `.bak` copies).
-//! - addons the agent installed (`addons.json`), only when asked to.
-//! - `%LOCALAPPDATA%\wow-companion`: settings, conversations, logs, backups.
-//! - starting with Windows (the setup window's checkbox), if it was ticked.
-//!
-//! The program folder (the unzipped release, with any model in it) is left for
-//! the player to delete: a program can't delete the folder it runs from.
+//! Only installer-created, marked folders are removable. A reviewed save list
+//! is a separate opt-in, including accounts and characters in retired installs.
+//! Local settings, backups and the removal ledger stay available for recovery.
 
 use std::{
     fs, io,
     path::{Path, PathBuf},
 };
 
-fn ledger() -> Option<PathBuf> {
-    Some(crate::dir()?.join("changes.txt"))
+fn optional(path: &Path) -> io::Result<String> {
+    match fs::read_to_string(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+        result => result,
+    }
+}
+
+fn linked(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_attributes() & 0x400 != 0 // FILE_ATTRIBUTE_REPARSE_POINT
+    }
+    #[cfg(not(windows))]
+    meta.is_symlink()
+}
+
+fn plain(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Ok(m) if m.is_dir() && !linked(&m) => Ok(true),
+        Ok(_) => Err(io::Error::other(format!("Expected a plain directory at {}", path.display()))),
+        Err(e) => Err(e),
+    }
+}
+
+fn marked(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path.join(OWNER)) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Ok(m) => Ok(m.is_file() && !linked(&m) && m.len() == 0),
+        Err(e) => Err(e),
+    }
+}
+
+// Never descend through a link to copy, prune or remove files.
+fn check_tree(dir: &Path) -> io::Result<()> {
+    for item in fs::read_dir(dir)? {
+        let item = item?;
+        let meta = item.metadata()?;
+        if linked(&meta) {
+            return Err(io::Error::other(format!("Move the linked entry {} outside this addon first.", item.path().display())));
+        }
+        if meta.is_dir() { check_tree(&item.path())?; }
+    }
+    Ok(())
+}
+
+fn destination(root: &Path, name: &str) -> io::Result<PathBuf> {
+    let path = root.join(name);
+    if path.parent() != Some(root) || !in_addons(&path) || name == OWNER || name.contains(['/', '\\', ':']) {
+        return Err(io::Error::other("invalid addon folder"));
+    }
+    if plain(&path)? && !marked(&path)? {
+        return Err(io::Error::other(format!("Unowned addon at {}. Move it outside AddOns before installing.", path.display())));
+    }
+    Ok(path)
 }
 
 pub const OWNER: &str = ".wow-companion-owner";
@@ -35,25 +78,36 @@ pub struct Install {
 }
 
 impl Install {
-    pub fn open(root: &Path) -> io::Result<Self> {
-        Self::open_in(root, &crate::made_dir()?)
+    pub fn open(root: &Path, names: &[String]) -> io::Result<Self> {
+        Self::open_in(root, &crate::made_dir()?, names)
     }
 
-    fn open_in(root: &Path, data: &Path) -> io::Result<Self> {
+    fn open_in(root: &Path, data: &Path, names: &[String]) -> io::Result<Self> {
         let lock = crate::lock_file(&data.join("changes.lock"))?;
+        for name in names { destination(root, name)?; }
+        if plain(root)? {
+            for dir in owned(root)? {
+                if names.iter().any(|n| dir.file_name().unwrap().eq_ignore_ascii_case(std::ffi::OsStr::new(n)) && dir != root.join(n)) {
+                    return Err(io::Error::other(format!("Addon name differs in case: {}", dir.display())));
+                }
+                check_tree(&dir)?;
+            }
+        }
         fs::create_dir_all(root)?;
         let root = root.canonicalize()?;
         let path = data.join("changes.txt");
-        let mut roots = match fs::read_to_string(&path) {
-            Ok(text) => roots_in(&text),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Vec::new(),
-            Err(err) => return Err(err),
-        };
-        if !roots.contains(&root) {
-            roots.push(root.clone());
-            let text: String = roots.iter().map(|dir| format!("root\t{}\n", dir.display())).collect();
-            crate::replace_file(&path, text.as_bytes())?;
+        let mut text = optional(&path)?;
+        let before = text.len();
+        if !roots_in(&text).contains(&root) {
+            text.push_str(&format!("root\t{}\n", root.display()));
         }
+        let known = save_owners(&text);
+        for folder in owned(&root)?.into_iter().chain(names.iter().map(|name| root.join(name))) {
+            if !known.contains(&folder) {
+                text.push_str(&format!("save\t{}\n", folder.display()));
+            }
+        }
+        if text.len() != before { crate::replace_file(&path, text)?; }
         let stage = root.join(OWNER);
         let install = Self { _lock: lock, root, stage };
         install.clear_stage()?;
@@ -61,13 +115,13 @@ impl Install {
     }
 
     fn clear_stage(&self) -> io::Result<()> {
-        if self.stage.join(OWNER).try_exists()? {
+        if plain(&self.stage)? && marked(&self.stage)? {
             let tree = self.stage.join("tree");
-            if tree.try_exists()? { fs::remove_dir_all(tree)?; }
+            if plain(&tree)? { check_tree(&tree)?; fs::remove_dir_all(tree)?; }
             fs::remove_file(self.stage.join(OWNER))?;
             fs::remove_dir(&self.stage)?;
         } else if self.stage.try_exists()? {
-            fs::remove_dir(&self.stage)?;
+            return Err(io::Error::other(format!("Unowned staging folder {}", self.stage.display())));
         }
         Ok(())
     }
@@ -79,16 +133,8 @@ impl Install {
     }
 
     pub fn claim(&self, name: &str) -> io::Result<PathBuf> {
-        let path = self.root.join(name);
-        if path.parent() != Some(&self.root) || !in_addons(&path) || path == self.stage {
-            return Err(io::Error::other("invalid addon folder"));
-        }
-        if path.try_exists()? {
-            if !fs::symlink_metadata(&path)?.file_type().is_dir() {
-                return Err(io::Error::other("addon path is not a directory"));
-            }
-            if !path.join(OWNER).try_exists()? { fs::write(path.join(OWNER), [])?; }
-        } else {
+        let path = destination(&self.root, name)?;
+        if !path.try_exists()? {
             let tree = self.stage()?;
             fs::create_dir(&tree)?;
             fs::write(tree.join(OWNER), [])?;
@@ -114,11 +160,16 @@ fn roots_in(text: &str) -> Vec<PathBuf> {
         .filter(|path| path.file_name().is_some_and(|name| name.eq_ignore_ascii_case("AddOns"))).collect()
 }
 
+fn save_owners(text: &str) -> std::collections::BTreeSet<PathBuf> {
+    text.lines().filter_map(|line| line.strip_prefix("save\t")).map(PathBuf::from)
+        .filter(|path| in_addons(path)).collect()
+}
+
 fn owned(root: &Path) -> io::Result<Vec<PathBuf>> {
     let mut folders = Vec::new();
     for entry in fs::read_dir(root)? {
         let entry = entry?;
-        if entry.file_name() != OWNER && entry.file_type()?.is_dir() && entry.path().join(OWNER).is_file() {
+        if entry.file_name() != OWNER && entry.file_type()?.is_dir() && !linked(&entry.metadata()?) && marked(&entry.path())? {
             folders.push(entry.path());
         }
     }
@@ -132,7 +183,7 @@ fn in_addons(path: &Path) -> bool {
 }
 
 /// Everything uninstall would remove, found on disk now.
-#[derive(Default, Debug)]
+#[derive(Default, Debug, PartialEq)]
 pub struct Changes {
     /// Marked addon folders in registered installs, including the message slots.
     pub folders: Vec<PathBuf>,
@@ -148,107 +199,133 @@ pub struct Changes {
 }
 
 impl Changes {
-    pub fn find(addons: Option<&Path>) -> Changes {
-        let ledger = ledger().and_then(|path| fs::read_to_string(path).ok()).unwrap_or_default();
-        let agent = crate::dir().and_then(|dir| fs::read_to_string(dir.join("addons.json")).ok()).unwrap_or_default();
-        let mut changes = Changes::find_in(addons, &ledger, &agent, crate::dir());
+    pub fn find(addons: Option<&Path>) -> io::Result<Changes> {
+        let data = crate::dir().ok_or_else(|| io::Error::other("LOCALAPPDATA missing"))?;
+        let ledger = optional(&data.join("changes.txt"))?;
+        let agent = optional(&data.join("addons.json"))?;
+        let mut changes = Changes::find_in(addons, &ledger, &agent, Some(data))?;
         changes.startup = crate::platform::autostart().map(|command| (command, crate::platform::autostart_place()));
-        changes
+        Ok(changes)
     }
 
     /// `find` with the ledger, the agent's addons.json and the data folder given.
-    fn find_in(addons: Option<&Path>, ledger: &str, agent: &str, data: Option<PathBuf>) -> Changes {
+    fn find_in(addons: Option<&Path>, ledger: &str, agent: &str, data: Option<PathBuf>) -> io::Result<Changes> {
         let mut changes = Changes::default();
         for root in roots_in(ledger) {
-            let folders = owned(&root).unwrap_or_default();
-            changes.saved.extend(saved_data(&root, &folders));
+            let folders = owned(&root).map_err(|err| io::Error::other(format!("{}: {err}", root.display())))?;
+            let mut owners = save_owners(ledger);
+            owners.extend(folders.iter().cloned());
+            changes.saved.extend(saved_data(&root, &owners)?);
             changes.folders.extend(folders);
+            let stage = root.join(OWNER);
+            if plain(&stage)? && marked(&stage)? { changes.folders.push(stage); }
             if let Some(stage) = root.parent().map(|dir| dir.join(STREAM_STAGE)) {
-                if fs::symlink_metadata(&stage).is_ok_and(|m| m.is_dir() && !m.is_symlink()) && stage.join(OWNER).is_file() {
+                if plain(&stage)? && marked(&stage)? {
                     changes.folders.push(stage);
                 }
             }
         }
+        changes.saved.sort();
         changes.folders.sort();
         changes.folders.dedup();
         if let Some(addons) = addons {
             changes.agent_addons = agent_addons(addons, agent);
         }
         changes.data = data.filter(|dir| dir.is_dir());
-        changes
+        Ok(changes)
     }
 
     pub fn is_empty(&self) -> bool {
-        self.folders.is_empty() && self.saved.is_empty() && self.agent_addons.is_empty() && self.data.is_none() && self.startup.is_none()
+        self.folders.is_empty() && self.saved.is_empty() && self.agent_addons.is_empty() && self.startup.is_none()
     }
 
-    /// Remove it all (the agent's addons only if `agent_addons`). Returns what
-    /// could not be removed; empty means everything went. Check that neither
-    /// the game nor the companion is running first: both hold these files.
-    pub fn remove(&self, agent_addons: bool) -> Vec<String> {
-        let mut failed = Vec::new();
-        let mut gone = |path: &Path, result: io::Result<()>| {
-            if let Err(err) = result {
-                if err.kind() != io::ErrorKind::NotFound {
-                    failed.push(format!("{}: {err}", path.display()));
-                }
-            }
-        };
+    pub fn remove(&self, addons: Option<&Path>, agent_addons: bool, erase_saves: bool) -> io::Result<()> {
+        use crate::platform::{self, Process};
+        let lock = |name| platform::take_lock(name, std::time::Duration::ZERO, || Ok(()));
+        let _watcher = lock(platform::WATCHER_LOCK)?;
+        let _companion = lock(platform::COMPANION_LOCK)?;
+        let _install = crate::lock_file(&crate::made_dir()?.join("changes.lock"))?;
+        if Self::find(addons)? != *self {
+            return Err(io::Error::other("The installation changed. Review it again."));
+        }
+        if !Process::matching("Wow.exe")?.is_empty() {
+            return Err(io::Error::other("Close WoW first."));
+        }
+        self.apply(agent_addons, erase_saves)
+    }
+
+    fn apply(&self, agent_addons: bool, erase_saves: bool) -> io::Result<()> {
         for folder in &self.folders {
-            if folder.join(OWNER).is_file() {
-                for (file, _) in self.saved.iter().filter(|(_, owner)| owner == folder) {
-                    gone(file, fs::remove_file(file));
-                }
-                gone(folder, fs::remove_dir_all(folder));
+            if !plain(folder)? || !marked(folder)? {
+                return Err(io::Error::other(format!("Ownership changed at {}", folder.display())));
             }
+            check_tree(folder)?;
+        }
+        if erase_saves {
+            for (file, _) in &self.saved { fs::remove_file(file)?; }
+        }
+        for folder in &self.folders {
+            // Keep proof of ownership through every fallible content removal.
+            for item in fs::read_dir(folder)? {
+                let item = item?;
+                if item.file_name() == OWNER { continue }
+                if item.file_type()?.is_dir() { fs::remove_dir_all(item.path())?; }
+                else { fs::remove_file(item.path())?; }
+            }
+            fs::remove_file(folder.join(OWNER))?;
+            fs::remove_dir(folder)?;
         }
         if agent_addons {
             for folder in self.agent_addons.iter().flat_map(|(_, folders)| folders) {
-                gone(folder, fs::remove_dir_all(folder));
+                if plain(folder)? { fs::remove_dir_all(folder)?; }
             }
         }
-        if let Some((_, place)) = &self.startup {
-            gone(Path::new(place), crate::platform::set_autostart(None));
-        }
-        if let Some(data) = &self.data {
-            gone(data, fs::remove_dir_all(data));
-        }
-        failed
+        if self.startup.is_some() { crate::platform::set_autostart(None)?; }
+        Ok(())
     }
 }
 
 /// The saved data of the addons in `folders` (`<folder>.lua`, and the game's
 /// `.bak` copies) in every SavedVariables folder of the install: per account,
 /// and per character.
-fn saved_data(addons: &Path, folders: &[PathBuf]) -> Vec<(PathBuf, PathBuf)> {
+fn saved_data(addons: &Path, folders: &std::collections::BTreeSet<PathBuf>) -> io::Result<Vec<(PathBuf, PathBuf)>> {
     let Some(accounts) = addons.parent().and_then(Path::parent).map(|root| root.join("WTF").join("Account")) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let mut places = Vec::new();
-    for account in children(&accounts) {
+    for account in children(&accounts)? {
         places.push(account.join("SavedVariables"));
-        for realm in children(&account) {
-            for character in children(&realm) {
+        for realm in children(&account)? {
+            for character in children(&realm)? {
                 places.push(character.join("SavedVariables"));
             }
         }
     }
-    let ours: std::collections::HashSet<_> = folders.iter().collect();
     let mut files = Vec::new();
     for place in places {
-        for file in fs::read_dir(&place).into_iter().flatten().flatten() {
+        if !plain(&place)? { continue }
+        for file in fs::read_dir(&place)? {
+            let file = file?;
+            if !file.file_type()?.is_file() { continue }
             let name = file.file_name().to_string_lossy().to_string();
             let addon = name.strip_suffix(".lua.bak").or_else(|| name.strip_suffix(".lua"));
-            if let Some(owner) = addon.map(|name| addons.join(name)).filter(|path| ours.contains(path)) {
+            if let Some(owner) = addon.map(|name| addons.join(name)).filter(|path| folders.contains(path)) {
                 files.push((file.path(), owner));
             }
         }
     }
-    files
+    Ok(files)
 }
 
-fn children(dir: &Path) -> Vec<PathBuf> {
-    fs::read_dir(dir).into_iter().flatten().flatten().map(|entry| entry.path()).filter(|path| path.is_dir()).collect()
+fn children(dir: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut dirs = Vec::new();
+    if plain(dir)? {
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() && !linked(&entry.metadata()?) { dirs.push(entry.path()); }
+        }
+    }
+    Ok(dirs)
 }
 
 /// The addons the agent installed, from its `addons.json` (a list of objects
@@ -310,16 +387,16 @@ mod tests {
     fn install_removes_the_ledger_folders_it_no_longer_writes() {
         let root = std::env::temp_dir().join(format!("wc-retire-{}", std::process::id()));
         let addons = root.join("Interface").join("AddOns");
-        for folder in ["WowCompanion", "WowCompanion_Wheel", "Polestar"] {
+        for folder in ["Polestar"] {
             fs::create_dir_all(addons.join(folder)).unwrap();
         }
-        let install = Install::open_in(&addons, &root).unwrap();
+        let install = Install::open_in(&addons, &root, &[]).unwrap();
         let kept = install.claim("WowCompanion").unwrap();
         let retired = install.claim("WowCompanion_Wheel").unwrap();
         let save = root.join("WTF/Account/Test/SavedVariables/WowCompanion_Wheel.lua");
         fs::create_dir_all(save.parent().unwrap()).unwrap();
         fs::write(&save, "WheelDB = {}").unwrap();
-        let preview = Changes::find_in(Some(&addons), &fs::read_to_string(root.join("changes.txt")).unwrap(), "", None);
+        let preview = Changes::find_in(Some(&addons), &fs::read_to_string(root.join("changes.txt")).unwrap(), "", None).unwrap();
         install.retire(std::slice::from_ref(&kept)).unwrap();
         assert!(!retired.exists());
         fs::create_dir(&retired).unwrap();
@@ -329,24 +406,48 @@ mod tests {
         let unfinished = install.stage().unwrap();
         fs::create_dir(&unfinished).unwrap();
         drop(install);
-        drop(Install::open_in(&addons, &root).unwrap());
+        drop(Install::open_in(&addons, &root, &[]).unwrap());
         assert!(!unfinished.exists());
-        assert!(preview.remove(false).is_empty());
+        assert!(preview.apply(false, false).is_err());
         assert!(retired.is_dir() && save.is_file());
         fs::remove_dir_all(&root).unwrap();
     }
 
-    /// What uninstall would remove on this PC, listed and left alone.
-    /// `cargo test -p wow-companion-settings -- --ignored --nocapture listed`
     #[test]
-    #[ignore]
-    fn listed_on_this_pc() {
-        let settings = crate::Settings::load();
-        let changes = Changes::find(settings.get("addons").map(Path::new));
-        println!("{} folders, first {:?}", changes.folders.len(), changes.folders.first());
-        println!("saved {:?}", changes.saved);
-        println!("agent addons {:?}", changes.agent_addons.iter().map(|(name, f)| (name, f.len())).collect::<Vec<_>>());
-        println!("data {:?}", changes.data);
+    fn collisions_refuse_the_whole_plan_and_uninstall_preserves_saves_by_default() {
+        let root = std::env::temp_dir().join(format!("wc-preserve-{}", std::process::id()));
+        let mut saves = Vec::new();
+        let plan = ["First".into(), "Harvest".into()];
+        for client in ["One", "Two"] {
+            let game = root.join(client);
+            let addons = game.join("Interface/AddOns");
+            let harvest = addons.join("Harvest");
+            fs::create_dir_all(&harvest).unwrap();
+            fs::write(harvest.join("local.lua"), "original").unwrap();
+            for scope in ["A", "B/Realm/Hero"] {
+                let dir = game.join("WTF/Account").join(scope).join("SavedVariables");
+                fs::create_dir_all(&dir).unwrap();
+                for file in ["Harvest.lua", "Harvest.lua.bak"] {
+                    saves.push(dir.join(file));
+                    fs::write(dir.join(file), "mine").unwrap();
+                }
+            }
+            assert!(Install::open_in(&addons, &root, &plan).is_err());
+            assert!(!addons.join("First").exists() && !harvest.join(OWNER).exists());
+            assert_eq!(fs::read(harvest.join("local.lua")).unwrap(), b"original");
+            fs::rename(&harvest, game.join("moved")).unwrap();
+            let install = Install::open_in(&addons, &root, &plan).unwrap();
+            install.claim("Harvest").unwrap();
+            if client == "One" { install.retire(&[]).unwrap(); }
+        }
+        let inventory = fs::read_to_string(root.join("changes.txt")).unwrap();
+        let review = || Changes::find_in(None, &inventory, "", None).unwrap();
+        assert_eq!(review().saved.len(), 8);
+        review().apply(false, false).unwrap();
+        for file in &saves { assert_eq!(fs::read(file).unwrap(), b"mine"); }
+        review().apply(false, true).unwrap();
+        assert!(saves.iter().all(|file| !file.exists()));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -376,14 +477,16 @@ mod tests {
         fs::create_dir_all(&data).unwrap();
         let ledger = format!("root\t{}\n", addons.display());
         for folder in ours { fs::write(addons.join(folder).join(OWNER), []).unwrap(); }
-        let changes = Changes::find_in(Some(&addons), &ledger, r#"[{"folders":["Polestar","../x"],"name":"Polestar"}]"#, Some(data.clone()));
+        let changes = Changes::find_in(Some(&addons), &ledger, r#"[{"folders":["Polestar","../x"],"name":"Polestar"}]"#, Some(data.clone())).unwrap();
         assert_eq!(changes.folders.len(), 4);
         assert_eq!(changes.saved.len(), 4);
         assert_eq!(changes.agent_addons, vec![("Polestar".to_string(), vec![addons.join("Polestar")])]);
-        assert!(changes.remove(false).is_empty());
+        changes.apply(false, true).unwrap();
         assert!(addons.join("Polestar").is_dir());
-        assert!(!data.exists());
-        assert!(changes.remove(true).is_empty());
+        assert!(data.exists());
+        let mut remaining = changes;
+        remaining.folders.clear();
+        remaining.apply(true, false).unwrap();
         assert!(!addons.join("Polestar").exists());
         // not in the ledger: someone else's, or one of the suite placed by hand
         assert!(addons.join("SomeoneElses").is_dir() && addons.join("SimpleController_Bars").is_dir());

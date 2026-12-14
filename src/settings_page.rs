@@ -102,7 +102,7 @@ fn tab(file: &mut Settings, action: &str, value: &str) -> Result<(), String> {
             let slot = roster.active[i];
             match action {
                 "archive" if slot != Slot::MAIN => {
-                    if crate::ledger::busy(slot.key()) || voice::HOLDING.load(std::sync::atomic::Ordering::Relaxed) {
+                    if voice::HOLDING.load(std::sync::atomic::Ordering::SeqCst) || crate::ledger::busy(slot.key()) {
                         return Err("Finish talking and wait for the conversation to finish first.".into());
                     }
                     roster.archived.push(roster.active.remove(i));
@@ -151,7 +151,7 @@ fn now() -> Running {
     if option(&options, "model").is_some_and(|model| Path::new(model).is_file()) {
         engines.push("whisper".to_string());
     }
-    if option(&options, "stream_model").is_some_and(|folder| Path::new(folder).is_dir()) {
+    if option(&options, "stream_model").is_some_and(|folder| wow_companion_settings::stream_model::missing(Path::new(folder)).is_empty()) {
         engines.push("streaming".to_string());
     }
     engines.push("none".to_string());
@@ -226,7 +226,6 @@ pub(crate) fn status(mic: bool, mics: &[String]) -> Msg {
     };
     let roster = Roster::read(&file);
     let settings = conversations(settings, &file, &roster, &running.agent);
-    roster.publish();
     let mut msg = Msg::new("status").flag("mic", mic).msg("settings", settings);
     if let Some(binding) = voice::active_capture() {
         msg = msg.text("binding", &binding);
@@ -599,8 +598,17 @@ fn set_conversation(file: &mut Settings, key: &str, value: &str) -> Result<(), S
 /// Save conversation settings immediately. Voice changes are acknowledged by the voice loop.
 pub(crate) fn set(key: &str, value: &str) -> Option<Msg> {
     let value = value.trim();
+    if key == "voice" {
+        let fields: Vec<_> = value.split_whitespace().collect();
+        if let [job, press, wire] = fields.as_slice()
+            && let (Ok(job), Ok(press), Some(slot)) = (job.parse(), press.parse(), Slot::conversation(wire))
+        {
+            crate::jobs::confirm(job, press, slot.key());
+        }
+        return None;
+    }
     if key.starts_with("tab_") || key.starts_with("name_") || key.starts_with("dev_load_") || key.starts_with("agent_") {
-        let saved = Settings::update(|file| set_conversation(file, key, value).map_err(std::io::Error::other));
+        let saved = Roster::update(|file| set_conversation(file, key, value).map_err(std::io::Error::other));
         return Some(match saved {
             Ok(_) => {
                 println!("  settings page: {key} = {value:?}");
@@ -618,7 +626,8 @@ pub(crate) fn set(key: &str, value: &str) -> Option<Msg> {
         "feedback" if FEEDBACK.contains(&value) => apply("feedback", value, Some(&running.feedback)),
         "speech" if SPEECH.contains(&value) => {
             if running.engines.iter().any(|each| each == value) {
-                apply("speech", value, Some(&running.speech))
+                voice::change("speech", value);
+                Ok(())
             } else {
                 Err(format!("The {value} engine's model is not downloaded: download it in the setup window."))
             }

@@ -139,7 +139,7 @@ pub(crate) fn receive(root: &Path, mut dispatch: impl FnMut(&str, &str, Sender, 
 /// A new command can only target an open conversation.
 pub(crate) fn conversation(named: &str) -> Option<&'static str> {
     let slot = voice::Slot::conversation(named)?;
-    voice::Roster::read(&wow_companion_settings::Settings::load()).active.contains(&slot).then(|| slot.key())
+    voice::Roster::read(&wow_companion_settings::Settings::read().ok()?).active.contains(&slot).then(|| slot.key())
 }
 
 /// An `ask` command's words: the line after "WCCMD <nonce> ask <slot> ", trimmed;

@@ -43,6 +43,7 @@ use crate::session::Session;
 use crate::ledger;
 
 /// The mailbox addon's folder in AddOns; the inbox is its `Mail.lua`.
+pub(crate) const EMPTY: &[u8] = b"WowCompanion_Mail = {}\n";
 pub(crate) const MAILBOX: &str = "WowCompanion_Mailbox";
 
 pub(crate) fn path(addons: &Path) -> PathBuf {
@@ -73,7 +74,7 @@ pub(crate) fn advertise_stream(join: Option<Join>) {
 
 impl Join {
     fn matches(&self, addons: &Path, key: &crate::session::Key) -> bool {
-        addons == self.addons && key.account.as_ref() == Some(&self.account)
+        addons == self.addons && key.account.as_ref().map(|m| &m.account) == Some(&self.account)
             && key.game == Some(self.created)
             && self.live()
     }
@@ -167,6 +168,7 @@ impl Writes {
     /// `jobs`.
     fn lua(&self, lines: &[Msg], jobs: &[Msg], stream: Option<&str>) -> String {
         let stream = stream.unwrap_or_default();
+        let owner = self.session.account.as_ref().map(|m| message::lua_string(&m.id)).unwrap_or_else(|| "nil".into());
         let list = |items: Vec<String>| if items.is_empty() { "{ }".to_string() } else { format!("{{ {} }}", items.join(", ")) };
         let writes: Vec<String> = self
             .writes
@@ -179,7 +181,7 @@ impl Writes {
             "-- Written by the companion (src/inbox.rs) at every send and every change of\n\
              -- the ledger: this session's writes, every conversation line the game has\n\
              -- not saved yet, and every request's state. Do not edit.\n\
-             WowCompanion_Mail = {{ {stream}written = {written}, session = {}, bell = {}, writes = {}, lines = {}, jobs = {} }}\n",
+             WowCompanion_Mail = {{ {stream}written = {written}, owner = {owner}, session = {}, bell = {}, writes = {}, lines = {}, jobs = {} }}\n",
             self.session.number,
             self.writes.len(),
             list(writes),
@@ -220,7 +222,7 @@ pub(crate) fn recover(addons: &Path, agents: bool, runs: &[(u64, String, u32)], 
     let session = Session::now(addons)?;
     let old = kept(&state()?)?;
     let empty = Default::default();
-    let issued = old.as_ref().map_or(&empty, |w| &w.actions);
+    let issued = old.as_ref().filter(|w| w.session.account == session.account).map_or(&empty, |w| &w.actions);
     let recovered = ledger::open(&session, agents, runs, issued, outlet)?;
     if let Some(current) = old.as_ref().filter(|w| w.session == session.key()) {
         let (lines, jobs) = ledger::running_mail();
@@ -304,7 +306,7 @@ fn settled(cursor: Option<&Join>, addons: &Path, session: &Session, kept: Option
     if kept.as_ref().is_some_and(|writes| writes.session == session.key()) {
         return Ok(kept.expect("checked above"));
     }
-    if let Some(old) = &kept {
+    if let Some(old) = kept.as_ref().filter(|w| w.session.account == session.account) {
         crate::ledger::outcomes(old.receipts(session))?;
     }
     let writes = Writes::for_session(kept, session);
@@ -355,6 +357,9 @@ fn publish(cursor: Option<&Join>, addons: &Path, writes: &Writes, lines: &[Msg],
     let at = path(addons);
     if !at.parent().is_some_and(Path::is_dir) {
         return Err(io::Error::other(format!("the {MAILBOX} addon is not installed (`wow-companion install`)")));
+    }
+    if writes.session.account.is_none() {
+        return replace(&at, EMPTY);
     }
     let join = cursor.filter(|j| j.matches(addons, &writes.session));
     let stream = join.and_then(Join::lua);
@@ -560,11 +565,33 @@ mod tests {
         let mut next = session(8, Some(100));
         next.actions.insert(("main".into(), 1));
         assert_eq!(writes.receipts(&next).filter_map(|(id, why)| why.map(|_| id.clone())).collect::<Vec<_>>(), [("main".into(), 2)]);
-        next.account = Some(crate::context::Account("another".into()));
+        next.account = Some(crate::session::Mailbox { account: crate::context::Account("another".into()), id: "Player-B".into() });
         assert_eq!(writes.receipts(&next).filter(|(_, why)| why.is_some()).count(), 2);
         next.account = None;
         next.loads = 7;
         assert_eq!(writes.receipts(&next).filter(|(_, why)| why.is_some()).count(), 2);
+    }
+
+    #[test]
+    fn a_missing_cursor_cannot_relabel_mail_or_share_an_equal_load_count() {
+        let account = |name: &str| {
+            let mut now = session(7, Some(100));
+            now.account = Some(crate::session::Mailbox {
+                account: crate::context::Account(name.into()), id: format!("Player-{name}"),
+            });
+            now
+        };
+        let a = account("A");
+        let mut writes = Writes::for_session(None, &a);
+        writes.add(&[Msg::new("notice").text("text", "private")], 0);
+        assert!(writes.lua(&[], &[], None).contains(r#"owner = "Player-A""#));
+        let b = settle(&writes, &account("B"));
+        assert_eq!(messages(&b), 0);
+        assert!(!b.lua(&[], &[], None).contains("private"));
+        let restored = Writes::for_session(None, &a);
+        let mail = restored.lua(&[Msg::new("log").text("text", "private")], &[], None);
+        assert!(mail.contains(r#"owner = "Player-A""#));
+        assert_eq!(mail.matches("private").count(), 1);
     }
 
     fn messages(writes: &Writes) -> usize {

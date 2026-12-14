@@ -99,7 +99,7 @@ fn home_of(exe: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// `agent = "off"`: dictation only. No agent addons in the game, no agent on the
+/// `agent = "off"`: dictation only. The Compendium window stays installed. No agent on the
 /// PC; everything said goes to the chat box.
 pub const AGENT_OFF: &str = "off";
 

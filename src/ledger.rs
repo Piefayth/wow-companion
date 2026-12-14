@@ -16,7 +16,7 @@
 //! the tray), never retried in the dark.
 
 use std::{fs, io, path::{Path, PathBuf}, sync::Mutex};
-use crate::{context::{AGENT, Account}, jobs};
+use crate::{context::AGENT, session::Mailbox, jobs};
 use std::collections::{BTreeMap, BTreeSet};
 
 use wow_companion_voice::Slot;
@@ -75,7 +75,7 @@ pub(crate) enum Submission<'a> {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Book {
     look: Option<Look>,
-    account: Option<Account>,
+    account: Option<Mailbox>,
     claims: BTreeMap<String, u64>,
     /// A claim retains its exact input until confirmation so a reused nonce cannot accept different words.
     words: BTreeMap<u64, (jobs::Sender, String)>,
@@ -106,9 +106,12 @@ pub(crate) struct Held {
 }
 
 impl Book {
-    fn bind(&mut self, account: Option<&Account>) -> io::Result<()> {
+    fn bind(&mut self, account: Option<&Mailbox>) -> io::Result<()> {
         if self.account.is_some() && self.account.as_ref() != account {
             return Err(io::Error::other("Link account differs from the request ledger, refusing reconciliation"));
+        }
+        if self.account.is_none() && account.is_some() && (!self.lines.is_empty() || !self.jobs.is_empty()) {
+            return Err(io::Error::other("unbound history cannot be assigned to a new account"));
         }
         self.account = account.cloned();
         Ok(())
@@ -360,9 +363,10 @@ impl Book {
 }
 
 /// What a save holds, read from its text.
-pub(crate) fn held_in(save: &str) -> Result<Held, String> {
+fn held_in(save: &str, owner: &str) -> Result<Held, String> {
     let db = savedvars::global(save, "WowCompanionAgentDB").ok_or("no WowCompanionAgentDB in the save")?;
     if !matches!(db, Lua::Table(_)) { return Err("invalid WowCompanionAgentDB".into()) }
+    if db.text_of("mailOwner") != owner { return Err("unverified Agent save owner".into()) }
     let lines = db.get("lines").map(|lines| {
         let Lua::Table(entries) = lines else { return Err("invalid lines table") };
         let mut out = BTreeMap::new();
@@ -543,8 +547,8 @@ pub(crate) fn open(session: &crate::session::Session, agents: bool, runs: &[(u64
     let ledger_path = wow_companion_settings::made_dir()?.join("ledger.json");
     let mut book = load(&ledger_path)?.unwrap_or_default();
     book.bind(session.account.as_ref())?;
-    if let Some(path) = session.account.as_ref().map(|a| a.save(AGENT)).transpose()?.flatten() {
-        let held = held_in(&savedvars::read(&path)?).map_err(|err| io::Error::other(format!("{}: {err}", path.display())))?;
+    if let Some(owner) = &session.account && let Some(path) = owner.account.save(AGENT)? {
+        let held = held_in(&savedvars::read(&path)?, &owner.id).map_err(|err| io::Error::other(format!("{}: {err}", path.display())))?;
         if let Some(lines) = &held.lines {
             book.continue_above(lines);
         }
@@ -572,7 +576,7 @@ pub(crate) fn open(session: &crate::session::Session, agents: bool, runs: &[(u64
 /// is not the running companion).
 pub(crate) fn number(addons: &Path, line: Line) -> Result<Line, Line> {
     let mut guard = LEDGER.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let Some(store) = guard.as_mut() else { return Err(line) };
+    let Some(store) = guard.as_mut().filter(|s| s.book.account.is_some()) else { return Err(line) };
     let mut next = store.book.clone();
     let numbered = next.number(line.clone());
     if let Err(err) = store.commit(next) {
@@ -653,6 +657,7 @@ impl Store {
             }
             Submission::Voice(id) => {
                 if self.book.state(id, slot) == Some(State::Cancelled) { return Ok((id, None)) }
+                if crate::typed::conversation(slot) != Some(slot) { return Err(io::Error::other("Voice destination is no longer active")) }
                 if jobs::heard(id, slot).as_deref() != Some(words) { return Err(io::Error::other("unknown voice request")) }
                 (id, None)
             }
@@ -784,7 +789,11 @@ pub(crate) fn fail(lead: u64, quota: bool) -> io::Result<Option<Line>> {
 
 pub(crate) fn submit(submission: Submission, slot: &str, from: jobs::Sender, words: &str) -> io::Result<u64> {
     with_store(|store| {
-        let request = store.request(slot, from, words, submission);
+        let request = if crate::session::current().is_some_and(|s| s.account != store.book.account || s.account.is_none()) {
+            Err(io::Error::other("save Link with /reload before submitting requests"))
+        } else {
+            store.request(slot, from, words, submission)
+        };
         if let Submission::Voice(id) = submission { jobs::release(id, slot); }
         let (id, line) = request?;
         if let Some(line) = line { (store.outlet.numbered)(line); }
@@ -840,14 +849,14 @@ pub(crate) fn outcomes<'a, 'b>(items: impl Iterator<Item = (&'a (String, u64), O
 }
 
 /// Confirm only against the account that owns this ledger.
-pub(crate) fn confirm(addons: &Path, account: &Account) {
+pub(crate) fn confirm(addons: &Path, account: &Mailbox) {
     if LEDGER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).is_none() {
         return;
     }
-    let save = account.save(AGENT)
+    let save = account.account.save(AGENT)
         .and_then(|file| file.ok_or_else(|| io::Error::other("no save file found")))
         .and_then(|path| savedvars::read(&path));
-    let mut held = match save.map_err(|e| e.to_string()).and_then(|save| held_in(&save)) {
+    let mut held = match save.map_err(|e| e.to_string()).and_then(|save| held_in(&save, &account.id)) {
         Ok(held) => held,
         Err(err) => {
             let news = problem("save", Some(format!("the save could not be read at a confirmation ({err}): nothing was dropped; the mailbox keeps every line.")));
@@ -926,9 +935,9 @@ mod tests {
         let guard = LEDGER.lock().unwrap_or_else(|p| p.into_inner());
         let (send, receive) = std::sync::mpsc::channel();
         let pad = std::thread::spawn(move || {
-            let (id, _) = jobs::hear("pad", true);
-            assert_eq!(jobs::words(id, "pad", "hello"), Some((id, true)));
-            assert_eq!(jobs::release(id, "pad").as_deref(), Some("hello"));
+            let id = jobs::released(Slot::conversation("c235").unwrap(), jobs::next_id(), std::time::Instant::now());
+            assert_eq!(jobs::words(id, "c235", "hello"), Some((id, true)));
+            assert_eq!(jobs::release(id, "c235").as_deref(), Some("hello"));
             send.send(()).unwrap();
         });
         let result = receive.recv_timeout(std::time::Duration::from_secs(2));
@@ -1112,15 +1121,21 @@ mod tests {
 
     #[test]
     fn a_different_account_cannot_confirm_lines_or_jobs() {
-        let a = Account("A".into());
+        let a = Mailbox { account: crate::context::Account("A".into()), id: "Player-A".into() };
         let mut book = Book::default();
         book.bind(Some(&a)).unwrap();
         book.queue(1, "", jobs::Sender::Player, "keep", None);
         book.cancel("", 1);
         let before = book.clone();
-        assert!(book.bind(Some(&Account("B".into()))).is_err());
+        let mut book: Book = serde_json::from_slice(&serde_json::to_vec(&book).unwrap()).unwrap();
+        assert!(book.bind(Some(&Mailbox { account: crate::context::Account("other root".into()), ..a.clone() })).is_err());
+        assert!(book.bind(Some(&Mailbox { id: "Player-B".into(), ..a.clone() })).is_err());
         assert!(book.bind(None).is_err());
         assert_eq!(book, before);
+        book.bind(Some(&a)).unwrap();
+        assert_eq!(book.mail().0.len(), 1);
+        book.confirm(&held(&[("", 1)], &[1]));
+        assert!(book.mail().0.is_empty());
     }
 
     #[test]
@@ -1276,6 +1291,7 @@ mod tests {
     fn held_in_accepts_jobs_models_above_gap_table_and_rejects_corrupt_entries() {
         let save = r#"
 WowCompanionAgentDB = {
+    ["mailOwner"] = "Player-A",
     ["lines"] = {
         [""] = 42,
         ["above"] = {
@@ -1287,19 +1303,21 @@ WowCompanionAgentDB = {
     },
 }
 "#;
-        let parsed = held_in(save).expect("lines.above table is valid SavedVariables");
+        assert!(held_in(save, "Player-B").is_err());
+        let parsed = held_in(save, "Player-A").expect("lines.above table is valid SavedVariables");
         assert_eq!(
             parsed.lines,
             Some(BTreeMap::from([("".into(), 42), ("l1".into(), 3)]))
         );
         let corrupt = r#"
 WowCompanionAgentDB = {
+    ["mailOwner"] = "Player-A",
     ["lines"] = {
         ["l1"] = "not a number",
     },
 }
 "#;
-        assert!(held_in(corrupt).is_err());
+        assert!(held_in(corrupt, "Player-A").is_err());
     }
 
     #[test]
@@ -1359,11 +1377,11 @@ WowCompanionAgentDB = {
 
     #[test]
     fn the_save_says_what_it_holds() {
-        let save = "WowCompanionAgentDB = {\n[\"lines\"] = {\n[\"\"] = 12,\n[\"l1\"] = 3,\n},\n[\"jobModel\"] = {\n[\"jobs\"] = {\n[1794357313662] = {\n[\"state\"] = \"answered\",\n[\"slot\"] = \"r1\",\n},\n[1794357203688] = {\n[\"state\"] = \"running\",\n},\n},\n},\n}\n";
-        let held = held_in(save).unwrap();
+        let save = "WowCompanionAgentDB = {\n[\"mailOwner\"] = \"Player-A\",\n[\"lines\"] = {\n[\"\"] = 12,\n[\"l1\"] = 3,\n},\n[\"jobModel\"] = {\n[\"jobs\"] = {\n[1794357313662] = {\n[\"state\"] = \"answered\",\n[\"slot\"] = \"r1\",\n},\n[1794357203688] = {\n[\"state\"] = \"running\",\n},\n},\n},\n}\n";
+        let held = held_in(save, "Player-A").unwrap();
         assert_eq!(held.lines.unwrap(), [("".to_string(), 12), ("l1".to_string(), 3)].into_iter().collect());
         assert_eq!(held.ended, vec![1794357313662]);
-        assert!(held_in("WowCompanionAgentDB = {\n}\n").unwrap().lines.is_none());
+        assert!(held_in("WowCompanionAgentDB = {\n[\"mailOwner\"] = \"Player-A\",\n}\n", "Player-A").unwrap().lines.is_none());
     }
 
 }

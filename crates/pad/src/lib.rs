@@ -239,15 +239,15 @@ impl Pad {
         Ok(Self { device, sony: vid == SONY, report, buttons, latest: Vec::new() })
     }
 
-    /// Drain every report waiting on the device, keeping the newest that carries
-    /// the buttons. The pad streams at a few hundred hertz, so without draining
-    /// we would read stale state.
-    pub fn refresh(&mut self) -> io::Result<()> {
+    /// Return each observable button transition, keeping simultaneous buttons
+    /// together. Consume unchanged packets without delaying the next edge.
+    pub fn refresh(&mut self) -> io::Result<bool> {
+        let before = self.down();
         let mut buffer = [0u8; REPORT];
         loop {
             let read = self.device.read(&mut buffer, 0)?;
             if read == 0 {
-                return Ok(());
+                return Ok(false);
             }
             let mut report = buffer[..read].to_vec();
             // Sony over Bluetooth (SDL's PS5 driver; not measured here): the full
@@ -262,6 +262,7 @@ impl Pad {
                 continue;
             }
             self.latest = report;
+            if self.down() != before { return Ok(true) }
         }
     }
 

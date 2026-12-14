@@ -16,11 +16,23 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
     line(true, "version", wow_companion_settings::VERSION);
     let signals = addons.join(crate::context::LINK).join("Signals");
 
-    let clients = crate::game::clients();
-    line(clients > 0, "game", if clients > 0 { "running" } else { "not running" });
-    if clients > 1 {
-        line(false, "game clients", &format!("{clients} running: every message goes to all of them; one client per install for now"));
+    let identity = crate::game::identity(addons);
+    use crate::game::Identity;
+    match identity {
+        Identity::None => line(false, "game", "Not running"),
+        Identity::Single { .. } => line(true, "game", "Running the selected client"),
+        Identity::Multiple => line(false, "game", "Multiple clients. Run only the selected Forever client."),
+        Identity::Unknown => line(false, "game", "Cannot verify the running Wow.exe against the selected folder."),
     }
+    match crate::session::Session::read(addons) {
+        None => line(false, "account", "Ambiguous or incomplete Link save. Log in and /reload, then restart the companion."),
+        Some(s) if s.account.is_none() => line(true, "account", "First login. Use /reload to enable private mail."),
+        Some(_) => line(true, "account", "Link save has a mailbox identity."),
+    }
+    let ready = crate::context::Account::sole(addons).is_ok() && crate::game::supported(addons).unwrap_or(false)
+        && matches!(identity, Identity::Single { .. });
+    line(ready, "optional progress stream", if ready { "Client matches. Check the stream log for bank readiness." }
+        else { "Needs one saved Link account, one matching Forever client on 1.60.1.71346 and a prepared bank. Restart after install. Local browsing remains available." });
     // the lock the running companion holds
     let companion = crate::lifecycle::running();
     line(companion, "companion", if companion { "running" } else { "not running: start it with `start` (or `run`)" });
@@ -67,7 +79,7 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
     line(!pending, "restart", if pending { "a restart is waiting for the companion to go idle" } else { "none pending" });
     // every conversation line until the game has saved it, and every request's
     // state (src/ledger.rs); dictation only has no conversation, so no ledger
-    let settings = wow_companion_settings::Settings::load();
+    let settings = wow_companion_settings::Settings::read()?;
     if settings.get("agent") == Some(wow_companion_settings::AGENT_OFF) {
         line(true, "ledger", "none: the agents are off");
         line(true, "agent", "off (dictation only)");
@@ -209,7 +221,7 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
     // the engine's model, where the setup window put it
     let (key, found): (&str, fn(&Path) -> bool) = match speech.as_str() {
         "whisper" => ("model", Path::is_file),
-        "streaming" => ("stream_model", Path::is_dir),
+        "streaming" => ("stream_model", |path| wow_companion_settings::stream_model::missing(path).is_empty()),
         "none" => {
             line(true, "speech", "off: requests are typed in the game, and no mic is used");
             return Ok(());
