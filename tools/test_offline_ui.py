@@ -731,20 +731,31 @@ def test_live_workbench_e2e_journeys() -> None:
 
 
 def test_font_parity_linebox_baseline_fallback_and_flags() -> None:
-    """Verify exact WoW 1.0*H line box, 0.71*H baseline, Unicode cmap fallback, MONOCHROME, OUTLINE & non_space_wrap."""
+    """Verify exact WoW 1.0*H line box, TrueType baseline_frac (0.80 for FRIZQT__), inline |T font scaling,
+    Unicode cmap fallback, MONOCHROME, OUTLINE & non_space_wrap."""
     from PIL import Image
 
     fe = FontEngine()
     friz = r"Fonts\FRIZQT__.TTF"
 
-    # 1. Exact WoW line box (1.0 * H) and baseline (0.71 * H / 0.29 * H)
+    # 1. Exact WoW line box (1.0 * H) and TrueType baseline fraction (0.80 for FRIZQT__.TTF)
+    bfrac = fe.baseline_frac(friz)
+    near(bfrac, 0.80, eps=0.01, label="FRIZQT__ baseline_frac")
     for h in (13.0, 16.0, 20.0, 32.0):
         asc, desc, lh = fe.font_metrics(friz, h)
         near(lh, h, eps=1e-6, label=f"line_h({h})")
-        near(asc, h * 0.71, eps=1e-6, label=f"ascent({h})")
-        near(desc, h * 0.29, eps=1e-6, label=f"descent({h})")
+        near(asc, h * bfrac, eps=1e-6, label=f"ascent({h})")
+        near(desc, h * (1.0 - bfrac), eps=1e-6, label=f"descent({h})")
         lay = fe.layout_text("Rugged Leather", friz, h)
         near(lay.string_height, h, eps=1e-6, label=f"single-line height({h})")
+
+    # 1b. Inline |T texture scaling with font_height / 12.0 (GameFontNormal=12pt)
+    runs12 = fe.parse_markup("|TInterface\\MoneyFrame\\UI-SilverIcon:14:14:2:0|t", font_height=12.0)
+    runs16 = fe.parse_markup("|TInterface\\MoneyFrame\\UI-SilverIcon:14:14:2:0|t", font_height=16.0)
+    runs20 = fe.parse_markup("|TInterface\\MoneyFrame\\UI-SilverIcon:14:14:2:0|t", font_height=20.0)
+    near(runs12[0].width, 14.0, eps=0.05, label="inline coin 12pt")
+    near(runs16[0].width, 14.0 * (16.0 / 12.0), eps=0.05, label="inline coin 16pt")
+    near(runs20[0].width, 14.0 * (20.0 / 12.0), eps=0.05, label="inline coin 20pt")
 
     # 2. Multi-font TrueType cmap fallback: chars absent from FRIZQT__ must split to a fallback font
     primary_ttf = fe.assets.resolve_font_file(friz)
@@ -758,12 +769,12 @@ def test_font_parity_linebox_baseline_fallback_and_flags() -> None:
     fe.render_layout(c_fb, lay_fb, (4, 8, 116, 28), friz, 16.0, justify_v="TOP")
     assert np.asarray(c_fb)[..., 3].max() > 0, "Unicode fallback characters rendered blank"
 
-    # 3. Baseline alignment: 20pt "Home" at y=10 and 13pt "Items" shifted down by (20-13)*0.71 share the exact baseline
+    # 3. Baseline alignment: 20pt "HHHH" at y=10 and 13pt "HHHH" shifted down by (20-13)*bfrac share the exact baseline
     c_base = Image.new("RGBA", (200, 60), (0, 0, 0, 0))
     lay20 = fe.layout_text("HHHH", friz, 20.0)
     lay13 = fe.layout_text("HHHH", friz, 13.0)
     fe.render_layout(c_base, lay20, (10, 10, 100, 30), friz, 20.0, justify_v="TOP")
-    fe.render_layout(c_base, lay13, (110, 10 + (20.0 - 13.0) * 0.71, 190, 30), friz, 13.0, justify_v="TOP")
+    fe.render_layout(c_base, lay13, (110, 10 + (20.0 - 13.0) * bfrac, 190, 30), friz, 13.0, justify_v="TOP")
     arr = np.asarray(c_base)[..., 3]
     y_bot_20 = int(np.where(arr[:, 10:100].max(axis=1) > 40)[0].max())
     y_bot_13 = int(np.where(arr[:, 110:190].max(axis=1) > 40)[0].max())

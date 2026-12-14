@@ -29,12 +29,13 @@ from ui_render.assets import AssetStore, FontSpec, get_store
 
 RGBA = Tuple[float, float, float, float]
 
-# Empirically measured WoW FontString line-box invariants (see addon/WowCompanion/Style.lua:1616-1673):
-# - Every FontString line box has exact height 1.0 * font_height (NOT FreeType ascent + descent).
-# - The glyph baseline sits 0.71 * font_height below the box top (0.29 * font_height above the box foot).
-# - Inline |T / |A coins align their top with digit cap top and extend ~0.19 * font_height below baseline.
-WOW_BASELINE_FRAC = 0.71
-WOW_INLINE_DESC_FRAC = 0.12
+# Empirically verified WoW FontString invariants (calibrated against live WoW 1.60.1 screenshots):
+# - Every FontString line box has exact height 1.0 * font_height.
+# - The glyph baseline sits at (ft_ascent / (ft_ascent + ft_descent)) * font_height below box top
+#   (0.800 for FRIZQT__.TTF), matching Style.Line / Style.HeadLine and live legend/row/tab alignment.
+# - Explicit inline |T / |A dimensions scale linearly with logical_font_height / 12.0 (GameFontNormal=12pt).
+WOW_INLINE_BASE_PT = 12.0
+WOW_INLINE_DESC_FRAC = 0.14
 
 _SYSTEM_FALLBACK_FONTS: Tuple[str, ...] = (
     r"C:\Windows\Fonts\seguisym.ttf",
@@ -188,6 +189,7 @@ class FontEngine:
         self._ft_cache: Dict[Tuple[str, int], ImageFont.FreeTypeFont] = {}
         self._measure_cache: Dict[Tuple[str, int, str], float] = {}
         self._cap_cache: Dict[Tuple[str, int], float] = {}
+        self._base_frac_cache: Dict[str, float] = {}
         self._cmap_cache: Dict[str, FrozenSet[int]] = {}
         self._fallback_ttfs: Optional[List[str]] = None
         self._layout_cache: Dict[Tuple[Any, ...], TextLayout] = {}
@@ -231,7 +233,7 @@ class FontEngine:
                 add_path(self.assets.resolve_font_file(wow_font))
             except Exception:
                 pass
-        font_dir = getattr(self.assets, "font_dir", None)
+        font_dir = getattr(self.assets, "fonts_dir", None)
         if font_dir and os.path.isdir(font_dir):
             for fn in sorted(os.listdir(font_dir)):
                 if fn.lower().endswith((".ttf", ".otf")):
@@ -289,10 +291,23 @@ class FontEngine:
         px = max(6, int(round((height or 12.0) * pixel_scale)))
         return self._get_ft_by_path(ttf, px), ttf, px
 
+    def baseline_frac(self, wow_font_path: str) -> float:
+        """Return TrueType baseline fraction ascent/(ascent+descent) for the font (0.800 for FRIZQT__.TTF)."""
+        ttf = self.assets.resolve_font_file(wow_font_path)
+        frac = self._base_frac_cache.get(ttf)
+        if frac is None:
+            # Sample at large 100px size to avoid small-size integer metric rounding jitter
+            ft = self._get_ft_by_path(ttf, 100)
+            asc, desc = ft.getmetrics()
+            total = max(1, asc + desc)
+            frac = float(asc) / float(total)
+            self._base_frac_cache[ttf] = frac
+        return frac
+
     def font_metrics(self, wow_font_path: str, height: float) -> Tuple[float, float, float]:
         """Return exact WoW (ascent, descent, line_height) in caller units for the given font + height."""
         line_h = float(height or 12.0)
-        ascent = line_h * WOW_BASELINE_FRAC
+        ascent = line_h * self.baseline_frac(wow_font_path)
         descent = line_h - ascent
         return (ascent, descent, line_h)
 
@@ -342,6 +357,10 @@ class FontEngine:
         """Parse WoW inline escapes into flat styled runs."""
         if not text:
             return []
+        # In WoW's FontString engine, explicit inline |T / |A sizes scale linearly with font_height / 12.0
+        # (relative to 12pt GameFontNormal), while h=0 uses font_height directly.
+        logical_font_h = float(font_height or 12.0) / max(1e-4, float(markup_scale))
+        inline_scale = float(markup_scale) * (logical_font_h / WOW_INLINE_BASE_PT)
         s = str(text)
         n = len(s)
         i = 0
@@ -425,16 +444,16 @@ class FontEngine:
                     tex_path = parts[0] if parts else ""
                     h = _safe_float(parts[1], 0.0) if len(parts) > 1 else 0.0
                     w = _safe_float(parts[2], 0.0) if len(parts) > 2 else 0.0
-                    xoff = (_safe_float(parts[3], 0.0) if len(parts) > 3 else 0.0) * markup_scale
-                    yoff = (_safe_float(parts[4], 0.0) if len(parts) > 4 else 0.0) * markup_scale
+                    xoff = (_safe_float(parts[3], 0.0) if len(parts) > 3 else 0.0) * inline_scale
+                    yoff = (_safe_float(parts[4], 0.0) if len(parts) > 4 else 0.0) * inline_scale
                     if h <= 0:
                         h = font_height
                     else:
-                        h *= markup_scale
+                        h *= inline_scale
                     if w <= 0:
                         w = h
                     else:
-                        w *= markup_scale
+                        w *= inline_scale
                     uv = None
                     if len(parts) >= 11:
                         tw = _safe_float(parts[5], 0.0)
@@ -472,17 +491,17 @@ class FontEngine:
                     atlas_name = parts[0] if parts else ""
                     h = _safe_float(parts[1], 0.0) if len(parts) > 1 else 0.0
                     w = _safe_float(parts[2], 0.0) if len(parts) > 2 else 0.0
-                    xoff = (_safe_float(parts[3], 0.0) if len(parts) > 3 else 0.0) * markup_scale
-                    yoff = (_safe_float(parts[4], 0.0) if len(parts) > 4 else 0.0) * markup_scale
+                    xoff = (_safe_float(parts[3], 0.0) if len(parts) > 3 else 0.0) * inline_scale
+                    yoff = (_safe_float(parts[4], 0.0) if len(parts) > 4 else 0.0) * inline_scale
                     info = self.assets.get_atlas_info(atlas_name)
                     if h <= 0 and w <= 0:
                         if info:
-                            h = float(info.override_height or info.height or 0.0) * markup_scale or font_height
-                            w = float(info.override_width or info.width or 0.0) * markup_scale or h
+                            h = float(info.override_height or info.height or 0.0) * inline_scale or font_height
+                            w = float(info.override_width or info.width or 0.0) * inline_scale or h
                         else:
                             h = w = font_height
                     elif h <= 0:
-                        w *= markup_scale
+                        w *= inline_scale
                         if info and (info.override_width or info.width):
                             aw = float(info.override_width or info.width)
                             ah = float(info.override_height or info.height or aw)
@@ -490,7 +509,7 @@ class FontEngine:
                         else:
                             h = w
                     elif w <= 0:
-                        h *= markup_scale
+                        h *= inline_scale
                         if info and (info.override_height or info.height):
                             aw = float(info.override_width or info.width or 1)
                             ah = float(info.override_height or info.height)
@@ -498,8 +517,8 @@ class FontEngine:
                         else:
                             w = h
                     else:
-                        h *= markup_scale
-                        w *= markup_scale
+                        h *= inline_scale
+                        w *= inline_scale
                     runs.append(TextRun(
                         kind="atlas", asset=atlas_name, width=w, height=h,
                         xoff=xoff, yoff=yoff, color=color_stack[-1], link=link_stack[-1],
@@ -861,21 +880,37 @@ class FontEngine:
         if has_shadow and sh_dy == 0.0 and abs(sy) >= 0.4:
             sh_dy = -1.0 if sy > 0 else 1.0
 
-        # Create a tight scratch overlay clipped to the intersection of text area + clip rect.
-        # Vertical padding ensures ascenders/descenders/outlines/shadows never clip even at exact 1.0*H boxes.
+        # Create a tight scratch overlay clipped to the actual drawn text ink bounds + clip rect.
+        # Tight horizontal bounds avoid allocating huge 2x supersample buffers for wide stretched FontStrings.
+        jh = (justify_h or "LEFT").upper()
+        if jh == "CENTER":
+            min_x = bx0 + (bw - layout.wrapped_width) * 0.5
+            max_x = min_x + layout.wrapped_width
+        elif jh == "RIGHT":
+            max_x = bx1
+            min_x = bx1 - layout.wrapped_width
+        else:
+            min_x = bx0
+            max_x = bx0 + layout.wrapped_width
         pad_x = 4 + stroke_w + int(math.ceil(abs(sh_dx)))
         pad_y = max(6, int(math.ceil(layout.line_height * 0.35))) + stroke_w + int(math.ceil(abs(sh_dy)))
-        ox0 = max(cx0, int(math.floor(bx0)) - pad_x)
-        oy0 = max(cy0, int(math.floor(min(by0, cur_y))) - pad_y)
-        ox1 = min(cx1, int(math.ceil(max(bx1, bx0 + layout.wrapped_width))) + pad_x)
-        oy1 = min(cy1, int(math.ceil(max(by1, cur_y + layout.string_height))) + pad_y)
+        ox0 = max(cx0, int(math.floor(min_x)) - pad_x)
+        oy0 = max(cy0, int(math.floor(cur_y)) - pad_y)
+        ox1 = min(cx1, int(math.ceil(max_x)) + pad_x)
+        oy1 = min(cy1, int(math.ceil(cur_y + layout.string_height)) + pad_y)
         if ox1 <= ox0 or oy1 <= oy0:
             return
 
-        overlay = Image.new("RGBA", (ox1 - ox0, oy1 - oy0), (0, 0, 0, 0))
-        draw = ImageDraw.Draw(overlay)
+        # Use 2x supersampled analytical BOX downsampling for small/medium non-MONOCHROME glyphs
+        # so FreeType grid-fitting unevenness disappears and stroke weight matches WoW's GPU Slug curves.
+        ss = 2 if (not is_mono and px <= 36) else 1
+        ow, oh = ox1 - ox0, oy1 - oy0
+        text_layer = Image.new("RGBA", (ow * ss, oh * ss), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(text_layer)
         draw.fontmode = "1" if is_mono else "L"
-        jh = (justify_h or "LEFT").upper()
+        ft_draw = ft if ss == 1 else self._get_ft_by_path(primary_ttf, px * ss)
+        ss_stroke = stroke_w * ss
+        icon_draws: List[Tuple[Image.Image, int, int]] = []
 
         for ln in layout.lines:
             if jh == "CENTER":
@@ -885,7 +920,7 @@ class FontEngine:
             else:
                 cur_x = bx0
 
-            # Exact WoW baseline within the line box (0.71 * line_height below text box top)
+            # Exact WoW baseline within the line box (baseline_frac * line_height below text box top)
             text_top = cur_y + (ln.height - layout.line_height) * 0.5
             baseline_y = text_top + layout.ascent
 
@@ -907,25 +942,25 @@ class FontEngine:
                         runs = self._split_fallback_runs(p.text, primary_ttf)
                         run_x = lx
                         for sub, sub_ttf in runs:
-                            sub_ft = ft if sub_ttf == primary_ttf else self._get_ft_by_path(sub_ttf, px)
+                            sub_ft = ft_draw if sub_ttf == primary_ttf else self._get_ft_by_path(sub_ttf, px * ss)
                             if sfill is not None:
-                                draw.text((run_x + sh_dx, ly + sh_dy), sub, font=sub_ft, fill=sfill, anchor="ls")
-                            if stroke_w > 0:
+                                draw.text(((run_x + sh_dx) * ss, (ly + sh_dy) * ss), sub, font=sub_ft, fill=sfill, anchor="ls")
+                            if ss_stroke > 0:
                                 draw.text(
-                                    (run_x, ly), sub, font=sub_ft, fill=fill,
-                                    stroke_width=stroke_w, stroke_fill=(0, 0, 0, fa), anchor="ls",
+                                    (run_x * ss, ly * ss), sub, font=sub_ft, fill=fill,
+                                    stroke_width=ss_stroke, stroke_fill=(0, 0, 0, fa), anchor="ls",
                                 )
                             else:
-                                draw.text((run_x, ly), sub, font=sub_ft, fill=fill, anchor="ls")
+                                draw.text((run_x * ss, ly * ss), sub, font=sub_ft, fill=fill, anchor="ls")
                             if len(runs) > 1:
                                 try:
-                                    run_x += float(sub_ft.getlength(sub))
+                                    run_x += float(sub_ft.getlength(sub)) / ss
                                 except Exception:
                                     bb = sub_ft.getbbox(sub)
-                                    run_x += float(bb[2] - bb[0]) if bb else 0.0
+                                    run_x += (float(bb[2] - bb[0]) / ss) if bb else 0.0
                     cur_x += p.width
                 else:
-                    # Inline texture or atlas aligned to WoW's cap-to-baseline icon box
+                    # Inline texture or atlas aligned to WoW's cap-to-baseline icon box (or centered if taller than text)
                     iw = max(1, int(round(p.width - p.xoff)))
                     ih = max(1, int(round(p.height)))
                     if p.kind == "atlas":
@@ -942,14 +977,20 @@ class FontEngine:
                         if p.tint is not None or alpha < 0.999:
                             img = _tint_image(img, p.tint, alpha)
                         ix = int(round(cur_x + p.xoff - ox0))
-                        icon_box_top = baseline_y - cap_h
-                        icon_box_h = cap_h + WOW_INLINE_DESC_FRAC * layout.line_height
-                        iy = int(round(icon_box_top + (icon_box_h - ih) * 0.5 - p.yoff - oy0))
-                        overlay.alpha_composite(img, (ix, iy))
+                        if ih > layout.line_height * 1.15:
+                            iy = int(round(cur_y + (ln.height - ih) * 0.5 - p.yoff - oy0))
+                        else:
+                            icon_box_top = baseline_y - cap_h
+                            icon_box_h = cap_h + WOW_INLINE_DESC_FRAC * layout.line_height
+                            iy = int(round(icon_box_top + (icon_box_h - ih) * 0.5 - p.yoff - oy0))
+                        icon_draws.append((img, ix, iy))
                     cur_x += p.width
 
             cur_y += ln.height + max(0.0, line_spacing)
 
+        overlay = text_layer.resize((ow, oh), Image.Resampling.BOX) if ss > 1 else text_layer
+        for img, ix, iy in icon_draws:
+            overlay.alpha_composite(img, (ix, iy))
         canvas.alpha_composite(overlay, (ox0, oy0))
 
 

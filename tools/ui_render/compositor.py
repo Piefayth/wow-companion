@@ -163,11 +163,21 @@ def _blend_solid(
     fb[dy0:dy1, dx0:dx1, 3:4] = np.clip(out_a * 255.0 + 0.5, 0.0, 255.0).astype(np.uint8)
 
 
+_TILED_CACHE: Dict[Tuple[int, int, int, float, float, float, float], np.ndarray] = {}
+
+
 def _sample_tiled(img: Image.Image, dst_w: int, dst_h: int, u0: float, u1: float, v0: float, v1: float) -> np.ndarray:
     """Fast vectorized UV crop/flip/tile sampler returning (dst_h, dst_w, 4) uint8 RGBA."""
+    if dst_w <= 0 or dst_h <= 0:
+        return np.zeros((max(1, dst_h), max(1, dst_w), 4), dtype=np.uint8)
+    ckey = (id(img), dst_w, dst_h, round(u0, 4), round(u1, 4), round(v0, 4), round(v1, 4))
+    cached = _TILED_CACHE.get(ckey)
+    if cached is not None:
+        return cached
+
     arr = np.asarray(img, dtype=np.uint8)
     sh, sw = arr.shape[:2]
-    if sw <= 0 or sh <= 0 or dst_w <= 0 or dst_h <= 0:
+    if sw <= 0 or sh <= 0:
         return np.zeros((max(1, dst_h), max(1, dst_w), 4), dtype=np.uint8)
 
     # Fast path: standard full or cropped sub-image without tiling -> Pillow LANCZOS/BILINEAR for crisp edges!
@@ -188,14 +198,38 @@ def _sample_tiled(img: Image.Image, dst_w: int, dst_h: int, u0: float, u1: float
         if sub.size != (dst_w, dst_h):
             resample = Image.Resampling.BILINEAR if (dst_w > sub.size[0] * 2 or dst_h > sub.size[1] * 2) else Image.Resampling.LANCZOS
             sub = sub.resize((dst_w, dst_h), resample)
-        return np.asarray(sub, dtype=np.uint8)
+        res = np.asarray(sub, dtype=np.uint8)
+    else:
+        # Repeating / tiled UV path (WoW slate, vines, rock, bars) with separable GPU-style bilinear sampling
+        us = (np.linspace(u0, u1, dst_w, endpoint=False, dtype=np.float32) + (u1 - u0) / (2.0 * dst_w)) * sw - 0.5
+        vs = (np.linspace(v0, v1, dst_h, endpoint=False, dtype=np.float32) + (v1 - v0) / (2.0 * dst_h)) * sh - 0.5
+        wrap_u = (min(u0, u1) < -0.001 or max(u0, u1) > 1.001)
+        wrap_v = (min(v0, v1) < -0.001 or max(v0, v1) > 1.001)
+        x0f = np.floor(us)
+        y0f = np.floor(vs)
+        fx = (us - x0f)[None, :, None]
+        fy = (vs - y0f)[:, None, None]
+        if wrap_u:
+            x0i = x0f.astype(np.int32) % sw
+            x1i = (x0i + 1) % sw
+        else:
+            x0i = np.clip(x0f.astype(np.int32), 0, sw - 1)
+            x1i = np.clip(x0i + 1, 0, sw - 1)
+        if wrap_v:
+            y0i = y0f.astype(np.int32) % sh
+            y1i = (y0i + 1) % sh
+        else:
+            y0i = np.clip(y0f.astype(np.int32), 0, sh - 1)
+            y1i = np.clip(y0i + 1, 0, sh - 1)
+        farr = arr.astype(np.float32)
+        v_lerp = farr[y0i] * (1.0 - fy) + farr[y1i] * fy
+        out = v_lerp[:, x0i] * (1.0 - fx) + v_lerp[:, x1i] * fx
+        res = np.clip(out + 0.5, 0.0, 255.0).astype(np.uint8)
 
-    # Repeating / tiled UV path (WoW slate, vines, rock, bars)
-    us = np.linspace(u0, u1, dst_w, endpoint=False)
-    vs = np.linspace(v0, v1, dst_h, endpoint=False)
-    xi = (np.floor(np.mod(us, 1.0) * sw).astype(np.int32)) % sw
-    yi = (np.floor(np.mod(vs, 1.0) * sh).astype(np.int32)) % sh
-    return arr[np.ix_(yi, xi)]
+    if len(_TILED_CACHE) > 256:
+        _TILED_CACHE.clear()
+    _TILED_CACHE[ckey] = res
+    return res
 
 
 def _apply_8arg_texcoord(img: Image.Image, coords: List[float], dst_w: int, dst_h: int) -> np.ndarray:
@@ -665,19 +699,30 @@ class Compositor:
         if not layout.lines:
             return
 
-        # Render tightly onto a small scratch canvas clipped to `clip`, then blend into `fb`
+        # Render tightly onto a small scratch canvas clipped to actual ink bounds + `clip`, then blend into `fb`
         cx0, cy0, cx1, cy1 = clip
+        jh = str(reg.justifyH or "LEFT")
+        jv = str(reg.justifyV or "MIDDLE")
+        jhu = jh.upper()
+        bw = max(0.0, sx1 - sx0)
+        if jhu == "CENTER":
+            tx0 = sx0 + (bw - layout.wrapped_width) * 0.5
+            tx1 = tx0 + layout.wrapped_width
+        elif jhu == "RIGHT":
+            tx1 = sx1
+            tx0 = sx1 - layout.wrapped_width
+        else:
+            tx0 = sx0
+            tx1 = sx0 + layout.wrapped_width
         pad_x = 6 + int(math.ceil(abs(sh_off[0]) * sc)) + int(math.ceil(2.0 * sc))
         pad_y = max(8, int(math.ceil(layout.line_height * 0.4))) + int(math.ceil(abs(sh_off[1]) * sc)) + int(math.ceil(2.0 * sc))
-        ox0 = max(cx0, int(math.floor(sx0)) - pad_x)
+        ox0 = max(cx0, int(math.floor(tx0)) - pad_x)
         oy0 = max(cy0, int(math.floor(sy0)) - pad_y)
-        ox1 = min(cx1, int(math.ceil(max(sx1, sx0 + layout.wrapped_width))) + pad_x)
+        ox1 = min(cx1, int(math.ceil(tx1)) + pad_x)
         oy1 = min(cy1, int(math.ceil(max(sy1, sy0 + layout.string_height))) + pad_y)
         if ox1 <= ox0 or oy1 <= oy0:
             return
         scratch = Image.new("RGBA", (ox1 - ox0, oy1 - oy0), (0, 0, 0, 0))
-        jh = str(reg.justifyH or "LEFT")
-        jv = str(reg.justifyV or "MIDDLE")
         self.bridge.fonts.render_layout(
             scratch, layout,
             box=(sx0 - ox0, sy0 - oy0, sx1 - ox0, sy1 - oy0),
