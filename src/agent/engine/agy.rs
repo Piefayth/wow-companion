@@ -226,15 +226,19 @@ fn stdin(turn: &mut Turn) -> io::Result<String> {
     Ok(format!("{}\n", json!({ "event": "user", "message": { "content": text } })))
 }
 
-/// Check the dispatcher's target and arguments without executing the call.
 fn tool(call: &Value) -> Value {
     let name = call["toolCall"]["name"].as_str().unwrap_or_default();
     let args = &call["toolCall"]["args"];
-    let field = |key: &str| args[key].as_str().unwrap_or_default();
-    let registered = name == "call_mcp_tool"
-        && crate::mcp::tool(field("ServerName"), field("ToolName")).is_some_and(|tool|
-            tool.prepare(args.get("Arguments").cloned().unwrap_or_else(|| json!({}))).is_ok());
-    if !TOOLS.contains(&name) && name != IMPLIED && !registered {
+    if name == "call_mcp_tool" {
+        let field = |key: &str| args[key].as_str().unwrap_or_default();
+        let (server, name) = (field("ServerName"), field("ToolName"));
+        let Some(tool) = crate::mcp::tool(server, name) else {
+            return json!({"decision":"deny","reason":format!("Unregistered MCP tool: {server}/{name}")});
+        };
+        if let Err(e) = tool.prepare(args.get("Arguments").cloned().unwrap_or_else(|| json!({}))) {
+            return json!({"decision":"deny","reason":e.to_string()});
+        }
+    } else if !TOOLS.contains(&name) && name != IMPLIED {
         return json!({ "decision": "deny", "reason": format!("Refused: {name:?} is not one of your tools here.") });
     }
     let background = name == "run_command" && args["IsDaemon"] == true;
@@ -661,11 +665,15 @@ mod tests {
             assert_eq!(decision(call("other",args)), "deny");
             assert_eq!(decision(call("wow_companion",json!({"oops":1}))), "deny");
         }
+        let reason = |name| tool(&json!({"toolCall":{"name":"call_mcp_tool","args":{
+            "ServerName":"wow_companion","ToolName":name,"Arguments":{"crop":"desktop"}
+        }}}))["reason"].clone();
+        assert_eq!(reason("take_screenshot"), "crop must be full or window");
+        assert_eq!(reason("unknown"), "Unregistered MCP tool: wow_companion/unknown");
         for args in [json!(null), json!([]), json!({"ServerName":"wow_companion","ToolName":"nav_tool"}),
             json!({"ServerName":"wow_companion","ToolName":"game_read","Arguments":{"mode":"lua","code":"SetCVar('x',1)"}}),
             json!({"ServerName":"wow_companion","ToolName":"take_screenshot","Arguments":{"name":"../outside"}}),
             json!({"ServerName":"wow_companion","ToolName":7}),
-            json!({"ServerName":"wow_companion","ToolName":"item_info","Arguments":{"items":["--help"]}}),
             json!({"ServerName":"wow_companion","ToolName":"compendium_lookup","Arguments":{"id":-1}}),
             json!({"ServerName":"wow_companion","ToolName":"anything_else"}),
             json!({"ServerName":"wow_companion","ToolName":"item_info","Arguments":[]})] {

@@ -1,7 +1,7 @@
 //! One stdio Codex app-server per round. The driver owns input until the turn ends.
 //! Only the requested thread can answer. Its children can supply public tool labels.
 
-use std::{fs, io::{self, Write}, process::Command};
+use std::{collections::HashSet, fs, io::{self, Write}, process::Command};
 
 use serde_json::{Value, json};
 
@@ -20,7 +20,7 @@ impl Engine for Codex {
     }
 
     fn differences(&self) -> &'static str {
-        "uses Codex app-server and the player's tools; live steering, automatic compaction only, no model-call limit or tool/notes hooks"
+        "uses Codex app-server and the player's tools; live steering, automatic compaction, a per-round tool limit and notes warnings"
     }
 
     fn compacts(&self) -> bool {
@@ -28,8 +28,12 @@ impl Engine for Codex {
     }
 
     fn start(&self, turn: &mut Turn) -> io::Result<(Command, String)> {
-        let base = format!("{}\n\nFor each shell tool call, put the purpose in the command itself. {}\n\n{}",
+        let mut base = format!("{}\n\nFor each shell tool call, put the purpose in the command itself. {}\n\n{}",
             fs::read_to_string(turn.rules)?.trim_end(), d::PURPOSE, fs::read_to_string(turn.appended)?);
+        if let Some(warning) = crate::hook::notes_over(turn.slot) {
+            base.push_str("\n\n");
+            base.push_str(&warning);
+        }
         let round = turn.round(turn.model.unwrap_or("codex"));
         let mut thread = json!({
             "approvalPolicy":"never", "sandbox":"danger-full-access",
@@ -55,7 +59,8 @@ impl Engine for Codex {
         cmd.args(["--exact", "agent::engine::codex::tests::driver", "--ignored", "--nocapture"]);
         cmd.current_dir(wow_companion_settings::home()).env("WOW_COMPANION_EXE", turn.exe)
             .env(crate::agent::ROUND_ENV, round);
-        Ok((cmd, json!({"thread":thread,"turn":request}).to_string()))
+        let limit = turn.turns.parse::<u64>().map_err(io::Error::other)?;
+        Ok((cmd, json!({"thread":thread,"turn":request,"limit":limit}).to_string()))
     }
 
     fn stream(&self) -> Box<dyn Reader> {
@@ -88,24 +93,28 @@ fn serve() -> io::Result<()> {
     let result = drive(config, child.stdin.take().unwrap(), rx, crate::agent::followups::notice);
     if result.is_err() { let _ = child.kill(); }
     let status = child.wait()?;
-    result?;
+    println!("{}", result?);
     if status.success() { Ok(()) } else { Err(io::Error::other(format!("codex app-server: {status}"))) }
 }
 
 fn drive(mut config: Value, mut writer: impl Write, rx: std::sync::mpsc::Receiver<io::Result<String>>,
-         mut notice: impl FnMut() -> Option<(u64, String)>) -> io::Result<()> {
+         mut notice: impl FnMut() -> Option<(u64, String)>) -> io::Result<Value> {
     use std::time::{Duration, Instant};
     use std::sync::mpsc::RecvTimeoutError;
     let mut send = |msg: Value| -> io::Result<()> { writeln!(writer, "{msg}")?; writer.flush() };
     send(json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"wow_companion","version":env!("CARGO_PKG_VERSION")}}}))?;
     let mut thread = String::new();
     let mut turn = String::new();
-    let mut children = std::collections::HashSet::<String>::new();
+    let mut children = HashSet::<String>::new();
+    let limit = config["limit"].as_u64().ok_or_else(|| io::Error::other("Missing step limit"))?;
+    let mut steps = HashSet::new();
+    let mut interrupt_sent = false;
+    let mut usage = Value::Null;
     let mut offered = None;
     let tick = Duration::from_millis(250);
     let mut next = Instant::now();
     loop {
-        if !turn.is_empty() && Instant::now() >= next {
+        if !interrupt_sent && !turn.is_empty() && Instant::now() >= next {
             if let Some((id, text)) = notice() {
                 if offered != Some(id) {
                     // Even a positive RPC result is not a pickup. The tool
@@ -155,14 +164,28 @@ fn drive(mut config: Value, mut writer: impl Write, rx: std::sync::mpsc::Receive
             }
             if method == "turn/completed" {
                 if p["turn"]["id"] != turn { continue }
-                println!("{}",json!({"type":"turn/completed","turn":{
-                    "status":p["turn"]["status"],"error":p["turn"]["error"]}}));
-                return Ok(())
+                let status = &p["turn"]["status"];
+                let status = if interrupt_sent && status == "interrupted" { "outOfSteps" } else { status.as_str().unwrap_or("") };
+                return Ok(json!({"type":"turn/completed","usage":usage,"turn":{"status":status,"error":p["turn"]["error"]}}));
             }
             if p["turnId"] != turn { continue }
             match method {
+                "thread/tokenUsage/updated" => {
+                    let u = &p["tokenUsage"];
+                    usage = json!([u["last"]["totalTokens"],u["modelContextWindow"]]);
+                }
                 "item/started" | "item/completed" => {
                     let item = &p["item"];
+                    // Count finished parent calls once, including completion-only edits.
+                    if !interrupt_sent && method == "item/completed" && matches!(item["type"].as_str(),
+                        Some("commandExecution" | "fileChange" | "webSearch" | "mcpToolCall" | "dynamicToolCall"
+                            | "collabAgentToolCall" | "imageView" | "imageGeneration" | "sleep"))
+                        && item["id"].as_str().is_some_and(|id| steps.insert(id.to_owned()))
+                        && steps.len() as u64 >= limit
+                    {
+                        send(json!({"id":4,"method":"turn/interrupt","params":{"threadId":thread,"turnId":turn}}))?;
+                        interrupt_sent = true;
+                    }
                     // Never persist delegation prompts or agents' messages.
                     if let Some(fields) = item.as_object().filter(|_| item["type"] != "userMessage") {
                         let mut kept = serde_json::Map::new();
@@ -259,6 +282,8 @@ fn reply_schema() -> Value {
     schema
 }
 
+enum Outcome { Answered, OutOfSteps }
+
 #[derive(Default)]
 struct Stream {
     thread: Option<String>,
@@ -266,7 +291,10 @@ struct Stream {
     draft: Option<(String, Say)>,
     error: Option<String>,
     unread: Vec<String>,
-    complete: bool,
+    outcome: Option<Outcome>,
+    context: Option<(u64, u64)>,
+    finished_helpers: HashSet<String>,
+    starts: HashSet<String>,
 }
 
 fn has_http_429(text: &str) -> bool {
@@ -294,44 +322,56 @@ fn receivers(item: &Value) -> impl Iterator<Item = &str> {
         .chain(item["agentThreadId"].as_str())
 }
 
-fn collaboration(item: &Value, done: bool, progress: &mut dyn FnMut(Progress)) {
-    if item["type"] == "subAgentActivity" {
-        let Some(id) = item["agentThreadId"].as_str() else { return };
-        match item["kind"].as_str() {
-            Some("started") => d::helper(id, &d::file(item["agentPath"].as_str().unwrap_or("")), progress),
-            Some("completed" | "interrupted") => progress(Progress::End { id, failed: item["kind"] == "interrupted", secs: None }),
-            _ => {}
+impl Stream {
+    fn end_helper(&mut self, id: &str, failed: bool, progress: &mut dyn FnMut(Progress)) {
+        if self.finished_helpers.insert(id.to_owned()) {
+            progress(Progress::End { id, failed, secs: None });
         }
-        return
     }
-    // A spawn RPC can complete while the receiver is still running. Wait,
-    // list and message calls are snapshots of those same receivers.
-    let states = item["agentsStates"].as_object();
-    if item["tool"] == "spawnAgent" {
-        let failed = matches!(item["status"].as_str(), Some("failed" | "interrupted"));
-        let missing = receivers(item).next().is_none();
-        if missing && !done { progress(Progress::Commentary("Starting a helper")); }
-        let rejected = item["id"].as_str().filter(|_| failed && missing);
-        for id in receivers(item).chain(rejected) {
-            if !failed && matches!(item["agentsStates"][id]["status"].as_str(), Some("pendingInit" | "running")) { continue }
-            d::helper(id, "", progress);
-            if failed { progress(Progress::End { id, failed: true, secs: None }); }
-        }
-        if failed { return }
-    }
-    if let Some(states) = states {
-        for (id, state) in states {
-            match state["status"].as_str() {
-                Some("pendingInit" | "running") => d::helper(id, "", progress),
-                Some("completed" | "interrupted" | "errored" | "shutdown" | "notFound") =>
-                    progress(Progress::End { id, failed: state["status"] != "completed", secs: None }),
+
+    fn collaboration(&mut self, item: &Value, done: bool, progress: &mut dyn FnMut(Progress)) {
+        if item["type"] == "subAgentActivity" {
+            let Some(id) = item["agentThreadId"].as_str() else { return };
+            match item["kind"].as_str() {
+                Some("started") => {
+                    // Only a distinct activity can reopen a finished receiver.
+                    if item["id"].as_str().is_some_and(|key| self.starts.insert(key.to_owned())) {
+                        self.finished_helpers.remove(id);
+                    }
+                    if !self.finished_helpers.contains(id) {
+                        d::helper(id, &d::file(item["agentPath"].as_str().unwrap_or("")), progress);
+                    }
+                }
+                Some("completed" | "interrupted") => self.end_helper(id, item["kind"] == "interrupted", progress),
                 _ => {}
+            }
+            return
+        }
+        if item["tool"] == "spawnAgent" {
+            let failed = matches!(item["status"].as_str(), Some("failed" | "interrupted"));
+            let missing = receivers(item).next().is_none();
+            if missing && !done { progress(Progress::Commentary("Starting a helper")); }
+            let rejected = item["id"].as_str().filter(|_| failed && missing);
+            for id in receivers(item).chain(rejected) {
+                if self.finished_helpers.contains(id) { continue }
+                d::helper(id, "", progress);
+                if failed { self.end_helper(id, true, progress); }
+            }
+            if failed { return }
+        }
+        if let Some(states) = item["agentsStates"].as_object() {
+            for (id, state) in states {
+                if self.finished_helpers.contains(id) { continue }
+                match state["status"].as_str() {
+                    Some("pendingInit" | "running") => d::helper(id, "", progress),
+                    Some("completed" | "interrupted" | "errored" | "shutdown" | "notFound") =>
+                        self.end_helper(id, state["status"] != "completed", progress),
+                    _ => {}
+                }
             }
         }
     }
-}
 
-impl Stream {
     fn item(&mut self, item: &Value, done: bool, progress: &mut dyn FnMut(Progress)) {
         let field = |key: &str| item[key].as_str().unwrap_or("");
         let kind = field("type");
@@ -355,7 +395,7 @@ impl Stream {
                     progress(Progress::Thinking(text));
                 }
             }
-            "collabAgentToolCall" | "subAgentActivity" => collaboration(item, done, progress),
+            "collabAgentToolCall" | "subAgentActivity" => self.collaboration(item, done, progress),
             _ => Self::tool(item, done, progress),
         }
     }
@@ -414,9 +454,10 @@ impl Reader for Stream {
             Some("thread/started" | "child/tool" | "child/end") => {
                 let Some(id) = event["threadId"].as_str() else { return };
                 match event["type"].as_str() {
+                    Some("thread/started") if self.finished_helpers.contains(id) => (),
                     Some("thread/started") => d::helper(id, event["role"].as_str().unwrap_or(""), progress),
                     Some("child/tool") => if let Some(label) = event["label"].as_str() { progress(Progress::Child { id, label }); },
-                    _ => progress(Progress::End { id, failed: event["status"] != "completed", secs: None }),
+                    _ => self.end_helper(id, event["status"] != "completed", progress),
                 }
             }
             Some("item/started") => self.item(item, false, progress),
@@ -436,20 +477,29 @@ impl Reader for Stream {
                 }
             }
             Some("turn/completed") => {
-                self.complete = event["turn"]["status"] == "completed";
-                if self.complete {
-                    progress(Progress::Finishing(None));
-                } else {
-                    self.error = event["turn"]["error"]["message"].as_str().map(str::to_owned);
-                    progress(Progress::Problem { quota: self.error.as_deref().is_some_and(is_quota_error) });
-                }
+                self.context = serde_json::from_value::<(u64,u64)>(event["usage"].clone()).ok().filter(|&(_, w)| w > 0);
+                self.outcome = match event["turn"]["status"].as_str() {
+                    Some("outOfSteps") => {
+                        progress(Progress::Continuing);
+                        Some(Outcome::OutOfSteps)
+                    }
+                    Some("completed") => {
+                        progress(Progress::Finishing(None));
+                        Some(Outcome::Answered)
+                    }
+                    _ => {
+                        self.error = event["turn"]["error"]["message"].as_str().map(str::to_owned);
+                        progress(Progress::Problem { quota: self.error.as_deref().is_some_and(is_quota_error) });
+                        None
+                    }
+                };
             }
             _ => {}
         }
     }
 
     fn end(self: Box<Self>, ending: Ending, stderr: &str) -> io::Result<Ended> {
-        if !self.complete || ending.exit.is_some_and(|code| code != 0) {
+        if self.outcome.is_none() || ending.exit.is_some_and(|code| code != 0) {
             let why = super::no_result("codex", ending, stderr, &self.unread);
             let quota = self.error.as_deref().is_some_and(is_quota_error) || is_quota_error(stderr);
             let msg = match self.error {
@@ -459,9 +509,12 @@ impl Reader for Stream {
             return Err(if quota { io::Error::new(io::ErrorKind::QuotaExceeded, msg) } else { io::Error::other(msg) });
         }
         let thread = self.thread.unwrap_or_default();
+        if matches!(self.outcome, Some(Outcome::OutOfSteps)) {
+            return Ok(Ended::OutOfSteps { thread, context: self.context });
+        }
         let text = self.message.ok_or_else(|| io::Error::other("codex completed without an answer"))?;
         let answer = serde_json::from_str(&text).map_err(|err| io::Error::other(format!("invalid codex reply: {err}")))?;
-        Ok(Ended::Answered { thread, answer, context: None })
+        Ok(Ended::Answered { thread, answer, context: self.context })
     }
 }
 
@@ -490,6 +543,60 @@ mod tests {
         assert_eq!(v[6].steps[1].status, crate::stream::Status::Failed);
         assert_eq!((v[8].total_steps, v[8].active_helpers), (2, 0));
         assert_eq!(v[9].steps[0].status, crate::stream::Status::Failed);
+    }
+
+    #[test]
+    fn spawn_snapshots_cannot_reopen_a_finished_child() {
+        let start = r#"{"type":"item/completed","item":{"id":"one","type":"subAgentActivity","kind":"started","agentThreadId":"a"}}"#;
+        let end = r#"{"type":"item/completed","item":{"type":"subAgentActivity","kind":"completed","agentThreadId":"a"}}"#;
+        for states in [json!({}), json!({"a":{"status":"completed"}}), json!({"a":{"status":"running"}})] {
+            let ack = json!({"type":"item/completed","item":{"type":"collabAgentToolCall","tool":"spawnAgent",
+                "receiverThreadIds":["a"],"status":"completed","agentsStates":states}});
+            for order in [format!("{start}\n{ack}\n{end}"),format!("{start}\n{end}\n{ack}")] {
+                let next = start.replace("one", "two");
+                let v = crate::agent::progress::replay(Codex.stream(), &format!("{order}\n{end}\n{start}\n{next}"));
+                for view in &v[2..5] { assert_eq!((view.total_steps, view.active_helpers), (1, 0)); }
+                assert_eq!((v[5].total_steps, v[5].active_helpers), (2, 1));
+            }
+        }
+    }
+
+    #[test]
+    fn only_parent_calls_consume_steps_and_only_the_latest_parent_usage_counts() {
+        for status in ["interrupted", "completed"] {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let emit = |event: Value| tx.send(Ok(event.to_string())).unwrap();
+            emit(json!({"id":1,"result":{}}));
+            emit(json!({"id":2,"result":{"thread":{"id":"p"}}}));
+            emit(json!({"id":3,"result":{"turn":{"id":"t"}}}));
+            let limit = crate::agent::TURNS.parse::<usize>().unwrap();
+            for i in 0..limit {
+                for (thread, method) in [("p","item/started"),("child","item/completed"),("p","item/completed")] {
+                    emit(json!({"method":method,"params":{"threadId":thread,"turnId":"t",
+                        "item":{"type":"mcpToolCall","id":i.to_string()}}}));
+                }
+            }
+            for (thread, turn, tokens) in [("p","t",12),("p","t",42),("p","old",72),("child","t",99)] {
+                emit(json!({"method":"thread/tokenUsage/updated","params":{"threadId":thread,"turnId":turn,
+                    "tokenUsage":{"last":{"totalTokens":tokens},"total":{"totalTokens":500},"modelContextWindow":1000}}}));
+            }
+            emit(json!({"method":"turn/completed","params":{"threadId":"p","turn":{"id":"t","status":status}}}));
+            drop(tx);
+            let mut requests = Vec::new();
+            let terminal = drive(json!({"thread":{},"turn":{},"limit":limit}), &mut requests, rx, || None).unwrap();
+            let calls: Vec<Value> = String::from_utf8(requests).unwrap().lines().map(|s| serde_json::from_str(s).unwrap()).collect();
+            assert_eq!(calls.len(), 5);
+            assert_eq!(calls[4], json!({"method":"turn/interrupt","id":4,"params":{"threadId":"p","turnId":"t"}}));
+            let mut reader = Codex.reader(None);
+            reader.stream.line(r#"{"type":"thread/ready","threadId":"p"}"#, &mut |_| {});
+            reader.stream.line(r#"{"type":"item/completed","item":{"type":"agentMessage","text":"{}"}}"#, &mut |_| {});
+            reader.stream.line(&terminal.to_string(), &mut |_| {});
+            match reader.end(Ending::default(), "").unwrap() {
+                Ended::OutOfSteps { context: Some((42,1000)), .. } => assert_eq!(status,"interrupted"),
+                Ended::Answered { context: Some((42,1000)), .. } => assert_eq!(status,"completed"),
+                _ => panic!("wrong outcome for {terminal}"),
+            }
+        }
     }
 
     #[test]
@@ -536,7 +643,7 @@ mod tests {
         ] { tx.send(Ok(event.to_string())).unwrap(); }
         drop(tx);
         let mut requests = Vec::new();
-        drive(json!({"thread":{},"turn":{}}), &mut requests, rx, || Some((42, "notice".into()))).unwrap();
+        drive(json!({"thread":{},"turn":{},"limit":60}), &mut requests, rx, || Some((42, "notice".into()))).unwrap();
         let calls: Vec<Value> = String::from_utf8(requests).unwrap().lines()
             .map(|s| serde_json::from_str(s).unwrap()).collect();
         assert_eq!(calls.len(), 5);
@@ -672,6 +779,7 @@ require('readline').createInterface({input:process.stdin}).on('line', line => {
   round = method === 'thread/resume' ? 2 : 1;
   if (round === 2) check.equal(params.threadId, 'thread-1');
   check.ok(params.baseInstructions.includes('setup ' + round));
+  check.equal(params.baseInstructions.includes('over the 4 KB cap'), round === 2);
   check.ok(params.baseInstructions.includes('# Companion: '));
   check.equal(params.baseInstructions.includes('tools/preview.py'), round === 1);
   check.equal(params.model, 'gpt-6.2-astra');
@@ -739,6 +847,11 @@ require('readline').createInterface({input:process.stdin}).on('line', line => {
         let outlet = ledger::Outlet { retire: |_,_,_| {}, rewrite: |_,_| Ok(()), post: |_,_| {}, numbered: |_| {} };
         ledger::open(&session, true, &[], &Default::default(), outlet).unwrap();
         for (round, request) in [(1, "first request"), (2, "second request")] {
+            if round == 2 {
+                let notes = crate::data::notes_file("r1");
+                fs::create_dir_all(notes.parent().unwrap()).unwrap();
+                fs::write(notes, vec![b'x'; crate::hook::NOTES_CAP as usize + 1]).unwrap();
+            }
             let job = ledger::submit(ledger::Submission::Automatic, "r1", Sender::Player, request).unwrap();
             ledger::begin("r1").unwrap().unwrap();
             wow_companion_settings::Settings::update(|settings| {

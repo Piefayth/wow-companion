@@ -216,18 +216,13 @@ fn appended_prompt(slot: &str, seen: &mut Option<Notes>, setup: &str) -> io::Res
         &std::fs::read_to_string(crate::data::dir().join("findings.md"))
             .unwrap_or_else(|_| "(none yet: player/findings.md does not exist)".to_string()),
     );
-    if crate::settings_page::dev_load(&settings, slot) {
+    let dev_load = crate::settings_page::dev_load(&settings, slot);
+    if dev_load {
         text.push_str("\n\n");
         text.push_str(&std::fs::read_to_string(wow_companion_settings::home().join("agent").join(DEV_LOAD_TOPIC))?);
     }
-    if let Some(rules) = player_rules(&settings, slot).and_then(|f| std::fs::read_to_string(f).ok()) {
-        if let Ok(dev) = std::fs::read_to_string(crate::data::dir().join("dev-profile.md")) {
-            text.push_str("\n\n# The player's developer & UI profile (player/dev-profile.md)\n\n");
-            text.push_str(dev.trim_end());
-        }
-        text.push_str("\n\n# The player's standing rules for work (their own Claude Code rules, ~/.claude/CLAUDE.md)\n\n");
-        text.push_str(rules.trim_end());
-    }
+    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(std::path::PathBuf::from);
+    append_work_rules(&mut text, &settings, slot, dev_load, &crate::data::dir(), home.as_deref());
     let notes = notes_file(slot);
     text.push_str(&format!(
         "\n\n# Your notes ({}; {}; cap {} KB)\n\n",
@@ -249,19 +244,18 @@ fn appended_prompt(slot: &str, seen: &mut Option<Notes>, setup: &str) -> io::Res
     Ok(file)
 }
 
-/// The player's own rules for how work is done, which their Claude Code sessions read
-/// (`~/.claude/CLAUDE.md`, the user's memory file), for a conversation settings.toml's
-/// `player_rules` names (a comma list of keys, `main, r1`; none unless set), on whatever engine
-/// it runs (the player, 2026-12-09: "make sure all developer agents get my rules", and "trade
-/// agent shouldn't get developer notes"). None for any other, or when the file does not exist.
-fn player_rules(settings: &wow_companion_settings::Settings, slot: &str) -> Option<std::path::PathBuf> {
+fn append_work_rules(text: &mut String, settings: &wow_companion_settings::Settings, slot: &str,
+                     dev_load: bool, player: &std::path::Path, home: Option<&std::path::Path>) {
     let key = wow_companion_voice::Slot::named(slot);
     let named = settings.get("player_rules").is_some_and(|list| list.split(',').any(|k| k.trim() == key));
-    if !named {
-        return None;
+    if (dev_load || named) && let Ok(dev) = std::fs::read_to_string(player.join("dev-profile.md")) {
+        text.push_str("\n\n# The player's developer & UI profile (player/dev-profile.md)\n\n");
+        text.push_str(dev.trim_end());
     }
-    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
-    Some(std::path::Path::new(&home).join(".claude").join("CLAUDE.md"))
+    if named && let Some(rules) = home.and_then(|dir| std::fs::read_to_string(dir.join(".claude/CLAUDE.md")).ok()) {
+        text.push_str("\n\n# The player's standing rules for work (~/.claude/CLAUDE.md)\n\n");
+        text.push_str(rules.trim_end());
+    }
 }
 
 /// `reflect <slot> <said> [thinking model] [turn model]`: a scan's request run by hand
@@ -308,7 +302,13 @@ impl Session {
     /// last answer and past half the point where it would compact in a request.
     pub fn idle_compaction_due(&self) -> bool {
         let (Some((tokens, window)), Some(answered)) = (self.context, self.answered) else { return false };
-        answered.elapsed() >= IDLE_COMPACT && tokens * 100 * 2 >= window * AUTOCOMPACT_PCT
+        if answered.elapsed() < IDLE_COMPACT || (tokens as u128) * 200 < (window as u128) * AUTOCOMPACT_PCT as u128 {
+            return false;
+        }
+        // Only the default engine supports the companion's idle compaction request.
+        let key = wow_companion_voice::Slot::named(&self.slot);
+        let defaults = wow_companion_settings::Settings::default();
+        wow_companion_settings::Settings::read().is_ok_and(|settings| engine::selection(&settings, key).cli == engine::selection(&defaults, key).cli)
     }
 
     /// A conversation of its own for `think`, begun afresh; `forget` it when done.
@@ -484,6 +484,20 @@ pub(crate) mod execution {
 mod tests {
     use super::character_note;
     use super::{Session, IDLE_COMPACT};
+
+    #[test]
+    fn developer_profile_is_independent_of_the_optional_home_rules() {
+        let dir = std::env::temp_dir().join(format!("wc-profile-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("dev-profile.md"), "UI preferences").unwrap();
+        let settings = wow_companion_settings::Settings::parse("player_rules = \"main, r1\"").unwrap();
+        for (slot, load, expected) in [("r1", false, true), ("l2", false, false), ("quick", true, true)] {
+            let mut text = String::new();
+            super::append_work_rules(&mut text, &settings, slot, load, &dir, Some(&dir));
+            assert_eq!(text.contains("UI preferences"), expected);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn an_idle_conversation_past_half_its_compaction_point_is_due() {
