@@ -6,7 +6,139 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from harness_compendium import setup
 
 
+def quest_evidence():
+    lua, _ = setup(17, plant=True, packs=True)
+    baseline = Path(__file__).resolve().parents[1] / "addon/Compendium_Baseline"
+    for file in ("Data_Init.lua", "Data_quest.lua", "Data_npc.lua"):
+        lua.execute((baseline / file).read_bytes())
+    lua.execute("""
+        local C,api,nav=HarvestChecklist,PROVIDED.compendium,PROVIDED.nav
+        local S,B=C.BookStore,C.Book
+        local cold=api.zone(1429)
+        assert(cold.pending and not cold.known and not cold.seen)
+        C.Game.MapInfo=function(m) return {mapID=m,mapType=3,name="Zone "..m} end
+        C.Map=function() return {w=1000,h=1000,cols=250,rows=250} end
+        C.Game.PlayerFaction=function() return "Alliance" end
+        C.Game.OnQuest=function() return false end
+        local function quest(id) return api.thing("quest",id) end
+        local q=quest(16)
+        assert(q.givers[1].id==255 and q.givers[1].reference and not q.givers[1].spot)
+        assert(q.givers[1].name:find(C.Claims.REFERENCE,1,true))
+        assert(not q.starts.spots[1] and q.turnins[1].id==255 and q.turnins[1].claimed)
+        S.sliceEnd=math.huge
+        S.solve()
+        q=quest(16)
+        assert(q.ends.spots[1].locationKind=="spot" and q.ends.spots[1].role=="ends")
+        assert(not WC.Pages.Resolve("quest:16").placeSpot)
+        C.Game.OnQuest=function() end
+        assert(not WC.Pages.Resolve("quest:16").placeSpot)
+        C.Game.OnQuest=function() return true end
+        assert(WC.Pages.Resolve("quest:16").placeSpot.role=="ends")
+        local direct=api.thing("npc",255)
+        assert(direct.spots[1].locationKind=="spot" and direct.spots[1].map==1429)
+        assert(direct.quests[1].id==16 and direct.quests[1].role=="take")
+        for _,role in ipairs({"starts","ends"}) do
+            local found=nav.find({kind="quest",name="Give Gerard a Drink",role=role})
+            if role=="starts" then assert(#found==0)
+            else assert(found[1].id==255 and found[1].locationKind=="spot") end
+        end
+        for _,x in ipairs({100,104}) do
+            B.Add(S.book,{kind="questmap",map=MAP,rows={{quest=99005,x=x,y=150,type=0}}},1,"c1")
+            local page=WC.Pages.Resolve("quest:99005")
+            local row
+            for _,r in ipairs(page.items) do if r.key=="q:area:"..MAP then row=r end end
+            assert(row and row.spot.locationKind=="area" and row.spot.source=="questmap")
+            assert(not row.placed.spots[1] and not page.placeSpot)
+            local layers={marks={}}
+            C.BookMap.placeLayers(row,layers)
+            assert(not layers.marks[1] and layers.shapes[1].shape)
+            local aim
+            WC.Aim.Holds=function() return true end
+            WC.Aim.Hold=function() end
+            WC.Aim.Arrived=function() error("arrival for a hint") end
+            WC.Aim.Set=function(_,_,points) aim=points[1] end
+            C.BookGuide.start(row)
+            C.BookGuide.step()
+            assert(aim and aim.locationKind=="area" and not aim.radius)
+        end
+    """)
+
+
+def postings():
+    lua, _ = setup(17, chunks=[])
+    baseline = Path(__file__).resolve().parents[1] / "addon/Compendium_Baseline"
+    for file in ("Data_Init.lua", "Data_npc.lua"):
+        lua.execute((baseline / file).read_bytes())
+    lua.execute("""
+        local C,api,nav=HarvestChecklist,PROVIDED.compendium,PROVIDED.nav
+        local S,X=C.BookStore,C.BookIndex
+        C.Game.MapInfo=function(m) return {mapID=m,mapType=3,name="Zone "..m} end
+        C.Map=function() return {w=1000,h=1000,cols=250,rows=250} end
+        C.Read()
+        for i=1,100 do TICK(.05,true) if S.known() then break end end
+        assert(S.known() and X.claimsMarked)
+        local function check(map,known,seen)
+            local z=api.zone(map)
+            assert(not z.pending and z.known==known and z.seen==seen,map)
+        end
+        local function sight(map)
+            S.onRecord({kind="unit",npc=68,map=map,x=500,y=500,level=3},10,"c1")
+        end
+        sight(1453)
+        local e=S.entry("npc",68)
+        assert(C.Claims.BaselineNpc(68).points[1429] and not e.maps[1429])
+        assert(S.locations(e,1429)[1].placed.reference)
+        check(1453,1,1)
+        check(1429,0,0)
+        sight(1429)
+        check(1429,1,1)
+        local function replace(map)
+            local pack={schema=4,step=4,maps={},entries={}}
+            if map then
+                pack.maps[map]={}
+                pack.entries["99005:"..map]="1,1,1,spot,1,1\t100,200\t"
+            end
+            CompendiumPlaces={shipped=pack}
+            assert(not S.known() and api.zone(7).pending)
+            for i=1,100 do TICK(.05,true) if S.known() then break end end
+            assert(S.known())
+        end
+        replace(7)
+        check(7,1,0)
+        replace(8)
+        check(7,0,0)
+        check(8,1,0)
+        assert(not C.Fused.Lookup(99005,7) and C.Fused.Lookup(99005,8))
+        assert(not S.catalogue.npcs[99005].maps[7] and not X.byMap[7])
+        replace(nil)
+        check(8,0,0)
+        assert(not S.catalogue.npcs[99005] and not X.byMap[8])
+
+        C.Game.PlayerMap=function() end
+        local home=C.BookListModel.homeItems({})
+        for _,row in ipairs(home.items) do
+            if row.key=="home:nearby" then assert(row.right=="") end
+            assert(row.right~="none on this map")
+        end
+        local function flight(who,node,t)
+            S.onRecord({kind="flight",src="npc",id=900,node=node,rows={{node=5}}},t,who)
+        end
+        flight("c1",1,55)
+        flight("alt",2,60)
+        flight("c1",3,55)
+        flight("c1",4,54)
+        C.Checkpoint.Each=function() error("scanned a directory for flight charts") end
+        assert(#nav.flightCharts()==1 and nav.flightCharts()[1].node==3)
+        HarvestCharacterDB.id="alt"
+        assert(nav.flightCharts()[1].node==2)
+        HarvestCharacterDB.id="new"
+        assert(#nav.flightCharts()==0)
+    """)
+
+
 def main():
+    quest_evidence()
+    postings()
     lua, _ = setup(17, plant=True, packs=True)
     lua.execute("""
         local c, id = HarvestChecklist, 12336

@@ -20,15 +20,22 @@ local function packs()
 	return mine, validPack(src.shipped)
 end
 
--- Catalogue membership needs only entry keys. Decode geometry on demand.
-function F.Each(visit)
-	local mine, shipped = packs()
-	for _, pack in ipairs({mine or false, shipped or false}) do
+-- Keep both pack identities with the map index. Build from keys alone.
+F.Packs = packs
+function F.Index(mine,shipped,pace)
+	local byNpc = {}
+	for _,pack in ipairs({mine or false,shipped or false}) do
 		for key in pairs(pack and pack.entries or {}) do
-			local id, map = key:match("^(%d+):(%d+)$")
-			if id then visit(tonumber(id), tonumber(map)) end
+			local id,map = key:match("^(%d+):(%d+)$")
+			id,map = tonumber(id),tonumber(map)
+			if id and pack.maps[map] then
+				local maps = byNpc[id] or {}
+				byNpc[id],maps[map] = maps,true
+			end
+			pace()
 		end
 	end
+	return byNpc
 end
 
 function F.HasAny()
@@ -138,7 +145,7 @@ function F.Header(npc, ui)
 	local cache = headers[pack] or {}
 	headers[pack] = cache
 	local hit = cache[key]
-	if hit and hit.data==data and hit.map==map then return hit,data,hit.start end
+	if hit and hit.data==data and hit.map==map then return hit end
 	local meta, pins, start = data:match("^([^\t]+)\t([^\t]*)\t()")
 	if not start then return end
 	local lives, logs, harvest, kind, stationary, peak, extra = meta:match("^(%d+),(%d+),(%d+),(%a+),([01]),([^,]+)(.*)$")
@@ -155,19 +162,32 @@ function F.Header(npc, ui)
 		e.pins[#e.pins+1] = {x=tonumber(x),y=tonumber(y)}
 	end
 	cache[key], e.start, e.data = e,start,data
-	return e, data, start
+	return e
 end
 
-function F.Get(npc, ui, pace)
-	local e, data, start = F.Header(npc, ui)
-	if not e then return end
-	pace = pace or noop
-	e = copy(e)
-	e.rows = {}
-	local map = e.map
-	local y, winner, outline, fill = data:match("([^\t]*)\t([^\t]*)\t([^\t]*)\t(.*)", start)
+-- A header identifies the pack, map and bytes. Ground and heat can
+-- share the source outline while either still holds it.
+local outlines = setmetatable({}, {__mode="kv"})
+local function geometry(header,pace,rows)
+	local y,winner,outline,fill = header.data:match("([^\t]*)\t([^\t]*)\t([^\t]*)\t(.*)",header.start)
 	if not fill then return end
-	e.outline, e.shape = parse(outline,nil,pace), parse(fill,e.rows,pace)
+	local area = outlines[header]
+	if not area then
+		area = parse(outline,nil,pace)
+		outlines[header] = area
+	end
+	local heat
+	if rows or not area then heat = parse(fill,rows,pace) end
+	return area,heat,y,winner
+end
+function F.Get(npc, ui, pace)
+	local header = F.Header(npc,ui)
+	if not header then return end
+	pace = pace or noop
+	local e = copy(header)
+	e.rows = {}
+	local map,y,winner = e.map
+	e.outline,e.shape,y,winner = geometry(header,pace,e.rows)
 	if not (e.outline or e.shape) then return end
 	e.E, e.Y = F.Exposure(map,pace), counts(y,map,pace)
 	if map.open and e.journal then
@@ -627,13 +647,13 @@ local function locations(base,facts,ui,m,pace)
 end
 
 function F.Ground(npc,ui,facts,m,pace)
-	local header,data,start = F.Header(npc,ui)
+	local header = F.Header(npc,ui)
 	if not header then return end
 	pace = pace or noop
 	local base = copy(header)
-	local outline,fill = data:match("[^\t]*\t[^\t]*\t([^\t]*)\t(.*)",start)
-	if not outline then return end
-	base.outline = parse(outline,nil,pace) or parse(fill,{},pace)
+	local area,heat = geometry(header,pace)
+	base.outline = area or heat
+	if not base.outline then return end
 	return locations(base,facts,ui,m,pace).outline
 end
 

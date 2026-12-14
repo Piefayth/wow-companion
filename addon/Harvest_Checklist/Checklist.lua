@@ -365,7 +365,7 @@ function C.Journal(name)
 end
 C.LoadLog = C.LoadLog or {}
 function C.ReadProgress()
-	if state.ready then return state.total, state.total end
+	if state.ready then return state.total, state.total, C.LoadLog.read.kept end
 	return state.done + (state.at and state.at() or 0), state.total
 end
 function C.Read()
@@ -423,7 +423,7 @@ function C.Read()
 	local function pause() if spent() then coroutine.yield() end end
 	local function work()
 		mark("journal identity")
-		local source,base,head = K.Source(before,chunks,install,manifest,saved,pause)
+		local source,base,head = K.Source(before,chunks,install,manifest,saved,pause,state)
 		local cut = base and base.cut or 0
 		local scope,held = head and head.scope,head and head.held
 		if not base then
@@ -479,7 +479,7 @@ function C.Read()
 		log.scope,log.held = scope,held
 		if before>0 and (cut<before or base.generation~=source.generation) and source.roots[before] then
 			write = K.Freeze(tx,source,before,install,scope,held)
-			log.kept = {began=GetTime(),cut=before,blocks=0}
+			log.kept = {began=GetTime(),cut=before,blocks=0,done=0,total=tx.changes+1}
 		end
 		mark("publish")
 		log.published = WC.WorkStats.frames
@@ -514,8 +514,10 @@ function C.Read()
 			elseif not rejected and current==chunks and id==install and m==manifest and state.tx==tx
 				and source.generation==out.generation and source.roots[before]==out.root then
 				HarvestChecklistDB.checkpoint = out
-				log.kept.ended = GetTime()
+				log.kept.done,log.kept.ended = log.kept.total,GetTime()
 				if WC.StartupMark then WC.StartupMark("Journal kept",log.kept.blocks) end
+			else
+				log.kept.error = "Journal changed during checkpoint write"
 			end
 		end
 		return true

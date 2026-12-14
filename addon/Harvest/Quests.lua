@@ -28,7 +28,7 @@
 -- - "refuse": the game refused an accept or turn-in with a quest window open (M21): the quest
 --   and the error's name (UI_ERROR_MESSAGE's type through GetGameMessageInfo, ERR_QUEST_*).
 -- - "questmap": the quests the server marks on a map (C_QuestLog.GetQuestsOnMap: turn-ins and
---   objectives' areas, M23), each with its place and type, once per change of a map's list in a
+--   objectives' areas, M23). These are hints, even for turn-ins. Record each place and type once per change in a
 --   session, read out of a fight when the player's map changes (H.MapChanged) or the log does.
 -- Neither is read before the game has loaded the quests: no event says the completed set is
 -- loaded (none among the documented ones), and Blizzard reads completion only after

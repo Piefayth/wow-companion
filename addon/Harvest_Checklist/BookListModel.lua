@@ -89,13 +89,13 @@ local function onMap(ent, map, filter, isZone)
 	for _, e in ipairs(FX.byMap[map] or {}) do
 		if e.maps[map] and B.Holds(e, filter) then items[#items + 1] = member(e,map,px,py) end
 	end
-	local claimsPending = not FX.claimsMarked
-	local pending = not FX.localItemsReady() or (not isZone and claimsPending)
+	local claimsPending = not Store.mapsReady()
+	local pending = claimsPending
 	-- The zone holds its complete list, including the sections following these map rows.
 	if isZone then ent = nil end
 	for _, it in ipairs(items) do pending = pending or it.pending end
 	-- none: said, never a blank well (Nearby in a battleground was an empty page)
-	if #items == 0 and not pending and not (isZone and claimsPending) then
+	if #items == 0 and not pending then
 		return { { note = "None seen", key = "note" } }, false, false
 	end
 	if here then
@@ -116,7 +116,7 @@ local function onMap(ent, map, filter, isZone)
 			Store.nearby = {map=map,x=px,y=py,filter=filter,order=o}
 		end
 		return grouped(items, o, { { key = "here", name = "Here" }, { key = "near", name = ("Within %d yd"):format(NEAR) }, { key = "far", name = "Farther" },
-			{ key = "none", name = "Spot not known" } }), pending, isZone and claimsPending or false
+			{ key = "none", name = "Spot not known" } }), pending, claimsPending
 	end
 	-- another map: a part of it the game names at the thing's place, else the zone's own
 	local o = orderRows(ent, items, byName, function(it)
@@ -135,7 +135,7 @@ local function onMap(ent, map, filter, isZone)
 		end
 	end
 	groups[#groups + 1] = { key = "none", name = "Not placed" }
-	return grouped(items, o, groups), pending, isZone and claimsPending or false
+	return grouped(items, o, groups), pending, claimsPending
 end
 
 -- The Haul (the window design, 2.5): what play gave, this session or all time (Loot's tallies,
@@ -275,7 +275,7 @@ end
 -- record last, under "Not recorded". The counts are FX's, kept as records come (FX.zoneCounts); none
 -- shown until they have caught up after a reload (the page's status says what it waits on)
 local function zonesList(ent)
-	if not (Store.known() and FX.zonesCaught) then return {}, true end
+	if not (Store.mapsReady() and FX.zonesCaught) then return {}, true end
 	local pmap = player()
 	local counts = FX.zoneCounts()
 	local none = counts.none
@@ -447,7 +447,15 @@ function List.nearestAll(entries,totals)
 					placed, finding = placeOf(e, pmap)
 				end
 				local available = Store.forService(e,pmap,placed,key)
-				local d = B.Distance(available,px,py)
+				local d
+				if available and not available.reference then
+					for _,anchor in ipairs(Store.anchors(available,pmap,e,key)) do
+						if anchor.kind=="spot" and (not anchor.surfaces or next(anchor.surfaces)) then
+							d = anchor.yards
+							break
+						end
+					end
+				end
 				-- an answer here whose place is still being found: the nearest not known yet
 				if finding then r.finding = true end
 				local slot = a == "yes" and "best" or "near"
@@ -508,7 +516,7 @@ local function findRows(ent, out,result)
 	-- (nothing answered yet: the status in the band says what it waits on)
 	if result.query == nil or result.query == "" then return end
 	-- the whole index answered, or what of it is built so far (said in the band, and by the count)
-	local whole = Store.known() and FX.claimsMarked and FX.built
+	local whole = Store.mapsReady() and FX.built
 	local function page(step, words)
 		out[#out + 1] = WC.Row.Command { key = "page:" .. step, name = words,
 			action = { words = words, fn = function() FX.page(step) Store.wake() end } }
@@ -532,16 +540,15 @@ local function findRows(ent, out,result)
 	if (result.top.count or 0) > #result.top then page(1, "Next results") end
 end
 function List.sectionsOf(key, links, variant)
-	local block = Store.block({key=key})
 	local e, side, id = P.thingOf(key)
 	if e then return Entity.sections(e) end
-	if side == "spell" then return Spell.sections(id,block) end
+	if side == "spell" then return Spell.sections(id,Store.block({key=key})) end
 	if side == "npc" then
 		local rows = Spell.ofCreature(id)
 		if #rows > 0 then return { { part = "spells", label = "Spells", rows = rows } } end
 	end
-	if side == "item" then return Item.itemSections(id, links, variant,block) end
-	if side == "quest" then return Zone.questSections(id,block) end
+	if side == "item" then return Item.itemSections(id, links, variant,Store.block({key=key})) end
+	if side == "quest" then return Zone.questSections(id,Store.block({key=key})) end
 	if side == "instance" then return Zone.instanceSections(id) end
 	if side == "encounter" then return Zone.encounterSections(id) end
 	if side == "faction" then return Zone.factionSections(id) end
@@ -611,8 +618,8 @@ function List.homeItems(ent,answer)
 		findRows(result, out,answer or FX)
 		return result
 	end
-	local known = Store.known() and FX.claimsMarked
-	local by = List.nearestAll(FX.byMap[pmap] or {},FX.serviceCounts)
+	local known = pmap and Store.mapsReady()
+	local by = List.nearestAll(known and FX.byMap[pmap] or {},FX.serviceCounts)
 	local nHere, nearest, nd, finding = 0, nil, nil, false
 	local _, px, py = player()
 	local todo = 0
@@ -666,7 +673,7 @@ function List.homeItems(ent,answer)
 	for slotIdx, p in ipairs(FX.HomePicks()) do
 		local best, _, all, near, unchecked, pfinding = List.nearest(p, by)
 		-- its nearest known once the book is and its answers' places here are found
-		local settled = known and not pfinding
+		local settled = known and px and not pfinding
 		local sub = settled and (best or near) or nil
 		local tile = { key = "pick:" .. p.key, tile = true, slot = slotIdx, service = p.key, pick = p, name = p.short or p.name, icon = p.icon, dest = WC.Row.Place(P.list("pick", p.key, p.name)),
 			e = sub and sub.e, map = sub and sub.map, placed = sub and sub.placed,
@@ -683,7 +690,7 @@ function List.homeItems(ent,answer)
 	-- none of them on this map: said once, on the label, the tiles dim with no word each (ten
 	-- tiles reading "elsewhere" were a wall of one word: the player, 2026-12-05); "unchecked" is
 	-- another fact and stays on its tile
-	if known and here == 0 and not finding then
+	if known and px and here == 0 and not finding then
 		nearestHead.right = "none on this map"
 		for _, tile in ipairs(tiles) do
 			if tile.right == "elsewhere" then tile.right, tile.quiet = "", true end
@@ -785,7 +792,10 @@ local function model(ent)
 	if set == "nearby" or set == "zone" then
 		chips = KIND_CHIPS
 		local map = set == "nearby" and player() or place.arg
-		if map == "none" then
+		if not map then
+			return {items={{key="map",note="Current zone unavailable"}},chips=chips,chip=ent.filter or "all"}
+		elseif map == "none" then
+			claimsPending = not Store.mapsReady()
 			items = {}
 			for _,e in ipairs(FX.unmapped) do
 				if not next(e.maps) and not Fmt.context(e) and B.Holds(e,ent.filter or "all") then
@@ -848,7 +858,8 @@ local function model(ent)
 		return { items = items }
 	elseif set == "services" then
 		local by = List.nearestAll(FX.byMap[player()] or {},FX.serviceCounts)
-		local known = Store.known()
+		local map,x = player()
+		local known = map and x and Store.mapsReady()
 		local items = {}
 		for _, p in ipairs(FX.PICKS) do
 			local best, _, all, near, unchecked, pfinding = List.nearest(p, by)
@@ -953,6 +964,7 @@ local function model(ent)
 	end
 	local rows = 0
 	for _, it in ipairs(items) do
+		if it.heading and claimsPending then it.right = nil end
 		if not (it.heading or it.note) then rows = rows + 1 end
 	end
 	if rows > 0 then ent.shownRows = true end
@@ -961,7 +973,7 @@ local function model(ent)
 			or chips and "Nothing in this view. Choose another filter." or "Nothing recorded here yet." }
 	end
 	return { items = items, chips = chips, chip = ent.filter or "all", waiting = waiting,
-		claimsPending = claimsPending or nil, count = rows, right = right }
+		claimsPending = claimsPending or nil, count = not claimsPending and rows or nil, right = right }
 end
 
 function List.rowsOf(ent, e)

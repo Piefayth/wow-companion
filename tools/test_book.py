@@ -847,7 +847,13 @@ def main():
             return set(v.keys()) if isinstance(v, dict) else set(range(1, len(v or []) + 1))
         import harness_compendium
         world, _ = harness_compendium.setup(1, chunks=[], packs=True)
-        world.execute("HarvestChecklist.Game.MapInfo=function(m) return {mapID=m,mapType=3} end")
+        world.execute("""
+            HarvestChecklist.Game.MapInfo=function(m) return {mapID=m,mapType=3} end
+            -- Publish the empty cut before delivering live records.
+            HarvestChecklist.Read()
+            for i=1,10 do if HarvestChecklist.Ready() then break end TICK(.05,true) end
+            assert(HarvestChecklist.Ready())
+        """)
         checklist = world.globals().HarvestChecklist
         store, joined = checklist.BookStore, checklist.Book
         unseen = list(ids["npc"])

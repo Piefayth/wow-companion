@@ -308,7 +308,7 @@ function Item.reference(id, ways)
 	if not ways.drop and not next(ci.dropped or {}) and #b.npcDrops > 0 then ref.npcDrops = b.npcDrops end
 	if not (ways.open or ways.mine or ways.herb or ways.fish) and #b.objectDrops > 0 then ref.objectDrops = b.objectDrops end
 	if not ways.sell and #b.vendors > 0 then ref.vendors = b.vendors end
-	if not next(Store.rewardsFor(id)) and not next(ci.rewards or {}) and #b.questRewards > 0 then ref.questRewards = b.questRewards end
+	if not Store.hasReward(id) and not next(ci.rewards or {}) and #b.questRewards > 0 then ref.questRewards = b.questRewards end
 	if b.startQuest then
 		local q, obj = C.Claims.Quest(b.startQuest), C.Claims.QuestObjectives(b.startQuest)
 		if not (obj and obj.startItem or q and next(q.givers)) then ref.startQuest = b.startQuest end

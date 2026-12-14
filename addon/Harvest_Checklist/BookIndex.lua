@@ -133,20 +133,15 @@ local function fileUnder(name, id, e)
 	if not of then of = {} index[id] = of end
 	add(of, e)
 end
-local function fileItem(id, e, forceRev)
-	local of = FX.byItem[id]
-	if not of then of = {} FX.byItem[id] = of end
-	local added = not of[e]
-	if added then of[#of + 1], of[e] = e, true end
-	if added or forceRev then FX.itemRevision[id] = (FX.itemRevision[id] or 0) + 1 end
+local function fileItem(id, e)
+	local list = rawget(FX.byItem,id)
+	if list then add(list,e) end
+	FX.itemRevision[id] = (FX.itemRevision[id] or 0)+1
 end
-local function eachItem(e,visit,arg)
-	for _, w in ipairs(e.vendor and e.vendor.rows or {}) do if w.item then visit(w.item,e,arg) end end
-	for _, w in ipairs(e.trainer and e.trainer.rows or {}) do if w.item then visit(w.item,e,arg) end end
-	for id in pairs(e.gave or {}) do visit(id,e,arg) end
-end
-function FX.fileItems(e, forceRev)
-	eachItem(e,fileItem,forceRev)
+local function eachItem(e,visit)
+	for _, w in ipairs(e.vendor and e.vendor.rows or {}) do if w.item then visit(w.item,e) end end
+	for _, w in ipairs(e.trainer and e.trainer.rows or {}) do if w.item then visit(w.item,e) end end
+	for id in pairs(e.gave or {}) do visit(id,e) end
 end
 function FX.localItemsReady()
 	return C.Ready() == true and FX.localItems.done == true
@@ -156,7 +151,7 @@ function FX.file(e, fromRecord)
 	if not next(e.maps) then add(FX.unmapped,e) end
 	if e.npc and B.Holds(e,"trainer") then add(FX.trainers,e) end
 	for m in pairs(e.maps) do fileUnder("byMap",m,e) end
-	FX.fileItems(e, fromRecord)
+	if fromRecord then eachItem(e,fileItem) end
 	for _, quests in pairs({ e.offers, e.handins, e.claims and e.claims.offers, e.claims and e.claims.takes }) do
 		for id in pairs(quests) do fileUnder("byQuest",id,e) end
 	end
@@ -513,7 +508,7 @@ local function runPendingSync(pace)
 	end
 	if FX.pendingLocalItems then
 		FX.pendingLocalItems = nil
-		for id in pairs(FX.byItem or {}) do
+		for id in C.Checkpoint.Keys(FX.personal.byItem) do
 			indexItemInto(ix, id)
 			pace()
 		end
@@ -546,17 +541,19 @@ function FX.work(spent, pace)
 		if not FX.namesJob then
 			C.LoadLog.namesBuilds = (C.LoadLog.namesBuilds or 0) + 1
 			FX.namesJob = coroutine.wrap(function()
+				local ix = FX.ix
+				for _,kind in ipairs({"quest","npc","object"}) do
+					C.Claims.Names(kind,function(id,name)
+						C.Find.Set(ix,kind..":"..id,{name={name}})
+					end,pace)
+				end
 				local ids = C.Claims.ItemIds(pace)
 				for id in C.Claims.BaselineIds("item") do ids[id] = ids[id] or "reference"; pace() end
-				for id in pairs(FX.byItem) do ids[id] = true; pace() end
-				local ix = C.Find.Catalogue(ids, C.Recipes, C.Sources.ItemNames(), pace, FX.recipeWitness, FX.ix)
-				for _, kind in ipairs({"quest", "npc", "object"}) do
-					for id in C.Claims.BaselineIds(kind) do
-						local name = referenceName(kind, id)
-						if name then C.Find.Set(ix, kind .. ":" .. id, { name={name} }) end
-						pace()
-					end
+				for id in C.Checkpoint.Keys(FX.personal.byItem) do
+					if type(id)=="number" then ids[id] = true end
+					pace()
 				end
+				C.Find.Catalogue(ids, C.Recipes, C.Sources.ItemNames(), pace, FX.recipeWitness, ix)
 				for _, e in ipairs(FX.filed) do
 					local key = keyOf(e)
 					if not FX.dirty[key] and FX.searchable(e) then FX.indexSet(ix, key, FX.fields(e)) end

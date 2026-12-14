@@ -10,15 +10,24 @@ K.BUDGET = 4 * 1024 * 1024
 
 -- Legacy journals have no proof of identity. Publish nothing from them
 -- until the numbered bytes through the candidate cut have been verified.
-function K.Source(before, chunks, install, manifest, saved, pause)
+function K.Source(before, chunks, install, manifest, saved, pause, progress)
 	local m = manifest or {roots={},bytes=0,cut=0}
 	local verified = m.cut >= before
-	if m.cut < before then
+	if not verified then
+		progress.total,progress.done,progress.hashing = before,m.cut,true
 		for n=m.cut+1,before do
 			local s = chunks[n]
-			if s then Src.CommitChunk(m,n,#s,Src.Digest(s,nil,pause)) end
+			if s then
+				local function hashed(bytes)
+					progress.done = n-1+bytes/#s
+					pause()
+				end
+				Src.CommitChunk(m,n,#s,Src.Digest(s,nil,hashed))
+			end
+			progress.done = n
 			pause()
 		end
+		progress.hashing = nil
 	end
 	if type(saved)=="table" and saved.format==K.FORMAT and saved.build==R.Build()
 		and saved.install==install and (not verified or saved.generation==m.generation)
@@ -26,7 +35,8 @@ function K.Source(before, chunks, install, manifest, saved, pause)
 		and saved.root and m.roots[saved.cut]==saved.root and type(saved.blocks)=="table" then
 		local ok, head = pcall(K.Decode,"head",saved.cut,saved.head)
 		if ok and type(head)=="table" and head.root==saved.root and head.install==install and type(head.bytes)=="number"
-			and head.generation==saved.generation and type(head.fields)=="table" and type(head.scalars)=="table" then
+			and head.generation==saved.generation and type(head.fields)=="table" and type(head.scalars)=="table"
+			and type(head.fields.book)=="table" and type(head.fields.book.flights)=="number" then
 			for scope,fields in pairs(head.fields) do
 				for field,count in pairs(fields) do
 					local rows = saved.blocks[scope.."."..field]
@@ -46,15 +56,15 @@ function K.Source(before, chunks, install, manifest, saved, pause)
 end
 
 -- Bind payloads to their address as well as the sequence and line number.
-function K.Encode(name,key,value,seq,line)
+function K.Encode(name,key,value,seq,line,pause)
 	local data,bytes = R.Pack(value)
 	assert(data,"a block would not pack")
 	local body = seq..":"..line..":"..data
-	return Src.Digest(body,Src.Digest(name..":"..key..":"))..":"..body,bytes
+	return Src.Digest(body,Src.Digest(name..":"..key..":"),pause)..":"..body,bytes
 end
-function K.Decode(name,key,blob)
+function K.Decode(name,key,blob,pause)
 	local digest,body = blob:match("^(%d+):(.+)$")
-	assert(tonumber(digest)==Src.Digest(body,Src.Digest(name..":"..key..":")),"damaged "..name.." block")
+	assert(tonumber(digest)==Src.Digest(body,Src.Digest(name..":"..key..":"),pause),"damaged "..name.." block")
 	local seq,line,data = body:match("^(%d+):(%d+):(.+)$")
 	local value,bytes = R.Unpack(data)
 	assert(value~=nil,"missing "..name.." block")
@@ -102,20 +112,26 @@ local function retain(d,key,value,bytes)
 	trim(c)
 end
 
--- Lua 5.1 pairs bypasses __index. Iterate the directory and the new keys
--- exactly once without materializing the other values in the field.
-function K.Each(t)
+-- A traversal owns an immutable directory and a fixed prefix of the
+-- append-only additions, even across publication and live inserts.
+function K.Keys(t)
 	local d = getmetatable(t)
-	if not (d and d.blocks) then return pairs(t) end
-	local blocks,added,k,extra = d.blocks,d.added
+	local blocks,added = d and d.blocks or t,d and d.added
+	local limit,i,k = added and #added or 0,0
 	return function()
-		if not extra then
+		if i==0 then
 			k = next(blocks,k)
-			if k then return k,t[k] end
-			extra = true
+			if k~=nil then return k end
 		end
-		repeat k=next(added,k) until not k or not blocks[k]
-		if k then return k,t[k] end
+		i = i+1
+		if i<=limit then return added[i] end
+	end
+end
+function K.Each(t)
+	local keys = K.Keys(t)
+	return function()
+		local k = keys()
+		if k~=nil then return k,t[k] end
 	end
 end
 function K.Pin(t,key,delta)
@@ -136,9 +152,13 @@ end
 local function access(d,key,v)
 	local tx = d.tx
 	if tx.line then
-		local change = d.dirty[key] or {}
+		local change = d.dirty[key]
+		if not change then
+			change = {}
+			tx.changes = tx.changes+1
+			d.dirty[key] = change
+		end
 		change.seq,change.line = tx.seq,tx.line
-		d.dirty[key] = change
 	elseif tx.live then
 		d.live[key] = true
 		local change = d.dirty[key]
@@ -172,7 +192,7 @@ local function directory(tx,name,blocks,count)
 		if v~=nil then return access(d,key,v) end
 	end
 	function d.__newindex(_,key,v)
-		if not d.blocks[key] then d.added[key]=true end
+		if not d.blocks[key] and d.values[key]==nil then d.added[#d.added+1]=key end
 		access(d,key,v)
 		d.values[key] = v
 	end
@@ -180,7 +200,7 @@ local function directory(tx,name,blocks,count)
 end
 
 function K.Open(roots,saved,head,reject)
-	local tx = {dirs={},bytes=0,roots=roots,reject=reject,cut=saved and saved.cut or 0,
+	local tx = {dirs={},changes=0,bytes=0,roots=roots,reject=reject,cut=saved and saved.cut or 0,
 		sizes=setmetatable({},{__mode="k"})}
 	local blocks = saved and saved.blocks or {}
 	for scope,root in pairs(roots) do
@@ -215,6 +235,7 @@ function K.Freeze(tx,source,cut,install,scope,held)
 		local out = {format=K.FORMAT,build=R.Build(),install=install,generation=head.generation,
 			cut=cut,root=head.root,blocks={}}
 		tx.cut = cut
+		stats.done = 0
 		for name,d in pairs(dirs) do
 			local old,new = d.blocks,d.blocks
 			local count = d.count
@@ -225,7 +246,7 @@ function K.Freeze(tx,source,cut,install,scope,held)
 					return d.values[key]
 				end
 				local prior,bytes
-				if old[key] then prior,bytes=K.Decode(name,key,old[key]) end
+				if old[key] then prior,bytes=K.Decode(name,key,old[key],pause) end
 				if not equal(value(),prior) then
 					if new==old then
 						new = {}
@@ -235,26 +256,31 @@ function K.Freeze(tx,source,cut,install,scope,held)
 							if n%256==0 then pause() end
 						end
 					end
-					new[key],bytes = K.Encode(name,key,value(),change.seq,change.line)
+					new[key],bytes = K.Encode(name,key,value(),change.seq,change.line,pause)
 					if not old[key] then count=count+1 end
 					stats.blocks = stats.blocks+1
 				end
-				d.blocks = new
+				change.bytes = bytes
+				stats.done = stats.done+1
+			end
+			local added,dirty = {},d.dirty
+			for key in pairs(d.live) do if not new[key] then added[#added+1]=key end end
+			d.blocks,d.added,d.dirty = new,added,{}
+			for key,change in pairs(dirty) do
 				if not d.live[key] then
 					if d.cache[key] then unlink(tx,d.cache[key]) end
-					if type(value())=="table" then d.weak[key],tx.sizes[value()] = value(),bytes end
-					retain(d,key,value(),bytes)
+					local v = d.values[key]
+					if type(v)=="table" then d.weak[key],tx.sizes[v] = v,change.bytes end
+					retain(d,key,v,change.bytes)
 					d.values[key] = nil
 				end
-				d.dirty[key] = nil
+				pause()
 			end
-			d.added = {}
-			for key in pairs(d.live) do if not new[key] then d.added[key]=true end end
 			out.blocks[name] = new
 			local part,field = name:match("^([^.]+)%.(.+)$")
 			head.fields[part][field] = count
 		end
-		out.head = K.Encode("head",cut,head,cut,0)
+		out.head = K.Encode("head",cut,head,cut,0,pause)
 		return out
 	end
 end

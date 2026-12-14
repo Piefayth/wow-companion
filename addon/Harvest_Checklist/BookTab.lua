@@ -310,6 +310,21 @@ WC.KeptEvents("HarvestChecklist/Price", "PLAYER_REGEN_ENABLED", function()
 	if UI.page and UI.page:IsVisible() and UI.deferredQuote == nav:Top().place then UI.priceVisit(UI.deferredQuote, true) end
 end)
 
+-- A checkpoint can outlive the foreground work. Show its progress
+-- without holding the page open or delaying interaction.
+local function progress(words,d,t,said)
+	local bar = UI.header.progress
+	if words then
+		bar:Set(d,t,("%s  %s"):format(words,said))
+	else
+		local _,_,write = C.ReadProgress()
+		if write and not write.ended and not write.error then
+			words = ("Saving journal checkpoint  %d%%"):format(math.floor(100*write.done/write.total))
+			bar:Set(write.done,write.total,words)
+		end
+	end
+	bar:SetShown(words~=nil)
+end
 UI.draws = UI.draws or 0
 local function draw()
 	if not (UI.page and UI.page:IsVisible()) then return end
@@ -337,8 +352,7 @@ local function draw()
 	UI.model = model
 	local words, d, t, said = L.W.state()
 	UI.waiting = words ~= nil
-	if words then UI.header.progress:Set(d, t, ("%s  %s"):format(words, said)) end
-	UI.header.progress:SetShown(UI.waiting)
+	progress(words,d,t,said)
 	UI.arriving = UI.waiting or model.waiting or false
 	L.W.log(UI.waiting)
 	if WC.StartupMark and not UI.arriving then WC.StartupMark("Shown page settled", ent.place.id) end
@@ -1112,8 +1126,8 @@ function UI.bindPage(p)
 		local place = nav:Top().place
 		if UI.waiting and not UI.listDirty and not next(touched) then
 			local words, d, t, said = L.W.state()
-			if words then UI.header.progress:Set(d, t, ("%s  %s"):format(words, said)) return end
-		end
+			if words then progress(words,d,t,said) return end
+		elseif not UI.waiting then progress() end
 		Preview.updateMapGuide()
 
 		local map, x, y = player()

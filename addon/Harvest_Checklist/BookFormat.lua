@@ -123,7 +123,7 @@ end
 -- whether map is a continent, the world or the cosmos (no zone a thing is seen in: onZone)
 function Fmt.isWide(map) return Fmt.wide(map) == true end
 function Fmt.lastMap(e)
-	local row = C.BookStore.locations(e)[1]
+	local row = C.BookStore.bestLocation(e)
 	return row and row.map
 end
 
@@ -474,7 +474,7 @@ function Fmt.context(e)
 	if place then return place .. " · " .. C.Claims.REFERENCE end
 end
 function Fmt.lastSeen(e)
-	local row = C.BookStore.locations(e)[1]
+	local row = C.BookStore.bestLocation(e)
 	if row then
 		return row.map, Fmt.join(" · ",Fmt.zoneName(row.map),row.placed and row.placed.reference and C.Claims.REFERENCE)
 	end

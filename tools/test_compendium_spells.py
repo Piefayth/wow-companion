@@ -1,14 +1,12 @@
 """Exercise Compendium spell pages, the session observer and the native item action offline."""
 from pathlib import Path
 
-from harness_compendium import ADDON, CORE, setup
+from harness_compendium import ADDON, setup
 
 
 def main():
     lua, _ = setup(17, plant=True, claims=True)
     addon = Path(ADDON)
-    lua.execute((Path(CORE) / "Pages.lua").read_bytes())
-    lua.execute((addon / "Provide.lua").read_bytes())
     lua.execute("""
         C = HarvestChecklist
         UI, P, FX, H = C.BookUI, C.BookPlaces, C.BookIndex, C.SpellRecent

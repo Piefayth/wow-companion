@@ -42,7 +42,7 @@ function M.Digest(text, sum, pause)
 		for i = first, math.min(first + 4095, #text) do
 			sum = (sum * 65599 + byte(text,i)) % 4294967291
 		end
-		if pause then pause() end
+		if pause then pause(math.min(first + 4095, #text)) end
 	end
 	return sum
 end

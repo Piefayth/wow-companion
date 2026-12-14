@@ -56,7 +56,7 @@ function destinations()
         for id,e in pairs(set) do
             local rows
             untilDone(function()
-                rows=S.locations(e,77)
+                rows=S.locations(e)
                 for _,r in ipairs(rows) do
                     if r.pending then return false end
                     if r.placed and not S.tiersFor(e,r.map,r.placed,"map") then return false end
@@ -158,11 +158,80 @@ def literal(v):
     return json.dumps(v, ensure_ascii=False)
 
 
+def traversal():
+    lua = world(SEED, ["x" * 16384], start=False)
+    lua.execute("""
+        local progress,hashes={},0
+        K.Source(1,HarvestDB.chunks,"A",nil,nil,function()
+            assert(progress.total==1 and progress.done>0 and progress.done<=1)
+            if progress.done<1 then hashes=hashes+1 end
+        end,progress)
+        assert(hashes==3)
+        local function step(tx)
+            return coroutine.wrap(K.Freeze(tx,{roots={1},bytes=1,generation=1},1,"A"))
+        end
+        local root={vals={}}
+        local tx=K.Open({book=root})
+        tx.seq,tx.line=1,1
+        for i=1,100 do root.vals[i]=i end
+        tx.line=nil
+        local saved=step(tx)(function() end,{blocks=0})
+        local head=K.Decode("head",1,saved.head)
+        local unpacked,unpack=0,C.Game.Unpack
+        C.Game.Unpack=function(...) unpacked=unpacked+1 return unpack(...) end
+        local function exercise(base)
+            local r={vals={}}
+            local t=K.Open({book=r},base,base and head)
+            local n=0
+            for k,v in K.Keys(r.vals) do assert(v==nil) n=n+1 end
+            assert(n==(base and 100 or 0) and unpacked==0)
+            t.seq,t.line=1,1
+            for i=1,5 do r.vals[10000+7*i]=i end
+            t.line=nil
+            local run,readers=step(t),{}
+            local function pause() coroutine.yield() end
+            local out=run(pause,{blocks=0})
+            while not out do
+                local it=K.Each(r.vals)
+                local k,v=it()
+                readers[#readers+1]={it=it,seen={[k]=v}}
+                if #readers==2 then
+                    t.live=true
+                    for i=1,32 do r.vals[20000+i]=i end
+                    t.live=nil
+                end
+                out=run()
+            end
+            assert(not out.blocks["book.vals"][20001] and r.vals[20001]==1)
+            for start,reader in ipairs(readers) do
+                local seen=reader.seen
+                for k,v in reader.it do assert(not seen[k]) seen[k]=v end
+                for i=1,5 do assert(seen[10000+7*i]==i) end
+                if base then for i=1,100 do assert(seen[i]==i) end end
+                for i=1,32 do assert(seen[20000+i]==(start>2 and i or nil)) end
+            end
+        end
+        exercise(saved)
+        unpacked=0
+        exercise()
+        local ticks=0
+        local function pause() ticks=ticks+1 end
+        local parts={}
+        for i=1,5000 do parts[i]=tostring(i) end
+        local data=table.concat(parts,",")
+        local blob=K.Encode("v",1,data,1,1,pause)
+        local encoded=ticks
+        assert(encoded>1 and K.Decode("v",1,blob,pause)==data and ticks==2*encoded)
+    """)
+
+
 def warm(chunks):
     cold = world(SEED, chunks, start=False)
     cold.execute(TRUST + DETAIL + """
         C.Read()
         finish()
+        local _,_,write=C.ReadProgress()
+        assert(write.ended and write.done==write.total and write.total>write.blocks)
         assert(detail(7,7).moved)
         detail(2,7)
         S.places["123:7"]=false
@@ -296,6 +365,8 @@ def suffix(chunks,saved,m):
 
 def failures(chunks,saved,manifest):
     for broken in ("db.format=14", "db.format=15", "db.head='broken'", "db.blocks['places.rev']=nil",
+                   "local h=K.Decode('head',db.cut,db.head) h.fields.book.flights=nil "
+                   "db.head=K.Encode('head',db.cut,h,db.cut,0)",
                    "db.root=db.root+1", "db.cut=db.cut+1", "db.install='other'", "db.build='old'",
                    "HarvestDB.manifest.generation='replacement'"):
         lua = world(SEED,chunks,saved,manifest,start=False)
@@ -362,7 +433,7 @@ def pressure(chunks,saved,manifest):
         untilDone(function() return S.owners.focus.hold["npc:8"] end)
         local value=S.book.npcs[8]
         local d=getmetatable(S.book.npcs)
-        for id in K.Each(S.book.npcs) do assert(S.book.npcs[id]) end
+        for id in K.Keys(S.book.npcs) do assert(S.book.npcs[id]) end
         assert(d.cache[8] and d.pins[8] and d.cache[8].value==value)
         assert(tx.bytes<=K.BUDGET+d.cache[8].bytes)
         S.focus(nil)
@@ -520,6 +591,7 @@ def heat():
 
 
 def main():
+    traversal()
     writer()
     chunks=inputs(SEED,True)
     saved,m=warm(chunks)

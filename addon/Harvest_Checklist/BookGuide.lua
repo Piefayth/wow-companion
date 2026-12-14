@@ -69,14 +69,14 @@ local function apart(p, px, py)
 	if p.kind == "area" then return G.ShapeNear(p.shape, px, py) end
 	return math.max(0, math.sqrt((px - p.x) ^ 2 + (py - p.y) ^ 2) - p.r), p.x, p.y
 end
-local function aim(g, x, y, label, radius)
+local function aim(g, x, y, label)
 	local m = C.Map(g.map)
 	local target = g.places[g.target]
 	local kind = target and target.kind
-	if g.placed and g.placed.reference then kind = "reference"; label = label .. " · " .. C.Claims.REFERENCE end
+	if kind == "reference" then label = label .. " · " .. C.Claims.REFERENCE end
 	g.surfaces,g.visits = target and target.surfaces,target and target.visits
 	WC.Aim.Set("compendium", g.key, { { map = g.map, locationKind=kind, surfaces = g.surfaces, visits = g.visits, npc = g.npc,
-		service = g.service, radius = radius, x = x / m.w * 100, y = y / m.h * 100, label = label } }, g.name)
+		service = g.service, x = x / m.w * 100, y = y / m.h * 100, label = label } }, g.name)
 end
 local function point(g, i, px, py)
 	local p = g.places[i]
@@ -89,7 +89,7 @@ local function point(g, i, px, py)
 	end
 	local label = p.kind == "area" and ("%s: the edge of where it may stand"):format(g.name)
 		or p.unknown and ("%s: never looked"):format(g.name) or g.name
-	aim(g, x, y, label, p.kind == "spot" and p.r or nil)
+	aim(g, x, y, label)
 end
 -- The Crown of area place p for the player at px, py (T.Crown, from the middle of the player's square):
 -- { ways, best, under, unlooked, centre }, nil with no heat kept for it. Over the area's ground one can
@@ -192,7 +192,7 @@ function GD.step(inView)
 		return
 	end
 	if g.e then
-		local placed,pending = placeOf(g.e,g.map)
+		local placed,pending = placeOf(g.e,g.map,"guide")
 		if pending then g.target=nil; Store.wake(); return WC.Aim.Hold("compendium",g.key) end
 		if not placed then return GD.stop() end
 		if g.rev ~= T.EvidenceRev(C.Facts(),g.npc,g.map) or g.claims ~= g.e.claims or g.points ~= g.e.positionRev then
@@ -319,7 +319,7 @@ function GD.start(sub)
 		if WC.Say then WC.Say(("%s: only during %s, not on now"):format(sub.name or nameOf(sub.e), when)) end
 		return
 	end
-	local placed = sub.placed or sub.e and placeOf(sub.e, sub.map)
+	local placed = sub.placed or sub.e and placeOf(sub.e, sub.map,"guide")
 	local places
 	if sub.cell then
 		places = { { kind = "ground", x = sub.x, y = sub.y, r = 0, cell = sub.cell } }
