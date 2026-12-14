@@ -192,7 +192,6 @@ function WC.Jobs.Invalidate(slot)
 			if job.slot == slot and job.id == job.lead and job.state == "running" then model:Drop(job) end
 		end
 	end
-	caption(slot, nil)
 end
 
 local hearXs = {}
@@ -205,7 +204,6 @@ local function refresh(transcript, view, turn)
 	if live and (live.slot ~= view or not entry or live.lead and entry.lead and live.lead ~= entry.lead) then
 		local word = live.slot == view and model:EndOf(live.ids)
 		local final = turn and turn.slot == view and turn.text
-		caption(live.slot, nil)
 		transcript:EndLive(live, final or WORDS[word], final or not word or word == "answered" or word == "too late")
 		live = nil
 	end

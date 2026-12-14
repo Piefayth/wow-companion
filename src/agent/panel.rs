@@ -180,7 +180,7 @@ pub(crate) static DEFINITIONS: LazyLock<Value> = LazyLock::new(|| {
         ]},
         "weights":object(json!({"source":{"type":"string","enum":["addon","profile","reasoning"]},"addon":s,"stats":{"type":"array","minItems":1,"items":reference("weight")}}),&["source","stats"]),
         "weight":object(json!({"stat":s,"weight":n}),&["stat","weight"]),
-        "data":{"type":"string","description":"JSON object; keys ^[a-z][a-z0-9_]*$, no nulls, max depth 16"}
+        "data":{"type":"string","description":"JSON object (no nulls, <=16)"}
     })
 });
 

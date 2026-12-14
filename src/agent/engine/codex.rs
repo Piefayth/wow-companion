@@ -620,7 +620,7 @@ mod tests {
             assert!(sec["required"].as_array().unwrap().contains(&json!("weight")));
         }
         let strict_bytes = serde_json::to_vec(&schema).unwrap().len();
-        assert!(strict_bytes <= 25_692, "codex strict schema bytes: {strict_bytes}");
+        assert!(strict_bytes <= 25_662, "codex strict schema bytes: {strict_bytes}");
 
         // Every object node in OpenAI's strict schema must close additionalProperties and require every property.
         fn assert_openai_strict(node: &Value, path: &str) {
