@@ -456,13 +456,8 @@ function UI.handBack()
 end
 function UI.pop()
 	if nav:ReturnTo() then return UI.handBack() end
-	if nav:Depth() <= 1 then return end
-	Editor.done(true)
-	local ent = nav:Pop()
-	ent.reorder = true
-	UI.restoreScroll = ent.scroll
-	UI.slide(-1)
-	draw()
+	local depth = nav:Depth()
+	if depth > 1 then UI.popTo(depth - 1) end
 end
 function UI.popTo(i)
 	if i >= nav:Depth() then return end
