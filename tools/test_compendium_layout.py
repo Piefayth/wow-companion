@@ -34,34 +34,6 @@ assert(not u.motion:IsActive() and u.shift.ox==0 and u.shift:GetAlpha()==1)
 u.slide(-1);u.body:Hide()
 assert(not u.motion:IsActive() and u.shift.ox==0 and u.shift:GetAlpha()==1)
 u.body:Show()
--- Home links by identity only. Changing the target must replace the preview
--- even though the selected shortcut keeps its position and key.
-local function target(id)
-    UNITGUIDS = {target="Creature-0-1-1-1-"..id.."-0000000001"}
-    u:Draw()
-    rows.layAll()
-    for i, j in ipairs(u.stops) do
-        if u.items[j].key == "home:target" then
-            if MOUSE then rows.hover(i) else rows.choose(i) end
-            return u.previewSubject
-        end
-    end
-    error("missing target shortcut")
-end
-for _, mouse in ipairs({false, true}) do
-    MOUSE = mouse
-    local s = assert(target(4), "no Home target map")
-    assert(s.e.npc == 4 and s.map == MAP and s.placed and u.mini:IsShown())
-    assert(u.previewWhere and u.wordsMoved(MAP, 0, 0))
-    local known = c.BookStore.known
-    c.BookStore.known = function() return false end
-    assert(not target(999999) and not u.mini:IsShown() and u.facts[1]:GetText()=="Finding location")
-    c.BookStore.known = known
-    assert(not target(999999) and not u.mini:IsShown() and u.facts[1]:GetText()=="Location unknown")
-end
-UNITGUIDS = nil
-rows.hover(nil)
-u:Draw()
 -- A remote spell caster and its map must retain the creature and its evidence.
 local store, originalMap = c.BookStore, c.Map
 local flayer = {}

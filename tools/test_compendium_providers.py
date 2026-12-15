@@ -120,7 +120,7 @@ def postings():
         C.Game.PlayerMap=function() end
         local home=C.BookListModel.homeItems({})
         for _,row in ipairs(home.items) do
-            if row.key=="home:nearby" then assert(row.right=="") end
+            if row.key=="home:here" then assert(row.right=="") end
             assert(row.right~="none on this map")
         end
         local function flight(who,node,t)

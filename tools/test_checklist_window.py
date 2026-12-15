@@ -1337,7 +1337,7 @@ do
 			frames(1)
 			if FX.query ~= "" then problem("%s: circle left the words %q", where, FX.query) end
 			local doors
-			for _, it in ipairs(UI.items) do if it.key == "home:nearby" then doors = true end end
+			for _, it in ipairs(UI.items) do if it.key == "home:here" then doors = true end end
 			if not doors then problem("%s: circle did not bring Home's own rows back", where) end
 		end
 		FX.search("")

@@ -628,10 +628,8 @@ local function thingList(ent)
 	return out, false
 end
 
-local function homeFacts(ready, count, distance, todo)
+local function homeFacts(ready, todo)
 	return {
-		{ "Things", ready and S.Count(count) or Fmt.PENDING, role = "secondary", dim = not ready or nil },
-		{ "Nearest", ready and (distance and yards(distance) or "--") or Fmt.PENDING, role = "secondary", sample = S.YARD_SAMPLE, dim = not ready or nil },
 		{ "To do", ready and S.Count(todo) or Fmt.PENDING, role = "secondary", dim = not ready or nil },
 	}
 end
@@ -652,18 +650,14 @@ function List.homeItems(ent, loading, prevItems)
 	end
 	local known = not loading and pmap and Store.mapsReady()
 	local by = known and List.nearestAll() or List.nearestAll({})
-	local nHere, nearest, nd, finding = 0, nil, nil, false
+	local finding, todo = false, 0
 	local _, px, py = player()
-	local todo = 0
 	if known then
 		for _, e in ipairs(pmap and FX.byMap[pmap] or {}) do
-			if e.maps[pmap] and B.Holds(e, "all") then
-				nHere = nHere + 1
+			if e.maps[pmap] and B.Holds(e, "all") and B.QuestsAt(e) then
 				local row = Store.localRow(e,pmap,px,py)
 				finding = finding or (row.pending and not row.placed) or false
-				local d = row.dist
-				if d and (not nd or d < nd) then nearest, nd = e, d end
-				if B.QuestsAt(e) then todo = todo + #todosOf(e,row.placed) end
+				todo = todo + #todosOf(e,row.placed)
 			end
 		end
 	end
@@ -683,20 +677,13 @@ function List.homeItems(ent, loading, prevItems)
 		return ("%dh %02dm"):format(math.floor(m / 60), m % 60)
 	end
 	local placedHere = known and not finding
-	out[#out + 1] = { heading = pmap and zoneName(pmap) or "Here", key = "head:here" }
-	out[#out + 1] = { key = "home:nearby", name = "Nearby", dest = WC.Row.Place(P.list("nearby", nil, "Nearby")), icon = [[Interface\Icons\INV_Misc_Map_01]],
-		rightSample = S.COUNT_SAMPLE .. "   " .. S.YARD_SAMPLE,
-		right = not pmap and "" or not known and Fmt.PENDING or (placedHere and nearest) and ("%d   %s"):format(nHere, yards(nd)) or tostring(nHere) }
+	local hereName = pmap and zoneName(pmap) or "Here"
+	local herePlace = pmap and P.list("zone", pmap, hereName) or P.list("nearby", nil, "Here")
+	out[#out + 1] = { key = "home:here", name = hereName, dest = WC.Row.Place(herePlace), icon = [[Interface\Icons\INV_Misc_Map_01]], right = "" }
 	out[#out + 1] = { key = "home:session", name = "Session", dest = WC.Row.Place(P.list("session", nil, "Session")), icon = [[Interface\Icons\INV_Misc_PocketWatch_01]],
 		right = join("   ", sessionAge(), sessionWorth) }
 	out[#out + 1] = { key = "home:browse", name = "Browse", dest = WC.Row.Place(P.list("browse", nil, "Browse")), icon = [[Interface\Icons\INV_Misc_Book_09]], right = "" }
 	out[#out + 1] = WC.Row.Door { key = "home:recent", name = "Recent", dest = WC.Row.Place(P.list("recent", nil, "Recent")), icon = [[Interface\Icons\INV_Misc_Note_01]] }
-	local function door(key, name, place, filter, right)
-		place.filter = filter
-		out[#out+1] = WC.Row.Door { key = "home:" .. key, name = name, dest = WC.Row.Place(place), right = right }
-	end
-	local npc = not WC.InCombat() and R.UnitNpc("target")
-	if npc then door("target", C.NpcName(npc), P.thing("npc:" .. npc), nil, "Target") end
 	local nearestHead = { heading = "Nearest", key = "head:nearest" }
 	out[#out + 1] = nearestHead
 	local here, tileFinding = 0, false
@@ -717,7 +704,7 @@ function List.homeItems(ent, loading, prevItems)
 		out[#out + 1] = tile
 	end
 	if known and px and here==0 and not finding and not tileFinding then nearestHead.right = "none on this map" end
-	local facts = homeFacts(placedHere, nHere, nd, todo)
+	local facts = homeFacts(placedHere, todo)
 	if ent then ent.homeFacts = facts end
 	return { items = out, homeFacts = facts, waiting = (loading or not placedHere or tileFinding) and true or nil }
 end

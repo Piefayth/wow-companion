@@ -119,11 +119,9 @@ def main():
         local home = {place=C.BookPlaces.home()}
         local function summary(ready)
             local model = list.homeItems(home)
-            assert(#model.items > 0 and #model.homeFacts == 3)
-            for i, label in ipairs({"Things", "Nearest", "To do"}) do
-                local row = model.homeFacts[i]
-                assert(row[1] == label and (row[2] ~= "…") == ready, label)
-            end
+            assert(#model.items > 0 and #model.homeFacts == 1)
+            local row = model.homeFacts[1]
+            assert(row[1] == "To do" and (row[2] ~= "…") == ready, "To do")
             assert(not C.BookIndex.homeKnown and not C.BookIndex.homeFacts)
         end
         summary(false)
@@ -142,7 +140,8 @@ def main():
         assert(not home.order and not home.query)
         C.BookIndex.search("")
         local e = assert(store.book.npcs[4])
-        local p = assert((store.placeOf(e, MAP)))
+        local p = store.placeOf(e, MAP)
+        if not p then store.solve(); p = assert((store.placeOf(e, MAP))) end
         local function facts(fused)
             local rows, where = C.BookEntityModel.thingFactRows({e=e, map=MAP, placed=p}, p, {heat=true, fused=fused})
             local heat

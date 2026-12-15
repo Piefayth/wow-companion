@@ -118,15 +118,15 @@ if MOUSE then
 else
     p.pad.circle()
 end
-tick(); assert(fx.want=="" and row("home:nearby"))
+tick(); assert(fx.want=="" and row("home:here"))
 edit(); input("claimed cloth")
 if MOUSE then
     assert(u.clearFind:IsVisible()); u.clearFind:GetScript("OnClick")(u.clearFind,"LeftButton")
-    assert(GetCurrentKeyBoardFocus()==box and box:GetText()=="" and row("home:nearby")); input("claimed cloth")
+    assert(GetCurrentKeyBoardFocus()==box and box:GetText()=="" and row("home:here")); input("claimed cloth")
 end
 box:GetScript("OnEscapePressed")(box); released()
 for i=1,50 do tick() end
-home(); assert(fx.want=="" and fx.query=="" and not fx.job and row("home:nearby") and not row("item:159"))
+home(); assert(fx.want=="" and fx.query=="" and not fx.job and row("home:here") and not row("item:159"))
 -- A stale, still-painted action may not start editing after combat begins.
 local r=row("home:find")
 InCombatLockdown=function() return true end

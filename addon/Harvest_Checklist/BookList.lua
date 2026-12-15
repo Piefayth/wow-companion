@@ -976,7 +976,11 @@ local function layOn(enough,L,pace)
 				if L.tileCol > 0 then L.y = L.y + TILE.h + TILE.gap L.tileCol = 0 end
 				if s.stop then L.line = L.line + 1 end
 				local fact = it.kind == "fact"
-				if it.kind == "field" or fact then close() elseif not L.run then L.run = { top = L.y, rows = 0 } end
+				if it.kind == "field" or fact then close()
+				elseif not L.run then
+					if L.slots[#L.slots] and items[L.slots[#L.slots].item].kind == "field" then L.y = L.y + WELL_PAD end
+					L.run = { top = L.y, rows = 0 }
+				end
 				-- its place in its run, for the bands (passive facts stand outside containers and bands)
 				if L.run then
 					L.run.rows = L.run.rows + 1
