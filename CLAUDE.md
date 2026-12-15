@@ -105,10 +105,10 @@ The PC side:
 - `src/stream/` holds activity, growing chat and panel drafts for each stable conversation ID, FSB2, the static font and the process-owned NTFS bank. Only ordinary Mail advertises a cursor.
 - `src/message.rs`: every message to the game as a value, written as Lua in one place
 - `src/ledger.rs` keeps numbered lines, launch attempts and the per-leader Mail progress budget on disk. Send now advances the attempt. Recovery retains it. A committed stop or end retires the producer before terminal delivery.
-- `src/jobs.rs`: each request's one forward-only state; a conversation's running jobs are its one run's
+- `src/jobs.rs`: a request's words while its clips gather (the pad never takes a lock), its ID and who it is from (`Sender`); once gathered the ledger owns it
 - `src/savedvars.rs`: the game's save files read as values
 - `src/game.rs`: whether the game runs (its process, the clients open) and when it last wrote a file
-- `src/requests.rs`: asking the agent: progress, auto-continue, cancels, the game's commands
+- `src/requests.rs`: the game's commands (cancel, send now, start over, compact, ask, video, the settings page's), a look resumed after a reload, a committed reply delivered, `think`
 - `src/typed.rs`: typed requests other processes leave for the running companion (`tell`); the conversation a name means
 - `src/context.rs`: what the agent is given: the export, Lua errors, the installed integrations
 - `src/session.rs`: the game's UI session read once; `subscribe` hands each new one to its subscribers
@@ -122,7 +122,7 @@ The PC side:
 - `src/agent/engine/say.rs` streams 16 KiB of Chat and validated panel prefixes on all three CLIs. It also reads selected Claude tool fields for the public labels in `src/agent/describe.rs`.
 - `src/agent/engine.rs`: starts, follows and resumes rounds on the conversation's selected CLI (`agent_cli_<conversation>`)
 - `src/agent/engine/*`: one module per CLI, including the default `src/agent/engine/claude.rs` and its stream reader
-- `src/hook.rs`: the agent runs' Claude Code hooks: background, stop, precompact, fetch
+- `src/hook.rs`: the agent runs' Claude Code hooks: background, fetch, follow-ups, stop, precompact
 - `src/bells.rs`: every bell file, and the rules the game forced on them
 - `src/heartbeat.rs`: two pulse bells swapping, so the game sees the companion is up
 - `src/doctor.rs`: `doctor`, every link of the chain checked in seconds
@@ -153,12 +153,12 @@ The companion's addons (the WowCompanion group, installed and released):
 - `addon/WowCompanion_Settings/`: settings page and standalone row key-binding host (`SettingsPage.lua`)
 - `addon/WowCompanion_ToolPage/`: shared list/input/money tool-page toolkit for Counter and Errands (`ToolPage.lua`)
 - `addon/WowCompanion_Link/`: the PC bridge: the inbox's slots and bells, the talk button, dictation into chat, the data strip, the minimap status (`Link.lua`)
-- `addon/WowCompanion_Link/Stream.lua` polls on `STREAM_DEMAND` and publishes or clears previews on `STREAM_VIEW`. `addon/WowCompanion_Link/StreamDecode.lua` and `addon/WowCompanion_Link/Inflate.lua` validate snapshots.
+- `addon/WowCompanion_Link/Stream.lua` watches the stream once live Mail arms it and publishes or clears previews on `STREAM_VIEW`. `addon/WowCompanion_Link/StreamDecode.lua` and `addon/WowCompanion_Link/Inflate.lua` validate snapshots.
 - `addon/WowCompanion_Mailbox/`: holds the inbox, `Mail.lua`, which the PC writes (`src/inbox.rs`) and the game reads at every load
 - `addon/WowCompanion_Items/`: item names, quality, required levels and icon file IDs, packed by `tools/items.py pack` so our pages name an item at once (`WowCompanionItems.Get`) (`Items.lua`)
 - `addon/WowCompanion_Window/`: the neutral Companion window shell: bronze frame, dynamic tab strip, Settings and Status, controller keys (`WindowKeys.lua`), focus art (`FocusArt.lua`), and the slide-out drawer (`Drawer.lua`) (`Window.lua`)
 - `addon/WowCompanion_Panels/`: the Agent Chat side panel (`Panel.lua`) and view-model builder (`PanelBuild.lua`): rich pages, maps, charts, live values, views, and panel history persisted in `WowCompanionPanelsDB.panels` (`Panel.lua`)
-- `addon/WowCompanion_Agent/` owns the Chat tab (`ChatTab.lua`), conversations, action steps, agent code, modules and export. JobsModel signals STREAM_DEMAND and accepts STREAM_VIEW for the running leader and attempt. Chat paints disposable strings. Only Mail commits history, actions and receipts.
+- `addon/WowCompanion_Agent/` owns the Chat tab (`ChatTab.lua`), conversations, action steps, agent code, modules and export. JobsModel accepts STREAM_VIEW for the running leader and attempt. Chat paints disposable strings. Only Mail commits history, actions and receipts.
 - `addon/WowCompanion_Market/`: every house scan and the price history, the one price source, trading and its record, the mailbox (`Mail.lua`: read, taken, returned, deleted), our live reads of the house (one query at a time, only while its throttle is ready; agent code never sends one: `strip --look` asks Market's own file, `ReadModel.lua`) (`Market.lua`)
 - `addon/WowCompanion_Bags/`: a verdict per bag item, bag swap, and make room (`BagsEvaluate.lua`)
 - `addon/WowCompanion_Counter/`: the Counter tab, every service's place, auction posting/buying, mailbox UI, standing in for Blizzard's auction house and mailbox (`AuctionCounter.lua`)

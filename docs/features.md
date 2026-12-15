@@ -7,7 +7,7 @@ NOT SHIPPED: this PC only. DEV ONLY: for the developers.
 
 - **Push to talk** (SHIPS). Hold the talk button, speak; the words go to the agent and the answer arrives in game. Speech is recognised locally (Whisper on GPU or streaming on CPU); the text goes to Claude.
 - **Conversations** (SHIPS). Create, rename, reorder, archive and restore tabs in Chat. Each conversation keeps its own history, model and effort. Hold Talk for Main or use one of five voice shortcuts. Repeat a shoulder to browse the tabs and release Talk to send to the name on the board.
-- **Cost.** Each request is a `claude -p` run on the player's subscription: Opus at medium effort by default, up to 60 turns, auto-continued up to 3 more rounds (`CONTINUES`, `src/requests.rs`).
+- **Cost.** Each request is a `claude -p` run on the player's subscription: Opus at medium effort by default, up to 60 turns, auto-continued up to 3 more rounds (`CONTINUES`, `src/agent.rs`).
 - **Agent with full PC access** (SHIPS). Claude Code with shell, files, web and no permission prompts, run from the release folder, so it can edit the companion's own addons and code (`src/agent.rs` header, README "Note").
 
 ## Dictation
@@ -16,9 +16,9 @@ NOT SHIPPED: this PC only. DEV ONLY: for the developers.
 
 ## The Companion window
 
-- **Window** (SHIPS, `WowCompanion_Window`). Tap the talk button. Tabs: Settings (Status its last section), plus Chat (`WowCompanion_Agent`), Compendium (`Harvest_Checklist`), Counter (`WowCompanion_Counter`), and Errands (`WowCompanion_Errands`).
+- **Window** (SHIPS, `WowCompanion_Window`). Tap the talk button. Tabs: Settings (Status its last section), plus Chat (`WowCompanion_Agent`), Compendium (`WowCompanion_Compendium`), Counter (`WowCompanion_Counter`), and Errands (`WowCompanion_Errands`).
 - **Chat tab** (SHIPS, `WowCompanion_Agent`). Transcript, queued and working messages with Cancel / Send now; triangle menu (`More`): Panels (when panel history exists), Conversation (Model, Compact, Rename, Voice shortcut, Hold to archive), Tabs (New conversation, Move, Restore archived), and Hold to start over.
-- **Panel** (SHIPS). Beside the chat, what the agent put there to browse and press: its actions, and a Reload UI when a reload is asked for.
+- **Panel** (SHIPS, `WowCompanion_Panels`). Beside the chat, what the agent put there to browse and press: its actions, and a Reload UI when a reload is asked for.
 - **Minimap status** (SHIPS). Coloured while the companion hears you, yellow without a mic, grey/red when not running.
 
 ## What agents can do in game

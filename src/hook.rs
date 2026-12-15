@@ -13,6 +13,8 @@
 //!   WebFetch waits 60 s on a silent site, with no setting to shorten it, and a
 //!   retry waits again: two tries of one hung site were 120 s of a 208 s answer
 //!   (2026-11-22).
+//! - `follow-ups` (a player's round only): after each of the parent model's tool
+//!   calls, tells it a queued follow-up waits (`turn::followups::notice`).
 
 use std::io::{self, Read};
 use std::process::Command;

@@ -34,7 +34,7 @@
 //!   `AGY_ERROR` line agy writes to stderr (`short_error`, `status`); a quota refusal
 //!   (status RESOURCE_EXHAUSTED, code 429: "Individual quota reached ... Resets in
 //!   3h51m38s", measured on agy's stderr) is io::ErrorKind::QuotaExceeded, so the turn
-//!   after a thinking time is not started into it (requests.rs).
+//!   after a thinking time is not started into it (agent.rs `execution::rounds`).
 //!
 //! What it does differently from `claude -p` (`DIFFERENCES`, said in the log):
 //! - Changed rules and profile blocks ride in the request message.
@@ -638,7 +638,7 @@ mod tests {
     }
 
     /// A quota refusal is said in agy's words, from its stderr when the result says
-    /// nothing, and is QuotaExceeded (requests.rs starts no turn after a thinking time that
+    /// nothing, and is QuotaExceeded (agent.rs's `execution::rounds` starts no turn after a thinking time that
     /// met one). quota.err is agy's stderr at a refusal (2026-12-06, error_id as written);
     /// the result line is the shape agy gave the step limit's error (out_of_steps.jsonl).
     #[test]
@@ -804,7 +804,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         println!("<<<DRIVEN>>>");
     }
 
-    /// A conversation set to agy runs on it from end to end through `Session`, as requests.rs
+    /// A conversation set to agy runs on it from end to end through `Session`, as agent.rs's `execution`
     /// drives one: its rules, profile and request on stdin, the model asked for, its own
     /// thread kept and resumed, the character told once, a compaction refused, and starting
     /// over forgets agy's thread and leaves `claude -p`'s. Needs node on PATH.
