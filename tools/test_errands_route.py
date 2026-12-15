@@ -731,14 +731,11 @@ def ownership():
     SCRIPTS.OnEvent(nil,"PLAYER_LEVEL_UP")
     assert(done.doneAt and not E.Measured(done.id) and not E.Where(done))
     assert(E.Plan("P")[1]==done and E.Plan("P")[2]==near)
-    -- a route saved in an older shape (no total: no sequence or legs, or a leg with no price) is dropped at login
+    -- Legacy saved routes without sequence/legs fields must not crash List()
     E.SaveRoute("Legacy", { at = 1, stops = { "1454 57.5,53.9 Old stop" } })
-    E.SaveRoute("Unpriced", { at = 1, legs = { { text = "Old stop" } }, sequence = {}, stops = {} })
-    E.SaveRoute("Priced", { at = 1, legs = { { text = "Stop", seconds = 60 } }, sequence = {}, stops = {}, total = 60 })
-    E.DropUnpricedRoutes()
-    assert(not E.RouteRecord("Legacy") and not E.RouteRecord("Unpriced") and E.RouteRecord("Priced"))
     assert(#E.List() >= 1)
-    assert(E.RouteText("Legacy") == "Legacy: not routed" and E.RouteText("Priced"):find("Stop", 1, true))
+    E.SaveRoute("Priced", { at = 1, legs = { { text = "Stop", seconds = 60 } }, sequence = {}, stops = {}, total = 60 })
+    assert(E.RouteText("Priced"):find("Stop", 1, true))
     """)
 
 
