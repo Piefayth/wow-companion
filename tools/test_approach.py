@@ -280,7 +280,7 @@ def shipped():
         assert(legs,tostring(why))
         local last = legs[#legs]
         assert(last.kind=="walk" and last.walk.endpoint.p==2257 and last.walk.endpoint.a==2919)
-        assert(last.to.x==x and last.to.y==y and last.at and not pin.a and not pin.z)
+        assert(last.to.x==x and last.to.y==y and last.seconds and not pin.a and not pin.z)
         local at,reason = T.Locate(1,x,y)
         assert(not at and reason=="floors")
         assert(not T.Arrived(legs,T.Locate(1,x,y,roof.z)))

@@ -301,7 +301,7 @@ def main():
         while not j2.Step(function() return true end) do end
         local w2 = kept.walks
         local n = 0
-        for k in pairs(kept) do if k ~= "all" and k ~= "measured" and k ~= "speed" and k ~= "walks" then n = n + 1 end end
+        for k in pairs(kept) do if k ~= "approach" and k ~= "speed" and k ~= "walks" then n = n + 1 end end
         return w1 ~= nil and w2 ~= nil and w1 ~= w2 and n == 0
     end""")()
     check("7 speed change evicts superseded walk cache bucket", bool(evicted))

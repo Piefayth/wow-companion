@@ -1879,7 +1879,7 @@ def recovery_and_paint():
         assert(line.from == true and line.pts[1].x == a.way.hx, "followed again: the line not from the player through the needle's point")
         -- 3. A new way: its line drawn in the frame its needle steers, before the job joining the legs after it has run;
         -- then joined
-        local fresh = { c = 1, walks = 1, k = 1, planned = 0, parts = { { dry = 0, wet = 0, fixed = 0 } },
+        local fresh = { c = 1, walks = 1, k = 1, planned = 0, after = { dry = 0, wet = 0, fixed = 0 },
             path = { { x = 2, y = 0 }, goal }, rest = { 48, 0 }, water = { 0, 0 },
             walk = { path = { { x = 2, y = 0 }, goal } }, legs = { { kind = "walk", to = goal, path = { { x = 2, y = 0 }, goal } } } }
         a.way = fresh
