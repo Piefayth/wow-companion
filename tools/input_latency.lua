@@ -32,7 +32,7 @@ local function isOurs(source)
 	return v
 end
 
-local library = {}
+local library = setmetatable({}, { __mode = "k" })
 for _, t in ipairs({ _G, string, table, math, coroutine, debug }) do
 	for _, v in pairs(t) do
 		if type(v) == "function" then library[v] = true end
@@ -123,12 +123,16 @@ function coroutine.create(fn)
 end
 function coroutine.wrap(fn)
 	local co = coroutine.create(fn)
-	return function(...)
+	local wrapped = function(...)
 		local r = { coroutine.resume(co, ...) }
 		if not r[1] then error(r[2], 2) end
 		return unpack(r, 2)
 	end
+	library[wrapped] = true
+	return wrapped
 end
+-- these stand in for the library's own, so they are the library
+library[coroutine.create], library[coroutine.wrap] = true, true
 
 local wall = debugprofilestop
 if counting then

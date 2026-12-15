@@ -33,7 +33,7 @@ fn files() -> Vec<String> {
 #[test]
 fn inventory_and_ownership() -> Result<()> {
     let files = files();
-    assert_eq!(files.len(), 154);
+    assert_eq!(files.len(), 155);
     let registry = suites::registry(&files)?;
     assert_eq!(
         registry["common"],
@@ -66,11 +66,11 @@ fn inventory_and_ownership() -> Result<()> {
     assert!(plan(&ids("all"), &files, &private, &[])?.excluded.is_empty());
     for (area, count) in [
         ("common", 0),
-        ("compendium", 58),
-        ("agent", 34),
-        ("nav", 27),
-        ("market", 43),
-        ("motion", 27),
+        ("compendium", 59),
+        ("agent", 35),
+        ("nav", 28),
+        ("market", 44),
+        ("motion", 28),
         ("mcp", 23),
     ] {
         let p = plan(&ids(area), &files, &Set::new(), &[])?;
