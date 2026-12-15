@@ -178,7 +178,9 @@ local function grow(n)
 end
 local function label(n)
     local found
-    K.ui.tables[n]:EachText(function(fs)
+    local id = K.built.laid[n].blockId
+    assert(id == "sec:"..n)
+    K.ui.lineBlocks[id]:EachText(function(fs)
         if fs:IsShown() and fs:GetText()=="Find "..n then found=fs end
     end)
     return assert(found,"missing fact "..n)

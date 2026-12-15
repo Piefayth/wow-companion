@@ -570,7 +570,6 @@ ensureUI = function(frame)
 	end)
 
 	ui.tipBlock = S.TipBlock(page)
-	ui.lines = WC.Lines(page, { panel = true })
 	ui.list = S.List(page,
 		function(it) P.OnChoose(it) end,
 		function(it) P.OnOpen(it) end,
@@ -665,8 +664,9 @@ end
 
 local function layoutRows(page)
 	local built = setmetatable({ items = R.Displays(page.items) }, { __index = page })
-	local rows = built.items
-	local listRanges, leadRuns = {}, {}
+	local tip = page.tip and page.tip.lines
+	if tip and #tip > 0 then built.tipLines = tip end
+	local rows, listRanges, leadRuns = built.items, {}, {}
 	if page.flow and #page.flow > 0 then
 		rows = {}
 		local parts = {}
@@ -674,7 +674,8 @@ local function layoutRows(page)
 			local bid = part.id or ("flow:" .. idx)
 			local firstIdx = #rows + 1
 			if part.lines and #part.lines > 0 then
-				rows[#rows + 1] = R.Block { block = part.lines, blockId = bid, weight = part.weight, leadGroup = part.leadGroup }
+				local x = (part.lines.cols ~= nil or part.lines.striped == true) and PAD or LEFT
+				rows[#rows + 1] = R.Block { block = part.lines, blockId = bid, x = x, weight = part.weight, leadGroup = part.leadGroup }
 			elseif part.widget then
 				rows[#rows + 1] = R.Block { panelWidget = part.widget, blockId = bid, weight = part.weight, leadGroup = part.leadGroup }
 			elseif part.items then
@@ -736,8 +737,24 @@ local function layoutRows(page)
 				curRun = nil
 			end
 		end
-	elseif #rows > 0 then
-		listRanges[1] = { id = "_items", firstIdx = 1, lastIdx = #rows }
+	else
+		-- Provider pages keep their own row order, repeated doors and inter-run spacing.
+		local first = 1
+		local lines = page.lines and #page.lines > 0 and page.lines
+		if lines or (page.tableLines and #page.tableLines > 0) then
+			rows = {}
+			if lines then
+				rows[1] = R.Block { block = lines, blockId = "_rootlines", x = lines.cols and PAD or LEFT, padAfter = SECTION_GAP }
+			end
+			for i, lines in ipairs(page.tableLines or {}) do
+				rows[#rows + 1] = R.Block { block = lines, blockId = "_tbl:" .. i, x = PAD, padAfter = SECTION_GAP }
+			end
+			if not built.tipLines then rows[1].padBefore = STAGE_IN end
+			first = #rows + 1
+			for _, item in ipairs(built.items) do rows[#rows + 1] = item end
+			if rows[first] then rows[first].padBefore = 0 end
+		end
+		if rows[first] then listRanges[1] = { id = "_items", firstIdx = first, lastIdx = #rows } end
 	end
 	built.laid = rows
 	built.listRanges = listRanges
@@ -1263,10 +1280,9 @@ draw = function(publication)
 		ui.list.sidePad = PAD
 		ui.list.rightPad = PAD + WC.ScrollBar.ROOM
 		local textW = math.max(60, contentW - LEFT - RIGHT)
-		local hasTip = built.tip and built.tip.lines and #built.tip.lines > 0
 		local cy = 0
-		if hasTip then
-			cy = -STAGE_IN - ui.tipBlock:Set(built.tip.lines, LEFT, -STAGE_IN, textW) - SECTION_GAP
+		if built.tipLines then
+			cy = -STAGE_IN - ui.tipBlock:Set(built.tipLines, LEFT, -STAGE_IN, textW) - SECTION_GAP
 		else
 			ui.tipBlock:Hide()
 		end
@@ -1294,75 +1310,21 @@ draw = function(publication)
 			nextTargets[id] = target
 		end
 
-		-- a page in the answer's order (built.flow) has its lines, tables, and widgets in keyed rooms
-		-- among its rows; another (a Compendium page's) its lines, then its tables, then its rows
-		local flowed = built.flow and #built.flow > 0
-		if not flowed and built.lines and #built.lines > 0 then
-			if cy == 0 then cy = -STAGE_IN end
-			local lineHostX = built.lines.cols and PAD or LEFT
-			local lineW = built.lines.cols and boxW or textW
-			ui.lines:Hide()
-			local bid = "_rootlines"
-			local view = acquireLineBlock(ui, bid)
-			local bh = math.max(1, -view:Lay(built.lines, lineW, 0))
-			view.host:SetSize(lineW, bh)
-			view.host:Show()
-			bindTarget(bid, { kind = "lines", frame = view.host, x = lineHostX, toY = cy, toH = bh })
-			cy = cy - bh - SECTION_GAP
-		else
-			ui.lines:Hide()
-		end
-
-		local usedLineBlocks, usedWidgets = {}, {}
-		if not flowed and built.lines and #built.lines > 0 then
-			usedLineBlocks["_rootlines"] = true
-		end
-		ui.tables = {}
-		local tables = not flowed and built.tableLines or {}
-		for i, rows in ipairs(tables) do
-			if cy == 0 then cy = -STAGE_IN end
-			local bid = "_tbl:" .. i
-			local view = acquireLineBlock(ui, bid)
-			usedLineBlocks[bid] = true
-			ui.tables[#ui.tables + 1] = view
-			local bh = math.max(1, -view:Lay(rows, boxW, 0))
-			view.host:SetSize(boxW, bh)
-			view.host:Show()
-			bindTarget(bid, { kind = "lines", frame = view.host, x = PAD, toY = cy, toH = bh })
-			cy = cy - bh - SECTION_GAP
-		end
-
-		-- Measure each flowed lines/widget block into its own host frame, then lay where
-		-- Style.List puts the room so OnCommit can glide every block smoothly on ui.progress.
-		local rooms = {}
+		-- Measure each block once. Style.List places its room among the rows.
+		local usedLineBlocks, usedWidgets, rooms = {}, {}, {}
 		for i, it in ipairs(items) do
 			if it.block then
-				local bid = it.blockId or ("_room:" .. i)
-				local isTbl = it.block.cols ~= nil or it.block.striped == true
-				local bx = isTbl and PAD or LEFT
-				local bw = isTbl and boxW or textW
+				local bid = it.blockId
+				local bw = it.x == PAD and boxW or textW
 				local view = acquireLineBlock(ui, bid)
 				usedLineBlocks[bid] = true
-				ui.tables[#ui.tables + 1] = view
-				local bh = math.max(1, -view:Lay(it.block, bw, 0))
-				view.host:SetSize(bw, bh)
+				it.room = math.max(1, -view:Lay(it.block, bw, 0))
+				view.host:SetSize(bw, it.room)
 				view.host:Show()
-				items[i] = R.Block {
-					block = it.block, blockId = bid, room = bh,
-					padBefore = it.padBefore, padAfter = it.padAfter,
-					weight = it.weight, leadGroup = it.leadGroup,
-				}
-				rooms[#rooms + 1] = { index = i, id = bid, kind = "lines", frame = view.host, x = bx, h = bh }
+				rooms[i] = view.host
 			elseif it.panelWidget then
-				local bid = it.blockId or it.panelWidget.id or ("_widget:" .. i)
-				usedWidgets[bid] = true
-				local host, bh = mountWidget(ui, it.panelWidget, textW, built)
-				items[i] = R.Block {
-					panelWidget = it.panelWidget, blockId = bid, room = bh,
-					padBefore = it.padBefore, padAfter = it.padAfter,
-					weight = it.weight, leadGroup = it.leadGroup,
-				}
-				rooms[#rooms + 1] = { index = i, id = bid, kind = "widget", frame = host, x = LEFT, h = bh }
+				usedWidgets[it.blockId] = true
+				rooms[i], it.room = mountWidget(ui, it.panelWidget, textW, built)
 			end
 		end
 
@@ -1392,9 +1354,9 @@ draw = function(publication)
 			ui.list:Lay(items, cy, 0, nil, false, fillRow, chevrons)
 			ui.list:Through()
 			cy = ui.list.y
-			for _, rm in ipairs(rooms) do
-				local top = ui.list.tops[rm.index]
-				bindTarget(rm.id, { kind = rm.kind, frame = rm.frame, x = rm.x, toY = top.y, toH = rm.h })
+			for i, host in pairs(rooms) do
+				local it = items[i]
+				bindTarget(it.blockId, { frame = host, x = it.x or LEFT, toY = ui.list.tops[i].y, toH = it.room })
 			end
 			-- Draw one shared LeadBand (dark "you" stone + medium vines + spine T-junctions)
 			-- per contiguous authored weight=="lead" run.
@@ -1408,7 +1370,7 @@ draw = function(publication)
 					local lastBotY = tLast.y - tLast.h
 					local topPad = mFirst.isRows and BAND_ROW_PAD or STAGE_IN
 					local botPad = mLast.isRows and BAND_ROW_PAD or STAGE_IN
-					local shareHeadTop = run.shareHeadTop and not hasTip and not (built.map or built.chart)
+					local shareHeadTop = run.shareHeadTop and not built.tipLines and not (built.map or built.chart)
 					local bandTop = shareHeadTop and 0 or (firstTopY + topPad)
 					local bandBot = lastBotY - botPad
 					local bandH = math.max(4, bandTop - bandBot)
@@ -1896,11 +1858,6 @@ local function panelText(ui, visit)
 	ui.tipBlock:EachText(function(fs)
 		tipIdx = tipIdx + 1
 		visit(fs, "tip:" .. tipIdx)
-	end)
-	local lineIdx = 0
-	ui.lines:EachText(function(fs)
-		lineIdx = lineIdx + 1
-		visit(fs, "lines:" .. lineIdx)
 	end)
 	for bid, block in pairs(ui.lineBlocks or {}) do
 		local slotIdx = 0
