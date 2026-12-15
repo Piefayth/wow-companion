@@ -1,6 +1,6 @@
--- A quote can outlive its authorization. Only the operation holding Trade's
--- reservation can confirm. A sent purchase is answered until the house opens again; still out
--- then, it ends unknown, and no answer heard after is credited to it.
+-- Only the holder of Trade's reservation can confirm a quote. A sent bid or purchase
+-- can still be confirmed while the house is closed. Reopening ends any unanswered
+-- request as unknown and releases the reservation.
 local P = {}
 WC.PurchaseModel = P
 
@@ -131,8 +131,7 @@ function P.New(g)
 		g.say(("%s: %s."):format(g.name(id), why))
 		if why ~= BUSY then failed(by, why) end
 	end
-	-- ok: true bought, false not (why: in few words), nil the house closed, the player let it go, or its
-	-- answer is unknown
+	-- true for a confirmed bid or purchase, false for failure, nil for withdrawal or an unknown outcome
 	local function finish(b, how, ok, said, why, fields)
 		if m.buy ~= b then return end
 		if trade.owner == b then trade.owner = nil end
@@ -310,18 +309,20 @@ function P.New(g)
 		end
 	end
 
-	-- the house's answers; true when the event was this purchase's
 	function m.Event(event, a, b_)
 		local b = m.buy
 		if event == "AUCTION_HOUSE_CLOSED" then
 			if b and b.state == "sent" then
-				g.say("Purchase unresolved. Waiting for the house's answer.")
+				g.say("Waiting for the house's answer.")
 			elseif b then finish(b, "closed", nil) end
 			return b ~= nil
 		end
 		if event == "AUCTION_HOUSE_SHOW" then
 			if b and b.state == "sent" then
-				finish(b, "unknown", nil, ("%s x%d: the house never answered; what was bought comes by mail."):format(g.name(b.id), b.n))
+				local item = g.name(b.id)
+				local message = b.kind == "bid" and ("Bid on %s unconfirmed. Check your bids."):format(item)
+					or ("Purchase of %s x%d unconfirmed. Check your mail."):format(item, b.n)
+				finish(b, "unknown", nil, message)
 			end
 			return false
 		end

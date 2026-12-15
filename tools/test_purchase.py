@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
 from wowsim import market as sim_market  # noqa: E402
 
-ENDS = {"bought", "bid", "failed", "unavailable", "refused", "cancelled", "expired", "closed"}
+ENDS = {"bought", "bid", "failed", "unavailable", "refused", "cancelled", "expired", "closed", "unknown"}
 RANK = {"asked": 1, "quoted": 2, "sent": 3}
 
 
@@ -309,11 +309,26 @@ def scenarios():
     g.M.BuyListing(501, 9500, 6539)
     g.M.Event("BID_ADDED", 501)
     check("a bid's words never end a buy sent", g.M.Pending() is not None and g.M.Pending().state == "sent")
-    lua = world()
-    g = lua.globals()
-    g.M.Bid(601, 900, 9999, 800)
-    rec = [t for t in record(lua) if t.get("ev") == "buy" and t.get("step") == "sent"]
-    check("a bid at or over the buyout is that buyout", len(rec) == 1 and rec[0].get("total") == 800 and g.M.Pending().kind == "listing")
+    # The same Bid press can place a bid or buy the listing outright.
+    for amount, total, kind, message in (
+        (150, 150, "bid", "Bid on item9999 unconfirmed. Check your bids."),
+        (900, 800, "listing", "Purchase of item9999 x1 unconfirmed. Check your mail."),
+    ):
+        lua = world()
+        g = lua.globals()
+        g.M.Bid(601, amount, 9999, 800)
+        assert g.M.Pending().kind == kind
+        assert [t["total"] for t in record(lua) if t["ev"] == "buy" and t["step"] == "sent"] == [total]
+        g.OPEN = False
+        g.M.Event("AUCTION_HOUSE_CLOSED")
+        assert g.M.Pending().state == "sent" and g.SAID[1] == "Waiting for the house's answer."
+        g.OPEN = True
+        g.M.Event("AUCTION_HOUSE_SHOW")
+        assert len(g.SAID) == 2 and g.SAID[2] == message, g.SAID[2]
+        assert g.M.Pending() is None and not failures(lua)
+        g.M.Event("AUCTION_HOUSE_PURCHASE_COMPLETED", 601)
+        assert [t["step"] for t in record(lua)] == ["sent", "unknown"]
+        invariants(lua, kind)
     lua = world()
     g = lua.globals()
     g.GOLD = 100
