@@ -1,0 +1,448 @@
+local M = ...
+local new = NewWidget
+NewWidget = nil
+local scripts, hooks, listeners, order, serial = {}, {}, {}, {[UIParent]=0}, 0
+local function subscribe(f,key)
+    local list = listeners[key]
+    if not list then list = {} listeners[key] = list end
+    if list[f] then return end
+    local i = #list+1
+    while i > 1 and order[list[i-1]] > order[f] do i=i-1 end
+    -- Inserting before a running listener must not shift its dispatch index.
+    if i <= #list then
+        local copy = {}
+        for k,v in pairs(list) do copy[k]=v end
+        list=copy
+        listeners[key]=list
+    end
+    table.insert(list,i,f)
+    list[f]=true
+end
+local function trigger(f,key,...)
+    local fn = scripts[f] and scripts[f][key]
+    if fn then fn(f,...) end
+    local list = hooks[f] and hooks[f][key]
+    if list then for i=1,#list do list[i](f,...) end end
+end
+local sizes = {}
+local function watch(f,k,fn)
+    if not fn then return end
+    if k=="OnUpdate" then subscribe(f,k) end
+    if k=="OnSizeChanged" and not sizes[f] then
+        subscribe(f,k)
+        sizes[f]={f:GetSize()}
+    end
+end
+function M:SetScript(k,fn)
+    scripts[self]=scripts[self] or {}
+    scripts[self][k]=fn
+    watch(self,k,fn)
+end
+function M:GetScript(k) return scripts[self] and scripts[self][k] end
+function M:HookScript(k,fn)
+    hooks[self]=hooks[self] or {}
+    local h=hooks[self]
+    h[k]=h[k] or {}
+    table.insert(h[k],fn)
+    watch(self,k,fn)
+end
+local events={}
+function M:RegisterEvent(k)
+    events[self]=events[self] or {}
+    events[self][k]=true
+    subscribe(self,k)
+end
+M.RegisterUnitEvent=M.RegisterEvent
+function M:UnregisterEvent(k) if events[self] then events[self][k]=nil end end
+function M:UnregisterAllEvents() events[self]=nil end
+function M:IsEventRegistered(k) return not not (events[self] and events[self][k]) end
+local function event(k,...)
+    local list=listeners[k] or {}
+    for i=1,#list do
+        local f=list[i]
+        if f:IsEventRegistered(k) then trigger(f,"OnEvent",k,...) end
+    end
+end
+local timers={}
+C_Timer={}
+local function timer(delay,fn,n)
+    local task={due=GetTime()+delay,delay=delay,fn=fn,n=n}
+    function task:Cancel() self.cancelled=true end
+    function task:IsCancelled() return self.cancelled or false end
+    timers[#timers+1]=task
+    return task
+end
+function C_Timer.After(delay,fn) timer(delay,function() fn() end,1) end
+function C_Timer.NewTimer(delay,fn) return timer(delay,fn,1) end
+C_Timer.NewTicker=timer
+local function resize(f)
+    local s=sizes[f]
+    if s then
+        local w,h=f:GetSize()
+        if s[1]~=w or s[2]~=h then
+            s[1],s[2]=w,h
+            trigger(f,"OnSizeChanged",w,h)
+        end
+    end
+end
+local function tick(dt)
+    local list=listeners.OnUpdate or {}
+    for i=1,#list do
+        local f=list[i]
+        if f:IsVisible() then trigger(f,"OnUpdate",dt) end
+    end
+    local pending,now=timers,GetTime()
+    timers={}
+    for _,t in ipairs(pending) do
+        if not t.cancelled and t.due<=now then
+            t.fn(t)
+            if t.n then t.n=t.n-1 end
+            t.due=now+t.delay
+        end
+        if not t.cancelled and t.n~=0 then timers[#timers+1]=t end
+    end
+    for _,f in ipairs(listeners.OnSizeChanged or {}) do resize(f) end
+end
+
+local function take(k) local fn=M[k] M[k]=nil return fn end
+local setSize,setWidth,setHeight=take("SetSizeRaw"),take("SetWidthRaw"),take("SetHeightRaw")
+function M:SetSize(w,h) setSize(self,w,h) resize(self) end
+function M:SetWidth(w) setWidth(self,w) resize(self) end
+function M:SetHeight(h) setHeight(self,h) resize(self) end
+function M:GetSize() local _,_,w,h=self:GetRect() return w,h end
+function M:GetWidth() local _,_,w=self:GetRect() return w end
+function M:GetHeight() local _,_,_,h=self:GetRect() return h end
+function M:GetLeft() return (self:GetRect()) end
+function M:GetBottom() local _,b=self:GetRect() return b end
+function M:GetTop() local _,b,_,h=self:GetRect() return b+h end
+function M:GetRight() local l,_,w=self:GetRect() return l+w end
+function M:GetCenter() local l,b,w,h=self:GetRect() return l+w/2,b+h/2 end
+local function resolve(f) if type(f)=="string" then return _G[f] end return f end
+local point,all=take("PointRaw"),take("AllRaw")
+function M:SetPoint(p,f,r,x,y)
+    if type(f)=="number" then f,r,x,y=nil,nil,f,r
+    elseif type(r)=="number" then r,x,y=nil,r,x end
+    point(self,p,resolve(f) or self:GetParent(),r or p,x or 0,y or 0)
+end
+function M:SetAllPoints(f) all(self,resolve(f) or self:GetParent()) end
+function M:GetChildren() return self:Children(false) end
+function M:GetRegions() return self:Children(true) end
+function M:GetNumChildren() return select("#",self:GetChildren()) end
+local show=take("ShowRaw")
+local function visibility(f,on)
+    trigger(f,on and "OnShow" or "OnHide")
+    for _,child in ipairs({f:GetChildren()}) do if child:IsShown() then visibility(child,on) end end
+end
+function M:SetShown(on)
+    local was=self:IsVisible()
+    if show(self,not not on) and was~=self:IsVisible() then visibility(self,not was) end
+end
+local reparent=take("SetParent")
+function M:SetParent(f)
+    local before=self:IsVisible()
+    reparent(self,resolve(f))
+    if before~=self:IsVisible() then visibility(self,not before) end
+end
+function M:Show() self:SetShown(true) end
+function M:Hide() self:SetShown(false) end
+for _,axis in ipairs({"Horizontal","Vertical"}) do
+    local key=axis.."Scroll"
+    local set,get=M["Set"..key],M["Get"..key]
+    M["Set"..key]=function(self,v)
+        if get(self)~=v then set(self,v) trigger(self,"On"..key,v) end
+    end
+end
+function M:GetHorizontalScrollRange() local c=self:GetScrollChild() return c and math.max(0,c:GetWidth()-self:GetWidth()) or 0 end
+function M:GetVerticalScrollRange() local c=self:GetScrollChild() return c and math.max(0,c:GetHeight()-self:GetHeight()) or 0 end
+local texture=take("TextureRaw")
+function M:SetTexture(v,x,y) self._atlas=nil return texture(self,v,false,x,y) end
+function M:SetAtlas(v) self._atlas=v return texture(self,v,true) end
+function M:GetAtlas() return self._atlas end
+function M:SetGradient(dir,a,b) self:GradientRaw(dir=="VERTICAL",{a:GetRGBA()},{b:GetRGBA()}) end
+for k,last in pairs({SetStartPoint=false,SetEndPoint=true}) do
+    M[k]=function(self,p,f,x,y)
+        if type(f)=="number" then f,x,y=nil,f,x end
+        self:LineRaw(last,p,f or self:GetParent(),x or 0,y or 0)
+    end
+end
+function M:LockHighlight() self:HighlightRaw(true) end
+function M:UnlockHighlight() self:HighlightRaw(false) end
+local setValue=take("SetValue")
+function M:SetValue(v)
+    if self:GetValue()~=v then
+        setValue(self,v)
+        trigger(self,"OnValueChanged",v,false)
+    end
+end
+function M:SetStatusBarTexture(v,layer)
+    local t=v
+    if type(v)~="userdata" then
+        t=self:GetStatusBarTexture() or self:CreateTexture(nil,layer)
+        t:SetTexture(v)
+    end
+    self:FillRaw(t)
+end
+function M:SetStatusBarColor(...) self:GetStatusBarTexture():SetVertexColor(...) end
+local setText=take("SetTextRaw")
+M.GetText=take("GetTextRaw")
+function M:SetText(v)
+    v=tostring(v or "")
+    if self:GetText()==v then return end
+    setText(self,v)
+    local k=self:GetObjectType()
+    if k=="EditBox" then trigger(self,"OnTextChanged",false)
+    elseif k=="Button" or k=="CheckButton" then
+        if not self._label then
+            self._label=self:CreateFontString(nil,"OVERLAY",self._normalFont or "GameFontNormal")
+            self._label:SetPoint("CENTER")
+        end
+        self._label:SetText(v)
+    end
+end
+function M:SetFormattedText(...) self:SetText(string.format(...)) end
+function M:SetFontString(f) self._label=f end
+function M:GetFontString() return self._label end
+function M:SetNormalFontObject(f) self._normalFont=f if self._label then self._label:SetFontObject(f) end end
+function M:SetFontObject(f)
+    f=resolve(f)
+    if not f then return end
+    self:SetFont(f:GetFont())
+    self:SetTextColor(f:GetTextColor())
+    if f.shadow then self:SetShadowColor(unpack(f.shadow)) self:SetShadowOffset(unpack(f.offset)) end
+end
+M.CopyFontObject=M.SetFontObject
+function M:GetStringWidth() return (self:Measure()) end
+M.GetWrappedWidth=M.GetStringWidth
+function M:GetStringHeight() return (select(2,self:Measure())) end
+function M:GetUnboundedStringWidth() return (select(3,self:Measure())) end
+function M:GetUnboundedStringWidthForText(v) return (select(3,self:Measure(v))) end
+function M:GetNumLines() return (select(4,self:Measure())) end
+function M:IsTruncated() return select(5,self:Measure()) end
+function M:SetFocus()
+    if self:HasFocus() then return end
+    local prev=self:FocusRaw(true)
+    if prev then trigger(prev,"OnEditFocusLost") end
+    trigger(self,"OnEditFocusGained")
+end
+function M:ClearFocus() if self:HasFocus() then self:FocusRaw(false) trigger(self,"OnEditFocusLost") end end
+function M:Insert(v)
+    local text=self:GetText()
+    local pos=self._CursorPosition or #text
+    self:SetText(text:sub(1,pos)..v..text:sub(pos+1))
+    self:SetCursorPosition(pos+#v)
+end
+function M:SetNumber(v) self:SetText(v) end
+function M:GetNumber() return tonumber(self:GetText()) or 0 end
+function M:IsObjectType(k)
+    local kind=self:GetObjectType()
+    return kind==k or k=="Button" and kind=="CheckButton" or
+        k=="Frame" and kind~="Texture" and kind~="Line" and kind~="FontString"
+end
+function M:GetDebugName() return self:GetName() or tostring(self) end
+function M:IsForbidden() return false end
+function M:CanChangeProtectedState() return not self:IsProtected() or not InCombatLockdown() end
+local attributes={}
+function M:SetAttribute(k,v)
+    attributes[self]=attributes[self] or {}
+    attributes[self][k]=v
+    trigger(self,"OnAttributeChanged",k,v)
+end
+function M:GetAttribute(k) if attributes[self] then return attributes[self][k] end end
+function M:SetFrameRef(k,v) self:SetAttribute("ref-"..k,v) end
+function M:GetFrameRef(k) return self:GetAttribute("ref-"..k) end
+function M:SetEnabled(v)
+    if self:IsEnabled()==not not v then return end
+    self._disabled=not v
+    trigger(self,v and "OnEnable" or "OnDisable")
+end
+function M:IsEnabled() return not self._disabled end
+function M:Enable() self:SetEnabled(true) end
+function M:Disable() self:SetEnabled(false) end
+local protectedActions={macro=true,spell=true,item=true,action=true,target=true,focus=true,cancelaura=true}
+function M:Click(button,down)
+    if not self:IsEnabled() then return end
+    local action=tostring(self:GetAttribute("type") or self:GetAttribute("type1") or ""):lower()
+    if self:IsProtected() and protectedActions[action] and not IsHardwareEvent() then
+        error("ADDON_ACTION_FORBIDDEN: SecureActionButton:"..action)
+    end
+    button=button or "LeftButton"
+    trigger(self,"PreClick",button,down)
+    trigger(self,"OnClick",button,down)
+    trigger(self,"PostClick",button,down)
+end
+local drivers={}
+local protect=take("Protect")
+local setAttribute,setShown=M.SetAttribute,M.SetShown
+local function conditional(expr)
+    local combat=InCombatLockdown()
+    for part in expr:gmatch("[^;]+") do
+        local groups,value=part:match("^%s*(%[.*%])%s*(.-)%s*$")
+        if not groups then return strtrim(part) end
+        for group in groups:gmatch("%[(.-)%]") do
+            local match=true
+            for token in group:gmatch("[^,]+") do
+                local k=strtrim(token):lower()
+                if k=="combat" and not combat or k=="nocombat" and combat
+                    or k=="exists" or k=="harm" or k=="help" then
+                    match=false
+                    break
+                end
+            end
+            if match then return value end
+        end
+    end
+end
+local function update(f,state,expr)
+    local value=conditional(expr)
+    if state=="visibility" then
+        if value=="show" or value=="hide" then setShown(f,value=="show") end
+    elseif f:GetAttribute("state-"..state)~=value then
+        setAttribute(f,"state-"..state,value)
+    end
+end
+function RegisterStateDriver(f,state,expr)
+    if not f:CanChangeProtectedState() then error("ADDON_ACTION_BLOCKED: RegisterStateDriver") end
+    protect(f)
+    drivers[f]=drivers[f] or {}
+    drivers[f][state]=expr
+    update(f,state,expr)
+end
+function UnregisterStateDriver(f,state)
+    if not f:CanChangeProtectedState() then error("ADDON_ACTION_BLOCKED: UnregisterStateDriver") end
+    if not state then drivers[f]=nil elseif drivers[f] then drivers[f][state]=nil end
+end
+local function combat()
+    for f,states in pairs(drivers) do
+        for state,expr in pairs(states) do update(f,state,expr) end
+    end
+end
+for _,k in ipairs({"SetShown","SetSize","SetWidth","SetHeight","SetScale","SetPoint","SetAllPoints","ClearAllPoints","SetParent","SetAttribute","SetEnabled"}) do
+    local fn=assert(M[k])
+    M[k]=function(f,...)
+        if not f:CanChangeProtectedState() then error("ADDON_ACTION_BLOCKED: "..k.." on "..f:GetDebugName()) end
+        return fn(f,...)
+    end
+end
+local function protected(template)
+    for name in (template or ""):gmatch("[^,%s]+") do
+        if name:match("^SecureActionButton") or name:match("^SecureHandler") or name=="SecureFrameTemplate" then
+            return true
+        end
+    end
+    return false
+end
+local function create(kind,name,parent,template)
+    parent=resolve(parent)
+    local f=new(kind,name,parent,protected(template))
+    serial=serial+1
+    order[f]=serial
+    if name then _G[name]=f end
+    return f
+end
+function M:CreateTexture(n,l,template,sub)
+    local f=create("Texture",n,self,template)
+    f:SetDrawLayer(l or "ARTWORK",sub)
+    return f
+end
+function M:CreateFontString(n,l,font)
+    local f=create("FontString",n,self)
+    f:SetDrawLayer(l or "OVERLAY")
+    f:SetFontObject(font or "GameFontNormal")
+    return f
+end
+function M:CreateLine(n,l,template,sub)
+    local f=create("Line",n,self,template)
+    f:SetDrawLayer(l or "ARTWORK",sub)
+    return f
+end
+for _,role in ipairs({"Normal","Pushed","Highlight","Disabled"}) do
+    local k="_texture"..role
+    local function get(f)
+        if not f[k] then
+            local texture=f:CreateTexture(nil,role=="Highlight" and "HIGHLIGHT" or "ARTWORK")
+            texture:SetAllPoints()
+            texture:SetShown(role=="Normal" or role=="Highlight")
+            f[k]=texture
+        end
+        return f[k]
+    end
+    M["Get"..role.."Texture"]=get
+    M["Set"..role.."Texture"]=function(f,v) if type(v)=="userdata" then f[k]=v else get(f):SetTexture(v) end end
+    M["Set"..role.."Atlas"]=function(f,v) get(f):SetAtlas(v) end
+end
+function CreateFrame(kind,name,parent,template)
+    local f=create(kind,name,parent,template)
+    if template and template:find("ButtonFrameTemplate",1,true) then
+        f.NineSlice=CreateFrame("Frame",nil,f)
+        f.NineSlice:SetAllPoints()
+        for _,key in ipairs({"TopLeftCorner","TopRightCorner","BottomLeftCorner","BottomRightCorner","TopEdge","BottomEdge","LeftEdge","RightEdge"}) do
+            f.NineSlice[key]=f.NineSlice:CreateTexture(nil,"BORDER")
+        end
+        f.TitleContainer=CreateFrame("Frame",nil,f)
+        f.CloseButton=CreateFrame("Button",nil,f)
+        f.Bg=f:CreateTexture(nil,"BACKGROUND",nil,-6)
+    end
+    return f
+end
+for _,k in ipairs({"ID","ClampedToScreen","Movable","Resizable","AutoFocus","MultiLine","MaxLetters","CursorPosition","HistoryLines","ButtonState","MouseMotionEnabled","MouseClickEnabled","IsHoldAction","SnapToPixelGrid","TexelSnappingBias","Desaturated","Desaturation","Rotation","MotionScriptsWhileDisabled"}) do
+    M["Set"..k]=function(f,v) f["_"..k]=v end
+    M["Get"..k]=function(f) return f["_"..k] end
+end
+M.IsClampedToScreen=M.GetClampedToScreen
+for _,k in ipairs({"RegisterForClicks","RegisterForDrag","SetClampRectInsets","SetResizeBounds","EnableMouseWheel","SetAlphaGradient","HighlightText","SetDisabledFontObject","SetHighlightFontObject","SetTextInsets"}) do
+    M[k]=function(f,...) f["_"..k]={...} end
+end
+function M:ClearAlphaGradient() self._SetAlphaGradient=nil end
+function M:SetOwner(f) self._owner=f end
+function M:IsOwned(f) return self._owner==f end
+function M:ClearLines() self._lines={} end
+function M:AddLine(v) self._lines=self._lines or {} table.insert(self._lines,v) end
+
+function M:UpdateScrollChildRect()
+    local c=self:GetScrollChild()
+    if c then c:GetRect() end
+end
+function M:ClearBindings() self._bindings={} end
+function M:SetBindingClick(priority,key,target,button)
+    self._bindings=self._bindings or {}
+    self._bindings[key]={target,button}
+end
+
+function M:CreateAnimationGroup()
+    local target=self
+    local group=CreateFrame("Frame",nil,self:GetParent())
+    local sequence={}
+    function group:CreateAnimation(kind)
+        assert(kind=="Alpha",kind)
+        local a={Duration=0,Order=1}
+        for _,key in ipairs({"FromAlpha","ToAlpha","Duration","Order"}) do
+            a["Set"..key]=function(anim,v) anim[key]=v end
+        end
+        table.insert(sequence,a)
+        return a
+    end
+    function group:Stop() self:SetScript("OnUpdate",nil) end
+    function group:Play()
+        table.sort(sequence,function(a,b) return a.Order<b.Order end)
+        local elapsed=0
+        self:SetScript("OnUpdate",function(g,dt)
+            elapsed=elapsed+dt
+            local t=elapsed
+            for _,a in ipairs(sequence) do
+                if t<a.Duration then target:SetAlpha(a.FromAlpha+(a.ToAlpha-a.FromAlpha)*t/a.Duration) return end
+                t=t-a.Duration
+                target:SetAlpha(a.ToAlpha)
+            end
+            g:Stop()
+            trigger(g,"OnFinished")
+        end)
+    end
+    return group
+end
+
+local function click(f,b)
+    trigger(f,"OnMouseDown",b)
+    trigger(f,"OnMouseUp",b)
+    f:Click(b,false)
+end
+return {combat=combat,tick=tick,event=event,trigger=trigger,click=click}
