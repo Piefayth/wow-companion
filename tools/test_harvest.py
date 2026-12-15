@@ -449,7 +449,7 @@ def fixed():
     p = []
     lua = Lua()
     schema = lua.M.Schema
-    if harvest.SCHEMA != 31 or harvest.SCHEMA != schema.version or harvest.SOURCES != plain(schema.SOURCES):
+    if harvest.SCHEMA != 32 or harvest.SCHEMA != schema.version or harvest.SOURCES != plain(schema.SOURCES):
         p.append("6 the PC reader disagrees with Harvest's journal version or source tags")
     fields = {kind: list(names.values()) for kind, names in plain(schema.FIELDS).items()}
     if fields != harvest.FIELDS:
@@ -492,11 +492,11 @@ def fixed():
         {"kind": "progress", "quest": 7, "objective": 2, "have": 3, "need": 8, "map": 1411, "x": 10, "y": 990},
         {"kind": "refuse", "quest": 8, "error": "ERR_QUEST_FAILED_LOW_LEVEL"},
         {"kind": "questmap", "map": 1411, "rows": [{"quest": 7, "x": 501, "y": 220, "type": 0}, {"quest": 9, "x": 5, "y": 6, "type": None}]},
-        {"kind": "empty", "window": "skin", "map": 1411, "x": 3, "y": 4, "rank": 1, "src": "npc", "id": 2956},
+        {"kind": "empty", "window": "skin", "map": 1411, "x": 3, "y": 4, "rank": 1, "src": "npc", "id": 2956, "group": 3},
         {"kind": "craft", "spell": 2152, "color": 1, "line": 165, "rank": 37, "map": 1453, "x": 610.25, "y": 702.5},
         {"kind": "craft", "spell": 2153, "color": None, "line": None, "rank": None, "map": None, "x": None, "y": None},
         {"kind": "made", "item": 2304, "quantity": 1},
-        {"kind": "empty", "window": None, "map": None, "x": None, "y": None, "rank": None, "src": None, "id": None},
+        {"kind": "empty", "window": None, "map": None, "x": None, "y": None, "rank": None, "src": None, "id": None, "group": None},
         {"kind": "variant", "window": "kill", "src": "npc", "id": 3242, "item": 15210, "suffix": -19, "bonus": []},
         {"kind": "variant", "window": "open", "src": "object", "id": 2843, "item": 15211, "suffix": None, "bonus": [6654, 1691]},
         {"kind": "container", "id": 5523, "copper": None, "items": {}, "mixed": None, "busy": True},
@@ -1143,6 +1143,13 @@ def empty_source():
             p.append(f"empty source, {what}: no empty line written")
         elif (got[:2] if got and want and want[2] is None else got) != (want[:2] if want and want[2] is None else want):
             p.append(f"empty source, {what}: {got}, wanted {want}")
+    # a grouped empty window says its group, as a loot window does (Loot tallies it as the party's)
+    lua.execute("Harvest.Group = function() return 3 end")
+    rec = g.Cast(*cases[0][1])
+    line = harvest.parse_line(g.Harvest.Model.Line(rec, 1)) if rec else {}
+    if not rec or rec["group"] != 3 or line.get("group") != 3:
+        p.append(f"empty window in a group: {line}, wanted group 3")
+    lua.execute("Harvest.Group = function() return 0 end")
     lua.execute("""
         Enum.LootSlotType = { Item = 1 }
         GetNumLootItems = function() return 1 end
@@ -1771,15 +1778,17 @@ def journal_queries():
         first = "0 session time=10 install=A schema=31 start=login\n1 level 41\n2 count"
         second = "0 session time=20 install=A schema=31 start=chunk\n3 level 42\n4 count"
 
-        def put(generation="G", corrupt=0):
+        def put(generation="G", corrupt=0, pruned=False):
             lua = Lua()
             m = lua.table(bytes=0, roots={})
             for n, text in enumerate((first, second), 1):
                 lua.M.Commit(m, n, len(text), lua.M.Digest(text))
-            save.write_text('HarvestDB={["install"]="A",["seq"]=2,["chunks"]={%s,%s},'
+            # pruned: chunk 1 taken off the save (tools/harvest_archive.py --prune), its copy in the archive only
+            chunks = "[2]=" + json.dumps(second) if pruned else json.dumps(first) + "," + json.dumps(second)
+            save.write_text('HarvestDB={["install"]="A",["seq"]=2,["chunks"]={%s},'
                             '["manifest"]={["install"]="A",["generation"]="%s",["cut"]=2,'
                             '["bytes"]=%d,["root"]=%d,["roots"]={%d,%d}}}' %
-                            (json.dumps(first), json.dumps(second), generation, m.bytes, m.root, m.roots[1]+corrupt, m.root))
+                            (chunks, generation, m.bytes, m.root, m.roots[1]+corrupt, m.root))
 
         def reject():
             try:
@@ -1799,8 +1808,31 @@ def journal_queries():
                 assert journal.select("level offer")[-1] is last
             older, later = root / "1.txt", root / "2.txt"
             later.write_bytes(second.encode())
+            journal.refresh()
+            assert journal.select("level")[-1] is last
+            assert journal.copied_through == 0, "chunk 2 copied, chunk 1 not yet"
+            put(pruned=True)
             reject()
             older.write_bytes(first.encode())
+            journal.refresh()
+            assert journal.select("level")[-1] is last and list(journal.chunks) == [1, 2]
+            assert journal.copied_through == 2
+            # a snapshot of chunk files (places_pack --harvest) is taken only as a prefix of the journal
+            snap = root / "snap"
+            snap.mkdir()
+            (snap / "1.txt").write_bytes(first.encode())
+            assert harvest.archive_prefix([snap / "1.txt"], journal.chunks, "A") == {1: first}
+            (snap / "2.txt").write_bytes(first.encode())
+            for paths in ([snap / "2.txt"], [snap / "1.txt", snap / "2.txt"]):
+                try:
+                    harvest.archive_prefix(paths, journal.chunks, "A")
+                except ValueError:
+                    continue
+                raise AssertionError(f"took a gap or a changed chunk as the journal's: {paths}")
+            older.write_bytes(first.replace("41","40").encode())
+            reject()
+            older.write_bytes(first.encode())
+            put()
             journal.refresh()
             assert journal.select("level")[-1] is last
             older.write_bytes(first.replace("41","40").encode())

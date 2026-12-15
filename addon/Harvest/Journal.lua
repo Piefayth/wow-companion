@@ -55,7 +55,8 @@ local M = H.Model
 -- lines' client clock in milliseconds (ms: Path.lua, Kills.lua) and the edge line's mid-walk "hold"
 -- snapshot (Edges.lua). Schema 29 embeds the synchronous plate readings in at (Path.lua).
 -- Schema 30 adds time-stamped service observations. Schema 31 replaces the number
--- extracted from an error with the ID of its local message.
+-- extracted from an error with the ID of its local message. Schema 32 gives the empty line its
+-- group (Windows.lua: Loot read every empty window as solo).
 
 local CHUNK = 900 -- seconds a chunk stays open
 
