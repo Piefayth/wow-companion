@@ -2,8 +2,8 @@
 -- with Recast from the game client's own terrain, buildings and models and written by tools/nav/pack.py, which
 -- says the bytes; docs/proposals/navmesh.md is the design). Each map is one addon, WowCompanion_Walk<inst> (its
 -- components' reach, the drops between them, which part holds each ADT), and its ADTs a few more,
--- WowCompanion_Walk<inst>_<part>. A map's addon is loaded when the map is first
--- asked about and a part when an ADT in it is, in a fight too (data only: the channel's slots load so in fights). The bytes are this file's alone: the Compendium (Harvest_Checklist's
+-- WowCompanion_Walk<inst>_<part>. The first read loads the map and each ADT's first read loads its part,
+-- in a fight too. Checking availability loads neither. The bytes are this file's alone: the Compendium (Harvest_Checklist's
 -- Sources.lua) asks the ground through T.TileAt, T.Reach and T.GroundRead.
 --
 -- The mesh. An ADT (tx, ty; key ty * 64 + tx; its least corner x0 = (31 - ty) * TILE, y0 = (31 - tx) * TILE) is
@@ -16,10 +16,10 @@
 --   T.Maps                 { [inst] = { reach, drops, parts, marks (the bound's landmarks), places (packed
 --                          standing components per fixed travel place id: { x, y, z or false, comp, ... }), tiles } }:
 --                          what the maps' addons fill
---   T.Game                 the game as the reader asks it: AddOnExists(name), LoadAddOn(name), Inflate(s)
+--   T.Game                 the game as the reader asks it: CanLoad(name), LoadAddOn(name), Inflate(s)
 --                          (the bytes a string of zlib in base64 holds, nil when it does not);
 --                          tools/test_walkmaps.py stands in for it
---   T.HasWalkMaps(inst)    whether inst has walking maps: installed, and not refused by the game once asked to load
+--   T.HasWalkMaps(inst)    whether the map is loaded or loadable on demand for this character, even if corrupt
 --   T.WalkMaps(inst)       the map's table, its map-wide part unpacked (fixed: a byte a component, 2 walked to
 --                          from a fixed place, 1 by a drop only, 0 not; dropBytes, dropCount; partOf: a byte an
 --                          ADT); true while it is being loaded (ask again: its load, then each piece of its three
@@ -99,10 +99,7 @@ local floor, ceil, sqrt, abs, min, max = math.floor, math.ceil, math.sqrt, math.
 -- filled once by each walking map addon's load, which never runs again in a UI session: kept across a second run
 T.Maps = T.Maps or {}
 T.Game = {
-	AddOnExists = function(name)
-		local got, _, _, _, reason = C_AddOns.GetAddOnInfo(name)
-		return got ~= nil and reason ~= "MISSING"
-	end,
+	CanLoad = function(name) return C_AddOns.IsAddOnLoadable(name, UnitGUID("player"), true) end,
 	LoadAddOn = function(name) return C_AddOns.LoadAddOn(name) end,
 	Inflate = function(s)
 		local ok, b = pcall(C_EncodingUtil.DecodeBase64, s)
@@ -175,13 +172,11 @@ function T.Dataset(c)
 	return d.dataset
 end
 
--- Registration is authoritative, and all readers share one synchronous attempt per Background frame. The game's
--- answer stands for the session: "ready" (it registered), "corrupt" (loaded, registering nothing) or "none" (not
--- installed, or refused: DISABLED and the like), each but the first answered nil, would not load. T.HasWalkMaps
--- reads the same answer: whether the game refuses an installed addon is known only by asking it to load.
+-- Check each package once per session. A load replaces that answer with "ready" (registered),
+-- "corrupt" (loaded without registering) or "none" (refused). Readers share one load per Background frame.
 local packages, loadedFrame = {}
 local function answer(id)
-	if packages[id] == nil and not T.Game.AddOnExists(id) then packages[id] = "none" end
+	if not packages[id] then packages[id] = T.Game.CanLoad(id) and "available" or "none" end
 	return packages[id]
 end
 local function load(inst, part, key)
@@ -192,12 +187,12 @@ local function load(inst, part, key)
 	end
 	fresh()
 	if registered() then return true end
-	local frame = sliceStart()
-	if packages[id] == "loading" or frame and frame == loadedFrame then
+	local state, frame = answer(id), sliceStart()
+	if state == "loading" or state == "available" and frame and frame == loadedFrame then
 		if running then coroutine.yield() end
 		return true
 	end
-	if answer(id) then return nil end
+	if state ~= "available" then return nil end
 	loadedFrame, packages[id] = frame, "loading"
 	local ok = counted("load", T.Game.LoadAddOn, id)
 	packages[id] = registered() and "ready" or ok and "corrupt" or "none"
@@ -245,7 +240,6 @@ local function source(d, inst, key)
 	if part == 0 then return false end
 	if not part then return nil end
 	if d.tiles[key] then return d.tiles[key] end
-	if packages[name(inst,part)] == "ready" then return nil end
 	return load(inst, part, key)
 end
 
@@ -647,8 +641,8 @@ local function adt(inst, d, key, hold, surface)
 		local part = d.partOf and byte(d.partOf,key+1)
 		if part==0 then return false end
 		if part and not d.tiles[key] then
-			local state=packages[name(inst,part)]
-			if state and state~="loading" then return "fail" end
+			local state = answer(name(inst, part))
+			if state ~= "available" and state ~= "loading" then return "fail" end
 		end
 		return nil
 	end
@@ -1121,9 +1115,9 @@ local locOut, locPt, locCand = {}, {}, {}
 
 function T.Locate(c, x, y, z, was, ze)
 	local d = T.Maps[c]
-	local state = packages[name(c)]
-	if not d and state == "none" then return nil, "no map" end
-	if d and d.corrupt or not d and state == "corrupt" then return nil, "unreadable" end
+	local state = not d and answer(name(c))
+	if state == "none" then return nil, "no map" end
+	if d and d.corrupt or state == "corrupt" then return nil, "unreadable" end
 	if not d or not d.partOf then return nil, "unread" end
 	local dataset = T.Dataset(c)
 	local synthZ, wasComp = false, nil

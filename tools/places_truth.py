@@ -275,7 +275,7 @@ def replay(data, last_chunk, before=None):
     """Feed serialized chunks to Records and Checklist's production record dispatch.
 
     Only the client APIs used by the offline fold and ground reader are supplied.
-    Walk.lua loads its own shipped data parts on demand through C_AddOns.
+    Walk.lua loads its shipped data parts on demand.
     """
     lua = sim_places.luagame.runtime()
     _, records, _ = sim_places.load(lua)
@@ -288,8 +288,6 @@ def replay(data, last_chunk, before=None):
         world = {int(r["ID"]) for r in csv.DictReader(src) if r["InstanceType"] == "0"}
     world_zones = {ui for ui, f in maps.items() if types.get(ui, 0) >= 3 and f.instance in world}
     parts = {p.parent.name: p for p in root.glob("WowCompanion_Walk*/*.lua")}
-    g.loadPart = lambda name: lua.execute(parts[name].read_bytes()) or True
-    g.hasPart = lambda name: name if name in parts else None
     g.mapInfo = lambda m: lua.table_from({"mapType": types[m]}) if m in types else None
     g.mapSize = lambda m: maps[m][3:] if m in maps else (None, None)
     g.mapOrigin = lambda m: maps[m][:3] if m in maps else (None, None, None)
@@ -300,14 +298,16 @@ def replay(data, last_chunk, before=None):
         Harvest.Chunks, Harvest.On = noop, noop
         HarvestChecklist.Game = { CVar = noop, MapInfo = mapInfo, MapSize = mapSize, MapOrigin = mapOrigin }
         Enum = { UIMapType = { Zone = 3 }, CompressionMethod = { Zlib = 1 } }
-        C_AddOns = { GetAddOnInfo = hasPart, LoadAddOn = loadPart }
         InCombatLockdown = function() return false end
         debugprofilestop = CPU_MS
         CreateFrame = function() return { SetScript = noop, RegisterEvent = noop } end
     """)
-    for name in ("WowCompanion_Travel/Walk", "Harvest_Checklist/Checklist",
-                 "Harvest_Checklist/Creatures", "Harvest_Checklist/Book"):
-        lua.execute((root / (name + ".lua")).read_bytes())
+    lua.execute((root / "WowCompanion_Travel/Walk.lua").read_bytes())
+    game = g.WC.Travel.Game
+    game.CanLoad = parts.__contains__
+    game.LoadAddOn = lambda name: lua.execute(parts[name].read_bytes()) or True
+    for name in ("Checklist", "Creatures", "Book"):
+        lua.execute((root / "Harvest_Checklist" / (name + ".lua")).read_bytes())
     c = g.HarvestChecklist
     exposure = Exposure()
     c.OnRecord(exposure.record, lua.table())

@@ -141,7 +141,7 @@ def _load_walk_runtime(with_arrow=False, with_route=False):
 
     g = lua.globals()
     g.WC.Travel.Game = lua.table(
-        AddOnExists=lambda name: (ADDON / name).is_dir(),
+        CanLoad=lambda name: (ADDON / name).is_dir(),
         LoadAddOn=load_addon,
         Inflate=inflate,
     )

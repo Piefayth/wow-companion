@@ -65,6 +65,7 @@ The frames, textures and font strings are strict stand-ins: a method no bare wid
 import math
 import multiprocessing
 import os
+from pathlib import Path
 import random
 import re
 import sys
@@ -2138,8 +2139,13 @@ def loader():
     import plan_replay as replay
 
     lua = replay.runtime(60)
+    lua.execute(Path(replay.ADDON, "Harvest_Checklist", "Sources.lua").read_bytes())
     lua.execute("""
         local T=WC.Travel
+        local S=HarvestChecklist.Sources
+        -- The addon list includes maps enabled only for another character.
+        C_AddOns.GetAddOnInfo=function(id) return id,nil,nil,true end
+        assert(S.HasGround(1) and not T.Maps[1], "checking an enabled map loaded it")
         local calls,load={},T.Game.LoadAddOn
         T.Game.LoadAddOn=function(id)
             calls[id]=(calls[id] or 0)+1
@@ -2162,12 +2168,25 @@ def loader():
         A.stage,A.b="fail",nil
         assert(T.Mesh.adt(1,T.Maps[1],at.a,hold,true)=="fail")
         WC.WorkStats.active=nil
-        T.Game.AddOnExists=function() return false,"MISSING" end
-        assert(not T.WalkMaps(9) and select(2,T.Locate(9,0,0))=="no map")
-        T.Game.AddOnExists=function() return true end
+        local checks=0
+        C_AddOns.IsAddOnLoadable=function(id,character,demandLoaded)
+            assert(character==UnitGUID("player") and demandLoaded==true)
+            if id=="WowCompanion_Walk9" then return false,"MISSING" end
+            if id=="WowCompanion_Walk12" then checks=checks+1 return false,"DISABLED" end
+            if id=="WowCompanion_Walk13_1" then return false,"DISABLED" end
+            return true
+        end
+        T.Game.LoadAddOn=function(id) error("tried to load "..id) end
+        assert(not S.HasGround(12) and not T.Reach(12,{}), "disabled map offered before the first load")
+        assert(not T.WalkMaps(12) and select(2,T.Locate(12,0,0))=="no map" and checks==1)
+        assert(select(2,T.Locate(9,0,0))=="no map" and not T.WalkMaps(9))
+        T.Maps[13]={partOf=string.rep(string.char(1),4096),tiles={}}
+        assert(S.HasGround(13) and select(2,T.Locate(13,1,1))=="unreadable")
+        assert(T.Load(13,1,1,{}), "disabled tile package still pending")
         T.Game.LoadAddOn=function() return true end
         assert(not T.WalkMaps(10) and select(2,T.Locate(10,0,0))=="unreadable")
-        -- a map the game refuses to load (disabled in the AddOns list): no map, asked of the game once
+        -- The game can still refuse a package after a successful check.
+        assert(S.HasGround(11))
         local refused=0
         T.Game.LoadAddOn=function() refused=refused+1 return false,"DISABLED" end
         for i=1,50 do
@@ -2176,10 +2195,10 @@ def loader():
         end
         WC.WorkStats.active=nil
         assert(refused==1 and select(2,T.Locate(11,0,0))=="no map", "a refused map asked again")
-        -- whether a map is there is the load's answer: missing and refused ones are not, a corrupt one is
         assert(not T.HasWalkMaps(9) and not T.HasWalkMaps(11) and T.HasWalkMaps(10), "two answers to whether a map is there")
+        assert(not S.HasGround(11) and not S.HasGround(12) and S.HasGround(10))
     """)
-    print("ok   One shared load a package, missing, corrupt and refused maps answered at once, and asked whether there alike")
+    print("ok   Shared map loads, disabled and missing maps skipped, corrupt and refused loads distinguished")
 
 
 def tour_contacts():

@@ -417,8 +417,6 @@ def shipped(each=4, maps=(0, 1)):
         repack(lua, m, header)
         lua.execute("""
 local T = WC.Travel
-T.Game.AddOnExists = function() return true end
-T.Game.LoadAddOn = function() return true end
 T.Game.Inflate = function(s) return C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), 1) end
 """)
         d = lua.eval("function(m) local T = WC.Travel local d repeat d = T.WalkMaps(m) until d ~= true return d end")(m)

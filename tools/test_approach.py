@@ -230,7 +230,7 @@ def shipped():
             lua.execute(file.read_bytes())
         return True
     T = lua.globals().WC.Travel
-    T.Game = lua.table(AddOnExists=lambda name: (root / name).is_dir(), LoadAddOn=load,
+    T.Game = lua.table(CanLoad=lambda name: (root / name).is_dir(), LoadAddOn=load,
                        Inflate=lambda s: zlib.decompress(base64.b64decode(s.encode("latin1"))).decode("latin1"))
     known = {22, 23, 25, 29, 30, 38, 40, 42, 44, 48, 53, 55, 58, 61, 69, 72, 77, 79, 80, 559, 3242}
     finish = lua.eval("function(j) while not j.Step(function() return true end) do end; return j.legs end")

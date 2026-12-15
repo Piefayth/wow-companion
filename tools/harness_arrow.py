@@ -160,7 +160,7 @@ def shipped_mesh():
         loaded["ms"] += luagame.cpu_ms() - t
         return b
 
-    g.WC.Travel.Game = lua.table(AddOnExists=lambda name: os.path.isdir(os.path.join(addon, name)),
+    g.WC.Travel.Game = lua.table(CanLoad=lambda name: (addon / name).is_dir(),
                                  LoadAddOn=load, Inflate=inflate)
     return lua, loaded
 
