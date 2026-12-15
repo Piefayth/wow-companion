@@ -132,6 +132,12 @@ local current
 function Store.read(reader,fn,...)
 	local previous, wants = current, Fmt.wants
 	current = reader
+	if coroutine.running() then
+		local result = fn(...)
+		current = previous
+		if wants ~= Fmt.wants then Fmt.setWants(wants) end
+		return result
+	end
 	local ok,result = pcall(fn,...)
 	current = previous
 	if wants ~= Fmt.wants then Fmt.setWants(wants) end
@@ -303,8 +309,10 @@ local function advance(stop,j)
 	if jobs[j.key] ~= j then return true end
 	retire(j)
 	if not ok then
-		C.LoadLog.jobError = tostring(publish)
-		WC.Problem("Compendium calculation failed: " .. tostring(publish))
+		local label = j.label or j.key
+		C.LoadLog.jobError = label .. ": " .. tostring(publish)
+		WC.Problem("Compendium calculation failed (" .. label .. "): " .. tostring(publish))
+		if j.onError then j.onError(publish) end
 	elseif j.valid and not j.valid() then
 		stats.cancelled = stats.cancelled+1
 		Store.dirty("list")
@@ -1678,7 +1686,7 @@ function Store.searchWork(s)
 	local j = s.job
 	if not j then return false end
 	if not j.run then
-		j.run = coroutine.wrap(function()
+		j.run = coroutine.create(function()
 			if not j.m then
 				C.LoadLog.lookups = (C.LoadLog.lookups or 0)+1
 				j.m = C.Find.Match(FX.ix,j.text,pace,C.Claims.Indexes(true),localizedHits)
@@ -1716,9 +1724,14 @@ function Store.searchWork(s)
 			return true
 		end)
 	end
-	local wants = Fmt.wants
-	local done = j.run()
+	local previous, wants = current, Fmt.wants
+	local ok, done = coroutine.resume(j.run)
+	current = previous
 	Fmt.setWants(wants)
+	if not ok then
+		j.run = nil
+		error(done, 0)
+	end
 	return done
 end
 -- Bin presence and sample weight separately. Confidence is looks / (looks + OCC_EMPTY).

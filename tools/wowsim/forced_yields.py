@@ -62,17 +62,17 @@ class YieldSim(WoWSim):
             function expire(site)
                 if coroutine.running() then hits[site] = true return true end
             end
-            local function observe(ok,...)
+            local function observe(co, ok, ...)
                 if not ok and tostring((...)):find("yield across",1,true) then
-                    violations[#violations+1] = debug.traceback(tostring((...)))
+                    violations[#violations+1] = co and debug.traceback(co, tostring((...))) or debug.traceback(tostring((...)))
                 end
                 return ok,...
             end
-            pcall = function(...) return observe(protected(...)) end
+            pcall = function(...) return observe(nil, protected(...)) end
             xpcall = function(fn, handler)
-                return extended(fn, function(err) observe(false, err) return handler(err) end)
+                return extended(fn, function(err) observe(nil, false, err) return handler(err) end)
             end
-            coroutine.resume = function(...) return observe(resume(...)) end
+            coroutine.resume = function(co, ...) return observe(co, resume(co, ...)) end
         """)
 
     def _execute_lua_file(self, path, addon_name, addon_ns):
@@ -216,15 +216,49 @@ class ForcedYields(unittest.TestCase):
             C.BookFormat.wideMap[-101] = false
             S.retryZones()
             untilDone(function() return C.LoadLog.pendingClaimZones==prev end)
-            C.journal.tx.restored = true
-            local w = S.mount()
-            C.BookListModel.prepare({place=C.BookPlaces.spells()},nil,w)
-            untilDone(function()
-                local model = S.jobs["model:"..tostring(w)]
-                if model then WC.Step(model,math.huge) end
-                if w.spell and S.jobs[w.spell.slot] then WC.Step(S.jobs[w.spell.slot],math.huge) end
-                return not model and w.spell and not S.jobs[w.spell.slot]
+            -- Store.read inside a coroutine must not wrap in pcall (Lua 5.1 C-call boundary).
+            local readCo = coroutine.create(function()
+                return S.read(S.loading.W, function()
+                    coroutine.yield("ok")
+                    return 42
+                end)
             end)
+            local rok, rv = coroutine.resume(readCo)
+            assert(rok and rv == "ok", tostring(rv))
+            rok, rv = coroutine.resume(readCo)
+            assert(rok and rv == 42, tostring(rv))
+            C.journal.tx.restored = true
+            local me = C.BookFormat.me()
+            S.book.taxis = S.book.taxis or {}
+            S.book.travel = S.book.travel or {}
+            S.book.recipes = S.book.recipes or {}
+            S.book.crafts = S.book.crafts or {}
+            S.book.taxis[1451] = { [me] = { t = 100, rows = { { node = 1, x = 500, y = 500, known = true } } } }
+            S.book.travel[me] = { count = 1 }
+            S.book.travel[me .. ":0"] = { { kind = "flight", from = { map = 1451, x = 500, y = 500 }, to = { map = 1454, x = 400, y = 400 } } }
+            S.book.recipes[me] = { [2329] = true }
+            S.book.crafts[2329] = { [me] = { n = 1, line = 171, lo = 1, hi = 5, places = {} } }
+            C.Recipes[2329] = C.Recipes[2329] or { "Elixir of Lion's Strength", { 8170, 1 }, { 8170, 1 } }
+            local P = C.BookPlaces
+            local w = S.mount(nil, C.BookList.stage)
+            for _, place in ipairs({
+                P.home(),
+                P.list("zone", 1451, "Silithus"),
+                P.list("zone", 1454, "Orgrimmar"),
+                P.list("zone", "none", "Unplaced"),
+                P.list("recipes", nil, "Professions"),
+                P.thing("item:8170"),
+                P.thing("recipe:2329"),
+                P.spells(),
+            }) do
+                C.BookListModel.prepare({place=place, filter="all"}, nil, w)
+                untilDone(function()
+                    local model = S.jobs["model:"..tostring(w)]
+                    if model then WC.Step(model, math.huge) end
+                    if w.spell and S.jobs[w.spell.slot] then WC.Step(S.jobs[w.spell.slot], math.huge) end
+                    return not model and (not w.spell or not S.jobs[w.spell.slot])
+                end)
+            end
             local query = {}
             C.BookIndex.search("leather",query)
             for i=1,10000 do if S.searchWork(query)==true then break end end

@@ -1157,6 +1157,11 @@ function List.prepare(ent,links,reader)
 		reader.awaited = kept.awaited or {}
 		if not ent.reorder then return kept end
 	end
+	if q.failed then
+		return { items = { { key = "error", note = "This page could not be calculated." } },
+			chips = staticChips(place), chip = ent.filter or "all",
+			awaited = {}, wants = { items = {}, spells = {}, quests = {}, npcs = {} } }
+	end
 	local slot = "model:"..tostring(reader)
 	if not Store.pending(slot) then
 		local input = snapshot(ent,links)
@@ -1176,7 +1181,11 @@ function List.prepare(ent,links,reader)
 				reader.notify("model")
 			end
 		end,q,nil,q.current)
-		job.reader = reader
+		job.reader, job.label = reader, "model:" .. (place.id or place.set or place.kind or "?")
+		job.onError = function(err)
+			q.failed = tostring(err)
+			reader.notify("model")
+		end
 	end
 	local fallback = q.last or kept or q.held
 	if fallback then
