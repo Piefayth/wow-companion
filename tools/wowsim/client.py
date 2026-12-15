@@ -2101,6 +2101,11 @@ do
 				fg.GlowTexture = fg:CreateTexture(nil, "BACKGROUND")
 				fg:Hide()
 				f.FrameGlow = fg
+			elseif template:find("InputIconTextureFrameTemplate", 1, true) then
+				function f:SetInputKey(key) self.mappedButtonKey = key end
+				function f:SetIsHoldAction(on) self.isHoldAction = on end
+				function f:BeginHold(duration) assert(self.isHoldAction) self.holdDuration = duration end
+				function f:EndHold() assert(self.isHoldAction) self.holdDuration = nil end
 			elseif template:find("MoneyInputFrameTemplate", 1, true) then
 				local pfx = f:GetName()
 				local gb = origCF("EditBox", pfx and (pfx .. "Gold") or nil, f)
@@ -2140,6 +2145,8 @@ end
 -- Forever 1.60.1 C++ engine bindings & system APIs
 CreateFontFamily = CreateFontFamily or function(name, members) return CreateFont(name) end
 GetBindingText = GetBindingText or function(key) return tostring(key or "") end
+-- Headless mode has no glyph atlases. UIBridge supplies them when attached.
+InputIconTextureSetUtility = { GetNormalActiveInputIconButtonTexture = function() return nil end }
 SetPortraitTextureFromCreatureDisplayID = SetPortraitTextureFromCreatureDisplayID or function() end
 IsUsingGamepad = IsUsingGamepad or function() return SIM_MOUSE_MODE == false end
 CanAutoSetGamePadCursorControl = CanAutoSetGamePadCursorControl or function() return false end

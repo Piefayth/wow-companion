@@ -9,33 +9,33 @@ local B = SimpleControllerBags
 local box
 
 local function clear()
-	if not box then return end
+	if not box:IsShown() then return end
 	box:SetText("")
 	box:ClearFocus()
 	box:Hide()
 end
 
-local function make()
+function B.BuildSearch(bags)
 	box = CreateFrame("EditBox", "SimpleControllerBagsSearch", UIParent, "SearchBoxTemplate")
 	box:SetSize(220, 20)
 	box:SetFrameStrata("DIALOG")
 	box:SetAutoFocus(false)
-	box:SetPoint("BOTTOMLEFT", B.frame, "TOPLEFT", 18, 2)
+	box:SetPoint("BOTTOMLEFT", bags, "TOPLEFT", 18, 2)
 	box:HookScript("OnTextChanged", function(self) C_Container.SetItemSearch(self:GetText()) end)
 	box:HookScript("OnEnterPressed", function(self) self:ClearFocus() end)
 	box:HookScript("OnEditFocusLost", function(self) if self:GetText() == "" then self:Hide() end end)
 	box:Hide()
-	B.frame:HookScript("OnHide", clear)
+	bags:HookScript("OnHide", clear)
 end
 
-local function searching() return box and box:GetText() ~= "" end
+local function searching() return box:GetText() ~= "" end
 
 B.MenuEntry{ label = function() return searching() and "Clear search" or (SEARCH or "Search") end,
 	run = function()
 		if searching() then clear() return end
-		if not box then make() end
 		box:Show()
 		box:SetFocus()
-		-- after the menu has let the pad go
-		if SimpleControllerKeyboard then C_Timer.After(0, SimpleControllerKeyboard.Toggle) end
+		if SimpleControllerKeyboard then
+			SimpleControllerKeyboard.Edit(box, function() box:ClearFocus() end)
+		end
 	end }

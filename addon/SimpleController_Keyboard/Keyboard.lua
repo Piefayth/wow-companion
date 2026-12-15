@@ -546,7 +546,6 @@ local function passOn(key)
 	return pass
 end
 
-local catching = false
 local function startCatching()
 	catcher:SetScript("OnGamePadButtonDown", function(_, key)
 		if passOn(key) then return end
@@ -602,17 +601,6 @@ local function startCatching()
 	end)
 	catcher:SetPropagateKeyboardInput(false)
 	catcher:EnableGamePadButton(true)
-	catching = true
-end
-if InCombatLockdown() then
-	local wait = CreateFrame("Frame")
-	wait:RegisterEvent("PLAYER_REGEN_ENABLED")
-	wait:SetScript("OnEvent", function(self)
-		self:UnregisterAllEvents()
-		startCatching()
-	end)
-else
-	startCatching()
 end
 catcher:SetScript("OnUpdate", function()
 	if not held or GetTime() < nextAt then return end
@@ -896,6 +884,12 @@ local function build()
 	frame.page = page
 end
 
+-- A bag search can be the first use of the keyboard, mid-fight.
+SimpleController.AfterCombat(function()
+	build()
+	startCatching()
+end)
+
 -- `said`: words already in the line, with the highlight on Done (Search)
 local function open(box, said)
 	if box:IsForbidden() then
@@ -910,11 +904,10 @@ local function open(box, said)
 		say(("%s (%s: %s)"):format(REFUSED, KB.PathOf(box), why))
 		return
 	end
-	if not catching then
+	if not frame then
 		say("The keyboard is ready after this fight: the UI loaded during it.")
 		return
 	end
-	if not frame then build() end
 	closeFlyouts()
 	target, shifted, symbols = box, false, false
 	letGo()

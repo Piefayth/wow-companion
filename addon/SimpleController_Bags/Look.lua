@@ -161,7 +161,7 @@ local function build()
 		-- and take them back on leaving, or cross on another window's button (a clam's
 		-- loot) still clicks this slot (2026-11-28)
 		SecureHandlerWrapScript(b, "OnLeave", f, [[ control:ClearBindings() ]])
-		b:HookScript("OnEnter", function(self) f:Mark(self, bag, slot) end)
+		b:HookScript("OnEnter", function(self) f:Mark(self) end)
 		b:HookScript("OnLeave", function() f:Mark(nil) end)
 		SmartNavigation_MarkFrameFocusable(b) -- rules: ok made out of a fight only (Layout waits a fight out)
 		buttons[key] = b
@@ -494,10 +494,12 @@ local function build()
 		self:Paint()
 	end
 
-	-- the highlight, on the slot the cursor is on (none: hidden), where the carried
-	-- item is drawn
-	function f:Mark(frame, bag, slot)
-		self.focused = bag and buttons[bag * 100 + slot]
+	f.destroy = B.BuildDestroy()
+	B.BuildSearch(f)
+	local menu = B.BuildMenu(f)
+	function f:Mark(frame)
+		if frame ~= self.focused then menu:Hide() end
+		self.focused = meta[frame] and frame
 		hl:ClearAllPoints()
 		if frame then hl:SetPoint("CENTER", frame, "CENTER") hl:Show() else hl:Hide() end
 		self:Carry()
@@ -544,6 +546,7 @@ local function build()
 	end)
 	-- new things glow for one opening, as Blizzard's bags do (UpdateNewItemList)
 	f:HookScript("OnHide", function()
+		f:Mark(nil)
 		for bag = 0, NUM_BAG_SLOTS do
 			for slot = 1, C_Container.GetContainerNumSlots(bag) do C_NewItems.RemoveNewItem(bag, slot) end
 		end
@@ -555,12 +558,6 @@ local function build()
 	B.Open(f)
 end
 
-if InCombatLockdown() then
-	local w = CreateFrame("Frame")
-	w:RegisterEvent("PLAYER_REGEN_ENABLED")
-	w:SetScript("OnEvent", function(self) self:UnregisterAllEvents() build() end)
-else
-	build()
-end
+SimpleController.AfterCombat(build)
 
 end

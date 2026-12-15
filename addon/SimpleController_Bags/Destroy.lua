@@ -1,14 +1,8 @@
--- Destroying an item (SimpleControllerBags.ConfirmDestroy): a confirmation laid out as
--- Blizzard's StaticPopup, whose Destroy is the player's press (DeleteCursorItem needs a
--- hardware event: the pad press itself). Hold cross and release to destroy; circle cancels, in a fight too:
--- the keys come from a catcher taking the pad while it shows (as the item menu's,
--- measured in a fight 2026-11-28), never override bindings, which a fight refuses. Picking
--- an item up from our code works in a fight (docs/history.md, trial 1). The item is
--- checked again at the press, so a sort in between cannot destroy the wrong one. Agent
--- code cannot delete, but may open this.
+-- Hold cross and release to destroy, circle to cancel. The dialog takes
+-- pad input while shown. Only a player's release can delete, after
+-- checking the item identity, count and protection again.
 
 local B = SimpleControllerBags
-local f
 
 local function padIcon(button, key)
 	local icon = CreateFrame("Frame", nil, button, "InputIconTextureFrameTemplate")
@@ -23,17 +17,7 @@ local function padIcon(button, key)
 	return icon
 end
 
-local yes, no, ring, source, began
 local HOLD = 0.8
-local function stop()
-	source, began = nil, nil
-	if ring then ring:EndHold() end
-end
-local function begin(input)
-	if source then return end
-	source, began = input, GetTime()
-	ring:BeginHold(HOLD)
-end
 local function guid(bag, slot)
 	local loc = ItemLocation:CreateFromBagAndSlot(bag, slot)
 	return loc:IsValid() and C_Item.GetItemGUID(loc) or nil
@@ -42,8 +26,8 @@ end
 -- Blizzard's own pieces (GameDialog.xml / GameDialog.lua, read 2026-11-30): the diamond
 -- dialog border over the dark dialog stone inset 7, the alert icon at the left, the text
 -- in UserScaledFontGameHighlight, StaticPopupButtonTemplate's dialog buttons
-local function dialogButton(name)
-	local b = CreateFrame("Button", name, f)
+local function dialogButton(parent, name)
+	local b = CreateFrame("Button", name, parent)
 	b:SetSize(128, 21)
 	for _, s in ipairs({ { "SetNormalTexture", "Up" }, { "SetPushedTexture", "Down" }, { "SetHighlightTexture", "Highlight" } }) do
 		b[s[1]](b, "Interface\\Buttons\\UI-DialogBox-Button-" .. s[2])
@@ -56,8 +40,9 @@ local function dialogButton(name)
 	return b
 end
 
-local function build()
-	f = CreateFrame("Frame", "SimpleControllerBagsDestroy", UIParent)
+function B.BuildDestroy()
+	local f = CreateFrame("Frame", "SimpleControllerBagsDestroy", UIParent)
+	f:Hide()
 	f:SetSize(420, 78) -- Blizzard's alert dialogs are 420 wide (Mainline GameDialog GetInitialWidth)
 	f:SetPoint("TOP", 0, -135)
 	f:SetFrameStrata("FULLSCREEN_DIALOG")
@@ -77,9 +62,21 @@ local function build()
 	f.text:SetWidth(290) -- GetDesiredTextWidth
 	f.text:SetPoint("TOP", 0, -16) -- TopSpacer
 	f.text:SetJustifyH("CENTER")
-	yes = dialogButton("SimpleControllerBagsDestroyYes")
+	local yes = dialogButton(f, "SimpleControllerBagsDestroyYes")
 	yes:SetPoint("TOPRIGHT", f.text, "BOTTOM", -5, -9) -- buttons 9 under the text, 10 apart
 	yes:SetText("Hold: Destroy")
+	local ring = padIcon(yes, "PAD1")
+	ring:SetIsHoldAction(true)
+	local source, began
+	local function stop()
+		source, began = nil, nil
+		ring:EndHold()
+	end
+	local function begin(input)
+		if source then return end
+		source, began = input, GetTime()
+		ring:BeginHold(HOLD)
+	end
 	local function release(input)
 		if input ~= source then return end
 		local elapsed = GetTime() - began
@@ -104,16 +101,10 @@ local function build()
 	yes:SetScript("OnMouseDown", function(_, key) if key == "LeftButton" then begin("mouse") end end)
 	yes:SetScript("OnMouseUp", function(_, key) if key == "LeftButton" then release("mouse") end end)
 	yes:SetScript("OnLeave", function() if source == "mouse" then stop() end end)
-	no = dialogButton("SimpleControllerBagsDestroyNo")
+	local no = dialogButton(f, "SimpleControllerBagsDestroyNo")
 	no:SetPoint("TOPLEFT", f.text, "BOTTOM", 5, -9)
 	no:SetText(NO or "No")
 	no:SetScript("OnClick", function() f:Hide() end)
-	-- Blizzard's own pad icon on a popup button (GamepadMode.AddGamepadIconToButton,
-	-- FrameReformUtility.lua, read 2026-11-30): the icon is 0.8 of the button's height,
-	-- just left of the label 3 apart, and the label moves right by half of that so the
-	-- pair is centred together in the button.
-	ring = padIcon(yes, "PAD1")
-	ring:SetIsHoldAction(true)
 	padIcon(no, "PAD2")
 	f:EnableGamePadButton(true)
 	f:SetPropagateKeyboardInput(false)
@@ -127,17 +118,17 @@ local function build()
 		self.onClose = nil
 		if done then pcall(done) end
 	end)
-	f:Hide()
+	return f
 end
 
 function B.ConfirmDestroy(bag, slot, onClose)
+	local f = B.frame and B.frame.destroy
+	if not f or f:IsShown() then return false end
 	local info = C_Container.GetContainerItemInfo(bag, slot)
 	if not info or not info.itemID then return false end
 	if B.Lock.At(bag, slot) then B.Say("Locked: unlock it to destroy it.") return false end
-	if not f then build() end
 	local id = guid(bag, slot)
 	if not id then return false end
-	stop()
 	f.guid, f.count = id, info.stackCount
 	f.bag, f.slot, f.itemID, f.onClose = bag, slot, info.itemID, onClose
 	f.link = C_Container.GetContainerItemLink(bag, slot) or info.itemName or "?"

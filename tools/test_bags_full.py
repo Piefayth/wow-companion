@@ -7,8 +7,8 @@ from wowsim.world import BagSlot, ItemDef
 
 class TestBags(unittest.TestCase):
     def setUp(self):
-        self.sim = WoWSim(addons=["SimpleController", "SimpleController_Bags", "WowCompanion",
-                                  "WowCompanion_Market", "WowCompanion_Bags"])
+        self.sim = WoWSim(addons=["SimpleController", "SimpleController_Keyboard", "SimpleController_Bags",
+                                  "WowCompanion", "WowCompanion_Market", "WowCompanion_Bags"])
         self.sim.boot()
         self.lua = self.sim.lua
         self.assertEqual(self.sim.lua_errors, [])
@@ -16,6 +16,94 @@ class TestBags(unittest.TestCase):
     def tearDown(self):
         self.assertEqual(self.sim.lua_errors, [])
         self.assertEqual(self.sim.wc_problems, [])
+        self.assertEqual(self.sim.security.combat_violations, [])
+
+    def test_first_use_in_combat(self):
+        world = self.sim.world
+        world.bags = {b: {s: BagSlot(8170, 2) for s in range(1, n + 1)} for b, n in world.bag_sizes.items()}
+        self.lua.execute("""
+            function CursorHasItem() return false end
+            function InRepairMode() return false end
+            C_Container.SetItemSearch = function(text) filter = text end
+            SimpleControllerBagsFrame:Show()
+            TRIGGER(SimpleControllerBagsSlot0_1, "OnEnter")
+            creations = 0
+            function BeforeFrame() if InCombatLockdown() then creations = creations + 1 end end
+        """)
+        self.sim.enter_combat()
+        self.lua.execute("""
+            local menu = SimpleControllerBagsMenu
+            local destroy = SimpleControllerBagsDestroy
+            local search = SimpleControllerBagsSearch
+            assert(not menu:IsShown() and not destroy:IsShown() and not search:IsShown())
+            function press(frame, key)
+                assert(frame:IsShown() and frame:IsGamePadButtonEnabled() and not frame:GetPropagateKeyboardInput())
+                TRIGGER(frame, "OnGamePadButtonDown", key)
+                TRIGGER(frame, "OnGamePadButtonUp", key)
+            end
+            function openMenu()
+                SimpleControllerBagsMenuKey:Click()
+                assert(menu:IsShown())
+                return menu:GetHeight()
+            end
+            full = openMenu()
+            press(menu, "PAD2")
+            assert(not menu:IsShown())
+            function confirm()
+                local closed = 0
+                assert(SimpleControllerBags.ConfirmDestroy(0, 1, function() closed = closed + 1 end))
+                TRIGGER(destroy, "OnGamePadButtonDown", "PAD1")
+                press(destroy, "PAD2")
+                assert(closed == 1 and not destroy:IsShown())
+            end
+            confirm()
+            openMenu()
+            press(menu, "PAD1")
+            assert(not menu:IsShown())
+            press(destroy, "PAD1")
+            press(destroy, "PAD2")
+            assert(not destroy:IsShown())
+        """)
+        del world.bags[4][16]
+        self.sim.fire_event("BAG_UPDATE_DELAYED")
+        self.lua.execute("""
+            local menu, box = SimpleControllerBagsMenu, SimpleControllerBagsSearch
+            local taller = openMenu()
+            assert(taller > full)
+            press(menu, "PADDDOWN")
+            press(menu, "PAD1")
+            assert(menu:GetHeight() < full)
+            press(menu, "PAD2")
+            assert(menu:GetHeight() == taller)
+            press(menu, "PAD4")
+            function chooseSearch()
+                openMenu()
+                press(menu, "PADDUP")
+                press(menu, "PADDUP")
+                press(menu, "PAD1")
+                assert(not menu:IsShown())
+            end
+            function search()
+                chooseSearch()
+                assert(box:IsShown() and box:HasFocus())
+                assert(SimpleControllerKeyboardFrame:IsShown())
+                SimpleControllerKeyboard.Toggle()
+                assert(not box:IsShown() and not box:HasFocus() and not SimpleControllerKeyboardFrame:IsShown())
+            end
+            search()
+            chooseSearch()
+            box:SetText("Leather")
+            TRIGGER(box, "OnTextChanged")
+            SimpleControllerKeyboard.Toggle()
+            assert(filter == "Leather" and box:IsShown() and not box:HasFocus())
+            chooseSearch()
+            assert(not box:IsShown() and box:GetText() == "")
+            confirm()
+        """)
+        self.sim.tick()
+        self.assertEqual(self.lua.eval("creations"), 0)
+        self.sim.leave_combat()
+        self.lua.execute("confirm() search()")
 
     def test_set_and_guid_protection(self):
         world = self.sim.world
