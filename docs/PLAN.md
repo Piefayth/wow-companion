@@ -14,6 +14,12 @@ agent request). One more, for whoever works on the companion itself:
 - **Don't reinvent what Claude Code already has.** The agent is Claude Code; give it
   tools and instructions. Write code only for the channel, the pad, the voice, and
   fences that must hold whatever the model decides.
+- **One-way Rust / Python boundary, no ping-pong.** Rust owns runtime engines, dev
+  linters/harnesses (`wc-dev`), and simulator/renderer (`wowsim-core`), and never
+  shells back out to Python (`Rust -> Python -> Rust` is a bug). Python stays strictly
+  at the outer edge (thin test scripts, offline `numpy`/`scipy` pack builders, and
+  `player/tools/`). Every Rust port only counts as done when the replaced Python
+  engine is deleted — never keep a permanent hybrid.
 
 ## Who does what
 
