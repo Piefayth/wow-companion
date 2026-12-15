@@ -1,4 +1,4 @@
-"""Run the keyboard's real history through Home, Recent and item detail."""
+"""Open the current zone and follow keyboard history through Recent and item detail."""
 from pathlib import Path
 
 from wowsim.compendium import CORE, setup
@@ -17,12 +17,9 @@ def main():
         U.preview:SetSize(500,500)
         U.scroll:SetHeight(500)
         for i=1,100 do TICK(.6) end
-        local doors = {}
-        for _, r in ipairs(L.homeItems({}).items) do
-            if r.dest then doors[#doors+1] = r end
+        for _, r in ipairs(U.items) do
+            if r.key=="home:recent" then recent = r.dest.place end
         end
-        for i, name in ipairs({"Nearby","Session","Browse","Recent"}) do assert(doors[i].name==name) end
-        recent = doors[4].dest.place
         assert(WC.Pages.FromPlace(recent)=="compendium:recent")
         assert(L.of({place=recent}).items[1].note:find("Keyboard"))
         KB = {}
@@ -78,7 +75,20 @@ def main():
         U.pop()
         assert(C.BookSet()=="home")
     """)
-    print("Recent: keyboard history, variants, preview, mouse, open and back passed.")
+    lua.execute("""
+        local doors = {}
+        for _, r in ipairs(U.items) do
+            if r.dest then doors[#doors+1] = r end
+        end
+        for i, name in ipairs({"Test Zone","Session","Browse","Recent"}) do
+            assert(doors[i].name==name, doors[i].name)
+        end
+        U.cross.Plain(doors[1])
+        assert(C.BookNav:Top().place.id=="list:zone:"..MAP)
+        U.pop()
+        assert(C.BookSet()=="home")
+    """)
+    print("Recent: keyboard history, variants, preview, mouse, open and back, and current zone passed.")
 
 
 if __name__ == "__main__":

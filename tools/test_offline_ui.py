@@ -14,7 +14,7 @@ import math
 import os
 import sys
 import threading
-import time
+import traceback
 import urllib.request
 
 import numpy as np
@@ -646,7 +646,7 @@ def test_compositor_shadow_bg_layer_vertexcolor_mask_and_lines() -> None:
 
 
 def test_live_workbench_e2e_journeys() -> None:
-    """Layer 3 proof: All 4 scripted end-to-end user journeys against live tools/ui_workbench.py server."""
+    """Run each workbench journey even when another fails."""
     compare_wt = r"S:\github\wow-companion"
     has_compare = os.path.isdir(os.path.join(compare_wt, "addon"))
     app = wb.WorkbenchApp(compare_worktree=compare_wt if has_compare else None, watch=False)
@@ -672,33 +672,29 @@ def test_live_workbench_e2e_journeys() -> None:
             return json.loads(r.read().decode("utf-8"))
 
     draw_times = []
-    journeys = []
-    try:
-        # HTML workbench page loads cleanly
-        html, _ = get("/")
-        assert b"WoW Companion Offline UI Workbench" in html
+    report = {}
 
-        # ── Journey 1: Compendium Search, Drill-In, Hover, Wheel & Back ──
+    def current_zone():
         post("/api/mode", {"mode": "controller"})
         st = post("/api/goto", {"screen": "compendium:home"})
         png_home, _ = get("/api/frame?crop=1")
         draw_times.append(st["render_ms"])
 
         post("/api/pad", {"button": "DOWN", "action": "press"})
-        st_near = post("/api/pad", {"button": "CROSS", "action": "press"})
-        png_near, _ = get("/api/frame?crop=1")
-        assert st_near["live"]["comp_top"] == "list:nearby:", f"expected list:nearby:, got {st_near['live']}"
-        assert png_near != png_home, "Journey 1: drill-in must change rendered pixels"
+        st_zone = post("/api/pad", {"button": "CROSS", "action": "press"})
+        png_zone, _ = get("/api/frame?crop=1")
+        assert st_zone["live"]["comp_top"] == "list:zone:1454", f"expected list:zone:1454, got {st_zone['live']}"
+        assert png_zone != png_home, "Journey 1: drill-in must change rendered pixels"
 
         st_back = post("/api/pad", {"button": "CIRCLE", "action": "press"})
         assert st_back["live"]["comp_top"] == "home", f"expected home on Circle back, got {st_back['live']}"
 
-        # Switch to Mouse mode: click Search box at (488, 201), type "Rugged", verify filter + Escape clear
+    def compendium_search():
         post("/api/mode", {"mode": "mouse"})
         post("/api/goto", {"screen": "compendium:home"})
         png_mhome, _ = get("/api/frame?crop=1")
         post("/api/mouse", {"action": "click", "x": 488, "y": 201})
-        st_typed = post("/api/key", {"text": "Rugged"})
+        post("/api/key", {"text": "Rugged"})
         post("/api/tick", {"seconds": 0.3})
         st_typed = json.loads(get("/api/state")[0].decode("utf-8"))
         png_search, _ = get("/api/frame?crop=1")
@@ -708,7 +704,8 @@ def test_live_workbench_e2e_journeys() -> None:
         assert png_search != png_mhome, "Journey 1: typing in Search must change pixels"
         post("/api/key", {"key": "Escape"})
 
-        # Open Rugged Leather item page, hover Tor'phan row at (436, 449) & wheel scroll
+    def item_hover_wheel():
+        post("/api/mode", {"mode": "mouse"})
         st_item = post("/api/goto", {"screen": "compendium:item"})
         png_item_0, _ = get("/api/frame?crop=1")
         post("/api/mouse", {"action": "move", "x": 436, "y": 449})
@@ -718,9 +715,8 @@ def test_live_workbench_e2e_journeys() -> None:
         with open(os.path.join(proof_dir, "journey1_item_hover.png"), "wb") as fh:
             fh.write(png_item_1)
         assert png_item_1 != png_item_0, "Journey 1: mouse hover/wheel on item page must change pixels"
-        journeys.append({"name": "compendium_search_drill_hover_wheel_back", "status": "pass"})
 
-        # ── Journey 2: Counter Sell Hold-to-Post (0.3s tap vs 0.95s hold) & Buy Item ──
+    def counter_sell_tap_vs_hold_and_buy():
         post("/api/mode", {"mode": "controller"})
         post("/api/goto", {"screen": "counter:sell"})
         st_sell = post("/api/tick", {"seconds": 0.6})
@@ -747,10 +743,10 @@ def test_live_workbench_e2e_journeys() -> None:
         png_buy, _ = get("/api/frame?crop=1")
         draw_times.append(st_buy["render_ms"])
         assert png_buy != png_sell_0
-        journeys.append({"name": "counter_sell_tap_vs_hold_and_buy", "status": "pass"})
 
-        # ── Journey 3: Chat + Agent Panel, L2/R2 Focus, Triangle Menu, Combat & S/M/L Resize ──
-        st_p0 = post("/api/goto", {"screen": "panel"})
+    def panel_focus_menu_combat_resize():
+        post("/api/mode", {"mode": "controller"})
+        post("/api/goto", {"screen": "panel"})
         png_chat_focus, _ = get("/api/frame?crop=1")
         st_r2 = post("/api/pad", {"button": "R2", "action": "press"})
         png_panel_focus, _ = get("/api/frame?crop=1")
@@ -785,9 +781,9 @@ def test_live_workbench_e2e_journeys() -> None:
             assert st_sz["overlaps"] == 0, f"size {sz}: overlaps={st_sz['overlaps']}"
             draw_times.append(st_sz["render_ms"])
         post("/api/size", {"size": "medium"})
-        journeys.append({"name": "panel_focus_menu_combat_resize", "status": "pass"})
 
-        # ── Journey 4: Frame Inspector, Hot-Reload (< 500ms), Display Switch, Snapshot & --compare Diff ──
+    def inspector_hot_reload_snapshot_compare():
+        post("/api/goto", {"screen": "compendium:home"})
         insp = post("/api/inspect", {"x": 640, "y": 400})
         assert insp["count"] > 0 and "strata" in insp["stack"][0] and "wow_rect" in insp["stack"][0]
 
@@ -812,27 +808,38 @@ def test_live_workbench_e2e_journeys() -> None:
             assert len(png_cmp) > 1000 and len(png_diff) > 1000
             st_cmp = json.loads(get("/api/state")[0].decode("utf-8"))
             diff_pct = st_cmp["diff_pct"]
-        journeys.append({"name": "inspector_hot_reload_snapshot_compare", "status": "pass"})
+        report.update(hot_reload_ms=rl["hot_reload_ms"], compare_diff_pct=diff_pct)
 
+    try:
+        html, _ = get("/")
+        assert b"WoW Companion Offline UI Workbench" in html
+        journeys, failures = [], []
+        for journey in (current_zone, compendium_search, item_hover_wheel, counter_sell_tap_vs_hold_and_buy,
+                        panel_focus_menu_combat_resize, inspector_hot_reload_snapshot_compare):
+            try:
+                journey()
+                journeys.append({"name": journey.__name__, "status": "pass"})
+            except Exception:
+                failures.append(f"{journey.__name__}\n{traceback.format_exc()}")
+        if failures:
+            raise AssertionError("\n".join(failures))
         st_end = json.loads(get("/api/state")[0].decode("utf-8"))
         assert st_end["lua_error_count"] == 0, f"E2E lua errors: {st_end['lua_errors']}"
         assert st_end["missing_assets"] == 0, f"E2E missing assets: {st_end['missing_assets']}"
         median_draw = round(sorted(draw_times)[len(draw_times) // 2], 1)
         assert median_draw < 400.0, f"median draw {median_draw}ms >= 400ms"
 
-        report = {
+        report.update({
             "status": "pass",
             "journeys_passed": len(journeys),
             "journeys_total": len(journeys),
             "journeys": journeys,
             "draw_ms": median_draw,
             "max_draw_ms": round(max(draw_times), 1),
-            "hot_reload_ms": rl["hot_reload_ms"],
             "compare_enabled": has_compare,
-            "compare_diff_pct": diff_pct,
             "lua_errors": st_end["lua_error_count"],
             "missing_assets": st_end["missing_assets"],
-        }
+        })
         report_path = r"S:\wc-think\offline-ui-goal\proof\workbench_report.json"
         with open(report_path, "w", encoding="utf-8") as fh:
             json.dump(report, fh, indent=2)
