@@ -46,6 +46,16 @@ looks odd, its story is there.
   `data::tests::the_source_holds_no_private_server_code_or_data` fails on a tracked
   file naming one of those projects.
 
+## Architecture and performance
+
+Rules that exist so we never have to untangle knots or wait on slow tools again:
+
+- **Zero-cost nested black boxes (`wc-dev seams`, `tools/seams_known.txt`).** Every addon and module owns its own mutable state behind a narrow public surface in a strict bottom-up `.toc`/module DAG. Never share mutable state bags across files (e.g. `.bind(UI, ...)`), never read or mutate another file's raw fields or global frames, never monkey-patch callbacks onto lower layers, and never add forward references or cycles (`wc-dev lint` fails on any `NEW` fact and on any `GONE` fact still listed). Keep seams zero-cost on Lua 5.1 hot paths: direct local upvalues, plain parameters, and `.toc` load order — never per-frame wrapper tables, closure allocations, or indirection shims.
+- **Standalone tab boundaries.** `Compendium` and `Counter` must never hard-depend on `WowCompanion_Agent` or `WowCompanion_Link`; shared window/drawer chrome belongs in neutral infrastructure so gameplay tabs stay technically shippable without the AI companion. Personal automations (e.g. trade/news watches) live in `player/tools/` calling generic `wow-companion tell` / `ponder`, never hardcoded into shipped Rust.
+- **One-way Rust / Python boundary, and Rust for anything over a couple seconds.** Rust owns runtime engines, dev linters/harnesses (`crates/wc-dev`), and simulator/renderer (`crates/wowsim-core`), kept in standalone excluded crates so daemon builds and root `Cargo.lock` stay untouched. Rust never shells out to Python to run Rust tools (`Rust -> Python -> Rust` is a bug). Python stays at the outer edge (thin test scripts, offline `numpy`/`scipy` pack builders, and `player/tools/`). Any pure-Python tool, analyzer, or test oracle taking more than a couple seconds gets ported to Rust — and every port deletes the replaced Python engine in the same change.
+- **Defend timeliness while WoW is open.** Assume the player is in game while developing: always pass `-j 2` to `cargo`, never run parallel `cargo` invocations, and never relax `BELOW_NORMAL` priority or Job Object memory caps. Content-hash cache expensive deterministic test fixtures rather than re-running them on every test.
+- **Strict Lua 5.1 coroutine discipline.** Never `coroutine.yield()` across a C-call or metamethod boundary (`pcall`, `xpcall`, `WC.Perf.Wrap`, `table.sort`, `string.gsub`, `__index`/`__newindex`). Every cooperative coroutine path must survive forced Lua 5.1 yields (`tools/wowsim/forced_yields.py`), and failed background jobs must settle into an error state instead of spin-retrying every frame.
+
 ## The player
 
 **`player/profile.md` is this player's terms, preferences and setup**, sent with every agent
