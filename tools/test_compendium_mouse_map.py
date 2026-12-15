@@ -8,14 +8,14 @@ if __name__ == "__main__":
     lua, _ = setup(17, plant=True)
     lua.execute(r"""
 local C, p = HarvestChecklist, BOOKPAGE
-local u, n, stores = C.BookUI, C.BookNav, C.BookMap
+local u, n, stores, pv = C.BookUI, C.BookNav, C.BookMap, C.BookPreview
 local e = stores.E
 MOUSE = true
 p:Show()
 C.BookMode(1)
 for i=1,100 do p.scripts.OnUpdate(p, 0.6) end
 local x, y = 100, 120
-local m = u.mini
+local m = stores.frame()
 GetCursorPosition = function() return x, 300-y end
 m.IsMouseOver = function() return true end
 assert(BOOK_VERB(p,"Map"))()
@@ -23,7 +23,7 @@ assert(n:Top().place.kind == "map" and m:GetScript("OnUpdate"), "stationary poin
 local function fire(ev,arg) local f=m:GetScript(ev); assert(f, ev); f(m,arg) end
 local function eq(a,b) return math.abs(a-b)<0.00001 end
 local function world()
-    local f=u.shownOn; return (x-u.ox)*f.m.w/f.CW,(y-u.oy)*f.m.h/f.CH
+    local f=stores.shownOn; return (x-stores.ox)*f.m.w/f.CW,(y-stores.oy)*f.m.h/f.CH
 end
 -- Centre the map in both dimensions, then use deliberately nonmatching map and art aspects.
 local ent=n:Top()
@@ -43,23 +43,23 @@ fire("OnDragStop"); fire("OnMouseUp","LeftButton")
 assert(n:Top()==ent,"drag release activated a pin")
 x,y=x+12000,y+12000
 fire("OnDragStart"); x,y=x-13000,y-13000; fire("OnUpdate"); fire("OnDragStop")
-local ox,oy=u.ox,u.oy
+local ox,oy=stores.ox,stores.oy
 C.BookMap.drawMapPlace(ent)
-assert(eq(u.ox,ox) and eq(u.oy,oy),"redraw jumped at map edge")
+assert(eq(stores.ox,ox) and eq(stores.oy,oy),"redraw jumped at map edge")
 x,y=110,120
 local chosen={}
 local function id(npc) return {npc=npc,maps={}} end
 local a,b=id(7),id(8)
-local f=u.shownOn
+local f=stores.shownOn
 local tw,th=world()
 local function mark(obj) return {x=tw,y=th,e=obj,size=18} end
-e.marks={mark(a),mark(a),mark(b)}; u.pinShown={true,true,true}
+e.marks={mark(a),mark(a),mark(b)}; stores.pinShown={true,true,true}
 for i=1,3 do
-    stores.pins[i]=stores.pins[i] or u.marks:CreateTexture()
-    stores.shadows[i]=stores.shadows[i] or u.marks:CreateTexture()
+    stores.pins[i]=stores.pins[i] or stores.marks:CreateTexture()
+    stores.shadows[i]=stores.shadows[i] or stores.marks:CreateTexture()
     stores.pins[i].SetBlendMode=function(t, mode) t.blend=mode end
 end
-u.mapSet={{e=a,key="npc:7"},{e=b,key="npc:8"}}
+stores.mapSet={{e=a,key="npc:7"},{e=b,key="npc:8"}}
 local realDraw=C.BookMap.drawMapPlace
 C.BookMap.drawMapPlace=function(target) assert(target==ent) end
 u.push=function(place) chosen[#chosen+1]=place.key end
@@ -77,7 +77,7 @@ fire("OnMouseUp","LeftButton")
 assert(not menu and #chosen==0,"leaving a pin did not cancel")
 fire("OnMouseDown","LeftButton"); fire("OnMouseUp","LeftButton")
 assert(#menu==2 and #chosen==0,"overlap did not offer two distinct records")
-u.mapSet={u.mapSet[2]}
+stores.mapSet={stores.mapSet[2]}
 menu[1].cb(); assert(#chosen==0,"stale menu picked removed record")
 menu[2].cb(); assert(#chosen==0 and ent.cursor=="npc:8","menu action chose wrong record")
 local drawerMenu
@@ -101,7 +101,7 @@ fire("OnLeave"); assert(not m:GetScript("OnUpdate"),"map pointer ran off map")
 -- Exercise the map's local controls as controls, not via pad aliases.
 local options
 for _,frame in ipairs(FRAMES) do
-    if frame.parent==u.mapTools and frame~=u.mapGuide and frame~=u.mapHeat then options=frame end
+    if frame.parent==pv.mapTools() and frame~=pv.mapGuide() and frame~=pv.mapHeat() then options=frame end
 end
 assert(options and options.scripts.OnClick,"map options missing")
 options.scripts.OnClick(options)
@@ -110,8 +110,8 @@ for _,row in ipairs(menu) do cmds[row.name]=row.cb end
 local fit=cmds["Fit map"]
 assert(fit and cmds["Unwalked"],"local commands missing")
 fit(); assert(not ent.camera,"fit did not return to framed selection")
-local heat=u.heat
-u.mapHeat.scripts.OnClick(u.mapHeat); assert(u.heat~=heat,"local heat button did not toggle")
+local heat=stores.isHeat()
+pv.mapHeat().scripts.OnClick(pv.mapHeat()); assert(stores.isHeat()~=heat,"local heat button did not toggle")
 -- Unwalked ground is a search target. Only the arrow can guide there.
 local oldHas,oldUse=WC.Has,WC.Use
 WC.Has=function(cap,method) return cap=="nav" and method=="aim" or oldHas(cap,method) end
@@ -120,9 +120,9 @@ WC.Use=function(cap) if cap=="nav" then return {aim=function() return "accepted"
 C.Ready=function() return true end
 C.Clear=function() return {} end
 cmds["Unwalked"]()
-assert(u.mapGround,"ground not found"); assert(u.mapGuide:IsShown(),"ground without local guide")
-local key=("ground:%d:%d"):format(ent.place.map,u.mapGround.cell)
-local guide=u.mapGuide
+assert(stores.ground(),"ground not found"); assert(pv.mapGuide():IsShown(),"ground without local guide")
+local key=("ground:%d:%d"):format(ent.place.map,stores.ground().cell)
+local guide=pv.mapGuide()
 local function clickGuide()
     TRIGGER(guide, "OnMouseDown", "LeftButton"); TRIGGER(guide, "OnMouseUp", "LeftButton"); guide:Click("LeftButton")
 end
@@ -130,6 +130,6 @@ clickGuide(); assert(WC.Aim.Holds("compendium",key),"local guide did not aim at 
 clickGuide(); assert(not WC.Aim.Holds("compendium",key),"local guide did not stop")
 MOUSE=false
 C.BookMap.drawMapPlace(ent)
-assert(not u.mapTools:IsShown(),"mouse toolbar shown in pad mode")
+assert(not pv.mapTools():IsShown(),"mouse toolbar shown in pad mode")
 """)
     print("Map pointer: activation, anchored zoom, moving drag, edge/redraw, hover, press cancellation, overlaps, stale/single/blank targets and pad mode passed.")

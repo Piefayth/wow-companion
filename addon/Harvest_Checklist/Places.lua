@@ -1103,15 +1103,15 @@ function add(f, rec, time, scope, reach)
 	return false
 end
 -- the record kinds T.Add reads: its handlers' and where-seen's
-T.KINDS = {}
 do
-	local has = {}
+	local kinds, has = {}, {}
 	for _, t in ipairs({ byKind, SEEN }) do
 		for kind in pairs(t) do
-			if not has[kind] then has[kind], T.KINDS[#T.KINDS + 1] = true, kind end
+			if not has[kind] then has[kind], kinds[#kinds + 1] = true, kind end
 		end
 	end
-	table.sort(T.KINDS)
+	table.sort(kinds)
+	T.KINDS = kinds
 end
 
 -- A list of bounds in yards on map m (yards(b) each: cons), the tightest, and the place where

@@ -8,7 +8,7 @@ if __name__ == "__main__":
     lua, _ = setup(17, plant=True)
     lua.execute(r"""
 local C, p = HarvestChecklist, BOOKPAGE
-local u = C.BookUI
+local u, rows, pv = C.BookUI, C.BookList, C.BookPreview
 local P = C.BookPlaces
 for _, key in ipairs({"quest:2", "recipe:3", "npc:4", "object:5", "item:6"}) do
     assert(WC.Row.Display({dest=WC.Row.Place(P.thing(key))}).kind == "thing", key .. " must select")
@@ -28,11 +28,11 @@ end
 -- row has the faint hover light (Style.RowHover) (the player, 2026-12-08: a thing is selected by a
 -- click and stays lit, hover lights faintly; Open or a double-click goes in; a place is a door)
 local function expect(stop)
-    for i,b in pairs(u.painted) do
+    for i,b in pairs(rows.painted()) do
         assert(b.isLit == (i == stop), ("unexpected lamp at %d, wanted %s"):format(i,tostring(stop)))
         assert(b.hoverLight, "row without its faint hover light")
     end
-    assert(u.sel == (stop or 0), ("lit stop %s wanted %s, %d rows"):format(tostring(u.sel), tostring(stop), #u.stops))
+    assert(rows.selected() == (stop or 0), ("lit stop %s wanted %s, %d rows"):format(tostring(rows.selected()), tostring(stop), #rows.stops()))
 end
 HarvestChecklist.BookList.choose(2); expect(2)
 MOUSE=true; C.BookRedraw()
@@ -41,31 +41,31 @@ local function enter(r) pointed=r; r:GetScript("OnEnter")(r) end
 local function leave(r) pointed=nil; r:GetScript("OnLeave")(r) end
 local function click(r) pointed=r; r:GetScript("OnClick")(r,"LeftButton") end
 local recs={}
-for i,r in pairs(u.painted) do if r.entry.kind=="thing" and r.entry.dest then recs[#recs+1]=r end end
+for i,r in pairs(rows.painted()) do if r.entry.kind=="thing" and r.entry.dest then recs[#recs+1]=r end end
 table.sort(recs,function(x,y) return x.stop<y.stop end)
 assert(#recs>=2, "fewer than two record rows")
 local rec,other=recs[1],recs[2]
 -- hover never selects nor moves the preview
-local idle=u.previewSubject
-enter(rec); expect(2); assert(u.previewSubject==idle, "hover moved the preview")
+local idle=pv.subject()
+enter(rec); expect(2); assert(pv.subject()==idle, "hover moved the preview")
 leave(rec)
 -- a click selects a thing: it stays lit while the pointer is elsewhere, the preview follows it
-click(rec); expect(rec.stop); local first=u.previewSubject
-enter(other); expect(rec.stop); assert(u.previewSubject==first, "hover moved the selection's preview")
+click(rec); expect(rec.stop); local first=pv.subject()
+enter(other); expect(rec.stop); assert(pv.subject()==first, "hover moved the selection's preview")
 leave(other); expect(rec.stop)
 click(other); expect(other.stop)
 assert(not other.chev:IsShown(), "a thing shows a door's chevron")
 C.BookRedraw(); expect(other.stop)
 if HarvestChecklist.BookList.most()>0 then
-    HarvestChecklist.BookList.setScroll(HarvestChecklist.BookList.most()); local scroll=u.vscroll
-    C.BookRedraw(); assert(u.vscroll==scroll, "mouse redraw snapped to a cursor")
+    HarvestChecklist.BookList.setScroll(HarvestChecklist.BookList.most()); local scroll=rows.scroll()
+    C.BookRedraw(); assert(rows.scroll()==scroll, "mouse redraw snapped to a cursor")
     HarvestChecklist.BookList.setScroll(0); C.BookRedraw()
 end
 MOUSE=false; C.BookRedraw(); expect(other.stop)
 MOUSE=true; C.BookRedraw(); expect(other.stop)
 -- a click on a thing never opens it; a double-click on the one selected does
 local depth=C.BookNav:Depth()
-rec=u.painted[rec.stop]
+rec=rows.painted()[rec.stop]
 click(rec)
 assert(C.BookNav:Depth()==depth, "a click on a thing opened it")
 expect(rec.stop)
@@ -73,18 +73,18 @@ rec:GetScript("OnDoubleClick")(rec,"LeftButton")
 assert(C.BookNav:Depth()==depth+1, "a double-click on the selected thing did not open it")
 u.pop(); C.BookRedraw()
 MOUSE=true; C.BookMode(#C.BookModes); C.BookRedraw(); expect(1)
-local field=assert(u.painted[1])
+local field=assert(rows.painted()[1])
 assert(field.form=="box" and field.noHover, "the search field lights under the pointer (its rim is its light)")
 enter(field); leave(field)
 -- Home's tiles may be below the viewport. Exercise the real scroll and paint path.
 C.BookList.setScroll(C.BookList.most())
 C.BookRedraw()
 local tile
-for _,r in pairs(u.painted) do if r.entry.tile then tile=r break end end
+for _,r in pairs(rows.painted()) do if r.entry.tile then tile=r break end end
 assert(tile, "no tile in the scrolled viewport")
 -- a tile is a door: the pointer on it lights it with its own lamp (Ember) and the preview is its own,
 -- never a selection (the player, 2026-12-09)
-enter(tile); assert(tile.isLit and u.sel ~= tile.stop and HarvestChecklist.BookList.shownStop() == tile.stop, "the pointer on a tile does not light it")
+enter(tile); assert(tile.isLit and rows.selected() ~= tile.stop and HarvestChecklist.BookList.shownStop() == tile.stop, "the pointer on a tile does not light it")
 leave(tile); assert(not tile.isLit, "a tile stays lit with the pointer gone"); enter(tile)
 local owner,tip,orig= nil,nil,tile.entry.link
 GameTooltip.SetOwner=function(_,r) owner=r end

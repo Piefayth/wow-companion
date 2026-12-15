@@ -11,13 +11,13 @@ def main():
     lua.execute((core.parent / "Harvest_Checklist/Provide.lua").read_bytes())
     lua.execute("""
         C = HarvestChecklist
-        U, L, P = C.BookUI, C.BookListModel, C.BookPlaces
+        U, L, P, R, PV = C.BookUI, C.BookListModel, C.BookPlaces, C.BookList, C.BookPreview
         BOOKPAGE:Show()
         U.shift:SetSize(968,612)
-        U.preview:SetSize(500,500)
-        U.scroll:SetHeight(500)
+        PV.frame():SetSize(500,500)
+        R.scrollFrame():SetHeight(500)
         for i=1,100 do TICK(.6) end
-        for _, r in ipairs(U.items) do
+        for _, r in ipairs(R.items()) do
             if r.key=="home:recent" then recent = r.dest.place end
         end
         assert(WC.Pages.FromPlace(recent)=="compendium:recent")
@@ -47,16 +47,16 @@ def main():
             return {{left=name}}
         end
         U.push(recent)
-        assert(U.model.count==2 and #U.stops==2)
-        local first, second = U.items[U.stops[1]], U.items[U.stops[2]]
+        assert(U.model.count==2 and #R.stops()==2)
+        local first, second = R.items()[R.stops()[1]], R.items()[R.stops()[2]]
         assert(first.name=="First" and first.right=="Three" and first.key~=second.key)
         assert(WC.Row.Address(second)=="item:42::::::2" and C.BookFormat.askedItems[42])
         local page = assert(WC.Pages.Resolve("compendium:recent"))
         assert(page.title=="Recent" and WC.Row.Address(page.items[2])=="item:42::::::2")
         ready = true
         C.BookList.choose(2)
-        assert(U.recordTip.left[1]:GetText()=="Second")
-        local row = U.painted[2]
+        assert(PV.recordTip().left[1]:GetText()=="Second")
+        local row = R.painted()[2]
         function GameTooltip:SetHyperlink(link) self.link = link end
         C.BookList.rowTip(row)
         assert(GameTooltip.link==b)
@@ -66,18 +66,18 @@ def main():
         assert(inserted==b)
         post(b, "Five")
         C.BookRedraw()
-        assert(U.items[U.stops[2]].name=="Second")
-        U.cross.Plain(U.items[U.stops[2]])
+        assert(R.items()[R.stops()[2]].name=="Second")
+        U.cross.Plain(R.items()[R.stops()[2]])
         assert(C.BookSet()=="thing" and P.name(C.BookNav:Top().place)=="Second")
         assert(U.model.items[2].tip[1].left=="Second")
         U.pop()
-        assert(C.BookSet()=="recent" and U.items[U.stops[1]].right=="Five")
+        assert(C.BookSet()=="recent" and R.items()[R.stops()[1]].right=="Five")
         U.pop()
         assert(C.BookSet()=="home")
     """)
     lua.execute("""
         local doors = {}
-        for _, r in ipairs(U.items) do
+        for _, r in ipairs(R.items()) do
             if r.dest then doors[#doors+1] = r end
         end
         for i, name in ipairs({"Test Zone","Session","Browse","Recent"}) do

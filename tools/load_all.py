@@ -1240,8 +1240,8 @@ def main():
                 + ("local C = HarvestChecklist C.BookNav:Push(C.BookPlaces.list('nearby', nil, 'Nearby')) " if nearby else "")
                 + ("HarvestChecklist.BookIndex.search(SEARCH) " if words else "")
                 # (the stand-in lays out no anchors: the preview's map given its size in the window)
-                + ("local C = HarvestChecklist C.BookUI.mini:SetSize(360, 240) C.BookUI.view:SetSize(360, 240) "
-                   "C.BookUI.heat = HEAT C.BookNav:Push(C.BookPlaces.thing(THING)) " if thing else "")
+                + ("local C = HarvestChecklist C.BookMap.mini:SetSize(360, 240) C.BookMap.view:SetSize(360, 240) "
+                   "C.BookMap.setHeat(HEAT) C.BookNav:Push(C.BookPlaces.thing(THING)) " if thing else "")
                 + "end"))
             shown = lua.eval("(function() local u = HarvestChecklist and HarvestChecklist.BookUI return u and u.page and u.page:IsVisible() end)()")
             print(f"the window opened on the Compendium: {ms:.0f} ms{'' if ok else ' (failed: see errors)'}"

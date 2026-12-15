@@ -21,7 +21,6 @@ local Fmt, Store, FX, MK = C.BookFormat, C.BookStore, C.BookIndex, C.BookMarket
 local P, Item, List = C.BookPlaces, C.BookItemModel, C.BookListModel
 local Map, GD = C.BookMap, C.BookGuide
 local Rows, Preview, Row = C.BookList, C.BookPreview, WC.Row
-local E, MP = Map.E, Map.MP
 local nav = C.BookNav or WC.Nav.New(P.home())
 C.BookNav = nav
 local UI = WC.Kept("HarvestChecklist/BookTab")
@@ -31,15 +30,11 @@ function C.BookReader() return UI.reader end
 local firstLoad = UI.mount == nil
 if firstLoad then
 	UI.touched, UI.editor = {}, {}
-	UI.pinShown, UI.fogShown, UI.fogLaid = {}, 0, {}
 	UI.name = "Compendium"
 	WC.RowOwner(UI.name, UI)
-	Map.bind(UI, nav)
-	Rows.bind(UI, nav, activeReader)
 end
 local Editor, touched = UI.editor, UI.touched
 local keyOf, player = Fmt.keyOf, Fmt.player
-local whereWords = Fmt.whereWords
 local WELL_PAD = S.PANEL_PAD
 local function window() local Comp = Src.Companion() return Comp and Comp.window and Comp.window() end
 
@@ -67,7 +62,7 @@ local function changed(kind, key, e, record, at)
 	elseif kind == "item" then
 		Rows.invalidateItem(key)
 		local wanted = Fmt.clearAsked("items", key) or (UI.wants and UI.wants.items[key])
-		if wanted or (UI.recordTip and UI.recordTip.item == key) then
+		if wanted or Preview.hasRecordTip(key) then
 			if UI.wants then UI.wants.items[key] = nil end
 			UI.soon()
 		end
@@ -82,9 +77,9 @@ local function changed(kind, key, e, record, at)
 	elseif kind == "map" then
 		if place.set == "zone" and place.arg == key then UI.listDirty = true end
 	elseif kind == "evidence" then
-		local sub = E.sub
+		local sub = Map.subject()
 		if sub and sub.e and (not key or sub.e.npc==key) and sub.map==e and UI.page and UI.page:IsVisible() then
-			if Map.usesFused(sub) then Map.refresh = true
+			if Map.usesFused(sub) then Map.markRefresh()
 			elseif key then touched[keyOf(sub.e)] = true
 			else UI.heated = true end
 		end
@@ -132,7 +127,7 @@ end
 
 function UI:Top() return nav:Top() end
 function UI:Hover(b, on)
-	if on or UI.hoverAt == b.stop then Rows.hover(on and b.stop or nil) end
+	if on or Rows.hoverAt() == b.stop then Rows.hover(on and b.stop or nil) end
 end
 
 -- Header actions belong to the place. Hover changes only the content below.
@@ -156,13 +151,16 @@ local function header(ent)
 			verbs[#verbs + 1] = { label = "Map", token = map, disabled = not (map and C.Map(map)),
 				run = function() UI.openSubjectMap(map) end }
 		end
-		if side == "npc" and e and E.heatKey and E.heatKey.npc == e.npc then
-			verbs[#verbs + 1] = { label = UI.heat and "Hide heat" or "Show heat", also = UI.heat and "Show heat" or "Hide heat",
-				disabled = not (E.heatKey and e and E.heatKey.npc == e.npc), run = Map.toggleHeat }
+		local hk = Map.heatKey()
+		if side == "npc" and e and hk and hk.npc == e.npc then
+			local heat = Map.isHeat()
+			verbs[#verbs + 1] = { label = heat and "Hide heat" or "Show heat", also = heat and "Show heat" or "Hide heat",
+				disabled = not (hk and e and hk.npc == e.npc), run = Map.toggleHeat }
 		end
 		if side == "item" and Src.Market() then
-			verbs[#verbs + 1] = { label = UI.previewMap and "Prices" or "Map view", also = UI.previewMap and "Map view" or "Prices",
-				disabled = not UI.previewChartable, run = function() UI.previewMap = not UI.previewMap end }
+			local mapView = Preview.isMapView()
+			verbs[#verbs + 1] = { label = mapView and "Prices" or "Map view", also = mapView and "Map view" or "Prices",
+				disabled = not Preview.isChartable(), run = Preview.toggleMapView }
 		end
 		verbs[#verbs + 1] = Item.tryOn(place)
 	end
@@ -178,8 +176,7 @@ end
 -- The preview's Guide stays in the dock, whether its subject is a page or a row.
 local function dock(ent)
 	local over = Rows.overStop()
-	local stop = not over and UI.sel
-	local it = UI.items[UI.stops[stop] or 0]
+	local it = not over and Rows.selectedItem() or nil
 	local ident = it and it.ident or ent.place.id
 	local verbs = {}
 	if it and it.kind == "thing" and it.dest then
@@ -221,7 +218,7 @@ function UI.patch(keys)
 	local place = ent.place
 	if place.kind == "chart" or place.set == "spells" then return true end
 	if place.kind == "map" then
-		for _, it in ipairs(UI.mapSet or {}) do
+		for _, it in ipairs(Map.stops() or {}) do
 			if it.e and keys[keyOf(it.e)] then
 				return false
 			end
@@ -245,7 +242,7 @@ function UI.patch(keys)
 	end
 
 	local byKey, byEntry = {}, {}
-	for i, it in ipairs(UI.items) do
+	for i, it in ipairs(Rows.items()) do
 		if it.key then
 			local same = byKey[it.key] or {}
 			byKey[it.key], same[#same + 1] = same, i
@@ -265,8 +262,9 @@ function UI.patch(keys)
 		for k in pairs(rows or {}) do if not byKey[k] then return false end end
 		for k, new in pairs(rows or {}) do
 			for _, i in ipairs(byKey[k]) do
-				if Rows.replace(i, new) then relay = true end
-				if UI.slots[i] then repaint = true end
+				local changedH, hasSlot = Rows.replace(i, new)
+				if changedH then relay = true end
+				if hasSlot then repaint = true end
 			end
 		end
 	end
@@ -329,7 +327,7 @@ local function draw()
 	if model.after ~= ent.after then
 		ent.after, ent.row = model.after, 1
 		ent.cursor = not WC.Mouse() and model.query == ent.query and model.first or nil
-		UI.vscroll, UI.restoreScroll = 0, 0
+		Rows.resetScroll(0)
 	end
 	if ent.place.kind == "home" and FX.asked(UI.reader.search) and model.first and not Editor.typing
 		and not WC.Mouse() and (queryChanged or not ent.cursor or ent.cursor == "home:find") then
@@ -355,20 +353,14 @@ local function draw()
 		UI.lay()
 	end
 	if not onMap then
-		UI.mapTools:Hide()
-		MP.stop(UI.mini)
-		UI.fogMap = nil
-		Map.drawFog()
+		Preview.hideMapChrome()
+		Map.stopPointer()
+		Map.clearFog()
 	end
-	UI.scroll:SetShown(not (onMap or onChart))
+	Rows.setShown(not (onMap or onChart))
 	UI.dark:SetShown(not (onMap or onChart))
 	if onMap or onChart then
-		UI.items = model.items
-		UI.stops, UI.sel, UI.hoverAt = {}, 0, nil
-		Rows.rowTip(nil)
-		Store.follow("lookahead",1,{})
-		Store.focus(nil)
-		wipe(UI.painted)
+		Rows.clear(model.items)
 		Preview.clear()
 	else
 		Rows.show(model.items, ent)
@@ -393,17 +385,8 @@ function UI:Later() UI.drawShown() end
 -- page is drawn again for a move only then (a step that changes no distance shown draws nothing)
 function UI.wordsMoved(map, x, y)
 	if map ~= UI.drawnMap then return true end
-	UI.wordsAt = { map = map, x = x, y = y }
-	for _, b in ipairs(UI.rowPool) do
-		local it = b:IsVisible() and b.entry
-		if it then
-			local words = Rows.words(it, map, x, y)
-			if words and words ~= (b.words or it.where and it.cols[it.where] or it.right) then return true end
-		end
-	end
-	local cur = UI.previewSubject
-	if cur and cur.e and cur.map == map and cur.placed and UI.previewWhere and whereWords(cur.placed, x, y, true, true) ~= UI.previewWhere then return true end
-	return false
+	if Rows.wordsMoved(map, x, y) then return true end
+	return Preview.wordsMoved(map, x, y)
 end
 
 function UI.retext(map, x, y)
@@ -438,12 +421,12 @@ local function browse(place, options)
 	if not ent.filter then ent.filter = place.filter or filters[place.id] end
 end
 function UI.push(place, across)
-	nav:Top().scroll = UI.vscroll
+	nav:Top().scroll = Rows.scroll()
 	local depth = nav:Depth()
 	across = across or P.door(nav:Top().place, place) == "across"
 	browse(place, across and { across = true, path = P.pathOf(place) } or nil)
 	Editor.done(true)
-	UI.restoreScroll = nav:Depth() <= depth and nav:Top().scroll or 0
+	Rows.setRestoreScroll(nav:Depth() <= depth and nav:Top().scroll or 0)
 	if nav:Depth() <= depth then nav:Top().reorder = true end
 	UI.slide(nav:Depth() > depth and 1 or -1)
 	draw()
@@ -464,7 +447,7 @@ function UI.popTo(i)
 	Editor.done(true)
 	local ent = nav:PopTo(i)
 	ent.reorder = true
-	UI.restoreScroll = ent.scroll
+	Rows.setRestoreScroll(ent.scroll)
 	UI.slide(-1)
 	draw()
 end
@@ -474,10 +457,10 @@ function UI.setFilter(key)
 	if ent.filter == key or (not ent.filter and key == "all") then return end
 	filters[ent.place.id] = key
 	ent.positions = ent.positions or {}
-	ent.positions[ent.filter or "all"] = { cursor = ent.cursor, row = ent.row, scroll = UI.vscroll }
+	ent.positions[ent.filter or "all"] = { cursor = ent.cursor, row = ent.row, scroll = Rows.scroll() }
 	local old = ent.positions[key] or {}
 	ent.filter, ent.order, ent.cursor, ent.row, ent.shownRows = key, nil, old.cursor, old.row or 1, nil
-	UI.vscroll, UI.restoreScroll = 0, old.scroll or 0
+	Rows.resetScroll(old.scroll or 0)
 	draw()
 end
 
@@ -492,16 +475,17 @@ local function current()
 				fn = function() UI.priceVisit(ent.place, true) end } })
 		end
 	elseif ent.place.kind == "map" then
-		local e = UI.mapChosen and UI.mapChosen.e
+		local chosen = Map.chosen()
+		local e = chosen and chosen.e
 		if e then return Row.Thing({ dest = WC.Row.Place(P.thing(keyOf(e))) }) end
 	else
-		local it = UI.items[UI.stops[Rows.padStop() or 0]]
+		local it = Rows.padItem()
 		if Row.IsStop(it) then return it end
 	end
 end
 
 local function enter(it)
-	if it.kind == "field" then return Editor.type(UI.painted[UI.slots[it.index].stop]) end
+	if it.kind == "field" then return Editor.type(Rows.paintedForItem(it.index)) end
 	local a = Row.Action(it)
 	if a then
 		if a.command == "filter" then return UI.setFilter(it.setFilter) end
@@ -531,7 +515,7 @@ function host.open(it)
 	if words then return { words = words, fn = function() enter(it) end } end
 end
 function host.rowOf(ident)
-	for _, b in pairs(UI.painted) do if b.entry.ident == ident then return b end end
+	return Rows.paintedByIdent(ident)
 end
 UI.cross = UI.cross or WC.RowCross(UI, host)
 -- the d-pad: up and down along the stops (Home's tiles by line), left and right sideways: a tile on
@@ -552,8 +536,8 @@ function UI.move(dx, dy)
 	end
 	if Rows.move(dx, dy) or dy ~= 0 then return end
 	if UI.model and UI.model.chips then return UI.turnChip(dx) end
-	if UI.previewChartable then
-		UI.previewMap = not UI.previewMap
+	if Preview.isChartable() then
+		Preview.toggleMapView()
 		UI.drawShown()
 	end
 end
@@ -570,9 +554,9 @@ function UI.more(it, current)
 		end }
 	end
 	local function heat()
-		local subject = E.heatKey
+		local subject = Map.heatKey()
 		if subject then add("Heat", function()
-			local now = E.heatKey
+			local now = Map.heatKey()
 			if now and now.npc == subject.npc and now.map == subject.map then Map.toggleHeat() end
 		end) end
 	end
@@ -590,7 +574,8 @@ function UI.more(it, current)
 			for _, label in ipairs(C.BookSpellModel.sources) do
 				local source = label ~= "Any" and label:lower() or nil
 				add("Source · " .. label, function()
-					ent.source, ent.cursor, ent.row, UI.vscroll = source, nil, 1, 0
+					ent.source, ent.cursor, ent.row = source, nil, 1
+					Rows.resetScroll(nil)
 					draw()
 				end)
 			end
@@ -627,17 +612,17 @@ function UI.more(it, current)
 				end
 			end
 		end
-		if UI.mini:IsShown() then heat() end
+		if Map.isShown() then heat() end
 	end
 	return entries
 end
 function UI.padMenu()
 	local stop = Rows.padStop()
-	local it = UI.items[UI.stops[stop] or 0]
+	local it = Rows.padItem()
 	local ident = Rows.ident(stop)
 	return UI.more(it, function()
 		local at = Rows.padStop()
-		return Rows.ident(at) == ident and UI.items[UI.stops[at] or 0]
+		return Rows.ident(at) == ident and Rows.padItem()
 	end)
 end
 function UI.showMore(owner, entries)
@@ -653,10 +638,10 @@ end
 -- the page's thing
 local function subjectRow()
 	if nav:Top().place.kind == "map" then
-		local c = UI.mapChosen
+		local c = Map.chosen()
 		return c and Store.read(UI.reader,P.subject,c.e, nav:Top().place.map, c.placed)
 	end
-	local it = UI.items[UI.stops[WC.Mouse() and UI.sel or Rows.padStop()] or 0]
+	local it = WC.Mouse() and Rows.selectedItem() or Rows.padItem()
 	if it and it.e and it.map then return Store.read(UI.reader,P.subject,it.e, it.map, it.placed, it.service) end
 	local top = nav:Top().place
 	if top.kind == "thing" then return Store.read(UI.reader,P.subject,(P.thingOf(top.key))) end
@@ -664,7 +649,7 @@ end
 
 GD.setSubject(function()
 	local place = nav:Top().place
-	local ground = place.kind == "map" and UI.mapGround
+	local ground = place.kind == "map" and Map.ground()
 	return not ground and subjectRow(), ground, place.map
 end)
 -- The search's box: a box of ours over Home's search row (UIParent's, made at load and anchored to
@@ -738,7 +723,7 @@ function UI.openSubjectMap(map, r)
 	if not (map and C.Map(map)) then return end
 	local top = nav:Top()
 	local place = P.map(top)
-	place.map, place.items, place.fromPointer = map, UI.items, WC.Mouse()
+	place.map, place.items, place.fromPointer = map, Rows.items(), WC.Mouse()
 	if r and not r.e then
 		place.subject = { map = map, travel = r.travel, name = r.name, cols = r.cols, atlas = r.atlas, key = r.key, placed = r.placed }
 	else
@@ -751,7 +736,7 @@ end
 function UI:VerbMenu(it, b)
 	if not it then return end
 	local ent = nav:Top()
-	if b.stop ~= UI.sel and it.kind == "thing" then Rows.choose(b.stop) end
+	if b.stop ~= Rows.selected() and it.kind == "thing" then Rows.choose(b.stop) end
 	local ident, map, id = Rows.ident(b.stop), it.map or it.zone, it.e and keyOf(it.e)
 	local function current()
 		local r = b.entry
@@ -763,7 +748,7 @@ end
 
 local function buildSearch()
 	-- Clear glyph inside the active search field.
-	local clear = CreateFrame("Button", nil, UI.content)
+	local clear = CreateFrame("Button", nil, Rows.contentFrame())
 	clear:SetSize(22, 22)
 	local art = clear:CreateTexture(nil, "ARTWORK")
 	art:SetSize(16, 16)
@@ -782,12 +767,7 @@ local function buildSearch()
 	end)
 end
 function UI.attachSearch()
-	local field
-	if WC.Mouse() then
-		for _, b in pairs(UI.painted) do
-			if b.entry.kind == "field" and b.entry.asked then field = b break end
-		end
-	end
+	local field = WC.Mouse() and Rows.paintedField() or nil
 	local x=UI.clearFind
 	local old=x:GetParent()
 	if old.field and old~=field then old.field:SetLens(true) end
@@ -843,18 +823,12 @@ function UI.lay()
 	UI.dark:ClearAllPoints()
 	UI.dark:SetPoint("TOPLEFT")
 	UI.dark:SetPoint("BOTTOMRIGHT", UI.shift, "BOTTOMLEFT", left, 0)
-	UI.scroll:ClearAllPoints()
-	UI.scroll:SetPoint("TOPLEFT", WELL_PAD, -WELL_PAD)
-	UI.scroll:SetPoint("BOTTOMRIGHT", UI.shift, "BOTTOMLEFT", left - WELL_PAD, WELL_PAD + (beside and 0 or reserve))
-	UI.content:SetWidth(math.max(1, left - 2 * WELL_PAD))
+	Rows.layout(left, WELL_PAD, beside and 0 or reserve, UI.shift)
 	UI.light:SetShown(beside or full)
 	UI.light:ClearAllPoints()
 	UI.light:SetPoint("TOPLEFT", x, 0)
 	UI.light:SetPoint("BOTTOMRIGHT")
-	UI.preview:SetShown(beside or full)
-	UI.preview:ClearAllPoints()
-	UI.preview:SetPoint("TOPLEFT", x + WELL_PAD, -WELL_PAD)
-	UI.preview:SetPoint("BOTTOMRIGHT", -WELL_PAD, WELL_PAD + reserve)
+	Preview.setBounds(beside or full, x, WELL_PAD, reserve)
 	local dock = UI.dock.frame
 	dock:ClearAllPoints()
 	dock:SetPoint("BOTTOMLEFT", UI.shift, "BOTTOMLEFT", x + WELL_PAD, WELL_PAD)
@@ -889,8 +863,7 @@ local function build(p)
 	UI.dark = S.Well(UI.shift, "you", S.DEEPER)
 	UI.light = S.Well(UI.shift, "claude")
 	Rows.build(UI.shift)
-	Preview.build(UI)
-	Preview.bind(UI, nav, activeReader)
+	Preview.build(UI.shift)
 	UI.dock = WC.VerbDock(UI.shift, UI, { wrap = true })
 	buildSearch()
 	-- Hosted in the Companion window: yield focus stop to the shared protected combat stop so
@@ -918,7 +891,7 @@ do
 	WC.KeptEvents("HarvestChecklist/SpellData", "SPELL_DATA_LOAD_RESULT", function(_, _, id, ok)
 		id = R.Arrived("spell", id, ok)
 		if id and UI.page and UI.page:IsVisible()
-			and ((UI.wants and UI.wants.spells[id]) or UI.previewSpell == id or UI.peekSpell == id or nav:Top().place.key == "spell:" .. id) then
+			and ((UI.wants and UI.wants.spells[id]) or Preview.wantsSpell(id) or nav:Top().place.key == "spell:" .. id) then
 			if UI.wants then UI.wants.spells[id] = nil end
 			UI.soon()
 		end
@@ -926,7 +899,7 @@ do
 	WC.KeptEvents("HarvestChecklist/QuestLog", "QUEST_LOG_UPDATE", function()
 		if not (UI.page and UI.page:IsVisible()) then return end
 		if nav:Top().place.set == "spells" then return end
-		for _, it in ipairs(UI.items) do
+		for _, it in ipairs(Rows.items()) do
 			if (it.e and B.QuestsAt(it.e)) or (it.key and it.key:find("^quest:")) then return UI.soon() end
 		end
 		if nav:Top().place.kind == "thing" then UI.soon() end
@@ -964,7 +937,7 @@ function C.OpenPlace(from, place)
 	nav:Reset()
 	if place then browse(place) end
 	nav:Link(from)
-	UI.restoreScroll = 0
+	Rows.setRestoreScroll(0)
 	local Comp = Src.Companion()
 	if Comp and Comp.ShowTab then Comp.ShowTab("Compendium") end
 	draw()
@@ -993,7 +966,7 @@ function C.BookMode(i)
 		nav:Top().filter = m.filter
 		nav:Top().order = nil
 	end
-	UI.restoreScroll = 0
+	Rows.setRestoreScroll(0)
 	draw()
 end
 -- the place shown: a List's set ("nearby" ...), "thing", "home"
@@ -1015,9 +988,6 @@ function UI.bindPage(p)
 		GameTooltip:Show()
 	end)
 	UI.header.back:SetScript("OnLeave", function() GameTooltip:Hide() end)
-	UI.scroll:SetScript("OnMouseWheel", function(_, delta)
-		Rows.setScroll(UI.vscroll - delta * (S.SIZE.row + 2 * WELL_PAD))
-	end)
 	UI.body:SetScript("OnSizeChanged", function(_, width, height)
 		UI.shift:SetSize(width, height)
 		UI.lay()
@@ -1054,7 +1024,7 @@ function UI.bindPage(p)
 			if backWord then out[#out + 1] = { "PAD2", backWord }
 			elseif not WC.InCombat() then out[#out + 1] = { "PAD2", "Close" } end
 			if UI.model and UI.model.chips then out[#out + 1] = { "DIRPADHORIZONTAL", "Kind" }
-			elseif UI.previewChartable then out[#out + 1] = { "DIRPADHORIZONTAL", UI.previewMap and "Prices" or "Map" } end
+			elseif Preview.isChartable() then out[#out + 1] = { "DIRPADHORIZONTAL", Preview.isMapView() and "Prices" or "Map" } end
 			return out
 		end,
 	}
@@ -1074,7 +1044,7 @@ function UI.bindPage(p)
 		-- its work queued in the background while it is shown (a job's error drops it from the queue)
 		Store.wake()
 		setCircle()
-		E.follow()
+		Map.follow()
 		Map.drawArrow()
 		-- Tick the single header wait bar per frame (matching ToolPage.lua's showWait contract).
 		local ent = nav:Top()
@@ -1124,7 +1094,7 @@ function UI.bindPage(p)
 		if not p:IsShown() and p.host and p.host.clearAnchor then p.host.clearAnchor() end
 		MK.clearVisit()
 		UI.deferredQuote = nil
-		UI.hoverAt = nil
+		Rows.clearHover()
 		Rows.rowTip(nil)
 		UI.reader.close()
 		UI.reader = nil
@@ -1133,7 +1103,7 @@ function UI.bindPage(p)
 	end)
 	WC.KeptHook(UI, "pageShow", p, "OnShow", function()
 		if not UI.reader then UI.reader = Store.mount(changed,Rows.stage,foreground) end
-		if p.host and p.host.setAnchor then p.host.setAnchor(10, UI.painted[UI.sel] or UI.shift) end
+		if p.host and p.host.setAnchor then p.host.setAnchor(10, Rows.paintedSelected() or UI.shift) end
 		C.Read()
 		-- a place that depends on where the player stands is sorted again as it is looked at anew
 		nav:Top().reorder = true
@@ -1148,7 +1118,7 @@ function UI.bindPage(p)
 	local function again() if p:IsVisible() then UI.listDirty = true end end
 	UI.bus = UI.bus or WC.Module("Compendium")
 	local bus = UI.bus
-	bus:On("INPUT_MODE", function() if p:IsVisible() then MP.stop(UI.mini); draw() end end)
+	bus:On("INPUT_MODE", function() if p:IsVisible() then Map.stopPointer(); draw() end end)
 	bus:On("COMBAT_CHANGED", function(inCombat)
 		if inCombat then Editor.done(true) end
 		if p:IsVisible() then
@@ -1174,6 +1144,46 @@ function UI.bindPage(p)
 		again()
 	end)
 end
+
+local function bindSubmodules()
+	Map.bind({
+		top = function() return nav:Top() end,
+		isPageVisible = function() return UI.page and UI.page:IsVisible() end,
+		isWaiting = function() return UI.waiting end,
+		getItems = Rows.items,
+		onRedraw = function() UI.drawShown() end,
+		onOpen = function(place) UI.push(place) end,
+		onMore = function(owner) UI.showMore(owner, UI.more()) end,
+		onMapPlace = Preview.drawMapChrome,
+	})
+	Rows.bind({
+		top = function() return nav:Top() end,
+		getReader = activeReader,
+		isPageVisible = function() return UI.page and UI.page:IsVisible() end,
+		onAnchor = function(row)
+			if UI.page and UI.page:IsVisible() and UI.page.host and UI.page.host.setAnchor then
+				UI.page.host.setAnchor(10, row or UI.shift)
+			end
+		end,
+		onDrawShown = function() UI.drawShown() end,
+		onAttachSearch = function() UI.attachSearch() end,
+		onVerbMenu = function(entry, row) UI:VerbMenu(entry, row) end,
+		onOpen = function(entry) UI.cross.Plain(entry) end,
+		pressSurface = function(b, action, viewport, ident) WC.RowPressSurface(UI, b, action, viewport, ident) end,
+	})
+	Preview.bind({
+		top = function() return nav:Top() end,
+		getReader = activeReader,
+		getModel = function() return UI.model end,
+		isWaiting = function() return UI.waiting end,
+		hasHomeRoom = function() return UI.homeRoom end,
+		isDeferredQuote = function(place) return UI.deferredQuote == place end,
+		onPriceVisit = function(place, refresh) UI.priceVisit(place, refresh) end,
+		onDrawShown = function() UI.drawShown() end,
+		onShowMore = function(owner) UI.showMore(owner, UI.more()) end,
+	})
+end
+bindSubmodules()
 
 function UI.mount(p)
 	build(p)

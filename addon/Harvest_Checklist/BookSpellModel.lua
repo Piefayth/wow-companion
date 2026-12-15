@@ -43,11 +43,12 @@ function M.catalogue()
 		c = { spellRevision = rev, db = src.shipped, mine = src.mine, book = C.Journal("book"), total = src.shipped and src.shipped.counts and src.shipped.counts.total or 0, rows = {} }
 		catalog = c
 	end
-	if not c.live or c.revision ~= H.revision then
-		c.live, c.extra, c.views, c.revision = {}, {}, {}, H.revision
+	local rev = H.Revision()
+	if not c.live or c.revision ~= rev then
+		c.live, c.extra, c.views, c.revision = {}, {}, {}, rev
 		c.searches = setmetatable({},{__mode="v"})
 		c.count = c.base
-		for id, v in pairs(H.evidence) do
+		for id, v in pairs(H.Evidence()) do
 			c.live[id] = {kinds=v.kinds, seen=v.seen}
 			if not S.Has(id) then
 				local name = R.SpellName(id) or ("Spell #" .. id)
@@ -114,7 +115,7 @@ end
 local function finish(items, recent)
 	items.count = #items - 1
 	if items.count == 0 then
-		items[2] = { key = "empty", note = recent and H.size == 0 and "No spells observed this session."
+		items[2] = { key = "empty", note = recent and H.Count() == 0 and "No spells observed this session."
 			or "No matching spells. Change the filter or search." }
 	end
 end
@@ -184,7 +185,7 @@ function M.list(ent)
 	local filter, text = ent.filter or "all", ent.find or ""
 	local view = filter .. ":" .. (ent.source or "")
 	local chips = {
-		{ key = "recent", name = "Recent " .. H.size, sample = "Recent " .. H.limit },
+		{ key = "recent", name = "Recent " .. H.Count(), sample = "Recent " .. H.limit },
 		{ key = "all", name = "Verified" }, { key = "spell", name = "Spells" }, { key = "aura", name = "Auras" },
 		{ key = "client", name = "All client" },
 	}
@@ -256,7 +257,7 @@ local function observations(packed, live, session, key, row)
 	return out
 end
 function M.ofCreature(npc)
-	return observations(S.OfCreature(npc), H.RecentOfCreature(npc), H.byNpc[npc], "spell", function(id, right)
+	return observations(S.OfCreature(npc), H.RecentOfCreature(npc), H.OfNpc(npc), "spell", function(id, right)
 		return M.row(id, nil, right)
 	end)
 end
@@ -303,7 +304,8 @@ function M.sections(id,block)
 	local function section(part, label, rows)
 		if #rows > 0 then out[#out + 1] = { part = part, label = label, right = tostring(#rows), rows = rows } end
 	end
-	section("cast-by", "Cast by", observations(block.casters, H.RecentCastersOf(id), H.evidence[id] and H.evidence[id].casters, "npc", caster))
+	local ev = H.EvidenceOf(id)
+	section("cast-by", "Cast by", observations(block.casters, H.RecentCastersOf(id), ev and ev.casters, "npc", caster))
 	local items, talents = {}, {}
 	for _, item in ipairs(block.items) do
 		if Store.itemSeen(item) then items[#items + 1] = Row.Door(P.itemRow(item)) end

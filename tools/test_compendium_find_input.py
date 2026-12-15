@@ -18,7 +18,7 @@ def case(mouse, keyboard):
     lua.globals().MOUSE = mouse
     return lua.execute(r"""
 local c,p=HarvestChecklist,BOOKPAGE
-local u,n,fx=c.BookUI,c.BookNav,c.BookIndex
+local u,n,fx,rows=c.BookUI,c.BookNav,c.BookIndex,c.BookList
 local box=WowCompanionFindBox
 local caret
 box.SetCursorPosition=function(_,pos) caret=pos end
@@ -36,7 +36,7 @@ local function tick()
     TICK(0.05, true)
 end
 local function row(key)
-    for _,b in ipairs(u.rowPool) do if b:IsVisible() and b.entry.key==key then return b end end
+    for _,b in ipairs(rows.pool()) do if b:IsVisible() and b.entry.key==key then return b end end
 end
 local function home() assert(c.BookSet()=="home" and n:Depth()==1) end
 local function activate(b)
@@ -45,11 +45,11 @@ local function activate(b)
         -- a thing found: a click selects it, a double-click opens it (a door's one click goes in)
         b:GetScript("OnEnter")(b)
         b:GetScript("OnClick")(b,"LeftButton")
-        if b.stop and b.stop==u.sel then b:GetScript("OnDoubleClick")(b,"LeftButton") end
+        if b.stop and b.stop==rows.selected() then b:GetScript("OnDoubleClick")(b,"LeftButton") end
     else
         for i=1,8 do
             if b.isLit then break end
-            p.pad.move(0,b.stop<u.sel and -1 or 1)
+            p.pad.move(0,b.stop<rows.selected() and -1 or 1)
         end
         assert(b.isLit and HarvestChecklist.BookList.padStop()==b.stop,"target is not the lit row")
         if b.entry.kind=="field" then
@@ -75,7 +75,7 @@ local function pending(q)
     local r=assert(row("home:find"))
     assert(r.oy==fieldTop and box.anchor==r and caret==#q,"editing position changed")
     assert(r==u.editor.boxRow and box.covers==r.name and r.name:GetText()==q and (MOUSE or r.isLit))
-    for _,it in ipairs(u.items) do assert(it.note~="0 matches","false miss while pending") end
+    for _,it in ipairs(rows.items()) do assert(it.note~="0 matches","false miss while pending") end
 end
 WINDOW=CreateFrame("Frame"); p:Show()
 edit(); fieldTop=row("home:find").oy; assert(not fx.built,"fixture already warm")

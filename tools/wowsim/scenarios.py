@@ -211,12 +211,9 @@ def scenario_compendium_interactive(screenshot: Optional[Path] = None) -> Dict[s
             local inn = by and by.inn and (by.inn.best or by.inn.near)
             if not (inn and inn.e and inn.e.npc == 15174 and inn.dist and inn.dist < 50) then return false end
             local C = HarvestChecklist
-            local UI = C.BookUI
-            if not UI then
-                for _, v in pairs(C) do if type(v) == "table" and v.header and v.model then UI = v; break end end
-            end
-            for s, idx in ipairs(UI and UI.stops or {}) do
-                local it = UI.items and UI.items[idx]
+            local stops, items = C.BookList.stops(), C.BookList.items()
+            for s, idx in ipairs(stops or {}) do
+                local it = items and items[idx]
                 if it and it.key == "pick:inn" then
                     C.BookList.choose(s)
                     C.BookPreview.draw()
@@ -580,14 +577,14 @@ def _verify_compendium_mid_read_dev_load() -> bool:
             local u, nav, fx = C.BookUI, C.BookNav, C.BookIndex
             local done, total = C.ReadProgress()
             return {frames=#FRAMES, tabs=#TABS, done=done, total=total, ready=C.Ready() or false,
-                    list=C.BookList, preview=C.BookPreview, header=u.header, dock=u.dock, slots=u.slots, cross=u.cross,
-                    facts=C.Facts(), book=C.BookStore.book, page=nav:Top(), rows=u.items, scroll=u.vscroll, editor=u.editor.box,
+                    list=C.BookList, preview=C.BookPreview, header=u.header, dock=u.dock, slots=C.BookList.slots(), cross=u.cross,
+                    facts=C.Facts(), book=C.BookStore.book, page=nav:Top(), rows=C.BookList.items(), scroll=C.BookList.scroll(), editor=u.editor.box,
                     claims=fx.claims, generation=C.Claims.Generation(), index=fx.ix, solves=C.BookStore.solves, draws=C.BookUI.draws, readers=#C.BookStore.loading.R,
                     unpack(C.BookStore.loading.R)}
         end
         function check(before, name)
             local after = snapshot()
-            after.chartClick = C.BookUI.chartHouse:GetScript("OnClick")
+            after.chartClick = C.BookPreview.chartHouse():GetScript("OnClick")
             assert(harvest == HARVEST_ON and reader == C.LoadLog.read, name .. " restarted the journal")
             assert(C.BookFormat.SERVICE.testService == "From a provider")
             for k, v in pairs(before) do assert(v == after[k], name .. " changed " .. k) end
@@ -607,7 +604,7 @@ def _verify_compendium_mid_read_dev_load() -> bool:
         for name in files:
             before = lua.eval("snapshot()")
             if name == "BookTab.lua":
-                before["chartClick"] = lua.eval('C.BookUI.chartHouse:GetScript("OnClick")')
+                before["chartClick"] = lua.eval('C.BookPreview.chartHouse():GetScript("OnClick")')
             lua.execute((Path(COMPENDIUM_ADDON) / name).read_text(encoding="utf-8"), name=name)
             lua.globals().check(before, name)
     lua.execute("""

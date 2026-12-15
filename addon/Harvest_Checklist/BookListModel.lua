@@ -934,7 +934,7 @@ local function model(ent)
 		local recent = P.spells()
 		recent.filter = "recent"
 		items[#items + 1] = WC.Row.Door { key = "session:recent", name = "Recent effects", dest = WC.Row.Place(recent),
-			icon = [[Interface\Icons\INV_Misc_Book_11]], right = tostring(C.SpellRecent.size) }
+			icon = [[Interface\Icons\INV_Misc_Book_11]], right = tostring(C.SpellRecent.Count()) }
 		items[#items + 1] = WC.Row.Door { key = "session:recording", name = "Recording", dest = WC.Row.Place(P.list("recording", nil, "Recording")),
 			icon = [[Interface\Icons\INV_Misc_Note_01]] }
 		return { items = items }
@@ -1079,7 +1079,7 @@ local function staticChips(place)
 	if set == "recipes" and place.arg then return Item.RECIPE_CHIPS end
 	if set == "spells" then
 		return {
-			{ key = "recent", name = "Recent " .. C.SpellRecent.size, sample = "Recent " .. C.SpellRecent.limit },
+			{ key = "recent", name = "Recent " .. C.SpellRecent.Count(), sample = "Recent " .. C.SpellRecent.limit },
 			{ key = "all", name = "Verified" }, { key = "spell", name = "Spells" }, { key = "aura", name = "Auras" },
 			{ key = "client", name = "All client" },
 		}

@@ -5,8 +5,16 @@ local P, List, Fmt = C.BookPlaces, C.BookListModel, C.BookFormat
 local keyOf, ART = Fmt.keyOf, Fmt.ART
 local Rows = WC.Kept("HarvestChecklist/BookList")
 C.BookList = Rows
-local UI, nav, getReader = Rows.view, Rows.nav, Rows.reader
+local host = Rows.host
+local st = Rows._ or {
+	rowPool = {}, headPool = {}, boxes = {}, painted = {},
+	items = {}, stops = {}, slots = {}, slotOf = {}, lines = {}, runs = {},
+	sel = 1, vscroll = 0, total = 0,
+}
+Rows._ = st
 Rows.surfaces = Rows.surfaces or {}
+local function top() return host and host.top() end
+local function getReader() return host and host.getReader() end
 local WELL_PAD = S.PANEL_PAD
 -- Compact grid from Style. Leave the title band for the chevron and a body
 -- line with one panel pad above and below for each ordinary row.
@@ -14,7 +22,7 @@ local ROW_H, HEAD_H = S.SIZE.row + 2 * WELL_PAD, S.SIZE.title + 2 * WELL_PAD
 local LEAD, TAIL, UNDER = ROW_H + WELL_PAD, S.HEAD_H, S.CLEAR / 2
 local COL_GAP = WELL_PAD + S.CLEAR
 -- Home's tiles: a tile's height, its least width, the gap between tiles (as many across as fit, up
--- to five: their width the page's, UI.tileW). A tile reads down its middle: the icon on the stone,
+-- to five: their width the list's, st.tileW). A tile reads down its middle: the icon on the stone,
 -- the need's name (two lines' room, never cut: a word too long for its tile has a short name, p.short),
 -- the nearest's distance at its foot (none until known: the page's status says what it waits on)
 -- Home's original five-column grid uses a heading-sized icon and three
@@ -54,14 +62,14 @@ local function tileArt(b)
 	return art
 end
 function Rows.ident(stop)
-	local i = UI.stops[stop]
-	return i and S.Ident(UI.items, i)
+	local i = st.stops[stop]
+	return i and S.Ident(st.items, i)
 end
 local function bindRow(b)
 	b:SetScript("OnMouseDown",function(self,button)
 		if button=="RightButton" then
 			local r=self.entry
-			self.menuPage,self.menuIdent,self.menuMap,self.menuObject=nav:Top(),Rows.ident(self.stop),r and (r.map or r.zone),r and r.e and keyOf(r.e)
+			self.menuPage,self.menuIdent,self.menuMap,self.menuObject=top(),Rows.ident(self.stop),r and (r.map or r.zone),r and r.e and keyOf(r.e)
 		end
 	end)
 	b:SetScript("OnEnter", function(self)
@@ -71,8 +79,8 @@ local function bindRow(b)
 	end)
 	b:SetScript("OnLeave", function(self)
 		self.menuPage=nil
-		if UI.tipRow == self then Rows.rowTip(nil) end
-		if self.stop and UI.hoverAt == self.stop then Rows.hover(nil) end
+		if st.tipRow == self then Rows.rowTip(nil) end
+		if self.stop and st.hoverAt == self.stop then Rows.hover(nil) end
 	end)
 	b:SetScript("OnClick", function(self, button)
 		-- shift-clicked, the thing's link into the chat box the player has open
@@ -82,26 +90,26 @@ local function bindRow(b)
 		if not self.stop then return end
 		if button == "RightButton" then
 			local r=self.entry
-			local valid=self.menuPage==nav:Top() and r and self.menuIdent==Rows.ident(self.stop) and self.menuMap==(r.map or r.zone) and self.menuObject==(r.e and keyOf(r.e))
+			local valid=self.menuPage==top() and r and self.menuIdent==Rows.ident(self.stop) and self.menuMap==(r.map or r.zone) and self.menuObject==(r.e and keyOf(r.e))
 			self.menuPage=nil
-			if valid then UI:VerbMenu(self.entry, self) end
+			if valid and host then host.onVerbMenu(self.entry, self) end
 			return
 		end
 		-- a thing is selected (its preview follows it), a place is gone into
 		if WC.Mouse() and self.entry.kind == "thing" then return Rows.choose(self.stop) end
-		UI.cross.Plain(self.entry)
+		if host then host.onOpen(self.entry) end
 	end)
 	-- a double-click opens the thing its first click selected (the game runs this in place of OnClick
 	-- for the second click); never a door's, whose first click already went in and left another row
 	-- under the pointer
 	b:SetScript("OnDoubleClick", function(self, button)
 		if button ~= "LeftButton" or not WC.Mouse() or not self.stop then return end
-		local it = self.entry
-		if self.stop == UI.sel and it and Rows.ident(self.stop) == nav:Top().cursor and it.kind == "thing" and it.dest then UI.cross.Plain(it) end
+		local it, ent = self.entry, top()
+		if self.stop == st.sel and it and ent and Rows.ident(self.stop) == ent.cursor and it.kind == "thing" and it.dest and host then host.onOpen(it) end
 	end)
 end
 local function makeRow(i)
-	local b = WC.ChildFrame("Button", UI.content, true)
+	local b = WC.ChildFrame("Button", st.content, true)
 	b.lit = S.Lamp(b)
 	b.band = S.Band(b)
 	b.band:SetPoint("TOPLEFT", 1, 0) -- inside its container's side lines
@@ -133,11 +141,11 @@ local function makeRow(i)
 	S.RowHover(b)
 	b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	bindRow(b)
-	UI.rowPool[i] = b
+	st.rowPool[i] = b
 	return b
 end
 local function makeHead(i)
-	local f = WC.ChildFrame("Frame", UI.content, true)
+	local f = WC.ChildFrame("Frame", st.content, true)
 	f:SetHeight(HEAD_H)
 	f.text = f:CreateFontString(nil, "OVERLAY", S.FONT.caps)
 	f.text:SetJustifyH("LEFT")
@@ -149,22 +157,22 @@ local function makeHead(i)
 	f.line:SetPoint("LEFT", f.text, "RIGHT", 8, 0)
 	f.line:SetPoint("RIGHT", f.right, "LEFT", -8, 0)
 	S.VineLine(f.line, "Thin", false, true, true)
-	UI.headPool[i] = f
+	st.headPool[i] = f
 	return f
 end
 -- the view's height and the farthest the scroll goes (of the rows laid: those asking lay past it first)
-function Rows.viewH() return math.max(1, UI.scroll:GetHeight() or 1) end
-function Rows.most() return math.max(0, UI.total - Rows.viewH()) end
+function Rows.viewH() return math.max(1, st.scroll:GetHeight() or 1) end
+function Rows.most() return math.max(0, st.total - Rows.viewH()) end
 
 -- While a result is pending, grow the pool one button per frame up to
 -- the number of single-line rows the viewport can show.
 function Rows.reserve()
-	local i = #UI.rowPool + 1
+	local i = #st.rowPool + 1
 	if i <= math.ceil(Rows.viewH() / ROW_H) then makeRow(i):Hide() end
 end
 
 -- the row button of stop i, while it is painted
-local function rowOf(i) return UI.painted[i] end
+local function rowOf(i) return st.painted[i] end
 Rows.DIM = { 0.55, 0.53, 0.5 }
 Rows.UNSEEN = { 0.76, 0.73, 0.66 }
 function Rows.words(it, map, x, y)
@@ -195,7 +203,7 @@ local function paintRow(b, it, s, lit)
 	-- an unseen thing (other players' claims alone): its name a little greyer, its icon fainter
 	local unseen = (it.unseen or (it.e and it.e.unseen)) and true or false
 	local fightOff = Row.Cant(it)
-	local at = UI.wordsAt
+	local at = st.wordsAt
 	b.words = at and Rows.words(it, at.map, at.x, at.y)
 	if b.words and it.where then
 		if s.group.mode > 1 and s.group.under == it.where then b.under = b.words
@@ -274,7 +282,7 @@ local function probe(face)
 	if not Rows.probes then
 		Rows.probes = {}
 		for _, f in ipairs({ "row", "caption", "caps" }) do
-			local fs = UI.content:CreateFontString(nil, "OVERLAY", S.FONT[f])
+			local fs = st.content:CreateFontString(nil, "OVERLAY", S.FONT[f])
 			fs:SetAlpha(0)
 			fs:SetPoint("TOPLEFT")
 			Rows.probes[f] = fs
@@ -394,10 +402,10 @@ local function measureRow(it, s, W)
 end
 -- A changed record can repaint directly while its measured height holds.
 function Rows.replace(i, spec)
-	local row = Row.Display(spec, UI.items, i, UI.rowsLaid.here)
-	UI.items[i] = row
-	local s = UI.slots[i]
-	return s and measureRow(row, s, UI.rowsLaid.W) ~= s.h
+	local row = Row.Display(spec, st.items, i, st.rowsLaid.here)
+	st.items[i] = row
+	local s = st.slots[i]
+	return s and measureRow(row, s, st.rowsLaid.W) ~= s.h, s ~= nil
 end
 -- each table's columns, shared by its heading and its rows (s.group): their widths (w), the column
 -- that may go under the name (under: Where's), and the table's mode, the first whose names' room
@@ -539,7 +547,7 @@ end
 local BLOCK_GAP = WELL_PAD - UNDER
 local PLOT = ROW_H + COL_GAP
 local BARS_H = PLOT + 2 * (2 * S.SIZE.caption + S.CLEAR)
-function Rows.tipHigh(it, W) return S.TipHeight(it.tip, W, UI.content) + BLOCK_GAP end
+function Rows.tipHigh(it, W) return S.TipHeight(it.tip, W, st.content) + BLOCK_GAP end
 local function paintBlock(h, it, s)
 	h.block = h.block or { bars = {}, counts = {}, hours = {} }
 	local k = h.block
@@ -554,7 +562,7 @@ local function paintBlock(h, it, s)
 	end
 	if k.box then k.box:Hide() end
 	if not (it.tip or it.bars) then return end
-	local W = UI.content:GetWidth()
+	local W = st.content:GetWidth()
 	if it.tip then
 		k.tip = k.tip or S.TipBlock(h)
 		k.tip:Set(it.tip, 0, 0, W)
@@ -616,9 +624,9 @@ local function paintBlock(h, it, s)
 end
 -- one item given its frame: a heading or a note, else a row or a tile
 local function paintItem(it, s, nh, nr)
-	local y = -(s.top - UI.vscroll)
+	local y = -(s.top - st.vscroll)
 	if it.heading or it.note then
-		local h = UI.headPool[nh] or makeHead(nh)
+		local h = st.headPool[nh] or makeHead(nh)
 		paintBlock(h, it, s)
 		h.text:SetText(it.note or it.heading:upper())
 		h.text:SetFontObject(it.note and S.FONT.caption or S.FONT.caps)
@@ -641,12 +649,12 @@ local function paintItem(it, s, nh, nr)
 		h.line:SetShown(s.vine)
 		h:SetHeight(s.h)
 		h:ClearAllPoints()
-		h:SetPoint("TOPLEFT", UI.content, "TOPLEFT", 0, y)
-		h:SetPoint("TOPRIGHT", UI.content, "TOPRIGHT", 0, y)
+		h:SetPoint("TOPLEFT", st.content, "TOPLEFT", 0, y)
+		h:SetPoint("TOPRIGHT", st.content, "TOPRIGHT", 0, y)
 		h:Show()
 		return
 	end
-	local b = UI.rowPool[nr] or makeRow(nr)
+	local b = st.rowPool[nr] or makeRow(nr)
 	b.entry, b.stop, b.y = it, s.stop, -s.top
 	b.line, b.col = s.line, s.col
 	-- A link without a primary action still has its tooltip and Shift-click, not a button lamp.
@@ -657,7 +665,7 @@ local function paintItem(it, s, nh, nr)
 	local isFact = it.kind == "fact" and not s.group
 	local factKV = isFact and (it.right or "") ~= ""
 	local lead = (it.tile or it.kind == "field" or s.group) and LEAD or Rows.rowLead(it)
-	local form = it.tile and ("tile" .. UI.tileW) or it.kind == "field" and "box" or s.group and "cols"
+	local form = it.tile and ("tile" .. st.tileW) or it.kind == "field" and "box" or s.group and "cols"
 		or factKV and (s.two and "factKVTwo" or "factKV")
 		or isFact and (s.two and "factTwo" or (it.quiet and "factDim" or "fact"))
 		or s.two and "two" or "row"
@@ -684,7 +692,7 @@ local function paintItem(it, s, nh, nr)
 		b.right:SetMaxLines(two and 0 or 1)
 		b.rule:SetShown(not tile and not box and not isFact)
 		if tile then
-			b:SetSize(UI.tileW, TILE.h)
+			b:SetSize(st.tileW, TILE.h)
 			b.icon:SetPoint("CENTER", b, "TOP", 0, -(12 + TILE.icon / 2))
 			b.chev:Hide()
 			b.name:SetPoint("TOPLEFT", 6, -(12 + TILE.icon + 8))
@@ -732,16 +740,16 @@ local function paintItem(it, s, nh, nr)
 		b.at = at
 		b:ClearAllPoints()
 		if it.tile then
-			b:SetPoint("TOPLEFT", UI.content, "TOPLEFT", s.x, y)
+			b:SetPoint("TOPLEFT", st.content, "TOPLEFT", s.x, y)
 		else
-			b:SetPoint("TOPLEFT", UI.content, "TOPLEFT", 0, y)
-			b:SetPoint("TOPRIGHT", UI.content, "TOPRIGHT", 0, y)
+			b:SetPoint("TOPLEFT", st.content, "TOPLEFT", 0, y)
+			b:SetPoint("TOPRIGHT", st.content, "TOPRIGHT", 0, y)
 		end
 	end
 	-- the columns as the section's mode lays them (Rows.colRows): beside the name's first line, or on a
 	-- line under the name; Where under the name (or under the columns' line), wrapped
 	if s.group then
-		local W = UI.content:GetWidth()
+		local W = st.content:GetWidth()
 		local lay = s.columns
 		local colsY = lay.numsBelow and -(WELL_PAD + lay.nameH + UNDER) or -(WELL_PAD + S.SIZE.row - S.SIZE.caption)
 		setCols(b, lay.texts, lay.w, "TOPRIGHT", colsY)
@@ -771,7 +779,7 @@ local function paintItem(it, s, nh, nr)
 	paintRow(b, it, s, s.stop and s.stop == Rows.shownStop())
 	b:Show()
 	local press = WC.Mouse() and s.stop and it.kind == "command" and Row.Action(it)
-	WC.RowPressSurface(UI, b, press and WC.RowAction(it, press, it.ident) or nil, UI.scroll, it.ident)
+	if host then host.pressSurface(b, press and WC.RowAction(it, press, it.ident) or nil, st.scroll, it.ident) end
 	if b.surface then Rows.surfaces[nr], b.surface.marker = b.surface, b end
 	-- no hover light on a row that is no stop (a fact read, never a button) or on the field (its rim)
 	local still = not s.stop or it.kind == "field" or Row.PointerLit(it)
@@ -779,7 +787,7 @@ local function paintItem(it, s, nh, nr)
 		b.noHover = still
 		S.HoverRefresh(b)
 	end
-	if s.stop then UI.painted[s.stop] = b end
+	if s.stop then st.painted[s.stop] = b end
 end
 
 -- Focus and lookahead share the same address for a painted link.
@@ -792,12 +800,12 @@ local function destination(it)
 	if it.e then return C.BookPlaces.thing(C.BookFormat.keyOf(it.e)) end
 end
 function Rows.focus()
-	C.BookStore.focus(destination(UI.items[UI.stops[Rows.shownStop()]]))
+	C.BookStore.focus(destination(st.items[st.stops[Rows.shownStop()]]))
 end
 local function viewport(first,last)
 	local list = {}
 	local function add(i)
-		local p = destination(UI.items[i])
+		local p = destination(st.items[i])
 		if p then list[#list+1] = p end
 	end
 	if first then
@@ -809,27 +817,26 @@ local function viewport(first,last)
 end
 function Rows.paint()
 	local h = Rows.viewH()
-	local lo, hi = UI.vscroll, UI.vscroll + h
+	local lo, hi = st.vscroll, st.vscroll + h
 	Rows.layTo(hi + 1, hi + h)
-	local slots, items = UI.slots, UI.items
-	wipe(UI.painted)
-	UI.fade:SetShown(UI.vscroll < Rows.most() - 1)
+	local slots, items = st.slots, st.items
+	wipe(st.painted)
+	st.fade:SetShown(st.vscroll < Rows.most() - 1)
 	-- the runs' containers in and near the view (the run still being laid as far as it is laid: past
 	-- the view's height below it)
-	UI.boxes = UI.boxes or {}
 	local boxes = 0
-	local open = UI.rowsLaid and UI.rowsLaid.run
-	for _, run in ipairs(open and { open } or {}) do run.h = UI.rowsLaid.y - run.top end
-	for _, list in ipairs({ UI.runs or {}, open and { open } or {} }) do
+	local open = st.rowsLaid and st.rowsLaid.run
+	for _, run in ipairs(open and { open } or {}) do run.h = st.rowsLaid.y - run.top end
+	for _, list in ipairs({ st.runs or {}, open and { open } or {} }) do
 		for _, run in ipairs(list) do
 			if run.top <= hi and run.top + run.h >= lo then
 				boxes = boxes + 1
-				UI.boxes[boxes] = UI.boxes[boxes] or S.Container(UI.content)
-				UI.boxes[boxes]:Set(0, -(run.top - UI.vscroll), UI.content:GetWidth(), run.h)
+				st.boxes[boxes] = st.boxes[boxes] or S.Container(st.content)
+				st.boxes[boxes]:Set(0, -(run.top - st.vscroll), st.content:GetWidth(), run.h)
 			end
 		end
 	end
-	S.HideUnused(UI.boxes, boxes)
+	S.HideUnused(st.boxes, boxes)
 	-- the first slot that may reach the window (slots are in order of their top)
 	local a, z = 1, #slots
 	while a < z do
@@ -851,15 +858,15 @@ function Rows.paint()
 		end
 	end
 	viewport(first,last)
-	for i = nr + 1, UI.rowPool.used or 0 do
-		UI.rowPool[i]:Hide()
-		UI.rowPool[i].stop, UI.rowPool[i].entry = nil, nil
+	for i = nr + 1, st.rowPool.used or 0 do
+		st.rowPool[i]:Hide()
+		st.rowPool[i].stop, st.rowPool[i].entry = nil, nil
 	end
-	UI.rowPool.used = nr
-	S.HideUnused(UI.headPool, nh)
-	UI.content:SetHeight(h)
+	st.rowPool.used = nr
+	S.HideUnused(st.headPool, nh)
+	st.content:SetHeight(h)
 	-- rows dealt anew under a still pointer (a scroll, a list laid again) fire no OnEnter
-	UI.attachSearch()
+	if host then host.onAttachSearch() end
 	local pointed = Rows.pointerRow()
 	Rows.hover(pointed and pointed.stop)
 	Rows.rowTip(pointed)
@@ -869,30 +876,30 @@ end
 function Rows.setScroll(v)
 	Rows.layTo((v or 0) + Rows.viewH() + 1)
 	v = math.min(Rows.most(), math.max(0, v or 0))
-	if v == UI.vscroll and next(UI.painted) then return end
-	UI.vscroll = v
+	if v == st.vscroll and next(st.painted) then return end
+	st.vscroll = v
 	Rows.paint()
 end
 local function visibleSlot(s, at)
 	return s and s.top + s.h > at and s.top < at + Rows.viewH()
 end
 function Rows.padStop()
-	if visibleSlot(UI.slotOf[UI.sel], UI.vscroll) then return UI.sel end
+	if visibleSlot(st.slotOf[st.sel], st.vscroll) then return st.sel end
 end
 -- Reveal a chosen action. A row taller than the viewport stays at its
 -- readable position instead of alternating between its two ends.
 local function inView(i)
-	local s = i and UI.slotOf[i]
+	local s = i and st.slotOf[i]
 	if not s then return end
-	local h, at = Rows.viewH(), UI.vscroll
+	local h, at = Rows.viewH(), st.vscroll
 	if s.h > h then
 		if not visibleSlot(s, at) then Rows.setScroll(s.top > at and s.top or s.top + s.h - h) end
 		return
 	end
-	local before = UI.slots[s.item - 1]
-	local top = s.top
-	if before and UI.items[before.item].heading and s.h + before.h <= h then top = before.top end
-	if top < at then Rows.setScroll(top)
+	local before = st.slots[s.item - 1]
+	local topY = s.top
+	if before and st.items[before.item].heading and s.h + before.h <= h then topY = before.top end
+	if topY < at then Rows.setScroll(topY)
 	elseif s.top + s.h > at + h then Rows.setScroll(s.top + s.h - h) end
 end
 
@@ -913,14 +920,14 @@ function Rows.invalidateItem(itemID)
 		if hit then Rows.kept[specs] = nil end
 	end
 end
--- the layout's tables as the page reads them (UI.stops, UI.slots...) from lay state L
+-- the layout's tables as the list reads them (stops, slots...) from lay state L
 local function useLay(L)
-	UI.rowsLaid = L
-	UI.stops, UI.slots, UI.slotOf, UI.lines, UI.runs, UI.total, UI.tileW = L.stops, L.slots, L.slotOf, L.lines, L.runs, L.y, L.tileW
+	st.rowsLaid = L
+	st.stops, st.slots, st.slotOf, st.lines, st.runs, st.total, st.tileW = L.stops, L.slots, L.slotOf, L.lines, L.runs, L.y, L.tileW
 end
 -- the layout laid on, an item at a time, until enough(L) says it is far enough or every item is laid
 local function layOn(enough,L,pace)
-	L = L or UI.rowsLaid
+	L = L or st.rowsLaid
 	if not L or L.done then return end
 	local items, W = L.items, L.W
 	-- its run (between headings, the field and the tiles) closed: its container's top and height
@@ -935,14 +942,14 @@ local function layOn(enough,L,pace)
 	end
 	while L.i < #items do
 		if enough and enough(L) and not (items[L.i] and items[L.i].heading) then
-			if L==UI.rowsLaid then UI.total = L.y end
+			if L==st.rowsLaid then st.total = L.y end
 			return
 		end
 		L.i = L.i + 1
 		local i, it = L.i, items[L.i]
 		-- Only our display at this exact position survives a reflow.
 		if it.entries ~= items or it.index ~= i then
-			it = Row.Display(C.BookStore.read(L.reader or (getReader and getReader()),List.resolve,it), items, i, L.here)
+			it = Row.Display(C.BookStore.read(L.reader or getReader(),List.resolve,it), items, i, L.here)
 			items[i] = it
 		end
 		L.cols.to(i)
@@ -999,7 +1006,7 @@ local function layOn(enough,L,pace)
 	close()
 	if L.tileCol > 0 then L.y = L.y + TILE.h + TILE.gap L.tileCol = 0 end
 	L.done = true
-	if L==UI.rowsLaid then UI.total = L.y end
+	if L==st.rowsLaid then st.total = L.y end
 end
 -- laid past y (every item whose top is above it), to stop i, to the end
 function Rows.layTo(y, ahead)
@@ -1011,7 +1018,7 @@ function Rows.layStop(i) layOn(function(L) return #L.stops >= i end) end
 function Rows.layAll() layOn(nil) end
 -- a line's stops, laid to when first asked (the cursor's step down)
 local LINE = { __index = function(_, l)
-	local L = UI.rowsLaid
+	local L = st.rowsLaid
 	if type(l) == "number" and l > L.line or (l == L.line and L.tileCol > 0) then
 		layOn(function() return L.line > l and L.tileCol == 0 end)
 		return rawget(L.lines, l)
@@ -1020,13 +1027,13 @@ end }
 -- the items laid out anew from the top, as far as the view and the scroll ask
 local function layout(items, reader)
 	turn(Rows.textMeasures)
-	local W = UI.content:GetWidth()
+	local W = st.content:GetWidth()
 	-- the grid's edges are the containers' and the field's (it stood 6 inside them), its tiles sharing
 	-- the whole width (whole-unit tiles left what was over at the right: Home's list stood further from
 	-- its right edge than its left, the player, 2026-12-10)
 	local perLine = math.max(1, math.min(TILE.most, math.floor((W + TILE.gap) / (TILE.min + TILE.gap))))
 	return { items = items, W = W, i = 0, y = 0, line = 0, tileCol = 0, tileLine = 0, perLine = perLine,
-		tileW = (W - (perLine - 1) * TILE.gap) / perLine, here = nav:Top().place.id, fonts = fonts(),
+		tileW = (W - (perLine - 1) * TILE.gap) / perLine, here = top().place.id, fonts = fonts(),
 		combat = WC.InCombat(), cols = layCols(items, W), stops = {}, slots = {},
 		slotOf = {}, lines = setmetatable({}, LINE), runs = {}, reader = reader }
 end
@@ -1034,48 +1041,52 @@ end
 -- any yield without affecting the current cursor, slots or buttons.
 function Rows.stage(specs,pace,reader)
 	local items = Row.Slots(specs,pace)
-	if not (UI and UI.content and UI.page:IsVisible()) then return end
+	if not (st.content and host and host.isPageVisible()) then return end
 	local L = layout(items, reader or C.BookStore.reader())
 	local hi = Rows.viewH()+1
 	layOn(function() return L.y>hi and L.tileCol==0 end,L,pace)
 	Rows.kept[specs] = L
 end
 function Rows.layRows(specs)
-	if specs then UI.items = Row.Slots(specs) end
-	local L = layout(UI.items)
+	if specs then
+		st.lastSpecs = specs
+		st.items = Row.Slots(specs)
+	end
+	local L = layout(st.items)
 	useLay(L)
-	Rows.kept[specs or UI.model.items] = L
-	Rows.layTo(UI.vscroll + Rows.viewH() + 1)
-	UI.vscroll = math.min(UI.vscroll, Rows.most())
+	if specs or st.lastSpecs then Rows.kept[specs or st.lastSpecs] = L end
+	Rows.layTo(st.vscroll + Rows.viewH() + 1)
+	st.vscroll = math.min(st.vscroll, Rows.most())
 	Rows.paint()
 end
 
 function Rows.show(specs, ent)
-	UI.wordsAt = nil
+	st.wordsAt = nil
+	st.lastSpecs = specs
 	local k = Rows.kept[specs]
-	if k and k.W == UI.content:GetWidth() and k.fonts == fonts() and k.combat == WC.InCombat() and k.here == ent.place.id then
+	if k and k.W == st.content:GetWidth() and k.fonts == fonts() and k.combat == WC.InCombat() and k.here == ent.place.id then
 		k.reader = nil
-		UI.items = k.items
+		st.items = k.items
 		useLay(k)
-		Rows.layTo(UI.vscroll + Rows.viewH() + 1)
-		UI.vscroll = math.min(UI.vscroll, Rows.most())
+		Rows.layTo(st.vscroll + Rows.viewH() + 1)
+		st.vscroll = math.min(st.vscroll, Rows.most())
 		Rows.paint()
 	else
 		Rows.layRows(specs)
 	end
 	-- Restore the same record in either mode. A new mouse list starts unselected.
 	local mouse = WC.Mouse()
-	UI.sel = 0
+	st.sel = 0
 	if ent.cursor or not mouse then Rows.layStop(math.max(1, ent.row or 1)) end
-	if (ent.cursor or not mouse) and #UI.stops > 0 and ent.row ~= 0 then
-		local want = math.max(1, math.min(ent.row or 1, #UI.stops))
+	if (ent.cursor or not mouse) and #st.stops > 0 and ent.row ~= 0 then
+		local want = math.max(1, math.min(ent.row or 1, #st.stops))
 		if ent.cursor then
 			-- (its thing where it stood, else among the stops laid, else laid on to it)
 			local at = Rows.ident(want) == ent.cursor and want or nil
 			local i = 1
 			while not at do
-				if i > #UI.stops then
-					if UI.rowsLaid.done then break end
+				if i > #st.stops then
+					if st.rowsLaid.done then break end
 					Rows.layStop(i)
 				elseif Rows.ident(i) == ent.cursor then at = i
 				else i = i + 1 end
@@ -1083,26 +1094,26 @@ function Rows.show(specs, ent)
 			if at then want = at elseif mouse then want = nil end
 		end
 		-- the mouse's selection is never a door, tile or command the cursor stood on
-		if want and (ent.cursor or visibleSlot(UI.slotOf[want], UI.restoreScroll or UI.vscroll))
-			and not (mouse and Row.PointerLit(UI.items[UI.stops[want]])) then
-			UI.sel = want
+		if want and (ent.cursor or visibleSlot(st.slotOf[want], st.restoreScroll or st.vscroll))
+			and not (mouse and Row.PointerLit(st.items[st.stops[want]])) then
+			st.sel = want
 			ent.row, ent.cursor = want, Rows.ident(want)
 		end
 	end
 	local pointed = Rows.pointerRow()
-	UI.hoverAt = pointed and pointed.stop
+	st.hoverAt = pointed and pointed.stop
 	local lit = Rows.shownStop()
-	for stop, b in pairs(UI.painted) do Rows.setLit(b, stop == lit) end
-	if UI.restoreScroll then
-		Rows.setScroll(UI.restoreScroll)
-		UI.restoreScroll = nil
+	for stop, b in pairs(st.painted) do Rows.setLit(b, stop == lit) end
+	if st.restoreScroll then
+		Rows.setScroll(st.restoreScroll)
+		st.restoreScroll = nil
 	end
-	if UI.sel > 0 and not mouse and not visibleSlot(UI.slotOf[UI.sel], UI.vscroll) then inView(UI.sel) end
+	if st.sel > 0 and not mouse and not visibleSlot(st.slotOf[st.sel], st.vscroll) then inView(st.sel) end
 end
 -- Include tooltip-only rows in pointer lookup, never in the stop list.
 function Rows.pointerRow()
 	local surface = WC.Pointed(Rows.surfaces)
-	return surface and surface.marker or WC.Pointed(UI.rowPool)
+	return surface and surface.marker or WC.Pointed(st.rowPool)
 end
 -- A pooled row can change records without a pointer event. The tooltip
 -- belongs to the pointed frame and its current link, not to its pool slot.
@@ -1110,9 +1121,9 @@ function Rows.rowTip(row)
 	local link = row and row.entry and row.entry.link
 	local kind = link and (link.item and "item" or link.quest and "quest")
 	local id = kind and (link.hyperlink or link[kind])
-	if UI.tipRow == row and UI.tipKind == kind and UI.tipID == id then return end
-	if UI.tipRow and GameTooltip:IsOwned(UI.tipRow) then GameTooltip:Hide() end
-	UI.tipRow, UI.tipKind, UI.tipID = kind and row, kind, id
+	if st.tipRow == row and st.tipKind == kind and st.tipID == id then return end
+	if st.tipRow and GameTooltip:IsOwned(st.tipRow) then GameTooltip:Hide() end
+	st.tipRow, st.tipKind, st.tipID = kind and row, kind, id
 	if not id then return end
 	GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
 	if link.hyperlink then GameTooltip:SetHyperlink(link.hyperlink)
@@ -1122,69 +1133,123 @@ function Rows.rowTip(row)
 end
 -- the stop under the pointer that the lamp and the preview show, if it is such a row
 function Rows.overStop()
-	local i = UI.hoverAt
-	return WC.Mouse() and i and Row.PointerLit(UI.items[UI.stops[i] or 0]) and i or nil
+	local i = st.hoverAt
+	return WC.Mouse() and i and Row.PointerLit(st.items[st.stops[i] or 0]) and i or nil
 end
 -- the stop the preview shows: the door or command under the pointer, else the selection
-function Rows.shownStop() return Rows.overStop() or UI.sel end
+function Rows.shownStop() return Rows.overStop() or st.sel end
 -- The row under the pointer: its tooltip; a record only the faint hover light (Style.RowHover), a door
 -- or command the lamp and the preview.
 function Rows.hover(i)
 	Rows.rowTip(rowOf(i))
 	local was = Rows.shownStop()
-	UI.hoverAt = i
+	st.hoverAt = i
 	local now = Rows.shownStop()
 	if now == was then return end
 	local left, came = rowOf(was), rowOf(now)
 	if left then Rows.setLit(left, false) end
 	if came then Rows.setLit(came, true) end
-	UI.drawShown()
+	if host then host.onDrawShown() end
 end
 function Rows.choose(i)
 	if i then Rows.layStop(i) end
-	if not i or i < 0 or i > #UI.stops then return end
+	if not i or i < 0 or i > #st.stops then return end
 	local was = rowOf(Rows.shownStop())
 	if was then Rows.setLit(was, false) end
-	UI.sel = i
+	st.sel = i
 	if not WC.Mouse() then inView(i) end
 	local b = rowOf(Rows.shownStop())
 	if b then Rows.setLit(b, true) end
-	if UI.page and UI.page:IsVisible() and UI.page.host and UI.page.host.setAnchor then
-		UI.page.host.setAnchor(10, b or UI.shift)
-	end
-	local ent = nav:Top()
+	if host then host.onAnchor(b) end
+	local ent = top()
 	ent.cursor, ent.row = Rows.ident(i), i
-	UI.drawShown()
+	if host then host.onDrawShown() end
 end
 
+local function bindScroll()
+	st.scroll:SetScript("OnMouseWheel", function(_, delta)
+		Rows.setScroll(st.vscroll - delta * ROW_H)
+	end)
+end
 function Rows.build(parent)
-	UI.scroll = CreateFrame("ScrollFrame", nil, parent)
-	UI.content = CreateFrame("Frame", nil, UI.scroll)
-	UI.content:SetSize(1, 1)
-	UI.scroll:SetScrollChild(UI.content)
-	UI.scroll:EnableMouseWheel(true)
+	st.scroll = CreateFrame("ScrollFrame", nil, parent)
+	st.content = CreateFrame("Frame", nil, st.scroll)
+	st.content:SetSize(1, 1)
+	st.scroll:SetScrollChild(st.content)
+	st.scroll:EnableMouseWheel(true)
+	bindScroll()
 	-- rows running on under the list's foot fade into it (at Medium Home's tiles were cut through
 	-- with no sign of more)
-	UI.fade = CreateFrame("Frame", nil, UI.scroll) -- the scroll's own: gone with it (the Map)
-	UI.fade:SetPoint("BOTTOMLEFT", UI.scroll, "BOTTOMLEFT")
-	UI.fade:SetPoint("BOTTOMRIGHT", UI.scroll, "BOTTOMRIGHT")
-	UI.fade:SetHeight(24)
-	UI.fade:SetFrameLevel(UI.scroll:GetFrameLevel() + 10)
-	UI.fade.art = UI.fade:CreateTexture(nil, "OVERLAY")
-	UI.fade.art:SetTexture([[Interface\Common\ShadowOverlay-Bottom]])
-	UI.fade.art:SetAllPoints()
+	st.fade = CreateFrame("Frame", nil, st.scroll) -- the scroll's own: gone with it (the Map)
+	st.fade:SetPoint("BOTTOMLEFT", st.scroll, "BOTTOMLEFT")
+	st.fade:SetPoint("BOTTOMRIGHT", st.scroll, "BOTTOMRIGHT")
+	st.fade:SetHeight(24)
+	st.fade:SetFrameLevel(st.scroll:GetFrameLevel() + 10)
+	st.fade.art = st.fade:CreateTexture(nil, "OVERLAY")
+	st.fade.art:SetTexture([[Interface\Common\ShadowOverlay-Bottom]])
+	st.fade.art:SetAllPoints()
 end
-function Rows.bind(view, stack, readerFn)
-	UI, nav = view, stack
-	if readerFn then getReader = readerFn end
-	Rows.view, Rows.nav, Rows.reader = UI, nav, getReader
-	if not UI.rowPool then
-		UI.rowPool, UI.headPool, UI.painted, UI.items, UI.stops = {}, {}, {}, {}, {}
-		UI.sel, UI.vscroll, UI.total = 1, 0, 0
+function Rows.bind(callbacks)
+	host = callbacks
+	Rows.host = callbacks
+end
+function Rows.setShown(shown) st.scroll:SetShown(shown) end
+function Rows.layout(left, wellPad, bottomReserve, shift)
+	st.scroll:ClearAllPoints()
+	st.scroll:SetPoint("TOPLEFT", wellPad, -wellPad)
+	st.scroll:SetPoint("BOTTOMRIGHT", shift, "BOTTOMLEFT", left - wellPad, wellPad + bottomReserve)
+	st.content:SetWidth(math.max(1, left - 2 * wellPad))
+end
+function Rows.clear(items)
+	st.items = items
+	st.stops, st.sel, st.hoverAt = {}, 0, nil
+	Rows.rowTip(nil)
+	C.BookStore.follow("lookahead", 1, {})
+	C.BookStore.focus(nil)
+	wipe(st.painted)
+end
+function Rows.items() return st.items end
+function Rows.stops() return st.stops end
+function Rows.selected() return st.sel end
+function Rows.scroll() return st.vscroll end
+function Rows.hoverAt() return st.hoverAt end
+function Rows.clearHover() st.hoverAt = nil end
+function Rows.setRestoreScroll(v) st.restoreScroll = v end
+function Rows.resetScroll(restore) st.vscroll, st.restoreScroll = 0, restore end
+function Rows.shownItem() return st.items[st.stops[Rows.shownStop()] or 0] end
+function Rows.selectedItem() return st.items[st.stops[st.sel] or 0] end
+function Rows.padItem() return st.items[st.stops[Rows.padStop() or 0]] end
+function Rows.painted() return st.painted end
+function Rows.paintedSelected() return st.painted[st.sel] end
+function Rows.paintedForItem(index) local s = st.slots[index]; return s and st.painted[s.stop] end
+function Rows.paintedByIdent(ident)
+	for _, b in pairs(st.painted) do if b.entry.ident == ident then return b end end
+end
+function Rows.paintedField()
+	for _, b in pairs(st.painted) do if b.entry.kind == "field" and b.entry.asked then return b end end
+end
+function Rows.slots() return st.slots end
+function Rows.slotOf() return st.slotOf end
+function Rows.runs() return st.runs end
+function Rows.laid() return st.rowsLaid end
+function Rows.pool() return st.rowPool end
+function Rows.heads() return st.headPool end
+function Rows.scrollFrame() return st.scroll end
+function Rows.contentFrame() return st.content end
+function Rows.tipRow() return st.tipRow end
+function Rows.wordsMoved(map, x, y)
+	st.wordsAt = { map = map, x = x, y = y }
+	for _, b in ipairs(st.rowPool) do
+		local it = b:IsVisible() and b.entry
+		if it then
+			local words = Rows.words(it, map, x, y)
+			if words and words ~= (b.words or it.where and it.cols[it.where] or it.right) then return true end
+		end
 	end
-	for _, row in ipairs(UI.rowPool) do bindRow(row) end
+	return false
 end
-if UI then Rows.bind(UI, nav, getReader) end
+for _, row in ipairs(st.rowPool) do bindRow(row) end
+if st.scroll then bindScroll() end
 local wrap = WC.Perf.Wrap
 Rows.layRows = wrap("Compendium rows", Rows.layRows)
 Rows.paint = wrap("Compendium paint", Rows.paint)
@@ -1192,11 +1257,11 @@ Rows.choose = wrap("Compendium choose", Rows.choose)
 
 -- Walk reading passages by one row, tile grids by line and column.
 function Rows.move(dx, dy)
-	local cur = UI.slotOf[UI.sel]
+	local cur = st.slotOf[st.sel]
 	if dy ~= 0 then
 		local best, bd
 		if cur then
-			for _, s in ipairs(UI.lines[cur.line + dy] or {}) do
+			for _, s in ipairs(st.lines[cur.line + dy] or {}) do
 				local d = math.abs(s.col - cur.col)
 				if not bd or d < bd then best, bd = s, d end
 			end
@@ -1204,25 +1269,25 @@ function Rows.move(dx, dy)
 			-- While reading between actions, the first action in the
 			-- direction of travel is the next possible cursor.
 			-- (down: laid on until one comes; up: those above the view are laid already)
-			local i = dy > 0 and 1 or #UI.stops
+			local i = dy > 0 and 1 or #st.stops
 			while i >= 1 do
-				if i > #UI.stops then Rows.layStop(i) end
-				local s = UI.slotOf[i]
+				if i > #st.stops then Rows.layStop(i) end
+				local s = st.slotOf[i]
 				if not s then break end
-				if dy > 0 and s.top + s.h > UI.vscroll or dy < 0 and s.top < UI.vscroll + Rows.viewH() then best = s; break end
+				if dy > 0 and s.top + s.h > st.vscroll or dy < 0 and s.top < st.vscroll + Rows.viewH() then best = s; break end
 				i = i + dy
 			end
 		end
-		Rows.layTo(UI.vscroll + Rows.viewH() + math.min(ROW_H, Rows.viewH()) + 1)
-		local at = math.max(0, math.min(Rows.most(), UI.vscroll + dy * math.min(ROW_H, Rows.viewH())))
+		Rows.layTo(st.vscroll + Rows.viewH() + math.min(ROW_H, Rows.viewH()) + 1)
+		local at = math.max(0, math.min(Rows.most(), st.vscroll + dy * math.min(ROW_H, Rows.viewH())))
 		-- If both actions fit together, one press reveals the next without skipping any text.
 		-- Across a longer passage, read toward it one row at a time.
-		if best and (visibleSlot(best, UI.vscroll) or (visibleSlot(cur, UI.vscroll)
+		if best and (visibleSlot(best, st.vscroll) or (visibleSlot(cur, st.vscroll)
 			and math.max(cur.top + cur.h, best.top + best.h) - math.min(cur.top, best.top) <= Rows.viewH())) then
 			return Rows.choose(best.stop)
 		end
-		if at ~= UI.vscroll then
-			if not visibleSlot(cur, at) and nav:Top().row ~= 0 then Rows.choose(0) end
+		if at ~= st.vscroll then
+			if not visibleSlot(cur, at) and top().row ~= 0 then Rows.choose(0) end
 			Rows.setScroll(at)
 			-- Stop on a newly exposed action once all of it fits; never
 			-- jump another screen over prose to reveal its far edge.
@@ -1230,12 +1295,12 @@ function Rows.move(dx, dy)
 		end
 		return
 	end
-	for _, s in ipairs(cur and UI.lines[cur.line] or {}) do
+	for _, s in ipairs(cur and st.lines[cur.line] or {}) do
 		if s.col == cur.col + dx then Rows.choose(s.stop); return true end
 	end
 end
 function Rows.retext()
-	for _, b in ipairs(UI.rowPool) do
-		if b:IsVisible() and b.entry then paintRow(b, b.entry, UI.slots[b.entry.index], b.isLit) end
+	for _, b in ipairs(st.rowPool) do
+		if b:IsVisible() and b.entry then paintRow(b, b.entry, st.slots[b.entry.index], b.isLit) end
 	end
 end

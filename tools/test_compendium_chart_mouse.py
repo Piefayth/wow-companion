@@ -8,14 +8,15 @@ if __name__ == "__main__":
     lua, _ = setup(17, plant=True)
     lua.execute(r"""
 local C,p = HarvestChecklist,BOOKPAGE
-local u,n = C.BookUI,C.BookNav
+local u,n,pv = C.BookUI,C.BookNav,C.BookPreview
 p:Show()
 MOUSE=true
 u.push(C.BookPlaces.chart(101))
 local ent = n:Top()
 -- SetText in the widget fixture does not propagate to a button's FontString;
 -- supply explicit rendered widths including the button's 48-unit padding.
-for _,b in ipairs({u.chartHouse,u.chartRange}) do
+local ch, cr, cFrame = pv.chartHouse(), pv.chartRange(), pv.chart()
+for _,b in ipairs({ch,cr}) do
     local label=b.SetLabel
     b.SetLabel=function(self,text)
         label(self,text); self.testLabel=text
@@ -25,9 +26,9 @@ for _,b in ipairs({u.chartHouse,u.chartRange}) do
 end
 ent.place.house,ent.range="Alliance",4
 u.shift:SetSize(270,160); u.lay()
-assert(u.chart:GetWidth()==250 and u.preview:IsShown() and u.chartHouse:IsVisible())
-assert(not u.chartRange:IsVisible() and u.chartHouse.testLabel=="Filters")
-assert(u.chartHouse:GetWidth()+32<=250)
+assert(cFrame:GetWidth()==250 and pv.frame():IsShown() and ch:IsVisible())
+assert(not cr:IsVisible() and ch.testLabel=="Filters")
+assert(ch:GetWidth()+32<=250)
 local choices
 MenuUtil = {CreateContextMenu=function(button,build)
     choices={}
@@ -36,26 +37,26 @@ MenuUtil = {CreateContextMenu=function(button,build)
     end})
 end}
 local function menu(b) b:GetScript("OnClick")(b); return choices end
-local compact=menu(u.chartHouse)
+local compact=menu(ch)
 assert(compact.House and compact.Range and compact["a month"].selected)
-compact.Horde.pick(); menu(u.chartHouse)["14 days"].pick()
+compact.Horde.pick(); menu(ch)["14 days"].pick()
 assert(ent.place.house=="Horde" and ent.range==3)
 u.shift:SetSize(710,160); u.lay()
-assert(u.chartHouse.testLabel=="House: Horde" and u.chartRange:IsVisible())
-assert(u.chartHouse:GetWidth()+u.chartRange:GetWidth()+68<=u.chart:GetWidth())
-assert(menu(u.chartRange)["14 days"].selected)
+assert(ch.testLabel=="House: Horde" and cr:IsVisible())
+assert(ch:GetWidth()+cr:GetWidth()+68<=cFrame:GetWidth())
+assert(menu(cr)["14 days"].selected)
 choices["a day"].pick(); assert(ent.range==1)
-assert(menu(u.chartHouse)["Horde"].selected)
+assert(menu(ch)["Horde"].selected)
 local series=WC.Market.Series
 WC.Market.Series=function(h,...) if h=="Neutral" then return {} end; return series(h,...) end
 choices.Neutral.pick()
-assert(ent.place.house=="Neutral" and u.chart:IsShown() and u.chartHouse:IsVisible(),"empty house trapped the player")
-menu(u.chartHouse).Horde.pick()
+assert(ent.place.house=="Neutral" and cFrame:IsShown() and ch:IsVisible(),"empty house trapped the player")
+menu(ch).Horde.pick()
 assert(ent.place.house=="Horde")
-local oldAction=menu(u.chartRange)["a month"].pick
+local oldAction=menu(cr)["a month"].pick
 u.pop(); oldAction(); assert(ent.range==1,"stale menu changed inactive record")
 u.push(C.BookPlaces.chart(101))
-local c=u.chart
+local c=cFrame
 local plot
 for _,f in ipairs(FRAMES) do
     if f:GetParent()==c and f:GetScript("OnSizeChanged") then plot=f; break end
@@ -104,7 +105,7 @@ WC.Motion.Step(.04)
 assert(left==400 and right==1200,"stale span crossed into the replacement chart")
 WC.ChartLayout=layoutFn
 MOUSE=false; u.lay(); C.BookRedraw()
-assert(not u.chartHouse:IsShown() and not u.chartRange:IsShown())
+assert(not ch:IsShown() and not cr:IsShown())
 p.pad.move(0,1); assert(n:Top().place.house=="Neutral","pad house command changed")
 """)
     print("Chart: named filters, no-data recovery, stale menu, scaled dot hits, range transitions, pad passed.")

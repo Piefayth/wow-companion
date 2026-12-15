@@ -381,6 +381,8 @@ function C.Journal(name)
 	return k.owner[k.field]
 end
 C.LoadLog = C.LoadLog or {}
+function C.ReadRestored() return C.LoadLog.read and C.LoadLog.read.restored end
+function C.ReadPublished() return C.LoadLog.read and C.LoadLog.read.published end
 function C.ReadProgress()
 	if state.ready then return state.total, state.total, C.LoadLog.read.kept end
 	return state.done + (state.at and state.at() or 0), state.total
@@ -804,12 +806,10 @@ local function revise(inst, q, stop)
 end
 function state.readTiles(stop)
 	if not state.ready then return false end
-	local start = debugprofilestop()
 	for inst, q in pairs(changes) do
 		if debugprofilestop() >= stop then return false end
 		q.run = q.run or coroutine.wrap(function(deadline) return revise(inst, q, deadline) end)
 		local done = q.run(stop)
-		C.LoadLog.revisionMaxMS = math.max(C.LoadLog.revisionMaxMS or 0, debugprofilestop() - start)
 		if not done then return false end
 	end
 	while jobs[1] and debugprofilestop() < stop do

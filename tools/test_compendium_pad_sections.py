@@ -12,13 +12,13 @@ def run(height):
     lua.globals().HEIGHT = height
     return lua.execute(r"""
 local c,p=HarvestChecklist,BOOKPAGE
-local u,n=c.BookUI,c.BookNav
+local u,n,R=c.BookUI,c.BookNav,c.BookList
 local function tick()
     TICK(1/60, true)
 end
 local function lamp()
     local lit
-    for _,b in ipairs(u.rowPool) do
+    for _,b in ipairs(R.pool()) do
         if b:IsVisible() and b.lit:IsShown() then
             assert(not lit,"two rows lit")
             assert(-b.oy<HarvestChecklist.BookList.viewH() and -b.oy+b:GetHeight()>0,"unseen row lit")
@@ -33,22 +33,22 @@ end
 -- The viewport can expose known members while coverage is still pending.
 WINDOW=CreateFrame("Frame")
 p:Show()
-u.scroll:SetHeight(HEIGHT)
+R.scrollFrame():SetHeight(HEIGHT)
 c.BookMode(1)
 local depth=n:Depth()
 local function chrome()
     local pos=u.body.pts.TOPLEFT
-    return table.concat({pos[1],pos[2],u.header.back:GetWidth(),u.scroll:GetHeight(),u.content:GetWidth()},":")
+    return table.concat({pos[1],pos[2],u.header.back:GetWidth(),R.scrollFrame():GetHeight(),R.contentFrame():GetWidth()},":")
 end
 local initialChrome=chrome()
 local ready
 for i=1,2000 do
     tick()
     local partial=false
-    for _,r in ipairs(u.items) do if r.key=="pending" then partial=true;assert(not r.dest) end end
+    for _,r in ipairs(R.items()) do if r.key=="pending" then partial=true;assert(not r.dest) end end
     if not partial and not u.waiting and c.BookStore.mapsReady() then
         local _,_,write=c.ReadProgress()
-        assert(#u.stops>0 and (not u.header.progress:IsVisible() or u.header.progress.ending or write and not write.ended))
+        assert(#R.stops()>0 and (not u.header.progress:IsVisible() or u.header.progress.ending or write and not write.ended))
         ready=i;break
     end
     assert(n:Depth()==depth and chrome()==initialChrome)
@@ -59,7 +59,7 @@ local function walk(mode,heading)
     c.BookMode(mode)
     -- Expected order comes from the section's contents, not cursor/scroll state or stop indices.
     local rows,section,enter={},nil,nil
-    for _,it in ipairs(u.items) do
+    for _,it in ipairs(R.items()) do
         if it.heading then section=it.heading end
         if it.dest then
             rows[#rows+1]=it
@@ -84,25 +84,25 @@ local function walk(mode,heading)
     for i=2,#rows do
         step(1,i)
         if i==enter then
-            local scroll=u.vscroll
+            local scroll=R.scroll()
             c.BookRedraw(); check(i)
             p.pad.crossDown()
             assert(n:Depth()==depth+1 and n:Top().place.id==rows[i].dest.place.id,"Cross opened wrong creature")
             tick();p.pad.circle();tick();check(i)
-            assert(n:Depth()==depth and n:Top().filter=="all" and u.vscroll==scroll,"Back lost list position")
+            assert(n:Depth()==depth and n:Top().filter=="all" and R.scroll()==scroll,"Back lost list position")
             -- Switching input preserves the record and scroll position.
             MOUSE=true;c.BookRedraw()
-            assert(lamp() and lamp().key==rows[i].key and not crossWords() and u.vscroll==scroll)
+            assert(lamp() and lamp().key==rows[i].key and not crossWords() and R.scroll()==scroll)
             local pointed
-            for _,b in ipairs(u.rowPool) do if b:IsVisible() and b.entry and b.entry.key==rows[i].key then pointed=b end end
+            for _,b in ipairs(R.pool()) do if b:IsVisible() and b.entry and b.entry.key==rows[i].key then pointed=b end end
             -- a creature is a thing: a click selects it (lit, the list where it was), a double-click opens it
             assert(pointed); pointed:GetScript("OnClick")(pointed,"LeftButton")
-            assert(n:Depth()==depth and lamp() and lamp().key==rows[i].key and u.vscroll==scroll,"a click did not select the creature, or moved")
+            assert(n:Depth()==depth and lamp() and lamp().key==rows[i].key and R.scroll()==scroll,"a click did not select the creature, or moved")
             pointed:GetScript("OnDoubleClick")(pointed,"LeftButton")
             assert(n:Top().place.id==rows[i].dest.place.id)
             u.header.back:GetScript("OnClick")(u.header.back);tick()
             -- back: the list where it was, the creature still the one selected
-            assert(n:Depth()==depth and lamp() and lamp().key==rows[i].key and u.vscroll==scroll,"mouse Back lost the selection or moved a row")
+            assert(n:Depth()==depth and lamp() and lamp().key==rows[i].key and R.scroll()==scroll,"mouse Back lost the selection or moved a row")
             MOUSE=false;c.BookRedraw();check(i)
         end
     end

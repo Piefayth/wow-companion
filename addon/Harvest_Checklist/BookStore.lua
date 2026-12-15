@@ -1410,7 +1410,7 @@ local function encodeLayer(layer,key,tag,value)
 	end
 end
 function KEPT.resume(key,base,facts,count)
-	if not (count and C.Ready() and C.LoadLog.read.restored) then return end
+	if not (count and C.Ready() and C.ReadRestored()) then return end
 	local delta = readLayer(layers(key),key,"passes")
 	if delta and delta.cursor<=count and delta.pack==C.Fused.PassVersion(base,facts,pace) then
 		return C.Fused.Resume(base,delta,pace)
@@ -1429,7 +1429,7 @@ function KEPT.passesFor(key,base,view,facts,map)
 end
 function KEPT.read(e,map,key)
 	local p = places[key]
-	if p~=nil or not (C.Ready() and C.LoadLog.read.restored) then return p end
+	if p~=nil or not (C.Ready() and C.ReadRestored()) then return p end
 	local row = layers(key)
 	p = readLayer(row,key,"base")
 	if p then
@@ -1935,7 +1935,7 @@ do
 		end
 		return function()
 			n.combat = tier==0 or interactive and interactive()
-			if tier>1 and C.LoadLog.read and C.LoadLog.read.published==WC.WorkStats.frames then
+			if tier>1 and C.ReadPublished()==WC.WorkStats.frames then
 				n.frame=WC.WorkStats.frames
 			end
 			WC.Schedule(n,tier)

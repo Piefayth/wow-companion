@@ -5,24 +5,27 @@ local B, R, Src = C.Book, C.Game, C.Sources
 local Fmt, Store, MK, Rows = C.BookFormat, C.BookStore, C.BookMarket, C.BookList
 local P, Item, Entity, Loot = C.BookPlaces, C.BookItemModel, C.BookEntityModel, C.BookLootModel
 local Map, GD = C.BookMap, C.BookGuide
-local E, MP = Map.E, Map.MP
 local Preview = WC.Kept("HarvestChecklist/BookPreview")
 C.BookPreview = Preview
-local UI, nav, getReader = Preview.view, Preview.nav, Preview.reader
+local host = Preview.host
+local st = Preview._ or { facts = {}, peekLines = {}, peekIcons = {}, peekBands = {} }
+Preview._ = st
+local function top() return host and host.top() end
+local function getReader() return host and host.getReader() end
+local function getModel() return host and host.getModel() end
 local placeOf, nameOf, zoneName, player = Store.placeOf, Fmt.nameOf, Fmt.zoneName, Fmt.player
 local yards, money, join, plural = Fmt.yards, Fmt.money, Fmt.join, Fmt.plural
 local levels, whereWords, gapsOf, says = Fmt.levels, Fmt.whereWords, Fmt.gapsOf, Fmt.says
 local WELL_PAD = S.PANEL_PAD -- a well's contents from its every edge
-local MAP_INSET = 2 -- UI.mini and UI.chart sit 2 units inside UI.preview for their Style.BarkRim
-local ARROW = C.MapArt.LOOK.arrow
+local MAP_INSET = 2 -- Map.frame() and chart sit 2 units inside preview for their Style.BarkRim
 local REACTION = { "hated", "hostile", "unfriendly", "neutral", "friendly", "honored", "revered", "exalted" }
 
 local CONTROL = S.HEAD_H + S.CLEAR -- one button and the gap to the picture
 local MAP_FOOT = 2 * S.SIZE.row + WELL_PAD -- map captions
 
 local function presentation(e, map, placed)
-	local opts = { heat = UI.heat and placed and not placed.observations and #placed.spots==0, fused = placed and placed.packed,
-		drawn = E.sub and E.sub.e == e and E.sub.map == map and E.drawn }
+	local opts = { heat = Map.isHeat() and placed and not placed.observations and #placed.spots==0, fused = placed and placed.packed,
+		drawn = Map.drawnFor(e, map) }
 	if opts.fused then
 		local view = Map.peekFused(e, map)
 		local here,x,y = player()
@@ -77,8 +80,8 @@ local function factLines(it, subject)
 	if when then out[#out + 1] = ("Holiday: %s (%s)"):format(when, on and "on now" or "off") end
 	if it.why then out[#out + 1] = it.why end
 	if map and map == pmap then
-		UI.previewWhere = not subject.pending and whereWords(placed, px, py, true, true) or nil
-		out[#out + 1] = subject.pending and "Finding where it stands" or UI.previewWhere
+		st.previewWhere = not subject.pending and whereWords(placed, px, py, true, true) or nil
+		out[#out + 1] = subject.pending and "Finding where it stands" or st.previewWhere
 	elseif map then
 		out[#out + 1] = ("In %s"):format(zoneName(map))
 	else
@@ -151,7 +154,8 @@ local function zoneFactRows(map)
 	local share = C.WalkedShare(map)
 	if share then
 		rows[1] = { "Walked", ("%d%%"):format(math.floor(share * 100 + 0.5)), share, sample = "100%" }
-		for _, f in ipairs(map == player() and UI.model.homeFacts or {}) do rows[#rows + 1] = f end
+		local model = getModel()
+		for _, f in ipairs(map == player() and model and model.homeFacts or {}) do rows[#rows + 1] = f end
 	end
 	return rows
 end
@@ -166,19 +170,19 @@ end
 -- other row banded; the total under a rule, its money coin under coin with theirs (Style.Money).
 -- Rows the height cannot hold give way to one saying how many more, the total kept. Open is the
 -- legend's and the mouse's button, never words here. One pool of each part, laid again at every draw
--- (UI.peekLines: every word shown, the recipe's name first).
+-- (st.peekLines: every word shown, the recipe's name first).
 local PEEK_LEAST = 90 -- the least a fact's value is given beside its cost
 local function hidePeek()
-	S.HideUnused(UI.peekLines, 0)
-	for i = 1, UI.peekIcons.used or 0 do S.Icon(UI.preview, UI.peekIcons[i], nil) end
-	UI.peekIcons.used = 0
-	S.HideUnused(UI.peekBands, 0)
-	if UI.peekBox then UI.peekBox:Hide() end
-	if UI.peekRule then UI.peekRule:Hide() end
+	S.HideUnused(st.peekLines, 0)
+	for i = 1, st.peekIcons.used or 0 do S.Icon(st.preview, st.peekIcons[i], nil) end
+	st.peekIcons.used = 0
+	S.HideUnused(st.peekBands, 0)
+	if st.peekBox then st.peekBox:Hide() end
+	if st.peekRule then st.peekRule:Hide() end
 end
 function Preview.drawPeek(peek, y)
 	local PADX, GAP, ICON, COL, AIR, ROW_ICON = 8, 10, 32, 12, 5, 18
-	local P = UI.preview
+	local P = st.preview
 	local W = P:GetWidth() - 8
 	local x0, right = 4 + PADX, 4 + W - PADX
 	local room = math.max(1, right - x0)
@@ -187,12 +191,12 @@ function Preview.drawPeek(peek, y)
 	local used, icons, bands = 0, 0, 0
 	-- a line of words: its face, colour, top left (or top right, by right edge), its width (0: its own,
 	-- one line) and whether it may wrap; -> its height
-	local function words(face, text, colour, x, top, w, wraps, point)
+	local function words(face, text, colour, x, topY, w, wraps, point)
 		used = used + 1
-		local f = UI.peekLines[used]
+		local f = st.peekLines[used]
 		if not f then
 			f = P:CreateFontString(nil, "OVERLAY", S.FONT[face])
-			UI.peekLines[used] = f
+			st.peekLines[used] = f
 		end
 		f:SetFontObject(S.FONT[face])
 		f:SetJustifyH(point == "TOPRIGHT" and "RIGHT" or "LEFT")
@@ -202,14 +206,14 @@ function Preview.drawPeek(peek, y)
 		f:SetText(text)
 		f:SetTextColor(colour[1], colour[2], colour[3], colour[4] or 1)
 		f:ClearAllPoints()
-		f:SetPoint(point or "TOPLEFT", P, "TOPLEFT", x, top)
+		f:SetPoint(point or "TOPLEFT", P, "TOPLEFT", x, topY)
 		f:Show()
 		return wraps and Rows.measureText(face, text, w) or Rows.measureText(face, "0", 0)
 	end
 	local function picture(icon, cx, cy, box)
 		icons = icons + 1
-		local t = UI.peekIcons[icons] or P:CreateTexture(nil, "ARTWORK")
-		UI.peekIcons[icons] = t
+		local t = st.peekIcons[icons] or P:CreateTexture(nil, "ARTWORK")
+		st.peekIcons[icons] = t
 		S.Icon(P, t, icon, false, box)
 		t:ClearAllPoints()
 		t:SetPoint("CENTER", P, "TOPLEFT", cx, cy)
@@ -269,7 +273,7 @@ function Preview.drawPeek(peek, y)
 		local countEnd = costEnd - costW - COL
 		local nameX = x0 + PADX + ROW_ICON + 6
 		local nameW = math.max(1, countEnd - countW - COL - nameX)
-		local top = y
+		local topY = y
 		for i = 1, shown do
 			local m = mats[i]
 			local rowTop = y
@@ -281,8 +285,8 @@ function Preview.drawPeek(peek, y)
 			y = y - S.SIZE.row - AIR
 			if i % 2 == 0 then
 				bands = bands + 1
-				local b = UI.peekBands[bands] or S.Band(P)
-				UI.peekBands[bands] = b
+				local b = st.peekBands[bands] or S.Band(P)
+				st.peekBands[bands] = b
 				b:ClearAllPoints()
 				b:SetPoint("TOPLEFT", P, "TOPLEFT", x0 + 1, rowTop)
 				b:SetSize(room - 2, rowTop - y)
@@ -296,26 +300,26 @@ function Preview.drawPeek(peek, y)
 		end
 		if totalWords then
 			y = y - 6
-			UI.peekRule = UI.peekRule or S.Hairline(P, "ARTWORK")
-			UI.peekRule:SetColorTexture(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.3)
-			UI.peekRule:ClearAllPoints()
-			UI.peekRule:SetPoint("TOPLEFT", P, "TOPLEFT", x0 + PADX, y + 3)
-			UI.peekRule:SetWidth(room - 2 * PADX)
-			UI.peekRule:Fit()
-			UI.peekRule:Show()
+			st.peekRule = st.peekRule or S.Hairline(P, "ARTWORK")
+			st.peekRule:SetColorTexture(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.3)
+			st.peekRule:ClearAllPoints()
+			st.peekRule:SetPoint("TOPLEFT", P, "TOPLEFT", x0 + PADX, y + 3)
+			st.peekRule:SetWidth(room - 2 * PADX)
+			st.peekRule:Fit()
+			st.peekRule:Show()
 			y = y - AIR
 			words("row", total.missing > 0 and ("%d short"):format(total.missing) or total.estimate and "Estimate" or "To spend", S.LABEL, nameX, y, nameW, false)
 			words("row", totalWords, total.checking and S.CAPTION or S.PARCHMENT, costEnd, y, 0, false, "TOPRIGHT")
 			y = y - S.SIZE.row - AIR
 		end
-		UI.peekBox = UI.peekBox or S.Container(P)
-		UI.peekBox:Set(x0, top, room, top - y)
+		st.peekBox = st.peekBox or S.Container(P)
+		st.peekBox:Set(x0, topY, room, topY - y)
 	end
-	UI.peekLines.used, UI.peekIcons.used, UI.peekBands.used = used, icons, bands
+	st.peekLines.used, st.peekIcons.used, st.peekBands.used = used, icons, bands
 end
 
 local function captions(lines, y, reads)
-	for i, f in ipairs(UI.facts) do
+	for i, f in ipairs(st.facts) do
 		local line = lines[i]
 		f:SetShown(line ~= nil)
 		if line then
@@ -323,8 +327,8 @@ local function captions(lines, y, reads)
 			f:SetWordWrap(true)
 			f:ClearAllPoints()
 			f.captionY = y
-			f:SetPoint("TOPLEFT", UI.preview, "TOPLEFT", S.CLEAR, y)
-			f:SetWidth(UI.preview:GetWidth() - 2 * S.CLEAR)
+			f:SetPoint("TOPLEFT", st.preview, "TOPLEFT", S.CLEAR, y)
+			f:SetWidth(st.preview:GetWidth() - 2 * S.CLEAR)
 			local height = 0
 			if reads and i == 2 and not WC.Mouse() then
 				for _, read in ipairs(reads) do
@@ -340,47 +344,49 @@ local function captions(lines, y, reads)
 end
 function Preview.clear()
 	hidePeek()
-	if UI.recordTip then UI.recordTip:Hide() end
-	UI.chart:Hide()
-	UI.chartShown, UI.previewWhere, UI.peekSpell, UI.previewSubject, UI.previewChartable = nil, nil, nil, nil, false
-	if UI.previewRule then UI.previewRule:Hide() end
-	for _, f in ipairs(UI.facts) do f:Hide() end
-	UI.factSummary:Hide()
+	if st.recordTip then st.recordTip:Hide() end
+	st.chart:Hide()
+	st.chartShown, st.previewWhere, st.peekSpell, st.previewSubject, st.previewChartable = nil, nil, nil, nil, false
+	if st.previewRule then st.previewRule:Hide() end
+	for _, f in ipairs(st.facts) do f:Hide() end
+	st.factSummary:Hide()
 end
 local function chartFilters(ent)
-	UI.chartHouse:SetLabel("House: " .. (ent.place.house or MK.house() or "Unknown"))
-	UI.chartRange:SetLabel("Range: " .. Preview.CHART_RANGES[ent.range or 3][2])
+	st.chartHouse:SetLabel("House: " .. (ent.place.house or MK.house() or "Unknown"))
+	st.chartRange:SetLabel("Range: " .. Preview.CHART_RANGES[ent.range or 3][2])
 	local hasVisit, waiting = MK.visitStatus()
-	UI.chartRefresh:SetShown(hasVisit)
-	UI.chartRefresh:SetLabel("Refresh")
-	UI.chartRefresh:SetEnabled(hasVisit and not waiting)
-	local room = UI.chart:GetWidth() - (hasVisit and UI.chartRefresh:GetWidth()+36 or 0)
-	local separate = UI.chartHouse:GetWidth() + UI.chartRange:GetWidth() + 68 <= room
-	UI.chartRange:SetShown(separate)
-	if not separate then UI.chartHouse:SetLabel("Filters") end
+	st.chartRefresh:SetShown(hasVisit)
+	st.chartRefresh:SetLabel("Refresh")
+	st.chartRefresh:SetEnabled(hasVisit and not waiting)
+	local room = st.chart:GetWidth() - (hasVisit and st.chartRefresh:GetWidth()+36 or 0)
+	local separate = st.chartHouse:GetWidth() + st.chartRange:GetWidth() + 68 <= room
+	st.chartRange:SetShown(separate)
+	if not separate then st.chartHouse:SetLabel("Filters") end
 end
 
 local function previewContents()
-	UI.previewSubject, UI.previewWhere = nil, nil
-	if UI.previewRule then UI.previewRule:Hide() end
+	st.previewSubject, st.previewWhere = nil, nil
+	if st.previewRule then st.previewRule:Hide() end
 	hidePeek()
-	if UI.model and UI.model.pendingModel then
+	local model = getModel()
+	if model and model.pendingModel then
 		Map.noMap()
 		Preview.clear()
 		return
 	end
-	local it = UI.items[UI.stops[Rows.shownStop()] or 0]
-	local top = nav:Top()
-	if UI.recordTip then UI.recordTip:Hide() end
+	local it = Rows.shownItem()
+	local items = Rows.items()
+	local ent = top()
+	if st.recordTip then st.recordTip:Hide() end
 	local target = it and it.dest and it.dest.place.key
 	local id = target and tonumber(target:match("^spell:(%d+)$"))
 	local link = it and it.link and it.link.hyperlink
-	UI.previewSpell = id
-	if link or id or top.place.set == "spells" or top.place.key and top.place.key:match("^spell:") and not target then
+	st.previewSpell = id
+	if link or id or ent.place.set == "spells" or ent.place.key and ent.place.key:match("^spell:") and not target then
 		Map.noMap()
 		Preview.clear()
 		if not (link or id) then
-			if top.place.set == "spells" and UI.model.count and UI.model.count > 0 then
+			if ent.place.set == "spells" and model and model.count and model.count > 0 then
 				captions({ "Select a spell to see its details." }, -WELL_PAD)
 			end
 			return
@@ -394,9 +400,9 @@ local function previewContents()
 				return captions({ Fmt.PENDING }, -WELL_PAD)
 			end
 		end
-		UI.recordTip = UI.recordTip or S.TipBlock(UI.preview)
-		UI.recordTip:Set(lines, WELL_PAD, -WELL_PAD, math.max(1, UI.preview:GetWidth() - 2 * WELL_PAD),
-			math.max(1, UI.preview:GetHeight() - 2 * WELL_PAD))
+		st.recordTip = st.recordTip or S.TipBlock(st.preview)
+		st.recordTip:Set(lines, WELL_PAD, -WELL_PAD, math.max(1, st.preview:GetWidth() - 2 * WELL_PAD),
+			math.max(1, st.preview:GetHeight() - 2 * WELL_PAD))
 		return
 	end
 	-- Preview the same recipe from its profession, search, or an item's recipe links.
@@ -404,72 +410,72 @@ local function previewContents()
 	if spell then
 		Map.noMap()
 		Preview.clear()
-		UI.peekSpell = spell
+		st.peekSpell = spell
 		Preview.drawPeek(Item.recipePeek(spell), -4)
 		return
 	end
-	UI.peekSpell = nil
-	if top.place.kind == "chart" then UI.priceVisit(top.place) end
+	st.peekSpell = nil
+	if ent.place.kind == "chart" and host then host.onPriceVisit(ent.place) end
 	local linked = target and (target:match("^npc:") or target:match("^object:"))
-	local item = not linked and Src.Market() and previewItem(it, top)
-	local q, quoteHouse, quoteLook = MK.visitFor(top.place, item)
-	local f = item and MK.facts(top.place.house or quoteHouse or MK.house(), item, true)
+	local item = not linked and Src.Market() and previewItem(it, ent)
+	local q, quoteHouse, quoteLook = MK.visitFor(ent.place, item)
+	local f = item and MK.facts(ent.place.house or quoteHouse or MK.house(), item, true)
 	if q and f then WC.ChartQuote(f.reads, quoteLook, quoteHouse, item) end
 	local showPrices = q ~= nil
 	for _, r in ipairs(f and f.reads or {}) do if r.low then showPrices = true break end end
-	UI.previewChartable = showPrices and top.place.kind == "thing"
-	local fullChart = top.place.kind == "chart"
-	if fullChart or (showPrices and not UI.previewMap) then
+	st.previewChartable = showPrices and ent.place.kind == "thing"
+	local fullChart = ent.place.kind == "chart"
+	if fullChart or (showPrices and not st.previewMap) then
 		Map.noMap()
 		-- under the chart: the item's price facts as rows, then the row's own words (a bag item's
 		-- count and worth); on the Chart level, the read under the cursor
 		local lines, cursor, reads, rows = {}, nil, nil, {}
 		if fullChart then
-			lines, cursor, reads = chartLines(top, f or { reads = {} })
+			lines, cursor, reads = chartLines(ent, f or { reads = {} })
 			if WC.Mouse() then
-				chartFilters(top)
+				chartFilters(ent)
 			end
 		else
 			-- A listing check owns the price. The scan remains in the history graph.
 			rows = q and {} or MK.priceRows(f)
-			if top.place.kind == "thing" and top.place.key:match("^recipe:") then
+			if ent.place.kind == "thing" and ent.place.key:match("^recipe:") then
 				rows.heading = P.thingName("item:" .. item)
 			end
 			for _, l in ipairs(it and not it.e and it.whyLines or {}) do lines[#lines + 1] = l end
 		end
 		-- A quote owns one caption throughout the visit, including an unavailable or pending read.
-		local quote = fullChart or top.place.kind == "thing" and top.place.key == "item:" .. item
+		local quote = fullChart or ent.place.kind == "thing" and ent.place.key == "item:" .. item
 		if quote then
-			local noQuote = UI.deferredQuote == top.place and "Listings: waiting for combat" or "Listings: not checked"
+			local noQuote = host and host.isDeferredQuote(ent.place) and "Listings: waiting for combat" or "Listings: not checked"
 			table.insert(lines, 1, q and MK.quoteLabel(q) .. ": " .. MK.quoteWords(q) or noQuote)
 		end
-		UI.chart:Show()
-		local summaryW = math.max(1, UI.preview:GetWidth() - 2 * MAP_INSET)
-		local span = Preview.CHART_RANGES[fullChart and (top.range or 3) or 3]
+		st.chart:Show()
+		local summaryW = math.max(1, st.preview:GetWidth() - 2 * MAP_INSET)
+		local span = Preview.CHART_RANGES[fullChart and (ent.range or 3) or 3]
 		if fullChart then
 			local bottom = captions(lines, 0, reads)
 			local inset = MAP_INSET + (WC.Mouse() and CONTROL or 0)
-			local h = math.floor(UI.preview:GetHeight() + bottom - inset - MAP_INSET - WELL_PAD)
-			UI.chart:SetHeight(math.max(1, h))
-			for _, caption in ipairs(UI.facts) do
+			local h = math.floor(st.preview:GetHeight() + bottom - inset - MAP_INSET - WELL_PAD)
+			st.chart:SetHeight(math.max(1, h))
+			for _, caption in ipairs(st.facts) do
 				if caption:IsShown() then
-					caption:SetPoint("TOPLEFT", UI.preview, "TOPLEFT", S.CLEAR, caption.captionY - inset - h - WELL_PAD)
+					caption:SetPoint("TOPLEFT", st.preview, "TOPLEFT", S.CLEAR, caption.captionY - inset - h - WELL_PAD)
 				end
 			end
 		end
-		UI.chart:Inspect(WC.Mouse() and readTip or nil)
-		UI.chart:Plot(f and f.reads or {}, nil, cursor, span[1], nil, UI.chartShown == top.place.id)
-		UI.chartShown = top.place.id
-		if fullChart then UI.factSummary:Hide(); return end
-		local startY = -(MAP_INSET + UI.chart:GetHeight() + WELL_PAD)
-		local maxH = math.max(0, UI.preview:GetHeight() + startY - MAP_INSET)
-		local y = UI.factSummary:Set(rows, MAP_INSET, startY, summaryW, maxH) - S.CLEAR
+		st.chart:Inspect(WC.Mouse() and readTip or nil)
+		st.chart:Plot(f and f.reads or {}, nil, cursor, span[1], nil, st.chartShown == ent.place.id)
+		st.chartShown = ent.place.id
+		if fullChart then st.factSummary:Hide(); return end
+		local startY = -(MAP_INSET + st.chart:GetHeight() + WELL_PAD)
+		local maxH = math.max(0, st.preview:GetHeight() + startY - MAP_INSET)
+		local y = st.factSummary:Set(rows, MAP_INSET, startY, summaryW, maxH) - S.CLEAR
 		captions(lines, y)
 		return
 	end
-	UI.chart:Hide()
-	UI.chartShown = nil
-	local pageThing = top.place.kind == "thing" and P.thingOf(top.place.key) or nil
+	st.chart:Hide()
+	st.chartShown = nil
+	local pageThing = ent.place.kind == "thing" and P.thingOf(ent.place.key) or nil
 	-- Selected item rows on non-map pages (e.g. Recipe reagents/products without market history) preview their item card.
 	local rowItem = not pageThing and not linked and it and not it.e and (it.item or (it.link and it.link.item))
 	if rowItem then
@@ -477,9 +483,9 @@ local function previewContents()
 		Preview.clear()
 		local tip = Item.tip(rowItem)
 		local lines = #tip > 0 and tip or Item.pendingTip(rowItem)
-		UI.recordTip = UI.recordTip or S.TipBlock(UI.preview)
-		local tipW = math.max(1, UI.preview:GetWidth() - 2 * WELL_PAD)
-		local tipH = UI.recordTip:Set(lines, WELL_PAD, -WELL_PAD, tipW, math.max(1, UI.preview:GetHeight() - 2 * WELL_PAD))
+		st.recordTip = st.recordTip or S.TipBlock(st.preview)
+		local tipW = math.max(1, st.preview:GetWidth() - 2 * WELL_PAD)
+		local tipH = st.recordTip:Set(lines, WELL_PAD, -WELL_PAD, tipW, math.max(1, st.preview:GetHeight() - 2 * WELL_PAD))
 		local extra = it.whyLines or {}
 		if #extra > 0 then captions(extra, -(WELL_PAD + tipH + S.CLEAR)) end
 		return
@@ -488,10 +494,10 @@ local function previewContents()
 	-- A specific point (e.g. a flight stop) owns its map even if it links to an NPC.
 	-- Otherwise resolve the selected record once for both the map and its captions.
 	local sub, rowSubject
-	local reader = getReader and getReader()
+	local reader = getReader()
 	if it and not it.e and it.map and it.placed then
 		-- a place of no thing (where a quest's objective ticked): its spots, marked with the row's art
-		sub = { map = it.map, placed = it.placed, atlas = it.atlas, set = UI.items }
+		sub = { map = it.map, placed = it.placed, atlas = it.atlas, set = items }
 	elseif linked or (it and it.e and it.map) then
 		sub = Store.read(reader,P.subject,it.e or Store.entryOf(target), it.map, it.placed, it.service)
 		if not sub then
@@ -501,230 +507,156 @@ local function previewContents()
 			captions({ linkedEntry and Fmt.context(linkedEntry) or Store.known() and "Location unknown" or "Finding location" }, -WELL_PAD)
 			return
 		end
-		sub.set = UI.items
+		sub.set = items
 		rowSubject = sub
 	elseif it and it.zone then
 		sub = habitat and Store.read(reader,P.subject,pageThing, it.zone) or { map = it.zone, whole = true }
-	elseif top.place.kind == "thing" then
+	elseif ent.place.kind == "thing" then
 		sub = Store.read(reader,P.subject,pageThing)
 		if not pageThing then
-			for _, x in ipairs(UI.items) do
+			for _, x in ipairs(items) do
 				if x.e and x.map then
 					local placed = x.placed or placeOf(x.e,x.map,reader)
 					if B.Place(placed) then
-						sub = { e = x.e, map = x.map, placed = placed, set = UI.items }
+						sub = { e = x.e, map = x.map, placed = placed, set = items }
 						break
 					end
-					sub = sub or { e = x.e, map = x.map, set = UI.items }
+					sub = sub or { e = x.e, map = x.map, set = items }
 				end
 			end
 		end
 	end
-	if not sub and top.place.kind == "list" and top.place.set == "zone" and type(top.place.arg) == "number" then
-		sub = { map = top.place.arg, whole = true, set = UI.items }
+	if not sub and ent.place.kind == "list" and ent.place.set == "zone" and type(ent.place.arg) == "number" then
+		sub = { map = ent.place.arg, whole = true, set = items }
 	end
-	if not sub and (top.place.kind == "home" or top.place.set == "nearby") then
-		sub = { map = player(), set = UI.items, overview = true }
+	if not sub and (ent.place.kind == "home" or ent.place.set == "nearby") then
+		sub = { map = player(), set = items, overview = true }
 	end
-	UI.previewSubject = sub
+	st.previewSubject = sub
 	local lines, thingRows, zoneRows
 	local rowHasOwn = rowSubject or it and (it.e or it.tile or it.zone or it.why or (it.whyLines and #it.whyLines > 0))
 	if sub and sub.placed and sub.placed.reference then
 		lines = { C.Claims.LEGEND }
-	elseif top.place.kind == "home" and not rowSubject then
+	elseif ent.place.kind == "home" and not rowSubject then
 		-- Home's picture names what it shows (the place), never the row's own words ("Find anything")
 		lines = { ("|cffffd100%s|r"):format(zoneName(sub.map) or "") }
 		zoneRows = zoneFactRows(sub.map)
 	elseif pageThing and (not rowHasOwn or it.e == pageThing or habitat) then
 		-- Keep the headline facts when selecting a habitat.
 		local subject = sub or { e = pageThing }
-		thingRows, UI.previewWhere = Entity.thingFactRows(subject, presentation(pageThing, subject.map, subject.placed))
+		thingRows, st.previewWhere = Entity.thingFactRows(subject, presentation(pageThing, subject.map, subject.placed))
 		lines = {}
 	else
 		lines = factLines(it, rowSubject)
-		if not sub and #lines == 0 and top.place.kind == "thing" then
-			lines[1] = (Store.known() and not UI.waiting) and "Location unknown" or Fmt.PENDING
+		if not sub and #lines == 0 and ent.place.kind == "thing" then
+			lines[1] = (Store.known() and not (host and host.isWaiting())) and "Location unknown" or Fmt.PENDING
 		end
 	end
-	local width = UI.mini:GetWidth()
-	UI.mini:SetHeight(math.max(1, math.floor(UI.baseMapH)))
-	if not sub or top.place.kind == "home" and not UI.homeRoom then Map.noMap() else Map.drawMap(sub) end
-	local y = -(UI.mini:IsShown() and (MAP_INSET + UI.mini:GetHeight() + WELL_PAD) or S.CLEAR)
+	local width = Map.width()
+	Map.setHeight(math.max(1, math.floor(st.baseMapH)))
+	if not sub or ent.place.kind == "home" and not (host and host.hasHomeRoom()) then Map.noMap() else Map.drawMap(sub) end
+	local y = -(Map.isShown() and (MAP_INSET + Map.height() + WELL_PAD) or S.CLEAR)
 	y = captions(lines, y)
-	if not UI.previewRule then
-		UI.previewRule = UI.preview:CreateTexture(nil, "ARTWORK")
-		UI.previewRule:SetHeight(1)
+	if not st.previewRule then
+		st.previewRule = st.preview:CreateTexture(nil, "ARTWORK")
+		st.previewRule:SetHeight(1)
 		local c = S.BRONZE
-		UI.previewRule:SetColorTexture(c[1], c[2], c[3], 0.6)
+		st.previewRule:SetColorTexture(c[1], c[2], c[3], 0.6)
 	end
-	UI.previewRule:ClearAllPoints()
+	st.previewRule:ClearAllPoints()
 	-- the place's name stands midway between the map's foot and this rule, by its body (measured
 	-- on the window: with the rule 6 under the lines' foot the name stood 1.5 px high)
-	UI.previewRule:SetPoint("TOPLEFT", UI.preview, "TOPLEFT", S.CLEAR, y - 3)
-	UI.previewRule:SetPoint("TOPRIGHT", UI.preview, "TOPRIGHT", -S.CLEAR, y - 3)
-	UI.previewRule:SetShown(top.place.kind == "home")
+	st.previewRule:SetPoint("TOPLEFT", st.preview, "TOPLEFT", S.CLEAR, y - 3)
+	st.previewRule:SetPoint("TOPRIGHT", st.preview, "TOPRIGHT", -S.CLEAR, y - 3)
+	st.previewRule:SetShown(ent.place.kind == "home")
 
 	local rows = thingRows or zoneRows
 	if rows then
 		if zoneRows then y = y - S.SUMMARY.headH + WELL_PAD end
-		UI.factSummary:Set(rows, MAP_INSET, y, width, math.max(0, UI.preview:GetHeight() + y - MAP_INSET))
+		st.factSummary:Set(rows, MAP_INSET, y, width, math.max(0, st.preview:GetHeight() + y - MAP_INSET))
 	else
-		UI.factSummary:Hide()
+		st.factSummary:Hide()
 	end
 end
 Preview.draw = WC.Perf.Wrap("Compendium preview", previewContents)
 
-function Preview.build(view)
-	UI = view
-	UI.facts, UI.peekLines, UI.peekIcons, UI.peekBands = {}, {}, {}, {}
-	UI.preview = CreateFrame("Frame", nil, UI.shift)
-	-- its lines never run on past the well's foot (at Small they stood over the legend)
-	UI.preview:SetClipsChildren(true)
-	for i = 1, 8 do
-		local f = UI.preview:CreateFontString(nil, "OVERLAY", S.FONT.caption)
-		f:SetJustifyH("LEFT")
-		f:SetWordWrap(true)
-		f:Hide()
-		UI.facts[i] = f
-	end
-	-- an item's prices over time, in the preview's place or across the page (the Chart)
-	UI.chart = WC.Chart(UI.preview)
-	UI.chart:Hide()
-	UI.chartHouse = S.Button(UI.chart)
-	UI.chartRange = S.Button(UI.chart)
-	UI.chartRefresh = S.Button(UI.chart)
-	UI.chartRefresh:SetPoint("BOTTOMRIGHT", UI.chart, "TOPRIGHT", -16, 2)
-	WC.MarkIgnored(UI.chartRefresh)
-	-- Button art extends 16 beyond each hit area; leave 4 between the painted ends.
-	UI.chartHouse:SetPoint("BOTTOMLEFT", UI.chart, "TOPLEFT", 16, 2)
-	UI.chartRange:SetPoint("LEFT", UI.chartHouse, "RIGHT", 36, 0)
-	-- the preview's map, in a bark rim
-	UI.mini = CreateFrame("Button", nil, UI.preview)
-	UI.mini:SetPoint("TOPLEFT", MAP_INSET, -MAP_INSET)
-	UI.mini:Hide()
-	UI.view = CreateFrame("Frame", nil, UI.mini)
-	UI.view:SetAllPoints()
-	UI.view:SetClipsChildren(true)
-	UI.canvas = CreateFrame("Frame", nil, UI.view)
-	UI.canvas:SetSize(1, 1)
-	local artFrame = CreateFrame("Frame", nil, UI.canvas)
-	artFrame:SetAllPoints()
-	UI.art = C.MapArt.New(artFrame)
-	UI.fog = CreateFrame("Frame", nil, UI.canvas)
-	UI.fog:SetAllPoints()
-	UI.fog:SetFrameLevel(artFrame:GetFrameLevel() + 1)
-	UI.shapes = CreateFrame("Frame", nil, UI.canvas)
-	UI.shapes:SetPoint("TOPLEFT")
-	UI.shapes:SetSize(1, 1)
-	UI.shapes:SetFrameLevel(artFrame:GetFrameLevel() + 2)
-	UI.marks = CreateFrame("Frame", nil, UI.canvas)
-	UI.marks:SetAllPoints()
-	-- Strictly above UI.shapes + max shape rank (open = 4) so outlines never paint over stationary pins
-	UI.marks:SetFrameLevel(UI.shapes:GetFrameLevel() + 5)
-	UI.arrow = UI.marks:CreateTexture(nil, "OVERLAY", nil, 7)
-	if R.Atlas("UI-WorldMapArrow") then UI.arrow:SetAtlas("UI-WorldMapArrow") else UI.arrow:SetTexture([[Interface\Minimap\MinimapArrow]]) end
-	UI.arrow:SetSize(ARROW, ARROW)
-	UI.ring = UI.marks:CreateTexture(nil, "OVERLAY", nil, 3)
-	UI.ring:SetTexture([[Interface\Minimap\MiniMap-TrackingBorder]])
-	UI.ring:Hide()
-	local pulse = UI.ring:CreateAnimationGroup()
-	local a1 = pulse:CreateAnimation("Alpha")
-	a1:SetFromAlpha(1)
-	a1:SetToAlpha(0.35)
-	a1:SetDuration(0.12)
-	a1:SetOrder(1)
-	local a2 = pulse:CreateAnimation("Alpha")
-	a2:SetFromAlpha(0.35)
-	a2:SetToAlpha(1)
-	a2:SetDuration(0.18)
-	a2:SetOrder(2)
-	UI.ring.pulse = pulse
-	local rim = CreateFrame("Frame", nil, UI.mini)
-	rim:SetAllPoints()
-	rim:SetFrameLevel(UI.marks:GetFrameLevel() + 2)
-	S.BarkRim(rim, -3, -3, -3, -3)
-	WC.MarkIgnored(UI.mini)
-	UI.mapTools = CreateFrame("Frame", nil, UI.preview)
-	UI.mapTools:SetPoint("BOTTOMLEFT", 4, 0)
-	UI.mapTools:SetPoint("BOTTOMRIGHT", -4, 0)
-	UI.mapTools:SetHeight(S.HEAD_H)
-	UI.mapTools:Hide()
-	UI.mapOptions = S.Button(UI.mapTools)
-	local options = UI.mapOptions
-	options:SetPoint("LEFT")
-	WC.MarkIgnored(options)
-	options:SetLabel("More")
-	UI.mapHeat = S.Button(UI.mapTools)
-	UI.mapHeat:SetPoint("LEFT", options, "RIGHT", 8, 0)
-	WC.MarkIgnored(UI.mapHeat)
-	UI.mapGuide = S.Button(UI.mapTools)
-	UI.mapGuide:SetPoint("RIGHT")
-	WC.MarkIgnored(UI.mapGuide)
-	UI.mini:EnableMouse(true)
-	UI.mini:EnableMouseWheel(true)
-	UI.mini:RegisterForDrag("LeftButton")
-	UI.factSummary = S.Summary(UI.preview)
-end
-
-function Preview.layout(kind, paneW, paneH)
-	local full = kind == "map" or kind == "chart"
-	local chartMouse = kind == "chart" and WC.Mouse()
-	UI.chartHouse:SetShown(chartMouse)
-	UI.chartRange:SetShown(chartMouse)
-	UI.chartRefresh:SetShown(chartMouse and MK.visitStatus())
-	UI.chart:SetPoint("TOPLEFT", MAP_INSET, -MAP_INSET - (chartMouse and CONTROL or 0))
-	-- Preserve the map art's 3:2 aspect ceiling and the original equal split
-	-- between picture and details. Both preview modes use exactly this rectangle.
-	local w = math.max(1, paneW - 2 * MAP_INSET)
-	local h = full and paneH - MAP_FOOT - (WC.Mouse() and CONTROL or 0)
-		or math.min(w * 2 / 3, paneH / 2)
-	h = math.max(1, math.floor(h))
-	UI.baseMapH = h
-	UI.mini:SetSize(w, h)
-	UI.chart:SetSize(w, h)
-	if chartMouse then chartFilters(nav:Top()) end
-end
-
 function Preview.updateMapGuide()
-	if not (WC.Mouse() and nav:Top().place.kind == "map") then return end
+	local ent = top()
+	if not (WC.Mouse() and ent and ent.place.kind == "map") then return end
 	local label = GD.label()
-	UI.mapGuide:SetShown(label ~= nil)
-	if label ~= UI.mapGuide.label then
-		UI.mapGuide.label = label
-		if label then UI.mapGuide:SetLabel(label) end
+	st.mapGuide:SetShown(label ~= nil)
+	if label ~= st.mapGuide.label then
+		st.mapGuide.label = label
+		if label then st.mapGuide:SetLabel(label) end
 	end
 end
 
-function Preview.bind(view, stack, readerFn)
-	UI, nav = view, stack
-	if readerFn then getReader = readerFn end
-	Preview.view, Preview.nav, Preview.reader = UI, nav, getReader
-	UI.factLines, UI.updateMapGuide = factLines, Preview.updateMapGuide
-	UI.chartRefresh:SetScript("OnClick", function()
-		local ent = nav:Top()
-		if WC.Mouse() and ent.place.kind == "chart" and MK.visitFor(ent.place) then
-			UI.priceVisit(ent.place, true); UI.drawShown()
+function Preview.drawMapChrome(ent, sub, chosen, ground, reference)
+	local map = ent.place.map
+	st.mapTools:SetShown(WC.Mouse())
+	Preview.updateMapGuide()
+	st.mapHeat:SetShown(Map.heatKey() ~= nil)
+	st.mapHeat:SetLabel(Map.isHeat() and "Hide heat" or "Show heat", "Show heat")
+	local lines
+	if reference then
+		lines = { zoneName(map), C.Claims.LEGEND }
+	elseif ground then
+		local _, px, py = player()
+		local d = px and math.sqrt((px - ground.x) ^ 2 + (py - ground.y) ^ 2)
+		lines = { "|cffffd100Ground never walked|r", d and ("%s from you; walk it with Harvest mode on (every nameplate, off the screen too)"):format(yards(d)) or "Walk it with Harvest mode on (every nameplate, off the screen too)" }
+	elseif chosen and chosen.travel then
+		lines = { chosen.name, table.concat(chosen.cols or {}, "  ") }
+	elseif chosen then
+		local all = factLines(chosen, sub)
+		lines = { join("  ", all[1], all[2]), join("  ", all[3], all[#all] ~= all[3] and all[#all] or nil) }
+	else
+		lines = { ent.place.fromPointer and (zoneName(map) or "Map") or ((not (host and host.isWaiting()) and Store.mapsReady()) and "None here" or Fmt.PENDING) }
+	end
+	local mini = Map.frame()
+	local w = Map.width() - 8
+	for i = 1, 8 do
+		local f = st.facts[i]
+		if lines[i] then
+			-- the thing's name, in gold, is the preview's heading: Body; its lines Small
+			f:SetFontObject(lines[i]:find("^|cffffd100") and S.FONT.row or S.FONT.caption)
+			f:SetText(lines[i])
+			f:ClearAllPoints()
+			f:SetPoint("TOPLEFT", mini, "BOTTOMLEFT", 4, -4 - (i - 1) * 16)
+			f:SetWidth(w)
+			f:Show()
+		else
+			f:Hide()
+		end
+	end
+end
+function Preview.hideMapChrome() st.mapTools:Hide() end
+
+local function bindScripts()
+	st.chartRefresh:SetScript("OnClick", function()
+		local ent = top()
+		if WC.Mouse() and ent and ent.place.kind == "chart" and MK.visitFor(ent.place) and host then
+			host.onPriceVisit(ent.place, true); host.onDrawShown()
 		end
 	end)
-	for _, button in ipairs({ UI.chartHouse, UI.chartRange }) do
+	for _, button in ipairs({ st.chartHouse, st.chartRange }) do
 		WC.MarkIgnored(button)
 		button:SetScript("OnClick", function(self)
-			local ent = nav:Top()
-			if not WC.Mouse() or ent.place.kind ~= "chart" then return end
-			local both = not UI.chartRange:IsShown()
+			local ent = top()
+			if not WC.Mouse() or not ent or ent.place.kind ~= "chart" then return end
+			local both = not st.chartRange:IsShown()
 			local function pick(house, value)
-				if ent ~= nav:Top() or not WC.Mouse() or not UI.chart:IsVisible() then return end
+				if ent ~= top() or not WC.Mouse() or not st.chart:IsVisible() then return end
 				if house then ent.place.house, ent.read = value, nil else ent.range = value end
-				UI.drawShown()
+				if host then host.onDrawShown() end
 			end
 			if WC.InCombat() and WC.ShowMenu then
 				local list = {}
-				if self == UI.chartHouse then
+				if self == st.chartHouse then
 					for _, h in ipairs(MK.houses()) do
 						list[#list + 1] = { h, function() pick(true, h) end }
 					end
 				end
-				if both or self == UI.chartRange then
+				if both or self == st.chartRange then
 					for i, span in ipairs(Preview.CHART_RANGES) do
 						list[#list + 1] = { span[2], function() pick(false, i) end }
 					end
@@ -732,14 +664,14 @@ function Preview.bind(view, stack, readerFn)
 				return #list > 0 and WC.ShowMenu(list, self)
 			end
 			MenuUtil.CreateContextMenu(self, function(_, menu)
-				if self == UI.chartHouse then
+				if self == st.chartHouse then
 					if both then menu:CreateTitle("House") end
 					for _, h in ipairs(MK.houses()) do
 						menu:CreateRadio(h, function(value) return (ent.place.house or MK.house()) == value end,
 							function(value) pick(true, value) end, h)
 					end
 				end
-				if both or self == UI.chartRange then
+				if both or self == st.chartRange then
 					if both then menu:CreateTitle("Range") end
 					for i, span in ipairs(Preview.CHART_RANGES) do
 						menu:CreateRadio(span[2], function(value) return (ent.range or 3) == value end,
@@ -749,67 +681,117 @@ function Preview.bind(view, stack, readerFn)
 			end)
 		end)
 	end
-	UI.mapOptions:SetScript("OnClick", function(self) UI.showMore(self, UI.more()) end)
-	UI.mapHeat:SetScript("OnClick", Map.toggleHeat)
-	WC.KeptHook(UI, "guideDown", UI.mapGuide, "OnMouseDown", function(self, button)
+	st.mapOptions:SetScript("OnClick", function(self) if host then host.onShowMore(self) end end)
+	st.mapHeat:SetScript("OnClick", Map.toggleHeat)
+	WC.KeptHook(Preview, "guideDown", st.mapGuide, "OnMouseDown", function(self, button)
 		if button == "LeftButton" then self.key, self.held = GD.intent() end
 	end)
-	WC.KeptHook(UI, "guideLeave", UI.mapGuide, "OnLeave", function(self) self.key = nil end)
-	UI.mapGuide:SetScript("OnClick", function(self)
+	WC.KeptHook(Preview, "guideLeave", st.mapGuide, "OnLeave", function(self) self.key = nil end)
+	st.mapGuide:SetScript("OnClick", function(self)
 		local key, held = GD.intent()
 		if key and self.key == key and self.held == held then GD.toggle(); Preview.updateMapGuide() end
 		self.key = nil
 	end)
-	UI.mini:SetScript("OnEnter", function(self)
-		if WC.Mouse() and nav:Top().place.kind == "map" then self:SetScript("OnUpdate", MP.update); MP.update() end
-	end)
-	UI.mini:SetScript("OnLeave", function(self)
-		MP.down = nil
-		MP.clear()
-		if not MP.drag then self:SetScript("OnUpdate", nil) end
-	end)
-	UI.mini:SetScript("OnHide", MP.stop)
-	UI.mini:SetScript("OnMouseWheel", function(_, delta)
-		local s, x, y = E.cur, MP.point()
-		if not (WC.Mouse() and UI.shownOn and x and s and nav:Top().place.kind == "map") or MP.drag then return end
-		local wx, wy = MP.world(x, y)
-		local fit = E.fit(s.m, s.layer, s.VW, s.VH)
-		local px = math.max(fit, math.min(math.max(fit, 16 * s.layer.layerWidth / s.m.w), s.px * 2 ^ (delta / 3)))
-		MP.camera(x, y, wx, wy, px)
-	end)
-	UI.mini:SetScript("OnMouseDown", function(_, button)
-		if button ~= "LeftButton" or nav:Top().place.kind ~= "map" then return end
-		local x, y = MP.point()
-		MP.down, MP.ent, MP.x = MP.hits(x, y), nav:Top(), nil
-		MP.hover(x, y)
-	end)
-	UI.mini:SetScript("OnDragStart", function(self)
-		local x, y = MP.point()
-		if not (x and UI.shownOn and nav:Top().place.kind == "map") then return end
-		MP.clear()
-		MP.down = nil
-		local wx, wy = MP.world(x, y)
-		MP.drag = { ent = nav:Top(), wx = wx, wy = wy }
-		self:SetScript("OnUpdate", MP.update)
-	end)
-	UI.mini:SetScript("OnDragStop", function(self)
-		if MP.drag then MP.update(); MP.stop(self) end
-		if self:IsMouseOver() then self:SetScript("OnUpdate", MP.update) end
-	end)
-	UI.mini:SetScript("OnDoubleClick", function(_, button)
-		if button ~= "LeftButton" or not WC.Mouse() or nav:Top().place.kind ~= "map" then return end
-		local hits = MP.hits(MP.point())
-		if #hits == 1 and nav:Top().cursor == hits[1].id then UI.push(P.thing(hits[1].id)) end
-	end)
-	UI.mini:SetScript("OnMouseUp", function(self, button)
-		if not WC.Mouse() or nav:Top().place.kind ~= "map" then return end
-		if button == "RightButton" then return UI.showMore(self, UI.more()) end
-		if button ~= "LeftButton" then return end
-		local down, ent = MP.down, MP.ent
-		MP.down, MP.x = nil, nil
-		if not down or MP.drag or ent ~= nav:Top() then return end
-		local hits = MP.hits(MP.point())
-		if MP.same(down, hits) then MP.click(ent, hits) end
-	end)
 end
-if UI then Preview.bind(UI, nav, getReader) end
+
+function Preview.build(parent)
+	st.facts, st.peekLines, st.peekIcons, st.peekBands = {}, {}, {}, {}
+	st.preview = CreateFrame("Frame", nil, parent)
+	-- its lines never run on past the well's foot (at Small they stood over the legend)
+	st.preview:SetClipsChildren(true)
+	for i = 1, 8 do
+		local f = st.preview:CreateFontString(nil, "OVERLAY", S.FONT.caption)
+		f:SetJustifyH("LEFT")
+		f:SetWordWrap(true)
+		f:Hide()
+		st.facts[i] = f
+	end
+	-- an item's prices over time, in the preview's place or across the page (the Chart)
+	st.chart = WC.Chart(st.preview)
+	st.chart:Hide()
+	st.chartHouse = S.Button(st.chart)
+	st.chartRange = S.Button(st.chart)
+	st.chartRefresh = S.Button(st.chart)
+	st.chartRefresh:SetPoint("BOTTOMRIGHT", st.chart, "TOPRIGHT", -16, 2)
+	WC.MarkIgnored(st.chartRefresh)
+	-- Button art extends 16 beyond each hit area; leave 4 between the painted ends.
+	st.chartHouse:SetPoint("BOTTOMLEFT", st.chart, "TOPLEFT", 16, 2)
+	st.chartRange:SetPoint("LEFT", st.chartHouse, "RIGHT", 36, 0)
+	-- the preview's map, in a bark rim
+	Map.build(st.preview, MAP_INSET)
+	st.mapTools = CreateFrame("Frame", nil, st.preview)
+	st.mapTools:SetPoint("BOTTOMLEFT", 4, 0)
+	st.mapTools:SetPoint("BOTTOMRIGHT", -4, 0)
+	st.mapTools:SetHeight(S.HEAD_H)
+	st.mapTools:Hide()
+	st.mapOptions = S.Button(st.mapTools)
+	local options = st.mapOptions
+	options:SetPoint("LEFT")
+	WC.MarkIgnored(options)
+	options:SetLabel("More")
+	st.mapHeat = S.Button(st.mapTools)
+	st.mapHeat:SetPoint("LEFT", options, "RIGHT", 8, 0)
+	WC.MarkIgnored(st.mapHeat)
+	st.mapGuide = S.Button(st.mapTools)
+	st.mapGuide:SetPoint("RIGHT")
+	WC.MarkIgnored(st.mapGuide)
+	st.factSummary = S.Summary(st.preview)
+	bindScripts()
+end
+
+function Preview.setBounds(shown, x, wellPad, reserve)
+	st.preview:SetShown(shown)
+	st.preview:ClearAllPoints()
+	st.preview:SetPoint("TOPLEFT", x + wellPad, -wellPad)
+	st.preview:SetPoint("BOTTOMRIGHT", -wellPad, wellPad + reserve)
+end
+
+function Preview.layout(kind, paneW, paneH)
+	local full = kind == "map" or kind == "chart"
+	local chartMouse = kind == "chart" and WC.Mouse()
+	st.chartHouse:SetShown(chartMouse)
+	st.chartRange:SetShown(chartMouse)
+	st.chartRefresh:SetShown(chartMouse and MK.visitStatus())
+	st.chart:SetPoint("TOPLEFT", MAP_INSET, -MAP_INSET - (chartMouse and CONTROL or 0))
+	-- Preserve the map art's 3:2 aspect ceiling and the original equal split
+	-- between picture and details. Both preview modes use exactly this rectangle.
+	local w = math.max(1, paneW - 2 * MAP_INSET)
+	local h = full and paneH - MAP_FOOT - (WC.Mouse() and CONTROL or 0)
+		or math.min(w * 2 / 3, paneH / 2)
+	h = math.max(1, math.floor(h))
+	st.baseMapH = h
+	Map.setSize(w, h)
+	st.chart:SetSize(w, h)
+	if chartMouse then chartFilters(top()) end
+end
+
+function Preview.bind(callbacks)
+	host = callbacks
+	Preview.host = callbacks
+end
+
+function Preview.hasRecordTip(itemKey) return st.recordTip and st.recordTip.item == itemKey end
+function Preview.wantsSpell(id) return st.previewSpell == id or st.peekSpell == id end
+function Preview.isChartable() return st.previewChartable and true or false end
+function Preview.isMapView() return st.previewMap and true or false end
+function Preview.toggleMapView() st.previewMap = not st.previewMap end
+function Preview.wordsMoved(map, x, y)
+	local cur = st.previewSubject
+	return cur and cur.e and cur.map == map and cur.placed and st.previewWhere and whereWords(cur.placed, x, y, true, true) ~= st.previewWhere or false
+end
+function Preview.frame() return st.preview end
+function Preview.facts() return st.facts end
+function Preview.factSummary() return st.factSummary end
+function Preview.chart() return st.chart end
+function Preview.chartHouse() return st.chartHouse end
+function Preview.chartRange() return st.chartRange end
+function Preview.peekLines() return st.peekLines end
+function Preview.peekSpell() return st.peekSpell end
+function Preview.recordTip() return st.recordTip end
+function Preview.baseMapH() return st.baseMapH end
+function Preview.subject() return st.previewSubject end
+function Preview.mapTools() return st.mapTools end
+function Preview.mapHeat() return st.mapHeat end
+function Preview.mapGuide() return st.mapGuide end
+Preview.factLines = factLines
+if st.preview then bindScripts() end
