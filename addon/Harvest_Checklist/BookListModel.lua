@@ -633,6 +633,17 @@ local function homeFacts(ready, todo)
 		{ "To do", ready and S.Count(todo) or Fmt.PENDING, role = "secondary", dim = not ready or nil },
 	}
 end
+-- A pending competitor doesn't invalidate a measured or reference distance.
+local function serviceRow(p, r, known, slot)
+	local sub = known and (r.best or r.near)
+	local settled = known and not r.finding
+	local row = {key="pick:" .. p.key, service=p.key, pick=p, name=slot and p.short or p.name, icon=p.icon,
+		dest=WC.Row.Place(P.list("pick", p.key, p.name)), slot=slot, tile=slot and true,
+		e=sub and sub.e, map=sub and sub.map, placed=sub and sub.placed, quiet=slot and settled and not sub}
+	if sub and not r.best then row.unchecked, row.lead = true, "?" end
+	row.right = sub and List.led(row, yards(sub.dist)) or settled and "--" or Fmt.PENDING
+	return row
+end
 function List.homeItems(ent, loading, prevItems)
 	local pmap = player()
 	local out = {}
@@ -687,20 +698,11 @@ function List.homeItems(ent, loading, prevItems)
 	local nearestHead = { heading = "Nearest", key = "head:nearest" }
 	out[#out + 1] = nearestHead
 	local here, tileFinding = 0, false
-	-- a tile: the nearest answer here; else the nearest thing here that might answer but no record
-	-- has checked ("?" and its distance; the preview names it and what would check it)
-	for slotIdx, p in ipairs(FX.HomePicks()) do
-		local best, _, _, near, _, pfinding = List.nearest(p, by)
-		if pfinding then tileFinding = true end
-		-- Keep any already-solved nearest answer visible while new candidates settle.
-		local settled = known and px and not pfinding
-		local sub = (known and px and best) or (settled and near) or nil
-		local tile = { key = "pick:" .. p.key, tile = true, slot = slotIdx, service = p.key, pick = p, name = p.short or p.name, icon = p.icon, dest = WC.Row.Place(P.list("pick", p.key, p.name)),
-			e = sub and sub.e, map = sub and sub.map, placed = sub and sub.placed,
-			quiet = settled and not sub }
-		if sub and not best then tile.unchecked, tile.lead = true, "?" end
-		tile.right = (sub and List.led(tile, yards(sub.dist))) or (not settled and Fmt.PENDING) or "--"
-		if sub then here = here + 1 end
+	for slot, p in ipairs(FX.HomePicks()) do
+		local r = by[p.key]
+		local tile = serviceRow(p, r, known and px, slot)
+		if r.finding then tileFinding = true end
+		if tile.e then here = here + 1 end
 		out[#out + 1] = tile
 	end
 	if known and px and here==0 and not finding and not tileFinding then nearestHead.right = "none on this map" end
@@ -880,15 +882,9 @@ local function model(ent)
 		local known = map and x and Store.mapsReady()
 		local items, anyFinding = {}, false
 		for _, p in ipairs(FX.PICKS) do
-			local best, _, _, near, _, pfinding = List.nearest(p, by)
-			if pfinding then anyFinding = true end
-			local settled = known and not pfinding
-			local sub = (known and best) or (settled and near) or nil
-			local row = { key = "pick:" .. p.key, service = p.key, pick = p, name = p.name, icon = p.icon,
-				dest = WC.Row.Place(P.list("pick", p.key, p.name)), e = sub and sub.e, map = sub and sub.map, placed = sub and sub.placed }
-			if sub and not best then row.unchecked, row.lead = true, "?" end
-			row.right = (sub and List.led(row, yards(sub.dist))) or (not settled and Fmt.PENDING) or "--"
-			items[#items + 1] = row
+			local r = by[p.key]
+			if r.finding then anyFinding = true end
+			items[#items + 1] = serviceRow(p, r, known)
 		end
 		return { items = items, waiting = (not known or anyFinding) or nil }
 	elseif set == "dungeons" then
