@@ -575,9 +575,7 @@ do
 		local d = raw.drops
 		-- A projected cell locates its own kills, not the source's whole map total.
 		if d and anyWide(d.cells) then
-			local v = copy(d)
-			v.cells = group(d.cells, true)
-			put("drops", v)
+			put("drops", setmetatable({cells = group(d.cells, true)}, {__index = d}))
 		end
 		return view
 	end

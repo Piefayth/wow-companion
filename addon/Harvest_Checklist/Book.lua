@@ -130,6 +130,8 @@ end
 -- what entry e is called, in one word: its kind (B.KindOf), else what it is, a creature or an object
 -- (one no list holds still has a page: an object only other players opened, a bobber)
 function B.Word(e) return B.KindOf(e) or (e.npc and "creature" or "object") end
+-- Only unseen services and quest contacts warrant a visit.
+function B.NeedsVisit(kind) return kind ~= nil and kind ~= "creature" and kind ~= "object" end
 -- whether Nearby's filter holds entry e: "all" every entry some kind holds, else that kind's
 function B.Holds(e, filter)
 	if filter == "all" then return B.KindOf(e) ~= nil end
@@ -1073,11 +1075,8 @@ end
 -- titles are guilds' names too): the title alone, a plain fact of the game's, makes the gap.
 function B.Gaps(e, title)
 	local out = {}
-	-- one only other players saw: a visit is what there is to do. A creature's or an object's is no
-	-- to-do (To do would flood with every mob others killed and every herb they walked past)
 	if e.unseen then
-		local kind = B.KindOf(e)
-		if kind and kind ~= "creature" and kind ~= "object" then
+		if B.NeedsVisit(B.KindOf(e)) then
 			out[1] = { key = "unseen", words = "Not visited yet" }
 		end
 		return out

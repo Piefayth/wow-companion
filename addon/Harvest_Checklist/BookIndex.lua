@@ -151,23 +151,22 @@ end
 function FX.recount(e)
 	if zc.started and e and not zc.due[e] then zc.due[#zc.due+1],zc.due[e]=e,true end
 end
--- e's count taken out
-local function uncount(e)
-	local c = zc.of[keyOf(e)]
-	if not c then return end
+local function uncount(key, c)
 	for _, m in ipairs(c.maps) do
 		zc.n[m] = zc.n[m] - 1
 		if c.mark then zc.marks[m] = zc.marks[m] - 1 end
 		if zc.n[m] == 0 then zc.n[m], zc.marks[m] = nil, nil end
 	end
 	if c.none then zc.none = zc.none - 1 end
-	zc.of[keyOf(e)], zc.unsure[keyOf(e)] = nil, nil
+	zc.of[key], zc.unsure[key] = nil, nil
 end
 -- e counted as it stands; whether any count changed
 local function count(e)
-	local was = zc.of[keyOf(e)]
-	uncount(e)
-	if e.unseen and not e.claims and not next(e.maps) or not B.Holds(e, "all") then return was ~= nil end
+	local key = keyOf(e)
+	local was = zc.of[key]
+	if was then uncount(key, was) end
+	local kind = B.KindOf(e)
+	if not kind or e.unseen and not e.claims and not next(e.maps) then return was ~= nil end
 	local narrow, any, unsure = false, false, false
 	for map in pairs(e.maps) do
 		any = true
@@ -175,11 +174,15 @@ local function count(e)
 		if w == nil then unsure = true end
 		if not w then narrow = true end
 	end
-	-- its mark: B.Gaps reads the title only as whether there is one, so the title is asked only when
-	-- the answer turns on it
-	local mark, rev = #B.Gaps(e, true) > 0, nil
-	if mark ~= (#B.Gaps(e, nil) > 0) then
-		mark, rev = #gapsOf(e) > 0, C.NpcRevision()
+	local mark, rev
+	if e.unseen then
+		mark = B.NeedsVisit(kind)
+	else
+		-- Request a title only when it can change the mark.
+		mark = #B.Gaps(e, nil) > 0
+		if not mark and #B.Gaps(e, true) > 0 then
+			mark, rev = #gapsOf(e) > 0, C.NpcRevision()
+		end
 	end
 	local c = { maps = {}, mark = mark, none = not any and not Fmt.context(e), wide = unsure, rev = rev }
 	for map in pairs(e.maps) do
@@ -190,8 +193,8 @@ local function count(e)
 		end
 	end
 	if c.none then zc.none = zc.none + 1 end
-	zc.of[keyOf(e)] = c
-	if unsure or rev then zc.unsure[keyOf(e)] = true end
+	zc.of[key] = c
+	if unsure or rev then zc.unsure[key] = true end
 	if not was or was.mark ~= mark or was.none ~= c.none or #was.maps ~= #c.maps then return true end
 	for i, m in ipairs(c.maps) do if was.maps[i] ~= m then return true end end
 	return false

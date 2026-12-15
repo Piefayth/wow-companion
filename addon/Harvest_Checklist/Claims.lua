@@ -175,18 +175,23 @@ local function unpackIds(s)
 	end
 	return out
 end
-local function locations(row, s)
-	row.points, row.instances = {}, {}
-	for map, pack in s:gmatch("([^:;]+):([^;]+)") do
-		if map == "inst" then
-			row.instances[#row.instances+1] = tonumber(pack)
-		else
-			local pts = unpackIds(pack)
-			for i, v in ipairs(pts) do pts[i] = { x = math.floor(v / 1001), y = v % 1001 } end
-			row.points[tonumber(map)] = pts
-		end
+-- Zone counts ask for instance membership without needing the coordinate arrays.
+local locationsMeta = { __index = function(row, key)
+	if key ~= "points" then return end
+	local out = {}
+	for map, pack in row.locations:gmatch("(%d+):([^;]+)") do
+		local pts = unpackIds(pack)
+		for i, v in ipairs(pts) do pts[i] = { x = math.floor(v / 1001), y = v % 1001 } end
+		out[tonumber(map)] = pts
 	end
-	return row
+	row.points, row.locations = out, nil
+	setmetatable(row, nil)
+	return out
+end }
+local function locations(row, s)
+	row.instances, row.locations = {}, s
+	for area in s:gmatch("inst:(%d+)") do row.instances[#row.instances+1] = tonumber(area) end
+	return setmetatable(row, locationsMeta)
 end
 local function entity(row, f, i)
 	row.name = f[1] ~= "" and f[1] or nil
@@ -229,8 +234,8 @@ function Cl.BaselineQuest(id)
 	end, baseline, "refQuest")
 end
 
--- Drop Tables writes integer tuples. Decode directly into the final rows rather than
--- allocating a second table for each item, skin and cell on the way.
+-- The zone index reads every creature's maps. Expand its loot once, when
+-- requested directly by Drops or through the creature's nested record.
 local function dropItems(field)
 	local out = {}
 	for id, n, qty in (field or ""):gmatch("(%d+),(%d+),(%d+)") do
@@ -239,7 +244,20 @@ local function dropItems(field)
 	return out
 end
 local GRID = 50 -- Drop Tables' cells a side of the map: cell c is column floor(c / 50), row c % 50
-function Cl.Drops(id)
+local function expandLoot(row)
+	local f = row.loot
+	if f then
+		row.items, row.skins, row.solo = dropItems(f.items), dropItems(f.skins), f.solo
+		row.solo.items = dropItems(row.solo.items)
+		row.loot = nil
+		setmetatable(row, nil)
+	end
+	return row
+end
+local mobMeta = { __index = function(row, key)
+	if key == "items" or key == "skins" or key == "solo" then return expandLoot(row)[key] end
+end }
+local function mob(id)
 	return cached("mob", id, function(f)
 		local n = {}
 		for v in f[3]:gmatch("%d+") do n[#n + 1] = tonumber(v) end
@@ -258,11 +276,17 @@ function Cl.Drops(id)
 			for map, kills in f[11]:gmatch("(%d+),(%d+)") do reports[#reports + 1] = { map=tonumber(map), kills=tonumber(kills) } end
 		end
 		local beta, corpses = (f[9] or ""):match("^(%d+),(%d+)$")
-		return { lo = num(f[1]), hi = num(f[2]), kills = n[1] or 0, lootable = n[2] or 0, opened = n[3] or 0, copper = n[4] or 0,
-			coin = n[5] or 0, solo = { kills = n[6] or 0, lootable = n[7] or 0, opened = n[8] or 0, copper = n[9] or 0, coin = n[10] or 0,
-				items = dropItems(f[10]) }, items = dropItems(f[4]), skinned = num(f[5]), skins = dropItems(f[6]), cells = cells, maps = maps,
-			betaReports = reports, beta = tonumber(beta) or 0, corpses = tonumber(corpses) or 0 }
+		return setmetatable({ lo = num(f[1]), hi = num(f[2]), kills = n[1] or 0, lootable = n[2] or 0, opened = n[3] or 0, copper = n[4] or 0,
+			coin = n[5] or 0, skinned = num(f[5]), cells = cells, maps = maps,
+			loot = { items = f[4], skins = f[6], solo = { items = f[10], kills = n[6] or 0, lootable = n[7] or 0,
+				opened = n[8] or 0, copper = n[9] or 0, coin = n[10] or 0 } },
+			betaReports = reports, beta = tonumber(beta) or 0, corpses = tonumber(corpses) or 0 }, mobMeta)
 	end, dt)
+end
+
+function Cl.Drops(id)
+	local row = mob(id)
+	return row and expandLoot(row)
 end
 
 function Cl.Npc(id)
@@ -270,7 +294,7 @@ function Cl.Npc(id)
 	if c ~= nil then return c or nil end
 	local d = data()
 	local s = d and d.npc and d.npc[id]
-	local drops = dt() and Cl.Drops(id)
+	local drops = dt() and mob(id)
 	if s then
 		local f = fields(s)
 		local react = {}
