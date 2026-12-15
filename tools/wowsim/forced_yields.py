@@ -1,0 +1,251 @@
+"""Exercise cooperative work at every budget check in the real Lua 5.1 VM."""
+import unittest
+import zlib
+
+from wowsim.client import WoWSim
+from wowsim.compendium import inputs
+
+
+# Expire only the budget predicates. A scheduler's outer admission test and
+# retry loops waiting for more budget must still be able to make progress.
+GUARDS = {
+    "Harvest_Checklist/BookStore.lua": (
+        "spent() then coroutine.yield()",
+        "debugprofilestop() >= stop then coroutine.yield()",
+        "Store.sliceEnd < math.huge then coroutine.yield",
+    ),
+    "Harvest_Checklist/Checklist.lua": (
+        "spent() then coroutine.yield()",
+        "left() <= 0 then resumeNextFrame()",
+        "debugprofilestop() >= stop then stop = coroutine.yield(false)",
+    ),
+    "Harvest_Checklist/BookSpellModel.lua": ("Store.spent()",),
+    "WowCompanion_Travel/Walk.lua": ("not task.more()", "not running.more() then coroutine.yield()"),
+    "WowCompanion_Nav/Arrow.lua": ("not more()",),
+    "WowCompanion_Errands/Route.lua": ("not more()",),
+    "WowCompanion_Bags/AuctionBuying.lua": ("debugprofilestop() > deadline then",),
+    "WowCompanion_Market/Market.lua": ("debugprofilestop() >= stop then stop = coroutine.yield()",),
+    "WowCompanion/MapView.lua": ("debugprofilestop() >= mv.layStop",),
+}
+
+
+def guard_models(sim):
+    sim.lua.execute("""
+        local C = HarvestChecklist
+        local S = C.BookStore
+        local active = setmetatable({}, {__mode="k"})
+        local slice, read = C.Checkpoint.Slice, S.read
+        C.Checkpoint.Slice = function(pause)
+            active[coroutine.running()] = pause
+            slice(pause)
+        end
+        S.read = function(...)
+            assert(not active[coroutine.running()], "protected model read")
+            return read(...)
+        end
+        local call = WC.Perf.Call
+        WC.Perf.Call = function(label,...)
+            assert(not active[coroutine.running()], "protected call in model: "..label)
+            return call(label,...)
+        end
+    """)
+
+
+class YieldSim(WoWSim):
+    def _spawn_vm(self):
+        super()._spawn_vm()
+        self.sites = set()
+        self.lua.execute("""
+            assert(_VERSION=="Lua 5.1")
+            local protected, extended, resume = pcall, xpcall, coroutine.resume
+            hits, violations = {}, {}
+            function expire(site)
+                if coroutine.running() then hits[site] = true return true end
+            end
+            local function observe(ok,...)
+                if not ok and tostring((...)):find("yield across",1,true) then
+                    violations[#violations+1] = debug.traceback(tostring((...)))
+                end
+                return ok,...
+            end
+            pcall = function(...) return observe(protected(...)) end
+            xpcall = function(fn, handler)
+                return extended(fn, function(err) observe(false, err) return handler(err) end)
+            end
+            coroutine.resume = function(...) return observe(resume(...)) end
+        """)
+
+    def _execute_lua_file(self, path, addon_name, addon_ns):
+        key = path.relative_to(self.addon_root).as_posix()
+        if key not in GUARDS:
+            return super()._execute_lua_file(path, addon_name, addon_ns)
+        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+        for guard in GUARDS[key]:
+            matches = [i for i, line in enumerate(lines) if guard in line]
+            assert matches, (key, guard)
+            for i in matches:
+                site = f"{key}:{i+1}"
+                self.sites.add(site)
+                predicate = guard.partition(" then")[0]
+                lines[i] = lines[i].replace(predicate, f'expire("{site}")', 1)
+        self.lua.execute("".join(lines), addon_name, addon_ns, name="@" + key)
+
+
+class ForcedYields(unittest.TestCase):
+    def test_detector(self):
+        sim = YieldSim()
+        sim.boot()
+        sim.lua.execute("""
+            local function pause() coroutine.yield() end
+            local function trap(fn)
+                local before = #violations
+                coroutine.resume(coroutine.create(fn))
+                assert(#violations>before, "illegal yield went unobserved")
+            end
+            trap(function() for _ in pause do end end)
+            trap(function() pcall(pause) end)
+            trap(function() xpcall(pause,function() return "masked" end) end)
+            trap(function() table.sort({2,1},pause) end)
+            trap(function() string.gsub("a","a",pause) end)
+            trap(function() local x = setmetatable({}, {__index=pause}).key end)
+            trap(function() setmetatable({}, {__newindex=pause}).key = 1 end)
+            trap(WC.Perf.Wrap("invalid",pause))
+        """)
+
+    def test_jobs(self):
+        chunk, = inputs(71346, plant=True)
+        sv = 'HarvestDB={install="A",seq=1,chunks={[1]=[=[' + chunk + ']=]}}'
+        sim = YieldSim(enable_ui=True, saved_vars={"Harvest": sv})
+        sim.boot()
+        self.assertEqual(sim.lua_errors, [])
+        guard_models(sim)
+        lua = sim.lua
+        run = lua.execute
+        run("""
+            C = HarvestChecklist
+            S = C.BookStore
+            function untilDone(done)
+                for n=1,10000 do
+                    if done() then return n end
+                    TICK(1/60,true)
+                    assert(not SIM_LUA_ERRORS[1],SIM_LUA_ERRORS[1])
+                    assert(not SIM_PROBLEMS[1],SIM_PROBLEMS[1])
+                end
+                error("work never finished")
+            end
+            untilDone(function() return C.Ready() and HarvestChecklistDB.checkpoint and S.mapsReady() end)
+        """)
+        sim.register_item(8170, "Rugged Leather", vendor_price=500)
+        sim.register_item(14047, "Runecloth", vendor_price=400)
+        lua.globals().compress = lambda s: zlib.compress(s.encode())
+
+        run(r"""
+            local I = WC.Inflate
+            local raw = ("Rugged Leather, Runecloth\n"):rep(32)
+            local task = I.Start(compress(raw),#raw)
+            local clock, t = debugprofilestop, 0
+            function debugprofilestop() t=t+1 return t end
+            local status, body = I.Step(task,1)
+            assert(status=="pending")
+            while status=="pending" do
+                status, body = I.Step(task,t+2)
+                assert(t<100000)
+            end
+            debugprofilestop = clock
+            assert(status=="done" and body==raw,body)
+            local h, M, X = WC.Market.Home(), WC.Market, WC.AuctionBuying
+            local e, data = C_EncodingUtil, "8170\t20\t1400\n14047\t5\t400\n"
+            local bytes = e.EncodeBase64(e.CompressString(data, Enum.CompressionMethod.Zlib))
+            local co = coroutine.create(M.CatalogueBlock)
+            local ok, rows = coroutine.resume(co,h,bytes,0)
+            assert(ok and not rows)
+            ok,rows = coroutine.resume(co,0)
+            assert(ok and not rows)
+            ok,rows = coroutine.resume(co,0)
+            assert(ok and rows[1].id==8170 and rows[2].low==400)
+            WowCompanionMarketDB.scans = {{house=h,taken=time(),items={[8170]="20,28000,3;",[14047]="5,2000,3;"}}}
+            local doors = X.front.items()
+            untilDone(function() return not X.Building() end)
+            X.cat.items[8170].perDay = 1
+            local sold
+            for _,d in ipairs(doors) do if d.key=="sold" then sold=d.dest.place end end
+            local prepare, calls = WC.Row.Prepare, 0
+            WC.Row.Prepare = function(rows,stop)
+                calls=calls+1
+                return prepare(rows,calls==1 and 0 or stop)
+            end
+            assert(#sold.items()==0)
+            untilDone(function() return #sold.items()>0 end)
+            assert(sold.items()[1].id==8170 and calls>=2)
+            WC.Row.Prepare = prepare
+        """)
+        sim.move_to(1451, .518, .391, zone="Silithus")
+        run("""
+            function UnitPosition() return -6863.2,725,45.66211,1 end
+            function GetUnitSpeed() return 0,7,0,4.72 end
+            Harvest.Height = function(cb) cb(45.66211,.1) return true end
+            local nav = WC.Use("nav")
+            local goal = {world={c=1,x=-6858.8,y=755.1}}
+            assert(nav.aim(1451,52,39,"Inn",goal)=="accepted")
+            untilDone(function()
+                local a,mode,angle=WC.Arrow.Display()
+                return mode=="route" and angle
+            end)
+            nav.release()
+            local E = WC.Errands
+            for i=1,2 do
+                local id = assert(E.Add{text="Stop "..i,plan="Tour",step=i,everyone=true,
+                    place={map=1451,x=52,y=39},done={have={item=8170,count=100}}})
+                E.Get(id).place.world = {c=1,x=-6858.8,y=755.1-i}
+                E.Resolve(E.Get(id))
+            end
+            assert(E.Route("Tour",true))
+            untilDone(function() return E.RouteRecord("Tour") end)
+        """)
+        run("""
+            local mv = WC.MapView(UIParent)
+            local a = {mw=100,mh=100,fill={{1,1,2,2,3,3}},outline={{1,1,2,1,2,2,1,2}}}
+            assert(mv:Draw({map=1451,areas={a}},240,160))
+            untilDone(function() return mv:StepLay(math.huge) end)
+            local prev = C.LoadLog.pendingClaimZones
+            local info = C.Game.MapInfo
+            C.Game.MapInfo = function() end
+            S.projectMap(-101,{})
+            C.Game.MapInfo = info
+            assert(C.LoadLog.pendingClaimZones == prev+1)
+            C.BookFormat.wideMap[-101] = false
+            S.retryZones()
+            untilDone(function() return C.LoadLog.pendingClaimZones==prev end)
+            C.journal.tx.restored = true
+            local w = S.mount()
+            C.BookListModel.prepare({place=C.BookPlaces.spells()},nil,w)
+            untilDone(function()
+                local model = S.jobs["model:"..tostring(w)]
+                if model then WC.Step(model,math.huge) end
+                if w.spell and S.jobs[w.spell.slot] then WC.Step(S.jobs[w.spell.slot],math.huge) end
+                return not model and w.spell and not S.jobs[w.spell.slot]
+            end)
+            local query = {}
+            C.BookIndex.search("leather",query)
+            for i=1,10000 do if S.searchWork(query)==true then break end end
+            assert(query.query=="leather",tostring(query.query))
+            local j = C.journal
+            C.Sources.HasGround = function() return true end
+            C.Sources.Reach = function()
+                local pending = true
+                return {got={},Step=function()
+                    if pending then pending=false return false end
+                    return true
+                end}
+            end
+            C.Sources.Ground = function() return nil end
+            C.Walk(1454)
+            untilDone(function() return j.readTiles(math.huge) end)
+            j.changes[1] = {full=true}
+            untilDone(function() return j.readTiles(math.huge) end)
+        """)
+        self.assertEqual(set(lua.globals().hits), sim.sites)
+        self.assertEqual({site.split(":")[0] for site in sim.sites}, set(GUARDS))
+        self.assertEqual(list(lua.globals().violations.values()), [])
+        self.assertEqual(sim.lua_errors, [])
+        self.assertEqual(sim.wc_problems, [])

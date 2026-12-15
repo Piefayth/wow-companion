@@ -10,6 +10,8 @@ if _TOOLS not in sys.path:
     sys.path.insert(0, _TOOLS)
 
 from wowsim.scenarios import SCENARIOS, run_scenario  # noqa: E402
+from wowsim.forced_yields import ForcedYields
+from wowsim.stability import Stability
 
 
 class TestWoWSimE2E(unittest.TestCase):
