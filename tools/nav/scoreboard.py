@@ -72,15 +72,6 @@ def _load_walk_runtime(with_arrow=False, with_route=False):
         lua.execute((ADDON / "WowCompanion_Nav" / "Arrow.lua").read_bytes())
     if with_route:
         lua.execute("""
-            WCPins = WCPins or {}
-            function WCPins.OnMinimap(x, y, pn, pw, scale, rotate, facing)
-                local dx, dy = (pw - y) * scale, (x - pn) * scale
-                if rotate then
-                    local c, s = math.cos(facing), math.sin(facing)
-                    return dx * c - dy * s, dx * s + dy * c
-                end
-                return dx, dy
-            end
             function WC.ChildFrame(kind, parent)
                 local f = CreateFrame(kind)
                 f.parent = parent
@@ -110,8 +101,10 @@ def _load_walk_runtime(with_arrow=False, with_route=False):
             function GetCVar() return "0" end
             local kept = {}
             WC.Kept = WC.Kept or function(k) kept[k] = kept[k] or {} return kept[k] end
+            WC.SettingsPage = WC.SettingsPage or { Add = function() end, Remove = function() end }
         """)
-        lua.execute((ADDON / "WowCompanion_Pins" / "Route.lua").read_bytes())
+        for name in ("Pins.lua", "Route.lua"):
+            lua.execute((ADDON / "WowCompanion_Pins" / name).read_bytes())
         lua.execute("""
             local k = WC.Kept("Route")
             local me = k and rawget(k, "miniEvents")
