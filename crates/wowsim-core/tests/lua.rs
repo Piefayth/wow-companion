@@ -1,0 +1,259 @@
+#![cfg(feature = "lua")]
+use wowsim_core::{
+    assets::Assets,
+    render::Renderer,
+    text::Fonts,
+    tree::{Kind, Map, Tree},
+    vm::Simulator,
+};
+
+fn simulator() -> Simulator {
+    let bytes = include_bytes!("../../../addon/WowCompanion_Fonts/Fonts/BarlowSemiCondensed.ttf");
+    let font = fontdue::Font::from_bytes(&bytes[..], Default::default()).unwrap();
+    let mut tree = Tree::new(1280, 800, Fonts::new(font));
+    tree.world.maps.insert(
+        1454,
+        Map {
+            name: "Orgrimmar".into(),
+            kind: 3,
+            parent: 1414,
+            bounds: Some((1, [-3680., -5083., 1338., 2274.])),
+        },
+    );
+    Simulator::new(tree, Assets::default()).unwrap()
+}
+
+#[test]
+fn strict_51_and_host_extensions() -> mlua::Result<()> {
+    let sim = simulator();
+    sim.lua.load(r#"
+ assert(_VERSION=="Lua 5.1")
+ local env={answer=42}
+ local f=assert(loadstring("return answer"))
+ setfenv(f,env)
+ assert(getfenv(f)==env and f()==42 and debug.getinfo(f).what=="main" and debug.getinfo(function() end).what=="Lua")
+ assert(type(newproxy(true))=="userdata")
+ assert(loadstring(string.dump(function() return 5 end))()==5)
+ for _,mode in ipairs({"k","v","kv"}) do
+    local t=setmetatable({},{__mode=mode})
+    if mode~="v" then t[{}]=true end
+    if mode~="k" then t[1]={} end
+    collectgarbage() collectgarbage()
+    assert(not next(t))
+ end
+ local c=coroutine.create(function() coroutine.yield("ok") return pcall(coroutine.yield) end)
+ assert(select(2,coroutine.resume(c))=="ok")
+ local done,ok,err=coroutine.resume(c)
+ assert(done and not ok and err:find("yield") and coroutine.status(c)=="dead")
+ local co=coroutine.create(function() string.gsub("a",".",coroutine.yield) end)
+ local res,why=coroutine.resume(co)
+ assert(not res and why:match("yield"))
+ assert(bit.bxor(7,3)==4 and bit.band(12,6)==4 and bit.bor(2,8)==10)
+ assert(bit.bnot(0)==4294967295 and bit.rshift(-1,31)==1 and bit.lshift(1,31)==2147483648)
+ local a,b,c=strsplit(",","a,,b,c",3)
+ assert(a=="a" and b=="" and c=="b,c")
+ assert(strtrim(strjoin(":",unpack({" hello","world "})))=="hello:world")
+ local x={} tinsert(x,7) assert(tremove(x)==7 and next(wipe({one=1}))==nil)
+ "#).exec()
+}
+
+#[test]
+fn canonical_handles_events_timer_hooks_and_geometry() -> mlua::Result<()> {
+    let sim = simulator();
+    sim.lua
+        .load(
+            r#"
+ local a=CreateFrame("Frame","Parent",UIParent)
+ a:SetPoint("CENTER") a:SetSize(120,40)
+ local f=CreateFrame("Button",nil,a)
+ a.label=f:CreateFontString()
+ f:SetAllPoints()
+ a.label:SetPoint("CENTER") a.label:SetText("Hello")
+ assert(type(a)=="userdata" and f:GetParent()==Parent and f:GetParent().label==a.label)
+ assert(f:GetLeft()==580 and f:GetRight()==700 and f:GetBottom()==380 and f:GetTop()==420)
+ assert(f:GetWidth()==120 and f:GetHeight()==40 and a.label:GetStringWidth()>0)
+ f:ClearAllPoints() assert(f:GetPoint()==nil)
+ f:SetPoint("TOPLEFT","Parent","TOPLEFT",3,0)
+ f:SetPoint("TOPLEFT",a,1,-2)
+ f:SetPoint("RIGHT",-5,0)
+ f:SetHeight(10)
+ assert(f:GetNumPoints()==2 and f:GetWidth()==114 and f:GetTop()==418)
+ assert(select(2,f:GetPoint())==a and f:GetHeight()==10)
+ trace=""
+ f:SetScript("OnEvent",function(self,event,k) trace=trace..event..k self:UnregisterEvent(event) end)
+ f:RegisterEvent("TEST")
+ f:HookScript("OnEvent",function() trace=trace.."H" end)
+ f:SetScript("OnUpdate",function(self,dt) trace=trace.."U" self:SetScript("OnUpdate",nil) end)
+ f:SetScript("OnHide",function() trace=trace.."X" end)
+ C_Timer.After(0.25,function() trace=trace.."T" end)
+ C_Timer.NewTicker(0.25,function(t) trace=trace.."K" t:Cancel() end)
+ "#,
+        )
+        .exec()?;
+    sim.event("TEST", 1)?;
+    sim.event("TEST", 2)?;
+    sim.tick(0.25)?;
+    sim.tick(0.25)?;
+    sim.lua
+        .load(
+            r#"Parent:Hide() local f=Parent:GetChildren()
+ assert(f:IsShown() and not f:IsVisible() and trace=="TEST1HUTKX",trace)
+ f:SetParent(UIParent) assert(f:IsVisible() and Parent:GetNumChildren()==0)
+ "#,
+        )
+        .exec()
+}
+
+#[test]
+fn combat_and_hardware_boundaries() -> mlua::Result<()> {
+    let sim = simulator();
+    sim.lua
+        .load(
+            r#"
+ local f=CreateFrame("Button","Secure",UIParent,"SecureActionButtonTemplate")
+ f:SetSize(100,50) f:SetPoint("CENTER")
+ f:SetAttribute("type","macro")
+ f:SetScript("OnClick",function() assert(IsHardwareEvent()) clicked=true end)
+ RegisterStateDriver(f,"fight","[combat,harm] hostile; [help][combat] combat; free")
+ local ok,why=pcall(f.Click,f)
+ assert(not ok and why:find("ADDON_ACTION_FORBIDDEN"))
+ assert(not CreateFrame("Frame",nil,nil,"NotSecureFrameTemplate"):IsProtected())
+ "#,
+        )
+        .exec()?;
+    sim.combat(true)?;
+    sim.lua.load(r#"assert(Secure:GetAttribute("state-fight")=="combat")
+ assert(not pcall(UnregisterStateDriver,Secure,"fight"))
+ for _,fn in ipairs({Secure.Hide,Secure.ClearAllPoints,Secure.SetWidth,Secure.SetParent,Secure.Disable}) do
+    local ok,err=pcall(fn,Secure,1)
+    assert(not ok and err:find("ADDON_ACTION_BLOCKED"))
+ end"#).exec()?;
+    sim.click(640., 400., "LeftButton")?;
+    sim.combat(false)?;
+    sim.lua.load(r#"assert(clicked and not IsHardwareEvent() and Secure:GetAttribute("state-fight")=="free")
+ Secure:Hide()"#).exec()
+}
+#[test]
+fn companion_pages_and_real_taint_audit() -> mlua::Result<()> {
+    let sim = simulator();
+    let names = sim.boot(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addon"))?;
+    assert!(names.contains(&"Harvest_Checklist".into()));
+    sim.lua
+        .load(
+            r#"
+ assert(C_AddOns.IsAddOnLoaded("WowCompanion_Travel"))
+ local w=assert(WC.Companion.window())
+ for n,p in pairs(w.pages) do assert(not p.failed,p.failed) end
+ w:SetSize(760,520) w:ClearAllPoints() w:SetPoint("CENTER") ShowUIPanel(w)
+ WC.Companion.ShowTab("Compendium")
+ WC.Companion.Open("compendium",HarvestChecklist.BookPlaces.home())
+ "#,
+        )
+        .exec()?;
+    let assets = sim.lua.app_data_ref::<Assets>().unwrap();
+    let mut renderer = Renderer::new(&assets, 1280, 800);
+    for label in ["Home", "No messages yet"] {
+        if label != "Home" {
+            sim.lua.load(r#"WC.Companion.ShowTab("Chat")"#).exec()?
+        }
+        for _ in 0..8 {
+            sim.tick(0.016)?
+        }
+        sim.lua
+            .load(
+                r#"local l,b,w,h=WowCompanionLog:GetRect()
+ assert(l==260 and b==140 and w==760 and h==520)
+ for _,problem in ipairs(WC.Problems()) do error(problem.text) end"#,
+            )
+            .exec()?;
+        let tree = sim.lua.app_data_ref::<Tree>().unwrap();
+        assert!(
+            tree.widgets().any(|(_, w)| w.kind == Kind::FontString
+                && w.solved().visible
+                && w.spec().text.value.contains(label)),
+            "{label}"
+        );
+        assert!(
+            renderer
+                .render(&tree)
+                .chunks_exact(4)
+                .any(|p| p != [14, 15, 18, 255])
+        );
+    }
+    for positive in [false, true] {
+        if positive {
+            sim.lua.load("C_Sound.probe=true").exec()?
+        }
+        sim.lua.load("WowCompanion_TaintAudit.Start()").exec()?;
+        for _ in 0..8 {
+            sim.tick(0.016)?
+        }
+        let result: mlua::Table = sim
+            .lua
+            .load("return WowCompanion_TaintAudit.result")
+            .eval()?;
+        assert!(result.get::<bool>("done")?);
+        assert_eq!(result.get::<u32>("count")?, positive as u32);
+    }
+    Ok(())
+}
+
+#[test]
+fn callbacks_can_register_earlier_frames_without_repeating_dispatch() -> mlua::Result<()> {
+    let sim = simulator();
+    sim.lua
+        .load(
+            r#"
+ local a,b,c=CreateFrame("Frame"),CreateFrame("Frame"),CreateFrame("Frame")
+ trace=""
+ a:SetScript("OnEvent",function() trace=trace.."a" end)
+ b:SetScript("OnEvent",function() trace=trace.."b" a:RegisterEvent("TEST") end)
+ c:SetScript("OnEvent",function() trace=trace.."c" end)
+ b:RegisterEvent("TEST")
+ c:RegisterEvent("TEST")
+ local slider=CreateFrame("Slider")
+ slider:SetScript("OnValueChanged",function(self,v) assert(self:GetValue()==v) trace=trace..v end)
+ slider:SetValue(1)
+ slider:SetValue(1)
+ "#,
+        )
+        .exec()?;
+    sim.event("TEST", ())?;
+    sim.event("TEST", ())?;
+    sim.lua.load(r#"assert(trace=="1bcabc",trace)"#).exec()
+}
+
+#[test]
+fn recoloring_text_repaints_without_layout() -> mlua::Result<()> {
+    let sim = simulator();
+    sim.lua
+        .load(
+            r#"
+        local f=UIParent:CreateFontString("Label")
+        f:SetPoint("CENTER")
+        f:SetText("A|cffff0000B|rC")
+        f:SetTextColor(0,1,0)
+    "#,
+        )
+        .exec()?;
+    sim.tick(0.)?;
+    let assets = sim.lua.app_data_ref::<Assets>().unwrap();
+    let mut renderer = Renderer::new(&assets, 1280, 800);
+    let mut colors = vec![];
+    for next in [false, true] {
+        if next {
+            sim.lua.load("Label:SetTextColor(0,0,1)").exec()?;
+        }
+        let mut t = sim.lua.app_data_mut::<Tree>().unwrap();
+        assert!(!t.solve());
+        let mut channels = [false; 3];
+        for p in renderer.render(&t).chunks_exact(4) {
+            for i in 0..3 {
+                channels[i] |= p[i] == 255;
+            }
+        }
+        colors.push(channels);
+    }
+    assert_eq!(colors, [[true, true, false], [true, false, true]]);
+    Ok(())
+}

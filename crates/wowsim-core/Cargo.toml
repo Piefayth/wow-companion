@@ -1,0 +1,21 @@
+[package]
+name = "wowsim-core"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+default = ["lua"]
+lua = ["dep:mlua"]
+
+[dependencies]
+slotmap = "1"
+fontdue = { version = "0.9", default-features = false, features = ["std"] }
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
+png = "0.18"
+bcdec_rs = "0.2"
+mlua = { version = "0.11", features = ["lua51", "vendored"], optional = true }
+
+[[example]]
+name = "companion"
+required-features = ["lua"]
