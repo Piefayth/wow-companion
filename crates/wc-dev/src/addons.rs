@@ -24,6 +24,10 @@ pub struct Addon {
     pub listens: Set,
     pub provides: Set,
     pub uses: Set,
+    /// Globals named in strings: frames CreateFrame names and `_G["X"] =` (its code text has no strings).
+    defines: Set,
+    /// `_G["X"]` reads, as "file\tX".
+    named_reads: Set,
 }
 #[derive(Default)]
 pub struct Addons {
@@ -277,6 +281,8 @@ pub fn scan(result: &mut Addons, raw: &Sources, parsed: &Parsed, check: bool) ->
                 ":On" => &mut a.listens,
                 "WC.Provide" => &mut a.provides,
                 "WC.Use" | "WC.Has" => &mut a.uses,
+                "frame" | "_G=" => &mut a.defines,
+                "_G" => &mut a.named_reads,
                 _ => &mut a.loads,
             };
             set.insert(value);
@@ -333,6 +339,19 @@ fn scan_file(
     for (i, t) in file.tokens.iter().enumerate() {
         let Some(value) = t.literal() else { continue };
         let at = |n: usize| file.tokens.get(n).map_or("", |v| v.s);
+        let global = re!(r"^[A-Za-z_]\w*$").is_match(value);
+        if global && i >= 2 && at(i - 1) == "[" && at(i - 2) == "_G" && at(i + 1) == "]" {
+            if at(i + 2) == "=" && at(i + 3) != "=" {
+                found.push(("_G=".into(), value.to_owned()));
+            } else {
+                found.push(("_G".into(), format!("{rel}\t{value}")));
+            }
+            continue;
+        }
+        if global && i >= 4 && at(i - 1) == "," && at(i - 3) == "(" && at(i - 4) == "CreateFrame" {
+            found.push(("frame".into(), value.to_owned()));
+            continue;
+        }
         if i < 2 || at(i - 1) != "(" {
             continue;
         }
@@ -387,10 +406,14 @@ impl Addons {
         let files: Vec<_> = self
             .parts
             .par_iter()
-            .flat_map_iter(|(name, a)| a.files.iter().map(move |(rel, text)| (name, rel, text, locals(text))))
+            .flat_map_iter(|(name, a)| {
+                a.files
+                    .iter()
+                    .map(move |(rel, text)| (name, rel.as_str(), text.as_str(), locals(text)))
+            })
             .collect();
         for (name, a) in &self.parts {
-            for save in &a.saves {
+            for save in a.saves.iter().chain(&a.defines) {
                 names.entry(save.clone()).or_default().insert(name.clone());
             }
         }
@@ -402,6 +425,12 @@ impl Addons {
                 let word = m.get(1).or_else(|| m.get(2)).unwrap().as_str();
                 if !mine.contains(word) {
                     names.entry(word.into()).or_default().insert(name.clone());
+                }
+            }
+            // A global made through _G is a global as much as `X =`.
+            for m in re!(r"\b_G\s*\.\s*([A-Za-z_]\w*)\s*=").captures_iter(text) {
+                if !text[m.get(0).unwrap().end()..].starts_with('=') {
+                    names.entry(m[1].into()).or_default().insert(name.clone());
                 }
             }
             for m in re!(r"(?:\bfunction\s+WC\.([A-Za-z_]\w*)\s*\(|\bWC\.([A-Za-z_]\w*)\s*=)").captures_iter(text) {
@@ -440,6 +469,18 @@ impl Addons {
             }
             decl.insert(name.clone(), declared);
         }
+        // `_G["X"]` reads, read as the bare word X in the file that names it
+        let mut named = BTreeMap::<(&String, &str), String>::new();
+        for (name, a) in &self.parts {
+            for read in &a.named_reads {
+                let (rel, word) = read.split_once('\t').unwrap();
+                named.entry((name, rel)).or_default().push_str(&format!("{word}\n"));
+            }
+        }
+        let files: Vec<_> = files
+            .into_iter()
+            .chain(named.iter().map(|((name, rel), text)| (*name, *rel, text.as_str(), Set::new())))
+            .collect();
         let reads: Vec<_> = files
             .into_par_iter()
             .map(|(name, rel, text, mine)| {
@@ -450,12 +491,18 @@ impl Addons {
                 for m in re!(r"\b[A-Za-z_][A-Za-z0-9_]*\b").find_iter(text) {
                     let w = m.as_str();
                     let prefix = &text[..m.start()];
-                    let sub = prefix
-                        .strip_suffix("WC.")
-                        .is_some_and(|s| !s.chars().next_back().is_some_and(crate::word));
+                    let after = |head: &str| {
+                        prefix
+                            .trim_end()
+                            .strip_suffix('.')
+                            .map(str::trim_end)
+                            .and_then(|s| s.strip_suffix(head))
+                            .is_some_and(|s| !s.chars().next_back().is_some_and(crate::word))
+                    };
+                    let sub = after("WC");
                     if !sub {
                         let rest = text[m.end()..].trim_start();
-                        if prefix.ends_with(['.', ':'])
+                        if prefix.ends_with(['.', ':']) && !after("_G")
                             || rest.starts_with('=') && !rest.starts_with("==")
                             || mine.contains(w)
                             || matches!(
@@ -571,7 +618,8 @@ mod tests {
             "Owner".into(),
             Addon {
                 saves: Set::from(["Secret".into()]),
-                files: vec![("Defs.lua".into(), "Api = {}\nWC.Other = {}".into())],
+                files: vec![("Defs.lua".into(), "Api = {}\nWC.Other = {}\n_G.OwnerGlobal = 1".into())],
+                defines: Set::from(["OwnerFrame".into()]),
                 ..Default::default()
             },
         );
@@ -583,8 +631,9 @@ mod tests {
                 loads: Set::from(["LayerSwap".into()]),
                 files: vec![(
                     "Read.lua".into(),
-                    "local Api=1\nlocal x=Secret\nWC.Other.run()\nGearQuest.show()".into(),
+                    "local Api=1\nlocal x=Secret\nWC.Other.run()\nGearQuest.show()\nlocal f=_G.OwnerFrame".into(),
                 )],
+                named_reads: Set::from(["Read.lua\tOwnerGlobal".into()]),
                 ..Default::default()
             },
         );
@@ -597,6 +646,8 @@ mod tests {
                 "save Reader/Read.lua -> Owner (Secret)",
                 "undeclared Reader -> Owner (Secret)",
                 "undeclared Reader -> Owner (WC.Other)",
+                "undeclared Reader -> Owner (OwnerFrame)",
+                "undeclared Reader -> Owner (OwnerGlobal)",
                 "undeclared Reader -> GearQuestForever (GearQuest)",
                 "undeclared Reader -> LayerSwap (IsAddOnLoaded/LoadAddOn)",
                 "unused Reader -> Other"
