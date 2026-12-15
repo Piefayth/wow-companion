@@ -50,6 +50,7 @@ $lines.Add("models, install, and verify the Start with Windows command points at
 $lines.Add("")
 $lines.Add("## Native runtimes")
 $lines.Add("")
+$lines.Add("The standalone wc-dev.exe checks addon Lua with PUC-Rio Lua 5.1.5 (MIT).")
 $lines.Add("The companion executables use whisper.cpp from whisper-rs-sys 0.15.0 (MIT).")
 $lines.Add("The [sherpa-onnx 2.0.1 Windows x64 shared MT release](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.1)")
 $lines.Add("supplies the C and C++ API DLLs (Apache 2.0) and [ONNX Runtime 1.28.2](https://github.com/k2-fsa/sherpa-onnx/blob/v2.0.1/cmake/onnxruntime-win-x64.cmake)")

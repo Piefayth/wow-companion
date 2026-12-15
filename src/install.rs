@@ -492,6 +492,7 @@ mod tests {
         let (want, have) = (read(&fresh), read(&root.join("docs").join("shipping.md")));
         fs::remove_file(&fresh).unwrap();
         for (name, credit) in [
+            ("lua-5.1.5", "Copyright (C) 1994-2012 Lua.org, PUC-Rio"),
             ("sherpa-onnx-2.0.1", "Apache License"),
             ("onnxruntime-1.28.2", "Copyright (c) Microsoft Corporation"),
             ("whisper.cpp-whisper-rs-sys-0.15.0", "The ggml authors"),

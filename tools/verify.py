@@ -31,9 +31,7 @@ BUDGETS = {
     "test_arrow": 35,
     "test_auction_counter": 50,
     "test_data_coverage": 45,
-    "luarules": 20,
     "test_checkpoint": 20,
-    "luaglobals": 15,
     "test_harvest": 15,
     "test_jobs": 15,
     "test_book": 15,
@@ -66,8 +64,9 @@ COMMON = suites("""
         agent_ergonomics api_surface claude_index game_data guard inputs load_all luagame requirements
         shipped_no_fund verify
     """)
-COMPANION_BOOT = suites("wowsim wowsim_e2e wowsim_stability wowsim_storyboard fullstack_sim ui_design")
+COMPANION_BOOT = {name + ".py" for name in (HERE / "companion_boot.txt").read_text().split()}
 BASE = {
+    "common": set(),
     "compendium": suites("""
         book chart checklist checklist_window checkpoint claim_zones combatlog compendium_chart_mouse
         compendium_cow_cache compendium_dev_load compendium_find_input compendium_foundations
@@ -103,6 +102,7 @@ BASE = {
     "mcp": set(),
 }
 EXTRA = {
+    "common": set(),
     "compendium": suites("""
         agent_panel combat_window startup_clock items nav window_cross page_chrome npc_guides crown
     """),
@@ -130,32 +130,27 @@ EXTRA = {
 }
 
 PRIVATE = {"test_arrow_incidents.py": "ArrowIncidents.lua", "test_fieldlap.py": "FieldLap.lua"}
-LINT = ("luacheck.py", "luarules.py", "luarules.py --self-test", "luaglobals.py", "check_deps.py")
+WC_DEV = ROOT / "crates/wc-dev/target/release" / ("wc-dev.exe" if os.name == "nt" else "wc-dev")
+DEV_BUILD = "cargo.py build --manifest-path crates/wc-dev/Cargo.toml -j 2 --locked --release"
+LINT = ("wc-dev lint",)
 RUST = {
     "workspace": "cargo.py test -j 2 --no-default-features --workspace --locked --quiet",
+    "wc-dev tests": "cargo.py test --manifest-path crates/wc-dev/Cargo.toml -j 2 --release --locked --quiet",
     "setup": "cargo.py test --manifest-path crates/setup/Cargo.toml -j 2 --locked --quiet",
 }
 PREPARE = {
+    "wc-dev lint": DEV_BUILD,
+    "test_impact.py": DEV_BUILD,
     "test_travel.py": "data/eglink_pack.py combined",
-    "test_fullstack_sim.py": "cargo.py build --locked --bin wow-companion --no-default-features",
+    "test_fullstack_sim.py": "cargo.py build -j 2 --locked --bin wow-companion --no-default-features",
 }
-UNCACHED = RUST.keys() | set(PREPARE.values())
+UNCACHED = RUST.keys() | set(PREPARE.values()) | set(LINT) | {"test_impact.py"}
 # The direct entry points also support random exploration. Fix the schedule for reuse here.
 SEEDS = {name: [str(count), "71346"] for count, stems in [
     (300, "book chart checklist market_price nav purchase reads"), (400, "post"),
     (40, "checklist_window"), (6, "checkpoint"),
 ] for name in suites(stems)}
 SEEDS["test_saveguard.py"] = ["71346"]
-
-
-def boot_inputs():
-    from wowsim.boot import compatibility_stack, controller_addons, discover_companion_addons
-    root = ROOT / "addon"
-    companion = set(discover_companion_addons(root))
-    for name in COMPANION_BOOT:
-        yield name, companion
-    yield "test_wowsim_fidelity.py", companion.union(controller_addons(root))
-    yield "test_wowsim_thirdparty.py", compatibility_stack(root)
 
 
 def discover(folder=HERE):
@@ -168,7 +163,7 @@ def validate(files):
     if (len(owned) != len(set(owned)) or len(files) != len(set(files))
             or any(EXTRA[a] & (BASE[a] | COMMON) for a in BASE)):
         raise ValueError("duplicate suite ID")
-    missing = (set(owned) | set.union(*EXTRA.values()) | PREPARE.keys() | PRIVATE.keys() | SEEDS.keys()) - set(files)
+    missing = (set(owned) | set.union(*EXTRA.values()) | (PREPARE.keys() - set(LINT)) | PRIVATE.keys() | SEEDS.keys()) - set(files)
     unknown = set(files) - set(owned)
     if missing or unknown:
         raise ValueError(f"missing {sorted(missing)}, unmapped {sorted(unknown)}")
@@ -187,7 +182,7 @@ def plan(areas, files, private=(), dependents=()):
     excluded = (selected & PRIVATE.keys()) - set(private)
     checks = sorted(selected - excluded) + list(LINT) + ["workspace"]
     if "all" in areas:
-        checks.append("setup")
+        checks.extend(["wc-dev tests", "setup"])
     prep = dict.fromkeys(cmd for name, cmd in PREPARE.items() if name in checks)
     return [*prep, *checks], sorted(excluded)
 
@@ -280,6 +275,8 @@ def changed_paths(base):
 
 
 def command(name):
+    if name in LINT:
+        return [str(WC_DEV), "lint"]
     script, *args = RUST.get(name, name).split()
     return guard.child() + [str(HERE / script), *args, *SEEDS.get(name, ())]
 
@@ -356,7 +353,7 @@ def publish(path, folder, result):
 def schedule(checks, one):
     """Run shared preparation once. Independent failures never suppress other results."""
     results = {}
-    jobs = [name for name in checks if name not in UNCACHED]
+    jobs = [name for name in checks if name not in RUST and name not in PREPARE.values()]
     for name, prep in PREPARE.items():
         if name in jobs:
             if prep not in results:

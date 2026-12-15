@@ -306,7 +306,7 @@ do
 	-- and show "Interface action failed", which pcall does not stop.
 	-- So nothing outside this block calls them: each helper runs
 	-- its call now out of combat, and in a fight keeps the latest call per frame
-	-- and makes it when the fight ends (WC.AfterCombat's queue). tools/luarules.py
+	-- and makes it when the fight ends (WC.AfterCombat's queue). wc-dev luarules
 	-- holds the rest of the addon to that.
 	local owed = kept("owed") -- key -> fn, the latest deferred call for that frame and kind
 	-- An owed call waits out the lockdown and the game's Combat restriction,

@@ -21,7 +21,7 @@ what agents are editing now. Counts are from 2026-11-11.
 2. **Blizzard's combat-locked calls made anywhere.** Each call site had to
    remember a guard; the window forgot and raised "Interface action failed" all
    day. Fix (in progress, L2): every such call goes through Engine helpers that
-   wait for the fight's end; then `tools/luarules.py` checks exactly that nothing
+   wait for the fight's end; then `wc-dev luarules` checks exactly that nothing
    else calls them, and its guessing rule is deleted.
 3. **The window's message state kept twice** (Jobs.lua matching, Transcript.lua
    ordering, against the PC's ledger). Fix (in progress, Main): the window draws
@@ -36,7 +36,7 @@ what agents are editing now. Counts are from 2026-11-11.
 | Guess | Where | Exact signal | Status |
 |---|---|---|---|
 | Save reset by line counts | src/backups.rs | the addon's own load counter | R1 adds the counter, then the guess is deleted |
-| Combat guard "somewhere before" a call; function ends by indentation | tools/luarules.py | 1.2 above makes the rule exact | after L2 |
+| Combat guard "somewhere before" a call; function ends by indentation | wc-dev luarules | 1.2 above makes the rule exact | after L2 |
 | Cancel matched to the nearest clip within 1.2 s, across two clocks | src/jobs.rs (heard_at) | an identity both sides know | Main to propose |
 | "Is this request about chat?" by keywords | src/context.rs wants_chat | the agent runs `strip --chat` when it needs chat | done 2026-11-11 |
 | Whisper's prompt echo stripped by text; quiet clips by a level threshold | crates/voice/src/lib.rs, mic.rs | (speech is approximate) | permitted by the player, 2026-11-11 |
@@ -66,7 +66,7 @@ counts (measured), the strip's cell size (a format).
 
 - The recurring review (`docs/review.md`) carries the rules as lenses:
   heuristics and bug classes are items 8 and 9.
-- `tools/luarules.py` grows a rule each time a class is closed, so it cannot
+- `wc-dev luarules` grows a rule each time a class is closed, so it cannot
   come back unnoticed.
 - CI on every push: `luacheck`, `luaglobals`, `luarules` (seconds) and
   `cargo test` (minutes), so a broken rule fails before it reaches the game.

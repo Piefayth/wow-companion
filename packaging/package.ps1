@@ -31,6 +31,10 @@ $stage = (New-Item -ItemType Directory (Join-Path $parent ([guid]::NewGuid().ToS
 try {
     Copy-Item $Exe (Join-Path $stage "wow-companion.exe")
     Copy-Item $Setup (Join-Path $stage "wow-companion-setup.exe")
+    $dev = Join-Path $root "crates/wc-dev"
+    python -I (Join-Path $root "tools/guard.py") (Join-Path $root "tools/cargo.py") build -j 2 --release --locked --manifest-path (Join-Path $dev "Cargo.toml") --target-dir (Join-Path $dev "target")
+    if ($LASTEXITCODE) { throw "Building wc-dev failed" }
+    Copy-Item (Join-Path $dev "target/release/wc-dev.exe") $stage
     if ($CpuExe) { Copy-Item $CpuExe (Join-Path $stage "wow-companion-cpu.exe") }
     foreach ($file in $Extra) {
         if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing $file" }

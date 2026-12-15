@@ -1,8 +1,7 @@
 [workspace]
 members = ["crates/pad", "crates/voice", "crates/settings"]
-# the setup window is built on its own (its GUI library is a long compile, kept
-# out of every workspace build and check): cargo build --manifest-path crates/setup/Cargo.toml
-exclude = ["crates/setup"]
+# Keep GUI and developer tooling dependencies out of daemon builds.
+exclude = ["crates/setup", "crates/wc-dev"]
 
 # Three crates rather than one with a feature flag. A feature kept CUDA out of the
 # default build but left one manifest and one fingerprint: adding a dependency for

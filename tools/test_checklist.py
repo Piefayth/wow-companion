@@ -46,7 +46,7 @@ For random records of what Harvest saw:
      records as Harvest hands them over equal those from the same records written and read back;
      Sources.lua with no walking maps installed answers nothing (no ground, no reach)
   10. no Lua file of the addon but Sources.lua names another addon (the .toc declares what Sources.lua
-     reads, tools/check_deps.py; what the tab shows, never "complete",
+     reads, wc-dev check-deps; what the tab shows, never "complete",
      is tools/test_checklist_window.py's)
 """
 import glob
