@@ -191,7 +191,7 @@ return table.concat(MISSES, "\n"), n
 
 COMPENDIUM = r"""
 local C, p = HarvestChecklist, BOOKPAGE
-local u, nav = C.BookUI, C.BookNav
+local u, nav, rows = C.BookUI, C.BookNav, C.BookList
 MOUSE = true
 -- Home: its doors (Nearby, To do, Zones), its need tiles and its search field
 p:Show(); C.BookMode(#C.BookModes)
@@ -207,29 +207,29 @@ end }
 frames(100)
 local misses, doors = {}, 0
 local keys = {}
-for stop, b in pairs(u.painted) do
+for stop, b in pairs(rows.painted()) do
 	if b.entry and WC.Row.PointerLit(b.entry) then keys[#keys + 1] = stop end
 end
 table.sort(keys)
 for _, stop in ipairs(keys) do
-	local b = u.painted[stop]
+	local b = rows.painted()[stop]
 	local it = b.entry
 	local here = "Compendium > " .. tostring(it.name or it.key)
 	doors = doors + 1
-	local sel = u.sel
+	local sel = rows.selected()
 	if b.isLit then misses[#misses + 1] = here .. ": lit with the pointer away" end
 	fire(b, "OnEnter")
 	if not b.isLit then misses[#misses + 1] = here .. ": the pointer on it does not light it" end
 	if HarvestChecklist.BookList.shownStop() ~= stop then misses[#misses + 1] = here .. ": the preview is not its own under the pointer" end
-	if u.sel ~= sel then misses[#misses + 1] = here .. ": the pointer on it changed the selection" end
+	if rows.selected() ~= sel then misses[#misses + 1] = here .. ": the pointer on it changed the selection" end
 	fire(b, "OnLeave")
 	if b.isLit then misses[#misses + 1] = here .. ": still lit with the pointer gone" end
-	if HarvestChecklist.BookList.shownStop() ~= u.sel then misses[#misses + 1] = here .. ": the preview still its own with the pointer gone" end
+	if HarvestChecklist.BookList.shownStop() ~= rows.selected() then misses[#misses + 1] = here .. ": the preview still its own with the pointer gone" end
 	fire(b, "OnMouseDown", "RightButton"); fire(b, "OnClick", "RightButton")
-	if u.sel == stop then misses[#misses + 1] = here .. ": a right click selected it" end
+	if rows.selected() == stop then misses[#misses + 1] = here .. ": a right click selected it" end
 end
 -- one click on a door goes in
-for stop, b in pairs(u.painted) do
+for stop, b in pairs(rows.painted()) do
 	local it = b.entry
 	if it and WC.Row.PointerLit(it) and it.dest and it.dest.place.kind ~= "link" then
 		local depth = nav:Depth()

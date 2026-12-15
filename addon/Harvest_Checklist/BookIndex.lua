@@ -571,7 +571,6 @@ function FX.work(spent, pace, claimsDone)
 	if spent() then return end
 	if FX.searching() and not FX.namesDone and C.Ready() then
 		if not FX.namesJob then
-			C.LoadLog.namesBuilds = (C.LoadLog.namesBuilds or 0) + 1
 			FX.namesAt, FX.namesTotal = 0, 0
 			FX.namesJob = coroutine.wrap(function()
 				local ix = FX.ix

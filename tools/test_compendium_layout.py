@@ -6,13 +6,13 @@ if __name__ == "__main__":
     lua, _ = setup(17, plant=True, claims=True)
     lua.execute(r"""
 local c, p, S = HarvestChecklist, BOOKPAGE, WC.Style
-local u, rows, list, P = c.BookUI, c.BookList, c.BookListModel, c.BookPlaces
+local u, rows, list, P, pv, M = c.BookUI, c.BookList, c.BookListModel, c.BookPlaces, c.BookPreview, c.BookMap
 MOUSE = true
 p:Show()
 for i = 1, 150 do TICK(.6) end
 u.shift:SetSize(968, 612)
-u.preview:SetSize(600, 500)
-u.scroll:SetHeight(500)
+pv.frame():SetSize(600, 500)
+rows.scrollFrame():SetHeight(500)
 -- Push, pop, push again before the previous flight finishes. No measuring
 -- viewport may be driven by a translated layer or a stale navigation entry.
 local before=u.draws
@@ -57,44 +57,45 @@ end
 u.push(P.spell(5416))
 rows.layAll()
 local function hover(key)
-    for i, j in ipairs(u.stops) do if u.items[j].key == key then rows.hover(i) return end end
+    local items = rows.items()
+    for i, j in ipairs(rows.stops()) do if items[j].key == key then rows.hover(i) return end end
     error(key)
 end
 hover("npc:11737")
-assert(showsHabitat(u.previewSubject))
+assert(showsHabitat(pv.subject()))
 hover("npc:999999")
-assert(not u.previewSubject and not u.mini:IsShown() and u.facts[1]:GetText()=="Location unknown")
+assert(not pv.subject() and not M.isShown() and pv.facts()[1]:GetText()=="Location unknown")
 c.Spells.CastersOf = casters
 MOUSE = false
 local worth = c.BookLootModel.killWorth
 c.BookLootModel.killWorth = function() return 1788, {worth=1978}, 0, 762, 0 end
 flayer.kills = 992
 u.push(P.thing("npc:11737"))
-assert(u.items[u.stops[1]].key=="zone:1451")
-assert(showsHabitat(u.previewSubject))
-assert(u.factSummary.layout and u.factSummary.layout.leads==1, "initial habitat must show the creature card")
-assert(u.factSummary.items[1].label:GetText()=="Est. kill worth")
+assert(rows.items()[rows.stops()[1]].key=="zone:1451")
+assert(showsHabitat(pv.subject()))
+assert(pv.factSummary().layout and pv.factSummary().layout.leads==1, "initial habitat must show the creature card")
+assert(pv.factSummary().items[1].label:GetText()=="Est. kill worth")
 c.BookLootModel.killWorth = worth
 MOUSE = true
 for _, a in ipairs(u.more()) do if a[1]=="Map" then a[2]() break end end
-assert(c.BookNav:Top().place.map == 1451 and showsHabitat(u.mapChosen))
+assert(c.BookNav:Top().place.map == 1451 and showsHabitat(M.chosen()))
 u.pop()
 u.openSubjectMap(MAP, { travel=true, map=MAP, placed=habitat, key="route", name="Flight" })
-assert(u.mapChosen.travel and not c.BookGuide.label())
+assert(M.chosen().travel and not c.BookGuide.label())
 u.pop()
 u.pop()
 u.pop()
 c.Map = originalMap
 u.push(P.thing("npc:10162"))
-assert(not u.mini:IsShown() and not u.previewSubject)
+assert(not M.isShown() and not pv.subject())
 u.pop()
 u.push(P.thing("quest:7461"))
-assert(not u.mini:IsShown() and not u.previewSubject)
+assert(not M.isShown() and not pv.subject())
 u.pop()
 local loot = c.Sources.Loot
 c.Sources.Loot = function() return {Haul=function() return {runs={}} end} end
 u.push(P.list("haul"))
-assert(not u.mini:IsShown() and not u.previewSubject and u.items[1].note=="Nothing yet this session.")
+assert(not M.isShown() and not pv.subject() and rows.items()[1].note=="Nothing yet this session.")
 u.pop()
 c.Sources.Loot = loot
 local hasAtlas = WC.HasAtlas
@@ -104,27 +105,27 @@ assert(rows.rowLead({atlas=S.QUEST.log})>S.PANEL_PAD)
 WC.HasAtlas = hasAtlas
 for _, mouse in ipairs({true,false}) do
     MOUSE = mouse
-    u.preview:SetSize(244, 300)
+    pv.frame():SetSize(244, 300)
     u.push(P.chart(101))
-    local height = u.chart:GetHeight()
+    local height = pv.chart():GetHeight()
     for _, index in ipairs({1,2,3}) do
         c.BookNav:Top().read = index
         u.drawShown()
-        assert(u.chart:GetHeight()==height and height>0)
+        assert(pv.chart():GetHeight()==height and height>0)
         local bottom, count = height, 0
-        for _, f in ipairs(u.facts) do
+        for _, f in ipairs(pv.facts()) do
             if f:IsShown() then
                 local y = -f.pts.TOPLEFT[2]
                 assert(y>=bottom, f:GetText())
                 bottom, count = y + f:GetStringHeight(), count + 1
             end
         end
-        assert(bottom<=u.preview:GetHeight() and count==(mouse and 2 or 3), count)
+        assert(bottom<=pv.frame():GetHeight() and count==(mouse and 2 or 3), count)
     end
     u.pop()
 end
 MOUSE = true
-u.preview:SetSize(600,500)
+pv.frame():SetSize(600,500)
 local door = WC.Row.Door{key="door", name="Zones", dest=WC.Row.Place(P.list("zones")), whyLines={"First", "Second"}}
 local chart = WC.Row.Door{key="prices", name="Prices", item=101, dest=WC.Row.Place(P.chart(101)), whyLines={"Prices here"}}
 local item = list.marketRow(101, {cheapest=42})
@@ -144,7 +145,7 @@ local details = {{"Level","12"}}
 c.BookEntityModel.thingFactRows = function() return details end
 c.BookMarket.priceRows = function() return details end
 u.push(P.thing("npc:3"))
-local mapH, chartH = u.mini:GetHeight(), u.chart:GetHeight()
+local mapH, chartH = M.height(), pv.chart():GetHeight()
 local function buttons(pool)
     local labels = {}
     for _, b in ipairs(pool) do
@@ -155,55 +156,55 @@ end
 local head = buttons(u.header.buttons)
 assert(head:find("Map") and not head:find("Guide"))
 local function stable()
-    assert(u.mini:GetHeight()==math.floor(u.baseMapH) and u.chart:GetHeight()==chartH and mapH>0 and chartH>0)
-    assert(u.preview.pts.BOTTOMRIGHT[2]==S.PANEL_PAD+u.dock.height)
+    assert(M.height()==math.floor(pv.baseMapH()) and pv.chart():GetHeight()==chartH and mapH>0 and chartH>0)
+    assert(pv.frame().pts.BOTTOMRIGHT[2]==S.PANEL_PAD+u.dock.height)
     assert(u.dock.frame:IsShown() and u.dock.frame:GetHeight()==u.dock.height)
     assert(buttons(u.header.buttons)==head)
 end
 local function resizeDetails()
-    local before = u.factSummary:Plan(details, 500).totalH
+    local before = pv.factSummary():Plan(details, 500).totalH
     details = #details==1 and {{"Level","12"},{"Type","Beast"},{"Reaction","Friendly"}} or {{"Level","12"}}
-    assert(before~=u.factSummary:Plan(details, 500).totalH)
+    assert(before~=pv.factSummary():Plan(details, 500).totalH)
     u.drawShown()
     stable()
 end
 local function event(i, name)
-    local b = assert(u.painted[i])
+    local b = assert(rows.painted()[i])
     b:GetScript(name)(b,"LeftButton")
     stable()
 end
-assert(u.mini:IsShown() and u.factSummary.box.stone:IsShown())
+assert(M.isShown() and pv.factSummary().box.stone:IsShown())
 resizeDetails()
 event(1,"OnEnter")
-assert(not u.factSummary.box.stone:IsShown() and u.facts[2]:GetText()=="Second")
+assert(not pv.factSummary().box.stone:IsShown() and pv.facts()[2]:GetText()=="Second")
 event(1,"OnLeave")
 event(3,"OnClick")
-assert(u.chart:IsShown() and buttons(u.dock.buttons):find("Open"))
+assert(pv.chart():IsShown() and buttons(u.dock.buttons):find("Open"))
 resizeDetails()
 event(2,"OnEnter")
-assert(u.chart:IsShown() and buttons(u.dock.buttons)=="")
+assert(pv.chart():IsShown() and buttons(u.dock.buttons)=="")
 event(2,"OnLeave")
-assert(u.chart:IsShown() and buttons(u.dock.buttons):find("Open"))
+assert(pv.chart():IsShown() and buttons(u.dock.buttons):find("Open"))
 event(1,"OnEnter")
-assert(u.mini:IsShown() and not u.chart:IsShown())
+assert(M.isShown() and not pv.chart():IsShown())
 event(1,"OnLeave")
-assert(u.items[3].name~="" and not u.items[3].resolve)
-assert(u.items[5]~=u.items[6] and u.slots[5].group==u.slots[4].group and u.slots[6].columns)
-local group, h = u.slots[5].group, u.slots[5].h
+assert(rows.items()[3].name~="" and not rows.items()[3].resolve)
+assert(rows.items()[5]~=rows.items()[6] and rows.slots()[5].group==rows.slots()[4].group and rows.slots()[6].columns)
+local group, h = rows.slots()[5].group, rows.slots()[5].h
 local far = S.COUNT_SAMPLE .. "-" .. S.YARD_SAMPLE
 c.BookFormat.whereWords = function() return far end
 assert(u.wordsMoved(MAP, 0, 0))
 u.retext(MAP, 0, 0)
-assert(u.painted[4].words==far and not u.wordsMoved(MAP, 0, 0))
+assert(rows.painted()[4].words==far and not u.wordsMoved(MAP, 0, 0))
 rows.layRows()
-assert(u.slots[5].group~=group and u.slots[5].group.w[2]==group.w[2] and u.slots[5].h==h)
+assert(rows.slots()[5].group~=group and rows.slots()[5].group.w[2]==group.w[2] and rows.slots()[5].h==h)
 for t,before in pairs(originals) do
     for k,v in pairs(t) do assert(before[k]==v, "wrote "..k) end
     for k,v in pairs(before) do assert(t[k]==v, "removed "..k) end
 end
 u.push(P.thing("recipe:16729"))
 rows.choose(3)
-assert(u.chart:IsShown() and u.factSummary.head.text:GetText()==P.thingName("item:101"):upper())
+assert(pv.chart():IsShown() and pv.factSummary().head.text:GetText()==P.thingName("item:101"):upper())
 u.pop()
 u.push(P.list("nearby"))
 local room = u.header.trail.room
@@ -221,6 +222,6 @@ assert(u.header.trail.x + room < p.host.head:GetWidth() + bar.pts.RIGHT[1] - bar
 u.wait:Cancel()
 MOUSE=false
 c.BookRedraw()
-assert(not u.dock.frame:IsShown() and u.preview.pts.BOTTOMRIGHT[2]==S.PANEL_PAD)
+assert(not u.dock.frame:IsShown() and pv.frame().pts.BOTTOMRIGHT[2]==S.PANEL_PAD)
 """)
     print("Stable map, chart, dock and trail through detail and input changes. Shared specs unchanged.")

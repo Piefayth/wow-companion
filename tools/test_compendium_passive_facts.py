@@ -9,26 +9,26 @@ if __name__ == "__main__":
     lua, _ = setup(17, plant=True, claims=True)
     lua.execute(r"""
 local c,p=HarvestChecklist,BOOKPAGE
-local u,n,S=c.BookUI,c.BookNav,WC.Style
+local u,n,S,R,PV,M=c.BookUI,c.BookNav,WC.Style,c.BookList,c.BookPreview,c.BookMap
 p:Show()
 for i=1,150 do
     TICK(0.6)
 end
 local function inRun(slot)
-    for _,run in ipairs(u.runs or {}) do
+    for _,run in ipairs(R.runs() or {}) do
         if slot.top>=run.top and slot.top+slot.h<=run.top+run.h then return true end
     end
     return false
 end
-u.scroll:SetHeight(500)
+R.scrollFrame():SetHeight(500)
 MOUSE=true;u.push(c.BookPlaces.thing("npc:3"))
 local facts={["cr:level"]=true,["cr:type"]=true,["cr:uclass"]=true,["cr:pvp"]=true}
-local function hit() for _,b in ipairs(u.rowPool) do
+local function hit() for _,b in ipairs(R.pool()) do
     b.EnableMouse=function(self,on) self.accepts=on end
 end end
 hit(); HarvestChecklist.BookList.paint()
 local count,depth=0,n:Depth()
-for _,b in ipairs(u.rowPool) do
+for _,b in ipairs(R.pool()) do
     if b:IsShown() and b.entry and facts[b.entry.key] then
         count=count+1
         assert(b.entry.kind=="fact",b.entry.key)
@@ -37,9 +37,9 @@ for _,b in ipairs(u.rowPool) do
         assert(b:GetHeight()==S.FACT.rowH,"passive fact must use compact Style.FACT.rowH: "..b.entry.key)
         assert(b.base==S.LABEL,"key-value fact label must use Style.LABEL: "..b.entry.key)
         local slot
-        for _,s in ipairs(u.slots) do if u.items[s.item]==b.entry then slot=s break end end
+        for _,s in ipairs(R.slots()) do if R.items()[s.item]==b.entry then slot=s break end end
         assert(slot and not inRun(slot),"passive fact must not sit in a Style.Container run: "..b.entry.key)
-        b:GetScript("OnEnter")(b);assert(not u.hoverAt)
+        b:GetScript("OnEnter")(b);assert(not R.hoverAt())
         b:GetScript("OnClick")(b,"LeftButton");assert(n:Depth()==depth)
     end
 end
@@ -48,12 +48,12 @@ assert(count==4,count)
 assert(S.FactBlock == nil and S.FactGrid == nil and S.FACT_GRID == nil, "Style.FactBlock and Style.FactGrid must be completely removed")
 assert(u.factBlock == nil and u.factsBlock == nil and u.factGrid == nil and u.factsGrid == nil and u.FACTS_ROOM == nil,
     "old fact renderers and obsolete FACTS_ROOM must be removed from BookTab")
-assert(u.factSummary and u.factSummary.box and u.factBox == nil and u.factRows == nil,
+assert(PV.factSummary() and PV.factSummary().box and u.factBox == nil and u.factRows == nil,
     "under-map must render via composed Style.Summary with its quiet Style.Container")
-assert(u.factSummary.layout and not u.factSummary.layout.hasHeading and (not u.factSummary.head or not u.factSummary.head:IsShown()),
+assert(PV.factSummary().layout and not PV.factSummary().layout.hasHeading and (not PV.factSummary().head or not PV.factSummary().head:IsShown()),
     "creature under-map summary must not render an empty SUMMARY meta-heading")
 local shownLabels = {}
-for _, f in ipairs(u.factSummary.items) do
+for _, f in ipairs(PV.factSummary().items) do
     if f.label:IsShown() then shownLabels[f.label:GetText()] = f.value:IsShown() and f.value:GetText() or true end
 end
 assert(shownLabels.Away and not shownLabels.Where, "under-map distance must use Away, not Where")
@@ -150,7 +150,7 @@ assert(stripCoins(STYLE_MONEY(48, true)) == "48c" and stripCoins(STYLE_MONEY(0, 
 -- Verify composed Style.Summary: content-sized horizontal groups, strict label-to-value proximity,
 -- fixed group gaps, exact shared baselines, responsive fallbacks, and maxH trimming
 assert(S.SUMMARY.rightShare == nil and S.SUMMARY.splitGap == nil, "obsolete fixed-share split metrics must be removed")
-local sm = S.Summary(u.preview)
+local sm = S.Summary(PV.frame())
 -- Use the real Away contract at the exact strip boundary and one pixel below it.
 do
     local rows = c.BookEntityModel.thingFactRows({e=hostileVendor, map=pmap, pending=true})
@@ -337,62 +337,63 @@ assert(not sm.box.stone:IsShown() and (not sm.head or not sm.head:IsShown()) and
 
 -- The pane owns picture height even at fractional pixel scale.
 u.shift:SetSize(968, 612)
-u.preview:SetSize(609, 595.714)
-local realSetHeight = u.mini.SetHeight
-u.mini.SetHeight = function(self, h)
+PV.frame():SetSize(609, 595.714)
+local mini = M.frame()
+local realSetHeight = mini.SetHeight
+mini.SetHeight = function(self, h)
     -- One physical pixel at the test's 4K 120% scale.
     return realSetHeight(self, h + 0.48)
 end
 u.lay()
 u.push(c.BookPlaces.thing("npc:3"))
-local mapH, mapW = u.mini:GetHeight(), u.mini:GetWidth()
-assert(mapH == math.floor(u.baseMapH) + 0.48)
-local shown = u.shownOn
+local mapH, mapW = mini:GetHeight(), mini:GetWidth()
+assert(mapH == math.floor(PV.baseMapH()) + 0.48)
+local shown = M.shownOn
 assert(shown and shown.CW + 0.01 >= mapW and shown.CH + 0.01 >= mapH,
     "framed map canvas must cover viewport completely with zero bare-stone letterboxing")
 local layers = c.Game.ArtLayers(shown.map)
 local artRatio = layers and layers[1] and (layers[1].layerWidth / layers[1].layerHeight) or 1.5
 assert(math.abs((shown.CW / shown.CH) - artRatio) < 1e-4, "map canvas must preserve exact art aspect ratio (no distortion)")
--- Verify Reaction was NOT silently trimmed off under fractional previewH + pixel-snapped UI.mini height
+-- Verify Reaction was NOT silently trimmed off under fractional previewH + pixel-snapped mini height
 local pageShown = {}
-for _, f in ipairs(u.factSummary.items) do
+for _, f in ipairs(PV.factSummary().items) do
     if f.label:IsShown() then pageShown[f.label:GetText()] = f.value:IsShown() and f.value:GetText() or true end
 end
-local npc3Rows = c.BookEntityModel.thingFactRows({ e = c.BookStore.book.npcs[3], map = shown.map, placed = u.previewSubject.placed }, u.previewSubject.placed)
+local npc3Rows = c.BookEntityModel.thingFactRows({ e = c.BookStore.book.npcs[3], map = shown.map, placed = PV.subject().placed }, PV.subject().placed)
 for _, r in ipairs(npc3Rows) do
     if r[1] ~= "" then
         assert(pageShown[r[1]] ~= nil, "creature summary fact must not be silently trimmed by room/maxH rounding: " .. r[1])
     end
 end
-u.mini.SetHeight = realSetHeight
+mini.SetHeight = realSetHeight
 -- Whole-zone Home shares the 3:2 ceiling.
 u.pop(); u.pop()
-u.preview:SetSize(352, 596)
+PV.frame():SetSize(352, 596)
 u.lay()
 c.BookRedraw()
 assert(n:Top().place.kind == "home", "expected Home after popping thing pages")
-assert(u.mini:GetHeight() <= math.floor(u.mini:GetWidth() * 2 / 3), "Home whole-zone overview map must stay within natural 3:2 proportion")
+assert(mini:GetHeight() <= math.floor(mini:GetWidth() * 2 / 3), "Home whole-zone overview map must stay within natural 3:2 proportion")
 
 -- Actions section holds Target and mark (in a container), separate from unboxed Creature facts (controller + mouse parity)
 MOUSE=false; u.push(c.BookPlaces.thing("npc:4")); HarvestChecklist.BookList.layAll(); HarvestChecklist.BookList.paint()
 local secOf, head = {}, nil
-for _,it in ipairs(u.items) do
+for _,it in ipairs(R.items()) do
     if it.heading then head=it.heading
     elseif it.key then secOf[it.key]=head end
 end
 assert(secOf.target=="Actions" and secOf["cr:level"]=="Creature","Target and mark must be in Actions, Level in Creature")
-for i,id in ipairs(u.stops) do
-    local it=u.items[id]; assert(not facts[it.key] and (it.action or it.kind=="field" or it.dest),it.key)
+for i,id in ipairs(R.stops()) do
+    local it=R.items()[id]; assert(not facts[it.key] and (it.action or it.kind=="field" or it.dest),it.key)
 end
 local tgtSlot
-for _,s in ipairs(u.slots) do if u.items[s.item].key=="target" then tgtSlot=s break end end
+for _,s in ipairs(R.slots()) do if R.items()[s.item].key=="target" then tgtSlot=s break end end
 assert(tgtSlot and inRun(tgtSlot),"Target and mark command must sit in an actionable Style.Container run")
 -- In combat, Target and mark remains a command inside its container (dimmed), never turning into a passive fact
 local oldCombat=WC.InCombat
 WC.InCombat=function() return true end
 c.BookRedraw(); HarvestChecklist.BookList.layAll(); HarvestChecklist.BookList.paint()
 local combatTgtSlot
-for _,s in ipairs(u.slots) do if u.items[s.item].key=="target" then combatTgtSlot=s break end end
+for _,s in ipairs(R.slots()) do if R.items()[s.item].key=="target" then combatTgtSlot=s break end end
 assert(combatTgtSlot and not combatTgtSlot.stop and inRun(combatTgtSlot),"combat-disabled command stays in its container")
 WC.InCombat=oldCombat
 c.BookRedraw()
@@ -400,14 +401,14 @@ c.BookRedraw()
 assert(not WC.Row.IsStop(WC.Row.Display({dest=WC.Row.Place(n:Top().place)}, {}, 1, n:Top().place.id)))
 -- Controller and mouse parity: the same stops and fact/action separation apply in both modes.
 local padStops={}
-for i,id in ipairs(u.stops) do padStops[i]=u.items[id].key end
+for i,id in ipairs(R.stops()) do padStops[i]=R.items()[id].key end
 MOUSE=true; c.BookRedraw(); HarvestChecklist.BookList.layAll(); HarvestChecklist.BookList.paint()
-assert(#u.stops==#padStops,"stop count must match across controller and mouse")
-for i,id in ipairs(u.stops) do assert(u.items[id].key==padStops[i],"stop order must match across modes") end
+assert(#R.stops()==#padStops,"stop count must match across controller and mouse")
+for i,id in ipairs(R.stops()) do assert(R.items()[id].key==padStops[i],"stop order must match across modes") end
 -- Quest and item thing pages keep passive facts unboxed and use the note icon on How we know.
 u.push(c.BookPlaces.thing("quest:777")); HarvestChecklist.BookList.layAll(); HarvestChecklist.BookList.paint()
-for _,s in ipairs(u.slots) do
-    local it=u.items[s.item]
+for _,s in ipairs(R.slots()) do
+    local it=R.items()[s.item]
     if it.key=="cq:side" then assert(it.kind=="fact" and not inRun(s),"quest passive fact must be unboxed")
     elseif it.key=="cq:next" then assert(inRun(s),"quest chain door must be in a container")
     elseif it.key=="how" then assert(it.icon and it.icon:find("INV_Misc_Note_01",1,true),"quest How we know must use note icon") end
@@ -415,14 +416,14 @@ end
 GameTooltip.SetSpellByID=function(self,id) self.spell=id end
 MOUSE=true;u.push(c.BookPlaces.thing("npc:900"))
 c.BookList.layAll()
-for _,s in ipairs(u.slots) do
-    local it=u.items[s.item]
+for _,s in ipairs(R.slots()) do
+    local it=R.items()[s.item]
     if it.link and it.link.spell then
         assert(it.dest and it.dest.place.key=="spell:"..it.link.spell)
         c.BookList.setScroll(s.top)
-        local b=assert(u.painted[s.stop])
+        local b=assert(R.painted()[s.stop])
         b:GetScript("OnEnter")(b)
-        assert(not u.tipRow and not GameTooltip.spell, "trainer spell covered the preview")
+        assert(not R.tipRow() and not GameTooltip.spell, "trainer spell covered the preview")
         b:GetScript("OnLeave")(b)
         return
     end

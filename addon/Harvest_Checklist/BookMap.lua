@@ -3,21 +3,26 @@
 local C = HarvestChecklist
 local B, T, R, S = C.Book, C.Places, C.Game, WC.Style
 local Store, Fmt, P = C.BookStore, C.BookFormat, C.BookPlaces
-local keyOf, nameOf, zoneName, entryAtlas = Fmt.keyOf, Fmt.nameOf, Fmt.zoneName, Fmt.entryAtlas
-local player, yards, join, ART = Fmt.player, Fmt.yards, Fmt.join, Fmt.ART
+local keyOf, nameOf, entryAtlas = Fmt.keyOf, Fmt.nameOf, Fmt.entryAtlas
+local player, ART = Fmt.player, Fmt.ART
 local spent, pace, prepare, heatOf = Store.spent, Store.pace, Store.prepare, Store.heatOf
 local Map = WC.Kept("HarvestChecklist/BookMap")
 C.BookMap = Map
-local UI, nav = Map.view, Map.nav
-function Map.bind(view, stack)
-	UI, nav = view, stack
-	Map.view, Map.nav = view, stack
+local host = Map.host
+Map.pinShown = Map.pinShown or {}
+Map.fogShown = Map.fogShown or 0
+Map.fogLaid = Map.fogLaid or {}
+local function top() return host and host.top() end
+function Map.bind(callbacks)
+	host = callbacks
+	Map.host = callbacks
 end
 
 local MARGIN = 0.2      -- the preview's map frames its thing and the player with a fifth of margin
 local PIN, DIM_PIN = 16, C.MapArt.LOOK.dimSize
 
 local LOOK = C.MapArt.LOOK -- the maps' one palette: a place's inside and edge, the heat map
+local ARROW = LOOK.arrow
 local G = C.Grid
 
 local E = Map.E or { marks = {} }
@@ -25,35 +30,35 @@ local pins, shadows = Map.pins or {}, Map.shadows or {}
 local function texture(pool, i, layer, sub)
 	local t = pool[i]
 	if not t then
-		t = UI.marks:CreateTexture(nil, layer or "ARTWORK", nil, sub)
+		t = Map.marks:CreateTexture(nil, layer or "ARTWORK", nil, sub)
 		pool[i] = t
 	end
 	t:Show()
 	return t
 end
 local function trimPins(n)
-	for i = #UI.pinShown, n + 1, -1 do
-		if UI.pinShown[i] then pins[i]:Hide(); shadows[i]:Hide() end
-		UI.pinShown[i] = nil
+	for i = #Map.pinShown, n + 1, -1 do
+		if Map.pinShown[i] then pins[i]:Hide(); shadows[i]:Hide() end
+		Map.pinShown[i] = nil
 	end
 end
 
 local function drawArrow()
-	local on = UI.shownOn
+	local on = Map.shownOn
 	local pmap, ppx, ppy = player()
-	if not (on and pmap == on.map and ppx) then return UI.arrow:Hide() end
-	UI.arrow:ClearAllPoints()
-	UI.arrow:SetPoint("CENTER", UI.canvas, "TOPLEFT", ppx / on.m.w * on.CW, -ppy / on.m.h * on.CH)
-	UI.arrow:SetRotation(R.Facing() or 0)
-	UI.arrow:Show()
+	if not (on and pmap == on.map and ppx) then return Map.arrow:Hide() end
+	Map.arrow:ClearAllPoints()
+	Map.arrow:SetPoint("CENTER", Map.canvas, "TOPLEFT", ppx / on.m.w * on.CW, -ppy / on.m.h * on.CH)
+	Map.arrow:SetRotation(R.Facing() or 0)
+	Map.arrow:Show()
 end
 
 local function noMap()
 	Store.asking("map",nil)
-	if E.motion then E.motion:Release(UI.canvas) end
+	if E.motion then E.motion:Release(Map.canvas) end
 	E.binding, E.layersChanged, E.cur = nil, nil, nil
-	UI.mini:Hide()
-	UI.shownOn, E.target, E.scale, E.easing, E.sub = nil, nil, nil, false, nil
+	Map.mini:Hide()
+	Map.shownOn, E.target, E.scale, E.easing, E.sub = nil, nil, nil, false, nil
 	E.marks = {}
 	trimPins(0)
 	E.laid = nil
@@ -61,8 +66,8 @@ local function noMap()
 	E.heatKey, E.drawn, E.weak = nil, nil, nil
 	E.fused, E.fusedDim, E.fusedEdge = nil, nil, nil
 	Map.layShapes()
-	if UI.ring then UI.ring:Hide() end
-	UI.arrow:Hide()
+	if Map.ring then Map.ring:Hide() end
+	Map.arrow:Hide()
 end
 
 -- Move the canvas, not its viewport. Keep the displayed geometry for
@@ -73,19 +78,19 @@ function E.apply(s)
 	local CW, CH = layer.layerWidth * scale, layer.layerHeight * scale
 	if scale ~= E.scale then
 		E.scale = scale
-		UI.canvas:SetSize(CW, CH)
-		UI.art:Layout(scale)
+		Map.canvas:SetSize(CW, CH)
+		Map.art:Layout(scale)
 	end
 	local ox, oy = VW / 2 - s.cx / m.w * CW, VH / 2 - s.cy / m.h * CH
 	ox = CW <= VW and (VW - CW) / 2 or math.max(VW - CW, math.min(0, ox))
 	oy = CH <= VH and (VH - CH) / 2 or math.max(VH - CH, math.min(0, oy))
-	UI.canvas:ClearAllPoints()
-	UI.canvas:SetPoint("TOPLEFT", UI.view, "TOPLEFT", ox, -oy)
-	UI.ox, UI.oy = ox, oy
-	UI.art:Cull(-ox / CW, -oy / CH, (VW - ox) / CW, (VH - oy) / CH)
-	local on = UI.shownOn or {}
+	Map.canvas:ClearAllPoints()
+	Map.canvas:SetPoint("TOPLEFT", Map.view, "TOPLEFT", ox, -oy)
+	Map.ox, Map.oy = ox, oy
+	Map.art:Cull(-ox / CW, -oy / CH, (VW - ox) / CW, (VH - oy) / CH)
+	local on = Map.shownOn or {}
 	on.map, on.m, on.CW, on.CH = s.map, m, CW, CH
-	UI.shownOn = on
+	Map.shownOn = on
 end
 local placeMarks
 -- The three coordinates share one half-pixel arrival boundary. Until
@@ -100,7 +105,7 @@ function E.arrived()
 end
 function E.paint(group)
 	local s = E.cur
-	if not s or not group:CanMove(UI.canvas) then return end
+	if not s or not group:CanMove(Map.canvas) then return end
 	local moving = not (E.x:Settled() and E.y:Settled() and E.zoom:Settled())
 	local arrived = E.easing and not moving
 	E.easing = moving
@@ -109,21 +114,21 @@ function E.paint(group)
 	if E.layersChanged then
 		E.layersChanged = nil
 		Map.layShapes()
-	elseif UI.fogMap then Map.drawFog() end
+	elseif Map.fogMap then Map.drawFog() end
 	placeMarks()
 	drawArrow()
-	if arrived and UI.mini:IsVisible() and not WC.Motion.Reduced and UI.ring and UI.ring:IsShown() and UI.ring.pulse then
-		UI.ring.pulse:Play()
+	if arrived and Map.mini:IsVisible() and not WC.Motion.Reduced and Map.ring and Map.ring:IsShown() and Map.ring.pulse then
+		Map.ring.pulse:Play()
 	end
 end
 local function cameraTo(cx, cy, px, now)
 	if not E.motion then
-		E.motion = WC.Motion.Group(UI.mini, {
+		E.motion = WC.Motion.Group(Map.mini, {
 			arrived = function() return E.arrived() end,
 			onCommit = function(g) E.paint(g) end,
 		})
 	end
-	local binding = E.motion:Bind(UI.canvas, E.cur.map)
+	local binding = E.motion:Bind(Map.canvas, E.cur.map)
 	if E.binding ~= binding then
 		E.binding = binding
 		local pan = {curve="exp", tau=.09, binding=binding}
@@ -155,14 +160,14 @@ function E.bound(cx, cy, px, m, layer, w, h)
 end
 local function frame(map, box)
 	local m = C.Map(map)
-	local VW, VH = UI.mini:GetWidth(), UI.mini:GetHeight()
+	local VW, VH = Map.mini:GetWidth(), Map.mini:GetHeight()
 	if not m or VW < 10 or VH < 10 then return nil end
 	local sameMap = E.cur and E.cur.map == map
-	local layer = sameMap and UI.art.layer or UI.art:Draw(map)
+	local layer = sameMap and Map.art.layer or Map.art:Draw(map)
 	if not layer then return nil end
 	if not sameMap then
 		E.scale = nil
-		UI.art:Shade()
+		Map.art:Shade()
 	end
 	local least = VW * m.w / layer.layerWidth
 	local whole = E.fit(m, layer, VW, VH)
@@ -174,7 +179,7 @@ local function frame(map, box)
 	else
 		cx, cy, span = m.w / 2, m.h / 2, m.w
 	end
-	local ent = nav:Top()
+	local ent = top()
 	local taller = VH > VW * layer.layerHeight / layer.layerWidth
 	local floorScale = (ent.place.kind ~= "map" and box ~= nil and taller) and E.cover(m, layer, VW, VH) or whole
 	local px = math.max(floorScale, VW / span)
@@ -197,12 +202,12 @@ end
 -- icons, sizes, colours: E.laid) and each frame of the camera's ease only moves them (the Map's
 -- hundred pins were laid anew every frame of an ease, 2026-12-04); one out of view is hidden.
 placeMarks = function()
-	local f = UI.shownOn
+	local f = Map.shownOn
 	if not f then return end
 	if E.laid == E.marks and E.paintW == f.CW and E.paintH == f.CH and E.paintMap == f.map
-		and E.paintX == UI.ox and E.paintY == UI.oy and E.paintVW == E.cur.VW and E.paintVH == E.cur.VH then return end
+		and E.paintX == Map.ox and E.paintY == Map.oy and E.paintVW == E.cur.VW and E.paintVH == E.cur.VH then return end
 	E.paintW, E.paintH, E.paintMap = f.CW, f.CH, f.map
-	E.paintX, E.paintY, E.paintVW, E.paintVH = UI.ox, UI.oy, E.cur.VW, E.cur.VH
+	E.paintX, E.paintY, E.paintVW, E.paintVH = Map.ox, Map.oy, E.cur.VW, E.cur.VH
 	local m = f.m
 	Map.scaleShapes(f.CW / m.w)
 	local marks = E.marks
@@ -216,7 +221,7 @@ placeMarks = function()
 			local look = ("%s|%s|%s|%s"):format(tostring(k.atlas), tostring(k.file), tostring(k.lit), tostring(k.other))
 			local sh = texture(shadows, i, "ARTWORK", 1)
 			local t = texture(pins, i, "ARTWORK", 2)
-			UI.pinShown[i] = true
+			Map.pinShown[i] = true
 			sh:ClearAllPoints()
 			sh:SetPoint("CENTER", t, "CENTER", 1, -1)
 			if t.look ~= look then
@@ -242,15 +247,15 @@ placeMarks = function()
 	end
 	local ringed
 	-- only what lies in view (a pin's width round it) is shown: the Map holds every thing of its set
-	local x0, y0 = -(UI.ox or 0) - PIN, -(UI.oy or 0) - PIN
-	local x1, y1 = x0 + UI.mini:GetWidth() + 2 * PIN, y0 + UI.mini:GetHeight() + 2 * PIN
-	local shown = UI.pinShown
+	local x0, y0 = -(Map.ox or 0) - PIN, -(Map.oy or 0) - PIN
+	local x1, y1 = x0 + Map.mini:GetWidth() + 2 * PIN, y0 + Map.mini:GetHeight() + 2 * PIN
+	local shown = Map.pinShown
 	for i, k in ipairs(marks) do
 		local x, y = k.x / m.w * f.CW, k.y / m.h * f.CH
 		local inView = not (x < x0 or x > x1 or y < y0 or y > y1)
 		if inView then
 			-- a pin holds its CENTER point alone: set again, it moves (no ClearAllPoints)
-			pins[i]:SetPoint("CENTER", UI.canvas, "TOPLEFT", x, -y)
+			pins[i]:SetPoint("CENTER", Map.canvas, "TOPLEFT", x, -y)
 			if k.lit and not ringed then ringed = { x = x, y = y, size = k.size } end
 		end
 		if shown[i] ~= inView then
@@ -263,17 +268,17 @@ placeMarks = function()
 		-- Blizzard's gold ring (MiniMap-TrackingBorder: its circle sits off its file's centre, as
 		-- Blizzard's HelpPlate places it)
 		local s = ringed.size * 2.1
-		UI.ring:SetSize(s, s)
-		UI.ring:ClearAllPoints()
-		UI.ring:SetPoint("CENTER", UI.canvas, "TOPLEFT", ringed.x + s * 12 / 64, -ringed.y - s * 13 / 64)
-		UI.ring:Show()
+		Map.ring:SetSize(s, s)
+		Map.ring:ClearAllPoints()
+		Map.ring:SetPoint("CENTER", Map.canvas, "TOPLEFT", ringed.x + s * 12 / 64, -ringed.y - s * 13 / 64)
+		Map.ring:Show()
 	else
-		UI.ring:Hide()
+		Map.ring:Hide()
 	end
 end
 
 -- The chosen thing's true shapes (E.shapes: { shape, fill, edge }), the open edge of where it moves
--- (the Map only) and, while it is on, its heat map, on UI.shapes: a frame over the art and the fog
+-- (the Map only) and, while it is on, its heat map, on Map.shapes: a frame over the art and the fog
 -- and under the pins, scaled to the canvas's pixels a yard (Map.scaleShapes, the camera's one call a
 -- frame of its ease). Each is a layer: laid once, in yards, into a frame of its own when it is first
 -- shown, a slice a frame in the page's slice (Map.layWork), and after that only shown or hidden (a
@@ -487,7 +492,7 @@ function Map.layWork()
 end
 local raster = {key="map layers",combat=true}
 function raster.step(stop,n)
-	if not (UI.page:IsVisible() and UI.mini:IsShown()) then return true end
+	if not (host and host.isPageVisible() and Map.mini and Map.mini:IsShown()) then return true end
 	Store.setSliceEnd(stop)
 	Map.layWork()
 	n.frame = WC.WorkStats.frames
@@ -503,11 +508,11 @@ local function sameLook(a, b)
 	return true
 end
 function Map.layShapes(live)
-	local f = UI.shownOn
+	local f = Map.shownOn
 	-- the heat map: its occupancy, held to the ground drawn (occView), and where it moves the edge
 	-- open on ground never looked at (Store.openEdge), the heat map on or off
 	local occ = E.heatKey and f and heatOf(E.heatKey)
-	local heat = UI.heat and E.heatKey and f and Map.heatView(E.heatKey, occ, E.drawn, E.sub and E.sub.placed) or nil
+	local heat = Map.heat and E.heatKey and f and Map.heatView(E.heatKey, occ, E.drawn, E.sub and E.sub.placed) or nil
 	local open = occ and E.weak and Map.openFor(E.heatKey, occ, E.weak) or nil
 	laid.shapes, laid.heat, laid.drawn = {}, heat, E.drawn
 	local want = {}
@@ -525,7 +530,8 @@ function Map.layShapes(live)
 			if sp.edge then want[#want + 1] = { kind = "edge", key = sp.shape, look = sp.edge, slot = i } end
 		end
 		-- the open edge only on the Map: at the preview's scale its dashes read as noise (the critic, 2026-12-05)
-		if open and nav:Top().place.kind == "map" then want[#want + 1] = { kind = "open", key = open, look = LOOK.roamEdge, slot = 0 } end
+		local ent = top()
+		if open and ent and ent.place.kind == "map" then want[#want + 1] = { kind = "open", key = open, look = LOOK.roamEdge, slot = 0 } end
 		if heat then want[#want + 1] = { kind = "heat", key = heat, slot = 0 } end
 	end
 	-- each wanted layer: the one laid of it, else a layer neither wanted nor standing in for one (the
@@ -551,7 +557,7 @@ function Map.layShapes(live)
 				if not taken[o] and (not l or o.used < l.used) then l = o end
 			end
 			if not l then
-				l = { frame = WC.ChildFrame("Frame", UI.shapes, true), tex = {}, lines = {}, used = 0 }
+				l = { frame = WC.ChildFrame("Frame", Map.shapes, true), tex = {}, lines = {}, used = 0 }
 				l.frame:Hide()
 				l.frame:SetPoint("TOPLEFT")
 				l.frame:SetSize(1, 1)
@@ -559,7 +565,7 @@ function Map.layShapes(live)
 			end
 			taken[l] = true
 			l.kind, l.key, l.look, l.slot, l.done, l.k = w.kind, w.key, w.look, w.slot, false, k
-			l.frame:SetFrameLevel(UI.shapes:GetFrameLevel() + laid.RANK[w.kind])
+			l.frame:SetFrameLevel(Map.shapes:GetFrameLevel() + laid.RANK[w.kind])
 			l.co = coroutine.create(function() return laid.lay(l) end)
 			w.layer = l
 		end
@@ -576,9 +582,9 @@ function Map.layShapes(live)
 		if l.co and not l.done and not taken[l] then l.co, l.key, l.slot = nil, nil, nil end
 	end
 	laid.show()
-	if UI.marks and UI.shapes then
-		local needLevel = UI.shapes:GetFrameLevel() + laid.RANK.open + 1
-		if UI.marks:GetFrameLevel() < needLevel then UI.marks:SetFrameLevel(needLevel) end
+	if Map.marks and Map.shapes then
+		local needLevel = Map.shapes:GetFrameLevel() + laid.RANK.open + 1
+		if Map.marks:GetFrameLevel() < needLevel then Map.marks:SetFrameLevel(needLevel) end
 	end
 	if k then Map.scaleShapes(k) end
 	raster.live = live
@@ -587,7 +593,7 @@ end
 -- the canvas at k pixels a yard: the layers scaled to it; their lines set again once the camera
 -- has settled past laid.SPAN from the scale they were set at
 function Map.scaleShapes(k)
-	UI.shapes:SetScale(k)
+	Map.shapes:SetScale(k)
 	if E.easing then return end
 	for _, l in ipairs(laid.pool) do
 		if l.on and l.nl and l.nl > 0 and (k / l.k > laid.SPAN or l.k / k > laid.SPAN) then laid.thicken(l, k) end
@@ -595,8 +601,8 @@ function Map.scaleShapes(k)
 end
 -- the heat map on or off (More or the map's Heat button)
 function Map.toggleHeat()
-	UI.heat = not UI.heat
-	UI.drawShown()
+	Map.heat = not Map.heat
+	if host then host.onRedraw() end
 end
 -- Initial map work (shape, walks, heat) not yet drawn reports into Compendium's
 -- single header progress bar via Store.loading.R ("map"). Live re-solves of an
@@ -605,10 +611,11 @@ local MAP_WORDS = { shape = "Working out where it is", walks = "Working out wher
 local MAP_ORDER = { "shape", "walks", "heat" }
 local PART = { extent = "shape", fill = "shape", fused = "shape", outline = "shape", edge = "shape", tiers = "walks" }
 function Map.waitState()
-	local onMap = nav and nav:Top() and nav:Top().place.kind == "map"
+	local ent = top()
+	local onMap = ent and ent.place.kind == "map"
 	if E.reference then return nil end
 	local placed = E.sub and E.sub.e and E.sub.placed
-	if not (UI and UI.mini and UI.mini:IsShown() and (placed or E.fused)) then return nil end
+	if not (Map.mini and Map.mini:IsShown() and (placed or E.fused)) then return nil end
 	local drawn = {}
 	for _, l in ipairs(laid.pool) do
 		if l.on then drawn[l.kind] = true end
@@ -616,13 +623,13 @@ function Map.waitState()
 	local missing = {
 		shape = not (drawn.fill or drawn.fused),
 		walks = placed and Store.walksUnknown(placed) or false,
-		heat = UI.heat and not drawn.heat or false,
+		heat = Map.heat and not drawn.heat or false,
 	}
 	local function part(kind)
 		local p
-		if kind == "occupancy" then p = UI.heat and "heat" or onMap and "walks" or nil
+		if kind == "occupancy" then p = Map.heat and "heat" or onMap and "walks" or nil
 		elseif kind == "open" then p = onMap and "walks" or nil
-		elseif kind == "view" or kind == "heat" then p = UI.heat and "heat" or nil
+		elseif kind == "view" or kind == "heat" then p = Map.heat and "heat" or nil
 		else p = PART[kind] end
 		return p and missing[p] and p or nil
 	end
@@ -780,7 +787,8 @@ end
 -- nothing laid again but the framing, nothing done while the player stands still
 function E.follow()
 	local sub = E.sub
-	if not (sub and not sub.whole and UI.mini:IsShown()) or nav:Top().camera then return end
+	local ent = top()
+	if not (sub and not sub.whole and Map.mini:IsShown()) or (ent and ent.camera) then return end
 	local pmap, px, py = player()
 	if pmap ~= sub.map or not px or (px == E.atX and py == E.atY) then return end
 	E.atX, E.atY = px, py
@@ -870,12 +878,13 @@ function Map.placeLayers(sub, layers, asker, heat)
 end
 
 local function drawMap(sub)
+	local ent = top()
 	if not (sub and sub.map and C.Map(sub.map)) then
-		if UI.waiting and E.page == nav:Top() then return end
+		if host and host.isWaiting() and E.page == ent then return end
 		return noMap()
 	end
-	E.page = nav:Top()
-	UI.mini:Show()
+	E.page = ent
+	Map.mini:Show()
 	local box = not sub.whole and boxOf(sub) or nil
 	if not frame(sub.map, box) then return noMap() end
 	E.sub = sub
@@ -887,15 +896,12 @@ local function drawMap(sub)
 			for _, p in ipairs(it.placed.spots) do pin(E, p, it.e, entryAtlas(it.e), nil, it.placed.claimed) end
 		end
 	end
-	Map.placeLayers(sub, E, "map", UI.heat)
+	Map.placeLayers(sub, E, "map", Map.heat)
 	for i = #E.marks, E.pinCount + 1, -1 do E.marks[i], E.laid = nil, nil end
 	if E.laid ~= E.marks then E.pinRevision = (E.pinRevision or 0) + 1 end
 	E.layersChanged = true
 	E.motion:Flush()
 end
-
--- the preview's lines: what the subject is, where it stands, what is still unknown ("?"); never its
--- name (the row under the cursor, or the band, says it: under the map it was said again)
 
 -- The Map (the design, 9.5): the set of the place it was opened from, drawn on the ground across
 -- the page, a two-line band at its foot about the thing chosen; the same cursor (by identity, the
@@ -917,7 +923,7 @@ local function centreOf(it, map)
 end
 function Map.mapStops(ent)
 	local out = {}
-	for _, it in ipairs(UI.items) do
+	for _, it in ipairs(host and host.getItems() or {}) do
 		if (it.e or it.travel) and centreOf(it, ent.place.map) then out[#out + 1] = it end
 	end
 	return out
@@ -925,24 +931,24 @@ end
 -- the fog over the map's unwalked cells, at the framing shown (drawn again when its scale changed)
 -- The fog is laid at one scale over the cells in view and a third of a view round them, and while its
 -- map's ground walked is as laid (C.ClearStamp), the camera within Map.FOG_SPAN of that scale and the
--- view inside what was laid, it is only scaled (UI.fog:SetScale), never laid again (each frame of a
+-- view inside what was laid, it is only scaled (Map.fog:SetScale), never laid again (each frame of a
 -- zoom, and each step on the Map, laid it anew, 2026-12-04). Laying it is spread: the view's rows
 -- from its middle out, then the margin round them, a few milliseconds a frame (Map.fogMore; the whole
 -- at once made the Map's push 8 to 10 ms on the real journal, 5 of them the fog).
 Map.FOG_SPAN = 1.4
--- one row's pieces from column c0 to c1, after the n laid (UI.fogCtx: the map and the scale laid at)
+-- one row's pieces from column c0 to c1, after the n laid (Map.fogCtx: the map and the scale laid at)
 function Map.fogRow(row, c0, c1)
-	local x = UI.fogCtx
+	local x = Map.fogCtx
 	G.Fog(x.m, x.clear, row, c0, c1, function(half, a, b, kind, right)
 		local n = x.n + 1
 		x.n = n
 		local t = fogs[n]
 		if not t then
-			t = UI.fog:CreateTexture(nil, "ARTWORK")
+			t = Map.fog:CreateTexture(nil, "ARTWORK")
 			fogs[n] = t
 		end
 		t:Show()
-		if n > UI.fogShown then UI.fogShown = n end
+		if n > Map.fogShown then Map.fogShown = n end
 		-- its art, corners and colour set only when they differ from what it holds (the fog is
 		-- laid again as the camera moves on: most pieces keep their look)
 		local look = kind .. (half == 1 and "1" or "0") .. (right and "r" or "l")
@@ -962,15 +968,15 @@ function Map.fogRow(row, c0, c1)
 			end
 			t:SetVertexColor(unpack(C.MapArt.LOOK.fog))
 		end
-		local top = row * x.ch + half * x.ch / 2
+		local topY = row * x.ch + half * x.ch / 2
 		t:ClearAllPoints()
-		t:SetPoint("TOPLEFT", UI.fog, "TOPLEFT", a * x.cw / 2, -top)
-		t:SetPoint("BOTTOMRIGHT", UI.fog, "TOPLEFT", math.min((b + 1) * x.cw / 2, x.CW), -math.min(top + x.ch / 2, x.CH))
+		t:SetPoint("TOPLEFT", Map.fog, "TOPLEFT", a * x.cw / 2, -topY)
+		t:SetPoint("BOTTOMRIGHT", Map.fog, "TOPLEFT", math.min((b + 1) * x.cw / 2, x.CW), -math.min(topY + x.ch / 2, x.CH))
 	end)
 end
 -- Paint the visible rows first, under the same deadline as the rest of the page.
 function Map.fogMore()
-	local x = UI.fogCtx
+	local x = Map.fogCtx
 	if not (x and x.left) then return end
 	while x.at <= #x.left and not spent() do
 		local seg = x.left[x.at]
@@ -979,29 +985,29 @@ function Map.fogMore()
 	end
 	if x.at > #x.left then
 		x.left = nil
-		for i = x.n + 1, UI.fogShown do fogs[i]:Hide() end
-		UI.fogShown = x.n
+		for i = x.n + 1, Map.fogShown do fogs[i]:Hide() end
+		Map.fogShown = x.n
 	end
 end
 function Map.drawFog()
-	local f, map = UI.shownOn, UI.fogMap
+	local f, map = Map.shownOn, Map.fogMap
 	local m = map and C.Map(map)
 	if f and m and f.map == map then
 		local s = G.CELL
 		local cw, ch = s / m.w * f.CW, s / m.h * f.CH
 		-- the cells in view (the canvas's part the view shows)
-		local vx, vy, vw, vh = -(UI.ox or 0), -(UI.oy or 0), UI.mini:GetWidth(), UI.mini:GetHeight()
+		local vx, vy, vw, vh = -(Map.ox or 0), -(Map.oy or 0), Map.mini:GetWidth(), Map.mini:GetHeight()
 		local c0, c1 = math.max(0, math.floor(vx / cw)), math.min(m.cols - 1, math.floor((vx + vw) / cw))
 		local r0, r1 = math.max(0, math.floor(vy / ch)), math.min(m.rows - 1, math.floor((vy + vh) / ch))
-		local L = UI.fogLaid
+		local L = Map.fogLaid
 		local kb = f.CW / m.w
 		local stamp = C.ClearStamp(map)
 		if L.map == map and L.stamp == stamp and L.kb and (E.easing or kb / L.kb < Map.FOG_SPAN and L.kb / kb < Map.FOG_SPAN)
 			and c0 >= L.c0 and c1 <= L.c1 and r0 >= L.r0 and r1 <= L.r1 then
-			UI.fog:SetScale(kb / L.kb)
+			Map.fog:SetScale(kb / L.kb)
 			return
 		end
-		UI.fog:SetScale(1)
+		Map.fog:SetScale(1)
 		local mc, mr = math.ceil(vw / cw / 3), math.ceil(vh / ch / 3)
 		local C0, C1 = math.max(0, c0 - mc), math.min(m.cols - 1, c1 + mc)
 		local R0, R1 = math.max(0, r0 - mr), math.min(m.rows - 1, r1 + mr)
@@ -1010,7 +1016,7 @@ function Map.drawFog()
 		-- margin a frame away made each frame of an ease cost the push again)
 		L.map, L.stamp, L.kb, L.c0, L.c1, L.r0, L.r1 = map, stamp, kb, C0, C1, R0, R1
 		local x = { m = m, clear = C.Clear(map), cw = cw, ch = ch, CW = f.CW, CH = f.CH, n = 0, left = {}, at = 1 }
-		UI.fogCtx = x
+		Map.fogCtx = x
 		local mid = math.floor((r0 + r1) / 2)
 		for k = 0, 2 * (r1 - r0) do
 			local row = k % 2 == 0 and mid + k / 2 or mid - (k + 1) / 2
@@ -1024,13 +1030,13 @@ function Map.drawFog()
 			end
 		end
 	else
-		UI.fogCtx, UI.fogLaid.map = nil, nil
-		for i = 1, UI.fogShown do fogs[i]:Hide() end
-		UI.fogShown = 0
+		Map.fogCtx, Map.fogLaid.map = nil, nil
+		for i = 1, Map.fogShown do fogs[i]:Hide() end
+		Map.fogShown = 0
 	end
 end
 -- the Map drawn: the chosen thing (or ground) framed with the player, every thing of the set a pin,
--- the chosen lit, the fog, the band
+-- the chosen lit, the fog, the footer chrome via host.onMapPlace
 function Map.drawMapPlace(ent)
 	local map = ent.place.map
 	C.Walk(map)
@@ -1044,7 +1050,7 @@ function Map.drawMapPlace(ent)
 		if not found then stops[#stops + 1] = subject; found = subject end
 		if not ent.cursor then ent.cursor = found.key end
 	end
-	UI.mapSet = stops
+	Map.mapSet = stops
 	local chosen, ground
 	if ent.cursor and ent.cursor:find("^ground:") then
 		local cell = tonumber(ent.cursor:match("^ground:(%d+)$"))
@@ -1057,65 +1063,33 @@ function Map.drawMapPlace(ent)
 		ent.cursor = chosen and chosen.key or nil
 		if ent.place.from and chosen then ent.place.from.cursor = chosen.key end
 	end
-	UI.mapChosen, UI.mapGround = chosen, ground
-	UI.fogMap = C.Map(map) and map or nil
+	Map.mapChosen, Map.mapGround = chosen, ground
+	Map.fogMap = C.Map(map) and map or nil
 	local sub = chosen and { e = chosen.e, map = map, placed = chosen.placed, atlas = chosen.atlas, set = stops }
 		or { map = map, set = stops, placed = ground and { spots = {}, areas = { { x = ground.x, y = ground.y,
 			shape = G.BoxShape(ground.x - G.CELL / 2, ground.y - G.CELL / 2, ground.x + G.CELL / 2, ground.y + G.CELL / 2) } } } or nil }
 	if not chosen and not ground and subject then sub.placed = subject.placed end
 	drawMap(sub)
 	Map.drawFog()
-	UI.mapTools:SetShown(WC.Mouse())
-	if WC.Mouse() and UI.mini:IsMouseOver() and not UI.mini:GetScript("OnUpdate") then
-		UI.mini:GetScript("OnEnter")(UI.mini)
+	if WC.Mouse() and Map.mini:IsMouseOver() and not Map.mini:GetScript("OnUpdate") then
+		Map.mini:GetScript("OnEnter")(Map.mini)
 	end
-	UI.updateMapGuide()
-	UI.mapHeat:SetShown(E.heatKey ~= nil)
-	UI.mapHeat:SetLabel(UI.heat and "Hide heat" or "Show heat", "Show heat")
-	local lines
-	if E.reference then
-		lines = { zoneName(map), C.Claims.LEGEND }
-	elseif ground then
-		local _, px, py = player()
-		local d = px and math.sqrt((px - ground.x) ^ 2 + (py - ground.y) ^ 2)
-		lines = { "|cffffd100Ground never walked|r", d and ("%s from you; walk it with Harvest mode on (every nameplate, off the screen too)"):format(yards(d)) or "Walk it with Harvest mode on (every nameplate, off the screen too)" }
-	elseif chosen and chosen.travel then
-		lines = { chosen.name, table.concat(chosen.cols or {}, "  ") }
-	elseif chosen then
-		local all = UI.factLines(chosen, sub)
-		lines = { join("  ", all[1], all[2]), join("  ", all[3], all[#all] ~= all[3] and all[#all] or nil) }
-	else
-		lines = { ent.place.fromPointer and (zoneName(map) or "Map") or ((not UI.waiting and Store.mapsReady()) and "None here" or Fmt.PENDING) }
-	end
-	for i = 1, 8 do
-		local f = UI.facts[i]
-		if lines[i] then
-			-- the thing's name, in gold, is the preview's heading: Body; its lines Small
-			f:SetFontObject(lines[i]:find("^|cffffd100") and S.FONT.row or S.FONT.caption)
-			f:SetText(lines[i])
-			f:ClearAllPoints()
-			f:SetPoint("TOPLEFT", UI.mini, "BOTTOMLEFT", 4, -4 - (i - 1) * 16)
-			f:SetWidth(UI.mini:GetWidth() - 8)
-			f:Show()
-		else
-			f:Hide()
-		end
-	end
+	if host and host.onMapPlace then host.onMapPlace(ent, sub, chosen, ground, E.reference) end
 end
 -- the d-pad on the Map: the nearest thing of the set in that direction (within 60 degrees of it)
 function Map.mapMove(dx, dy)
-	local ent = nav:Top()
+	local ent = top()
 	local map = ent.place.map
-	local from = UI.mapChosen and centreOf(UI.mapChosen, map) or UI.mapGround
+	local from = Map.mapChosen and centreOf(Map.mapChosen, map) or Map.mapGround
 	if not from then
 		local _, px, py = player()
 		from = px and { x = px, y = py }
 	end
 	if not from then return end
 	local best, bd
-	for _, it in ipairs(UI.mapSet or {}) do
+	for _, it in ipairs(Map.mapSet or {}) do
 		local c = centreOf(it, map)
-		if c and it ~= UI.mapChosen then
+		if c and it ~= Map.mapChosen then
 			local vx, vy = c.x - from.x, c.y - from.y
 			local d = math.sqrt(vx * vx + vy * vy)
 			if d > 0 and (vx * dx + vy * dy) / d >= 0.5 and (not bd or d < bd) then best, bd = it, d end
@@ -1130,12 +1104,12 @@ function Map.mapMove(dx, dy)
 end
 -- Unwalked, in the Map's More: the nearest unwalked ground from the player (else the chosen thing)
 function Map.mapUnwalked()
-	local ent = nav:Top()
+	local ent = top()
 	local map = ent.place.map
 	local m = C.Map(map)
 	if not (m and C.Ready()) then return end
 	local _, px, py = player()
-	local from = px and { x = px, y = py } or (UI.mapChosen and centreOf(UI.mapChosen, map))
+	local from = px and { x = px, y = py } or (Map.mapChosen and centreOf(Map.mapChosen, map))
 	if not from then return end
 	local e = G.Nearest(m, C.Clear(map), from.x, from.y, 1)[1]
 	if not e then return end
@@ -1146,7 +1120,7 @@ end
 -- Mouse coordinates and hit rectangles use the same clipped viewport and art scale as placeMarks.
 local MP = Map.MP or {}
 function MP.point()
-	local v = UI.view
+	local v = Map.view
 	local l, t = v:GetLeft(), v:GetTop()
 	if not (l and t) then return end
 	local x, y = GetCursorPosition()
@@ -1154,11 +1128,11 @@ function MP.point()
 	return x / scale - l, t - y / scale
 end
 function MP.hits(x, y)
-	local f, hits, at = UI.shownOn, {}, {}
-	if not (f and x and x >= 0 and y >= 0 and x <= UI.mini:GetWidth() and y <= UI.mini:GetHeight()) then return hits end
+	local f, hits, at = Map.shownOn, {}, {}
+	if not (f and x and x >= 0 and y >= 0 and x <= Map.mini:GetWidth() and y <= Map.mini:GetHeight()) then return hits end
 	for i, k in ipairs(E.marks) do
-		if k.e and k.size and UI.pinShown[i] and math.abs(x - UI.ox - k.x * f.CW / f.m.w) <= k.size / 2
-			and math.abs(y - UI.oy - k.y * f.CH / f.m.h) <= k.size / 2 then
+		if k.e and k.size and Map.pinShown[i] and math.abs(x - Map.ox - k.x * f.CW / f.m.w) <= k.size / 2
+			and math.abs(y - Map.oy - k.y * f.CH / f.m.h) <= k.size / 2 then
 			local id = keyOf(k.e)
 			if not at[id] then
 				at[id] = { id = id, name = nameOf(k.e), pins = {} }
@@ -1180,26 +1154,26 @@ function MP.clear()
 		for _, i in ipairs(h.pins) do pins[i]:SetBlendMode("BLEND"); pins[i]:SetVertexColor(1, 1, 1) end
 	end
 	MP.over, MP.x, MP.view = nil, nil, nil
-	if GameTooltip:IsOwned(UI.mini) then GameTooltip:Hide() end
+	if GameTooltip:IsOwned(Map.mini) then GameTooltip:Hide() end
 end
 function MP.hover(x, y)
-	local f = UI.shownOn
+	local f = Map.shownOn
 	if not f then return MP.clear() end
-	if MP.x == x and MP.y == y and MP.ox == UI.ox and MP.oy == UI.oy and MP.cw == f.CW and MP.marks == E.pinRevision and MP.view == E.fused then return end
+	if MP.x == x and MP.y == y and MP.ox == Map.ox and MP.oy == Map.oy and MP.cw == f.CW and MP.marks == E.pinRevision and MP.view == E.fused then return end
 	MP.clear()
-	MP.x, MP.y, MP.ox, MP.oy, MP.cw, MP.marks = x, y, UI.ox, UI.oy, f.CW, E.pinRevision
+	MP.x, MP.y, MP.ox, MP.oy, MP.cw, MP.marks = x, y, Map.ox, Map.oy, f.CW, E.pinRevision
 	local hits = MP.hits(x, y)
 	MP.over, MP.view = hits, E.fused
 	if MP.down and not MP.same(MP.down, hits) then MP.down = nil end
 	local coverage, detail
-	if E.fused and x >= 0 and y >= 0 and x <= UI.mini:GetWidth() and y <= UI.mini:GetHeight() then
+	if E.fused and x >= 0 and y >= 0 and x <= Map.mini:GetWidth() and y <= Map.mini:GetHeight() then
 		local a,b = MP.world(x,y)
 		if a >= 0 and a < f.m.w and b >= 0 and b < f.m.h then
 			coverage, detail = C.Fused.Coverage(E.fused,a,b)
 		end
 	end
 	if #hits == 0 and not coverage then return end
-	GameTooltip:SetOwner(UI.mini, "ANCHOR_CURSOR")
+	GameTooltip:SetOwner(Map.mini, "ANCHOR_CURSOR")
 	for _, h in ipairs(hits) do
 		for _, i in ipairs(h.pins) do
 			pins[i]:SetBlendMode(MP.down and "BLEND" or "ADD")
@@ -1213,8 +1187,8 @@ function MP.hover(x, y)
 	GameTooltip:Show()
 end
 function MP.select(ent, id)
-	if nav:Top() ~= ent then return end
-	for _, it in ipairs(UI.mapSet or {}) do
+	if top() ~= ent then return end
+	for _, it in ipairs(Map.mapSet or {}) do
 		if it.e and keyOf(it.e) == id then
 			ent.cursor = it.key
 			if ent.place.from then ent.place.from.cursor = it.key end
@@ -1234,9 +1208,9 @@ function MP.click(ent, hits)
 				local label = counts[h.name] > 1 and ("%s (%s)"):format(h.name, h.id) or h.name
 				list[#list + 1] = { label, function() MP.select(ent, h.id) end }
 			end
-			return WC.ShowMenu(list, UI.mini)
+			return WC.ShowMenu(list, Map.mini)
 		end
-		MenuUtil.CreateContextMenu(UI.mini, function(_, root)
+		MenuUtil.CreateContextMenu(Map.mini, function(_, root)
 			for _, h in ipairs(hits) do
 				local label = h.name
 				if counts[label] > 1 then label = ("%s (%s)"):format(label, h.id) end
@@ -1248,8 +1222,8 @@ end
 -- Keep the world point (wx, wy) under the viewport point (x, y); only map edges constrain it.
 -- Move the existing canvas and marks, not the page model or its expensive place/heat data.
 function MP.camera(x, y, wx, wy, px)
-	local s, ent = E.cur, nav:Top()
-	if not (s and ent.place.kind == "map") then return end
+	local s, ent = E.cur, top()
+	if not (s and ent and ent.place.kind == "map") then return end
 	local rw, rh = s.VW / px, s.VH / (px * s.m.w * s.layer.layerHeight / s.layer.layerWidth / s.m.h)
 	s.cx, s.cy = E.bound(wx + (0.5 - x / s.VW) * rw, wy + (0.5 - y / s.VH) * rh, px, s.m, s.layer, s.VW, s.VH)
 	s.px = px
@@ -1259,14 +1233,15 @@ function MP.camera(x, y, wx, wy, px)
 	E.motion:Flush()
 end
 function MP.world(x, y)
-	local f = UI.shownOn
-	return (x - UI.ox) / f.CW * f.m.w, (y - UI.oy) / f.CH * f.m.h
+	local f = Map.shownOn
+	return (x - Map.ox) / f.CW * f.m.w, (y - Map.oy) / f.CH * f.m.h
 end
 function MP.update()
 	local x, y = MP.point()
-	if not x or nav:Top().place.kind ~= "map" then return end
+	local ent = top()
+	if not x or not ent or ent.place.kind ~= "map" then return end
 	if MP.drag then
-		if MP.drag.ent == nav:Top() and E.cur and (x ~= MP.drag.x or y ~= MP.drag.y) then
+		if MP.drag.ent == ent and E.cur and (x ~= MP.drag.x or y ~= MP.drag.y) then
 			MP.drag.x, MP.drag.y = x, y
 			MP.camera(x, y, MP.drag.wx, MP.drag.wy, E.cur.px)
 		end
@@ -1277,6 +1252,137 @@ function MP.stop(self)
 	MP.down, MP.drag = nil, nil
 	self:SetScript("OnUpdate", nil)
 end
+local function bindScripts()
+	local mini = Map.mini
+	mini:SetScript("OnEnter", function(self)
+		local ent = top()
+		if WC.Mouse() and ent and ent.place.kind == "map" then self:SetScript("OnUpdate", MP.update); MP.update() end
+	end)
+	mini:SetScript("OnLeave", function(self)
+		MP.down = nil
+		MP.clear()
+		if not MP.drag then self:SetScript("OnUpdate", nil) end
+	end)
+	mini:SetScript("OnHide", MP.stop)
+	mini:SetScript("OnMouseWheel", function(_, delta)
+		local s = E.cur
+		local x, y = MP.point()
+		local ent = top()
+		if not (WC.Mouse() and Map.shownOn and x and s and ent and ent.place.kind == "map") or MP.drag then return end
+		local wx, wy = MP.world(x, y)
+		local fit = E.fit(s.m, s.layer, s.VW, s.VH)
+		local px = math.max(fit, math.min(math.max(fit, 16 * s.layer.layerWidth / s.m.w), s.px * 2 ^ (delta / 3)))
+		MP.camera(x, y, wx, wy, px)
+	end)
+	mini:SetScript("OnMouseDown", function(_, button)
+		local ent = top()
+		if button ~= "LeftButton" or not ent or ent.place.kind ~= "map" then return end
+		local x, y = MP.point()
+		MP.down, MP.ent, MP.x = MP.hits(x, y), ent, nil
+		MP.hover(x, y)
+	end)
+	mini:SetScript("OnDragStart", function(self)
+		local x, y = MP.point()
+		local ent = top()
+		if not (x and Map.shownOn and ent and ent.place.kind == "map") then return end
+		MP.clear()
+		MP.down = nil
+		local wx, wy = MP.world(x, y)
+		MP.drag = { ent = ent, wx = wx, wy = wy }
+		self:SetScript("OnUpdate", MP.update)
+	end)
+	mini:SetScript("OnDragStop", function(self)
+		if MP.drag then MP.update(); MP.stop(self) end
+		if self:IsMouseOver() then self:SetScript("OnUpdate", MP.update) end
+	end)
+	mini:SetScript("OnDoubleClick", function(_, button)
+		local ent = top()
+		if button ~= "LeftButton" or not WC.Mouse() or not ent or ent.place.kind ~= "map" then return end
+		local hits = MP.hits(MP.point())
+		if #hits == 1 and ent.cursor == hits[1].id and host then host.onOpen(P.thing(hits[1].id)) end
+	end)
+	mini:SetScript("OnMouseUp", function(self, button)
+		local ent = top()
+		if not WC.Mouse() or not ent or ent.place.kind ~= "map" then return end
+		if button == "RightButton" then return host and host.onMore(self) end
+		if button ~= "LeftButton" then return end
+		local down, downEnt = MP.down, MP.ent
+		MP.down, MP.x = nil, nil
+		if not down or MP.drag or downEnt ~= ent then return end
+		local hits = MP.hits(MP.point())
+		if MP.same(down, hits) then MP.click(downEnt, hits) end
+	end)
+end
+function Map.build(parent, inset)
+	inset = inset or 2
+	Map.mini = CreateFrame("Button", nil, parent)
+	Map.mini:SetPoint("TOPLEFT", inset, -inset)
+	Map.mini:Hide()
+	Map.view = CreateFrame("Frame", nil, Map.mini)
+	Map.view:SetAllPoints()
+	Map.view:SetClipsChildren(true)
+	Map.canvas = CreateFrame("Frame", nil, Map.view)
+	Map.canvas:SetSize(1, 1)
+	local artFrame = CreateFrame("Frame", nil, Map.canvas)
+	artFrame:SetAllPoints()
+	Map.art = C.MapArt.New(artFrame)
+	Map.fog = CreateFrame("Frame", nil, Map.canvas)
+	Map.fog:SetAllPoints()
+	Map.fog:SetFrameLevel(artFrame:GetFrameLevel() + 1)
+	Map.shapes = CreateFrame("Frame", nil, Map.canvas)
+	Map.shapes:SetPoint("TOPLEFT")
+	Map.shapes:SetSize(1, 1)
+	Map.shapes:SetFrameLevel(artFrame:GetFrameLevel() + 2)
+	Map.marks = CreateFrame("Frame", nil, Map.canvas)
+	Map.marks:SetAllPoints()
+	-- Strictly above Map.shapes + max shape rank (open = 4) so outlines never paint over stationary pins
+	Map.marks:SetFrameLevel(Map.shapes:GetFrameLevel() + 5)
+	Map.arrow = Map.marks:CreateTexture(nil, "OVERLAY", nil, 7)
+	if R.Atlas("UI-WorldMapArrow") then Map.arrow:SetAtlas("UI-WorldMapArrow") else Map.arrow:SetTexture([[Interface\Minimap\MinimapArrow]]) end
+	Map.arrow:SetSize(ARROW, ARROW)
+	Map.ring = Map.marks:CreateTexture(nil, "OVERLAY", nil, 3)
+	Map.ring:SetTexture([[Interface\Minimap\MiniMap-TrackingBorder]])
+	Map.ring:Hide()
+	local pulse = Map.ring:CreateAnimationGroup()
+	local a1 = pulse:CreateAnimation("Alpha")
+	a1:SetFromAlpha(1)
+	a1:SetToAlpha(0.35)
+	a1:SetDuration(0.12)
+	a1:SetOrder(1)
+	local a2 = pulse:CreateAnimation("Alpha")
+	a2:SetFromAlpha(0.35)
+	a2:SetToAlpha(1)
+	a2:SetDuration(0.18)
+	a2:SetOrder(2)
+	Map.ring.pulse = pulse
+	local rim = CreateFrame("Frame", nil, Map.mini)
+	rim:SetAllPoints()
+	rim:SetFrameLevel(Map.marks:GetFrameLevel() + 2)
+	S.BarkRim(rim, -3, -3, -3, -3)
+	WC.MarkIgnored(Map.mini)
+	Map.mini:EnableMouse(true)
+	Map.mini:EnableMouseWheel(true)
+	Map.mini:RegisterForDrag("LeftButton")
+	bindScripts()
+end
+function Map.frame() return Map.mini end
+function Map.isShown() return Map.mini and Map.mini:IsShown() or false end
+function Map.width() return Map.mini:GetWidth() end
+function Map.height() return Map.mini:GetHeight() end
+function Map.setSize(w, h) Map.mini:SetSize(w, h) end
+function Map.setHeight(h) Map.mini:SetHeight(h) end
+function Map.isHeat() return Map.heat and true or false end
+function Map.setHeat(on) Map.heat = on and true or false end
+function Map.heatKey() return E.heatKey end
+function Map.subject() return E.sub end
+function Map.drawnFor(e, map) return E.sub and E.sub.e == e and E.sub.map == map and E.drawn or nil end
+function Map.stops() return Map.mapSet end
+function Map.chosen() return Map.mapChosen end
+function Map.ground() return Map.mapGround end
+function Map.markRefresh() Map.refresh = true end
+function Map.clearFog() Map.fogMap = nil; Map.drawFog() end
+function Map.stopPointer() if Map.mini then MP.stop(Map.mini) end end
+function Map.follow() E.follow() end
 -- the map a place's Map shows: a zone's list its zone, a thing's page where it was seen (here
 -- first), else the player's
 function Map.mapOf(ent)
@@ -1292,6 +1398,7 @@ end
 Map.E, Map.laid, Map.MP = E, laid, MP
 Map.pins, Map.shadows, Map.fogs = pins, shadows, fogs
 Map.drawArrow, Map.noMap = drawArrow, noMap
+if Map.mini then bindScripts() end
 local W = WC.Perf.Wrap
 Map.drawMap = W("Compendium preview map", drawMap)
 Map.layShapes, Map.drawMapPlace, Map.drawFog = W("Compendium shapes", Map.layShapes), W("Compendium map place", Map.drawMapPlace), W("Compendium fog", Map.drawFog)

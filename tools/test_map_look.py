@@ -64,7 +64,7 @@ VIEWS = function()
 		if mode.set == "nearby" or mode.set == "todo" then
 			C.BookMode(i)
 			for _ = 1, 3 do TICK(1 / 60, true) end
-			for k = 1, #UI.stops do
+			for k = 1, #C.BookList.stops() do
 				HarvestChecklist.BookList.choose(k)
 				for _ = 1, 3 do TICK(1 / 60, true) end
 				check(("%s %s, row %d"):format(mode.set, tostring(mode.filter), k))
@@ -89,7 +89,7 @@ end
 return function(key, hasShape, hasHeat, limit, reloaded, within)
 	local out = { problems = {} }
 	local function problem(...) out.problems[#out.problems + 1] = string.format(...) end
-	UI.heat = true
+	C.BookMap.setHeat(true)
 	C.BookUI.push(C.BookPlaces.thing(key))
 	local ones = setmetatable({}, { __mode = "k" })
 	local answered, silent

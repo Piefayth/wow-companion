@@ -15,7 +15,7 @@ def direct():
         pairs=function(t) assert(t~=quests,"quest scan on demand"); return all(t) end
         for _,key in ipairs({"item:2770","quest:8508","spell:133","recipe:2660","npc:11735","object:1731"}) do
             U.push(P.thing(key))
-            assert(#U.items>0 and C.BookNav:Top().place.key==key,key)
+            assert(#C.BookList.items()>0 and C.BookNav:Top().place.key==key,key)
             assert(not C.Ready())
         end
         pairs=all
@@ -35,15 +35,15 @@ def direct():
         for _,set in ipairs({"zone","nearby","todo"}) do
             n=0
             U.push(P.list(set,MAP,set))
-            assert(n>0 and n<=#U.stops+1 and n<102,set.." read "..n)
+            assert(n>0 and n<=#C.BookList.stops()+1 and n<102,set.." read "..n)
             assert(size(S.owners[C.BookReader()].keys)<=n)
             assert(size(S.owners.lookahead.keys)<=16)
             local pending=false
-            for _,it in ipairs(U.items) do if it.key=="pending" then pending=true end end
+            for _,it in ipairs(C.BookList.items()) do if it.key=="pending" then pending=true end end
             assert(pending or U.waiting)
             if set~="todo" then
                 assert(not U.model.count)
-                for _,row in ipairs(U.items) do if row.heading then assert(not row.right) end end
+                for _,row in ipairs(C.BookList.items()) do if row.heading then assert(not row.right) end end
             end
         end
         local R=C.BookList
@@ -54,7 +54,7 @@ def direct():
         assert(old and current and old~=current)
         tick()
         assert(S.owners.focus.subject==current and S.owners.focus.hold[current])
-        print("cold direct pages, viewport",n,#U.stops)
+        print("cold direct pages, viewport",n,#R.stops())
         assert(not C.Claims.BuildReverse and not C.Claims.IndexReverse)
         C.Sources.EGLink=function() return {reverse={asks={}}} end
         assert(not C.Claims.Reverse())
@@ -81,7 +81,7 @@ def priority():
         schedule("input",0)
         local p=P.thing("item:159")
         U.push(p)
-        assert(#U.items>0)
+        assert(#C.BookList.items()>0)
         local stale=P.thing("item:888888")
         S.follow("inspector",0,{stale})
         local old=S.jobs["read:"..stale.key]

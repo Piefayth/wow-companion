@@ -15,8 +15,8 @@ def main():
         function GameTooltip:SetSpellByID(id) self.spell=id end
         BOOKPAGE:Show()
         UI.shift:SetSize(968,612)
-        UI.preview:SetSize(600,500)
-        UI.scroll:SetHeight(500)
+        C.BookPreview.frame():SetSize(600,500)
+        C.BookList.scrollFrame():SetHeight(500)
         for i=1,10000 do
             TICK(.6)
             if FX.built and C.BookStore.known() then break end
@@ -153,14 +153,14 @@ def main():
             assert(UI.model.count==n and UI.model.chip==k,k.." "..tostring(UI.model.count))
         end
         UI.setFilter("all")
-        local search=UI.painted[1]
+        local search=C.BookList.painted()[1]
         search:GetScript("OnClick")(search,"LeftButton")
         local box=UI.editor.box
         for _,q in ipairs({"DNT","Test"}) do
             measured(q,function() box:SetText(q) box:GetScript("OnTextChanged")(box) end)
             settle(q)
-            assert(UI.model.count==0 and UI.items[2].note=="No matching spells. Change the filter or search.")
-            assert(not UI.mini:IsShown())
+            assert(UI.model.count==0 and C.BookList.items()[2].note=="No matching spells. Change the filter or search.")
+            assert(not C.BookMap.isShown())
         end
         for _,q in ipairs({"f","fire","Fireball"}) do
             measured(q,function() box:SetText(q) box:GetScript("OnTextChanged")(box) end)
@@ -216,11 +216,12 @@ def main():
         TICK(.6,true)
         assert(find(UI.model.items,"spell:999997"))
         C.BookList.layAll()
-        for i,j in ipairs(UI.stops) do
-            if UI.items[j].key=="spell:133" then
+        local items = C.BookList.items()
+        for i,j in ipairs(C.BookList.stops()) do
+            if items[j].key=="spell:133" then
                 C.BookList.hover(i)
-                assert(UI.recordTip.left[1]:GetText()=="Live Fireball")
-                UI.cross.Plain(UI.items[j])
+                assert(C.BookPreview.recordTip().left[1]:GetText()=="Live Fireball")
+                UI.cross.Plain(items[j])
                 break
             end
         end

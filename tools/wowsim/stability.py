@@ -51,10 +51,10 @@ class Stability(unittest.TestCase):
                 for k, name in pairs(previous) do assert(now[k] == name, k) end
             end
             local services = {place=P.list("services", nil, "Services")}
-            local home, all = snapshot(U.items), snapshot(LM.of(services).items)
+            local home, all = snapshot(R.items()), snapshot(LM.of(services).items)
             local function redraw()
                 C.BookRedraw()
-                compare(home, U.items)
+                compare(home, R.items())
                 compare(all, LM.of(services).items)
             end
             collectgarbage("collect")
@@ -141,7 +141,7 @@ class Stability(unittest.TestCase):
                     if q then drain(q.slot) end
                     if W.request.result or U.listDirty then C.BookRedraw() end
                     local pending = U.model.pendingModel
-                    for _,row in ipairs(U.items) do if row.key == "pending" then pending = true end end
+                    for _,row in ipairs(R.items()) do if row.key == "pending" then pending = true end end
                     if not pending then break end
                     TICK(1/60,true)
                     assert(i<600,"stuck on "..page.id)
@@ -154,8 +154,8 @@ class Stability(unittest.TestCase):
                     if b.stop then
                         local stop = b.stop
                         R.choose(stop)
-                        assert(U.sel == stop)
-                        b = assert(U.painted[stop])
+                        assert(R.selected() == stop)
+                        b = assert(R.painted()[stop])
                         C.BookPreview.draw()
                         if WC.Mouse() then
                             b:GetScript("OnMouseDown")(b,"RightButton")
@@ -168,28 +168,29 @@ class Stability(unittest.TestCase):
                 end
                 if page.kind == "map" then
                     U.drawShown()
-                    U.showMore(U.mini,U.more())
-                    assert(U.mini:IsVisible())
+                    U.showMore(C.BookMap.frame(),U.more())
+                    assert(C.BookMap.frame():IsVisible())
                     return 0
                 end
                 local targets = {}
-                for _,b in ipairs(U.rowPool) do
+                for _,b in ipairs(R.pool()) do
                     if b:IsVisible() and b.entry then targets[#targets+1] = b.entry end
                 end
                 local function visit(it)
-                    for _,b in ipairs(U.rowPool) do
+                    for _,b in ipairs(R.pool()) do
                         if b:IsVisible() and b.entry == it then return preview(b) end
                     end
                     error("lost row "..it.key)
                 end
-                local top=U.vscroll
+                local top=R.scroll()
                 for _,it in ipairs(targets) do R.setScroll(top) visit(it) end
                 if page.kind=="home" then
                     R.layAll()
-                    for stop,i in ipairs(U.stops) do
-                        if U.items[i].tile then
-                            R.setScroll(U.slotOf[stop].top)
-                            visit(U.items[i])
+                    local items, slotOf = R.items(), R.slotOf()
+                    for stop,i in ipairs(R.stops()) do
+                        if items[i].tile then
+                            R.setScroll(slotOf[stop].top)
+                            visit(items[i])
                         end
                     end
                 end

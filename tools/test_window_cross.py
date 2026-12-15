@@ -136,16 +136,16 @@ WC.Companion.Open = function(...) opened = true if open then return open(...) en
 u.push(P.thing("npc:4"))
 frames(20)
 local secure = false
-for i = 1, #u.stops do
+for i = 1, #C.BookList.stops() do
 	C.BookList.choose(i)
 	frames(1)
 	CROSS_TICK()
-	local it = u.items[u.stops[C.BookList.padStop()] or 0]
+	local it = C.BookList.padItem()
 	local here = "Compendium > npc:4 > " .. tostring(it and (it.name or it.key))
 	-- the list as drawn: its rows each their own identity, one of them lit (luagame.rows)
 	local lit = 0
-	for _, b in pairs(u.painted) do if b.isLit then lit = lit + 1 end end
-	local bad = ROWS_ONE(u.items, here, lit)
+	for _, b in pairs(C.BookList.painted()) do if b.isLit then lit = lit + 1 end end
+	local bad = ROWS_ONE(C.BookList.items(), here, lit)
 	if bad then misses[#misses + 1] = bad end
 	local want = "WCWinCross"
 	if BOUND.PAD1 ~= want then misses[#misses + 1] = here .. ": cross bound to " .. tostring(BOUND.PAD1) .. ", wanted " .. want end

@@ -808,8 +808,8 @@ CompendiumPlaces = {
             local framedCx4949 = E.target and E.target.cx
             local fusedPrepareCalls = PREPARE_CALLS
 
-            -- 5. Z-order: UI.marks sits strictly above UI.shapes + laid.RANK.open
-            local marksAboveEdge = UI.marks:GetFrameLevel() > UI.shapes:GetFrameLevel() + laid.RANK.open
+            -- 5. Z-order: Map.marks sits strictly above Map.shapes + laid.RANK.open
+            local marksAboveEdge = C.BookMap.marks:GetFrameLevel() > C.BookMap.shapes:GetFrameLevel() + laid.RANK.open
 
             -- 6. Switching subjects cancels previously queued legacy occupancy job
 

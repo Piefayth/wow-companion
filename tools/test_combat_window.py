@@ -1292,7 +1292,7 @@ def main():
     assert lua2.execute(CHECKLIST_COLD_ASSERT) == "ok"
 
     bookmap_src = open(os.path.join(CHECKLIST, "BookMap.lua"), encoding="utf-8").read()
-    assert "WC.InCombat()" in bookmap_src and "WC.ShowMenu(list, UI.mini)" in bookmap_src, \
+    assert "WC.InCombat()" in bookmap_src and "WC.ShowMenu(list, Map.mini)" in bookmap_src, \
         "BookMap.lua MP.click must route overlapping pins through WC.ShowMenu in combat"
 
     chrome = open(os.path.join(CORE, "PageChrome.lua"), encoding="utf-8").read()

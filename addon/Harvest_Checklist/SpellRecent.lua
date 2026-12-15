@@ -66,6 +66,11 @@ end
 function H.Recent() return recent() end
 function H.RecentOfCreature(npc) return recent("npc", npc) end
 function H.RecentCastersOf(spell) return recent("spell", spell) end
+function H.Count() return H.size end
+function H.Revision() return H.revision end
+function H.Evidence() return H.evidence end
+function H.EvidenceOf(spell) return H.evidence[spell] end
+function H.OfNpc(npc) return H.byNpc[npc] end
 function H.OnDirty(fn) H.observer = fn end
 
 WC.KeptEvents("HarvestChecklist/SpellRecent", {

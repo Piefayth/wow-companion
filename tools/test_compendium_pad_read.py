@@ -8,9 +8,9 @@ if __name__ == "__main__":
     lua, _ = setup(17, plant=True)
     lua.execute(r"""
 local C,p=HarvestChecklist,BOOKPAGE
-local u,n=C.BookUI,C.BookNav
+local u,n,rows=C.BookUI,C.BookNav,C.BookList
 MOUSE=false; p:Show()
-C.BookMode(1); u.scroll:SetHeight(100)
+C.BookMode(1); rows.scrollFrame():SetHeight(100)
 local items,pressed={},0
 local function facts(count)
     for i=1,count do local id=#items+1
@@ -23,44 +23,44 @@ end
 facts(8); action("first"); facts(15); action("second"); facts(10)
 C.BookListModel.of=function() return {items=items} end
 local ent=n:Top()
-ent.row,ent.cursor,u.restoreScroll=1,nil,0
+ent.row,ent.cursor=1,nil; rows.setRestoreScroll(0)
 C.BookRedraw()
-assert(u.sel==0 and u.vscroll==0,"opening page skipped leading material")
+assert(rows.selected()==0 and rows.scroll()==0,"opening page skipped leading material")
 local seen={}
 local function state()
-    if u.sel~=0 then
-        local slot=u.slotOf[u.sel]
-        assert(slot.top+slot.h>u.vscroll and slot.top<u.vscroll+HarvestChecklist.BookList.viewH(),"focused action is offscreen")
-        seen[u.items[u.stops[u.sel]].key]=true
+    if rows.selected()~=0 then
+        local slot=rows.slotOf()[rows.selected()]
+        assert(slot.top+slot.h>rows.scroll() and slot.top<rows.scroll()+HarvestChecklist.BookList.viewH(),"focused action is offscreen")
+        seen[rows.items()[rows.stops()[rows.selected()]].key]=true
     else
         local before=pressed
         p.pad.crossDown(); assert(pressed==before and p.pad.crossUp()==nil,"an invisible action could fire")
     end
 end
 -- the list's foot: its end once laid to it (a list is laid as far as it is shown, HarvestChecklist.BookList.layTo)
-local function foot() return u.rowsLaid.done and HarvestChecklist.BookList.most() or -1 end
+local function foot() return rows.laid().done and HarvestChecklist.BookList.most() or -1 end
 local function top() return 0 end
 local function walk(dir,goal)
     for i=1,200 do
-        if u.vscroll==goal() then return end
-        local at,sel=u.vscroll,u.sel
+        if rows.scroll()==goal() then return end
+        local at,sel=rows.scroll(),rows.selected()
         p.pad.move(0,dir); state()
-        assert(u.vscroll~=at or u.sel~=sel,"d-pad stuck")
-        assert(math.abs(u.vscroll-at)<=HarvestChecklist.BookList.viewH(),"skipped a screen of text")
-        local scroll, cursor=u.vscroll,u.sel
+        assert(rows.scroll()~=at or rows.selected()~=sel,"d-pad stuck")
+        assert(math.abs(rows.scroll()-at)<=HarvestChecklist.BookList.viewH(),"skipped a screen of text")
+        local scroll, cursor=rows.scroll(),rows.selected()
         C.BookRedraw(); state()
-        assert(u.vscroll==scroll and u.sel==cursor,("refresh lost reading position: %d/%d -> %d/%d"):format(scroll,cursor,u.vscroll,u.sel))
+        assert(rows.scroll()==scroll and rows.selected()==cursor,("refresh lost reading position: %d/%d -> %d/%d"):format(scroll,cursor,rows.scroll(),rows.selected()))
     end
     error("never reached the edge")
 end
-walk(1,foot); assert(u.sel==0 and seen.first and seen.second and #u.stops==2)
-seen={}; walk(-1,top); assert(u.sel==0 and seen.first and seen.second)
+walk(1,foot); assert(rows.selected()==0 and seen.first and seen.second and #rows.stops()==2)
+seen={}; walk(-1,top); assert(rows.selected()==0 and seen.first and seen.second)
 HarvestChecklist.BookList.choose(1); local before=pressed
 HarvestChecklist.BookList.setScroll(HarvestChecklist.BookList.most()); assert(not HarvestChecklist.BookList.padStop())
 p.pad.crossDown(); assert(pressed==before and p.pad.crossUp()==nil,"refresh/scroll could activate a clipped action")
-ent.row,ent.cursor,u.restoreScroll=0,nil,0
+ent.row,ent.cursor=0,nil; rows.setRestoreScroll(0)
 items={}; facts(20); C.BookRedraw()
-assert(#u.stops==0)
+assert(#rows.stops()==0)
 walk(1,foot); walk(-1,top)
 """)
     print("Pad: leading, intervening, trailing and all-passive text readable both ways; no offscreen activation; redraw retains position.")
