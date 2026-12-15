@@ -120,7 +120,7 @@ return function(key, hasShape, hasHeat, limit, reloaded, within)
 		local part = answered and (hasShape and not shape and "shape" or hasHeat and not heat and "heat") or nil
 		if part and not working and silent then problem("%s, frame %d: its %s not drawn and the header bar says nothing", key, i, part) end
 		silent = part and not working
-		local f = working and UI.wait and UI.wait.f or nil
+		local f = working and assert(bar.value, "shown progress has no value") or nil
 		if f and out.was and f < out.was then problem("%s, frame %d: the bar went back from %.2f to %.2f", key, i, out.was, f) end
 		out.was = f
 		if working and bar.words and bar.words:find("^Working out where it walks") then

@@ -626,6 +626,11 @@ function Map.waitState()
 		else p = PART[kind] end
 		return p and missing[p] and p or nil
 	end
+	-- Layers swap together. Report completed layers until the first view is visible.
+	for _, l in ipairs(laid.jobs or {}) do
+		local p = part(l.kind)
+		if p then return MAP_WORDS[p], #laid.want - #laid.jobs, #laid.want end
+	end
 	local seen, done, total, counted, any = {}, 0, 0, true, false
 	Store.eachJob("map", function(slot, size)
 		local p = part(slot:match("^(%a+):"))
@@ -639,13 +644,6 @@ function Map.waitState()
 			end
 		end
 	end)
-	for _, l in ipairs(laid.jobs or {}) do
-		local p = part(l.kind)
-		if p then
-			any, seen[p] = true, true
-			counted = false
-		end
-	end
 	if not any then return nil end
 	local words
 	for _, kind in ipairs(MAP_ORDER) do
