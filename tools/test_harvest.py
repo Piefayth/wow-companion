@@ -449,7 +449,7 @@ def fixed():
     p = []
     lua = Lua()
     schema = lua.M.Schema
-    if harvest.SCHEMA != 31 or harvest.SCHEMA != schema.version or harvest.SOURCES != plain(schema.SOURCES):
+    if harvest.SCHEMA != 32 or harvest.SCHEMA != schema.version or harvest.SOURCES != plain(schema.SOURCES):
         p.append("6 the PC reader disagrees with Harvest's journal version or source tags")
     fields = {kind: list(names.values()) for kind, names in plain(schema.FIELDS).items()}
     if fields != harvest.FIELDS:
@@ -492,11 +492,11 @@ def fixed():
         {"kind": "progress", "quest": 7, "objective": 2, "have": 3, "need": 8, "map": 1411, "x": 10, "y": 990},
         {"kind": "refuse", "quest": 8, "error": "ERR_QUEST_FAILED_LOW_LEVEL"},
         {"kind": "questmap", "map": 1411, "rows": [{"quest": 7, "x": 501, "y": 220, "type": 0}, {"quest": 9, "x": 5, "y": 6, "type": None}]},
-        {"kind": "empty", "window": "skin", "map": 1411, "x": 3, "y": 4, "rank": 1, "src": "npc", "id": 2956},
+        {"kind": "empty", "window": "skin", "map": 1411, "x": 3, "y": 4, "rank": 1, "src": "npc", "id": 2956, "group": 3},
         {"kind": "craft", "spell": 2152, "color": 1, "line": 165, "rank": 37, "map": 1453, "x": 610.25, "y": 702.5},
         {"kind": "craft", "spell": 2153, "color": None, "line": None, "rank": None, "map": None, "x": None, "y": None},
         {"kind": "made", "item": 2304, "quantity": 1},
-        {"kind": "empty", "window": None, "map": None, "x": None, "y": None, "rank": None, "src": None, "id": None},
+        {"kind": "empty", "window": None, "map": None, "x": None, "y": None, "rank": None, "src": None, "id": None, "group": None},
         {"kind": "variant", "window": "kill", "src": "npc", "id": 3242, "item": 15210, "suffix": -19, "bonus": []},
         {"kind": "variant", "window": "open", "src": "object", "id": 2843, "item": 15211, "suffix": None, "bonus": [6654, 1691]},
         {"kind": "container", "id": 5523, "copper": None, "items": {}, "mixed": None, "busy": True},
