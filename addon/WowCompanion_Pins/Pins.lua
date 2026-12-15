@@ -19,10 +19,81 @@ function WCPins.OnMinimap(north, west, pn, pw, scale, rotate, facing)
 	end
 	return ox, oy
 end
+local secret = issecretvalue or function() return false end
+local function known(...)
+	for i = 1, select("#", ...) do
+		local v = select(i, ...)
+		if secret(v) or v == nil then return false end
+	end
+	return true
+end
+-- A blocked read hides the route. Redacted coordinates still allow independent world map legs.
+function WCPins.Position()
+	local ok, n, w, _, c = pcall(UnitPosition, "player")
+	if ok and known(n, w, c) then return true, n, w, c end
+	return ok
+end
+function WCPins.MinimapView()
+	local _, n, w, c = WCPins.Position()
+	local yards = C_Minimap and C_Minimap.GetViewRadius and C_Minimap.GetViewRadius()
+	local half = Minimap:GetWidth() / 2
+	if not (n and known(yards) and yards > 0 and half > 0) then return end
+	local rotate = GetCVar("rotateMinimap") == "1"
+	local facing = 0
+	if rotate then
+		facing = GetPlayerFacing()
+		if not known(facing) then return end
+	end
+	return n, w, c, yards, half, rotate, facing
+end
+-- Keep the current fault visible to diagnostics and report its onset even
+-- if the next frame recovers.
+function WCPins.Paint(field, draw)
+	local ok, err = pcall(draw)
+	local message = not ok and tostring(err) or nil
+	if WCPins[field] ~= message then
+		WCPins[field] = message
+		if message then geterrorhandler()("Pins " .. field .. ": " .. message) end
+	end
+	return ok
+end
 WC.Saved("WowCompanion_Pins", "WowCompanionPinsDB")
 -- What outlives this file's second run (wow-companion dev-load; Engine.lua's header): the layers and their pieces, the
 -- minimap's ticker and the frames listening for login and the world map (WC.Kept)
 local K = WC.Kept("Pins")
+local GOLD = { 1, 0.82, 0 }
+local function trim(pool, n)
+	for i = n + 1, pool.used or 0 do
+		local p = pool[i]
+		p.area:Hide(); p.dot:Hide(); p.edge:Hide()
+	end
+	pool.used = n
+end
+local function newPiece(layer)
+	local function disc(level, sub)
+		local t = layer:CreateTexture(nil, level, nil, sub)
+		t:SetColorTexture(1, 1, 1, 1)
+		local m = layer:CreateMaskTexture()
+		m:SetAtlas("CircleMask")
+		m:SetAllPoints(t)
+		t:AddMaskTexture(m)
+		return t
+	end
+	local p = { area = disc("ARTWORK", 0), edge = disc("OVERLAY", 0), dot = disc("OVERLAY", 1) }
+	p.edge:SetVertexColor(0, 0, 0, 0.8)
+	p.edge:SetPoint("CENTER", p.dot, "CENTER")
+	if layer.mask then
+		p.area:AddMaskTexture(layer.mask)
+		p.dot:SetSize(9, 9)
+		p.edge:SetSize(12, 12)
+	end
+	return p
+end
+local function piece(pool, layer, i)
+	if not pool[i] then pool[i] = newPiece(layer) end
+	if i > (pool.used or 0) then pool.used = i end
+	return pool[i]
+end
 local function world(pin, nav)
 	local p = pin.world
 	if p then return p.c, p.x, p.y end
@@ -47,59 +118,19 @@ do
 		layer.mask:SetAllPoints(Minimap)
 		return layer
 	end
-	local function piece(i)
-		local p = pool[i]
-		if p then return p end
-		-- solid colour cut to a circle by a mask: the alpha-mask file drawn as a
-		-- plain texture may come out invisible, a masked colour cannot
-		local function disc(level, sub)
-			local t = layer:CreateTexture(nil, level, nil, sub)
-			t:SetColorTexture(1, 1, 1, 1)
-			local m = layer:CreateMaskTexture()
-			m:SetAtlas("CircleMask")
-			m:SetAllPoints(t)
-			t:AddMaskTexture(m)
-			return t
-		end
-		p = {}
-		p.area = disc("ARTWORK", 0)
-		p.area:AddMaskTexture(layer.mask)
-		p.dot = disc("OVERLAY", 1)
-		p.dot:SetSize(9, 9)
-		p.edge = disc("OVERLAY", 0)
-		p.edge:SetSize(12, 12)
-		p.edge:SetVertexColor(0, 0, 0, 0.8)
-		pool[i] = p
-		return p
-	end
-	local function hideFrom(n)
-		for i = n, #pool do
-			local p = pool[i]
-			p.area:Hide(); p.dot:Hide(); p.edge:Hide()
-		end
-	end
 	local function draw()
 		local pins = WowCompanionPinsDB and WowCompanionPinsDB.pins
-		if not (layer and pins and #pins > 0) then hideFrom(1) return end
-		local yards = C_Minimap and C_Minimap.GetViewRadius and C_Minimap.GetViewRadius()
-		local half = Minimap:GetWidth() / 2
-		if not (yards and yards > 0 and half > 0) then hideFrom(1) return end
-		local scale = half / yards
-		local rotate = GetCVar and GetCVar("rotateMinimap") == "1"
-		local facing = rotate and GetPlayerFacing and GetPlayerFacing() or 0
-		local shown = 0
-		-- world yards (north, west) from the nav capability, so the difference is
-		-- the offset
-		local nav = WC.Use("nav")
-		if not (nav and nav.here) then hideFrom(1) return end
-		local hc, pn, pw = nav.here()
+		if not (layer and pins and #pins > 0) then trim(pool, 0) return end
+		local pn, pw, hc, yards, half, rotate, facing = WCPins.MinimapView()
+		if not pn then trim(pool, 0) return end
+		local scale, shown, nav = half / yards, 0, WC.Use("nav")
 		for _, pin in ipairs(pins) do
 			local c, n, wv = world(pin, nav)
 			if c and c == hc then
 				local ox, oy = WCPins.OnMinimap(n, wv, pn, pw, scale, rotate, facing)
 				shown = shown + 1
-				local p = piece(shown)
-				local col = pin.color or { 1, 0.82, 0 }
+				local p = piece(pool, layer, shown)
+				local col = pin.color or GOLD
 				local dist = math.sqrt(ox * ox + oy * oy)
 				-- a texture keeps only one working mask here, so the minimap's
 				-- round edge never clipped the area: keep it inside by size
@@ -111,7 +142,7 @@ do
 					p.area:SetSize(r * 2, r * 2)
 					p.area:SetVertexColor(col[1], col[2], col[3], 0.28)
 					p.area:Show()
-				else
+				elseif p.area:IsShown() then
 					p.area:Hide()
 				end
 				-- past the edge the dot sits on the rim, pointing the way
@@ -120,23 +151,20 @@ do
 				if dist > limit then dx, dy = ox / dist * limit, oy / dist * limit end
 				p.dot:ClearAllPoints(); p.dot:SetPoint("CENTER", layer, "CENTER", dx, dy)
 				p.dot:SetVertexColor(col[1], col[2], col[3], 1)
-				p.edge:ClearAllPoints(); p.edge:SetPoint("CENTER", p.dot, "CENTER")
 				p.dot:Show(); p.edge:Show()
 			end
 		end
-		hideFrom(shown + 1)
+		trim(pool, shown)
 	end
 	function K.draw()
-		local ok, err = pcall(draw)
-		WCPins.lastError = not ok and tostring(err) or nil
-		WCPins.drawn = ok
+		if not WCPins.Paint("lastError", draw) then trim(pool, 0) end
 	end
 	-- Keep one ticker for as long as there are pins. Each tick uses the current painter.
 	local function follow()
 		local pins = WowCompanionPinsDB.pins
 		if not (pins and #pins > 0) then
 			if K.ticker then K.ticker:Cancel() K.ticker = nil end
-			hideFrom(1)
+			trim(pool, 0)
 		elseif not K.ticker and makeLayer() then
 			K.ticker = C_Timer.NewTicker(0.05, function() K.draw() end)
 		end
@@ -179,28 +207,6 @@ end
 do
 	K.mapPool = K.mapPool or {}
 	local layer, pool = K.mapLayer, K.mapPool
-	local function piece(i)
-		if pool[i] then return pool[i] end
-		local function disc(level, sub)
-			local t = layer:CreateTexture(nil, level, nil, sub)
-			t:SetColorTexture(1, 1, 1, 1)
-			local m = layer:CreateMaskTexture()
-			m:SetAtlas("CircleMask")
-			m:SetAllPoints(t)
-			t:AddMaskTexture(m)
-			return t
-		end
-		local p = { area = disc("ARTWORK", 0), edge = disc("OVERLAY", 0), dot = disc("OVERLAY", 1) }
-		p.edge:SetVertexColor(0, 0, 0, 0.8)
-		pool[i] = p
-		return p
-	end
-	local function hideFrom(n)
-		for i = n, #pool do
-			local p = pool[i]
-			p.area:Hide(); p.dot:Hide(); p.edge:Hide()
-		end
-	end
 	local function onMap(pin, shown)
 		local cont, n, w = world(pin, WC.Use("nav"))
 		if not cont then return end
@@ -221,7 +227,7 @@ do
 	local function draw()
 		local map = WorldMapFrame
 		local pins = WowCompanionPinsDB and WowCompanionPinsDB.pins
-		if not (map and map:IsShown() and pins and #pins > 0) then hideFrom(1) return end
+		if not (map and map:IsShown() and pins and #pins > 0) then trim(pool, 0) return end
 		local shown = map:GetMapID()
 		local canvas = map:GetCanvas()
 		local w, h = canvas:GetWidth(), canvas:GetHeight()
@@ -233,8 +239,8 @@ do
 			local x, y, rx = onMap(pin, shown)
 			if x then
 				n = n + 1
-				local p = piece(n)
-				local c = pin.color or { 1, 0.82, 0 }
+				local p = piece(pool, layer, n)
+				local c = pin.color or GOLD
 				local px, py = x * w, -y * h
 				if rx and rx * w > 4 / scale then
 					p.area:ClearAllPoints()
@@ -242,18 +248,17 @@ do
 					p.area:SetSize(rx * w * 2, rx * w * 2)
 					p.area:SetVertexColor(c[1], c[2], c[3], 0.3)
 					p.area:Show()
-				else
+				elseif p.area:IsShown() then
 					p.area:Hide()
 				end
 				p.dot:ClearAllPoints(); p.dot:SetPoint("CENTER", layer, "TOPLEFT", px, py)
 				p.dot:SetSize(12 / scale, 12 / scale)
 				p.dot:SetVertexColor(c[1], c[2], c[3], 1)
-				p.edge:ClearAllPoints(); p.edge:SetPoint("CENTER", p.dot, "CENTER")
 				p.edge:SetSize(16 / scale, 16 / scale)
 				p.dot:Show(); p.edge:Show()
 			end
 		end
-		hideFrom(n + 1)
+		trim(pool, n)
 	end
 	local function attach()
 		if not layer then
@@ -276,8 +281,7 @@ do
 			local levels = WorldMapFrame.GetPinFrameLevelsManager and WorldMapFrame:GetPinFrameLevelsManager()
 			local start = levels and levels:GetFrameLevelStart("PIN_FRAME_LEVEL_AREA_POI")
 			if start and layer:GetFrameLevel() ~= start then layer:SetFrameLevel(start) end
-			local ok, err = pcall(draw)
-			WCPins.mapError = not ok and tostring(err) or nil
+			if not WCPins.Paint("mapError", draw) then trim(pool, 0) end
 		end)
 	end
 	K.mapEvents = K.mapEvents or CreateFrame("Frame")

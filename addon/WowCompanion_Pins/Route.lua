@@ -46,14 +46,6 @@ local K = WC.Kept("Route")
 WCPins.RouteStyle, WCPins.RouteDot, WCPins.ROUTE_STYLES, WCPins.ROUTE_DOTS = nil, nil, nil, nil
 K.route = K.route or { lines = nil, marks = nil, version = 0, morphAt = nil }
 local route = K.route
-local secret = issecretvalue or function() return false end
-local function known(...)
-	for i = 1, select("#", ...) do
-		local v = select(i, ...)
-		if v == nil or secret(v) then return false end
-	end
-	return true
-end
 local function clock() return GetTime and GetTime() or 0 end
 -- how far the morph has gone, eased: 1 when none is running
 local function eased(now)
@@ -348,24 +340,15 @@ do
 	local NOMARKS = {}
 	local s = surface()
 	local q = poly()
-	local half, rr = 0, 0
+	local rr
 	local function keep(ax, ay, bx, by) return WCPins.Clip(ax, ay, bx, by, rr) end
 	local function draw()
 		local lines = route.lines
 		if not lines then p.hideFrom(1, 1); drawn = nil; return end
 		if Minimap.IsVisible and not Minimap:IsVisible() then drawn = nil; return end
-		local pn, pw, _, hc = UnitPosition("player")
-		local yards = C_Minimap and C_Minimap.GetViewRadius and C_Minimap.GetViewRadius()
-		half = Minimap:GetWidth() / 2
-		if not (known(pn, pw, hc) and yards and yards > 0 and half > 0) then p.hideFrom(1, 1); drawn = nil; return end
+		local pn, pw, hc, yards, half, rotate, facing = WCPins.MinimapView()
+		if not pn then p.hideFrom(1, 1); drawn = nil; return end
 		local scale = half / yards
-		-- (a turning minimap with no facing to turn by shows no way, never one unturned)
-		local rotate = GetCVar("rotateMinimap") == "1"
-		local facing = 0
-		if rotate then
-			facing = GetPlayerFacing()
-			if not known(facing) then p.hideFrom(1, 1); drawn = nil; return end
-		end
 		local now = clock()
 		local e = eased(now)
 		local l1 = lines[1]
@@ -410,9 +393,7 @@ do
 		p.hideFrom(n + 1, k + 1)
 	end
 	local function tick()
-		local ok, err = pcall(draw)
-		WCPins.routeError = not ok and tostring(err) or nil
-		if not ok then p.hideFrom(1, 1); drawn = nil end
+		if not WCPins.Paint("routeError", draw) then p.hideFrom(1, 1); drawn = nil end
 	end
 	-- a new way (or none) drawn at once, then on dirty frames while there is one
 	function route.minimap(fresh)
@@ -518,9 +499,8 @@ do
 		local w, h = canvas:GetWidth(), canvas:GetHeight()
 		local scale = map.GetCanvasScale and map:GetCanvasScale() or 1
 		if not scale or scale <= 0 then scale = 1 end
-		-- the player's place, where a line from them begins
-		local pn, pw, _, hc = UnitPosition("player")
-		if not known(pn, pw, hc) then pn, pw, hc = nil, nil, nil end
+		local ok, pn, pw, hc = WCPins.Position()
+		if not ok then p.hideFrom(1, 1); drawn = nil; return end
 		here = here or {}
 		if here.n ~= pn or here.w ~= pw or here.c ~= hc or here.map ~= shown then
 			here.n, here.w, here.c, here.map, here.x, here.y = pn, pw, hc, shown, nil, nil
@@ -593,9 +573,7 @@ do
 			local levels = WorldMapFrame.GetPinFrameLevelsManager and WorldMapFrame:GetPinFrameLevelsManager()
 			local start = levels and levels:GetFrameLevelStart("PIN_FRAME_LEVEL_AREA_POI")
 			if start and layer:GetFrameLevel() ~= start - 1 then layer:SetFrameLevel(start - 1) end
-			local ok, err = pcall(draw)
-			WCPins.routeMapError = not ok and tostring(err) or nil
-			if not ok then
+			if not WCPins.Paint("routeMapError", draw) then
 				p.hideFrom(1, 1)
 				drawn = nil
 			end
