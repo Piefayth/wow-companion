@@ -21,14 +21,17 @@
 SimpleControllerBags = SimpleControllerBags or {}
 local B = SimpleControllerBags
 
-B.sections = B.sections or {
+local sections = {
 	order = { "items" },
 	title = { items = BAGSLOTTEXT or "Items" },
 	of = function() return "items" end,
 }
+local onLayout
+function B.CurrentSections() return sections end
+function B.OnLayout(fn) onLayout = fn end
 function B.Sections(s)
-	B.sections = s
-	if B.frame and B.frame.ready then B.frame:Layout() end
+	sections = s
+	if onLayout then onLayout() end
 end
 
 -- the cursor's calls SmartNavigation's SecureHelper wraps: refused to an addon

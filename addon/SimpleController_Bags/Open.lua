@@ -20,6 +20,11 @@
 -- is open. The same clock gives the focus back after the loot of an item opened from ours.
 
 local B = SimpleControllerBags
+local lootRider
+
+function B.MarkLootReturn(on)
+	if lootRider and not InCombatLockdown() then lootRider:SetAttribute("back", on or nil) end
+end
 
 function B.Open(f)
 	local blizz = ContainerFrameCombinedBags
@@ -226,9 +231,9 @@ function B.Open(f)
 	-- it says of a clam with autoloot on (measured 2026-11-28). LootReturn.lua marks
 	-- such loot ("back"); as the window closes, the clock shows ours again once the
 	-- manager is done with theirs, and its secure OnShow takes the focus back.
-	local loot = CreateFrame("Frame", "SimpleControllerBagsLootRider", LootFrame, "SecureHandlerShowHideTemplate")
-	SecureHandlerSetFrameRef(loot, "clock", clock)
-	loot:SetAttribute("_onhide", [[
+	lootRider = CreateFrame("Frame", "SimpleControllerBagsLootRider", LootFrame, "SecureHandlerShowHideTemplate")
+	SecureHandlerSetFrameRef(lootRider, "clock", clock)
+	lootRider:SetAttribute("_onhide", [[
 		if not self:GetAttribute("back") then return end
 		self:SetAttribute("back", nil)
 		local clock = self:GetFrameRef("clock")

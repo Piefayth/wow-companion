@@ -5,6 +5,8 @@ local B = WC.AuctionBuy
 local K = WC.Kept("AuctionBuying")
 local X = WC.AuctionBuying or { query = "" }
 WC.AuctionBuying = X
+function X.Tool() return K.tool end
+function X.SetTool(t) K.tool = t end
 
 local function T() return WC.Trade end
 local function Mk() return WC.Market end
@@ -65,7 +67,7 @@ local sortOrders, enter -- below: the orders sorted again; an item entered
 -- the place shown drawn again when it lists the catalogue's items (a list, or the front's matches):
 -- a name or a new order changes its rows, nothing else's
 function X.Lists()
-	local tool = X.tool
+	local tool = K.tool
 	local place = tool and tool:Top()
 	if place and (place.lists or (place == X.front and X.query ~= "")) then tool:Later() end
 end
@@ -489,13 +491,17 @@ end
 -- A cursor move requests a new book, not one that happens to be under the age limit.
 -- While another row is being read, remember only the last selection. Its next draw
 -- (AH_LOOK, including timeouts) starts the read; crossing rows never builds a queue.
-local inspected
+local inspected, expires
 function X.StopInspecting() inspected = nil end
 function X.Expires(l)
-	if l.at then X.expires = math.min(X.expires or math.huge, l.at + WC.ReadModel.FRESH) end
+	if l.at then expires = math.min(expires or math.huge, l.at + WC.ReadModel.FRESH) end
+end
+function X.Expired(now)
+	if expires and now > expires then expires = nil return true end
+	return false
 end
 local function redraw()
-	if X.tool then X.tool:Later() end
+	if K.tool then K.tool:Later() end
 end
 function X.Inspect(row, id, key, as, force)
 	if not id or not open() then return X.StopInspecting() end
@@ -529,7 +535,7 @@ local function resolvePrice(row, chosen)
 		return
 	end
 	row.right, row.detail = nil, nil
-	if not chosen and not (WC.Mouse() and X.tool:Pointed() == row.ident) then return end
+	if not chosen and not (WC.Mouse() and K.tool:Pointed() == row.ident) then return end
 	local l, status = X.Inspect(row.id, row.id)
 	if not status then return end
 	if not l then
@@ -674,7 +680,7 @@ end
 -- The search's field, the front's first row: one row, its words and state set at each draw (the
 -- matches under it stand as they were laid)
 local field = WC.Row.Field { key = "find", widget = { type = "search" } }
-local SEARCH = { words = "Search", fn = function() focus(X.tool) end }
+local SEARCH = { words = "Search", fn = function() focus(K.tool) end }
 local function fieldRow()
 	field.name, field.tone = X.query ~= "" and X.query or "Search", X.query == "" and "hint" or nil
 	-- the names the game has still to send, what Find cannot match yet
@@ -729,7 +735,7 @@ local function find(stop)
 	shown.version, shown.ordered, shown.words, shown.query, shown.ids, shown.n = j.version, j.ordered, q, j.query, j.ids, j.n
 	shown.rows = rows
 	job = nil
-	if X.tool then X.tool:Later() end
+	if K.tool then K.tool:Later() end
 	return true
 end
 -- the page's rows for the words typed (the field, then the matches of those shown until the new ones
@@ -1131,7 +1137,7 @@ local function buyPlace(id)
 		return table.concat({house(), id, units, total, quote and "quote" or "book"}, "|"),
 			nil, units, total
 	end
-	local function bid() X.tool:EnterForm() end
+	local function bid() K.tool:EnterForm() end
 	local BID = { { "Bid", bid } }
 	-- what a listing's row says beside its price: what differs between the rows of one item (the page
 	-- names the item, and a version's level its version): how many alike, its seller when the house
@@ -1379,7 +1385,7 @@ function X.front.verbs(t)
 	end } } end
 end
 function X.front.items(tool)
-	X.tool = tool
+	K.tool = tool
 	startCatalogue()
 	local out = { fieldRow() }
 	if X.query ~= "" then

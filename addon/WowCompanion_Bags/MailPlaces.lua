@@ -1,9 +1,9 @@
 -- Counter mailbox. Selecting a letter reads it. Cross takes free contents, or holds
 -- to pay COD, return or delete it. Its pane and the outgoing draft use shared command rows.
 if not WC.Mail then return end
--- the Counter's tool (AuctionCounter.lua's, WC.AuctionBuying.tool), asked where it is used: the window
+-- the Counter's tool (WC.AuctionBuying.Tool()), asked where it is used: the window
 -- may be built before or after this file loads
-local function tool() return WC.AuctionBuying and WC.AuctionBuying.tool end
+local function tool() return WC.AuctionBuying and WC.AuctionBuying.Tool and WC.AuctionBuying.Tool() end
 local sendPlace -- the Send page (below), the Send door's
 local mailLines -- a mail as the side shows it (below)
 local MAIL_ICON = [[Interface\Icons\INV_Letter_15]]
@@ -395,6 +395,17 @@ end
 -- Send ---------------------------------------------------------------------------------------------
 -- Compose keeps Blizzard's attachment slots.
 sendPlace = { id = "send", title = "Send", layout = "split", closed = function() return not WC.Mail.Open() end }
+-- Send door's line of state: its active draft, who it is to and what it carries;
+-- after our own Send succeeds (d.kept with nothing else entered), it reads "none"
+function sendPlace.summary()
+	if not WC.Mail.Open() then return "At a mailbox" end
+	local d, draft = WC.Mail.draft, {}
+	local carried = #WC.Mail.Attached()
+	local started = d and (not d.kept or d.subject ~= "" or d.body ~= "" or d.money > 0 or carried > 0)
+	if started and d.to ~= "" then draft[#draft + 1] = d.to end
+	if carried > 0 then draft[#draft + 1] = ("%d attached"):format(carried) end
+	return #draft > 0 and table.concat(draft, "   ") or "none"
+end
 local coin = { 1 }
 local invalid, validatedDraft, notice = {}, nil, nil
 local slotAt = 1 -- the slot lit

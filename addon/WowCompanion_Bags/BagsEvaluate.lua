@@ -236,7 +236,7 @@ if SimpleControllerBags then
 	TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tooltip)
 		if tooltip ~= GameTooltip then return end
 		local owner = tooltip:GetOwner()
-		local bagsFrame = SimpleControllerBags.frame
+		local bagsFrame = SimpleControllerBags.Frame and SimpleControllerBags.Frame()
 		if not (owner and bagsFrame and owner.GetBagID and owner:GetParent() and owner:IsVisible()) then return end
 		local ok, bag, slot = pcall(function() return owner:GetBagID(), owner:GetID() end)
 		if not ok or not bag or not slot then return end
@@ -266,8 +266,7 @@ if SimpleControllerBags then
 				local id, was = mark(bag, slot)
 				if not id then return end
 				E.Mark(id, was ~= "keep" and "keep" or nil)
-				local f = SimpleControllerBags.frame
-				if f and f.ready and f:IsShown() then f:Paint() end
+				if SimpleControllerBags.Paint then SimpleControllerBags.Paint() end
 			end }
 	end
 
@@ -282,7 +281,7 @@ if SimpleControllerBags then
 	}
 	if WC.Perf and WC.Perf.Context then
 		WC.Perf.Context("bags", function()
-			local b = SimpleControllerBags.frame
+			local b = SimpleControllerBags.Frame and SimpleControllerBags.Frame()
 			return b and b:IsShown()
 		end)
 	end

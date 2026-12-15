@@ -41,7 +41,7 @@ local function CROSS_UP()
 	return res
 end
 local function PRESS_KIND()
-	local tool = WC.AuctionBuying.tool
+	local tool = WC.AuctionBuying.Tool()
 	local it = tool and tool:InputRow()
 	local p = it and WC.Row.Action(it)
 	if not p then return nil end
@@ -58,7 +58,7 @@ TAB(PAGE)
 local pad = PAGE.pad
 local function show() for _, h in ipairs(PAGE.hooks.OnShow or {}) do h(PAGE) end end
 show()
-local tool = WC.AuctionBuying.tool
+local tool = WC.AuctionBuying.Tool()
 -- the panel as tall as the window's Large size leaves it: every part of a panel has its room
 tool.detail:SetHeight(560)
 local out = {}
@@ -2997,7 +2997,7 @@ end
 """
 
 MOUSE_WALK = r"""
-local tool = WC.AuctionBuying.tool
+local tool = WC.AuctionBuying.Tool()
 local pad = PAGE.pad
 local out = {}
 WC.Mouse = function() return true end

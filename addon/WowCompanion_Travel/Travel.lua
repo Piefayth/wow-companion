@@ -29,17 +29,6 @@ WC.Travel = WC.Travel or {}
 local T = WC.Travel
 T.Data = D
 
--- Only the last walk can complete a trip. A caller can supply an evidenced
--- arrival radius in yards on that surface. By default only the point qualifies.
-function T.Arrived(legs, at)
-	if legs and legs.surface and legs.surface.window then return false end
-	local last = legs and legs[#legs]
-	if last and last.to and (last.to.visit or last.to.visits or last.to.floors) then return false end
-	local e = last and last.kind == "walk" and last.walk and last.walk.endpoint
-	return not not (e and at and not at.off and e.c == at.c and e.dataset == T.Dataset(e.c) and at.dataset == e.dataset
-		and at.a == e.a and at.p == e.p and (at.x-e.x)^2 + (at.y-e.y)^2 <= (last.to.radius or 0)^2)
-end
-
 -- Shore anchors, not vehicle origins. Harvest's on-foot tracks across these
 -- services (Unix times below), on the dry dock/platform floor of build 71309.
 -- The neutral boat is also named by the client's Ratchet sign, object 165549;

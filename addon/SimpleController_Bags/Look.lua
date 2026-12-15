@@ -45,12 +45,18 @@ local function collapsed()
 end
 local EDGE, TITLE_H, LEGEND_H, GAP_V = 18, 20, 24, 8
 local B = SimpleControllerBags
+local bagFrame
+
+function B.Frame() return bagFrame end
+function B.Paint()
+	if bagFrame and bagFrame.ready and bagFrame:IsShown() then bagFrame:Paint() end
+end
 
 local function build()
-	if B.frame and B.frame.ready then return end
+	if bagFrame and bagFrame.ready then return end
 	local f = CreateFrame("Frame", "SimpleControllerBagsFrame", UIParent,
 		"GamepadBaseDialogTemplate, SecureHandlerBaseTemplate, BackdropTemplate")
-	B.frame = f
+	bagFrame = f
 	f:SetFrameStrata("MEDIUM") -- Blizzard's bags' own: the controller's pointer and focus hints draw above it
 	f:SetToplevel(true)
 	f:SetClampedToScreen(true)
@@ -282,9 +288,10 @@ local function build()
 		b:UpdateNewItem(info and info.quality)
 		-- the section's mark, if it has one: the template's junk coin, recoloured
 		local coin = b.JunkIcon or _G[b:GetName() .. "JunkIcon"]
-		local tint = info and B.sections.coin
+		local sections = B.CurrentSections()
+		local tint = info and sections.coin
 		local r, g, bl
-		if tint then r, g, bl = tint(B.sections.of(m.bag, m.slot)) end
+		if tint then r, g, bl = tint(sections.of(m.bag, m.slot)) end
 		if coin and r then coin:SetVertexColor(r, g, bl) coin:Show() end
 		-- not what the search asks for (Search.lua): Blizzard's own dimming
 		local dim = b.searchOverlay or _G[b:GetName() .. "SearchOverlay"]
@@ -399,7 +406,7 @@ local function build()
 				if not folded[bag] then all[#all + 1] = { b = b, bag = bag, slot = slot } end
 			end
 		end
-		local rank, sections = {}, B.sections
+		local rank, sections = {}, B.CurrentSections()
 		for k, key in ipairs(sections.order) do rank[key] = k end
 		for _, e in ipairs(all) do
 			e.id = C_Container.GetContainerItemID(e.bag, e.slot) or 0
@@ -477,7 +484,7 @@ local function build()
 			h:SetPoint("BOTTOMLEFT", self, "TOPLEFT", EDGE + (t.c - 1) * (SIZE + GAP), -(rows[t.ri].y - 2))
 			h:SetWidth((upto - t.c) * (SIZE + GAP) - GAP)
 			h:SetWordWrap(false)
-			h:SetText(t.e.label == "empty" and (EMPTY or "Empty") or B.sections.title[t.e.label] or t.e.label)
+			h:SetText(t.e.label == "empty" and (EMPTY or "Empty") or sections.title[t.e.label] or t.e.label)
 			h:Show()
 		end
 		gridBottom = y
@@ -485,7 +492,7 @@ local function build()
 		self:Paint()
 	end
 
-	f.destroy = B.BuildDestroy()
+	B.BuildDestroy()
 	local menu = B.BuildMenu(f)
 	function f:Mark(frame)
 		if frame ~= self.focused then menu:Hide() end
@@ -548,6 +555,8 @@ local function build()
 	SmartNavigation_MarkFrameFocusable(f) -- rules: ok built out of a fight
 	f:Layout()
 	f.ready = true
+	B.OnLayout(function() f:Layout() end)
+	B.Lock.OnChange(function() if f:IsShown() then f:Paint() end end)
 	B.Open(f)
 end
 

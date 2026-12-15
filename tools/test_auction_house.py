@@ -112,7 +112,7 @@ function COMPANION()
 end
 WC = {
 	Market = { Open = function() return OPEN end },
-	AuctionBuying = { tool = { Home = function() log("Home") end, list = { Reset = function() log("fresh pick") end } } },
+	AuctionBuying = { Tool = function() return { Home = function() log("Home") end, list = { Reset = function() log("fresh pick") end } } end },
 	ShowPanel = function(f) if not f.shown then f.opening = f.opening + 1 end f.shown = true log("ShowPanel") end,
 	HidePanel = function(f) log("HidePanel") f:Hide() end,
 	PanelShown = function(f) return f.shown end,
@@ -281,7 +281,7 @@ def main():
     lua.execute("""WC.Companion = COMPANION()
 MAILOPEN = false
 WC.Mail = { Open = function() return MAILOPEN end }
-WC.AuctionBuying.tool = { Home = function() LOG[#LOG + 1] = "Home" end }
+WC.AuctionBuying.Tool = function() return { Home = function() LOG[#LOG + 1] = "Home" end } end
 Enum = { PlayerInteractionType = { MailInfo = 17, Banker = 8 } }
 function CloseMail() LOG[#LOG + 1] = "CloseMail" end
 MailFrame = { name = "MailFrame", shown = false, IsShown = function(s) return s.shown end,

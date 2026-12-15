@@ -20,7 +20,7 @@ local stand = WC.StandIn({
 		-- the Counter at its home, whatever place the last visit left the tab in, the cursor where a
 		-- fresh page puts it (the first door that does something: Scan when it can, else Sell); then the
 		-- tab (a place linked from another tab goes back to that tab as it is popped)
-		local tool = WC.AuctionBuying.tool
+		local tool = WC.AuctionBuying and WC.AuctionBuying.Tool and WC.AuctionBuying.Tool()
 		if tool then
 			tool:Home()
 			-- a fresh page's pick: no row chosen, no place in the list remembered

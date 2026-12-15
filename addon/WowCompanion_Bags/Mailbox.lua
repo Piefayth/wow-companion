@@ -15,7 +15,7 @@ local stand = WC.StandIn({
 	close = function() CloseMail() end,
 	show = function()
 		-- the Counter at its home, the cursor on the mailbox's first door (Inbox)
-		local tool = WC.AuctionBuying and WC.AuctionBuying.tool
+		local tool = WC.AuctionBuying and WC.AuctionBuying.Tool and WC.AuctionBuying.Tool()
 		if tool then
 			tool:Home()
 			tool.chosen = "inbox"

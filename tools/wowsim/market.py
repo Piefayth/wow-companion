@@ -538,9 +538,10 @@ C_TooltipInfo.GetHyperlink = function(link)
 		{ leftText = "Head", rightText = "Cloth", type = 21 }, { leftText = "", type = 1 }, { leftText = "Sell Price:", type = 11 } } }
 end
 function ITEM()
-	local l = WC.AuctionBuying.tool.itemBlock.left[1]
+	local tool = WC.AuctionBuying.Tool()
+	local l = tool.itemBlock.left[1]
 	if not (l and l.shown) then return "hidden" end
-	return WC.AuctionBuying.tool.itemTip
+	return tool.itemTip
 end
 function ASKED(q)
 	local t = {}
@@ -680,7 +681,15 @@ WC.Mail = {
 	Attached = function() return ATTACHED or {} end,
 }
 WC.MailPlaces = { inbox = { id = "inbox", title = "Inbox", summary = function() return "2 letters" end, items = function() return {} end },
-	send = { id = "send", title = "Send", items = function() return {} end } }
+	send = { id = "send", title = "Send", items = function() return {} end, summary = function()
+		if not WC.Mail.Open() then return "At a mailbox" end
+		local d, draft = WC.Mail.draft, {}
+		local carried = #WC.Mail.Attached()
+		local started = d and (not d.kept or d.subject ~= "" or d.body ~= "" or d.money > 0 or carried > 0)
+		if started and d.to ~= "" then draft[#draft + 1] = d.to end
+		if carried > 0 then draft[#draft + 1] = ("%d attached"):format(carried) end
+		return #draft > 0 and table.concat(draft, "   ") or "none"
+	end } }
 WC.Trade = {
 	Fresh = function(id, seconds)
 		if LOOK and LOOK.id == id then return LOOK end
@@ -1083,6 +1092,7 @@ def load_errands(lua: Any = None, before: str = "") -> Any:
         lua.execute(before)
     load_addon_files(
         lua,
-        ("WowCompanion/LiveValue.lua", "WowCompanion/Aim.lua", "WowCompanion_Errands/Errands.lua", "WowCompanion_Errands/Route.lua"),
+        ("WowCompanion/LiveValue.lua", "WowCompanion/Aim.lua",
+         "WowCompanion_Errands/ErrandsStore.lua", "WowCompanion_Errands/Route.lua", "WowCompanion_Errands/Errands.lua"),
     )
     return lua

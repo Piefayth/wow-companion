@@ -346,8 +346,6 @@ do
 			SmartNavigation_SetCustomCursorAnchorPointForFrame(frame, CreateAnchor("RIGHT", to or frame, "LEFT", x))
 		end)
 	end
-	-- an atlas's info, nil when this build lacks it
-	function WC.HasAtlas(name) return C_Texture.GetAtlasInfo(name) end
 	-- the controller's cursor may land on frame
 	function WC.MarkFocusable(frame)
 		if not (frame and SmartNavigation_MarkFrameFocusable) then return end

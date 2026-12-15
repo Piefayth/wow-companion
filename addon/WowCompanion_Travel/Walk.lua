@@ -19,9 +19,6 @@
 --   T.Game                 the game as the reader asks it: AddOnExists(name), LoadAddOn(name), Inflate(s)
 --                          (the bytes a string of zlib in base64 holds, nil when it does not);
 --                          tools/test_walkmaps.py stands in for it
---   T.Tracing              the plan stepping now, while it is traced (Plan.lua's: { trace, clock }), nil between: its
---                          loads, inflates (n and ms) and decodeMs (the ADTs' reading past their inflate) are counted
---                          into its trace
 --   T.HasWalkMaps(inst)    whether the walking maps of inst are installed
 --   T.WalkMaps(inst)       the map's table, its map-wide part unpacked (fixed: a byte a component, 2 walked to
 --                          from a fixed place, 1 by a drop only, 0 not; dropBytes, dropCount; partOf: a byte an
@@ -136,11 +133,11 @@ local function fresh()
 	end
 end
 
--- A load or an inflate, counted into the trace of the plan stepping (T.Tracing): n and ms of each kind ("load",
+-- A load or an inflate, counted into the running job's trace (when passed to Step): n and ms of each kind ("load",
 -- "inflate")
 local function counted(kind, fn, arg)
 	markWorked()
-	local tr = T.Tracing
+	local tr = running and running.tracing
 	if not tr then return fn(arg) end
 	local t0 = tr.clock()
 	local got, why = fn(arg)
@@ -673,7 +670,7 @@ local function adt(inst, d, key, hold, surface)
 	A.tick = tick
 	if not A.kept then keep(A) end
 	-- (the first stage's inflate is counted on its own, and may wait for a frame of its own: not timed here)
-	local tr = A.stage ~= "src" and T.Tracing
+	local tr = A.stage ~= "src" and running and running.tracing
 	local t0 = tr and tr.clock()
 	local ok = true
 	if A.surfaced and surface ~= "mesh" and not A.loc then indexSurface(A) else ok = decode(A) end
@@ -1295,8 +1292,8 @@ local function job(body)
 		if not task.more() then coroutine.yield() end
 	end
 	local co = coroutine.create(function() return body(task) end)
-	function task.resume(more)
-		task.more = more or always
+	function task.resume(more, tracing)
+		task.more, task.tracing = more or always, tracing
 		task.worked = false
 		local was = running
 		running = task
@@ -2532,9 +2529,9 @@ function T.WalkFrom(from, speeds, closures, policy, hold)
 			end
 			S.busy = false
 		end)
-		function walk.Step(more)
+		function walk.Step(more, tracing)
 			if walk.done then return true end
-			local done = J.resume(more)
+			local done = J.resume(more, tracing)
 			if done then walk.done, J = true, nil end
 			return done
 		end
@@ -3476,5 +3473,5 @@ function T.Approach(places, flights, memo, policy)
 		if not points then return nil,why end
 		return finish(witness(points,r.got))
 	end)
-	return function(more) return J.resume(more) end
+	return J.resume
 end
