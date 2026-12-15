@@ -376,7 +376,7 @@ struct Harvest {
 impl Harvest {
     fn start() -> io::Result<Self> {
         let command = settings::tool("harvest.py", &["--serve"]);
-        let (job, mut input, output) = platform::piped(&command, crate::runs::EACH_GB << 30, crate::runs::TOTAL_GB << 30)?;
+        let (job, mut input, output) = platform::piped(&command, platform::Priority::Background, crate::runs::EACH_GB << 30, crate::runs::TOTAL_GB << 30)?;
         let (send, requests) = mpsc::channel();
         let (answers, replies) = mpsc::channel();
         std::thread::Builder::new().spawn(move || {
