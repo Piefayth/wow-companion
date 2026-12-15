@@ -39,6 +39,14 @@ function E.RouteRecord(plan)
 	local routes = store().routes
 	return routes and routes[plan]
 end
+-- A route saved in an older shape has no total (none before every leg had a price, 2026-12-15): dropped at login,
+-- solved again when next routed.
+function E.DropUnpricedRoutes()
+	local routes = store().routes or {}
+	for plan, r in pairs(routes) do
+		if not r.total then routes[plan] = nil end
+	end
+end
 function E.InvalidatePlan(plan, everyone)
 	if not plan then return end
 	if everyone then

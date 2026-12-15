@@ -621,7 +621,7 @@ WC.KeptEvents("Errands/Watch", events, function(_, event)
 	if not E.Ready() then return end
 	if event == "AUCTION_HOUSE_SHOW" or event == "AUCTION_HOUSE_CLOSED" then return E.Visit() end
 	local ok = pcall(function()
-		if event == "PLAYER_LOGIN" then dropMacroTerms() end
+		if event == "PLAYER_LOGIN" then dropMacroTerms() E.DropUnpricedRoutes() end
 		tell(event)
 		if event == "ZONE_CHANGED_NEW_AREA" or event == "PLAYER_LOGIN" then
 			for _, e in ipairs(E.List()) do E.Resolve(e) end

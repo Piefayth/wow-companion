@@ -732,7 +732,6 @@ local function wayOf(legs, cont, now, pace)
 	local way = { legs = legs, c = cont, planned = now, path = {}, rest = {}, water = {}, k = 1, walks = 0 }
 	for i, l in ipairs(legs) do
 		pace()
-		if l.kind == "ride" and not l.at then way.untimed = true end
 		if l.kind == "passage" then
 			l.yards = distance(l.to.x,l.to.y,legs[i-1].to)
 			if not way.text then
@@ -775,24 +774,19 @@ local function wayOf(legs, cont, now, pace)
 			way.water[i] = (q.swim or 0) + way.water[i + 1]
 		end
 	end
-	-- Fold the suffix in slices. Only a scheduled crossing needs an intermediate arrival
-	-- when the frame prices the route at the player's current walking and swimming speeds.
-	local part = { dry = 0, wet = 0, fixed = 0 }
-	way.parts = { part }
+	-- The rest folded: its yards dry and swum, priced at the player's speeds when compared, and the seconds of every
+	-- other leg, the planner's price of it (a ride's T.TransportEstimate)
+	local after = { dry = 0, wet = 0, fixed = 0 }
+	way.after = after
 	for i=way.walks+1,#legs do
 		pace()
 		local l = legs[i]
-		if l.kind == "ride" and not way.untimed then
-			part.dock, part.port = legs[i-1].to, l.to
-			if #way.parts == 1 then way.arrival = now + l.at end
-			part = { dry = 0, wet = 0, fixed = 0 }
-			way.parts[#way.parts + 1] = part
-		elseif l.kind == "passage" then
-			if l ~= way.passage then part.dry = part.dry + l.yards end
+		if l.kind == "passage" then
+			if l ~= way.passage then after.dry = after.dry + l.yards end
 		elseif l.kind == "walk" then
-			part.dry, part.wet = part.dry + l.yards - l.swim, part.wet + l.swim
+			after.dry, after.wet = after.dry + l.yards - l.swim, after.wet + l.swim
 		elseif l.seconds then
-			part.fixed = part.fixed + l.seconds
+			after.fixed = after.fixed + l.seconds
 		end
 	end
 	local last = legs[#legs]
@@ -1017,11 +1011,11 @@ local function plan(a, reason, c, x, y, run, swim, ghost)
 		a.none = at and T.NO_FOOTING or footWords(a.why)
 		return
 	end
-	local moved0, clock0 = a.moved, navClock
+	local moved0 = a.moved
 	local job, issued, stale
 	local function search(more, pace)
 		if not job then
-			job = T.Plan(start, a.goal, now, knows,
+			job = T.Plan(start, a.goal, knows,
 				{run=run,swim=swim,ghost=ghost}, a.walked, faction, jumps, entry and entry.plan, traceMs)
 		end
 		while true do
@@ -1030,7 +1024,7 @@ local function plan(a, reason, c, x, y, run, swim, ghost)
 			if job.legs and job.legs ~= issued then
 				issued = job.legs
 				local way = wayOf(issued, c, now, pace)
-				way.moved, way.clock = moved0, clock0
+				way.moved = moved0
 				local n,w,_,inst=UnitPosition("player")
 				local pos = known(n,w,inst) and inst==c
 				local here = pos and locate(a,c,n,w)
@@ -1160,25 +1154,14 @@ local function cost(way,x,y,at,run,swim,now)
 		if not yards then return end
 		left, wet = yards, water
 	end
-	local seconds = (left-wet)/run + wet/swim - math.min(way.legs[1].wait or 0, now - way.planned)
-	for _, part in ipairs(way.parts) do
-		seconds = seconds + part.dry/run + part.wet/swim + part.fixed
-		if part.dock then seconds = WC.Travel.RideArrival(part.dock,part.port,now + seconds) - now end
-	end
-	return seconds
+	local after = way.after
+	return (left-wet)/run + wet/swim - math.min(way.legs[1].wait or 0, now - way.planned)
+		+ after.dry/run + after.wet/swim + after.fixed
 end
 
-local function sailing(a,way,run,swim)
-	if not way.arrival then return end
-	local part = way.parts[1]
-	local at = WC.Travel.RideArrival(part.dock,part.port,GetServerTime()+
-		(way.left-way.wet+part.dry)/run+(way.wet+part.wet)/swim+part.fixed)
-	if at ~= way.arrival then way.arrival,a.challenge = at,true end
-end
-
--- An initial mapped edge is usable, but not necessarily final: the planner can still be testing an untimed crossing
--- to a closer endpoint. On the last leg, within EDGE yards of the mapped edge (past it, or still on the way), or off
--- the mesh within twice that (four times past it), the bearing to the pin takes over.
+-- A way to the mapped edge is followed to it, and no further while a plan is under way. On the last leg, within EDGE
+-- yards of the mapped edge (past it, or still on the way), or off the mesh within twice that (four times past it), the
+-- bearing to the pin takes over.
 local EDGE = 2
 local function finishBearing(a,n,w)
 	local way = a.way
@@ -1209,7 +1192,6 @@ local function faster(candidate,way,x,y,at,run,swim)
 	if gap ~= oldgap then return gap < oldgap end
 	local level, oldLevel = (candidate.legs.drops or 0)==0,(way.legs.drops or 0)==0
 	if level ~= oldLevel then return level end
-	if candidate.untimed ~= way.untimed then return not candidate.untimed end
 	-- Prevent near-tie walk-vs-walk challengers from reversing the player >90 degrees around an obstacle.
 	if candidate.walks > 0 and way.walks > 0 and way.hx and fresh < current and current - fresh < 1.0 then
 		local cx, cy = target(candidate, x, y, at)
@@ -1517,18 +1499,17 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 		local a,way = aim,aim.way
 		-- on the mesh where the corridor of the way's first walk cannot be followed to (not falling: a drop leaves the mesh
 		-- under the player): planned again. A way that begins with a jump is followed from anywhere, so moving never leaves
-		-- it; it is compared again (planned from here) once the player has moved, and waited where its rival holds a timed
-		-- ride, as far as could let its rival gain the seconds it was behind
+		-- it; it is compared again (planned from here) once the player has moved as far as could let its rival gain the
+		-- seconds it was behind
 		if way and way.walks > 0 and a.why ~= "unread" and not a.replan and readable(falling) and not falling and not target(way,north,west,a.at) then
 			a.search,a.continue,a.challenge,a.pending=nil,nil,nil,nil
 			a.replan=way
 		end
 		local legs = way and way.legs
 		if way and way.walks == 0 and legs.rival and not (a.search or a.continue or a.pending)
-			and (a.moved - way.moved) / run + (legs.rivalTimed and navClock - way.clock or 0) >= legs.rival - legs.seconds then
+			and (a.moved - way.moved) / run >= legs.rival - legs.seconds then
 			a.challenge = true
 		end
-		if way and way.hx then sailing(a,way,run,swim) end
 		if a.pending then
 			if way and not (a.want or a.replan) and a.run == run and a.swim == swim and cont == a.pending.c
 				and faster(a.pending,way,north,west,a.at,run,swim) then show(a,a.pending) end
@@ -1895,18 +1876,17 @@ function WC.Arrow.Trip(more,owns)
 	if a.why=="unreadable" or a.why=="floors" or start.castOnly and not jumps then
 		return nil,a.at and T.NO_FOOTING or footWords(a.why)
 	end
-	local now = GetServerTime()
-	local function quote(from,p,elapsed)
+	local function quote(from,p)
 		local id,n,w = position(p.map,p.x,p.y,p)
 		if not known(id,n,w) then return nil,"Destination unavailable" end
-		local job = T.Plan(from,goal(id,n,w,p),now+elapsed,knows,speeds,kept,side)
+		local job = T.Plan(from,goal(id,n,w,p),knows,speeds,kept,side)
 		while not job.Step(more) do coroutine.yield() end
 		local legs = job.legs
 		local last = legs and legs[#legs]
 		local endpoint = last and last.walk and last.walk.endpoint
-		if not endpoint then return nil,job.reason or "No verified arrival",job.scheduled end
+		if not endpoint then return nil,job.reason or "No verified arrival" end
 		datasets[id] = endpoint.dataset
-		return {endpoint=endpoint,seconds=legs.seconds,untimed=last.at==nil,drops=legs.drops},nil,job.scheduled
+		return {endpoint=endpoint,seconds=legs.seconds,drops=legs.drops}
 	end
 	return {start=start,jumps=jumps or {},quote=quote,valid=valid}
 end

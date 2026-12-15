@@ -245,29 +245,26 @@ def challenges(lua):
         assert(point(1) and paints() > draws and drawnAt(1), "a visible incumbent kept out a real shortcut")
 
         WALK_MODE, STEER_FN = "straight", nil
-        T.Data.transports = { [1] = { stops = {{ c=1, x=0, y=0, wait=0 }, { c=1, x=100, y=0, wait=0 }},
-            times = { period=100, phase=0, leave={0, 10} } } }
+        -- a boat priced by T.TransportEstimate: 100 yd a way at its 30 yd/s, no waits, so half its loop's 6.7 s to come
+        -- and 3.3 s aboard; faster than a walk at 7 or 14 yd/s, slower than one at 20
+        T.Data.transports = { [1] = { stops = {{ c=1, x=0, y=0, wait=0, nextYards=100 }, { c=1, x=100, y=0, wait=0, nextYards=100 }} } }
         T.Data.transports[1].docks, T.Data.transports[1].side = T.Data.transports[1].stops, "test"
-        local function boat()
-            P.north, P.west, P.run, P.time = 0, 0, 7, 0
-            PROVIDED.aim(3000, 0, 0, "dock")
-            frames()
-            assert(ROUTES[#ROUTES].lines[2].kind == "ride")
-        end
-        boat()
+        P.north, P.west, P.run = 0, 0, 7
+        PROVIDED.aim(3000, 0, 0, "dock")
+        frames()
+        assert(ROUTES[#ROUTES].lines[2].kind == "ride", "a faster boat not taken")
         P.run = 14
         frames()
-        assert(#ROUTES[#ROUTES].lines == 1, "mounting kept the slower boat")
-        boat()
-        P.time = 1
+        assert(ROUTES[#ROUTES].lines[2].kind == "ride", "mounting left a boat still the faster")
+        P.run = 20
         frames()
-        assert(#ROUTES[#ROUTES].lines == 1, "missing the departure kept the boat")
+        assert(#ROUTES[#ROUTES].lines == 1, "mounting kept the slower boat")
         local function words(s)
             for _,w in ipairs(Made) do if rawget(w,"text")==s then return true end end
         end
         Maps[3001]={name="Across",cont=0,north0=100,west0=0}
         local tr=T.Data.transports[1]
-        tr.times,tr.vessel=nil,"boat"
+        tr.vessel="boat"
         tr.docks={{c=1,x=0,y=0,name="Here"},{c=0,x=100,y=0,name="There"}}
         P.cont,P.speed=1,7
         local requested=GetTimePreciseSec()
@@ -281,7 +278,7 @@ def challenges(lua):
         local legs = WC.Arrow.Display().way.legs
         assert(#legs == 3 and legs[1].kind == "walk" and legs[1].to.c == 1 and legs[2].kind == "ride"
             and legs[2].to.c == 0 and legs[3].kind == "walk" and legs[3].to.c == 0)
-        assert(legs[1].at ~= nil and legs[2].at == nil and legs[3].at == nil)
+        assert(legs[2].seconds == T.TransportEstimate(1, 1, 2), "a ride's seconds not its price")
         assert(words("0 yd, wait; board boat to There"))
         ARROW_FRAME:OnEvent("LOADING_SCREEN_ENABLED"); frames()
         assert(words("If aboard, leave when docked at There"))
@@ -292,8 +289,8 @@ def challenges(lua):
         P.cont,P.north=1,0
         PROVIDED.aim(3001,0,0,"across"); frames()
         assert(words("no verified crossing route"),"map name hid cross-continent failure")
-        -- At an intermediate result's edge already: do not cancel the second
-        -- pass or finalize the bearing before its strictly closer endpoint.
+        -- At an intermediate result's edge already: while the plan goes on, do not
+        -- finalize the bearing before its strictly closer endpoint.
         local plan=T.Plan
         T.Plan=function()
             local first=true;local job={}
@@ -315,7 +312,7 @@ def challenges(lua):
         ARROW_FRAME:OnUpdate()
         local firstJob=table.remove(Jobs,1); assert(firstJob(1e10))
         ARROW_FRAME:OnUpdate()
-        assert(words("0 yd, to mapped edge"),"provisional edge finalized before the second pass")
+        assert(words("0 yd, to mapped edge"),"provisional edge finalized before the plan ended")
         frames()
         assert(words("100 yd"),"closer endpoint discarded by early bearing")
         T.Plan=plan
@@ -438,7 +435,7 @@ def floors():
         local speed, kept = {run=7,swim=4.72}, {}
         local function route(start, goal)
             goal.c,goal.x,goal.y = 1,x,y
-            local j = T.Plan(start,goal,0,nil,speed,kept,"Horde")
+            local j = T.Plan(start,goal,nil,speed,kept,"Horde")
             while not j.Step(function() return true end) do end
             return j.legs,j.reason
         end
@@ -2114,7 +2111,7 @@ def stationary():
     assert g.LAST.way.legs[1].kind == "jump" and g.LAST.way.legs.seconds == 10, text
     lua.execute("""
         local T=WC.Travel
-        local j=T.Plan({c=1,x=300,y=-4700},T.Data.nodes[80],0,nil,{run=7,swim=4.72},{},"Horde")
+        local j=T.Plan({c=1,x=300,y=-4700},T.Data.nodes[80],nil,{run=7,swim=4.72},{},"Horde")
         while not j.Step(function() return true end) do end
         assert(j.legs.drops==0 and math.abs(j.legs.seconds-245.6356)<.001)
     """)
@@ -2146,7 +2143,6 @@ def loader():
         local calls,load={},T.Game.LoadAddOn
         T.Game.LoadAddOn=function(id)
             calls[id]=(calls[id] or 0)+1
-            if calls[id]==1 then return false,"IN_PROGRESS" end
             return load(id)
         end
         local hold={}
@@ -2159,8 +2155,8 @@ def loader():
             right(more)
         end
         local at=T.Locate(1,1707.59,-4295.71,30.9)
-        assert(at and at.p and calls.WowCompanion_Walk1==2)
-        for _,n in pairs(calls) do assert(n==2) end
+        assert(at and at.p)
+        for _,n in pairs(calls) do assert(n==1, "a package loaded again") end
         local A=hold[4096+at.a]
         assert(A.surfaced and A.stage=="ready")
         A.stage,A.b="fail",nil
@@ -2171,8 +2167,17 @@ def loader():
         T.Game.AddOnExists=function() return true end
         T.Game.LoadAddOn=function() return true end
         assert(not T.WalkMaps(10) and select(2,T.Locate(10,0,0))=="unreadable")
+        -- a map the game refuses to load (disabled in the AddOns list): no map, asked of the game once
+        local refused=0
+        T.Game.LoadAddOn=function() refused=refused+1 return false,"DISABLED" end
+        for i=1,50 do
+            WC.WorkStats.active=i
+            assert(T.WalkMaps(11)==nil, "a refused map answered as loading")
+        end
+        WC.WorkStats.active=nil
+        assert(refused==1 and select(2,T.Locate(11,0,0))=="no map", "a refused map asked again")
     """)
-    print("ok   Shared transient header/part retries and terminal late failure")
+    print("ok   One shared load a package, missing, corrupt and refused maps answered at once")
 
 
 def tour_contacts():
@@ -2191,9 +2196,9 @@ def tour_contacts():
             local t,why=WC.Arrow.Trip(yes,yes)
             assert(t and t.start.z==30.9 and t.valid(),why)
             local b={world={c=1,x=1712,y=p.west},z=30.9}
-            local outward,problem=t.quote(t.start,b,0)
+            local outward,problem=t.quote(t.start,b)
             assert(outward and outward.endpoint.dataset==t.start.dataset,problem)
-            local back=t.quote(outward.endpoint,{world=t.start,z=30.9},outward.seconds)
+            local back=t.quote(outward.endpoint,{world=t.start,z=30.9})
             assert(back and back.endpoint.p==t.start.p and back.seconds==outward.seconds)
             p.north=p.north+1
             assert(not t.valid())

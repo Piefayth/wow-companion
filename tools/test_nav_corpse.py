@@ -324,7 +324,7 @@ def test_ghost_no_prior_aim_walk_only():
 
         -- Also check Plan.lua directly with knows=nil: no flights ever proposed
         local directJob = WC.Travel.Plan({ c = 1, x = org.x, y = org.y }, { c = 1, x = tb.x, y = tb.y },
-            0, nil, { run = 8.75, swim = 4.72 }, {}, "Horde", nil)
+            nil, { run = 8.75, swim = 4.72 }, {}, "Horde", nil)
         while not directJob.Step(function() return true end) do end
         assert(directJob.legs and #directJob.legs == 1 and directJob.legs[1].kind == "walk",
             "T.Plan with knows=nil did not plan walk-only")
