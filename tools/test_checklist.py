@@ -308,6 +308,7 @@ def main():
             tiles.append((tile[1], tile[2]))
             covered.update(map(int, filter(None, tile[3].split(","))))
         check(covered == set(range(cols * rows)), "run %d: the tiles leave cells out" % run)
+        check(tiles == sorted(tiles, reverse=True), "run %d: tiles out of north-to-south, west-to-east order" % run)
         C = rnd.choice([4, 8, 16])
         cs = T / C
         tx, ty = rnd.choice(tiles)
@@ -680,11 +681,13 @@ def stacked(rnd, run, check):
             debugprofilestop=function() return CPU_MS()+extra end
             grid.Lifted=function(...) if not HIT then HIT=true;extra=4 end;return lift(...) end""")
     if run == 0:
-        # A failed reach cannot publish a complete unrestricted map. A later
-        # request after recovery must use a new handle and pass the ordinary oracle.
+        # Failed reach must stop before enumerating tiles. Retry with a new handle after recovery.
         src=Cl.Sources; good=src.Reach;src.Reach=lua.eval("function() return {got={},Step=function() return nil end} end")
+        tiles = Cl.Grid.Tiles
+        Cl.Grid.Tiles = lua.eval('function() error("enumerated tiles without reach") end')
         Cl.Walk(7);g.RUN()
         check(Cl.LoadLog.terrain.partial and not list(Cl.Off(7).keys()), "unknown reach published terrain")
+        Cl.Grid.Tiles = tiles
         src.Reach=good
         # One unreadable tile masks *all* overlapping cells, even shared edges painted by its neighbor.
         normal = src.Ground
