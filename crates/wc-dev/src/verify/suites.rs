@@ -268,6 +268,7 @@ pub fn changed(paths: &Set, areas: &Graph) -> Set {
                 "WowCompanion_Travel" => "nav market",
                 "WowCompanion_Market" => "market mcp",
                 "WowCompanion_Bags" => "market mcp motion",
+                "WowCompanion_Counter" => "market mcp motion",
                 "WowCompanion_Errands" => "market mcp motion nav",
                 "WowCompanion_Items" => "market mcp compendium",
                 _ => "all",

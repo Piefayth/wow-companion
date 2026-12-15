@@ -10,7 +10,7 @@ local function worth(link, n, bound)
   if not vendor then return end
   if bound then return vendor > 0 and vendor * n or nil end
   local ah = price.auction(link)
-  if ah then return math.max(vendor * n, WC.House.Pays(ah * n, WC.BagsEval.House())) end
+  if ah then return math.max(vendor * n, WC.House.Pays(ah * n, WC.Market.Open())) end
 end
 local function cheapest()
   local best

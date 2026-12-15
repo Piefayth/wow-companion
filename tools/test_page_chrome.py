@@ -306,7 +306,7 @@ class PageChromeTests(unittest.TestCase):
                 tool:Draw()
             end
         """)
-        load_addon_files(lua, ("WowCompanion_Bags/AuctionBuying.lua", "WowCompanion_Bags/AuctionCounter.lua"))
+        load_addon_files(lua, ("WowCompanion_Counter/AuctionBuying.lua", "WowCompanion_Counter/AuctionCounter.lua"))
         lua.execute("checkReload()")
 
     def test_sell_queries_only_during_selected_refresh(self):

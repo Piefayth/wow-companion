@@ -39,8 +39,8 @@ SimpleController_Wheels/Wheel.lua: it uses its addon's private table, which the 
 WowCompanion/SettingsPage.lua: the settings page owns mounted frames and their registered callbacks
 WowCompanion/Tap.lua: its second run left the session broken: changed published state at WC.Tap.handler
 WowCompanion_Agent/Sandbox.lua: the sandbox: agent code's one environment and its refusals, two of them would run apart
-WowCompanion_Bags/AuctionCounter.lua: the mounted counter owns the trading controls and their listeners
-WowCompanion_Bags/AuctionPost.lua: its second run left the session broken: changed published state at WC.kept.SettingsPage.rows.3.row.options
+WowCompanion_Counter/AuctionCounter.lua: the mounted counter owns the trading controls and their listeners
+WowCompanion_Counter/AuctionPost.lua: its second run left the session broken: changed published state at WC.kept.SettingsPage.rows.3.row.options
 WowCompanion_Errands/ErrandsRoute.lua: the mounted route owns a tool page, event listeners and a map
 WowCompanion_Link/CompanionSettings.lua: its second run left the session broken: changed published state at WC.kept.SettingsPage.rows.11.frame
 WowCompanion_Link/Link.lua: the channel, never changed in the live game: CLAUDE.md, Changing the channel

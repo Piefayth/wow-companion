@@ -1,7 +1,7 @@
 """At an auctioneer the Counter tab stands in for Blizzard's window (python -I tools/guard.py tools/test_auction_house.py;
 needs lupa).
 
-addon/WowCompanion_Bags/StandIn.lua and AuctionHouse.lua on a stand-in of the game, the window and Blizzard's frame
+addon/WowCompanion_Counter/StandIn.lua and AuctionHouse.lua on a stand-in of the game, the window and Blizzard's frame
 (player/research/auction-replacement-plan-2026-12-05.md, section 7: each step as measured live):
   - the house opening, out of a fight: our panel's attributes set from their frame (on their corner,
     always fitting) and the window at least their size BEFORE it is shown; the tab's stack at its
@@ -29,9 +29,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-BAGS = os.path.join(ROOT, "addon", "WowCompanion_Bags")
-FILES = [os.path.join(BAGS, "StandIn.lua"), os.path.join(BAGS, "AuctionHouse.lua")]
-MAILBOX = [os.path.join(BAGS, "StandIn.lua"), os.path.join(BAGS, "Mailbox.lua")]
+COUNTER = os.path.join(ROOT, "addon", "WowCompanion_Counter")
+FILES = [os.path.join(COUNTER, "StandIn.lua"), os.path.join(COUNTER, "AuctionHouse.lua")]
+MAILBOX = [os.path.join(COUNTER, "StandIn.lua"), os.path.join(COUNTER, "Mailbox.lua")]
 
 GAME = r"""
 LOG = {}

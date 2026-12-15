@@ -8,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from wowsim.client import WoWSim
+from wowsim.world import AuctionListing, BagSlot, ItemDef
 
 
 class StandaloneWindowTests(unittest.TestCase):
@@ -129,6 +130,7 @@ class StandaloneWindowTests(unittest.TestCase):
                 "WowCompanion_Window",
                 "WowCompanion_Market",
                 "WowCompanion_Bags",
+                "WowCompanion_Counter",
                 "WowCompanion_Errands",
                 "Harvest",
                 "Harvest_Checklist",
@@ -166,6 +168,132 @@ class StandaloneWindowTests(unittest.TestCase):
             assert(not win:IsShown(), "Second Tap.Fire must hide window")
         """)
         sim.tick(frames=4)
+        self._assert_clean(sim)
+
+    def test_counter_standalone_without_agent_link_or_bags(self) -> None:
+        sim = WoWSim(
+            addons=[
+                "WowCompanion",
+                "WowCompanion_Window",
+                "WowCompanion_Market",
+                "WowCompanion_Counter",
+            ],
+            enable_ui=True,
+        )
+        sim.boot()
+        self.assertNotIn("WowCompanion_Agent", sim.loaded_addons)
+        self.assertNotIn("WowCompanion_Link", sim.loaded_addons)
+        self.assertNotIn("WowCompanion_Bags", sim.loaded_addons)
+        self.assertIn("WowCompanion_Window", sim.loaded_addons)
+        self.assertIn("WowCompanion_Market", sim.loaded_addons)
+        self.assertIn("WowCompanion_Counter", sim.loaded_addons)
+
+        sim.world.bags = {b: {} for b in sim.world.bag_sizes}
+        sim.register_item(8170, "Rugged Leather", quality=1, ilvl=50, vendor_price=500, icon=134256)
+        sim.world.items[90201] = ItemDef(90201, "Ancient Relic", class_id=12, vendor_price=0)
+        sim.register_item(90202, "Locked Silk", quality=1, ilvl=40, vendor_price=300, icon=132905)
+        sim.add_bag_item(8170, count=20)
+        sim.add_bag_item(90201, count=1)
+        l_slot = sim.add_bag_item(90202, count=5)
+        sim.world.bags[l_slot[0]][l_slot[1]] = BagSlot(90202, count=5, locked=True)
+        sim.set_money(500000)
+
+        sim.open_ah()
+        sim.seed_ah_listings([
+            AuctionListing(auction_id=101, item_id=8170, count=20, min_bid=25000, buyout=28000, seller="Skinner"),
+        ])
+        sim.open_mailbox()
+        sim.receive_mail("Auction House", "Auction sale: Rugged Leather", money=1400)
+        sim.tick(frames=6)
+
+        sim.lua.execute(r"""
+            assert(WC.Companion == nil, "WC.Companion must not exist without Agent")
+            assert(WC.Link == nil, "WC.Link must not exist without Link")
+            assert(WC.BagsEval == nil, "WC.BagsEval must not exist without Bags")
+            assert(WC.Use("bagsEval") == nil, "bagsEval capability must be nil without Bags")
+            assert(WC.Market and WC.Market.Rule and WC.Market.Worth, "Auction rule must live on WC.Market")
+            assert(WC.AuctionPlan and WC.AuctionPost and WC.AuctionBuying and WC.MailPlaces, "Counter API missing")
+
+            -- StandIn automatically opened the window to Counter when mailbox opened
+            local win = assert(WC.Window.Built(), "Window did not build via StandIn")
+            assert(win:IsShown(), "Window must be shown via StandIn")
+            assert(#win.Tabs == 2, "Expected 2 tabs (Counter, Settings), got " .. tostring(#win.Tabs))
+            assert(win.Tabs[1].Text:GetText() == "Counter", "Tab 1 must be Counter")
+            assert(win.Tabs[2].Text:GetText() == "Settings", "Tab 2 must be Settings")
+            assert(win.currentTab == 1, "Initial tab must be Counter (1)")
+
+            -- Verify Counter pages & AH/Mail places resolve cleanly
+            local frontPage = assert(WC.Pages.Resolve("counter"), "Counter front page did not resolve")
+            assert(#frontPage.items >= 6, "Expected AH + Mailbox doors on Counter front")
+            local inboxPage = assert(WC.Pages.Resolve("counter:inbox"), "Counter inbox page did not resolve")
+            assert(#inboxPage.items >= 1, "Expected seeded mail in Counter inbox")
+
+            -- Seed a fresh live commodity look for Rugged Leather (8170) at 1400c each (well above 500c vendor)
+            -- and verify AuctionPlan + WC.Trade.CanPost + WC.AuctionPost work with ZERO WowCompanion_Bags!
+            local tool = assert(WC.AuctionBuying.Tool(), "Counter tool missing")
+            tool:Draw()
+
+            C_AuctionHouse.GetItemCommodityStatus = function() return Enum.ItemCommodityStatus.Commodity end
+            C_AuctionHouse.GetAvailablePostCount = function() return 20 end
+            C_AuctionHouse.CalculateCommodityDeposit = function(_, len, qty) return len * qty * 10 end
+            C_AuctionHouse.NeedsConfirmationForUseOfCommodity = function() return false end
+            C_AuctionHouse.IsThrottledMessageSystemReady = function() return true end
+
+            -- Deliver fresh look via Trade.Fresh so PostModel and AuctionPlan see 1400c live price
+            local loc = ItemLocation:CreateFromBagAndSlot(0, 1)
+            local key, as = WC.Trade.LookKey(8170, loc)
+            local origFresh = WC.Trade.Fresh
+            WC.Trade.Fresh = function(k)
+                if k == as or k == 8170 then
+                    return { id = 8170, full = true, commodity = true, at = time(), total = 20,
+                        rows = { { each = 1400, units = 20, mine = false } } }
+                end
+                return origFresh(k)
+            end
+
+            local plan = WC.AuctionPlan()
+            assert(#plan == 1, "Expected exactly 1 eligible item in AuctionPlan (quest & locked excluded), got " .. tostring(#plan))
+            local e = plan[1]
+            assert(e.id == 8170 and e.q == 20 and e.post == true and e.verdict == "auction",
+                "Unbound Rugged Leather must be postable standalone without Bags")
+
+            local canPost, why = WC.Trade.CanPost(e.link, e.q, e.p, e.length)
+            assert(canPost == true, "WC.Trade.CanPost must succeed without Bags: " .. tostring(why))
+
+            -- Post through WC.Press / WCAuctionPost and verify Trade's live PostModel state
+            WCAuctionPost(e.key)
+            local posting = assert(WC.Trade.Posting(), "Standalone Counter post must enter PostModel sent state")
+            assert(posting.state == "sent" and posting.id == 8170 and posting.units == 20 and posting.each == 1400,
+                "Unexpected standalone posting state: " .. tostring(posting.state))
+
+            -- Browse Buy front and an item BuyPlace, open Triangle drawer, close drawer, and switch tabs via R1/L1
+            tool:Push(WC.AuctionBuying.front)
+            tool:Draw()
+            assert(tool:Top() == WC.AuctionBuying.front, "Failed to push Buy front")
+            tool:Push(WC.AuctionBuying.BuyPlace(8170))
+            tool:Draw()
+            assert(tool:Top().id == "buy:8170", "Failed to push item BuyPlace")
+
+            GamepadMode.FrameControlsManager:SetFocus(win)
+            local function clickBtn(name, down)
+                local b = assert(_G[name], "Missing button " .. name)
+                b:Click("LeftButton", down)
+            end
+            clickBtn("WCWinTriangle", true)
+            assert(WC.Drawer.Open(), "Triangle must open neutral WC.Drawer on standalone Counter")
+            assert(_G.WCConvMenu and _G.WCConvMenu.list and #_G.WCConvMenu.list > 0, "Drawer list empty")
+            clickBtn("WCWinBack", true)
+            assert(not WC.Drawer.Open(), "Circle must close neutral WC.Drawer")
+
+            -- R1 -> Settings, L1 -> back to Counter
+            clickBtn("WCWinTabNext", true)
+            clickBtn("WCWinTabNext", false)
+            assert(win.currentTab == 2, "R1 must switch to Settings")
+            clickBtn("WCWinTabPrev", true)
+            clickBtn("WCWinTabPrev", false)
+            assert(win.currentTab == 1, "L1 must switch back to Counter")
+        """)
+        sim.tick(frames=6)
         self._assert_clean(sim)
 
 

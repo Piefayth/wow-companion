@@ -19,7 +19,7 @@ CORE_TOOL_FILES = (
     "WowCompanion/Lines.lua", "WowCompanion/MapView.lua", "WowCompanion/Nav.lua",
     "WowCompanion/Row.lua", "WowCompanion/PageChrome.lua", "WowCompanion/ToolPage.lua",
     "WowCompanion/ToolMouse.lua", "WowCompanion/Typing.lua",
-    "WowCompanion_Bags/AuctionBuy.lua", "WowCompanion_Bags/AuctionBuying.lua",
+    "WowCompanion_Counter/AuctionBuy.lua", "WowCompanion_Counter/AuctionBuying.lua",
 )
 
 MODEL = (MARKET / "ReadModel.lua").read_text(encoding="utf-8")
@@ -597,7 +597,7 @@ ACTS = { Bid = act(function(a, amount) PRESSED[#PRESSED + 1] = ("bid %d %d"):for
 	Cancel = act(function(a) PRESSED[#PRESSED + 1] = "cancel " .. a end) }
 
 BUS = {}
-WowCompanionBagsDB = {}
+WowCompanionCounterDB = {}
 WowCompanionMarketDB = { trades = {} }
 OPEN = "Horde"
 SCAN = { taken = NOW - 600, items = {
@@ -863,7 +863,7 @@ def load_counter() -> Any:
         + _POST_QUOTE
     )
     lua.execute(_BONUSES_OF + " WC.Market.Bonuses = bonusesOf WC.Market.Version = function(link) return WC.Market.Bonuses(link) or '' end")
-    load_addon_files(lua, (*CORE_TOOL_FILES, "WowCompanion_Bags/AuctionCounter.lua"))
+    load_addon_files(lua, (*CORE_TOOL_FILES, "WowCompanion_Counter/AuctionCounter.lua"))
     lua.execute(r"""
         WC.Style.HeadIndicator({ key = "house", order = 1, icon = function()
                 local house = WC.Market.Open() or WC.Market.Home()
@@ -948,7 +948,7 @@ def load_mail() -> Any:
     lua.execute(MAIL)
     luagame.gate(lua)
     luagame.engine(lua, "ChildFrame", "Pointed")
-    load_addon_files(lua, (*CORE_TOOL_FILES, "WowCompanion_Bags/MailPlaces.lua"))
+    load_addon_files(lua, (*CORE_TOOL_FILES, "WowCompanion_Counter/MailPlaces.lua"))
     return _finish_tool_page(lua)
 
 

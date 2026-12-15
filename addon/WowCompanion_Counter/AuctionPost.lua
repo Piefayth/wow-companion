@@ -1,6 +1,5 @@
 -- A sale is one exact version. Only eligible stacks enter the quantity.
 -- A player can override a margin suggestion, never a protection or gear limit.
-local E = WC.BagsEval
 local press = WC.Press -- Core's gate, taken at load (Engine.lua)
 local failed = {} -- kind -> true: refused this visit, passed over
 local seen = {} -- kind -> { p = low }: last verified live price this visit, kept only while a refresh is in flight
@@ -54,7 +53,7 @@ end)
 -- every price of the Counter tab: money in columns (Style.lua)
 local money = WC.Style.Money
 
-WC.KeptEvents("Bags/AuctionPost", { "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED" }, function(_, event)
+WC.KeptEvents("Counter/AuctionPost", { "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED" }, function(_, event)
 	wipe(failed)
 	wipe(seen)
 	if event == "AUCTION_HOUSE_SHOW" then wipe(visit) wipe(asking) wipe(marks) wipe(units) wipe(lasts) wipe(bids) end
@@ -74,11 +73,11 @@ end
 -- Explain the first failed test at the price the player actually entered.
 local function whyNot(e)
 	if e.worth then
-		local title = (E.TITLE[e.verdict] or e.verdict):lower()
+		local title = (WC.Trade.VerdictTitle(e.verdict) or e.verdict):lower()
 		return title, type(e.reason) == "string" and { { text = e.reason } } or {}
 	end
-	local r = E.Rule()
-	local net = WC.House.Pays(asking[e.key] or e.p, E.House())
+	local r = WC.Market.Rule()
+	local net = WC.House.Pays(asking[e.key] or e.p, WC.Market.Open())
 	local lines = { { text = "Nets at the house", value = money(net) }, { text = "A vendor pays", value = money(e.v) } }
 	if net <= e.v then return "vendor pays more", lines end
 	if net < r.margin * e.v then return ("under +%d%%"):format(math.floor((r.margin - 1) * 100 + 0.5)), lines end
@@ -124,8 +123,8 @@ function WC.AuctionPlan()
 			local ok, valid = true, true
 			if loc and open then ok, valid = pcall(C_AuctionHouse.IsSellItemValid, loc, false) end
 			local v, reason, candidate
-			if loc then v, reason, candidate = E.Classify(bag, slot) end
-			if loc and ok and valid and not info.isLocked and E.Eligible(v) then
+			if loc then v, reason, candidate = WC.Trade.ClassifyBag(bag, slot, info) end
+			if loc and ok and valid and not info.isLocked and WC.Trade.EligibleBag(v) then
 				local key = price.kind(info.hyperlink)
 				local e = key and byKey[key]
 				if e then
@@ -163,9 +162,9 @@ function WC.AuctionPlan()
 		end
 		if lasts[e.key] then e.length = lasts[e.key]
 		elseif each and e.v then e.length = WC.AuctionLength.For(e, open and depositFor or nil, each)
-		else e.length = E.Rule().length end
+		else e.length = WC.Market.Rule().length end
 		if open then e.deposit = depositFor(e.length) end
-		e.worth = each ~= nil and e.v ~= nil and E.Worth(each, e.v, e.q)
+		e.worth = each ~= nil and e.v ~= nil and WC.Market.Worth(each, e.v, e.q)
 		if e.candidate and e.worth then e.verdict = "auction" end
 		e.up = not e.commodity and (up[e.key] or up[e.id]) or nil
 		if e.max < 1 then e.blocked = "no stock"
@@ -239,7 +238,7 @@ function WC.AuctionPost(key)
 end
 
 -- the player's terms, on the settings page
-local function rule() return E.Rule() end
+local function rule() return WC.Market.Rule() end
 local function changed() WC.Send("AUCTION_PLAN_CHANGED") end
 local lengths = WC.Trade.Lengths
 WC.SettingsPage.Add({ kind = "slider", section = "Auction", order = 10, label = "Over vendor",

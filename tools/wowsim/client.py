@@ -860,6 +860,15 @@ function HideUIPanel(f)
 	end
 end
 UIPanelWindows, UISpecialFrames, StaticPopupDialogs = {}, {}, {}
+function SetUIPanelAttribute(f, name, value)
+	if not f then return end
+	local key = f.GetName and f:GetName()
+	if key and UIPanelWindows[key] then UIPanelWindows[key][name] = value end
+end
+function GetUIPanelLayoutAttribute(name)
+	if name == "PANEl_SPACING_X" or name == "PANEL_SPACING_X" then return 16 end
+	return 0
+end
 SlashCmdList, hash_SlashCmdList = {}, {}
 DropdownButtonMixin = { Event = { OnUpdate = "OnUpdate" } }
 MinimalSliderWithSteppersMixin = {

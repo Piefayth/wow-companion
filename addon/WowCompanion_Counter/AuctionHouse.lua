@@ -60,7 +60,7 @@ local function handed()
 	end
 end
 
-WC.KeptEvents("Bags/AuctionHouse", { "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "ITEM_LOCK_CHANGED" }, function(_, event)
+WC.KeptEvents("Counter/AuctionHouse", { "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "ITEM_LOCK_CHANGED" }, function(_, event)
 	if event == "ITEM_LOCK_CHANGED" then
 		-- a frame on: their slot holds the item by then
 		if stand.Standing() then C_Timer.After(0, handed) end

@@ -8,13 +8,12 @@
 -- A longer post whose deposit would eat its whole gain over a vendor stays at the floor.
 -- WC.AuctionLength.For(e, depositOf, each) returns the length (1..3) and why it is
 -- not the floor (nil at the floor). depositOf(length): nil away from the house.
-local E = WC.BagsEval
 local MIN_SALES, MAX_AGE, COVER = 3, 24, 2
 
 local function hoursOf(length) return tonumber(WC.Trade.Lengths()[length]:match("%d+")) end
 
 local function byDemand(e, each)
-	local d = WC.Market.Demand(E.House() or WC.Market.Home(), e.id, each)
+	local d = WC.Market.Demand(WC.Market.Open() or WC.Market.Home(), e.id, each)
 	if not d or not d.perHour or d.perHour <= 0 or d.days < WC.Market.MIN_DAYS or d.sales < MIN_SALES or d.age > MAX_AGE then return nil end
 	local wait = (d.ahead + e.q) / d.perHour
 	local why = ("%.1f leaving a day, %d ahead of you"):format(d.perHour * 24, d.ahead)
@@ -28,7 +27,7 @@ end
 
 WC.AuctionLength = {
 	For = function(e, depositOf, each)
-		local floor = E.Rule().length
+		local floor = WC.Market.Rule().length
 		local length, why = floor, nil
 		local wanted, reason = byDemand(e, each)
 		if wanted and wanted > length then length, why = wanted, reason end
@@ -37,7 +36,7 @@ WC.AuctionLength = {
 		end
 		if length > floor and depositOf then
 			local deposit = depositOf(length)
-			if not deposit or deposit >= e.q * (WC.House.Pays(each, E.House()) - e.v) then return floor, nil end
+			if not deposit or deposit >= e.q * (WC.House.Pays(each, WC.Market.Open()) - e.v) then return floor, nil end
 		end
 		return length, why
 	end,
