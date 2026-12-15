@@ -417,8 +417,8 @@ local function search(from, to, knows, speeds, kept, side, jumps, trace, clock, 
 						job.blocked, w.seconds = true,nil
 					end
 				end
-				-- Only prices survive a new settlement. A changed arrival can
-				-- change which departure is caught later on the route.
+				-- Only prices survive a new settlement: the walk's seconds replaced the bound every place
+				-- settled through it was costed by.
 				for i in pairs(cost) do cost[i], leg[i], done[i] = nil, nil, nil end
 				cost[1], probe = 0, nil
 			else
