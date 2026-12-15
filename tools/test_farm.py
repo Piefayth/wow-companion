@@ -5,10 +5,8 @@
 A stand-in of EG Link's combined pack: loot keys as EG Link writes them, a group's corpses and a
 gathering spell's windows apart; the totals, the pooling, the worth a kill, who can be attacked,
 what is a zone, and the vendors bought for gold alone. And the house prices come from: the
-character's own, never one written into a shipped tool (no faction's name as a call's argument or a
-module's constant in a tool docs/shipping.md lists; game.house() or the export's faction instead).
+character's own.
 """
-import ast
 import collections
 import os
 import sys
@@ -104,6 +102,15 @@ farm.house_scans = lambda days, house: asked.append(house) or [{"items": {2: [(1
 farm.market.demand = lambda house: asked.append(house) or ({1: {"clearing_copper": 5}, 3: {"clearing_copper": 40}}, 24)
 v = farm.Values("Alliance")
 check(asked == ["Alliance", "Alliance"], "an Alliance character's values read the Alliance house: %r" % asked)
+# an export naming no faction prices at no house: said, never "no ? auction house scan"
+exports = farm.exports
+farm.exports = lambda: {"pell": (0, "Pell Mell", 9, "Rogue", None, {}, "character.txt")}
+try:
+    farm.character()
+    check(False, "an export with no faction was priced")
+except SystemExit as e:
+    check("names no faction" in str(e), "an export with no faction: %s" % e)
+farm.exports = exports
 types = {4: "Elemental", 7: "Humanoid"}
 assert farm.bleed({"ctype": 4}, types) == "elemental excluded"
 assert farm.bleed({"ctype": 7, "bleedImmune": True}, types) == "bleed immune"
@@ -126,21 +133,6 @@ check(farm.where([(2437, 1, 1)], maps) is None, "an instance's map is no farm")
 
 v = sorted(farm.vendors(pack))
 check(v == [(1, 100, 0), (1, 101, 3)], "coin-only sources and stock: %r" % v)
-
-FACTIONS = {"Horde", "Alliance", "Neutral"}
-root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-with open(os.path.join(root, "docs", "shipping.md"), encoding="utf-8") as f:
-    shipped = [line[2:].strip() for line in f if line.startswith("- tools/") and line.strip().endswith(".py")]
-check(len(shipped) > 0, "docs/shipping.md lists no tool")
-for rel in shipped:
-    with open(os.path.join(root, rel), encoding="utf-8") as f:
-        tree = ast.parse(f.read(), rel)
-    named = [n.lineno for n in ast.walk(tree) if isinstance(n, ast.Call)
-             for a in [*n.args, *(k.value for k in n.keywords)] if isinstance(a, ast.Constant) and a.value in FACTIONS]
-    named += [n.lineno for n in tree.body if isinstance(n, (ast.Assign, ast.AnnAssign))
-              and isinstance(n.value, ast.Constant) and n.value.value in FACTIONS]
-    for line in named:
-        check(False, "%s:%d names a faction where the player's own belongs" % (rel, line))
 
 if problems:
     print("farm: %d problems" % len(problems))

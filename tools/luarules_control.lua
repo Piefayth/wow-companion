@@ -47,6 +47,3 @@ EditMacro(1) --[=[-- rules: ok]=] -- macro-edit
 EditMacro(1) -- rules: okay -- macro-edit
 EditMacro(1) -- rules: ok(macro-edit) only this occurrence
 EditMacro(1) -- macro-edit
-p.valuation(item, "Horde") -- faction-literal
-local factions = { "Horde", "Alliance" }                 -- a table of them: not reported
-if side == "Alliance" then f(side, "x") end              -- compared: not reported

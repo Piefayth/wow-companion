@@ -283,7 +283,7 @@ def vendors(pack=None):
 # --- the player ---------------------------------------------------------------------------------
 
 def exports():
-    """{first name: (export time, name, level, class, side, gathering ranks, file)}: the newest export
+    """{first name: (export time, name, level, class, side or None, gathering ranks, file)}: the newest export
     of each character in the companion's character files (character.txt, the last export, and
     each conversation's copy, character-<slot>.txt). An export's time is its header's, else the
     file's."""
@@ -301,7 +301,7 @@ def exports():
         skills = {k: int(hit[1]) for k, profession in GATHERS.items()
                   if (hit := re.search(rf"^{profession} (\d+)/", text, re.M))}
         got = (at, name.group(1).strip(), int(level.group(1)), cls.group(1).strip() if cls else "?",
-               side.group(1) if side else "?", skills, os.path.basename(path))
+               side and side.group(1), skills, os.path.basename(path))
         key = got[1].split()[0].lower()
         if key not in out or at > out[key][0]:
             out[key] = got
@@ -313,11 +313,12 @@ def character(name=None):
     found = exports()
     if not found:
         sys.exit("no character exported yet: a reload in the game writes one")
-    if name is None:
-        return max(found.values()), found
-    got = found.get(name.split()[0].lower())
+    got = max(found.values()) if name is None else found.get(name.split()[0].lower())
     if not got:
         sys.exit("no export of %s; exported: %s" % (name, ", ".join(sorted(v[1] for v in found.values()))))
+    if not got[4]:
+        sys.exit("%s's export (%s) names no faction, so no house is theirs: a reload in the game writes a new one"
+                 % (got[1], got[6]))
     return got, found
 
 
@@ -382,7 +383,7 @@ def normal(r):
 def attackable(r, side):
     """By the reaction other players of the character's side read (the game's UnitReaction: 4
     neutral and below can be attacked); unknown when none of that side read it."""
-    got = (r.get("react") or {}).get((side or "?")[:1])
+    got = (r.get("react") or {}).get(side[:1])
     return got is None or int(got) <= 4
 
 
