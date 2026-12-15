@@ -5,14 +5,16 @@
 -- action-bar button templates and any frame that comes out forbidden are refused, with
 -- C_AuraContainerUtil (a module's AuraContainer ran Blizzard's buff frame tainted until the
 -- game disabled the Agent, 2026-12-04). python -I tools/guard.py tools/test_sandbox.py.
--- What this needs from Agent.lua comes
--- through its named functions (WC.Companion.<verb>); what Agent.lua calls here is WC.Sandbox.
 
-local effectiveModules = WC.Companion.modules
-local remember = WC.Companion.remember
+local effectiveModules = WC.AgentStore.Modules
+local function remember(who, text) WC.Send("AGENT_REMEMBER", who, text) end
 local handlers = {}
 -- Core's gate, taken at load (Engine.lua)
 local asAgent, sealed, AGENT_CHUNK = WC.AsAgent, WC.Sealed, WC.AGENT_CHUNK
+
+local function getRuns()
+	return WC.AgentStore.Get("runs") or {}
+end
 
 -- "Interface action failed because of an AddOn" is shown by this function, and it
 -- fires even when ADDON_ACTION_BLOCKED does not reach us. hooksecurefunc runs after
@@ -20,7 +22,7 @@ local asAgent, sealed, AGENT_CHUNK = WC.AsAgent, WC.Sealed, WC.AGENT_CHUNK
 local blockedTaintTaken
 if hooksecurefunc and DisplayInterfaceActionBlockedMessage then
 	hooksecurefunc("DisplayInterfaceActionBlockedMessage", function()
-		WowCompanionAgentDB.blockedNotices = WowCompanionAgentDB.blockedNotices or {}
+		local notices = WC.AgentStore.Table("blockedNotices")
 		local stamp = date("%H:%M:%S")
 		-- who asked: SecureHelper's wrapped calls (FrameHidden, MarkFrame*) fail
 		-- here without ADDON_ACTION_BLOCKED, so the stack is the only name for it
@@ -35,14 +37,14 @@ if hooksecurefunc and DisplayInterfaceActionBlockedMessage then
 			local f, b = sn.activeInfo and sn.activeInfo.frame, sn.currentButton
 			at = (" in %s from %s"):format(f and f:GetDebugName() or "?", b and b:GetDebugName() or "?")
 		end)
-		table.insert(WowCompanionAgentDB.blockedNotices, stamp .. (ours and (" " .. ours) or "") .. at)
+		table.insert(notices, stamp .. (ours and (" " .. ours) or "") .. at)
 		-- the whole stack, kept apart: the caller is often Blizzard code run for us
-		WowCompanionAgentDB.blockedStacks = WowCompanionAgentDB.blockedStacks or {}
-		table.insert(WowCompanionAgentDB.blockedStacks, stamp .. " " .. (stack:gsub("\n", " | ")):sub(1, 6000))
-		while #WowCompanionAgentDB.blockedStacks > 10 do table.remove(WowCompanionAgentDB.blockedStacks, 1) end
-		while #WowCompanionAgentDB.blockedNotices > 40 do table.remove(WowCompanionAgentDB.blockedNotices, 1) end
+		local stacks = WC.AgentStore.Table("blockedStacks")
+		table.insert(stacks, stamp .. " " .. (stack:gsub("\n", " | ")):sub(1, 6000))
+		while #stacks > 10 do table.remove(stacks, 1) end
+		while #notices > 40 do table.remove(notices, 1) end
 		-- who holds what in Blizzard's state, audited once the fight is over (TaintAudit.lua)
-		if WowCompanion_TaintAudit then WowCompanion_TaintAudit.OnBlocked() end
+		if WowCompanion_TaintAudit then WowCompanion_TaintAudit.OnBlocked(getRuns) end
 		-- the controller cursor's state, which of it is tainted and by whom, once
 		-- a session: its Navigate fails as soon as it reads one tainted value
 		if not blockedTaintTaken and SmartNavigation then
@@ -61,7 +63,7 @@ if hooksecurefunc and DisplayInterfaceActionBlockedMessage then
 				end
 			end
 			pcall(scan, SmartNavigation, "SmartNavigation", 2)
-			WowCompanionAgentDB.blockedTaint = stamp .. " " .. (#found > 0 and table.concat(found, "; ") or "nothing tainted")
+			WC.AgentStore.Set("blockedTaint", stamp .. " " .. (#found > 0 and table.concat(found, "; ") or "nothing tainted"))
 		end
 	end)
 end
@@ -311,16 +313,16 @@ local function create(run)
 	end
 end
 
--- The record of what the game ran for the agent (WowCompanionAgentDB.runs, the
+-- The record of what the game ran for the agent (AgentStore "runs", the
 -- export's "steps run", the newest 50): each chunk of agent code, each bar and macro
 -- step (Steps.lua), a fight letting go of agent frames. Returns the entry, whose
 -- printed and outcome a code run fills as it goes.
 local function record(label, outcome)
 	local run = { at = time(), label = label, printed = "", outcome = outcome }
-	WowCompanionAgentDB.runs = WowCompanionAgentDB.runs or {}
-	table.insert(WowCompanionAgentDB.runs, run)
-	while #WowCompanionAgentDB.runs > 50 do
-		table.remove(WowCompanionAgentDB.runs, 1)
+	local runs = WC.AgentStore.Table("runs")
+	table.insert(runs, run)
+	while #runs > 50 do
+		table.remove(runs, 1)
 	end
 	return run
 end
@@ -605,5 +607,8 @@ WC.Sandbox.results = results
 WC.Sandbox.Busy = function() return busy or #queue > 0 end
 WC.Sandbox.Queue = enqueue
 WC.Sandbox.Record = record
+WC.Sandbox.Runs = getRuns
+WC.Sandbox.BlockedNotices = function() return WC.AgentStore.Get("blockedNotices") or {} end
+WC.Sandbox.BlockedTaint = function() return WC.AgentStore.Get("blockedTaint") end
 
 for kind, fn in pairs(handlers) do WC.Link.Handle(kind, fn) end

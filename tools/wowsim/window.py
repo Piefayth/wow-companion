@@ -27,6 +27,7 @@ C_Item.GetItemQualityByID = function() return 4 end
 C_Item.GetItemQualityColor = function() return 0.64, 0.21, 0.93 end
 GetPhysicalScreenSize = function() return 3840, 2160 end
 WC = {
+	Saved = function() end,
 	Perf = { Wrap = function(_, fn) return fn end },
 	Module = function() return { On = function() end } end,
 	HasAtlas = function() end, Mouse = function() return false end,
@@ -128,7 +129,7 @@ def window(extra: Iterable[str] = ()) -> Any:
     load_addon_files(lua, (
         "WowCompanion/ItemNames.lua", "WowCompanion/Background.lua", "WowCompanion/Style.lua",
         "WowCompanion/ScrollBar.lua", "WowCompanion/Row.lua", "WowCompanion/Motion.lua",
-        "WowCompanion_Agent/Transcript.lua",
+        "WowCompanion_Agent/AgentStore.lua", "WowCompanion_Agent/Transcript.lua",
     ))
     for chunk in extra:
         lua.execute(chunk)
@@ -328,6 +329,7 @@ end
 WC.Say = function() end
 WC.AfterCombat = function(fn) if not COMBAT then fn() end end
 WC.ConvMenu = { Open = function() return false end, Show = function(menu, anchor, owner) LAST_MENU, MENU_ANCHOR, MENU_OWNER = menu, anchor, owner end }
+BUS.MENU_SHOW = { function(menu, anchor, owner) WC.ConvMenu.Show(menu, anchor, owner) end }
 
 local skin = { id = 7, plan = "Silithus", text = "Skin scorpids", done = { have = { item = 8170, count = 20 } },
 	place = { npc = 11735 }, note = "North camp" }
@@ -557,8 +559,10 @@ def panel_runtime() -> Any:
         "WowCompanion_Errands/ErrandsPages.lua", "WowCompanion_Bags/AuctionBuy.lua",
         "WowCompanion_Bags/AuctionCounter.lua", "WowCompanion_Bags/MailPlaces.lua",
         "WowCompanion_Bags/CounterPages.lua", "WowCompanion/Motion.lua",
-        "WowCompanion_Agent/WindowKeys.lua", "WowCompanion_Agent/PanelBuild.lua", "WowCompanion_Agent/Panel.lua",
+        "WowCompanion_Agent/AgentStore.lua", "WowCompanion_Agent/PanelBuild.lua",
+        "WowCompanion_Agent/Panel.lua", "WowCompanion_Agent/WindowKeys.lua",
     ))
+    lua.execute("WC.AgentStore.SetBuilt(WINDOW); WC.AgentStore.SetWindowBuilder(function() return WINDOW end); WowCompanion_ViewSlot = function() return VIEW_SLOT end")
     lua.execute(REGISTER_STUB_COMPENDIUM)
     window_src = Path(AGENT, "Window.lua").read_text(encoding="utf-8")
     lua.execute(window_src[window_src.index("local RIM ="):window_src.index("local TAB_ART")] + """
@@ -1067,10 +1071,11 @@ CORE_AND_AGENT_FILES = (
     os.path.join(CORE, "SettingsPage.lua"), os.path.join(LINK, "Conversations.lua"),
     os.path.join(LINK, "CompanionSettings.lua"), os.path.join(CORE, "ToolMouse.lua"),
     os.path.join(CORE, "Row.lua"), os.path.join(CORE, "PageChrome.lua"), os.path.join(CORE, "ToolPage.lua"),
-    os.path.join(AGENT, "FocusArt.lua"), os.path.join(AGENT, "ItemView.lua"), os.path.join(CORE, "Motion.lua"),
-    os.path.join(AGENT, "Transcript.lua"), os.path.join(AGENT, "Window.lua"), os.path.join(AGENT, "WindowKeys.lua"),
-    os.path.join(AGENT, "ConvMenu.lua"), os.path.join(AGENT, "JobsModel.lua"), os.path.join(AGENT, "Jobs.lua"),
-    os.path.join(AGENT, "PanelBuild.lua"), os.path.join(AGENT, "Panel.lua"),
+    os.path.join(CORE, "Motion.lua"),
+    os.path.join(AGENT, "AgentStore.lua"), os.path.join(AGENT, "FocusArt.lua"), os.path.join(AGENT, "ItemView.lua"),
+    os.path.join(AGENT, "Transcript.lua"), os.path.join(AGENT, "JobsModel.lua"), os.path.join(AGENT, "Jobs.lua"),
+    os.path.join(AGENT, "PanelBuild.lua"), os.path.join(AGENT, "Panel.lua"), os.path.join(AGENT, "ConvMenu.lua"),
+    os.path.join(AGENT, "WindowKeys.lua"), os.path.join(AGENT, "ConvList.lua"), os.path.join(AGENT, "Window.lua"),
 )
 
 
@@ -1094,7 +1099,6 @@ JOBS_GAME = r"""
 HEARD, COMBAT = false, false
 InCombatLockdown = function() return COMBAT end
 WC.AfterCombat = function(fn) if COMBAT then AFTER = fn else fn() end end
-WowCompanion_ViewSlot = function() return "" end
 WowCompanionAgentDB, DRAWN, BUTTONS = {}, {}, {}
 GetTime = function() return 100 end
 CANCEL = "Cancel"

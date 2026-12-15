@@ -6,26 +6,27 @@
 ## SavedVariables: WowCompanionAgentDB, WowCompanionModulesDB
 ## Group: WowCompanion
 
-Agent.lua
-Steps.lua
-Sandbox.lua
-TaintAudit.lua
+AgentStore.lua
 ApiNames.lua
-ConvList.lua
-Window.lua
-FocusArt.lua
-Transcript.lua
-JobsModel.lua
-Jobs.lua
-ConvMenu.lua
-Rename.lua
-WindowKeys.lua
-PanelBuild.lua
-Panel.lua
 Chords.lua
-Export.lua
+JobsModel.lua
+PanelBuild.lua
+FocusArt.lua
 ItemView.lua
-ShotView.lua
 LinkCatcher.lua
 ModuleSaves.lua
+ShotView.lua
+TaintAudit.lua
+Transcript.lua
+Jobs.lua
+Sandbox.lua
+Steps.lua
+Export.lua
+Rename.lua
+Panel.lua
+ConvMenu.lua
+WindowKeys.lua
+ConvList.lua
+Window.lua
+Agent.lua
 Modules.lua

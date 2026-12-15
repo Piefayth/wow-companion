@@ -1,8 +1,6 @@
 -- WowCompanion_Agent: the transcript, the player's conversation. Its lines only append; agent
 -- code's output goes to the run record, never here (Steps.lua). Its frames, made in fights too,
 -- are WC.ChildFrame's (python -I tools/guard.py tools/test_window_frames.py).
--- What this needs from Agent.lua comes
--- through its named functions (WC.Companion.<verb>); what Agent.lua calls here is WC.Transcript.
 
 local K = WC.Kept("Agent/Transcript")
 
@@ -307,7 +305,7 @@ local function picButton(t)
 		b:SetScript("OnLeave", function() GameTooltip:Hide() end)
 		b:SetScript("OnClick", function(self, button)
 			if not self.shot then return end
-			if button == "RightButton" then return WC.Window.Menu() end
+			if button == "RightButton" then return WC.Send("PAGE_MENU") end
 			if WC.ShotView and WC.ShotView.Show then
 				local shots = shotsOf(t)
 				local at = #shots
@@ -335,7 +333,7 @@ local function linkButton(t)
 		b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 		b:SetScript("OnClick", function(self, button)
 			if not self.link then return end
-			if button == "RightButton" then return WC.Window.Menu() end
+			if button == "RightButton" then return WC.Send("PAGE_MENU") end
 			if self.kind == "item" then WowCompanion_ShowItem(self.link) end
 		end)
 		WC.MarkIgnored(b)
@@ -494,7 +492,7 @@ local function newTranscript(parent)
 	scroll:SetScript("OnScrollRangeChanged", function() t.scroller:RangeChanged() end)
 	scroll:EnableMouse(true)
 	scroll:SetScript("OnMouseUp", function(_, button)
-		if button == "RightButton" and WC.Mouse() then WC.Window.Menu() end
+		if button == "RightButton" and WC.Mouse() then WC.Send("PAGE_MENU") end
 	end)
 	scroll:EnableMouseWheel(true)
 	scroll:SetScript("OnMouseWheel", function(self, delta)
@@ -508,10 +506,11 @@ local function newTranscript(parent)
 		if t.holding then return end
 		-- Apply the draft accumulated while hidden before measuring the page.
 		t.holding = true
-		if WC.Jobs then WC.Jobs.Refresh() end
+		if WC.Send then WC.Send("TRANSCRIPT_SHOW") end
 		t.holding = nil
 		t:Layout()
 	end)
+	K.current = t
 	return t
 end
 
@@ -1068,7 +1067,7 @@ function Transcript:Add(entry)
 end
 
 function Transcript:AppendHistory(slot)
-	local entries = WowCompanionAgentDB.log or {}
+	local entries = WC.AgentStore.Log()
 	for i = (self.last or 0) + 1, #entries do
 		local entry = entries[i]
 		if (entry.slot or "") == slot then self:Add(entry) end
@@ -1197,7 +1196,7 @@ local function detailsButton(t)
 		b.label:SetTextColor(0.86, 0.70, 0.45)
 		b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 		b:SetScript("OnClick", function(_, button)
-			if button == "RightButton" then return WC.Window.Menu() end
+			if button == "RightButton" then return WC.Send("PAGE_MENU") end
 			t:ToggleDetails(t.live)
 		end)
 		return b
@@ -1211,8 +1210,7 @@ local function setDetailsCombat(b, combat)
 end
 
 WC.Module("ActivityDetails"):On("COMBAT_CHANGED", function(combat)
-	local window = WC.Companion.built()
-	local live = window and window.messages and window.messages.live
+	local live = K.current and K.current.live
 	if live and live.toggle then setDetailsCombat(live.toggle, combat) end
 end)
 
@@ -1552,6 +1550,7 @@ end
 
 WC.Transcript = WC.Transcript or {}
 WC.Transcript.newTranscript = newTranscript
+WC.Transcript.Current = function() return K.current end
 WC.Transcript.PAD_X = PAD_X
 -- the pending lines (Jobs.lua) are turns too: the same backing and divider
 WC.Transcript.turnBand = turnBand

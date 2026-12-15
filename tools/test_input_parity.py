@@ -190,13 +190,13 @@ CHAT.currentTab = 1
 SLOT, FOCUS, MOUSE, FIGHT = "one", true, false, false
 local noop = function() end
 BOUND = {}
+WC.Saved = function() end
 WC.Companion.window = function() return CHAT end
 WC.Companion.built = function() return CHAT end
 WC.IsFocused = function() return FOCUS end
 WC.Mouse = function() return MOUSE end
 WC.PanelShown = function() return true end
 InCombatLockdown = function() return FIGHT end
-WowCompanion_ViewSlot = function() return SLOT end
 WC.Conversations = { Label = tostring }
 WC.ConvMenu = { Open = function() return false end, More = noop, CancelHold = noop }
 WC.Window = {}
@@ -222,11 +222,14 @@ WC.JobsModel = { new = function() return { jobs=jobs, Heard=function() return tr
     Ordered=function() return jobs end, CancelJob=function(_,id) CANCELLED=id end } end }
 """)
     agent = os.path.join(os.path.dirname(__file__), "..", "addon", "WowCompanion_Agent")
-    for name in ("Jobs.lua", "WindowKeys.lua"):
+    for name in ("AgentStore.lua", "Jobs.lua"):
         with open(os.path.join(agent, name), encoding="utf-8") as source:
             lua.execute(source.read())
+    lua.execute("WC.AgentStore.SetBuilt(CHAT); WC.AgentStore.SetWindowBuilder(function() return CHAT end); WowCompanion_ViewSlot = function() return SLOT end")
+    with open(os.path.join(agent, "WindowKeys.lua"), encoding="utf-8") as source:
+        lua.execute(source.read())
     lua.execute(r"""
-WC.Window.MountLegend(CHAT)
+WC.WindowKeys.MountLegend(CHAT)
 local wk = WC.Kept("Agent/WindowKeys").keys
 local function tick()
     assert(not wk:GetScript("OnUpdate"))

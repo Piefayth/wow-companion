@@ -30,9 +30,10 @@ local M, OUT = MARGIN / UNIT, INSET / UNIT -- 18 and 12 units
 local TAB_W, TAB_H, TAB_LEFT, TAB_UP = 96, 48, 8, 12
 
 -- what outlives this file's second run (WC.Kept): the hooks, the event frame, K.glows (frame ->
--- dressed glow state: { tabGlow? }) and K.saved (Blizzard's art while ours is up: atlas, r, g, b, a)
+-- dressed glow state: { tabGlow? }), K.pointers (frame -> true | idleFn), and K.saved (Blizzard's art)
 local K = WC.Kept("Agent/FocusArt")
 K.glows = K.glows or {}
+K.pointers = K.pointers or {}
 
 local function texture(holder, stem)
 	local t = holder:CreateTexture(nil, "BACKGROUND", nil, 1)
@@ -109,10 +110,9 @@ local POINTER = ART:format("Focus-Pointer")
 local SIZE = 24 / 0.8 -- 24 units on screen; the cursor texture is drawn at 0.8
 
 local function root(button)
-	local window, panel = _G.WowCompanionLog, _G.WowCompanionPanel
 	local f = button
 	while f do
-		if f == window or f == panel then return f end
+		if K.pointers[f] ~= nil then return f end
 		f = f.GetParent and f:GetParent()
 	end
 	return false
@@ -135,7 +135,9 @@ local function paintPointer()
 		tex:SetTexture(POINTER)
 		tex:SetTexCoord(0, 1, 0, 1)
 		tex:SetSize(SIZE, SIZE)
-		tex:SetVertexColor(1, 1, 1, (owner == _G.WowCompanionPanel or WC.Window.PointerIdle()) and 0 or 1)
+		local idle = K.pointers[owner]
+		local hidden = idle == true or (type(idle) == "function" and idle())
+		tex:SetVertexColor(1, 1, 1, hidden and 0 or 1)
 	elseif K.saved then
 		local s = K.saved
 		K.saved = nil
@@ -180,8 +182,14 @@ K.events:SetScript("OnEvent", function() WC.Safely("focus art hook", hook) end)
 if IsLoggedIn() then WC.Safely("focus art hook", hook) end
 
 WC.FocusArt = {
-	-- Window.lua dresses the window's glow with it, and moves it with the chosen tab
+	-- Window.lua, Panel.lua and ShotView.lua dress their focus glow with this
 	Dress = glow,
-	-- WindowKeys.lua, as the keys it holds change
+	-- Register a frame whose SmartNavigation pointer uses our bronze art; idle = true | fn()
+	WatchPointer = function(frame, idle)
+		if not frame then return end
+		K.pointers[frame] = idle
+		sync()
+	end,
+	-- WindowKeys.lua and ConvMenu.lua, as the keys or drawer change
 	Sync = sync,
 }

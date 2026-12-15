@@ -427,7 +427,8 @@ _SANDBOX_LUA_ENV = r"""
 WowCompanionAgentDB = {}
 made = {}
 local handlers = {}
-WC = { Companion = { modules = function() return {} end, remember = function() end },
+WC = { Saved = function() end, Kept = function() return {} end, Send = function() end,
+	Companion = { modules = function() return {} end, remember = function() end },
 	Link = { Handle = function(kind, fn) handlers[kind] = fn end, Current = function() return "" end,
 		As = function(_, fn, ...) return fn(...) end },
 	AfterCombat = function(fn) fn() end, Held = function() end, StartSecureModules = function() end,
@@ -492,7 +493,8 @@ def sandbox_runtime() -> Any:
     lua = luagame.runtime()
     lua.execute(_SANDBOX_LUA_ENV, name="@wowsim_sandbox_env.lua")
     luagame.gate(lua)
-    sandbox_path = Path(__file__).resolve().parents[2] / "addon" / "WowCompanion_Agent" / "Sandbox.lua"
-    lua.execute(sandbox_path.read_text(encoding="utf-8"), name="@WowCompanion_Agent/Sandbox.lua")
+    agent_dir = Path(__file__).resolve().parents[2] / "addon" / "WowCompanion_Agent"
+    lua.execute((agent_dir / "AgentStore.lua").read_text(encoding="utf-8"), name="@WowCompanion_Agent/AgentStore.lua")
+    lua.execute((agent_dir / "Sandbox.lua").read_text(encoding="utf-8"), name="@WowCompanion_Agent/Sandbox.lua")
     return lua
 

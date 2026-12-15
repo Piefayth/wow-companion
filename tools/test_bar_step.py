@@ -65,6 +65,9 @@ C_SpellBook = { FindBaseSpellByID = function(id) return BASE[id] or id end }
 C_Item = { PickupItem = function() end, GetItemInfo = function() end }
 C_CVar = { GetCVar = function() return "0" end }
 WC = {
+	Saved = function() end,
+	Kept = function() return {} end,
+	Send = function() end,
 	Companion = { remember = function() end, modules = function() return {} end },
 	Link = {
 		Handle = function(kind, fn) HANDLERS[kind] = fn end,
@@ -77,6 +80,7 @@ WC = {
 	-- Sandbox.lua's record, as it keeps it (tools/test_sandbox.py holds the real one)
 	Sandbox = {
 		Busy = function() return false end,
+		Runs = function() return WowCompanionAgentDB.runs or {} end,
 		Record = function(label, outcome)
 			WowCompanionAgentDB.runs = WowCompanionAgentDB.runs or {}
 			table.insert(WowCompanionAgentDB.runs, { at = 0, label = label, printed = "", outcome = outcome })
@@ -91,7 +95,7 @@ function ANSWER(steps) HANDLERS.batch({ steps = steps }) end
 def main():
     lua = luagame.runtime()
     lua.execute(GAME)
-    for name in ("Chords.lua", "Steps.lua", "Export.lua"):
+    for name in ("AgentStore.lua", "Chords.lua", "Steps.lua", "Export.lua"):
         lua.execute(open(os.path.join(AGENT, name), encoding="utf-8").read())
     fails = []
 

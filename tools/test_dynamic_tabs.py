@@ -19,12 +19,11 @@ def main():
     """)
     load(combat.CORE, "Board")
     for path in combat.CORE_AND_AGENT_FILES:
-        if Path(path).name == "Window.lua":
-            load(combat.AGENT, "Agent")
+        if Path(path).name == "ConvMenu.lua":
+            load(combat.AGENT, "Rename")
         lua.execute(Path(path).read_text(encoding="utf-8"))
     load(combat.LINK, "Pad")
-    load(combat.AGENT, "Rename")
-    load(combat.AGENT, "ConvList")
+    load(combat.AGENT, "Agent")
     lua.execute("CHECK_PARENTED = true")
     assert lua.execute(combat.COLD_LOCKDOWN_STARTUP_ASSERT) == "ok"
     lua.execute(TEST)

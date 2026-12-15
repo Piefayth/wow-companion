@@ -128,6 +128,8 @@ HEARTBEAT = r"""
 local window = CreateFrame("Frame", "WowCompanionLog")
 local t = WC.Transcript.newTranscript(window)
 window.messages = t
+WC.AgentStore.SetBuilt(window)
+WC.AgentStore.SetWindowBuilder(function() return window end)
 WC.Companion.window = function() return window end
 WC.Companion.built = function() return window end
 WC.Companion.compacting = function() return false end
@@ -204,6 +206,8 @@ WowCompanionAgentDB.jobModel = {jobs={[id]=job}}
 local window = CreateFrame("Frame", "WowCompanionLog")
 local t = WC.Transcript.newTranscript(window)
 window.messages = t
+WC.AgentStore.SetBuilt(window)
+WC.AgentStore.SetWindowBuilder(function() return window end)
 WC.Companion.window = function() return window end
 WC.Companion.built = WC.Companion.window
 WC.Companion.compacting = function() return false end
@@ -231,9 +235,12 @@ DETAILS = r"""
 local window = CreateFrame("Frame", "WowCompanionLog")
 local t = WC.Transcript.newTranscript(window)
 window.messages, window.chatWell = t, t.scroll
+WC.AgentStore.SetBuilt(window)
+WC.AgentStore.SetWindowBuilder(function() return window end)
 WC.Companion.built = function() return window end
 WC.Companion.window = WC.Companion.built
 WC.Companion.compacting = function() return false end
+WC.Rename = { CanRename = function() return false end }
 WC.Companion.CanRename = function() return false end
 WC.Conversations.Label = function() return "Main" end
 WC.CombatOff = function(e) return e.noCombat and COMBAT and "Fight" or nil end

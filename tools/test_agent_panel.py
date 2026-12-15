@@ -2015,7 +2015,7 @@ local K = WC.Kept("Agent/Panel")
 local problems = {}
 local function bad(fmt, ...) problems[#problems + 1] = fmt:format(...) end
 local function crossWords()
-	for _, p in ipairs(WC.Window.KeyPrompts(WINDOW)) do
+	for _, p in ipairs(WC.WindowKeys.KeyPrompts(WINDOW)) do
 		if p[1] == "PAD1" then return p[2], p.cant end
 	end
 end

@@ -28,17 +28,15 @@ WC.Jobs = WC.Jobs or {}
 local model
 local function getModel()
 	if model then return model end
-	if type(WowCompanionAgentDB) ~= "table" or not WC.JobsModel then return nil end
-	WowCompanionAgentDB.jobModel = WowCompanionAgentDB.jobModel or {}
-	WowCompanionAgentDB.lines = WowCompanionAgentDB.lines or {}
+	if not WC.AgentStore.Ready() or not WC.JobsModel then return nil end
 	model = WC.JobsModel.new({
 		now = nowMs,
 		wall = wallMs,
 		heard = function() return not WC.Link.Unheard() end,
 		command = command,
 		audit = audit,
-		store = WowCompanionAgentDB.jobModel,
-		lines = WowCompanionAgentDB.lines,
+		store = WC.AgentStore.Table("jobModel"),
+		lines = WC.AgentStore.Table("lines"),
 		resync = function() WC.Stream.Resync() end,
 		changed = function(turn) WC.Send("JOBS_CHANGED", turn) end,
 	})
@@ -88,8 +86,7 @@ end
 -- as a tombstone (JobsModel.lua keeps the tries)
 local GREY, GOOD, BAD = "|cff9d9d9d", "|cff7fd27f", "|cffff7777"
 local function transcriptNow()
-	local frame = WC.Companion.built()
-	return frame and frame.messages
+	return WC.Transcript and WC.Transcript.Current and WC.Transcript.Current() or nil
 end
 -- What a message's header says, derived from its job alone (one source of
 -- truth, so a cancel survives a reload)
@@ -259,14 +256,14 @@ local function refresh(transcript, view, turn)
 			live = transcript:AddLive("", "")
 			live.slot, live.stamp = view, stamp
 		end
-		local label = WC.Companion.engineLabel and WC.Companion.engineLabel(view) or "Claude"
+		local label = WC.AgentStore.EngineLabel(view)
 		local header = "|cffffd100" .. label .. "|r" .. live.stamp
 		live.header, live.ids, live.lead, live.since = header, entry.ids, entry.lead, entry.since
 		local status = model:WorkStatus(view)
 		live.status = entry.away and (GREY .. WC.Link.UNHEARD .. "|r") or WORDS[status]
 		local leader = model:Job(entry.lead)
 		local doing = leader and leader.text or (not entry.view and entry.text) or "thinking"
-		live.fallback = WC.Companion.compacting(view) and "compacting the conversation"
+		live.fallback = WC.AgentStore.Compacting(view) and "compacting the conversation"
 			or ("%ds  %s"):format(WC.Jobs.Age(entry.since), doing:gsub("[\r\n]", " "):gsub("|", "||"))
 		WC.Jobs.PaintPreview(view)
 	end
@@ -390,7 +387,7 @@ function WC.Jobs.Refresh(turn)
 		return
 	end
 	local view = WowCompanion_ViewSlot()
-	local history = WowCompanionAgentDB.log or {}
+	local history = WC.AgentStore.Log()
 	local rebuild = t.batching or t.last and history[t.last] ~= t.entry
 	if rebuild then
 		t:SavePosition(view)
@@ -402,7 +399,9 @@ function WC.Jobs.Refresh(turn)
 	if rebuild then t:Hold(false, view) else t:Batch(false) end
 end
 
-WC.Module("JobTranscript"):On("JOBS_CHANGED", WC.Jobs.Refresh)
+local jobTranscript = WC.Module("JobTranscript")
+jobTranscript:On("JOBS_CHANGED", WC.Jobs.Refresh)
+jobTranscript:On("TRANSCRIPT_SHOW", WC.Jobs.Refresh)
 
 WC.Jobs.Model = getModel
 

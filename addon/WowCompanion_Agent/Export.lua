@@ -2,10 +2,8 @@
 -- SavedVariables at every reload and logout, its sections written by one writer for the
 -- save and for a live read alike (WowCompanion_ExportText(name): that section as it is
 -- now, for the strip); and the form notes the reach section rests on
--- (WowCompanionAgentDB.spellForms, per character by GUID). It reads Chords and Companion
--- through their named functions; Agent.lua calls WC.Export.Context() and
--- WC.Export.NoteForms(); an addon that needs the Agent adds a section with
--- WC.Export.Section.
+-- (AgentStore "spellForms", per character by GUID). An addon that needs the Agent adds
+-- a section with WC.Export.Section.
 
 -- the character's forms or stances, from the game (none for most classes):
 -- names in bar order, and a set of the names
@@ -27,7 +25,7 @@ local bookEntries = chords.bookEntries
 local chordFor = chords.chordFor
 local slotHas = chords.slotHas
 local spellName = chords.spellName
-local effectiveModules = WC.Companion.modules
+local effectiveModules = WC.AgentStore.Modules
 local newline = string.char(10)
 -- every section in order, the Agent's then those added (WC.Export.Section):
 -- { name, fn(line, part) }
@@ -70,10 +68,10 @@ local function noteForms()
 	if InCombatLockdown() then
 		return
 	end
-	WowCompanionAgentDB.spellForms = WowCompanionAgentDB.spellForms or {}
+	local forms = WC.AgentStore.Table("spellForms")
 	local guid = UnitGUID("player")
-	WowCompanionAgentDB.spellForms[guid] = WowCompanionAgentDB.spellForms[guid] or {}
-	local store = WowCompanionAgentDB.spellForms[guid]
+	forms[guid] = forms[guid] or {}
+	local store = forms[guid]
 	local form = tostring(GetShapeshiftForm and GetShapeshiftForm() or 0)
 	for _, entry in ipairs(bookEntries()) do
 		local key = tostring(entry.id)
@@ -103,7 +101,8 @@ end
 
 local function reachLines(line, frames)
 	WC.Safely("noting forms", noteForms)
-	local store = WowCompanionAgentDB.spellForms and WowCompanionAgentDB.spellForms[UnitGUID("player")] or {}
+	local forms = WC.AgentStore.Get("spellForms")
+	local store = forms and forms[UnitGUID("player")] or {}
 	local where = {}
 	local function reach(name, place)
 		if type(name) == "string" and name ~= "" then
@@ -256,10 +255,10 @@ end
 -- The last export kept, marked with why (the character released, or the export
 -- itself failed): never a blank one, never an old one passing as current.
 local function keepLast(why)
-	local kept = (WowCompanionAgentDB.context or ""):gsub("^%-%- kept: [^\n]*\n", "")
-	WowCompanionAgentDB.context = ("-- kept: the export at %s %s, so this is the one before it\n")
-		:format(date("%Y-%m-%d %H:%M:%S"), why) .. kept
-	WowCompanionAgentDB.exportFailures = { "kept the last export: " .. why }
+	local kept = (WC.AgentStore.Get("context") or ""):gsub("^%-%- kept: [^\n]*\n", "")
+	WC.AgentStore.Set("context", ("-- kept: the export at %s %s, so this is the one before it\n")
+		:format(date("%Y-%m-%d %H:%M:%S"), why) .. kept)
+	WC.AgentStore.Set("exportFailures", { "kept the last export: " .. why })
 end
 
 section("character", function(line, part)
@@ -529,7 +528,7 @@ end)
 section("steps run", function(line)
 	line("-- the last steps the game ran for you (agent code, bar and macro steps), this")
 	line("-- session and before, oldest first")
-	local runs = WowCompanionAgentDB.runs or {}
+	local runs = WC.Sandbox and WC.Sandbox.Runs and WC.Sandbox.Runs() or {}
 	for at = math.max(1, #runs - 9), #runs do
 		local run = runs[at]
 		line(("%s %s: %s"):format(date("%H:%M:%S", run.at or 0), tostring(run.label),
@@ -546,7 +545,7 @@ end)
 -- Lua errors are not here: the PC reads them live from the game's own log
 -- (src/context.rs, Logs/General.log), where Blizzard writes every one
 section("blocked", function(line)
-	local blocked = WowCompanionAgentDB.blocked or {}
+	local blocked = WC.AgentStore.Blocked()
 	line("-- actions the game blocked (\"Interface action failed\"), newest first")
 	for at = #blocked, math.max(1, #blocked - 9), -1 do
 		local b = blocked[at]
@@ -555,14 +554,16 @@ section("blocked", function(line)
 	if #blocked == 0 then line("none") end
 	-- the notices with no ADDON_ACTION_BLOCKED (SmartNavigation's wrapped calls),
 	-- each with our calling line (Sandbox.lua's hook)
-	local notices = WowCompanionAgentDB.blockedNotices or {}
+	local notices = WC.Sandbox and WC.Sandbox.BlockedNotices and WC.Sandbox.BlockedNotices() or {}
 	for at = #notices, math.max(1, #notices - 9), -1 do
 		line("notice " .. tostring(notices[at]))
 	end
-	if WowCompanionAgentDB.blockedTaint then
-		line("controller cursor taint at the first failure: " .. WowCompanionAgentDB.blockedTaint)
+	local taint = WC.Sandbox and WC.Sandbox.BlockedTaint and WC.Sandbox.BlockedTaint()
+	if taint then
+		line("controller cursor taint at the first failure: " .. taint)
 	end
-	if WowCompanionAgentDB.blockedAudit then line(WowCompanionAgentDB.blockedAudit) end
+	local audit = WowCompanion_TaintAudit and WowCompanion_TaintAudit.BlockedAudit and WowCompanion_TaintAudit.BlockedAudit()
+	if audit then line(audit) end
 end)
 
 -- The given sections' lines, each under its heading and a line saying when it was
@@ -620,12 +621,12 @@ local function exportContext()
 	table.insert(out, 1, ("-- WowCompanion context, %s, client %s build %s")
 		:format(stamp, tostring(version), tostring(build)))
 	table.insert(out, 2, "")
-	if released and WowCompanionAgentDB.context then
+	if released and WC.AgentStore.Get("context") then
 		keepLast("found the character released (" .. released .. ")")
 		return #out
 	end
-	WowCompanionAgentDB.exportFailures = #failures > 0 and failures or nil
-	WowCompanionAgentDB.context = table.concat(out, newline) .. newline
+	WC.AgentStore.Set("exportFailures", #failures > 0 and failures or nil)
+	WC.AgentStore.Set("context", table.concat(out, newline) .. newline)
 	return #out
 end
 
@@ -639,6 +640,7 @@ WC.Export = {
 		geterrorhandler()("the export: " .. tostring(lines))
 		return 0
 	end,
+	Failures = function() return WC.AgentStore.Get("exportFailures") end,
 	NoteForms = noteForms,
 	-- an addon's own section, fn(line, part), written after the Agent's in the order added
 	Section = section,

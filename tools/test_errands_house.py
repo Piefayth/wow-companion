@@ -361,6 +361,7 @@ def main():
                 "SecureHandlerSetFrameRef = SecureHandlerSetFrameRef or function() end "
                 "SecureHandlerWrapScript = SecureHandlerWrapScript or function() end "
                 "WINDOW.currentTab, WINDOW.pages = 2, { [2] = PAGE } "
+                "WC.AgentStore = { Window = function() return WINDOW end, Built = function() return WINDOW end } "
                 "WC.Companion.window = function() return WINDOW end "
                 "WC.Companion.built = function() return WINDOW end "
                 "WC.Perf = { Wrap = function(_, fn) return fn end }")

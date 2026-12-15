@@ -23,7 +23,7 @@ local function chordText(slot)
 	return ""
 end
 
-function WC.Companion.ConvList(frame, well, current)
+local function build(frame, well, current)
 	local pool, open, first, hovered = {}, current or "", 1, nil
 	local states, labels = {}, {}
 	local indicators
@@ -36,7 +36,7 @@ function WC.Companion.ConvList(frame, well, current)
 	title.name:SetJustifyH("LEFT")
 	title.name:SetWordWrap(false)
 	title:RegisterForClicks("RightButtonUp")
-	title:SetScript("OnClick", function() WC.Window.Menu() end)
+	title:SetScript("OnClick", function() WC.WindowKeys.Menu() end)
 	WC.MarkIgnored(title)
 	frame.convTitle = title
 
@@ -48,7 +48,7 @@ function WC.Companion.ConvList(frame, well, current)
 		b.name:SetTextColor(unpack(S.NAME))
 		b:SetScript("OnEnter", function() if WC.Mouse() then b.name:SetTextColor(unpack(S.GOLD)) end end)
 		b:SetScript("OnLeave", function() b.name:SetTextColor(unpack(S.NAME)) end)
-		b:SetScript("OnClick", function() WC.Window.StepConversation(delta) end)
+		b:SetScript("OnClick", function() WC.WindowKeys.StepConversation(delta) end)
 		WC.MarkIgnored(b)
 		b:Hide()
 		return b
@@ -103,7 +103,7 @@ function WC.Companion.ConvList(frame, well, current)
 		b:SetScript("OnClick", function(_, mouse)
 			if b.key ~= nil then
 				WowCompanion_SetConversation(b.key)
-				if mouse == "RightButton" then WC.Window.Menu() end
+				if mouse == "RightButton" then WC.WindowKeys.Menu() end
 			end
 		end)
 		function b.Paint(label, word)
@@ -172,7 +172,7 @@ function WC.Companion.ConvList(frame, well, current)
 			local names, marks, chordsByKey, total = {}, {}, {}, -GAP
 			for _, key in ipairs(list) do
 				local nw = nameWidth(labels[key])
-				local w = states[key] or (WC.Companion.tabMark and WC.Companion.tabMark(key)) or ""
+				local w = states[key] or WC.AgentStore.TabMark(key) or ""
 				states[key] = w
 				local ct = (chords and not WC.Mouse()) and chordText(key) or ""
 				chordsByKey[key] = ct
@@ -296,7 +296,9 @@ function WC.Companion.ConvList(frame, well, current)
 	frame.headIndicators = indicators
 	well:HookScript("OnSizeChanged", layout)
 	well:EnableMouseWheel(true)
-	well:SetScript("OnMouseWheel", function(_, delta) WC.Window.StepConversation(delta > 0 and -1 or 1) end)
+	well:SetScript("OnMouseWheel", function(_, delta) WC.WindowKeys.StepConversation(delta > 0 and -1 or 1) end)
 	WC.Module("ConvList"):On("INPUT_MODE", layout)
 	layout()
 end
+
+WC.ConvList = { Build = build }

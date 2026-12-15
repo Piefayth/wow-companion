@@ -56,9 +56,7 @@ local BAND_DIV_GAP = 16              -- air on each side of a lead band's intern
 local BAND_ROW_PAD = 2               -- flush margin between a lead row's Style.Lamp and its medium vine
 
 local function dbPanels()
-	if type(WowCompanionAgentDB) ~= "table" then return {} end
-	WowCompanionAgentDB.panels = WowCompanionAgentDB.panels or {}
-	return WowCompanionAgentDB.panels
+	return WC.AgentStore.Table("panels")
 end
 
 local function currentSlot()
@@ -112,7 +110,7 @@ function P.Frame()
 end
 
 function P.Prepare(frame)
-	return ensureUI(frame or (WC.Companion and WC.Companion.built and WC.Companion.built()))
+	return ensureUI(frame or WC.AgentStore.Built())
 end
 
 function P.Focused()
@@ -135,7 +133,7 @@ openInTab = function(addr)
 		tab = "Chat",
 		trail = { "Chat", title },
 		back = function()
-			if WC.Companion and WC.Companion.ShowTab then WC.Companion.ShowTab("Chat") end
+			if WC.Pages and WC.Pages.ShowTab then WC.Pages.ShowTab("Chat") end
 			if not WC.Mouse() and P.IsOpen() then P.Focus() end
 		end,
 	}
@@ -157,7 +155,7 @@ function owner:Hover(marker, on)
 end
 function owner:VerbMenu(entry, marker)
 	local menu = P.RowMenu(entry)
-	if #menu > 0 then WC.ConvMenu.Show(menu, K.panel, P.Frame()) end
+	if #menu > 0 then WC.Send("MENU_SHOW", menu, K.panel, P.Frame()) end
 end
 WC.RowOwner(owner.name, owner)
 
@@ -196,6 +194,7 @@ ensureUI = function(frame)
 	end
 	root:EnableMouse(false)
 	if WC.FocusArt and WC.FocusArt.Dress then WC.FocusArt.Dress(root) end
+	if WC.FocusArt and WC.FocusArt.WatchPointer then WC.FocusArt.WatchPointer(root, true) end
 	local stop = _G.WCPanelStop
 	if not stop then
 		local sm, s = pcall(CreateFrame, "Button", "WCPanelStop", root, "SecureFrameTemplate")
@@ -208,7 +207,7 @@ ensureUI = function(frame)
 	WC.HoldCursor(stop)
 	root.panelStop = stop
 	WC.MarkFocusable(root)
-	if WC.Window and WC.Window.PanelFightReady then WC.Window.PanelFightReady(root, frame) end
+	WC.Send("PANEL_READY", root, frame)
 	ui.root = root
 	ui.rock = root
 
@@ -456,7 +455,7 @@ ensureUI = function(frame)
 	panel:SetScript("OnMouseUp", function(_, button)
 		if button == "RightButton" then
 			local menu = P.RowMenu(P.Chosen())
-			if #menu > 0 then WC.ConvMenu.Show(menu, panel, root) end
+			if #menu > 0 then WC.Send("MENU_SHOW", menu, panel, root) end
 		end
 	end)
 
@@ -579,7 +578,7 @@ ensureUI = function(frame)
 		function(it) P.OnOpen(it) end,
 		function(it, row)
 			local menu = P.RowMenu(it)
-			if #menu > 0 then WC.ConvMenu.Show(menu, row or panel, root) end
+			if #menu > 0 then WC.Send("MENU_SHOW", menu, row or panel, root) end
 		end
 	)
 	ui.list.sidePad = PAD
@@ -840,7 +839,7 @@ function P.IsLive()
 end
 
 local function layout(publication)
-	local frame = WC.Companion.built()
+	local frame = WC.AgentStore.Built()
 	if frame then frame.placeRoom(publication) end
 end
 
@@ -1082,7 +1081,7 @@ local function fit(ui, top, body, publication)
 end
 
 draw = function(publication)
-	local frame = WC.Companion and WC.Companion.built and WC.Companion.built()
+	local frame = WC.AgentStore.Built()
 	if not frame then return end
 	local ui = ensureUI(frame)
 	if not ui then return end
@@ -1510,7 +1509,7 @@ closePanel = function(slot)
 		end
 		layout()
 	else
-		WC.Window.PublishSlots(WC.Companion.built())
+		WC.Send("PANEL_SLOTS_CHANGED", WC.AgentStore.Built())
 	end
 end
 
@@ -1929,8 +1928,8 @@ local function present(slot, keepLive)
 		return
 	end
 	K.dirty[slot] = nil
-	local frame = WC.Companion.built()
-	if slot ~= currentSlot() then return WC.Window.PublishSlots(frame) end
+	local frame = WC.AgentStore.Built()
+	if slot ~= currentSlot() then return WC.Send("PANEL_SLOTS_CHANGED", frame) end
 	local ui = K.ui
 	local prior, record = ui and ui.record, activeRecord()
 	local keep = keepLive and prior and record and ui.slot == slot
@@ -1990,7 +1989,7 @@ local function present(slot, keepLive)
 		end
 		K.nav, K.chosen, K.hovered, K.built, K.freeScroll = nil, nil, nil, nil, nil
 	end
-	if not frame or not frame:IsShown() or frame.currentTab ~= 1 then return WC.Window.PublishSlots(frame) end
+	if not frame or not frame:IsShown() or frame.currentTab ~= 1 then return WC.Send("PANEL_SLOTS_CHANGED", frame) end
 	layout({ first = not scroll, follow = follow, live = record and record.live })
 	ui = K.ui
 	if not ui or not ui.root:IsShown() then return end
@@ -2150,4 +2149,7 @@ local function refresh()
 end
 for _, message in ipairs({ "ITEM_ARRIVED", "ERRANDS_CHANGED", "MAIL_CHANGED", "AH_OWNED", "AH_BIDS", "AH_LOOK" }) do
 	mod:On(message, refresh)
+end
+if K.ui and K.ui.root and WC.FocusArt and WC.FocusArt.WatchPointer then
+	WC.FocusArt.WatchPointer(K.ui.root, true)
 end
