@@ -346,8 +346,9 @@ def harvest_shapes(lua, M):
                                               near=9, range={101: 1}, speed=0, runspeed=7, mine=False)])
                         rec.pop("as", None)
                     # Each chunk's first edge is a calm, placed plate reading, sure to reach Places'
-                    # observation (which alone reads an edge's place): left to the draw, whether one did
-                    # flipped with the generated values (edge.y, the 2026-12-15 review)
+                    # observation (which alone reads an edge's place): left to the draw, no journal edge
+                    # reached it and edge.y's readers hung on one live record, lost to schema 32's draw
+                    # (2026-12-15)
                     if kind == "edge" and i == 0:
                         calm = dict(edge="in", npc=9, life=1, near=9, dead=False, loading=False, x=500, y=500, tap=False,
                                     combat=False, target=False, threat=-1, mine=False, speed=0, runspeed=7)
