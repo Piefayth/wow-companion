@@ -169,7 +169,8 @@ local function header(ent)
 	end
 	local count = kind == "list" and (model.right or model.count)
 	local back = WC.Nav.BackLeaves(nav) and trailName(nav:Under().place) or nil
-	local barred = UI.wait and UI.wait:Shown()
+	-- A pending list has no final count, even before the bar appears.
+	local barred = UI.waiting or UI.wait and UI.wait:Shown()
 	local function labelOf(pl) return trailName(pl, pendingModel and pl == place) end
 	UI.header:Draw(WC.Nav.Crumbs(nav, labelOf), not barred and count and (type(count) == "number" and S.Count(count) or count) or "",
 		nil, true, verbs, back)

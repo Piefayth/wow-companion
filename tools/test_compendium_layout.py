@@ -210,7 +210,15 @@ local room = u.header.trail.room
 assert(room and room>0 and u.header.state:GetText()==tostring(#specs))
 u.waiting=true
 u.drawShown()
-assert(u.header.state:GetText()=="" and room==u.header.trail.room)
+assert(u.header.state:GetText()=="", "pending list still shows a count")
+assert(room==u.header.trail.room, "waiting moved the trail")
+local bar = u.header.progress
+u.wait:Update(c.BookNav:Top(),1,2,"Working out where it walks",1,1,true,true)
+u.drawShown()
+assert(bar:IsShown() and u.header.state:GetText()=="" and room==u.header.trail.room)
+assert(bar.text:GetText()=="50%" and bar.text:GetStringWidth()<=bar:GetWidth())
+assert(u.header.trail.x + room < p.host.head:GetWidth() + bar.pts.RIGHT[1] - bar:GetWidth())
+u.wait:Cancel()
 MOUSE=false
 c.BookRedraw()
 assert(not u.dock.frame:IsShown() and u.preview.pts.BOTTOMRIGHT[2]==S.PANEL_PAD)

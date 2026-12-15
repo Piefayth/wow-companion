@@ -337,6 +337,18 @@ local WAIT_ONSET = 0.15
 function WC.PageWait(progress, onEnded)
 	local wait = {}
 	local waitKey, ended
+	local text = progress.text
+	text:SetWordWrap(false)
+	local function fit()
+		local w = wait.current
+		if not (w and w.shown) then return end
+		local width = progress:GetWidth()
+		text:SetWidth(0)
+		text:SetText(w.words)
+		if w.percent and text:GetStringWidth() > width then text:SetText(w.percent) end
+		text:SetWidth(math.max(1, width))
+	end
+	progress:SetScript("OnSizeChanged", fit)
 	function wait:Update(owner, done, total, words, stage, stages, drawn, withPct)
 		if done == nil then
 			local w = self.current
@@ -369,11 +381,8 @@ function WC.PageWait(progress, onEnded)
 		local share = measured and math.max(0, math.min(done, total) / total) or 0
 		local raw = (stage - w.from + share) / math.max(1, stages - w.from + 1)
 		w.f = math.max(w.f or 0, math.max(0, math.min(1, raw)))
-		if withPct and words and measured then
-			w.words = ("%s  %d%%"):format(words, math.min(99, math.floor(100 * w.f)))
-		else
-			w.words = words or ("%d%%"):format(math.floor(100 * w.f))
-		end
+		w.percent = withPct and measured and ("%d%%"):format(math.min(99, math.floor(100 * w.f))) or nil
+		w.words = words and w.percent and words .. "  " .. w.percent or words or ("%d%%"):format(math.floor(100 * w.f))
 		if not w.shown and not measured and (now - w.at) < WAIT_ONSET then
 			return true
 		end
@@ -382,6 +391,7 @@ function WC.PageWait(progress, onEnded)
 		if key ~= waitKey then
 			waitKey = key
 			progress:Set(w.f, 1, w.words)
+			fit()
 		end
 		progress:Show()
 		return true
