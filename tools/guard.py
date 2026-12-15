@@ -3,7 +3,8 @@ leak or a busy loop stops that process alone, never the player's game or the mac
 rule, 2026-12-05: agents may work while they play, but never crash an application; a test's leak
 grew one Python to 16 GB and Windows killed the desktop's compositor, the browser and Battle.net).
 
-Launch a tool with `python -I tools/guard.py <script> [args]` (script relative to the working directory).
+Launch a tool with `python -I tools/guard.py <script.py|program.exe> [args]`.
+Windows executables run directly in the same job.
 The launcher joins the job before it creates the tool's interpreter. Its children inherit the
 limits before Python starts. The worker sets up the package path before executing the tool.
 Call contain(total_gb=8) for a tighter shared budget (builds and the test suite).
@@ -273,8 +274,9 @@ if __name__ == "__main__":
     contain()
     import subprocess
     if not sys.argv[1:]:
-        sys.exit("usage: python -I tools/guard.py <script> [args]")
-    sys.exit(subprocess.call(child() + sys.argv[1:]))
+        sys.exit("usage: python -I tools/guard.py <script.py|program.exe> [args]")
+    prefix = [] if sys.argv[1].lower().endswith(".exe") else child()
+    sys.exit(subprocess.call(prefix + sys.argv[1:]))
 elif os.environ.get("WC_INPUTS"):
     import inputs
     inputs.record(os.environ["WC_INPUTS"])

@@ -89,6 +89,10 @@ def main():
         p = subprocess.run(PY + ["-c", PRIORITY % HERE], capture_output=True, text=True)
         if p.stdout.split() != ["16384", "16384"]:
             fails.append("priority, the contained and its child: %r (want below normal, 16384, both)" % p.stdout.strip())
+        native = subprocess.run(PY + [guard.__file__, *PY, "-c", PRIORITY % HERE + "\nsys.exit(7)"],
+                                capture_output=True, text=True)
+        if native.returncode != 7 or native.stdout.split() != ["16384", "16384"]:
+            fails.append(f"native job priority or exit code changed: {native}")
     for f in fails:
         print("FAIL", f)
     print("guard: %d failed" % len(fails))
