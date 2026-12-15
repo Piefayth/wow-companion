@@ -12,7 +12,7 @@
 local S = WC.Style
 local TIP_GAP = 24 -- a row's item tooltip from the header band's right end: clear of the window's border
 local CHART_MIN = 110 -- minimum readable price plot with its axes
-local ITEM_GAP = 12 -- the panel's item block under its lines
+local ITEM_GAP = 12
 local R = WC.Row
 
 function WC.ToolPage(p, home, name, messages, events)
@@ -142,21 +142,13 @@ function WC.ToolPage(p, home, name, messages, events)
 		facts.scroll:SetHeight(math.max(1, math.min(height, detail:GetHeight() + top)))
 		facts.scroll:SetShown(#list > 0)
 		facts:Overflow()
+		if not self.itemLines then return layItem(self) end
+		-- Lines ends at the last row's ink. Finish its pitch before the next block.
 		local foot = top - height
-		local spare = detail:GetHeight() + foot - S.CLEAR
-		local high
-		if self.itemLines then
-			local width = itemHost:Width(self.detailWidth)
-			local whole, least = S.TipHeight(self.itemLines, width, itemPage)
-			local gap = (#list > 0 or charted) and ITEM_GAP or 0
-			high = math.min(whole, spare - gap)
-			if high < least then
-				high = nil
-			else
-				foot = foot - gap
-			end
-		end
-		layItem(self, foot, high)
+		if #list > 0 then foot = foot - (linesView.LINE_PITCH - S.SIZE.row) - ITEM_GAP end
+		local whole, least = S.TipHeight(self.itemLines, itemHost:Width(self.detailWidth), itemPage)
+		local high = math.min(whole, detail:GetHeight() + foot - S.CLEAR)
+		layItem(self, foot, high >= least and high or nil)
 	end
 
 	-- Selection only updates the pane. The row's kind determines what its release can do.
