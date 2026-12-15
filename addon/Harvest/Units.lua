@@ -25,9 +25,11 @@
 -- game's other windows of an NPC or object (bank, mailbox, flight master, innkeeper, trainer...), and
 -- a "gossip" line of a gossip window's option IDs and icons.
 local H = Harvest
+local seen = {}
+H.Hook("reset", "Units", function() seen = {} end)
 
 H.On("Units", function(rec)
-	if rec.kind == "done" and rec.add and not rec.base then H.model.seen = {} end
+	if rec.kind == "done" and rec.add and not rec.base then seen = {} end
 end)
 
 -- the quests a unit counts for, as its tooltip lists them (a QuestTitle line each, carrying the
@@ -50,7 +52,6 @@ local function quests(unit)
 end
 
 local function sighted(unit, via, kind, npc, guid)
-	local seen = H.model.seen
 	if kind == "object" and via == "soft" then
 		-- a world object the player stood at (soft interact), looted or not: its ID and where
 		H.Count("soft.object")
@@ -74,15 +75,15 @@ local function sighted(unit, via, kind, npc, guid)
 		sex = H.Read("unit.sex", UnitSex(unit)), pvp = H.Read("unit.pvp", UnitIsPVP(unit)),
 		uclass = H.Read("unit.uclass", (select(2, UnitClassBase(unit)))),
 		behind = behind,
-		drunk = H.model.drunk, ctype = H.Read("unit.ctype", (select(2, UnitCreatureType(unit)))), related = related,
+		drunk = H.Drunk(), ctype = H.Read("unit.ctype", (select(2, UnitCreatureType(unit)))), related = related,
 		quests = related ~= false and quests(unit) or nil, combat = combat, target = target, threat = threat,
 		life = H.Life(guid) })
 	seen[via .. guid] = true
 end
 
-function H.PlateSight(unit, p)
+H.OnPlate(function(unit, p)
 	sighted(unit, "plate", "npc", p.npc, p.guid)
-end
+end)
 
 local function token(unit, via)
 	return function() sighted(unit, via, H.Source(unit, "unit." .. via)) end

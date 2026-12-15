@@ -2,7 +2,7 @@
 -- ride; player/research/own-navigation-plan-2026-12-05.md): where the player is, sampled every
 -- SAMPLE seconds, with their own speed and whether they are on a taxi; the spells of theirs that
 -- succeed (UNIT_SPELLCAST_SUCCEEDED) and the loading screens, for what a jump followed; the node of
--- the flight map open (Taxis.lua's H.model.flightNode, kept NODE_KEPT seconds after the map closed: a
+-- the flight map open (Taxis.lua's H.FlightNode, kept NODE_KEPT seconds after the map closed: a
 -- flight taken later says no node, never a wrong one), for where a flight was taken. A stretch
 -- carried ends at every loading screen, reload and logout (PLAYER_LEAVING_WORLD, which the game sends
 -- before PLAYER_LOGOUT, when Journal.lua closes the session's chunk: unmeasured here).
@@ -24,14 +24,18 @@ local M = H.Model
 local SAMPLE = 0.25 -- seconds between samples
 local NODE_KEPT = 5 -- seconds a closed flight map's node is still the one a take-off was at
 
+local tr
+H.Hook("reset", "Travel", function() tr = nil end)
+
 local function travel()
-	if not H.model.travel then H.model.travel = M.Travel(H.Write) end
-	return H.model.travel
+	if not tr then tr = M.Travel(H.Write) end
+	return tr
 end
 
-function H.EndTravel()
+local function endTravel()
 	M.TravelEnd(travel(), GetTime())
 end
+H.Hook("logout", "Travel", endTravel)
 
 local function speeds(run, swim)
 	if InCombatLockdown() or not run then return end
@@ -50,8 +54,7 @@ local function sample()
 	local map, x, y = H.Place()
 	local _, _, _, _, _, _, _, inst = GetInstanceInfo()
 	local taxi = H.Read("travel.taxi", UnitOnTaxi("player"))
-	local shut = H.model.flightShut
-	local node = (not shut or now - shut <= NODE_KEPT) and H.model.flightNode or nil
+	local node = H.FlightNode(now, NODE_KEPT)
 	local p = { t = now, inst = H.Read("travel.inst", inst), wx = H.Read("travel.wx", wx), wy = H.Read("travel.wy", wy),
 		map = map, x = x, y = y, speed = speed, taxi = taxi, node = node }
 	local carried, unexplained = M.TravelSample(travel(), p)
@@ -63,12 +66,12 @@ end
 local wait = 0
 H.Update("Travel.sample", function(self, elapsed)
 	wait = wait + elapsed
-	if wait < SAMPLE or not H.model then return end
+	if wait < SAMPLE or not H.Ready() then return end
 	wait = 0
 	if not pcall(sample) then
 		H.Count("travel.failed")
-		H.EndTravel()
-		H.model.travel = nil
+		endTravel()
+		tr = nil
 	end
 end)
 

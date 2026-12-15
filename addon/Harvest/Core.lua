@@ -34,8 +34,13 @@ H.VERSION = 2
 -- Counted through the chunk and written as its last line: every read site's reads
 -- ("site") and how many of them the game hid ("site!"), and the measurements.
 H.counts = H.counts or {}
-function H.Count(key)
-	H.counts[key] = (H.counts[key] or 0) + 1
+function H.Count(key, n)
+	H.counts[key] = (H.counts[key] or 0) + (n or 1)
+end
+function H.TakeCounts()
+	local rec = H.counts
+	H.counts = {}
+	return rec
 end
 
 -- A value read from the game: nil when it gave none or hid it. A hidden value is
@@ -198,6 +203,10 @@ function H.MapChanged(key, fn)
 	if not ml.byKey[key] then ml.order[#ml.order + 1] = key end
 	ml.byKey[key] = fn
 end
+function H.ResetSession()
+	H.counts, H.lists = {}, {}
+	H.mapListeners.last = nil
+end
 
 -- The game's interaction distances unit is within (CheckInteractDistance's indexes 1 to 4 as
 -- bits 1, 2, 4, 8), read at site; nil in a fight, where the game refuses the call.
@@ -305,7 +314,11 @@ function H.Update(key, fn)
 	return frame
 end
 
--- A file's events: handlers[event](...), once the saved journal is loaded (H.model);
+local core = H.State("Core")
+function H.Ready() return core.ready == true end
+function H.SetReady(on) core.ready = on and true or nil end
+
+-- A file's events: handlers[event](...), once the saved journal is loaded (H.Ready);
 -- units[event] names the one unit an event is wanted for. Keyed by owner/name so a second
 -- run reuses its frame, unregisters stale events and replaces its handler.
 function H.Events(key, handlers, units)
@@ -315,7 +328,7 @@ function H.Events(key, handlers, units)
 		if units and units[event] then frame:RegisterUnitEvent(event, units[event]) else frame:RegisterEvent(event) end
 	end
 	frame:SetScript("OnEvent", function(_, event, ...)
-		if H.model then handlers[event](...) end
+		if core.ready then handlers[event](...) end
 	end)
 	return frame
 end

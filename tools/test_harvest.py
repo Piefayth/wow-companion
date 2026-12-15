@@ -986,6 +986,7 @@ def graveyards():
         function H.Point(_, pos) if pos then return pos.x * 1000, pos.y * 1000 end end
         function H.Place() return MAP end
         function H.Changed() return true end
+        function H.Epoch() return 1 end
         function H.Write(rec) WRITTEN[#WRITTEN + 1] = rec end
         Fire = function(event, ...) if handlers[event] then handlers[event](...) end end
         Move = function() for _, fn in ipairs(onMap) do fn() end end
@@ -1070,6 +1071,8 @@ def empty_source():
         local handlers = {}
         WRITTEN = {}
         function H.Events(_, h) for k, v in pairs(h) do handlers[k] = v end end
+        function H.Hook() end
+        function H.Recording() return HarvestDB and HarvestDB.on and true or false end
         function H.Count() end
         function H.Read(_, v) return v end
         function H.Place() return 1454, 500, 600 end
@@ -1114,8 +1117,8 @@ def empty_source():
     g = lua.globals()
     g.Fire("PLAYER_LOGIN")
     lua.execute("""
-        Harvest.model = Harvest.Model.new({}, Harvest.Write)
-        local m = Harvest.model
+        local m = Harvest.Model.new({}, Harvest.Write)
+        Harvest.Session = function() return m end
         Harvest.Model.Kill(m, "corpse", 100, {npc=9, group=0})
         Harvest.Model.Verdict(m, "corpse", true, 0)
         Fire("LOOT_OPENED")

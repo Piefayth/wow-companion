@@ -21,16 +21,19 @@ local function map()
 	if info and not NO_QUESTS[info.mapType] then return m end
 end
 
+local asked
+H.Hook("reset", "Questlines", function() asked = nil end)
+
 local ask = H.Calm(function()
 	local m = map()
-	if not m or m == H.model.asked then return end
-	H.model.asked = m
+	if not m or m == asked then return end
+	asked = m
 	C_QuestLine.RequestQuestLinesForMap(m)
 end)
 
 local read = H.Calm(function()
 	local m = map()
-	if not m or H.model.asked ~= m then return end
+	if not m or asked ~= m then return end
 	local lines = H.Read("questline.list", C_QuestLine.GetAvailableQuestLines(m))
 	if not lines then return end
 	H.Count("m16.calls")
@@ -55,7 +58,7 @@ H.Events("Questlines", {
 	ZONE_CHANGED_INDOORS = ask,
 	QUESTLINE_UPDATE = function(requestRequired)
 		if requestRequired then
-			H.model.asked = nil
+			asked = nil
 			ask()
 		else
 			read()

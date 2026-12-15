@@ -9,17 +9,6 @@
 # A bare global guarded by G = G or {} declares a namespace. Its first load provides the root.
 # An individual field with one file-scope assignment and no mutation is constant for this check.
 # Computed keys have no invented name. Indexed writes to named data fields mutate the field.
-fwd-ref Harvest Core.lua -> Journal.lua
-fwd-ref Harvest Core.lua -> Model.lua
-fwd-ref Harvest Journal.lua -> Edges.lua
-fwd-ref Harvest Journal.lua -> Height.lua
-fwd-ref Harvest Journal.lua -> Holidays.lua
-fwd-ref Harvest Journal.lua -> Travel.lua
-fwd-ref Harvest Journal.lua -> Vendors.lua
-fwd-ref Harvest Journal.lua -> Windows.lua
-fwd-ref Harvest Soft.lua -> Edges.lua
-fwd-ref Harvest Travel.lua -> Taxis.lua
-fwd-ref Harvest Units.lua -> Edges.lua
 fwd-ref SimpleController Core.lua -> Editor.lua
 fwd-ref SimpleController_Bars API.lua -> Bars.lua
 fwd-ref SimpleController_Group Cells.lua -> Auras.lua
@@ -44,48 +33,12 @@ fwd-ref WowCompanion_Link Pad.lua -> Link.lua
 fwd-ref WowCompanion_Link Stream.lua -> Status.lua
 fwd-ref WowCompanion_Link Stream.lua -> Strip.lua
 fwd-ref WowCompanion_Link Strip.lua -> Status.lua
-fwd-ref WowCompanion_Loot Loot.lua -> LootData.lua
-fwd-ref WowCompanion_Market Market.lua -> Coins.lua
-fwd-ref WowCompanion_Market Market.lua -> Stats.lua
-fwd-ref WowCompanion_Market Market.lua -> Trade.lua
-fwd-ref WowCompanion_Market Price.lua -> Mail.lua
-scc Harvest Anchors.lua,Character.lua,Core.lua,Edges.lua,Height.lua,Holidays.lua,Journal.lua,Kills.lua,Model.lua,Path.lua,Taxis.lua,Travel.lua,Units.lua,Vendors.lua,Windows.lua
 scc SimpleController Core.lua,Editor.lua
 scc SimpleController_Bars API.lua,Bars.lua
 scc SimpleController_Group Cells.lua,Cursor.lua,Group.lua,Paint.lua
 scc SimpleController_Spin Settings.lua,Spin.lua
 scc SimpleController_Wheels Ring.lua,Settings.lua,Wheel.lua
 scc WowCompanion_Link Chat.lua,ChatWheel.lua,Conversations.lua,Link.lua,Pad.lua,Status.lua,Stream.lua,Strip.lua
-scc WowCompanion_Loot Loot.lua,LootData.lua
-scc WowCompanion_Market Market.lua,Trade.lua
-xf-read Harvest Harvest.counts Core.lua
-xf-read Harvest Harvest.counts Height.lua
-xf-read Harvest Harvest.counts Journal.lua
-xf-read Harvest Harvest.lists Core.lua
-xf-read Harvest Harvest.mapListeners.last Core.lua
-xf-read Harvest Harvest.model Character.lua
-xf-read Harvest Harvest.model Containers.lua
-xf-read Harvest Harvest.model Core.lua
-xf-read Harvest Harvest.model Edges.lua
-xf-read Harvest Harvest.model Handins.lua
-xf-read Harvest Harvest.model Holidays.lua
-xf-read Harvest Harvest.model Kills.lua
-xf-read Harvest Harvest.model Path.lua
-xf-read Harvest Harvest.model Pois.lua
-xf-read Harvest Harvest.model Questlines.lua
-xf-read Harvest Harvest.model Quests.lua
-xf-read Harvest Harvest.model Taxis.lua
-xf-read Harvest Harvest.model Trainers.lua
-xf-read Harvest Harvest.model Travel.lua
-xf-read Harvest Harvest.model Units.lua
-xf-read Harvest Harvest.model Vignettes.lua
-xf-read Harvest Harvest.model Windows.lua
-xf-read Harvest Harvest.model.drunk Units.lua
-xf-read Harvest Harvest.model.flightNode Travel.lua
-xf-read Harvest Harvest.model.flightShut Travel.lua
-xf-read Harvest HarvestDB.on Height.lua
-xf-read Harvest HarvestDB.on Path.lua
-xf-read Harvest HarvestDB.on Windows.lua
 xf-read Harvest_Checklist HarvestChecklist.Book.RECORD_KINDS BookStore.lua
 xf-read Harvest_Checklist HarvestChecklist.BookIndex BookEntityModel.lua
 xf-read Harvest_Checklist HarvestChecklist.BookIndex BookItemModel.lua
@@ -149,22 +102,6 @@ xf-read WowCompanion_Link WC.Conversations.pins CompanionSettings.lua
 xf-read WowCompanion_Link WC.Conversations.pins Pad.lua
 xf-read WowCompanion_Link WowCompanionLinkDB.loads CompanionSettings.lua
 xf-read WowCompanion_Link WowCompanionLinkDB.loads Strip.lua
-xf-read WowCompanion_Loot WowCompanionLootDB.containers LootData.lua
-xf-read WowCompanion_Loot WowCompanionLootDB.fish LootData.lua
-xf-read WowCompanion_Loot WowCompanionLootDB.mobs LootData.lua
-xf-read WowCompanion_Loot WowCompanionLootDB.nodes LootData.lua
-xf-read WowCompanion_Loot WowCompanionLootDB.party LootData.lua
-xf-read WowCompanion_Loot WowCompanionLootDB.session LootData.lua
-xf-read WowCompanion_Loot WowCompanionLootDB.session.at LootData.lua
-xf-read WowCompanion_Loot WowCompanionLootDB.session.g LootData.lua
-xf-read WowCompanion_Loot WowCompanionLootDB.session.k LootData.lua
-xf-read WowCompanion_Market WowCompanionMarketDB.gold Mail.lua
-xf-write Harvest Harvest.counts Core.lua
-xf-write Harvest Harvest.counts Journal.lua
-xf-write Harvest Harvest.lists Core.lua
-xf-write Harvest Harvest.lists Journal.lua
-xf-write Harvest Harvest.mapListeners.last Core.lua
-xf-write Harvest Harvest.mapListeners.last Journal.lua
 xf-write SimpleController_Wheels SimpleControllerRing.look Ring.lua
 xf-write SimpleController_Wheels SimpleControllerRing.look Settings.lua
 xf-write SimpleController_Wheels SimpleControllerWheelsDB.wheels Settings.lua

@@ -97,11 +97,10 @@ def writer():
         h.Company=function() return {} end
         h.Professions=function() end
         h.HarvestRank=function() end
-        h.Holidays=function() end
+        h.TakeCounts=function() return {} end
+        h.ResetSession=function() end
+        h.SetReady=function() end
         h.Read=function(_,v) return v end
-        h.mapListeners={order={},byKey={}}
-        h.EndTravel=function() end
-        h.FinishWindows=function() end
         C_CVar.GetCVar=function() return "1" end
         UnitRace=function() end
         UnitClass=function() end

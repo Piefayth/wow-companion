@@ -65,6 +65,34 @@ local CHUNK = 900 -- seconds a chunk stays open
 -- each take what they are for
 local journal = H.State("Journal")
 if journal.early == nil and not journal.why then journal.early = {} end
+journal.hooks = journal.hooks or {}
+
+local function runHooks(phase, ...)
+	local h = journal.hooks[phase]
+	if not h then return end
+	for _, k in ipairs(h.order) do
+		local fn = h.byKey[k]
+		if fn then fn(...) end
+	end
+end
+
+-- Keyed lifecycle hooks (close, reset, beforeSwitch, afterSwitch, logout) so later modules
+-- participate without Journal reaching forward into them.
+function H.Hook(phase, key, fn)
+	local h = journal.hooks[phase]
+	if not h then
+		h = { order = {}, byKey = {} }
+		journal.hooks[phase] = h
+	end
+	if not h.byKey[key] then h.order[#h.order + 1] = key end
+	h.byKey[key] = fn
+end
+
+function H.RegisterHolidays(fn) journal.holidays = fn end
+function H.Session() return journal.model end
+function H.Epoch() return journal.epoch or 0 end
+function H.Recording() return HarvestDB and HarvestDB.on and true or false end
+function H.Started() return journal.why ~= nil end
 
 -- The player's nameplate settings (set by Harvest mode only while the player has it on,
 -- Mode.lua): which units get a plate (friendly NPCs, enemies, the minor ones, out of a fight too,
@@ -95,7 +123,7 @@ local function session(now)
 		xp = C_GameRules.GetForeverExperiencePreset(), mode = C_GameRules.GetCurrentGameModeRecordID(),
 		group = company.size, raid = company.raid,
 		instance = instance.type, iid = instance.id, difficulty = instance.difficulty,
-		region = C_CVar.GetCVar("portal"), events = H.Holidays(),
+		region = C_CVar.GetCVar("portal"), events = journal.holidays and journal.holidays() or nil,
 	}
 	H.PlateSettings(rec)
 	journal.why = "chunk"
@@ -152,9 +180,8 @@ local function close()
 	if journal.closing or not journal.lines then return end
 	-- A settings change or recording stop seals this sample under its original header.
 	journal.closing = true
-	if journal.fix then H.CancelHeight() end
-	local rec = H.counts
-	H.counts = {}
+	if journal.fix then runHooks("close") end
+	local rec = H.TakeCounts()
 	rec.kind = "count"
 	append(M.Line(rec, elapsed()))
 	local d = HarvestDB
@@ -170,7 +197,7 @@ local function open(now)
 	local rec = session(now)
 	append(M.Line(rec, 0))
 	deliver(rec, true, journal.lines[1])
-	M.Expire(H.model, now)
+	M.Expire(journal.model, now)
 end
 
 -- true when the record joins the journal (recording on)
@@ -210,18 +237,19 @@ end
 -- keys so a subscriber cannot mistake them for a later recorded kill.
 local function epoch()
 	local d = HarvestDB
-	local busy = H.model and H.model.busy
-	H.model = M.new(d.on and d.live or { k = -1 }, H.Write)
-	H.model.busy = busy
-	H.counts, H.lists = {}, {}
-	H.mapListeners.last = nil
-	H.State("Path").map = nil
+	local busy = journal.model and journal.model.busy
+	journal.model = M.new(d.on and d.live or { k = -1 }, H.Write)
+	journal.model.busy = busy
+	journal.epoch = (journal.epoch or 0) + 1
+	H.ResetSession()
+	H.SetReady(true)
+	runHooks("reset")
 end
 
 function H.Switched()
-	H.CancelHeight()
+	runHooks("close")
 	close()
-	H.ResetWindows()
+	runHooks("beforeSwitch")
 	local d = HarvestDB
 	d.live = { k = d.live.k }
 	epoch()
@@ -230,8 +258,7 @@ function H.Switched()
 		journal.why = "on"
 		open(GetServerTime())
 	end
-	H.RecordEdges()
-	H.RecordVendor()
+	runHooks("afterSwitch")
 end
 
 function H.Kept()
@@ -312,14 +339,13 @@ frame:SetScript("OnEvent", function(_, event, a)
 			open(now)
 		else
 			deliver(session(now), false)
-			M.Expire(H.model, now)
+			M.Expire(journal.model, now)
 		end
 		for _, rec in ipairs(journal.early) do H.Write(rec) end
 		journal.early = nil
 	else
-		H.EndTravel()
-		H.FinishWindows()
-		M.Expire(H.model, GetServerTime())
+		runHooks("logout")
+		M.Expire(journal.model, GetServerTime())
 		close()
 	end
 end)

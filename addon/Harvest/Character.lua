@@ -22,10 +22,13 @@
 --   DRUNK_MESSAGE_SELF1-4 or DRUNK_MESSAGE_ITEM_SELF2-4, matched against the client's own strings,
 --   nothing of the text kept): 0 sober, 1 tipsy, 2 drunk, 3 completely smashed. UnitLevel can
 --   read a creature's level wrong while drunk (Wowhead Looter's guard; unmeasured on Forever: the
---   Fable audit's 13), so Units.lua writes H.model.drunk with each sighting; nil until the first message
+--   Fable audit's 13), so Units.lua writes H.Drunk() with each sighting; nil until the first message
 --   in the recording epoch.
 local H = Harvest
 local M = H.Model
+local points, xp, drunkState = {}, nil, nil
+H.Hook("reset", "Character", function() points, xp, drunkState = {}, nil, nil end)
+function H.Drunk() return drunkState end
 
 local function row(rows, seen, d)
 	local faction = d and H.Read("rep.faction", d.factionID)
@@ -36,8 +39,6 @@ local function row(rows, seen, d)
 end
 
 local function standings()
-	local points = H.model.points or {}
-	H.model.points = points
 	local held = H.Held()
 	local rows, seen = {}, {}
 	for i = 1, C_Reputation.GetNumFactions() or 0 do
@@ -84,10 +85,10 @@ local function pool()
 end
 
 local function experience()
-	local prior = H.model.xp
+	local prior = xp
 	local now, max, level = H.Read("xp", UnitXP("player")), H.Read("xp.max", UnitXPMax("player")), H.Read("xp.level", UnitLevel("player"))
 	if not (now and max and level) then
-		H.model.xp = nil
+		xp = nil
 		return
 	end
 	local rested = pool()
@@ -98,7 +99,7 @@ local function experience()
 	elseif prior and level == prior.level then
 		gain = now - prior.xp
 	end
-	H.model.xp = {xp=now, max=max, level=level, pool=rested}
+	xp = {xp=now, max=max, level=level, pool=rested}
 	if gain and gain > 0 then H.Write({ kind = "gain", xp = gain, pool = prior.pool, rested = rested }) end
 end
 
@@ -116,8 +117,8 @@ local function drunk(text)
 	if type(text) ~= "string" then return end
 	for _, d in ipairs(DRUNK) do
 		if text:find(d.pattern) then
-			if H.model.drunk ~= d.state then
-				H.model.drunk = d.state
+			if drunkState ~= d.state then
+				drunkState = d.state
 				H.Write({ kind = "drunk", degree = d.state })
 			end
 			return

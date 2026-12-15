@@ -62,10 +62,10 @@ local function readGraveyards(m)
 end
 
 local function graveyards()
-	local map, model = H.Place(), H.model
+	local map, epoch = H.Place(), H.Epoch()
 	if not map then return end
 	H.Calm(function()
-		if H.model == model and H.Place() == map then readGraveyards(map) end
+		if H.Epoch() == epoch and H.Place() == map then readGraveyards(map) end
 	end)()
 end
 

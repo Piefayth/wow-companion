@@ -36,12 +36,15 @@ local function row(i)
 	return r
 end
 
+local trainer
+H.Hook("reset", "Trainers", function() trainer = nil end)
+
 local function read()
 	local src, npc = H.Source("npc", "trainer")
 	if src ~= "npc" then return end
 	local n = H.Read("trainer.rows", GetNumTrainerServices())
 	if not n then return end
-	if n == 0 and not H.model.trainer then return H.Count("trainer.unloaded") end
+	if n == 0 and not trainer then return H.Count("trainer.unloaded") end
 	local rows, hid = {}, 0
 	for i = 1, n do
 		local r = row(i)
@@ -57,14 +60,14 @@ local function read()
 	local rec = { kind = "trainer", npc = npc, rows = rows, filtered = filtered, hid = hid > 0 and hid or nil,
 		reaction = H.Read("trainer.reaction", UnitReaction("npc", "player")), type = H.Read("trainer.type", C_Trainer.GetTrainerType()) }
 	local line = M.Line(rec, 0)
-	if line == H.model.trainer then return end
-	H.model.trainer = line
+	if line == trainer then return end
+	trainer = line
 	rec.map, rec.x, rec.y = H.Place()
 	H.Write(rec)
 end
 
 H.Events("Trainers", {
-	TRAINER_SHOW = function() H.model.trainer = nil read() end,
+	TRAINER_SHOW = function() trainer = nil read() end,
 	TRAINER_UPDATE = read,
-	TRAINER_CLOSED = function() H.model.trainer = nil end,
+	TRAINER_CLOSED = function() trainer = nil end,
 })

@@ -7,15 +7,15 @@
 ## Group: WowCompanion
 
 HouseLog.lua
-Market.lua
-Price.lua
+Stats.lua
 Coins.lua
+Market.lua
 PostModel.lua
 PurchaseModel.lua
 ReadModel.lua
 Trade.lua
 Mail.lua
+Price.lua
 Sales.lua
 Tips.lua
 AuctionSearch.lua
-Stats.lua

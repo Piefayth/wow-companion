@@ -28,8 +28,8 @@
 -- in time: an item's days covered are the time between neighbouring scans that
 -- both found it listed, so a quick rescan adds almost none, and its normal price
 -- weighs each low by how long it held.
--- The player's own purchases and cancels come from the trade record (Trade.lua,
--- WC.Trade.Mine), every character's, between the two scans.
+-- The player's own purchases and cancels are registered by Trade.lua via
+-- WC.Market.OnOwnTrades, every character's, between the two scans.
 
 WC.Saved("WowCompanion_Market", "WowCompanionMarketDB")
 
@@ -299,11 +299,14 @@ end
 -- A scan's records are worked out a slice a frame beside the history, and join it in one frame at the
 -- end, with its time: a reader never sees the newest time with only some items' records (Sell's rows
 -- moved and went as Evidence was read off a half-written history during a scan, 2026-12-06).
+local ownTrades
 local function record(scan, prev, done)
 	local db = WowCompanionMarketDB
 	db.history = db.history or {}
 	local h = db.history[scan.house] or { times = {}, items = {} }
-	local mine, cancels = WC.Trade.Mine(scan.house, prev and prev.taken or scan.taken, scan.taken)
+	local mine, cancels
+	if ownTrades then mine, cancels = ownTrades(scan.house, prev and prev.taken or scan.taken, scan.taken)
+	else mine, cancels = {}, {} end
 	local old, before = open(h.items), prev and open(prev.items) or {}
 	local history, listings = writer(), writer()
 	local ids, seen, n = {}, {}, 0
@@ -659,8 +662,9 @@ local function auctionRule()
 end
 
 -- A seed lives only in its snapshot, bound to the reducer contract digest.
-local CATALOGUE_FORMAT = "de435818ce316995df5c6ceb2df576dc65821ee0bc0c3dd34986be8f009fd2b6"
+local CATALOGUE_FORMAT = "54d17cbd60e9371c7b08764ac07b8f9613eb279cef35d68b763c8478e6f5bdbf"
 WC.Market = {
+	OnOwnTrades = function(fn) ownTrades = fn end,
 	MIN_DAYS = 1,
 	ItemIDs = itemIDs,
 	LISTING = LISTING,
