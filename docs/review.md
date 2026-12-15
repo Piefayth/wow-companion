@@ -50,7 +50,7 @@ them.
 - `wc-dev luaglobals --notes`: count.
 - `WC.Core.` uses per addon file; lines per file (addon and `src/`), largest
   five each.
-- Workspace build warnings and the result of `python -I tools/guard.py tools/verify.py all --strict`.
+- Workspace build warnings and the result of `wc-dev verify all --strict`.
 
 ## The report
 

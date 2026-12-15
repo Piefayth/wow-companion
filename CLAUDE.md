@@ -79,7 +79,7 @@ The PC side:
 - `crates/voice`: the mic, the push-to-talk loop and speech (Whisper, streaming Nemotron, or none), its own crate (`crates/voice/src/lib.rs`)
 - `crates/settings`: this PC's `settings.toml`, Blizzard's API client, and the OS behind `platform.rs` (`crates/settings/src/lib.rs`)
 - `crates/setup`: the setup window: hardware, speech models, Python packages, auction data, start with Windows (`crates/setup/src/main.rs`)
-- `crates/wc-dev` checks Lua, dependency boundaries and change impact in a standalone binary (`crates/wc-dev/src/main.rs`)
+- `crates/wc-dev` contains builds and tests, checks Lua, dependency boundaries and change impact in a standalone binary (`crates/wc-dev/src/main.rs`)
 - `crates/wowsim-core` runs addons offline with native Lua 5.1 and a portable Rust widget tree and software renderer (`crates/wowsim-core/src/lib.rs`)
 - `src/main.rs`: the module list and `main`, which hands every command to `commands.rs`
 - `src/run.rs`: `run`, the companion itself: the list of what it starts, in order
@@ -269,13 +269,12 @@ Some headers still lack facts CLAUDE.md held: `docs/parked-headers.md` keeps the
 
 ## Building and checking
 
-Build with `CUDAARCHS` set to the GPU's generation (the profile says which); libclang is in
+Build with `CMAKE_CUDA_ARCHITECTURES` set to the GPU's generation (the profile says which); libclang is in
 `C:\Program Files\LLVM`. A checkout's `target/` holds only its own builds (build.rs refuses a
 worktree's): the companion's files are the nearest folder holding its exe (`wow_companion_settings::home`).
-Build the standalone checker with
-`python -I tools/guard.py tools/cargo.py build -j 2 --manifest-path crates/wc-dev/Cargo.toml --locked --release`.
-Run it from the checkout root with `python -I tools/guard.py crates/wc-dev/target/release/wc-dev.exe lint`.
-The verifier builds it and runs that same suite. Individual commands are `wc-dev luacheck [file]`
+Build from the checkout root with `./crates/wc-dev/bootstrap.ps1`.
+The bootstrap uses rustc and the same Windows Job Object limits as the runner.
+Here `wc-dev` means `./crates/wc-dev/target/release/wc-dev.exe`. Run `wc-dev lint` for all lint checks. Individual commands are `wc-dev luacheck [file]`
 (Lua 5.1 syntax and compiler limits, including player addons and modules), `wc-dev luaglobals --notes`,
 `wc-dev luarules` (a trailing `-- rules: ok(rule-name) reason` accepts that rule on that line),
 `wc-dev luarules --self-test` and `wc-dev check-deps`.
@@ -288,21 +287,20 @@ metatable behavior, callback arguments or dynamically executed code.
 Use `wc-dev impact --json <paths>` or `wc-dev impact --git` to select tests.
 Passing paths to `lint` adds impact to the full check. Derived data in `target/wc-dev` is keyed by
 the executable and input contents, including when the verifier runs with `--strict`.
-**`python -I tools/guard.py tools/verify.py all --strict`** runs the full CI and release gate.
-Choose `common`, `compendium`, `agent`, `nav`, `market`, `motion`, `mcp` or `--changed` for focused checks.
+**`wc-dev verify all --strict`** runs the full CI and release gate.
+Choose `common`, `compendium`, `agent`, `nav`, `market`, `bags`, `errands`, `motion`, `mcp` or `--changed` for focused checks.
 Add `--plan` to inspect coverage. Every area includes the Lua and dependency checks and CPU workspace
-tests. Full verification also tests wc-dev and setup. Without `--strict`, successful checks with complete,
-unchanged recorded inputs can be reused from `target/verify/`.
+tests, plus the wc-dev tests for the runner, impact and shipping. Full verification adds setup. Without `--strict`, successful checks with complete,
+unchanged recorded inputs can be reused from `target/verify/`. `--no-cache` disables reuse and publication.
+Use `--jobs N` to schedule checks or pass a suite ID such as `nav/test_terrain.py` for one test.
 **A reload of every addon of ours, off the game** (`python -I tools/guard.py tools/load_all.py [--open]`): the
 installed addons in the game's order on this PC's real saves, then a minute of frames, each file,
 save, handler and frame timed, a call past 3 s stopped with its stack, the run stopped at 2.5 GB
-of Lua heap. While the player plays, tests run one at a time: the PC's memory is the game's too (a reload hung while tests held 9 GB, 2026-12-05).
-**Nothing of ours can take the machine from the player** (the player's rule: agents work while they
-play, and never crash an application): every Python tool runs inside `tools/guard.py`'s job, a hard
-memory limit a process (a leak stops that process alone, its memory limit said) and below-normal
-priority for it and all it starts. Start tools through `python -I tools/guard.py <script> [args]`.
-The interpreter inherits the job before loading the tool (`tools/test_guard.py` checks its first import); builds go through `python -I tools/guard.py tools/cargo.py <args>` (below normal, -j 2, a memory limit),
-including local tests.
+of Lua heap. Each Python check gets one worker.
+**Protect the player's game.** `wc-dev run [--timeout S] -- program args` runs a command below normal
+priority with a 4 GiB process limit and prints job statistics as JSON on stderr. `wc-dev cargo <args>` enforces two build jobs. Builds and verification
+share an 8 GiB limit per invocation. Standalone Python tools still use `python -I tools/guard.py <script> [args]`
+for isolation and package setup. Verification launches test interpreters directly in native jobs.
 **No data we hold goes unread** (`python -I tools/guard.py tools/test_data_coverage.py`, `--table` for each shape,
 its count and its readers): every field of Harvest's records, every field, part and form of the data
 addons' records and every loot key form is read by some reader of the Compendium or Loot, or listed
@@ -421,13 +419,13 @@ The codebase keeps **player tools** and **developer tools** on separate surfaces
 - **Developer MCP (`wow_companion_dev`, `wow-companion mcp --dev`, `.mcp.json` for Claude Code, `.agents/plugins/wc/` for AGY, `.codex/config.toml` for Codex):** 8 typed engineering tools (`src/mcp/dev.rs`) running contained commands:
   - `dev_impact` (`wc-dev impact`): cross-addon, `WC.Provide -> WC.Use`, Rust, shipping-index, and minimal test impact map.
   - `dev_triage` (`tools/triage.py`): disk daemon/ledger/audit summary, Lua 5.1 SavedVariables constant-ceiling Doctor, and live WoW memory probe.
-  - `dev_verify` (`tools/verify.py`): plan or execute repository verification suites under `tools/guard.py`.
+  - `dev_verify` (`wc-dev verify`): plan or execute repository verification suites in native Windows jobs.
   - `dev_preview` (`tools/preview.py`): temporary worktree hot-load, tab open, cropped PNG capture, and restore.
   - `dev_load` (`wow-companion dev-load`): hot-load or restore edited Lua files in the running game without `/reload`.
   - `dev_taint_audit` (`tools/taint_audit.py`): live Blizzard global/frame taint audit via the strip.
   - `dev_harvest_archive` (`tools/harvest_archive.py`): inspect, compile, or safely prune `Harvest.lua` into the offline `Harvest_Archive` LoD pack (refuses `--prune` while WoW is running).
   - `dev_sim` (`tools/wowsim/cli.py`): run the offline simulated WoW client (list/run all 6 full-addon E2E scenarios, cold+warm `sim.reload()` SV roundtrips, combat/hw-event/`TaintAudit.lua` checks, and optional 1:1 PNG screenshot).
-- **Access boundary:** `wow_companion_dev` is gated by `src/settings_page.rs::dev_permission`. It is available to external repo coding agents (via `.mcp.json`, no `WOW_COMPANION_SLOT` set) and to in-game conversations only when `dev_load_<slot>` is enabled. Repo-only scripts (`triage.py`, `verify.py`, `harvest_archive.py`, `wowsim/cli.py`) never ship in end-user releases.
+- **Access boundary:** `wow_companion_dev` is gated by `src/settings_page.rs::dev_permission`. It is available to external repo coding agents (via `.mcp.json`, no `WOW_COMPANION_SLOT` set) and to in-game conversations only when `dev_load_<slot>` is enabled. Repo-only scripts (`triage.py`, `harvest_archive.py`, `wowsim/cli.py`) never ship in end-user releases.
 
 ## The agent
 

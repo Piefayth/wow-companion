@@ -43,17 +43,20 @@ from `player/profile.template.md` (`packaging/profile.template.md` in the reposi
    `whisper-rs-sys`, Python ≥ 3.10 with `python -m pip install -r tools/requirements-dev.txt`,
    and Vulkan SDK `1.3.296.0` only for `--features vulkan`; the first build also fetches
    prebuilt `sherpa-onnx` DLLs):
-   - Run `python -I tools/guard.py tools/verify.py common --strict` for the common gate including
-     all Lua and dependency checks. This builds the standalone checker. To check a single file,
-     run `python -I tools/guard.py crates/wc-dev/target/release/wc-dev.exe luacheck <file>`.
+   - Build with `./crates/wc-dev/bootstrap.ps1`. Here `wc-dev` means
+     `./crates/wc-dev/target/release/wc-dev.exe`. Use `wc-dev cargo test -j 2` for Rust and
+     `wc-dev run -- program args` for other commands.
+   - Run `wc-dev verify common --strict` for the common gate including
+     all Lua and dependency checks. To check a single file,
+     run `wc-dev luacheck <file>`.
      The checkers use Blizzard's UI source at the revision pinned by CI.
      ```powershell
      git init docs/wow-ui-source
      git -C docs/wow-ui-source fetch --depth 1 https://github.com/Gethe/wow-ui-source 733304ddcbc8d5253be566457fd2e95f59985d76
      git -C docs/wow-ui-source checkout --detach FETCH_HEAD
      ```
-   - Run `python -I tools/guard.py tools/verify.py all --strict` for the CI gate, including CPU
-     workspace tests and setup. Use `python -I tools/guard.py tools/verify.py --changed --plan`
+   - Run `wc-dev verify all --strict` for the CI gate, including CPU
+     workspace tests and setup. Use `wc-dev verify --changed --plan`
      to inspect the checks for local changes. Remove `--plan` to run them.
    - Before publishing terrain, certify every crossing with
      `python -I tools/guard.py tools/test_passages.py --local-geometry` and check

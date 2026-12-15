@@ -191,6 +191,17 @@ pub fn scan() -> Result<Tools> {
     })
 }
 
+#[cfg(test)]
+pub fn imports_suite(src: &str, name: &str) -> Result<bool> {
+    let scan = parse(src, name)?;
+    let suite = |name: &str| name.split('.').any(|part| part.starts_with("test_"));
+    Ok(scan.imports.iter().any(|(module, _)| suite(module))
+        || scan
+            .from
+            .iter()
+            .any(|(_, module, names)| suite(module) || names.iter().any(|name| suite(name))))
+}
+
 #[test]
 fn import_and_docstrings() {
     let src = "\"doc\"\nimport a.b as c\nclass X:\n 'class'\n async def f(x='default'):\n  'doc'\n  from ..w import (a, b)\n  return 'a' '.lua'\n";

@@ -5,11 +5,12 @@ One-page ownership index for engineers and agents. Read this first to jump direc
 ## Verification Entry Point
 
 ```text
-python -I tools/guard.py tools/verify.py <compendium|agent|nav|market|motion|mcp|all> [--strict] [--changed] [--plan]
-python -I tools/guard.py tools/cargo.py test -j 2 --no-default-features --workspace
+wc-dev verify <common|compendium|agent|nav|market|bags|errands|motion|mcp|all|test_ID.py> [--strict] [--plan]
+wc-dev verify --changed [--base REF] [--plan]
+wc-dev cargo test -j 2 --no-default-features --workspace
 ```
 
-All Python scripts and Rust builds run under `tools/guard.py`. Use `WC_TIMING=report` when machine-speed ceilings should report rather than fail. Never run parallel `cargo` invocations.
+Build with `./crates/wc-dev/bootstrap.ps1`. The runner in `crates/wc-dev/target/release/` contains builds and checks. Standalone Python scripts use `tools/guard.py`. Use `WC_TIMING=report` when machine-speed ceilings should report rather than fail. Never run parallel `cargo` invocations.
 
 ## Hard Boundaries
 
@@ -42,7 +43,7 @@ All Python scripts and Rust builds run under `tools/guard.py`. Use `WC_TIMING=re
 
 ## Python Tools & Harnesses (`tools/`)
 
-- **Verification & lint:** `tools/verify.py`, `tools/guard.py`, `tools/cargo.py`, `crates/wc-dev`, `tools/timing.py`, `tools/test_agent_ergonomics.py`
+- **Verification & lint:** `wc-dev verify`, `wc-dev cargo`, `wc-dev run`, `tools/guard.py`, `tools/timing.py`, `tools/test_agent_ergonomics.py`
 - **Canonical Lua test harnesses:** `tools/luagame.py` + `tools/luagame_ui.lua` (`luagame.ui()`), `tools/harness_{checklist,compendium,window,arrow,walk,counter,reads,mail,errands,preview,sandbox}.py`
 - **MCP / agent runtime backends (shipped in `packaging/shipped.ps1`):** `tools/{market,auctions,auction_catalogue,scans,scan_math,farm,crafts,recipes,plan,journal,saves,items,itemdb,item_availability,gamedata,harvest,combatlog,compendium,agent_usage,audit,preview,harvest_upload}.py`, `tools/data/{eglink,eglink_pack,fetch}.py`
 - **Offline data & nav builders (dev-only):** `tools/nav/{casc,geometry,bake,mesh,bound,pack,terrain,places,travel}.py`, `tools/data/{baseline_pack,compendium_index}.py`, `tools/{pack_publish,places_pack,spells_pack}.py`

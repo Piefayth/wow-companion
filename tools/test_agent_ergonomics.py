@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 LIMITS = {"rules.md": 22872, "think.md": 3565, "dev-load.md": 1212}
 DOCS = ("CLAUDE.md", "CONTRIBUTING.md", "README.md", "docs/review.md", "docs/game-code-rules.md")
 ESTIMATE = re.compile(r"[\x7e\uff5e][ \t]*(?=[+-]?(?:[0-9]|[.][0-9]))")
-GUARDED = re.compile(r"(?<![\w./\\-])python[ \t]+-I[ \t]+tools/guard\.py[ \t]+tools/cargo\.py\b")
+GUARDED = re.compile(r"(?<![\w.-])wc-dev(?:\.exe)?[ \t]+cargo\b")
 CARGO = re.compile(r"(?i)(?<![\w.-])cargo(?:\.exe|\.py)?(?![\w.-])")
 
 
@@ -38,7 +38,7 @@ def mutations(registry):
         folder = Path(tmp) / "agent"
         folder.mkdir()
         valid = folder / "example.md"
-        valid.write_text("Cargo is required. Use \x60python -I tools/guard.py tools/cargo.py test\x60.", encoding="utf-8")
+        valid.write_text("Cargo is required. Use \x60wc-dev cargo test -j 2\x60.", encoding="utf-8")
         check(valid, registry)
 
         def reject(name, text, expected):
@@ -57,7 +57,7 @@ def mutations(registry):
         code = (ROOT / "agent/code.md").read_text(encoding="utf-8")
         for replacement in ("GetWrong", "GetMoney GetMoney"):
             reject("code.md", code.replace("GetMoney", replacement), "getter mismatch")
-        for cmd in ("cargo build", "cd x && cargo test", r'& ".\cargo.exe" test', "python tools/cargo.py test"):
+        for cmd in ("cargo build", "cd x && cargo test", r'& ".\cargo.exe" test', "other-wc-dev cargo test"):
             reject("example.md", f"\x60{cmd}\x60", "unguarded")
         reject("example.md", "\x60\x60\x60sh\ncargo test\n\x60\x60\x60", "unguarded")
         reject("example.md", "    Cargo.exe build", "unguarded")

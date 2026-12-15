@@ -4,6 +4,16 @@ use anyhow::{Context, Result};
 use rayon::prelude::*;
 use std::{collections::HashSet, path::Path};
 
+pub fn interface() -> Result<std::path::PathBuf> {
+    let main = source::checkout()?;
+    let missing = "Blizzard's UI source is not cloned: git clone --depth 1 -b forever https://github.com/Gethe/wow-ui-source docs/wow-ui-source (in the main checkout)";
+    [Path::new(""), main.as_path()]
+        .map(|r| r.join("docs/wow-ui-source/Interface"))
+        .into_iter()
+        .find(|p| p.is_dir())
+        .context(missing)
+}
+
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Names {
     pub globals: HashSet<String>,
@@ -61,13 +71,7 @@ impl Names {
         }
     }
     pub fn load() -> Result<Self> {
-        let main = source::checkout()?;
-        let missing = "Blizzard's UI source is not cloned: git clone --depth 1 -b forever https://github.com/Gethe/wow-ui-source docs/wow-ui-source (in the main checkout)";
-        let dir = [Path::new(""), main.as_path()]
-            .map(|r| r.join("docs/wow-ui-source/Interface"))
-            .into_iter()
-            .find(|p| p.is_dir())
-            .context(missing)?;
+        let dir = interface()?;
         let addons = dir.join("AddOns");
         let paths = source::files(&dir, "")?
             .into_iter()

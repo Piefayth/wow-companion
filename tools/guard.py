@@ -1,24 +1,12 @@
-"""Every Python process of ours runs contained: a hard memory limit and below-normal priority, so a
-leak or a busy loop stops that process alone, never the player's game or the machine (the player's
-rule, 2026-12-05: agents may work while they play, but never crash an application; a test's leak
-grew one Python to 16 GB and Windows killed the desktop's compositor, the browser and Battle.net).
-
-Launch a tool with `python -I tools/guard.py <script.py|program.exe> [args]`.
-Windows executables run directly in the same job.
-The launcher joins the job before it creates the tool's interpreter. Its children inherit the
-limits before Python starts. The worker sets up the package path before executing the tool.
-Call contain(total_gb=8) for a tighter shared budget (builds and the test suite).
-
-On Windows the process joins a Job Object of its own (a process already in one, verify's, nests
-inside it): the job's per-process limit makes an allocation past it fail (Python's MemoryError,
-lupa's LuaMemoryError), said by the excepthook below as the memory limit it is; its priority class
-is BELOW_NORMAL for this process and every one it starts. Elsewhere RLIMIT_AS and nice do the same.
+"""Standalone Python launcher and shared helpers for packages, workers and atomic publication.
+wc-dev owns native commands, Cargo, verification and job accounting. Its test processes
+already have limits when guard.run sets up the interpreter.
 """
 from contextlib import contextmanager
 import os
 import sys
 
-PROCESS_GB = 4  # one process's most: four times the largest a check of ours needs (~1 GB)
+PROCESS_GB = 4
 _job = None
 _limits = {}
 
@@ -34,7 +22,7 @@ _excepthook = sys.excepthook
 
 
 def _jobs():
-    """kernel32, ntdll and a job's structures (JOBOBJECT_EXTENDED_LIMIT_INFORMATION, its basic accounting)."""
+    """Windows limits used by the standalone launcher."""
     import ctypes
     from ctypes import wintypes
 
@@ -52,32 +40,20 @@ def _jobs():
                     ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t),
                     ("PeakJobMemoryUsed", ctypes.c_size_t)]
 
-    class ACCOUNTING(ctypes.Structure):
-        _fields_ = [("TotalUserTime", ctypes.c_int64), ("TotalKernelTime", ctypes.c_int64),
-                    ("ThisPeriodTotalUserTime", ctypes.c_int64), ("ThisPeriodTotalKernelTime", ctypes.c_int64),
-                    ("TotalPageFaultCount", wintypes.DWORD), ("TotalProcesses", wintypes.DWORD),
-                    ("ActiveProcesses", wintypes.DWORD), ("TotalTerminatedProcesses", wintypes.DWORD)]
-
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     k32.CreateJobObjectW.restype = wintypes.HANDLE
     k32.GetCurrentProcess.restype = wintypes.HANDLE
-    k32.OpenProcess.restype = wintypes.HANDLE
     k32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
     k32.QueryInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p]
     k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
-    k32.TerminateJobObject.argtypes = [wintypes.HANDLE, ctypes.c_uint]
-    k32.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
-    k32.CloseHandle.argtypes = [wintypes.HANDLE]
-    ntdll = ctypes.WinDLL("ntdll")
-    ntdll.NtResumeProcess.argtypes = [wintypes.HANDLE]
-    return k32, ntdll, EXTENDED, ACCOUNTING
+    return k32, EXTENDED
 
 
-def _windows(process_gb, total_gb):
+def _windows(process_gb):
     import ctypes
-    k32, _, EXTENDED, _ = _jobs()
+    k32, EXTENDED = _jobs()
     BELOW_NORMAL = 0x4000
-    PROCESS_MEMORY, JOB_MEMORY, PRIORITY_CLASS = 0x100, 0x200, 0x20
+    PROCESS_MEMORY, JOB_MEMORY, PRIORITY_CLASS, KILL_ON_CLOSE = 0x100, 0x200, 0x20, 0x2000
     global _job
     first = _job is None
     if first:
@@ -85,16 +61,14 @@ def _windows(process_gb, total_gb):
         if not _job:
             raise OSError("tools/guard.py: no job object: %d" % ctypes.get_last_error())
     info = EXTENDED()
-    info.BasicLimitInformation.LimitFlags = PROCESS_MEMORY | PRIORITY_CLASS | (JOB_MEMORY if total_gb else 0)
+    info.BasicLimitInformation.LimitFlags = PROCESS_MEMORY | PRIORITY_CLASS | KILL_ON_CLOSE | JOB_MEMORY
     info.BasicLimitInformation.PriorityClass = BELOW_NORMAL
     info.ProcessMemoryLimit = int(process_gb * 2 ** 30)
-    if total_gb:
-        info.JobMemoryLimit = int(total_gb * 2 ** 30)
+    info.JobMemoryLimit = 8 * 2 ** 30
     if not k32.SetInformationJobObject(_job, 9, ctypes.byref(info), ctypes.sizeof(info)):  # JobObjectExtendedLimitInformation
         raise OSError("tools/guard.py: the job's limits refused: %d" % ctypes.get_last_error())
     if first and not k32.AssignProcessToJobObject(_job, k32.GetCurrentProcess()):
         raise OSError("tools/guard.py: this process not put in its job: %d" % ctypes.get_last_error())
-    k32.SetPriorityClass(k32.GetCurrentProcess(), BELOW_NORMAL)
 
 
 def _posix(process_gb):
@@ -131,70 +105,13 @@ def used_mb():
         return int(f.read().split()[1]) * os.sysconf("SC_PAGE_SIZE") / 2 ** 20
 
 
-def measured(argv, cwd=None, env=None, timeout=None):
-    """argv run to its end, and what it cost: (exit code, None when it ran past timeout seconds and was
-    stopped; its output, stdout and stderr; wall seconds; CPU seconds of it and of every process it
-    started; the most memory its largest process held, MB; how many processes it ran, itself included;
-    None for any of the last three where it cannot be read).
-    On Windows it runs in a job of its own (nested in this process's), started suspended and put in
-    the job before its first instruction, so nothing it starts escapes the count; elsewhere the CPU is
-    its own and its waited children's."""
-    import subprocess
-    import time
-    start = time.perf_counter()
-    if os.name != "nt":
-        import resource
-        before = resource.getrusage(resource.RUSAGE_CHILDREN)
-        p = subprocess.Popen(argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        code, out = _finish(p, timeout, p.kill)
-        after = resource.getrusage(resource.RUSAGE_CHILDREN)
-        cpu = (after.ru_utime + after.ru_stime) - (before.ru_utime + before.ru_stime)
-        return code, out, time.perf_counter() - start, cpu, None, None
-    import ctypes
-    k32, ntdll, EXTENDED, ACCOUNTING = _jobs()
-    job = k32.CreateJobObjectW(None, None)
-    CREATE_SUSPENDED, ALL_ACCESS = 0x4, 0x1F0FFF
-    p = subprocess.Popen(argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=CREATE_SUSPENDED)
-    handle = k32.OpenProcess(ALL_ACCESS, False, p.pid)
-    joined = bool(job and handle and k32.AssignProcessToJobObject(job, handle))
-    ntdll.NtResumeProcess(handle)
-    k32.CloseHandle(handle)
-    # past its time, everything it started stops with it
-    code, out = _finish(p, timeout, (lambda: k32.TerminateJobObject(job, 1)) if joined else p.kill)
-    wall = time.perf_counter() - start
-    cpu = peak = processes = None
-    if joined:
-        acc, ext = ACCOUNTING(), EXTENDED()
-        if k32.QueryInformationJobObject(job, 1, ctypes.byref(acc), ctypes.sizeof(acc), None):  # its basic accounting
-            cpu = (acc.TotalUserTime + acc.TotalKernelTime) / 1e7
-            processes = acc.TotalProcesses
-        if k32.QueryInformationJobObject(job, 9, ctypes.byref(ext), ctypes.sizeof(ext), None):  # its extended limits
-            peak = ext.PeakProcessMemoryUsed / 2 ** 20
-    if job:
-        k32.CloseHandle(job)
-    return code, out, wall, cpu, peak, processes
-
-
-def _finish(p, timeout, stop):
-    import subprocess
-    try:
-        out, _ = p.communicate(timeout=timeout)
-        code = p.returncode
-    except subprocess.TimeoutExpired:
-        stop()
-        out, _ = p.communicate()
-        code = None
-    return code, out.decode("utf-8", "replace")
-
-
-def contain(process_gb=PROCESS_GB, total_gb=None):
-    """This process (and every one it starts) at most process_gb, all of them together at most
-    total_gb when given, below-normal priority. Called again, the limits are changed."""
+def contain(process_gb=PROCESS_GB):
+    """Apply inherited memory limits and below-normal priority before launching Python."""
     if os.name == "nt":
-        _windows(process_gb, total_gb)
+        _windows(process_gb)
     else:
         _posix(process_gb)
-    _limits.update(process_gb=process_gb, total_gb=total_gb, niced=True)
+    _limits.update(process_gb=process_gb, niced=True)
     sys.excepthook = _say_limit
 
 
@@ -264,6 +181,9 @@ def run():
         if stream and not stream.isatty():
             stream.reconfigure(encoding="utf-8")
     sys.path.append(packages())
+    if os.environ.get("WC_INPUTS"):
+        import inputs
+        inputs.distributions()
     args = sys.argv[1:]
     if args[:1] == ["-m"]:
         sys.argv = args[1:]
@@ -279,9 +199,8 @@ if __name__ == "__main__":
     contain()
     import subprocess
     if not sys.argv[1:]:
-        sys.exit("usage: python -I tools/guard.py <script.py|program.exe> [args]")
-    prefix = [] if sys.argv[1].lower().endswith(".exe") else child()
-    sys.exit(subprocess.call(prefix + sys.argv[1:]))
+        sys.exit("usage: python -I tools/guard.py <script.py> [args]")
+    sys.exit(subprocess.call(child() + sys.argv[1:]))
 elif os.environ.get("WC_INPUTS"):
     import inputs
     inputs.record(os.environ["WC_INPUTS"])

@@ -1,4 +1,4 @@
-//! Offline Lua checks and repository graphs. Run from the checkout root.
+//! Contained developer commands, verification, Lua checks and repository graphs. Run from the checkout root.
 macro_rules! re {
     ($pattern:literal) => {{
         static RE: std::sync::LazyLock<regex::Regex> =
@@ -8,9 +8,11 @@ macro_rules! re {
 }
 mod addons;
 mod bindings;
+mod contain;
 mod globals;
 mod graph;
 mod impact;
+mod job;
 mod lexer;
 mod lua;
 mod memo;
@@ -20,6 +22,7 @@ mod rust;
 mod seams;
 mod source;
 mod ui;
+mod verify;
 
 use addons::{Addons, Sources};
 use anyhow::Result;
@@ -101,11 +104,17 @@ fn ratchet(label: &str, found: &Set, detail: &str) -> Result<bool> {
 }
 
 #[derive(clap::Parser)]
-#[command(
-    name = "wc-dev",
-    about = "Check addon Lua and repository dependencies from the checkout root"
-)]
+#[command(name = "wc-dev", about = "Run contained commands and check the repository")]
 enum Command {
+    /// Run a program with memory limits and optional timeout. Print job accounting to stderr.
+    Run(contain::Run),
+    /// Run Cargo with two build jobs.
+    Cargo {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Plan or run verification suites.
+    Verify(verify::Options),
     /// Compile files under Lua 5.1 without executing them.
     Luacheck { paths: Vec<String> },
     /// Enforce the game-code rules, or run their positive control.
@@ -261,6 +270,21 @@ fn check_lua(cmd: &Command, indexed: bool) -> Result<(bool, Option<CheckedAddons
 fn run() -> Result<bool> {
     use clap::Parser;
     let cmd = Command::parse();
+    job::join()?;
+    let stats = match cmd {
+        Command::Run(run) => {
+            let stats = run.execute()?;
+            eprintln!("{}", serde_json::to_string(&stats)?);
+            stats
+        }
+        Command::Cargo { args } => contain::run(&mut contain::cargo(&args)?, None)?,
+        Command::Verify(options) => return verify::run(options),
+        other => return check(other),
+    };
+    std::process::exit(stats.exit_code.unwrap_or(124))
+}
+
+fn check(cmd: Command) -> Result<bool> {
     let indexed = cmd.dependencies() || matches!(cmd, Command::Impact { .. });
     let mut changed = None;
     let mut rust = None;

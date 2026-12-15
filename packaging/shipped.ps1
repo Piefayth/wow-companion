@@ -66,6 +66,7 @@ $Tools = @(
     "tools/taint_audit.py"
 )
 
+# package.ps1 stages the bootstrapped wc-dev.exe alongside the application.
 # Native components in the Windows x64 builds. Changing a lock requires reviewing the notices.
 $Notices = @(
     "THIRD-PARTY-LICENSES/lua-5.1.5.txt",

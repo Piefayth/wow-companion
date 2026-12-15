@@ -901,7 +901,6 @@ def _run_test(name):
 if __name__ == "__main__":
     workers = guard.workers(4)
     if workers <= 1:
-        # In single-worker verify.py mode, share one Lua runtime across split M6 and M9 sub-tests to avoid redundant map loads.
         for fn in (
             test_jump_landing_and_parapet_floor_lock,
             test_silithus_corridor_continuity_and_zero_snap,

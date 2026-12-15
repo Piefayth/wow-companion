@@ -83,7 +83,7 @@ from the repo root. Read the script's docstring. Import `market.scans()`, `aucti
 - Buying, posting, cancelling, collecting at the auction house: `WC.Trade` (`auction.md`).
 - What passed between the PC and the game (a reply that never showed, a lost line):
   `audit.py --minutes 30`. How fast our Lua runs: `perf.py`. Taint: `taint_audit.py`.
-- Check addon Lua with `wc-dev.exe luacheck <file>`, `luaglobals` and `luarules` (`code.md`).
+- Lua (`code.md`): `wc-dev.exe` (source `crates/wc-dev/target/release/wc-dev.exe`) `luacheck`, `luaglobals`, `luarules`.
 - Sending a bug report or suggestion to the developer (when the player has a sharing token
   in `harvest.toml`): `feedback.py <bug|suggestion|other> <title> --body <text>` (tell the
   player what you are sending before sending it, since it leaves their PC).

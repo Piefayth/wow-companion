@@ -1,8 +1,8 @@
-"""What a check reads, recorded while it runs, so tools/verify.py runs again only the checks whose
+"""What a check reads, recorded while it runs, so wc-dev verify runs again only the checks whose
 inputs changed: never a list written by hand, which would be a guess that goes stale.
 
 With WC_INPUTS naming a folder, every Python process of a check records into it, one file a process,
-from its first line: verify.py starts the check through LAUNCH, and a recording process starts each
+from its first line: wc-dev starts recording before the test loads. A recording process starts each
 Python it starts (subprocess with a list of arguments, multiprocessing's workers) through LAUNCH too.
 A process that imports guard without it (another way of starting) records from then, which counts as
 unrecorded. Recorded, each with the moment (perf_counter_ns, one clock for every process on this
@@ -26,11 +26,10 @@ machine) it happened:
     P  the process itself, recorded from its start or late, so the reader can count them against the
        job's (an unrecorded process, cargo, git, powershell, makes the check unknowable)
 
-fingerprints() reads a check's records back after it ends into {input: fingerprint}, or the reason
-none can be kept; changed() says which input no longer matches. Not recorded: what native code
+wc-dev reads and validates these records natively. Not recorded: what native code
 reads by itself (ctypes calls, a C library opening a file), and what a check draws rather than
 reads (a random seed, the time of day, the order of a hash): a cached pass is one draw of those,
-and `verify.py all --strict` draws again.
+and `wc-dev verify all --strict` draws again.
 """
 import os
 import sys
@@ -145,14 +144,14 @@ def _listed(args):
     _note("D", args[0] if args and args[0] is not None else ".")
 
 
-def _named(folder, name):
-    """the entries of folder an import of name could be (name itself, a package, or name.<suffix>)"""
+def _listing(folder, name=None):
+    """An import observes only its candidates. A directory read observes every entry."""
     try:
-        names = sorted((e.name, e.is_dir()) for e in os.scandir(folder) if e.name == name or e.name.startswith(name + "."))
+        names = sorted((e.name, e.is_dir()) for e in os.scandir(folder)
+                       if name is None or e.name == name or e.name.startswith(name + "."))
     except OSError:
         return "missing"
-    import hashlib
-    return hashlib.sha1(repr(names).encode("utf-8", "surrogateescape")).hexdigest()
+    return env_value("".join(n + "\0" + str(int(d)) for n, d in names))
 
 
 def _finder():
@@ -167,7 +166,7 @@ def _finder():
                 folder, name = _norm(self.path or "."), fullname.rpartition(".")[2]
                 if ("I", folder, name) not in _seen:
                     _seen.add(("I", folder, name))
-                    _put("I", _clock(), folder + "|" + name, _named(folder, name))
+                    _put("I", _clock(), folder + "|" + name, _listing(folder, name))
             finally:
                 _busy.on = False
         return find(self, fullname, target)
@@ -232,10 +231,16 @@ def registry(root, path, name):
     import winreg
     try:
         with winreg.OpenKey(int(root), path) as key:
-            value = winreg.QueryValueEx(key, name)
+            value, kind = winreg.QueryValueEx(key, name)
     except OSError:
         return "missing"
-    return hashlib.sha1(repr(value).encode()).hexdigest()
+    if kind in (winreg.REG_SZ, winreg.REG_EXPAND_SZ):
+        value = (value + "\0").encode("utf-16-le")
+    elif kind == winreg.REG_MULTI_SZ:
+        value = ("\0".join(value) + "\0\0").encode("utf-16-le")
+    elif kind in (winreg.REG_DWORD, winreg.REG_QWORD):
+        value = value.to_bytes(4 if kind == winreg.REG_DWORD else 8, "little")
+    return hashlib.sha1(kind.to_bytes(4, "little") + (value or b"")).hexdigest()
 
 
 def _env_items(items):
@@ -244,7 +249,7 @@ def _env_items(items):
     for k, v in items:
         k, v = (os.fsdecode(x) if isinstance(x, bytes) else x for x in (k, v))
         out.append((k.upper() if os.name == "nt" else k, v))
-    return repr(sorted(out))
+    return "".join(k + "\0" + v + "\0" for k, v in sorted(out) if k != ENV)
 
 
 def env_value(value):
@@ -502,7 +507,7 @@ def record(folder, start=False):
         if f:
             _note("F", f)
     os.stat, os.lstat, os.path.isdir = _Probe(_stat), _Probe(_lstat), _Probe(_isdir)
-    if "pathlib" in sys.modules:
+    if hasattr(sys.modules.get("pathlib"), "_NormalAccessor"):
         acc = sys.modules["pathlib"]._NormalAccessor
         acc.stat, acc.lstat = os.stat, os.lstat
     _environ()
@@ -538,120 +543,9 @@ def launch():
         runpy.run_path(args[0], run_name="__main__")
 
 
-# ---- read back, by verify.py, after a check ends
-
-def _hash(path, memo):
-    if path not in memo:
-        import hashlib
-        h = hashlib.sha1()
-        try:
-            with open(path, "rb") as f:
-                for block in iter(lambda: f.read(1 << 20), b""):
-                    h.update(block)
-            memo[path] = h.hexdigest()
-        except OSError:
-            memo[path] = "missing"
-    return memo[path]
-
-
-def _listing(path):
-    try:
-        names = sorted((e.name, e.is_dir()) for e in os.scandir(path))
-    except OSError:
-        return "missing"
-    import hashlib
-    return hashlib.sha1(repr(names).encode("utf-8", "surrogateescape")).hexdigest()
-
-
-def _under(path, roots):
-    return any(path == r or path.startswith(r.rstrip("\\/") + os.sep) for r in roots)
-
-
-def fingerprints(folder, processes, environment, memo):
-    """A finished check's inputs read back from folder: ({"F path": hash, "S path": stat, "D path": listing,
-    "E name": value hash, "R key": value hash}, None), or (None, why they cannot be known). processes is
-    the job's count of the processes the check ran (None where it cannot be counted); paths under
-    environment (the interpreter and its packages) are left to the caller's fingerprint of them."""
-    rows, pids, parent = [], 0, {}
-    for name in os.listdir(folder):
-        pid = int(name.split(".")[0])
-        with open(os.path.join(folder, name), encoding="utf-8", errors="surrogateescape") as f:
-            for line in f:
-                kind, t, what, extra = (line.rstrip("\n").split("\t", 3) + ["", "", ""])[:4]
-                if kind == "P":
-                    pids += extra == "start"
-                    parent[pid] = int(what.split()[1])
-                elif kind == "V":
-                    return None, what
-                else:
-                    rows.append((int(t), kind, what, extra, pid))
-    if processes is None:
-        return None, "its processes cannot be counted here"
-    if pids < processes:
-        return None, "%d of its %d processes unrecorded (a program not ours, or a Python not started through LAUNCH)" % (
-            processes - pids, processes)
-    rows.sort()
-    written = []  # (moment, path) of what the check wrote or made
-    setting = {}  # environment variable: [(moment, process)] the check set or removed it
-    out = {}
-
-    def lineage(pid):
-        """the process and those that started it, within the check"""
-        line = []
-        while pid in parent and pid not in line:
-            line.append(pid)
-            pid = parent[pid]
-        return line
-    for t, kind, what, extra, pid in rows:
-        if kind == "W":
-            written.append((t, what))
-            continue
-        if kind == "X":
-            setting.setdefault(what, []).append((t, pid))
-            continue
-        if kind == "E" and any(x < t and p in lineage(pid) for x, p in setting.get(what, ())):
-            continue
-        where = what.split("|")[0]  # (an import's lookup: folder|name)
-        if kind in ("F", "S", "D", "I") and (_under(where, environment) or any(w < t and _under(where, [p]) for w, p in written)):
-            continue
-        key = kind + " " + what
-        if key in out:
-            continue
-        if kind == "F":
-            if _now_stat(what) != extra:
-                return None, "%s changed while it ran" % what
-            out[key] = _hash(what, memo)
-        else:  # S, D, I, E, E*, R: as they were when read
-            out[key] = extra
-    return out, None
-
-
-def current(key, env, memo):
-    """An input's fingerprint now, as fingerprints() keeps it (env: the environment the check would be given)."""
-    kind, _, what = key.partition(" ")
-    if kind == "F":
-        return _hash(what, memo)
-    if kind == "S":
-        return _now_stat(what)
-    if kind == "D":
-        return _listing(what)
-    if kind == "I":
-        return _named(*what.split("|"))
-    if kind == "E":
-        return env_value(next((v for k, v in env.items() if (k.upper() if os.name == "nt" else k) == what), None))
-    if kind == "E*":
-        return env_value(_env_items(env.items()))
-    if kind == "R":
-        root, path, name = what.split("|")
-        return registry(root, path, name)
-    return None
-
-
-def changed(inputs, env, memo):
-    """The first input whose fingerprint is not what was kept, or None."""
-    for key, kept in inputs.items():
-        if current(key, env, memo) != kept:
-            return key
-    return None
-
-
+def distributions():
+    """Record the interpreter and installed package metadata alongside imported files."""
+    import importlib.metadata
+    _note("F", sys.executable)
+    for dist in importlib.metadata.distributions(path=sys.path[1:]):
+        _ = dist.version

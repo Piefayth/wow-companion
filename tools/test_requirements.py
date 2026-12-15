@@ -5,6 +5,7 @@ name.
     python tools/guard.py tools/test_requirements.py      (needs those installed anywhere, to name them)"""
 import ast
 import importlib.metadata
+import importlib.util
 import os
 import re
 import sys
@@ -12,7 +13,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOLS = os.path.join(ROOT, "tools")
 sys.path.insert(0, TOOLS)
-import game  # noqa: E402, F401  (the packages in reach, to name their distributions)
+import game  # noqa: E402
 
 # the tools and their data importers (tools/data, which farm.py and item_availability.py import)
 OWN_FILES = {name[:-3]: os.path.join(TOOLS, name)
@@ -46,6 +47,8 @@ def third(found):
 
 
 def check():
+    missing = game.lacking() + [p for p in ('numpy', 'scipy') if not importlib.util.find_spec(p)]
+    assert not missing, f'Install tools/requirements-dev.txt, missing {missing}'
     shipped = re.findall(r'"tools/([\w/]+)\.py"', open(os.path.join(ROOT, "packaging", "shipped.ps1"), encoding="utf-8").read())
     imported = set()
     for tool in shipped:
