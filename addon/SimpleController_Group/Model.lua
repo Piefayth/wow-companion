@@ -9,8 +9,9 @@ G.DEFAULTS = {
 
 -- the fixed unit tokens, in cell order
 G.PARTY = { 'player', 'party1', 'party2', 'party3', 'party4' }
-G.RAID = {}
-for i = 1, 40 do G.RAID[i] = 'raid' .. i end
+local RAID = {}
+for i = 1, 40 do RAID[i] = 'raid' .. i end
+function G.RaidUnits() return RAID end
 
 -- top-left offset of party cell i (a column)
 function G.PartyAt(L, i)

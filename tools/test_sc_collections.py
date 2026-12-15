@@ -79,8 +79,8 @@ for _,k in ipairs({"topBar","leftBar","rightBar","bottomBar"}) do
     bars[k]=bar
 end
 GamepadMainActionBarFrame={PageUnit={actionBars=bars}}
-SC={Used=one,AfterCombat=function(fn) fn() end,CHORD_KEYS={"PADLTRIGGER"},KEYS={},bars={},
-    targetActions={},onEditor={},Order=noop,Pressed=noop,Say=function(msg) refusal=msg end,
+SC={AfterCombat=function(fn) fn() end,CHORD_KEYS={"PADLTRIGGER"},KEYS={},
+    Order=noop,Pressed=noop,Say=function(msg) refusal=msg end,
     ActionBar=function()
         local f=CreateFrame()
         f.Right={}; f.actionButtons={}; f.EditModeFocusBackground={EditFocusAllStart=CreateFrame()}
@@ -88,9 +88,7 @@ SC={Used=one,AfterCombat=function(fn) fn() end,CHORD_KEYS={"PADLTRIGGER"},KEYS={
         for i=1,4 do f.Right["ActionButton"..i]={SpecialActionIcon=CreateFrame(),icon=CreateFrame(),PermaboundOverlay=CreateFrame()} end
         return f
     end,
-    Prompt=function() local f=CreateFrame(); f.SetPressable=noop; return f end,
-    extras={first=25,keys=function() return {[3]="PADPADDLE4"} end,bar=CreateFrame(),
-        copy=function() return {bar=CreateFrame(),buttons={}} end}}
+    Prompt=function() local f=CreateFrame(); f.SetPressable=noop; return f end}
 function journal()
     CollectionsJournal=CreateFrame()
     m.focusedFrame=CollectionsJournal
@@ -120,6 +118,8 @@ function idle() update(); assert(not bound) end
 for file in ("Collections.lua", "Editor.lua"):
     lua.execute((root / file).read_bytes(), "SimpleController", lua.globals().SC)
 lua.execute("""
+SC.AddExtras({first=25,keys=function() return {[3]="PADPADDLE4"} end,bar=CreateFrame(),
+    copy=function() return {bar=CreateFrame(),buttons={}} end})
 idle()
 journal()
 owned=false; idle(); owned=true

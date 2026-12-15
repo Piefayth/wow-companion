@@ -45,7 +45,7 @@ local SIDES = { { tag = "L", dir = -1 }, { tag = "R", dir = 1 }, { tag = "above"
 local BESIDE_BOTTOM = 270
 local BELOW_LEFT = 88
 local GAP = 8 -- between bars on one side
-CB.LIT_BARS = { "leftBar", "rightBar", "stanceBar", "bottomBar" }
+local LIT_BARS = { "leftBar", "rightBar", "stanceBar", "bottomBar" }
 
 -- Each button's place in the pad's state (its buttons from 1; ButtonBindingToIndex
 -- counts from 0), the mapped layout every pad shares.
@@ -386,7 +386,7 @@ local function buildFace(chord, unit, prefix)
 	end
 	face.hideSmall, face.hideBig = heldAlpha(face.small, 0), heldAlpha(face.bar, 0)
 	local layout = measure(face.bar, face.small)
-	for _, key in ipairs(CB.LIT_BARS) do face.shrunk[key] = collapsed(unit.actionBars[key], layout) end
+	for _, key in ipairs(LIT_BARS) do face.shrunk[key] = collapsed(unit.actionBars[key], layout) end
 	face.prompt = CB.Prompt(chord.keys, face.bar, box)
 	return face
 end
@@ -404,7 +404,7 @@ local function showFace(face, held, bars, lit)
 		face.hideBig:Stop()
 		face.hideSmall:Play()
 		if CB.Compact() then return end
-		for _, key in ipairs(CB.LIT_BARS) do
+		for _, key in ipairs(LIT_BARS) do
 			if bars[key]:GetFrameLevel() == CB.ACTIVE_LEVEL then
 				playAll(face.shrunk[key])
 				playAll(hiderOf(bars[key]))
@@ -415,7 +415,7 @@ local function showFace(face, held, bars, lit)
 	face.prompt:SetPressable()
 	face.hideBig:Play()
 	if CB.Compact() then face.hideSmall:Play() else face.hideSmall:Stop() end
-	for _, key in ipairs(CB.LIT_BARS) do
+	for _, key in ipairs(LIT_BARS) do
 		stopAll(face.shrunk[key])
 		stopAll(hiderOf(bars[key]))
 	end
@@ -465,7 +465,7 @@ local function buildFade(bars)
 		end
 	end
 	return function()
-		if SimpleControllerBarsDB.hidePrompts then playAll(fades) else stopAll(fades) end
+		if CB.PromptsHidden() then playAll(fades) else stopAll(fades) end
 	end
 end
 
@@ -482,9 +482,10 @@ CB.AtLogin(function()
 	-- hides Blizzard's
 	SimpleController.OnEditor(function(open) CB.Mirror(pageUnit):SetAlpha(open and 0 or 1) end)
 	local all = {}
-	for _, row in ipairs(CB.BARS) do
-		if CB.placed[row] then
-			row.first = CB.placed[row].first
+	for _, row in ipairs(CB.Bars()) do
+		local source = CB.Placed(row)
+		if source then
+			row.first = source.first
 			all[#all + 1] = row
 		end
 	end
@@ -497,7 +498,12 @@ CB.AtLogin(function()
 	end
 	local order = SimpleController.Order(all)
 	local keeper, fires = buildKeeper(all, order, bars, CreateFrame("Frame"))
-	CB.ApplyGroupCursor() -- a group cursor set before the keeper existed
+	CB.OnGroupCursor(function(frame)
+		CB.AfterCombat(function()
+			if frame then keeper:SetFrameRef("group", frame)
+			else keeper:SetAttribute("frameref-group", nil) end
+		end)
+	end)
 	local sides = bySide(all)
 	local function ours(chord) return chord.face end
 	place(bars, sides, ours)
@@ -513,7 +519,7 @@ CB.AtLogin(function()
 		shown = {}
 	end)
 	local function resync() CB.AfterCombat(function() syncMacros(fires, all) end) end
-	CB.Resync = resync
+	CB.OnPresses(resync)
 	local list = {}
 	for _, chord in ipairs(all) do
 		for i = 1, #CB.KEYS do list[#list + 1] = chord.first + i - 1 end

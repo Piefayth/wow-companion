@@ -108,7 +108,7 @@ local function layoutPage(db)
 	local unit = GamepadMainActionBarFrame and GamepadMainActionBarFrame.PageUnit
 	local bottom = unit and unit.actionBars.bottomBar
 	for _, row in ipairs(CB.Rows()) do
-		if CB.placed[row] and bottom then
+		if CB.Placed(row) and bottom then
 			heading(CB.RowName(row))
 			for _, axis in ipairs({ { "X", "Left / right", UIParent:GetWidth() }, { "Y", "Down / up", UIParent:GetHeight() } }) do
 				local setting = Settings.RegisterAddOnSetting(category, "SCBARS_" .. (row.setting .. axis[1]):upper(),
@@ -163,7 +163,7 @@ local function blizzardRows(category, db)
 			local problem
 			if row.setting == SETTING.ShowButtonPrompts and CB.NeedsPrompts() then
 				-- on for the bars: only the fade changes
-				db.hidePrompts = (not value) or nil
+				CB.SetPromptsHidden(not value)
 				CB.Relayout()
 			else
 				problem = CB.SetEditMode({ [row.setting] = value })
@@ -173,7 +173,7 @@ local function blizzardRows(category, db)
 				return setting:SetValue(row.read())
 			end
 			if row.setting == SETTING.Compact then
-				for _, bar in ipairs(CB.BARS) do
+				for _, bar in ipairs(CB.Bars()) do
 					local untold = bar.keys and bar.order ~= "any" and CB.Untold(bar.keys, CB.ModeWith(value))
 					if untold then CB.Say(("%s cannot fire now: %s. Set it to Any order, or Compact off."):format(CB.RowName(bar), untold)) end
 				end
@@ -206,7 +206,7 @@ local function barRows(category, page, db)
 	-- every bar as it will be after Apply, `row` with `keys` and `order`
 	local function check(row, keys, order)
 		local others, mine = {}, nil
-		for _, each in ipairs(CB.BARS) do
+		for _, each in ipairs(CB.Bars()) do
 			local eachKeys, eachOrder = current(each)
 			local shadow = { name = each.name, keys = eachKeys, order = eachOrder }
 			if each == row then shadow.keys, shadow.order, mine = keys, order, shadow end
@@ -220,7 +220,7 @@ local function barRows(category, page, db)
 		for _, order in ipairs(CB.ORDERS) do container:Add(order, ORDER_NAMES[order]) end
 		return container:GetData()
 	end
-	for _, row in ipairs(CB.BARS) do
+	for _, row in ipairs(CB.Bars()) do
 		local chord = Settings.RegisterAddOnSetting(category, "SCBARS_" .. row.setting:upper(), row.setting,
 			db, Settings.VarType.String, row.name, "")
 		chord:SetCommitFlags(Settings.CommitFlag.Apply, Settings.CommitFlag.UIReload)
@@ -268,10 +268,11 @@ local function barRows(category, page, db)
 		end
 		local taken = overrides(row)
 		local keys, order = current(row)
+		local source = CB.Placed(row)
 		initializer = CreateSettingsButtonInitializer(row.name .. (taken and " (overrides " .. taken .. ")" or ""),
 			keys and CB.ChordName(keys, order) or "Set Chord", press,
 			'Press "Set Chord" then hold the buttons in the order wanted, and let go.' ..
-			(CB.placed[row] and CB.placed[row].page and ("\nKeeps its spells on %s."):format(CB.placed[row].name) or ""), true)
+			(source and source.page and ("\nKeeps its spells on %s."):format(source.name) or ""), true)
 		page:AddInitializer(initializer)
 
 		local orderSetting = Settings.RegisterAddOnSetting(category, "SCBARS_" .. row.setting:upper() .. "_ORDER",
@@ -294,9 +295,8 @@ end
 
 CB.AtLogin(function()
 	local db = SimpleControllerBarsDB
-	local placed, paged = CB.placed, CB.paged
-	for _, row in ipairs(paged) do
-		CB.Say(("Simple Controller: %s keeps its spells on %s: no keyboard action bar was free."):format(CB.RowName(row), placed[row].name))
+	for _, row in ipairs(CB.Paged()) do
+		CB.Say(("Simple Controller: %s keeps its spells on %s: no keyboard action bar was free."):format(CB.RowName(row), CB.Placed(row).name))
 	end
 	local category, page = Settings.RegisterVerticalLayoutCategory("Simple Controller: Bars")
 	local function heading(text) page:AddInitializer(CreateSettingsListSectionHeaderInitializer(text)) end
@@ -308,7 +308,8 @@ CB.AtLogin(function()
 		db, Settings.VarType.Boolean, CB.RowName(CB.EXTRAS), Settings.Default.False)
 	extras:SetCommitFlags(Settings.CommitFlag.Apply, Settings.CommitFlag.UIReload)
 	local tooltip = "Each is bound to a button of your choice in Options > Keybindings > Simple Controller."
-	if placed[CB.EXTRAS] and placed[CB.EXTRAS].page then tooltip = tooltip .. ("\nKeeps its spells on %s."):format(placed[CB.EXTRAS].name) end
+	local extrasSource = CB.Placed(CB.EXTRAS)
+	if extrasSource and extrasSource.page then tooltip = tooltip .. ("\nKeeps its spells on %s."):format(extrasSource.name) end
 	Settings.CreateCheckbox(category, extras, tooltip)
 	Settings.RegisterAddOnCategory(category)
 	layoutPage(db)

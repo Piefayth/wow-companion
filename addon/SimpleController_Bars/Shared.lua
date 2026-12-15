@@ -40,11 +40,15 @@ function CB.BindingName(action)
 	return _G["BINDING_NAME_" .. action] or action
 end
 
+local placed, paged
+function CB.Placed(row) return placed and placed[row] end
+function CB.Paged() return paged or {} end
+
 -- Whether `key` starts one of the bars on (Bars.lua binds it): it does nothing else,
 -- the extra buttons included.
 function CB.IsStarter(key)
-	for _, row in ipairs(CB.BARS) do
-		if CB.placed[row] and tContains(row.keys, key) and CB.IsStarterKey(key) then return true end
+	for _, row in ipairs(CB.Bars()) do
+		if placed[row] and tContains(row.keys, key) and CB.IsStarterKey(key) then return true end
 	end
 	return false
 end
@@ -68,13 +72,13 @@ events:SetScript("OnEvent", function(_, event)
 	if event == "PLAYER_LOGIN" then
 		SimpleControllerBarsDB = SimpleControllerBarsDB or {}
 		local db = SimpleControllerBarsDB
-		for _, row in ipairs(CB.BARS) do
+		for _, row in ipairs(CB.Bars()) do
 			row.keys = CB.Enabled(db, row) and CB.ChordKeys(db[row.setting]) or nil
 			row.order = db[row.setting .. "Order"] or "any"
 			row.flyout = row.keys and CB.Flyout(row.keys)
 		end
 		-- where each row keeps its spells, laid out once per load (CB.Layout)
-		CB.placed, CB.paged = CB.Layout(SimpleControllerBarsDB, CB.IsEmpty)
+		placed, paged = CB.Layout(SimpleControllerBarsDB, CB.IsEmpty)
 		for _, fn in ipairs(atLogin) do fn() end
 		return
 	end
@@ -203,7 +207,9 @@ function CB.Compact() return main() ~= nil and main().useCompactLayout == true e
 -- Whether each button shows its key ("Show Button Prompts"), for our bars' buttons, the
 -- extra buttons and Blizzard's alike: off, unless the bars must hear the triggers through
 -- Blizzard's prompts (CB.Reconcile), which are then on under a fade (db.hidePrompts).
-function CB.ButtonPrompts() return promptsOn() and not SimpleControllerBarsDB.hidePrompts end
+function CB.PromptsHidden() return SimpleControllerBarsDB.hidePrompts == true end
+function CB.SetPromptsHidden(hide) SimpleControllerBarsDB.hidePrompts = hide and true or nil end
+function CB.ButtonPrompts() return promptsOn() and not CB.PromptsHidden() end
 function CB.ButtonIcons(bar)
 	if CB.ButtonPrompts() then bar:ShowButtonIcons() else bar:HideButtonIcons() end
 end
@@ -263,8 +269,8 @@ end
 -- Compact off.
 function CB.NeedsPrompts()
 	if CB.Compact() then return false end
-	for _, row in ipairs(CB.BARS) do
-		if CB.placed[row] then return true end
+	for _, row in ipairs(CB.Bars()) do
+		if placed[row] then return true end
 	end
 	return false
 end
@@ -272,14 +278,13 @@ end
 -- Blizzard's prompts on while the bars need them, faded out if the player has them off;
 -- off again once not needed, as the player had them.
 function CB.Reconcile()
-	local db = SimpleControllerBarsDB
-	if not CB.ControllerMode() or not CB.placed or EditModeManagerFrame:IsEditModeActive() then return end
+	if not CB.ControllerMode() or not placed or EditModeManagerFrame:IsEditModeActive() then return end
 	local problem
 	if CB.NeedsPrompts() and not promptsOn() then
-		db.hidePrompts = true
+		CB.SetPromptsHidden(true)
 		problem = CB.SetEditMode({ [Enum.EditModeGamepadMainActionBarSetting.ShowButtonPrompts] = true })
-	elseif not CB.NeedsPrompts() and db.hidePrompts then
-		db.hidePrompts = nil
+	elseif not CB.NeedsPrompts() and CB.PromptsHidden() then
+		CB.SetPromptsHidden(false)
 		if promptsOn() then problem = CB.SetEditMode({ [Enum.EditModeGamepadMainActionBarSetting.ShowButtonPrompts] = false }) end
 	end
 	if problem then CB.Say("The bars hear the triggers only with Show Input Prompts on: " .. problem) end

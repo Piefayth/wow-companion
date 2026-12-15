@@ -14,7 +14,7 @@
 --                             owner's; prompts are the controller's own glyphs, under the wheel
 --   r:Open(note, entries, four, names, title)  note: shown under the wheel while nothing is
 --                             aimed at (nil: nothing); names: slots show their labels (true: in
---                             the look SimpleControllerRing.look names; a look's name: in that
+--                             the look SimpleControllerRing.SetLook chose; a look's name: in that
 --                             one; "placing": every slot's name, in a look that has them), else
 --                             icons alone;
 --                             title: the wheel's own name, for a look that shows it at rest;
@@ -66,7 +66,7 @@ local NAMED_IN = 20
 local HUB_SIZE = 128 -- Art\Hub.tga spans this much of the wheel (tools/make_ring_art.py, hub)
 local GREYED = 0.3 -- a direction with nothing to choose
 
--- How a wheel with names shows them: R:Open's `names` picks one (true: Ring.look).
+-- How a wheel with names shows them: R:Open's `names` picks one (true: the chosen look).
 --   slice   where a slot's name sits: "blizzard" (Blizzard's radial's own anchors, the icon
 --           drawn in towards the hub), "stack" (the icon and its name one group centred in
 --           the slice: the name above the icon in the upper slices, under it in the rest),
@@ -92,7 +92,8 @@ Ring.LOOKS = {
 	lit = { slice = "stack", font = "GameFontNormal", tall = 30, rest = BRONZE, lit = WARM, only = true },
 	under = { icon = 52, under = "first" },
 }
-Ring.look = "blizzard"
+local lookName = "blizzard"
+function Ring.SetLook(name) lookName = name end
 local function art(four, state)
 	return ART .. (four and "Ring4-" or "Ring8-") .. state .. ".tga"
 end
@@ -374,10 +375,10 @@ function R:Open(note, entries, four, names, title)
 	local look = PLAIN
 	if names == "placing" then
 		-- a wheel being filled shows every name: the chosen look when it names every slot
-		look = Ring.LOOKS[Ring.look]
+		look = Ring.LOOKS[lookName]
 		if not (look and look.slice) or look.only then look = Ring.LOOKS.crown end
 	elseif names then
-		look = Ring.LOOKS[names] or Ring.LOOKS[Ring.look] or Ring.LOOKS.blizzard
+		look = Ring.LOOKS[names] or Ring.LOOKS[lookName] or Ring.LOOKS.blizzard
 	end
 	self.look = look
 	self:Under()

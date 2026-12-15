@@ -14,12 +14,14 @@ local function ways()
 	return options:GetData()
 end
 
-function SW.Settings()
+local function setup()
 	local category, page = Settings.RegisterVerticalLayoutCategory("Simple Controller: Wheels")
-	local wheels = SimpleControllerWheelsDB.wheels
-	local keys = {}
-	for key in pairs(wheels) do keys[#keys + 1] = key end
-	table.sort(keys, function(a, b) return (wheels[a].label or a) < (wheels[b].label or b) end)
+	local keys, labels = {}, {}
+	WCWheel.Each(function(key, wheel)
+		keys[#keys + 1] = key
+		labels[key] = wheel.label or key
+	end)
+	table.sort(keys, function(a, b) return labels[a] < labels[b] end)
 	-- a wheel's button pressed again while it is open
 	local AGAIN = { nothing = "Nothing", last = "Cast Previous", close = "Cancel" }
 	local function setAgain(value)
@@ -50,13 +52,13 @@ function SW.Settings()
 		{ "engraved", "2 Engraved: small capitals" }, { "hub", "3 Hub: the name in the middle" },
 		{ "hubcap", "4 Hub and small capitals" }, { "lit", "5 Only the one aimed at" },
 		{ "under", "6 Large under the wheel" } }
-	SimpleControllerRing.look = SimpleControllerWheelsDB.nameLook or "blizzard"
+	SimpleControllerRing.SetLook(SimpleControllerWheelsDB.nameLook or "blizzard")
 	local nameLook = Settings.RegisterProxySetting(category, "SCWHEELS_NAME_LOOK", Settings.VarType.String,
 		"Slot names (trial)", "blizzard",
 		function() return SimpleControllerWheelsDB.nameLook or "blizzard" end,
 		function(value)
 			SimpleControllerWheelsDB.nameLook = value
-			SimpleControllerRing.look = value
+			SimpleControllerRing.SetLook(value)
 		end)
 	Settings.CreateDropdown(category, nameLook, function()
 		local options = Settings.CreateControlTextContainer()
@@ -69,26 +71,20 @@ function SW.Settings()
 
 	for _, key in ipairs(keys) do
 		-- its name, then what is on it: a wheel's macro icon follows what it used last
-		local name = wheels[key].label or key
+		local name = labels[key]
 		for _, icon in ipairs(SW.Icons(key)) do name = name .. " |T" .. icon .. ":18|t" end
 		local setting = Settings.RegisterProxySetting(category, "SCWHEELS_" .. key:upper(), Settings.VarType.Number,
 			name, 4,
-			function() return wheels[key] and wheels[key].four and 4 or 8 end,
-			function(value)
-				if not wheels[key] then return end
-				wheels[key].four = value == 4 or nil
-				SW.AfterCombat(function() WCWheel.Rebuild(true) end)
-			end)
+			function() local w = SW.Wheel(key); return w and w.four and 4 or 8 end,
+			function(value) SW.SetWheelOption(key, "four", value == 4) end)
 		Settings.CreateDropdown(category, setting, ways, "Four-way: up, right, down, left. Eight-way adds the diagonals.")
 		local paged = Settings.RegisterProxySetting(category, "SCWHEELS_" .. key:upper() .. "_PAGED", Settings.VarType.Boolean,
-			(wheels[key].label or key) .. ": pages", false,
-			function() return wheels[key] and wheels[key].paged or false end,
-			function(value)
-				if not wheels[key] then return end
-				wheels[key].paged = value or nil
-				SW.AfterCombat(function() WCWheel.Rebuild(true) end)
-			end)
+			labels[key] .. ": pages", false,
+			function() local w = SW.Wheel(key); return w and w.paged or false end,
+			function(value) SW.SetWheelOption(key, "paged", value) end)
 		Settings.CreateCheckbox(category, paged, "Its slots run on past one wheel, a page at a time; L1 and R1 flip pages while it is open, so they do nothing else then. Off: one wheel, and the shoulders stay yours.")
 	end
 	Settings.RegisterAddOnCategory(category)
 end
+
+SW.OnReady(setup)

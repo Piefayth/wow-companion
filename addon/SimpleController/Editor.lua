@@ -33,6 +33,13 @@ local BACK_BUTTON = "InputFunctionBindingButton_PAD2" -- Blizzard's button behin
 local L, R = "PADLTRIGGER", "PADRTRIGGER"
 local CANCEL_KEY, UNBIND_KEY = "PAD2", "PAD3"
 
+local bars, extras, onEditor, targetActions = {}, nil, {}, {}
+function SC.AddBar(bar) bars[#bars + 1] = bar end
+function SC.AddExtras(row) extras = row end
+function SC.OnEditor(fn) onEditor[#onEditor + 1] = fn end
+function SC.AddTargetAction(action) targetActions[#targetActions + 1] = action end
+local function used() return #bars > 0 or extras ~= nil or #targetActions > 0 end
+
 -- Blizzard's shade (ActionBarEditFrame.xml) over everything under the screen, a frame
 -- of its own: it stays while a target action's own screen (a wheel) follows ours
 local dim = CreateFrame("Frame", nil, UIParent)
@@ -217,13 +224,13 @@ local function build()
 	nonBindable(entries[1].pair.small)
 	nonBindable(entries[1].pair.big)
 	local ours = {}
-	for _, row in ipairs(SC.bars) do
+	for _, row in ipairs(bars) do
 		local entry = { pair = barPair(row.keys), row = row, keys = row.keys, order = row.order }
 		entries[#entries + 1], ours[#ours + 1] = entry, entry
 	end
 	for n = 1, 4 do ours[#ours + 1] = entries[n] end
 	picking = SC.Order(ours)
-	if SC.extras then extrasCopy = { row = SC.extras, copy = SC.extras.copy(screen) } end
+	if extras then extrasCopy = { row = extras, copy = extras.copy(screen) } end
 end
 
 local function setAll()
@@ -367,7 +374,7 @@ local function draw()
 		prompts = { { CANCEL_KEY, FRAME_ACTION_CANCEL } }
 	else
 		if mode == "edit" and preview then prompts[#prompts + 1] = { UNBIND_KEY, FRAME_ACTION_UNBIND } end
-		for _, action in ipairs(SC.targetActions) do
+		for _, action in ipairs(targetActions) do
 			local words
 			if preview and preview.kind then
 				words = action.label
@@ -413,7 +420,7 @@ local function hidePlay(on)
 	for _, group in ipairs(hiders) do
 		if on then group:Play() else group:Stop() end
 	end
-	for _, fn in ipairs(SC.onEditor) do fn(on) end
+	for _, fn in ipairs(onEditor) do fn(on) end
 end
 
 -- `keepDim`: the shade and the bars of play stay hidden, for a target action's screen
@@ -486,7 +493,7 @@ SC.AfterCombat(function()
 			end
 			return
 		end
-		for _, action in ipairs(SC.targetActions) do
+		for _, action in ipairs(targetActions) do
 			if key == action.key then
 				local held = heldThing()
 				if held and held.kind then
@@ -580,7 +587,6 @@ local function handOverWords(action, editing)
 	if editing == "BIND_ACTION" then return action.handOver and action.label end
 	return action.handOver or action.pick and action.pick.label
 end
-SC.Prebuild = build
 
 -- their prompts: Blizzard's footer look, at the other end of its info box from its own
 local notice = legend(UIParent)
@@ -595,10 +601,16 @@ local function disarm()
 	armed, armedAs = nil, nil
 end
 local collections = SC.CollectionPrompt(legend, start)
--- Release both prompts and close the editor before lockdown.
-local fightBegins = CreateFrame("Frame")
-fightBegins:RegisterEvent("PLAYER_REGEN_DISABLED")
-fightBegins:SetScript("OnEvent", function()
+-- Prebuild copies under the loading screen (first-open cost is felt); release prompts and close before lockdown.
+local events = CreateFrame("Frame")
+events:RegisterEvent("PLAYER_ENTERING_WORLD")
+events:RegisterEvent("PLAYER_REGEN_DISABLED")
+events:SetScript("OnEvent", function(_, event)
+	if event == "PLAYER_ENTERING_WORLD" then
+		events:UnregisterEvent("PLAYER_ENTERING_WORLD")
+		if SC.Needed() then SC.AfterCombat(build) end
+		return
+	end
 	collections(false)
 	disarm()
 	if mode then close() end
@@ -624,9 +636,9 @@ watcher:SetScript("OnUpdate", function()
 	end
 	local bare = true
 	for _, key in ipairs(SC.CHORD_KEYS) do bare = bare and not IsKeyDown(key) end
-	collections(bare and not shown and not dim:IsShown() and catching and SC.Used())
+	collections(bare and not shown and not dim:IsShown() and catching and used())
 	local want = bare and (editing == "BIND_ACTION" or editing == "SELECT_ACTION_TO_PICKUP")
-		and _G[BACK_BUTTON] ~= nil and SC.Used() and editing or nil
+		and _G[BACK_BUTTON] ~= nil and used() and editing or nil
 	if want ~= armedAs then
 		disarm()
 		if want then
@@ -639,8 +651,8 @@ watcher:SetScript("OnUpdate", function()
 			end
 			-- All Bars only with bars of ours to show (Bars installed): Wheels alone
 			-- hands over by its own keys
-			if #SC.bars > 0 or SC.extras ~= nil then add(HAND_OVER, "All Bars") end
-			for _, action in ipairs(SC.targetActions) do
+			if #bars > 0 or extras ~= nil then add(HAND_OVER, "All Bars") end
+			for _, action in ipairs(targetActions) do
 				local words = handOverWords(action, editing)
 				if words then add(action.key, words, action) end
 			end

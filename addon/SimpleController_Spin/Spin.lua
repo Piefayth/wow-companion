@@ -498,19 +498,19 @@ local function enable(driver)
 	end
 
 	-- its settings: where and how big, and a sample while they change (not mid-combo)
-	function ST.Place()
+	local function place()
 		local db = SimpleControllerSpinDB
 		f:SetScale(db.size)
 		f:ClearAllPoints()
 		f:SetPoint('CENTER', UIParent, 'CENTER', db.x, db.y)
 	end
-	function ST.Preview()
+	local function preview()
 		if air or combo > 0 then return end
 		f.combo:SetText('x3'); f.degs:SetText('720°')
 		live()
 		f.out:Play()
 	end
-	ST.Place()
+	place()
 
 	-- a new combo began: the last one's Miss gets out of its way
 	local function clearMiss()
@@ -767,6 +767,7 @@ local function enable(driver)
 			land(now)
 		end
 	end)
+	return function() place(); preview() end
 end
 
 local driver = CreateFrame("Frame", "SimpleControllerSpinDriver")
@@ -779,6 +780,5 @@ driver:SetScript("OnEvent", function(self)
 	for key, value in pairs(ST.DEFAULTS) do
 		if SimpleControllerSpinDB[key] == nil then SimpleControllerSpinDB[key] = value end
 	end
-	enable(self)
-	ST.Settings()
+	ST.Settings(enable(self))
 end)

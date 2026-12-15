@@ -8,8 +8,8 @@
 
 Model.lua
 Log.lua
-Cells.lua
 Auras.lua
-Paint.lua
+Cells.lua
 Cursor.lua
+Paint.lua
 Group.lua

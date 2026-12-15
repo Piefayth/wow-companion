@@ -45,14 +45,16 @@ CB.RESERVED = { PADBACK = "Focus UI", PADFORWARD = "the game menu" }
 local STICK_DIRECTIONS = { "PADLSTICKUP", "PADLSTICKDOWN", "PADLSTICKLEFT", "PADLSTICKRIGHT",
 	"PADRSTICKUP", "PADRSTICKDOWN", "PADRSTICKLEFT", "PADRSTICKRIGHT" }
 CB.ORDERS = { "any", "only", "together" }
-CB.BARS = {}
-for n = 1, 10 do CB.BARS[n] = { setting = "bar" .. n, name = "Bar " .. n } end
+local BARS = {}
+for n = 1, 10 do BARS[n] = { setting = "bar" .. n, name = "Bar " .. n } end
 CB.EXTRAS = { setting = "extras" }
+
+function CB.Bars() return BARS end
 
 -- Every row that keeps spells: the bars, then the extra buttons.
 function CB.Rows()
 	local rows = {}
-	for _, row in ipairs(CB.BARS) do rows[#rows + 1] = row end
+	for _, row in ipairs(BARS) do rows[#rows + 1] = row end
 	rows[#rows + 1] = CB.EXTRAS
 	return rows
 end

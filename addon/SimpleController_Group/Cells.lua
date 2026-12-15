@@ -4,7 +4,13 @@
 -- by our code in a fight.
 local _, G = ...
 
-G.cells, G.byUnit = {}, {}
+local built, auraErr, party, raid = false, false, nil, nil
+local cells, byUnit = {}, {}
+
+function G.Built() return built end
+function G.Cells() return cells end
+function G.CellsByUnit(unit) return byUnit[unit] end
+function G.Holders() return party, raid end
 
 local BACKDROP = { bgFile = 'Interface/Tooltips/UI-Tooltip-Background',
 	edgeFile = 'Interface/Tooltips/UI-Tooltip-Border', edgeSize = 12,
@@ -105,37 +111,35 @@ local function cell(holder, unit, name, w, h)
 	c.private:SetPoint('BOTTOM', 0, 1)
 
 	RegisterUnitWatch(c)
-	G.cells[#G.cells + 1] = c
-	G.byUnit[unit] = G.byUnit[unit] or {}
-	table.insert(G.byUnit[unit], c)
+	cells[#cells + 1] = c
+	byUnit[unit] = byUnit[unit] or {}
+	table.insert(byUnit[unit], c)
 	return c
 end
 
-function G.Build()
-	if G.built then return end
-	G.built = true
-	local L = SimpleControllerGroupDB.layout
-	local party = CreateFrame('Frame', 'SimpleControllerGroupParty', UIParent, 'SecureHandlerStateTemplate')
+function G.Build(L)
+	if built then return end
+	built = true
+	party = CreateFrame('Frame', 'SimpleControllerGroupParty', UIParent, 'SecureHandlerStateTemplate')
 	party:SetSize(G.PartySize(L))
 	party:SetPoint(L.anchor, UIParent, L.anchor, L.x, L.y)
-	local raid = CreateFrame('Frame', 'SimpleControllerGroupRaid', UIParent, 'SecureHandlerStateTemplate')
+	raid = CreateFrame('Frame', 'SimpleControllerGroupRaid', UIParent, 'SecureHandlerStateTemplate')
 	raid:SetSize(G.RaidSize(L))
 	raid:SetPoint(L.anchor, UIParent, L.anchor, L.x, L.y)
 	party:Hide()
 	raid:Hide()
-	G.party, G.raid = party, raid
 	for i, unit in ipairs(G.PARTY) do
 		local c = cell(party, unit, 'SimpleControllerGroupParty' .. i, L.w, L.h)
 		c:SetPoint('TOPLEFT', party, 'TOPLEFT', G.PartyAt(L, i))
 	end
-	for i, unit in ipairs(G.RAID) do
+	for i, unit in ipairs(G.RaidUnits()) do
 		local c = cell(raid, unit, 'SimpleControllerGroupRaid' .. i, L.raidW, L.h)
 		c:SetPoint('TOPLEFT', raid, 'TOPLEFT', G.RaidAt(L, i))
 	end
-	for _, c in ipairs(G.cells) do
+	for _, c in ipairs(cells) do
 		-- an aura failure must never cost the frames themselves
 		local ok, err = pcall(G.BuildAuras, c)
-		if not ok and not G.auraErr then G.auraErr = true G.Log('ERR auras: ' .. tostring(err)) end
+		if not ok and not auraErr then auraErr = true G.Log('ERR auras: ' .. tostring(err)) end
 		if C_UnitAuras.AddPrivateAuraAnchor then
 			c.anchorID = C_UnitAuras.AddPrivateAuraAnchor({
 				unitToken = c.unit, auraIndex = 1, parent = c.private,
@@ -146,6 +150,5 @@ function G.Build()
 			})
 		end
 	end
-	G.BuildCursor()
-	G.Log(('built %d cells'):format(#G.cells))
+	G.Log(('built %d cells'):format(#cells))
 end

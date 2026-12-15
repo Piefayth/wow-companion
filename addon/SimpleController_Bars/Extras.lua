@@ -126,8 +126,9 @@ end
 
 CB.AtLogin(function()
 	local pageUnit = GamepadMainActionBarFrame and GamepadMainActionBarFrame.PageUnit
-	if not (CB.ControllerMode() and pageUnit and CB.placed[CB.EXTRAS]) then return end
-	FIRST = CB.placed[CB.EXTRAS].first
+	local source = CB.Placed(CB.EXTRAS)
+	if not (CB.ControllerMode() and pageUnit and source) then return end
+	FIRST = source.first
 	local bars = pageUnit.actionBars
 	local row = buildRow("SimpleControllerBarsExtras", CB.Mirror(pageUnit), true)
 	local owner = CreateFrame("Frame")

@@ -28,7 +28,7 @@
 --       (else the first; the slot of the form you are in comes before either)
 --   icon = fileID on a wheel: its bar macro's icon while it has nothing to show
 --   names = true on a wheel: its slots show their names (else icons alone), in the look
---       picked for every wheel (Settings.lua; SimpleControllerRing.look); names = "hub" (a
+--       picked for every wheel (Settings.lua; SimpleControllerRing.SetLook); names = "hub" (a
 --       look's name, Ring.lua's LOOKS) on a wheel: in that look, whatever the others wear
 --   zone = { pvp = { macrotext = ... } } on a slot: what it is inside that kind of instance
 --   fixedPage = n on a wheel: it always opens on page n, never the one used last
@@ -851,6 +851,23 @@ function W.Each(fn)
     for name, wheel in pairs(SimpleControllerWheelsDB and SimpleControllerWheelsDB.wheels or {}) do fn(name, wheel) end
 end
 
+function SW.Wheel(key)
+    return SimpleControllerWheelsDB and SimpleControllerWheelsDB.wheels[key]
+end
+
+function SW.SetWheelOption(key, field, value)
+    local wheel = SimpleControllerWheelsDB and SimpleControllerWheelsDB.wheels[key]
+    if not wheel then return end
+    wheel[field] = value or nil
+    SW.AfterCombat(function() W.Rebuild(true) end)
+end
+
+local onReady, isReady = {}, false
+function SW.OnReady(fn)
+    if isReady then return fn() end
+    onReady[#onReady + 1] = fn
+end
+
 function W.List()
     for key, wheel in pairs(SimpleControllerWheelsDB.wheels) do
         local names = {}
@@ -888,7 +905,9 @@ events:SetScript("OnEvent", function(_, event, name)
         db.wheels = db.wheels or {}
         RestoreAxis()
         W.Rebuild()
-        SW.Settings()
+        isReady = true
+        for _, fn in ipairs(onReady) do fn() end
+        wipe(onReady)
     elseif not SimpleControllerWheelsDB then
         return
     elseif event == "UPDATE_SHAPESHIFT_FORM" then

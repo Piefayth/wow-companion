@@ -44,26 +44,30 @@ local function fadeStrays(to)
 		end
 	end
 end
-G.FadeStrays = function() if G.on then fadeStrays(0) end end
+local on = false
+local function isOn() return on end
+local function hideStrays() if on then fadeStrays(0) end end
 
 local function turnOn()
-	G.on = true
-	RegisterStateDriver(G.party, 'visibility', '[group:raid] hide; [group:party] show; hide')
-	RegisterStateDriver(G.raid, 'visibility', '[group:raid] show; hide')
+	on = true
+	local party, raid = G.Holders()
+	RegisterStateDriver(party, 'visibility', '[group:raid] hide; [group:party] show; hide')
+	RegisterStateDriver(raid, 'visibility', '[group:raid] show; hide')
 	for _, n in ipairs(THEIRS) do fade(_G[n], 0) end
 	fadeStrays(0)
-	SimpleControllerBars.SetGroupCursor(G.cursor)
+	SimpleControllerBars.SetGroupCursor(G.Cursor())
 	G.PaintAll()
 	G.SyncCursor()
 end
 
 local function turnOff()
-	G.on = false
-	UnregisterStateDriver(G.party, 'visibility')
-	UnregisterStateDriver(G.raid, 'visibility')
-	G.party:Hide()
-	G.raid:Hide()
-	G.ring:Hide()
+	on = false
+	local party, raid = G.Holders()
+	UnregisterStateDriver(party, 'visibility')
+	UnregisterStateDriver(raid, 'visibility')
+	party:Hide()
+	raid:Hide()
+	G.HideRing()
 	for _, n in ipairs(THEIRS) do fade(_G[n], 1) end
 	fadeStrays(1)
 	SimpleControllerBars.SetGroupCursor(nil)
@@ -86,8 +90,9 @@ f:SetScript('OnEvent', function(_, event, who, what)
 	for k, v in pairs(G.DEFAULTS.layout) do if db.layout[k] == nil then db.layout[k] = v end end
 	G.WatchTaint()
 	SimpleController.AfterCombat(function()
-		G.Build()
-		G.StartPainting()
+		G.Build(db.layout)
+		G.BuildCursor(isOn)
+		G.StartPainting(isOn, hideStrays)
 		if db.enabled then turnOn() end
 		G.Log('login, ' .. (db.enabled and 'on' or 'off'))
 	end)
@@ -99,7 +104,7 @@ SlashCmdList.SCGROUP = function(msg)
 	if msg ~= 'on' and msg ~= 'off' then say('/scgroup on or /scgroup off') return end
 	SimpleControllerGroupDB.enabled = msg == 'on'
 	SimpleController.AfterCombat(function()
-		if not G.built then return end
+		if not G.Built() then return end
 		if msg == 'on' then turnOn() else turnOff() end
 		say(msg == 'on' and 'Group frames on.' or "Group frames off: Blizzard's are back.")
 	end)

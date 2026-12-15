@@ -148,7 +148,7 @@ function G.Full(c)
 	P.name(c) P.health(c) P.target(c) P.range(c) P.status(c) P.power(c) P.aggro(c) P.icons(c) P.center(c)
 	G.AuraUnit(c)
 end
-function G.PaintAll() for _, c in ipairs(G.cells) do G.Full(c) end end
+function G.PaintAll() for _, c in ipairs(G.Cells()) do G.Full(c) end end
 
 -- unit events: each names the parts it changes
 local ON = {
@@ -165,12 +165,12 @@ local ON = {
 -- every cell showing a unit, by its own token or the vehicle it shows
 local function cellsOf(u)
 	local out = {}
-	for _, c in ipairs(G.byUnit[u] or {}) do out[#out + 1] = c end
-	for _, c in ipairs(G.cells) do if c.shown == u and c.unit ~= u then out[#out + 1] = c end end
+	for _, c in ipairs(G.CellsByUnit(u) or {}) do out[#out + 1] = c end
+	for _, c in ipairs(G.Cells()) do if c.shown == u and c.unit ~= u then out[#out + 1] = c end end
 	return out
 end
 
-function G.StartPainting()
+function G.StartPainting(isOn, fadeStrays)
 	local f = CreateFrame('Frame')
 	for e in pairs(ON) do f:RegisterEvent(e) end
 	for _, e in ipairs({ 'GROUP_ROSTER_UPDATE', 'PLAYER_TARGET_CHANGED', 'RAID_TARGET_UPDATE',
@@ -186,23 +186,23 @@ function G.StartPainting()
 				end
 			end
 		elseif event == 'PLAYER_TARGET_CHANGED' then
-			for _, c in ipairs(G.cells) do if exists(c.unit) then P.target(c) end end
+			for _, c in ipairs(G.Cells()) do if exists(c.unit) then P.target(c) end end
 			G.SyncCursor()
 		elseif event == 'RAID_TARGET_UPDATE' or event == 'PLAYER_ROLES_ASSIGNED' or event:match('^READY_CHECK') then
-			for _, c in ipairs(G.cells) do if exists(c.unit) then P.icons(c) end end
+			for _, c in ipairs(G.Cells()) do if exists(c.unit) then P.icons(c) end end
 			if event == 'READY_CHECK_FINISHED' then
-				C_Timer.After(5, function() for _, c in ipairs(G.cells) do c.ready:Hide() end end)
+				C_Timer.After(5, function() for _, c in ipairs(G.Cells()) do c.ready:Hide() end end)
 			end
 		else
 			G.PaintAll()
 			G.SyncCursor()
-			G.FadeStrays()
+			fadeStrays()
 		end
 	end)
 	-- range also on a clock: the event does not fire for every change of distance
-	C_Timer.NewTicker(2, G.FadeStrays)
+	C_Timer.NewTicker(2, fadeStrays)
 	C_Timer.NewTicker(0.5, function()
-		if not G.on then return end
-		for _, c in ipairs(G.cells) do if c:IsVisible() and exists(c.unit) then P.range(c) end end
+		if not isOn() then return end
+		for _, c in ipairs(G.Cells()) do if c:IsVisible() and exists(c.unit) then P.range(c) end end
 	end)
 end

@@ -17,6 +17,9 @@ SimpleControllerBars = API
 
 local owners = {} -- [owner] = { [slot] = press }
 local slots = {}
+local onPresses, onCursor
+
+function CB.OnPresses(fn) onPresses = fn end
 
 local function check(owner, slot, press)
 	assert(type(slot) == "number", owner .. ": a slot is a number")
@@ -34,7 +37,7 @@ function API.SetPresses(owner, presses)
 		for slot, press in pairs(presses) do check(owner, slot, press) end
 	end
 	owners[owner] = presses
-	if CB.Resync then CB.Resync() end
+	if onPresses then onPresses() end
 end
 
 -- Every slot on these bars, in their order (empty until they are built, at login).
@@ -53,15 +56,11 @@ function CB.SetSlots(list) slots = list end
 local cursor
 function API.SetGroupCursor(frame)
 	cursor = frame
-	if CB.ApplyGroupCursor then CB.ApplyGroupCursor() end
+	if onCursor then onCursor(cursor) end
 end
-function CB.ApplyGroupCursor()
-	local keeper = _G.SimpleControllerBarsKeeper
-	if not keeper then return end
-	CB.AfterCombat(function()
-		if cursor then keeper:SetFrameRef("group", cursor)
-		else keeper:SetAttribute("frameref-group", nil) end
-	end)
+function CB.OnGroupCursor(fn)
+	onCursor = fn
+	if cursor then fn(cursor) end
 end
 
 -- The press set on slot, if any: of the first owner by name, so a clash always resolves

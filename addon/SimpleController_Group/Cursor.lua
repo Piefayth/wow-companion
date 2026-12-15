@@ -63,10 +63,15 @@ local MOVE = [[
 	return "/click SimpleControllerGroupTargeter LeftButton 1"
 ]]
 
-function G.BuildCursor()
+local cursor, ring
+
+function G.Cursor() return cursor end
+function G.HideRing() if ring then ring:Hide() end end
+
+function G.BuildCursor(isOn)
 	-- the ring: made with no parent, then parented to L1's friendly bar so it shows and hides
 	-- with the hold, with no script of ours (game-code-rules: no frame made with a parent)
-	local ring = CreateFrame('Frame', 'SimpleControllerGroupRing', nil, 'SecureHandlerBaseTemplate, BackdropTemplate')
+	ring = CreateFrame('Frame', 'SimpleControllerGroupRing', nil, 'SecureHandlerBaseTemplate, BackdropTemplate')
 	ring:SetBackdrop({ edgeFile = 'Interface/DialogFrame/UI-DialogBox-Gold-Border', edgeSize = 20 })
 	ring:SetBackdropBorderColor(1, 0.9, 0.6, 1)
 	local glow = ring:CreateTexture(nil, 'ARTWORK')
@@ -82,14 +87,14 @@ function G.BuildCursor()
 	targeter:SetAttribute('useOnKeyDown', true)
 	targeter:SetAttribute('type', 'target')
 
-	local cursor = CreateFrame('Frame', 'SimpleControllerGroupCursor', UIParent, 'SecureHandlerBaseTemplate')
-	for n, c in ipairs(G.cells) do SecureHandlerSetFrameRef(cursor, 'node' .. n, c) end
+	local cells = G.Cells()
+	cursor = CreateFrame('Frame', 'SimpleControllerGroupCursor', UIParent, 'SecureHandlerBaseTemplate')
+	for n, c in ipairs(cells) do SecureHandlerSetFrameRef(cursor, 'node' .. n, c) end
 	SecureHandlerSetFrameRef(cursor, 'ring', ring)
 	SecureHandlerSetFrameRef(cursor, 'targeter', targeter)
-	cursor:SetAttribute('sc-count', #G.cells)
+	cursor:SetAttribute('sc-count', #cells)
 	cursor:SetAttribute('sc-self', 1)
 	cursor:SetAttribute('sc-move', MOVE)
-	G.cursor, G.ring = cursor, ring
 
 	local bar = _G[FRIENDLY]
 	if not bar then G.Log('ERR no ' .. FRIENDLY .. ': the ring will not show') return end
@@ -110,15 +115,15 @@ function G.BuildCursor()
 	end
 	local watch = CreateFrame('Frame')
 	watch:SetParent(bar)
-	watch:SetScript('OnShow', function() if hold and G.on and IsInGroup() then hold:Play() end end)
+	watch:SetScript('OnShow', function() if hold and isOn() and IsInGroup() then hold:Play() end end)
 	watch:SetScript('OnHide', function() if hold then hold:Stop() end end)
 end
 
 -- out of a fight the cursor starts from the target's cell (restricted code cannot ask)
 function G.SyncCursor()
-	if InCombatLockdown() or not G.cursor then return end
-	for n, c in ipairs(G.cells) do
+	if InCombatLockdown() or not cursor then return end
+	for n, c in ipairs(G.Cells()) do
 		local same = UnitExists(c.unit) and c:IsVisible() and UnitIsUnit(c.unit, 'target')
-		if not G.Secret(same) and same then G.cursor:SetAttribute('sc-cur', n) return end
+		if not G.Secret(same) and same then cursor:SetAttribute('sc-cur', n) return end
 	end
 end

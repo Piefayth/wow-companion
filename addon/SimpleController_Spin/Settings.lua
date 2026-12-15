@@ -8,11 +8,11 @@ local MOVE, STEP = 800, 5
 
 ST.DEFAULTS = { sounds = false, x = 0, y = 0, size = 1 } -- sounds off until they are designed
 
-function ST.Settings()
+function ST.Settings(onChange)
 	local db = SimpleControllerSpinDB
 	local category = Settings.RegisterVerticalLayoutCategory("Simple Controller: Spin")
 	local function placed(setting)
-		setting:SetValueChangedCallback(function() ST.Place() ST.Preview() end)
+		setting:SetValueChangedCallback(onChange)
 		return setting
 	end
 	Settings.CreateCheckbox(category, Settings.RegisterAddOnSetting(category, "SCSPIN_SOUNDS", "sounds", db,

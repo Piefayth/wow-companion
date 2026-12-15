@@ -23,9 +23,11 @@ function SW.WheelOn(action)
     local name = MacroOn(action)
     local body = name and GetMacroBody(name)
     if not body then return end
-    for key in pairs(SimpleControllerWheelsDB.wheels) do
-        if body:find(WCWheel.Macro(key), 1, true) then return key end
-    end
+    local found
+    WCWheel.Each(function(key)
+        if not found and body:find(WCWheel.Macro(key), 1, true) then found = key end
+    end)
+    return found
 end
 
 -- what the editor held, as a wheel's slot, or nil and why
@@ -53,15 +55,18 @@ end
 local made = {} -- wheels made by Add Wheel this session, gone again if never put down
 -- a macro on any wheel
 local function OnWheels(name)
-    for _, wheel in pairs(SimpleControllerWheelsDB.wheels) do
+    local found
+    WCWheel.Each(function(_, wheel)
+        if found then return end
         for _, slot in ipairs(wheel.slots or {}) do
-            if slot.macro == name then return true end
+            if slot.macro == name then found = true; return end
         end
-    end
+    end)
+    return found
 end
 -- one of them still unused: empty, on no bar and no wheel
 local function unused(key, label)
-    local wheel = SimpleControllerWheelsDB.wheels[key]
+    local wheel = SW.Wheel(key)
     return wheel and #(wheel.slots or {}) == 0 and not OnBars(label) and not OnWheels(label)
 end
 SimpleController.AddTargetAction({
