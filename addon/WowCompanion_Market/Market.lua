@@ -644,7 +644,7 @@ end
 -- Each reads Blizzard's snapshots with the game's scans (historyOf): Latest(house, own)
 -- the game's alone with own.
 -- A seed lives only in its snapshot, bound to the reducer contract digest.
-local CATALOGUE_FORMAT = "6fa7aa8fe5e137ab72671357ac189a6cd751829a9ccb24edd5926315c790fe94"
+local CATALOGUE_FORMAT = "3d55f8122a7d680614ac5f3bee17dae53d15041167a436a5c9699602ecae0566"
 WC.Market = {
 	MIN_DAYS = 1,
 	ItemIDs = itemIDs,

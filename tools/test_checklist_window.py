@@ -3047,8 +3047,6 @@ do
 			UI.header.back:Hide()
 			C.BookRedraw()
 		end
-		WC.Style.RemoveHeadIndicator("house")
-		WC.Style.RemoveHeadIndicator("mail")
 	end)()
 end
 -- one thing in two places of a list (an item a creature drops and is skinned for: the Chat tab's

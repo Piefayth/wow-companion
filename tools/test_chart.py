@@ -67,7 +67,21 @@ def main():
     problems = []
     # an axis label is a number and one of the game's own coin letters, never a made-up unit ("12kg"
     # read as kilograms): tenths of gold under a hundred gold, whole gold grouped by thousands from it
-    label = lua.eval("WC.ChartLabel")
+    label = lua.eval("""(function()
+        local c = WC.Chart(UIParent)
+        c:SetSize(300, 120)
+        local plot = c:GetChildren()
+        plot:SetSize(246, 84)
+        local tag
+        for _, r in ipairs({c:GetRegions()}) do
+            if r.font == WC.Style.FONT.caps then tag = r break end
+        end
+        assert(tag, "chart price tag FontString not found")
+        return function(price)
+            c:Plot({}, price, nil, 3600, 1000)
+            return tag:GetText()
+        end
+    end)()""")
     import re
     for c, want in [(1, "1c"), (99, "99c"), (100, "1s"), (9999, "99s"), (10000, "1.0g"), (953000, "95.3g"), (999499, "99.9g"),
                     (999500, "100g"), (1317000, "132g"), (123400000, "12,340g"), (2147483647, "214,748g")]:

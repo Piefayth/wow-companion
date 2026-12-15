@@ -942,12 +942,13 @@ end""")
     run("""
         FILL() WowCompanionMarketDB.trades = {}
         local m = WC.Mail.Inbox()[4]
-        WC.Mail.Take(m, m.items[1])
+        local doneRes
+        WC.Mail.Take(m, m.items[1], function(_, res) doneRes = res end)
         local pending = C_Mail.IsCommandPending
         C_Mail.IsCommandPending = function() return true end
         PENDING = nil
         TICK(8)
-        assert(WC.Mail.Collection().status == "interrupted" and not WC.Mail.CanCollect())
+        assert(doneRes and doneRes.status == "interrupted" and not WC.Mail.CanCollect())
         -- While the server command is still pending, an inbox update must not clear interrupted prematurely
         FIRE("MAIL_INBOX_UPDATE")
         assert(not WC.Mail.CanCollect() and COLLECTED() == "")
@@ -987,7 +988,8 @@ end""")
             end
         end
         SAID = {}
-        WC.Mail.Collect()
+        local batchRes
+        WC.Mail.Collect(nil, function(_, res) batchRes = res end)
         TICK(2) -- mail 1 empties, ghost still at index 1 (n=2/2); collector waits rather than taking index 2!
         assert(#INBOX == 2 and WC.Mail.Taking() and WC.Mail.Taking().took == 0,
             "collector must wait for ghost envelope removal before taking next mail")
@@ -1001,7 +1003,7 @@ end""")
         FIRE("MAIL_INBOX_UPDATE")
         TICK(3)
         TakeInboxItem = origTakeItem
-        assert(#INBOX == 0 and WC.Mail.CanCollect() and WC.Mail.Collection().status == "collected",
+        assert(#INBOX == 0 and WC.Mail.CanCollect() and batchRes and batchRes.status == "collected",
             "ghost envelope batch must collect cleanly without Awaiting inbox confirmation: " .. tostring(SAID[#SAID]))
         assert(COLLECTED() == "buyer 3730 x20 nil | buyer 3730 x20 nil | buyer 3730 x20 nil",
             "each attachment must be noted once: " .. tostring(COLLECTED()))
@@ -1010,11 +1012,12 @@ end""")
         -- and when IsCommandPending clears after MAIL_INBOX_UPDATE already arrived.
         FILL() WowCompanionMarketDB.trades = {}
         local m2 = WC.Mail.Inbox()[4]
-        WC.Mail.Take(m2, m2.items[1])
+        local doneRes2
+        WC.Mail.Take(m2, m2.items[1], function(_, res) doneRes2 = res end)
         C_Mail.IsCommandPending = function() return true end
         PENDING = nil
         TICK(8)
-        assert(WC.Mail.Collection().status == "interrupted" and not WC.Mail.CanCollect())
+        assert(doneRes2 and doneRes2.status == "interrupted" and not WC.Mail.CanCollect())
         local origNum = GetInboxNumItems
         GetInboxNumItems = function() return 0, 12 end -- loading() == true so keepReading() returns early!
         FIRE("MAIL_INBOX_UPDATE")

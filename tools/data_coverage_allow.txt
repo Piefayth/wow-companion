@@ -21,7 +21,7 @@ harvest:at.missing harvest:at.mounted harvest:at.restricted	deliberate: tools/ha
 harvest:at.rows.runspeed	deliberate: movement bound for offline track pairing in tools/places_pack.py. The live solver uses current speed.
 harvest:kill.ms	deliberate: client ms clock at PARTY_KILL (schema 28, PC combat-log death-time pairing)
 harvest:session.addon harvest:session.build harvest:session.class harvest:session.difficulty harvest:session.faction harvest:session.group harvest:session.harvest harvest:session.iid harvest:session.install harvest:session.level harvest:session.locale harvest:session.mode harvest:session.prof harvest:session.race harvest:session.raid harvest:session.region harvest:session.xp	deliberate: the session's provenance (build, addon, character, race, class...), read by tools/harvest.py; the Compendium reads only the plate settings, schema, instance, holidays and when
-harvest:soft.*	deliberate: the soft target cone's measurement: tools/soft_cone.py
+harvest:soft.*	deliberate: the soft target cone's measurement (read by tools/places_fusion.py)
 harvest:vendor.rows.usable	deliberate: whether the reading character could use the ware: the page asks the game for the one playing
 harvest:speed.*	gap: movement speeds have no Compendium page
 harvest:vignette.quest harvest:vignette.type harvest:vignette.vignette	gap: G8 a vignette's own ID, kind (rare, treasure) and quest: its thing is folded, the marker is not said

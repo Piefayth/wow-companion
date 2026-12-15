@@ -348,7 +348,7 @@ return out
 def main():
     lua = load()
     lua.execute(open(os.path.join(CORE, "LiveValue.lua"), encoding="utf-8").read())
-    lua.execute("NUM_BAG_SLOTS = 0 GetInventoryItemID = function() end WC.LiveValue.RegisterBank(time)")
+    lua.execute("NUM_BAG_SLOTS = 0 GetInventoryItemID = function() end WC.LiveValue.bankAt = time()")
     lua.execute(ERRANDS)
     lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Errands", "ErrandsRoute.lua"), encoding="utf-8").read())
     o = lua.execute(WALK)

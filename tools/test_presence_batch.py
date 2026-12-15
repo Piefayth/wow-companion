@@ -274,9 +274,9 @@ def main():
         WC.Use = function(cap) return PROVIDED[cap] or {} end
         C_Item.IsItemDataCachedByID = C_Item.IsItemDataCachedByID or function() return false end
         assert(WC.Has("compendium", "bankState"))
-        WC.LiveValue.RegisterBank(function() return WC.Use("compendium").bankState().at end)
         local b = c.BookStore.book
         b.banked = { [HarvestCharacterDB.id] = NOW - 7200 }
+        WC.LiveValue.bankAt = WC.Use("compendium").bankState().at
         local held = WC.LiveValue.Read({ kind = "bag_count", id = 101, label = "Bags" })
         local bank = WC.LiveValue.Read({ kind = "bank_count", id = 101, label = "Bank" })
         assert(held.value == "11", "bag_count uses the shared inventory reader split: " .. tostring(held.value))

@@ -449,7 +449,7 @@ local methods = {
 			end
 		end
 		if type(t) == "string" and t ~= "" then SHOWN[#SHOWN + 1] = t end
-		-- (a test's watch of the words set: book_replay's waits, without walking every frame a frame)
+		-- optional test hook for observing words set without walking every frame
 		local texted = rawget(_G, "TEXTED")
 		if type(texted) == "function" then texted(s, t) end
 	end,

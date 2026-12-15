@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from wowsim.client import REPO_ROOT, WoWSim
+from wowsim.compendium import ADDON as COMPENDIUM_ADDON, FILES as COMPENDIUM_FILES, setup as compendium_setup
 from wowsim.world import AuctionListing
 
 PROOF_DIR = Path(r"S:\wc-think\wowsim-goal\proof")
@@ -102,6 +103,10 @@ def scenario_cold_warm_reload(screenshot: Optional[Path] = None) -> Dict[str, An
     sim.open_companion("Compendium")
     sim.tick(0.05, frames=4)
 
+    sim.security.start_draw_tracking()
+    sim.tick(0.05, frames=4)
+    draw_frames = sim.security.stop_draw_tracking()
+
     check = sim.lua.eval(r"""(function()
         local errands = WC.Errands and WC.Errands.List and WC.Errands.List() or {}
         local foundErrand = false
@@ -137,7 +142,7 @@ def scenario_cold_warm_reload(screenshot: Optional[Path] = None) -> Dict[str, An
         and len(cold.lua_errors) == 0
         and len(warm.lua_errors) == 0
     )
-    return _finalize_scenario("cold_warm_reload", sim, t0, details, screenshot_path=screenshot)
+    return _finalize_scenario("cold_warm_reload", sim, t0, details, draw_frames=draw_frames, screenshot_path=screenshot)
 
 
 def scenario_compendium_interactive(screenshot: Optional[Path] = None) -> Dict[str, Any]:
@@ -297,6 +302,8 @@ def scenario_counter_async_ah_mail(screenshot: Optional[Path] = None) -> Dict[st
     sim.lua.execute('WC.Companion.Open("counter", { kind = "sell" })', name="@sc3_sell.lua")
     sim.tick(0.05, frames=3)
 
+    sim.security.start_draw_tracking()
+
     # Verify explicit uncached state before GET_ITEM_INFO_RECEIVED
     before_name = sim.lua.eval("(GetItemInfo(13468))")
     uncached_initially = (before_name is None)
@@ -333,6 +340,7 @@ def scenario_counter_async_ah_mail(screenshot: Optional[Path] = None) -> Dict[st
     # Verify reload persists Market/Counter SavedVariables cleanly
     sim.close_mailbox()
     sim.close_ah()
+    draw_frames = sim.security.stop_draw_tracking()
     warm = sim.reload()
 
     details: Dict[str, Any] = {
@@ -354,7 +362,7 @@ def scenario_counter_async_ah_mail(screenshot: Optional[Path] = None) -> Dict[st
             and len(warm.lua_errors) == 0
         ),
     }
-    return _finalize_scenario("counter_async_ah_mail", sim, t0, details, screenshot_path=screenshot)
+    return _finalize_scenario("counter_async_ah_mail", sim, t0, details, draw_frames=draw_frames, screenshot_path=screenshot)
 
 
 def scenario_errands_nav_combat(screenshot: Optional[Path] = None) -> Dict[str, Any]:
@@ -382,6 +390,8 @@ def scenario_errands_nav_combat(screenshot: Optional[Path] = None) -> Dict[str, 
     """, name="@sc4_errand.lua")
     sim.tick(0.05, frames=4)
 
+    sim.security.start_draw_tracking()
+
     # Walk player along waypoints toward destination
     for x, y in ((0.48, 0.605), (0.51, 0.61), (0.54, 0.618)):
         sim.move_to(1454, x, y, facing=0.1)
@@ -408,6 +418,7 @@ def scenario_errands_nav_combat(screenshot: Optional[Path] = None) -> Dict[str, 
         end
     """, name="@sc4_complete.lua")
     sim.tick(0.05, frames=3)
+    draw_frames = sim.security.stop_draw_tracking()
     remaining = int(sim.lua.eval("#(WC.Errands.List() or {})"))
 
     details: Dict[str, Any] = {
@@ -422,7 +433,7 @@ def scenario_errands_nav_combat(screenshot: Optional[Path] = None) -> Dict[str, 
             and remaining == 0
         ),
     }
-    return _finalize_scenario("errands_nav_combat", sim, t0, details, screenshot_path=screenshot)
+    return _finalize_scenario("errands_nav_combat", sim, t0, details, draw_frames=draw_frames, screenshot_path=screenshot)
 
 
 def scenario_agent_chat_live_panels(screenshot: Optional[Path] = None) -> Dict[str, Any]:
@@ -471,6 +482,8 @@ def scenario_agent_chat_live_panels(screenshot: Optional[Path] = None) -> Dict[s
     panel_open_1 = bool(sim.lua.eval('WC.Panel and WC.Panel.IsOpen("")'))
     panel_title_1 = sim.lua.eval('WC.Panel and WC.Panel.Title("")')
 
+    sim.security.start_draw_tracking()
+
     # Enter combat: Stream.lua must stop cleanly, zero ADDON_ACTION_BLOCKED errors
     sim.enter_combat()
     sim.tick(0.05, frames=4)
@@ -507,6 +520,7 @@ def scenario_agent_chat_live_panels(screenshot: Optional[Path] = None) -> Dict[s
     # Pump Stream.lua so the staged post-combat FSB2 revision decodes and updates Panel.lua
     sim.link.pump_stream()
     sim.tick(0.05, frames=4)
+    draw_frames = sim.security.stop_draw_tracking()
     panel_title_2 = sim.lua.eval('WC.Panel and WC.Panel.Title("")')
 
     # Real sim.reload() -> verify panel persisted in WowCompanionAgentDB.panels[""]
@@ -541,7 +555,73 @@ def scenario_agent_chat_live_panels(screenshot: Optional[Path] = None) -> Dict[s
             and len(warm.lua_errors) == 0
         ),
     }
-    return _finalize_scenario("agent_chat_live_panels", sim, t0, details, screenshot_path=screenshot)
+    return _finalize_scenario("agent_chat_live_panels", sim, t0, details, draw_frames=draw_frames, screenshot_path=screenshot)
+
+
+def _verify_compendium_mid_read_dev_load() -> bool:
+    """Re-run Compendium files mid-journal-read and on an open creature page, verifying state and live delivery."""
+    lua, _ = compendium_setup(1211, plant=True, claims=True, closed=3)
+    files = (
+        "Checklist.lua", "Places.lua", "Creatures.lua", "Claims.lua",
+        *COMPENDIUM_FILES[COMPENDIUM_FILES.index("BookFormat.lua"):COMPENDIUM_FILES.index("Provide.lua")],
+    )
+    lua.execute("""
+        C = HarvestChecklist
+        BOOKPAGE:Show()
+        local clock = debugprofilestop
+        debugprofilestop = function() CLOCK=CLOCK+WC.SLICE/4 return CLOCK end
+        TICK(0.05)
+        debugprofilestop = clock
+        assert(C.LoadLog.read and not C.Ready(), "expected a suspended journal read")
+        reader = C.LoadLog.read
+        harvest = HARVEST_ON
+        C.BookFormat.SERVICE.testService = "From a provider"
+        function snapshot()
+            local u, nav, fx = C.BookUI, C.BookNav, C.BookIndex
+            local done, total = C.ReadProgress()
+            return {frames=#FRAMES, tabs=#TABS, done=done, total=total, ready=C.Ready() or false,
+                    list=C.BookList, preview=C.BookPreview, header=u.header, dock=u.dock, slots=u.slots, cross=u.cross,
+                    facts=C.Facts(), book=C.BookStore.book, page=nav:Top(), rows=u.items, scroll=u.vscroll, editor=u.editor.box,
+                    claims=fx.claims, generation=C.Claims.Generation(), index=fx.ix, solves=C.BookStore.solves, draws=C.BookUI.draws, readers=#C.BookStore.loading.R,
+                    unpack(C.BookStore.loading.R)}
+        end
+        function check(before, name)
+            local after = snapshot()
+            after.chartClick = C.BookUI.chartHouse:GetScript("OnClick")
+            assert(harvest == HARVEST_ON and reader == C.LoadLog.read, name .. " restarted the journal")
+            assert(C.BookFormat.SERVICE.testService == "From a provider")
+            for k, v in pairs(before) do assert(v == after[k], name .. " changed " .. k) end
+        end
+    """)
+    for phase in ("reading", "ready"):
+        if phase == "ready":
+            lua.execute("""
+                for i = 1, 4000 do
+                    TICK(0.05)
+                    if C.LoadLog.read.ended then break end
+                end
+                assert(C.Ready() and reader.ended and C.BookStore.book.npcs[8])
+                C.OpenFrom(nil, "npc:8")
+                assert(C.BookNav:Top().place.key == "npc:8")
+            """)
+        for name in files:
+            before = lua.eval("snapshot()")
+            if name == "BookTab.lua":
+                before["chartClick"] = lua.eval('C.BookUI.chartHouse:GetScript("OnClick")')
+            lua.execute((Path(COMPENDIUM_ADDON) / name).read_text(encoding="utf-8"), name=name)
+            lua.globals().check(before, name)
+    lua.execute("""
+        local count, add = 0, C.Book.Add
+        local sightings, observe = 0, C.Places.Add
+        C.Places.Add = function(...) sightings = sightings + 1 return observe(...) end
+        C.Book.Add = function(...) count = count + 1 return add(...) end
+        HARVEST_ON({kind="unit", via="plate", npc=990, map=MAP, x=100, y=100})
+        assert(count == 1 and sightings == 1 and C.BookStore.book.npcs[990], "a live record must reach each store once")
+        local was = C.Claims.Generation()
+        CompendiumEGLink = {npc={}, builds={}}
+        assert(C.Claims.Generation() ~= was and not C.BookStore.known())
+    """)
+    return True
 
 
 def scenario_dev_load_hot_reload(screenshot: Optional[Path] = None) -> Dict[str, Any]:
@@ -576,6 +656,7 @@ def scenario_dev_load_hot_reload(screenshot: Optional[Path] = None) -> Dict[str,
     # Note: Strip.lua lazily allocates WowCompanionStrip + its pixel-cell pool on first Send(),
     # so re-run a second load+restore cycle and verify ZERO additional frames leak on steady-state dev_load!
     steady_before = int(sim.lua.eval("#FRAMES"))
+    sim.security.start_draw_tracking()
     load_reply_2 = sim.link.dev_load(
         changes=[{"path": target_rel, "text": edited_src, "installed": original_src}],
         key="sc6-load-2",
@@ -583,8 +664,10 @@ def scenario_dev_load_hot_reload(screenshot: Optional[Path] = None) -> Dict[str,
         preview="sc6-v3",
     )
     restore_reply_2 = sim.link.dev_restore(key="sc6-restore-2", holder="sim-agent")
+    draw_frames = sim.security.stop_draw_tracking()
     steady_after = int(sim.lua.eval("#FRAMES"))
     leaked_widgets = steady_after - steady_before
+    compendium_mid_read_ok = _verify_compendium_mid_read_dev_load()
 
     details: Dict[str, Any] = {
         "load_reply": load_reply,
@@ -594,6 +677,7 @@ def scenario_dev_load_hot_reload(screenshot: Optional[Path] = None) -> Dict[str,
         "frames_before": frames_before,
         "frames_after": frames_after,
         "leaked_widgets_steady": leaked_widgets,
+        "compendium_mid_read_ok": compendium_mid_read_ok,
         "assertions_ok": (
             ("LOADED " + target_rel) in load_reply
             and marker_after_load == "live-v2"
@@ -602,9 +686,10 @@ def scenario_dev_load_hot_reload(screenshot: Optional[Path] = None) -> Dict[str,
             and ("LOADED " + target_rel) in load_reply_2
             and "RESTORED" in restore_reply_2
             and leaked_widgets == 0
+            and compendium_mid_read_ok
         ),
     }
-    return _finalize_scenario("dev_load_hot_reload", sim, t0, details, screenshot_path=screenshot)
+    return _finalize_scenario("dev_load_hot_reload", sim, t0, details, draw_frames=draw_frames, screenshot_path=screenshot)
 
 
 SCENARIOS: Dict[str, Callable[[Optional[Path]], Dict[str, Any]]] = {

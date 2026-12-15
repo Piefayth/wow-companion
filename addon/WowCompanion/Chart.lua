@@ -98,7 +98,6 @@ local function short(c)
 	if c >= 100 then return ("%ds"):format(c / 100) end
 	return ("%dc"):format(c)
 end
-WC.ChartLabel = short
 local GUTTER, GUTTER_PAD = 44, 8 -- the least room left of the plot for the axis' labels; a label's clearance from the frame
 
 local SPAN_TAU = 1/12

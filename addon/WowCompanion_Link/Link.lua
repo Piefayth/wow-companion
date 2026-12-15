@@ -863,7 +863,6 @@ end)
 
 WC.Link = {
 	PreviewOwner = previewOwner,
-	TAP_MAX = TAP_MAX,
 	-- Status.lua: the heartbeat went stale (false) or fresh again (true)
 	Heartbeat = heartbeat,
 	MailOwner = function() return WowCompanionLinkDB.mailOwner end,
