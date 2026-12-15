@@ -130,10 +130,11 @@ local current
 -- Synchronous model reads nest. Scheduled reads restore their owner on
 -- each resume, so a suspended model cannot charge the next panel.
 function Store.read(reader,fn,...)
-	local previous = current
+	local previous, wants = current, Fmt.wants
 	current = reader
 	local ok,result = pcall(fn,...)
 	current = previous
+	if wants ~= Fmt.wants then Fmt.setWants(wants) end
 	if not ok then error(result,0) end
 	return result
 end
@@ -150,7 +151,7 @@ function Store.dirty(kind,key,...)
 		return
 	end
 	for reader in pairs(readers) do
-		if reader.notify then reader.notify(kind,key,...) end
+		reader.notify(kind,key,...)
 	end
 end
 local function visible(test)
@@ -211,11 +212,7 @@ function T.PackedThrough(npc,map,facts)
 end
 local function spent() return debugprofilestop() >= Store.sliceEnd end
 local function pace()
-	if spent() then
-		local wants = Fmt.wants
-		coroutine.yield()
-		Fmt.setWants(wants)
-	end
+	if spent() then coroutine.yield() end
 end
 -- Publish every completed revision, including an unchanged answer after pending.
 local function store(q, p)
@@ -285,10 +282,21 @@ local function advance(stop,j)
 	Store.sliceEnd = stop
 	local ok,publish = true
 	if not j.valid or j.valid() then
-		local previous = current
-		current = j.reader
+		local previous, wants = current, Fmt.wants
+		local reader = j.reader
+		local awaited = reader and reader.awaited
+		current = reader
+		if j.wants then
+			Fmt.setWants(j.wants)
+			reader.awaited = j.awaited
+		end
 		ok,publish = coroutine.resume(j.co)
 		current = previous
+		if reader then
+			j.wants, j.awaited = Fmt.wants, reader.awaited
+			Fmt.setWants(wants)
+			reader.awaited = awaited
+		end
 		if publish == "frame" then j.frame = WC.WorkStats.frames end
 		if ok and coroutine.status(j.co) ~= "dead" then return false end
 	end
@@ -1240,7 +1248,11 @@ L.reader("places", { words = "Finding where things stand",
 })
 C.LoadLog.waits = C.LoadLog.waits or {}
 function Store.mount(notify,stage,foreground)
-	local W = {notify=notify,stage=stage,foreground=foreground,awaited={}}
+	local W = {stage=stage,foreground=foreground,awaited={},revision=0}
+	function W.notify(kind,...)
+		if kind=="list" then W.revision = W.revision + 1 end
+		if notify then notify(kind,...) end
+	end
 	readers[W] = true
 	function W.reset()
 		W.awaited = {}

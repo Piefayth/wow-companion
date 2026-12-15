@@ -397,4 +397,4 @@ function MK.list(place, filter, heldRow)
 	return made, false, ("%s   %s"):format(MK.house(), MK.ago(latest.taken))
 end
 
-MK.work, MK.list = WC.Perf.Wrap("Compendium market read", MK.work), WC.Perf.Wrap("Compendium market list", MK.list)
+MK.work = WC.Perf.Wrap("Compendium market read", MK.work)

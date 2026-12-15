@@ -1013,8 +1013,8 @@ function List.rowsOf(ent, e)
 	end
 	return out
 end
-function List.of(ent, links)
-	if ent.place.kind == "home" then return List.homeItems(ent) end
+function List.of(ent, links, prevItems)
+	if ent.place.kind == "home" then return List.homeItems(ent, false, prevItems) end
 	local state = { place = ent.place, filter = ent.filter, source = ent.source, find = ent.find, links = links,
 		order = ent.order, reorder = ent.reorder, shownRows = ent.shownRows }
 	local result = model(state)
@@ -1080,19 +1080,12 @@ local function coldItems(ent)
 	end
 	return { { key = "pending", kind = "fact", name = Fmt.PENDING, quiet = true } }
 end
-local function buildModel(reader, ent, links, prevItems)
-	local awaited = {}
-	local wants = { items = {}, spells = {}, quests = {}, npcs = {} }
-	local prevWants = Fmt.wants
-	if reader then reader.awaited = awaited end
-	Fmt.setWants(wants)
-	local result
-	if ent.place.kind == "home" then result = Store.read(reader, List.homeItems, ent, false, prevItems)
-	else result = Store.read(reader, List.of, ent, links) end
-	Fmt.setWants(prevWants)
-	result.awaited = awaited
-	result.wants = wants
-	if reader then reader.awaited = awaited end
+local function buildModel(ent, links, prevItems)
+	local reader = Store.reader()
+	reader.awaited = {}
+	local wants = Fmt.setWants()
+	local result = List.of(ent, links, prevItems)
+	result.awaited, result.wants = reader.awaited, wants
 	return result
 end
 function List.prepare(ent,links,reader)
@@ -1118,11 +1111,12 @@ function List.prepare(ent,links,reader)
 	if not (q.tx and q.tx.restored) or place.kind=="chart" or place.kind=="map"
 		or place.kind=="home" and FX.asked(reader.search) then
 		local prevItems = q.held and q.held.items or q.last and q.last.items or nil
-		local res = buildModel(reader, ent, links, prevItems)
+		local res = Store.read(reader, buildModel, ent, links, prevItems)
 		q.last = res
 		return res
 	end
-	if q.result then
+	-- A dependency can finish between staging and the paint that consumes it.
+	if q.result and q.revision == reader.revision then
 		q.last,q.result,q.held = q.result,nil,nil
 		ent.prepared = { q = q, result = q.last }
 		reader.awaited = q.last.awaited or {}
@@ -1144,20 +1138,13 @@ function List.prepare(ent,links,reader)
 			if map then FX.posting("byMap",map,Store.pace)
 			elseif side=="quest" then FX.posting("byQuest",tonumber(id),Store.pace)
 			elseif side=="item" then FX.posting("byItem",tonumber(id),Store.pace) end
-			local awaited = {}
-			local wants = { items = {}, spells = {}, quests = {}, npcs = {} }
-			reader.awaited = awaited
-			local prevWants = Fmt.wants
-			Fmt.setWants(wants)
-			local result = List.of(input, input.links)
-			Fmt.setWants(prevWants)
+			local revision = reader.revision
+			local result = buildModel(input, input.links)
 			C.Checkpoint.Slice(nil)
-			result.awaited = awaited
-			result.wants = wants
 			if reader.stage then reader.stage(result.items,Store.pace) end
 			return function()
-				q.result = result
-				if reader.notify then reader.notify("list") end
+				q.result, q.revision = result, revision
+				reader.notify("model")
 			end
 		end,q,nil,q.current)
 		job.reader = reader
