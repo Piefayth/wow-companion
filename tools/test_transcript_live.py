@@ -118,7 +118,7 @@ t:Clear()
 local entry={who="claude",text=original}
 t:Add(entry)
 assert(t.rows[#t.rows].fs:GetText()==readable, "saved reply contains a missing glyph")
-assert(entry.text==original and t.currentTurn.raw[1]==original, "source and copy must keep original UTF-8")
+assert(entry.text==original, "source must keep original UTF-8")
 return "grew"
 """
 

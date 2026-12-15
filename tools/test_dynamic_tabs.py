@@ -139,6 +139,7 @@ do
 end
 assert(win.newConversation == nil, "no + New button in header")
 pad("PAD4")
+choose("Tabs")
 choose("New conversation")
 assert(command=="set tab_new c1" and WowCompanion_ViewSlot()=="")
 for i=1,9 do add("c"..i,"") end
@@ -177,7 +178,7 @@ assert(WowCompanion_ViewSlot()=="")
 pad("PADDLEFT")
 assert(WowCompanion_ViewSlot()=="c9")
 pad("PAD4")
-choose("Manage tabs")
+choose("Conversation")
 choose("Rename")
 choose("ABCDEF")
 choose("C")
@@ -186,11 +187,11 @@ choose("I")
 choose("Save · Ci")
 assert(command=="set name_c9 Ci")
 pad("PAD4")
-choose("Manage tabs")
+choose("Tabs")
 choose("Move left")
 assert(command=="set tab_left c9")
 pad("PAD4")
-choose("Manage tabs")
+choose("Conversation")
 choose("Voice shortcut")
 choose(WowCompanion_Glyph("PADRSHOULDER").." · Tab r1")
 assert(command=="set tab_pin c9 r1")
@@ -231,7 +232,7 @@ buttons={false,false,true,true}
 assert(WowCompanion_PadSlot()=="quick")
 buttons={}
 pad("PAD4")
-choose("Manage tabs")
+choose("Conversation")
 command=nil
 choose("Hold to archive")
 assert(not command)
@@ -242,7 +243,7 @@ settings.archived[1]=table.remove(settings.agents)
 status()
 assert(WowCompanion_ViewSlot()=="" and not win.convButtons.c9)
 pad("PAD4")
-choose("Manage tabs")
+choose("Tabs")
 choose("Restore archived")
 choose("Tab c9")
 assert(command=="set tab_restore c9")
@@ -252,6 +253,9 @@ assert(WowCompanionAgentDB.log[1].text=="saved" and win.modelBadge.agent.model==
 assert(WC.MousePreview(true))
 win.convTitle:Click("RightButton")
 assert(WC.ConvMenu.Open())
+for i,entry in ipairs(WCConvMenu.list) do
+    if entry[1]=="Tabs" then WCConvMenu.hits[i]:Click("LeftButton") break end
+end
 for i,entry in ipairs(WCConvMenu.list) do
     if entry[1]=="New conversation" then WCConvMenu.hits[i]:Click("LeftButton") break end
 end

@@ -24,12 +24,12 @@ When an agent presents multiple options (farm routes, gear upgrades, errands, ma
 | Control | Input (Controller / Mouse) | Effect | Local & Immediate? |
 |---|---|---|---|
 | Focus panel / return to Chat | **R2** (Chat → Panel) / **L2** (Panel → Chat) | Native Blizzard `FrameControlsManager` focus switch (`WowCompanionLog` ↔ `WowCompanionPanel`), moving the bronze `FrameGlow` and L2/R2 jump hints while keeping both panes at full opacity | Yes |
-| Close panel | Mouse dock `Close`, Panel/Chat `More > Close panel` (out of combat) | Sets `st.open = false`, hides `WowCompanionPanel` (returning focus to Chat), restores full-width Chat (`More` keeps `Open panel` / `Earlier panels` to reopen) | Yes |
+| Close panel | Circle at panel root (out of combat), Mouse dock `Close`, Panel `More > Close panel` (out of combat) | Sets `st.open = false`, hides `WowCompanionPanel` (returning focus to Chat), restores full-width Chat (Chat `More > Panels` opens the picker) | Yes |
 | Walk rows / scroll | D-pad Up/Down / Scroll wheel | Moves the one `Style.Lamp` cursor / scrolls content | Yes |
 | Switch views | D-pad Left/Right / Click `Style.Chips` | Updates active chip on current `WC.Nav` entry (works at any depth) | Yes |
 | Follow link / open door | Cross / Click door (or Double-click / `Open` on thing) | Pushes resolved `WC.Pages` address or inline `page` onto `WC.Nav` | Yes |
 | Go back | Circle at depth > 1 / Click back arrow or `Style.Trail` crumb | Pops `WC.Nav` stack, restoring cursor, scroll, and chip | Yes |
-| History | Mouse dock `Panels (N)`, Panel/Chat `More > Earlier panels` | Pushes `Panels` history list level; pick swaps active panel | Yes |
+| History | Mouse dock `Panels (N)`, Panel `More > Earlier panels`, Chat `More > Panels` | Opens the `Panels` history list (pushed at depth 2 when a panel is open, or root when closed); pick swaps/opens active panel | Yes |
 | Open in owning tab | Mouse dock `<Tab>`, `More > Open in <Tab>`, action `open_tab: true` | Calls `WC.Pages.OpenInTab(addr, from)` (Circle in that tab returns to Chat) | Yes |
 | Guide me | Square / Mouse dock `Guide me` / `More > Guide me` / `guide` action | Aims nav arrow (`WC.Aim.Set` / `errands.aim`) | Yes |
 | Pin on map | `More > Pin on map` / `pin` action | Replaces the panel pin via `pins.set` | Yes |
@@ -140,7 +140,7 @@ Unchanged from the approved round-2 layout and `docs/ui-style.md` §4 / §6:
 - **Controller (real Blizzard `FrameControlsManager` focus)**:
   - New panels arrive passively while Chat keeps focus (never stealing focus from Chat or gameplay; **R2** jumps to Panel, **L2** returns to Chat).
   - Chat focused: Chat glows, both panes stay at 100% opacity, Panel has no row lamp and shows Blizzard's **R2** jump hint; Cross is free on Chat, Circle closes window (out of combat), Square cancels live job, Triangle opens More.
-  - Panel focused (`WC.Nav`): Panel glows with its own rectangular bronze `FrameGlow`, both panes stay at 100% opacity, Chat shows Blizzard's **L2** jump hint under the transcript; `Style.Lamp` lights the one cursor row; drilled-in sub-places show `Style.Trail` inside the panel well; D-pad Up/Down walks rows; D-pad Left/Right steps view chips at the current stack level; Cross follows link (`to`/`go`) or runs the row's press through `WCWinCross`; Circle pops one level when drilled in (or closes the Companion window at root out of combat, keeping the panel open; no-op at root in combat); Square is `Guide me`; Triangle is `More`.
+  - Panel focused (`WC.Nav`): Panel glows with its own rectangular bronze `FrameGlow`, both panes stay at 100% opacity, Chat shows Blizzard's **L2** jump hint under the transcript; `Style.Lamp` lights the one cursor row; drilled-in sub-places show `Style.Trail` inside the panel well; D-pad Up/Down walks rows; D-pad Left/Right steps view chips at the current stack level; Cross follows link (`to`/`go`) or runs the row's press through `WCWinCross`; Circle pops one level when drilled in (or closes the panel at root out of combat, returning focus to Chat; no-op at root in combat); Square is `Guide me`; Triangle is `More`.
   - Unfocused (world or another window focused): both `WowCompanionLog` and `WowCompanionPanel` fade together to 55%.
   - Combat: both `WowCompanionLog` and `WowCompanionPanel` keep Blizzard focus and secure glow-child bindings (`WCWindowState` / `WCPanelState`); **L2/R2**, **Minus** toggle of both windows, and **L1/R1** `Chat ↔ Compendium` all work in combat; macro rows grey with `"Fight"`.
 - **Mouse (`WC.Mouse() == true`)**:

@@ -81,7 +81,9 @@ WowCompanion_SetConversation("other")
 queued(function() end)
 assert(PAGE.title=="done" and #attempts==1 and attempts[1]=="")
 WowCompanion_SetConversation("")
-assert(table.concat(t.currentTurn.raw,"\n")==line.text and not t.live and not t.batching)
+local replayed = {}
+for i = 2, #t.rows do replayed[#replayed + 1] = t.rows[i].fs:GetText() end
+assert(t.rows[1].header and table.concat(replayed, "\n") == line.text and not t.live and not t.batching)
 COMBAT=true
 dispatch({kind="log",slot="",n=2,text="before switch"},"write")
 WowCompanion_SetConversation("other")
@@ -112,9 +114,9 @@ for size=299,301 do
     assert(count==math.min(300,size))
 end
 WowCompanion_SetConversation("large")
-assert(t.currentTurn.job==33 and #t.currentTurn.raw==300 and t.currentTurn.raw[300]:find("truncated"))
+assert(t.rows[1].job==33 and #t.rows==301 and t.rows[301].fs:GetText():find("truncated"))
 -- Cross the compaction boundary in the active view, with a second slot
--- between turns. The retained prefix and copy buffer must agree on replay.
+-- between turns. The retained prefix must agree on replay.
 WowCompanion_SetConversation("trim")
 local function lines(slot,n,size)
     dispatch({kind="log",slot=slot,n=n,who="you",job=n,text=("a\n"):rep(size-1).."end"},"trim")
@@ -124,12 +126,13 @@ lines("other",3,1)
 lines("trim",2,175)
 lines("trim",3,1)
 local function retained()
-    local headers={}
+    local turns={}
     for _,row in ipairs(t.rows) do
-        if row.raw then headers[#headers+1]=row end
+        if row.header then turns[#turns+1]={job=row.job, lines=0}
+        elseif #turns > 0 then turns[#turns].lines = turns[#turns].lines + 1 end
     end
-    assert(t.rows[1].entry.who=="summary" and #headers==2)
-    assert(headers[1].job==2 and #headers[1].raw==175 and headers[2].job==3 and #headers[2].raw==1)
+    assert(t.rows[1].entry.who=="summary" and #turns==2)
+    assert(turns[1].job==2 and turns[1].lines==175 and turns[2].job==3 and turns[2].lines==1)
 end
 retained()
 WowCompanion_SetConversation("other")

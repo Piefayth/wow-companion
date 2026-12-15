@@ -17,9 +17,8 @@
 --     Panel focused (WC.Nav): panel glows, Style.Lamp lights the one cursor row;
 --       drilled-in sub-places show Style.Trail inside the panel header; Up/Down walks Style.List
 --       (or scrolls); Left/Right steps views (Style.ViewWords) at any stack depth; Cross is WC.RowCross;
---       Circle pops one level (or closes the Companion window at root out of combat, keeping the
---       panel open; L2 returns to Chat; More -> Close panel dismisses the panel); Square is Guide me;
---       Triangle is More.
+--       Circle pops one level (or closes the panel at root out of combat, returning focus to
+--       Chat; L2 returns to Chat leaving the panel open); Square is Guide me; Triangle is More.
 --   Mouse:
 --     Direct clicks inside panel at any time; Chat header band keeps conversations clickable,
 --     drilled-in sub-places show Style.Trail at the top of the panel well. Doors and commands light
@@ -40,6 +39,8 @@ K.widgets = K.widgets or {}
 -- slot -> true: a reload asked for this session (a look's, a `reload` step's, Link's running low),
 -- the Reload UI action on top of that conversation's panel until the reload itself clears it
 K.reload = K.reload or {}
+-- slot -> true: the Panels history picker opened directly while no panel is open
+K.historyOpen = K.historyOpen or {}
 
 local CHART_LEAST = 110
 local LIVE_TICK = 0.5
@@ -76,12 +77,15 @@ local function slotState(slot)
 	return st
 end
 
--- the open panel's record; with none open, a reload asked for is a panel of its own
+-- the open panel's record; with none open, a reload asked for or the panel picker is a panel of its own
 local RELOAD_ONLY = { spec = { title = "Reload" } }
+local HISTORY_ONLY = { isHistory = true, spec = { title = "Panels" } }
 local function activeRecord(slot)
+	slot = slot or currentSlot()
 	local st = slotState(slot)
 	if st.open and st.active then return st.history[st.active] end
-	if K.reload[slot or currentSlot()] then return RELOAD_ONLY end
+	if K.reload[slot] then return RELOAD_ONLY end
+	if K.historyOpen[slot] and #st.history > 0 then return HISTORY_ONLY end
 end
 
 local function copyData(v)
@@ -601,10 +605,12 @@ end
 local function ensureNav()
 	local rec = activeRecord()
 	if not rec then K.nav = nil; return nil end
-	local rootId = rec == RELOAD_ONLY and "root:reload" or "root:" .. tostring(slotState().active)
+	local rootId = rec == RELOAD_ONLY and "root:reload"
+		or rec == HISTORY_ONLY and "panel:history"
+		or "root:" .. tostring(slotState().active)
 	if not K.nav or K.nav:Entry(1).place.spec ~= rec.spec then
 		local title = (rec.spec and (rec.spec.title or rec.spec.to)) or "Panel"
-		K.nav = WC.Nav.New({ id = rootId, title = title, spec = rec.spec })
+		K.nav = WC.Nav.New({ id = rootId, title = title, spec = rec.spec, isHistory = rec.isHistory })
 		K.nav:Entry(1).filter = slotState().view
 	end
 	return K.nav
@@ -635,7 +641,7 @@ local function buildCurrent()
 	if not place then return nil end
 	if place.isHistory then
 		local st = slotState()
-		return PB.HistoryPlace(st.history, st.active, function(idx) selectHistory(idx) end)
+		return PB.HistoryPlace(st.history, st.open and st.active or nil, function(idx) selectHistory(idx) end)
 	end
 	local isRoot = nav:Depth() == 1
 	local built
@@ -867,7 +873,8 @@ local function panelVerbs(built, it)
 		verbs[#verbs + 1] = { label = built.tab or WC.Pages.TabOf(pageAddr) or "Open tab", run = function() openInTab(pageAddr) end }
 	end
 	local st = slotState()
-	if #st.history > 1 or (not st.open and #st.history >= 1) then
+	local onHistory = K.nav and K.nav:Top().place.isHistory
+	if not onHistory and (#st.history > 1 or (not st.open and #st.history >= 1)) then
 		verbs[#verbs + 1] = { label = ("Panels (%d)"):format(#st.history), run = openHistory }
 	end
 	verbs[#verbs + 1] = { label = "Close", run = closePanel }
@@ -1464,8 +1471,10 @@ openHistory = function()
 end
 
 selectHistory = function(idx)
-	local st = slotState()
+	local slot = currentSlot()
+	local st = slotState(slot)
 	if not st.history[idx] then return end
+	K.historyOpen[slot] = nil
 	st.active = idx
 	st.view = nil
 	st.open = true
@@ -1485,6 +1494,7 @@ closePanel = function(slot)
 	local st = slotState(slot)
 	st.open = false
 	K.reload[slot] = nil
+	K.historyOpen[slot] = nil
 	if InCombatLockdown() then
 		K.dirty[slot] = true
 		return
@@ -1561,7 +1571,8 @@ function P.RowMenu(it)
 		out[#out + 1] = { "Open in " .. tab, function() openInTab(pageAddr) end, off = openTabOff(pageAddr) }
 	end
 	local st = slotState()
-	if #st.history > 1 or (not st.open and #st.history >= 1) then
+	local onHistory = K.nav and K.nav:Top().place.isHistory
+	if not onHistory and (#st.history > 1 or (not st.open and #st.history >= 1)) then
 		out[#out + 1] = { ("Earlier panels (%d)"):format(#st.history), openHistory }
 	end
 	out[#out + 1] = { "Close panel", function() closePanel() end, noCombat = true }
@@ -1683,6 +1694,14 @@ local pad = {
 	crossDown = function() return cross.Down() end,
 	crossUp = function() return cross.Up() end,
 	cancelHold = cancelHold,
+	circle = function()
+		local nav = ensureNav()
+		if nav and nav:Depth() > 1 then
+			popPlace()
+		elseif not WC.InCombat() and not InCombatLockdown() then
+			closePanel()
+		end
+	end,
 	square = function()
 		local g = guideTarget()
 		if g and g.fn then g.fn() end
@@ -1699,7 +1718,7 @@ local pad = {
 		if under then
 			out[#out + 1] = { "PAD2", under.place.title or "Panel" }
 		elseif not WC.InCombat() and not InCombatLockdown() then
-			out[#out + 1] = { "PAD2", "Close" }
+			out[#out + 1] = { "PAD2", "Close panel" }
 		end
 		if K.built and K.built.views and #K.built.views > 1 then
 			out[#out + 1] = { "DIRPADHORIZONTAL", "View" }
@@ -1707,23 +1726,10 @@ local pad = {
 		return out
 	end,
 }
--- Matches ToolPage/BookTab: pad.circle is present only while drilled in (depth > 1);
--- at root it is nil so WindowKeys closes the Companion window out of combat (leaving the panel open).
-setmetatable(pad, {
-	__index = function(_, k)
-		if k ~= "circle" then return end
-		local nav = ensureNav()
-		if nav and nav:Depth() > 1 then return popPlace end
-	end,
-})
 
 -- Public API -----------------------------------------------------------------
 function P.IsOpen(slot)
 	return activeRecord(slot) ~= nil
-end
-
-function P.IsReloadOnly(slot)
-	return activeRecord(slot) == RELOAD_ONLY
 end
 
 function P.Title(slot)
@@ -1732,32 +1738,8 @@ function P.Title(slot)
 	return rec.title or (rec.spec and rec.spec.title) or (K.built and K.built.title) or (rec.spec and rec.spec.to) or "Panel"
 end
 
-function P.LastTitle(slot)
-	local st = slotState(slot)
-	local rec = (st.active and st.history[st.active]) or st.history[#st.history]
-	if not rec then return nil end
-	return rec.title or (rec.spec and (rec.spec.title or rec.spec.to)) or "Panel"
-end
-
 function P.HistoryCount(slot)
 	return #(slotState(slot).history)
-end
-
-function P.Reopen(slot)
-	slot = slot or currentSlot()
-	local st = slotState(slot)
-	if #st.history < 1 then return end
-	st.active = (st.active and st.history[st.active]) and st.active or #st.history
-	st.open = true
-	if slot == currentSlot() then
-		K.nav = nil
-		K.chosen = nil
-		K.hovered = nil
-		layout()
-		if not WC.Mouse() then P.Focus() end
-	else
-		WC.Window.PublishSlots(WC.Companion.built())
-	end
 end
 
 function P.Close(slot)
@@ -1769,17 +1751,20 @@ function P.CancelHold()
 end
 
 function P.OpenHistory()
-	local st = slotState()
+	local slot = currentSlot()
+	local st = slotState(slot)
 	if #st.history < 1 then return end
-	if not P.IsOpen() then
-		st.active = (st.active and st.history[st.active]) and st.active or #st.history
-		st.open = true
-		K.nav = nil
-		K.chosen = nil
-		K.hovered = nil
+	if not P.IsOpen(slot) then
+		if InCombatLockdown() then return end
+		K.historyOpen[slot] = true
+		K.nav, K.chosen, K.hovered, K.freeScroll = nil, nil, nil, nil
 		layout()
+	else
+		local nav = ensureNav()
+		if not (nav and nav:Top().place.isHistory) then
+			openHistory()
+		end
 	end
-	openHistory()
 	if not WC.Mouse() then P.Focus() end
 end
 
@@ -2039,6 +2024,7 @@ function P.ApplyStream(slot, spec)
 		st.active = #st.history
 		st.view = nil
 		st.open = true
+		K.historyOpen[slot] = nil
 		present(slot, false)
 	end
 end
@@ -2065,6 +2051,7 @@ function P.Open(spec, slot)
 		st.active = #st.history
 		st.view = nil
 		st.open = true
+		K.historyOpen[slot] = nil
 	end
 	present(slot, wasLive)
 	return ("panel opened: %s"):format(saved.title or saved.to or "Panel")

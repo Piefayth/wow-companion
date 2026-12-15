@@ -204,7 +204,7 @@ local function iconText(kind, id)
 	return icon and ("|T%s:0|t"):format(icon) or ""
 end
 -- Arial Narrow (reply) and Friz Quadrata (activity) both lack these
--- marks. Substitute only for display; stream offsets and copies use the source.
+-- marks. Substitute only for display; stream offsets use the source.
 local substitutions = {
 	["❤"] = "[love]", ["😄"] = ":D", ["😀"] = ":D", ["🙂"] = ":)", ["😊"] = ":)",
 	["✓"] = "[ok]", ["✔"] = "[ok]", ["✅"] = "[ok]", ["✗"] = "[failed]", ["❌"] = "[failed]",
@@ -277,43 +277,6 @@ local function openColour(open, word)
 	end
 	return open
 end
--- the links in view, for the window's menu (ConvMenu.lua): the d-pad scrolls
--- the chat, so the cursor never stops on them
-local linkButtons = {}
-local function chatLink(b)
-	local kind, id = b.link:match("^(%a+):(%d+)$")
-	id = tonumber(id)
-	if kind == "spell" then return C_Spell.GetSpellLink(id) end
-	if kind == "item" then return select(2, C_Item.GetItemInfo(id)) end
-	if kind == "quest" and GetQuestLink then return GetQuestLink(id) end
-end
-local function linkMenu(b)
-	local list = { { "Link in chat", function()
-		local link = chatLink(b)
-		if link then WC.Chat.Line(link)
-		else WC.Problem("The game has no link for that yet; try again in a moment.") end
-	end } }
-	if b.kind == "item" then
-		list[2] = { "Open in the item viewer", function() WowCompanion_ShowItem(b.link) end,
-			off = function() return WC.InCombat() and not (WC.ItemView and WC.ItemView.Ready()) and "Fight" or nil end }
-	end
-	WC.ConvMenu.Show(list, WC.Companion.window().chatWell)
-end
-local function linksInView(scroll)
-	local top, bottom = scroll:GetTop(), scroll:GetBottom()
-	local shown, seen, out = {}, {}, {}
-	for _, b in ipairs(linkButtons) do
-		if b.link and b:IsVisible() and b:GetTop() <= top and b:GetBottom() >= bottom then shown[#shown + 1] = b end
-	end
-	table.sort(shown, function(a, b) return a:GetTop() > b:GetTop() end)
-	for _, b in ipairs(shown) do
-		if not seen[b.link] then
-			seen[b.link] = true
-			out[#out + 1] = { b.label, function() linkMenu(b) end }
-		end
-	end
-	return out
-end
 local function shotsOf(t)
 	local out, pick = {}, nil
 	if not (t and t.rows) then return out, nil end
@@ -361,7 +324,6 @@ end
 local function linkButton(t)
 	return take(t.pool.link, function()
 		local b = WC.ChildFrame("Button", t.paper, true) -- ignored by the cursor (below)
-		linkButtons[#linkButtons + 1] = b
 		b:SetScript("OnEnter", function(self)
 			if not self.link then return end
 			GameTooltip:SetOwner(self, "ANCHOR_TOPLEFT")
@@ -399,91 +361,6 @@ local function markRow(transcript, row, status, grey)
 				if r.header then break end
 				r.fs:SetTextColor(0.45, 0.45, 0.45)
 			end
-		end
-	end
-end
-
--- A small read-only box for copying a message to the OS clipboard (WoW Lua has
--- no clipboard API): pre-selected so Ctrl+C copies and closes it, Esc closes.
-if not K.copyFrame then
-	local f = CreateFrame("Frame", "WowCompanionCopyFrame", UIParent, "BackdropTemplate")
-	f:SetSize(460, 260)
-	f:SetFrameStrata("FULLSCREEN_DIALOG")
-	f:SetFrameLevel(50)
-	f:SetClampedToScreen(true)
-	f:EnableMouse(true)
-	if f.SetBackdrop then
-		f:SetBackdrop({
-			bgFile = [[Interface\DialogFrame\UI-DialogBox-Background-Dark]],
-			edgeFile = [[Interface\DialogFrame\UI-DialogBox-Border]],
-			tile = true, tileSize = 32, edgeSize = 24,
-			insets = { left = 6, right = 6, top = 6, bottom = 6 },
-		})
-	end
-	f:Hide()
-	local title = f:CreateFontString(nil, "OVERLAY", HEAD_FONT)
-	title:SetPoint("TOPLEFT", 14, -12)
-	title:SetText("Copy message  |cff888888(Ctrl+C to copy, Esc to close)|r")
-	local closeBtn = CreateFrame("Button", nil, f, "UIPanelCloseButton")
-	closeBtn:SetPoint("TOPRIGHT", -4, -4)
-	K.closeBtn = closeBtn
-	local sf = CreateFrame("ScrollFrame", nil, f, "UIPanelScrollFrameTemplate")
-	sf:SetPoint("TOPLEFT", 14, -34)
-	sf:SetPoint("BOTTOMRIGHT", -32, 14)
-	local eb = CreateFrame("EditBox", nil, sf)
-	eb:SetMultiLine(true)
-	eb:SetAutoFocus(false)
-	eb:SetFontObject(BODY_FONT)
-	eb:SetWidth(408)
-	sf:SetScrollChild(eb)
-	K.copyFrame, K.copyBox = f, eb
-end
-local copyFrame, copyBox = K.copyFrame, K.copyBox
-local function hideCopy()
-	K.copyText = nil
-	copyBox:ClearFocus()
-	copyFrame:Hide()
-end
-K.closeBtn:SetScript("OnClick", hideCopy)
-copyBox:SetScript("OnEscapePressed", hideCopy)
-copyBox:SetScript("OnTextChanged", function(self, userInput)
-	if userInput and K.copyText then
-		self:SetText(K.copyText)
-		self:HighlightText()
-	end
-end)
-copyBox:SetScript("OnKeyDown", function(_, key)
-	if IsControlKeyDown() and (key == "C" or key == "X") then C_Timer.After(0, hideCopy) end
-end)
-
-local function showCopy(text)
-	if not text or text == "" or WC.InCombat() then return end
-	K.copyText = text
-	local win = WC.Companion and WC.Companion.built and WC.Companion.built()
-	if win then
-		WC.KeptHook(K, "copyWinHide", win, "OnHide", hideCopy)
-	end
-	copyFrame:ClearAllPoints()
-	if win and win:IsShown() then
-		copyFrame:SetPoint("CENTER", win, "CENTER", 0, 0)
-	else
-		copyFrame:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
-	end
-	copyBox:SetText(text)
-	copyFrame:Show()
-	copyBox:SetFocus()
-	copyBox:HighlightText()
-end
-WC.Module("TranscriptCopy"):On("COMBAT_CHANGED", function(inCombat)
-	if inCombat then hideCopy() end
-end)
-
-local function lastMessage(t)
-	if not t or not t.rows then return nil end
-	for i = #t.rows, 1, -1 do
-		local row = t.rows[i]
-		if row.raw and #row.raw > 0 then
-			return table.concat(row.raw, "\n")
 		end
 	end
 end
@@ -800,7 +677,7 @@ function Transcript:Flow(row, origin, y, width)
 		end
 		for _, l in ipairs(line.links) do
 			local b = linkButton(self)
-			b.link, b.kind, b.label = l.word.link, l.word.kind, l.word.text
+			b.link, b.kind = l.word.link, l.word.kind
 			b:SetSize(math.max(l.w, 8), lineHeight + 2)
 			b:SetPoint("TOPLEFT", origin, "TOPLEFT", x0 + l.x, -top + 1)
 			row.links[#row.links + 1] = b
@@ -1167,15 +1044,10 @@ function Transcript:Add(entry)
 			local row = self:Row(HEAD_FONT, header, 0, TURN_GAP, nil, nil, nil, who)
 			-- your own message's header carries its controls (Jobs.lua)
 			if who == "you" then row.you, row.job = true, job end
-			row.raw = {}
-			self.currentTurn = row
 			self.gap = 3
 		end
 	end
 	if voice then
-		if self.currentTurn and self.currentTurn.raw then
-			self.currentTurn.raw[#self.currentTurn.raw + 1] = text
-		end
 		self:Markdown(display(text), voice[3], voice[4], voice[5])
 	else
 		-- what a step did ("game") or a PC error about the request ("error"): small notes under the reply
@@ -1668,7 +1540,7 @@ function Transcript:Clear()
 	if self.batching and self.batching.outgoing then retire(self, self.batching.outgoing) end
 	self.last, self.entry, self.batching, self.first = nil, nil, nil, nil
 	for _, row in ipairs(self.rows) do release(self, row) end
-	self.turnBand, self.turnTop, self.currentTurn = nil, nil, nil
+	self.turnBand, self.turnTop = nil, nil
 	self.rows, self.height, self.code, self.gap = {}, PAD_TOP, false, nil
 	self.quoting, self.quoteBar = nil, nil
 	self.live, self.extra, self.pending = nil, nil, nil
@@ -1685,7 +1557,4 @@ WC.Transcript.PAD_X = PAD_X
 WC.Transcript.turnBand = turnBand
 WC.Transcript.HALF_GAP = HALF_GAP
 WC.Transcript.markRow = markRow
-WC.Transcript.LinksInView = linksInView
 WC.Transcript.Shots = shotsOf
-WC.Transcript.CopyText = showCopy
-WC.Transcript.LastMessage = lastMessage

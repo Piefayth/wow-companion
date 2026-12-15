@@ -598,15 +598,9 @@ local function restore(frame, parent, start)
 	show(list, frame.chatWell, frame, parent)
 end
 
-local function organize(frame, slot, parent)
+local function tabActions(frame, slot, parent, selected)
 	local list, c = {}, WC.Conversations
-	local function backHere() organize(frame, slot, parent) end
-	if WC.Companion.CanRename() then
-		list[#list + 1] = { "Rename", function() WC.Companion.Rename(slot) end, noCombat = true, off = WC.Link.Unheard }
-	end
-	if slot ~= "" then
-		list[#list + 1] = { "Voice shortcut", function() shortcuts(frame, slot, backHere) end, off = WC.Link.Unheard, sub = true }
-	end
+	list[#list + 1] = { "New conversation", c.New, off = WC.Link.Unheard }
 	for i, key in ipairs(c.list) do
 		if key == slot then
 			if i > 1 then list[#list + 1] = { "Move left", function() c.Edit("left", slot) end, off = WC.Link.Unheard } end
@@ -614,43 +608,37 @@ local function organize(frame, slot, parent)
 		end
 	end
 	if #c.archived > 0 then
-		list[#list + 1] = { "Restore archived", function() restore(frame, backHere, 1) end, off = WC.Link.Unheard, sub = true }
+		local at = #list + 1
+		list[at] = { "Restore archived", function() restore(frame, function() tabActions(frame, slot, parent, at) end, 1) end,
+			off = WC.Link.Unheard, sub = true }
+	end
+	show(list, frame.chatWell, frame, parent, selected and list[selected] and selected)
+end
+
+local function conversationActions(frame, slot, name, parent, selected)
+	local list, c = {}, WC.Conversations
+	local active = c.Agent(slot)
+	if active then
+		local at = #list + 1
+		list[at] = { "Model · " .. c.ModelName(active),
+			function() models(slot, function() conversationActions(frame, slot, name, parent, at) end) end,
+			off = WC.Link.Unheard, sub = true }
+	end
+	list[#list + 1] = { "Compact", function()
+		WowCompanion_Strip.Command("compact " .. c.Wire(slot))
+		WC.Say(("%s compacts: its answer says the new size"):format(name))
+	end, off = WC.Link.Unheard }
+	if WC.Companion.CanRename() then
+		list[#list + 1] = { "Rename", function() WC.Companion.Rename(slot) end, noCombat = true, off = WC.Link.Unheard }
 	end
 	if slot ~= "" then
+		local at = #list + 1
+		list[at] = { "Voice shortcut", function() shortcuts(frame, slot, function() conversationActions(frame, slot, name, parent, at) end) end,
+			off = WC.Link.Unheard, sub = true }
 		list[#list + 1] = { "Hold to archive", function() c.Edit("archive", slot) end, hold = WC.HOLD, off = WC.Link.Unheard }
 	end
-	show(list, frame.chatWell, frame, parent)
-end
-
-local function conversationActions(frame, slot, name, parent)
-	local list = {
-		{ "Compact", function()
-			WowCompanion_Strip.Command("compact " .. WC.Conversations.Wire(slot))
-			WC.Say(("%s compacts: its answer says the new size"):format(name))
-		end, off = WC.Link.Unheard },
-		{ "Hold to start over", function()
-			WowCompanion_Strip.Command("fresh " .. WC.Conversations.Wire(slot))
-			WC.Say(("%s starts over: chat cleared, the conversation forgotten"):format(name))
-		end, off = WC.Link.Unheard, hold = WC.HOLD },
-	}
-	show(list, frame.chatWell, frame, parent)
-end
-
-local function panelActions(frame, slot, parent)
-	local list = {}
-	local open = WC.Panel.IsOpen(slot)
-	local hist = WC.Panel.HistoryCount(slot)
-	if open then
-		list[#list + 1] = { "Close panel", function() WC.Panel.Close(slot) end, noCombat = true }
-	elseif hist >= 1 then
-		local title = WC.Panel.LastTitle and WC.Panel.LastTitle(slot)
-		list[#list + 1] = { title and ("Open panel: " .. title) or "Open panel", function() WC.Panel.Reopen(slot) end, noCombat = true }
-	end
-	local onlyReload = open and WC.Panel.IsReloadOnly and WC.Panel.IsReloadOnly(slot)
-	if hist > 1 or (onlyReload and hist >= 1) then
-		list[#list + 1] = { ("Earlier panels (%d)"):format(hist), WC.Panel.OpenHistory, noCombat = not open }
-	end
-	show(list, frame.chatWell, frame, parent)
+	show(list, frame.chatWell, frame, parent, selected and list[selected] and selected)
+	K.refresh = function(sel) conversationActions(frame, slot, name, parent, sel) end
 end
 
 local function personalize(list, slot, parent)
@@ -682,62 +670,36 @@ local function openMore(selected)
 	local slot = WowCompanion_ViewSlot()
 	local name = WC.Conversations.Label(slot)
 	local list = {}
-	-- 1. Live turn actions (only when active)
+	-- 1. Live / visible context actions (only when applicable)
 	if WC.Jobs.Sendable() then list[#list + 1] = { "Send queued now", WC.Jobs.SendNow } end
 	local live = frame.messages.live
 	if live and live.slot == slot and live.toggle then
 		list[#list + 1] = { live.expanded and "Hide activity details" or "Show activity details",
 			function() frame.messages:ToggleDetails(live) end, noCombat = true }
 	end
-	-- 2. Model selection
-	local active = WC.Conversations.Agent(slot)
-	if active then
-		local at = #list + 1
-		list[at] = { "Model · " .. WC.Conversations.ModelName(active),
-			function() models(slot, function() openMore(at) end) end, off = WC.Link.Unheard, sub = true }
-	end
-	-- 3. Panel (single row; submenu only when multiple panel actions apply)
-	if WC.Panel then
-		local open = WC.Panel.IsOpen(slot)
-		local hist = WC.Panel.HistoryCount(slot)
-		local onlyReload = open and WC.Panel.IsReloadOnly and WC.Panel.IsReloadOnly(slot)
-		local hasHistory = hist > 1 or (onlyReload and hist >= 1)
-		if (open and hasHistory) or (not open and hist > 1) then
-			local at = #list + 1
-			list[at] = { ("Panel (%d)"):format(hist), function() panelActions(frame, slot, function() openMore(at) end) end, sub = true }
-		elseif open then
-			list[#list + 1] = { "Close panel", function() WC.Panel.Close(slot) end, noCombat = true }
-		elseif hist >= 1 then
-			local title = WC.Panel.LastTitle and WC.Panel.LastTitle(slot)
-			list[#list + 1] = { title and ("Open panel: " .. title) or "Open panel", function() WC.Panel.Reopen(slot) end, noCombat = true }
-		end
-	end
-	-- 4. Message & visible links
-	local last = WC.Transcript.LastMessage and WC.Transcript.LastMessage(frame.messages)
-	if last then list[#list + 1] = { "Copy last message", function() WC.Transcript.CopyText(last) end, noCombat = true } end
 	local shots, shotAt = WC.Transcript.Shots and WC.Transcript.Shots(frame.messages)
 	if shots and #shots > 0 and WC.ShotView and WC.ShotView.Show then
 		local label = #shots == 1 and "View image" or ("View images (%d)"):format(#shots)
 		list[#list + 1] = { label, function() WC.ShotView.Show(shots, shotAt) end, noCombat = true }
 	end
-	local links = WC.Transcript.LinksInView(frame.messages.scroll)
-	if #links == 1 then
-		list[#list + 1] = links[1]
-	elseif #links > 1 then
-		local at = #list + 1
-		list[at] = { ("Links (%d)"):format(#links), function() show(links, frame.chatWell, frame, function() openMore(at) end) end, sub = true }
+	-- 2. Panels (single flat entry whenever this conversation has panel history)
+	if WC.Panel and WC.Panel.HistoryCount(slot) > 0 then
+		list[#list + 1] = { "Panels", WC.Panel.OpenHistory, noCombat = not WC.Panel.IsOpen(slot) }
 	end
-	-- 5. Tab creation & organization
-	list[#list + 1] = { "New conversation", WC.Conversations.New, off = WC.Link.Unheard }
-	if active or WC.Companion.CanRename() then
-		local at = #list + 1
-		list[at] = { "Manage tabs", function() organize(frame, slot, function() openMore(at) end) end, off = WC.Link.Unheard, sub = true }
-	end
-	-- 6. Conversation maintenance (Compact / Start over)
+	-- 3. Conversation & tab submenus
 	do
 		local at = #list + 1
 		list[at] = { "Conversation", function() conversationActions(frame, slot, name, function() openMore(at) end) end, off = WC.Link.Unheard, sub = true }
 	end
+	do
+		local at = #list + 1
+		list[at] = { "Tabs", function() tabActions(frame, slot, function() openMore(at) end) end, off = WC.Link.Unheard, sub = true }
+	end
+	-- 4. Start over (hold-protected)
+	list[#list + 1] = { "Hold to start over", function()
+		WowCompanion_Strip.Command("fresh " .. WC.Conversations.Wire(slot))
+		WC.Say(("%s starts over: chat cleared, the conversation forgotten"):format(name))
+	end, off = WC.Link.Unheard, hold = WC.HOLD }
 	follow()
 	show(list, frame.chatWell, frame, nil, selected and list[selected] and selected)
 	K.refresh = openMore

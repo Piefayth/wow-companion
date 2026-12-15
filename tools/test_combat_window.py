@@ -647,18 +647,23 @@ assert(not win:IsShown() and not pRoot:IsShown() and #GamepadMode.FrameControlsM
 WCTalkKey:Click("LeftButton", true) WCTalkKey:Click("LeftButton", false)
 assert(win:IsShown() and pRoot:IsShown() and GamepadMode.FrameControlsManager.focusedFrame == win,
 	"Minus reopen in combat must show Panel then Log so Chat gets focus")
--- Triangle on Chat opens Chat More drawer with Copy last message dimmed
-win.messages.rows = { { raw = { "last line" } } }
+-- Triangle on Chat opens Chat More drawer: Panels works in combat while panel is open, and
+-- no Copy last message / Links / Close panel clutter lives on Chat More!
 assert(PRESS_KEY("PAD4", true) and WC.ConvMenu.Open())
-local copyEntry, closePanelEntry
+local panelsEntry, convEntry, tabsEntry, startOverEntry
 for _, e in ipairs(_G.WCConvMenu.list or {}) do
-	if e[1] == "Copy last message" then copyEntry = e end
-	if e[1] == "Close panel" then closePanelEntry = e end
+	assert(e[1] ~= "Copy last message" and e[1] ~= "Close panel" and e[1] ~= "New conversation",
+		"Unexpected retired entry on Chat More: " .. tostring(e[1]))
+	if e[1] == "Panels" then panelsEntry = e end
+	if e[1] == "Conversation" then convEntry = e end
+	if e[1] == "Tabs" then tabsEntry = e end
+	if e[1] == "Hold to start over" then startOverEntry = e end
 end
-assert(copyEntry and WC.CombatOff(copyEntry) == "Fight", "Copy last message must dim with Fight")
-assert(closePanelEntry and WC.CombatOff(closePanelEntry) == "Fight", "Close panel must dim with Fight in combat")
+assert(panelsEntry and WC.CombatOff(panelsEntry) == nil, "Panels must remain available in combat while panel is already open")
+assert(convEntry and convEntry.sub == true, "Conversation submenu must be on Chat More")
+assert(tabsEntry and tabsEntry.sub == true, "Tabs submenu must be on Chat More")
+assert(startOverEntry and startOverEntry.hold == WC.HOLD, "Hold to start over must live on Chat More front page")
 assert(PRESS_KEY("PAD2", true) and not WC.ConvMenu.Open())
-win.messages.rows = {}
 -- Mouse mode in combat: clicking another conversation hides ui.panel + spine immediately!
 SWITCH_TO_MOUSE_REAL()
 WowCompanion_SetConversation("l1")
@@ -671,13 +676,29 @@ SWITCH_TO_GAMEPAD_REAL()
 GamepadMode.FrameControlsManager.shownFrames = { win, pRoot }
 START_FOCUS(win)
 LEAVE_COMBAT()
--- Out of combat: Circle at Panel root closes the Companion window (both panes hide cleanly) while keeping the panel open!
+-- Out of combat: Circle at Panel root shows "Close panel" legend, closes the panel (NOT the Companion window),
+-- and returns focus cleanly to Chat! Then Circle on Chat closes the Companion window!
 assert(GamepadMode.FrameControlsManager:FocusNextFrame() and WC.Panel.Focused())
-assert(PRESS_KEY("PAD2", true) and not win:IsShown() and not pRoot:IsShown())
-assert(WC.Panel.IsOpen() and #GamepadMode.FrameControlsManager.shownFrames == 0 and TOTAL_BINDINGS() == 0,
-	"Circle at Panel root out of combat must close the Companion window cleanly while keeping the panel open")
--- Let the native dialog show callbacks choose focus. Forcing START_FOCUS(win)
+local rootPrompts, pad2Label = WC.Window.KeyPrompts(win), nil
+for _, pr in ipairs(rootPrompts) do
+	if pr[1] == "PAD2" then pad2Label = pr[2] end
+end
+assert(pad2Label == "Close panel", "Circle legend at panel root must say 'Close panel', got " .. tostring(pad2Label))
+assert(PRESS_KEY("PAD2", true) and win:IsShown() and not pRoot:IsShown())
+assert(not WC.Panel.IsOpen() and WC.IsFocused(win) and GamepadMode.FrameControlsManager.focusedFrame == win
+	and #GamepadMode.FrameControlsManager.shownFrames == 1,
+	"Circle at Panel root out of combat must close the panel and return focus to Chat")
+-- Circle on Chat still closes the Companion window!
+assert(PRESS_KEY("PAD2", true) and not win:IsShown() and not pRoot:IsShown()
+	and #GamepadMode.FrameControlsManager.shownFrames == 0 and TOTAL_BINDINGS() == 0,
+	"Circle on Chat out of combat must close the Companion window cleanly")
+-- Reopen with an open panel: let the native dialog show callbacks choose focus. Forcing START_FOCUS(win)
 -- here would hide a takeover by the restored side panel.
+WC.ShowPanel(win)
+WC.Panel.Open({ title = "Restored", sections = { { kind = "facts", rows = { { kind = "count", label = "R", n = 1 } } } } })
+assert(pRoot:IsShown() and GamepadMode.FrameControlsManager.focusedFrame == win)
+assert(GamepadMode.FrameControlsManager:FocusNextFrame() and WC.Panel.Focused())
+WC.HidePanel(win)
 for _, closedFrom in ipairs({ pRoot, win }) do
 	local m, watch = GamepadMode.FrameControlsManager, {}
 	EventRegistry:RegisterCallback("Gamepad.RefreshFrameFocus", function()
@@ -755,37 +776,46 @@ assert(win:IsShown() and pRoot:IsShown() and COUNT_BINDINGS(win) == 11,
 LEAVE_COMBAT()
 WC.Panel.Close()
 assert(not pRoot:IsShown())
--- Closed panel with saved history: Chat More groups Panel (N) cleanly, holding Open panel + Earlier panels (N)!
+-- Closed panel with saved history: Chat More offers ONE flat "Panels" entry (dimmed in combat when closed)!
 assert(PRESS_KEY("PAD4", true) and WC.ConvMenu.Open())
-local panelMenu
+local flatPanels
 for _, e in ipairs(_G.WCConvMenu.list or {}) do
-	if e[1] == "Panel (2)" then panelMenu = e end
+	assert(not e[1]:find("^Panel %(") and not e[1]:find("^Open panel") and e[1] ~= "Close panel",
+		"Chat More must not show legacy shape-shifting panel entries: " .. tostring(e[1]))
+	if e[1] == "Panels" then flatPanels = e end
 end
-assert(panelMenu, "Chat More must offer Panel (2) submenu when panel is closed with history")
-panelMenu[2]()
-local openEntry, histEntry
-for _, e in ipairs(_G.WCConvMenu.list or {}) do
-	if e[1] == "Open panel: Quiet Arrival" then openEntry = e end
-	if e[1] == "Earlier panels (2)" then histEntry = e end
-end
-assert(openEntry and openEntry.noCombat == true, "Panel submenu must offer Open panel: <title> when panel is closed")
-assert(histEntry and histEntry.noCombat == true, "Panel submenu must offer Earlier panels (N) when panel is closed")
-WC.ConvMenu.Close()
-openEntry[2]()
-assert(WC.Panel.IsOpen() and pRoot:IsShown() and WC.Panel.Focused(), "Open panel from Chat More must reopen and focus panel")
-WC.Panel.Close()
-assert(not pRoot:IsShown())
-histEntry[2]()
-assert(WC.Panel.IsOpen() and pRoot:IsShown() and WC.Panel.Focused(), "Earlier panels from Chat More must reopen into history picker")
-WC.Panel.Close()
-assert(not pRoot:IsShown())
-
--- CopyText closes on combat and window hide
-WC.Transcript.CopyText("hello")
-assert(_G.WowCompanionCopyFrame:IsShown())
+assert(flatPanels and not flatPanels.sub and flatPanels.noCombat == true,
+	"Chat More must offer one flat Panels item with noCombat=true when panel is closed")
 ENTER_COMBAT()
-assert(not _G.WowCompanionCopyFrame:IsShown())
+assert(WC.CombatOff(flatPanels) == "Fight", "Flat Panels must dim with Fight in combat when panel is closed")
 LEAVE_COMBAT()
+WC.ConvMenu.Close()
+flatPanels[2]()
+assert(WC.Panel.IsOpen() and pRoot:IsShown() and WC.Panel.Focused(),
+	"Panels from Chat More when closed must open and focus the Panels picker")
+-- Opened from closed: Panels is at root depth 1, NO row is tagged Current, and Circle closes straight back to Chat!
+local panelK = WC.Kept("Agent/Panel")
+assert(panelK.nav:Depth() == 1 and panelK.built.title == "Panels")
+for _, it in ipairs(panelK.built.items) do
+	assert(it.detail ~= "Current", "Closed panel must not tag any Panels row as Current")
+end
+assert(PRESS_KEY("PAD2", true) and not pRoot:IsShown() and not WC.Panel.IsOpen() and WC.IsFocused(win),
+	"Circle at Panels picker root must close back to Chat")
+-- Pick a panel from Panels, then open Panels while open: depth 2 with active row tagged Current, Circle pops back!
+flatPanels[2]()
+assert(PRESS_KEY("PAD1", true) and PRESS_KEY("PAD1", false))
+assert(WC.Panel.IsOpen() and panelK.nav:Depth() == 1 and panelK.built.title == "Quiet Arrival")
+WC.Panel.OpenHistory()
+assert(panelK.nav:Depth() == 2 and panelK.built.title == "Panels")
+local currentCount = 0
+for _, it in ipairs(panelK.built.items) do
+	if it.detail == "Current" then currentCount = currentCount + 1 end
+end
+assert(currentCount == 1, "Panels opened while a panel is open must tag the active panel as Current")
+assert(PRESS_KEY("PAD2", true) and panelK.nav:Depth() == 1 and panelK.built.title == "Quiet Arrival",
+	"Circle in Panels pushed over an open panel must pop back to the open panel")
+WC.Panel.Close()
+assert(not pRoot:IsShown())
 
 -- ToolPage non-secure hold row AND door navigation both work in combat (ToolPage:PadActive allows combat)!
 ENTER_COMBAT()
@@ -923,13 +953,9 @@ GamepadMode.FrameControlsManager.focusedFrame = nil
 win.isFocused = false
 EventRegistry:TriggerEvent("Gamepad.RefreshFrameFocus")
 assert(not WC.ConvMenu.Open(), "re-run WindowKeys RefreshFrameFocus must close ConvMenu via NEW run closure")
--- Verify Transcript.lua re-run uses WC.KeptHook (no stacked raw HookScript on win OnHide!)
-local hooksBefore = #(win.hooks.OnHide or {})
-WC.Transcript.CopyText("after dev-load")
-assert(_G.WowCompanionCopyFrame:IsShown())
-assert(#(win.hooks.OnHide or {}) == hooksBefore, "Transcript.lua dev-load must NOT stack raw OnHide hooks")
+assert(WC.Transcript.CopyText == nil and WC.Transcript.LastMessage == nil and WC.Transcript.LinksInView == nil and _G.WowCompanionCopyFrame == nil,
+	"Retired CopyText / LastMessage / LinksInView exports and WowCompanionCopyFrame must stay deleted")
 win:Hide()
-assert(not _G.WowCompanionCopyFrame:IsShown(), "Transcript KeptHook must still close CopyFrame on window hide")
 local reads = BIND_READS
 FIRE("UPDATE_BINDINGS")
 assert(not wkK.keys:IsVisible() and not wkK.legendTimer and not wkK.keys.scripts.OnUpdate and BIND_READS == reads)
@@ -944,7 +970,7 @@ local settings = {
 	catalog = {
 		{ cli="one", label="First", models={{id="",short="Default"}, {id="bright",short="Bright"}},
 		  efforts={"low","high"} },
-		{ cli="two", label="Second", models={{id="green",short="Green"}}, efforts={} },
+		{ cli="two", label="Second", models={{id="green",short="Green"}, {id="blue",short="Blue"}}, efforts={} },
 	},
 	agents = {
 		{ slot="main", cli="one", label="First", model="bright", full="bright", short="Bright", effort="high", rank=2, icon="Sun" },
@@ -991,15 +1017,25 @@ local function row(name)
 	error("missing menu entry " .. name)
 end
 pad("PAD4")
+-- Model lives inside Conversation submenu (not on Chat More front page)
+for _, entry in ipairs(menu.list) do
+	assert(not entry[1]:find("Model ·", 1, true), "Model must live inside Conversation submenu, not Chat More front page")
+end
+local convAt = row("Conversation")
+assert(menu.list[convAt].sub == true and menu.subs[convAt]:IsShown())
+for _ = 1, #menu.list do if menu.sel == convAt then break end pad("PADDDOWN") end
+assert(menu.sel == convAt)
+pad("PAD1")
+WC.Motion.Step(1)
 local at = row("Model · Bright (High)")
 assert(menu.list[at].sub == true and menu.subs[at]:IsShown(), "expanding rows must show submenu indicator")
 for _ = 1, #menu.list do if menu.sel == at then break end pad("PADDDOWN") end
 assert(menu.sel == at)
-local rootH = menu:GetHeight()
+local convH = menu:GetHeight()
 pad("PAD1")
-local modelH = checkDrawer(rootH, 1)
+local modelH = checkDrawer(convH, 1)
 assert(menu.sel == row("Bright") and menu.list[menu.sel][1]:find("checkmark") and menu.list[menu.sel].sub == true)
--- Step 2: drill into Bright's efforts, verify High is marked, Circle returns cleanly to Step 1
+-- Step 2: drill into Bright's efforts, verify High is marked, Circle returns cleanly to Step 1, then Conversation, then More
 pad("PAD1")
 assert(menu.list[row("High")][1]:find("checkmark") and menu.list[row("Low")])
 WC.Motion.Step(.03)
@@ -1036,9 +1072,11 @@ menu.hits[row("Green")]:Click()
 assert(STRIP_CMDS[2] == "set agent_cli_l1 two green")
 WowCompanion_SetConversation("")
 WC.ConvMenu.More()
-rootH = menu:GetHeight()
+menu.hits[row("Conversation")]:Click()
+WC.Motion.Step(1)
+convH = menu:GetHeight()
 menu.hits[row("Model ·")]:Click()
-modelH = checkDrawer(rootH, 1)
+modelH = checkDrawer(convH, 1)
 menu.hits[1]:Click("RightButton")
 checkDrawer(modelH, -1)
 assert(menu:IsShown() and row("Model ·") and #STRIP_CMDS == 2)
