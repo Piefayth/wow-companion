@@ -46,9 +46,38 @@ fn blp(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
     Ok((w as u32, h as u32, rgba))
 }
 #[derive(Default)]
-pub struct Assets(pub HashMap<String, Pixmap>);
+pub struct Assets(HashMap<String, std::rc::Rc<Image>>);
+struct Image {
+    decoded: std::cell::OnceCell<Option<Pixmap>>,
+    path: std::path::PathBuf,
+}
 impl Assets {
     pub fn decode(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        let decoded = Self::parse(bytes)?;
+        self.0.insert(
+            name.to_ascii_lowercase(),
+            std::rc::Rc::new(Image {
+                decoded: Some(decoded).into(),
+                path: Default::default(),
+            }),
+        );
+        Ok(())
+    }
+    pub fn file(&mut self, name: &str, path: std::path::PathBuf) {
+        self.0.insert(
+            name.to_ascii_lowercase(),
+            std::rc::Rc::new(Image {
+                decoded: Default::default(),
+                path,
+            }),
+        );
+    }
+    pub fn alias(&mut self, alias: &str, source: &str) {
+        if let Some(asset) = self.0.get(source) {
+            self.0.insert(alias.to_ascii_lowercase(), asset.clone());
+        }
+    }
+    fn parse(bytes: &[u8]) -> Result<Pixmap, String> {
         let (w, h, rgba) = if bytes.starts_with(b"BLP2") {
             blp(bytes)?
         } else if bytes.starts_with(b"\x89PNG") {
@@ -129,10 +158,13 @@ impl Assets {
         for (dst, p) in image.pixels_mut().iter_mut().zip(rgba.chunks_exact(4)) {
             *dst = ColorU8::from_rgba(p[0], p[1], p[2], p[3]).premultiply()
         }
-        self.0.insert(name.to_ascii_lowercase(), image);
-        Ok(())
+        Ok(image)
     }
     pub fn get(&self, name: &str) -> Option<&Pixmap> {
-        self.0.get(&name.to_ascii_lowercase())
+        let asset = self.0.get(&name.to_ascii_lowercase())?;
+        asset
+            .decoded
+            .get_or_init(|| Self::parse(&std::fs::read(&asset.path).ok()?).ok())
+            .as_ref()
     }
 }

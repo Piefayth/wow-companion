@@ -214,6 +214,15 @@ pub fn analyze(index: &Index, files: Set) -> Impact {
     };
     let mut lua = false;
     for f in &result.files {
+        if f.starts_with("crates/wowsim-core/") {
+            result.tool_modules.insert("wowsim/native".into());
+        }
+        if f == "crates/wowsim-core/src/cbor.lua" {
+            result.tool_modules.insert("luagame".into());
+        }
+        if f == "tools/wowsim/snapshot.lua" {
+            result.tool_modules.insert("wowsim/client".into());
+        }
         let parts: Vec<_> = f.split('/').collect();
         match parts.as_slice() {
             ["addon", name, ..] => {

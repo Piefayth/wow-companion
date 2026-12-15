@@ -18,13 +18,9 @@ from ui_design.invariants import (  # noqa: E402
     crawl_screen_input,
 )
 from ui_design.taste import load_taste_ledger  # noqa: E402
-from wowsim.client import WoWSim  # noqa: E402
+from wowsim.native import populated_session  # noqa: E402
 from wowsim.storyboard import (  # noqa: E402
     CaptureEntry,
-    _configure_window,
-    _open_screen,
-    _pick_real_recipe_id,
-    _pump_harvest_read,
     _render_contact_sheet,
     capture_slug,
     diff_storyboards,
@@ -52,18 +48,7 @@ def _capture_screen_set(
 ) -> Dict[str, Any]:
     """Capture crisp 1:1 PNGs + invariant & crawl telemetry for a set of screens."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    sim = WoWSim(enable_ui=True, enforce_hardware_events=False)
-    sim.boot()
-    _configure_window(sim, window_size=window_size)
-    _pump_harvest_read(sim)
-    recipe_id = _pick_real_recipe_id(sim)
-
-    sim.open_ah()
-    sim.open_mailbox()
-    sim.add_bag_item(2318, count=20)
-    sim.add_bag_item(4234, count=10)
-    sim.receive_mail(sender="Bank Alt", subject="Leather stock", money=5000, items=[(2318, 10)])
-    sim.tick(0.05, frames=4, sync_layout=True)
+    sim = populated_session(window_size)
 
     entries: List[CaptureEntry] = []
     sheet_items: List[tuple] = []
@@ -78,8 +63,8 @@ def _capture_screen_set(
                 sim.set_input_mode("mouse")
             else:
                 sim.set_input_mode("gamepad")
-            _open_screen(sim, scr, recipe_id=recipe_id)
-            sim.tick(0.05, frames=4, sync_layout=True)
+            sim.goto(scr)
+            sim.tick(0.05, frames=4)
 
             t0 = time.perf_counter()
             slug = capture_slug(scr, st)
@@ -95,6 +80,7 @@ def _capture_screen_set(
                 "violations": [v.to_dict() for v in viols],
                 "metrics": mets,
             }
+            audit=sim.audit_layout()
             if crawl and st == "populated" and scr != "agent:chat":
                 cr = crawl_screen_input(sim, scr)
                 crawls_by_screen[scr] = cr.to_dict()
@@ -109,12 +95,7 @@ def _capture_screen_set(
                 width=img.width,
                 height=img.height,
                 wall_ms=round(wall_ms, 1),
-                frame_count=len(sim._bridge.nodes) if sim._bridge else 0,
-                visible_fontstrings=int(mets.get("side_panel_texts", 0)),
-                overlap_count=0,
-                overflow_count=0,
-                overlaps=[],
-                overflows=[],
+                **audit,
                 lua_errors=list(sim.lua_errors),
                 wc_problems=list(sim.wc_problems),
                 non_blank_coverage=round(non_bg, 4),
@@ -129,7 +110,7 @@ def _capture_screen_set(
         _render_contact_sheet(
             sheet_items,
             sheet_path,
-            header_title=f"WoWSim UI Packet ({len(sheet_items)} captures)",
+            header_title=f"Companion UI Packet ({len(sheet_items)} captures)",
             header_sub=", ".join(screens),
             cols=min(3, len(sheet_items)),
             thumb_w=600,

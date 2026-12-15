@@ -1,6 +1,6 @@
 """First-class async loading & interaction filmstrip runner with mechanical scoring.
 
-Promotes ad-hoc WoWSim loading captures into a reusable, model-agnostic tool:
+Promotes ad-hoc Session loading captures into a reusable, model-agnostic tool:
   - Named scenario suites (`SUITES`, starting with `compendium_loading`)
   - Honest mechanical badges (`PASS`/`FAIL` backed by `check_filmstrip_telemetry`,
     never lying green pills on stuck `0%` bars, row jumps, raw IDs, or stale footers)
@@ -12,7 +12,6 @@ from __future__ import annotations
 import json
 import sys
 import time
-from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -21,12 +20,9 @@ if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
 from ui_design.invariants import check_filmstrip_telemetry  # noqa: E402
-from wowsim.client import WoWSim  # noqa: E402
+from wowsim.native import Session, design_session  # noqa: E402
 from wowsim.storyboard import (  # noqa: E402
     CaptureEntry,
-    _configure_window,
-    _pick_real_recipe_id,
-    _pump_harvest_read,
     _render_contact_sheet,
     non_blank_metrics,
 )
@@ -35,11 +31,7 @@ _LUA_PAGE_TELEMETRY = r"""
 local function snap()
     local C = HarvestChecklist
     local Store = C and C.BookStore
-    local UI = nil
-    if WC and type(WC.RowOwner) == "function" then
-        local _, tools = debug.getupvalue(WC.RowOwner, 1)
-        UI = tools and tools.Compendium
-    end
+    local UI,rows = C.BookUI,C.BookList
     local res = {
         ready = (C and C.Ready and C.Ready()) == true,
         read_d = 0, read_t = 0, read_w = nil,
@@ -50,8 +42,8 @@ local function snap()
         finding = Store and Store.finding and Store.finding() == true or false,
         bar_shown = false, bar_text = "", bar_val = nil,
         header_right = "",
-        chosen = UI and UI.chosen and tostring(UI.chosen) or nil,
-        item_count = UI and UI.items and #UI.items or 0,
+        chosen = rows.ident(rows.selected()),
+        item_count = #rows.items(),
         ellipsis_count = 0, unknown_count = 0,
         placeholder_texts = {},
         row_ys = {},
@@ -81,7 +73,7 @@ local function snap()
             if not f or seen[f] then return end
             seen[f] = true
             if f.IsShown and not f:IsShown() then return end
-            if f.kind == "FontString" then
+            if f:GetObjectType() == "FontString" then
                 local t = f.GetText and f:GetText() or f.text
                 if type(t) == "string" and t:match("%S") then
                     if #res.visible_texts < 60 then
@@ -102,52 +94,33 @@ local function snap()
                     end
                 end
             end
-            for _, ch in ipairs(f.children or {}) do walk(ch) end
-            for _, ch in ipairs(f.regions or {}) do walk(ch) end
+            for _, ch in ipairs({f:GetChildren()}) do walk(ch) end
+            for _, ch in ipairs({f:GetRegions()}) do walk(ch) end
         end
         walk(win)
     end
-    if UI and UI.list and UI.list.rows then
-        for i, row in ipairs(UI.list.rows) do
-            if row and row.IsShown and row:IsShown() and i <= 10 then
-                local pt = row.points and row.points[1]
-                local y = pt and pt[5] or 0
-                local name = row.name and row.name.GetText and tostring(row.name:GetText() or "") or ""
-                res.row_ys[#res.row_ys + 1] = { i = i, y = y, name = name, chosen = row.chosen == true }
-            end
+    for i,row in pairs(rows.painted()) do
+        if row:IsVisible() then
+            local name=row.name and row.name:GetText() or ""
+            res.row_ys[#res.row_ys+1]={i=i,y=row:GetTop(),name=name,chosen=i==rows.selected()}
         end
     end
+    table.sort(res.row_ys,function(a,b) return a.i<b.i end)
     return res
 end
 return snap()
 """
 
 
-def _lua_to_py(obj: Any) -> Any:
-    if obj is None or isinstance(obj, (bool, int, float, str)):
-        return obj
-    if hasattr(obj, "items"):
-        items = list(obj.items())
-        if not items:
-            return []
-        keys = [k for k, _ in items]
-        if all(isinstance(k, int) for k in keys) and sorted(keys) == list(range(1, len(keys) + 1)):
-            return [_lua_to_py(obj[i]) for i in range(1, len(keys) + 1)]
-        return {str(k): _lua_to_py(v) for k, v in items}
-    return obj
+def snap_page_telemetry(sim: Session) -> Dict[str, Any]:
+    """Capture structured live loading & geometry telemetry from the active Session Companion window."""
+    return sim.script(_LUA_PAGE_TELEMETRY, name="@ui_design_snap.lua")
 
 
-def snap_page_telemetry(sim: WoWSim) -> Dict[str, Any]:
-    """Capture structured live loading & geometry telemetry from the active WoWSim Companion window."""
-    raw = sim.lua.execute(_LUA_PAGE_TELEMETRY, name="@ui_design_snap.lua")
-    out = _lua_to_py(raw)
-    return out if isinstance(out, dict) else {}
-
-
-def set_cold_item_cache(sim: WoWSim, enabled: bool) -> None:
+def set_cold_item_cache(sim: Session, enabled: bool) -> None:
     """Toggle simulated cold WoW item/tooltip cache (C_Item.GetItemInfo & C_TooltipInfo return nil)."""
     flag = "true" if enabled else "false"
-    sim.lua.execute(
+    sim.script(
         f"""
         if not _UI_DESIGN_ORIG_GII then
             _UI_DESIGN_ORIG_GII = C_Item.GetItemInfo
@@ -181,21 +154,19 @@ def capture_loading_filmstrip(
     name: str,
     title: str,
     out_dir: Path,
-    setup_fn: Callable[[WoWSim], None],
-    steps: Sequence[Tuple[str, Callable[[WoWSim], None]]],
+    setup_fn: Callable[[Session], None],
+    steps: Sequence[Tuple[str, Callable[[Session], None]]],
     *,
     is_home: bool = False,
     window_size: str = "medium",
 ) -> Dict[str, Any]:
-    """Capture a multi-frame WoWSim filmstrip, score it mechanically, and emit a 600x400 sheet."""
+    """Capture a multi-frame Session filmstrip, score it mechanically, and emit a 600x400 sheet."""
     out_dir = Path(out_dir)
     sc_dir = out_dir / name
     sc_dir.mkdir(parents=True, exist_ok=True)
     t0 = time.perf_counter()
 
-    sim = WoWSim(enable_ui=True, enforce_hardware_events=False)
-    sim.boot(initial_frames=1)
-    _configure_window(sim, window_size=window_size)
+    sim = design_session(window_size, frames=1)
     setup_fn(sim)
 
     raw_frames: List[Tuple[str, Path, Any, float, Dict[str, Any]]] = []
@@ -208,6 +179,7 @@ def capture_loading_filmstrip(
         fms = (time.perf_counter() - ft0) * 1000.0
         non_bg, std_luma = non_blank_metrics(img)
         telem = snap_page_telemetry(sim)
+        telem["audit"]=sim.audit_layout()
         telem["step_label"] = label
         telem["png"] = str(png_path)
         telem["non_bg"] = round(non_bg, 4)
@@ -256,12 +228,7 @@ def capture_loading_filmstrip(
             width=img.width,
             height=img.height,
             wall_ms=round(fms, 1),
-            frame_count=len(sim._bridge.nodes) if sim._bridge else 0,
-            visible_fontstrings=len(telem.get("visible_texts", [])),
-            overlap_count=0,
-            overflow_count=0,
-            overlaps=[],
-            overflows=[],
+            **telem["audit"],
             lua_errors=list(telem["lua_errors"]),
             wc_problems=list(telem["wc_problems"]),
             non_blank_coverage=float(telem["non_bg"]),
@@ -304,51 +271,51 @@ def run_compendium_loading_suite(
     out_dir.mkdir(parents=True, exist_ok=True)
     want = set(only) if only else None
 
-    def _setup_cold_item(s: WoWSim) -> None:
-        _pump_harvest_read(s, max_frames=140)
+    def _setup_cold_item(s: Session) -> None:
+        s.settle(140)
         set_cold_item_cache(s, True)
-        s.lua.execute('WC.Companion.ShowTab("Compendium"); WC.Companion.Open("thing", "item:13468")')
+        s.script('WC.Companion.ShowTab("Compendium"); WC.Companion.Open("thing", "item:13468")')
 
-    def _deliver_cold_item(s: WoWSim) -> None:
+    def _deliver_cold_item(s: Session) -> None:
         set_cold_item_cache(s, False)
-        s.fire_event("GET_ITEM_INFO_RECEIVED", 13468, True)
-        s.fire_event("TOOLTIP_DATA_UPDATE", 1)
-        s.tick(0.05, frames=8, sync_layout=True)
+        s.script('FIRE("GET_ITEM_INFO_RECEIVED",13468,true)')
+        s.script('FIRE("TOOLTIP_DATA_UPDATE",1)')
+        s.tick(0.05, frames=8)
 
-    def _setup_cold_recipe(s: WoWSim) -> None:
-        rid = _pick_real_recipe_id(s)
-        s.lua.execute(f'WC.Companion.ShowTab("Compendium"); WC.Companion.Open("thing", "recipe:{rid}")')
-
-    def _setup_find(s: WoWSim) -> None:
-        _pump_harvest_read(s, max_frames=140)
-        s.lua.execute(
+    def _setup_find(s: Session) -> None:
+        s.settle(140)
+        s.script(
             'WC.Companion.ShowTab("Compendium"); '
             'WC.Companion.Open("compendium", HarvestChecklist.BookPlaces.home()); '
             'HarvestChecklist.BookIndex.search("lotus")'
         )
 
-    scenarios: List[Tuple[str, str, bool, Callable[[WoWSim], None], List[Tuple[str, Callable[[WoWSim], None]]]]] = [
+    def finish_search(s: Session) -> None:
+        while s.script("return HarvestChecklist.BookStore.finding()"):
+            s.tick(0.05)
+
+    scenarios: List[Tuple[str, str, bool, Callable[[Session], None], List[Tuple[str, Callable[[Session], None]]]]] = [
         (
             "01_cold_home",
             "Cold Compendium Home",
             True,
-            lambda s: s.lua.execute('WC.Companion.ShowTab("Compendium"); WC.Companion.Open("compendium", HarvestChecklist.BookPlaces.home())'),
+            lambda s: s.script('WC.Companion.ShowTab("Compendium"); WC.Companion.Open("compendium", HarvestChecklist.BookPlaces.home())'),
             [
-                ("t0_immediate", lambda s: s.tick(0.016, frames=1, sync_layout=True)),
-                ("t1_frame3", lambda s: s.tick(0.05, frames=2, sync_layout=True)),
-                ("t2_frame15", lambda s: s.tick(0.05, frames=12, sync_layout=True)),
-                ("t3_settled", lambda s: _pump_harvest_read(s, max_frames=140)),
+                ("t0_immediate", lambda s: s.tick(0.016, frames=1)),
+                ("t1_frame3", lambda s: s.tick(0.05, frames=2)),
+                ("t2_frame15", lambda s: s.tick(0.05, frames=12)),
+                ("t3_settled", lambda s: s.settle(140)),
             ],
         ),
         (
             "02_cold_zone_list",
             "Zone List (Orgrimmar 1454)",
             False,
-            lambda s: s.lua.execute('WC.Companion.ShowTab("Compendium"); WC.Companion.Open("compendium", HarvestChecklist.BookPlaces.list("zone", 1454, "Orgrimmar"))'),
+            lambda s: s.script('WC.Companion.ShowTab("Compendium"); WC.Companion.Open("compendium", HarvestChecklist.BookPlaces.list("zone", 1454, "Orgrimmar"))'),
             [
-                ("t0_cold_open", lambda s: s.tick(0.016, frames=1, sync_layout=True)),
-                ("t1_mid_read", lambda s: s.tick(0.05, frames=4, sync_layout=True)),
-                ("t2_settled", lambda s: (_pump_harvest_read(s, max_frames=140), s.tick(0.05, frames=8, sync_layout=True))),
+                ("t0_cold_open", lambda s: s.tick(0.016, frames=1)),
+                ("t1_mid_read", lambda s: s.tick(0.05, frames=4)),
+                ("t2_settled", lambda s: (s.settle(140), s.tick(0.05, frames=8))),
             ],
         ),
         (
@@ -357,44 +324,44 @@ def run_compendium_loading_suite(
             False,
             _setup_cold_item,
             [
-                ("t0_cold_open", lambda s: s.tick(0.016, frames=1, sync_layout=True)),
-                ("t1_waiting_info", lambda s: s.tick(0.1, frames=6, sync_layout=True)),
+                ("t0_cold_open", lambda s: s.tick(0.016, frames=1)),
+                ("t1_waiting_info", lambda s: s.tick(0.1, frames=6)),
                 ("t2_info_arrives", _deliver_cold_item),
-                ("t3_settled", lambda s: s.tick(0.1, frames=10, sync_layout=True)),
+                ("t3_settled", lambda s: s.tick(0.1, frames=10)),
             ],
         ),
         (
             "04_cold_npc",
             "NPC Page (11737) Cold Open",
             False,
-            lambda s: s.lua.execute('WC.Companion.ShowTab("Compendium"); WC.Companion.Open("thing", "npc:11737")'),
+            lambda s: s.script('WC.Companion.ShowTab("Compendium"); WC.Companion.Open("thing", "npc:11737")'),
             [
-                ("t0_cold_open", lambda s: s.tick(0.016, frames=1, sync_layout=True)),
-                ("t1_reading", lambda s: s.tick(0.05, frames=4, sync_layout=True)),
-                ("t2_mid", lambda s: s.tick(0.05, frames=12, sync_layout=True)),
-                ("t3_settled", lambda s: (_pump_harvest_read(s, max_frames=140), s.tick(0.05, frames=10, sync_layout=True))),
+                ("t0_cold_open", lambda s: s.tick(0.016, frames=1)),
+                ("t1_reading", lambda s: s.tick(0.05, frames=4)),
+                ("t2_mid", lambda s: s.tick(0.05, frames=12)),
+                ("t3_settled", lambda s: (s.settle(140), s.tick(0.05, frames=10))),
             ],
         ),
         (
             "05_cold_recipe",
             "Recipe Page Cold Open",
             False,
-            _setup_cold_recipe,
+            lambda s: s.script('WC.Companion.ShowTab("Compendium"); WC.Companion.Open("thing", "recipe:10621")'),
             [
-                ("t0_cold_open", lambda s: s.tick(0.016, frames=1, sync_layout=True)),
-                ("t1_reading", lambda s: s.tick(0.05, frames=5, sync_layout=True)),
-                ("t2_settled", lambda s: (_pump_harvest_read(s, max_frames=140), s.tick(0.05, frames=10, sync_layout=True))),
+                ("t0_cold_open", lambda s: s.tick(0.016, frames=1)),
+                ("t1_reading", lambda s: s.tick(0.05, frames=5)),
+                ("t2_settled", lambda s: (s.settle(140), s.tick(0.05, frames=10))),
             ],
         ),
         (
             "06_cold_quest",
             "Quest Page (8318) Cold Open",
             False,
-            lambda s: s.lua.execute('WC.Companion.ShowTab("Compendium"); WC.Companion.Open("thing", "quest:8318")'),
+            lambda s: s.script('WC.Companion.ShowTab("Compendium"); WC.Companion.Open("thing", "quest:8318")'),
             [
-                ("t0_cold_open", lambda s: s.tick(0.016, frames=1, sync_layout=True)),
-                ("t1_reading", lambda s: s.tick(0.05, frames=5, sync_layout=True)),
-                ("t2_settled", lambda s: (_pump_harvest_read(s, max_frames=140), s.tick(0.05, frames=10, sync_layout=True))),
+                ("t0_cold_open", lambda s: s.tick(0.016, frames=1)),
+                ("t1_reading", lambda s: s.tick(0.05, frames=5)),
+                ("t2_settled", lambda s: (s.settle(140), s.tick(0.05, frames=10))),
             ],
         ),
         (
@@ -403,10 +370,11 @@ def run_compendium_loading_suite(
             True,
             _setup_find,
             [
-                ("t0_query_sent", lambda s: s.tick(0.016, frames=1, sync_layout=True)),
-                ("t1_frame3", lambda s: s.tick(0.05, frames=2, sync_layout=True)),
-                ("t2_frame10", lambda s: s.tick(0.05, frames=7, sync_layout=True)),
-                ("t3_settled", lambda s: s.tick(0.05, frames=30, sync_layout=True)),
+                ("t0_query_sent", lambda s: s.tick(0.016, frames=1)),
+                ("t1_frame3", lambda s: s.tick(0.05, frames=2)),
+                ("t2_frame10", lambda s: s.tick(0.05, frames=7)),
+                ("t3_frame40", lambda s: s.tick(0.05, frames=30)),
+                ("t4_settled", finish_search),
             ],
         ),
     ]

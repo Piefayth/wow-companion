@@ -6,7 +6,7 @@ Closes the Rust <-> Lua seam without launching World of Warcraft:
     -> real `wow-companion.exe sim-stream` (real Queue + wire.rs + ttf.rs -> Bank/NNNNN.ttf)
     -> FreeType (`PIL.ImageFont.truetype`) measuring real glyph advance widths
     -> real Lua `Stream.lua` + `StreamDecode.lua` + `Inflate.lua` + `Panel.lua` + `PanelBuild.lua`
-    -> optional `ui_render` pixel PNG of the live rendered panel.
+    -> optional `wowsim-core` pixel PNG of the live rendered panel.
 """
 from __future__ import annotations
 

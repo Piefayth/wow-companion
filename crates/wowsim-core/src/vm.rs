@@ -3,7 +3,7 @@ use crate::{
     assets::Assets,
     tree::{NodeId, Tree},
 };
-use mlua::{Function, IntoLuaMulti, Lua, LuaOptions, Result, StdLib, Table};
+use mlua::{Function, IntoLuaMulti, Lua, LuaOptions, LuaSerdeExt, Result, StdLib, Table};
 use std::time::Instant;
 
 pub struct Simulator {
@@ -11,7 +11,7 @@ pub struct Simulator {
 }
 impl Simulator {
     /// Only run trusted local addon code. The Lua 5.1 debug library exposes VM internals.
-    pub fn new(tree: Tree, assets: Assets) -> Result<Self> {
+    pub fn new(tree: Tree, assets: Assets, items: &[serde_json::Value]) -> Result<Self> {
         // SAFETY: this simulator runs trusted scripts and never loads native modules.
         let lua = unsafe {
             Lua::unsafe_new_with(
@@ -65,8 +65,12 @@ impl Simulator {
         g.set(
             "GetCursorPosition",
             lua.create_function(|l, ()| {
-                let [x, y] = l.app_data_ref::<Tree>().unwrap().world.cursor;
-                Ok((x, y))
+                let t = l.app_data_ref::<Tree>().unwrap();
+                Ok(t.world
+                    .cursor
+                    .map(|a| a / t.pixel_ratio)
+                    .into_iter()
+                    .collect::<mlua::Variadic<_>>())
             })?,
         )?;
         let bit = lua.create_table()?;
@@ -97,15 +101,36 @@ impl Simulator {
             )?;
         }
         g.set("bit", bit)?;
+        install_encoding(&lua)?;
         let methods = api::install(&lua)?;
         let dispatch: Table = lua
             .load(include_str!("widgets.lua"))
             .set_name("@widgets.lua")
             .call(methods)?;
+        g.set("FIRE", dispatch.get::<Function>("event")?)?;
+        g.set("TRIGGER", dispatch.get::<Function>("trigger")?)?;
+        g.set(
+            "GetMouseFocus",
+            lua.create_function(|l, ()| Ok(l.app_data_ref::<Tree>().unwrap().world.hover))?,
+        )?;
+        g.set(
+            "GetPhysicalScreenSize",
+            lua.create_function(|l, ()| {
+                let t = l.app_data_ref::<Tree>().unwrap();
+                let [w, h] = t[t.root()].spec().size;
+                Ok((w, h))
+            })?,
+        )?;
         lua.set_named_registry_value("dispatch", dispatch)?;
         lua.load(include_str!("world.lua"))
             .set_name("@world.lua")
             .call::<()>(maps)?;
+        lua.load(include_str!("inventory.lua"))
+            .set_name("@inventory.lua")
+            .call::<()>(lua.to_value(items)?)?;
+        lua.load(include_str!("menu.lua"))
+            .set_name("@menu.lua")
+            .exec()?;
         g.get::<Table>("C_Texture")?.set(
             "GetAtlasInfo",
             lua.create_function(|l, k: String| {
@@ -174,13 +199,80 @@ impl Simulator {
         }
         Ok(id)
     }
-    pub fn click(&self, x: f32, y: f32, button: &str) -> Result<()> {
-        if let Some(i) = self.pointer(x, y)? {
-            self.lua.app_data_mut::<Tree>().unwrap().world.hardware = true;
-            let result = self.dispatch("click", (i, button));
-            self.lua.app_data_mut::<Tree>().unwrap().world.hardware = false;
-            result?;
-        }
-        Ok(())
+
+    fn hardware(&self, name: &str, args: impl IntoLuaMulti) -> Result<()> {
+        self.lua.app_data_mut::<Tree>().unwrap().world.hardware = true;
+        let result = self.dispatch(name, args);
+        self.lua.app_data_mut::<Tree>().unwrap().world.hardware = false;
+        result
     }
+    pub fn mouse(&self, x: f32, y: f32, button: &str, action: &str, delta: i32) -> Result<()> {
+        let id = self.pointer(x, y)?;
+        self.hardware("mouse", (id, action, button, delta))
+    }
+    pub fn click(&self, x: f32, y: f32, button: &str) -> Result<()> {
+        self.mouse(x, y, button, "down", 0)?;
+        self.mouse(x, y, button, "up", 0)
+    }
+    pub fn key(&self, key: &str, text: &str) -> Result<()> {
+        self.hardware("keyboard", (key.to_uppercase(), text))
+    }
+    pub fn pad(&self, button: &str, down: bool) -> Result<()> {
+        let f = self.lua.globals().get::<NodeId>(button)?;
+        self.hardware("click", (f, "LeftButton", down))
+    }
+}
+
+fn install_encoding(l: &Lua) -> Result<()> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use flate2::{Compression, read::*};
+    use std::io::Read;
+    let api: Table = l
+        .load(concat!(
+            include_str!("cbor.lua"),
+            "\nreturn {SerializeCBOR=serialize,DeserializeCBOR=decode}"
+        ))
+        .set_name("@cbor.lua")
+        .eval()?;
+    api.set(
+        "EncodeBase64",
+        l.create_function(|_, v: mlua::String| Ok(STANDARD.encode(v.as_bytes())))?,
+    )?;
+    api.set(
+        "DecodeBase64",
+        l.create_function(|l, v: mlua::String| {
+            l.create_string(
+                STANDARD
+                    .decode(v.as_bytes())
+                    .map_err(mlua::Error::external)?,
+            )
+        })?,
+    )?;
+    for encode in [true, false] {
+        api.set(
+            if encode {
+                "CompressString"
+            } else {
+                "DecompressString"
+            },
+            l.create_function(move |l, (v, kind): (mlua::String, u8)| {
+                let input = v.as_bytes();
+                let bytes = &*input;
+                let c = Compression::fast();
+                let mut reader: Box<dyn Read> = match (encode, kind) {
+                    (true, 0) => Box::new(DeflateEncoder::new(bytes, c)),
+                    (true, 1) => Box::new(ZlibEncoder::new(bytes, c)),
+                    (true, 2) => Box::new(GzEncoder::new(bytes, c)),
+                    (false, 0) => Box::new(DeflateDecoder::new(bytes)),
+                    (false, 1) => Box::new(ZlibDecoder::new(bytes)),
+                    (false, 2) => Box::new(GzDecoder::new(bytes)),
+                    _ => return Err(mlua::Error::runtime("unknown compression")),
+                };
+                let mut out = vec![];
+                reader.read_to_end(&mut out)?;
+                l.create_string(out)
+            })?,
+        )?;
+    }
+    l.globals().set("C_EncodingUtil", api)
 }

@@ -65,7 +65,7 @@ def _finalize_scenario(
 def scenario_cold_warm_reload(screenshot: Optional[Path] = None) -> Dict[str, Any]:
     """Scenario 1: Cold boot -> populate Harvest + Errands + Panel -> sim.reload() -> warm verify."""
     t0 = time.perf_counter()
-    sim = WoWSim()
+    sim = WoWSim(enable_ui=screenshot is not None)
     cold = sim.boot()
 
     # Populate Harvest movement, Errands entry, Panel record, and a Companion setting
@@ -279,7 +279,7 @@ def scenario_compendium_interactive(screenshot: Optional[Path] = None) -> Dict[s
 def scenario_counter_async_ah_mail(screenshot: Optional[Path] = None) -> Dict[str, Any]:
     """Scenario 3: Uncached AH items -> loading state -> GET_ITEM_INFO_RECEIVED -> HW Post/Buy -> reload."""
     t0 = time.perf_counter()
-    sim = WoWSim()
+    sim = WoWSim(enable_ui=screenshot is not None)
     sim.boot()
 
     # Register an uncached item (GetItemInfo returns nil until GET_ITEM_INFO_RECEIVED arrives)
@@ -365,7 +365,7 @@ def scenario_counter_async_ah_mail(screenshot: Optional[Path] = None) -> Dict[st
 def scenario_errands_nav_combat(screenshot: Optional[Path] = None) -> Dict[str, Any]:
     """Scenario 4: Add errand -> aim nav arrow -> walk -> combat lockdown mid-UI -> recovery."""
     t0 = time.perf_counter()
-    sim = WoWSim()
+    sim = WoWSim(enable_ui=screenshot is not None)
     sim.boot()
 
     sim.move_to(1454, 0.45, 0.60, facing=0.0, zone="Orgrimmar", subzone="Valley of Strength")
@@ -436,7 +436,7 @@ def scenario_errands_nav_combat(screenshot: Optional[Path] = None) -> Dict[str, 
 def scenario_agent_chat_live_panels(screenshot: Optional[Path] = None) -> Dict[str, Any]:
     """Scenario 5: FSB2 kind=2 live panel on idle slot -> combat -> leave combat resync -> reload persist."""
     t0 = time.perf_counter()
-    sim = WoWSim()
+    sim = WoWSim(enable_ui=screenshot is not None)
     sim.link.connect(pump=False)  # Pre-seed Mail.lua & mailOwner before boot (like an active session)
     sim.boot()
     sim.link.connect(pump=True)   # Establish real pulse-a/b heartbeat -> COMPANION_HEARD(true)
@@ -624,7 +624,7 @@ def _verify_compendium_mid_read_dev_load() -> bool:
 def scenario_dev_load_hot_reload(screenshot: Optional[Path] = None) -> Dict[str, Any]:
     """Scenario 6: Deliver edited Lua file through real Link.lua dev_load + Strip decode + clean restore."""
     t0 = time.perf_counter()
-    sim = WoWSim()
+    sim = WoWSim(enable_ui=screenshot is not None)
     sim.link.connect(pump=False)
     sim.boot()
     sim.link.connect(pump=True)

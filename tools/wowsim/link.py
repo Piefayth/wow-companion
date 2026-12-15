@@ -319,7 +319,7 @@ end
 
 _LINK_STREAM_FONT_HOOKS_LUA = r"""
 local LINK_PY = ...
--- Wrap REGION_METHODS font-meter queries for WowCompanionStreamMeterFont (safe to re-apply after UIBridge)
+-- Wrap REGION_METHODS font-meter queries for WowCompanionStreamMeterFont
 do
 	local mt = getmetatable(UIParent)
 	local m = mt and mt.__index
@@ -409,7 +409,7 @@ class LinkBridge:
             self._seed_startup_mail()
 
     def install_stream_font_hooks(self) -> None:
-        """Install (or re-wrap after UIBridge attaches) FSB2 font-meter hooks on REGION_METHODS."""
+        """Install FSB2 font-meter hooks on REGION_METHODS."""
         if self.sim is None or self.sim.lua is None or getattr(self, "_cb_ref", None) is None:
             return
         self._cb_lua_tbl = self.sim.lua.table_from(self._cb_ref)
@@ -596,10 +596,10 @@ class LinkBridge:
         # Ensure Status.lua observes two distinct heartbeat bells ("a" then "b") so changedAt is set
         self.heartbeat_bell = "a"
         if pump:
-            self.sim.tick(0.25, frames=6, sync_layout=False)  # 1.5 s -> check(1)/check(2) see "a"
+            self.sim.tick(0.25, frames=6)  # 1.5 s -> check(1)/check(2) see "a"
             self.heartbeat_bell = "b"
-            self.sim.tick(0.25, frames=6, sync_layout=False)  # 1.5 s -> check(1)/check(2) see "b"
-            self.sim.tick(0.25, frames=5, sync_layout=False)  # decide() sees change -> COMPANION_HEARD(true)
+            self.sim.tick(0.25, frames=6)  # 1.5 s -> check(1)/check(2) see "b"
+            self.sim.tick(0.25, frames=5)  # decide() sees change -> COMPANION_HEARD(true)
 
     def disconnect(self) -> None:
         """Take the simulated PC companion offline (clears heartbeat bells)."""
@@ -626,7 +626,7 @@ class LinkBridge:
             # Ensure Strip hook is installed if Strip has been drawn or before dev_load draws it
             self._install_strip_capture_on_send()
             # Poll takes up to 0.5 s when unheard or 0.1 s when heard, plus 0.02 s ASK delay
-            self.sim.tick(0.05, frames=14, sync_layout=False)
+            self.sim.tick(0.05, frames=14)
             self._ensure_strip_hook()
         return self.bell
 
@@ -673,7 +673,7 @@ class LinkBridge:
             # Deliver a real Mail write whose inbox.stream advertises (next_slot, next_seq)
             self.send_mail([{"kind": "status", "settings": {"speech": "none"}}], pump=True)
         # Pump ticks so Cal.ttf calibration finishes (if not calibrated yet)
-        self.sim.tick(0.05, frames=6, sync_layout=False)
+        self.sim.tick(0.05, frames=6)
         return self.stream_state()
 
     def stream_state(self) -> Dict[str, Any]:
@@ -708,7 +708,7 @@ class LinkBridge:
         """Advance client time in realistic steps until Stream.lua finishes decoding staged batches."""
         self._install_strip_capture_on_send()
         for _ in range(max_steps):
-            self.sim.tick(step_dt, frames=1, sync_layout=False)
+            self.sim.tick(step_dt, frames=1)
             st = self.stream_state()
             if st.get("armed") and not st.get("decoding") and st.get("next_slot") == self.stream_next_slot:
                 break

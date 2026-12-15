@@ -3,7 +3,7 @@
 Boots all production addons in exact .toc topological order inside a real Lua 5.1 VM
 (tools/luagame.py), supports real SavedVariables serialization + full VM teardown
 sim.reload(), and integrates seamlessly with world state (M2), security/taint traps (M3),
-PC <-> Game Link/FSB2 wire bridge (M4), and lazy 1:1 UI rendering (tools/ui_render/).
+PC <-> Game Link/FSB2 wire bridge (M4), and native screenshot capture.
 """
 from __future__ import annotations
 
@@ -110,7 +110,6 @@ def load_addon_files(lua: Any, rel_paths: Sequence[str], addon_root: Path = DEFA
 
 
 # Baseline Blizzard global environment required by production addons on a real .toc boot.
-# Stateful world APIs (M2), security traps (M3), and UIBridge (lazy) layer cleanly on top.
 _SIM_BASE_LUA = r"""
 local SIM_PY = ...
 
@@ -636,8 +635,7 @@ C_GamePad = {
 }
 C_Texture = {
 	GetAtlasInfo = function(name)
-		if SIM_PY and SIM_PY.get_atlas_info then return SIM_PY.get_atlas_info(tostring(name)) end
-		return { width = 32, height = 32, file = 0, leftTexCoord = 0, rightTexCoord = 1, topTexCoord = 0, bottomTexCoord = 1 }
+		return SIM_PY.get_atlas_info(tostring(name))
 	end,
 	GetAtlasExists = function(name) return C_Texture.GetAtlasInfo(name) ~= nil end,
 	GetAtlasID = function() return 0 end,
@@ -2145,7 +2143,7 @@ end
 -- Forever 1.60.1 C++ engine bindings & system APIs
 CreateFontFamily = CreateFontFamily or function(name, members) return CreateFont(name) end
 GetBindingText = GetBindingText or function(key) return tostring(key or "") end
--- Headless mode has no glyph atlases. UIBridge supplies them when attached.
+-- Headless scenario widgets have no atlas resolver.
 InputIconTextureSetUtility = { GetNormalActiveInputIconButtonTexture = function() return nil end }
 SetPortraitTextureFromCreatureDisplayID = SetPortraitTextureFromCreatureDisplayID or function() end
 IsUsingGamepad = IsUsingGamepad or function() return SIM_MOUSE_MODE == false end
@@ -2678,15 +2676,13 @@ class WoWSim:
         self.last_boot: Optional[BootReport] = None
         self.reload_count: int = 0
 
-        # Authoritative game world, PC <-> Game link bridge, security sentinel & lazy UI renderer
+        # Authoritative game world, PC <-> Game link bridge, security sentinel & optional native renderer
         self.world: WorldState = world if world is not None else WorldState(player_name=character, realm=realm)
         self.link: LinkBridge = link if link is not None else LinkBridge()
         self.security: Optional[SecurityEnforcer] = (
             SecurityEnforcer(enforce_hardware_events=enforce_hardware_events) if enable_security else None
         )
-        self._bridge: Any = None
-        self._compositor: Any = None
-        self._input: Any = None
+        self._renderer = None
 
     # ---- Python callbacks exposed to Lua as SIM_PY ----
     def _py_api(self) -> Dict[str, Any]:
@@ -2740,21 +2736,9 @@ class WoWSim:
             return bool(spec and spec.load_on_demand)
 
         def get_atlas_info(name: str) -> Any:
-            if self._bridge is not None:
-                info = self._bridge.assets.get_atlas_info(name)
-                if info is not None:
-                    return self.lua.table_from({
-                        "width": info.override_width or info.width,
-                        "height": info.override_height or info.height,
-                        "rawSize": self.lua.table_from({"x": info.width, "y": info.height}),
-                        "file": info.file_id,
-                        "leftTexCoord": info.u0,
-                        "rightTexCoord": info.u1,
-                        "topTexCoord": info.v0,
-                        "bottomTexCoord": info.v1,
-                        "tilesHorizontally": bool(getattr(info, "tiles_horiz", False)),
-                        "tilesVertically": bool(getattr(info, "tiles_vert", False)),
-                    })
+            if self._renderer:
+                info = self._renderer.script("return C_Texture.GetAtlasInfo(...)", args=name)
+                return self.lua.table_from(info) if info else None
             return self.lua.table_from({
                 "width": 32, "height": 32, "file": 0,
                 "leftTexCoord": 0.0, "rightTexCoord": 1.0,
@@ -2852,11 +2836,14 @@ class WoWSim:
         if self.blizzard_ui:
             boot_blizzard_ui(self.lua)
 
-        # Install WorldState, LinkBridge & optional UIBridge BEFORE SecurityEnforcer's Blizzard-root snapshot
+        # Install the world and link before taking the security snapshot.
         if self.world is not None:
             self.world.bind(self)
         if self._ui_enabled:
-            self._attach_ui_bridge()
+            scale = self.ui_scale * (self.screen_h / 768 if self.hidpi else 1)
+            g.UIParent.SetSize(g.UIParent, self.screen_w / scale, self.screen_h / scale)
+            self._start_renderer()
+            g.UIParent.SetScale(g.UIParent, self.ui_scale)
         if self.link is not None:
             self.link.bind(self)
         if self.security is not None:
@@ -2979,7 +2966,6 @@ class WoWSim:
         frames: int = 1,
         shown_only: bool = True,
         steps: Optional[int] = None,
-        sync_layout: bool = True,
     ) -> None:
         """Advance client clock, OnUpdate scripts, and due C_Timers in deterministic steps."""
         n = steps if steps is not None else frames
@@ -2996,21 +2982,17 @@ class WoWSim:
                     end, eh)
                 end
             """, name="@sim_tick.lua")
-        for i in range(n):
-            if sync_layout and i == 1 and self._bridge is not None and g.UI_DIRTY:
-                self._bridge.ensure_layout()
+        for _ in range(n):
             g._SIM_TICK(dt, shown_only)
-        if sync_layout and self._bridge is not None and g.UI_DIRTY:
-            self._bridge.ensure_layout()
 
     def boot(self, is_reload: bool = False, initial_frames: int = 3) -> BootReport:
         """Boot all configured addons in exact .toc order and pump initial frames."""
         t0 = time.perf_counter()
         self.loaded_addons = []
         self._loaded_set = set()
-        self._bridge = None
-        self._compositor = None
-        self._input = None
+        if self._renderer is not None:
+            self._renderer.close()
+            self._renderer = None
 
         self._spawn_vm()
 
@@ -3306,8 +3288,6 @@ class WoWSim:
         m = mode.strip().lower()
         self.mouse_mode = (m == "mouse")
         self.lua.globals().SIM_MOUSE_MODE = self.mouse_mode
-        if self._input is not None:
-            self.lua.globals()._UI_MOUSE = self.mouse_mode
         self.fire_event("INPUT_INTERFACE_STYLE_CHANGED")
         self.fire_event("INPUT_METHOD_CHANGED")
         self.lua.execute(r"""
@@ -3323,17 +3303,6 @@ class WoWSim:
             end
         """, name="@sim_input_mode.lua")
         self.tick(0.05, frames=6)
-
-    # ---- Lazy 1:1 UI Bridge, Compositor & Hardware-Event Input Integration ----
-    @property
-    def mode(self) -> str:
-        return "mouse" if self.mouse_mode else "controller"
-
-    @property
-    def bridge(self) -> Any:
-        if self._bridge is None:
-            self.enable_ui()
-        return self._bridge
 
     def window_frame(self) -> Any:
         g = self.lua.globals()
@@ -3357,64 +3326,34 @@ class WoWSim:
         if tab:
             self.lua.eval("function(t) if WC and WC.Pages and WC.Pages.ShowTab then WC.Pages.ShowTab(t) elseif WC and WC.Companion and WC.Companion.ShowTab then WC.Companion.ShowTab(t) end end")(tab)
         self.tick(1.0 / 60.0, frames=4)
-        if self._bridge is not None:
-            self._bridge.ensure_layout()
-            self.lua.execute(r"""
-                local w = (WC and WC.Window and WC.Window.Get and WC.Window.Get()) or (WC and WC.Companion and WC.Companion.window and WC.Companion.window())
-                if w and w:IsShown() then TRIGGER(w, "OnSizeChanged", w:GetWidth(), w:GetHeight()) end
-            """, name="@sim_open_resize.lua")
-            self.tick(1.0 / 60.0, frames=2)
         return self.window_frame()
 
-    def _attach_ui_bridge(self) -> None:
-        from ui_render.bridge import UIBridge
-        from ui_render.compositor import Compositor
-        from ui_render.input import InputController
+    def _start_renderer(self):
+        from wowsim.native import CRATE, Session
 
-        pr = (self.screen_h / 768.0) if self.hidpi else 1.0
-        self._bridge = UIBridge(
-            self.lua,
-            screen_w=self.screen_w,
-            screen_h=self.screen_h,
-            ui_scale=self.ui_scale,
-            pixel_ratio=pr,
-        )
-        if self.addon_root is not None:
-            self._bridge.assets.add_addon_root(str(self.addon_root))
-        self._bridge.install_wow_asset_apis()
-        self._bridge.bind_real_map_art()
-        # Re-wrap LinkBridge's FSB2 stream font-meter hook on top of UIBridge's REGION_METHODS
-        if self.link is not None:
-            self.link.install_stream_font_hooks()
-        self._compositor = Compositor(self._bridge)
-        self._input = InputController(self)
+        renderer = self._renderer = Session(self.addon_root)
+        renderer.call("display", width=self.screen_w, height=self.screen_h,
+                      scale=self.ui_scale, hidpi=self.hidpi)
 
-    def enable_ui(self) -> Any:
-        """Lazily attach tools/ui_render/ (UIBridge, Compositor, InputController) onto this VM."""
-        self._ui_enabled = True
-        if self.lua is not None and self._bridge is None:
-            self._attach_ui_bridge()
-        return self._bridge
+        def query(code):
+            return tuple(renderer.script(code, name="@scenario.lua"))
 
-    def screenshot(self, path: Optional[Path | str] = None, crop_window: bool = False, pad: int = 16) -> Any:
-        """Render a crisp 1:1 PNG via tools/ui_render/ Compositor (lazily initializes UIBridge)."""
-        self.enable_ui()
-        self._bridge.ensure_layout()
-        win = self.window_frame() if crop_window else None
-        img = self._compositor.render(crop_to_frame=win, crop_pad=pad)
-        if path is not None:
-            p = Path(path)
-            p.parent.mkdir(parents=True, exist_ok=True)
-            img.save(p)
-        return img
+        art = (CRATE / "src/art.lua").read_text(encoding="utf8")
+        self.lua.execute(art, self.lua.table_from(renderer.map_art(), recursive=True))
+        snapshot = Path(__file__).with_name("snapshot.lua").read_text(encoding="utf8")
+        self._snapshot = self.lua.execute(snapshot, query)
 
-    def render_ui(self, path: Optional[Path | str] = None, crop_window: bool = True, pad: int = 16) -> Any:
-        """Render the live WoWSim UI window (cropped to WowCompanionLog by default) to a PIL Image/PNG."""
-        return self.screenshot(path=path, crop_window=crop_window, pad=pad)
+    def _scene(self):
+        if self._renderer is None:
+            raise RuntimeError("Rendering requires WoWSim(enable_ui=True)")
+        self._renderer.script(self._snapshot(), name="@scenario.lua")
+        return self._renderer
 
-    def audit_layout(self) -> Dict[str, Any]:
-        self.enable_ui()
-        return self._bridge.audit()
+    def screenshot(self, path=None, crop_window=False, pad=40):
+        return self._scene().screenshot(path, crop_window, pad)
+
+    def audit_layout(self):
+        return self._scene().audit_layout()
 
     def hardware_event(self, fn: Any, *args: Any, **kw: Any) -> Any:
         """Run a callable inside a simulated WoW hardware event (click/key/pad)."""
@@ -3428,15 +3367,3 @@ class WoWSim:
             self.in_hardware_event = prev
             if self.lua is not None:
                 self.lua.globals().SIM_IN_HARDWARE_EVENT = prev
-
-    def click(self, x: float, y: float, button: str = "LeftButton") -> Any:
-        self.enable_ui()
-        return self.hardware_event(self._input.click, x, y, button=button)
-
-    def press_pad(self, button: str) -> Any:
-        self.enable_ui()
-        return self.hardware_event(self._input.pad_press, button)
-
-    def press_key(self, key: str) -> Any:
-        self.enable_ui()
-        return self.hardware_event(self._input.key_press, key)

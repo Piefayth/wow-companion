@@ -71,7 +71,7 @@ impl Tree {
             return Solved {
                 rect,
                 clip: rect,
-                scale: local,
+                scale: local * self.pixel_ratio,
                 visible: true,
                 ..w.solved
             };
@@ -85,7 +85,7 @@ impl Tree {
         let scale = if w.parent.is_some() {
             local * p.scale
         } else {
-            local
+            local * self.pixel_ratio
         };
         let mut s = Solved {
             scale,

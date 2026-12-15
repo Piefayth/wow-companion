@@ -11,10 +11,10 @@ use wowsim_core::{
 };
 
 fn fonts() -> Fonts {
-    static FONT: std::sync::OnceLock<fontdue::Font> = std::sync::OnceLock::new();
+    static FONT: std::sync::OnceLock<ab_glyph::FontArc> = std::sync::OnceLock::new();
     let bytes = include_bytes!("../../../addon/WowCompanion_Fonts/Fonts/BarlowSemiCondensed.ttf");
     Fonts::new(
-        FONT.get_or_init(|| fontdue::Font::from_bytes(&bytes[..], Default::default()).unwrap())
+        FONT.get_or_init(|| ab_glyph::FontArc::try_from_slice(bytes).unwrap())
             .clone(),
     )
 }
@@ -224,6 +224,7 @@ fn markup_preserves_colors_icons_links_and_hard_breaks() {
     assert_eq!(p[0].width, 40.);
     assert!(matches!(&p[1].ink,Ink::Image(k,_,_) if k=="atlas"));
     assert_eq!(p.len(), 3);
+    assert_eq!(p[2].link.as_deref(), Some("item:1"));
     t.value = "abcdefghij".into();
     t.split = true;
     assert!(f.shape(&t, 1., 18.).rows.len() > 1);
@@ -258,7 +259,7 @@ fn compositing_is_clipped_sorted_and_repaints_pixels() {
     t.paint(f).highlight = true;
     assert_eq!(&renderer.render(&t)[80000..80004], &[0, 255, 0, 255]);
     let mut png = vec![];
-    renderer.png(&mut png).unwrap();
+    renderer.png(&mut png, None).unwrap();
     let mut copy = Assets::default();
     copy.decode("image", &png).unwrap();
     assert_eq!(copy.get("IMAGE").unwrap().data(), renderer.rgba());

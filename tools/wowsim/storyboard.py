@@ -1,6 +1,6 @@
 """All-Screens x All-States Visual Storyboard, Visual Diffing, and Async State Filmstrip.
 
-Built directly on real production addons booted inside `WoWSim(enable_ui=True)` + `tools/ui_render/`:
+Built directly on real production addons booted inside `WoWSim(enable_ui=True)` + `wowsim-core`:
 - `generate_storyboard(out_dir, ...)` renders real addon UI across Compendium, Counter,
   Mailbox, Errands, and Agent screens in both cold/empty/loading and populated/active/live states,
   runs `audit_layout()` on every capture, and emits individual PNGs + `storyboard.png` contact
@@ -813,7 +813,7 @@ local recs = {
 	{ kind = "interaction", t = 19, what = "inn", src = "npc", id = 6929, map = 1454, x = 540, y = 680 },
 	{ kind = "unit", t = 20, via = "target", npc = 3365, level = 55, reaction = 5, map = 1454, x = 620, y = 450, ctype = 7 },
 	{ kind = "trainer", t = 20, npc = 3365, map = 1454, x = 620, y = 450, filtered = false, hid = 0, reaction = 5, type = "TRADESKILL",
-		rows = { { spell = 10662, cost = 5000, level = 40, state = "available", item = 8345 } } },
+		rows = { { spell = 10621, cost = 5000, level = 40, state = "available", item = 8345 } } },
 	{ kind = "unit", t = 22, via = "target", npc = 3342, level = 50, reaction = 5, map = 1454, x = 480, y = 530, ctype = 7 },
 	{ kind = "vendor", t = 22, npc = 3342, map = 1454, x = 480, y = 530, hid = 0, reaction = 5, repair = false,
 		rows = { { item = 13468, price = 2500, stack = 1, stock = -1, usable = true } } },
@@ -826,7 +826,7 @@ local recs = {
 	{ kind = "offer", t = 45, src = "npc", id = 3313, window = "quest", hid = 0,
 		rows = { { quest = 8318, state = "available" } } },
 	{ kind = "recipes", t = 50, line = 165, rank = 300, filtered = false,
-		rows = { { spell = 10662, ready = 1 } } },
+		rows = { { spell = 10621, ready = 1 } } },
 }
 local stepT = 60
 for gx = 460, 600, 35 do
@@ -920,24 +920,6 @@ def _configure_window(sim: WoWSim, window_size: str = "medium") -> None:
     sim.tick(0.05, frames=4)
 
 
-def _pick_real_recipe_id(sim: WoWSim) -> int:
-    """Return a real recipe spell ID present in `HarvestChecklist.Recipes`."""
-    rid = sim.lua.eval(
-        r"""(function()
-            local R = HarvestChecklist and HarvestChecklist.Recipes
-            if type(R) ~= "table" then return nil end
-            if R[10662] then return 10662 end
-            if R[2152] then return 2152 end
-            local best = nil
-            for id in pairs(R) do
-                if type(id) == "number" and (not best or id < best) then best = id end
-            end
-            return best
-        end)()"""
-    )
-    return int(rid) if rid is not None else 10662
-
-
 def _pump_harvest_read(sim: WoWSim, max_frames: int = 120) -> None:
     """Pump HarvestChecklist.Read() inside Lua (zero redundant full-tree Python layout solves)."""
     sim.lua.execute(
@@ -955,7 +937,7 @@ def _pump_harvest_read(sim: WoWSim, max_frames: int = 120) -> None:
     )
 
 
-def _open_screen(sim: WoWSim, screen: str, recipe_id: int = 10662) -> None:
+def _open_screen(sim: WoWSim, screen: str) -> None:
     """Navigate the live WoWSim companion window to a real production addon screen."""
     sim.lua.execute("if GameTooltip then GameTooltip:Hide() end", name="@sb_clear_tip.lua")
 
@@ -987,9 +969,9 @@ def _open_screen(sim: WoWSim, screen: str, recipe_id: int = 10662) -> None:
         )
     elif screen == "compendium:recipe":
         sim.lua.execute(
-            f"""
+            """
             WC.Companion.ShowTab("Compendium")
-            WC.Companion.Open("thing", "recipe:{int(recipe_id)}")
+            WC.Companion.Open("thing", "recipe:10621")
             """,
             name="@sb_comp_recipe.lua",
         )
@@ -1082,7 +1064,7 @@ def _open_screen(sim: WoWSim, screen: str, recipe_id: int = 10662) -> None:
             """,
             name="@sb_focus_lit.lua",
         )
-    sim.tick(0.05, frames=14, sync_layout=False)
+    sim.tick(0.05, frames=14)
 
 
 def _panel_v2_spec() -> Dict[str, Any]:
@@ -1142,7 +1124,7 @@ def _capture_one(
     state: str,
     frames_dir: Path,
     crop_window: bool = True,
-    pad: int = 16,
+    pad: int = 40,
     notes: str = "",
 ) -> Tuple[CaptureEntry, Image.Image]:
     t0 = time.perf_counter()
@@ -1151,7 +1133,7 @@ def _capture_one(
 
     slug = capture_slug(screen, state)
     png_file = frames_dir / f"{slug}.png"
-    img = sim.render_ui(png_file, crop_window=crop_window, pad=pad)
+    img = sim.screenshot(png_file, crop_window=crop_window, pad=pad)
     audit = sim.audit_layout()
 
     wall_ms = round((time.perf_counter() - t0) * 1000.0, 1)
@@ -1263,10 +1245,10 @@ def generate_storyboard(
     def want(sc: str, st: str) -> bool:
         return (sc, st) in wanted
 
-    def take(sc: str, st: str, notes: str = "", recipe_id: int = 10662) -> None:
+    def take(sc: str, st: str, notes: str = "") -> None:
         if not want(sc, st):
             return
-        _open_screen(sim, sc, recipe_id=recipe_id)
+        _open_screen(sim, sc)
         captured[(sc, st)] = _capture_one(sim, sc, st, frames_dir, crop_window=crop_window, notes=notes)
 
     # ---- Phase 1: Genuine Empty / Cold / Loading states before world population ----
@@ -1358,7 +1340,7 @@ def generate_storyboard(
         ])
         sim.deliver_ah_searches()
         sim.fire_event("OWNED_AUCTIONS_UPDATED")
-        sim.tick(0.05, frames=6, sync_layout=False)
+        sim.tick(0.05, frames=6)
 
         # Real Mailbox letters
         sim.open_mailbox()
@@ -1400,13 +1382,11 @@ def generate_storyboard(
         if mutate_hook is not None:
             mutate_hook(sim, "phase2_populated")
 
-        recipe_id = _pick_real_recipe_id(sim)
-
         # Compendium populated captures
         take("compendium:home", "populated", notes="Orgrimmar home + walked grid + nearby services")
         take("compendium:item", "populated", notes="Cached Black Lotus + market history + Harvest sources")
         take("compendium:npc", "populated", notes="Stonelash Flayer (Silithus) drops & kills")
-        take("compendium:recipe", "populated", notes=f"Recipe spell:{recipe_id}", recipe_id=recipe_id)
+        take("compendium:recipe", "populated", notes="Wolfshead Helm")
         take("compendium:zone", "populated", notes="Orgrimmar zone directory")
         take("compendium:quest", "populated", notes="Active quest 8318 (6/10 objectives)")
 
@@ -1427,7 +1407,7 @@ def generate_storyboard(
             _open_screen(sim, "agent:chat")
             sim.link.connect(pump=True)
             sim.link.stream_panel(slot="", spec=_panel_v2_spec(), lead=0, attempt=0)
-            sim.tick(0.05, frames=12, sync_layout=False)
+            sim.tick(0.05, frames=12)
             take("agent:panel", "live_v2", notes="FSB2 kind=2 live Panel v2 (summary/facts/plan/table)")
 
     # Assemble entries in canonical logical order
@@ -1674,7 +1654,7 @@ def record_filmstrip(
     out_dir: Union[str, Path],
     name: str = "filmstrip",
     crop_window: bool = True,
-    pad: int = 16,
+    pad: int = 40,
     cols: Optional[int] = None,
 ) -> FilmstripReport:
     """Record a frame-by-frame PNG filmstrip and state trace JSON as async events fire on `sim`."""
@@ -1704,7 +1684,7 @@ def record_filmstrip(
 
         slug = f"{idx:02d}_{_slugify(step.label)}"
         png_file = frames_dir / f"{slug}.png"
-        img = sim.render_ui(png_file, crop_window=crop_window, pad=pad)
+        img = sim.screenshot(png_file, crop_window=crop_window, pad=pad)
         audit = sim.audit_layout()
 
         wall_ms = round((time.perf_counter() - t0) * 1000.0, 1)

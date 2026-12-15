@@ -1,4 +1,4 @@
-"""Unit and integration tests for the self-improving WoWSim UI design harness."""
+"""Exercise the native UI design sessions, captures and invariant checks."""
 from __future__ import annotations
 
 import ast
@@ -24,8 +24,7 @@ from ui_design.invariants import (  # noqa: E402
 )
 from ui_design.packet import build_design_packet, build_review_pack  # noqa: E402
 from ui_design.taste import DEFAULT_LEDGER_PATH, load_taste_ledger, record_verdict  # noqa: E402
-from wowsim.client import WoWSim  # noqa: E402
-from wowsim.storyboard import _configure_window, _open_screen, _pump_harvest_read  # noqa: E402
+from wowsim.native import design_session  # noqa: E402
 
 
 class UIDesignHarnessTests(unittest.TestCase):
@@ -84,16 +83,13 @@ class UIDesignHarnessTests(unittest.TestCase):
             self.assertEqual(len(updated.data["critic_misses"]), 2)
 
     def test_live_invariants_crawl_and_dual_press_hold_detection(self) -> None:
-        sim = WoWSim(enable_ui=True, enforce_hardware_events=False)
-        sim.boot()
-        _configure_window(sim, window_size="medium")
-        _pump_harvest_read(sim)
-        sim.open_ah()
-        sim.add_bag_item(2318, count=10)
-        sim.tick(0.05, frames=4, sync_layout=True)
+        sim = design_session("medium")
+        sim.settle()
+        sim.script('FIRE("AUCTION_HOUSE_SHOW"); AddBagItem(2318,10)')
+        sim.tick(0.05, frames=4)
 
-        _open_screen(sim, "counter:front")
-        sim.tick(0.05, frames=4, sync_layout=True)
+        sim.goto("counter:front")
+        sim.tick(0.05, frames=4)
         viols, mets = check_screen_invariants(sim, "counter:front", "populated")
         errors = [v for v in viols if v.severity == "error"]
         self.assertEqual(errors, [], f"Unexpected errors on counter:front: {errors}")
@@ -105,8 +101,8 @@ class UIDesignHarnessTests(unittest.TestCase):
         self.assertTrue(crawl.mouse_legend_hidden)
 
         # Inject a forbidden dual press+hold row into active ToolPage items to prove detection
-        sim.lua.execute(r"""
-            local _, tools = debug.getupvalue(WC.RowOwner, 1)
+        sim.script(r"""
+            local tools = WC.Kept("RowOwners")
             for name, owner in pairs(tools or {}) do
                 if name == "Counter" and owner and owner.items then
                     owner.items[#owner.items + 1] = {
@@ -172,6 +168,9 @@ class UIDesignHarnessTests(unittest.TestCase):
             },
         ]
         self.assertEqual(check_filmstrip_telemetry("synthetic_clean", clean_frames, is_home=False), [])
+
+        complete = [{"bar_shown": True, "bar_text": "100%", "ui_waiting": False}]
+        self.assertEqual(check_filmstrip_telemetry("complete", complete, is_home=True), [])
 
         bare_ellipsis_frames = [
             {"bar_shown": False, "bar_text": "", "ui_waiting": False, "placeholder_texts": [], "row_ys": [], "visible_texts": ["Home", "Things", "…"]},
