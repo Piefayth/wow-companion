@@ -234,8 +234,8 @@ function Cl.BaselineQuest(id)
 	end, baseline, "refQuest")
 end
 
--- The zone index reads every creature's maps. Expand its loot once, when
--- requested directly by Drops or through the creature's nested record.
+-- The zone index reads every creature's maps. Expand its loot and heat cells
+-- once, when requested directly by Drops or through the creature's nested record.
 local function dropItems(field)
 	local out = {}
 	for id, n, qty in (field or ""):gmatch("(%d+),(%d+),(%d+)") do
@@ -244,31 +244,43 @@ local function dropItems(field)
 	return out
 end
 local GRID = 50 -- Drop Tables' cells a side of the map: cell c is column floor(c / 50), row c % 50
+local function finishMob(row)
+	if not row.loot and not row.rawCells then setmetatable(row, nil) end
+	return row
+end
 local function expandLoot(row)
 	local f = row.loot
 	if f then
 		row.items, row.skins, row.solo = dropItems(f.items), dropItems(f.skins), f.solo
 		row.solo.items = dropItems(row.solo.items)
 		row.loot = nil
-		setmetatable(row, nil)
 	end
-	return row
+	return finishMob(row)
+end
+local function expandCells(row)
+	local raw = row.rawCells
+	if raw ~= nil then
+		local cells = {}
+		for map, idx, kills in raw:gmatch("(%d+),(%d+),(%d+)") do
+			map, idx = tonumber(map), tonumber(idx)
+			local l = cells[map] or {}
+			cells[map] = l
+			local col, r = math.floor(idx / GRID), idx % GRID
+			l[#l + 1] = { x0 = col * 1000 / GRID, y0 = r * 1000 / GRID, x1 = (col + 1) * 1000 / GRID, y1 = (r + 1) * 1000 / GRID, kills = tonumber(kills) }
+		end
+		row.cells, row.rawCells = cells, nil
+	end
+	return finishMob(row).cells
 end
 local mobMeta = { __index = function(row, key)
+	if key == "cells" then return expandCells(row) end
 	if key == "items" or key == "skins" or key == "solo" then return expandLoot(row)[key] end
 end }
 local function mob(id)
 	return cached("mob", id, function(f)
 		local n = {}
 		for v in f[3]:gmatch("%d+") do n[#n + 1] = tonumber(v) end
-		local cells, maps = {}, {}
-		for map, idx, kills in (f[7] or ""):gmatch("(%d+),(%d+),(%d+)") do
-			map, idx = tonumber(map), tonumber(idx)
-			local l = cells[map] or {}
-			cells[map] = l
-			local col, row = math.floor(idx / GRID), idx % GRID
-			l[#l + 1] = { x0 = col * 1000 / GRID, y0 = row * 1000 / GRID, x1 = (col + 1) * 1000 / GRID, y1 = (row + 1) * 1000 / GRID, kills = tonumber(kills) }
-		end
+		local maps = {}
 		for map, count in (f[8] or ""):gmatch("(%d+),(%d+)") do maps[tonumber(map)] = tonumber(count) end
 		local reports
 		if f[11] then
@@ -277,7 +289,7 @@ local function mob(id)
 		end
 		local beta, corpses = (f[9] or ""):match("^(%d+),(%d+)$")
 		return setmetatable({ lo = num(f[1]), hi = num(f[2]), kills = n[1] or 0, lootable = n[2] or 0, opened = n[3] or 0, copper = n[4] or 0,
-			coin = n[5] or 0, skinned = num(f[5]), cells = cells, maps = maps,
+			coin = n[5] or 0, skinned = num(f[5]), rawCells = f[7] or "", maps = maps,
 			loot = { items = f[4], skins = f[6], solo = { items = f[10], kills = n[6] or 0, lootable = n[7] or 0,
 				opened = n[8] or 0, copper = n[9] or 0, coin = n[10] or 0 } },
 			betaReports = reports, beta = tonumber(beta) or 0, corpses = tonumber(corpses) or 0 }, mobMeta)
@@ -286,7 +298,9 @@ end
 
 function Cl.Drops(id)
 	local row = mob(id)
-	return row and expandLoot(row)
+	if not row then return end
+	expandCells(row)
+	return expandLoot(row)
 end
 
 function Cl.Npc(id)

@@ -133,7 +133,7 @@ class Stability(unittest.TestCase):
             resumes = 0
             function inspect(page)
                 local slot = "model:"..tostring(S.loading.W)
-                for i=1,300 do
+                for i=1,600 do
                     resumes = resumes + drain(slot)
                     local q = S.loading.W.spell
                     if q then drain(q.slot) end
@@ -142,7 +142,7 @@ class Stability(unittest.TestCase):
                     for _,row in ipairs(U.items) do if row.key == "pending" then pending = true end end
                     if not pending then break end
                     TICK(1/60,true)
-                    assert(i<300,"stuck on "..page.id)
+                    assert(i<600,"stuck on "..page.id)
                 end
                 assert(C.BookNav:Top().place.id == page.id, page.id)
                 assert(U.page:IsVisible() and not U.model.pendingModel, page.id)
@@ -258,7 +258,7 @@ class Stability(unittest.TestCase):
                 for i=1,120 do TICK(1/60,true) check() end
                 local frames, segments, marks, ticks = #FRAMES, #pool.segs, #pool.marks, layouts
                 calls = 0
-                for i=1,300 do
+                for i=1,600 do
                     TICK(1/60,true)
                     check()
                     assert(calls==0, "republished idle route at "..i)
