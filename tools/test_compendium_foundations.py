@@ -115,7 +115,8 @@ def main():
         WC.Aim.Set = function(_,_,pins) pin=pins[1] end
         WC.Aim.Arrived = function() return arrived end
         for i=1,100 do
-            if S.placeOf(e,MAP) then break end
+            local p, pending = S.placeOf(e,MAP)
+            if p and not pending then break end
             TICK(.05,true)
         end
         local sub = {e=e,name="Vendor",map=MAP,service="repair",placed=assert(S.placeOf(e,MAP))}

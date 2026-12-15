@@ -452,8 +452,8 @@ function List.nearestAll(entries)
 				end
 				local available = Store.forService(e,pmap,placed,key)
 				local d = anchorDist(available, e, key, false)
-				-- an answer here whose place is still being found: the nearest not known yet
-				if finding then r.finding = true end
+				-- Only truly unsolved places count as finding; stale refreshes keep their solved distance.
+				if finding and not placed then r.finding = true end
 				note(r, a == "yes" and "best" or "near", e, d, available)
 			end
 		end
@@ -660,7 +660,7 @@ function List.homeItems(ent, loading, prevItems)
 			if e.maps[pmap] and B.Holds(e, "all") then
 				nHere = nHere + 1
 				local row = Store.localRow(e,pmap,px,py)
-				finding = finding or row.pending or false
+				finding = finding or (row.pending and not row.placed) or false
 				local d = row.dist
 				if d and (not nd or d < nd) then nearest, nd = e, d end
 				if B.QuestsAt(e) then todo = todo + #todosOf(e,row.placed) end
@@ -705,17 +705,14 @@ function List.homeItems(ent, loading, prevItems)
 	for slotIdx, p in ipairs(FX.HomePicks()) do
 		local best, _, _, near, _, pfinding = List.nearest(p, by)
 		if pfinding then tileFinding = true end
-		-- its nearest known once the book is and its answers' places here are found
+		-- Keep any already-solved nearest answer visible while new candidates settle.
 		local settled = known and px and not pfinding
-		local sub = settled and (best or near) or nil
+		local sub = (known and px and best) or (settled and near) or nil
 		local tile = { key = "pick:" .. p.key, tile = true, slot = slotIdx, service = p.key, pick = p, name = p.short or p.name, icon = p.icon, dest = WC.Row.Place(P.list("pick", p.key, p.name)),
 			e = sub and sub.e, map = sub and sub.map, placed = sub and sub.placed,
-			-- dim once known with no answer on this map (elsewhere, unchecked, none: the mock's): until
-			-- then a tile is "not known yet", never "none" (visual critique r3)
 			quiet = settled and not sub }
 		if sub and not best then tile.unchecked, tile.lead = true, "?" end
-		tile.right = (not settled and Fmt.PENDING) or (sub and List.led(tile, yards(sub.dist)))
-			or "--"
+		tile.right = (sub and List.led(tile, yards(sub.dist))) or (not settled and Fmt.PENDING) or "--"
 		if sub then here = here + 1 end
 		out[#out + 1] = tile
 	end
@@ -899,12 +896,11 @@ local function model(ent)
 			local best, _, _, near, _, pfinding = List.nearest(p, by)
 			if pfinding then anyFinding = true end
 			local settled = known and not pfinding
-			local sub = settled and (best or near) or nil
+			local sub = (known and best) or (settled and near) or nil
 			local row = { key = "pick:" .. p.key, service = p.key, pick = p, name = p.name, icon = p.icon,
 				dest = WC.Row.Place(P.list("pick", p.key, p.name)), e = sub and sub.e, map = sub and sub.map, placed = sub and sub.placed }
 			if sub and not best then row.unchecked, row.lead = true, "?" end
-			row.right = (not settled and Fmt.PENDING) or (sub and List.led(row, yards(sub.dist)))
-				or "--"
+			row.right = (sub and List.led(row, yards(sub.dist))) or (not settled and Fmt.PENDING) or "--"
 			items[#items + 1] = row
 		end
 		return { items = items, waiting = (not known or anyFinding) or nil }

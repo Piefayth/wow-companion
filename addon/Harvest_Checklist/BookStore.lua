@@ -222,6 +222,7 @@ local function store(q, p)
 	if #p.spots == 0 and #p.areas == 0 and not p.moved and not p.measured_motion then p = false end
 	Store.solves = Store.solves + 1
 	places[q.key] = p
+	if q.map and q.map == Store.warmedMap and p then Store.retainProduct("zone", q.key, p) end
 	Store.keep(q.key,"base")
 	Store.dirty("place", keyOf(q.e))
 end
@@ -489,7 +490,7 @@ local function enqueue(e,map,key,asker,kind)
 		prepare(p,pace)
 		return function()
 			stale[key] = rev ~= T.EvidenceRev(facts,e.npc,map) or nil
-			store({key=key,e=e},p)
+			store({key=key,e=e,map=map},p)
 		end
 	end,e,facts,function() return facts == C.Facts() and not (C.journal and C.journal.tx and C.journal.tx.rejected) end)
 	j.place,j.entry = true,e
@@ -791,7 +792,9 @@ atOnce = {
 	packed = {
 		have = function(e,map)
 			local a = e.ground and e.ground[map]
-			if a and a.facts == C.Facts() and a.pack == C.Fused.Lookup(e.npc,map) and a.rev == T.EvidenceRev(C.Facts(),e.npc,map) then return a.place end
+			if not a then return nil end
+			local fresh = a.facts == C.Facts() and a.pack == C.Fused.Lookup(e.npc,map) and a.rev == T.EvidenceRev(C.Facts(),e.npc,map)
+			return a.place, not fresh
 		end,
 		make = function(e,map,m,paced)
 			local pack = C.Fused.Lookup(e.npc,map)
@@ -806,13 +809,15 @@ atOnce = {
 	claim = {
 		have = function(e, map)
 			local kept = e.located and e.located[map]
-			if kept and kept.rev == e.positionRev and e.claims==kept.claim then return kept.place end
+			if kept then
+				return kept.place, kept.rev ~= e.positionRev or e.claims ~= kept.claim
+			end
 			local c = e.claims or {}
 			local pts = e.points and e.points[map] or c.points and c.points[map]
 			if pts and #pts==1 and not (e.approached and e.approached[map] or c.near and c.near[map]
 				or c.died and c.died[map] or c.drops and c.drops.cells[map]) then
 				makeClaimPlace(e,map,C.Map(map))()
-				return e.located[map].place
+				return e.located[map].place, false
 			end
 		end,
 		make = makeClaimPlace,
@@ -825,8 +830,11 @@ local function request(e,map,key,asker,kind)
 end
 local function made(kind, e, map, asker)
 	local key = kind .. ":" .. keyOf(e) .. ":" .. map
-	local got = atOnce[kind].have(e, map)
-	if got ~= nil then return got or nil end
+	local got, isStale = atOnce[kind].have(e, map)
+	if got ~= nil then
+		if isStale then request(e,map,key,asker,kind) end
+		return got or nil, nil, isStale or nil
+	end
 	request(e,map,key,asker,kind)
 	return nil, true
 end
@@ -845,8 +853,8 @@ function Store.reference(map, pts)
 	return {spots=spots, areas={}, rank=5, source="baseline_unverified", reference=true}
 end
 
--- Resolve only after the personal solve has published. Packed headers can
--- contribute stations or estimates without inflating a single heat grid.
+-- Resolve only after the personal solve has published; keep prior solved places
+-- visible while a stale background refresh runs (stale-while-revalidate).
 local function resolvePlace(e,map,asker)
 	local m = map and C.Map(map)
 	if not m then
@@ -858,16 +866,18 @@ local function resolvePlace(e,map,asker)
 		end
 		return
 	end
-	local live
+	local live, staleResult
 	Store.retainProduct(asker,e,e)
 	if e.npc and T.EvidenceRev(C.Facts(),e.npc,map) > 0 then
 		local key = e.npc .. ":" .. map
 		live = places[key]
 		Store.retainProduct(asker,key,live)
-		if live == nil or stale[key] then
+		if map == Store.warmedMap and live then Store.retainProduct("zone",key,live) end
+		if live == nil then
 			request(e,map,key,asker)
 			return nil,true
 		end
+		if stale[key] then request(e,map,key,asker); staleResult = true end
 	end
 	local header = e.npc and C.Fused.Header(e.npc,map)
 	local movement = header and header.meta.motion
@@ -887,29 +897,31 @@ local function resolvePlace(e,map,asker)
 	if first and first.direct and not motion then
 		local windows = {}
 		for _,p in ipairs(live.spots) do if p.direct then windows[#windows+1] = p end end
-		return pins(windows,1,"direct_window")
+		return pins(windows,1,"direct_window"), staleResult
 	end
 	local still = header and header.stationary and header.pins[1] and not motion
-	if still and header.meta.origin == "station" then return packed(1) end
-	local claim, pending
+	if still and header.meta.origin == "station" then return packed(1), staleResult end
+	local claim, pending, cStale
 	local c = e.claims or {}
 	if e.points and e.points[map] or e.approached and e.approached[map] or c.near and c.near[map] or c.points and c.points[map] or c.died and c.died[map] or c.drops and c.drops.cells[map] then
-		claim,pending = made("claim",e,map,asker)
+		claim,pending,cStale = made("claim",e,map,asker)
 		if pending then return nil,true end
+		if cStale then staleResult = true end
 		if claim and claim.rank <= 2 then
-			if not motion then return claim end
+			if not motion then return claim, staleResult end
 			claim = claim.habitat
 		end
 	end
-	if first and not motion then return pins(live.spots,3,"range") end
-	if still and not (live and live.measured_motion) then return packed(3) end
+	if first and not motion then return pins(live.spots,3,"range"), staleResult end
+	if still and not (live and live.measured_motion) then return packed(3), staleResult end
 	if live and live.moved and first then
 		live.rank, live.source = first.direct and 1 or 3, first.source
-		return live
+		return live, staleResult
 	end
 	if header then
-		local ground, waiting = made("packed",e,map,asker)
+		local ground, waiting, pStale = made("packed",e,map,asker)
 		if waiting then return nil,true end
+		if pStale then staleResult = true end
 		if ground then
 			ground.measured_motion = motion or movement=="tick" or live and live.measured_motion
 			ground.conflict = header.meta.conflict or live and live.conflict
@@ -917,18 +929,19 @@ local function resolvePlace(e,map,asker)
 			if patrol and header.stationary and header.pins[1] then
 				local sibling = packed(3)
 				sibling.areas, sibling.packed = ground.areas, true
-				return sibling
+				return sibling, staleResult
 			end
-			return ground
+			return ground, staleResult
 		end
 	end
 	if live and (live.moved or live.areas[1]) then
 		live.rank, live.source = 4, live.measured_motion and "measured_motion" or live.conflict and "conflict" or "range"
-		return live
+		return live, staleResult
 	end
-	if claim then return claim end
+	if claim then return claim, staleResult end
 	local ref = C.Claims.Baseline(e)
-	if ref then return Store.reference(map,ref.points[map]) end
+	if ref then return Store.reference(map,ref.points[map]), staleResult end
+	return nil, staleResult
 end
 
 function Store.placeOf(e,map,asker)

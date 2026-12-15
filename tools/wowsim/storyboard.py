@@ -1072,6 +1072,16 @@ def _open_screen(sim: WoWSim, screen: str, recipe_id: int = 10662) -> None:
     else:
         raise ValueError(f"Unknown storyboard screen: {screen!r}")
 
+    if not sim.mouse_mode:
+        sim.lua.execute(
+            r"""
+            local w = WC and WC.Companion and WC.Companion.window and WC.Companion.window()
+            if w and w:IsShown() and GamepadMode and GamepadMode.FrameControlsManager then
+                GamepadMode.FrameControlsManager:SetFocus(w)
+            end
+            """,
+            name="@sb_focus_lit.lua",
+        )
     sim.tick(0.05, frames=14, sync_layout=False)
 
 

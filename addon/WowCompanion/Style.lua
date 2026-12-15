@@ -1044,7 +1044,7 @@ end
 
 function Style.ItemTip(link)
 	local lines = {}
-	local ok, name, _, _, level, _, _, kind, _, slot, icon, sell = pcall(C_Item.GetItemInfo, link)
+	local ok, name, _, quality, level, _, _, kind, _, slot, icon, sell = pcall(C_Item.GetItemInfo, link)
 	-- none given yet (nil, and no secret): asked for; a name the game hides is no item still to come
 	local absent = ok and not secret(name) and name == nil
 	name = ok and tipText(name)
@@ -1055,7 +1055,9 @@ function Style.ItemTip(link)
 	-- the head: the name the game gave for the item, whatever of its tooltip it shows
 	link = shown(link)
 	lines.item = type(link) == "number" and link or tonumber(type(link) == "string" and link:match("item:(%d+)") or nil)
-	lines[1] = { left = name }
+	local q = shown(quality)
+	local qcol = type(q) == "number" and ITEM_QUALITY_COLORS and tipColour(ITEM_QUALITY_COLORS[q]) or nil
+	lines[1] = { left = name, colour = qcol }
 	local kinds = {}
 	for name, v in pairs(Enum and Enum.TooltipDataLineType or {}) do kinds[v] = name end
 	-- what the head's small line says in place of a tooltip line: the item's slot and kind as the
@@ -1079,7 +1081,7 @@ function Style.ItemTip(link)
 		if i == 1 then
 			-- the tooltip's first line is the item's name: the head takes its colour (the line hidden,
 			-- the next is never taken for the name)
-			lines[1].colour = type(line) == "table" and tipColour(line.leftColor) or nil
+			lines[1].colour = type(line) == "table" and tipColour(line.leftColor) or lines[1].colour
 		elseif left and not (what and TIP_SKIP[kinds[what]]) then
 			local right = tipText(line.rightText)
 			if heads[left] and (right == nil or heads[right]) then

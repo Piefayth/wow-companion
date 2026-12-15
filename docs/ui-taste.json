@@ -133,6 +133,39 @@
         "Did not reserve fixed width via Style.Button SetLabel(text, also) or drew ad-hoc overlay squares"
       ],
       "promoted_invariants": []
+    },
+    {
+      "id": "reject-2026-12-14-trivia-padding",
+      "date": "2026-12-14",
+      "screens": ["compendium:browse", "compendium:professions", "compendium:spells", "compendium:recording", "compendium:home"],
+      "verdict": "rejected",
+      "player_quote": "tons of these screens have information that is just there to fill space. not useful information; theres just nonsense text everywhere",
+      "root_causes": [
+        "Mechanical 'non-empty side panel' pressure pushed models to invent database trivia (total dungeon count, total DBC spell count, recipe category counts, nautical bearings) instead of answering real player questions in fewer clicks"
+      ],
+      "promoted_invariants": []
+    },
+    {
+      "id": "reject-2026-12-14-nautical-bearing-text",
+      "date": "2026-12-14",
+      "screens": ["compendium:home", "compendium:services"],
+      "verdict": "rejected",
+      "player_quote": "i'm not sure bearing is something we need to show in text",
+      "root_causes": [
+        "Emitted 'bearing 053°' alongside distance when a map with pin and player arrow is already drawn directly above the card"
+      ],
+      "promoted_invariants": []
+    },
+    {
+      "id": "reject-2026-12-14-track1-filtering-ux",
+      "date": "2026-12-14",
+      "screens": ["compendium:zone", "compendium:nearby", "compendium:spells", "compendium:professions"],
+      "verdict": "rejected",
+      "player_quote": "filtering ui/ux i am not sold on",
+      "root_causes": [
+        "Compact bronze 'Filters All 192 v | < >' bar plus external popup chooser menu did not feel right; re-derive filtering screen-by-screen with player guidance"
+      ],
+      "promoted_invariants": []
     }
   ],
   "critic_rubrics": {
@@ -142,8 +175,8 @@
       "Verify loading states hold exact layout geometry (inline 'loading dingoes' where values will arrive, never full-well placeholder screens)."
     ],
     "info_value": [
-      "Read every single visible string in every panel and row. Challenge any text that repeats what is already visible in the list or adds generic dashboard metadata without helping the player decide or act.",
-      "Verify split-pane screens (including Home) keep their side panel and fill it with high-signal, contextually relevant player data.",
+      "Read every single visible string in every panel and row. Challenge any text that repeats what is already visible in the list, shows database trivia (total dungeon/spell/recipe counts, category histograms, nautical bearings), or exists only to fill an empty right-hand rectangle.",
+      "Judge every screen and side panel by real player questions (player/research/compendium-player-answers-2026-12-07.md) and clicks to answer: a side panel earns its space only if it answers a real player question directly or saves navigation hops.",
       "Check information density: flag giant dead voids, detached label-value gaps, or cramped wrapping tables where named rows with under-lines would read cleaner."
     ],
     "nav_flow": [

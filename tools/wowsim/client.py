@@ -806,14 +806,33 @@ GamepadMode = {
 			self.focusedFrame = f
 			self.isUIFocused = (f ~= nil)
 			if f and f.FrameGlow and not SIM_MOUSE_MODE then f.FrameGlow:Show() end
+			if EventRegistry and EventRegistry.TriggerEvent then
+				EventRegistry:TriggerEvent("Gamepad.RefreshFrameFocus")
+			end
 		end,
-		FrameShown = function() end,
-		FrameHidden = function() end,
+		FrameShown = function(self, f, passive, shouldFocus)
+			if not f then return end
+			if not passive and shouldFocus ~= false and not SIM_MOUSE_MODE then
+				self:SetFocus(f)
+			elseif EventRegistry and EventRegistry.TriggerEvent then
+				EventRegistry:TriggerEvent("Gamepad.RefreshFrameFocus")
+			end
+		end,
+		FrameHidden = function(self, f)
+			if self.focusedFrame == f then
+				self:ClearFocus()
+			elseif EventRegistry and EventRegistry.TriggerEvent then
+				EventRegistry:TriggerEvent("Gamepad.RefreshFrameFocus")
+			end
+		end,
 		GetFocusedFrame = function(self) return self.focusedFrame end,
 		ClearFocus = function(self)
 			if self.focusedFrame and self.focusedFrame.FrameGlow then self.focusedFrame.FrameGlow:Hide() end
 			self.focusedFrame = nil
 			self.isUIFocused = false
+			if EventRegistry and EventRegistry.TriggerEvent then
+				EventRegistry:TriggerEvent("Gamepad.RefreshFrameFocus")
+			end
 		end,
 		RefreshFocus = function() end,
 		SelectButton = function() end,
@@ -3288,12 +3307,15 @@ class WoWSim:
             if WC and WC.Send then pcall(WC.Send, "INPUT_MODE_CHANGED", WC.Mouse()) end
             local w = WC and WC.Companion and WC.Companion.window and WC.Companion.window()
             if w and w:IsShown() then
+                if not SIM_MOUSE_MODE and GamepadMode and GamepadMode.FrameControlsManager then
+                    GamepadMode.FrameControlsManager:SetFocus(w)
+                end
                 if WC.Window and WC.Window.LayoutRoom then pcall(WC.Window.LayoutRoom, w) end
                 if WC.Window and WC.Window.RefreshTabs then pcall(WC.Window.RefreshTabs, w) end
                 TRIGGER(w, "OnSizeChanged", w:GetWidth(), w:GetHeight())
             end
         """, name="@sim_input_mode.lua")
-        self.tick(1.0 / 60.0, frames=2)
+        self.tick(0.05, frames=6)
 
     # ---- Lazy 1:1 UI Bridge, Compositor & Hardware-Event Input Integration ----
     @property

@@ -160,6 +160,28 @@ def shipped():
         local reopenedReader = s.mount()
         local reopened = c.BookListModel.prepare(homeEnt, nil, reopenedReader)
         assert(not reopened.loading and reopened.items == ready.items, "Reopening Home flickered back to pending placeholder")
+        -- Regression: once a Home tile distance has settled, neither stale re-solves
+        -- nor Lua GC after leaving/returning to Home may ever unload it back to pending.
+        local tileBefore
+        for _, it in ipairs(ready.items) do
+            if it.tile and it.e and it.e.npc and it.right and it.right ~= c.BookFormat.PENDING and it.right ~= "--" then
+                tileBefore = it
+                break
+            end
+        end
+        if tileBefore then
+            local k = tileBefore.e.npc .. ":" .. tileBefore.map
+            s.stale[k] = true
+            s.asking("focus", nil)
+            collectgarbage("collect")
+            local afterStale = c.BookListModel.homeItems(homeEnt)
+            local tileAfter
+            for _, it in ipairs(afterStale.items) do
+                if it.key == tileBefore.key then tileAfter = it; break end
+            end
+            assert(tileAfter and tileAfter.right ~= c.BookFormat.PENDING and tileAfter.right ~= "--",
+                "Settled Home tile unloaded back to pending after stale+GC: " .. tostring(tileAfter and tileAfter.right))
+        end
         reopenedReader.close()
         -- Regression: missing/rejected life block in places.lives must never crash Places.lua:1257 or Occupancy.
         local fakeFacts = c.Places.Facts()
