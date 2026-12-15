@@ -246,7 +246,7 @@ function K.Has(t,key)
 	end
 	return rawget(t,key)~=nil or d and d.blocks and (d.blocks[key]~=nil or d.values[key]~=nil)
 end
--- Yield between reads in scheduled models. Lua 5.1 cannot yield inside __index.
+-- Yield between reads in scheduled models. Lua 5.1 cannot yield inside __index or a for-loop iterator.
 local readers = setmetatable({},{__mode="k"})
 function K.Slice(pause) readers[coroutine.running()]=pause end
 function K.Pace()
@@ -257,7 +257,7 @@ function K.Each(t)
 	local keys = K.Keys(t)
 	return function()
 		local k = keys()
-		if k~=nil then K.Pace(); return k,t[k] end
+		if k~=nil then return k,t[k] end
 	end
 end
 function K.Pin(t,key,delta)

@@ -596,6 +596,7 @@ function Zone.travelOn(map)
 		nodes[id] = { node = id, name = r.name, side = r.side, inst = r.c, wx = r.x, wy = r.y }
 	end
 	for m, charts in C.Checkpoint.Each(b.taxis or {}) do
+		C.Checkpoint.Pace()
 		local chart = charts[who]
 		for _, r in ipairs(chart and chart.rows or {}) do
 			local n = nodes[r.node] or { node = r.node }

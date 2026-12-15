@@ -628,6 +628,7 @@ end
 local function seedsOn(inst, pause)
 	local out = {}
 	for map, cells in K.Each(state.points) do
+		pause()
 		local m = C.Map(map)
 		local i, top, left = R.MapOrigin(map)
 		if m and i == inst then

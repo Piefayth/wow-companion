@@ -205,6 +205,7 @@ end
 function knownBy(spell)
 	local mine, other = false, false
 	for who, known in C.Checkpoint.Each(Store.book.recipes or {}) do
+		C.Checkpoint.Pace()
 		if known[spell] then if who == me() then mine = true else other = true end end
 	end
 	return mine, other

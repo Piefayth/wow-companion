@@ -16,6 +16,7 @@ function FX.recipeWitness(spell)
 	if R.SpellKnown(spell) then return "Known by a player" end
 	if book.crafts and book.crafts[spell] then return "Cast by a player" end
 	for _, known in C.Checkpoint.Each(book.recipes or {}) do
+		C.Checkpoint.Pace()
 		if known[spell] then return "Known by a player" end
 	end
 	if book.trainerSpells and book.trainerSpells[spell] then return "Trainer offered" end

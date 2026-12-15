@@ -77,6 +77,7 @@ function Item.craftSections(id)
 	-- colour of it the last time it crafted it (another's never: a colour is its crafter's then)
 	local mine, theirs, places = {}, {}, {}
 	for spell, per in C.Checkpoint.Each(Store.book.crafts or {}) do
+		C.Checkpoint.Pace()
 		local r = Recipe.recipe(spell)
 		if r and r.makes == id then
 			local name = R.SpellName(spell) or r.name or "A recipe the game has not named"
@@ -215,6 +216,7 @@ function Item.itemSections(id, links, variant, block)
 	if #using > 0 then out[#out + 1] = { part = "used-in", label = "Used in", right = tostring(#using), rows = using } end
 	local used, seenRecipe = {}, {}
 	for _, known in C.Checkpoint.Each(Store.book.recipes or {}) do
+		C.Checkpoint.Pace()
 		for spell in pairs(known) do
 			if not seenRecipe[spell] then
 				seenRecipe[spell] = true

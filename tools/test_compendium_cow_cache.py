@@ -651,8 +651,76 @@ def heat():
     print("Paged passes, exposure, winners, density cells, ranks and outline agree")
 
 
+def yielding_each():
+    """Lua 5.1 forbids yielding inside OP_TFORLOOP; K.Each + scheduled models must yield in loop bodies."""
+    lua = world(SEED, [], start=False)
+    lua.execute(OPEN + """
+        local root = { vals = {} }
+        local tx = K.Open({ book = root })
+        tx.seq, tx.line = 1, 1
+        for i = 1, 5 do root.vals[i] = i * 10 end
+        tx.line = nil
+        local co = coroutine.create(function()
+            local sum = 0
+            K.Slice(coroutine.yield)
+            for k, v in K.Each(root.vals) do
+                K.Pace()
+                sum = sum + k + v
+            end
+            K.Slice(nil)
+            return sum
+        end)
+        local yields, ok, res = 0
+        while coroutine.status(co) ~= "dead" do
+            ok, res = coroutine.resume(co)
+            assert(ok, "K.Each yield failed: " .. tostring(res))
+            if coroutine.status(co) ~= "dead" then yields = yields + 1 end
+        end
+        assert(yields == 5 and res == 165, tostring(yields) .. ":" .. tostring(res))
+
+        -- Scheduled restored models across zone, professions, item, and recipe with unconditional pace yielding.
+        C.Read()
+        untilDone(function() return C.Ready() and X.claimsDone and not next(S.jobs) end)
+        local me = C.BookFormat.me()
+        S.book.taxis = S.book.taxis or {}
+        S.book.recipes = S.book.recipes or {}
+        S.book.crafts = S.book.crafts or {}
+        S.book.taxis[7] = { [me] = { t = 100, rows = { { node = 1, x = 500, y = 500, known = true } } } }
+        S.book.recipes[me] = { [999] = true }
+        S.book.crafts[999] = { [me] = { n = 2, line = 171, lo = 1, hi = 5, places = {} } }
+        C.Recipes[999] = { "Test Elixir", { 100, 1 }, { 100, 1 } }
+        C.LineRecipes[171] = { 999 }
+        C.journal.tx = C.journal.tx or {}
+        C.journal.tx.restored = true
+        local totalYields = 0
+        local origPace = S.pace
+        S.pace = function()
+            if coroutine.running() then
+                totalYields = totalYields + 1
+                coroutine.yield()
+            end
+        end
+        local P, LM = C.BookPlaces, C.BookListModel
+        local reader = S.loading.W
+        for _, place in ipairs({
+            P.list("zone", 7, "Zone 7"),
+            P.list("recipes", nil, "Professions"),
+            P.thing("item:100"),
+            P.thing("recipe:999"),
+        }) do
+            local ent = { place = place, filter = "all" }
+            LM.prepare(ent, nil, reader)
+            untilDone(function() return not S.pending("model:" .. tostring(reader)) end)
+            assert(not C.LoadLog.jobError, "model failed on " .. tostring(place.set or place.key) .. ": " .. tostring(C.LoadLog.jobError))
+        end
+        S.pace = origPace
+        assert(totalYields >= 4, "expected forced yields across K.Each models, got " .. tostring(totalYields))
+    """)
+
+
 def main():
     traversal()
+    yielding_each()
     writer()
     chunks=inputs(SEED,True)
     saved,m=warm(chunks)
