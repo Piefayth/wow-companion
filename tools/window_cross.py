@@ -27,6 +27,10 @@ WC.Perf = WC.Perf or { Wrap = function(_, fn) return fn end }
 WC.FocusArt = WC.FocusArt or { Sync = function() end }
 WC.Pad = WC.Pad or { State = function() return nil, {} end }
 WC.AimCursor = WC.AimCursor or function() end
+WC.AgentStore = WC.AgentStore or {
+	Built = function() return WINDOW end,
+	Window = function() return WINDOW end,
+}
 WC.Companion = WC.Companion or {}
 WC.Companion.built = function() return WINDOW end
 BOUND = {}

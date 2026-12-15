@@ -16,6 +16,7 @@ def main():
     lua.execute("""
 WC.Window = WC.Window or {}
 WC.Perf = WC.Perf or { Wrap = function(_, fn) return fn end }
+WC.AgentStore = WC.AgentStore or { Window = function() return nil end, Built = function() return nil end }
 WC.Companion = WC.Companion or {}
 WC.Companion.window = WC.Companion.window or function() return nil end
 WC.FocusArt = WC.FocusArt or { Sync = function() end }
@@ -31,7 +32,7 @@ window.pages = { [3] = PAGE }
 WC.IsFocused = function(f) return f == window end
 local function prompts(i)
     window.currentTab = i
-    return WC.Window.KeyPrompts(window)
+    return WC.WindowKeys.KeyPrompts(window)
 end
 local mouse = true
 WC.Mouse = function() return mouse end

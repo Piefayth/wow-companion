@@ -3011,7 +3011,7 @@ CLOCK = 100
 GetTime = function() return CLOCK end
 OPEN = "Horde"
 -- With the mouse no pad key is said or turned into a button: the page's verbs are its own (ToolMouse.lua)
-local function parts() return WC.Window.KeyPrompts(WINDOW) end
+local function parts() return WC.WindowKeys.KeyPrompts(WINDOW) end
 -- a verb's button: its own handlers, as the game calls them on a press and a release
 local fire = MOUSE_EVENT
 local function verb(label)
@@ -3424,6 +3424,7 @@ def main():
                 "SecureHandlerSetFrameRef = SecureHandlerSetFrameRef or function() end "
                 "SecureHandlerWrapScript = SecureHandlerWrapScript or function() end "
                 "WINDOW.currentTab, WINDOW.pages = 2, { [2] = PAGE } "
+                "WC.AgentStore = { Window = function() return WINDOW end, Built = function() return WINDOW end } "
                 "WC.Companion.window = function() return WINDOW end "
                 "WC.Companion.built = function() return WINDOW end "
                 "WC.Perf = { Wrap = function(_, fn) return fn end }")

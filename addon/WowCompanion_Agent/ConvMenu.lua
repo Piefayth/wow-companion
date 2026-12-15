@@ -161,7 +161,7 @@ local function close()
 	catcher:Hide()
 	menu:Hide()
 	WC.FocusArt.Sync()
-	local w = WC.Companion and WC.Companion.built and WC.Companion.built()
+	local w = WC.AgentStore.Built()
 	if w and not InCombatLockdown() and w.SetAttribute then
 		w:SetAttribute("menuOpen", false)
 	end
@@ -352,6 +352,10 @@ local function hit(i)
 	end)
 end
 
+local function panelFrame()
+	return WC.Panel and WC.Panel.Frame and WC.Panel.Frame() or nil
+end
+
 -- list: { { name, fn, off = why() }, ... }; the drawer level with `row`, the pad its own
 -- until a pick or back. Works in combat too: combat-blocked entries dim and drop out of selection.
 local function show(list, row, owner, parent, selected)
@@ -361,8 +365,9 @@ local function show(list, row, owner, parent, selected)
 		list = { unpack(list) }
 		list[#list + 1] = { parent and "Back" or "Close", back }
 	end
-	local window = WC.Companion.built()
-	local panel = _G.WowCompanionPanel
+	local window = WC.AgentStore.Built()
+	row = row or (window and window.chatWell)
+	local panel = panelFrame()
 	K.owner = owner or (panel and panel:IsShown() and WC.IsFocused(panel) and panel or window)
 	K.back, K.refresh = parent, nil
 	menu.list = list
@@ -415,9 +420,9 @@ local function show(list, row, owner, parent, selected)
 		K.swap:Nudge(page, direction)
 	end
 	K.motion:Flush()
-	menu:SetScale(window:GetEffectiveScale() / UIParent:GetEffectiveScale())
 	-- over both Companion windows (their NineSlice/FrameGlow sit at 500+); in mouse mode float above everything
 	if mouse then
+		WC.AgentStore.MatchScale(menu)
 		catcher:SetFrameStrata("FULLSCREEN_DIALOG")
 		catcher:SetFrameLevel(10)
 		catcher:Show()
@@ -425,14 +430,12 @@ local function show(list, row, owner, parent, selected)
 		menu:SetFrameLevel(20)
 	else
 		catcher:Hide()
-		local topLevel = math.max(
-			window:GetFrameLevel(),
+		local extra = math.max(
 			window.NineSlice and window.NineSlice:GetFrameLevel() or 0,
 			panel and panel:GetFrameLevel() or 0,
 			panel and panel.FrameGlow and panel.FrameGlow:GetFrameLevel() or 0
 		)
-		menu:SetFrameStrata(window:GetFrameStrata())
-		menu:SetFrameLevel(topLevel + 30)
+		WC.AgentStore.MatchLayer(menu, 30, extra)
 	end
 	menu:SetClampedToScreen(true)
 	if opening then menu:ClearAllPoints() end
@@ -464,14 +467,14 @@ end)
 
 -- either window closing takes a menu owned by it away (kept hooks for dev-load safety)
 local function follow()
-	local frame = WC.Companion.built()
+	local frame = WC.AgentStore.Built()
 	if frame then
 		WC.KeptHook(K, "winHide", frame, "OnHide", function()
 			if frame.GetAttribute and frame:GetAttribute("refocusing") then return end
 			close()
 		end)
 	end
-	local panel = _G.WowCompanionPanel
+	local panel = panelFrame()
 	if panel then
 		WC.KeptHook(K, "panelHide", panel, "OnHide", function()
 			if K.owner == panel then close() end
@@ -480,7 +483,7 @@ local function follow()
 end
 
 local function models(slot, parent)
-	local frame = WC.Companion.window()
+	local frame = WC.AgentStore.Window()
 	if not frame then return end
 	local function openEfforts(choices, backFn)
 		local list, chosen = {}, nil
@@ -628,8 +631,8 @@ local function conversationActions(frame, slot, name, parent, selected)
 		WowCompanion_Strip.Command("compact " .. c.Wire(slot))
 		WC.Say(("%s compacts: its answer says the new size"):format(name))
 	end, off = WC.Link.Unheard }
-	if WC.Companion.CanRename() then
-		list[#list + 1] = { "Rename", function() WC.Companion.Rename(slot) end, noCombat = true, off = WC.Link.Unheard }
+	if WC.Rename and WC.Rename.CanRename() then
+		list[#list + 1] = { "Rename", function() WC.Rename.Open(slot) end, noCombat = true, off = WC.Link.Unheard }
 	end
 	if slot ~= "" then
 		local at = #list + 1
@@ -648,14 +651,14 @@ local function personalize(list, slot, parent)
 		list[at] = { "Model · " .. WC.Conversations.ModelName(active),
 			function() models(slot, function() parent(at) end) end, off = WC.Link.Unheard, sub = true }
 	end
-	if WC.Companion.CanRename() then
-		list[#list + 1] = { "Rename", function() WC.Companion.Rename(slot) end, noCombat = true, off = WC.Link.Unheard }
+	if WC.Rename and WC.Rename.CanRename() then
+		list[#list + 1] = { "Rename", function() WC.Rename.Open(slot) end, noCombat = true, off = WC.Link.Unheard }
 	end
 	return active
 end
 
 local function setup(selected)
-	local frame = WC.Companion.built()
+	local frame = WC.AgentStore.Built()
 	if not frame or not frame.chatWell:IsVisible() or (not WC.Mouse() and not WC.IsFocused(frame)) then return end
 	local slot = WowCompanion_ViewSlot()
 	local list = { { "Use " .. WC.Conversations.Label(slot), function() end } }
@@ -665,19 +668,20 @@ local function setup(selected)
 end
 
 local function openMore(selected)
-	local frame = WC.Companion.window()
+	local frame = WC.AgentStore.Window()
 	if not frame then return end
 	local slot = WowCompanion_ViewSlot()
 	local name = WC.Conversations.Label(slot)
 	local list = {}
 	-- 1. Live / visible context actions (only when applicable)
 	if WC.Jobs.Sendable() then list[#list + 1] = { "Send queued now", WC.Jobs.SendNow } end
-	local live = frame.messages.live
+	local messages = WC.Transcript and WC.Transcript.Current and WC.Transcript.Current()
+	local live = messages and messages.live
 	if live and live.slot == slot and live.toggle then
 		list[#list + 1] = { live.expanded and "Hide activity details" or "Show activity details",
-			function() frame.messages:ToggleDetails(live) end, noCombat = true }
+			function() messages:ToggleDetails(live) end, noCombat = true }
 	end
-	local shots, shotAt = WC.Transcript.Shots and WC.Transcript.Shots(frame.messages)
+	local shots, shotAt = messages and WC.Transcript.Shots and WC.Transcript.Shots(messages)
 	if shots and #shots > 0 and WC.ShotView and WC.ShotView.Show then
 		local label = #shots == 1 and "View image" or ("View images (%d)"):format(#shots)
 		list[#list + 1] = { label, function() WC.ShotView.Show(shots, shotAt) end, noCombat = true }
@@ -706,6 +710,7 @@ local function openMore(selected)
 end
 
 WC.ConvMenu = {
+	Frame = function() return menu end,
 	Open = function() return menu:IsShown() end,
 	Owner = function() return K.owner end,
 	Close = close,
@@ -728,4 +733,5 @@ WC.ConvMenu = {
 		K.armedEntry = nil
 	end,
 }
+bus:On("MENU_SHOW", WC.ConvMenu.Show)
 if WC.SetMenu then WC.SetMenu(WC.ConvMenu.Show) end

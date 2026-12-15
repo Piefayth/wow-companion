@@ -115,7 +115,7 @@ class Game:
             WC.HidePanel = function(w) w.shown=false end
             WC.Link = {}
             WC.PanelShown = win.IsShown
-            K = { logWindow = win }
+            store = { Built = logFrame }
         """)
         agent = (Path(LINK).parents[1] / "WowCompanion_Agent/Agent.lua").read_text(encoding="utf-8")
         self.lua.execute(re.search(r"(?s)local function windowOpen\(\).*?function WC.Link.PreviewWindow\(\).*?\nend", agent)[0])

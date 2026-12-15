@@ -120,11 +120,11 @@ WC.Conversations = { list = { "", "l1", "l2", "r1", "r2", "quick" }, Label = fun
 WC.Pad = { Chord = function(k) return k == "" and { "PADSOCIAL" } or { "PAD" .. k } end }
 WowCompanion_Glyph = function() return "[g]" end
 WowCompanion_SetConversation = function() end
-WC.Window = { Menu = function() end }
+WC.WindowKeys = { Menu = function() end }
 local function build(w)
 	local frame, well = {}, CreateFrame("Frame")
 	well.w, well.h = w, 28
-	WC.Companion.ConvList(frame, well)
+	WC.ConvList.Build(frame, well)
 	return frame
 end
 local function places(frame)
@@ -248,6 +248,7 @@ WC = {
 	Companion = { LOG_KEEP = 300, modules = function() return {} end, clear = function() end },
 	SettingsPage = { PadBlur = function() end, Add = function(row) SETTINGS_ROWS[#SETTINGS_ROWS + 1] = row end, ShowIn = function() end },
 	FocusArt = { Dress = function() end },
+	Saved = function() end,
 	IsFocused = function() return false end,
 	Perf = { Wrap = function(_, fn) return fn end },
 }
@@ -261,7 +262,7 @@ local win = WC.Window.buildLog()
 win:Show()
 -- Add Errands and Counter tabs using the real WC.ToolPage, matching ErrandsRoute and AuctionCounter
 local errandsTool, counterTool
-WC.Companion.AddTab("Errands", function(p)
+WC.Window.AddTab("Errands", function(p)
 	local stepPlace = { id = "plan:step", title = "Buy Heavy Leather",
 		head = function() return "12 of 20 stops" end, items = function() return {} end }
 	local planPlace = { id = "plan:run", title = "Orgrimmar Auction & Mail Run",
@@ -271,7 +272,7 @@ WC.Companion.AddTab("Errands", function(p)
 	errandsTool = WC.ToolPage(p, home, "Errands", {}, {})
 	errandsTool._plan, errandsTool._step = planPlace, stepPlace
 end)
-WC.Companion.AddTab("Counter", function(p)
+WC.Window.AddTab("Counter", function(p)
 	local versionsPlace = { id = "versions:1", title = "Other versions",
 		head = function() return "100g 00s 00c", "10 min ago", [[Interface\Icons\INV_BannerPVP_01]] end,
 		items = function() return {} end }
@@ -575,7 +576,7 @@ do
 	local tabs, at = #win.Tabs, nil
 	for i, tab in ipairs(win.Tabs) do if tab.Text:GetText() == "Counter" then at = i end end
 	local old, filled = win.pages[at], nil
-	WC.Companion.AddTab("Counter", function(p) filled = p end)
+	WC.Window.AddTab("Counter", function(p) filled = p end)
 	assert(#win.Tabs == tabs, "a tab added again made another tab")
 	assert(filled and win.pages[at] == filled and filled ~= old, "a tab added again kept its old page")
 	assert(not old:IsShown(), "the tab's old page still shows")
@@ -665,7 +666,7 @@ def main():
     luagame.engine(lua, "ChildFrame")
     for path in (os.path.join(CORE, "ItemNames.lua"), os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"),
                  os.path.join(CORE, "Motion.lua"),
-                 os.path.join(AGENT, "Transcript.lua")):
+                 os.path.join(AGENT, "AgentStore.lua"), os.path.join(AGENT, "Transcript.lua")):
         lua.execute(open(path, encoding="utf-8").read())
     made = lua.execute(DRAW)
     lua.execute(open(os.path.join(AGENT, "ConvList.lua"), encoding="utf-8").read())
@@ -679,9 +680,8 @@ def main():
     for path in (os.path.join(CORE, "ItemNames.lua"), os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "Nav.lua"),
                  os.path.join(CORE, "Chart.lua"), os.path.join(CORE, "Lines.lua"), os.path.join(CORE, "MapView.lua"), os.path.join(CORE, "ScrollBar.lua"), os.path.join(CORE, "Row.lua"), os.path.join(CORE, "PageChrome.lua"), os.path.join(CORE, "ToolPage.lua"), os.path.join(CORE, "ToolMouse.lua"),
                  os.path.join(MARKET, "Market.lua"), os.path.join(MARKET, "Mail.lua"),
-                 os.path.join(CORE, "Motion.lua"),
-                 os.path.join(AGENT, "Transcript.lua"), os.path.join(AGENT, "ConvList.lua"), os.path.join(CORE, "Pages.lua"), os.path.join(AGENT, "Window.lua"),
-                 os.path.join(AGENT, "WindowKeys.lua")):
+                 os.path.join(CORE, "Motion.lua"), os.path.join(CORE, "Pages.lua"),
+                 os.path.join(AGENT, "AgentStore.lua"), os.path.join(AGENT, "Transcript.lua"), os.path.join(AGENT, "WindowKeys.lua"), os.path.join(AGENT, "ConvList.lua"), os.path.join(AGENT, "Window.lua")):
         hl.execute(open(path, encoding="utf-8").read())
     hl.globals().WINDOW_SRC = open(os.path.join(AGENT, "Window.lua"), encoding="utf-8").read()
     hl.execute(HEAD_CHECK)

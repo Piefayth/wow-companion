@@ -33,6 +33,8 @@ local K = WC.Kept("Agent/WindowKeys")
 K.keys = K.keys or CreateFrame("Frame")
 K.glyphs = K.glyphs or {}
 local keys, glyphs = K.keys, K.glyphs
+local WK = WC.WindowKeys or {}
+WC.WindowKeys = WK
 
 local KEYS = {
 	{ "PADDUP", "WCWinUp" },
@@ -53,9 +55,9 @@ for _, k in ipairs(KEYS) do
 	BIND_SNIPPET = BIND_SNIPPET .. ("owner:SetBindingClick(true, %q, %q)\n"):format(k[1], k[2])
 end
 
-local function window() return WC.Companion.window() end
-local function built() return WC.Companion.built and WC.Companion.built() or nil end
-local function panelFrame() return WC.Panel and WC.Panel.Frame and WC.Panel.Frame() or _G.WowCompanionPanel end
+local function window() return WC.AgentStore.Window() end
+local function built() return WC.AgentStore.Built() end
+local function panelFrame() return WC.Panel and WC.Panel.Frame and WC.Panel.Frame() or nil end
 local function captureActive()
 	return K.capturePaused == true or (_G.WCBindCapture ~= nil and _G.WCBindCapture:IsShown())
 end
@@ -90,7 +92,7 @@ end
 
 -- The secure button and the ordinary handler step through the same publication.
 -- Conversations.Apply replaces its array, so the snapshot stays fixed in combat.
-function WC.Window.PublishSlots(w)
+function WK.PublishSlots(w)
 	if not w or InCombatLockdown() then return end
 	local slots, view = WC.Conversations.list, WowCompanion_ViewSlot()
 	local selected = 1
@@ -104,7 +106,7 @@ function WC.Window.PublishSlots(w)
 	K.slots = slots
 end
 
-function WC.Window.StepConversation(dir)
+function WK.StepConversation(dir)
 	local list = InCombatLockdown() and K.slots or WC.Conversations.list
 	local view = WowCompanion_ViewSlot()
 	for i, slot in ipairs(list) do
@@ -117,12 +119,12 @@ function WC.Window.StepConversation(dir)
 end
 
 local chat = { pad = {
-	step = WC.Window.StepConversation,
+	step = WK.StepConversation,
 	scroll = function(pixels)
-		local w = built()
-		if not (w and w.messages) then return end
-		local s = w.messages.scroll
-		local range = w.messages.scroller and w.messages.scroller:Range() or s:GetVerticalScrollRange()
+		local messages = WC.Transcript and WC.Transcript.Current and WC.Transcript.Current()
+		if not messages then return end
+		local s = messages.scroll
+		local range = messages.scroller and messages.scroller:Range() or s:GetVerticalScrollRange()
 		s:SetVerticalScroll(math.max(0, math.min(range, s:GetVerticalScroll() + pixels)))
 	end,
 	menu = true,
@@ -172,7 +174,7 @@ local function clearHeld(keepShoulder)
 	if WC.ConvMenu and WC.ConvMenu.CancelHold then WC.ConvMenu.CancelHold() end
 end
 
-function WC.Window.RefreshPage(w)
+function WK.RefreshPage(w)
 	local anchor, _, header = tabPage(w)
 	local previous = w.activeHeader or w.convWell
 	local changed = w.activePage ~= anchor or previous ~= header
@@ -208,7 +210,7 @@ local function aim(w, root)
 end
 -- w: the window, given by its own tab switch (asking window() there rebuilt the window while it was
 -- being built, a loop the game ended by stopping the addon at every load, 2026-12-05)
-function WC.Window.AimPage(w)
+function WK.AimPage(w)
 	w = w or built()
 	if not w then return end
 	local root = focusedRoot(w)
@@ -560,7 +562,7 @@ end)
 
 -- The menu of the page in view, as triangle opens it: Chat's (ConvMenu.More) or the page's own.
 -- Used by mouse right-click too.
-function WC.Window.Menu()
+function WK.Menu()
 	local w = window()
 	if not w then return end
 	local root = focusedRoot(w) or w
@@ -573,7 +575,7 @@ function WC.Window.Menu()
 end
 
 -- A key's glyph on the end tabs (L1 and R1): lit while either Companion frame holds controller focus.
-function WC.Window.KeyGlyph(parent, key)
+function WK.KeyGlyph(parent, key)
 	local g = parent:CreateFontString(nil, "OVERLAY", WC.Style.FONT.row)
 	g:SetText(WowCompanion_Glyph(key))
 	g:SetAlpha(glyphAlpha())
@@ -582,7 +584,7 @@ function WC.Window.KeyGlyph(parent, key)
 end
 
 -- Only Settings needs Blizzard's pointer. focusedRoot excludes mouse and capture.
-function WC.Window.PointerIdle()
+function WK.PointerIdle()
 	local w = built()
 	if not w or focusedRoot(w) ~= w or (WC.ConvMenu and WC.ConvMenu.Open()) then return true end
 	local _, pad = tabPage(w)
@@ -706,7 +708,8 @@ end
 -- Secure focus-binding state machine on WowCompanionLog:
 -- WCWindowState (child of w.FrameGlow) binds all 11 keys on _onshow and clears on _onhide,
 -- and w's secure OnHide wrap clears all 11 keys and hides WowCompanionPanel when w itself hides.
-function WC.Window.FightReady(w)
+function WK.FightReady(w)
+	if WC.FocusArt and WC.FocusArt.WatchPointer then WC.FocusArt.WatchPointer(w, WK.PointerIdle) end
 	WC.KeptHook(K, "winShow", w, "OnShow", focusChanged)
 	WC.KeptHook(K, "winHide", w, "OnHide", focusChanged)
 	if w.FrameGlow then WC.KeptHook(K, "glowHide", w.FrameGlow, "OnHide", focusChanged) end
@@ -744,7 +747,7 @@ function WC.Window.FightReady(w)
 end
 
 -- Matching secure focus-binding state machine on WowCompanionPanel (UIParent sibling).
-function WC.Window.PanelFightReady(p, w)
+function WK.PanelFightReady(p, w)
 	if not p then return end
 	WC.KeptHook(K, "panelShow", p, "OnShow", focusChanged)
 	WC.KeptHook(K, "panelHide", p, "OnHide", focusChanged)
@@ -806,9 +809,11 @@ winKeysMod:On("COMBAT_CHANGED", function(inCombat)
 	paintGlyphs()
 	WC.FocusArt.Sync()
 end)
+winKeysMod:On("PANEL_READY", WK.PanelFightReady)
+winKeysMod:On("PANEL_SLOTS_CHANGED", WK.PublishSlots)
 
 -- The legend's prompts ({ key, words, hold }, Style.Legend) for whichever root is focused; empty in mouse mode.
-function WC.Window.KeyPrompts(w)
+function WK.KeyPrompts(w)
 	local out = {}
 	if WC.Mouse() or not w then return out end
 	local _, pad = page(w)
@@ -827,13 +832,13 @@ function WC.Window.KeyPrompts(w)
 end
 
 -- A page's right-click (Style.List's onMenu): triangle, as the window opens it.
-WC.Module("WindowMenu"):On("PAGE_MENU", function() WC.Window.Menu() end)
+WC.Module("WindowMenu"):On("PAGE_MENU", function() WK.Menu() end)
 
 -- Re-bind focus-loss hooks, EventRegistry callback, and glow states on live dev-load re-runs.
 local existing = built()
-if existing then WC.Window.FightReady(existing) end
+if existing then WK.FightReady(existing) end
 local existingPanel = panelFrame()
-if existingPanel then WC.Window.PanelFightReady(existingPanel) end
+if existingPanel then WK.PanelFightReady(existingPanel) end
 syncFocus(existing)
 
 -- the legend's one order, whatever page gives the keys: cross, circle, square, triangle, the
@@ -854,14 +859,14 @@ local legendTimed = WC.Perf.Wrap("Window legend", function(window, focused, menu
 	if not window.jobsLegend then
 		local foot = WC.ChildFrame("Frame", window, true)
 		foot:SetHeight(WC.Style.LEGEND.box)
-		foot:SetPoint("RIGHT", window, "BOTTOMRIGHT", -37, WC.Window.FOOT_MID)
+		foot:SetPoint("RIGHT", window, "BOTTOMRIGHT", -37, K.footMid or 22)
 		WC.MarkIgnored(foot)
 		window.jobsLegend = { foot = foot, legend = WC.Style.Legend(foot, 0, 0) }
 	end
-	local parts = focused and not WC.Mouse() and not menuOpen and inOrder(WC.Window.KeyPrompts(window)) or {}
+	local parts = focused and not WC.Mouse() and not menuOpen and inOrder(WK.KeyPrompts(window)) or {}
 	local legend = window.jobsLegend
 	local meters = window.usageMeters
-	local taken = meters and meters:IsShown() and (WC.Window.FOOT_PAD + meters:GetWidth() + 4) or WC.Style.HEAD_PAD + 6
+	local taken = meters and meters:IsShown() and ((K.footPad or 12) + meters:GetWidth() + 4) or WC.Style.HEAD_PAD + 6
 	local room = window:GetWidth() - 37 - taken
 	legend.foot:SetWidth(math.max(1, legend.legend:Set(parts, room)))
 	legend.foot:SetShown(#parts > 0)
@@ -883,11 +888,13 @@ local function refreshLegend()
 	end
 	if visible then legendTimed(w, focus, menu) end
 end
-function WC.Window.MountLegend(w)
+function WK.MountLegend(w, footMid, footPad)
 	K.legendWindow = w
+	if footMid then K.footMid = footMid end
+	if footPad then K.footPad = footPad end
 	WC.KeptHook(K, "legendSize", w, "OnSizeChanged", refreshLegend)
 	if w.usageMeters then WC.KeptHook(K, "meterSize", w.usageMeters, "OnSizeChanged", refreshLegend) end
-	local menu = _G.WCConvMenu
+	local menu = WC.ConvMenu and WC.ConvMenu.Frame and WC.ConvMenu.Frame()
 	if menu then
 		WC.KeptHook(K, "menuShow", menu, "OnShow", refreshLegend)
 		WC.KeptHook(K, "menuHide", menu, "OnHide", refreshLegend)
@@ -896,13 +903,13 @@ function WC.Window.MountLegend(w)
 end
 if K.legendTimer then K.legendTimer:Cancel(); K.legendTimer = nil end
 K.refreshLegend = refreshLegend
-if K.legendWindow then WC.Window.MountLegend(K.legendWindow) end
+if K.legendWindow then WK.MountLegend(K.legendWindow, K.footMid, K.footPad) end
 WC.Module("WindowLegend"):On("COMBAT_CHANGED", refreshLegend)
 WC.Module("WindowLegend"):On("LEGEND_REFRESH", refreshLegend)
 
 -- The focused page sends its hold duration, then nil on release or interruption.
 WC.Module("LegendHold"):On("LEGEND_HOLD", function(seconds)
-	local frame = WC.Companion.built()
+	local frame = built()
 	local legend = frame and frame.jobsLegend
 	if legend then legend.legend:Hold(seconds) end
 end)

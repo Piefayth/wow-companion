@@ -37,6 +37,7 @@ def test_rename_and_bind_combat():
         BUS = {}
         ROWS = {}
         WC = { 
+            Saved = function() end,
             Mouse = function() return true end,
             InCombat = function() return InCombatLockdown() end,
             Companion = { built = function() return win end },
@@ -46,23 +47,26 @@ def test_rename_and_bind_combat():
             Send = function() end,
             Module = function() return { On = function(_, ev, fn) BUS[ev] = BUS[ev] or {}; table.insert(BUS[ev], fn) end } end,
         }
+        TEST_WIN = win
     """)
     lua.execute(open(os.path.join(LINK, "Conversations.lua"), encoding="utf-8").read())
     lua.execute("WC.Conversations.Rename = function() RENAMED = RENAMED + 1 end")
+    lua.execute(open(os.path.join(AGENT, "AgentStore.lua"), encoding="utf-8").read())
+    lua.execute("WC.AgentStore.SetBuilt(TEST_WIN)")
     lua.execute(open(os.path.join(AGENT, "Rename.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(LINK, "CompanionSettings.lua"), encoding="utf-8").read())
     lua.execute(r"""
         -- Action 1: Rename combat teardown & guards
-        assert(WC.Companion.CanRename() == true)
-        WC.Companion.Rename("")
+        assert(WC.Rename.CanRename() == true)
+        WC.Rename.Open("")
         assert(WowCompanionRenameBox:IsShown() and WowCompanionRenameBox:HasFocus())
         assert(WowCompanionRenameBox.events.PLAYER_REGEN_DISABLED)
         WowCompanionRenameBox:SetText("NewName")
         WowCompanionRenameBox.scripts.OnEvent(WowCompanionRenameBox, "PLAYER_REGEN_DISABLED")
         assert(not WowCompanionRenameBox:IsShown() and not WowCompanionRenameBox:HasFocus() and RENAMED == 0)
         InCombatLockdown = function() return true end
-        assert(WC.Companion.CanRename() == false)
-        WC.Companion.Rename("")
+        assert(WC.Rename.CanRename() == false)
+        WC.Rename.Open("")
         assert(not WowCompanionRenameBox:IsShown())
 
         -- Action 5: WCBindCapture combat teardown on COMBAT_CHANGED(true) & SetPropagateKeyboardInput combat guard
@@ -182,6 +186,7 @@ def test_style_typing_convmenu_and_bags_mode():
             Module = function() return { On = function(_, ev, fn) BUS[ev] = BUS[ev] or {}; table.insert(BUS[ev], fn) end } end,
             Send = function(ev, ...) for _, fn in ipairs(BUS[ev] or {}) do fn(...) end end,
             FocusArt = { Sync = function() end },
+            Saved = function() end,
             Companion = { built = function() return UIParent end, window = function() return UIParent end },
         }
         SET_MOUSE = function(v) mouse = v end
@@ -194,6 +199,8 @@ def test_style_typing_convmenu_and_bags_mode():
     lua.execute(open(os.path.join(CORE, "Style.lua"), encoding="utf-8").read())
     lua.execute("WC.Perf = { Wrap = function(_, fn) return fn end }")
     lua.execute(open(os.path.join(CORE, "Motion.lua"), encoding="utf-8").read())
+    lua.execute(open(os.path.join(AGENT, "AgentStore.lua"), encoding="utf-8").read())
+    lua.execute("WC.AgentStore.SetBuilt(UIParent); WC.AgentStore.SetWindowBuilder(function() return UIParent end)")
     lua.execute(open(os.path.join(AGENT, "ConvMenu.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(SCBAGS, "Open.lua"), encoding="utf-8").read())
     lua.execute(r"""

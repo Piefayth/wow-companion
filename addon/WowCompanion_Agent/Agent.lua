@@ -1,12 +1,8 @@
--- WowCompanion_Agent: the agents' half. This file: the Companion window and
--- its conversations, the log, the board's rows, the conversation message kinds,
--- /wc's agent commands, and what the other files of this addon ask of it
--- (WC.Companion). Beside it: Steps.lua (an answer's steps), Panel.lua (the side
--- panel, the player's presses). Link owns delivery. Only numbered Mail commits text.
--- The Agent needs Link. Modules.lua is generated (src/modules.rs, from player/modules/).
--- Saved: WowCompanionAgentDB, WowCompanionModulesDB (ModuleSaves.lua).
-
-WC.Saved("WowCompanion_Agent", "WowCompanionAgentDB")
+-- WowCompanion_Agent: composition root. Wires the Companion window,
+-- conversations, log history, the board's rows, conversation message kinds,
+-- /wc's agent commands, and publishes WC.Companion. Loaded last in .toc so
+-- every dependency points strictly downward.
+-- Saved: WowCompanionAgentDB (AgentStore.lua), WowCompanionModulesDB (ModuleSaves.lua).
 
 -- how much conversation to keep; it rides in SavedVariables, so not unbounded
 local LOG_KEEP = 300
@@ -15,34 +11,23 @@ local LOG_KEEP = 300
 -- the window (built once, at login), the conversation in view, the board's ticker, the recent
 -- replies, the event frame. The functions are the new code's.
 local K = WC.Kept("Agent")
+local store = WC.AgentStore
 local say = WC.Link.say
 -- the conversation of the message being handled (WowCompanion_Link), so what its
 -- steps report lands in that conversation, not whichever one is in view
 local function replySlot() return WC.Link.Current() end
 
-
--- Every module to run, name -> { code }: player/modules/<Name>.lua on the PC, the one
--- copy, reaching the game as Modules.lua (WowCompanion_DiskModules, reread at every
--- /reload). A module sent this session already ran; a removed one's file is gone.
-local function effectiveModules()
-	local all = {}
-	for name, code in pairs(type(WowCompanion_DiskModules) == "table" and WowCompanion_DiskModules or {}) do
-		if type(code) == "string" then all[name] = { code = code } end
-	end
-	return all
-end
-
-local function buildLog(...) return WC.Window.buildLog(...) end
 local function logFrame()
-	if not K.logWindow then
+	if not store.Built() then
 		if WC.CursorLocked() then return nil end
-		K.logWindow = buildLog()
+		local win = WC.Window.buildLog()
+		store.SetBuilt(win)
 		-- opening the window shows the conversation in view: its news is seen
-		K.logWindow:HookScript("OnShow", function()
+		win:HookScript("OnShow", function()
 			WC.Companion.seen(WowCompanion_ViewSlot())
 		end)
 	end
-	return K.logWindow
+	return store.Built()
 end
 
 local toastBoard = WC.Perf.Wrap("Agent board", function(...) return WC.Board.toastBoard(...) end)
@@ -151,33 +136,14 @@ end
 
 K.renderPending = renderPending
 
--- Kept in SavedVariables, so it is written on /reload or logout like everything else.
--- Lines and unread state follow stable IDs, independent of tab order.
-K.viewSlot = K.viewSlot or ""
--- which conversations have news not yet looked at, kept in SavedVariables so a
--- reload does not forget a reply waiting in another conversation. Read through this, since WowCompanionAgentDB exists only once loaded.
-local function unreadSet()
-	if type(WowCompanionAgentDB) ~= "table" then return {} end
-	WowCompanionAgentDB.unread = WowCompanionAgentDB.unread or {}
-	return WowCompanionAgentDB.unread
-end
+local unreadSet = store.UnreadSet
 -- news seen or arrived: the minimap button (Link's Status.lua) hears it
 local function setUnread(slot, on)
 	unreadSet()[slot] = on or nil
 	WC.Link.SetUnread(unreadSet())
 end
--- how full each conversation's context is after its last answer (the PC's
--- `context` message: tokens of window, or compacting while a compaction
--- runs), kept through a reload; none until it has answered once
-local function contextSet()
-	if type(WowCompanionAgentDB) ~= "table" then return {} end
-	WowCompanionAgentDB.contextSize = WowCompanionAgentDB.contextSize or {}
-	return WowCompanionAgentDB.contextSize
-end
-local function engineLabel(slot)
-	local agent = WC.Conversations.Agent(slot)
-	return agent and (agent.label or agent.cli) or "Claude"
-end
+local contextSet = store.ContextSet
+local engineLabel = store.EngineLabel
 K.quotas, K.quotaAt = K.quotas or {}, K.quotaAt or 0
 local function tabMark(key)
 	if talking.on and talking.slot == key then return "|A:voicechat-icon-mic:16:16|a" end
@@ -189,19 +155,20 @@ local function tabMark(key)
 end
 
 local function paintConversations()
-	local frame = K.logWindow
+	local frame = store.Built()
 	if not (frame and frame.convButtons) then return end
 	for key, button in pairs(frame.convButtons) do
 		button.Paint(slotLabel(key), tabMark(key))
 	end
-	local agent = WC.Conversations.Agent(K.viewSlot)
+	local view = store.ViewSlot()
+	local agent = WC.Conversations.Agent(view)
 	local engine = agent and agent.cli or "claude"
-	local quota = K.quotas[K.viewSlot]
+	local quota = K.quotas[view]
 	if quota and (quota.engine ~= engine or time() - K.quotaAt > 300) then quota = nil end
 	local context = quota and quota.context
 	local tokens, window = quota and quota.tokens, quota and quota.window
 	if engine == "claude" then
-		local c = contextSet()[K.viewSlot]
+		local c = contextSet()[view]
 		if c and c.window and c.tokens then
 			tokens, window = c.tokens, c.window
 			context = math.max(0, 100 - math.floor(tokens / window * 100 + 0.5))
@@ -229,7 +196,7 @@ local function history(message)
 	turn[1].job = message.job
 	if who == "claude" then turn[1].engine = engineLabel(slot) end
 
-	local old, count = WowCompanionAgentDB.log or {}, #turn
+	local old, count = store.Log(), #turn
 	for _, e in ipairs(old) do if e.slot == key then count = count + 1 end end
 	local entries = {}
 	local fold = count > LOG_KEEP and math.max(math.floor(LOG_KEEP / 3), count - LOG_KEEP + 1) or 0
@@ -275,23 +242,23 @@ local replayLog = WC.Perf.Wrap("Agent replay", function()
 	messages:Hold(true)
 	messages:Clear()
 	WC.Jobs.Refresh()
-	messages:Hold(false, K.viewSlot)
+	messages:Hold(false, store.ViewSlot())
 	renderPending()
 end)
 
-function WowCompanion_ViewSlot() return K.viewSlot end
-
-function WowCompanion_SetConversation(slot)
-	local previous = K.viewSlot
+local function setConversation(slot)
+	local previous = store.ViewSlot()
 	if previous ~= (slot or "") and WC.Jobs then WC.Jobs.ResetCancel() end
-	if K.logWindow then K.logWindow.messages:SavePosition(previous) end
-	K.viewSlot = slot or ""
+	local built = store.Built()
+	if built then built.messages:SavePosition(previous) end
+	store.SetViewSlot(slot)
+	local view = store.ViewSlot()
 	local frame = logFrame()
 	if not frame then return end
-	if frame.showConversation then frame.showConversation(K.viewSlot) end
-	frame.selectAsk(K.viewSlot)
-	setUnread(K.viewSlot, false)
-	if WC.Panel and WC.Panel.OnConversation then WC.Panel.OnConversation(K.viewSlot, previous) end
+	if frame.showConversation then frame.showConversation(view) end
+	frame.selectAsk(view)
+	setUnread(view, false)
+	if WC.Panel and WC.Panel.OnConversation then WC.Panel.OnConversation(view, previous) end
 	replayLog()
 end
 
@@ -326,22 +293,24 @@ function handlers.log(inbox)
 		news = who == "claude" or who == "error" and prior and prior.state == "running",
 		promoting = commitsPanel(inbox.andThen),
 	}
-	WowCompanionAgentDB.log = history(turn)
+	store.SetLog(history(turn))
 	commit(turn)
 	if inbox.submission then WC.Strip.Receipt(inbox) end
 end
 
 
 local function remember(who, text)
-	handlers.log({ kind = "log", slot = replySlot() or K.viewSlot, who = who, text = text })
+	handlers.log({ kind = "log", slot = replySlot() or store.ViewSlot(), who = who, text = text })
 end
 
 -- In combat only the secure window toggle can close it.
 function WowCompanion_HideWindow()
-	if K.logWindow then WC.HidePanel(K.logWindow) end
+	local win = store.Built()
+	if win then WC.HidePanel(win) end
 end
 local function windowOpen()
-	return K.logWindow and WC.PanelShown(K.logWindow)
+	local win = store.Built()
+	return win and WC.PanelShown(win)
 end
 function WC.Link.PreviewWindow()
 	local why = WC.Held() or (windowOpen() and "the player has the Companion window open")
@@ -372,15 +341,16 @@ end
 
 -- Empty one conversation's saved and visible transcript lines (used by Start over / `fresh`).
 local function clearConversation(slot)
-	slot = slot or K.viewSlot
+	slot = slot or store.ViewSlot()
 	if WC.Jobs then WC.Jobs.Invalidate(slot) end
 	local key = slot ~= "" and slot or nil
 	local kept = {}
-	for _, e in ipairs(WowCompanionAgentDB.log or {}) do
+	for _, e in ipairs(store.Log()) do
 		if e.slot ~= key then kept[#kept + 1] = e end
 	end
-	WowCompanionAgentDB.log = kept
-	if slot == K.viewSlot and K.logWindow then K.logWindow.messages:Clear() end
+	store.SetLog(kept)
+	local built = store.Built()
+	if slot == store.ViewSlot() and built then built.messages:Clear() end
 end
 
 -- A conversation's context: started over (fresh: its chat emptied, its size
@@ -458,8 +428,8 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		WC.Link.SetUnread(unreadSet())
 		-- the last reply per conversation, as it stood when the reload saved
 		WC.Safely("the board's restore", function()
-			local board = WowCompanionAgentDB.board
-			WowCompanionAgentDB.board = nil
+			local board = store.Get("board")
+			store.Set("board", nil)
 			if type(board) ~= "table" then return end
 			local gone = time() - (tonumber(board.at) or 0)
 			if gone < 0 then return end
@@ -473,7 +443,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		end)
 		loadModules()
 	elseif event == "PLAYER_LOGOUT" then
-		WowCompanionAgentDB.mailOwner = WC.Link.MailOwner()
+		store.Set("mailOwner", WC.Link.MailOwner())
 		WC.Export.Context()
 		-- the board lives in memory only; keep it for the next session to show
 		WC.Safely("the board's save", function()
@@ -482,7 +452,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
 			for slot, done in pairs(recent) do
 				board.recent[slot] = { text = done.text, age = clock - done.at, state = done.state }
 			end
-			WowCompanionAgentDB.board = board
+			store.Set("board", board)
 		end)
 	elseif event == "ADDON_ACTION_BLOCKED" or event == "ADDON_ACTION_FORBIDDEN" then
 		-- taint cascades, and the first block names the real culprit, so number them
@@ -490,16 +460,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		-- kept for the agents (the export) and Settings' Status, not said in the
 		-- conversation: it is a diagnosis, not news for the player
 		local addon, func = ...
-		local list = WowCompanionAgentDB.blocked or {}
-		WowCompanionAgentDB.blocked = list
-		local last = list[#list]
-		local what = ("%s called %s"):format(tostring(addon), tostring(func))
-		if last and last.what == what and last.event == event then
-			last.count, last.at = (last.count or 1) + 1, time()
-		else
-			list[#list + 1] = { at = time(), event = event, what = what, count = 1, combat = InCombatLockdown() or nil }
-			while #list > 20 do table.remove(list, 1) end
-		end
+		store.AddBlocked(event, addon, func)
 	end
 end)
 
@@ -539,8 +500,9 @@ end)
 -- pre-transition decision, even though the board now sees the terminal job.
 bus:On("JOBS_CHANGED", function(turn)
 	if turn then
-		local shown = K.logWindow and WC.PanelShown(K.logWindow)
-		if turn.news and (turn.slot ~= K.viewSlot or not shown) then setUnread(turn.slot, true) end
+		local win = store.Built()
+		local shown = win and WC.PanelShown(win)
+		if turn.news and (turn.slot ~= store.ViewSlot() or not shown) then setUnread(turn.slot, true) end
 		if not shown and (turn.who == "claude" or turn.who == "error") then
 			local first = (turn.text:match("^%s*([^\n]+)") or ""):gsub("%*%*", ""):gsub("`", "")
 			if #first > 110 then first = first:sub(1, 107) .. "..." end
@@ -549,21 +511,22 @@ bus:On("JOBS_CHANGED", function(turn)
 	end
 	renderPending()
 end)
+bus:On("AGENT_REMEMBER", remember)
 bus:On("MAILBOX_JOBS", function(jobs) if WC.Jobs then WC.Safely("jobs Mail", WC.Jobs.Mail, jobs) end end)
 -- Directory updates are immediate. A requested selection waits for a legal
 -- publication of the matching secure order, and is reconciled by slot ID.
 local function reconcile()
 	local requested, created = K.requested, K.created
 	K.requested, K.created = nil, nil
-	local selected = requested and WC.Conversations.Index(requested) and requested or K.viewSlot
+	local selected = requested and WC.Conversations.Index(requested) and requested or store.ViewSlot()
 	if not WC.Conversations.Index(selected) then selected = "" end
-	if selected ~= K.viewSlot then
+	if selected ~= store.ViewSlot() then
 		WowCompanion_SetConversation(selected)
 		if selected == created and not WC.ConvMenu.Open() then WC.ConvMenu.Setup() end
 	else
-		local frame = K.logWindow
+		local frame = store.Built()
 		if frame then
-			WC.Window.PublishSlots(frame)
+			WC.WindowKeys.PublishSlots(frame)
 			frame.showConversation(selected)
 		end
 		renderPending()
@@ -574,7 +537,7 @@ bus:On("COMPANION_STATUS", function(inbox)
 		K.requested, K.created = inbox.created or inbox.restored, inbox.created
 	end
 	if not InCombatLockdown() then return reconcile() end
-	if not WC.Conversations.Index(K.viewSlot) then
+	if not WC.Conversations.Index(store.ViewSlot()) then
 		WC.ConvMenu.Close()
 		WowCompanion_SetConversation("")
 	end
@@ -595,20 +558,28 @@ slash("context", function() say(("context: %d lines; /reload to write it to disk
 slash("log", function() toggleWindow() end)
 
 
--- Window, Rename and ConvList also publish methods on this shared table.
-WC.Companion = WC.Companion or {}
-local companion = WC.Companion
-companion.tabMark = tabMark
-companion.remember = remember
-companion.window = logFrame
-companion.modules = effectiveModules
-companion.engineLabel = engineLabel
-function companion.built() return K.logWindow end
-function companion.seen(slot)
-	setUnread(slot or "", false)
-	paintConversations()
-end
-function companion.compacting(slot)
-	local c = contextSet()[slot or ""]
-	return c and c.compacting or false
-end
+store.SetWindowBuilder(logFrame)
+store.SetTabMark(tabMark)
+store.SetConversationHandler(setConversation)
+
+-- Sole publisher of the external WC.Companion facade.
+WC.Companion = {
+	AddTab = WC.Window and WC.Window.AddTab,
+	Opens = WC.Pages and WC.Pages.Opens,
+	CanOpen = WC.Pages and WC.Pages.CanOpen,
+	Open = WC.Pages and WC.Pages.Open,
+	ShowTab = WC.Pages and WC.Pages.ShowTab,
+	CanRename = WC.Rename and WC.Rename.CanRename,
+	Rename = WC.Rename and WC.Rename.Open,
+	tabMark = tabMark,
+	remember = remember,
+	window = logFrame,
+	modules = store.Modules,
+	engineLabel = engineLabel,
+	built = store.Built,
+	seen = function(slot)
+		setUnread(slot or "", false)
+		paintConversations()
+	end,
+	compacting = store.Compacting,
+}

@@ -49,11 +49,26 @@ CHECKLIST = os.path.join(ROOT, "addon", "Harvest_Checklist")
 TEST_SUITE = r"""
 LOGIN()
 local win
-WC.Companion.built = function() return win end
-WC.Companion.window = function()
-	if not win then win = WC.Window.buildLog() end
+WC.Companion = WC.Companion or {}
+WC.Companion.AddTab = WC.Window.AddTab
+WC.Companion.Opens = WC.Pages.Opens
+WC.Companion.CanOpen = WC.Pages.CanOpen
+WC.Companion.Open = WC.Pages.Open
+WC.Companion.ShowTab = WC.Pages.ShowTab
+WC.Companion.built = WC.AgentStore.Built
+WC.Companion.window = WC.AgentStore.Window
+WC.AgentStore.SetWindowBuilder(function()
+	if not win then
+		win = WC.Window.buildLog()
+		WC.AgentStore.SetBuilt(win)
+	end
 	return win
-end
+end)
+WC.AgentStore.SetConversationHandler(function(slot)
+	local prev = WC.AgentStore.ViewSlot()
+	WC.AgentStore.SetViewSlot(slot)
+	if WC.Panel and WC.Panel.OnConversation then WC.Panel.OnConversation(WC.AgentStore.ViewSlot(), prev) end
+end)
 
 -- Two real ToolPage tabs (Errands + Counter) with a door->row-1-macro subplace, plus Compendium
 local errandsTool, errandsPage, counterTool, counterPage
@@ -177,13 +192,13 @@ do
 	tickWindowKeys(1)
 	assert(not winKeysFrame:IsShown() and not winKeysFrame.scripts.OnUpdate, "idle input driver still active")
 	local timer=assert(WC.Kept("Agent/WindowKeys").legendTimer)
-	local prompts, reads, calls = WC.Window.KeyPrompts, BIND_READS, 0
-	WC.Window.KeyPrompts = function(w) calls = calls + 1 return prompts(w) end
+	local prompts, reads, calls = WC.WindowKeys.KeyPrompts, BIND_READS, 0
+	WC.WindowKeys.KeyPrompts = function(w) calls = calls + 1 return prompts(w) end
 	for i = 1, 600 do
 		tickWindowKeys(1/60)
 		if i%12==0 then timer:fire() end
 	end
-	WC.Window.KeyPrompts = prompts
+	WC.WindowKeys.KeyPrompts = prompts
 	assert(BIND_READS == reads and calls > 1 and calls <= 50, "idle binding reads or prompt churn")
 	ClearOverrideBindings(win)
 	FIRE("UPDATE_BINDINGS")
@@ -272,7 +287,7 @@ assert(WC.RowPrompt == nil, "dead WC.RowPrompt must be removed")
 assert(setIdx > 2, "Settings tab must sit after AddTab-inserted tabs (so pages[2] ~= settingsPage)")
 win.SelectTab(setIdx)
 tickWindowKeys(0.05)
-assert(WC.Window.PointerIdle() == false, "Settings tab must keep bronze pointer visible (for fact rows too)!")
+assert(WC.WindowKeys.PointerIdle() == false, "Settings tab must keep bronze pointer visible (for fact rows too)!")
 assert(SmartNavigation.currentButton == win.windowStop, "Settings tab keeps SmartNavigation on WCWindowStop")
 do
 	local mouse, focused, pointer = WC.Mouse, WC.IsFocused, SmartNavigation.Pointer
@@ -391,12 +406,12 @@ assert(win.currentTab == chatIdx, "late combat entry must switch off Settings to
 assert(SmartNavigation.currentButton == win.windowStop and win.windowStop:IsVisible(),
 	"SmartNavigation.currentButton stays on visible WCWindowStop across late combat entry!")
 assert(win.Tabs[setIdx]:GetAlpha() == WC.Style.DIM_ALPHA, "disabled Settings tab reuses WC.Style.DIM_ALPHA")
-assert(WC.Window.PointerIdle() == true, "Chat tab hides bronze pointer")
+assert(WC.WindowKeys.PointerIdle() == true, "Chat tab hides bronze pointer")
 do
 	local focused = WC.IsFocused
 	WC.IsFocused = function() return false end
 	WC.FocusArt.Sync()
-	assert(WC.Window.PointerIdle() and select(4,SmartNavigation.Pointer.Icon.Cursor:GetVertexColor()) == 0)
+	assert(WC.WindowKeys.PointerIdle() and select(4,SmartNavigation.Pointer.Icon.Cursor:GetVertexColor()) == 0)
 	WC.IsFocused = focused
 end
 -- R1 from Chat in combat -> Errands, still on WCWindowStop
@@ -679,7 +694,7 @@ LEAVE_COMBAT()
 -- Out of combat: Circle at Panel root shows "Close panel" legend, closes the panel (NOT the Companion window),
 -- and returns focus cleanly to Chat! Then Circle on Chat closes the Companion window!
 assert(GamepadMode.FrameControlsManager:FocusNextFrame() and WC.Panel.Focused())
-local rootPrompts, pad2Label = WC.Window.KeyPrompts(win), nil
+local rootPrompts, pad2Label = WC.WindowKeys.KeyPrompts(win), nil
 for _, pr in ipairs(rootPrompts) do
 	if pr[1] == "PAD2" then pad2Label = pr[2] end
 end
@@ -926,7 +941,7 @@ for i, tab in ipairs(win.Tabs) do
 	if tab.Text:GetText() == "Settings" then setIdx = i end
 end
 win.SelectTab(setIdx)
-assert(WC.Window.PointerIdle() == false, "Settings pointer visibility must survive dev-load")
+assert(WC.WindowKeys.PointerIdle() == false, "Settings pointer visibility must survive dev-load")
 assert(PRESS_KEY("PADDDOWN", true) and PRESS_KEY("PADDDOWN", false), "Settings pad must survive dev-load")
 assert(COUNT_BINDINGS(win) == 11, "single owner bindings must survive dev-load")
 -- Verify WindowKeys.lua re-run re-bound FrameGlow OnHide, win OnHide, and Gamepad.RefreshFrameFocus to NEW closures!
@@ -1277,11 +1292,9 @@ def main():
     # Part 2: Cold startup directly under LOCKDOWN = true + Combat restriction outlasting regen
     lua_cold = combat_window(True)
     lua_cold.execute("WC.Board = { toastBoard = function() end, SetPoster = function() end } WC.Export = { Context = function() end, NoteForms = function() end } WC.Sandbox = { loadModules = function() end }")
-    cold_files = list(CORE_AND_AGENT_FILES)
-    cold_files.insert(cold_files.index(os.path.join(AGENT, "Window.lua")), os.path.join(AGENT, "Agent.lua"))
+    cold_files = list(CORE_AND_AGENT_FILES) + [os.path.join(AGENT, "Agent.lua")]
     for path in cold_files:
         lua_cold.execute(open(path, encoding="utf-8").read())
-    lua_cold.execute(open(os.path.join(AGENT, "ConvList.lua"), encoding="utf-8").read())
     lua_cold.execute("CHECK_PARENTED = true")
     assert lua_cold.execute(COLD_LOCKDOWN_STARTUP_ASSERT) == "ok"
     assert lua_cold.execute(MODEL_PICKER) == "ok"

@@ -6,14 +6,12 @@
 -- one legend every tab's keys go to (WindowKeys.lua). With the keyboard and mouse, the request
 -- box under the chat: Enter draws `ask <conversation> <words>` on the strip, which the
 -- companion begins as it does a heard clip's words.
--- What this file needs from Agent.lua comes
--- through its named functions (WC.Companion.<verb>); what Agent.lua calls here is WC.Window.
 
 -- The window and its registered tabs survive dev-load.
 local K = WC.Kept("Window")
 K.added = K.added or {} -- { name, fill } from other addons, in the order they came, until it is built
 
-local effectiveModules = WC.Companion.modules
+local effectiveModules = WC.AgentStore.Modules
 WC.Window = WC.Window or {}
 
 -- Tabs on the top edge, slate plaques rising from under the window's top rim
@@ -26,15 +24,10 @@ local TAB_NAMES = { "Chat", "Settings" }
 -- { combat = true } declaring that the tab stays available in combat. A name added again (its
 -- file run again: wow-companion dev-load) is the same tab with a new page, filled anew; the old page
 -- is hidden for good (frames cannot be destroyed)
-function WC.Companion.AddTab(name, fill, opts)
+function WC.Window.AddTab(name, fill, opts)
 	if K.addTab then return K.addTab(name, fill, opts) end
 	K.added[#K.added + 1] = { name = name, fill = fill, opts = opts }
 end
--- Tabs register their typed destinations on the same owner as address links.
-WC.Companion.Opens = WC.Pages.Opens
-WC.Companion.CanOpen = WC.Pages.CanOpen
-WC.Companion.Open = WC.Pages.Open
-WC.Companion.ShowTab = WC.Pages.ShowTab
 
 -- Status, the settings page's last section: what is running and the problems, as facts
 -- read fresh while the page is shown (SettingsPage.lua), a short colour-blind-safe word
@@ -80,7 +73,7 @@ if not K.facts then
 	end
 	fact("My modules", function() return "The agents' modules running in game: " .. modules() end, modules)
 	local function blocked()
-		local list = WowCompanionAgentDB.blocked or {}
+		local list = WC.AgentStore.Blocked()
 		local b = list[#list]
 		return b and S.BAD .. ("%d kinds|r %slast %s: %s x%d|r"):format(#list, S.GREY,
 			date("%H:%M", b.at or 0), b.what, b.count or 1) or S.GOOD .. "none|r"
@@ -96,7 +89,7 @@ if not K.facts then
 	fact("Addon links", function() return "Other addons ours read (prices, the arrow, pins): " .. links() end, links)
 	-- the export's sections that failed when it was last written (Export.lua)
 	local function export()
-		local failed = WowCompanionAgentDB.exportFailures
+		local failed = WC.Export and WC.Export.Failures and WC.Export.Failures()
 		return failed and S.BAD .. ("%d part%s failed|r %s%s|r"):format(#failed,
 			#failed == 1 and "" or "s", S.GREY, failed[1]) or S.GOOD .. "whole|r"
 	end
@@ -167,7 +160,7 @@ function WC.Window.LayoutRoom(frame, publication)
 			if not mouse then visible = open and root:IsShown() end
 			ui.panel:SetShown(visible)
 		else
-			WC.Window.PublishSlots(frame)
+			WC.WindowKeys.PublishSlots(frame)
 			ui.panel:Show()
 			root:SetFrameStrata(frame:GetFrameStrata() or "DIALOG")
 			root:SetFrameLevel(frame:GetFrameLevel() + 5)
@@ -203,7 +196,7 @@ function WC.Window.LayoutRoom(frame, publication)
 		frame.chatWell:SetPoint("BOTTOMRIGHT", foot, "TOPRIGHT", inset, mouse and ASK_H or 0)
 		frame.askWell:SetPoint("BOTTOMRIGHT", foot, "TOPRIGHT", inset, 0)
 	end
-	WC.Window.RefreshPage(frame)
+	WC.WindowKeys.RefreshPage(frame)
 	if ui then
 		if visible then WC.Panel.Draw(publication) else WC.Panel.Deactivate() end
 	end
@@ -504,7 +497,7 @@ local function buildTabs(frame, messages)
 	WC.SettingsPage.Add({ kind = "dropdown", section = "Companion window", order = 10, label = "Window size",
 		text = "The size the Companion window opens at. Its corner grip changes it just for now.",
 		options = function() return frame.SIZE_NAMES or { "Small", "Medium", "Large" } end,
-		get = function() return (frame.SIZE_NAMES or {})[WowCompanionAgentDB.windowSize or 2] end,
+		get = function() return (frame.SIZE_NAMES or {})[WC.AgentStore.Get("windowSize") or 2] end,
 		set = function(name)
 			for i, n in ipairs(frame.SIZE_NAMES or {}) do
 				if n == name and frame.SetDefaultSize then frame.SetDefaultSize(i) end
@@ -513,7 +506,7 @@ local function buildTabs(frame, messages)
 	WC.SettingsPage.Add({ kind = "slider", section = "Companion window", order = 15, label = "Window scale",
 		text = "The Companion window and everything in it, apart from the rest of the interface.",
 		min = 80, max = 200, steps = 12,
-		get = function() return math.floor((WowCompanionAgentDB.windowScale or 1) * 100 + 0.5) end,
+		get = function() return math.floor((WC.AgentStore.Get("windowScale") or 1) * 100 + 0.5) end,
 		set = function(value) frame.SetWindowScale(math.floor(value + 0.5) / 100) end,
 		format = function(value) return ("%d%%"):format(math.floor(value + 0.5)) end })
 
@@ -625,7 +618,7 @@ local function buildTabs(frame, messages)
 	-- with the mouse, a right click on the chat opens its menu, as triangle does
 	-- (the window under it takes the mouse already, so this takes nothing new)
 	chatWell:EnableMouse(true)
-	chatWell:SetScript("OnMouseUp", function(_, button) if button == "RightButton" then WC.Window.Menu() end end)
+	chatWell:SetScript("OnMouseUp", function(_, button) if button == "RightButton" then WC.WindowKeys.Menu() end end)
 	-- One Ask line, with the mouse, straight under the transcript on the foot's rule, a container's
 	-- hairline between; each conversation owns its native draft, caret and history.
 	local askWell = CreateFrame("Frame", nil, frame)
@@ -665,7 +658,7 @@ local function buildTabs(frame, messages)
 		local revision = 0
 		box:SetScript("OnTextChanged", function() revision = revision + 1; paintHint() end)
 		box:SetScript("OnEscapePressed", box.ClearFocus)
-		box:SetScript("OnTabPressed", function() WC.Window.StepConversation(IsShiftKeyDown() and -1 or 1) end)
+		box:SetScript("OnTabPressed", function() WC.WindowKeys.StepConversation(IsShiftKeyDown() and -1 or 1) end)
 		local sending, history = {}, nil
 		box:SetScript("OnEnterPressed", function(self)
 			local sentRevision = revision
@@ -789,7 +782,7 @@ local function buildTabs(frame, messages)
 	-- the d-pad scrolls the chat (WindowKeys.lua): the arrows are the mouse's
 	WC.MarkIgnored(up)
 	WC.MarkIgnored(down)
-	WC.Companion.ConvList(frame, well, WowCompanion_ViewSlot())
+	WC.ConvList.Build(frame, well, WowCompanion_ViewSlot())
 
 	frame.chatWell = chatWell
 	frame.footRule = footRule
@@ -908,8 +901,8 @@ local function buildTabs(frame, messages)
 		tabCombat[i] = combat == true
 		tab:SetID(i)
 		-- L1 outside the first tab, R1 outside whichever is last (SelectTab)
-		if i == 1 then WC.Window.KeyGlyph(tab, "PADLSHOULDER"):SetPoint("RIGHT", tab, "LEFT", -KEY_GAP, 0) end
-		tab.keyNext = WC.Window.KeyGlyph(tab, "PADRSHOULDER")
+		if i == 1 then WC.WindowKeys.KeyGlyph(tab, "PADLSHOULDER"):SetPoint("RIGHT", tab, "LEFT", -KEY_GAP, 0) end
+		tab.keyNext = WC.WindowKeys.KeyGlyph(tab, "PADRSHOULDER")
 		tab.keyNext:SetPoint("LEFT", tab, "RIGHT", KEY_GAP, 0)
 		if i == 1 then
 			tab:HookScript("OnMouseDown", function(self, button)
@@ -1063,7 +1056,7 @@ local function buildTabs(frame, messages)
 			frame:SetAttribute("combatIdx", combatIdx)
 			frame:SetAttribute("onChat", chat)
 		end
-		WC.Window.AimPage(frame)
+		WC.WindowKeys.AimPage(frame)
 	end
 	frame.pages = pages
 	-- Container-level invariant: every direct non-stop child of frame is MarkIgnored so
@@ -1408,21 +1401,21 @@ local function buildLog()
 	-- The whole window, text and all, at its own scale (readable on a TV); the rest of the interface keeps its own.
 	function frame.SetWindowScale(k)
 		if InCombatLockdown() then return end
-		WowCompanionAgentDB.windowScale = k ~= 1 and k or nil
+		WC.AgentStore.Set("windowScale", k ~= 1 and k or nil)
 		frame:SetScale(k)
 		cover()
 		frame.placeRoom()
 	end
-	frame:SetScale(WowCompanionAgentDB.windowScale or 1)
+	frame:SetScale(WC.AgentStore.Get("windowScale") or 1)
 	function frame.SetDefaultSize(index)
-		WowCompanionAgentDB.windowSize = index
+		WC.AgentStore.Set("windowSize", index)
 		applySize(index)
 	end
-	applySize(WowCompanionAgentDB.windowSize or 2)
+	applySize(WC.AgentStore.Get("windowSize") or 2)
 
 	buildTabs(frame, messages)
-	WC.Window.MountLegend(frame)
-	WC.Window.FightReady(frame)
+	WC.WindowKeys.MountLegend(frame, RIM + FOOT / 2, RIM + 6)
+	WC.WindowKeys.FightReady(frame)
 	return frame
 end
 

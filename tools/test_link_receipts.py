@@ -35,8 +35,8 @@ WC.Send=function(...)
     local ok,err=pcall(send,...)
     if not ok then errors[#errors+1]=err end
 end
-"""] + [(agent / f"{name}.lua").read_text(encoding="utf-8")
-        for name in ("Agent", "JobsModel", "Jobs", "Steps")])
+""" + "WC.WindowKeys = { PublishSlots = function() end }\n"] + [(agent / f"{name}.lua").read_text(encoding="utf-8")
+        for name in ("JobsModel", "Jobs", "Steps", "Agent")])
 lua.execute(r"""
 local audit = function() end
 local function report(label,err) errors[#errors+1]=err end

@@ -25,7 +25,7 @@ WC.KeptHook(K, "focusLost", box, "OnEditFocusLost", function() finish(false) end
 box:RegisterEvent("PLAYER_REGEN_DISABLED")
 box:SetScript("OnEvent", function() finish(false) end)
 
-function WC.Companion.CanRename()
+local function canRename()
 	return not InCombatLockdown()
 end
 
@@ -43,7 +43,7 @@ local function spell(window, slot, text)
 				for letter in group:gmatch(".") do
 					letters[#letters + 1] = { letter:upper(), function() append(letter) end }
 				end
-				WC.ConvMenu.Show(letters, window.chatWell, window, back)
+				WC.Send("MENU_SHOW", letters, nil, window, back)
 			end }
 		end
 		if text ~= "" then list[#list + 1] = { "Space", function() append(" ") end } end
@@ -52,23 +52,21 @@ local function spell(window, slot, text)
 		list[#list + 1] = { "Backspace", function() spell(window, slot, text:sub(1, -2)) end }
 		list[#list + 1] = { "Save · " .. text, function() WC.Conversations.Rename(slot, text) end }
 	end
-	WC.ConvMenu.Show(list, window.chatWell, window)
+	WC.Send("MENU_SHOW", list, nil, window)
 end
 
-function WC.Companion.Rename(slot)
+local function openRename(slot)
 	if InCombatLockdown() then return end
-	local window = WC.Companion.built()
+	local window = WC.AgentStore.Built()
 	if not WC.Mouse() and not SimpleControllerKeyboard then return spell(window, slot, "") end
 	-- on the title for the conversation in view, else on its name at the right
-	local tab = window and window.convButtons and (slot == WowCompanion_ViewSlot() and window.convTitle or window.convButtons[slot])
+	local tab = WC.AgentStore.ConvAnchor(slot)
 	if not tab then return end
 	finish(false)
 	-- the window closing lets it go
 	WC.KeptHook(K, "windowHidden", window, "OnHide", function() finish(false) end)
 	K.editing = slot
-	box:SetScale(window:GetEffectiveScale() / UIParent:GetEffectiveScale())
-	box:SetFrameStrata(window:GetFrameStrata())
-	box:SetFrameLevel(window:GetFrameLevel() + 40)
+	WC.AgentStore.MatchLayer(box, 40)
 	box:ClearAllPoints()
 	box:SetPoint("LEFT", tab, "LEFT", 0, 0)
 	box:SetText(WC.Conversations.Label(slot))
@@ -82,3 +80,8 @@ function WC.Companion.Rename(slot)
 		end)
 	end
 end
+
+WC.Rename = {
+	CanRename = canRename,
+	Open = openRename,
+}

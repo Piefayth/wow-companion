@@ -1,9 +1,7 @@
 -- WowCompanion_Agent: the steps an answer carries (a batch of them, a macro,
 -- a bar slot) and what each did, in its conversation.
--- What this needs from Agent.lua comes through WC.Companion; what it
--- offers, the other files reach through their message kinds.
 
-local remember = WC.Companion.remember
+local function remember(who, text) WC.Send("AGENT_REMEMBER", who, text) end
 local handlers = {}
 
 function handlers.macro(inbox)

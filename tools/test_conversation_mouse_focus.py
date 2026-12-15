@@ -56,7 +56,7 @@ local FOOT,MOUSE_FOOT,ASK_H=2,3,4
 local foot,footRule,askLine={SetHeight=noop},{},{Fit=noop}
 WC={ChildFrame=childFrame,Link={Unheard=function() return nil end},Problem=function()end,Style={FONT={row="row"},DIM={},BRONZE={1,1,1},CLEAR=1},
     Transcript={PAD_X=1},Mouse=function() return mouse end,ConvMenu={Open=function() return menu end},Module=function() return {On=function() end} end,
-    AfterCombat=function(fn)fn()end,InCombat=function() return InCombatLockdown and InCombatLockdown()==true or false end,Conversations={Label=function(k)return k end,Wire=function(k)return k=="" and "main" or k end,Index=function() return 1 end},Window={StepConversation=function()end,LayoutRoom=function()end}}
+    AfterCombat=function(fn)fn()end,InCombat=function() return InCombatLockdown and InCombatLockdown()==true or false end,Conversations={Label=function(k)return k end,Wire=function(k)return k=="" and "main" or k end,Index=function() return 1 end},Window={LayoutRoom=function()end},WindowKeys={StepConversation=function()end}}
 GetMouseFoci=function()return {hit}end;GetCurrentKeyBoardFocus=function()return focus end
 IsModifierKeyDown=function()return shift end;IsShiftKeyDown=IsModifierKeyDown
 strtrim=function(s)return s:match("^%s*(.-)%s*$") end;WowCompanion_ViewSlot=function()return slot end
@@ -91,7 +91,7 @@ box.text='hello';box:OnEnterPressed();box:OnEnterPressed();assert(sends==1 and h
 click(outside);ack(true);assert(not focus and box.text=='')
 local main=box
 local function selectSlot(k) slot=k;frame.selectAsk(k) end
-WC.Window.StepConversation=function(dir) assert((dir==1)==not shift);selectSlot(slot=='' and 'l1' or '') end
+WC.WindowKeys.StepConversation=function(dir) assert((dir==1)==not shift);selectSlot(slot=='' and 'l1' or '') end
 main:SetFocus();main:SetText(' main draft  ');main:OnTabPressed()
 local side=box;assert(side~=main and side:GetText()=='' and side:HasFocus() and #side.history==0)
 side:SetText('side draft');shift=true;side:OnTabPressed();shift=false

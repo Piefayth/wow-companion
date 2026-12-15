@@ -37,6 +37,8 @@ MACROS = { [1] = { "Forms", "#showtooltip\n/cast Bear Form" }, [2] = { "Food", "
 BAGS = { [0] = { { itemID = 159, itemName = "Refreshing Spring Water", stackCount = 5, quality = 1 } } }
 NUM_TOTAL_EQUIPPED_BAG_SLOTS = 0
 WC = {
+	Saved = function() end,
+	Kept = function() return {} end,
 	Companion = { modules = function() return {} end },
 	Safely = function(_, f) return f() end,
 	-- Core's item names (ItemNames.lua): the game's, here every item's
@@ -83,6 +85,7 @@ def main():
     lua = luagame.runtime()
     lua.execute(GAME)
     lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion", "LiveValue.lua"), encoding="utf-8").read())
+    lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Agent", "AgentStore.lua"), encoding="utf-8").read())
     lua.execute(open(CHORDS, encoding="utf-8").read())
     lua.execute("WC.Chords.actionFrames = function() return FRAMES end")  # the frames drawing slots
     lua.execute(open(FILE, encoding="utf-8").read())
