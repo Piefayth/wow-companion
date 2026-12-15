@@ -345,6 +345,13 @@ def harvest_shapes(lua, M):
                                    rows=[dict(life=1, npc=9, dead=False, tap=False, combat=False, threat=-1,
                                               near=9, range={101: 1}, speed=0, runspeed=7, mine=False)])
                         rec.pop("as", None)
+                    # Each chunk's first edge is a calm, placed plate reading, sure to reach Places'
+                    # observation (which alone reads an edge's place): left to the draw, whether one did
+                    # flipped with the generated values (edge.y, the 2026-12-15 review)
+                    if kind == "edge" and i == 0:
+                        calm = dict(edge="in", npc=9, life=1, near=9, dead=False, loading=False, x=500, y=500, tap=False,
+                                    combat=False, target=False, threat=-1, mine=False, speed=0, runspeed=7)
+                        rec.update({k: v for k, v in calm.items() if k in fields})
                     # the last of each chunk: a row without each of its cells in turn (a reader may read
                     # one cell only where another is missing: a lesson's level where it needs no rank)
                     cells = rows.get(kind)
