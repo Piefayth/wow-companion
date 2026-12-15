@@ -210,8 +210,11 @@ def scenario_compendium_interactive(screenshot: Optional[Path] = None) -> Dict[s
             if not UI then
                 for _, v in pairs(C) do if type(v) == "table" and v.header and v.model then UI = v; break end end
             end
-            for _, it in ipairs(UI and UI.model and UI.model.items or {}) do
-                if it.key == "pick:inn" then
+            for s, idx in ipairs(UI and UI.stops or {}) do
+                local it = UI.items and UI.items[idx]
+                if it and it.key == "pick:inn" then
+                    C.BookList.choose(s)
+                    C.BookPreview.draw()
                     return not it.quiet and it.e and it.e.npc == 15174 and it.right ~= "--" and it.right:find("yd") ~= nil
                 end
             end

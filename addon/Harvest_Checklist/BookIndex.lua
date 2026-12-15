@@ -802,10 +802,10 @@ function FX.answersOf(e)
 	FX.ans[e] = a
 	return a
 end
--- what would check need p's fact on a thing ("Open its shop"); nil for a need on services
+-- What verifies need p on an unverified NPC ("Open its shop", "Talk to it").
 function FX.check(p)
-	local f = p.fact and B.FACTS[p.fact]
-	return p.sells and "Open its shop" or f and f.check
+	local f = p and p.fact and B.FACTS[p.fact]
+	return p and (p.sells and "Open its shop" or f and f.check) or "Talk to it"
 end
 
 -- why a match matched, in a row's words: what it is for its name; its title or service as the
