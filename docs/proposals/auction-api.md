@@ -145,8 +145,6 @@ commodities' `unit_price` is the price our scans' buyouts show.
 
 - Whether Blizzard refreshes each house hourly, and at what minute; `auctions.py status`
   lists the minutes between new content as they come.
-- The trading conversation wakes on the game's scans only (`scan_watch`): a player who
-  never scans gets no wakes from the snapshots.
 
 **In the game too (2026-12-02).** The Prices tab read only the game's scans, so its
 Neutral side was days old while the snapshots were minutes old (the player: "last

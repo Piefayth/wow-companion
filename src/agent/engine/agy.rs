@@ -45,8 +45,8 @@
 //!   reasoning shown as it streams, no `--effort` (agy's models carry their tier in their
 //!   name). The player's own agy settings, rules and configured MCP servers are not kept
 //!   out of the process (no flag does it); its MCP tools are not the agent's (above).
-//! - The model, unless `agent_model_<conversation>` names one, is agy's own default; a
-//!   thinking time runs on the conversation's model.
+//! - The model, unless `agent_model_<conversation>` (or `think_<conversation>` during
+//!   thinking) names one, is agy's own default.
 
 use std::{fs, io, io::Read as _, process::Command};
 
@@ -765,7 +765,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
             return;
         }
         let dir = wow_companion_settings::made_dir().unwrap();
-        fs::write(dir.join("settings.toml"), "agent_cli_l2 = \"agy\"\nagent_model_l2 = \"m1\"\n").unwrap();
+        fs::write(dir.join("settings.toml"), "agent_cli_l2 = \"agy\"\nagent_model_l2 = \"m1\"\nthink_l2 = \"m-think\"\n").unwrap();
         use crate::conversation::Conversation;
         let claude = Conversation { thread: Some("claude-thread".into()), ..Default::default() };
         claude.save("claude", "l2").unwrap();
@@ -828,6 +828,8 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         let argv = |at: usize| -> Vec<String> { seen[at]["argv"].as_array().unwrap().iter().map(|arg| arg.as_str().unwrap().to_string()).collect() };
         let after = |at: usize, flag: &str| argv(at).iter().position(|arg| arg == flag).map(|i| argv(at)[i + 1].clone());
         assert_eq!(after(0, "--model").as_deref(), Some("m1"));
+        assert_eq!(after(2, "--model").as_deref(), Some("m-think"));
+        assert_eq!(after(3, "--model").as_deref(), Some("m1"));
         assert_eq!(after(0, "--agent").as_deref(), Some(AGENT));
         assert_eq!(after(0, "--conversation"), None);
         assert_eq!(after(1, "--conversation").as_deref(), Some("c-new"));

@@ -154,8 +154,7 @@ pub enum Sender {
     /// The companion's own note: a strip arrived, the step limit, a look's reload.
     Companion,
     /// The companion's note whose run begins with the conversation's thinking time
-    /// (`start_thinking`): a scan kept, for the conversation `scan_watch` names
-    /// (market::tell_watcher), or a question an agent asked to think on (`ponder`).
+    /// (`start_thinking`), submitted via `ponder`.
     Think,
 }
 

@@ -252,10 +252,10 @@ fn append_work_rules(text: &mut String, settings: &wow_companion_settings::Setti
     }
 }
 
-/// `reflect <slot> <said> [thinking model] [turn model]`: a scan's request run by hand
-/// (a replay among them), with no job in the game: the conversation's thinking time, then its
-/// own turn, each on its model if given. What each does is printed and nothing is sent;
-/// the thinking's stream is kept in `think-<slot>.log`, the turn goes on the slot's thread.
+/// `reflect <slot> <said> [thinking model] [turn model]`: a thinking round, then the
+/// conversation's turn, run by hand with no job in the game (each on its model if given).
+/// What each does is printed and nothing is sent; the thinking's stream is kept in
+/// `think-<slot>.log`, the turn goes on the slot's thread.
 pub(crate) fn reflect(slot: &str, setup: &str, said: &str, thinking: Option<&str>, turn: Option<&str>) -> io::Result<()> {
     let slot = crate::typed::conversation(slot).ok_or_else(|| io::Error::other("unknown conversation"))?;
     let owner = Conversation::lock_file(slot)?;

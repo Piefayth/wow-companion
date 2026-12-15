@@ -132,19 +132,14 @@ The trading character's gold plus what it holds and has listed at each floor les
 
 ## A visit
 
-Blizzard's hourly snapshot reaches the conversation `scan_watch` names (settings.toml):
-a planning session (thinking time, then a turn) when 6 hours have passed since the last,
-else only the peek (`player/tools/scanpeek.py`, when the player has one), which wakes the
-conversation with a plain note naming why (a buy worth a trip, a lot gone or lapsing, a
-time planned in its wake_at file) or not at all. On a planning visit, `journal_query` with
-`resolve` scores due predictions and shows the journal with the brief the thinking left. Scans
-come only when the player is at the house (a Replicate scan, then the Reload). A visit is
-any time the trading character's gold or holdings change while the newest scan is under an
-hour old: the scan's wake, and as much a sale collected mid-visit (`visit`
-runs again at any time). An old scan is an old market: say so. A buy needs no scan:
-a buy errand's limit is checked against the house at the press, and a Look gives the live
-price. To have the player at the house when you judge the time right, an errand with a
-`due` window (agent/errands.md) puts it on their tracker, on every character (`everyone=true`).
+On a planning visit, `journal_query` with `resolve` scores due predictions and shows the journal
+with any brief a thinking round left. Scans come only when the player is at the house (a Replicate
+scan, then the Reload). A visit is any time the trading character's gold or holdings change while
+the newest scan is under an hour old (`visit` runs again at any time). An old scan is an old
+market: say so. A buy needs no scan: a buy errand's limit is checked against the house at the
+press, and a Look gives the live price. To have the player at the house when you judge the time
+right, an errand with a `due` window (agent/errands.md) puts it on their tracker, on every
+character (`everyone=true`).
 1. What was scored and what the record shows against what you expected: update the
    journal from it (a belief's probabilities, with why; a question closed or deferred).
 2. Then the work your questions call for, with any tool or the archive itself. What is

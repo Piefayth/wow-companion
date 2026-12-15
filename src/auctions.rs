@@ -17,9 +17,8 @@ pub fn start() {
     thread::spawn(|| loop {
         if wow_companion_settings::blizzard::is_set() {
             match python(&["tick"]).output() {
-                Ok(out) if out.status.success() => wake(&out.stdout),
+                Ok(out) if out.status.success() => {}
                 Ok(out) => {
-                    wake(&out.stdout);
                     for line in String::from_utf8_lossy(&out.stdout).lines().chain(String::from_utf8_lossy(&out.stderr).lines()) {
                         crate::logfile::failed(&format!("auctions: {line}"));
                     }
@@ -29,19 +28,6 @@ pub fn start() {
         }
         thread::sleep(TICK);
     });
-}
-
-/// A new snapshot of the house of the faction played (the tick's `WAKE <id>` lines)
-/// wakes the `scan_watch` conversation as a scan kept in the game does, only while the
-/// game runs (the player, 2026-12-02: L2 woken at every new Horde scan while logged in).
-fn wake(stdout: &[u8]) {
-    let ids: Vec<String> = String::from_utf8_lossy(stdout)
-        .lines()
-        .filter_map(|line| line.strip_prefix("WAKE ").map(|id| format!("{id} (Blizzard's snapshot)")))
-        .collect();
-    if !ids.is_empty() && crate::game::running() {
-        crate::market::tell_watcher(&ids);
-    }
 }
 
 /// When each house was last fetched (`auctions.py last`), for doctor.

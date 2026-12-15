@@ -119,7 +119,7 @@ The PC side:
 - `src/tray.rs`: the watcher's tray icon and menu
 - `src/auctions.rs`: `tools/auctions.py tick` every 5 minutes from the watcher, game open or not
 - `src/combatlog.rs`: `tools/combatlog.py read` every 5 minutes while the game runs
-- `src/market.rs`: keeps Market's scans; each scan kept wakes the `scan_watch` conversation
+- `src/market.rs`: keeps Market's scans
 - `src/harvest.rs`: copies Harvest's closed journal chunks off the save
 - `src/backups.rs`: copies of every save the game writes; `restore-save`
 - `src/data.rs`: the player's data repository (`player/`), committed after runs and every 5 minutes
@@ -322,8 +322,7 @@ with its reason in `tools/data_coverage_allow.txt` ("gap: Gn" until a page shows
   broken. `loaded` says whether the running game has loaded the last install.
 - `tell <conversation> <text>` is a request from Dev (the developers' session); `note` the same
   from the companion's own tools; `ponder` a note whose run begins with the conversation's
-  thinking time (`agent/think.md`). Each auction scan kept is such a note (`Sender::Think`) to the
-  conversation named by `scan_watch` in settings.toml (`market::tell_watcher`).
+  thinking time (`agent/think.md`).
 - Every tool finds the game's folder and the house it reads through `tools/game.py`, never a
   path or a faction written into it; importing it puts the tools' packages
   (`tools/requirements.txt`) in reach. The offline tools (`market.py`, `auctions.py`,

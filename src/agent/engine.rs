@@ -412,7 +412,7 @@ impl Session {
             let launch = launch.as_deref().filter(|_| !thinking);
             let (mut command, stdin) = chosen.engine.start(&mut Turn {
                 slot: &self.slot,
-                model: if thinking && name == DEFAULT.name() {
+                model: if thinking {
                     let wire = wow_companion_voice::Slot::named(&self.slot);
                     let model = if self.thinking.is_empty() { file.get(&format!("think_{wire}")) } else { Some(self.thinking.as_str()) };
                     model.or(chosen.model.as_deref())

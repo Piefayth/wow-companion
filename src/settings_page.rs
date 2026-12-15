@@ -474,9 +474,11 @@ mod tests {
     fn switching_engines_is_atomic_and_rejects_unknown_values() {
         let mut file = Settings::default();
         file.set("agent_model_quick", "custom");
+        file.set("think_quick", "custom-think");
         let original = engine::selection(&file, "quick").cli.to_owned();
         set_conversation(&mut file, "agent_cli_quick", &format!("{original} custom high")).unwrap();
         assert_eq!(file.get("agent_model_quick"), Some("custom"));
+        assert_eq!(file.get("think_quick"), Some("custom-think"));
         for (field, value) in [("cli", "unknown"), ("model", "unknown"), ("effort", "unknown"), ("other", "on")] {
             assert!(set_conversation(&mut file, &format!("agent_{field}_quick"), value).is_err());
         }
@@ -493,6 +495,7 @@ mod tests {
             assert_eq!(saved.get("agent_cli_quick"), Some(e.cli));
             assert_eq!(saved.get("agent_model_quick"), Some(model));
             assert_eq!(saved.get("agent_effort_quick"), None);
+            assert_eq!(saved.get("think_quick"), None);
         }
     }
 
@@ -591,9 +594,13 @@ fn set_agent(file: &mut Settings, key: &str, value: &str) -> Result<(), String> 
     let saved = engine::selection(file, wire);
     if !(saved.cli == cli && saved.model == Some(model)) && e.model(model).is_none() { return Err(invalid()); }
     if !effort.is_empty() && !e.efforts.contains(&effort) { return Err(invalid()); }
+    let switching = saved.cli != cli;
     file.set(key, cli);
     file.set(&format!("agent_model_{wire}"), model);
     file.set(&format!("agent_effort_{wire}"), effort);
+    if switching {
+        file.set(&format!("think_{wire}"), "");
+    }
     Ok(())
 }
 

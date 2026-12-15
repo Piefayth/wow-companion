@@ -145,9 +145,6 @@ fn keep_saves(addons: &Path) {
             Err(err) => eprintln!("  harvest: {err}"),
         }
         harvest::upload_pending();
-        // Kept, never a wake (the player, 2026-12-09): a reload after a manual scan
-        // woke Trade too often, on data older than Blizzard's hourly snapshot. Only
-        // the snapshot (auctions.rs `wake`) wakes the scan_watch conversation.
         match market::keep(account, &mut market) {
             Ok(ids) if !ids.is_empty() => println!("  market: kept {}", ids.join(", ")),
             Err(err) => eprintln!("  market: {err}"),
