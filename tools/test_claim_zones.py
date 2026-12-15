@@ -28,7 +28,7 @@ function timer() RUN_TIMERS() return drain() end
 PUBLISHED=0;local apply=c.BookStore.applyClaim;c.BookStore.applyClaim=function(...)PUBLISHED=PUBLISHED+1;return apply(...)end
 """)
 b.reindex(L,"CompendiumEGLink")
-L.execute("""local c=HarvestChecklist;c.Read();drain();assert(c.LoadLog.pendingClaimZones>0 and not c.BookIndex.claimsMarked)
+L.execute("""local c=HarvestChecklist;c.Read();drain();assert(c.LoadLog.pendingClaimZones>0 and not c.BookStore.claimsMarked)
 """)
 bk=c.BookStore.catalogue;e=c.BookStore.entry("npc",900011)[0];f=c.BookIndex
 print('entries waiting on initial missing map data',c.LoadLog.pendingClaimZones,flush=True)
@@ -72,7 +72,7 @@ L.execute("""local f=HarvestChecklist.BookIndex;local original=HarvestChecklist.
 for stage in (1,2,3):
  g.STAGE=stage;g.PUBLISHED=0;g.Q=L.table();g.timer();print('stage',stage,'pending',c.LoadLog.pendingClaimZones,'rebound',g.PUBLISHED,flush=True)
 L.execute("""local c=HarvestChecklist;local f=c.BookIndex;local bk=c.BookStore.catalogue;local e=c.BookStore.entry("npc",900011)
-assert(c.LoadLog.pendingClaimZones==0 and f.claimsMarked)
+assert(c.LoadLog.pendingClaimZones==0 and c.BookStore.claimsMarked)
 assert(e.maps[MAP]==0 and not e.maps[1414] and e.claims.points[MAP] and c.Claims.Npc(900011).points[1414])
 assert(resolved(e) and #HarvestChecklist.BookStore.othersAt(e,MAP)==1)
 assert(c.BookListModel.nearestAll().repair.here>START_HERE)

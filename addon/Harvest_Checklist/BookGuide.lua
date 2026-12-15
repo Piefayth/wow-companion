@@ -339,9 +339,15 @@ function GD.start(sub)
 	if GD.cur.npc then GD.frame:RegisterEvent("NAME_PLATE_UNIT_ADDED") end
 	GD.step()
 end
+function GD.reached(key, at)
+	local g = GD.cur
+	if g and g.key == key and at and at >= g.since then GD.found() end
+end
 C.BookGuide = GD -- the window test walks the player through a guide
+function GD.setSubject(fn) GD.subjectFn = fn end
 function GD.intent()
-	local r, g, map = GD.subject()
+	if not GD.subjectFn then return end
+	local r, g, map = GD.subjectFn()
 	local key = g and ("ground:%d:%d"):format(map, g.cell) or r and r.key
 	if key then return key, WC.Aim.Holds("compendium", key), r, g, map end
 end

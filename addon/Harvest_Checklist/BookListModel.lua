@@ -271,7 +271,7 @@ end
 -- record last, under "Not recorded". The counts are FX's, kept as records come (FX.zoneCounts); none
 -- shown until they have caught up after a reload (the page's status says what it waits on)
 local function zonesList(ent)
-	if not (Store.mapsReady() and FX.zonesCaught) then
+	if not (Store.mapsReady() and FX.isZonesCaught()) then
 		return { { key = "pending", kind = "fact", name = Fmt.PENDING, quiet = true } }, true
 	end
 	local pmap = player()
@@ -546,7 +546,7 @@ local function findRows(ent, out, search, result, prevItems)
 		return
 	end
 	-- the whole index answered, or what of it is built so far (said in the band, and by the count)
-	local whole = Store.mapsReady() and FX.built and not result.job
+	local whole = Store.mapsReady() and FX.isBuilt() and not result.job
 	local function page(step, words)
 		out[#out + 1] = WC.Row.Command { key = "page:" .. step, name = words,
 			action = { words = words, fn = function() FX.page(step,search) Store.wake() end } }
@@ -653,20 +653,20 @@ local function searchModel(ent, search, answer, prevItems)
 	local result = { items = {homeField(search)}, homeFacts = ent.homeFacts or homeFacts(), after = ent.after,
 		order = ent.order, query = ent.query, reorder = ent.reorder or answer.rerank }
 	findRows(result, result.items, search, answer, prevItems)
-	result.waiting = (answer.job ~= nil or not FX.built) or nil
+	result.waiting = (answer.job ~= nil or not FX.isBuilt()) or nil
 	return result
 end
 local function stageSearch(reader, search, job, top, pace)
 	if not reader or not reader.stage or (reader.search or FX) ~= search then return end
 	local q = reader.request
 	if not q or q.place.kind ~= "home" or not q.current() then return end
-	local built, ready, rev = FX.built, Store.mapsReady(), reader.revision
+	local built, ready, rev = FX.isBuilt(), Store.mapsReady(), reader.revision
 	local wants = Fmt.setWants()
 	local result = searchModel(reader.place, search, {query=job.text, top=top, n=job.n, rerank=job.rerank})
 	result.wants = wants
 	reader.stage(result.items, pace, reader)
 	return function()
-		if q.current() and built == FX.built and ready == Store.mapsReady() and rev == reader.revision then
+		if q.current() and built == FX.isBuilt() and ready == Store.mapsReady() and rev == reader.revision then
 			q.result, q.revision = result, rev
 		end
 	end
@@ -674,7 +674,7 @@ end
 L.reader("matches", { words = "Finding matches", stage = stageSearch,
 	forPlace = function(ent, reader) return ent.place.kind == "home" and FX.asked(reader and reader.search) end,
 	pending = function(ent, reader)
-		return ent.place.kind == "home" and FX.built and (reader.search or FX).job ~= nil
+		return ent.place.kind == "home" and FX.isBuilt() and (reader.search or FX).job ~= nil
 	end,
 	progress = function(_, _, reader)
 		local j = (reader.search or FX).job
@@ -837,15 +837,14 @@ local function model(ent)
 		if not map then
 			return {items={{key="map",note="Current zone unavailable"}},chips=chips,chip=ent.filter or "all"}
 		elseif map == "none" then
-			claimsPending = not Store.mapsReady() or not FX.zonesCaught
+			claimsPending = not Store.mapsReady() or not FX.isZonesCaught()
 			items = {}
-			for key,count in pairs(FX.counts.of) do
-				C.Checkpoint.Pace()
-				local e = count.none and Store.entryOf(key)
+			FX.eachUnmapped(function(key)
+				local e = Store.entryOf(key)
 				if e and B.Holds(e,ent.filter or "all") then
 					items[#items+1] = P.thingRow(e,nil,false)
 				end
-			end
+			end)
 			table.sort(items, byName)
 		else
 			items, waiting, claimsPending = onMap(ent, map, ent.filter or "all", set == "zone")
@@ -1058,11 +1057,11 @@ local function snapshot(ent,links)
 	return {place=place,address=ent.address,part=ent.part,filter=ent.filter,find=ent.find,source=ent.source,
 		map=player(),order=ent.order,reorder=ent.reorder,shownRows=ent.shownRows,query=ent.query,after=ent.after,
 		links=links and {quote=links.quote,buy=links.buy,sell=links.sell},
-		tx=C.journal.tx,root=FX.personal,pack=C.Claims.Generation(),home=place.kind=="home" and (ent.find or FX.want)}
+		tx=C.journal.tx,root=FX.root(),pack=C.Claims.Generation(),home=place.kind=="home" and (ent.find or FX.want)}
 end
 local function matches(q,ent,links)
 	local p,a = ent.place,q.place
-	return q.tx==C.journal.tx and q.root==FX.personal and q.pack==C.Claims.Generation()
+	return q.tx==C.journal.tx and q.root==FX.root() and q.pack==C.Claims.Generation()
 		and q.address==ent.address and q.filter==ent.filter and q.source==ent.source and q.find==ent.find
 		and q.part==ent.part and q.map==player() and q.home==(p.kind=="home" and (ent.find or FX.want))
 		and a.id==p.id and a.key==p.key and a.kind==p.kind and a.set==p.set and a.arg==p.arg
@@ -1125,7 +1124,7 @@ function List.prepare(ent,links,reader)
 		q.held = held and keepField(held, ent) or nil
 		Store.asking(reader,q.place)
 		reader.reset()
-		if reader.search then FX.searches[reader.search],reader.search = nil,nil end
+		if reader.search then FX.unregisterSearch(reader.search); reader.search = nil end
 		if q.place.kind=="home" and q.find~=nil then
 			reader.search = {}
 			FX.search(q.find,reader.search)

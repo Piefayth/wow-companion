@@ -22,6 +22,22 @@ function MK.chartHouse()
 	local Mk = Src.Market()
 	return Mk and (Mk.Open and Mk.Open() or Mk.Home())
 end
+function MK.invalidate() MK.home = nil end
+function MK.clearVisit(keepPlace)
+	if not keepPlace or (MK.visit and MK.visit.place ~= keepPlace) then MK.visit = nil end
+end
+function MK.currentVisit() return MK.visit end
+function MK.isVisit(q) return q ~= nil and q == MK.visit end
+function MK.visitStatus()
+	local q = MK.visit
+	return q ~= nil, q and q.wait == true or false
+end
+function MK.visitFor(place, item)
+	local q = MK.visit
+	if q and q.place == place and (not item or q.id == item) then
+		return q, q.house, q.look
+	end
+end
 -- Only the current visit can publish its dated observation.
 function MK.priceVisit(p, refresh)
 	local t, Mk = Src.Trade(), Src.Market()

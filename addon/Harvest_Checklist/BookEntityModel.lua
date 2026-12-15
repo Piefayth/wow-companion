@@ -7,7 +7,7 @@ local questTitle, me, questsOf, zoneName, isWide = Fmt.questTitle, Fmt.me, Fmt.q
 local player, yards, day, money, pct = Fmt.player, Fmt.yards, Fmt.day, Fmt.money, Fmt.pct
 local join, plural, levels, whereWords, gapsOf = Fmt.join, Fmt.plural, Fmt.levels, Fmt.whereWords, Fmt.gapsOf
 local questState, ICONS, QUEST_WORDS, QUEST_ORDER = Fmt.questState, Fmt.ICONS, Fmt.QUEST_WORDS, Fmt.QUEST_ORDER
-local ART, SERVICE, TRAINER, CLASS, NO_ICON = Fmt.ART, Fmt.SERVICE, Fmt.TRAINER, Fmt.CLASS, Fmt.NO_ICON
+local ART, serviceName, TRAINER, CLASS, NO_ICON = Fmt.ART, Fmt.serviceName, Fmt.TRAINER, Fmt.CLASS, Fmt.NO_ICON
 local COIN_ICON, NOTE_ICON, ATLAS, price, REPAIR_ATLAS = Fmt.COIN_ICON, Fmt.NOTE_ICON, Fmt.ATLAS, Fmt.price, Fmt.REPAIR_ATLAS
 local names, dayWords, egWords = Fmt.names, Fmt.dayWords, Fmt.egWords
 local itemRow, levelKey = P.itemRow, P.levelKey
@@ -467,7 +467,8 @@ end
 function Entity.serviceRows(e)
 	local rows = {}
 	for _, what in ipairs(B.Services(e)) do
-		if SERVICE[what] then rows[#rows + 1] = { key = "svc:" .. what, kind = "fact", name = SERVICE[what], right = "", atlas = "chatballon" } end
+		local label = serviceName(what)
+		if label then rows[#rows + 1] = { key = "svc:" .. what, kind = "fact", name = label, right = "", atlas = "chatballon" } end
 	end
 	local repairs = B.Fact(e, "repair")
 	if repairs or (repairs == nil and e.claims and e.claims.repairs) then
@@ -742,10 +743,10 @@ function Entity.thingHowSections(e)
 	end
 	local used = {}
 	for what, t in pairs(e.windows or {}) do
-		if SERVICE[what] and (t or 0) > 0 then used[#used + 1] = { what = what, t = t } end
+		if serviceName(what) and (t or 0) > 0 then used[#used + 1] = { what = what, t = t } end
 	end
 	table.sort(used, function(a, b) return a.what < b.what end)
-	for _, u in ipairs(used) do say("used:" .. u.what, ("You first used it as %s on %s."):format(SERVICE[u.what]:lower(), dayWords(u.t))) end
+	for _, u in ipairs(used) do say("used:" .. u.what, ("You first used it as %s on %s."):format(serviceName(u.what):lower(), dayWords(u.t))) end
 	if e.vendor then
 		say("shop", ("You read its shop on %s%s."):format(dayWords(e.vendor.time) or "a day not recorded", e.vendor.whole and ", every ware" or ", in part"))
 	end

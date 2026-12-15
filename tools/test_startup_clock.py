@@ -70,7 +70,7 @@ local c=HarvestChecklist
 local warmed=false
 WC.StartupMark=function(k)
  if k=="Compendium warm" then
-  assert(c.BookIndex.claimsDone and c.BookIndex.built)
+  assert(c.BookStore.claimsReady() and c.BookIndex.built)
   assert(not c.BookIndex.namesDone, "search catalogue must stay lazy while nobody is searching")
   warmed=true
  end

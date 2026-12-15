@@ -145,11 +145,11 @@ def main():
         -- and other players' records applied, the book known (c.BookStore.known): their reader driven
         -- on between frames too (the stand-in's clock gives it one record a frame)
         for _=1,4000 do
-            if c.BookIndex.claimsDone then break end
+            if c.BookStore.claimsReady() then break end
             TICK(0.6)
             for _=1,20 do c.BookStore.claimWork() end
         end
-        assert(c.BookIndex.claimsDone, "the book is known")
+        assert(c.BookStore.claimsReady(), "the book is known")
         -- the evidence pack not loaded (once local records are ready): explicit absence, never spinning forever
         assert(notes(424242)=="No source recorded. The item evidence pack is unavailable.", notes(424242))
         I.baked="1.60.1.71309 / 2026-12-07 21:15"
@@ -245,7 +245,7 @@ def main():
         local origClaim = c.BookStore.claimWork
         c.BookStore.claimWork = function() return false end
         for _=1,400 do if c.Ready() then break end tick(1) end
-        assert(c.Ready() and not fx.claimsDone and select(2,c.BookStore.itemSources(424242)))
+        assert(c.Ready() and not c.BookStore.claimsReady() and select(2,c.BookStore.itemSources(424242)))
         local p2 = WC.Pages.Resolve("item:159", { owner = owner })
         for _=1,30 do local w=c.BookItemModel.itemWays(159); if w and not w.localPending then break end tick(1) end
         local p3 = WC.Pages.Resolve("item:159", { owner = owner })
@@ -367,11 +367,11 @@ def main():
         -- and other players' records applied, the book known (c.BookStore.known): their reader driven
         -- on between frames too (the stand-in's clock gives it one record a frame)
         for _=1,4000 do
-            if c.BookIndex.claimsDone then break end
+            if c.BookStore.claimsReady() then break end
             TICK(0.6)
             for _=1,20 do c.BookStore.claimWork() end
         end
-        assert(c.BookIndex.claimsDone, "the book is known")
+        assert(c.BookStore.claimsReady(), "the book is known")
         local id,s=274491,1294289
         local get=c.BookItemModel.getItSection(id,c.BookItemModel.itemWaySections(id))
         local sellers,differ={},nil

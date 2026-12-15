@@ -18,6 +18,7 @@ for key, label in pairs({ banker = "Banker", taxiNode = "Flight master", binder 
 	talentMaster = "Talents", spiritHealer = "Spirit healer", areaSpiritHealer = "Spirit healer",
 	transmogrifier = "Transmogrifier", characterBanker = "Banker", accountBanker = "Warband bank",
 	blackMarketAuctioneer = "Black market" }) do Fmt.SERVICE[key] = label end
+function Fmt.serviceName(key) return key and Fmt.SERVICE[key] end
 Fmt.TRAINER = { general = 0, profession = 2, pet = 3 }
 Fmt.NODE_WORDS = { [182] = "Herb", [186] = "Ore" }
 Fmt.CLASS = { elite = "elite", rare = "rare", rareelite = "rare elite", worldboss = "boss", minus = "weak" }
@@ -47,6 +48,14 @@ function Fmt.want(kind, id)
 	if not id then return end
 	local set = Fmt.wants and Fmt.wants[kind]
 	if set then set[id] = true end
+end
+function Fmt.getWants() return Fmt.wants end
+function Fmt.clearAsked(kind, id)
+	if not id then return nil end
+	local set = Fmt.wants and Fmt.wants[kind]
+	local had = set and set[id]
+	if had then set[id] = nil end
+	return had
 end
 function Fmt.setWants(w)
 	Fmt.wants = w or { items = {}, spells = {}, quests = {}, npcs = {} }

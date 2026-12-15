@@ -44,7 +44,7 @@ function detail(id,map)
     return p,frames
 end
 function settle()
-    untilDone(function() return X.claimsDone and X.built and not next(S.jobs) end)
+    untilDone(function() return S.claimsReady() and X.built and not next(S.jobs) end)
     assert(not C.LoadLog.jobError and not C.LoadLog.placeError)
 end
 function destinations()
@@ -680,7 +680,7 @@ def yielding_each():
 
         -- Scheduled restored models across zone, professions, item, and recipe with unconditional pace yielding.
         C.Read()
-        untilDone(function() return C.Ready() and X.claimsDone and not next(S.jobs) end)
+        untilDone(function() return C.Ready() and S.claimsReady() and not next(S.jobs) end)
         local me = C.BookFormat.me()
         S.book.taxis = S.book.taxis or {}
         S.book.recipes = S.book.recipes or {}

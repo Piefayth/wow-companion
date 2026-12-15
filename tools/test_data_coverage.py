@@ -793,9 +793,9 @@ C.Read()
 BOOKPAGE:Show()
 for _ = 1, 4000 do
 	frames(1)
-	if C.BookIndex.claimsDone and C.Ready() then break end
+	if C.BookStore.claimsReady() and C.Ready() then break end
 end
-if not C.BookIndex.claimsDone then problems[#problems + 1] = "the claims were never folded" end
+if not C.BookStore.claimsReady() then problems[#problems + 1] = "the claims were never folded" end
 local book = C.BookStore.catalogue
 local SRC, NAV = PROVIDED.itemSource, PROVIDED.nav
 -- a thing's page and every page of it a level down (its drops' list, How we know): a door's page reads

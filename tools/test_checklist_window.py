@@ -1621,9 +1621,9 @@ end
 BOOKPAGE:Show()
 for _ = 1, 600 do
 	frames(1)
-	if C.BookIndex.claimsDone and not C.BookStore.finding() then break end
+	if C.BookStore.claimsReady() and not C.BookStore.finding() then break end
 end
-if not C.BookIndex.claimsDone then problem("claims never folded") end
+if not C.BookStore.claimsReady() then problem("claims never folded") end
 local book = C.BookStore.book
 local v, w, s8 = C.BookStore.catalogue.npcs[900], C.BookStore.catalogue.npcs[901], C.BookStore.catalogue.npcs[8]
 if not (v and v.unseen and B.KindOf(v) == "vendor") then problem("claimed vendor 900: unseen %s kind %s", tostring(v and v.unseen), tostring(v and B.KindOf(v))) end

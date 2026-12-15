@@ -66,17 +66,15 @@ local function changed(kind, key, e, record, at)
 		UI.heated = true
 	elseif kind == "item" then
 		Rows.invalidateItem(key)
-		local wanted = (UI.wants and UI.wants.items[key]) or (Fmt.askedItems and Fmt.askedItems[key])
+		local wanted = Fmt.clearAsked("items", key) or (UI.wants and UI.wants.items[key])
 		if wanted or (UI.recordTip and UI.recordTip.item == key) then
 			if UI.wants then UI.wants.items[key] = nil end
-			if Fmt.askedItems then Fmt.askedItems[key] = nil end
 			UI.soon()
 		end
 	elseif kind == "quest" then
-		local wanted = not key or (UI.wants and UI.wants.quests[key]) or (Fmt.askedQuests and Fmt.askedQuests[key])
+		local wanted = Fmt.clearAsked("quests", key) or not key or (UI.wants and UI.wants.quests[key])
 		if wanted then
 			if UI.wants and key then UI.wants.quests[key] = nil end
-			if Fmt.askedQuests and key then Fmt.askedQuests[key] = nil end
 			UI.soon()
 		end
 	elseif kind == "npc" then
@@ -101,8 +99,7 @@ local function changed(kind, key, e, record, at)
 				touched[key] = true
 			end
 		end
-		local guide = GD.cur
-		if REACHED[record] and guide and guide.key == key and at and at >= guide.since then GD.found() end
+		if REACHED[record] then GD.reached(key, at) end
 	elseif kind == "place" then
 		if not FX.asked() or place.kind ~= "home" or FX.hits[key] then
 			touched[key] = true
@@ -281,7 +278,7 @@ end
 -- A refresh retires the previous quote, including when the house never answers.
 function UI.priceVisit(place, refresh)
 	if WC.InCombat() then
-		if refresh or MK.visit and MK.visit.place ~= place then MK.visit = nil end
+		MK.clearVisit(not refresh and place or nil)
 		UI.deferredQuote = place
 		return
 	end
@@ -323,7 +320,7 @@ local function draw()
 	local id = ent.place.kind == "thing" and tonumber(ent.place.key:match("^item:(%d+)$"))
 	if id then
 		local canOpen = Src.Companion().CanOpen
-		links = { quote = MK.visit, buy = canOpen and canOpen("buy", id), sell = canOpen and canOpen("selling", id) }
+		links = { quote = MK.currentVisit(), buy = canOpen and canOpen("buy", id), sell = canOpen and canOpen("selling", id) }
 	end
 	local model = List.prepare(ent,links,UI.reader)
 	UI.wants = model.wants or { items = {}, spells = {}, quests = {}, npcs = {} }
@@ -489,8 +486,9 @@ end
 local function current()
 	local ent = nav:Top()
 	if ent.place.kind == "chart" then
-		if MK.visit then
-			return Row.Command({ action = { words = "Refresh", wait = MK.visit.wait,
+		local hasVisit, waiting = MK.visitStatus()
+		if hasVisit then
+			return Row.Command({ action = { words = "Refresh", wait = waiting,
 				fn = function() UI.priceVisit(ent.place, true) end } })
 		end
 	elseif ent.place.kind == "map" then
@@ -508,7 +506,7 @@ local function enter(it)
 	if a then
 		if a.command == "filter" then return UI.setFilter(it.setFilter) end
 		if a.command == "map" then return UI.openSubjectMap(it.map, it) end
-		if a.command == "refresh" and it.quote == MK.visit then return UI.priceVisit(nav:Top().place, true) end
+		if a.command == "refresh" and MK.isVisit(it.quote) then return UI.priceVisit(nav:Top().place, true) end
 	end
 	-- a link to another tab (the Counter's Sell on this item): that tab, this page beneath it
 	if it.dest and it.dest.place.kind == "link" then
@@ -664,11 +662,11 @@ local function subjectRow()
 	if top.kind == "thing" then return Store.read(UI.reader,P.subject,(P.thingOf(top.key))) end
 end
 
-GD.subject = function()
+GD.setSubject(function()
 	local place = nav:Top().place
 	local ground = place.kind == "map" and UI.mapGround
 	return not ground and subjectRow(), ground, place.map
-end
+end)
 -- The search's box: a box of ours over Home's search row (UIParent's, made at load and anchored to
 -- the protected window, so the controller's keyboard writes into no box inside a protected frame;
 -- Simple Controller: Keyboard names it safe). Cross focuses it, nothing more: the player types with
@@ -1122,9 +1120,10 @@ function UI.bindPage(p)
 		Store.focus(nil)
 		Store.follow("lookahead",1,{})
 		Store.asking("map",nil)
-		Store.during = nil
+		Store.clearDuring()
 		if not p:IsShown() and p.host and p.host.clearAnchor then p.host.clearAnchor() end
-		MK.visit, UI.deferredQuote = nil, nil
+		MK.clearVisit()
+		UI.deferredQuote = nil
 		UI.hoverAt = nil
 		Rows.rowTip(nil)
 		UI.reader.close()
@@ -1158,7 +1157,7 @@ function UI.bindPage(p)
 		end
 	end)
 	bus:On("MARKET_SCAN", function()
-		MK.home = nil
+		MK.invalidate()
 		again()
 	end)
 	bus:On("AH_BOUGHT", again)
@@ -1171,7 +1170,7 @@ function UI.bindPage(p)
 	changes:RegisterEvent("PLAYER_TARGET_CHANGED")
 	changes:RegisterEvent("OWNED_AUCTIONS_UPDATED")
 	changes:SetScript("OnEvent", function(_, event)
-		if event == "AUCTION_HOUSE_CLOSED" then MK.visit = nil end
+		if event == "AUCTION_HOUSE_CLOSED" then MK.clearVisit() end
 		again()
 	end)
 end

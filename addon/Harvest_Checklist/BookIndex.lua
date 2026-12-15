@@ -2,12 +2,33 @@
 local C = HarvestChecklist
 local Src, B, R, Fmt = C.Sources, C.Book, C.Game, C.BookFormat
 local keyOf, questsOf, nameOf, zoneName, isWide = Fmt.keyOf, Fmt.questsOf, Fmt.nameOf, Fmt.zoneName, Fmt.isWide
-local gapsOf, says, SERVICE, TRAINER = Fmt.gapsOf, Fmt.says, Fmt.SERVICE, Fmt.TRAINER
+local gapsOf, says, serviceName, TRAINER = Fmt.gapsOf, Fmt.says, Fmt.serviceName, Fmt.TRAINER
 local FX = C.BookIndex or { zonesCaught = false, ix = C.Find.New(), dirty = {}, q = {}, qh = 1, qt = 0, built = false, waitItem = {}, waitQuest = {},
 	query = "", hits = {}, n = 0, want = "", top = {} }
 C.BookIndex = FX
 
 FX.SHOWN = 100 -- a search's rows made, in its order (findRows)
+
+local function newPersonal() return {byItem={},byMap={},byQuest={},services={},search={},rewards={}} end
+FX.personal = FX.personal or newPersonal()
+if C.Kept then C.Kept("index", FX, "personal", newPersonal) end
+function FX.root() return FX.personal end
+function FX.hasPersonalItem(id) return FX.personal.byItem[id] ~= nil end
+function FX.pinItem(id, delta) C.Checkpoint.Pin(FX.personal.byItem, id, delta) end
+function FX.personalQuests() return FX.personal.byQuest end
+function FX.fileRewards(id, q)
+	local rewards = FX.personal.rewards
+	for _, h in pairs(q.handin) do
+		for _, list in ipairs({h.rewards or {}, h.choices or {}}) do
+			for item in pairs(list) do
+				local set = rewards[item] or {}
+				rewards[item], set[id] = set, true
+			end
+		end
+	end
+end
+function FX.hasReward(item) return next(FX.personal.rewards[item] or {}) ~= nil end
+function FX.rewardQuests(item) return FX.personal.rewards[item] end
 
 function FX.recipeWitness(spell)
 	local book = C.Journal("book")
@@ -49,6 +70,8 @@ function FX.resetPostings()
 	end
 	FX.itemRevision = FX.revisions.byItem
 end
+function FX.itemRev(id) return FX.itemRevision[id] end
+function FX.spellRev() return FX.spellRevision end
 local function invalidate(name,id)
 	local rev = FX.revisions[name]
 	rev[id] = (rev[id] or 0)+1
@@ -56,6 +79,8 @@ local function invalidate(name,id)
 end
 local lookup
 FX.packedMaps = FX.packedMaps or {}
+function FX.setPackedMaps(packed) FX.packedMaps = packed or {} end
+function FX.packedMap(npc) return FX.packedMaps[npc] end
 local function readPosting(name,id,pause)
 	local pages = FX.personal[name]
 	local tail = pages[id]
@@ -214,7 +239,7 @@ local function countDue(stop)
 end
 -- the background's share (a slice of the frame's): whether a count changed, or the counts first
 -- caught up after a reload (FX.zonesCaught, below)
-function FX.countWork(spent,pace)
+function FX.countWork(spent, pace, claimsDone)
 	if not zc.started then
 		zc.started=true
 		zc.scan=coroutine.wrap(function()
@@ -227,13 +252,24 @@ function FX.countWork(spent,pace)
 		zc.scan=nil
 	end
 	local changed = countDue(spent)
-	if not FX.zonesCaught and C.Ready() and FX.claimsDone and zc.di >= #zc.due then
+	if not FX.zonesCaught and C.Ready() and claimsDone and zc.di >= #zc.due then
 		FX.zonesCaught = true
 		return true
 	end
 	return changed
 end
 function FX.counted() return zc.started and not zc.scan and zc.di >= #zc.due end
+function FX.isZonesCaught() return FX.zonesCaught == true end
+function FX.countProgress()
+	if zc.scan then return 0, 0 end
+	return zc.di, #zc.due
+end
+function FX.eachUnmapped(fn)
+	for key, c in pairs(zc.of) do
+		C.Checkpoint.Pace()
+		if c.none then fn(key) end
+	end
+end
 -- the counts as they stand: { n = { [map] = things }, marks = { [map] = things marked }, none = things
 -- with no map on record }
 function FX.zoneCounts(entryOf)
@@ -269,6 +305,14 @@ function FX.arrived(t, id)
 	for _, e in pairs(holders) do FX.mark(e) end
 	return true
 end
+function FX.itemArrived(id)
+	local a = FX.arrived(FX.waitItem, id)
+	local b = FX.indexItemArrived(id)
+	return a or b
+end
+function FX.questArrived(id)
+	return FX.arrived(FX.waitQuest, id)
+end
 
 -- what a thing is, in words a player searches by (the service field's besides its services)
 FX.KIND_WORDS = { vendor = "Vendor", trainer = "Trainer", giver = "Quest giver" }
@@ -276,7 +320,7 @@ FX.KIND_WORDS = { vendor = "Vendor", trainer = "Trainer", giver = "Quest giver" 
 -- reference labels are resolved against the current client and packs.
 function FX.serviceWords(e)
 	local words = {}
-	for _,what in ipairs(B.Services(e)) do words[#words+1]=SERVICE[what] end
+	for _,what in ipairs(B.Services(e)) do words[#words+1]=serviceName(what) end
 	for _,kind in ipairs({"vendor","trainer","giver"}) do
 		if B.Holds(e,kind) then words[#words+1]=FX.KIND_WORDS[kind] end
 	end
@@ -286,7 +330,8 @@ end
 
 -- One forward record per address deduplicates all its inverse postings.
 -- Readers recheck the current observation before displaying a historical hit.
-function FX.project(index,e)
+function FX.project(e)
+	local index = FX.personal
 	local key = keyOf(e)
 	local record = index.search[key] or {}
 	local function post(name,id)
@@ -374,13 +419,13 @@ end
 
 -- Only live changes and personal records need a mutable search entry.
 function FX.searchable(e) return B.KindOf(e) ~= nil end
--- whether every claim is applied and on its zone (none waiting on the game's maps, the zone retry queue)
-function FX.claimsPlaced()
-	if not FX.claimsMarked and FX.claimsDone and C.LoadLog.pendingClaimZones == 0 then
-		FX.claimsMarked = true
-		if WC.StartupMark then WC.StartupMark("Pack claims ready") end
+function FX.markNpcChanged(e)
+	FX.recount(e)
+	if FX.searchable(e) or FX.ans[e] ~= nil then
+		FX.mark(e)
+		FX.built = false
+		return true
 	end
-	return FX.claimsMarked == true
 end
 local function isPlaceholderItem(ent, id)
 	if not ent or not ent.texts or #ent.texts ~= 1 then return false end
@@ -522,9 +567,8 @@ local function referenceName(kind, id)
 	local name = C.Claims.BaselineName(kind, id)
 	if name then return C.Claims.PackedName(kind, id) or name end
 end
-function FX.work(spent, pace)
+function FX.work(spent, pace, claimsDone)
 	if spent() then return end
-	FX.claimsPlaced()
 	if FX.searching() and not FX.namesDone and C.Ready() then
 		if not FX.namesJob then
 			C.LoadLog.namesBuilds = (C.LoadLog.namesBuilds or 0) + 1
@@ -587,7 +631,7 @@ function FX.work(spent, pace)
 	end
 	if start then C.LoadLog.entriesMS = (C.LoadLog.entriesMS or 0) + debugprofilestop() - start end
 	local built = false
-	if FX.qh > FX.qt and FX.claimsDone and C.Ready() and (not FX.searching() or FX.namesDone) then
+	if FX.qh > FX.qt and claimsDone and C.Ready() and (not FX.searching() or FX.namesDone) then
 		FX.q, FX.qh, FX.qt = {}, 1, 0
 		built = not FX.built
 		FX.built = true
@@ -597,6 +641,42 @@ function FX.work(spent, pace)
 		end
 	end
 end
+function FX.isBuilt() return FX.built == true end
+function FX.isNamesDone() return FX.namesDone == true end
+function FX.indexProgress()
+	if not FX.namesDone then return FX.namesAt or 0, FX.namesTotal or 0 end
+	return FX.qh - 1, FX.qt
+end
+function FX.indexIdle()
+	return (not FX.searching() or FX.namesDone) and FX.qh > FX.qt
+		and not (FX.syncJob or FX.pendingItems or FX.pendingRecipes or FX.pendingSpells)
+end
+function FX.needsWork()
+	return not FX.built or FX.qh <= FX.qt or FX.pendingItems ~= nil or FX.pendingRecipes ~= nil or FX.pendingSpells ~= nil
+end
+function FX.resetForClaims(rebuild, schedule)
+	if rebuild then
+		FX.ix = C.Find.New()
+		FX.subscribe(schedule)
+		for s in pairs(FX.searches) do
+			local text = s.want
+			s.want = nil
+			FX.search(text, s)
+		end
+		FX.namesDone, FX.namesJob, FX.built, FX.zonesCaught = nil, nil, false, false
+		FX.packedMaps = {}
+		FX.resetCounts()
+	end
+	FX.resetPostings()
+	FX.extra = {}
+end
+function FX.unregisterSearch(s) if s then FX.searches[s] = nil end end
+function FX.eachSearch(fn)
+	for s in pairs(FX.searches) do if fn(s) then return true end end
+end
+function FX.entry(key) return FX.ix.entries[key] end
+function FX.score(m, key, entry) return C.Find.Score(FX.ix, m, key, entry) end
+function FX.match(text, pace, indexes, localized) return C.Find.Match(FX.ix, text, pace, indexes, localized) end
 
 -- A live query subscribes to its catalogue. A changed posting can add, replace
 -- or remove exactly one hit. A new query owns a separate result set.

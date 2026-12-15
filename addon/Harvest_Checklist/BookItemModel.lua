@@ -264,19 +264,21 @@ local function itemOf(place)
 	if side == "item" or side == "known" or P.GET_SIDE[side] then return tonumber(id) end
 end
 local function inputs(id)
-	local ready, rev, root = C.Ready(), FX.itemRevision[id], FX.personal
+	local ready, rev, root = C.Ready(), FX.itemRev(id), FX.root()
 	local loot = Src.Loot()
 	local lootRev, generation = loot and loot.revision, C.Claims.Generation()
 	local evidence = Recipe.itemFacts(id).evidence
 	local map = player()
-	local solves, names, itemNames, questNames = Store.solves, C.NpcRevision(), Store.itemNameRev, Store.questNameRev
+	local solves, itemNames, questNames = Store.revisions()
+	local names = C.NpcRevision()
 	return function(result)
-		if root ~= FX.personal or ready ~= C.Ready() or rev ~= FX.itemRevision[id] or loot ~= Src.Loot()
+		local curSolves, curItems, curQuests = Store.revisions()
+		if root ~= FX.root() or ready ~= C.Ready() or rev ~= FX.itemRev(id) or loot ~= Src.Loot()
 			or lootRev ~= (loot and loot.revision) or generation ~= C.Claims.Generation()
 			or evidence ~= Recipe.itemFacts(id).evidence
-			or itemNames ~= Store.itemNameRev or questNames ~= Store.questNameRev then return false end
+			or itemNames ~= curItems or questNames ~= curQuests then return false end
 		if result then
-			if result.pendingPlace and solves ~= Store.solves or result.hasNpc and names ~= C.NpcRevision() then return false end
+			if result.pendingPlace and solves ~= curSolves or result.hasNpc and names ~= C.NpcRevision() then return false end
 			if result.hasThing then
 				local m = player()
 				return map == m

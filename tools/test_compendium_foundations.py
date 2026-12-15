@@ -21,15 +21,15 @@ def main():
             TICK(.05,true)
             if not ui.waiting then break end
         end
-        assert(not ui.waiting and c.Ready() and not fx.claimsDone and reward(),
+        assert(not ui.waiting and c.Ready() and not store.claimsReady() and reward(),
             ("waiting=%s ready=%s bulk=%s reason=%s error=%s"):format(tostring(ui.waiting), tostring(c.Ready()),
-                tostring(fx.claimsDone), tostring(c.BookReader().state()), tostring(c.LoadLog.jobError)))
+                tostring(store.claimsReady()), tostring(c.BookReader().state()), tostring(c.LoadLog.jobError)))
         local shown = reward()
         for i=1,10000 do
             TICK(.05,true)
-            if fx.claimsDone then break end
+            if store.claimsReady() then break end
         end
-        assert(fx.claimsDone and reward()==shown and not store.book.npcs[901])
+        assert(store.claimsReady() and reward()==shown and not store.book.npcs[901])
     """)
     lua, _ = setup(17, plant=True, claims=True)
     lua.execute("""
@@ -38,7 +38,7 @@ def main():
         assert(not C.Ready())
         local external = assert(S.entryOf("npc:901"))
         assert(external.unseen and external.claims and not S.book.npcs[901])
-        assert(not FX.claimsDone and not C.Ready())
+        assert(not S.claimsReady() and not C.Ready())
         S.sliceEnd = math.huge
         S.placeOf(external, MAP)
         S.solve()
