@@ -1,4 +1,4 @@
--- Harvest_Checklist, titled "Harvest: Compendium" (needs Harvest, Core and the Agent; reads Loot's
+-- Harvest_Checklist, titled "Harvest: Compendium" (needs Harvest, Core and WowCompanion_Window; reads Loot's
 -- tallies when loaded; in the WowCompanion group, so install and the release take it): the
 -- Companion window's Compendium tab (BookTab.lua), with no key of its own, derived from the same inputs in
 -- game or by the verified PC checkpoint. What it says of a thing is what Harvest saw, what the game says of it and,

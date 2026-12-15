@@ -11,12 +11,12 @@ was shown to the player, and which one they picked.
 
 ## 1. The window
 
-There is one window, the Companion window (`addon/WowCompanion_Agent/Window.lua`). Every tab has
+There is one window, the Companion window (`addon/WowCompanion_Window/Window.lua`). Every tab has
 the same shape, from top to bottom:
 
 - **Tabs.** They are plaques that rise from under the top rim. The chosen tab is the rim itself,
   rising round the header band. The order is Chat, then each tool's tab
-  (`WC.Companion.AddTab(name, fill)`), then Settings last. L1 and R1 change tab.
+  (`WC.Window.AddTab(name, fill)`), then Settings last. L1 and R1 change tab.
 - **Header band.** This is the slate band inside the top rim. A page writes into `p.host.head`.
   From left to right it holds:
   - the service indicators (`Style.HeadIndicators`);
@@ -33,7 +33,7 @@ the same shape, from top to bottom:
   (`Style.Spine`). A well's contents stand `Style.PANEL_PAD` in from each of its edges, never a
   remainder.
 - **Foot and legend.** Under the well is the one legend, which every tab's keys go to
-  (`Style.Legend`, laid by Jobs.lua). With the mouse there is no legend.
+  (`Style.Legend`, laid by WindowKeys.lua). With the mouse there is no legend.
 
 Every tool tab (Counter, Errands) is a `WC.ToolPage` (`addon/WowCompanion/ToolPage.lua`). Its
 mouse half is `ToolMouse.lua`. Look at an existing tab before you add anything:
@@ -187,7 +187,7 @@ why where its word would stand (`cant`, dim).
 - **Levels** are `WC.Nav` (`Nav.lua`). The stack is the one truth. The trail is its run's names, and
   each entry keeps its cursor (by the row's identity, never by row number) and its scroll, so a pop puts the page
   back exactly as it was. A link to another tab pushes the thing with the tab's place beneath it
-  (`WC.Companion.Open(kind, arg, from)`).
+  (`WC.Pages.Open(kind, arg, from)`).
 - **Views** are chips across the well's top line (`place.views`). There are few of them and they are
   fixed. A dim chip holds nothing.
 - **Details** sit beside the rows: the lit row's lines, its item, a chart or a map (`place.panel`).
@@ -325,11 +325,11 @@ python -I tools/guard.py tools/preview.py Chat --out held.png --hold round-12.re
   Running a changed file again reaches the following parts of the UI.
   - a table the file publishes (`WC.Style`) stays the one every file holds, with the new fields
     and functions in it, so Style parts and values show wherever they are drawn next;
-  - a tab's file run again builds its page anew (`WC.Companion.AddTab` with a name it has: the same
+  - a tab's file run again builds its page anew (`WC.Window.AddTab` with a name it has: the same
     tab, a new page), so a page file's change shows whole;
   - a function another file took into a local at its load (`local Chips = WC.Style.Chips`) stays the
     old one, and so does whatever was built once from the old code and is not built again (a page
-    whose own file you did not change, the window itself: its build is Agent.lua's, at login). Change
+    whose own file you did not change, the window itself: its build is Window.lua's, at login). Change
     that page's file too, or draw the new part into the preview's own frame (below).
   - a file runs a second time only as it ran: what it builds at load that outlives the run (a
     registry, a frame listening for events, a hook, state a load event or another file filled) is

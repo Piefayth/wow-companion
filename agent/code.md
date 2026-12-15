@@ -135,9 +135,9 @@ spike points, and prove a fix with `WC.Perf.Bench(fn, n)` before and after.
 ## Changing the companion
 
 Build only in a developer checkout. Read the guarded Cargo command in the checkout's
-`CLAUDE.md` before building. Use its full `python -I tools/guard.py` prefix including
-the Cargo wrapper for every invocation. Never invoke Cargo directly. If the wrapper
-is missing, skip builds and report that limitation. The packaged app omits it.
+`CLAUDE.md` before building. Use `wc-dev cargo` (`crates/wc-dev/target/release/wc-dev.exe`)
+for every invocation. Never invoke Cargo directly. If `wc-dev` is missing, build it with
+`./crates/wc-dev/bootstrap.ps1` or skip builds and report that limitation (the packaged app omits it).
 In worktrees append `test -j 2 --no-default-features`. In the main checkout append
 `build` (set `CUDAARCHS` for CUDA) or, for an authorized install from a clean commit,
 `run -- install <AddOns>`.

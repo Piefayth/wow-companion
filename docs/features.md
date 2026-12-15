@@ -16,8 +16,8 @@ NOT SHIPPED: this PC only. DEV ONLY: for the developers.
 
 ## The Companion window
 
-- **Window** (SHIPS, `WowCompanion_Agent`). Tap the talk button. Tabs: Chat, Settings (Status its last section), plus Compendium, Counter, Errands from the extra addons.
-- **Chat tab** (SHIPS). Transcript, queued and working messages with Cancel / Send now; triangle menu: Compact, Start over.
+- **Window** (SHIPS, `WowCompanion_Window`). Tap the talk button. Tabs: Settings (Status its last section), plus Chat (`WowCompanion_Agent`), Compendium (`Harvest_Checklist`), Counter (`WowCompanion_Counter`), and Errands (`WowCompanion_Errands`).
+- **Chat tab** (SHIPS, `WowCompanion_Agent`). Transcript, queued and working messages with Cancel / Send now; triangle menu (`More`): Panels (when panel history exists), Conversation (Model, Compact, Rename, Voice shortcut, Hold to archive), Tabs (New conversation, Move, Restore archived), and Hold to start over.
 - **Panel** (SHIPS). Beside the chat, what the agent put there to browse and press: its actions, and a Reload UI when a reload is asked for.
 - **Minimap status** (SHIPS). Coloured while the companion hears you, yellow without a mic, grey/red when not running.
 
@@ -51,7 +51,7 @@ NOT SHIPPED: this PC only. DEV ONLY: for the developers.
 
 ## Errands
 
-- **Errand list and tracker** (SHIPS, `WowCompanion_Errands`). A to-do list the agents add to and the game ticks off, with a tracker and tab; route ordering and "take me there" use Polestar when present; collect auction mail, take needed attachments and prepare outgoing mail from the errand's terms.
+- **Errand list and tracker** (SHIPS, `WowCompanion_Errands`). A to-do list the agents add to and the game ticks off, with a tracker and tab; route ordering and "take me there" use `WowCompanion_Travel` and `WowCompanion_Nav` (or Polestar when present); collect auction mail, take needed attachments and prepare outgoing mail from the errand's terms.
 
 ## Loot and farming
 

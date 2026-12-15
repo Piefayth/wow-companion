@@ -111,7 +111,7 @@ So the live directions are 1 (fleur in front, stronger names), 3's placement wit
 
 The player chose 4a; it is the real tabs now and the gallery is gone. Each tab is
 still a `PanelTopTabButtonTemplate` button wearing a slate plaque
-(`Art/Tab-<Idle|Chosen>-3.tga`, `tools/make_tab_art.py`). The plaque pieces are
+(`Art/Tab-<Idle|Chosen>-3.tga`, `tools/art/make_tab_art.py`). The plaque pieces are
 80 x 34, each 80 from the last, the first 18 in from the left. Each piece's top
 is 30 above the window's top, so its foot is 4 under the rim. An idle plaque's
 face stands 23 above the rim, the chosen one's 28, and each name is centred in
@@ -138,7 +138,7 @@ border (the NineSlice, a level up), so the rim covers the plaques' feet.
 template) a level under the first tab (`SharedUIPanelTemplates.lua:542`), as
 Blizzard's tabbed windows do. FocusArt.lua draws the rim's 9-slice with its top
 edge in two runs either side of `Focus-Tab`, the same glow drawn round the rim's
-top and the chosen plaque (`tools/make_focus_art.py`), which follows the
+top and the chosen plaque (`tools/art/make_focus_art.py`), which follows the
 selection. Nothing is drawn inside that outline, so the window and the chosen
 plaque hide none of it; the other plaques stand in front of it. All of it
 is on the `FrameGlow`, so it shows and hides with Blizzard's focus.

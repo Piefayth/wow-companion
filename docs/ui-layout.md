@@ -1,6 +1,6 @@
 # UI layout: how a well is put together
 
-The Companion window (addon/WowCompanion_Agent/Window.lua) is one Blizzard
+The Companion window (addon/WowCompanion_Window/Window.lua) is one Blizzard
 panel (`ButtonFrameTemplate`): its header band and gold rule at the top, the
 foot (the band turned over: the same rule over the band's slate) at the bottom,
 and between the two rules the room, from the rim's gold border to the other,

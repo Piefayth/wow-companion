@@ -58,12 +58,12 @@ function Ring.Direction(index, four)
 	return math.cos(angle), math.sin(angle), angle
 end
 
--- Our art (tools/make_ring_art.py): one piece per wheel, at rest and lit, the top
+-- Our art (tools/art/make_ring_art.py): one piece per wheel, at rest and lit, the top
 -- one, turned into place for each direction.
 local ART = "Interface\\AddOns\\SimpleController_Wheels\\Art\\"
 local ART_SIZE, REACH, LABEL = 460, 147, 36
 local NAMED_IN = 20
-local HUB_SIZE = 128 -- Art\Hub.tga spans this much of the wheel (tools/make_ring_art.py, hub)
+local HUB_SIZE = 128 -- Art\Hub.tga spans this much of the wheel (tools/art/make_ring_art.py, hub)
 local GREYED = 0.3 -- a direction with nothing to choose
 
 -- How a wheel with names shows them: R:Open's `names` picks one (true: the chosen look).

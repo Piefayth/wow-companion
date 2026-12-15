@@ -1160,7 +1160,7 @@ end
 
 -- The fog over row of map m's cells not in set, within its columns from..to: it fades out over
 -- the half cell next to a cell in set (its alpha a smoothstep of the distance to the nearest
--- one, tools/make_fog_art.py), so each fog cell is drawn as four quarters, half a cell a side,
+-- one, tools/art/make_fog_art.py), so each fog cell is drawn as four quarters, half a cell a side,
 -- each by which of its three neighbours toward that corner are in set (a cell off the map is
 -- fog): the side one and the one above or below "mitre", the side one "edgeX", the one above or
 -- below "edgeY", only the corner one "round", none "solid". fn(half, first, last, kind, right)

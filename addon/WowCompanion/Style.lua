@@ -235,7 +235,7 @@ function Style.NoPortrait(frame)
 end
 
 
--- Our own stone (Art/, made by tools/make_slate.py): a dark, fine-grained
+-- Our own stone (Art/, made by tools/art/make_slate.py): a dark, fine-grained
 -- slate in two values, the backing of our windows' text; the lighter one under
 -- what is read, the darker under what the player does (their turns, the scroll
 -- gutter). The game keeps a texture it has loaded for
@@ -463,7 +463,7 @@ end
 Style.OVER_SHADE = 25
 
 -- The covers over a spine's ends where it meets a well's top and
--- bottom (tools/make_cover_art.py), in a frame of owner's over the spine;
+-- bottom (tools/art/make_cover_art.py), in a frame of owner's over the spine;
 -- returns it, for the caller to set its level. What else draws a stretch of
 -- the spine (a section's joint) stays COVER_CUT short of its ends.
 Style.COVER_CUT = 17
@@ -723,7 +723,7 @@ function Style.ViewWords(parent)
 	return bar
 end
 
--- The bark rim's art (tools/make_listitem_art.py): a nine-slice, corners 8
+-- The bark rim's art (tools/art/make_listitem_art.py): a nine-slice, corners 8
 local LIST_ITEM_VERSION = 1 -- make_listitem_art.py's VERSION
 local function listArt(piece) return ART .. "ListItem-" .. piece .. "-" .. LIST_ITEM_VERSION end
 -- a nine-slice of make_listitem_art's (corners 8), set out 4 round the box l, t, r, b in from frame
@@ -828,7 +828,7 @@ function Style.Hairframe(owner, anchor, colour, outside, weight)
 end
 -- The chosen thing is lit, never painted (the player, 2026-12-05, from the art director's mocks: "a
 -- lamp held to a row"): two lines and a wash between them, in our lit bronze, falling from the
--- row's middle to nothing at its ends. Our own art (tools/make_lamp_art.py; the player, 2026-12-06,
+-- row's middle to nothing at its ends. Our own art (tools/art/make_lamp_art.py; the player, 2026-12-06,
 -- of round 3 beside the game's: "new highlight looks good, keep it"): it was Blizzard's
 -- Options_List_Active laid over the row, 21 pixels stretched to a two-line row's 96, its lines five
 -- soft pixels ("a little stretched"). Four bands of one texture, never snapped: the top line, the
@@ -902,7 +902,7 @@ function Style.Lamp(owner, sub, layer)
 	lamp.bands = bands
 	return lamp
 end
--- A square button of ours under the cursor holds Ember (tools/make_glow_art.py; the player, 2026-12-05:
+-- A square button of ours under the cursor holds Ember (tools/art/make_glow_art.py; the player, 2026-12-05:
 -- a row's lamp on a tile cut through its words, a lit hairline was "sooo subtle"; "a glow would be
 -- good if it wasn't shit"; this one "good" at EMBER, the glow alone marking it, its name as at
 -- rest): one additive nine-slice, the button's own frame heating, a glow inside it that drops fast
@@ -1496,7 +1496,7 @@ function Style.IconAlpha(tex, a)
 	if tex.rim then tex.rim:SetAlpha(a) end
 	if tex.line then tex.line:SetAlpha(a) end
 end
--- Every bar of ours (tools/make_bar_art.py, round 2's pick, Silk in Cut): Style.Bar(parent,
+-- Every bar of ours (tools/art/make_bar_art.py, round 2's pick, Silk in Cut): Style.Bar(parent,
 -- height, spark) -> bar, a frame `height` tall placed by its maker; bar.fill the StatusBar (tint it,
 -- through bar:Value) on the frame's fill rectangle, the Bed under it, the Cut frame over it, its caps
 -- height/2 wide; with spark, the additive glow on the fill's leading edge, lit while it is part way.
@@ -4778,7 +4778,7 @@ local function controlFont(name, colour)
 end
 local BUTTON_FONT = controlFont("WowCompanionButtonFont", Style.BRONZE)
 local BUTTON_FONT_OFF = controlFont("WowCompanionButtonFontOff", Style.DIM)
--- A button of ours (tools/make_button_art.py):
+-- A button of ours (tools/art/make_button_art.py):
 -- a slab of the dark stone with cut corners and a faceted bevel in a bark rim,
 -- its word in bronze, as wide as its word (button:SetLabel(text)). Under the
 -- cursor it stays dark and lights round it: the focus glow outside, the rim

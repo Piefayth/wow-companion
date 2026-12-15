@@ -337,7 +337,7 @@ The pane shows the lit letter in full.
 2. Switch conversation.
 3. Press a button the companion offered.
 4. Cancel what is running.
-5. Use the menu: send the queued message now, copy, rename, compact, start over.
+5. Use the menu: send queued now (when queued), panels, conversation actions, tabs, start over.
 
 **Controller:**
 
@@ -345,8 +345,9 @@ The pane shows the lit letter in full.
 - Cross presses the companion's offered button.
 - Square is Cancel, which cancels the newest job of this conversation. This is the chat's
   second act.
-- Triangle opens Send queued now, Copy last message, Rename, Compact and Start
-  over.
+- Triangle opens More: Send queued now (when queued), Panels, Conversation
+  (Model, Compact, Rename, Voice shortcut, Hold to archive), Tabs (New
+  conversation, Move, Restore archived) and Hold to start over.
 - Minus opens and closes the window.
 
 **Mouse:**

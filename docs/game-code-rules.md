@@ -208,4 +208,4 @@ refused, so circle is bound the same way (measured 2026-11-27).
   move it first (our window's tabs aim it at the new page; a page that is one stop makes its stop a
   frame shown at every place). With a hidden current button, Blizzard's quest log update focuses the
   world map whether it is open or not; unopened that session, it is a Lua error and every window's
-  cursor suspended until a reload (2026-12-05, after an agent's `WC.Companion.ShowTab`).
+  cursor suspended until a reload (2026-12-05, after an agent's `WC.Pages.ShowTab`).

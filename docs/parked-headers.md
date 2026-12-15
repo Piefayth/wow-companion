@@ -7,7 +7,7 @@ next change to each file moves what its header lacks into it and deletes that pa
 deleted when it is empty. Where the code says otherwise, the code is right.
 
 - `addon/WowCompanion/Style.lua`
-- `addon/WowCompanion_Market/*`, `addon/WowCompanion_Bags/*` (the Counter tab)
+- `addon/WowCompanion_Market/*`, `addon/WowCompanion_Bags/*`, `addon/WowCompanion_Counter/*` (the Counter tab)
 - `addon/Harvest_Checklist/BookTab.lua`, `addon/Harvest_Checklist/Places.lua`
 
 ## Style.lua
@@ -18,8 +18,9 @@ deleted when it is empty. Where the code says otherwise, the code is right.
 
   - Extras, standalone (need Core only): `WowCompanion_Bags` (needs Market:
     `BagsEvaluate.lua` a verdict per item, given as Simple Controller: Bags' sections when it is loaded,
-    `BagSwap.lua`, `MakeRoom.lua`, `AuctionPost.lua` which of the bags to post (posted through
-    `WC.Trade`), `AuctionLength.lua`; the Counter tab, rebuilt from its design without adapting the old page (player/research/window-information-design-2026-12-04.md section 3, ah-browse-buy-design-2026-12-04.md; the player, 2026-12-04: designers and builders who start from the old code polish its shapes; the old tab deleted): the Counter is `AuctionCounter.lua`'s header; Buy is `AuctionBuying.lua`'s header; its rules `AuctionBuy.lua` (pure); every place on Core's tool page (`ToolPage.lua`, below) (`python -I tools/test_auction_counter.py` walks the design's jobs);
+    `BagSwap.lua`, `MakeRoom.lua`),
+    `WowCompanion_Counter` (needs Window and Market: `AuctionPost.lua` which of the bags to post (posted through
+    `WC.Trade`), `AuctionLength.lua`; the Counter tab, rebuilt from its design without adapting the old page (player/research/window-information-design-2026-12-04.md section 3, ah-browse-buy-design-2026-12-04.md; the player, 2026-12-04: designers and builders who start from the old code polish its shapes; the old tab deleted): the Counter is `AuctionCounter.lua`'s header; Buy is `AuctionBuying.lua`'s header; its rules `AuctionBuy.lua` (pure); every place on Core's tool page (`ToolPage.lua`, below) (`python -I tools/test_auction_counter.py` walks the design's jobs)),
     `WowCompanion_Pins` (minimap and map pins; the builtin pins and nav),
     `WowCompanion_Market` (`Market.lua` every replicate scan and the price
     history, `WC.Market`; a scan is the player's press, Scan on the Counter tab's Counter
@@ -35,8 +36,8 @@ deleted when it is empty. Where the code says otherwise, the code is right.
     left or its time out, cancelled at the house; every step a `buy` record), pure, tested by
     `python -I tools/test_purchase.py`; `MailModel.lua` what the mail holds of the house's (the mailbox's own
     while it is open, else the record's as of its last opening; `WC.Mail.Waiting`), tested by
-    `python -I tools/test_mail.py`;
-    `Stats.lua` (tests on sales, `python tools/test_stats.py`); its prices are read
+    `python -I tools/test_mailbox.py`;
+    `Stats.lua`; its prices are read
     on the Compendium's item pages (Price: now, usual, leaving a day; History, the Chart level) and its Market list
     (Yours, Most sold, Under and Over usual, All), drawn by Core's `Chart.lua` (`WC.Chart`, `python -I tools/test_chart.py`);
     `AuctionSearch.lua` the player's last search, `WCAHResults`).
@@ -101,7 +102,7 @@ deleted when it is empty. Where the code says otherwise, the code is right.
     quest: who gives and takes it), its sections as headings in one order (services, what it gives, what it takes,
     "To fill in", where it was seen), a section past five rows cut to five and an "All n" door; the Map (triangle on a List
     or a Thing: that set on the ground across the page, one cursor with the List it came from, the fog of `G.Fog` over the
-    unwalked cells in view (`tools/make_fog_art.py`'s edges), the d-pad stepping to the nearest thing that way, triangle
+    unwalked cells in view (`tools/art/make_fog_art.py`'s edges), the d-pad stepping to the nearest thing that way, triangle
     to the nearest unwalked ground, square aiming there until it is walked; the mouse's wheel zooms, a drag pans, a click
     chooses and a second opens). **A list holds
     headings (never a stop) and rows** (one thing each, its icon, its words at the right, a chevron when it goes
@@ -171,8 +172,8 @@ deleted when it is empty. Where the code says otherwise, the code is right.
     the readers), the last search's rows shown whole until then, the first 100 kept in a bounded heap as they are
     scored (a first letter's 1,232 matches were 41 ms in one frame), the hits shown and drawn in a frame after the
     scoring's last; the box living while its row is on screen. The Map's fog is laid over the view at once
-    and its margin a slice a frame after (`UI.fogMore`). `Book.lua`'s pure fold, `python -I tools/test_book.py`; the real journal `python -I tools/book_real.py` and
-    through the real tab `python -I tools/book_replay.py` (counts only: what arrives said and bounded, every list in the
+    and its margin a slice a frame after (`UI.fogMore`). `Book.lua`'s pure fold, `python -I tools/test_book.py`; full-addon
+    scenarios in `tools/test_wowsim_e2e.py` (every list in the
     order its words say, every entry reachable, no draw for a record that changes no row, frames under 8 ms at a
     player's pace, the preview framing its thing, every creature a window placed a spot, a thing's page under 8 ms).
     The solver against ground truth: `python -I tools/sim_places.py [seed] [minutes]` (a simulated city walk, sensed only as
@@ -185,8 +186,7 @@ deleted when it is empty. Where the code says otherwise, the code is right.
     buildings and doodads' collision, `bake.py` feeds them to `rcbake.cpp` (upstream Recast, vendored, with our sunk
     ground, step-over and drops) per ADT, `mesh.py` joins the ADTs (seams, drops' landings, walk components and their
     reach from `TaxiNodes`' flight and transport nodes), `pack.py` the data addons; `bake.py <map>`, `pack.py <map>`,
-    about 20 minutes a continent, cached in the checkout's `target/nav/`; `compare.py` and `polestar_ref.py` measure
-    against Polestar's maps, which are never an input; `python tools/guard.py tools/test_walkmaps.py`). Each continent is
+    about 20 minutes a continent, cached in the checkout's `target/nav/`; Polestar's maps are never an input; `python tools/guard.py tools/test_walkmaps.py`). Each continent is
     load-on-demand data addons in the WowCompanion group needing WowCompanion_Travel: `WowCompanion_Walk<map>` (its
     components' reach, the drops between them, which part holds each ADT) and `WowCompanion_Walk<map>_<n>` (the ADTs'
     polygons, about 2 MB each). Travel's `Walk.lua` loads the map's addon when the map is first asked about and a part

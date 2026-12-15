@@ -1,7 +1,7 @@
 -- The keyboard's look, WoW Companion's (its Style.lua): the Companion window's two
 -- slates and rim, its drawer's rule between rows, its stone buttons, bronze words, lit
 -- while the highlight is on them, and the pad's buttons drawn as Blizzard's prompt
--- icons. Art/ holds copies of WoW Companion's textures (tools/make_button_art.py
+-- icons. Art/ holds copies of WoW Companion's textures (tools/art/make_button_art.py
 -- draws the buttons into WowCompanion/Art), so it needs nothing of WoW Companion.
 local _, KB = ...
 

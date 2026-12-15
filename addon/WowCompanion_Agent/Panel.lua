@@ -3,7 +3,7 @@
 -- WowCompanionLog on Style.SPLIT = 0.55 with Style.Spine down the seam). Runs the Companion
 -- window's shared WC.Pages application language in context (Compendium, Errands, Counter,
 -- Settings and composed sections) through Core's Style parts, WC.Nav, WC.Lines, WC.MapView,
--- WC.Chart, WC.LiveValue and WC.ConvMenu. Every control acts locally and immediately; nothing
+-- WC.Chart, WC.LiveValue and WC.Drawer. Every control acts locally and immediately; nothing
 -- in the panel messages the agent.
 --
 -- Input contract (docs/ui-style.md, docs/proposals/input-ux.md):
@@ -450,7 +450,7 @@ ensureUI = function(frame)
 	ui.chart = WC.Chart(ui.inset)
 	ui.chart:Hide()
 
-	-- Right-click anywhere on the panel opens More (ConvMenu)
+	-- Right-click anywhere on the panel opens More (WC.Drawer)
 	panel:EnableMouse(true)
 	panel:SetScript("OnMouseUp", function(_, button)
 		if button == "RightButton" then

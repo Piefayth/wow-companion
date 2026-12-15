@@ -233,9 +233,9 @@ def frame_pieces():
     }
 
 
-DRAWER_VERSION = 26  # ConvMenu.lua's
+DRAWER_VERSION = 26  # Drawer.lua's
 DW, DH = 60.0, 60.0  # the drawn drawer, from the window's outer edge
-DRULE = DH - RIM - 24.0  # the legend's rule (ConvMenu.lua's FOOT under it)
+DRULE = DH - RIM - 24.0  # the legend's rule (Drawer.lua's FOOT under it)
 ELBOW = 11.0  # the radius the drawer's rims bend up and down into the window's by
 JOIN = 18.0  # how far a joint piece reaches past the window's rim, out and up:
 # RIM + JOIN is 24, drawn at 256 px, the edges' 64 px a RIM, so the pieces
@@ -243,7 +243,7 @@ JOIN = 18.0  # how far a joint piece reaches past the window's rim, out and up:
 
 
 def drawer():
-    """The conversation menu's drawer (ConvMenu.lua; drawer round 9's 6, the
+    """The slide-out drawer (WowCompanion_Window/Drawer.lua; drawer round 9's 6, the
     player's pick, 2026-11-13), out of the window's right side: its own rim on
     three sides, the window rim's profile by depth inside the outline of
     window and drawer together, its inside corners rounded by ELBOW, so the

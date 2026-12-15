@@ -36,11 +36,13 @@ on one file is how replies got lost.
    as much of the app to be like `nav` and `wowsim` as possible"): push module
    boundaries toward strict, swappable contracts without giving up Lua 5.1 hot-path
    performance (zero-cost abstractions — no wrapper tables, closure allocations, or
-   indirection layers on per-frame paths). Enforce seams with `wc-dev lint` and test each
-   box against its public contract in `tools/wowsim/` so agents can iterate or replace
-   a module in isolation. Start with the worst shared-mutable-state boundaries
-   (Compendium `BookUI` / `BookStore`, `Style.lua` monolith, and addon-to-addon global
-   state).
+   indirection layers on per-frame paths). Done: all 25 hand-written addons now pass
+   `wc-dev seams` with 0 intra-addon seam violations (`tools/seams_known.txt` empty),
+   including Compendium (`BookStore`/`BookIndex`/`BookTab`), `WowCompanion_Agent`,
+   and the neutral `WowCompanion_Window` and standalone `WowCompanion_Counter`
+   extractions. Next: split the `Style.lua` monolith into cohesive parts and test
+   each box against its public contract in `tools/wowsim/` so agents can iterate or
+   replace a module in isolation.
 
 2. **rc2 for the friend** once the in-game UI is a little better (the player,
    2026-11-12). Built and tried since rc1: the companion's settings in game
@@ -60,7 +62,7 @@ on one file is how replies got lost.
 
 - **Fix a few of Blizzard's controller UI bugs in Simple Controller's core** (the
   player, 2026-11-29: "we're just gonna fix a couple UI things"). Census and
-  complaints in docs/research/controller-census.md and controller-complaints.md.
+  complaints in player/research/controller-census.md and controller-complaints.md.
   Done: the gear set list (GearSets.lua). Next: the icon picker
   (IconSelectorPopupFrameTemplate: with the controller, no OK/Cancel and the icon
   grid unreachable; the macro form, which the player cares about, the gear set
@@ -88,7 +90,7 @@ on one file is how replies got lost.
   how often each. Measure first with the places-truth scorer (tools/sim_places.py), with a pool
   spawn added, before showing anything.
 
-- **The walking maps' body measured in play** (the player, 2026-12-09): `tools/nav/surfaces.py`'s
+- **The walking maps' body measured in play** (the player, 2026-12-09): `tools/nav/bake.py`'s
   DROP (14.57 yd), STEP (1.6), HEIGHT (1.9) and SWIM (1.3) are starting values with no source of
   ours; each is replaced by a measurement: the smallest fall that did damage (Harvest), the steps
   up and the room the player's walked points show, the water depth they swam at.

@@ -6,7 +6,7 @@
 -- arrow turns toward the aim against the way the player faces (UnitPosition's north and west yards,
 -- the aim's from C_Map.GetWorldPosFromMapPos, as Providers/Nav.lua's world and here; GetPlayerFacing:
 -- 0 north, growing toward the west), the yards to it under it, the aim's words under those. Its art is
--- tools/make_arrow_art.py's round 3 (docs/looks.md): an arrowhead lying on the ground, lit by a light
+-- tools/art/make_arrow_art.py's round 3 (docs/looks.md): an arrowhead lying on the ground, lit by a light
 -- fixed to the screen, so it is never one texture turned but a sheet of FRAMES headings (frame i turned
 -- i / FRAMES of a turn counterclockwise): the nearest heading alone, turned the rest
 -- of the way by its texture coordinates, its body and over it its highlight (ADD). The player picked Arrowhead or Broad and
@@ -36,7 +36,7 @@ local Style = WC.Style
 if WC.StartupDeclare then WC.StartupDeclare("Route requested", "Route direction displayed") end
 local ART = [[Interface\AddOns\WowCompanion_Nav\Art\]]
 local LOOKS = { Arrowhead = true, Broad = true }
-local FRAMES, VERSION = 64, 5 -- tools/make_arrow_art.py's FRAMES, HEAD_VERSION
+local FRAMES, VERSION = 64, 5 -- tools/art/make_arrow_art.py's FRAMES, HEAD_VERSION
 local TILT = math.sin(math.rad(52))             -- its ELEVATION: the ground's depth as the sheets show it
 local SIDE = 96   -- units: the arrow's frame, the arrowhead about 50 across (the player, live: "kinda small"; Polestar's,
                   -- at its default scale, about 43). 173 pixels on the player's screen: the sheets are 256 a frame

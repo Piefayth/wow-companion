@@ -1,4 +1,4 @@
-"""The Compendium map's fog edges (Harvest_Checklist's BookTab.lua, Grid.lua's G.Fog).
+"""The Compendium map's fog edges (Harvest_Checklist's BookMap.lua, Grid.lua's G.Fog).
 
     python tools/guard.py tools/art/make_fog_art.py   writes addon/Harvest_Checklist/Art/Fog-*-<VERSION>.tga
 
@@ -13,7 +13,7 @@ window tints them the fog's colour and mirrors them for the other quarters:
   Round  only the corner neighbour walked: s(min(1, hypot(u, v))), round about the corner
 The field is the same either side of every quarter's edge, so the pieces meet with no seam.
 The game keeps a texture for the session under its path: a change bumps VERSION (and
-Window.lua's FOG_VERSION).
+BookMap.lua's FOG_VERSION).
 """
 import math
 import os

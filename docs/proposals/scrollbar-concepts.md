@@ -118,5 +118,5 @@ sheet.
 ## Next
 
 Pick one, or name the parts to take from two. The candidates for it are then
-drawn as before (`tools/make_scrollbar_art.py`, the Scroll bars tab), checked at
+drawn as before (`tools/art/make_scrollbar_art.py`, the Scroll bars tab), checked at
 true size, and checked against the six-turn count before the player sees them.

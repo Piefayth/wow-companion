@@ -16,19 +16,19 @@ measured clean) and all 8 findings from report-combat-design.md:
      combat-boundary binding swaps; zero w:EndFocus() taint; /wc mousepreview clean.
   2. Alt-Z UIParent:Hide()/Show() rapid flicker burst in combat clears/restores bindings
      cleanly and preserves active tab & w.cursorAnchor.
-  3. Fight exit preserves open ConvMenu drawer in BOTH update orders; synchronous
+  3. Fight exit preserves open WC.Drawer in BOTH update orders; synchronous
      Focus loss cancels holds and direction repeats with zero OnUpdate ticks.
   4. Single WCWinCross (no [combat] state driver), decoupled pad.crossDown/crossUp/cancelHold,
      door-down -> row-1-macro-up non-misfire, non-tail-call WCWinPress() inside WC.Press.
   5. Settings tab on p.pad: WCBindCapture pauses overrides, bronze pointer stays visible on
-     fact rows (PointerIdle == false), controller dropdown opens ConvMenu, pad.prompts()
+     fact rows (PointerIdle == false), controller dropdown opens WC.Drawer, pad.prompts()
      includes DIRPADHORIZONTAL; standalone WowCompanionSettings uses protected WCRowKeyOwner.
   6. Unified Chat pad (Jobs.lua) + single always-shown secure WCWindowMouseClose; container-level
      WC.MarkIgnored enforces WCWindowStop as sole focusable descendant.
   7. Cold-combat reload gated on WC.AfterCursor (waits when Combat restriction outlasts
      PLAYER_REGEN_ENABLED) + live dev-load re-run safety (WindowKeys + SettingsPage + Rows).
   8. Late drag/resize StopMovingOrSizing recovery, WC.ChildFrame late tabs, ItemView pre-build,
-     live Open in Settings / Copy last message, BookMap combat chooser, Background WC.SLICE,
+     live Open in Settings / retired CopyText assertions, BookMap combat chooser, Background WC.SLICE,
      and visible cold Checklist.lua read.
 """
 import glob

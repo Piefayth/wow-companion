@@ -37,7 +37,7 @@ When an agent presents multiple options (farm routes, gear upgrades, errands, ma
 | Reload | Cross (`WCWinCross`) / Mouse secure overlay on the Reload UI row | A `reload` message (a look's, a `reload` step's, Link's running low) puts a Reload UI action (`/reload`) on top of the conversation's panel root, a panel of its own when none is open; the reload clears it, closing the panel too | Yes (player press) |
 | Errand press | Cross / Mouse secure overlay on Errands rows | Runs errand's own `WC.Errands.State(e).press` | Yes (player press) |
 | Map pin click | Mouse click on `WC.MapView` pin/stop | Selects matching row in list | Yes |
-| More menu | Triangle / Right-click anywhere in panel | Opens `WC.ConvMenu.Show` with local row & panel verbs | Yes |
+| More menu | Triangle / Right-click anywhere in panel | Opens `WC.Drawer.Show` (via `MENU_SHOW`) with local row & panel verbs | Yes |
 
 Zero controls send messages over `WowCompanion_Strip.Command`, check `WC.Link.Unheard()`, or wait on the PC companion.
 
@@ -54,8 +54,8 @@ The Companion window already has one vocabulary: `Style.*` parts, `WC.Nav` stack
 | **Compendium** | `item:<id>`, `npc:<id>`, `object:<id>`, `quest:<id>`, `recipe:<id>` (+ sub-levels `known:<id>`, `sell:<id>`, `drop:<id>`, `teachers:<id>`, `npcloot:<id>`, `credits:1`, ...) | `BookFind.lua` `P.thing(key)` | Real `BookModels.M.of` sections + `Style.TipBlock` / `WC.MapView` + onward `to` links | `Compendium` (`C.OpenPlace` / `C.OpenFrom` with `from` back-link) |
 | **Compendium** | `zone:<mapID>`, `compendium` (`:home`, `:nearby`, `:todo`, `:zones`, `:recipes[:<line>]`, `:profession:<line>`, `:pick:<need>`, `:market`, `:haul[:<map>]`, `:zonequests:<map>`, `:section:<key>\|<label>`) | `BookFind.lua` `P.list(set, arg)` | Real `BookModels.M.of` list + `Style.Chips` filters + `WC.MapView` | `Compendium` (`C.OpenPlace` with `from` back-link) |
 | **Compendium** | `chart:<itemID>[:<house>]` | `BookFind.lua` `P.chart(id, house)` | `WC.Chart` + `24h`/`7d`/`30d`/`All` chips + Market stats + ladder + item/buy links | `Compendium` (`P.chart` via `C.OpenPlace`) |
-| **Errands** | `errands`, `plan:<name>`, `errand:<id>` | `ErrandsRoute.lua` `front`, `plan:<name>`, `errand:<id>` | Slabs, stops, route `WC.MapView`, live `Style.StateRow`, press verbs, links to plan & subject | `Errands` (`WC.Companion.Open("errands", ...)` via `tool:Linked`) |
-| **Counter** | `counter`, `counter:sell[:<id>]` (alias `selling[:<id>]`), `counter:buy[:<id>]` (alias `buy[:<id>]`), `counter:posts`, `counter:bids`, `counter:inbox`, `counter:send` | `AuctionCounter.lua` `WC.Companion.Opens("selling"|"buy")` + place IDs | Live listings, bids, sell plan, bought this visit and an item's buy chart, inbox letters, all linking onward to `item:<id>` / `chart:<id>` | `Counter` (`WC.Companion.Open("selling"|"buy"|"counter", ...)` via `tool:Linked`) |
+| **Errands** | `errands`, `plan:<name>`, `errand:<id>` | `ErrandsRoute.lua` `front`, `plan:<name>`, `errand:<id>` | Slabs, stops, route `WC.MapView`, live `Style.StateRow`, press verbs, links to plan & subject | `Errands` (`WC.Pages.Open("errands", ...)` via `tool:Linked`) |
+| **Counter** | `counter`, `counter:sell[:<id>]` (alias `selling[:<id>]`), `counter:buy[:<id>]` (alias `buy[:<id>]`), `counter:posts`, `counter:bids`, `counter:inbox`, `counter:send` | `AuctionCounter.lua` `WC.Pages.Opens("selling"|"buy")` + place IDs | Live listings, bids, sell plan, bought this visit and an item's buy chart, inbox letters, all linking onward to `item:<id>` / `chart:<id>` | `Counter` (`WC.Pages.Open("selling"|"buy"|"counter", ...)` via `tool:Linked`) |
 | **Settings** | `settings`, `settings:<section>` | `SettingsPage.lua` `row.section` | Live status facts, setting values, local action buttons | `Settings` (`WC.Pages.ShowTab("Settings")` + `WC.SettingsPage.ScrollTo`) |
 | **Character** | `equip:<slotID>` | WoW inventory slot ID | Resolves live to worn `item:<id>` (or empty slot fact) | `Compendium` (for equipped item) |
 
@@ -81,9 +81,9 @@ The Companion window already has one vocabulary: `Style.*` parts, `WC.Nav` stack
 ### New & Extracted in Round 3
 1. **`addon/WowCompanion/Pages.lua` (`WC.Pages`)**: Core address parser, `FromPlace` converter, page provider registry, `equip:<slot>` resolver, and tab-opener dispatch (zero dependencies outside Core; dev-load safe via `WC.Kept`).
 2. **`addon/Harvest_Checklist/Provide.lua` + `BookTab.lua`**: Exposes Compendium's real `BookModels.M.of` pages (`thing`, `zone`, `list`, `home`, `chart`) through `WC.Pages.Register("compendium"|"chart", ...)` — eliminating the duplicated `addThing` code from `PanelBuild.lua` — and generalizes `BookTab.lua`'s `C.OpenPlace(from, place)` (nil-safe `from`, handles `thing`, `compendium`, `chart`).
-3. **`addon/WowCompanion_Errands/ErrandsPages.lua` + `ErrandsRoute.lua`**: Exposes `errands`, `plan:<name>`, and `errand:<id>` through `WC.Pages.Register("errands", ...)` and adds `WC.Companion.Opens("errands", ...)` to `ErrandsRoute.lua`.
-4. **`addon/WowCompanion_Bags/CounterPages.lua` + `AuctionCounter.lua`**: Exposes `counter`, `counter:sell`, `counter:buy`, `counter:posts`, `counter:bids`, `counter:inbox`, `counter:send` through `WC.Pages.Register("counter", ...)` and adds `WC.Companion.Opens("counter", ...)` alongside existing `selling` and `buy`.
-5. **`addon/WowCompanion/SettingsPage.lua` + `Window.lua`**: Exposes `settings` and `settings:<section>` through `WC.Pages.Register("settings", ...)` + `WC.SettingsPage.ScrollTo(section)`, wired to `Window.lua` via `WC.Pages.SetShowTab` (zero Core -> Agent dependency).
+3. **`addon/WowCompanion_Errands/ErrandsPages.lua` + `ErrandsRoute.lua`**: Exposes `errands`, `plan:<name>`, and `errand:<id>` through `WC.Pages.Register("errands", ...)` and adds `WC.Pages.Opens("errands", ...)` to `ErrandsRoute.lua`.
+4. **`addon/WowCompanion_Counter/CounterPages.lua` + `AuctionCounter.lua`**: Exposes `counter`, `counter:sell`, `counter:buy`, `counter:posts`, `counter:bids`, `counter:inbox`, `counter:send` through `WC.Pages.Register("counter", ...)` and adds `WC.Pages.Opens("counter", ...)` alongside existing `selling` and `buy`.
+5. **`addon/WowCompanion/SettingsPage.lua` + `addon/WowCompanion_Window/Window.lua`**: Exposes `settings` and `settings:<section>` through `WC.Pages.Register("settings", ...)` + `WC.SettingsPage.ScrollTo(section)`, wired to `Window.lua` via `WC.Pages.SetShowTab` (zero Core -> Window/Agent dependency).
 
 ---
 

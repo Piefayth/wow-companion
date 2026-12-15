@@ -910,7 +910,7 @@ end
 -- steps to the nearest thing in that direction, cross opens its page, triangle goes to the nearest
 -- unwalked ground (its band says so, square aims there, let go once it is walked); the mouse's
 -- wheel zooms at the pointer; dragging moves the canvas; clicking a drawn pin opens its record.
-local FOG_VERSION = 1 -- tools/make_fog_art.py's VERSION
+local FOG_VERSION = 1 -- tools/art/make_fog_art.py's VERSION
 local FOG_ART = [[Interface\AddOns\Harvest_Checklist\Art\Fog-]]
 local FOG_FILE = { edgeX = "Edge", edgeY = "Edge", mitre = "Mitre", round = "Round" }
 local fogs = Map.fogs or {}

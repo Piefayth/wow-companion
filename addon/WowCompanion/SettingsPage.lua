@@ -816,7 +816,7 @@ end
 
 -- Companion Settings pad controller: walks rows by stable identity, scrolls them into view,
 -- moves the window's cursorAnchor onto the active row (keeping the bronze pointer visible on
--- fact rows too), steps sliders/dropdowns left/right, and opens dropdowns in ConvMenu.
+-- fact rows too), steps sliders/dropdowns left/right, and opens dropdowns in WC.Drawer.
 local function currentIndex()
 	if K.padIdent then
 		for i, e in ipairs(rows) do

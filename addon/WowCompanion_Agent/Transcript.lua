@@ -1,6 +1,6 @@
 -- WowCompanion_Agent: the transcript, the player's conversation. Its lines only append; agent
 -- code's output goes to the run record, never here (Steps.lua). Its frames, made in fights too,
--- are WC.ChildFrame's (python -I tools/guard.py tools/test_window_frames.py).
+-- are WC.ChildFrame's (python -I tools/guard.py tools/test_wowsim_e2e.py).
 
 local K = WC.Kept("Agent/Transcript")
 
@@ -19,7 +19,7 @@ local K = WC.Kept("Agent/Transcript")
 local TURN_GAP, PARA_GAP, LINE_SPACING = 14, 7, 2
 local STATUS_GAP, HIT_PAD, DISCLOSURE, BLEED = 10, 4, 16, 2
 local QUOTE_IN = 20 -- a quote's text in from the line, its vine in the room
--- The scroll frame is the chat well's transcript rect (Window.lua,
+-- The scroll frame is the chat well's transcript rect (WowCompanion_Window/Window.lua,
 -- docs/ui-layout.md) and the backings fill it edge to edge; the text keeps
 -- these margins inside it.
 -- the words in from both sides (the right's past the scroll bar's room) on the line the header's

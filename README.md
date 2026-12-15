@@ -52,7 +52,7 @@ Quit the companion (its tray icon, Quit), unzip the new release, run its
   and your realm's type; the region is read from the game. Test fetches one snapshot
   of your house. While the companion's watcher runs (Start, or Start with Windows), game
   open or not, it fetches your realm's three houses as Blizzard updates them (about hourly), and the agents' price and market tools read them; nothing is kept past
-  Blizzard's 30 days. A scan in the game (Scan on the Companion window's Auction tab)
+  Blizzard's 30 days. A scan in the game (Scan on the Companion window's Counter tab)
   is optional and adds the moments you are at the house
 * Start: Start now, or Start with Windows
 
@@ -65,9 +65,10 @@ With WoW's Enable Controller off (Options > Controls), the windows are used
 with the mouse.
 
 * Tap Talk to open the Companion window. In Chat, use D-pad left or right
-  to change conversations. Press the top face button or right-click a tab for
-  **+ New**, Rename, Model and **Organize tabs**. The latter lets you move,
-  assign a voice shortcut, hold to archive, or restore a conversation.
+  to change conversations. Press the top face button or right-click for **More**
+  (**Panels**, **Conversation** for Model, Compact, Rename, Voice shortcut and
+  Hold to archive, **Tabs** for New conversation, Move and Restore archived, and
+  **Hold to start over**).
 * Hold Talk for Main. L1, L2, R1, R2 and L2+R2 jump to favorites.
   For any other conversation, keep holding Talk, tap the same shoulder twice,
   then step with either shoulder. The board shows who will receive your words.

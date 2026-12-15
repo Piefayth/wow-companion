@@ -63,7 +63,7 @@ AUCTION_POSTED (the `posted` record with `auction`, `id`, `units`, `each`, `bid`
 the player's off the house, "cancelled" by our press, "expired" or "unlisted") and AUCTION_POST_ENDED (item link, true
 when posted).
 
-**Auctioning the bags: `WCAuctionPost()`** (addon/WowCompanion_Bags/AuctionPost.lua),
+**Auctioning the bags: `WCAuctionPost()`** (addon/WowCompanion_Counter/AuctionPost.lua),
 one item per press at the auction house, using the scanned price, configured duration and bags' Auction verdict. Junk, upgrades, items marked to keep and quest items
 are held back. An advised stack must beat the vendor value by the configured margin
 and gain after the house cut (default margin 1.25, gain 2 silver, shortest duration

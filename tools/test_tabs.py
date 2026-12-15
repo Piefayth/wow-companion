@@ -100,7 +100,7 @@ def titles(window):
 
 
 def aims(window):
-    """Every tab change, a shoulder's or WC.Companion.ShowTab's, moves Blizzard's cursor onto the new
+    """Every tab change, a shoulder's or WC.Pages.ShowTab's, moves Blizzard's cursor onto the new
     page: left on a button the change hid, any QUEST_LOG_UPDATE focuses the world map (QuestMapFrame.lua's
     full update), a Lua error and the controller's cursor suspended (2026-12-05)."""
     select = re.search(r"(?ms)^\tfunction frame\.SelectTab\(.*?^\tend$", window)
