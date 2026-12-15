@@ -345,30 +345,15 @@ def _blte(data):
     return b"".join(out)
 
 
-def _casc_build_info():
-    client = game.client()
-    if not client:
-        return None
-    p = os.path.join(os.path.dirname(os.path.normpath(client)), ".build.info")
-    return p if os.path.exists(p) else None
-
-
 def _read_casc_blobs(wanted_fdids):
     """Read local CASC files by FileDataID (pure stdlib, read-only). Returns ({fdid: bytes}, version, reason)."""
-    info_path = _casc_build_info()
-    if not info_path:
-        return {}, None, "no local client CASC storage"
-    root = os.path.dirname(info_path)
-    data_dir = os.path.join(root, "Data")
+    row = gamedata.installed()
+    if not row:
+        return {}, None, "no active Forever install"
+    data_dir = os.path.join(os.path.dirname(gamedata.build_info()), "Data")
     dfolder = os.path.join(data_dir, "data")
     if not os.path.isdir(dfolder):
         return {}, None, "client Data/data folder missing"
-    lines = open(info_path, encoding="utf-8-sig").read().splitlines()
-    cols = [c.split("!")[0] for c in lines[0].split("|")]
-    row = next((dict(zip(cols, l.split("|"))) for l in lines[1:]
-                if dict(zip(cols, l.split("|"))).get("Product") == "wowf"), None)
-    if not row:
-        return {}, None, "no wowf build entry in .build.info"
     ver, bkey = row["Version"], row["Build Key"]
     cfg_path = os.path.join(data_dir, "config", bkey[:2], bkey[2:4], bkey)
     if not os.path.exists(cfg_path):
@@ -646,7 +631,7 @@ def _key():
             return (p, None, None)
     layouts = hashlib.sha256("".join(gamedata.dbd(t) for t in ("ItemSparse", "Item")).encode()).hexdigest()
     return (SCHEMA, gamedata.BUILD or gamedata.game_build(), stat(gamedata.cache_path()), tuple(stat(p) for p in probe_files()),
-            layouts, stat(_casc_build_info()))
+            layouts, stat(gamedata.build_info()))
 
 
 _CENSUS = None

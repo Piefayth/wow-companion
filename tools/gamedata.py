@@ -6,7 +6,7 @@
 The tables are the client's DB2s for product wowf as wago.tools serves them as CSV
 (https://wago.tools/db2/<Table>/csv?product=wowf&build=<version>), fetched once per
 build into %LOCALAPPDATA%\\wow-companion\\gamedata\\<build>\\ and read from there after.
-The build is the game's own, from its last export, else wago's newest for wowf.
+The active Forever install selects the build. Without it, use the last export or wago's newest wowf.
 
 The server changes some rows by hotfix; the client keeps what it was sent in its own cache,
 Cache/ADB/<locale>/DBCache.bin (`hotfixes`), each row in its table's layout for the client's version
@@ -35,7 +35,7 @@ import guard  # noqa: E402
 
 HOME = os.path.join(os.environ.get("LOCALAPPDATA", "."), "wow-companion")
 UA = {"User-Agent": "wow-companion gamedata"}
-DBD_COMMIT = "f0cd4d4e72ffed523067b0d348b0fda934723551"  # wowdev/WoWDBDefs, 2026-12-09 (1.60.1.71346)
+DBD_COMMIT = "3408a807c8e0f7256f3cfbdd5de6b4826efe2369"  # wowdev/WoWDBDefs, includes 1.60.1.71427
 DBD = "https://raw.githubusercontent.com/wowdev/WoWDBDefs/%s/definitions/%s.dbd"
 csv.field_size_limit(1 << 30)
 
@@ -45,29 +45,47 @@ def get(url):
         return r.read()
 
 
-def game_build():
-    """The client's build as the game last exported it (character.txt's "client 1.60.1 build
-    71091"), else wago's newest for wowf."""
+def build_info():
+    client = game.client()
+    return os.path.join(os.path.dirname(os.path.normpath(client)), ".build.info") if client else None
+
+
+def installed():
+    """One active Forever record supplies both the DB2 version and the CASC build key."""
+    path = build_info()
+    if not path or not os.path.isfile(path):
+        return None
+    with open(path, encoding="utf-8-sig") as f:
+        keys = [c.partition("!")[0] for c in next(f).rstrip().split("|")]
+        rows = csv.DictReader(f, fieldnames=keys, delimiter="|")
+        active = [r for r in rows if r["Product"] == "wowf" and r["Active"] == "1"]
+    if len(active) > 1:
+        raise ValueError("Multiple active Forever installs in .build.info")
+    return active[0] if active else None
+
+
+def exported_build():
     try:
-        head = open(os.path.join(HOME, "character.txt"), encoding="utf-8").read(400)
-        m = re.search(r"client (\d+\.\d+\.\d+) build (\d+)", head)
-        return "%s.%s" % m.groups()
-    except Exception:
-        return json.loads(get("https://wago.tools/api/builds"))["wowf"][0]["version"]
+        with open(os.path.join(HOME, "character.txt"), encoding="utf-8") as f:
+            m = re.search(r"client (\d+\.\d+\.\d+) build (\d+)", f.read(400))
+            return ".".join(m.groups()) if m else None
+    except FileNotFoundError:
+        return None
+
+
+def game_build():
+    row = installed()
+    if row:
+        return row["Version"]
+    return exported_build() or json.loads(get("https://wago.tools/api/builds"))["wowf"][0]["version"]
 
 
 def bake_build():
-    """A published catalog targets an active installed wowf build, never a remote latest."""
-    path = os.path.join(os.path.dirname(os.path.normpath(game.need())), ".build.info")
-    with open(path, encoding="utf-8-sig") as f:
-        keys = [c.partition("!")[0] for c in next(f).rstrip().split("|")]
-        rows = [dict(zip(keys, line.rstrip().split("|"))) for line in f]
-    active = {r["Version"] for r in rows if r.get("Product") == "wowf" and r.get("Active") == "1"}
-    with open(os.path.join(HOME, "character.txt"), encoding="utf8") as f:
-        m = re.search(r"client (\d+\.\d+\.\d+) build (\d+)", f.read(400))
-    if not m or active != {".".join(m.groups())}:
-        raise ValueError(f"Forever install and game export disagree: {active}, {m and m.groups()}")
-    target = active.pop()
+    """Publication also requires a matching game export."""
+    row, export = installed(), exported_build()
+    target = row and row["Version"]
+    if not target or target != export:
+        raise ValueError(f"Forever install and game export disagree: {target}, {export}")
     if BUILD and BUILD != target:
         raise ValueError(f"Already loaded tables for {BUILD}, not {target}")
     return target

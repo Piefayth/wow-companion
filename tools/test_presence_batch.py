@@ -60,12 +60,13 @@ def main():
         finally:
             itemdb.STATUS_PATH = original
         import gamedata
-        (Path(tmp)/".build.info").write_text("Active!DEC:1|Product!STRING:0|Version!STRING:0\n1|wowf|1.60.1.71309\n1|wowt|1.60.1.99999")
+        (Path(tmp)/".build.info").write_text("Active!DEC:1|Product!STRING:0|Version!STRING:0\n0|wowf|1.60.1.71091\n1|wowf|1.60.1.71309\n1|wowt|1.60.1.99999")
         export = Path(tmp)/"character.txt"
-        with patch.object(gamedata, "HOME", tmp), patch.object(gamedata, "BUILD", None), patch.object(gamedata.game,"need",return_value=str(Path(tmp)/"_forever_")):
+        with patch.object(gamedata, "HOME", tmp), patch.object(gamedata, "BUILD", None), patch.object(gamedata.game, "client", return_value=str(Path(tmp)/"_forever_")):
             export.write_text("client 1.60.1 build 71309")
             assert gamedata.bake_build() == "1.60.1.71309"
             export.write_text("client 1.60.1 build 99999")
+            assert gamedata.game_build() == "1.60.1.71309"
             try:
                 gamedata.bake_build()
             except ValueError:
