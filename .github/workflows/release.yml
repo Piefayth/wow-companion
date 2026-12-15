@@ -65,7 +65,9 @@ jobs:
           git -C docs/wow-ui-source fetch --depth 1 origin 733304ddcbc8d5253be566457fd2e95f59985d76
           git -C docs/wow-ui-source checkout FETCH_HEAD
       - name: Every check
-        run: python -I tools/guard.py tools/verify.py all --strict
+        run: |
+          ./crates/wc-dev/bootstrap.ps1
+          ./crates/wc-dev/target/release/wc-dev.exe verify all --strict
 
   windows:
     needs: test
@@ -87,17 +89,18 @@ jobs:
       # Short build folders: ggml's Vulkan shader generator nests a CMake project
       # deep inside the build tree, and under target/vulkan/release/build/... the
       # paths passed Windows' 260-character limit (MSBuild FTK1011, run 42807670697).
+      - name: Build the contained Cargo runner
+        run: ./crates/wc-dev/bootstrap.ps1
       - name: Build (Vulkan)
-        run: cargo build --release --locked --no-default-features --features vulkan
+        run: ./crates/wc-dev/target/release/wc-dev.exe cargo build --release --locked -j 2 --no-default-features --features vulkan
         env:
           CARGO_TARGET_DIR: C:/tv
       - name: Build (CPU fallback)
-        run: cargo build --release --locked --no-default-features
+        run: ./crates/wc-dev/target/release/wc-dev.exe cargo build --release --locked -j 2 --no-default-features
         env:
           CARGO_TARGET_DIR: C:/tc
       - name: Build (setup window)
-        run: cargo build --release --locked
-        working-directory: crates/setup
+        run: ./crates/wc-dev/target/release/wc-dev.exe cargo build --manifest-path crates/setup/Cargo.toml --release --locked -j 2
         env:
           CARGO_TARGET_DIR: C:/ts
       - name: Package
@@ -160,18 +163,19 @@ jobs:
       # Every GeForce generation since 2016, one binary each: GTX 10 (6.1), GTX 16
       # and RTX 20 (7.5), RTX 30 (8.6), RTX 40 (8.9), RTX 50 (12.0). The plain
       # "120" adds PTX too, which the driver compiles for any later card.
+      - name: Build the contained Cargo runner
+        run: ./crates/wc-dev/bootstrap.ps1
       - name: Build (CUDA, GTX 10 to RTX 50)
-        run: cargo build --release --locked
+        run: ./crates/wc-dev/target/release/wc-dev.exe cargo build --release --locked -j 2
         env:
-          CUDAARCHS: "61-real;75-real;86-real;89-real;120"
+          CMAKE_CUDA_ARCHITECTURES: "61-real;75-real;86-real;89-real;120"
           CARGO_TARGET_DIR: C:/tg
       - name: Build (CPU fallback)
-        run: cargo build --release --locked --no-default-features
+        run: ./crates/wc-dev/target/release/wc-dev.exe cargo build --release --locked -j 2 --no-default-features
         env:
           CARGO_TARGET_DIR: C:/tc
       - name: Build (setup window)
-        run: cargo build --release --locked
-        working-directory: crates/setup
+        run: ./crates/wc-dev/target/release/wc-dev.exe cargo build --manifest-path crates/setup/Cargo.toml --release --locked -j 2
         env:
           CARGO_TARGET_DIR: C:/ts
       - name: Package

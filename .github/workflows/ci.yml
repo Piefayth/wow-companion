@@ -46,4 +46,6 @@ jobs:
           path: ~\AppData\Local\wow-companion\data
           key: data-${{ hashFiles('tools/data/*.py') }}
       - name: All suites, wc-dev lint and tests, workspace and setup tests
-        run: python -I tools/guard.py tools/verify.py all --strict
+        run: |
+          ./crates/wc-dev/bootstrap.ps1
+          ./crates/wc-dev/target/release/wc-dev.exe verify all --strict

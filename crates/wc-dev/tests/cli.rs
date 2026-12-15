@@ -91,3 +91,132 @@ fn edits_and_dependency_ratchet() {
     assert_eq!(reports["Harvest_Checklist"]["layers"], serde_json::json!([layer]));
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn native_tree_limits_accounting_and_exit_code() {
+    let code = r#"
+import ctypes, os, subprocess, sys
+k = ctypes.windll.kernel32
+assert k.GetPriorityClass(ctypes.c_void_p(-1)) == 0x4000
+assert os.environ['CARGO_BUILD_JOBS'] == '2'
+probe = """import ctypes
+assert ctypes.windll.kernel32.GetPriorityClass(ctypes.c_void_p(-1)) == 0x4000
+try:
+    bytearray(256 << 20)
+except MemoryError:
+    print('contained')
+"""
+subprocess.run([sys.executable,'-I','-c',probe], check=True)
+sys.exit(7)
+"#;
+    let output = Command::new(env!("CARGO_BIN_EXE_wc-dev"))
+        .args([
+            "run",
+            "--mem-gb",
+            "0.125",
+            "--total-gb",
+            "0.25",
+            "--",
+            "python",
+            "-I",
+            "-c",
+            code,
+        ])
+        .env("CARGO_BUILD_JOBS", "32")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(7), "{output:?}");
+    assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), "contained");
+    let stats: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(stats["exit_code"], 7);
+    assert_eq!(stats["processes"], 2);
+    assert!(stats["wall_ms"].as_f64().unwrap() > 0.);
+    assert!(stats["cpu_ms"].as_f64().unwrap() > 0.);
+    assert!((0.0..128.0).contains(&stats["peak_mb"].as_f64().unwrap()));
+}
+
+#[test]
+fn timeout_and_cargo_job_override() {
+    let run = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_wc-dev")).args(args).output().unwrap();
+    let output = run(&[
+        "run",
+        "--timeout",
+        "1",
+        "python",
+        "-I",
+        "-c",
+        "import subprocess,sys;subprocess.run([sys.executable,'-I','-c','import time;time.sleep(20)'])",
+    ]);
+    assert_eq!(output.status.code(), Some(124), "{output:?}");
+    let stats: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert!(stats["exit_code"].is_null());
+    assert_eq!(stats["processes"], 2);
+    for args in [
+        &["cargo", "test", "-j8"][..],
+        &["cargo", "--", "build", "--jobs", "3"],
+        &["run", "cargo", "check", "--jobs=5"],
+    ] {
+        let output = run(args);
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("requires -j 2"));
+    }
+}
+
+#[test]
+fn repository_impact() {
+    use serde_json::{Value, json};
+    let analyze = |paths: &[&str]| -> Value {
+        let output = Command::new(env!("CARGO_BIN_EXE_wc-dev"))
+            .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+            .args(["impact", "--json"])
+            .args(paths)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let has = |values: &Value, name: &str| values.as_array().unwrap().contains(&json!(name));
+    let arrow = analyze(&["addon/WowCompanion_Nav/Arrow.lua"]);
+    assert!(has(&arrow["addons"], "WowCompanion_Nav"));
+    assert!(has(&arrow["addon_dependents"], "WowCompanion_Errands"));
+    assert!(arrow["capability_consumers"].get("WowCompanion_Nav:nav").is_some());
+    assert!(has(&arrow["tests_direct"], "tools/test_arrow.py"));
+    assert!(has(&arrow["tests"], "tools/test_approach.py"));
+    assert_eq!(
+        arrow["linters"],
+        json!(["wc-dev luarules", "wc-dev luaglobals", "wc-dev check-deps"])
+    );
+    assert_eq!(arrow["shipping_index_affected"], false);
+    let pins = analyze(&["addon/WowCompanion_Pins/Route.lua"]);
+    for name in ["route", "wowsim_e2e", "fullstack_sim"] {
+        assert!(has(&pins["tests"], &format!("tools/test_{name}.py")));
+    }
+    for (path, name) in [
+        ("tools/wowsim/client.py", "fullstack_sim"),
+        ("tools/ui_design/filmstrips.py", "ui_design"),
+        ("tools/ui_render/layout.py", "offline_ui"),
+    ] {
+        assert!(has(&analyze(&[path])["tests"], &format!("tools/test_{name}.py")));
+    }
+    let controller = analyze(&["addon/SimpleController/SimpleController.toc"]);
+    assert!(has(&controller["tests"], "tools/test_wowsim_fidelity.py"));
+    assert!(has(&controller["tests"], "tools/test_wowsim_thirdparty.py"));
+    assert!(!has(&controller["tests"], "tools/test_wowsim_e2e.py"));
+    let bags = analyze(&[
+        "addon/WowCompanion_Bags/BagsEvaluate.lua",
+        "addon/WowCompanion_Errands/WowCompanion_Errands.toc",
+    ]);
+    assert_eq!(bags["shipping_index_affected"], true);
+    assert!(has(&bags["cargo_filters"], "the_shipping_index_is_current"));
+    assert!(has(
+        &bags["capability_consumers"]["WowCompanion_Bags:bagsEval"],
+        "WowCompanion_Market"
+    ));
+    assert!(has(&bags["tests_direct"], "tools/test_bags_evaluate.py"));
+    assert!(has(&bags["tests"], "tools/test_errands_route.py"));
+    assert!(bags["tests"].as_array().unwrap().len() < 40);
+    let backups = analyze(&["src/backups.rs"]);
+    assert!(has(&backups["rust_modules"], "backups"));
+    assert!(has(&backups["cargo_filters"], "backups::"));
+    assert!(has(&backups["linters"], "wc-dev check-deps"));
+}

@@ -33,7 +33,7 @@ const TOOLS: &[(&str, DevTool)] = &[
     ("dev_sim", DevTool::Sim),
 ];
 
-const VERIFY_AREAS: &[&str] = &["common", "compendium", "agent", "nav", "market", "motion", "mcp", "all"];
+const VERIFY_AREAS: &[&str] = &["common", "compendium", "agent", "nav", "market", "bags", "errands", "motion", "mcp", "all"];
 
 pub(crate) fn tool(server: &str, name: &str) -> Option<DevTool> {
     if server != SERVER {
@@ -66,13 +66,15 @@ fn definition(&(name, tool): &(&str, DevTool)) -> Value {
             true, false, true, true,
         ),
         DevTool::Verify => (
-            "Plan or run repository verification suites under tools/guard.py. Supply areas or changed:true (not both). Use plan:true to preview eligible suites without running them.",
+            "Plan or run repository verification suites with wc-dev. Supply areas or changed:true (not both). Use plan:true to preview eligible suites without running them.",
             json!({"type":"object","additionalProperties":false,"properties":{
                 "areas":{"type":"array","minItems":1,"items":{"type":"string","enum":VERIFY_AREAS}},
                 "changed":{"type":"boolean"},
                 "base":text(),
                 "plan":{"type":"boolean"},
-                "strict":{"type":"boolean"}
+                "strict":{"type":"boolean"},
+                "no_cache":{"type":"boolean"},
+                "jobs":{"type":"integer","minimum":1}
             }}),
             "Run repository checks",
             true, false, true, false,
@@ -147,7 +149,7 @@ pub(crate) fn tools() -> Value {
 
 #[derive(Debug, PartialEq, Eq)]
 enum Target {
-    WcDev,
+    WcDev { timeout_s: u64 },
     Python { script: &'static str, timeout_s: u64, total_gb: u64 },
     SelfExe { timeout_s: u64 },
 }
@@ -209,7 +211,7 @@ fn argv(tool: DevTool, mut args: Map<String, Value>) -> io::Result<Invocation> {
             }
             out.extend(files);
             Ok(Invocation {
-                target: Target::WcDev,
+                target: Target::WcDev { timeout_s: 30 },
                 args: out,
             })
         }
@@ -241,10 +243,10 @@ fn argv(tool: DevTool, mut args: Map<String, Value>) -> io::Result<Invocation> {
             })
         }
         DevTool::Verify => {
-            let areas = match args.remove("areas") {
-                None => Vec::new(),
+            let mut out = vec!["verify".to_owned()];
+            match args.remove("areas") {
+                None => (),
                 Some(Value::Array(items)) if !items.is_empty() => {
-                    let mut out = Vec::with_capacity(items.len());
                     for item in items {
                         let Some(area) = item.as_str().filter(|a| VERIFY_AREAS.contains(a)) else {
                             return Err(io::Error::other(format!(
@@ -254,22 +256,18 @@ fn argv(tool: DevTool, mut args: Map<String, Value>) -> io::Result<Invocation> {
                         };
                         out.push(area.to_owned());
                     }
-                    out
                 }
                 _ => return Err(io::Error::other("areas: expected non-empty array")),
             };
             let changed = flag(&mut args, "changed")?;
             let base = non_empty_string(&mut args, "base")?;
             let plan = flag(&mut args, "plan")?;
-            let strict = flag(&mut args, "strict")?;
-            reject_unknown(&args)?;
-            if changed && !areas.is_empty() {
-                return Err(io::Error::other("Supply areas or changed:true, not both"));
+            if changed == (out.len() > 1) {
+                return Err(io::Error::other("Supply areas or changed:true"));
             }
             if base.is_some() && !changed {
                 return Err(io::Error::other("base requires changed:true"));
             }
-            let mut out = areas;
             if changed {
                 out.push("--changed".into());
             }
@@ -280,15 +278,19 @@ fn argv(tool: DevTool, mut args: Map<String, Value>) -> io::Result<Invocation> {
             if plan {
                 out.push("--plan".into());
             }
-            if strict {
+            if flag(&mut args, "strict")? {
                 out.push("--strict".into());
             }
+            if flag(&mut args, "no_cache")? {
+                out.push("--no-cache".into());
+            }
+            if let Some(n) = args.remove("jobs") {
+                let jobs = n.as_u64().filter(|n| *n > 0).ok_or_else(|| io::Error::other("jobs: expected positive integer"))?;
+                out.extend(["--jobs".into(), jobs.to_string()]);
+            }
+            reject_unknown(&args)?;
             Ok(Invocation {
-                target: Target::Python {
-                    script: "verify.py",
-                    timeout_s: if plan { 30 } else { 600 },
-                    total_gb: 8,
-                },
+                target: Target::WcDev { timeout_s: if plan { 30 } else { 600 } },
                 args: out,
             })
         }
@@ -486,22 +488,51 @@ impl DevTool {
     }
 }
 
+fn needs_build(dev: &Path, exe: &Path) -> io::Result<bool> {
+    fn newer(dir: &Path, built: std::time::SystemTime) -> io::Result<bool> {
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            let meta = entry.metadata()?;
+            if meta.modified()? > built || (meta.is_dir() && newer(&entry.path(), built)?) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+    if !exe.is_file() {
+        return Ok(true);
+    }
+    let built = exe.metadata()?.modified()?;
+    for path in ["Cargo.toml", "Cargo.lock", "../../tools/companion_boot.txt"] {
+        if dev.join(path).metadata()?.modified()? > built {
+            return Ok(true);
+        }
+    }
+    newer(&dev.join("src"), built)
+}
+
+fn capture(command: &Command, timeout_s: u64, total_gb: u64) -> io::Result<String> {
+    let (code, bytes) = platform::capture(command, Duration::from_secs(timeout_s), LIMIT as u64 + 1,
+        crate::runs::EACH_GB << 30, total_gb << 30)?;
+    result(code, &bytes)
+}
+
 fn execute(Invocation { target, args }: Invocation) -> io::Result<String> {
     match target {
-        Target::WcDev => {
+        Target::WcDev { timeout_s } => {
             let root = settings::home();
-            let exe = root.join("crates/wc-dev/target/release/wc-dev.exe");
-            if !exe.is_file() {
-                execute(Invocation {
-                    target: Target::Python { script: "cargo.py", timeout_s: 300, total_gb: 8 },
-                    args: ["build", "--manifest-path", "crates/wc-dev/Cargo.toml", "-j", "2", "--locked", "--release"]
-                        .map(String::from).into(),
-                })?;
+            let dev = root.join("crates/wc-dev");
+            let exe = dev.join("target/release/wc-dev.exe");
+            if needs_build(&dev, &exe)? {
+                let mut build = Command::new("cargo");
+                build.current_dir(&root).env("CARGO_BUILD_JOBS", "2")
+                    .args(["build", "--manifest-path", "crates/wc-dev/Cargo.toml", "--release", "--locked", "-j", "2",
+                           "--target-dir", "crates/wc-dev/target"]);
+                capture(&build, 300, 8)?;
             }
             let mut command = Command::new(exe);
             command.args(args).current_dir(root);
-            platform::background(&mut command);
-            run_tool(&command, Duration::from_secs(30))
+            capture(&command, timeout_s, 8)
         }
         Target::Python { script, timeout_s, total_gb } => {
             let path = settings::home().join("tools").join(script);
@@ -512,19 +543,7 @@ fn execute(Invocation { target, args }: Invocation) -> io::Result<String> {
             }
             let mut command = settings::tool(script, &[]);
             command.args(args);
-            let timeout = Duration::from_secs(timeout_s);
-            if total_gb == crate::runs::TOTAL_GB {
-                run_tool(&command, timeout)
-            } else {
-                let (code, bytes) = platform::capture(
-                    &command,
-                    timeout,
-                    LIMIT as u64 + 1,
-                    crate::runs::EACH_GB << 30,
-                    total_gb << 30,
-                )?;
-                result(code, &bytes)
-            }
+            capture(&command, timeout_s, total_gb)
         }
         Target::SelfExe { timeout_s } => {
             let exe = std::env::var_os("WOW_COMPANION_EXE")
@@ -542,6 +561,28 @@ fn execute(Invocation { target, args }: Invocation) -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wc_dev_refreshes_manifest_and_nested_sources() -> io::Result<()> {
+        let root = std::env::temp_dir().join(format!("wc-dev-build-{}", std::process::id()));
+        let dev = root.join("crates/wc-dev");
+        let exe = dev.join("wc-dev.exe");
+        std::fs::create_dir_all(dev.join("src/verify"))?;
+        std::fs::create_dir_all(root.join("tools"))?;
+        assert!(needs_build(&dev, &exe)?);
+        let files = ["Cargo.toml", "Cargo.lock", "src/verify/tests.rs", "../../tools/companion_boot.txt"];
+        for path in files { std::fs::write(dev.join(path), "")?; }
+        std::fs::write(&exe, "")?;
+        let built = exe.metadata()?.modified()?;
+        assert!(!needs_build(&dev, &exe)?);
+        for path in files {
+            let file = std::fs::OpenOptions::new().write(true).open(dev.join(path))?;
+            file.set_modified(built + Duration::from_secs(1))?;
+            assert!(needs_build(&dev, &exe)?, "{path}");
+            file.set_modified(built)?;
+        }
+        std::fs::remove_dir_all(root)
+    }
 
     #[test]
     fn every_dev_tool_has_strict_schema_and_distinct_server() {
@@ -563,7 +604,7 @@ mod tests {
             let inv = argv(t, input.as_object().unwrap().clone()).unwrap();
             match (inv.target, want_script) {
                 (Target::Python { script, .. }, Some(s)) => assert_eq!(script, s),
-                (Target::WcDev, Some("wc-dev")) => {}
+                (Target::WcDev { .. }, Some("wc-dev")) => {}
                 (Target::SelfExe { .. }, None) => {}
                 other => panic!("unexpected target {other:?}"),
             }
@@ -583,8 +624,14 @@ mod tests {
         check(
             DevTool::Verify,
             json!({"changed":true,"base":"main","plan":true}),
-            Some("verify.py"),
-            &["--changed", "--base", "main", "--plan"],
+            Some("wc-dev"),
+            &["verify", "--changed", "--base", "main", "--plan"],
+        );
+        check(
+            DevTool::Verify,
+            json!({"areas":["bags","errands"],"no_cache":true,"jobs":2}),
+            Some("wc-dev"),
+            &["verify", "bags", "errands", "--no-cache", "--jobs", "2"],
         );
         check(
             DevTool::Preview,

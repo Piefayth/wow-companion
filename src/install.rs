@@ -507,9 +507,7 @@ mod tests {
         );
     }
 
-    /// Every tool the agents' rules name (`<name>.py` in agent/ and integrations/), every
-    /// tool the companion or setup window runs (`src/` and `crates/`), and every tool any
-    /// of those imports (including `tools/data/*.py` and multi-module imports), ships.
+    /// Ship the Python tools named by the agents, companion and setup, and their imports.
     #[cfg(windows)]
     #[test]
     fn the_release_ships_every_tool_the_agents_run() {
@@ -546,13 +544,18 @@ mod tests {
                 }
             }
         }
-        // scan Rust runtime code (src/ and crates/, skipping // comments and #[cfg(test)] blocks)
-        // for quoted tool filenames passed to tool("..."), tools/..., or .join("...py")
+        // Only the player applications and their libraries require packaged tools.
+        // Require a classification for each new crate so its imports cannot go unchecked.
         let mut rs_dirs = vec![root.join("src")];
-        for entry in fs::read_dir(root.join("crates")).unwrap().flatten() {
-            let src = entry.path().join("src");
-            if src.is_dir() {
-                rs_dirs.push(src);
+        for entry in fs::read_dir(root.join("crates")).unwrap() {
+            let path = entry.unwrap().path();
+            if !path.join("Cargo.toml").is_file() {
+                continue;
+            }
+            match path.file_name().unwrap().to_str().unwrap() {
+                "setup" | "settings" | "voice" | "pad" => rs_dirs.push(path.join("src")),
+                "wc-dev" | "wowsim-core" => (),
+                name => panic!("classify crate {name} as player or developer tooling"),
             }
         }
         while let Some(dir) = rs_dirs.pop() {

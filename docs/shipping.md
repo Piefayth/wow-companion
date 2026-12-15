@@ -510,7 +510,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - tools/shot.ps1
 - tools/taint_audit.py
 
-## Source (153)
+## Source (162)
 
 - Cargo.lock
 - Cargo.toml
@@ -545,11 +545,15 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/voice/src/worker.rs
 - crates/wc-dev/Cargo.lock
 - crates/wc-dev/Cargo.toml
+- crates/wc-dev/bootstrap.ps1
+- crates/wc-dev/bootstrap.rs
 - crates/wc-dev/src/addons.rs
 - crates/wc-dev/src/bindings.rs
+- crates/wc-dev/src/contain.rs
 - crates/wc-dev/src/globals.rs
 - crates/wc-dev/src/graph.rs
 - crates/wc-dev/src/impact.rs
+- crates/wc-dev/src/job.rs
 - crates/wc-dev/src/lexer.rs
 - crates/wc-dev/src/lua.rs
 - crates/wc-dev/src/main.rs
@@ -560,7 +564,12 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wc-dev/src/seams.rs
 - crates/wc-dev/src/source.rs
 - crates/wc-dev/src/ui.rs
+- crates/wc-dev/src/verify.rs
+- crates/wc-dev/src/verify/inputs.rs
+- crates/wc-dev/src/verify/suites.rs
+- crates/wc-dev/src/verify/tests.rs
 - crates/wc-dev/tests/cli.rs
+- crates/wc-dev/tests/shipping.rs
 - crates/wowsim-core/Cargo.lock
 - crates/wowsim-core/Cargo.toml
 - crates/wowsim-core/examples/companion.rs

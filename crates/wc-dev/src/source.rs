@@ -56,7 +56,11 @@ pub fn slash(path: &Path) -> String {
 }
 
 pub fn git(args: &[&str]) -> Result<String> {
-    let output = Command::new("git").args(args).output()?;
+    git_at(Path::new("."), args)
+}
+
+pub fn git_at(dir: &Path, args: &[&str]) -> Result<String> {
+    let output = Command::new("git").args(args).current_dir(dir).output()?;
     anyhow::ensure!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     Ok(String::from_utf8(output.stdout)?)
 }

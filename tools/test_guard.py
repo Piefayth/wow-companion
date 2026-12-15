@@ -6,11 +6,14 @@
 - The priority: below normal, for the contained and for what it starts.
 - The first import in a new tool sees its packages and the inherited job.
 """
+from concurrent.futures import ThreadPoolExecutor
 import os
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from threading import Barrier
+import unittest
 
 import guard
 
@@ -26,7 +29,7 @@ for _ in range(64):
     held.append(bytearray(8 * 2 ** 20))  # 512 MB in all, touched
 print("ALLOCATED")
 """
-CHILD = """
+CHILD = r"""
 import subprocess, sys
 sys.path.insert(0, %r)
 import guard
@@ -47,57 +50,73 @@ print(mine, child)
 """
 
 
-def main():
-    fails = []
-    with tempfile.TemporaryDirectory() as scratch:
-        root = Path(scratch)
-        packages = root / "wow-companion" / "python" / ("%d.%d" % sys.version_info[:2])
-        packages.mkdir(parents=True)
-        (packages / "first_import.py").write_text(
-            "import os\n"
-            "if os.name == 'nt':\n"
-            "    import ctypes\n"
-            "    k = ctypes.windll.kernel32\n"
-            "    k.GetPriorityClass.argtypes = [ctypes.c_void_p]\n"
-            "    assert k.GetPriorityClass(ctypes.c_void_p(-1)) == 0x4000\n"
-            "    from guard import _jobs, PROCESS_GB\n"
-            "    k, _, limits, _ = _jobs()\n"
-            "    job = limits()\n"
-            "    assert k.QueryInformationJobObject(None, 9, ctypes.byref(job), ctypes.sizeof(job), None)\n"
-            "    assert job.ProcessMemoryLimit == PROCESS_GB * 2**30\n"
-            "    ids = (ctypes.c_size_t * 12)()\n"
-            "    assert k.QueryInformationJobObject(None, 3, ids, ctypes.sizeof(ids), None)\n"
-            "    assert os.getppid() in ids and os.getpid() in ids\n"
-            f"    assert {os.getpid()} not in ids\n"
-            "else:\n"
-            "    import resource\n"
-            "    assert resource.getrlimit(resource.RLIMIT_AS)[0] <= 4 * 2**30\n"
-            "print('contained first import')\n")
-        script = root / "tool.py"
-        script.write_text("import first_import\n")
-        probe = subprocess.run(PY + [guard.__file__, str(script)],
-                               env=dict(os.environ, LOCALAPPDATA=scratch), capture_output=True, text=True)
-        if probe.returncode or probe.stdout.strip() != "contained first import":
-            fails.append("launcher did not run the first import in the job with packages available: " + probe.stderr)
-    p = subprocess.run(PY + ["-c", GROW % HERE], capture_output=True, text=True)
-    if p.returncode == 0 or "ALLOCATED" in p.stdout or "memory limit" not in p.stderr:
-        fails.append("past its limit, a contained process went on or did not say it (%d: %s)" % (p.returncode, (p.stderr or p.stdout)[-300:]))
-    p = subprocess.run(PY + ["-c", CHILD % HERE], capture_output=True, text=True)
-    if "ALLOCATED" in p.stdout or p.returncode == 0:
-        fails.append("a process started by a contained one went past the job's limit (%d: %s)" % (p.returncode, p.stdout[-200:]))
-    if os.name == "nt":
-        p = subprocess.run(PY + ["-c", PRIORITY % HERE], capture_output=True, text=True)
-        if p.stdout.split() != ["16384", "16384"]:
-            fails.append("priority, the contained and its child: %r (want below normal, 16384, both)" % p.stdout.strip())
-        native = subprocess.run(PY + [guard.__file__, *PY, "-c", PRIORITY % HERE + "\nsys.exit(7)"],
-                                capture_output=True, text=True)
-        if native.returncode != 7 or native.stdout.split() != ["16384", "16384"]:
-            fails.append(f"native job priority or exit code changed: {native}")
-    for f in fails:
-        print("FAIL", f)
-    print("guard: %d failed" % len(fails))
-    sys.exit(1 if fails else 0)
+class Guard(unittest.TestCase):
+    def test_publication(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "pack"
+            with self.assertRaises(InterruptedError):
+                with guard.produce(path) as stage:
+                    stage.write(b"partial")
+                    raise InterruptedError
+            self.assertFalse(path.exists())
+            gate = Barrier(2)
+
+            def build(value):
+                gate.wait()
+                with guard.produce(path) as stage:
+                    if stage is not None:
+                        stage.write(value)
+                        return True
+                    return False
+
+            with ThreadPoolExecutor(2) as pool:
+                self.assertCountEqual(pool.map(build, [b"a", b"b"]), [True, False])
+            self.assertIn(path.read_bytes(), [b"a", b"b"])
+
+    def test_limits(self):
+        fails = []
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            packages = root / "wow-companion" / "python" / ("%d.%d" % sys.version_info[:2])
+            packages.mkdir(parents=True)
+            (packages / "first_import.py").write_text(
+                "import os\n"
+                "if os.name == 'nt':\n"
+                "    import ctypes\n"
+                "    k = ctypes.windll.kernel32\n"
+                "    k.GetPriorityClass.argtypes = [ctypes.c_void_p]\n"
+                "    assert k.GetPriorityClass(ctypes.c_void_p(-1)) == 0x4000\n"
+                "    from guard import _jobs, PROCESS_GB\n"
+                "    k, limits = _jobs()\n"
+                "    job = limits()\n"
+                "    assert k.QueryInformationJobObject(None, 9, ctypes.byref(job), ctypes.sizeof(job), None)\n"
+                "    assert job.ProcessMemoryLimit == PROCESS_GB * 2**30\n"
+                "    ids = (ctypes.c_size_t * 12)()\n"
+                "    assert k.QueryInformationJobObject(None, 3, ids, ctypes.sizeof(ids), None)\n"
+                "    assert os.getppid() in ids and os.getpid() in ids\n"
+                f"    assert {os.getpid()} not in ids\n"
+                "else:\n"
+                "    import resource\n"
+                "    assert resource.getrlimit(resource.RLIMIT_AS)[0] <= 4 * 2**30\n"
+                "print('contained first import')\n")
+            script = root / "tool.py"
+            script.write_text("import first_import\n")
+            probe = subprocess.run(PY + [guard.__file__, str(script)],
+                                   env=dict(os.environ, LOCALAPPDATA=scratch), capture_output=True, text=True)
+            if probe.returncode or probe.stdout.strip() != "contained first import":
+                fails.append("launcher did not run the first import in the job with packages available: " + probe.stderr)
+        p = subprocess.run(PY + ["-c", GROW % HERE], capture_output=True, text=True)
+        if p.returncode == 0 or "ALLOCATED" in p.stdout or "memory limit" not in p.stderr:
+            fails.append("past its limit, a contained process went on or did not say it (%d: %s)" % (p.returncode, (p.stderr or p.stdout)[-300:]))
+        p = subprocess.run(PY + ["-c", CHILD % HERE], capture_output=True, text=True)
+        if "ALLOCATED" in p.stdout or p.returncode == 0 or "MemoryError" not in p.stderr:
+            fails.append("a process started by a contained one went past the job's limit (%d: %s)" % (p.returncode, p.stdout[-200:]))
+        if os.name == "nt":
+            p = subprocess.run(PY + ["-c", PRIORITY % HERE], capture_output=True, text=True)
+            if p.stdout.split() != ["16384", "16384"]:
+                fails.append("priority, the contained and its child: %r (want below normal, 16384, both)" % p.stdout.strip())
+        self.assertFalse(fails, "\n".join(fails))
 
 
 if __name__ == "__main__":
-    main()
+    unittest.main()

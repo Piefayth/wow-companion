@@ -18,7 +18,7 @@ def find_exe():
     ]
     existing = [p for p in candidates if p.is_file()]
     if not existing:
-        sys.stderr.write("wow-companion.exe not built yet; run `python -I tools/guard.py tools/cargo.py build --no-default-features`\n")
+        sys.stderr.write("wow-companion.exe not built yet; run `wc-dev cargo build -j 2 --no-default-features`\n")
         sys.exit(1)
     return max(existing, key=lambda p: p.stat().st_mtime)
 
