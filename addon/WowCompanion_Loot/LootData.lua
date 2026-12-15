@@ -1,4 +1,4 @@
--- Coin is observed. Item values are projections at the Horde house, never receipts.
+-- Coin is observed. Item values are projections at the player's home house, never receipts.
 local L = WC.Loot
 local D = {}
 WC.LootData = D
@@ -31,7 +31,7 @@ prices:Event("SKILL_LINES_CHANGED", revalue)
 
 function D.Price(item)
 	local p, value, house, at, basis = WC.Use("price")
-	if p and p.valuation then value, house, at, basis = p.valuation(item, "Horde") end
+	if p and p.valuation then value, house, at, basis = p.valuation(item) end
 	if basis == "Thin" then value = nil end
 	local net = value and value * (1 - WC.House.Cut(house))
 	local sell = select(11, C_Item.GetItemInfo(item))

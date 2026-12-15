@@ -4,8 +4,11 @@
 
 A stand-in of EG Link's combined pack: loot keys as EG Link writes them, a group's corpses and a
 gathering spell's windows apart; the totals, the pooling, the worth a kill, who can be attacked,
-what is a zone, and the vendors bought for gold alone.
+what is a zone, and the vendors bought for gold alone. And the house prices come from: the
+character's own, never one written into a shipped tool (no faction's name as a call's argument or a
+module's constant in a tool docs/shipping.md lists; game.house() or the export's faction instead).
 """
+import ast
 import collections
 import os
 import sys
@@ -96,10 +99,11 @@ check(unpriced == {101: 1} and abs(least - (each - 2000 / 18 + 55)) < 1e-9,
       "unpriced units are disclosed separately: %r %r" % (unpriced, by_least))
 # Net of the house cut, compared with the vendor even when no listing remains.
 farm.itemdb.every = lambda: {1: item(1, 7, 5, 1)._replace(sell=5), 2: item(2, 7, 5, 1)._replace(stack=20)}
-farm.house_scans = lambda days, house: [{"items": {2: [(1, 713, 2), (111, 111 * 1406, 2), (1, 713, 2), (7, 7 * 1405, 2)]}}]
-farm.market.demand = lambda house: ({1: {"clearing_copper": 5}, 3: {"clearing_copper": 40}}, 24)
-v = farm.Values()
-assert farm.FARM_HOUSE == "Horde"
+asked = []
+farm.house_scans = lambda days, house: asked.append(house) or [{"items": {2: [(1, 713, 2), (111, 111 * 1406, 2), (1, 713, 2), (7, 7 * 1405, 2)]}}]
+farm.market.demand = lambda house: asked.append(house) or ({1: {"clearing_copper": 5}, 3: {"clearing_copper": 40}}, 24)
+v = farm.Values("Alliance")
+check(asked == ["Alliance", "Alliance"], "an Alliance character's values read the Alliance house: %r" % asked)
 types = {4: "Elemental", 7: "Humanoid"}
 assert farm.bleed({"ctype": 4}, types) == "elemental excluded"
 assert farm.bleed({"ctype": 7, "bleedImmune": True}, types) == "bleed immune"
@@ -122,6 +126,21 @@ check(farm.where([(2437, 1, 1)], maps) is None, "an instance's map is no farm")
 
 v = sorted(farm.vendors(pack))
 check(v == [(1, 100, 0), (1, 101, 3)], "coin-only sources and stock: %r" % v)
+
+FACTIONS = {"Horde", "Alliance", "Neutral"}
+root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+with open(os.path.join(root, "docs", "shipping.md"), encoding="utf-8") as f:
+    shipped = [line[2:].strip() for line in f if line.startswith("- tools/") and line.strip().endswith(".py")]
+check(len(shipped) > 0, "docs/shipping.md lists no tool")
+for rel in shipped:
+    with open(os.path.join(root, rel), encoding="utf-8") as f:
+        tree = ast.parse(f.read(), rel)
+    named = [n.lineno for n in ast.walk(tree) if isinstance(n, ast.Call)
+             for a in [*n.args, *(k.value for k in n.keywords)] if isinstance(a, ast.Constant) and a.value in FACTIONS]
+    named += [n.lineno for n in tree.body if isinstance(n, (ast.Assign, ast.AnnAssign))
+              and isinstance(n.value, ast.Constant) and n.value.value in FACTIONS]
+    for line in named:
+        check(False, "%s:%d names a faction where the player's own belongs" % (rel, line))
 
 if problems:
     print("farm: %d problems" % len(problems))

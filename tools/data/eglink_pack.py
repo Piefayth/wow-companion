@@ -181,7 +181,7 @@ def races_of(mask, bits):
 def race_sides():
     """{ race ID: "A" | "H" | None }: each playable race's side (ChrRaces' Alliance column: 0 the
     Alliance, 1 the Horde; a neutral race, such as a Pandaren before it chose, None)"""
-    return {int(r["ID"]): {"0": "A", "1": "H"}.get(r.get("Alliance")) for r in gamedata.table("ChrRaces")
+    return {int(r["ID"]): {"0": "A", "1": "H"}.get(r["Alliance"]) for r in gamedata.table("ChrRaces")
             if r.get("PlayableRaceBit") not in (None, "", "-1")}
 
 

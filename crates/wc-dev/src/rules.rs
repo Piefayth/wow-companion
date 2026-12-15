@@ -253,6 +253,33 @@ pub fn check(rel: &str, raw: &str, code: &Code, module: bool, reads: bool, names
             }
         }
     }
+    // A shipped reader takes the player's side (WC.Market.Home(), the game's own faction), never a
+    // faction written into a call: Loot priced every player's drops at the Horde house (2026-12-15).
+    if !module {
+        let mut open = Vec::new();
+        let mut prev = "";
+        for t in &code.tokens {
+            match t.s {
+                "(" | "{" | "[" => open.push(t.s),
+                ")" | "}" | "]" => {
+                    open.pop();
+                }
+                _ => {}
+            }
+            if let Some(name) = t.literal().filter(|s| matches!(*s, "Horde" | "Alliance" | "Neutral"))
+                && matches!(prev, "(" | ",")
+                && open.last() == Some(&"(")
+                && !code.waivers.iter().any(|(n, r)| *n == t.line - 1 && (r.is_empty() || r == "faction-literal"))
+            {
+                out.push(Diagnostic(
+                    t.line,
+                    "faction-literal",
+                    format!("\"{name}\" written into a call: a shipped reader takes the player's own side or house"),
+                ));
+            }
+            prev = t.s;
+        }
+    }
     out
 }
 
@@ -271,6 +298,7 @@ pub fn control(names: &mut Names, raw: &str) -> bool {
         "game-read",
         "macro-edit",
         "bar-template",
+        "faction-literal",
     ];
     let mut want = BTreeSet::new();
     for (i, line) in raw.lines().enumerate() {

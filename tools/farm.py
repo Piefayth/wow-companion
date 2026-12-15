@@ -1,4 +1,5 @@
-"""Rank solo kills including one recorded gather per learned profession at home auction prices.
+"""Rank solo kills including one recorded gather per learned profession at auction prices of the
+character's own house (its export's faction); `sources` reads the player's house (game.house()).
 
 farm.py [LEVEL] [--zone TEXT] [--character NAME] [--band N] [--top N] [--sort per_kill|corpses]
 farm.py mob NAME_OR_ID [--character NAME]
@@ -220,9 +221,6 @@ def kind(it):
     return "other"
 
 
-FARM_HOUSE = "Horde"
-
-
 def house_scans(days, house):
     since = market.now() - (days + 1) * 86400
     scans = sorted((s for s in market.scans(since).values() if s["house"] == house and s["taken"] >= since + 86400),
@@ -232,9 +230,9 @@ def house_scans(days, house):
     return scans
 
 
-def left_house(days):
+def left_house(days, house):
     """Units, copper and scan pairs with departures, cause unknown."""
-    scans = house_scans(days, FARM_HOUSE)
+    scans = house_scans(days, house)
     left = collections.defaultdict(lambda: [0, 0.0, 0])
     for a, b in zip(scans, scans[1:]):
         for item, (units, copper) in market.gone(a, b).items():
@@ -245,8 +243,7 @@ def left_house(days):
 
 
 class Values:
-    def __init__(self):
-        house = FARM_HOUSE
+    def __init__(self, house):
         self.scan = house_scans(PRICE_DAYS, house)[-1]
         self.demand, _ = market.demand(house)
         self.cut = market.CUT.get(house, 0.05)
@@ -453,7 +450,7 @@ def rank(args):
     (at, name, own_level, cls, side, skills, file), found = character(who)
     level = int(rest[0]) if rest else own_level
     record, saved = loot_record()
-    v = Values()
+    v = Values(side)
     pack, maps, types = eglink_pack.combined(), zones(), creature_types()
     theirs = their_totals(pack, gd.spell_names())
     mobs = record.get("mobs") or {}
@@ -481,7 +478,7 @@ def rank(args):
             f[1], f[2], f[3], professions(f[5]), time.strftime("%Y-%m-%d %H:%M", time.localtime(f[0]))) for f in others_)
               + ". --character NAME takes one.")
     print("Estimated per resolved solo kill, sorted by %s. %s scan %.1f h old. Loot saved %s." %
-          (order, FARM_HOUSE, age, time.strftime("%Y-%m-%d %H:%M", time.localtime(saved))))
+          (order, side, age, time.strftime("%Y-%m-%d %H:%M", time.localtime(saved))))
     print("Others' records from EG Link (Efficient Games, CC BY 4.0). Auction estimates assume sale after cut.")
     print(GATHER_NOTE)
     for r in rows[:top]:
@@ -511,7 +508,7 @@ def one(args):
     what = " ".join(args)
     (_, name, _, _, side, skills, _), _ = character(who)
     record, _ = loot_record()
-    v = Values()
+    v = Values(side)
     pack = eglink_pack.combined()
     if what.isdigit():
         nid = int(what)
@@ -533,7 +530,7 @@ def one(args):
             print("%s: no corpse recorded" % label)
             continue
         each, by, drops, unpriced = worth(t, v, skills)
-        print("%s: %d corpses, %s estimate %s per kill" % (label, t["drop"]["n"], FARM_HOUSE, estimate(each, unpriced, v)))
+        print("%s: %d corpses, %s estimate %s per kill" % (label, t["drop"]["n"], side, estimate(each, unpriced, v)))
         if len(by) > 1:
             print("  included: " + breakdown(t, by))
         for c, i, q, _ in drops[:10]:
@@ -589,7 +586,8 @@ def sources(args):
         else:
             wanted.append(a)
     pack, maps, types = eglink_pack.combined(), zones(), creature_types()
-    scans, left = left_house(days)
+    house = game.house()
+    scans, left = left_house(days, house)
     known = whence(pack, gd.spell_names())
     spells = gd.spell_names()
     if wanted:
@@ -627,7 +625,7 @@ def sources(args):
         return "%s (%s, yellow at %s, grey at %s)" % (spells.get(s, "spell %s" % s), skill, yellow, grey)
 
     print("What left the %s house between its scans of the last %d days (%d pairs; cause unknown, never an"
-          % ("Horde", days, len(scans) - 1))
+          % (house, days, len(scans) - 1))
     print("auction that could have expired), highest listed value first, and where")
     print("each comes from: other players' records on Forever (EG Link, Efficient Games, CC BY 4.0: what they looted,")
     print("skinned, gathered, fished and opened, and the shops they read) and the game's own recipes.")
