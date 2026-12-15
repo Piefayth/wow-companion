@@ -1112,6 +1112,7 @@ do
 	end
 	table.sort(kinds)
 	T.KINDS = kinds
+	function T.RecordKinds() return kinds end
 end
 
 -- A list of bounds in yards on map m (yards(b) each: cons), the tightest, and the place where

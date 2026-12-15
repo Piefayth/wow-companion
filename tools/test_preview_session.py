@@ -113,8 +113,9 @@ class Game:
                 end }
             WC.Tap = { Fire=function() win.shown=not win.shown if win.shown then win.opening=win.opening+1 end end }
             WC.HidePanel = function(w) w.shown=false end
-            WC.Link = {}
+            WC.Link = WC.Link or {}
             WC.PanelShown = win.IsShown
+            WC.WindowStore = { Built = logFrame }
             store = { Built = logFrame }
         """)
         agent = (Path(LINK).parents[1] / "WowCompanion_Agent/Agent.lua").read_text(encoding="utf-8")

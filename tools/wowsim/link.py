@@ -26,6 +26,7 @@ WC = { Held = function() return HELD end }
 FIGHT = nil
 SENT = {}
 WowCompanion_Strip = { Send = function(text) SENT[#SENT + 1] = text end }
+WC.Link = { StripSend = function(text, seconds) return WowCompanion_Strip.Send(text, seconds) end }
 LOADED = { WowCompanion = true, WowCompanion_Bags = true, WowCompanion_Counter = true }
 C_AddOns = { IsAddOnLoaded = function(name) return LOADED[name] == true end }
 function time() return 1000 end

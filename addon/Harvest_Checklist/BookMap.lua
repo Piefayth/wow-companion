@@ -117,7 +117,7 @@ function E.paint(group)
 	elseif Map.fogMap then Map.drawFog() end
 	placeMarks()
 	drawArrow()
-	if arrived and Map.mini:IsVisible() and not WC.Motion.Reduced and Map.ring and Map.ring:IsShown() and Map.ring.pulse then
+	if arrived and Map.mini:IsVisible() and Map.ring and Map.ring:IsShown() and Map.ring.pulse then
 		Map.ring.pulse:Play()
 	end
 end
@@ -659,7 +659,7 @@ function Map.waitState()
 	if counted and total > 0 then return words, done, total end
 	return words, 0, 0
 end
-Store.loading.reader("map", {
+Store.registerLoader("map", {
 	words = function() return (Map.waitState()) or MAP_WORDS.shape end,
 	forPlace = function(ent)
 		local k = ent.place.kind

@@ -43,7 +43,7 @@ def test_rename_and_bind_combat():
             InCombat = function() return InCombatLockdown() end,
             Companion = { built = function() return win end },
             SettingsPage = { Add = function(r) ROWS[#ROWS + 1] = r end, Refresh = function() end },
-            Link = { Settings = function() return {} end, Binding = function(n) return n end },
+            Link = { Settings = function() return {} end, Binding = function(n) return n end, Loads = function() return WowCompanionLinkDB.loads end },
             Pad = { Chord = function() return {} end, State = function() return nil end },
             Send = function() end,
             Module = function() return { On = function(_, ev, fn) BUS[ev] = BUS[ev] or {}; table.insert(BUS[ev], fn) end } end,

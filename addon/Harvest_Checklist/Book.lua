@@ -847,6 +847,7 @@ local recordKinds = {}
 for kind in pairs(byKind) do recordKinds[#recordKinds + 1] = kind end
 table.sort(recordKinds)
 B.RECORD_KINDS = recordKinds
+function B.RecordKinds() return recordKinds end
 -- Fold one of Harvest's records (Model.lua's shape, live or read back) written at the server's
 -- time into b, by the character whose session it is (HarvestCharacterDB's ID; "?" when none).
 -- Returns what it changed: "npc" or "object" and its ID, "quest" and the quest a quest's own record

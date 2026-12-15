@@ -137,10 +137,12 @@ P.GET = {
 }
 P.GET_KEY = { sell = "getsell", mine = "getmine", herb = "getherb", skin = "getskin", fish = "getfish", pick = "getpick",
 	drop = "getdrop", roll = "getroll", open = "getopen", inside = "getin" }
-local getSide, getList = {}, { sell = "Sold by" }
-for way, side in pairs(P.GET_KEY) do getSide[side] = way end
-for _, g in ipairs(P.GET) do getList[g.way] = g.list end
-P.GET_SIDE, P.GET_LIST = getSide, getList
+P.GET_SIDE = { getsell = "sell", getmine = "mine", getherb = "herb", getskin = "skin",
+	getfish = "fish", getpick = "pick", getdrop = "drop", getroll = "roll",
+	getopen = "open", getin = "inside" }
+P.GET_LIST = { sell = "Sold by", mine = "Mined from", herb = "Gathered from",
+	skin = "Skinned from", fish = "Fished in", pick = "Pickpocketed from",
+	drop = "Dropped by", roll = "Rolled in", open = "Found in", inside = "Inside" }
 -- the level keys of a thing's page: its drops' list and its How we know ("npcloot:12", "objectknown:3")
 local function levelKey(e, what) return (e.npc and "npc" or "object") .. what .. ":" .. (e.npc or e.object) end
 P.LEVEL_SIDE = { npcloot = "loot", objectloot = "loot", npcknown = "known", objectknown = "known" }

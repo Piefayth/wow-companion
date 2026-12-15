@@ -61,12 +61,23 @@ end
 -- order. Wide-map projections and live edits join the same address set.
 local POSTINGS = 64
 local relations = {"byItem","byMap","byQuest","services"}
+local postings = {
+	byItem = FX.byItem or setmetatable({},{__mode="v",__index=function(_,id) return FX.posting("byItem",id) end}),
+	byMap = FX.byMap or setmetatable({},{__mode="v",__index=function(_,id) return FX.posting("byMap",id) end}),
+	byQuest = FX.byQuest or setmetatable({},{__mode="v",__index=function(_,id) return FX.posting("byQuest",id) end}),
+	services = FX.services or setmetatable({},{__mode="v",__index=function(_,id) return FX.posting("services",id) end}),
+}
+FX.byItem, FX.byMap, FX.byQuest, FX.services = postings.byItem, postings.byMap, postings.byQuest, postings.services
+function FX.forItem(id) return postings.byItem[id] end
+function FX.forMap(id) return postings.byMap[id] end
+function FX.forQuest(id) return postings.byQuest[id] end
+function FX.forService(kind) return postings.services[kind] end
 FX.extra = FX.extra or {}
 function FX.resetPostings()
 	FX.revisions = {}
 	for _,name in ipairs(relations) do
 		FX.revisions[name] = {}
-		wipe(FX[name])
+		wipe(postings[name])
 	end
 	FX.itemRevision = FX.revisions.byItem
 end
@@ -75,7 +86,7 @@ function FX.spellRev() return FX.spellRevision end
 local function invalidate(name,id)
 	local rev = FX.revisions[name]
 	rev[id] = (rev[id] or 0)+1
-	FX[name][id] = nil
+	postings[name][id] = nil
 end
 local lookup
 FX.packedMaps = FX.packedMaps or {}
@@ -132,7 +143,7 @@ end
 function FX.posting(name,id,pause)
 	if not id then return end
 	while true do
-		local index = FX[name]
+		local index = postings[name]
 		local cached = rawget(index,id)
 		if cached then return cached end
 		local root,rev,pack = FX.personal,FX.revisions[name],C.Claims.Generation()
@@ -146,9 +157,6 @@ function FX.posting(name,id,pause)
 end
 function FX.install(entry)
 	lookup = entry
-	for _,name in ipairs(relations) do
-		FX[name]=setmetatable({},{__mode="v",__index=function(_,id) return FX.posting(name,id) end})
-	end
 	FX.resetPostings()
 end
 local function eachItem(e,visit)

@@ -10,14 +10,14 @@
 ## AddonCompartmentFuncOnLeave: WowCompanion_OnCompartmentLeave
 
 Build.lua
-Conversations.lua
-Pad.lua
 Link.lua
+Strip.lua
 Inflate.lua
 StreamDecode.lua
 Stream.lua
-Strip.lua
-Chat.lua
+Conversations.lua
+Pad.lua
 ChatWheel.lua
+Chat.lua
 Status.lua
 CompanionSettings.lua

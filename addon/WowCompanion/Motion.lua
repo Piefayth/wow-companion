@@ -14,7 +14,6 @@ K.driver = WC.KeptFrame("Motion")
 K.active, K.batch, K.serial = K.active or {}, K.batch or {}, K.serial or 0
 K.owners, K.writers = K.owners or setmetatable({}, { __mode = "k" }), K.writers or {}
 local active, batch = K.active, K.batch
-M.Reduced = not not M.Reduced
 function M.CanMove(f)
 	if not f then return false end
 	if not InCombatLockdown() then return true end
@@ -67,7 +66,7 @@ function M.Group(owner, opts)
 end
 function Group:OnCommit(fn) self.commit = fn end
 local function instant(g, now)
-	return now or M.Reduced or not g.owner:IsVisible()
+	return now or not g.owner:IsVisible()
 end
 
 -- A binding is a generation, not just a key: A -> B -> A cannot revive A.
@@ -269,10 +268,6 @@ function Group:Destroy()
 	if slot then
 		for i=#slot,1,-1 do if slot[i] == self then table.remove(slot,i) end end
 	end
-end
-function M.SetReduced(on)
-	M.Reduced = not not on
-	if on then for i=#active,1,-1 do active[i]:Settle() end end
 end
 local function step(dt)
 	local n = #active

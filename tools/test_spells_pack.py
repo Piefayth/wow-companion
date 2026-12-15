@@ -158,7 +158,7 @@ class SpellPacks(unittest.TestCase):
                 lua, _ = sim_compendium.setup(17)
                 lua.execute("""
                     S = HarvestChecklist.Spells
-                    assert(not S.HasAny() and not S.Get(1))
+                    assert(not S.Has(1) and not S.Get(1))
                     function search(filter, text, source)
                         local model = HarvestChecklist.BookSpellModel
                         local ent = {filter=filter, find=text, source=source}
@@ -171,7 +171,7 @@ class SpellPacks(unittest.TestCase):
                     end
                 """)
                 load_pack(lua, order[0])
-                self.assertTrue(lua.eval("S.HasAny()"))
+                self.assertTrue(lua.eval("S.Has(1)"))
                 header = lua.globals().CompendiumSpells["mine" if order[0] == local else "shipped"]
                 self.assertEqual(header.formatVersion, 1)
                 self.assertTrue(header.provenance)
@@ -207,9 +207,6 @@ class SpellPacks(unittest.TestCase):
                     local results = search("client", "AlPhA")
                     assert(results.count == 3 and results.items[2].spell == 2 and results.items[3].spell == 3)
                     assert(search("all", "[50%]").count == 1 and search("all", "missing").count == 0)
-                    local n = S.Counts()
-                    assert(n.total == 9 and n.spells == 8 and n.auras == 4 and n.talents == 4)
-                    assert(n.monster == 3 and n.seen == 3)
                     expect(search("client"),{1,2,3,4,6,8,10,11,55})
                     expect(search("all","alpha"),{1})
                     expect(search("all"),{1,4,6,55})
@@ -231,16 +228,16 @@ class SpellPacks(unittest.TestCase):
                 lua.execute((ADDON / "Harvest_Checklist/Spells.lua").read_bytes())
                 lua.execute((ADDON / "Harvest_Checklist/Sources.lua").read_bytes())
                 lua.execute("assert(S == HarvestChecklist.Spells and S.Get(1).seen)")
-                lua.execute("CompendiumSpells.mine = nil; assert(not S.Get(4) and S.Counts().seen == 0)")
+                lua.execute("CompendiumSpells.mine = nil; local seen = 0; S.Each(function(_,_,_,obs) if obs then seen = seen + 1 end end); assert(not S.Get(4) and seen == 0)")
             pack.write_pack(local, pack.observations({"creatures": {}}), "new")
             self.assertEqual(len(list(local.glob("*.lua"))), 1)
             load_pack(lua, local)
-            lua.execute("CompendiumSpells.shipped = nil; assert(S.HasAny() and S.Counts().total == 0)")
+            lua.execute("CompendiumSpells.shipped = nil; local total = 0; S.Each(function() total = total + 1 end); assert(total == 0)")
 
     def test_reader_before_sources_and_atomic_retry(self):
         lua = luagame.runtime()
         s = lua.execute((ADDON / "Harvest_Checklist/Spells.lua").read_bytes())
-        self.assertFalse(s.HasAny())
+        self.assertFalse(s.Has(1))
         with TemporaryDirectory() as tmp:
             out = Path(tmp)
             pack.write_pack(out, fixture(), "first", "build")
@@ -290,7 +287,7 @@ class SpellPacks(unittest.TestCase):
             data = observed()
             pack.write_pack(local, data, "test")
             self.measure(lua, local)
-            self.assertEqual(lua.eval("HarvestChecklist.Spells.Counts().seen"), len(data["bySpell"]))
+            self.assertEqual(lua.eval("(function() local n=0 HarvestChecklist.Spells.Each(function(_,_,_,obs) if obs then n=n+1 end end) return n end)()"), len(data["bySpell"]))
             lua.execute("""
                 local S = HarvestChecklist.Spells
                 for npc, raw in pairs(CompendiumSpells.mine.byNpc) do

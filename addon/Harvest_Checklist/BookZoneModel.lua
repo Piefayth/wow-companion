@@ -112,7 +112,7 @@ function Zone.parties(q,field)
 		end
 	end
 	local observed = field=="givers" and B.Gives or B.Takes
-	for _,e in ipairs(FX.byQuest[q] or {}) do
+	for _,e in ipairs(FX.forQuest(q) or {}) do
 		if observed(e,q) then add(e,"personal") end
 	end
 	local c = C.Claims.Quest(q)

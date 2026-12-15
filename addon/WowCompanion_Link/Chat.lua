@@ -265,13 +265,8 @@ WC.Link.Handle("send", function(inbox) return chatLine(inbox.text or "") end)
 -- out-of-order transcriptions keep their own channel; when an already-open
 -- EditBox swallowed the talk binding, fall back to the current channel instead
 -- of dropping the player's words.
-local contexts = {}
-local function capture()
-	return { channel = WC.ChatChannel.Current() }
-end
-local function bind(job, context)
-	if job and context then contexts[job] = context end
-end
+local contexts, pendingSay, lastDictation = {}, false, nil
+local TAP_MAX = 0.35
 
 WC.Link.Handle("chat", function(inbox)
 	local text = (inbox.text or ""):gsub("^%s+", "")
@@ -308,7 +303,22 @@ end)
 
 -- for agent code: a slash line into the chat box, or waiting for it
 WowCompanion_ChatLine = function(line) return chatLine(line) end
-WC.Chat = { Line = chatLine, Bind = bind, Capture = capture }
-WC.Module("ChatRelease"):On("JOB_MESSAGE", function(inbox)
+WC.Chat = { Line = chatLine }
+local release = WC.Module("ChatRelease")
+release:On("TALK_RELEASE", function(held)
+	pendingSay = held ~= nil and held >= TAP_MAX
+		and (WC.AgentsOff or (WowCompanion_PadSlot and WowCompanion_PadSlot() == WC.Conversations.DICTATION))
+end)
+release:On("TALK_ENDED", function()
+	if pendingSay then
+		pendingSay = false
+		lastDictation = { channel = WC.ChatChannel.Current() }
+	end
+end)
+release:On("JOB_MESSAGE", function(inbox)
+	if inbox.kind == "heard" and inbox.slot == WC.Conversations.DICTATION and lastDictation then
+		if inbox.job then contexts[inbox.job] = lastDictation end
+		lastDictation = nil
+	end
 	if inbox.job and (inbox.state == "failed" or inbox.state == "cancelled") then contexts[inbox.job] = nil end
 end)

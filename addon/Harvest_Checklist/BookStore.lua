@@ -97,10 +97,10 @@ function Store.itemSeen(id, held)
 	return false
 end
 function Store.itemSources(id)
-	return FX.byItem[id] or {}, C.Ready()==true
+	return FX.forItem(id) or {}, C.Ready()==true
 end
 function Store.services(kind)
-	return FX.services[kind] or {}, Store.mapsReady()
+	return FX.forService(kind) or {}, Store.mapsReady()
 end
 function Store.visits(e,map)
 	if not (e and e.npc) then return end
@@ -135,11 +135,9 @@ function Store.dirty(kind,key,...)
 	local d = Store.during
 	if d and key and (kind=="list" or kind=="place" or kind=="record") then d.rows[key] = nil end
 	if not next(readers) then return end
-	local tx = C.journal.tx
-	if tx and tx.live then
+	if C.JournalLive() then
 		local args = {...}
-		tx.after = tx.after or {}
-		tx.after[#tx.after+1] = function() Store.dirty(kind,key,unpack(args)) end
+		C.AfterJournal(function() Store.dirty(kind,key,unpack(args)) end)
 		return
 	end
 	for reader in pairs(readers) do
@@ -503,7 +501,7 @@ local function enqueue(e,map,key,asker,kind)
 			stale[key] = rev ~= T.EvidenceRev(facts,e.npc,map) or nil
 			store({key=key,e=e,map=map},p)
 		end
-	end,e,facts,function() return facts == C.Facts() and not (C.journal and C.journal.tx and C.journal.tx.rejected) end)
+	end,e,facts,function() return facts == C.Facts() and not C.JournalRejected() end)
 	j.place,j.entry = true,e
 	j.live = j.live or C.Ready() and tier==0 and stale[key] or nil
 	return j
@@ -518,7 +516,7 @@ local function heatOf(hk)
 	Store.want("map","occupancy:"..id..":"..map,Store.RANK.occupancy,function()
 		T.Occupancy(f,map,m,id,pace)
 	end,f,rev,function()
-		return f==C.Facts() and not (C.journal and C.journal.tx and C.journal.tx.rejected) and rev==f.pathRev[map] and touched==f.touched[id] and during==T.When(f,"npc:"..id)
+		return f==C.Facts() and not C.JournalRejected() and rev==f.pathRev[map] and touched==f.touched[id] and during==T.When(f,"npc:"..id)
 	end)
 end
 -- Killers stood within spell range plus the measured tolerance.
@@ -527,7 +525,7 @@ Store.DIED = 42.3
 function Store.nameIn(key)
 	local id=tonumber(key:match("^npc:(%d+)$"))
 	if id and catalogue.npcs[id] then return Fmt.nameOf(catalogue.npcs[id]) end
-	local ent = FX.ix.entries[key]
+	local ent = FX.entry(key)
 	for _, tx in ipairs(ent and ent.texts or {}) do
 		if tx.field == "name" then return tx.text end
 	end
@@ -1090,7 +1088,7 @@ function Store.solve()
 	end
 	return done
 end
-if not Store.onRecord then C.OnRecord(function(...) return Store.onRecord(...) end, B.RECORD_KINDS, true) end
+if not Store.onRecord then C.OnRecord(function(...) return Store.onRecord(...) end, B.RecordKinds(), true) end
 function Store.onRecord(rec, time, character)
 	stats.raw = stats.raw+1
 	rec = onZone(rec)
@@ -1168,13 +1166,15 @@ function L.reader(key, definition)
 	reader.order = STAGE_ORDER[key] or 99
 	table.sort(L.R, function(a, b) return (a.order or 99) < (b.order or 99) end)
 end
+function Store.registerLoader(key, definition) return L.reader(key, definition) end
+function Store.journalProgress() return L.journal.progress() end
 -- Standalone catalogues don't wait on the journal.
 local function ofBook(ent)
 	return ent.place.set ~= "market" and ent.place.set ~= "spells" and ent.place.kind ~= "chart"
 end
 L.reader("identity", { words = "Checking your journal",
 	forPlace = ofBook,
-	pending = function(ent) return ofBook(ent) and C.journal.hashing end,
+	pending = function(ent) return ofBook(ent) and C.JournalHashing() end,
 	progress = function() return C.ReadProgress() end })
 L.reader("journal", { words = "Reading your journal",
 	forPlace = ofBook,
@@ -1207,7 +1207,7 @@ L.reader("travel", { words = "Reading the travel tables",
 	end })
 L.reader("model", { words = "Reading records",
 	forPlace = function(ent)
-		return C.journal and C.journal.tx and C.journal.tx.restored and ent.place.kind ~= "chart" and ent.place.kind ~= "map"
+		return C.JournalRestored() and ent.place.kind ~= "chart" and ent.place.kind ~= "map"
 	end,
 	pending = function(_, reader) return reader and Store.pending("model:" .. tostring(reader)) end,
 	progress = function() return 0, 0 end })
@@ -1395,14 +1395,14 @@ local function readLayer(row,key,layer,p)
 	local blob = row[layer]
 	if not blob then return end
 	local ok,answer,_,cut = pcall(K.Decode,layer,key,blob)
-	if ok and type(answer)=="table" and cut and cut<=C.journal.before
-		and answer.root and answer.root==C.journal.source.roots[cut]
+	local before = C.JournalCut()
+	if ok and type(answer)=="table" and cut and before and cut<=before
+		and answer.root and answer.root==C.JournalRoot(cut)
 		and answer.tag==version(key,layer,p) then return answer.value end
 	row[layer] = nil
 end
 local function encodeLayer(layer,key,tag,value)
-	local cut = C.journal.before
-	local root = C.journal.source.roots[cut]
+	local cut, root = C.JournalCut()
 	local blob = K.Encode(layer,key,{root=root,tag=tag,value=value},cut,0,pace)
 	return function()
 		local row,all = layers(key)
@@ -1419,7 +1419,8 @@ end
 function KEPT.passesFor(key,base,view,facts,map)
 	if not C.Ready() or not view or view.cursor==0 then return end
 	local seq = T.Pass(facts,map,view.cursor).seq
-	if not seq or seq>C.journal.before then return end
+	local before = C.JournalCut()
+	if not seq or not before or seq>before then return end
 	local tag = version(key,"passes")
 	Store.want("keep","passes:"..key,Store.RANK.keep,function()
 		local delta = C.Fused.PassDelta(base,view,pace)
@@ -1469,10 +1470,10 @@ function Store.keep(key,layer)
 	local p = places[key]
 	if p==nil or stale[key] or not C.Ready() then return end
 	local id,map = key:match("^(%d+):(%d+)$")
-	local dirs = C.journal.tx.dirs
-	if not C.journal.source.roots[C.journal.before] or dirs["places.rev"].live[key] then return end
-	if layer~="base" and (dirs["places.touched"].live[tonumber(id)]
-		or dirs["places.pathRev"].live[tonumber(map)]) then return end
+	local _, root = C.JournalCut()
+	if not root or C.JournalLiveDir("places.rev", key) then return end
+	if layer~="base" and (C.JournalLiveDir("places.touched", tonumber(id))
+		or C.JournalLiveDir("places.pathRev", tonumber(map))) then return end
 	local tag = version(key,layer,p)
 	if not tag then return end
 	Store.want("keep","keep:"..layer..":"..key,Store.RANK.keep,function()
@@ -1576,7 +1577,7 @@ FX.install(Store.entry)
 -- Browse reference candidates without filing them in the live service index.
 function Store.serviceList(key)
 	local p = FX.pick(key)
-	local seen = FX.services[p and p.sells and "vendor" or key] or {}
+	local seen = FX.forService(p and p.sells and "vendor" or key) or {}
 	local reference = C.Claims.Generation().reference
 	local refs = reference and reference.services[key]
 	if not refs then return seen end

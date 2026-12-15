@@ -89,6 +89,22 @@ local function publish(tx)
 	if after then for _,send in ipairs(after) do send() end end
 end
 function C.RecordKinds() return KINDS end
+function C.JournalTx() return state.tx end
+function C.JournalLive() return state.tx ~= nil and state.tx.live == true end
+function C.AfterJournal(fn)
+	local tx = state.tx
+	tx.after = tx.after or {}
+	tx.after[#tx.after + 1] = fn
+end
+function C.JournalRejected() return state.tx ~= nil and state.tx.rejected == true end
+function C.JournalRestored() return state.tx ~= nil and state.tx.restored == true end
+function C.JournalHashing() return state.hashing == true end
+function C.JournalCut() return state.before, state.source and state.source.roots[state.before] end
+function C.JournalRoot(cut) return state.source and state.source.roots[cut] end
+function C.JournalLiveDir(dir, key)
+	local d = state.tx and state.tx.dirs and state.tx.dirs[dir]
+	return d ~= nil and d.live[key] ~= nil
+end
 -- inside an instance (the session header's or the last instance line's type is not "none"):
 -- what is recorded there stands on no open-world map's cells, so the takers get it unplaced
 local function take(rec, time, character, reach, inside, scope, events, tx)

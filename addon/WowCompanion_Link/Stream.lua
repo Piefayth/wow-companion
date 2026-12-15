@@ -252,3 +252,4 @@ WC.KeptEvents("Link/Stream", { "LOADING_SCREEN_ENABLED", "LOADING_SCREEN_DISABLE
 	if event == "UI_SCALE_CHANGED" or event == "DISPLAY_SIZE_CHANGED" then K.scale = nil end
 	S.Stop(event)
 end)
+if WC.Link and WC.Link.SetStream then WC.Link.SetStream(S) end

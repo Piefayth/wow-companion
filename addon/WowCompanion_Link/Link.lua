@@ -27,10 +27,11 @@
 --                               engines, mics: the inputs Windows lists now), or
 --                               nil while it has said none
 --   WC.Link.Status()            that last status message itself
--- Bus messages sent: TALK_DOWN and TALK_UP (the talk button's press and release),
--- JOB_MESSAGE(inbox) (a handled message that names a job or lists jobs: their
--- states for whoever keeps them), LINK_STEP(step, ok, outcome) (a follow-up step
--- ran), MAILBOX_JOBS(jobs), COMPANION_STATUS(inbox).
+-- Bus messages sent: TALK_DOWN, TALK_RELEASE(held), TALK_UP, TALK_ENDED (the
+-- talk button's press and release), JOB_MESSAGE(inbox) (a handled message that
+-- names a job or lists jobs: their states for whoever keeps them),
+-- LINK_STEP(step, ok, outcome) (a follow-up step ran), MAILBOX_JOBS(jobs),
+-- COMPANION_STATUS(inbox).
 
 local SLOTS_PREFIX = "WowCompanion"
 local SIGNALS = "Interface\\AddOns\\WowCompanion_Link\\Signals\\"
@@ -64,6 +65,10 @@ local function slotName(n)
 	return ("%s_S%03d"):format(SLOTS_PREFIX, n)
 end
 
+local function wire(slot)
+	return (slot == nil or slot == "") and "main" or slot
+end
+
 -- The game's half of the audit trail (src/audit.rs; tools/audit.py merges
 -- both): what arrived, what was drawn, what the window predicted. Kept in
 -- WowCompanionLinkDB.audit, the newest 600 lines, readable after a reload.
@@ -71,7 +76,7 @@ local function audit(what, slot, detail)
 	if type(WowCompanionLinkDB) ~= "table" then return end
 	local log = WowCompanionLinkDB.audit or {}
 	WowCompanionLinkDB.audit = log
-	log[#log + 1] = ("%.0f game %s %s %s"):format(time() * 1000, WC.Conversations.Wire(slot), what, tostring(detail or ""))
+	log[#log + 1] = ("%.0f game %s %s %s"):format(time() * 1000, wire(slot), what, tostring(detail or ""))
 	while #log > 600 do table.remove(log, 1) end
 end
 
@@ -93,7 +98,7 @@ local current
 -- out on both edges so the board and chat wheel can follow the hold.
 local TAP_MAX = 0.35
 local downAt
-local lastDictation
+local onStatus, strip, stream
 
 local fightTap
 local function talkEdge(keystate)
@@ -104,11 +109,9 @@ local function talkEdge(keystate)
 	end
 	local held = downAt and GetTime() - downAt
 	downAt = nil
-	local slot = WC.AgentsOff and "say" or (WowCompanion_PadSlot and WowCompanion_PadSlot())
+	WC.Send("TALK_RELEASE", held)
 	WC.Send("TALK_UP")
-	if held and held >= TAP_MAX and slot == "say" then
-		lastDictation = WC.Chat.Capture()
-	end
+	WC.Send("TALK_ENDED")
 	if held and held < TAP_MAX and not fightTap() then WC.Tap.Fire() end
 end
 -- In a fight a tap shows or hides the window given as the button's frame ref
@@ -169,11 +172,7 @@ local TALK_ACTION = "CLICK WCTalkKey:LeftButton"
 
 -- A clip let go, named by the job the PC made for it: its state goes out as
 -- every job's does (JOB_MESSAGE), to the window's model and dictation's wait.
-function handlers.heard(inbox)
-	if inbox.slot == "say" and lastDictation then
-		WC.Chat.Bind(inbox.job, lastDictation)
-		lastDictation = nil
-	end
+function handlers.heard()
 	return "heard"
 end
 
@@ -233,7 +232,7 @@ local lastStatus = {}
 function handlers.status(inbox)
 	if inbox.mic ~= nil then mic = inbox.mic and true or false end
 	lastStatus = inbox
-	WC.Conversations.Apply(inbox.settings)
+	if onStatus then onStatus(inbox.settings) end
 	local talk = type(inbox.settings) == "table" and inbox.settings.talk
 	if talk then WC.AfterCombat(function() writeTalkBinding(binding(talk)) end) end
 	WC.Send("COMPANION_STATUS", inbox)
@@ -242,7 +241,7 @@ end
 
 -- A refusal releases its command immediately. The PC supplies the reason.
 function handlers.notice(inbox)
-	if inbox.rejected then WowCompanion_Strip.Receipt(inbox) end
+	if inbox.rejected then WC.Link.StripReceipt(inbox) end
 	local text = tostring(inbox.text or "")
 	WC.Say("|cffff7777" .. text .. "|r")
 	return "notice shown"
@@ -537,7 +536,7 @@ end
 local function devLoad(inbox)
 	if time() >= (tonumber(inbox.due) or 0) then return "dev_load: past its due, nothing run" end
 	local function answer(text)
-		WowCompanion_Strip.Send(("WCREQ %s\n%s"):format(tostring(inbox.key), text):sub(1, 6000), 8)
+		WC.Link.StripSend(("WCREQ %s\n%s"):format(tostring(inbox.key), text):sub(1, 6000), 8)
 		return text
 	end
 	if inbox.owner then
@@ -709,7 +708,7 @@ local function receive(bell)
 			end
 		end
 	end
-	if floor and last > floor then WC.Stream.Join(inbox.stream, last) end
+	if floor and last > floor and stream then stream.Join(inbox.stream, last) end
 	askReload()
 end
 
@@ -773,7 +772,10 @@ local function check(elapsed)
 	willPlay, handle = PlaySoundFile(bellPath(applied + 1), "Master")
 	playedAt = GetTime()
 end
+local UNHEARD = "companion not heard from"
+local heard = false
 local function heartbeat(fresh)
+	heard = fresh and true or false
 	local was = every
 	every = fresh and EVERY or SLOW
 	if not fresh and was ~= SLOW then channel.slowed = channel.slowed + 1 end
@@ -829,10 +831,10 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		end
 		if type(mail) == "table" and type(mail.session) == "number" and mail.session >= 1
 			and mail.session % 1 == 0 and type(mail.bell) == "number" and mail.bell % 1 == 0
-			and mail.bell >= 0 and mail.bell <= BELLS and WC.Stream then
+			and mail.bell >= 0 and mail.bell <= BELLS and stream then
 			local repeated = mail.session == WowCompanionLinkDB.loads
 			floor = repeated and mail.bell or 0
-			WC.Stream.Bootstrap(repeated, mail.stream)
+			stream.Bootstrap(repeated, mail.stream)
 		end
 		WowCompanion_Mail = nil
 		if type(mail) == "table" then
@@ -849,9 +851,9 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		pollFrame:SetScript("OnUpdate", function(_, elapsed)
 			local slot = nextSlot
 			WC.Perf.Call("Link bells", safely, "slot bells", check, elapsed)
-			if floor then
-				local used, stream = WC.Perf.Used("Link stream")
-				WC.Stream.Tick(elapsed, nextSlot ~= slot, debugprofilestop() + math.min(5-stream, 8-used))
+			if floor and stream then
+				local used, streamUsed = WC.Perf.Used("Link stream")
+				stream.Tick(elapsed, nextSlot ~= slot, debugprofilestop() + math.min(5-streamUsed, 8-used))
 			end
 		end)
 		frame:UnregisterEvent("PLAYER_ENTERING_WORLD")
@@ -865,6 +867,14 @@ WC.Link = {
 	PreviewOwner = previewOwner,
 	-- Status.lua: the heartbeat went stale (false) or fresh again (true)
 	Heartbeat = heartbeat,
+	UNHEARD = UNHEARD,
+	Unheard = function() return not heard and UNHEARD or nil end,
+	Loads = function() return WowCompanionLinkDB and WowCompanionLinkDB.loads or 0 end,
+	OnStatus = function(fn) onStatus = fn end,
+	SetStrip = function(api) strip = api end,
+	StripSend = function(text, seconds) return strip and strip.Send(text, seconds) end,
+	StripReceipt = function(inbox) if strip then return strip.Receipt(inbox) end end,
+	SetStream = function(api) stream = api end,
 	MailOwner = function() return WowCompanionLinkDB.mailOwner end,
 	HELD = HELD,
 	Handle = function(kind, fn) handlers[kind] = fn end,

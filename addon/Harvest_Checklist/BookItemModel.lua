@@ -3,7 +3,6 @@ local C = HarvestChecklist
 local Src, R, Fmt = C.Sources, C.Game, C.BookFormat
 local FX, Store, MK, P = C.BookIndex, C.BookStore, C.BookMarket, C.BookPlaces
 local Loot, Recipe = C.BookLootModel, C.BookRecipeModel
-local L = Store.loading
 local keyOf, itemName, me, zoneName, player = Fmt.keyOf, Fmt.itemName, Fmt.me, Fmt.zoneName, Fmt.player
 local money, join, plural = Fmt.money, Fmt.join, Fmt.plural
 local ART, NOTE_ICON, ATLAS, price, questName = Fmt.ART, Fmt.NOTE_ICON, Fmt.ATLAS, Fmt.price, Fmt.questName
@@ -307,7 +306,7 @@ function Item.itemWays(id)
 		Store.wake()
 	end
 end
-L.reader("ways", { words = "Finding where it comes from",
+Store.registerLoader("ways", { words = "Finding where it comes from",
 	forPlace = function(ent) return itemOf(ent.place) ~= nil end,
 	pending = function(ent)
 		local id = itemOf(ent.place)
@@ -692,7 +691,6 @@ local function factSentence(line, id)
 	end
 	return line
 end
-Item.factSentence = factSentence
 -- the How we know level of item id: each fact a plain sentence, when the facts were gathered, then
 -- other players' sources (named plainly: who and how many players) and the credits
 function Item.howSections(id)

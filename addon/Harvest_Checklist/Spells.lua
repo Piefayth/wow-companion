@@ -22,11 +22,6 @@ local function packs()
 	return db, mine
 end
 
-function S.HasAny()
-	local db, mine = packs()
-	return db ~= nil or mine ~= nil or next(recent) ~= nil
-end
-
 local function copy(values)
 	local result = {}
 	for i, v in ipairs(values or empty) do result[i] = v end
@@ -158,24 +153,6 @@ function S.ObservedNames(visit)
 	local _,mine = packs()
 	for id in pairs(mine and mine.bySpell or empty) do visit(id,S.Name(id) or C.Game.SpellName(id) or ("Spell #" .. id)) end
 	for id in pairs(recent) do visit(id,S.Name(id) or C.Game.SpellName(id) or ("Spell #" .. id)) end
-end
-
-function S.Counts()
-	local db, mine = packs()
-	local base = db and db.counts or empty
-	local n = { total = base.total or 0, spells = base.spells or 0, auras = base.auras or 0,
-		talents = base.talents or 0, seen = 0 }
-	for id, rows in pairs(mine and mine.bySpell or empty) do
-		n.seen = n.seen + 1
-		if not db or not db.spells[id] then
-			local flags = observedKinds(mine, id, rows)
-			n.total = n.total + 1
-			if bit.band(flags, kinds.spell) ~= 0 then n.spells = n.spells + 1 end
-			if bit.band(flags, kinds.aura) ~= 0 then n.auras = n.auras + 1 end
-		end
-	end
-	n.monster = n.seen
-	return n
 end
 
 return S

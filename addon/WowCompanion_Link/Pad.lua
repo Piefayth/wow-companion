@@ -140,7 +140,7 @@ end
 local function latch()
 	local c = WC.Conversations
 	local all = chords()
-	local pick = setmetatable({ down = down(all), slot = "", all = all, list = c.list, pins = c.pins }, Latch)
+	local pick = setmetatable({ down = down(all), slot = "", all = all, list = c.List(), pins = c.Pins() }, Latch)
 	if WC.AgentsOff then pick.slot = "say" return pick end
 	local key = best(pick.down, pick.all)
 	if key then pick:Press(key) end

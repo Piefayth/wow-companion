@@ -38,11 +38,6 @@ function F.Index(mine,shipped,pace)
 	return byNpc
 end
 
-function F.HasAny()
-	local mine, shipped = packs()
-	return (mine and next(mine.entries) or shipped and next(shipped.entries)) ~= nil
-end
-
 function F.Lookup(npc, map)
 	if not (npc and map) then return end
 	local mine, shipped = packs()
