@@ -121,7 +121,7 @@ def tracks(args):
         for name, entry in sorted(files.items()):
             size = entry["offset"]
             with (args.logs/name).open("rb") as src:
-                if combatlog.prefix_hash(src, size).hexdigest() != entry["sha256"]:
+                if combatlog.prefix_hash(src, size).hexdigest() != entry["digest"]:
                     raise ValueError(f"{name}: indexed prefix changed")
                 src.seek(0)
                 for kind, row in log_lines(pt.prefix(src, size), maps, seg):

@@ -13,12 +13,13 @@ runs it every 5 minutes while the game runs and once after it closes. Queries
 read the last complete snapshot, even when the logs are unavailable.
 
 Files: %WoW%\\_forever_\\Logs\\WoWCombatLog*.txt, only read, never changed or deleted: they
-are the player's. The index keeps totals and hashes of consumed prefixes, never raw lines.
+are the player's. The index keeps totals and digests of consumed prefixes, never raw lines.
 
 Kept: %LOCALAPPDATA%\\wow-companion\\combatlog\\read.json, the offsets beside the results:
-  files      per file: its offset and the hash of what is before it, layout version, whether
-             it is advanced, the units met in it not yet dead, and its size and modification
-             time when last read (a file unchanged since is not read again)
+  block      the block size its digests were made with (BLOCK)
+  files      per file: its offset, the digest of what is before it and the chain's link at
+             its last whole block (BLOCK), its first line's hash, layout version, whether it
+             is advanced, and the units met in it not yet dead
   creatures  per creature ID: its name, kills seen, health, and per spell: begun casts
              (SPELL_CAST_START), casts (SPELL_CAST_SUCCESS), auras it applied
              (SPELL_AURA_APPLIED), each with the creature as source
@@ -187,12 +188,13 @@ def load():
     try:
         with open(STATE, encoding="utf-8") as f:
             state = json.load(f)
-            if state.get("ownership") == "npc":
+            if state.get("ownership") == "npc" and state.get("block") == BLOCK:
                 return state
     except FileNotFoundError:
         pass
-    # Pre-filter aggregates cannot establish control. Reindex from source lines.
-    return {"ownership": "npc", "files": {}, "creatures": {}}
+    # Reindex from source lines: totals folded before NPC ownership was checked cannot establish
+    # control, and an offset whose digest was made another way cannot be resumed.
+    return {"ownership": "npc", "block": BLOCK, "files": {}, "creatures": {}}
 
 
 @contextmanager
@@ -225,43 +227,67 @@ def folder():
     return os.path.join(game.need(), "Logs")
 
 
-def prefix_hash(src, size):
+# A prefix's digest is a chain: each whole block of BLOCK bytes hashed with the link before it,
+# then the bytes past the last whole block hashed with the last link. It is a function of the
+# bytes alone, so places_pack checks a prefix in one pass (prefix_hash), and a read resumes from
+# the stored link, reading again only the part of the last block before its offset. BLOCK sets
+# that most read again, per file per read; any size is exact, and another rebuilds the index (load).
+BLOCK = 1 << 20
+
+
+class Chain:
+    def __init__(self, link=b""):
+        self.link = link
+        self.tail = bytearray()
+
+    def update(self, data):
+        self.tail += data
+        whole = len(self.tail) - len(self.tail) % BLOCK
+        if whole:
+            with memoryview(self.tail) as view:
+                for at in range(0, whole, BLOCK):
+                    self.link = sha256(self.link + view[at:at + BLOCK]).digest()
+            del self.tail[:whole]
+
+    def hexdigest(self):
+        return sha256(self.link + self.tail).hexdigest()
+
+
+def prefix_hash(src, size, chain=None):
+    """The digest of src's next `size` bytes, continuing `chain` when given."""
     if not isinstance(size, int) or size < 0:
         raise ValueError(f"{src.name}: invalid cursor")
-    digest = sha256()
+    chain = chain or Chain()
     while size:
-        data = src.read(min(size, 1024 * 1024))
+        data = src.read(min(size, BLOCK))
         if not data:
             raise ValueError(f"{src.name} is shorter than its indexed prefix")
-        digest.update(data)
+        chain.update(data)
         size -= len(data)
-    return digest
+    return chain
 
 
 def read_file(state, path):
-    """Resume the exact prefix. A different timestamped header starts another generation. A file whose
-    size and modification time are what they were when it was last read is not opened: the game only
-    appends, and an append changes its size."""
+    """Resume the exact prefix. A different timestamped header starts another generation. Under one
+    header the game only appends, so what was folded stays as it was read: only the part of its last
+    block before the offset is read again, to resume the digest, and it must still match."""
     name = os.path.basename(path)
-    st = os.stat(path)
-    seen = [st.st_size, st.st_mtime_ns]
-    entry = state["files"].get(name)
-    if entry and entry.get("seen") == seen:
-        return stopped(entry)
     with open(path, "rb") as src:
         first = src.readline()
         if not first.endswith(b"\n"):
             return "no complete header"
         header = sha256(first).hexdigest()
-        src.seek(0)
+        entry = state["files"].get(name)
         if entry and entry["header"] != header:
             history = state.setdefault("history", {}).setdefault(name, {})
             history[entry["header"]] = entry
             entry = history.pop(header, None)
         if entry is None:
-            entry = {"offset": 0, "version": None, "advanced": False, "units": {}}
-        digest = prefix_hash(src, entry["offset"])
-        if "header" in entry and entry["sha256"] != digest.hexdigest():
+            entry = {"offset": 0, "link": "", "version": None, "advanced": False, "units": {}}
+        start = entry["offset"] - entry["offset"] % BLOCK
+        src.seek(start)
+        digest = prefix_hash(src, entry["offset"] - start, Chain(bytes.fromhex(entry["link"])))
+        if "header" in entry and entry["digest"] != digest.hexdigest():
             raise ValueError(f"{name}: indexed prefix changed under the same header")
         entry.update(header=header, stopped=None)
         state["files"][name] = entry
@@ -275,12 +301,7 @@ def read_file(state, path):
                 break
             digest.update(raw)
             entry["offset"] += len(raw)
-        entry["sha256"] = digest.hexdigest()
-        entry["seen"] = seen
-    return stopped(entry)
-
-
-def stopped(entry):
+        entry.update(link=digest.link.hex(), digest=digest.hexdigest())
     if entry["stopped"]:
         return f"stopped at a layout not known here: {entry['stopped']} (LAYOUTS in tools/combatlog.py)"
     return "read"

@@ -1,6 +1,7 @@
 """combatlog.py on made-up lines in retail's documented layout (version 22), plain and
 advanced:
     python -I tools/guard.py tools/test_combatlog.py"""
+import io
 import os
 import sys
 import tempfile
@@ -152,11 +153,80 @@ def check_files():
         with open(path, "w", encoding="utf-8", newline="") as f:
             f.write(TS + "COMBAT_LOG_VERSION,9,ADVANCED_LOG_ENABLED,0\n")
         assert combatlog.read_file(state, path).startswith("stopped")
+        assert combatlog.read_file(state, path).startswith("stopped"), "unchanged and still unknown"
         assert os.path.exists(path)
+        with patch.dict(combatlog.LAYOUTS, {9: combatlog.RETAIL}):
+            assert combatlog.read_file(state, path) == "read"
+        assert state["files"]["WoWCombatLog-old.txt"]["version"] == 9
 
-def folded(state):
-    """What a read folded, without when each file was last seen (its size and time, read_file's)"""
-    return {**state, "files": {n: {k: v for k, v in e.items() if k != "seen"} for n, e in state["files"].items()}}
+
+class Counted(io.FileIO):
+    """A file that counts the bytes read from disk."""
+    read_bytes = 0
+
+    def readinto(self, b):
+        n = super().readinto(b)
+        Counted.read_bytes += n or 0
+        return n
+
+
+def counted_open(path, mode="r", **kw):
+    assert mode == "rb", mode
+    return io.BufferedReader(Counted(path, "rb"))
+
+
+def check_chain():
+    """A read resumes the digest at its last whole block: after each read it is the one-pass digest
+    places_pack checks, blocks ending mid-line included, and a read of a file grown by nothing reads
+    again no more than its last block."""
+    with tempfile.TemporaryDirectory() as d, patch.object(combatlog, "BLOCK", 64):
+        path = os.path.join(d, "WoWCombatLog-chain.txt")
+        state = {"files": {}, "creatures": {}}
+        k = mob(100, 9)
+        lines = [HEADER] + [hit(ME, k, n) for n in range(1, 400)]
+        with open(path, "w", encoding="utf-8", newline="") as f:
+            for n, line in enumerate(lines):
+                f.write(line)
+                f.flush()
+                if n % 7 == 0:
+                    combatlog.read_file(state, path)
+                    entry = state["files"]["WoWCombatLog-chain.txt"]
+                    with open(path, "rb") as src:
+                        assert entry["digest"] == combatlog.prefix_hash(src, entry["offset"]).hexdigest()
+        combatlog.read_file(state, path)
+        # the header line, the last block, and the end found: each at most a buffer more
+        most = len(HEADER) + combatlog.BLOCK + 3 * io.DEFAULT_BUFFER_SIZE
+        assert os.path.getsize(path) > 2 * most
+        Counted.read_bytes = 0
+        with patch.object(combatlog, "open", counted_open, create=True):
+            assert combatlog.read_file(state, path) == "read"
+        assert Counted.read_bytes <= most, Counted.read_bytes
+        # a byte changed before the last whole block: the read trusts the game's append, and the
+        # one-pass check (places_pack's) refuses the prefix
+        entry = state["files"]["WoWCombatLog-chain.txt"]
+        raw, at = Path(path).read_bytes(), len(HEADER) + 10
+        Path(path).write_bytes(raw[:at] + bytes([raw[at] ^ 1]) + raw[at + 1:])
+        assert combatlog.read_file(state, path) == "read"
+        with open(path, "rb") as src:
+            assert entry["digest"] != combatlog.prefix_hash(src, entry["offset"]).hexdigest()
+        # one changed in the part of the last block before the offset: the read refuses it
+        assert entry["offset"] % combatlog.BLOCK, "the fixture ends inside a block"
+        Path(path).write_bytes(raw[:entry["offset"] - 2] + b"#" + raw[entry["offset"] - 1:])
+        try:
+            combatlog.read_file(state, path)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("a changed block before the offset was not caught")
+
+
+def check_shape():
+    """An index whose digests were made another way is rebuilt from the logs, not resumed."""
+    with tempfile.TemporaryDirectory() as tmp:
+        state = Path(tmp, "read.json")
+        state.write_text('{"ownership": "npc", "files": {"f": {"offset": 9, "sha256": ""}}, "creatures": {"1": {}}}')
+        with patch.object(combatlog, "STATE", str(state)):
+            assert combatlog.load() == {"ownership": "npc", "block": combatlog.BLOCK, "files": {}, "creatures": {}}
 
 
 def check_snapshot():
@@ -194,8 +264,7 @@ def check_snapshot():
             logs.mkdir()
             assert combatlog.read()[0] == original
             path.write_bytes(raw)
-            assert folded(combatlog.read()[0]) == folded(original), "the same bytes again: nothing counted twice"
-            snapshot = state.read_bytes()
+            assert combatlog.read()[0] == original
             path.write_bytes(HEADER.encode())
             try:
                 combatlog.read()
@@ -205,8 +274,6 @@ def check_snapshot():
                 raise AssertionError("a truncated prefix was counted again")
             assert state.read_bytes() == snapshot
             path.write_bytes(raw.replace(b"20:31", b"20:32"))
-            # the same size: only its modification time tells it from the file last read (read_file)
-            os.utime(path, ns=(path.stat().st_atime_ns, path.stat().st_mtime_ns + 10**9))
             assert combatlog.read()[0]["creatures"]["101"]["kills"] == 2
             path.write_bytes(raw)
             assert combatlog.read()[0]["creatures"]["101"]["kills"] == 2
@@ -214,15 +281,11 @@ def check_snapshot():
             bad = logs / "WoWCombatLog-badbyte.txt"
             bad.write_bytes(HEADER.encode() + died(mob(102, 1, "X")).encode().replace(b"X", b"\xda"))
             assert combatlog.read()[0]["creatures"]["102"]["kills"] == 1
-            # files unchanged since their last read are not opened again; one appended to is
-            with patch.object(combatlog, "prefix_hash", side_effect=AssertionError("re-read an unchanged file")):
-                combatlog.read()
-            with open(bad, "ab") as f:
-                f.write(died(mob(102, 2, "X")).encode())
-            assert combatlog.read()[0]["creatures"]["102"]["kills"] == 2
 
 
 check_snapshot()
 check()
 check_files()
+check_chain()
+check_shape()
 print("combatlog: ok")

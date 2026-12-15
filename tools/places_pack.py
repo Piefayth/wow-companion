@@ -565,7 +565,7 @@ def extract_logs(logs_dir, maps, offsets=None):
                 lines = src
             else:
                 entry = offsets[path.name]
-                if combatlog.prefix_hash(src, entry["offset"]).hexdigest() != entry["sha256"]:
+                if combatlog.prefix_hash(src, entry["offset"]).hexdigest() != entry["digest"]:
                     raise ValueError(f"{path.name}: indexed prefix changed")
                 src.seek(0)
                 lines = pt.prefix(src, entry["offset"])
