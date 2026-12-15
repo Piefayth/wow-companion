@@ -16,8 +16,9 @@ Files: %WoW%\\_forever_\\Logs\\WoWCombatLog*.txt, only read, never changed or de
 are the player's. The index keeps totals and hashes of consumed prefixes, never raw lines.
 
 Kept: %LOCALAPPDATA%\\wow-companion\\combatlog\\read.json, the offsets beside the results:
-  files      per file: its offset, layout version, whether it is advanced, and the units
-             met in it not yet dead
+  files      per file: its offset and the hash of what is before it, layout version, whether
+             it is advanced, the units met in it not yet dead, and its size and modification
+             time when last read (a file unchanged since is not read again)
   creatures  per creature ID: its name, kills seen, health, and per spell: begun casts
              (SPELL_CAST_START), casts (SPELL_CAST_SUCCESS), auras it applied
              (SPELL_AURA_APPLIED), each with the creature as source
@@ -238,15 +239,21 @@ def prefix_hash(src, size):
 
 
 def read_file(state, path):
-    """Resume the exact prefix. A different timestamped header starts another generation."""
+    """Resume the exact prefix. A different timestamped header starts another generation. A file whose
+    size and modification time are what they were when it was last read is not opened: the game only
+    appends, and an append changes its size."""
     name = os.path.basename(path)
+    st = os.stat(path)
+    seen = [st.st_size, st.st_mtime_ns]
+    entry = state["files"].get(name)
+    if entry and entry.get("seen") == seen:
+        return stopped(entry)
     with open(path, "rb") as src:
         first = src.readline()
         if not first.endswith(b"\n"):
             return "no complete header"
         header = sha256(first).hexdigest()
         src.seek(0)
-        entry = state["files"].get(name)
         if entry and entry["header"] != header:
             history = state.setdefault("history", {}).setdefault(name, {})
             history[entry["header"]] = entry
@@ -269,6 +276,11 @@ def read_file(state, path):
             digest.update(raw)
             entry["offset"] += len(raw)
         entry["sha256"] = digest.hexdigest()
+        entry["seen"] = seen
+    return stopped(entry)
+
+
+def stopped(entry):
     if entry["stopped"]:
         return f"stopped at a layout not known here: {entry['stopped']} (LAYOUTS in tools/combatlog.py)"
     return "read"

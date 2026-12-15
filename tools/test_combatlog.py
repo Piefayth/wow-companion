@@ -154,6 +154,11 @@ def check_files():
         assert combatlog.read_file(state, path).startswith("stopped")
         assert os.path.exists(path)
 
+def folded(state):
+    """What a read folded, without when each file was last seen (its size and time, read_file's)"""
+    return {**state, "files": {n: {k: v for k, v in e.items() if k != "seen"} for n, e in state["files"].items()}}
+
+
 def check_snapshot():
     with tempfile.TemporaryDirectory() as tmp:
         state = Path(tmp, "read.json")
@@ -189,7 +194,8 @@ def check_snapshot():
             logs.mkdir()
             assert combatlog.read()[0] == original
             path.write_bytes(raw)
-            assert combatlog.read()[0] == original
+            assert folded(combatlog.read()[0]) == folded(original), "the same bytes again: nothing counted twice"
+            snapshot = state.read_bytes()
             path.write_bytes(HEADER.encode())
             try:
                 combatlog.read()
@@ -199,6 +205,8 @@ def check_snapshot():
                 raise AssertionError("a truncated prefix was counted again")
             assert state.read_bytes() == snapshot
             path.write_bytes(raw.replace(b"20:31", b"20:32"))
+            # the same size: only its modification time tells it from the file last read (read_file)
+            os.utime(path, ns=(path.stat().st_atime_ns, path.stat().st_mtime_ns + 10**9))
             assert combatlog.read()[0]["creatures"]["101"]["kills"] == 2
             path.write_bytes(raw)
             assert combatlog.read()[0]["creatures"]["101"]["kills"] == 2
@@ -206,6 +214,12 @@ def check_snapshot():
             bad = logs / "WoWCombatLog-badbyte.txt"
             bad.write_bytes(HEADER.encode() + died(mob(102, 1, "X")).encode().replace(b"X", b"\xda"))
             assert combatlog.read()[0]["creatures"]["102"]["kills"] == 1
+            # files unchanged since their last read are not opened again; one appended to is
+            with patch.object(combatlog, "prefix_hash", side_effect=AssertionError("re-read an unchanged file")):
+                combatlog.read()
+            with open(bad, "ab") as f:
+                f.write(died(mob(102, 2, "X")).encode())
+            assert combatlog.read()[0]["creatures"]["102"]["kills"] == 2
 
 
 check_snapshot()
