@@ -175,6 +175,8 @@ local function edge(what, p, unit, near, range)
 	H.Write(rec)
 end
 
+function H.OnPlate(fn) state.onPlate = fn end
+
 local function enter(unit, added)
 	plates[unit] = false
 	local p = identity(unit)
@@ -182,16 +184,17 @@ local function enter(unit, added)
 	if not p then return end
 	p.near, p.range = H.Near(unit, "edge.near"), ranges(unit)
 	if added then edge("in", p, unit, p.near, p.range) end
-	H.PlateSight(unit, p)
+	if state.onPlate then state.onPlate(unit, p) end
 end
 
-function H.RecordEdges()
+local function recordEdges()
 	state.lives, state.count, rungs = {}, 0, nil
 	for unit in pairs(plates) do plates[unit] = false end
 	for unit in pairs(plates) do
 		if not pcall(enter, unit) then H.Count("edge.failed") end
 	end
 end
+H.Hook("afterSwitch", "Edges", recordEdges)
 
 H.Events("Edges", {
 	NAME_PLATE_UNIT_ADDED = function(unit)
@@ -286,7 +289,7 @@ end
 local wait = 0
 screen:SetScript("OnUpdate", function(_, elapsed)
 	wait = wait + elapsed
-	if wait < TOOLTIP_UPDATE_TIME or not H.model then return end
+	if wait < TOOLTIP_UPDATE_TIME or not H.Ready() then return end
 	wait = 0
 	for unit, p in pairs(plates) do
 		if not pcall(poll, unit, p) then

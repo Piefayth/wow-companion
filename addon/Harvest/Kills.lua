@@ -12,7 +12,7 @@ local M = H.Model
 -- whether the corpse was another player's, while the game has a unit for it
 function H.Tap(guid)
 	local unit = H.UnitOf(guid)
-	if unit then M.Tap(H.model, guid, H.Read("tap", UnitIsTapDenied(unit))) end
+	if unit then M.Tap(H.Session(), guid, H.Read("tap", UnitIsTapDenied(unit))) end
 end
 
 -- whether the corpse holds loot for us: nil when the game gives no answer
@@ -30,7 +30,7 @@ H.Events("Kills", {
 		local kind, npc, guid = H.Source(unit, "kill")
 		if kind ~= "npc" or guid ~= target then return end
 		local map, x, y = H.Place()
-		local k = M.Kill(H.model, target, GetServerTime(), { npc = npc, group = H.Group(), map = map, x = x, y = y,
+		local k = M.Kill(H.Session(), target, GetServerTime(), { npc = npc, group = H.Group(), map = map, x = x, y = y,
 			ms = math.floor(GetTime() * 1000 + 0.5) })
 		if not k then return H.Count("kill.again") end
 		H.Tap(target)
@@ -38,18 +38,19 @@ H.Events("Kills", {
 	UNIT_LOOT = function(guid)
 		guid = H.Read("verdict.guid", guid)
 		if not guid then return end
-		M.Expire(H.model, GetServerTime())
+		local m = H.Session()
+		M.Expire(m, GetServerTime())
 		H.Count("verdict.event")
 		H.Tap(guid)
-		M.Verdict(H.model, guid, has(guid), H.Group())
+		M.Verdict(m, guid, has(guid), H.Group())
 	end,
 	PLAYER_REGEN_ENABLED = function()
-		local group = H.Group()
-		M.Expire(H.model, GetServerTime())
-		for _, kill in ipairs(M.Unasked(H.model)) do
+		local group, m = H.Group(), H.Session()
+		M.Expire(m, GetServerTime())
+		for _, kill in ipairs(M.Unasked(m)) do
 			H.Count("verdict.calm")
 			H.Tap(kill.guid)
-			M.Verdict(H.model, kill.guid, has(kill.guid), group)
+			M.Verdict(m, kill.guid, has(kill.guid), group)
 		end
 	end,
 })

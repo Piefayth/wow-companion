@@ -5,8 +5,8 @@
 ## SavedVariablesPerCharacter: HarvestCharacterDB
 ## OptionalDeps: DungeonNav
 
-Core.lua
 Model.lua
+Core.lua
 Anchors.lua
 Journal.lua
 Company.lua
@@ -19,11 +19,12 @@ Kills.lua
 Encounters.lua
 Windows.lua
 Containers.lua
+Edges.lua
 Units.lua
 Soft.lua
-Edges.lua
 Height.lua
 Path.lua
+Taxis.lua
 Travel.lua
 Vendors.lua
 Trainers.lua
@@ -32,7 +33,6 @@ Handins.lua
 Offers.lua
 Vignettes.lua
 Questlines.lua
-Taxis.lua
 Pois.lua
 Mode.lua
 Settings.lua

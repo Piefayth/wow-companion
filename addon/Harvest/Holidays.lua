@@ -51,6 +51,7 @@ function H.Holidays()
 	end
 	return out
 end
+H.RegisterHolidays(H.Holidays)
 
 -- the set again: an "events" record when it differs from the one last written
 local function look()
@@ -90,7 +91,7 @@ H.Events("Holidays", {
 local wait = 0
 H.Update("Holidays.ticker", function(_, elapsed)
 	wait = wait + elapsed
-	if wait < 60 or not H.model then return end
+	if wait < 60 or not H.Ready() then return end
 	wait = 0
 	look()
 end)

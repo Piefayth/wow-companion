@@ -35,11 +35,12 @@ local function vignette(guid, map)
 	return true
 end
 
+local seen = {}
+H.Hook("reset", "Vignettes", function() seen = {} end)
+
 local look = H.Calm(function()
 	local list = H.Read("vignette.list", C_VignetteInfo.GetVignettes())
 	if not list then return end
-	local seen = H.model.vignettes or {}
-	H.model.vignettes = seen
 	H.Count("m15.calls")
 	if #list > 0 then H.Count("m15.some") end
 	local map = H.Place()

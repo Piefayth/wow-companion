@@ -322,17 +322,20 @@ def collector() -> Any:
     """)
     load_addon_files(lua, tuple(
         f"Harvest/{f}.lua"
-        for f in ("Core", "Model", "Journal", "Units", "Edges", "Path", "Layers", "Kills", "Vendors", "Recipes", "Soft", "Windows", "Travel", "Handins")
+        for f in ("Model", "Core", "Journal", "Edges", "Units", "Soft", "Path", "Layers", "Kills", "Vendors", "Recipes", "Windows", "Travel", "Handins")
     ))
     lua.execute(r"""
         local H = Harvest
-        function H.Holidays() end
+        function H.Drunk() end
+        function H.FlightNode() end
         function H.Professions() end
         function H.HarvestRank() end
         local height = H.State("Height")
+        function H.HeightBusy() return height.job ~= nil end
         function H.CancelHeight()
             if height.job then FIX() end
         end
+        H.Hook("close", "Height", H.CancelHeight)
         function H.Height(done, rec, stationary)
             if not WAIT then return false, "unplaced" end
             local job = { stationary = stationary }

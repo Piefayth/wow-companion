@@ -25,6 +25,7 @@
 --
 -- Only PARTY_KILL identifies our kills. A world corpse may belong to
 -- someone else or predate this recording epoch. Its loot can stand alone.
+Harvest = Harvest or {}
 local M = {}
 Harvest.Model = M
 
@@ -54,7 +55,7 @@ function M.new(store, emit)
 	store.lives = store.lives or {}
 	store.k = store.k or 0
 	for _, l in pairs(store.lives) do l.asked = true end
-	return { store = store, emit = emit, pend = {}, seen = {} }
+	return { store = store, emit = emit, pend = {} }
 end
 
 local function settle(m, l, result, by)

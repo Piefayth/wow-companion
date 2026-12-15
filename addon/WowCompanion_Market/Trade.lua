@@ -787,6 +787,17 @@ function T.Mine(where, from, to)
 	end
 	return got, gone
 end
+WC.Market.OnOwnTrades(T.Mine)
+
+-- this account's other characters with recorded gold
+function T.Characters()
+	local out, self = {}, me()
+	for name in pairs(WowCompanionMarketDB.gold or {}) do
+		if name ~= self then out[#out + 1] = name end
+	end
+	table.sort(out)
+	return out
+end
 
 -- posts of an item at a length, on any character: it expired there at least
 -- twice and never sold

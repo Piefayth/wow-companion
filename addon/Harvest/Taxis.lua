@@ -18,9 +18,14 @@
 -- node of that list its state (reach) and, where it can be flown to, its cost in copper (TaxiNodeCost of its
 -- slot, as Blizzard's flight map asks it) and the hops the game would fly there (schema 24: whether the
 -- server's route is the shortest track over the known nodes, own-navigation-plan M2), with the master's
--- ID and the player's place. The master's node is H.model.flightNode while its map is open and after
--- (H.model.flightShut, the GetTime it closed), which Travel.lua's flights are taken at.
+-- ID and the player's place. The master's node is kept while its map is open and after
+-- (H.FlightNode), which Travel.lua's flights are taken at.
 local H = Harvest
+local flightNode, flightShut
+H.Hook("reset", "Taxis", function() flightNode, flightShut = nil, nil end)
+function H.FlightNode(now, kept)
+	return (not flightShut or now - flightShut <= kept) and flightNode or nil
+end
 
 local look = H.Calm(function()
 	local m = H.Place()
@@ -84,7 +89,7 @@ local function flight()
 	local src, id = H.Source("npc", "flight")
 	local map, x, y = H.Place()
 	local rec = { kind = "flight", src = src, id = id, node = node, rows = rows }
-	H.model.flightNode, H.model.flightShut = node, nil
+	flightNode, flightShut = node, nil
 	if not H.Changed("flight" .. (node or "-"), rec) then return end
 	rec.map, rec.x, rec.y = map, x, y
 	H.Write(rec)
@@ -98,5 +103,5 @@ H.Events("Taxis", {
 	ZONE_CHANGED_INDOORS = look,
 	TAXI_NODE_STATUS_CHANGED = look,
 	TAXIMAP_OPENED = flight,
-	TAXIMAP_CLOSED = function() H.model.flightShut = GetTime() end,
+	TAXIMAP_CLOSED = function() flightShut = GetTime() end,
 })

@@ -19,12 +19,14 @@ SETUP = r"""
 ASKED = 0
 EVENTS, SKILLS = {}, {}
 WC = {
+	Saved = function() end,
 	Module = function() return { On = function(_, _, fn) SCAN = fn end, Event = function(_, name, fn) EVENTS[name] = fn end } end,
 	Professions = function() return SKILLS, not PENDING end,
 	House = { Cut = function() return 0.05 end },
 	Use = function(cap) if cap == "price" then return { valuation = function(id) ASKED = ASKED + 1 return id * 10, "Horde" end } end end,
 	Has = function() return false end,
 }
+Harvest = { On = function() end, Model = { KEEP = 600 } }
 C_Item = { GetItemInfo = function() return nil end }
 wipe = function(t) for k in pairs(t) do t[k] = nil end return t end
 -- 3,000 creatures of 20 drops each, a few skinned and grouped
@@ -112,6 +114,7 @@ return out
 def main():
     lua = luagame.runtime()
     lua.execute(SETUP)
+    lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Loot", "Loot.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Loot", "LootData.lua"), encoding="utf-8").read())
     r = lua.execute(CHECK)
     fails = []

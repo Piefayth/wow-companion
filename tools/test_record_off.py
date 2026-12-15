@@ -61,13 +61,14 @@ def epoch():
         UNITS.target = { guid=dead, dead=true, controlled=false }
         FIRE("PARTY_KILL", "Player-1", dead)
         UNITS.target = UNITS.nameplate2
-        H.model.drunk, H.model.flightNode, H.model.questWindow = 1, 50, 101
+        local ep, sess, resetFired = H.Epoch(), H.Session(), 0
+        H.Hook("reset", "test_record_off", function() resetFired = resetFired + 1 end)
         H.Count("offonly")
         assert(live.life and live.kill and live.unit and live.vendor and HarvestDB.live.k == 0)
         PX = .6
         HarvestDB.on = true
         H.Switched()
-        assert(not H.model.drunk and not H.model.flightNode and not H.model.questWindow)
+        assert(H.Epoch() == ep + 1 and H.Session() ~= sess and resetFired == 1)
         FIRE("PLAYER_TARGET_CHANGED")
         FIRE("MERCHANT_UPDATE")
         UNITS.target = { guid=dead, dead=true, controlled=false }

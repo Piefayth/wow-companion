@@ -23,14 +23,17 @@ local function items(kind, count)
 	return out
 end
 
+local handin
+H.Hook("reset", "Handins", function() handin = nil end)
+
 local function current()
 	local quest = H.Read("handin.quest", GetQuestID())
 	local src, id, guid = H.Source("questnpc", "handin")
 	if not quest or not src then return end
-	local w = H.model.handin
+	local w = handin
 	if not w or w.quest ~= quest or w.guid ~= guid then
 		w = { quest=quest, src=src, id=id, guid=guid }
-		H.model.handin = w
+		handin = w
 	end
 	return w
 end
@@ -69,5 +72,5 @@ H.Events("Handins", {
 			skill = H.Read("handin.skill", (select(3, GetRewardSkillPoints()))) })
 		w.written = true
 	end,
-	QUEST_FINISHED = function() H.model.handin = nil end,
+	QUEST_FINISHED = function() handin = nil end,
 })

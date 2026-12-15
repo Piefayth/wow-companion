@@ -9,7 +9,7 @@
 -- merchant, mail, trade, bank or auction window was open (busy: what it gave is unknown). A window
 -- with a slot of several sources whose quantities disagreed with the slot's (odd) is counted: each
 -- source's own quantity is what it is credited with. Needs Core and Harvest; a creature's name is
--- the itemSource capability's (LootData.lua: the Compendium's, when it is loaded).
+-- the itemSource capability's (the Compendium's, when it is loaded).
 --
 -- What it keeps (a tally is { n windows, c copper, i = items }):
 --   mobs[npcID]  = tally of corpses opened, plus { k kills, e corpses
@@ -57,6 +57,24 @@
 --          say one was lootable after all
 
 WC.Saved("WowCompanion_Loot", "WowCompanionLootDB")
+
+local L = {}
+WC.Loot = L
+local listeners = {}
+function L.OnChanged(fn) listeners[#listeners + 1] = fn end
+local function changed()
+	for i = 1, #listeners do listeners[i]() end
+end
+
+-- a creature's name (the record keeps none of its own): the game's, else other players' record of
+-- it, through the itemSource capability (the Compendium's, when it is loaded); nil without one
+function L.NpcName(id)
+	local src = WC.Has and WC.Has("itemSource", "npcName") and WC.Use("itemSource")
+	return src and src.npcName(id) or nil
+end
+
+L.RUNS = { "kill", "skin", "herb", "mine", "pick", "party:kill", "party:skin", "party:herb",
+	"party:mine", "party:pick", "gather", "fish", "open" }
 
 local function db()
 	local d = WowCompanionLootDB
@@ -308,8 +326,131 @@ Harvest.On("Loot", function(rec)
 	local handle = on[rec.kind]
 	if not handle then return end
 	handle(rec)
-	WC.LootData.Changed()
+	changed()
 end)
+
+function L.Mob(id, group)
+	local of = WowCompanionLootDB and WowCompanionLootDB[group and "party" or "mobs"]
+	local m = of and of[id]
+	if m and m.n + m.e > 0 then return m end
+end
+
+-- a creature's corpses as the record holds them, nothing priced: { times, items }; nil with none
+function L.Corpses(id)
+	local m = L.Mob(id)
+	if not m then return nil end
+	return { times = m.n + m.e, items = m.i or {} }
+end
+
+function L.Container(id)
+	local rec = WowCompanionLootDB and WowCompanionLootDB.containers and WowCompanionLootDB.containers[id]
+	if rec and rec.n > 0 then return rec end
+end
+
+-- an object's tally (a node, a chest), nil with none: { kind, n openings, c, i }
+function L.Node(id)
+	local o = WowCompanionLootDB and WowCompanionLootDB.nodes and WowCompanionLootDB.nodes[id]
+	if o and (o.n or 0) > 0 then return o end
+end
+
+-- the catches on one map by each area the game named where the line was cast: { [areaID] = n }
+function L.FishAreas(map)
+	local out = {}
+	for area, t in pairs(WowCompanionLootDB and WowCompanionLootDB.fishAreas and WowCompanionLootDB.fishAreas[map] or {}) do out[area] = t.n end
+	return out
+end
+
+-- Read unpriced counts in either direction. Each sample keeps its own conditions and denominator.
+function L.Samples(item, npc)
+	local d, out = WowCompanionLootDB or {}, {}
+	local function found(id, r, kind, side, src, of, denominator, group, map, rank, needed)
+		if r then out[#out + 1] = { item = id, type = kind, [side] = src, of = of, denominator = denominator,
+			group = group, map = map, harvest = rank, needed = needed, drops = r.n, quantity = r.q, source = "Harvest" } end
+	end
+	local function items(t, ...)
+		if not t then return end
+		if item then found(item, t[item], ...)
+		else for id, r in pairs(t) do found(id, r, ...) end end
+	end
+	local function window(t, kind, side, src, map, group)
+		items(t.i, kind, side, src, t.n, "windows", group, map)
+		for rank, v in pairs(t.r or {}) do items(v.i, kind, side, src, v.n, "windows", group, map, rank) end
+	end
+	local function fromMob(id, m, group)
+		if not m then return end
+		items(m.i, "drop", "npc", id, m.n + m.e, "resolved corpses", group)
+		for name, r in pairs(m.q or {}) do
+			if r.id and (not item or r.id == item) then
+				found(r.id, r, "drop", "npc", id, m.w[name], "eligible corpses", group, nil, nil, name)
+			end
+		end
+		for kind, t in pairs(m.g or {}) do window(t, kind, "npc", id, nil, group) end
+		for map, kinds in pairs(m.z or {}) do
+			for kind, t in pairs(kinds) do window(t, kind == "loot" and "drop" or kind, "npc", id, map, group) end
+		end
+	end
+	for _, bucket in ipairs({ "mobs", "party" }) do
+		local mobs = d[bucket] or {}
+		if npc then fromMob(npc, mobs[npc], bucket == "party")
+		else for id, m in pairs(mobs) do fromMob(id, m, bucket == "party") end end
+	end
+	if npc then return out end
+	for id, t in pairs(d.nodes or {}) do window(t, t.kind == "object" and "open" or t.kind, "object", id) end
+	for id, t in pairs(d.containers or {}) do window(t, "inside", "container", id) end
+	for map, objects in pairs(d.fish or {}) do
+		for id, t in pairs(objects) do window(t, "fish", "object", id, map) end
+	end
+	return out
+end
+
+local function merge(into, t)
+	into.n, into.c = into.n + (t.n or 0), into.c + (t.c or 0)
+	for id, r in pairs(t.i or {}) do
+		local to = into.i[id]
+		if not to then to = { n = 0, q = 0 } into.i[id] = to end
+		to.n, to.q = to.n + r.n, to.q + r.q
+	end
+end
+local function run(key) return { key = key, n = 0, c = 0, i = {} } end
+
+function L.Haul(scope)
+	local d = WowCompanionLootDB or {}
+	local out = { runs = {}, k = 0 }
+	local by = {}
+	for _, key in ipairs(L.RUNS) do by[key] = run(key) out.runs[#out.runs + 1] = by[key] end
+	if scope == "session" then
+		local s = d.session or {}
+		out.at, out.k = s.at, s.k or 0
+		for key, t in pairs(s.g or {}) do if by[key] then merge(by[key], t) end end
+		return out
+	end
+	for i, of in ipairs({ d.mobs or {}, d.party or {} }) do
+		local prefix = i == 1 and "" or "party:"
+		for _, m in pairs(of) do
+			out.k = out.k + (m.k or 0)
+			merge(by[prefix .. "kill"], m)
+			for kind, g in pairs(m.g or {}) do merge(by[prefix .. kind], g) end
+		end
+	end
+	for _, o in pairs(d.nodes or {}) do merge(by.gather, o) end
+	for _, sources in pairs(d.fish or {}) do
+		for _, t in pairs(sources) do merge(by.fish, t) end
+	end
+	for _, t in pairs(d.containers or {}) do merge(by.open, t) end
+	return out
+end
+
+function L.HaulHere(map)
+	local d = WowCompanionLootDB or {}
+	local out = run("here")
+	for _, of in ipairs({ d.mobs or {}, d.party or {} }) do
+		for _, m in pairs(of) do
+			for _, t in pairs(m.z and m.z[map] or {}) do merge(out, t) end
+		end
+	end
+	for _, t in pairs(d.fish and d.fish[map] or {}) do merge(out, t) end
+	return out
+end
 
 -- The record as text, under one line naming the tool that ranks farms from it (an
 -- agent reading this to rank farms is going around that tool), then one line per
@@ -352,7 +493,7 @@ function WowCompanion_LootText(npcID)
 		local maps = {}
 		for map, k in pairs(m.m) do maps[#maps + 1] = map .. "x" .. k end
 		local line = ("npc %d %s%s | kills %d opened %d empty %d tagged %d copper %d | maps %s | %s"):format(
-			id, WC.LootData.NpcName(id) or "?", e.group and " (in a group)" or "", m.k, m.n, m.e, m.t or 0, m.c,
+			id, L.NpcName(id) or "?", e.group and " (in a group)" or "", m.k, m.n, m.e, m.t or 0, m.c,
 			table.concat(maps, ","), items(m.i))
 		for kind, g in pairs(m.g) do line = line .. (" | %s %s"):format(kind, record(g)) end
 		for name, of in pairs(m.w or {}) do

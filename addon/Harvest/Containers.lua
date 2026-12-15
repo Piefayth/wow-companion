@@ -23,7 +23,7 @@ local function slotNow(bag, slot)
 	if info then return info.itemID, info.stackCount end
 end
 
-local function money() M.Money(H.model, GetMoney()) end
+local function money() M.Money(H.Session(), GetMoney()) end
 
 local T = Enum.PlayerInteractionType
 local BUSY = { [T.TradePartner] = true, [T.Merchant] = true, [T.Banker] = true, [T.MailInfo] = true,
@@ -34,7 +34,7 @@ local function busy(shown)
 		kind = H.Read("busy.type", kind)
 		if not (kind and BUSY[kind]) then return end
 		open[kind] = shown or nil
-		M.Busy(H.model, next(open) ~= nil)
+		M.Busy(H.Session(), next(open) ~= nil)
 	end
 end
 
@@ -45,10 +45,10 @@ H.Events("Containers", {
 	ITEM_LOCK_CHANGED = function(bag, slot)
 		if not slot then return end
 		local info = C_Container.GetContainerItemInfo(bag, slot)
-		M.Lock(H.model, bag, slot, info and { id = info.itemID, locked = info.isLocked, loot = info.hasLoot, stack = info.stackCount },
+		M.Lock(H.Session(), bag, slot, info and { id = info.itemID, locked = info.isLocked, loot = info.hasLoot, stack = info.stackCount },
 			GetCursorInfo() ~= nil, counts)
 	end,
-	BAG_UPDATE_DELAYED = function() M.Bags(H.model, slotNow, counts) end,
+	BAG_UPDATE_DELAYED = function() M.Bags(H.Session(), slotNow, counts) end,
 	PLAYER_INTERACTION_MANAGER_FRAME_SHOW = busy(true),
 	PLAYER_INTERACTION_MANAGER_FRAME_HIDE = busy(false),
 })

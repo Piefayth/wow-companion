@@ -3,6 +3,8 @@
 -- inventory was already known or no map assignment is available.
 local H = Harvest
 local state = H.State("Path")
+local live = {}
+H.Hook("reset", "Path", function() live.sample, state.map = nil, nil end)
 local PERIOD = 0.5
 local MOVED = 5
 
@@ -42,7 +44,7 @@ H.Events("Path.services", {
 })
 
 local function snapshot(m, x, y)
-	local sequence = HarvestDB.on and state or H.model
+	local sequence = H.Recording() and state or live
 	sequence.sample = (sequence.sample or 0) + 1
 	local taxi = H.Read("path.taxi", UnitOnTaxi("player"))
 	local ghost = H.Read("path.ghost", UnitIsGhost("player"))
@@ -59,7 +61,7 @@ local function snapshot(m, x, y)
 end
 
 local function look()
-	if not H.State("Journal").why or H.State("Height").job then return end
+	if not H.Started() or H.HeightBusy() then return end
 	local m, x, y = H.Place()
 	if not m then return end
 	if m ~= state.map or x and (not state.x or (x-state.x)^2 + (y-state.y)^2 > MOVED^2) then
@@ -72,13 +74,13 @@ local function look()
 	if not x or H.Read("path.speed", GetUnitSpeed("player")) ~= 0 then return end
 	-- A stationary check must not continually displace the player's own tracker.
 	if H.Read("path.tracking", C_SuperTrack.GetHighestPrioritySuperTrackingType()) then return end
-	if HarvestDB.on then record(snapshot(m,x,y), true) end
+	if H.Recording() then record(snapshot(m,x,y), true) end
 end
 
 local wait = 0
 H.Update("Path", function(_, elapsed)
 	wait = wait + elapsed
-	if wait < PERIOD or not H.model then return end
+	if wait < PERIOD or not H.Ready() then return end
 	wait = 0
 	local ok, err = pcall(look)
 	if ok then state.failed = nil return end

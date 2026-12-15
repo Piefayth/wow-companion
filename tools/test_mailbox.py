@@ -47,7 +47,7 @@ WC = {
 	Saved = function() end, Safely = function(_, f, ...) return f(...) end,
 	Module = function() return { On = function() end } end,
 	Style = quiet(), Use = function() end,
-	Market = { Open = function() return MARKET_OPEN end, Version = function(link) return link end },
+	Market = { Open = function() return MARKET_OPEN end, Version = function(link) return link end, OnOwnTrades = function() end },
 	House = { Here = function() return "Horde" end, Cut = function() return 0.05 end,
 		Pays = function(total) return math.floor(total * 0.95) end },
 }

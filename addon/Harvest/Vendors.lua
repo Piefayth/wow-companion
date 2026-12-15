@@ -89,9 +89,10 @@ local function show()
 	read()
 end
 
-function H.RecordVendor()
+local function recordVendor()
 	if open then show() end
 end
+H.Hook("afterSwitch", "Vendors", recordVendor)
 
 H.Events("Vendors", {
 	MERCHANT_SHOW = show,

@@ -22,7 +22,7 @@ def trade():
         local function noop() end
         local function yes() return true end
         local function no() return false end
-        WC={Trade={Coins=tostring},Market={Open=function() return "Horde" end}, HouseLog={Wrap=function(v) return v end},
+        WC={Trade={Coins=tostring},Market={Open=function() return "Horde" end, OnOwnTrades=noop}, HouseLog={Wrap=function(v) return v end},
             Pressing=yes, AgentCode=no, Send=noop, Say=noop}
         WowCompanionMarketDB={}
         Enum={AuctionStatus={Active=1,Sold=2}}

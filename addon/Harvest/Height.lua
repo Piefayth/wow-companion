@@ -37,7 +37,7 @@ frame:Hide()
 local function timed(fn, ...)
 	local t = debugprofilestop()
 	fn(...)
-	H.counts["height.set_us"] = (H.counts["height.set_us"] or 0) + math.floor((debugprofilestop() - t) * 1000 + 0.5)
+	H.Count("height.set_us", math.floor((debugprofilestop() - t) * 1000 + 0.5))
 end
 
 -- What the player tracks, but our pin: each kind that is set, how to tell it still is and how to
@@ -161,6 +161,8 @@ end
 function H.CancelHeight()
 	finish("interrupted")
 end
+function H.HeightBusy() return state.job ~= nil end
+H.Hook("close", "Height", H.CancelHeight)
 
 local function step()
 	local job = state.job
@@ -210,7 +212,7 @@ end)
 
 function H.Height(done, rec, stationary)
 	if state.job then return false, "busy" end
-	if rec and (not HarvestDB.on or not H.State("Journal").why) then return false, "inactive" end
+	if rec and (not H.Recording() or not H.Started()) then return false, "inactive" end
 	if InCombatLockdown() then return false, "fight" end
 	if not retry() then return false, "restore" end
 	if GameTooltip and GameTooltip:IsShown() then return false, "tooltip" end

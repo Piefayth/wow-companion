@@ -477,14 +477,7 @@ function M.Postage() return GetSendMailPrice() end
 -- while our Send page shows, a bag item used at the mailbox goes into the mail, as with Blizzard's Send tab
 function M.Composing(on) if open then SetSendMailShowing(on and true or false) end end
 -- this account's other characters the trade record names, the To field's choices
-function M.Characters()
-	local out = {}
-	for name in pairs(WowCompanionMarketDB.gold or {}) do
-		if name ~= me() then out[#out + 1] = name end
-	end
-	table.sort(out)
-	return out
-end
+function M.Characters() return WC.Trade.Characters() end
 -- whether a press may send the draft now: true, nil, its items, its subject | false, why. Its subject
 -- the first item's name when none is given, as Blizzard's
 function M.CanSend()

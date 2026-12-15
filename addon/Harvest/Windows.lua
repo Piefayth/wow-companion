@@ -102,9 +102,10 @@ local function variant(link)
 end
 local window
 
-function H.ResetWindows()
+local function resetWindows()
 	window, cast, castGUID, castAt, aim, facing = nil, nil, nil, nil, nil, nil
 end
+H.Hook("beforeSwitch", "Windows", resetWindows)
 
 -- What the cast that opened an empty window was aimed at: the soft target or the target as the cast
 -- was sent, the one whose name is the name the cast was sent at (a gathering clicked with the mouse is
@@ -255,12 +256,13 @@ local function read(final, closing)
 			H.Tap(rec.guid)
 		end
 	end
-	for _ = 1, M.Window(H.model, GetServerTime(), group, recs) do H.Count("loot.again") end
+	for _ = 1, M.Window(H.Session(), GetServerTime(), group, recs) do H.Count("loot.again") end
 end
 
-function H.FinishWindows()
+local function finishWindows()
 	if window and not window.read then read(true, true) end
 end
+H.Hook("logout", "Windows", finishWindows)
 
 -- a cast that ended without success: the window that follows is not its
 local function failed(_, guid)
@@ -270,7 +272,7 @@ end
 -- The journal holds only the error code and an install-local number. A template
 -- like ERR_SPELL_FAILED_S ("%s") cannot reproduce what the player saw.
 local function messageID(words)
-	if not (HarvestDB and HarvestDB.on and words and words ~= "") then return end
+	if not (H.Recording() and words and words ~= "") then return end
 	local messages = HarvestDB.messages or {}
 	HarvestDB.messages = messages
 	for i, text in ipairs(messages) do if text == words then return i end end
@@ -316,8 +318,8 @@ H.Events("Windows", {
 	LOOT_READY = function() read(false) end,
 	LOOT_OPENED = function() read(true) end,
 	LOOT_CLOSED = function()
-		H.FinishWindows()
-		M.Closed(H.model, window and window.item)
+		finishWindows()
+		M.Closed(H.Session(), window and window.item)
 		window = nil
 	end,
 }, { UNIT_SPELLCAST_SUCCEEDED = "player", UNIT_SPELLCAST_SENT = "player", UNIT_SPELLCAST_FAILED = "player",

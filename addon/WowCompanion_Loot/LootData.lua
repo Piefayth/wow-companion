@@ -1,4 +1,5 @@
 -- Coin is observed. Item values are projections at the Horde house, never receipts.
+local L = WC.Loot
 local D = {}
 WC.LootData = D
 local SOURCES = { { "skin", "Skinning", 393 }, { "herb", "Herbalism", 182 }, { "mine", "Mining", 186 } }
@@ -12,6 +13,7 @@ function D.Changed()
 	wipe(givers)
 	D.revision = D.revision + 1
 end
+L.OnChanged(D.Changed)
 
 local function cached(key, make)
 	local v = cache[key]
@@ -62,8 +64,8 @@ local function section(kind, label, tally, times)
 end
 
 function D.Opening(id)
-	local rec = WowCompanionLootDB and WowCompanionLootDB.containers and WowCompanionLootDB.containers[id]
-	if not rec or rec.n <= 0 then return end
+	local rec = L.Container(id)
+	if not rec then return end
 	local s = section("open", "Opened", rec, rec.n)
 	local mixed = rec.mixed or 0
 	local basis = ("%d opened, %d unpriced"):format(rec.n, s.missing)
@@ -71,12 +73,7 @@ function D.Opening(id)
 	return (mixed == 0 or s.worth and s.worth > 0) and s.worth or nil, basis, s.missing
 end
 
--- a creature's name (the record keeps none of its own): the game's, else other players' record of
--- it, through the itemSource capability (the Compendium's, when it is loaded); nil without one
-function D.NpcName(id)
-	local src = WC.Has("itemSource", "npcName") and WC.Use("itemSource")
-	return src and src.npcName(id) or nil
-end
+D.NpcName = L.NpcName
 
 local function model(id, m)
 	local corpses = m.n + m.e
@@ -137,156 +134,41 @@ local function model(id, m)
 	return e
 end
 
--- one creature's tally of a table of them (Loot.lua's mobs, or party: a group's kills apart), its
--- model made for it alone and kept until the record changes; nil with no corpse on record (every
--- creature's made at a first ask, and again at each record, was a 70 ms frame of the Compendium's
--- index as the journal read ended, tools/load_all.py, 2026-12-05)
-local function mobOf(of, id)
-	local v = cached(of .. id, function()
-		local m = WowCompanionLootDB and WowCompanionLootDB[of] and WowCompanionLootDB[of][id]
-		return m and m.n + m.e > 0 and model(id, m) or false
+-- one creature's tally (solo or grouped), priced and cached on demand until the record changes
+local function mobOf(group, id)
+	local v = cached((group and "party" or "mobs") .. id, function()
+		local m = L.Mob(id, group)
+		return m and model(id, m) or false
 	end)
 	return v or nil
 end
-function D.Mob(id) return mobOf("mobs", id) end
--- a creature's corpses as the record holds them, nothing priced: { times (its corpses with a known
--- result), items = { [itemID] = { n corpses with it, q all of it } } }; nil with none. For what reads
--- which items and how often and not their worth (a search's words, who drops an item): its model
--- prices every drop, the first time each, and a creature's commodities' listings took a 75 ms frame
--- of the Compendium's index (tools/load_all.py, 2026-12-05)
-function D.Corpses(id)
-	local m = WowCompanionLootDB and WowCompanionLootDB.mobs and WowCompanionLootDB.mobs[id]
-	if not (m and m.n + m.e > 0) then return nil end
-	return { times = m.n + m.e, items = m.i or {} }
-end
--- Read unpriced counts in either direction. Each sample keeps its own conditions and denominator.
-function D.LootSamples(item, npc)
-	local d, out = WowCompanionLootDB or {}, {}
-	local function found(id, r, kind, side, src, of, denominator, group, map, rank, needed)
-		if r then out[#out + 1] = { item = id, type = kind, [side] = src, of = of, denominator = denominator,
-			group = group, map = map, harvest = rank, needed = needed, drops = r.n, quantity = r.q, source = "Harvest" } end
-	end
-	local function tally(items, ...)
-		if not items then return end
-		if item then found(item, items[item], ...)
-		else for id, r in pairs(items) do found(id, r, ...) end end
-	end
-	local function window(t, kind, side, src, map, group)
-		tally(t.i, kind, side, src, t.n, "windows", group, map)
-		for rank, v in pairs(t.r or {}) do tally(v.i, kind, side, src, v.n, "windows", group, map, rank) end
-	end
-	local function mob(id, m, group)
-		if not m then return end
-		tally(m.i, "drop", "npc", id, m.n + m.e, "resolved corpses", group)
-		for name, r in pairs(m.q or {}) do
-			if r.id and (not item or r.id == item) then
-				found(r.id, r, "drop", "npc", id, m.w[name], "eligible corpses", group, nil, nil, name)
-			end
-		end
-		for kind, t in pairs(m.g or {}) do window(t, kind, "npc", id, nil, group) end
-		for map, kinds in pairs(m.z or {}) do
-			for kind, t in pairs(kinds) do window(t, kind == "loot" and "drop" or kind, "npc", id, map, group) end
-		end
-	end
-	for _, bucket in ipairs({ "mobs", "party" }) do
-		local mobs = d[bucket] or {}
-		if npc then mob(npc, mobs[npc], bucket == "party")
-		else for id, m in pairs(mobs) do mob(id, m, bucket == "party") end end
-	end
-	if npc then return out end
-	for id, t in pairs(d.nodes or {}) do window(t, t.kind == "object" and "open" or t.kind, "object", id) end
-	for id, t in pairs(d.containers or {}) do window(t, "inside", "container", id) end
-	for map, objects in pairs(d.fish or {}) do
-		for id, t in pairs(objects) do window(t, "fish", "object", id, map) end
-	end
-	return out
-end
+function D.Mob(id) return mobOf(false, id) end
+function D.GroupMob(id) return mobOf(true, id) end
+D.Corpses = L.Corpses
+D.LootSamples = L.Samples
+D.FishAreas = L.FishAreas
+D.Node = L.Node
+D.RUNS = L.RUNS
+
 -- Project the same unpriced observations, including group and quest windows.
 function D.Givers(item)
 	if givers[item] then return givers[item] end
 	local out, seen = {}, {}
-	for _,sample in ipairs(D.LootSamples(item)) do
+	for _, sample in ipairs(D.LootSamples(item)) do
 		local id = sample.npc
 		if id and not seen[id] then
-			out[#out+1],seen[id] = id,true
+			out[#out + 1], seen[id] = id, true
 		end
 	end
 	table.sort(out)
 	givers[item] = out
 	return out
 end
--- the same creature's kills and corpses in a group (Loot.lua's party), apart: what a group's
--- corpse holds for us is not what a lone kill's holds; nil with none
-function D.GroupMob(id) return mobOf("party", id) end
 
--- What play gave, by what gave it (the Compendium's Haul): scope "session" (since the login,
--- Loot.lua's session runs) or "all" (every tally kept: creatures' corpses and gatherings, a group's
--- too, objects, fishing, containers). { runs = { { key, n windows, c copper, i = items } }, at
--- (the session's start), k kills }. Items as Loot.lua keeps them: [id] = { n, q }.
-D.RUNS = { "kill", "skin", "herb", "mine", "pick", "party:kill", "party:skin", "party:herb",
-	"party:mine", "party:pick", "gather", "fish", "open" }
-local function merge(into, tally)
-	into.n, into.c = into.n + (tally.n or 0), into.c + (tally.c or 0)
-	for id, r in pairs(tally.i or {}) do
-		local to = into.i[id]
-		if not to then to = { n = 0, q = 0 } into.i[id] = to end
-		to.n, to.q = to.n + r.n, to.q + r.q
-	end
-end
-local function run(key) return { key = key, n = 0, c = 0, i = {} } end
 function D.Haul(scope)
-	return cached("haul" .. scope, function()
-		local d = WowCompanionLootDB or {}
-		local out = { runs = {}, k = 0 }
-		local by = {}
-		for _, key in ipairs(D.RUNS) do by[key] = run(key) out.runs[#out.runs + 1] = by[key] end
-		if scope == "session" then
-			local s = d.session or {}
-			out.at, out.k = s.at, s.k or 0
-			for key, t in pairs(s.g or {}) do if by[key] then merge(by[key], t) end end
-			return out
-		end
-		for i, of in ipairs({ d.mobs or {}, d.party or {} }) do
-			local prefix = i == 1 and "" or "party:"
-			for _, m in pairs(of) do
-				out.k = out.k + (m.k or 0)
-				merge(by[prefix .. "kill"], m)
-				for kind, g in pairs(m.g or {}) do merge(by[prefix .. kind], g) end
-			end
-		end
-		for _, o in pairs(d.nodes or {}) do merge(by.gather, o) end
-		for _, sources in pairs(d.fish or {}) do
-			for _, t in pairs(sources) do merge(by.fish, t) end
-		end
-		for _, t in pairs(d.containers or {}) do merge(by.open, t) end
-		return out
-	end)
+	return cached("haul" .. scope, function() return L.Haul(scope) end)
 end
 
--- What kills and fishing gave on one map (creatures' tallies by zone, a group's too, and the
--- fishing there): a run as D.Haul's; objects keep no tally by map, so they are not in it
 function D.HaulHere(map)
-	return cached("here" .. map, function()
-		local d = WowCompanionLootDB or {}
-		local out = run("here")
-		for _, of in ipairs({ d.mobs or {}, d.party or {} }) do
-			for _, m in pairs(of) do
-				for _, t in pairs(m.z and m.z[map] or {}) do merge(out, t) end
-			end
-		end
-		for _, t in pairs(d.fish and d.fish[map] or {}) do merge(out, t) end
-		return out
-	end)
-end
-
--- the catches on one map by each area the game named where the line was cast: { [areaID] = n }
-function D.FishAreas(map)
-	local out = {}
-	for area, t in pairs(WowCompanionLootDB and WowCompanionLootDB.fishAreas and WowCompanionLootDB.fishAreas[map] or {}) do out[area] = t.n end
-	return out
-end
--- an object's tally (a node, a chest), nil with none: { kind, n openings, c, i }
-function D.Node(id)
-	local o = WowCompanionLootDB and WowCompanionLootDB.nodes and WowCompanionLootDB.nodes[id]
-	if o and (o.n or 0) > 0 then return o end
+	return cached("here" .. map, function() return L.HaulHere(map) end)
 end

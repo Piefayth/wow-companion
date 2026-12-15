@@ -103,17 +103,21 @@ end
 
 local entered, loaded -- PLAYER_ENTERING_WORLD, and a QUEST_LOG_UPDATE after it, this UI session
 local atWorld          -- m25: how many the set held at PLAYER_ENTERING_WORLD of a login
+local turned, progress, questWindow, lastLog, quests
+H.Hook("reset", "Quests", function()
+	turned, progress, questWindow, lastLog, quests = nil, nil, nil, nil, nil
+end)
 
 local function done()
 	if not loaded then return end
 	local now = completed()
 	if not now then return end
-	for quest in pairs(H.model.turned or {}) do
+	for quest in pairs(turned or {}) do
 		H.Count("m20.turnin")
 		if now[quest] then H.Count("m20.set") end
 		if H.Read("done.flag", C_QuestLog.IsQuestFlaggedCompleted(quest)) then H.Count("m20.flag") end
 	end
-	H.model.turned = nil
+	turned = nil
 	local held = H.Held()
 	-- an empty set where the journal holds quests is a read before the game has the set (at a
 	-- logout, Questie found: the Fable audit's 10), never every quest dropped: no quest leaves the
@@ -125,7 +129,7 @@ end
 local calmDone = H.Calm(done)
 
 local function ticks(now)
-	local old = H.model.progress or {}
+	local old = progress or {}
 	for quest, row in pairs(now) do
 		local prior = old[quest]
 		if prior then
@@ -138,7 +142,7 @@ local function ticks(now)
 			end
 		end
 	end
-	H.model.progress = now
+	progress = now
 	local map, x, y
 	for quest, row in pairs(now) do
 		for i, have in pairs(row.counts) do
@@ -152,7 +156,7 @@ local function ticks(now)
 end
 
 local function loading()
-	for _, row in pairs(H.model.progress or {}) do row.recovering = true end
+	for _, row in pairs(progress or {}) do row.recovering = true end
 end
 
 -- the quests on the player's map, each change of its list
@@ -176,22 +180,22 @@ local calmQuestmap = H.Calm(questmap)
 H.MapChanged("Quests", function() if loaded then calmQuestmap() end end)
 
 -- a quest window is open, and which quest it shows (QUEST_DETAIL, QUEST_PROGRESS, QUEST_COMPLETE)
-local function shows() H.model.questWindow = H.Read("refuse.quest", GetQuestID()) end
+local function shows() questWindow = H.Read("refuse.quest", GetQuestID()) end
 
 local function log()
 	if not loaded then return end
-	local rows, progress = read()
+	local rows, current = read()
 	if not rows then return end
-	ticks(progress)
+	ticks(current)
 	local line = M.Line({ kind = "log", rows = rows }, 0)
-	if line == H.model.lastLog then return end
-	H.model.lastLog = line
+	if line == lastLog then return end
+	lastLog = line
 	H.Write({ kind = "log", rows = rows })
 	local ids = {}
 	for i, row in ipairs(rows) do ids[i] = row.quest end
 	ids = table.concat(ids, ",")
-	if ids ~= H.model.quests then
-		H.model.quests = ids
+	if ids ~= quests then
+		quests = ids
 		calmDone()
 	end
 end
@@ -199,7 +203,7 @@ end
 -- each chunk's start: the log again (a chunk read alone has it) and the set
 H.On("Quests", function(rec)
 	if rec.kind ~= "session" then return end
-	H.model.lastLog = nil
+	lastLog = nil
 	log()
 	calmDone()
 end)
@@ -236,9 +240,9 @@ H.Events("Quests", {
 	QUEST_DETAIL = shows,
 	QUEST_PROGRESS = shows,
 	QUEST_COMPLETE = shows,
-	QUEST_FINISHED = function() H.model.questWindow = nil end,
+	QUEST_FINISHED = function() questWindow = nil end,
 	UI_ERROR_MESSAGE = function(kind)
-		local window = H.model.questWindow
+		local window = questWindow
 		if not window then return end
 		local name = GetGameMessageInfo(H.Read("refuse.type", kind) or -1)
 		name = H.Read("refuse.name", name)
@@ -247,8 +251,8 @@ H.Events("Quests", {
 	QUEST_TURNED_IN = function(quest, xp, coin)
 		quest = H.Read("done.turnin", quest)
 		if quest then
-			H.model.turned = H.model.turned or {}
-			H.model.turned[quest] = true
+			turned = turned or {}
+			turned[quest] = true
 			H.Write({ kind = "turnin", quest = quest, xp = H.Read("turnin.xp", xp), coin = H.Read("turnin.coin", coin) })
 		end
 		C_Timer.After(1, calmDone)
