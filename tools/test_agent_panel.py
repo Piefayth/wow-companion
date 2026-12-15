@@ -2768,6 +2768,31 @@ def test_panel_v2():
     step(0.2)
     assert(math.abs(frameY(bHost) - bTarget) < 1e-6 and not K.ui.motion:IsActive())
 
+    -- Clip a heading halfway, then insert a section above it while its row stays in view.
+    local list, scroll, sections = K.ui.list, K.ui.scroll, {}
+    for i = 1, 7 do
+        sections[i] = { id = "group"..i, kind = "list", label = "Group "..i,
+            entries = { { text = "First" }, { text = "Second" } } }
+    end
+    scroll:SetHeight(96)
+    local offset = 0
+    scroll.GetVerticalScroll = function() return offset end
+    scroll.SetVerticalScroll = function(_, y) offset = y end
+    scroll.GetVerticalScrollRange = function() return K.ui.body - 96 end
+    P.ApplyStream("", { title = "Groups", sections = sections })
+    step(0.2)
+    local before = K.ui.blockTargets.group4.toY
+    offset = -before + 8
+    list:View(offset, 96)
+    assert(list.paintedLabels[7].points[1][5] == before)
+    table.insert(sections, 1, { id = "intro", kind = "text", body = "New" })
+    P.ApplyStream("", { title = "Groups", sections = sections })
+    local heading = list.paintedLabels[8]
+    assert(heading.points[1][5] == before and heading.y < before)
+    step(0.06)
+    assert(heading.points[1][5] < before and heading.points[1][5] > heading.y)
+    step(0.2)
+    assert(heading.points[1][5] == heading.y and not list.paintedLabels[7])
     P.Close()
     """)
 

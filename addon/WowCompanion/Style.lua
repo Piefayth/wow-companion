@@ -2449,7 +2449,8 @@ end
 -- row.noHover, then Style.HoverRefresh(row): a row that responds but takes no hover light (a grid
 -- of slots, a field: their own parts light);
 -- row:SetHold(hold, wait, landedAt) the hold on it and its answer (Style.Charge);
--- row.entry what the callbacks are given. list.painted[i] is entry i's row while it is painted,
+-- row.entry is passed to callbacks. list.painted[i] and list.paintedLabels[i] are the row
+-- and heading currently painted for entry i, with the heading's unshifted anchors.
 -- list:RowOf(ident) the painted row of the entry with that identity (Style.Ident: the
 -- key, then "key#2"... the same key's next rows). A mouse gesture has one operation: select a thing, open it
 -- on double-click, activate a door or command, or open the row menu. Its target and terms
@@ -3447,7 +3448,7 @@ function Style.Ident(entries, i)
 end
 
 function Style.List(content, onChoose, onOpen, onMenu)
-	local list = { rows = {}, painted = {}, pool = {}, tops = {}, labelTops = {}, runs = {} }
+	local list = { rows = {}, painted = {}, paintedLabels = {}, pool = {}, tops = {}, labelTops = {}, runs = {} }
 	-- One cursor (the Counter tab's critique, 2026-12-04: a cancel then a cross cancelled another
 	-- auction): what is chosen survives by position. list:Pick(entries, ident, usable) -> the index of
 	-- the entry whose identity is ident while usable(i) holds (usable nil: every row), else the nearest
@@ -4562,6 +4563,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 		local lo, hi = math.max(0, (self.at or 0) - h), (self.at or 0) + 2 * h
 		self.lo, self.hi = lo, hi
 		wipe(self.painted)
+		wipe(self.paintedLabels)
 		local indent = self.indent or 0
 		local padL, padR = self.sidePad or 0, self.rightPad or self.sidePad or 0
 		local effW = math.max(20, (self.width or 0) - padL - padR)
@@ -4675,9 +4677,10 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				end
 				l:SetHeight(big and 24 or 16)
 				l:ClearAllPoints()
-				l:SetPoint("TOPLEFT", content, "TOPLEFT", indent + padL + LABEL_X, lt.y - (lt.room or 0))
-				-- its own right-hand words on the rows' values' edge
-				l:SetPoint("RIGHT", content, "RIGHT", -(padR + self.tail), 0)
+				self.paintedLabels[i] = l
+				l.x, l.y, l.rightX = indent + padL + LABEL_X, lt.y - lt.room, -(padR + self.tail)
+				l:SetPoint("TOPLEFT", content, "TOPLEFT", l.x, l.y)
+				l:SetPoint("RIGHT", content, "RIGHT", l.rightX, 0)
 				l:Show()
 			end
 			if -s.y + s.h >= lo and not e.room then

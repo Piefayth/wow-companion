@@ -533,17 +533,11 @@ ensureUI = function(frame)
 								row:SetPoint("TOPRIGHT", page, "TOPRIGHT", -padR, ry)
 							end
 						end
-					end
-					for _, lbl in ipairs(tr.labels or {}) do
-						if lbl.frame and lbl.frame:IsShown() and group:CanMove(lbl.frame) then
-							lbl.frame:ClearAllPoints()
-							lbl.frame:SetPoint("TOPLEFT", page, "TOPLEFT", lbl.x, lbl.baseY + dy)
-							lbl.frame:SetPoint("RIGHT", page, "RIGHT", -lbl.tail, 0)
-						end
-					end
-					for _, bx in ipairs(tr.boxes or {}) do
-						if bx.box then
-							bx.box:Set(bx.x, bx.baseY + dy, bx.w, bx.h)
+						local label = ui.list.paintedLabels[i]
+						if label and group:CanMove(label) then
+							label:ClearAllPoints()
+							label:SetPoint("TOPLEFT", page, "TOPLEFT", label.x, label.y + dy)
+							label:SetPoint("RIGHT", page, "RIGHT", label.rightX, 0)
 						end
 					end
 				end
@@ -1444,33 +1438,6 @@ draw = function(publication)
 					})
 				end
 			end
-			-- Map painted labels to their list block so lower lists slide smoothly too
-			local labelByIndex = {}
-			local tops, laid = ui.list.tops, ui.list.laid or 0
-			local lo, hi = ui.list.lo or 0, ui.list.hi or 0
-			local a, z = 1, laid
-			while a < z do
-				local m = math.floor((a + z) / 2)
-				if -tops[m].y + tops[m].h < lo then a = m + 1 else z = m end
-			end
-			local nl = 0
-			for i = a, laid do
-				local s = tops[i]
-				local lt = ui.list.labelTops[i]
-				if -(lt and lt.y or s.y) > hi then break end
-				if lt then
-					nl = nl + 1
-					local l = ui.list.pool[nl]
-					if l then
-						labelByIndex[i] = {
-							frame = l,
-							x = (ui.list.indent or 0) + PAD + 8,
-							baseY = lt.y - (lt.room or 0),
-							tail = (ui.list.rightPad or PAD) + (ui.list.tail or 0),
-						}
-					end
-				end
-			end
 			for _, rng in ipairs(built.listRanges or {}) do
 				local firstTop = ui.list.tops[rng.firstIdx]
 				local lastTop = ui.list.tops[rng.lastIdx]
@@ -1478,15 +1445,10 @@ draw = function(publication)
 					local lt = ui.list.labelTops[rng.firstIdx]
 					local toY = lt and lt.y or firstTop.y
 					local toH = toY - (lastTop.y - lastTop.h)
-					local labels = {}
-					for i = rng.firstIdx, rng.lastIdx do
-						if labelByIndex[i] then labels[#labels + 1] = labelByIndex[i] end
-					end
 					bindTarget(rng.id, {
 						kind = "list",
 						firstIdx = rng.firstIdx,
 						lastIdx = rng.lastIdx,
-						labels = labels,
 						toY = toY,
 						toH = toH,
 					})
@@ -1963,14 +1925,12 @@ local function panelText(ui, visit)
 			end)
 		end
 	end
-	for i, label in ipairs(ui.list.pool) do
-		if label:IsShown() then
-			local lkey = "label:" .. tostring(label.text:GetText() or i)
-			visit(label.text, lkey .. ":text")
-			visit(label.right, lkey .. ":right")
-			for j, column in ipairs(label.cols or {}) do
-				visit(column, lkey .. ":col:" .. j)
-			end
+	for i, label in pairs(ui.list.paintedLabels) do
+		local lkey = "label:" .. tostring(label.text:GetText() or i)
+		visit(label.text, lkey .. ":text")
+		visit(label.right, lkey .. ":right")
+		for j, column in ipairs(label.cols or {}) do
+			visit(column, lkey .. ":col:" .. j)
 		end
 	end
 	for _, row in pairs(ui.list.painted) do
