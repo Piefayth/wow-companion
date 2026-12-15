@@ -979,6 +979,8 @@ def main():
                     if not os.path.exists(os.path.join(a["path"], rel)) and os.path.exists(os.path.join(installed, rel)):
                         a.setdefault("generated", {})[rel] = installed
                 addons[name] = a
+            elif a["meta"].get("Group") == "WowCompanion":
+                addons[name] = a
     enabled(addons, chardir)
     names = order(addons, (lambda n: True) if everything else (lambda n: bool(OURS.match(n))))
     print(f"{len(names)} addons for {who}, as a reload (Harvest's calendar known)")

@@ -1272,8 +1272,8 @@ def main():
     assert lua.execute(TEST_SUITE) == "ok"
     # Simulate live dev-load re-run of Rows.lua, SettingsPage.lua, Transcript.lua, WindowKeys.lua
     for path in (
-        os.path.join(CORE, "Rows.lua"),
-        os.path.join(CORE, "SettingsPage.lua"),
+        os.path.join(ROOT, "addon", "WowCompanion_Settings", "Rows.lua"),
+        os.path.join(ROOT, "addon", "WowCompanion_Settings", "SettingsPage.lua"),
         os.path.join(CORE, "Motion.lua"),
         os.path.join(AGENT, "Transcript.lua"),
         os.path.join(ROOT, "addon", "WowCompanion_Window", "WindowKeys.lua"),

@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: WoW Companion: Pins
 ## Notes: Pins and the arrow's way on the minimap and the world map.
-## Dependencies: WowCompanion
+## Dependencies: WowCompanion, WowCompanion_Settings
 ## SavedVariables: WowCompanionPinsDB
 ## Group: WowCompanion
 

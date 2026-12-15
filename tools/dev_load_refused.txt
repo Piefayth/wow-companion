@@ -36,8 +36,7 @@ SimpleController_Wheels/Ring.lua: it uses its addon's private table, which the g
 SimpleController_Wheels/Settings.lua: it uses its addon's private table, which the game hands only to the addon's own load
 SimpleController_Wheels/Shared.lua: it uses its addon's private table, which the game hands only to the addon's own load
 SimpleController_Wheels/Wheel.lua: it uses its addon's private table, which the game hands only to the addon's own load
-WowCompanion/SettingsPage.lua: the settings page owns mounted frames and their registered callbacks
-WowCompanion/Tap.lua: its second run left the session broken: changed published state at WC.Tap.handler
+WowCompanion_Settings/SettingsPage.lua: the settings page owns mounted frames and their registered callbacks
 WowCompanion_Agent/Sandbox.lua: the sandbox: agent code's one environment and its refusals, two of them would run apart
 WowCompanion_Counter/AuctionCounter.lua: the mounted counter owns the trading controls and their listeners
 WowCompanion_Counter/AuctionPost.lua: its second run left the session broken: changed published state at WC.kept.SettingsPage.rows.3.row.options

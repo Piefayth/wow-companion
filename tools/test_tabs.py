@@ -14,6 +14,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
+from wowsim.client import STYLE_FILES  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 SRC = os.path.join(ROOT, "addon", "WowCompanion_Window", "Window.lua")
@@ -28,7 +29,7 @@ def foot(window):
     A glyph inside text is drawn by its face's size (measured, 26 asked beside 16 point words stood
     33 tall: asked x face / 12.6); a word's ink is its capitals', 0.69 of its size (measured:
     15 px of a 22 px box at 20)."""
-    style = open(os.path.join(ROOT, "addon", "WowCompanion", "Style.lua"), encoding="utf-8").read()
+    style = "\n".join(open(os.path.join(ROOT, "addon", rel), encoding="utf-8").read() for rel in STYLE_FILES)
     conv = open(os.path.join(ROOT, "addon", "WowCompanion_Agent", "ConvList.lua"), encoding="utf-8").read()
     book = open(os.path.join(ROOT, "addon", "Harvest_Checklist", "BookList.lua"), encoding="utf-8").read()
 

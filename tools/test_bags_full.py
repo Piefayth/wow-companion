@@ -8,7 +8,8 @@ from wowsim.world import BagSlot, ItemDef
 class TestBags(unittest.TestCase):
     def setUp(self):
         self.sim = WoWSim(addons=["SimpleController", "SimpleController_Keyboard", "SimpleController_Bags",
-                                  "WowCompanion", "WowCompanion_Window", "WowCompanion_Market",
+                                  "WowCompanion", "WowCompanion_Settings", "WowCompanion_ToolPage",
+                                  "WowCompanion_Window", "WowCompanion_Market",
                                   "WowCompanion_Bags", "WowCompanion_Counter"])
         self.sim.boot()
         self.lua = self.sim.lua

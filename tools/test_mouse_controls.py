@@ -18,9 +18,11 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
+from wowsim.client import STYLE_FILES  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 CORE = os.path.join(ROOT, "addon", "WowCompanion")
+SETTINGS_ADDON = os.path.join(ROOT, "addon", "WowCompanion_Settings")
 LINK = os.path.join(ROOT, "addon", "WowCompanion_Link")
 
 GAME = r"""
@@ -265,8 +267,8 @@ def main():
     lua.execute(GAME)
     luagame.engine(lua, "ChildFrame")
     luagame.gate(lua)
-    for name in ("Style.lua", "ScrollBar.lua", "Rows.lua", "SettingsPage.lua"):
-        lua.execute(open(os.path.join(CORE, name), encoding="utf-8").read())
+    for rel in (*STYLE_FILES, "WowCompanion/ScrollBar.lua", "WowCompanion_Settings/Rows.lua", "WowCompanion_Settings/SettingsPage.lua"):
+        lua.execute(open(os.path.join(ROOT, "addon", rel), encoding="utf-8").read())
     o = lua.execute(CHECK)
     # Run the updated Pins files in a session which has already displayed the style picker.
     lua.execute("""

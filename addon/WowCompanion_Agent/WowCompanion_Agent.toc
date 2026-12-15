@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: WoW Companion: Agent
 ## Notes: The agents' half: the Chat tab, conversations, export, agent code and modules.
-## Dependencies: WowCompanion_Panels, WowCompanion_Link, WowCompanion_Window, WowCompanion
+## Dependencies: WowCompanion_Panels, WowCompanion_Link, WowCompanion_Window, WowCompanion_Settings, WowCompanion
 ## OptionalDeps: WowCompanion_Buffs, SimpleController_Keyboard, SimpleController_Wheels
 ## SavedVariables: WowCompanionAgentDB, WowCompanionModulesDB
 ## Group: WowCompanion

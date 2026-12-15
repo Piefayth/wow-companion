@@ -7,7 +7,7 @@
 -- control at the edge, the chat's vine between sections; the focused
 -- row's note in the well under them, its name in gold, where Blizzard shows
 -- a tooltip.
--- Owned by Core so it works without the Agent; each addon adds its own rows.
+-- Owned by WowCompanion_Settings so it works without the Agent; each addon adds its own rows.
 -- Shown in a window of its own (the minimap mark, Blizzard's AddOns settings)
 -- or inside another frame (the Companion window's Settings tab).
 --
@@ -1089,6 +1089,8 @@ function Page.Toggle(open)
 	Page.ShowIn(K.window.well)
 	WC.ShowPanel(K.window)
 end
+
+if WC.Tap then WC.Tap.fallback = function() Page.Toggle() end end
 
 -- Blizzard's Settings, AddOns: one category with one button that opens the
 -- page. Registered through Blizzard's addon API; nothing of theirs is opened

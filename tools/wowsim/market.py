@@ -7,18 +7,19 @@ from pathlib import Path
 from typing import Any
 
 import luagame
-from wowsim.client import DEFAULT_ADDON_ROOT, REPO_ROOT, load_addon_files, spawn_base_vm
+from wowsim.client import DEFAULT_ADDON_ROOT, REPO_ROOT, STYLE_FILES, load_addon_files, spawn_base_vm
 
 ROOT = str(REPO_ROOT)
 CORE = str(DEFAULT_ADDON_ROOT / "WowCompanion")
 MARKET = DEFAULT_ADDON_ROOT / "WowCompanion_Market"
 
 CORE_TOOL_FILES = (
-    "WowCompanion/ItemNames.lua", "WowCompanion/Background.lua", "WowCompanion/Style.lua",
+    "WowCompanion/ItemNames.lua", "WowCompanion/Background.lua", *STYLE_FILES,
     "WowCompanion/Motion.lua", "WowCompanion/ScrollBar.lua", "WowCompanion/Chart.lua",
     "WowCompanion/Lines.lua", "WowCompanion/MapView.lua", "WowCompanion/Nav.lua",
-    "WowCompanion/Row.lua", "WowCompanion/PageChrome.lua", "WowCompanion/ToolPage.lua",
-    "WowCompanion/ToolMouse.lua", "WowCompanion/Typing.lua",
+    "WowCompanion/Row.lua", "WowCompanion/PageChrome.lua",
+    "WowCompanion_ToolPage/ToolPage.lua", "WowCompanion_ToolPage/ToolMouse.lua",
+    "WowCompanion_ToolPage/Typing.lua",
     "WowCompanion_Counter/AuctionBuy.lua", "WowCompanion_Counter/AuctionBuying.lua",
 )
 

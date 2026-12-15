@@ -18,7 +18,7 @@ class StandaloneWindowTests(unittest.TestCase):
 
     def test_compendium_without_agent_or_link(self) -> None:
         sim = WoWSim(
-            addons=["WowCompanion", "WowCompanion_Window", "Harvest", "Harvest_Checklist"],
+            addons=["WowCompanion", "WowCompanion_Settings", "WowCompanion_Window", "Harvest", "Harvest_Checklist"],
             enable_ui=True,
         )
         sim.boot()
@@ -127,6 +127,8 @@ class StandaloneWindowTests(unittest.TestCase):
         sim = WoWSim(
             addons=[
                 "WowCompanion",
+                "WowCompanion_Settings",
+                "WowCompanion_ToolPage",
                 "WowCompanion_Window",
                 "WowCompanion_Market",
                 "WowCompanion_Bags",
@@ -174,6 +176,8 @@ class StandaloneWindowTests(unittest.TestCase):
         sim = WoWSim(
             addons=[
                 "WowCompanion",
+                "WowCompanion_Settings",
+                "WowCompanion_ToolPage",
                 "WowCompanion_Window",
                 "WowCompanion_Market",
                 "WowCompanion_Counter",
@@ -300,6 +304,7 @@ class StandaloneWindowTests(unittest.TestCase):
         sim = WoWSim(
             addons=[
                 "WowCompanion",
+                "WowCompanion_Settings",
                 "WowCompanion_Window",
                 "WowCompanion_Link",
                 "WowCompanion_Panels",

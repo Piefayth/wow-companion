@@ -1,0 +1,10 @@
+## Interface: 16001
+## Title: WoW Companion: Tool Page
+## Notes: Shared list/input/money tool-page toolkit for Counter and Errands.
+## Dependencies: WowCompanion
+## OptionalDeps: SimpleController_Keyboard
+## Group: WowCompanion
+
+ToolMouse.lua
+Typing.lua
+ToolPage.lua

@@ -1,0 +1,8 @@
+## Interface: 16001
+## Title: WoW Companion: Settings
+## Notes: Settings page and row key-binding host for WoW Companion.
+## Dependencies: WowCompanion
+## Group: WowCompanion
+
+Rows.lua
+SettingsPage.lua

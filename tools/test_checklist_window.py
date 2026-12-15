@@ -3563,7 +3563,7 @@ def secret_first():
     metamethod of a comparison with nil), so the readers' source is held instead: each reader's first
     statement is the secret test, and the item block's read compares nothing with nil before it."""
     problems = []
-    core = os.path.join(ROOT, "addon", "WowCompanion", "Style.lua")
+    core = os.path.join(ROOT, "addon", "WowCompanion", "StyleTip.lua")
     readers = [(core, r"local function shown\(v\)\n(.*?)\nend"),
                (os.path.join(ADDON, "Game.lua"), r"local function known\(v\)\n(.*?)\nend"),
                (os.path.join(ADDON, "Game.lua"), r"local function bool\(v\)\n(.*?)\nend"),

@@ -26,6 +26,10 @@ from wowsim.storyboard import (  # noqa: E402
 # Files that legitimately define visual primitives (exempt from page-level raw-texture lint)
 STYLE_PRIMITIVE_FILES = frozenset({
     "Style.lua",
+    "StyleControls.lua",
+    "StyleTip.lua",
+    "StyleSummary.lua",
+    "StyleList.lua",
     "Window.lua",
     "Drawer.lua",
     "ChatTab.lua",

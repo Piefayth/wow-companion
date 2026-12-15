@@ -2,6 +2,7 @@
 ## Title: WoW Companion: Fonts
 ## Notes: Interface fonts and text size, switched live.
 ## Dependencies: WowCompanion
+## OptionalDeps: WowCompanion_Settings
 ## SavedVariables: WowCompanionFontsDB
 
 Fonts.lua

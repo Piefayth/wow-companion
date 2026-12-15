@@ -6,11 +6,13 @@ from pathlib import Path
 from typing import Any, Iterable
 
 import luagame
-from wowsim.client import DEFAULT_ADDON_ROOT, REPO_ROOT, load_addon_files, spawn_base_vm
+from wowsim.client import DEFAULT_ADDON_ROOT, REPO_ROOT, STYLE_FILES, load_addon_files, spawn_base_vm
 from wowsim.market import COUNTER_GAME as COUNTER
 
 ROOT = str(REPO_ROOT)
 CORE = str(DEFAULT_ADDON_ROOT / "WowCompanion")
+SETTINGS_ADDON = str(DEFAULT_ADDON_ROOT / "WowCompanion_Settings")
+TOOLPAGE_ADDON = str(DEFAULT_ADDON_ROOT / "WowCompanion_ToolPage")
 WINDOW_ADDON = str(DEFAULT_ADDON_ROOT / "WowCompanion_Window")
 PANELS = str(DEFAULT_ADDON_ROOT / "WowCompanion_Panels")
 AGENT = str(DEFAULT_ADDON_ROOT / "WowCompanion_Agent")
@@ -129,7 +131,7 @@ def window(extra: Iterable[str] = ()) -> Any:
     luagame.gate(lua)
     luagame.engine(lua, "ChildFrame")
     load_addon_files(lua, (
-        "WowCompanion/ItemNames.lua", "WowCompanion/Background.lua", "WowCompanion/Style.lua",
+        "WowCompanion/ItemNames.lua", "WowCompanion/Background.lua", *STYLE_FILES,
         "WowCompanion/ScrollBar.lua", "WowCompanion/Row.lua", "WowCompanion/Motion.lua",
         "WowCompanion_Window/WindowStore.lua",
         "WowCompanion_Agent/AgentStore.lua", "WowCompanion_Agent/Transcript.lua",
@@ -556,15 +558,15 @@ def panel_runtime() -> Any:
     lua.execute(SETUP)
     luagame.gate(lua)
     load_addon_files(lua, (
-        "WowCompanion/Providers/Pins.lua", "WowCompanion/Aim.lua", "WowCompanion/Background.lua", "WowCompanion/Style.lua",
+        "WowCompanion/Providers/Pins.lua", "WowCompanion/Aim.lua", "WowCompanion/Background.lua", *STYLE_FILES,
     ))
     luagame.rows(lua)
     lua.execute(EVERY_LIST)
     load_addon_files(lua, (
         "WowCompanion_Nav/Arrow.lua", "WowCompanion/ScrollBar.lua", "WowCompanion/Chart.lua",
         "WowCompanion/Lines.lua", "WowCompanion/MapView.lua", "WowCompanion/ItemNames.lua",
-        "WowCompanion/LiveValue.lua", "WowCompanion/Nav.lua", "WowCompanion/ToolPage.lua",
-        "WowCompanion/ToolMouse.lua", "WowCompanion/Pages.lua", "WowCompanion_Errands/ErrandsRoute.lua",
+        "WowCompanion/LiveValue.lua", "WowCompanion/Nav.lua", "WowCompanion_ToolPage/ToolPage.lua",
+        "WowCompanion_ToolPage/ToolMouse.lua", "WowCompanion/Pages.lua", "WowCompanion_Errands/ErrandsRoute.lua",
         "WowCompanion_Errands/ErrandsPages.lua", "WowCompanion_Counter/AuctionBuy.lua",
         "WowCompanion_Counter/AuctionCounter.lua", "WowCompanion_Counter/MailPlaces.lua",
         "WowCompanion_Counter/CounterPages.lua", "WowCompanion/Motion.lua",
@@ -1083,13 +1085,15 @@ return "ok"
 """
 
 CORE_AND_AGENT_FILES = (
-    os.path.join(CORE, "Aim.lua"), os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"),
+    os.path.join(CORE, "Aim.lua"), os.path.join(CORE, "Background.lua"),
+    *(str(DEFAULT_ADDON_ROOT / rel) for rel in STYLE_FILES),
     os.path.join(CORE, "ScrollBar.lua"), os.path.join(CORE, "Chart.lua"), os.path.join(CORE, "Lines.lua"),
     os.path.join(CORE, "MapView.lua"), os.path.join(CORE, "ItemNames.lua"), os.path.join(CORE, "LiveValue.lua"),
-    os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "Pages.lua"), os.path.join(CORE, "Rows.lua"),
-    os.path.join(CORE, "SettingsPage.lua"), os.path.join(LINK, "Conversations.lua"),
-    os.path.join(LINK, "CompanionSettings.lua"), os.path.join(CORE, "ToolMouse.lua"),
-    os.path.join(CORE, "Row.lua"), os.path.join(CORE, "PageChrome.lua"), os.path.join(CORE, "ToolPage.lua"),
+    os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "Pages.lua"),
+    os.path.join(SETTINGS_ADDON, "Rows.lua"), os.path.join(SETTINGS_ADDON, "SettingsPage.lua"),
+    os.path.join(LINK, "Conversations.lua"), os.path.join(LINK, "CompanionSettings.lua"),
+    os.path.join(CORE, "Row.lua"), os.path.join(CORE, "PageChrome.lua"),
+    os.path.join(TOOLPAGE_ADDON, "ToolMouse.lua"), os.path.join(TOOLPAGE_ADDON, "ToolPage.lua"),
     os.path.join(CORE, "Motion.lua"),
     os.path.join(WINDOW_ADDON, "WindowStore.lua"), os.path.join(WINDOW_ADDON, "FocusArt.lua"),
     os.path.join(WINDOW_ADDON, "Drawer.lua"), os.path.join(WINDOW_ADDON, "WindowKeys.lua"),

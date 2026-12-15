@@ -7,9 +7,11 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
+from wowsim.client import STYLE_FILES  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 CORE = os.path.join(ROOT, "addon", "WowCompanion")
+TOOLPAGE = os.path.join(ROOT, "addon", "WowCompanion_ToolPage")
 WINDOW_ADDON = os.path.join(ROOT, "addon", "WowCompanion_Window")
 AGENT = os.path.join(ROOT, "addon", "WowCompanion_Agent")
 COUNTER = os.path.join(ROOT, "addon", "WowCompanion_Counter")
@@ -200,7 +202,8 @@ def test_style_typing_convmenu_and_bags_mode():
     luagame.gate(lua)
     luagame.engine(lua, "ChildFrame")
     lua.execute(open(os.path.join(CORE, "Background.lua"), encoding="utf-8").read())
-    lua.execute(open(os.path.join(CORE, "Style.lua"), encoding="utf-8").read())
+    for rel in STYLE_FILES:
+        lua.execute(open(os.path.join(ROOT, "addon", rel), encoding="utf-8").read())
     lua.execute("WC.Perf = { Wrap = function(_, fn) return fn end }")
     lua.execute(open(os.path.join(CORE, "Motion.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(WINDOW_ADDON, "WindowStore.lua"), encoding="utf-8").read())
@@ -279,7 +282,7 @@ def test_moneyrow_done_and_errands_header():
         }
     """)
     lua.execute(open(os.path.join(CORE, "Row.lua"), encoding="utf-8").read())
-    src = open(os.path.join(CORE, "ToolPage.lua"), encoding="utf-8").read()
+    src = open(os.path.join(TOOLPAGE, "ToolPage.lua"), encoding="utf-8").read()
     m = re.search(r"(?ms)^local WORTH =.*?^end$", src)
     assert m, "MoneyRow not found"
     lua.execute("local S = WC.Style\n" + m.group(0))
@@ -312,21 +315,21 @@ def test_static_invariants():
     win = open(os.path.join(WINDOW_ADDON, "Window.lua"), encoding="utf-8").read()
     assert 'if not WC.InCombat() and not InCombatLockdown() and not least then' in win
     # Action 8: Typing checks cell visibility, ToolPage calls LetGo on INPUT_MODE
-    typing = open(os.path.join(CORE, "Typing.lua"), encoding="utf-8").read()
+    typing = open(os.path.join(TOOLPAGE, "Typing.lua"), encoding="utf-8").read()
     assert 'not t.cell or t.cell:IsVisible()' in typing
-    tp = open(os.path.join(CORE, "ToolPage.lua"), encoding="utf-8").read()
+    tp = open(os.path.join(TOOLPAGE, "ToolPage.lua"), encoding="utf-8").read()
     lines_src = open(os.path.join(CORE, "Lines.lua"), encoding="utf-8").read()
     assert 'WC.ChildFrame("Frame", parent, true)' in lines_src
     assert 'tool:LetGo(nil)' in tp
     # Action 10: ToolMouse's coin cells use WC.ChildFrame on UIParent (no raw CreateFrame("EditBox", nil, c))
-    cm = open(os.path.join(CORE, "ToolMouse.lua"), encoding="utf-8").read()
+    cm = open(os.path.join(TOOLPAGE, "ToolMouse.lua"), encoding="utf-8").read()
     assert 'CreateFrame("EditBox"' not in cm
     assert 'WC.Style.FieldBox("WowCompanionToolBox")' in typing
-    assert 'CreateFrame("EditBox", name, UIParent)' in open(os.path.join(CORE, "Style.lua"), encoding="utf-8").read()
+    style_controls = open(os.path.join(CORE, "StyleControls.lua"), encoding="utf-8").read()
+    assert 'CreateFrame("EditBox", name, UIParent)' in style_controls
     chrome = open(os.path.join(CORE, "PageChrome.lua"), encoding="utf-8").read()
     assert 'type(a.disabled) == "string"' in chrome
-    style = open(os.path.join(CORE, "Style.lua"), encoding="utf-8").read()
-    assert 'pcall(WC.ChildFrame, "Frame", foot, true, nil, "InputIconTextureFrameTemplate")' in style
+    assert 'pcall(WC.ChildFrame, "Frame", foot, true, nil, "InputIconTextureFrameTemplate")' in style_controls
 
 
 def main():

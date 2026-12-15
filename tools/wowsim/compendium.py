@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import luagame
-from wowsim.client import DEFAULT_ADDON_ROOT, REPO_ROOT, load_addon_files, spawn_base_vm
+from wowsim.client import DEFAULT_ADDON_ROOT, REPO_ROOT, STYLE_FILES, load_addon_files, spawn_base_vm
 
 HERE = str(Path(__file__).resolve().parents[1])
 ROOT = str(REPO_ROOT)
@@ -871,7 +871,7 @@ def setup(
     luagame.engine(lua, "ChildFrame", "ObjectiveName")
     load_addon_files(lua, ("WowCompanion/Background.lua",))
     lua.execute("WC.Problem = WC.Problem or function(text) error(text, 0) end")
-    load_addon_files(lua, ("WowCompanion/ItemNames.lua", "WowCompanion/Style.lua", "WowCompanion/Motion.lua", "WowCompanion/LiveValue.lua"))
+    load_addon_files(lua, ("WowCompanion/ItemNames.lua", *STYLE_FILES, "WowCompanion/Motion.lua", "WowCompanion/LiveValue.lua"))
     luagame.rows(lua)
     lua.execute('STYLE_MONEY = WC.Style.Money WC.Style.Money = function(c) return math.floor(c + 0.5) .. "c" end')
     load_addon_files(lua, ("WowCompanion/Nav.lua", "WowCompanion/Chart.lua", "WowCompanion/Aim.lua", "WowCompanion/Pages.lua"))

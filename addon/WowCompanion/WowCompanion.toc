@@ -16,6 +16,10 @@ ItemNames.lua
 Background.lua
 Motion.lua
 Style.lua
+StyleControls.lua
+StyleTip.lua
+StyleSummary.lua
+StyleList.lua
 Nav.lua
 Pages.lua
 Chart.lua
@@ -25,11 +29,6 @@ MapView.lua
 ScrollBar.lua
 Row.lua
 PageChrome.lua
-ToolMouse.lua
-Typing.lua
-ToolPage.lua
-Rows.lua
-SettingsPage.lua
 Tap.lua
 Popups.lua
 Providers\Price.lua

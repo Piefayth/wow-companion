@@ -149,7 +149,9 @@ The PC side:
 
 The companion's addons (the WowCompanion group, installed and released):
 
-- `addon/WowCompanion/`: Core, the shared engine: modules, bus, save guard, focus helpers, capabilities, every page's item names and icons (`ItemNames.lua`), the look, tool pages, settings, the board (`Engine.lua`)
+- `addon/WowCompanion/`: Core, the shared engine: modules, bus, save guard, focus helpers, capabilities, every page's item names and icons (`ItemNames.lua`), the look (`Style.lua`, `StyleControls.lua`, `StyleTip.lua`, `StyleSummary.lua`, `StyleList.lua`), the board (`Engine.lua`)
+- `addon/WowCompanion_Settings/`: settings page and standalone row key-binding host (`SettingsPage.lua`)
+- `addon/WowCompanion_ToolPage/`: shared list/input/money tool-page toolkit for Counter and Errands (`ToolPage.lua`)
 - `addon/WowCompanion_Link/`: the PC bridge: the inbox's slots and bells, the talk button, dictation into chat, the data strip, the minimap status (`Link.lua`)
 - `addon/WowCompanion_Link/Stream.lua` polls on `STREAM_DEMAND` and publishes or clears previews on `STREAM_VIEW`. `addon/WowCompanion_Link/StreamDecode.lua` and `addon/WowCompanion_Link/Inflate.lua` validate snapshots.
 - `addon/WowCompanion_Mailbox/`: holds the inbox, `Mail.lua`, which the PC writes (`src/inbox.rs`) and the game reads at every load

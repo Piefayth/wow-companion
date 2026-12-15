@@ -46,6 +46,13 @@ from wowsim.security import SecurityEnforcer, TaintReport  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_ADDON_ROOT = REPO_ROOT / "addon"
+STYLE_FILES: Tuple[str, ...] = (
+    "WowCompanion/Style.lua",
+    "WowCompanion/StyleControls.lua",
+    "WowCompanion/StyleTip.lua",
+    "WowCompanion/StyleSummary.lua",
+    "WowCompanion/StyleList.lua",
+)
 _LUA_BYTECODE_CACHE: Dict[Path, Tuple[int, int, Any]] = {}
 
 
