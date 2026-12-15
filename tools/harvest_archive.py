@@ -1,10 +1,12 @@
 """Offline Harvest journal archive compiler & safe Harvest.lua pruner.
 
-Compiles archived Harvest journal chunks (`%LOCALAPPDATA%\\wow-companion\\harvest\\<install>\\*.txt`)
-offline using the REAL Harvest_Checklist Lua folding code (`Checkpoint.lua` FORMAT 18) into a
-local LoadOnDemand addon (`Harvest_Archive`), then optionally prunes verified chunks `1..K` from
-`Harvest.lua` (ONLY when WoW is closed, after backing up `Harvest.lua` and verifying every chunk
-exists byte-for-byte in the local archive).
+Folds the whole verified journal (tools/harvest.py's Journal: the save's chunks and the companion's
+copies in `%LOCALAPPDATA%\\wow-companion\\harvest\\<install>\\*.txt`, src/harvest.rs, their one
+writer) offline with the REAL Harvest_Checklist Lua folding code (`Checkpoint.lua` FORMAT 18) into
+a local LoadOnDemand addon (`Harvest_Archive`), then optionally prunes chunks `1..K` from
+`Harvest.lua` (ONLY when WoW is closed, after backing it up): the pruned save is written only once
+tools/harvest.py reads it, with the archive's copies, as the same journal. The save's manifest is
+the game's and stays as it was.
 
 Usage:
     # Build Harvest_Archive into WoW's AddOns folder (safe even while WoW is running):
@@ -18,6 +20,7 @@ Usage:
 """
 import argparse
 import datetime
+import hashlib
 import os
 import re
 import shutil
@@ -30,9 +33,10 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 import game  # noqa: E402
+import harvest  # noqa: E402
+import saves  # noqa: E402
 from wowsim import compendium as hc  # noqa: E402
 import luagame  # noqa: E402
-import triage  # noqa: E402
 
 PER_FILE_ENTRIES = 3500
 PER_FILE_BYTES = 1_500_000
@@ -147,56 +151,21 @@ def read_harvest_sv(sv_path: Path) -> dict:
     return _plain(lua.globals().HarvestDB)
 
 
-def sync_chunks_to_archive(harvest_db: dict, archive_root: Path) -> tuple[str, int, dict[int, str]]:
-    """Ensure every closed chunk in harvest_db is verified on disk under archive_root/<install>/,
-    then return (install, max_seq, {n: text}) for all contiguous archived chunks 1..max_seq."""
-    install = str(harvest_db.get("install") or "")
-    if not install or not re.fullmatch(r"[A-Za-z0-9]+", install):
-        raise ValueError(f"invalid HarvestDB.install: {install!r}")
-    inst_dir = archive_root / install
-    inst_dir.mkdir(parents=True, exist_ok=True)
-    sv_chunks = harvest_db.get("chunks") or {}
-    for k, text in sv_chunks.items():
-        if not isinstance(k, int) or not isinstance(text, str):
-            continue
-        dst = inst_dir / f"{k}.txt"
-        if dst.is_file():
-            disk = dst.read_text(encoding="utf-8", errors="surrogateescape")
-            if disk != text:
-                raise RuntimeError(f"chunk {k} on disk differs from Harvest.lua ({dst})")
-        else:
-            part = dst.with_suffix(".part")
-            part.write_text(text, encoding="utf-8", errors="surrogateescape")
-            if part.read_text(encoding="utf-8", errors="surrogateescape") != text:
-                raise RuntimeError(f"read-back verification failed for {part}")
-            part.replace(dst)
-
-    chunks = {}
-    for p in inst_dir.glob("*.txt"):
-        if p.stem.isdigit():
-            n = int(p.stem)
-            chunks[n] = p.read_text(encoding="utf-8", errors="surrogateescape")
-    seq = int(harvest_db.get("seq") or 0)
-    max_seq = max(seq, max(chunks) if chunks else 0)
-    return install, max_seq, chunks
-
-
 def fold_archive(
     chunks: dict[int, str],
     install: str,
     build_str: str,
-    manifest: dict | None,
+    manifest: dict,
     cut: int,
-) -> tuple[dict, dict]:
-    """Fold chunks 1..cut with the real Harvest_Checklist Lua code; return (checkpoint, manifest)."""
+) -> dict:
+    """Fold chunks 1..cut, verified by the save's manifest, with the real Harvest_Checklist Lua code."""
     lua = _load_checklist_runtime(build_str)
     g = lua.globals()
     hdb = g.HarvestDB
     hdb.install = install
     hdb.seq = cut
-    hdb.chunks = lua.table_from({n: chunks[n] for n in range(1, cut + 1) if n in chunks})
-    if manifest:
-        hdb.manifest = lua.table_from(manifest, recursive=True)
+    hdb.chunks = lua.table_from({n: chunks[n] for n in range(1, cut + 1)})
+    hdb.manifest = lua.table_from(manifest, recursive=True)
     lua.execute(
         """
         local C = HarvestChecklist
@@ -210,9 +179,7 @@ def fold_archive(
         assert(not C.LoadLog.read.kept.error, "archive checkpoint write error: " .. tostring(C.LoadLog.read.kept.error))
         """
     )
-    checkpoint = _plain(g.HarvestChecklistDB.checkpoint)
-    out_manifest = _plain(g.HarvestChecklist.journal.source)
-    return checkpoint, out_manifest
+    return _plain(g.HarvestChecklistDB.checkpoint)
 
 
 def write_archive_addon(checkpoint: dict, addons_dir: Path) -> Path:
@@ -362,71 +329,61 @@ def verify_archive_loads(
 
 
 def prune_harvest_sv(
-    sv_path: Path,
-    archive_root: Path,
+    journal: "harvest.Journal",
     addon_path: Path,
     backup_dir: Path,
     cut: int,
-    manifest: dict,
     *,
     allow_running: bool = False,
 ) -> dict:
-    """Safely prune archived chunks 1..cut from Harvest.lua after full verification & backup."""
+    """Prune chunks 1..cut from Harvest.lua (the save `journal` read), only once tools/harvest.py reads
+    the pruned save, with the companion's copies, as the same journal; backed up first."""
     if not allow_running and wow_is_running():
         raise RuntimeError("WoW is currently running; close WoW before pruning Harvest.lua")
 
+    sv_path = Path(journal.path)
+    orig_bytes = sv_path.read_bytes()
+    if hashlib.sha256(orig_bytes).digest() != journal.save:
+        raise RuntimeError("refusing to prune: Harvest.lua changed since the journal was read")
     harvest_db = read_harvest_sv(sv_path)
-    install = str(harvest_db.get("install") or "")
-    inst_dir = archive_root / install
-    sv_chunks = harvest_db.get("chunks") or {}
 
-    # 1. Verify every chunk <= cut exists byte-for-byte in archive_root/<install>/
-    pruned = 0
-    kept_chunks = {}
-    for k, text in sv_chunks.items():
-        if isinstance(k, int) and k <= cut:
-            disk_path = inst_dir / f"{k}.txt"
-            if not disk_path.is_file():
-                raise RuntimeError(f"refusing to prune chunk {k}: missing from archive {disk_path}")
-            if disk_path.read_text(encoding="utf-8", errors="surrogateescape") != text:
-                raise RuntimeError(f"refusing to prune chunk {k}: archive mismatch at {disk_path}")
-            pruned += 1
-        else:
-            kept_chunks[k] = text
-
-    # 2. Verify Harvest_Archive matches manifest.roots[cut]
+    # 1. Harvest_Archive restores exactly 1..cut of this journal
     verify_lua = luagame.runtime()
     verify_lua.execute((addon_path / "Init.lua").read_text(encoding="utf-8"))
     arch = verify_lua.globals().HarvestArchiveDB
-    if arch.install != install or arch.cut != cut or arch.root != manifest["roots"][cut]:
+    roots = harvest.numbered(journal.db["manifest"]["roots"])
+    if arch.install != journal.db["install"] or arch.cut != cut or arch.root != roots.get(cut):
         raise RuntimeError("refusing to prune: Harvest_Archive does not match manifest root/cut/install")
+
+    # 2. The pruned save, read back as the journal before anything is written
+    chunks = harvest_db.get("chunks") or {}
+    kept = {k: text for k, text in chunks.items() if not (isinstance(k, int) and k <= cut)}
+    harvest_db["chunks"] = kept
+    data = ("HarvestDB = " + lua_serialize(harvest_db) + "\n").encode("utf-8", "surrogateescape")
+    try:
+        pruned_db = saves.variables(data.decode("utf-8-sig")).get("HarvestDB")
+        same = harvest.journal_chunks(pruned_db, harvest.archive(pruned_db)) == (journal.prefix, journal.chunks)
+    except ValueError as e:
+        raise RuntimeError(f"refusing to prune: {e}") from e
+    if not same:
+        raise RuntimeError("refusing to prune: the pruned save does not read back as the same journal")
 
     # 3. Backup original Harvest.lua verbatim and read back to verify
     backup_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     backup_path = backup_dir / f"Harvest-before-prune-{cut}-{stamp}.lua"
-    orig_bytes = sv_path.read_bytes()
     backup_path.write_bytes(orig_bytes)
     if backup_path.read_bytes() != orig_bytes:
         raise RuntimeError(f"backup verification failed for {backup_path}")
 
-    # 4. Write pruned Harvest.lua atomically and parse-verify before replace
-    new_manifest = dict(manifest)
-    new_manifest["archivedCut"] = cut
-    harvest_db["chunks"] = kept_chunks
-    harvest_db["manifest"] = new_manifest
-    serialized = "HarvestDB = " + lua_serialize(harvest_db) + "\n"
-
+    # 4. Write the pruned save beside, then rename it over
     part = sv_path.with_suffix(".lua.part")
-    part.write_text(serialized, encoding="utf-8", errors="surrogateescape", newline="\n")
-    check_lua = luagame.runtime()
-    check_lua.execute(part.read_text(encoding="utf-8", errors="surrogateescape"))
-    assert check_lua.globals().HarvestDB.manifest.archivedCut == cut
+    part.write_bytes(data)
     part.replace(sv_path)
 
     return {
-        "pruned_chunks": pruned,
-        "kept_chunks": len(kept_chunks),
+        "pruned_chunks": len(chunks) - len(kept),
+        "kept_chunks": len(kept),
         "before_mib": round(len(orig_bytes) / 1048576, 2),
         "after_mib": round(sv_path.stat().st_size / 1048576, 2),
         "backup": str(backup_path),
@@ -443,40 +400,35 @@ def detect_build(chunks: dict[int, str], fallback: str = "1.60.1.71346") -> str:
 
 def main():
     ap = argparse.ArgumentParser(description="Compile offline Harvest_Archive and optionally prune Harvest.lua.")
-    ap.add_argument("--sv-dir", help="Override SavedVariables directory")
-    ap.add_argument("--addons-dir", help="Override WoW AddOns directory")
-    ap.add_argument("--archive-dir", help="Override harvest chunk archive directory")
     ap.add_argument("--prune", action="store_true", help="Prune verified archived chunks 1..K from Harvest.lua (WoW must be closed)")
     ap.add_argument("--dry-run", action="store_true", help="Inspect only; write nothing")
     args = ap.parse_args()
 
-    sv_dir = triage.find_sv_dir(args.sv_dir)
-    if not sv_dir:
-        sys.exit("SavedVariables directory not found (pass --sv-dir)")
-    sv_path = sv_dir / "Harvest.lua"
-    if not sv_path.is_file():
-        sys.exit(f"Harvest.lua not found at {sv_path}")
-
-    addons_dir = Path(args.addons_dir) if args.addons_dir else Path(game.addons() or r"S:\World of Warcraft\_forever_\Interface\AddOns")
-    archive_root = Path(args.archive_dir) if args.archive_dir else (triage.companion_dir() / "harvest")
-    backup_dir = triage.companion_dir() / "backups" / "harvest-prune"
-
-    harvest_db = read_harvest_sv(sv_path)
-    install, cut, chunks = sync_chunks_to_archive(harvest_db, archive_root)
+    addons = game.addons()
+    if not addons:
+        sys.exit("the game's AddOns folder is not known (settings.toml's addons)")
+    journal = harvest.Journal()
+    journal.refresh()
+    if not journal.db:
+        sys.exit("no Harvest save")
+    install, cut = journal.prefix["install"], journal.prefix["seq"]
+    chunks = {n: text for n, text in journal.chunks.items() if n}
     build_str = detect_build(chunks)
-    sv_count = len(harvest_db.get("chunks") or {})
-    print(f"Harvest install={install[:8]} build={build_str} archived_chunks={len(chunks)} sv_chunks={sv_count} cut={cut}")
+    print(f"Harvest install={install[:8]} build={build_str} journal_chunks={cut} "
+          f"sv_chunks={len(journal.db.get('chunks') or {})}")
     if args.dry_run:
         return
 
-    checkpoint, manifest = fold_archive(chunks, install, build_str, harvest_db.get("manifest"), cut)
-    addon_path = write_archive_addon(checkpoint, addons_dir)
+    manifest = journal.db["manifest"]
+    checkpoint = fold_archive(chunks, install, build_str, manifest, cut)
+    addon_path = write_archive_addon(checkpoint, Path(addons))
     read_log = verify_archive_loads(addon_path, install, build_str, manifest, cut)
     data_count = len(list(addon_path.glob("Data_*.lua")))
     print(f"Built & verified {addon_path} ({data_count} data files, cut={cut}, restoredFrom={read_log.get('restoredFrom')})")
 
     if args.prune:
-        res = prune_harvest_sv(sv_path, archive_root, addon_path, backup_dir, cut, manifest)
+        backups = Path(game.HOME) / "backups" / "harvest-prune"
+        res = prune_harvest_sv(journal, addon_path, backups, cut)
         print(
             f"Pruned {res['pruned_chunks']} chunks from Harvest.lua "
             f"({res['before_mib']} MiB -> {res['after_mib']} MiB, {res['kept_chunks']} kept; backup={res['backup']})"
