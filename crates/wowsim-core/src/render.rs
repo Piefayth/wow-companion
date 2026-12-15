@@ -1,9 +1,8 @@
 //! A frame is repainted in full. Only sampled texture pixels and glyph masks persist.
 use crate::{
     assets::Assets,
-    layout::{Anchor, Rect},
     text::{Glyph, Ink},
-    tree::{Color, Kind, NodeId, Paint, Pair, Tree, Widget},
+    tree::{Anchor, Color, Kind, NodeId, Paint, Pair, Rect, Tree, Widget},
 };
 use std::{
     collections::{BTreeSet, HashMap},
@@ -205,7 +204,7 @@ impl<'a> Renderer<'a> {
     pub fn new(assets: &'a Assets, width: u32, height: u32) -> Self {
         Self {
             assets,
-            canvas: Pixmap::new(width, height).unwrap(),
+            canvas: Pixmap::new(width.max(1), height.max(1)).expect("valid canvas dimensions"),
             cache: HashMap::new(),
             missing: BTreeSet::new(),
         }
@@ -469,6 +468,9 @@ impl<'a> Renderer<'a> {
         let [x, y] = at(a);
         let [u, v] = at(b);
         let width = w.paint.thickness * w.solved.scale;
+        if !(width > 0. && [x, y, u, v, width].into_iter().all(f32::is_finite)) {
+            return;
+        }
         let bounds = clip.intersect(BoxPx {
             x: (x.min(u) - width).floor() as i32,
             y: (y.min(v) - width).floor() as i32,
@@ -478,16 +480,21 @@ impl<'a> Renderer<'a> {
         if !bounds.valid() {
             return;
         }
-        let mut tile = Pixmap::new(bounds.width() as u32, bounds.height() as u32).unwrap();
         let mut path = PathBuilder::new();
         path.move_to(x, y);
         path.line_to(u, v);
+        let Some(path) = path.finish() else {
+            return;
+        };
+        let Some(mut tile) = Pixmap::new(bounds.width() as u32, bounds.height() as u32) else {
+            return;
+        };
         let mut paint = tiny_skia::Paint::default();
         let [r, g, b, a] = multiply(w.paint.tint, w.paint.solid.unwrap_or([1.; 4]));
         let [r, g, b, a] = bytes([r, g, b, a * w.solved.alpha]);
         paint.set_color_rgba8(r, g, b, a);
         tile.stroke_path(
-            &path.finish().unwrap(),
+            &path,
             &paint,
             &Stroke {
                 width,

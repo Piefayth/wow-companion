@@ -1,13 +1,13 @@
 use wowsim_core::{
     assets::Assets,
-    layout::{
-        Anchor,
-        Point::{self, *},
-        Rect,
-    },
     render::Renderer,
     text::{Fonts, Ink, Text},
-    tree::{Kind::*, Tree},
+    tree::{
+        Anchor,
+        Kind::*,
+        Point::{self, *},
+        Rect, Tree,
+    },
 };
 
 fn fonts() -> Fonts {
@@ -290,4 +290,31 @@ fn raw_and_rle_tga_and_blp_blocks() {
     a.decode("block", &data).unwrap();
     assert_eq!(a.get("block").unwrap().data(), [255, 0, 0, 255].repeat(16));
     assert!(a.decode("bad", &data[..95]).is_err());
+}
+#[test]
+fn degenerate_text_scale_canvas_and_line_coords_do_not_panic() {
+    let mut f = fonts();
+    let mut text = Text {
+        value: "Hello".into(),
+        ..Default::default()
+    };
+    for bad in [0., -1., f32::NAN, f32::INFINITY] {
+        text.scale = bad;
+        let lines = f.shape(&text, 1., 100.);
+        assert!(lines.rows.is_empty());
+        assert_eq!((lines.width, lines.height, lines.baseline), (0., 0., 0.));
+    }
+    let mut t = scene();
+    let root = t.root();
+    let line = t.create(Line, None, Some(root));
+    t.paint(line).ends = [
+        Some(Anchor::new(Center, Some(root), Center, f32::NAN, 0.)),
+        Some(Anchor::new(Center, Some(root), Center, f32::INFINITY, 0.)),
+    ];
+    t.solve();
+    let assets = Assets::default();
+    let mut tiny = Renderer::new(&assets, 0, 0);
+    assert_eq!(tiny.render(&t).len(), 4);
+    let mut normal = Renderer::new(&assets, 200, 120);
+    assert_eq!(normal.render(&t).len(), 200 * 120 * 4);
 }

@@ -1,4 +1,3 @@
-use crate::tree::{Color, Pair};
 use fontdue::{Font, Metrics};
 use std::{collections::HashMap, rc::Rc};
 
@@ -35,11 +34,11 @@ pub struct Glyph {
 }
 pub enum Ink {
     Glyph(char, Rc<Glyph>),
-    Image(String, Pair, Option<[Pair; 4]>),
+    Image(String, [f32; 2], Option<[[f32; 2]; 4]>),
 }
 pub struct Piece {
     pub ink: Ink,
-    pub color: Option<Color>,
+    pub color: Option<[f32; 4]>,
     pub width: f32,
     pub height: f32,
 }
@@ -96,7 +95,7 @@ impl Fonts {
             .insert(path.to_ascii_lowercase(), self.faces.len());
         self.faces.push(font)
     }
-    fn glyph(&mut self, id: usize, px: f32, c: char, color: Option<Color>) -> Piece {
+    fn glyph(&mut self, id: usize, px: f32, c: char, color: Option<[f32; 4]>) -> Piece {
         let g = self.glyphs.entry((id, px.to_bits(), c)).or_insert_with(|| {
             let (metrics, mask) = self.faces[id].rasterize(c, px);
             Rc::new(Glyph { metrics, mask })
@@ -111,14 +110,24 @@ impl Fonts {
     pub fn shape(&mut self, t: &Text, scale: f32, limit: f32) -> Lines {
         let id = *self.names.get(&t.face.to_ascii_lowercase()).unwrap_or(&0);
         let px = t.size * t.scale * scale;
-        let metrics = self.faces[id].horizontal_line_metrics(px).unwrap();
+        if !(px > 0. && px.is_finite()) {
+            return Lines {
+                scale,
+                limit,
+                ..Lines::default()
+            };
+        }
+        let baseline = self.faces[id]
+            .horizontal_line_metrics(px)
+            .filter(|m| m.ascent - m.descent > 0.)
+            .map_or(px, |m| px * m.ascent / (m.ascent - m.descent));
         let mut out = Lines {
-            baseline: px * metrics.ascent / (metrics.ascent - metrics.descent),
+            baseline,
             scale,
             limit,
             ..Lines::default()
         };
-        let mut colors: Vec<Color> = vec![];
+        let mut colors: Vec<[f32; 4]> = vec![];
         let mut s = t.value.as_str();
         let mut paragraphs = vec![Vec::new()];
         while !s.is_empty() {

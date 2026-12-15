@@ -1,7 +1,6 @@
 use crate::{
     assets::Assets,
-    layout::{Anchor, Point},
-    tree::{Backdrop, Kind, LAYERS, NodeId, STRATA, Tree},
+    tree::{Anchor, Backdrop, Kind, LAYERS, NodeId, Point, STRATA, Tree},
 };
 use mlua::{
     AnyUserData, Error, FromLua, IntoLua, Lua, MetaMethod, Result, Table, UserData,
@@ -373,26 +372,31 @@ pub fn install(lua: &Lua) -> Result<Table> {
                         y: f32| t.paint(i).ends
         [end as usize] =
         Some(Anchor::new(Point::Center, target, point(&p)?, x, y)));
-    method!("SetBackdrop", |t, i, v: Option<Table>| t
-        .paint(i)
-        .backdrop = if let Some(b) = v {
-        let mut insets = [0.; 4];
-        if let Some(a) = b.get::<Option<Table>>("insets")? {
-            for (slot, k) in insets.iter_mut().zip(["left", "right", "top", "bottom"]) {
-                *slot = a.get::<Option<f32>>(k)?.unwrap_or_default()
-            }
-        }
-        Some(Backdrop {
-            bg: b.get("bgFile")?,
-            edge: b.get("edgeFile")?,
-            insets,
-            thickness: b.get::<Option<f32>>("edgeSize")?.unwrap_or(0.),
-            color: [1.; 4],
-            border: [1.; 4],
-        })
-    } else {
-        None
-    });
+    m.set(
+        "SetBackdrop",
+        lua.create_function(|l, (i, v): (NodeId, Option<Table>)| {
+            let backdrop = if let Some(b) = v {
+                let mut insets = [0.; 4];
+                if let Some(a) = b.get::<Option<Table>>("insets")? {
+                    for (slot, k) in insets.iter_mut().zip(["left", "right", "top", "bottom"]) {
+                        *slot = a.get::<Option<f32>>(k)?.unwrap_or_default()
+                    }
+                }
+                Some(Backdrop {
+                    bg: b.get("bgFile")?,
+                    edge: b.get("edgeFile")?,
+                    insets,
+                    thickness: b.get::<Option<f32>>("edgeSize")?.unwrap_or(0.),
+                    color: [1.; 4],
+                    border: [1.; 4],
+                })
+            } else {
+                None
+            };
+            l.app_data_mut::<Tree>().unwrap().paint(i).backdrop = backdrop;
+            Ok(())
+        })?,
+    )?;
     for (name, border) in [
         ("SetBackdropColor", false),
         ("SetBackdropBorderColor", true),

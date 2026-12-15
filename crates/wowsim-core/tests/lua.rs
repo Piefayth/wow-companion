@@ -257,3 +257,32 @@ fn recoloring_text_repaints_without_layout() -> mlua::Result<()> {
     assert_eq!(colors, [[true, true, false], [true, false, true]]);
     Ok(())
 }
+
+#[test]
+fn backdrop_metamethod_reentry_and_zero_text_scale() -> mlua::Result<()> {
+    let sim = simulator();
+    sim.lua
+        .load(
+            r#"
+        local f = CreateFrame("Frame", nil, UIParent)
+        f:SetSize(40, 20)
+        local bg = setmetatable({}, {
+            __index = function(_, k)
+                assert(f:GetWidth() == 40)
+                if k == "edgeSize" then
+                    f:SetHeight(24)
+                    return 8
+                end
+            end,
+        })
+        f:SetBackdrop(bg)
+        assert(f:GetHeight() == 24)
+        local label = f:CreateFontString()
+        label:SetPoint("CENTER")
+        label:SetText("Hello")
+        label:SetTextScale(0)
+        assert(label:GetStringWidth() == 0 and label:GetStringHeight() == 0)
+    "#,
+        )
+        .exec()
+}

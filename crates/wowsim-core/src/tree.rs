@@ -1,4 +1,3 @@
-use crate::layout::{Anchor, Solved};
 use crate::text::{Fonts, Lines, Text};
 use slotmap::{SlotMap, new_key_type};
 use std::rc::Rc;
@@ -6,6 +5,110 @@ use std::rc::Rc;
 new_key_type! {pub struct NodeId;}
 pub type Color = [f32; 4];
 pub type Pair = [f32; 2];
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum Point {
+    BottomLeft,
+    Bottom,
+    BottomRight,
+    Left,
+    Center,
+    Right,
+    TopLeft,
+    Top,
+    TopRight,
+}
+impl Point {
+    pub const ALL: [Self; 9] = [
+        Self::BottomLeft,
+        Self::Bottom,
+        Self::BottomRight,
+        Self::Left,
+        Self::Center,
+        Self::Right,
+        Self::TopLeft,
+        Self::Top,
+        Self::TopRight,
+    ];
+    pub fn name(self) -> &'static str {
+        [
+            "BOTTOMLEFT",
+            "BOTTOM",
+            "BOTTOMRIGHT",
+            "LEFT",
+            "CENTER",
+            "RIGHT",
+            "TOPLEFT",
+            "TOP",
+            "TOPRIGHT",
+        ][self as usize]
+    }
+    pub(crate) fn axes(self) -> [usize; 2] {
+        [self as usize % 3, self as usize / 3]
+    }
+}
+#[derive(Debug, Copy, Clone, PartialEq)]
+pub struct Anchor {
+    pub point: Point,
+    pub target: Option<NodeId>,
+    pub relative: Point,
+    pub offset: Pair,
+}
+impl Anchor {
+    pub fn new(point: Point, target: Option<NodeId>, relative: Point, x: f32, y: f32) -> Self {
+        Self {
+            point,
+            target,
+            relative,
+            offset: [x, y],
+        }
+    }
+}
+#[derive(Default, Debug, Copy, Clone, PartialEq)]
+pub struct Rect {
+    pub l: f32,
+    pub b: f32,
+    pub r: f32,
+    pub t: f32,
+}
+impl Rect {
+    pub fn width(self) -> f32 {
+        self.r - self.l
+    }
+    pub fn height(self) -> f32 {
+        self.t - self.b
+    }
+    pub fn at(self, p: Point) -> Pair {
+        let [x, y] = p.axes();
+        [
+            self.l + self.width() * x as f32 * 0.5,
+            self.b + self.height() * y as f32 * 0.5,
+        ]
+    }
+    pub fn intersect(self, o: Self) -> Self {
+        let l = self.l.max(o.l);
+        let b = self.b.max(o.b);
+        Self {
+            l,
+            b,
+            r: self.r.min(o.r).max(l),
+            t: self.t.min(o.t).max(b),
+        }
+    }
+    pub fn contains(self, x: f32, y: f32) -> bool {
+        x >= self.l && x < self.r && y >= self.b && y < self.t
+    }
+}
+#[derive(Default, Debug, Copy, Clone, PartialEq)]
+pub struct Solved {
+    pub rect: Rect,
+    pub clip: Rect,
+    pub scale: f32,
+    pub alpha: f32,
+    pub visible: bool,
+    pub level: i32,
+    pub strata: usize,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -77,8 +180,7 @@ impl Spec {
         self.anchors.push(a);
     }
     pub fn all(&mut self, target: Option<NodeId>) {
-        use crate::layout::Point::*;
-        self.anchors = [TopLeft, BottomRight]
+        self.anchors = [Point::TopLeft, Point::BottomRight]
             .map(|p| Anchor::new(p, target, p, 0., 0.))
             .into();
     }
@@ -329,22 +431,5 @@ impl Tree {
             cur = self[i].parent
         }
         true
-    }
-    pub fn hit(&mut self, x: f32, y: f32) -> Option<NodeId> {
-        self.solve();
-        self.widgets()
-            .filter(|(_, w)| {
-                let s = w.solved;
-                let [l, r, t, b] = w.hit_insets.map(|a| a * s.scale);
-                w.mouse
-                    && s.visible
-                    && s.clip.contains(x, y)
-                    && x >= s.rect.l + l
-                    && x < s.rect.r - r
-                    && y >= s.rect.b + b
-                    && y < s.rect.t - t
-            })
-            .max_by_key(|(id, w)| (w.solved.strata, w.solved.level, *id))
-            .map(|(id, _)| id)
     }
 }
