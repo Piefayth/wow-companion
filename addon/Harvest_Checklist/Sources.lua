@@ -6,7 +6,7 @@
 -- installed (an instance map they do not cover, or no WowCompanion_Travel), the ground functions answer
 -- nothing, and every cell is ground; a tile that cannot be told (a part that would not load) is ground too.
 -- tools/test_checklist.py holds every other file of the addon to naming none.
---   S.HasGround(inst)  whether walking maps of instance map inst are installed (while
+--   S.HasGround(inst)  whether instance map inst has walking maps, as Travel's T.HasWalkMaps says (while
 --                    WowCompanion_Travel is not yet loaded, whether it is)
 --   S.Ground(inst, x, y, reach, stop)  the walking maps' tile holding world point x, y (x north,
 --                    y west) of instance map inst, as Travel's T.GroundRead reads it (with reach, an S.Reach

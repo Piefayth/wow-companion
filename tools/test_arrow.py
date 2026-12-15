@@ -2176,8 +2176,10 @@ def loader():
         end
         WC.WorkStats.active=nil
         assert(refused==1 and select(2,T.Locate(11,0,0))=="no map", "a refused map asked again")
+        -- whether a map is there is the load's answer: missing and refused ones are not, a corrupt one is
+        assert(not T.HasWalkMaps(9) and not T.HasWalkMaps(11) and T.HasWalkMaps(10), "two answers to whether a map is there")
     """)
-    print("ok   One shared load a package, missing, corrupt and refused maps answered at once")
+    print("ok   One shared load a package, missing, corrupt and refused maps answered at once, and asked whether there alike")
 
 
 def tour_contacts():

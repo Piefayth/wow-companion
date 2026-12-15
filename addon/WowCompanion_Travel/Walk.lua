@@ -19,7 +19,7 @@
 --   T.Game                 the game as the reader asks it: AddOnExists(name), LoadAddOn(name), Inflate(s)
 --                          (the bytes a string of zlib in base64 holds, nil when it does not);
 --                          tools/test_walkmaps.py stands in for it
---   T.HasWalkMaps(inst)    whether the walking maps of inst are installed
+--   T.HasWalkMaps(inst)    whether inst has walking maps: installed, and not refused by the game once asked to load
 --   T.WalkMaps(inst)       the map's table, its map-wide part unpacked (fixed: a byte a component, 2 walked to
 --                          from a fixed place, 1 by a drop only, 0 not; dropBytes, dropCount; partOf: a byte an
 --                          ADT); true while it is being loaded (ask again: its load, then each piece of its three
@@ -177,8 +177,13 @@ end
 
 -- Registration is authoritative, and all readers share one synchronous attempt per Background frame. The game's
 -- answer stands for the session: "ready" (it registered), "corrupt" (loaded, registering nothing) or "none" (not
--- installed, or refused: DISABLED and the like), each but the first answered nil, would not load.
+-- installed, or refused: DISABLED and the like), each but the first answered nil, would not load. T.HasWalkMaps
+-- reads the same answer: whether the game refuses an installed addon is known only by asking it to load.
 local packages, loadedFrame = {}
+local function answer(id)
+	if packages[id] == nil and not T.Game.AddOnExists(id) then packages[id] = "none" end
+	return packages[id]
+end
 local function load(inst, part, key)
 	local id = name(inst, part)
 	local function registered()
@@ -192,11 +197,7 @@ local function load(inst, part, key)
 		if running then coroutine.yield() end
 		return true
 	end
-	if packages[id] then return nil end
-	if not T.Game.AddOnExists(id) then
-		packages[id] = "none"
-		return nil
-	end
+	if answer(id) then return nil end
 	loadedFrame, packages[id] = frame, "loading"
 	local ok = counted("load", T.Game.LoadAddOn, id)
 	packages[id] = registered() and "ready" or ok and "corrupt" or "none"
@@ -205,7 +206,7 @@ local function load(inst, part, key)
 end
 
 function T.HasWalkMaps(inst)
-	return T.Maps[inst] ~= nil or T.Game.AddOnExists(name(inst))
+	return T.Maps[inst] ~= nil or answer(name(inst)) ~= "none"
 end
 
 function T.WalkMaps(inst)
