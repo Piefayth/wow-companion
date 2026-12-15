@@ -107,7 +107,7 @@ The PC side:
 - `src/stream/` holds activity, growing chat and panel drafts for each stable conversation ID, FSB2, the static font and the process-owned NTFS bank. Only ordinary Mail advertises a cursor.
 - `src/message.rs`: every message to the game as a value, written as Lua in one place
 - `src/ledger.rs` keeps numbered lines, launch attempts and the per-leader Mail progress budget on disk. Send now advances the attempt. Recovery retains it. A committed stop or end retires the producer before terminal delivery.
-- `src/jobs.rs`: a request's words while its clips gather (the pad never takes a lock), its ID and who it is from (`Sender`); once gathered the ledger owns it
+- `src/jobs.rs`: a request's words while its clips gather (the pad's calls take no ledger or conversation lock), its ID and who it is from (`Sender`); once gathered the ledger owns it
 - `src/savedvars.rs`: the game's save files read as values
 - `src/game.rs`: whether the game runs (its process, the clients open) and when it last wrote a file
 - `src/requests.rs`: the game's commands (cancel, send now, start over, compact, ask, video, the settings page's), a look resumed after a reload, a committed reply delivered, `think`
