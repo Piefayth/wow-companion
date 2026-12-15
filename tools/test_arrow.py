@@ -63,6 +63,7 @@ them, not them to the game, which only the game can.
 The frames, textures and font strings are strict stand-ins: a method no bare widget of the game has fails.
 """
 import math
+import multiprocessing
 import os
 import random
 import re
@@ -70,6 +71,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import guard  # noqa: E402
 import luagame  # noqa: E402  (contained)
 import timing  # noqa: E402
 
@@ -1526,8 +1528,9 @@ def main():
     carried_stops(lua)
     for p in problems:
         print("FAILED:", p)
-    print("arrow: %s" % ("ok" if not problems else "%d problems" % len(problems)))
-    sys.exit(1 if problems else 0)
+    print("arrow: %s" % ("ok" if not problems else "%d problems" % len(problems)), flush=True)
+    if problems:
+        raise AssertionError("arrow: %d problems" % len(problems))
 
 
 def chart_replay():
@@ -2005,10 +2008,10 @@ def recovery_and_paint():
     """)
 
 
-def fast_and_starved():
+def fast_and_starved(trips=("coast", "barrens", "silithus")):
     """18: the needle never points back along the way, mounted, starved, in and out of fights"""
     import arrow_follow
-    for trip in ("coast", "barrens", "silithus"):
+    for trip in trips:
         rows = arrow_follow.run(trip, 14.0, 180.0, 30.0, 400.0, busy=True, fight=10.0)
         back = [r for r in rows if r["back"]]
         held = sum(1 for r in rows if r["kind"] == "held")
@@ -2033,10 +2036,10 @@ def follow_gadgetzan(trip, *args, **kwargs):
         return arrow_follow.run(trip, *args, **kwargs)
 
 
-def corners_cut():
+def corners_cut(trips=("gadgetzan", "silithus")):
     """19: a mounted player cutting the way's corners: the corridor followed with them, the needle and the line ahead"""
     import arrow_follow
-    for trip in ("gadgetzan", "silithus"):
+    for trip in trips:
         run = follow_gadgetzan if trip == "gadgetzan" else arrow_follow.run
         rows = run(trip, 14.0, 180.0, 30.0, 400.0, cut=True)
         # (within the turning circle a needle back is the corner the player is turning round, ridden past it into a wall;
@@ -2196,24 +2199,57 @@ def tour_contacts():
     """)
 
 
-if __name__ == "__main__":
+_FAST_CHART = (10, 11, 13, 17, 18, 20, 21, 22, 23, 25, 29, 30, 38, 40, 42, 44,
+               48, 53, 55, 56, 58, 61, 69, 70, 72, 75, 76, 77, 79, 80, 559, 3203, 3242)
+
+
+def _fast_suite():
     loader()
     tour_contacts()
     # Cenarion Hold to Tal with the recorded flight chart. Feed C also
     # runs every frame order and height state with no flight knowledge.
-    moving_cold_start((10, 11, 13, 17, 18, 20, 21, 22, 23, 25, 29, 30, 38, 40, 42, 44,
-                       48, 53, 55, 56, 58, 61, 69, 70, 72, 75, 76, 77, 79, 80, 559, 3203, 3242))
-    stationary()
-    contention()
+    moving_cold_start(_FAST_CHART)
     floor_dispatch()
-    floors()
-    walking_cost()
     challenge_costs()
-    live_points()
-    corners_cut()
-    fast_and_starved()
     footing_and_drawn()
     jump_first()
     recovery_and_paint()
     chart_replay()
-    main()
+
+
+# Ordered longest-first so parallel workers finish together without tail stragglers.
+_TASKS = (
+    ("fast_and_starved", ("barrens",)),
+    ("main", None),
+    ("fast_and_starved", ("coast",)),
+    ("fast_and_starved", ("silithus",)),
+    ("walking_cost", None),
+    ("contention", None),
+    ("stationary", None),
+    ("floors", None),
+    ("_fast_suite", None),
+    ("live_points", None),
+    ("corners_cut", ("gadgetzan",)),
+    ("corners_cut", ("silithus",)),
+)
+
+
+def _run_task(task):
+    name, arg = task
+    fn = globals()[name]
+    if arg is None:
+        fn()
+    else:
+        fn(arg)
+    return task
+
+
+if __name__ == "__main__":
+    workers = guard.workers(4)
+    if workers <= 1:
+        for task in _TASKS:
+            _run_task(task)
+    else:
+        with multiprocessing.Pool(min(workers, len(_TASKS))) as pool:
+            for _ in pool.imap_unordered(_run_task, _TASKS, chunksize=1):
+                pass

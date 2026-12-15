@@ -29,12 +29,14 @@ rcbake as the maps are, joined by mesh.py and packed by pack.py:
      GroundRead in slices, and the map's part (reach, drops, parts) unpacked
 """
 import math
+import multiprocessing
 import os
 import random
 import sys
 
 import numpy as np
 
+import guard
 from harness_walk import (ROOT, TILE, WATER, bake, check, ground, joined, lua_maps, luagame,
                           mesh, one, pack, problems, quad, ramp, slab, wall, wall_x)
 from geometry import MAGMA
@@ -391,10 +393,10 @@ def repack(lua, m, header):
     print(f"Walk{m}: {len(files)} parts, maximum {max(sizes)} bytes, digest {new.dataset}")
 
 
-def shipped(each=4):
+def shipped(each=4, maps=(0, 1)):
     # 10 the shipped maps
     root = os.path.join(ROOT, "addon")
-    for m in (0, 1):
+    for m in maps:
         main = os.path.join(root, "WowCompanion_Walk%d" % m)
         if not os.path.isdir(main):
             continue
@@ -434,12 +436,31 @@ T.Game.Inflate = function(s) return C_EncodingUtil.DecompressString(C_EncodingUt
             check("10 ... its ground read in %d slices" % n, len(k) == 128 * 128 and n > 4)
 
 
+def _run_task(task):
+    problems.clear()
+    if task == "synthetic":
+        shard_limits()
+        M_flat2 = scenes()
+        M_reach = reach_cases()
+        bytes_cases(M_flat2, M_reach)
+    else:
+        shipped(maps=(task,))
+    return list(problems)
+
+
 def main():
-    shard_limits()
-    M_flat2 = scenes()
-    M_reach = reach_cases()
-    bytes_cases(M_flat2, M_reach)
-    shipped()
+    workers = guard.workers(3)
+    if workers <= 1:
+        shard_limits()
+        M_flat2 = scenes()
+        M_reach = reach_cases()
+        bytes_cases(M_flat2, M_reach)
+        shipped()
+    else:
+        tasks = ["synthetic", 0, 1]
+        with multiprocessing.Pool(min(workers, len(tasks))) as pool:
+            for found in pool.imap_unordered(_run_task, tasks, chunksize=1):
+                problems.extend(found)
     print("%d problems" % len(problems))
     return 1 if problems else 0
 

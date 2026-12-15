@@ -78,7 +78,7 @@ def baked(tris, liquids=(), x0=0.0, y0=0.0):
     swim = Q[K == WATER].copy()
     swim[:, :, 2] -= bake.SWIM
     return bake.run(np.concatenate([T, swim]), np.concatenate([area, np.full(len(swim), bake.A_WATER, np.uint8)]),
-                    Q, K, np.full(len(Q), -1e9), x0, y0)
+                    Q, K, np.full(len(Q), -1e9), x0, y0, cache_dir=bake.TEST_CACHE)
 
 
 def joined(scenes, seeds=()):
