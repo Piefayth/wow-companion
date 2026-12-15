@@ -35,6 +35,7 @@ pub struct Diagnostic(pub usize, pub &'static str, pub String);
 
 pub fn check(rel: &str, raw: &str, code: &Code, module: bool, reads: bool, names: &Names) -> Vec<Diagnostic> {
     let mut out = Vec::new();
+    let mut accepted = HashSet::new();
     let mut secure = HashSet::new();
     if raw.contains("SecureActionButtonTemplate") {
         secure.extend(
@@ -42,6 +43,16 @@ pub fn check(rel: &str, raw: &str, code: &Code, module: bool, reads: bool, names
                 .captures_iter(raw)
                 .map(|m| m.get(1).unwrap().as_str()),
         );
+    }
+    // A waiver accepts one named rule on its line; a bare one would accept every rule there.
+    for (index, rule) in &code.waivers {
+        if rule.is_empty() {
+            out.push(Diagnostic(
+                index + 1,
+                "waiver",
+                "a waiver names the rule it accepts: -- rules: ok(<rule>) <why>".into(),
+            ));
+        }
     }
     for (index, (line, rawline)) in code.text.split('\n').zip(raw.split('\n')).enumerate() {
         // Every remaining addon rule requires a call or member access.
@@ -54,11 +65,9 @@ pub fn check(rel: &str, raw: &str, code: &Code, module: bool, reads: bool, names
             continue;
         }
         let mut report = |rule: &'static str, message: String| {
-            if !code
-                .waivers
-                .iter()
-                .any(|(n, r)| *n == index && (r.is_empty() || r == rule))
-            {
+            if code.waivers.iter().any(|(n, r)| *n == index && r == rule) {
+                accepted.insert((index, rule));
+            } else {
                 out.push(Diagnostic(index + 1, rule, message));
             }
         };
@@ -253,6 +262,15 @@ pub fn check(rel: &str, raw: &str, code: &Code, module: bool, reads: bool, names
             }
         }
     }
+    for (index, rule) in &code.waivers {
+        if !rule.is_empty() && !accepted.contains(&(*index, rule.as_str())) {
+            out.push(Diagnostic(
+                index + 1,
+                "waiver",
+                format!("a waiver of {rule}, which finds nothing on this line: remove it"),
+            ));
+        }
+    }
     out
 }
 
@@ -271,6 +289,7 @@ pub fn control(names: &mut Names, raw: &str) -> bool {
         "game-read",
         "macro-edit",
         "bar-template",
+        "waiver",
     ];
     let mut want = BTreeSet::new();
     for (i, line) in raw.lines().enumerate() {
@@ -332,10 +351,20 @@ mod tests {
     fn exemptions_are_scoped() {
         let mut names = Names::default();
         names.methods.insert("FrameHidden".into());
-        let src = "WC.FrameHidden(f)\nx:FrameHidden()\nprint(1) -- rules: ok(chat-print)\nB.x==1\nC_Timer.After()\nC_TimerOther.Foo()\nEditMacro(1) -- rules: ok(chat-print)\n";
+        let src = "WC.FrameHidden(f)\nx:FrameHidden()\nprint(1) -- rules: ok(chat-print)\nB.x==1\nC_Timer.After()\nC_TimerOther.Foo()\nEditMacro(1) -- rules: ok(chat-print)\nprint(2) -- rules: ok any rule\n";
         let hits = check("addon/test.lua", src, &lex(src), false, true, &names);
         let actual: Vec<_> = hits.into_iter().map(|d| (d.0, d.1)).collect();
-        assert_eq!(actual, [(2, "engine-only"), (6, "game-read"), (7, "macro-edit")]);
+        assert_eq!(
+            actual,
+            [
+                (8, "waiver"),
+                (2, "engine-only"),
+                (6, "game-read"),
+                (7, "macro-edit"),
+                (8, "chat-print"),
+                (7, "waiver")
+            ]
+        );
     }
 
     #[test]

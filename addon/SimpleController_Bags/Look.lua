@@ -165,7 +165,7 @@ local function build()
 		SecureHandlerWrapScript(b, "OnLeave", f, [[ control:ClearBindings() ]])
 		b:HookScript("OnEnter", function(self) f:Mark(self) end)
 		b:HookScript("OnLeave", function() f:Mark(nil) end)
-		SmartNavigation_MarkFrameFocusable(b) -- rules: ok made out of a fight only (Layout waits a fight out)
+		SmartNavigation_MarkFrameFocusable(b) -- rules: ok(engine-only) made out of a fight only (Layout waits a fight out)
 		buttons[key] = b
 		return b
 	end
@@ -213,7 +213,7 @@ local function build()
 		end)
 		c:HookScript("OnEnter", function(self) f:Mark(self) f:Light(bag) end)
 		c:HookScript("OnLeave", function() f:Mark(nil) f:Light(nil) end)
-		SmartNavigation_MarkFrameFocusable(c) -- rules: ok made in Layout, out of a fight only
+		SmartNavigation_MarkFrameFocusable(c) -- rules: ok(engine-only) made in Layout, out of a fight only
 		cells[bag] = c
 		return c
 	end
@@ -471,8 +471,8 @@ local function build()
 				b:SetPoint("TOPLEFT", self, "TOPLEFT", EDGE + (c - 1) * (SIZE + GAP), -r.y)
 				b:Show()
 				self.order[#self.order + 1] = b
-				if b:IsExtended() then SmartNavigation_MarkFrameIgnored(b) -- rules: ok guarded by InCombatLockdown at top of Layout
-				else SmartNavigation_ClearIgnoreStatus(b) end -- rules: ok guarded by InCombatLockdown at top of Layout
+				if b:IsExtended() then SmartNavigation_MarkFrameIgnored(b) -- rules: ok(engine-only) guarded by InCombatLockdown at top of Layout
+				else SmartNavigation_ClearIgnoreStatus(b) end -- rules: ok(engine-only) guarded by InCombatLockdown at top of Layout
 			end
 		end
 		-- each title as wide as the room to the next title in its row
@@ -552,7 +552,7 @@ local function build()
 		end
 	end)
 
-	SmartNavigation_MarkFrameFocusable(f) -- rules: ok built out of a fight
+	SmartNavigation_MarkFrameFocusable(f) -- rules: ok(engine-only) built out of a fight
 	f:Layout()
 	f.ready = true
 	B.OnLayout(function() f:Layout() end)
