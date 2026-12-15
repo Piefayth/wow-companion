@@ -18,25 +18,10 @@ local say = WC.Link.say
 local function replySlot() return WC.Link.Current() end
 
 local function logFrame()
-	if not store.Built() then
-		if WC.CursorLocked() then return nil end
-		local win = WC.Window.buildLog()
-		store.SetBuilt(win)
-		-- opening the window shows the conversation in view: its news is seen
-		win:HookScript("OnShow", function()
-			WC.Companion.seen(WowCompanion_ViewSlot())
-		end)
-	end
-	return store.Built()
+	return WC.Window.Get()
 end
 
 local toastBoard = WC.Perf.Wrap("Agent board", function(...) return WC.Board.toastBoard(...) end)
--- a UI panel, so the window joins the controller's focus cycle (WC.ShowPanel;
--- in a fight only minus opens it, WindowKeys.lua)
-local function reveal(frame)
-	toastBoard(nil)
-	WC.ShowPanel(frame)
-end
 
 -- What each conversation is doing comes from the jobs (JobsModel.lua, Work):
 -- the clip being heard, the run at work and its progress. One row per
@@ -155,7 +140,7 @@ local function tabMark(key)
 end
 
 local function paintConversations()
-	local frame = store.Built()
+	local frame = WC.WindowStore.Built()
 	if not (frame and frame.convButtons) then return end
 	for key, button in pairs(frame.convButtons) do
 		button.Paint(slotLabel(key), tabMark(key))
@@ -249,8 +234,8 @@ end)
 local function setConversation(slot)
 	local previous = store.ViewSlot()
 	if previous ~= (slot or "") and WC.Jobs then WC.Jobs.ResetCancel() end
-	local built = store.Built()
-	if built then built.messages:SavePosition(previous) end
+	local built = WC.WindowStore.Built()
+	if built and built.messages then built.messages:SavePosition(previous) end
 	store.SetViewSlot(slot)
 	local view = store.ViewSlot()
 	local frame = logFrame()
@@ -303,13 +288,8 @@ local function remember(who, text)
 	handlers.log({ kind = "log", slot = replySlot() or store.ViewSlot(), who = who, text = text })
 end
 
--- In combat only the secure window toggle can close it.
-function WowCompanion_HideWindow()
-	local win = store.Built()
-	if win then WC.HidePanel(win) end
-end
 local function windowOpen()
-	local win = store.Built()
+	local win = WC.WindowStore.Built()
 	return win and WC.PanelShown(win)
 end
 function WC.Link.PreviewWindow()
@@ -318,19 +298,6 @@ function WC.Link.PreviewWindow()
 			or (MerchantFrame and MerchantFrame:IsShown())) and "the player is at the auction house, the mailbox or a vendor")
 	if why then return nil, why end
 	return logFrame()
-end
-local function toggleWindow(context)
-	local frame = logFrame()
-	if not frame then return end
-	if windowOpen() then
-		WowCompanion_HideWindow()
-	else
-		local book = context and WC.Use("compendium")
-		local key = book and book.context and book.context()
-		reveal(frame)
-		if WC.AgentsOff then WC.Companion.ShowTab("Compendium") end
-		if key and WC.Companion.CanOpen("thing", key) then WC.Companion.Open("thing", key) end
-	end
 end
 
 -- What the agent is doing right now, on the work line: "reading StanceBar.lua".
@@ -349,8 +316,8 @@ local function clearConversation(slot)
 		if e.slot ~= key then kept[#kept + 1] = e end
 	end
 	store.SetLog(kept)
-	local built = store.Built()
-	if slot == store.ViewSlot() and built then built.messages:Clear() end
+	local built = WC.WindowStore.Built()
+	if slot == store.ViewSlot() and built and built.messages then built.messages:Clear() end
 end
 
 -- A conversation's context: started over (fresh: its chat emptied, its size
@@ -466,8 +433,14 @@ end)
 
 -- what WowCompanion_Link and the other addons say on the bus
 local bus = WC.Module("Agent")
--- the Companion button (Core's Tap.lua): a tap toggles the window
-WC.Tap.handler = function() toggleWindow(true) end
+local function watchWindow(win)
+	if not win then return end
+	WC.KeptHook(K, "winShowSeen", win, "OnShow", function()
+		WC.Companion.seen(WowCompanion_ViewSlot())
+	end)
+end
+bus:On("WINDOW_BUILT", watchWindow)
+watchWindow(WC.WindowStore.Built())
 -- a hold is talking: the board's talking row and, with the window open, the
 -- conversation's tab (renderPending) follow the pick each frame (the
 -- companion's rule, Pad.lua's latch), and go when the key is let go
@@ -500,7 +473,7 @@ end)
 -- pre-transition decision, even though the board now sees the terminal job.
 bus:On("JOBS_CHANGED", function(turn)
 	if turn then
-		local win = store.Built()
+		local win = WC.WindowStore.Built()
 		local shown = win and WC.PanelShown(win)
 		if turn.news and (turn.slot ~= store.ViewSlot() or not shown) then setUnread(turn.slot, true) end
 		if not shown and (turn.who == "claude" or turn.who == "error") then
@@ -522,12 +495,12 @@ local function reconcile()
 	if not WC.Conversations.Index(selected) then selected = "" end
 	if selected ~= store.ViewSlot() then
 		WowCompanion_SetConversation(selected)
-		if selected == created and not WC.ConvMenu.Open() then WC.ConvMenu.Setup() end
+		if selected == created and not WC.Drawer.Open() then WC.ConvMenu.Setup() end
 	else
-		local frame = store.Built()
+		local frame = WC.WindowStore.Built()
 		if frame then
-			WC.WindowKeys.PublishSlots(frame)
-			frame.showConversation(selected)
+			WC.ChatTab.PublishSlots(frame)
+			if frame.showConversation then frame.showConversation(selected) end
 		end
 		renderPending()
 	end
@@ -538,7 +511,7 @@ bus:On("COMPANION_STATUS", function(inbox)
 	end
 	if not InCombatLockdown() then return reconcile() end
 	if not WC.Conversations.Index(store.ViewSlot()) then
-		WC.ConvMenu.Close()
+		WC.Drawer.Close()
 		WowCompanion_SetConversation("")
 	end
 	if not K.reconcile then
@@ -555,10 +528,9 @@ for kind, fn in pairs(handlers) do WC.Link.Handle(kind, fn) end
 -- /wc's agent commands (WowCompanion_Link owns /wc)
 local slash = WC.Link.Slash
 slash("context", function() say(("context: %d lines; /reload to write it to disk"):format(WC.Export.Context())) end)
-slash("log", function() toggleWindow() end)
+slash("log", function() WC.Window.Toggle() end)
 
 
-store.SetWindowBuilder(logFrame)
 store.SetTabMark(tabMark)
 store.SetConversationHandler(setConversation)
 
@@ -573,10 +545,10 @@ WC.Companion = {
 	Rename = WC.Rename and WC.Rename.Open,
 	tabMark = tabMark,
 	remember = remember,
-	window = logFrame,
+	window = WC.Window and WC.Window.Get,
 	modules = store.Modules,
 	engineLabel = engineLabel,
-	built = store.Built,
+	built = WC.Window and WC.Window.Built,
 	seen = function(slot)
 		setUnread(slot or "", false)
 		paintConversations()

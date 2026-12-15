@@ -570,5 +570,5 @@ WC.Module("MailPlaces"):On("MAIL_COMPOSE", function()
 		tool():Home()
 		tool():Push(sendPlace)
 	end
-	if WC.Companion and WC.Companion.ShowTab then WC.Companion.ShowTab("Counter") end
+	if WC.Pages and WC.Pages.ShowTab then WC.Pages.ShowTab("Counter") end
 end)

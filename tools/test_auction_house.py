@@ -157,7 +157,7 @@ def main():
 
     lua = luagame.runtime()
     lua.execute(GAME)
-    lua.execute("WC.Companion = COMPANION()")
+    lua.execute("local c = COMPANION(); WC.Window = { Get = c.window }; WC.Pages = { ShowTab = c.ShowTab, Open = c.Open }; WC.Companion = c")
     load(lua)
     take = lua.eval("TAKE")
 
@@ -278,7 +278,7 @@ def main():
     # the mailbox on the same helper
     lua = luagame.runtime()
     lua.execute(GAME)
-    lua.execute("""WC.Companion = COMPANION()
+    lua.execute("""local c = COMPANION(); WC.Window = { Get = c.window }; WC.Pages = { ShowTab = c.ShowTab, Open = c.Open }; WC.Companion = c
 MAILOPEN = false
 WC.Mail = { Open = function() return MAILOPEN end }
 WC.AuctionBuying.Tool = function() return { Home = function() LOG[#LOG + 1] = "Home" end } end

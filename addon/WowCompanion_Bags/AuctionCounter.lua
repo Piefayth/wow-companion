@@ -951,9 +951,9 @@ end
 
 -- Rebind the places above in place. The tab, its stack and its listeners live for the session.
 K.selling, K.yours, K.bidsPlace = selling, yours, bidsPlace
-if WC.Companion and WC.Companion.AddTab and not K.counter then
+if WC.Window and WC.Window.AddTab and not K.counter then
 	K.counter = counter
-	WC.Companion.AddTab("Counter", function(p)
+	WC.Window.AddTab("Counter", function(p)
 		-- what the tab's places show changes with the plans, the purchases and posts, the reads, the
 		-- house, the mail, the bags (Sell's rows) and the gold
 		local tool = WC.ToolPage(p, counter, "Counter",
@@ -968,18 +968,18 @@ if WC.Companion and WC.Companion.AddTab and not K.counter then
 		X.SetTool(tool)
 		-- a link from the Compendium's item page into Sell with the cursor on that item, or into an item's
 		-- Buy page: each only while the place can be stood in (its own closed())
-		if WC.Companion.Opens then
-			WC.Companion.Opens("selling", function(key, came)
+		if WC.Pages and WC.Pages.Opens then
+			WC.Pages.Opens("selling", function(key, came)
 				tool:Linked(came, selling)
 				tool.chosen = key and ("sell:" .. tostring(key)) or nil
 				tool:Draw()
-				WC.Companion.ShowTab("Counter")
+				WC.Pages.ShowTab("Counter")
 			end, function() return not selling.closed() end)
-			WC.Companion.Opens("buy", function(id, came)
+			WC.Pages.Opens("buy", function(id, came)
 				tool:Linked(came, X.BuyPlace(id))
-				WC.Companion.ShowTab("Counter")
+				WC.Pages.ShowTab("Counter")
 			end, open) -- an item's Buy page stands only at the house (its closed())
-			WC.Companion.Opens("counter", function(parsed, came)
+			WC.Pages.Opens("counter", function(parsed, came)
 				local kind = type(parsed) == "table" and parsed.kind or parsed
 				local arg = type(parsed) == "table" and parsed.arg or nil
 				if kind == "posts" then tool:Linked(came, yours)
@@ -996,7 +996,7 @@ if WC.Companion and WC.Companion.AddTab and not K.counter then
 				else
 					tool:Linked(came)
 				end
-				WC.Companion.ShowTab("Counter")
+				WC.Pages.ShowTab("Counter")
 			end)
 		end
 	end, { combat = true })

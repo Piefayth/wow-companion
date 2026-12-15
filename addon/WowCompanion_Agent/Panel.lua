@@ -110,7 +110,7 @@ function P.Frame()
 end
 
 function P.Prepare(frame)
-	return ensureUI(frame or WC.AgentStore.Built())
+	return ensureUI(frame or WC.WindowStore.Built())
 end
 
 function P.Focused()
@@ -839,7 +839,7 @@ function P.IsLive()
 end
 
 local function layout(publication)
-	local frame = WC.AgentStore.Built()
+	local frame = WC.WindowStore.Built()
 	if frame then frame.placeRoom(publication) end
 end
 
@@ -1081,7 +1081,7 @@ local function fit(ui, top, body, publication)
 end
 
 draw = function(publication)
-	local frame = WC.AgentStore.Built()
+	local frame = WC.WindowStore.Built()
 	if not frame then return end
 	local ui = ensureUI(frame)
 	if not ui then return end
@@ -1509,7 +1509,7 @@ closePanel = function(slot)
 		end
 		layout()
 	else
-		WC.Send("PANEL_SLOTS_CHANGED", WC.AgentStore.Built())
+		WC.Send("PANEL_SLOTS_CHANGED", WC.WindowStore.Built())
 	end
 end
 
@@ -1928,7 +1928,7 @@ local function present(slot, keepLive)
 		return
 	end
 	K.dirty[slot] = nil
-	local frame = WC.AgentStore.Built()
+	local frame = WC.WindowStore.Built()
 	if slot ~= currentSlot() then return WC.Send("PANEL_SLOTS_CHANGED", frame) end
 	local ui = K.ui
 	local prior, record = ui and ui.record, activeRecord()
@@ -2152,4 +2152,12 @@ for _, message in ipairs({ "ITEM_ARRIVED", "ERRANDS_CHANGED", "MAIL_CHANGED", "A
 end
 if K.ui and K.ui.root and WC.FocusArt and WC.FocusArt.WatchPointer then
 	WC.FocusArt.WatchPointer(K.ui.root, true)
+end
+if WC.WindowStore and WC.WindowStore.RegisterPanel then
+	WC.WindowStore.RegisterPanel({
+		frame = P.Frame,
+		isOpen = P.IsOpen,
+		page = P.Page,
+		cancelHold = cancelHold,
+	})
 end

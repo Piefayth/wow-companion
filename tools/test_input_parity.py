@@ -198,7 +198,8 @@ WC.Mouse = function() return MOUSE end
 WC.PanelShown = function() return true end
 InCombatLockdown = function() return FIGHT end
 WC.Conversations = { Label = tostring }
-WC.ConvMenu = { Open = function() return false end, More = noop, CancelHold = noop }
+WC.Drawer = { Open = function() return false end, Close = noop, CancelHold = noop }
+WC.ConvMenu = WC.Drawer
 WC.Window = {}
 WC.FocusArt = { Sync = noop }
 WC.Pad = { State = function() return nil, {} end }
@@ -221,19 +222,32 @@ local jobs = { { slot="one", id=1, state="running" }, { slot="two", id=2, state=
 WC.JobsModel = { new = function() return { jobs=jobs, Heard=function() return true end,
     Ordered=function() return jobs end, CancelJob=function(_,id) CANCELLED=id end } end }
 """)
+    win_addon = os.path.join(os.path.dirname(__file__), "..", "addon", "WowCompanion_Window")
     agent = os.path.join(os.path.dirname(__file__), "..", "addon", "WowCompanion_Agent")
+    with open(os.path.join(win_addon, "WindowStore.lua"), encoding="utf-8") as source:
+        lua.execute(source.read())
     for name in ("AgentStore.lua", "Jobs.lua"):
         with open(os.path.join(agent, name), encoding="utf-8") as source:
             lua.execute(source.read())
-    lua.execute("WC.AgentStore.SetBuilt(CHAT); WC.AgentStore.SetWindowBuilder(function() return CHAT end); WowCompanion_ViewSlot = function() return SLOT end")
-    with open(os.path.join(agent, "WindowKeys.lua"), encoding="utf-8") as source:
+    lua.execute("""
+WC.WindowStore.SetBuilt(CHAT); WC.WindowStore.SetWindowBuilder(function() return CHAT end); WowCompanion_ViewSlot = function() return SLOT end
+CHAT.pages = { [1] = CHAT }
+CHAT.pad = {
+    squarePress = function(down) WC.Jobs.CancelPress(down) end,
+    cancelHold = function() WC.Jobs.ResetCancel() end,
+    menu = true,
+    openMenu = function() end,
+    prompts = function() return { WC.Jobs.CancelPrompt() } end,
+}
+""")
+    with open(os.path.join(win_addon, "WindowKeys.lua"), encoding="utf-8") as source:
         lua.execute(source.read())
     lua.execute(r"""
 WC.WindowKeys.MountLegend(CHAT)
-local wk = WC.Kept("Agent/WindowKeys").keys
+local wk = WC.Kept("Window/Keys").keys
 local function tick()
     assert(not wk:GetScript("OnUpdate"))
-    WC.Kept("Agent/WindowKeys").legendTimer:fire()
+    WC.Kept("Window/Keys").legendTimer:fire()
 end
 tick()
 assert(BOUND.PAD3=="WCWinSquare" and BOUND.PAD4=="WCWinTriangle" and BOUND.PAD1=="WCWinCross" and not BOUND.PADLSTICK)
@@ -284,7 +298,7 @@ FIGHT=false
 CANCELLED=nil
 square(false)
 assert(not CANCELLED,"an extra release cancelled twice")
-MOUSE=true; WC.Send("INPUT_MODE"); assert(not next(BOUND) and #PROMPTS==0 and not WC.Kept("Agent/WindowKeys").legendTimer)
+MOUSE=true; WC.Send("INPUT_MODE"); assert(not next(BOUND) and #PROMPTS==0 and not WC.Kept("Window/Keys").legendTimer)
 """)
 
 

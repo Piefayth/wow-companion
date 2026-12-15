@@ -57,7 +57,7 @@ end
 
 local function openRename(slot)
 	if InCombatLockdown() then return end
-	local window = WC.AgentStore.Built()
+	local window = WC.WindowStore.Built()
 	if not WC.Mouse() and not SimpleControllerKeyboard then return spell(window, slot, "") end
 	-- on the title for the conversation in view, else on its name at the right
 	local tab = WC.AgentStore.ConvAnchor(slot)
@@ -66,7 +66,7 @@ local function openRename(slot)
 	-- the window closing lets it go
 	WC.KeptHook(K, "windowHidden", window, "OnHide", function() finish(false) end)
 	K.editing = slot
-	WC.AgentStore.MatchLayer(box, 40)
+	WC.WindowStore.MatchLayer(box, 40)
 	box:ClearAllPoints()
 	box:SetPoint("LEFT", tab, "LEFT", 0, 0)
 	box:SetText(WC.Conversations.Label(slot))

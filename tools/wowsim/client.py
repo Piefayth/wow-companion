@@ -3312,7 +3312,7 @@ class WoWSim:
         self.fire_event("INPUT_METHOD_CHANGED")
         self.lua.execute(r"""
             if WC and WC.Send then pcall(WC.Send, "INPUT_MODE_CHANGED", WC.Mouse()) end
-            local w = WC and WC.Companion and WC.Companion.window and WC.Companion.window()
+            local w = (WC and WC.Window and WC.Window.Get and WC.Window.Get()) or (WC and WC.Companion and WC.Companion.window and WC.Companion.window())
             if w and w:IsShown() then
                 if not SIM_MOUSE_MODE and GamepadMode and GamepadMode.FrameControlsManager then
                     GamepadMode.FrameControlsManager:SetFocus(w)
@@ -3342,7 +3342,7 @@ class WoWSim:
     def open_companion(self, tab: Optional[str] = None) -> Any:
         """Open WowCompanionLog via Blizzard ShowUIPanel and optionally switch to a tab."""
         self.lua.execute(r"""
-            local w = WC and WC.Companion and WC.Companion.window and WC.Companion.window()
+            local w = (WC and WC.Window and WC.Window.Get and WC.Window.Get()) or (WC and WC.Companion and WC.Companion.window and WC.Companion.window())
             if not w and WC and WC.Window and WC.Window.Show then
                 WC.Window.Show()
                 w = WowCompanionLog
@@ -3355,12 +3355,12 @@ class WoWSim:
             end
         """, name="@sim_open_companion.lua")
         if tab:
-            self.lua.eval("function(t) if WC and WC.Companion and WC.Companion.ShowTab then WC.Companion.ShowTab(t) end end")(tab)
+            self.lua.eval("function(t) if WC and WC.Pages and WC.Pages.ShowTab then WC.Pages.ShowTab(t) elseif WC and WC.Companion and WC.Companion.ShowTab then WC.Companion.ShowTab(t) end end")(tab)
         self.tick(1.0 / 60.0, frames=4)
         if self._bridge is not None:
             self._bridge.ensure_layout()
             self.lua.execute(r"""
-                local w = WC and WC.Companion and WC.Companion.window and WC.Companion.window()
+                local w = (WC and WC.Window and WC.Window.Get and WC.Window.Get()) or (WC and WC.Companion and WC.Companion.window and WC.Companion.window())
                 if w and w:IsShown() then TRIGGER(w, "OnSizeChanged", w:GetWidth(), w:GetHeight()) end
             """, name="@sim_open_resize.lua")
             self.tick(1.0 / 60.0, frames=2)

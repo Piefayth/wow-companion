@@ -97,7 +97,7 @@ BASE = {
     "motion": suites("""
         background bars_layout chat_motion controller_mouse_parity input_parity lamp_scale motion_core
         mouse_buttons mouse_controls nav offline_ui page_chrome sc_collections simplecontroller tabs
-        window_cross
+        window_cross window_standalone
     """),
     "mcp": set(),
 }
@@ -239,7 +239,8 @@ def areas_for(path):
                 "Style.lua", "Tap.lua", "ToolMouse.lua", "ToolPage.lua", "Typing.lua"}:
             return {O, C, A, M}
         return {
-            "WowCompanion_Loot": {C}, "WowCompanion_Agent": {A, P, O}, "WowCompanion_Link": {A, P},
+            "WowCompanion_Loot": {C}, "WowCompanion_Window": {A, P, O, C, M},
+            "WowCompanion_Agent": {A, P, O}, "WowCompanion_Link": {A, P},
             "WowCompanion_Mailbox": {A, P}, "WowCompanion_Nav": {N}, "WowCompanion_Pins": {N},
             "WowCompanion_Travel": {N, M}, "WowCompanion_Market": {M, P}, "WowCompanion_Bags": {M, P, O},
             "WowCompanion_Errands": {M, P, O, N}, "WowCompanion_Items": {M, P, C},

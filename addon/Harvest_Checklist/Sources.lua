@@ -109,7 +109,8 @@ end
 function S.Market() return WC and WC.Market or nil end
 function S.Trade() return WC and WC.Trade or nil end
 function S.Loot() return WC and WC.LootData or nil end
-function S.Companion() return WC and WC.Companion or nil end
+function S.Window() return WC and WC.Window or nil end
+function S.Pages() return WC and WC.Pages or nil end
 function S.OnKeyboardClosed(fn)
 	if SimpleControllerKeyboard and SimpleControllerKeyboard.OnClosed then
 		SimpleControllerKeyboard.OnClosed(fn)

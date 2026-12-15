@@ -20,7 +20,7 @@ local stand = WC.StandIn({
 			tool:Home()
 			tool.chosen = "inbox"
 		end
-		WC.Companion.ShowTab("Counter")
+		WC.Pages.ShowTab("Counter")
 	end,
 })
 

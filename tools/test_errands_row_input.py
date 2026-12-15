@@ -12,11 +12,12 @@ from wowsim.market import CORE, load_errands_route as load
 def main():
     lua = load()
     luagame.engine(lua, "Pointed")
-    keys = (Path(CORE).parent / "WowCompanion_Agent" / "WindowKeys.lua").read_text(encoding="utf-8")
+    keys = (Path(CORE).parent / "WowCompanion_Window" / "WindowKeys.lua").read_text(encoding="utf-8")
     lua.execute("""
 WC.Window = WC.Window or {}
 WC.Perf = WC.Perf or { Wrap = function(_, fn) return fn end }
-WC.AgentStore = WC.AgentStore or { Window = function() return nil end, Built = function() return nil end }
+WC.WindowStore = WC.WindowStore or { Window = function() return nil end, Built = function() return nil end, Panel = function() return nil end, PanelProvider = function() return nil end }
+WC.Drawer = WC.Drawer or { Open = function() return false end, Close = function() end, CancelHold = function() end }
 WC.Companion = WC.Companion or {}
 WC.Companion.window = WC.Companion.window or function() return nil end
 WC.FocusArt = WC.FocusArt or { Sync = function() end }
@@ -28,7 +29,7 @@ WC.Mouse = function() return true end
     lua.execute(keys)
     lua.execute("""
 local window = CreateFrame("Frame", nil, UIParent)
-window.pages = { [3] = PAGE }
+window.pages = { [1] = { pad = { scroll = function() end, menu = true } }, [3] = PAGE }
 WC.IsFocused = function(f) return f == window end
 local function prompts(i)
     window.currentTab = i

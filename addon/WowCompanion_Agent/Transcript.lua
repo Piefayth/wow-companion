@@ -455,8 +455,8 @@ local function newInk(content)
 end
 
 local function newTranscript(parent)
-	local scroll = CreateFrame("ScrollFrame", nil, parent)
-	local content = CreateFrame("Frame", nil, scroll)
+	local scroll = WC.ChildFrame("ScrollFrame", parent, true)
+	local content = WC.ChildFrame("Frame", scroll, true)
 	content:SetSize(1, 1)
 	scroll:SetScrollChild(content)
 	local t = setmetatable({ scroll = scroll, content = content, rows = {}, height = PAD_TOP,

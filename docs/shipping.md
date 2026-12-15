@@ -27,7 +27,7 @@ Log in and /reload once to save a mailbox identity. Each local history belongs
 to one saved account and install. The running companion listens for its global
 Talk binding until paused or quit. Setup only records during a focused test.
 
-## Addons (406)
+## Addons (407)
 
 - `Compendium_Baseline` (8 files): Unverified Classic/Forever reference baseline (quests, NPCs, objects, items) used strictly as a Tier 3 fallback when your play and Forever player records lack a fact. Structured facts derived from QuestieDB-Forever v1.1.14 (GPL-3.0).
 - `Compendium_DropTables` (6 files): What Forever Drop Tables' players' corpses held on World of Warcraft: Forever (drops, coin, skinning, where they were killed), for the Compendium. Data from Forever Drop Tables contributors (https://github.com/valcheffnet/DropTables), CC BY-SA 4.0.
@@ -37,7 +37,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - `Harvest` (32 files): Keeps a journal of what your play shows about the game: kills, loot, the creatures you see, the ground you walk and its height, what vendors sell, trainers teach, quest givers offer and hand-ins ask and reward, the other windows NPCs and objects open, the recipes each character knows, their cooldowns and what crafting makes, each character's quests and their progress, level, experience, professions' ranks and standings, the layer, instance and group changes, the boss encounters, and what the map marks beyond sight (rares, treasures, quest givers, flight masters and their routes, points of interest, graveyards, dungeon entrances) and how you travel (flights taken, teleports, rides on boats and zeppelins, your speeds, where you bound your Hearthstone), as IDs and numbers only. Options > AddOns > Harvest.
 - `Harvest_Checklist` (40 files): What Harvest saw, browsed in the Companion window's Compendium tab: what is near, what there is to do, every zone, a search, each thing's page, and the map with the ground never walked under its fog.
 - `WowCompanion` (109 files): The shared engine of the WoW Companion addons: modules, settings, the Blizzard look, the controller's focus helpers, capabilities, the board.
-- `WowCompanion_Agent` (57 files): The agents' half: the Companion window, conversations, the export, agent code and modules.
+- `WowCompanion_Agent` (26 files): The agents' half: the Chat tab, conversations, the side panel, export, agent code and modules.
 - `WowCompanion_Bags` (14 files): A verdict for every item (Simple Controller: Bags' sections, when it is loaded); auctioning the bags, bag swap and making room; the Counter tab, every service's place, standing in for the auction house and the mailbox.
 - `WowCompanion_Errands` (7 files): Your to-do list, added by the agents, ticked off by the game.
 - `WowCompanion_Items` (4 files): Item names, quality, required levels and icons from the client and its server cache.
@@ -435,6 +435,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - `WowCompanion_Walk2991_5` (2 files): A stretch of the walking maps of Zephras Isle, loaded when a tile in it is first asked about.
 - `WowCompanion_Walk2991_6` (2 files): A stretch of the walking maps of Zephras Isle, loaded when a tile in it is first asked about.
 - `WowCompanion_Walk2991_7` (2 files): A stretch of the walking maps of Zephras Isle, loaded when a tile in it is first asked about.
+- `WowCompanion_Window` (35 files): The Companion window shell: bronze frame, tabs, Settings and Status, controller keys, focus art, and the slide-out drawer.
 
 ## Agent (12)
 
@@ -509,7 +510,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - tools/shot.ps1
 - tools/taint_audit.py
 
-## Source (134)
+## Source (153)
 
 - Cargo.lock
 - Cargo.toml
@@ -545,6 +546,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wc-dev/Cargo.lock
 - crates/wc-dev/Cargo.toml
 - crates/wc-dev/src/addons.rs
+- crates/wc-dev/src/bindings.rs
 - crates/wc-dev/src/globals.rs
 - crates/wc-dev/src/graph.rs
 - crates/wc-dev/src/impact.rs
@@ -555,9 +557,27 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wc-dev/src/python.rs
 - crates/wc-dev/src/rules.rs
 - crates/wc-dev/src/rust.rs
+- crates/wc-dev/src/seams.rs
 - crates/wc-dev/src/source.rs
 - crates/wc-dev/src/ui.rs
 - crates/wc-dev/tests/cli.rs
+- crates/wowsim-core/Cargo.lock
+- crates/wowsim-core/Cargo.toml
+- crates/wowsim-core/examples/companion.rs
+- crates/wowsim-core/src/addons.lua
+- crates/wowsim-core/src/api.rs
+- crates/wowsim-core/src/assets.rs
+- crates/wowsim-core/src/boot.rs
+- crates/wowsim-core/src/layout.rs
+- crates/wowsim-core/src/lib.rs
+- crates/wowsim-core/src/render.rs
+- crates/wowsim-core/src/text.rs
+- crates/wowsim-core/src/tree.rs
+- crates/wowsim-core/src/vm.rs
+- crates/wowsim-core/src/widgets.lua
+- crates/wowsim-core/src/world.lua
+- crates/wowsim-core/tests/engine.rs
+- crates/wowsim-core/tests/lua.rs
 - rust-toolchain.toml
 - src/agent.rs
 - src/agent/describe.rs

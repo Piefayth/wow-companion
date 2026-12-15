@@ -3,7 +3,7 @@ title bar and close button), drawn here as vector shapes, bevelled and lit
 from the top left, many samples to a pixel and averaged down, never
 Blizzard's art.
 
-    python tools/guard.py tools/art/make_frame_art.py   writes addon/WowCompanion_Agent/Art/Frame-*-<v>.tga,
+    python tools/guard.py tools/art/make_frame_art.py   writes addon/WowCompanion_Window/Art/Frame-*-<v>.tga,
                                      Close-*-<v>.tga,
                                      target/window-4k.png (the window mocked at 4K, its
                                      tabs and focus glow too) and target/window-top-4k.png
@@ -36,7 +36,7 @@ sys.path[:0] = [_ART, os.path.dirname(_ART)]
 
 VERSION = 26
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
-OUT = os.path.join(ROOT, "addon", "WowCompanion_Agent", "Art")
+OUT = os.path.join(ROOT, "addon", "WowCompanion_Window", "Art")
 K = 32  # px a unit drawn; every piece is averaged down from this
 
 # the frame, in units from the rim's outer edge

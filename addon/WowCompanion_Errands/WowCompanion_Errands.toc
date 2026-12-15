@@ -1,8 +1,8 @@
 ## Interface: 16001
 ## Title: WoW Companion: Errands
 ## Notes: Your to-do list, added by the agents, ticked off by the game.
-## Dependencies: WowCompanion_Agent, WowCompanion_Market, WowCompanion
-## OptionalDeps: WowCompanion_Nav
+## Dependencies: WowCompanion_Window, WowCompanion_Market, WowCompanion
+## OptionalDeps: WowCompanion_Nav, WowCompanion_Agent
 ## SavedVariables: WowCompanionErrandsDB
 ## Group: WowCompanion
 

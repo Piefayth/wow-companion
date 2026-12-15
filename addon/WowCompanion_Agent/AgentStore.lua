@@ -93,38 +93,8 @@ function S.SetViewSlot(slot)
 	K.viewSlot = slot or ""
 end
 
-function S.Built()
-	return K.logWindow
-end
-
-function S.SetBuilt(frame)
-	K.logWindow = frame
-end
-
-function S.SetWindowBuilder(fn)
-	K.windowBuilder = fn
-end
-
-function S.Window()
-	if K.windowBuilder then return K.windowBuilder() end
-	return K.logWindow
-end
-
-function S.MatchScale(child)
-	local w = K.logWindow
-	if w then child:SetScale(w:GetEffectiveScale() / UIParent:GetEffectiveScale()) end
-end
-
-function S.MatchLayer(child, offset, minLevel)
-	local w = K.logWindow
-	if not w then return end
-	S.MatchScale(child)
-	child:SetFrameStrata(w:GetFrameStrata())
-	child:SetFrameLevel(math.max(w:GetFrameLevel(), minLevel or 0) + (offset or 0))
-end
-
 function S.ConvAnchor(slot)
-	local w = K.logWindow
+	local w = WC.WindowStore.Built()
 	return w and w.convButtons and (slot == K.viewSlot and w.convTitle or w.convButtons[slot]) or nil
 end
 

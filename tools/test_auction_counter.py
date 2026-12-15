@@ -3424,11 +3424,12 @@ def main():
                 "SecureHandlerSetFrameRef = SecureHandlerSetFrameRef or function() end "
                 "SecureHandlerWrapScript = SecureHandlerWrapScript or function() end "
                 "WINDOW.currentTab, WINDOW.pages = 2, { [2] = PAGE } "
-                "WC.AgentStore = { Window = function() return WINDOW end, Built = function() return WINDOW end } "
+                "WC.WindowStore = { Window = function() return WINDOW end, Built = function() return WINDOW end, Panel = function() return nil end, PanelProvider = function() return nil end } "
+                "WC.Drawer = { Open = function() return false end, Close = function() end, CancelHold = function() end } "
                 "WC.Companion.window = function() return WINDOW end "
                 "WC.Companion.built = function() return WINDOW end "
                 "WC.Perf = { Wrap = function(_, fn) return fn end }")
-    lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Agent", "WindowKeys.lua"), encoding="utf-8").read())
+    lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Window", "WindowKeys.lua"), encoding="utf-8").read())
     link = re.search(r"(?ms)^(\s*)function WC\.ChatLink\(.*?^\1end$", open(os.path.join(CORE, "Engine.lua"), encoding="utf-8").read())
     if not link:
         sys.exit("WC.ChatLink not found in Engine.lua")

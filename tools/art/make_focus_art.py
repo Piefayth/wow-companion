@@ -3,7 +3,7 @@ of Blizzard's yellow: the glow round the focused window and the pointer left of
 the chosen row. Drawn here as vector shapes, many samples to a pixel and
 averaged down, never Blizzard's art.
 
-    python tools/guard.py tools/art/make_focus_art.py   writes addon/WowCompanion_Agent/Art/Focus-Glow[-<style>]-<v>.tga,
+    python tools/guard.py tools/art/make_focus_art.py   writes addon/WowCompanion_Window/Art/Focus-Glow[-<style>]-<v>.tga,
                                      Focus-Tab[-<style>]-<v>.tga, Focus-Pointer-<v>.tga,
                                      target/tmp/focus-mock-*.png (the glow and pointer
                                      pasted into the shot at true size, beside Blizzard's)
@@ -51,7 +51,7 @@ sys.path[:0] = [_ART, os.path.dirname(_ART)]
 
 VERSION = 2
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
-OUT = os.path.join(ROOT, "addon", "WowCompanion_Agent", "Art")
+OUT = os.path.join(ROOT, "addon", "WowCompanion_Window", "Art")
 TMP = os.path.join(ROOT, "target", "tmp")
 K = 16  # samples a screen pixel
 TX = 2  # texels a screen pixel

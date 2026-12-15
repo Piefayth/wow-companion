@@ -31,6 +31,8 @@ from wowsim.storyboard import (  # noqa: E402
 STYLE_PRIMITIVE_FILES = frozenset({
     "Style.lua",
     "Window.lua",
+    "Drawer.lua",
+    "ChatTab.lua",
     "ScrollBar.lua",
     "ConvLooks.lua",
     "ConvMenu.lua",

@@ -622,6 +622,9 @@ WC = {
 	MarkIgnored = function(f) if f then f.ignored = true end end, RereadCursor = function() end,
 	HoldCursor = function(f) HELD = f end, SetCursorAnchor = function(f, x, to) CURSOR_ANCHOR = { f, x, to } end,
 	AfterCombat = function(f) f() end, Use = function() end, Has = function() end,
+	Window = { AddTab = function(name, fill) TAB = fill end, Get = function() return WINDOW end, Built = function() return WINDOW end },
+	Pages = { Opens = function(kind, fn) OPENS = OPENS or {} OPENS[kind] = fn end, CanOpen = function() return true end,
+		Open = function() end, ShowTab = function(name) SHOWN_TAB = name end, CanShowTab = function() return true end },
 	Companion = { LOG_KEEP = 300, AddTab = function(name, fill) TAB = fill end,
 		Opens = function(kind, fn) OPENS = OPENS or {} OPENS[kind] = fn end, CanOpen = function() return true end,
 		Open = function() end, ShowTab = function(name) SHOWN_TAB = name end },
@@ -805,7 +808,7 @@ end }
 
 
 def page_widths() -> list[int]:
-    window = (DEFAULT_ADDON_ROOT / "WowCompanion_Agent" / "Window.lua").read_text(encoding="utf-8")
+    window = (DEFAULT_ADDON_ROOT / "WowCompanion_Window" / "Window.lua").read_text(encoding="utf-8")
     sizes = [int(w) for w, _ in re.findall(r"\{ (\d+), (\d+) \}", re.search(r"local SIZES = \{(.*?)\n", window).group(1))]
     rim = int(re.search(r"local RIM = (\d+)", window).group(1))
     return [w - 2 * rim for w in sizes]
