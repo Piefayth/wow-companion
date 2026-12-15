@@ -665,12 +665,16 @@ do
 	t.Bids, t.OpenBids, t.Listings = bids, commitments, listings
 end
 
--- Follow links from Errands plan -> errand:7 -> item:8170!
+-- Plan steps are self-executing errand rows (never push an inner execution page on Cross);
+-- direct navigation to errand:7 still links onward to its subject item:8170.
 WC.Link.Run({ kind = "panel", to = "plan:Silithus" })
 FOCUS_PANEL()
 assert(K.built.title == "Silithus" and K.ui.mapView.frame:IsShown())
+assert(not K.built.items[1].dest, "plan step must not have dest navigation into an inner execution page")
 pad.crossDown()
-assert(K.nav:Depth() == 2 and K.built.title == "Skin scorpids", "plan step opens errand detail")
+assert(K.nav:Depth() == 1, "plan step must not open an inner page on Cross")
+WC.Link.Run({ kind = "panel", to = "errand:7" })
+assert(K.built.title == "Skin scorpids")
 local foundItemLink = false
 for _, it in ipairs(K.built.items) do
 	if WC.Row.Address(it) == "item:8170" then foundItemLink = true end
@@ -1865,8 +1869,12 @@ for _, target in ipairs({ "errand:1", "errand:9000", "item:8170" }) do
 	local entry = { to = target, macro = "/run unrelated()", label = "Custom" }
 	for _, section in ipairs({ { kind = "plan", steps = { entry } }, { kind = "list", entries = { entry } } }) do
 		local row = WC.PanelBuild.Build({ sections = { section } }).items[1]
-		assert(row.dest.to == target and not (row.action and row.action.macro), "macro replaced an addressed row")
-		if target == "errand:1" then assert(row.name == LIST[1].text and row.e == LIST[1]) end
+		assert(not (row.action and row.action.macro), "macro replaced an addressed row")
+		if target == "errand:1" then
+			assert(row.name == LIST[1].text and row.e == LIST[1] and not row.dest)
+		else
+			assert(row.dest.to == target)
+		end
 	end
 end
 -- Choosing a buy in the panel starts its quote. Redrawing that selection shares the read.
@@ -1981,14 +1989,13 @@ local function on(i)
 	FOCUS_PANEL()
 	return K.built.items[i]
 end
--- a thing whose verb cannot act here (a cancel away from the house), as a tool page's: cross is its way in,
--- its page, and says so; its verb greyed at the page's foot
+-- a self-executing errand whose verb cannot act here (a cancel away from the house):
+-- cross shows its greyed reason and does not navigate into an inner page
 local it = on(1)
 local w, cant = crossWords()
-if not (w == "Cancel both Light Feather lots" and not cant) then bad("a greyed verb: cross says %s (cant %s)", tostring(w), tostring(cant)) end
+if not (w == "Not here" and cant) then bad("a greyed verb: cross says %s (cant %s)", tostring(w), tostring(cant)) end
 press()
-if not (K.nav:Depth() == 2 and K.built.address == "errand:1") then bad("a greyed verb: cross did %s", where()) end
-select(2, WC.Panel.Page()).circle()
+if K.nav:Depth() ~= 1 then bad("a greyed verb: cross navigated to %s", where()) end
 local before = where()
 
 -- a thing whose verb acts (a collect at the open mailbox): cross says its verb and presses it, its errand named
@@ -1999,14 +2006,12 @@ COLLECTED, PRESSING = 0, nil
 press()
 if COLLECTED ~= 1 or where() ~= before then bad("a verb: cross did %s, collected %s, pressing %s", where(), tostring(COLLECTED), tostring(PRESSING)) end
 
--- a thing with no verb now (after another errand): cross says its name and opens its page
+-- a waiting errand (after another errand): self-executing row has no nav dest and stays put
 it = on(3)
 w = crossWords()
-if w ~= "Post them" then bad("a waiting thing: cross says %s", tostring(w)) end
+if w ~= nil then bad("a waiting errand: cross says %s", tostring(w)) end
 press()
-if not (K.nav:Depth() == 2 and K.built.address == "errand:3") then bad("a waiting thing: cross did %s", where()) end
-WC.Panel.Page()
-select(2, WC.Panel.Page()).circle()
+if K.nav:Depth() ~= 1 then bad("a waiting errand: cross navigated to %s", where()) end
 
 -- a door: cross says where it goes and goes there
 it = on(4)
@@ -2040,25 +2045,19 @@ w = crossWords()
 if w ~= "Cancel 4 for 12c" then bad("a secure act: cross says %s", tostring(w)) end
 press()
 if ran ~= true then bad("a secure act: ran %s, not inside the player's press", tostring(ran)) end
--- Never combine tap-to-navigate (dest) and hold-to-act on the same row:
--- an errand row on a panel list with a hold action drops the hold so it stays pure navigation,
--- and opening errand:1 puts the hold action on its dedicated ACTIONS command row (no dest).
+-- Errands are self-executing with a single interaction mode (never tap-to-navigate + hold):
+-- a hold action executes directly on the errand row itself (no inner execution page), and a tap does nothing.
 PRESS = { words = "Cancel 4 for 12c", secure = true, hold = WC.HOLD, fn = function() ran = "held" end }
-local navIt = on(1)
-if navIt.action and navIt.action.hold then bad("panel row combined dest navigation with a hold action") end
-if crossWords() ~= "Cancel both Light Feather lots" then bad("hold-backed errand row in list did not stay pure navigation: %s", tostring(crossWords())) end
-press()
-if not (K.nav:Depth() == 2 and K.built.address == "errand:1") then bad("tapping errand row did not navigate to errand:1: %s", where()) end
 local actIt = on(1)
-if actIt.dest then bad("errand ACTIONS hold row must not have dest navigation") end
+if actIt.dest then bad("self-executing errand row must not have dest navigation") end
+if crossWords() ~= "Cancel 4 for 12c" then bad("hold errand row did not expose its verb directly: %s", tostring(crossWords())) end
 ran = nil
 press()
-if ran then bad("a hold: a tap acted") end
+if ran or K.nav:Depth() ~= 1 then bad("a hold: a tap acted or navigated (%s, %s)", tostring(ran), where()) end
 WCWinCross:Click("LeftButton", true)
 NOW = NOW + 1
 WCWinCross:Click("LeftButton", false)
 if ran ~= "held" then bad("a hold: held past its time, nothing ran") end
-select(2, WC.Panel.Page()).circle()
 
 -- with the mouse, a thing's secure act is its verb at the panel's foot, clicked through its secure surface,
 -- run inside the player's press

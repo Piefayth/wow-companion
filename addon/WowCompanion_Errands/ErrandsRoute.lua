@@ -96,15 +96,10 @@ end
 
 local function selectErrand(row) E.Select(row and row.e) end
 
--- An errand's row, one shape wherever it stands (a plan's step, a standing errand: the player,
--- 2026-12-09, "standing errands aren't laid out the same as the other errands"): a thing, always a
--- stop, unboxed, a tick when done and an open ring while not, both in the joints' bronze, its state as
--- WC.Errands.State says it (distance: its fixed column's words). Cross is its verb, greyed with its word
--- when it cannot act; square guides there.
--- key: "step:" on a plan's page, "errand:" a standing errand on the front. E.Row: every view that lists
--- an errand as the Errands tab does draws this row (the agent's panel, WC.Pages' errand pages), its
--- destination where a view opens an errand's own page.
-local function errandRow(e, distance, key)
+-- An errand's row, one shape wherever it stands (a plan's step, a standing errand, the agent's
+-- panel): self-executing, never a door into an inner page. Cross is its verb (tap or hold),
+-- greyed with its word when it cannot act; square guides there; triangle opens its menu.
+function E.Row(e, distance, key)
 	local row = WC.Row.Thing { key = key .. e.id, name = stepName(e), e = e, select = selectErrand, menu = menu(e),
 		icon = { atlas = e.doneAt and "common-icon-checkmark" or "talents-node-circle-gray", size = 14,
 		tint = e.doneAt and S.BRONZE_LIT or { S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.6 } } }
@@ -117,14 +112,7 @@ local function errandRow(e, distance, key)
 	if not e.doneAt and row.spot then row.secondary = { words = "Guide me", fn = function() E.Aim(e) end } end
 	return row
 end
-function E.Row(e, distance, key)
-	local row = errandRow(e, distance, key)
-	row.dest = WC.Row.To("errand:" .. e.id)
-	-- Never combine tap-to-navigate (dest) and hold-to-act on the same row:
-	-- hold actions live on the dedicated ACTIONS command row inside errand:<id>.
-	if row.action and row.action.hold then row.action = nil end
-	return row
-end
+local errandRow = E.Row
 -- Beside an errand or a plan, one panel (its route's map over it): the place (a stop's name, a standing
 -- errand's place) as its title, then the errand's state in its tone, and one label and value a fact in
 -- the same order every time, each laid whether its value is known yet or not (the player, 2026-12-09:
