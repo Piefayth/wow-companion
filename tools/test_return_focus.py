@@ -12,13 +12,10 @@ alone: a bag item used at the auction house left the cursor in the bags (the pla
   - in a fight, and for a hidden window, nothing is called.
 """
 import os
-import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
-
-ENGINE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "addon", "WowCompanion", "Engine.lua")
 
 GAME = r"""
 CALLS, FIGHT = 0, false
@@ -48,20 +45,14 @@ function STATE()
 	return table.concat(t, ",") .. " focus " .. tostring(M.focusedFrame and M.focusedFrame.name)
 end
 WC = {}
-local function manager() return M end
+function manager() return M end
 """
 
 
 def main():
-    engine = open(ENGINE, encoding="utf-8").read()
-    parts = []
-    for name in ("IsFocused", "ReturnFocus"):
-        m = re.search(r"(?ms)^(\s*)function WC\.%s\(.*?^\1end$" % name, engine)
-        if not m:
-            sys.exit("WC.%s not found in Engine.lua" % name)
-        parts.append(m.group(0))
     lua = luagame.runtime()
-    lua.execute(GAME + "\n".join(parts))
+    lua.execute(GAME)
+    luagame.engine(lua, "IsFocused", "ReturnFocus")
     problems = []
 
     def want(name, got, expect):
@@ -81,6 +72,7 @@ def main():
     want("in a fight nothing is called", lua.eval("CALLS"), 0)
     lua.execute("BAGS.shown = false CALLS = 0 WC.ReturnFocus(BAGS)")
     want("a hidden window is not asked for", lua.eval("CALLS"), 0)
+    engine = luagame.ENGINE
     panels = engine[engine.index('local panels = kept'):engine.index('-- Tell the controller')]
     lua.execute(GAME + r"""
 local E, owed = {}, {}

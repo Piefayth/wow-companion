@@ -55,7 +55,6 @@ PLAQUE_UP = 30  # Window.lua's: the rim's top line, from the piece's top
 HEAD = 7  # Window.lua's IDLE_HEAD
 X0, X1, R = 3, 77, 4.5  # the plaque's sides and its corners' radius (the chosen tab's sides too)
 TRIM = 0.85  # the trim's half-width, on the plaque's edge
-EDGE = TRIM + 0.3  # the plaque's outer edge out from its outline: the trim and its dark line
 TUCK = 3.2  # units above the rim the plaque starts into the slot's shade
 PX_4K = 2.7  # 4K pixels a UI unit: the game tiles the slate a texel a pixel
 IDLE = 0.7  # the idle tabs' trim: the rim's bronze this much darker

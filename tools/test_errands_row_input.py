@@ -2,17 +2,16 @@
 A plan selection previews its route. Open enters it and Guide me aims at its next stop.
 """
 from pathlib import Path
-import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import luagame
 from wowsim.market import CORE, load_errands_route as load
 
 
 def main():
     lua = load()
-    engine = (Path(CORE) / "Engine.lua").read_text(encoding="utf-8")
-    lua.execute(re.search(r"(?ms)^(\s*)function WC\.Pointed\(.*?^\1end$", engine)[0])
+    luagame.engine(lua, "Pointed")
     keys = (Path(CORE).parent / "WowCompanion_Agent" / "WindowKeys.lua").read_text(encoding="utf-8")
     lua.execute("""
 WC.Window = WC.Window or {}

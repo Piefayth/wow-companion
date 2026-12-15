@@ -13,7 +13,6 @@ ROOT = str(REPO_ROOT)
 CORE = str(DEFAULT_ADDON_ROOT / "WowCompanion")
 BAGS = str(DEFAULT_ADDON_ROOT / "WowCompanion_Bags")
 MARKET = DEFAULT_ADDON_ROOT / "WowCompanion_Market"
-ERRANDS_DIR = DEFAULT_ADDON_ROOT / "WowCompanion_Errands"
 
 CORE_TOOL_FILES = (
     "WowCompanion/ItemNames.lua", "WowCompanion/Background.lua", "WowCompanion/Style.lua",

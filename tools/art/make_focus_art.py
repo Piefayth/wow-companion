@@ -28,7 +28,7 @@ edge in two either side of it and the line runs on through.
 The glow is drawn on a Field, the distance out from the outline: a bright
 line hugs the outline and a warm bronze halo fades out from it (halo()).
 
-The pointer points right, its tip at POINTER_TIP (texels): a faceted bronze
+The pointer points right, its tip at TIP: a faceted bronze
 blade lit from the top left, a dark outline and a soft shadow so it reads on the
 dark window and on bright ground alike.
 
@@ -158,7 +158,6 @@ POINTER_SIZE = 64
 # in screen px of its 32 px box: the tip, the blade's blunt back corners, its notch
 TIP = (29.0, 16.0)
 BLADE = [TIP, (11.0, 2.2), (7.0, 4.2), (15.0, 16.0), (7.0, 27.8), (11.0, 29.8)]
-POINTER_TIP = (TIP[0] * TX, TIP[1] * TX)
 METAL = (np.array((96, 68, 40.0)), np.array((172, 134, 88.0)), np.array((242, 212, 160.0)))
 
 

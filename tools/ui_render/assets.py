@@ -486,13 +486,6 @@ class AssetStore:
         self.missing_textures.clear()
         self.missing_atlases.clear()
 
-    def get_misses(self) -> Dict[str, List[str]]:
-        return {
-            "fonts": sorted(self.missing_fonts),
-            "textures": sorted(self.missing_textures),
-            "atlases": sorted(self.missing_atlases),
-        }
-
     def _load_all(self) -> None:
         # Read build_key from CASC
         s = self.casc

@@ -15,13 +15,12 @@ Supports:
 - Relative sibling/ancestor anchors & effective scale inheritance
 - ScrollFrame scrollChild offset (-horizScroll, +vertScroll) & SetClipsChildren clip propagation
 - Intrinsic FontString sizing (width before wrapped height) via FontEngine
-- OnSizeChanged dispatch with bounded cycle guard
 - Automated layout sanity audit (overlapping FontStrings & parent/well text overflows)
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from ui_render.assets import AssetStore, FontSpec, get_store
 from ui_render.text import FontEngine, TextLayout
@@ -131,35 +130,6 @@ class SolvedRect:
         return (self.left, screen_h - self.top, self.right, screen_h - self.bottom)
 
 
-def normalize_anchor_args(parent_id: Optional[int], args: Tuple[Any, ...], resolve_id: Callable[[Any], Optional[int]]) -> Anchor:
-    """Normalize WoW's overloaded SetPoint(...) signatures into an Anchor."""
-    point = str(args[0]).upper() if args else "CENTER"
-    if point not in POINT_FRACS:
-        point = "CENTER"
-    n = len(args)
-    if n == 1:
-        return Anchor(point, parent_id, point, 0.0, 0.0)
-    if n >= 2 and isinstance(args[1], (int, float)):
-        ox = float(args[1])
-        oy = float(args[2]) if n >= 3 and isinstance(args[2], (int, float)) else 0.0
-        return Anchor(point, parent_id, point, ox, oy)
-    rel_id = resolve_id(args[1]) if n >= 2 else parent_id
-    if rel_id is None:
-        rel_id = parent_id
-    if n == 2:
-        return Anchor(point, rel_id, point, 0.0, 0.0)
-    if n >= 3 and isinstance(args[2], (int, float)):
-        ox = float(args[2])
-        oy = float(args[3]) if n >= 4 and isinstance(args[3], (int, float)) else 0.0
-        return Anchor(point, rel_id, point, ox, oy)
-    rel_point = str(args[2]).upper() if args[2] is not None else point
-    if rel_point not in POINT_FRACS:
-        rel_point = point
-    ox = float(args[3]) if n >= 4 and isinstance(args[3], (int, float)) else 0.0
-    oy = float(args[4]) if n >= 5 and isinstance(args[4], (int, float)) else 0.0
-    return Anchor(point, rel_id, rel_point, ox, oy)
-
-
 def _intersect_rects(
     a: Optional[Tuple[float, float, float, float]],
     b: Optional[Tuple[float, float, float, float]],
@@ -248,46 +218,7 @@ class LayoutSolver:
         spacing = node.line_spacing if node.line_spacing else spec.spacing
         return fpath, fheight, fflags, spacing, spec.color
 
-    def solve(
-        self,
-        nodes: Dict[int, LayoutNode],
-        root_id: int,
-        on_size_changed: Optional[Callable[[int, float, float], None]] = None,
-        prev_sizes: Optional[Dict[int, Tuple[float, float]]] = None,
-        max_passes: int = 6,
-    ) -> Dict[int, SolvedRect]:
-        """Solve every node's exact WoW rect, scale, alpha, visibility, and clip rect."""
-        if prev_sizes is None:
-            prev_sizes = {}
-        size_fire_counts: Dict[int, int] = {}
-        solved: Dict[int, SolvedRect] = {}
-
-        for _pass in range(max_passes):
-            solved = self._solve_once(nodes, root_id)
-            if on_size_changed is None:
-                break
-            changed: List[Tuple[int, float, float]] = []
-            for nid, rect in solved.items():
-                if nid == root_id:
-                    continue
-                node = nodes.get(nid)
-                if not node or node.kind in ("Texture", "FontString", "Line", "AnimationGroup", "Animation"):
-                    continue
-                w, h = rect.width, rect.height
-                old = prev_sizes.get(nid)
-                if old is None or abs(old[0] - w) > 0.05 or abs(old[1] - h) > 0.05:
-                    cnt = size_fire_counts.get(nid, 0)
-                    if cnt < 4:
-                        size_fire_counts[nid] = cnt + 1
-                        prev_sizes[nid] = (w, h)
-                        changed.append((nid, w, h))
-            if not changed:
-                break
-            for nid, w, h in changed:
-                on_size_changed(nid, w, h)
-        return solved
-
-    def _solve_once(self, nodes: Dict[int, LayoutNode], root_id: int) -> Dict[int, SolvedRect]:
+    def solve(self, nodes: Dict[int, LayoutNode], root_id: int) -> Dict[int, SolvedRect]:
         # Map scrollChild -> parent ScrollFrame and _sbTex -> parent StatusBar
         scroll_host_of: Dict[int, int] = {}
         sb_host_of: Dict[int, int] = {}

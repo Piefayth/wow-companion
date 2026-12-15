@@ -31,7 +31,6 @@ import check_deps as cd  # noqa: E402
 PROVIDE_RE = re.compile(r"""\bWC\.Provide\s*\(\s*["']([^"']+)["']""")
 USE_CAP_RE = re.compile(r"""\bWC\.(?:Use|Has)\s*\(\s*["']([^"']+)["']""")
 ADDON_PATH_RE = re.compile(r"""addon[/\\]([A-Za-z0-9_]+)(?:[/\\]([A-Za-z0-9_.-]+\.(?:lua|toc)))?""")
-QUOTED_STR_RE = re.compile(r"""["']([A-Za-z0-9_./\\-]+)["']""")
 
 
 def _norm(path):

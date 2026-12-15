@@ -14,7 +14,7 @@ import json
 from typing import Any, Dict, List, Optional, Tuple
 
 from ui_render.assets import AssetStore, FontSpec, get_store
-from ui_render.layout import Anchor, LayoutNode, LayoutSolver, SolvedRect, audit_layout, normalize_anchor_args
+from ui_render.layout import Anchor, LayoutNode, LayoutSolver, SolvedRect, audit_layout
 from ui_render.text import FontEngine, TextLayout
 
 _BRIDGE_LUA = r"""
@@ -1170,24 +1170,11 @@ class UIBridge:
             return self.solved
         self._solving = True
         try:
-            def on_size(nid: int, w: float, h: float) -> None:
-                if not fire_size_events:
-                    return
-                # Push latest solved rects before firing Lua OnSizeChanged so handlers read fresh GetWidth/GetHeight!
-                self._push_solved_to_lua(self.solved)
-                g.UI_DIRTY = False
-                self._fire_size_fn(nid, w, h)
-                # Re-collect nodes if handler mutated anchors/sizes
-                if g.UI_DIRTY:
-                    new_nodes, _ = self._collect_nodes()
-                    self.nodes.clear()
-                    self.nodes.update(new_nodes)
-
             # Bounded multi-pass loop: solve -> push -> fire OnSizeChanged -> re-solve if dirty
             size_fire_counts: Dict[int, int] = {}
             for _pass in range(6):
                 self.nodes, self.root_id = self._collect_nodes()
-                self.solved = self.solver._solve_once(self.nodes, self.root_id)
+                self.solved = self.solver.solve(self.nodes, self.root_id)
                 self._push_solved_to_lua(self.solved)
                 g.UI_DIRTY = False
                 if not fire_size_events:

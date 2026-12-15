@@ -1214,8 +1214,7 @@ def run(texts, character, map_, x, y, preread, hide=(), market=None):
     lua.execute(SETUP)
     lua.execute(WAITING)
     walking(lua, map_)
-    engine = open(os.path.join(CORE, "Engine.lua"), encoding="utf-8").read()
-    lua.execute(re.search(r"(?ms)^(\s*)function WC\.ChildFrame\(.*?^\1end$", engine).group(0))
+    luagame.engine(lua, "ChildFrame")
     for name in ("ItemNames.lua", "Background.lua", "Style.lua", "Motion.lua", "Nav.lua", "Chart.lua", "Aim.lua"):
         lua.execute(open(os.path.join(CORE, name), encoding="utf-8").read())
     lua.execute("WC.Problem = WC.Problem or function(text) error(text, 0) end")  # a job that throws: a failure here

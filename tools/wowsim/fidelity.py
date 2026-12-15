@@ -171,25 +171,6 @@ def load_blizzard_api_catalog(ui_source: Optional[str] = None) -> Dict[str, Any]
     }
 
 
-def _classify_lua_fn(lua: Any, expr: str) -> str:
-    """Classify a Lua function expression as missing, silent_noop, static, or stateful."""
-    res = lua.eval(f"""(function()
-        local fn = {expr}
-        if type(fn) ~= "function" then return "missing" end
-        local info = debug.getinfo(fn, "Su")
-        if not info then return "implemented" end
-        if info.what == "C" then return "stateful" end
-        if info.linedefined == info.lastlinedefined and info.linedefined > 0 then
-            return "oneliner"
-        end
-        return "stateful"
-    end)()""")
-    if res != "oneliner":
-        return str(res)
-    # Inspect the exact source line in client.py / world.py / link.py / security.py if possible
-    return "oneliner"
-
-
 def _scan_noop_bodies_in_wowsim() -> Tuple[Set[str], Set[str]]:
     """Scan tools/wowsim/*.py Lua blocks for literal empty no-op functions `function(...) end`."""
     noop_names: Set[str] = set()
