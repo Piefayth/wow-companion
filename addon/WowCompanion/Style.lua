@@ -1676,7 +1676,6 @@ Style.UNKNOWN = "?"
 -- larger's middle.
 Style.PARCHMENT = { 0.96, 0.92, 0.82 }
 Style.CAPTION = { 0.96, 0.92, 0.82, 0.8 }
-Style.BRASS = { 0.78, 0.54, 0.28 }
 Style.SAGE = { 0.46, 0.72, 0.50 }
 Style.SAGE_TEXT = { 0.57, 0.82, 0.59 }
 Style.AMBER_TEXT = { 0.90, 0.69, 0.39 }
@@ -2094,10 +2093,6 @@ function Style.Summary(owner)
 			headH = headH, boxH = boxH, cue = cue, cueH = cueH, totalH = totalH,
 			nBars = #barPlans, nLeads = #leads, nSecs = #secs, nDetails = #details,
 		}
-	end
-	function summary:Measure(facts, w)
-		local p = plan(facts, w)
-		return p and p.totalH or 0
 	end
 	function summary:EachText(visit)
 		if self.head and self.head:IsShown() then
@@ -3165,12 +3160,6 @@ do
 			if oa ~= ob then return oa < ob end
 			return (a._seq or 0) < (b._seq or 0)
 		end)
-		Style.RedrawHeadIndicators()
-	end
-	function Style.RemoveHeadIndicator(key)
-		for i = #registered, 1, -1 do
-			if registered[i].key == key then table.remove(registered, i) end
-		end
 		Style.RedrawHeadIndicators()
 	end
 	function Style.HeadIndicators(head, onChange)

@@ -3,8 +3,7 @@
 -- chosen for it once and kept, per character. It requires the suite's core,
 -- SimpleController, whose editor edits its bars; its settings are its own pages in
 -- Options > AddOns (Settings.lua). Saved: SimpleControllerBarsDB, per character. Its
--- public API is SimpleControllerBars (API.lua). In game, tools/sc_bars_test.py adds a
--- guided test run: a panel says what to press, and each step checks the real slots.
+-- public API is SimpleControllerBars (API.lua).
 --
 -- The rules, with no game API: which chords there are, where each keeps its spells,
 -- and the secure snippet that picks a press's chord in play. Tested by

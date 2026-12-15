@@ -142,8 +142,7 @@ function M.Refusals()
 	WowCompanionMarketDB.mailRefusals = WowCompanionMarketDB.mailRefusals or {}
 	return WowCompanionMarketDB.mailRefusals
 end
-local job, result
-function M.Collection() return result end
+local job
 local loop = WC.KeptFrame("Market/Mail.loop")
 loop:Hide()
 
@@ -157,7 +156,7 @@ local function finish(why)
 		interrupted = c.land
 		if C_Mail.IsCommandPending() then commands:Show() end
 	end
-	result = { status = interrupted and "interrupted" or not why and "collected" or c.took > 0 and "partial" or "blocked",
+	local result = { status = interrupted and "interrupted" or not why and "collected" or c.took > 0 and "partial" or "blocked",
 		took = c.took, reason = why }
 	if not c.one then WC.Say(("Mail: took %d.%s"):format(c.took, why and (" " .. why) or "")) end
 	WC.Send("MAIL_TAKE")
@@ -173,7 +172,6 @@ local function take(c, m, it)
 	if not same(m) or C_Mail.IsCommandPending() then return false, "Letter changed." end
 	if it and m.cod > 0 and (not c.one or not pressing() or m.cod > GetMoney()) then return false, "COD" end
 	local shown, total = GetInboxNumItems()
-	result = { status = "pending", took = c.took }
 	local l = { index = m.index, sender = m.sender, subject = m.subject, shown = shown, total = total, at = GetTime() }
 	if not it then
 		l.key, l.rec = moneyKey(m), (m.invoice or m.houseKind == "outbid")
@@ -391,7 +389,6 @@ end
 local function collect(pick, onDone, errand, letter)
 	local ok, why = M.CanCollect()
 	if not ok then return WC.Say(("Mail: %s."):format(why)) end
-	result = { status = "pending", took = 0 }
 	job = { letter = letter, pick = pick or function() return true end, onDone = onDone, errand = errand,
 		took = 0, failed = {}, next = 0 }
 	loop:Show()

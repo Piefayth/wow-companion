@@ -1242,7 +1242,6 @@ WC.Provide("errands", "Errands", {
 	aim = function(e) return E.Aim(e) end,
 	add = function(spec) return E.Add(spec) end,
 	following = function() return E.Following() end,
-	currentStep = function(plan, openOnly) return E.CurrentStep(plan, openOnly) end,
 }, { rank = 10 })
 
 -- the agents' view of the list, in the context export

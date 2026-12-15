@@ -530,7 +530,7 @@ def station_readings(lives, tracks, rungs):
 
 def bearing_off(facing, px, py, cx, cy):
     """Signed degrees from player facing (radians, 0 north, CCW) to creature at (cx, cy) in yards
-    (x east, y south), matching tools/soft_cone.py, and distance in yards."""
+    (x east, y south), and distance in yards."""
     dx, dy = cx - px, cy - py
     toward = math.atan2(-dx, -dy)
     off = (toward - facing + math.pi) % (2 * math.pi) - math.pi

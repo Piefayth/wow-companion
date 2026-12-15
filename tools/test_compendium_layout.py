@@ -161,9 +161,9 @@ local function stable()
     assert(buttons(u.header.buttons)==head)
 end
 local function resizeDetails()
-    local before = u.factSummary:Measure(details, 500)
+    local before = u.factSummary:Plan(details, 500).totalH
     details = #details==1 and {{"Level","12"},{"Type","Beast"},{"Reaction","Friendly"}} or {{"Level","12"}}
-    assert(before~=u.factSummary:Measure(details, 500))
+    assert(before~=u.factSummary:Plan(details, 500).totalH)
     u.drawShown()
     stable()
 end

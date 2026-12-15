@@ -454,14 +454,14 @@ WC.Alts = {
 	Count = function() return 13, { { name = "A", bank = 7, mail = 6 } } end,
 }
 do
-	WC.LiveValue.RegisterBank(function() return NOW end)
+	WC.LiveValue.bankAt = NOW
 	WC.Provide("compendium", "Bank", {
 		sparse = function() return nil, true, nil end })
 	local comp = WC.Use("compendium")
 	local a, b = comp.sparse()
 	assert(a == nil and b and select("#", comp.sparse()) == 3)
 	assert(WC.LiveValue.Read({kind="bank_count", id=8170}).value == "13")
-	WC.LiveValue.RegisterBank(nil)
+	WC.LiveValue.bankAt = nil
 	WC.Provide("compendium", "Bank", {})
 	GetProfessions = function() return nil, nil, 3 end
 	GetProfessionInfo = function(i) assert(i == 3) return "Cooking", nil, 42, 75, nil, nil, 185 end
@@ -476,6 +476,72 @@ do
 	assert(aura().done == nil)
 	C_UnitAuras.GetPlayerAuraBySpellID = function() end
 	assert(aura().done == false)
+	-- Secret values & restricted Blizzard APIs across currency, xp, reputation, and quest
+	local function readKind(kind) return WC.LiveValue.Read({kind=kind, id=1, need=3}) end
+	local function throws() error("restricted") end
+	local function missing(kind)
+		local r = readKind(kind)
+		assert(r.status == "unavailable" and r.progress == nil and r.done == nil and not r.state, kind)
+	end
+	local origCurr, origXP, origXPMax, origLvl, origMaxLvl, origRep, origQL =
+		C_CurrencyInfo, UnitXP, UnitXPMax, UnitLevel, GetMaxPlayerLevel, C_Reputation, C_QuestLog
+	C_CurrencyInfo = { GetCurrencyInfo = throws }
+	missing("currency")
+	local coin = {}
+	C_CurrencyInfo.GetCurrencyInfo = function() return coin end
+	missing("currency")
+	coin.quantity = SECRET
+	missing("currency")
+	coin.quantity = 0
+	local cr = readKind("currency")
+	assert(cr.value == "0 / 3" and cr.progress == 0 and cr.done == false)
+
+	UnitXP, UnitXPMax, UnitLevel = nil, nil, nil
+	missing("xp")
+	assert(readKind("xp").label == "XP")
+	UnitXP, UnitXPMax, UnitLevel = throws, throws, throws
+	missing("xp")
+	local level, limit = 12, 100
+	UnitLevel = function() return level end
+	GetMaxPlayerLevel = function() return 60 end
+	UnitXPMax = function() return limit end
+	missing("xp")
+	UnitXP = function() return 0 end
+	local xr = readKind("xp")
+	assert(xr.label == "Level 12" and xr.progress == 0 and xr.value == "0%")
+	limit = 0
+	missing("xp")
+	level = 60
+	assert(readKind("xp").value == "Max")
+
+	C_Reputation = { GetFactionDataByID = throws }
+	missing("reputation")
+	local rep = { nextReactionThreshold = 3 }
+	C_Reputation.GetFactionDataByID = function() return rep end
+	missing("reputation")
+	rep.currentStanding = 0
+	assert(readKind("reputation").value == "0" and not readKind("reputation").progress)
+	rep.currentReactionThreshold = 0
+	assert(readKind("reputation").value == "0 / 3" and readKind("reputation").progress == 0)
+	rep.nextReactionThreshold = SECRET
+	assert(readKind("reputation").value == "0" and not readKind("reputation").progress)
+
+	C_QuestLog = { IsQuestFlaggedCompleted = function() return false end, GetLogIndexForQuestID = function() return 1 end }
+	missing("quest")
+	assert(readKind("quest").mark == WC.Style.QUEST.log)
+	C_QuestLog.IsComplete = throws
+	missing("quest")
+	local complete
+	C_QuestLog.IsComplete = function() return complete end
+	missing("quest")
+	complete = SECRET
+	missing("quest")
+	complete = false
+	assert(readKind("quest").state == "accepted" and readKind("quest").status == "ready")
+	complete = true
+	assert(readKind("quest").state == "complete" and readKind("quest").value == "Ready")
+	C_CurrencyInfo, UnitXP, UnitXPMax, UnitLevel, GetMaxPlayerLevel, C_Reputation, C_QuestLog =
+		origCurr, origXP, origXPMax, origLvl, origMaxLvl, origRep, origQL
 end
 local inventory = WC.LiveValue.Inventory(8170)
 assert(inventory[1].bags == 11 and inventory[1].bank == 7 and inventory[1].mail == 6)
@@ -506,9 +572,9 @@ do
 	assert(bank.count == nil and bank.status == "unavailable" and WC.LiveValue.Owned(8170) == nil)
 	C_Item.GetItemCount = original
 end
-WC.LiveValue.RegisterBank(function() return NOW end)
+WC.LiveValue.bankAt = NOW
 assert(WC.LiveValue.HeldItems({ [8170] = true })[8170].bank == 13)
-WC.LiveValue.RegisterBank(nil)
+WC.LiveValue.bankAt = nil
 do
 	local bank, interact, enum, slots = C_Bank, C_PlayerInteractionManager, Enum, C_Container.GetContainerNumSlots
 	Enum = { BankType = { Character = 1 }, PlayerInteractionType = { Banker = 2 } }
@@ -2842,7 +2908,7 @@ def test_aesthetic_and_scroll():
         and S.FONT.caption == "WowCompanionFontCaption" and S.FONT.caps == "WowCompanionFontCaps",
         "Style.FONT faces (20/16/14/13) must exist")
     assert(S.FONT.bodySmall == nil, "bodySmall must remain removed")
-    assert(S.BRASS and S.SAGE and S.SAGE_TEXT and S.AMBER_TEXT, "calm semantic palette constants must exist")
+    assert(S.SAGE and S.SAGE_TEXT and S.AMBER_TEXT, "calm semantic palette constants must exist")
     assert(S.Rich("Brew **four** in `Alchemy` now.") == "Brew |cffffdfa2four|r in |cff9ad5ffAlchemy|r now.",
         "Style.Rich must format **bold** and `code`")
 

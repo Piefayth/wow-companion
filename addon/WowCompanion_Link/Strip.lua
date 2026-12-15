@@ -17,7 +17,7 @@ do
 	local CELL, COLS = 4, 256
 	local frame, pool, hideTimer
 	local function build()
-		frame = CreateFrame("Frame", "WowCompanionStrip", UIParent)
+		frame = WC.ChildFrame("Frame", UIParent, true, "WowCompanionStrip")
 		frame:SetIgnoreParentScale(true)
 		frame:SetFrameStrata("TOOLTIP")
 		frame:SetFrameLevel(9999)

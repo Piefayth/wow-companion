@@ -226,9 +226,6 @@ local function equipment()
 	return worn
 end
 
--- Optional recorder returns the time of the last complete character bank read.
-function LV.RegisterBank(reader) LV.bankReader = reader end
-
 local function atBank()
 	local banker = Enum and Enum.PlayerInteractionType and Enum.PlayerInteractionType.Banker
 	return banker and observe(C_PlayerInteractionManager and C_PlayerInteractionManager.IsInteractingWithNpcOfType, banker)
@@ -249,8 +246,7 @@ local function bankTime()
 		LV.bankAt = time()
 		return LV.bankAt, "bank"
 	end
-	local at = LV.bankAt or readNumber(LV.bankReader)
-	if at then return at, "snapshot" end
+	if LV.bankAt then return LV.bankAt, "snapshot" end
 end
 
 local function quantity(n, source, at)

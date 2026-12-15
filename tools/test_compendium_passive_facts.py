@@ -164,8 +164,8 @@ do
         local h, xs = nil, {}
         for _, tick in ipairs({{"…"}, {"85 yd"}, {"1,020 yd"}, {"1,020 yd", "Roams"}, {"0 yd", "within 1,020 yd"}}) do
             away[2], away.sub = tick[1], tick[2]
-            h = h or sm:Measure(rows, width)
-            assert(sm:Measure(rows, width) == h and sm:Set(rows, 0, 0, width, h) == -h)
+            h = h or sm:Plan(rows, width).totalH
+            assert(sm:Plan(rows, width).totalH == h and sm:Set(rows, 0, 0, width, h) == -h)
             assert(sm.layout.vRules == (width == w and 2 or width == w - 1 and 1 or 0))
             for i=1,sm.layout.vRules do
                 local x = sm.vRules[i].pts.TOPLEFT[1]
@@ -187,7 +187,7 @@ do
     local after = entity.heatRow(e, pmap, p, {heat=true})
     assert(before.sample and before.subSample and after.sub)
     for _, width in ipairs({200, 300, 605}) do
-        assert(sm:Measure({fRows.Away, before}, width) == sm:Measure({fRows.Away, after}, width))
+        assert(sm:Plan({fRows.Away, before}, width).totalH == sm:Plan({fRows.Away, after}, width).totalH)
     end
 end
 local wideCreature = {
@@ -196,7 +196,7 @@ local wideCreature = {
     { "Killed", "734", role = "detail" },
     { "Reaction", "Hostile", role = "detail" },
 }
-local wideH = sm:Measure(wideCreature, 605)
+local wideH = sm:Plan(wideCreature, 605).totalH
 local wideEnd = sm:Set(wideCreature, 2, -100, 605)
 assert(sm.layout.beside and not sm.layout.hasHeading and sm.layout.hasVRule and sm.layout.vRules == 2 and sm.layout.rules == 0
     and sm.layout.groups == 3 and sm.layout.leads == 1 and sm.layout.secondary == 1 and sm.layout.details == 2,
@@ -281,7 +281,7 @@ local manyDetails = {
     { "Roam", "working out", role = "detail" },
     { "Place", "others'", role = "detail" },
 }
-local tallH = sm:Measure(manyDetails, 605)
+local tallH = sm:Plan(manyDetails, 605).totalH
 assert(tallH > 95, "5 details should exceed 95 so wide trimming is exercised")
 sm:Set(manyDetails, 2, -100, 605, 92)
 assert(sm.layout and sm.layout.height <= 92 and sm.layout.leads == 1 and sm.layout.secondary == 1 and sm.layout.details == 4,

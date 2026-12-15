@@ -12,7 +12,6 @@ local EVENTS = { "CHAT_MSG_GUILD", "CHAT_MSG_OFFICER", "CHAT_MSG_PARTY", "CHAT_M
 local function recent()
 	SimpleControllerKeyboardDB = SimpleControllerKeyboardDB or {}
 	local db = SimpleControllerKeyboardDB
-	db.phrases = nil -- the old counted list, which mixed the two
 	db.recent = db.recent or {}
 	return db.recent
 end

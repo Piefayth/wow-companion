@@ -69,19 +69,19 @@ BASE = {
     "common": set(),
     "compendium": suites("""
         book chart checklist checklist_window checkpoint claim_zones combatlog compendium_chart_mouse
-        compendium_cow_cache compendium_dev_load compendium_find_input compendium_foundations
+        compendium_cow_cache compendium_find_input compendium_foundations
         compendium_layout compendium_models compendium_mouse_commands compendium_mouse_map
         compendium_pad_read compendium_pad_sections compendium_passive_facts compendium_precompute
         compendium_priority_live compendium_providers compendium_quotes compendium_recent
         compendium_row_input compendium_spells compendium_trail compendium_wave3 creature_map
         data_coverage drop_geography eglink_gaps eglink_pack harvest harvest_archive harvest_mode loot lootdata map_look
-        map_overlays npc_identity pack_publish places_fusion places_pack places_truth plates
-        presence_batch profession_spells record_off sim_places soft_cone spells_pack terrain_publish
+        map_overlays npc_identity pack_publish places_fusion places_pack
+        presence_batch profession_spells record_off sim_places spells_pack terrain_publish
     """),
     "agent": COMPANION_BOOT | suites("""
-        agent_panel agent_usage bar_step combat_window conversation_mouse_focus dynamic_tabs export impact
+        agent_panel agent_usage bar_step combat_window dynamic_tabs export impact
         jobs link_receipts preview preview_lock preview_session providers sandbox saveguard startup_clock
-        stream_channel transcript_live triage usage_hover window_frames wowsim_fidelity wowsim_thirdparty
+        stream_channel transcript_live triage wowsim_fidelity wowsim_thirdparty
     """),
     "nav": suites("""
         approach arrow arrow_display arrow_incidents crown fieldlap nav/itineraries nav/terrain
@@ -92,11 +92,11 @@ BASE = {
         bags_evaluate bags_full bags_swap counter_buy_mouse crafts errand_kinds errands_house errands_route
         errands_row_input farm houselog item_asks item_card items mail_places mailbox market_pages
         market_planner market_price market_scan money_words post purchase reads saves scans
-        selection_leaves stats tool_page_waits
+        selection_leaves tool_page_waits
     """),
     "motion": suites("""
         background bars_layout chat_motion controller_mouse_parity input_parity lamp_scale motion_core
-        mouse_buttons mouse_controls nav offline_ui page_chrome return_focus sc_collections simplecontroller tabs
+        mouse_buttons mouse_controls nav offline_ui page_chrome sc_collections simplecontroller tabs
         window_cross
     """),
     "mcp": set(),
@@ -107,7 +107,7 @@ EXTRA = {
         agent_panel combat_window startup_clock items nav window_cross page_chrome npc_guides crown
     """),
     "agent": suites("""
-        chat_motion controller_mouse_parity mouse_controls tabs return_focus page_chrome window_cross
+        chat_motion controller_mouse_parity mouse_controls tabs page_chrome window_cross
         compendium_providers compendium_quotes
     """),
     "nav": suites("""
@@ -119,7 +119,7 @@ EXTRA = {
         mouse_buttons page_chrome window_cross
     """),
     "motion": suites("""
-        agent_panel combat_window window_frames transcript_live dynamic_tabs checklist_window
+        agent_panel combat_window transcript_live dynamic_tabs checklist_window
         auction_counter bags_full errands_route mail_places arrow_display
     """),
     "mcp": suites("""

@@ -18,7 +18,7 @@ from contextlib import contextmanager
 import os
 import sys
 
-PROCESS_GB = 4  # one process's most: four times the largest a check of ours needs (book_replay, about 1 GB)
+PROCESS_GB = 4  # one process's most: four times the largest a check of ours needs (~1 GB)
 _job = None
 _limits = {}
 
