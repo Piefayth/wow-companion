@@ -23,7 +23,7 @@ const AREAS: &[(&str, &str, &str)] = &[
         data_coverage drop_geography eglink_gaps eglink_pack harvest harvest_archive harvest_mode loot lootdata map_look
         map_overlays npc_identity pack_publish places_fusion places_pack
         presence_batch profession_spells record_off sim_places spells_pack terrain_publish",
-        "agent_panel combat_window startup_clock items nav window_cross page_chrome npc_guides crown",
+        "agent_panel combat_window startup_clock items nav window_cross page_chrome npc_guides crown input_latency",
     ),
     (
         "agent",
@@ -31,14 +31,14 @@ const AREAS: &[(&str, &str, &str)] = &[
         jobs link_receipts preview preview_lock preview_session providers sandbox saveguard startup_clock
         stream_channel transcript_live triage wowsim_fidelity wowsim_thirdparty",
         "chat_motion controller_mouse_parity mouse_controls tabs page_chrome window_cross
-        compendium_providers compendium_quotes",
+        compendium_providers compendium_quotes input_latency",
     ),
     (
         "nav",
         "approach arrow arrow_display arrow_incidents crown fieldlap nav/itineraries nav/terrain
         nav_corpse nav_stability npc_guides passages plan route service_approach thunder_bluff travel walk walkmaps",
         "nav terrain_publish checklist creature_map compendium_precompute compendium_providers
-        errands_route agent_panel",
+        errands_route agent_panel input_latency",
     ),
     (
         "market",
@@ -48,11 +48,11 @@ const AREAS: &[(&str, &str, &str)] = &[
         market_planner market_price market_scan money_words post purchase reads saves scans
         selection_leaves tool_page_waits",
         "chart compendium_quotes compendium_providers presence_batch agent_panel input_parity
-        mouse_buttons page_chrome window_cross",
+        mouse_buttons page_chrome window_cross input_latency",
     ),
     (
         "motion",
-        "background bars_layout chat_motion controller_mouse_parity input_parity lamp_scale motion_core
+        "background bars_layout chat_motion controller_mouse_parity input_latency input_parity lamp_scale motion_core
         mouse_buttons mouse_controls nav offline_ui page_chrome sc_collections simplecontroller tabs
         window_cross window_standalone",
         "agent_panel combat_window transcript_live dynamic_tabs checklist_window

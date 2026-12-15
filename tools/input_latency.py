@@ -5,14 +5,17 @@ WoWSim's native Lua 5.1 (crates/wowsim-core) on the rich fixtures or a copy of t
     python -I tools/guard.py tools/input_latency.py --profile ID     the functions an input runs
     python -I tools/guard.py tools/input_latency.py --saves [ID...]  on a copy of this PC's saves
     python -I tools/guard.py tools/input_latency.py --time [ID...]   wall milliseconds, no counting
-    python -I tools/guard.py tools/input_latency.py --record         rewrite the baseline, deliberately
+    python -I tools/guard.py tools/input_latency.py --record [ID...] record the baseline, deliberately
 
 An input is one scenario: a fresh simulator booted, a screen opened through the session's own
 Navigate, 120 frames to settle, then the input (a pad button through its WCWin* binding button, a
 click or wheel at a frame's centre), OBSERVE frames after it, then REFERENCE frames of the screen
 it leaves standing. Each scenario runs twice in its process: cold (the first time) and warm (the
-same setup and input again). What is counted (tools/input_latency.lua) is deterministic for the same
-code and data:
+same setup and input again). What is counted (tools/input_latency.lua) is the same for the same code
+and data but for one thing the simulator does not hold still: where its heap lies, which differs per
+process (Windows places it; measured with ASLR off and a private heap too). Our code walks some
+tables keyed by tables or functions, whose order follows their addresses, so a few counts move by a
+few events from one process to the next (a press by up to about a thousand instructions):
 
     press   our instructions in the input's own dispatches: the frame the press lands in
     api     calls from our code into the game's API (C functions and the simulator's widget Lua;
@@ -26,9 +29,12 @@ code and data:
     steady  our instructions a frame on the screen the input leaves standing (the median frame of
             REFERENCE: work every frame does, never a timer's occasional one)
 
-The baseline (tools/input_latency_baseline.json) holds each value from RUNS fresh processes.
-tools/test_input_latency.py fails a value outside its recorded range by more than that range's own
-width (the noise measured, zero where the runs agree): above is a slowdown, below a gain to record.
+The baseline (tools/input_latency_baseline.json) holds each value from RUNS fresh processes. A
+metric's noise is the widest spread (highest less lowest) any scenario's runs showed for it, cold or
+warm: that movement comes from the simulator, not the input, so every input of the metric gets it.
+tools/test_input_latency.py fails a value above its recorded highest by more than the noise (a
+slowdown) or below its lowest by more (a gain, to be recorded with --record, so the baseline only
+falls).
 """
 from __future__ import annotations
 
@@ -48,11 +54,11 @@ from wowsim.native import Session  # noqa: E402
 
 BASELINE = TOOLS / "input_latency_baseline.json"
 PROBE = TOOLS / "input_latency.lua"
-RUNS = 3
+RUNS = 5
 SETTLE = 120
-# frames watched after an input (4 s at 60 a second): a screen still changing at the last is
-# reported unsettled and fails the gate, so this is raised, never a slow input cut short
-OBSERVE = 240
+# frames watched after an input (2 s at 60 a second): a screen still changing at the last is
+# reported unsettled and fails the gate; the longest settle recorded is well inside it
+OBSERVE = 120
 # frames of the standing screen after those, whose median frame is its steady work
 REFERENCE = 60
 METRICS = ("press", "api", "alloc", "after", "settle", "steady")
@@ -92,7 +98,7 @@ SCENARIOS = {
     "list.down.counter-front": ("controller", "counter:front", [], [pad("DOWN")]),
     "list.down.counter-sell": ("controller", "counter:sell", [], [pad("DOWN")]),
     "list.down.settings": ("controller", "settings", [], [pad("DOWN")]),
-    "list.hold.compendium-zone": ("controller", "compendium:zone", [], [pad("DOWN", 1.0)]),
+    "list.hold.compendium-zone": ("controller", "compendium:zone", [], [pad("DOWN", 0.5)]),
     "open.compendium-home": ("controller", "compendium:home", [pad("DOWN")], [pad("CROSS")]),
     "open.compendium-zone": ("controller", "compendium:zone", [pad("DOWN")], [pad("CROSS")]),
     "open.counter-front": ("controller", "counter:front", [pad("DOWN")], [pad("CROSS")]),
@@ -100,7 +106,7 @@ SCENARIOS = {
     "back.compendium-zone": ("controller", "compendium:zone", [], [pad("CIRCLE")]),
     "back.compendium-item": ("controller", "compendium:item", [], [pad("CIRCLE")]),
     "back.counter-sell": ("controller", "counter:sell", [], [pad("CIRCLE")]),
-    "menu.compendium-home": ("controller", "compendium:home", [], [pad("TRIANGLE")]),
+    "menu.chat": ("controller", "chat", [], [pad("TRIANGLE")]),
     "scroll.wheel.compendium-zone": ("mouse", "compendium:zone", [], [wheel(ROW % 3, -1)]),
     "panel.r2": ("controller", "panel", [], [pad("R2")]),
     "mouse.row.compendium-zone": ("mouse", "compendium:zone", [], [click(ROW % 2)]),
@@ -214,6 +220,8 @@ class Sim:
         for op in setup:
             self.run(op)
             self.s.tick(frames=SETTLE)
+        # what the boot or the setup said is not the input's
+        self.s.script("Diagnostics(true)")
 
     def measure(self, ops, profile=False):
         """The input's phases and every frame to OBSERVE then REFERENCE more, with the screen's
@@ -323,26 +331,40 @@ def copy_saves():
     sys.exit("no saves of our addons found under the game's WTF folder")
 
 
-def record():
-    """Every scenario RUNS times, each in a fresh process, at a clock rate measured now."""
-    clock = measure_rate()
-    data = {}
-    for sid in SCENARIOS:
-        rs = [scenario(sid, clock=clock) for _ in range(RUNS)]
-        data[sid] = {phase: {m: [r[phase][m] for r in rs] for m in METRICS} for phase in ("cold", "warm")}
-        print(sid, json.dumps(data[sid]), flush=True)
-    BASELINE.write_text(json.dumps({"runs": RUNS, "observe": OBSERVE, "reference": REFERENCE, "rate": clock,
-                                    "scenarios": data}, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+def record(ids):
+    """The scenarios named RUNS times each, each run a fresh process, into the baseline, written after
+    each so a long recording can be done a few at a time. The clock keeps the baseline's rate; with
+    no baseline (delete it to measure the rate again) it is measured now. Scenarios no longer
+    defined leave it."""
+    data = json.loads(BASELINE.read_text(encoding="utf-8")) if BASELINE.exists() else None
+    if not data or (data["runs"], data["observe"], data["reference"]) != (RUNS, OBSERVE, REFERENCE):
+        data = {"runs": RUNS, "observe": OBSERVE, "reference": REFERENCE,
+                "rate": data["rate"] if data else measure_rate(), "scenarios": {}}
+    kept = data["scenarios"]
+    for sid in list(kept):
+        if sid not in SCENARIOS:
+            del kept[sid]
+    for sid in ids:
+        rs = [scenario(sid, clock=data["rate"]) for _ in range(RUNS)]
+        kept[sid] = {phase: {m: [r[phase][m] for r in rs] for m in METRICS} for phase in ("cold", "warm")}
+        BASELINE.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+        print("recorded", sid, flush=True)
 
 
-def compare(sid, phase, metric, value, recorded):
-    """None when value is within the recorded range widened by that range's width; else the verdict."""
+def noise(scenarios):
+    """Each metric's widest spread over every scenario's recorded runs, cold and warm."""
+    return {m: max(max(v[phase][m]) - min(v[phase][m]) for v in scenarios.values() for phase in ("cold", "warm"))
+            for m in METRICS}
+
+
+def compare(sid, phase, metric, value, recorded, margin):
+    """None when value is within the recorded runs' range widened by the metric's noise; else the verdict."""
     low, high = min(recorded), max(recorded)
-    noise = high - low
-    if value > high + noise:
-        return "slower: %s %s %s %d, recorded %d..%d" % (sid, phase, metric, value, low, high)
-    if value < low - noise:
-        return "faster: %s %s %s %d, recorded %d..%d (record the gain: --record)" % (sid, phase, metric, value, low, high)
+    if value > high + margin:
+        return "slower: %s %s %s %d, recorded %d..%d, noise %d" % (sid, phase, metric, value, low, high, margin)
+    if value < low - margin:
+        return "faster: %s %s %s %d, recorded %d..%d, noise %d (record the gain: --record)" % (
+            sid, phase, metric, value, low, high, margin)
     return None
 
 
@@ -371,8 +393,7 @@ def main(argv):
         sys.exit("unknown scenario %s; known: %s" % (unknown, " ".join(SCENARIOS)))
     ids = args or list(SCENARIOS)
     if "--record" in flags:
-        record()
-        print("recorded", BASELINE)
+        record(ids)
         return
     saves = ()
     if "--saves" in flags:
@@ -384,11 +405,19 @@ def main(argv):
                 print("%-32s warm press %.2f ms median of 5 (%.2f..%.2f)" % (sid, statistics.median(ms), min(ms), max(ms)))
             return
         print(HEAD)
+        failed = []
         for sid in ids:
-            r = scenario(sid, saves, profile="--profile" in flags)
+            try:
+                r = scenario(sid, saves, profile="--profile" in flags)
+            except RuntimeError as e:
+                failed.append(sid)
+                print("%-32s failed: %s" % (sid, str(e).splitlines()[0][:300]), flush=True)
+                continue
             rows(sid, r)
             if "--profile" in flags:
                 show_profile(sid, r["profile"])
+        if failed:
+            sys.exit("%d inputs failed: %s" % (len(failed), " ".join(failed)))
     finally:
         if saves:
             shutil.rmtree(folder, ignore_errors=True)

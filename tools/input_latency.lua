@@ -5,8 +5,8 @@
 -- Counted with Lua's count hook: every STEP virtual-machine instructions the hook samples the
 -- running function, so a count is exact to within STEP a dispatch. A coroutine gets the hook as it
 -- is made (Lua 5.1 keeps hooks per thread), so work a page spreads over frames is counted too.
--- Allocation is collectgarbage("count")'s growth with the collector stopped while armed: bytes
--- made, freed or not. A call from our code into anything not ours (a C function, the simulator's
+-- Allocation is collectgarbage("count")'s growth over a dispatch with the collector stopped while
+-- armed: bytes made, freed or not. A call from our code into anything not ours (a C function, the simulator's
 -- widget Lua) is one API call; Lua's own library (string, table, math, pairs...) is not the API.
 --
 -- The clock our code reads within a frame (debugprofilestop) is the instructions run so far at
@@ -38,6 +38,9 @@ for _, t in ipairs({ _G, string, table, math, coroutine, debug }) do
 		if type(v) == "function" then library[v] = true end
 	end
 end
+-- pairs' and ipairs' own iterators, which no table holds (pairs' is a closure of its own, not _G.next)
+library[(pairs({}))] = true
+library[(ipairs({}))] = true
 -- globals the simulator defines that stand for the game's API
 for _, name in ipairs({ "GetTime", "debugprofilestop", "GetCursorPosition", "IsHardwareEvent", "InCombatLockdown",
 	"GetMouseFocus", "GetPhysicalScreenSize", "PlayerPosition", "date", "FIRE", "TRIGGER" }) do
@@ -79,7 +82,8 @@ local function counted(event, p)
 		local callee = getinfo(3, "Sf")
 		if callee and not library[callee.func] and not isOurs(callee.source) then
 			local caller = getinfo(4, "S")
-			if caller and isOurs(caller.source) then
+			-- a for loop's iterator made by the library (string.gmatch's) is the loop, not the API
+			if caller and isOurs(caller.source) and (callee.what ~= "C" or getinfo(3, "n").name ~= "(for generator)") then
 				p.api = p.api + 1
 				if P.sampling then
 					local name = getinfo(3, "n").name or "?"
@@ -142,6 +146,13 @@ local function finish(p)
 	p.t0, p.bytes0, p.hook = nil, nil, nil
 	local list = P.phases
 	list[#list + 1] = p
+	-- between dispatches, uncounted: a full collection once the heap has doubled since the last,
+	-- Lua's own default pause (200%), so a long watch over a large save stays in memory
+	if gc("count") > 2 * P.live then
+		gc("collect")
+		gc("stop")
+		P.live = gc("count")
+	end
 end
 
 local function phased(name, fn)
@@ -170,6 +181,7 @@ function P.Arm(profile)
 	P.sampling = not not profile
 	gc("collect")
 	gc("stop")
+	P.live = gc("count")
 	P.armed = true
 	setAll()
 end
