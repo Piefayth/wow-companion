@@ -1,7 +1,10 @@
 """End-to-end offline tests for Harvest_Archive compilation, Harvest.lua pruning, and delta restore:
+the archive and the prune stop at the last chunk the companion has copied every chunk through, and
 the pruned save reads back, with the companion's copies, as the same journal (tools/harvest.py)."""
+import io
 import sys
 import tempfile
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -45,7 +48,7 @@ def main():
         sv_path = root / "Harvest.lua"
         archive = root / "harvest"
         addons_dir = root / "AddOns"
-        backup_dir = root / "backups"
+        backup_dir = root / "refused"
         build_str = "1.60.1.71346"
         sv_path.write_text("HarvestDB = " + ha.lua_serialize({
             "install": INSTALL, "seq": len(all_chunks), "on": True,
@@ -62,26 +65,26 @@ def main():
             journal = harvest.Journal()
             journal.refresh()
             before = journal.prefix, journal.chunks
-            assert journal.prefix["seq"] == len(all_chunks)
+            assert journal.prefix["seq"] == len(all_chunks) and journal.copied_through == cut
 
-            # --dry-run (the dev MCP tool's status) writes nothing anywhere
+            def run(*flags):
+                out = io.StringIO()
+                with patch.object(ha.game, "addons", return_value=str(addons_dir)), \
+                        patch.object(ha.game, "HOME", str(root)), \
+                        patch.object(ha, "wow_is_running", return_value=False), \
+                        patch.object(sys, "argv", ["harvest_archive.py", *flags]), redirect_stdout(out):
+                    ha.main()
+                return out.getvalue()
+
+            # --dry-run (the dev MCP tool's status) says how far the copies reach and writes nothing anywhere
             listed = sorted(p.relative_to(root) for p in root.rglob("*"))
-            with patch.object(ha.game, "addons", return_value=str(addons_dir)), \
-                    patch.object(sys, "argv", ["harvest_archive.py", "--dry-run"]):
-                ha.main()
+            said = run("--dry-run")
+            assert f"journal_chunks={len(all_chunks)} " in said and f"copied_through={cut} " in said, said
             assert sorted(p.relative_to(root) for p in root.rglob("*")) == listed
-
-            # the copies are read, never written: nothing beside the save lands in the archive
-            listed = sorted(p.name for p in archive.iterdir())
-            data = {n: text for n, text in journal.chunks.items() if n}
-            checkpoint = ha.fold_archive(data, INSTALL, build_str, journal.db["manifest"], cut)
-            addon_path = ha.write_archive_addon(checkpoint, addons_dir)
-            r1 = ha.verify_archive_loads(addon_path, INSTALL, build_str, journal.db["manifest"], cut)
-            assert r1["restored"] == cut and r1["restoredFrom"] == "archive", r1
-            assert sorted(p.name for p in archive.iterdir()) == listed
 
             # a prune past what the companion has copied is refused, the save untouched
             saved = sv_path.read_bytes()
+            data = {n: text for n, text in journal.chunks.items() if n}
             whole = ha.fold_archive(data, INSTALL, build_str, journal.db["manifest"], cut + 1)
             past = ha.write_archive_addon(whole, root / "AddOns2")
             try:
@@ -92,9 +95,15 @@ def main():
                 raise AssertionError("pruned a chunk the archive has no copy of")
             assert sv_path.read_bytes() == saved
 
-            res = ha.prune_harvest_sv(journal, addon_path, backup_dir, cut, allow_running=True)
-            assert res["pruned_chunks"] == cut and res["kept_chunks"] == 1, res
-            assert Path(res["backup"]).read_bytes() == saved
+            # a prune with the newest chunk not copied yet (its save landed with no companion running)
+            # builds the archive and prunes through the last copied one; the copies are read, never written
+            listed = sorted(p.name for p in archive.iterdir())
+            said = run("--prune")
+            assert f"cut={cut}," in said and f"Pruned {cut} chunks" in said and "1 kept" in said, said
+            assert sorted(p.name for p in archive.iterdir()) == listed
+            addon_path = addons_dir / "Harvest_Archive"
+            backups = list((root / "backups" / "harvest-prune").iterdir())
+            assert len(backups) == 1 and backups[0].read_bytes() == saved, backups
 
             # the pruned save is still the whole journal to every PC reader
             pruned = harvest.Journal()
@@ -102,6 +111,8 @@ def main():
             assert sorted(harvest.numbered(pruned.db["chunks"])) == [cut + 1]
             assert (pruned.prefix, pruned.chunks) == before
             assert pruned.db["manifest"] == journal.db["manifest"]
+            # and the rest of the save is as it was
+            assert {**pruned.db, "chunks": None} == {**journal.db, "chunks": None}
 
         # a cold Harvest_Checklist (no saved checkpoint) restores 1..cut from Harvest_Archive, folds
         # chunk cut+1 from the save, and matches the unpruned fold bit for bit
@@ -129,7 +140,7 @@ def main():
             """
         )
 
-    print(f"test_harvest_archive: ok (cut={cut}, pruned={res['pruned_chunks']}, delta=1, read back as the same journal)")
+    print(f"test_harvest_archive: ok (cut={cut}, pruned={cut}, delta=1, read back as the same journal)")
 
 
 if __name__ == "__main__":

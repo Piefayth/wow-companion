@@ -113,7 +113,7 @@ fn definition(&(name, tool): &(&str, DevTool)) -> Value {
             true, false, true, true,
         ),
         DevTool::HarvestArchive => (
-            "Inspect (status), build (build), or compile-and-prune (prune) the offline Harvest_Archive LoD pack. prune refuses while WoW is running, and unless the pruned save reads back, with the companion's copies, as the same journal.",
+            "Inspect (status: the journal and how far the companion's copies of its chunks reach), build (build), or compile-and-prune (prune) the offline Harvest_Archive LoD pack, through the last chunk with a copy of every chunk up to it. prune refuses while WoW is running, and unless the pruned save reads back as the save less those chunks and, with the companion's copies, as the same journal.",
             json!({"type":"object","additionalProperties":false,"properties":{
                 "mode":{"type":"string","enum":["status","build","prune"],"default":"status"}
             }}),

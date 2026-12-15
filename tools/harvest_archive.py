@@ -1,12 +1,15 @@
 """Offline Harvest journal archive compiler & safe Harvest.lua pruner.
 
-Folds the whole verified journal (tools/harvest.py's Journal: the save's chunks and the companion's
+Folds the verified journal (tools/harvest.py's Journal: the save's chunks and the companion's
 copies in `%LOCALAPPDATA%\\wow-companion\\harvest\\<install>\\*.txt`, src/harvest.rs, their one
-writer) offline with the REAL Harvest_Checklist Lua folding code (`Checkpoint.lua` FORMAT 18) into
-a local LoadOnDemand addon (`Harvest_Archive`), then optionally prunes chunks `1..K` from
-`Harvest.lua` (ONLY when WoW is closed, after backing it up): the pruned save is written only once
-tools/harvest.py reads it, with the archive's copies, as the same journal. The save's manifest is
-the game's and stays as it was.
+writer) through chunk K, the last with a copy of every chunk up to it, offline with the REAL
+Harvest_Checklist Lua folding code (`Checkpoint.lua` FORMAT 18) into a local LoadOnDemand addon
+(`Harvest_Archive`); the game folds the chunks past K from the save. Then optionally prunes chunks
+`1..K` from `Harvest.lua` (ONLY when WoW is closed, after backing it up): the pruned save is
+written only once Lua 5.1 reads it as the save it was less those chunks, and tools/harvest.py
+reads it, with the copies, as the same journal. The save's manifest is the game's and stays as
+it was. A chunk the companion has not copied yet (it copies them as a save lands) stays in the
+save: the dry run says how far the copies reach.
 
 Usage:
     # Build Harvest_Archive into WoW's AddOns folder (safe even while WoW is running):
@@ -144,10 +147,10 @@ def _load_checklist_runtime(build_str: str):
     return lua
 
 
-def read_harvest_sv(sv_path: Path) -> dict:
-    """Parse Harvest.lua cleanly in Lua 5.1 and return plain Python dict."""
+def read_harvest_sv(raw: bytes) -> dict:
+    """A Harvest.lua's HarvestDB as the game's Lua 5.1 reads it, as a plain Python dict."""
     lua = luagame.runtime()
-    lua.execute(sv_path.read_text(encoding="utf-8", errors="surrogateescape"))
+    lua.execute(raw.decode("utf-8", errors="surrogateescape"))
     return _plain(lua.globals().HarvestDB)
 
 
@@ -336,8 +339,9 @@ def prune_harvest_sv(
     *,
     allow_running: bool = False,
 ) -> dict:
-    """Prune chunks 1..cut from Harvest.lua (the save `journal` read), only once tools/harvest.py reads
-    the pruned save, with the companion's copies, as the same journal; backed up first."""
+    """Prune chunks 1..cut from Harvest.lua (the save `journal` read), backed up first. Everything is made
+    from the bytes `journal` read, and the bytes written are the ones checked: Lua 5.1 reads them as that
+    save less chunks 1..cut, and tools/harvest.py, with the companion's copies, as the same journal."""
     if not allow_running and wow_is_running():
         raise RuntimeError("WoW is currently running; close WoW before pruning Harvest.lua")
 
@@ -345,7 +349,7 @@ def prune_harvest_sv(
     orig_bytes = sv_path.read_bytes()
     if hashlib.sha256(orig_bytes).digest() != journal.save:
         raise RuntimeError("refusing to prune: Harvest.lua changed since the journal was read")
-    harvest_db = read_harvest_sv(sv_path)
+    harvest_db = read_harvest_sv(orig_bytes)
 
     # 1. Harvest_Archive restores exactly 1..cut of this journal
     verify_lua = luagame.runtime()
@@ -355,11 +359,14 @@ def prune_harvest_sv(
     if arch.install != journal.db["install"] or arch.cut != cut or arch.root != roots.get(cut):
         raise RuntimeError("refusing to prune: Harvest_Archive does not match manifest root/cut/install")
 
-    # 2. The pruned save, read back as the journal before anything is written
+    # 2. The pruned save, read back before anything is written: by the game's Lua 5.1, as the save less
+    # chunks 1..cut, and by the PC's reader, as the same journal
     chunks = harvest_db.get("chunks") or {}
     kept = {k: text for k, text in chunks.items() if not (isinstance(k, int) and k <= cut)}
     harvest_db["chunks"] = kept
     data = ("HarvestDB = " + lua_serialize(harvest_db) + "\n").encode("utf-8", "surrogateescape")
+    if read_harvest_sv(data) != harvest_db:
+        raise RuntimeError("refusing to prune: the pruned save does not read back as the save less its pruned chunks")
     try:
         pruned_db = saves.variables(data.decode("utf-8-sig")).get("HarvestDB")
         same = harvest.journal_chunks(pruned_db, harvest.archive(pruned_db)) == (journal.prefix, journal.chunks)
@@ -379,6 +386,8 @@ def prune_harvest_sv(
     # 4. Write the pruned save beside, then rename it over
     part = sv_path.with_suffix(".lua.part")
     part.write_bytes(data)
+    if part.read_bytes() != data:
+        raise RuntimeError(f"write verification failed for {part}")
     part.replace(sv_path)
 
     return {
@@ -400,7 +409,7 @@ def detect_build(chunks: dict[int, str], fallback: str = "1.60.1.71346") -> str:
 
 def main():
     ap = argparse.ArgumentParser(description="Compile offline Harvest_Archive and optionally prune Harvest.lua.")
-    ap.add_argument("--prune", action="store_true", help="Prune verified archived chunks 1..K from Harvest.lua (WoW must be closed)")
+    ap.add_argument("--prune", action="store_true", help="Prune the archived chunks 1..K from Harvest.lua (WoW must be closed)")
     ap.add_argument("--dry-run", action="store_true", help="Inspect only; write nothing")
     args = ap.parse_args()
 
@@ -411,13 +420,15 @@ def main():
     journal.refresh()
     if not journal.db:
         sys.exit("no Harvest save")
-    install, cut = journal.prefix["install"], journal.prefix["seq"]
+    install, seq, cut = journal.prefix["install"], journal.prefix["seq"], journal.copied_through
     chunks = {n: text for n, text in journal.chunks.items() if n}
     build_str = detect_build(chunks)
-    print(f"Harvest install={install[:8]} build={build_str} journal_chunks={cut} "
-          f"sv_chunks={len(journal.db.get('chunks') or {})}")
+    print(f"Harvest install={install[:8]} build={build_str} journal_chunks={seq} "
+          f"sv_chunks={len(journal.db.get('chunks') or {})} copied_through={cut} (the archive's and the prune's cut)")
     if args.dry_run:
         return
+    if not cut:
+        sys.exit("no chunk copied yet: the companion copies the save's chunks as each save lands (src/harvest.rs)")
 
     manifest = journal.db["manifest"]
     checkpoint = fold_archive(chunks, install, build_str, manifest, cut)

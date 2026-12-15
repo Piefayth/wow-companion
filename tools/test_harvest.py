@@ -1810,11 +1810,25 @@ def journal_queries():
             later.write_bytes(second.encode())
             journal.refresh()
             assert journal.select("level")[-1] is last
+            assert journal.copied_through == 0, "chunk 2 copied, chunk 1 not yet"
             put(pruned=True)
             reject()
             older.write_bytes(first.encode())
             journal.refresh()
             assert journal.select("level")[-1] is last and list(journal.chunks) == [1, 2]
+            assert journal.copied_through == 2
+            # a snapshot of chunk files (places_pack --harvest) is taken only as a prefix of the journal
+            snap = root / "snap"
+            snap.mkdir()
+            (snap / "1.txt").write_bytes(first.encode())
+            assert harvest.archive_prefix([snap / "1.txt"], journal.chunks, "A") == {1: first}
+            (snap / "2.txt").write_bytes(first.encode())
+            for paths in ([snap / "2.txt"], [snap / "1.txt", snap / "2.txt"]):
+                try:
+                    harvest.archive_prefix(paths, journal.chunks, "A")
+                except ValueError:
+                    continue
+                raise AssertionError(f"took a gap or a changed chunk as the journal's: {paths}")
             older.write_bytes(first.replace("41","40").encode())
             reject()
             older.write_bytes(first.encode())

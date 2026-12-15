@@ -39,7 +39,8 @@
 
 It reads HarvestDB from the newest SavedVariables (written at a reload or logout), every
 chunk kept there, and the companion's copy (src/harvest.rs) of each chunk
-tools/harvest_archive.py pruned from it, each verified against the save's manifest. tools/plan.py and tools/recipes.py read it too. A vendor's or trainer's
+tools/harvest_archive.py pruned from it, each verified against the save's manifest.
+tools/plan.py and tools/recipes.py read it too. A vendor's or trainer's
 price is kept by the NPC's reaction to whoever read it, the highest seen being the least
 discounted, never the newest. `measure` and `respawns` read the layer stretches (layered): cut
 at each layer move, instance and group change. `respawns` goes by place: a GUID names a life,
@@ -327,6 +328,7 @@ class Journal:
 
     def __init__(self):
         self.path = self.save = self.key = self.db = self.prefix = None
+        self.copied_through = 0  # the last chunk n with the companion's copy of every chunk 1..n
         self.chunks = {}
         self.index = {}
 
@@ -350,11 +352,15 @@ class Journal:
         if key.digest() == self.key:
             return
         prefix, chunks = journal_chunks(db, copies)
+        numbers, copied_through = {int(p.stem) for p in copies}, 0
+        while copied_through + 1 in numbers:
+            copied_through += 1
         if not self.prefix or self.prefix["generation"] != prefix["generation"]:
             self.index.clear()
         else:
             self.index = {n: index for n, index in self.index.items() if self.chunks[n] == chunks.get(n)}
         self.path, self.save, self.key, self.db, self.prefix, self.chunks = path, save, key.digest(), db, prefix, chunks
+        self.copied_through = copied_through
 
     def select(self, kinds):
         wanted = {"session", *kinds.split()} if kinds else None
