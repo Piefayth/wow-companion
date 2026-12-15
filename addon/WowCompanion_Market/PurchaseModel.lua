@@ -131,7 +131,8 @@ function P.New(g)
 		g.say(("%s: %s."):format(g.name(id), why))
 		if why ~= BUSY then failed(by, why) end
 	end
-	-- ok: true bought, false not (why: in few words), nil the house closed or the player let it go
+	-- ok: true bought, false not (why: in few words), nil the house closed, the player let it go, or its
+	-- answer is unknown
 	local function finish(b, how, ok, said, why, fields)
 		if m.buy ~= b then return end
 		if trade.owner == b then trade.owner = nil end

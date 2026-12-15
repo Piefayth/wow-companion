@@ -283,15 +283,9 @@ function R.New(g)
 	-- item's bare key, kept as its ID
 	local AGENT = "the house is asked by our pages alone: agent code asks with `strip --look`"
 	local function agents() return g.agent ~= nil and g.agent() end
-	-- the one place a look is queued: agent code's is refused here, whatever called it
+	-- a look queued: an asker's (m.Look, where agent code is refused), or one already asked, asked again
+	-- for the same askers (m.Stale)
 	local function request(id, key, as, callbacks)
-		if agents() then
-			for _, fn in ipairs(callbacks) do
-				local ok, err = pcall(fn, "LOOK refused: " .. AGENT)
-				if not ok then g.fail(err) end
-			end
-			return
-		end
 		local w = { item = id, key = key, onDone = callbacks }
 		for aid, entry in pairs(listed) do if entry.as == as then listed[aid] = nil end end
 		looking[as], current[as], failed[as] = w, nil, nil
@@ -314,7 +308,10 @@ function R.New(g)
 		pump()
 	end
 
+	-- the one way an asker reaches a look, joining one out or queuing its own: agent code's is refused
+	-- here, whatever called it
 	function m.Look(id, onDone, key)
+		if agents() then return onDone("LOOK refused: " .. AGENT) end
 		if not g.house() then return onDone("LOOK closed: open the auction house first.") end
 		-- asked by its ID alone, the key is made once the item's data is in (g.loaded): before, MakeItemKey
 		-- gives level 0, which the house did not answer (2026-12-06)
@@ -326,7 +323,6 @@ function R.New(g)
 
 	-- A batch contains only replies to its own requests, never saved observations.
 	function m.Read(ids, onDone)
-		if agents() then return onDone("LOOK refused: " .. AGENT) end
 		local lines, left = {}, #ids
 		if left == 0 then return onDone("") end
 		for i, id in ipairs(ids) do
@@ -562,6 +558,9 @@ function R.New(g)
 	end
 
 	-- Neither a cached book nor an outstanding read predating a changed order can price its successor.
+	-- Trade's own, at an answer of the house's (never published): no asker, so it passes no gate, and its
+	-- look out is asked again for the same askers (a stack the gate cannot read, in a fight, reads as agent
+	-- code; dispatch sends nothing from such a stack, and the look goes out at a later pump or ends unsent)
 	function m.Stale(id)
 		if not g.house() then return end
 		local looks = g.looks(g.house())

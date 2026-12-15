@@ -645,31 +645,31 @@ if WAY == "control" then
 		free(3)
 		last = record[#record]
 		assert(#record == lines + 1 and last.ev == "unlisted" and last.auction == 4 and last.units == 4)
-		assert(#heard == notices + 2 and heard[notices+1] == "AH_PRESS_FAILED 44 gone; cancellation unconfirmed nil nil")
-		assert(heard[#heard] == "AH_GONE 4 4234 unlisted nil")
+		-- gone, not sold and no answer naming the cancel: its end is unknown, never its press's failure
+		assert(#heard == notices + 1 and heard[#heard] == "AH_GONE 4 4234 unlisted nil")
 
 		cancelListing(3, 45)
 		house("AUCTION_CANCELED", 4)
 		house("OWNED_AUCTIONS_UPDATED")
 		assert(WC.Trade.Cancelling().auction == 3 and WC.Trade.Gone(3) == nil)
-		assert(#record == lines + 1 and #heard == notices + 2)
+		assert(#record == lines + 1 and #heard == notices + 1)
 		house("AUCTION_CANCELED", 3)
 		assert(not WC.Trade.Cancelling() and heard[#heard] == "AH_GONE 3 4234 cancelled 45")
 
-		-- a cancel still unanswered as a house opens again (another house too) ends there, its press told;
-		-- an answer heard after credits nothing: Blizzard's own window draws the same
+		-- a cancel still unanswered as a house opens again (another house too) ends there unknown, never its
+		-- press's failure; an answer heard after credits nothing: Blizzard's own window draws the same
 		ah.GetOwnedAuctionInfo = function() return { auctionID = 9, itemKey = { itemID = 4234 }, quantity = 4, buyoutAmount = 5, status = 0 } end
 		house("OWNED_AUCTIONS_UPDATED")
 		cancelListing(9, 47)
 		house("AUCTION_HOUSE_SHOW_ERROR")
 		house("OWNED_AUCTIONS_UPDATED")
 		assert(WC.Trade.Cancelling().auction == 9, "a list still holding the listing after an error is no proof of a refusal")
-		lines = #record
+		lines, notices = #record, #heard
 		house("AUCTION_HOUSE_CLOSED")
 		WC.House.Here = function() return "Neutral" end
 		house("AUCTION_HOUSE_SHOW")
 		assert(not WC.Trade.Cancelling(), "a cancel from the last visit still out at the next")
-		assert(heard[#heard] == "AH_PRESS_FAILED 47 no answer from the house nil nil")
+		assert(#heard == notices, "an unknown cancel told as its press's failure: " .. tostring(heard[#heard]))
 		house("AUCTION_CANCELED", 9)
 		assert(#record == lines, "a later visit's answer credited to an ended cancel")
 		house("AUCTION_HOUSE_CLOSED")

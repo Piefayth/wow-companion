@@ -246,24 +246,33 @@ def main():
     h.event("AUCTION_HOUSE_CLOSED")
     assert h.bidsEnded[3] == "the auction house closed first" and h.bidsRead().full is True
 
-    # Agent code queues no look of the house, whatever it called: request() is the one place a look is
-    # queued. A look of its own is refused; dropping a look of ours (Stale) re-asks nothing for it.
+    # Agent code asks the house nothing, whatever it called: m.Look is the one way an asker reaches a
+    # look, and refuses it alike whether a look of ours is out (it joins none) or not.
     lua, h = sim_market.fresh_world()
+    g = lua.globals()
     h.commodity(20, lua.table(lua.table(450, 1)), True)
-    h.look(20)
-    h.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 20)
-    h.look(20)
+    ours = h.look(20)
     sent = len(h.calls)
-    lua.globals().AGENT = True
-    refused = h.look(21)
+    g.AGENT = True
+    joined, alone = h.look(20), h.look(21)
+    g.AGENT = False
+    for n in (joined, alone):
+        assert h.ended[n].times == 1 and "refused" in h.ended[n].text, (h.ended[n].times, h.ended[n].text)
+    assert len(h.calls) == sent
+    # Stale is Trade's own, at an answer of the house's, and in a fight the stack reads as agent code:
+    # our look out is asked again for its askers, its old answer drained, each told once, with the
+    # book after the change (a refusal there told them twice, the second time with the old book)
+    g.AGENT = True
     h.m.Stale(20)
-    assert "refused" in h.ended[refused].text and len(h.calls) == sent
-    lua.globals().AGENT = False
-    for _ in range(2):
-        h.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 20)
-        h.event("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
-        h.tick(1)
-    assert len(h.calls) == sent, [h.calls[i].name for i in range(1, len(h.calls) + 1)]
+    assert len(h.calls) == sent
+    g.AGENT = False
+    h.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 20)
+    assert h.ended[ours].times == 0 and len(h.calls) == sent + 1, (h.ended[ours].times, len(h.calls))
+    h.commodity(20, lua.table(lua.table(500, 1)), True)
+    h.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 20)
+    e = h.ended[ours]
+    assert e.times == 1 and e.look.rows[1].each == 500, (e.times, e.text)
+    assert h.ended[joined].times == 1 and len(h.calls) == sent + 1
     print("auction safety: ownership, deferred confirmation, close and read deadlines passed")
 
 

@@ -80,9 +80,11 @@
 -- cancel): the house's AUCTION_CANCELED answers a purchase and a cancel alike and its error whichever
 -- press waits, so two out could not be told apart; while one is out every other answers "Busy". One still
 -- out when the house opens again ends unknown there (purchase, post, cancel alike): the house's answers
--- name no press of ours, and an answer heard on a later visit could be one made in Blizzard's window. The
--- bus says AH_CANCEL as a cancel goes out and is answered; WC.Trade.Cancelling() is the cancel out
--- ({ auction, id, by }).
+-- name no press of ours, and an answer heard on a later visit could be one made in Blizzard's window. An
+-- unknown end is said, and is never its press's failure (AH_PRESS_FAILED), for it may have gone through: a
+-- purchase's and a post's record says it in their step line (unknown), the next full list what a cancel
+-- left. The bus says AH_CANCEL as a cancel goes out and is answered; WC.Trade.Cancelling() is the cancel
+-- out ({ auction, id, by }).
 
 local T = WC.Trade -- begun by Coins.lua
 -- Core's gate, taken at load (Engine.lua)
@@ -358,7 +360,7 @@ function T.AskBids()
 	if not h then return end
 	local ids = {}
 	local pending = purchase.Pending()
-	if pending and pending.house == h and pending.kind == "bid" and pending.state == "sent" then
+	if pending and pending.kind == "bid" and pending.state == "sent" then
 		ids[1] = pending.auctionID
 	end
 	local rows = WC.PurchaseModel.OpenBids(trades(), time(), bidsListOf())
@@ -375,7 +377,7 @@ local function onBidsList()
 	if not h then return end
 	local list, b = reads.BidsRead(h), purchase.Pending()
 	if not list or not list.full then return end
-	if b and b.kind == "bid" and b.house == h and b.state == "sent" then
+	if b and b.kind == "bid" and b.state == "sent" then
 		for _, r in ipairs(list.rows) do
 			if r.auctionID == b.auctionID and r.mine and r.id == b.id and r.bid == b.total then
 				purchase.Event("AUCTION_HOUSE_PURCHASE_COMPLETED", b.auctionID)
@@ -616,12 +618,14 @@ local function soldSince(seen)
 	end
 end
 
-local function finishCancel(why)
+-- how: "cancelled" (the house's answer named it), "failed" (the listing left otherwise: sold, expired) or
+-- "unknown" (nothing says what became of the press: never its failure, for it may have gone through)
+local function finishCancel(how, why)
 	local c = cancel
 	cancel, trade.owner = nil, nil
-	if why then
+	if how ~= "cancelled" then
 		WC.Say(("Cancel of %s x%d: %s."):format(c.link or name(c.id), c.units, why))
-		WC.Send("AH_PRESS_FAILED", c.by, why)
+		if how == "failed" then WC.Send("AH_PRESS_FAILED", c.by, why) end
 	else
 		note("cancelled", { auction = c.auction, id = c.id, units = c.units, total = c.total, cost = c.cost, by = c.by, house = c.house })
 		WC.Send("AH_GONE", c.auction, c.id, "cancelled", c.by)
@@ -667,9 +671,10 @@ function onOwned()
 	for key, aid in pairs(pendingGear[h] or {}) do
 		if seen[aid] then pendingGear[h][key] = nil end
 	end
-	if cancel and cancel.house == h and not active[cancel.auction] then
+	if cancel and not active[cancel.auction] then
 		local s = seen[cancel.auction]
-		finishCancel(s and s.sold >= cancel.units and "sold" or "gone; cancellation unconfirmed")
+		if s and s.sold >= cancel.units then finishCancel("failed", "sold")
+		else finishCancel("unknown", "gone; cancellation unconfirmed") end
 	end
 	soldSince(seen)
 	local through = #trades()
@@ -756,7 +761,7 @@ function T.Cancel(auctionID, by)
 end
 
 local function onExpired(auctionID)
-	if cancel and cancel.auction == auctionID then finishCancel("expired") end
+	if cancel and cancel.auction == auctionID then finishCancel("failed", "expired") end
 	local p = find("posted", auctionID)
 	if p and not find("expired", auctionID) then
 		note("expired", { auction = auctionID, id = p.id, units = p.units })
@@ -948,7 +953,7 @@ f:SetScript("OnEvent", function(_, event, a, b, c)
 		-- an act still out from the last visit ends unknown: an answer heard now names no press of ours
 		-- (one in Blizzard's own window draws the same events)
 		purchase.Event(event)
-		if cancel then finishCancel("no answer from the house") end
+		if cancel then finishCancel("unknown", "the house never answered; see your listings") end
 		visit = { house = openHouse(), character = UnitGUID("player") }
 		reads.Event(event)
 		owned, ownedRead = {}, nil
@@ -971,7 +976,7 @@ f:SetScript("OnEvent", function(_, event, a, b, c)
 		if cancel then T.AskOwned() end
 	elseif event == "AUCTION_CANCELED" then
 		if cancel then
-			if a == cancel.auction then finishCancel() end
+			if a == cancel.auction then finishCancel("cancelled") end
 			T.AskOwned()
 		end
 	elseif event == "AUCTION_HOUSE_AUCTIONS_EXPIRED" then
