@@ -12,6 +12,19 @@ from wowsim.window import AGENT_GAME, JOBS_GAME
 
 addon = Path(luagame.ROOT, "addon")
 agent = addon / "WowCompanion_Agent"
+luagame.runtime().execute("""
+local slotCount, nextSlot, BELLS, applied, RELOAD_AT = 1, 1, 1, 0, 1
+local attempts, reports = 0, {}
+local handlers = {reload=function() attempts=attempts+1 error("panel failed") end}
+local function say(message) reports[#reports+1]=message end
+local function report(key,value) say(key .. value) end
+""" + link[link.index("-- Running low on slots"):link.index("-- The inbox, read through")] + """
+askReload()
+askReload()
+assert(attempts==1 and #reports==2)
+assert(reports[1]:find("panel failed") and reports[2]:find("reload soon"))
+""")
+
 lua = sim_window.window([JOBS_GAME, AGENT_GAME, """
 handlers, errors = {}, {}
 WC.Problem=function() end

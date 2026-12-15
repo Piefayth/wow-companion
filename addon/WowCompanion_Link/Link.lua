@@ -661,10 +661,11 @@ local function askReload()
 	if asked or math.min(slotCount - (nextSlot - 1), BELLS - applied) > RELOAD_AT then return end
 	asked = true
 	if handlers.reload then
-		pcall(handlers.reload, { kind = "reload" })
-	else
-		say("Messages from the companion are running low for this session: reload soon.")
+		local ok, err = pcall(handlers.reload, { kind = "reload" })
+		if ok then return end
+		report("Reload request failed", err)
 	end
+	say("Messages from the companion are running low for this session: reload soon.")
 end
 
 -- The inbox, read through the next slot: every write of this session newer than

@@ -194,6 +194,16 @@ def main():
             print("2:", what, list(lua.eval("PROBLEMS").values()))
             problems += 1
 
+    fresh().execute("""
+        WC.Saved("Broken", "BrokenDB", function() error("packer failed") end)
+        WC.Saved("Healthy", "HealthyDB", function() cleaned = true end)
+        WC.SaveConstants = function() return WC.SAVE_SAFE + 1 end
+        FIRE("PLAYER_ENTERING_WORLD")
+        FIRE("PLAYER_LOGOUT")
+        assert(cleaned)
+        assert(table.concat(PROBLEMS, "\\n"):match("Broken[^\\n]*packer failed"))
+    """)
+
     print("saveguard:", "ok" if not problems else f"{problems} problems")
     sys.exit(1 if problems else 0)
 

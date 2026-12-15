@@ -888,7 +888,8 @@ do
 		for addon, f in pairs(files) do
 			local n = WC.SaveConstants(unpack(f.globals))
 			if n > SAFE and f.shrink then
-				pcall(f.shrink, n)
+				local ok, err = pcall(f.shrink, n)
+				if not ok then WC.Problem(addon .. " could not shrink its save: " .. tostring(err)) end
 				n = WC.SaveConstants(unpack(f.globals))
 			end
 			if n > SAFE then
