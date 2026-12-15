@@ -90,6 +90,14 @@ fn order(all: &BTreeMap<String, Toc>) -> Result<Vec<String>> {
 }
 impl Simulator {
     pub fn boot(&self, root: &Path) -> Result<Vec<String>> {
+        self.boot_with(root, 3, None)
+    }
+    pub fn boot_with(
+        &self,
+        root: &Path,
+        frames: u32,
+        fixture: Option<&str>,
+    ) -> Result<Vec<String>> {
         let mut all = BTreeMap::new();
         for dir in fs::read_dir(root)? {
             let dir = dir?;
@@ -154,14 +162,19 @@ impl Simulator {
             .set_name("@addons.lua")
             .call((keys, meta, files, event))?;
         for name in &names {
-            load.call::<()>(name.as_str())?
+            load.call::<()>(name.as_str())?;
+            if name == "Harvest"
+                && let Some(script) = fixture
+            {
+                lua.load(script).set_name("@fixtures.lua").exec()?;
+            }
         }
         lua.globals()
             .set("IsLoggedIn", lua.create_function(|_, ()| Ok(true))?)?;
         self.event("VARIABLES_LOADED", ())?;
         self.event("PLAYER_LOGIN", ())?;
         self.event("PLAYER_ENTERING_WORLD", (true, false))?;
-        for _ in 0..3 {
+        for _ in 0..frames {
             self.tick(1. / 60.)?
         }
         Ok(names)

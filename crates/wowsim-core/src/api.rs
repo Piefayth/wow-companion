@@ -185,7 +185,8 @@ pub fn install(lua: &Lua) -> Result<Table> {
             r.height() / s.scale,
         )
     });
-    method!("GetEffectiveScale", |t, i| t.geometry(i).scale);
+    method!("GetEffectiveScale", |t, i| t.geometry(i).scale
+        / t.pixel_ratio);
     method!("GetEffectiveAlpha", |t, i| t[i].solved.alpha);
     method!("GetFrameStrata", |t, i| STRATA[t[i].solved.strata]);
     method!("SetFrameStrata", |t, i, v: String| {
@@ -343,6 +344,21 @@ pub fn install(lua: &Lua) -> Result<Table> {
             },
         )?,
     )?;
+    method!("SetRotation", |t, i, v: f32| t.paint(i).rotation = v);
+    method!("GetRotation", |t, i| t[i].paint.rotation);
+    method!("MaskOnly", |t, i| t.paint(i).mask_only = true);
+    method!("AddMaskTexture", |t, i, v: NodeId| {
+        if !t[i].paint.masks.contains(&v) {
+            t.paint(i).masks.push(v)
+        }
+    });
+    method!("RemoveMaskTexture", |t, i, v: NodeId| t
+        .paint(i)
+        .masks
+        .retain(|k| *k != v));
+    method!("SetDesaturation", |t, i, v: f32| t.paint(i).desaturation =
+        v.clamp(0., 1.));
+    method!("GetDesaturation", |t, i| t[i].paint.desaturation);
     method!("GetTexture", |t, i| t[i].paint.texture.clone());
     method!("SetHorizTile", |t, i, v: bool| t.paint(i).tile[0] = v);
     method!("SetVertTile", |t, i, v: bool| t.paint(i).tile[1] = v);

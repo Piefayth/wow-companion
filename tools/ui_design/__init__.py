@@ -1,4 +1,4 @@
-"""Self-improving multi-agent UI design harness built on WoWSim + ui_render."""
+"""Self-improving multi-agent UI design harness built on WoWSim and wowsim-core."""
 from ui_design.filmstrips import (
     SUITES,
     capture_loading_filmstrip,

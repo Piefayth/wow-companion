@@ -5,7 +5,11 @@ mod api;
 pub mod assets;
 #[cfg(feature = "lua")]
 pub mod boot;
+#[cfg(feature = "lua")]
+pub mod inspect;
 mod layout;
+#[cfg(feature = "lua")]
+pub mod pack;
 pub mod render;
 pub mod text;
 pub mod tree;

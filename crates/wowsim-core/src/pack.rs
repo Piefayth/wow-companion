@@ -1,0 +1,93 @@
+use crate::{assets::Assets, text::Fonts, tree::Tree, vm::Simulator};
+use mlua::LuaSerdeExt;
+use serde_json::Value;
+use std::{fs, path::Path};
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+fn assets(root: &Path, cache: &Path) -> Result<(Fonts, Assets)> {
+    let font = |name: &str| -> Result<_> {
+        Ok(ab_glyph::FontArc::try_from_vec(fs::read(
+            cache.join("fonts").join(name),
+        )?)?)
+    };
+    let mut fonts = Fonts::new(font("FRIZQT__.TTF")?);
+    for name in ["ARIALN.TTF", "MORPHEUS.TTF", "skurri.ttf"] {
+        fonts.add(&format!("Fonts\\{name}"), font(name)?)
+    }
+
+    let symbols = Path::new(r"C:\Windows\Fonts\seguisym.ttf");
+    if symbols.is_file() {
+        fonts.add(
+            "Segoe UI Symbol",
+            ab_glyph::FontArc::try_from_vec(fs::read(symbols)?)?,
+        )
+    }
+    let mut art = Assets::default();
+    for dir in ["textures", "atlases"] {
+        for e in fs::read_dir(cache.join(dir))? {
+            let path = e?.path();
+            if path.extension().is_some_and(|x| x == "png") {
+                art.file(path.file_stem().unwrap().to_str().unwrap(), path.clone());
+            }
+        }
+    }
+    for e in fs::read_dir(root)? {
+        let dir = e?.path();
+        let addon = dir.file_name().unwrap().to_string_lossy();
+        let path = dir.join("Art");
+        if !path.is_dir() {
+            continue;
+        }
+        for item in fs::read_dir(path)? {
+            let path = item?.path();
+            if path.extension().is_some_and(|e| e == "tga") {
+                let name = path.file_stem().unwrap().to_string_lossy();
+                art.file(&format!(r"Interface\AddOns\{addon}\Art\{name}"), path);
+            }
+        }
+    }
+    Ok((fonts, art))
+}
+pub fn load(root: &Path) -> Result<Simulator> {
+    let cache = std::env::var_os("WC_UI_CACHE")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| r"S:\wc-think\offline-ui-goal\cache".into());
+    let (fonts, mut art) = assets(root, &cache)?;
+    let data: Value = serde_json::from_slice(&fs::read(cache.join("native.json"))?)?;
+    for (name, id) in data["aliases"].as_object().ok_or("invalid asset pack")? {
+        art.alias(name, &id.to_string());
+    }
+    let mut tree = Tree::new(1280, 800, fonts);
+    for row in fs::read_to_string(cache.join("maps.tsv"))?.lines() {
+        let cols: Vec<_> = row.split('\t').collect();
+        let bounds = match &cols[4..] {
+            [] => None,
+            [inst, l, r, b, t] => Some((
+                inst.parse()?,
+                [l.parse()?, r.parse()?, b.parse()?, t.parse()?],
+            )),
+            _ => return Err("bad map bounds".into()),
+        };
+        tree.world.maps.insert(
+            cols[0].parse()?,
+            crate::tree::Map {
+                name: cols[1].into(),
+                kind: cols[2].parse()?,
+                parent: cols[3].parse()?,
+                bounds,
+            },
+        );
+    }
+    let sim = Simulator::new(
+        tree,
+        art,
+        data["items"].as_array().ok_or("missing item data")?,
+    )?;
+
+    sim.lua
+        .load(include_str!("art.lua"))
+        .set_name("@art.lua")
+        .call::<()>(sim.lua.to_value(&data["art"])?)?;
+    sim.lua.load("function print(...) end").exec()?;
+    Ok(sim)
+}

@@ -9,7 +9,7 @@ use wowsim_core::{
 
 fn simulator() -> Simulator {
     let bytes = include_bytes!("../../../addon/WowCompanion_Fonts/Fonts/BarlowSemiCondensed.ttf");
-    let font = fontdue::Font::from_bytes(&bytes[..], Default::default()).unwrap();
+    let font = ab_glyph::FontArc::try_from_slice(bytes).unwrap();
     let mut tree = Tree::new(1280, 800, Fonts::new(font));
     tree.world.maps.insert(
         1454,
@@ -20,7 +20,7 @@ fn simulator() -> Simulator {
             bounds: Some((1, [-3680., -5083., 1338., 2274.])),
         },
     );
-    Simulator::new(tree, Assets::default()).unwrap()
+    Simulator::new(tree, Assets::default(), &[]).unwrap()
 }
 
 #[test]
@@ -138,15 +138,17 @@ fn companion_pages_and_real_taint_audit() -> mlua::Result<()> {
     let sim = simulator();
     let names = sim.boot(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addon"))?;
     assert!(names.contains(&"Harvest_Checklist".into()));
+    assert!(names.contains(&"WowCompanion_Window".into()));
+    sim.lua.load(include_str!("../src/session.lua")).exec()?;
     sim.lua
         .load(
             r#"
  assert(C_AddOns.IsAddOnLoaded("WowCompanion_Travel"))
  local w=assert(WC.Companion.window())
  for n,p in pairs(w.pages) do assert(not p.failed,p.failed) end
- w:SetSize(760,520) w:ClearAllPoints() w:SetPoint("CENTER") ShowUIPanel(w)
- WC.Companion.ShowTab("Compendium")
- WC.Companion.Open("compendium",HarvestChecklist.BookPlaces.home())
+ Navigate("compendium:home")
+ assert(w:IsVisible())
+ Resize("medium")
  "#,
         )
         .exec()?;
@@ -154,7 +156,7 @@ fn companion_pages_and_real_taint_audit() -> mlua::Result<()> {
     let mut renderer = Renderer::new(&assets, 1280, 800);
     for label in ["Home", "No messages yet"] {
         if label != "Home" {
-            sim.lua.load(r#"WC.Companion.ShowTab("Chat")"#).exec()?
+            sim.lua.load(r#"Navigate("chat")"#).exec()?
         }
         for _ in 0..8 {
             sim.tick(0.016)?
@@ -282,6 +284,111 @@ fn backdrop_metamethod_reentry_and_zero_text_scale() -> mlua::Result<()> {
         label:SetText("Hello")
         label:SetTextScale(0)
         assert(label:GetStringWidth() == 0 and label:GetStringHeight() == 0)
+    "#,
+        )
+        .exec()
+}
+
+#[test]
+fn ambiguous_map_bounds_keep_the_parent() -> mlua::Result<()> {
+    let font = ab_glyph::FontArc::try_from_slice(include_bytes!(
+        "../../../addon/WowCompanion_Fonts/Fonts/BarlowSemiCondensed.ttf"
+    ))
+    .unwrap();
+    let mut tree = Tree::new(100, 100, Fonts::new(font));
+    for (id, parent, left, right) in [(1, 0, 100., 0.), (2, 1, 100., 30.), (3, 1, 60., 0.)] {
+        tree.world.maps.insert(
+            id,
+            Map {
+                name: id.to_string(),
+                kind: 3,
+                parent,
+                bounds: Some((1, [left, right, 0., 100.])),
+            },
+        );
+    }
+    let sim = Simulator::new(tree, Assets::default(), &[])?;
+    sim.lua
+        .load(
+            r#"
+        local at=C_Map.GetMapInfoAtPosition
+        assert(at(1,.2,.5).mapID==2)
+        assert(at(1,.5,.5).mapID==1)
+        assert(at(1,.8,.5).mapID==3)
+    "#,
+        )
+        .exec()
+}
+
+#[test]
+fn hardware_edges_drag_wheel_and_editing() -> mlua::Result<()> {
+    let sim = simulator();
+    sim.lua
+        .load(
+            r#"
+        events={}
+        local function record(_,s) events[#events+1]=s end
+        f=CreateFrame("EditBox",nil,UIParent)
+        f:SetSize(120,60)
+        f:SetPoint("BOTTOMLEFT")
+        f:EnableMouse(true)
+        f:RegisterForDrag("LeftButton")
+        f:SetScript("OnMouseDown",record)
+        f:SetScript("OnMouseUp",record)
+        f:SetScript("OnMouseWheel",record)
+        f:SetScript("OnDragStart",record)
+        f:SetScript("OnDragStop",function() record(nil,"stop") end)
+        f:SetScript("OnKeyDown",record)
+        f:SetScript("OnClick",function() record(nil,"click") end)
+    "#,
+        )
+        .exec()?;
+    sim.click(20., 20., "RightButton")?;
+    for action in ["down", "move", "up", "wheel"] {
+        sim.mouse(30., 25., "LeftButton", action, -1)?;
+    }
+    sim.key("A", "a")?;
+    sim.key("B", "b")?;
+    sim.key("BACKSPACE", "")?;
+    sim.lua.load(r#"
+        assert(f:GetText()=="a",f:GetText())
+        local log=table.concat(events,",")
+        assert(log=="RightButton,RightButton,click,LeftButton,LeftButton,stop,LeftButton,-1,A,B,BACKSPACE",log)
+    "#).exec()
+}
+
+#[test]
+fn setting_controls_step_and_report_changes() -> mlua::Result<()> {
+    simulator()
+        .lua
+        .load(
+            r#"
+        local s=CreateFrame("Frame",nil,UIParent,"MinimalSliderWithSteppersTemplate")
+        s:Init(4,0,10,5)
+        local values={}
+        s:RegisterCallback(MinimalSliderWithSteppersMixin.Event.OnValueChanged, function(_,v)
+            table.insert(values,v)
+        end,s)
+        s:OnStepperClicked(true)
+        s:OnStepperClicked(false)
+        assert(values[1]==6 and values[2]==4)
+        local f=CreateFrame("Frame",nil,UIParent,"Metal2DropdownWithSteppersAndLabelTemplate")
+        local d=f.Dropdown
+        local at,paint=1,0
+        d:RegisterCallback(DropdownButtonMixin.Event.OnUpdate,function() paint=paint+1 end,d)
+        d:SetupMenu(function(_,root)
+            for i=1,3 do
+                root:CreateRadio(tostring(i),function(v) return at==v end,function(v)
+                    at=v
+                    d:SignalUpdate()
+                end,i)
+            end
+        end)
+        f.IncrementButton:Click()
+        assert(at==2 and paint==1)
+        f.DecrementButton:Click()
+        f.DecrementButton:Click()
+        assert(at==1 and paint==2)
     "#,
         )
         .exec()

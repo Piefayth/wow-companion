@@ -194,7 +194,9 @@ fn repository_impact() {
     for (path, name) in [
         ("tools/wowsim/client.py", "fullstack_sim"),
         ("tools/ui_design/filmstrips.py", "ui_design"),
-        ("tools/ui_render/layout.py", "offline_ui"),
+        ("crates/wowsim-core/src/layout.rs", "offline_ui"),
+        ("tools/wowsim/native.py", "ui_design"),
+        ("tools/wowsim/snapshot.lua", "wowsim_storyboard"),
     ] {
         assert!(has(&analyze(&[path])["tests"], &format!("tools/test_{name}.py")));
     }

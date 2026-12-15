@@ -201,6 +201,7 @@ pub struct Paint {
     pub texture: Option<String>,
     pub solid: Option<Color>,
     pub tint: Color,
+    pub rotation: f32,
     pub uv: Option<[Pair; 4]>,
     pub offsets: [Pair; 4],
     pub tile: [bool; 2],
@@ -209,6 +210,9 @@ pub struct Paint {
     pub ends: [Option<Anchor>; 2],
     pub align: Pair,
     pub highlight: bool,
+    pub mask_only: bool,
+    pub masks: Vec<NodeId>,
+    pub desaturation: f32,
     pub add: bool,
     pub shadow: Color,
     pub shadow_offset: Pair,
@@ -241,6 +245,9 @@ impl Widget {
     pub fn spec(&self) -> &Spec {
         &self.spec
     }
+    pub fn lines(&self) -> Option<&Lines> {
+        self.lines.as_deref()
+    }
     pub fn parent(&self) -> Option<NodeId> {
         self.parent
     }
@@ -272,6 +279,7 @@ pub struct Tree {
     pub(crate) complete: u64,
     pub fonts: Fonts,
     pub world: World,
+    pub(crate) pixel_ratio: f32,
 }
 impl std::ops::Index<NodeId> for Tree {
     type Output = Widget;
@@ -283,6 +291,7 @@ impl Tree {
     pub fn new(width: u32, height: u32, fonts: Fonts) -> Self {
         let mut t = Self {
             nodes: SlotMap::with_key(),
+            pixel_ratio: 1.,
             root: NodeId::default(),
             epoch: 1,
             complete: 0,
@@ -295,6 +304,14 @@ impl Tree {
         t.root = t.create(Kind::Frame, Some("UIParent".into()), None);
         t.nodes[t.root].spec.size = [width as f32, height as f32];
         t
+    }
+    pub fn display(&mut self, width: u32, height: u32, scale: f32, hidpi: bool) {
+        self.pixel_ratio = if hidpi { height as f32 / 768. } else { 1. };
+        self.epoch += 1;
+        self.edit(self.root(), |r| {
+            r.scale = scale;
+            r.size = [width as f32, height as f32]
+        });
     }
     pub fn root(&self) -> NodeId {
         self.root

@@ -1,8 +1,9 @@
--- Empty inventory, solo player, no active quests or open services.
+-- Solo player and host APIs. Inventory and services live in inventory.lua.
 local function empty() end
 local function no() return false end
 local function zero() return 0 end
-function geterrorhandler() return error end
+LUA_ERRORS={}
+function geterrorhandler() return function(e) table.insert(LUA_ERRORS,tostring(e)) end end
 function debugstack() return debug.traceback() end
 GetTimePreciseSec=GetTime
 function time() return 1797336000+math.floor(GetTime()) end
@@ -12,7 +13,7 @@ function GetLocale() return "enUS" end
 function GetBuildInfo() return "1.60.1","0","",16001 end
 function GetScreenWidth() return UIParent:GetWidth() end
 function GetScreenHeight() return UIParent:GetHeight() end
-function GetPhysicalScreenSize() return UIParent:GetSize() end
+
 function GetFramerate() return 60 end
 function wipe(t) for k in pairs(t) do t[k]=nil end return t end
 table.wipe=wipe
@@ -58,15 +59,23 @@ function CreateFont(name)
     function f:GetTextColor() return unpack(self.color) end
     function f:SetShadowOffset(...) self.offset={...} end
     function f:SetShadowColor(...) self.shadow={...} end
-    function f:CopyFontObject(o) self:SetFont(o:GetFont()) self:SetTextColor(o:GetTextColor()) end
+    function f:CopyFontObject(o) if type(o)=="string" then o=_G[o] end self:SetFont(o:GetFont()) self:SetTextColor(o:GetTextColor()) end
     _G[name]=f
     return f
 end
 for name,size in pairs({GameFontNormal=12,GameFontHighlight=12,GameFontHighlightSmall=10,GameFontNormalSmall=10,GameFontNormalLarge=16,GameFontHighlightLarge=16,GameFontDisableSmall=10,ChatFontNormal=14,NumberFontNormal=12}) do CreateFont(name).height=size end
 local manager={}
 GamepadMode={FrameControlsManager=manager}
-InputUtil={IsGamepadUIEnabled=function() return true end}
-function manager:SetFocus(f) self.focusedFrame=f self.isUIFocused=f~=nil end
+local mouse=false
+function SetMouseMode(v) mouse=v end
+InputUtil={IsGamepadUIEnabled=function() return not mouse end}
+function manager:SetFocus(f)
+    local old=self.focusedFrame
+    if old and old~=f and old.FrameGlow then old.FrameGlow:Hide() end
+    self.focusedFrame=f
+    self.isUIFocused=f~=nil
+    if f and f.FrameGlow then f.FrameGlow:SetShown(not mouse) end
+end
 function manager:GetFocusedFrame() return self.focusedFrame end
 function manager:FrameShown(f) self:SetFocus(f) end
 function manager:FrameHidden(f) if self.focusedFrame==f then self:SetFocus(nil) end end
@@ -95,12 +104,12 @@ Enum.AddOnRestrictionState={Inactive=0,Activating=1,Active=2}
 Enum.InputDeviceInterfaceType={Mkb=0,Gamepad=1}
 Enum.AuctionHouseSortOrder={Price=0,Name=1,Level=2,Bid=3,Buyout=4,TimeRemaining=5}
 Enum.ItemClass={Weapon=2,Armor=4,Recipe=9}
-Enum.CompressionMethod={Zlib=1}
+Enum.CompressionMethod={Deflate=0,Zlib=1,Gzip=2}
 Enum.ItemCommodityStatus={Unknown=0,Item=1,Commodity=2}
 Enum.AuctionHouseNotification={BidPlaced=0,AuctionRemoved=1,AuctionWon=2,AuctionOutbid=3,AuctionSold=4,AuctionExpired=5}
 Enum.AuctionStatus={Active=0,Sold=1}
 Enum.BankType={Character=0,Guild=1,Account=2}
-C_InputInterfaceStyle={GetCurrentStyle=function() return Enum.InputDeviceInterfaceType.Gamepad end}
+C_InputInterfaceStyle={GetCurrentStyle=function() return mouse and Enum.InputDeviceInterfaceType.Mkb or Enum.InputDeviceInterfaceType.Gamepad end}
 C_RestrictedActions={IsAddOnRestrictionActive=function(k) return k==0 and InCombatLockdown() end}
 NUM_TOTAL_EQUIPPED_BAG_SLOTS=4
 TooltipDataProcessor={AddTooltipPostCall=empty}
@@ -163,7 +172,14 @@ function Settings.RegisterAddOnSetting(category,id,key,db,kind,label,default)
 end
 local logging=false
 function LoggingCombat(v) if v~=nil then logging=v end return logging end
-function PanelTemplates_SetNumTabs(f,n) f.numTabs=n end
+function PanelTemplates_SetNumTabs(frame, numTabs)
+	frame.numTabs = numTabs
+	-- Match Blizzard SharedUIPanelTemplates.lua: focus glow sits a level under the first tab so idle plaques stand in front of it
+	if frame.FrameGlow and frame.Tabs and frame.Tabs[1] then
+		frame.FrameGlow:SetFrameLevel(math.max(0, frame.Tabs[1]:GetFrameLevel() - 1))
+	end
+end
+
 function PanelTemplates_SetTab(f,id) f.selectedTab=id end
 function PanelTemplates_GetSelectedTab(f) return f.selectedTab end
 function GetBindingText(k) return k end
@@ -171,15 +187,6 @@ function GetCVarDefault() end
 SmartNavigation={UpdateParent=empty,targets={}}
 function SmartNavigation:SetTargetButtonForFrame(frame,btn) self.targets[frame]=btn end
 function SmartNavigation:AttemptClose(frame) frame:Hide() end
-local icons={PAD1="ButtonCrox",PAD2="ButtonCircle",PAD3="ButtonSquare",PAD4="ButtonTriangle",
-    PADLSHOULDER="TriggerL1",PADRSHOULDER="TriggerR1",PADLTRIGGER="TriggerL2",PADRTRIGGER="TriggerR2",
-    DIRPADHORIZONTAL="DPadLeftRight",DIRPADVERTICAL="DPadUpDown"}
-InputIconTextureSetUtility={}
-function InputIconTextureSetUtility.GetNormalActiveInputIconButtonTexture(key)
-    local name=icons[key]
-    if name then return "Gamepad-PS-"..name.."-Normal" end
-end
-
 Constants={}
 C_Traits={GetConfigIDByTreeID=empty,GetNodeInfo=empty}
 C_TradeSkillUI={IsTradeSkillReady=no,GetAllRecipeIDs=none}
@@ -202,13 +209,25 @@ C_CurrencyInfo={GetCurrencyListSize=zero,GetCurrencyInfo=empty}
 C_AddOns={}
 C_Texture={}
 C_Sound={}
-C_GamePad={GetDeviceMappedState=function() return {buttons={}} end,ButtonIndexToBinding=empty,IsEnabled=function() return true end,GetActiveDeviceID=function() return 1 end}
-C_Container={GetContainerNumSlots=zero,GetContainerItemInfo=empty,GetContainerNumFreeSlots=zero,GetContainerItemID=empty,GetContainerItemLink=empty}
-C_Item={GetItemCount=zero,GetItemInfo=empty,GetItemIconByID=empty,GetItemInfoInstant=tonumber,IsItemDataCachedByID=no,RequestLoadItemDataByID=empty}
-C_Spell={GetSpellInfo=empty}
+C_GamePad={GetDeviceMappedState=function() return {buttons={}} end,ButtonIndexToBinding=empty,IsEnabled=InputUtil.IsGamepadUIEnabled,GetActiveDeviceID=function() return 1 end}
 local maps=...
 C_Map={GetMapArtID=empty,GetUserWaypoint=empty}
 function C_Map.GetMapInfo(id) return maps[id] end
+function C_Map.GetMapInfoAtPosition(id,x,y)
+    local found
+    for _,m in pairs(maps) do
+        if m.parentMapID==id then
+            local l,r,t,b=C_Map.GetMapRectOnMap(m.mapID,id)
+            if l and l<=x and x<r and t<=y and y<b then
+                -- Intersecting child rectangles identify only their common parent.
+                -- A nil answer tells the caller that map data is still loading.
+                if found then return maps[id] end
+                found=m
+            end
+        end
+    end
+    return found or maps[id]
+end
 function C_Map.GetMapWorldSize(id)
     local m=maps[id]
     if m and m.instance then return m.left-m.right,m.top-m.bottom end
@@ -239,7 +258,6 @@ function C_Map.GetPlayerMapPosition(id,u)
     if id==map and UnitExists(u) then return CreateVector2D(x,y) end
 end
 C_QuestLog={GetQuestsOnMap=none,GetNumQuestWatches=zero,GetNumQuestLogEntries=zero,IsQuestFlaggedCompleted=no,GetAllCompletedQuestIDs=function() return {} end}
-C_AuctionHouse={}
 C_ChatInfo={RegisterAddonMessagePrefix=function() return true end}
 local cvars={uiScale="1",gamePadEnable="1",nameplateMaxDistance="45",Sound_EnableAllSound="1"}
 function GetCVar(k) return cvars[k] end
@@ -273,10 +291,15 @@ GetRealZoneText,GetSubZoneText=GetZoneText,GetZoneText
 function GetInstanceInfo() return "Kalimdor","none",0,"",0,0,false,1 end
 function GetBindingKey() end
 function GetBindingAction() return "" end
-GetContainerNumSlots,GetItemCount,GetMoney,GetNumGroupMembers,GetNumSubgroupMembers=zero,zero,zero,zero,zero
-GetInventoryItemID,GetInventoryItemLink,GetItemInfo,GetSpellInfo=empty,empty,empty,empty
+GetNumGroupMembers,GetNumSubgroupMembers=zero,zero
 GetNumFactions,GetNumSkillLines,GetNumQuestLogEntries,GetNumSpellTabs,GetNumBindings=zero,zero,zero,zero,zero
-IsShiftKeyDown,IsControlKeyDown,IsAltKeyDown,IsModifierKeyDown=no,no,no,no
+local shift,ctrl,alt=false,false,false
+function SetModifiers(s,c,a) shift,ctrl,alt=s,c,a end
+function IsShiftKeyDown() return shift end
+function IsControlKeyDown() return ctrl end
+function IsAltKeyDown() return alt end
+function IsModifierKeyDown() return shift or ctrl or alt end
+function GetMouseFoci() return {GetMouseFocus()} end
 IsInGroup,IsInRaid,IsInInstance,IsLoggedIn,IsInGuild,IsPlayerMoving=no,no,no,no,no,no
 UnitIsDeadOrGhost,UnitIsDead,UnitIsGhost,IsMounted,IsFlying,IsSwimming=no,no,no,no,no,no
 issecretvalue,issecrettable=no,no

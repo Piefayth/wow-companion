@@ -221,7 +221,7 @@ class TestM2WorldEventsAndUI(unittest.TestCase):
                 f"Missing event {expected_prefix} in {evlog}",
             )
 
-    def test_ui_render_integration_produces_crisp_screenshot(self) -> None:
+    def test_native_integration_produces_crisp_screenshot(self) -> None:
         import numpy as np
 
         sim = WoWSim(screen_w=1280, screen_h=800, ui_scale=1.0, enable_ui=True)

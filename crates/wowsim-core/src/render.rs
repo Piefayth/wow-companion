@@ -50,18 +50,34 @@ fn multiply(a: Color, b: Color) -> Color {
 fn bytes(c: Color) -> [u8; 4] {
     c.map(|v| (v * 255.).round() as u8)
 }
+// Blend red/blue and green/alpha in independent 16-bit lanes. Adding 128
+// before folding the high byte gives rounded division by 255.
 fn over(dst: &mut [u8], src: &[u8], add: bool) {
-    let inv = 255 - src[3] as u32;
-    for n in 0..3 {
-        dst[n] = if add {
-            dst[n].saturating_add(src[n])
-        } else {
-            src[n] + ((dst[n] as u32 * inv + 127) / 255) as u8
+    if add {
+        for (d, s) in dst.iter_mut().zip(src) {
+            *d = d.saturating_add(*s);
         }
+        return;
+    }
+    for (d, s) in dst
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(src.as_chunks::<4>().0)
+    {
+        let inv = 255 - s[3] as u32;
+        let pixel = u32::from_le_bytes(*d);
+        let fade = |v: u32| {
+            let v = (v & 0x00ff00ff) * inv + 0x00800080;
+            ((v + ((v >> 8) & 0x00ff00ff)) >> 8) & 0x00ff00ff
+        };
+        let background = fade(pixel) | (fade(pixel >> 8) << 8);
+        *d = (u32::from_le_bytes(*s) + background).to_le_bytes();
     }
 }
 #[derive(PartialEq)]
 struct Sample {
+    desaturation: f32,
     name: String,
     size: [i32; 2],
     crop: [i32; 4],
@@ -91,6 +107,7 @@ impl Sample {
         let [ox, oy, dw, dh] = self.crop;
         let mut image = Pixmap::new(dw.try_into().ok()?, dh.try_into().ok()?)?;
         let mut opaque = true;
+        let tint = bytes(self.color);
         let xy = corners([w, h], self.offsets);
         let warped = self.offsets != [[0.; 2]; 4];
         for (y, row) in image.pixels_mut().chunks_exact_mut(dw as usize).enumerate() {
@@ -107,12 +124,15 @@ impl Sample {
                 } else {
                     [x / w as f32, y / h as f32]
                 };
-                let mut color = self.color;
-                if let Some((vertical, a, b)) = self.gradient {
+                let [mut r, mut g, mut b, mut a] = if let Some((vertical, a, b)) = self.gradient {
                     let f = if vertical { 1. - v } else { u };
-                    color = multiply(color, std::array::from_fn(|i| a[i] + f * (b[i] - a[i])))
-                }
-                let [mut r, mut g, mut b, mut a] = bytes(color);
+                    bytes(multiply(
+                        self.color,
+                        std::array::from_fn(|i| a[i] + f * (b[i] - a[i])),
+                    ))
+                } else {
+                    tint
+                };
                 if let Some(img) = src {
                     let coord = |i: usize, len: u32| {
                         let q = if let Some(corners) = self.uv {
@@ -155,11 +175,16 @@ impl Sample {
                         opaque = false;
                         continue;
                     }
-                    let mix = |c: u8, v: f32| (c as f32 * v / opacity).round() as u8;
+                    let mix = |c: u8, v: f32| (c as f32 * v / opacity + 0.5) as u8;
                     r = mix(r, sample(P::red));
                     g = mix(g, sample(P::green));
                     b = mix(b, sample(P::blue));
-                    a = (a as f32 * opacity / 255.).round() as u8;
+                    a = (a as f32 * opacity / 255. + 0.5) as u8;
+                }
+                if self.desaturation > 0. {
+                    let l = 0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32;
+                    [r, g, b] = [r, g, b]
+                        .map(|v| (v as f32 + (l - v as f32) * self.desaturation).round() as u8)
                 }
                 opaque &= a == 255;
                 *dst = ColorU8::from_rgba(r, g, b, a).premultiply();
@@ -212,13 +237,23 @@ impl<'a> Renderer<'a> {
     pub fn rgba(&self) -> &[u8] {
         self.canvas.data()
     }
-    pub fn png(&self, out: impl Write) -> Result<(), png::EncodingError> {
-        let mut enc = png::Encoder::new(out, self.canvas.width(), self.canvas.height());
+    pub fn png(&self, out: impl Write, crop: Option<Rect>) -> Result<(), png::EncodingError> {
+        let cropped = crop.map(|rect| {
+            let b = BoxPx::screen(rect, self.canvas.height() as i32);
+            self.canvas
+                .clone_rect(
+                    tiny_skia::IntRect::from_xywh(b.x, b.y, b.width() as u32, b.height() as u32)
+                        .unwrap(),
+                )
+                .unwrap()
+        });
+        let image = cropped.as_ref().unwrap_or(&self.canvas);
+        let mut enc = png::Encoder::new(out, image.width(), image.height());
         enc.set_color(png::ColorType::Rgba);
         enc.set_depth(png::BitDepth::Eight);
         enc.set_compression(png::Compression::Fast);
         let mut writer = enc.write_header()?;
-        writer.write_image_data(self.rgba())?;
+        writer.write_image_data(image.data())?;
         writer.finish()
     }
     pub fn render(&mut self, t: &Tree) -> &[u8] {
@@ -230,7 +265,7 @@ impl<'a> Renderer<'a> {
         let mut ops = vec![];
         for (id, w) in t.widgets() {
             let s = w.solved;
-            if !s.visible || s.alpha == 0. {
+            if !s.visible || s.alpha == 0. || w.paint.mask_only {
                 continue;
             }
             if w.paint.backdrop.is_some() {
@@ -280,7 +315,25 @@ impl<'a> Renderer<'a> {
             match op {
                 Op::Region => match w.kind {
                     Kind::Texture => {
-                        self.image((id, op, 0), area, clip, &w.paint, s.alpha, s.scale)
+                        let mut masks = vec![];
+                        for &k in &w.paint.masks {
+                            let m = &t[k];
+                            if let Some(name) = &m.paint.texture {
+                                if let Some(img) = self.assets.get(name) {
+                                    masks.push((BoxPx::screen(m.solved.rect, h), img));
+                                } else {
+                                    self.missing.insert(name.clone());
+                                }
+                            }
+                        }
+                        self.image(
+                            (id, op, 0),
+                            area,
+                            clip,
+                            &w.paint,
+                            s.alpha,
+                            (s.scale, &masks),
+                        )
                     }
                     Kind::Line => self.line(t, w, clip),
                     _ => self.text(w, id, area, clip),
@@ -297,7 +350,7 @@ impl<'a> Renderer<'a> {
         clip: BoxPx,
         p: &Paint,
         alpha: f32,
-        scale: f32,
+        (scale, masks): (f32, &[(BoxPx, &Pixmap)]),
     ) {
         let name = p.texture.as_deref().unwrap_or("");
         let white = name.eq_ignore_ascii_case(r"Interface\Buttons\WHITE8X8");
@@ -322,7 +375,12 @@ impl<'a> Renderer<'a> {
         if !clipped.valid() {
             return;
         }
-        if (white || name.is_empty()) && p.gradient.is_none() && offsets == [[0.; 2]; 4] {
+        if (white || name.is_empty())
+            && masks.is_empty()
+            && p.desaturation == 0.
+            && p.gradient.is_none()
+            && offsets == [[0.; 2]; 4]
+        {
             let mut paint = tiny_skia::Paint::default();
             let [r, g, b, a] = bytes(color);
             paint.set_color_rgba8(r, g, b, a);
@@ -341,6 +399,7 @@ impl<'a> Renderer<'a> {
             return;
         }
         let sample = Sample {
+            desaturation: p.desaturation,
             name: name.into(),
             size: [area.width(), area.height()],
             crop: [
@@ -349,7 +408,20 @@ impl<'a> Renderer<'a> {
                 clipped.width(),
                 clipped.height(),
             ],
-            uv: p.uv,
+            uv: if p.rotation == 0. {
+                p.uv
+            } else {
+                let (sin, cos) = p.rotation.sin_cos();
+                Some(
+                    p.uv.unwrap_or([[0., 0.], [0., 1.], [1., 0.], [1., 1.]])
+                        .map(|[x, y]| {
+                            [
+                                (x - 0.5) * cos - (y - 0.5) * sin + 0.5,
+                                (y - 0.5) * cos + (x - 0.5) * sin + 0.5,
+                            ]
+                        }),
+                )
+            },
             tile: p.tile,
             color,
             offsets,
@@ -377,12 +449,28 @@ impl<'a> Renderer<'a> {
             let si = (y - clipped.y) as usize * count;
             let dst = &mut self.canvas.data_mut()[di..di + count];
             let src = &sprite.image.data()[si..si + count];
-            if sprite.opaque && !p.add {
+            if !masks.is_empty() {
+                for (dx, (d, pixel)) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)).enumerate()
+                {
+                    let x = clipped.x + dx as i32;
+                    let mut a = 1.;
+                    for &(r, img) in masks {
+                        if x < r.x || x >= r.r || y < r.y || y >= r.b {
+                            a = 0.;
+                            break;
+                        }
+                        let u = ((x - r.x) as u32 * img.width()) / r.width() as u32;
+                        let v = ((y - r.y) as u32 * img.height()) / r.height() as u32;
+                        a *= img.pixel(u, v).unwrap().alpha() as f32 / 255.;
+                    }
+                    let masked: [u8; 4] =
+                        std::array::from_fn(|i| (pixel[i] as f32 * a).round() as u8);
+                    over(d, &masked, p.add)
+                }
+            } else if sprite.opaque && !p.add {
                 dst.copy_from_slice(src)
             } else {
-                for (d, s) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
-                    over(d, s, p.add)
-                }
+                over(dst, src, p.add)
             }
         }
     }
@@ -405,7 +493,7 @@ impl<'a> Renderer<'a> {
                 clip,
                 &p,
                 s.alpha,
-                s.scale,
+                (s.scale, &[]),
             );
         } else if let Some(edge) = &bg.edge {
             p.texture = Some(edge.clone());
@@ -446,7 +534,7 @@ impl<'a> Renderer<'a> {
                     clip,
                     &p,
                     s.alpha,
-                    s.scale,
+                    (s.scale, &[]),
                 );
             }
         }
@@ -517,6 +605,13 @@ impl<'a> Renderer<'a> {
         let p = &w.paint;
         let s = w.solved;
         let mut y = area.y as f32 + (area.height() as f32 - lines.height) * p.align[1];
+        let radius: i32 = if w.spec.text.flags.contains("THICKOUTLINE") {
+            2
+        } else if w.spec.text.flags.contains("OUTLINE") {
+            1
+        } else {
+            0
+        };
         let mut index = 0;
         for row in &lines.rows {
             let mut x = area.x as f32 + (area.width() as f32 - row.width) * p.align[0];
@@ -528,11 +623,8 @@ impl<'a> Renderer<'a> {
                 color[3] *= s.alpha;
                 match &piece.ink {
                     Ink::Glyph(_, g) => {
-                        let m = g.metrics;
-                        let left = x + m.xmin as f32;
-                        let top = y + (row.height - piece.height) * 0.5 + lines.baseline
-                            - m.ymin as f32
-                            - m.height as f32;
+                        let left = x + g.left;
+                        let top = y + (row.height - piece.height) * 0.5 + lines.baseline + g.top;
                         if p.shadow[3] > 0. {
                             let mut shadow = p.shadow;
                             shadow[3] *= color[3];
@@ -543,6 +635,21 @@ impl<'a> Renderer<'a> {
                                 clip,
                                 shadow,
                             );
+                        }
+                        if radius > 0 {
+                            for dx in -radius..=radius {
+                                for dy in -radius..=radius {
+                                    if dx.abs().max(dy.abs()) == radius {
+                                        self.glyph(
+                                            g,
+                                            left + dx as f32,
+                                            top + dy as f32,
+                                            clip,
+                                            [0., 0., 0., color[3]],
+                                        );
+                                    }
+                                }
+                            }
                         }
                         self.glyph(g, left, top, clip, color);
                     }
@@ -566,7 +673,7 @@ impl<'a> Renderer<'a> {
                             clip,
                             &img,
                             1.,
-                            s.scale,
+                            (s.scale, &[]),
                         );
                         index += 1;
                     }
@@ -580,19 +687,19 @@ impl<'a> Renderer<'a> {
         let (x, y) = (x.round() as i32, y.round() as i32);
         let width = self.canvas.width() as usize;
         let [r, gc, b, a] = bytes(color);
-        let m = g.metrics;
+
         let span = clip.intersect(BoxPx {
             x,
             y,
-            r: x + m.width as i32,
-            b: y + m.height as i32,
+            r: x + g.width as i32,
+            b: y + g.height as i32,
         });
         if !span.valid() {
             return;
         }
         for row in span.y..span.b {
             let di = (row as usize * width + span.x as usize) * 4;
-            let si = (row - y) as usize * m.width + (span.x - x) as usize;
+            let si = (row - y) as usize * g.width + (span.x - x) as usize;
             let len = span.width() as usize;
             for (d, &coverage) in self.canvas.data_mut()[di..di + len * 4]
                 .chunks_exact_mut(4)
@@ -617,6 +724,7 @@ mod tests {
 
     fn sample() -> Sample {
         Sample {
+            desaturation: 0.,
             name: String::new(),
             size: [2, 1],
             crop: [0, 0, 2, 1],
@@ -628,6 +736,24 @@ mod tests {
         }
     }
 
+    #[test]
+    fn cropped_uv_bands_preserve_alpha() {
+        let mut image = Pixmap::new(16, 8).unwrap();
+        for (i, pixel) in image.data_mut().chunks_exact_mut(4).enumerate() {
+            pixel.fill(if i < 64 { 255 } else { 40 });
+        }
+        for (a, b, alpha) in [(0., 0.5, 255), (0.5, 1., 40)] {
+            let band = Sample {
+                size: [16, 2],
+                crop: [0, 0, 16, 2],
+                uv: Some([[0., a], [0., b], [1., a], [1., b]]),
+                ..sample()
+            }
+            .raster(Some(&image))
+            .unwrap();
+            assert!(band.image.pixels().iter().all(|p| p.alpha() == alpha));
+        }
+    }
     #[test]
     fn explicit_uv_flips_and_filters_in_premultiplied_space() {
         let mut source = Pixmap::new(2, 1).unwrap();

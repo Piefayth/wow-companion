@@ -1,6 +1,6 @@
 ---
 name: ui-design-loop
-description: Self-improving multi-agent UI design harness built on WoWSim + ui_render. Use whenever designing, restyling, refactoring, or reviewing any WoW Companion addon UI page (Compendium, Counter, Errands, Mailbox, Agent Chat/Panel, Settings) across any model (Claude, Gemini, Codex).
+description: Self-improving multi-agent UI design harness built on WoWSim and wowsim-core. Use whenever designing, restyling, refactoring, or reviewing any WoW Companion addon UI page (Compendium, Counter, Errands, Mailbox, Agent Chat/Panel, Settings) across any model (Claude, Gemini, Codex).
 ---
 
 # WoW Companion Self-Improving UI Design Loop

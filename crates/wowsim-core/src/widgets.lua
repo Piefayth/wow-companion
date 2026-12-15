@@ -27,10 +27,11 @@ end
 local sizes = {}
 local function watch(f,k,fn)
     if not fn then return end
+    if k=="OnMouseDown" or k=="OnMouseUp" or k=="OnEnter" then f:EnableMouse(true) end
     if k=="OnUpdate" then subscribe(f,k) end
     if k=="OnSizeChanged" and not sizes[f] then
         subscribe(f,k)
-        sizes[f]={f:GetSize()}
+        sizes[f]={}
     end
 end
 function M:SetScript(k,fn)
@@ -77,11 +78,13 @@ function C_Timer.NewTimer(delay,fn) return timer(delay,fn,1) end
 C_Timer.NewTicker=timer
 local function resize(f)
     local s=sizes[f]
-    if s then
+    if s and not s.busy then
         local w,h=f:GetSize()
         if s[1]~=w or s[2]~=h then
             s[1],s[2]=w,h
+            s.busy=true
             trigger(f,"OnSizeChanged",w,h)
+            s.busy=nil
         end
     end
 end
@@ -155,7 +158,11 @@ end
 function M:GetHorizontalScrollRange() local c=self:GetScrollChild() return c and math.max(0,c:GetWidth()-self:GetWidth()) or 0 end
 function M:GetVerticalScrollRange() local c=self:GetScrollChild() return c and math.max(0,c:GetHeight()-self:GetHeight()) or 0 end
 local texture=take("TextureRaw")
-function M:SetTexture(v,x,y) self._atlas=nil return texture(self,v,false,x,y) end
+local function wrap(mode)
+    if type(mode)=="boolean" then return mode and "REPEAT" or "CLAMP" end
+    return mode
+end
+function M:SetTexture(v,x,y) self._atlas=nil return texture(self,v,false,wrap(x),wrap(y)) end
 function M:SetAtlas(v) self._atlas=v return texture(self,v,true) end
 function M:GetAtlas() return self._atlas end
 function M:SetGradient(dir,a,b) self:GradientRaw(dir=="VERTICAL",{a:GetRGBA()},{b:GetRGBA()}) end
@@ -267,6 +274,16 @@ function M:Click(button,down)
     end
     button=button or "LeftButton"
     trigger(self,"PreClick",button,down)
+    local fires=not not down==(self:GetAttribute("useOnKeyDown")==true)
+    if fires and action=="macro" then
+        for line in (self:GetAttribute("macrotext") or ""):gmatch("[^\r\n]+") do
+            local code=line:match("^/run%s+(.+)") or line:match("^/script%s+(.+)")
+            if code then assert(loadstring(code))() end
+        end
+    elseif fires and action=="click" then
+        local target=self:GetAttribute("clickbutton")
+        if target then target:Click(button,false) end
+    end
     trigger(self,"OnClick",button,down)
     trigger(self,"PostClick",button,down)
 end
@@ -344,6 +361,13 @@ function M:CreateTexture(n,l,template,sub)
     f:SetDrawLayer(l or "ARTWORK",sub)
     return f
 end
+function M:CreateMaskTexture(n,l,template,sub)
+    local m=self:CreateTexture(n,l,template,sub)
+    m:MaskOnly()
+    return m
+end
+function M:SetDesaturated(v) self:SetDesaturation(v and 1 or 0) end
+function M:IsDesaturated() return self:GetDesaturation()>0 end
 function M:CreateFontString(n,l,font)
     local f=create("FontString",n,self)
     f:SetDrawLayer(l or "OVERLAY")
@@ -370,8 +394,68 @@ for _,role in ipairs({"Normal","Pushed","Highlight","Disabled"}) do
     M["Set"..role.."Texture"]=function(f,v) if type(v)=="userdata" then f[k]=v else get(f):SetTexture(v) end end
     M["Set"..role.."Atlas"]=function(f,v) get(f):SetAtlas(v) end
 end
+MinimalSliderWithSteppersMixin = {Event={OnValueChanged="OnValueChanged"}}
+DropdownButtonMixin = {Event={OnUpdate="OnUpdate"}}
+
+local function slider(f)
+    function f:RegisterCallback(event,fn,owner)
+        self:SetScript(event, function(_,...) fn(owner,...) end)
+    end
+    function f:Init(value,low,high,steps)
+        self:SetMinMaxValues(low,high)
+        self:SetValue(value)
+        self.step=(high-low)/steps
+    end
+    function f:OnStepperClicked(up)
+        local low,high=self:GetMinMaxValues()
+        self:SetValue(math.min(high,math.max(low,self:GetValue()+(up and self.step or -self.step))))
+    end
+end
+local function dropdown(f)
+    local dd=CreateFrame("Frame",nil,f)
+    f.Dropdown=dd
+    dd:SetPoint("CENTER")
+    dd:SetHeight(26)
+    function dd:SetupMenu(generate) self.generate=generate end
+    function dd:RegisterCallback(_,fn,owner) self.update=function() fn(owner) end end
+    function dd:SignalUpdate() self.update() end
+    dd.GenerateMenu=dd.SignalUpdate
+    function dd:MouseDown() self.opening=true end
+    function dd:MouseUp()
+        if self.opening then MenuUtil.CreateContextMenu(self,self.generate) end
+        self.opening=nil
+    end
+    local function step(dir)
+        local options,index={}
+        dd.generate(dd,{CreateRadio=function(_,_,selected,select,value)
+            options[#options+1]=function() select(value) end
+            if selected(value) then index=#options end
+        end})
+        local choose=index and options[index+dir]
+        if choose then choose() end
+    end
+    local function button(dir)
+        local b=CreateFrame("Button",nil,f)
+        b:SetScript("OnClick",function() step(dir) end)
+        return b
+    end
+    f.DecrementButton=button(-1)
+    f.IncrementButton=button(1)
+    function f:SetSteppersShown(on)
+        self.DecrementButton:SetShown(on)
+        self.IncrementButton:SetShown(on)
+    end
+end
+
 function CreateFrame(kind,name,parent,template)
     local f=create(kind,name,parent,template)
+    if template=="MinimalSliderWithSteppersTemplate" then slider(f) end
+    if template=="Metal2DropdownWithSteppersAndLabelTemplate" then dropdown(f) end
+    if template and template:find("GamepadBaseDialogTemplate",1,true) then
+        f.FrameGlow=CreateFrame("Frame",nil,f)
+        f.FrameGlow:SetFrameLevel(math.max(0,f:GetFrameLevel()-1))
+        f.FrameGlow:SetAllPoints()
+    end
     if template and template:find("ButtonFrameTemplate",1,true) then
         f.NineSlice=CreateFrame("Frame",nil,f)
         f.NineSlice:SetAllPoints()
@@ -384,7 +468,7 @@ function CreateFrame(kind,name,parent,template)
     end
     return f
 end
-for _,k in ipairs({"ID","ClampedToScreen","Movable","Resizable","AutoFocus","MultiLine","MaxLetters","CursorPosition","HistoryLines","ButtonState","MouseMotionEnabled","MouseClickEnabled","IsHoldAction","SnapToPixelGrid","TexelSnappingBias","Desaturated","Desaturation","Rotation","MotionScriptsWhileDisabled"}) do
+for _,k in ipairs({"ID","ClampedToScreen","Movable","Resizable","AutoFocus","MultiLine","MaxLetters","CursorPosition","HistoryLines","ButtonState","MouseMotionEnabled","MouseClickEnabled","IsHoldAction","SnapToPixelGrid","TexelSnappingBias","MotionScriptsWhileDisabled"}) do
     M["Set"..k]=function(f,v) f["_"..k]=v end
     M["Get"..k]=function(f) return f["_"..k] end
 end
@@ -440,9 +524,74 @@ function M:CreateAnimationGroup()
     return group
 end
 
-local function click(f,b)
-    trigger(f,"OnMouseDown",b)
-    trigger(f,"OnMouseUp",b)
-    f:Click(b,false)
+
+local function click(f,button,down)
+    local edge=down and "Down" or "Up"
+    for _,v in ipairs(f._RegisterForClicks or {"AnyUp"}) do
+        if v=="Any"..edge or v==button..edge then f:Click(button,down) return end
+    end
 end
-return {combat=combat,tick=tick,event=event,trigger=trigger,click=click}
+local pressed,dragging,buttonDown
+function IsMouseButtonDown(button) return buttonDown==button end
+local function mouse(f,action,b,delta)
+    if action=="down" then
+        pressed,buttonDown=f,b
+        if f then
+            if f:IsObjectType("EditBox") then f:SetFocus() end
+            trigger(f,"OnMouseDown",b)
+            click(f,b,true)
+        end
+    elseif action=="move" and pressed and not dragging and pressed._RegisterForDrag then
+        for _,button in ipairs(pressed._RegisterForDrag) do
+            if button==b then dragging=pressed trigger(pressed,"OnDragStart",b) break end
+        end
+    elseif action=="up" then
+        buttonDown=nil
+        if not pressed then return end
+        local p=pressed
+        pressed=nil
+        local drag=dragging
+        if drag then trigger(drag,"OnDragStop") dragging=nil end
+        trigger(p,"OnMouseUp",b,f==p)
+        if not drag and f==p then click(f,b,false) end
+    elseif action=="dblclick" and f then trigger(f,"OnDoubleClick",b)
+    elseif action=="wheel" then
+        while f do
+            if f:GetScript("OnMouseWheel") or (hooks[f] and hooks[f].OnMouseWheel) then
+                trigger(f,"OnMouseWheel",delta) return
+            end
+            f=f:GetParent()
+        end
+    end
+end
+local function keyboard(key,text)
+    local f=GetCurrentKeyBoardFocus()
+    if not f or not f:IsVisible() then
+        f=GamepadMode.FrameControlsManager:GetFocusedFrame()
+        if f then trigger(f,"OnKeyDown",key) end
+        return
+    end
+    trigger(f,"OnKeyDown",key)
+    local special=({ESCAPE="OnEscapePressed",ENTER="OnEnterPressed",TAB="OnTabPressed"})[key]
+    if special then trigger(f,special) return end
+    local value=f:GetText()
+    local pos=f._CursorPosition or #value
+    if key=="BACKSPACE" or key=="DELETE" then
+        local before,after=value:sub(1,pos),value:sub(pos+1)
+        if key=="BACKSPACE" then before=before:gsub("[%z\1-\127\194-\244][\128-\191]*$","")
+        else after=after:gsub("^[%z\1-\127\194-\244][\128-\191]*","") end
+        setText(f,before..after)
+        f:SetCursorPosition(#before)
+        trigger(f,"OnTextChanged",true)
+    else
+        for c in text:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+            value=value:sub(1,pos)..c..value:sub(pos+1)
+            pos=pos+#c
+            setText(f,value)
+            f:SetCursorPosition(pos)
+            trigger(f,"OnChar",c)
+            trigger(f,"OnTextChanged",true)
+        end
+    end
+end
+return {combat=combat,tick=tick,event=event,trigger=trigger,click=click,mouse=mouse,keyboard=keyboard}

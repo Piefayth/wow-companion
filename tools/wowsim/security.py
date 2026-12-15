@@ -247,7 +247,7 @@ function issecurevariable(a, b)
 		-- Non-Blizzard table
 		return true, nil
 	end
-	-- Ignore WoWSim/UIBridge internal layout cache fields on UIParent (_pw, _ph, _sl, _rl, children, etc.)
+	-- Ignore UIParent geometry owned by the simulator
 	if tbl == UIParent and (key == "children" or key == "w" or key == "h" or key == "top" or key == "left"
 		or key == "scale" or (type(key) == "string" and key:sub(1, 1) == "_")) then
 		return true, nil

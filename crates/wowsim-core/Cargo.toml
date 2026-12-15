@@ -6,16 +6,19 @@ publish = false
 
 [features]
 default = ["lua"]
-lua = ["dep:mlua"]
+lua = ["dep:mlua", "dep:serde_json", "dep:base64", "dep:flate2"]
 
 [dependencies]
+base64 = { version = "0.22", optional = true }
+flate2 = { version = "1", optional = true }
+serde_json = { version = "1", optional = true }
 slotmap = "1"
-fontdue = { version = "0.9", default-features = false, features = ["std"] }
+ab_glyph = "0.2"
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
 png = "0.18"
 bcdec_rs = "0.2"
-mlua = { version = "0.11", features = ["lua51", "vendored"], optional = true }
+mlua = { version = "0.11", features = ["lua51", "serialize", "vendored"], optional = true }
 
-[[example]]
-name = "companion"
+[[bin]]
+name = "wowsim"
 required-features = ["lua"]

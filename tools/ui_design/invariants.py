@@ -1,4 +1,4 @@
-"""Executable UI design laws and live gamepad/mouse input crawler on WoWSim.
+"""Executable UI design laws and live gamepad/mouse input crawler on Session.
 
 Enforces docs/ui-style.md, docs/ui-layout.md, and promoted player taste rules
 mechanically so any model (Claude, Gemini, Codex, etc.) is checked against the
@@ -17,12 +17,8 @@ REPO_ROOT = TOOLS_DIR.parent
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
-from wowsim.client import WoWSim  # noqa: E402
+from wowsim.native import Session, populated_session  # noqa: E402
 from wowsim.storyboard import (  # noqa: E402
-    _configure_window,
-    _open_screen,
-    _pick_real_recipe_id,
-    _pump_harvest_read,
     non_blank_metrics,
     run_filmstrip,
 )
@@ -198,7 +194,6 @@ local function inspect()
         chips_shown = false,
         chip_count = 0,
         loading_bar_shown = false,
-        door_indices = {},
     }
     local win = WC and WC.Companion and WC.Companion.window and WC.Companion.window()
     if win then
@@ -215,29 +210,29 @@ local function inspect()
             if not f or seen[f] then return end
             seen[f] = true
             if f.IsShown and not f:IsShown() then return end
-            if f.kind == "FontString" then
+            if f:GetObjectType() == "FontString" then
                 local t = f.GetText and f:GetText() or f.text
                 if type(t) == "string" and t:match("%S") then
                     texts = texts + 1
                 end
-            elseif f.kind == "Texture" then
-                if f.texture or f.atlas or f.color then
+            elseif f:GetObjectType() == "Texture" then
+                if f:GetTexture() or f:GetAtlas() then
                     texs = texs + 1
                 end
             end
-            for _, ch in ipairs(f.children or {}) do walk(ch) end
-            for _, ch in ipairs(f.regions or {}) do walk(ch) end
+            for _, ch in ipairs({f:GetChildren()}) do walk(ch) end
+            for _, ch in ipairs({f:GetRegions()}) do walk(ch) end
         end
         walk(frame)
         return texts, texs
     end
 
-    local function scanItems(items, listObj, chosenIdent)
+    local function scanItems(items, rows, chosen)
         if type(items) ~= "table" then return end
         res.item_count = #items
         for i, it in ipairs(items) do
             if type(it) == "table" then
-                local isStop = WC.Row and WC.Row.IsStop and WC.Row.IsStop(it)
+                local isStop = WC.Row.IsStop(it)
                 if isStop then
                     res.stop_count = res.stop_count + 1
                 end
@@ -274,54 +269,44 @@ local function inspect()
                     end
                 end
                 if it.kind == "door" or it.go ~= nil or it.dest ~= nil then
-                    res.door_indices[#res.door_indices + 1] = i
+                    if it==chosen then res.chosen_door = not WC.Row.IsDim(it) end
                 end
             end
         end
-        -- Count lit / chosen rows in list widget
-        if listObj and type(listObj.rows) == "table" then
-            for _, row in ipairs(listObj.rows) do
-                if row and row.IsShown and row:IsShown() and row.chosen then
-                    res.lit_rows = res.lit_rows + 1
-                end
+        for _,row in ipairs(rows) do
+            if row:IsVisible() and (row.chosen or (row.lit and row.lit:IsShown())) then
+                res.lit_rows=res.lit_rows+1
             end
         end
     end
 
-    -- Inspect active WC.RowOwner (Counter, Errands, Compendium) via PageChrome's registry
-    local activeOwner = nil
-    local rowTools = nil
-    if WC and type(WC.RowOwner) == "function" then
-        local _, up = debug.getupvalue(WC.RowOwner, 1)
-        if type(up) == "table" then rowTools = up end
-    end
-    if rowTools then
-        for name, owner in pairs(rowTools) do
-            if type(owner) == "table" then
-                local vis = (owner.page and owner.page.scroll and owner.page.scroll:IsVisible())
-                    or (owner.scroll and owner.scroll:IsVisible())
-                    or (owner.frame and owner.frame:IsVisible())
-                    or (owner.PadActive and owner:PadActive())
-                if vis and name ~= "Panel" then
-                    activeOwner = owner
-                    res.owner_kind = name
-                    break
-                end
+    local C = HarvestChecklist
+    local book = C.BookUI
+    local activeOwner,det
+    if book.page and book.page:IsVisible() then
+        local rows = C.BookList
+        activeOwner,det=book,C.BookPreview.frame()
+        res.owner_kind=book.name
+        res.nav_depth=C.BookNav:Depth()
+        res.chosen=rows.ident(rows.selected())
+        scanItems(rows.items(),rows.pool(),rows.selectedItem())
+    else
+        for name,owner in pairs(WC.Kept("RowOwners")) do
+            local page=owner.page
+            if name~="Panel" and page and page.scroll and page.scroll:IsVisible() then
+                activeOwner,det=owner,page.detail
+                res.owner_kind=name
+                res.chosen=owner.chosen
+                res.nav_depth=owner.nav:Depth()
+                scanItems(owner.items,owner.list.rows,owner:Chosen())
+                break
             end
         end
     end
-
     if activeOwner then
-        res.chosen = activeOwner.chosen and tostring(activeOwner.chosen) or nil
-        if activeOwner.Top then
-            local top = activeOwner:Top()
-            res.place_id = top and tostring(top.id or top.kind or "") or nil
-        end
-        if activeOwner.nav and activeOwner.nav.stack then
-            res.nav_depth = #activeOwner.nav.stack
-        end
-        scanItems(activeOwner.items, activeOwner.list, activeOwner.chosen)
-        local det = activeOwner.detail or (activeOwner.page and activeOwner.page.detail) or activeOwner.preview
+        local top=activeOwner:Top()
+        local place=top and (top.place or top)
+        res.place_id=place and (place.id or place.kind)
         if det and det:IsVisible() then
             res.has_side_panel = true
             res.side_panel_w = det:GetWidth() or 0
@@ -342,91 +327,39 @@ return inspect()
 """
 
 
-def _lua_table_to_py(obj: Any) -> Any:
-    """Recursively convert lupa tables into plain Python dicts/lists."""
-    if obj is None or isinstance(obj, (bool, int, float, str)):
-        return obj
-    if hasattr(obj, "items"):
-        items = list(obj.items())
-        if not items:
-            return []
-        keys = [k for k, _ in items]
-        if all(isinstance(k, int) for k in keys) and sorted(keys) == list(range(1, len(keys) + 1)):
-            return [_lua_table_to_py(obj[i]) for i in range(1, len(keys) + 1)]
-        return {str(k): _lua_table_to_py(v) for k, v in items}
-    return obj
-
-
-def _inspect_live_screen(sim: WoWSim) -> Dict[str, Any]:
-    raw = sim.lua.execute(_LUA_INSPECT_ACTIVE_SCREEN, name="@ui_design_inspect.lua")
-    out = _lua_table_to_py(raw)
-    return out if isinstance(out, dict) else {}
-
-
-def _window_rect(sim: WoWSim) -> Optional[Any]:
-    if sim._bridge is None:
-        return None
-    sim._bridge.ensure_layout()
-    win = sim.window_frame()
-    if win is None:
-        return None
-    win_id = win["_ui_id"]
-    if win_id is None:
-        for fid, node in sim._bridge.nodes.items():
-            if node.name == "WowCompanionLog":
-                win_id = fid
-                break
-    return sim._bridge.solved.get(win_id) if win_id is not None else None
-
-
-def _check_side_panel_from_bridge(sim: WoWSim) -> Tuple[bool, float, float, int]:
-    """Fallback geometry inspection using ui_render's solved layout rects on the right half of the window."""
-    wrect = _window_rect(sim)
-    if wrect is None or wrect.width <= 0:
-        return False, 0.0, 0.0, 0
-    mid_x = wrect.left + wrect.width * 0.45
-    right_texts = 0
-    max_w, max_h = 0.0, 0.0
-    for fid, rect in sim._bridge.solved.items():
-        node = sim._bridge.nodes.get(fid)
-        if node is None or not rect.visible or rect.width <= 0 or rect.height <= 0:
-            continue
-        if rect.left >= mid_x and rect.bottom >= wrect.bottom + 18 and rect.top <= wrect.top - 30:
-            if node.kind == "FontString" and (node.text or "").strip():
-                right_texts += 1
-            elif node.kind == "Frame" and rect.width >= 160 and rect.height >= 160:
-                if rect.width * rect.height > max_w * max_h:
-                    max_w, max_h = rect.width, rect.height
-    return (right_texts > 0 or max_w >= 160), max_w, max_h, right_texts
+def _inspect_live_screen(sim: Session) -> Dict[str, Any]:
+    return sim.script(_LUA_INSPECT_ACTIVE_SCREEN, name="@ui_design_inspect.lua")
 
 
 def check_screen_invariants(
-    sim: WoWSim,
+    sim: Session,
     screen: str,
     state: str = "populated",
     *,
     require_side_panel: Optional[bool] = None,
 ) -> Tuple[List[Violation], Dict[str, Any]]:
-    """Run all deterministic runtime + layout invariants on the currently open WoWSim screen."""
+    """Run all deterministic runtime + layout invariants on the currently open Session screen."""
     violations: List[Violation] = []
     label = f"{screen}@{state}"
 
     # 1. Runtime cleanliness (0 Lua errors, 0 WC.Problems)
-    if sim.lua_errors:
+    errors = sim.lua_errors
+    if errors:
         violations.append(Violation(
             rule="runtime.zero_lua_errors",
             severity="error",
             screen=label,
-            message=f"{len(sim.lua_errors)} Lua error(s) on {label}: {sim.lua_errors[0]}",
-            evidence={"errors": list(sim.lua_errors[:5])},
+            message=f"{len(errors)} Lua error(s) on {label}: {errors[0]}",
+            evidence={"errors": list(errors[:5])},
         ))
-    if sim.wc_problems:
+    problems = sim.wc_problems
+    if problems:
         violations.append(Violation(
             rule="runtime.zero_wc_problems",
             severity="error",
             screen=label,
-            message=f"{len(sim.wc_problems)} WC.Problem(s) on {label}: {sim.wc_problems[0]}",
-            evidence={"problems": list(sim.wc_problems[:5])},
+            message=f"{len(problems)} WC.Problem(s) on {label}: {problems[0]}",
+            evidence={"problems": list(problems[:5])},
         ))
 
     # 2. Live Lua row/cursor/panel inspection
@@ -479,21 +412,14 @@ def check_screen_invariants(
             message="Gamepad legend is still visible in mouse mode (docs/ui-style.md §1)",
         ))
 
-    # 3. Layout sanity audit via ui_render
-    sim.enable_ui()
     audit = sim.audit_layout()
-    audit_issues = []
-    if isinstance(audit, dict):
-        for k in ("overlaps", "clipped", "overflows", "out_of_bounds", "issues", "errors"):
-            val = audit.get(k)
-            if isinstance(val, list) and val:
-                audit_issues.extend(val)
+    audit_issues = audit["overlaps"] + audit["overflows"]
     if audit_issues:
         violations.append(Violation(
             rule="layout.zero_sanity_issues",
             severity="warn",
             screen=label,
-            message=f"{len(audit_issues)} layout sanity issue(s) reported by ui_render.audit_layout()",
+            message=f"{len(audit_issues)} layout sanity issue(s) in the native layout",
             evidence={"sample": audit_issues[:5]},
         ))
 
@@ -505,14 +431,6 @@ def check_screen_invariants(
     side_texts = int(info.get("side_panel_text_count", 0))
     side_w = float(info.get("side_panel_w", 0))
     side_h = float(info.get("side_panel_h", 0))
-    if not has_side or side_texts == 0:
-        b_has, bw, bh, bt = _check_side_panel_from_bridge(sim)
-        if b_has:
-            has_side = True
-            side_w = max(side_w, bw)
-            side_h = max(side_h, bh)
-            side_texts = max(side_texts, bt)
-
     if must_have_side and not has_side:
         violations.append(Violation(
             rule="space.split_pane_preserves_side_panel",
@@ -558,7 +476,7 @@ def check_screen_invariants(
 
 
 def crawl_screen_input(
-    sim: WoWSim,
+    sim: Session,
     screen: str,
     *,
     max_pad_steps: int = 8,
@@ -566,12 +484,11 @@ def crawl_screen_input(
 ) -> CrawlReport:
     """Actively drive gamepad + mouse input on the open screen and assert navigation laws."""
     report = CrawlReport(screen=screen)
-    sim.enable_ui()
     err_before = len(sim.lua_errors)
 
     # --- Phase A: Gamepad D-pad traversal ---
     sim.set_input_mode("gamepad")
-    sim.tick(0.05, frames=2, sync_layout=False)
+    sim.tick(0.05, frames=2)
 
     seen_stops: List[str] = []
     start_info = _inspect_live_screen(sim)
@@ -579,8 +496,8 @@ def crawl_screen_input(
         seen_stops.append(str(start_info["chosen"]))
 
     for _ in range(max_pad_steps):
-        assert sim._input.pad_press("DOWN"), "DOWN button press was not dispatched"
-        sim.tick(0.05, frames=1, sync_layout=False)
+        assert sim.call("pad", button="DOWN"), "DOWN button press was not dispatched"
+        sim.tick(0.05, frames=1)
         report.pad_steps += 1
         cur = _inspect_live_screen(sim)
         if cur.get("lit_rows", 0) > 1:
@@ -596,51 +513,40 @@ def crawl_screen_input(
 
     # Walk back up to start
     for _ in range(max_pad_steps):
-        sim._input.pad_press("UP")
-    sim.tick(0.05, frames=2, sync_layout=False)
+        sim.call("pad", button="UP")
+    sim.tick(0.05, frames=2)
     report.pad_unique_stops = seen_stops
 
     # --- Phase B: Door Push/Pop round-trip (Cross goes in, Circle restores exact ident) ---
     if test_door_roundtrip:
         cur = _inspect_live_screen(sim)
-        if cur.get("owner_kind") and cur.get("door_indices"):
+        if cur.get("chosen_door"):
             before_ident = cur.get("chosen")
             before_depth = cur.get("nav_depth", 0)
-            is_chosen_door = bool(sim.lua.execute(r"""
-                local _, tools = debug.getupvalue(WC.RowOwner, 1)
-                for name, owner in pairs(tools or {}) do
-                    if name ~= "Panel" and owner and owner.page and owner.page.scroll and owner.page.scroll:IsVisible() then
-                        local it = owner.Chosen and owner:Chosen()
-                        return it ~= nil and (it.kind == "door" or it.go ~= nil or it.dest ~= nil) and not (WC.Row and WC.Row.IsDim and WC.Row.IsDim(it))
-                    end
-                end
-                return false
-            """))
-            if is_chosen_door:
-                sim._input.pad_press("CROSS")
-                sim.tick(0.05, frames=3, sync_layout=False)
-                inside = _inspect_live_screen(sim)
-                if inside.get("nav_depth", 0) > before_depth:
-                    report.door_pushed = True
-                    sim._input.pad_press("CIRCLE")
-                    sim.tick(0.05, frames=3, sync_layout=False)
-                    back = _inspect_live_screen(sim)
-                    restored = (back.get("nav_depth", 0) == before_depth) and (back.get("chosen") == before_ident)
-                    report.door_pop_restored_ident = restored
-                    if not restored:
-                        report.violations.append(Violation(
-                            rule="nav.pop_restores_cursor_ident",
-                            severity="error",
-                            screen=screen,
-                            message=(
-                                f"Circle back did not restore prior cursor: expected depth={before_depth} "
-                                f"ident={before_ident!r}, got depth={back.get('nav_depth')} ident={back.get('chosen')!r}"
-                            ),
-                        ))
+            sim.call("pad", button="CROSS")
+            sim.tick(0.05, frames=3)
+            inside = _inspect_live_screen(sim)
+            if inside.get("nav_depth", 0) > before_depth:
+                report.door_pushed = True
+                sim.call("pad", button="CIRCLE")
+                sim.tick(0.05, frames=3)
+                back = _inspect_live_screen(sim)
+                restored = (back.get("nav_depth", 0) == before_depth) and (back.get("chosen") == before_ident)
+                report.door_pop_restored_ident = restored
+                if not restored:
+                    report.violations.append(Violation(
+                        rule="nav.pop_restores_cursor_ident",
+                        severity="error",
+                        screen=screen,
+                        message=(
+                            f"Circle back did not restore prior cursor: expected depth={before_depth} "
+                            f"ident={before_ident!r}, got depth={back.get('nav_depth')} ident={back.get('chosen')!r}"
+                        ),
+                    ))
 
     # --- Phase C: Mouse hover & legend-hiding check ---
     sim.set_input_mode("mouse")
-    sim.tick(0.05, frames=2, sync_layout=True)
+    sim.tick(0.05, frames=2)
     m_info = _inspect_live_screen(sim)
     report.mouse_legend_hidden = not bool(m_info.get("legend_shown"))
     if not report.mouse_legend_hidden:
@@ -651,19 +557,20 @@ def crawl_screen_input(
             message="Gamepad legend remained shown after switching to mouse mode",
         ))
 
-    wrect = _window_rect(sim)
-    if wrect is not None and wrect.width > 100 and wrect.height > 100:
+    left, bottom, width, height = sim.call("region", name="WowCompanionLog")["wow_rect"]
+    screen_h = sim.script("return select(2,GetPhysicalScreenSize())")
+    if width > 100 and height > 100:
         for frac_y in (0.25, 0.40, 0.55, 0.70):
-            sx = wrect.left + wrect.width * 0.22
-            wow_y = wrect.top - wrect.height * frac_y
-            sy = sim.screen_h - wow_y
-            sim._input.mouse_move(sx, sy)
-            sim.tick(0.02, frames=1, sync_layout=False)
+            sx = left + width * 0.22
+            wow_y = bottom + height - height * frac_y
+            sy = screen_h - wow_y
+            sim.call("mouse", action="move", x=sx, y=sy)
+            sim.tick(0.02, frames=1)
             report.mouse_hovers += 1
 
     # Restore gamepad mode cleanly
     sim.set_input_mode("gamepad")
-    sim.tick(0.05, frames=2, sync_layout=True)
+    sim.tick(0.05, frames=2)
 
     if len(sim.lua_errors) > err_before:
         new_errs = sim.lua_errors[err_before:]
@@ -716,7 +623,7 @@ def check_filmstrip_telemetry(
 
     # 1. No stuck loading indicators or bare ellipsis placeholders on the settled frame
     stuck_bar = bool(last.get("bar_shown")) and (
-        "0%" in str(last.get("bar_text", "")) or last.get("ui_waiting")
+        re.search(r"(?<![\d.])0%", str(last.get("bar_text", ""))) or last.get("ui_waiting")
     )
     stuck_working = [
         t for t in last.get("placeholder_texts", [])
@@ -844,32 +751,20 @@ def run_invariant_sweep(
     check_purity_paths: Optional[Sequence[Path]] = None,
     window_size: str = "medium",
 ) -> InvariantReport:
-    """Boot one WoWSim instance and run all mechanical UI invariants across the target screens."""
+    """Boot one Session instance and run all mechanical UI invariants across the target screens."""
     target_screens = list(screens) if screens else list(DEFAULT_SWEEP_SCREENS)
     report = InvariantReport()
 
     if check_purity_paths:
         report.violations.extend(check_style_purity(check_purity_paths))
 
-    sim = WoWSim(enable_ui=True, enforce_hardware_events=False)
-    sim.boot()
-    _configure_window(sim, window_size=window_size)
-    _pump_harvest_read(sim)
-    recipe_id = _pick_real_recipe_id(sim)
-
-    # Seed realistic world state so Counter/Mailbox/Errands are populated
-    sim.open_ah()
-    sim.open_mailbox()
-    sim.add_bag_item(2318, count=20)
-    sim.add_bag_item(4234, count=10)
-    sim.receive_mail(sender="Bank Alt", subject="Leather stock", money=5000, items=[(2318, 10)])
-    sim.tick(0.05, frames=4, sync_layout=True)
+    sim = populated_session(window_size)
 
     screen_metrics: Dict[str, Any] = {}
     for scr in target_screens:
         sim.clear_errors()
-        _open_screen(sim, scr, recipe_id=recipe_id)
-        sim.tick(0.05, frames=4, sync_layout=True)
+        sim.goto(scr)
+        sim.tick(0.05, frames=4)
         report.screens_checked.append(scr)
         viols, mets = check_screen_invariants(sim, scr, "populated")
         report.violations.extend(viols)

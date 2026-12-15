@@ -4,7 +4,7 @@ Verifies with ZERO mocks across the Rust <-> Lua seam:
   1. Real JSON-RPC `initialize` + `panel_draft` (Panel v2 sections) -> real `wow-companion.exe mcp`
      -> real `PanelStore` JSON -> real `sim-stream` (`Queue` + `wire.rs` + `ttf.rs`)
      -> real `.ttf` font files measured via FreeType -> real Lua `Stream.lua` + `StreamDecode.lua`
-     + `Inflate.lua` + `Panel.lua` + `PanelBuild.lua` -> real `ui_render` PNG.
+     + `Inflate.lua` + `Panel.lua` + `PanelBuild.lua` -> real `wowsim-core` PNG.
   2. Real keyed Panel v2 `patch` ops (upsert/remove) flowing end-to-end Rust -> TTF -> Lua.
   3. Real `panel_draft` `clear: true` flowing end-to-end Rust -> TTF -> Lua.
   4. Real `stream::View` activity + streaming Markdown `preview` flowing end-to-end Rust -> TTF -> Lua.
