@@ -11,9 +11,11 @@ do
 -- close. Our data about a slot lives in `meta`, never on the button; we draw through
 -- the template's regions (icon, Count, IconBorder, Cooldown). Over the grid, the bag
 -- row (Blizzard's controller bags' bag buttons): on a bag its slots light up, square
--- collapses or expands it (per character; the keyring starts collapsed), cross picks it up or puts what is held in it. In a fight
--- nothing is laid out again (protected frames do not move then): the slots are painted.
+-- collapses or expands it, cross picks it up or puts what is held in it.
+-- Combat freezes the grid and scale. Paint still updates the contents.
 local COLS, SIZE, GAP = 8, 37, 5
+local GRID_W = COLS * (SIZE + GAP) - GAP
+local RIGHT, BOTTOM = 4, CONTAINER_OFFSET_Y or 85
 -- every slot a bag draws, the backpack's locked ones too (ContainerFrame_GetContainerNumSlots)
 local function bagSlots(bag) return (ContainerFrame_GetContainerNumSlots(bag)) or 0 end
 -- the bags Blizzard's controller bags show, in their order: the backpack, each bag
@@ -44,15 +46,6 @@ end
 local EDGE, TITLE_H, LEGEND_H, GAP_V = 18, 20, 24, 8
 local B = SimpleControllerBags
 
--- a legend entry: the pad's glyph and its words, Blizzard's own template
-local function prompt(parent, key, text)
-	local p = CreateFrame("Frame", nil, parent, "InputPromptOneIconWithTextTemplate")
-	p:SetPromptInputIconKey(1, key)
-	p:SetPromptText(text)
-	p:RefreshInputPromptSize()
-	return p
-end
-
 local function build()
 	if B.frame and B.frame.ready then return end
 	local f = CreateFrame("Frame", "SimpleControllerBagsFrame", UIParent,
@@ -61,9 +54,6 @@ local function build()
 	f:SetFrameStrata("MEDIUM") -- Blizzard's bags' own: the controller's pointer and focus hints draw above it
 	f:SetToplevel(true)
 	f:SetClampedToScreen(true)
-	-- where Blizzard's bags sit (UpdateContainerFrameAnchors): bottom right, 85 up
-	f.home = { "BOTTOMRIGHT", UIParent, "BOTTOMRIGHT", -4, CONTAINER_OFFSET_Y or 85 }
-	f:SetPoint(unpack(f.home))
 	f:SetBackdrop({
 		bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark",
 		edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
@@ -78,43 +68,49 @@ local function build()
 	local money = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 	money:SetPoint("RIGHT", f, "TOPRIGHT", -EDGE, -(EDGE + TITLE_H / 2))
 	f.money = money
-	-- the legend: the pad's own glyphs, as Blizzard draws a controller legend,
-	-- in rows no wider than the grid (the grid sets the window's width), each
-	-- centred under it; placed again whenever a prompt's words change
+	local search = B.BuildSearch(f)
+	local searchGap = 2
+	search:SetPoint("BOTTOMLEFT", f, "TOPLEFT", EDGE, searchGap)
+	local gridBottom
 	f.prompts = {}
 	for i, p in ipairs({ { "PAD3", USE or "Use" }, { "PAD1", "Move" }, { "PAD4", "More" },
 		{ "PAD2", CLOSE or "Close" } }) do
-		local pr = prompt(f, p[1], p[2])
-		if i == 1 then f.usePrompt = pr end
+		local pr = CreateFrame("Frame", nil, f, "InputPromptOneIconWithTextTemplate")
+		pr:SetPromptInputIconKey(1, p[1])
+		pr:SetPromptText(p[2])
 		f.prompts[i] = pr
-		pr:SetHeight(LEGEND_H)
 	end
-	function f:PlaceLegend()
-		local gridW = COLS * (SIZE + GAP) - GAP
+	-- Refit the measured grid and legend without reordering the slots.
+	local function fit()
 		local rows = { {} }
-		for _, pr in ipairs(self.prompts) do
+		for _, pr in ipairs(f.prompts) do
 			pr:RefreshInputPromptSize()
 			local w = pr:GetWidth()
-			if pr.ControlDescText and pr.ControlDescText.GetWidth then
-				w = math.max(w, 28 + (pr.ControlDescText.Text and pr.ControlDescText.Text:GetStringWidth() or pr.ControlDescText:GetWidth()))
-				pr:SetWidth(w)
-			end
 			local row = rows[#rows]
-			if row.w and row.w + 12 + w > gridW then row = {} rows[#rows + 1] = row end
+			if row.w and row.w + 12 + w > GRID_W then row = {} rows[#rows + 1] = row end
 			row.w = (row.w and row.w + 12 or 0) + w
 			row[#row + 1] = pr
 		end
-		self.legendRows = #rows
 		for r, row in ipairs(rows) do
-			local x = EDGE + math.floor((gridW - row.w) / 2)
+			local x = EDGE + math.floor((GRID_W - row.w) / 2)
 			for _, pr in ipairs(row) do
 				pr:ClearAllPoints()
+				pr:SetHeight(LEGEND_H)
 				pr:SetPoint("BOTTOMLEFT", x, EDGE + (#rows - r) * LEGEND_H)
 				x = x + pr:GetWidth() + 12
 			end
 		end
+		if InCombatLockdown() then return end
+		local width, height = EDGE * 2 + GRID_W, gridBottom + GAP_V + LEGEND_H * #rows + EDGE
+		local scale = math.min(1, (UIParent:GetWidth() - RIGHT) / width,
+			(UIParent:GetHeight() - BOTTOM) / (height + searchGap + search:GetHeight()))
+		f:SetSize(width, height)
+		f:SetScale(scale)
+		search:SetScale(scale)
+		-- SetPoint offsets are in the scaled frame's units. Keep Blizzard's
+		-- bottom-right margins fixed in UIParent units.
+		f:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMRIGHT", -RIGHT / scale, BOTTOM / scale)
 	end
-	f:PlaceLegend()
 
 	local hl = CreateFrame("Frame", nil, f)
 	hl:SetSize(SIZE + 8, SIZE + 8)
@@ -195,12 +191,8 @@ local function build()
 			if button == "RightButton" then
 				local t = collapsed()
 				t[bag] = not t[bag] or nil
-				if InCombatLockdown() then
-					f.collapseOwed = true
-					B.Say("The bag folds when the fight ends.")
-				else
-					f:Layout()
-				end
+				if InCombatLockdown() then B.Say("The bag folds when the fight ends.") end
+				f:Layout()
 				f:Prompt()
 				return
 			end
@@ -389,16 +381,14 @@ local function build()
 		for _, c in pairs(cells) do c:Hide() end
 		wipe(self.order)
 		self.sizes = sizes()
-		self.collapseOwed = nil
-		local gridW = COLS * (SIZE + GAP) - GAP
-		self.gridX = EDGE
+		self.layoutOwed = nil
 		local folded = collapsed()
 		local all = {}
 		local rowY = EDGE + TITLE_H + GAP_V
 		for i, bag in ipairs(bagList()) do
 			local c = cell(bag)
 			c:ClearAllPoints()
-			c:SetPoint("TOPLEFT", self, "TOPLEFT", self.gridX + (i - 1) * (SIZE + GAP), -rowY)
+			c:SetPoint("TOPLEFT", self, "TOPLEFT", EDGE + (i - 1) * (SIZE + GAP), -rowY)
 			c:Show()
 			for slot = 1, bagSlots(bag) do
 				local b = slotButton(bag, slot)
@@ -471,7 +461,7 @@ local function build()
 			for c, e in ipairs(r) do
 				local b = e.b
 				b:ClearAllPoints()
-				b:SetPoint("TOPLEFT", self, "TOPLEFT", self.gridX + (c - 1) * (SIZE + GAP), -r.y)
+				b:SetPoint("TOPLEFT", self, "TOPLEFT", EDGE + (c - 1) * (SIZE + GAP), -r.y)
 				b:Show()
 				self.order[#self.order + 1] = b
 				if b:IsExtended() then SmartNavigation_MarkFrameIgnored(b) -- rules: ok guarded by InCombatLockdown at top of Layout
@@ -484,18 +474,18 @@ local function build()
 			local upto = (nxt and nxt.ri == t.ri) and nxt.c or COLS + 1
 			local h = header(hn)
 			h:ClearAllPoints()
-			h:SetPoint("BOTTOMLEFT", self, "TOPLEFT", self.gridX + (t.c - 1) * (SIZE + GAP), -(rows[t.ri].y - 2))
+			h:SetPoint("BOTTOMLEFT", self, "TOPLEFT", EDGE + (t.c - 1) * (SIZE + GAP), -(rows[t.ri].y - 2))
 			h:SetWidth((upto - t.c) * (SIZE + GAP) - GAP)
 			h:SetWordWrap(false)
 			h:SetText(t.e.label == "empty" and (EMPTY or "Empty") or B.sections.title[t.e.label] or t.e.label)
 			h:Show()
 		end
-		self:SetSize(EDGE * 2 + gridW, y + GAP_V + LEGEND_H * self.legendRows + EDGE)
+		gridBottom = y
+		fit()
 		self:Paint()
 	end
 
 	f.destroy = B.BuildDestroy()
-	B.BuildSearch(f)
 	local menu = B.BuildMenu(f)
 	function f:Mark(frame)
 		if frame ~= self.focused then menu:Hide() end
@@ -509,6 +499,8 @@ local function build()
 	f:RegisterEvent("ITEM_LOCK_CHANGED")
 	f:RegisterEvent("BAG_UPDATE_COOLDOWN")
 	f:RegisterEvent("PLAYER_REGEN_ENABLED")
+	f:RegisterEvent("DISPLAY_SIZE_CHANGED")
+	f:RegisterEvent("UI_SCALE_CHANGED")
 	f:RegisterEvent("PLAYER_MONEY")
 	pcall(f.RegisterEvent, f, "CURSOR_CHANGED")
 	f:RegisterEvent("MERCHANT_SHOW")
@@ -525,18 +517,19 @@ local function build()
 		else
 			text = selling and (SELL or "Sell") or (USE or "Use")
 		end
-		self.usePrompt:SetPromptText(text)
-		self:PlaceLegend()
+		self.prompts[1]:SetPromptText(text)
+		fit()
 	end
 	f:SetScript("OnEvent", function(self, event)
-		if event == "PLAYER_REGEN_ENABLED" and self.collapseOwed then self.layoutOwed = nil self:Layout() return end
+		if event == "DISPLAY_SIZE_CHANGED" or event == "UI_SCALE_CHANGED" then fit() return end
 		if event == "BAG_UPDATE_DELAYED" or event == "PLAYER_REGEN_ENABLED" then
-			-- a bag resized is laid out at once; what is in the slots only while
-			-- the bags are closed: open, every slot stays in its cell (a sold item
-			-- leaves its cell empty), since the cursor is on a slot and would go
-			-- with it. Opening lays them out again, out of a fight.
-			if sizes() ~= self.sizes or (not self:IsShown() and (self.layoutOwed
-				or not InCombatLockdown())) then self.layoutOwed = nil self:Layout() return end
+			-- Keep an open grid stable on content changes. Bag size changes
+			-- and requested layouts (including a fold) need new slot positions.
+			if sizes() ~= self.sizes or not InCombatLockdown() and (self.layoutOwed or not self:IsShown()) then
+				self:Layout()
+				return
+			end
+			if event == "PLAYER_REGEN_ENABLED" then fit() end
 		end
 		if event == "MERCHANT_SHOW" or event == "MERCHANT_CLOSED" then selling = event == "MERCHANT_SHOW" self:Prompt() return end
 		if self:IsShown() or event == "BAG_UPDATE_DELAYED" then self:Paint() end

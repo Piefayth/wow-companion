@@ -1,9 +1,5 @@
--- Search (2026-11-28): Search in the item menu (Menu.lua) shows a box of ours over the
--- bags and opens the controller keyboard on it (Simple Controller: Keyboard, when
--- installed). The words go to C_Container.SetItemSearch, as Blizzard's bag search does;
--- the bags dim what does not match by the game's own isFiltered (Look.lua). Closing
--- the bags ends the search. The box is UIParent's, anchored to the protected window:
--- the keyboard writes into no box inside a protected frame.
+-- The keyboard writes only to an unprotected box. Look.lua anchors it
+-- above the bags and reserves room even while the search is hidden.
 
 local B = SimpleControllerBags
 local box
@@ -20,12 +16,11 @@ function B.BuildSearch(bags)
 	box:SetSize(220, 20)
 	box:SetFrameStrata("DIALOG")
 	box:SetAutoFocus(false)
-	box:SetPoint("BOTTOMLEFT", bags, "TOPLEFT", 18, 2)
 	box:HookScript("OnTextChanged", function(self) C_Container.SetItemSearch(self:GetText()) end)
-	box:HookScript("OnEnterPressed", function(self) self:ClearFocus() end)
 	box:HookScript("OnEditFocusLost", function(self) if self:GetText() == "" then self:Hide() end end)
 	box:Hide()
 	bags:HookScript("OnHide", clear)
+	return box
 end
 
 local function searching() return box:GetText() ~= "" end

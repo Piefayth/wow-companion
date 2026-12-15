@@ -18,6 +18,88 @@ class TestBags(unittest.TestCase):
         self.assertEqual(self.sim.wc_problems, [])
         self.assertEqual(self.sim.security.combat_violations, [])
 
+    def test_layout(self):
+        world = self.sim.world
+        world.items.update({
+            90001: ItemDef(90001, "Upgrade", class_id=4, equip_loc="INVTYPE_HEAD"),
+            90101: ItemDef(90101, "Set helm", class_id=4, equip_loc="INVTYPE_HEAD"),
+            90201: ItemDef(90201, "Quest", class_id=12),
+            90501: ItemDef(90501, "Token", class_id=15),
+            90701: ItemDef(90701, "Junk", quality=0),
+        })
+        self.lua.execute("""
+            C_Container.GetContainerItemEquipmentSetInfo = function(b, s)
+                return C_Container.GetContainerItemID(b, s) == 90101, "Fire Resist"
+            end
+            WC.BagsEval.Mark(14047, "auction")
+            bags = SimpleControllerBagsFrame
+            for _, prompt in ipairs(bags.prompts) do prompt:SetWidth(70) end
+            bags:Show()
+            function checkFit(height)
+                local search = SimpleControllerBagsSearch
+                local corner, parent, anchor, x, y = bags:GetPoint()
+                local edge, owner, above, dx, dy = search:GetPoint()
+                assert(corner == "BOTTOMRIGHT" and parent == UIParent and anchor == corner)
+                assert(edge == "BOTTOMLEFT" and owner == bags and above == "TOPLEFT")
+                assert(bags:GetHeight() == height, bags:GetHeight())
+                local s = bags:GetScale()
+                local left = UIParent:GetWidth() + (x - bags:GetWidth()) * s
+                local top = (y + height) * s + (dy + search:GetHeight()) * search:GetScale()
+                assert(math.abs(x * s + 4) < 1e-6 and math.abs(y * s - 85) < 1e-6)
+                assert(s > 0 and s <= 1 and left >= -1e-6)
+                assert(top <= UIParent:GetHeight() + 1e-6, top)
+                assert(s == 1 or math.abs(top - UIParent:GetHeight()) < 1e-6 or math.abs(left) < 1e-6)
+                assert(left + (dx + search:GetWidth()) * search:GetScale() <= UIParent:GetWidth())
+                return s
+            end
+        """)
+        ids = (90001, 90101, 90201, 13446, 8170, 6948, 90501, 14047, 90701)
+        for sizes, counts, height in (
+            ([16] * 5, (3, 0, 5, 10, 11, 2, 3, 0, 7), 852),
+            ([16, 10, 8, 8, 8], (3, 0, 5, 11, 14, 2, 5, 0, 10), 668),
+            ([16] * 5, (3, 5, 6, 11, 19, 7, 3, 11, 15), 868),
+            ([16, 18, 18, 18, 18], (3, 5, 6, 11, 19, 7, 3, 11, 23), 910),
+        ):
+            with self.subTest(used=sum(counts), capacity=sum(sizes)):
+                expected = [item for item, n in zip(ids, counts) for _ in range(n)]
+                items = expected.copy()
+                world.bag_sizes = dict(enumerate(sizes))
+                world.bags = {b: {s: BagSlot(items.pop()) for s in range(1, n + 1) if items}
+                              for b, n in world.bag_sizes.items()}
+                self.lua.execute("bags:Layout()")
+                actual = self.lua.execute("""
+                    local ids = {}
+                    for i, b in ipairs(bags.order) do
+                        local m = bags.meta[b]
+                        assert(b:IsVisible())
+                        ids[i] = C_Container.GetContainerItemID(m.bag, m.slot) or 0
+                    end
+                    return ids
+                """)
+                self.assertEqual([actual[i] for i in range(1, len(actual) + 1)],
+                                 expected + [0] * (sum(sizes) - len(expected)))
+                for h, event in ((768, "UI_SCALE_CHANGED"), (800, "DISPLAY_SIZE_CHANGED")):
+                    self.lua.execute(f"UIParent:SetSize(1280, {h})")
+                    self.sim.fire_event(event)
+                    self.lua.eval("checkFit")(height)
+
+        self.lua.execute("bags.prompts[1]:SetWidth(140) bags:Prompt() checkFit(934)")
+        before = self.lua.eval("bags:GetScale()")
+        self.sim.enter_combat()
+        self.lua.execute("UIParent:SetSize(1280, 1080) bags.prompts[1]:SetWidth(70) bags:Prompt()")
+        self.sim.fire_event("DISPLAY_SIZE_CHANGED")
+        self.assertEqual(self.lua.eval("bags:GetScale()"), before)
+        self.assertEqual(self.lua.eval("bags:GetHeight()"), 934)
+        self.sim.leave_combat()
+        self.assertEqual(self.lua.eval("checkFit(910)"), 1)
+        self.lua.execute("UIParent:SetWidth(320)")
+        self.sim.fire_event("DISPLAY_SIZE_CHANGED")
+        self.lua.execute("checkFit(910)")
+        self.sim.enter_combat()
+        self.lua.execute('SimpleControllerBagsBagCell1:Click("RightButton") assert(#bags.order == 88)')
+        self.sim.leave_combat()
+        self.lua.execute("assert(#bags.order == 70 and bags:GetHeight() < 910) checkFit(bags:GetHeight())")
+
     def test_first_use_in_combat(self):
         world = self.sim.world
         world.bags = {b: {s: BagSlot(8170, 2) for s in range(1, n + 1)} for b, n in world.bag_sizes.items()}
