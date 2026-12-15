@@ -19,6 +19,8 @@ local TABLE_AIR, TABLE_GAP = 5, 10
 local TABLE_PITCH = 16 + 2 * TABLE_AIR + 2
 local BAR_H, BAR_GAP = 8, 6
 local TIPS_GAP = 16
+local PROSE = { 0.94, 0.92, 0.87, 0.90 }
+local PROSE_DIM = { 0.90, 0.88, 0.83, 0.78 }
 
 local LINE_PARTS = { "left", "right", "sum", "bar", "wash", "stripe", "mark", "vine", "rule" }
 
@@ -682,7 +684,7 @@ function WC.Lines(parent, opts)
 					end
 					cy = cy - math.max(S.SIZE.row, headH) - 8
 				end
-				local paraColour = v.tone == "dim" and { 0.90, 0.88, 0.83, 0.78 } or { 0.94, 0.92, 0.87, 0.90 }
+				local paraColour = v.tone == "dim" and PROSE_DIM or PROSE
 				local paras = v.paras or {}
 				for idx, para in ipairs(paras) do
 					local fs = f.verdictParas[idx]
@@ -888,36 +890,16 @@ function WC.Lines(parent, opts)
 					bottomOff = noteTop + footH
 				end
 				h = math.max(l.icon and (iconSize + 2) or 0, bottomOff)
-			elseif kind == "lead" then
+			elseif kind == "lead" or kind == "prose" then
 				nth = 0
 				if boxTop then
 					closeBox(y + 2)
 					y = y - 6
 				end
-				f.left:SetFontObject(S.FONT.row)
-				if f.left.SetSpacing then f.left:SetSpacing(S.LINE_SPACING) end
-				f.left:SetTextColor(S.NAME_LIT[1], S.NAME_LIT[2], S.NAME_LIT[3], 1)
-				f.left:ClearAllPoints()
-				f.left:SetPoint("TOPLEFT", parent, "TOPLEFT", x0, y)
-				f.left:SetWidth(block)
-				f.left:SetWordWrap(true)
-				f.left:SetMaxLines(0)
-				f.left:SetJustifyH("LEFT")
-				f.left:SetText(S.Rich(l.text or ""))
-				f.left:Show()
-				f.right:Hide()
-				h = math.ceil(f.left:GetStringHeight()) + 6
-			elseif kind == "prose" then
-				nth = 0
-				if boxTop then
-					closeBox(y + 2)
-					y = y - 6
-				end
-				local aside = l.weight == "aside"
-				local face = S.FONT.body
-				local col = (aside or l.tone == "dim") and { 0.90, 0.88, 0.83, 0.78 }
-					or (l.weight == "lead" and S.NAME_LIT or { 0.94, 0.92, 0.87, 0.90 })
-				f.left:SetFontObject(face)
+				local lead = kind == "lead"
+				local col = lead and S.NAME_LIT or (l.weight == "aside" or l.tone == "dim") and PROSE_DIM
+					or l.weight == "lead" and S.NAME_LIT or PROSE
+				f.left:SetFontObject(lead and S.FONT.row or S.FONT.body)
 				if f.left.SetSpacing then f.left:SetSpacing(S.LINE_SPACING) end
 				f.left:SetTextColor(col[1], col[2], col[3], col[4] or 1)
 				f.left:ClearAllPoints()
@@ -929,7 +911,7 @@ function WC.Lines(parent, opts)
 				f.left:SetText(S.Rich(l.text or ""))
 				f.left:Show()
 				f.right:Hide()
-				h = math.ceil(f.left:GetStringHeight())
+				h = math.ceil(f.left:GetStringHeight()) + (lead and 6 or 0)
 			elseif kind == "head" then
 				nth = 0
 				if boxTop then
