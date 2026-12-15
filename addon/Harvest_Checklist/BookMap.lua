@@ -488,7 +488,7 @@ end
 local raster = {key="map layers",combat=true}
 function raster.step(stop,n)
 	if not (UI.page:IsVisible() and UI.mini:IsShown()) then return true end
-	Store.sliceEnd = stop
+	Store.setSliceEnd(stop)
 	Map.layWork()
 	n.frame = WC.WorkStats.frames
 	return not laid.jobs[1]
@@ -721,7 +721,7 @@ function Map.resolveFused(e, map, asker)
 					if view and (not prior or prior.cursor~=view.cursor) then
 						Store.checkpoint.passesFor(key,fp,view,facts,map)
 					end
-					if changed then Store.stats.patches = Store.stats.patches+1 end
+					if changed then Store.countPatch() end
 				end
 				if askers.map then
 					if nextPass or not accepted then Map.refresh = true end

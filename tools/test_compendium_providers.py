@@ -79,7 +79,7 @@ def postings():
         C.Map=function() return {w=1000,h=1000,cols=250,rows=250} end
         C.Read()
         for i=1,100 do TICK(.05,true) if S.known() then break end end
-        assert(S.known() and X.claimsMarked)
+        assert(S.known() and S.claimsPlaced())
         local function check(map,known,seen)
             local z=api.zone(map)
             assert(not z.pending and z.known==known and z.seen==seen,map)
@@ -352,8 +352,8 @@ def main():
         giver.offers[99003]={other="offer"}
         taker.offers[99003]={other="ready"}
         s.book.npcs[99001],s.book.npcs[99002]=giver,taker
-        fx.project(fx.personal,taker)
-        fx.project(fx.personal,giver)
+        fx.project(taker)
+        fx.project(giver)
         local f=c.Facts()
         for _,id in ipairs({99001,99002}) do
             c.Places.Add(f,{kind="interaction",src="npc",id=id,what="merchant",map=MAP,art=2169,

@@ -12,7 +12,7 @@ def main():
         local function settle()
             for i=1,5000 do
                 TICK(1/60, true)
-                if FX.built and FX.claimsDone and not FX.job then return end
+                if FX.built and S.claimsReady() and not FX.job then return end
             end
             error(c.LoadLog.jobError or "index did not settle")
         end

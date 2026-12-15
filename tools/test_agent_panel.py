@@ -2181,7 +2181,7 @@ def test_zone_page_without_claims():
 
         -- Finish local journal read (C.Ready()) while claims remain paused (not loaded)
         for _ = 1, 400 do if c.Ready() then break end tick(1) end
-        assert(c.Ready() and not fx.claimsDone, "journal ready while claims are still not loaded")
+        assert(c.Ready() and not c.BookStore.claimsReady(), "journal ready while claims are still not loaded")
 
         -- Zone page draws its ready parts within 5 frames with claims not loaded
         local z, drawnFrame
@@ -2190,7 +2190,7 @@ def test_zone_page_without_claims():
             if z and #z.items > 0 and z.map and z.map.loading then drawnFrame = frame; break end
             tick(1)
         end
-        assert(not fx.claimsDone, "claims must still be unloaded")
+        assert(not c.BookStore.claimsReady(), "claims must still be unloaded")
         assert(drawnFrame ~= nil and drawnFrame <= 5, "zone page must draw within 5 frames without claims")
         assert(#z.items > 0, "zone page has ready items without claims")
         local load = hasLoading(z.lines)
@@ -2210,10 +2210,10 @@ def test_zone_page_without_claims():
         c.BookStore.claimWork = origClaim
         c.BookStore.wake()
         for _ = 1, 400 do
-            if fx.claimsDone then break end
+            if c.BookStore.claimsReady() then break end
             tick(1)
         end
-        assert(fx.claimsDone, "claims should finish once unpaused")
+        assert(c.BookStore.claimsReady(), "claims should finish once unpaused")
         local zDone
         for _ = 1, 200 do
             zDone = WC.Pages.Resolve("zone:" .. MAP, { owner = owner })

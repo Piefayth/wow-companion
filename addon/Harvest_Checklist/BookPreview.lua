@@ -350,11 +350,11 @@ end
 local function chartFilters(ent)
 	UI.chartHouse:SetLabel("House: " .. (ent.place.house or MK.house() or "Unknown"))
 	UI.chartRange:SetLabel("Range: " .. Preview.CHART_RANGES[ent.range or 3][2])
-	local q = MK.visit
-	UI.chartRefresh:SetShown(q ~= nil)
+	local hasVisit, waiting = MK.visitStatus()
+	UI.chartRefresh:SetShown(hasVisit)
 	UI.chartRefresh:SetLabel("Refresh")
-	UI.chartRefresh:SetEnabled(q and not q.wait or false)
-	local room = UI.chart:GetWidth() - (q and UI.chartRefresh:GetWidth()+36 or 0)
+	UI.chartRefresh:SetEnabled(hasVisit and not waiting)
+	local room = UI.chart:GetWidth() - (hasVisit and UI.chartRefresh:GetWidth()+36 or 0)
 	local separate = UI.chartHouse:GetWidth() + UI.chartRange:GetWidth() + 68 <= room
 	UI.chartRange:SetShown(separate)
 	if not separate then UI.chartHouse:SetLabel("Filters") end
@@ -412,10 +412,9 @@ local function previewContents()
 	if top.place.kind == "chart" then UI.priceVisit(top.place) end
 	local linked = target and (target:match("^npc:") or target:match("^object:"))
 	local item = not linked and Src.Market() and previewItem(it, top)
-	local q = MK.visit
-	if not (q and q.place == top.place and q.id == item) then q = nil end
-	local f = item and MK.facts(top.place.house or (q and q.house) or MK.house(), item, true)
-	if q and f then WC.ChartQuote(f.reads, q.look, q.house, item) end
+	local q, quoteHouse, quoteLook = MK.visitFor(top.place, item)
+	local f = item and MK.facts(top.place.house or quoteHouse or MK.house(), item, true)
+	if q and f then WC.ChartQuote(f.reads, quoteLook, quoteHouse, item) end
 	local showPrices = q ~= nil
 	for _, r in ipairs(f and f.reads or {}) do if r.low then showPrices = true break end end
 	UI.previewChartable = showPrices and top.place.kind == "thing"
@@ -672,7 +671,7 @@ function Preview.layout(kind, paneW, paneH)
 	local chartMouse = kind == "chart" and WC.Mouse()
 	UI.chartHouse:SetShown(chartMouse)
 	UI.chartRange:SetShown(chartMouse)
-	UI.chartRefresh:SetShown(chartMouse and MK.visit ~= nil)
+	UI.chartRefresh:SetShown(chartMouse and MK.visitStatus())
 	UI.chart:SetPoint("TOPLEFT", MAP_INSET, -MAP_INSET - (chartMouse and CONTROL or 0))
 	-- Preserve the map art's 3:2 aspect ceiling and the original equal split
 	-- between picture and details. Both preview modes use exactly this rectangle.
@@ -703,7 +702,7 @@ function Preview.bind(view, stack, readerFn)
 	UI.factLines, UI.updateMapGuide = factLines, Preview.updateMapGuide
 	UI.chartRefresh:SetScript("OnClick", function()
 		local ent = nav:Top()
-		if WC.Mouse() and ent.place.kind == "chart" and MK.visit and MK.visit.place == ent.place then
+		if WC.Mouse() and ent.place.kind == "chart" and MK.visitFor(ent.place) then
 			UI.priceVisit(ent.place, true); UI.drawShown()
 		end
 	end)

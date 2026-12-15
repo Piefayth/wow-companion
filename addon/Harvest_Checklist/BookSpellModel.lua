@@ -38,8 +38,9 @@ local catalog
 function M.catalogue()
 	local src = C.Sources.Spells() or {}
 	local c = catalog
-	if not c or c.db ~= src.shipped or c.mine ~= src.mine or c.spellRevision ~= FX.spellRevision or c.book ~= C.Journal("book") then
-		c = { spellRevision = FX.spellRevision, db = src.shipped, mine = src.mine, book = C.Journal("book"), total = src.shipped and src.shipped.counts and src.shipped.counts.total or 0, rows = {} }
+	local rev = FX.spellRev()
+	if not c or c.db ~= src.shipped or c.mine ~= src.mine or c.spellRevision ~= rev or c.book ~= C.Journal("book") then
+		c = { spellRevision = rev, db = src.shipped, mine = src.mine, book = C.Journal("book"), total = src.shipped and src.shipped.counts and src.shipped.counts.total or 0, rows = {} }
 		catalog = c
 	end
 	if not c.live or c.revision ~= H.revision then
@@ -152,9 +153,9 @@ local function build(c, request)
 		if i % 128 == 0 then pace() end
 	end
 	finish(items)
-	for who in pairs(Store.jobs[request.slot].askers) do
+	Store.eachAsker(request.slot, function(who)
 		if type(who)=="table" and who.stage then who.stage(items,pace,who) end
-	end
+	end)
 	-- Publish in a fresh frame so laying out the viewport has the full slice.
 	coroutine.yield("frame")
 	return function(askers)

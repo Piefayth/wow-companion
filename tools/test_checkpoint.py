@@ -39,7 +39,7 @@ def exercise(seed, chunks, cut):
                 end
             end
         end
-        untilDone(function() return X.claimsDone end)
+        untilDone(function() return S.claimsReady() end)
         S.sliceEnd=math.huge
         S.solve()
         for npc,e in pairs(S.catalogue.npcs) do

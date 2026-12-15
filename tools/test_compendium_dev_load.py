@@ -24,7 +24,7 @@ def main():
             return {frames=#FRAMES, tabs=#TABS, done=done, total=total, ready=C.Ready() or false,
                     list=C.BookList, preview=C.BookPreview, header=u.header, dock=u.dock, slots=u.slots, cross=u.cross,
                     facts=C.Facts(), book=C.BookStore.book, page=nav:Top(), rows=u.items, scroll=u.vscroll, editor=u.editor.box,
-                    claims=fx.claims, generation=C.Claims.Generation(), index=fx.ix, solves=C.BookStore.solves, draws=C.BookUI.draws, readers=#C.BookStore.loading.R,
+                    claims=C.BookStore.claims, generation=C.Claims.Generation(), index=fx.ix, solves=C.BookStore.solves, draws=C.BookUI.draws, readers=#C.BookStore.loading.R,
                     unpack(C.BookStore.loading.R)}
         end
         function check(before, name)

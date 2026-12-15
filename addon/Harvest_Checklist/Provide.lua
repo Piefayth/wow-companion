@@ -160,7 +160,7 @@ end
 -- a thing's words for find: its name, title, roles and zones
 local function rolesOf(e)
 	local out = {}
-	for _, w in ipairs(B.Services(e)) do out[#out + 1] = (Fmt.SERVICE[w] or w):lower() end
+	for _, w in ipairs(B.Services(e)) do out[#out + 1] = (Fmt.serviceName(w) or w):lower() end
 	if B.Holds(e, "vendor") then out[#out + 1] = "vendor" end
 	if B.Holds(e, "trainer") then out[#out + 1] = "trainer" end
 	if B.Fact(e, "repair") or B.Claimed(e, "repair") then out[#out + 1] = "repair" end
@@ -282,7 +282,7 @@ WC.Provide("nav", "Compendium", {
 					take(Store.entry(t.npc and "npc" or "object",t.npc or t.object),role.." "..title,role,edge.source)
 				end
 			end
-			for id in C.Checkpoint.Keys(FX.personal.byQuest) do if type(id)=="number" then quest(id) end end
+			for id in C.Checkpoint.Keys(FX.personalQuests()) do if type(id)=="number" then quest(id) end end
 			local eg = C.Sources.EGLink()
 			for id in pairs(eg and eg.quest or {}) do
 				if has(C.Claims.PackedName("quest",id),q.name) then quest(id) end
@@ -369,7 +369,7 @@ local function creatureSummary(id)
 	for qid in pairs(e.claims and e.claims.takes or {}) do addQ(qid, "take", true) end
 	local svcs = {}
 	for _, w in ipairs(B.Services(e)) do
-		svcs[#svcs + 1] = (Fmt.SERVICE[w]) or w
+		svcs[#svcs + 1] = Fmt.serviceName(w) or w
 	end
 	if B.Fact(e, "repair") or B.Claimed(e, "repair") then svcs[#svcs + 1] = "Repair" end
 	local c = e.claims
@@ -856,7 +856,7 @@ if WC.Pages and WC.Pages.Register then
 				if C.Ready and not C.Ready() then
 					words = "Reading your journal"
 					if C.ReadProgress then done, total = C.ReadProgress() end
-				elseif not FX.claimsDone then
+				elseif not Store.claimsReady() then
 					words = "Checking map coverage"
 				end
 				loading = { words = words, done = done, total = math.max(1, total or 1) }

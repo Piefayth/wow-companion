@@ -16,14 +16,11 @@ Store.catalogue = Store.catalogue or { npcs = {}, objects = {} }
 local catalogue = Store.catalogue
 local weak = {__mode="v"}
 for _,side in pairs(catalogue) do setmetatable(side,weak) end
-local function index() return {byItem={},byMap={},byQuest={},services={},search={},rewards={}} end
-FX.personal = FX.personal or index()
-C.Kept("index",FX,"personal",index)
 
 -- Observation postings exclude reference points. Discover those at lookup time.
 local function records(e)
 	local c = e.claims or {}
-	return {c.points,c.near,c.died,c.drops and c.drops.maps,c.drops and c.drops.cells,e.npc and FX.packedMaps[e.npc]}
+	return {c.points,c.near,c.died,c.drops and c.drops.maps,c.drops and c.drops.cells,e.npc and FX.packedMap(e.npc)}
 end
 function Store.recorded(e,map)
 	for _,src in pairs(records(e)) do if src[map] then return true end end
@@ -61,7 +58,7 @@ local function join(kind,id,claim)
 			setmetatable(e,personal)
 		end
 	elseif not e then
-		if not claim and not (kind=="npc" and FX.packedMaps[id]) then return end
+		if not claim and not (kind=="npc" and FX.packedMap(id)) then return end
 		e = {unseen=true,[kind]=id}
 		catalogue[side][id] = e
 		setmetatable(e,{__index=kind=="npc" and B.blank(id) or B.blank(nil,id)})
@@ -71,23 +68,12 @@ local function join(kind,id,claim)
 	return e
 end
 
-local function fileRewards(id, q)
-	local rewards = FX.personal.rewards
-	for _, h in pairs(q.handin) do
-		for _, list in ipairs({h.rewards or {}, h.choices or {}}) do
-			for item in pairs(list) do
-				local set = rewards[item] or {}
-				rewards[item], set[id] = set, true
-			end
-		end
-	end
-end
 function Store.hasReward(item)
-	return next(FX.personal.rewards[item] or {})~=nil
+	return FX.hasReward(item)
 end
 function Store.rewardsFor(item)
 	local rows = {}
-	for id in pairs(FX.personal.rewards[item] or {}) do rows[id]=Store.book.quests[id] end
+	for id in pairs(FX.rewardQuests(item) or {}) do rows[id]=Store.book.quests[id] end
 	return rows
 end
 function Store.surfaces(e, map, service)
@@ -103,7 +89,7 @@ function Store.surfaces(e, map, service)
 		node, node and C.Claims.Npc(e.npc), confirmed)
 end
 function Store.itemSeen(id, held)
-	if FX.personal.byItem[id] or Store.hasReward(id) or C.Claims.ItemSeen(id) then return true end
+	if FX.hasPersonalItem(id) or Store.hasReward(id) or C.Claims.ItemSeen(id) then return true end
 	held = held or WC.LiveValue.Holdings(id)
 	if (held.carried.count or 0) > 0 or (held.equipped.count or 0) > 0 or (held.bank.count or 0) > 0 then return true end
 	local _, _, _, facts = Src.ItemAvailability(id)
@@ -130,17 +116,17 @@ local current
 -- Synchronous model reads nest. Scheduled reads restore their owner on
 -- each resume, so a suspended model cannot charge the next panel.
 function Store.read(reader,fn,...)
-	local previous, wants = current, Fmt.wants
+	local previous, wants = current, Fmt.getWants()
 	current = reader
 	if coroutine.running() then
 		local result = fn(...)
 		current = previous
-		if wants ~= Fmt.wants then Fmt.setWants(wants) end
+		if wants ~= Fmt.getWants() then Fmt.setWants(wants) end
 		return result
 	end
 	local ok,result = pcall(fn,...)
 	current = previous
-	if wants ~= Fmt.wants then Fmt.setWants(wants) end
+	if wants ~= Fmt.getWants() then Fmt.setWants(wants) end
 	if not ok then error(result,0) end
 	return result
 end
@@ -175,8 +161,16 @@ Store.checkpoint = KEPT
 function Store.walksUnknown(p) return p.moved and p.tiers == nil and p.weak == nil end
 local atOnce
 local jobs,owners = Store.jobs, setmetatable(Store.owners,{__mode="k"})
+function Store.eachAsker(slot, fn)
+	local j = jobs[slot]
+	if not j then return end
+	for who in pairs(j.askers) do fn(who) end
+end
+function Store.clearDuring() Store.during = nil end
+function Store.setSliceEnd(stop) Store.sliceEnd = stop end
 Store.stats = Store.stats or {completed=0,cancelled=0,decoded=0,reused=0,raw=0,changes=0,patches=0}
 local stats = Store.stats
+function Store.countPatch() stats.patches = stats.patches + 1 end
 -- Project continent coordinates onto their zone when the game supplies its bounds.
 local zoneAt = Store.zoneAt -- continent -> recorded x -> recorded y -> zone or false
 function Store.zoneOf(map, x, y, cache)
@@ -288,7 +282,7 @@ local function advance(stop,j)
 	Store.sliceEnd = stop
 	local ok,publish = true
 	if not j.valid or j.valid() then
-		local previous, wants = current, Fmt.wants
+		local previous, wants = current, Fmt.getWants()
 		local reader = j.reader
 		local awaited = reader and reader.awaited
 		current = reader
@@ -299,7 +293,7 @@ local function advance(stop,j)
 		ok,publish = coroutine.resume(j.co)
 		current = previous
 		if reader then
-			j.wants, j.awaited = Fmt.wants, reader.awaited
+			j.wants, j.awaited = Fmt.getWants(), reader.awaited
 			Fmt.setWants(wants)
 			reader.awaited = awaited
 		end
@@ -393,7 +387,8 @@ end
 -- A viewport is diffed in reading order. The retained block is shared by
 -- all current consumers, including a click between two dispatches.
 function pin(b,delta)
-	local set = b.side=="item" and FX.personal.byItem or b.side=="npc" and Store.book.npcs
+	if b.side=="item" then return FX.pinItem(b.id, delta) end
+	local set = b.side=="npc" and Store.book.npcs
 		or b.side=="object" and Store.book.objects or b.side=="quest" and Store.book.quests
 	if set then C.Checkpoint.Pin(set,b.id,delta) end
 end
@@ -612,7 +607,7 @@ do
 			if not d.lists then
 				d.lists={}
 				C.LoadLog.pendingClaimZones=C.LoadLog.pendingClaimZones+1
-				FX.claimsMarked=false
+				Store.claimsMarked=false
 			end
 			d.lists[list]=true
 			arm()
@@ -667,7 +662,7 @@ do
 			end
 		end
 		if old and not sub then C.LoadLog.pendingClaimZones = C.LoadLog.pendingClaimZones - 1
-		elseif sub and not old then C.LoadLog.pendingClaimZones = C.LoadLog.pendingClaimZones + 1; FX.claimsMarked=false end
+		elseif sub and not old then C.LoadLog.pendingClaimZones = C.LoadLog.pendingClaimZones + 1; Store.claimsMarked=false end
 		subscriptions[e] = sub
 		if previous or deps or view~=raw then FX.projectMaps(e) end
 		if existing then
@@ -723,8 +718,7 @@ do
 			if not ok then retry.running=nil; error(err) end
 			if coroutine.status(job) ~= "dead" then return false end
 			retry.running=nil; arm()
-			FX.claimsPlaced()
-			if published or FX.claimsMarked then Store.dirty("list"); Store.wake() end
+			if published or Store.claimsPlaced() then Store.dirty("list"); Store.wake() end
 			return true
 		end},3)
 	end
@@ -1128,14 +1122,14 @@ function Store.onRecord(rec, time, character)
 	if bosses then
 		for _, npc in ipairs(bosses) do
 			if npc ~= id then
-				FX.project(FX.personal,Store.book.npcs[npc])
+				FX.project(Store.book.npcs[npc])
 				if C.Ready() then local e=join("npc",npc); membership(e); FX.mark(e,true) end
 			end
 		end
 	end
 	local entity = side=="npc" or side=="object"
-	if entity then FX.project(FX.personal,Store.book[side.."s"][id]) end
-	if rec.kind=="handin" and side then fileRewards(rec.quest,Store.book.quests[rec.quest]) end
+	if entity then FX.project(Store.book[side.."s"][id]) end
+	if rec.kind=="handin" and side then FX.fileRewards(rec.quest,Store.book.quests[rec.quest]) end
 	-- Historical folds never open a runtime list. Publish the complete
 	-- prefix once, then deliver each live change directly to its readers.
 	if not C.Ready() then return end
@@ -1200,7 +1194,7 @@ L.reader("claims", { words = "Reading records",
 	forPlace = needsClaims,
 	pending = function(ent) return needsClaims(ent) and C.Ready() and not Store.mapsReady() end,
 	progress = function() return 0, 0 end,
-	work = function() if not FX.claimsDone then return Store.claimWork() end end })
+	work = function() if not Store.claimsDone then return Store.claimWork() end end })
 -- our own navigation's client tables (WowCompanion_Travel, load on demand): a zone's dungeon entrances
 -- and flight nodes' names wait on them; loaded as background work, out of a fight, never in a draw
 L.reader("travel", { words = "Reading the travel tables",
@@ -1219,11 +1213,8 @@ L.reader("model", { words = "Reading records",
 	progress = function() return 0, 0 end })
 L.reader("index", { words = "Building the search",
 	forPlace = function(ent, reader) return ent.place.kind == "home" and FX.asked(reader and reader.search) end,
-	pending = function(ent, reader) return ent.place.kind == "home" and FX.asked(reader and reader.search) and not FX.built end,
-	progress = function()
-		if not FX.namesDone then return FX.namesAt or 0, FX.namesTotal or 0 end
-		return FX.qh - 1, FX.qt
-	end })
+	pending = function(ent, reader) return ent.place.kind == "home" and FX.asked(reader and reader.search) and not FX.isBuilt() end,
+	progress = function() return FX.indexProgress() end })
 -- whether the place of a key asked (placeOf's) is found: a creature's solved, or one made at once
 local function found(k)
 	if places[k] ~= nil then return not stale[k] end
@@ -1264,7 +1255,7 @@ function Store.mount(notify,stage,foreground)
 	end
 	function W.close()
 		Store.asking(W,nil)
-		if W.search then FX.searches[W.search] = nil end
+		if W.search then FX.unregisterSearch(W.search) end
 		owners[W],readers[W] = nil,nil
 		W.request,W.ways,W.spell,W.place = nil,nil,nil,nil
 		W.search,W.lastSpells,W.nearby = nil,nil,nil
@@ -1329,23 +1320,15 @@ local function needsCounts(place)
 end
 L.reader("zones", { words = "Counting the zones",
 	forPlace = function(ent) return needsCounts(ent.place) end,
-	pending = function(ent) return needsCounts(ent.place) and Store.mapsReady() and not FX.zonesCaught end,
-	progress = function()
-		if FX.counts.scan then return 0, 0 end
-		return FX.counts.di, #FX.counts.due
-	end,
-	work = function() return FX.countWork(spent,pace) end })
+	pending = function(ent) return needsCounts(ent.place) and Store.mapsReady() and not FX.isZonesCaught() end,
+	progress = function() return FX.countProgress() end,
+	work = function() return FX.countWork(spent, pace, Store.claimsDone) end })
 -- Publish provenance changes too: an identical spelling can newly be targetable.
 function Store.npcChanged(id)
 	local e=Store.entry("npc",id)
 	if not e then return end
 	Store.dirty("list", keyOf(e))
-	FX.recount(e)
-	if FX.searchable(e) or FX.ans[e]~=nil then
-		FX.mark(e)
-		FX.built=false
-		Store.wake()
-	end
+	if FX.markNpcChanged(e) then Store.wake() end
 end
 
 C.OnNpcChanged(Store.npcChanged)
@@ -1527,18 +1510,10 @@ local function currentPacks(c)
 	return c and c.generation==C.Claims.Generation() and c.mine==mine and c.shipped==shipped
 end
 local function claimState()
-	local old = FX.claims
+	local old = Store.claims
 	if currentPacks(old) then return old end
 	if old then
-		FX.ix = C.Find.New()
-		FX.subscribe(Store.search)
-		for s in pairs(FX.searches) do
-			local text = s.want
-			s.want = nil
-			FX.search(text,s)
-		end
-		FX.namesDone, FX.namesJob, FX.built, FX.zonesCaught = nil, nil, false, false
-		FX.claimsDone, FX.claimsMarked, FX.warmMarked = nil, nil, nil
+		Store.claimsDone, Store.claimsMarked, Store.warmMarked = nil, nil, nil
 		Store.others = setmetatable({},{__mode="k"})
 		local retry = Store.zoneRetry
 		wipe(retry.blocked)
@@ -1546,17 +1521,15 @@ local function claimState()
 		wipe(retry.subscriptions)
 		C.LoadLog.pendingClaimZones = 0
 		for _,side in pairs(catalogue) do wipe(side) end
-		FX.packedMaps,Store.during = {},nil
-		FX.resetCounts()
+		Store.during = nil
 	end
-	FX.resetPostings()
-	FX.extra = {}
+	FX.resetForClaims(old ~= nil, Store.search)
 	local c = {generation=C.Claims.Generation()}
 	c.mine,c.shipped = C.Fused.Packs()
 	c.run = coroutine.wrap(function()
 		local packed = C.Fused.Index(c.mine,c.shipped,pace)
 		if not currentPacks(c) then return end
-		FX.packedMaps = packed
+		FX.setPackedMaps(packed)
 		Store.during = nil
 		for id,maps in pairs(packed) do
 			FX.projectMaps({npc=id,maps=maps})
@@ -1572,7 +1545,7 @@ local function claimState()
 		end
 		return true
 	end)
-	FX.claims = c
+	Store.claims = c
 	return c
 end
 function Store.entry(kind, id, pause)
@@ -1583,13 +1556,13 @@ function Store.entry(kind, id, pause)
 		e = Store.applyClaim(kind, id, claim, nil, pause)
 	elseif e and e.rawClaim then
 		e.rawClaim, e.claims = nil, nil
-		if e.unseen and not FX.packedMaps[e.npc] then
+		if e.unseen and not FX.packedMap(e.npc) then
 			e.maps = {}
 			local set = kind == "npc" and catalogue.npcs or catalogue.objects
 			set[id] = nil
 		end
 		FX.mark(e)
-		if e.unseen and not FX.packedMaps[e.npc] then e = nil else membership(e) end
+		if e.unseen and not FX.packedMap(e.npc) then e = nil else membership(e) end
 	end
 	-- A reference can open a page without joining the observation catalogue.
 	if not e and not pause and C.Claims.BaselineName(kind, id) then
@@ -1616,22 +1589,31 @@ function Store.serviceList(key)
 	return list
 end
 
+-- whether every claim is applied and on its zone (none waiting on the game's maps, the zone retry queue)
+function Store.claimsPlaced()
+	if not Store.claimsMarked and Store.claimsDone and C.LoadLog.pendingClaimZones == 0 then
+		Store.claimsMarked = true
+		if WC.StartupMark then WC.StartupMark("Pack claims ready") end
+	end
+	return Store.claimsMarked == true
+end
+function Store.claimsReady() return Store.claimsDone == true end
 function Store.claimWork()
 	local c = claimState()
-	if FX.claimsDone or spent() then return false end
+	if Store.claimsDone or spent() then return false end
 	local start = debugprofilestop()
 	if c.run() and currentPacks(c) then
-		FX.claimsDone, c.run = true, nil
+		Store.claimsDone, c.run = true, nil
 		Store.dirty("list")
 	end
 	C.LoadLog.claimsMS = (C.LoadLog.claimsMS or 0) + debugprofilestop() - start
-	FX.claimsPlaced()
-	return FX.claimsDone
+	Store.claimsPlaced()
+	return Store.claimsDone
 end
 -- whether the book's things are all known: the journal read and other players' records applied (a list,
 -- a count or a section of the book's says nothing it would take back before then)
-function Store.known() return C.Ready() and FX.claimsDone and currentPacks(FX.claims) end
-function Store.mapsReady() return Store.known() and FX.claimsPlaced() end
+function Store.known() return C.Ready() and Store.claimsDone and currentPacks(Store.claims) end
+function Store.mapsReady() return Store.known() and Store.claimsPlaced() end
 function Store.standingWith(npc)
 	local e = npc and Store.entry("npc",npc)
 	return e and B.ReactionOf(e, me()) or nil
@@ -1654,7 +1636,7 @@ local function localizedHits(prefix,visit,pause)
 	end
 end
 local function score(j,key)
-	local F, entry = C.Find, FX.ix.entries[key]
+	local F, entry = C.Find, FX.entry(key)
 	if j.hits[key] then
 		j.hits[key], j.rows[key], j.n, j.rebuild = nil, nil, j.n-1, true
 	end
@@ -1670,7 +1652,7 @@ local function score(j,key)
 		elseif kind=="quest" and name then entry = F.Entry({name={name}}) end
 	end
 	if not entry or not F.Matches(entry,j.m.qs) then return end
-	local hit = F.Score(FX.ix,j.m,key,entry)
+	local hit = FX.score(j.m,key,entry)
 	local row = {key=key, hit=hit, best=hit.best, whole=hit.whole, exact=hit.exact, name=Store.nameIn(key) or name}
 	if thing then
 		if not e then return end
@@ -1714,7 +1696,7 @@ function Store.searchWork(s)
 		j.run = coroutine.create(function()
 			if not j.m then
 				C.LoadLog.lookups = (C.LoadLog.lookups or 0)+1
-				j.m = C.Find.Match(FX.ix,j.text,pace,C.Claims.Indexes(true),localizedHits)
+				j.m = FX.match(j.text,pace,C.Claims.Indexes(true),localizedHits)
 				for key in pairs(j.pending) do table.insert(j.m.keys,key) end
 			elseif j.rerank then
 				for key in pairs(j.hits) do
@@ -1749,7 +1731,7 @@ function Store.searchWork(s)
 			return true
 		end)
 	end
-	local previous, wants = current, Fmt.wants
+	local previous, wants = current, Fmt.getWants()
 	local ok, done = coroutine.resume(j.run)
 	current = previous
 	Fmt.setWants(wants)
@@ -1974,18 +1956,16 @@ do
 	local search = task("find",0,function(n)
 		n.frame = WC.WorkStats.frames
 		local pending
-		for s in pairs(FX.searches) do
+		FX.eachSearch(function(s)
 			if s.job and (s~=FX or visible(home)) then
 				if Store.searchWork(s) == true then Store.dirty("model") end
 				pending = pending or s.job
 			end
-		end
+		end)
 		return not pending
 	end)
 	function Store.search()
-		for s in pairs(FX.searches) do
-			if s.job and (s~=FX or visible(home)) then return search() end
-		end
+		if FX.eachSearch(function(s) return s.job and (s~=FX or visible(home)) end) then return search() end
 	end
 	local foreground = task("viewport",0,function(n)
 		if not visible() then return true end
@@ -2027,22 +2007,23 @@ do
 		end
 	end
 	local function markWarm()
-		if not FX.warmMarked and WC.StartupMark and FX.claimsPlaced() and FX.built then
-			FX.warmMarked = true
+		if not Store.warmMarked and WC.StartupMark and Store.claimsPlaced() and FX.isBuilt() then
+			Store.warmMarked = true
 			WC.StartupMark("Compendium warm")
 		end
 	end
 	local index = task("index",3,function(n)
 		if not FX.searching() then n.frame = WC.WorkStats.frames end
-		local result = FX.work(spent,pace)
+		Store.claimsPlaced()
+		local result = FX.work(spent, pace, Store.claimsDone)
 		if result == "frame" then n.frame = WC.WorkStats.frames return end
 		if result then Store.dirty("rerank"); Store.dirty("list") end
 		markWarm()
 		Store.search()
-		return (not FX.searching() or FX.namesDone) and FX.qh>FX.qt and not (FX.syncJob or FX.pendingItems or FX.pendingRecipes or FX.pendingSpells)
+		return FX.indexIdle()
 	end,FX.searching)
 	local counts = task("counts",3,function()
-		if FX.countWork(spent,pace) and visible(needsCounts) then Store.dirty("list") end
+		if FX.countWork(spent, pace, Store.claimsDone) and visible(needsCounts) then Store.dirty("list") end
 		return FX.counted()
 	end)
 	local claims = task("claims",3,function()
@@ -2053,7 +2034,7 @@ do
 			C.LoadLog.warm.ended = GetTime()
 			markWarm()
 		end
-		return FX.claimsDone
+		return Store.claimsDone
 	end)
 	FX.subscribe(Store.search)
 	function Store.wake()
@@ -2061,11 +2042,11 @@ do
 		if visible() then foreground() end
 		Store.search()
 		currentMap()
-		if FX.searching() and not FX.namesDone then index() end
+		if FX.searching() and not FX.isNamesDone() then index() end
 		if C.Ready() then
 			if not Store.known() then claims() end
-			if not FX.built or FX.qh<=FX.qt or FX.pendingItems or FX.pendingRecipes or FX.pendingSpells then index() end
-			if visible(needsCounts) and Store.mapsReady() and (not FX.zonesCaught or not FX.counted()) then counts() end
+			if FX.needsWork() then index() end
+			if visible(needsCounts) and Store.mapsReady() and (not FX.isZonesCaught() or not FX.counted()) then counts() end
 		end
 	end
 	Store.recent = recent
@@ -2073,8 +2054,9 @@ do
 		Store.listening = true
 		C.OnSeen(function()
 			if not C.Ready() then return end
-			if Store.published ~= FX.personal then
-				Store.published = FX.personal
+			local root = FX.root()
+			if Store.published ~= root then
+				Store.published = root
 				FX.resetPostings()
 				Store.dirty("list")
 			else
@@ -2086,6 +2068,7 @@ do
 	end
 	Store.itemNameRev = Store.itemNameRev or 0
 	Store.questNameRev = Store.questNameRev or 0
+	function Store.revisions() return Store.solves, Store.itemNameRev, Store.questNameRev end
 	Store.bus = Store.bus or WC.Module("HarvestChecklist/BookStore")
 	Store.bus:On("ITEM_ARRIVED", function(ids)
 		local woke, any = false, false
@@ -2093,8 +2076,7 @@ do
 			if ok then
 				any = true
 				R.Arrived("item", id, true)
-				woke = FX.arrived(FX.waitItem, id) or woke
-				woke = FX.indexItemArrived(id) or woke
+				woke = FX.itemArrived(id) or woke
 				Store.dirty("item", id)
 			end
 		end
@@ -2114,7 +2096,7 @@ do
 			arg = R.Arrived("quest", arg, success)
 			if not arg then return end
 			Store.questNameRev = Store.questNameRev + 1
-			if FX.arrived(FX.waitQuest, arg) then Store.wake() end
+			if FX.questArrived(arg) then Store.wake() end
 			Store.dirty("quest", arg)
 		elseif event == "TOOLTIP_DATA_UPDATE" or event == "UNIT_NAME_UPDATE" or event == "NAME_PLATE_UNIT_ADDED" then
 			local rev = C.NpcRevision()
