@@ -100,7 +100,7 @@ end
 local R = WC.Row
 
 -- Forward declarations
-local draw, ensureUI, pushPlace, pushAddress, popPlace, popTo, openHistory, closePanel, selectHistory, openInTab
+local draw, ensureUI, pushPlace, pushAddress, popPlace, openHistory, closePanel, selectHistory, openInTab
 local releaseAllWidgets, releaseWidgetsByName, panelUsesWidget, findSubPage
 
 function P.Frame()
@@ -405,7 +405,7 @@ ensureUI = function(frame)
 	ui.headLine = headLine
 	ui.header = WC.PageHeader(headLine, {
 		back = function() popPlace() end,
-		pick = function(c) if c.at then popTo(c.at) end end,
+		pick = function(c) if c.at then popPlace(c.at) end end,
 		inset = LEFT - PAD,
 		edge = RIGHT - PAD,
 	})
@@ -1455,29 +1455,21 @@ pushAddress = function(addr, fallbackTitle)
 	pushPlace({ id = "addr:" .. addr, title = fallbackTitle or addr, address = addr })
 end
 
-popPlace = function()
-	local nav = ensureNav()
-	if not nav or nav:Depth() <= 1 then return end
-	local back = nav:Pop()
-	K.chosen = back and back.cursor or nil
-	K.freeScroll = nil
+-- A stream restores the surviving entry before publishing the whole page once.
+local function popTo(nav, depth)
+	local back = nav:PopTo(depth)
+	K.chosen = back.cursor
 	if K.ui then
 		K.ui.blockTargets = {}
-		if back then K.ui.scroll:SetVerticalScroll(back.scroll or 0) end
+		K.ui.scroll:SetVerticalScroll(back.scroll)
 	end
-	draw()
 end
 
-popTo = function(depth)
+popPlace = function(depth)
 	local nav = ensureNav()
-	if not nav then return end
-	local back = nav:PopTo(depth)
-	K.chosen = back and back.cursor or nil
+	if not nav or nav:Depth() <= 1 then return end
+	popTo(nav, depth or nav:Depth() - 1)
 	K.freeScroll = nil
-	if K.ui then
-		K.ui.blockTargets = {}
-		if back then K.ui.scroll:SetVerticalScroll(back.scroll or 0) end
-	end
 	draw()
 end
 
@@ -2015,37 +2007,22 @@ local function present(slot, keepLive)
 		local parentSpec = newRootSpec
 		for i = 2, K.nav:Depth() do
 			local entry = K.nav:Entry(i)
-			local place = entry and entry.place
-			if not place then break end
+			local place = entry.place
 			if place.address or place.isHistory then
 				parentSpec = nil
-			elseif place.subId then
+			else
 				local subSpec, subTitle = findSubPage(parentSpec, place.subId)
 				if not subSpec and parentSpec ~= newRootSpec then
 					subSpec, subTitle = findSubPage(newRootSpec, place.subId)
 				end
-				if subSpec then
-					entry.filter = resolveViewKey(place.spec, entry.filter, subSpec)
-					place.spec = subSpec
-					if subTitle then place.title = subTitle end
-					parentSpec = subSpec
-				else
-					local back = K.nav:PopTo(i - 1)
-					K.chosen = back and back.cursor or nil
-					if ui then
-						ui.blockTargets = {}
-						if back then ui.scroll:SetVerticalScroll(back.scroll or 0) end
-					end
+				if not subSpec then
+					popTo(K.nav, i - 1)
 					break
 				end
-			else
-				local back = K.nav:PopTo(i - 1)
-				K.chosen = back and back.cursor or nil
-				if ui then
-					ui.blockTargets = {}
-					if back then ui.scroll:SetVerticalScroll(back.scroll or 0) end
-				end
-				break
+				entry.filter = resolveViewKey(place.spec, entry.filter, subSpec)
+				place.spec = subSpec
+				if subTitle then place.title = subTitle end
+				parentSpec = subSpec
 			end
 		end
 		K.hovered = nil
