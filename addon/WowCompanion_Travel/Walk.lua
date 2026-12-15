@@ -101,7 +101,7 @@ T.Maps = T.Maps or {}
 T.Game = {
 	AddOnExists = function(name)
 		local got, _, _, _, reason = C_AddOns.GetAddOnInfo(name)
-		return got ~= nil and reason ~= "MISSING", reason
+		return got ~= nil and reason ~= "MISSING"
 	end,
 	LoadAddOn = function(name) return C_AddOns.LoadAddOn(name) end,
 	Inflate = function(s)
@@ -140,11 +140,11 @@ local function counted(kind, fn, arg)
 	local tr = running and running.tracing
 	if not tr then return fn(arg) end
 	local t0 = tr.clock()
-	local got, why = fn(arg)
+	local got = fn(arg)
 	local ms = tr.clock() - t0
 	tr = tr.trace
 	tr[kind .. "s"], tr[kind .. "Ms"] = (tr[kind .. "s"] or 0) + 1, (tr[kind .. "Ms"] or 0) + ms
-	return got, why
+	return got
 end
 
 -- One piece of a chunked (table of base64+zlib strings) or whole (string) blob: returns the joined bytes when done,
@@ -175,8 +175,9 @@ function T.Dataset(c)
 	return d.dataset
 end
 
--- Registration is authoritative. A refusal leaves the package pending, and
--- all readers share one synchronous attempt per Background frame.
+-- Registration is authoritative, and all readers share one synchronous attempt per Background frame. The game's
+-- answer stands for the session: "ready" (it registered), "corrupt" (loaded, registering nothing) or "none" (not
+-- installed, or refused: DISABLED and the like), each but the first answered nil, would not load.
 local packages, loadedFrame = {}
 local function load(inst, part, key)
 	local id = name(inst, part)
@@ -191,22 +192,16 @@ local function load(inst, part, key)
 		if running then coroutine.yield() end
 		return true
 	end
-	if packages[id] == "corrupt" or packages[id] == "absent" then return nil end
-	local exists, reason = T.Game.AddOnExists(id)
-	if not exists then
-		if reason and reason ~= "MISSING" then
-			packages[id] = reason
-			if running then coroutine.yield() end
-			return true
-		end
-		packages[id] = "absent"
+	if packages[id] then return nil end
+	if not T.Game.AddOnExists(id) then
+		packages[id] = "none"
 		return nil
 	end
 	loadedFrame, packages[id] = frame, "loading"
-	local ok, why = counted("load", T.Game.LoadAddOn, id)
-	packages[id] = registered() and "ready" or ok and "corrupt" or why == "MISSING" and "absent" or why or "pending"
+	local ok = counted("load", T.Game.LoadAddOn, id)
+	packages[id] = registered() and "ready" or ok and "corrupt" or "none"
 	if running then coroutine.yield() end
-	if packages[id] ~= "corrupt" and packages[id] ~= "absent" then return true end
+	if packages[id] == "ready" then return true end
 end
 
 function T.HasWalkMaps(inst)
@@ -652,7 +647,7 @@ local function adt(inst, d, key, hold, surface)
 		if part==0 then return false end
 		if part and not d.tiles[key] then
 			local state=packages[name(inst,part)]
-			if state=="corrupt" or state=="absent" or state=="ready" then return "fail" end
+			if state and state~="loading" then return "fail" end
 		end
 		return nil
 	end
@@ -1126,7 +1121,7 @@ local locOut, locPt, locCand = {}, {}, {}
 function T.Locate(c, x, y, z, was, ze)
 	local d = T.Maps[c]
 	local state = packages[name(c)]
-	if not d and state == "absent" then return nil, "no map" end
+	if not d and state == "none" then return nil, "no map" end
 	if d and d.corrupt or not d and state == "corrupt" then return nil, "unreadable" end
 	if not d or not d.partOf then return nil, "unread" end
 	local dataset = T.Dataset(c)
