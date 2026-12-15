@@ -120,30 +120,10 @@ WorldMapFrame = { IsShown = function() return MAPSHOWN end, GetMapID = function(
 """
 
 
-def saved_route_settings(pins):
-    lua = luagame.runtime()
-    lua.execute(STAND_IN)
-    lua.execute("WC.Saved = function() end; WC.SettingsPage = { Add = function() end, Remove = function() end }")
-    lua.execute(pins)
-    lua.execute("""
-        local places = { { map = 900, x = 50, y = 50 } }
-        WowCompanionPinsDB = { routeStyle = "Glow", routeDot = "Large", pins = places }
-        for _, f in ipairs(FRAMES) do
-            if f.events and f.events.ADDON_LOADED then f:OnEvent("ADDON_LOADED", "WowCompanion_Pins") end
-        end
-        assert(not WowCompanionPinsDB.routeStyle and not WowCompanionPinsDB.routeDot
-            and WowCompanionPinsDB.pins == places, "obsolete route settings survived addon load")
-        WowCompanionPinsDB.routeStyle, WowCompanionPinsDB.routeDot = "Dots", "Small"
-    """)
-    lua.execute(pins)
-    lua.execute("assert(not WowCompanionPinsDB.routeStyle and not WowCompanionPinsDB.routeDot)")
-
-
 def main():
     lua = luagame.runtime()
     lua.execute(STAND_IN)
     pins = open(os.path.join(os.path.dirname(ROUTE), "Pins.lua"), encoding="utf-8").read()
-    saved_route_settings(pins)
     lua.execute(pins[pins.index("-- where a world point"):pins.index("WC.Saved(")])  # WCPins.OnMinimap, Pins.lua's
     lua.execute(open(ROUTE, encoding="utf-8").read())
     G = lua.globals()

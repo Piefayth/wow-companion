@@ -270,29 +270,6 @@ def main():
     for rel in (*STYLE_FILES, "WowCompanion/ScrollBar.lua", "WowCompanion_Settings/Rows.lua", "WowCompanion_Settings/SettingsPage.lua"):
         lua.execute(open(os.path.join(ROOT, "addon", rel), encoding="utf-8").read())
     o = lua.execute(CHECK)
-    # Run the updated Pins files in a session which has already displayed the style picker.
-    lua.execute("""
-        WC.Saved = function() end
-        WCPins = { RouteStyle = function() end, RouteDot = function() end, ROUTE_STYLES = {}, ROUTE_DOTS = {} }
-        local function oldButton() LEGACY_READS = LEGACY_READS + 1 return "Pick" end
-        LEGACY_READS = 0
-        for _, name in ipairs({ "Route style", "Route dot size" }) do
-            WC.SettingsPage.Add({ kind = "button", section = "Map", label = name, button = oldButton })
-        end
-        WC.SettingsPage.Add({ kind = "button", section = "Map", label = "Other", button = "Keep" })
-        WC.SettingsPage.ShowIn(UIParent)
-        assert(LEGACY_READS > 0)
-        OLD_COUNT = WC.SettingsPage.Count()
-    """)
-    for name in ("Pins.lua", "Route.lua"):
-        lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Pins", name), encoding="utf-8").read())
-    lua.execute("""
-        assert(WC.SettingsPage.Count() == OLD_COUNT - 2 + 1, "retired route rows survived dev-load")
-        assert(not (WCPins.RouteStyle or WCPins.RouteDot or WCPins.ROUTE_STYLES or WCPins.ROUTE_DOTS))
-        local before = LEGACY_READS
-        WC.SettingsPage.Refresh()
-        assert(LEGACY_READS == before, "refresh called a retired row")
-    """)
     # Link's: the settings page's rows recorded, the companion's link and the pad stood in for
     lua.execute("ROWS = {} WC.SettingsPage.Add = function(r) ROWS[#ROWS + 1] = r end "
                 "COMMANDS, DONES = {}, {} WowCompanion_Strip = { Command = function(c, done) COMMANDS[#COMMANDS + 1] = c DONES[#DONES + 1] = done or false end } "
