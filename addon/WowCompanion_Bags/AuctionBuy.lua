@@ -131,34 +131,27 @@ local function words(s)
 end
 B.Words = words
 
--- how a name's words n answer the typed words q (both B.Words'; exact: every typed word is the start
--- of one of the name's words, in any order, no typo forgiven): 1 the whole name, 2 the name's first
--- word starts with the first typed one, 3 every word matches somewhere; nil not at all (nothing
--- typed: nil). Words, never texts: a name's are made once, never at each letter.
-function B.Match(n, q)
-	if #q == 0 or #n == 0 then return nil end
-	for _, w in ipairs(q) do
-		local hit = false
-		for _, v in ipairs(n) do
-			if v:sub(1, #w) == w then hit = true break end
-		end
-		if not hit then return nil end
-	end
-	if q.joined == n.joined then return 1 end
-	if n[1]:sub(1, #q[1]) == q[1] then return 2 end
-	return 3
-end
--- whether everything typed words q match is among what typed words was matched (each of was a
--- prefix of one of q): more letters or more words only narrow, so the matches of was are where q's are
-function B.Narrows(was, q)
-	for _, w in ipairs(was) do
-		local held = false
-		for _, v in ipairs(q) do
-			if v:sub(1, #w) == w then held = true break end
+-- Every old word must prefix a new one, in any order, to reuse the previous matches.
+local sub = string.sub
+local function narrows(prefixes, candidates)
+	for i = 1, #prefixes do
+		local prefix, held = prefixes[i], false
+		for j = 1, #candidates do
+			if sub(candidates[j], 1, #prefix) == prefix then held = true break end
 		end
 		if not held then return false end
 	end
 	return true
+end
+B.Narrows = narrows
+
+-- Rank a nonempty query by whole name, first word, then any matching order.
+function B.Match(n, q)
+	if #q == 0 then return nil end
+	if q.joined == n.joined then return 1 end
+	if not narrows(q, n) then return nil end
+	if sub(n[1], 1, #q[1]) == q[1] then return 2 end
+	return 3
 end
 
 -- Blizzard's shelves for this game, in its order (item class IDs: weapons, armour, containers,
