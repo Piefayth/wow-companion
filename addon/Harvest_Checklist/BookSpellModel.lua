@@ -64,7 +64,7 @@ local SPELL_BATCH = 16
 local function collect(c, pace)
 	if c.ready then return end
 	if not c.read then
-		c.read = coroutine.wrap(function()
+		c.read = coroutine.create(function()
 			local verified, n = {}, 0
 			C.Spells.Each(function(id, name, kinds, seen, subtext)
 				if seen or FX.recipeWitness(id) then
@@ -81,7 +81,9 @@ local function collect(c, pace)
 		end)
 	end
 	while not c.ready do
-		c.ready = c.read()
+		local ok, done = coroutine.resume(c.read)
+		if not ok then c.read = nil; error(done, 0) end
+		c.ready = done
 		if c.ready then c.read = nil else pace() end
 	end
 end
@@ -209,10 +211,21 @@ function M.list(ent)
 			if last and last.items then reader.lastSpells = last.items end
 			reader.spell, held = q, reader.lastSpells
 		end
+		if q.failed then
+			return { items = { field(text), { key = "error", note = "This page could not be calculated." } },
+				chips = chips, chip = filter, clear = text ~= "", failed = true }
+		end
 		items = q.items
 		if not items then
-			Store.want(reader or "provider",q.slot,Store.RANK.spells,function() return build(c,q) end,q,nil,
+			local job = Store.want(reader or "provider",q.slot,Store.RANK.spells,function() return build(c,q) end,q,nil,
 				function() return c==M.catalogue() and q.live==c.live end)
+			job.label = q.slot
+			job.onError = function(err)
+				q.failed = tostring(err)
+				for who in pairs(job.askers) do
+					if type(who)=="table" and who.spell==q and who.notify then who.notify("list") end
+				end
+			end
 			Store.wake()
 		end
 	end

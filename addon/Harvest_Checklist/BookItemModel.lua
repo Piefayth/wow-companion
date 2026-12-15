@@ -293,16 +293,22 @@ function Item.itemWays(id)
 	if reader then reader.ways = w end
 	local slot = "ways:" .. id
 	if w.valid and w.valid(w.sections) then return w.sections end
+	if w.failed and w.valid and w.valid(nil) then return {} end
 	do
 		local valid, made = inputs(id)
-		Store.want(reader or "item", slot, Store.RANK.item, function()
+		local job = Store.want(reader or "item", slot, Store.RANK.item, function()
 			made = Item.itemWaySections(id, Store.pace)
 			made.by = Item.waySources(made)
 			return function()
-				w.sections, w.valid = made, valid
+				w.sections, w.valid, w.failed = made, valid, nil
 				Store.dirty("list")
 			end
 		end, w, nil, function() return valid(made) end)
+		job.label = slot
+		job.onError = function(err)
+			w.failed, w.valid = tostring(err), valid
+			Store.dirty("list")
+		end
 		Store.wake()
 	end
 end
@@ -339,7 +345,7 @@ function Item.itemWaySections(id, pace)
 	local gave = { mine = {}, herb = {}, fish = {}, open = {}, drop = {} }
 	local D = Src.Loot()
 	local thingRow = P.thingRows(pace)
-	-- the local entries that ever named it (FX.byItem) and the creatures whose loot holds it (Loot's givers)
+	-- the local entries that ever named it (FX.forItem) and the creatures whose loot holds it (Loot's givers)
 	for _, e in ipairs(Store.itemSources(id)) do
 		local function row(right, n)
 			local it = thingRow(e.npc and { npc = e.npc } or { object = e.object }, right)

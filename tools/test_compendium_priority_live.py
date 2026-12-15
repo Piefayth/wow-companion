@@ -26,7 +26,8 @@ def direct():
             e.offers[700001]={player="offer"}
             members[i]=e
         end
-        X.byMap[MAP]=members
+        local origForMap=X.forMap
+        X.forMap=function(m) if m==MAP then return members end return origForMap(m) end
         C.BookFormat.questCounts=function() return {ready=0,offered=1,done=0} end
         local read,n=C.BookPlaces.thingRow,0
         C.BookPlaces.thingRow=function(...) n=n+1; return read(...) end

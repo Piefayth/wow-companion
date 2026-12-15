@@ -407,8 +407,10 @@ end
 assert(credited)
 local own = C.Book.blank(10299)
 own.offers[4742] = { mine="offer" }
-FX.byQuest[4742] = {own}
+local origForQuest = FX.forQuest
+FX.forQuest = function(q) if q == 4742 then return {own} end return origForQuest(q) end
 assert(not C.BookZoneModel.reference(4742).givers)
+FX.forQuest = origForQuest
 local npc = Store.entry("npc",14387)
 local map = 1427
 local pts = Cl.BaselineNpc(14387).points[map]

@@ -1155,8 +1155,9 @@ function List.prepare(ent,links,reader)
 		if not ent.reorder then return kept end
 	end
 	if q.failed then
+		reader.awaited = {}
 		return { items = { { key = "error", note = "This page could not be calculated." } },
-			chips = staticChips(place), chip = ent.filter or "all",
+			chips = staticChips(place), chip = ent.filter or "all", failed = true,
 			awaited = {}, wants = { items = {}, spells = {}, quests = {}, npcs = {} } }
 	end
 	local slot = "model:"..tostring(reader)
@@ -1181,6 +1182,7 @@ function List.prepare(ent,links,reader)
 		job.reader, job.label = reader, "model:" .. (place.id or place.set or place.kind or "?")
 		job.onError = function(err)
 			q.failed = tostring(err)
+			reader.awaited = {}
 			reader.notify("model")
 		end
 	end

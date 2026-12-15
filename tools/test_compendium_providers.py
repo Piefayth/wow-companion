@@ -112,10 +112,10 @@ def postings():
         check(7,0,0)
         check(8,1,0)
         assert(not C.Fused.Lookup(99005,7) and C.Fused.Lookup(99005,8))
-        assert(not S.catalogue.npcs[99005].maps[7] and not X.byMap[7])
+        assert(not S.catalogue.npcs[99005].maps[7] and not X.forMap(7))
         replace(nil)
         check(8,0,0)
-        assert(not S.catalogue.npcs[99005] and not X.byMap[8])
+        assert(not S.catalogue.npcs[99005] and not X.forMap(8))
 
         C.Game.PlayerMap=function() end
         local home=C.BookListModel.homeItems({})

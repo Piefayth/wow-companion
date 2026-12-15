@@ -296,8 +296,8 @@ def warm(chunks):
         S.extentFor({e=S.entry("npc",7),map=7},p,"map")
         untilDone(function() return row.extent end)
         assert(row.base==base)
-        assert(X.byItem[200][1].npc==8 and X.byQuest[5][1].npc==2)
-        assert(X.services.bank[1].npc==2 and X.byMap[77][1].npc==9)
+        assert(X.forItem(200)[1].npc==8 and X.forQuest(5)[1].npc==2)
+        assert(X.forService("bank")[1].npc==2 and X.forMap(77)[1].npc==9)
         assert(S.checkpoint.read({npc=123},7,"123:7")==false)
         settle()
         assert(S.solves==0)
@@ -561,7 +561,7 @@ def scale(chunks):
         for _,j in pairs(S.jobs) do assert(not j.place or j.entry.npc==7) end
         local p,n=detail(7,7)
         assert(p.moved and RAW==0 and S.solves==0 and not C.LoadLog.read.kept)
-        assert(not rawget(X.byMap,77),"opened an unrelated map list")
+        assert(not X.cachedPosting("byMap",77),"opened an unrelated map list")
         assert(elapsed+n<=6 and reads<30,table.concat({elapsed,n,reads},"," ))
         for _,place in ipairs({P.thing("item:159"),P.list("zone",77,"Remote")}) do
             local before=count
@@ -598,7 +598,7 @@ def scale(chunks):
         assert(K.Has(C.Facts().seenAt, "npc:8:77"))
         assert(d.checkpoint.blocks["places.seenAt"][K.ShardOf("places.seenAt", "npc:8:77")])
         assert(RAW==1 and r.restored==OLD and r.kept.blocks>=5 and r.kept.blocks<=6 and r.kept.ended, tostring(r.kept.blocks))
-        assert(#X.byMap[77]==1395 and X.byMap[77][1395].npc==8)
+        assert(#X.forMap(77)==1395 and X.forMap(77)[1395].npc==8)
         return #HarvestDB.chunks[OLD+1],r.phases.suffix.ms,r.phases["checkpoint write"].ms,r.kept.blocks
     """))
 

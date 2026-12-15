@@ -140,7 +140,7 @@ f.each(function(e)
   assert((actual[pick.key] or "no")==want)
  end
  for map in pairs(e.maps) do
-  lists[map]=lists[map] or f.byMap[map]
+  lists[map]=lists[map] or f.forMap(map)
   assert(lists[map][e],c.BookFormat.keyOf(e).." on "..map)
  end
 end,function() end)

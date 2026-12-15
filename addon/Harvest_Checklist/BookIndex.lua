@@ -62,16 +62,21 @@ end
 local POSTINGS = 64
 local relations = {"byItem","byMap","byQuest","services"}
 local postings = {
-	byItem = FX.byItem or setmetatable({},{__mode="v",__index=function(_,id) return FX.posting("byItem",id) end}),
-	byMap = FX.byMap or setmetatable({},{__mode="v",__index=function(_,id) return FX.posting("byMap",id) end}),
-	byQuest = FX.byQuest or setmetatable({},{__mode="v",__index=function(_,id) return FX.posting("byQuest",id) end}),
-	services = FX.services or setmetatable({},{__mode="v",__index=function(_,id) return FX.posting("services",id) end}),
+	byItem = setmetatable({},{__mode="v"}),
+	byMap = setmetatable({},{__mode="v"}),
+	byQuest = setmetatable({},{__mode="v"}),
+	services = setmetatable({},{__mode="v"}),
 }
-FX.byItem, FX.byMap, FX.byQuest, FX.services = postings.byItem, postings.byMap, postings.byQuest, postings.services
-function FX.forItem(id) return postings.byItem[id] end
-function FX.forMap(id) return postings.byMap[id] end
-function FX.forQuest(id) return postings.byQuest[id] end
-function FX.forService(kind) return postings.services[kind] end
+function FX.forItem(id) return postings.byItem[id] or FX.posting("byItem",id,C.Checkpoint.Pace) end
+function FX.forMap(id) return postings.byMap[id] or FX.posting("byMap",id,C.Checkpoint.Pace) end
+function FX.forQuest(id) return postings.byQuest[id] or FX.posting("byQuest",id,C.Checkpoint.Pace) end
+function FX.forService(kind) return postings.services[kind] or FX.posting("services",kind,C.Checkpoint.Pace) end
+function FX.cachedPosting(name,id)
+	local t = postings[name]
+	if not t then return nil end
+	if id ~= nil then return t[id] end
+	return next(t) ~= nil
+end
 FX.extra = FX.extra or {}
 function FX.resetPostings()
 	FX.revisions = {}
@@ -144,7 +149,7 @@ function FX.posting(name,id,pause)
 	if not id then return end
 	while true do
 		local index = postings[name]
-		local cached = rawget(index,id)
+		local cached = index[id]
 		if cached then return cached end
 		local root,rev,pack = FX.personal,FX.revisions[name],C.Claims.Generation()
 		local before = rev[id]
@@ -248,15 +253,23 @@ end
 -- the background's share (a slice of the frame's): whether a count changed, or the counts first
 -- caught up after a reload (FX.zonesCaught, below)
 function FX.countWork(spent, pace, claimsDone)
+	if zc.failed then return false end
 	if not zc.started then
 		zc.started=true
-		zc.scan=coroutine.wrap(function()
+		zc.scan=coroutine.create(function()
 			FX.each(count,pace)
 			return true
 		end)
 	end
 	if zc.scan then
-		if not zc.scan() then return false end
+		local ok, done = coroutine.resume(zc.scan)
+		if not ok then
+			zc.scan, zc.failed, FX.zonesCaught = nil, true, true
+			C.NoteJobError("zones: " .. tostring(done))
+			WC.Problem("Compendium calculation failed (zones): " .. tostring(done))
+			return true
+		end
+		if not done then return false end
 		zc.scan=nil
 	end
 	local changed = countDue(spent)
@@ -266,7 +279,7 @@ function FX.countWork(spent, pace, claimsDone)
 	end
 	return changed
 end
-function FX.counted() return zc.started and not zc.scan and zc.di >= #zc.due end
+function FX.counted() return zc.failed == true or (zc.started and not zc.scan and zc.di >= #zc.due) end
 function FX.isZonesCaught() return FX.zonesCaught == true end
 function FX.countProgress()
 	if zc.scan then return 0, 0 end
@@ -580,7 +593,7 @@ function FX.work(spent, pace, claimsDone)
 	if FX.searching() and not FX.namesDone and C.Ready() then
 		if not FX.namesJob then
 			FX.namesAt, FX.namesTotal = 0, 0
-			FX.namesJob = coroutine.wrap(function()
+			FX.namesJob = coroutine.create(function()
 				local ix = FX.ix
 				local ids = C.Claims.ItemIds(pace)
 				for id in C.Checkpoint.Keys(FX.personal.byItem) do
@@ -599,7 +612,7 @@ function FX.work(spent, pace, claimsDone)
 				for _,kind in ipairs({"npc","object"}) do
 					for id in C.Checkpoint.Keys(C.Journal("book")[kind.."s"]) do
 						local e = lookup(kind,id)
-						if e and FX.searchable(e) then FX.indexSet(ix,keyOf(e),FX.fields(e)) end
+						if e and FX.searchable(e) then C.Find.Set(ix,keyOf(e),FX.fields(e)) end
 						step()
 						pace()
 					end
@@ -608,8 +621,14 @@ function FX.work(spent, pace, claimsDone)
 			end)
 		end
 		local start = debugprofilestop()
-		local ix = FX.namesJob()
+		local ok, ix = coroutine.resume(FX.namesJob)
 		C.LoadLog.namesMS = (C.LoadLog.namesMS or 0) + debugprofilestop() - start
+		if not ok then
+			FX.namesDone, FX.namesJob = true, nil
+			C.NoteJobError("names: " .. tostring(ix))
+			WC.Problem("Compendium calculation failed (names): " .. tostring(ix))
+			return "frame"
+		end
 		if not ix then return end
 		FX.namesDone, FX.namesJob = true, nil
 		if WC.StartupMark then WC.StartupMark("Item and recipe index ready") end
@@ -617,8 +636,15 @@ function FX.work(spent, pace, claimsDone)
 		return "frame"
 	end
 	if not spent() and (FX.syncJob or hasPendingSync()) then
-		FX.syncJob = FX.syncJob or coroutine.wrap(function() return runPendingSync(pace) end)
-		if FX.syncJob() then FX.syncJob = nil end
+		FX.syncJob = FX.syncJob or coroutine.create(function() return runPendingSync(pace) end)
+		local ok, done = coroutine.resume(FX.syncJob)
+		if not ok then
+			FX.syncJob = nil
+			C.NoteJobError("sync: " .. tostring(done))
+			WC.Problem("Compendium calculation failed (sync): " .. tostring(done))
+		elseif done then
+			FX.syncJob = nil
+		end
 	end
 	local start = not FX.built and debugprofilestop()
 	while FX.qh <= FX.qt and not spent() do
@@ -628,7 +654,7 @@ function FX.work(spent, pace, claimsDone)
 		local e = FX.dirty[key]
 		FX.dirty[key] = nil
 		-- Keep name-only reference hits when a journal entry leaves the local lists.
-		if e and FX.searchable(e) then FX.indexSet(FX.ix, key, FX.fields(e))
+		if e and FX.searchable(e) then C.Find.Set(FX.ix, key, FX.fields(e))
 		elseif e then
 			local name = referenceName(e.npc and "npc" or "object", e.npc or e.object)
 			if name then C.Find.Set(FX.ix, key, {name={name}}) else C.Find.Remove(FX.ix, key) end
@@ -956,7 +982,5 @@ function FX.professionsOf(e)
 end
 do
 	local W = WC.Perf.Wrap
-	FX.indexSet = W("Compendium find set", function(...) return C.Find.Set(...) end)
 	FX.work, FX.search = W("Compendium find index", FX.work), W("Compendium find", FX.search)
-	FX.fields = W("Compendium find fields", FX.fields)
 end

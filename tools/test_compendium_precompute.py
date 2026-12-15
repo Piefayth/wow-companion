@@ -48,15 +48,15 @@ def shipped():
         local delta=heap()-before
         assert(s.mapsReady() and x.built and not x.namesDone and s.solves==0)
         assert(not next(s.catalogue.npcs) and not next(s.catalogue.objects))
-        assert(not next(x.byMap) and not next(x.services) and not next(s.places))
+        assert(not x.cachedPosting("byMap") and not x.cachedPosting("services") and not next(s.places))
         local function demand()
-            local a=x.byMap[1429]
+            local a=x.forMap(1429)
             assert(a[s.entry("npc",255)])
-            assert(not rawget(x.byMap,1453))
+            assert(not x.cachedPosting("byMap",1453))
         end
         demand()
         heap()
-        assert(not rawget(x.byMap,1429) and not s.catalogue.npcs[255])
+        assert(not x.cachedPosting("byMap",1429) and not s.catalogue.npcs[255])
         demand()
         x.search("Gerard Tiller")
         s.sliceEnd=math.huge

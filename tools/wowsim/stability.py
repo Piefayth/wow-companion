@@ -63,7 +63,7 @@ class Stability(unittest.TestCase):
             local inn = C.Book.blank(999999)
             inn.maps[map], inn.windows.binder = 1, true
             inn.points = {[map]={{x=150,y=150},{x=170,y=180}}}
-            local entries = X.byMap[map]
+            local entries = X.forMap(map)
             entries[#entries+1] = inn
             local r = LM.nearestAll().inn
             assert(r.finding and r.near.e.npc == 15174 and not r.best)

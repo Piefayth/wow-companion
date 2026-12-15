@@ -297,7 +297,10 @@ local function updateWait(ent, drawn)
 			words, d, t, stage, stages, measured = "Saving journal checkpoint", write.done or 0, write.total, 1, 1, true
 		end
 	end
-	if UI.wait then UI.wait:Update(ent, words and d or nil, measured and t or 0, words, stage, stages, drawn, measured) end
+	if UI.wait then
+		if not words and drawn and UI.model and UI.model.failed then UI.wait:Cancel()
+		else UI.wait:Update(ent, words and d or nil, measured and t or 0, words, stage, stages, drawn, measured) end
+	end
 	UI.waiting = fg
 	UI.reader.log(fg)
 	return fg, words ~= nil

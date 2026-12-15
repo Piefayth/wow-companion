@@ -240,6 +240,33 @@ class ForcedYields(unittest.TestCase):
             S.book.crafts[2329] = { [me] = { n = 1, line = 171, lo = 1, hi = 5, places = {} } }
             C.Recipes[2329] = C.Recipes[2329] or { "Elixir of Lion's Strength", { 8170, 1 }, { 8170, 1 } }
             local P = C.BookPlaces
+            local FX = C.BookIndex
+            -- Cold posting lookups inside a paced coroutine must never cross a metamethod boundary.
+            FX.resetPostings()
+            assert(not FX.cachedPosting("byMap") and not FX.cachedPosting("byItem")
+                and not FX.cachedPosting("byQuest") and not FX.cachedPosting("services"))
+            local coldCo = coroutine.create(function()
+                C.Checkpoint.Slice(S.pace)
+                local m = FX.forMap(1451)
+                local it = FX.forItem(8170)
+                local q = FX.forQuest(1)
+                local sv = FX.forService("vendor")
+                C.Checkpoint.Slice(nil)
+                return m, it, q, sv
+            end)
+            local coldYields = 0
+            while true do
+                S.setSliceEnd(0)
+                local ok, r1 = coroutine.resume(coldCo)
+                assert(ok, tostring(r1))
+                if coroutine.status(coldCo) == "dead" then
+                    assert(r1 and #r1 > 0, "expected Silithus posting entries")
+                    break
+                end
+                coldYields = coldYields + 1
+                assert(coldYields < 10000, "cold posting coroutine never finished")
+            end
+            assert(coldYields > 0, "expected forced yields inside cold FX.for* lookups")
             local w = S.mount(nil, C.BookList.stage)
             for _, place in ipairs({
                 P.home(),
@@ -251,6 +278,8 @@ class ForcedYields(unittest.TestCase):
                 P.thing("recipe:2329"),
                 P.spells(),
             }) do
+                FX.resetPostings()
+                collectgarbage("collect")
                 C.BookListModel.prepare({place=place, filter="all"}, nil, w)
                 untilDone(function()
                     local model = S.jobs["model:"..tostring(w)]
@@ -259,6 +288,19 @@ class ForcedYields(unittest.TestCase):
                     return not model and (not w.spell or not S.jobs[w.spell.slot])
                 end)
             end
+            -- Cold-cache Home -> Silithus through the real BookTab UI.
+            WC.Window.Show()
+            WC.Pages.ShowTab("Compendium")
+            local UI = C.BookUI
+            FX.resetPostings()
+            collectgarbage("collect")
+            UI.push(P.list("zone", 1451, "Silithus"))
+            untilDone(function()
+                return not S.pending("model:"..tostring(UI.reader)) and UI.model and not UI.model.pendingModel
+            end)
+            assert(not UI.model.failed, tostring(UI.model.failed))
+            assert(#C.BookList.items() > 0, "expected Silithus rows")
+            UI.pop()
             local query = {}
             C.BookIndex.search("leather",query)
             for i=1,10000 do if S.searchWork(query)==true then break end end
@@ -283,3 +325,38 @@ class ForcedYields(unittest.TestCase):
         self.assertEqual(list(lua.globals().violations.values()), [])
         self.assertEqual(sim.lua_errors, [])
         self.assertEqual(sim.wc_problems, [])
+
+        # Verify that if a model job fails while "Reading records" is visibly shown, the error
+        # is reported once (no retry loop) and the top-right wait bar clears cleanly.
+        run("""
+            local UI, P, FX = C.BookUI, C.BookPlaces, C.BookIndex
+            local origOf = C.BookListModel.of
+            local boomCalls = 0
+            C.BookListModel.of = function(...)
+                for _ = 1, 5 do coroutine.yield("frame") end
+                boomCalls = boomCalls + 1
+                error("injected model failure")
+            end
+            FX.resetPostings()
+            UI.push(P.list("zone", 1451, "Silithus"))
+            assert(UI.reader.state() == "Reading records", tostring(UI.reader.state()))
+            local sawWaitBar = false
+            for _ = 1, 200 do
+                TICK(0.1, true)
+                if UI.wait:Shown() then sawWaitBar = true end
+                if UI.model and UI.model.failed then break end
+            end
+            assert(sawWaitBar, "expected Reading records wait bar to become visible before failure")
+            assert(UI.model and UI.model.failed, "expected model failure fallback")
+            for _ = 1, 10 do TICK(0.05, true) end
+            C.BookListModel.of = origOf
+            assert(boomCalls == 1, "expected single failure with no retry loop, got " .. boomCalls)
+            assert(not UI.reader.state(), "expected cleared loader state, got " .. tostring(UI.reader.state()))
+            assert(not UI.waiting, "expected UI.waiting false after failure")
+            assert(not UI.wait:Active(), "expected UI.wait inactive after failure")
+            assert(not UI.wait:Shown(), "expected UI.wait hidden after failure")
+        """)
+        self.assertEqual(sim.lua_errors, [])
+        self.assertEqual(len(sim.wc_problems), 1, sim.wc_problems)
+        self.assertIn("Compendium calculation failed", sim.wc_problems[0])
+        self.assertIn("injected model failure", sim.wc_problems[0])

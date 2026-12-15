@@ -23,9 +23,9 @@ def publications():
         repeat held=read() until held
         local seen={}
         for _,e in ipairs(held) do assert(not seen[e.npc]); seen[e.npc]=true end
-        assert(#held==65 and seen[65] and X.byItem[88]==held)
+        assert(#held==65 and seen[65] and X.forItem(88)==held)
         sell(66,88)
-        assert(#held==65 and #X.byItem[88]==66)
+        assert(#held==65 and #X.forItem(88)==66)
         local function ways(id)
             S.sliceEnd=math.huge
             I.itemWays(id)

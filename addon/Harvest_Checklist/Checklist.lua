@@ -397,6 +397,7 @@ function C.Journal(name)
 	return k.owner[k.field]
 end
 C.LoadLog = C.LoadLog or {}
+function C.NoteJobError(msg) C.LoadLog.jobError = msg end
 function C.ReadRestored() return C.LoadLog.read and C.LoadLog.read.restored end
 function C.ReadPublished() return C.LoadLog.read and C.LoadLog.read.published end
 function C.ReadProgress()
@@ -824,15 +825,24 @@ function state.readTiles(stop)
 	if not state.ready then return false end
 	for inst, q in pairs(changes) do
 		if debugprofilestop() >= stop then return false end
-		q.run = q.run or coroutine.wrap(function(deadline) return revise(inst, q, deadline) end)
-		local done = q.run(stop)
+		q.run = q.run or coroutine.create(function(deadline) return revise(inst, q, deadline) end)
+		local ok, done = coroutine.resume(q.run, stop)
+		if not ok then
+			q.run, changes[inst] = nil, nil
+			error(done, 0)
+		end
 		if not done then return false end
 	end
 	while jobs[1] and debugprofilestop() < stop do
 		local job = jobs[1]
 		local at = debugprofilestop()
-		local done = job.run(stop)
+		local ok, done = coroutine.resume(job.run, stop)
 		local now = debugprofilestop()
+		if not ok then
+			reads[job.map] = "partial"
+			table.remove(jobs, 1)
+			error(done, 0)
+		end
 		local ms = now - at
 		job.workMS, job.maxMS = job.workMS + ms, math.max(job.maxMS or 0, ms)
 		if not done then return false end
@@ -860,7 +870,7 @@ function C.Walk(map)
 	G.Tiles(job.m, job.top, job.left, function(x, y, cells)
 		job.tiles[#job.tiles + 1] = { x = x, y = y, cells = cells }
 	end)
-	job.run = coroutine.wrap(function(stop) return readMap(job, stop) end)
+	job.run = coroutine.create(function(stop) return readMap(job, stop) end)
 	reads[map] = "reading"
 	jobs[#jobs + 1] = job
 	job.queued = debugprofilestop()

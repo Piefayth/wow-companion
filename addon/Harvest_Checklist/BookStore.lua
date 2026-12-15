@@ -302,8 +302,16 @@ local function advance(stop,j)
 	retire(j)
 	if not ok then
 		local label = j.label or j.key
-		C.LoadLog.jobError = label .. ": " .. tostring(publish)
+		C.NoteJobError(label .. ": " .. tostring(publish))
 		WC.Problem("Compendium calculation failed (" .. label .. "): " .. tostring(publish))
+		if j.place then
+			local subject = j.key:sub(7)
+			stale[subject] = nil
+			for reader in pairs(readers) do
+				if reader.awaited then reader.awaited[subject] = nil end
+			end
+			Store.dirty("list")
+		end
 		if j.onError then j.onError(publish) end
 	elseif j.valid and not j.valid() then
 		stats.cancelled = stats.cancelled+1
@@ -1192,7 +1200,7 @@ local function needsClaims(ent)
 end
 L.reader("claims", { words = "Reading records",
 	forPlace = needsClaims,
-	pending = function(ent) return needsClaims(ent) and C.Ready() and not Store.mapsReady() end,
+	pending = function(ent) return needsClaims(ent) and C.Ready() and not Store.mapsReady() and not (Store.claims and Store.claims.failed) end,
 	progress = function() return 0, 0 end,
 	work = function() if not Store.claimsDone then return Store.claimWork() end end })
 -- our own navigation's client tables (WowCompanion_Travel, load on demand): a zone's dungeon entrances
@@ -1527,7 +1535,7 @@ local function claimState()
 	FX.resetForClaims(old ~= nil, Store.search)
 	local c = {generation=C.Claims.Generation()}
 	c.mine,c.shipped = C.Fused.Packs()
-	c.run = coroutine.wrap(function()
+	c.run = coroutine.create(function()
 		local packed = C.Fused.Index(c.mine,c.shipped,pace)
 		if not currentPacks(c) then return end
 		FX.setPackedMaps(packed)
@@ -1601,13 +1609,21 @@ end
 function Store.claimsReady() return Store.claimsDone == true end
 function Store.claimWork()
 	local c = claimState()
-	if Store.claimsDone or spent() then return false end
+	if Store.claimsDone or c.failed or spent() then return false end
 	local start = debugprofilestop()
-	if c.run() and currentPacks(c) then
+	local ok, done = coroutine.resume(c.run)
+	C.LoadLog.claimsMS = (C.LoadLog.claimsMS or 0) + debugprofilestop() - start
+	if not ok then
+		c.run, c.failed = nil, true
+		C.NoteJobError("claims: " .. tostring(done))
+		WC.Problem("Compendium calculation failed (claims): " .. tostring(done))
+		Store.dirty("list")
+		return false
+	end
+	if done and currentPacks(c) then
 		Store.claimsDone, c.run = true, nil
 		Store.dirty("list")
 	end
-	C.LoadLog.claimsMS = (C.LoadLog.claimsMS or 0) + debugprofilestop() - start
 	Store.claimsPlaced()
 	return Store.claimsDone
 end
@@ -2035,7 +2051,7 @@ do
 			C.LoadLog.warm.ended = GetTime()
 			markWarm()
 		end
-		return Store.claimsDone
+		return Store.claimsDone or (Store.claims and Store.claims.failed)
 	end)
 	FX.subscribe(Store.search)
 	function Store.wake()
@@ -2045,7 +2061,7 @@ do
 		currentMap()
 		if FX.searching() and not FX.isNamesDone() then index() end
 		if C.Ready() then
-			if not Store.known() then claims() end
+			if not Store.known() and not (Store.claims and Store.claims.failed) then claims() end
 			if FX.needsWork() then index() end
 			if visible(needsCounts) and Store.mapsReady() and (not FX.isZonesCaught() or not FX.counted()) then counts() end
 		end
