@@ -53,14 +53,18 @@ def offline():
 
 def selection():
     lua = link()
+    lua.execute("""
+        WC.KeptSecureHook = function() end
+        WC.Board = { Post = function() end }
+        GetCurrentKeyBoardFocus = function() return nil end
+        ChatEdit_GetActiveWindow = function() return nil end
+        WC.ChatChannel = { Current = function() return "/p" end }
+        WC.Say = function() end
+    """)
     lua.execute((root / "addon/WowCompanion_Link/Pad.lua").read_text(encoding="utf8"))
+    lua.execute((root / "addon/WowCompanion_Link/Chat.lua").read_text(encoding="utf8"))
     lua.execute("""
         WowCompanion_Strip = {Command = function(words) sent = words end}
-        local bound = {}
-        WC.Chat = {
-            Capture = function() return { channel = "/p" } end,
-            Bind = function(job, ctx) bound[job] = ctx end,
-        }
         -- Quick tap or regular agent voice hold never emits dead strip commands.
         NOW = 1
         WCTalkKey:Click("LeftButton", true)
@@ -74,8 +78,12 @@ def selection():
         WCTalkKey:Click("LeftButton", true)
         NOW = 4
         WCTalkKey:Click("LeftButton", false)
-        assert(WC.Link.Run({kind="heard", slot="say", job=12}))
-        assert(bound[12] and bound[12].channel == "/p")
+        local heard = {kind="heard", slot="say", job=12}
+        assert(WC.Link.Run(heard))
+        WC.Send("JOB_MESSAGE", heard)
+        WC.ChatChannel = { Current = function() return "/g" end }
+        assert(WC.Link.Run({kind="chat", wheel=true, text="hi", job=12}))
+        assert(WowCompanionLinkDB.chatWaiting[1] == "/p hi")
         assert(sent == nil)
         WC.AgentsOff = nil
     """)
@@ -93,15 +101,22 @@ def dictation():
     """)
     lua.execute((root / "addon/WowCompanion_Link/Chat.lua").read_text(encoding="utf8"))
     lua.execute("""
+        local function bind(job)
+            WC.AgentsOff = true
+            WC.Send("TALK_RELEASE", 1)
+            WC.Send("TALK_ENDED")
+            WC.Send("JOB_MESSAGE", { kind = "heard", slot = "say", job = job })
+            WC.AgentsOff = nil
+        end
         local function answer(id)
             local ok, reason = WC.Link.Run({kind="chat", wheel=true, text="hi", job=id})
             assert(ok, reason)
             return reason
         end
         channel = "/g"
-        WC.Chat.Bind(1, WC.Chat.Capture())
+        bind(1)
         channel = "/p"
-        WC.Chat.Bind(2, WC.Chat.Capture())
+        bind(2)
         answer(2)
         answer(1)
         local lines = WowCompanionLinkDB.chatWaiting
@@ -123,7 +138,7 @@ def dictation():
         held = ""
         focus = nil
         channel = "/g"
-        WC.Chat.Bind(3, WC.Chat.Capture())
+        bind(3)
         focus = {HasFocus=yes, IsVisible=yes, IsObjectType=yes,
             GetText=function() return held end,
             SetText=function(_, v) held = v end}
