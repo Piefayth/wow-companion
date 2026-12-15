@@ -28,14 +28,13 @@
 --             still unanswered when the house opened again)
 --   posted    post, auction, id, name, units, each, bid (its starting bid, when it has one), length (1..3),
 --             deposit (asked before posting)
---   cancelled auction, id, units, total (the listing's, as the house gives it), cost, by
+--   cancelled auction, id, units, total, cost, by. Only an AUCTION_CANCELED argument matching
+--             the pending auction confirms it. The 2026-11-29 trial saw a different number
+--             (docs/proposals/ah-trading.md).
 --   expired   auction, id, units
---   unlisted  auction, id, units: a listing of this character's that a full list of the house's showed up
---             and a later full list at that house no longer does (sold out, expired, or cancelled in Blizzard's own
---             window: the house's AUCTION_CANCELED does not name the auction, measured 2026-11-29),
---             written unless the record already ended it (cancelled, expired). The listings up as last
---             read are kept per character and house (WowCompanionMarketDB.listed), so one gone while away
---             is seen at the next visit's list
+--   unlisted  auction, id, units. A listing vanished between full lists at the same house without
+--             a sold row or a recorded cancellation or expiry. WowCompanionMarketDB.listed keeps
+--             the last active listings per character and house across visits.
 --   sold      auction, id, units, total: units of that auction proven sold since its last sold line
 --             (WC.Trade.Listings: a commodity's auction sells in parts, a line a part as seen), total
 --             their price as the house's sold row gives it, else the listing's

@@ -125,8 +125,10 @@ the whole house). The agent may still find them; nothing is built for them.
   `OWNED_AUCTIONS_UPDATED` (each fires twice): Listings() needs no press.
 - Lengths 1 and 3 gave 7199 s and 86399 s left: **2 h and 24 h** (2 presumably 8 h),
   not 12/24/48.
-- `AUCTION_CANCELED`'s argument is not the auction ID (0 during a purchase, 114 on the
-  real cancel of 278050293): the record keys a cancel on what was asked, not the event.
+- `AUCTION_CANCELED` gave 0 during a purchase and 114 when cancelling auction
+  278050293. The [API signature](../api-1.60.1-signatures.txt) calls the argument
+  `auctionID`. Trade records a cancellation and its cost only when the argument
+  matches the pending auction. A missing listing alone leaves the cause unknown.
 - `AUCTION_HOUSE_AUCTION_CREATED` gives the auction ID; money read in that handler has
   not yet dropped by the deposit.
 - `TakeInboxMoney(i)` from a timer (no press behind it) took a mail's money (+1 copper,
