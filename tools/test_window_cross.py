@@ -36,17 +36,17 @@ WINDOW.currentTab, WINDOW.pages = 2, { [2] = PAGE }
 TAB(PAGE)
 for _, h in ipairs(PAGE.hooks.OnShow or {}) do h(PAGE) end
 MISSES = {}
-CROSS_WALK(WC.AuctionBuying.tool, PAGE, "Counter", MISSES, function() if LOOK_ANSWER then LOOK_ANSWER() end end)
+CROSS_WALK(WC.AuctionBuying.Tool(), PAGE, "Counter", MISSES, function() if LOOK_ANSWER then LOOK_ANSWER() end end)
 -- an item's Buy page (its buy a held command), as the Compendium's link opens it
-WC.AuctionBuying.tool:Push(WC.AuctionBuying.BuyPlace(4234))
+WC.AuctionBuying.Tool():Push(WC.AuctionBuying.BuyPlace(4234))
 ANSWER_ITEM(4234) -- the held Buy action is enabled only after the item read settles
-CROSS_WALK(WC.AuctionBuying.tool, PAGE, "Counter", MISSES, function() if LOOK_ANSWER then LOOK_ANSWER() end end)
-WC.AuctionBuying.tool:Home()
+CROSS_WALK(WC.AuctionBuying.Tool(), PAGE, "Counter", MISSES, function() if LOOK_ANSWER then LOOK_ANSWER() end end)
+WC.AuctionBuying.Tool():Home()
 do
 	local back = 0
 	local from = { tab = "Chat", back = function() back = back + 1 end }
 	OPENS.counter({kind="front"}, from)
-	assert(WC.AuctionBuying.tool.nav:Depth() == 1, "linked root must be drawable")
+	assert(WC.AuctionBuying.Tool().nav:Depth() == 1, "linked root must be drawable")
 	assert(PAGE.pad.circle, "linked root has no Circle action")
 	PAGE.pad.circle()
 	assert(back == 1, "Back from the linked root lost its caller")
@@ -59,7 +59,7 @@ MAIL = r"""
 MAILOPEN, GOLD = true, 100000
 WC.Mail.draft.to = "Bank Alt"
 local tool = WC.ToolPage(PAGE, WC.MailPlaces.inbox, "Counter", { "MAIL_TAKE", "MAIL_SEND" }, {})
-WC.AuctionBuying.tool = tool
+WC.AuctionBuying.Tool = function() return tool end
 WC.Companion.window = function() return WINDOW end
 WINDOW.currentTab, WINDOW.pages = 2, { [2] = PAGE }
 for _, h in ipairs(PAGE.hooks.OnShow or {}) do h(PAGE) end

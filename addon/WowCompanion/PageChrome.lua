@@ -125,7 +125,7 @@ local function macroSurface(tool, marker, viewport)
 			self:Disarm()
 			if InCombatLockdown() then return end
 			self:SetAttribute("macrotext1", nil)
-			if down and self:IsVisible() and valid() and WC.Row.Same(down, marker.action) then
+			if down and self:IsVisible() and valid() and S.Same(down, marker.action) then
 				if button == "RightButton" and marker.entry then return tool:VerbMenu(marker.entry, marker) end
 				if button ~= "LeftButton" then return end
 				local action = marker.action
@@ -179,7 +179,7 @@ local function macroSurface(tool, marker, viewport)
 end
 
 function WC.RowAction(it, press, of)
-	local a = WC.Row.Terms(it, press, of)
+	local a = S.Terms(it, press, of)
 	a.press = press
 	a.disabled = WC.Row.Cant(it) or press.wait and "Waiting" or press.ready and not press.ready() and "Waiting for the auction house"
 	a.secure = press.secure or press.hold or press.macro
@@ -192,7 +192,7 @@ end
 function WC.RowPressSurface(tool, marker, action, viewport, owner)
 	local page, old = tool:Top(), marker.action
 	local same = marker.page == page and marker.owner == owner
-	if not (same and WC.Row.Same(old, action)) then
+	if not (same and S.Same(old, action)) then
 		marker.changed = same and old and action and old.label == action.label
 			and (marker.down or marker.surface and marker.surface.down) or nil
 		marker.down = nil
@@ -236,7 +236,7 @@ local function verbButton(parent, owner)
 		owner:Draw()
 		local down, a = self.down, self.action
 		self.down = nil
-		if a and self:IsVisible() and self.page == owner:Top() and WC.Row.Same(down, a)
+		if a and self:IsVisible() and self.page == owner:Top() and S.Same(down, a)
 			and (not a.secure or a.confirm and not a.confirmed) and not a.disabled and not WC.Row.Fight(a) then
 			self.changed = nil
 			owner:Act(a, self.owner)
@@ -448,7 +448,7 @@ function WC.VerbDock(parent, owner, opts)
 		if asked then
 			local match
 			for _, a in ipairs(verbs) do
-				if asked.place == owner:Top() and asked.ident == ident and WC.Row.Same(asked.action, a) and not a.disabled then match = a break end
+				if asked.place == owner:Top() and asked.ident == ident and S.Same(asked.action, a) and not a.disabled then match = a break end
 			end
 			if match then
 				verbs = { setmetatable({ confirmed = true }, { __index = match }), { label = "Cancel", run = function() owner.confirming = nil end } }

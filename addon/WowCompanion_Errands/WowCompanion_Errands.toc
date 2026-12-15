@@ -6,8 +6,9 @@
 ## SavedVariables: WowCompanionErrandsDB
 ## Group: WowCompanion
 
-Errands.lua
+ErrandsStore.lua
 Route.lua
+Errands.lua
 ErrandsTracker.lua
 ErrandsRoute.lua
 ErrandsPages.lua

@@ -40,6 +40,7 @@ local function dialogButton(parent, name)
 	return b
 end
 
+local dialog
 function B.BuildDestroy()
 	local f = CreateFrame("Frame", "SimpleControllerBagsDestroy", UIParent)
 	f:Hide()
@@ -118,11 +119,12 @@ function B.BuildDestroy()
 		self.onClose = nil
 		if done then pcall(done) end
 	end)
+	dialog = f
 	return f
 end
 
 function B.ConfirmDestroy(bag, slot, onClose)
-	local f = B.frame and B.frame.destroy
+	local f = dialog
 	if not f or f:IsShown() then return false end
 	local info = C_Container.GetContainerItemInfo(bag, slot)
 	if not info or not info.itemID then return false end

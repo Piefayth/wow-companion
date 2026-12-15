@@ -34,7 +34,7 @@ do
     WC.Mail.Letters = letters
 end
 local tool = WC.ToolPage(PAGE, WC.MailPlaces.inbox, "Counter", { "MAIL_TAKE", "MAIL_SEND" }, {})
-WC.AuctionBuying.tool = tool
+WC.AuctionBuying.Tool = function() return tool end
 local pad = PAGE.pad
 for _, h in ipairs(PAGE.hooks.OnShow or {}) do h(PAGE) end
 local function cross(seconds)

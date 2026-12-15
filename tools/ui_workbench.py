@@ -225,7 +225,7 @@ class WorkbenchApp:
                 local tab = w and w.currentTab or 0
                 local compTop = HarvestChecklist and HarvestChecklist.BookNav and HarvestChecklist.BookNav:Top()
                 local compId = compTop and compTop.place and compTop.place.id or ""
-                local cTool = WC and WC.AuctionBuying and WC.AuctionBuying.tool
+                local cTool = WC and WC.AuctionBuying and WC.AuctionBuying.Tool and WC.AuctionBuying.Tool()
                 local cTop = cTool and cTool:Top()
                 local cName = cTop and (cTop.title or cTop.name or cTop.key) or ""
                 local panelOpen = WC and WC.Panel and WC.Panel.IsOpen and WC.Panel.IsOpen() or false

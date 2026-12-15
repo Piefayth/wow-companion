@@ -52,60 +52,8 @@
 -- done: one or more of the kinds in KIND below, all given holding.
 -- This file is the list and its conditions. What shows it: ErrandsTracker.lua
 -- (under the board), ErrandsRoute.lua (the tab, and the press).
-WC.Errands = WC.Errands or {}
 local E = WC.Errands
 local GOLD = { 1, 0.82, 0 }
-WC.Saved("WowCompanion_Errands", "WowCompanionErrandsDB")
-
-local function charKey()
-	local name, realm = UnitFullName("player")
-	return (name or "?") .. "-" .. (realm or GetNormalizedRealmName() or "?")
-end
-local function store()
-	local k = charKey()
-	WowCompanionErrandsDB[k] = WowCompanionErrandsDB[k] or { items = {} }
-	return WowCompanionErrandsDB[k]
-end
-function E.TrackerHidden() return store().trackerHidden end
-
-function E.MarkRouted(plan)
-	local s = store()
-	s.routed = s.routed or {}
-	s.routed[plan] = true
-end
-function E.Routed(plan)
-	local routed = store().routed
-	return routed and routed[plan]
-end
-function E.SaveRoute(plan, route)
-	local s = store()
-	s.routes = s.routes or {}
-	s.routes[plan] = route
-end
-function E.RouteRecord(plan)
-	local routes = store().routes
-	return routes and routes[plan]
-end
-
--- the account's errands, on every character
-local function account()
-	WowCompanionErrandsDB.account = WowCompanionErrandsDB.account or { items = {} }
-	return WowCompanionErrandsDB.account
-end
--- this character's errands and the account's, as one list
-local function all()
-	local out = {}
-	for _, list in ipairs({ store().items, account().items }) do
-		for _, e in ipairs(list) do out[#out + 1] = e end
-	end
-	return out
-end
--- the next id, one count for the account
-local function nextId()
-	local db = WowCompanionErrandsDB
-	db.next = (db.next or 1) + 1
-	return db.next - 1
-end
 
 -- the game's answers ---------------------------------------------------------
 local function npcID(unit)
@@ -441,12 +389,7 @@ local function forget(e)
 	measured[e.id] = nil
 end
 local function invalidate(e)
-	if not e.plan then return end
-	if e.everyone then
-		for _,s in pairs(WowCompanionErrandsDB) do
-			if type(s)=="table" and s.routes then s.routes[e.plan]=nil end
-		end
-	else E.SaveRoute(e.plan,nil) end
+	E.InvalidatePlan(e.plan, e.everyone)
 end
 -- A measurement belongs to one normalized destination.
 local function measure(full)
@@ -487,73 +430,8 @@ local function measure(full)
 	end
 end
 function E.Measured(id) return measured[id] end
--- the views' words for a place and a time, each its own colour
-E.C_PLACE, E.C_TIME = "|cff8fc8ff", "|cffffd27a"
-function E.MinutesText(seconds) return ("%d min"):format(math.max(1, math.floor(seconds / 60 + 0.5))) end
 E.SkillRank, E.ZoneName = skillRank, zoneName
 
--- Completed history precedes the open itinerary. Authored ordinals never change.
-local function stepOrder()
-	local positions={}
-	for _,route in pairs(store().routes or {}) do
-		for i,id in ipairs(type(route)=="table" and route.sequence or {}) do positions[id]=i end
-	end
-	return function(a,b)
-		if a.doneAt~=b.doneAt then return (a.doneAt or math.huge)<(b.doneAt or math.huge) end
-		local x,y=positions[a.id] or a.step or 0,positions[b.id] or b.step or 0
-		if x==y then return a.id<b.id end
-		return x<y
-	end
-end
-function E.List()
-	local out, planAt, waits = {}, {}, {}
-	for _, e in ipairs(all()) do
-		if e.plan and e.after then waits[e.plan] = e.after end
-		if not e.doneAt then
-			out[#out + 1] = e
-			if e.plan then planAt[e.plan] = math.min(planAt[e.plan] or e.id, e.id) end
-		end
-	end
-	-- a plan's place: after everything it waits on that is still open
-	local rank = {}
-	local function placeOf(plan, seen)
-		if rank[plan] then return rank[plan] end
-		local r, before = planAt[plan] or 0, waits[plan]
-		if before and planAt[before] and not seen[before] then
-			seen[before] = true
-			r = math.max(r, placeOf(before, seen) + 0.5)
-		end
-		rank[plan] = r
-		return r
-	end
-	for plan in pairs(planAt) do placeOf(plan, { [plan] = true }) end
-	for plan, r in pairs(rank) do planAt[plan] = r end
-	local before=stepOrder()
-	table.sort(out, function(a, b)
-		if (a.plan ~= nil) ~= (b.plan ~= nil) then return a.plan ~= nil end
-		if a.plan and b.plan then
-			if a.plan ~= b.plan then return planAt[a.plan] < planAt[b.plan] end
-			return before(a,b)
-		end
-		return a.added > b.added
-	end)
-	return out
-end
-function E.Plan(name)
-	local steps = {}
-	for _, e in ipairs(all()) do
-		if e.plan == name then steps[#steps + 1] = e end
-	end
-	table.sort(steps, stepOrder())
-	return steps
-end
--- "Step 3 of 11": where an errand stands in its plan
-function E.StepText(e)
-	local all = E.Plan(e.plan)
-	for i, x in ipairs(all) do
-		if x == e then return ("Step %d of %d"):format(i, #all) end
-	end
-end
 local function drawPins()
 	local pins = WC.Use("pins")
 	if not (pins and pins.set) then return end
@@ -566,26 +444,12 @@ local function drawPins()
 	end
 	pins.set("errands", points)
 end
-
--- Every change to the errands (added, removed, edited, done, their places found again, the plan
--- followed, the tracker shown or hidden) sends ERRANDS_CHANGED. Distance updates send ERRANDS_MEASURED.
-function E.Changed()
-	WC.Safely("errand pins", drawPins)
-	WC.Send("ERRANDS_CHANGED")
-end
--- the tracker hidden or shown again, per character, through reloads
-function E.SetTracker(shown)
-	store().trackerHidden = not shown or nil
-	E.Changed()
-end
+E.OnChanged(drawPins)
 
 -- the agent's calls ------------------------------------------------------------------
-function E.Get(id)
-	for _, e in ipairs(all()) do if e.id == id then return e end end
-end
 -- the list holding it, its index there, the errand
 local function find(what)
-	for _, list in ipairs({ store().items, account().items }) do
+	for _, list in ipairs(E.Lists()) do
 		for i, e in ipairs(list) do
 			if e.id == what or (type(what) == "string" and e.text:lower():find(what:lower(), 1, true)) then return list, i, e end
 		end
@@ -643,12 +507,10 @@ function E.Add(e)
 	local skill = e.done.skill
 	local line = skill and not e.place and not skillRank(skill.name) and professionLine(skill.name)
 	if line then e.place = { nearest = "trainer", line = line } end
-	local list = e.everyone and account().items or store().items
-	local item = { id = nextId(), added = time(), text = e.text, note = e.note, place = e.place,
+	local item = E.Insert({ added = time(), text = e.text, note = e.note, place = e.place,
 		done = e.done,
 		plan = e.plan, step = e.step, after = e.after, needs = e.needs, due = e.due,
-		everyone = e.everyone and true or nil }
-	list[#list + 1] = item
+		everyone = e.everyone and true or nil }, e.everyone)
 	invalidate(item)
 	E.Resolve(item)
 	E.RouteChanged(item.plan)
@@ -701,12 +563,6 @@ WC.Aim.OnChange(function(owner, _, previous)
 	end
 end)
 
-function E.Following()
-	local id = WC.Aim.Key("errands")
-	local e = id and E.Get(id)
-	return e and e.plan
-end
-
 -- completing ---------------------------------------------------------------------------
 local function finish(e)
 	forget(e)
@@ -717,7 +573,7 @@ end
 local function sweep()
 	local plan, aimed = E.Following(), WC.Aim.Key("errands")
 	local changed, followed, aimedDone = false, nil, false
-	for _, e in ipairs(all()) do
+	for _, e in ipairs(E.All()) do
 		if not e.doneAt and allHold(e.done) then
 			finish(e)
 			changed = true
@@ -739,7 +595,7 @@ local function sweep()
 end
 -- A saved macro has no terms the errand can safely act on. Drop open orders in that shape.
 local function dropMacroTerms()
-	for _, list in ipairs({ store().items, account().items }) do
+	for _, list in ipairs(E.Lists()) do
 		for i = #list, 1, -1 do
 			local e = list[i]
 			local d = e.done or {}
@@ -762,7 +618,7 @@ for _, k in pairs(KIND) do
 	end
 end
 WC.KeptEvents("Errands/Watch", events, function(_, event)
-	if not WowCompanionErrandsDB then return end
+	if not E.Ready() then return end
 	if event == "AUCTION_HOUSE_SHOW" or event == "AUCTION_HOUSE_CLOSED" then return E.Visit() end
 	local ok = pcall(function()
 		if event == "PLAYER_LOGIN" then dropMacroTerms() end
@@ -782,7 +638,7 @@ end)
 local since, measureAt, fullAt = 0, 2, 9
 WC.KeptUpdate("Errands/Watch", function(_, dt)
 	measureAt, fullAt = measureAt + dt, fullAt + dt
-	if measureAt >= 3 and WowCompanionErrandsDB then
+	if measureAt >= 3 and E.Ready() then
 		local owed = false
 		local nav=WC.Use("nav")
 		if nav and nav.travel then
@@ -796,7 +652,7 @@ WC.KeptUpdate("Errands/Watch", function(_, dt)
 	since = since + dt
 	if since < 2 then return end
 	since = 0
-	if not WowCompanionErrandsDB then return end
+	if not E.Ready() then return end
 	WC.Safely("errands reach", function()
 		if tell("TICK") and sweep() then E.Changed() end
 	end)
@@ -1267,9 +1123,9 @@ end
 -- steps for one item were both ticked by one purchase, 2026-11-26)
 local Bought = WC.Module("ErrandsBought")
 function Bought:Enable()
-	self:On("MAIL_CHANGED", function() if WowCompanionErrandsDB then E.Changed() end end)
+	self:On("MAIL_CHANGED", function() if E.Ready() then E.Changed() end end)
 	self:On("AH_LISTING_TAKEN", function(receipt)
-		if not WowCompanionErrandsDB then return end
+		if not E.Ready() then return end
 		local changed
 		for _, e in ipairs(E.List()) do
 			local c = e.done.bid
@@ -1281,7 +1137,7 @@ function Bought:Enable()
 		if changed then sweep(); E.Changed() end
 	end)
 	self:On("AH_BOUGHT", function(id, n, by, house)
-		if not WowCompanionErrandsDB then return end
+		if not E.Ready() then return end
 		local list, first = {}, nil
 		for _, e in ipairs(E.List()) do
 			local b = e.done.bought
@@ -1308,7 +1164,7 @@ function Bought:Enable()
 	end)
 	-- Credit a receipt once, to its presser first and then to orders on identical terms.
 	self:On("AUCTION_POSTED", function(receipt)
-		if not WowCompanionErrandsDB then return end
+		if not E.Ready() then return end
 		local list, n = {}, receipt.units
 		for _, e in ipairs(E.List()) do
 			local c = e.done.posted
@@ -1328,7 +1184,7 @@ function Bought:Enable()
 	-- a listing off the house (Trade's AH_GONE: cancelled, expired or unlisted): had by every open errand
 	-- naming it
 	self:On("AH_GONE", function(auction)
-		if not WowCompanionErrandsDB then return end
+		if not E.Ready() then return end
 		for _, e in ipairs(E.List()) do
 			local c = e.done.cancelled
 			if c and tContains(c.auctions, auction) then c.got[auction] = true end
@@ -1338,21 +1194,21 @@ function Bought:Enable()
 	end)
 	-- an errand's press failed: why, kept on the errand, and the house read again for it
 	self:On("AH_PRESS_FAILED", function(by, why)
-		local e = WowCompanionErrandsDB and by and E.Get(by)
+		local e = E.Ready() and by and E.Get(by)
 		if not e or e.doneAt then return end
 		E.Failed(e, why)
 		E.Reread(e)
 		E.Changed()
 	end)
 	self:On("MARKET_SCAN", function()
-		if not WowCompanionErrandsDB then return end
+		if not E.Ready() then return end
 		sweep()
 		E.Changed()
 	end)
 	-- a mail sent (Mail.lua): its units and money counted once, toward the open errands sending to that
 	-- name in list order (one send never ticks two errands' same items, as one purchase never does)
 	self:On("MAIL_SENT", function(s)
-		if not WowCompanionErrandsDB or type(s) ~= "table" or not s.to then return end
+		if not E.Ready() or type(s) ~= "table" or not s.to then return end
 		local to = s.to:lower()
 		local left, money = {}, s.money or 0
 		for id, n in pairs(s.items or {}) do left[id] = n end

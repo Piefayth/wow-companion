@@ -14,11 +14,22 @@
 -- doing (the stage now), passes (the searches: a second over unmeasured crossings, one without
 -- jumps for the rival), walks ({ from, to (the
 -- places' names: start, goal, entrance, near (the approach's point), n<node>, t<transport>.<stop>, j<jump>),
--- yards (straight), cpu, slices, expanded, seconds or reason, kept (walked by an earlier plan) }) and, while the plan steps
--- (T.Tracing), the walking maps' reads (Walk.lua: loads, inflates, their ms, decodeMs).
+-- yards (straight), cpu, slices, expanded, seconds or reason, kept (walked by an earlier plan) }) and, while the plan steps,
+-- the walking maps' reads (Walk.lua: loads, inflates, their ms, decodeMs).
 local T = WC.Travel
 local D = T.Data
 local function doneStep() return true end
+
+-- Only the last walk can complete a trip. A caller can supply an evidenced
+-- arrival radius in yards on that surface. By default only the point qualifies.
+function T.Arrived(legs, at)
+	if legs and legs.surface and legs.surface.window then return false end
+	local last = legs and legs[#legs]
+	if last and last.to and (last.to.visit or last.to.visits or last.to.floors) then return false end
+	local e = last and last.kind == "walk" and last.walk and last.walk.endpoint
+	return not not (e and at and not at.off and e.c == at.c and e.dataset == T.Dataset(e.c) and at.dataset == e.dataset
+		and at.a == e.a and at.p == e.p and (at.x-e.x)^2 + (at.y-e.y)^2 <= (last.to.radius or 0)^2)
+end
 
 -- Cache by the complete geometric constraint. The caller's destination stays on the
 -- itinerary even when an entrance or a boundary is the last routable point.
@@ -55,7 +66,7 @@ local function spend(trace, clock, stage, t0)
 	s[stage] = (s[stage] or 0) + clock() - t0
 end
 
-local function search(from, to, now, knows, speeds, kept, side, untimed, incumbent, jumps, trace, clock, policy)
+local function search(from, to, now, knows, speeds, kept, side, untimed, incumbent, jumps, trace, clock, policy, tracing)
 	local inn = from.c ~= to.c and D.entrances[to.c]
 	local speed = ("%.17g/%.17g"):format(speeds.run,speeds.swim)
 
@@ -322,7 +333,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 		if resolve then
 			local t0 = clock and clock()
 			if trace then trace.doing = "approach" end
-			local done, goal, why = resolve(more)
+			local done, goal, why = resolve(more, tracing)
 			if clock then spend(trace, clock, "approach", t0) end
 			if not done then return false end
 			if not goal then
@@ -393,7 +404,7 @@ local function search(from, to, now, knows, speeds, kept, side, untimed, incumbe
 					settled()
 					trace.doing, w0 = "walks", clock()
 				end
-				local finished = w.walk.Step(more)
+				local finished = w.walk.Step(more, tracing)
 				if clock then
 					local dt = clock() - w0
 					if w.rec then w.rec.cpu, w.rec.slices = w.rec.cpu + dt, w.rec.slices + 1 end
@@ -523,21 +534,13 @@ local function itinerary(from,to,now,knows,speeds,kept,side,jumps,trace,clock)
 	-- Solve the entire level graph first. If it fails, the unrestricted
 	-- graph must also reconsider faster arrivals at intermediate stops.
 	local policy = "level"
-	local function pass(all,gap,js) return search(from,to,now,knows,speeds,kept,side,all,gap,js,trace,clock,policy) end
+	local function pass(all,gap,js) return search(from,to,now,knows,speeds,kept,side,all,gap,js,trace,clock,policy,tracing) end
 	local all, gap = false, nil -- the pass under way's
 	local current = pass(all, gap, jumps)
 	local job = {scheduled=current.scheduled}
 	local rivalling, scoredAll, scoredGap -- current is the pass without jumps (below); the pass job.legs came from
-	local function step(more)
-		local was = T.Tracing
-		T.Tracing = tracing
-		local ok, done = pcall(current.Step, more)
-		T.Tracing = was
-		if not ok then error(done, 0) end
-		return done
-	end
 	function job.Step(more)
-		if not step(more) then return false end
+		if not current.Step(more) then return false end
 		if not current.legs and current.blocked and policy=="level" and not current.unmeasured and not rivalling then
 			policy,all,gap="fastest",false,nil
 			current=pass(all,gap,jumps)

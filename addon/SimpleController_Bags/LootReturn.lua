@@ -27,12 +27,11 @@ cover:Hide()
 local ours -- the loot that began in the bags
 SimpleController.Events("Bags/LootReturn", { "LOOT_READY", "LOOT_OPENED" }, function(_, event, _, fromItem)
 	if event == "LOOT_READY" then
-		local m = GamepadMode and GamepadMode.FrameControlsManager
-		ours = B.frame ~= nil and m ~= nil and m.isUIFocused and m.focusedFrame == B.frame
+		local m, f = GamepadMode and GamepadMode.FrameControlsManager, B.Frame()
+		ours = f ~= nil and m ~= nil and m.isUIFocused and m.focusedFrame == f
 		return
 	end
-	local rider = SimpleControllerBagsLootRider
-	if rider and not InCombatLockdown() then rider:SetAttribute("back", (ours and not fromItem) or nil) end
+	B.MarkLootReturn(ours and not fromItem)
 	if not ours or not LootFrame:IsShown() then return end
 	cover:SetAllPoints(LootFrame)
 	cover:SetFrameStrata(LootFrame:GetFrameStrata())

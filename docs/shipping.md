@@ -38,7 +38,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - `WowCompanion` (109 files): The shared engine of the WoW Companion addons: modules, settings, the Blizzard look, the controller's focus helpers, capabilities, the board.
 - `WowCompanion_Agent` (56 files): The agents' half: the Companion window, conversations, the export, agent code and modules.
 - `WowCompanion_Bags` (14 files): A verdict for every item (Simple Controller: Bags' sections, when it is loaded); auctioning the bags, bag swap and making room; the Counter tab, every service's place, standing in for the auction house and the mailbox.
-- `WowCompanion_Errands` (6 files): Your to-do list, added by the agents, ticked off by the game.
+- `WowCompanion_Errands` (7 files): Your to-do list, added by the agents, ticked off by the game.
 - `WowCompanion_Items` (4 files): Item names, quality, required levels and icons from the client and its server cache.
 - `WowCompanion_Link` (12 files): The bridge to the companion on your PC: its messages, dictation into the chat box, the data strip, the minimap status.
 - `WowCompanion_Loot` (4 files): What your kills, skinning, gathering and fishing give, per creature, node and zone, from Harvest's records, for the Compendium, the tooltips and the agents.

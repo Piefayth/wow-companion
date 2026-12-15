@@ -71,6 +71,8 @@ local function present()
 	return n
 end
 local before = {}
+local onChange
+function L.OnChange(fn) onChange = fn end
 
 function L.Toggle(bag, slot)
 	local g = guid(bag, slot)
@@ -78,7 +80,7 @@ function L.Toggle(bag, slot)
 	local locked = store()
 	locked[g] = not locked[g] or nil
 	if atVendor then hold() before = present() end
-	if B.frame and B.frame:IsShown() then B.frame:Paint() end
+	if onChange then onChange() end
 end
 
 SimpleController.Events("Bags/Lock", { "MERCHANT_SHOW", "MERCHANT_CLOSED", "BAG_UPDATE_DELAYED" }, function(_, event)

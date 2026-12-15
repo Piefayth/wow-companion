@@ -163,7 +163,7 @@ OPEN_BIDS = { { auction = 503, id = 2318, total = 90, at = NOW - 300, house = "H
 TAB(PAGE)
 for _, h in ipairs(PAGE.hooks.OnShow or {}) do h(PAGE) end
 MISSES = {}
-local n = MOUSE_WALK(WC.AuctionBuying.tool, "Counter", MISSES, function() if LOOK_ANSWER then LOOK_ANSWER() end end)
+local n = MOUSE_WALK(WC.AuctionBuying.Tool(), "Counter", MISSES, function() if LOOK_ANSWER then LOOK_ANSWER() end end)
 return table.concat(MISSES, "\n"), n
 """
 
@@ -171,7 +171,7 @@ MAIL = r"""
 MAILOPEN, GOLD = true, 100000
 WC.Mail.draft.to = "Bank Alt"
 local tool = WC.ToolPage(PAGE, WC.MailPlaces.inbox, "Counter", { "INPUT_MODE", "MAIL_TAKE", "MAIL_SEND" }, {})
-WC.AuctionBuying.tool = tool
+WC.AuctionBuying.Tool = function() return tool end
 for _, h in ipairs(PAGE.hooks.OnShow or {}) do h(PAGE) end
 MISSES = {}
 local n = MOUSE_WALK(tool, "Inbox", MISSES, RUN_TIMERS)

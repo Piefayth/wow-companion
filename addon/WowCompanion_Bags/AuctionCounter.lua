@@ -55,16 +55,16 @@ local function reason(id, asking, lines, version, as, l, status, stock)
 	local reads = {}
 	for _, r in ipairs(Mk().Series(house(), id)) do reads[#reads + 1] = { t = r.taken, low = r.low > 0 and r.low or nil, gone = r.gone } end
 	if l and l.full then WC.ChartQuote(reads, l, house(), id) end
-	X.tool:ShowChart(#reads > 0)
+	X.Tool():ShowChart(#reads > 0)
 	if #reads > 0 then
-		X.tool.chart:Plot(reads, asking, nil, 14 * 86400, time(), false)
+		X.Tool().chart:Plot(reads, asking, nil, 14 * 86400, time(), false)
 	end
 	local rungs, age, bidOnly, source = ladder(id, version, as, l, status)
 	lines[#lines + 1] = { text = "ON THE HOUSE", value = age, kind = "head" }
 	if source == "unavailable" then return lines end
 	-- six rungs where the panel has the lines for them and the facts under them (its label, yours,
 	-- up to six facts); in a lower panel the far rungs go first, never the facts
-	local RUNGS = math.max(1, math.min(6, X.tool:LinesFit() - 8))
+	local RUNGS = math.max(1, math.min(6, X.Tool():LinesFit() - 8))
 	local most = 1
 	for i = 1, math.min(RUNGS, #rungs) do most = math.max(most, rungs[i].units) end
 	local shown, placed = 0, false
@@ -78,7 +78,8 @@ local function reason(id, asking, lines, version, as, l, status, stock)
 		lines[#lines + 1] = { text = money(r.each), count = "x" .. WC.Style.Count(r.units),
 			bar = r.units / most, mark = r.mine and MINE or nil,
 			pick = stock and { key = stock .. ":" .. r.each, run = function()
-				if X.tool.chosen == "sell:" .. stock then WC.AuctionAsking(stock, r.each); X.tool:Draw() end
+				local t = X.Tool()
+				if t.chosen == "sell:" .. stock then WC.AuctionAsking(stock, r.each); t:Draw() end
 			end } }
 		shown = shown + 1
 	end
@@ -258,7 +259,7 @@ local function saleFields(t, row)
 		e = e, action = row.action and row.action.hold and row.action or row.action and row.action.cant and { cant = row.action.cant } }
 	return fields
 end
-local function setUp() X.tool:EnterForm() end
+local function setUp() X.Tool():EnterForm() end
 local function holdBack(it) WC.AuctionMark(it.e.key, "hold") end
 local PUT_BACK = { words = "Put back", fn = function(it) WC.AuctionMark(it.e.key, "post") end }
 local SET_UP = { words = "Set up", fn = setUp }
@@ -292,13 +293,13 @@ local selling = K.selling or { id = "selling", title = "Sell", empty = "Nothing 
 local sellPlan = {}
 local function checkNextSell()
 	if not (open() and not T().Looking()) then return end
-	local tool = X.tool
+	local tool = X.Tool()
 	if not (tool and tool:Top() == selling and tool.page.scroll:IsVisible()) then return end
 	for _, e in ipairs(sellPlan) do
 		if e.checking then
 			local key, as = lookOf(e)
 			if as and not T().Fresh(as) and not T().LookFailed(as) and not T().Looking(as) then
-				T().Look(e.id, function() if X.tool then X.tool:Later() end end, key)
+				T().Look(e.id, function() if X.Tool() then X.Tool():Later() end end, key)
 				return as
 			end
 		end
@@ -414,9 +415,9 @@ function selling.resolve(row, chosen)
 	elseif row.e and row.e.checking then
 		local key, as = lookOf(row.e)
 		if open() and not T().Looking() and as and not T().Fresh(as) and not T().LookFailed(as) then
-			local tool = X.tool
+			local tool = X.Tool()
 			if tool and tool:Top() == selling and tool.page.scroll:IsVisible() then
-				T().Look(row.e.id, function() if X.tool then X.tool:Later() end end, key)
+				T().Look(row.e.id, function() if X.Tool() then X.Tool():Later() end end, key)
 			end
 		end
 		row.right = (row.e.why == "reading listings" or T().Looking(as)) and "Reading" or "Waiting"
@@ -451,7 +452,7 @@ local function auctionLook(a) return a.key, a.key and T().As(a.key) or a.id end
 function X.PostDepth(a, request)
 	local key, as = auctionLook(a)
 	if request and open() and not T().Looking() and not T().Fresh(as) and not T().LookFailed(as) then
-		T().Look(a.id, function() X.tool:Later() end, key)
+		T().Look(a.id, function() X.Tool():Later() end, key)
 	end
 	local rungs, age, _, source = ladder(a.id, versionOf(a.link), as)
 	if source == "unavailable" then
@@ -572,7 +573,7 @@ function bidsPlace.items()
 			-- its own version's name where the house gave its link (two versions of one item read alike)
 			out[#out + 1] = WC.Row.Thing { key = "bid:" .. b.auctionID, name = itemName(b.link or b.id),
 				right = b.bid and money(b.bid) or WC.Style.UNKNOWN, icon = { file = C_Item.GetItemIconByID(b.id) }, tip = b.link or "item:" .. b.id, b = b,
-				action = not b.mine and not b.unseen and not b.ended and { words = "Bid", cant = not open() and "Away" or nil, fn = function() X.tool:EnterForm() end } or nil,
+				action = not b.mine and not b.unseen and not b.ended and { words = "Bid", cant = not open() and "Away" or nil, fn = function() X.Tool():EnterForm() end } or nil,
 				label = i == 1 and B.BID_LABEL[k] or nil }
 		end
 	end
@@ -687,15 +688,8 @@ function counter.items()
 	if MP then
 		out[#out + 1] = WC.Row.Door { key = "inbox", name = "Inbox", label = "AT THE MAILBOX", icon = { file = COLLECT_ICON }, dest = { place = MP.inbox },
 			detail = MP.inbox.summary() }
-		-- every door has its line of state: Send's is its active draft, who it is to and what it carries;
-		-- after our own Send succeeds (d.kept with nothing else entered), it reads "none"
-		local d, draft = WC.Mail.draft, {}
-		local carried = box and #WC.Mail.Attached() or 0
-		local started = d and (not d.kept or d.subject ~= "" or d.body ~= "" or d.money > 0 or carried > 0)
-		if started and d.to ~= "" then draft[#draft + 1] = d.to end
-		if carried > 0 then draft[#draft + 1] = ("%d attached"):format(carried) end
 		out[#out + 1] = WC.Row.Door { key = "send", name = "Send", icon = { file = [[Interface\Icons\INV_Letter_17]] }, dest = box and { place = MP.send } or nil, disabled = not box,
-			detail = not box and "At a mailbox" or #draft > 0 and table.concat(draft, "   ") or "none" }
+			detail = MP.send.summary() }
 	end
 	return out
 end
@@ -722,7 +716,7 @@ local function none(lines) lines[#lines + 1] = { text = "none", kind = "dim" } e
 -- line under it (the window at its least) says each run as its label and how many it holds, one
 -- line a run, as many runs as it has room for labels (ToolPage's HeadsFit).
 local function layRuns(lines, runs)
-	local fits, gap, pictured = X.tool:TableFit()
+	local fits, gap, pictured = X.Tool():TableFit()
 	-- When the first item would not fit, put the total on its heading.
 	local compact
 	local function rows(most)
@@ -740,7 +734,7 @@ local function layRuns(lines, runs)
 	while most > 0 and rows(most) > fits do most = most - 1 end
 	if rows(most) > fits then
 		lines.cols, lines.striped = nil, nil
-		for i = 1, math.min(#runs, X.tool:HeadsFit()) do
+		for i = 1, math.min(#runs, X.Tool():HeadsFit()) do
 			lines[#lines + 1] = { text = ("%s (%s)"):format(runs[i].label, WC.Style.Count(#runs[i].items)), kind = "head" }
 		end
 		return
@@ -801,7 +795,7 @@ function behind.scan(lines)
 	-- reads summed in the same columns (it had ended "5 more", a list cut short)
 	-- (the room in the table's rows: today's label and its titles are two, EARLIER's with the gap
 	-- over it three)
-	local room = math.floor((X.tool:TableFit())) - (#lines + 1) - 3
+	local room = math.floor((X.Tool():TableFit())) - (#lines + 1) - 3
 	-- today's reads have filled the panel: no label of EARLIER cut off at the well's foot (seen
 	-- live, late in a day of sixteen reads)
 	if room < 1 then return end
@@ -890,7 +884,7 @@ function behind.yours(lines)
 	end
 	-- the panel's one part (layRuns): an item's lines are its header (a picture) and its rows, a
 	-- header after the first on its rule
-	local _, gap, pictured = X.tool:TableFit()
+	local _, gap, pictured = X.Tool():TableFit()
 	local runs = { { label = "UP", items = items,
 		high = function(of, k) return pictured + #of + (k > 1 and gap or 0) end,
 		line = function(of, k)
@@ -971,7 +965,7 @@ if WC.Companion and WC.Companion.AddTab and not K.counter then
 				"ITEM_KEY_ITEM_INFO_RECEIVED",
 				-- (what the cursor holds: the Send slots' press, Attach, Swap or Take)
 				"MAIL_SEND_INFO_UPDATE", "CURSOR_CHANGED" })
-		X.tool = tool
+		X.SetTool(tool)
 		-- a link from the Compendium's item page into Sell with the cursor on that item, or into an item's
 		-- Buy page: each only while the place can be stood in (its own closed())
 		if WC.Companion.Opens then
@@ -1012,15 +1006,12 @@ end
 -- redraws the list so its cursor and command surface move together.
 local since = 0
 WC.KeptUpdate("AuctionCounter", function(_, elapsed)
-	local tool = X.tool
+	local tool = X.Tool()
 	since = since + elapsed
 	if since < 1 then return end
 	since = 0
 	if not (tool and tool.page.scroll:IsVisible()) then return end
-	if X.expires and time() > X.expires then
-		X.expires = nil
-		tool:Later()
-	end
+	if X.Expired(time()) then tool:Later() end
 	if tool:Top() ~= counter then return end
 	for _, it in ipairs(tool.items or {}) do
 		if it.key == "scan" then

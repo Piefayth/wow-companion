@@ -13,9 +13,9 @@ AuctionLength.lua
 AuctionPost.lua
 AuctionBuy.lua
 AuctionBuying.lua
+MailPlaces.lua
 AuctionCounter.lua
 StandIn.lua
 AuctionHouse.lua
-MailPlaces.lua
 Mailbox.lua
 CounterPages.lua

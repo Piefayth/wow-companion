@@ -9,28 +9,28 @@
 ## OptionalDeps: Polestar, GearQuestForever, DungeonNav, SimpleController_Keyboard, WowCompanion_Items
 
 Startup.lua
+Perf.lua
+Board.lua
 Engine.lua
 ItemNames.lua
-Perf.lua
 Background.lua
-Style.lua
 Motion.lua
+Style.lua
 Nav.lua
 Pages.lua
 Chart.lua
 Lines.lua
-MapView.lua
 LiveValue.lua
+MapView.lua
 ScrollBar.lua
 Row.lua
 PageChrome.lua
 ToolMouse.lua
-ToolPage.lua
 Typing.lua
+ToolPage.lua
 Rows.lua
 SettingsPage.lua
 Tap.lua
-Board.lua
 Popups.lua
 Providers\Price.lua
 Providers\ChatLinks.lua

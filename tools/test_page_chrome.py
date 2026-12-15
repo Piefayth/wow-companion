@@ -191,14 +191,14 @@ class PageChromeTests(unittest.TestCase):
 
     def test_release_compares_typed_terms(self):
         sim_market.load_counter().execute("""
-            local R = WC.Row
+            local S = WC.Style
             local function offer(expect, macro, revision)
-                return R.Terms({ident="item", mouseToken=revision}, {words="Buy", expect=expect, macro=macro})
+                return S.Terms({ident="item", mouseToken=revision}, {words="Buy", expect=expect, macro=macro})
             end
-            assert(R.Same(offer(1, "", 2), offer(1, "", 2)))
-            assert(not R.Same(offer(false), offer(nil)))
-            assert(not R.Same(offer("a|b", "c"), offer("a", "b|c")))
-            assert(not R.Same(offer(1, "", 2), offer(1, "", 3)))
+            assert(S.Same(offer(1, "", 2), offer(1, "", 2)))
+            assert(not S.Same(offer(false), offer(nil)))
+            assert(not S.Same(offer("a|b", "c"), offer("a", "b|c")))
+            assert(not S.Same(offer(1, "", 2), offer(1, "", 3)))
         """)
 
     def test_confirmation_revalidates_secure_release(self):
@@ -315,7 +315,7 @@ class PageChromeTests(unittest.TestCase):
             NOLOOKS = true
             TAB(PAGE)
             for _, fn in ipairs(PAGE.hooks.OnShow or {}) do fn(PAGE) end
-            local t, R = WC.AuctionBuying.tool, WC.Row
+            local t, R = WC.AuctionBuying.Tool(), WC.Row
             local selling = t.list:RowOf("selling").entry.dest.place
             local row = selling.items(t)[1]
             t.chosen = row.key

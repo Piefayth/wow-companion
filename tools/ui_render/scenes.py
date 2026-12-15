@@ -1695,7 +1695,7 @@ class CompanionSession:
                 "buy_front": 'pcall(WC.Companion.Open, "counter", { kind = "buy" })',
                 "buy_shelf": r'''
                     pcall(WC.Companion.Open, "counter", { kind = "buy" })
-                    local tool = WC.AuctionBuying and WC.AuctionBuying.tool
+                    local tool = WC.AuctionBuying and WC.AuctionBuying.Tool and WC.AuctionBuying.Tool()
                     if tool and tool.items then
                         for _, it in ipairs(tool.items) do
                             if it.dest and it.dest.place and it.key ~= "find" then

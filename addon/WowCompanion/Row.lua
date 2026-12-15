@@ -50,21 +50,6 @@ function R.Action(row)
 	if a and not a.wait and not R.Cant(row) then return a end
 end
 
--- Capture the values the player agreed to. Keep revision, expectation and macro
--- separate so neither delimiters nor false/nil can make two offers equivalent.
-function R.Terms(it, press, ident)
-	return { ident = ident or it.ident, label = press.words, token = it.mouseToken,
-		expect = press.expect, macro = press.macro, hold = press.hold, confirm = press.confirm,
-		secure = press.secure, noCombat = press.noCombat }
-end
-
-function R.Same(a, b)
-	return a and b and a.ident == b.ident and a.label == b.label and a.token == b.token
-		and a.expect == b.expect and a.macro == b.macro and a.hold == b.hold
-		and a.secure == b.secure and a.noCombat == b.noCombat and a.confirm == b.confirm
-		and a.confirmed == b.confirmed and a.disabled == b.disabled
-end
-
 function R.IsDim(row)
 	if row.kind == "thing" then return false end
 	return row.disabled or R.Cant(row) ~= nil or (row.kind == "command" and not R.Action(row)) or false
@@ -204,7 +189,7 @@ function WC.RowCross(on, host)
 		if not h or h.upAt then return false end
 		h.upAt = GetTime()
 		local p = it and R.Action(it)
-		h.done = p ~= nil and R.Same(h, R.Terms(it, p)) and S.Held(h, h.upAt)
+		h.done = p ~= nil and S.Same(h, S.Terms(it, p)) and S.Held(h, h.upAt)
 		WC.Send("LEGEND_HOLD", nil)
 		c.ShowHold()
 		return h.done
@@ -252,7 +237,7 @@ function WC.RowCross(on, host)
 		if press and press.hold then
 			if WC.InCombat() and (press.secure or press.macro or press.noCombat) then return nil end
 			on.armedTap = nil
-			local h = R.Terms(it, press)
+			local h = S.Terms(it, press)
 			h.at, h.need, h.ready = GetTime(), press.hold, press.ready
 			on.hold = h
 			WC.Send("LEGEND_HOLD", press.hold)
@@ -262,7 +247,7 @@ function WC.RowCross(on, host)
 		if press and (press.macro or press.secure) then
 			if WC.InCombat() or InCombatLockdown() then return nil end
 			c.LetGo(nil)
-			on.armedTap = R.Terms(it, press)
+			on.armedTap = S.Terms(it, press)
 			return "armed"
 		end
 		c.Plain(it)
@@ -285,7 +270,7 @@ function WC.RowCross(on, host)
 		host.draw()
 		local it = host.row()
 		local press = it and R.Action(it)
-		if not (press and R.IsStop(it) and R.Same(armed, R.Terms(it, press))) then return nil end
+		if not (press and R.IsStop(it) and S.Same(armed, S.Terms(it, press))) then return nil end
 		return release(it, press)
 	end
 	return c

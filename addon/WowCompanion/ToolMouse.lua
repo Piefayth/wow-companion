@@ -55,7 +55,7 @@ function WC.ToolMouse(tool, p)
 				self:Draw()
 				local now = current()[i]
 				if self:Top() == page and owner.entry and owner.entry.ident == ident and (it.kind ~= "thing" or self.chosen == ident)
-					and p:IsVisible() and WC.Mouse() and WC.Row.Same(v, now) and not now.disabled and not WC.Row.Fight(now) then
+					and p:IsVisible() and WC.Mouse() and WC.Style.Same(v, now) and not now.disabled and not WC.Row.Fight(now) then
 					self:Act(now, ident)
 				end
 			end

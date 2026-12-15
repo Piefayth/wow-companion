@@ -2507,6 +2507,19 @@ Style.RELEASE = "Release" -- what a hold held its time says where its key is sai
 function Style.Held(hold, now)
 	return now - hold.at >= hold.need and (hold.ready == nil or hold.ready() == true)
 end
+-- Capture the values the player agreed to. Keep revision, expectation and macro
+-- separate so neither delimiters nor false/nil can make two offers equivalent.
+function Style.Terms(it, press, ident)
+	return { ident = ident or it.ident, label = press.words, token = it.mouseToken,
+		expect = press.expect, macro = press.macro, hold = press.hold, confirm = press.confirm,
+		secure = press.secure, noCombat = press.noCombat }
+end
+function Style.Same(a, b)
+	return a and b and a.ident == b.ident and a.label == b.label and a.token == b.token
+		and a.expect == b.expect and a.macro == b.macro and a.hold == b.hold
+		and a.secure == b.secure and a.noCombat == b.noCombat and a.confirm == b.confirm
+		and a.confirmed == b.confirmed and a.disabled == b.disabled
+end
 local charging = K.charging
 local chargeDriver = K.chargeDriver or CreateFrame("Frame")
 K.chargeDriver = chargeDriver
@@ -3908,7 +3921,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			if not WC.Mouse() or not item or item ~= list.entries[b.at] then return end
 			local dest = item.dest
 			local p = { ident = b.ident, token = item.mouseToken, to = dest and dest.to, place = placeId(dest) }
-			if item.action then p.terms = WC.Row.Terms(item, item.action, b.ident) end
+			if item.action then p.terms = Style.Terms(item, item.action, b.ident) end
 			p.page, p.subject = context()
 			p.item, p.key, p.button, p.tip, p.kind = item, item.key, button, item.tip, item.kind
 			b.press = p
@@ -3926,7 +3939,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			if page ~= p.page or subject ~= p.subject or p.token ~= item.mouseToken
 				or p.to ~= (dest and dest.to) or p.place ~= placeId(dest) then return end
 			if item.action or p.terms then
-				if not item.action or not WC.Row.Same(p.terms, WC.Row.Terms(item, item.action, b.ident)) then return end
+				if not item.action or not Style.Same(p.terms, Style.Terms(item, item.action, b.ident)) then return end
 			end
 			if button == "LeftButton" and WC.ChatLink and WC.ChatLink(item.tip) then return end
 			if b.inert or b.dim then return end

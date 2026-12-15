@@ -62,6 +62,8 @@ function WC.KeptUpdate(name, onUpdate)
 	frame:SetScript("OnUpdate", onUpdate)
 	return frame
 end
+-- an atlas's info, nil when this build lacks it
+function WC.HasAtlas(name) return C_Texture.GetAtlasInfo(name) end
 -- <<< kept
 local clock = GetTimePreciseSec
 -- this UI run's milestones and watches, kept across this file's second run (WC.Kept)
