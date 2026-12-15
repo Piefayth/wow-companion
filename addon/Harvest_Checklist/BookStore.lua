@@ -2003,7 +2003,7 @@ do
 		end
 	end
 	local index = task("index",3,function(n)
-		if not FX.searching() then n.frame = WC.WorkStats.frames end
+		n.frame = WC.WorkStats.frames
 		if FX.work(spent,pace) then Store.dirty("rerank"); Store.dirty("list") end
 		markWarm()
 		Store.search()
