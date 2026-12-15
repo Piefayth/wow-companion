@@ -1771,15 +1771,17 @@ def journal_queries():
         first = "0 session time=10 install=A schema=31 start=login\n1 level 41\n2 count"
         second = "0 session time=20 install=A schema=31 start=chunk\n3 level 42\n4 count"
 
-        def put(generation="G", corrupt=0):
+        def put(generation="G", corrupt=0, pruned=False):
             lua = Lua()
             m = lua.table(bytes=0, roots={})
             for n, text in enumerate((first, second), 1):
                 lua.M.Commit(m, n, len(text), lua.M.Digest(text))
-            save.write_text('HarvestDB={["install"]="A",["seq"]=2,["chunks"]={%s,%s},'
+            # pruned: chunk 1 taken off the save (tools/harvest_archive.py --prune), its copy in the archive only
+            chunks = "[2]=" + json.dumps(second) if pruned else json.dumps(first) + "," + json.dumps(second)
+            save.write_text('HarvestDB={["install"]="A",["seq"]=2,["chunks"]={%s},'
                             '["manifest"]={["install"]="A",["generation"]="%s",["cut"]=2,'
                             '["bytes"]=%d,["root"]=%d,["roots"]={%d,%d}}}' %
-                            (json.dumps(first), json.dumps(second), generation, m.bytes, m.root, m.roots[1]+corrupt, m.root))
+                            (chunks, generation, m.bytes, m.root, m.roots[1]+corrupt, m.root))
 
         def reject():
             try:
@@ -1799,8 +1801,17 @@ def journal_queries():
                 assert journal.select("level offer")[-1] is last
             older, later = root / "1.txt", root / "2.txt"
             later.write_bytes(second.encode())
+            journal.refresh()
+            assert journal.select("level")[-1] is last
+            put(pruned=True)
             reject()
             older.write_bytes(first.encode())
+            journal.refresh()
+            assert journal.select("level")[-1] is last and list(journal.chunks) == [1, 2]
+            older.write_bytes(first.replace("41","40").encode())
+            reject()
+            older.write_bytes(first.encode())
+            put()
             journal.refresh()
             assert journal.select("level")[-1] is last
             older.write_bytes(first.replace("41","40").encode())

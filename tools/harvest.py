@@ -38,7 +38,8 @@
                                           each listed, none dropped
 
 It reads HarvestDB from the newest SavedVariables (written at a reload or logout), every
-chunk kept there. tools/plan.py and tools/recipes.py read it too. A vendor's or trainer's
+chunk kept there, and the companion's copy (src/harvest.rs) of each chunk
+tools/harvest_archive.py pruned from it, each verified against the save's manifest. tools/plan.py and tools/recipes.py read it too. A vendor's or trainer's
 price is kept by the NPC's reaction to whoever read it, the highest seen being the least
 discounted, never the newest. `measure` and `respawns` read the layer stretches (layered): cut
 at each layer move, instance and group change. `respawns` goes by place: a GUID names a life,
@@ -234,16 +235,23 @@ def closed(text, install, seq):
 
 
 def verified_prefix(db, chunks, through=None):
-    """Verify every link against the save. A filename alone cannot recover a missing chunk."""
+    """The journal's identity through chunk `through` (all of it by default). `chunks` is the whole journal
+    (journal_chunks': the save's, and the archive's copy of each chunk pruned from the save), every link
+    verified against the save's manifest wherever its bytes came from. A filename alone cannot recover a
+    missing chunk."""
     install, seq = db.get("install"), db.get("seq")
     m = db.get("manifest") or {}
     generation = m.get("generation")
     roots = numbered(m.get("roots") or {})
     if (not isinstance(install, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", install)
             or not isinstance(generation, str) or not generation or m.get("install") != install
-            or type(seq) is not int or seq < 0 or m.get("cut") != seq or len(roots) != seq
-            or len(chunks) != seq or sorted(chunks) != list(range(1, seq+1))):
+            or type(seq) is not int or seq < 0 or m.get("cut") != seq or len(roots) != seq):
         raise ValueError("incomplete journal generation or sequence")
+    missing = sorted(set(range(1, seq+1)) - set(chunks))
+    if missing:
+        raise ValueError(f"journal chunks {missing[0]}..{missing[-1]} ({len(missing)}) in neither the save nor the archive")
+    if len(chunks) != seq:
+        raise ValueError(f"the archive holds chunks past the save's {seq}")
     if through is None:
         through = seq
     if not 0 <= through <= seq:
@@ -264,39 +272,61 @@ def verified_prefix(db, chunks, through=None):
     return dict(install=install, generation=generation, seq=through, root=root, sha256=strong.hexdigest())
 
 
-def archive_prefix(paths, saved, install):
-    """Only copies of the authoritative prefix and the separate carried import are valid."""
-    result = {}
-    expected = 1
-    for path in paths:
+def carried(text, install):
+    """The carried import, chunk 0 of the archive: sessions carried from this install or none."""
+    if not text:
+        raise ValueError("empty carried archive")
+    for i, line in enumerate(text.splitlines()):
+        if i == 0 or line.split(" ", 2)[1] == "session":
+            head = parse_line(line)
+            if (head["kind"] != "session" or head.get("start") != "carried"
+                    or head.get("install", install) != install):
+                raise ValueError("invalid carried archive origin")
+    return text
+
+
+def archive(db):
+    """The companion's copies of the save's chunks (src/harvest.rs, their one writer): {path: bytes}."""
+    return {p: p.read_bytes() for p in sorted(Path(store(db)).glob("*.txt")) if p.stem.isdigit()}
+
+
+def journal_chunks(db, archive):
+    """The journal's identity and its chunks by number: the save's, the archive's copy (archive()'s) of each
+    one tools/harvest_archive.py pruned from the save, and the carried import at zero. A chunk in both is the
+    same bytes in both."""
+    install = db.get("install")
+    chunks = dict(numbered(db.get("chunks") or {}))
+    for path, raw in archive.items():
         n = int(path.stem)
-        if path.stem != str(n) or n in result:
+        if path.stem != str(n):
             raise ValueError(f"ambiguous archive sequence {path.name}")
-        raw = path.read_bytes()
         if n == 0:
-            text = raw.decode()
-            if not text:
-                raise ValueError("empty carried archive")
-            for i, line in enumerate(text.splitlines()):
-                if i == 0 or line.split(" ", 2)[1] == "session":
-                    head = parse_line(line)
-                    if (head["kind"] != "session" or head.get("start") != "carried"
-                            or head.get("install", install) != install):
-                        raise ValueError("invalid carried archive origin")
-            result[0] = text
-        else:
-            if n != expected or n not in saved or raw != saved[n].encode():
-                raise ValueError(f"archive conflict or gap at chunk {n}")
-            result[n] = saved[n]
-            expected += 1
-    return result
+            chunks[0] = carried(raw.decode(), install)
+        elif n not in chunks:
+            chunks[n] = raw.decode()
+        elif raw != chunks[n].encode():
+            raise ValueError(f"archive conflict at chunk {n}")
+    return verified_prefix(db, {n: text for n, text in chunks.items() if n}), dict(sorted(chunks.items()))
+
+
+def archive_prefix(paths, journal, install):
+    """A snapshot of numbered chunk files that is a prefix of `journal` (journal_chunks'), and its carried import."""
+    result = {}
+    for expected, path in enumerate((p for p in paths if p.stem != "0"), 1):
+        if path.stem != str(expected) or expected not in journal or path.read_bytes() != journal[expected].encode():
+            raise ValueError(f"archive conflict or gap at chunk {path.stem}")
+        result[expected] = journal[expected]
+    for path in paths:
+        if path.stem == "0":
+            result[0] = carried(path.read_bytes().decode(), install)
+    return dict(sorted(result.items()))
 
 
 class Journal:
     """Index only verified bytes, sharing decoded rows within one generation."""
 
     def __init__(self):
-        self.save = self.db = self.prefix = None
+        self.path = self.save = self.key = self.db = self.prefix = None
         self.chunks = {}
         self.index = {}
 
@@ -306,23 +336,25 @@ class Journal:
             self.__init__()
             return
         raw = Path(path).read_bytes()
-        key = sha256(raw).digest()
-        db, prefix = self.db, self.prefix
-        if key != self.save:
+        save, db = sha256(raw).digest(), self.db
+        if save != self.save:
             db = saves.variables(raw.decode("utf-8-sig")).get("HarvestDB")
             if not db:
                 self.__init__()
                 return
-            prefix = verified_prefix(db, numbered(db.get("chunks") or {}))
-        saved = numbered(db.get("chunks") or {})
-        paths = sorted((p for p in Path(store(db)).glob("*.txt") if p.stem.isdigit()), key=lambda p: int(p.stem))
-        archive = archive_prefix(paths, saved, db["install"])
-        chunks = dict(sorted((archive | saved).items()))
+        copies = archive(db)
+        key = sha256(save)
+        for p, data in copies.items():
+            key.update(f"{p.name}:{len(data)}:".encode())
+            key.update(data)
+        if key.digest() == self.key:
+            return
+        prefix, chunks = journal_chunks(db, copies)
         if not self.prefix or self.prefix["generation"] != prefix["generation"]:
             self.index.clear()
         else:
             self.index = {n: index for n, index in self.index.items() if self.chunks[n] == chunks.get(n)}
-        self.save, self.db, self.prefix, self.chunks = key, db, prefix, chunks
+        self.path, self.save, self.key, self.db, self.prefix, self.chunks = path, save, key.digest(), db, prefix, chunks
 
     def select(self, kinds):
         wanted = {"session", *kinds.split()} if kinds else None

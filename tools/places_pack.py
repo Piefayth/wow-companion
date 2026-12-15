@@ -862,7 +862,7 @@ def build_cmd(args):
         if not n_chunks:
             raise ValueError("empty journal prefix")
         if n_chunks != journal["seq"]:
-            journal = harvest.verified_prefix(source.db, harvest.numbered(source.db["chunks"]), n_chunks)
+            journal = harvest.verified_prefix(source.db, {n: t for n, t in source.chunks.items() if n}, n_chunks)
         lives, rungs, kills, walk_path, soft_by_life, census = extract_harvest(sorted(chunks.items()), maps)
         print(f"harvest: {n_chunks} chunks, {len(lives)} lives, {len(kills)} kills, "
               f"{sum(len(v) for v in soft_by_life.values())} soft, journal={journal}", flush=True)
