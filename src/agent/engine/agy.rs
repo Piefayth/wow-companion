@@ -4,12 +4,11 @@
 //!
 //! How it runs: one process a round, `--input-format stream-json --output-format
 //! stream-json` from the repository root, the round's whole text as one NDJSON line on
-//! stdin, `--json-schema` the default's schema, `--conversation` its thread. agy reads an
-//! agent's definition (`.agents/agents/<name>.md`: its tools) and its hooks
-//! (`.agents/hooks.json`, keyed by the agent's name) from a folder given with `--add-dir`:
-//! both live in the slot workspace (a temporary folder for thinking). A developer's
-//! agy gets no such folder. The hooks name the workspace's copy of the companion's
-//! exe (engine.rs) and take what they need as arguments (measured 2026-12-07: both read from
+//! stdin, `--json-schema` the default's schema, `--conversation` its thread. We pass the
+//! slot workspace (a temporary folder for thinking) with `--add-dir`. Inside its `.agents`
+//! folder, agy reads the tool list from `agents/<name>.md` and the hooks for that name
+//! from `hooks.json`. A developer's agy gets no such folder. The hooks run the workspace's
+//! copy of the companion (engine.rs) with arguments (measured 2026-12-07: both read from
 //! an `--add-dir` folder, on a fresh and a resumed conversation; `agy_for_real` runs them
 //! through the built exe). A hook that fails or outlasts its 5 s is passed over: agy went
 //! on with the turn (measured by an earlier build on 1.5.25). A PreToolUse hook must say

@@ -38,7 +38,7 @@ fn inventory_and_ownership() -> Result<()> {
     assert_eq!(
         registry["common"],
         set(
-            "test_agent_ergonomics.py test_api_surface.py test_claude_index.py test_game_data.py test_guard.py test_inputs.py test_load_all.py test_luagame.py test_requirements.py"
+            "test_agent_ergonomics.py test_api_surface.py test_game_data.py test_guard.py test_inputs.py test_load_all.py test_luagame.py test_repository_paths.py test_requirements.py"
         )
     );
     assert!(set("nav/test_itineraries.py nav/test_terrain.py").is_subset(&registry["nav"]));
