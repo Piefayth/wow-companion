@@ -192,7 +192,23 @@ class TestBags(unittest.TestCase):
             chooseSearch()
             assert(not box:IsShown() and box:GetText() == "")
             confirm()
+            deletes, closes = 0, 0
+            function ClearCursor() end
+            function GetCursorInfo() return "item", 8170 end
+            function DeleteCursorItem() deletes = deletes + 1 end
+            assert(SimpleControllerBags.ConfirmDestroy(0, 1, function() closes = closes + 1 end))
+            TRIGGER(SimpleControllerBagsDestroy, "OnGamePadButtonDown", "PAD1")
         """)
+        self.sim.tick(dt=1)
+        self.lua.execute("""
+            local dialog = SimpleControllerBagsDestroy
+            assert(dialog:IsShown() and deletes == 0 and closes == 0)
+            TRIGGER(dialog, "OnGamePadButtonUp", "PAD1")
+            assert(not dialog:IsShown() and deletes == 1 and closes == 1)
+            confirm()
+            assert(deletes == 1 and closes == 1)
+        """)
+        self.assertEqual(world.ah_sell_cursor, (0, 1))
         self.sim.tick()
         self.assertEqual(self.lua.eval("creations"), 0)
         self.sim.leave_combat()
