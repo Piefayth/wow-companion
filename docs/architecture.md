@@ -10,7 +10,7 @@ wc-dev verify --changed [--base REF] [--plan]
 wc-dev cargo test -j 2 --no-default-features --workspace
 ```
 
-Build with `./crates/wc-dev/bootstrap.ps1`. The runner in `crates/wc-dev/target/release/` contains builds and checks. Standalone Python scripts use `tools/guard.py`. Use `WC_TIMING=report` when machine-speed ceilings should report rather than fail. Never run parallel `cargo` invocations.
+Build with `./crates/wc-dev/bootstrap.ps1`. The runner in `crates/wc-dev/target/release/` contains builds and checks. Standalone Python scripts use `tools/guard.py`. Use `WC_TIMING=report` when machine-speed ceilings should report rather than fail. Never run Cargo invocations in parallel.
 
 ## Hard Boundaries
 

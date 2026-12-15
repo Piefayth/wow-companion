@@ -1,19 +1,54 @@
-"""Source checks for the always-loaded prompt, on-demand getter list and developer commands."""
+"""Source checks for the always-loaded prompt, on-demand getter list, developer commands, and the
+repository paths the living documents name.
+
+The living documents (the agents' rules, their notes on our addons and integrations, and the
+developers' docs that say what is true now) name a repository path in backticks only while it
+exists, or while git ignores it (a build's output, the cloned UI source); `<...>` is a
+placeholder and `{a,b}` names each. The records of the past (history, proposals, looks,
+releases) are not living documents.
+"""
 from pathlib import Path
+import glob
 import re
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 LIMITS = {"rules.md": 22872, "think.md": 3565, "dev-load.md": 1212}
-DOCS = ("CLAUDE.md", "CONTRIBUTING.md", "README.md", "docs/review.md", "docs/game-code-rules.md")
+DOCS = ("CLAUDE.md", "CONTRIBUTING.md", "README.md", "docs/review.md", "docs/game-code-rules.md",
+        "docs/ui-style.md", "docs/parked-headers.md", "docs/features.md", "docs/architecture.md")
+NOTES = ("addon/*/Agents.md", "integrations/*.md")
 ESTIMATE = re.compile(r"[\x7e\uff5e][ \t]*(?=[+-]?(?:[0-9]|[.][0-9]))")
 GUARDED = re.compile(r"(?<![\w.-])wc-dev(?:\.exe)?[ \t]+cargo\b")
 CARGO = re.compile(r"(?i)(?<![\w.-])cargo(?:\.exe|\.py)?(?![\w.-])")
+REPO_PATH = re.compile(r"`((?:addon|agent|crates|docs|integrations|packaging|src|tests|tools)/[^`\s]*)`")
+
+
+def expand(path):
+    m = re.search(r"\{([^{}]*)\}", path)
+    if not m:
+        return [path]
+    return [p for part in m[1].split(",") for p in expand(path[:m.start()] + part + path[m.end():])]
+
+
+def missing_paths(text):
+    named = {p.rstrip("/") for m in REPO_PATH.finditer(text) if "<" not in m[1]
+             for p in expand(re.sub(r":(?:\d[\d,-]*|:[\w:]+)$", "", m[1]))}
+    absent = sorted(p for p in named if not glob.glob(p, root_dir=ROOT))
+    if not absent:
+        return []
+    # an absent path matches a directory pattern (`docs/wow-ui-source/`) only through what is inside it
+    asked = "".join(f"{p}\0{p}/_\0" for p in absent).encode()
+    out = subprocess.run(["git", "check-ignore", "--no-index", "--stdin", "-z"], input=asked, cwd=ROOT,
+                         capture_output=True).stdout.decode()
+    ignored = {line.removesuffix("/_") for line in out.split("\0")}
+    return [p for p in absent if p not in ignored]
 
 
 def check(path, registry):
     text = path.read_text(encoding="utf-8")
+    gone = missing_paths(text)
+    assert not gone, f"{path} names {', '.join(gone)}, which do not exist"
     if path.name in LIMITS:
         size, limit = len(text.encode()), LIMITS[path.name]
         report = f"{path.name} actual {size}, limit {limit}, delta {size-limit:+d}"
@@ -40,6 +75,10 @@ def mutations(registry):
         valid = folder / "example.md"
         valid.write_text("Cargo is required. Use \x60wc-dev cargo test -j 2\x60.", encoding="utf-8")
         check(valid, registry)
+        valid.write_text("\x60src/{main,run}.rs\x60 \x60src/main.rs:12\x60 \x60addon/WowCompanion_Walk*/\x60 "
+                         "\x60docs/releases/v<version>.md\x60 \x60docs/wow-ui-source\x60 "
+                         "\x60crates/wc-dev/target/release/wc-dev.exe\x60", encoding="utf-8")
+        check(valid, registry)
 
         def reject(name, text, expected):
             path = folder / name
@@ -64,6 +103,8 @@ def mutations(registry):
         reject("example.md", "\x7e\x7e\x7eps1\nCARGO TEST\n\x7e\x7e\x7e", "unguarded")
         for text in ("\x7e13 s", "\uff5e -.1"):
             reject("example.md", text, "numeric estimate")
+        for text in ("\x60tools/no_such_tool.py\x60", "\x60src/{main,no_such}.rs\x60", "\x60docs/no_such/\x60"):
+            reject("example.md", text, "which do not exist")
 
 
 def main():
@@ -74,10 +115,12 @@ def main():
     literal, = re.findall(r'const GETTERS: &str = "([^"]+)";', source)
     names = literal.replace("\\\n", "").split()
     assert len(names) == len(set(names)) == 58
-    for path in (*paths, *DOCS):
+    notes = sorted(p for pattern in NOTES for p in glob.glob(pattern, root_dir=ROOT))
+    for path in (*paths, *DOCS, *notes):
         check(ROOT / path, set(names))
     mutations(set(names))
-    print(f"{len(paths)} agent documents, {len(DOCS)} developer documents, 58 getters and negative cases passed")
+    print(f"{len(paths)} agent documents, {len(DOCS)} developer documents, {len(notes)} addon and integration notes, "
+          "58 getters and negative cases passed")
 
 
 if __name__ == "__main__":

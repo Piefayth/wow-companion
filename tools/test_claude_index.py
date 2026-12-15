@@ -2,9 +2,9 @@
 
 The index is the lines of its "## Parts" section that begin "- `<path>`". Every addon folder
 (addon/*), every crate (crates/*) and every top-level Rust module and agent engine has a line, a family of
-folders by one line whose path ends in `*` (`addon/WowCompanion_Walk*/`); every repository path
-written in backticks anywhere in the section exists. A part added without its line, or a line
-left after its part went, fails here.
+folders by one line whose path ends in `*` (`addon/WowCompanion_Walk*/`). A part added without its
+line fails here; a line left after its part went fails test_agent_ergonomics.py, which holds every
+path CLAUDE.md names to the tree.
 """
 import glob
 import os
@@ -13,7 +13,6 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-REPO_PATH = re.compile(r"`((?:addon|crates|src|tools|docs|agent|packaging|integrations)/[^`\s]*)`")
 
 
 def main():
@@ -36,9 +35,6 @@ def main():
     for part in sorted(parts):
         if not indexed(part):
             fails.append(f"{part} has no line in CLAUDE.md's Parts")
-    for path in sorted(set(REPO_PATH.findall(body))):
-        if not glob.glob(path.rstrip("/"), root_dir=ROOT):
-            fails.append(f"CLAUDE.md's Parts names {path}, which does not exist")
     for f in fails:
         print("FAIL", f)
     print(f"claude index: {len(heads)} lines, {len(parts)} parts, {len(fails)} failed")
