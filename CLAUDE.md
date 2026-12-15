@@ -33,18 +33,24 @@ looks odd, its story is there.
   committed before the tag: they are its GitHub release's text, and a tag without them builds nothing. Nothing private is ever tracked: the player's data
   is `player/` (`data::tests::the_source_holds_none_of_the_players_data` fails on a tracked
   path under it or a tracked file naming one of this PC's game accounts or characters).
-- **No private-server code or data, ever** (the player's rule): nothing from a server emulator
-  or a private server's project (TrinityCore, CMaNGOS and MaNGOS with their classic-db,
-  VMaNGOS, AnoCore, AzerothCore, and anything built from them) is fetched, imported, packed,
-  ported, cited as a source or used to derive a figure, whatever its licence. Our code reads
-  none of Polestar's databases, which carry them (`integrations/Polestar.md` says what of
-  Polestar is still called). Facts come from what play shows (Harvest), other players' records
-  on the real servers (EG Link, Drop Tables), the game client's own tables and Blizzard's own
-  UI and API. The separate GPL-3.0 `Compendium_Baseline` pack may supply missing facts
-  from QuestieDB-Forever as unverified Tier 3 references. Only structured facts are packed.
-  Upstream notes incomplete licence consent for historical contributions.
+- **No private-server code or data, with one exception** (the player's rule): nothing from a
+  server emulator or a private server's project (TrinityCore, CMaNGOS and MaNGOS with their
+  classic-db, VMaNGOS, AnoCore, AzerothCore, and anything built from them) is fetched,
+  imported, packed, ported, cited as a source or used to derive a figure, whatever its licence.
+  Our code reads none of Polestar's databases, which carry them (`integrations/Polestar.md`
+  says what of Polestar is still called). Facts come from what play shows (Harvest), other
+  players' records on the real servers (EG Link, Drop Tables), the game client's own tables
+  and Blizzard's own UI and API.
+  **The exception** (the player, 2026-12-15: without it the Compendium is not usable yet): the
+  GPL-3.0 `Compendium_Baseline` pack, structured facts from QuestieDB-Forever's own tables.
+  QuestieDB built those tables partly from CMaNGOS, so this pack *is* emulator-derived data,
+  accepted knowingly as a stopgap: shown only as unverified Tier 3 where play and Forever
+  players' records lack a fact, never mixed into seen data, and pared out as Harvest gathers
+  more. It is the only one: no other emulator-derived source is added, and QuestieDB's tables
+  credited to others (its `cmangosData`, `wowheadData`) are not packed. Upstream notes
+  incomplete licence consent for historical contributions.
   `data::tests::the_source_holds_no_private_server_code_or_data` fails on a tracked
-  file naming one of those projects.
+  file naming one of those projects (it sees names, not derived data).
 
 ## Architecture and performance
 
