@@ -179,7 +179,8 @@ local function frame(self)
 		append(product,K.deferred)
 		product = ready(3)
 	end
-	local workStop = ordinary and stop-math.min(MIN_SLICE,slice/4) or stop
+	-- Leave the final turn for ordinary jobs and the page's own OnUpdate.
+	local workStop = (ordinary or product) and stop-math.min(MIN_SLICE,slice/4) or stop
 	local draws = #K.first>0
 	if draws and (ordinary or #K.urgent>0) then
 		draws = not K.jobsFirst

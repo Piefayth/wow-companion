@@ -559,6 +559,8 @@ function FX.work(spent, pace)
 		if not ix then return end
 		FX.namesDone, FX.namesJob = true, nil
 		if WC.StartupMark then WC.StartupMark("Item and recipe index ready") end
+		-- Publish the complete index and repaint in a fresh frame.
+		return "frame"
 	end
 	if not spent() and (FX.syncJob or hasPendingSync()) then
 		FX.syncJob = FX.syncJob or coroutine.wrap(function() return runPendingSync(pace) end)

@@ -102,14 +102,10 @@ local function bindRow(b)
 end
 local function makeRow(i)
 	local b = WC.ChildFrame("Button", UI.content, true)
-	-- the search's field (Home's Find, a box to type in), every list's (Style.Field), the magnifier
-	-- at its right
-	b.field = S.Field(b)
 	b.lit = S.Lamp(b)
 	b.band = S.Band(b)
 	b.band:SetPoint("TOPLEFT", 1, 0) -- inside its container's side lines
 	b.band:SetPoint("BOTTOMRIGHT", -1, 0)
-	b.field:SetShown(false)
 	-- the hairline under a row, as every list's (Style.lua)
 	b.rule = S.Hairline(b, "BACKGROUND", 3)
 	b.rule:SetPoint("BOTTOMLEFT", 10, 0)
@@ -186,7 +182,7 @@ local function rowAtlas(it)
 	if it.atlas and WC.HasAtlas((S.Mark(it.atlas))) then return it.atlas end
 end
 
-local function paintRow(b, it, s)
+local function paintRow(b, it, s, lit)
 	local atlas = rowAtlas(it)
 	local icon = atlas or it.icon or false
 	local isFact = it.kind == "fact" and not s.group
@@ -213,20 +209,18 @@ local function paintRow(b, it, s)
 	if b.shownDim ~= dim then
 		b.shownDim = dim
 		b.base = dim == "dim" and Rows.DIM or dim == "factLabel" and S.LABEL or dim == "unseen" and Rows.UNSEEN or dim == "hint" and S.FIELD_HINT or S.PARCHMENT
-		Rows.setLit(b, b.isLit)
 	end
 	local rightTone = it.quiet and "dim" or (factKV or it.distance) and "value" or "caption"
 	if b.shownRightTone ~= rightTone then
 		b.shownRightTone = rightTone
-		local rc = rightTone == "value" and S.PARCHMENT or rightTone == "dim" and Rows.DIM or S.CAPTION
-		b.rightBase = rc
-		Rows.setLit(b, b.isLit)
+		b.rightBase = rightTone == "value" and S.PARCHMENT or rightTone == "dim" and Rows.DIM or S.CAPTION
 	end
 	local rowAlpha = Row.IsDim(it) and S.DIM_ALPHA or 1
 	if b.shownRowAlpha ~= rowAlpha then b.shownRowAlpha = rowAlpha b:SetAlpha(rowAlpha) end
 	if b.shownUnseen ~= unseen then b.shownUnseen = unseen S.IconAlpha(b.icon, unseen and 0.6 or 1) end
 	if b.shownRight ~= right then b.shownRight = right b.right:SetText(right) end
 	b.dot:SetShown(it.mark and WC.HasAtlas(ART.mark) and not it.tile or false)
+	Rows.setLit(b, lit)
 end
 -- a row lit or not: the lamp, its name in gold over its own colour; the search's field by its own
 -- rim (Style.Field), its words bright
@@ -239,7 +233,7 @@ function Rows.setLit(b, on)
 	-- each kind its own state: a row the lamp and its name gold, the field its own rim and its
 	-- words bright, a tile Ember alone (its name as at rest)
 	b.lit:SetShown(on and not box and not tile)
-	b.field:Lit(on and box)
+	if b.field then b.field:Lit(on and box) end
 	if tile then
 		b.ember = b.ember or S.Ember(b)
 		b.ember:SetShown(on)
@@ -672,7 +666,8 @@ local function paintItem(it, s, nh, nr)
 		local tile, box = it.tile and true or false, it.kind == "field" and true or false
 		local art = tile and tileArt(b) or b.art
 		for _, t in ipairs(art and art.all or {}) do t:SetShown(tile) end
-		b.field:SetShown(box)
+		if box and not b.field then b.field = S.Field(b) end
+		if b.field then b.field:SetShown(box) end
 		b.icon:ClearAllPoints()
 		b.name:ClearAllPoints()
 		b.right:ClearAllPoints()
@@ -773,7 +768,7 @@ local function paintItem(it, s, nh, nr)
 	-- a row of one line, read across from its name to its value, is banded every other one of its
 	-- run; passive facts, multi-line rows, tiles and fields never (Style.Band, Style.FACT)
 	b.band:SetShown(not it.tile and it.kind ~= "field" and it.kind ~= "fact" and not b.under and s.h <= ROW_H and s.nth ~= nil and s.nth % 2 == 0)
-	paintRow(b, it, s)
+	paintRow(b, it, s, s.stop and s.stop == Rows.shownStop())
 	b:Show()
 	local press = WC.Mouse() and s.stop and it.kind == "command" and Row.Action(it)
 	WC.RowPressSurface(UI, b, press and WC.RowAction(it, press, it.ident) or nil, UI.scroll, it.ident)
@@ -784,7 +779,6 @@ local function paintItem(it, s, nh, nr)
 		b.noHover = still
 		S.HoverRefresh(b)
 	end
-	Rows.setLit(b, s.stop and s.stop == Rows.shownStop())
 	if s.stop then UI.painted[s.stop] = b end
 end
 
@@ -1240,6 +1234,6 @@ function Rows.move(dx, dy)
 end
 function Rows.retext()
 	for _, b in ipairs(UI.rowPool) do
-		if b:IsVisible() and b.entry then paintRow(b, b.entry, UI.slots[b.entry.index]) end
+		if b:IsVisible() and b.entry then paintRow(b, b.entry, UI.slots[b.entry.index], b.isLit) end
 	end
 end

@@ -535,8 +535,8 @@ local function hitRow(row)
 	if it.resolve then it.resolve(it); it.resolve = nil end
 	for k,v in pairs(it) do row[k] = v end
 end
-local function findRows(ent, out, result, prevItems)
-	-- Retain prior rows (SWR) while the first query computes; never blank the well.
+local function findRows(ent, out, search, result, prevItems)
+	-- Keep the previous list visible until the new query publishes.
 	if result.query == nil or result.query == "" then
 		if prevItems and #prevItems > 1 then
 			for i = 2, #prevItems do out[#out + 1] = prevItems[i] end
@@ -549,7 +549,7 @@ local function findRows(ent, out, result, prevItems)
 	local whole = Store.mapsReady() and FX.built and not result.job
 	local function page(step, words)
 		out[#out + 1] = WC.Row.Command { key = "page:" .. step, name = words,
-			action = { words = words, fn = function() FX.page(step,result) Store.wake() end } }
+			action = { words = words, fn = function() FX.page(step,search) Store.wake() end } }
 	end
 	if result.top.after then page(-1, "Previous results") end
 	local items = {}
@@ -644,21 +644,50 @@ local function serviceRow(p, r, known, slot)
 	row.right = sub and List.led(row, yards(sub.dist)) or settled and "--" or Fmt.PENDING
 	return row
 end
+local function homeField(search)
+	local typed = search.want or search.query
+	return { key = "home:find", name = typed ~= "" and typed or "Search", kind = "field", widget = { type = "search" }, placeholder = typed == "",
+		asked = FX.asked(search) }
+end
+local function searchModel(ent, search, answer, prevItems)
+	local result = { items = {homeField(search)}, homeFacts = ent.homeFacts or homeFacts(), after = ent.after,
+		order = ent.order, query = ent.query, reorder = ent.reorder or answer.rerank }
+	findRows(result, result.items, search, answer, prevItems)
+	result.waiting = (answer.job ~= nil or not FX.built) or nil
+	return result
+end
+local function stageSearch(search, job, top, pace)
+	local reader = L.W
+	if not reader or not reader.stage or (reader.search or FX) ~= search then return end
+	local q = reader.request
+	if not q or q.place.kind ~= "home" or not q.current() then return end
+	local built, ready, rev = FX.built, Store.mapsReady(), reader.revision
+	local wants = Fmt.setWants()
+	local result = searchModel(reader.place, search, {query=job.text, top=top, n=job.n, rerank=job.rerank})
+	result.wants = wants
+	reader.stage(result.items, pace)
+	return function()
+		if q.current() and built == FX.built and ready == Store.mapsReady() and rev == reader.revision then
+			q.result, q.revision = result, rev
+		end
+	end
+end
+L.reader("matches", { words = "Finding matches", stage = stageSearch,
+	forPlace = function(ent, reader) return ent.place.kind == "home" and FX.asked(reader and reader.search) end,
+	pending = function(ent, reader)
+		return ent.place.kind == "home" and FX.built and (reader.search or FX).job ~= nil
+	end,
+	progress = function(_, _, reader)
+		local j = (reader.search or FX).job
+		if not j or not j.m then return 0, 0 end
+		return j.i - 1, #j.m.keys
+	end })
 function List.homeItems(ent, loading, prevItems)
-	local pmap = player()
-	local out = {}
 	local reader = Store.reader()
 	local search = reader and reader.search or FX
-	local typed = search.want or search.query
-	out[1] = { key = "home:find", name = typed ~= "" and typed or "Search", kind = "field", widget = { type = "search" }, placeholder = typed == "",
-		asked = FX.asked(search) }
-	if FX.asked(search) then
-		local facts = ent.homeFacts or homeFacts()
-		local result = { items = out, homeFacts = facts, after = ent.after, order = ent.order, query = ent.query, reorder = ent.reorder }
-		findRows(result, out, search, prevItems)
-		result.waiting = (search.job ~= nil or not FX.built) or nil
-		return result
-	end
+	if FX.asked(search) then return searchModel(ent, search, search, prevItems) end
+	local pmap = player()
+	local out = {homeField(search)}
 	local known = not loading and pmap and Store.mapsReady()
 	local by = known and List.nearestAll() or List.nearestAll({})
 	local finding, todo = false, 0
@@ -1108,19 +1137,19 @@ function List.prepare(ent,links,reader)
 		q.current = function() return reader.request==q and matches(q,ent,links) end
 	end
 	local place = q.place
-	if not (q.tx and q.tx.restored) or place.kind=="chart" or place.kind=="map"
-		or place.kind=="home" and FX.asked(reader.search) then
-		local prevItems = q.held and q.held.items or q.last and q.last.items or nil
-		local res = Store.read(reader, buildModel, ent, links, prevItems)
-		q.last = res
-		return res
-	end
 	-- A dependency can finish between staging and the paint that consumes it.
 	if q.result and q.revision == reader.revision then
 		q.last,q.result,q.held = q.result,nil,nil
 		ent.prepared = { q = q, result = q.last }
 		reader.awaited = q.last.awaited or {}
 		return q.last
+	end
+	if not (q.tx and q.tx.restored) or place.kind=="chart" or place.kind=="map"
+		or place.kind=="home" and FX.asked(reader.search) then
+		local prevItems = q.held and q.held.items or q.last and q.last.items or nil
+		local res = Store.read(reader, buildModel, ent, links, prevItems)
+		q.last = res
+		return res
 	end
 	local kept = ent.prepared and ent.prepared.q and matches(ent.prepared.q,ent,links) and ent.prepared.result or nil
 	if kept and not q.last then

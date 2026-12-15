@@ -1211,14 +1211,13 @@ L.reader("model", { words = "Reading records",
 	end,
 	pending = function(_, reader) return reader and Store.pending("model:" .. tostring(reader)) end,
 	progress = function() return 0, 0 end })
-L.reader("index", { index = true, words = "Building the search",
+L.reader("index", { words = "Building the search",
 	forPlace = function(ent, reader) return ent.place.kind == "home" and FX.asked(reader and reader.search) end,
 	pending = function(ent, reader) return ent.place.kind == "home" and FX.asked(reader and reader.search) and not FX.built end,
 	progress = function()
 		if not FX.namesDone then return FX.namesAt or 0, FX.namesTotal or 0 end
 		return FX.qh - 1, FX.qt
-	end,
-	work = function() if FX.work(spent, pace) then Store.dirty("rerank"); return true end end })
+	end })
 -- whether the place of a key asked (placeOf's) is found: a creature's solved, or one made at once
 local function found(k)
 	if places[k] ~= nil then return not stale[k] end
@@ -1692,7 +1691,7 @@ function Store.searchWork(s)
 					pace()
 				end
 			end
-			local top
+			local top, publish
 			repeat
 				while j.i <= #j.m.keys do
 					local key = j.m.keys[j.i]
@@ -1708,28 +1707,22 @@ function Store.searchWork(s)
 				top = {after=j.heap.after,count=j.heap.count}
 				for i,r in ipairs(j.heap) do top[i] = r end
 				table.sort(top,C.Find.Before)
+				publish = L.matches and L.matches.stage and L.matches.stage(s,j,top,pace)
+				if Store.sliceEnd < math.huge then coroutine.yield("frame") end
 			until j.i > #j.m.keys
-			-- Publish in a fresh frame so laying out rows and first-match preview have the full slice.
-			if Store.sliceEnd < math.huge then coroutine.yield("frame") end
 			if s.job ~= j then return end
 			s.job,s.query,s.hits,s.n,s.top = nil,j.text,j.hits,j.n,top
+			if publish then publish() end
 			j.run,j.m.keys,j.i = nil,{},1
 			if j.rerank then Store.dirty("rerank"); j.rerank = nil end
 			return true
 		end)
 	end
-	return j.run()
+	local wants = Fmt.wants
+	local done = j.run()
+	Fmt.setWants(wants)
+	return done
 end
-L.reader("matches", { words = "Finding matches",
-	forPlace = function(ent, reader) return ent.place.kind == "home" and FX.asked(reader and reader.search) end,
-	pending = function(ent, reader)
-		return ent.place.kind == "home" and FX.built and (reader.search or FX).job ~= nil
-	end,
-	progress = function(_, _, reader)
-		local j = (reader.search or FX).job
-		if not j or not j.m then return 0, 0 end
-		return j.i - 1, #j.m.keys
-	end })
 -- Bin presence and sample weight separately. Confidence is looks / (looks + OCC_EMPTY).
 -- Only show empty squares within two nameplate reaches of the drawn ground.
 Store.VIEWS_KEPT = 4
@@ -1916,13 +1909,14 @@ end
 Store.prepare, Store.spent, Store.pace = prepare, spent, pace
 Store.heatOf = heatOf
 do
-	local function task(key,tier,work,combat)
-		local n = {key=key,combat=combat}
+	local function task(key,tier,work,interactive)
+		local n = {key=key}
 		function n.step(stop)
 			Store.sliceEnd = stop
 			return work(n)
 		end
 		return function()
+			n.combat = tier==0 or interactive and interactive()
 			if tier>1 and C.LoadLog.read and C.LoadLog.read.published==WC.WorkStats.frames then
 				n.frame=WC.WorkStats.frames
 			end
@@ -1951,7 +1945,7 @@ do
 			end
 		end
 		return not pending
-	end,true)
+	end)
 	function Store.search()
 		for s in pairs(FX.searches) do
 			if s.job and (s~=FX or visible(home)) then return search() end
@@ -1971,7 +1965,7 @@ do
 			end
 		end
 		return true
-	end,true)
+	end)
 	function Store.localRow(e,map,x,y)
 		local d = map==Store.warmedMap and Store.during
 		local key = keyOf(e)
@@ -2003,12 +1997,14 @@ do
 		end
 	end
 	local index = task("index",3,function(n)
-		n.frame = WC.WorkStats.frames
-		if FX.work(spent,pace) then Store.dirty("rerank"); Store.dirty("list") end
+		if not FX.searching() then n.frame = WC.WorkStats.frames end
+		local result = FX.work(spent,pace)
+		if result == "frame" then n.frame = WC.WorkStats.frames return end
+		if result then Store.dirty("rerank"); Store.dirty("list") end
 		markWarm()
 		Store.search()
 		return (not FX.searching() or FX.namesDone) and FX.qh>FX.qt and not (FX.syncJob or FX.pendingItems or FX.pendingRecipes or FX.pendingSpells)
-	end)
+	end,FX.searching)
 	local counts = task("counts",3,function()
 		if FX.countWork(spent,pace) and visible(needsCounts) then Store.dirty("list") end
 		return FX.counted()
