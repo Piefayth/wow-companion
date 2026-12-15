@@ -484,11 +484,21 @@ TooltipDataProcessor = {
 	end,
 }
 
--- C_AddOns (real LoD loader wired into Python WoWSim)
+-- Addon settings belong to this simulated character.
+local disabled, disableAll = {}, false
+local function addonEnabled(name)
+	if not C_AddOns.DoesAddOnExist(name) then return false, "MISSING" end
+	local off = disabled[name]
+	if off == nil then off = disableAll end
+	if off then return false, "DISABLED" end
+	return true
+end
+local function resetAddOns() disabled, disableAll = {}, false end
 C_AddOns = {
 	LoadAddOn = function(name)
-		if SIM_PY and SIM_PY.load_addon then return SIM_PY.load_addon(tostring(name)) end
-		return false, "MISSING"
+		local ok, reason = C_AddOns.IsAddOnLoadable(name, nil, true)
+		if not ok then return false, reason end
+		return SIM_PY.load_addon(tostring(name))
 	end,
 	IsAddOnLoaded = function(name)
 		local loaded = SIM_LOADED[tostring(name)] == true
@@ -498,10 +508,7 @@ C_AddOns = {
 		if SIM_PY and SIM_PY.addon_exists then return SIM_PY.addon_exists(tostring(name)) end
 		return false
 	end,
-	GetAddOnEnableState = function(name)
-		if SIM_PY and SIM_PY.addon_exists and SIM_PY.addon_exists(tostring(name)) then return 2 end
-		return 0
-	end,
+	GetAddOnEnableState = function(name) return addonEnabled(name) and 2 or 0 end,
 	GetAddOnMetadata = function(name, field)
 		if SIM_PY and SIM_PY.addon_metadata then return SIM_PY.addon_metadata(tostring(name), tostring(field)) end
 		return nil
@@ -518,15 +525,19 @@ C_AddOns = {
 		if SIM_PY and SIM_PY.addon_is_lod then return SIM_PY.addon_is_lod(tostring(name)) end
 		return false
 	end,
-	IsAddOnLoadable = function(name)
-		return C_AddOns.IsAddOnLoaded(name) or (SIM_PY and SIM_PY.addon_exists and SIM_PY.addon_exists(tostring(name)) == true) or false
+	IsAddOnLoadable = function(name, _, demand)
+		if C_AddOns.IsAddOnLoaded(name) then return true end
+		local ok, reason = addonEnabled(name)
+		if not ok then return false, reason end
+		if not demand and C_AddOns.IsAddOnLoadOnDemand(name) then return false, "DEMAND_LOADED" end
+		return true
 	end,
-	DisableAddOn = function(name) SIM_DISABLED_ADDONS = SIM_DISABLED_ADDONS or {}; SIM_DISABLED_ADDONS[tostring(name)] = true end,
-	EnableAddOn = function(name) SIM_DISABLED_ADDONS = SIM_DISABLED_ADDONS or {}; SIM_DISABLED_ADDONS[tostring(name)] = nil end,
-	DisableAllAddOns = function() SIM_DISABLED_ADDONS = SIM_DISABLED_ADDONS or {}; SIM_DISABLED_ADDONS._all = true end,
-	EnableAllAddOns = function() SIM_DISABLED_ADDONS = {} end,
-	ResetAddOns = function() SIM_DISABLED_ADDONS = {} end,
-	ResetDisabledAddOns = function() SIM_DISABLED_ADDONS = {} end,
+	DisableAddOn = function(name) disabled[name] = true end,
+	EnableAddOn = function(name) disabled[name] = false end,
+	DisableAllAddOns = function() disabled, disableAll = {}, true end,
+	EnableAllAddOns = resetAddOns,
+	ResetAddOns = resetAddOns,
+	ResetDisabledAddOns = resetAddOns,
 	SaveAddOns = function() return true end,
 	GetAddOnName = function(idx) local n = C_AddOns.GetAddOnInfo(idx); return n end,
 	GetAddOnTitle = function(idx) local _, t = C_AddOns.GetAddOnInfo(idx); return t end,

@@ -320,7 +320,18 @@ C_AddOns = over("C_AddOns", {
 	GetAddOnInfo = function(i) local n = type(i) == "number" and ADDONLIST[i] or i local a = addons[n] if a then return n, a.meta.Title, a.meta.Notes, true, "INSECURE", false end end,
 	GetAddOnEnableState = function(n) return addons[n] and addons[n].enabled and 2 or 0 end,
 	IsAddOnLoadOnDemand = function(n) return addons[n] and addons[n].lod or false end,
-	LoadAddOn = function(n) return LOADADDON(n) end,
+	IsAddOnLoadable = function(n, _, demand)
+		if LOADED[n] then return true end
+		if not addons[n] then return false, "MISSING" end
+		if not addons[n].enabled then return false, "DISABLED" end
+		if addons[n].lod and not demand then return false, "DEMAND_LOADED" end
+		return true
+	end,
+	LoadAddOn = function(n)
+		local ok, reason = C_AddOns.IsAddOnLoadable(n, nil, true)
+		if not ok then return false, reason end
+		return LOADADDON(n)
+	end,
 })
 -- the game's maps from the client's own tables (UIMAPS, client_maps()): each map's name, parent and
 -- type, and where its whole lies in the world (its instance and the region's corners, yards)
@@ -1120,8 +1131,6 @@ def main():
         end
 """)
     def loadaddon(n):
-        if n not in addons:
-            return False
         if not g.LOADED[n]:
             size = sum(os.path.getsize(os.path.join(addons[n]["path"], f)) for f in addons[n]["files"]
                        if os.path.exists(os.path.join(addons[n]["path"], f)))

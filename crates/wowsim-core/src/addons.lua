@@ -10,10 +10,17 @@ end
 function A.GetAddOnMetadata(n,k) return meta[n] and meta[n][k] end
 function A.DoesAddOnExist(n) return meta[n]~=nil end
 function A.IsAddOnLoaded(n) return not not loaded[n],not not loaded[n] end
+function A.IsAddOnLoadable(n,_,demand)
+    if loaded[n] then return true end
+    if not meta[n] then return false,"MISSING" end
+    if meta[n].lazy and not demand then return false,"DEMAND_LOADED" end
+    return true
+end
 function A.LoadAddOn(n)
     if loaded[n] then return true end
+    local ok,why=A.IsAddOnLoadable(n,nil,true)
+    if not ok then return false,why end
     local spec=meta[n]
-    if not spec then return false,"MISSING" end
     if loading[n] then error("circular dependency on "..n) end
     loading[n]=true
     for _,dep in ipairs(spec.requires) do

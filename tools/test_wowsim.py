@@ -68,10 +68,18 @@ class TestM1BootAndReload(unittest.TestCase):
             # Re-verify resolve_load_order places First before Second
             order = resolve_load_order(sim.boot_specs)
             self.assertEqual(order, ["First", "Second"])
-            # Load LoD addon via C_AddOns.LoadAddOn
-            ok = sim.lua.eval('select(1, C_AddOns.LoadAddOn("LodMod"))')
-            self.assertTrue(ok)
-            self.assertTrue(sim.lua.eval('select(1, C_AddOns.IsAddOnLoaded("LodMod"))'))
+            sim.lua.execute("""
+                local A, id = C_AddOns, "LodMod"
+                A.DisableAddOn(id)
+                assert(A.DoesAddOnExist(id) and A.GetAddOnEnableState(id) == 0)
+                local ok, why = A.IsAddOnLoadable(id, UnitGUID("player"), true)
+                assert(not ok and why == "DISABLED")
+                ok, why = A.LoadAddOn(id)
+                assert(not ok and why == "DISABLED" and not A.IsAddOnLoaded(id))
+                A.EnableAddOn(id)
+                assert(A.IsAddOnLoadable(id, UnitGUID("player"), true))
+                assert(A.LoadAddOn(id) and A.IsAddOnLoaded(id))
+            """)
 
     def test_constant_counter_matches_dedup_pool(self) -> None:
         chunk = 'MyDB = { ["a"] = "hello", ["b"] = "hello", [1] = 42, [2] = 42, -- "ignored" 999\n }'
