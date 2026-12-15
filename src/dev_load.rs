@@ -179,12 +179,8 @@ const BUDGET: usize = 2 << 20;
 /// Generated data addons can carry megabytes per file. Install and reload them as a unit.
 fn data_addon(addon: &str) -> bool {
     addon.starts_with("WowCompanion_Walk")
-        || matches!(
-            addon,
-            "WowCompanion_Items" | "Compendium_Baseline" | "Compendium_EGLink" | "Compendium_DropTables"
-                | "Compendium_Places" | "Compendium_PlacesLocal"
-                | "Compendium_Spells" | "Compendium_SpellsLocal"
-        )
+        || addon.starts_with("Compendium_")
+        || addon == "WowCompanion_Items"
 }
 
 /// These files enforce the channel and sandbox. Their exclusion is independent of the worktree.

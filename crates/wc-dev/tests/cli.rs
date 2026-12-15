@@ -72,23 +72,20 @@ fn edits_and_dependency_ratchet() {
     fs::create_dir(root.join("addon/Harvest_Checklist")).unwrap();
     write(
         "addon/Harvest_Checklist/Harvest_Checklist.toc",
-        "BookMap.lua\nBookStore.lua\nEncounters.lua",
+        "BookPlaces.lua\nBookStore.lua\nEncounters.lua",
     );
-    write("addon/Harvest_Checklist/BookMap.lua", "HarvestChecklist.BookMap = {}");
+    write("addon/Harvest_Checklist/BookPlaces.lua", "HarvestChecklist.BookPlaces = {}");
     write(
         "addon/Harvest_Checklist/BookStore.lua",
-        "local C=HarvestChecklist; return C.BookMap",
+        "local C=HarvestChecklist; return C.BookPlaces",
     );
     write(
         "addon/Harvest_Checklist/Encounters.lua",
-        "HarvestChecklist.BookMap = nil",
+        "HarvestChecklist.BookPlaces = nil",
     );
-    let layer = "layer Harvest_Checklist BookStore.lua -> BookMap.lua (HarvestChecklist.BookMap)";
-    write("tools/seams_known.txt", layer);
-    assert!(run(&["check-deps"], false).contains(&format!("ERROR {layer}")));
-    let reports = serde_json::from_str::<serde_json::Value>(&run(&["seams", "--json"], false)).unwrap();
+    let reports = serde_json::from_str::<serde_json::Value>(&run(&["seams", "--json"], true)).unwrap();
     assert_eq!(reports["Harvest_Checklist"]["score"]["files"], 2);
-    assert_eq!(reports["Harvest_Checklist"]["layers"], serde_json::json!([layer]));
+    assert_eq!(reports["Harvest_Checklist"]["score"]["xf_write"], 0);
     fs::remove_dir_all(root).unwrap();
 }
 

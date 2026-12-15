@@ -240,6 +240,7 @@ pub fn changed(paths: &Set, areas: &Graph) -> Set {
             },
             "addon" => match dir {
                 d if d.starts_with("Harvest") || d.starts_with("WowCompanion_Walk") => "compendium nav",
+                "Compendium_Professions" => "compendium market mcp motion",
                 d if d.starts_with("Compendium_") => "compendium nav market mcp",
                 d if d.starts_with("SimpleController") => "motion",
                 "WowCompanion"
@@ -248,19 +249,23 @@ pub fn changed(paths: &Set, areas: &Graph) -> Set {
                         "Motion.lua"
                             | "Nav.lua"
                             | "Row.lua"
-                            | "Rows.lua"
                             | "PageChrome.lua"
                             | "ScrollBar.lua"
                             | "Style.lua"
+                            | "StyleControls.lua"
+                            | "StyleList.lua"
+                            | "StyleSummary.lua"
+                            | "StyleTip.lua"
                             | "Tap.lua"
-                            | "ToolMouse.lua"
-                            | "ToolPage.lua"
-                            | "Typing.lua"
                     ) =>
                 {
                     "motion compendium agent market"
                 }
                 "WowCompanion_Loot" => "compendium",
+                "WowCompanion_Compendium" => "compendium motion nav",
+                "WowCompanion_Panels" => "agent mcp motion",
+                "WowCompanion_Settings" => "agent mcp motion compendium market nav",
+                "WowCompanion_ToolPage" => "market mcp motion nav",
                 "WowCompanion_Window" => "agent mcp motion compendium market",
                 "WowCompanion_Agent" => "agent mcp motion",
                 "WowCompanion_Link" | "WowCompanion_Mailbox" => "agent mcp",

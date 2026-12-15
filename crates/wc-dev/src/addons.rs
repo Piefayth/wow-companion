@@ -53,10 +53,9 @@ pub fn generated(name: &str, rel: &str) -> bool {
     generated_pack(name)
         || matches!(
             (name, rel),
-            (
-                "Harvest_Checklist",
-                "ProfessionSpells.lua" | "Encounters.lua" | "MapOverlays.lua"
-            ) | ("WowCompanion_Agent", "Modules.lua")
+            ("Harvest_Checklist", "Encounters.lua")
+                | ("WowCompanion_Compendium", "MapOverlays.lua")
+                | ("WowCompanion_Agent", "Modules.lua")
                 | ("WowCompanion_Travel", "TravelData.lua")
                 | ("WowCompanion_Market", "Sales.lua")
                 | ("WowCompanion_Mailbox", "Mail.lua")
@@ -66,7 +65,7 @@ pub fn generated(name: &str, rel: &str) -> bool {
 
 fn pack(name: &str, rel: &str) -> bool {
     name.starts_with("WowCompanion_Walk") && matches!(rel, "Map.lua" | "Tiles.lua")
-        || name.starts_with("Compendium_") && rel.starts_with("Data_")
+        || name.starts_with("Compendium_") && (rel == "Data.lua" || rel.starts_with("Data_"))
         || name == "WowCompanion_Items" && matches!(rel, "Data.lua" | "Availability.lua")
 }
 
@@ -431,10 +430,12 @@ impl Addons {
                     names.entry(word.into()).or_default().insert(name.clone());
                 }
             }
-            for m in re!(r"\bWC\.([A-Za-z_]\w*)\s*=").captures_iter(text) {
-                if !text[m.get(0).unwrap().end()..].starts_with('=') {
-                    subs.entry(m[1].into()).or_default().insert(name.clone());
+            for m in re!(r"(?:\bfunction\s+WC\.([A-Za-z_]\w*)\s*\(|\bWC\.([A-Za-z_]\w*)\s*=)").captures_iter(text) {
+                if m.get(2).is_some() && text[m.get(0).unwrap().end()..].starts_with('=') {
+                    continue;
                 }
+                let word = m.get(1).or_else(|| m.get(2)).unwrap().as_str();
+                subs.entry(word.into()).or_default().insert(name.clone());
             }
         }
         names.insert("WC".into(), Set::from(["WowCompanion".into()]));
@@ -686,6 +687,50 @@ mod tests {
                 "unused Empty -> WowCompanion_Link".into(),
                 "unused WowCompanion_Agent -> WowCompanion_Link".into(),
             ])
+        );
+    }
+
+    #[test]
+    fn function_wc_exports_count_as_owned_submodules() {
+        let mut parts = Addons::default();
+        parts.parts.insert("WowCompanion".into(), Addon::default());
+        parts.parts.insert(
+            "Provider".into(),
+            Addon {
+                deps: Set::from(["WowCompanion".into()]),
+                files: vec![("Tool.lua".into(), "function WC.Foo(x)\nreturn x\nend".into())],
+                ..Default::default()
+            },
+        );
+        parts.parts.insert(
+            "Declared".into(),
+            Addon {
+                deps: Set::from(["WowCompanion".into(), "Provider".into()]),
+                files: vec![("Use.lua".into(), "local y = WC.Foo(1)".into())],
+                ..Default::default()
+            },
+        );
+        parts.parts.insert(
+            "Undeclared".into(),
+            Addon {
+                deps: Set::from(["WowCompanion".into()]),
+                files: vec![("Miss.lua".into(), "local y = WC.Foo(2)".into())],
+                ..Default::default()
+            },
+        );
+        parts
+            .graph
+            .insert("Provider".into(), Set::from(["WowCompanion".into()]));
+        parts.graph.insert(
+            "Declared".into(),
+            Set::from(["WowCompanion".into(), "Provider".into()]),
+        );
+        parts
+            .graph
+            .insert("Undeclared".into(), Set::from(["WowCompanion".into()]));
+        assert_eq!(
+            parts.violations(),
+            Set::from(["undeclared Undeclared -> Provider (WC.Foo)".into()])
         );
     }
 }

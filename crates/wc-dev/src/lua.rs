@@ -203,8 +203,9 @@ impl Lua {
                     .par_iter()
                     .map(|p| {
                         let rel = source::slash(p);
-                        let reads =
-                            rel.starts_with("addon/Harvest_Checklist/") && rel != "addon/Harvest_Checklist/Game.lua";
+                        let reads = (rel.starts_with("addon/Harvest_Checklist/")
+                            && rel != "addon/Harvest_Checklist/Game.lua")
+                            || rel.starts_with("addon/WowCompanion_Compendium/");
                         let ds = rules::check(
                             &rel,
                             &self.raw[p],

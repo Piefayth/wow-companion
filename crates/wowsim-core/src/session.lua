@@ -50,7 +50,7 @@ local function book(key,arg)
         local id=arg or (key=="silithus" and 1451 or 1454)
         open(P.list("zone",id,C_Map.GetMapInfo(id).name))
         if key=="map" then
-            local m=P.map(HarvestChecklist.BookNav:Top())
+            local m=P.map(WowCompanionCompendium.BookNav:Top())
             m.map=id
             open(m)
         end
@@ -110,7 +110,7 @@ function Diagnostics(clear)
 end
 function Live()
     local w=window()
-    local top=HarvestChecklist.BookNav:Top()
+    local top=WowCompanionCompendium.BookNav:Top()
     local tool=WC.AuctionBuying.Tool()
     local c=tool and tool:Top()
     local counter=WC.Kept("RowOwners").Counter

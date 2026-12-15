@@ -20,7 +20,6 @@ struct Score {
     xf_read: usize,
     fwd_ref: usize,
     scc: usize,
-    layer: usize,
     dynamic_indices: usize,
     unresolved_bind_args: usize,
 }
@@ -29,7 +28,6 @@ struct Score {
 struct Report {
     score: Score,
     facts: Set,
-    layers: Set,
     edges: Graph,
     load_edges: Graph,
     locations: BTreeMap<String, Vec<String>>,
@@ -144,29 +142,6 @@ impl Links {
     }
 }
 
-fn model(file: &str) -> bool {
-    file.starts_with("Book") && file.ends_with("Model.lua")
-        || matches!(
-            file,
-            "BookStore.lua"
-                | "BookIndex.lua"
-                | "Places.lua"
-                | "Checklist.lua"
-                | "Creatures.lua"
-                | "Fused.lua"
-                | "Book.lua"
-                | "BookFormat.lua"
-                | "BookPlaces.lua"
-                | "BookMarket.lua"
-        )
-}
-fn ui(file: &str) -> bool {
-    matches!(
-        file,
-        "BookTab.lua" | "BookList.lua" | "BookMap.lua" | "BookPreview.lua" | "BookGuide.lua"
-    )
-}
-
 fn analyze(name: &str, files: &[(&str, &File)], provided: &Set) -> Report {
     let mut r = Report::default();
     r.score.files = files.len();
@@ -244,13 +219,9 @@ fn analyze(name: &str, files: &[(&str, &File)], provided: &Set) -> Report {
                 if i < j && r.facts.insert(format!("fwd-ref {name} {pair}")) {
                     r.score.fwd_ref += 1;
                 }
-                if name == "Harvest_Checklist" && model(reader) && ui(writer) {
-                    r.layers.insert(format!("layer {name} {pair} ({path})"));
-                }
             }
         }
     }
-    r.score.layer = r.layers.len();
     for c in graph::components(&graph).into_iter().filter(|c| c.len() > 1) {
         r.facts.insert(format!("scc {name} {}", c.join(",")));
         r.score.scc += 1;
@@ -290,7 +261,6 @@ pub fn run(cmd: &Command, addons: &Addons, parsed: &Analyses) -> Result<bool> {
             (name, analyze(name, files, &provided))
         })
         .collect();
-    let valid = reports.values().all(|r| r.layers.is_empty());
     if let Command::Seams { summary, json } = cmd {
         if *json {
             if *summary {
@@ -300,37 +270,33 @@ pub fn run(cmd: &Command, addons: &Addons, parsed: &Analyses) -> Result<bool> {
                 println!("{}", serde_json::to_string_pretty(&reports)?);
             }
         } else {
-            println!("{:<26} Files XF-Wr XF-Read Fwd SCC Layer DynIdx Bind?", "Addon");
+            println!("{:<26} Files XF-Wr XF-Read Fwd SCC DynIdx Bind?", "Addon");
             for (name, r) in &reports {
                 let s = &r.score;
                 println!(
-                    "{name:<26} {:>5} {:>5} {:>7} {:>3} {:>3} {:>5} {:>6} {:>5}",
+                    "{name:<26} {:>5} {:>5} {:>7} {:>3} {:>3} {:>6} {:>5}",
                     s.files,
                     s.xf_write,
                     s.xf_read,
                     s.fwd_ref,
                     s.scc,
-                    s.layer,
                     s.dynamic_indices,
                     s.unresolved_bind_args
                 );
                 if !summary {
-                    for fact in r.facts.iter().chain(&r.layers) {
+                    for fact in &r.facts {
                         println!("  {fact}");
                     }
                 }
             }
         }
-        return Ok(valid);
+        return Ok(true);
     }
     let mut found = Set::new();
     for r in reports.into_values() {
         found.extend(r.facts);
-        for layer in r.layers {
-            println!("  ERROR {layer}");
-        }
     }
-    Ok(ratchet("seams", &found, "")? && valid)
+    ratchet("seams", &found, "")
 }
 
 #[cfg(test)]
@@ -553,14 +519,12 @@ mod tests {
         ];
         let first = fixture(&files);
         assert!(
-            first
-                .layers
-                .contains("layer Harvest_Checklist BookStore.lua -> BookMap.lua (HarvestChecklist.BookMap.open)")
+            first.edges["BookStore.lua -> BookMap.lua"].contains("HarvestChecklist.BookMap.open")
         );
         assert_eq!(first.score.fwd_ref, 0);
         files.reverse();
         let last = fixture(&files);
-        assert_eq!(first.layers, last.layers);
+        assert_eq!(first.edges, last.edges);
         assert_eq!(last.score.fwd_ref, 1);
         assert!(last.load_edges["BookStore.lua -> BookMap.lua"].contains("HarvestChecklist.BookMap"));
         assert!(!last.load_edges["BookStore.lua -> BookMap.lua"].contains("HarvestChecklist.BookMap.open"));
