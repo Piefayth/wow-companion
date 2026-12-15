@@ -7,14 +7,12 @@ local R = C.Game -- every read of the game's (Game.lua)
 
 local state = WC.Kept("HarvestChecklist/Creatures")
 state.facts = state.facts or T.Facts()
--- the maps' sizes T.When measures a holiday's chances in (Checklist.lua's, false for none)
-T.Sizes(C.Map)
 -- what Harvest's records say of where creatures stood: the Compendium's places (T.Places) read them
 function C.Facts() return state.facts end
 C.Kept("places", state, "facts", T.Facts)
 if not state.listening then
 	state.listening = true
-	C.OnRecord(function(rec, time, _, reach, scope, events) T.Add(state.facts, rec, time, scope, reach, events) end, T.RecordKinds(), true)
+	C.OnRecord(function(rec, time, _, reach, scope) T.Add(state.facts, rec, time, scope, reach) end, T.RecordKinds(), true)
 end
 
 -- Only a tooltip can supply a game name. Packed labels are display fallbacks

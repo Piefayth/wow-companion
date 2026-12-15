@@ -176,7 +176,7 @@ def load_guide(lua):
             end },
             LoadLog={}, BookIndex={install=function() end, subscribe=function() end}, Fused={Header=function() end},
             Facts=function() return {rev={["3331:1454"]={n=1}}} end,
-            BookFormat = { during=function() end, player=function()
+            BookFormat = { player=function()
                 return 1454, Maps[1454].west0-Player.west, Maps[1454].north0-Player.north
             end },
         }

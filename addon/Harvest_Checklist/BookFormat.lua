@@ -307,26 +307,8 @@ end
 
 -- what the row's second line says of the thing itself, by the list: a creature's title first, the
 -- game's own word for what it is
--- When a thing was seen (Places' T.When: the player, 2026-12-04, "we should carry when"): the names
--- of the holidays it was only ever seen during ("Children's Week"; "a holiday" while the calendar
--- holds no day of it), and whether one of them is on now (as Harvest last recorded the holidays on);
--- nil for a thing seen outside them, or whose times are unknown
-function Fmt.during(e)
-	local set = T.When(C.Facts(), Fmt.keyOf(e))
-	if not set then return nil end
-	local names, on, now = {}, false, C.EventsNow()
-	for id in pairs(set) do
-		names[#names + 1] = R.HolidayName(id) or "a holiday"
-		if now and now[id] then on = true end
-	end
-	table.sort(names)
-	return table.concat(names, " or "), on
-end
-
 function Fmt.says(e, k)
 	local title = Fmt.titleOf(e)
-	local when = Fmt.during(e)
-	if when then title = Fmt.join(", ", title, "during " .. when) end
 	if k == "vendor" then return Fmt.join(", ", title, B.Fact(e, "repair") and "repairs" or nil, Fmt.wares(e)) end
 	if k == "trainer" then return Fmt.join(", ", title, e.trainer and Fmt.plural(#e.trainer.rows, "lesson", "lessons") or "lessons not read") end
 	if k == "giver" then return Fmt.join(", ", title, Fmt.quests(e)) end

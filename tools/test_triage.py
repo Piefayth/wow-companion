@@ -21,7 +21,7 @@ def main():
             '["format"] = 17,\n'
             '["cut"] = 42,\n'
             '["blocks"] = {\n'
-            '["places.seenAt"] = {\n'
+            '["places.lives"] = {\n'
             '["a"] = "1",\n["b"] = "2",\n'
             '},\n},\n},\n'
             '["checkpointError"] = "none",\n}\n',

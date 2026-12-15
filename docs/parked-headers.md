@@ -44,10 +44,7 @@ deleted when it is empty. Where the code says otherwise, the code is right.
 
 ## Places.lua, the Compendium tab (BookTab.lua), and what they draw
 
-    the Compendium reads a thing seen only while one was on, and looked for while none was (a trusted point walked
-    within `Grid.REACH` of where it was seen, or its shop read whole: Places' `T.When`; a week's Call to Arms on
-    through every record makes nothing its), as that holiday's: "during Children's Week", the guide
-    never sent there while it is off), `Skills` (each profession's rank as it changes),
+    `Skills` (each profession's rank as it changes),
 
     journal's lines read back as the records `Harvest.On` hands over (one path for both, `C.OnRecord`); `Places.lua`
     (pure: where a creature stands from Harvest's records alone, each bounding its distance from where the player stood,
@@ -132,7 +129,7 @@ deleted when it is empty. Where the code says otherwise, the code is right.
     its plate would most often have shown) and how many of those it was there (a plate of one of its lives showing, the
     square's middle within that life's ring round the player then: the calm edges' interaction distances and spell
     ranges held until the next changed them, `runs.st`), information only, never a cut of where it may stand; counts never a share without its sample; a stretch it was
-    seen disturbed counts neither, a holiday's creature only its holiday's looks; the map's looks counted once for
+    seen disturbed counts neither; the map's looks counted once for
     all creatures (`f.looks`), each creature's kept until its edges or the path grow (`f.occ`), made in
     the frame's slice first every other frame, else after the page's tick (none after a draw; a reader busy every frame left the shown creature's tiers none), the last shown meanwhile. Drawn (`UI.occView`) by its share in four steps where it was there, each square at the weight its
     sample earns, looks / (looks + `UI.OCC_EMPTY`), in four steps too (a 1 of 1 never as sure as 42 of 72), held to

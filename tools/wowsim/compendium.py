@@ -619,6 +619,7 @@ def planted(lua: Any, M: Any) -> tuple[list[str], int]:
         {"kind": "unit", "via": "plate", "npc": 50, "level": 5, "class": "normal", "reaction": 5, "map": MAP, "x": 500, "y": 500},
         {"kind": "events", "events": {141: 235469}},
         {"kind": "dialog", "what": "gossip", "src": "npc", "id": 60, "map": MAP, "x": 560, "y": 440},
+        {"kind": "dialog", "what": "open", "src": "object", "id": 61, "map": MAP, "x": 562, "y": 440},
         {"kind": "events", "events": {}},
         {"kind": "at", "map": MAP, "x": 560, "y": 441},
         {"kind": "at", "map": MAP, "x": 500, "y": 500},
@@ -791,7 +792,7 @@ function same(a, b, path)
 end
 function unpackFold(saved)
 	local head = K.Decode("head", saved.cut, saved.head)
-	local out = { scope = head.scope, held = head.held }
+	local out = { scope = head.scope }
 	for name, fields in pairs(head.fields) do
 		local root = head.scalars[name]
 		out[name] = root

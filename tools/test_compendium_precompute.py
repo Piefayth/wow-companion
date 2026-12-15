@@ -198,22 +198,18 @@ def shipped():
 def pages():
     lua, _ = setup(17, chunks=[])
     lua.globals().cpu = lambda: perf_counter() * 1000
-    print("Largest sighting and travel pages in bytes, encode and decode ms", lua.execute("""
+    print("Largest travel page in bytes, encode and decode ms", lua.execute("""
         local c=HarvestChecklist
-        local t,b,k=c.Places,c.Book,c.Checkpoint
-        local facts,book=t.Facts(),b.Facts()
+        local b,k=c.Book,c.Checkpoint
+        local book=b.Facts()
         for i=1,2048 do
-            local rec={kind="unit",npc=47,map=i<1900 and 7 or i,x=100+i/1000,y=180}
-            t.Add(facts,rec,i,1)
-            t.Add(facts,rec,i,1)
             b.Add(book,{kind="jump",from=1,fx=2,fy=3,map=7,x=4,y=5,spell=i,ago=3,load=1},i,"c1")
         end
         assert(book.travel.c1.count==2048)
-        local n,encode,decode=0,0,0
+        local encode,decode=0,0
         local function check(name,blocks)
             local bytes=0
             for id,page in pairs(blocks) do
-                if page.x then assert(#page.x<=32); n=n+#page.x end
                 if page[1] then assert(#page<=b.TRAVEL_PAGE) end
                 local start=cpu()
                 local blob=k.Encode(name,id,page,1,1)
@@ -224,11 +220,9 @@ def pages():
             end
             return bytes
         end
-        local sight=check("places.seenAt",facts.seenAt)
-        assert(n==2048,n)
         local travel=check("book.travel",book.travel)
-        assert(sight<8192 and travel<8192)
-        return sight,travel,encode,decode
+        assert(travel<8192)
+        return travel,encode,decode
     """))
 
 

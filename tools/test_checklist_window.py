@@ -483,17 +483,39 @@ for _, b in ipairs(shown()) do
 	end
 end
 if WEST and not UNCHECKED_TILE then problem("home: no tile showed the nearest unchecked (the planted shop's repair is unknown)") end
--- the planted holiday creature (60, only seen while event 141 was on, none on since): known as the
--- holiday's, said so on its row and preview, and the guide never sent there while it is not on
+-- Regression: an NPC (60) and an object (61) seen ONLY while a calendar event (141) was active and
+-- later walked past outside that event must NEVER be guessed holiday-exclusive: they keep normal
+-- distance in lists, have no Holiday fact, and BookGuide steers to them normally.
 if WEST then
-	local e = C.BookStore.catalogue.npcs[60]
-	local when, on = e and C.BookFormat.during(e)
-	if not (when == "Children's Week" and not on) then problem("holiday: creature 60 reads %s, on %s", tostring(when), tostring(on)) end
-	if e then
-		C.BookGuide.start({ e = e, map = MAP, key = "npc:60", name = "Holiday creature" })
-		if C.BookGuide.cur then problem("holiday: the guide went to a holiday's creature while its holiday is not on") end
-		local seen = C.BookStore.catalogue.npcs[3]
-		if seen and C.BookFormat.during(seen) then problem("holiday: creature 3, seen with no holiday on, reads as a holiday's") end
+	if C.Places.When or C.BookFormat.during then
+		problem("holiday: holiday-guessing APIs still exist (When=%s, during=%s)", tostring(C.Places.When), tostring(C.BookFormat.during))
+	end
+	local pmap, px, py = C.BookFormat.player()
+	for _, case in ipairs({
+		{ e = C.BookStore.catalogue.npcs[60], key = "npc:60", name = "Event creature" },
+		{ e = C.BookStore.catalogue.objects[61], key = "object:61", name = "Event object" },
+	}) do
+		local e = case.e
+		if not e then
+			problem("holiday regression: planted %s missing from catalogue", case.key)
+		else
+			local row = C.BookPlaces.thingRow(e, MAP, pmap == MAP, px, py)
+			if not row or row.distance == nil or (row.right or ""):find("only during", 1, true) or (row.sub or ""):find("during ", 1, true) then
+				problem("holiday regression: %s row lost distance or guessed holiday (right=%q, sub=%q, dist=%s)",
+					case.key, tostring(row and row.right), tostring(row and row.sub), tostring(row and row.distance))
+			end
+			local placed = C.BookStore.placeOf(e, MAP, "test")
+			for _, f in ipairs(C.BookEntityModel.thingFactRows({ e = e, map = MAP }, placed)) do
+				if f[1] == "Holiday" then
+					problem("holiday regression: %s emitted guessed Holiday fact %q", case.key, tostring(f[2]))
+				end
+			end
+			C.BookGuide.start({ e = e, map = MAP, key = case.key, name = case.name })
+			if not (C.BookGuide.cur and C.BookGuide.cur.key == case.key) then
+				problem("holiday regression: guide refused to steer to %s after calendar event ended", case.key)
+			end
+			C.BookGuide.stop()
+		end
 	end
 end
 for _, b in ipairs(shown()) do

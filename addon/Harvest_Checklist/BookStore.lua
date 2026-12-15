@@ -520,11 +520,11 @@ local function heatOf(hk)
 	if fresh then return kept end
 	local m = C.Map(map)
 	if not m or not f.paths[map] then return end
-	local rev,touched,during = f.pathRev[map],f.touched[id],T.When(f,"npc:"..id)
+	local rev,touched = f.pathRev[map],f.touched[id]
 	Store.want("map","occupancy:"..id..":"..map,Store.RANK.occupancy,function()
 		T.Occupancy(f,map,m,id,pace)
 	end,f,rev,function()
-		return f==C.Facts() and not C.JournalRejected() and rev==f.pathRev[map] and touched==f.touched[id] and during==T.When(f,"npc:"..id)
+		return f==C.Facts() and not C.JournalRejected() and rev==f.pathRev[map] and touched==f.touched[id]
 	end)
 end
 -- Killers stood within spell range plus the measured tolerance.
@@ -1382,12 +1382,6 @@ local function version(key,layer,p)
 	tag = tag..":"..T.EvidenceRev(f,id,map)
 	if layer=="base" then return tag end
 	if layer~="tiers" then tag=tag..":"..tostring(p.tiers) end
-	if layer=="heat" then
-		local season = {}
-		for event in pairs(T.When(f,"npc:"..id) or {}) do season[#season+1]=event end
-		table.sort(season)
-		tag = tag..":"..table.concat(season,",")
-	end
 	if layer=="heat" or p.moved then
 		tag = tag..":"..KEPT.tiers..":"..(f.touched[id] or 0)..":"..(f.pathRev[map] or 0)
 	end

@@ -76,8 +76,6 @@ local function factLines(it, subject)
 	-- a creature's level and kills follow below; avoid emitting them twice via says()
 	local about = word == "creature" and join(", ", Fmt.titleOf(e), Fmt.CLASS[e.class or ""]) or says(e, word)
 	if about ~= "" then out[#out + 1] = about end
-	local when, on = Fmt.during(e)
-	if when then out[#out + 1] = ("Holiday: %s (%s)"):format(when, on and "on now" or "off") end
 	if it.why then out[#out + 1] = it.why end
 	if map and map == pmap then
 		st.previewWhere = not subject.pending and whereWords(placed, px, py, true, true) or nil

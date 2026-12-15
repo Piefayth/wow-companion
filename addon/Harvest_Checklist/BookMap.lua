@@ -324,7 +324,7 @@ local function blend(n, top)
 	local a, b = LOOK.heatLow, LOOK.heatHigh
 	return a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t, a[4] + (b[4] - a[4]) * t
 end
--- The saved layer and its occupancy must describe the same walk and season.
+-- The saved layer and its occupancy must describe the same walk.
 function Map.heatView(hk, a, d, placed)
 	local k = d or false
 	local key = hk.npc .. ":" .. hk.map

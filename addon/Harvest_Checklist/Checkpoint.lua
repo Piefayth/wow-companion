@@ -5,12 +5,11 @@ local C = HarvestChecklist
 local R, Src = C.Game, C.Sources
 local K = C.Checkpoint or {}
 C.Checkpoint = K
-K.FORMAT = 18
+K.FORMAT = 19
 K.BUDGET = 4 * 1024 * 1024
 -- High-cardinality directories packed into deterministic integer-keyed shards so
 -- SavedVariables never approaches Lua 5.1's 262,143 constant ceiling.
 K.SHARDS = {
-	["places.seenAt"] = 512,
 	["places.guids"] = 256,
 	["places.lives"] = 512,
 	["places.stretches"] = 128,
@@ -371,9 +370,9 @@ function K.Open(roots,saved,head,reject)
 	return tx
 end
 
-function K.Freeze(tx,source,cut,install,scope,held)
+function K.Freeze(tx,source,cut,install,scope)
 	local head = {root=source.roots[cut],bytes=source.bytes,install=install,generation=source.generation,
-		scope=scope,held=held,fields={},scalars={}}
+		scope=scope,fields={},scalars={}}
 	for part,t in pairs(tx.roots) do
 		local fields,scalars = {},{}
 		head.fields[part],head.scalars[part] = fields,scalars

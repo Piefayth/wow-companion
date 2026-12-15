@@ -274,7 +274,6 @@ def load(lua):
 
 def fold(lua, Rec, T, text, m):
     f = T.Facts()
-    T.Sizes(lambda _map: m)
     scope = [None]
 
     def take(rec, time):

@@ -1,6 +1,6 @@
 -- Creature and object summaries, services and provenance.
 local C = HarvestChecklist
-local B, T, R, S = C.Book, C.Places, C.Game, WC.Style
+local B, R, S = C.Book, C.Game, WC.Style
 local Fmt, Store, P, Loot = C.BookFormat, C.BookStore, C.BookPlaces, C.BookLootModel
 local Zone = C.BookZoneModel
 local questTitle, me, questsOf, zoneName, isWide = Fmt.questTitle, Fmt.me, Fmt.questsOf, Fmt.zoneName, Fmt.isWide
@@ -27,7 +27,7 @@ Entity.REACTION = { "Hated", "Hostile", "Unfriendly", "Neutral", "Friendly", "Ho
 --   - Rare (rare / rareelite, observed or claimed): distance leads (finding it comes first);
 --     kill worth (when known) is secondary; kills, reaction, caveats, and heat are details.
 --   - Utility NPC (vendor, trainer, quest giver, service): distance leads; hostile/unfriendly
---     reaction or seasonal holiday elevates to secondary; friendly reaction and caveats are details.
+--     reaction elevates to secondary; friendly reaction and caveats are details.
 --   - Object: distance leads; opened count and caveats follow as details.
 function Entity.heatRow(e, map, placed, opts)
 	if opts and opts.coverage then
@@ -93,9 +93,6 @@ function Entity.thingFactRows(it, placed, opts)
 			end
 		end
 	end
-	local when, on = Fmt.during(e)
-	local holiday = when and ("%s, %s"):format(when, on and "on now" or "off") or nil
-	local holidayTone = (when and not on) and "bad" or nil
 	local function add(label, value, role, extra)
 		local r = { label, value, role = role }
 		if extra then
@@ -125,7 +122,6 @@ function Entity.thingFactRows(it, placed, opts)
 			fact("Kill worth", ("%d unpriced"):format(missing))
 		end
 		if away and not (isUtility or isRare) then addAway(#rows == 0 and "lead" or "secondary") end
-		if holiday then fact("Holiday", holiday, { tone = holidayTone }) end
 		if e.kills > 0 then add("Killed", S.Count(e.kills), #rows == 0 and "lead" or away and "detail" or "secondary") end
 		if not it.map then fact("Place", Fmt.context(e) or "not recorded") end
 		if reaction then
@@ -141,10 +137,6 @@ function Entity.thingFactRows(it, placed, opts)
 		local openedShown = false
 		if away then
 			addAway("lead")
-			if holiday then add("Holiday", holiday, "secondary", { tone = holidayTone }) end
-		elseif holiday then
-			add("Holiday", holiday, "lead", { tone = holidayTone })
-			if not it.map then add("Place", Fmt.context(e) or "not recorded", "secondary") end
 		elseif not it.map then
 			add("Place", Fmt.context(e) or "not recorded", "lead")
 		elseif (e.opened or 0) > 0 then
@@ -361,8 +353,8 @@ function Entity.whereRows(e)
 	return rows
 end
 
--- Sells: the wares of the player's own read of its shop (each its price, stock, a holiday it alone was
--- seen on sale in, whether it could be bought then, whether it starts a quest), then other players'
+-- Sells: the wares of the player's own read of its shop (each its price, stock, whether it could
+-- be bought then, whether it starts a quest), then other players'
 -- wares that read lacks: with no whole read of the player's, as theirs (their price at this character's
 -- standing, their stock); after a whole read of the player's, last and in the unseen slate, "Not on
 -- sale when you looked". What went unread is said at the foot. Returns the rows, nil, and how many
@@ -373,21 +365,11 @@ function Entity.sellRows(e)
 	if not (mine or v) then return {}, nil, nil end
 	local rows, ours, n = {}, {}, 0
 	if mine then
-		-- a ware only ever seen on sale during a holiday says so (the vendor's own times aside)
-		local facts, holiday = C.Facts(), e.npc and T.When(C.Facts(), "npc:" .. e.npc)
 		for _, w in ipairs(mine.rows) do
 			local stock = (w.stock and w.stock >= 0) and ("%d left"):format(w.stock) or nil
-			local only = e.npc and w.item and not holiday and T.When(facts, ("ware:%s:%s"):format(e.npc, w.item))
-			local when
-			if only then
-				local hols = {}
-				for id in pairs(only) do hols[#hols + 1] = R.HolidayName(id) or "a holiday" end
-				table.sort(hols)
-				when = "during " .. table.concat(hols, " or ")
-			end
 			if w.item then ours[w.item] = true end
 			-- whether it could be bought then (the reading character's), and whether it starts a quest
-			rows[#rows + 1] = itemRow(w.item, join("  ", price(w), stock, when, w.purchasable == false and "not buyable then" or nil,
+			rows[#rows + 1] = itemRow(w.item, join("  ", price(w), stock, w.purchasable == false and "not buyable then" or nil,
 				w.queststart and "starts a quest" or nil))
 			n = n + 1
 		end

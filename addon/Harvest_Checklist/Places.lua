@@ -50,11 +50,6 @@ T.SPOT = T.WINDOW
 local Grid = HarvestChecklist.Grid
 -- plate edges this close together are the client's culling, not distance (Grid.lua's BURST)
 local BURST, BURST_MS = Grid.BURST, Grid.BURST_MS
--- the side of the squares the path's points are found by, thousandths of the map (a map's yards are
--- known only when a place on it is solved)
-local PATH_BUCKET = 20
--- the square at i, j (in squares) as one number, a square's key (never a string made at every point)
-local function square(i, j) return i * 65536 + j end
 local NONE = {}
 
 -- What Harvest's records say of where creatures stood: bounds on a creature's distance from the
@@ -78,16 +73,7 @@ function T.Facts()
 		               -- its run's index in the life's runs of this stretch }, ring (its latest plate edges, for bursts), lastMap and
 		               -- lastI (its last path point: its map and index in the map's paths), pending }
 		paths = {}, walked = {}, -- current tail by map, completed pages by map and offset
-		squares = {}, stretches = {}, -- observation ordinals by square/holiday and stretch
-		holidays = {}, -- the sets of holidays records were written under ({ [eventID] = icon }), each once: a path
-		               -- point's and a shop read's are an index here
-		holidayAt = {}, -- a set's text (its IDs and icons in order) -> its index in holidays
-		when = {},     -- "npc:id" | "object:id" | "ware:npc:item" -> the holidays on at every sighting of it
-		               -- whose holidays are known (their intersection, { [eventID] = true }), false when
-		               -- some known sighting had none of them in common (T.When)
-		seenAt = {},   -- bounded sighting pages for holiday comparisons
-		reads = {},    -- npc -> { holidays, ... }: the holidays on at each read of its shop whole (an index in
-		               -- holidays; T.When's for a ware)
+		stretches = {}, -- observation ordinals by stretch
 		touched = {},  -- npc -> a count of its edges folded (T.Occupancy's answer made again when it grew)
 		passes = {}, passCount = {}, passEpoch = 0, pathRev = {},
 		rev = {},      -- npc:map -> revision and latest located chunk
@@ -98,7 +84,7 @@ local readers = setmetatable({}, { __mode = "k" })
 local function derived(f)
 	local memo = readers[f]
 	if not memo then
-		memo = { chance={}, looks={}, occ={} }
+		memo = { looks={}, occ={} }
 		readers[f] = memo
 	end
 	return memo
@@ -115,7 +101,6 @@ end
 
 -- The current observation collects all range bounds on this record before position deduplication.
 local now = {}
-local heldEvents -- index of this record's holidays in f.holidays
 local function bound(l, has, rec, lo, hi, rd, ev, direct)
 	local e = now.event
 	if not e then
@@ -125,7 +110,7 @@ local function bound(l, has, rec, lo, hi, rd, ev, direct)
 	else
 		e.lo, e.hi = math.max(e.lo, lo), math.min(e.hi, hi)
 	end
-	-- the place as one number (thousandths to three decimals, as seenAt's), then its distances (a
+	-- the place as one number (thousandths to three decimals), then its distances (a
 	-- bound's text made at every bound was most of the creatures' share of the journal's read,
 	-- 2026-12-05)
 	local q = math.floor(rec.x * 1000 + 0.5) * 4194304 + math.floor(rec.y * 1000 + 0.5)
@@ -351,300 +336,24 @@ end
 -- reads it back) into facts f: time the server's when it was written, scope the UI session its
 -- lives are numbered in (a login or reload begins one), reach the nameplates' distance then
 -- (yards; its session header's nameplateMaxDistance). True when the facts changed.
--- When a thing was seen (the player, 2026-12-04: "we should carry when"): the holidays on at a
--- sighting (Harvest's Holidays.lua, the session header and its events lines: { [eventID] = icon },
--- nil when unknown) narrow its set to those on at every known sighting. A thing whose set is not
--- empty was only ever seen while those were on: a holiday's (Children's Week's orphans), never one
--- standing there all year. Sightings with the holidays unknown (before schema 18) neither prove nor
--- disprove it.
--- a thing's one key as a list, made once a thing (every record's list and string were a share of
--- the journal's read, 2026-12-05); read only
-local oneKey = { npc = {}, object = {} }
-local function keyList(side, id)
-	local l = oneKey[side][id]
-	if not l then
-		l = { side .. ":" .. id }
-		oneKey[side][id] = l
-	end
-	return l
-end
--- the keys a record of each kind is a sighting of (SEEN[kind](rec) -> a list, or nil)
-local SEEN = {}
-local function creature(rec) return rec.npc and keyList("npc", rec.npc) end
-SEEN.unit, SEEN.kill, SEEN.trainer = creature, creature, creature
-function SEEN.edge(rec) return not rec.loading and creature(rec) or nil end
-function SEEN.at(rec)
-	if not rec.rows or rec.loading then return end
-	local keys = {}
-	for _, row in ipairs(rec.rows) do
-		if row.npc then keys[#keys + 1] = keyList("npc", row.npc)[1] end
-	end
-	return keys
-end
-function SEEN.vendor(rec)
-	if not rec.npc then return nil end
-	local out = { "npc:" .. rec.npc }
-	for _, row in ipairs(rec.rows or {}) do
-		if row.item then out[#out + 1] = ("ware:%s:%s"):format(rec.npc, row.item) end
-	end
-	return out
-end
-local function source(rec)
-	if rec.src == "npc" and rec.id then return keyList("npc", rec.id) end
-	if rec.src == "object" and rec.id then return keyList("object", rec.id) end
-end
-SEEN.dialog, SEEN.vignette, SEEN.object, SEEN.loot = source, source, source, source
-local function keysOf(rec)
-	local keys = SEEN[rec.kind]
-	return keys and keys(rec)
-end
--- Split on successive digits of the exact recorded coordinate. A leaf
--- owns at most 32 points, even when every sighting is in one map square.
-local function insertSight(pages,key,at,q,x,y)
-	if at.children then
-		local digit = math.floor(q/at.scale)%32
-		local child = key..":"..digit
-		if not at.children[digit] then
-			at.children[digit] = true
-			pages[child] = {scale=at.scale*32}
-		end
-		return insertSight(pages,child,pages[child],q,x,y)
-	end
-	if not at.has then at.has,at.x,at.y,at.by = {},{},{},{} end
-	if at.has[q] then return false end
-	if #at.x==32 then
-		local old,xs,ys = at.has,at.x,at.y
-		at.has,at.x,at.y,at.by,at.children = nil,nil,nil,nil,{}
-		for value,i in pairs(old) do insertSight(pages,key,at,value,xs[i],ys[i]) end
-		return insertSight(pages,key,at,q,x,y)
-	end
-	local i = #at.x+1
-	at.has[q],at.x[i],at.y[i] = i,x,y
-	local b = square(math.floor(x/PATH_BUCKET),math.floor(y/PATH_BUCKET))
-	local list = at.by[b] or {}
-	at.by[b],list[#list+1] = list,i
-	return true
-end
-local function seenAt(f,key,rec)
-	if key:sub(1,5)=="ware:" or not (rec.map and rec.x and rec.y) then return end
-	local pages = f.seenAt
-	local root = pages[key]
-	if not root then
-		root = {map=rec.map,scale=1}
-		pages[key] = root
-	end
-	local at = root
-	if root.map~=rec.map then
-		local address = key..":"..rec.map
-		at = pages[address]
-		if not at then
-			at = {map=rec.map,scale=1,following=root.following}
-			root.following,pages[address] = address,at
-		end
-	end
-	local q = math.floor(rec.x*1000+0.5)*4194304+math.floor(rec.y*1000+0.5)
-	return insertSight(f.seenAt,key..":"..rec.map,at,q,rec.x,rec.y)
-end
-local function seenWhen(f, rec, events)
-	local keys = keysOf(rec)
-	if not keys then return false end
-	local placed = false
-	for _, key in ipairs(keys) do placed = seenAt(f, key, rec) or placed end
-	if not events then return placed end
-	-- a shop read whole: a chance for each of its wares not on it to have been seen (T.When)
-	if rec.kind == "vendor" and rec.npc and rec.rows and not rec.hid then
-		local list = f.reads[rec.npc] or {}
-		f.reads[rec.npc] = list
-		list[#list + 1] = heldEvents
-		placed = true
-	end
-	local changed = placed
-	for _, key in ipairs(keys) do
-		local was = f.when[key]
-		if was == nil then
-			local set
-			for id in pairs(events) do
-				set = set or {}
-				set[id] = true
-			end
-			f.when[key], changed = set or false, true
-		elseif was then
-			-- narrowed only when one it holds is off now (a set made at every record was most of them)
-			local off = false
-			for id in pairs(was) do
-				if not events[id] then off = true break end
-			end
-			if off then
-				local left
-				for id in pairs(was) do
-					if events[id] then
-						left = left or {}
-						left[id] = true
-					end
-				end
-				f.when[key], changed = left or false, true
-			end
-		end
-	end
-	return changed
-end
--- whether any of the holidays in set were on in events ({ [eventID] = icon }; nil: unknown, never on)
-function T.During(set, events)
-	if not events then return false end
-	for id in pairs(set) do
-		if events[id] then return true end
-	end
-	return false
-end
--- map -> { w, h } yards (Checklist's C.Map), for T.When's chances; set by the checklist, a test's own
-local sizeOf
-function T.Sizes(fn) sizeOf = fn end
 -- whether a creature can stand at x, y yards of map: false only where the walking maps say no ground
 -- one can walk (a wall, a building, a cliff); set by the Compendium (its Checklist reads them), every
 -- square ground without (the solver itself reads nothing of the game)
 local floorOf
 function T.Floor(fn) floorOf = fn end
-local function near(P, n, at, q, m)
-	local dx, dy = (P.x[n] - at.x[q]) / 1000 * m.w, (P.y[n] - at.y[q]) / 1000 * m.h
-	return dx * dx + dy * dy <= Grid.REACH * Grid.REACH
-end
--- whether key had a chance to be seen outside set: for a creature or object, a trusted point walked
--- with its holidays known and none of set on, within a plate's reach (REACH, the nearest a plate was
--- measured to come in) of a place the player stood at a sighting of it; for a ware, a whole read of
--- its shop with none of set on. Without one, being seen only during set proves nothing: a holiday on
--- through every record (a week's Call to Arms: every creature seen that week was "its") is no
--- holiday's creature. Looked for incrementally (derived(f).chance: the places and points already compared
--- under set; a narrower set looks again, since a point under a holiday it dropped is outside it), and
--- once found it holds (a point outside a set is outside every narrower one). Only the points in the
--- squares round the thing's places are looked at, and of them only those walked under holidays none
--- of set: the work is the few walks near the thing outside its holidays, never every point walked (a
--- creature's first ask walked the map's whole path, and To do's first open stood for seconds on a
--- town's holiday creatures, 2026-12-09).
-local function chance(f, key, set)
-	local c = derived(f).chance[key]
-	if c == true then return true end
-	if key:sub(1, 5) == "ware:" then
-		local npc = tonumber(key:match("^ware:(%d+):"))
-		for _, i in ipairs(f.reads[npc] or {}) do
-			if not T.During(set, f.holidays[i]) then
-				derived(f).chance[key] = true
-				return true
-			end
-		end
-		return false
-	end
-	if not sizeOf then return false end
-	if not c or c.set ~= set then
-		c = { set = set }
-		derived(f).chance[key] = c
-	end
-	local function visit(map,address,at)
-		if at.children then
-			for digit in pairs(at.children) do
-				local child = address..":"..digit
-				if visit(map,child,f.seenAt[child]) then return true end
-			end
-			return
-		end
-		local P, m = f.paths[map], sizeOf(map)
-		local done = c[address] or { pos = 0, pts = 0 }
-		c[address] = done
-		if P and m and (done.pos < #at.x or done.pts < P.n) then
-			local pos, pts = done.pos, done.pts
-			local away = {} -- holidays (an index in f.holidays) -> whether none of set is among them
-			local rx, ry = Grid.REACH / m.w * 1000, Grid.REACH / m.h * 1000
-			-- each square of places against the points walked under holidays none of set in the squares
-			-- within reach of it: every such point against the square's new places, the points walked
-			-- since against all of them
-			for _, places in pairs(at.by) do
-				local fresh = places[#places] > pos
-				local q1 = places[1]
-				local bi, bj = math.floor(at.x[q1] / PATH_BUCKET), math.floor(at.y[q1] / PATH_BUCKET)
-				for i = math.floor((bi * PATH_BUCKET - rx) / PATH_BUCKET), math.floor(((bi + 1) * PATH_BUCKET + rx) / PATH_BUCKET) do
-					for j = math.floor((bj * PATH_BUCKET - ry) / PATH_BUCKET), math.floor(((bj + 1) * PATH_BUCKET + ry) / PATH_BUCKET) do
-						for ev, list in pairs(f.squares[map..":"..square(i,j)] or NONE) do
-							local out = away[ev]
-							if out == nil then
-								out = not T.During(set, f.holidays[ev])
-								away[ev] = out
-							end
-							-- (in the order walked: the newest first, down to those already compared)
-							for k = out and #list or 0, 1, -1 do
-								local n = list[k]
-								if n <= pts and not fresh then break end
-								-- (a burst after it may have made it untrusted since)
-								local points = page(f,map,n)
-								if points.ok[n] then
-									for k2 = #places, 1, -1 do
-										local q = places[k2]
-										if n <= pts and q <= pos then break end
-										if near(points, n, at, q, m) then
-											derived(f).chance[key] = true
-											return true
-										end
-									end
-								end
-							end
-						end
-					end
-				end
-			end
-			done.pos, done.pts = #at.x, P.n
-		end
-	end
-	local at = f.seenAt[key]
-	while at do
-		if visit(at.map,key..":"..at.map,at) then return true end
-		at = at.following and f.seenAt[at.following]
-	end
-	return false
-end
--- the holidays a thing ("npc:id", "object:id", "ware:npc:item") was only ever seen during, {
--- [eventID] = true }: seen at every sighting whose holidays are known while one of them was on, and
--- looked for at least once while none was (chance); nil otherwise (seen outside them, its times
--- unknown, or never looked for outside them)
-function T.When(f, key)
-	local set = f.when[key]
-	if not set then return nil end
-	return chance(f, key, set) and set or nil
-end
 
--- the index in f.holidays of the set events (nil: unknown), each set kept once
-local texts = setmetatable({}, { __mode = "k" }) -- a set's text, made once a set
-local function holidayOf(f, events)
-	if not events then return nil end
-	local text = texts[events]
-	if not text then
-		local ids = {}
-		for id, icon in pairs(events) do ids[#ids + 1] = id .. "=" .. tostring(icon) end
-		table.sort(ids)
-		text = table.concat(ids, ",")
-		texts[events] = text
-	end
-	local i = f.holidayAt[text]
-	if not i then
-		local copy = {}
-		for id, icon in pairs(events) do copy[id] = icon end
-		i = (f.holidayCount or 0) + 1
-		f.holidayCount = i
-		f.holidays[i], f.holidayAt[text] = copy, i
-	end
-	return i
-end
 local add
-function T.Add(f, rec, time, scope, reach, events)
+function T.Add(f, rec, time, scope, reach)
 	local sc = scope and f.scopes[scope]
 	now.t, now.sk, now.seq = time, sc and sc.sk or scope, f.seq
 	now.visit, now.event, now.unique, now.lifeKey = nil,nil,nil,nil
-	heldEvents = holidayOf(f, events)
-	local when = seenWhen(f, rec, events)
 	local changed = add(f, rec, time, scope, reach)
-	heldEvents, now.event = nil, nil
-	return changed or when
+	now.event = nil
+	return changed
 end
 -- What T.Add folds of each record kind: byKind[kind](f, rec, time, scope, reach) -> whether the facts
--- changed. The table, with SEEN's (where a thing was seen), is the kinds Places reads (T.KINDS): a
--- kind it handles is declared by having a handler, so the journal's read never skips one it reads.
+-- changed. The table is the kinds Places reads (T.KINDS): a kind it handles is declared by having a
+-- handler, so the journal's read never skips one it reads.
 local byKind = {}
 local function remember(f, rec, fields)
 	local id = rec.src == "object" and -rec.id or rec.id
@@ -1064,7 +773,7 @@ byKind.at = function(f, rec, time, scope, reach)
 	if not P or P.n-P.start==PATH_PAGE then
 		if P then f.walked[rec.map..":"..P.start]=P end
 		local start = P and P.n or 0
-		P = {start=start,n=start,x={},y={},sk={},k={},ok={},ev={}}
+		P = {start=start,n=start,x={},y={},sk={},k={},ok={}}
 		f.paths[rec.map] = P
 	end
 	local i = P.n+1
@@ -1072,17 +781,8 @@ byKind.at = function(f, rec, time, scope, reach)
 	f.pathRev[rec.map] = (f.pathRev[rec.map] or 0)+1
 	P.x[i], P.y[i], P.sk[i], P.k[i] = rec.x, rec.y, sc.sk, sc.k
 	P.ok[i] = usable and not sc.pending or false
-	P.ev[i] = heldEvents or false -- the holidays on as it was walked (an index in f.holidays; false: unknown)
 	sc.pending = false
 	sc.lastMap, sc.lastI = rec.map, i
-	if P.ok[i] and P.ev[i] then
-		local key = rec.map..":"..square(math.floor(rec.x / PATH_BUCKET), math.floor(rec.y / PATH_BUCKET))
-		local evs = f.squares[key] or {}
-		f.squares[key] = evs
-		local list = evs[P.ev[i]] or {}
-		evs[P.ev[i]] = list
-		list[#list + 1] = i
-	end
 	local key = rec.map..":"..sc.sk
 	local ofSk = f.stretches[key] or {}
 	f.stretches[key] = ofSk
@@ -1102,14 +802,10 @@ function add(f, rec, time, scope, reach)
 	if h then return h(f, rec, time, scope, reach) or false end
 	return false
 end
--- the record kinds T.Add reads: its handlers' and where-seen's
+-- the record kinds T.Add reads
 do
-	local kinds, has = {}, {}
-	for _, t in ipairs({ byKind, SEEN }) do
-		for kind in pairs(t) do
-			if not has[kind] then has[kind], kinds[#kinds + 1] = true, kind end
-		end
-	end
+	local kinds = {}
+	for kind in pairs(byKind) do kinds[#kinds + 1] = kind end
 	table.sort(kinds)
 	T.KINDS = kinds
 	function T.RecordKinds() return kinds end
@@ -1908,8 +1604,7 @@ end
 -- the heat map and the guide show, never a cut of where it may stand. It was there at a look when a plate of one of its lives showed then and that life's
 -- sampled interaction distances, spell ranges and plate reach put the square's middle in its ring.
 -- Older journals carry calm edge state forward until disturbed (l.from) or the plate leaves.
--- A seasonal creature counts only looks during its holiday. All subjects at
--- one path revision share the same immutable rows of look counts.
+-- All subjects at one path revision share the same immutable rows of look counts.
 local OCC_PACE = 8 -- path points between paces (each lays up to ~130 squares: 64 made a 15 ms slice once every creature's map made its occupancy, 2026-12-05)
 -- fn(i, j, d2, a, b) for each square within R of px, py: what fn lays into handed as a and b, so
 -- one function serves every point (a closure a path point was most of what an occupancy made the
@@ -1956,8 +1651,6 @@ function T.OccAt(a, i, j)
 	local row = a.looks[j]
 	local n = row and row[i]
 	if not n then return 0, 0 end
-	local minus = a.less and a.less[j]
-	n = n - (minus and minus[i] or 0)
 	local at = a.there[j]
 	return n, n > 0 and at and at[i] or 0
 end
@@ -2113,7 +1806,7 @@ local function looksAt(f,map,m,N,rev,pace,counted)
 	return cells
 end
 local function current(c,f,map,id)
-	return c and c.rev==f.pathRev[map] and c.touched==(f.touched[id] or 0) and c.during==T.When(f,"npc:"..id)
+	return c and c.rev==f.pathRev[map] and c.touched==(f.touched[id] or 0)
 end
 function T.OccupancyKept(f, map, id)
 	local c = derived(f).occ[id .. ":" .. map]
@@ -2128,7 +1821,7 @@ function T.Occupancy(f, map, m, id, pace, only, counted)
 	local key = id .. ":" .. map .. (only and ":moving" or "")
 	local occ = derived(f).occ
 	if current(occ[key],f,map,id) then return occ[key].answer end
-	local c = {rev=f.pathRev[map],touched=f.touched[id] or 0,during=T.When(f,"npc:"..id)}
+	local c = {rev=f.pathRev[map],touched=f.touched[id] or 0}
 	local looks = looksAt(f,map,m,N,c.rev,pace,counted)
 	if pace then pace() end
 	local lives = {}
@@ -2136,19 +1829,6 @@ function T.Occupancy(f, map, m, id, pace, only, counted)
 		local l = f.lives[key]
 		if l and l.map == map and (not only or only[l]) then lives[#lives + 1] = l end
 		if pace then pace() end
-	end
-	local function counts(P,i)
-		return P.ok[i] and (not c.during or T.During(c.during,f.holidays[P.ev[i]]))
-	end
-	local less = {}
-	if c.during then
-		for i = 1, N do
-			local P = page(f,map,i)
-			if P.ok[i] and not counts(P,i) then
-				squaresOf(P.x[i] / 1000 * m.w, P.y[i] / 1000 * m.h, R, S, count, less)
-			end
-			if pace and i % OCC_PACE == 0 then pace() end -- each lays its squares as a look does (16 times as many between paces made a heat slice of 10 ms in Alterac Valley, 2026-12-05)
-		end
 	end
 	-- where it was at each look its plates showed: each point's rings, every life's
 	local rings, order = {}, {}
@@ -2174,7 +1854,7 @@ function T.Occupancy(f, map, m, id, pace, only, counted)
 							if run.to and k > run.to then break end
 							if l.from and l.from[sk] and k >= l.from[sk] then break end
 							while s + 3 <= #st and st[s + 3] < k do s = s + 3 end
-							if st[s] < k and counts(P,i) then
+							if st[s] < k and P.ok[i] then
 								local r = rings[i]
 								if not r then
 									r = {}
@@ -2196,7 +1876,7 @@ function T.Occupancy(f, map, m, id, pace, only, counted)
 		squaresOf(P.x[i] / 1000 * m.w, P.y[i] / 1000 * m.h, R, S, inRing, rings[i], there)
 		if pace and n % OCC_PACE == 0 then pace() end
 	end
-	local answer = { step = S, looks = looks, less = next(less) and less or nil, there = there }
+	local answer = { step = S, looks = looks, there = there }
 	local any = false
 	for j, row in pairs(looks) do
 		for i in pairs(row) do

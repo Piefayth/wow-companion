@@ -374,7 +374,7 @@ def suffix(chunks,saved,m):
 
 
 def failures(chunks,saved,manifest):
-    for broken in ("db.format=14", "db.format=15", "db.format=17", "db.head='broken'", "db.blocks['places.rev']=nil",
+    for broken in ("db.format=14", "db.format=15", "db.format=17", "db.format=18", "db.head='broken'", "db.blocks['places.rev']=nil",
                    "local h=K.Decode('head',db.cut,db.head) h.fields.book.flights=nil "
                    "db.head=K.Encode('head',db.cut,h,db.cut,0)",
                    "db.root=db.root+1", "db.cut=db.cut+1", "db.install='other'", "db.build='old'",
@@ -594,10 +594,8 @@ def scale(chunks):
         debugprofilestop=CPU_MS
         C.Read() finish()
         local r,d=C.LoadLog.read,HarvestChecklistDB
-        -- The new map owns its own sighting page in addition to the root, stored inside sharded seenAt blocks.
-        assert(K.Has(C.Facts().seenAt, "npc:8:77"))
-        assert(d.checkpoint.blocks["places.seenAt"][K.ShardOf("places.seenAt", "npc:8:77")])
-        assert(RAW==1 and r.restored==OLD and r.kept.blocks>=5 and r.kept.blocks<=6 and r.kept.ended, tostring(r.kept.blocks))
+        assert(not C.Facts().seenAt and not d.checkpoint.blocks["places.seenAt"])
+        assert(RAW==1 and r.restored==OLD and r.kept.blocks>=2 and r.kept.blocks<=4 and r.kept.ended, tostring(r.kept.blocks))
         assert(#X.forMap(77)==1395 and X.forMap(77)[1395].npc==8)
         return #HarvestDB.chunks[OLD+1],r.phases.suffix.ms,r.phases["checkpoint write"].ms,r.kept.blocks
     """))

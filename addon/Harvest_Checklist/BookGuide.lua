@@ -313,13 +313,6 @@ end
 GD.frame:SetScript("OnEvent", function(_, _, unit) GD.plate(unit) end)
 -- a guide to sub ({ e, map, placed, name }) or to ground ({ key, map, cell, x, y, name })
 function GD.start(sub)
-	-- a thing only seen during a holiday is not sent to while none of them is on: it is away
-	local when, on
-	if sub.e then when, on = Fmt.during(sub.e) end
-	if when and not on then
-		if WC.Say then WC.Say(("%s: only during %s, not on now"):format(sub.name or nameOf(sub.e), when)) end
-		return
-	end
 	local placed = sub.placed or sub.e and placeOf(sub.e, sub.map,"guide")
 	local places
 	if sub.cell then

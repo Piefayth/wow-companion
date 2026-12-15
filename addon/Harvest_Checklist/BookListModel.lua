@@ -78,7 +78,6 @@ local function materialize(row)
 	local map,x,y = player()
 	local it = P.thingRow(row.e,row.map,row.map==map,x,y)
 	for k,v in pairs(it) do if k~="key" then row[k] = v end end
-	if row.holiday then row.right,row.distance = row.holiday,nil end
 end
 local function member(e,map,r)
 	return {e=e,key=r.key,map=map,name=r.name,placed=r.placed,pending=r.pending,dist=r.dist,
@@ -227,14 +226,12 @@ local function tasks(ent,e,map,x,y,items)
 	local set,filter = ent.place.set,ent.filter or "all"
 	if not (map and e.maps[map] and B.Holds(e,"all") and (set=="recording" or B.QuestsAt(e))) then return end
 	local base,by = Store.localRow(e,map,x,y),{}
-	local when,on = Fmt.during(e)
 	for _,td in ipairs(todosOf(e,base.placed,set)) do
 		if filter=="all" or filter==td.key then
 			local it = by[td.key]
 			if not it then
 				it = member(e,map,base)
 				it.key,it.todo,it.todoWords = it.key..":"..td.key,td.key,{}
-				if when and not on then it.holiday = "only during "..when end
 				by[td.key],items[#items+1] = it,it
 			end
 			table.insert(it.todoWords,td)

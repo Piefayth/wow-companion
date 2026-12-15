@@ -62,16 +62,14 @@ local function tell()
 	end
 end
 
--- fn(rec, time, character, reach, scope, events) for every record of Harvest's: the journal's as it
+-- fn(rec, time, character, reach, scope) for every record of Harvest's: the journal's as it
 -- is read, then each live one as Harvest writes it (time the server's then, character the ID its
 -- session header names, nil when none, reach the nameplates' distance its header gives, yards,
 -- scope the UI session Harvest's creature lives are numbered in: the time of the login or reload
--- that began it (this session's too), events the holidays on when it was written, as the
--- header or the last events line gave them: { [eventID] = icon }, nil when unknown (before schema
--- 18, or before the calendar answered)); a record reaches each taker once
+-- that began it (this session's too)); a record reaches each taker once
 local takers = state.takers
--- the record kinds the journal's read hands on: the checklist's own (its headers, holidays,
--- instances, the path and the plates' edges) and each taker's. A line of another kind is skipped
+-- the record kinds the journal's read hands on: the checklist's own (its headers, instances,
+-- the path and the plates' edges) and each taker's. A line of another kind is skipped
 -- before its fields are read (a soft target, a craft, a gain: a quarter of the journal's lines,
 -- which nothing here reads). tools/test_data_coverage.py fails on a kind some reader reads that is
 -- not here, so a taker cannot forget one.
@@ -107,16 +105,16 @@ function C.JournalLiveDir(dir, key)
 end
 -- inside an instance (the session header's or the last instance line's type is not "none"):
 -- what is recorded there stands on no open-world map's cells, so the takers get it unplaced
-local function take(rec, time, character, reach, inside, scope, events, tx)
+local function take(rec, time, character, reach, inside, scope, tx)
 	if inside and rec.map then
 		local copy = {}
 		for k, v in pairs(rec) do copy[k] = v end
 		copy.map = nil
 		rec = copy
 	end
-	for _, fn in ipairs(state.reducers) do fn(rec, time, character, reach, scope, events) end
+	for _, fn in ipairs(state.reducers) do fn(rec, time, character, reach, scope) end
 	publish(tx)
-	for _, fn in ipairs(takers) do fn(rec, time, character, reach, scope, events) end
+	for _, fn in ipairs(takers) do fn(rec, time, character, reach, scope) end
 end
 
 -- A map's grid (Grid.lua's G.Map), from its size in yards as the game gives it (the
@@ -317,14 +315,10 @@ local function within(rec)
 	local w = WITHIN[rec.kind]
 	if w then return w(rec) end
 end
--- the kinds that say the holidays on (their events)
-local HOLIDAYS = { session = true, events = true }
 -- the checklist's own kinds (KINDS, above): its tables'
-for _, t in ipairs({ WALK, WITHIN, HOLIDAYS }) do
+for _, t in ipairs({ WALK, WITHIN }) do
 	for kind in pairs(t) do KINDS[kind] = true end
 end
--- the holidays on now as Harvest last recorded them ({ [eventID] = icon }; nil: unknown)
-function C.EventsNow() return state.events end
 state.live = state.live or path()
 -- the live path's held points seen once a second has passed, though no record came (the player
 -- standing still); the clock runs only while a point is held
@@ -354,7 +348,6 @@ function state.fold(rec, time)
 	local changed
 	local now = within(rec)
 	if now ~= nil then state.inside = now end
-	if HOLIDAYS[rec.kind] then state.events = rec.events end
 	if rec.kind == "session" then
 		-- Each session header opens one chunk, even when drained after later chunks close.
 		state.liveSeq = (state.liveSeq or 0) + 1
@@ -368,7 +361,7 @@ function state.fold(rec, time)
 	end
 	changed = walk(state.live, rec, time, state.plates, state.inside) or changed
 	if not state.pending and state.live.held() > 0 then clock:SetScript("OnUpdate", state.tick) end
-	take(rec, time, state.liveWhose, state.plates.reach, state.inside, state.liveScope, state.events, tx)
+	take(rec, time, state.liveWhose, state.plates.reach, state.inside, state.liveScope, tx)
 	if changed then tell() end
 end
 if not state.onHarvest then C.Sources.OnHarvest(function(...) return state.onHarvest(...) end) end
@@ -464,7 +457,7 @@ function C.Read()
 		local source,base,head,fromArchive = K.Source(before,chunks,install,manifest,saved,pause,state,not state.archiveRejected)
 		usingArchive = fromArchive
 		local cut = base and base.cut or 0
-		local scope,held = head and head.scope,head and head.held
+		local scope = head and head.scope
 		if not base then
 			clearSaved()
 			if type(saved)~="table" or saved.format~=K.FORMAT then HarvestChecklistDB.checkpoint=nil end
@@ -495,13 +488,12 @@ function C.Read()
 						tx.seq,tx.line = seq,cursor.ordinal
 						local now = within(rec)
 						if now~=nil then indoors=now end
-						if HOLIDAYS[rec.kind] then held=rec.events end
 						if rec.kind=="session" then
 							rec.seq,chunk,whose = seq,G.Plates(rec),rec.character
 							if rec.start=="login" or rec.start=="reload" or not scope then scope=rec.time end
 						end
 						walk(stream,rec,time,chunk or G.Plates(),indoors)
-						take(rec,time,whose,(chunk or G.Plates()).reach,indoors,scope,held)
+						take(rec,time,whose,(chunk or G.Plates()).reach,indoors,scope)
 						tx.line = nil
 					end
 					state.at = at
@@ -516,9 +508,9 @@ function C.Read()
 			end
 		end
 		if rejected then return true end
-		log.scope,log.held = scope,held
+		log.scope = scope
 		if before>0 and (cut<before or base.generation~=source.generation) and source.roots[before] then
-			write = K.Freeze(tx,source,before,install,scope,held)
+			write = K.Freeze(tx,source,before,install,scope)
 			log.kept = {began=GetTime(),cut=before,blocks=0,done=0,total=tx.changes+1}
 		end
 		mark("publish")
@@ -527,7 +519,7 @@ function C.Read()
 		if WC.StartupMark then WC.StartupMark("Journal folded",before) end
 		tell()
 		if state.pending then
-			state.liveScope,state.events = scope,held
+			state.liveScope = scope
 			mark("live drain")
 			local i = 1
 			while i<=#state.pending do
