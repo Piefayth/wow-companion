@@ -1143,6 +1143,13 @@ def empty_source():
             p.append(f"empty source, {what}: no empty line written")
         elif (got[:2] if got and want and want[2] is None else got) != (want[:2] if want and want[2] is None else want):
             p.append(f"empty source, {what}: {got}, wanted {want}")
+    # a grouped empty window says its group, as a loot window does (Loot tallies it as the party's)
+    lua.execute("Harvest.Group = function() return 3 end")
+    rec = g.Cast(*cases[0][1])
+    line = harvest.parse_line(g.Harvest.Model.Line(rec, 1)) if rec else {}
+    if not rec or rec["group"] != 3 or line.get("group") != 3:
+        p.append(f"empty window in a group: {line}, wanted group 3")
+    lua.execute("Harvest.Group = function() return 0 end")
     lua.execute("""
         Enum.LootSlotType = { Item = 1 }
         GetNumLootItems = function() return 1 end
