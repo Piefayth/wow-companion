@@ -11,7 +11,7 @@ TOOLS = Path(__file__).resolve().parent
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
-from wowsim.boot import discover_all_addons, discover_companion_addons
+from wowsim.boot import controller_addons, discover_companion_addons
 from wowsim.client import WoWSim
 from wowsim.fidelity import GOLDEN_JSON, diff_probes, run_probe_in_wowsim
 
@@ -32,7 +32,7 @@ class TestWoWSimFidelityAndMultiAddon(unittest.TestCase):
     def test_companion_and_simplecontroller_addons_boot_together(self) -> None:
         addon_root = TOOLS.parent / "addon"
         comp = list(discover_companion_addons(addon_root).keys())
-        sc = [n for n in sorted(discover_all_addons(addon_root)) if n.startswith("SimpleController")]
+        sc = controller_addons(addon_root)
         self.assertGreaterEqual(len(sc), 8)
         sim = WoWSim(addon_root=addon_root, addons=comp + sc)
         rep = sim.boot()

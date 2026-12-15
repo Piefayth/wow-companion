@@ -17,6 +17,18 @@ def main():
     assert "tools/luarules.py" in r["linters"] and "tools/check_deps.py" in r["linters"], r
     assert not r["shipping_index_affected"], r
 
+    pins = impact.analyze(["addon/WowCompanion_Pins/Route.lua"])
+    assert "tools/test_route.py" in pins["tests"], pins
+    assert "tools/test_wowsim_e2e.py" in pins["tests"], pins
+    assert "tools/test_fullstack_sim.py" in pins["tests"], pins
+    assert "tools/test_fullstack_sim.py" in impact.analyze(["tools/wowsim/client.py"])["tests"]
+    assert "tools/test_ui_design.py" in impact.analyze(["tools/ui_design/filmstrips.py"])["tests"]
+    assert "tools/test_offline_ui.py" in impact.analyze(["tools/ui_render/layout.py"])["tests"]
+    controller = impact.analyze(["addon/SimpleController/SimpleController.toc"])["tests"]
+    assert "tools/test_wowsim_fidelity.py" in controller
+    assert "tools/test_wowsim_thirdparty.py" in controller
+    assert "tools/test_wowsim_e2e.py" not in controller
+
     r2 = impact.analyze(["addon/WowCompanion_Bags/BagsEvaluate.lua", "addon/WowCompanion_Errands/WowCompanion_Errands.toc"])
     assert r2["shipping_index_affected"], r2
     assert "the_shipping_index_is_current" in r2["cargo_filters"], r2

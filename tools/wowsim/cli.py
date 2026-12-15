@@ -251,7 +251,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         ok = ok and rel_ok
 
     if args.taint:
-        sec = run_security_audit()
+        sec = run_security_audit(WoWSim())
         sec_ok = (
             bool(sec["combat_trap_enforced"])
             and sec["combat_violations"] == 0

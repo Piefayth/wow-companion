@@ -9,12 +9,9 @@ parent area's, saying so; none for an area of none. Its race mask is the races w
 PlayableRaceBit it holds (a Skyborne's bit 32, never race ID - 1), "*" all of them; its experience
 the client's QuestXP at its level and difficulty times its multiplier, none for a level that scales.
 """
-import os
 import sys
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, "data"))
-import eglink_pack  # noqa: E402
+from data import eglink_pack
 
 # a client's SkillLine rows by language: a profession, its tier (a child of the same name), Poisons,
 # Subtlety, and two lines without a parent sharing a name

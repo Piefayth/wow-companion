@@ -13,8 +13,6 @@ ROOT = str(REPO_ROOT)
 CORE = str(DEFAULT_ADDON_ROOT / "WowCompanion")
 AGENT = str(DEFAULT_ADDON_ROOT / "WowCompanion_Agent")
 LINK = str(DEFAULT_ADDON_ROOT / "WowCompanion_Link")
-BAGS = str(DEFAULT_ADDON_ROOT / "WowCompanion_Bags")
-ERRANDS = str(DEFAULT_ADDON_ROOT / "WowCompanion_Errands")
 
 GAME = r"""
 DRAWING, MADE = false, 0

@@ -25,7 +25,9 @@ class Planner(unittest.TestCase):
     def test_inventory(self):
         full, excluded = v.plan(["all"], self.files)
         self.assertEqual(excluded, ["test_arrow_incidents.py", "test_fieldlap.py"])
-        self.assertEqual(full, [v.PREP, *sorted(set(self.files)-set(excluded)), *v.LINT, "workspace", "setup"])
+        travel = "data/eglink_pack.py combined"
+        binary = "cargo.py build --locked --bin wow-companion --no-default-features"
+        self.assertEqual(full, [travel, binary, *sorted(set(self.files)-set(excluded)), *v.LINT, "workspace", "setup"])
         self.assertEqual(v.plan(["all"], self.files, v.PRIVATE)[1], [])
         self.assertEqual(set(self.files), v.COMMON.union(*v.BASE.values()))
         self.assertEqual(v.COMMON, v.suites("""
@@ -39,14 +41,14 @@ class Planner(unittest.TestCase):
             expected = v.BASE[area] | v.EXTRA[area]
             self.assertEqual(len(expected), count, area)
             self.assertEqual(set(checks) | set(out), v.COMMON | expected | set(v.LINT) |
-                             {"workspace"} | ({v.PREP} if area == "nav" else set()))
+                             {"workspace"} | ({"nav": {travel}, "agent": {binary}}.get(area, set())))
             self.assertEqual(len(checks), len(set(checks)))
         self.assertEqual(v.EXTRA["mcp"], v.suites("""
             agent_panel link_receipts sandbox export jobs stream_channel compendium_providers
             compendium_precompute presence_batch items harvest combatlog crafts farm market_price
             market_scan auctions scans money_words saves errand_kinds errands_route arrow"""))
         self.assertTrue(v.suites("auction_safety bags_swap market_pages market_planner") <= v.BASE["market"])
-        self.assertIn("test_travel.py", v.plan(["motion"], self.files, dependents=v.CONSUMERS)[0])
+        self.assertIn("test_travel.py", v.plan(["motion"], self.files, dependents=["test_travel.py"])[0])
 
     def test_invalid(self):
         for areas in ([], ["all", "all"], ["mot"], ["MOTION"], ["test_nav.py"]):
@@ -140,14 +142,17 @@ class Planner(unittest.TestCase):
 
     def test_order(self):
         calls = []
+        travel = v.PREPARE["test_travel.py"]
+        binary = v.PREPARE["test_fullstack_sim.py"]
 
         def run(name):
             calls.append(name)
-            return "FAIL" if name == v.PREP else "ok"
+            return "FAIL" if name in (travel, binary) else "ok"
 
-        result = v.schedule([v.PREP, "test_travel.py", "independent", "workspace", "setup"], run)
-        self.assertEqual(calls, [v.PREP, "independent", "workspace", "setup"])
+        result = v.schedule([travel, binary, "test_travel.py", "test_fullstack_sim.py", "independent", "workspace", "setup"], run)
+        self.assertEqual(calls, [travel, binary, "independent", "workspace", "setup"])
         self.assertEqual(result["test_travel.py"], "blocked")
+        self.assertEqual(result["test_fullstack_sim.py"], "blocked")
 
     def test_imports(self):
         for source in ("import a, test_b as b", "from . import test_b", "from tools.nav.test_b import x"):

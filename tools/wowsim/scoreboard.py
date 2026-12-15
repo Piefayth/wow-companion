@@ -73,7 +73,7 @@ def collect_metrics(milestone: str, include_scenarios: bool = False) -> Dict[str
     try:
         from wowsim.security import run_security_audit  # type: ignore
 
-        sec = run_security_audit()
+        sec = run_security_audit(WoWSim())
         snap["combat_trap_enforced"] = sec["combat_trap_enforced"]
         snap["combat_violations"] = sec["combat_violations"]
         snap["hw_event_trap_enforced"] = sec["hw_event_trap_enforced"]

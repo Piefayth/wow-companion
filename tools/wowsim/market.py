@@ -11,7 +11,6 @@ from wowsim.client import DEFAULT_ADDON_ROOT, REPO_ROOT, load_addon_files, spawn
 
 ROOT = str(REPO_ROOT)
 CORE = str(DEFAULT_ADDON_ROOT / "WowCompanion")
-BAGS = str(DEFAULT_ADDON_ROOT / "WowCompanion_Bags")
 MARKET = DEFAULT_ADDON_ROOT / "WowCompanion_Market"
 
 CORE_TOOL_FILES = (

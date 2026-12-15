@@ -380,23 +380,24 @@ def rust():
     return out, graph
 
 
+def tool_paths():
+    return {p[:-3].replace(os.sep, "/"): os.path.join(HERE, p)
+            for p in glob.iglob("**/*.py", root_dir=HERE, recursive=True)}
+
+
 def tools():
-    """Import graph across tools/*.py, tools/data/*.py and tools/nav/*.py via Python's AST
-    (so aliased imports like `import gamedata as gd` and package imports are seen accurately)."""
-    paths = {}
-    for p in glob.glob(os.path.join(HERE, "*.py")):
-        paths[os.path.basename(p)[:-3]] = p
-    for sub in ("art", "data", "nav"):
-        for p in glob.glob(os.path.join(HERE, sub, "*.py")):
-            paths[f"{sub}/{os.path.basename(p)[:-3]}"] = p
+    """Shared import graph for dependency checks and test selection."""
+    paths = tool_paths()
 
     def resolve(mod_name, current_dir):
         slash = mod_name.replace(".", "/")
         if slash in paths:
             return slash
+        if slash + "/__init__" in paths:
+            return slash + "/__init__"
         if current_dir and f"{current_dir}/{slash}" in paths:
             return f"{current_dir}/{slash}"
-        return None
+
     graph, only_constants = {}, []
     for name, path in paths.items():
         current_dir = name.rsplit("/", 1)[0] if "/" in name else None
@@ -413,15 +414,18 @@ def tools():
                         imported.add(target)
                         bound = alias.asname or alias.name.split(".")[0]
                         direct_aliases.setdefault(target, set()).add(bound)
-            elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
-                base = resolve(node.module, current_dir)
+            elif isinstance(node, ast.ImportFrom):
+                module = node.module or ""
+                if node.level:
+                    module = ".".join([*name.split("/")[:-node.level], module]).rstrip(".")
+                base = resolve(module, current_dir)
                 if base and base != name:
                     imported.add(base)
                     from_imported.add(base)
                 for alias in node.names:
                     if alias.name == "*":
                         continue
-                    sub_target = resolve(f"{node.module}.{alias.name}", current_dir)
+                    sub_target = resolve(f"{module}.{alias.name}", current_dir)
                     if sub_target and sub_target != name:
                         imported.add(sub_target)
                         from_imported.add(sub_target)

@@ -321,7 +321,7 @@ class TestM3SecurityAndTaint(unittest.TestCase):
     def test_taint_audit_and_draw_loop_frame_leak_sentinel(self) -> None:
         from wowsim.security import run_security_audit
 
-        res = run_security_audit()
+        res = run_security_audit(WoWSim())
         self.assertTrue(res["combat_trap_enforced"])
         self.assertEqual(res["combat_violations"], 0)
         self.assertTrue(res["hw_event_trap_enforced"])

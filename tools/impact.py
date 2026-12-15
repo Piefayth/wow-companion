@@ -1,13 +1,13 @@
 """Impact & minimal test selector for WoW Companion.
 
 Given one or more changed files (or `--git` for current working-tree/staged changes),
-prints in <0.5s:
+reports:
   - Addon ownership, reverse .toc dependents, WC.Send -> :On bus listeners,
     WC.Provide -> WC.Use/WC.Has capability callers
   - Rust reverse module dependents and `cargo test` module filters
   - Python reverse import dependents
   - Whether docs/shipping.md (packaging/index.ps1 + the_shipping_index_is_current) is affected
-  - Exact ordered minimal list of tools/test_*.py suites + linters to run
+  - Matching tools/test_*.py suites and linters
 
 Usage:
     python -I tools/guard.py tools/impact.py addon/WowCompanion_Nav/Arrow.lua
@@ -16,7 +16,6 @@ Usage:
 """
 import argparse
 import ast
-import glob
 import json
 import os
 import re
@@ -27,6 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import check_deps as cd  # noqa: E402
+import verify  # noqa: E402
 
 PROVIDE_RE = re.compile(r"""\bWC\.Provide\s*\(\s*["']([^"']+)["']""")
 USE_CAP_RE = re.compile(r"""\bWC\.(?:Use|Has)\s*\(\s*["']([^"']+)["']""")
@@ -82,19 +82,6 @@ def _capability_graph(parts):
     return providers, consumers, by_addon_prov, by_addon_use
 
 
-def _tool_paths():
-    paths = {}
-    for p in glob.glob(os.path.join(HERE, "*.py")):
-        paths[os.path.basename(p)[:-3]] = p
-    for sub in ("art", "data", "nav", "wowsim"):
-        for p in glob.glob(os.path.join(HERE, sub, "*.py")):
-            paths[f"{sub}/{os.path.basename(p)[:-3]}"] = p
-    return paths
-
-
-INFRA_MODS = {"luagame", "game", "guard", "check_deps", "verify", "impact", "saves"}
-
-
 def _code_strings(path):
     """Yield string literals in code (excluding module/class/function docstrings and comments)."""
     src = open(path, encoding="utf-8-sig", errors="replace").read()
@@ -123,7 +110,7 @@ def _test_coverage_map(parts, tool_graph, tool_paths):
     direct_addons, direct_files = {}, {}
     for mod, path in tool_paths.items():
         addons_hit, files_hit = set(), set()
-        if mod not in INFRA_MODS and (
+        if mod != "wowsim/boot" and (
             mod.rsplit("/", 1)[-1].startswith("test_")
             or mod.startswith("harness_")
             or mod.startswith("wowsim/")
@@ -164,6 +151,10 @@ def _test_coverage_map(parts, tool_graph, tool_paths):
                     stack.append(nxt)
         return seen
 
+    # Whole-client boots discover their inputs from manifests, without literal Lua paths.
+    for name, addons in verify.boot_inputs():
+        direct_addons[name[:-3]].update(addons)
+
     tests = {}
     for mod in sorted(tool_paths):
         base = mod.rsplit("/", 1)[-1]
@@ -196,29 +187,7 @@ def _repo_index():
         _, addon_graph = cd.addon_violations(parts)
         _, rust_graph = cd.rust()
         _, tool_graph = cd.tools()
-        tool_paths = _tool_paths()
-        # Include wowsim/* imports in tool_graph so impact tracks migrated harnesses accurately.
-        tool_graph = {k: set(v) for k, v in tool_graph.items()}
-        for mod, path in tool_paths.items():
-            tool_graph.setdefault(mod, set())
-            try:
-                tree = ast.parse(open(path, encoding="utf-8-sig", errors="replace").read(), filename=path)
-            except SyntaxError:
-                continue
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Import):
-                    for alias in node.names:
-                        tgt = alias.name.replace(".", "/")
-                        if tgt in tool_paths and tgt != mod:
-                            tool_graph[mod].add(tgt)
-                elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
-                    base = node.module.replace(".", "/")
-                    if base in tool_paths and base != mod:
-                        tool_graph[mod].add(base)
-                    for alias in node.names:
-                        cand = f"{base}/{alias.name}"
-                        if cand in tool_paths and cand != mod:
-                            tool_graph[mod].add(cand)
+        tool_paths = cd.tool_paths()
         _, cap_consumers, by_addon_prov, _ = _capability_graph(parts)
         bus_listeners = {}
         for aname, a in parts.items():

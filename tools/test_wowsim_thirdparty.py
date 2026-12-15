@@ -1,6 +1,6 @@
 """Third-party Forever 1.60.1 addon torture-test & regression suite for WoWSim.
 
-Covers our own 26-addon Companion + SimpleController stack (always run) plus the
+Covers our own Companion + SimpleController stack (always run) plus the
 6 real-world Forever 1.60.1 third-party suites (LayerSwap, DungeonNav, Polestar,
 Auctionator, EllesmereUI, and ElvUI 16.04 Forever) when their local directories
 are present. Any missing external addon directory auto-skips cleanly on CI boxes.
@@ -18,7 +18,7 @@ ROOT = TOOLS.parent
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
-from wowsim.boot import discover_all_addons
+from wowsim.boot import compatibility_stack, discover_all_addons
 from wowsim.client import WoWSim
 
 WOW_ADDONS = Path(os.environ.get("WC_WOW_ADDONS", r"S:\World of Warcraft\_forever_\Interface\AddOns"))
@@ -79,20 +79,8 @@ def _run_slash(lua, command: str, arg: str = "") -> bool:
 
 class ThirdPartyCompatTests(unittest.TestCase):
     def test_companion_and_simplecontroller_stack(self):
-        """All 26 shipped Companion + SimpleController addons boot with 0 errors and 0 WC.Problems."""
         addon_root = ROOT / "addon"
-        specs = discover_all_addons(addon_root)
-        stack = [
-            n for n, sp in sorted(specs.items())
-            if not sp.load_on_demand
-            and not n.startswith("WowCompanion_Walk")
-            and (
-                n.startswith("WowCompanion")
-                or n.startswith("SimpleController")
-                or n.startswith("Compendium_")
-                or n.startswith("Harvest")
-            )
-        ]
+        stack = compatibility_stack(addon_root)
         self.assertGreaterEqual(len(stack), 24)
         t0 = time.perf_counter()
         sim = WoWSim(addon_root=addon_root, addons=stack)
@@ -102,7 +90,7 @@ class ThirdPartyCompatTests(unittest.TestCase):
         self.assertEqual(rep.lua_errors, [])
         self.assertEqual(sim.lua_errors, [])
         self.assertEqual(rep.wc_problems, [])
-        self.assertLess(wall_s, 3.0, f"26-addon stack boot too slow: {wall_s:.2f}s")
+        self.assertLess(wall_s, 3.0, f"{len(stack)}-addon stack boot too slow: {wall_s:.2f}s")
 
     @unittest.skipUnless((WOW_ADDONS / "LayerSwap").is_dir(), "LayerSwap not installed locally")
     def test_layerswap(self):

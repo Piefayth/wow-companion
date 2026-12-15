@@ -1,8 +1,8 @@
 """Offline row-contract and layout regressions shared by Counter, Errands and the Chat panel."""
 import unittest
-from pathlib import Path
 
 from wowsim import market as sim_market
+from wowsim.client import load_addon_files
 from wowsim.window import panel_runtime
 
 
@@ -306,8 +306,7 @@ class PageChromeTests(unittest.TestCase):
                 tool:Draw()
             end
         """)
-        for name in ("AuctionBuying.lua", "AuctionCounter.lua"):
-            lua.execute(Path(sim_market.BAGS, name).read_text(encoding="utf-8"))
+        load_addon_files(lua, ("WowCompanion_Bags/AuctionBuying.lua", "WowCompanion_Bags/AuctionCounter.lua"))
         lua.execute("checkReload()")
 
     def test_sell_queries_only_during_selected_refresh(self):

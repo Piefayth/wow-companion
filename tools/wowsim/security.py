@@ -366,12 +366,8 @@ class SecurityEnforcer:
         )
 
 
-def run_security_audit() -> Dict[str, Any]:
-    """Run full positive + negative security, hardware-event, taint, and draw-loop verification."""
-    from wowsim.client import WoWSim
-
-    # 1. Production boot + open Companion + enter/leave combat + taint audit + draw-loop frame check
-    sim = WoWSim(enable_security=True)
+def run_security_audit(sim: Any) -> Dict[str, Any]:
+    """Boot a fresh client and exercise lockdown, hardware events, taint and drawing."""
     sim.boot()
     sim.open_companion(tab="Compendium")
 

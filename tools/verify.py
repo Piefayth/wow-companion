@@ -65,6 +65,7 @@ COMMON = suites("""
         agent_ergonomics api_surface claude_index game_data guard inputs load_all luagame requirements
         shipped_no_fund verify
     """)
+COMPANION_BOOT = suites("wowsim wowsim_e2e wowsim_storyboard fullstack_sim ui_design")
 BASE = {
     "compendium": suites("""
         book chart checklist checklist_window checkpoint claim_zones combatlog compendium_chart_mouse
@@ -77,11 +78,10 @@ BASE = {
         map_overlays npc_identity pack_publish places_fusion places_pack places_truth plates
         presence_batch profession_spells record_off sim_places soft_cone spells_pack terrain_publish
     """),
-    "agent": suites("""
+    "agent": COMPANION_BOOT | suites("""
         agent_panel agent_usage bar_step combat_window conversation_mouse_focus dynamic_tabs export impact
         jobs link_receipts preview preview_lock preview_session providers sandbox saveguard startup_clock
-        stream_channel transcript_live triage usage_hover window_frames wowsim wowsim_e2e
-        wowsim_fidelity wowsim_storyboard wowsim_thirdparty fullstack_sim ui_design
+        stream_channel transcript_live triage usage_hover window_frames wowsim_fidelity wowsim_thirdparty
     """),
     "nav": suites("""
         approach arrow arrow_display arrow_incidents crown fieldlap nav/itineraries nav/terrain
@@ -134,14 +134,27 @@ RUST = {
     "workspace": "cargo.py test -j 2 --no-default-features --workspace --locked --quiet",
     "setup": "cargo.py test --manifest-path crates/setup/Cargo.toml -j 2 --locked --quiet",
 }
-PREP = "data/eglink_pack.py combined"
-CONSUMERS = suites("travel")
+PREPARE = {
+    "test_travel.py": "data/eglink_pack.py combined",
+    "test_fullstack_sim.py": "cargo.py build --locked --bin wow-companion --no-default-features",
+}
+UNCACHED = RUST.keys() | set(PREPARE.values())
 # The direct entry points also support random exploration. Fix the schedule for reuse here.
 SEEDS = {name: [str(count), "71346"] for count, stems in [
     (300, "book chart checklist market_price nav purchase reads"), (400, "post"),
     (40, "checklist_window"), (6, "checkpoint"),
 ] for name in suites(stems)}
 SEEDS["test_saveguard.py"] = ["71346"]
+
+
+def boot_inputs():
+    from wowsim.boot import compatibility_stack, controller_addons, discover_companion_addons
+    root = ROOT / "addon"
+    companion = set(discover_companion_addons(root))
+    for name in COMPANION_BOOT:
+        yield name, companion
+    yield "test_wowsim_fidelity.py", companion.union(controller_addons(root))
+    yield "test_wowsim_thirdparty.py", compatibility_stack(root)
 
 
 def discover(folder=HERE):
@@ -154,7 +167,7 @@ def validate(files):
     if (len(owned) != len(set(owned)) or len(files) != len(set(files))
             or any(EXTRA[a] & (BASE[a] | COMMON) for a in BASE)):
         raise ValueError("duplicate suite ID")
-    missing = (set(owned) | set.union(*EXTRA.values()) | CONSUMERS | PRIVATE.keys() | SEEDS.keys()) - set(files)
+    missing = (set(owned) | set.union(*EXTRA.values()) | PREPARE.keys() | PRIVATE.keys() | SEEDS.keys()) - set(files)
     unknown = set(files) - set(owned)
     if missing or unknown:
         raise ValueError(f"missing {sorted(missing)}, unmapped {sorted(unknown)}")
@@ -174,9 +187,8 @@ def plan(areas, files, private=(), dependents=()):
     checks = sorted(selected - excluded) + list(LINT) + ["workspace"]
     if "all" in areas:
         checks.append("setup")
-    if CONSUMERS.intersection(checks):
-        checks.insert(0, PREP)
-    return checks, sorted(excluded)
+    prep = dict.fromkeys(cmd for name, cmd in PREPARE.items() if name in checks)
+    return [*prep, *checks], sorted(excluded)
 
 
 C, A, N, M, O, P = "compendium", "agent", "nav", "market", "motion", "mcp"
@@ -305,7 +317,7 @@ def scratch():
 
 def run(name, argv, roots, folder):
     env = check_env()
-    record = name not in RUST and name != PREP
+    record = name not in UNCACHED
     if record:
         records = Path(folder) / name
         records.mkdir(parents=True)
@@ -343,11 +355,12 @@ def publish(path, folder, result):
 def schedule(checks, one):
     """Run shared preparation once. Independent failures never suppress other results."""
     results = {}
-    jobs = [name for name in checks if name not in RUST and name != PREP]
-    if PREP in checks:
-        results[PREP] = one(PREP)
-        if results[PREP] == "FAIL":
-            for name in CONSUMERS.intersection(jobs):
+    jobs = [name for name in checks if name not in UNCACHED]
+    for name, prep in PREPARE.items():
+        if name in jobs:
+            if prep not in results:
+                results[prep] = one(prep)
+            if results[prep] == "FAIL":
                 jobs.remove(name)
                 results[name] = "blocked"
     with ThreadPoolExecutor(WORKERS) as pool:
@@ -383,20 +396,20 @@ def execute(checks, strict):
     def one(name):
         argv = command(name)
         path = cache_path(name, argv, fingerprint)
-        entry = None if strict or name in RUST or name == PREP else cached(path)
+        entry = None if strict or name in UNCACHED else cached(path)
         if unchanged(entry, argv, fingerprint, env, {}):
             print(f"same {name} passed at {entry['when']} ({entry['wall']:.2f}s wall, "
                   f"{entry['cpu']}s CPU, {entry['peak']} MB)", flush=True)
             return "same"
         ok, wall, cpu, peak, text, read, why = run(name, argv, roots, folder)
-        held = None if name in RUST or name == PREP else budget(name)
+        held = None if name in UNCACHED else budget(name)
         if ok and held and cpu is not None and cpu > held:
             ok = not timing.over(f"{name} {cpu:.2f}s CPU exceeds {held}s")
         state = "ok" if ok else "FAIL"
         if read and ok:
             publish(path, folder, dict(argv=argv, environment=fingerprint, state=state, inputs=read,
                                        wall=wall, cpu=cpu, peak=peak, when=time.strftime("%Y-%m-%d %H:%M")))
-        elif name not in RUST and name != PREP:
+        elif name not in UNCACHED:
             with guard.locked(path):
                 path.unlink(missing_ok=True)
         print(f"{state:4} {name} {wall:.2f}s wall, {cpu or 0:.2f}s CPU, "
@@ -460,7 +473,7 @@ def main():
     results = execute(checks, args.strict)
     for name, state in results.items():
         if state == "blocked":
-            print(f"blocked {name} by {PREP}")
+            print(f"blocked {name} by {PREPARE[name]}")
     counts = list(results.values())
     print(", ".join(f"{counts.count(state)} {state}" for state in ("ok", "same", "FAIL", "blocked"))
           + f", {len(excluded)} out of public scope, {time.perf_counter()-start:.1f}s wall")

@@ -1,8 +1,5 @@
 """Map provenance at the pack boundary. No network or game required."""
-from pathlib import Path
-import sys
-sys.path.insert(0, str(Path(__file__).resolve().parent / "data"))
-import droptables_pack as pack
+from data import droptables_pack as pack
 
 
 def build(live, beta, cells=None, reset=None, included=True):

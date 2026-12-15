@@ -12,8 +12,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+import guard
 
+HERE = os.path.dirname(guard.__file__)
 PY = [sys.executable, "-I"]
 GROW = """
 import sys
@@ -74,7 +75,7 @@ def main():
             "print('contained first import')\n")
         script = root / "tool.py"
         script.write_text("import first_import\n")
-        probe = subprocess.run(PY + [os.path.join(HERE, "guard.py"), str(script)],
+        probe = subprocess.run(PY + [guard.__file__, str(script)],
                                env=dict(os.environ, LOCALAPPDATA=scratch), capture_output=True, text=True)
         if probe.returncode or probe.stdout.strip() != "contained first import":
             fails.append("launcher did not run the first import in the job with packages available: " + probe.stderr)
