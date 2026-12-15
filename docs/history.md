@@ -366,6 +366,13 @@ to the test in flight.
 `whisper-rs-sys` has no passthrough for it, which is why it goes in the environment and
 not in `Cargo.toml`. Needs libclang for bindgen — `C:\Program Files\LLVM` here.
 
+Read again 2026-12-15 (whisper-rs-sys 0.15.0): `CUDAARCHS` is never read. ggml's
+`ggml-cuda/CMakeLists.txt` fills `CMAKE_CUDA_ARCHITECTURES` with its own list when it is
+not defined, before `enable_language(CUDA)`, the one place CMake reads `CUDAARCHS`; and
+whisper-rs-sys's build.rs now passes every `CMAKE_*` environment variable to CMake. So the
+setting is `CMAKE_CUDA_ARCHITECTURES` (the release builds with it), and `CUDAARCHS` went from
+the rules and manifests.
+
 ## The agent
 
 `claude -p` headless, not the API: no key to manage, it draws on the signed-in

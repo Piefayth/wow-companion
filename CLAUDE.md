@@ -133,7 +133,7 @@ The PC side:
 - `src/auctions.rs`: `tools/auctions.py tick` every 5 minutes from the watcher, game open or not
 - `src/combatlog.rs`: `tools/combatlog.py read` every 5 minutes while the game runs
 - `src/market.rs`: keeps Market's scans
-- `src/harvest.rs`: copies Harvest's closed journal chunks off the save
+- `src/harvest.rs`: copies Harvest's closed journal chunks off the save, and sends them on while a sharing token is set
 - `src/backups.rs`: copies of every save the game writes; `restore-save`
 - `src/data.rs`: the player's data repository (`player/`), committed after runs and every 5 minutes
 - `src/audit.rs`: audit.log, one line per thing that happened to a request

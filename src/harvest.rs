@@ -1,8 +1,10 @@
 //! Harvest's journal (addon/Harvest), copied off the game's save for good. A chunk
 //! in `HarvestDB.chunks` is closed and never changed, so each one not copied yet is
 //! written to `%LOCALAPPDATA%\wow-companion\harvest\<install>\<n>.txt` (beside, then
-//! renamed over, and read back to check), using the save reader's text representation. The
-//! save is never edited; deleting what is copied (plan.md stage 2) is not built.
+//! renamed over, and read back to check), using the save reader's text representation.
+//! The companion never edits the save: `tools/harvest_archive.py --prune` takes copied
+//! chunks out of it, offline with the game closed. With a sharing token in `harvest.toml`,
+//! `upload_pending` sends the copies through `tools/harvest_upload.py`.
 
 use crate::savedvars::Lua;
 use std::{

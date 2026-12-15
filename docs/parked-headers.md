@@ -8,7 +8,7 @@ deleted when it is empty. Where the code says otherwise, the code is right.
 
 - `addon/WowCompanion/Style.lua`
 - `addon/WowCompanion_Market/*`, `addon/WowCompanion_Bags/*`, `addon/WowCompanion_Counter/*` (the Counter tab)
-- `addon/Harvest_Checklist/BookTab.lua`, `addon/Harvest_Checklist/Places.lua`
+- `addon/WowCompanion_Compendium/BookTab.lua`, `addon/Harvest_Checklist/Places.lua`
 
 ## Style.lua
 

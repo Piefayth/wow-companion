@@ -9,7 +9,8 @@ wow-companion-pad = { path = "../pad" }
 wow-companion-settings = { path = "../settings" }
 cpal = "0.18.2"
 # the cuda feature builds ggml's CUDA backend from source: hundreds of .cu files,
-# each for every architecture ggml supports. Set CUDAARCHS=89 to build for this
+# each for every architecture ggml supports. Set CMAKE_CUDA_ARCHITECTURES=89 (in the
+# environment: whisper-rs-sys passes every CMAKE_* variable to CMake) to build for this
 # GPU alone. Nothing outside this crate's manifest can invalidate it now.
 # raw-api: ggml's device list, to say which device Whisper runs on (a re-export
 # only: whisper-rs-sys and its CUDA build are untouched)
@@ -28,7 +29,7 @@ sherpa-onnx = { version = "2.0.1", default-features = false, features = ["shared
 sherpa-onnx-sys = { version = "2.0.1", default-features = false, features = ["shared"] }
 
 # Whisper's backend, chosen at build time (one binary per backend):
-# cuda (NVIDIA; the default, set CUDAARCHS to the card's generation), vulkan (any
+# cuda (NVIDIA; the default, set CMAKE_CUDA_ARCHITECTURES to the card's generation), vulkan (any
 # GPU with a Vulkan driver: NVIDIA, AMD, Intel; needs the Vulkan SDK to build), or
 # neither (`--no-default-features`: CPU only, slower; pick a smaller model).
 [features]
