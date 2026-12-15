@@ -1,9 +1,7 @@
 use crate::{
     Command,
-    addons::Sources,
-    globals,
-    lexer::{Mode, strip},
-    rules, source,
+    addons::{Parsed, Sources},
+    bindings, globals, rules, source,
     ui::Names,
 };
 use anyhow::{Context, Result};
@@ -28,12 +26,26 @@ fn compile(path: &Path, bytes: &[u8]) -> Option<String> {
     })
 }
 
+pub type Analyses<'a> = BTreeMap<&'a PathBuf, bindings::File<'a>>;
+
+pub fn analyze<'a>(code: &Parsed<'a>) -> Result<Analyses<'a>> {
+    code.par_iter()
+        .map(|(&p, c)| {
+            Ok((
+                p,
+                bindings::analyze(&c.tokens).with_context(|| p.display().to_string())?,
+            ))
+        })
+        .collect()
+}
+
 pub struct Lua {
     modules: PathBuf,
     pub raw: Sources,
     targets: Vec<PathBuf>,
     every: HashSet<PathBuf>,
     errors: BTreeMap<PathBuf, String>,
+    digest: Option<[u8; 32]>,
 }
 
 impl Lua {
@@ -58,7 +70,10 @@ impl Lua {
         }
         let every: HashSet<_> = all
             .iter()
-            .filter(|p| (p.starts_with("addon") || p.parent() == Some(&modules)) && !p.ends_with("Modules.lua"))
+            .filter(|p| {
+                (p.starts_with("addon") || p.parent() == Some(&modules))
+                    && p.as_path() != Path::new("addon/WowCompanion_Agent/Modules.lua")
+            })
             .filter(|p| cmd.rules() || p.parent() != Some(Path::new("addon")))
             .cloned()
             .collect();
@@ -107,6 +122,7 @@ impl Lua {
         let mut raw = Sources::new();
         let mut errors = BTreeMap::new();
         let mut passed = HashSet::new();
+        let mut digest = key.map(|k| blake3::Hasher::new_keyed(&k));
         for (path, text, error, hash) in files {
             if error.is_none() {
                 passed.extend(hash);
@@ -115,6 +131,12 @@ impl Lua {
                 errors.insert(path.clone(), e);
             }
             if !syntax && (!compile_all || every.contains(&path)) {
+                if let (Some(hasher), Some(hash)) = (&mut digest, hash) {
+                    hasher
+                        .update(path.as_os_str().as_encoded_bytes())
+                        .update(&[0])
+                        .update(&hash);
+                }
                 raw.insert(path, text);
             }
         }
@@ -129,6 +151,7 @@ impl Lua {
             targets,
             every,
             errors,
+            digest: digest.map(|h| *h.finalize().as_bytes()),
         })
     }
 
@@ -148,82 +171,78 @@ impl Lua {
         n == 0
     }
 
-    pub fn check(&self, cmd: &Command, mut names: Names) -> Result<bool> {
+    pub fn check(&self, cmd: &Command, mut names: Names, code: &Parsed, parsed: &Analyses) -> Result<bool> {
+        let probe = matches!(cmd, Command::Lint { .. } | Command::Luarules { self_test: true, .. })
+            .then(|| source::read("tools/luarules_control.lua"))
+            .transpose()?;
+        // Only lint compiles and checks the entire tree. Reuse a clean run
+        // only for identical source, UI definitions, saves and control.
+        let key = self.digest.map(|seed| names.key(seed, probe.as_deref().unwrap()));
+        if key.is_some_and(|k| crate::memo::load::<()>("rules-globals", &k).is_some()) {
+            println!("rules, control and globals passed (unchanged)");
+            return Ok(true);
+        }
         let notes = matches!(cmd, Command::Luaglobals { notes: true, .. });
         let control = matches!(cmd, Command::Luarules { self_test: true, .. });
-        let code: BTreeMap<_, _> = self.raw.par_iter().map(|(p, s)| (p, strip(s, Mode::Code))).collect();
         let mut targets = self.targets.clone();
         if matches!(cmd, Command::Lint { .. }) {
             targets.retain(|p| self.every.contains(p));
         }
         let globals_known = std::mem::take(&mut names.globals);
-        let (checked, parsed) = rayon::join(
-            || -> Result<bool> {
-                let mut ok = true;
-                if cmd.rules() {
-                    let ours: Vec<_> = code
-                        .par_iter()
-                        .filter(|(p, _)| self.every.contains(**p))
-                        .map(|(p, c)| rules::definitions(&self.raw[*p], &c.text))
-                        .collect();
-                    names.ours.extend(ours.into_iter().flatten().map(String::from));
-                    if !control {
-                        let results: Vec<_> = targets
-                            .par_iter()
-                            .map(|p| {
-                                let rel = source::slash(p);
-                                let reads = rel.starts_with("addon/Harvest_Checklist/")
-                                    && rel != "addon/Harvest_Checklist/Game.lua";
-                                let ds = rules::check(
-                                    &rel,
-                                    &self.raw[p],
-                                    &code[p],
-                                    p.parent() == Some(&self.modules),
-                                    reads,
-                                    &names,
-                                );
-                                (rel, ds)
-                            })
-                            .collect();
-                        let mut n = 0;
-                        for (rel, ds) in results {
-                            for rules::Diagnostic(line, rule, msg) in ds {
-                                println!("{rel}:{line}: error {rule}: {msg}");
-                                n += 1;
-                            }
-                        }
-                        if n == 0 {
-                            println!("no rule broken");
-                        } else {
-                            println!("{n} error(s), 0 warning(s)");
-                            ok = false;
-                        }
-                    }
-                    if control || matches!(cmd, Command::Lint { .. }) {
-                        ok &= rules::control(&mut names, &source::read("tools/luarules_control.lua")?);
+
+        let mut ok = true;
+        if cmd.rules() {
+            let ours: Vec<_> = code
+                .par_iter()
+                .filter(|(p, _)| self.every.contains(**p))
+                .map(|(p, c)| rules::definitions(&self.raw[*p], &c.text))
+                .collect();
+            names.ours.extend(ours.into_iter().flatten().map(String::from));
+            if !control {
+                let results: Vec<_> = targets
+                    .par_iter()
+                    .map(|p| {
+                        let rel = source::slash(p);
+                        let reads =
+                            rel.starts_with("addon/Harvest_Checklist/") && rel != "addon/Harvest_Checklist/Game.lua";
+                        let ds = rules::check(
+                            &rel,
+                            &self.raw[p],
+                            &code[p],
+                            p.parent() == Some(&self.modules),
+                            reads,
+                            &names,
+                        );
+                        (rel, ds)
+                    })
+                    .collect();
+                let mut n = 0;
+                for (rel, ds) in results {
+                    for rules::Diagnostic(line, rule, msg) in ds {
+                        println!("{rel}:{line}: error {rule}: {msg}");
+                        n += 1;
                     }
                 }
-                Ok(ok)
-            },
-            || {
-                cmd.globals().then(|| {
-                    code.par_iter()
-                        .filter(|(p, _)| !matches!(cmd, Command::Lint { .. }) || p.parent() != Some(Path::new("addon")))
-                        .map(|(p, c)| (*p, globals::analyze(&c.text, &self.raw[*p])))
-                        .collect::<BTreeMap<_, _>>()
-                })
-            },
-        );
-        let mut ok = checked?;
-        if let Some(parsed) = parsed {
+                if n == 0 {
+                    println!("no rule broken");
+                } else {
+                    println!("{n} error(s), 0 warning(s)");
+                    ok = false;
+                }
+            }
+            if let Some(probe) = probe {
+                ok &= rules::control(&mut names, &probe);
+            }
+        }
+        if cmd.globals() {
             let mut known: HashSet<_> = globals_known.iter().map(String::as_str).collect();
             for name in globals::builtins() {
                 known.insert(name);
             }
-            known.extend(parsed.values().flat_map(|a| a.assigned.iter().copied()));
+            known.extend(parsed.values().flat_map(|a| a.globals.assigned.iter().copied()));
             let mut n = 0;
             for (p, analysis) in targets.iter().filter_map(|p| parsed.get(p).map(|a| (p, a))) {
-                n += globals::report(&p.to_string_lossy(), analysis, &known, notes);
+                n += globals::report(&p.to_string_lossy(), &analysis.globals, &known, notes);
             }
             if n == 0 {
                 println!("no undefined globals");
@@ -231,6 +250,9 @@ impl Lua {
                 println!("{n} undefined global(s)");
                 ok = false;
             }
+        }
+        if let Some(k) = key.filter(|_| ok) {
+            crate::memo::save("rules-globals", &k, &());
         }
         Ok(ok)
     }

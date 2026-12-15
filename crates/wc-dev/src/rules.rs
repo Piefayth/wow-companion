@@ -1,5 +1,5 @@
 use crate::{
-    lexer::{Code, Mode, strip},
+    lexer::{Code, lex},
     ui::Names,
 };
 use std::collections::{BTreeSet, HashSet};
@@ -281,7 +281,7 @@ pub fn control(names: &mut Names, raw: &str) -> bool {
         }
     }
     let probe = "UIPanelWindows['Control'] = {}\nprint('module record')";
-    let module = check("control.lua", probe, &strip(probe, Mode::Code), true, false, names);
+    let module = check("control.lua", probe, &lex(probe), true, false, names);
     if !matches!(module.as_slice(), [Diagnostic(1, "module-window", _)]) {
         let actual = module
             .iter()
@@ -301,7 +301,7 @@ pub fn control(names: &mut Names, raw: &str) -> bool {
         );
         return false;
     }
-    let code = strip(raw, Mode::Code);
+    let code = lex(raw);
     names
         .ours
         .extend(definitions(raw, &code.text).into_iter().map(String::from));
@@ -333,7 +333,7 @@ mod tests {
         let mut names = Names::default();
         names.methods.insert("FrameHidden".into());
         let src = "WC.FrameHidden(f)\nx:FrameHidden()\nprint(1) -- rules: ok(chat-print)\nB.x==1\nC_Timer.After()\nC_TimerOther.Foo()\nEditMacro(1) -- rules: ok(chat-print)\n";
-        let hits = check("addon/test.lua", src, &strip(src, Mode::Code), false, true, &names);
+        let hits = check("addon/test.lua", src, &lex(src), false, true, &names);
         let actual: Vec<_> = hits.into_iter().map(|d| (d.0, d.1)).collect();
         assert_eq!(actual, [(2, "engine-only"), (6, "game-read"), (7, "macro-edit")]);
     }

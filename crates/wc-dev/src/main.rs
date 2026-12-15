@@ -7,6 +7,7 @@ macro_rules! re {
     }};
 }
 mod addons;
+mod bindings;
 mod globals;
 mod graph;
 mod impact;
@@ -16,12 +17,14 @@ mod memo;
 mod python;
 mod rules;
 mod rust;
+mod seams;
 mod source;
 mod ui;
 
 use addons::{Addons, Sources};
 use anyhow::Result;
 use graph::{Graph, Set, join};
+use rayon::prelude::*;
 use std::{path::Path, process::ExitCode};
 
 fn word(c: char) -> bool {
@@ -38,17 +41,6 @@ struct Index {
 impl Index {
     fn check(&self, graph: bool, bus: bool, lua: Set) -> Result<bool> {
         let found = &(&lua | &self.errors) | &self.tools.violations;
-        let path = Path::new("tools/deps_known.txt");
-        let mut known = Set::new();
-        if path.exists() {
-            known.extend(
-                source::read(path)?
-                    .lines()
-                    .map(|s| s.split('#').next().unwrap().trim())
-                    .filter(|s| !s.is_empty())
-                    .map(String::from),
-            );
-        }
         if graph {
             for (label, g) in [
                 ("addons", &self.addons.graph),
@@ -66,23 +58,46 @@ impl Index {
         if bus {
             self.addons.bus()
         }
-        println!(
-            "deps: {} known violations ({} addons, {} rust, {} tools), {} new, {} fixed but still listed",
-            found.len(),
-            lua.len(),
-            self.errors.len(),
-            self.tools.violations.len(),
-            found.difference(&known).count(),
-            known.difference(&found).count()
-        );
-        for s in found.difference(&known) {
-            println!("  NEW   {s}");
-        }
-        for s in known.difference(&found) {
-            println!("  GONE  {s}   (delete its line in tools/deps_known.txt)");
-        }
-        Ok(found == known)
+        ratchet(
+            "deps",
+            &found,
+            &format!(
+                " ({} addons, {} rust, {} tools)",
+                lua.len(),
+                self.errors.len(),
+                self.tools.violations.len()
+            ),
+        )
     }
+}
+
+fn ratchet(label: &str, found: &Set, detail: &str) -> Result<bool> {
+    let file = format!("tools/{label}_known.txt");
+    let path = Path::new(&file);
+    let mut known = Set::new();
+    if path.exists() {
+        known.extend(
+            source::read(path)?
+                .lines()
+                .map(|s| s.split('#').next().unwrap().trim())
+                .filter(|s| !s.is_empty())
+                .map(String::from),
+        );
+    }
+
+    println!(
+        "{label}: {} known violations{detail}, {} new, {} fixed but still listed",
+        found.len(),
+        found.difference(&known).count(),
+        known.difference(found).count()
+    );
+    for s in found.difference(&known) {
+        println!("  NEW   {s}");
+    }
+    for s in known.difference(found) {
+        println!("  GONE  {s}   (delete its line in {file})");
+    }
+    Ok(*found == known)
 }
 
 #[derive(clap::Parser)]
@@ -105,7 +120,14 @@ enum Command {
         notes: bool,
         paths: Vec<String>,
     },
-    /// Compare addon, Rust and Python violations with tools/deps_known.txt.
+    /// Inspect intra-addon seam facts in manifest order.
+    Seams {
+        #[arg(long)]
+        summary: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Check dependency and intra-addon seam baselines.
     CheckDeps {
         #[arg(long)]
         graph: bool,
@@ -152,43 +174,88 @@ struct CheckedAddons {
 }
 
 fn check_lua(cmd: &Command, indexed: bool) -> Result<(bool, Option<CheckedAddons>)> {
-    let mut tracked = Ok(None);
+    let inspect = matches!(cmd, Command::Seams { .. });
+    let check = cmd.dependencies();
     let mut ui = Ok(None);
-    let (inventory, lua) = rayon::scope(|pool| -> Result<_> {
-        if indexed {
-            pool.spawn(|_| tracked = addons::tracked());
-        }
+    let mut lua = None;
+    let mut extra = Sources::new();
+    let (inventory, addons, lua, code, parsed) = rayon::scope(|pool| -> Result<_> {
         if cmd.rules() || cmd.globals() {
             pool.spawn(|_| ui = ui::Names::load().map(Some));
         }
-        let inventory = addons::inventory()?;
-        let lua = (cmd.compile() || cmd.rules() || cmd.globals())
-            .then(|| lua::Lua::load(cmd, &inventory))
-            .transpose()?;
-        Ok((inventory, lua))
+        let (tracked, sources) = rayon::join(
+            || {
+                if inspect || indexed {
+                    addons::tracked()
+                } else {
+                    Ok(None)
+                }
+            },
+            || -> Result<_> {
+                let inventory = addons::inventory()?;
+                if cmd.compile() || cmd.rules() || cmd.globals() {
+                    lua = Some(lua::Lua::load(cmd, &inventory)?);
+                }
+                Ok(inventory)
+            },
+        );
+        let inventory = sources?;
+        let mut addons = if indexed || inspect {
+            addons::manifests(&inventory, tracked?.as_ref(), check || inspect)?
+        } else {
+            Addons::default()
+        };
+        if lua.is_none() && (inspect || check) {
+            extra = addons
+                .parts
+                .par_iter()
+                .flat_map_iter(|(name, a)| a.handwritten(name).map(|(_, p)| p))
+                .map(|p| Ok((p.clone(), source::read(p)?)))
+                .collect::<Result<_>>()?;
+        }
+        let raw = lua.as_ref().map_or(&extra, |l| &l.raw);
+        let code: addons::Parsed = raw.par_iter().map(|(p, s)| (p, lexer::lex(s))).collect();
+        let (parsed, scan) = rayon::join(
+            || {
+                if cmd.globals() || check || inspect {
+                    lua::analyze(&code)
+                } else {
+                    Ok(lua::Analyses::new())
+                }
+            },
+            || {
+                if indexed {
+                    addons::scan(&mut addons, raw, &code, check)
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        scan?;
+        Ok((inventory, addons, lua.as_ref(), code, parsed?))
     })?;
-    let (checks, graph) = rayon::join(
-        || -> Result<_> {
-            let Some(lua) = &lua else { return Ok(true) };
-            let mut ok = !cmd.compile() || lua.compiled();
-            if let Some(mut names) = ui? {
-                names.saves(&inventory.tocs);
-                ok &= lua.check(cmd, names)?;
-            }
-            Ok(ok)
+    let mut ok = !cmd.compile() || lua.unwrap().compiled();
+    let (checks, (violations, seams)) = rayon::join(
+        || -> Result<bool> {
+            let Some(mut names) = ui? else { return Ok(true) };
+            names.saves(&inventory.tocs);
+            lua.unwrap().check(cmd, names, &code, &parsed)
         },
-        || -> Result<_> {
-            if !indexed {
-                return Ok(None);
-            }
-            let empty = Sources::new();
-            let raw = lua.as_ref().map_or(&empty, |l| &l.raw);
-            let addons = addons::scan(&inventory, raw, tracked?.as_ref(), cmd.dependencies())?;
-            let violations = cmd.dependencies().then(|| addons.violations());
-            Ok(Some(CheckedAddons { addons, violations }))
+        || {
+            rayon::join(
+                || check.then(|| addons.violations()),
+                || {
+                    if inspect || check {
+                        seams::run(cmd, &addons, &parsed)
+                    } else {
+                        Ok(true)
+                    }
+                },
+            )
         },
     );
-    Ok((checks?, graph?))
+    ok &= checks? & seams?;
+    Ok((ok, indexed.then_some(CheckedAddons { addons, violations })))
 }
 
 fn run() -> Result<bool> {

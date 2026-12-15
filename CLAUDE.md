@@ -202,7 +202,10 @@ Some headers still lack facts CLAUDE.md held: `docs/parked-headers.md` keeps the
   names what it uses; no glob of the crate root) and `tools/`' imports (no cycles; a tool
   imports another for more than a constant). `wc-dev check-deps` holds all three
   (`--graph` prints them); what it still finds is listed once, `tools/deps_known.txt`, each with
-  what removes it, so the list only shrinks.
+  what removes it, so the list only shrinks. The same check holds the file boundaries
+  inside each hand-written addon. `tools/seams_known.txt` records forward references
+  by file pair, shared state by symbol and participating file, and cycles by component.
+  Fix new facts and delete resolved lines. Compendium model dependencies on UI always fail.
 - **A file of ours runs a second time as it ran** (`wow-companion dev-load` runs a changed file
   again in the running game): what it builds at load that outlives the run (a registry, a listening
   frame, a hook, state a load event or another file filled) is kept in its published table or
@@ -276,6 +279,12 @@ The verifier builds it and runs that same suite. Individual commands are `wc-dev
 (Lua 5.1 syntax and compiler limits, including player addons and modules), `wc-dev luaglobals --notes`,
 `wc-dev luarules` (a trailing `-- rules: ok(rule-name) reason` accepts that rule on that line),
 `wc-dev luarules --self-test` and `wc-dev check-deps`.
+Use `wc-dev seams --summary` for per-addon counts and `wc-dev seams --json` for facts,
+symbols on each edge, file-scope references and source locations. The analyzer follows
+literal paths, lexical aliases, the private addon table, published tables, literal
+`WC.Kept` keys and direct cross-file `.bind` calls. It counts computed indexes and
+unresolved bind arguments separately. It cannot infer arbitrary runtime keys,
+metatable behavior, callback arguments or dynamically executed code.
 Use `wc-dev impact --json <paths>` or `wc-dev impact --git` to select tests.
 Passing paths to `lint` adds impact to the full check. Derived data in `target/wc-dev` is keyed by
 the executable and input contents, including when the verifier runs with `--strict`.

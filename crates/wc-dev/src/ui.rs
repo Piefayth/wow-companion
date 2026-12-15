@@ -14,6 +14,16 @@ pub struct Names {
 }
 
 impl Names {
+    pub fn key(&self, seed: [u8; 32], control: &str) -> [u8; 32] {
+        let mut hash = blake3::Hasher::new_keyed(&seed);
+        for set in [&self.globals, &self.ours, &self.locked, &self.methods, &self.api] {
+            let mut names: Vec<_> = set.iter().collect();
+            names.sort_unstable();
+            hash.update(&bincode::serialize(&names).unwrap());
+        }
+        *hash.update(control.as_bytes()).finalize().as_bytes()
+    }
+
     fn collect(&mut self, src: &str, xml: bool, addon: bool) {
         if xml {
             self.globals.extend(

@@ -1,6 +1,6 @@
 use crate::{
     graph::{Graph, Set, closure, cycles, join},
-    lexer::{Mode, strip},
+    lexer::{Code, lex},
     source,
 };
 use anyhow::{Context, Result};
@@ -31,6 +31,36 @@ pub struct Addons {
     pub companion: Set,
     pub controllers: Set,
     pub compatibility: Set,
+}
+
+impl Addon {
+    pub fn handwritten<'a>(&'a self, name: &'a str) -> impl Iterator<Item = (&'a str, PathBuf)> {
+        self.files
+            .iter()
+            .filter(move |(rel, _)| !generated(name, rel))
+            .map(move |(rel, _)| (rel.as_str(), Path::new("addon").join(name).join(rel)))
+    }
+}
+pub fn generated_pack(name: &str) -> bool {
+    name.starts_with("Compendium_")
+        || name == "WowCompanion_Items"
+        || name.starts_with("WowCompanion_Walk")
+        || re!(r"^WowCompanion_S[0-9]+$").is_match(name)
+}
+
+pub fn generated(name: &str, rel: &str) -> bool {
+    generated_pack(name)
+        || matches!(
+            (name, rel),
+            (
+                "Harvest_Checklist",
+                "ProfessionSpells.lua" | "Encounters.lua" | "MapOverlays.lua"
+            ) | ("WowCompanion_Agent", "Modules.lua")
+                | ("WowCompanion_Travel", "TravelData.lua")
+                | ("WowCompanion_Market", "Sales.lua")
+                | ("WowCompanion_Mailbox", "Mail.lua")
+                | ("WowCompanion_Link", "Build.lua")
+        )
 }
 
 fn pack(name: &str, rel: &str) -> bool {
@@ -139,7 +169,7 @@ pub fn inventory() -> Result<Inventory> {
     Ok(Inventory { tocs, lua })
 }
 
-pub fn scan(inventory: &Inventory, raw: &Sources, tracked: Option<&Set>, check: bool) -> Result<Addons> {
+pub fn manifests(inventory: &Inventory, tracked: Option<&Set>, check: bool) -> Result<Addons> {
     let mut result = Addons::default();
     let mut required = Graph::new();
     let mut lazy = Set::new();
@@ -252,11 +282,17 @@ pub fn scan(inventory: &Inventory, raw: &Sources, tracked: Option<&Set>, check: 
         .iter()
         .map(|(name, a)| (name.clone(), &(&a.deps | &a.optional) & &names))
         .collect();
+    Ok(result)
+}
+
+pub type Parsed<'a> = BTreeMap<&'a PathBuf, Code<'a>>;
+
+pub fn scan(result: &mut Addons, raw: &Sources, parsed: &Parsed, check: bool) -> Result<()> {
     result.parts.par_iter_mut().try_for_each(|(name, a)| -> Result<_> {
         let calls: Vec<_> = a
             .files
             .par_iter_mut()
-            .map(|(rel, code)| scan_file(name, rel, code, raw, check))
+            .map(|(rel, code)| scan_file(name, rel, code, raw, parsed, check))
             .collect::<Result<_>>()?;
         for (method, value) in calls.into_iter().flatten() {
             let set = match method.as_str() {
@@ -270,10 +306,17 @@ pub fn scan(inventory: &Inventory, raw: &Sources, tracked: Option<&Set>, check: 
         }
         Ok(())
     })?;
-    Ok(result)
+    Ok(())
 }
 
-fn scan_file(name: &str, rel: &str, code: &mut String, raw: &Sources, check: bool) -> Result<Vec<(String, String)>> {
+fn scan_file(
+    name: &str,
+    rel: &str,
+    code: &mut String,
+    raw: &Sources,
+    parsed: &Parsed,
+    check: bool,
+) -> Result<Vec<(String, String)>> {
     let data = pack(name, rel);
     let mut found = Vec::new();
     if data && !check {
@@ -297,23 +340,40 @@ fn scan_file(name: &str, rel: &str, code: &mut String, raw: &Sources, check: boo
         &owned
     };
     if data {
-        *code = strip(&header(text), Mode::Dependencies).text;
+        *code = lex(&header(text)).text;
         return Ok(found);
     }
+    let local;
+    let file = if let Some(c) = parsed.get(&path) {
+        c
+    } else {
+        local = lex(text);
+        &local
+    };
     if check {
-        *code = strip(text, Mode::Dependencies).text;
+        code.clone_from(&file.text);
     }
-    let nocom = strip(text, Mode::Comments).text;
-    let calls = re!(
-        r#"(\b(?:IsAddOnLoaded|LoadAddOn|WC\.Send|g\.send|WC\.Provide|WC\.Use|WC\.Has)|:On)\s*\(\s*["']([^"']+)["']"#
-    );
-    for m in calls.captures_iter(&nocom) {
-        if matches!(&m[1], "IsAddOnLoaded" | "LoadAddOn")
-            && !nocom[m.get(0).unwrap().end()..].trim_start().starts_with(')')
-        {
+    for (i, t) in file.tokens.iter().enumerate() {
+        let Some(value) = t.literal() else { continue };
+        let at = |n: usize| file.tokens.get(n).map_or("", |v| v.s);
+        if i < 2 || at(i - 1) != "(" {
             continue;
         }
-        found.push((m[1].to_owned(), m[2].to_owned()));
+        let method = match at(i - 2) {
+            name @ ("IsAddOnLoaded" | "LoadAddOn") if at(i + 1) == ")" => name.to_owned(),
+            "On" if i >= 3 && at(i - 3) == ":" => ":On".into(),
+            name if i >= 4
+                && at(i - 3) == "."
+                && matches!(
+                    (at(i - 4), name),
+                    ("g", "send") | ("WC", "Send" | "Provide" | "Use" | "Has")
+                ) =>
+            {
+                format!("{}.{name}", at(i - 4))
+            }
+            _ => continue,
+        };
+        found.push((method, value.to_owned()));
     }
     Ok(found)
 }
@@ -341,47 +401,6 @@ fn external(word: &str) -> Option<&str> {
         | "LayerSwap" => word,
         _ => return None,
     })
-}
-
-fn compendium(a: &Addon, out: &mut Set) {
-    let mut modules: Set = a
-        .files
-        .iter()
-        .filter(|(p, _)| p.starts_with("Book") || p == "Fused.lua")
-        .map(|(p, _)| p[..p.len() - 4].to_owned())
-        .collect();
-    let tab = Set::from(["BookNav".into(), "BookUI".into()]);
-    modules.extend(tab.clone());
-    let mut loaded = Set::new();
-    for (path, code) in &a.files {
-        loaded.insert(path[..path.len() - 4].into());
-        if path == "BookTab.lua" {
-            loaded.extend(tab.clone());
-        }
-        let model = path.ends_with("Model.lua")
-            || matches!(
-                path.as_str(),
-                "BookStore.lua" | "BookPlaces.lua" | "BookMarket.lua" | "BookIndex.lua"
-            );
-        for m in re!(r"\b(?:C|HarvestChecklist)\.(\w+)").captures_iter(code) {
-            let module = &m[1];
-            if !modules.contains(module) {
-                continue;
-            }
-            let reason = if model
-                && matches!(
-                    module,
-                    "BookMap" | "BookGuide" | "BookList" | "BookPreview" | "BookTab" | "BookNav" | "BookUI"
-                ) {
-                "model reads UI"
-            } else if !loaded.contains(module) {
-                "forward reference"
-            } else {
-                continue;
-            };
-            out.insert(format!("{reason} Harvest_Checklist/{path} -> {module}"));
-        }
-    }
 }
 
 impl Addons {
@@ -419,9 +438,6 @@ impl Addons {
         let mut used = Graph::new();
         let mut decl = Graph::new();
         for (name, a) in &self.parts {
-            if name == "Harvest_Checklist" {
-                compendium(a, &mut out)
-            }
             let mut declared = &a.deps | &a.optional;
             let uses = used.entry(name.clone()).or_default();
             if let Some(m) = re!(r"^(WowCompanion_Walk\d+)_\d+$").captures(name) {
@@ -605,28 +621,6 @@ mod tests {
             .into_iter()
             .map(String::from)
             .collect()
-        );
-    }
-
-    #[test]
-    fn compendium_model_and_load_order() {
-        let a = Addon {
-            files: vec![
-                ("BookStore.lua".into(), "C.BookMap.open(); C.Fused.read()".into()),
-                ("BookTab.lua".into(), "C.BookNav.open()".into()),
-                ("Fused.lua".into(), String::new()),
-                ("BookMap.lua".into(), String::new()),
-            ],
-            ..Default::default()
-        };
-        let mut errors = Set::new();
-        compendium(&a, &mut errors);
-        assert_eq!(
-            errors,
-            Set::from([
-                "model reads UI Harvest_Checklist/BookStore.lua -> BookMap".into(),
-                "forward reference Harvest_Checklist/BookStore.lua -> Fused".into()
-            ])
         );
     }
 

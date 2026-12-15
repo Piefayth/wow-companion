@@ -1,0 +1,171 @@
+# wc-dev check-deps and lint compare these exact facts. Fix NEW facts and delete GONE lines.
+# Run wc-dev seams --summary for counts or --json for edges, symbols and source locations.
+# xf-write ADDON SYMBOL WRITER.lua   One per file writing a symbol shared by at least two writers.
+# xf-read ADDON SYMBOL READER.lua    One per reader with a different writer of mutable data.
+# fwd-ref ADDON READER.lua -> OWNER.lua   One per file pair reading a later writer in .toc order.
+# scc ADDON A.lua,B.lua,...   One per component of at least two files, sorted by relative path.
+# Layer violations always fail and cannot be listed. Order is ordinal across all facts.
+# @private is the addon's second chunk argument. Kept:KEY identifies an unpublished WC.Kept table.
+# A bare global guarded by G = G or {} declares a namespace. Its first load provides the root.
+# An individual field with one file-scope assignment and no mutation is constant for this check.
+# Computed keys have no invented name. Indexed writes to named data fields mutate the field.
+fwd-ref Harvest Core.lua -> Journal.lua
+fwd-ref Harvest Core.lua -> Model.lua
+fwd-ref Harvest Journal.lua -> Edges.lua
+fwd-ref Harvest Journal.lua -> Height.lua
+fwd-ref Harvest Journal.lua -> Holidays.lua
+fwd-ref Harvest Journal.lua -> Travel.lua
+fwd-ref Harvest Journal.lua -> Vendors.lua
+fwd-ref Harvest Journal.lua -> Windows.lua
+fwd-ref Harvest Soft.lua -> Edges.lua
+fwd-ref Harvest Travel.lua -> Taxis.lua
+fwd-ref Harvest Units.lua -> Edges.lua
+fwd-ref SimpleController Core.lua -> Editor.lua
+fwd-ref SimpleController_Bars API.lua -> Bars.lua
+fwd-ref SimpleController_Group Cells.lua -> Auras.lua
+fwd-ref SimpleController_Group Cells.lua -> Cursor.lua
+fwd-ref SimpleController_Group Cells.lua -> Group.lua
+fwd-ref SimpleController_Group Cursor.lua -> Group.lua
+fwd-ref SimpleController_Group Paint.lua -> Cursor.lua
+fwd-ref SimpleController_Group Paint.lua -> Group.lua
+fwd-ref SimpleController_Spin Settings.lua -> Spin.lua
+fwd-ref SimpleController_Wheels Place.lua -> Settings.lua
+fwd-ref SimpleController_Wheels Ring.lua -> Settings.lua
+fwd-ref SimpleController_Wheels Wheel.lua -> Settings.lua
+fwd-ref WowCompanion_Link Chat.lua -> ChatWheel.lua
+fwd-ref WowCompanion_Link ChatWheel.lua -> Status.lua
+fwd-ref WowCompanion_Link Conversations.lua -> Link.lua
+fwd-ref WowCompanion_Link Conversations.lua -> Status.lua
+fwd-ref WowCompanion_Link Conversations.lua -> Strip.lua
+fwd-ref WowCompanion_Link Link.lua -> Chat.lua
+fwd-ref WowCompanion_Link Link.lua -> Stream.lua
+fwd-ref WowCompanion_Link Link.lua -> Strip.lua
+fwd-ref WowCompanion_Link Pad.lua -> Link.lua
+fwd-ref WowCompanion_Link Stream.lua -> Status.lua
+fwd-ref WowCompanion_Link Stream.lua -> Strip.lua
+fwd-ref WowCompanion_Link Strip.lua -> Status.lua
+fwd-ref WowCompanion_Loot Loot.lua -> LootData.lua
+fwd-ref WowCompanion_Market Market.lua -> Coins.lua
+fwd-ref WowCompanion_Market Market.lua -> Stats.lua
+fwd-ref WowCompanion_Market Market.lua -> Trade.lua
+fwd-ref WowCompanion_Market Price.lua -> Mail.lua
+scc Harvest Anchors.lua,Character.lua,Core.lua,Edges.lua,Height.lua,Holidays.lua,Journal.lua,Kills.lua,Model.lua,Path.lua,Taxis.lua,Travel.lua,Units.lua,Vendors.lua,Windows.lua
+scc SimpleController Core.lua,Editor.lua
+scc SimpleController_Bars API.lua,Bars.lua
+scc SimpleController_Group Cells.lua,Cursor.lua,Group.lua,Paint.lua
+scc SimpleController_Spin Settings.lua,Spin.lua
+scc SimpleController_Wheels Ring.lua,Settings.lua,Wheel.lua
+scc WowCompanion_Link Chat.lua,ChatWheel.lua,Conversations.lua,Link.lua,Pad.lua,Status.lua,Stream.lua,Strip.lua
+scc WowCompanion_Loot Loot.lua,LootData.lua
+scc WowCompanion_Market Market.lua,Trade.lua
+xf-read Harvest Harvest.counts Core.lua
+xf-read Harvest Harvest.counts Height.lua
+xf-read Harvest Harvest.counts Journal.lua
+xf-read Harvest Harvest.lists Core.lua
+xf-read Harvest Harvest.mapListeners.last Core.lua
+xf-read Harvest Harvest.model Character.lua
+xf-read Harvest Harvest.model Containers.lua
+xf-read Harvest Harvest.model Core.lua
+xf-read Harvest Harvest.model Edges.lua
+xf-read Harvest Harvest.model Handins.lua
+xf-read Harvest Harvest.model Holidays.lua
+xf-read Harvest Harvest.model Kills.lua
+xf-read Harvest Harvest.model Path.lua
+xf-read Harvest Harvest.model Pois.lua
+xf-read Harvest Harvest.model Questlines.lua
+xf-read Harvest Harvest.model Quests.lua
+xf-read Harvest Harvest.model Taxis.lua
+xf-read Harvest Harvest.model Trainers.lua
+xf-read Harvest Harvest.model Travel.lua
+xf-read Harvest Harvest.model Units.lua
+xf-read Harvest Harvest.model Vignettes.lua
+xf-read Harvest Harvest.model Windows.lua
+xf-read Harvest Harvest.model.drunk Units.lua
+xf-read Harvest Harvest.model.flightNode Travel.lua
+xf-read Harvest Harvest.model.flightShut Travel.lua
+xf-read Harvest HarvestDB.on Height.lua
+xf-read Harvest HarvestDB.on Path.lua
+xf-read Harvest HarvestDB.on Windows.lua
+xf-read Harvest_Checklist HarvestChecklist.Book.RECORD_KINDS BookStore.lua
+xf-read Harvest_Checklist HarvestChecklist.BookIndex BookEntityModel.lua
+xf-read Harvest_Checklist HarvestChecklist.BookIndex BookItemModel.lua
+xf-read Harvest_Checklist HarvestChecklist.BookIndex BookListModel.lua
+xf-read Harvest_Checklist HarvestChecklist.BookIndex BookPlaces.lua
+xf-read Harvest_Checklist HarvestChecklist.BookIndex BookPreview.lua
+xf-read Harvest_Checklist HarvestChecklist.BookIndex BookRecipeModel.lua
+xf-read Harvest_Checklist HarvestChecklist.BookIndex BookSpellModel.lua
+xf-read Harvest_Checklist HarvestChecklist.BookIndex BookStore.lua
+xf-read Harvest_Checklist HarvestChecklist.BookIndex BookTab.lua
+xf-read Harvest_Checklist HarvestChecklist.BookIndex BookZoneModel.lua
+xf-read Harvest_Checklist HarvestChecklist.BookIndex Provide.lua
+xf-read Harvest_Checklist HarvestChecklist.BookIndex.ix BookStore.lua
+xf-read Harvest_Checklist HarvestChecklist.BookPlaces.GET_LIST BookItemModel.lua
+xf-read Harvest_Checklist HarvestChecklist.BookPlaces.GET_SIDE BookItemModel.lua
+xf-read Harvest_Checklist HarvestChecklist.BookPlaces.GET_SIDE BookListModel.lua
+xf-read Harvest_Checklist HarvestChecklist.BookStore.loading BookItemModel.lua
+xf-read Harvest_Checklist HarvestChecklist.BookStore.loading BookListModel.lua
+xf-read Harvest_Checklist HarvestChecklist.BookStore.loading BookMap.lua
+xf-read Harvest_Checklist HarvestChecklist.BookStore.loading BookSpellModel.lua
+xf-read Harvest_Checklist HarvestChecklist.BookStore.loading Provide.lua
+xf-read Harvest_Checklist HarvestChecklist.Places.KINDS Creatures.lua
+xf-read Harvest_Checklist HarvestChecklist.journal BookListModel.lua
+xf-read Harvest_Checklist HarvestChecklist.journal BookStore.lua
+xf-read Harvest_Checklist HarvestChecklist.journal.before BookStore.lua
+xf-read Harvest_Checklist HarvestChecklist.journal.source BookStore.lua
+xf-read Harvest_Checklist HarvestChecklist.journal.tx BookListModel.lua
+xf-read Harvest_Checklist HarvestChecklist.journal.tx BookStore.lua
+xf-read Harvest_Checklist HarvestChecklist.journal.tx.live BookStore.lua
+xf-read SimpleController SimpleController.bars Editor.lua
+xf-read SimpleController SimpleController.extras Editor.lua
+xf-read SimpleController SimpleController.onEditor Editor.lua
+xf-read SimpleController SimpleController.targetActions Editor.lua
+xf-read SimpleController_Bars @private.BARS Bars.lua
+xf-read SimpleController_Bars @private.BARS Settings.lua
+xf-read SimpleController_Bars @private.BARS Shared.lua
+xf-read SimpleController_Bars @private.paged Settings.lua
+xf-read SimpleController_Bars @private.placed Bars.lua
+xf-read SimpleController_Bars @private.placed Extras.lua
+xf-read SimpleController_Bars @private.placed Settings.lua
+xf-read SimpleController_Bars SimpleControllerBarsDB.hidePrompts Bars.lua
+xf-read SimpleController_Bars SimpleControllerBarsKeeper API.lua
+xf-read SimpleController_Group @private.RAID Cells.lua
+xf-read SimpleController_Group @private.built Group.lua
+xf-read SimpleController_Group @private.byUnit Paint.lua
+xf-read SimpleController_Group @private.cells Cursor.lua
+xf-read SimpleController_Group @private.cells Paint.lua
+xf-read SimpleController_Group @private.cursor Group.lua
+xf-read SimpleController_Group @private.on Cursor.lua
+xf-read SimpleController_Group @private.on Paint.lua
+xf-read SimpleController_Group @private.party Group.lua
+xf-read SimpleController_Group @private.raid Group.lua
+xf-read SimpleController_Group @private.ring Group.lua
+xf-read SimpleController_Group SimpleControllerGroupDB.layout Cells.lua
+xf-read SimpleController_Wheels SimpleControllerRing.look Ring.lua
+xf-read SimpleController_Wheels SimpleControllerWheelsDB.wheels Place.lua
+xf-read SimpleController_Wheels SimpleControllerWheelsDB.wheels Settings.lua
+xf-read SimpleController_Wheels SimpleControllerWheelsDB.wheels Wheel.lua
+xf-read WowCompanion_Link WC.Conversations.list Pad.lua
+xf-read WowCompanion_Link WC.Conversations.pins CompanionSettings.lua
+xf-read WowCompanion_Link WC.Conversations.pins Pad.lua
+xf-read WowCompanion_Link WowCompanionLinkDB.loads CompanionSettings.lua
+xf-read WowCompanion_Link WowCompanionLinkDB.loads Strip.lua
+xf-read WowCompanion_Loot WowCompanionLootDB.containers LootData.lua
+xf-read WowCompanion_Loot WowCompanionLootDB.fish LootData.lua
+xf-read WowCompanion_Loot WowCompanionLootDB.mobs LootData.lua
+xf-read WowCompanion_Loot WowCompanionLootDB.nodes LootData.lua
+xf-read WowCompanion_Loot WowCompanionLootDB.party LootData.lua
+xf-read WowCompanion_Loot WowCompanionLootDB.session LootData.lua
+xf-read WowCompanion_Loot WowCompanionLootDB.session.at LootData.lua
+xf-read WowCompanion_Loot WowCompanionLootDB.session.g LootData.lua
+xf-read WowCompanion_Loot WowCompanionLootDB.session.k LootData.lua
+xf-read WowCompanion_Market WowCompanionMarketDB.gold Mail.lua
+xf-write Harvest Harvest.counts Core.lua
+xf-write Harvest Harvest.counts Journal.lua
+xf-write Harvest Harvest.lists Core.lua
+xf-write Harvest Harvest.lists Journal.lua
+xf-write Harvest Harvest.mapListeners.last Core.lua
+xf-write Harvest Harvest.mapListeners.last Journal.lua
+xf-write SimpleController_Wheels SimpleControllerRing.look Ring.lua
+xf-write SimpleController_Wheels SimpleControllerRing.look Settings.lua
+xf-write SimpleController_Wheels SimpleControllerWheelsDB.wheels Settings.lua
+xf-write SimpleController_Wheels SimpleControllerWheelsDB.wheels Wheel.lua

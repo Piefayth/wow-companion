@@ -27,39 +27,66 @@ pub fn dependents(graph: &Graph, changed: &Set) -> Set {
         .collect()
 }
 
-pub fn cycles(graph: &Graph) -> Set {
-    fn visit<'a>(g: &'a Graph, k: &'a str, seen: &mut BTreeSet<&'a str>, order: &mut Vec<&'a str>) {
-        if seen.insert(k) {
-            for child in g.get(k).into_iter().flatten() {
-                visit(g, child, seen, order)
+// Tarjan's low link is the earliest active ancestor reachable from a subtree.
+pub fn components(graph: &Graph) -> Vec<Vec<&str>> {
+    #[derive(Default)]
+    struct Walk<'a> {
+        index: BTreeMap<&'a str, usize>,
+        stack: Vec<&'a str>,
+        active: BTreeSet<&'a str>,
+        groups: Vec<Vec<&'a str>>,
+    }
+    impl<'a> Walk<'a> {
+        fn visit(&mut self, g: &'a Graph, k: &'a str) -> usize {
+            let id = self.index.len();
+            self.index.insert(k, id);
+            self.stack.push(k);
+            self.active.insert(k);
+            let mut low = id;
+            for v in g.get(k).into_iter().flatten() {
+                if let Some(&idx) = self.index.get(v.as_str()) {
+                    if self.active.contains(v.as_str()) {
+                        low = low.min(idx);
+                    }
+                } else {
+                    low = low.min(self.visit(g, v));
+                }
             }
-            order.push(k)
+            if low == id {
+                let mut group = Vec::new();
+                loop {
+                    let v = self.stack.pop().unwrap();
+                    self.active.remove(v);
+                    group.push(v);
+                    if v == k {
+                        break;
+                    }
+                }
+                group.sort_unstable();
+                self.groups.push(group);
+            }
+            low
         }
     }
-    let mut rev = Graph::new();
-    let mut seen = BTreeSet::new();
-    let mut order = Vec::new();
-    for (k, vs) in graph {
-        visit(graph, k, &mut seen, &mut order);
-        for v in vs {
-            rev.entry(v.clone()).or_default().insert(k.clone());
+    let mut walk = Walk::default();
+    for k in graph.keys() {
+        if !walk.index.contains_key(k.as_str()) {
+            walk.visit(graph, k);
         }
     }
-    let mut out = Set::new();
-    let mut seen = BTreeSet::new();
-    for k in order.into_iter().rev() {
-        let mut group = Vec::new();
-        visit(&rev, k, &mut seen, &mut group);
-        if group.len() > 1 || graph.get(k).is_some_and(|s| s.contains(k)) {
-            group.sort_unstable();
-            out.insert(group.join(" -> "));
-        }
-    }
-    out
+    walk.groups
+}
+
+pub fn cycles(graph: &Graph) -> Set {
+    components(graph)
+        .into_iter()
+        .filter(|c| c.len() > 1 || graph.get(c[0]).is_some_and(|s| s.contains(c[0])))
+        .map(|c| c.join(" -> "))
+        .collect()
 }
 
 #[test]
-fn components() {
+fn cycles_and_self_loops() {
     let g = Graph::from([
         ("a".into(), Set::from(["b".into()])),
         ("b".into(), Set::from(["a".into(), "c".into()])),
