@@ -610,7 +610,9 @@ local function ensureNav()
 	return K.nav
 end
 
-local function setView(nav, key)
+local function setView(key)
+	local nav = ensureNav()
+	if not nav then return end
 	nav:Top().filter = key
 	if nav:Depth() == 1 then
 		slotState().view = key
@@ -1179,10 +1181,7 @@ draw = function(publication)
 		ui.chips:ClearAllPoints()
 		ui.chips:SetPoint("LEFT", ui.viewFoot, "LEFT", LEFT, 0)
 		ui.chips:SetWidth(math.max(60, fullW - LEFT - RIGHT))
-		local viewH = ui.chips:Set(views, built.viewKey, function(key)
-			local nav = ensureNav()
-			if nav then setView(nav, key) end
-		end)
+		local viewH = ui.chips:Set(views, built.viewKey, setView)
 		viewFootH = math.max(34, viewH + 14)
 		ui.viewFoot:SetHeight(viewFootH)
 		ui.viewFootLine:Fit()
@@ -1680,19 +1679,6 @@ local function moveCursor(dy)
 	draw()
 end
 
-local function stepView(dx)
-	if not (K.built and K.built.views and #K.built.views > 1 and dx ~= 0) then return end
-	local views = K.built.views
-	local n = #views
-	local curIdx = 1
-	for i, v in ipairs(views) do
-		if v.key == K.built.viewKey then curIdx = i break end
-	end
-	local nxt = views[((curIdx - 1 + dx) % n) + 1]
-	local nav = ensureNav()
-	if nav then setView(nav, nxt.key) end
-end
-
 local function guideTarget()
 	local it = P.Chosen()
 	if it and it.secondary then return it.secondary end
@@ -1705,8 +1691,9 @@ end
 
 local pad = {
 	move = function(dx, dy)
-		if dy ~= 0 then moveCursor(dy)
-		elseif dx ~= 0 then stepView(dx) end
+		if dy ~= 0 then return moveCursor(dy) end
+		local views = K.built and K.built.views
+		if dx ~= 0 and views and #views > 1 then setView(K.ui.chips:Turn(views, K.built.viewKey, dx)) end
 	end,
 	crossDown = function() return cross.Down() end,
 	crossUp = function() return cross.Up() end,

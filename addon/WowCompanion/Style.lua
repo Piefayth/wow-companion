@@ -578,13 +578,33 @@ end)
 -- column headers'), its word unchanged.
 Style.CHIP_H = 24
 Style.CHIP_MARK = 9 -- the sort arrow's width, and 3 between it and the word
+local function pickView(self)
+	if self.pick then self.pick(self.key) end
+end
+
+local function selectorButtons(bar)
+	bar:SetHeight(Style.CHIP_H)
+	local made = {}
+	function bar:Turn(views, chosen, dx)
+		local at = 1
+		for i, v in ipairs(views) do if v.key == chosen then at = i end end
+		return views[(at - 1 + dx) % #views + 1].key
+	end
+	function bar:EachText(visit)
+		if not self:IsShown() then return end
+		for _, b in ipairs(made) do
+			if b:IsShown() then visit(b.text) end
+		end
+	end
+	return made
+end
+
 function Style.Chips(parent)
 	local bar = CreateFrame("Frame", nil, parent)
-	bar:SetHeight(Style.CHIP_H)
+	local made = selectorButtons(bar)
 	local band = bar:CreateTexture(nil, "BACKGROUND")
 	band:SetAllPoints()
 	band:SetColorTexture(0, 0, 0, 0.25)
-	local made = {}
 	function bar:Set(chips, chosen, pick, reversed)
 		local x, line = 6, 0
 		local room = bar:GetWidth() - 6
@@ -606,7 +626,7 @@ function Style.Chips(parent)
 					b.mark:SetSize(Style.CHIP_MARK, 8)
 					b.mark:SetPoint("LEFT", b.text, "RIGHT", 3, 0)
 					b.mark:SetVertexColor(Style.GOLD[1], Style.GOLD[2], Style.GOLD[3])
-					b:SetScript("OnClick", function(self) if self.pick then self.pick(self.key) end end)
+					b:SetScript("OnClick", pickView)
 					Style.Hover(b)
 					made[i] = b
 				end
@@ -643,28 +663,13 @@ function Style.Chips(parent)
 		bar:SetHeight((line + 1) * Style.CHIP_H)
 		return bar:GetHeight()
 	end
-	function bar:Turn(chips, chosen, dx)
-		local at = 1
-		for i, c in ipairs(chips) do if c.key == chosen then at = i end end
-		return chips[(at - 1 + dx) % #chips + 1].key
-	end
-	function bar:EachText(visit)
-		if not self:IsShown() then return end
-		for _, b in ipairs(made) do
-			if b:IsShown() then visit(b.text) end
-		end
-	end
 	return bar
 end
 
--- Plain-word view strip (mirroring the conversation strip in the window's header band):
--- caption-face words directly on the panel header's stone, the chosen one gold and the rest
--- Chips' idle parchment, wrapping cleanly onto extra lines if needed. Combat-safe (WC.ChildFrame)
--- with mouse click/hover, Turn cycling, and EachText fade support.
+-- Panel views sit directly on the header stone and clamp each word to the full strip.
 function Style.ViewWords(parent)
 	local bar = WC.ChildFrame("Frame", parent, true)
-	bar:SetHeight(Style.CHIP_H)
-	local made = {}
+	local made = selectorButtons(bar)
 	bar.buttons = made
 	local IDLE = { 0.7, 0.68, 0.62 }
 	local PAD_X, GAP_X = 6, 4
@@ -674,7 +679,7 @@ function Style.ViewWords(parent)
 		b.text = b:CreateFontString(nil, "OVERLAY", Style.FONT.caption)
 		b.text:SetPoint("CENTER", 0, Style.Line(Style.SIZE.caption))
 		b.text:SetWordWrap(false)
-		b:SetScript("OnClick", function(self) if self.pick then self.pick(self.key) end end)
+		b:SetScript("OnClick", pickView)
 		Style.Hover(b)
 		made[i] = b
 		return b
@@ -714,17 +719,6 @@ function Style.ViewWords(parent)
 		local h = (line + 1) * Style.CHIP_H
 		self:SetHeight(h)
 		return h
-	end
-	function bar:Turn(views, chosen, dx)
-		local at = 1
-		for i, v in ipairs(views) do if v.key == chosen then at = i end end
-		return views[(at - 1 + dx) % #views + 1].key
-	end
-	function bar:EachText(visit)
-		if not self:IsShown() then return end
-		for _, b in ipairs(made) do
-			if b:IsShown() then visit(b.text) end
-		end
 	end
 	return bar
 end

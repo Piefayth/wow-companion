@@ -149,9 +149,9 @@ end
 local function lit()
 	rest()
 	local n = 0
-	-- a row's icon is placed by its middle too (Style.Icon), and is no pin
+	-- Row icons share the pins' centre anchor. The pool's array holds every allocated row.
 	local rows = {}
-	for _, b in pairs(UI.rowPool) do rows[b.icon] = true end
+	for _, b in ipairs(UI.rowPool) do rows[b.icon] = true end
 	for _, f in ipairs(FRAMES) do
 		if f.shown and rawget(f, "atlas") and rawget(f, "cx") and not rows[f] and f ~= UI.arrow and inBook(f) and not (f.colour and f.colour[1] == 0) and (f.w or 0) > 18 then n = n + 1 end
 	end
