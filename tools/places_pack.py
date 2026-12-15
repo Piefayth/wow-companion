@@ -899,7 +899,7 @@ def read_pack(path):
     lua = luagame.runtime()
     lua.execute(luagame.ENCODING)
     addon = Path(__file__).resolve().parents[1] / "addon" / "Harvest_Checklist"
-    for filename in ("Game.lua", "Grid.lua", "Sources.lua", "Places.lua", "Fused.lua", "MapArt.lua"):
+    for filename in ("Game.lua", "Grid.lua", "Sources.lua", "Places.lua", "Fused.lua"):
         lua.execute((addon / filename).read_bytes())
     toc, = path.glob("*.toc")
     files = [(path / name).read_bytes() for name in toc.read_text().splitlines() if name.endswith(".lua")]

@@ -191,10 +191,10 @@ return table.concat(MISSES, "\n"), n
 
 COMPENDIUM = r"""
 local C, p = HarvestChecklist, BOOKPAGE
-local u, nav, rows = C.BookUI, C.BookNav, C.BookList
+local u, nav, rows = WowCompanionCompendium.BookUI, WowCompanionCompendium.BookNav, WowCompanionCompendium.BookList
 MOUSE = true
 -- Home: its doors (Nearby, To do, Zones), its need tiles and its search field
-p:Show(); C.BookMode(#C.BookModes)
+p:Show(); WowCompanionCompendium.BookMode(#WowCompanionCompendium.BookModes)
 local function frames(n)
 	for _ = 1, n do
 		TICK(0.6)
@@ -220,11 +220,11 @@ for _, stop in ipairs(keys) do
 	if b.isLit then misses[#misses + 1] = here .. ": lit with the pointer away" end
 	fire(b, "OnEnter")
 	if not b.isLit then misses[#misses + 1] = here .. ": the pointer on it does not light it" end
-	if HarvestChecklist.BookList.shownStop() ~= stop then misses[#misses + 1] = here .. ": the preview is not its own under the pointer" end
+	if WowCompanionCompendium.BookList.shownStop() ~= stop then misses[#misses + 1] = here .. ": the preview is not its own under the pointer" end
 	if rows.selected() ~= sel then misses[#misses + 1] = here .. ": the pointer on it changed the selection" end
 	fire(b, "OnLeave")
 	if b.isLit then misses[#misses + 1] = here .. ": still lit with the pointer gone" end
-	if HarvestChecklist.BookList.shownStop() ~= rows.selected() then misses[#misses + 1] = here .. ": the preview still its own with the pointer gone" end
+	if WowCompanionCompendium.BookList.shownStop() ~= rows.selected() then misses[#misses + 1] = here .. ": the preview still its own with the pointer gone" end
 	fire(b, "OnMouseDown", "RightButton"); fire(b, "OnClick", "RightButton")
 	if rows.selected() == stop then misses[#misses + 1] = here .. ": a right click selected it" end
 end

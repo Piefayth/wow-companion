@@ -168,7 +168,9 @@ The companion's addons (the WowCompanion group, installed and released):
 - `addon/WowCompanion_Travel/`: travel facts from the client's tables (flights, transports, lifts, entrances; `tools/nav/travel.py`), the rules a flight follows, the planner (`Plan.lua`) and the walking maps' reader (`Walk.lua`), loaded on demand (`Travel.lua`)
 - `addon/WowCompanion_Loot/`: loot tallies per creature, node, container and session from Harvest's records; tooltips (`Loot.lua`)
 - `addon/Harvest/`: a standalone journal of what play shows about the game, IDs and numbers only, in `HarvestDB` (`Core.lua`)
-- `addon/Harvest_Checklist/`: the Compendium tab: what Harvest saw and others claim, creatures' places solved, unwalked ground fogged (`Checklist.lua`)
+- `addon/Harvest_Checklist/`: headless Compendium engine: what Harvest saw and others claim, creatures' places solved, models, map-layer solver (`BookLayers.lua`), and providers (`Checklist.lua`)
+- `addon/WowCompanion_Compendium/`: the Compendium UI tab, map canvas, fog art, guide steering, list, and preview (`BookTab.lua`)
+- `addon/Compendium_Professions/`: generated profession lines, spells, recipes, notices, skills, patterns and trainers (`Data.lua`, built by `tools/make_profession_spells.py`)
 - `addon/Compendium_EGLink/`: EG Link players' Forever records (CC BY 4.0), the Compendium's claims, made by `tools/data/eglink_pack.py`
 - `addon/Compendium_DropTables/`: Forever Drop Tables' drop counts (CC BY-SA 4.0), the Compendium's claims, made by `tools/data/droptables_pack.py`
 - `addon/Compendium_Baseline/` supplies unverified Tier 3 gaps from structured facts packed by `tools/data/baseline_pack.py`

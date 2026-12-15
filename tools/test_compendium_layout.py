@@ -6,7 +6,7 @@ if __name__ == "__main__":
     lua, _ = setup(17, plant=True, claims=True)
     lua.execute(r"""
 local c, p, S = HarvestChecklist, BOOKPAGE, WC.Style
-local u, rows, list, P, pv, M = c.BookUI, c.BookList, c.BookListModel, c.BookPlaces, c.BookPreview, c.BookMap
+local u, rows, list, P, pv, M = WowCompanionCompendium.BookUI, WowCompanionCompendium.BookList, c.BookListModel, c.BookPlaces, WowCompanionCompendium.BookPreview, WowCompanionCompendium.BookMap
 MOUSE = true
 p:Show()
 for i = 1, 150 do TICK(.6) end
@@ -78,10 +78,10 @@ assert(pv.factSummary().items[1].label:GetText()=="Est. kill worth")
 c.BookLootModel.killWorth = worth
 MOUSE = true
 for _, a in ipairs(u.more()) do if a[1]=="Map" then a[2]() break end end
-assert(c.BookNav:Top().place.map == 1451 and showsHabitat(M.chosen()))
+assert(WowCompanionCompendium.BookNav:Top().place.map == 1451 and showsHabitat(M.chosen()))
 u.pop()
 u.openSubjectMap(MAP, { travel=true, map=MAP, placed=habitat, key="route", name="Flight" })
-assert(M.chosen().travel and not c.BookGuide.label())
+assert(M.chosen().travel and not WowCompanionCompendium.BookGuide.label())
 u.pop()
 u.pop()
 u.pop()
@@ -109,7 +109,7 @@ for _, mouse in ipairs({true,false}) do
     u.push(P.chart(101))
     local height = pv.chart():GetHeight()
     for _, index in ipairs({1,2,3}) do
-        c.BookNav:Top().read = index
+        WowCompanionCompendium.BookNav:Top().read = index
         u.drawShown()
         assert(pv.chart():GetHeight()==height and height>0)
         local bottom, count = height, 0
@@ -214,14 +214,14 @@ u.drawShown()
 assert(u.header.state:GetText()=="", "pending list still shows a count")
 assert(room==u.header.trail.room, "waiting moved the trail")
 local bar = u.header.progress
-u.wait:Update(c.BookNav:Top(),1,2,"Working out where it walks",1,1,true,true)
+u.wait:Update(WowCompanionCompendium.BookNav:Top(),1,2,"Working out where it walks",1,1,true,true)
 u.drawShown()
 assert(bar:IsShown() and u.header.state:GetText()=="" and room==u.header.trail.room)
 assert(bar.text:GetText()=="50%" and bar.text:GetStringWidth()<=bar:GetWidth())
 assert(u.header.trail.x + room < p.host.head:GetWidth() + bar.pts.RIGHT[1] - bar:GetWidth())
 u.wait:Cancel()
 MOUSE=false
-c.BookRedraw()
+WowCompanionCompendium.BookRedraw()
 assert(not u.dock.frame:IsShown() and pv.frame().pts.BOTTOMRIGHT[2]==S.PANEL_PAD)
 """)
     print("Stable map, chart, dock and trail through detail and input changes. Shared specs unchanged.")

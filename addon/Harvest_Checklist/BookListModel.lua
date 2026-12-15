@@ -517,7 +517,8 @@ local function hitRow(row)
 		it = { key=l.key, name=l.name, link={quest=l.quest}, atlas=Fmt.ART.quest, unseen=ref,
 			dest=WC.Row.Place(P.thing(l.key)), right="Quest" }
 	elseif l.recipe then
-		it = { key=l.key, name=C.Recipes[l.recipe][1], link={spell=l.recipe},
+		local recipes = Src.Professions().Recipes
+		it = { key=l.key, name=recipes and recipes[l.recipe] and recipes[l.recipe][1] or ("Recipe " .. l.recipe), link={spell=l.recipe},
 			dest = WC.Row.Place(P.thing(l.key)), resolve=recipeHit, why="recipe" }
 	elseif l.item then
 		-- the packs' name of it (the client's), the game's with its icon and its first way to get it
@@ -868,14 +869,15 @@ local function model(ent)
 			return { items = items, chips = chips, chip = ent.filter or "all", count = n, clear = clear }
 		else
 			local ready = C.Ready()
-			for line, ids in pairs(C.LineRecipes) do
+			local prof = Src.Professions()
+			for line, ids in pairs(prof.LineRecipes or {}) do
 				local name = R.SkillLineName(line) or ("Skill " .. line)
 				local confirmed = 0
 				if ready then
 					for _, spell in ipairs(ids) do if FX.recipeWitness(spell) then confirmed = confirmed + 1 end end
 				end
 				items[#items + 1] = { key = "line:" .. line, name = name, right = ready and plural(confirmed, "recipe", "recipes") or Fmt.PENDING,
-					icon = C.ProfessionIcons and C.ProfessionIcons[line] or nil, dest = WC.Row.Place(P.list("recipes", line, name)) }
+					icon = prof.ProfessionIcons and prof.ProfessionIcons[line] or nil, dest = WC.Row.Place(P.list("recipes", line, name)) }
 			end
 			table.sort(items, byName)
 			waiting = not ready

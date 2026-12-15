@@ -284,14 +284,14 @@ local function inspect()
         end
     end
 
-    local C = HarvestChecklist
-    local book = C.BookUI
+    local W = WowCompanionCompendium
+    local book = W.BookUI
     local activeOwner,det
     if book.page and book.page:IsVisible() then
-        local rows = C.BookList
-        activeOwner,det=book,C.BookPreview.frame()
+        local rows = W.BookList
+        activeOwner,det=book,W.BookPreview.frame()
         res.owner_kind=book.name
-        res.nav_depth=C.BookNav:Depth()
+        res.nav_depth=W.BookNav:Depth()
         res.chosen=rows.ident(rows.selected())
         scanItems(rows.items(),rows.pool(),rows.selectedItem())
     else

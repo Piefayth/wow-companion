@@ -16,8 +16,8 @@ class Stability(unittest.TestCase):
         self.run_lua = sim.lua.execute
         self.run_lua("""
             assert(_VERSION == "Lua 5.1")
-            C = HarvestChecklist
-            P, U, S, X, R = C.BookPlaces, C.BookUI, C.BookStore, C.BookIndex, C.BookList
+            C, W = HarvestChecklist, WowCompanionCompendium
+            P, U, S, X, R = C.BookPlaces, W.BookUI, C.BookStore, C.BookIndex, W.BookList
             WC.Companion.Open("compendium", P.home())
         """)
         sim.tick(frames=12)
@@ -53,7 +53,7 @@ class Stability(unittest.TestCase):
             local services = {place=P.list("services", nil, "Services")}
             local home, all = snapshot(R.items()), snapshot(LM.of(services).items)
             local function redraw()
-                C.BookRedraw()
+                W.BookRedraw()
                 compare(home, R.items())
                 compare(all, LM.of(services).items)
             end
@@ -112,7 +112,7 @@ class Stability(unittest.TestCase):
                 P.thing("item:8170"), P.thing("npc:15174"), P.thing("quest:8318"),
                 P.thing("recipe:2329"), P.spell(2329)}
             for _,p in ipairs(X.PICKS) do pages[#pages+1] = P.list("pick",p.key,p.name) end
-            local map = P.map(C.BookNav:Top())
+            local map = P.map(W.BookNav:Top())
             map.map = 1451
             pages[#pages+1] = map
             C.journal.tx.restored = true
@@ -121,11 +121,11 @@ class Stability(unittest.TestCase):
                 local n = 0
                 local fmt = C.BookFormat
                 while S.jobs[slot] do
-                    local W = C.BookReader()
-                    local wants, reader, awaited = fmt.wants, S.reader(), W.awaited
+                    local readerObj = W.BookReader()
+                    local wants, reader, awaited = fmt.wants, S.reader(), readerObj.awaited
                     WC.Step(S.jobs[slot],0)
                     assert(fmt.wants == wants and S.reader() == reader, "suspended reader leaked "..slot)
-                    assert(W.awaited == awaited, "suspended dependencies leaked")
+                    assert(readerObj.awaited == awaited, "suspended dependencies leaked")
                     n = n+1
                     assert(n < 50000, slot)
                 end
@@ -133,20 +133,20 @@ class Stability(unittest.TestCase):
             end
             resumes = 0
             function inspect(page)
-                local W = C.BookReader()
-                local slot = "model:"..tostring(W)
+                local readerObj = W.BookReader()
+                local slot = "model:"..tostring(readerObj)
                 for i=1,600 do
                     resumes = resumes + drain(slot)
-                    local q = W.spell
+                    local q = readerObj.spell
                     if q then drain(q.slot) end
-                    if W.request.result or U.listDirty then C.BookRedraw() end
+                    if readerObj.request.result or U.listDirty then W.BookRedraw() end
                     local pending = U.model.pendingModel
                     for _,row in ipairs(R.items()) do if row.key == "pending" then pending = true end end
                     if not pending then break end
                     TICK(1/60,true)
                     assert(i<600,"stuck on "..page.id)
                 end
-                assert(C.BookNav:Top().place.id == page.id, page.id)
+                assert(W.BookNav:Top().place.id == page.id, page.id)
                 assert(U.page:IsVisible() and not U.model.pendingModel, page.id)
                 local function preview(b)
                     b:GetScript("OnEnter")(b)
@@ -156,7 +156,7 @@ class Stability(unittest.TestCase):
                         R.choose(stop)
                         assert(R.selected() == stop)
                         b = assert(R.painted()[stop])
-                        C.BookPreview.draw()
+                        W.BookPreview.draw()
                         if WC.Mouse() then
                             b:GetScript("OnMouseDown")(b,"RightButton")
                             b:GetScript("OnClick")(b,"RightButton")
@@ -168,8 +168,8 @@ class Stability(unittest.TestCase):
                 end
                 if page.kind == "map" then
                     U.drawShown()
-                    U.showMore(C.BookMap.frame(),U.more())
-                    assert(C.BookMap.frame():IsVisible())
+                    U.showMore(W.BookMap.frame(),U.more())
+                    assert(W.BookMap.frame():IsVisible())
                     return 0
                 end
                 local targets = {}

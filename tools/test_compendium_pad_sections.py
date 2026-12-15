@@ -12,7 +12,7 @@ def run(height):
     lua.globals().HEIGHT = height
     return lua.execute(r"""
 local c,p=HarvestChecklist,BOOKPAGE
-local u,n,R=c.BookUI,c.BookNav,c.BookList
+local u,n,R=WowCompanionCompendium.BookUI,WowCompanionCompendium.BookNav,WowCompanionCompendium.BookList
 local function tick()
     TICK(1/60, true)
 end
@@ -21,7 +21,7 @@ local function lamp()
     for _,b in ipairs(R.pool()) do
         if b:IsVisible() and b.lit:IsShown() then
             assert(not lit,"two rows lit")
-            assert(-b.oy<HarvestChecklist.BookList.viewH() and -b.oy+b:GetHeight()>0,"unseen row lit")
+            assert(-b.oy<WowCompanionCompendium.BookList.viewH() and -b.oy+b:GetHeight()>0,"unseen row lit")
             lit=b.entry
         end
     end
@@ -34,7 +34,7 @@ end
 WINDOW=CreateFrame("Frame")
 p:Show()
 R.scrollFrame():SetHeight(HEIGHT)
-c.BookMode(1)
+WowCompanionCompendium.BookMode(1)
 local depth=n:Depth()
 local function chrome()
     local pos=u.body.pts.TOPLEFT
@@ -56,7 +56,7 @@ for i=1,2000 do
 end
 assert(ready and chrome()==initialChrome)
 local function walk(mode,heading)
-    c.BookMode(mode)
+    WowCompanionCompendium.BookMode(mode)
     -- Expected order comes from the section's contents, not cursor/scroll state or stop indices.
     local rows,section,enter={},nil,nil
     for _,it in ipairs(R.items()) do
@@ -85,13 +85,13 @@ local function walk(mode,heading)
         step(1,i)
         if i==enter then
             local scroll=R.scroll()
-            c.BookRedraw(); check(i)
+            WowCompanionCompendium.BookRedraw(); check(i)
             p.pad.crossDown()
             assert(n:Depth()==depth+1 and n:Top().place.id==rows[i].dest.place.id,"Cross opened wrong creature")
             tick();p.pad.circle();tick();check(i)
             assert(n:Depth()==depth and n:Top().filter=="all" and R.scroll()==scroll,"Back lost list position")
             -- Switching input preserves the record and scroll position.
-            MOUSE=true;c.BookRedraw()
+            MOUSE=true;WowCompanionCompendium.BookRedraw()
             assert(lamp() and lamp().key==rows[i].key and not crossWords() and R.scroll()==scroll)
             local pointed
             for _,b in ipairs(R.pool()) do if b:IsVisible() and b.entry and b.entry.key==rows[i].key then pointed=b end end
@@ -103,20 +103,20 @@ local function walk(mode,heading)
             u.header.back:GetScript("OnClick")(u.header.back);tick()
             -- back: the list where it was, the creature still the one selected
             assert(n:Depth()==depth and lamp() and lamp().key==rows[i].key and R.scroll()==scroll,"mouse Back lost the selection or moved a row")
-            MOUSE=false;c.BookRedraw();check(i)
+            MOUSE=false;WowCompanionCompendium.BookRedraw();check(i)
         end
     end
     for i=#rows-1,1,-1 do step(-1,i) end
     return #rows
 end
 -- A return to the same reader holds its provisional grouping. Reopening starts a fresh distance ranking.
-local old=c.BookReader()
+local old=WowCompanionCompendium.BookReader()
 p:Hide()
 assert(not c.BookStore.owners[old])
 p:Show()
-assert(c.BookReader()~=old)
+assert(WowCompanionCompendium.BookReader()~=old)
 local nearby=walk(1,"Farther")
-for i,m in ipairs(c.BookModes) do
+for i,m in ipairs(WowCompanionCompendium.BookModes) do
     if m.set=="recording" and m.filter=="all" then return ready,nearby,walk(i,"Never killed") end
 end
 error("missing Recording")

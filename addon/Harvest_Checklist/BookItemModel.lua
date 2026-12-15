@@ -201,8 +201,8 @@ function Item.itemSections(id, links, variant, block)
 	-- a pattern's recipes: what reading it teaches, and what Blizzard said of learning from it
 	local teaches = Recipe.teachesSection(id)
 	if teaches then out[#out + 1] = teaches end
-	local effects, taught = {}, {}
-	for _, spell in ipairs(Recipe.patternRecipes(id) or {}) do taught[spell] = C.Recipes[spell] end
+	local effects, taught, recipes = {}, {}, Src.Professions().Recipes
+	for _, spell in ipairs(Recipe.patternRecipes(id) or {}) do taught[spell] = recipes and recipes[spell] end
 	for _, spell in ipairs(C.Spells.OfItem(id)) do
 		if not taught[spell] and FX.spellSeen(spell) then effects[#effects + 1] = C.BookSpellModel.row(spell) end
 	end
@@ -211,7 +211,8 @@ function Item.itemSections(id, links, variant, block)
 	for _, s2 in ipairs(waySections or {}) do if s2.part == "teachers" then out[#out + 1] = s2 end end
 	-- the recipes that take it (the client's), then those the player's characters know (the game's own
 	-- schematic of each); what makes it is Get it's
-	local using = Recipe.recipeRows(C.RecipesUsing[id])
+	local ru = Src.Professions().RecipesUsing
+	local using = Recipe.recipeRows(ru and ru[id])
 	if #using > 0 then out[#out + 1] = { part = "used-in", label = "Used in", right = tostring(#using), rows = using } end
 	local used, seenRecipe = {}, {}
 	for _, known in C.Checkpoint.Each(Store.book.recipes or {}) do
@@ -579,7 +580,9 @@ end
 -- unseen (no known way to get it) }, and their total { copper, least (a price missing), checking }
 -- (nil when no price is known). { icon, name, sub, presence, facts, materials, total }
 function Item.recipePeek(spell)
-	local r = C.Recipes[spell]
+	local p = Src.Professions()
+	local r = p.Recipes and p.Recipes[spell]
+	if not r then return nil end
 	local _, group = Recipe.recipeGroupOf(spell)
 	local out = { icon = Recipe.recipeIcon(spell), name = r[1], sub = ("%s · skill %s"):format(group[1], Recipe.skillWords(spell)),
 		facts = {}, materials = {} }
@@ -613,7 +616,7 @@ function Item.recipePeek(spell)
 		local mine, other = knownBy(spell)
 		if mine then fact("Learn", "You know this") end
 		local teachers = Recipe.teachersOf(spell)
-		local patterns = C.RecipePatterns[spell]
+		local patterns = p.RecipePatterns and p.RecipePatterns[spell]
 		if #teachers > 0 then
 			local t = teacherRow(spell, teachers[1].npc)
 			fact("Learn", t.name, t.right ~= "" and t.right or nil)
@@ -688,9 +691,9 @@ local function factSentence(line, id)
 	if q then return ("The game lists it as a reward of %s; nobody has been seen given it."):format(questName(tonumber(q))) end
 	local spells = line:match("^Recipe in client data: ([%d, ]+)")
 	if spells then
-		local named = {}
+		local named, recipes = {}, Src.Professions().Recipes
 		for s in spells:gmatch("%d+") do
-			local r = C.Recipes[tonumber(s)]
+			local r = recipes and recipes[tonumber(s)]
 			named[#named + 1] = r and r[1] or ("recipe " .. s)
 		end
 		return ("The game lists a recipe that makes it: %s."):format(table.concat(named, ", "))
@@ -905,7 +908,9 @@ local function hasWords(name, q) return name ~= nil and name:lower():find(q, 1, 
 -- name of the material that matched (its row then says "uses X"); nil when none does. Names the game
 -- or other players' records already hold, none asked for
 function Item.recipeMatch(spell, q)
-	local r = C.Recipes[spell]
+	local recipes = Src.Professions().Recipes
+	local r = recipes and recipes[spell]
+	if not r then return nil end
 	if hasWords(r[1], q) then return true end
 	local made = r[2][1]
 	if made and hasWords(C.Claims.ItemName(made) or R.ItemName(made), q) then return true end
@@ -930,7 +935,8 @@ function Item.professionCatalog(ent, line, name)
 	local out = { { key = "recipes:find", name = typed ~= "" and typed or ("Search " .. name), kind = "field", widget = { type = "search" }, placeholder = typed == "",
 		asked = typed ~= "" } }
 	local runs, order, n, more = {}, {}, 0, 0
-	for _, spell in ipairs(C.LineRecipes[line] or {}) do
+	local lineRecipes = Src.Professions().LineRecipes
+	for _, spell in ipairs(lineRecipes and lineRecipes[line] or {}) do
 		local witnessed = FX.recipeWitness(spell) ~= nil
 		local hit = q == "" or Item.recipeMatch(spell, q)
 		local gid, group = Recipe.recipeGroupOf(spell)

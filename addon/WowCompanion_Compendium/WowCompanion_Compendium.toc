@@ -1,0 +1,14 @@
+## Interface: 16001
+## Title: WoW Companion: Compendium
+## Notes: Interactive Compendium UI, map canvas, guide steering, list, and preview.
+## Dependencies: Harvest_Checklist, WowCompanion, WowCompanion_Window
+## OptionalDeps: SimpleController_Keyboard
+## Group: WowCompanion
+
+MapOverlays.lua
+MapArt.lua
+BookMap.lua
+BookGuide.lua
+BookList.lua
+BookPreview.lua
+BookTab.lua

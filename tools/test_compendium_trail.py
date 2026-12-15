@@ -17,7 +17,7 @@ NEIGHBOUR = 77
 
 WALKS = r"""
 local C, page = HarvestChecklist, BOOKPAGE
-local UI, nav, P = C.BookUI, C.BookNav, C.BookPlaces
+local UI, nav, P = WowCompanionCompendium.BookUI, WowCompanionCompendium.BookNav, C.BookPlaces
 MOUSE = false
 page:Show()
 local function frames()
@@ -32,7 +32,7 @@ local function plain(t) return (t:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
 local function name(place) return plain(C.BookPlaces.name(place)) end
 -- what the page shows: the trail's crumbs, the back control's name, circle's prompt
 local function shown()
-	C.BookRedraw()
+	WowCompanionCompendium.BookRedraw()
 	local got = {}
 	for _, b in ipairs(UI.header.trail.buttons) do if b.shown then got[#got + 1] = plain(b.text.text) end end
 	local back = UI.header.backText.shown and plain(UI.header.backText.text) or nil
@@ -47,7 +47,7 @@ local function expect(walk, trail, back, circle)
 			tostring(b), tostring(c), trail, tostring(back), tostring(circle))
 	end
 end
-local function home() nav:Reset(); C.BookRedraw() end
+local function home() nav:Reset(); WowCompanionCompendium.BookRedraw() end
 local function go(place) UI.push(place); frames() end
 local function crumb(text)
 	for _, b in ipairs(UI.header.trail.buttons) do
@@ -77,7 +77,7 @@ expect("Zones > zone > Kodo > its zone", "Home > Zones > " .. Z, nil, "Zones")
 
 -- a profession's recipe > its material (thing to thing: across, the record's own path is Home)
 local line, recipes
-for l, ids in pairs(C.LineRecipes) do if not line or l < line then line, recipes = l, ids end end
+for l, ids in pairs(CompendiumProfessions.LineRecipes) do if not line or l < line then line, recipes = l, ids end end
 local recipe, material = P.thing("recipe:" .. recipes[1]), P.thing("item:159")
 home(); go(P.list("recipes", nil, "Professions")); go(P.list("recipes", line, "Line"))
 expect("Professions > a line", "Home > Professions > Line", nil, "Professions")
@@ -107,7 +107,7 @@ expect("Grull's Map > pin", "Home > " .. K, "Map", "Map")
 
 -- a tool's link in, then across from it
 local backed = 0
-C.OpenFrom({ key = "test:selling", tab = "Auction", trail = { "Auction", "Selling" }, back = function() backed = backed + 1 end }, "item:159")
+WowCompanionCompendium.OpenFrom({ key = "test:selling", tab = "Auction", trail = { "Auction", "Selling" }, back = function() backed = backed + 1 end }, "item:159")
 frames()
 expect("Auction > Selling > item", "Auction > Selling > " .. name(material), nil, "Selling")
 go(P.thing("npc:900"))

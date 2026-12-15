@@ -27,7 +27,6 @@ local function noop() end
 C.Sources.DropTables=function() return CompendiumDropTables end
 C.Sources.Places=function() return CompendiumPlaces end
 C.LoadLog={}
-C.MapArt={}
 C.BookMarket={}
 C.OnRecord,C.OnSeen,C.OnNpcChanged,C.ReadWatched,C.Kept=noop,noop,noop,noop,noop
 C.Game={

@@ -31,5 +31,5 @@ def lessons():
 @lru_cache
 def recipe_catalogue():
     lua = lua51.LuaRuntime()
-    lua.execute((ADDON / "Harvest_Checklist/ProfessionSpells.lua").read_bytes())
-    return lua.globals().HarvestChecklist
+    lua.execute((ADDON / "Compendium_Professions/Data.lua").read_bytes())
+    return lua.globals().CompendiumProfessions

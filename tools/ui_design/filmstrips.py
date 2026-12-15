@@ -29,9 +29,9 @@ from wowsim.storyboard import (  # noqa: E402
 
 _LUA_PAGE_TELEMETRY = r"""
 local function snap()
-    local C = HarvestChecklist
+    local C, W = HarvestChecklist, WowCompanionCompendium
     local Store = C and C.BookStore
-    local UI,rows = C.BookUI,C.BookList
+    local UI,rows = W.BookUI,W.BookList
     local res = {
         ready = (C and C.Ready and C.Ready()) == true,
         read_d = 0, read_t = 0, read_w = nil,

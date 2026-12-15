@@ -114,11 +114,11 @@ return table.concat(MISSES, "\n")
 # it through the shared RowCross binding and legend
 COMPENDIUM = r"""
 local C, p = HarvestChecklist, BOOKPAGE
-local u, P, nav = C.BookUI, C.BookPlaces, C.BookNav
+local u, P, nav = WowCompanionCompendium.BookUI, C.BookPlaces, WowCompanionCompendium.BookNav
 WC.Companion.window = function() return WINDOW end
 WINDOW.currentTab, WINDOW.pages = 2, { [2] = p }
 function WINDOW:GetAlpha() return 1 end -- the window full, as it is while focused (WindowKeys' fade)
-p:Show(); C.BookMode(1)
+p:Show(); WowCompanionCompendium.BookMode(1)
 local function frames(n)
 	for _ = 1, n do
 		TICK(0.6)
@@ -126,7 +126,7 @@ local function frames(n)
 end
 frames(100)
 local returns = 0
-C.OpenPlace({key="panel", tab="Chat", trail={"Chat"}, back=function() returns=returns+1 end}, P.home())
+WowCompanionCompendium.OpenPlace({key="panel", tab="Chat", trail={"Chat"}, back=function() returns=returns+1 end}, P.home())
 assert(nav:Top().place.kind == "home", "linked Compendium Home must be drawable")
 frames(1); assert(p.pad.circle); p.pad.circle()
 assert(returns == 1, "Circle from linked Home must return to Chat")
@@ -136,16 +136,16 @@ WC.Companion.Open = function(...) opened = true if open then return open(...) en
 u.push(P.thing("npc:4"))
 frames(20)
 local secure = false
-for i = 1, #C.BookList.stops() do
-	C.BookList.choose(i)
+for i = 1, #WowCompanionCompendium.BookList.stops() do
+	WowCompanionCompendium.BookList.choose(i)
 	frames(1)
 	CROSS_TICK()
-	local it = C.BookList.padItem()
+	local it = WowCompanionCompendium.BookList.padItem()
 	local here = "Compendium > npc:4 > " .. tostring(it and (it.name or it.key))
 	-- the list as drawn: its rows each their own identity, one of them lit (luagame.rows)
 	local lit = 0
-	for _, b in pairs(C.BookList.painted()) do if b.isLit then lit = lit + 1 end end
-	local bad = ROWS_ONE(C.BookList.items(), here, lit)
+	for _, b in pairs(WowCompanionCompendium.BookList.painted()) do if b.isLit then lit = lit + 1 end end
+	local bad = ROWS_ONE(WowCompanionCompendium.BookList.items(), here, lit)
 	if bad then misses[#misses + 1] = bad end
 	local want = "WCWinCross"
 	if BOUND.PAD1 ~= want then misses[#misses + 1] = here .. ": cross bound to " .. tostring(BOUND.PAD1) .. ", wanted " .. want end

@@ -15,7 +15,13 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from wowsim.client import REPO_ROOT, WoWSim
-from wowsim.compendium import ADDON as COMPENDIUM_ADDON, FILES as COMPENDIUM_FILES, setup as compendium_setup
+from wowsim.compendium import (
+    ADDON as COMPENDIUM_ADDON,
+    COMPENDIUM_UI,
+    FILES as COMPENDIUM_FILES,
+    UI_FILES as COMPENDIUM_UI_FILES,
+    setup as compendium_setup,
+)
 from wowsim.world import AuctionListing
 
 PROOF_DIR = Path(r"S:\wc-think\wowsim-goal\proof")
@@ -179,7 +185,7 @@ def scenario_compendium_interactive(screenshot: Optional[Path] = None) -> Dict[s
         ("zone", 'local P = HarvestChecklist.BookPlaces; WC.Companion.Open("compendium", P.list("zone", 1454, "Orgrimmar"))'),
         ("map", r'''
             local P = HarvestChecklist.BookPlaces
-            local from = HarvestChecklist.BookNav and HarvestChecklist.BookNav:Top()
+            local from = WowCompanionCompendium.BookNav and WowCompanionCompendium.BookNav:Top()
             local mplace = P.map(from)
             mplace.map = 1454
             WC.Companion.Open("compendium", mplace)
@@ -210,13 +216,13 @@ def scenario_compendium_interactive(screenshot: Optional[Path] = None) -> Dict[s
             local by = HarvestChecklist.BookListModel.nearestAll()
             local inn = by and by.inn and (by.inn.best or by.inn.near)
             if not (inn and inn.e and inn.e.npc == 15174 and inn.dist and inn.dist < 50) then return false end
-            local C = HarvestChecklist
-            local stops, items = C.BookList.stops(), C.BookList.items()
+            local W = WowCompanionCompendium
+            local stops, items = W.BookList.stops(), W.BookList.items()
             for s, idx in ipairs(stops or {}) do
                 local it = items and items[idx]
                 if it and it.key == "pick:inn" then
-                    C.BookList.choose(s)
-                    C.BookPreview.draw()
+                    W.BookList.choose(s)
+                    W.BookPreview.draw()
                     return not it.quiet and it.e and it.e.npc == 15174 and it.right ~= "--" and it.right:find("yd") ~= nil
                 end
             end
@@ -558,12 +564,15 @@ def scenario_agent_chat_live_panels(screenshot: Optional[Path] = None) -> Dict[s
 def _verify_compendium_mid_read_dev_load() -> bool:
     """Re-run Compendium files mid-journal-read and on an open creature page, verifying state and live delivery."""
     lua, _ = compendium_setup(1211, plant=True, claims=True, closed=3)
-    files = (
-        "Checklist.lua", "Places.lua", "Creatures.lua", "Claims.lua",
-        *COMPENDIUM_FILES[COMPENDIUM_FILES.index("BookFormat.lua"):COMPENDIUM_FILES.index("Provide.lua")],
-    )
+    files = [
+        *((COMPENDIUM_ADDON, n) for n in (
+            "Checklist.lua", "Places.lua", "Creatures.lua", "Claims.lua",
+            *COMPENDIUM_FILES[COMPENDIUM_FILES.index("BookFormat.lua"):COMPENDIUM_FILES.index("Provide.lua")],
+        )),
+        *((COMPENDIUM_UI, n) for n in COMPENDIUM_UI_FILES if n != "MapOverlays.lua"),
+    ]
     lua.execute("""
-        C = HarvestChecklist
+        C, W = HarvestChecklist, WowCompanionCompendium
         BOOKPAGE:Show()
         local clock = debugprofilestop
         debugprofilestop = function() CLOCK=CLOCK+WC.SLICE/4 return CLOCK end
@@ -574,17 +583,17 @@ def _verify_compendium_mid_read_dev_load() -> bool:
         harvest = HARVEST_ON
         C.BookFormat.SERVICE.testService = "From a provider"
         function snapshot()
-            local u, nav, fx = C.BookUI, C.BookNav, C.BookIndex
+            local u, nav, fx = W.BookUI, W.BookNav, C.BookIndex
             local done, total = C.ReadProgress()
             return {frames=#FRAMES, tabs=#TABS, done=done, total=total, ready=C.Ready() or false,
-                    list=C.BookList, preview=C.BookPreview, header=u.header, dock=u.dock, slots=C.BookList.slots(), cross=u.cross,
-                    facts=C.Facts(), book=C.BookStore.book, page=nav:Top(), rows=C.BookList.items(), scroll=C.BookList.scroll(), editor=u.editor.box,
-                    claims=fx.claims, generation=C.Claims.Generation(), index=fx.ix, solves=C.BookStore.solves, draws=C.BookUI.draws, readers=#C.BookStore.loading.R,
+                    list=W.BookList, preview=W.BookPreview, header=u.header, dock=u.dock, slots=W.BookList.slots(), cross=u.cross,
+                    facts=C.Facts(), book=C.BookStore.book, page=nav:Top(), rows=W.BookList.items(), scroll=W.BookList.scroll(), editor=u.editor.box,
+                    claims=fx.claims, generation=C.Claims.Generation(), index=fx.ix, solves=C.BookStore.solves, draws=W.BookUI.draws, readers=#C.BookStore.loading.R,
                     unpack(C.BookStore.loading.R)}
         end
         function check(before, name)
             local after = snapshot()
-            after.chartClick = C.BookPreview.chartHouse():GetScript("OnClick")
+            after.chartClick = W.BookPreview.chartHouse():GetScript("OnClick")
             assert(harvest == HARVEST_ON and reader == C.LoadLog.read, name .. " restarted the journal")
             assert(C.BookFormat.SERVICE.testService == "From a provider")
             for k, v in pairs(before) do assert(v == after[k], name .. " changed " .. k) end
@@ -598,14 +607,14 @@ def _verify_compendium_mid_read_dev_load() -> bool:
                     if C.LoadLog.read.ended then break end
                 end
                 assert(C.Ready() and reader.ended and C.BookStore.book.npcs[8])
-                C.OpenFrom(nil, "npc:8")
-                assert(C.BookNav:Top().place.key == "npc:8")
+                W.OpenFrom(nil, "npc:8")
+                assert(W.BookNav:Top().place.key == "npc:8")
             """)
-        for name in files:
+        for folder, name in files:
             before = lua.eval("snapshot()")
             if name == "BookTab.lua":
-                before["chartClick"] = lua.eval('C.BookPreview.chartHouse():GetScript("OnClick")')
-            lua.execute((Path(COMPENDIUM_ADDON) / name).read_text(encoding="utf-8"), name=name)
+                before["chartClick"] = lua.eval('W.BookPreview.chartHouse():GetScript("OnClick")')
+            lua.execute((Path(folder) / name).read_text(encoding="utf-8"), name=name)
             lua.globals().check(before, name)
     lua.execute("""
         local count, add = 0, C.Book.Add

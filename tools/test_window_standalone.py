@@ -18,14 +18,24 @@ class StandaloneWindowTests(unittest.TestCase):
 
     def test_compendium_without_agent_or_link(self) -> None:
         sim = WoWSim(
-            addons=["WowCompanion", "WowCompanion_Settings", "WowCompanion_Window", "Harvest", "Harvest_Checklist"],
+            addons=[
+                "WowCompanion",
+                "WowCompanion_Settings",
+                "WowCompanion_Window",
+                "Harvest",
+                "Compendium_Professions",
+                "Harvest_Checklist",
+                "WowCompanion_Compendium",
+            ],
             enable_ui=True,
         )
         sim.boot()
         self.assertNotIn("WowCompanion_Agent", sim.loaded_addons)
         self.assertNotIn("WowCompanion_Link", sim.loaded_addons)
         self.assertIn("WowCompanion_Window", sim.loaded_addons)
+        self.assertIn("Compendium_Professions", sim.loaded_addons)
         self.assertIn("Harvest_Checklist", sim.loaded_addons)
+        self.assertIn("WowCompanion_Compendium", sim.loaded_addons)
 
         sim.register_item(8170, "Rugged Leather", quality=1, ilvl=50, vendor_price=500, icon=134256)
         sim.add_bag_item(8170, count=20)
@@ -135,7 +145,9 @@ class StandaloneWindowTests(unittest.TestCase):
                 "WowCompanion_Counter",
                 "WowCompanion_Errands",
                 "Harvest",
+                "Compendium_Professions",
                 "Harvest_Checklist",
+                "WowCompanion_Compendium",
             ],
             enable_ui=True,
         )
@@ -378,6 +390,42 @@ class StandaloneWindowTests(unittest.TestCase):
         """)
         self._assert_clean(sim)
 
+    def test_harvest_checklist_headless_without_window_or_compendium_ui(self) -> None:
+        sim = WoWSim(
+            addons=["WowCompanion", "Harvest", "Harvest_Checklist"],
+            enable_ui=True,
+        )
+        sim.boot()
+        self.assertIn("Harvest_Checklist", sim.loaded_addons)
+        self.assertNotIn("WowCompanion_Window", sim.loaded_addons)
+        self.assertNotIn("WowCompanion_Compendium", sim.loaded_addons)
+        self.assertNotIn("Compendium_Professions", sim.loaded_addons)
+
+        sim.register_item(8170, "Rugged Leather", quality=1, ilvl=50, vendor_price=500, icon=134256)
+        sim.add_bag_item(8170, count=20)
+        sim.move_to(1451, 0.518, 0.391, zone="Silithus", subzone="Cenarion Hold")
+        sim.tick(frames=6)
+
+        sim.lua.execute(r"""
+            assert(WC.Window == nil, "WC.Window must not exist without WowCompanion_Window")
+            assert(WowCompanionCompendium == nil, "WowCompanionCompendium must not exist without WowCompanion_Compendium")
+            assert(CompendiumProfessions == nil, "CompendiumProfessions must not exist without Compendium_Professions")
+            assert(HarvestChecklist and HarvestChecklist.BookLayers and HarvestChecklist.BookStore, "Headless Harvest_Checklist API missing")
+            assert(HarvestChecklist.BookUI == nil and HarvestChecklist.BookMap == nil, "UI globals must not live on HarvestChecklist")
+
+            local comp = assert(WC.Use("compendium"), "compendium capability must register headlessly")
+            local item = assert(comp.thing("item", 8170), "compendium.thing(item) failed headlessly")
+            assert(item.id == 8170 and item.name == "Rugged Leather", "unexpected item summary: " .. tostring(item.name))
+            local zone = assert(comp.zone(1451), "compendium.zone failed headlessly")
+            assert(zone.id == 1451, "unexpected zone summary")
+
+            local page = assert(WC.Pages.Resolve("item:8170"), "WC.Pages.Resolve must work headlessly")
+            assert(page.title == "Rugged Leather", "unexpected page title: " .. tostring(page.title))
+            local home = assert(WC.Pages.Resolve("compendium"), "WC.Pages.Resolve(compendium) failed headlessly")
+            assert(home.title == "Home", "unexpected home page title: " .. tostring(home.title))
+        """)
+        sim.tick(frames=4)
+        self._assert_clean(sim)
 
 if __name__ == "__main__":
     unittest.main()

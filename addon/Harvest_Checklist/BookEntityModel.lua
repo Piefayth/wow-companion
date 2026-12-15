@@ -413,7 +413,8 @@ function Entity.teachRows(e)
 			local need = (w.rank and w.rank > 0 and ("rank %d"):format(w.rank)) or (w.level and w.level > 0 and ("level %d"):format(w.level)) or ""
 			local cost = (w.cost or 0) > 0 and (B.Fact(e, "trainerType") == TRAINER.pet and plural(w.cost, "point", "points") or money(w.cost)) or ""
 			local known
-			if w.spell and not (C.ProfessionSpells or {})[w.spell] then known = R.SpellKnown(w.spell) end
+			local profSpells = C.Sources.Professions().ProfessionSpells
+			if w.spell and not (profSpells and profSpells[w.spell]) then known = R.SpellKnown(w.spell) end
 			known = known == true and "Yes" or known == false and "No" or ""
 			if w.item then
 				rows[#rows + 1] = itemRow(w.item, "", { cols = { need, cost, "" } })
@@ -640,7 +641,8 @@ local LOOT_ICON = { drop = [[Interface\Icons\INV_Misc_Bag_08]], open = [[Interfa
 	inside = [[Interface\Icons\INV_Misc_Bag_08]], pick = COIN_ICON }
 local function lootIcon(way)
 	local skill = LOOT_SKILL[way]
-	if skill and C.ProfessionIcons and C.ProfessionIcons[skill] then return C.ProfessionIcons[skill] end
+	local icons = C.Sources.Professions().ProfessionIcons
+	if skill and icons and icons[skill] then return icons[skill] end
 	return LOOT_ICON[way] or [[Interface\Icons\INV_Misc_Bag_08]]
 end
 function Entity.lootSection(e, by)

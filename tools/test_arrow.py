@@ -166,11 +166,13 @@ def charts(lua):
 
 def load_guide(lua):
     hc = os.path.join(os.path.dirname(HERE), "addon", "Harvest_Checklist")
+    ui = os.path.join(os.path.dirname(HERE), "addon", "WowCompanion_Compendium")
     lua.execute("""
+        WowCompanionCompendium = {}
         HarvestChecklist = {
             Map = function() return { w=1000,h=1000 } end,
-            Sources = { Companion=function() return {AddTab=true} end },
-            Book = { Facts=function() return {} end, Apart=function() return {} end },
+            Sources = {},
+            Book = { Facts=function() return {} end, Apart=function() return {} end, RecordKinds=function() return {} end },
             Game = { UnitNpc=function() return 3331 end, MapOrigin=function(map)
                 return 1,Maps[map].north0,Maps[map].west0
             end },
@@ -182,14 +184,15 @@ def load_guide(lua):
         }
         local function noop() end
         local c=HarvestChecklist
-        c.OnRecord,c.ReadWatched,c.OnNpcChanged,c.Kept,c.OnSeen=noop,noop,noop,noop,noop
+        c.OnRecord,c.ReadWatched,c.OnNpcChanged,c.Kept,c.OnSeen,c.OnReset=noop,noop,noop,noop,noop,noop
         WC.KeptEvents=noop
         WC.Perf=WC.Perf or {}
         WC.Perf.Wrap=function(_,fn) return fn end
         WC.Say = function(words) if words:find("^Kareth") then SAID=words end end
     """)
-    for module in ("Grid", "Places", "BookStore", "BookGuide"):
+    for module in ("Grid", "Places", "BookStore"):
         lua.execute(open(os.path.join(hc, module + ".lua"), "rb").read())
+    lua.execute(open(os.path.join(ui, "BookGuide.lua"), "rb").read())
     lua.execute("""
         local s=HarvestChecklist.BookStore
         GUIDE_SITE={spots={{x=454,y=556,direct=true}},areas={}}
@@ -515,7 +518,7 @@ def floors():
         assert(not WC.Aim.Arrived("test",3331))
         frame()
         assert(aim.at.p==5314 and not WC.Aim.Arrived("test",3331))
-        local GD = HarvestChecklist.BookGuide
+        local GD = WowCompanionCompendium.BookGuide
         local function stand(n,w,z)
             Player.north, Player.west, height = n,w,z
             Harvest.HeightSample = {c=1,x=n,y=w,z=z,ze=.01}

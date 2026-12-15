@@ -1,6 +1,6 @@
-"""The Compendium map's fog edges (Harvest_Checklist's BookMap.lua, Grid.lua's G.Fog).
+"""The Compendium map's fog edges (WowCompanion_Compendium's BookMap.lua, Grid.lua's G.Fog).
 
-    python tools/guard.py tools/art/make_fog_art.py   writes addon/Harvest_Checklist/Art/Fog-*-<VERSION>.tga
+    python tools/guard.py tools/art/make_fog_art.py   writes addon/WowCompanion_Compendium/Art/Fog-*-<VERSION>.tga
 
 The fog over unwalked ground fades out over the half cell next to walked ground: its
 alpha is s(distance to the nearest walked cell / half a cell), s a smoothstep. A fog
@@ -27,7 +27,7 @@ import artout  # noqa: E402
 VERSION = 1
 SIZE = 64
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
-OUT = os.path.join(ROOT, "addon", "Harvest_Checklist", "Art")
+OUT = os.path.join(ROOT, "addon", "WowCompanion_Compendium", "Art")
 
 
 def smooth(t):

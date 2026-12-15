@@ -1,10 +1,11 @@
 -- List-owned display rows and slots. Only the viewport gets buttons.
 -- Column widths span their table, even across section titles.
+local Compendium = WowCompanionCompendium
 local C, S, Row = HarvestChecklist, WC.Style, WC.Row
 local P, List, Fmt = C.BookPlaces, C.BookListModel, C.BookFormat
 local keyOf, ART = Fmt.keyOf, Fmt.ART
-local Rows = WC.Kept("HarvestChecklist/BookList")
-C.BookList = Rows
+local Rows = WC.Kept("WowCompanionCompendium/BookList")
+Compendium.BookList = Rows
 local host = Rows.host
 local st = Rows._ or {
 	rowPool = {}, headPool = {}, boxes = {}, painted = {},

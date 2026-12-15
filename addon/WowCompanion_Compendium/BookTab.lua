@@ -11,22 +11,22 @@
 -- available. Right-click opens More. A record under the pointer shows its tooltip and leaves the
 -- selection in place.
 -- Keep the visible order while coverage grows. Distances tick in place.
+local Compendium = WowCompanionCompendium
 local C = HarvestChecklist
-local Src = C.Sources
-if not (Src.Window() and Src.Window().AddTab) then return end
+if not (WC.Window and WC.Window.AddTab) then return end
 
-local B, R = C.Book, C.Game
+local B, R, Src, Layers = C.Book, C.Game, C.Sources, C.BookLayers
 local S = WC.Style
 local Fmt, Store, FX, MK = C.BookFormat, C.BookStore, C.BookIndex, C.BookMarket
 local P, Item, List = C.BookPlaces, C.BookItemModel, C.BookListModel
-local Map, GD = C.BookMap, C.BookGuide
-local Rows, Preview, Row = C.BookList, C.BookPreview, WC.Row
-local nav = C.BookNav or WC.Nav.New(P.home())
-C.BookNav = nav
-local UI = WC.Kept("HarvestChecklist/BookTab")
-C.BookUI = UI
+local Map, GD = Compendium.BookMap, Compendium.BookGuide
+local Rows, Preview, Row = Compendium.BookList, Compendium.BookPreview, WC.Row
+local nav = Compendium.BookNav or WC.Nav.New(P.home())
+Compendium.BookNav = nav
+local UI = WC.Kept("WowCompanionCompendium/BookTab")
+Compendium.BookUI = UI
 local function activeReader() return UI.reader end
-function C.BookReader() return UI.reader end
+function Compendium.BookReader() return UI.reader end
 local firstLoad = UI.mount == nil
 if firstLoad then
 	UI.touched, UI.editor = {}, {}
@@ -36,7 +36,7 @@ end
 local Editor, touched = UI.editor, UI.touched
 local keyOf, player = Fmt.keyOf, Fmt.player
 local WELL_PAD = S.PANEL_PAD
-local function window() local W = Src.Window() return W and W.Get and W.Get() end
+local function window() return WC.Window and WC.Window.Get and WC.Window.Get() end
 
 -- the rows column's width at the page's width (the design, section 6: one rule at every size)
 local function split(w) return math.floor(math.max(240, math.min(340, w * 0.55))) end
@@ -79,7 +79,7 @@ local function changed(kind, key, e, record, at)
 	elseif kind == "evidence" then
 		local sub = Map.subject()
 		if sub and sub.e and (not key or sub.e.npc==key) and sub.map==e and UI.page and UI.page:IsVisible() then
-			if Map.usesFused(sub) then Map.markRefresh()
+			if Layers.usesFused(sub) then Map.markRefresh()
 			elseif key then touched[keyOf(sub.e)] = true
 			else UI.heated = true end
 		end
@@ -111,9 +111,10 @@ local function trailName(place, fast)
 		if fast and place.kind == "thing" then
 			local side, id = place.key:match("^(%a+):(%d+)$")
 			id = tonumber(id)
+			local recipes = Src.Professions().Recipes
 			name = side == "npc" and (C.NpcLabel(id) or ("Creature " .. id))
 				or side == "item" and (R.ItemName(id) or C.Claims.ItemName(id) or "An item")
-				or side == "recipe" and C.Recipes[id] and C.Recipes[id][1]
+				or side == "recipe" and recipes and recipes[id] and recipes[id][1]
 				or side == "quest" and (R.QuestTitle(id) or "A quest")
 				or P.name(place)
 		else
@@ -283,7 +284,7 @@ function UI.priceVisit(place, refresh)
 	UI.deferredQuote = nil
 	MK.priceVisit(place, refresh)
 end
-WC.KeptEvents("HarvestChecklist/Price", "PLAYER_REGEN_ENABLED", function()
+WC.KeptEvents("WowCompanionCompendium/Price", "PLAYER_REGEN_ENABLED", function()
 	if UI.page and UI.page:IsVisible() and UI.deferredQuote == nav:Top().place then UI.priceVisit(UI.deferredQuote, true) end
 end)
 
@@ -380,7 +381,7 @@ local function draw()
 	UI.drawnW, UI.drawnH = UI.page:GetWidth(), UI.page:GetHeight()
 end
 draw = WC.Perf.Wrap("Compendium", draw)
-C.BookRedraw = function() draw() end -- the window test draws after sizing the trail
+Compendium.BookRedraw = function() draw() end -- the window test draws after sizing the trail
 
 function UI:Draw() draw() end
 function UI:Later() UI.drawShown() end
@@ -509,7 +510,7 @@ end
 
 -- Keep the controller's binding and any armed press. Reload just the
 -- callbacks owned by this file.
-local host = WC.Kept("HarvestChecklist/BookTab/Cross")
+local host = WC.Kept("WowCompanionCompendium/BookTab/Cross")
 host.row, host.draw = current, draw
 function host.active() return not WC.Mouse() and WC.IsFocused(UI.page) end
 function host.later() UI:Later() end
@@ -694,7 +695,9 @@ Editor.box:SetScript("OnUpdate", function()
 	local b = Editor.boxRow
 	if not (b and b:IsVisible() and b.entry and b.entry.key == Editor.target.key) then Editor.done(true) end
 end)
-if firstLoad then Src.OnKeyboardClosed(function(served) if served == Editor.box then Editor.done(true) end end) end
+if firstLoad and SimpleControllerKeyboard and SimpleControllerKeyboard.OnClosed then
+	SimpleControllerKeyboard.OnClosed(function(served) if served == Editor.box then Editor.done(true) end end)
+end
 function Editor.clear()
 	local ent = nav:Top()
 	if ent.place.kind == "list" then ent.find = "" else FX.search("") end
@@ -892,7 +895,7 @@ do
 			draw()
 		end)
 	end
-	WC.KeptEvents("HarvestChecklist/SpellData", "SPELL_DATA_LOAD_RESULT", function(_, _, id, ok)
+	WC.KeptEvents("WowCompanionCompendium/SpellData", "SPELL_DATA_LOAD_RESULT", function(_, _, id, ok)
 		id = R.Arrived("spell", id, ok)
 		if id and UI.page and UI.page:IsVisible()
 			and ((UI.wants and UI.wants.spells[id]) or Preview.wantsSpell(id) or nav:Top().place.key == "spell:" .. id) then
@@ -900,7 +903,7 @@ do
 			UI.soon()
 		end
 	end)
-	WC.KeptEvents("HarvestChecklist/QuestLog", "QUEST_LOG_UPDATE", function()
+	WC.KeptEvents("WowCompanionCompendium/QuestLog", "QUEST_LOG_UPDATE", function()
 		if not (UI.page and UI.page:IsVisible()) then return end
 		if nav:Top().place.set == "spells" then return end
 		for _, it in ipairs(Rows.items()) do
@@ -922,22 +925,22 @@ function UI.aimChanged() if UI.page and UI.page:IsVisible() then UI.listDirty = 
 if firstLoad then WC.Aim.OnChange(function() UI.aimChanged() end) end
 
 -- the tests open a place as a step does: Home, then the List of a door or a filter
-C.BookModes = {}
-C.BookModes[1] = { set = "nearby", filter = "all" }
-for _, k in ipairs(B.KINDS) do C.BookModes[#C.BookModes + 1] = { set = "nearby", filter = k.key } end
+Compendium.BookModes = {}
+Compendium.BookModes[1] = { set = "nearby", filter = "all" }
+for _, k in ipairs(B.KINDS) do Compendium.BookModes[#Compendium.BookModes + 1] = { set = "nearby", filter = k.key } end
 for _, set in ipairs({ "todo", "recording" }) do
-	C.BookModes[#C.BookModes+1] = { set = set, filter = "all" }
-	for _, t in ipairs(B.TASKS[set]) do C.BookModes[#C.BookModes+1] = { set = set, filter = t.key } end
+	Compendium.BookModes[#Compendium.BookModes+1] = { set = set, filter = "all" }
+	for _, t in ipairs(B.TASKS[set]) do Compendium.BookModes[#Compendium.BookModes+1] = { set = set, filter = t.key } end
 end
-C.BookModes[#C.BookModes+1] = { set = "zones" }
-C.BookModes[#C.BookModes + 1] = { set = "market", filter = "all" }
-C.BookModes[#C.BookModes + 1] = { set = "market", filter = "gone" }
-C.BookModes[#C.BookModes + 1] = { set = "market", filter = "every" }
-C.BookModes[#C.BookModes + 1] = { set = "haul", filter = "all" }
-C.BookModes[#C.BookModes + 1] = { set = "haul", filter = "ever" }
-C.BookModes[#C.BookModes + 1] = { home = true }
+Compendium.BookModes[#Compendium.BookModes+1] = { set = "zones" }
+Compendium.BookModes[#Compendium.BookModes + 1] = { set = "market", filter = "all" }
+Compendium.BookModes[#Compendium.BookModes + 1] = { set = "market", filter = "gone" }
+Compendium.BookModes[#Compendium.BookModes + 1] = { set = "market", filter = "every" }
+Compendium.BookModes[#Compendium.BookModes + 1] = { set = "haul", filter = "all" }
+Compendium.BookModes[#Compendium.BookModes + 1] = { set = "haul", filter = "ever" }
+Compendium.BookModes[#Compendium.BookModes + 1] = { home = true }
 -- A link enters a drawable place. Back at that boundary returns to its caller.
-function C.OpenPlace(from, place)
+function Compendium.OpenPlace(from, place)
 	nav:Reset()
 	if place then browse(place) end
 	nav:Link(from)
@@ -946,23 +949,23 @@ function C.OpenPlace(from, place)
 	if Pages and Pages.ShowTab then Pages.ShowTab("Compendium") end
 	draw()
 end
-function C.OpenFrom(from, key)
-	C.OpenPlace(from, P.thing(key))
+function Compendium.OpenFrom(from, key)
+	Compendium.OpenPlace(from, P.thing(key))
 end
 do
 	local Pages = Src.Pages()
 	if Pages and Pages.Opens then
-		Pages.Opens("thing", function(key, from) C.OpenFrom(from, key) end)
-		Pages.Opens("compendium", function(place, from) C.OpenPlace(from, place) end)
+		Pages.Opens("thing", function(key, from) Compendium.OpenFrom(from, key) end)
+		Pages.Opens("compendium", function(place, from) Compendium.OpenPlace(from, place) end)
 		Pages.Opens("chart", function(arg, from)
 			local id, house = arg, nil
 			if type(arg) == "table" then id, house = arg.item or arg.id, arg.house end
-			if tonumber(id) then C.OpenPlace(from, P.chart(tonumber(id), house)) end
+			if tonumber(id) then Compendium.OpenPlace(from, P.chart(tonumber(id), house)) end
 		end)
 	end
 end
-function C.BookMode(i)
-	local m = C.BookModes[i]
+function Compendium.BookMode(i)
+	local m = Compendium.BookModes[i]
 	nav:Reset()
 	if not m.home then
 		local names = { nearby = "Nearby", todo = "To do", zones = "Zones", haul = "Haul", market = "Market" }
@@ -1189,7 +1192,7 @@ function UI.mount(p)
 	UI.bindPage(p)
 end
 if firstLoad then
-	Src.Window().AddTab("Compendium", function(p) UI.mount(p) end, { combat = true })
+	WC.Window.AddTab("Compendium", function(p) UI.mount(p) end, { combat = true })
 elseif UI.page then
 	UI.bindPage(UI.page)
 end

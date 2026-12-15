@@ -783,7 +783,7 @@ debugprofilestop = function() return 0 end
 
 CONSUME = r"""
 local C = HarvestChecklist
-local Cl, UI = C.Claims, C.BookUI
+local Cl, UI = C.Claims, WowCompanionCompendium.BookUI
 local problems = {}
 local function frames(n)
 	for _ = 1, n do TICK(0.1) end
@@ -825,7 +825,7 @@ for _, key in ipairs(SHOW) do
 		UI.push(C.BookPlaces.thing(key))
 		frames(2)
 		if side == "item" then drawn(key, {}) end
-		while C.BookNav:Depth() > 1 do UI.pop() end
+		while WowCompanionCompendium.BookNav:Depth() > 1 do UI.pop() end
 	end)
 	if not ok then problems[#problems + 1] = key .. ": " .. tostring(err) end
 end
@@ -847,7 +847,7 @@ for _, place in ipairs(places) do
 	local ok, err = pcall(function()
 		UI.push(place)
 		frames(2)
-		while C.BookNav:Depth() > 1 do UI.pop() end
+		while WowCompanionCompendium.BookNav:Depth() > 1 do UI.pop() end
 	end)
 	if not ok then problems[#problems + 1] = tostring(place.id) .. ": " .. tostring(err) end
 end

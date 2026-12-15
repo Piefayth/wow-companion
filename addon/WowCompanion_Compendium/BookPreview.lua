@@ -1,12 +1,13 @@
 -- The upper picture is sized only by layout. Captions and Summary share the
 -- space below it. A full-page chart or map owns its own controls and footer.
+local Compendium = WowCompanionCompendium
 local C, S = HarvestChecklist, WC.Style
-local B, R, Src = C.Book, C.Game, C.Sources
-local Fmt, Store, MK, Rows = C.BookFormat, C.BookStore, C.BookMarket, C.BookList
+local B, R, Src, Layers = C.Book, C.Game, C.Sources, C.BookLayers
+local Fmt, Store, MK, Rows = C.BookFormat, C.BookStore, C.BookMarket, Compendium.BookList
 local P, Item, Entity, Loot = C.BookPlaces, C.BookItemModel, C.BookEntityModel, C.BookLootModel
-local Map, GD = C.BookMap, C.BookGuide
-local Preview = WC.Kept("HarvestChecklist/BookPreview")
-C.BookPreview = Preview
+local Map, GD = Compendium.BookMap, Compendium.BookGuide
+local Preview = WC.Kept("WowCompanionCompendium/BookPreview")
+Compendium.BookPreview = Preview
 local host = Preview.host
 local st = Preview._ or { facts = {}, peekLines = {}, peekIcons = {}, peekBands = {} }
 Preview._ = st
@@ -27,7 +28,7 @@ local function presentation(e, map, placed)
 	local opts = { heat = Map.isHeat() and placed and not placed.observations and #placed.spots==0, fused = placed and placed.packed,
 		drawn = Map.drawnFor(e, map) }
 	if opts.fused then
-		local view = Map.peekFused(e, map)
+		local view = Layers.peekFused(e, map)
 		local here,x,y = player()
 		if view and here == map and x then opts.coverage, opts.detail = C.Fused.Coverage(view,x,y) end
 	end
@@ -409,7 +410,8 @@ local function previewContents()
 		Map.noMap()
 		Preview.clear()
 		st.peekSpell = spell
-		Preview.drawPeek(Item.recipePeek(spell), -4)
+		local peek = Item.recipePeek(spell)
+		if peek then Preview.drawPeek(peek, -4) end
 		return
 	end
 	st.peekSpell = nil

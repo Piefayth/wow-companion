@@ -38,7 +38,7 @@ PAGES = (("npc:4", True, True), ("npc:7", True, False), ("npc:8", False, False))
 WATCH = r"""
 local C = HarvestChecklist
 local Store = C.BookStore
-local E, laid, UI = C.BookMap.E, C.BookMap.laid, C.BookUI
+local E, laid, UI = WowCompanionCompendium.BookMap.E, WowCompanionCompendium.BookMap.laid, WowCompanionCompendium.BookUI
 -- every map view a list draws (Nearby's and To do's previews, each row chosen in turn): no
 -- pin of a thing that moves, in the set's pins or the chosen thing's; and the panel's drawing of a mover's
 -- place (Provide's compendium.map) its ground alone. The problems, and how many movers were seen chosen
@@ -60,12 +60,12 @@ VIEWS = function()
 			if k.e and moving[k.e] then return problem("%s: a pin of a thing that moves", where) end
 		end
 	end
-	for i, mode in ipairs(C.BookModes) do
+	for i, mode in ipairs(WowCompanionCompendium.BookModes) do
 		if mode.set == "nearby" or mode.set == "todo" then
-			C.BookMode(i)
+			WowCompanionCompendium.BookMode(i)
 			for _ = 1, 3 do TICK(1 / 60, true) end
-			for k = 1, #C.BookList.stops() do
-				HarvestChecklist.BookList.choose(k)
+			for k = 1, #WowCompanionCompendium.BookList.stops() do
+				WowCompanionCompendium.BookList.choose(k)
 				for _ = 1, 3 do TICK(1 / 60, true) end
 				check(("%s %s, row %d"):format(mode.set, tostring(mode.filter), k))
 			end
@@ -89,8 +89,8 @@ end
 return function(key, hasShape, hasHeat, limit, reloaded, within)
 	local out = { problems = {} }
 	local function problem(...) out.problems[#out.problems + 1] = string.format(...) end
-	C.BookMap.setHeat(true)
-	C.BookUI.push(C.BookPlaces.thing(key))
+	WowCompanionCompendium.BookMap.setHeat(true)
+	WowCompanionCompendium.BookUI.push(C.BookPlaces.thing(key))
 	local ones = setmetatable({}, { __mode = "k" })
 	local answered, silent
 	for i = 1, limit do
@@ -147,7 +147,7 @@ return function(key, hasShape, hasHeat, limit, reloaded, within)
 		if out.shape and out.shape > answered + within.shape then problem("%s after a reload: its shape drawn %d frames after its place answered", key, out.shape - answered) end
 		if out.heat and out.heat > answered + within.heat then problem("%s after a reload: its heat drawn %d frames after its place answered", key, out.heat - answered) end
 	end
-	C.BookUI.pop()
+	WowCompanionCompendium.BookUI.pop()
 	TICK(1 / 60, true)
 	return out
 end

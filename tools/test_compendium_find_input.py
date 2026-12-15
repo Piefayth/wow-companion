@@ -18,7 +18,7 @@ def case(mouse, keyboard):
     lua.globals().MOUSE = mouse
     return lua.execute(r"""
 local c,p=HarvestChecklist,BOOKPAGE
-local u,n,fx,rows=c.BookUI,c.BookNav,c.BookIndex,c.BookList
+local u,n,fx,rows=WowCompanionCompendium.BookUI,WowCompanionCompendium.BookNav,c.BookIndex,WowCompanionCompendium.BookList
 local box=WowCompanionFindBox
 local caret
 box.SetCursorPosition=function(_,pos) caret=pos end
@@ -51,7 +51,7 @@ local function activate(b)
             if b.isLit then break end
             p.pad.move(0,b.stop<rows.selected() and -1 or 1)
         end
-        assert(b.isLit and HarvestChecklist.BookList.padStop()==b.stop,"target is not the lit row")
+        assert(b.isLit and WowCompanionCompendium.BookList.padStop()==b.stop,"target is not the lit row")
         if b.entry.kind=="field" then
             local prompt
             for _,v in ipairs(p.pad.prompts()) do if v[1]=="PAD1" then prompt=v[2] end end

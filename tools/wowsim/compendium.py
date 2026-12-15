@@ -13,6 +13,8 @@ HERE = str(Path(__file__).resolve().parents[1])
 ROOT = str(REPO_ROOT)
 CORE = str(DEFAULT_ADDON_ROOT / "WowCompanion")
 ADDON = str(DEFAULT_ADDON_ROOT / "Harvest_Checklist")
+COMPENDIUM_UI = str(DEFAULT_ADDON_ROOT / "WowCompanion_Compendium")
+PROFESSIONS = str(DEFAULT_ADDON_ROOT / "Compendium_Professions")
 GRID = str(DEFAULT_ADDON_ROOT / "Harvest_Checklist" / "Grid.lua")
 MODEL = str(DEFAULT_ADDON_ROOT / "Harvest" / "Model.lua")
 BACKGROUND = str(DEFAULT_ADDON_ROOT / "WowCompanion" / "Background.lua")
@@ -21,6 +23,10 @@ SCHEMA = luagame.runtime().execute(b"Harvest = {}\n" + Path(MODEL).read_bytes())
 
 with open(os.path.join(ADDON, "Harvest_Checklist.toc"), encoding="utf-8") as _toc:
     FILES = [line.strip() for line in _toc if line.strip().endswith(".lua")]
+with open(os.path.join(COMPENDIUM_UI, "WowCompanion_Compendium.toc"), encoding="utf-8") as _toc:
+    UI_FILES = [line.strip() for line in _toc if line.strip().endswith(".lua")]
+with open(os.path.join(PROFESSIONS, "Compendium_Professions.toc"), encoding="utf-8") as _toc:
+    PROF_FILES = [line.strip() for line in _toc if line.strip().endswith(".lua")]
 
 MAP, W, H = 7, 380.0, 260.0
 SAMPLE, WEST = 1600 / 3 / 64, 0.2
@@ -818,11 +824,12 @@ end
 
 OPEN = r"""
 C = HarvestChecklist
-S, X, P, U = C.BookStore, C.BookIndex, C.BookPlaces, C.BookUI
+W = WowCompanionCompendium
+S, X, P, U = C.BookStore, C.BookIndex, C.BookPlaces, W.BookUI
 BOOKPAGE:Show()
 U.shift:SetSize(968, 612)
-C.BookPreview.frame():SetSize(600, 500)
-C.BookList.scrollFrame():SetSize(320, 500)
+W.BookPreview.frame():SetSize(600, 500)
+W.BookList.scrollFrame():SetSize(320, 500)
 function size(t) local n = 0 for _ in pairs(t) do n = n + 1 end return n end
 function tick() TICK(1 / 60, true) end
 """
@@ -905,14 +912,16 @@ def setup(
             pack_files = [f"{pack}/{line.strip()}" for line in toc if line.strip().endswith(".lua")]
         load_addon_files(lua, pack_files)
     run = lua.eval("function(text, name) return assert(loadstring(text, '@' .. name))() end")
+    for name in PROF_FILES:
+        run(Path(PROFESSIONS, name).read_text(encoding="utf-8"), name)
     for name in FILES:
-        if headless and name == "BookMap.lua":
-            break
         if name == "Grid.lua":
             lua.execute("HarvestChecklist = HarvestChecklist or {}")
         run(Path(ADDON, name).read_text(encoding="utf-8"), name)
     lua.execute("if WALK then for k, v in pairs(WALK) do HarvestChecklist.Sources[k] = v end end")
     if not headless:
+        for name in UI_FILES:
+            run(Path(COMPENDIUM_UI, name).read_text(encoding="utf-8"), name)
         lua.execute(BUILD)
     if claims:
         for name in ("CompendiumEGLink", "CompendiumDropTables"):
@@ -983,5 +992,5 @@ end
 WC.Use = function(name) return PROVIDED[name] end
 WC.Has = function(name, method) return PROVIDED[name] and (not method or PROVIDED[name][method]) end
 """)
-    load_addon_files(lua, ("Harvest_Checklist/BookMap.lua",))
+    load_addon_files(lua, ("Harvest_Checklist/BookLayers.lua", "WowCompanion_Compendium/BookMap.lua"))
     return lua

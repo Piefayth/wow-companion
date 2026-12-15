@@ -47,7 +47,7 @@ def main():
             local map = settle(8).map
             assert(#map.areas == 0 and #map.marks > 0 and map.place, "vendor lost its standing spot")
             assert(not map.marks[1].other, "Harvest window should win over claimed points")
-            assert(not C.BookMap.peekFused(C.BookStore.catalogue.npcs[8], MAP), "standing window decoded heat")
+            assert(not C.BookLayers.peekFused(C.BookStore.catalogue.npcs[8], MAP), "standing window decoded heat")
             local base = C.Fused.Get(8,MAP)
             return C.Fused.MergeLive(base,facts,MAP,C.Map(MAP))
         end

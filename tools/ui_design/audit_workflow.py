@@ -6,7 +6,7 @@ in parallel with a Visual Filmstrip Auditor, then synthesizing into root-cause c
 Args (JSON passed to run_workflow Args):
   - title (str): audit title (e.g. "Compendium Loading Audit" or "Filtering Redesign Audit")
   - focus (str): specific failure modes / questions to investigate
-  - clusters (list[dict]): [{"name": "BookTab + PageChrome", "files": ["addon/Harvest_Checklist/BookTab.lua", ...]}]
+  - clusters (list[dict]): [{"name": "BookTab + PageChrome", "files": ["addon/WowCompanion_Compendium/BookTab.lua", ...]}]
   - filmstrip_dir (str, optional): directory containing *_filmstrip.png + suite_report.json / all_scenarios.json
   - reader_model (str, default "inherit"): model tier for narrow parallel readers ("flash" or "inherit")
   - synth_model (str, default "inherit"): model tier for the Architecture Synthesizer

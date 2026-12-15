@@ -80,7 +80,7 @@ def project(name, pack):
         WC={Style={QUEST={}},Kept=function() return {} end,Perf={Wrap=function(_,fn) return fn end}}
         Enum={UIMapType={Cosmic=0,World=1,Continent=2}}
         HarvestChecklist={Places={},NpcTitle=function(_,c) return c and c.title end,Sources={EGLink=function() return CompendiumEGLink end,
-            Baseline=function() return CompendiumBaseline end,DropTables=function() return CompendiumDropTables end}}
+            Baseline=function() return CompendiumBaseline end,DropTables=function() return CompendiumDropTables end,Professions=function() return {} end}}
     """)
     for module in ("Book", "Claims", "Find", "BookFormat", "BookIndex"):
         lua.execute((ADDON / "Harvest_Checklist" / (module + ".lua")).read_bytes())

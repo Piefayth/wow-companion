@@ -8,7 +8,7 @@ if __name__ == "__main__":
     lua,_=setup(17,plant=True,claims=True)
     lua.execute(r"""
 local c,p=HarvestChecklist,BOOKPAGE
-local u,n,R,PV,M=c.BookUI,c.BookNav,c.BookList,c.BookPreview,c.BookMap
+local u,n,R,PV,M=WowCompanionCompendium.BookUI,WowCompanionCompendium.BookNav,WowCompanionCompendium.BookList,WowCompanionCompendium.BookPreview,WowCompanionCompendium.BookMap
 MOUSE=true
 p:Show()
 local function frames()
@@ -29,7 +29,7 @@ MenuUtil={CreateContextMenu=function(_,build)
     menu={}
     build(nil,{CreateButton=function(_,name,fn) menu[name]=fn end,CreateRadio=function() end,CreateTitle=function(_,t) menu.title=t end})
 end}
-c.BookMode(#c.BookModes); frames(); nofoot()
+WowCompanionCompendium.BookMode(#WowCompanionCompendium.BookModes); frames(); nofoot()
 local field
 for _,r in pairs(R.painted()) do if r.entry.kind=="field" then field=r end end
 assert(field)
@@ -48,7 +48,7 @@ local function headButton(label)
         if b:IsShown() and b.action and b.action.label==label then return b end
     end
 end
-c.BookMode(1); frames(); nofoot()
+WowCompanionCompendium.BookMode(1); frames(); nofoot()
 u.shift:SetSize(270,100); u.lay(); u.drawShown()
 assert(u.previewTools==nil and u.expand==nil,"old previewTools strip must be deleted")
 assert(not u.homeRoom and not PV.frame():IsShown())
@@ -68,7 +68,7 @@ fire(row,"OnMouseDown","RightButton"); fire(row,"OnClick","RightButton"); local 
 local old=row.entry; row.entry={key="unrelated"}; show(); assert(n:Top().place.kind~="map"); row.entry=old
 fire(row,"OnMouseDown","RightButton"); fire(row,"OnClick","RightButton"); menu["Show on map"](); nofoot()
 assert(n:Top().place.map==map and M.chosen().e==original,"wrong expanded subject")
-c.BookRedraw(); assert(M.chosen().e==original)
+WowCompanionCompendium.BookRedraw(); assert(M.chosen().e==original)
 u.pop()
 -- a thing selected: its verbs are named buttons at the preview's foot, Open first; the same as its right click
 fire(row,"OnClick","LeftButton")
@@ -101,14 +101,14 @@ WC.InCombat=function() return true end
 fire(b,"PreClick","LeftButton",false)
 assert(not b:IsShown() and not b:GetAttribute("macrotext1"),"Activating left a protected command armed")
 WC.InCombat=fight
-c.BookRedraw()
+WowCompanionCompendium.BookRedraw()
 assert(b:IsVisible())
 fire(b,"OnMouseDown","LeftButton")
 u.pop(); u.push(c.BookPlaces.thing("npc:8")); frames()
 fire(b,"PreClick","LeftButton",false); assert(not b:GetAttribute("macrotext1"),"retargeted secure press")
 u.push(c.BookPlaces.chart(101)); nofoot()
 assert(not headButton("Map"),"chart page must not show map header verb")
-MOUSE=false; c.BookRedraw(); assert(#p.pad.prompts()>0,"pad legend gone")
+MOUSE=false; WowCompanionCompendium.BookRedraw(); assert(#p.pad.prompts()>0,"pad legend gone")
 assert(not headButton("Map"),"controller mode must hide header verb buttons"); MOUSE=true
 """)
     print("Home/list/record/map/chart footer-free; search, stable map subject, cancelled/recycled/direct secure intent and controller legend passed.")

@@ -1,13 +1,14 @@
 -- Compendium map canvas: camera easing (E), pin/shape/heat geometry (laid),
 -- fog-of-war renderer (FOG_FILE), and pointer hover/click/zoom/pan (MP).
+local Compendium = WowCompanionCompendium
 local C = HarvestChecklist
-local B, T, R, S = C.Book, C.Places, C.Game, WC.Style
-local Store, Fmt, P = C.BookStore, C.BookFormat, C.BookPlaces
+local B, R, S = C.Book, C.Game, WC.Style
+local Store, Fmt, P, Layers = C.BookStore, C.BookFormat, C.BookPlaces, C.BookLayers
 local keyOf, nameOf, entryAtlas = Fmt.keyOf, Fmt.nameOf, Fmt.entryAtlas
-local player, ART = Fmt.player, Fmt.ART
-local spent, pace, prepare, heatOf = Store.spent, Store.pace, Store.prepare, Store.heatOf
-local Map = WC.Kept("HarvestChecklist/BookMap")
-C.BookMap = Map
+local player = Fmt.player
+local spent, pace, heatOf = Store.spent, Store.pace, Store.heatOf
+local Map = WC.Kept("WowCompanionCompendium/BookMap")
+Compendium.BookMap = Map
 local host = Map.host
 Map.pinShown = Map.pinShown or {}
 Map.fogShown = Map.fogShown or 0
@@ -19,9 +20,9 @@ function Map.bind(callbacks)
 end
 
 local MARGIN = 0.2      -- the preview's map frames its thing and the player with a fifth of margin
-local PIN, DIM_PIN = 16, C.MapArt.LOOK.dimSize
+local PIN, DIM_PIN = 16, Layers.LOOK.dimSize
 
-local LOOK = C.MapArt.LOOK -- the maps' one palette: a place's inside and edge, the heat map
+local LOOK = Layers.LOOK -- the maps' one palette: a place's inside and edge, the heat map
 local ARROW = LOOK.arrow
 local G = C.Grid
 
@@ -419,7 +420,7 @@ function laid.lay(l)
 			pace()
 		end
 	elseif l.kind == "fused" then
-		C.MapArt.PaintDensity(l.key, l.look.dim, l.frame, 0, 0, 1, 1, function()
+		Compendium.MapArt.PaintDensity(l.key, l.look.dim, l.frame, 0, 0, 1, 1, function()
 			nt = nt + 1
 			return laid.texAt(l, nt)
 		end, pace)
@@ -672,91 +673,19 @@ Store.registerLoader("map", {
 	end,
 })
 
--- One published view per requesting surface (Book map or side panel). Surfaces showing
--- the same subject share the record and the worker slot.
-Map.views = Map.views or {}
-local views = Map.views
-local function cached(e, map)
-	local pack, key, source = C.Fused.Lookup(e.npc, map)
-	if not pack then return end
-	local facts = C.Facts and C.Facts()
-	for _, rec in pairs(views) do
-		if rec.pack == pack and rec.key == key and rec.facts == facts then return rec, pack, key, source, facts end
+Layers.onMapUpdate(function(old, view, changed, nextPass, accepted)
+	if nextPass or not accepted then Map.refresh = true end
+	if old and view and E.fused == old then
+		E.fused, E.drawn = view, view.outline or view.shape
+		if changed then Map.layShapes(true) end
+		return false
 	end
-	return nil, pack, key, source, facts
-end
-
-function Map.peekFused(e, map)
-	local rec = cached(e, map)
-	return rec and rec.view
-end
-
-function Map.resolveFused(e, map, asker)
-	local rec, pack, key, source, facts = cached(e, map)
-	if not pack then return end
-	local npc = e.npc
-	-- Appends extend the next pass. Only a source replacement retires a worker.
-	local rev = T.EvidenceRev(facts,npc,map)
-	local samples = facts and facts.passCount[map]
-	local dim = source == "shipped" and not T.HasLiveEvidence(facts, map, npc) and (e.unseen or not (e.maps and e.maps[map]))
-	if rec and rec.rev == rev and (not samples or not rec.view or rec.view.cursor == samples) then
-		if asker then views[asker] = rec end
-		return rec.view, dim, false
-	end
-	if asker then
-		local slot = "fused:" .. key
-		local j = Store.want(asker,slot,0,function()
-			local fp = rec and rec.entry or C.Fused.Get(npc,map,pace)
-			local old = rec and rec.view
-			local prior = old or fp and Store.checkpoint.resume(key,fp,facts,samples)
-			local view = fp and C.Fused.MergeLive(fp,facts,map,C.Map(map),pace,prior)
-			local changed = not old or not view or view.paint~=old.paint or view.outline~=old.outline
-			if changed and view then
-				if view.shape then G.ShapeBox(view.shape) end
-				if view.outline and (not old or view.outline~=old.outline) then
-					G.ShapeBox(view.outline)
-					G.Outline(view.outline,pace)
-				end
-			end
-			pace()
-			local published = {pack=pack,key=key,facts=facts,rev=view and view.rev or rev,entry=fp,view=view}
-			return function(askers)
-				local nextPass = published.rev~=T.EvidenceRev(facts,npc,map) or view and view.cursor<(facts.passCount[map] or 0)
-				local accepted = old or T.EvidenceRev(facts,npc,map)==rev
-				if accepted then
-					for surface in pairs(askers) do views[surface] = published end
-					if view and (not prior or prior.cursor~=view.cursor) then
-						Store.checkpoint.passesFor(key,fp,view,facts,map)
-					end
-					if changed then Store.countPatch() end
-				end
-				if askers.map then
-					if nextPass or not accepted then Map.refresh = true end
-					if old and view and E.fused==old then
-						E.fused,E.drawn = view,view.outline or view.shape
-						if changed then Map.layShapes(true) end
-						return false
-					end
-				end
-				return changed and accepted
-			end
-		end,facts,pack,function() return C.Facts()==facts and C.Fused.Lookup(npc,map)==pack end)
-		j.live = rec~=nil
-	end
-	return rec and rec.view, dim, true
-end
-
--- A patrol can have stationary siblings. The personal solve supplies
--- those pins while the packed reducer owns the moving ground.
-function Map.usesFused(sub)
-	local p = sub and sub.placed
-	return p and (p.packed or p.moved and sub.e and C.Fused.Header(sub.e.npc,sub.map))
-end
+end)
 function Map.refreshLive()
 	if not Map.refresh then return end
 	Map.refresh = nil
 	local sub = E.sub
-	if Map.usesFused(sub) then Map.resolveFused(sub.e,sub.map,"map") end
+	if Layers.usesFused(sub) then Layers.resolveFused(sub.e, sub.map, "map") end
 end
 
 local function boxOf(sub)
@@ -796,87 +725,6 @@ function E.follow()
 		E.motion:Flush()
 	end
 end
--- Compare the actual pin stream. Rows and their enclosing lists may be new on every draw.
-local function pin(layers, p, e, atlas, lit, other)
-	local kind = layers.reference and "reference" or "spot"
-	if layers == E then
-		E.pinCount = E.pinCount + 1
-		local old = E.marks[E.pinCount]
-		if old and old.x == p.x and old.y == p.y and old.e == e and old.atlas == atlas and old.lit == lit and old.other == other and old.locationKind == kind then return end
-		E.laid = nil
-		E.marks[E.pinCount] = { x=p.x, y=p.y, e=e, atlas=atlas, lit=lit, other=other, locationKind=kind }
-	else
-		layers.marks[#layers.marks + 1] = { x=p.x, y=p.y, e=e, atlas=atlas, lit=lit, other=other, locationKind=kind }
-	end
-end
--- The panel and Book share the same marks and layers.
-function Map.placeLayers(sub, layers, asker, heat)
-	local placed = sub.placed
-	layers.shapes, layers.heatKey, layers.drawn, layers.weak, layers.one, layers.waiting = {}, nil, nil, nil, nil, nil
-	layers.fused, layers.fusedDim, layers.fusedEdge = nil, nil, nil
-	layers.reference = placed and placed.reference or nil
-	layers.thing = not layers.reference and sub.e and keyOf(sub.e) .. ":" .. sub.map or nil
-	if asker then Store.asking(asker,layers.thing) end
-	if layers.reference then
-		layers.thing = nil
-		for _, p in ipairs(placed.spots) do pin(layers, p, nil, nil, true, true) end
-		return
-	end
-	if placed and placed.observations then
-		layers.drawn = placed.drawn
-		layers.shapes[1] = {shape=placed.drawn, fill=LOOK.area, edge=LOOK.areaEdge}
-		return
-	end
-	if Map.usesFused(sub) then
-		for _,p in ipairs(placed.spots) do pin(layers,p,sub.e,entryAtlas(sub.e),true,placed.claimed) end
-		local view, dim, merging = Map.resolveFused(sub.e, sub.map, asker)
-		layers.waiting = merging or nil
-		if view then
-			layers.fused, layers.fusedDim = view, dim
-			layers.fusedEdge = C.MapArt.FusedEdgeColor(dim)
-			layers.drawn = view.outline or view.shape
-		end
-		return
-	end
-	if placed and sub.e and #placed.spots > 0 and not placed.moved and #placed.areas == 0 then
-		for _, p in ipairs(placed.spots) do pin(layers, p, sub.e, entryAtlas(sub.e), true, placed.claimed) end
-		return
-	end
-	if placed then
-		if placed.drawn == nil then prepare(placed) end -- one not from the solver (the Map's ground)
-		layers.drawn = B.Drawn(placed)
-		local one = sub.e and Store.extentFor(sub, placed, asker)
-		layers.waiting = Store.walksUnknown(placed) or (sub.e and placed.extent == nil)
-		Store.tiersFor(sub.e, sub.map, placed, asker)
-		layers.one = one or nil
-		if placed.weak then layers.weak = placed.weak end
-		if one then
-			local f, ed = LOOK.area, LOOK.areaEdge
-			local half = placed.claimed and 0.5 or 1
-			-- the heat carries the inside when on: the fill steps back so its amber and red read
-			local fa = (f[4] or 1) * half * (heat and 1 / 3 or 1)
-			layers.shapes[#layers.shapes + 1] = { shape = one.shape, fill = { f[1], f[2], f[3], fa }, edge = { ed[1], ed[2], ed[3], (ed[4] or 1) * half } }
-		elseif not sub.e and placed.apart then
-			layers.shapes[1] = { shape = placed.apart, fill = LOOK.area, edge = LOOK.areaEdge }
-		end
-	end
-	if placed and not sub.e then
-		for _, p in ipairs(placed.spots) do pin(layers, p, nil, sub.atlas or ART.quest, true) end
-	end
-	if placed and sub.e then
-		for _, p in ipairs(placed.spots) do pin(layers, p, sub.e, entryAtlas(sub.e), true, placed.claimed) end
-	end
-	if placed and sub.e and sub.e.npc then layers.heatKey = { npc = sub.e.npc, map = sub.map } end
-	for i, layer in ipairs(layers.shapes) do
-		local shape = layer.shape
-		if not shape.fill then
-			layers.waiting = true
-			Store.want(asker, "fill:" .. tostring(layers.thing) .. ":" .. i, Store.RANK.extent,
-				function() G.Fill(shape, pace) end, shape)
-		end
-	end
-end
-
 local function drawMap(sub)
 	local ent = top()
 	if not (sub and sub.map and C.Map(sub.map)) then
@@ -891,12 +739,13 @@ local function drawMap(sub)
 	E.atX, E.atY = select(2, player())
 	local selectedKey = sub.e and keyOf(sub.e)
 	E.pinCount = 0
+	E.reference = nil
 	for _, it in ipairs(sub.set or {}) do
 		if it.e and it.map == sub.map and it.placed and not it.placed.reference and (not selectedKey or keyOf(it.e) ~= selectedKey) then
-			for _, p in ipairs(it.placed.spots) do pin(E, p, it.e, entryAtlas(it.e), nil, it.placed.claimed) end
+			for _, p in ipairs(it.placed.spots) do Layers.addPin(E, p, it.e, entryAtlas(it.e), nil, it.placed.claimed) end
 		end
 	end
-	Map.placeLayers(sub, E, "map", Map.heat)
+	Layers.placeLayers(sub, E, "map", Map.heat)
 	for i = #E.marks, E.pinCount + 1, -1 do E.marks[i], E.laid = nil, nil end
 	if E.laid ~= E.marks then E.pinRevision = (E.pinRevision or 0) + 1 end
 	E.layersChanged = true
@@ -911,7 +760,7 @@ end
 -- unwalked ground (its band says so, square aims there, let go once it is walked); the mouse's
 -- wheel zooms at the pointer; dragging moves the canvas; clicking a drawn pin opens its record.
 local FOG_VERSION = 1 -- tools/art/make_fog_art.py's VERSION
-local FOG_ART = [[Interface\AddOns\Harvest_Checklist\Art\Fog-]]
+local FOG_ART = [[Interface\AddOns\WowCompanion_Compendium\Art\Fog-]]
 local FOG_FILE = { edgeX = "Edge", edgeY = "Edge", mitre = "Mitre", round = "Round" }
 local fogs = Map.fogs or {}
 -- how many of fogs may be shown: the pieces past those laid now are hidden up to it, never the
@@ -966,7 +815,7 @@ function Map.fogRow(row, c0, c1)
 					t:SetTexCoord(l, 1 - l, t0, 1 - t0)
 				end
 			end
-			t:SetVertexColor(unpack(C.MapArt.LOOK.fog))
+			t:SetVertexColor(unpack(LOOK.fog))
 		end
 		local topY = row * x.ch + half * x.ch / 2
 		t:ClearAllPoints()
@@ -1325,7 +1174,7 @@ function Map.build(parent, inset)
 	Map.canvas:SetSize(1, 1)
 	local artFrame = CreateFrame("Frame", nil, Map.canvas)
 	artFrame:SetAllPoints()
-	Map.art = C.MapArt.New(artFrame)
+	Map.art = Compendium.MapArt.New(artFrame)
 	Map.fog = CreateFrame("Frame", nil, Map.canvas)
 	Map.fog:SetAllPoints()
 	Map.fog:SetFrameLevel(artFrame:GetFrameLevel() + 1)

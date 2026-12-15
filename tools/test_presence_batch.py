@@ -79,8 +79,8 @@ def main():
         log.write_text("\n".join([cast+"1,x", head+"18", cast+"2,x", cast.replace("Player-", "Creature-")+"3,x",
                                   cast.replace("SUCCESS","FAILED")+"4,x",head+"1",cast+"5,x"])+"\n")
         assert player_casts([log]) == {2}
-    run(pack.parent / "Harvest_Checklist" / "ProfessionSpells.lua")
-    recipes = lua.globals().HarvestChecklist.Recipes
+    run(pack.parent / "Compendium_Professions" / "Data.lua")
+    recipes = lua.globals().CompendiumProfessions.Recipes
     witnessed = {s for s, row in recipes.items() if row[4]}
     print(f"{len(rows)} item projections agree; {len(witnessed)}/{sum(1 for _ in recipes.keys())} recipes witnessed")
     # Search is a different consumer from the item page. Compare it against the
@@ -94,7 +94,7 @@ def main():
         run(pack.parent / "Harvest_Checklist" / (name + ".lua"))
     build = lua.eval("""function()
         local c=HarvestChecklist
-        return c.Find.Catalogue(c.Claims.ItemIds(), c.Recipes, c.Sources.ItemNames())
+        return c.Find.Catalogue(c.Claims.ItemIds(), c.Sources.Professions().Recipes, c.Sources.ItemNames())
     end""")
     mem = lua.eval('function() collectgarbage();return collectgarbage("count") end')
     base = mem()
@@ -109,18 +109,18 @@ def main():
     assert all(ix.entries[f"item:{i}"].texts[1].text == f"Item {i}" for i in direct if i not in named)
     print(f"search: {len(named)} witnessed names, {len(direct)-len(named)} without a packed name; "
           f"offline first build {cold*1000:.0f} ms, retained {kb:.0f} KiB")
-    c = lua.globals().HarvestChecklist
-    assert 7994 in c.RecipePatterns[9957].values() and 274491 not in c.RecipePatterns[9957].values()
-    assert 274491 in c.RecipePatterns[1294289].values()
-    assert c.RecipeNotices[13240][2] and not c.RecipeNotices[3372]  # product buff, not a lesson
-    assert c.RecipeNoticeSource.endswith("/24315281")
+    p = lua.globals().CompendiumProfessions
+    assert 7994 in p.RecipePatterns[9957].values() and 274491 not in p.RecipePatterns[9957].values()
+    assert 274491 in p.RecipePatterns[1294289].values()
+    assert p.RecipeNotices[13240][2] and not p.RecipeNotices[3372]  # product buff, not a lesson
+    assert p.RecipeNoticeSource.endswith("/24315281")
     # A fresh live lesson is usable before the next bake; neither a shipped pattern
     # nor a publisher statement on its own changes the gameplay default.
     from wowsim import compendium as window
     w, _ = window.setup(71309, plant=True, claims=True)
-    w.execute("""local c=HarvestChecklist;local b=c.BookStore.book
-        local s=987654;c.Recipes[s]={"Test",{},{}}
-        c.RecipePatterns[s]={1};c.RecipeNotices[s]={"test date"}
+    w.execute("""local c,p=HarvestChecklist,CompendiumProfessions;local b=c.BookStore.book
+        local s=987654;p.Recipes[s]={"Test",{},{}}
+        p.RecipePatterns[s]={1};p.RecipeNotices[s]={"test date"}
         assert(not c.BookRecipeModel.recipeAnswer(s).witness and not next(c.BookRecipeModel.recipeAnswer(s).listedBy))
         c.Book.Add(b,{kind="trainer",npc=22,map=7,rows={{spell=s}}},1000,"test")
         assert(c.BookRecipeModel.recipeAnswer(s).witness=="Trainer offered" and c.BookRecipeModel.recipeAnswer(s).listedBy[22])
@@ -169,8 +169,8 @@ def main():
         -- no record at all
         assert(notes(424242)=="No known way to get one.|The game describes this item, but nobody has been seen with one, and nothing known drops, sells, rewards or makes it.", notes(424242))
         local short,slate=c.BookRecipeModel.itemWayShort(424242);assert(short=="no known source" and slate)
-        c.Recipes[424299]={"Test",{424243,1},{}}
-        c.RecipesMaking[424243]={424299}
+        CompendiumProfessions.Recipes[424299]={"Test",{424243,1},{}}
+        CompendiumProfessions.RecipesMaking[424243]={424299}
         -- a recipe only listed, its product never seen
         assert(notes(424243):find("^No known way to get one%.|The game lists a .- recipe; nobody has been seen making it%.$"), notes(424243))
         -- A client listing alone cannot identify an available quest.
@@ -265,9 +265,9 @@ def main():
         c.BookItemModel.itemWaySections = origBuild
         -- Compendium tab settles on item:424242 without waiting for global claimsDone
         BOOKPAGE:Show()
-        c.BookUI.push(c.BookPlaces.thing("item:424242"))
+        WowCompanionCompendium.BookUI.push(c.BookPlaces.thing("item:424242"))
         tick(10)
-        assert(not c.BookStore.finding() and not c.BookUI.waiting, "Compendium tab item page settles without claimsDone")
+        assert(not c.BookStore.finding() and not WowCompanionCompendium.BookUI.waiting, "Compendium tab item page settles without claimsDone")
         c.BookStore.claimWork = origClaim
         -- The panel and Compendium use the same counts. Harvest supplies the recorded bank date.
         WC.Has = function(cap, method) return PROVIDED[cap] and PROVIDED[cap][method] ~= nil end
@@ -343,7 +343,7 @@ def main():
         assert(recs.label=="Records" and #recs.rows>0)
         for _,r in ipairs(recs.rows) do assert(r.note and not r.note:find("^Cast by a player") and not r.note:find("^Trainer offered"), r.note) end
         -- a witnessed recipe's row: its first way to learn, never the phrases
-        for spell,r in pairs(c.Recipes) do
+        for spell,r in pairs(CompendiumProfessions.Recipes) do
             if r[4] then
                 local right=c.BookRecipeModel.recipeRow(spell).right
                 assert(not right:find("Cast by a player",1,true) and not right:find("Trainer offered",1,true) and not right:find("Known by a player",1,true), right)

@@ -11,7 +11,7 @@ def main():
     lua.execute((core.parent / "Harvest_Checklist/Provide.lua").read_bytes())
     lua.execute("""
         C = HarvestChecklist
-        U, L, P, R, PV = C.BookUI, C.BookListModel, C.BookPlaces, C.BookList, C.BookPreview
+        U, L, P, R, PV = WowCompanionCompendium.BookUI, C.BookListModel, C.BookPlaces, WowCompanionCompendium.BookList, WowCompanionCompendium.BookPreview
         BOOKPAGE:Show()
         U.shift:SetSize(968,612)
         PV.frame():SetSize(500,500)
@@ -54,22 +54,22 @@ def main():
         local page = assert(WC.Pages.Resolve("compendium:recent"))
         assert(page.title=="Recent" and WC.Row.Address(page.items[2])=="item:42::::::2")
         ready = true
-        C.BookList.choose(2)
+        WowCompanionCompendium.BookList.choose(2)
         assert(PV.recordTip().left[1]:GetText()=="Second")
         local row = R.painted()[2]
         function GameTooltip:SetHyperlink(link) self.link = link end
-        C.BookList.rowTip(row)
+        WowCompanionCompendium.BookList.rowTip(row)
         assert(GameTooltip.link==b)
         local inserted
         WC.ChatLink=function(link) inserted=link return true end
         row:GetScript("OnClick")(row,"LeftButton")
         assert(inserted==b)
         post(b, "Five")
-        C.BookRedraw()
+        WowCompanionCompendium.BookRedraw()
         assert(R.items()[R.stops()[2]].name=="Second")
         U.cross.Plain(R.items()[R.stops()[2]])
-        local function bookSet() local pl = C.BookNav:Top().place return pl.set or pl.kind end
-        assert(bookSet()=="thing" and P.name(C.BookNav:Top().place)=="Second")
+        local function bookSet() local pl = WowCompanionCompendium.BookNav:Top().place return pl.set or pl.kind end
+        assert(bookSet()=="thing" and P.name(WowCompanionCompendium.BookNav:Top().place)=="Second")
         assert(U.model.items[2].tip[1].left=="Second")
         U.pop()
         assert(bookSet()=="recent" and R.items()[R.stops()[1]].right=="Five")
@@ -77,7 +77,7 @@ def main():
         assert(bookSet()=="home")
     """)
     lua.execute("""
-        local function bookSet() local pl = C.BookNav:Top().place return pl.set or pl.kind end
+        local function bookSet() local pl = WowCompanionCompendium.BookNav:Top().place return pl.set or pl.kind end
         local doors = {}
         for _, r in ipairs(R.items()) do
             if r.dest then doors[#doors+1] = r end
@@ -86,7 +86,7 @@ def main():
             assert(doors[i].name==name, doors[i].name)
         end
         U.cross.Plain(doors[1])
-        assert(C.BookNav:Top().place.id=="list:zone:"..MAP)
+        assert(WowCompanionCompendium.BookNav:Top().place.id=="list:zone:"..MAP)
         U.pop()
         assert(bookSet()=="home")
     """)

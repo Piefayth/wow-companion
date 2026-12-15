@@ -59,6 +59,11 @@ function S.Places()
 	local d = CompendiumPlaces
 	if type(d) == "table" and (type(d.mine) == "table" or type(d.shipped) == "table") then return d end
 end
+local EMPTY = {}
+function S.Professions()
+	local d = CompendiumProfessions
+	return type(d) == "table" and d or EMPTY
+end
 function S.Spells()
 	local d = CompendiumSpells
 	if type(d) == "table" then return d end
@@ -109,13 +114,7 @@ end
 function S.Market() return WC and WC.Market or nil end
 function S.Trade() return WC and WC.Trade or nil end
 function S.Loot() return WC and WC.LootData or nil end
-function S.Window() return WC and WC.Window or nil end
 function S.Pages() return WC and WC.Pages or nil end
-function S.OnKeyboardClosed(fn)
-	if SimpleControllerKeyboard and SimpleControllerKeyboard.OnClosed then
-		SimpleControllerKeyboard.OnClosed(fn)
-	end
-end
 
 -- Share the caller's absolute deadline through map acquisition and tile decoding.
 local function clock(stop)

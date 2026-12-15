@@ -8,51 +8,14 @@
 -- none), art:Layout(scale) sizes and places them at scale (the frame's units an art pixel),
 -- art:Cull(x0, y0, x1, y1) shows only those overlapping that part of the map (0-1), art:Shade()
 -- draws them dimmer and greyer, the ground pins stand out against (the Compendium's).
--- A.LOOK is the maps' one palette, each colour held to a floor by tools/test_checklist_window.py.
+-- Palette and fused color ramps live in HarvestChecklist.BookLayers (BookLayers.lua).
 local A = {}
-HarvestChecklist = HarvestChecklist or {}
-HarvestChecklist.MapArt = A
-local R = HarvestChecklist.Game -- every read of the game's (Game.lua)
-local OVERLAYS = HarvestChecklist.MapOverlays -- by map art, its overlays (tools/make_map_overlays.py)
-
--- What the maps draw over the art, one palette (the player,
--- 2026-12-04: "the contrast of most iconography and area highlighting ... is so low that it's often
--- hard to see what is trying to be expressed"; tools/test_checklist_window.py holds each to a floor
--- so it cannot drift faint again). Colours are r, g, b, a. No dark disc under the icons: tried and
--- removed (the player, 2026-12-04: "black circles for contrast was lazy, looks like shit - I would've
--- rather had low contrast than circles around icons").
-A.LOOK = {
-	fog = { 0.02, 0.03, 0.06, 0.6 },       -- over unwalked ground
-	-- a place is its true shape, an opaque edge round a translucent inside (the player, 2026-12-04:
-	-- "a true shape with optional heat map and borders opaque but inner translucent"), in the
-	-- companion's bronze, never a bright yellow, and never the circle round it
-	area = { 0.8, 0.6, 0.32, 0.38 },        -- where a creature may stand (its row lit): inside
-	areaEdge = { 0.96, 0.78, 0.46, 1 },     -- and its edge
-	-- where a creature that moves is Sure to be (Places' T.Tiers), inside: a pale ice, lighter than any
-	-- water on the maps (a deeper blue read as an arm of Orgrimmar's pond, the critic, 2026-12-05), at
-	-- the player's floor (the window test's FLOORS); its edge carries the tier
-	roam = { 0.84, 0.94, 1, 0.28 },
-	roamEdge = { 0.75, 0.9, 1, 1 },         -- and its edge, the one edge of where it moves
-	weak = { 0.84, 0.94, 1, 0.16 },         -- where it Weakly may be: the same ice, fainter, no edge (its fill fades with its extent, BookTab)
-	edge = 1.5,                             -- an edge's width, pixels
-	-- the heat map: how often a creature was there when its ground was looked at (Places.lua's
-	-- T.Occupancy), from rarely to always, blended between these; ground looked at often and never
-	-- held it faintly grey. Amber to red, so it reads over the tan parchment and the orange ground
-	-- (2026-12-09: amber-orange at 9-19% vanished there and only the 22% grey showed); heatFloor is the
-	-- share of its alpha a square keeps at the fewest looks, so a square held is never fainter than grey
-	heatLow = { 1, 0.72, 0.18, 0.5 },
-	heatHigh = { 0.86, 0.08, 0.04, 0.85 },
-	heatEmpty = { 0.55, 0.58, 0.62, 0.1 },
-	heatFloor = 0.45,
-	-- Relative pass rate controls hue. Location evidence has its own neutral contour.
-	fusedLow = { 0.08, 0.56, 0.54, 0.24 },
-	fusedMid = { 0.16, 0.78, 0.68, 0.46 },
-	fusedHigh = { 0.98, 0.80, 0.24, 0.76 },
-	fusedEdge = { 0.82, 0.84, 0.84, 0.78 },
-	dimAlpha = 0.9,                         -- a pin not chosen
-	dimSize = 13,                           -- its side (the chosen: the page's PIN)
-	arrow = 22,                             -- the player's arrow's side
-}
+WowCompanionCompendium = WowCompanionCompendium or {}
+WowCompanionCompendium.MapArt = A
+local C = HarvestChecklist
+local R = C.Game -- every read of the game's (Game.lua)
+local Layers = C.BookLayers
+local OVERLAYS = WowCompanionCompendium.MapOverlays -- by map art, its overlays (tools/make_map_overlays.py)
 
 -- BookMap and MapView share the square-root ramp so low densities stay distinct.
 -- Unseen shipped entries (dim = true) use pure Rec.601 luminance desaturation at half alpha.
@@ -63,7 +26,7 @@ function A.PaintDensity(view, dim, frame, ox, oy, sx, sy, texture, pace)
 	for j, row in pairs(view.rows) do
 		for q = 1, #row, 4 do
 			local t = texture()
-			t:SetColorTexture(A.FusedColor(row[q + 2], maxQ, dim, row[q + 3]))
+			t:SetColorTexture(Layers.FusedColor(row[q + 2], maxQ, dim, row[q + 3]))
 			t:ClearAllPoints()
 			t:SetPoint("TOPLEFT", frame, "TOPLEFT", ox + row[q] * w, -(oy + j * h))
 			t:SetSize((row[q + 1] - row[q] + 1) * w, h)
@@ -74,36 +37,6 @@ function A.PaintDensity(view, dim, frame, ox, oy, sx, sy, texture, pace)
 			pace()
 		end
 	end
-end
-
-function A.FusedColor(q, maxQ, dim, cov)
-	local look = A.LOOK
-	local t = (maxQ and maxQ > 1) and (q - 1) / (maxQ - 1) or 1
-	t = math.sqrt(math.max(0, math.min(t, 1)))
-	local a, b, u
-	if t <= 0.5 then
-		a, b, u = look.fusedLow, look.fusedMid, t * 2
-	else
-		a, b, u = look.fusedMid, look.fusedHigh, (t - 0.5) * 2
-	end
-	local r = a[1] + (b[1] - a[1]) * u
-	local g = a[2] + (b[2] - a[2]) * u
-	local bl = a[3] + (b[3] - a[3]) * u
-	local al = (a[4] + (b[4] - a[4]) * u) * (cov or 4) / 4
-	if dim then
-		local lum = 0.299 * r + 0.587 * g + 0.114 * bl
-		return lum, lum, lum, al * 0.5
-	end
-	return r, g, bl, al
-end
-
-function A.FusedEdgeColor(dim)
-	local ed = A.LOOK.fusedEdge
-	if dim then
-		local lum = 0.299 * ed[1] + 0.587 * ed[2] + 0.114 * ed[3]
-		return { lum, lum, lum, (ed[4] or 1) * 0.5 }
-	end
-	return ed
 end
 
 local Art = {}
@@ -200,6 +133,16 @@ function Art:Cull(x0, y0, x1, y1)
 			pool[i]:SetShown(a < x1 and c > x0 and b < y1 and d > y0)
 		end
 	end
+end
+
+-- Shared map art capability for Core's WC.MapView (ErrandsRoute, Chat side panel).
+if WC and WC.Provide then
+	WC.Provide("mapArt", "Compendium", {
+		new = function(parent) return A.New(parent) end,
+		look = function() return Layers and Layers.LOOK or nil end,
+		size = function(map) return C.Map and C.Map(map) or nil end,
+		paintDensity = A.PaintDensity,
+	}, { rank = 10 })
 end
 
 return A

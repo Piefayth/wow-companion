@@ -550,10 +550,10 @@ def scale(chunks):
         local first=CPU_MS()-before
         local page=CPU_MS()
         local beforeReads=count
-        C.BookNav:Push(C.BookPlaces.thing("npc:7"))
+        WowCompanionCompendium.BookNav:Push(C.BookPlaces.thing("npc:7"))
     """+OPEN+"""
         assert(count==beforeReads,"click decoded "..(count-beforeReads).." blocks")
-        assert(#C.BookList.items()>0 and C.BookNav:Top().place.key=="npc:7")
+        assert(#WowCompanionCompendium.BookList.items()>0 and WowCompanionCompendium.BookNav:Top().place.key=="npc:7")
         local interactive=CPU_MS()-page
         untilDone(function() return not U.model.pendingModel end)
         assert(S.entry("npc",7).personal)
@@ -568,7 +568,7 @@ def scale(chunks):
             U.push(place)
             assert(count==before,place.id.." decoded "..(count-before).." blocks during push")
             untilDone(function() return not U.model.pendingModel end)
-            assert(#C.BookList.items()>0 and C.BookNav:Top().place.id==place.id and not C.LoadLog.jobError)
+            assert(#WowCompanionCompendium.BookList.items()>0 and WowCompanionCompendium.BookNav:Top().place.id==place.id and not C.LoadLog.jobError)
         end
         return elapsed,n,first,interactive,reads,C.LoadLog.read.maxMS,peak,WC.WorkStats.maxJob,WC.WorkStats.maxMS
     """)
@@ -624,9 +624,9 @@ def heat():
         local f=C.Facts()
         assert(f.passCount[7]==129 and f.walked["7:0"])
         local e=S.entry("npc",4) or {npc=4,maps={[7]=1}}
-        C.BookMap.resolveFused(e,7,"map")
+        C.BookLayers.resolveFused(e,7,"map")
         untilDone(function() return not S.pending("fused:4:7") and not S.pending("passes:4:7") end)
-        local v=C.BookMap.peekFused(e,7)
+        local v=C.BookLayers.peekFused(e,7)
         assert(v and v.cursor==129 and v.open.n>0)
         local t={E=v.E,Y=v.Y,rows=v.rows,peak=v.peak,outline=v.outline and v.outline.rows,open={}}
         for i=1,v.open.n do
@@ -685,8 +685,8 @@ def yielding_each():
         S.book.taxis[7] = { [me] = { t = 100, rows = { { node = 1, x = 500, y = 500, known = true } } } }
         S.book.recipes[me] = { [999] = true }
         S.book.crafts[999] = { [me] = { n = 2, line = 171, lo = 1, hi = 5, places = {} } }
-        C.Recipes[999] = { "Test Elixir", { 100, 1 }, { 100, 1 } }
-        C.LineRecipes[171] = { 999 }
+        CompendiumProfessions.Recipes[999] = { "Test Elixir", { 100, 1 }, { 100, 1 } }
+        CompendiumProfessions.LineRecipes[171] = { 999 }
         C.journal.tx = C.journal.tx or {}
         C.journal.tx.restored = true
         local totalYields = 0
@@ -698,7 +698,7 @@ def yielding_each():
             end
         end
         local P, LM = C.BookPlaces, C.BookListModel
-        local reader = C.BookReader()
+        local reader = WowCompanionCompendium.BookReader()
         for _, place in ipairs({
             P.list("zone", 7, "Zone 7"),
             P.list("recipes", nil, "Professions"),

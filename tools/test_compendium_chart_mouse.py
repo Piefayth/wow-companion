@@ -8,7 +8,7 @@ if __name__ == "__main__":
     lua, _ = setup(17, plant=True)
     lua.execute(r"""
 local C,p = HarvestChecklist,BOOKPAGE
-local u,n,pv = C.BookUI,C.BookNav,C.BookPreview
+local u,n,pv = WowCompanionCompendium.BookUI,WowCompanionCompendium.BookNav,WowCompanionCompendium.BookPreview
 p:Show()
 MOUSE=true
 u.push(C.BookPlaces.chart(101))
@@ -104,7 +104,7 @@ c:Plot(reads,nil,nil,800,1200,false)
 WC.Motion.Step(.04)
 assert(left==400 and right==1200,"stale span crossed into the replacement chart")
 WC.ChartLayout=layoutFn
-MOUSE=false; u.lay(); C.BookRedraw()
+MOUSE=false; u.lay(); WowCompanionCompendium.BookRedraw()
 assert(not ch:IsShown() and not cr:IsShown())
 p.pad.move(0,1); assert(n:Top().place.house=="Neutral","pad house command changed")
 """)

@@ -20,7 +20,7 @@ def world():
     """)
     lua.execute(r"""
 C,p=HarvestChecklist,BOOKPAGE
-u,n,MK,R,PV=C.BookUI,C.BookNav,C.BookMarket,C.BookList,C.BookPreview
+u,n,MK,R,PV=WowCompanionCompendium.BookUI,WowCompanionCompendium.BookNav,C.BookMarket,WowCompanionCompendium.BookList,WowCompanionCompendium.BookPreview
 HOUSE, pending, archived = "Horde", {}, {}
 WC.Market.Open=function() return HOUSE end
 WC.Trade={LookItem=function(id,done) pending[#pending+1]={id=id, house=HOUSE, done=done} end}
@@ -60,9 +60,9 @@ u.shift:SetSize(WIDTH,360);u.lay()
 item(101); item(102); local req=pending[#pending]
 assert(#pending==2 and req.id==102)
 local fixed, chartHeight=shape(), PV.chart():GetHeight()
-if not MOUSE then local _,s=row("price:history"); HarvestChecklist.BookList.choose(s.stop) end
+if not MOUSE then local _,s=row("price:history"); WowCompanionCompendium.BookList.choose(s.stop) end
 local function stable()
-    C.BookRedraw(); assert(shape()==fixed,"quote moved item rows")
+    WowCompanionCompendium.BookRedraw(); assert(shape()==fixed,"quote moved item rows")
     assert(PV.chart():GetHeight()==chartHeight,"quote resized preview")
     if not MOUSE then assert(R.selectedItem().key=="price:history","completion stole selection") end
 end
@@ -95,7 +95,7 @@ local abandoned=retry();chart(102)
 answer(abandoned,t,90,1,true); assert(MK.visit.wait)
 local latest=pending[#pending]
 archived[1]={taken=t,low=80,gone=5}
-answer(latest,t,35,3,true);C.BookRedraw()
+answer(latest,t,35,3,true);WowCompanionCompendium.BookRedraw()
 assert(PV.facts()[1]:GetText()==stamp..": 35c each",PV.facts()[1]:GetText())
 assert(#actual==2 and actual[1].low==80 and actual[2].low==35 and actual[2].live)
 assert(not actual[2].gone and #archived==1 and archived[1].gone==5 and not archived[1].live)
@@ -122,9 +122,9 @@ if MOUSE then
         assert(pointed==actual[i],"same-second tooltip hit the other price")
     end
 else
-    n:Top().read=2;C.BookRedraw()
+    n:Top().read=2;WowCompanionCompendium.BookRedraw()
     assert(point==actual[2] and PV.facts()[2]:GetText():match("^Listing buyout"))
-    n:Top().read=1;C.BookRedraw()
+    n:Top().read=1;WowCompanionCompendium.BookRedraw()
     assert(point==actual[1] and PV.facts()[2]:GetText():find("5 left",1,true))
 end
 -- The market changed after our check. A redraw is not another observation.
@@ -140,16 +140,16 @@ for _,event in ipairs({"MARKET_SCAN","AH_BOUGHT","AUCTION_POSTED"}) do
         assert(not MK.summary[102], "scan publication invalidates even at the same timestamp")
     elseif event=="AH_BOUGHT" then EVENTS[event](102,1)
     else EVENTS[event](77,102,1,2) end
-    C.BookRedraw()
+    WowCompanionCompendium.BookRedraw()
     assert(PV.facts()[1]:GetText()==stamp..": 35c each" and #pending==count)
     assert(#actual==2 and actual[#actual].low==91)
 end
 -- Explicit refresh, house switch, then late answers; neither a check nor navigation buys.
 MK.priceVisit(n:Top().place,true);local old=pending[#pending]
-n:Top().place.house="Neutral";C.BookRedraw();assert(not MK.visit)
-HOUSE="Neutral";C.BookRedraw();local other=pending[#pending]
+n:Top().place.house="Neutral";WowCompanionCompendium.BookRedraw();assert(not MK.visit)
+HOUSE="Neutral";WowCompanionCompendium.BookRedraw();local other=pending[#pending]
 answer(old,NOW,3,1,true);assert(MK.visit.wait)
-answer(other,NOW,48,1,true);C.BookRedraw()
+answer(other,NOW,48,1,true);WowCompanionCompendium.BookRedraw()
 assert(#actual==1 and actual[1].low==48 and PV.facts()[1]:GetText():match("48c each$"))
 """)
     # the links between tabs, Pages.lua's own registry (WC.Pages.Opens/CanOpen/Open)
@@ -183,7 +183,7 @@ HOUSE=nil
 item(101)
 AWAY=doors()
 HOUSE="Horde"
-C.BookRedraw()
+WowCompanionCompendium.BookRedraw()
 HERE=doors()
 """)
     away, here = lua.eval("AWAY"), lua.eval("HERE")

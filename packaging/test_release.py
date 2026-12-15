@@ -54,7 +54,9 @@ def check(root):
     save.write_bytes(b"original")
     install(addons, True)
     assert save.read_bytes() == b"original"
-    assert (addons / "Harvest_Checklist/BookTab.lua").is_file()
+    assert (addons / "Harvest_Checklist/Checklist.lua").is_file()
+    assert (addons / "WowCompanion_Compendium/BookTab.lua").is_file()
+    assert (addons / "Compendium_Professions/Data.lua").is_file()
     assert b"AgentsOff" in (addons / "WowCompanion_Agent/Modules.lua").read_bytes()
     assert not (addons / "WowCompanion_Errands").exists()
     mail = addons / "WowCompanion_Mailbox/Mail.lua"

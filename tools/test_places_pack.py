@@ -119,8 +119,9 @@ class PlacesPackTest(unittest.TestCase):
 
     def test_fused_square_root_ramp(self):
         lua = luagame.runtime()
-        lua.execute((ADDON / "MapArt.lua").read_bytes())
-        color = lua.globals().HarvestChecklist.MapArt.FusedColor
+        lua.execute("WC = { Kept = function() return {} end } HarvestChecklist = { BookStore = {}, BookFormat = {} }")
+        lua.execute((ADDON / "BookLayers.lua").read_bytes())
+        color = lua.globals().HarvestChecklist.BookLayers.FusedColor
         low, mid, high = (.08, .56, .54, .24), (.16, .78, .68, .46), (.98, .80, .24, .76)
         for q, expected in ((0, low), (1, low), (5, mid), (10, tuple((a+b)/2 for a, b in zip(mid, high))),
                             (17, high), (18, high)):
@@ -487,7 +488,7 @@ CompendiumPlaces = {
         lua = bookmap()
         lua.execute("""
 local C = HarvestChecklist
-local Map = C.BookMap
+local Map = C.BookLayers
 local f,T = C.Facts(),C.Places
 local entries = {}
 CompendiumPlaces = {mine={schema=4, step=4, journal={}, maps={[1454]=PACK_MAP}, entries=entries}}
@@ -571,7 +572,7 @@ for _,case in ipairs(cases) do
         assert(p.source==source and #p.spots==1,id)
         local sub=C.BookPlaces.subject(e,map,p)
         local layers={marks={}}
-        C.BookMap.placeLayers(sub,layers,"map",true)
+        C.BookLayers.placeLayers(sub,layers,"map",true)
         assert(#layers.marks==1 and not layers.heatKey and not layers.drawn,id)
         local panel=PROVIDED.compendium.map("npc",id,map)
         assert(panel.place and #panel.marks==1 and #panel.areas==0,id)
@@ -580,7 +581,7 @@ for _,case in ipairs(cases) do
         local row=C.BookPlaces.thingRow(e,map,true,100,100)
         assert(math.abs(spawn.yards-row.dist)<1e-6 and info.away==spawn.yards,id)
         aim=nil
-        C.BookGuide.start(sub)
+        WowCompanionCompendium.BookGuide.start(sub)
         for _,pt in ipairs({spawn,panel.place,panel.marks[1],info.spots[1],assert(aim)}) do
             assert(math.abs(pt.x*10-x)<1e-6 and math.abs(pt.y*10-y)<1e-6,id)
         end
@@ -624,7 +625,7 @@ p=RESOLVE(kaja,map)
 assert(p.measured_motion and not p.moved and p.source=="direct_window")
 local layers={marks={}}
 C.Fused.MergeLive=function() error("walk-by started heat") end
-C.BookMap.placeLayers({e=kaja,map=map,placed=p},layers,"map",true)
+C.BookLayers.placeLayers({e=kaja,map=map,placed=p},layers,"map",true)
 S.runAllJobs()
 assert(#layers.marks==1 and not layers.heatKey and not layers.fused)
 local thund=npc(2857)
@@ -668,7 +669,7 @@ end
         lua = bookmap()
         lua.execute("""
 local C = HarvestChecklist
-local T,Map,Store = C.Places,C.BookMap,C.BookStore
+local T,Map,Store = C.Places,C.BookLayers,C.BookStore
 local f = T.Facts()
 C.Facts = function() return f end
 local e = {npc=44, maps={[1451]=1}}
@@ -769,9 +770,9 @@ CompendiumPlaces = {
             local T = C.Places
             local G = C.Grid
             local Store = C.BookStore
-            local UI = C.BookUI
-            local E = C.BookMap.E
-            local laid = C.BookMap.laid
+            local UI = WowCompanionCompendium.BookUI
+            local E = WowCompanionCompendium.BookMap.E
+            local laid = WowCompanionCompendium.BookMap.laid
             local f = C.Facts()
 
             local header = {
@@ -787,53 +788,53 @@ CompendiumPlaces = {
                 return {e=e,map=ui,placed=RESOLVE(e,ui)}
             end
             local lUnseen = {marks={}}
-            C.BookMap.placeLayers(subject(4949,1454,true),lUnseen,"map")
+            C.BookLayers.placeLayers(subject(4949,1454,true),lUnseen,"map")
             for t=1200,1201 do
                 T.Add(f,{kind="edge",edge="in",loading=false,dead=false,npc=4949,life=1,map=1454,x=700,y=500,
                     near=0,combat=false,threat=-1,tap=false,mine=false,speed=2.5},t,1,45)
             end
             local moved = subject(4949,1454)
             local lBeforeJob,lAfterJob = {marks={}},{marks={}}
-            C.BookMap.placeLayers(moved,lBeforeJob,"map")
+            C.BookLayers.placeLayers(moved,lBeforeJob,"map")
             local waitedBeforeJob = lBeforeJob.waiting == true
             local ranJobs = Store.runAllJobs()
-            C.BookMap.placeLayers(moved,lAfterJob,"map")
+            C.BookLayers.placeLayers(moved,lAfterJob,"map")
             local pinned = subject(6466,1454)
             pinned.set = {{e=pinned.e,map=1454,placed={spots={{x=100,y=100}},areas={{shape=G.BoxShape(780,780,820,820)}}}}}
-            C.BookMap.drawMap(pinned)
+            WowCompanionCompendium.BookMap.drawMap(pinned)
             local marksCount6466 = #E.marks
             local markX6466 = E.marks[1] and E.marks[1].x
             local framedCx6466 = E.target and E.target.cx
-            C.BookMap.drawMap(moved)
+            WowCompanionCompendium.BookMap.drawMap(moved)
             local framedCx4949 = E.target and E.target.cx
             local fusedPrepareCalls = PREPARE_CALLS
 
             -- 5. Z-order: Map.marks sits strictly above Map.shapes + laid.RANK.open
-            local marksAboveEdge = C.BookMap.marks:GetFrameLevel() > C.BookMap.shapes:GetFrameLevel() + laid.RANK.open
+            local marksAboveEdge = WowCompanionCompendium.BookMap.marks:GetFrameLevel() > WowCompanionCompendium.BookMap.shapes:GetFrameLevel() + laid.RANK.open
 
             -- 6. Switching subjects cancels previously queued legacy occupancy job
 
-            C.BookMap.placeLayers({ e = { npc = 99999, maps = { [1451] = 1900 } }, map = 1451, placed = { spots = {}, areas = {} } }, { marks = {} }, "map", true)
+            C.BookLayers.placeLayers({ e = { npc = 99999, maps = { [1451] = 1900 } }, map = 1451, placed = { spots = {}, areas = {} } }, { marks = {} }, "map", true)
             Store.want("map", "occupancy:11737:1451", Store.RANK.occupancy, function() end, "11737:1451")
             local hadOccBeforeSwitch = Store.jobs["occupancy:11737:1451"] ~= nil
 
-            C.BookMap.placeLayers(subject(11737,1451), { marks = {} }, "map", true)
+            C.BookLayers.placeLayers(subject(11737,1451), { marks = {} }, "map", true)
             local hadOccAfterSwitch = Store.jobs["occupancy:11737:1451"] ~= nil
 
             -- 7. noMap() clears stale E.heatKey / E.drawn / E.weak when frame() fails after a legacy draw
 
-            C.BookMap.drawMap({ e = { npc = 99999, maps = { [1451] = 1900 } }, map = 1451, placed = { spots = {}, areas = {{shape=G.BoxShape(80,80,120,120)}} } })
+            WowCompanionCompendium.BookMap.drawMap({ e = { npc = 99999, maps = { [1451] = 1900 } }, map = 1451, placed = { spots = {}, areas = {{shape=G.BoxShape(80,80,120,120)}} } })
             local heatBeforeFail = E.heatKey ~= nil
             FAIL_FRAME = true
-            C.BookMap.drawMap({ e = { npc = 99999, maps = { [1454] = 1900 } }, map = 1454, placed = { spots = { { x = 100, y = 100 } }, areas = {} } })
+            WowCompanionCompendium.BookMap.drawMap({ e = { npc = 99999, maps = { [1454] = 1900 } }, map = 1454, placed = { spots = { { x = 100, y = 100 } }, areas = {} } })
             FAIL_FRAME = false
             local heatAfterFail = E.heatKey ~= nil
             local drawnAfterFail = E.drawn ~= nil
             local weakAfterFail = E.weak ~= nil
 
-            -- 8. Shared MapArt.FusedColor luminance desaturation + exact 0.5 alpha
-            local rH, gH, bH, aH = C.MapArt.FusedColor(15, 15, false)
-            local rD, gD, bD, aD = C.MapArt.FusedColor(15, 15, true)
+            -- 8. Shared BookLayers.FusedColor luminance desaturation + exact 0.5 alpha
+            local rH, gH, bH, aH = C.BookLayers.FusedColor(15, 15, false)
+            local rD, gD, bD, aD = C.BookLayers.FusedColor(15, 15, true)
 
             -- 9. Preserve legitimate placed.drawn == false (never fall through to E.drawn)
             local placedFalse = { drawn = false }
@@ -867,9 +868,9 @@ CompendiumPlaces = {
                 nilPlacedFused = (function()
 
                     local lNil = { marks = {} }
-                    C.BookMap.placeLayers(subject(11737,1451), lNil, "panel")
+                    C.BookLayers.placeLayers(subject(11737,1451), lNil, "panel")
                     Store.runAllJobs()
-                    C.BookMap.placeLayers(subject(11737,1451),lNil,"panel")
+                    C.BookLayers.placeLayers(subject(11737,1451),lNil,"panel")
                     return lNil.fused ~= nil and lNil.heatKey == nil
                 end)(),
             }
@@ -911,7 +912,7 @@ function debugprofilestop()
     _clock = _clock + 0.8
     return _clock
 end
-local rgba = {HarvestChecklist.MapArt.FusedColor(1,15,false)}
+local rgba = {HarvestChecklist.BookLayers.FusedColor(1,15,false)}
 assert(#rgba == 4)
 for _, v in ipairs(rgba) do assert(type(v) == "number") end
 """)
@@ -938,7 +939,7 @@ for _, v in ipairs(rgba) do assert(type(v) == "number") end
             end
             local fillCount = mv.shapeFillCount
             local c1 = mv.front.fills[1] and mv.front.fills[1].colour
-            local rExp, gExp, bExp, aExp = HarvestChecklist.MapArt.FusedColor(2, 15, false, 2)
+            local rExp, gExp, bExp, aExp = HarvestChecklist.BookLayers.FusedColor(2, 15, false, 2)
             local colorMatch = c1 and math.abs(c1[1] - rExp) < 1e-6 and math.abs(c1[2] - gExp) < 1e-6
                 and math.abs(c1[3] - bExp) < 1e-6 and math.abs(c1[4] - aExp) < 1e-6
 
@@ -1020,7 +1021,7 @@ assert(coroutine.status(Store.jobs[slot].co) == "suspended")
 see(NOW+2)
 Store.sliceEnd = math.huge
 while Store.jobs[slot] do WC.Step(Store.jobs[slot],math.huge) end
-assert(not C.BookMap.peekFused(e,MAP), "superseded revision published")
+assert(not C.BookLayers.peekFused(e,MAP), "superseded revision published")
 assert(PROVIDED.compendium.map("npc",npc,MAP).loading)
 -- A replacement facts object can have exactly the same numeric revision.
 Store.sliceEnd = math.huge
@@ -1033,7 +1034,7 @@ C.Facts = function() return replacement end
 Store.sliceEnd = math.huge
 while Store.jobs[slot] do WC.Step(Store.jobs[slot],math.huge) end
 C.Facts = function() return prior end
-assert(not C.BookMap.peekFused(e,MAP), "superseded facts published")
+assert(not C.BookLayers.peekFused(e,MAP), "superseded facts published")
 assert(PROVIDED.compendium.map("npc",npc,MAP).loading)
 while Store.jobs[slot] do WC.Step(Store.jobs[slot],math.huge) end
 local final = PROVIDED.compendium.map("npc",npc,MAP)

@@ -1,7 +1,6 @@
 -- Compendium live steering guide & Crown overlay (GD).
+local Compendium = WowCompanionCompendium
 local C = HarvestChecklist
-local Src = C.Sources
-if not (Src.Window() and Src.Window().AddTab) then return end
 
 local B, T, G, R = C.Book, C.Places, C.Grid, C.Game
 local Store, Fmt = C.BookStore, C.BookFormat
@@ -40,7 +39,7 @@ local keyOf, placeOf, nameOf, player = Fmt.keyOf, Store.placeOf, Fmt.nameOf, Fmt
 -- with none, the arrow gives way as above.
 -- When the thing's nameplate appears (NAME_PLATE_UNIT_ADDED with its creature ID, read through
 -- Game.lua) a line says it is in view. Only reaching a place advances the guide.
-local GD = C.BookGuide or { frame = CreateFrame("Frame") }
+local GD = Compendium.BookGuide or { frame = CreateFrame("Frame") }
 function GD.places(placed,map,e,service)
 	return placed and Store.anchors(placed,map,e,service) or {}
 end
@@ -336,7 +335,7 @@ function GD.reached(key, at)
 	local g = GD.cur
 	if g and g.key == key and at and at >= g.since then GD.found() end
 end
-C.BookGuide = GD -- the window test walks the player through a guide
+Compendium.BookGuide = GD -- the window test walks the player through a guide
 function GD.setSubject(fn) GD.subjectFn = fn end
 function GD.intent()
 	if not GD.subjectFn then return end

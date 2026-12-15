@@ -17,16 +17,22 @@ local knownBy
 -- else its pattern's; nil when neither is recorded), and its run: Blizzard's group, { name, order,
 -- season } (Season of Discovery's copies one group, ordered last), "Other" for a recipe in none
 local OTHER_GROUP = { "Other", 99998 }
-function Recipe.recipeSkill(spell) return C.RecipeSkill and C.RecipeSkill[spell] or nil end
+local function prof() return Src.Professions() end
+function Recipe.recipeSkill(spell)
+	local s = prof().RecipeSkill
+	return s and s[spell] or nil
+end
 function Recipe.recipeGroupOf(spell)
-	local g = C.RecipeGroup and C.RecipeGroup[spell]
-	local info = g and C.RecipeGroups and C.RecipeGroups[g]
+	local p = prof()
+	local g = p.RecipeGroup and p.RecipeGroup[spell]
+	local info = g and p.RecipeGroups and p.RecipeGroups[g]
 	if not info then return 0, OTHER_GROUP end
 	return g, info
 end
 -- a recipe's picture: what it makes, else its own spell's (an enchant's)
 function Recipe.recipeIcon(spell)
-	local made = C.Recipes[spell][2][1]
+	local r = prof().Recipes and prof().Recipes[spell]
+	local made = r and r[2][1]
 	return made and Fmt.itemIcon(made) or R.SpellIcon(spell) or NO_ICON
 end
 -- A spell is the recipe: even an enchant without an output item has a name and a page. Its right
@@ -34,19 +40,23 @@ end
 -- its icon what it makes, its mark that this character knows it
 function Recipe.recipeRow(spell, right)
 	local key = "recipe:" .. spell
-	return { key = key, name = C.Recipes[spell][1], right = right or Recipe.learnShort(spell), icon = Recipe.recipeIcon(spell),
+	local r = prof().Recipes and prof().Recipes[spell]
+	return { key = key, name = r and r[1] or ("Recipe " .. spell), right = right or Recipe.learnShort(spell), icon = Recipe.recipeIcon(spell),
 		mark = (knownBy(spell)), link = { spell = spell }, dest = WC.Row.Place(P.thing(key)) }
 end
 local function teachers(spell)
 	local tutors = {}
-	for _, id in ipairs(C.RecipeTrainers[spell] or {}) do tutors[id] = true end
+	local rt = prof().RecipeTrainers
+	for _, id in ipairs(rt and rt[spell] or {}) do tutors[id] = true end
 	for id in pairs(Store.book.trainerSpells and Store.book.trainerSpells[spell] or {}) do tutors[id] = true end
 	return tutors
 end
 function Recipe.recipeAnswer(spell)
+	local p = prof()
+	local notices = p.RecipeNotices
 	return { witness=FX.recipeWitness(spell), listedBy=teachers(spell),
-		patterns=C.RecipePatterns[spell], official=C.RecipeNotices[spell],
-		noticeSource=C.RecipeNotices[spell] and C.RecipeNoticeSource }
+		patterns=p.RecipePatterns and p.RecipePatterns[spell], official=notices and notices[spell],
+		noticeSource=notices and notices[spell] and p.RecipeNoticeSource }
 end
 function Recipe.recipeRows(ids, right)
 	local rows = {}
@@ -117,8 +127,9 @@ end
 -- known ("you" / "another": a character of the player's knows it), teachers (trainers' NPC IDs),
 -- pattern (an item teaching it), witness (someone was seen with it) }
 function Recipe.makeWays(id)
-	local out = {}
-	for _, spell in ipairs(C.RecipesMaking[id] or {}) do
+	local out, p = {}, prof()
+	local making, spells = p.RecipesMaking, p.ProfessionSpells
+	for _, spell in ipairs(making and making[id] or {}) do
 		local a = Recipe.recipeAnswer(spell)
 		local mine, other = knownBy(spell)
 		local teachers = {}
@@ -126,7 +137,7 @@ function Recipe.makeWays(id)
 		table.sort(teachers)
 		local pattern
 		for _, item in pairs(a.patterns or {}) do pattern = pattern or item end
-		out[#out + 1] = { spell = spell, line = R.SkillLineName(C.ProfessionSpells[spell]) or "a profession",
+		out[#out + 1] = { spell = spell, line = (spells and R.SkillLineName(spells[spell])) or "a profession",
 			known = mine and "you" or other and "another" or nil, teachers = teachers, pattern = pattern, witness = a.witness }
 	end
 	return out
@@ -224,12 +235,14 @@ function Recipe.teachersOf(spell)
 	end)
 	return list
 end
--- the recipes pattern item teaches (C.RecipePatterns read backwards, once)
+-- the recipes pattern item teaches (RecipePatterns read backwards, once)
 local taughtBy
 function Recipe.patternRecipes(item)
 	if not taughtBy then
+		local patterns = prof().RecipePatterns
+		if not patterns then return nil end
 		taughtBy = {}
-		for spell, items in pairs(C.RecipePatterns or {}) do
+		for spell, items in pairs(patterns) do
 			for _, it in ipairs(items) do
 				taughtBy[it] = taughtBy[it] or {}
 				table.insert(taughtBy[it], spell)
@@ -319,9 +332,10 @@ local function purchase(x, house)
 end
 
 local function materialsCost(spell)
-	local r, by = C.Recipes[spell], {}
+	local recipes = prof().Recipes
+	local r, by = recipes and recipes[spell], {}
 	local out = { missing = 0, n = 0, each = {}, house = MK.chartHouse() }
-	for i = 1, #r[3], 2 do
+	for i = 1, r and #r[3] or 0, 2 do
 		local id = r[3][i]
 		if not by[id] then
 			local held = WC.LiveValue.Held(id)
@@ -357,10 +371,11 @@ function Recipe.pricesDiffer(costs)
 	if n < 2 then return nil end
 	return #costs == 2 and "Why the two prices differ: not known." or "Why the prices differ: not known."
 end
--- what Blizzard said of recipe spell (C.RecipeNotices: its hotfix notes), named and dated: "Blizzard
+-- what Blizzard said of recipe spell (RecipeNotices: its hotfix notes), named and dated: "Blizzard
 -- fixed learning from this pattern on 23 Nov."; nil when it said nothing
 function Recipe.noticeWords(spell)
-	local n = C.RecipeNotices[spell]
+	local notices = prof().RecipeNotices
+	local n = notices and notices[spell]
 	if not n then return nil end
 	local d = Recipe.dayOf(n[1]) or n[1]
 	local text = n[2]
@@ -383,7 +398,8 @@ function Recipe.learnShort(spell)
 		if not name then return plural(#t, "trainer", "trainers") end
 		return #t > 1 and ("%s and %d more"):format(name, #t - 1) or name
 	end
-	local patterns = C.RecipePatterns[spell]
+	local rp = prof().RecipePatterns
+	local patterns = rp and rp[spell]
 	for _, item in ipairs(patterns or {}) do
 		local s = Recipe.itemSellers(item)[1]
 		if s then return "pattern, " .. (npcName(s.npc) or "a vendor") end
@@ -422,7 +438,8 @@ function Recipe.learnItSection(spell)
 			atlas = ATLAS.trainer, dest = WC.Row.Place(P.thing("teachers:" .. spell)) }
 	end
 	-- a pattern: a door to it, then its sellers by name, zone and price (a door to them all when many)
-	local patterns = C.RecipePatterns[spell]
+	local rp = prof().RecipePatterns
+	local patterns = rp and rp[spell]
 	for _, item in ipairs(patterns or {}) do
 		local sellers = Recipe.itemSellers(item, true)
 		rows[#rows + 1] = itemRow(item, #sellers == 0 and "seller not known" or "", { key = "learn:pattern:" .. item })
@@ -472,8 +489,9 @@ function Recipe.makeItSection(spell)
 		rows[#rows+1] = itemRow(x.id, right, { whyLines = why })
 	end
 	rows[#rows+1] = { key = "make:total", note = materialsLine(m) }
-	local product = C.Recipes[spell][2]
-	local id, qty = product[1], product[2]
+	local r = prof().Recipes and prof().Recipes[spell]
+	local product = r and r[2]
+	local id, qty = product and product[1], product and product[2]
 	if id and qty and m.house and m.total and m.missing == 0 then
 		local ask = MK.latest(m.house, id).cheapest
 		if ask then
@@ -487,7 +505,9 @@ function Recipe.makeItSection(spell)
 end
 -- Makes: the item, a door to its page, and the first way to have one otherwise (the house's listings)
 function Recipe.makesSection(spell)
-	local id, count = C.Recipes[spell][2][1], C.Recipes[spell][2][2]
+	local p = prof()
+	local r = p.Recipes and p.Recipes[spell]
+	local id, count = r and r[2][1], r and r[2][2]
 	if not id then return nil end
 	local right
 	local house = MK.chartHouse()
@@ -496,7 +516,8 @@ function Recipe.makesSection(spell)
 	else
 		-- another way to have one; this very recipe's profession is not news on its page
 		right = (Recipe.itemWayShort(id))
-		if right == R.SkillLineName(C.ProfessionSpells[spell]) then right = "" end
+		local spells = p.ProfessionSpells
+		if spells and right == R.SkillLineName(spells[spell]) then right = "" end
 	end
 	if (count or 1) > 1 then right = join("   ", ("x%g"):format(count), right) end
 	return { part = "makes", label = "Makes", right = "", rows = { itemRow(id, right) } }
@@ -512,7 +533,8 @@ Recipe.NOBODY = "Nobody has been seen making or teaching it."
 -- catalog-only recipe the presence sentence
 function Recipe.recipeHead(spell)
 	local _, group = Recipe.recipeGroupOf(spell)
-	local rows = { { key = "head:recipe", kind = "fact", name = C.Recipes[spell][1], right = "", icon = Recipe.recipeIcon(spell), link = { spell = spell } } }
+	local r = prof().Recipes and prof().Recipes[spell]
+	local rows = { { key = "head:recipe", kind = "fact", name = r and r[1] or ("Recipe " .. spell), right = "", icon = Recipe.recipeIcon(spell), link = { spell = spell } } }
 	if C.Ready() and not FX.recipeWitness(spell) then rows[2] = { key = "head:nobody", note = Recipe.NOBODY } end
 	return { label = group[1], right = "skill " .. Recipe.skillWords(spell), head = true, rows = rows }
 end
@@ -535,8 +557,10 @@ function Recipe.teachesSection(id)
 	local spells = Recipe.patternRecipes(id)
 	if not spells then return nil end
 	local rows = {}
+	local p = prof()
+	local recipes, profSpells = p.Recipes, p.ProfessionSpells
 	for _, spell in ipairs(spells) do
-		if C.Recipes[spell] and FX.recipeWitness(spell) then rows[#rows + 1] = Recipe.recipeRow(spell, R.SkillLineName(C.ProfessionSpells[spell]) or "") end
+		if recipes and recipes[spell] and FX.recipeWitness(spell) then rows[#rows + 1] = Recipe.recipeRow(spell, profSpells and R.SkillLineName(profSpells[spell]) or "") end
 	end
 	for _, spell in ipairs(spells) do
 		local said = Recipe.noticeWords(spell)
@@ -558,12 +582,14 @@ function Recipe.recipeHowSections(spell)
 	local function add(p)
 		if p ~= "" and not have[p] then have[p], phrases[#phrases + 1] = true, p end
 	end
-	for p in (C.Recipes[spell][4] or ""):gmatch("[^;]+") do add((p:gsub("^%s+", ""):gsub("%s+$", ""))) end
+	local p = prof()
+	local r = p.Recipes and p.Recipes[spell]
+	for phrase in (r and r[4] or ""):gmatch("[^;]+") do add((phrase:gsub("^%s+", ""):gsub("%s+$", ""))) end
 	if Store.book.crafts and Store.book.crafts[spell] then add("Cast by a player") end
 	local mine, other = knownBy(spell)
 	if mine or other then add("Known by a player") end
 	if Store.book.trainerSpells and Store.book.trainerSpells[spell] then add("Trainer offered") end
-	for i, p in ipairs(phrases) do rows[#rows + 1] = { key = "rhow:" .. i, note = WITNESS[p] or (p .. ".") } end
+	for i, phrase in ipairs(phrases) do rows[#rows + 1] = { key = "rhow:" .. i, note = WITNESS[phrase] or (phrase .. ".") } end
 	if #phrases == 0 then
 		rows[#rows + 1] = { key = "rhow:none", note = "Nobody has been seen making it, knowing it or offering it; only the game's own recipe data lists it." }
 	end
@@ -571,13 +597,14 @@ function Recipe.recipeHowSections(spell)
 	if #t > 0 then
 		rows[#rows + 1] = { key = "rhow:trainers", note = ("%s listed as teaching it, from trainers' windows you or other players opened."):format(plural(#t, "trainer is", "trainers are")) }
 	end
-	for _, item in ipairs(C.RecipePatterns[spell] or {}) do
+	local rp = p.RecipePatterns
+	for _, item in ipairs(rp and rp[spell] or {}) do
 		rows[#rows + 1] = { key = "rhow:pattern:" .. item, note = ("The game's own data names %s as teaching it."):format(itemName(item) or C.Claims.ItemName(item) or "a pattern the game has not sent yet") }
 	end
 	local said = Recipe.noticeWords(spell)
 	if said then
 		rows[#rows + 1] = { key = "rhow:notice", note = said }
-		rows[#rows + 1] = { key = "rhow:notice:link", note = "Blizzard's notes: " .. tostring(C.RecipeNoticeSource) }
+		rows[#rows + 1] = { key = "rhow:notice:link", note = "Blizzard's notes: " .. tostring(p.RecipeNoticeSource) }
 	end
 	return { { part = "records", label = "Records", right = "", rows = rows },
 		{ part = "credits", label = "Credits", right = "", rows = { { key = "rhow:credits", kind = "door", name = "Credits", right = "", dest = WC.Row.Place(P.thing("credits:1")), icon = NOTE_ICON } } } }

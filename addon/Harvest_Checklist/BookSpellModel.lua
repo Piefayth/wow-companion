@@ -336,6 +336,7 @@ function M.sections(id,block)
 	end
 	section("talents", "Talents", talents)
 	section("taught-by", "Taught by", Recipe.teacherSections(id)[1].rows)
-	if C.Recipes[id] and FX.recipeWitness(id) then section("recipes", "Recipes", { Row.Door(Recipe.recipeRow(id)) }) end
+	local recipes = C.Sources.Professions().Recipes
+	if recipes and recipes[id] and FX.recipeWitness(id) then section("recipes", "Recipes", { Row.Door(Recipe.recipeRow(id)) }) end
 	return out
 end

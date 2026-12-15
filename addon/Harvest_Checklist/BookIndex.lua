@@ -32,7 +32,8 @@ function FX.rewardQuests(item) return FX.personal.rewards[item] end
 
 function FX.recipeWitness(spell)
 	local book = C.Journal("book")
-	local baked = C.Recipes[spell] and C.Recipes[spell][4]
+	local recipes = C.Sources.Professions().Recipes
+	local baked = recipes and recipes[spell] and recipes[spell][4]
 	if baked then return baked end
 	if R.SpellKnown(spell) then return "Known by a player" end
 	if book.crafts and book.crafts[spell] then return "Cast by a player" end
@@ -471,7 +472,8 @@ local function indexRecipeInto(ix, spell)
 	if type(spell) ~= "number" or spell <= 0 then return false end
 	local key = "recipe:" .. spell
 	if ix.entries[key] then return false end
-	local r = C.Recipes and C.Recipes[spell]
+	local recipes = C.Sources.Professions().Recipes
+	local r = recipes and recipes[spell]
 	if not (r and r[1]) then return false end
 	C.Find.Set(ix, key, { name = { r[1] } })
 	return true
@@ -569,7 +571,7 @@ local function runPendingSync(pace)
 	end
 	if FX.pendingSpells then
 		FX.pendingSpells = nil
-		for spell, r in pairs(C.Recipes or {}) do
+		for spell, r in pairs(C.Sources.Professions().Recipes or {}) do
 			FX.indexSpell(spell)
 			local key = "recipe:" .. spell
 			local have = ix.entries[key] ~= nil
@@ -601,14 +603,15 @@ function FX.work(spent, pace, claimsDone)
 					pace()
 				end
 				local total = 0
+				local recipes = C.Sources.Professions().Recipes or {}
 				for _ in pairs(ids) do total = total + 1 end
-				for _ in pairs(C.Recipes) do total = total + 1 end
+				for _ in pairs(recipes) do total = total + 1 end
 				for _,kind in ipairs({"npc","object"}) do
 					for _ in C.Checkpoint.Keys(C.Journal("book")[kind.."s"]) do total = total + 1 end
 				end
 				FX.namesTotal = total
 				local function step() FX.namesAt = (FX.namesAt or 0) + 1 end
-				C.Find.Catalogue(ids, C.Recipes, C.Sources.ItemNames(), pace, FX.recipeWitness, ix, step)
+				C.Find.Catalogue(ids, recipes, C.Sources.ItemNames(), pace, FX.recipeWitness, ix, step)
 				for _,kind in ipairs({"npc","object"}) do
 					for id in C.Checkpoint.Keys(C.Journal("book")[kind.."s"]) do
 						local e = lookup(kind,id)
@@ -958,13 +961,13 @@ function FX.trainerKind(e)
 	return k
 end
 -- The professions a profession trainer teaches, by skill line: { [line] = "ours" | "theirs" }, ours
--- the lines of its lessons' spells (ProfessionSpells.lua: each profession spell's line, from the
+-- the lines of its lessons' spells (Compendium_Professions/Data.lua: each profession spell's line, from the
 -- client's SkillLineAbility; an ID, never a name, so every trainer ever read says it), theirs the skill
 -- line other players' lessons of it need (Claims' Trainer, the pack's lines). Only a trainer whose kind
 -- is a profession trainer's teaches professions: a class trainer's Poisons or Cooking lessons are none
 -- the profession lines a trainer's lessons (ours) are spells of, whatever its kind
 function FX.lessonLines(e)
-	local out, spells = {}, C.ProfessionSpells or {}
+	local out, spells = {}, C.Sources.Professions().ProfessionSpells or {}
 	for _, w in ipairs(e.trainer and e.trainer.rows or {}) do
 		local line = w.spell and spells[w.spell]
 		if line then out[line] = "ours" end

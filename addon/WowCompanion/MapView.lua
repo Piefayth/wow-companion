@@ -1,7 +1,7 @@
 -- Reusable zone map preview (WC.MapView): shared by Errands' route map and the Chat side panel.
--- Draws shaded Blizzard map art via Core's `mapArt` capability (Harvest_Checklist/Provide.lua) in a
+-- Draws shaded Blizzard map art via Core's `mapArt` capability (WowCompanion_Compendium/MapArt.lua) in a
 -- thin bronze frame, with route stops (Style.Joint + gold legs), pins with soft shadow and gold
--- selection ring (MiniMap-TrackingBorder), shaded areas in MapArt.LOOK's palette, and the player's
+-- selection ring (MiniMap-TrackingBorder), shaded areas in BookLayers.LOOK's palette, and the player's
 -- live arrow. Every lazily created child frame goes through WC.ChildFrame.
 --
 -- WC.MapView(parent) -> mv:

@@ -218,7 +218,7 @@ class ForcedYields(unittest.TestCase):
             untilDone(function() return C.LoadLog.pendingClaimZones==prev end)
             -- Store.read inside a coroutine must not wrap in pcall (Lua 5.1 C-call boundary).
             local readCo = coroutine.create(function()
-                return S.read(C.BookReader(), function()
+                return S.read(WowCompanionCompendium.BookReader(), function()
                     coroutine.yield("ok")
                     return 42
                 end)
@@ -238,7 +238,7 @@ class ForcedYields(unittest.TestCase):
             S.book.travel[me .. ":0"] = { { kind = "flight", from = { map = 1451, x = 500, y = 500 }, to = { map = 1454, x = 400, y = 400 } } }
             S.book.recipes[me] = { [2329] = true }
             S.book.crafts[2329] = { [me] = { n = 1, line = 171, lo = 1, hi = 5, places = {} } }
-            C.Recipes[2329] = C.Recipes[2329] or { "Elixir of Lion's Strength", { 8170, 1 }, { 8170, 1 } }
+            CompendiumProfessions.Recipes[2329] = CompendiumProfessions.Recipes[2329] or { "Elixir of Lion's Strength", { 8170, 1 }, { 8170, 1 } }
             local P = C.BookPlaces
             local FX = C.BookIndex
             -- Cold posting lookups inside a paced coroutine must never cross a metamethod boundary.
@@ -267,7 +267,8 @@ class ForcedYields(unittest.TestCase):
                 assert(coldYields < 10000, "cold posting coroutine never finished")
             end
             assert(coldYields > 0, "expected forced yields inside cold FX.for* lookups")
-            local w = S.mount(nil, C.BookList.stage)
+            local W = WowCompanionCompendium
+            local w = S.mount(nil, W.BookList.stage)
             for _, place in ipairs({
                 P.home(),
                 P.list("zone", 1451, "Silithus"),
@@ -291,7 +292,7 @@ class ForcedYields(unittest.TestCase):
             -- Cold-cache Home -> Silithus through the real BookTab UI.
             WC.Window.Show()
             WC.Pages.ShowTab("Compendium")
-            local UI = C.BookUI
+            local UI = W.BookUI
             FX.resetPostings()
             collectgarbage("collect")
             UI.push(P.list("zone", 1451, "Silithus"))
@@ -299,7 +300,7 @@ class ForcedYields(unittest.TestCase):
                 return not S.pending("model:"..tostring(UI.reader)) and UI.model and not UI.model.pendingModel
             end)
             assert(not UI.model.failed, tostring(UI.model.failed))
-            assert(#C.BookList.items() > 0, "expected Silithus rows")
+            assert(#W.BookList.items() > 0, "expected Silithus rows")
             UI.pop()
             local query = {}
             C.BookIndex.search("leather",query)
@@ -329,7 +330,7 @@ class ForcedYields(unittest.TestCase):
         # Verify that if a model job fails while "Reading records" is visibly shown, the error
         # is reported once (no retry loop) and the top-right wait bar clears cleanly.
         run("""
-            local UI, P, FX = C.BookUI, C.BookPlaces, C.BookIndex
+            local UI, P, FX = WowCompanionCompendium.BookUI, C.BookPlaces, C.BookIndex
             local origOf = C.BookListModel.of
             local boomCalls = 0
             C.BookListModel.of = function(...)

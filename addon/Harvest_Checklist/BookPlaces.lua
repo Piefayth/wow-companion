@@ -219,7 +219,10 @@ function P.thingName(key)
 		return Fmt.encounterName(id)
 	end
 	if side == "faction" then return Fmt.factionName(id) or "Unknown faction" end
-	if side == "recipe" then return C.Recipes[id][1] end
+	if side == "recipe" then
+		local recipes = C.Sources.Professions().Recipes
+		return recipes and recipes[id] and recipes[id][1] or ("Recipe " .. id)
+	end
 	if side == "credits" then return "Credits" end
 	if side == "questknown" then return ("%s: how we know"):format(questTitle(id) or "A quest") end
 	if P.LEVEL_SIDE[side] then
@@ -228,8 +231,14 @@ function P.thingName(key)
 		return ("%s: %s"):format(named, P.LEVEL_SIDE[side] == "loot" and "what it gives" or "how we know")
 	end
 	if side == "known" then return ("%s: how we know"):format(R.ItemName(id) or C.Claims.ItemName(id) or "An item") end
-	if side == "learnhow" then return ("%s: how we know"):format(C.Recipes[id][1]) end
-	if side == "teachers" then return ("%s: taught by"):format(C.Recipes[id][1]) end
+	if side == "learnhow" then
+		local recipes = C.Sources.Professions().Recipes
+		return ("%s: how we know"):format(recipes and recipes[id] and recipes[id][1] or ("Recipe " .. id))
+	end
+	if side == "teachers" then
+		local recipes = C.Sources.Professions().Recipes
+		return ("%s: taught by"):format(recipes and recipes[id] and recipes[id][1] or ("Recipe " .. id))
+	end
 	if P.GET_SIDE[side] then return ("%s: %s"):format(R.ItemName(id) or C.Claims.ItemName(id) or "An item", P.GET_LIST[P.GET_SIDE[side]]) end
 	return "?"
 end

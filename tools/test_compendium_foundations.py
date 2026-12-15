@@ -6,7 +6,7 @@ def main():
     lua, _ = setup(17, plant=True, claims=True, closed=50)
     lua.execute("""
         local c = HarvestChecklist
-        local ui, fx, store = c.BookUI, c.BookIndex, c.BookStore
+        local ui, fx, store = WowCompanionCompendium.BookUI, c.BookIndex, c.BookStore
         WC.SLICE = 0.3
         BOOKPAGE:Show()
         ui.push(c.BookPlaces.thing("quest:777"))
@@ -23,7 +23,7 @@ def main():
         end
         assert(not ui.waiting and c.Ready() and not store.claimsReady() and reward(),
             ("waiting=%s ready=%s bulk=%s reason=%s error=%s"):format(tostring(ui.waiting), tostring(c.Ready()),
-                tostring(store.claimsReady()), tostring(c.BookReader().state()), tostring(c.LoadLog.jobError)))
+                tostring(store.claimsReady()), tostring(WowCompanionCompendium.BookReader().state()), tostring(c.LoadLog.jobError)))
         local shown = reward()
         for i=1,10000 do
             TICK(.05,true)
@@ -124,12 +124,12 @@ def main():
         assert(#sub.placed.spots>=2 and #repair==1 and repair[1].surfaces[1].z==17)
         local merchant=S.anchors(sub.placed,MAP,e,"vendor")
         assert(#merchant==2 and merchant[1].surfaces[1].z~=merchant[2].surfaces[1].z)
-        C.BookGuide.start(sub)
+        WowCompanionCompendium.BookGuide.start(sub)
         assert(pin and pin.npc==8 and pin.surfaces[1].z==17 and math.abs(pin.x-30)<1e-5)
         arrived=true
-        C.BookGuide.step()
-        assert(not C.BookGuide.cur)
-        local map = C.BookMap
+        WowCompanionCompendium.BookGuide.step()
+        assert(not WowCompanionCompendium.BookGuide.cur)
+        local map = WowCompanionCompendium.BookMap
         map.drawMap(sub)
         local camera, marks, rev = map.E.cur, map.E.marks, map.E.pinRevision
         assert(camera and #marks>0)

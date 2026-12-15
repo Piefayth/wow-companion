@@ -1,6 +1,6 @@
 """The Compendium's whole maps (python -I tools/guard.py tools/test_map_overlays.py; needs lupa).
 
-  1. addon/Harvest_Checklist/MapOverlays.lua is what tools/make_map_overlays.py makes now, from the build it
+  1. addon/WowCompanion_Compendium/MapOverlays.lua is what tools/make_map_overlays.py makes now, from the build it
      names (never stale, never edited by hand)
   2. known zones' pieces (Durotar, Elwynn Forest, Tirisfal Glades) are the client's rows, read here on their
      own: the art UiMapXMapArt gives the map, each WorldMapOverlay of it with its place and size, and its
@@ -20,6 +20,7 @@ import gamedata  # noqa: E402
 import make_map_overlays  # noqa: E402
 
 ADDON = os.path.join(os.path.dirname(HERE), "addon", "Harvest_Checklist")
+COMPENDIUM_UI = os.path.join(os.path.dirname(HERE), "addon", "WowCompanion_Compendium")
 ZONES = {1411: 11, 1429: 12, 1420: 17}  # Durotar, Elwynn Forest, Tirisfal Glades: their overlays
 
 problems = []
@@ -30,8 +31,8 @@ def check(what, ok):
         problems.append(what)
 
 
-def read(name):
-    return open(os.path.join(ADDON, name), encoding="utf-8").read()
+def read(name, folder=COMPENDIUM_UI):
+    return open(os.path.join(folder, name), encoding="utf-8").read()
 
 
 STAND_IN = r"""
@@ -78,11 +79,12 @@ def main():
     lua = luagame.runtime()
     lua.execute(STAND_IN)
     lua.globals().ART = lua.table_from({m: art_of[m] for m in ZONES})
-    for name in ("Game.lua", "MapOverlays.lua", "MapArt.lua"):
+    lua.execute(read("Game.lua", ADDON))
+    for name in ("MapOverlays.lua", "MapArt.lua"):
         lua.execute(read(name))
     for zone in ZONES:
         pieces = sum(math.ceil(w / 256) * math.ceil(h / 256) for w, h, _, _, _ in arts[art_of[zone]])
-        art = lua.eval("HarvestChecklist.MapArt.New(FRAME)")
+        art = lua.eval("WowCompanionCompendium.MapArt.New(FRAME)")
         art.Draw(art, zone)
         drawn = lua.eval("function(art) local n = 0 for i = 1, art.shown[2] do if SHOWN[art.overlays[i]] then n = n + 1 end end return n end")(art)
         check("3 map %d drew %d of its %d overlay pieces with nothing explored" % (zone, drawn, pieces), drawn == pieces)

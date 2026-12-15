@@ -10,13 +10,13 @@ def main():
     addon = Path(ADDON)
     lua.execute("""
         C = HarvestChecklist
-        UI, P, FX, H = C.BookUI, C.BookPlaces, C.BookIndex, C.SpellRecent
+        UI, P, FX, H = WowCompanionCompendium.BookUI, C.BookPlaces, C.BookIndex, C.SpellRecent
         MOUSE = true
         function GameTooltip:SetSpellByID(id) self.spell=id end
         BOOKPAGE:Show()
         UI.shift:SetSize(968,612)
-        C.BookPreview.frame():SetSize(600,500)
-        C.BookList.scrollFrame():SetHeight(500)
+        WowCompanionCompendium.BookPreview.frame():SetSize(600,500)
+        WowCompanionCompendium.BookList.scrollFrame():SetHeight(500)
         for i=1,10000 do
             TICK(.6)
             if FX.built and C.BookStore.known() then break end
@@ -153,14 +153,14 @@ def main():
             assert(UI.model.count==n and UI.model.chip==k,k.." "..tostring(UI.model.count))
         end
         UI.setFilter("all")
-        local search=C.BookList.painted()[1]
+        local search=WowCompanionCompendium.BookList.painted()[1]
         search:GetScript("OnClick")(search,"LeftButton")
         local box=UI.editor.box
         for _,q in ipairs({"DNT","Test"}) do
             measured(q,function() box:SetText(q) box:GetScript("OnTextChanged")(box) end)
             settle(q)
-            assert(UI.model.count==0 and C.BookList.items()[2].note=="No matching spells. Change the filter or search.")
-            assert(not C.BookMap.isShown())
+            assert(UI.model.count==0 and WowCompanionCompendium.BookList.items()[2].note=="No matching spells. Change the filter or search.")
+            assert(not WowCompanionCompendium.BookMap.isShown())
         end
         for _,q in ipairs({"f","fire","Fireball"}) do
             measured(q,function() box:SetText(q) box:GetScript("OnTextChanged")(box) end)
@@ -176,7 +176,7 @@ def main():
         assert(UI.model.items[2].dest.place.key=="spell:120" and UI.model.items[2].right:find("cast"))
         UI.pop()
         for _,query in ipairs({"Fireball","f"}) do
-            measured("Home "..query,function() FX.search(query) C.BookRedraw() end)
+            measured("Home "..query,function() FX.search(query) WowCompanionCompendium.BookRedraw() end)
             settle("Home "..query)
             assert(FX.query==query and FX.n>0)
             if query=="Fireball" then assert(find(UI.model.items,"spell:133")) end
@@ -215,17 +215,17 @@ def main():
         send("UNIT_SPELLCAST_START","target",nil,999997)
         TICK(.6,true)
         assert(find(UI.model.items,"spell:999997"))
-        C.BookList.layAll()
-        local items = C.BookList.items()
-        for i,j in ipairs(C.BookList.stops()) do
+        WowCompanionCompendium.BookList.layAll()
+        local items = WowCompanionCompendium.BookList.items()
+        for i,j in ipairs(WowCompanionCompendium.BookList.stops()) do
             if items[j].key=="spell:133" then
-                C.BookList.hover(i)
-                assert(C.BookPreview.recordTip().left[1]:GetText()=="Live Fireball")
+                WowCompanionCompendium.BookList.hover(i)
+                assert(WowCompanionCompendium.BookPreview.recordTip().left[1]:GetText()=="Live Fireball")
                 UI.cross.Plain(items[j])
                 break
             end
         end
-        assert(C.BookNav:Top().place.key=="spell:133")
+        assert(WowCompanionCompendium.BookNav:Top().place.key=="spell:133")
         local tip=assert(find(UI.model.items,"spell:tip")).tip
         assert(tip.icon==33 and tip[1].left=="Live Fireball")
         local words={}
@@ -233,11 +233,11 @@ def main():
         assert(not words.Cast and not words.Cost and not words.Range)
         assert(words["Spell tooltip"] and #tip==2)
         C_TooltipInfo.GetSpellByID=function() end
-        local entry = C.BookNav:Top()
-        local data = WC.KeptFrame("HarvestChecklist/SpellData")
+        local entry = WowCompanionCompendium.BookNav:Top()
+        local data = WC.KeptFrame("WowCompanionCompendium/SpellData")
         data:GetScript("OnEvent")(data,"SPELL_DATA_LOAD_RESULT",133,true)
         TICK(.6,true)
-        assert(C.BookNav:Top()==entry)
+        assert(WowCompanionCompendium.BookNav:Top()==entry)
         local refreshed = find(UI.model.items,"spell:tip").tip
         assert(refreshed[#refreshed].left=="Burns a target")
         assert(C.BookSpellModel.tip(133)[#C.BookSpellModel.tip(133)].left=="Burns a target")
@@ -263,7 +263,7 @@ def main():
         assert(section(19049,"Recipes")[1].dest.place.key=="recipe:19049")
         local item,spell
         for i,ids in pairs(CompendiumSpells.shipped.items) do
-            if not C.Recipes[ids[1]] then item,spell=i,ids[1] break end
+            if not CompendiumProfessions.Recipes[ids[1]] then item,spell=i,ids[1] break end
         end
         assert(not C.BookStore.itemSeen(item) and not find(section(spell,"Items") or {},"item:"..item))
         send("UNIT_SPELLCAST_SUCCEEDED","target",nil,spell)
@@ -288,7 +288,7 @@ def main():
         b:GetScript("OnClick")(b,"LeftButton")
         assert(tried[1]=="item:101")
         MOUSE=false
-        C.BookRedraw()
+        WowCompanionCompendium.BookRedraw()
         local run
         for _,a in ipairs(BOOKPAGE.pad.menu()) do if a[1]=="Try on" then run=a[2] end end
         assert(run)()
@@ -296,7 +296,7 @@ def main():
         fight=true
         run()
         MOUSE=true
-        C.BookRedraw()
+        WowCompanionCompendium.BookRedraw()
         assert(not button():IsEnabled())
         b:GetScript("OnClick")(b,"LeftButton")
         assert(#tried==2)

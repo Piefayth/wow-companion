@@ -53,15 +53,15 @@ def quest_evidence():
             assert(row and row.spot.locationKind=="area" and row.spot.source=="questmap")
             assert(not row.placed.spots[1] and not page.placeSpot)
             local layers={marks={}}
-            C.BookMap.placeLayers(row,layers)
+            C.BookLayers.placeLayers(row,layers)
             assert(not layers.marks[1] and layers.shapes[1].shape)
             local aim
             WC.Aim.Holds=function() return true end
             WC.Aim.Hold=function() end
             WC.Aim.Arrived=function() error("arrival for a hint") end
             WC.Aim.Set=function(_,_,points) aim=points[1] end
-            C.BookGuide.start(row)
-            C.BookGuide.step()
+            WowCompanionCompendium.BookGuide.start(row)
+            WowCompanionCompendium.BookGuide.step()
             assert(aim and aim.locationKind=="area" and not aim.radius)
         end
     """)
@@ -179,7 +179,7 @@ def personal_evidence():
         for i=1,100 do TICK(.05,true) if S.known() then break end end
         local rec={kind="trainer",npc=900,type=2,rows={{spell=2660}},map=MAP,x=100,y=200}
         C.journal.fold(rec,20)
-        local line=assert(C.ProfessionSpells[2660])
+        local line=assert(CompendiumProfessions.ProfessionSpells[2660])
         assert(C.BookIndex.professionsOf(S.entry("npc",900))[line]=="ours")
         nav.nearest("trainer",line)
         S.sliceEnd=math.huge

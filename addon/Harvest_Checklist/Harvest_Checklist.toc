@@ -1,8 +1,8 @@
 ## Interface: 16001
-## Title: Harvest: Compendium
-## Notes: What Harvest saw, browsed in the Companion window's Compendium tab: what is near, what there is to do, every zone, a search, each thing's page, and the map with the ground never walked under its fog.
-## Dependencies: Harvest, WowCompanion, WowCompanion_Window
-## OptionalDeps: WowCompanion_Loot, WowCompanion_Market, Compendium_EGLink, Compendium_DropTables, Compendium_Baseline, Compendium_Places, Compendium_PlacesLocal, Compendium_Spells, Compendium_SpellsLocal, WowCompanion_Items, SimpleController_Keyboard, WowCompanion_Travel
+## Title: Harvest: Checklist & Compendium Engine
+## Notes: Headless Compendium data engine, spatial solver, journal store, indexes, models, and providers for Harvest and WowCompanion.
+## Dependencies: Harvest, WowCompanion
+## OptionalDeps: WowCompanion_Loot, WowCompanion_Market, Compendium_EGLink, Compendium_DropTables, Compendium_Baseline, Compendium_Places, Compendium_PlacesLocal, Compendium_Spells, Compendium_SpellsLocal, Compendium_Professions, WowCompanion_Items, WowCompanion_Travel
 ## Group: WowCompanion
 ## SavedVariables: HarvestChecklistDB
 
@@ -13,7 +13,6 @@ Spells.lua
 SpellRecent.lua
 Records.lua
 Claims.lua
-ProfessionSpells.lua
 Encounters.lua
 Checkpoint.lua
 Checklist.lua
@@ -21,8 +20,6 @@ Places.lua
 Creatures.lua
 Book.lua
 Find.lua
-MapOverlays.lua
-MapArt.lua
 BookFormat.lua
 BookIndex.lua
 Fused.lua
@@ -36,9 +33,5 @@ BookItemModel.lua
 BookZoneModel.lua
 BookEntityModel.lua
 BookListModel.lua
-BookMap.lua
-BookGuide.lua
-BookList.lua
-BookPreview.lua
-BookTab.lua
+BookLayers.lua
 Provide.lua

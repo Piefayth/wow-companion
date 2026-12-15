@@ -31,7 +31,7 @@ def foot(window):
     15 px of a 22 px box at 20)."""
     style = "\n".join(open(os.path.join(ROOT, "addon", rel), encoding="utf-8").read() for rel in STYLE_FILES)
     conv = open(os.path.join(ROOT, "addon", "WowCompanion_Agent", "ConvList.lua"), encoding="utf-8").read()
-    book = open(os.path.join(ROOT, "addon", "Harvest_Checklist", "BookList.lua"), encoding="utf-8").read()
+    book = open(os.path.join(ROOT, "addon", "WowCompanion_Compendium", "BookList.lua"), encoding="utf-8").read()
 
     def num(pattern, text, group=1):
         return float(re.search(pattern, text).group(group))

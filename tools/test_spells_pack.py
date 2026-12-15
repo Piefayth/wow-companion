@@ -193,7 +193,7 @@ class SpellPacks(unittest.TestCase):
                     assert(S.ItemsOf(1)[2] == 101 and S.OfItem(100)[2] == 2)
                     assert(S.TalentsOf(6)[1].rank == 2 and S.TalentsOf(3)[1].tree == 40)
                     local c = HarvestChecklist
-                    c.Recipes[6] = {"Hidden",nil,nil,"Trainer offered"}
+                    CompendiumProfessions.Recipes[6] = {"Hidden",nil,nil,"Trainer offered"}
                     local function expect(result,ids)
                         assert(result.count==#ids,result.count)
                         local wanted={}

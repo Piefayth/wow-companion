@@ -1,7 +1,7 @@
 """The professions' spells agree with other players' word for a lesson's profession
 (python -I tools/guard.py tools/test_profession_spells.py).
 
-addon/Harvest_Checklist/ProfessionSpells.lua (tools/make_profession_spells.py: each profession spell's
+addon/Compendium_Professions/Data.lua (tools/make_profession_spells.py: each profession spell's
 skill line, from the client's tables) is the lesson's spell's own line. Held to:
   0. every line in it one of the professions it carries (ProfessionLines), and those the client's
      own Profession table's (where the client's tables can be read here: tools/gamedata.py)
@@ -23,12 +23,12 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 ROOT = os.path.join(HERE, "..")
-MAP = os.path.join(ROOT, "addon", "Harvest_Checklist", "ProfessionSpells.lua")
+MAP = os.path.join(ROOT, "addon", "Compendium_Professions", "Data.lua")
 
 
 def block(name):
-    """the generated table HarvestChecklist.<name>'s lines, { key: value text }"""
-    m = re.search(r"^HarvestChecklist\.%s = \{\n(.*?)^\}" % name, open(MAP, encoding="utf-8").read(), re.M | re.S)
+    """the generated table CompendiumProfessions.<name>'s lines, { key: value text }"""
+    m = re.search(r"^CompendiumProfessions\.%s = \{\n(.*?)^\}" % name, open(MAP, encoding="utf-8").read(), re.M | re.S)
     return {int(k): v for k, v in re.findall(r"^\t\[(\d+)\] = (.*),$", m.group(1), re.M)} if m else {}
 
 
@@ -37,7 +37,7 @@ def shipped():
 
 
 def lines():
-    m = re.search(r"^HarvestChecklist\.ProfessionLines = \{ ([\d, ]+) \}$", open(MAP, encoding="utf-8").read(), re.M)
+    m = re.search(r"^CompendiumProfessions\.ProfessionLines = \{ ([\d, ]+) \}$", open(MAP, encoding="utf-8").read(), re.M)
     return {int(x) for x in m.group(1).split(",")} if m else set()
 
 
@@ -45,7 +45,7 @@ def main():
     problems = []
     spells = shipped()
     if len(spells) < 100:
-        problems.append("ProfessionSpells.lua holds %d spells" % len(spells))
+        problems.append("Compendium_Professions/Data.lua holds %d spells" % len(spells))
     # 0: the professions' lines alone (never a Poisons, a riding or a test line)
     professions = lines()
     stray = sorted({l for l in spells.values() if l not in professions})

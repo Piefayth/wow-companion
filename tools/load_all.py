@@ -1211,8 +1211,8 @@ def main():
     # the shown thing's map, a frame at a time: the shapes drawn (in the look picked, else another), the
     # stars (pins of others' records and kills), the heat map, and what the map says it still works out
     watch = lua.eval("""function()
-        local C = HarvestChecklist
-        local E, laid = C.BookMap.E, C.BookMap.laid
+        local W = WowCompanionCompendium
+        local E, laid = W.BookMap.E, W.BookMap.laid
         local mine, other, heat = 0, 0, 0
         -- every shape the look picked has drawn for it (a shape laid while a newer one of the same look is made stays shown)
         ONES = ONES or setmetatable({}, { __mode = "k" })
@@ -1224,7 +1224,7 @@ def main():
         end
         local stars = 0
         for _, k in ipairs(E.marks or {}) do if k.other then stars = stars + 1 end end
-        local w = C.BookUI.working and C.BookUI.working:IsShown() and E.work and E.work.words or nil
+        local w = W.BookUI.working and W.BookUI.working:IsShown() and E.work and E.work.words or nil
         return (mine > 0 and "the shape" or "no shape") .. (other > 0 and ", ANOTHER LOOK" or "") .. ", "
             .. stars .. " stars, " .. (heat > 0 and "heat drawn" or "no heat") .. (w and (", says: " .. w) or "")
     end
@@ -1239,13 +1239,13 @@ def main():
             # the game shows the window by its state driver (secure code), which the stand-in does not run
             ms, ok = run("the Companion window opened on the Compendium", "open", lua.eval(
                 "function() WC.Tap.Fire() WC.Companion.ShowTab('Compendium') if WowCompanionLog then WowCompanionLog:Show() end "
-                + ("local C = HarvestChecklist C.BookNav:Push(C.BookPlaces.list('nearby', nil, 'Nearby')) " if nearby else "")
+                + ("local C, W = HarvestChecklist, WowCompanionCompendium W.BookNav:Push(C.BookPlaces.list('nearby', nil, 'Nearby')) " if nearby else "")
                 + ("HarvestChecklist.BookIndex.search(SEARCH) " if words else "")
                 # (the stand-in lays out no anchors: the preview's map given its size in the window)
-                + ("local C = HarvestChecklist C.BookMap.mini:SetSize(360, 240) C.BookMap.view:SetSize(360, 240) "
-                   "C.BookMap.setHeat(HEAT) C.BookNav:Push(C.BookPlaces.thing(THING)) " if thing else "")
+                + ("local C, W = HarvestChecklist, WowCompanionCompendium W.BookMap.mini:SetSize(360, 240) W.BookMap.view:SetSize(360, 240) "
+                   "W.BookMap.setHeat(HEAT) W.BookNav:Push(C.BookPlaces.thing(THING)) " if thing else "")
                 + "end"))
-            shown = lua.eval("(function() local u = HarvestChecklist and HarvestChecklist.BookUI return u and u.page and u.page:IsVisible() end)()")
+            shown = lua.eval("(function() local u = WowCompanionCompendium and WowCompanionCompendium.BookUI return u and u.page and u.page:IsVisible() end)()")
             print(f"the window opened on the Compendium: {ms:.0f} ms{'' if ok else ' (failed: see errors)'}"
                   f"{'' if shown else ', its page not shown'}")
         g.FRAMENO = i

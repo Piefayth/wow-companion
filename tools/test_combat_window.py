@@ -1297,7 +1297,7 @@ def main():
                          "s\t200\treload\tc1\t1\t1\t1\t1\t41\n"], start=False)
     assert lua2.execute(CHECKLIST_COLD_ASSERT) == "ok"
 
-    bookmap_src = open(os.path.join(CHECKLIST, "BookMap.lua"), encoding="utf-8").read()
+    bookmap_src = open(os.path.join(ROOT, "addon", "WowCompanion_Compendium", "BookMap.lua"), encoding="utf-8").read()
     assert "WC.InCombat()" in bookmap_src and "WC.ShowMenu(list, Map.mini)" in bookmap_src, \
         "BookMap.lua MP.click must route overlapping pins through WC.ShowMenu in combat"
 

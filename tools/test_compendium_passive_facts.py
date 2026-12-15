@@ -9,7 +9,7 @@ if __name__ == "__main__":
     lua, _ = setup(17, plant=True, claims=True)
     lua.execute(r"""
 local c,p=HarvestChecklist,BOOKPAGE
-local u,n,S,R,PV,M=c.BookUI,c.BookNav,WC.Style,c.BookList,c.BookPreview,c.BookMap
+local u,n,S,R,PV,M=WowCompanionCompendium.BookUI,WowCompanionCompendium.BookNav,WC.Style,WowCompanionCompendium.BookList,WowCompanionCompendium.BookPreview,WowCompanionCompendium.BookMap
 p:Show()
 for i=1,150 do
     TICK(0.6)
@@ -26,7 +26,7 @@ local facts={["cr:level"]=true,["cr:type"]=true,["cr:uclass"]=true,["cr:pvp"]=tr
 local function hit() for _,b in ipairs(R.pool()) do
     b.EnableMouse=function(self,on) self.accepts=on end
 end end
-hit(); HarvestChecklist.BookList.paint()
+hit(); WowCompanionCompendium.BookList.paint()
 local count,depth=0,n:Depth()
 for _,b in ipairs(R.pool()) do
     if b:IsShown() and b.entry and facts[b.entry.key] then
@@ -370,12 +370,12 @@ mini.SetHeight = realSetHeight
 u.pop(); u.pop()
 PV.frame():SetSize(352, 596)
 u.lay()
-c.BookRedraw()
+WowCompanionCompendium.BookRedraw()
 assert(n:Top().place.kind == "home", "expected Home after popping thing pages")
 assert(mini:GetHeight() <= math.floor(mini:GetWidth() * 2 / 3), "Home whole-zone overview map must stay within natural 3:2 proportion")
 
 -- Actions section holds Target and mark (in a container), separate from unboxed Creature facts (controller + mouse parity)
-MOUSE=false; u.push(c.BookPlaces.thing("npc:4")); HarvestChecklist.BookList.layAll(); HarvestChecklist.BookList.paint()
+MOUSE=false; u.push(c.BookPlaces.thing("npc:4")); WowCompanionCompendium.BookList.layAll(); WowCompanionCompendium.BookList.paint()
 local secOf, head = {}, nil
 for _,it in ipairs(R.items()) do
     if it.heading then head=it.heading
@@ -391,22 +391,22 @@ assert(tgtSlot and inRun(tgtSlot),"Target and mark command must sit in an action
 -- In combat, Target and mark remains a command inside its container (dimmed), never turning into a passive fact
 local oldCombat=WC.InCombat
 WC.InCombat=function() return true end
-c.BookRedraw(); HarvestChecklist.BookList.layAll(); HarvestChecklist.BookList.paint()
+WowCompanionCompendium.BookRedraw(); WowCompanionCompendium.BookList.layAll(); WowCompanionCompendium.BookList.paint()
 local combatTgtSlot
 for _,s in ipairs(R.slots()) do if R.items()[s.item].key=="target" then combatTgtSlot=s break end end
 assert(combatTgtSlot and not combatTgtSlot.stop and inRun(combatTgtSlot),"combat-disabled command stays in its container")
 WC.InCombat=oldCombat
-c.BookRedraw()
+WowCompanionCompendium.BookRedraw()
 
 assert(not WC.Row.IsStop(WC.Row.Display({dest=WC.Row.Place(n:Top().place)}, {}, 1, n:Top().place.id)))
 -- Controller and mouse parity: the same stops and fact/action separation apply in both modes.
 local padStops={}
 for i,id in ipairs(R.stops()) do padStops[i]=R.items()[id].key end
-MOUSE=true; c.BookRedraw(); HarvestChecklist.BookList.layAll(); HarvestChecklist.BookList.paint()
+MOUSE=true; WowCompanionCompendium.BookRedraw(); WowCompanionCompendium.BookList.layAll(); WowCompanionCompendium.BookList.paint()
 assert(#R.stops()==#padStops,"stop count must match across controller and mouse")
 for i,id in ipairs(R.stops()) do assert(R.items()[id].key==padStops[i],"stop order must match across modes") end
 -- Quest and item thing pages keep passive facts unboxed and use the note icon on How we know.
-u.push(c.BookPlaces.thing("quest:777")); HarvestChecklist.BookList.layAll(); HarvestChecklist.BookList.paint()
+u.push(c.BookPlaces.thing("quest:777")); WowCompanionCompendium.BookList.layAll(); WowCompanionCompendium.BookList.paint()
 for _,s in ipairs(R.slots()) do
     local it=R.items()[s.item]
     if it.key=="cq:side" then assert(it.kind=="fact" and not inRun(s),"quest passive fact must be unboxed")
@@ -415,12 +415,12 @@ for _,s in ipairs(R.slots()) do
 end
 GameTooltip.SetSpellByID=function(self,id) self.spell=id end
 MOUSE=true;u.push(c.BookPlaces.thing("npc:900"))
-c.BookList.layAll()
+WowCompanionCompendium.BookList.layAll()
 for _,s in ipairs(R.slots()) do
     local it=R.items()[s.item]
     if it.link and it.link.spell then
         assert(it.dest and it.dest.place.key=="spell:"..it.link.spell)
-        c.BookList.setScroll(s.top)
+        WowCompanionCompendium.BookList.setScroll(s.top)
         local b=assert(R.painted()[s.stop])
         b:GetScript("OnEnter")(b)
         assert(not R.tipRow() and not GameTooltip.spell, "trainer spell covered the preview")

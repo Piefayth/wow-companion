@@ -420,7 +420,7 @@ local originalMap = C.Map
 C.Map = function(id) if id==map then return {w=2000,h=3000} end return originalMap(id) end
 local subject = C.BookPlaces.subject(npc,map)
 assert(subject.placed.reference and subject.placed.spots[1].x==pts[1].x*2)
-C.BookMap.placeLayers(subject,layer)
+C.BookLayers.placeLayers(subject,layer)
 C.Map = originalMap
 assert(layer.marks[1].other and layer.marks[1].locationKind=="reference" and not layer.heatKey and not layer.fused)
 assert(C.Fused.Lookup(14387,map)==before and not Cl.Npc(14387).points[map])

@@ -8,7 +8,7 @@ local B = C.Book
 local R = C.Game
 
 local Fmt, Store, FX, MK = C.BookFormat, C.BookStore, C.BookIndex, C.BookMarket
-local P, List, Map = C.BookPlaces, C.BookListModel, C.BookMap
+local P, List, Layers = C.BookPlaces, C.BookListModel, C.BookLayers
 local Item, Recipe, Zone = C.BookItemModel, C.BookRecipeModel, C.BookZoneModel
 local keyOf = Fmt.keyOf
 
@@ -321,14 +321,6 @@ WC.Provide("nav", "Compendium", {
 	end,
 }, { rank = 10 })
 
--- Shared map art capability for Core's WC.MapView (ErrandsRoute, Chat side panel).
-WC.Provide("mapArt", "Compendium", {
-	new = function(parent) return C.MapArt and C.MapArt.New(parent) or nil end,
-	look = function() return C.MapArt and C.MapArt.LOOK or nil end,
-	size = function(map) return C.Map and C.Map(map) or nil end,
-	paintDensity = C.MapArt.PaintDensity,
-}, { rank = 10 })
-
 -- Structured Compendium read-only summary for Core/Agent panels (Harvest vs Claims kept apart).
 local function creatureSummary(id)
 	local e,ready = Store.entry("npc", id)
@@ -569,7 +561,7 @@ local function thingMap(kind, id, requested, service)
 	if pending then loading("Finding where it stands")
 	elseif placed then
 		local layers = { marks = {} }
-		Map.placeLayers({ e = e, map = map, placed = placed }, layers, owner)
+		Layers.placeLayers({ e = e, map = map, placed = placed }, layers, owner)
 		for i, pin in ipairs(layers.marks) do
 			result.marks[i] = { x = pin.x / m.w * 100, y = pin.y / m.h * 100, atlas = pin.atlas,
 				lit = pin.lit, other = pin.other, locationKind=pin.locationKind, key = "spot:" .. i, label = result.name }
@@ -911,7 +903,7 @@ if WC.Pages and WC.Pages.Register then
 		for i, r in ipairs(model.items or {}) do
 			if place.set == "spells" and #page.items == FX.SHOWN then
 				page.items[#page.items+1] = WC.Row.Command { key = "spell-search", name = "Search all spells",
-					action = { words = "Search", fn = function() C.OpenPlace(nil, place) end } }
+					action = { words = "Search", fn = function() WC.Pages.Open("compendium", place) end } }
 				break
 			end
 			if r.heading then
