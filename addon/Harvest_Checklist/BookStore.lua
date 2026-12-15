@@ -23,7 +23,7 @@ C.Kept("index",FX,"personal",index)
 -- Observation postings exclude reference points. Discover those at lookup time.
 local function records(e)
 	local c = e.claims or {}
-	return {c.points,c.near,c.died,c.drops and c.drops.maps,c.drops and rawget(c.drops,"cells"),e.npc and FX.packedMaps[e.npc]}
+	return {c.points,c.near,c.died,c.drops and c.drops.maps,c.drops and c.drops.cells,e.npc and FX.packedMaps[e.npc]}
 end
 function Store.recorded(e,map)
 	for _,src in pairs(records(e)) do if src[map] then return true end end
@@ -574,7 +574,7 @@ do
 		end
 		local d = raw.drops
 		-- A projected cell locates its own kills, not the source's whole map total.
-		if d and (anyWide(d.maps) or rawget(d,"cells") and anyWide(d.cells)) and anyWide(d.cells) then
+		if d and anyWide(d.cells) then
 			put("drops", setmetatable({cells = group(d.cells, true)}, {__index = d}))
 		end
 		return view
