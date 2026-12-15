@@ -1182,7 +1182,13 @@ function T.Locate(c, x, y, z, was, ze)
 		if not m2 and why2 == "floors" then return nil, "floors" end
 	end
 	if not m then return nil, why end
-	local at={c=c,dataset=dataset,a=locOut[2],p=locOut[1],x=locOut[3],y=locOut[4],off=x~=locOut[3] or y~=locOut[4]}
+	local off = x ~= locOut[3] or y ~= locOut[4]
+	if was and m == 1 and not was.contacts and was.c == c and was.dataset == dataset
+		and was.a == locOut[2] and was.p == locOut[1] and was.x == locOut[3] and was.y == locOut[4]
+		and was.off == off then
+		return was
+	end
+	local at={c=c,dataset=dataset,a=locOut[2],p=locOut[1],x=locOut[3],y=locOut[4],off=off}
 	if m>1 and not at.off then
 		at.contacts={}
 		for i=1,m do at.contacts[i]=locOut[4*i-3] end
@@ -2699,18 +2705,19 @@ end
 -- them in it; returns without allocating when v already matches the corridor prefix up to fp.
 local function mergeShortcut(C, v, n)
 	local fp, fv = furthest(C, v, n)
-	if not fp or fv <= 1 then return end
+	if not fp or fv <= 1 then return false end
 	if fv == fp then
 		local nf, same = #C.front, true
 		for k = 1, fv - 1 do
 			local cur = k <= nf and C.front[k] or C.cells[C.ci + k - nf - 1][1]
 			if cur ~= v[k] then same = false break end
 		end
-		if same then return end
+		if same then return false end
 	end
 	local front = {}
 	for k = 1, fv - 1 do front[#front + 1] = v[k] end
 	rejoin(C, fp, front)
+	return true
 end
 
 -- the front's portals ({ left, right } a polygon, into the next or the plan's cell ci), oriented as straighten's (by
@@ -3015,11 +3022,41 @@ function T.Steer(walk, at, x, y)
 		clear(RAY)
 		local clearLine, t = T.Sight(C.inst, at, sx, sy, sx + (nx - sx) * s, sy + (ny - sy) * s, RAY)
 		if (clearLine or t > 0.99) and #RAY > 1 then
-			local front, ci = C.front, C.ci
-			mergeShortcut(C, RAY, #RAY)
-			if C.front ~= front or C.ci ~= ci then
-				fx, fy, j, k, pk, i0 = corners(C, sx, sy)
-				if not fx then return nil end
+			local front, ci, pre = C.front, C.ci, C.pre
+			local oldPolys, oldN = #front + #cells - ci, #CORNERS
+			local oldDist, ox, oy = 0, sx, sy
+			for m = 1, oldN do
+				local c = CORNERS[m]
+				oldDist = oldDist + sqrt((c[1] - ox) ^ 2 + (c[2] - oy) ^ 2)
+				ox, oy = c[1], c[2]
+			end
+			if pk then oldDist = oldDist + C.cum[k] - C.cum[pk]
+			else oldDist = oldDist + sqrt((fx - ox) ^ 2 + (fy - oy) ^ 2) end
+			if mergeShortcut(C, RAY, #RAY) then
+				local nfx, nfy, nj, nk, npk, ni0 = corners(C, sx, sy)
+				local keep = false
+				if nfx then
+					-- Only commit a visibility shortcut when (funnel distance, corner count, polygon count) strictly improves,
+					-- eliminating equal-length diagonal 2-cycles while still allowing shortcuts through finer triangles.
+					local newPolys, newN = #C.front + #cells - C.ci, #CORNERS
+					local newDist, ux, uy = 0, sx, sy
+					for m = 1, newN do
+						local c = CORNERS[m]
+						newDist = newDist + sqrt((c[1] - ux) ^ 2 + (c[2] - uy) ^ 2)
+						ux, uy = c[1], c[2]
+					end
+					if npk then newDist = newDist + C.cum[nk] - C.cum[npk]
+					else newDist = newDist + sqrt((nfx - ux) ^ 2 + (nfy - uy) ^ 2) end
+					keep = newDist < oldDist - 1e-4
+						or (math.abs(newDist - oldDist) <= 1e-4 and (newN < oldN or (newN == oldN and newPolys < oldPolys)))
+				end
+				if keep then
+					fx, fy, j, k, pk, i0 = nfx, nfy, nj, nk, npk, ni0
+				else
+					C.front, C.ci, C.pre = front, ci, pre
+					fx, fy, j, k, pk, i0 = corners(C, sx, sy)
+					if not fx then return nil end
+				end
 			end
 		end
 	end

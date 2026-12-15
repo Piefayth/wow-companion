@@ -1097,7 +1097,11 @@ target = function(w, x, y, at)
 	end
 	if not at then return end
 	local t = w.target
-	if t and t.x == x and t.y == y and t.at == at and t.walk == w.walk then return t[1], t[2], t[3], t[4], t[5] end
+	if t and t.x == x and t.y == y and t.walk == w.walk and t.at
+		and t.a == at.a and t.p == at.p and t.c == at.c and t.dataset == at.dataset
+		and t.off == at.off and t.ax == at.x and t.ay == at.y then
+		return t[1], t[2], t[3], t[4], t[5]
+	end
 	local cx, cy, yards, swum, k, mk, corners = WC.Travel.Steer(w.walk, at, x, y)
 	if not cx then return end
 	local cs = w.corners or {}
@@ -1108,6 +1112,7 @@ target = function(w, x, y, at)
 	t = t or {}
 	w.target = t
 	t.x, t.y, t.at, t.walk = x, y, at, w.walk
+	t.a, t.p, t.c, t.dataset, t.off, t.ax, t.ay = at.a, at.p, at.c, at.dataset, at.off, at.x, at.y
 	t[1], t[2], t[3], t[4], t[5] = cx, cy, yards + w.rest[k], (swum and yards or 0) + w.water[k], mk
 	return cx, cy, t[3], t[4], mk
 end

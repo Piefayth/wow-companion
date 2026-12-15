@@ -583,6 +583,26 @@ def main():
             or any(t.at for t in texturesOf(world).values())):
         problems.append("4 no way, yet drawn")
 
+    # Chained mid-morph route updates must never accumulate redundant collinear/sub-pixel points or explode segment pools.
+    G.PLAYER = lua.table_from([0, 0, 1])
+    G.NOW, G.STEP = 100, 0
+    osc_a = lua.table_from({"c": 1, "kind": "walk", "from": True, "pts": pts(
+        (10, 4), (25, 14), (45, 20), (65, 24), (85, 30), (105, 36), (125, 42), (145, 48), (165, 54), (185, 60))})
+    osc_b = lua.table_from({"c": 1, "kind": "walk", "from": True, "pts": pts(
+        (25, 14), (45, 20), (65, 24), (85, 30), (105, 36), (125, 42), (145, 48), (165, 54), (185, 60))})
+    for step_i in range(250):
+        G.NOW = G.NOW + 1 / 60
+        G.WCPins.Route(table([osc_a if step_i % 2 == 0 else osc_b]), None)
+        tick_mini()
+        world.OnUpdate(world, 1 / 60)
+    mini_segs = lua.eval("#WC.Kept('Route').miniPool.segs")
+    world_segs = lua.eval("#WC.Kept('Route').worldPool.segs")
+    if mini_segs > 60 or world_segs > 120:
+        problems.append("chained mid-morph blew up segment pools: mini=%d world=%d" % (mini_segs, world_segs))
+    G.WCPins.Route(None, None)
+    world.OnUpdate(world, 0.2)
+    G.STEP = 1
+
     # Dev-load after drawing the retired dot style. Its existing regions belong to the
     # old pools and stay visible until that renderer releases them.
     lua.execute("""

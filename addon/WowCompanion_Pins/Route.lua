@@ -56,9 +56,9 @@ local function known(...)
 end
 local function clock() return GetTime and GetTime() or 0 end
 -- how far the morph has gone, eased: 1 when none is running
-local function eased()
+local function eased(now)
 	if not route.morphAt then return 1 end
-	local t = (clock() - route.morphAt) / MORPH
+	local t = ((now or clock()) - route.morphAt) / MORPH
 	if t >= 1 then return 1 end
 	if t <= 0 then return 0 end
 	return t * t * (3 - 2 * t)
@@ -86,12 +86,14 @@ local function at(p, f, t, k)
 	local u = span > 0 and (t - f[k]) / span or 0
 	return p.x[k] + (p.x[k + 1] - p.x[k]) * u, p.y[k] + (p.y[k + 1] - p.y[k]) * u, k
 end
--- a and b blended by e into out: every point of either at its fraction of the length on both
-local function blend(a, b, e, out)
+-- a and b blended by e into out: every point of either at its fraction of the length on both.
+-- Collapse coincident and collinear intermediates within eps so chained morphs never accumulate points.
+local function blend(a, b, e, out, eps)
 	fractions(a, FA)
 	fractions(b, FB)
 	local i, j, ka, kb, n = 1, 1, 1, 1, 0
 	local ox, oy = out.x, out.y
+	local eps2 = eps and eps * eps or 0
 	while i <= a.n or j <= b.n do
 		local t
 		if j > b.n or i <= a.n and FA[i] <= FB[j] then
@@ -105,8 +107,29 @@ local function blend(a, b, e, out)
 		local ax, ay, bx, by
 		ax, ay, ka = at(a, FA, t, ka)
 		bx, by, kb = at(b, FB, t, kb)
-		n = n + 1
-		ox[n], oy[n] = ax + (bx - ax) * e, ay + (by - ay) * e
+		local x, y = ax + (bx - ax) * e, ay + (by - ay) * e
+		if n >= 1 then
+			local dx, dy = x - ox[n], y - oy[n]
+			if dx * dx + dy * dy <= eps2 then
+				if i > a.n and j > b.n and n >= 2 then ox[n], oy[n] = x, y end
+			elseif n >= 2 then
+				local vx, vy = ox[n] - ox[n - 1], oy[n] - oy[n - 1]
+				local cx, cy = x - ox[n - 1], y - oy[n - 1]
+				local cross = vx * cy - vy * cx
+				if vx * dx + vy * dy >= 0 and cross * cross <= eps2 * (cx * cx + cy * cy) then
+					ox[n], oy[n] = x, y
+				else
+					n = n + 1
+					ox[n], oy[n] = x, y
+				end
+			else
+				n = n + 1
+				ox[n], oy[n] = x, y
+			end
+		else
+			n = 1
+			ox[1], oy[1] = x, y
+		end
 	end
 	out.n = n
 end
@@ -138,7 +161,7 @@ local function morphFrom(s)
 end
 -- line i's points on a surface (tgt: the new way's there, the player's left out), the player's place first when it is
 -- from them (px, py), morphed from what was drawn while the morph runs -> the polyline to draw
-local function display(s, i, key, e, from, px, py)
+local function display(s, i, key, e, from, px, py, eps)
 	local tgt, disp = s.tgt, s.disp
 	local old = s.old[i]
 	local o = 0
@@ -152,7 +175,7 @@ local function display(s, i, key, e, from, px, py)
 		b.n = 0
 		if from then b.x[1], b.y[1], b.n = px, py, 1 end
 		for k = 1, tgt.n do b.n = b.n + 1 b.x[b.n], b.y[b.n] = tgt.x[k], tgt.y[k] end
-		blend(a, b, e, disp)
+		blend(a, b, e, disp, eps)
 	else
 		for k = 1, tgt.n do disp.x[o + k], disp.y[o + k] = tgt.x[k], tgt.y[k] end
 		disp.n = o + tgt.n
@@ -177,7 +200,9 @@ end
 -- a pool of segments (outline and core) and marks on a frame; given the pool kept
 -- from this file's last run, its pieces dressed again
 local function pool(frame, p)
-	p = p or { frame = frame, segs = {}, marks = {} }
+	p = p or { frame = frame, segs = {}, marks = {}, shownSegs = 0, shownMarks = 0 }
+	p.shownSegs = p.shownSegs or #p.segs
+	p.shownMarks = p.shownMarks or #p.marks
 	if p.dots then
 		for _, d in ipairs(p.dots) do d.under:Hide() d.core:Hide() end
 		p.dots, p.dot = nil, nil
@@ -201,6 +226,7 @@ local function pool(frame, p)
 			dressSeg(s)
 			p.segs[i] = s
 		end
+		if i > p.shownSegs then p.shownSegs = i end
 		return s
 	end
 	function p.mark(i)
@@ -210,11 +236,14 @@ local function pool(frame, p)
 			dressMark(m)
 			p.marks[i] = m
 		end
+		if i > p.shownMarks then p.shownMarks = i end
 		return m
 	end
 	function p.hideFrom(n, k)
-		for i = n, #p.segs do p.segs[i].edge:Hide() p.segs[i].core:Hide() end
-		for i = k, #p.marks do p.marks[i].edge:Hide() p.marks[i].dot:Hide() end
+		for i = n, p.shownSegs do p.segs[i].edge:Hide() p.segs[i].core:Hide() end
+		for i = k, p.shownMarks do p.marks[i].edge:Hide() p.marks[i].dot:Hide() end
+		if n - 1 < p.shownSegs then p.shownSegs = math.max(0, n - 1) end
+		if k - 1 < p.shownMarks then p.shownMarks = math.max(0, k - 1) end
 	end
 	return p
 end
@@ -337,20 +366,22 @@ do
 			facing = GetPlayerFacing()
 			if not known(facing) then p.hideFrom(1, 1); drawn = nil; return end
 		end
-		local e = eased()
+		local now = clock()
+		local e = eased(now)
 		local l1 = lines[1]
 		local l1from = l1 and l1.from or false
 		local p1 = l1 and l1.pts and l1.pts[1]
 		local fx, fy = p1 and p1.x, p1 and p1.y
-		if e >= 1 and drawn and not drawn.flow and drawn.e == 1 and drawn.version == route.version and drawn.pn == pn and drawn.pw == pw
+		if drawn and (drawn.at == now or e >= 1 and not drawn.flow and drawn.e == 1) and drawn.version == route.version and drawn.pn == pn and drawn.pw == pw
 			and drawn.hc == hc and drawn.yards == yards and drawn.half == half and drawn.rotate == rotate
 			and drawn.facing == facing and drawn.fx == fx and drawn.fy == fy and drawn.l1from == l1from then return end
 		drawn = drawn or {}
 		drawn.version, drawn.pn, drawn.pw, drawn.hc = route.version, pn, pw, hc
 		drawn.yards, drawn.half, drawn.rotate, drawn.facing = yards, half, rotate, facing
-		drawn.fx, drawn.fy, drawn.l1from, drawn.e = fx, fy, l1from, e
+		drawn.fx, drawn.fy, drawn.l1from, drawn.e, drawn.at = fx, fy, l1from, e, now
 		drawn.flow = false
 		local on = WCPins.OnMinimap
+		local eps = 0.05 / scale
 		rr = half - 2
 		local n, k = 0, 0
 		for i, line in ipairs(lines) do
@@ -359,7 +390,7 @@ do
 				local tgt = s.tgt
 				for j, pt in ipairs(line.pts) do tgt.x[j], tgt.y[j] = pt.x, pt.y end
 				tgt.n = #line.pts
-				local w = display(s, i, keyOf(line), e, line.from, pn, pw)
+				local w = display(s, i, keyOf(line), e, line.from, pn, pw, eps)
 				for j = 1, w.n do q.x[j], q.y[j] = on(w.x[j], w.y[j], pn, pw, scale, rotate, facing) end
 				q.n = w.n
 				local visibleWalk
@@ -502,6 +533,7 @@ do
 		drawn = drawn or {}
 		drawn.placed, drawn.w, drawn.h, drawn.scale, drawn.px, drawn.py, drawn.e = placed, w, h, scale, px, py, e
 		local s = placed.surface
+		local eps = w > 0 and 0.05 / (w * scale) or 0
 		local n, k = 0, 0
 		for i, line in ipairs(lines) do
 			local list = placed.lines[i]
@@ -518,7 +550,7 @@ do
 					local key = tgt.n == #list and keyOf(line)
 					if not key then s.key[i] = nil end
 					if tgt.n > 0 then
-						local disp = display(s, i, key, e, from, px, py)
+						local disp = display(s, i, key, e, from, px, py, eps)
 						for k = 1, disp.n do q.x[k], q.y[k] = disp.x[k] * w, -disp.y[k] * h end
 						q.n = disp.n
 						n = drawLine(p, line, q, "TOPLEFT", 4 / scale, 1 / scale, keep, n)
