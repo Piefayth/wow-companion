@@ -41,7 +41,8 @@ trial's 256 too): launch 4.46 s, addons loading 1.95 s, the reload's closing
 is part of that closing (`%LOCALAPPDATA%\wow-companion\loadtimes\with-4352`).
 The test folders were removed that day; the next launch's reloads, with 512
 again, closed in 0.41 and 0.51 s (2026-11-15, `loadtimesfter-512-1115`): the
-3,840 folders cost a reload about 0.35 s, and 512 cost nothing measurable.
+3,840 folders cost a reload about 0.35 s, and 512 cost nothing measurable
+(`tools/loadtimes.py`).
 
 Also seen once (12:48): the running client loaded a new addon folder at a
 /reload, where CLAUDE.md says a new folder needs a restart. Worth repeating when

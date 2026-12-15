@@ -199,7 +199,7 @@ Some headers still lack facts CLAUDE.md held: `docs/parked-headers.md` keeps the
 
 ## Rules across the parts
 
-- **One addon per job** (docs/proposals/addon-split.md), all under one collapsible entry in
+- **One addon per job** (original split in `docs/proposals/addon-split.md`), all under one collapsible entry in
   the AddOns list (`## Group: WowCompanion`). Files share nothing local and talk through
   globals (`WC`, `WowCompanion_*`) and the bus (`WC.Send`, `M:On`); each addon owns its saved
   table, made by `WC.Saved` at its load.
@@ -382,8 +382,8 @@ through the data strip. **A live two-way path exists and is measured, unused**: 
 states in the character's `AddOns.txt`, written by `C_AddOns.SaveAddOns()` and reread by
 `C_AddOns.ResetAddOns()`, a 16 ms round trip.
 
-- **One inbox** (docs/proposals/reliable-channel.md, `src/inbox.rs`): the mailbox's
-  `Mail.lua`, which the game reads at every load: every batch sent this session as a numbered
+- **One inbox** (`src/inbox.rs`, original trial in `docs/proposals/reliable-channel.md`). The game reads
+  the mailbox's `Mail.lua` at every load. It holds every batch sent this session as a numbered
   write, and the ledger's unsaved lines and jobs. A write keeps its number but not what the game
   will never read again: what a newer message outdates, a message past its due, and every write
   up to an ask whose strip answer the PC has read. The PC replaces it whole at every send and

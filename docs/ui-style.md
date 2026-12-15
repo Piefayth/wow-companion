@@ -6,7 +6,7 @@ this file and the code disagree, the code's header is right and this file is sta
 
 Read these first. CLAUDE.md: "Our windows' lists", "Input mode is WoW's own", and the rules
 across the parts. `docs/game-code-rules.md`: taint, protected presses and the controller's focus.
-`docs/proposals/input-ux.md`: the input language, which is built. `docs/looks.md`: every look that
+`docs/proposals/input-ux.md` records the original input design. `docs/looks.md` records every look that
 was shown to the player, and which one they picked.
 
 ## 1. The window
