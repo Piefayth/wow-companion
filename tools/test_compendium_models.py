@@ -115,7 +115,7 @@ def main():
         local C = HarvestChecklist
         local store, list, item = C.BookStore, C.BookListModel, C.BookItemModel
         assert(HarvestChecklist.BookState == nil and C.BookUI == nil and C.BookNav == nil)
-        assert(not C.BookMap and not C.BookGuide and C.Fused and not store.loading.W)
+        assert(not C.BookMap and not C.BookGuide and C.Fused and not C.BookReader and not store.loading.W)
         local home = {place=C.BookPlaces.home()}
         local function summary(ready)
             local model = list.homeItems(home)

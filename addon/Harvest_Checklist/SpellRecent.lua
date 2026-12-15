@@ -15,6 +15,7 @@ local function unlink(node)
 end
 -- Session relationships outlive the bounded chronological view.
 H.evidence, H.byNpc = H.evidence or {}, H.byNpc or {}
+C.Spells.SetRecent(H.evidence)
 local function see(spell, npc, name, kind)
 	local obs = H.evidence[spell] or { id=spell, kinds=0, casters={} }
 	H.evidence[spell] = obs

@@ -3299,7 +3299,7 @@ local done = {
 	search = function() return C.BookIndex.built or not C.Ready() end,
 	places = function()
 		for _, r in ipairs(C.BookStore.loading.R) do
-			if r.words == "Finding where things stand" then return not r.pending(nav:Top()) end
+			if r.words == "Finding where things stand" then return not r.pending(nav:Top(), C.BookReader()) end
 		end
 	end,
 	market = function() return MK.made ~= nil and MK.made.gone ~= nil end,
@@ -3313,7 +3313,7 @@ local everRows, at = {}, 0
 local bars = {} -- place -> { lead, share, full }: its status as last seen (each place its own wait)
 local homeLaid -- Home's rows and their tops as first drawn
 local function look(where)
-	local model, words, share = UI.model, C.BookStore.loading.W.state()
+	local model, words, share = UI.model, C.BookReader().state()
 	for _, it in ipairs(UI.items) do
 		if it.note and (it.note:find("^Still") or it.note:find("[Rr]eading") or it.note:find("[Ff]inding") or it.note:find("[Bb]uilding")) then
 			problem("%s: a row says a status (%s)", where, it.note)
@@ -3339,10 +3339,10 @@ local function look(where)
 		homeLaid = homeLaid or laid
 	end
 	-- the bar: never back while the same reader leads in one wait (a place shown anew is a wait of its
-	-- own: L.W.at), never full for long while it still waits
+	-- own), never full for long while it still waits
 	local b = bars[key] or { full = 0 }
 	bars[key] = b
-	local wait = C.BookStore.loading.W.place
+	local wait = C.BookReader().place
 	if words and words == b.lead and wait == b.wait and share < b.share then problem("%s: %s's bar went back (%d to %d)", where, words, b.share, share) end
 	b.wait = wait
 	if words and share >= 1000 then b.full = b.full + 1 else b.full = 0 end
@@ -3350,7 +3350,7 @@ local function look(where)
 	-- and it moves with the work it waits on: a place it asked for found, the bar on (the player,
 	-- 2026-12-05: "progress bars freeze")
 	local found, asked, places = 0, 0, C.BookStore.places
-	for k in pairs(C.BookStore.loading.W.awaited) do
+	for k in pairs(C.BookReader().awaited) do
 		asked = asked + 1
 		if places[k] ~= nil then found = found + 1 end
 	end
@@ -3420,11 +3420,11 @@ for k, name in ipairs(ORDER) do
 	while not done[name]() and n < 4000 do
 		local solves = C.BookStore.solves
 		step(("%s let go (%d of %d)"):format(name, k, #ORDER))
-		local words, now = C.BookStore.loading.W.state()
+		local words, now = C.BookReader().state()
 		if name == "places" and n == 3 and C.Ready() and words then
 			BOOKPAGE:Hide()
 			BOOKPAGE:Show()
-			local _, after = C.BookStore.loading.W.state()
+			local _, after = C.BookReader().state()
 			if after and now and after > now and C.BookStore.solves == solves then
 				problem("reopened: the bar at %d of 1000, held from before (%d) with nothing solved", after, now)
 			end
@@ -3443,7 +3443,7 @@ for _, i in ipairs(turn) do
 	frames(1)
 	look("all let go")
 	if #UI.stops == 0 then problem("all let go: %s shows no rows", nav:Top().place.set) end
-	if C.BookStore.loading.W.state() then problem("all let go: %s still says %s", nav:Top().place.set, C.BookStore.loading.W.state()) end
+	if C.BookReader().state() then problem("all let go: %s still says %s", nav:Top().place.set, C.BookReader().state()) end
 end
 C.Records.Reader = reader
 return problems

@@ -110,11 +110,11 @@ local function walk(mode,heading)
     return #rows
 end
 -- A return to the same reader holds its provisional grouping. Reopening starts a fresh distance ranking.
-local old=c.BookStore.loading.W
+local old=c.BookReader()
 p:Hide()
 assert(not c.BookStore.owners[old])
 p:Show()
-assert(c.BookStore.loading.W~=old)
+assert(c.BookReader()~=old)
 local nearby=walk(1,"Farther")
 for i,m in ipairs(c.BookModes) do
     if m.set=="recording" and m.filter=="all" then return ready,nearby,walk(i,"Never killed") end

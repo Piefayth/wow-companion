@@ -218,7 +218,7 @@ class ForcedYields(unittest.TestCase):
             untilDone(function() return C.LoadLog.pendingClaimZones==prev end)
             -- Store.read inside a coroutine must not wrap in pcall (Lua 5.1 C-call boundary).
             local readCo = coroutine.create(function()
-                return S.read(S.loading.W, function()
+                return S.read(C.BookReader(), function()
                     coroutine.yield("ok")
                     return 42
                 end)

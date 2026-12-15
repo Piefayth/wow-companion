@@ -365,8 +365,16 @@ if state.live.held() > 0 and not state.pending then clock:SetScript("OnUpdate", 
 
 -- The fold owns these roots. Only the field directories are installed up front.
 local kept = state.kept
+state.resets = state.resets or {}
+local resets = state.resets
 function C.Kept(name, owner, field, reset)
 	kept[name] = {owner=owner,field=field,reset=reset}
+end
+function C.OnReset(name, fn)
+	resets[name] = fn
+end
+local function clearSaved()
+	for _, fn in pairs(resets) do fn() end
 end
 function C.Journal(name)
 	local k = kept[name]
@@ -414,7 +422,8 @@ function C.Read()
 		rejected,state.ready = true,nil
 		C.LoadLog.checkpointError = "Rejected "..name
 		if usingArchive then state.archiveRejected = true end
-		HarvestChecklistDB.checkpoint,HarvestChecklistDB.later = nil,nil
+		HarvestChecklistDB.checkpoint = nil
+		clearSaved()
 		-- Re-enter through the same chronological reader. A damaged block
 		-- can be discovered long after publication, even during a live edit.
 		WC.Schedule({key="journal recovery",step=function()
@@ -438,7 +447,7 @@ function C.Read()
 		local cut = base and base.cut or 0
 		local scope,held = head and head.scope,head and head.held
 		if not base then
-			HarvestChecklistDB.later = nil
+			clearSaved()
 			if type(saved)~="table" or saved.format~=K.FORMAT then HarvestChecklistDB.checkpoint=nil end
 		else
 			log.restored = cut
@@ -909,5 +918,5 @@ end
 -- What the checklist keeps for the session, by name (a memory probe through the strip walks it)
 function C.Stores()
 	return { whole = state.whole, visited = state.visited, terrain = terrain, lifted = state.lifted, clear = state.clear, points = state.points, maps = maps, reads = reads, jobs = jobs,
-		reaches = reaches, stamps = stamps, facts = C.Facts() }
+		reaches = reaches, stamps = stamps, facts = kept.places and C.Journal("places") or nil }
 end

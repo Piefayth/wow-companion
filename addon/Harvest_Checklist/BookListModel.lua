@@ -656,8 +656,7 @@ local function searchModel(ent, search, answer, prevItems)
 	result.waiting = (answer.job ~= nil or not FX.built) or nil
 	return result
 end
-local function stageSearch(search, job, top, pace)
-	local reader = L.W
+local function stageSearch(reader, search, job, top, pace)
 	if not reader or not reader.stage or (reader.search or FX) ~= search then return end
 	local q = reader.request
 	if not q or q.place.kind ~= "home" or not q.current() then return end
@@ -665,7 +664,7 @@ local function stageSearch(search, job, top, pace)
 	local wants = Fmt.setWants()
 	local result = searchModel(reader.place, search, {query=job.text, top=top, n=job.n, rerank=job.rerank})
 	result.wants = wants
-	reader.stage(result.items, pace)
+	reader.stage(result.items, pace, reader)
 	return function()
 		if q.current() and built == FX.built and ready == Store.mapsReady() and rev == reader.revision then
 			q.result, q.revision = result, rev
@@ -1175,7 +1174,7 @@ function List.prepare(ent,links,reader)
 			local revision = reader.revision
 			local result = buildModel(input, input.links)
 			C.Checkpoint.Slice(nil)
-			if reader.stage then reader.stage(result.items,Store.pace) end
+			if reader.stage then reader.stage(result.items,Store.pace,reader) end
 			return function()
 				q.result, q.revision = result, revision
 				reader.notify("model")

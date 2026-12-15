@@ -19,13 +19,15 @@ local B, R = C.Book, C.Game
 local S = WC.Style
 local Fmt, Store, FX, MK = C.BookFormat, C.BookStore, C.BookIndex, C.BookMarket
 local P, Item, List = C.BookPlaces, C.BookItemModel, C.BookListModel
-local Map, GD, L = C.BookMap, C.BookGuide, Store.loading
+local Map, GD = C.BookMap, C.BookGuide
 local Rows, Preview, Row = C.BookList, C.BookPreview, WC.Row
 local E, MP = Map.E, Map.MP
 local nav = C.BookNav or WC.Nav.New(P.home())
 C.BookNav = nav
 local UI = WC.Kept("HarvestChecklist/BookTab")
 C.BookUI = UI
+local function activeReader() return UI.reader end
+function C.BookReader() return UI.reader end
 local firstLoad = UI.mount == nil
 if firstLoad then
 	UI.touched, UI.editor = {}, {}
@@ -33,7 +35,7 @@ if firstLoad then
 	UI.name = "Compendium"
 	WC.RowOwner(UI.name, UI)
 	Map.bind(UI, nav)
-	Rows.bind(UI, nav)
+	Rows.bind(UI, nav, activeReader)
 end
 local Editor, touched = UI.editor, UI.touched
 local keyOf, player = Fmt.keyOf, Fmt.player
@@ -259,7 +261,7 @@ function UI.patch(keys)
 	local relay, repaint
 	for key in pairs(keys) do
 		local e = Store.entryOf(key)
-		local rows = e and Store.read(L.W,List.rowsOf,ent,e)
+		local rows = e and Store.read(UI.reader,List.rowsOf,ent,e)
 		if rows == nil and e then return false end
 		-- the rows it has shown and those it has now: the same keys, else the list is made again
 		for k in pairs(byEntry[key] or {}) do if not (rows and rows[k]) then return false end end
@@ -291,7 +293,7 @@ WC.KeptEvents("HarvestChecklist/Price", "PLAYER_REGEN_ENABLED", function()
 end)
 
 local function updateWait(ent, drawn)
-	local words, d, t, _, stage, stages, measured = L.W.state()
+	local words, d, t, _, stage, stages, measured = UI.reader.state()
 	local fg = words ~= nil
 	-- A checkpoint save can outlive foreground work; show it in the bar without holding UI.waiting.
 	if not words then
@@ -302,7 +304,7 @@ local function updateWait(ent, drawn)
 	end
 	if UI.wait then UI.wait:Update(ent, words and d or nil, measured and t or 0, words, stage, stages, drawn, measured) end
 	UI.waiting = fg
-	L.W.log(fg)
+	UI.reader.log(fg)
 	return fg, words ~= nil
 end
 UI.draws = UI.draws or 0
@@ -311,7 +313,7 @@ local function draw()
 	UI.draws = UI.draws + 1
 
 	local ent = nav:Top()
-	if L.W.place~=ent then
+	if UI.reader.place~=ent then
 		Store.asking("map",nil)
 		Store.visit(ent.place)
 	end
@@ -323,7 +325,7 @@ local function draw()
 		local canOpen = Src.Companion().CanOpen
 		links = { quote = MK.visit, buy = canOpen and canOpen("buy", id), sell = canOpen and canOpen("selling", id) }
 	end
-	local model = List.prepare(ent,links,L.W)
+	local model = List.prepare(ent,links,UI.reader)
 	UI.wants = model.wants or { items = {}, spells = {}, quests = {}, npcs = {} }
 	Fmt.setWants(UI.wants)
 	local queryChanged = ent.place.kind == "home" and model.query ~= ent.query
@@ -332,7 +334,7 @@ local function draw()
 		ent.cursor = not WC.Mouse() and model.query == ent.query and model.first or nil
 		UI.vscroll, UI.restoreScroll = 0, 0
 	end
-	if ent.place.kind == "home" and FX.asked(L.W.search) and model.first and not Editor.typing
+	if ent.place.kind == "home" and FX.asked(UI.reader.search) and model.first and not Editor.typing
 		and not WC.Mouse() and (queryChanged or not ent.cursor or ent.cursor == "home:find") then
 		ent.cursor, ent.row = nil, 2
 	end
@@ -597,7 +599,7 @@ function UI.more(it, current)
 			return entries
 		end
 		if it and it.e and it.map and it.placed and WC.Aim.Can() then
-			local sub = Store.read(L.W,P.subject,it.e, it.map, it.placed, it.service)
+			local sub = Store.read(UI.reader,P.subject,it.e, it.map, it.placed, it.service)
 			if sub and #GD.places(sub.placed) > 0 then
 				add("Guide me", function() GD.start(sub) end)
 			end
@@ -654,12 +656,12 @@ end
 local function subjectRow()
 	if nav:Top().place.kind == "map" then
 		local c = UI.mapChosen
-		return c and Store.read(L.W,P.subject,c.e, nav:Top().place.map, c.placed)
+		return c and Store.read(UI.reader,P.subject,c.e, nav:Top().place.map, c.placed)
 	end
 	local it = UI.items[UI.stops[WC.Mouse() and UI.sel or Rows.padStop()] or 0]
-	if it and it.e and it.map then return Store.read(L.W,P.subject,it.e, it.map, it.placed, it.service) end
+	if it and it.e and it.map then return Store.read(UI.reader,P.subject,it.e, it.map, it.placed, it.service) end
 	local top = nav:Top().place
-	if top.kind == "thing" then return Store.read(L.W,P.subject,(P.thingOf(top.key))) end
+	if top.kind == "thing" then return Store.read(UI.reader,P.subject,(P.thingOf(top.key))) end
 end
 
 GD.subject = function()
@@ -743,7 +745,7 @@ function UI.openSubjectMap(map, r)
 		place.subject = { map = map, travel = r.travel, name = r.name, cols = r.cols, atlas = r.atlas, key = r.key, placed = r.placed }
 	else
 		local e = r and r.e or top.place.kind == "thing" and P.thingOf(top.place.key)
-		place.subject = Store.read(L.W,P.subject,e, map, r and r.placed, r and r.service)
+		place.subject = Store.read(UI.reader,P.subject,e, map, r and r.placed, r and r.service)
 	end
 	UI.push(place)
 end
@@ -890,7 +892,7 @@ local function build(p)
 	UI.light = S.Well(UI.shift, "claude")
 	Rows.build(UI.shift)
 	Preview.build(UI)
-	Preview.bind(UI, nav)
+	Preview.bind(UI, nav, activeReader)
 	UI.dock = WC.VerbDock(UI.shift, UI, { wrap = true })
 	buildSearch()
 	-- Hosted in the Companion window: yield focus stop to the shared protected combat stop so
@@ -1068,8 +1070,8 @@ function UI.bindPage(p)
 		if UI.waiting and not Store.spent() then Rows.reserve() end
 		Map.fogMore()
 	end
-	if L.W then L.W.close() end
-	L.W = Store.mount(changed,Rows.stage,foreground)
+	if UI.reader then UI.reader.close() end
+	UI.reader = Store.mount(changed,Rows.stage,foreground)
 	p:SetScript("OnUpdate", WC.Perf.Wrap("Compendium tick", function(_, elapsed)
 		-- its work queued in the background while it is shown (a job's error drops it from the queue)
 		Store.wake()
@@ -1125,13 +1127,13 @@ function UI.bindPage(p)
 		MK.visit, UI.deferredQuote = nil, nil
 		UI.hoverAt = nil
 		Rows.rowTip(nil)
-		L.W.close()
-		L.W = nil
+		UI.reader.close()
+		UI.reader = nil
 		Editor.done(true)
 		Store.wake()
 	end)
 	WC.KeptHook(UI, "pageShow", p, "OnShow", function()
-		if not L.W then L.W = Store.mount(changed,Rows.stage,foreground) end
+		if not UI.reader then UI.reader = Store.mount(changed,Rows.stage,foreground) end
 		if p.host and p.host.setAnchor then p.host.setAnchor(10, UI.painted[UI.sel] or UI.shift) end
 		C.Read()
 		-- a place that depends on where the player stands is sorted again as it is looked at anew

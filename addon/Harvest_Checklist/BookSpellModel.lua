@@ -153,7 +153,7 @@ local function build(c, request)
 	end
 	finish(items)
 	for who in pairs(Store.jobs[request.slot].askers) do
-		if type(who)=="table" and who.stage then who.stage(items,pace) end
+		if type(who)=="table" and who.stage then who.stage(items,pace,who) end
 	end
 	-- Publish in a fresh frame so laying out the viewport has the full slice.
 	coroutine.yield("frame")

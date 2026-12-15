@@ -701,7 +701,7 @@ def yielding_each():
             end
         end
         local P, LM = C.BookPlaces, C.BookListModel
-        local reader = S.loading.W
+        local reader = C.BookReader()
         for _, place in ipairs({
             P.list("zone", 7, "Zone 7"),
             P.list("recipes", nil, "Professions"),

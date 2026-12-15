@@ -8,7 +8,7 @@ local Map, GD = C.BookMap, C.BookGuide
 local E, MP = Map.E, Map.MP
 local Preview = WC.Kept("HarvestChecklist/BookPreview")
 C.BookPreview = Preview
-local UI, nav = Preview.view, Preview.nav
+local UI, nav, getReader = Preview.view, Preview.nav, Preview.reader
 local placeOf, nameOf, zoneName, player = Store.placeOf, Fmt.nameOf, Fmt.zoneName, Fmt.player
 local yards, money, join, plural = Fmt.yards, Fmt.money, Fmt.join, Fmt.plural
 local levels, whereWords, gapsOf, says = Fmt.levels, Fmt.whereWords, Fmt.gapsOf, Fmt.says
@@ -489,11 +489,12 @@ local function previewContents()
 	-- A specific point (e.g. a flight stop) owns its map even if it links to an NPC.
 	-- Otherwise resolve the selected record once for both the map and its captions.
 	local sub, rowSubject
+	local reader = getReader and getReader()
 	if it and not it.e and it.map and it.placed then
 		-- a place of no thing (where a quest's objective ticked): its spots, marked with the row's art
 		sub = { map = it.map, placed = it.placed, atlas = it.atlas, set = UI.items }
 	elseif linked or (it and it.e and it.map) then
-		sub = Store.read(Store.loading.W,P.subject,it.e or Store.entryOf(target), it.map, it.placed, it.service)
+		sub = Store.read(reader,P.subject,it.e or Store.entryOf(target), it.map, it.placed, it.service)
 		if not sub then
 			Map.noMap()
 			Preview.clear()
@@ -504,13 +505,13 @@ local function previewContents()
 		sub.set = UI.items
 		rowSubject = sub
 	elseif it and it.zone then
-		sub = habitat and Store.read(Store.loading.W,P.subject,pageThing, it.zone) or { map = it.zone, whole = true }
+		sub = habitat and Store.read(reader,P.subject,pageThing, it.zone) or { map = it.zone, whole = true }
 	elseif top.place.kind == "thing" then
-		sub = Store.read(Store.loading.W,P.subject,pageThing)
+		sub = Store.read(reader,P.subject,pageThing)
 		if not pageThing then
 			for _, x in ipairs(UI.items) do
 				if x.e and x.map then
-					local placed = x.placed or placeOf(x.e,x.map,Store.loading.W)
+					local placed = x.placed or placeOf(x.e,x.map,reader)
 					if B.Place(placed) then
 						sub = { e = x.e, map = x.map, placed = placed, set = UI.items }
 						break
@@ -695,9 +696,10 @@ function Preview.updateMapGuide()
 	end
 end
 
-function Preview.bind(view, stack)
+function Preview.bind(view, stack, readerFn)
 	UI, nav = view, stack
-	Preview.view, Preview.nav = UI, nav
+	if readerFn then getReader = readerFn end
+	Preview.view, Preview.nav, Preview.reader = UI, nav, getReader
 	UI.factLines, UI.updateMapGuide = factLines, Preview.updateMapGuide
 	UI.chartRefresh:SetScript("OnClick", function()
 		local ent = nav:Top()
@@ -811,4 +813,4 @@ function Preview.bind(view, stack)
 		if MP.same(down, hits) then MP.click(ent, hits) end
 	end)
 end
-if UI then Preview.bind(UI, nav) end
+if UI then Preview.bind(UI, nav, getReader) end

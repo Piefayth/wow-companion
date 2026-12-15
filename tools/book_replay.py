@@ -222,7 +222,7 @@ while not C.Ready() and reading < 20000 do
 	if reading == 80 then InCombatLockdown = fighting end
 	frames(1, 1 / 60)
 	reading = reading + 1
-	local words, d = C.BookStore.loading.W.state()
+	local words, d = C.BookReader().state()
 	if words and words:find("^Reading your journal") then
 		if d < lastDone then backwards = backwards + 1 end
 		lastDone = d
@@ -466,7 +466,7 @@ for _ = 1, 4000 do
 	local w = finding()
 	if not w then break end
 	on, waited = w, waited + 1
-	local _, d = C.BookStore.loading.W.state()
+	local _, d = C.BookReader().state()
 	if d < lastD then barBack = barBack + 1 end
 	lastD = d
 end

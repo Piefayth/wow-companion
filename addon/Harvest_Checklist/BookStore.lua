@@ -213,9 +213,9 @@ local function groundAt(map, x, y)
 	end
 end
 T.Floor(groundAt)
-function T.PackedThrough(npc,map,facts)
+T.Packed(function(npc,map,facts)
 	return C.Fused.PackedThrough(C.Fused.Header(npc,map),facts)
-end
+end)
 local function spent() return debugprofilestop() >= Store.sliceEnd end
 local function pace()
 	if spent() then coroutine.yield() end
@@ -1236,7 +1236,7 @@ end
 L.reader("places", { words = "Finding where things stand",
 	forPlace = function(ent) return ofBook(ent) and ent.place.set ~= "zones" end,
 	pending = function(_, reader)
-		for k in pairs((reader or L.W).awaited) do
+		for k in pairs(reader.awaited) do
 			if not found(k) then return true end
 		end
 		return false
@@ -1244,7 +1244,7 @@ L.reader("places", { words = "Finding where things stand",
 	-- how far: of every place this wait has asked for, those found
 	progress = function(_, _, reader)
 		local n, d = 0, 0
-		for k in pairs((reader or L.W).awaited) do
+		for k in pairs(reader.awaited) do
 			n = n + 1
 			if found(k) then d = d + 1 end
 		end
@@ -1306,10 +1306,15 @@ function Store.mount(notify,stage,foreground)
 	return W
 end
 function Store.finding(reader)
-	reader = reader or L.W
-	if not reader or not reader.place then return false end
-	for _,r in ipairs(L.R) do
-		if r.pending(reader.place,reader) then return true end
+	if reader then
+		if not reader.place then return false end
+		for _,r in ipairs(L.R) do
+			if r.pending(reader.place,reader) then return true end
+		end
+		return false
+	end
+	for r in pairs(readers) do
+		if r.foreground and Store.finding(r) then return true end
 	end
 	return false
 end
@@ -1359,6 +1364,7 @@ local function resetBook()
 	return B.Facts()
 end
 C.Kept("book", Store, "book",resetBook)
+C.OnReset("later", function() HarvestChecklistDB.later = nil end)
 
 -- Only personal geometry belongs in base. Claims and packed stations are
 -- joined at read time. Optional products never participate in a base hit.
@@ -1492,7 +1498,7 @@ function Store.keep(key,layer)
 		return places[key]==p and not stale[key] and tag==version(key,layer,p)
 	end)
 end
-function T.PassDirty(map) Store.dirty("evidence", nil, map) end
+T.OnPassDirty(function(map) Store.dirty("evidence", nil, map) end)
 -- An unlinked range admitting a single direct window cannot change
 -- that window's support, contact, service, or rank. The journal and
 -- spatial revision have already advanced. Linked lives can add siblings.
@@ -1506,7 +1512,7 @@ local function admitsWindow(p,event,map)
 	return C.Fused.Admits(p.spots[1],{x=event.x*m.w/1000,y=event.y*m.h/1000,
 		lo=math.max(0,event.lo-rd),hi=event.hi+rd},eps)
 end
-function T.PlaceDirty(id, map, event, life)
+T.OnPlaceDirty(function(id, map, event, life)
 	local key = id .. ":" .. map
 	stats.changes = stats.changes+1
 	if not life and not stale[key] and admitsWindow(places[key],event,map) then return end
@@ -1515,7 +1521,7 @@ function T.PlaceDirty(id, map, event, life)
 		stale[key] = true
 	end
 	Store.dirty("evidence", id, map)
-end
+end)
 local function currentPacks(c)
 	local mine,shipped = C.Fused.Packs()
 	return c and c.generation==C.Claims.Generation() and c.mine==mine and c.shipped==shipped
@@ -1681,6 +1687,25 @@ local function score(j,key)
 	j.rows[key],j.hits[key],j.n = row,hit,j.n+1
 	if not j.rebuild then FX.keep(j.heap,row) end
 end
+local function stageSearchFor(s, j, top, pace)
+	local stage = L.matches and L.matches.stage
+	if not stage then return end
+	local out
+	for reader in pairs(readers) do
+		if reader.stage and (reader.search or FX) == s then
+			local pub = stage(reader, s, j, top, pace)
+			if pub then
+				out = out or {}
+				out[#out + 1] = pub
+			end
+		end
+	end
+	if out then
+		return function()
+			for _, pub in ipairs(out) do pub() end
+		end
+	end
+end
 function Store.searchWork(s)
 	s = s or FX
 	local j = s.job
@@ -1713,7 +1738,7 @@ function Store.searchWork(s)
 				top = {after=j.heap.after,count=j.heap.count}
 				for i,r in ipairs(j.heap) do top[i] = r end
 				table.sort(top,C.Find.Before)
-				publish = L.matches and L.matches.stage and L.matches.stage(s,j,top,pace)
+				publish = stageSearchFor(s,j,top,pace)
 				if Store.sliceEnd < math.huge then coroutine.yield("frame") end
 			until j.i > #j.m.keys
 			if s.job ~= j then return end

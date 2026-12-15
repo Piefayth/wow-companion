@@ -149,6 +149,10 @@ local function roundedIn(f, scope)
 	local sc = scope and f.scopes[scope]
 	return sc and sc.rounded or false
 end
+local packedThrough, onPlaceDirty, onPassDirty
+function T.Packed(fn) packedThrough = fn end
+function T.OnPlaceDirty(fn) onPlaceDirty = fn end
+function T.OnPassDirty(fn) onPassDirty = fn end
 -- Only readers with a published prefix need per-life notifications.
 -- Weak keys release abandoned passes without changing the checkpoint.
 local readers = setmetatable({}, {__mode="k"})
@@ -157,8 +161,8 @@ local function observed(f, npc, map, located, changed)
 	local r = f.rev[key] or { n = 0 }
 	f.rev[key] = r
 	local crossed
-	if located and r.located and now.seq ~= r.located and T.PackedThrough then
-		local through = T.PackedThrough(npc,map,f)
+	if located and r.located and now.seq ~= r.located and packedThrough then
+		local through = packedThrough(npc,map,f)
 		crossed = through and r.located <= through and (not now.seq or now.seq > through)
 	end
 	if located then r.located = now.seq or false end
@@ -167,9 +171,9 @@ local function observed(f, npc, map, located, changed)
 	end
 	if not (now.unique or changed or crossed) then return end
 	r.n = r.n + 1
-	if T.PlaceDirty then
+	if onPlaceDirty then
 		local life = now.lifeKey and f.lives[now.lifeKey]
-		T.PlaceDirty(npc,map,now.event,life)
+		onPlaceDirty(npc,map,now.event,life)
 	end
 end
 function T.EvidenceRev(f, npc, map)
@@ -290,7 +294,7 @@ local function plate(f, sc, l, key, rec)
 			f.pathRev[map] = f.pathRev[map]+1
 			local looks = derived(f).looks[map]
 			if looks and i<=looks.final then derived(f).looks[map]=nil end
-			if T.PassDirty then T.PassDirty(map) end
+			if onPassDirty then onPassDirty(map) end
 		end
 		sc.pending = true
 	end
@@ -829,7 +833,7 @@ local function observation(f, rec, time, scope, reach, row)
 	end
 	if not calm(row) then
 		l.visit = nil
-		if not (l.disturbed and l.disturbed[sc.sk]) and T.PlaceDirty then T.PlaceDirty(l.npc,rec.map) end
+		if not (l.disturbed and l.disturbed[sc.sk]) and onPlaceDirty then onPlaceDirty(l.npc,rec.map) end
 		-- Only historical edge runs infer future rings from a previous reading.
 		l.disturbed = l.disturbed or {}
 		l.disturbed[sc.sk] = true
@@ -869,7 +873,7 @@ local function observation(f, rec, time, scope, reach, row)
 	local transition = moving~=l.moving or (not measured and moved)
 	if edgeSaw or moved then
 		observed(f,l.npc,rec.map,edgeHi < math.huge or moved,transition or edgeSaw and now.visit==#l.events)
-	elseif ran and T.PlaceDirty then T.PlaceDirty(l.npc, rec.map) end
+	elseif ran and onPlaceDirty then onPlaceDirty(l.npc, rec.map) end
 	local run = rec.edge ~= "out" and openRun(sc, l, key)
 	if rec.sample and edgeSaw then
 		local list = runsOf(l, sc.sk)
@@ -1083,7 +1087,7 @@ byKind.at = function(f, rec, time, scope, reach)
 	local ofSk = f.stretches[key] or {}
 	f.stretches[key] = ofSk
 	ofSk[#ofSk + 1] = i
-	if T.PassDirty then T.PassDirty(rec.map) end
+	if onPassDirty then onPassDirty(rec.map) end
 	return true
 end
 byKind.vendor = function(f, rec, time, scope, reach)

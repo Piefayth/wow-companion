@@ -121,10 +121,11 @@ class Stability(unittest.TestCase):
                 local n = 0
                 local fmt = C.BookFormat
                 while S.jobs[slot] do
-                    local wants, reader, awaited = fmt.wants, S.reader(), S.loading.W.awaited
+                    local W = C.BookReader()
+                    local wants, reader, awaited = fmt.wants, S.reader(), W.awaited
                     WC.Step(S.jobs[slot],0)
                     assert(fmt.wants == wants and S.reader() == reader, "suspended reader leaked "..slot)
-                    assert(S.loading.W.awaited == awaited, "suspended dependencies leaked")
+                    assert(W.awaited == awaited, "suspended dependencies leaked")
                     n = n+1
                     assert(n < 50000, slot)
                 end
@@ -132,12 +133,13 @@ class Stability(unittest.TestCase):
             end
             resumes = 0
             function inspect(page)
-                local slot = "model:"..tostring(S.loading.W)
+                local W = C.BookReader()
+                local slot = "model:"..tostring(W)
                 for i=1,600 do
                     resumes = resumes + drain(slot)
-                    local q = S.loading.W.spell
+                    local q = W.spell
                     if q then drain(q.slot) end
-                    if S.loading.W.request.result or U.listDirty then C.BookRedraw() end
+                    if W.request.result or U.listDirty then C.BookRedraw() end
                     local pending = U.model.pendingModel
                     for _,row in ipairs(U.items) do if row.key == "pending" then pending = true end end
                     if not pending then break end

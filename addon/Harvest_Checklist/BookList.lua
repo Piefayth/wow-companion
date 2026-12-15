@@ -5,7 +5,7 @@ local P, List, Fmt = C.BookPlaces, C.BookListModel, C.BookFormat
 local keyOf, ART = Fmt.keyOf, Fmt.ART
 local Rows = WC.Kept("HarvestChecklist/BookList")
 C.BookList = Rows
-local UI, nav = Rows.view, Rows.nav
+local UI, nav, getReader = Rows.view, Rows.nav, Rows.reader
 Rows.surfaces = Rows.surfaces or {}
 local WELL_PAD = S.PANEL_PAD
 -- Compact grid from Style. Leave the title band for the chevron and a body
@@ -942,7 +942,7 @@ local function layOn(enough,L,pace)
 		local i, it = L.i, items[L.i]
 		-- Only our display at this exact position survives a reflow.
 		if it.entries ~= items or it.index ~= i then
-			it = Row.Display(C.BookStore.read(C.BookStore.loading.W,List.resolve,it), items, i, L.here)
+			it = Row.Display(C.BookStore.read(L.reader or (getReader and getReader()),List.resolve,it), items, i, L.here)
 			items[i] = it
 		end
 		L.cols.to(i)
@@ -1018,7 +1018,7 @@ local LINE = { __index = function(_, l)
 	end
 end }
 -- the items laid out anew from the top, as far as the view and the scroll ask
-local function layout(items)
+local function layout(items, reader)
 	turn(Rows.textMeasures)
 	local W = UI.content:GetWidth()
 	-- the grid's edges are the containers' and the field's (it stood 6 inside them), its tiles sharing
@@ -1028,14 +1028,14 @@ local function layout(items)
 	return { items = items, W = W, i = 0, y = 0, line = 0, tileCol = 0, tileLine = 0, perLine = perLine,
 		tileW = (W - (perLine - 1) * TILE.gap) / perLine, here = nav:Top().place.id, fonts = fonts(),
 		combat = WC.InCombat(), cols = layCols(items, W), stops = {}, slots = {},
-		slotOf = {}, lines = setmetatable({}, LINE), runs = {} }
+		slotOf = {}, lines = setmetatable({}, LINE), runs = {}, reader = reader }
 end
 -- Prepare a private layout. A newer query or page can discard it at
 -- any yield without affecting the current cursor, slots or buttons.
-function Rows.stage(specs,pace)
+function Rows.stage(specs,pace,reader)
 	local items = Row.Slots(specs,pace)
 	if not (UI and UI.content and UI.page:IsVisible()) then return end
-	local L = layout(items)
+	local L = layout(items, reader or C.BookStore.reader())
 	local hi = Rows.viewH()+1
 	layOn(function() return L.y>hi and L.tileCol==0 end,L,pace)
 	Rows.kept[specs] = L
@@ -1054,6 +1054,7 @@ function Rows.show(specs, ent)
 	UI.wordsAt = nil
 	local k = Rows.kept[specs]
 	if k and k.W == UI.content:GetWidth() and k.fonts == fonts() and k.combat == WC.InCombat() and k.here == ent.place.id then
+		k.reader = nil
 		UI.items = k.items
 		useLay(k)
 		Rows.layTo(UI.vscroll + Rows.viewH() + 1)
@@ -1173,16 +1174,17 @@ function Rows.build(parent)
 	UI.fade.art:SetTexture([[Interface\Common\ShadowOverlay-Bottom]])
 	UI.fade.art:SetAllPoints()
 end
-function Rows.bind(view, stack)
+function Rows.bind(view, stack, readerFn)
 	UI, nav = view, stack
-	Rows.view, Rows.nav = UI, nav
+	if readerFn then getReader = readerFn end
+	Rows.view, Rows.nav, Rows.reader = UI, nav, getReader
 	if not UI.rowPool then
 		UI.rowPool, UI.headPool, UI.painted, UI.items, UI.stops = {}, {}, {}, {}, {}
 		UI.sel, UI.vscroll, UI.total = 1, 0, 0
 	end
 	for _, row in ipairs(UI.rowPool) do bindRow(row) end
 end
-if UI then Rows.bind(UI, nav) end
+if UI then Rows.bind(UI, nav, getReader) end
 local wrap = WC.Perf.Wrap
 Rows.layRows = wrap("Compendium rows", Rows.layRows)
 Rows.paint = wrap("Compendium paint", Rows.paint)

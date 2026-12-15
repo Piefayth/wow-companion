@@ -1048,7 +1048,7 @@ local C, id, map = HarvestChecklist, 4, 1451
 local T, F, m = C.Places, C.Fused, {w=1000,h=1000}
 local f = T.Facts()
 local notifications = {}
-T.PlaceDirty = function(npc, ui) notifications[#notifications+1] = T.EvidenceRev(f,npc,ui) end
+T.OnPlaceDirty(function(npc, ui) notifications[#notifications+1] = T.EvidenceRev(f,npc,ui) end)
 local vendor = {kind="vendor",npc=id,map=map,x=100,y=100}
 T.Add(f,{kind="session",install="A",seq=1},99,1)
 T.Add(f,vendor,99,1)

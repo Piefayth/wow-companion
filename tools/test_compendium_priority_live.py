@@ -31,12 +31,12 @@ def direct():
         local read,n=C.BookPlaces.thingRow,0
         C.BookPlaces.thingRow=function(...) n=n+1; return read(...) end
         U.push(P.home())
-        assert(n==0 and size(S.owners[S.loading.W].keys)==0)
+        assert(n==0 and size(S.owners[C.BookReader()].keys)==0)
         for _,set in ipairs({"zone","nearby","todo"}) do
             n=0
             U.push(P.list(set,MAP,set))
             assert(n>0 and n<=#U.stops+1 and n<102,set.." read "..n)
-            assert(size(S.owners[S.loading.W].keys)<=n)
+            assert(size(S.owners[C.BookReader()].keys)<=n)
             assert(size(S.owners.lookahead.keys)<=16)
             local pending=false
             for _,it in ipairs(U.items) do if it.key=="pending" then pending=true end end

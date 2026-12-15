@@ -8,6 +8,11 @@ C.Spells = S
 local kinds = { spell = 1, aura = 2, talent = 4, profession = 8, item = 16, class = 32 }
 S.Kinds = kinds
 local empty = {}
+local recent = S._recent or empty
+function S.SetRecent(ev)
+	recent = ev or empty
+	S._recent = recent
+end
 
 local function packs()
 	local source = C.Sources and C.Sources.Spells and C.Sources.Spells() or empty
@@ -19,7 +24,7 @@ end
 
 function S.HasAny()
 	local db, mine = packs()
-	return db ~= nil or mine ~= nil or C.SpellRecent and next(C.SpellRecent.evidence) ~= nil
+	return db ~= nil or mine ~= nil or next(recent) ~= nil
 end
 
 local function copy(values)
@@ -61,7 +66,7 @@ end
 -- Client names, effect flags and talent membership alone do not establish use.
 function S.Observed(id)
 	local _, mine = packs()
-	return C.SpellRecent and C.SpellRecent.evidence[id] ~= nil
+	return recent[id] ~= nil
 		or mine and mine.bySpell[id] and observedKinds(mine, id, mine.bySpell[id]) > 0
 end
 
@@ -152,7 +157,7 @@ end
 function S.ObservedNames(visit)
 	local _,mine = packs()
 	for id in pairs(mine and mine.bySpell or empty) do visit(id,S.Name(id) or C.Game.SpellName(id) or ("Spell #" .. id)) end
-	for id in pairs(C.SpellRecent.evidence) do visit(id,S.Name(id) or C.Game.SpellName(id) or ("Spell #" .. id)) end
+	for id in pairs(recent) do visit(id,S.Name(id) or C.Game.SpellName(id) or ("Spell #" .. id)) end
 end
 
 function S.Counts()

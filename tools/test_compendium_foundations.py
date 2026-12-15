@@ -23,7 +23,7 @@ def main():
         end
         assert(not ui.waiting and c.Ready() and not fx.claimsDone and reward(),
             ("waiting=%s ready=%s bulk=%s reason=%s error=%s"):format(tostring(ui.waiting), tostring(c.Ready()),
-                tostring(fx.claimsDone), tostring(store.loading.W.state()), tostring(c.LoadLog.jobError)))
+                tostring(fx.claimsDone), tostring(c.BookReader().state()), tostring(c.LoadLog.jobError)))
         local shown = reward()
         for i=1,10000 do
             TICK(.05,true)
