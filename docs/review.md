@@ -26,7 +26,7 @@ them.
    replaced.
 4. **Rules versus code**: a CLAUDE.md or `agent/rules.md` rule the code breaks, a
    rule describing code that no longer exists, and a rule worth a check in
-   `tools/luarules.py`.
+   `wc-dev luarules`.
 5. **Size and shape**: files that grew past one job, functions too long to hold
    in your head, copy-pasted helpers (name lookups, Lua quoting, frame styling).
 6. **Untested state**: logic of ours that has needed a second fix and has no
@@ -46,8 +46,8 @@ them.
 
 ## Numbers to record each time (so the trend shows)
 
-- `python -I tools/guard.py tools/luarules.py`: errors and warnings.
-- `python -I tools/guard.py tools/luaglobals.py --notes`: count.
+- `wc-dev luarules`: errors and warnings.
+- `wc-dev luaglobals --notes`: count.
 - `WC.Core.` uses per addon file; lines per file (addon and `src/`), largest
   five each.
 - Workspace build warnings and the result of `python -I tools/guard.py tools/verify.py all --strict`.

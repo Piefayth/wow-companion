@@ -33,7 +33,7 @@ const TOOLS: &[(&str, DevTool)] = &[
     ("dev_sim", DevTool::Sim),
 ];
 
-const VERIFY_AREAS: &[&str] = &["compendium", "agent", "nav", "market", "all"];
+const VERIFY_AREAS: &[&str] = &["common", "compendium", "agent", "nav", "market", "motion", "mcp", "all"];
 
 pub(crate) fn tool(server: &str, name: &str) -> Option<DevTool> {
     if server != SERVER {
@@ -147,6 +147,7 @@ pub(crate) fn tools() -> Value {
 
 #[derive(Debug, PartialEq, Eq)]
 enum Target {
+    WcDev,
     Python { script: &'static str, timeout_s: u64, total_gb: u64 },
     SelfExe { timeout_s: u64 },
 }
@@ -199,7 +200,7 @@ fn argv(tool: DevTool, mut args: Map<String, Value>) -> io::Result<Invocation> {
             };
             let as_json = flag(&mut args, "json")?;
             reject_unknown(&args)?;
-            let mut out = Vec::new();
+            let mut out = vec!["impact".into()];
             if git {
                 out.push("--git".into());
             }
@@ -208,7 +209,7 @@ fn argv(tool: DevTool, mut args: Map<String, Value>) -> io::Result<Invocation> {
             }
             out.extend(files);
             Ok(Invocation {
-                target: Target::Python { script: "impact.py", timeout_s: 30, total_gb: crate::runs::TOTAL_GB },
+                target: Target::WcDev,
                 args: out,
             })
         }
@@ -487,6 +488,21 @@ impl DevTool {
 
 fn execute(Invocation { target, args }: Invocation) -> io::Result<String> {
     match target {
+        Target::WcDev => {
+            let root = settings::home();
+            let exe = root.join("crates/wc-dev/target/release/wc-dev.exe");
+            if !exe.is_file() {
+                execute(Invocation {
+                    target: Target::Python { script: "cargo.py", timeout_s: 300, total_gb: 8 },
+                    args: ["build", "--manifest-path", "crates/wc-dev/Cargo.toml", "-j", "2", "--locked", "--release"]
+                        .map(String::from).into(),
+                })?;
+            }
+            let mut command = Command::new(exe);
+            command.args(args).current_dir(root);
+            platform::background(&mut command);
+            run_tool(&command, Duration::from_secs(30))
+        }
         Target::Python { script, timeout_s, total_gb } => {
             let path = settings::home().join("tools").join(script);
             if !path.is_file() {
@@ -547,18 +563,19 @@ mod tests {
             let inv = argv(t, input.as_object().unwrap().clone()).unwrap();
             match (inv.target, want_script) {
                 (Target::Python { script, .. }, Some(s)) => assert_eq!(script, s),
+                (Target::WcDev, Some("wc-dev")) => {}
                 (Target::SelfExe { .. }, None) => {}
                 other => panic!("unexpected target {other:?}"),
             }
             assert_eq!(inv.args, want_args);
         };
 
-        check(DevTool::Impact, json!({}), Some("impact.py"), &["--git"]);
+        check(DevTool::Impact, json!({}), Some("wc-dev"), &["impact", "--git"]);
         check(
             DevTool::Impact,
             json!({"files":["addon/WowCompanion/Row.lua"],"json":true}),
-            Some("impact.py"),
-            &["--json", "addon/WowCompanion/Row.lua"],
+            Some("wc-dev"),
+            &["impact", "--json", "addon/WowCompanion/Row.lua"],
         );
         check(DevTool::Triage, json!({}), Some("triage.py"), &[]);
         check(DevTool::Triage, json!({"mode":"sv","json":true}), Some("triage.py"), &["--sv-only", "--json"]);

@@ -1,5 +1,5 @@
 -- The game as this addon reads it: every value from the game's API passes here, and only here
--- (tools/luarules.py's game-read rule holds every other file of the addon to it). What the game
+-- (wc-dev luarules's game-read rule holds every other file of the addon to it). What the game
 -- hides is unknown (nil), never compared, joined or indexed: in a battleground, an instance or a
 -- fight it answers with secret values (issecretvalue), and comparing one throws ("attempt to
 -- compare a secret value", a creature's tooltip text in a battleground, 2026-12-04). An answer

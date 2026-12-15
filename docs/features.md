@@ -102,7 +102,7 @@ Simple Controller suite (Bars, Wheels, Keyboard, Bags, Spin, Interact, QuickCast
 - **Commands**: `tell`, `note`, `think`, `reflect`, `context`, `strip --send`, `transcribe*`, `pads`, `formats`, `speakers`, `voice` (`src/main.rs`).
 - **YouTube overlay** (`video`, `src/video.rs`): in the exe; no shipped addon opens it.
 - **FocusLog** (`player/addons/WowCompanion_FocusLog`, installed by hand): the controller focus record of our windows.
-- **Shipped dev tooling in game**: Perf profiler (always on, spikes saved to `WowCompanionDB`; the agents measure their Lua with it), TaintAudit. Shipped tools: `perf.py`, `taint_audit.py`, `audit.py`, `luacheck/luaglobals/luarules`.
+- **Shipped dev tooling in game**: Perf profiler (always on, spikes saved to `WowCompanionDB`; the agents measure their Lua with it), TaintAudit. Shipped tools: `perf.py`, `taint_audit.py`, `audit.py`, `wc-dev.exe` (Lua syntax, globals and rules).
 
 ## Decisions before shipping (the player, 2026-12-02)
 

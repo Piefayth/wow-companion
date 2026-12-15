@@ -3,7 +3,7 @@
 Every addon and module of ours, and every `lua` step an agent writes, follows these.
 Measured in this game, each with its date; the whole taint model is in
 `docs/taint-model.md`. The stories (`docs/history.md`), proposals, modules, tests,
-`tools/check_deps.py` and Simple Controller addons named below are in the source
+`wc-dev check-deps` and Simple Controller addons named below are in the source
 repository only, not in a release: a rule here stands without them.
 
 - **Never write Lua state into Blizzard's frames (fields, scripts, functions),
@@ -147,7 +147,7 @@ refused, so circle is bound the same way (measured 2026-11-27).
   GearQuest), so the chat frame holds addon lines whatever we do, and in practice it was
   fine (the player, 2026-12-02): every notice and problem of ours is a chat line, through
   `WC.Say` and `WC.Problem` (Board.lua) and Simple Controller's `SimpleController.Say`,
-  never a notice window of ours; `tools/luarules.py` allows `AddMessage` there only and
+  never a notice window of ours; `wc-dev luarules` allows `AddMessage` there only and
   `print` nowhere.
 - **No frame is made with a parent once its window is built**: `CreateFrame` given a parent
   runs SmartNavigation's hook, which re-reads the window holding it, refused in a fight
@@ -161,7 +161,7 @@ refused, so circle is bound the same way (measured 2026-11-27).
 - **Another addon is read through its API, never its saved table** (`WowCompanionMarketDB`,
   `HarvestDB`...): a save's shape is its owner's to change. Read another addon's globals only
   when it is loaded (`if Polestar then`, or the owner's own API), and our addons declare in their
-  .toc every addon they read (`tools/check_deps.py`, the player's rule of 2026-12-04: clean module
+  .toc every addon they read (`wc-dev check-deps`, the player's rule of 2026-12-04: clean module
   separation, no cycles, nothing depended on that could be done without).
 - **Look before calling.** `docs/api-surface.md` and `.tsv` give every
   function, C_ member and widget method a tier and its terms (protected, press only, out of combat, secret

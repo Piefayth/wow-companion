@@ -1,5 +1,4 @@
-# Continuous verification on main and pull requests: runs the full strict test
-# gate (Python suites, Lua checkers, dependency checker, workspace & setup cargo tests).
+# The strict verifier builds and tests wc-dev separately from the daemon and setup.
 name: ci
 
 on:
@@ -46,5 +45,5 @@ jobs:
         with:
           path: ~\AppData\Local\wow-companion\data
           key: data-${{ hashFiles('tools/data/*.py') }}
-      - name: Every check
+      - name: All suites, wc-dev lint and tests, workspace and setup tests
         run: python -I tools/guard.py tools/verify.py all --strict

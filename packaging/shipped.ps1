@@ -51,9 +51,7 @@ $Tools = @(
     "tools/items.py",
     "tools/item_availability.py",
     "tools/journal.py",
-    "tools/luacheck.py",
-    "tools/luaglobals.py",
-    "tools/luarules.py",
+    "tools/companion_boot.txt",
     "tools/luarules_control.lua",
     "tools/market.py",
     "tools/perf.py",
@@ -70,6 +68,7 @@ $Tools = @(
 
 # Native components in the Windows x64 builds. Changing a lock requires reviewing the notices.
 $Notices = @(
+    "THIRD-PARTY-LICENSES/lua-5.1.5.txt",
     "THIRD-PARTY-LICENSES/sherpa-onnx-2.0.1.txt",
     "THIRD-PARTY-LICENSES/onnxruntime-1.28.2.txt",
     "THIRD-PARTY-LICENSES/whisper.cpp-whisper-rs-sys-0.15.0.txt"
@@ -90,9 +89,9 @@ $RootFiles = $Notices + @(
 $ProfileTemplate = "packaging/profile.template.md"
 
 function Get-ShippedFiles([string] $Root) {
-    $lock = Get-Content -Raw -LiteralPath (Join-Path $Root "Cargo.lock")
-    foreach ($pin in 'sherpa-onnx-sys 2.0.1', 'whisper-rs-sys 0.15.0') {
-        $crate, $version = $pin.Split(' ')
+    foreach ($pin in 'Cargo.lock sherpa-onnx-sys 2.0.1', 'Cargo.lock whisper-rs-sys 0.15.0', 'crates/wc-dev/Cargo.lock lua-src 550.0.0') {
+        $path, $crate, $version = $pin.Split(' ')
+        $lock = Get-Content -Raw -LiteralPath (Join-Path $Root $path)
         if ($lock.Replace("`r", "").IndexOf("name = `"$crate`"`nversion = `"$version`"") -lt 0) {
             throw "Review native notices for changed dependency $crate"
         }

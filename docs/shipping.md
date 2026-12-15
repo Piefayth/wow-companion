@@ -14,6 +14,7 @@ models, install, and verify the Start with Windows command points at this copy.
 
 ## Native runtimes
 
+The standalone wc-dev.exe checks addon Lua with PUC-Rio Lua 5.1.5 (MIT).
 The companion executables use whisper.cpp from whisper-rs-sys 0.15.0 (MIT).
 The [sherpa-onnx 2.0.1 Windows x64 shared MT release](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.1)
 supplies the C and C++ API DLLs (Apache 2.0) and [ONNX Runtime 1.28.2](https://github.com/k2-fsa/sherpa-onnx/blob/v2.0.1/cmake/onnxruntime-win-x64.cmake)
@@ -468,7 +469,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - docs/taint-model.md
 - docs/third-party/ImprovedForever-notes.md
 
-## Tools (39)
+## Tools (37)
 
 - tools/agent_usage.py
 - tools/auction_catalogue.py
@@ -476,6 +477,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - tools/audit.py
 - tools/chatshot.py
 - tools/combatlog.py
+- tools/companion_boot.txt
 - tools/compendium.py
 - tools/crafts.py
 - tools/data/eglink.py
@@ -494,9 +496,6 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - tools/itemdb.py
 - tools/items.py
 - tools/journal.py
-- tools/luacheck.py
-- tools/luaglobals.py
-- tools/luarules.py
 - tools/luarules_control.lua
 - tools/market.py
 - tools/perf.py
@@ -510,7 +509,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - tools/shot.ps1
 - tools/taint_audit.py
 
-## Source (118)
+## Source (134)
 
 - Cargo.lock
 - Cargo.toml
@@ -543,6 +542,22 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/voice/src/targets.rs
 - crates/voice/src/transcribe.rs
 - crates/voice/src/worker.rs
+- crates/wc-dev/Cargo.lock
+- crates/wc-dev/Cargo.toml
+- crates/wc-dev/src/addons.rs
+- crates/wc-dev/src/globals.rs
+- crates/wc-dev/src/graph.rs
+- crates/wc-dev/src/impact.rs
+- crates/wc-dev/src/lexer.rs
+- crates/wc-dev/src/lua.rs
+- crates/wc-dev/src/main.rs
+- crates/wc-dev/src/memo.rs
+- crates/wc-dev/src/python.rs
+- crates/wc-dev/src/rules.rs
+- crates/wc-dev/src/rust.rs
+- crates/wc-dev/src/source.rs
+- crates/wc-dev/src/ui.rs
+- crates/wc-dev/tests/cli.rs
 - rust-toolchain.toml
 - src/agent.rs
 - src/agent/describe.rs
@@ -631,11 +646,12 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - src/voice_events.rs
 - src/watcher.rs
 
-## Other (9)
+## Other (10)
 
 - CONTRIBUTING.md
 - LICENSE
 - README.md
+- THIRD-PARTY-LICENSES/lua-5.1.5.txt
 - THIRD-PARTY-LICENSES/onnxruntime-1.28.2.txt
 - THIRD-PARTY-LICENSES/sherpa-onnx-2.0.1.txt
 - THIRD-PARTY-LICENSES/whisper.cpp-whisper-rs-sys-0.15.0.txt

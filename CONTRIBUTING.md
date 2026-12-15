@@ -43,8 +43,10 @@ from `player/profile.template.md` (`packaging/profile.template.md` in the reposi
    `whisper-rs-sys`, Python ≥ 3.10 with `python -m pip install -r tools/requirements-dev.txt`,
    and Vulkan SDK `1.3.296.0` only for `--features vulkan`; the first build also fetches
    prebuilt `sherpa-onnx` DLLs):
-   - Lua: `python -I tools/guard.py tools/luacheck.py <file>`, `python -I tools/guard.py tools/luaglobals.py`,
-     `python -I tools/guard.py tools/luarules.py`. The checkers use Blizzard's UI source at the revision pinned by CI.
+   - Run `python -I tools/guard.py tools/verify.py common --strict` for the common gate including
+     all Lua and dependency checks. This builds the standalone checker. To check a single file,
+     run `python -I tools/guard.py crates/wc-dev/target/release/wc-dev.exe luacheck <file>`.
+     The checkers use Blizzard's UI source at the revision pinned by CI.
      ```powershell
      git init docs/wow-ui-source
      git -C docs/wow-ui-source fetch --depth 1 https://github.com/Gethe/wow-ui-source 733304ddcbc8d5253be566457fd2e95f59985d76

@@ -31,9 +31,7 @@ env:
   WOW_COMPANION_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('{0} at {1}', github.ref_name, github.sha) }}
 
 jobs:
-  # Every check of the repository (tools/verify.py): the Python suites, the Lua checkers,
-  # the dependency checker and cargo test (CPU build: no GPU toolkit on the runner). A
-  # release is built only when it passes.
+  # The strict gate includes the standalone wc-dev checks and tests.
   test:
     runs-on: windows-latest
     steps:
@@ -117,7 +115,7 @@ jobs:
           $zip = [System.IO.Compression.ZipFile]::OpenRead("dist/wow-companion-windows.zip")
           try {
             $entries = @($zip.Entries | ForEach-Object { $_.FullName -replace '\\', '/' })
-            foreach ($need in "wow-companion.exe", "wow-companion-setup.exe", "wow-companion-cpu.exe", "sherpa-onnx-c-api.dll", "onnxruntime.dll", "player/profile.template.md", "tools/game.py", "tools/agent_usage.py", "tools/auction_catalogue.py") {
+            foreach ($need in "wc-dev.exe", "wow-companion.exe", "wow-companion-setup.exe", "wow-companion-cpu.exe", "sherpa-onnx-c-api.dll", "onnxruntime.dll", "player/profile.template.md", "tools/game.py", "tools/agent_usage.py", "tools/auction_catalogue.py") {
               if ($need -notin $entries) { throw "archive missing expected entry: $need" }
             }
           } finally { $zip.Dispose() }
@@ -193,7 +191,7 @@ jobs:
           $zip = [System.IO.Compression.ZipFile]::OpenRead("dist/wow-companion-windows-cuda.zip")
           try {
             $entries = @($zip.Entries | ForEach-Object { $_.FullName -replace '\\', '/' })
-            foreach ($need in "wow-companion.exe", "wow-companion-setup.exe", "wow-companion-cpu.exe", "sherpa-onnx-c-api.dll", "onnxruntime.dll", "cudart64_12.dll", "cublas64_12.dll", "cublasLt64_12.dll", "player/profile.template.md", "tools/game.py") {
+            foreach ($need in "wc-dev.exe", "wow-companion.exe", "wow-companion-setup.exe", "wow-companion-cpu.exe", "sherpa-onnx-c-api.dll", "onnxruntime.dll", "cudart64_12.dll", "cublas64_12.dll", "cublasLt64_12.dll", "player/profile.template.md", "tools/game.py") {
               if ($need -notin $entries) { throw "archive missing expected entry: $need" }
             }
           } finally { $zip.Dispose() }

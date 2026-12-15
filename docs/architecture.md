@@ -13,7 +13,7 @@ All Python scripts and Rust builds run under `tools/guard.py`. Use `WC_TIMING=re
 
 ## Hard Boundaries
 
-- **Dependency direction (Lua):** `WowCompanion` (Core) <- `WowCompanion_Link` <- `WowCompanion_Agent`; `WowCompanion` <- `WowCompanion_Market` <- `WowCompanion_Bags`; `WowCompanion` <- `WowCompanion_Travel` <- `WowCompanion_Nav` / `WowCompanion_Errands`; `Harvest` <- `Harvest_Checklist`. Checked by `tools/check_deps.py`.
+- **Dependency direction (Lua):** `WowCompanion` (Core) <- `WowCompanion_Link` <- `WowCompanion_Agent`; `WowCompanion` <- `WowCompanion_Market` <- `WowCompanion_Bags`; `WowCompanion` <- `WowCompanion_Travel` <- `WowCompanion_Nav` / `WowCompanion_Errands`; `Harvest` <- `Harvest_Checklist`. Checked by `wc-dev check-deps`.
 - **`SimpleController*`:** Standalone addon suite with zero `WC` runtime calls. Optional integrations sit in `addon/WowCompanion/`.
 - **Generated / static data:** `addon/Compendium_*`, `addon/WowCompanion_Walk*`, `addon/WowCompanion_S*`, `addon/WowCompanion_Items/{Data,Availability}.lua`, `addon/Harvest_Checklist/ProfessionSpells.lua`. Never hand-edit or load via `dev-load`.
 - **No new top-level `LoadAddOn` folders** without explicit approval (subfolders inside existing addons load cleanly on `/reload`).
@@ -42,7 +42,7 @@ All Python scripts and Rust builds run under `tools/guard.py`. Use `WC_TIMING=re
 
 ## Python Tools & Harnesses (`tools/`)
 
-- **Verification & lint:** `tools/verify.py`, `tools/guard.py`, `tools/cargo.py`, `tools/luarules.py`, `tools/luaglobals.py`, `tools/luacheck.py`, `tools/check_deps.py`, `tools/timing.py`, `tools/test_agent_ergonomics.py`
+- **Verification & lint:** `tools/verify.py`, `tools/guard.py`, `tools/cargo.py`, `crates/wc-dev`, `tools/timing.py`, `tools/test_agent_ergonomics.py`
 - **Canonical Lua test harnesses:** `tools/luagame.py` + `tools/luagame_ui.lua` (`luagame.ui()`), `tools/harness_{checklist,compendium,window,arrow,walk,counter,reads,mail,errands,preview,sandbox}.py`
 - **MCP / agent runtime backends (shipped in `packaging/shipped.ps1`):** `tools/{market,auctions,auction_catalogue,scans,scan_math,farm,crafts,recipes,plan,journal,saves,items,itemdb,item_availability,gamedata,harvest,combatlog,compendium,agent_usage,audit,preview,harvest_upload}.py`, `tools/data/{eglink,eglink_pack,fetch}.py`
 - **Offline data & nav builders (dev-only):** `tools/nav/{casc,geometry,bake,mesh,bound,pack,terrain,places,travel}.py`, `tools/data/{baseline_pack,compendium_index}.py`, `tools/{pack_publish,places_pack,spells_pack}.py`

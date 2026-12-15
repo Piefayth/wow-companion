@@ -26,8 +26,9 @@ class Planner(unittest.TestCase):
         full, excluded = v.plan(["all"], self.files)
         self.assertEqual(excluded, ["test_arrow_incidents.py", "test_fieldlap.py"])
         travel = "data/eglink_pack.py combined"
-        binary = "cargo.py build --locked --bin wow-companion --no-default-features"
-        self.assertEqual(full, [travel, binary, *sorted(set(self.files)-set(excluded)), *v.LINT, "workspace", "setup"])
+        binary = "cargo.py build -j 2 --locked --bin wow-companion --no-default-features"
+        self.assertEqual(full, [v.DEV_BUILD, travel, binary, *sorted(set(self.files)-set(excluded)),
+                                *v.LINT, "workspace", "wc-dev tests", "setup"])
         self.assertEqual(v.plan(["all"], self.files, v.PRIVATE)[1], [])
         self.assertEqual(set(self.files), v.COMMON.union(*v.BASE.values()))
         self.assertEqual(v.COMMON, v.suites("""
@@ -36,12 +37,12 @@ class Planner(unittest.TestCase):
         self.assertEqual(len(v.COMMON), 11)
         self.assertEqual(len(self.files), 165)
         self.assertTrue({"nav/test_itineraries.py", "nav/test_terrain.py"} <= set(self.files))
-        for area, count in dict(compendium=62, agent=39, nav=27, market=44, motion=28, mcp=23).items():
+        for area, count in dict(common=0, compendium=62, agent=39, nav=27, market=44, motion=28, mcp=23).items():
             checks, out = v.plan([area], self.files)
             expected = v.BASE[area] | v.EXTRA[area]
             self.assertEqual(len(expected), count, area)
             self.assertEqual(set(checks) | set(out), v.COMMON | expected | set(v.LINT) |
-                             {"workspace"} | ({"nav": {travel}, "agent": {binary}}.get(area, set())))
+                             {"workspace", v.DEV_BUILD} | ({"nav": {travel}, "agent": {binary}}.get(area, set())))
             self.assertEqual(len(checks), len(set(checks)))
         self.assertEqual(v.EXTRA["mcp"], v.suites("""
             agent_panel link_receipts sandbox export jobs stream_channel compendium_providers
@@ -50,6 +51,18 @@ class Planner(unittest.TestCase):
         self.assertTrue(v.suites("auction_safety bags_full bags_swap market_pages market_planner") <= v.BASE["market"])
         self.assertIn("test_bags_full.py", v.EXTRA["motion"])
         self.assertIn("test_travel.py", v.plan(["motion"], self.files, dependents=["test_travel.py"])[0])
+
+    def test_native_checks(self):
+        self.assertEqual(v.LINT, ("wc-dev lint",))
+        self.assertEqual(v.command("wc-dev lint"), [str(v.WC_DEV), "lint"])
+        self.assertEqual(v.command(v.DEV_BUILD)[-7:],
+                         ["build", "--manifest-path", "crates/wc-dev/Cargo.toml", "-j", "2", "--locked", "--release"])
+        checks = [v.DEV_BUILD, "test_impact.py", *v.LINT, "workspace"]
+        calls = []
+        result = v.schedule(checks, lambda name: calls.append(name) or ("FAIL" if name == v.DEV_BUILD else "ok"))
+        self.assertEqual(calls, [v.DEV_BUILD, "workspace"])
+        self.assertEqual(result["test_impact.py"], "blocked")
+        self.assertEqual(result["wc-dev lint"], "blocked")
 
     def test_invalid(self):
         for areas in ([], ["all", "all"], ["mot"], ["MOTION"], ["test_nav.py"]):

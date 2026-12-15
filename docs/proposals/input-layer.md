@@ -243,7 +243,7 @@ The surface's clipped holder is not a visual part.
 - `WC.CanType`, into the layer.
 - Style's hover and pressed-shade switching. The layer sets these once at `INPUT_MODE`, so Style no longer asks the mode.
 
-**What guards it:** `tools/luarules.py` gains a rule that fails any read of the mode, or any `INPUT_MODE` subscription, outside `addon/WowCompanion/Input*.lua`.
+**What guards it:** `wc-dev luarules` gains a rule that fails any read of the mode, or any `INPUT_MODE` subscription, outside `addon/WowCompanion/Input*.lua`.
 
 **The order.** Each step ships with the game working and deletes what it replaces. "Live" marks the steps the player must click through in game, in both modes.
 

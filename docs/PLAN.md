@@ -30,8 +30,7 @@ on one file is how replies got lost.
    as much of the app to be like `nav` and `wowsim` as possible"): push module
    boundaries toward strict, swappable contracts without giving up Lua 5.1 hot-path
    performance (zero-cost abstractions — no wrapper tables, closure allocations, or
-   indirection layers on per-frame paths). Enforce seams statically in Python
-   (`tools/check_deps.py`, `tools/luaglobals.py`, `tools/luarules.py`) and test each
+   indirection layers on per-frame paths). Enforce seams with `wc-dev lint` and test each
    box against its public contract in `tools/wowsim/` so agents can iterate or replace
    a module in isolation. Start with the worst shared-mutable-state boundaries
    (Compendium `BookUI` / `BookStore`, `Style.lua` monolith, and addon-to-addon global
