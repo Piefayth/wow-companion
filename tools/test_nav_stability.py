@@ -2,13 +2,16 @@
 
     python -I tools/guard.py tools/test_nav_stability.py
 """
+import gc
 import math
+import multiprocessing
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE / "nav")]
 
+import guard  # noqa: E402
 import harness_arrow  # noqa: E402
 import luagame  # noqa: E402
 import scoreboard  # noqa: E402
@@ -410,11 +413,12 @@ def test_m5_silithus_live_clips_and_zeppelin_301():
     print("ok   M5: all 6 Silithus live-play clips (0 blanks) + Grom'gol->UC zeppelin 301")
 
 
-def test_m6_transports_nstop_zephras_and_tram():
+def test_m6_transports_nstop_zephras_and_tram(lua=None):
     """M6 regression: 12 active transports (including 3-stop t11167 & t303, t11391, t11616,
        and Zephras Isle Map 2991 airships t11398 & t11457), superseded t295 unwired,
        and bidirectional Deeprun Tram (Alliance-only, non-ghost) with Arrow label."""
-    lua, _ = harness_arrow.shipped_mesh()
+    if lua is None:
+        lua, _ = harness_arrow.shipped_mesh()
     lua.execute("""
         local T = WC.Travel
         local D = T.Data
@@ -508,18 +512,50 @@ def test_m6_transports_nstop_zephras_and_tram():
         local legs_zh_back, why_zhb = solve(zeph, tb, 0, nil, "Horde")
         assert(legs_zh_back and hasRide(legs_zh_back, 11457, 1), "Horde Zephras -> Thunder Bluff failed t11457: " .. tostring(why_zhb))
 
-        -- 6. Deeprun Tram (176080): bidirectional for Alliance, forbidden for Horde and ghosts
+        -- 6. Deeprun Tram (176080): bidirectional for Alliance
         local ifn = D.nodes[6]
         local legs_sw_if, why_t1 = solve({c=sw.c,x=sw.x,y=sw.y,z=sw.z}, {c=ifn.c,x=ifn.x,y=ifn.y,z=ifn.z}, 0, nil, "Alliance")
         assert(legs_sw_if and hasLift(legs_sw_if, 176080), "Alliance SW -> IF did not take Deeprun Tram: " .. tostring(why_t1))
         local legs_if_sw, why_t2 = solve({c=ifn.c,x=ifn.x,y=ifn.y,z=ifn.z}, {c=sw.c,x=sw.x,y=sw.y,z=sw.z}, 0, nil, "Alliance")
         assert(legs_if_sw and hasLift(legs_if_sw, 176080), "Alliance IF -> SW did not take Deeprun Tram: " .. tostring(why_t2))
-        local legs_horde_tram = solve({c=sw.c,x=sw.x,y=sw.y,z=sw.z}, {c=ifn.c,x=ifn.x,y=ifn.y,z=ifn.z}, 0, nil, "Horde")
-        assert(not hasLift(legs_horde_tram, 176080), "Horde must not route through Alliance Deeprun Tram")
-        local legs_ghost_tram = solve({c=sw.c,x=sw.x,y=sw.y,z=sw.z}, {c=ifn.c,x=ifn.x,y=ifn.y,z=ifn.z}, 0, nil, "Alliance", {run=14, swim=4.72, ghost=true})
-        assert(not hasLift(legs_ghost_tram, 176080), "Ghost must not route through Deeprun Tram instance portal")
     """)
-    print("ok   M6: 12 active transports (N-stop t11167/t303, t11391, t11616, Zephras 2991 t11398/t11457) + Deeprun Tram")
+    print("ok   M6: 12 active transports (N-stop t11167/t303, t11391, t11616, Zephras 2991 t11398/t11457) + Deeprun Tram", flush=True)
+    return lua
+
+
+def test_m6_tram_horde_forbidden(lua=None):
+    """M6 regression: Horde must not route through the Alliance Deeprun Tram."""
+    if lua is None:
+        lua, _ = harness_arrow.shipped_mesh()
+    lua.execute("""
+        local T, D = WC.Travel, WC.Travel.Data
+        local sw, ifn = D.nodes[2], D.nodes[6]
+        local job = T.Plan({c=sw.c,x=sw.x,y=sw.y,z=sw.z}, {c=ifn.c,x=ifn.x,y=ifn.y,z=ifn.z},
+            0, function() return false end, {run=14, swim=4.72}, {}, "Horde")
+        while not job.Step(function() return true end) do end
+        for _, l in ipairs(job.legs or {}) do
+            assert(not (l.kind == "lift" and l.transfer == 176080), "Horde must not route through Alliance Deeprun Tram")
+        end
+    """)
+    print("ok   M6: Horde forbidden from Alliance Deeprun Tram", flush=True)
+    return lua
+
+
+def test_m6_tram_ghost_forbidden(lua=None):
+    """M6 regression: Ghosts must not route through the Deeprun Tram instance portal."""
+    if lua is None:
+        lua, _ = harness_arrow.shipped_mesh()
+    lua.execute("""
+        local T, D = WC.Travel, WC.Travel.Data
+        local sw, ifn = D.nodes[2], D.nodes[6]
+        local job = T.Plan({c=sw.c,x=sw.x,y=sw.y,z=sw.z}, {c=ifn.c,x=ifn.x,y=ifn.y,z=ifn.z},
+            0, function() return false end, {run=14, swim=4.72, ghost=true}, {}, "Alliance")
+        while not job.Step(function() return true end) do end
+        for _, l in ipairs(job.legs or {}) do
+            assert(not (l.kind == "lift" and l.transfer == 176080), "Ghost must not route through Deeprun Tram instance portal")
+        end
+    """)
+    print("ok   M6: Ghost forbidden from Deeprun Tram instance portal", flush=True)
 
 
 def test_m7_gnomeregan_lift_entrances_and_manifest():
@@ -744,8 +780,17 @@ def test_m9_stability_transports_lifts_ghost_and_reload():
             local cx, cy = T.Steer(j2.legs[1].walk, la, landPt.x, landPt.y)
             assert(cx and cy, "M9 transit " .. name .. " post-disembark steer failed")
         end
+    """)
+    print("ok   M9: stacked floors, SW balcony, IF curb continuity, and 6 transit lifecycles", flush=True)
+    return lua
 
-        -- 5. Ghost mode forbids flights, rides, tram, and jumps
+
+def test_m9_ghost_corpse_run(lua=None):
+    """M9 regression: Ghost-mode corpse-run routing forbids flights, rides, tram, and jumps."""
+    if lua is None:
+        lua, _ = harness_arrow.shipped_mesh()
+    lua.execute("""
+        local T, D = WC.Travel, WC.Travel.Data
         local sw, ifn = D.nodes[2], D.nodes[6]
         local jg = T.Plan(
             {c=sw.c, x=sw.x, y=sw.y, z=sw.z},
@@ -758,7 +803,7 @@ def test_m9_stability_transports_lifts_ghost_and_reload():
             assert(l.kind == "walk" or l.kind == "passage", "M9 ghost used forbidden leg: " .. tostring(l.kind))
         end
     """)
-    print("ok   M9: stacked floors, SW balcony, IF curb continuity, 6 transit lifecycles, and ghost-mode invariants")
+    print("ok   M9: ghost-mode corpse-run invariants", flush=True)
 
 
 def test_m10_exact_region_field_rfd_nstop_and_determinism():
@@ -828,21 +873,62 @@ def test_m10_exact_region_field_rfd_nstop_and_determinism():
     print("ok   M10: RFD threshold, t11167/t11391 VESSEL_SPEED=30, Moonglade n63, and exact sliced/unsliced determinism")
 
 
+# Ordered longest-first so parallel workers finish together without tail stragglers.
+TESTS = (
+    "test_m6_tram_horde_forbidden",
+    "test_m6_tram_ghost_forbidden",
+    "test_m9_ghost_corpse_run",
+    "test_m7_gnomeregan_lift_entrances_and_manifest",
+    "test_m10_exact_region_field_rfd_nstop_and_determinism",
+    "test_m9_stability_transports_lifts_ghost_and_reload",
+    "test_m3_n84_parity_and_orgrimmar_hull",
+    "test_m5_silithus_live_clips_and_zeppelin_301",
+    "test_m4_plan_determinism_and_bound_reuse",
+    "test_m6_transports_nstop_zephras_and_tram",
+    "test_jump_landing_and_parapet_floor_lock",
+    "test_m8_harvest_footing_terrain_capture_and_valley_of_honor",
+    "test_silithus_corridor_continuity_and_zero_snap",
+    "test_drop_telemetry_ring_buffer",
+)
+
+
+def _run_test(name):
+    globals()[name]()
+    gc.collect()
+    return name
+
+
 if __name__ == "__main__":
-    import gc
-    for fn in (
-        test_jump_landing_and_parapet_floor_lock,
-        test_silithus_corridor_continuity_and_zero_snap,
-        test_drop_telemetry_ring_buffer,
-        test_m3_n84_parity_and_orgrimmar_hull,
-        test_m4_plan_determinism_and_bound_reuse,
-        test_m5_silithus_live_clips_and_zeppelin_301,
-        test_m6_transports_nstop_zephras_and_tram,
-        test_m7_gnomeregan_lift_entrances_and_manifest,
-        test_m8_harvest_footing_terrain_capture_and_valley_of_honor,
-        test_m9_stability_transports_lifts_ghost_and_reload,
-        test_m10_exact_region_field_rfd_nstop_and_determinism,
-    ):
-        fn()
+    workers = guard.workers(4)
+    if workers <= 1:
+        # In single-worker verify.py mode, share one Lua runtime across split M6 and M9 sub-tests to avoid redundant map loads.
+        for fn in (
+            test_jump_landing_and_parapet_floor_lock,
+            test_silithus_corridor_continuity_and_zero_snap,
+            test_drop_telemetry_ring_buffer,
+            test_m3_n84_parity_and_orgrimmar_hull,
+            test_m4_plan_determinism_and_bound_reuse,
+            test_m5_silithus_live_clips_and_zeppelin_301,
+        ):
+            fn()
+            gc.collect()
+        m6_lua = test_m6_transports_nstop_zephras_and_tram()
+        test_m6_tram_horde_forbidden(m6_lua)
+        test_m6_tram_ghost_forbidden(m6_lua)
+        del m6_lua
         gc.collect()
+        test_m7_gnomeregan_lift_entrances_and_manifest()
+        gc.collect()
+        test_m8_harvest_footing_terrain_capture_and_valley_of_honor()
+        gc.collect()
+        m9_lua = test_m9_stability_transports_lifts_ghost_and_reload()
+        test_m9_ghost_corpse_run(m9_lua)
+        del m9_lua
+        gc.collect()
+        test_m10_exact_region_field_rfd_nstop_and_determinism()
+        gc.collect()
+    else:
+        with multiprocessing.Pool(min(workers, len(TESTS))) as pool:
+            for _ in pool.imap_unordered(_run_test, TESTS, chunksize=1):
+                pass
     print("test_nav_stability: OK")

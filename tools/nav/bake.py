@@ -41,7 +41,9 @@ import geometry  # noqa: E402
 HERE = os.path.dirname(os.path.abspath(__file__))
 CHECKOUT = os.path.dirname(os.path.dirname(HERE))
 TARGET = os.path.join(CHECKOUT, "target", "nav")
+TEST_CACHE = os.path.join(CHECKOUT, "target", "nav-test-cache")
 EXE = os.path.join(TARGET, "rcbake.exe")
+CL_FLAGS = "/nologo /O2 /EHsc /MD /std:c++17"
 SOURCES = [os.path.join(HERE, "rcbake.cpp")] + [os.path.join(HERE, "recast", d, f) for d in ("Include", "Source")
                                                 for f in sorted(os.listdir(os.path.join(HERE, "recast", d)))]
 
@@ -95,6 +97,20 @@ def folder(map_id):
     return os.path.join(TARGET, storage.version, "%d-%s" % (map_id, _state["settings"]))
 
 
+def compiler_digest():
+    """SHA-256 of compiler flags and every rcbake/Recast source file (invalidates cache on any C++ edit)."""
+    if "compiler_digest" not in _state:
+        h = hashlib.sha256(CL_FLAGS.encode())
+        for f in SOURCES:
+            h.update(os.path.relpath(f, HERE).encode())
+            h.update(b"\0")
+            with open(f, "rb") as fh:
+                h.update(fh.read())
+            h.update(b"\0")
+        _state["compiler_digest"] = h.digest()
+    return _state["compiler_digest"]
+
+
 def compiler():
     """rcbake.exe, built when older than any of its sources (MSVC's x64 tools, found by vswhere)."""
     import tempfile
@@ -112,8 +128,8 @@ def compiler():
             cpp = [f for f in SOURCES if f.endswith(".cpp")]
             script = os.path.join(tmp, "rcbake.cmd")
             with open(script, "w") as fh:
-                fh.write('@call "%s" >nul\r\n@cl /nologo /O2 /EHsc /MD /std:c++17 /I"%s" /Fo"%s\\\\" %s /Fe"%s"\r\n' % (
-                    vcvars, os.path.join(HERE, "recast", "Include"), obj, " ".join('"%s"' % f for f in cpp), os.path.join(tmp, "rcbake.exe")))
+                fh.write('@call "%s" >nul\r\n@cl %s /I"%s" /Fo"%s\\\\" %s /Fe"%s"\r\n' % (
+                    vcvars, CL_FLAGS, os.path.join(HERE, "recast", "Include"), obj, " ".join('"%s"' % f for f in cpp), os.path.join(tmp, "rcbake.exe")))
             subprocess.run(["cmd", "/d", "/c", script], env=env, check=True, cwd=TARGET, stdout=subprocess.DEVNULL)
             os.replace(os.path.join(tmp, "rcbake.exe"), EXE)
     return EXE
@@ -453,25 +469,30 @@ def rc(p):
     return p[..., [1, 2, 0]]
 
 
+def pack_in(tris, area, liq, kind, floor, x0, y0):
+    """Exact binary input buffer read by rcbake (bake params + triangles + liquids)."""
+    t = rc(tris).astype(np.float32)
+    lq = rc(liq).astype(np.float32)
+    return b"".join((
+        b"RCB2",
+        # Recast's X is world y, Z world x: the ADT's least corner there
+        struct.pack("<12f", CS, CH, HEIGHT, STEP, RADIUS, MAX_ERR, MAX_EDGE, SWIM, DROP, SLOPE, y0, x0),
+        struct.pack("<6i", TILE_CELLS, BORDER, NVP, MERGE, 1, round(SPACING / CS)),
+        struct.pack("<i", len(t)), t.tobytes(), area.astype(np.uint8).tobytes(),
+        struct.pack("<i", len(lq)), lq.tobytes(), kind.astype(np.uint8).tobytes(), floor.astype(np.float32).tobytes(),
+    ))
+
+
 def write_in(path, tris, area, liq, kind, floor, x0, y0):
     with open(path, "wb") as f:
-        f.write(b"RCB2")
-        # Recast's X is world y, Z world x: the ADT's least corner there
-        f.write(struct.pack("<12f", CS, CH, HEIGHT, STEP, RADIUS, MAX_ERR, MAX_EDGE, SWIM, DROP, SLOPE, y0, x0))
-        f.write(struct.pack("<6i", TILE_CELLS, BORDER, NVP, MERGE, 1, round(SPACING / CS)))
-        t = rc(tris).astype(np.float32)
-        f.write(struct.pack("<i", len(t)) + t.tobytes() + area.astype(np.uint8).tobytes())
-        lq = rc(liq).astype(np.float32)
-        f.write(struct.pack("<i", len(lq)) + lq.tobytes() + kind.astype(np.uint8).tobytes() + floor.astype(np.float32).tobytes())
+        f.write(pack_in(tris, area, liq, kind, floor, x0, y0))
 
 
 LINK = ("poly", "edge", "slot", "slots", "take", "lx", "lz", "ly")
 
 
-def read_out(path):
-    """rcbake's answer: per Recast tile {ix, iz, bmin, verts (n,3 u16), polys (m, 2 nvp u16), areas, links (k,8 i32: LINK)}."""
-    with open(path, "rb") as fh:
-        b = fh.read()
+def read_out_bytes(b):
+    """rcbake's answer from raw bytes: per Recast tile {ix, iz, bmin, verts (n,3 u16), polys (m, 2 nvp u16), areas, links (k,8 i32: LINK)}."""
     o, out = 0, []
     while o < len(b):
         ix, iz = struct.unpack_from("<2i", b, o)
@@ -491,14 +512,19 @@ def read_out(path):
     return out
 
 
-def run(tris, area, liq, kind, floor, x0, y0):
-    """Bake one complete ADT, merging its height bands."""
+def read_out(path):
+    with open(path, "rb") as fh:
+        return read_out_bytes(fh.read())
+
+
+def _exec_rcbake(payload, x0, y0, tag):
     exe = compiler()
     tmp = os.path.join(TARGET, "tmp")
     os.makedirs(tmp, exist_ok=True)
-    stem = os.path.join(tmp, "%d_%x" % (os.getpid(), abs(hash((x0, y0, len(tris))))))
+    stem = os.path.join(tmp, "%d_%s" % (os.getpid(), tag))
     fin, fout = stem + ".in", stem + ".out"
-    write_in(fin, tris, area, liq, kind, floor, x0, y0)
+    with open(fin, "wb") as f:
+        f.write(payload)
     try:
         # Recast's own notes (a triangulation it skipped, regions it merged) are left out; ours are kept
         done = subprocess.run([exe, fin, fout], stderr=subprocess.PIPE, text=True)
@@ -507,14 +533,40 @@ def run(tris, area, liq, kind, floor, x0, y0):
             sys.stderr.write("".join("%s (ADT at %.0f, %.0f)\n" % (line, x0, y0) for line in ours))
         if done.returncode:
             raise RuntimeError("rcbake failed (%d) on the ADT at %.0f, %.0f" % (done.returncode, x0, y0))
-        bands = read_out(fout)
-        if not bands or any(b["ix"] or b["iz"] for b in bands):
-            raise ValueError("expected one complete ADT at (0, 0)")
-        return merged(bands)
+        with open(fout, "rb") as fh:
+            return fh.read()
     finally:
         for f in (fin, fout):
             if os.path.exists(f):
                 os.remove(f)
+
+
+def run(tris, area, liq, kind, floor, x0, y0, cache_dir=None):
+    """Bake one complete ADT, merging its height bands. When cache_dir is given, cache raw rcbake output by content hash."""
+    payload = pack_in(tris, area, liq, kind, floor, x0, y0)
+    if cache_dir:
+        key = hashlib.sha256(compiler_digest() + payload).hexdigest()
+        cached = os.path.join(cache_dir, key + ".rcb")
+        if os.path.exists(cached):
+            with open(cached, "rb") as fh:
+                raw = fh.read()
+        else:
+            with guard.produce(cached) as stage:
+                if stage is not None:
+                    raw = _exec_rcbake(payload, x0, y0, key[:16])
+                    bands = read_out_bytes(raw)
+                    if not bands or any(b["ix"] or b["iz"] for b in bands):
+                        raise ValueError("expected one complete ADT at (0, 0)")
+                    stage.write(raw)
+                    return merged(bands)
+            with open(cached, "rb") as fh:
+                raw = fh.read()
+    else:
+        raw = _exec_rcbake(payload, x0, y0, "%x" % abs(hash((x0, y0, len(tris)))))
+    bands = read_out_bytes(raw)
+    if not bands or any(b["ix"] or b["iz"] for b in bands):
+        raise ValueError("expected one complete ADT at (0, 0)")
+    return merged(bands)
 
 
 def merged(subs):

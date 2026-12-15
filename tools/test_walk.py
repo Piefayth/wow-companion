@@ -39,6 +39,7 @@ What the mesh guarantees, held on scenes:
 import heapq
 import json
 import math
+import multiprocessing
 import os
 import random
 import sys
@@ -48,6 +49,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "nav"))
+import guard
 import timing
 import harness_walk as tw
 from harness_walk import game  # noqa: E402  (imports guard)
@@ -616,39 +618,49 @@ end""")
     check("15 ... no sight down a ledge (its drop is one way)", not g.SIGHT(60.0, 100.0, h, 200.0, 100.0))
 
 
-def walks41():
+def _walks_recs():
     if not os.path.exists(WALKS):
         print("skip 14: no %s" % WALKS)
-        return
+        return None
     root = os.path.join(os.path.dirname(HERE), "addon")
     if not os.path.isdir(os.path.join(root, "WowCompanion_Walk1")):
         print("skip 14: no shipped Kalimdor mesh")
-        return
-    T = json.load(open(WALKS))
-    recs = [T["silithus"]] + T["walks"]
-    lua = luagame.runtime()
-    lua.execute(luagame.ENCODING)
-    lua.execute("WC = {} WC.Travel = {} InCombatLockdown = function() return false end")
-    lua.execute(open(os.path.join(os.path.dirname(HERE), "addon", "WowCompanion_Travel", "Walk.lua"), encoding="utf-8").read())
-    g = lua.globals()
+        return None
+    with open(WALKS) as f:
+        T = json.load(f)
+    return [T["silithus"]] + T["walks"]
 
-    def load(n):
-        n = luagame._raw(n).decode()
-        d = os.path.join(root, n)
-        for f in sorted(os.listdir(d)):
-            if f.endswith(".lua"):
-                lua.execute(open(os.path.join(d, f), "rb").read())
-        return True
 
-    g.PY_LOAD = load
-    g.PY_HAS = lambda n: os.path.isdir(os.path.join(root, luagame._raw(n).decode()))
-    lua.execute("""
+_WALK_RUN = None
+
+
+def _walk_runner():
+    global _WALK_RUN
+    if _WALK_RUN is None:
+        root = os.path.join(os.path.dirname(HERE), "addon")
+        lua = luagame.runtime()
+        lua.execute(luagame.ENCODING)
+        lua.execute("WC = {} WC.Travel = {} InCombatLockdown = function() return false end")
+        lua.execute(open(os.path.join(os.path.dirname(HERE), "addon", "WowCompanion_Travel", "Walk.lua"), encoding="utf-8").read())
+        g = lua.globals()
+
+        def load(n):
+            n = luagame._raw(n).decode()
+            d = os.path.join(root, n)
+            for f in sorted(os.listdir(d)):
+                if f.endswith(".lua"):
+                    lua.execute(open(os.path.join(d, f), "rb").read())
+            return True
+
+        g.PY_LOAD = load
+        g.PY_HAS = lambda n: os.path.isdir(os.path.join(root, luagame._raw(n).decode()))
+        lua.execute("""
 local T = WC.Travel
 T.Game.AddOnExists = function(n) return PY_HAS(n) end
 T.Game.LoadAddOn = function(n) return PY_LOAD(n) end
 T.Game.Inflate = function(s) return C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), 1) end
 """)
-    run = lua.eval("""function(ax, ay, bx, by, bz, policy)
+        _WALK_RUN = lua.eval("""function(ax, ay, bx, by, bz, policy)
 	local src = WC.Travel.WalkFrom({c=1,x=ax,y=ay}, {run=7,swim=4.72}, nil, policy)
 	local job = src.To({c=1,x=bx,y=by,z=bz})
 	local worst, total = 0, 0
@@ -663,29 +675,47 @@ T.Game.Inflate = function(s) return C_EncodingUtil.DecompressString(C_EncodingUt
 	end
 	return job.seconds, job.expanded, worst, total, job.drops, job.reason
 end""")
+    return _WALK_RUN
+
+
+def _run_one_walk(item):
+    i, r = item
+    run = _walk_runner()
+    ax, ay, bx, by, bz = r["pair"]
+    # Walk 20 ended on polygon 1514 (tile 2782) in the baseline replay.
+    # Keep that benchmark and separately reject its ambiguous raw pin.
+    if i == 20:
+        assert run(ax, ay, bx, by, bz)[-1] == "floors"
+        bz = -44.408738106269
+    sec, exp, worst, total, drops, reason = run(ax, ay, bx, by, bz)
+    d = math.hypot(bx - ax, by - ay)
+    is_slow = False
+    drop_check = None
+    if sec is not None and sec > r["seconds"] * 1.005:
+        fastest = run(ax, ay, bx, by, bz, "fastest")
+        if fastest[0] is None or fastest[0] > r["seconds"] * 1.005:
+            is_slow = True
+        else:
+            drop_check = (f"14 walk {i}: slower only to avoid verified drops", drops == 0 and fastest[-2] > 0)
+    line = "   %2d %-11s d %5.0f today %6.1f mesh %7s ratio %5s cert %5s expanded %6d cpu %6.0f ms frame %4.1f ms %s" % (
+        i, r.get("zone", "Silithus FM"), d, r["seconds"], "%.1f" % sec if sec else "-", "%.3f" % (sec / r["seconds"]) if sec else "-",
+        "%.3f" % (sec / (d / RUN)) if sec else "-", exp, total, worst, reason or "")
+    return (i, sec / r["seconds"] if sec else None, sec is None, is_slow, worst, total, drop_check, line)
+
+
+def _finish_walks(all_entries):
+    all_entries.sort(key=lambda e: e[0])
     rows, slow, lost, worstFrame, cpu = [], [], [], 0, 0
-    for i, r in enumerate(recs):
-        ax, ay, bx, by, bz = r["pair"]
-        # Walk 20 ended on polygon 1514 (tile 2782) in the baseline replay.
-        # Keep that benchmark and separately reject its ambiguous raw pin.
-        if i == 20:
-            assert run(ax, ay, bx, by, bz)[-1] == "floors"
-            bz = -44.408738106269
-        sec, exp, worst, total, drops, reason = run(ax, ay, bx, by, bz)
-        d = math.hypot(bx - ax, by - ay)
+    for i, ratio, is_lost, is_slow, worst, total, drop_check, line in all_entries:
         worstFrame, cpu = max(worstFrame, worst), cpu + total
-        if sec is None:
+        if is_lost:
             lost.append(i)
-        elif sec > r["seconds"] * 1.005:
-            fastest = run(ax, ay, bx, by, bz, "fastest")
-            if fastest[0] is None or fastest[0] > r["seconds"] * 1.005:
-                slow.append(i)
-            else:
-                check(f"14 walk {i}: slower only to avoid verified drops", drops == 0 and fastest[-2] > 0)
-        print("   %2d %-11s d %5.0f today %6.1f mesh %7s ratio %5s cert %5s expanded %6d cpu %6.0f ms frame %4.1f ms %s" % (
-            i, r.get("zone", "Silithus FM"), d, r["seconds"], "%.1f" % sec if sec else "-", "%.3f" % (sec / r["seconds"]) if sec else "-",
-            "%.3f" % (sec / (d / RUN)) if sec else "-", exp, total, worst, reason or ""), flush=True)
-        rows.append(sec / r["seconds"] if sec else None)
+        if is_slow:
+            slow.append(i)
+        if drop_check is not None:
+            check(*drop_check)
+        print(line, flush=True)
+        rows.append(ratio)
     done = [x for x in rows if x]
     print("   median ratio %.3f over %d walks; cpu %.1f s" % (sorted(done)[len(done) // 2], len(done), cpu / 1000))
     check("14 the 41 walks finish but the known disagreements (%s)" % lost, set(lost) <= KNOWN)
@@ -694,45 +724,89 @@ end""")
     timing.ceiling("Walk frame CPU", worstFrame, FRAME)
 
 
-def fixed_contacts():
+def walks41(workers=1):
+    recs = _walks_recs()
+    if recs is None:
+        return
+    indexed = list(enumerate(recs))
+    if workers <= 1:
+        _finish_walks([_run_one_walk(item) for item in indexed])
+        return
+    ordered = sorted(indexed, key=lambda item: -item[1]["seconds"])
+    with multiprocessing.Pool(workers) as pool:
+        entries = list(pool.imap_unordered(_run_one_walk, ordered, chunksize=1))
+    _finish_walks(entries)
+
+
+def _fixed_contacts_one(c):
     root = os.path.join(tw.ROOT, "addon")
-    total = 0
-    for c in (0, 1, 2991):
-        lua = places.walker(root)
-        with open(os.path.join(root, pack.addon(c), "Map.lua"), encoding="ascii") as f:
-            lua.execute(f.readline())
-        index = places.contacts(lua, c)
-        assert all(pid[0] in "ntlp" and v[3] for pid, v in index.items())
-        reach = pack.read_blob(lua.globals().WC.Travel.Maps[c].reach)
-        assert {i for i, level in enumerate(reach) if level == mesh.WALK} == {v[3][0] for v in index.values()}
-        if c == 0:
-            assert index["n84"][3] == [348]
-        total += len(index)
-        lua.execute(pack._places_lua(c, index))
-        lua.execute("""
-            local T, c = WC.Travel, ...
-            for id,row in pairs(T.Maps[c].places) do
-                local p = {c=c,x=row[1],y=row[2],z=row[3] or nil,id=id,key=id,node=true}
-                local approach = T.Approach({p,p}, {}, {})
-                local done, found
-                repeat done, found = approach() until done
-                local w = T.Walk(p,p,{run=7,swim=4.72})
-                while not w.Step() do end
-                assert(w.Step() and (found ~= nil) == (w.seconds ~= nil), id)
-                assert((row[4] ~= nil) == (w.seconds ~= nil), id)
-            end
-        """, c)
+    lua = places.walker(root)
+    with open(os.path.join(root, pack.addon(c), "Map.lua"), encoding="ascii") as f:
+        lua.execute(f.readline())
+    index = places.contacts(lua, c)
+    assert all(pid[0] in "ntlp" and v[3] for pid, v in index.items())
+    reach = pack.read_blob(lua.globals().WC.Travel.Maps[c].reach)
+    assert {i for i, level in enumerate(reach) if level == mesh.WALK} == {v[3][0] for v in index.values()}
+    if c == 0:
+        assert index["n84"][3] == [348]
+    lua.execute(pack._places_lua(c, index))
+    lua.execute("""
+        local T, c = WC.Travel, ...
+        for id,row in pairs(T.Maps[c].places) do
+            local p = {c=c,x=row[1],y=row[2],z=row[3] or nil,id=id,key=id,node=true}
+            local approach = T.Approach({p,p}, {}, {})
+            local done, found
+            repeat done, found = approach() until done
+            local w = T.Walk(p,p,{run=7,swim=4.72})
+            while not w.Step() do end
+            assert(w.Step() and (found ~= nil) == (w.seconds ~= nil), id)
+            assert((row[4] ~= nil) == (w.seconds ~= nil), id)
+        end
+    """, c)
+    return len(index)
+
+
+def fixed_contacts():
+    total = sum(_fixed_contacts_one(c) for c in (0, 1, 2991))
     check("fixed transit index agrees with self walks on all continents (%d places)" % total, total >= 111)
 
 
+def _run_task(task):
+    kind, arg = task
+    problems.clear()
+    if kind == "fixed":
+        return kind, _fixed_contacts_one(arg)
+    cases()
+    units()
+    arrow()
+    sight()
+    return kind, list(problems)
+
+
 def main():
-    if "--walks" not in sys.argv:
+    workers = guard.workers(4)
+    # Run walks41 in its own clean <= 2-worker pool so neither rcbake/fixed_contacts contention nor prior worker heaps perturb its 16 ms frame ceiling.
+    walk_workers = min(workers, 2)
+    if "--walks" in sys.argv:
+        walks41(workers=walk_workers)
+    elif workers <= 1:
         fixed_contacts()
         cases()
         units()
         arrow()
         sight()
-    walks41()
+        walks41()
+    else:
+        tasks = [("fixed", 0), ("fixed", 1), ("synthetic", None), ("fixed", 2991)]
+        fixed_total = 0
+        with multiprocessing.Pool(min(workers, len(tasks))) as pool:
+            for kind, res in pool.imap_unordered(_run_task, tasks, chunksize=1):
+                if kind == "fixed":
+                    fixed_total += res
+                else:
+                    problems.extend(res)
+        check("fixed transit index agrees with self walks on all continents (%d places)" % fixed_total, fixed_total >= 111)
+        walks41(workers=walk_workers)
     print("%d problems" % len(problems))
     return 1 if problems else 0
 
