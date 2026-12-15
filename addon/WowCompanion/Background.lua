@@ -3,7 +3,7 @@
 WC.SLICE = 3
 local FRAME_MS, MIN_SLICE = 1000 / 60, 0.5 -- 60 Hz target and minimum job turn
 -- The queues and their runner, kept across this file's second run (WC.Kept): a job queued before it
--- goes on. K.lastStart, K.slice, K.turnAt, K.lastSpent: the slice's clock.
+-- goes on. WC.Slice reports the frame start, budget and current turn.
 local K = WC.Kept("Background")
 -- queued: job -> its queue; moves: the jobs to move, in the order asked, each job -> the queue it goes to
 -- (a list: a table keyed by functions walks in their addresses' order, another each session)
@@ -200,17 +200,14 @@ local function frame(self)
 	local hi,hlast=serve(K.urgent,product and workStop-0.2 or workStop,target,fight)
 	dispatch(workStop,3,fight)
 	if not tally and #K.urgent == 0 and #K.jobs == 0 then
-		K.lastSpent = debugprofilestop() - start
 		if #K.first == 0 and not ready(3) and not K.deferred.head then self:Hide() end
 		return
 	end
 	if fight and not next(K.combat) then
-		K.lastSpent = debugprofilestop() - start
 		if tally then tally.combat = (tally.combat or 0) + 1 end
 		return
 	end
 	local lo, llast = serve(K.jobs, stop, target, fight)
-	K.lastSpent = debugprofilestop() - start
 	served, last = hi or lo, llast or hlast or last
 	if tally then
 		if fight and target and not K.combat[target] then

@@ -1,7 +1,7 @@
 -- Loot windows and rates, with each source's sample kept separate.
 local C = HarvestChecklist
 local Src, R, Fmt, P = C.Sources, C.Game, C.BookFormat, C.BookPlaces
-local questTitle, money, pct, quests, COIN_ICON = Fmt.questTitle, Fmt.money, Fmt.pct, Fmt.quests, Fmt.COIN_ICON
+local questTitle, money, pct, COIN_ICON = Fmt.questTitle, Fmt.money, Fmt.pct, Fmt.COIN_ICON
 local NOTE_ICON = Fmt.NOTE_ICON
 local itemRow = P.itemRow
 local Loot = WC.Kept("HarvestChecklist/BookLootModel")
@@ -25,7 +25,6 @@ local function interval(n, of)
 	local half = z * math.sqrt(p * (1 - p) / of + z * z / (4 * of * of)) / d
 	return math.max(0, mid - half), math.min(1, mid + half)
 end
-Loot.interval = interval
 local NODE_VERB = { herb = "Herbs gathered", mine = "Mined", chest = "Opened", object = "Opened" }
 local function mobRows(s)
 	local rows = {}

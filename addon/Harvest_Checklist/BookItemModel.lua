@@ -1,11 +1,11 @@
 -- Item pages, sources and the profession catalogue.
 local C = HarvestChecklist
-local Src, T, R, Fmt = C.Sources, C.Places, C.Game, C.BookFormat
+local Src, R, Fmt = C.Sources, C.Game, C.BookFormat
 local FX, Store, MK, P = C.BookIndex, C.BookStore, C.BookMarket, C.BookPlaces
 local Loot, Recipe = C.BookLootModel, C.BookRecipeModel
 local L = Store.loading
 local keyOf, itemName, me, zoneName, player = Fmt.keyOf, Fmt.itemName, Fmt.me, Fmt.zoneName, Fmt.player
-local day, money, pct, join, plural = Fmt.day, Fmt.money, Fmt.pct, Fmt.join, Fmt.plural
+local money, join, plural = Fmt.money, Fmt.join, Fmt.plural
 local ART, NOTE_ICON, ATLAS, price, questName = Fmt.ART, Fmt.NOTE_ICON, Fmt.ATLAS, Fmt.price, Fmt.questName
 local names = Fmt.names
 local itemRow, byDistance = P.itemRow, P.byDistance

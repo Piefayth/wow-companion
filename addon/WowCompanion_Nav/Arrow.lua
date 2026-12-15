@@ -680,15 +680,12 @@ local function share(t, s0)
 		end
 	end
 end
-local function background(a, field, work, urgent, reusable)
+local function background(a, field, work, urgent)
 	local stop
 	local function more() return debugprofilestop() < stop end
 	local function pace() if not more() then coroutine.yield() end end
 	local co = coroutine.create(function()
-		repeat
-			work(more, pace)
-			if reusable then coroutine.yield(true) end
-		until not reusable
+		work(more, pace)
 		return true
 	end)
 	local function job(deadline)
@@ -712,8 +709,7 @@ local function background(a, field, work, urgent, reusable)
 		if a[field] == job then a[field] = nil end
 		if t then phase(a, a.search and "search queued" or a.way and "awaiting display" or a.floorQuery and "awaiting height" or "awaiting plan") end
 		if not ok then
-			if reusable then a.looker = nil
-			elseif field == "search" then
+			if field == "search" then
 				a.replan=nil
 				if not a.way then a.none = "plan failed" end
 			end
@@ -726,7 +722,6 @@ local function background(a, field, work, urgent, reusable)
 	if t and t.phase ~= "search" then phase(a, field .. " queued") end
 	if t and field == "search" then t.searchFrames = t.searchFrames or {} end
 	WC.Background(job, t and field == "search" and t.searchFrames, urgent, true)
-	return job
 end
 
 local function distance(x, y, p) return math.sqrt((x - p.x) ^ 2 + (y - p.y) ^ 2) end

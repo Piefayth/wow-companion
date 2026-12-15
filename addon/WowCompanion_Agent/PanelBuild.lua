@@ -16,9 +16,8 @@ local function shallow(source)
 	return copy
 end
 
-local function cap(name, method)
+local function cap(name)
 	if not WC.Use then return nil end
-	if method and WC.Has and not WC.Has(name, method) then return nil end
 	return WC.Use(name)
 end
 
@@ -972,10 +971,10 @@ end
 -- (count on the right, read time on its own row when recorded); unread places named separately.
 local function addInventory(out, sec)
 	local entries, unread = {}, {}
-	local function place(who, words, n, at, verb)
+	local function place(who, words, n, at)
 		local name = (who and (who .. " ") or "") .. words
 		if n == nil then unread[#unread + 1] = name return end
-		if n > 0 then entries[#entries + 1] = { label = name, count = S.Count(n), at = at, verb = verb or "read" } end
+		if n > 0 then entries[#entries + 1] = { label = name, count = S.Count(n), at = at } end
 	end
 	local people = WC.LiveValue.Inventory(sec.item)
 	local hasPlayer
@@ -1009,7 +1008,7 @@ local function addInventory(out, sec)
 		for i, e in ipairs(entries) do
 			out.lines[#out.lines + 1] = { text = e.label, value = e.count, icon = i == 1 and icon or nil }
 			if e.at then
-				out.lines[#out.lines + 1] = { text = e.label .. " " .. e.verb, value = S.Ago(e.at), kind = "dim" }
+				out.lines[#out.lines + 1] = { text = e.label .. " read", value = S.Ago(e.at), kind = "dim" }
 			end
 		end
 	end

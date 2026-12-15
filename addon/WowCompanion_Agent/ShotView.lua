@@ -30,8 +30,8 @@ end
 
 local function dressFrame(frame)
 	local S = WC.Style
-	local function piece(name, layer, sub)
-		local t = S.Unsnapped(frame:CreateTexture(nil, layer or "BORDER", nil, sub or 0))
+	local function piece(name)
+		local t = S.Unsnapped(frame:CreateTexture(nil, "BORDER", nil, 0))
 		t:SetTexture(ART:format("Frame", name))
 		t:SetTexCoord(0, 1, 0, 1)
 		return t

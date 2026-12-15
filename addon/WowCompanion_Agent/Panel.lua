@@ -633,11 +633,6 @@ local function setView(nav, key)
 	draw()
 end
 
-local function currentPlace()
-	local nav = ensureNav()
-	return nav and nav:Top().place or nil
-end
-
 local function buildCurrent()
 	local nav = ensureNav()
 	local top = nav and nav:Top()

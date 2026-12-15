@@ -97,11 +97,9 @@ local function art(four, state)
 	return ART .. (four and "Ring4-" or "Ring8-") .. state .. ".tga"
 end
 
-local function atlas(texture, name, fallback)
+local function atlas(texture, name)
 	if C_Texture.GetAtlasInfo(name) then
 		texture:SetAtlas(name)
-	elseif fallback then
-		texture:SetColorTexture(unpack(fallback))
 	end
 end
 

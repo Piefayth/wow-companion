@@ -162,7 +162,7 @@ function WC.AuctionPlan()
 			return ok and d or nil
 		end
 		if lasts[e.key] then e.length = lasts[e.key]
-		elseif each and e.v then e.length, e.lengthWhy = WC.AuctionLength.For(e, open and depositFor or nil, each)
+		elseif each and e.v then e.length = WC.AuctionLength.For(e, open and depositFor or nil, each)
 		else e.length = E.Rule().length end
 		if open then e.deposit = depositFor(e.length) end
 		e.worth = each ~= nil and e.v ~= nil and E.Worth(each, e.v, e.q)

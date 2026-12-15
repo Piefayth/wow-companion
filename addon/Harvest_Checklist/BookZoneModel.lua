@@ -1,13 +1,12 @@
 -- Zone, travel, quest, encounter and reputation records.
 local C = HarvestChecklist
-local B, T, R, Fmt = C.Book, C.Places, C.Game, C.BookFormat
+local B, R, Fmt = C.Book, C.Game, C.BookFormat
 local FX, Store, P, Loot = C.BookIndex, C.BookStore, C.BookPlaces, C.BookLootModel
-local keyOf, itemName, questTitle, me, best = Fmt.keyOf, Fmt.itemName, Fmt.questTitle, Fmt.me, Fmt.best
+local keyOf, itemName, questTitle, me = Fmt.keyOf, Fmt.itemName, Fmt.questTitle, Fmt.me
 local zoneName, player, money, join, plural = Fmt.zoneName, Fmt.player, Fmt.money, Fmt.join, Fmt.plural
 local ART, NO_ICON, COIN_ICON, NOTE_ICON, ATLAS = Fmt.ART, Fmt.NO_ICON, Fmt.COIN_ICON, Fmt.NOTE_ICON, Fmt.ATLAS
 local questName, dayWords, egWords = Fmt.questName, Fmt.dayWords, Fmt.egWords
 local itemRow, byDistance = P.itemRow, P.byDistance
-local verb = Loot.verb
 local Zone = WC.Kept("HarvestChecklist/BookZoneModel")
 C.BookZoneModel = Zone
 
@@ -857,21 +856,6 @@ local function claimQuestObjectiveRows(q, c, qo, questFacts, questLinks, askRows
 	end
 	if #actionRows > 0 then out[#out + 1] = { part = "actions", label = "Actions", right = tostring(#actionRows), rows = actionRows } end
 	if #whereRows > 0 then out[#out + 1] = { part = "where", label = "Where", right = tostring(#whereRows), rows = whereRows } end
-end
--- This character's standing with factionId (live C_Reputation, else Harvest/Character.lua's latest
--- recorded standing), formatted as words ("Friendly 3500"); nil when unknown.
-function Zone.standingWords(factionId)
-	local live = R.FactionStanding(factionId)
-	if live then
-		local label = live.reaction and R.StandingName(live.reaction) or nil
-		return join(" ", label, live.standing and tostring(live.standing) or nil)
-	end
-	local rec = Store.book.reps and Store.book.reps[me()] and Store.book.reps[me()][factionId]
-	if rec then
-		local label = rec.reaction and R.StandingName(rec.reaction) or nil
-		return join(" ", label, rec.standing and tostring(rec.standing) or nil)
-	end
-	return nil
 end
 
 function Zone.claimQuestSections(q, c)

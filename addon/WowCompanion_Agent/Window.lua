@@ -971,7 +971,6 @@ local function buildTabs(frame, messages)
 			if tab.Text.SetTextScale then tab.Text:SetTextScale(scale) end
 		end
 	end
-	frame.LayTabs = layTabs
 	-- every tab's label from names, the one ordered truth for labels, pages and the lit index
 	local function relabel()
 		for i, tab in ipairs(frame.Tabs or {}) do tab.Text:SetText(names[i]) end

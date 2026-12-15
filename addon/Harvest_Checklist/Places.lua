@@ -1830,7 +1830,7 @@ function T.Tiers(f, map, m, id, movers, pace, told)
 	-- fragment of 3 squares or fewer is the squares' rounding, never a place (the critic, 2026-12-05:
 	-- "tiny detached fragments"). A Weakly fragment dropped takes the Sure inside it
 	local least = math.floor(math.pi * (T.NEAR[2][2] - T.NEAR[2][1]) ^ 2 / (S * S))
-	local function clean(set, within)
+	local function clean(set)
 		for q in pairs(set) do
 			if floor[q] == false then set[q] = nil end
 		end
@@ -1847,7 +1847,7 @@ function T.Tiers(f, map, m, id, movers, pace, told)
 		-- (paced every 64 squares reached: a pace each was most of the work's frames, 2026-12-10)
 		local steps = 0
 		for q in pairs(set) do
-			if not seen[q] and (not within or within[q]) then
+			if not seen[q] then
 				local np, k = 1, 1
 				part[1] = q
 				seen[q] = true

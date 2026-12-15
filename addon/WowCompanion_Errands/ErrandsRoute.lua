@@ -156,13 +156,7 @@ local function openSteps(s)
 	return open
 end
 
--- A stop's joint, on the vine and on the route alike: Style.lua's (S.Joint), the stop headed to lit
 local JOINT = S.JOINT
--- lit: the stop headed to (on the vine); chosen: the cursor's stop on the route's map, lit whatever
--- its state (a done stop under the cursor shows its number lit, never only its tick)
-local function setJoint(j, parent, x, y, s, lit, size, chosen)
-	j:Set(parent, x, y, s.n, chosen and "next" or s.done and "done" or lit and "next" or nil, size)
-end
 
 -- The route beside a plan: Core's WC.MapView, a joint at each stop, legs between them, player arrow.
 local route = {}
@@ -251,7 +245,7 @@ local function planPlace(plan)
 		local x = 16
 		for k, a in ipairs(at) do
 			spine.joints[k] = spine.joints[k] or S.Joint(content)
-			setJoint(spine.joints[k], content, x, a.y, a.s, a.s == place.to)
+			spine.joints[k]:Set(content, x, a.y, a.s.n, a.s.done and "done" or a.s == place.to and "next" or nil)
 			-- the vine from under this joint to the next one's; from the last, down past its last step
 			local nxt = at[k + 1]
 			local last = list.tops[#t.items]

@@ -85,7 +85,7 @@ end
 -- down to the note's seam; the note: under the settings
 local names = well("you", { page, "TOPLEFT", 0 }, 0, { page, "BOTTOMLEFT", SPINE - 2 - SEAM }, 0, WC.Style.DEEPER)
 local settings = well("claude", { page, "TOPLEFT", SPINE - 2 }, 0, { band, "TOPRIGHT", 0 }, SEAM)
-local note = well("you", { band, "TOPLEFT", 0 }, 0, { band, "BOTTOMRIGHT", 0 }, 0, WC.Style.DEEPER)
+well("you", { band, "TOPLEFT", 0 }, 0, { band, "BOTTOMRIGHT", 0 }, 0, WC.Style.DEEPER)
 onFit(function()
 	names:SetPoint("BOTTOMRIGHT", page, "BOTTOMLEFT", SPINE - 2 - SEAM, 0)
 	settings:SetPoint("TOPLEFT", page, "TOPLEFT", SPINE - 2, 0)

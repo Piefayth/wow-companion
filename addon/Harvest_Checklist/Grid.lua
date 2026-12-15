@@ -161,8 +161,8 @@ end
 
 -- Where a creature can stand, from bounds on its distance from points: cons = { { x, y, lo, hi },
 -- ... }, each saying the creature stood between lo and hi yards from the point x, y (yards east
--- and south of a map's top left). G.Inside says whether a point meets every bound; G.Region
--- gives { x, y, r }, a circle holding every point that does (the smallest round the polygon of
+-- and south of a map's top left). G.Region gives { x, y, r }, a circle holding
+-- every point meeting all bounds (the smallest round the polygon of
 -- their extent in DIRS directions, or the tightest bound's own circle when that is smaller), nil
 -- when none does (it did not stand still). Each direction's side is found by halving squares
 -- from the tightest bound's, nearest that side first: a square some bound rules out wholly is
@@ -172,13 +172,6 @@ end
 -- Compendium yields there: one solve can take several milliseconds, more than a frame's slice).
 G.STEP = 0.5
 local PACE = 64
-function G.Inside(cons, x, y)
-	for _, c in ipairs(cons) do
-		local d = math.sqrt((x - c.x) ^ 2 + (y - c.y) ^ 2)
-		if d < c.lo or d > c.hi then return false end
-	end
-	return true
-end
 -- the square of side s at x, y: "out" (some bound rules all of it out), "whole" (every bound
 -- allows all of it) or "part", with the bounds that allow only part of it (a bound that allows
 -- the whole square allows the whole of each square halved from it, so only these are asked

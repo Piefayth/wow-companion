@@ -184,14 +184,13 @@ function WC.Companion.ConvList(frame, well, current)
 			return names, marks, chordsByKey, total
 		end
 
-		local useChords, useRooms = true, true
+		local useChords = true
 		local names, marks, chordsByKey, total = measureAll(true, true)
 		if total > avail then
-			useChords, useRooms = false, true
+			useChords = false
 			names, marks, chordsByKey, total = measureAll(false, true)
 		end
 		if total > avail then
-			useChords, useRooms = false, false
 			names, marks, chordsByKey, total = measureAll(false, false)
 		end
 

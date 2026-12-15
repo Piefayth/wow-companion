@@ -210,10 +210,6 @@ function Pages.Register(domain, provider)
 	end
 end
 
-function Pages.Provider(domain)
-	return K.providers[domain]
-end
-
 -- Built-in live equip:<slotID> resolver: delegates to the worn item's preserved link/variant.
 local function equipLinkAndID(slot)
 	local link = GetInventoryItemLink and GetInventoryItemLink("player", slot)

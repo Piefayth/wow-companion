@@ -144,11 +144,6 @@ set = function(name)
 	return ("Font: %s (loading)"):format(entry.name)
 end
 
-
--- The text size, a step over the original sizes (readable on a TV).
--- Applies with whichever font is chosen.
-Fonts.scales = SCALES
-function Fonts.Scale() return scale() end
 function Fonts.SetScale(k)
 	WowCompanionFontsDB.fontScale = k
 	local _, entry = find(Fonts.Current())

@@ -26,9 +26,7 @@ end
 function R.InflatePlaces(s)
 	return C_EncodingUtil.DecompressString(C_EncodingUtil.DecodeBase64(s), Enum.CompressionMethod.Zlib)
 end
--- the game's build number and locale (what a checkpoint's answers of the game held for)
 function R.Build() return (select(2, GetBuildInfo())) end
-function R.Locale() return GetLocale() end
 
 -- v itself when the game shows it, else nil
 local function known(v)
@@ -89,12 +87,6 @@ end
 function R.MapIDAt(map, x, y)
 	local info = tab((ask(C_Map.GetMapInfoAtPosition, map, x, y)))
 	return info and num(info.mapID)
-end
--- the maps inside map
-function R.MapChildren(map)
-	local out = {}
-	for _, c in ipairs(tab((ask(C_Map.GetMapChildrenInfo, map))) or {}) do out[#out + 1] = mapInfo(c) end
-	return out
 end
 -- map's size in yards: w, h (nil, nil for none)
 function R.MapSize(map)
@@ -494,8 +486,6 @@ end
 
 -- The player and the game's settings -----------------------------------------------------------
 
--- the player's class token ("WARRIOR") and faction ("Horde", "Alliance"), nil when hidden
-function R.PlayerClass() return str((select(2, ask(UnitClass, "player")))) end
 function R.PlayerFaction() return str((ask(UnitFactionGroup, "player"))) end
 function R.CVar(name) return known((ask(C_CVar.GetCVar, name))) end
 -- the creature ID of a unit (its GUID's: Creature-0-server-instance-zone-ID-spawn), nil for none or hidden
@@ -633,18 +623,4 @@ end
 function R.TooltipUpdate(handle)
 	if secret(handle) then return false end
 	return handle == nil or num(handle) or false
-end
-
--- The pad's sticks: the left (walking) stick's x, y and the right (camera) stick's, 0 when centred
-function R.Sticks()
-	local state = tab((ask(C_GamePad.GetDeviceMappedState, (ask(C_GamePad.GetActiveDeviceID)))))
-	local lx, ly, rx, ry = 0, 0, 0, 0
-	for i, stick in ipairs(state and tab(state.sticks) or {}) do
-		stick = tab(stick)
-		local name = str((ask(C_GamePad.StickIndexToConfigName, i - 1)))
-		local x, y = stick and num(stick.x) or 0, stick and num(stick.y) or 0
-		if name == "Movement" then lx, ly = x, y
-		elseif name == "Camera" then rx, ry = x, y end
-	end
-	return lx, ly, rx, ry
 end

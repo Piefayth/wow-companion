@@ -755,7 +755,7 @@ function Map.refreshLive()
 end
 
 local function boxOf(sub)
-	local map, placed, e = sub.map, sub.placed, sub.e
+	local map, placed = sub.map, sub.placed
 	local pmap, px, py = player()
 	local x0, y0, x1, y1
 	local function take(x, y, r)

@@ -1,9 +1,9 @@
 -- Recipe evidence, sellers, materials and teaching records.
 local C = HarvestChecklist
 local Src, R, Fmt, FX = C.Sources, C.Game, C.BookFormat, C.BookIndex
-local Store, MK, P, Loot = C.BookStore, C.BookMarket, C.BookPlaces, C.BookLootModel
-local itemName, me, best, nameOf, zoneName = Fmt.itemName, Fmt.me, Fmt.best, Fmt.nameOf, Fmt.zoneName
-local money, join, plural, quests, says = Fmt.money, Fmt.join, Fmt.plural, Fmt.quests, Fmt.says
+local Store, MK, P = C.BookStore, C.BookMarket, C.BookPlaces
+local itemName, me, nameOf, zoneName = Fmt.itemName, Fmt.me, Fmt.nameOf, Fmt.zoneName
+local money, join, plural = Fmt.money, Fmt.join, Fmt.plural
 local NO_ICON, NOTE_ICON, ATLAS, costsOf, price = Fmt.NO_ICON, Fmt.NOTE_ICON, Fmt.ATLAS, Fmt.costsOf, Fmt.price
 local names = Fmt.names
 local itemRow = P.itemRow
@@ -97,7 +97,7 @@ end
 function Recipe.srcPlace(src, row)
 	local e = row and row.e or Store.entryOf(src)
 	if e then
-		local at, words = Fmt.lastSeen(e,Store.bestLocation(e))
+		local _, words = Fmt.lastSeen(e,Store.bestLocation(e))
 		return words ~= "" and words or nil
 	end
 	local side, id = src:match("^(%a+):(%d+)$")

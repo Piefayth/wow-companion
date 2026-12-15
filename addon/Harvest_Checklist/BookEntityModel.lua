@@ -6,7 +6,7 @@ local Zone = C.BookZoneModel
 local questTitle, me, questsOf, zoneName, isWide = Fmt.questTitle, Fmt.me, Fmt.questsOf, Fmt.zoneName, Fmt.isWide
 local player, yards, day, money, pct = Fmt.player, Fmt.yards, Fmt.day, Fmt.money, Fmt.pct
 local join, plural, levels, whereWords, gapsOf = Fmt.join, Fmt.plural, Fmt.levels, Fmt.whereWords, Fmt.gapsOf
-local questState, quests, ICONS, QUEST_WORDS, QUEST_ORDER = Fmt.questState, Fmt.quests, Fmt.ICONS, Fmt.QUEST_WORDS, Fmt.QUEST_ORDER
+local questState, ICONS, QUEST_WORDS, QUEST_ORDER = Fmt.questState, Fmt.ICONS, Fmt.QUEST_WORDS, Fmt.QUEST_ORDER
 local ART, SERVICE, TRAINER, CLASS, NO_ICON = Fmt.ART, Fmt.SERVICE, Fmt.TRAINER, Fmt.CLASS, Fmt.NO_ICON
 local COIN_ICON, NOTE_ICON, ATLAS, price, REPAIR_ATLAS = Fmt.COIN_ICON, Fmt.NOTE_ICON, Fmt.ATLAS, Fmt.price, Fmt.REPAIR_ATLAS
 local names, dayWords, egWords = Fmt.names, Fmt.dayWords, Fmt.egWords
@@ -616,7 +616,6 @@ end
 
 -- Deduplicate addresses, keeping each sample's denominator and conditions intact.
 local LOOT_LIST = { drop = "Drops", skin = "Skinned", pick = "Pickpocketed", mine = "Mined", herb = "Herbs gathered", open = "Opened", fish = "Fished", inside = "Contains" }
-Entity.LOOT_LIST = LOOT_LIST
 function Entity.lootWays(e)
 	local by, at = {}, {}
 	local function add(way, id, n, words, quest)

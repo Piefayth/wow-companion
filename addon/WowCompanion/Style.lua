@@ -352,14 +352,6 @@ function Style.VineJoin(owner, weight, kind, point)
 	return t
 end
 
--- "hold a conversation's chord": both shoulder buttons with no letters, inline
--- in text (tools/make_chord_glyph.py draws it on a 64 x 64 canvas, the version
--- in its name), cut to the rows the bumpers fill so it stands as tall as the
--- other prompt icons and about as wide as the trimmed R3
-local CHORD_ROWS = { 14, 52 }
-Style.CHORD = ("|T%sChord-6:%d:%d:0:0:64:64:0:64:%d:%d|t"):format(ART, GLYPH_SIZE,
-	math.floor(GLYPH_SIZE * 64 / (CHORD_ROWS[2] - CHORD_ROWS[1]) + 0.5), CHORD_ROWS[1], CHORD_ROWS[2])
-
 -- The words of our windows, in washed bronze: a name in a list of choices
 -- (NAME, NAME_HL under the cursor, NAME_LIT chosen), what names a setting or
 -- a fact (LABEL), a control's value (BRONZE, BRONZE_LIT lit), what is not
@@ -389,8 +381,7 @@ Style.HEAD = { 0.93, 0.85, 0.68 } -- a heading: pale bronze, lighter than LABEL,
 Style.BRONZE = { 0.78, 0.66, 0.45 }
 Style.BRONZE_LIT = { 0.95, 0.80, 0.53 } -- bronze brightened, never toward white (a button under the cursor)
 Style.DIM = { 0.5, 0.5, 0.5 }
-Style.WHITE, Style.GREY, Style.GOOD, Style.BAD =
-	"|cffffffff", "|cff8c8c8c", "|cff7fd07f", "|cffe0786a"
+Style.GREY, Style.GOOD, Style.BAD = "|cff8c8c8c", "|cff7fd07f", "|cffe0786a"
 
 -- A line of text from the top left, in a font object and an optional colour
 function Style.Font(parent, object, colour)
@@ -3602,7 +3593,6 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				self.icon:ClearAllPoints()
 				self.icon:SetPoint("CENTER", self.face, "LEFT", INSET - 4 + self.iconSize / 2, 0)
 				Style.Icon(self.face, self.icon, icon, atlas, self.iconSize)
-				self.iconKind = Style.IconKind(icon, atlas)
 				self.icon:SetDesaturated(tint ~= nil)
 				local c = tint or { 1, 1, 1, 1 }
 				self.icon:SetVertexColor(c[1], c[2], c[3], c[4] or 1)

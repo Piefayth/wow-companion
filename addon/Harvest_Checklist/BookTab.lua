@@ -1005,9 +1005,6 @@ function C.BookSet()
 	local p = nav:Top().place
 	return p.set or p.kind
 end
-function C.BookHolds(e) return B.Holds(e, nav:Top().filter or "all") end
-function C.BookTodoFilter() return nav:Top().filter or "all" end
-C.BookLevel = function() return nav:Depth() - 1 end
 
 local wrap = WC.Perf.Wrap
 UI.retext = wrap("Compendium retext", UI.retext)
