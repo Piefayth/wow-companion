@@ -1,5 +1,7 @@
 -- One press posts one auction. A warning requires a second press on the
--- same offer, including the original instance, terms, source and visit.
+-- same offer, including the original instance, terms, source and visit. A post sent is answered
+-- until the house opens again; still out then, it ends unknown, and no answer heard after is
+-- credited to it (an auction created names no post: one from Blizzard's window draws the same).
 local P = {}
 WC.PostModel = P
 
@@ -236,6 +238,8 @@ function P.New(g)
 				p.unresolved = true
 				g.say("Post unresolved. Waiting for its auction ID.")
 			end
+		elseif event == "AUCTION_HOUSE_SHOW" then
+			finish(p, "unknown", ("%s: the house never answered; see your listings."):format(p.link))
 		else
 			-- anything else the game says meanwhile (the throttle, searches, errors, system
 			-- lines), the first 40 of a post

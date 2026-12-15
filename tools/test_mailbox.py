@@ -548,21 +548,15 @@ if WAY == "control" then
 		local function pressCancel(id, by) WC.Press("cancel", WC.Trade.Cancel, id, by) end
 		pressCancel(1, 42)
 		NOW = NOW + 6
+		-- the house shut before its answer: the answer heard while shut is still the cancel's
 		house("AUCTION_HOUSE_CLOSED")
 		local here = WC.House.Here
-		WC.House.Here = function() return "Neutral" end
-		house("AUCTION_HOUSE_SHOW")
-		house("OWNED_AUCTIONS_UPDATED")
-		pressCancel(2)
-		assert(WC.Trade.Cancelling().auction == 1, "another house's list settled the outstanding cancel")
 		house("AUCTION_CANCELED")
 		assert(WC.Trade.Cancelling().auction == 1)
 		house("AUCTION_CANCELED", 1)
 		local record = WC.Trade.Record()
 		local last = record[#record]
 		assert(last.ev == "cancelled" and last.by == 42 and last.units == 3 and last.house == "Horde")
-		house("AUCTION_HOUSE_CLOSED")
-		WC.House.Here = here
 		house("AUCTION_HOUSE_SHOW")
 		house("OWNED_AUCTIONS_UPDATED")
 		house("BIDS_UPDATED")
@@ -661,6 +655,28 @@ if WAY == "control" then
 		assert(#record == lines + 1 and #heard == notices + 2)
 		house("AUCTION_CANCELED", 3)
 		assert(not WC.Trade.Cancelling() and heard[#heard] == "AH_GONE 3 4234 cancelled 45")
+
+		-- a cancel still unanswered as a house opens again (another house too) ends there, its press told;
+		-- an answer heard after credits nothing: Blizzard's own window draws the same
+		ah.GetOwnedAuctionInfo = function() return { auctionID = 9, itemKey = { itemID = 4234 }, quantity = 4, buyoutAmount = 5, status = 0 } end
+		house("OWNED_AUCTIONS_UPDATED")
+		cancelListing(9, 47)
+		house("AUCTION_HOUSE_SHOW_ERROR")
+		house("OWNED_AUCTIONS_UPDATED")
+		assert(WC.Trade.Cancelling().auction == 9, "a list still holding the listing after an error is no proof of a refusal")
+		lines = #record
+		house("AUCTION_HOUSE_CLOSED")
+		WC.House.Here = function() return "Neutral" end
+		house("AUCTION_HOUSE_SHOW")
+		assert(not WC.Trade.Cancelling(), "a cancel from the last visit still out at the next")
+		assert(heard[#heard] == "AH_PRESS_FAILED 47 no answer from the house nil nil")
+		house("AUCTION_CANCELED", 9)
+		assert(#record == lines, "a later visit's answer credited to an ended cancel")
+		house("AUCTION_HOUSE_CLOSED")
+		WC.House.Here = here
+		house("AUCTION_HOUSE_SHOW")
+		house("OWNED_AUCTIONS_UPDATED")
+		free(9)
 		ah.GetCancelCost = cost
 		ah.GetNumOwnedAuctions, ah.GetOwnedAuctionInfo, WC.Send = num, read, send
 	end
@@ -1337,6 +1353,22 @@ end""")
     run("WC.Mail.draft.money = 50 FIRE('PLAYER_INTERACTION_MANAGER_FRAME_HIDE', Enum.PlayerInteractionType.MailInfo)")
     want("the mailbox closing clears the draft", (lua.eval("WC.Mail.draft.money"), lua.eval("WC.Mail.draft.to")), (0, ""))
     run("FIRE('PLAYER_INTERACTION_MANAGER_FRAME_SHOW', Enum.PlayerInteractionType.MailInfo)")
+    # A send out as the mailbox closes is answered until it opens again, then ends unknown; an answer
+    # heard after names no send of ours and is never credited.
+    run("SENDSLOTS = {} WC.Mail.draft.to, WC.Mail.draft.subject, WC.Mail.draft.money, WC.Mail.draft.cod = 'Bank Alt', 'late', 30, false "
+        "MONEY = 1000 BUSHEARD.sent = nil SEND_REVIEWED() PENDING = nil "
+        "FIRE('PLAYER_INTERACTION_MANAGER_FRAME_HIDE', Enum.PlayerInteractionType.MailInfo) FIRE('MAIL_SEND_SUCCESS')")
+    want("an answer while the mailbox is shut is the send's", (lua.eval("WC.Mail.Sending().state"), lua.eval("BUSHEARD.sent and BUSHEARD.sent.money")), ("sent", 30))
+    run("FIRE('PLAYER_INTERACTION_MANAGER_FRAME_SHOW', Enum.PlayerInteractionType.MailInfo) "
+        "SENDSLOTS = {} WC.Mail.draft.to, WC.Mail.draft.subject, WC.Mail.draft.money = 'Bank Alt', 'lost', 40 BUSHEARD.sent = nil SEND_REVIEWED() PENDING = nil "
+        "FIRE('PLAYER_INTERACTION_MANAGER_FRAME_HIDE', Enum.PlayerInteractionType.MailInfo) "
+        "FIRE('PLAYER_INTERACTION_MANAGER_FRAME_SHOW', Enum.PlayerInteractionType.MailInfo)")
+    want("unanswered as the mailbox opens again: unknown", (lua.eval("WC.Mail.Sending().state"), lua.eval("WC.Mail.Sending().why")), ("unknown", "Delivery unknown"))
+    run("WC.Mail.draft.to, WC.Mail.draft.subject, WC.Mail.draft.money = 'Bank Alt', 'next', 10")
+    want("and nothing waits on it", lua.eval("(function(...) local t = {} for _, q in ipairs({ ... }) do local ok, why = q() t[#t + 1] = ok and 'yes' or why end "
+         "return table.concat(t, ' ') end)(WC.Mail.CanSend, WC.Mail.CanClick, WC.Mail.CanCompose)"), "yes yes yes")
+    run("FIRE('MAIL_SEND_SUCCESS')")
+    want("an answer heard after is never credited", (lua.eval("WC.Mail.Sending().state"), lua.eval("BUSHEARD.sent")), ("unknown", None))
     run("WC.Mail.Composing(true)")
     want("composing: a bag item used goes into the mail", lua.eval("SHOWING"), True)
     calls()

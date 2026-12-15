@@ -143,20 +143,54 @@ def main():
             M.Tick()
             for _,c in ipairs(CALLS) do assert(c.name ~= "Confirm") end
         """ % changed)
+    # A purchase sent as the house closes is answered until it opens again: the answer heard while it is
+    # shut is the purchase's; still unanswered at the next opening it ends unknown, frees the house, and
+    # an answer heard after (Blizzard's own window draws the same, with no ID) is never credited.
+    order().execute("""
+        M.Buy(2672, 2, nil, nil, true, 100)
+        M.Event("COMMODITY_PRICE_UPDATED", 50, 100)
+        assert(M.Pending().state == "sent")
+        OPEN = false
+        M.Event("AUCTION_HOUSE_CLOSED")
+        M.Event("COMMODITY_PURCHASE_SUCCEEDED")
+        local bought = 0
+        for _, t in ipairs(RECORD) do if t.ev == "bought" then bought = bought + 1 end end
+        assert(not M.Pending() and not TRADE.owner and bought == 1)
+    """)
     order().execute("""
         M.Buy(2672, 2, nil, nil, true, 100)
         CLOCK=6 M.Tick()
         assert(not M.Pending())
         M.Buy(2672, 2, nil, nil, true, 100)
         M.Event("COMMODITY_PRICE_UPDATED", 50, 100)
+        OPEN = false
         M.Event("AUCTION_HOUSE_CLOSED")
-        M.Buy(2672, 2, nil, nil, true, 100)
-        M.Event("COMMODITY_PRICE_UPDATED", 50, 100)
+        assert(M.Pending().state == "sent" and select(2, M.Can(2672, 2)) == "Not here")
+        OPEN = true
+        assert(select(2, M.Can(2672, 2)) == "Busy")
+        M.Event("AUCTION_HOUSE_SHOW")
+        assert(not M.Pending() and not TRADE.owner and M.Can(2672, 2))
         M.Event("COMMODITY_PURCHASE_SUCCEEDED")
-        assert(M.Pending().unresolved)
-        local n=0
+        local bought, unknown, n = 0, 0, 0
+        for _, t in ipairs(RECORD) do
+            if t.ev == "bought" then bought = bought + 1 end
+            if t.ev == "buy" and t.step == "unknown" then unknown = unknown + 1 end
+        end
         for _,c in ipairs(CALLS) do if c.name=="Confirm" then n=n+1 end end
-        assert(n==1)
+        assert(bought == 0 and unknown == 1 and n == 1)
+    """)
+    # A post the same: unanswered as the house opens again it ends unknown, and the auction created
+    # after (it names no post) is never recorded as it.
+    order().execute("""
+        seller.press(2672, 2, 50, 1)
+        assert(seller.outstanding() == "sent" and TRADE.owner)
+        seller.event("AUCTION_HOUSE_CLOSED")
+        assert(seller.outstanding() == "sent")
+        seller.event("AUCTION_HOUSE_SHOW")
+        assert(not seller.outstanding() and not TRADE.owner and seller.can(2672, 2, 50, 1))
+        seller.event("AUCTION_HOUSE_AUCTION_CREATED", 77)
+        for _, t in ipairs(seller.record) do assert(t.ev ~= "posted") end
+        assert(seller.record[#seller.record].step == "unknown")
     """)
     order().execute("""
         BID_SUMS={}

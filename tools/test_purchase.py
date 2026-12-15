@@ -572,14 +572,19 @@ def scenarios():
     check("within the limit not confirmed", calls(lua).count("Confirm") == 1)
     invariants(lua, "limit")
 
-    # Closing withdraws a held quote but leaves an outstanding send unresolved.
+    # Closing withdraws a held quote but leaves an outstanding send waiting for its answer, until the
+    # house opens again: then it ends unknown.
     lua = world()
     g = lua.globals()
     g.M.BuyListing(501, 9500, 6539)
     g.M.Event("AUCTION_HOUSE_SHOW_ERROR", 3)
     assert g.M.Pending().auctionID == 501
     g.M.Event("AUCTION_HOUSE_CLOSED")
-    assert g.M.Pending().unresolved
+    assert g.M.Pending().state == "sent"
+    g.M.Event("AUCTION_HOUSE_SHOW")
+    check("a send unanswered as the house opened again still out", g.M.Pending() is None)
+    g.M.Event("AUCTION_HOUSE_PURCHASE_COMPLETED", 501)
+    check("an answer after the house opened again credited", not any(t.get("ev") == "bought" for t in record(lua)))
     lua = world()
     g = lua.globals()
     g.M.Buy(4234, 5, None, None, True)

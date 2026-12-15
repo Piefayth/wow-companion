@@ -19,12 +19,13 @@
 --   buy       buy (its number), step, id, units, by, ...: each step of one purchase (PurchaseModel.lua): asked
 --             (limit), quoted (total), sent (total, auction), and how it ended: bought, bid, failed,
 --             unavailable, refused (each with why, in few words), cancelled (why), expired (the quote's
---             time ran out), closed
+--             time ran out), closed, unknown (sent, and still unanswered when the house opened again)
 --   post      post (its number), step, id, ...: each step of one post (PostModel.lua): sent (units,
 --             each, length, deposit, commodity, cheapest and cheapestUnits: the cheapest other
 --             listing in the look of lookAt), pressed (a press while it was outstanding),
 --             event (the house's events and the throttle's while it is outstanding), confirmed,
---             and how it ended: created, failed (why) or closed
+--             and how it ended: created, failed (why), withdrawn (a warned post let go) or unknown (sent, and
+--             still unanswered when the house opened again)
 --   posted    post, auction, id, name, units, each, bid (its starting bid, when it has one), length (1..3),
 --             deposit (asked before posting)
 --   cancelled auction, id, units, total (the listing's, as the house gives it), cost, by
@@ -55,7 +56,7 @@
 --     AH_LISTING_TAKEN carries the confirmed bid or buyout record for that auction.
 --   WC.Trade.Post(item, units, each, length, quiet, bid)   the one way to post (PostModel.lua): one post
 --     The first press requests a fresh book when necessary. A warning needs
---     another review of the same slot. A sent post survives closing the house.
+--     another review of the same slot. A sent post is answered until the house opens again.
 --     (quiet, true: for a page that shows the post's states itself, WC.Trade.Posting; bid: a starting
 --     bid, copper a unit, for an item that is not a commodity: the house takes bids from it)
 --   WC.Trade.Live(itemID, house)  what our pages' reads of the house hold of an item (asks nothing);
@@ -77,7 +78,9 @@
 -- CanPost(item, units, each, length, bid), CanCancel(auctionID) -> true | false, why in a word ("Not here",
 -- "Busy", "Gold"...). One press of ours is out at the house at a time (a purchase sent, a post, a
 -- cancel): the house's AUCTION_CANCELED answers a purchase and a cancel alike and its error whichever
--- press waits, so two out could not be told apart; while one is out every other answers "Busy". The
+-- press waits, so two out could not be told apart; while one is out every other answers "Busy". One still
+-- out when the house opens again ends unknown there (purchase, post, cancel alike): the house's answers
+-- name no press of ours, and an answer heard on a later visit could be one made in Blizzard's window. The
 -- bus says AH_CANCEL as a cancel goes out and is answered; WC.Trade.Cancelling() is the cancel out
 -- ({ auction, id, by }).
 
@@ -86,7 +89,7 @@ local T = WC.Trade -- begun by Coins.lua
 local pressing, agentCode = WC.Pressing, WC.AgentCode
 
 local openHouse = WC.Market.Open
-local cancel   -- kept across house visits until a reply or this house's full list settles it
+local cancel   -- out until its reply or a full list settles it; still out when the house opens again, it ends unknown
 local trade, visit = {}, nil
 local function activeVisit()
 	if visit and openHouse() == visit.house and UnitGUID("player") == visit.character
@@ -942,13 +945,16 @@ f:SetScript("OnEvent", function(_, event, a, b, c)
 	posting.Event(event, a, b)
 	if event == "UI_ERROR_MESSAGE" or event == "CHAT_MSG_SYSTEM" then return end
 	if event == "AUCTION_HOUSE_SHOW" then
+		-- an act still out from the last visit ends unknown: an answer heard now names no press of ours
+		-- (one in Blizzard's own window draws the same events)
+		purchase.Event(event)
+		if cancel then finishCancel("no answer from the house") end
 		visit = { house = openHouse(), character = UnitGUID("player") }
 		reads.Event(event)
 		owned, ownedRead = {}, nil
 		T.AskOwned()
 		T.AskBids()
 	elseif event == "AUCTION_HOUSE_CLOSED" then
-		if cancel then cancel.unresolved = true end
 		visit = nil
 		purchase.Event("AUCTION_HOUSE_CLOSED")
 		reads.Event(event)

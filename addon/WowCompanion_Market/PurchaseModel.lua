@@ -1,5 +1,6 @@
 -- A quote can outlive its authorization. Only the operation holding Trade's
--- reservation can confirm. A sent purchase survives the end of the visit.
+-- reservation can confirm. A sent purchase is answered until the house opens again; still out
+-- then, it ends unknown, and no answer heard after is credited to it.
 local P = {}
 WC.PurchaseModel = P
 
@@ -313,10 +314,15 @@ function P.New(g)
 		local b = m.buy
 		if event == "AUCTION_HOUSE_CLOSED" then
 			if b and b.state == "sent" then
-				b.unresolved = true
-				g.say("Purchase unresolved. Waiting for the house before another order.")
+				g.say("Purchase unresolved. Waiting for the house's answer.")
 			elseif b then finish(b, "closed", nil) end
 			return b ~= nil
+		end
+		if event == "AUCTION_HOUSE_SHOW" then
+			if b and b.state == "sent" then
+				finish(b, "unknown", nil, ("%s x%d: the house never answered; what was bought comes by mail."):format(g.name(b.id), b.n))
+			end
+			return false
 		end
 		if not b then return false end
 		if event == "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" then
@@ -365,12 +371,12 @@ function P.New(g)
 			g.send("AH_BUY")
 			return true
 		elseif event == "COMMODITY_PURCHASE_SUCCEEDED" then
-			if b.kind ~= "commodity" or b.state ~= "sent" or b.unresolved and g.open() then return false end
+			if b.kind ~= "commodity" or b.state ~= "sent" then return false end
 			g.note("bought", { house = b.house, id = b.id, units = b.n, total = b.total, commodity = true, by = b.by, limit = b.limit })
 			finish(b, "bought", true, ("Bought %s x%d for %s; it comes by mail."):format(g.name(b.id), b.n, g.coins(b.total)))
 			return true
 		elseif event == "COMMODITY_PURCHASE_FAILED" then
-			if b.kind ~= "commodity" or b.state ~= "sent" or b.unresolved and g.open() then return false end
+			if b.kind ~= "commodity" or b.state ~= "sent" then return false end
 			finish(b, "failed", false, ("Buying %s x%d failed; press Price again for a new price."):format(g.name(b.id), b.n),
 				"the house failed it: press again")
 			return true
