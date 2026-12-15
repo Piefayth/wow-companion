@@ -37,24 +37,7 @@ on one file is how replies got lost.
    (Compendium `BookUI` / `BookStore`, `Style.lua` monolith, and addon-to-addon global
    state).
 
-2. **Full-bag live bugs in `SimpleController_Bags` / `WowCompanion_Bags`** (re-measured
-   2026-12-14 in WoWSim; the old `Bags.lua` Blizzard-grid rewrite on
-   `GamepadBaseDialogTemplate` + SmartNavigation already shipped, and 3 real bugs remain):
-   - **B1 — Vertical overflow on tall layouts:** `Look.lua:385-493` sizes the window
-     unbounded (`136 + 42 * rows + 16 * titled rows` = `852 px` at 41/80 or 80/80,
-     `894 px` at 88/88), overflowing an 800 px viewport. Fit/scale to `UIParent` out
-     of combat, accounting for anchor offset, legend wrap, and `Search` above the frame.
-   - **B2 — Combat-lockdown lazy UI creation:** `Destroy.lua:59-60,118-137` caches
-     frames lazily and stays permanently broken after a combat failure;
-     `Menu.lua:80-109,208-222` allocates a `Split` row in combat on stackable items;
-     `Search.lua:18-36` also builds lazily. Pre-allocate all three dialogs/handlers
-     during the existing out-of-combat bags build.
-   - **B3 — Dead `"Gear sets"` classification:** `Lock.lua:25-33` folds equipment-set
-     membership into generic protection, so `BagsEvaluate.lua:158-162` always returns
-     `keep/locked` instead of `sets/<set name>` when the controller lock global is
-     active. Separate set-membership classification from generic lock protection.
-
-1. **rc2 for the friend** once the in-game UI is a little better (the player,
+2. **rc2 for the friend** once the in-game UI is a little better (the player,
    2026-11-12). Built and tried since rc1: the companion's settings in game
    (docs/proposals/settings-in-game.md), hot settings, the game kept composited
    while the screen is read, requests that outlive a restart (src/runs.rs).
