@@ -24,23 +24,35 @@ on one file is how replies got lost.
 
 ## Next, in order
 
-1. **The bags' layout, top of the player's list** (2026-11-27: "it breaks in all
-   kinds of different ways when my bags get full"). Cause, read in Bags.lua's
-   layout: Blizzard's grid wants every short row above every full one, so each
-   section's last row is filled out with empty slots; with the bags full there are
-   none, every section ends short, and the sort lifts each section's tail to the
-   top, away from its title. What the grid allows (UpdateGrid): columns by the
-   cursor anchor's X, each column's cells counted without gaps, bottoms aligned
-   (height compensation, ContainerFrame.lua), so any column with a hole above its
-   bottom misnumbers. Sections running on with one short row is banned by the
-   player, and vertical strips looked bad (profile). So the grid goes: the bags'
-   own window of ours, protected, on GamepadBaseDialogTemplate (it keeps the
-   controller in a fight, measured 2026-11-26/27), with SmartNavigation's plain
-   directional movement, which follows the cells as drawn, any layout. Measure
-   first: Blizzard's item buttons in it using items and opening their menus by the
-   cursor, in and out of a fight. Jump overrides do not help: set by our
-   code they read insecure, and SmartNavigation refuses them in a fight
-   (navOverride), besides being state on Blizzard's buttons.
+1. **Zero-Cost Nested Black Boxes & Static Seam Enforcement** (the player, 2026-12-14:
+   "imagine our application as a hierarchy of nested black boxes... we should be able
+   to ask an agent to make any of the black boxes and plug a replacement in... we need
+   as much of the app to be like `nav` and `wowsim` as possible"): push module
+   boundaries toward strict, swappable contracts without giving up Lua 5.1 hot-path
+   performance (zero-cost abstractions — no wrapper tables, closure allocations, or
+   indirection layers on per-frame paths). Enforce seams statically in Python
+   (`tools/check_deps.py`, `tools/luaglobals.py`, `tools/luarules.py`) and test each
+   box against its public contract in `tools/wowsim/` so agents can iterate or replace
+   a module in isolation. Start with the worst shared-mutable-state boundaries
+   (Compendium `BookUI` / `BookStore`, `Style.lua` monolith, and addon-to-addon global
+   state).
+
+2. **Full-bag live bugs in `SimpleController_Bags` / `WowCompanion_Bags`** (re-measured
+   2026-12-14 in WoWSim; the old `Bags.lua` Blizzard-grid rewrite on
+   `GamepadBaseDialogTemplate` + SmartNavigation already shipped, and 3 real bugs remain):
+   - **B1 — Vertical overflow on tall layouts:** `Look.lua:385-493` sizes the window
+     unbounded (`136 + 42 * rows + 16 * titled rows` = `852 px` at 41/80 or 80/80,
+     `894 px` at 88/88), overflowing an 800 px viewport. Fit/scale to `UIParent` out
+     of combat, accounting for anchor offset, legend wrap, and `Search` above the frame.
+   - **B2 — Combat-lockdown lazy UI creation:** `Destroy.lua:59-60,118-137` caches
+     frames lazily and stays permanently broken after a combat failure;
+     `Menu.lua:80-109,208-222` allocates a `Split` row in combat on stackable items;
+     `Search.lua:18-36` also builds lazily. Pre-allocate all three dialogs/handlers
+     during the existing out-of-combat bags build.
+   - **B3 — Dead `"Gear sets"` classification:** `Lock.lua:25-33` folds equipment-set
+     membership into generic protection, so `BagsEvaluate.lua:158-162` always returns
+     `keep/locked` instead of `sets/<set name>` when the controller lock global is
+     active. Separate set-membership classification from generic lock protection.
 
 1. **rc2 for the friend** once the in-game UI is a little better (the player,
    2026-11-12). Built and tried since rc1: the companion's settings in game
