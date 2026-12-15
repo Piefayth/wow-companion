@@ -248,16 +248,15 @@ WC.Pages.Register("errands", {
 		return nil
 	end,
 	canTab = function()
-		return WC.Companion ~= nil and (WC.Companion.CanOpen and WC.Companion.CanOpen("errands") or WC.Companion.ShowTab ~= nil)
+		return WC.Pages ~= nil and (WC.Pages.CanOpen("errands") or WC.Pages.CanShowTab("Errands"))
 	end,
 	openTab = function(parsed, from)
-		if WC.Companion and WC.Companion.CanOpen and WC.Companion.CanOpen("errands", parsed) then
-			WC.Companion.Open("errands", parsed, from)
+		if WC.Pages and WC.Pages.CanOpen("errands", parsed) then
+			WC.Pages.Open("errands", parsed, from)
 			return true
 		end
-		if WC.Companion and WC.Companion.ShowTab then
-			WC.Companion.ShowTab("Errands")
-			return true
+		if WC.Pages and WC.Pages.ShowTab then
+			return WC.Pages.ShowTab("Errands")
 		end
 		return false
 	end,

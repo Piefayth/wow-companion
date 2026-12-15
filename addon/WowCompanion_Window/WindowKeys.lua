@@ -1,17 +1,16 @@
--- Single-owner controller input for the Companion window (WowCompanionLog) and its
--- real-focus Agent side panel (WowCompanionPanel).
+-- Single-owner controller input for the Companion window (WowCompanionLog) and an
+-- optional sibling Blizzard-focusable panel root (registered via WC.WindowStore.RegisterPanel).
 --
--- WowCompanionLog (w) and WowCompanionPanel (p) are two sibling Blizzard-focusable
--- frames (UIParent children) sharing one 11-key table and one WCWinCross button.
--- Each binds KEYS securely via a SecureHandlerShowHideTemplate child of its own
--- FrameGlow (WCWindowState on w.FrameGlow, WCPanelState on p.FrameGlow) and clears
--- on secure OnHide. Blizzard's FrameControlsManager owns L2/R2 focus paging and
--- guarantees at most one FrameGlow is shown at a time. Zero binding transitions
--- happen at combat entry or exit, and every page shares one permanent focus stop
--- per root (WCWindowStop on w, WCPanelStop on p).
+-- WowCompanionLog (w) and any registered sibling panel (p) share one 11-key table
+-- and one WCWinCross button. Each binds KEYS securely via a SecureHandlerShowHideTemplate
+-- child of its own FrameGlow (WCWindowState on w.FrameGlow, WCPanelState on p.FrameGlow)
+-- and clears on secure OnHide. Blizzard's FrameControlsManager owns L2/R2 focus paging and
+-- guarantees at most one FrameGlow is shown at a time. Zero binding transitions happen at
+-- combat entry or exit, and every page shares one permanent focus stop per root.
 --
 -- A page's page.pad declares:
 --   pad.step(dir)                  d-pad left/right
+--   pad.stepCombat(w, dir)         optional combat-lockdown override for d-pad left/right
 --   pad.scroll(pixels)             d-pad up/down, held
 --   pad.move(dx, dy)               all four d-pad directions, repeating while held
 --   pad.crossDown()                "plain" (handled on down) | "armed" (arm release) | nil
@@ -19,7 +18,9 @@
 --   pad.cancelHold()               synchronous hold/arm cancellation on focus/combat loss
 --   pad.circle()                   back / pop one level (root: close out of combat, no-op in combat)
 --   pad.square(), pad.squareLabel()
---   pad.menu()                     triangle drawer entries (or true for Chat's ConvMenu.More)
+--   pad.squarePress(down)          optional hold-capable square handler (both down and up)
+--   pad.openMenu()                 optional direct triangle menu opener
+--   pad.menu()                     triangle drawer entries (or true when openMenu is used)
 --   pad.prompts()                  legend entries { { key, words, hold }, ... }
 --   pad.first()                    target stop (defaults to root's permanent stop)
 --   pad.isSettings                 true on Settings so bronze SmartNav pointer stays visible
@@ -29,7 +30,7 @@ local MOVE_WAIT, MOVE_EVERY = 0.3, 0.05  -- held move initial delay, then repeat
 local DIM = 0.35                         -- shoulder glyph alpha while unfocused
 local FADED = 0.55
 
-local K = WC.Kept("Agent/WindowKeys")
+local K = WC.Kept("Window/Keys")
 K.keys = K.keys or CreateFrame("Frame")
 K.glyphs = K.glyphs or {}
 local keys, glyphs = K.keys, K.glyphs
@@ -55,9 +56,9 @@ for _, k in ipairs(KEYS) do
 	BIND_SNIPPET = BIND_SNIPPET .. ("owner:SetBindingClick(true, %q, %q)\n"):format(k[1], k[2])
 end
 
-local function window() return WC.AgentStore.Window() end
-local function built() return WC.AgentStore.Built() end
-local function panelFrame() return WC.Panel and WC.Panel.Frame and WC.Panel.Frame() or nil end
+local function window() return WC.WindowStore.Window() end
+local function built() return WC.WindowStore.Built() end
+local function panelFrame() return WC.WindowStore.Panel() end
 local function captureActive()
 	return K.capturePaused == true or (_G.WCBindCapture ~= nil and _G.WCBindCapture:IsShown())
 end
@@ -90,64 +91,17 @@ local function validateBindings(root)
 	end
 end
 
--- The secure button and the ordinary handler step through the same publication.
--- Conversations.Apply replaces its array, so the snapshot stays fixed in combat.
-function WK.PublishSlots(w)
-	if not w or InCombatLockdown() then return end
-	local slots, view = WC.Conversations.list, WowCompanion_ViewSlot()
-	local selected = 1
-	for i, slot in ipairs(slots) do
-		if slot == view then selected = i end
-		w:SetAttribute("convPanel" .. i, WC.Panel.IsOpen(slot))
-	end
-	w:SetAttribute("convCount", #slots)
-	w:SetAttribute("convIdx", selected)
-	w:SetAttribute("panelWant", WC.Panel.IsOpen(view))
-	K.slots = slots
-end
-
-function WK.StepConversation(dir)
-	local list = InCombatLockdown() and K.slots or WC.Conversations.list
-	local view = WowCompanion_ViewSlot()
-	for i, slot in ipairs(list) do
-		if slot == view then
-			local target = list[(i - 1 + dir) % #list + 1]
-			if WC.Conversations.Index(target) then WowCompanion_SetConversation(target) end
-			return
-		end
-	end
-end
-
-local chat = { pad = {
-	step = WK.StepConversation,
-	scroll = function(pixels)
-		local messages = WC.Transcript and WC.Transcript.Current and WC.Transcript.Current()
-		if not messages then return end
-		local s = messages.scroll
-		local range = messages.scroller and messages.scroller:Range() or s:GetVerticalScrollRange()
-		s:SetVerticalScroll(math.max(0, math.min(range, s:GetVerticalScroll() + pixels)))
-	end,
-	menu = true,
-	prompts = function()
-		local prompts = { { "DIRPADHORIZONTAL", "Conversation" } }
-		if WC.Jobs and WC.Jobs.CancelPrompt then prompts[2] = WC.Jobs.CancelPrompt() end
-		return prompts
-	end,
-} }
-
 local function tabPage(w)
 	local tab = w.currentTab or 1
-	if tab == 1 then
-		return w.chatWell, chat.pad, w.convWell
-	end
 	local frame = w.pages and w.pages[tab]
 	if frame then return frame, frame.pad, frame.host and frame.host.head end
 end
 
 local function page(w)
 	local root = focusedRoot(w)
-	if root and root ~= w and WC.Panel and WC.Panel.IsOpen() then
-		return WC.Panel.Page()
+	local pp = WC.WindowStore.PanelProvider()
+	if root and root ~= w and pp and pp.isOpen and pp.isOpen() and pp.page then
+		return pp.page()
 	end
 	return tabPage(w)
 end
@@ -160,7 +114,6 @@ local function repeats()
 end
 
 local function clearHeld(keepShoulder)
-	if WC.Jobs and WC.Jobs.ResetCancel then WC.Jobs.ResetCancel() end
 	if not keepShoulder then K.held, K.spoiled = nil, nil end
 	K.scrolling, K.moving, K.moveWait = nil, nil, nil
 	repeats()
@@ -170,13 +123,14 @@ local function clearHeld(keepShoulder)
 		local _, tpad = tabPage(w)
 		if tpad and tpad.cancelHold then tpad.cancelHold() end
 	end
-	if WC.Panel and WC.Panel.CancelHold then WC.Panel.CancelHold() end
-	if WC.ConvMenu and WC.ConvMenu.CancelHold then WC.ConvMenu.CancelHold() end
+	local pp = WC.WindowStore.PanelProvider()
+	if pp and pp.cancelHold then pp.cancelHold() end
+	if WC.Drawer and WC.Drawer.CancelHold then WC.Drawer.CancelHold() end
 end
 
 function WK.RefreshPage(w)
 	local anchor, _, header = tabPage(w)
-	local previous = w.activeHeader or w.convWell
+	local previous = w.activeHeader
 	local changed = w.activePage ~= anchor or previous ~= header
 	if changed then clearHeld() end
 	w.activePage = anchor
@@ -188,12 +142,20 @@ end
 
 -- any button but `key`; a stick's directions are movement, not presses
 local function othersDown(key)
-	local modifiers, bases = WC.Pad.State()
-	if not modifiers then return false end
-	for _, name in ipairs(modifiers) do
-		if name ~= key and not name:find("^PAD[LR]STICK%u") then return true end
+	if not (C_GamePad and C_GamePad.GetDeviceMappedState and C_GamePad.ButtonIndexToBinding) then
+		return false
 	end
-	return next(bases) ~= nil
+	local ok, state = pcall(C_GamePad.GetDeviceMappedState)
+	if not ok or type(state) ~= "table" or type(state.buttons) ~= "table" then
+		return false
+	end
+	for index, down in pairs(state.buttons) do
+		if down then
+			local name = C_GamePad.ButtonIndexToBinding(index - 1)
+			if name and name ~= key and not name:find("^PAD[LR]STICK%u") then return true end
+		end
+	end
+	return false
 end
 
 local function aim(w, root)
@@ -262,7 +224,8 @@ local TAB_COMBAT_SNIPPET = [[
 	local dir = self:GetAttribute("dir") or 1
 	idx = ((idx - 1 + dir) % n) + 1
 	win:SetAttribute("combatIdx", idx)
-	local onChat = idx == 1
+	local panelTab = win:GetAttribute("panelTab") or 0
+	local onChat = panelTab > 0 and idx == panelTab
 	win:SetAttribute("onChat", onChat)
 	local panel = self:GetFrameRef("panel")
 	if not panel then return end
@@ -357,12 +320,12 @@ local function shoulderClick(key, dir)
 		local w = built()
 		if down then
 			if not focusedRoot(w) then return end
-			if WC.ConvMenu and WC.ConvMenu.Open() then return end
+			if WC.Drawer and WC.Drawer.Open() then return end
 			K.held, K.spoiled = key, talkHeld or othersDown(key)
 		elseif K.held == key then
 			local tap = not K.spoiled and not othersDown(key)
 			K.held = nil
-			if tap and focusedRoot(w) and not (WC.ConvMenu and WC.ConvMenu.Open()) then
+			if tap and focusedRoot(w) and not (WC.Drawer and WC.Drawer.Open()) then
 				w.SelectTab(w.NextAvailableTab(w.currentTab or 1, dir))
 			end
 		end
@@ -384,9 +347,9 @@ local function dirHandler(dx, dy)
 			repeats()
 			return
 		end
-		if WC.ConvMenu and WC.ConvMenu.Open() then
-			if dy ~= 0 then WC.ConvMenu.Step(dy)
-			elseif dx ~= 0 then WC.ConvMenu.Close() end
+		if WC.Drawer and WC.Drawer.Open() then
+			if dy ~= 0 then WC.Drawer.Step(dy)
+			elseif dx ~= 0 then WC.Drawer.Close() end
 			return
 		end
 		local _, pad = page(w)
@@ -404,10 +367,8 @@ local function dirHandler(dx, dy)
 			return
 		end
 		if dx ~= 0 and pad.step then
-			if pad == chat.pad and InCombatLockdown() then
-				-- The secure click already advanced the index and applied its panel bit.
-				local slot = K.slots[w:GetAttribute("convIdx")]
-				if slot and WC.Conversations.Index(slot) then WowCompanion_SetConversation(slot) end
+			if pad.stepCombat and InCombatLockdown() then
+				pad.stepCombat(w, dx)
 			else
 				pad.step(dx)
 			end
@@ -473,7 +434,7 @@ WC.AfterCombat(function()
 		if not down then return end
 		local w = built()
 		if not focusedRoot(w) then return end
-		if WC.ConvMenu and WC.ConvMenu.Open() then return WC.ConvMenu.Back() end
+		if WC.Drawer and WC.Drawer.Open() then return WC.Drawer.Back() end
 		local _, pad = page(w)
 		if pad and pad.circle then return pad.circle() end
 		-- Standing term: Circle is always Back in combat; Minus tap closes the window.
@@ -482,28 +443,32 @@ WC.AfterCombat(function()
 	squareBtn = secureClickBtn("WCWinSquare", "both", function(_, _, down)
 		local w = built()
 		if not focusedRoot(w) then return clearHeld() end
-		local menu = WC.ConvMenu and WC.ConvMenu.Open()
+		local menu = WC.Drawer and WC.Drawer.Open()
 		local _, pad = page(w)
-		if pad == chat.pad and not menu and WC.Jobs and WC.Jobs.CancelPress then
-			return WC.Jobs.CancelPress(down)
+		if not menu and pad and pad.squarePress then
+			return pad.squarePress(down)
 		end
-		if WC.Jobs and WC.Jobs.ResetCancel then WC.Jobs.ResetCancel() end
+		local _, tpad = tabPage(w)
+		if tpad and tpad.cancelHold then tpad.cancelHold() end
 		if not down then return end
-		if menu then return WC.ConvMenu.Close() end
+		if menu then return WC.Drawer.Close() end
 		if pad and pad.square then pad.square() end
 	end)
 	triBtn = secureClickBtn("WCWinTriangle", "down", function(_, _, down)
 		if not down then return end
-		if WC.Jobs and WC.Jobs.ResetCancel then WC.Jobs.ResetCancel() end
 		local w = built()
+		if w then
+			local _, tpad = tabPage(w)
+			if tpad and tpad.cancelHold then tpad.cancelHold() end
+		end
 		local root = focusedRoot(w)
 		if not root then return end
-		if WC.ConvMenu and WC.ConvMenu.Open() then return WC.ConvMenu.Close() end
+		if WC.Drawer and WC.Drawer.Open() then return WC.Drawer.Close() end
 		local anchor, pad = page(w)
-		if pad == chat.pad then return WC.ConvMenu.More() end
+		if pad and pad.openMenu then return pad.openMenu() end
 		if pad and type(pad.menu) == "function" then
 			local list = pad.menu()
-			if list and #list > 0 then WC.ConvMenu.Show(list, anchor, root) end
+			if list and #list > 0 then WC.Drawer.Show(list, anchor, root) end
 		end
 	end)
 	wireCombatButtons()
@@ -527,8 +492,8 @@ WC.AfterCombat(function()
 			return
 		end
 		local owner, crossDown, crossUp
-		if WC.ConvMenu and WC.ConvMenu.Open() then
-			owner, crossDown, crossUp = "menu", WC.ConvMenu.CrossDown, WC.ConvMenu.CrossUp
+		if WC.Drawer and WC.Drawer.Open() then
+			owner, crossDown, crossUp = "menu", WC.Drawer.CrossDown, WC.Drawer.CrossUp
 		else
 			local _, pad = page(w)
 			owner, crossDown, crossUp = pad, pad and pad.crossDown, pad and pad.crossUp
@@ -560,17 +525,16 @@ WC.AfterCombat(function()
 	wireCombatButtons()
 end)
 
--- The menu of the page in view, as triangle opens it: Chat's (ConvMenu.More) or the page's own.
--- Used by mouse right-click too.
+-- The menu of the page in view, as triangle opens it. Used by mouse right-click too.
 function WK.Menu()
 	local w = window()
 	if not w then return end
 	local root = focusedRoot(w) or w
 	local anchor, pad = page(w)
-	if pad == chat.pad then return WC.ConvMenu.More() end
+	if pad and pad.openMenu then return pad.openMenu() end
 	if pad and type(pad.menu) == "function" then
 		local list = pad.menu()
-		if list and #list > 0 then WC.ConvMenu.Show(list, anchor, root) end
+		if list and #list > 0 then WC.Drawer.Show(list, anchor, root) end
 	end
 end
 
@@ -586,7 +550,7 @@ end
 -- Only Settings needs Blizzard's pointer. focusedRoot excludes mouse and capture.
 function WK.PointerIdle()
 	local w = built()
-	if not w or focusedRoot(w) ~= w or (WC.ConvMenu and WC.ConvMenu.Open()) then return true end
+	if not w or focusedRoot(w) ~= w or (WC.Drawer and WC.Drawer.Open()) then return true end
 	local _, pad = tabPage(w)
 	return not (pad and pad.isSettings)
 end
@@ -595,7 +559,7 @@ local function lit(w, p)
 	return WC.Mouse()
 		or WC.IsFocused(w)
 		or (p ~= nil and p:IsShown() and WC.IsFocused(p))
-		or (WC.ConvMenu and WC.ConvMenu.Open())
+		or (WC.Drawer and WC.Drawer.Open())
 end
 
 -- Only opacity changes here, including in combat. Keep both panes on
@@ -630,8 +594,8 @@ local function syncFocus(w)
 	if prev and not InCombatLockdown() then ClearOverrideBindings(prev) end
 	validateBindings(root)
 	clearHeld(root ~= nil)
-	if prev and WC.ConvMenu and WC.ConvMenu.Open() and not WC.Mouse() then
-		WC.ConvMenu.Close()
+	if prev and WC.Drawer and WC.Drawer.Open() and not WC.Mouse() then
+		WC.Drawer.Close()
 	end
 	updateFade(w)
 	if root then aim(w, root) end
@@ -654,7 +618,7 @@ repeatHeld = function(_, elapsed)
 	if not w then return clearHeld() end
 	local root = focusedRoot(w)
 	if root ~= K.focusedRoot then syncFocus(w) end
-	if root and not (WC.ConvMenu and WC.ConvMenu.Open()) then
+	if root and not (WC.Drawer and WC.Drawer.Open()) then
 		local _, pad = page(w)
 		if K.scrolling and pad and pad.scroll then
 			pad.scroll(K.scrolling * SCROLL_SPEED * elapsed)
@@ -707,7 +671,7 @@ end
 
 -- Secure focus-binding state machine on WowCompanionLog:
 -- WCWindowState (child of w.FrameGlow) binds all 11 keys on _onshow and clears on _onhide,
--- and w's secure OnHide wrap clears all 11 keys and hides WowCompanionPanel when w itself hides.
+-- and w's secure OnHide wrap clears all 11 keys and hides any sibling panel when w hides.
 function WK.FightReady(w)
 	if WC.FocusArt and WC.FocusArt.WatchPointer then WC.FocusArt.WatchPointer(w, WK.PointerIdle) end
 	WC.KeptHook(K, "winShow", w, "OnShow", focusChanged)
@@ -738,15 +702,15 @@ function WK.FightReady(w)
 				end
 			]])
 		end
-		if WCTalkKey then
-			SecureHandlerSetFrameRef(WCTalkKey, "fightTap", w)
-			if p then SecureHandlerSetFrameRef(WCTalkKey, "panel", p) end
+		if _G.WCTalkKey then
+			SecureHandlerSetFrameRef(_G.WCTalkKey, "fightTap", w)
+			if p then SecureHandlerSetFrameRef(_G.WCTalkKey, "panel", p) end
 		end
 		wireCombatButtons(w, p)
 	end)
 end
 
--- Matching secure focus-binding state machine on WowCompanionPanel (UIParent sibling).
+-- Matching secure focus-binding state machine on a sibling panel root (UIParent sibling).
 function WK.PanelFightReady(p, w)
 	if not p then return end
 	WC.KeptHook(K, "panelShow", p, "OnShow", focusChanged)
@@ -760,7 +724,7 @@ function WK.PanelFightReady(p, w)
 		end
 		local win = w or built()
 		if win then pcall(SecureHandlerSetFrameRef, win, "panel", p) end
-		if WCTalkKey then SecureHandlerSetFrameRef(WCTalkKey, "panel", p) end
+		if _G.WCTalkKey then SecureHandlerSetFrameRef(_G.WCTalkKey, "panel", p) end
 		wireCombatButtons(win, p)
 	end)
 end
@@ -789,7 +753,7 @@ local function inputChanged()
 	WC.FocusArt.Sync()
 end
 winKeysMod:On("INPUT_MODE", function()
-	if WC.ConvMenu and WC.ConvMenu.Open() then WC.ConvMenu.Close() end
+	if WC.Drawer and WC.Drawer.Open() then WC.Drawer.Close() end
 	inputChanged()
 end)
 winKeysMod:On("BIND_CAPTURE", function(active)
@@ -810,7 +774,6 @@ winKeysMod:On("COMBAT_CHANGED", function(inCombat)
 	WC.FocusArt.Sync()
 end)
 winKeysMod:On("PANEL_READY", WK.PanelFightReady)
-winKeysMod:On("PANEL_SLOTS_CHANGED", WK.PublishSlots)
 
 -- The legend's prompts ({ key, words, hold }, Style.Legend) for whichever root is focused; empty in mouse mode.
 function WK.KeyPrompts(w)
@@ -821,7 +784,7 @@ function WK.KeyPrompts(w)
 	if pad.scroll then out[#out + 1] = { "DIRPADVERTICAL", "Scroll" } end
 	local label = pad.squareLabel and pad.squareLabel()
 	if label then out[#out + 1] = { "PAD3", label } end
-	if pad.menu == true then
+	if pad.openMenu or pad.menu == true then
 		out[#out + 1] = { "PAD4", "More" }
 	elseif type(pad.menu) == "function" then
 		local menu = pad.menu()
@@ -855,7 +818,7 @@ local function inOrder(parts)
 	return parts
 end
 local legendTimed = WC.Perf.Wrap("Window legend", function(window, focused, menuOpen)
-	if menuOpen and not focused then WC.ConvMenu.Close() end
+	if menuOpen and not focused then WC.Drawer.Close() end
 	if not window.jobsLegend then
 		local foot = WC.ChildFrame("Frame", window, true)
 		foot:SetHeight(WC.Style.LEGEND.box)
@@ -865,8 +828,9 @@ local legendTimed = WC.Perf.Wrap("Window legend", function(window, focused, menu
 	end
 	local parts = focused and not WC.Mouse() and not menuOpen and inOrder(WK.KeyPrompts(window)) or {}
 	local legend = window.jobsLegend
-	local meters = window.usageMeters
-	local taken = meters and meters:IsShown() and ((K.footPad or 12) + meters:GetWidth() + 4) or WC.Style.HEAD_PAD + 6
+	local cur = window.pages and window.pages[window.currentTab or 1]
+	local footLeft = (cur and cur.footLeft) or window.footLeft
+	local taken = footLeft and footLeft:IsShown() and ((K.footPad or 12) + footLeft:GetWidth() + 4) or WC.Style.HEAD_PAD + 6
 	local room = window:GetWidth() - 37 - taken
 	legend.foot:SetWidth(math.max(1, legend.legend:Set(parts, room)))
 	legend.foot:SetShown(#parts > 0)
@@ -879,7 +843,7 @@ local function refreshLegend()
 	local visible = w and w:IsVisible() and WC.PanelShown(w)
 	local p = visible and panelFrame()
 	local focus = visible and (WC.Mouse() and "mouse" or p and p:IsShown() and WC.IsFocused(p) and "panel" or WC.IsFocused(w) and "log")
-	local menu = visible and WC.ConvMenu and WC.ConvMenu.Open()
+	local menu = visible and WC.Drawer and WC.Drawer.Open()
 	if focus and focus ~= "mouse" and not menu then
 		if not K.legendTimer then K.legendTimer = C_Timer.NewTicker(.2, refreshLegend) end
 	elseif K.legendTimer then
@@ -893,8 +857,7 @@ function WK.MountLegend(w, footMid, footPad)
 	if footMid then K.footMid = footMid end
 	if footPad then K.footPad = footPad end
 	WC.KeptHook(K, "legendSize", w, "OnSizeChanged", refreshLegend)
-	if w.usageMeters then WC.KeptHook(K, "meterSize", w.usageMeters, "OnSizeChanged", refreshLegend) end
-	local menu = WC.ConvMenu and WC.ConvMenu.Frame and WC.ConvMenu.Frame()
+	local menu = WC.Drawer and WC.Drawer.Frame and WC.Drawer.Frame()
 	if menu then
 		WC.KeptHook(K, "menuShow", menu, "OnShow", refreshLegend)
 		WC.KeptHook(K, "menuHide", menu, "OnHide", refreshLegend)

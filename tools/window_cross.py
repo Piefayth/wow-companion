@@ -18,7 +18,7 @@ import os
 import luagame
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-KEYS = os.path.join(ROOT, "addon", "WowCompanion_Agent", "WindowKeys.lua")
+KEYS = os.path.join(ROOT, "addon", "WowCompanion_Window", "WindowKeys.lua")
 
 # the window's keys (WindowKeys.lua) on the stand-in: its bindings a table, its page the one given
 STANDIN = r"""
@@ -27,10 +27,13 @@ WC.Perf = WC.Perf or { Wrap = function(_, fn) return fn end }
 WC.FocusArt = WC.FocusArt or { Sync = function() end }
 WC.Pad = WC.Pad or { State = function() return nil, {} end }
 WC.AimCursor = WC.AimCursor or function() end
-WC.AgentStore = WC.AgentStore or {
+WC.WindowStore = WC.WindowStore or {
 	Built = function() return WINDOW end,
 	Window = function() return WINDOW end,
+	Panel = function() return nil end,
+	PanelProvider = function() return nil end,
 }
+WC.Drawer = WC.Drawer or { Open = function() return false end, Close = function() end, CancelHold = function() end }
 WC.Companion = WC.Companion or {}
 WC.Companion.built = function() return WINDOW end
 BOUND = {}
@@ -43,7 +46,7 @@ SecureHandlerWrapScript = SecureHandlerWrapScript or function() end
 
 WALK = r"""
 -- Direction repeats have no frame callback while idle.
-local KEYS = assert(WC.Kept("Agent/WindowKeys").keys)
+local KEYS = assert(WC.Kept("Window/Keys").keys)
 function CROSS_TICK()
 	if KEYS.scripts.OnUpdate then KEYS.scripts.OnUpdate(KEYS, 0.016) end
 	WC.Motion.Step(.016)

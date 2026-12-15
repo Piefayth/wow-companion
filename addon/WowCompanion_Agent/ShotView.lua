@@ -6,7 +6,7 @@
 
 local K = WC.Kept("Agent/ShotView")
 
-local ART = [[Interface\AddOns\WowCompanion_Agent\Art\%s-%s-26]]
+local ART = [[Interface\AddOns\WowCompanion_Window\Art\%s-%s-26]]
 local RIM, BAND, RULE_FOOT = 6, 34, 37
 local RULE_H = RULE_FOOT - BAND
 local FOOT = 44 -- holds Style.Button (28 tall) with clean margin top & bottom

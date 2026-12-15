@@ -17,7 +17,7 @@
 --   Errands:            "errands", "plan:<name>", "errand:<id>"
 --   Counter:            "counter", "counter:sell[:<key>]", "counter:buy[:<id>]",
 --                       "counter:posts", "counter:bids", "counter:inbox", "counter:send"
---                       (aliases matching WC.Companion.Opens: "selling[:<key>]", "buy[:<id>]")
+--                       (aliases matching WC.Pages.Opens: "selling[:<key>]", "buy[:<id>]")
 --   Settings:           "settings", "settings:<section>"
 --   Equipped slot:      "equip:<slotID>" (resolves live to "item:<equippedID>" or empty slot)
 WC.Pages = WC.Pages or {}

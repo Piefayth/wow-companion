@@ -343,7 +343,7 @@ function front.panel(t, item)
 	t:Lines(e and panelLines(e, w and w.name, e) or {})
 end
 
-WC.Companion.AddTab("Errands", function(p)
+WC.Window.AddTab("Errands", function(p)
 	-- the errands changed or were measured again, the house read: the place shown drawn again (the house
 	-- and the mailbox opening and closing change which steps can be pressed; the player's listings come
 	-- and a cancel goes out and is answered; an item's key come, "Loading")
@@ -352,8 +352,8 @@ WC.Companion.AddTab("Errands", function(p)
 			"ITEM_KEY_ITEM_INFO_RECEIVED", "MAIL_INBOX_UPDATE", "MAIL_SEND_INFO_UPDATE", "CURSOR_CHANGED" })
 	routeFrame()
 	route.frame:Hide()
-	if WC.Companion.Opens then
-		WC.Companion.Opens("errands", function(parsed, came)
+	if WC.Pages and WC.Pages.Opens then
+		WC.Pages.Opens("errands", function(parsed, came)
 			local kind = type(parsed) == "table" and parsed.kind or nil
 			local arg = type(parsed) == "table" and parsed.arg or parsed
 			if kind == "plan" and type(arg) == "string" and arg ~= "" then
@@ -371,7 +371,7 @@ WC.Companion.AddTab("Errands", function(p)
 			else
 				tool:Linked(came)
 			end
-			WC.Companion.ShowTab("Errands")
+			WC.Pages.ShowTab("Errands")
 		end)
 	end
 end, { combat = true })

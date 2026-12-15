@@ -10,6 +10,7 @@ import luagame  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 CORE = os.path.join(ROOT, "addon", "WowCompanion")
+WINDOW_ADDON = os.path.join(ROOT, "addon", "WowCompanion_Window")
 AGENT = os.path.join(ROOT, "addon", "WowCompanion_Agent")
 BAGS = os.path.join(ROOT, "addon", "WowCompanion_Bags")
 LINK = os.path.join(ROOT, "addon", "WowCompanion_Link")
@@ -51,8 +52,9 @@ def test_rename_and_bind_combat():
     """)
     lua.execute(open(os.path.join(LINK, "Conversations.lua"), encoding="utf-8").read())
     lua.execute("WC.Conversations.Rename = function() RENAMED = RENAMED + 1 end")
+    lua.execute(open(os.path.join(WINDOW_ADDON, "WindowStore.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(AGENT, "AgentStore.lua"), encoding="utf-8").read())
-    lua.execute("WC.AgentStore.SetBuilt(TEST_WIN)")
+    lua.execute("WC.WindowStore.SetBuilt(TEST_WIN)")
     lua.execute(open(os.path.join(AGENT, "Rename.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(LINK, "CompanionSettings.lua"), encoding="utf-8").read())
     lua.execute(r"""
@@ -102,6 +104,8 @@ def test_standin_and_window_combat_lock():
         OPEN_PLACE = true
         WC = { 
             Mouse = function() return true end,
+            Window = { Get = function() return win end, Built = function() return win end },
+            Pages = { ShowTab = function() end },
             Companion = { window = function() return win end, ShowTab = function() end },
             PanelShown = function(f) return f:IsShown() end,
             ShowPanel = function(f) if not f:IsShown() then f.opening = (f.opening or 0) + 1 end f:Show() end,
@@ -199,8 +203,10 @@ def test_style_typing_convmenu_and_bags_mode():
     lua.execute(open(os.path.join(CORE, "Style.lua"), encoding="utf-8").read())
     lua.execute("WC.Perf = { Wrap = function(_, fn) return fn end }")
     lua.execute(open(os.path.join(CORE, "Motion.lua"), encoding="utf-8").read())
+    lua.execute(open(os.path.join(WINDOW_ADDON, "WindowStore.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(AGENT, "AgentStore.lua"), encoding="utf-8").read())
-    lua.execute("WC.AgentStore.SetBuilt(UIParent); WC.AgentStore.SetWindowBuilder(function() return UIParent end)")
+    lua.execute("WC.WindowStore.SetBuilt(UIParent); WC.WindowStore.SetWindowBuilder(function() return UIParent end)")
+    lua.execute(open(os.path.join(WINDOW_ADDON, "Drawer.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(AGENT, "ConvMenu.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(SCBAGS, "Open.lua"), encoding="utf-8").read())
     lua.execute(r"""
@@ -298,12 +304,12 @@ def test_moneyrow_done_and_errands_header():
 
 
 def test_static_invariants():
-    wk = open(os.path.join(AGENT, "WindowKeys.lua"), encoding="utf-8").read()
+    wk = open(os.path.join(WINDOW_ADDON, "WindowKeys.lua"), encoding="utf-8").read()
     assert '"TAB"' not in wk
     jobs = open(os.path.join(AGENT, "Jobs.lua"), encoding="utf-8").read()
     assert '{ "PAD2", "Close" }' not in jobs
     # Action 7: drag lock while least set or in combat, cover() on grip OnMouseUp
-    win = open(os.path.join(AGENT, "Window.lua"), encoding="utf-8").read()
+    win = open(os.path.join(WINDOW_ADDON, "Window.lua"), encoding="utf-8").read()
     assert 'if not WC.InCombat() and not InCombatLockdown() and not least then' in win
     # Action 8: Typing checks cell visibility, ToolPage calls LetGo on INPUT_MODE
     typing = open(os.path.join(CORE, "Typing.lua"), encoding="utf-8").read()

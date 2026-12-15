@@ -120,6 +120,7 @@ class WorkbenchApp:
         self.compare_session: Optional[CompanionSession] = None
         self.compare_input: Optional[InputController] = None
         if self.compare_worktree and os.path.isdir(os.path.join(self.compare_worktree, "addon")):
+            self.assets.add_addon_root(os.path.join(self.compare_worktree, "addon"), fallback=True)
             self.compare_session = CompanionSession(
                 worktree_root=self.compare_worktree,
                 screen_w=screen_w,

@@ -1370,6 +1370,7 @@ class CompanionSession:
         # Load real Companion addons in exact WoW dependency order
         addon_specs = [
             ("WowCompanion", "WowCompanion.toc", ()),
+            ("WowCompanion_Window", "WowCompanion_Window.toc", ()),
             ("WowCompanion_Link_Stub", None, ()),
             ("WowCompanion_Market", "WowCompanion_Market.toc", ()),
             ("WowCompanion_Agent", "WowCompanion_Agent.toc", ("Modules.lua", "Export.lua")),
@@ -1483,7 +1484,7 @@ class CompanionSession:
         sv_root = os.path.join(client, "WTF", "Account")
         if not os.path.isdir(sv_root):
             return
-        want = ("WowCompanion.lua", "WowCompanion_Agent.lua", "WowCompanion_Market.lua",
+        want = ("WowCompanion.lua", "WowCompanion_Window.lua", "WowCompanion_Agent.lua", "WowCompanion_Market.lua",
                 "WowCompanion_Bags.lua", "WowCompanion_Errands.lua", "HarvestChecklist.lua")
         for acc in sorted(os.listdir(sv_root)):
             sv_dir = os.path.join(sv_root, acc, "SavedVariables")

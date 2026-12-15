@@ -13,7 +13,7 @@
 -- Keep the visible order while coverage grows. Distances tick in place.
 local C = HarvestChecklist
 local Src = C.Sources
-if not (Src.Companion() and Src.Companion().AddTab) then return end
+if not (Src.Window() and Src.Window().AddTab) then return end
 
 local B, R = C.Book, C.Game
 local S = WC.Style
@@ -36,7 +36,7 @@ end
 local Editor, touched = UI.editor, UI.touched
 local keyOf, player = Fmt.keyOf, Fmt.player
 local WELL_PAD = S.PANEL_PAD
-local function window() local Comp = Src.Companion() return Comp and Comp.window and Comp.window() end
+local function window() local W = Src.Window() return W and W.Get and W.Get() end
 
 -- the rows column's width at the page's width (the design, section 6: one rule at every size)
 local function split(w) return math.floor(math.max(240, math.min(340, w * 0.55))) end
@@ -317,7 +317,8 @@ local function draw()
 	local links
 	local id = ent.place.kind == "thing" and tonumber(ent.place.key:match("^item:(%d+)$"))
 	if id then
-		local canOpen = Src.Companion().CanOpen
+		local Pages = Src.Pages()
+		local canOpen = Pages and Pages.CanOpen
 		links = { quote = MK.currentVisit(), buy = canOpen and canOpen("buy", id), sell = canOpen and canOpen("selling", id) }
 	end
 	local model = List.prepare(ent,links,UI.reader)
@@ -494,11 +495,11 @@ local function enter(it)
 	end
 	-- a link to another tab (the Counter's Sell on this item): that tab, this page beneath it
 	if it.dest and it.dest.place.kind == "link" then
-		local Comp = Src.Companion()
-		if not Comp then return end
+		local Pages = Src.Pages()
+		if not Pages then return end
 		local top = nav:Top().place
-		return Comp.Open(it.dest.place.open, it.dest.place.arg, { key = "compendium:" .. top.id, tab = "Compendium", trail = { "Compendium", P.name(top) },
-			back = function() if Comp.ShowTab then Comp.ShowTab("Compendium") end draw() end })
+		return Pages.Open(it.dest.place.open, it.dest.place.arg, { key = "compendium:" .. top.id, tab = "Compendium", trail = { "Compendium", P.name(top) },
+			back = function() if Pages.ShowTab then Pages.ShowTab("Compendium") end draw() end })
 	end
 	if it.dest then UI.push(it.dest.place) end
 end
@@ -938,19 +939,19 @@ function C.OpenPlace(from, place)
 	if place then browse(place) end
 	nav:Link(from)
 	Rows.setRestoreScroll(0)
-	local Comp = Src.Companion()
-	if Comp and Comp.ShowTab then Comp.ShowTab("Compendium") end
+	local Pages = Src.Pages()
+	if Pages and Pages.ShowTab then Pages.ShowTab("Compendium") end
 	draw()
 end
 function C.OpenFrom(from, key)
 	C.OpenPlace(from, P.thing(key))
 end
 do
-	local Comp = Src.Companion()
-	if Comp and Comp.Opens then
-		Comp.Opens("thing", function(key, from) C.OpenFrom(from, key) end)
-		Comp.Opens("compendium", function(place, from) C.OpenPlace(from, place) end)
-		Comp.Opens("chart", function(arg, from)
+	local Pages = Src.Pages()
+	if Pages and Pages.Opens then
+		Pages.Opens("thing", function(key, from) C.OpenFrom(from, key) end)
+		Pages.Opens("compendium", function(place, from) C.OpenPlace(from, place) end)
+		Pages.Opens("chart", function(arg, from)
 			local id, house = arg, nil
 			if type(arg) == "table" then id, house = arg.item or arg.id, arg.house end
 			if tonumber(id) then C.OpenPlace(from, P.chart(tonumber(id), house)) end
@@ -1190,7 +1191,7 @@ function UI.mount(p)
 	UI.bindPage(p)
 end
 if firstLoad then
-	Src.Companion().AddTab("Compendium", function(p) UI.mount(p) end, { combat = true })
+	Src.Window().AddTab("Compendium", function(p) UI.mount(p) end, { combat = true })
 elseif UI.page then
 	UI.bindPage(UI.page)
 end

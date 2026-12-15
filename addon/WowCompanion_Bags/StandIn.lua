@@ -22,12 +22,12 @@
 -- Closing ours closes the place by the game's own call; Blizzard's handler then hides its frame.
 -- The place closing closes ours when the place opened it. In a fight nothing of ours is asked:
 -- Blizzard's window shows, and ours stands in when the fight ends if the place is still open.
--- With the agents off there is no Companion window: none of this runs.
+-- Without WowCompanion_Window there is no Companion window: none of this runs.
 --
 -- WC.StandIn{ frame = fn() -> their frame, open = fn() -> whether the place is open (the game's
 --   word), close = fn() (the game's own close), show = fn() (our tab shown at its home) } -> s
 --   s.Opened() at the place's opening; s.Closed() at its closing; s.Standing() whether ours stands in
-if not (WC.Companion and WC.Companion.window and WC.Companion.ShowTab) then return end
+if not (WC.Window and WC.Window.Get and WC.Pages and WC.Pages.ShowTab) then return end
 
 -- The controller's pointer is unseen from the opening until ours has stood in (the player, 2026-12-06:
 -- "a flash of our custom controller cursor" on the first opening: the pointer drawn on theirs the frame
@@ -82,7 +82,7 @@ function WC.StandIn(def)
 
 	-- our panel beside theirs: on their corner and always fitting; nil, as it stands alone
 	local function place(theirs)
-		local w = WC.Companion.window()
+		local w = WC.Window.Get()
 		if theirs then
 			local width = theirs:GetWidth() * theirs:GetScale()
 			SetUIPanelAttribute(w, "xoffset", -(width + (GetUIPanelLayoutAttribute("PANEl_SPACING_X") or 0)))
@@ -98,7 +98,7 @@ function WC.StandIn(def)
 	local function standIn(v)
 		local theirs = def.frame()
 		if visit ~= v or v.standing or not (theirs and theirs:IsShown() and def.open()) then return end
-		local w = WC.Companion.window()
+		local w = WC.Window.Get()
 		if not hooked then
 			hooked = true
 			-- ours closing closes the place: the game's own call, and Blizzard hides its frame itself
@@ -183,7 +183,7 @@ function WC.StandIn(def)
 		WC.AfterCombat(function()
 			if v and v.placed and not standing() then
 				place(nil)
-				local w = WC.Companion.window()
+				local w = WC.Window.Get()
 				if v.opening ~= nil and w.opening == v.opening then WC.HidePanel(w) end
 			end
 			prime()

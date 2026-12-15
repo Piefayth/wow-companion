@@ -196,7 +196,7 @@ do
 		if go and go.noCombat then return "Fight" end
 		return nil
 	end
-	-- Shared menu opener (registered by WowCompanion_Agent/ConvMenu.lua) so mouse menus can fall
+	-- Shared menu opener (registered by WowCompanion_Window/Drawer.lua) so mouse menus can fall
 	-- back to our non-protected drawer in combat without Core depending on Agent.
 	function WC.SetMenu(fn) E.menu = fn end
 	function WC.ShowMenu(list, owner)

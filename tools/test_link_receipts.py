@@ -35,7 +35,7 @@ WC.Send=function(...)
     local ok,err=pcall(send,...)
     if not ok then errors[#errors+1]=err end
 end
-""" + "WC.WindowKeys = { PublishSlots = function() end }\n"] + [(agent / f"{name}.lua").read_text(encoding="utf-8")
+""" + "WC.ChatTab = { PublishSlots = function() end }\n"] + [(agent / f"{name}.lua").read_text(encoding="utf-8")
         for name in ("JobsModel", "Jobs", "Steps", "Agent")])
 lua.execute(r"""
 local audit = function() end
@@ -173,8 +173,8 @@ WC = {Link={Handle=function(k,h) handlers[k]=h end, Unheard=noop, Settings=funct
 for name in ("Strip", "Conversations", "CompanionSettings"):
     lua.execute((addon / f"WowCompanion_Link/{name}.lua").read_text(encoding="utf-8"))
 lua.execute(link[link.index("function handlers.notice"):link.index("-- dev_load >>>")])
-window = (addon / "WowCompanion_Agent/Window.lua").read_text(encoding="utf-8")
-lua.execute(window[window.index("local function editor(slot)"):window.index("-- A deliberate click")] + """
+chat = (addon / "WowCompanion_Agent/ChatTab.lua").read_text(encoding="utf-8")
+lua.execute(chat[chat.index("local function editor(slot)"):chat.index("local function writingSurface")] + """
 local command, key = WC.Strip.Command
 function WC.Strip.Command(...) key=command(...) return key end
 local b=editor("l1")

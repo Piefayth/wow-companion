@@ -1245,20 +1245,22 @@ WC.Provide("errands", "Errands", {
 }, { rank = 10 })
 
 -- the agents' view of the list, in the context export
-WC.Export.Section("errands", function(line)
-	line("-- the player's errands, newest first: WC.Errands.Add/Remove/Edit (rules)")
-	local open = E.List()
-	if #open == 0 then line("none") end
-	for _, e in ipairs(open) do
-		local kinds = {}
-		for k in pairs(e.done or {}) do kinds[#kinds + 1] = k end
-		table.sort(kinds)
-		local p, at = E.Where(e), ""
-		if e.place and e.place.nearest then at = " @nearest " .. e.place.nearest .. (e.place.line and (":" .. e.place.line) or "") end
-		if p then at = at .. (" @%d %.1f,%.1f"):format(p.map, p.x, p.y) end
-		local failed = e.failed and ("  FAILED %s: %s"):format(date("%H:%M", e.failed.at), e.failed.why) or ""
-		local p = E.Progress(e)
-		local got = p and (" %d/%d"):format(p.got, p.of) or ""
-		line(("%d: %s%s  [done: %s%s]%s"):format(e.id, e.text, at, table.concat(kinds, ", "), got, failed))
-	end
-end)
+if WC.Export and WC.Export.Section then
+	WC.Export.Section("errands", function(line)
+		line("-- the player's errands, newest first: WC.Errands.Add/Remove/Edit (rules)")
+		local open = E.List()
+		if #open == 0 then line("none") end
+		for _, e in ipairs(open) do
+			local kinds = {}
+			for k in pairs(e.done or {}) do kinds[#kinds + 1] = k end
+			table.sort(kinds)
+			local p, at = E.Where(e), ""
+			if e.place and e.place.nearest then at = " @nearest " .. e.place.nearest .. (e.place.line and (":" .. e.place.line) or "") end
+			if p then at = at .. (" @%d %.1f,%.1f"):format(p.map, p.x, p.y) end
+			local failed = e.failed and ("  FAILED %s: %s"):format(date("%H:%M", e.failed.at), e.failed.why) or ""
+			local p = E.Progress(e)
+			local got = p and (" %d/%d"):format(p.got, p.of) or ""
+			line(("%d: %s%s  [done: %s%s]%s"):format(e.id, e.text, at, table.concat(kinds, ", "), got, failed))
+		end
+	end)
+end

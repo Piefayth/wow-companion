@@ -1069,23 +1069,23 @@ if WC.Pages and WC.Pages.Register then
 			return Store.read(ent.reader,bookPage,model,parsed,place,ctx)
 		end,
 		canTab = function()
-			local Comp = C.Sources.Companion()
-			return Comp ~= nil and (Comp.CanOpen and (Comp.CanOpen("compendium") or Comp.CanOpen("thing")) or Comp.ShowTab ~= nil)
+			local Pages = C.Sources.Pages()
+			return Pages ~= nil and (Pages.CanOpen and (Pages.CanOpen("compendium") or Pages.CanOpen("thing")) or Pages.ShowTab ~= nil)
 		end,
 		openTab = function(parsed, from)
-			local Comp = C.Sources.Companion()
-			if not Comp then return false end
+			local Pages = C.Sources.Pages()
+			if not Pages then return false end
 			local place = placeFromParsed(parsed)
-			if place and Comp.CanOpen and Comp.CanOpen("compendium", place) then
-				Comp.Open("compendium", place, from)
+			if place and Pages.CanOpen and Pages.CanOpen("compendium", place) then
+				Pages.Open("compendium", place, from)
 				return true
 			end
 			local thingKey = parsed.sub == "item" and parsed.itemID and ("item:" .. parsed.itemID) or parsed.raw
-			if parsed.kind == "thing" and Comp.CanOpen and Comp.CanOpen("thing", thingKey) then
-				Comp.Open("thing", thingKey, from)
+			if parsed.kind == "thing" and Pages.CanOpen and Pages.CanOpen("thing", thingKey) then
+				Pages.Open("thing", thingKey, from)
 				return true
 			end
-			if Comp.ShowTab then Comp.ShowTab("Compendium"); return true end
+			if Pages.ShowTab then Pages.ShowTab("Compendium"); return true end
 			return false
 		end,
 	})
@@ -1104,8 +1104,8 @@ if WC.Pages and WC.Pages.Register then
 				{ kind = "door", key = "chart:item:" .. id, label = "ITEM", name = WC.ItemName(id) or ("Item " .. id),
 					icon = R.ItemIcon(id), dest = WC.Row.To("item:" .. id) },
 			}
-			local Comp = C.Sources.Companion()
-			if Comp and Comp.CanOpen and Comp.CanOpen("buy", id) then
+			local Pages = C.Sources.Pages()
+			if Pages and Pages.CanOpen and Pages.CanOpen("buy", id) then
 				items[#items + 1] = { kind = "door", key = "chart:buy:" .. id, name = "View listings",
 					detail = "Counter", dest = WC.Row.To("counter:buy:" .. id) }
 			end
@@ -1122,21 +1122,21 @@ if WC.Pages and WC.Pages.Register then
 			}
 		end,
 		canTab = function()
-			local Comp = C.Sources.Companion()
-			return Comp ~= nil and (Comp.CanOpen and (Comp.CanOpen("chart") or Comp.CanOpen("thing")) or Comp.ShowTab ~= nil)
+			local Pages = C.Sources.Pages()
+			return Pages ~= nil and (Pages.CanOpen and (Pages.CanOpen("chart") or Pages.CanOpen("thing")) or Pages.ShowTab ~= nil)
 		end,
 		openTab = function(parsed, from)
-			local Comp = C.Sources.Companion()
-			if not Comp then return false end
-			if Comp.CanOpen and Comp.CanOpen("chart", { item = parsed.arg, house = parsed.sub }) then
-				Comp.Open("chart", { item = parsed.arg, house = parsed.sub }, from)
+			local Pages = C.Sources.Pages()
+			if not Pages then return false end
+			if Pages.CanOpen and Pages.CanOpen("chart", { item = parsed.arg, house = parsed.sub }) then
+				Pages.Open("chart", { item = parsed.arg, house = parsed.sub }, from)
 				return true
 			end
-			if Comp.CanOpen and Comp.CanOpen("thing", "item:" .. parsed.arg) then
-				Comp.Open("thing", "item:" .. parsed.arg, from)
+			if Pages.CanOpen and Pages.CanOpen("thing", "item:" .. parsed.arg) then
+				Pages.Open("thing", "item:" .. parsed.arg, from)
 				return true
 			end
-			if Comp.ShowTab then Comp.ShowTab("Compendium"); return true end
+			if Pages.ShowTab then Pages.ShowTab("Compendium"); return true end
 			return false
 		end,
 	})

@@ -1,5 +1,5 @@
 -- The controller's focus visuals on the Companion window, in the window's own
--- bronze (tools/make_focus_art.py): the glow round the focused window and the
+-- bronze (tools/art/make_focus_art.py): the glow round the focused window and the
 -- pointer at the selected element. Blizzard's are a saturated yellow.
 --
 -- The glow: the window's FrameGlow (ButtonFrameTemplate's child, shown by
@@ -17,7 +17,7 @@
 -- repaint it, so Blizzard's callers stay secure. Where the page holds the whole
 -- d-pad, ours is drawn clear.
 
-local ART = [[Interface\AddOns\WowCompanion_Agent\Art\%s-2]]
+local ART = [[Interface\AddOns\WowCompanion_Window\Art\%s-2]]
 
 -- the glow texture: 128 texels, slice margins 48, the rim's outer edge 32 in
 -- from its edge; 2 texels a screen pixel at the window's 1.333 px a unit
@@ -31,7 +31,7 @@ local TAB_W, TAB_H, TAB_LEFT, TAB_UP = 96, 48, 8, 12
 
 -- what outlives this file's second run (WC.Kept): the hooks, the event frame, K.glows (frame ->
 -- dressed glow state: { tabGlow? }), K.pointers (frame -> true | idleFn), and K.saved (Blizzard's art)
-local K = WC.Kept("Agent/FocusArt")
+local K = WC.Kept("Window/FocusArt")
 K.glows = K.glows or {}
 K.pointers = K.pointers or {}
 
@@ -190,6 +190,6 @@ WC.FocusArt = {
 		K.pointers[frame] = idle
 		sync()
 	end,
-	-- WindowKeys.lua and ConvMenu.lua, as the keys or drawer change
+	-- WindowKeys.lua and Drawer.lua, as the keys or drawer change
 	Sync = sync,
 }

@@ -463,14 +463,19 @@ class AssetStore:
         self.missing_textures: set = set()
         self.missing_atlases: set = set()
         self.extra_addon_roots: List[str] = []
+        self.fallback_addon_roots: List[str] = []
 
         self._load_all()
 
-    def add_addon_root(self, root: str) -> None:
+    def add_addon_root(self, root: str, fallback: bool = False) -> None:
         norm = os.path.abspath(root)
         default_root = os.path.abspath(os.path.join(self.worktree_root, "addon"))
-        if norm != default_root and norm not in self.extra_addon_roots:
-            self.extra_addon_roots.insert(0, norm)
+        target = self.fallback_addon_roots if fallback else self.extra_addon_roots
+        if norm != default_root and norm not in target:
+            if fallback:
+                target.append(norm)
+            else:
+                target.insert(0, norm)
             # Clear cached misses so newly registered addon textures resolve cleanly
             for k in [k for k, v in self._texture_cache.items() if v is None]:
                 del self._texture_cache[k]
@@ -852,7 +857,7 @@ class AssetStore:
         if not low.startswith(prefix):
             return None
         parts = norm[len(prefix):].split("\\")
-        roots = [*self.extra_addon_roots, os.path.join(self.worktree_root, "addon")]
+        roots = [*self.extra_addon_roots, os.path.join(self.worktree_root, "addon"), *self.fallback_addon_roots]
         for base in roots:
             candidate = os.path.join(base, *parts)
             if os.path.isfile(candidate):

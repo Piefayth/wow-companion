@@ -11,6 +11,7 @@ from wowsim.market import COUNTER_GAME as COUNTER
 
 ROOT = str(REPO_ROOT)
 CORE = str(DEFAULT_ADDON_ROOT / "WowCompanion")
+WINDOW_ADDON = str(DEFAULT_ADDON_ROOT / "WowCompanion_Window")
 AGENT = str(DEFAULT_ADDON_ROOT / "WowCompanion_Agent")
 LINK = str(DEFAULT_ADDON_ROOT / "WowCompanion_Link")
 
@@ -129,6 +130,7 @@ def window(extra: Iterable[str] = ()) -> Any:
     load_addon_files(lua, (
         "WowCompanion/ItemNames.lua", "WowCompanion/Background.lua", "WowCompanion/Style.lua",
         "WowCompanion/ScrollBar.lua", "WowCompanion/Row.lua", "WowCompanion/Motion.lua",
+        "WowCompanion_Window/WindowStore.lua",
         "WowCompanion_Agent/AgentStore.lua", "WowCompanion_Agent/Transcript.lua",
     ))
     for chunk in extra:
@@ -313,7 +315,7 @@ WC.Link = {
 	end,
 	Current = function() return VIEW_SLOT end,
 }
-WC.Window = {}
+WC.Window = { AddTab = function() end, Get = function() return WINDOW end, Built = function() return WINDOW end, RIM = 6, RULE_FOOT = 37, FOOT = 32, FOOT_TOP = 41, FOOT_MID = 22, FOOT_PAD = 12 }
 WC.FocusArt = { Sync = function() end }
 WC.Perf = { Wrap = function(_, fn) return fn end, Trace = function() end, Describe = function() end }
 FOCUSED_FRAME = nil
@@ -328,8 +330,9 @@ WC.ReturnFocus = function(f)
 end
 WC.Say = function() end
 WC.AfterCombat = function(fn) if not COMBAT then fn() end end
-WC.ConvMenu = { Open = function() return false end, Show = function(menu, anchor, owner) LAST_MENU, MENU_ANCHOR, MENU_OWNER = menu, anchor, owner end }
-BUS.MENU_SHOW = { function(menu, anchor, owner) WC.ConvMenu.Show(menu, anchor, owner) end }
+WC.Drawer = { Open = function() return false end, Close = function() end, Show = function(menu, anchor, owner) LAST_MENU, MENU_ANCHOR, MENU_OWNER = menu, anchor, owner end }
+WC.ConvMenu = WC.Drawer
+BUS.MENU_SHOW = { function(menu, anchor, owner) WC.Drawer.Show(menu, anchor, owner) end }
 
 local skin = { id = 7, plan = "Silithus", text = "Skin scorpids", done = { have = { item = 8170, count = 20 } },
 	place = { npc = 11735 }, note = "North camp" }
@@ -365,6 +368,8 @@ WINDOW.headerBand = CreateFrame("Frame", nil, WINDOW)
 WINDOW.headerBand:SetSize(800, 32)
 WINDOW.convWell = CreateFrame("Frame", nil, WINDOW.headerBand)
 WINDOW.chatWell = CreateFrame("Frame", nil, WINDOW)
+WINDOW.chatWell.host = { head = WINDOW.convWell }
+WINDOW.pages = { [1] = WINDOW.chatWell }
 WINDOW.askWell = CreateFrame("Frame", nil, WINDOW)
 WINDOW.footRule = CreateFrame("Frame", nil, WINDOW)
 WINDOW.messages = { Layout = function() LAYOUT_CALLS = (LAYOUT_CALLS or 0) + 1 end }
@@ -392,6 +397,9 @@ WC.Companion = {
 REGISTER_STUB_COMPENDIUM = r"""
 local S = WC.Style
 WC.Pages.SetShowTab(function(name) SHOWN_TAB = name return true end)
+for _, kind in ipairs({ "compendium", "thing", "errands", "counter", "chart" }) do
+	WC.Pages.Opens(kind, function(arg, from) OPENED_TAB = { kind = kind, arg = arg, from = from } end)
+end
 WC.Pages.Register("compendium", {
 	tab = "Compendium",
 	row = function(p, key, step)
@@ -559,13 +567,24 @@ def panel_runtime() -> Any:
         "WowCompanion_Errands/ErrandsPages.lua", "WowCompanion_Bags/AuctionBuy.lua",
         "WowCompanion_Bags/AuctionCounter.lua", "WowCompanion_Bags/MailPlaces.lua",
         "WowCompanion_Bags/CounterPages.lua", "WowCompanion/Motion.lua",
+        "WowCompanion_Window/WindowStore.lua", "WowCompanion_Window/WindowKeys.lua",
         "WowCompanion_Agent/AgentStore.lua", "WowCompanion_Agent/PanelBuild.lua",
-        "WowCompanion_Agent/Panel.lua", "WowCompanion_Agent/WindowKeys.lua",
+        "WowCompanion_Agent/Panel.lua",
     ))
-    lua.execute("WC.AgentStore.SetBuilt(WINDOW); WC.AgentStore.SetWindowBuilder(function() return WINDOW end); WowCompanion_ViewSlot = function() return VIEW_SLOT end")
+    lua.execute("WC.WindowStore.SetBuilt(WINDOW); WC.WindowStore.SetWindowBuilder(function() return WINDOW end); WowCompanion_ViewSlot = function() return VIEW_SLOT end")
     lua.execute(REGISTER_STUB_COMPENDIUM)
-    window_src = Path(AGENT, "Window.lua").read_text(encoding="utf-8")
-    lua.execute(window_src[window_src.index("local RIM ="):window_src.index("local TAB_ART")] + """
+    window_src = Path(WINDOW_ADDON, "Window.lua").read_text(encoding="utf-8")
+    chat_src = Path(AGENT, "ChatTab.lua").read_text(encoding="utf-8")
+    lua.execute(
+        window_src[window_src.index("local RIM ="):window_src.index("-- The tabs")]
+        + "\nlocal K = WC.Kept('Agent/ChatTab')\nlocal ASK_H = 28\n"
+        + chat_src[chat_src.index("local function publishSlots"):chat_src.index("-- Agent/Link Status facts")]
+        + "\n"
+        + chat_src[chat_src.index("local function layoutChatRoom"):chat_src.index("local function chatInsides")]
+        + """
+        WINDOW.tabOpts = { [1] = { isChat = true, onLayout = layoutChatRoom } }
+        WC.WindowKeys.PublishSlots = publishSlots
+        WC.Module("ChatTabSlots"):On("PANEL_SLOTS_CHANGED", publishSlots)
         WC.CanShowPassive = function() return true end
         function WINDOW.UpdateTabCombat() end
         function WINDOW.placeRoom(publication) WC.Window.LayoutRoom(WINDOW, publication) end
@@ -589,7 +608,7 @@ function geterrorhandler() return function(e) error(tostring(e), 0) end end
 local loggedIn = false
 function IsLoggedIn() return loggedIn end
 function LOGIN()
-	for _, name in ipairs({"WowCompanion", "WowCompanion_Link", "WowCompanion_Agent"}) do FIRE("ADDON_LOADED", name) end
+	for _, name in ipairs({"WowCompanion", "WowCompanion_Window", "WowCompanion_Link", "WowCompanion_Agent"}) do FIRE("ADDON_LOADED", name) end
 	RUN_TIMERS()
 	loggedIn = true
 	FIRE("PLAYER_LOGIN")
@@ -1043,7 +1062,7 @@ assert(WC.Companion.built() == nil, "Companion window must defer under lockdown"
 assert(not WC.ItemView.Ready(), "ItemView must defer under lockdown")
 LOCKDOWN = false
 FIRE("PLAYER_REGEN_ENABLED")
-assert(not WC.Kept("Agent/WindowKeys").legendTimer)
+assert(not WC.Kept("Window/Keys").legendTimer)
 WC.Jobs.Refresh()
 WC.Send("LEGEND_HOLD", 0.5)
 assert(WC.Companion.window() == nil, "logFrame() must guard WC.CursorLocked() while Combat restriction is still active!")
@@ -1072,10 +1091,13 @@ CORE_AND_AGENT_FILES = (
     os.path.join(LINK, "CompanionSettings.lua"), os.path.join(CORE, "ToolMouse.lua"),
     os.path.join(CORE, "Row.lua"), os.path.join(CORE, "PageChrome.lua"), os.path.join(CORE, "ToolPage.lua"),
     os.path.join(CORE, "Motion.lua"),
-    os.path.join(AGENT, "AgentStore.lua"), os.path.join(AGENT, "FocusArt.lua"), os.path.join(AGENT, "ItemView.lua"),
+    os.path.join(WINDOW_ADDON, "WindowStore.lua"), os.path.join(WINDOW_ADDON, "FocusArt.lua"),
+    os.path.join(WINDOW_ADDON, "Drawer.lua"), os.path.join(WINDOW_ADDON, "WindowKeys.lua"),
+    os.path.join(WINDOW_ADDON, "Window.lua"),
+    os.path.join(AGENT, "AgentStore.lua"), os.path.join(AGENT, "ItemView.lua"),
     os.path.join(AGENT, "Transcript.lua"), os.path.join(AGENT, "JobsModel.lua"), os.path.join(AGENT, "Jobs.lua"),
     os.path.join(AGENT, "PanelBuild.lua"), os.path.join(AGENT, "Panel.lua"), os.path.join(AGENT, "ConvMenu.lua"),
-    os.path.join(AGENT, "WindowKeys.lua"), os.path.join(AGENT, "ConvList.lua"), os.path.join(AGENT, "Window.lua"),
+    os.path.join(AGENT, "ConvList.lua"), os.path.join(AGENT, "ChatTab.lua"),
 )
 
 
@@ -1142,19 +1164,31 @@ WC.Panel = { ApplyStream = function(_, spec) PAGE = spec end }
 C_Timer.NewTicker = function() return { Cancel = function() end } end
 WC.Saved = function() end
 WC.CursorLocked = function() return false end
-WC.Window = { buildLog = function()
-	local f = CreateFrame("Frame", "WowCompanionLog")
-	f.convButtons, f.usageMeters = {}, { Paint = function() end }
-	f.selectAsk = function() end
-	f.messages = WC.Transcript.newTranscript(f)
-	-- Observe the activity the transcript actually committed. Captions belong to its live view.
-	local function activity(self)
-		CAPTION = self.live and self.live.view and self.live.view.caption
-	end
-	hooksecurefunc(f.messages, "SetLive", activity)
-	hooksecurefunc(f.messages, "EndLive", activity)
-	hooksecurefunc(f.messages, "Clear", activity)
-	return f
-end }
+WC.Drawer = { Open = function() return false end, Close = function() end }
+WC.ChatTab = { PublishSlots = function() end }
+WC.Window = {
+	buildLog = function()
+		local f = CreateFrame("Frame", "WowCompanionLog")
+		f.convButtons, f.usageMeters = {}, { Paint = function() end }
+		f.selectAsk = function() end
+		f.messages = WC.Transcript.newTranscript(f)
+		-- Observe the activity the transcript actually committed. Captions belong to its live view.
+		local function activity(self)
+			CAPTION = self.live and self.live.view and self.live.view.caption
+		end
+		hooksecurefunc(f.messages, "SetLive", activity)
+		hooksecurefunc(f.messages, "EndLive", activity)
+		hooksecurefunc(f.messages, "Clear", activity)
+		return f
+	end,
+	Get = function()
+		if not WC.WindowStore.Built() then
+			WC.WindowStore.SetBuilt(WC.Window.buildLog())
+		end
+		return WC.WindowStore.Built()
+	end,
+	Built = function() return WC.WindowStore.Built() end,
+	Toggle = function() end,
+}
 HEARD = true
 """

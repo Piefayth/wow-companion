@@ -234,30 +234,30 @@ WC.Pages.Register("counter", {
 		return nil
 	end,
 	canTab = function(parsed)
-		if not WC.Companion then return false end
+		if not WC.Pages then return false end
 		if parsed.kind == "sell" and parsed.arg then
-			return WC.Companion.CanOpen and WC.Companion.CanOpen("selling", parsed.arg) or WC.Companion.ShowTab ~= nil
+			return WC.Pages.CanOpen("selling", parsed.arg) or WC.Pages.CanShowTab("Counter")
 		end
 		if parsed.kind == "buy" and tonumber(parsed.arg) then
-			return WC.Companion.CanOpen and WC.Companion.CanOpen("buy", tonumber(parsed.arg)) or WC.Companion.ShowTab ~= nil
+			return WC.Pages.CanOpen("buy", tonumber(parsed.arg)) or WC.Pages.CanShowTab("Counter")
 		end
-		return (WC.Companion.CanOpen and WC.Companion.CanOpen("counter", parsed)) or WC.Companion.ShowTab ~= nil
+		return WC.Pages.CanOpen("counter", parsed) or WC.Pages.CanShowTab("Counter")
 	end,
 	openTab = function(parsed, from)
-		if not WC.Companion then return false end
-		if parsed.kind == "sell" and WC.Companion.CanOpen and WC.Companion.CanOpen("selling", parsed.arg) then
-			WC.Companion.Open("selling", parsed.arg, from)
+		if not WC.Pages then return false end
+		if parsed.kind == "sell" and WC.Pages.CanOpen("selling", parsed.arg) then
+			WC.Pages.Open("selling", parsed.arg, from)
 			return true
 		end
-		if parsed.kind == "buy" and tonumber(parsed.arg) and WC.Companion.CanOpen and WC.Companion.CanOpen("buy", tonumber(parsed.arg)) then
-			WC.Companion.Open("buy", tonumber(parsed.arg), from)
+		if parsed.kind == "buy" and tonumber(parsed.arg) and WC.Pages.CanOpen("buy", tonumber(parsed.arg)) then
+			WC.Pages.Open("buy", tonumber(parsed.arg), from)
 			return true
 		end
-		if WC.Companion.CanOpen and WC.Companion.CanOpen("counter", parsed) then
-			WC.Companion.Open("counter", parsed, from)
+		if WC.Pages.CanOpen("counter", parsed) then
+			WC.Pages.Open("counter", parsed, from)
 			return true
 		end
-		if WC.Companion.ShowTab then WC.Companion.ShowTab("Counter"); return true end
+		if WC.Pages.ShowTab then return WC.Pages.ShowTab("Counter") end
 		return false
 	end,
 })

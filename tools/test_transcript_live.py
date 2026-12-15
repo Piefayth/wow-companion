@@ -128,8 +128,8 @@ HEARTBEAT = r"""
 local window = CreateFrame("Frame", "WowCompanionLog")
 local t = WC.Transcript.newTranscript(window)
 window.messages = t
-WC.AgentStore.SetBuilt(window)
-WC.AgentStore.SetWindowBuilder(function() return window end)
+WC.WindowStore.SetBuilt(window)
+WC.WindowStore.SetWindowBuilder(function() return window end)
 WC.Companion.window = function() return window end
 WC.Companion.built = function() return window end
 WC.Companion.compacting = function() return false end
@@ -206,8 +206,8 @@ WowCompanionAgentDB.jobModel = {jobs={[id]=job}}
 local window = CreateFrame("Frame", "WowCompanionLog")
 local t = WC.Transcript.newTranscript(window)
 window.messages = t
-WC.AgentStore.SetBuilt(window)
-WC.AgentStore.SetWindowBuilder(function() return window end)
+WC.WindowStore.SetBuilt(window)
+WC.WindowStore.SetWindowBuilder(function() return window end)
 WC.Companion.window = function() return window end
 WC.Companion.built = WC.Companion.window
 WC.Companion.compacting = function() return false end
@@ -235,8 +235,8 @@ DETAILS = r"""
 local window = CreateFrame("Frame", "WowCompanionLog")
 local t = WC.Transcript.newTranscript(window)
 window.messages, window.chatWell = t, t.scroll
-WC.AgentStore.SetBuilt(window)
-WC.AgentStore.SetWindowBuilder(function() return window end)
+WC.WindowStore.SetBuilt(window)
+WC.WindowStore.SetWindowBuilder(function() return window end)
 WC.Companion.built = function() return window end
 WC.Companion.window = WC.Companion.built
 WC.Companion.compacting = function() return false end
@@ -998,8 +998,9 @@ def main():
     if got != HEARTBEAT_WANT:
         print("FAIL a running job as the heartbeat comes and goes:\n%s\nwanted:\n%s" % (got, HEARTBEAT_WANT))
         failed += 1
+    drawer = open(os.path.join(os.path.dirname(AGENT), "WowCompanion_Window", "Drawer.lua"), encoding="utf-8").read()
     menu = open(os.path.join(AGENT, "ConvMenu.lua"), encoding="utf-8").read()
-    window(jobs + [menu]).execute(DETAILS)
+    window(jobs + [drawer, menu]).execute(DETAILS)
     agent = open(os.path.join(AGENT, "Agent.lua"), encoding="utf-8").read()
     for mouse in ("true", "false"):
         for case in (SWITCH, ATOMIC):

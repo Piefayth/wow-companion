@@ -55,15 +55,8 @@ WC.Companion.Opens = WC.Pages.Opens
 WC.Companion.CanOpen = WC.Pages.CanOpen
 WC.Companion.Open = WC.Pages.Open
 WC.Companion.ShowTab = WC.Pages.ShowTab
-WC.Companion.built = WC.AgentStore.Built
-WC.Companion.window = WC.AgentStore.Window
-WC.AgentStore.SetWindowBuilder(function()
-	if not win then
-		win = WC.Window.buildLog()
-		WC.AgentStore.SetBuilt(win)
-	end
-	return win
-end)
+WC.Companion.built = WC.Window.Built
+WC.Companion.window = WC.Window.Get
 WC.AgentStore.SetConversationHandler(function(slot)
 	local prev = WC.AgentStore.ViewSlot()
 	WC.AgentStore.SetViewSlot(slot)
@@ -133,7 +126,7 @@ win = WC.Companion.window()
 assert(not errandsPage.failed, "Errands tab fill failed: " .. tostring(errandsPage.failed))
 assert(not counterPage.failed, "Counter tab fill failed: " .. tostring(counterPage.failed))
 win:Show()
-local winKeysFrame = WC.Kept("Agent/WindowKeys").keys
+local winKeysFrame = WC.Kept("Window/Keys").keys
 local rowsK = WC.Kept("Rows")
 local function tickWindowKeys(dt)
 	if winKeysFrame:IsVisible() then winKeysFrame.scripts.OnUpdate(winKeysFrame, dt or .05) end
@@ -191,7 +184,7 @@ assert(COMPETING_OWNERS("PAD1") == 1 and COMPETING_OWNERS("PADDLEFT") == 1)
 do
 	tickWindowKeys(1)
 	assert(not winKeysFrame:IsShown() and not winKeysFrame.scripts.OnUpdate, "idle input driver still active")
-	local timer=assert(WC.Kept("Agent/WindowKeys").legendTimer)
+	local timer=assert(WC.Kept("Window/Keys").legendTimer)
 	local prompts, reads, calls = WC.WindowKeys.KeyPrompts, BIND_READS, 0
 	WC.WindowKeys.KeyPrompts = function(w) calls = calls + 1 return prompts(w) end
 	for i = 1, 600 do
@@ -755,7 +748,7 @@ for i=1,12 do
 	local k=5.83/.12*i/120
 	local want=.55+.45*(1+k)*math.exp(-k)
 	assert(math.abs(win:GetAlpha()-want)<1e-6 and win:GetAlpha()==pRoot:GetAlpha())
-	assert(not winKeysFrame.scripts.OnUpdate and not WC.Kept("Agent/WindowKeys").legendTimer)
+	assert(not winKeysFrame.scripts.OnUpdate and not WC.Kept("Window/Keys").legendTimer)
 end
 tickWindowKeys(1.0)
 assert(math.abs(win:GetAlpha() - 0.55) < 0.02 and math.abs(pRoot:GetAlpha() - 0.55) < 0.02,
@@ -914,7 +907,7 @@ TICK(0.016, true)
 assert(runs == 1 and not queue.head and queue == bgK.deferred)
 
 -- Capture pre-dev-load hook identities so DEV_LOAD_RERUN_ASSERT proves closures were replaced!
-local preHooks = WC.Kept("Agent/WindowKeys").hooks
+local preHooks = WC.Kept("Window/Keys").hooks
 PRE_DEVLOAD_GLOW_FN = preHooks and preHooks.glowHide
 PRE_DEVLOAD_WIN_FN = preHooks and preHooks.winHide
 local function getRefreshCallbacks()
@@ -945,7 +938,7 @@ assert(WC.WindowKeys.PointerIdle() == false, "Settings pointer visibility must s
 assert(PRESS_KEY("PADDDOWN", true) and PRESS_KEY("PADDDOWN", false), "Settings pad must survive dev-load")
 assert(COUNT_BINDINGS(win) == 11, "single owner bindings must survive dev-load")
 -- Verify WindowKeys.lua re-run re-bound FrameGlow OnHide, win OnHide, and Gamepad.RefreshFrameFocus to NEW closures!
-local wkK = WC.Kept("Agent/WindowKeys")
+local wkK = WC.Kept("Window/Keys")
 assert(wkK.hooks.glowHide ~= PRE_DEVLOAD_GLOW_FN and wkK.hooks.winHide ~= PRE_DEVLOAD_WIN_FN,
 	"WindowKeys.lua dev-load must re-bind KeptHook targets to the new run's focus handler")
 local rCbs = {}
@@ -1008,7 +1001,7 @@ local function pad(key)
 	assert(PRESS_KEY(key, true) and PRESS_KEY(key, false), key)
 end
 local menu = WCConvMenu
-local drawer = WC.Kept("Agent/ConvMenu")
+local drawer = WC.Kept("Window/Drawer")
 local function checkDrawer(from, dir)
 	local page = drawer.page
 	assert(drawer.motion:IsActive() and drawer.clip.clips)
@@ -1283,7 +1276,7 @@ def main():
         os.path.join(CORE, "SettingsPage.lua"),
         os.path.join(CORE, "Motion.lua"),
         os.path.join(AGENT, "Transcript.lua"),
-        os.path.join(AGENT, "WindowKeys.lua"),
+        os.path.join(ROOT, "addon", "WowCompanion_Window", "WindowKeys.lua"),
     ):
         lua.execute(open(path, encoding="utf-8").read())
     assert lua.execute(DEV_LOAD_RERUN_ASSERT) == "ok"
@@ -1338,7 +1331,7 @@ def main():
                 for tpl in (p.strip() for p in m.group(1).split(",") if p.strip()):
                     assert tpl in parentless_safe, \
                         f"{os.path.relpath(lua_path, ROOT)}: WC.ChildFrame passes parentless-unsafe template {tpl!r}"
-    win_src = open(os.path.join(AGENT, "Window.lua"), encoding="utf-8").read()
+    win_src = open(os.path.join(ROOT, "addon", "WowCompanion_Window", "Window.lua"), encoding="utf-8").read()
     assert "PanelTopTabButtonTemplate" not in win_src, "Window.lua must use plain WC.ChildFrame buttons, not PanelTopTabButtonTemplate"
 
     print("combat window (Option A single-owner): all audit5 fixes, parentless-safe ChildFrame templates, Alt-Z/mouse attr, WCBindCapture, Settings host/anchor, WC.AfterCursor cold reload, model picker, badge, footer and dev-load re-run verified")

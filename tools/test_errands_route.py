@@ -752,6 +752,8 @@ def main():
     o = walk(lua.eval("TOOL"))
     # Actual triangle drawer input: hold in place, abort on moving off, never commit twice.
     lua.execute("WC.Saved = WC.Saved or function() end")
+    lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Window", "WindowStore.lua"), encoding="utf-8").read())
+    lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Window", "Drawer.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Agent", "AgentStore.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Agent", "ConvMenu.lua"), encoding="utf-8").read())
     lua.execute("""
@@ -759,7 +761,7 @@ def main():
         SetOverrideBindingClick, ClearOverrideBindings = function() end, function() end
         WC.FocusArt = { Sync = function() end }
         WC.Keys = function() end
-        WC.AgentStore.SetBuilt(PAGE)
+        WC.WindowStore.SetBuilt(PAGE)
         WC.Companion.built = function() return PAGE end
         local n = 0
         local list = {{"Remove",function() n=n+1 end,hold=WC.HOLD},{"Guide",function() end}}

@@ -25,7 +25,7 @@ HOUSE, pending, archived = "Horde", {}, {}
 WC.Market.Open=function() return HOUSE end
 WC.Trade={LookItem=function(id,done) pending[#pending+1]={id=id, house=HOUSE, done=done} end}
 WC.Market.Series=function(h,id) return h=="Horde" and id==102 and archived or {} end
-WC.Companion.CanOpen=function(to) return to=="buy" end
+WC.Pages.CanOpen=function(to) return to=="buy" end
 p:Show()
 function item(id) u.push(C.BookPlaces.thing("item:"..id)) end
 function row(key)
@@ -159,12 +159,12 @@ assert(#actual==1 and actual[1].low==48 and PV.facts()[1]:GetText():match("48c e
     if not links:
         sys.exit("Pages.lua's openers not found")
     lua.execute("local Pages = {}; local K = { destinations = {} }\n" + links.group(0) +
-                "\nWC.Companion.Opens, WC.Companion.CanOpen, WC.Companion.Open = Pages.Opens, Pages.CanOpen, Pages.Open")
+                "\nWC.Pages.Opens, WC.Pages.CanOpen, WC.Pages.Open = Pages.Opens, Pages.CanOpen, Pages.Open")
     lua.execute(r"""
 u.shift:SetSize(560,360);u.lay()
 OPENED={}
-WC.Companion.Opens("buy", function(id) OPENED[#OPENED+1]="buy:"..id end, function() return HOUSE ~= nil end)
-WC.Companion.Opens("selling", function(id) OPENED[#OPENED+1]="sell:"..tostring(id) end, function() return HOUSE ~= nil end)
+WC.Pages.Opens("buy", function(id) OPENED[#OPENED+1]="buy:"..id end, function() return HOUSE ~= nil end)
+WC.Pages.Opens("selling", function(id) OPENED[#OPENED+1]="sell:"..tostring(id) end, function() return HOUSE ~= nil end)
 -- every door to another tab on the page, pressed: each opens what it names
 function doors()
     local said={}

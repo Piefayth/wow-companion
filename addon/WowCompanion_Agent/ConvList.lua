@@ -23,13 +23,14 @@ local function chordText(slot)
 	return ""
 end
 
-local function build(frame, well, current)
+local function build(frame, well, current, onStep)
+	local stepConv = onStep or function() end
 	local pool, open, first, hovered = {}, current or "", 1, nil
 	local states, labels = {}, {}
 	local indicators
 	frame.convButtons = {}
 
-	local title = CreateFrame("Button", nil, well)
+	local title = WC.ChildFrame("Button", well, true)
 	title:SetPoint("LEFT", well, "LEFT", PAD, 0)
 	title.name = S.Font(title, S.FONT.title)
 	title.name:SetPoint("LEFT", 0, S.HeadLine())
@@ -41,14 +42,14 @@ local function build(frame, well, current)
 	frame.convTitle = title
 
 	local function navArrow(label, delta)
-		local b = CreateFrame("Button", nil, well)
+		local b = WC.ChildFrame("Button", well, true)
 		b.name = b:CreateFontString(nil, "OVERLAY", S.FONT.row)
 		b.name:SetPoint("CENTER", 0, S.HeadLine(S.SIZE.row))
 		b.name:SetText(label)
 		b.name:SetTextColor(unpack(S.NAME))
 		b:SetScript("OnEnter", function() if WC.Mouse() then b.name:SetTextColor(unpack(S.GOLD)) end end)
 		b:SetScript("OnLeave", function() b.name:SetTextColor(unpack(S.NAME)) end)
-		b:SetScript("OnClick", function() WC.WindowKeys.StepConversation(delta) end)
+		b:SetScript("OnClick", function() stepConv(delta) end)
 		WC.MarkIgnored(b)
 		b:Hide()
 		return b
@@ -90,7 +91,7 @@ local function build(frame, well, current)
 	end
 
 	for i = 1, POOL do
-		local b = CreateFrame("Button", nil, well)
+		local b = WC.ChildFrame("Button", well, true)
 		b.name = b:CreateFontString(nil, "OVERLAY", S.FONT.row)
 		b.name:SetPoint("LEFT", 0, S.HeadLine(S.SIZE.row))
 		b.name:SetJustifyH("LEFT")
@@ -296,7 +297,7 @@ local function build(frame, well, current)
 	frame.headIndicators = indicators
 	well:HookScript("OnSizeChanged", layout)
 	well:EnableMouseWheel(true)
-	well:SetScript("OnMouseWheel", function(_, delta) WC.WindowKeys.StepConversation(delta > 0 and -1 or 1) end)
+	well:SetScript("OnMouseWheel", function(_, delta) stepConv(delta > 0 and -1 or 1) end)
 	WC.Module("ConvList"):On("INPUT_MODE", layout)
 	layout()
 end

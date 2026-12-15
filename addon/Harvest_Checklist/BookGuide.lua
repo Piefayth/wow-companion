@@ -1,7 +1,7 @@
 -- Compendium live steering guide & Crown overlay (GD).
 local C = HarvestChecklist
 local Src = C.Sources
-if not (Src.Companion() and Src.Companion().AddTab) then return end
+if not (Src.Window() and Src.Window().AddTab) then return end
 
 local B, T, G, R = C.Book, C.Places, C.Grid, C.Game
 local Store, Fmt = C.BookStore, C.BookFormat

@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: Harvest: Compendium
 ## Notes: What Harvest saw, browsed in the Companion window's Compendium tab: what is near, what there is to do, every zone, a search, each thing's page, and the map with the ground never walked under its fog.
-## Dependencies: Harvest, WowCompanion, WowCompanion_Agent
+## Dependencies: Harvest, WowCompanion, WowCompanion_Window
 ## OptionalDeps: WowCompanion_Loot, WowCompanion_Market, Compendium_EGLink, Compendium_DropTables, Compendium_Baseline, Compendium_Places, Compendium_PlacesLocal, Compendium_Spells, Compendium_SpellsLocal, WowCompanion_Items, SimpleController_Keyboard, WowCompanion_Travel
 ## Group: WowCompanion
 ## SavedVariables: HarvestChecklistDB

@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-SRC = os.path.join(ROOT, "addon", "WowCompanion_Agent", "Window.lua")
+SRC = os.path.join(ROOT, "addon", "WowCompanion_Window", "Window.lua")
 LETTER = 10
 
 
@@ -92,7 +92,7 @@ def titles(window):
                 continue
             path = os.path.join(dirpath, f)
             src = open(path, encoding="utf-8").read()
-            for name in re.findall(r'WC\.Companion\.AddTab\("([^"]+)"', src):
+            for name in re.findall(r'WC\.(?:Companion|Window)\.AddTab\("([^"]+)"', src):
                 for m in re.finditer(r'(?:header:SetText\(|drawRuns\(|"PAD2", )\(?"%s(?:"|  )' % re.escape(name), src):
                     line = src.count("\n", 0, m.start()) + 1
                     out.append("%s:%d: the %s tab heads itself or names its way back with its own name" % (os.path.relpath(path, ROOT), line, name))

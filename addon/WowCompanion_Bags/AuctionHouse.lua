@@ -27,7 +27,7 @@ local stand = WC.StandIn({
 			tool.chosen = nil
 			tool.list:Reset()
 		end
-		WC.Companion.ShowTab("Counter")
+		WC.Pages.ShowTab("Counter")
 	end,
 })
 
@@ -50,11 +50,11 @@ local function handed()
 			C_Item.UnlockItem(loc)
 			local link, price = C_Item.GetItemLink(loc), WC.Use("price")
 			local key = link and price and price.kind(link)
-			if key and WC.Companion.Open then
-				WC.Companion.Open("selling", key)
+			if key and WC.Pages and WC.Pages.Open then
+				WC.Pages.Open("selling", key)
 				-- and the controller goes with it, from the bags to our window (the player, 2026-12-05:
 				-- "I would expect the Companion to take focus"): the manager's FrameShown, out of a fight
-				WC.ReturnFocus(WC.Companion.window())
+				WC.ReturnFocus(WC.Window.Get())
 			end
 		end
 	end

@@ -23,18 +23,7 @@ BAGS = os.path.join(ROOT, "addon", "WowCompanion_Bags")
 
 
 def panel_runtime():
-    lua = sim_window.panel_runtime()
-    with open(os.path.join(AGENT, "Window.lua"), encoding="utf-8") as source:
-        window = source.read()
-    lua.execute(window[window.index("local RIM ="):window.index("local TAB_ART")] + """
-        WC.CanShowPassive = function() return true end
-        function WINDOW.UpdateTabCombat() end
-        function WINDOW.placeRoom(publication) WC.Window.LayoutRoom(WINDOW, publication) end
-        WC.Module("RequestBox"):On("INPUT_MODE", function() WINDOW.placeRoom() end)
-        function FOCUS_LOG() FOCUSED_FRAME = WINDOW WINDOW.placeRoom() end
-        function FOCUS_PANEL() FOCUSED_FRAME = WowCompanionPanel WINDOW.placeRoom() end
-    """)
-    return lua
+    return sim_window.panel_runtime()
 
 
 DRAFTS = r"""
