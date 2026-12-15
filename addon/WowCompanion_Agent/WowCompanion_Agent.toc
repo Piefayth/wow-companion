@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: WoW Companion: Agent
-## Notes: The agents' half: the Chat tab, conversations, the side panel, export, agent code and modules.
-## Dependencies: WowCompanion_Link, WowCompanion_Window, WowCompanion
+## Notes: The agents' half: the Chat tab, conversations, export, agent code and modules.
+## Dependencies: WowCompanion_Panels, WowCompanion_Link, WowCompanion_Window, WowCompanion
 ## OptionalDeps: WowCompanion_Buffs, SimpleController_Keyboard, SimpleController_Wheels
 ## SavedVariables: WowCompanionAgentDB, WowCompanionModulesDB
 ## Group: WowCompanion
@@ -10,7 +10,6 @@ AgentStore.lua
 ApiNames.lua
 Chords.lua
 JobsModel.lua
-PanelBuild.lua
 ItemView.lua
 LinkCatcher.lua
 ModuleSaves.lua
@@ -22,7 +21,6 @@ Sandbox.lua
 Steps.lua
 Export.lua
 Rename.lua
-Panel.lua
 ConvMenu.lua
 ConvList.lua
 ChatTab.lua

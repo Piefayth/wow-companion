@@ -36,7 +36,7 @@ class StandaloneWindowTests(unittest.TestCase):
         sim.lua.execute(r"""
             assert(WC.Companion == nil, "WC.Companion must not exist without WowCompanion_Agent")
             assert(WC.Link == nil, "WC.Link must not exist without WowCompanion_Link")
-            assert(WC.Panel == nil, "WC.Panel must not exist without WowCompanion_Agent")
+            assert(WC.Panel == nil, "WC.Panel must not exist without WowCompanion_Panels")
             assert(WC.Pad == nil, "WC.Pad must not exist without WowCompanion_Link")
             assert(WC.ConvMenu == nil, "WC.ConvMenu must not exist without WowCompanion_Agent")
             assert(WC.Window and WC.Window.Get and WC.Drawer, "WowCompanion_Window API missing")
@@ -294,6 +294,83 @@ class StandaloneWindowTests(unittest.TestCase):
             assert(win.currentTab == 1, "L1 must switch back to Counter")
         """)
         sim.tick(frames=6)
+        self._assert_clean(sim)
+
+    def test_panels_standalone_without_agent(self) -> None:
+        sim = WoWSim(
+            addons=[
+                "WowCompanion",
+                "WowCompanion_Window",
+                "WowCompanion_Link",
+                "WowCompanion_Panels",
+            ],
+            enable_ui=True,
+        )
+        sim.boot()
+        self.assertNotIn("WowCompanion_Agent", sim.loaded_addons)
+        self.assertIn("WowCompanion_Panels", sim.loaded_addons)
+        self.assertIn("WowCompanion_Window", sim.loaded_addons)
+        self.assertIn("WowCompanion_Link", sim.loaded_addons)
+        sim.tick(frames=4)
+
+        sim.lua.execute(r"""
+            assert(WC.AgentStore == nil, "AgentStore must not exist without WowCompanion_Agent")
+            assert(WC.Sandbox == nil, "Sandbox must not exist without WowCompanion_Agent")
+            assert(WC.Companion == nil, "WC.Companion must not exist without WowCompanion_Agent")
+            assert(WC.Panel and WC.PanelBuild, "WowCompanion_Panels API missing")
+            assert(type(WowCompanionPanelsDB) == "table", "WowCompanionPanelsDB must initialize on ADDON_LOADED")
+
+            local issues = {}
+            WC.Module("StandalonePanelIssues"):On("PANEL_ISSUE", function(msg) issues[#issues + 1] = msg end)
+
+            local win = assert(WC.Window.Show(), "Window.Show failed")
+            assert(win:IsShown())
+
+            local out = WC.Panel.Open({
+                title = "Standalone Panel",
+                lead = "Rendered with zero WowCompanion_Agent",
+                sections = {
+                    { kind = "facts", label = "Metrics", rows = {
+                        { label = "Status", kind = "text", value = "Independent" },
+                        { label = "Count", kind = "count", n = 7 },
+                    } },
+                },
+            })
+            assert(out == "panel opened: Standalone Panel", "Unexpected Open result: " .. tostring(out))
+            assert(WC.Panel.IsOpen(""), "Panel must be open on default slot")
+            assert(WC.Panel.Title("") == "Standalone Panel")
+            assert(WowCompanionPanelsDB.panels and WowCompanionPanelsDB.panels[""] and WowCompanionPanelsDB.panels[""].open == true)
+
+            local visible, right, inset = WC.Panel.Layout(win, true)
+            assert(visible == true, "WC.Panel.Layout must show panel")
+            assert(right and right >= 120, "WC.Panel.Layout must return right width")
+            assert(inset and inset < 0, "WC.Panel.Layout must return negative chat inset")
+            assert(_G.WowCompanionPanel and _G.WowCompanionPanel:IsShown(), "WowCompanionPanel root must be shown")
+            assert(WC.Kept("Panels/Panel").built and WC.Kept("Panels/Panel").built.title == "Standalone Panel")
+
+            -- Slot switching works without AgentStore / WowCompanion_ViewSlot
+            WC.Panel.OnConversation("alt", "")
+            assert(not WC.Panel.IsOpen(), "Alt slot must start closed")
+            WC.Panel.OnConversation("", "alt")
+            assert(WC.Panel.IsOpen() and WC.Panel.Title() == "Standalone Panel")
+
+            -- Validation issues broadcast via PANEL_ISSUE bus without WC.Sandbox
+            WC.Link.Run({ kind = "panel", title = "With Issue", issues = { "bad section" },
+                sections = { { kind = "facts", rows = { { label = "Ok", kind = "count", n = 1 } } } } })
+            assert(#issues == 1 and issues[1] == "bad section", "PANEL_ISSUE must emit without Sandbox")
+        """)
+        sim.tick(frames=4)
+        self._assert_clean(sim)
+
+        # Verify SavedVariables persistence across /reload with zero Agent
+        warm = sim.reload()
+        self.assertEqual(warm.lua_errors, [], f"Reload errors: {warm.lua_errors}")
+        self.assertNotIn("WowCompanion_Agent", sim.loaded_addons)
+        self.assertIn("WowCompanion_Panels", sim.loaded_addons)
+        sim.lua.execute(r"""
+            assert(WC.Panel.IsOpen(""), "Standalone panel must persist across /reload")
+            assert(WC.Panel.Title("") == "With Issue", "Persisted title mismatch: " .. tostring(WC.Panel.Title("")))
+        """)
         self._assert_clean(sim)
 
 

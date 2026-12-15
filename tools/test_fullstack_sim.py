@@ -8,7 +8,7 @@ Verifies with ZERO mocks across the Rust <-> Lua seam:
   2. Real keyed Panel v2 `patch` ops (upsert/remove) flowing end-to-end Rust -> TTF -> Lua.
   3. Real `panel_draft` `clear: true` flowing end-to-end Rust -> TTF -> Lua.
   4. Real `stream::View` activity + streaming Markdown `preview` flowing end-to-end Rust -> TTF -> Lua.
-  5. Full `/reload` persistence (`sim.reload()`) of Rust-delivered panel in `WowCompanionAgentDB.panels`.
+  5. Full `/reload` persistence (`sim.reload()`) of Rust-delivered panel in `WowCompanionPanelsDB.panels`.
 """
 from __future__ import annotations
 
@@ -81,9 +81,9 @@ class TestRustFullStackSim(unittest.TestCase):
             self.assertTrue(first_ttf.is_file(), f"Expected real TTF on disk: {first_ttf}")
             self.assertGreater(first_ttf.stat().st_size, 1000)
 
-            # Confirm Lua decoded the real Rust TTF and populated WowCompanionAgentDB.panels[""]
+            # Confirm Lua decoded the real Rust TTF and populated WowCompanionPanelsDB.panels[""]
             active_spec = """(function()
-                local st = WowCompanionAgentDB and WowCompanionAgentDB.panels and WowCompanionAgentDB.panels[""]
+                local st = WowCompanionPanelsDB and WowCompanionPanelsDB.panels and WowCompanionPanelsDB.panels[""]
                 if not st or not st.open or not st.active then return nil end
                 local entry = st.history and st.history[st.active]
                 return entry and entry.spec or nil
@@ -145,7 +145,7 @@ class TestRustFullStackSim(unittest.TestCase):
             self.assertFalse(clear_resp["result"].get("isError", False))
             emitted_clear = fs.poll_panels()
             self.assertGreater(len(emitted_clear), 0)
-            is_open = fs.sim.lua.eval('WowCompanionAgentDB.panels[""] and WowCompanionAgentDB.panels[""].open')
+            is_open = fs.sim.lua.eval('WowCompanionPanelsDB.panels[""] and WowCompanionPanelsDB.panels[""].open')
             self.assertFalse(bool(is_open))
 
     def test_rust_stream_view_activity_and_markdown_preview(self) -> None:

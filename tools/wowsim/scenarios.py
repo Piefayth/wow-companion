@@ -80,7 +80,7 @@ def scenario_cold_warm_reload(screenshot: Optional[Path] = None) -> Dict[str, An
         })
         assert(eid, "Errands.Add failed: " .. tostring(ewhy))
         _SIM_EID = eid
-        -- Open a real side panel on main slot (persisted to WowCompanionAgentDB.panels[""])
+        -- Open a real side panel on main slot (persisted to WowCompanionPanelsDB.panels[""])
         WC.Panel.Open({
             title = "Orgrimmar Prep",
             lead = "Saved across /reload",
@@ -113,8 +113,8 @@ def scenario_cold_warm_reload(screenshot: Optional[Path] = None) -> Dict[str, An
         for _, e in ipairs(errands) do
             if e.text == "Gather Rugged Leather" then foundErrand = true end
         end
-        local panelSaved = WowCompanionAgentDB and WowCompanionAgentDB.panels and WowCompanionAgentDB.panels[""]
-            and WowCompanionAgentDB.panels[""].open == true
+        local panelSaved = WowCompanionPanelsDB and WowCompanionPanelsDB.panels and WowCompanionPanelsDB.panels[""]
+            and WowCompanionPanelsDB.panels[""].open == true
         local settingOk = WowCompanionDB and WowCompanionDB._e2eSetting == "warm-verified"
         local checklistLoaded = HarvestChecklist ~= nil and type(HarvestChecklist.Ready) == "function"
         local win = WC.Companion and WC.Companion.window and WC.Companion.window()
@@ -520,14 +520,14 @@ def scenario_agent_chat_live_panels(screenshot: Optional[Path] = None) -> Dict[s
     draw_frames = sim.security.stop_draw_tracking()
     panel_title_2 = sim.lua.eval('WC.Panel and WC.Panel.Title("")')
 
-    # Real sim.reload() -> verify panel persisted in WowCompanionAgentDB.panels[""]
+    # Real sim.reload() -> verify panel persisted in WowCompanionPanelsDB.panels[""]
     warm = sim.reload()
     persisted_title = sim.lua.eval(r"""
-        (WowCompanionAgentDB and WowCompanionAgentDB.panels and WowCompanionAgentDB.panels[""]
-            and WowCompanionAgentDB.panels[""].history
-            and WowCompanionAgentDB.panels[""].history[WowCompanionAgentDB.panels[""].active]
-            and WowCompanionAgentDB.panels[""].history[WowCompanionAgentDB.panels[""].active].spec
-            and WowCompanionAgentDB.panels[""].history[WowCompanionAgentDB.panels[""].active].spec.title) or nil
+        (WowCompanionPanelsDB and WowCompanionPanelsDB.panels and WowCompanionPanelsDB.panels[""]
+            and WowCompanionPanelsDB.panels[""].history
+            and WowCompanionPanelsDB.panels[""].history[WowCompanionPanelsDB.panels[""].active]
+            and WowCompanionPanelsDB.panels[""].history[WowCompanionPanelsDB.panels[""].active].spec
+            and WowCompanionPanelsDB.panels[""].history[WowCompanionPanelsDB.panels[""].active].spec.title) or nil
     """)
 
     details: Dict[str, Any] = {

@@ -242,7 +242,7 @@ class PageChromeTests(unittest.TestCase):
                 page.map, page.chart = nil, nil
                 page[kind] = kind=="map" and {map=1451} or {reads={}}
                 WC.Panel.Open({title="Stable"})
-                local k = WC.Kept("Agent/Panel")
+                local k = WC.Kept("Panels/Panel")
                 local ui = k.ui
                 local visual = kind=="map" and ui.mapView.frame or ui.chart
                 local h, dock = visual:GetHeight(), ui.dock:GetHeight()

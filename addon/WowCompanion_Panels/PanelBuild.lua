@@ -1,4 +1,4 @@
--- Agent side panel view-model builder (WC.PanelBuild): turns a `panel` step spec (addresses
+-- WowCompanion_Panels: side panel view-model builder (WC.PanelBuild): turns a `panel` step spec (addresses
 -- and component declarations) into a standard page description shared with WC.Pages, rendered
 -- through Core's Style.List, WC.Lines, WC.MapView, WC.Chart, Style.TipBlock and WC.LiveValue.
 -- Every control is 100% local and immediate; every game fact is read live from WoW APIs and

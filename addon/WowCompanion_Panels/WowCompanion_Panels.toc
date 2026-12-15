@@ -1,0 +1,9 @@
+## Interface: 16001
+## Title: WoW Companion: Panels
+## Notes: The Agent Chat side panel: rich pages, maps, charts, live values, views and panel history.
+## Dependencies: WowCompanion_Link, WowCompanion_Window, WowCompanion
+## SavedVariables: WowCompanionPanelsDB
+## Group: WowCompanion
+
+PanelBuild.lua
+Panel.lua

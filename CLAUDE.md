@@ -155,7 +155,8 @@ The companion's addons (the WowCompanion group, installed and released):
 - `addon/WowCompanion_Mailbox/`: holds the inbox, `Mail.lua`, which the PC writes (`src/inbox.rs`) and the game reads at every load
 - `addon/WowCompanion_Items/`: item names, quality, required levels and icon file IDs, packed by `tools/items.py pack` so our pages name an item at once (`WowCompanionItems.Get`) (`Items.lua`)
 - `addon/WowCompanion_Window/`: the neutral Companion window shell: bronze frame, dynamic tab strip, Settings and Status, controller keys (`WindowKeys.lua`), focus art (`FocusArt.lua`), and the slide-out drawer (`Drawer.lua`) (`Window.lua`)
-- `addon/WowCompanion_Agent/` owns the Chat tab (`ChatTab.lua`), conversations, side panel, action steps, agent code, modules and export. JobsModel signals STREAM_DEMAND and accepts STREAM_VIEW for the running leader and attempt. Chat and Panel paint disposable strings. Only Mail commits history, actions and receipts.
+- `addon/WowCompanion_Panels/`: the Agent Chat side panel (`Panel.lua`) and view-model builder (`PanelBuild.lua`): rich pages, maps, charts, live values, views, and panel history persisted in `WowCompanionPanelsDB.panels` (`Panel.lua`)
+- `addon/WowCompanion_Agent/` owns the Chat tab (`ChatTab.lua`), conversations, action steps, agent code, modules and export. JobsModel signals STREAM_DEMAND and accepts STREAM_VIEW for the running leader and attempt. Chat paints disposable strings. Only Mail commits history, actions and receipts.
 - `addon/WowCompanion_Market/`: every house scan and the price history, the one price source, trading and its record, the mailbox (`Mail.lua`: read, taken, returned, deleted), our live reads of the house (one query at a time, only while its throttle is ready; agent code never sends one: `strip --look` asks Market's own file, `ReadModel.lua`) (`Market.lua`)
 - `addon/WowCompanion_Bags/`: a verdict per bag item, bag swap, and make room (`BagsEvaluate.lua`)
 - `addon/WowCompanion_Counter/`: the Counter tab, every service's place, auction posting/buying, mailbox UI, standing in for Blizzard's auction house and mailbox (`AuctionCounter.lua`)
@@ -404,7 +405,7 @@ states in the character's `AddOns.txt`, written by `C_AddOns.SaveAddOns()` and r
   **Live panels & drafts** Panels belong to a conversation slot (`panels/<slot>.json`),
   not a running job: `panel_draft` (with optional `conversation`) updates any slot's live
   panel anytime—even when idle—over the FSB2 font stream (`kind = 2`, 5,940 wire bytes,
-  zero Mail slots) straight into `WowCompanionAgentDB.panels[slot]`. `chat_draft` stays
+  zero Mail slots) straight into `WowCompanionPanelsDB.panels[slot]`. `chat_draft` stays
   launch-scoped (`text`, optional `append:true`, 16 KiB). Both accept `clear:true` alone.
   CLI fallback: `wow-companion panel-draft <slot> --add` or `chat-draft <slot>`. Always
   finish a turn with the full `say`.

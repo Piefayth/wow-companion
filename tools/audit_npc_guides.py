@@ -291,7 +291,7 @@ def audit(lua):
     lua.execute(BIND)
     load("Harvest_Checklist/Provide")
     load("WowCompanion/Aim")
-    load("WowCompanion_Agent/PanelBuild")
+    load("WowCompanion_Panels/PanelBuild")
     lua.execute(CHECK)
     g = lua.globals()
     cases = sorted((r[2], r[1], r[3]) for r in g.census().values())

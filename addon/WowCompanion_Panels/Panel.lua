@@ -1,4 +1,4 @@
--- Agent side panel in the Chat tab (WC.Panel): a sibling Blizzard-focusable frame
+-- WowCompanion_Panels: the Agent Chat side panel (WC.Panel): a sibling Blizzard-focusable frame
 -- (WowCompanionPanel, parented to UIParent and anchored over the right 45% well of
 -- WowCompanionLog on Style.SPLIT = 0.55 with Style.Spine down the seam). Runs the Companion
 -- window's shared WC.Pages application language in context (Compendium, Errands, Counter,
@@ -28,10 +28,13 @@
 local S = WC.Style
 local PB = WC.PanelBuild
 
+WC.Saved("WowCompanion_Panels", "WowCompanionPanelsDB")
+
 WC.Panel = WC.Panel or {}
 local P = WC.Panel
 
-local K = WC.Kept("Agent/Panel")
+local K = WC.Kept("Panels/Panel")
+K.slot = K.slot or ""
 K.historyLimit = 10
 K.streamRev = K.streamRev or {}
 K.dirty = K.dirty or {}
@@ -56,11 +59,17 @@ local BAND_DIV_GAP = 16              -- air on each side of a lead band's intern
 local BAND_ROW_PAD = 2               -- flush margin between a lead row's Style.Lamp and its medium vine
 
 local function dbPanels()
-	return WC.AgentStore.Table("panels")
+	if type(WowCompanionPanelsDB) ~= "table" then return {} end
+	local t = WowCompanionPanelsDB.panels
+	if type(t) ~= "table" then
+		t = {}
+		WowCompanionPanelsDB.panels = t
+	end
+	return t
 end
 
 local function currentSlot()
-	return WowCompanion_ViewSlot and WowCompanion_ViewSlot() or ""
+	return K.slot
 end
 
 local function slotState(slot)
@@ -825,6 +834,56 @@ local function selectRow(row)
 	if K.selectRow and K.selectRow ~= select then K.selectRow(nil) end
 	K.selectRow = select
 	if select then select(row) end
+end
+
+function P.Layout(frame, active, publication)
+	local ui = ensureUI(frame)
+	if not ui then return false, 0, 0 end
+	local mouse = WC.Mouse()
+	local RIM = WC.Window.RIM or 6
+	local RULE_FOOT = WC.Window.RULE_FOOT or 37
+	local FOOT_TOP = WC.Window.FOOT_TOP or 41
+	local root = ui.root
+	local width = math.max(200, frame:GetWidth() - 2 * RIM)
+	local left = math.floor(width * S.SPLIT)
+	local right = math.max(120, width - left - S.SEAM)
+	ui.width, ui.height = right, frame:GetHeight() - RULE_FOOT - FOOT_TOP
+	local open = active and frame:IsShown() and P.IsOpen()
+	local visible = open and (root:IsShown() or WC.CanShowPassive())
+	if visible and not root:IsShown() and P.IsLive() then
+		visible = (mouse or WC.IsFocused(frame)) and not WC.Drawer.Open()
+	end
+	if InCombatLockdown() then
+		if not mouse then visible = open and root:IsShown() end
+		ui.panel:SetShown(visible)
+	else
+		ui.panel:Show()
+		root:SetFrameStrata(frame:GetFrameStrata() or "DIALOG")
+		root:SetFrameLevel(frame:GetFrameLevel() + 5)
+		root:SetScale(frame:GetScale() or 1)
+		root:ClearAllPoints()
+		root:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -RIM, -RULE_FOOT)
+		root:SetPoint("BOTTOMLEFT", frame, "BOTTOMRIGHT", -(RIM + right), FOOT_TOP)
+		if visible then
+			WC.ShowPassive(root)
+		elseif root:IsShown() then
+			local focused = not mouse and WC.IsFocused(root)
+			root:Hide()
+			if focused and frame:IsShown() and not WC.IsFocused(frame) then WC.ReturnFocus(frame) end
+		end
+	end
+	local inset = 0
+	if visible then
+		inset = -(right + S.SEAM + RIM)
+		local x = RIM + left + S.SEAM / 2
+		ui.spineHost:SetFrameLevel(frame:GetFrameLevel() + S.OVER_SHADE)
+		ui.spine:ClearAllPoints()
+		ui.spine:SetPoint("TOP", frame, "TOPLEFT", x, -RULE_FOOT)
+		ui.spine:SetPoint("BOTTOM", frame.footRule, "TOPLEFT", x - RIM, 0)
+	end
+	ui.spineHost:SetShown(visible)
+	if visible then draw(publication) else P.Deactivate() end
+	return visible, right, inset
 end
 
 function P.Deactivate()
@@ -2000,7 +2059,7 @@ local function present(slot, keepLive)
 	end)
 end
 
--- Live streamed panel update: persisted directly in WowCompanionAgentDB.panels[slot].
+-- Live streamed panel update: persisted directly in WowCompanionPanelsDB.panels[slot].
 -- Updating an open live panel refreshes the top entry in place without flooding history.
 function P.ApplyStream(slot, spec)
 	slot = slot or currentSlot()
@@ -2060,6 +2119,7 @@ end
 -- with the page, never apply an old cursor to a replacement answer.
 local reading = {}
 function P.OnConversation(slot, previous)
+	K.slot = slot or ""
 	cancelHold()
 	local ui = K.ui
 	if ui then
@@ -2087,7 +2147,7 @@ P.Draw = draw
 
 -- Step dispatch handler: `{ kind = "panel", ... }`
 WC.Link.Handle("panel", function(inbox)
-	for _, issue in ipairs(inbox.issues or {}) do WC.Sandbox.Record("panel", issue) end
+	for _, issue in ipairs(inbox.issues or {}) do WC.Send("PANEL_ISSUE", issue) end
 	if inbox.issues and not (inbox.to or inbox.sections or inbox.views) then
 		return "panel declined"
 	end

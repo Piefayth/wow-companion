@@ -624,7 +624,7 @@ assert(PRESS_KEY("PADLSHOULDER", true) and PRESS_KEY("PADLSHOULDER", false))
 assert(win.currentTab == chatIdx and pRoot:IsShown() and GamepadMode.FrameControlsManager.focusedFrame == win and win.FrameGlow:IsShown(),
 	"Returning to Chat in combat must restore Panel passively while Chat keeps focus")
 -- D-pad Left/Right conversation switch in combat hides Panel on a slot without one and re-shows passively on a slot with one!
-local panelUI = WC.Kept("Agent/Panel").ui
+local panelUI = WC.Kept("Panels/Panel").ui
 assert(WowCompanion_ViewSlot() == "" and pRoot:IsShown() and panelUI.spineHost:IsShown())
 assert(PRESS_KEY("PADDRIGHT", true) and PRESS_KEY("PADDRIGHT", false))
 assert(WowCompanion_ViewSlot() == "l1" and not pRoot:IsShown() and not panelUI.spineHost:IsShown(),
@@ -802,7 +802,7 @@ flatPanels[2]()
 assert(WC.Panel.IsOpen() and pRoot:IsShown() and WC.Panel.Focused(),
 	"Panels from Chat More when closed must open and focus the Panels picker")
 -- Opened from closed: Panels is at root depth 1, NO row is tagged Current, and Circle closes straight back to Chat!
-local panelK = WC.Kept("Agent/Panel")
+local panelK = WC.Kept("Panels/Panel")
 assert(panelK.nav:Depth() == 1 and panelK.built.title == "Panels")
 for _, it in ipairs(panelK.built.items) do
 	assert(it.detail ~= "Current", "Closed panel must not tag any Panels row as Current")

@@ -92,65 +92,23 @@ local function layoutChatRoom(frame, publication, active)
 	if frame.modelBadge then frame.modelBadge:EnableMouse(mouse) end
 	if frame.askWell then frame.askWell:SetShown(mouse and chat) end
 	if frame.askLine then frame.askLine:Fit() end
-	local RIM = WC.Window.RIM or 6
-	local RULE_FOOT = WC.Window.RULE_FOOT or 37
-	local FOOT_TOP = WC.Window.FOOT_TOP or 41
-	local ui = WC.Panel and WC.Panel.Prepare(frame)
-	local foot = frame.footRule
-	local visible, inset = false, 0
-	if ui then
-		local root, style = ui.root, WC.Style
-		local width = math.max(200, frame:GetWidth() - 2 * RIM)
-		local left = math.floor(width * style.SPLIT)
-		local right = math.max(120, width - left - style.SEAM)
-		ui.width, ui.height = right, frame:GetHeight() - RULE_FOOT - FOOT_TOP
-		local open = chat and frame:IsShown() and WC.Panel.IsOpen()
-		visible = open and (root:IsShown() or WC.CanShowPassive())
-		if visible and not root:IsShown() and WC.Panel.IsLive() then
-			visible = (mouse or WC.IsFocused(frame)) and not WC.Drawer.Open()
+	if not InCombatLockdown() then publishSlots(frame) end
+	local visible, right, inset = false, 0, 0
+	if WC.Panel and WC.Panel.Layout then
+		visible, right, inset = WC.Panel.Layout(frame, chat, publication)
+	end
+	if not InCombatLockdown() then
+		local hint = frame.LeftJumpHint
+		if hint then
+			hint:SetAlpha(mouse and 0 or 1)
+			hint:ClearAllPoints()
+			hint:SetPoint("CENTER", frame, "BOTTOM", visible and -math.floor((right + WC.Style.SEAM) / 2) or 0, WC.Window.FOOT_MID)
 		end
-		if InCombatLockdown() then
-			if not mouse then visible = open and root:IsShown() end
-			ui.panel:SetShown(visible)
-		else
-			publishSlots(frame)
-			ui.panel:Show()
-			root:SetFrameStrata(frame:GetFrameStrata() or "DIALOG")
-			root:SetFrameLevel(frame:GetFrameLevel() + 5)
-			root:SetScale(frame:GetScale() or 1)
-			root:ClearAllPoints()
-			root:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -RIM, -RULE_FOOT)
-			root:SetPoint("BOTTOMLEFT", frame, "BOTTOMRIGHT", -(RIM + right), FOOT_TOP)
-			if visible then
-				WC.ShowPassive(root)
-			elseif root:IsShown() then
-				local focused = not mouse and WC.IsFocused(root)
-				root:Hide()
-				if focused and frame:IsShown() and not WC.IsFocused(frame) then WC.ReturnFocus(frame) end
-			end
-			local hint = frame.LeftJumpHint
-			if hint then
-				hint:SetAlpha(mouse and 0 or 1)
-				hint:ClearAllPoints()
-				hint:SetPoint("CENTER", frame, "BOTTOM", visible and -math.floor((right + style.SEAM) / 2) or 0, WC.Window.FOOT_MID)
-			end
-		end
-		if visible then
-			inset = -(right + style.SEAM + RIM)
-			local x = RIM + left + style.SEAM / 2
-			ui.spineHost:SetFrameLevel(frame:GetFrameLevel() + style.OVER_SHADE)
-			ui.spine:ClearAllPoints()
-			ui.spine:SetPoint("TOP", frame, "TOPLEFT", x, -RULE_FOOT)
-			ui.spine:SetPoint("BOTTOM", foot, "TOPLEFT", x - RIM, 0)
-		end
-		ui.spineHost:SetShown(visible)
 	end
 	if chat and frame.chatWell then
+		local foot = frame.footRule
 		frame.chatWell:SetPoint("BOTTOMRIGHT", foot, "TOPRIGHT", inset, mouse and ASK_H or 0)
 		if frame.askWell then frame.askWell:SetPoint("BOTTOMRIGHT", foot, "TOPRIGHT", inset, 0) end
-	end
-	if ui then
-		if visible then WC.Panel.Draw(publication) else WC.Panel.Deactivate() end
 	end
 end
 

@@ -12,6 +12,7 @@ from wowsim.market import COUNTER_GAME as COUNTER
 ROOT = str(REPO_ROOT)
 CORE = str(DEFAULT_ADDON_ROOT / "WowCompanion")
 WINDOW_ADDON = str(DEFAULT_ADDON_ROOT / "WowCompanion_Window")
+PANELS = str(DEFAULT_ADDON_ROOT / "WowCompanion_Panels")
 AGENT = str(DEFAULT_ADDON_ROOT / "WowCompanion_Agent")
 LINK = str(DEFAULT_ADDON_ROOT / "WowCompanion_Link")
 
@@ -186,7 +187,7 @@ C_QuestLog.GetTitleForQuestID = function(id) return "Quest " .. tostring(id) end
 C_QuestLog.GetQuestObjectives = function(id) return id == 9002 and { { text = "0/10 Scorpid Stingers", finished = false } } or {} end
 
 AIMED, PINNED, OPENED_TAB, SHOWN_TAB = nil, nil, nil, nil
-LINK_HANDLERS, VIEW_SLOT, WowCompanionAgentDB = {}, "", {}
+LINK_HANDLERS, VIEW_SLOT, WowCompanionAgentDB, WowCompanionPanelsDB = {}, "", {}, {}
 WowCompanion_ViewSlot = function() return VIEW_SLOT end
 WowCompanion_Strip = {
 	Command = function(req)
@@ -307,7 +308,7 @@ WC.Conversations = {
 	Label = function(s) return s == "" and "Main" or "Addons" end,
 	Wire = function(s) return s == "" and "main" or s end,
 }
-WC.Sandbox = { Record = function(label, detail) LAST_RECORD = { label, detail } end }
+BUS.PANEL_ISSUE = { function(issue) LAST_RECORD = { "panel", issue } end }
 WC.Link = {
 	Handle = function(kind, fn) LINK_HANDLERS[kind] = fn end,
 	Run = function(step)
@@ -568,8 +569,7 @@ def panel_runtime() -> Any:
         "WowCompanion_Counter/AuctionCounter.lua", "WowCompanion_Counter/MailPlaces.lua",
         "WowCompanion_Counter/CounterPages.lua", "WowCompanion/Motion.lua",
         "WowCompanion_Window/WindowStore.lua", "WowCompanion_Window/WindowKeys.lua",
-        "WowCompanion_Agent/AgentStore.lua", "WowCompanion_Agent/PanelBuild.lua",
-        "WowCompanion_Agent/Panel.lua",
+        "WowCompanion_Panels/PanelBuild.lua", "WowCompanion_Panels/Panel.lua",
     ))
     lua.execute("WC.WindowStore.SetBuilt(WINDOW); WC.WindowStore.SetWindowBuilder(function() return WINDOW end); WowCompanion_ViewSlot = function() return VIEW_SLOT end")
     lua.execute(REGISTER_STUB_COMPENDIUM)
@@ -608,7 +608,7 @@ function geterrorhandler() return function(e) error(tostring(e), 0) end end
 local loggedIn = false
 function IsLoggedIn() return loggedIn end
 function LOGIN()
-	for _, name in ipairs({"WowCompanion", "WowCompanion_Window", "WowCompanion_Link", "WowCompanion_Agent"}) do FIRE("ADDON_LOADED", name) end
+	for _, name in ipairs({"WowCompanion", "WowCompanion_Window", "WowCompanion_Link", "WowCompanion_Panels", "WowCompanion_Agent"}) do FIRE("ADDON_LOADED", name) end
 	RUN_TIMERS()
 	loggedIn = true
 	FIRE("PLAYER_LOGIN")
@@ -1016,7 +1016,7 @@ function LEAVE_COMBAT()
 	FIRE("ADDON_RESTRICTION_STATE_CHANGED", Enum.AddOnRestrictionType.Combat, Enum.AddOnRestrictionState.Inactive)
 end
 
-WowCompanionDB, WowCompanionAgentDB, STRIP_CMDS, VIEW_SLOT = {}, {}, {}, ""
+WowCompanionDB, WowCompanionAgentDB, WowCompanionPanelsDB, STRIP_CMDS, VIEW_SLOT = {}, {}, {}, {}, ""
 WowCompanion_Glyph = function(k) return "[" .. k .. "]" end
 function WowCompanion_ViewSlot() return VIEW_SLOT end
 function WowCompanion_SetConversation(slot)
@@ -1094,9 +1094,10 @@ CORE_AND_AGENT_FILES = (
     os.path.join(WINDOW_ADDON, "WindowStore.lua"), os.path.join(WINDOW_ADDON, "FocusArt.lua"),
     os.path.join(WINDOW_ADDON, "Drawer.lua"), os.path.join(WINDOW_ADDON, "WindowKeys.lua"),
     os.path.join(WINDOW_ADDON, "Window.lua"),
+    os.path.join(PANELS, "PanelBuild.lua"), os.path.join(PANELS, "Panel.lua"),
     os.path.join(AGENT, "AgentStore.lua"), os.path.join(AGENT, "ItemView.lua"),
     os.path.join(AGENT, "Transcript.lua"), os.path.join(AGENT, "JobsModel.lua"), os.path.join(AGENT, "Jobs.lua"),
-    os.path.join(AGENT, "PanelBuild.lua"), os.path.join(AGENT, "Panel.lua"), os.path.join(AGENT, "ConvMenu.lua"),
+    os.path.join(AGENT, "ConvMenu.lua"),
     os.path.join(AGENT, "ConvList.lua"), os.path.join(AGENT, "ChatTab.lua"),
 )
 

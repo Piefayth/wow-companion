@@ -26,7 +26,7 @@ def panel_runtime():
 
 
 DRAFTS = r"""
-local P, K = WC.Panel, WC.Kept("Agent/Panel")
+local P, K = WC.Panel, WC.Kept("Panels/Panel")
 P.Prepare(WINDOW)
 local scroll, offset = K.ui.scroll, 0
 scroll.SetVerticalScroll = function(_, y) offset = y end
@@ -64,7 +64,7 @@ local calls=LAYOUT_CALLS
 offset=37
 show("Third")
 assert(offset==37 and FOCUSED_FRAME==WINDOW and P.Title()=="Third" and calls==LAYOUT_CALLS)
-assert(P.HistoryCount()==1 and WowCompanionAgentDB.panels[""].open)
+assert(P.HistoryCount()==1 and WowCompanionPanelsDB.panels[""].open)
 local content, title = K.ui.content, K.ui.header.trail.buttons[1].text
 local inset = K.ui.inset
 local function clip(self, on) self.clipping = on end
@@ -149,7 +149,7 @@ P.ApplyStream("", nil)
 assert(P.Frame():IsShown())
 COMBAT=false
 WC.Send("COMBAT_CHANGED",false)
-local hist = WowCompanionAgentDB.panels[""].history
+local hist = WowCompanionPanelsDB.panels[""].history
 assert(not P.Frame():IsShown() and hist[#hist].spec.title=="Deferred")
 
 -- Stream four revisions directly through STREAM_VIEW (kind=2) with no running job,
@@ -431,7 +431,7 @@ assert(WC.Panel.IsOpen(), "panel should be open")
 assert(not WC.Panel.Focused(), "panel should rest unfocused while Chat keeps focus (passive arrival)")
 assert(WC.Panel.Title() == "Rugged Leather", "resolved title should be Rugged Leather, got " .. tostring(WC.Panel.Title()))
 
-local K = WC.Kept("Agent/Panel")
+local K = WC.Kept("Panels/Panel")
 assert(WC.Panel.SetRunCaption == nil, "panel header no longer displays recent run captions")
 WC.Link.Run({ kind = "panel", issues = { "steps[1].panel.sections[2].kind: required" } })
 assert(WC.Panel.Title() == "Rugged Leather" and LAST_RECORD[2]:find("sections[2]", 1, true))
@@ -1869,7 +1869,7 @@ WC.Mail.Open = function() return MAIL_OPEN end
 local entries = {}
 for i, e in ipairs(LIST) do entries[i] = { to = "errand:" .. e.id, label = "an agent's words" } end
 WC.Link.Run({ kind = "panel", title = "Penny tonight", sections = { { kind = "list", label = "Errands", entries = entries } } })
-local K = WC.Kept("Agent/Panel")
+local K = WC.Kept("Panels/Panel")
 local list = K.list
 local problems = {}
 local function bad(fmt, ...) problems[#problems + 1] = fmt:format(...) end
@@ -1999,7 +1999,7 @@ CROSS_STATES = r"""
 -- Every state of the panel: the legend's cross is the act cross performs. Cross is pressed as the game
 -- presses it (the window's secure cross button, its down and up edges, its macro run on the up edge).
 local E = WC.Errands
-local K = WC.Kept("Agent/Panel")
+local K = WC.Kept("Panels/Panel")
 local problems = {}
 local function bad(fmt, ...) problems[#problems + 1] = fmt:format(...) end
 local function crossWords()
@@ -2331,7 +2331,7 @@ def test_uncached_icons():
 
 def test_recycled_panel_row():
     panel_runtime().execute("""
-    local K = WC.Kept("Agent/Panel")
+    local K = WC.Kept("Panels/Panel")
     MOUSE = true
     WC.PanelBuild.Build = function()
         return { title="Items", items={
@@ -2363,7 +2363,7 @@ def test_recycled_panel_row():
 def test_panel_v2():
     lua = panel_runtime()
     lua.execute(r"""
-    local P, PB, K, S = WC.Panel, WC.PanelBuild, WC.Kept("Agent/Panel"), WC.Style
+    local P, PB, K, S = WC.Panel, WC.PanelBuild, WC.Kept("Panels/Panel"), WC.Style
     WINDOW.placeRoom()
     P.Prepare(WINDOW)
     DRAWING = true
@@ -2884,7 +2884,7 @@ def test_aesthetic_and_scroll():
     and controller mixed-content scroll-trap fix (top, middle prose gap, bottom read-only regions)."""
     lua = panel_runtime()
     lua.execute(r"""
-    local P, PB, K, S = WC.Panel, WC.PanelBuild, WC.Kept("Agent/Panel"), WC.Style
+    local P, PB, K, S = WC.Panel, WC.PanelBuild, WC.Kept("Panels/Panel"), WC.Style
     WINDOW.placeRoom()
     P.Prepare(WINDOW)
     DRAWING = true
@@ -3252,7 +3252,7 @@ def test_aesthetic_and_scroll():
         "Ledger rows must use 24px hairline icons, got " .. tostring(pLedger["lg/step:l1"].iconSize))
 
     -- 8. Native Panel Header, State Words, Shared Lead Bands (with Medium Vines), Full-Bleed Lead Door Row & Zero Overhang
-    WowCompanionAgentDB.panels[""] = { open = false, active = nil, view = nil, history = {} }
+    WowCompanionPanelsDB.panels[""] = { open = false, active = nil, view = nil, history = {} }
     -- Static single panel: header 44u (8+28+8), NO state text shown!
     P.Open({
         title = "Static Single",

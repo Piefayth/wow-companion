@@ -228,7 +228,7 @@ def pages():
 
 def evidence():
     lua, _ = setup(17, chunks=[], claims=True)
-    lua.execute((ADDON / "WowCompanion_Agent/PanelBuild.lua").read_bytes())
+    lua.execute((ADDON / "WowCompanion_Panels/PanelBuild.lua").read_bytes())
     lua.execute("""
         local c,api=HarvestChecklist,PROVIDED.compendium
         local s=c.BookStore

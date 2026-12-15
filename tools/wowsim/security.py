@@ -426,8 +426,10 @@ def run_security_audit(sim: Any) -> Dict[str, Any]:
 _SANDBOX_LUA_ENV = r"""
 WowCompanionAgentDB = {}
 made = {}
-local handlers = {}
-WC = { Saved = function() end, Kept = function() return {} end, Send = function() end,
+local handlers, bus = {}, {}
+WC = { Saved = function() end, Kept = function() return {} end,
+	Send = function(msg, ...) for _, fn in ipairs(bus[msg] or {}) do fn(...) end end,
+	Module = function() return { On = function(_, msg, fn) bus[msg] = bus[msg] or {}; bus[msg][#bus[msg] + 1] = fn end } end,
 	Companion = { modules = function() return {} end, remember = function() end },
 	Link = { Handle = function(kind, fn) handlers[kind] = fn end, Current = function() return "" end,
 		As = function(_, fn, ...) return fn(...) end },

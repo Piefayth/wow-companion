@@ -612,3 +612,4 @@ WC.Sandbox.BlockedNotices = function() return WC.AgentStore.Get("blockedNotices"
 WC.Sandbox.BlockedTaint = function() return WC.AgentStore.Get("blockedTaint") end
 
 for kind, fn in pairs(handlers) do WC.Link.Handle(kind, fn) end
+WC.Module("SandboxPanelIssues"):On("PANEL_ISSUE", function(issue) record("panel", issue) end)

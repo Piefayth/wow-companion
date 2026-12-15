@@ -228,7 +228,7 @@ class Stability(unittest.TestCase):
             })
             P.Open({title="Walking",sections={{id="here",kind="widget",name="position"},
                 {kind="list",items={{to="item:8170"},{to="npc:15174"}}}}})
-            local panel = WC.Kept("Agent/Panel")
+            local panel = WC.Kept("Panels/Panel")
             assert(panel.ui.panel:IsVisible() and panel.built.hasLive)
             Minimap:SetSize(160,160)
             C_Minimap.GetViewRadius = function() return 140 end
@@ -377,7 +377,7 @@ class Stability(unittest.TestCase):
         self.sim.open_companion("Chat")
         self.run_lua("""
             local P, attempts = WC.Panel, 0
-            local k = WC.Kept("Agent/Panel")
+            local k = WC.Kept("Panels/Panel")
             P.RegisterWidget("fault", {
                 live=true,
                 create=function() attempts=attempts+1 error("broken constructor") end,

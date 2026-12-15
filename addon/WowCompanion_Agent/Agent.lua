@@ -238,12 +238,12 @@ local function setConversation(slot)
 	if built and built.messages then built.messages:SavePosition(previous) end
 	store.SetViewSlot(slot)
 	local view = store.ViewSlot()
+	if WC.Panel and WC.Panel.OnConversation then WC.Panel.OnConversation(view, previous) end
 	local frame = logFrame()
 	if not frame then return end
 	if frame.showConversation then frame.showConversation(view) end
 	frame.selectAsk(view)
 	setUnread(view, false)
-	if WC.Panel and WC.Panel.OnConversation then WC.Panel.OnConversation(view, previous) end
 	replayLog()
 end
 
