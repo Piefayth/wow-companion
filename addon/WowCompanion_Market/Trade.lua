@@ -146,7 +146,7 @@ local purchase = WC.PurchaseModel.New({
 	note = function(ev, t)
 		local r = note(ev, t)
 		-- the house changed under the look: a buy took a listing, a bid raised the least next
-		if ev == "bought" or ev == "bid" then T.Stale(t.id) end
+		if ev == "bought" or ev == "bid" then reads.Stale(t.id) end
 		if ev == "bought" then WC.Send("AH_BOUGHT", t.id, t.units, t.by, t.house) end
 		-- a bid taken carries the longest an auction can still run from now (the very long band's most
 		-- seconds, as Market's scans number the bands): what its bid is over by, when nothing names it again
@@ -297,10 +297,10 @@ reads = WC.ReadModel.New({
 -- ID). AH_LOOK(as) announces each batch or a failure. Fresh is this visit's latest request only;
 -- Looking(as) includes queued reads and incomplete requests.
 -- T.Browse({ words, filters }): the house asked what it lists (filters: a category's itemClassFilters); T.Browsed() -> { [itemID] = { up, low,
--- at } } this visit, the bus saying AH_BROWSED as each browse ends. T.Fresh(itemID, seconds), T.Stale(itemID).
+-- at } } this visit, the bus saying AH_BROWSED as each browse ends. T.Fresh(itemID, seconds).
 -- T.Live(itemID, house) -> the newest look (any age), this visit's browse of it; T.LiveText(itemID, house)
 -- the same as text, each with its age.
-T.Look, T.Browse, T.Browsed, T.Fresh, T.Stale, T.Looking = reads.Look, reads.Browse, reads.Browsed, reads.Fresh, reads.Stale, reads.Looking
+T.Look, T.Browse, T.Browsed, T.Fresh, T.Looking = reads.Look, reads.Browse, reads.Browsed, reads.Fresh, reads.Looking
 T.As = WC.ReadModel.As
 -- T.LookKey(itemID, loc) -> key, as: the look of a bag item, its exact item key (GetItemKeyFromItem: its
 -- version's) and what that look is kept as; the bare one with no location or key. Sell's rows and the
@@ -552,7 +552,7 @@ posting = WC.PostModel.New({
 	gold = GetMoney,
 	note = function(ev, t)
 		if ev == "posted" then
-			T.Stale(t.id)
+			reads.Stale(t.id)
 			if not posting.post.commodity then
 				local h = t.house
 				pendingGear[h] = pendingGear[h] or {}
@@ -622,7 +622,7 @@ local function finishCancel(why)
 	else
 		note("cancelled", { auction = c.auction, id = c.id, units = c.units, total = c.total, cost = c.cost, by = c.by, house = c.house })
 		WC.Send("AH_GONE", c.auction, c.id, "cancelled", c.by)
-		T.Stale(c.id)
+		reads.Stale(c.id)
 		WC.Say(("Cancelled %s x%d (cost %s; the deposit is lost); it comes back by mail."):format(
 			c.link or name(c.id), c.units, money(c.cost)))
 	end

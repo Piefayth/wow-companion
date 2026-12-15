@@ -44,7 +44,7 @@ local function query(name, ...)
 	ready = false
 end
 function ah.IsThrottledMessageSystemReady() return ready end
-LEVELS, HELD_DATA = {}, {}
+LEVELS, HELD_DATA, AGENT = {}, {}, false -- AGENT: the call is agent code's (WC.AgentCode)
 function ah.MakeItemKey(id) return { itemID = id, itemLevel = HELD_DATA[id] ~= false and LEVELS[id] or 0 } end
 function S_release(id) local fn = HELD_DATA[id] HELD_DATA[id] = nil fn() end
 function ah.GetItemKeyInfo(key) return { isCommodity = commodity[key.itemID] ~= nil, isEquipment = key.itemID == 11970 or key.itemID == 11971 } end
@@ -124,6 +124,7 @@ m = WC.ReadModel.New({
 	fail = function(err) error(err) end,
 	bids = function(h) db.bids = db.bids or {} db.bids[h] = db.bids[h] or {} return db.bids[h] end,
 	me = function() return "Player-1" end,
+	agent = function() return AGENT == true end,
 })
 S.m, S.ah = m, ah
 function S.set(k, v)
@@ -709,7 +710,6 @@ WC.Trade = {
 		WC.Trade.Look(id, function() done(FAILED ~= nil and FAILED[id] ~= nil) end)
 		return true
 	end,
-	Stale = function(id) STALED = id if LOOK and LOOK.id == id then LOOK = nil end end,
 	Looking = function(id) if id == nil then return LOOKING ~= nil end return LOOKING == id end,
 	LookKey = function(id, loc)
 		local key = C_AuctionHouse.GetItemKeyFromItem(loc)

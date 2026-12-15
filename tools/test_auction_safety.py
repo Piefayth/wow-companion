@@ -56,6 +56,7 @@ def trade():
         lua.execute((Path(__file__).resolve().parents[1] / f"addon/WowCompanion_Market/{name}.lua").read_text())
     lua.execute("""
         local T=WC.Trade
+        assert(T.Stale==nil, "a look dropped and asked again is Trade's own, never published")
         event(nil,"AUCTION_HOUSE_SHOW")
         PARTIAL=true
         event(nil,"OWNED_AUCTIONS_UPDATED")
@@ -197,6 +198,38 @@ def main():
     h.bids(lua.table())
     h.tick(lua.globals().WC.ReadModel.WAIT + 1)
     assert h.bidsEnded[1] == "Bids query not sent"
+    # A bids query that ended unanswered (not sent, timed out, the house closed) leaves no query asked:
+    # the next list in, Blizzard's own tab's too, is read, and the list kept is whole.
+    h.bidList(lua.table(lua.table(5, 20, 100, "Player-1")))
+    h.answer("BIDS_UPDATED")
+    assert h.bidsRead().full is True and h.bidsRead().rows[1].auctionID == 5
+    h.bids(lua.table())
+    assert h.lastQuery()[0] == "QueryBids" and h.bidsRead().full is False
+    h.tick(lua.globals().WC.ReadModel.ANSWER + 1)
+    assert h.bidsEnded[2] != "in" and h.bidsRead().full is True
+    h.set("ready", True)
+    h.bids(lua.table())
+    h.event("AUCTION_HOUSE_CLOSED")
+    assert h.bidsEnded[3] == "the auction house closed first" and h.bidsRead().full is True
+
+    # Agent code queues no look of the house, whatever it called: request() is the one place a look is
+    # queued. A look of its own is refused; dropping a look of ours (Stale) re-asks nothing for it.
+    lua, h = sim_market.fresh_world()
+    h.commodity(20, lua.table(lua.table(450, 1)), True)
+    h.look(20)
+    h.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 20)
+    h.look(20)
+    sent = len(h.calls)
+    lua.globals().AGENT = True
+    refused = h.look(21)
+    h.m.Stale(20)
+    assert "refused" in h.ended[refused].text and len(h.calls) == sent
+    lua.globals().AGENT = False
+    for _ in range(2):
+        h.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 20)
+        h.event("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
+        h.tick(1)
+    assert len(h.calls) == sent, [h.calls[i].name for i in range(1, len(h.calls) + 1)]
     print("auction safety: ownership, deferred confirmation, close and read deadlines passed")
 
 

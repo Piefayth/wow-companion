@@ -94,7 +94,6 @@ function R.New(g)
 	local nextBrowse   -- the newest browse asked while another query was out
 	local nextBids     -- the bids asked while another query was out: { ids, onDone = { fn ... } }
 	local nextOwned
-	local pendingBids = {}
 	local draining = {} -- no request ID on late search replies
 	local browsed = {} -- itemID -> { up, low, at } this visit
 	local current = {} -- only results received since this visit's latest request for each key
@@ -284,7 +283,15 @@ function R.New(g)
 	-- item's bare key, kept as its ID
 	local AGENT = "the house is asked by our pages alone: agent code asks with `strip --look`"
 	local function agents() return g.agent ~= nil and g.agent() end
+	-- the one place a look is queued: agent code's is refused here, whatever called it
 	local function request(id, key, as, callbacks)
+		if agents() then
+			for _, fn in ipairs(callbacks) do
+				local ok, err = pcall(fn, "LOOK refused: " .. AGENT)
+				if not ok then g.fail(err) end
+			end
+			return
+		end
 		local w = { item = id, key = key, onDone = callbacks }
 		for aid, entry in pairs(listed) do if entry.as == as then listed[aid] = nil end end
 		looking[as], current[as], failed[as] = w, nil, nil
@@ -308,7 +315,6 @@ function R.New(g)
 	end
 
 	function m.Look(id, onDone, key)
-		if agents() then return onDone("LOOK refused: " .. AGENT) end
 		if not g.house() then return onDone("LOOK closed: open the auction house first.") end
 		-- asked by its ID alone, the key is made once the item's data is in (g.loaded): before, MakeItemKey
 		-- gives level 0, which the house did not answer (2026-12-06)
@@ -356,7 +362,6 @@ function R.New(g)
 			if onDone then onDone("the auction house is closed") end
 			return
 		end
-		pendingBids[g.house()] = true
 		if nextBids then
 			nextBids.ids = ids
 		else
@@ -371,11 +376,14 @@ function R.New(g)
 		if onDone then nextBids.onDone[#nextBids.onDone + 1] = onDone end
 		pump()
 	end
-	-- the bids as last read at a house (default the one open, else the player's faction's): { at, rows }, nil never read
+	-- a bids query of ours asked and not yet ended (answered, unanswered, not sent, or the house closed)
+	local function bidsAsked() return nextBids ~= nil or out ~= nil and out.bids ~= nil end
+	-- the bids as last read at a house (default the one open, else the player's faction's): { at, rows }, nil
+	-- never read; not full while a query of ours at the house open is still asked
 	function m.BidsRead(house)
 		local h = house or g.house() or g.home()
 		local read = g.bids(h).read
-		if not read or not pendingBids[h] then return read end
+		if not read or h ~= g.house() or not bidsAsked() then return read end
 		return { at = read.at, rows = read.rows, full = false }
 	end
 	local function readBids()
@@ -771,7 +779,7 @@ function R.New(g)
 			failedQuery(o, "Query dropped")
 			pump()
 		elseif event == "BIDS_UPDATED" then
-			if not g.house() or nextBids or pendingBids[g.house()] and not (out and out.bids) then
+			if not g.house() or nextBids then
 				if out and out.bids then
 					local q = out.bids
 					out = nil
@@ -780,7 +788,6 @@ function R.New(g)
 				end
 				return
 			end
-			pendingBids[g.house()] = nil
 			readBids()
 			if out and out.bids then
 				local o = out
