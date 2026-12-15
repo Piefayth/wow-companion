@@ -43,6 +43,7 @@ BUDGETS = {
     "test_offline_ui": 110,
     "test_wowsim": 20,
     "test_wowsim_e2e": 30,
+    "test_wowsim_stability": 30,
     "test_wowsim_fidelity": 20,
     "test_wowsim_thirdparty": 45,
     "test_wowsim_storyboard": 90,
@@ -65,7 +66,7 @@ COMMON = suites("""
         agent_ergonomics api_surface claude_index game_data guard inputs load_all luagame requirements
         shipped_no_fund verify
     """)
-COMPANION_BOOT = suites("wowsim wowsim_e2e wowsim_storyboard fullstack_sim ui_design")
+COMPANION_BOOT = suites("wowsim wowsim_e2e wowsim_stability wowsim_storyboard fullstack_sim ui_design")
 BASE = {
     "compendium": suites("""
         book chart checklist checklist_window checkpoint claim_zones combatlog compendium_chart_mouse

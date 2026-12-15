@@ -1938,7 +1938,7 @@ do
 		local pending
 		for s in pairs(FX.searches) do
 			if s.job and (s~=FX or visible(home)) then
-				if Store.searchWork(s) == true then Store.dirty("list") end
+				if Store.searchWork(s) == true then Store.dirty("model") end
 				pending = pending or s.job
 			end
 		end

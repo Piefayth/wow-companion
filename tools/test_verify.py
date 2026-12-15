@@ -34,9 +34,9 @@ class Planner(unittest.TestCase):
             agent_ergonomics api_surface claude_index game_data guard inputs load_all luagame
             requirements shipped_no_fund verify"""))
         self.assertEqual(len(v.COMMON), 11)
-        self.assertEqual(len(self.files), 164)
+        self.assertEqual(len(self.files), 165)
         self.assertTrue({"nav/test_itineraries.py", "nav/test_terrain.py"} <= set(self.files))
-        for area, count in dict(compendium=62, agent=38, nav=27, market=44, motion=28, mcp=23).items():
+        for area, count in dict(compendium=62, agent=39, nav=27, market=44, motion=28, mcp=23).items():
             checks, out = v.plan([area], self.files)
             expected = v.BASE[area] | v.EXTRA[area]
             self.assertEqual(len(expected), count, area)

@@ -56,6 +56,7 @@ local function mark(obj) return {x=tw,y=th,e=obj,size=18} end
 e.marks={mark(a),mark(a),mark(b)}; u.pinShown={true,true,true}
 for i=1,3 do
     stores.pins[i]=stores.pins[i] or u.marks:CreateTexture()
+    stores.shadows[i]=stores.shadows[i] or u.marks:CreateTexture()
     stores.pins[i].SetBlendMode=function(t, mode) t.blend=mode end
 end
 u.mapSet={{e=a,key="npc:7"},{e=b,key="npc:8"}}
