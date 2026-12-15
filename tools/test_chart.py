@@ -5,28 +5,21 @@ found a price is one dot, inside the plot, at its time and price; a read that fo
 and every dot sit between the scale's ends; the bars of what left stay in the strip under the
 prices, the tallest the most that left at a read in range.
 """
-import os
 import random
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import luagame  # noqa: E402
-
-ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+from wowsim.client import WoWSim, load_addon_files
 
 
 def main():
     runs = int(sys.argv[1]) if len(sys.argv) > 1 else 300
     seed = int(sys.argv[2]) if len(sys.argv) > 2 else random.randrange(1 << 30)
     rnd = random.Random(seed)
-    lua = luagame.runtime()
-    lua.execute("WC = { Style = {} }")
-    src = open(os.path.join(ROOT, "addon", "WowCompanion", "Chart.lua"), encoding="utf-8").read()
-    lua.execute(src)
-    book = open(os.path.join(ROOT, "addon", "Harvest_Checklist", "BookMarket.lua"), encoding="utf8").read()
+    sim = WoWSim(addons=["WowCompanion"])
+    boot = sim.boot()
+    assert not boot.lua_errors, boot.lua_errors
+    lua = sim.lua
     lua.execute("""
-        WC.KeptEvents = function() end
-        WC.Perf = {Wrap=function(_, fn) return fn end}
         HarvestChecklist = {
             Sources={Market=function() return WC.Market end, Trade=function() return WC.Trade end},
             BookFormat={money=tostring},
@@ -35,7 +28,7 @@ def main():
         function LIST_DIRTY() return dirty end
         function CLEAR_DIRTY() dirty = false end
     """)
-    lua.execute(book)
+    load_addon_files(lua, ("Harvest_Checklist/BookMarket.lua",))
     lua.execute("MK=HarvestChecklist.BookMarket")
     lua.execute("""
         local house, pending = "Horde", {}
