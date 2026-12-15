@@ -31,6 +31,12 @@ function C.Apply(settings)
 	C.list, C.pins, C.archived = list, pins, settings.archived
 end
 
+function C.List() return C.list end
+function C.Pins() return C.pins end
+function C.Pin(key) return C.pins[key] end
+
+if WC.Link and WC.Link.OnStatus then WC.Link.OnStatus(C.Apply) end
+
 function C.Edit(action, slot, arg)
 	local text = "set tab_" .. action .. " " .. C.Wire(slot)
 	WowCompanion_Strip.Command(text .. (arg and " " .. arg or ""), function(read)

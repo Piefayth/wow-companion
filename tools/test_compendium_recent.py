@@ -68,14 +68,16 @@ def main():
         C.BookRedraw()
         assert(R.items()[R.stops()[2]].name=="Second")
         U.cross.Plain(R.items()[R.stops()[2]])
-        assert(C.BookSet()=="thing" and P.name(C.BookNav:Top().place)=="Second")
+        local function bookSet() local pl = C.BookNav:Top().place return pl.set or pl.kind end
+        assert(bookSet()=="thing" and P.name(C.BookNav:Top().place)=="Second")
         assert(U.model.items[2].tip[1].left=="Second")
         U.pop()
-        assert(C.BookSet()=="recent" and R.items()[R.stops()[1]].right=="Five")
+        assert(bookSet()=="recent" and R.items()[R.stops()[1]].right=="Five")
         U.pop()
-        assert(C.BookSet()=="home")
+        assert(bookSet()=="home")
     """)
     lua.execute("""
+        local function bookSet() local pl = C.BookNav:Top().place return pl.set or pl.kind end
         local doors = {}
         for _, r in ipairs(R.items()) do
             if r.dest then doors[#doors+1] = r end
@@ -86,7 +88,7 @@ def main():
         U.cross.Plain(doors[1])
         assert(C.BookNav:Top().place.id=="list:zone:"..MAP)
         U.pop()
-        assert(C.BookSet()=="home")
+        assert(bookSet()=="home")
     """)
     print("Recent: keyboard history, variants, preview, mouse, open and back, and current zone passed.")
 

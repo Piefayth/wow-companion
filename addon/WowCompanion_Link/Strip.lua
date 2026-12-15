@@ -132,7 +132,7 @@ do
 		if not request or request.words ~= words then
 			serial = serial + 1
 			request = { thread = thread, words = words, slot = slot == "main" and "" or slot,
-				key = ("%d%06d%06d"):format(time(), WowCompanionLinkDB and WowCompanionLinkDB.loads or 0, serial) }
+				key = ("%d%06d%06d"):format(time(), WC.Link.Loads and WC.Link.Loads() or 0, serial) }
 			if thread then pending[thread] = request end
 		elseif request.sending then
 			return request.key
@@ -180,4 +180,5 @@ do
 		WowCompanion_Strip.Receipt(inbox)
 		return "read: " .. tostring(inbox.key)
 	end)
+	if WC.Link.SetStrip then WC.Link.SetStrip(WowCompanion_Strip) end
 end

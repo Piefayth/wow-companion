@@ -509,7 +509,7 @@ local function questSummary(id)
 	local ref = Zone.reference(id)
 	local who, offers = C.Sources.CharacterID(), {}
 	local q = C.Claims.Quest(id)
-	for _,e in ipairs(FX.byQuest[id] or {}) do
+	for _,e in ipairs(FX.forQuest(id) or {}) do
 		local state = e.offers[id] and e.offers[id][who]
 		if state then offers[#offers+1] = {kind=e.npc and "npc" or "object",id=e.npc or e.object,state=state,at=e.offerAt[id][who]} end
 	end
@@ -529,7 +529,7 @@ local function zoneSummary(mapID)
 	local count,seenCount
 	if Store.mapsReady() then
 		count,seenCount = 0,0
-		for _,e in ipairs(FX.byMap[mapID] or {}) do
+		for _,e in ipairs(FX.forMap(mapID) or {}) do
 			if e.maps[mapID] then
 				count = count+1
 				if e.personal and e.personal.maps[mapID] then seenCount = seenCount+1 end
@@ -716,7 +716,7 @@ WC.Provide("compendium", "Compendium", {
 		facts.pending = not C.Ready() or C.Sources.TravelWaits()
 		facts.walked = C.WalkedShare(map)
 		facts.hostiles = {}
-		for _, e in ipairs(FX.byMap[map] or {}) do
+		for _, e in ipairs(FX.forMap(map) or {}) do
 			if e.npc and e.personal and e.personal.maps[map] and B.Standing(e) == "hostile" then
 				facts.hostiles[#facts.hostiles + 1] = { npc = e.npc, lastSeen = e.maps[map] }
 			end
@@ -940,7 +940,7 @@ if WC.Pages and WC.Pages.Register then
 						page.hasLive, page.waiting = true, true
 						local load = { words = r.note }
 						if r.pending == "journal" then
-							load.done, load.total = Store.loading.journal.progress()
+							load.done, load.total = Store.journalProgress()
 							if not C.Ready() then C.Read() end
 						end
 						page.lines[#page.lines + 1] = { loading = load }

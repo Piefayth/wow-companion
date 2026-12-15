@@ -792,6 +792,7 @@ class Channel(unittest.TestCase):
         lua = runtime()
         lua.execute((LINK/"Link.lua").read_bytes())
         lua.execute(b"""
+            WC.Link.SetStream(WC.Stream)
             WC.Link.Unheard=function() return nil end
             function UnitGUID() return "Player-1" end
             local poll, link=frames[2],frames[3]

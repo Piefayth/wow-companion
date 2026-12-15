@@ -970,11 +970,6 @@ function C.BookMode(i)
 	Rows.setRestoreScroll(0)
 	draw()
 end
--- the place shown: a List's set ("nearby" ...), "thing", "home"
-function C.BookSet()
-	local p = nav:Top().place
-	return p.set or p.kind
-end
 
 local wrap = WC.Perf.Wrap
 UI.retext = wrap("Compendium retext", UI.retext)

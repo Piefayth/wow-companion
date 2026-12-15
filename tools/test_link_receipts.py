@@ -160,7 +160,10 @@ function GetPhysicalScreenSize() return 1024,768 end
 C_Timer = { NewTimer=function(_,fn) timeout=fn return {Cancel=noop} end,
             After=function(_,fn) confirm=fn end }
 actual = {feedback="beep"}
-WC = {Link={Handle=function(k,h) handlers[k]=h end, Unheard=noop, Settings=function() return actual end},
+WC = {Link={Handle=function(k,h) handlers[k]=h end, Unheard=noop, Settings=function() return actual end,
+    Loads=function() return WowCompanionLinkDB and WowCompanionLinkDB.loads or 0 end,
+    SetStrip=function(api) WC.Link._strip=api end,
+    StripReceipt=function(inbox) if WC.Link._strip then WC.Link._strip.Receipt(inbox) end end},
     Perf={Call=function(_,fn,...) return pcall(fn,...) end}, Kept=function() return {} end,
     Module=function() return {On=function(_,k,f)
         local prev=events[k]

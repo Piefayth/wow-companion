@@ -38,7 +38,7 @@ end
 local function row(key)
     for _,b in ipairs(rows.pool()) do if b:IsVisible() and b.entry.key==key then return b end end
 end
-local function home() assert(c.BookSet()=="home" and n:Depth()==1) end
+local function home() local pl=n:Top().place assert((pl.set or pl.kind)=="home" and n:Depth()==1) end
 local function activate(b)
     assert(b and b.stop,"painted row not actionable")
     if MOUSE then

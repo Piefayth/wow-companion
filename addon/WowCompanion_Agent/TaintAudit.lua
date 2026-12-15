@@ -50,7 +50,7 @@ end
 local runner = CreateFrame("Frame")
 
 function WowCompanion_TaintAudit.Start()
-	local audit = { hits = {}, count = 0, tables = 0, entries = 0, addonGlobals = 0,
+	local audit = { hits = {}, count = 0, tables = 0, entries = 0,
 		started = debugprofilestop(), done = false }
 	WowCompanion_TaintAudit.result = audit
 	local seen, queue, head = { [_G] = true }, {}, 1
@@ -75,8 +75,6 @@ function WowCompanion_TaintAudit.Start()
 	for _, name in ipairs(names) do
 		if issecurevariable(name) then
 			push(rawget(_G, name), name)
-		else
-			audit.addonGlobals = audit.addonGlobals + 1
 		end
 	end
 

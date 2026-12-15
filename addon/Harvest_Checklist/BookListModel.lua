@@ -4,7 +4,6 @@ local Src, B, R, S = C.Sources, C.Book, C.Game, WC.Style
 local Fmt, FX, Store, MK = C.BookFormat, C.BookIndex, C.BookStore, C.BookMarket
 local P, Loot, Recipe, Item = C.BookPlaces, C.BookLootModel, C.BookRecipeModel, C.BookItemModel
 local Zone, Entity, Spell = C.BookZoneModel, C.BookEntityModel, C.BookSpellModel
-local L = Store.loading
 local zoneName, player, yards, money = Fmt.zoneName, Fmt.player, Fmt.yards, Fmt.money
 local join, plural, todosOf, TRAINER, COIN_ICON = Fmt.join, Fmt.plural, Fmt.todosOf, Fmt.TRAINER, Fmt.COIN_ICON
 local itemRow, byDistance, byName = P.itemRow, P.byDistance, P.byName
@@ -89,7 +88,7 @@ local function onMap(ent, map, filter, isZone)
 	local pmap, px, py = player()
 	local here = map ~= nil and map == pmap
 	local items = {}
-	for _, e in ipairs(FX.byMap[map] or {}) do
+	for _, e in ipairs(FX.forMap(map) or {}) do
 		C.Checkpoint.Pace()
 		if e.maps[map] and B.Holds(e, filter) then items[#items + 1] = member(e,map,Store.localRow(e,map,px,py)) end
 	end
@@ -246,7 +245,7 @@ local function todoList(ent)
 	local pmap, px, py = player()
 	local filter = ent.filter or "all"
 	local items = {}
-	for _,e in ipairs(pmap and FX.byMap[pmap] or {}) do tasks(ent,e,pmap,px,py,items) end
+	for _,e in ipairs(pmap and FX.forMap(pmap) or {}) do tasks(ent,e,pmap,px,py,items) end
 	local pending = not Store.known()
 	for _, it in ipairs(items) do pending = pending or it.pending end
 	local o = orderRows(ent, items, byDistance, function(it) return it.todo end, not pending)
@@ -458,7 +457,7 @@ function List.nearestAll(entries)
 			end
 		end
 	end
-	for _, e in ipairs(entries or FX.byMap[pmap] or {}) do
+	for _, e in ipairs(entries or FX.forMap(pmap) or {}) do
 		local membership = FX.answersOf(e)
 		if next(membership) and not Fmt.otherSide(Fmt.npcSide(e)) then tally(e,membership) end
 	end
@@ -671,7 +670,7 @@ local function stageSearch(reader, search, job, top, pace)
 		end
 	end
 end
-L.reader("matches", { words = "Finding matches", stage = stageSearch,
+Store.registerLoader("matches", { words = "Finding matches", stage = stageSearch,
 	forPlace = function(ent, reader) return ent.place.kind == "home" and FX.asked(reader and reader.search) end,
 	pending = function(ent, reader)
 		return ent.place.kind == "home" and FX.isBuilt() and (reader.search or FX).job ~= nil
@@ -692,7 +691,7 @@ function List.homeItems(ent, loading, prevItems)
 	local finding, todo = false, 0
 	local _, px, py = player()
 	if known then
-		for _, e in ipairs(pmap and FX.byMap[pmap] or {}) do
+		for _, e in ipairs(pmap and FX.forMap(pmap) or {}) do
 			if e.maps[pmap] and B.Holds(e, "all") and B.QuestsAt(e) then
 				local row = Store.localRow(e,pmap,px,py)
 				finding = finding or (row.pending and not row.placed) or false
@@ -785,7 +784,7 @@ function List.marketName(it)
 	local full = List.heldRow(it.item, it.facts)
 	it.name, it.icon, it.right = full.name, full.icon, full.right
 end
-L.reader("market", { words = "Reading the market",
+Store.registerLoader("market", { words = "Reading the market",
 	forPlace = function(ent) return ent.place.set == "market" end,
 	pending = MK.pending, progress = MK.progress,
 	work = function(ent) return MK.work(ent.place, ent.filter, List.marketRow) end })
@@ -1057,11 +1056,11 @@ local function snapshot(ent,links)
 	return {place=place,address=ent.address,part=ent.part,filter=ent.filter,find=ent.find,source=ent.source,
 		map=player(),order=ent.order,reorder=ent.reorder,shownRows=ent.shownRows,query=ent.query,after=ent.after,
 		links=links and {quote=links.quote,buy=links.buy,sell=links.sell},
-		tx=C.journal.tx,root=FX.root(),pack=C.Claims.Generation(),home=place.kind=="home" and (ent.find or FX.want)}
+		tx=C.JournalTx(),root=FX.root(),pack=C.Claims.Generation(),home=place.kind=="home" and (ent.find or FX.want)}
 end
 local function matches(q,ent,links)
 	local p,a = ent.place,q.place
-	return q.tx==C.journal.tx and q.root==FX.root() and q.pack==C.Claims.Generation()
+	return q.tx==C.JournalTx() and q.root==FX.root() and q.pack==C.Claims.Generation()
 		and q.address==ent.address and q.filter==ent.filter and q.source==ent.source and q.find==ent.find
 		and q.part==ent.part and q.map==player() and q.home==(p.kind=="home" and (ent.find or FX.want))
 		and a.id==p.id and a.key==p.key and a.kind==p.kind and a.set==p.set and a.arg==p.arg

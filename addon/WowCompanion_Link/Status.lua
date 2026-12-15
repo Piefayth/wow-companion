@@ -140,14 +140,8 @@ button:SetScript("OnLeave", function()
 	GameTooltip:Hide()
 end)
 
--- The one rule for everything the companion keeps or reads: nil while it is heard, else the
--- words saying it is not. A job's live state and progress are shown live only while it is
--- heard (the Agent's JobsModel.lua), a command is drawn on the strip only then (Strip.lua),
--- and every control that draws one is greyed with these words meanwhile (the settings
--- page's companion rows, the window's menu, its typed line).
-WC.Link.UNHEARD = "companion not heard from"
-function WC.Link.Unheard() return not up and WC.Link.UNHEARD or nil end
-
+-- Heartbeat transitions update Link.lua (WC.Link.Heartbeat -> WC.Link.Unheard)
+-- and broadcast COMPANION_HEARD.
 local function show(isUp)
 	if up ~= isUp then
 		up = isUp

@@ -166,7 +166,7 @@ local function build(c, request)
 		end
 	end
 end
-Store.loading.reader("spells", {
+Store.registerLoader("spells", {
 	words = "Finding spells",
 	forPlace = function(ent) return ent.place.set == "spells" end,
 	pending = function(ent,reader)

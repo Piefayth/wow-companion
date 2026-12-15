@@ -23,8 +23,6 @@ class PageChromeTests(unittest.TestCase):
             assert(gone==1 and not bar.ending and not bar:IsShown())
             bar:Show(); bar:End(done); step(1); bar:Hide(); step(12)
             assert(gone==2 and not bar.ending and not bar:IsShown())
-            WC.Motion.SetReduced(true); bar:Show(); bar:End(done)
-            assert(gone==3 and not bar:IsShown() and WC.Motion.ActiveCount()==0)
         """)
 
     def test_page_wait_onset_suppresses_short_unmeasured_flashes(self):

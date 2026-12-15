@@ -32,18 +32,6 @@ fwd-ref SimpleController_Spin Settings.lua -> Spin.lua
 fwd-ref SimpleController_Wheels Place.lua -> Settings.lua
 fwd-ref SimpleController_Wheels Ring.lua -> Settings.lua
 fwd-ref SimpleController_Wheels Wheel.lua -> Settings.lua
-fwd-ref WowCompanion_Link Chat.lua -> ChatWheel.lua
-fwd-ref WowCompanion_Link ChatWheel.lua -> Status.lua
-fwd-ref WowCompanion_Link Conversations.lua -> Link.lua
-fwd-ref WowCompanion_Link Conversations.lua -> Status.lua
-fwd-ref WowCompanion_Link Conversations.lua -> Strip.lua
-fwd-ref WowCompanion_Link Link.lua -> Chat.lua
-fwd-ref WowCompanion_Link Link.lua -> Stream.lua
-fwd-ref WowCompanion_Link Link.lua -> Strip.lua
-fwd-ref WowCompanion_Link Pad.lua -> Link.lua
-fwd-ref WowCompanion_Link Stream.lua -> Status.lua
-fwd-ref WowCompanion_Link Stream.lua -> Strip.lua
-fwd-ref WowCompanion_Link Strip.lua -> Status.lua
 fwd-ref WowCompanion_Loot Loot.lua -> LootData.lua
 fwd-ref WowCompanion_Market Market.lua -> Coins.lua
 fwd-ref WowCompanion_Market Market.lua -> Stats.lua
@@ -55,7 +43,6 @@ scc SimpleController_Bars API.lua,Bars.lua
 scc SimpleController_Group Cells.lua,Cursor.lua,Group.lua,Paint.lua
 scc SimpleController_Spin Settings.lua,Spin.lua
 scc SimpleController_Wheels Ring.lua,Settings.lua,Wheel.lua
-scc WowCompanion_Link Chat.lua,ChatWheel.lua,Conversations.lua,Link.lua,Pad.lua,Status.lua,Stream.lua,Strip.lua
 scc WowCompanion_Loot Loot.lua,LootData.lua
 scc WowCompanion_Market Market.lua,Trade.lua
 xf-read Harvest Harvest.counts Core.lua
@@ -86,35 +73,6 @@ xf-read Harvest Harvest.model.flightShut Travel.lua
 xf-read Harvest HarvestDB.on Height.lua
 xf-read Harvest HarvestDB.on Path.lua
 xf-read Harvest HarvestDB.on Windows.lua
-xf-read Harvest_Checklist HarvestChecklist.Book.RECORD_KINDS BookStore.lua
-xf-read Harvest_Checklist HarvestChecklist.BookIndex BookEntityModel.lua
-xf-read Harvest_Checklist HarvestChecklist.BookIndex BookItemModel.lua
-xf-read Harvest_Checklist HarvestChecklist.BookIndex BookListModel.lua
-xf-read Harvest_Checklist HarvestChecklist.BookIndex BookPlaces.lua
-xf-read Harvest_Checklist HarvestChecklist.BookIndex BookPreview.lua
-xf-read Harvest_Checklist HarvestChecklist.BookIndex BookRecipeModel.lua
-xf-read Harvest_Checklist HarvestChecklist.BookIndex BookSpellModel.lua
-xf-read Harvest_Checklist HarvestChecklist.BookIndex BookStore.lua
-xf-read Harvest_Checklist HarvestChecklist.BookIndex BookTab.lua
-xf-read Harvest_Checklist HarvestChecklist.BookIndex BookZoneModel.lua
-xf-read Harvest_Checklist HarvestChecklist.BookIndex Provide.lua
-xf-read Harvest_Checklist HarvestChecklist.BookIndex.ix BookStore.lua
-xf-read Harvest_Checklist HarvestChecklist.BookPlaces.GET_LIST BookItemModel.lua
-xf-read Harvest_Checklist HarvestChecklist.BookPlaces.GET_SIDE BookItemModel.lua
-xf-read Harvest_Checklist HarvestChecklist.BookPlaces.GET_SIDE BookListModel.lua
-xf-read Harvest_Checklist HarvestChecklist.BookStore.loading BookItemModel.lua
-xf-read Harvest_Checklist HarvestChecklist.BookStore.loading BookListModel.lua
-xf-read Harvest_Checklist HarvestChecklist.BookStore.loading BookMap.lua
-xf-read Harvest_Checklist HarvestChecklist.BookStore.loading BookSpellModel.lua
-xf-read Harvest_Checklist HarvestChecklist.BookStore.loading Provide.lua
-xf-read Harvest_Checklist HarvestChecklist.Places.KINDS Creatures.lua
-xf-read Harvest_Checklist HarvestChecklist.journal BookListModel.lua
-xf-read Harvest_Checklist HarvestChecklist.journal BookStore.lua
-xf-read Harvest_Checklist HarvestChecklist.journal.before BookStore.lua
-xf-read Harvest_Checklist HarvestChecklist.journal.source BookStore.lua
-xf-read Harvest_Checklist HarvestChecklist.journal.tx BookListModel.lua
-xf-read Harvest_Checklist HarvestChecklist.journal.tx BookStore.lua
-xf-read Harvest_Checklist HarvestChecklist.journal.tx.live BookStore.lua
 xf-read SimpleController SimpleController.bars Editor.lua
 xf-read SimpleController SimpleController.extras Editor.lua
 xf-read SimpleController SimpleController.onEditor Editor.lua
@@ -144,11 +102,6 @@ xf-read SimpleController_Wheels SimpleControllerRing.look Ring.lua
 xf-read SimpleController_Wheels SimpleControllerWheelsDB.wheels Place.lua
 xf-read SimpleController_Wheels SimpleControllerWheelsDB.wheels Settings.lua
 xf-read SimpleController_Wheels SimpleControllerWheelsDB.wheels Wheel.lua
-xf-read WowCompanion_Link WC.Conversations.list Pad.lua
-xf-read WowCompanion_Link WC.Conversations.pins CompanionSettings.lua
-xf-read WowCompanion_Link WC.Conversations.pins Pad.lua
-xf-read WowCompanion_Link WowCompanionLinkDB.loads CompanionSettings.lua
-xf-read WowCompanion_Link WowCompanionLinkDB.loads Strip.lua
 xf-read WowCompanion_Loot WowCompanionLootDB.containers LootData.lua
 xf-read WowCompanion_Loot WowCompanionLootDB.fish LootData.lua
 xf-read WowCompanion_Loot WowCompanionLootDB.mobs LootData.lua

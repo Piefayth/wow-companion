@@ -98,7 +98,7 @@ local function startBind(key)
 	end
 	if K.bindKey then cancelBind() end
 	K.serial = (K.serial or 0) + 1
-	local id = ("%d.%d"):format(WowCompanionLinkDB.loads, K.serial)
+	local id = ("%d.%d"):format(WC.Link.Loads(), K.serial)
 	K.bindKey, K.capture, K.waiting = key, id, nil
 	if not K.pending[key] then K.errors[key] = nil end
 	WowCompanion_Strip.Command(("bind %s %s start"):format(key, id), function(read, receipt)
@@ -250,11 +250,11 @@ end
 -- A binding stays available for reassignment even when its pin is free.
 local function shortcut(key)
 	local function label()
-		local slot = WC.Conversations.pins[key]
+		local slot = WC.Conversations.Pin(key)
 		return slot and (WC.Conversations.Label(slot) .. " conversation") or (key:upper() .. " · Free")
 	end
 	local function help()
-		local slot = WC.Conversations.pins[key]
+		local slot = WC.Conversations.Pin(key)
 		if slot then return "Hold with Talk to speak to " .. WC.Conversations.Label(slot) .. "." end
 		local action = (key == "l1" or key == "r1") and "Steps through tabs during Talk." or "Uses Main during Talk."
 		return action .. " Assign a favorite in Chat under Organize tabs."

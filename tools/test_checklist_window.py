@@ -387,13 +387,14 @@ local function chipsFit(where)
 	end
 	return UI.chipBar:GetHeight()
 end
+local function bookSet() local p = nav:Top().place return p.set or p.kind end
 for _, pass in ipairs(SIZES) do
 	MOUSE = pass[1]
 	size(pass[2], pass[3])
 	for i = 1, #C.BookModes do
 		C.BookMode(i)
 		frames(1)
-		local where = ("%s %dx%d, %s"):format(MOUSE and "mouse" or "controller", pass[2], pass[3], C.BookSet() .. ":" .. tostring(nav:Top().filter))
+		local where = ("%s %dx%d, %s"):format(MOUSE and "mouse" or "controller", pass[2], pass[3], bookSet() .. ":" .. tostring(nav:Top().filter))
 		check(where, pass[2] == 740)
 		chipsFit(where)
 		-- left and right turn a list's filter (no slide, the order anew, the place the same)
@@ -412,7 +413,7 @@ local tallest = 0
 for i = 1, #C.BookModes do
 	C.BookMode(i)
 	frames(1)
-	tallest = math.max(tallest, chipsFit("narrow 200, " .. C.BookSet()) or 0)
+	tallest = math.max(tallest, chipsFit("narrow 200, " .. bookSet()) or 0)
 end
 if tallest <= WC.Style.CHIP_H then problem("narrow 200: no list's chips took a second line (%d tall)", tallest) end
 size(740, 400)
@@ -1277,7 +1278,7 @@ do
 		page.pad.crossDown()
 		frames(1)
 		if not (UI.editor.typing and UI.editor.box:IsVisible()) then problem("%s: Cross did not open the Search editor", where) break end
-		if C.BookSet() ~= "home" then problem("%s: the search pushed a place (%s)", where, tostring(C.BookSet())) end
+		if bookSet() ~= "home" then problem("%s: the search pushed a place (%s)", where, tostring(bookSet())) end
 		local tried = 0
 		for key, ent in pairs(FX.ix.entries) do
 			local name
@@ -1331,7 +1332,7 @@ do
 		UI.editor.box.scripts.OnEnterPressed(UI.editor.box)
 		frames(1)
 		if UI.editor.typing or FX.query ~= kept or UI.editor.box.shown then problem("%s: letting the box go lost the words or left the box", where) end
-		if C.BookSet() ~= "home" then problem("%s: the matches are not on Home", where) end
+		if bookSet() ~= "home" then problem("%s: the matches are not on Home", where) end
 		if kept ~= "" then
 			page.pad.circle()
 			frames(1)
@@ -2141,8 +2142,12 @@ do
 	if not (also and also.rows[1].note == "EG Link, 2+ players") then
 		problem("quest 777's also done names its source %q", tostring(also and also.rows[1].note))
 	end
-	local fact = C.BookItemModel.factSentence("Recorded in loot (EG Link Forever 1.60.1.71139 dataset) 2026-12-01", 159)
-	if talk(fact) then problem("an item's evidence says %q", fact) end
+	local origFacts = C.BookRecipeModel.itemFacts
+	C.BookRecipeModel.itemFacts = function() return { loaded = true, lines = { "Recorded in loot (EG Link Forever 1.60.1.71139 dataset) 2026-12-01" } } end
+	local fact
+	for _, r in ipairs(C.BookItemModel.howSections(159)[1].rows) do if r.key == "how:1" then fact = r.note end end
+	C.BookRecipeModel.itemFacts = origFacts
+	if not fact or talk(fact) then problem("an item's evidence says %q", tostring(fact)) end
 end
 -- the page drawn at the window's three sizes: no row's words cut (the player's photo: a seller's name
 -- cut to "J...", a price's standing cut off the row's left edge). Each text's own words measured
