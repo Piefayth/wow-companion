@@ -101,7 +101,7 @@ local R = WC.Row
 
 -- Forward declarations
 local draw, ensureUI, pushPlace, pushAddress, popPlace, openHistory, closePanel, selectHistory, openInTab
-local releaseAllWidgets, releaseWidgetsByName, panelUsesWidget, findSubPage
+local findSubPage
 
 function P.Frame()
 	return K.ui and K.ui.root or _G.WowCompanionPanel
@@ -887,6 +887,7 @@ local function layDock(ui, width, built)
 	return ui.verbs.height + S.PANEL_PAD
 end
 
+-- Detach the plugin alone. A replacement or fallback still needs the block's host.
 local function unmount(slot)
 	local def = slot.def
 	local cleanup = def and (def.release or def.destroy)
@@ -903,42 +904,32 @@ local function releaseWidgetSlot(ui, blockId)
 	unmount(slot)
 	if slot.head then slot.head:Hide() end
 	if slot.fallbackLines then slot.fallbackLines:Hide() end
-	if slot.host then
-		slot.host:Hide()
-		slot.host:ClearAllPoints()
-		slot.host:SetPoint("TOPLEFT", ui.page, "TOPLEFT", 0, 0)
-		slot.host:SetSize(1, 1)
-	end
+	slot.host:Hide()
+	slot.host:ClearAllPoints()
+	slot.host:SetPoint("TOPLEFT", ui.page, "TOPLEFT", 0, 0)
+	slot.host:SetSize(1, 1)
 	ui.widgetHosts[blockId] = nil
-	ui.widgetHostPool = ui.widgetHostPool or {}
-	if slot.host then ui.widgetHostPool[#ui.widgetHostPool + 1] = slot end
+	ui.widgetHostPool[#ui.widgetHostPool + 1] = slot
 end
 
-releaseAllWidgets = function(ui)
-	if not (ui and ui.widgetHosts) then return end
-	local ids = {}
-	for bid in pairs(ui.widgetHosts) do ids[#ids + 1] = bid end
-	for _, bid in ipairs(ids) do releaseWidgetSlot(ui, bid) end
-end
-
-releaseWidgetsByName = function(name)
+local function releaseWidgets(name)
 	local ui = K.ui
-	if not (ui and ui.widgetHosts) then return end
+	if not ui then return end
 	local ids = {}
 	for bid, slot in pairs(ui.widgetHosts) do
-		if slot.name == name then ids[#ids + 1] = bid end
+		if not name or slot.name == name then ids[#ids + 1] = bid end
 	end
 	for _, bid in ipairs(ids) do releaseWidgetSlot(ui, bid) end
 end
 
-panelUsesWidget = function(name)
+local function panelUsesWidget(name)
 	local built = K.built
 	if built and built.flow then
 		for _, part in ipairs(built.flow) do
 			if part.widget and part.widget.name == name then return true end
 		end
 	end
-	if K.ui and K.ui.widgetHosts then
+	if K.ui then
 		for _, slot in pairs(K.ui.widgetHosts) do
 			if slot.name == name then return true end
 		end
@@ -953,7 +944,7 @@ function P.RegisterWidget(name, def)
 	if type(def) ~= "table" or type(def.create) ~= "function" or type(def.layout) ~= "function" then
 		error("WC.Panel.RegisterWidget: def must provide create and layout functions", 2)
 	end
-	if K.widgets[name] then releaseWidgetsByName(name) end
+	if K.widgets[name] then releaseWidgets(name) end
 	K.widgets[name] = def
 	if P.IsOpen() and panelUsesWidget(name) then draw() end
 end
@@ -961,7 +952,7 @@ end
 function P.UnregisterWidget(name)
 	if type(name) ~= "string" or name == "" then return end
 	local used = panelUsesWidget(name)
-	releaseWidgetsByName(name)
+	releaseWidgets(name)
 	K.widgets[name] = nil
 	if used and P.IsOpen() then draw() end
 end
@@ -970,15 +961,9 @@ local function mountWidget(ui, widget, w, built)
 	local bid = widget.id
 	local name = widget.name
 	local def = type(name) == "string" and K.widgets[name] or nil
-	ui.widgetHosts = ui.widgetHosts or {}
 	local slot = ui.widgetHosts[bid]
 	if not slot then
-		ui.widgetHostPool = ui.widgetHostPool or {}
-		slot = table.remove(ui.widgetHostPool)
-		if not slot then
-			local host = WC.ChildFrame("Frame", ui.page, true)
-			slot = { host = host }
-		end
+		slot = table.remove(ui.widgetHostPool) or { host = WC.ChildFrame("Frame", ui.page, true) }
 		ui.widgetHosts[bid] = slot
 	end
 	local function showFallback(msg, kind)
@@ -995,7 +980,7 @@ local function mountWidget(ui, widget, w, built)
 		slot.host:Show()
 		return slot.host, h
 	end
-	if slot.def ~= def or slot.name ~= name then unmount(slot) end
+	if slot.def and (slot.def ~= def or slot.name ~= name) then unmount(slot) end
 	if not def then
 		local msg = (type(widget.fallback) == "string" and widget.fallback ~= "") and widget.fallback
 			or ("Widget unavailable: " .. tostring(name or ""))
@@ -1343,7 +1328,7 @@ draw = function(publication)
 			ui.lineSpare[#ui.lineSpare + 1] = view
 		end
 		local dropWidgets = {}
-		for bid in pairs(ui.widgetHosts or {}) do
+		for bid in pairs(ui.widgetHosts) do
 			if not usedWidgets[bid] then dropWidgets[#dropWidgets + 1] = bid end
 		end
 		for _, bid in ipairs(dropWidgets) do releaseWidgetSlot(ui, bid) end
@@ -1511,7 +1496,7 @@ closePanel = function(slot)
 		K.freeScroll = nil
 		if K.ui then
 			K.ui.blockTargets = {}
-			releaseAllWidgets(K.ui)
+			releaseWidgets()
 		end
 		layout()
 	else
@@ -1845,7 +1830,7 @@ local function panelText(ui, visit)
 			visit(fs, "block:" .. tostring(bid) .. ":" .. slotIdx)
 		end)
 	end
-	for bid, slot in pairs(ui.widgetHosts or {}) do
+	for bid, slot in pairs(ui.widgetHosts) do
 		if slot.head then
 			local hIdx = 0
 			slot.head:EachText(function(fs)

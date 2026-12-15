@@ -2537,14 +2537,25 @@ def test_panel_v2():
     })
     assert(creates == 1 and layouts >= 2 and lastData.pct == 85 and K.ui.widgetHosts["w1"].inner:GetHeight() == 68)
 
-    -- Error isolation: throwing layout hides broken host & renders error fallback without throwing out of draw()
+    local meter, oldInner = K.widgets.demo_meter, K.ui.widgetHosts.w1.inner
+    P.RegisterWidget("demo_meter", { create = meter.create, layout = meter.layout, release = meter.release })
+    assert(releases == 1 and creates == 2 and not oldInner:IsShown())
+    local host = K.ui.widgetHosts.w1.host
+    P.ApplyStream("", { sections = { { id = "w1", kind = "widget", name = "missing_default" } } })
+    assert(releases == 2 and K.ui.widgetHosts.w1.host == host and host:IsShown())
+    assert(hostText("w1"):find("Widget unavailable: missing_default", 1, true))
+
+    -- Only a successfully created instance owns a release, even if layout throws.
+    local layoutReleases, createReleases = 0, 0
     P.RegisterWidget("broken_layout", {
         create = function(host) return { host = host } end,
         layout = function() error("boom layout") end,
+        release = function() layoutReleases = layoutReleases + 1 end,
     })
     P.RegisterWidget("broken_create", {
         create = function() error("boom create") end,
         layout = function() return 20 end,
+        release = function() createReleases = createReleases + 1 end,
     })
     P.Open({
         title = "Error Isolation",
@@ -2566,6 +2577,7 @@ def test_panel_v2():
     assert(hostText("w1"):find("Install telemetry widget", 1, true), "UnregisterWidget redraws fallback")
     P.UnregisterWidget("broken_layout")
     P.UnregisterWidget("broken_create")
+    assert(layoutReleases == 1 and createReleases == 0 and releases == 3)
 
     -- 5. Keyed Live Update Preservation (view.id, drilled subId in-place update & pop-on-removal, address kept, K.chosen kept)
     MOUSE = false
