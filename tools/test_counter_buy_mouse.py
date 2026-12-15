@@ -27,7 +27,7 @@ def main():
     load_addon_files(lua, ("WowCompanion/ItemNames.lua", "WowCompanion/Row.lua"))
     # the money field, the tool page's (ToolPage.lua)
     lua.execute("local S = WC.Style\n" + re.search(r"(?ms)^local WORTH =.*?^end$", (Path(CORE) / "ToolPage.lua").read_text(encoding="utf-8")).group(0))
-    load_addon_files(lua, ("WowCompanion/Chart.lua", "WowCompanion_Bags/AuctionBuy.lua", "WowCompanion_Bags/AuctionBuying.lua"))
+    load_addon_files(lua, ("WowCompanion/Chart.lua", "WowCompanion_Counter/AuctionBuy.lua", "WowCompanion_Counter/AuctionBuying.lua"))
     lua.execute("""
         local t={Later=function() end,Draw=function() end,Form=function(_,key,title,fields) D=fields end,
             ShowChart=function() end,Lines=function() end,LinesFit=function() return 10 end,chart={Plot=function() end}}

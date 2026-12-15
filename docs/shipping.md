@@ -27,7 +27,7 @@ Log in and /reload once to save a mailbox identity. Each local history belongs
 to one saved account and install. The running companion listens for its global
 Talk binding until paused or quit. Setup only records during a focused test.
 
-## Addons (407)
+## Addons (408)
 
 - `Compendium_Baseline` (8 files): Unverified Classic/Forever reference baseline (quests, NPCs, objects, items) used strictly as a Tier 3 fallback when your play and Forever player records lack a fact. Structured facts derived from QuestieDB-Forever v1.1.14 (GPL-3.0).
 - `Compendium_DropTables` (6 files): What Forever Drop Tables' players' corpses held on World of Warcraft: Forever (drops, coin, skinning, where they were killed), for the Compendium. Data from Forever Drop Tables contributors (https://github.com/valcheffnet/DropTables), CC BY-SA 4.0.
@@ -38,7 +38,8 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - `Harvest_Checklist` (40 files): What Harvest saw, browsed in the Companion window's Compendium tab: what is near, what there is to do, every zone, a search, each thing's page, and the map with the ground never walked under its fog.
 - `WowCompanion` (109 files): The shared engine of the WoW Companion addons: modules, settings, the Blizzard look, the controller's focus helpers, capabilities, the board.
 - `WowCompanion_Agent` (26 files): The agents' half: the Chat tab, conversations, the side panel, export, agent code and modules.
-- `WowCompanion_Bags` (14 files): A verdict for every item (Simple Controller: Bags' sections, when it is loaded); auctioning the bags, bag swap and making room; the Counter tab, every service's place, standing in for the auction house and the mailbox.
+- `WowCompanion_Bags` (4 files): A verdict for every item (Simple Controller: Bags' sections, when it is loaded), bag swap, and making room.
+- `WowCompanion_Counter` (11 files): The Counter tab, every service's place, standing in for the auction house and the mailbox.
 - `WowCompanion_Errands` (7 files): Your to-do list, added by the agents, ticked off by the game.
 - `WowCompanion_Items` (4 files): Item names, quality, required levels and icons from the client and its server cache.
 - `WowCompanion_Link` (12 files): The bridge to the companion on your PC: its messages, dictation into the chat box, the data strip, the minimap status.

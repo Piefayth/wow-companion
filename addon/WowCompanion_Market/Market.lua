@@ -643,8 +643,23 @@ end
 -- Scans(house): the scans of it still kept (KEEP), oldest first.
 -- Each reads Blizzard's snapshots with the game's scans (historyOf): Latest(house, own)
 -- the game's alone with own.
+-- The one auction rule (AuctionPost posts by it, the Auction bag section and Counter Sell show it):
+-- per unit, auction price p, vendor pay v; a sale nets p * (1 - cut) >= margin * v and gains at
+-- least `gain` copper over vendoring all q. The deposit comes back on a sale, so it is no part of
+-- this. The cut is the open house's, away from one the player's faction's. The player's terms
+-- (WC.Market.Rule(), the settings page's Auction rows), kept in WowCompanionMarketDB.auction;
+-- length: the game's auction length, 1 to 3.
+local RULE = { margin = 1.25, gain = 200, length = 1 }
+local function auctionRule()
+	local db = WowCompanionMarketDB
+	if not db then return RULE end
+	db.auction = db.auction or {}
+	for k, v in pairs(RULE) do if db.auction[k] == nil then db.auction[k] = v end end
+	return db.auction
+end
+
 -- A seed lives only in its snapshot, bound to the reducer contract digest.
-local CATALOGUE_FORMAT = "3d55f8122a7d680614ac5f3bee17dae53d15041167a436a5c9699602ecae0566"
+local CATALOGUE_FORMAT = "de435818ce316995df5c6ceb2df576dc65821ee0bc0c3dd34986be8f009fd2b6"
 WC.Market = {
 	MIN_DAYS = 1,
 	ItemIDs = itemIDs,
@@ -702,8 +717,15 @@ WC.Market = {
 	Home = function() return UnitFactionGroup("player") end,
 	Neutral = function() return "Neutral" end,
 	Open = function() return house end,
+	House = function() return house end,
 	Where = function(h) return WowCompanionMarketDB.where and WowCompanionMarketDB.where[h] end,
-	Cut = WC.House.Cut,
+	Cut = function(h) return WC.House.Cut(h or house) end,
+	Rule = auctionRule,
+	Worth = function(p, v, q)
+		local r = auctionRule()
+		local net = WC.House.Pays(p, house)
+		return net >= r.margin * v and q * (net - v) >= r.gain
+	end,
 	-- own: the game's scans only (a scan errand asks for one taken in the game)
 	Latest = function(h, own)
 		local best = not own and api(h) and api(h).scan or nil

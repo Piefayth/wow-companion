@@ -78,8 +78,8 @@ def main():
     # the press check: a press of the player's (a macro's chunk) through a function a dev_load defined
     # acts; agent code calling it is refused, as before
     lua.execute("DID = {}")
-    said = dev_load(lua, [("WowCompanion_Bags/AuctionCounter.lua", COUNTER)])
-    want(said[1:] == ["LOADED WowCompanion_Bags/AuctionCounter.lua"], "the Counter file ran: %s" % said)
+    said = dev_load(lua, [("WowCompanion_Counter/AuctionCounter.lua", COUNTER)])
+    want(said[1:] == ["LOADED WowCompanion_Counter/AuctionCounter.lua"], "the Counter file ran: %s" % said)
     lua.execute("local function macro() WC.Counter.Post() end macro()")
     want(list(lua.eval("DID").values()) == ["act"], "the player's press through a dev-loaded entry acted")
     lua.execute("DID = {}")

@@ -12,7 +12,7 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 CORE = os.path.join(ROOT, "addon", "WowCompanion")
 WINDOW_ADDON = os.path.join(ROOT, "addon", "WowCompanion_Window")
 AGENT = os.path.join(ROOT, "addon", "WowCompanion_Agent")
-BAGS = os.path.join(ROOT, "addon", "WowCompanion_Bags")
+COUNTER = os.path.join(ROOT, "addon", "WowCompanion_Counter")
 LINK = os.path.join(ROOT, "addon", "WowCompanion_Link")
 SCBAGS = os.path.join(ROOT, "addon", "SimpleController_Bags")
 
@@ -116,7 +116,7 @@ def test_standin_and_window_combat_lock():
         THEIRS, WIN, AFTERQ = theirs, win, afterQ
         SET_COMBAT = function(v) combat = v end
     """)
-    lua.execute(open(os.path.join(BAGS, "StandIn.lua"), encoding="utf-8").read())
+    lua.execute(open(os.path.join(COUNTER, "StandIn.lua"), encoding="utf-8").read())
     lua.execute(r"""
         local s = WC.StandIn({
             frame = function() return THEIRS end,

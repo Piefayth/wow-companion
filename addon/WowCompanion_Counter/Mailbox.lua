@@ -24,7 +24,7 @@ local stand = WC.StandIn({
 	end,
 })
 
-WC.KeptEvents("Bags/Mailbox", { "PLAYER_INTERACTION_MANAGER_FRAME_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE" }, function(_, event, kind)
+WC.KeptEvents("Counter/Mailbox", { "PLAYER_INTERACTION_MANAGER_FRAME_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE" }, function(_, event, kind)
 	if kind ~= Enum.PlayerInteractionType.MailInfo then return end
 	if event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW" then stand.Opened() else stand.Closed() end
 end)

@@ -19,7 +19,7 @@ def contract(addon):
                         (folder / "WowCompanion_Market/Market.lua").read_text(encoding="utf-8-sig"))
     assert n == 1, "CATALOGUE_FORMAT digest missing in Market.lua"
     h.update(market.encode() + b"\0")
-    for rel in ("WowCompanion_Market/Stats.lua", "WowCompanion_Bags/AuctionBuy.lua"):
+    for rel in ("WowCompanion_Market/Stats.lua", "WowCompanion_Counter/AuctionBuy.lua"):
         h.update((folder / rel).read_text(encoding="utf-8-sig").encode() + b"\0")
     h.update(Path(__file__).read_text(encoding="utf-8-sig").encode() + b"\0")
     return h.hexdigest()
@@ -58,7 +58,7 @@ def pages(rows):
 
 def catalogue(api, history, addon):
     folder = Path(addon)
-    required = ("WowCompanion_Market/Stats.lua", "WowCompanion_Market/Market.lua", "WowCompanion_Bags/AuctionBuy.lua")
+    required = ("WowCompanion_Market/Stats.lua", "WowCompanion_Market/Market.lua", "WowCompanion_Counter/AuctionBuy.lua")
     if not all((folder / name).is_file() for name in required):
         return ""
     stamp = contract(folder)

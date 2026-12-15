@@ -1,7 +1,7 @@
 """The auction plan, what Sell lists and what a press posts (python -I tools/guard.py tools/test_auction_plan.py;
 needs lupa).
 
-addon/WowCompanion_Bags/AuctionPost.lua on a stand-in of the bags, the house and Market's prices:
+addon/WowCompanion_Counter/AuctionPost.lua on a stand-in of the bags, the house and Market's prices:
   - only eligible stock is offered, at the price and quantity shown
   - gear requires complete ownership and no active copy of the same version
 """
@@ -12,7 +12,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-FILE = os.path.join(ROOT, "addon", "WowCompanion_Bags", "AuctionPost.lua")
+FILE = os.path.join(ROOT, "addon", "WowCompanion_Counter", "AuctionPost.lua")
+BAGS_EVAL = os.path.join(ROOT, "addon", "WowCompanion_Bags", "BagsEvaluate.lua")
 
 GAME = r"""
 POSTS, SAID, EVENTS, BUS = {}, {}, nil, {}
@@ -59,21 +60,31 @@ WC = {
 	Module = function() return { On = function(_, ev, fn) BUS[ev] = fn end } end,
 	Send = function() end, Say = function(t) SAID[#SAID + 1] = t end,
 	Style = { Money = function(c) return c .. "c" end },
-	Market = { Open = function() return house end },
+	Market = {
+		Open = function() return house end,
+		House = function() return house end,
+		Rule = function() return { margin = 1.1, gain = 0, length = 1 } end,
+		Worth = function(p, v) return p * 0.95 > v end,
+	},
 	House = { Pays = function(total) return math.floor(total * 0.95) end },
 	Use = function() return {
 		kind = function(link) return link end,
 		auction = function(link) return PRICE[link] end,
 		vendor = function(id) return VENDOR[id] end,
 	} end,
-	BagsEval = {
-		Eligible = function(v) return v ~= "keep" end,
-		Classify = function(_, slot) return BAG[slot].verdict or "auction", "why" end,
-		Worth = function(p, v) return p * 0.95 > v end,
-		Rule = function() return { margin = 1.1, gain = 0, length = 1 } end,
-		House = function() return house end, TITLE = {},
-	},
 	Trade = { Post = POST, Listings = function() return LISTINGS, {complete = not PENDING} end, Lengths = function() return { "2 Hours", "8 Hours", "24 Hours" } end,
+		ClassifyBag = function(_, slot)
+			if WC.BagsEval then return WC.BagsEval.Classify(0, slot) end
+			return BAG[slot].verdict or "auction", "why"
+		end,
+		EligibleBag = function(v)
+			if WC.BagsEval then return WC.BagsEval.Eligible(v) end
+			return v ~= "keep"
+		end,
+		VerdictTitle = function(v)
+			if WC.BagsEval and WC.BagsEval.Title then return WC.BagsEval.Title(v) end
+			return v
+		end,
 		LookKey = function(id) return nil, id end,
 		LookFailed = function(id) return FAIL == id end,
 		Looking = function(id) return id == PENDING end,
@@ -112,11 +123,17 @@ def main():
     lua.execute("""
         WC.Saved = function() end
         WC.Has = function() return true end
+        WC.Market.Rule = function() return { margin = 1.25, gain = 200, length = 1 } end
+        WC.Market.Worth = function(p, v, q)
+            local r = WC.Market.Rule()
+            local net = WC.House.Pays(p)
+            return net >= r.margin * v and q * (net - v) >= r.gain
+        end
         C_Item = {GetItemInfoInstant=function() return 1,nil,nil,"",nil,7 end}
         C_Container.GetContainerItemEquipmentSetInfo=function() return false end
         C_Container.GetContainerItemQuestInfo=function() return {} end
     """)
-    lua.execute(open(os.path.join(os.path.dirname(FILE), "BagsEvaluate.lua"), encoding="utf-8").read())
+    lua.execute(open(BAGS_EVAL, encoding="utf-8").read())
     lua.execute(open(FILE, encoding="utf-8").read())
     lua.execute("""
         HOUSE(true)

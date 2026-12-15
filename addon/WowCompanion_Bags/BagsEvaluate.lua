@@ -40,34 +40,11 @@ local function ilvl(link)
 	WC.ItemAsk(link)
 end
 
--- The one auction rule (WCAuctionPost posts by it, the Auction section and
--- tab show it): per unit, auction price p, vendor pay v; a sale nets
--- p * (1 - cut) >= margin * v and gains at least `gain` copper over vendoring
--- all q. The deposit comes back on a sale, so it is no part of this. The cut is
--- the open house's (E.house), away from one the player's faction's. The player's
--- terms (E.Rule(), the settings page's Auction rows), kept in
--- WowCompanionBagsDB.auction; length: the game's auction length, 1 to 3.
-function E.House() return WC.Market and WC.Market.Open and WC.Market.Open() or E.house end
-function E.Cut() return WC.House.Cut(E.House()) end
-local RULE = { margin = 1.25, gain = 200, length = 1 }
-function E.Rule()
-	local db = WowCompanionBagsDB
-	if not db then return RULE end
-	db.auction = db.auction or {}
-	for k, v in pairs(RULE) do if db.auction[k] == nil then db.auction[k] = v end end
-	return db.auction
-end
-function E.Worth(p, v, q)
-	local r = E.Rule()
-	local net = WC.House.Pays(p, E.House())
-	return net >= r.margin * v and q * (net - v) >= r.gain
-end
-
 local function worthAuction(info)
 	if info.isBound or not WC.Has("price", "auction") then return false end
 	local p = WC.Use("price")
 	local ah, vendor = p.auction(info.hyperlink), p.vendor(info.itemID)
-	return ah and vendor and E.Worth(ah, vendor, info.stackCount) or false
+	return ah and vendor and WC.Market.Worth(ah, vendor, info.stackCount) or false
 end
 
 -- the player's own verdicts, by item ID (WowCompanionBagsDB.marks): an agent
@@ -224,6 +201,10 @@ function E.Verdict(bag, slot) return checked(stack, bag, slot) end
 
 function E.Eligible(v)
 	return v == "sell" or v == "auction" or v == "other" or v == "mats" or v == "use"
+end
+
+function E.Title(v)
+	return E.TITLE[v] or v
 end
 
 E.Of = E.Verdict

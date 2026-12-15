@@ -23,7 +23,7 @@ GUARDS = {
     "WowCompanion_Travel/Walk.lua": ("not task.more()", "not running.more() then coroutine.yield()"),
     "WowCompanion_Nav/Arrow.lua": ("not more()",),
     "WowCompanion_Errands/Route.lua": ("not more()",),
-    "WowCompanion_Bags/AuctionBuying.lua": ("debugprofilestop() > deadline then",),
+    "WowCompanion_Counter/AuctionBuying.lua": ("debugprofilestop() > deadline then",),
     "WowCompanion_Market/Market.lua": ("debugprofilestop() >= stop then stop = coroutine.yield()",),
     "WowCompanion/MapView.lua": ("debugprofilestop() >= mv.layStop",),
 }

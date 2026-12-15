@@ -1377,6 +1377,7 @@ class CompanionSession:
             ("Harvest", "Harvest.toc", ("Path.lua", "Edges.lua", "Height.lua", "Soft.lua", "Units.lua")),
             ("Harvest_Checklist", "Harvest_Checklist.toc", ()),
             ("WowCompanion_Bags", "WowCompanion_Bags.toc", ()),
+            ("WowCompanion_Counter", "WowCompanion_Counter.toc", ()),
             ("WowCompanion_Errands", "WowCompanion_Errands.toc", ()),
         ]
 
@@ -1485,7 +1486,7 @@ class CompanionSession:
         if not os.path.isdir(sv_root):
             return
         want = ("WowCompanion.lua", "WowCompanion_Window.lua", "WowCompanion_Agent.lua", "WowCompanion_Market.lua",
-                "WowCompanion_Bags.lua", "WowCompanion_Errands.lua", "HarvestChecklist.lua")
+                "WowCompanion_Bags.lua", "WowCompanion_Counter.lua", "WowCompanion_Errands.lua", "HarvestChecklist.lua")
         for acc in sorted(os.listdir(sv_root)):
             sv_dir = os.path.join(sv_root, acc, "SavedVariables")
             if not os.path.isdir(sv_dir):

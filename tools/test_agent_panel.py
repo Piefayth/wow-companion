@@ -19,7 +19,6 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 CORE = os.path.join(ROOT, "addon", "WowCompanion")
 AGENT = os.path.join(ROOT, "addon", "WowCompanion_Agent")
 ERRANDS = os.path.join(ROOT, "addon", "WowCompanion_Errands")
-BAGS = os.path.join(ROOT, "addon", "WowCompanion_Bags")
 
 
 def panel_runtime():

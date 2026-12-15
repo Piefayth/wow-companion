@@ -445,13 +445,60 @@ end
 -- The game's names of the three lengths, shortest first (a post's `length` is the index)
 function T.Lengths() return { AUCTION_DURATION_ONE, AUCTION_DURATION_TWO, AUCTION_DURATION_THREE } end
 
+-- Bag-item auction eligibility: defer to WowCompanion_Bags ("bagsEval") when loaded,
+-- otherwise apply standalone safety checks (unbound, unlocked, not in an equipment set,
+-- not a quest item).
+local secret = issecretvalue or function() return false end
+local function basicClassify(bag, slot, info)
+	info = info or C_Container.GetContainerItemInfo(bag, slot)
+	if secret(info) then return "keep", "item details unavailable" end
+	if not info then return "empty" end
+	if secret(info.itemID) or not info.itemID then return "keep", "item details unavailable" end
+	if info.isBound then return "keep", "bound" end
+	if info.isLocked then return "keep", "locked" end
+	if C_Container.GetContainerItemEquipmentSetInfo then
+		local inSet, sets = C_Container.GetContainerItemEquipmentSetInfo(bag, slot)
+		if inSet then return "sets", sets end
+	end
+	if C_Container.GetContainerItemQuestInfo then
+		local q = C_Container.GetContainerItemQuestInfo(bag, slot)
+		if q and (q.isQuestItem or q.questID) then return "quest", "a quest item" end
+	end
+	if C_Item and C_Item.GetItemInfoInstant then
+		local _, _, _, _, _, class = C_Item.GetItemInfoInstant(info.itemID)
+		if secret(class) or not class then return "keep", "item details unavailable" end
+		if class == 12 then return "quest", "a quest item" end
+	end
+	if not secret(info.quality) and info.quality == 0 then return "sell", "junk" end
+	return "other", nil, info
+end
+local function safeBasic(bag, slot, info)
+	local ok, v, why, cand = pcall(basicClassify, bag, slot, info)
+	if not ok then return "keep", "item details unavailable" end
+	return v, why, cand
+end
+function T.EligibleBag(v)
+	local eval = WC.Use and WC.Use("bagsEval")
+	if eval then return eval.Eligible(v) end
+	return v == "sell" or v == "auction" or v == "other" or v == "mats" or v == "use"
+end
+function T.ClassifyBag(bag, slot, info)
+	local eval = WC.Use and WC.Use("bagsEval")
+	if eval then return eval.Classify(bag, slot) end
+	return safeBasic(bag, slot, info)
+end
+function T.VerdictTitle(v)
+	local eval = WC.Use and WC.Use("bagsEval")
+	if eval and eval.Title then return eval.Title(v) end
+	return v
+end
+
 -- Bind the exact bag instance. Commodity dispatch can draw across stacks,
 -- so the identity includes every contributing stack and its eligibility.
 local function inBags(item, original)
 	local loc, info, key
 	local ids, eligible = {}, 0
 	local eval = WC.Use and WC.Use("bagsEval")
-	if not eval then return end
 	for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS do
 		for slot = 1, C_Container.GetContainerNumSlots(bag) do
 			local i = C_Container.GetContainerItemInfo(bag, slot)
@@ -462,7 +509,8 @@ local function inBags(item, original)
 				if not guid or not k or not i.hyperlink or not i.stackCount or i.stackCount < 1 then return end
 				if key and key ~= T.As(k) then return end
 				key = T.As(k)
-				if not i.isBound and not i.isLocked and eval.Eligible(eval.Verdict(bag, slot)) then
+				local okSlot = eval and eval.Eligible(eval.Verdict(bag, slot)) or not eval and T.EligibleBag(safeBasic(bag, slot, i))
+				if not i.isBound and not i.isLocked and okSlot then
 					eligible = eligible + i.stackCount
 					ids[#ids + 1] = table.concat({bag, slot, guid, i.stackCount, i.hyperlink}, ":")
 					if not loc and (not original or original:IsBagAndSlot() and original.bagID == bag and original.slotIndex == slot) then

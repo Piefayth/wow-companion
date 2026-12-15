@@ -243,6 +243,7 @@ def areas_for(path):
             "WowCompanion_Agent": {A, P, O}, "WowCompanion_Link": {A, P},
             "WowCompanion_Mailbox": {A, P}, "WowCompanion_Nav": {N}, "WowCompanion_Pins": {N},
             "WowCompanion_Travel": {N, M}, "WowCompanion_Market": {M, P}, "WowCompanion_Bags": {M, P, O},
+            "WowCompanion_Counter": {M, P, O},
             "WowCompanion_Errands": {M, P, O, N}, "WowCompanion_Items": {M, P, C},
         }.get(folder, ALL)
     if root in {"agent", "tests"}:

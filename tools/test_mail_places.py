@@ -1,4 +1,4 @@
-"""The Counter's mailbox places (addon/WowCompanion_Bags/MailPlaces.lua) on Core's real tool page, the mailbox a stand-in.
+"""The Counter's mailbox places (addon/WowCompanion_Counter/MailPlaces.lua) on Core's real tool page, the mailbox a stand-in.
 
     python -I tools/guard.py tools/test_mail_places.py      (needs lupa)
 

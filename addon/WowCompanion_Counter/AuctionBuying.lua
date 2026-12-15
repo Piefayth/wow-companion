@@ -1,6 +1,7 @@
 -- The Counter's catalogue and item market. Browse reads are built in bounded slices.
 -- Browse, Recent and Bought this visit share a search field.
 -- A held controller press or a named mouse button accepts the displayed terms through WC.Trade.
+if WC.Saved then WC.Saved("WowCompanion_Counter", "WowCompanionCounterDB") end
 local B = WC.AuctionBuy
 local K = WC.Kept("AuctionBuying")
 local X = WC.AuctionBuying or { query = "" }
@@ -420,8 +421,9 @@ end
 -- the items whose Buy page was last opened, newest first (derived from what the player did; never
 -- added to by hand: no favourites)
 local function recent()
-	WowCompanionBagsDB.recent = WowCompanionBagsDB.recent or {}
-	return WowCompanionBagsDB.recent
+	if not WowCompanionCounterDB then return {} end
+	WowCompanionCounterDB.recent = WowCompanionCounterDB.recent or {}
+	return WowCompanionCounterDB.recent
 end
 local function remember(id)
 	local r = recent()
