@@ -146,8 +146,19 @@ class TestBags(unittest.TestCase):
             press(destroy, "PAD2")
             assert(not destroy:IsShown())
         """)
+        # A new spare bag also runs the capacity check during combat painting.
+        world.items[90010] = ItemDef(90010, "Spare", class_id=1, equip_loc="INVTYPE_BAG")
+        world.bags[4][15] = BagSlot(90010)
+        self.lua.execute("""
+            CONTAINER_SLOTS = "%d Slot %s"
+            C_TooltipInfo.GetBagItem = function()
+                return {lines = {{leftText="Spare"}, {leftText="10 Slot Bag"}}}
+            end
+        """)
         del world.bags[4][16]
         self.sim.fire_event("BAG_UPDATE_DELAYED")
+        self.assertEqual(self.lua.eval("creations"), 0)
+        self.assertEqual(self.lua.eval("(WC.BagsEval.Verdict(4, 15))"), "sell")
         self.lua.execute("""
             local menu, box = SimpleControllerBagsMenu, SimpleControllerBagsSearch
             local taller = openMenu()

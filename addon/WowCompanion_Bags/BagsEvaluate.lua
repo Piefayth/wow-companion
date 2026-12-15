@@ -77,6 +77,24 @@ function E.Mark(id, section)
 	WowCompanionBagsDB.marks[id] = section
 end
 
+-- BagSwap and the verdict use the same localized capacity line. A spare
+-- can first appear in combat, so read tooltip data without creating a frame.
+local slotsPattern
+function E.SlotsOf(bag, slot)
+	local data = C_TooltipInfo.GetBagItem(bag, slot)
+	if not data then return end
+	if not slotsPattern then
+		local text = CONTAINER_SLOTS:gsub("%%%d*%$?([ds])", "\1%1")
+		text = text:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0")
+		slotsPattern = "^" .. text:gsub("\1d", "(%%d+)"):gsub("\1s", ".-") .. "$"
+	end
+	for i = 2, #data.lines do
+		local text = data.lines[i].leftText
+		local n = text and text:match(slotsPattern)
+		if n then return tonumber(n) end
+	end
+end
+
 local function smallestBag()
 	local n
 	for b = 1, 4 do
@@ -164,8 +182,7 @@ local function classify(bag, slot)
 	local _, _, _, loc, _, class = C_Item.GetItemInfoInstant(id)
 	if secret(class) or not class or secret(loc) then return "keep", "item details unavailable" end
 	if class == 1 and loc == "INVTYPE_BAG" then
-		-- a spare no bigger than the smallest bag worn gains nothing
-		local n = WC.BagsEval.SlotsOf and WC.BagsEval.SlotsOf(bag, slot)
+		local n = E.SlotsOf(bag, slot)
 		if n and n <= smallestBag() then return "sell", "no bigger than the bags you wear" end
 		return "keep", "a spare bag"
 	end
@@ -210,21 +227,6 @@ function E.Eligible(v)
 end
 
 E.Of = E.Verdict
-
--- a bag item's slot count, from its tooltip ("10 Slot Bag")
-local tip
-function E.SlotsOf(bag, slot)
-	tip = tip or CreateFrame("GameTooltip", "WCBagsEvalTip", nil, "GameTooltipTemplate")
-	tip:SetOwner(WorldFrame, "ANCHOR_NONE")
-	tip:SetBagItem(bag, slot)
-	local n
-	for i = 2, tip:NumLines() do
-		local fs = _G["WCBagsEvalTipTextLeft" .. i]
-		n = n or tonumber(((fs and fs:GetText()) or ""):match("^(%d+) Slot"))
-	end
-	tip:Hide()
-	return n
-end
 
 -- in Simple Controller: Bags' window, when it is loaded: our verdicts as its sections,
 -- and the reason on an item's tooltip there

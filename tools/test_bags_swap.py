@@ -9,14 +9,14 @@ import luagame
 def main():
     lua = luagame.runtime()
     lua.execute("""
-        WC={Module=function() return {} end, Say=function(s) said=s end,
+        WC={Module=function() return {} end, Saved=function() end, Say=function(s) said=s end,
             Press=function(_,fn,...) fn(...) end}
         function CreateFrame(kind)
-          if kind=="Frame" then return {SetScript=function(_,k,f) tick=f end} end
-          local noop=function() end
-          return {SetOwner=noop,SetBagItem=noop,Hide=noop,NumLines=function() return 1 end}
+          assert(kind=="Frame")
+          return {SetScript=function(_,k,f) tick=f end}
         end
         CONTAINER_SLOTS="%d Slot %s"
+        C_TooltipInfo={GetBagItem=function() return {lines={{leftText="Bag"}}} end}
         GetTime=function() return 0 end
         InCombatLockdown=function() return combat end
         GetCursorInfo=function() return cursor end
@@ -32,7 +32,9 @@ def main():
         ClearCursor=function() cleared=true end
         pickups=0
     """)
-    lua.execute((Path(__file__).resolve().parents[1] / "addon/WowCompanion_Bags/BagSwap.lua").read_text())
+    bags = Path(__file__).resolve().parents[1] / "addon/WowCompanion_Bags"
+    for name in ("BagsEvaluate.lua", "BagSwap.lua"):
+        lua.execute((bags / name).read_text(encoding="utf-8"))
     lua.execute("""
         for _, change in ipairs({function() cursor="item" end, function() guid="other" end,
                 function() combat=true end}) do
