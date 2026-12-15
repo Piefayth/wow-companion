@@ -34,9 +34,7 @@ deleted when it is empty. Where the code says otherwise, the code is right.
     `PurchaseModel.lua` the one purchase path, its twin (one purchase open, forward only: asking or looking,
     priced, sent, ended; a press never sent twice nor past the gold; a held quote let go at circle, the page
     left or its time out, cancelled at the house; every step a `buy` record), pure, tested by
-    `python -I tools/test_purchase.py`; `MailModel.lua` what the mail holds of the house's (the mailbox's own
-    while it is open, else the record's as of its last opening; `WC.Mail.Waiting`), tested by
-    `python -I tools/test_mailbox.py`;
+    `python -I tools/test_purchase.py`;
     `Stats.lua`; its prices are read
     on the Compendium's item pages (Price: now, usual, leaving a day; History, the Chart level) and its Market list
     (Yours, Most sold, Under and Over usual, All), drawn by Core's `Chart.lua` (`WC.Chart`, `python -I tools/test_chart.py`);

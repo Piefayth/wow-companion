@@ -1,11 +1,11 @@
 """Source checks for the always-loaded prompt, on-demand getter list, developer commands, and the
-repository paths the living documents name.
+repository paths our files name.
 
-The living documents (the agents' rules, their notes on our addons and integrations, and the
-developers' docs that say what is true now) name a repository path in backticks only while it
-exists, or while git ignores it (a build's output, the cloned UI source); `<...>` is a
-placeholder and `{a,b}` names each. The records of the past (history, proposals, looks,
-releases) are not living documents.
+Every tracked file outside the records of the past names a repository path in backticks only while it
+exists, or while git ignores it (a build's output, the cloned UI source); `<...>` is a placeholder and
+`{a,b}` names each. Every tracked Markdown file outside the records runs a build tool only through its
+guard. The records (`RECORDS`: history, looks, proposals, releases, reviews) keep the paths and commands
+of their day.
 """
 from pathlib import Path
 import glob
@@ -15,13 +15,12 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 LIMITS = {"rules.md": 22872, "think.md": 3565, "dev-load.md": 1212}
-DOCS = ("CLAUDE.md", "CONTRIBUTING.md", "README.md", "docs/review.md", "docs/game-code-rules.md",
-        "docs/ui-style.md", "docs/parked-headers.md", "docs/features.md", "docs/architecture.md")
-NOTES = ("addon/*/Agents.md", "integrations/*.md")
+RECORDS = ("docs/history.md", "docs/looks.md", "docs/proposals", "docs/releases", "docs/reviews")
+TOP = "addon|agent|crates|docs|integrations|packaging|src|tests|tools"
 ESTIMATE = re.compile(r"[\x7e\uff5e][ \t]*(?=[+-]?(?:[0-9]|[.][0-9]))")
 GUARDED = re.compile(r"(?<![\w.-])wc-dev(?:\.exe)?[ \t]+cargo\b")
 CARGO = re.compile(r"(?i)(?<![\w.-])cargo(?:\.exe|\.py)?(?![\w.-])")
-REPO_PATH = re.compile(r"`((?:addon|agent|crates|docs|integrations|packaging|src|tests|tools)/[^`\s]*)`")
+REPO_PATH = re.compile(rf"`((?:{TOP})/[^`\s]*)`")
 
 
 def expand(path):
@@ -45,10 +44,22 @@ def missing_paths(text):
     return [p for p in absent if p not in ignored]
 
 
-def check(path, registry):
-    text = path.read_text(encoding="utf-8")
-    gone = missing_paths(text)
+def living(*command):
+    """The tracked files outside the records that a git command lists."""
+    excluded = [f":(exclude){record}" for record in RECORDS]
+    run = subprocess.run(["git", *command, *excluded], cwd=ROOT, capture_output=True, check=False)
+    assert run.returncode in (0, 1) and not run.stderr, run.stderr.decode()
+    return set(filter(None, run.stdout.decode().split("\0")))
+
+
+def stale(path):
+    gone = missing_paths(path.read_text(encoding="utf-8"))
     assert not gone, f"{path} names {', '.join(gone)}, which do not exist"
+
+
+def check(path, registry):
+    stale(path)
+    text = path.read_text(encoding="utf-8")
     if path.name in LIMITS:
         size, limit = len(text.encode()), LIMITS[path.name]
         report = f"{path.name} actual {size}, limit {limit}, delta {size-limit:+d}"
@@ -108,18 +119,20 @@ def mutations(registry):
 
 
 def main():
-    files = subprocess.check_output(["git", "ls-files", "-z", "--", "agent/*.md"], cwd=ROOT)
-    paths = files.decode().rstrip("\0").split("\0")
-    assert {"agent/" + name for name in (*LIMITS, "code.md")} <= set(paths)
+    assert all((ROOT / record).exists() for record in RECORDS), "a record named in RECORDS is gone"
+    docs = living("ls-files", "-z", "--", "*.md")
+    assert {"agent/" + name for name in (*LIMITS, "code.md")} <= docs
     source = (ROOT / "src/mcp/live.rs").read_text(encoding="utf-8")
     literal, = re.findall(r'const GETTERS: &str = "([^"]+)";', source)
     names = literal.replace("\\\n", "").split()
     assert len(names) == len(set(names)) == 58
-    notes = sorted(p for pattern in NOTES for p in glob.glob(pattern, root_dir=ROOT))
-    for path in (*paths, *DOCS, *notes):
+    for path in sorted(docs):
         check(ROOT / path, set(names))
+    naming = living("grep", "-I", "-l", "-z", "-E", f"\x60({TOP})/", "--", ".") - docs
+    for path in sorted(naming):
+        stale(ROOT / path)
     mutations(set(names))
-    print(f"{len(paths)} agent documents, {len(DOCS)} developer documents, {len(notes)} addon and integration notes, "
+    print(f"{len(docs)} documents, {len(naming)} other files naming repository paths, "
           "58 getters and negative cases passed")
 
 

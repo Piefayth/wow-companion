@@ -81,9 +81,9 @@ paddles, back buttons and touchpads are extras a player may use, never required.
 
 One line a part: its job and its entry file, whose header holds the rest
 (`python -I tools/guard.py tools/test_claude_index.py` holds this list to the folders: every addon, crate and
-`src/*.rs` module and agent CLI has a line). Every repository path in backticks in this file, the agents'
-rules, our addons' `Agents.md`, `integrations/` and the developers' living docs exists or is ignored by git
-(`tools/test_agent_ergonomics.py`); history, proposals, looks and release notes keep the paths of their day.
+`src/*.rs` module and agent CLI has a line). Every repository path in backticks in a tracked file exists or
+is ignored by git (`tools/test_agent_ergonomics.py`); the records (history, looks, proposals, release notes,
+reviews) keep the paths of their day.
 
 The PC side:
 
