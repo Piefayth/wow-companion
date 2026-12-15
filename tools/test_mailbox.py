@@ -955,6 +955,75 @@ end""")
         C_Mail.IsCommandPending = pending
         FIRE("MAIL_INBOX_UPDATE")
         assert(WC.Mail.CanCollect() and COLLECTED() == "")
+
+        -- Ghost envelope race (measured live on Penny 2026-12-14): CLOSE_INBOX_ITEM fires while the
+        -- emptied envelope still occupies slot 1 (n=2/2, money=0, attached=nil) and only vanishes on
+        -- a later MAIL_INBOX_UPDATE (n=1/1). Mail.lua must wait for the ghost removal before taking
+        -- the multi-attachment mail behind it so that mail is taken at index 1 without hanging on
+        -- "Awaiting inbox confirmation."
+        WowCompanionMarketDB.trades = {}
+        INBOX = {
+            { sender = 'Horde Auction House', system = true, subject = 'Auction won: Big Bear Meat (190)', money = 0,
+              invoice = { kind = 'buyer', name = 'Big Bear Meat', count = 20 }, items = { [1] = { id = 3730, n = 20 } } },
+            { sender = 'Horde Auction House', system = true, subject = 'Auction won: Big Bear Meat (320)', money = 0,
+              invoice = { kind = 'buyer', name = 'Big Bear Meat', count = 40 },
+              items = { [1] = { id = 3730, n = 20 }, [2] = { id = 3730, n = 20 } } },
+        }
+        local origTakeItem = TakeInboxItem
+        local ghostMail
+        TakeInboxItem = function(i, slot)
+            local m = INBOX[i]
+            local it = m.items[slot]
+            PENDING = function()
+                m.items[slot] = nil
+                if m.money == 0 and not next(m.items) then
+                    -- Real WoW 1.60.1 sequence: CLOSE_INBOX_ITEM + MAIL_INBOX_UPDATE while ghost still sits at i
+                    ghostMail = m
+                    FIRE("CLOSE_INBOX_ITEM", i)
+                    FIRE("MAIL_INBOX_UPDATE")
+                else
+                    FIRE("MAIL_INBOX_UPDATE")
+                end
+            end
+        end
+        SAID = {}
+        WC.Mail.Collect()
+        TICK(2) -- mail 1 empties, ghost still at index 1 (n=2/2); collector waits rather than taking index 2!
+        assert(#INBOX == 2 and WC.Mail.Taking() and WC.Mail.Taking().took == 0,
+            "collector must wait for ghost envelope removal before taking next mail")
+        -- 100ms later WoW removes the ghost envelope and fires MAIL_INBOX_UPDATE (n=1/1)
+        table.remove(INBOX, 1)
+        ghostMail = nil
+        FIRE("MAIL_INBOX_UPDATE")
+        TICK(10) -- mail 2 slots 1 and 2 are taken cleanly at index 1
+        assert(#INBOX == 1 and not next(INBOX[1].items), "mail 2 slots must finish while ghost 2 waits")
+        table.remove(INBOX, 1)
+        FIRE("MAIL_INBOX_UPDATE")
+        TICK(3)
+        TakeInboxItem = origTakeItem
+        assert(#INBOX == 0 and WC.Mail.CanCollect() and WC.Mail.Collection().status == "collected",
+            "ghost envelope batch must collect cleanly without Awaiting inbox confirmation: " .. tostring(SAID[#SAID]))
+        assert(COLLECTED() == "buyer 3730 x20 nil | buyer 3730 x20 nil | buyer 3730 x20 nil",
+            "each attachment must be noted once: " .. tostring(COLLECTED()))
+
+        -- Interrupted state must still clear on MAIL_INBOX_UPDATE even when inbox is 0/N (overflow loading)
+        -- and when IsCommandPending clears after MAIL_INBOX_UPDATE already arrived.
+        FILL() WowCompanionMarketDB.trades = {}
+        local m2 = WC.Mail.Inbox()[4]
+        WC.Mail.Take(m2, m2.items[1])
+        C_Mail.IsCommandPending = function() return true end
+        PENDING = nil
+        TICK(8)
+        assert(WC.Mail.Collection().status == "interrupted" and not WC.Mail.CanCollect())
+        local origNum = GetInboxNumItems
+        GetInboxNumItems = function() return 0, 12 end -- loading() == true so keepReading() returns early!
+        FIRE("MAIL_INBOX_UPDATE")
+        assert(not WC.Mail.CanCollect(), "still pending command must keep interrupted")
+        C_Mail.IsCommandPending = pending
+        TICK(1) -- commands:OnUpdate clears interrupted automatically without needing another MAIL_INBOX_UPDATE
+        GetInboxNumItems = origNum
+        assert(WC.Mail.CanCollect() and COLLECTED() == "",
+            "commands:OnUpdate must clear interrupted once pending command ends after MAIL_INBOX_UPDATE")
     """)
     calls()
     # a MAIL_FAILED naming another item is not this take's

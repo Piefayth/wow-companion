@@ -147,11 +147,16 @@ function M.Collection() return result end
 local loop = WC.KeptFrame("Market/Mail.loop")
 loop:Hide()
 
+local commands = WC.KeptFrame("Market/Mail.commands")
+commands:Hide()
 local function finish(why)
 	local c = job
 	job = nil
 	loop:Hide()
-	if c.land then interrupted = c.land end
+	if c.land then
+		interrupted = c.land
+		if C_Mail.IsCommandPending() then commands:Show() end
+	end
 	result = { status = interrupted and "interrupted" or not why and "collected" or c.took > 0 and "partial" or "blocked",
 		took = c.took, reason = why }
 	if not c.one then WC.Say(("Mail: took %d.%s"):format(c.took, why and (" " .. why) or "")) end
@@ -245,6 +250,17 @@ local function landed(l)
 	if not l.id then return money == 0 end
 	return l.attached and (attached or 0) < l.attached and select(2, GetInboxItem(l.index, l.slot)) ~= l.id
 end
+-- WoW fires CLOSE_INBOX_ITEM before the emptied envelope actually disappears from GetInboxNumItems():
+-- for ~50-160ms the closed mail remains at l.index as an empty ghost (money=0, attached=nil) until
+-- the removal MAIL_INBOX_UPDATE shifts later mails up. Wait for that shift before starting the next
+-- take so the next take records its true post-shift index and inbox counts.
+local function ghostPresent(l)
+	if not l.closed then return false end
+	local shown, total = GetInboxNumItems()
+	if shown ~= l.shown or total ~= l.total then return false end
+	local _, _, sender, subject, money, _, _, attached = GetInboxHeaderInfo(l.index)
+	return sender == l.sender and subject == l.subject and (money or 0) == 0 and (attached or 0) == 0
+end
 local function settle(c)
 	local l = c.land
 	c.land = nil
@@ -301,6 +317,9 @@ loop:SetScript("OnUpdate", function()
 			if GetTime() - c.land.at >= SETTLE_TIMEOUT then return finish("Awaiting inbox confirmation.") end
 			return
 		end
+		if not c.land.failed and ghostPresent(c.land) and GetTime() - (c.land.closedAt or c.land.at) < SETTLE_TIMEOUT then
+			return
+		end
 		local ok = settle(c)
 		if c.one then return finish(not ok and "Failed" or nil) end
 	end
@@ -329,18 +348,28 @@ end)
 local function sendOut() return sending ~= nil and sending.state == "out" end
 -- a command out (a return, a delete, any the game was found busy with): the bus told as the game is
 -- done with it (nothing else says so)
-local commands = WC.KeptFrame("Market/Mail.commands")
-commands:Hide()
 local function resolveInterrupted()
 	if not interrupted or C_Mail.IsCommandPending() then return end
 	local l = interrupted
 	interrupted = nil
 	if not l.failed and landed(l) and l.rec then WC.Trade.Note("collected", l.rec) end
 end
+local function settleInterrupted()
+	if not interrupted then return end
+	if not C_Mail.IsCommandPending() then
+		resolveInterrupted()
+	else
+		interrupted.confirmed = true
+		commands:Show()
+	end
+end
 commands:SetScript("OnUpdate", function(self)
 	if C_Mail.IsCommandPending() then return end
 	self:Hide()
-	if interrupted and open and inboxUpdated then resolveInterrupted(); changed() end
+	if interrupted and open and (interrupted.confirmed or interrupted.closed or interrupted.failed) then
+		resolveInterrupted()
+		changed()
+	end
 	WC.Send("MAIL_COMMAND")
 end)
 -- something of ours or the game's is out at the mailbox (a command of the game's found pending is
@@ -649,11 +678,6 @@ local function keepReading()
 	if not letters or #letters ~= GetInboxNumItems() then return end
 	WowCompanionMarketDB.mailSeen = WowCompanionMarketDB.mailSeen or {}
 	WowCompanionMarketDB.mailSeen[me()] = { at = time(), letters = letters, more = more }
-	if interrupted and not C_Mail.IsCommandPending() then
-		resolveInterrupted()
-	elseif interrupted and C_Mail.IsCommandPending() then
-		commands:Show()
-	end
 end
 
 WC.KeptEvents("Market/Mail", {
@@ -666,10 +690,13 @@ WC.KeptEvents("Market/Mail", {
 		return
 	elseif event == "MAIL_INBOX_UPDATE" then
 		inboxUpdated, readFailed = true, nil
-		if job and job.checked then job.next = 0 end
+		if job and (job.checked or (job.land and job.land.closed)) then job.next = 0 end
 		-- the letters kept are this reading's: a mail come in moves every place
 		wipe(texts)
-		if open then keepReading() end
+		if open then
+			keepReading()
+			settleInterrupted()
+		end
 		changed()
 		return
 	elseif event == "MAIL_SEND_SUCCESS" then
@@ -697,7 +724,7 @@ WC.KeptEvents("Market/Mail", {
 		-- one fewer)
 		local l = job and job.land or interrupted
 		if l then
-			if a == l.index then l.closed = true
+			if a == l.index then l.closed, l.closedAt = true, GetTime()
 			else
 				if a < l.index then l.index = l.index - 1 end
 				l.shown, l.total = l.shown - 1, l.total - 1
@@ -725,6 +752,7 @@ WC.KeptEvents("Market/Mail", {
 		-- the mailbox read as it stands now: its own update may have come before this show (it is
 		-- then the only reading of this opening, and without one what waits is "unknown")
 		keepReading()
+		if inboxUpdated then settleInterrupted() end
 	end
 	changed()
 end)
