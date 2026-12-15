@@ -34,9 +34,9 @@ class Planner(unittest.TestCase):
             agent_ergonomics api_surface claude_index game_data guard inputs load_all luagame
             requirements shipped_no_fund verify"""))
         self.assertEqual(len(v.COMMON), 11)
-        self.assertEqual(len(self.files), 163)
+        self.assertEqual(len(self.files), 164)
         self.assertTrue({"nav/test_itineraries.py", "nav/test_terrain.py"} <= set(self.files))
-        for area, count in dict(compendium=62, agent=38, nav=27, market=43, motion=27, mcp=23).items():
+        for area, count in dict(compendium=62, agent=38, nav=27, market=44, motion=28, mcp=23).items():
             checks, out = v.plan([area], self.files)
             expected = v.BASE[area] | v.EXTRA[area]
             self.assertEqual(len(expected), count, area)
@@ -47,7 +47,8 @@ class Planner(unittest.TestCase):
             agent_panel link_receipts sandbox export jobs stream_channel compendium_providers
             compendium_precompute presence_batch items harvest combatlog crafts farm market_price
             market_scan auctions scans money_words saves errand_kinds errands_route arrow"""))
-        self.assertTrue(v.suites("auction_safety bags_swap market_pages market_planner") <= v.BASE["market"])
+        self.assertTrue(v.suites("auction_safety bags_full bags_swap market_pages market_planner") <= v.BASE["market"])
+        self.assertIn("test_bags_full.py", v.EXTRA["motion"])
         self.assertIn("test_travel.py", v.plan(["motion"], self.files, dependents=["test_travel.py"])[0])
 
     def test_invalid(self):

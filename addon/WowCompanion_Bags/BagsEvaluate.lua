@@ -155,11 +155,11 @@ local function classify(bag, slot)
 	local id = info.itemID
 	if E.KEEP[id] then return "keep", "a tool or your hearthstone" end
 	local mark = WowCompanionBagsDB and WowCompanionBagsDB.marks and WowCompanionBagsDB.marks[id]
-	if info.isLocked or SimpleControllerBags and SimpleControllerBags.Lock.At(bag, slot) then return "keep", "locked" end
 	if mark == "keep" then return mark, "marked by you" end
-	-- in a set of Blizzard's Equipment Manager (the character sheet's tab)
+	-- The controller also locks set pieces at a vendor. Keep their set name.
 	local inSet, sets = C_Container.GetContainerItemEquipmentSetInfo(bag, slot)
 	if inSet then return "sets", sets end
+	if info.isLocked or SimpleControllerBags and SimpleControllerBags.Lock.ByGUID(bag, slot) then return "keep", "locked" end
 	if E.ForQuest(bag, slot, info) then return "quest", "for a quest in your log" end
 	local _, _, _, loc, _, class = C_Item.GetItemInfoInstant(id)
 	if secret(class) or not class or secret(loc) then return "keep", "item details unavailable" end

@@ -11,8 +11,8 @@ and back.
 
 - Locking an item against sale on their word:
   `SimpleControllerBags.Lock.Toggle(bag, slot)` (Lock.lua: that one item, by its GUID;
-  `.At(bag, slot)`; the player's own way is Lock in the item's triangle menu). A locked
-  item is never sold or posted by our verdicts.
+  `.ByGUID(bag, slot)` reads that choice). `.At(bag, slot)` also protects gear set
+  members. Neither is sold or posted by our verdicts.
 - Destroying: never from your code (refused). `SimpleControllerBags.ConfirmDestroy(bag,
   slot)` opens a confirmation whose Destroy button is the player's press, in a fight too
   (since 2026-11-30: its keys come from a pad catcher, not override bindings).

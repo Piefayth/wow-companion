@@ -89,7 +89,7 @@ BASE = {
     """),
     "market": suites("""
         auction_catalogue auction_counter auction_house auction_plan auction_safety auctions
-        bags_evaluate bags_swap counter_buy_mouse crafts errand_kinds errands_house errands_route
+        bags_evaluate bags_full bags_swap counter_buy_mouse crafts errand_kinds errands_house errands_route
         errands_row_input farm houselog item_asks item_card items mail_places mailbox market_pages
         market_planner market_price market_scan money_words post purchase reads saves scans
         selection_leaves stats tool_page_waits
@@ -119,7 +119,7 @@ EXTRA = {
     """),
     "motion": suites("""
         agent_panel combat_window window_frames transcript_live dynamic_tabs checklist_window
-        auction_counter errands_route mail_places arrow_display
+        auction_counter bags_full errands_route mail_places arrow_display
     """),
     "mcp": suites("""
         agent_panel link_receipts sandbox export jobs stream_channel compendium_providers
