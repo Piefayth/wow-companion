@@ -478,12 +478,16 @@ def test_m6_transports_nstop_zephras_and_tram(lua=None):
         local legs_a, why_a = solve(pf, swp, nil, "Alliance")
         assert(legs_a and hasRide(legs_a, 11391, 1), "Alliance Powderfuse -> Steamwheedle failed t11391: " .. tostring(why_a))
 
-        -- 4. 3-stop loop t303 (Feathermoon <-> Feralas): 0-drop pier ramp passage & no self-ride
+        -- 4. 3-stop loop t303 (Feathermoon <-> Feralas): 0-drop pier ramp passage & no self-ride. On foot from its dock the
+        -- boat (165 s) is the faster; mounted from the flight master, swimming the strait (146 s) is
         local fm = D.nodes[41]
         local fer = { c = 1, x = -4347.81, y = 2429.37, z = 7.75 }
-        local legs_fm, why_fm = solve({c=fm.c,x=fm.x,y=fm.y,z=fm.z}, fer, nil, "Alliance")
+        local legs_fm, why_fm = solve({c=1,x=-4228.31,y=3286.63,z=11.0}, fer, nil, "Alliance", {run=7, swim=4.72})
         assert(legs_fm and legs_fm.drops == 0 and hasRide(legs_fm, 303, 2),
-            "Feathermoon -> Feralas did not take 0-drop t303 ferry: " .. tostring(why_fm))
+            "Feathermoon dock -> Feralas did not take 0-drop t303 ferry: " .. tostring(why_fm))
+        local legs_sw = solve({c=fm.c,x=fm.x,y=fm.y,z=fm.z}, fer, nil, "Alliance")
+        assert(legs_sw and legs_sw.drops == 0 and not hasRide(legs_sw, 303) and legs_sw.seconds < T.TransportEstimate(303, 1, 2),
+            "mounted Feathermoon -> Feralas did not swim the faster strait")
         for k, l in ipairs(legs_fm) do
             if l.kind == "ride" and k > 1 then
                 local prev = legs_fm[k - 1].to
