@@ -1,21 +1,15 @@
-//! The companion's life: one at a time, and clean exits.
+//! The companion's OS lock, PID, lifetime, pause file and exit record.
 //!
 //! - One companion: `run` holds a lock (crates/settings/src/platform.rs) that
 //!   dies with its process. A second `run` refuses to start. The copy `restart`
 //!   launches opens its microphone first, then waits for ownership on the main thread.
 //! - Clean exits, each written to `exit.txt` (reason and pid) so the watcher
-//!   (src/watcher.rs) can tell them from a crash: `stop` (a request file, acted
-//!   on when nothing said is unfinished and no button is held, as a restart is;
-//!   agents still working are left to the next companion, src/runs.rs),
-//!   the game closing (only when the watcher started us: the companion wakes
-//!   with WoW and sleeps without it, releasing the mic and the model's video
-//!   memory), and a restart's hand-over.
+//!   (src/watcher.rs) can tell them from a crash: `stop` (a request file),
+//!   the game closing (when the watcher started us), and a restart's hand-over.
 //! - Pause: the tray's "Pause listening" is a file; while it exists the talk
 //!   button does nothing (voice::PAUSED).
-//! - Two game clients at once (multiboxing): said once in the window.
-use std::{env, fs, io, path::{Path, PathBuf}, sync::atomic::{AtomicUsize, Ordering}, thread, time::{Duration, Instant}};
-use crate::{channel::post, game::{self, modified_millis}};
-use wow_companion_voice as voice;
+use std::{env, fs, io, path::PathBuf, sync::atomic::{AtomicUsize, Ordering}, thread, time::{Duration, Instant}};
+use crate::game::modified_millis;
 use wow_companion_settings::platform;
 
 /// Set by the watcher on the `run` it starts.
@@ -96,43 +90,6 @@ pub(crate) fn last_exit(since: u128) -> Option<String> {
     Some(text.split_once(' ').map(|(_, reason)| reason.trim().to_string()).unwrap_or_default())
 }
 
-/// Only speech that has not yet reached the ledger blocks a restart.
-pub(crate) fn idle() -> bool {
-    !voice::HOLDING.load(Ordering::SeqCst)
-        && voice::PENDING.load(Ordering::SeqCst) == 0
-        && GATHERING.load(Ordering::SeqCst) == 0
-        && crate::channel::queued() == 0
-}
-
-/// How every exit ends: deaf to the pad, then everything already said handed to
-/// an agent, the agents still working left to the next companion, what is
-/// queued for the game sent, and nothing sent after; then the mic closed
-/// properly.
-fn wind_down() {
-    voice::DEAF.store(true, Ordering::SeqCst);
-    while !idle() {
-        thread::sleep(Duration::from_millis(100));
-    }
-    crate::agent::execution::hand_over();
-    crate::stream::close();
-    // what is queued for the game goes out first (lines are in the mailbox
-    // anyway); from here this copy sends nothing, since the next one may
-    if let Err(err) = crate::channel::close() { eprintln!("{err}"); }
-    voice::SHUTDOWN.store(true, Ordering::SeqCst);
-    let asked = Instant::now();
-    while !voice::STOPPED.load(Ordering::SeqCst) && asked.elapsed() < Duration::from_secs(3) {
-        thread::sleep(Duration::from_millis(20));
-    }
-}
-
-/// Close the mic properly and exit.
-fn leave(reason: &str) -> ! {
-    wind_down();
-    exited(reason);
-    println!("exiting: {reason}");
-    crate::logfile::exit(0);
-}
-
 /// Stop the watcher and wait for the companion to hand off durable work.
 pub(crate) fn stop() -> io::Result<()> {
     let watcher = platform::lock_exists(platform::WATCHER_LOCK);
@@ -194,39 +151,11 @@ fn watched_lifetime_checks_creation_time_at_acquisition() {
     assert!(Lifetime::from_identity(Some(&format!("{}:{}", me.pid, me.started()+1))).is_err());
 }
 
-pub(crate) fn watch(addons: &Path, lifetime: Lifetime) {
-    let addons = addons.to_path_buf();
-    thread::spawn(move || {
-        let mut told_clients = false;
-        let mut last_clients_check = Instant::now() - Duration::from_secs(60);
-        loop {
-            thread::sleep(Duration::from_millis(500));
-            let paused = pause_file().map(|path| path.exists()).unwrap_or(false);
-            if voice::PAUSED.swap(paused, Ordering::SeqCst) != paused {
-                println!("{}", if paused { "paused: the talk button does nothing until resumed" } else { "listening again" });
-            }
-            if let Some(reason) = lifetime.exit() { leave(reason); }
-            if idle() && crate::restart::replace(&lifetime) { leave("handover"); }
-            if last_clients_check.elapsed() < Duration::from_secs(5) {
-                continue;
-            }
-            last_clients_check = Instant::now();
-            let clients = game::clients();
-            if clients > 1 && !told_clients {
-                told_clients = true;
-                let text = format!(
-                    "{clients} game clients are running: every message goes to all of them. One client per install for now."
-                );
-                println!("{text}");
-                let _ = post(&addons, crate::message::Line::new("", "error", &text));
-            } else if clients <= 1 {
-                told_clients = false;
-            }
-        }
-    });
-}
-
 static GATHERING: AtomicUsize = AtomicUsize::new(0);
+
+pub(crate) fn gathering() -> usize {
+    GATHERING.load(Ordering::SeqCst)
+}
 
 pub(crate) struct Gathering;
 

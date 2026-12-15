@@ -138,10 +138,10 @@ impl Writes {
     ///   it (`message::read_of`): the game draws that answer only as it runs the
     ///   ask, so it has applied that write and every one before;
     /// - every message past its due, which the game would not run.
-    fn add(&mut self, messages: &[Msg], now: u64) -> u32 {
+    fn add_with(&mut self, messages: &[Msg], now: u64, allow: fn(&Msg) -> bool) -> u32 {
         let n = self.writes.len() as u32 + 1;
         let mut write = Vec::new();
-        for msg in messages.iter().filter(|msg| crate::strip::authorized(msg)) {
+        for msg in messages.iter().filter(|msg| allow(msg)) {
             let outdated = message::outdated_by(msg);
             if outdated.is_some() {
                 for previous in &mut self.writes {
@@ -161,6 +161,11 @@ impl Writes {
         }
         self.writes.push(write);
         n
+    }
+
+    #[cfg(test)]
+    fn add(&mut self, messages: &[Msg], now: u64) -> u32 {
+        self.add_with(messages, now, |_| true)
     }
 
     /// The whole file: the session, its last write and every write (a write
@@ -307,7 +312,7 @@ impl std::fmt::Display for Refused {
 /// Send `messages` as the session's next write and ring its bell; returns its
 /// number. Every bell up to it is rung after, so one that could not be rung at
 /// its own send rings with the next and the game, asking it, goes on.
-pub(crate) fn send(addons: &Path, messages: &[Msg]) -> Result<u32, Refused> {
+pub(crate) fn send(addons: &Path, messages: &[Msg], allow: fn(&Msg) -> bool) -> Result<u32, Refused> {
     let cursor = WRITING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let session = Session::now(addons).map_err(Refused::Later)?;
     if !path(addons).parent().is_some_and(Path::is_dir) {
@@ -323,7 +328,7 @@ pub(crate) fn send(addons: &Path, messages: &[Msg]) -> Result<u32, Refused> {
         return Err(Refused::Never(io::Error::other(format!("all {SLOTS} bells of this UI session are rung: `send reload`, or Reload in game"))));
     }
     let before = writes.clone();
-    let n = writes.add(messages, SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or_default());
+    let n = writes.add_with(messages, SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or_default(), allow);
     let (lines, jobs) = crate::ledger::running_mail();
     keep(&writes).map_err(Refused::Later)?;
     // the inbox never got this write: neither has the record of it

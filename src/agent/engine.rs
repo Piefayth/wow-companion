@@ -15,7 +15,11 @@ use serde_json::Value;
 use wow_companion_settings::Settings;
 
 use super::{Progress, Session, Spoken};
-use crate::{conversation::Conversation, runs::{Ending, Followed, Output, Phase, Run}};
+use crate::{
+    conversation::{Catalog, Conversation, selection},
+    runs::{Ending, Followed, Output, Phase, Run},
+    turn::{ROUND_ENV, draft, followups},
+};
 
 mod say;
 mod claude;
@@ -32,39 +36,9 @@ mod agy;
 mod codex;
 const ENGINES: &[&dyn Engine] = &[&agy::Agy, &codex::Codex];
 
-/// A model whose selectable variants encode effort in the model ID.
-pub(crate) struct Variants {
-    pub label: &'static str,
-    pub preferred: &'static str,
-    pub choices: &'static [(&'static str, &'static str, u8)],
-}
-
-/// Empty model IDs inherit the engine's default. Efforts are ordered from low to high.
-pub(crate) struct Catalog {
-    pub cli: &'static str,
-    pub label: &'static str,
-    pub icon: &'static str,
-    pub models: &'static [(&'static str, &'static str)],
-    pub variants: &'static [Variants],
-    pub efforts: &'static [&'static str],
-    pub default_effort: Option<&'static str>,
-}
-
-impl Catalog {
-    pub fn model(&self, id: &str) -> Option<(String, u8)> {
-        if let Some((_, label)) = self.models.iter().find(|(model, _)| *model == id) {
-            return Some((label.to_string(), 0));
-        }
-        self.variants.iter().find_map(|group| {
-            let (_, label, tier) = group.choices.iter().find(|(model, ..)| *model == id)?;
-            Some((format!("{} {label}", group.label), *tier))
-        })
-    }
-}
-
 /// An agent CLI the companion can run a conversation on.
 pub(super) trait Engine: Sync {
-    fn catalog(&self) -> Catalog;
+    fn catalog(&self) -> &'static Catalog;
     fn name(&self) -> &'static str { self.catalog().cli }
     /// What it does differently from `claude -p`, in a line for the log.
     fn differences(&self) -> &'static str;
@@ -123,13 +97,13 @@ impl Turn<'_> {
     fn servers(&self, round: &str) -> Value {
         let mut env = serde_json::json!({
             (wow_companion_settings::AGENT_SLOT):self.slot,
-            (super::ROUND_ENV):round,
+            (ROUND_ENV):round,
             (wow_companion_settings::SOURCE_EXE):self.source,
             "LOCALAPPDATA":std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
         });
         if let Some(id) = self.launch {
-            env[super::draft::LAUNCH] = id.into();
-            env[super::followups::ROUND] = self.number.to_string().into();
+            env[draft::LAUNCH] = id.into();
+            env[followups::ROUND] = self.number.to_string().into();
         }
         let mut map = serde_json::Map::new();
         map.insert(
@@ -224,7 +198,7 @@ pub(super) struct Answer {
 
 fn read_stream(
     mut reader: Round,
-    panel: Option<(super::draft::PanelStore, u32)>,
+    panel: Option<(draft::PanelStore, u32)>,
     follow: impl FnOnce(&mut dyn FnMut(Output)) -> io::Result<Followed>,
     end: impl FnOnce(Round, Ending) -> io::Result<Ended>,
     mut progress: impl FnMut(Progress),
@@ -294,38 +268,12 @@ fn chosen(session: &Session, settings: &Settings) -> io::Result<Chosen> {
     Ok(chosen)
 }
 
-/// Raw per-conversation overrides, including custom model IDs from the file.
-pub(crate) struct Selection<'a> {
-    pub cli: &'a str,
-    pub model: Option<&'a str>,
-    pub effort: Option<&'a str>,
-}
-
-pub(crate) fn selection<'a>(file: &'a Settings, wire: &str) -> Selection<'a> {
-    Selection {
-        cli: file.get(&format!("agent_cli_{wire}")).unwrap_or(DEFAULT.name()),
-        model: file.get(&format!("agent_model_{wire}")),
-        effort: file.get(&format!("agent_effort_{wire}")),
-    }
-}
-
-impl<'a> Selection<'a> {
-    pub fn model_or(&self, fallback: &'a str) -> Option<&'a str> {
-        let default = if fallback.is_empty() { claude::DEFAULT_MODEL } else { fallback };
-        self.model.or((self.cli == DEFAULT.name()).then_some(default))
-    }
-}
-
 fn chosen_in(settings: &Settings, slot: &str, fallback: &str) -> io::Result<Chosen> {
     let saved = selection(settings, wow_companion_voice::Slot::named(slot));
     let engine = engine(saved.cli)?;
     let model = saved.model_or(fallback).map(str::to_owned);
     let effort = saved.effort.map(str::to_owned);
     Ok(Chosen { engine, model, effort })
-}
-
-pub(crate) fn catalogs() -> impl Iterator<Item = Catalog> {
-    engines().map(Engine::catalog)
 }
 
 fn engines() -> impl Iterator<Item = &'static dyn Engine> {
@@ -402,7 +350,7 @@ impl Session {
             };
             let owner = crate::ledger::with_owner(&self.slot, job, Ok)?;
             let launch = match owner {
-                crate::ledger::RunOwner::Request(attempt) => Some(super::draft::launch(&self.slot, job, attempt)),
+                crate::ledger::RunOwner::Request(attempt) => Some(draft::launch(&self.slot, job, attempt)),
                 crate::ledger::RunOwner::Command => None,
             };
             // MCP clients may filter the child environment. Linked executables
@@ -432,8 +380,8 @@ impl Session {
                 dev: crate::settings_page::dev_load(file, &self.slot),
             })?;
             command.env(wow_companion_settings::AGENT_SLOT, &self.slot);
-            command.env_remove(super::draft::LAUNCH);
-            if let Some(launch) = launch { command.env(super::draft::LAUNCH, launch).env(super::followups::ROUND, round.to_string()); }
+            command.env_remove(draft::LAUNCH);
+            if let Some(launch) = launch { command.env(draft::LAUNCH, launch).env(followups::ROUND, round.to_string()); }
             if namespace(name).is_some() { command.env(wow_companion_settings::SOURCE_EXE, source); }
             let phase = match then {
                 Some(said) => Phase::Thinking { then: said.to_owned() },
@@ -506,7 +454,7 @@ pub(super) fn complete(run: &Run, progress: impl FnMut(Progress), leave: impl Fn
         Phase::Turn(state) => state.thread.as_deref(),
     };
     let panel = match (&run.phase, run.attempt()) {
-        (Phase::Turn(_), Some(_)) => super::draft::panel_store(&run.slot).ok().map(|s| {
+        (Phase::Turn(_), Some(_)) => draft::panel_store(&run.slot).ok().map(|s| {
             let start = s.revision();
             (s, start)
         }),
@@ -591,8 +539,8 @@ mod tests {
         let answer: serde_json::Value = serde_json::from_str(&text).unwrap();
         let mut prefix = answer["panel"].clone();
         prefix["sections"].as_array_mut().unwrap().pop();
-        let one = crate::agent::panel::draft(&prefix).unwrap();
-        let two = crate::agent::panel::draft(&answer["panel"]).unwrap();
+        let one = crate::turn::panel::draft(&prefix).unwrap();
+        let two = crate::turn::panel::draft(&answer["panel"]).unwrap();
         let mut panels = Vec::new();
         let mut chat = String::new();
         let reply = read_stream(engine.reader(Some("t")), None, |emit| {
@@ -800,7 +748,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
     #[ignore = "private companion and ledger only"]
     fn pickup_owner() {
         if std::env::var_os(OWN).is_none() { return }
-        use crate::{agent::{draft, followups}, jobs::Sender, ledger, message::{Line, State}};
+        use crate::{jobs::Sender, ledger, message::{Line, State}, turn::{ROUND_ENV, draft, followups}};
         let session = crate::session::Session { account: None, loads: 0, began: 0, game: None, actions: Default::default() };
         let outlet = ledger::Outlet { retire: |_,_,_| {}, rewrite: |_,_| Ok(()), post: |_,_| {}, numbered: |_| {} };
         ledger::open(&session, true, &[], &Default::default(), outlet).unwrap();
@@ -821,7 +769,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
         let tool = || std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "agent::engine::tests::pickup_tool", "--ignored", "--nocapture"])
             .env(wow_companion_settings::AGENT_SLOT, "r1").env(draft::LAUNCH, draft::launch("r1", lead, 1))
-            .env(followups::ROUND, "0").env(crate::agent::ROUND_ENV, "turn fixture").env("WC_TICKET", ticket.to_string())
+            .env(followups::ROUND, "0").env(ROUND_ENV, "turn fixture").env("WC_TICKET", ticket.to_string())
             .stdout(std::process::Stdio::piped()).spawn().unwrap();
         let tools = [tool(), tool()];
         let outputs = tools.map(|tool| {
@@ -850,7 +798,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
     #[ignore = "launched by pickup_owner"]
     fn pickup_tool() {
         if std::env::var_os(OWN).is_none() { return }
-        let _ = crate::agent::followups::command(&std::env::var("WC_TICKET").unwrap());
+        let _ = crate::turn::followups::command(&std::env::var("WC_TICKET").unwrap());
     }
 
     #[cfg(windows)]
@@ -1150,7 +1098,7 @@ process.stdin.on('data', d => stdin += d).on('end', () => {
             )).unwrap();
             let on = |slot: &str| super::chosen_in(&settings, slot, "").map(|c| (c.engine.name(), c.model));
             for slot in ["", "l1", "l2"] {
-                assert_eq!(on(slot).unwrap(), (super::DEFAULT.name(), Some(super::claude::DEFAULT_MODEL.to_owned())));
+                assert_eq!(on(slot).unwrap(), (super::DEFAULT.name(), Some(crate::conversation::DEFAULT_MODEL.to_owned())));
             }
             assert_eq!(on("quick").unwrap(), (name, Some("m".to_string())));
             assert!(on("r1").unwrap_err().to_string().contains("the names are claude, "));

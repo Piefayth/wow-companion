@@ -18,6 +18,7 @@ pub struct Addon {
     optional: Set,
     saves: Set,
     pub files: Vec<(String, String)>,
+    omitted_generated: bool,
     loads: Set,
     pub sends: Set,
     pub listens: Set,
@@ -259,6 +260,9 @@ pub fn manifests(inventory: &Inventory, tracked: Option<&Set>, check: bool) -> R
         for rel in listed {
             let p = path.parent().unwrap().join(&rel);
             if tracked.is_some_and(|t| !t.contains(&source::slash(&p))) || !inventory.lua.contains(&p) {
+                if generated(&name, &rel) {
+                    a.omitted_generated = true;
+                }
                 continue;
             }
             a.files.push((rel, String::new()));
@@ -544,6 +548,10 @@ impl Addons {
             out.extend(errors);
         }
         for (name, deps) in &self.graph {
+            let addon = &self.parts[name];
+            if addon.files.is_empty() && addon.omitted_generated {
+                continue;
+            }
             for dep in deps.difference(&used[name]) {
                 out.insert(format!("unused {name} -> {dep}"));
             }
@@ -634,5 +642,50 @@ mod tests {
         assert_eq!(boot_value("A [ExcludeLoadGameType Mainline]"), None);
         assert!(pack("WowCompanion_Walk1_4", "Tiles.lua"));
         assert!(!pack("WowCompanion_Walk1_4", "Walk.lua"));
+    }
+
+    #[test]
+    fn runtime_generated_only_addon_skips_unused_deps_without_weakening_mixed_addons() {
+        let mut tocs = Sources::new();
+        tocs.insert(
+            PathBuf::from("addon/WowCompanion_Link/WowCompanion_Link.toc"),
+            "Link.lua\n".into(),
+        );
+        tocs.insert(
+            PathBuf::from("addon/WowCompanion_Mailbox/WowCompanion_Mailbox.toc"),
+            "## Dependencies: WowCompanion_Link\nMail.lua\n".into(),
+        );
+        tocs.insert(
+            PathBuf::from("addon/WowCompanion_Agent/WowCompanion_Agent.toc"),
+            "## Dependencies: WowCompanion_Link\nCore.lua\nModules.lua\n".into(),
+        );
+        tocs.insert(
+            PathBuf::from("addon/Empty/Empty.toc"),
+            "## Dependencies: WowCompanion_Link\n".into(),
+        );
+        let tracked = Set::from([
+            "addon/WowCompanion_Link/WowCompanion_Link.toc".into(),
+            "addon/WowCompanion_Link/Link.lua".into(),
+            "addon/WowCompanion_Mailbox/WowCompanion_Mailbox.toc".into(),
+            "addon/WowCompanion_Agent/WowCompanion_Agent.toc".into(),
+            "addon/WowCompanion_Agent/Core.lua".into(),
+            "addon/Empty/Empty.toc".into(),
+        ]);
+        let lua = std::collections::BTreeSet::from([
+            PathBuf::from("addon/WowCompanion_Link/Link.lua"),
+            PathBuf::from("addon/WowCompanion_Agent/Core.lua"),
+        ]);
+        let mut addons = manifests(&Inventory { tocs, lua }, Some(&tracked), true).unwrap();
+        let mut raw = Sources::new();
+        raw.insert(PathBuf::from("addon/WowCompanion_Link/Link.lua"), "LinkApi = {}\n".into());
+        raw.insert(PathBuf::from("addon/WowCompanion_Agent/Core.lua"), "local x = 1\n".into());
+        scan(&mut addons, &raw, &Parsed::new(), true).unwrap();
+        assert_eq!(
+            addons.violations(),
+            Set::from([
+                "unused Empty -> WowCompanion_Link".into(),
+                "unused WowCompanion_Agent -> WowCompanion_Link".into(),
+            ])
+        );
     }
 }

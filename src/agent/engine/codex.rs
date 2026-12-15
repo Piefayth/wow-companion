@@ -11,13 +11,8 @@ use crate::{agent::{Progress, Tool, describe as d}, runs::Ending};
 pub(super) struct Codex;
 
 impl Engine for Codex {
-    fn catalog(&self) -> super::Catalog {
-        super::Catalog {
-            cli: "codex", label: "Codex", icon: "Model-OpenAI-1",
-            models: &[("", "Default"), ("gpt-6.3-astra", "Astra 6.3"), ("gpt-6.2-astra", "Astra 6.2")],
-            variants: &[],
-            efforts: &["low", "medium", "high"], default_effort: None,
-        }
+    fn catalog(&self) -> &'static crate::conversation::Catalog {
+        &crate::conversation::CATALOGS[2]
     }
 
     fn differences(&self) -> &'static str {
@@ -63,7 +58,7 @@ impl Engine for Codex {
         #[cfg(test)]
         cmd.args(["--exact", "agent::engine::codex::tests::driver", "--ignored", "--nocapture"]);
         cmd.current_dir(wow_companion_settings::home()).env("WOW_COMPANION_EXE", turn.exe)
-            .env(crate::agent::ROUND_ENV, round);
+            .env(crate::turn::ROUND_ENV, round);
         let limit = turn.turns.parse::<u64>().map_err(io::Error::other)?;
         Ok((cmd, json!({"thread":thread,"turn":request,"limit":limit}).to_string()))
     }
@@ -95,7 +90,7 @@ fn serve() -> io::Result<()> {
             if tx.send(line).is_err() { break }
         }
     });
-    let result = drive(config, child.stdin.take().unwrap(), rx, crate::agent::followups::notice);
+    let result = drive(config, child.stdin.take().unwrap(), rx, crate::turn::followups::notice);
     if result.is_err() { let _ = child.kill(); }
     let status = child.wait()?;
     println!("{}", result?);

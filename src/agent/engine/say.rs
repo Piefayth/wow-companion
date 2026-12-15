@@ -1,6 +1,6 @@
 //! Incremental JSON for public tool fields, answer text and validated panel prefixes.
 use super::Progress;
-use crate::{agent::panel, stream::PREVIEW};
+use crate::{stream::PREVIEW, turn::panel};
 use serde_json::{Value, json};
 use std::{collections::HashSet, io};
 

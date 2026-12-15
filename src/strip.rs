@@ -344,8 +344,8 @@ pub(crate) fn ask(what: Ask, seconds: f64) -> io::Result<Vec<u8>> {
     let slot = std::env::var(wow_companion_settings::AGENT_SLOT);
     let launch = match &what {
         Ask::Lua(_, launch) => *launch,
-        Ask::Edit { .. } | Ask::Lease { .. } if slot.is_ok() || std::env::var_os(crate::agent::draft::LAUNCH).is_some() => {
-            let (_, _, lead, attempt) = crate::agent::live_turn()?;
+        Ask::Edit { .. } | Ask::Lease { .. } if slot.is_ok() || std::env::var_os(crate::turn::draft::LAUNCH).is_some() => {
+            let (_, _, lead, attempt) = crate::turn::live_turn()?;
             Some((lead, attempt))
         }
         _ => None,

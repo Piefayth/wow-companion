@@ -494,7 +494,7 @@ fn publish(addons: &Path) -> Vec<String> {
                     range.1 = range.1.max(line.n);
                 }
             }
-            let named: Vec<String> = held.iter().map(|(slot, (a, b))| format!("{} {a}-{b}", crate::settings_page::name(slot))).collect();
+            let named: Vec<String> = held.iter().map(|(slot, (a, b))| format!("{} {a}-{b}", crate::typed::name(slot))).collect();
             format!("the mailbox could not be written: {err}. It should hold lines {}.", if named.is_empty() { "(none yet)".into() } else { named.join(", ") })
         }),
     )
@@ -607,7 +607,7 @@ fn validate(path: &Path, book: &Book) -> io::Result<()> {
     let mut lines = BTreeSet::new();
     let numbered = |slot: &String, n: u64| n > 0 && book.next.get(slot).is_some_and(|next| n < *next);
     if book.cursors.iter().any(|(slot, (engine, cursor))| Slot::conversation(slot).map(Slot::key) != Some(slot)
-            || !crate::agent::engine::catalogs().any(|e| e.cli == engine) || cursor.thread.as_ref().is_none_or(|s| s.is_empty()))
+            || !crate::conversation::catalogs().any(|e| e.cli == engine) || cursor.thread.as_ref().is_none_or(|s| s.is_empty()))
         || jobs.len() != book.jobs.len()
         || book.jobs.iter().any(|(id, slot, state)| *id == 0 || *id == u64::MAX
             || !(Slot::conversation(slot).map(Slot::key) == Some(slot) || (slot == Slot::DICTATION.key() && state.ended())))
@@ -840,11 +840,6 @@ pub(crate) fn with_owner<T>(slot: &str, id: u64, f: impl FnOnce(RunOwner) -> io:
     }
 }
 
-pub(crate) fn active(run: &crate::runs::Run) -> bool {
-    let Some(attempt) = run.attempt() else { return false };
-    leader(&run.slot) == Some((run.job, attempt))
-}
-
 pub(crate) fn leader(slot: &str) -> Option<(u64, u32)> {
     LEDGER.lock().unwrap_or_else(|p| p.into_inner()).as_ref()?.book.leader(slot)
 }
@@ -891,17 +886,28 @@ pub(crate) fn dictate(job: u64) -> io::Result<bool> {
     Ok(true)
 }
 
-pub(crate) fn accept(run: &crate::runs::Run, line: Line, edits: &[(String, Option<String>)], look: bool, fresh: bool, ids: &[u64], cursor: crate::conversation::Conversation) -> io::Result<Option<Line>> {
-    let look = look.then(|| crate::session::current().map(|s| s.began));
-    let attempt = run.attempt().ok_or_else(|| io::Error::other("no request for this turn"))?;
+pub(crate) struct Completion<'a> {
+    pub slot: &'a str,
+    pub job: u64,
+    pub attempt: u32,
+    pub engine: &'a str,
+    pub line: Line,
+    pub edits: &'a [(String, Option<String>)],
+    pub look: bool,
+    pub fresh: bool,
+    pub ids: &'a [u64],
+    pub cursor: crate::conversation::Conversation,
+}
+
+pub(crate) fn accept(c: Completion<'_>, can_commit: impl FnOnce() -> io::Result<bool>) -> io::Result<Option<Line>> {
+    let look = c.look.then(|| crate::session::current().map(|s| s.began));
     let accepted = with_store(|store| {
-        if !run.published()? || crate::agent::execution::leaving() {
+        if !can_commit()? {
             return Ok(None);
         }
-        let engine = run.engine.as_str();
-        store.accept(line, (run.job, attempt), edits, look, fresh.then_some(engine), ids, (!fresh).then_some((engine, cursor)))
+        store.accept(c.line, (c.job, c.attempt), c.edits, look, c.fresh.then_some(c.engine), c.ids, (!c.fresh).then_some((c.engine, c.cursor)))
     })?;
-    if accepted.is_some() && let Err(err) = apply_cursor(&run.slot) {
+    if accepted.is_some() && let Err(err) = apply_cursor(c.slot) {
         eprintln!("accepted conversation cursor still pending: {err}");
     }
     Ok(accepted)

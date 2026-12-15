@@ -1,5 +1,3 @@
 # Known violations of module separation (wc-dev check-deps), each with the stage of the code
 # review's plan (player/research/code-review-2026-12-04.md, section 9) that removes it. A new
 # violation fails the test net; a line here whose violation is gone fails too until deleted.
-unused WowCompanion_Mailbox -> WowCompanion_Link  # not a violation: the generated Mail.lua (gitignored, the PC writes it) calls Link; the checker cannot read it
-cycle rust agent -> channel -> compendium -> crash -> hook -> inbox -> install -> ledger -> lifecycle -> mcp -> restart -> runs -> settings_page -> stream -> strip  # pre-existing Rust daemon SCC exposed when directory modules (src/stream/mod.rs) joined check_deps; tracked so no further module joins it

@@ -14,6 +14,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+pub use wire::Tool;
 pub(crate) use wire::{ACTIVE, CONVERSATIONS, DETAIL, Helper, LABEL, PANEL, PREVIEW, STEPS, THOUGHT, Status, Step, View, clip};
 
 pub(crate) fn conversation(slot: &str) -> Option<u8> {
@@ -230,7 +231,9 @@ pub(crate) fn maintain(addons: &Path) {
     }
 }
 
-pub(crate) fn start(addons: &Path) -> io::Result<()> {
+pub(crate) type PanelPoller = fn(&mut [u32]) -> Vec<(u8, Vec<u8>)>;
+
+pub(crate) fn start(addons: &Path, poll_panels: PanelPoller) -> io::Result<()> {
     let mut worker = WORKER.lock().unwrap();
     if worker.is_some() {
         return Err(io::Error::other("stream writer already started"));
@@ -241,7 +244,7 @@ pub(crate) fn start(addons: &Path) -> io::Result<()> {
     inbox::advertise_stream(Some(bank.join()));
     let mut seen_panels = vec![0u32; CONVERSATIONS];
     let mut queue = Queue::default();
-    for (conv, bytes) in crate::agent::draft::poll_panels(&mut seen_panels) {
+    for (conv, bytes) in poll_panels(&mut seen_panels) {
         queue.cells[conv as usize].seed_panel(bytes);
     }
     *QUEUE.lock().unwrap() = Some(queue);
@@ -250,7 +253,7 @@ pub(crate) fn start(addons: &Path) -> io::Result<()> {
             .name("stream".into())
             .spawn(move || {
                 let _withdraw = Withdraw;
-                if let Err(err) = run(&mut bank, cleanup, seen_panels) {
+                if let Err(err) = run(&mut bank, cleanup, seen_panels, poll_panels) {
                     eprintln!("stream stopped: {err}")
                 }
             })
@@ -314,12 +317,12 @@ fn clean(bank: &mut bank::Bank, times: &mut Cleanup, now: Instant) -> io::Result
     Ok(())
 }
 
-fn run(bank: &mut bank::Bank, mut cleanup: Cleanup, mut seen_panels: Vec<u32>) -> io::Result<()> {
+fn run(bank: &mut bank::Bank, mut cleanup: Cleanup, mut seen_panels: Vec<u32>, poll_panels: PanelPoller) -> io::Result<()> {
     let mut next_poll = Instant::now();
     loop {
         let now = Instant::now();
         if now >= next_poll {
-            let updates = crate::agent::draft::poll_panels(&mut seen_panels);
+            let updates = poll_panels(&mut seen_panels);
             next_poll = now + PANEL_POLL;
             if !updates.is_empty() {
                 if let Some(q) = QUEUE.lock().unwrap().as_mut() {
@@ -394,7 +397,7 @@ fn publish(
 /// Headless FSB2 font pump for full-stack offline simulation (`tools/wowsim/rust_bridge.py`).
 /// Reads JSON line ops on stdin, polls real `PanelStore` files from `LOCALAPPDATA`, encodes
 /// real `Queue`/`wire`/`ttf` frames into `dir/Bank/NNNNN.ttf`, and prints JSON emission lines.
-pub(crate) fn sim_stream(dir: &Path) -> io::Result<()> {
+pub(crate) fn sim_stream(dir: &Path, poll_panels: PanelPoller) -> io::Result<()> {
     use std::io::{BufRead, Write};
     let bank_dir = dir.join("Bank");
     fs::create_dir_all(&bank_dir)?;
@@ -442,7 +445,7 @@ pub(crate) fn sim_stream(dir: &Path) -> io::Result<()> {
         let req: serde_json::Value = serde_json::from_str(&line).map_err(io::Error::other)?;
         match req.get("op").and_then(|v| v.as_str()) {
             Some("poll") => {
-                for (conv, bytes) in crate::agent::draft::poll_panels(&mut seen_panels) {
+                for (conv, bytes) in poll_panels(&mut seen_panels) {
                     queue.cells[conv as usize].set_panel(bytes);
                 }
                 let emitted = flush(&mut queue, &mut next_seq, &mut next_slot, &mut font)?;
@@ -634,7 +637,7 @@ mod tests {
         let mut frames = Vec::new();
         for revision in 1..=3 {
             sections.push(json!({"kind":"list","entries":[{"to":format!("item:{revision}"),"label":"x".repeat(500)}]}));
-            let bytes = crate::agent::panel::draft(&json!({"title":"Growing","sections":sections})).unwrap();
+            let bytes = crate::turn::panel::draft(&json!({"title":"Growing","sections":sections})).unwrap();
             q.cells[0].set_panel(bytes);
             frames.extend(q.freeze(6).frames(1, revision, frames.len() as u16 + 1).unwrap());
         }
@@ -649,7 +652,7 @@ mod tests {
         let mut q = Queue::default();
         let mut v = wire::example(0);
         v.preview = "Growing 🚀\n".repeat(180);
-        let panel = crate::agent::panel::draft(&serde_json::json!({"title":"Live","sections":[
+        let panel = crate::turn::panel::draft(&serde_json::json!({"title":"Live","sections":[
             {"kind":"facts","rows":[{"kind":"count","label":"Found","n":42}]},
             {"kind":"list","entries":[{"to":"item:8170","label":"a".repeat(1500)}]}
         ]})).unwrap();

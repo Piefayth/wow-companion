@@ -102,7 +102,7 @@ impl Kind {
         Ok(self.file(&crate::runs::folder(job)?, slot, job, attempt))
     }
 
-    pub(super) fn file(self, dir: &Path, slot: &str, job: u64, attempt: u32) -> Draft {
+    pub(crate) fn file(self, dir: &Path, slot: &str, job: u64, attempt: u32) -> Draft {
         let name = match self { Chat => "chat", Panel => "panel" };
         Draft { file: dir.join(format!("{name}-{attempt}.json")), launch: launch(slot, job, attempt) }
     }
@@ -220,7 +220,7 @@ impl PanelStore {
 
     /// If this slot's panel was updated since `since_rev`, return a Mail fallback
     /// message for turns ending while sound is off or combat holds the stream.
-    pub(super) fn final_since(&self, since_rev: u32) -> Option<crate::message::Msg> {
+    pub(crate) fn final_since(&self, since_rev: u32) -> Option<crate::message::Msg> {
         let (rev, page) = self.latest().ok()?;
         if rev <= since_rev || page.is_null() {
             return None;
@@ -542,7 +542,7 @@ impl Draft {
         })
     }
 
-    pub(super) fn take_chat(&self, restore: bool) -> Option<(u32, String)> {
+    pub(crate) fn take_chat(&self, restore: bool) -> Option<(u32, String)> {
         self.take::<String>(restore).filter(|(_, body)| body.len() <= PREVIEW && !body.chars().any(|c| c.is_control() && c != '\n'))
     }
 }
@@ -594,34 +594,6 @@ fn panel_store_edits_are_atomic_slot_owned_and_polled() {
     assert_eq!(cleared, vec![(1, Vec::new())]);
     put(&["--to", "item:6"], "").unwrap();
     check(&json!({"to":"item:6"}), &mut seen);
-}
-
-#[test]
-fn only_a_complete_final_page_or_close_supersedes_slot_panel_updates() {
-    let dir = &crate::stream::fixtures().0;
-    let store = PanelStore::in_dir(dir, "r2");
-    let start = store.revision();
-    let page = json!({"sections":[{"kind":"live","values":[{"kind":"quest","id":4742},{"kind":"bag_count","id":12336,"need":1}]}]});
-    store.replace(Some(page.clone())).unwrap();
-    let finish = |answer: Value| super::spoken(&answer, store.final_since(start)).unwrap().inbox;
-    let expected = Some(panel::inbox(&page, "panel"));
-    for broken in [
-        Value::Null,
-        json!({"sections":page["sections"],"views":[{"label":"Map","to":"item:1"}]}),
-        json!({"views":[{"label":"Map","to":"item:1","sections":page["sections"]}]}),
-        json!({"sections":[{"kind":"live","values":[{"kind":"quest","id":4742},{"kind":"countdown","target":0}]}]}),
-        json!({"sections":[{"kind":"live","values":[{"kind":"bag_count","id":0}]}]}),
-    ] {
-        assert!(panel::draft(&broken).is_err());
-        assert_eq!(finish(json!({"say":"ok","panel":broken,"steps":[]})), expected);
-        assert_eq!(finish(json!({"say":"ok","steps":[{"kind":"panel","panel":broken}]})), expected);
-    }
-    assert_eq!(finish(json!({"say":"ok"})), expected);
-    assert!(finish(json!({"say":"ok","steps":[{"kind":"panel","close":true}]})).unwrap().has("close"));
-    let replacement = json!({"to":"quest:4743"});
-    assert_eq!(finish(json!({"say":"ok","panel":replacement})), Some(panel::inbox(&replacement, "panel")));
-    store.replace(None).unwrap();
-    assert_eq!(finish(json!({"say":"ok","steps":[]})), None);
 }
 
 #[test]

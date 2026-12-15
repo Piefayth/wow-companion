@@ -511,7 +511,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - tools/shot.ps1
 - tools/taint_audit.py
 
-## Source (170)
+## Source (171)
 
 - Cargo.lock
 - Cargo.toml
@@ -599,7 +599,6 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - rust-toolchain.toml
 - src/agent.rs
 - src/agent/describe.rs
-- src/agent/draft.rs
 - src/agent/engine.rs
 - src/agent/engine/agy.rs
 - src/agent/engine/agy/command_answer.jsonl
@@ -616,8 +615,6 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - src/agent/engine/codex.rs
 - src/agent/engine/default_runs.json
 - src/agent/engine/say.rs
-- src/agent/followups.rs
-- src/agent/panel.rs
 - src/agent/progress.rs
 - src/agent/spoken.rs
 - src/auctions.rs
@@ -678,6 +675,10 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - src/strip.rs
 - src/takeover.rs
 - src/tray.rs
+- src/turn.rs
+- src/turn/draft.rs
+- src/turn/followups.rs
+- src/turn/panel.rs
 - src/typed.rs
 - src/usage.rs
 - src/video.rs

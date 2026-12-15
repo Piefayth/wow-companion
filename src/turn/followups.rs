@@ -3,7 +3,7 @@
 use std::{fs, io::{self, Write}, path::PathBuf};
 use crate::runs;
 
-pub(super) const ROUND: &str = "WOW_COMPANION_ROUND_NUMBER";
+pub(crate) const ROUND: &str = "WOW_COMPANION_ROUND_NUMBER";
 
 struct Batch {
     lead: u64,
@@ -50,7 +50,7 @@ pub(crate) fn command(ticket: &str) -> io::Result<()> {
     io::stdout().write_all(pickup(ticket)?.as_bytes())
 }
 
-pub(super) fn acknowledged(lead: u64, attempt: u32, round: u32, receipt: Option<&str>) -> Option<Vec<u64>> {
+pub(crate) fn acknowledged(lead: u64, attempt: u32, round: u32, receipt: Option<&str>) -> Option<Vec<u64>> {
     let prefix = format!("{lead}:{attempt}:{round}:");
     let ticket = receipt?.strip_prefix(&prefix)?.parse().ok()?;
     let data = fs::read(path(lead, attempt, round, ticket).ok()?).ok()?;

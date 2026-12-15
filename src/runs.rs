@@ -97,6 +97,11 @@ impl Run {
         Some((self.job, self.slot.clone(), self.attempt()?))
     }
 
+    pub(crate) fn active(&self) -> bool {
+        let Some(attempt) = self.attempt() else { return false };
+        crate::ledger::leader(&self.slot) == Some((self.job, attempt))
+    }
+
     pub(crate) fn recover(job: u64, slot: &str) -> io::Result<Self> {
         let mut run = Self::read(&folder(job)?)?;
         if run.slot != slot || !run.attempt().is_some_and(|attempt| crate::ledger::leader(slot) == Some((job, attempt))) {
@@ -152,7 +157,7 @@ impl Run {
         let mut run = record.body;
         run.backup = record.backup;
         if run.pid == 0 || run.started == 0 || run.attempt() == Some(0)
-            || !crate::agent::engine::catalogs().any(|engine| engine.cli == run.engine)
+            || !crate::conversation::catalogs().any(|engine| engine.cli == run.engine)
             || (run.attempt().is_some() && wow_companion_voice::Slot::conversation(&run.slot).map(|s| s.key()) != Some(&run.slot))
         {
             return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{}: invalid run identity or engine", path.display())));
@@ -342,7 +347,7 @@ pub(crate) fn reconcile(runs: Vec<Run>) -> io::Result<()> {
     for run in runs {
         match run.owner {
             RunOwner::Command if run.verified().is_some_and(|p| p.running()) => continue,
-            RunOwner::Request(_) if crate::ledger::active(&run) => {
+            RunOwner::Request(_) if run.active() => {
                 if let Some(backup) = &run.backup {
                     backup.save()?;
                     run.save(&run.dir)?;

@@ -147,6 +147,22 @@ pub(crate) fn conversation(named: &str) -> Option<&'static str> {
     conversation_in(&roster, named)
 }
 
+pub(crate) fn default_name(slot: &str) -> String {
+    match slot {
+        "" => "Main".into(), "l1" => "Two".into(), "l2" => "Three".into(),
+        "r1" => "Four".into(), "r2" => "Five".into(), "quick" => "Six".into(),
+        _ => slot.strip_prefix('c').map_or_else(|| slot.to_owned(), |n| format!("Chat {n}")),
+    }
+}
+
+pub(crate) fn name(slot: &str) -> String {
+    named(&wow_companion_settings::Settings::load(), slot)
+}
+
+pub(crate) fn named(file: &wow_companion_settings::Settings, slot: &str) -> String {
+    file.get(&format!("name_{}", voice::Slot::named(slot))).map_or_else(|| default_name(slot), str::to_owned)
+}
+
 /// An `ask` command's words: the line after "WCCMD <nonce> ask <slot> ", trimmed;
 /// None when there are none.
 pub(crate) fn asked(line: &str) -> Option<&str> {

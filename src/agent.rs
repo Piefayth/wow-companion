@@ -12,10 +12,7 @@ use crate::jobs::{Sender, COMPACT};
 use crate::{data::notes_file, hook::NOTES_CAP};
 
 mod describe;
-pub(crate) mod draft;
-pub(crate) mod followups;
 pub(crate) mod engine;
-pub(crate) mod panel;
 mod progress;
 pub use progress::{Progress, Tool};
 mod spoken;
@@ -33,21 +30,6 @@ const AUTOCOMPACT_PCT: u64 = 20;
 pub const IDLE_COMPACT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 /// `think`'s conversation: no conversation the player talks to.
 pub(crate) const SCRATCH_SLOT: &str = "think";
-/// Which round of a request a run is and its model ("thinking <model>", "turn <model>"):
-/// tools/journal.py records it with each prediction, so each is scored by who made it.
-const ROUND_ENV: &str = "WOW_COMPANION_ROUND";
-
-/// The inherited identity is valid only for the current, uninterrupted player turn.
-pub(crate) fn live_turn() -> io::Result<(crate::ledger::Book, String, u64, u32)> {
-    let denied = || io::Error::other("Requires the running launch of a live turn");
-    if !std::env::var(ROUND_ENV).is_ok_and(|s| s.starts_with("turn ")) { return Err(denied()) }
-    let slot = std::env::var(wow_companion_settings::AGENT_SLOT).map_err(|_| denied())?;
-    let owner = std::env::var(draft::LAUNCH).map_err(|_| denied())?;
-    let book = crate::ledger::on_disk()?;
-    let (lead, attempt) = book.leader(&slot).ok_or_else(denied)?;
-    if owner != draft::launch(&slot, lead, attempt) { return Err(denied()) }
-    Ok((book, slot, lead, attempt))
-}
 
 // Real work (researching and installing an addon, restarting the game, changing
 // the addon) takes many tool calls; a short answer still takes one.
@@ -195,8 +177,8 @@ fn appended_prompt(settings: &wow_companion_settings::Settings, session: &Sessio
     let mut text = String::new();
     text.push_str(&format!(
         "# This conversation\n\n{} (key `{}`)\n\n",
-        crate::settings_page::named(&settings, slot),
-        wow_companion_voice::Slot::named(&slot)
+        crate::typed::named(settings, slot),
+        wow_companion_voice::Slot::named(slot)
     ));
     text.push_str("# The player's profile (player/profile.md)\n\n");
     text.push_str(
@@ -469,7 +451,7 @@ pub(crate) mod execution {
 
     fn follow(addons: &Path, session: &mut agent::Session, mut run: Run) -> io::Result<Option<crate::message::Line>> {
         let result = rounds(addons, session, &mut run);
-        if !ledger::active(&run) || result.is_err() { run.cancel()?; }
+        if !run.active() || result.is_err() { run.cancel()?; }
         let Some(answer) = result? else { return Ok(None) };
         accept(session, &run, answer)
     }
@@ -480,9 +462,24 @@ pub(crate) mod execution {
         let slot = &run.slot;
         let line = crate::message::Line::new(slot, "claude", &answer.say).steps(answer.inbox);
         let look = answer.look && !answer.fresh && slot.is_empty();
-        let ids = run.attempt().and_then(|attempt| agent::followups::acknowledged(run.job, attempt, run.round, answer.followups.as_deref()));
+        let attempt = run.attempt().ok_or_else(|| io::Error::other("no request for this turn"))?;
+        let ids = crate::turn::followups::acknowledged(run.job, attempt, run.round, answer.followups.as_deref());
         let cursor = agent::Conversation { thread: Some(completion.thread.clone()), ..state.clone() };
-        let accepted = ledger::accept(run, line, &answer.modules, look, answer.fresh, ids.as_deref().unwrap_or_default(), cursor)?;
+        let accepted = ledger::accept(
+            ledger::Completion {
+                slot,
+                job: run.job,
+                attempt,
+                engine: &run.engine,
+                line,
+                edits: &answer.modules,
+                look,
+                fresh: answer.fresh,
+                ids: ids.as_deref().unwrap_or_default(),
+                cursor,
+            },
+            || Ok(run.published()? && !leaving()),
+        )?;
         if accepted.is_some() {
             session.remember(run, completion.thread, completion.context);
             if let Some((tokens, window)) = session.usage() {
@@ -495,7 +492,7 @@ pub(crate) mod execution {
     fn rounds(addons: &Path, session: &mut agent::Session, run: &mut Run) -> io::Result<Option<agent::engine::Answer>> {
         loop {
             let dir = runs::folder(run.job)?;
-            let stop = || leaving() || !ledger::active(run);
+            let stop = || leaving() || !run.active();
             let mut progress = agent::progress::Round::new(run, session.window(run), dir);
             let result = agent::engine::complete(run, |fact| progress.reduce(fact), stop);
             if stop() { return Ok(None) }

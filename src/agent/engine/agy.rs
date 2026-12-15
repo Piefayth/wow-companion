@@ -86,16 +86,8 @@ when you answer, so a command left running is killed with it and its work is los
 foreground; work that must outlive your turn goes to a detached process (agent/rules.md).";
 
 impl Engine for Agy {
-    fn catalog(&self) -> super::Catalog {
-        super::Catalog {
-            cli: "agy", label: "Gemini", icon: "Model-Gemini-1",
-            models: &[("", "Default")],
-            variants: &[super::Variants {
-                label: "Neon", preferred: "gemini-4-neon-high",
-                choices: &[("gemini-4-neon-low", "Low", 1), ("gemini-4-neon-high", "High", 3)],
-            }],
-            efforts: &[], default_effort: None,
-        }
+    fn catalog(&self) -> &'static crate::conversation::Catalog {
+        &crate::conversation::CATALOGS[1]
     }
 
     fn differences(&self) -> &'static str {
@@ -136,7 +128,7 @@ impl Engine for Agy {
         }
         // The strip reader the rules start, and the round recorded in the journal.
         agy.env("WOW_COMPANION_EXE", turn.exe)
-            .env(crate::agent::ROUND_ENV, turn.round(turn.model.unwrap_or("agy")));
+            .env(crate::turn::ROUND_ENV, turn.round(turn.model.unwrap_or("agy")));
         Ok((agy, stdin(turn)?))
     }
 
@@ -264,7 +256,7 @@ fn invocation(call: &Value, turns: u64) -> Value {
     if call.get("invocationNum").and_then(Value::as_u64).is_some_and(|made| made >= turns) {
         json!({ "injectSteps": [ { "errorMessage": { "userMessage": OUT_OF_STEPS } } ], "terminationBehavior": "terminate" })
     } else if call["conversationId"].is_string() && call["conversationId"] == call["rootConversationId"] {
-        match crate::agent::followups::notice() {
+        match crate::turn::followups::notice() {
             Some((_, text)) => json!({ "injectSteps": [{ "userMessage": text }] }),
             None => json!({}),
         }

@@ -664,7 +664,7 @@ fn valid(kind: &str) -> io::Result<()> {
     if KINDS.contains(&kind) { Ok(()) } else { Err(io::Error::other("Expected kind: quest, npc, object or item")) }
 }
 
-pub(crate) fn lookup(mut args: Fields) -> io::Result<impl FnOnce() -> io::Result<String>> {
+pub(crate) fn lookup(mut args: Fields, limit: usize) -> io::Result<impl FnOnce() -> io::Result<String>> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Lookup {
@@ -696,7 +696,7 @@ pub(crate) fn lookup(mut args: Fields) -> io::Result<impl FnOnce() -> io::Result
             }
         }
         let text = if batch { Value::Array(records) } else { records.pop().unwrap() }.to_string();
-        if text.len() > crate::mcp::LIMIT {
+        if text.len() > limit {
             return Err(io::Error::other("Compendium response exceeds 64 KiB. Request fewer records."));
         }
         Ok(text)

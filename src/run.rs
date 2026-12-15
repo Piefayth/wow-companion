@@ -4,15 +4,14 @@
 //! (src/takeover.rs) starts what serves the game and whose events become jobs
 //! (src/voice_events.rs).
 
-use std::{io, path::Path, sync::atomic::Ordering, thread};
+use std::{io, path::Path, sync::atomic::Ordering, thread, time::{Duration, Instant}};
 
 use wow_companion_settings::Settings;
 use wow_companion_voice as voice;
 
 use crate::{
-    agent, companion::Companion, context, crash, heartbeat, lifecycle, logfile,
-    restart::run_from_copy,
-    session, takeover, voice_events,
+    agent, channel, companion::Companion, context, conversation, crash, game, heartbeat, lifecycle, logfile,
+    message::Line, restart::run_from_copy, session, stream, takeover, voice_events,
 };
 
 /// Resolve each option once. The first explicit value wins over the file.
@@ -88,7 +87,7 @@ pub(crate) fn run(args: &[String]) -> io::Result<()> {
     let mut main = agent::Session::resumed();
     if agents {
         main.model = model.to_owned();
-        let choice = agent::engine::selection(&file, "main");
+        let choice = conversation::selection(&file, "main");
         println!("main agent: {} ({})", choice.cli, choice.model_or(&main.model).unwrap_or("default"));
         if let Some(model) = file.get("think_main") {
             println!("thinking time: --model {model}");
@@ -112,7 +111,7 @@ pub(crate) fn run(args: &[String]) -> io::Result<()> {
             }
         };
         takeover::take_over(&companion, agents)?;
-        lifecycle::watch(addons, lifetime);
+        watch(addons, lifetime);
         Ok(())
     };
     voice::listen(options, take_over, |edge| voice_events::edge(edge, agents), |event| voice_events::on(&companion, agents, event))?;
@@ -120,11 +119,80 @@ pub(crate) fn run(args: &[String]) -> io::Result<()> {
         lifecycle::exited(reason);
         return Ok(());
     }
-    // The lifecycle thread records its exit after the microphone closes.
+    // The watch thread records its exit after the microphone closes.
     if voice::SHUTDOWN.load(Ordering::SeqCst) {
         loop {
             thread::park();
         }
     }
     Ok(())
+}
+
+/// Only speech that has not yet reached the ledger blocks a restart.
+fn idle() -> bool {
+    !voice::HOLDING.load(Ordering::SeqCst)
+        && voice::PENDING.load(Ordering::SeqCst) == 0
+        && lifecycle::gathering() == 0
+        && channel::queued() == 0
+}
+
+/// How every exit ends: deaf to the pad, then everything already said handed to
+/// an agent, the agents still working left to the next companion, what is
+/// queued for the game sent, and nothing sent after; then the mic closed
+/// properly.
+fn wind_down() {
+    voice::DEAF.store(true, Ordering::SeqCst);
+    while !idle() {
+        thread::sleep(Duration::from_millis(100));
+    }
+    agent::execution::hand_over();
+    stream::close();
+    // what is queued for the game goes out first (lines are in the mailbox
+    // anyway); from here this copy sends nothing, since the next one may
+    if let Err(err) = channel::close() { eprintln!("{err}"); }
+    voice::SHUTDOWN.store(true, Ordering::SeqCst);
+    let asked = Instant::now();
+    while !voice::STOPPED.load(Ordering::SeqCst) && asked.elapsed() < Duration::from_secs(3) {
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Close the mic properly and exit.
+fn leave(reason: &str) -> ! {
+    wind_down();
+    lifecycle::exited(reason);
+    println!("exiting: {reason}");
+    logfile::exit(0);
+}
+
+fn watch(addons: &Path, lifetime: lifecycle::Lifetime) {
+    let addons = addons.to_path_buf();
+    thread::spawn(move || {
+        let mut told_clients = false;
+        let mut last_clients_check = Instant::now() - Duration::from_secs(60);
+        loop {
+            thread::sleep(Duration::from_millis(500));
+            let paused = lifecycle::pause_file().map(|path| path.exists()).unwrap_or(false);
+            if voice::PAUSED.swap(paused, Ordering::SeqCst) != paused {
+                println!("{}", if paused { "paused: the talk button does nothing until resumed" } else { "listening again" });
+            }
+            if let Some(reason) = lifetime.exit() { leave(reason); }
+            if idle() && crate::restart::replace(&lifetime) { leave("handover"); }
+            if last_clients_check.elapsed() < Duration::from_secs(5) {
+                continue;
+            }
+            last_clients_check = Instant::now();
+            let clients = game::clients();
+            if clients > 1 && !told_clients {
+                told_clients = true;
+                let text = format!(
+                    "{clients} game clients are running: every message goes to all of them. One client per install for now."
+                );
+                println!("{text}");
+                channel::post(&addons, Line::new("", "error", &text));
+            } else if clients <= 1 {
+                told_clients = false;
+            }
+        }
+    });
 }

@@ -423,7 +423,7 @@ fn read(v: &Value, shape: &'static Value, path: &str, issues: &mut Vec<String>) 
     field.ok_or_else(|| format!("{path}: expected {ty}"))
 }
 
-pub(super) fn inbox(page: &Value, path: &str) -> Msg {
+pub(crate) fn inbox(page: &Value, path: &str) -> Msg {
     let mut issues = Vec::new();
     let mut msg = match shape_for(page, "page", path)
         .and_then(|shape| fields(Msg::new("panel"), page, shape, path, &mut issues)) {
@@ -501,22 +501,13 @@ pub(crate) fn draft(value: &Value) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-pub(super) const INPUT_LIMIT: usize = 64 * 1024;
+pub(crate) const INPUT_LIMIT: usize = 64 * 1024;
 
-pub(super) fn items<'a>(page: &'a mut Value, key: &str) -> io::Result<&'a mut Vec<Value>> {
+pub(crate) fn items<'a>(page: &'a mut Value, key: &str) -> io::Result<&'a mut Vec<Value>> {
     let fields = page.as_object_mut().ok_or_else(|| io::Error::other("expected a panel object"))?;
     let list = fields.entry(key).or_insert(Value::Null);
     if list.is_null() { *list = json!([]); }
     list.as_array_mut().ok_or_else(|| io::Error::other(format!("panel.{key}: expected a list")))
-}
-
-#[test]
-fn panel_contract() {
-    let answer = super::spoken::spoken(&json!({"say":"", "steps":[{"kind":"panel", "panel":{"sections":[
-        {"kind":"compare","items":["npc:11735"],"metrics":["level"]},
-        {"kind":"actions","buttons":[{"label":"Look","to":"item:8170"}]}
-    ]}}]}), None).unwrap();
-    assert_eq!(answer.inbox.unwrap().lua(), include_str!("../../tools/panel_contract.txt").trim());
 }
 
 #[test]
@@ -960,8 +951,6 @@ fn astra_weight_on_all_15_section_kinds_and_button_schema_cleanup() {
     let style_lua = style_msg.lua();
     assert!(style_lua.contains("sections[1].style: unrecognized field ignored") && !style_lua.contains("plaque"), "{style_lua}");
 
-    let shared_bytes = serde_json::to_vec(&super::spoken::schema()).unwrap().len();
     let edit_bytes = serde_json::to_vec(&edit_schema()).unwrap().len();
-    assert!(shared_bytes <= 17_820, "shared schema bytes: {shared_bytes}");
     assert!(edit_bytes <= 19_098, "panel_draft schema bytes: {edit_bytes}");
 }

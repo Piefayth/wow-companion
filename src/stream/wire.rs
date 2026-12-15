@@ -1,6 +1,5 @@
 //! FSB2 envelope, version 4 records. Each record fits without compression.
 
-use crate::agent::Tool;
 use flate2::{Compression, write::ZlibEncoder};
 use std::io::{self, Write};
 
@@ -21,6 +20,10 @@ pub(crate) const LABEL: usize = 64;
 pub(crate) const STEPS: usize = 8;
 pub(crate) const ACTIVE: u16 = 256;
 const _: () = assert!(1 + HEADER + 13 + DETAIL + CAPTION + THOUGHT + STEPS * (5 + LABEL) <= WIRE);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(u8)]
+pub enum Tool { Read = 1, Search, Web, Command, Edit, Helper, Other }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(u8)]

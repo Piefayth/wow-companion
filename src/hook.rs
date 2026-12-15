@@ -74,7 +74,7 @@ pub(crate) fn fetch() -> io::Result<()> {
 pub(crate) fn followups() -> io::Result<()> {
     let call = tool_call()?;
     if call.get("agent_id").is_none() && call["tool_name"] != "StructuredOutput" {
-        if let Some((_, text)) = crate::agent::followups::notice() {
+        if let Some((_, text)) = crate::turn::followups::notice() {
             println!("{}", serde_json::json!({"hookSpecificOutput":{
                 "hookEventName":"PostToolUse", "additionalContext":text
             }}));

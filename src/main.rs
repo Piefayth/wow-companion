@@ -42,6 +42,7 @@ mod lifecycle;
 mod logfile;
 mod takeover;
 mod tray;
+mod turn;
 mod watcher;
 mod backups;
 mod market;

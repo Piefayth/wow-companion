@@ -1,7 +1,7 @@
 //! Compile closed tool arguments to one on-demand strip request. Only fixed
 //! operations can ask for a launch. Caller strings are always quoted.
 use super::{Call, Tool};
-use crate::{agent, message::lua_string, strip};
+use crate::{message::lua_string, strip, turn};
 use serde_json::{Map, Value, json};
 use std::io;
 
@@ -374,11 +374,11 @@ fn response(bytes: Vec<u8>, look: bool) -> io::Result<String> {
 impl Request {
     fn run(self) -> io::Result<String> {
         let (body, owner) = match self {
-            Self::Pickup(ticket) => return agent::followups::pickup(&ticket),
+            Self::Pickup(ticket) => return turn::followups::pickup(&ticket),
             Self::Look(items) => return response(strip::look(items)?, true),
             Self::Read(body) => (body, None),
             Self::Write(body) => {
-                let (_, _, lead, attempt) = agent::live_turn()?;
+                let (_, _, lead, attempt) = turn::live_turn()?;
                 (body, Some((lead, attempt)))
             }
         };

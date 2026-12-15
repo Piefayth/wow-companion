@@ -88,8 +88,8 @@ pub(super) fn mcp(server: &str, tool: &str) -> String {
     use crate::mcp::dev::DevTool::*;
     if let Some(kind) = crate::mcp::tool(server, tool) {
         return match kind {
-            Draft(super::draft::Panel) => "Updating live panel",
-            Draft(super::draft::Chat) => "Updating live draft",
+            Draft(crate::turn::draft::Panel) => "Updating live panel",
+            Draft(crate::turn::draft::Chat) => "Updating live draft",
             Lookup => "Looking up Compendium",
             Search => "Searching Compendium",
             Item => "Checking item stats",

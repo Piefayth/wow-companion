@@ -17,12 +17,12 @@ fn snapshot() -> Option<Msg> {
     let cfg = Settings::read().ok()?;
     let slots: Vec<(&str, &str, &str)> = Roster::read(&cfg).active.iter().map(|slot| {
         let s = slot.wire();
-        let agent = crate::agent::engine::selection(&cfg, s);
+        let agent = crate::conversation::selection(&cfg, s);
         (s, agent.cli, agent.model.unwrap_or_default())
     }).collect();
     let state_dir = Settings::path()?.parent()?.to_path_buf();
     cmd.arg(&state_dir).arg(serde_json::to_string(&slots).ok()?);
-    let engines: std::collections::BTreeMap<_, _> = crate::agent::engine::catalogs()
+    let engines: std::collections::BTreeMap<_, _> = crate::conversation::catalogs()
         .map(|e| (e.cli, platform::find_program(e.cli).unwrap_or_default())).collect();
     cmd.arg(serde_json::to_string(&engines).ok()?);
     let tmp = std::env::temp_dir().join(format!("wc-usage-{}", std::process::id()));

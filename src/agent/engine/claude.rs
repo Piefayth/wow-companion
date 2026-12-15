@@ -4,7 +4,7 @@
 
 use std::{io, path::Path, process::Command};
 use super::{Engine, Reader, Turn};
-use crate::agent::{AUTOCOMPACT_PCT, ROUND_ENV, schema};
+use crate::{agent::{AUTOCOMPACT_PCT, schema}, conversation::{CATALOGS, DEFAULT_MODEL}, turn::ROUND_ENV};
 
 mod stream;
 
@@ -20,19 +20,11 @@ mod stream;
 const TOOLS: [&str; 12] =
     ["Task", "Bash", "PowerShell", "Read", "Edit", "Write", "Glob", "Grep", "WebFetch", "WebSearch", "SendMessage", "ListAgents"];
 
-pub(super) const DEFAULT_MODEL: &str = "opus";
-const DEFAULT_EFFORT: &str = "medium";
-
 pub(super) struct Claude;
 
 impl Engine for Claude {
-    fn catalog(&self) -> super::Catalog {
-        super::Catalog {
-            cli: "claude", label: "Claude", icon: "Model-Claude-1",
-            models: &[("", "Default"), ("sonnet", "Sonnet"), ("opus", "Opus")],
-            variants: &[],
-            efforts: &["low", "medium", "high"], default_effort: Some(DEFAULT_EFFORT),
-        }
+    fn catalog(&self) -> &'static crate::conversation::Catalog {
+        &CATALOGS[0]
     }
 
     fn differences(&self) -> &'static str { "runs headless with the player's signed-in subscription" }
@@ -57,7 +49,7 @@ impl Engine for Claude {
         if turn.thinking {
             cmd.args(["--effort", "high"]).args(limits).args(formats);
         } else {
-            cmd.args(["--effort", turn.effort.unwrap_or(DEFAULT_EFFORT)]).args(formats).args(limits);
+            cmd.args(["--effort", turn.effort.unwrap_or(self.catalog().default_effort.unwrap())]).args(formats).args(limits);
         }
         cmd.env(ROUND_ENV, round);
         Ok((cmd, claude_input(turn.message)))

@@ -12,7 +12,7 @@ use std::path::Path;
 
 use wow_companion_settings::Settings;
 
-use crate::{agent::engine, message::Msg};
+use crate::{conversation, message::Msg, typed::{default_name, named}};
 use wow_companion_pad as pad;
 use wow_companion_voice::{self as voice, Roster, Slot};
 
@@ -20,22 +20,6 @@ const FEEDBACK: [&str; 3] = ["rumble", "beep", "both"];
 const SPEECH: [&str; 3] = ["whisper", "streaming", "none"];
 
 const NAME_MAX: usize = 16;
-
-fn default_name(slot: &str) -> String {
-    match slot {
-        "" => "Main".into(), "l1" => "Two".into(), "l2" => "Three".into(),
-        "r1" => "Four".into(), "r2" => "Five".into(), "quick" => "Six".into(),
-        _ => slot.strip_prefix('c').map_or_else(|| slot.to_owned(), |n| format!("Chat {n}")),
-    }
-}
-
-pub(crate) fn name(slot: &str) -> String {
-    named(&Settings::load(), slot)
-}
-
-pub(crate) fn named(file: &Settings, slot: &str) -> String {
-    file.get(&format!("name_{}", Slot::named(slot))).map_or_else(|| default_name(slot), str::to_owned)
-}
 
 pub(crate) fn dev_load(file: &Settings, slot: &str) -> bool {
     file.get(&format!("dev_load_{}", Slot::named(slot))) == Some("on")
@@ -181,11 +165,11 @@ fn now() -> Running {
 }
 
 fn agent_status(file: &Settings, wire: &str, fallback: &str) -> Msg {
-    let saved = engine::selection(file, wire);
+    let saved = conversation::selection(file, wire);
     let model = saved.model.unwrap_or_default();
     let mut agent = Msg::table().text("slot", wire).text("cli", saved.cli)
         .text("model", model).text("full", saved.model_or(fallback).unwrap_or_default());
-    if let Some(e) = engine::catalogs().find(|e| e.cli == saved.cli) {
+    if let Some(e) = conversation::catalogs().find(|e| e.cli == saved.cli) {
         let (short, tier) = e.model(model).unwrap_or_else(|| (model.to_owned(), 0));
         let effort = saved.effort.or(e.default_effort).unwrap_or_default();
         let rank = e.efforts.iter().position(|s| *s == effort).map_or(tier, |i| (i + 1) as u8);
@@ -198,7 +182,7 @@ fn agent_status(file: &Settings, wire: &str, fallback: &str) -> Msg {
 /// The catalog describes the choices once. Each slot also carries its raw model
 /// (including a custom ID) and the effective model when the default is known.
 fn conversations(settings: Msg, file: &Settings, roster: &Roster, fallback: &str) -> Msg {
-    let catalog = engine::catalogs().map(|e| {
+    let catalog = conversation::catalogs().map(|e| {
         let models = e.models.iter().map(|(id, short)| Msg::table().text("id", id).text("short", short))
             .chain(e.variants.iter().map(|group| {
                 let choices = group.choices.iter().map(|(id, label, tier)|
@@ -420,7 +404,7 @@ mod tests {
     fn agent_choices_round_trip_without_crossing_conversations() {
         let mut file = Settings::default();
         file.set("agent_model_l1", "my-custom-model");
-        for e in engine::catalogs() {
+        for e in conversation::catalogs() {
             for &(model, short) in e.models {
                 for &effort in e.efforts.iter().chain([""].iter()) {
                     let id = if model.is_empty() { "-" } else { model };
@@ -428,7 +412,7 @@ mod tests {
                         else { format!("{} {id} {}", e.cli, if effort.is_empty() { "-" } else { effort }) };
                     set_conversation(&mut file, "agent_cli_main", &value).unwrap();
                     let saved = Settings::parse(&file.render()).unwrap();
-                    let choice = engine::selection(&saved, "main");
+                    let choice = conversation::selection(&saved, "main");
                     assert_eq!((choice.cli, choice.model.unwrap_or_default(), choice.effort.unwrap_or_default()), (e.cli, model, effort));
                     let status = conversations(Msg::table(), &saved, &Roster::read(&saved), "fallback").lua();
                     let active = agent_status(&saved, "main", "fallback").lua();
@@ -446,18 +430,18 @@ mod tests {
             for group in e.variants {
                 for (id, _, tier) in group.choices {
                     set_conversation(&mut file, "agent_cli_main", &format!("{} {id}", e.cli)).unwrap();
-                    assert_eq!(engine::selection(&file, "main").model, Some(*id));
+                    assert_eq!(conversation::selection(&file, "main").model, Some(*id));
                     let status = conversations(Msg::table(), &file, &Roster::read(&file), "").lua();
                     assert!(status.contains(&format!("preferred = {:?}", group.preferred)));
                     assert!(status.contains(&format!("tier = {tier}")));
                     set_conversation(&mut file, "agent_cli_main", &format!("{} -", e.cli)).unwrap();
-                    assert_eq!(engine::selection(&file, "main").model, None);
+                    assert_eq!(conversation::selection(&file, "main").model, None);
                 }
             }
         }
         assert_eq!(file.get("agent_model_l1"), Some("my-custom-model"));
         // Atomic 3-part cli + model + effort switches in one write and rejects invalid effort cleanly.
-        let with_eff = engine::catalogs().find(|e| !e.efforts.is_empty()).unwrap();
+        let with_eff = conversation::catalogs().find(|e| !e.efforts.is_empty()).unwrap();
         let non_empty_model = with_eff.models.iter().find(|m| !m.0.is_empty()).unwrap().0;
         let before = file.clone();
         assert!(set_conversation(&mut file, "agent_cli_main", &format!("{} {} bogus", with_eff.cli, non_empty_model)).is_err());
@@ -465,7 +449,7 @@ mod tests {
         let eff = with_eff.efforts[with_eff.efforts.len() - 1];
         set_conversation(&mut file, "agent_cli_main", &format!("{} {} {}", with_eff.cli, non_empty_model, eff)).unwrap();
         let saved = Settings::parse(&file.render()).unwrap();
-        let choice = engine::selection(&saved, "main");
+        let choice = conversation::selection(&saved, "main");
         assert_eq!((choice.cli, choice.model, choice.effort), (with_eff.cli, Some(non_empty_model), Some(eff)));
         assert_eq!(saved.get("agent_model_l1"), Some("my-custom-model"));
     }
@@ -475,7 +459,7 @@ mod tests {
         let mut file = Settings::default();
         file.set("agent_model_quick", "custom");
         file.set("think_quick", "custom-think");
-        let original = engine::selection(&file, "quick").cli.to_owned();
+        let original = conversation::selection(&file, "quick").cli.to_owned();
         set_conversation(&mut file, "agent_cli_quick", &format!("{original} custom high")).unwrap();
         assert_eq!(file.get("agent_model_quick"), Some("custom"));
         assert_eq!(file.get("think_quick"), Some("custom-think"));
@@ -483,7 +467,7 @@ mod tests {
             assert!(set_conversation(&mut file, &format!("agent_{field}_quick"), value).is_err());
         }
         assert!(set_conversation(&mut file, "agent_model_say", "").is_err());
-        for e in engine::catalogs().filter(|e| e.cli != original) {
+        for e in conversation::catalogs().filter(|e| e.cli != original) {
             let before = file.render();
             assert!(set_conversation(&mut file, "agent_cli_quick", &format!("{} unknown -", e.cli)).is_err());
             assert_eq!(file.render(), before);
@@ -541,7 +525,7 @@ mod tests {
         set_conversation(&mut file, "tab_left", "c10").unwrap();
         set_conversation(&mut file, "tab_pin", "c10 l1").unwrap();
         set_conversation(&mut file, "dev_load_c10", "on").unwrap();
-        let e = engine::catalogs().find(|e| !e.efforts.is_empty()).unwrap();
+        let e = conversation::catalogs().find(|e| !e.efforts.is_empty()).unwrap();
         let model = e.models.iter().find(|m| !m.0.is_empty()).unwrap().0;
         set_conversation(&mut file, "agent_cli_c10", &format!("{} {model} {}", e.cli, e.efforts[0])).unwrap();
         for (key, value) in [("tab_archive","main"), ("tab_new","c10"), ("tab_pin","c10 say"), ("agent_model_c11",""), ("name_c9","raids")] {
@@ -558,9 +542,9 @@ mod tests {
         set_conversation(&mut file, "tab_restore", "c10").unwrap();
         let saved = Settings::parse(&file.render()).unwrap();
         assert_eq!(names(&saved)[15], "Raids");
-        let agent = engine::selection(&saved, "c10");
+        let agent = conversation::selection(&saved, "c10");
         assert_eq!((agent.cli, agent.model, agent.effort), (e.cli, Some(model), Some(e.efforts[0])));
-        assert_eq!(engine::selection(&saved, "l2").model, Some("custom"));
+        assert_eq!(conversation::selection(&saved, "l2").model, Some("custom"));
         assert!(dev_load(&saved, "c10"));
         assert_eq!(Roster::read(&saved).pins[0].1.key(), "c10");
         assert_eq!(crate::stream::conversation("c10"), Some(15));
@@ -585,13 +569,13 @@ fn set_agent(file: &mut Settings, key: &str, value: &str) -> Result<(), String> 
     let wire = key.strip_prefix("agent_cli_").ok_or_else(invalid)?;
     active(file, wire)?;
     let (cli, rest) = value.split_once(' ').ok_or_else(invalid)?;
-    let e = engine::catalogs().find(|e| e.cli == cli).ok_or_else(invalid)?;
+    let e = conversation::catalogs().find(|e| e.cli == cli).ok_or_else(invalid)?;
     let (model, effort) = if e.efforts.is_empty() { (rest, "") }
         else { rest.rsplit_once(' ').ok_or_else(invalid)? };
     if model.is_empty() || (!e.efforts.is_empty() && effort.is_empty()) { return Err(invalid()); }
     let model = if model == "-" { "" } else { model };
     let effort = if effort == "-" { "" } else { effort };
-    let saved = engine::selection(file, wire);
+    let saved = conversation::selection(file, wire);
     if !(saved.cli == cli && saved.model == Some(model)) && e.model(model).is_none() { return Err(invalid()); }
     if !effort.is_empty() && !e.efforts.contains(&effort) { return Err(invalid()); }
     let switching = saved.cli != cli;

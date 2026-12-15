@@ -10,7 +10,7 @@ use crate::message::Msg;
 pub(super) fn schema() -> Value {
     serde_json::json!({
       "type": "object",
-      "$defs": &*super::panel::DEFINITIONS,
+      "$defs": &*crate::turn::panel::DEFINITIONS,
       "properties": {
         "panel": { "$ref": "#/$defs/page" },
         "say":   { "type": "string" },
@@ -78,7 +78,7 @@ pub(super) fn spoken(command: &Value, draft: Option<Msg>) -> io::Result<Spoken> 
     let mut built = steps.iter().enumerate().map(|(i, step)| step_inbox(step, i + 1)).collect::<io::Result<Vec<Msg>>>()?;
     if !built.iter().any(|msg| msg.kind() == Some("panel")) {
         if !command["panel"].is_null() {
-            built.insert(0, super::panel::inbox(&command["panel"], "panel"));
+            built.insert(0, crate::turn::panel::inbox(&command["panel"], "panel"));
         } else if let Some(page) = &draft {
             built.insert(0, page.clone());
         }
@@ -153,7 +153,7 @@ fn step_inbox(command: &Value, index: usize) -> io::Result<Msg> {
             }
         }
         "panel" if command["close"] == true => Msg::new("panel").flag("close", true),
-        "panel" => super::panel::inbox(&command["panel"], &format!("steps[{index}].panel")),
+        "panel" => crate::turn::panel::inbox(&command["panel"], &format!("steps[{index}].panel")),
         other => return Err(io::Error::other(format!("unknown kind {other:?}"))),
     })
 }
@@ -183,6 +183,48 @@ mod tests {
         answer["steps"] = json!([{"kind":"panel","close":true}]);
         assert_eq!(lua(&answer), r#"{ kind = "panel", close = true }"#);
         assert!(super::spoken(&json!({"say":"hi","panel":null}), None).unwrap().inbox.is_none());
+        let shared_bytes = serde_json::to_vec(&schema).unwrap().len();
+        assert!(shared_bytes <= 17_820, "shared schema bytes: {shared_bytes}");
+    }
+
+    #[test]
+    fn panel_contract() {
+        use serde_json::json;
+        let answer = super::spoken(&json!({"say":"", "steps":[{"kind":"panel", "panel":{"sections":[
+            {"kind":"compare","items":["npc:11735"],"metrics":["level"]},
+            {"kind":"actions","buttons":[{"label":"Look","to":"item:8170"}]}
+        ]}}]}), None).unwrap();
+        assert_eq!(answer.inbox.unwrap().lua(), include_str!("../../tools/panel_contract.txt").trim());
+    }
+
+    #[test]
+    fn only_a_complete_final_page_or_close_supersedes_slot_panel_updates() {
+        use crate::turn::{draft::PanelStore, panel};
+        use serde_json::{Value, json};
+        let dir = &crate::stream::fixtures().0;
+        let store = PanelStore::in_dir(dir, "r2");
+        let start = store.revision();
+        let page = json!({"sections":[{"kind":"live","values":[{"kind":"quest","id":4742},{"kind":"bag_count","id":12336,"need":1}]}]});
+        store.replace(Some(page.clone())).unwrap();
+        let finish = |answer: Value| super::spoken(&answer, store.final_since(start)).unwrap().inbox;
+        let expected = Some(panel::inbox(&page, "panel"));
+        for broken in [
+            Value::Null,
+            json!({"sections":page["sections"],"views":[{"label":"Map","to":"item:1"}]}),
+            json!({"views":[{"label":"Map","to":"item:1","sections":page["sections"]}]}),
+            json!({"sections":[{"kind":"live","values":[{"kind":"quest","id":4742},{"kind":"countdown","target":0}]}]}),
+            json!({"sections":[{"kind":"live","values":[{"kind":"bag_count","id":0}]}]}),
+        ] {
+            assert!(panel::draft(&broken).is_err());
+            assert_eq!(finish(json!({"say":"ok","panel":broken,"steps":[]})), expected);
+            assert_eq!(finish(json!({"say":"ok","steps":[{"kind":"panel","panel":broken}]})), expected);
+        }
+        assert_eq!(finish(json!({"say":"ok"})), expected);
+        assert!(finish(json!({"say":"ok","steps":[{"kind":"panel","close":true}]})).unwrap().has("close"));
+        let replacement = json!({"to":"quest:4743"});
+        assert_eq!(finish(json!({"say":"ok","panel":replacement})), Some(panel::inbox(&replacement, "panel")));
+        store.replace(None).unwrap();
+        assert_eq!(finish(json!({"say":"ok","steps":[]})), None);
     }
 
     /// Replay an actual agent answer through the same serializer that feeds the addon.

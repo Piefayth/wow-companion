@@ -31,9 +31,9 @@ pub(crate) fn take_over(companion: &Companion, agents: bool) -> io::Result<()> {
         ledger::Outlet { retire: crate::channel::retire, rewrite: inbox::rewrite, post, numbered: crate::channel::numbered },
     ).map_err(|err| io::Error::new(err.kind(), format!("mailbox recovery failed, publication stopped: {err}")))?;
     if agents {
-        if let Err(err) = crate::stream::start(&addons) { eprintln!("stream unavailable: {err}"); }
+        if let Err(err) = crate::stream::start(&addons, crate::turn::draft::poll_panels) { eprintln!("stream unavailable: {err}"); }
     }
-    crate::channel::start(&addons, |name, work| {
+    crate::channel::start(&addons, strip::authorized, |name, work| {
         thread::Builder::new().name(name.into()).spawn(work)
             .map(|_| ()).map_err(|err| io::Error::new(err.kind(), format!("starting {name}: {err}")))
     })?;

@@ -6,13 +6,122 @@ use anyhow::Result;
 use rayon::prelude::*;
 use std::{fs, path::Path};
 
+fn is_ident(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+fn skip_literal(s: &str, i: usize) -> Option<usize> {
+    let bytes = s.as_bytes();
+    match bytes[i] {
+        b'"' => {
+            let mut j = i + 1;
+            while j < bytes.len() {
+                match bytes[j] {
+                    b'\\' => j = (j + 2).min(bytes.len()),
+                    b'"' => return Some(j + 1),
+                    _ => j += 1,
+                }
+            }
+            Some(bytes.len())
+        }
+        b'r' => {
+            let prefix_ok = i == 0
+                || !is_ident(bytes[i - 1])
+                || (matches!(bytes[i - 1], b'b' | b'c') && (i == 1 || !is_ident(bytes[i - 2])));
+            if !prefix_ok {
+                return None;
+            }
+            let mut j = i + 1;
+            while bytes.get(j) == Some(&b'#') {
+                j += 1;
+            }
+            if bytes.get(j) != Some(&b'"') {
+                return None;
+            }
+            let hashes = j - (i + 1);
+            j += 1;
+            while j < bytes.len() {
+                if bytes[j] == b'"'
+                    && bytes[j + 1..].len() >= hashes
+                    && bytes[j + 1..j + 1 + hashes].iter().all(|&b| b == b'#')
+                {
+                    return Some(j + 1 + hashes);
+                }
+                j += 1;
+            }
+            Some(bytes.len())
+        }
+        b'\'' => {
+            if bytes.get(i + 1) == Some(&b'\\') {
+                let mut j = (i + 3).min(bytes.len());
+                while j < bytes.len() && bytes[j] != b'\n' {
+                    if bytes[j] == b'\'' {
+                        return Some(j + 1);
+                    }
+                    j += 1;
+                }
+                None
+            } else {
+                let ch = s[i + 1..].chars().next()?;
+                if ch == '\n' || ch == '\'' {
+                    return None;
+                }
+                let end = i + 1 + ch.len_utf8();
+                (bytes.get(end) == Some(&b'\'')).then_some(end + 1)
+            }
+        }
+        _ => None,
+    }
+}
+
+fn strip_comments(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = String::with_capacity(raw.len());
+    let mut i = 0;
+    let mut seg = 0;
+    while i < bytes.len() {
+        if let Some(next) = skip_literal(raw, i) {
+            i = next;
+        } else if bytes[i..].starts_with(b"//") {
+            out.push_str(&raw[seg..i]);
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            seg = i;
+        } else if bytes[i..].starts_with(b"/*") {
+            out.push_str(&raw[seg..i]);
+            i += 2;
+            let mut depth = 1usize;
+            while i < bytes.len() && depth > 0 {
+                if bytes[i..].starts_with(b"/*") {
+                    depth += 1;
+                    i += 2;
+                } else if bytes[i..].starts_with(b"*/") {
+                    depth -= 1;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            seg = i;
+        } else {
+            i += 1;
+        }
+    }
+    out.push_str(&raw[seg..]);
+    out
+}
+
 fn references(raw: &str) -> (Set, Set) {
-    let stripped = re!(r"//[^\n]*").replace_all(raw, "");
-    let mut text = stripped.into_owned();
-    while let Some(m) = re!(r"#\[cfg\(test\)\][^{;]*\{").find(&text) {
+    let mut text = strip_comments(raw);
+    while let Some(m) = re!(r"#\[cfg\((?:test|all\([^)]*\btest\b[^)]*\))\)\][^{;]*\{").find(&text) {
         let mut depth = 1;
         let mut end = m.end();
         while depth > 0 && end < text.len() {
+            if let Some(next) = skip_literal(&text, end) {
+                end = next;
+                continue;
+            }
             match text.as_bytes()[end] {
                 b'{' => depth += 1,
                 b'}' => depth -= 1,
@@ -132,8 +241,13 @@ pub fn scan() -> Result<(Graph, Set)> {
 
 #[test]
 fn use_tree_and_test_block() {
-    let (refs, globs) =
-        references("use crate::{x::{y,z},a}; // crate::b\nuse super::*;\n#[cfg(test)] mod tests {fn f(){crate::c()}}");
-    assert_eq!(refs, Set::from(["x".into(), "a".into()]));
+    let (refs, globs) = references(concat!(
+        "use crate::{x::{y,z},a}; // crate::b\n",
+        "use super::*;\n",
+        "#[cfg(test)] mod tests { fn f<'a>() { let _ = \" }\"; let _ = r#\"}\"#; let _ = '}'; let _ = '\\u{7fff}'; let _ = \"https://example.com\"; crate::c(); } }\n",
+        "#[cfg(all(test, windows))] mod win_tests { fn g() { crate::d(); } }\n",
+        "#[cfg(not(test))] fn prod() { crate::e(); }\n",
+    ));
+    assert_eq!(refs, Set::from(["x".into(), "a".into(), "e".into()]));
     assert!(globs.contains("super"));
 }

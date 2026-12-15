@@ -1,12 +1,8 @@
 //! One reducer for stdout and explicit drafts. Only stdout flushes send Mail summaries.
 use std::{path::PathBuf, time::Instant};
-use super::draft;
-use crate::{channel, message::Msg, runs::{Phase, Run}, stream::{self, Status, Step, View, clip}};
+use crate::{channel, message::Msg, runs::{Phase, Run}, stream::{self, Status, Step, View, clip}, turn::draft};
 pub(super) use stream::LABEL;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[repr(u8)]
-pub enum Tool { Read = 1, Search, Web, Command, Edit, Helper, Other }
+pub use stream::Tool;
 
 pub enum Progress<'a> {
     Ready,
@@ -321,7 +317,7 @@ mod tests {
         r.reduce(Draft("", false));
         r.reduce(End { id: "tool", failed: false, secs: None });
         r.reduce(Draft("Writing", false));
-        let final_page = crate::agent::panel::draft(&serde_json::json!({"to":"item:2"})).unwrap();
+        let final_page = crate::turn::panel::draft(&serde_json::json!({"to":"item:2"})).unwrap();
         r.reduce(Panel(final_page.clone()));
         assert!(r.panel.is_none());
         // Fresh round with no explicit panel accepts stdout answer prefixes.

@@ -1,7 +1,7 @@
 //! One registry for discovery, dispatch and activity.
 use std::io::{self, BufRead, Write};
 use serde_json::{Map, Value, json};
-use crate::{agent::{draft, panel}, compendium};
+use crate::{compendium, turn::{draft, panel}};
 
 pub(crate) const SERVER: &str = "wow_companion";
 pub(crate) use dev::SERVER as DEV_SERVER;
@@ -110,7 +110,7 @@ impl Tool {
         match self {
             Tool::Draft(kind) => edit(kind, args),
             Tool::Screenshot => screenshot::prepare(args),
-            Tool::Lookup => Ok(Box::new(compendium::lookup(args)?)),
+            Tool::Lookup => Ok(Box::new(compendium::lookup(args, LIMIT)?)),
             Tool::Search => Ok(Box::new(compendium::search(args)?)),
             Tool::Game | Tool::Nav | Tool::Errand | Tool::Cvar | Tool::Pickup => live::prepare(self, args),
             _ => python::prepare(self, args),

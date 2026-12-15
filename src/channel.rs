@@ -110,7 +110,7 @@ struct Queue {
     waiting: Vec<Pending>,
     /// A batch is being delivered (taken off `waiting`, its bell not yet silent).
     delivering: bool,
-    /// This copy is leaving (lifecycle::wind_down): it sends nothing more, since
+    /// This copy is leaving (run::wind_down): it sends nothing more, since
     /// the companion taking over may already be sending.
     closed: bool,
 }
@@ -159,7 +159,7 @@ pub(crate) fn send(msg: &Msg) {
 }
 
 /// Messages handed to the courier and not yet sent: an exit waits for none
-/// (lifecycle::idle).
+/// (run::idle).
 static COURIER: AtomicUsize = AtomicUsize::new(0);
 /// The courier's mailbox, published only after all delivery workers start.
 static MAILBOX: Mutex<Option<mpsc::Sender<Out>>> = Mutex::new(None);
@@ -168,9 +168,9 @@ static MAILBOX: Mutex<Option<mpsc::Sender<Out>>> = Mutex::new(None);
 /// threads hand it (`deliver`). The voice loop never sends anything itself: a send waits
 /// for any other send, and for a bell file the game may hold, and the voice loop is
 /// what reads the pad, so a send from it would freeze the buttons and the cues.
-pub(crate) fn start(addons: &Path, spawn: impl Fn(&str, Box<dyn FnOnce() + Send>) -> io::Result<()>) -> io::Result<()> {
+pub(crate) fn start(addons: &Path, allow: fn(&Msg) -> bool, spawn: impl Fn(&str, Box<dyn FnOnce() + Send>) -> io::Result<()>) -> io::Result<()> {
     let destination = addons.to_path_buf();
-    spawn("sender", Box::new(move || sender(&destination)))?;
+    spawn("sender", Box::new(move || sender(&destination, allow)))?;
     let (out, waiting) = mpsc::channel::<Out>();
     let addons = addons.to_path_buf();
     spawn("courier", Box::new(move || {
@@ -229,7 +229,7 @@ pub(crate) fn close() -> io::Result<()> {
 /// unreadable longer is no moment's, and a process leaving must not wait on it.
 const RETRY_FOR: Duration = Duration::from_secs(60);
 
-fn sender(addons: &Path) {
+fn sender(addons: &Path, allow: fn(&Msg) -> bool) {
     let mut refused_since: Option<Instant> = None;
     loop {
         let (mut batch, due) = {
@@ -259,7 +259,7 @@ fn sender(addons: &Path) {
             }
         }
         let since = *refused_since.get_or_insert_with(Instant::now);
-        match deliver_batch(addons, batch, since.elapsed() < RETRY_FOR) {
+        match deliver_batch(addons, batch, since.elapsed() < RETRY_FOR, allow) {
             Some(mut again) => {
                 let mut queue = queue();
                 // A launch can end while the sender is outside the lock.
@@ -323,7 +323,7 @@ fn set_aside(addons: &Path, items: Vec<Pending>, why: &str) {
 /// cannot take it now (`inbox::Refused::Later`) and `retry` allows (the code
 /// review 2026-12-04, 1.6: a reply's steps were dropped at the reload its look
 /// asked for).
-fn deliver_batch(addons: &Path, batch: Vec<Pending>, retry: bool) -> Option<Vec<Pending>> {
+fn deliver_batch(addons: &Path, batch: Vec<Pending>, retry: bool, allow: fn(&Msg) -> bool) -> Option<Vec<Pending>> {
     let mut batch = supersede(batch);
     if batch.is_empty() { return None }
     if !game::running() {
@@ -345,7 +345,7 @@ fn deliver_batch(addons: &Path, batch: Vec<Pending>, retry: bool) -> Option<Vec<
         crate::audit::note("send", "", msg);
     }
     voice::mark("send has the channel");
-    match crate::inbox::send(addons, &messages) {
+    match crate::inbox::send(addons, &messages, allow) {
         Ok(n) => {
             println!("sent as write {n}: {}", said.join(", "));
             voice::mark(&format!("bell rung, write {n}"));
@@ -436,7 +436,7 @@ mod tests {
     #[test]
     fn failed_worker_start_never_opens_delivery() {
         for failed in ["sender", "courier"] {
-            let error = start(Path::new("."), |name, _| {
+            let error = start(Path::new("."), |_| true, |name, _| {
                 if name == failed { Err(io::Error::other(name.to_owned())) } else { Ok(()) }
             }).unwrap_err();
             assert_eq!(error.to_string(), failed);

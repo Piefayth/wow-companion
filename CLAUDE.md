@@ -116,7 +116,8 @@ The PC side:
 - `src/settings_page.rs`: the in-game settings page's PC half: `status`, `bind`/`set`, a change taken without a restart
 - `src/restart.rs`: running from a copy in `bin`; `restart` hands over when idle
 - `src/install.rs`: lays down the companion's addons, slots and bells; its ledger; the build stamp
-- `src/conversation.rs`: each engine and slot’s saved thread, prompt stamps and notes age
+- `src/conversation.rs`: each engine and slot's saved thread, prompt stamps, notes age, static engine catalog and per-conversation CLI/model/effort selection
+- `src/turn.rs`: live turn identity (`live_turn`), chat/panel drafts (`src/turn/draft.rs`), panel schema and wire encoding (`src/turn/panel.rs`), and follow-up pickup (`src/turn/followups.rs`)
 - `src/agent.rs` owns turns, handoff and continuations. `src/agent/progress.rs` reduces public engine facts once per stdout record.
 - `src/agent/engine/say.rs` streams 16 KiB of Chat and validated panel prefixes on all three CLIs. It also reads selected Claude tool fields for the public labels in `src/agent/describe.rs`.
 - `src/agent/engine.rs`: starts, follows and resumes rounds on the conversation's selected CLI (`agent_cli_<conversation>`)
@@ -126,7 +127,7 @@ The PC side:
 - `src/heartbeat.rs`: two pulse bells swapping, so the game sees the companion is up
 - `src/doctor.rs`: `doctor`, every link of the chain checked in seconds
 - `src/modules.rs`: the agent's modules as files in `player/modules/`; regenerates `Modules.lua`
-- `src/lifecycle.rs`: one companion at a time, clean exits, pause, two clients; what a leaving copy waits for
+- `src/lifecycle.rs`: one companion at a time, PID/lock/lifetime, pause file, clean exit record
 - `src/watcher.rs`: `start`: wakes the companion with WoW; runs the auction data, combat log, data commits, extensions
 - `src/tray.rs`: the watcher's tray icon and menu
 - `src/auctions.rs`: `tools/auctions.py tick` every 5 minutes from the watcher, game open or not
