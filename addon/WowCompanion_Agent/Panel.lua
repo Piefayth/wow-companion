@@ -259,6 +259,11 @@ ensureUI = function(frame)
 			t:SetSize(1, 1)
 		end
 
+		local function trimDividers(count)
+			for i = count + 1, band.dividers.used or 0 do park(band.dividers[i]) end
+			band.dividers.used = count
+		end
+
 		function band:Set(topY, h, fullW, contentW, dividers, shareHeadTop)
 			h = math.max(4, h)
 			local botY = topY - h
@@ -301,7 +306,7 @@ ensureUI = function(frame)
 				d:Fit()
 				d:Show()
 			end
-			for idx = count + 1, #self.dividers do park(self.dividers[idx]) end
+			trimDividers(count)
 			self.shown = true
 		end
 
@@ -309,7 +314,7 @@ ensureUI = function(frame)
 			park(ground)
 			band.topVine:Hide()
 			band.botVine:Hide()
-			for _, d in ipairs(self.dividers) do park(d) end
+			trimDividers(0)
 			self.hasTop = false
 			self.shown = false
 		end
@@ -485,13 +490,14 @@ ensureUI = function(frame)
 			j:SetPoint("CENTER", bandMetal, "TOP", 0, visY)
 			j:Show()
 		end
-		for _, b in ipairs(ui.leadBands or {}) do
+		for i = 1, ui.leadBands.used or 0 do
+			local b = ui.leadBands[i]
 			if b:IsShown() then
 				if b.hasTop then placeJoin(b.topY) end
 				placeJoin(b.botY)
 			end
 		end
-		for idx = n + 1, #ui.bandJoins do ui.bandJoins[idx]:Hide() end
+		S.HideUnused(ui.bandJoins, n)
 	end
 	ui.syncBandJoins = syncBandJoins
 
@@ -873,15 +879,20 @@ local function layDock(ui, width, built)
 	return ui.verbs.height + S.PANEL_PAD
 end
 
--- Registered Widget Host (dev-load safe via K.widgets) -----------------------
-local function releaseWidgetSlot(ui, blockId)
-	local slot = ui and ui.widgetHosts and ui.widgetHosts[blockId]
-	if not slot then return end
-	if slot.created and slot.def then
-		local cleanup = slot.def.release or slot.def.destroy
-		if type(cleanup) == "function" then pcall(cleanup, slot.state, slot.inner) end
+local function unmount(slot)
+	local def = slot.def
+	local cleanup = def and (def.release or def.destroy)
+	if slot.created and cleanup then
+		local ok, err = pcall(cleanup, slot.state, slot.inner)
+		if not ok then geterrorhandler()("release widget " .. slot.name .. ": " .. tostring(err)) end
 	end
 	if slot.inner then slot.inner:Hide() end
+	slot.created, slot.state, slot.def, slot.name, slot.inner = nil, nil, nil, nil, nil
+end
+
+local function releaseWidgetSlot(ui, blockId)
+	local slot = ui.widgetHosts[blockId]
+	unmount(slot)
 	if slot.head then slot.head:Hide() end
 	if slot.fallbackLines then slot.fallbackLines:Hide() end
 	if slot.host then
@@ -890,7 +901,6 @@ local function releaseWidgetSlot(ui, blockId)
 		slot.host:SetPoint("TOPLEFT", ui.page, "TOPLEFT", 0, 0)
 		slot.host:SetSize(1, 1)
 	end
-	slot.created, slot.state, slot.def, slot.name, slot.inner = nil, nil, nil, nil, nil
 	ui.widgetHosts[blockId] = nil
 	ui.widgetHostPool = ui.widgetHostPool or {}
 	if slot.host then ui.widgetHostPool[#ui.widgetHostPool + 1] = slot end
@@ -977,18 +987,12 @@ local function mountWidget(ui, widget, w, built)
 		slot.host:Show()
 		return slot.host, h
 	end
+	if slot.def ~= def or slot.name ~= name then unmount(slot) end
 	if not def then
-		if slot.created then
-			local cleanup = slot.def and (slot.def.release or slot.def.destroy)
-			if type(cleanup) == "function" then pcall(cleanup, slot.state, slot.inner) end
-			if slot.inner then slot.inner:Hide() end
-			slot.created, slot.state, slot.def, slot.name, slot.inner = nil, nil, nil, nil, nil
-		end
 		local msg = (type(widget.fallback) == "string" and widget.fallback ~= "") and widget.fallback
 			or ("Widget unavailable: " .. tostring(name or ""))
 		return showFallback(msg, "dim")
 	end
-	if def.live == true then built.hasLive = true end
 	local ctx = {
 		style = WC.Style,
 		motion = ui.motion,
@@ -996,23 +1000,15 @@ local function mountWidget(ui, widget, w, built)
 		open = pushAddress,
 		requestLayout = function() draw() end,
 	}
-	if not slot.created or slot.name ~= name or slot.def ~= def then
-		if slot.created and slot.def then
-			local cleanup = slot.def.release or slot.def.destroy
-			if type(cleanup) == "function" then pcall(cleanup, slot.state, slot.inner) end
-		end
-		if slot.inner then slot.inner:Hide() end
-		slot.created, slot.state, slot.def, slot.name = nil, nil, nil, nil
+	-- Creation belongs to the definition's lifetime. Live redraws only lay out a mounted widget.
+	if not slot.def then
+		slot.def, slot.name = def, name
 		slot.inner = WC.ChildFrame("Frame", slot.host, true)
 		slot.inner:SetWidth(w)
-		local ok, state = pcall(def.create, slot.inner, ctx)
-		if not ok then
-			slot.inner:Hide()
-			slot.inner = nil
-			return showFallback("Widget error: " .. name, "bad")
-		end
-		slot.created, slot.state, slot.def, slot.name = true, state, def, name
+		slot.created, slot.state = pcall(def.create, slot.inner, ctx)
 	end
+	if not slot.created then return showFallback("Widget error: " .. name, "bad") end
+	if def.live == true then built.hasLive = true end
 	if slot.fallbackLines then slot.fallbackLines:Hide() end
 	local headH = 0
 	if widget.label and widget.label ~= "" then
@@ -1026,7 +1022,6 @@ local function mountWidget(ui, widget, w, built)
 	slot.inner:SetWidth(w)
 	local ok, wh = pcall(def.layout, slot.state, widget.data, w, ctx)
 	if not ok or type(wh) ~= "number" or wh < 0 or wh ~= wh then
-		slot.inner:Hide()
 		return showFallback("Widget error: " .. name, "bad")
 	end
 	slot.inner:SetHeight(math.max(1, wh))
@@ -1271,14 +1266,14 @@ draw = function(publication)
 	end
 
 	local prevTargets = ui.blockTargets or {}
-	local function layContent(w, contentW)
-		ui.content:SetWidth(w)
-		ui.page:SetWidth(w)
-		local rightMargin = math.max(0, w - contentW)
+	local function layContent()
+		-- The scroll host reserves its gutter before measuring. The band's background spans the panel.
+		local boxW = ui.host:Width(innerW)
+		local contentW = boxW + 2 * PAD
+		ui.page:SetWidth(fullW)
 		ui.list.sidePad = PAD
-		ui.list.rightPad = PAD + rightMargin
+		ui.list.rightPad = PAD + WC.ScrollBar.ROOM
 		local textW = math.max(60, contentW - LEFT - RIGHT)
-		local boxW = math.max(80, contentW - 2 * PAD)
 		local hasTip = built.tip and built.tip.lines and #built.tip.lines > 0
 		local cy = 0
 		if hasTip then
@@ -1404,7 +1399,6 @@ draw = function(publication)
 		for _, bid in ipairs(dropWidgets) do releaseWidgetSlot(ui, bid) end
 
 		local bandCount = 0
-		ui.leadBands = ui.leadBands or {}
 		if #items > 0 then
 			ui.list:Lay(items, cy, 0, nil, false, fillRow, chevrons)
 			ui.list:Through()
@@ -1442,11 +1436,11 @@ draw = function(publication)
 					bandCount = bandCount + 1
 					ui.leadBands[bandCount] = ui.leadBands[bandCount] or ui.makeLeadBand(ui.page)
 					local band = ui.leadBands[bandCount]
-					band:Set(bandTop, bandH, w, contentW, dividers, shareHeadTop)
+					band:Set(bandTop, bandH, fullW, contentW, dividers, shareHeadTop)
 					bindTarget(run.id, {
 						kind = "band",
 						band = band,
-						fullW = w,
+						fullW = fullW,
 						contentW = contentW,
 						dividers = dividers,
 						shareHeadTop = shareHeadTop,
@@ -1506,7 +1500,7 @@ draw = function(publication)
 		else
 			ui.list:Lay({}, cy, 0, nil, false, fillRow, false)
 		end
-		for k = bandCount + 1, #ui.leadBands do ui.leadBands[k]:Hide() end
+		S.HideUnused(ui.leadBands, bandCount)
 		ui.syncBandJoins()
 
 		ui.blockTargets = nextTargets
@@ -1515,12 +1509,7 @@ draw = function(publication)
 		return ui.page:GetHeight()
 	end
 
-	local bodyH = layContent(fullW, fullW)
-	local scrollAvailH = math.max(1, panelH - y - footBottom)
-	if bodyH > scrollAvailH then
-		bodyH = layContent(fullW, math.max(120, fullW - WC.ScrollBar.ROOM))
-	end
-	fit(ui, y, bodyH, publication)
+	fit(ui, y, layContent(), publication)
 	if chosenAt and focused and not mouse and not K.freeScroll then ui.host:InView(ui.list.tops, ui.list.labelTops, chosenAt) end
 end
 

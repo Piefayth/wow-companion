@@ -208,12 +208,13 @@ function MV:Draw(spec, width, maxHeight)
 			end
 		end
 	end
-	for i = areaN + 1, #self.areas do
+	for i = areaN + 1, self.areas.used or 0 do
 		self.areas[i].fill:Hide()
 		for e = 1, 4 do self.areas[i].edges[e]:Hide() end
 	end
+	self.areas.used = areaN
 
-	-- True polygon/trapezoid shapes (cached by geometry identity + viewport transform)
+	-- A shape layer is reusable only at the same viewport transform.
 	local prev = self.layingSig or self.shapeSig
 	local sameShapes = prev and prev.map == map and prev.ox == ox and prev.oy == oy and prev.aw == aw and prev.ah == ah
 		and prev.scale == scale and #prev.entries == #shapeEntries
@@ -255,6 +256,12 @@ function MV:Draw(spec, width, maxHeight)
 			local paintDensity = cap and cap.paintDensity
 			local mv = self
 			local fillN, lineN = 0, 0
+			local function nextFill()
+				fillN = fillN + 1
+				shapeFills.used = math.max(fillN, shapeFills.used or 0)
+				if not shapeFills[fillN] then shapeFills[fillN] = layer.frame:CreateTexture(nil, "ARTWORK", nil, 0) end
+				return shapeFills[fillN]
+			end
 			local function maybeYield()
 				if mv.layStop and debugprofilestop() >= mv.layStop then
 					coroutine.yield()
@@ -266,11 +273,7 @@ function MV:Draw(spec, width, maxHeight)
 					local sx, sy = sxBase / se.mw, syBase / se.mh
 					local fc, ec = se.fc, se.ec
 					if paintDensity and se.fused then
-						paintDensity(se.fused, se.fusedDim, ov, ox, oy, sx, sy, function()
-							fillN = fillN + 1
-							if not shapeFills[fillN] then shapeFills[fillN] = ov:CreateTexture(nil, "ARTWORK", nil, 0) end
-							return shapeFills[fillN]
-						end, maybeYield)
+						paintDensity(se.fused, se.fusedDim, ov, ox, oy, sx, sy, nextFill, maybeYield)
 					end
 					for _, z in ipairs(se.fill or {}) do
 						local pa0, pa1 = ox + z[3] * sx, ox + z[4] * sx
@@ -279,12 +282,7 @@ function MV:Draw(spec, width, maxHeight)
 						local px0, px1 = math.min(pa0, pa1), math.max(pb0, pb1)
 						local tw, th = px1 - px0, py0 - py1
 						if tw > 0 and th > 0 then
-							fillN = fillN + 1
-							local t = shapeFills[fillN]
-							if not t then
-								t = ov:CreateTexture(nil, "ARTWORK", nil, 0)
-								shapeFills[fillN] = t
-							end
+							local t = nextFill()
 							t:SetColorTexture(fc[1], fc[2], fc[3], fc[4] or 1)
 							t:ClearAllPoints()
 							t:SetPoint("TOPLEFT", ov, "TOPLEFT", px0, py0)
@@ -307,6 +305,7 @@ function MV:Draw(spec, width, maxHeight)
 								local ax, ay = ox + loop[2 * q - 1] * sx, -(oy + loop[2 * q] * sy)
 								local bx, by = ox + loop[2 * r - 1] * sx, -(oy + loop[2 * r] * sy)
 								lineN = lineN + 1
+								shapeLines.used = math.max(lineN, shapeLines.used or 0)
 								local ln = shapeLines[lineN]
 								if not ln then
 									ln = ov:CreateLine(nil, "ARTWORK", nil, 1)
@@ -322,8 +321,8 @@ function MV:Draw(spec, width, maxHeight)
 						end
 					end
 				end
-				for i = fillN + 1, #shapeFills do shapeFills[i]:Hide() maybeYield() end
-				for i = lineN + 1, #shapeLines do shapeLines[i]:Hide() maybeYield() end
+				S.HideUnused(shapeFills, fillN, maybeYield)
+				S.HideUnused(shapeLines, lineN, maybeYield)
 				if mv.front then mv.front.frame:Hide() end
 				mv.front, mv.back = layer, mv.front
 				layer.frame:Show()
@@ -393,8 +392,8 @@ function MV:Draw(spec, width, maxHeight)
 			prev = { px, py }
 		end
 	end
-	for i = stopN + 1, #self.joints do self.joints[i]:Hide() end
-	for i = math.max(stopN, 1), #self.legs do self.legs[i]:Hide() end
+	S.HideUnused(self.joints, stopN)
+	S.HideUnused(self.legs, math.max(0, stopN - 1))
 
 	-- Point marks (pins with soft shadow + Blizzard gold ring on lit pin)
 	local markN, ringed = 0, nil
@@ -458,11 +457,9 @@ function MV:Draw(spec, width, maxHeight)
 		self.legend:Show()
 	elseif self.legend then self.legend:Hide() end
 
-	for i = markN + 1, #self.pins do
-		self.pins[i]:Hide()
-		self.shadows[i]:Hide()
-	end
-	for i = hitN + 1, #self.hits do self.hits[i]:Hide() end
+	S.HideUnused(self.pins, markN)
+	S.HideUnused(self.shadows, markN)
+	S.HideUnused(self.hits, hitN)
 
 	if ringed then
 		local rs = ringed.size * 2.1

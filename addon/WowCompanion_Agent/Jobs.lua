@@ -278,7 +278,9 @@ local function refresh(transcript, view, turn)
 	local width = transcript.Width and transcript:Width() or 300
 	local y = 0
 	local hearingLines = {}
-	for i, g in ipairs(ghosts) do
+	local visible = math.min(#items, #ghosts)
+	for i = 1, math.max(visible, ghosts.used or 0) do
+		local g = ghosts[i]
 		local item = items[i]
 		if item then
 			g.divider:SetPoint("LEFT", ghosts.foot, "TOPLEFT", 0, -y)
@@ -304,6 +306,7 @@ local function refresh(transcript, view, turn)
 			g.divider:Hide()
 		end
 	end
+	ghosts.used = visible
 	transcript:SetPending(y)
 	for i, line in ipairs(hearingLines) do
 		local x = hearXs[i]
@@ -317,11 +320,12 @@ local function refresh(transcript, view, turn)
 		x:SetFrameLevel(transcript.content:GetFrameLevel() + 5)
 		x:Show()
 	end
-	for i = #hearingLines + 1, #hearXs do
+	for i = #hearingLines + 1, hearXs.used or 0 do
 		hearXs[i].job = nil
 		hearXs[i]:ClearAllPoints()
 		hearXs[i]:Hide()
 	end
+	hearXs.used = #hearingLines
 	-- queued messages, on their own lines
 	local used = 0
 	local runningThere = WC.Jobs.Running(view)
@@ -359,12 +363,15 @@ local function refresh(transcript, view, turn)
 			return icon(transcript.content, "cancel", CANCEL or "Cancel", cancel)
 		end)
 	end
-	for i = used + 1, #pairsPool do
-		pairsPool[i].x:ClearAllPoints()
-		pairsPool[i].x:Hide()
-		pairsPool[i].go:ClearAllPoints()
-		pairsPool[i].go:Hide()
+	for i = used + 1, pairsPool.used or 0 do
+		local pair = pairsPool[i]
+		pair.x.job, pair.go.job = nil, nil
+		pair.x:ClearAllPoints()
+		pair.x:Hide()
+		pair.go:ClearAllPoints()
+		pair.go:Hide()
 	end
+	pairsPool.used = used
 end
 
 -- A hidden or locked view catches up from the saved history and current jobs.

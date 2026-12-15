@@ -161,8 +161,8 @@ function Art:Draw(map)
 			end
 		end
 	end
-	for i = n + 1, #self.tiles do self.tiles[i]:Hide() end
-	for i = k + 1, #self.overlays do self.overlays[i]:Hide() end
+	for i = n + 1, self.shown[1] do self.tiles[i]:Hide() end
+	for i = k + 1, self.shown[2] do self.overlays[i]:Hide() end
 	self.shown[1], self.shown[2] = n, k
 	return layer
 end

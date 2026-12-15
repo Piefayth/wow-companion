@@ -437,7 +437,7 @@ function WC.Lines(parent, opts)
 	function view:Hide()
 		for i = 1, pool.used or #pool do hideParts(pool[i]) end
 		pool.used = 0
-		for i = 1, #boxes do boxes[i]:Hide() end
+		S.HideUnused(boxes, 0)
 	end
 
 	function view:Lay(list, width, startY)
@@ -1231,7 +1231,7 @@ function WC.Lines(parent, opts)
 			y = y - h - gap
 		end
 		closeBox(y + 2)
-		for j = boxCount + 1, #boxes do boxes[j]:Hide() end
+		S.HideUnused(boxes, boxCount)
 		for i = #list + 1, pool.used or #pool do hideParts(pool[i]) end
 		pool.used = #list
 		return y

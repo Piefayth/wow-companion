@@ -67,9 +67,11 @@ do
 			local p = k * 3
 			cell(5 + k, text:byte(p + 1) or 0, text:byte(p + 2) or 0, text:byte(p + 3) or 0)
 		end
-		for i = cells, #pool do pool[i]:Hide() end
+		local total = rows * COLS
+		for i = total, (pool.used or 0) - 1 do pool[i]:Hide() end
+		pool.used = total
 		-- unused cells of the last row stay black, which decodes as padding
-		for i = cells, rows * COLS - 1 do cell(i, 0, 0, 0) end
+		for i = cells, total - 1 do cell(i, 0, 0, 0) end
 		frame:Show()
 	end
 

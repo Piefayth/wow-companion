@@ -31,11 +31,12 @@ local function texture(pool, i, layer, sub)
 	t:Show()
 	return t
 end
-local function hideFrom(pool, n) for i = n + 1, #pool do pool[i]:Hide() end end
--- which pins are shown now (a pin and its shadow show and hide together): a frame of the camera's
--- ease only moves each pin in view, its shadow anchored to it once when laid, and shows or hides
--- only those crossing the view's edge (each pin and shadow anchored again and shown every frame
--- was most of an ease frame's 18 ms on the Map, book_replay, 2026-12-05)
+local function trimPins(n)
+	for i = #UI.pinShown, n + 1, -1 do
+		if UI.pinShown[i] then pins[i]:Hide(); shadows[i]:Hide() end
+		UI.pinShown[i] = nil
+	end
+end
 
 local function drawArrow()
 	local on = UI.shownOn
@@ -54,9 +55,8 @@ local function noMap()
 	UI.mini:Hide()
 	UI.shownOn, E.target, E.scale, E.easing, E.sub = nil, nil, nil, false, nil
 	E.marks = {}
-	hideFrom(pins, 0)
-	hideFrom(shadows, 0)
-	UI.pinShown = {}
+	trimPins(0)
+	E.laid = nil
 	E.shapes = {}
 	E.heatKey, E.drawn, E.weak = nil, nil, nil
 	E.fused, E.fusedDim, E.fusedEdge = nil, nil, nil
@@ -238,9 +238,7 @@ placeMarks = function()
 				sh:SetAlpha(0.6)
 			end
 		end
-		hideFrom(pins, #marks)
-		hideFrom(shadows, #marks)
-		for i = #marks + 1, #pins do UI.pinShown[i] = nil end
+		trimPins(#marks)
 	end
 	local ringed
 	-- only what lies in view (a pin's width round it) is shown: the Map holds every thing of its set
@@ -296,6 +294,7 @@ laid.RANK.fused = 1
 laid.FUSED_SEEN = laid.FUSED_SEEN or { dim = false }
 laid.FUSED_DIM = laid.FUSED_DIM or { dim = true }
 function laid.texAt(l, i)
+	l.tex.used = math.max(i, l.tex.used or 0)
 	local t = l.tex[i]
 	if not t then
 		t = l.frame:CreateTexture(nil, "ARTWORK")
@@ -305,6 +304,7 @@ function laid.texAt(l, i)
 	return t
 end
 function laid.lineAt(l, i)
+	l.lines.used = math.max(i, l.lines.used or 0)
 	local t = l.lines[i]
 	if not t then
 		t = l.frame:CreateLine(nil, "OVERLAY")
@@ -443,8 +443,8 @@ function laid.lay(l)
 			end
 		end
 	end
-	for i = nt + 1, #l.tex do l.tex[i]:Hide(); pace() end
-	for i = nl + 1, #l.lines do l.lines[i]:Hide(); pace() end
+	S.HideUnused(l.tex, nt, pace)
+	S.HideUnused(l.lines, nl, pace)
 	l.nt, l.nl, l.done = nt, nl, true
 end
 -- Swap the complete layer set at once, including a switch from shapes to fused art.
@@ -457,8 +457,7 @@ function laid.show()
 	end
 	local name = { fill = "fills", fused = "fused", edge = "lines", open = "opens", heat = "heats" }
 	for _, l in ipairs(laid.pool) do
-		l.frame:SetShown(on[l] == true)
-		l.on = on[l] == true
+		if l.on ~= on[l] then l.on = on[l]; l.frame:SetShown(l.on == true) end
 		if l.on then
 			local c = name[l.kind]
 			counts[c] = counts[c] + ((l.kind == "edge" or l.kind == "open") and l.nl or l.nt)

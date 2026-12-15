@@ -269,12 +269,12 @@ local function planPlace(plan)
 			run:SetPoint("BOTTOM", content, "TOPLEFT", x, math.min(foot, a.y - JOINT / 2 - 8))
 			run:Show()
 		end
-		for k = #at + 1, #spine.joints do spine.joints[k]:Hide() end
-		for k = #at + 1, #spine.runs do spine.runs[k]:Hide() end
+		S.HideUnused(spine.joints, #at)
+		S.HideUnused(spine.runs, #at)
 	end
 	function place.undecorate()
-		for _, j in ipairs(spine.joints) do j:Hide() end
-		for _, r in ipairs(spine.runs) do r:Hide() end
+		S.HideUnused(spine.joints, 0)
+		S.HideUnused(spine.runs, 0)
 		if route.frame then route.frame:Hide() end
 	end
 	function place.panel(t, item)

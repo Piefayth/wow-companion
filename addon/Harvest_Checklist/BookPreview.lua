@@ -169,9 +169,10 @@ end
 -- (UI.peekLines: every word shown, the recipe's name first).
 local PEEK_LEAST = 90 -- the least a fact's value is given beside its cost
 local function hidePeek()
-	for _, f in ipairs(UI.peekLines) do f:Hide() end
-	for _, t in ipairs(UI.peekIcons) do S.Icon(UI.preview, t, nil) end
-	for _, t in ipairs(UI.peekBands) do t:Hide() end
+	S.HideUnused(UI.peekLines, 0)
+	for i = 1, UI.peekIcons.used or 0 do S.Icon(UI.preview, UI.peekIcons[i], nil) end
+	UI.peekIcons.used = 0
+	S.HideUnused(UI.peekBands, 0)
 	if UI.peekBox then UI.peekBox:Hide() end
 	if UI.peekRule then UI.peekRule:Hide() end
 end
@@ -310,7 +311,7 @@ function Preview.drawPeek(peek, y)
 		UI.peekBox = UI.peekBox or S.Container(P)
 		UI.peekBox:Set(x0, top, room, top - y)
 	end
-	for i = used + 1, #UI.peekLines do UI.peekLines[i]:Hide() end
+	UI.peekLines.used, UI.peekIcons.used, UI.peekBands.used = used, icons, bands
 end
 
 local function captions(lines, y, reads)

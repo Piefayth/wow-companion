@@ -3,6 +3,16 @@
 -- StaticPopups use (DialogTemplates.xml), with plain art if it is missing.
 local Style = {}
 WC.Style = Style
+
+-- Retire the active prefix from the tail so even a cancelled layout leaves
+-- an exact count of regions still shown.
+function Style.HideUnused(pool, n, pace)
+	for i = pool.used or 0, n + 1, -1 do
+		pool[i]:Hide()
+		if pace then pool.used = i - 1; pace() end
+	end
+	pool.used = n
+end
 -- What the parts made so far hang on, kept across this file's second run (WC.Kept): the buttons
 -- the input mode lights, the charging presses and their driver, the head indicators and the bars
 -- drawing them, the measuring strings. The fonts are kept by their names (each run sets them
@@ -182,10 +192,10 @@ function Style.Legend(foot, left, right)
 			if cap >= LEGEND.word then break end
 			shown = shown - 1
 		end
-		for i = shown + 1, #prompts do
+		for i = shown + 1, math.max(#prompts, labels.used or 0) do
 			labels[i]:Hide()
-			arts[i].tex:Hide()
-			arts[i].text:Hide()
+			local a = arts[i]
+			if a then a.tex:Hide(); a.text:Hide() end
 		end
 		local x = left
 		local holds = false
@@ -204,11 +214,7 @@ function Style.Legend(foot, left, right)
 			label:Show()
 			x = x + w + LEGEND.between
 		end
-		for i = #prompts + 1, #labels do
-			labels[i]:Hide()
-			arts[i].tex:Hide()
-			arts[i].text:Hide()
-		end
+		labels.used = shown
 		if holdIcon and not holds then holdIcon:Hide() end
 		self.width = shown > 0 and x - LEGEND.between - left or 0
 		return self.width
@@ -2119,13 +2125,20 @@ function Style.Summary(owner)
 			visit(f.sub)
 		end
 	end
+	function summary:Trim(text, bars, rules, vertical)
+		for i = text + 1, self.items.used or 0 do
+			local f = self.items[i]
+			f.label:Hide(); f.value:Hide(); f.sub:Hide()
+		end
+		self.items.used = text
+		Style.HideUnused(self.bars, bars)
+		Style.HideUnused(self.rules, rules)
+		Style.HideUnused(self.vRules, vertical)
+	end
 	function summary:Hide()
 		self.box:Hide()
 		if self.head then self.head:Hide() end
-		for _, f in ipairs(self.items) do f.label:Hide(); f.value:Hide(); f.sub:Hide() end
-		for _, b in ipairs(self.bars) do b:Hide() end
-		for _, r in ipairs(self.rules) do r:Hide() end
-		for _, r in ipairs(self.vRules) do r:Hide() end
+		self:Trim(0, 0, 0, 0)
 		for _, fs in pairs(probes) do fs:SetText("") end
 		self.layout = nil
 	end
@@ -2385,14 +2398,7 @@ function Style.Summary(owner)
 			f.value:Hide()
 			f.sub:Hide()
 		end
-		for i = usedT + 1, #self.items do
-			self.items[i].label:Hide()
-			self.items[i].value:Hide()
-			self.items[i].sub:Hide()
-		end
-		for i = usedB + 1, #self.bars do self.bars[i]:Hide() end
-		for i = usedR + 1, #self.rules do self.rules[i]:Hide() end
-		for i = usedV + 1, #self.vRules do self.vRules[i]:Hide() end
+		self:Trim(usedT, usedB, usedR, usedV)
 		self.layout = {
 			beside = p.beside,
 			width = w,
@@ -2911,7 +2917,8 @@ function Style.SlotGrid(parent)
 	function grid:Paint(dim)
 		self.inert = dim
 		local over = WC.Mouse() and GetMouseFoci()[1]
-		for i, c in ipairs(self.cells) do
+		for i = 1, self.cells.used or 0 do
+			local c = self.cells[i]
 			c.icon:SetDesaturated(dim)
 			light(c, i, over == c)
 		end
@@ -2930,12 +2937,13 @@ function Style.SlotGrid(parent)
 			c:ClearAllPoints()
 			c:SetPoint("TOPLEFT", ((i - 1) % a) * (SLOT + SLOT_GAP), -math.floor((i - 1) / a) * (SLOT + SLOT_GAP))
 			c.icon:SetTexture(it and it.icon or nil)
+			c.icon:SetDesaturated(self.inert == true)
 			c.icon:SetShown(it and it.icon ~= nil or false)
 			c.count:SetText(it and it.count and it.count > 1 and tostring(it.count) or "")
 			light(c, i, over == c)
 			c:Show()
 		end
-		for i = #items + 1, #self.cells do self.cells[i]:Hide() end
+		Style.HideUnused(self.cells, #items)
 		self:SetHeight(Style.SlotGridHeight(#items, self:GetWidth()))
 	end
 	grid:SetScript("OnSizeChanged", function(self) if self.items then self:Lay() end end)
@@ -3210,12 +3218,12 @@ do
 				self.items[i] = { key = def.key, tex = t, lit = t.lit, mark = t.mark,
 					on = on, marked = marked, offset = offset, size = size }
 			end
-			for i = n + 1, #slots do
+			for i = n + 1, #self.items do
 				Style.Icon(head, slots[i])
 				if slots[i].lit then slots[i].lit:SetShown(false) end
 				slots[i].mark:Hide()
+				self.items[i] = nil
 			end
-			for i = n + 1, #self.items do self.items[i] = nil end
 			self.room = self:Room()
 			return self.room
 		end
@@ -3228,6 +3236,11 @@ do
 		bar:Draw()
 		return bar
 	end
+end
+local function paintWires(art, dim)
+	local r, g, b = unpack(Style.BRONZE)
+	if dim then r, g, b = disabledColor() end
+	for k = 1, art.wires.used or 0 do art.wires[k]:SetVertexColor(r, g, b, dim and DIM_ALPHA or 0.9) end
 end
 -- One function applying and removing the whole-row disabled state across every element a Style.List
 -- row holds: icon (and its rim/line), name, detail, right-hand value, inline coins, money/number
@@ -3395,14 +3408,13 @@ local function applyRowDim(row)
 			art.next:SetTextColor(gr, gg, gb, 0.8)
 			art.away:SetTextColor(gr, gg, gb, 0.8)
 			for _, t in ipairs(art.sides) do t:SetVertexColor(gr, gg, gb, 0.3) end
-			for _, w in pairs(art.wires) do w:SetVertexColor(gr, gg, gb, DIM_ALPHA) end
 		else
 			art.stone:SetVertexColor(0.9, 0.9, 0.9)
 			art.next:SetTextColor(Style.CAPTION[1], Style.CAPTION[2], Style.CAPTION[3], Style.CAPTION[4])
 			art.away:SetTextColor(Style.CAPTION[1], Style.CAPTION[2], Style.CAPTION[3], Style.CAPTION[4])
 			for _, t in ipairs(art.sides) do t:SetVertexColor(Style.BRONZE[1], Style.BRONZE[2], Style.BRONZE[3], on and 1 or 0.55) end
-			for _, w in pairs(art.wires) do w:SetVertexColor(Style.BRONZE[1], Style.BRONZE[2], Style.BRONZE[3], 0.9) end
 		end
+		paintWires(art, dim)
 	end
 end
 
@@ -3808,10 +3820,8 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			self.right:SetFontObject(slab and Style.FONT.caption or Style.FONT.row)
 			if slab then self.rule:Hide() end
 			if not slab then
-				for _, j in ipairs(art.joints) do j:Hide() end
-				-- pairs: the wires begin at the second joint (ipairs hid none, and a plan's wires stood
-				-- under the words of the step that took its row: "Accept Field of", 2026-12-05)
-				for _, w in pairs(art.wires) do w:Hide() end
+				Style.HideUnused(art.joints, 0)
+				Style.HideUnused(art.wires, 0)
 			end
 			self:Paint()
 		end
@@ -3830,7 +3840,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			local whole = pitch >= SLAB_BEADS or n == 1
 			local bead = math.max(4, math.min(10, pitch - 3))
 			local y = -(SLAB - 20) -- level with the words of what comes next
-			local edge
+			local edge, wires = nil, 0
 			for k = 1, n do
 				local j = art.joints[k]
 				if not j then
@@ -3843,24 +3853,23 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				local cx = SLAB_X + Style.JOINT / 2 + (k - 1) * pitch
 				j:Set(self, cx, y, k, state, not full and bead or nil)
 				-- the wire from the joint before to this one, never through either
-				local wire = art.wires[k]
 				if edge and cx - size / 2 > edge then
+					wires = wires + 1
+					local wire = art.wires[wires]
 					if not wire then
 						wire = fill(self.face, "ARTWORK")
-						wire:SetVertexColor(Style.BRONZE[1], Style.BRONZE[2], Style.BRONZE[3], 0.9)
-						art.wires[k] = wire
+						art.wires[wires] = wire
 					end
 					wire:ClearAllPoints()
 					wire:SetPoint("LEFT", self, "TOPLEFT", edge, y)
 					wire:SetSize(cx - size / 2 - edge, 2)
 					wire:Show()
-				elseif wire then
-					wire:Hide()
 				end
 				edge = cx + size / 2
 			end
-			for k = n + 1, #art.joints do art.joints[k]:Hide() end
-			for k, wire in pairs(art.wires) do if k > n then wire:Hide() end end
+			Style.HideUnused(art.joints, n)
+			Style.HideUnused(art.wires, wires)
+			paintWires(art, self.dim)
 		end
 		function row:SetDim(on)
 			self.dim = on and true or false
@@ -4684,6 +4693,8 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			if -s.y + s.h >= lo and not e.room then
 				-- A name may have arrived since layout. Reflow only when the height changed.
 				if measure(s, e) ~= s.h then
+					self.rows.used = math.max(nr, self.rows.used or 0)
+					self.pool.used = math.max(nl, self.pool.used or 0)
 					return self:Relay(entries, self.top, self.gap, indent, self.inline, self.width, self.chevrons)
 				end
 				nr = nr + 1
@@ -4706,7 +4717,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				row:Show()
 			end
 		end
-		for j = nr + 1, #self.rows do
+		for j = nr + 1, self.rows.used or 0 do
 			local r = self.rows[j]
 			r:Hide()
 			r.entry = nil
@@ -4714,7 +4725,7 @@ function Style.List(content, onChoose, onOpen, onMenu)
 			r:SetPoint("TOPLEFT", content, "TOPLEFT", 0, 0)
 			r:SetSize(1, 1)
 		end
-		for j = nl + 1, #self.pool do
+		for j = nl + 1, self.pool.used or 0 do
 			local l = self.pool[j]
 			l:Hide()
 			l:ClearAllPoints()
@@ -4739,7 +4750,8 @@ function Style.List(content, onChoose, onOpen, onMenu)
 				self.boxes[boxes]:Set(indent + padL, run.y, effW, run.h)
 			end
 		end
-		for j = boxes + 1, #self.boxes do self.boxes[j]:Hide() end
+		self.rows.used, self.pool.used = nr, nl
+		Style.HideUnused(self.boxes, boxes)
 		if self.added then
 			self.added = nil
 			WC.RereadCursor(content)

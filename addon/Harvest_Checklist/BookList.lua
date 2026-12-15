@@ -515,7 +515,7 @@ end
 local function setCols(f, texts, w, point, y)
 	f.colFs = f.colFs or {}
 	local x, left = TAIL, nil
-	for j = #(w or {}), 1, -1 do
+	for j = w and #w or 0, 1, -1 do
 		local fs = f.colFs[j]
 		if not fs then
 			fs = f:CreateFontString(nil, "OVERLAY", S.FONT.caption)
@@ -534,7 +534,7 @@ local function setCols(f, texts, w, point, y)
 			fs:Hide()
 		end
 	end
-	for j = #(w or {}) + 1, #f.colFs do f.colFs[j]:Hide() end
+	S.HideUnused(f.colFs, w and #w or 0)
 	return left
 end
 -- A block: a non-stop item that is more than a line of words, drawn in a heading's frame: an item's
@@ -835,7 +835,7 @@ function Rows.paint()
 			end
 		end
 	end
-	for j = boxes + 1, #UI.boxes do UI.boxes[j]:Hide() end
+	S.HideUnused(UI.boxes, boxes)
 	-- the first slot that may reach the window (slots are in order of their top)
 	local a, z = 1, #slots
 	while a < z do
@@ -857,11 +857,12 @@ function Rows.paint()
 		end
 	end
 	viewport(first,last)
-	for i = nr + 1, #UI.rowPool do
+	for i = nr + 1, UI.rowPool.used or 0 do
 		UI.rowPool[i]:Hide()
 		UI.rowPool[i].stop, UI.rowPool[i].entry = nil, nil
 	end
-	for i = nh + 1, #UI.headPool do UI.headPool[i]:Hide() end
+	UI.rowPool.used = nr
+	S.HideUnused(UI.headPool, nh)
 	UI.content:SetHeight(h)
 	-- rows dealt anew under a still pointer (a scroll, a list laid again) fire no OnEnter
 	UI.attachSearch()

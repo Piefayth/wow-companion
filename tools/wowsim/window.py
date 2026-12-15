@@ -1136,7 +1136,7 @@ WC.Link.Handle = function(kind, fn) if kind == "log" then LOG = fn end end
 WC.PanelShown = function() return true end
 WC.Board = { toastBoard = function() end, SetPoster = function() end }
 WC.Clip = function(s) return s end
-WC.Panel = { SetRunCaption = function(_, text) CAPTION = text end, ApplyStream = function(_, spec) PAGE = spec end }
+WC.Panel = { ApplyStream = function(_, spec) PAGE = spec end }
 C_Timer.NewTicker = function() return { Cancel = function() end } end
 WC.Saved = function() end
 WC.CursorLocked = function() return false end
@@ -1145,6 +1145,13 @@ WC.Window = { buildLog = function()
 	f.convButtons, f.usageMeters = {}, { Paint = function() end }
 	f.selectAsk = function() end
 	f.messages = WC.Transcript.newTranscript(f)
+	-- Observe the activity the transcript actually committed. Captions belong to its live view.
+	local function activity(self)
+		CAPTION = self.live and self.live.view and self.live.view.caption
+	end
+	hooksecurefunc(f.messages, "SetLive", activity)
+	hooksecurefunc(f.messages, "EndLive", activity)
+	hooksecurefunc(f.messages, "Clear", activity)
 	return f
 end }
 HEARD = true

@@ -301,7 +301,7 @@ function WC.PageHeader(head, opts)
 			WC.RowPressSurface(opts.owner, b, a, head, head)
 			taken = taken + b:GetWidth() + GAP
 		end
-		for i = #(verbs or {}) + 1, #buttons do buttons[i]:Hide() end
+		S.HideUnused(buttons, #(verbs or {}))
 		-- Nav.Fold reduces a deep trail to its first crumb, fold and title.
 		-- Limit the status by that geometry, independent of its current words.
 		local available = head:GetWidth() - x - taken - GAP
@@ -473,10 +473,11 @@ function WC.VerbDock(parent, owner, opts)
 			if b.why then b.why:SetShown(why ~= nil) end
 			x = x + w + GAP
 		end
-		for i = #verbs + 1, #buttons do
+		for i = #verbs + 1, buttons.used or 0 do
 			buttons[i]:Hide()
 			if buttons[i].why then buttons[i].why:Hide() end
 		end
+		buttons.used = #verbs
 		local height = y + BUTTON_H + GAP
 		shelf:SetHeight(height)
 		dock:SetHeight(math.max(1, self.height))
