@@ -49,7 +49,7 @@ if __name__ == "__main__":
     local s=T.Data.transfers[4171].stops[1]
     for _,b in ipairs({{8357,46.9,59},{8356,46.85416666569341,58.32187500493464},{2996,47.4,58.3}}) do
         local g=goal(b[1],1456,b[2],b[3],"bank")
-        local j=T.Plan(s,g,0,nil,{run=14,swim=4.72},{},"Horde")
+        local j=T.Plan(s,g,nil,{run=14,swim=4.72},{},"Horde")
         while not j.Step(function() return true end) do end
         local l=j.legs[#j.legs]
         assert(l.kind=="walk" and j.legs.drops==0 and not T.Arrived(j.legs,l.walk.endpoint))

@@ -12,14 +12,11 @@ if str(TOOLS) not in sys.path:
 
 from wowsim import (  # noqa: E402
     LUA51_CONST_LIMIT,
-    AddonSpec,
     AuctionListing,
     MerchantEntry,
     WoWSim,
     count_lua51_constants,
     discover_companion_addons,
-    parse_toc,
-    resolve_load_order,
 )
 
 
@@ -37,24 +34,24 @@ class TestM1BootAndReload(unittest.TestCase):
                 (d / f"{name}.toc").write_text(toc, encoding="utf-8")
                 (d / f"{name}.lua").write_text("local n, t = ...\n", encoding="utf-8")
 
-            spec_a = parse_toc(root / "A")
-            spec_b = parse_toc(root / "B")
-            spec_c = parse_toc(root / "C")
-            with self.assertRaisesRegex(ValueError, "cycle"):
-                resolve_load_order({"A": spec_a, "B": spec_b})
-            with self.assertRaisesRegex(ValueError, "missing"):
-                resolve_load_order({"C": spec_c})
+            for names, reason in [(["A", "B"], "DEP_CIRCULAR"), (["C"], "DEP_MISSING")]:
+                sim = WoWSim(addon_root=root, addons=names)
+                with self.assertRaisesRegex(ValueError, reason):
+                    sim.boot()
+                self.assertEqual(sim.loaded_addons, [])
 
     def test_optional_deps_ordering_and_varargs(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             for name, toc, body in [
                 ("First", "## SavedVariables: FirstDB\nFirst.lua\n",
-                 "local n, ns = ... ns.who = n LOAD_LOG[#LOAD_LOG+1] = n"),
+                 "local n, ns = ... ns.who = n LOAD_LOG = {n}"),
                 ("Second", "## OptionalDeps: First\n## SavedVariables: SecondDB\nSecond.lua\n",
                  "local n, ns = ... ns.who = n LOAD_LOG[#LOAD_LOG+1] = n"),
-                ("LodMod", "## LoadOnDemand: 1\n## Dependencies: Second\nLodMod.lua\n",
-                 "local n, ns = ... LOAD_LOG[#LOAD_LOG+1] = n"),
+                ("Header", "## LoadOnDemand: 1\n## Dependencies: Second\nHeader.lua\n",
+                 "local n = ... LOAD_LOG[#LOAD_LOG+1] = n"),
+                ("Tile", "## LoadOnDemand: 1\n## Dependencies: Header\nTile.lua\n",
+                 "local n = ... LOAD_LOG[#LOAD_LOG+1] = n"),
             ]:
                 d = root / name
                 d.mkdir()
@@ -62,16 +59,29 @@ class TestM1BootAndReload(unittest.TestCase):
                 (d / f"{name}.lua").write_text(body, encoding="utf-8")
 
             sim = WoWSim(addon_root=root, addons=["Second", "First"])
-            sim.boot(initial_frames=0)
-            sim.lua.execute("LOAD_LOG = {}")
-            sim.boot_order = ["First", "Second"]
-            # Re-verify resolve_load_order places First before Second
-            order = resolve_load_order(sim.boot_specs)
-            self.assertEqual(order, ["First", "Second"])
-            # Load LoD addon via C_AddOns.LoadAddOn
-            ok = sim.lua.eval('select(1, C_AddOns.LoadAddOn("LodMod"))')
-            self.assertTrue(ok)
-            self.assertTrue(sim.lua.eval('select(1, C_AddOns.IsAddOnLoaded("LodMod"))'))
+            self.assertEqual(sim.boot(initial_frames=0).lua_errors, [])
+            self.assertEqual(sim.boot_order, ["First", "Second"])
+            sim.lua.execute("""
+                local A, player = C_AddOns, UnitGUID("player")
+                assert(table.concat(LOAD_LOG, ",") == "First,Second")
+                A.DisableAddOn("Header")
+                assert(A.DoesAddOnExist("Header") and A.GetAddOnEnableState("Header") == 0)
+                assert(A.GetAddOnEnableState("Tile") == 2)
+                for id, expected in pairs({Header="DISABLED", Tile="DEP_DISABLED"}) do
+                    local ok, why = A.IsAddOnLoadable(id, player, true)
+                    assert(not ok and why == expected, id .. " offered with disabled header")
+                    ok, why = A.LoadAddOn(id)
+                    assert(not ok and why == expected, id .. " loaded with disabled header")
+                end
+                assert(not A.IsAddOnLoaded("Header") and not A.IsAddOnLoaded("Tile"))
+                A.EnableAddOn("Header")
+                assert(A.IsAddOnLoadable("Header", player, true))
+                assert(A.IsAddOnLoadable("Tile", player, true))
+                assert(#LOAD_LOG == 2)
+                assert(A.LoadAddOn("Tile"))
+                assert(A.IsAddOnLoaded("Header") and A.IsAddOnLoaded("Tile"))
+                assert(table.concat(LOAD_LOG, ",") == "First,Second,Header,Tile")
+            """)
 
     def test_constant_counter_matches_dedup_pool(self) -> None:
         chunk = 'MyDB = { ["a"] = "hello", ["b"] = "hello", [1] = 42, [2] = 42, -- "ignored" 999\n }'

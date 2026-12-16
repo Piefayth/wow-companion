@@ -20,7 +20,8 @@ local function at(x) return {c=1,x=x,y=0,wait=2} end
 D.nodes={[8]=at(6),[9]=at(49)}
 D.transfers={[1]={kind="lift",stops={at(10),at(44)},seconds=5}}
 D.passages={{stops={at(50),at(55)}}}
-D.transports={[2]={side='Both',docks={at(4),at(52)},stops={at(4),at(52)},times={phase=0,period=40,leave={0,20}}}}
+D.transports={[2]={side='Both',docks={at(4),at(52)},stops={at(4),at(52)}}}
+T.TransportEstimate=function() return ride end
 T.FlightsFrom=function(i) return i==8 and {[9]={seconds=fly,hops={9}}} or {} end
 T.Approach=function(ps)return function()return true,ps[2] end end
 T.Walk=function(a,b)
@@ -34,43 +35,45 @@ T.Walk=function(a,b)
  end
  return job
 end
-function run(now,ready,stride)
+function run(ready,stride)
     local js
     if ready>=0 then local j=at(58);j.ready=ready;j.cast=3;js={j} end
-    local plan=T.Plan(at(0),at(60),now,function()return true end,{run=1,swim=1},{},'Horde',js)
+    local plan=T.Plan(at(0),at(60),function()return true end,{run=1,swim=1},{},'Horde',js)
     local it=0
     repeat
         local done=plan.Step(function() it=it+1;return it%stride~=0 end)
         assert(it<100000)
     until done
     local l=plan.legs
-    if not l then return -1,-1,false,false,false end
-    return l.seconds,l.rival or -1,l[1].kind=='jump',not not l.rivalTimed,l[#l].at
+    if not l then return -1,-1,false end
+    local sum=0
+    for _,leg in ipairs(l) do sum=sum+(leg.seconds or 0) end
+    assert(sum==l.seconds,"legs' seconds not the way's")
+    return l.seconds,l.rival or -1,l[1].kind=='jump'
 end
 """)
 
 
-def oracle(now, ready, fly, walks):
-    # Dijkstra on the fully priced graph. Keep the timed flag separate to check ties.
-    queue = [(0, 0, False, False)]
+def oracle(ready, fly, ride_seconds, walks):
+    # Dijkstra on the fully priced graph
+    queue = [(0, 0, False)]
     visited = set()
     while queue:
-        t, u, foot, timed = heapq.heappop(queue)
-        if (u, foot, timed) in visited:
+        t, u, foot = heapq.heappop(queue)
+        if (u, foot) in visited:
             continue
-        visited.add((u, foot, timed))
+        visited.add((u, foot))
         if u == 60:
-            yield t, timed
+            yield t
             continue
 
         def ride(v, seconds):
-            heapq.heappush(queue, (t + seconds, v, False, timed))
+            heapq.heappush(queue, (t + seconds, v, False))
 
         if u == 0 and ready >= 0:
             ride(58, ready + 3)
         if u in (4, 52):
-            phase = 0 if u == 4 else 20
-            heapq.heappush(queue, (t + (phase - now - t) % 40 + 18, 56 - u, False, True))
+            ride(56 - u, ride_seconds)
         if u in (10, 44):
             ride(54 - u, 5)
         if u in (50, 55):
@@ -80,7 +83,7 @@ def oracle(now, ready, fly, walks):
         if not foot:
             for v, seconds in walks[u].items():
                 if v != 58:
-                    heapq.heappush(queue, (t + seconds, v, True, timed))
+                    heapq.heappush(queue, (t + seconds, v, True))
 
 
 def check():
@@ -90,27 +93,23 @@ def check():
     stats = collections.Counter()
     for i in range(1200):
         g.fly = fly = rng.randint(6, 85)
-        now = rng.randint(0, 80)
+        g.ride = ride = rng.randint(6, 60)
         ready = rng.choice([-1, 0, 6, 55])
         walks = {a: {b: abs(b-a) + rng.randint(0, 26) for b in nodes if b != a and rng.random() < .55}
                  for a in nodes}
         g.W = lua.table_from(walks, recursive=True)
-        sliced = g.run(now, ready, 2)
-        assert sliced == g.run(now, ready, 1000000)
-        t, rival, jump, timed, at = sliced
-        opt = list(oracle(now, ready, fly, walks))
-        assert t == min((a for a, _ in opt), default=-1) and (at == t or t < 0), (i, sliced, opt)
+        sliced = g.run(ready, 2)
+        assert sliced == g.run(ready, 1000000)
+        t, rival, jump = sliced
+        opt = list(oracle(ready, fly, ride, walks))
+        assert t == min(opt, default=-1), (i, sliced, opt)
         if jump:
-            bare = list(oracle(now, -1, fly, walks))
-            assert rival == min((a for a, _ in bare), default=-1)
-            assert rival == -1 or (rival, timed) in bare
+            assert rival == min(oracle(-1, fly, ride, walks), default=-1)
         else:
-            assert rival == -1 and not timed
+            assert rival == -1
         stats["jump" if jump else "no path" if t < 0 else "ordinary"] += 1
-        stats["timed rivals"] += int(timed)
         stats["no jumps supplied"] += int(ready == -1)
     print(stats)
-    assert stats["timed rivals"] > 0
 
 
 if __name__ == "__main__":

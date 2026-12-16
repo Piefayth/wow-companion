@@ -1,3 +1,4 @@
+# Stop Cargo's workspace search here even in a worktree nested under another checkout.
 [workspace]
 
 [package]

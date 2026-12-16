@@ -267,9 +267,9 @@ local function layers(placed,pace)
 end
 
 -- FIFO travel permits pruning only at the same concrete contact with
--- no later arrival or cooldown, and no worse comfort or timing status.
+-- no later arrival or cooldown, and no worse comfort.
 local function dominates(a,b)
-	if a.time>b.time or a.drop and not b.drop or a.untimed and not b.untimed then return false end
+	if a.time>b.time or a.drop and not b.drop then return false end
 	for i,t in ipairs(a.ready) do if t>b.ready[i] then return false end end
 	return a.time<b.time or a.order<=b.order
 end
@@ -292,7 +292,6 @@ end
 local function better(a,b)
 	if not b then return true end
 	if a.drop~=b.drop then return not a.drop end
-	if a.untimed~=b.untimed then return not a.untimed end
 	if a.time~=b.time then return a.time<b.time end
 	return a.order<b.order
 end
@@ -304,17 +303,14 @@ local function solve(g,levels,trip,pace)
 		return keys[at]
 	end
 	for i,j in ipairs(trip.jumps) do ready[i]=j.ready or 0 end
-	local first={at=trip.start,time=0,ready=ready,order="",drop=false,untimed=false}
+	local first={at=trip.start,time=0,ready=ready,order="",drop=false}
 	levels[1][1].labels={{first}}
-	local function price(from,p,depart)
+	local function price(from,p)
 		local key=keyOf(from)..">"..p.stop
-		local prices=cache[key]
-		if not prices then prices={} cache[key]=prices end
-		local result=prices.fixed or prices[depart]
+		local result=cache[key]
 		if not result then
-			local edge,why,scheduled=trip.quote(from,p,depart)
-			result={edge,why}
-			prices[scheduled and depart or "fixed"]=result
+			result={trip.quote(from,p)}
+			cache[key]=result
 		end
 		return result[1],result[2]
 	end
@@ -327,17 +323,17 @@ local function solve(g,levels,trip,pace)
 			depart=math.max(depart,ready[j])+jump.cast
 			ready={unpack(ready)}
 			ready[j]=depart+(jump.cooldown or math.huge)
-			edge,why=price(jump,p,depart)
+			edge,why=price(jump,p)
 		elseif s.point and s.point.stop==p.stop then
 			edge={seconds=0,endpoint=s.at}
 		elseif not s.at.castOnly then
-			edge,why=price(s.at,p,depart)
+			edge,why=price(s.at,p)
 		end
 		if not edge then return nil,why end
 		local t=depart+edge.seconds
 		local v={prev=s,row=move.row,point=p,at=edge.endpoint,key=keyOf(edge.endpoint),ready=ready,time=t,
 			seconds=t-s.time,jump=jump and jump.name,drop=s.drop or (edge.drops or 0)>0,
-			untimed=s.untimed or edge.untimed or false,order=s.order..("%02d/%08d/%d/"):format(move.index,choice,j)}
+			order=s.order..("%02d/%08d/%d/"):format(move.index,choice,j)}
 		move.next.labels=move.next.labels or {}
 		retain(move.next.labels,v)
 		return v
@@ -392,9 +388,7 @@ local function commit(plan,g,best,quiet)
 		if prev and p.stop==prev.stop then
 			prev.text=prev.text..", "..row.text
 		else
-			local leg={text=row.text,where=p.name,stop=p.stop,jump=step.jump}
-			if not step.untimed then leg.seconds=step.seconds end
-			legs[#legs+1]=leg
+			legs[#legs+1]={text=row.text,where=p.name,stop=p.stop,jump=step.jump,seconds=step.seconds}
 			pins[#pins+1]=pin(row.e,p)
 			first=first or row.e
 		end
@@ -405,8 +399,7 @@ local function commit(plan,g,best,quiet)
 		local outcome=WC.Aim.Set("errands",first.id,pins,first.text)
 		if outcome~="accepted" and outcome~="deferred" and outcome~="pins-only" then return "Navigation unavailable" end
 	elseif E.Following()==plan then WC.Aim.Release("errands") end
-	local result={at=time(),legs=legs,sequence={},stops={}}
-	if not best.untimed then result.total=best.time end
+	local result={at=time(),legs=legs,sequence={},stops={},total=best.time}
 	for i,row in ipairs(seq) do
 		result.sequence[i]=row.e.id
 		result.stops[row.e.id]=row.stop
@@ -414,7 +407,7 @@ local function commit(plan,g,best,quiet)
 	E.MarkRouted(plan)
 	E.SaveRoute(plan,result)
 	E.Changed()
-	if not quiet then WC.Say(("%s: %d stops%s."):format(plan,#legs,result.total and ", about "..E.MinutesText(result.total) or "")) end
+	if not quiet then WC.Say(("%s: %d stops, about %s."):format(plan,#legs,E.MinutesText(result.total))) end
 end
 
 local function finish(job,why)
@@ -511,10 +504,10 @@ end
 function E.RouteText(plan)
 	local r = E.RouteRecord(plan)
 	if not r then return plan .. ": not routed" end
-	local out = { ("%s, solved %s ago%s"):format(plan,E.MinutesText(time()-r.at),r.total and ": about "..E.MinutesText(r.total) or "") }
-	for i, l in ipairs(r.legs or {}) do
+	local out = { ("%s, solved %s ago: about %s"):format(plan,E.MinutesText(time()-r.at),E.MinutesText(r.total)) }
+	for i, l in ipairs(r.legs) do
 		out[#out + 1] = ("%d. %s%s%s  %s"):format(i, l.jump and (l.jump .. ", then ") or "",
-			l.text,l.where and (" ("..l.where..")") or "",l.seconds and E.MinutesText(l.seconds) or "time unknown")
+			l.text,l.where and (" ("..l.where..")") or "",E.MinutesText(l.seconds))
 	end
 	return table.concat(out, "\n")
 end

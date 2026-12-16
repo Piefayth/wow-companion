@@ -5,7 +5,6 @@ from wowsim.boot import (
     count_lua51_constants,
     discover_companion_addons,
     parse_toc,
-    resolve_load_order,
 )
 from wowsim.client import WoWSim
 from wowsim.link import LinkBridge
@@ -76,6 +75,5 @@ __all__ = [
     "generate_storyboard",
     "parse_toc",
     "record_filmstrip",
-    "resolve_load_order",
     "run_filmstrip",
 ]

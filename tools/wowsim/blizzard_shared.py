@@ -357,7 +357,7 @@ _SHARED_BC_MEM: Dict[str, List[Tuple[str, str, str]]] = {}  # key -> [(addon_nam
 _SHARED_XML_CACHE: Dict[str, Tuple[Dict[str, Any], Dict[str, Tuple[str, Any]]]] = {}
 _BUNDLE_MAGIC = b"WCSB1"
 
-# Virtual-only Blizzard SharedXML template files (0 concrete frames; parsed once per process).
+# Blizzard virtual templates, parsed once per process.
 SHARED_VIRTUAL_XML_FILES: Tuple[str, ...] = (
     "Blizzard_SharedXML/Backdrop.xml",
     "Blizzard_SharedXML/Shared/Frame/EventFrame.xml",
@@ -377,15 +377,15 @@ SHARED_VIRTUAL_XML_FILES: Tuple[str, ...] = (
     "Blizzard_SharedXML/Mainline/UIDropDownMenuTemplates.xml",
     "Blizzard_SharedXML/HybridScrollFrame.xml",
     "Blizzard_FrameXML/DeprecatedTemplates.xml",
+    "Blizzard_ActionBar/Mainline/ActionButtonTemplate.xml",
+    "Blizzard_GamepadActionBars/ActionBarTemplates.xml",
     "Blizzard_AuctionHouseUI/Mainline/Blizzard_AuctionHouseCategoriesList.xml",
     "Blizzard_TokenUI/Camelot/Blizzard_TokenUI.xml",
 )
 
 
 def install_shared_xml_templates(sim: Any, ui_source: Optional[str] = None) -> int:
-    """Register real Blizzard virtual XML templates (`WowScrollBoxList`, `MinimalScrollBar`,
-    `UIPanelButtonTemplate`, `UIPanelDynamicResizeButtonTemplate`, `InputBoxTemplate`, etc.)
-    into `sim._xml_templates` in ~0.01ms per VM (parsed once per process)."""
+    """Register Blizzard's virtual XML templates and intrinsics for this VM."""
     import xml.etree.ElementTree as ET
     src = ui_source or game.UI_SOURCE
     if not src:

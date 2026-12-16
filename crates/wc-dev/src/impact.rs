@@ -217,7 +217,7 @@ pub fn analyze(index: &Index, files: Set) -> Impact {
         if f.starts_with("crates/wowsim-core/") {
             result.tool_modules.insert("wowsim/native".into());
         }
-        if f == "crates/wowsim-core/src/cbor.lua" {
+        if matches!(f.as_str(), "crates/wowsim-core/src/cbor.lua" | "crates/wowsim-core/src/addons.lua") {
             result.tool_modules.insert("luagame".into());
         }
         if f == "tools/wowsim/snapshot.lua" {

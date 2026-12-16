@@ -345,6 +345,14 @@ def runtime(**kw):
     return lua
 
 
+ADDONS = Path(ROOT, "crates/wowsim-core/src/addons.lua").read_text(encoding="utf8")
+
+
+def addon_loader(lua, specs, files, event):
+    """Install the native simulator's addon API and return its batch planner."""
+    return lua.execute(ADDONS, lua.table_from(specs, recursive=True), files, event, name="@addons.lua")
+
+
 ENCODING = Path(ROOT, "crates/wowsim-core/src/cbor.lua").read_text(encoding="utf8") + r"""
 ENCODING_MS = 0
 local function timed(fn) return function(...) local t = CPU_MS() local a = fn(...) ENCODING_MS = ENCODING_MS + CPU_MS() - t return a end end

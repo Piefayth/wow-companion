@@ -64,7 +64,7 @@ function goal(id,map,x,y,role)
     return {c=c,x=top-y*h/100,y=left-x*w/100,surfaces=surfaces,visits=visits,radius=C.Places.WINDOW}
 end
 function run(src,pin)
-    local j=T.Plan(src,pin,0,nil,{run=14,swim=4.72},{},"Horde")
+    local j=T.Plan(src,pin,nil,{run=14,swim=4.72},{},"Horde")
     while not j.Step(function() return true end) do end
     if not j.legs then return j.reason end
     local list={}

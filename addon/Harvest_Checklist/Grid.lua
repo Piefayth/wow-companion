@@ -1071,12 +1071,12 @@ local function cellsIn(m, u0, u1, v0, v1, fn)
 	end
 end
 
--- fn(x, y, cells) for each tile map m overlaps, its top left at world top, left: x, y the
--- tile's middle, cells(each) calling each(cell) for every cell of m it overlaps
+-- Visit tiles from the map's north-west corner, west to east within each row.
+-- fn(x, y, cells) gets the tile's centre and an iterator over the map cells it overlaps.
 function G.Tiles(m, top, left, fn)
 	local T = G.TILE
-	for i = math.floor((top - m.h) / T), math.ceil(top / T) - 1 do
-		for j = math.floor((left - m.w) / T), math.ceil(left / T) - 1 do
+	for i = math.ceil(top / T) - 1, math.floor((top - m.h) / T), -1 do
+		for j = math.ceil(left / T) - 1, math.floor((left - m.w) / T), -1 do
 			fn((i + 0.5) * T, (j + 0.5) * T, function(each)
 				cellsIn(m, left - (j + 1) * T, left - j * T, top - (i + 1) * T, top - i * T, each)
 			end)

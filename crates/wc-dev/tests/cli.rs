@@ -192,6 +192,7 @@ fn repository_impact() {
         ("tools/wowsim/client.py", "fullstack_sim"),
         ("tools/ui_design/filmstrips.py", "ui_design"),
         ("crates/wowsim-core/src/layout.rs", "offline_ui"),
+        ("crates/wowsim-core/src/addons.lua", "load_all"),
         ("tools/wowsim/native.py", "ui_design"),
         ("tools/wowsim/snapshot.lua", "wowsim_storyboard"),
     ] {
