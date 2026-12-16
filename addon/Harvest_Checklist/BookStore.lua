@@ -102,9 +102,9 @@ end
 function Store.services(kind)
 	return FX.forService(kind) or {}, Store.mapsReady()
 end
--- The service's reported positions: asked of a thing for a service (a pick of FX.PICKS) it answers
-function Store.visits(e,map,service)
-	if not (e and service) then return end
+-- The thing's reported positions (Places.lua's T.Visits): its visits whoever asks to guide to it
+function Store.visits(e,map)
+	if not e then return end
 	local claim = e.claims or (e.npc and C.Claims.Npc or C.Claims.Object)(e.npc or e.object)
 	if not (claim and claim.points and claim.points[map]) then return end
 	local inst,top,left = R.MapOrigin(map)
@@ -1054,7 +1054,7 @@ function Store.anchors(p,map,e,service)
 	local list, surfaces, visits = {}
 	if e and not p.reference and p.spots[1] then
 		surfaces = p.contacts or owned(Store.surfaces(e,map,service),p.spots,map)
-		visits = owned(Store.visits(e,map,service),p.spots,map)
+		visits = owned(Store.visits(e,map),p.spots,map)
 	end
 	local function add(spot,shape,rank)
 		local a,b,d

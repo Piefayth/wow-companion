@@ -186,11 +186,11 @@ local function answer(id)
 	if not packages[id] then packages[id] = T.Game.CanLoad(id) and "available" or "none" end
 	return packages[id]
 end
-local function load(inst, part, key)
+local function load(inst, part, has)
 	local id = name(inst, part)
 	local function registered()
 		local d = T.Maps[inst]
-		return d and (not part or d.tiles[key])
+		return d and (not has or has(d))
 	end
 	fresh()
 	if registered() then return true end
@@ -227,6 +227,20 @@ function T.WalkMaps(inst)
 			got = inflateStep(d, d.drops)
 			if got and #got % 8 ~= 0 then got = nil end
 			if got then d.dropBytes, d.dropCount = got, #got / 8 end
+		elseif not d.detailOf then
+			-- each ADT's detail pieces' parts: uint16 key, uint8 pieces, a byte a piece (pack.py)
+			got = inflateStep(d, d.details)
+			if got then
+				local of, at = {}, 1
+				while got and at <= #got do
+					local key, n = u16(got, at), byte(got, at + 2)
+					if not n or at + 2 + n > #got then got = nil break end
+					local parts = {}
+					for i = 1, n do parts[i] = byte(got, at + 2 + i) end
+					of[key], at = parts, at + 3 + n
+				end
+				if got then d.detailOf = of end
+			end
 		else
 			got = inflateStep(d, d.parts)
 			if got and #got ~= 4096 then got = nil end
@@ -247,7 +261,7 @@ local function source(d, inst, key)
 	if part == 0 then return false end
 	if not part then return nil end
 	if d.tiles[key] then return d.tiles[key] end
-	return load(inst, part, key)
+	return load(inst, part, function(m) return m.tiles[key] end)
 end
 
 -- the uint32 at index k (from 1) of a list of count laid as four byte planes from o
@@ -256,8 +270,6 @@ local function planes(s, o, count, k)
 end
 local function plane2(s, o, count, k) return byte(s, o + k) + byte(s, o + count + k) * 256 end
 local function unzigzag(u) return u % 2 == 0 and u * 0.5 or -(u + 1) * 0.5 end
-local BIT8 = { 1, 2, 4, 8, 16, 32, 64, 128 }
-local TERRAIN_BYTES = 68098 -- 2048 vbits + 4257*2 anchors + 12384*2 row4 deltas + 16384*2 inner residuals
 
 -- The mesh's constants: tools/nav/bake.py's
 local TILE = 1600 / 3
@@ -352,11 +364,8 @@ local function decode(A)
 			b = counted("inflate", T.Game.Inflate, A.src)
 			A.src = nil
 		end
-		if not b or #b < 32 then return nil end
-		local heights = u16(b, #b-1)
-		if heights ~= 0 and heights ~= 33025 then return nil end
-		A.endMesh = #b - 2 - (heights > 0 and TERRAIN_BYTES or 0)
-		if heights > 0 then A.terrain = A.endMesh end
+		if not b or #b < 30 then return nil end
+		A.endMesh = #b
 		local nv, np = u16(b, 1), u16(b, 3)
 		local base = u32(b, 15)
 		if base >= 2147483648 then base = base - 4294967296 end
@@ -451,7 +460,7 @@ local function decode(A)
 		end
 		A.f, A.k = f, k
 		if stop < np then A.at = stop + 1 return true end
-		A.components, A.surfaced = nil, true
+		A.components = nil
 		A.jn, A.nb, A.ne, A.paired = {}, {}, {}, {}
 		A.stage, A.at = "joins", 1
 		return true
@@ -467,7 +476,7 @@ local function decode(A)
 			A.jn[(q - 1) * NVP + j] = r * 8 + (r > 0 and s or 0)
 		end
 		if stop < k then A.at = stop + 1 return true end
-		A.stage, A.at, A.seam, A.pts = "seams", 1, {}, 0
+		A.stage, A.at, A.seam, A.pts, A.joined = "seams", 1, {}, 0, true
 		return true
 	end
 	if A.stage == "drops" and not A.r0 then
@@ -556,7 +565,45 @@ local function indexSurface(A)
 		end
 	end
 	A.indexAt = stop+1
-	if stop == A.np then A.loc, A.buckets = loc, nil end
+	if stop == A.np then A.grid, A.buckets = loc, nil end
+end
+
+-- A's detail mesh read (pack.py's bytes: its pieces, D[key * 256 + piece] of the parts the map's details name), a
+-- piece a call (its part loaded first), then each polygon's first detail vertex and triangle, DECODE a call; true
+-- when there is more, nil when it would not load or is not the shape its counts say. Read, the locate grid is A's.
+local function detailStep(A)
+	local d, key = A.map, A.key
+	if not A.db then
+		local parts = d.detailOf[key]
+		if not parts then return nil end
+		local i = (A.dat or 0) + 1
+		local id = key * 256 + i
+		local src = d.detail[id]
+		if not src then return load(A.inst, parts[i], function(m) return m.detail[id] end) end
+		fresh()
+		if A.db or (A.dat or 0) + 1 ~= i then return true end
+		local b = counted("inflate", T.Game.Inflate, src)
+		if not b then return nil end
+		A.dpieces = A.dpieces or {}
+		A.dpieces[i], A.dat = b, i
+		if i < #parts then return true end
+		A.db, A.dpieces, A.dvb, A.dtb, A.dn, A.dt = concat(A.dpieces), nil, { 0 }, { 0 }, 0, 0
+		if #A.db < 2 * A.np then return nil end
+		return true
+	end
+	local s, np, p = A.db, A.np, #A.dvb
+	local stop = min(p + DECODE - 1, np)
+	local dvb, dtb, n, t = A.dvb, A.dtb, A.dn, A.dt
+	for q = p, stop do
+		n, t = n + byte(s, q), t + byte(s, np + q)
+		dvb[q + 1], dtb[q + 1] = n, t
+	end
+	A.dn, A.dt = n, t
+	if stop < np then return true end
+	A.dov, A.dot = 2 * np, 2 * np + 10 * n
+	if #s ~= A.dot + 3 * t then return nil end
+	A.loc, A.grid = A.grid, nil
+	return true
 end
 
 -- polygon p of A's neighbours worked out (nb, ne: the polygon across each edge and its edge there): the shared-vertex
@@ -670,201 +717,120 @@ local function adt(inst, d, key, hold, surface)
 	local tr = A.stage ~= "src" and running and running.tracing
 	local t0 = tr and tr.clock()
 	local ok = true
-	if A.surfaced and surface ~= "mesh" and not A.loc then indexSurface(A) else ok = decode(A) end
+	if A.joined and surface ~= "mesh" and not A.loc then
+		if A.grid then ok = detailStep(A) else indexSurface(A) end
+	else ok = decode(A) end
 	if tr then tr.trace.decodeMs = (tr.trace.decodeMs or 0) + tr.clock() - t0 end
-	if not ok then A.stage, A.surfaced, A.b, A.src = "fail", nil, nil, nil return "fail" end
+	if not ok then A.stage, A.joined, A.b, A.src, A.db = "fail", nil, nil, nil, nil return "fail" end
 	return nil
 end
 
 -- Point location -------------------------------------------------------------------------------------------------
--- Triangle fan contact height in voxels at this point, including boundary edges.
+-- whether polygon p of A holds the point (px, pz: cells), its edges included
 local function holds(A, p, px, pz)
-	local e, n, pv, vx, vz, vh = (p - 1) * NVP, A.pn[p], A.pv, A.vx, A.vz, A.vh
+	local e, n, pv, vx, vz = (p - 1) * NVP, A.pn[p], A.pv, A.vx, A.vz
 	for j = 1, n do
 		local a, c = pv[e + j], pv[e + j % n + 1]
 		-- Recast winds its polygons so an inner point's cross product with each edge is at most 0
 		if (vx[c] - vx[a]) * (pz - vz[a]) - (vz[c] - vz[a]) * (px - vx[a]) > 0 then return false end
 	end
-	local a = pv[e + 1]
-	for t = 2, n - 1 do
-		local b, c = pv[e + t], pv[e + t + 1]
-		local den = (vz[b] - vz[c]) * (vx[a] - vx[c]) + (vx[c] - vx[b]) * (vz[a] - vz[c])
+	return true
+end
+
+-- the k-th (from 1) float32 of a list of count laid as four byte planes from o
+local ldexp = math.ldexp
+local function f32(s, o, count, k)
+	local b2, b3 = byte(s, o + 2 * count + k), byte(s, o + 3 * count + k)
+	local e = b3 % 128 * 2 + floor(b2 / 128)
+	local m = b2 % 128 * 65536 + byte(s, o + count + k) * 256 + byte(s, o + k)
+	local v = e == 0 and ldexp(m, -149) or ldexp(m + 8388608, e - 150)
+	return b3 >= 128 and -v or v
+end
+
+-- detail vertex i (from 1) of A: vx, vz (cells), its height (voxels)
+local function dvert(A, i)
+	local s, n, o = A.db, A.dn, A.dov
+	return f32(s, o, n, i), f32(s, o + 4 * n, n, i), A.base + plane2(s, o + 8 * n, n, i)
+end
+
+-- Polygon p's height (voxels) at (px, pz: cells): its detail mesh's (Recast's rcPolyMeshDetail; Detour's
+-- dtNavMeshQuery::getPolyHeight): the detail triangle holding the point, else the nearest point of its detail
+-- triangles' edges (a point on an edge that rounding put outside every triangle, or the sliver a weld added)
+local function heightAt(A, p, px, pz)
+	local s, nt, ot, v0 = A.db, A.dt, A.dot, A.dvb[p] + 1
+	local t0, t1 = A.dtb[p] + 1, A.dtb[p + 1]
+	for t = t0, t1 do
+		local ax, az, ah = dvert(A, v0 + byte(s, ot + t))
+		local bx, bz, bh = dvert(A, v0 + byte(s, ot + nt + t))
+		local cx, cz, hc = dvert(A, v0 + byte(s, ot + 2 * nt + t))
+		local den = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
 		if den ~= 0 then
-			local l1 = ((vz[b] - vz[c]) * (px - vx[c]) + (vx[c] - vx[b]) * (pz - vz[c])) / den
-			local l2 = ((vz[c] - vz[a]) * (px - vx[c]) + (vx[a] - vx[c]) * (pz - vz[c])) / den
-			local l3 = ((vz[a] - vz[b]) * (px - vx[b]) + (vx[b] - vx[a]) * (pz - vz[b])) / den
-			if l1 >= 0 and l2 >= 0 and l3 >= 0 then return true, l1 * vh[a] + l2 * vh[b] + l3 * vh[c] end
+			local l1 = ((bz - cz) * (px - cx) + (cx - bx) * (pz - cz)) / den
+			local l2 = ((cz - az) * (px - cx) + (ax - cx) * (pz - cz)) / den
+			local l3 = 1 - l1 - l2
+			if l1 >= 0 and l2 >= 0 and l3 >= 0 then return l1 * ah + l2 * bh + l3 * hc end
 		end
 	end
-	return false
-end
-
-local function outerAt(b, o_anc, o_del, r, c)
-	local g = floor(c * 0.25)
-	local rem = c - g * 4
-	local v = plane2(b, o_anc, 4257, r * 33 + g + 1)
-	if rem > 0 then
-		local base = r * 96 + g * 3
-		for s = 1, rem do
-			v = (v + unzigzag(plane2(b, o_del, 12384, base + s))) % 65536
+	local best, h
+	for t = t0, t1 do
+		for k = 0, 2 do
+			local ax, az, ah = dvert(A, v0 + byte(s, ot + k * nt + t))
+			local bx, bz, bh = dvert(A, v0 + byte(s, ot + (k + 1) % 3 * nt + t))
+			local ex, ez = bx - ax, bz - az
+			local L = ex * ex + ez * ez
+			local f = L > 0 and max(0, min(1, ((px - ax) * ex + (pz - az) * ez) / L)) or 0
+			local dx, dz = ax + f * ex - px, az + f * ez - pz
+			local dd = dx * dx + dz * dz
+			if not best or dd < best then best, h = dd, ah + f * (bh - ah) end
 		end
 	end
-	return v
+	return h
 end
 
--- Recast keeps the outline of a walkable region, not the bumps and
--- hollows inside it. For bare land use the ADT triangle at the contact.
--- px runs west, pz north. Each 8-by-8 cell quad has a centre and four
--- corners. The larger offset from the centre selects the opposite edge.
-local function contactHeight(A, p, px, pz)
-	local o = A.terrain
-	if not o or A.pw[p] or px < 0 or px >= CELLS or pz < 0 or pz >= CELLS then return end
-	local i, j = floor(pz / 8), floor(px / 8)
-	local b = A.b
-	local idx = i * 128 + j
-	if floor(byte(b, o + floor(idx * 0.125) + 1) / BIT8[idx % 8 + 1]) % 2 == 0 then return end
-	local o_anc = o + 2048
-	local o_del = o_anc + 8514
-	local o_inn = o_del + 24768
-	local z00 = outerAt(b, o_anc, o_del, i, j)
-	local z10 = outerAt(b, o_anc, o_del, i + 1, j)
-	local z01 = outerAt(b, o_anc, o_del, i, j + 1)
-	local z11 = outerAt(b, o_anc, o_del, i + 1, j + 1)
-	local center = (floor((z00 + z10 + z01 + z11) * 0.25) + unzigzag(plane2(b, o_inn, 16384, idx + 1))) % 65536
-	local u, v = pz / 8 - i - .5, px / 8 - j - .5
-	local d, t, a, c
-	if abs(u) >= abs(v) then
-		d, t = abs(u), v
-		if u > 0 then a, c = z10, z11 else a, c = z00, z01 end
-	else
-		d, t = abs(v), u
-		if v > 0 then a, c = z01, z11 else a, c = z00, z10 end
-	end
-	return (center - 32768 + (d - t) * (a - center) + (d + t) * (c - center)) / (16 * CH)
-end
-
--- Exact 3D convex-hull Z interval [zlo, zhi] (voxels) across all valid triangulations of convex polygon p (n >= 4).
--- On planar ramps/floors zlo == zhi == fan height; on warped WMO/over-cave polygons this removes arbitrary v1 fan bias.
-local function hullBand(A, p, px, pz)
-	local e, n, pv, vx, vz, vh = (p - 1) * NVP, A.pn[p], A.pv, A.vx, A.vz, A.vh
-	local zlo, zhi = math.huge, -math.huge
-	for i = 1, n - 2 do
-		local a = pv[e + i]
-		local ax, az, ah = vx[a], vz[a], vh[a]
-		for j = i + 1, n - 1 do
-			local b = pv[e + j]
-			local bx, bz, bh = vx[b], vz[b], vh[b]
-			for k = j + 1, n do
-				local c = pv[e + k]
-				local cx, cz, ch = vx[c], vz[c], vh[c]
-				local den = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
-				if den ~= 0 then
-					local l1 = ((bz - cz) * (px - cx) + (cx - bx) * (pz - cz)) / den
-					local l2 = ((cz - az) * (px - cx) + (ax - cx) * (pz - cz)) / den
-					local l3 = 1 - l1 - l2
-					if l1 >= -1e-9 and l2 >= -1e-9 and l3 >= -1e-9 then
-						local hh = l1 * ah + l2 * bh + l3 * ch
-						if hh < zlo then zlo = hh end
-						if hh > zhi then zhi = hh end
-					end
-				end
-			end
-		end
-	end
-	if zlo <= zhi then return zlo, zhi end
-end
-
-local function compatible(h, z, ze)
-	return not z or abs(h * CH - z) <= CLIMB * CH + (ze or 0)
-end
-
-local function extent(A, p)
-	local e, pv, vh = (p - 1) * NVP, A.pv, A.vh
-	local lo, hi = math.huge, -math.huge
-	for j = 1, A.pn[p] do
-		local h = vh[pv[e + j]]
-		lo, hi = min(lo, h), max(hi, h)
-	end
-	return lo, hi
-end
-
-local function nearPolyZ(A, p, g, fh)
-	local dz = abs(g - fh) * CH
-	if dz <= 6.5 then return true end
-	if dz > 20.0 then return false end
-	local lo, hi = extent(A, p)
-	return g >= lo - CLIMB and g <= hi + CLIMB
-end
-
--- Refine one contact, never collapse stacked polygons onto one level.
-local function contactsAt(A, px, pz, out, z, ze, only, measured, elevation)
+-- The polygons of A holding (px, pz), into out, and each one's floor into fl (polygons meeting at the point, joined
+-- across an edge it lies on, are one floor; the floors numbered from 1) -> how many, how many floors
+local function holdingAt(A, px, pz, out, fl)
 	local bx = max(0, min(LSUB - 1, floor(px / LSTEP)))
 	local bz = max(0, min(LSUB - 1, floor(pz / LSTEP)))
 	local list = A.loc[bx * LSUB + bz + 1]
-	if not list then return 0 end
-	local m, level, single, height = 0
-	for _, p in ipairs(list) do
-		local inside, h = holds(A, p, px, pz)
-		if p == measured then h = elevation end
-		if inside and z and A.terrain then
-			if single == nil then single, height = p, h else single = false end
-		end
-		if inside and (not only or only == p) and compatible(h, z, ze) then
-			m = m + 1
-			out[m] = p
-			if level == nil then level = h elseif level ~= h then level = false end
-		end
+	local m = 0
+	for i = 1, list and #list or 0 do
+		local p = list[i]
+		if holds(A, p, px, pz) then m = m + 1 out[m], fl[m] = p, m end
 	end
-	if single and (not only or only == single) then
-		local ground = single ~= measured and contactHeight(A, single, px, pz)
-		if ground and not nearPolyZ(A, single, ground, height) then ground = nil end
-		local h = ground or height
-		if compatible(h, z, ze) then
-			out[1] = single
-			return 1, h
-		end
-		if ground then return 0, nil, ground end
-	end
-	-- A fan diagonal is arbitrary on a warped contour. Check all
-	-- triangulations before concluding that the mesh lacks a local height.
-	if m == 0 and z then
-		local layer, ground
-		for _, p in ipairs(list) do
-			local inside, fan = holds(A, p, px, pz)
-			if inside and p ~= measured then
-				if not A.pw[p] and ground == nil then ground = contactHeight(A, p, px, pz) or false end
-				local h
-				if not A.pw[p] and ground and compatible(ground,z,ze) and abs(ground - fan) * CH <= 6.5 then
-					h = ground
-				else
-					if A.pn[p] >= 4 then
-						local lo, hi = hullBand(A, p, px, pz)
-						if lo then h = max(lo, min(hi, z / CH)) end
-					end
-					-- Where the bake omits local ground, a measurement
-					-- supplies Z at this XY only. Require its full interval
-					-- inside one layer and disjoint from every other layer.
-					if ze and not ground and not A.pw[p] then
-						local low, high = (z - ze) / CH, (z + ze) / CH
-						local lo, hi = extent(A, p)
-						if low <= hi and high >= lo then
-							if layer ~= nil or low < lo or high > hi then layer = false else layer = p end
-						end
-					end
-				end
-				if h and (not only or only == p) and compatible(h,z,ze) then
-					m = m + 1
-					out[m] = p
-					if level == nil then level = h elseif level ~= h then level = false end
+	for i = 1, m do
+		local p = out[i]
+		neighbours(A, p)
+		local e = (p - 1) * NVP
+		for j = 1, A.pn[p] do
+			local q = A.nb[e + j]
+			for k = 1, q and m or 0 do
+				if out[k] == q and fl[k] ~= fl[i] then
+					local from, to = max(fl[k], fl[i]), min(fl[k], fl[i])
+					for r = 1, m do if fl[r] == from then fl[r] = to end end
 				end
 			end
 		end
-		if m == 0 and layer and (not only or layer == only) then
-			out[1] = layer
-			return 1, z / CH
-		end
 	end
-	return m, level
+	local floors, number = 0, {}
+	for i = 1, m do
+		if not number[fl[i]] then floors = floors + 1 number[fl[i]] = floors end
+		fl[i] = number[fl[i]]
+	end
+	return m, floors
+end
+
+-- Of the polygons of A holding (px, pz) (holdingAt's out, fl, m), the floor nearest height z (yards; the point's
+-- distance to a polygon over which it is is Detour's, dtNavMeshQuery::findNearestPoly's: the height between, less a
+-- climb, at least 0) -> the floor, its distance (yards), whether another floor is as near
+local function nearestFloor(A, px, pz, out, fl, m, z)
+	local best, bf, tie
+	for i = 1, m do
+		local d = max(0, abs(heightAt(A, out[i], px, pz) * CH - z) - CLIMB * CH)
+		if not best or d < best then best, bf, tie = d, fl[i], false
+		elseif d == best and fl[i] ~= bf then tie = true end
+	end
+	return bf, best, tie
 end
 function T.TileAt(x, y)
 	local tx, ty = 31 - floor(y / TILE), 31 - floor(x / TILE)
@@ -872,60 +838,39 @@ function T.TileAt(x, y)
 	return ty * 64 + tx, (31 - ty) * TILE, (31 - tx) * TILE
 end
 
-local surveys = {}
-for _,survey in ipairs(T.Data and T.Data.surveys or {}) do
-	local p = survey.stops[1]
-	local key = T.TileAt(p.x,p.y)
-	local list = surveys[key] or {}
-	surveys[key],list[#list+1] = list,survey.stops
-end
-local function holding(A, x, y, out, z, ze, only)
-	local px,pz = (y-A.y0)/CS, (x-A.x0)/CS
-	local list = z and surveys[A.key]
-	if list then
-		for _,stops in ipairs(list) do
-			local a,b = stops[1],stops[2]
-			local h = x==a.x and y==a.y and a.z or x==b.x and y==b.y and b.z
-			if a.c==A.inst and h then
-				local control = {}
-				local u,v = (a.y-A.y0)/CS,(a.x-A.x0)/CS
-				local n = contactsAt(A,u,v,control)
-				if n>1 then n=contactsAt(A,u,v,control,a.z) end
-				if n==1 then return contactsAt(A,px,pz,out,z,ze,only,control[1],h/CH) end
-			end
-		end
+-- The floor of A's polygons holding (px, pz) a place stands on: the one nearest height z (nearestFloor), or with no
+-- height the only one; its polygons first in out -> how many, its distance (yards; 0 with no height); or nil and why
+-- ("floors": two as near, or with no height two holding the point, all of them left in out; "nowhere": none holds it)
+local FL, ON = {}, {}
+local function floorOf(A, px, pz, z, out)
+	local m, floors = holdingAt(A, px, pz, out, FL)
+	if m == 0 then return nil, "nowhere" end
+	local f, d, tie = 1, 0, floors > 1
+	if z then f, d, tie = nearestFloor(A, px, pz, out, FL, m, z) end
+	if tie then return nil, "floors" end
+	local n = 0
+	for i = 1, m do
+		if FL[i] == f then n = n + 1 ON[n] = out[i] end
 	end
-	return contactsAt(A,px,pz,out,z,ze,only)
+	for i = 1, n do out[i] = ON[i] end
+	return n, d
 end
--- the nearest point of polygon p of A's edges to (px, pz), its distance (cells) and its height there (voxels)
-local function nearestOn(A, p, px, pz, z, ze)
-	local e, n, pv, vx, vz, vh = (p - 1) * NVP, A.pn[p], A.pv, A.vx, A.vz, A.vh
-	local best, bx, bz, bh
+
+-- the nearest point of polygon p of A to (px, pz) (cells), and its distance (cells)
+local function nearestOn(A, p, px, pz)
+	local e, n, pv, vx, vz = (p - 1) * NVP, A.pn[p], A.pv, A.vx, A.vz
+	local best, bx, bz
 	for j = 1, n do
 		local a, c = pv[e + j], pv[e + j % n + 1]
 		local ex, ez = vx[c] - vx[a], vz[c] - vz[a]
-		-- Project onto the part of each edge inside the contact band.
-		-- Its unconstrained nearest point can be above a ramp landing.
-		local lo,hi,dh = 0,1,vh[c]-vh[a]
-		if z then
-			if dh==0 then
-				if not compatible(vh[a],z,ze) then hi=-1 end
-			else
-				local mid = (z/CH-vh[a])/dh
-				local half = (CLIMB+(ze or 0)/CH)/abs(dh)
-				lo,hi = max(0,mid-half),min(1,mid+half)
-			end
-		end
-		if lo<=hi then
-			local L = ex * ex + ez * ez
-			local t = L == 0 and lo or max(lo, min(hi, ((px - vx[a]) * ex + (pz - vz[a]) * ez) / L))
-			local qx, qz = vx[a] + t * ex, vz[a] + t * ez
-			local dx, dz = qx - px, qz - pz
-			local dd = dx * dx + dz * dz
-			if not best or dd < best then best, bx, bz, bh = dd, qx, qz, vh[a] + t * dh end
-		end
+		local L = ex * ex + ez * ez
+		local t = L == 0 and 0 or max(0, min(1, ((px - vx[a]) * ex + (pz - vz[a]) * ez) / L))
+		local qx, qz = vx[a] + t * ex, vz[a] + t * ez
+		local dx, dz = qx - px, qz - pz
+		local dd = dx * dx + dz * dz
+		if not best or dd < best then best, bx, bz = dd, qx, qz end
 	end
-	if best then return bx, bz, sqrt(best), bh end
+	if best then return bx, bz, sqrt(best) end
 end
 -- the point px, pz (cells) of an ADT in the cells of the one dx, dz over from it (dx along vx), where it is within OFF
 -- yards of that one: the ADTs a place off the mesh is looked for in (standing, T.Load)
@@ -938,39 +883,48 @@ local function transit(p) return p.node or p.transport or p.transfer or p.passag
 
 local function failedTile(A) return A == "fail" and "unreadable" or A == false and "nowhere" or "unread" end
 
--- Surface references are meaningful only for their map, bake and contact point.
--- A computed boundary from Approach already lies on its edge (subject to rounding).
-local function standing(get, point, out, allowEdge, candBuf, wasComp)
-	local x, y, z, ze = point.x, point.y, point.z, point.ze
+-- Where a point stands: its polygons into out (four a polygon: polygon, ADT key, x, y) -> how many, or nil and why.
+-- A place already located (a, p of this dataset) is checked: its polygon still holds it, and with a height is still on
+-- the floor nearest it. Else T.Locate's one rule, Detour's dtNavMeshQuery::findNearestPoly: of the polygons within
+-- OFF, the nearest; one the point is over at its distance there (nearestFloor's: the floor nearest the height), any
+-- other at the distance to its nearest point (with no height, the polygons holding the point are nearest, and the
+-- others only when none holds it, by their nearest points). A destination (not allowEdge) stands only on a polygon
+-- holding it.
+local function standing(get, point, out, allowEdge, candBuf)
+	local x, y, z = point.x, point.y, point.z
 	local a, p = point.a, point.p
+	local cand = candBuf or {}
 	if a or p then
 		if not (a and p and point.dataset and point.dataset == T.Dataset(point.c)) then return nil, "stale surface" end
 		local A = get(a)
 		if not A or A == "fail" then return nil, failedTile(A) end
+		local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
 		if point.floors then
-			for i,q in ipairs(point.floors) do
-				if not A.pn[q] or not holds(A,q,(y-A.y0)/CS,(x-A.x0)/CS) then return nil,"invalid surface" end
-				local j=(i-1)*4
-				out[j+1],out[j+2],out[j+3],out[j+4]=q,a,x,y
+			for i, q in ipairs(point.floors) do
+				if not A.pn[q] or not holds(A, q, px, pz) then return nil, "invalid surface" end
+				local j = (i - 1) * 4
+				out[j + 1], out[j + 2], out[j + 3], out[j + 4] = q, a, x, y
 			end
 			return #point.floors
 		end
 		if not A.pn[p] then return nil, "invalid surface" end
 		if point.contacts then
-			local candidates = candBuf or {}
-			local n=holding(A,x,y,candidates,z,ze)
-			if n~=#point.contacts then return nil,"stale surface" end
-			for i=1,n do
-				if candidates[i]~=point.contacts[i] or A.pc[candidates[i]]~=A.pc[p] then return nil,"invalid surface" end
-				local j=(i-1)*4
-				out[j+1],out[j+2],out[j+3],out[j+4]=candidates[i],a,x,y
+			local n = floorOf(A, px, pz, z, cand)
+			if n ~= #point.contacts then return nil, "stale surface" end
+			for i = 1, n do
+				if cand[i] ~= point.contacts[i] then return nil, "invalid surface" end
+				local j = (i - 1) * 4
+				out[j + 1], out[j + 2], out[j + 3], out[j + 4] = cand[i], a, x, y
 			end
 			return n
 		end
 		if not point.boundary then
+			if not holds(A, p, px, pz) then return nil, "invalid surface" end
 			if z then
-				if holding(A, x, y, out, z, ze, p) == 0 then return nil, "invalid surface" end
-			elseif not holds(A,p,(y-A.y0)/CS,(x-A.x0)/CS) then return nil, "invalid surface" end
+				local n, on = floorOf(A, px, pz, z, cand), false
+				for i = 1, n or 0 do on = on or cand[i] == p end
+				if not on then return nil, "invalid surface" end
+			end
 		end
 		out[1], out[2], out[3], out[4] = p, a, x, y
 		return 1
@@ -981,83 +935,54 @@ local function standing(get, point, out, allowEdge, candBuf, wasComp)
 	local A = get(key)
 	if A == false and not allowEdge then return nil, "no destination walking tile" end
 	if not A or A == "fail" then return nil, failedTile(A) end
-	local cand = candBuf or {}
-	local m, level, rejectedGround = holding(A, x, y, cand, z, ze)
-	if level == false then return nil, "floors", A, cand end
-	if m > 0 then
-		for i = 2, m do
-			if A.pc[cand[i]] ~= A.pc[cand[1]] then return nil, "floors", A, cand end
-		end
-		for i = 0, m - 1 do out[4 * i + 1], out[4 * i + 2], out[4 * i + 3], out[4 * i + 4] = cand[i + 1], key, x, y end
-		return m
-	end
-	if not allowEdge then return nil, "nowhere" end
 	local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
-	-- off the mesh: the nearest point within OFF yards, of the polygons of the ADTs it reaches.
-	-- An edge on the same bare terrain that rejected this exact contact cannot outrank it (Silithus depression),
-	-- while an elevated deck/balcony (> 6.5 yd above that bare ground) remains reachable. When already projecting off-mesh
-	-- from `wasComp`, prefer an edge on `wasComp` over an unrelated disconnected trim polygon.
-	local r = OFF / CS
-	local bq, bk, bx, by, bd
-	local bqS, bkS, bxS, byS, bdS
-	for dx = -1, 1 do
-		for dz = -1, 1 do
-			local qx, qz = within(px, pz, dx, dz)
-			local B = qx and A
-			if B and (dx ~= 0 or dz ~= 0) then
-				local k = keyAt(tx - dx, ty - dz)
-				B = false
-				if k then B = get(k) end
-				if B == nil or B == "fail" then return nil, failedTile(B) end
-			end
-			if B then
-				local pn, pv, vx, vz, pc = B.pn, B.pv, B.vx, B.vz, B.pc
-				local qx0, qx1, qz0, qz1 = qx - r, qx + r, qz - r, qz + r
-				local function consider(q)
-					local e, n = (q - 1) * NVP, pn[q]
-					local v1 = pv[e + 1]
-					local x0, x1, z0, z1 = vx[v1], vx[v1], vz[v1], vz[v1]
-					for j = 2, n do
-						local v = pv[e + j]
-						local xv, zv = vx[v], vz[v]
-						if xv < x0 then x0 = xv elseif xv > x1 then x1 = xv end
-						if zv < z0 then z0 = zv elseif zv > z1 then z1 = zv end
-					end
-					if x1 >= qx0 and x0 <= qx1 and z1 >= qz0 and z0 <= qz1 then
-						local sx, sz, dd, h = nearestOn(B, q, qx, qz, z, ze)
-						if dd and dd <= r and (not rejectedGround or abs(h - rejectedGround) * CH > 6.5) then
-							if wasComp and pc[q] == wasComp then
-								if not bdS or dd < bdS then
-									bqS, bkS, bxS, byS, bdS = q, B.key, B.x0 + sz * CS, B.y0 + sx * CS, dd
+	local n, d = floorOf(A, px, pz, z, cand)
+	if not n and d == "floors" then return nil, "floors", A, cand end
+	if allowEdge and (z or not n) then
+		local r = OFF / CS
+		local best = n and d
+		local bq, bk, bx, by
+		for dx = -1, 1 do
+			for dz = -1, 1 do
+				local qx, qz = within(px, pz, dx, dz)
+				local B = qx and A
+				if B and (dx ~= 0 or dz ~= 0) then
+					local k = keyAt(tx - dx, ty - dz)
+					B = false
+					if k then B = get(k) end
+					if B == nil or B == "fail" then return nil, failedTile(B) end
+				end
+				if B then
+					local g = B.loc
+					local bx0, bx1 = max(0, floor((qx - r) / LSTEP)), min(LSUB - 1, floor((qx + r) / LSTEP))
+					local bz0, bz1 = max(0, floor((qz - r) / LSTEP)), min(LSUB - 1, floor((qz + r) / LSTEP))
+					for gx = bx0, bx1 do
+						for gz = bz0, bz1 do
+							local list = g[gx * LSUB + gz + 1]
+							for i = 1, list and #list or 0 do
+								local q = list[i]
+								local sx, sz, dd = nearestOn(B, q, qx, qz)
+								if dd <= r and not holds(B, q, qx, qz) then
+									local dist = dd * CS
+									if z then dist = sqrt(dist * dist + (heightAt(B, q, sx, sz) * CH - z) ^ 2) end
+									if not best or dist < best then
+										best, bq, bk, bx, by = dist, q, B.key, B.x0 + sz * CS, B.y0 + sx * CS
+									end
 								end
-							elseif not bd or dd < bd then
-								bq, bk, bx, by, bd = q, B.key, B.x0 + sz * CS, B.y0 + sx * CS, dd
 							end
 						end
 					end
 				end
-				local g = B.loc
-				local bx0, bx1 = max(0, floor(qx0 / LSTEP)), min(LSUB - 1, floor(qx1 / LSTEP))
-				local bz0, bz1 = max(0, floor(qz0 / LSTEP)), min(LSUB - 1, floor(qz1 / LSTEP))
-				for bx = bx0, bx1 do
-					local row = bx * LSUB + 1
-					for bz = bz0, bz1 do
-						local list = g[row + bz]
-						if list then
-							for i = 1, #list do consider(list[i]) end
-						end
-					end
-				end
 			end
 		end
+		if bq then
+			out[1], out[2], out[3], out[4] = bq, bk, bx, by
+			return 1
+		end
 	end
-	if bqS then
-		out[1], out[2], out[3], out[4] = bqS, bkS, bxS, byS
-		return 1
-	end
-	if not bq then return nil, "nowhere" end
-	out[1], out[2], out[3], out[4] = bq, bk, bx, by
-	return 1
+	if not n then return nil, "nowhere" end
+	for i = 0, n - 1 do out[4 * i + 1], out[4 * i + 2], out[4 * i + 3], out[4 * i + 4] = cand[i + 1], key, x, y end
+	return n
 end
 
 -- Moving along the surface (Detour's dtNavMeshQuery::moveAlongSurface): T.Locate's move from the place it kept, and the
@@ -1166,18 +1091,16 @@ local locC, locD
 local function locGet(key) return adt(locC, locD, key, nil, true) end
 local locOut, locPt, locCand = {}, {}, {}
 
-function T.Locate(c, x, y, z, was, ze)
+function T.Locate(c, x, y, z, was)
 	local d = T.Maps[c]
 	local state = not d and answer(name(c))
 	if state == "none" then return nil, "no map" end
 	if d and d.corrupt or state == "corrupt" then return nil, "unreadable" end
 	if not d or not d.partOf then return nil, "unread" end
 	local dataset = T.Dataset(c)
-	local synthZ, wasComp = false, nil
 	if not z and was and not was.off and was.c == c and was.dataset == dataset then
 		local A = adt(c, d, was.a, nil, true)
 		if A and A ~= "fail" then
-			wasComp = A.pc[was.p]
 			local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
 			-- (kept, its point the one last located on it: the next move begins there)
 			if holds(A, was.p, px, pz) then
@@ -1190,27 +1113,18 @@ function T.Locate(c, x, y, z, was, ze)
 			-- left by an edge no portal crosses, with no height given: at was's height where it left it (taken as the only
 			-- polygon holding the point, the ground under the Orgrimmar gate's deck stood the player there whenever they
 			-- brushed its parapet, and the arrow sent them along the ground, 2026-12-10)
-			local _, _, _, h = nearestOn(A, was.p, px, pz)
-			z, synthZ = h * CH, true
+			local bx, bz = nearestOn(A, was.p, px, pz)
+			z = heightAt(A, was.p, bx, bz) * CH
 		end
 	elseif not z and was and was.off and was.c == c and was.dataset == dataset then
 		local A = adt(c,d,was.a,nil,true)
 		if A and A~="fail" then
-			wasComp = A.pc[was.p]
-			local _,_,_,h = nearestOn(A,was.p,(was.y-A.y0)/CS,(was.x-A.x0)/CS)
-			z, synthZ = h*CH,true
+			z = heightAt(A, was.p, (was.y - A.y0) / CS, (was.x - A.x0) / CS) * CH
 		end
 	end
 	locC, locD = c, d
-	locPt.x, locPt.y, locPt.z, locPt.ze = x, y, z, ze
-	local m, why = standing(locGet, locPt, locOut, true, locCand, wasComp)
-	if not m and synthZ and why == "nowhere" then
-		-- If multiple stacked floors exist here (rather than single ground under a deck), report "floors"
-		-- immediately so callers can probe real height instead of stranding a frame on stale synthesized "nowhere".
-		locPt.z = nil
-		local m2, why2 = standing(locGet, locPt, locOut, true, locCand, wasComp)
-		if not m2 and why2 == "floors" then return nil, "floors" end
-	end
+	locPt.x, locPt.y, locPt.z = x, y, z
+	local m, why = standing(locGet, locPt, locOut, true, locCand)
 	if not m then return nil, why end
 	local off = x ~= locOut[3] or y ~= locOut[4]
 	if was and m == 1 and not was.contacts and was.c == c and was.dataset == dataset
@@ -1376,10 +1290,9 @@ function T.Reach(inst, points)
 			local A = need(J, inst, d, select(1, T.TileAt(p.x, p.y)) or -1, hold, true)
 			if A == nil then return nil end
 			if A then
-				local m, level = holding(A, p.x, p.y, cand, p.z, p.ze)
+				local m = floorOf(A, (p.y - A.y0) / CS, (p.x - A.x0) / CS, p.z, cand)
 				local one
-				if level == false then m = 0 end
-				for i = 1, m do
+				for i = 1, m or 0 do
 					local c = A.pc[cand[i]]
 					if one == nil then one = c elseif one ~= c then one = false end
 				end
@@ -1460,24 +1373,25 @@ local function sampleGround(inst, d, key)
 		if not A then d.ground[key] = nil return nil end
 		local surf = {}
 		local changes, work = {}, 0
-		local vx, vz, vh, pv, pn = A.vx, A.vz, A.vh, A.pv, A.pn
+		local s, nt, ot = A.db, A.dt, A.dot
 		for p = 1, A.np do
 			local c = A.pc[p]
 			local component = byte(d.fixed, c + 1) > 0 and 1 or c + 2
 			local tag = A.pw[p] and -component or component
-			local e, n = (p - 1) * NVP, pn[p]
 			local sums, counts = {}, {}
-			local a = pv[e + 1]
-			for t = 2, n - 1 do
-				local b, cc = pv[e + t], pv[e + t + 1]
-				local den = (vz[b] - vz[cc]) * (vx[a] - vx[cc]) + (vx[cc] - vx[b]) * (vz[a] - vz[cc])
+			local v0 = A.dvb[p] + 1
+			-- the polygon's detail triangles (its height: heightAt's)
+			for t = A.dtb[p] + 1, A.dtb[p + 1] do
+				local ax, az, ha = dvert(A, v0 + byte(s, ot + t))
+				local bx, bz, hb = dvert(A, v0 + byte(s, ot + nt + t))
+				local cx, cz, hc = dvert(A, v0 + byte(s, ot + 2 * nt + t))
+				local den = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
 				if den ~= 0 then
-					local x0, x1 = min(vx[a], vx[b], vx[cc]), max(vx[a], vx[b], vx[cc])
-					local z0, z1 = min(vz[a], vz[b], vz[cc]), max(vz[a], vz[b], vz[cc])
+					local x0, x1 = min(ax, bx, cx), max(ax, bx, cx)
+					local z0, z1 = min(az, bz, cz), max(az, bz, cz)
 					-- the triangle's terms read once, not at every sample (the same sums in the same order:
 					-- the same answers; each sample's table reads were most of an ADT's 0.36 s, 2026-12-10)
-					local ax1, az1, ax2, az2 = vz[b] - vz[cc], vx[cc] - vx[b], vz[cc] - vz[a], vx[a] - vx[cc]
-					local cx, cz, ha, hb, hc = vx[cc], vz[cc], vh[a], vh[b], vh[cc]
+					local ax1, az1, ax2, az2 = bz - cz, cx - bx, cz - az, ax - cx
 					local s0, s1 = max(ceil((z0 - 1) / 2), 0), min(floor((z1 - 1) / 2), 511)
 					-- sample points at odd cells: 2s + 1
 					for sx = max(ceil((x0 - 1) / 2), 0), min(floor((x1 - 1) / 2), 511) do
@@ -2014,13 +1928,9 @@ local function straighten(W, chain, vias, pace)
 			local t = ((A.tx[k] - A.vx[a]) * ex + (A.tz[k] - A.vz[a]) * ez) / L2
 			local takeoff = { A.x0 + A.tz[k]*CS, A.y0 + A.tx[k]*CS, (A.vh[a]+t*eh)*CH }
 			local nx, ny = n[1], n[2]
-			local land, q = W.adtOf(floor(n[3]/65536)), n[3]%65536
-			local px,pz = (ny-land.y0)/CS, (nx-land.x0)/CS
-			local _, h = holds(land,q,px,pz)
-			if not h then h = select(4, nearestOn(land,q,px,pz)) end
-			local nz = h * CH
+			-- (a landing's height is its polygon's detail mesh's, read only where a place is located: not carried)
 			items[#items + 1] = { "P", takeoff, takeoff, sp, via, false, drop = true }
-			items[#items + 1] = { "F", nx, ny, nz, true, run, node = idx }
+			items[#items + 1] = { "F", nx, ny, nil, true, run, node = idx }
 		else
 			local gp = W.goals[via]
 			local nz = W.to.z
@@ -2914,12 +2824,14 @@ function T.InPassage(at, x, y, link, z, ze, crossing)
 		rise = max(0,t*length-link.riseFrom)/(length-link.riseFrom)
 	end
 	local floorZ = a.z+(b.z-a.z)*rise
-	if z then return compatible(floorZ/CH,z,ze),floorZ,t end
+	if z then return abs(floorZ - z) <= CLIMB * CH + (ze or 0),floorZ,t end
 	if crossing then return true,floorZ,t end
 	if not at or not at.a or not at.p or at.c ~= a.c or at.dataset ~= T.Dataset(a.c) then return false end
 	local A, p = polyAt(at.c, at.a*65536+at.p)
-	if not A then return false end
-	return holding(A,at.x,at.y,locCand,floorZ,nil,p)>0,floorZ,t
+	if not A or not A.db then return false end
+	local n = floorOf(A, (at.y - A.y0) / CS, (at.x - A.x0) / CS, floorZ, locCand)
+	for i = 1, n or 0 do if locCand[i] == p then return true,floorZ,t end end
+	return false,floorZ,t
 end
 
 -- A clear ray establishes the exact polygon at a shared vertex. Between
@@ -3164,9 +3076,11 @@ end
 -- its drops worked out
 T.Mesh = { adt = adt, neighbours = neighbours, dropsOf = dropsOf }
 
--- Prefer contacts accessible without dropping. A start or jump can also
--- put the player on a component outside the fixed travel network.
-local function pinContact(places, src, surface, d, A, cand, pin)
+-- The floors under a destination's point that the start reaches without a drop (a start or a jump can also put the
+-- player on a component outside the fixed travel network): of A's polygons holding the point (holdingAt's floors),
+-- those of a reachable component -> them, each one's floor (from 1), how many floors
+local PIN_OUT, PIN_FL = {}, {}
+local function pinFloors(places, src, surface, d, A, pin)
 	local extra = {}
 	if places[1].c == pin.c then for c in pairs(src) do extra[c] = true end end
 	for i = 3, #places do
@@ -3176,16 +3090,23 @@ local function pinContact(places, src, surface, d, A, cand, pin)
 			for c in pairs(set) do extra[c] = true end
 		end
 	end
-	local floors, level, stacked = {}
-	for _,p in ipairs(cand) do
+	local m = holdingAt(A, (pin.y - A.y0) / CS, (pin.x - A.x0) / CS, PIN_OUT, PIN_FL)
+	local floors, fl, number, n = {}, {}, {}, 0
+	for i = 1, m do
+		local p = PIN_OUT[i]
 		local c = A.pc[p]
 		if extra[c] or byte(d.fixed, c + 1) == 2 then
-			local _, h = holds(A, p, (pin.y - A.y0) / CS, (pin.x - A.x0) / CS)
-			if floors[1] and (level ~= h or A.pc[floors[1]] ~= c) then stacked = true end
-			floors[#floors+1],level = p,h
+			if not number[PIN_FL[i]] then n = n + 1 number[PIN_FL[i]] = n end
+			floors[#floors + 1], fl[#fl + 1] = p, number[PIN_FL[i]]
 		end
 	end
-	return floors,stacked
+	return floors, fl, n
+end
+-- a deck of a destination: the point on polygon p of A, its height there (yards)
+local function deck(point, A, p)
+	return {c=point.c,x=point.x,y=point.y,a=A.key,p=p,dataset=T.Dataset(point.c),radius=point.radius,
+		visit=point.visit,h=heightAt(A, p, (point.y - A.y0) / CS, (point.x - A.x0) / CS)*CH,
+		key=point.key .. "/deck/" .. A.key .. "/" .. p}
 end
 
 -- Resolve the exact endpoint before pricing walks. Only an unconstrained pin
@@ -3301,12 +3222,6 @@ local function approachContact(J, d, hold, pin)
 	return {c=c,x=w.x,y=w.y,a=tile.key,p=floor,dataset=at.dataset,interaction=true,
 		key=table.concat({pin.key,"window",tile.key,floor,("%.17g"):format(w.x),("%.17g"):format(w.y)}, "/")}
 end
--- a deck of a destination: the point on polygon p of A, its height there (yards)
-local function deck(point, A, p)
-	local _, h = holds(A, p, (point.y - A.y0) / CS, (point.x - A.x0) / CS)
-	return {c=point.c,x=point.x,y=point.y,a=A.key,p=p,dataset=T.Dataset(point.c),radius=point.radius,
-		visit=point.visit,h=h*CH,key=point.key .. "/deck/" .. A.key .. "/" .. p}
-end
 function T.Approach(places, flights, memo, policy)
 	local J = job(function(J)
 		local hold = {}
@@ -3346,71 +3261,75 @@ function T.Approach(places, flights, memo, policy)
 				target, d, issue = surface(pin)
 			end
 		end
-		-- An anonymous XY pin has no required deck. Service reports do:
-		-- travel time cannot distinguish the shop from its roof, so each
-		-- deck the report stands over is a candidate (T.Plan's decks).
+		-- An anonymous XY pin has no required deck: over several floors it is any of them. Any other place does: travel
+		-- time cannot tell the shop from its roof, so the decks it may be on are a set, never priced apart (T.Plan's
+		-- decks): from all its visits (its claim's reported positions) where its own point does not settle it, each
+		-- visit's floor where one floor holds it and every reachable floor under it where several do; where no visit
+		-- gives one, its own point's floors. A deck is a component, and where one point stands over several floors of a
+		-- component, its floor there too. One deck is the destination.
 		local mapPin = (pin.visits or pin.locationKind) and not (pin.z or pin.a or pin.interaction or pin.window)
-		local decks
-		local function resolve(point)
-			if issue ~= "floors" or point.z or point.interaction or point.a then return point end
-			local floors,stacked = pinContact(places, src, surface, d, tile, candidates, point)
+		local stacked
+		if issue == "floors" and not (pin.z or pin.interaction or pin.a) then
+			local floors, _, n = pinFloors(places, src, surface, d, tile, pin)
 			if not floors[1] then
-				if mapPin then issue="nowhere" end
-				return point
+				if mapPin then issue = "nowhere" end
+			elseif n == 1 or pin.locationKind == "pin" and not pin.visits then
+				for _, p in ipairs(floors) do target[tile.pc[p]] = true end
+				issue = nil
+				pin = {c=pin.c,x=pin.x,y=pin.y,visit=pin.visit,visits=pin.visits,radius=pin.radius,
+					a=tile.key,p=floors[1],floors=n > 1 and floors,dataset=T.Dataset(pin.c),
+					key=pin.key .. "/" .. tile.key .. "/" .. table.concat(floors,",")}
+			else
+				stacked = true
 			end
-			if stacked and (point.locationKind ~= "pin" or point.visits) then
-				-- (one deck per component and height: polygons meeting under the point are one floor)
-				if point == pin then
-					local seen = {}
-					decks = {}
-					for _,p in ipairs(floors) do
-						local q = deck(point, tile, p)
-						local id = tile.pc[p] .. "/" .. q.h
-						if not seen[id] then seen[id], decks[#decks+1] = true, q end
-					end
-				end
-				return point
-			end
-			for _,p in ipairs(floors) do target[tile.pc[p]]=true end
-			issue=nil
-			return {c=point.c,x=point.x,y=point.y,visit=point.visit,visits=point.visits,radius=point.radius,
-				a=tile.key,p=floors[1],floors=stacked and floors,dataset=T.Dataset(point.c),
-				key=point.key .. "/" .. tile.key .. "/" .. table.concat(floors,",")}
 		end
-		pin = resolve(pin)
-		-- A recorded visit on a single floor settles an ambiguous centre. Visits
-		-- in different components are each a candidate deck, never priced apart.
 		local visits
-		if mapPin and (issue == "nowhere" or issue == "floors") and pin.visits then
-			local found,count,prior,original={},0,target,issue
-			for _, v in ipairs(pin.visits) do
-				if v.c == pin.c and (v.x-pin.x)^2+(v.y-pin.y)^2 <= v.span^2 then
-					local q = {c=v.c,x=v.x,y=v.y,visit=true,
-						key=pin.key .. ("/visit/%.17g/%.17g"):format(v.x,v.y)}
-					target, d, issue, tile, candidates = surface(q)
-					q = resolve(q)
-					if issue=="unreadable" then return nil,"destination walking map unreadable" end
-					if not issue then
-						for comp in pairs(target) do
-							if not found[comp] then count = count + 1 end
-							if not found[comp] or q.key<found[comp].key then found[comp]=q end
-						end
-					end
+		if stacked or mapPin and issue == "nowhere" then
+			local decks, byKey = {}, {}
+			local function add(q, key)
+				local at = byKey[key]
+				if not at then
+					decks[#decks + 1], byKey[key] = q, #decks + 1
+				elseif q.key < decks[at].key then
+					decks[at] = q
 				end
 			end
-			if count > 1 then
-				decks = {}
-				for _,q in pairs(found) do
-					local out = {}
-					standing(contacts(J, q.c, d, hold, true), q, out, false)
-					decks[#decks+1] = deck(q, hold[q.c * 4096 + out[2]], out[1])
+			-- every deck point may be on, into the set; nil when the map would not read
+			local function decksOf(point)
+				local out = {}
+				local m, why, A = standing(contacts(J, point.c, d, hold, true), point, out, false)
+				if m then
+					A = hold[point.c * 4096 + out[2]]
+					add(deck(point, A, out[1]), "" .. A.pc[out[1]])
+				elseif why == "floors" then
+					local floors, fl = pinFloors(places, src, surface, d, A, point)
+					local per = {}
+					for _, p in ipairs(floors) do per[A.pc[p]] = (per[A.pc[p]] or 0) + 1 end
+					for i, p in ipairs(floors) do
+						local c = A.pc[p]
+						add(deck(point, A, p), per[c] > 1 and c .. "/" .. A.key .. "/" .. fl[i] or "" .. c)
+					end
+				elseif why == "unreadable" then
+					return nil
 				end
-			elseif count == 1 then target,visits,issue=found,found,nil
-			else issue,target=original,prior end
-		end
-		if decks and issue then
-			table.sort(decks, function(a, b) return a.h < b.h or a.h == b.h and a.key < b.key end)
-			return nil, T.UNKNOWN_FLOOR, decks
+				return true
+			end
+			for _, v in ipairs(mapPin and pin.visits or NONE) do
+				if v.c == pin.c and (v.x-pin.x)^2+(v.y-pin.y)^2 <= v.span^2
+					and not decksOf({c=v.c,x=v.x,y=v.y,visit=true,key=pin.key .. ("/visit/%.17g/%.17g"):format(v.x,v.y)}) then
+					return nil, "destination walking map unreadable"
+				end
+			end
+			if not decks[1] and stacked and not decksOf(pin) then return nil, "destination walking map unreadable" end
+			if decks[2] then
+				table.sort(decks, function(a, b) return a.h < b.h or a.h == b.h and a.key < b.key end)
+				return nil, T.UNKNOWN_FLOOR, decks
+			end
+			if decks[1] then
+				local q = decks[1]
+				local c = hold[q.c * 4096 + q.a].pc[q.p]
+				target, visits, issue = { [c] = true }, { [c] = q }, nil
+			end
 		end
 		if issue == "floors" then return nil, T.UNKNOWN_FLOOR end
 		if issue == "unreadable" then return nil, "destination walking map unreadable" end
@@ -3469,14 +3388,14 @@ function T.Approach(places, flights, memo, policy)
 								for p = 1, A.np do
 									local c = A.pc[p]
 									if not allowed or allowed[c] then
-										local sx, sz, dd, h = nearestOn(A, p, px, pz)
+										local sx, sz, dd = nearestOn(A, p, px, pz)
 										dd = dd * CS
 										if not best or dd*dd < best then best,found = dd*dd,{} end
 										if dd*dd == best then
 											local old = found[c]
 											if not old or A.key < old.a or A.key == old.a and p < old.p then
 												local x,y = A.x0+sz*CS,A.y0+sx*CS
-												found[c] = {c=pin.c,x=x,y=y,z=h*CH,a=A.key,p=p,dataset=T.Dataset(pin.c),
+												found[c] = {c=pin.c,x=x,y=y,z=heightAt(A,p,sx,sz)*CH,a=A.key,p=p,dataset=T.Dataset(pin.c),
 													boundary=true,key=("s%d/%d/%d/%.17g/%.17g"):format(pin.c,A.key,p,x,y)}
 											end
 										end

@@ -8,9 +8,9 @@
         addon needs WowCompanion_Travel and is in the WowCompanion group.
 
     pack(M, K) -> the strings, with K landmarks' labels (bound.labels, MARKS unless given)
-    tile_bytes(v, P, water, base, drops, comps, nei, regs, seams, groups, inlands, K, terrain) -> an ADT's bytes before compression;
-    read back whole by unpack_tile(b, K) here, and in game by Walk.lua alone (tools/test_walkmaps.py holds each to
-    what was packed)
+    tile_bytes(v, P, water, base, drops, comps, nei, regs, seams, groups, inlands, K) -> an ADT's bytes before
+    compression, and detail_bytes(A, po) its detail mesh's; read back whole by unpack_tile(b, K) and
+    unpack_detail(b, count) here, and in game by Walk.lua alone (tools/test_walkmaps.py holds each to what was packed)
 
 An ADT's bytes (little endian; "planes": a field of n values w bytes wide written as its w byte planes, low first,
 which zlib does well on). Vertices are ordered along a Morton curve of (vx, vz), each polygon begins at its least
@@ -51,12 +51,20 @@ vertex (its winding kept), polygons ordered by that vertex, then by their others
               ALT lower bound)
 So the neighbours are mesh.py's exactly: Walk.lua applies the rule, then the rows. Where a point is (which polygons hold
 it) is not packed: Walk.lua finds it when it locates a place on an ADT.
-The tile ends with the bare terrain's 129² corner and 128² centre heights in two byte planes
-(1/16 yard, biased by 32768; centre 65535 means not bare), then their total count as uint16, zero if absent.
+
+An ADT's detail mesh (Recast's rcPolyMeshDetail, mesh.py's: each polygon's height at every point), its own bytes, in
+the polygons' order:
+    verts     np x uint8: the polygon's detail vertices (its own vertices first, as Recast gave them)
+    tris      np x uint8: its detail triangles
+    vx, vz    the detail vertices (each polygon's in turn) as float32 4 byte planes: cells, as the polygons' vertices
+    vy        the same as uint16 planes: voxels over the ADT's base, as the polygons' vertices
+    a, b, c   the triangles (each polygon's in turn), uint8 each as one plane: three of the polygon's detail vertices
+It is cut into pieces of at most CHUNK bytes, each a string of its own that may lie in another part than the ADT.
 
 The map's part: reach (a byte a component: 2 walked to from a fixed place, 1 by a drop only, 0 not), drops (pairs
-of uint32 as planes: a component a drop leaves, the one it lands in) and parts (a byte an ADT, 64 x ty + tx, its
-part, 0 none), each zlib then base64, marks (the landmarks the labels are of, K), and places (for each fixed travel
+of uint32 as planes: a component a drop leaves, the one it lands in), parts (a byte an ADT, 64 x ty + tx, its
+part, 0 none) and details (for each ADT with polygons, by key: uint16 key, uint8 pieces, then each piece's part as a
+byte; the pieces are D[key * 256 + piece] in their parts), each zlib then base64, marks (the landmarks the labels are of, K), and places (for each fixed travel
 node, dock or lift, { x, y, z or false, comp, ... } so T.Approach and T.Walk read no ADT to know its
 components). Strings are zlib (C_EncodingUtil.DecompressString's) in base64 (DecodeBase64's).
 """
@@ -80,11 +88,6 @@ FILE = 384 << 10
 CHUNK = 64 << 10
 # two-direction landmarks of the bound (tools/nav/bound.py): K backward + K forward = 16 uint16/node
 MARKS = 8
-
-
-TERRAIN_BYTES = 68098  # 2048 vbits + 4257*2 anchors + 12384*2 row4 deltas + 16384*2 inner residuals
-_ROW4_NON_ANCHOR = (np.arange(129) % 4) != 0
-_ROW4_LEFT = np.flatnonzero(_ROW4_NON_ANCHOR) - 1
 
 
 def planes(a, width):
@@ -129,39 +132,6 @@ def _per_poly_undelta(poly, deltas, mod=0):
     return (out & 0xFFFF) if mod else out
 
 
-def terrain_bytes_from_q(t):
-    """Encode already-quantized 33025-element terrain height array (1/16 yd biased by 32768, 65535=invalid) in row4 O(1) lossless format."""
-    if len(t) == 0:
-        return b"\0\0"
-    o = np.asarray(t[:129 * 129], np.int64).reshape(129, 129)
-    inn = np.asarray(t[129 * 129:], np.int64).reshape(128, 128)
-    valid = inn != 65535
-    if not valid.any():
-        return b"\0\0"
-    vbits = np.packbits(valid.ravel(), bitorder="little").tobytes()
-    anchors = o[:, ::4]
-    deltas = o[:, _ROW4_NON_ANCHOR] - o[:, _ROW4_LEFT]
-    mean4 = (o[:-1, :-1] + o[1:, :-1] + o[:-1, 1:] + o[1:, 1:]) >> 2
-    res_i = np.where(valid, inn - mean4, 0)
-    return (vbits + planes(anchors.ravel(), 2) + planes(zigzag16(deltas.ravel()), 2)
-            + planes(zigzag16(res_i.ravel()), 2) + (33025).to_bytes(2, "little"))
-
-
-def terrain_bytes(outer, inner, valid):
-    if not valid.any():
-        return b"\0\0"
-    corners = np.zeros_like(outer, bool)
-    for i in range(2):
-        for j in range(2):
-            corners[i:i+128, j:j+128] |= valid
-    heights = np.r_[np.where(corners, outer, 0).ravel(), np.where(valid, inner, 0).ravel()]
-    q = np.rint(heights*16) + 32768
-    if not ((q >= 0) & (q < 65535)).all():
-        raise ValueError("unrepresentable bare terrain")
-    q[129*129:][~valid.ravel()] = 65535
-    return terrain_bytes_from_q(q.astype(np.int64))
-
-
 def morton(x, z):
     out = np.zeros(len(x), np.int64)
     for bit in range(11):
@@ -186,7 +156,7 @@ def order(A):
     return v[vo], P[po], po, turn
 
 
-def tile_bytes(v, P, water, base, drops, comps, nei, regs, seams, groups, inlands, K, terrain):
+def tile_bytes(v, P, water, base, drops, comps, nei, regs, seams, groups, inlands, K):
     """An ADT's bytes: v (n,3) and P (m, NVP) as order() gives them, water (m bool), base (voxels), drops (rows:
     takeoff polygon, edge, slot, dx, dz, landing polygon, its list: 0 landing in the takeoff's region, 1 in another
     region of the ADT, 2 in another ADT; in order), comps (m) the map's
@@ -238,8 +208,44 @@ def tile_bytes(v, P, water, base, drops, comps, nei, regs, seams, groups, inland
     if len(ipolys):
         parts.append(planes(np.diff(ipolys, prepend=0) & 0xFFFF, 2))
         parts += [planes(zigzag16(np.diff(ilab[:, i].astype(np.int64), prepend=0)), 2) for i in range(K)]
-    parts.append(terrain)
     return b"".join(parts)
+
+
+def detail_bytes(A, po):
+    """The detail mesh of A (mesh.Adt) in order()'s polygon order (the module's docstring says the bytes)."""
+    verts = [A.dverts[i] for i in po]
+    tris = [A.dtris[i] for i in po]
+    nv = np.array([len(v) for v in verts], np.int64)
+    nt = np.array([len(t) for t in tris], np.int64)
+    verts = np.concatenate(verts) if verts else np.zeros((0, 3))
+    tris = np.concatenate(tris).reshape(-1, 3) if tris else np.zeros((0, 3), np.int64)
+    if (nv > 255).any() or (nt > 255).any():
+        raise ValueError("a polygon's detail past a byte")
+    f32 = lambda a: np.ascontiguousarray(np.asarray(a, "<f4")).view("<u4")
+    return b"".join([nv.astype(np.uint8).tobytes(), nt.astype(np.uint8).tobytes(),
+                     planes(f32(verts[:, 0]), 4), planes(f32(verts[:, 2]), 4), planes(verts[:, 1].astype(np.int64) & 0xFFFF, 2),
+                     tris[:, 0].astype(np.uint8).tobytes(), tris[:, 1].astype(np.uint8).tobytes(),
+                     tris[:, 2].astype(np.uint8).tobytes()])
+
+
+def unpack_detail(b, count):
+    """detail_bytes read back for count polygons: [(verts (k, 3: vx, vy, vz), tris (t, 3))] a polygon."""
+    nv = np.frombuffer(b, np.uint8, count, 0).astype(np.int64)
+    nt = np.frombuffer(b, np.uint8, count, count).astype(np.int64)
+    e, t, at = int(nv.sum()), int(nt.sum()), 2 * count
+
+    def take(n, width, kind):
+        nonlocal at
+        raw = np.stack([np.frombuffer(b, np.uint8, n, at + k * n) for k in range(width)], 1).copy()
+        at += width * n
+        return raw.view(kind).reshape(-1)
+    vx, vz = take(e, 4, "<f4").astype(np.float64), take(e, 4, "<f4").astype(np.float64)
+    vy = take(e, 2, "<u2").astype(np.float64)
+    tris = np.stack([np.frombuffer(b, np.uint8, t, at + k * t) for k in range(3)], 1).astype(np.int64)
+    if at + 3 * t != len(b):
+        raise ValueError("a detail mesh's bytes are not the shape its counts say")
+    V, vb, tb = np.stack([vx, vy, vz], 1), np.r_[0, np.cumsum(nv)], np.r_[0, np.cumsum(nt)]
+    return [(V[vb[i]:vb[i + 1]], tris[tb[i]:tb[i + 1]]) for i in range(count)]
 
 
 def takeoff(v, P, i, edge, slot):
@@ -325,27 +331,9 @@ def unpack_tile(b, K):
     if ni:
         ipolys = delta(ni)
         ilab = np.stack([zdelta(ni) for _ in range(K)], 1) if K else np.zeros((ni, 0), np.int64)
-    count = int.from_bytes(b[-2:], "little")
-    tbytes = TERRAIN_BYTES if count == 33025 else 0
-    if count not in (0, 33025) or at + tbytes + 2 != len(b):
+    if at != len(b):
         raise ValueError("an ADT's bytes are not the shape its counts say")
-    if count == 0:
-        terrain = np.zeros(0, np.int64)
-    else:
-        vbits = np.unpackbits(np.frombuffer(b, np.uint8, 2048, at), bitorder="little").astype(bool).reshape(128, 128)
-        at += 2048
-        anchors = take(4257, 2).reshape(129, 33)
-        deltas = unzigzag16(take(12384, 2)).reshape(129, 32, 3)
-        res_i = unzigzag16(take(16384, 2)).reshape(128, 128)
-        o = np.empty((129, 129), np.int64)
-        o[:, ::4] = anchors
-        o[:, 1::4] = (o[:, 0:-1:4] + deltas[:, :, 0]) & 0xFFFF
-        o[:, 2::4] = (o[:, 1::4] + deltas[:, :, 1]) & 0xFFFF
-        o[:, 3::4] = (o[:, 2::4] + deltas[:, :, 2]) & 0xFFFF
-        mean4 = (o[:-1, :-1] + o[1:, :-1] + o[:-1, 1:] + o[1:, 1:]) >> 2
-        inn = np.where(vbits, (mean4 + res_i) & 0xFFFF, 65535)
-        terrain = np.r_[o.ravel(), inn.ravel()]
-    return dict(terrain=terrain, verts=np.stack([vx, vy, vz], 1), poly=P, water=(kinds & 4) > 0, comps=cu[local], base=base, drops=drops,
+    return dict(verts=np.stack([vx, vy, vz], 1), poly=P, water=(kinds & 4) > 0, comps=cu[local], base=base, drops=drops,
                 nei=nei, regs=regs, seams=(srows, slab), groups=(grows, glab), inlands=(ipolys, ilab))
 
 
@@ -424,30 +412,37 @@ def _lua_blob(v):
     return "{" + ",".join('"%s"' % s for s in v) + "}"
 
 
-def terrain_for(map_id, keys):
-    """Only a complete client read may supply terrain, including on a terrain-only refresh."""
-    if map_id is None:
-        return {k: b"\0\0" for k in keys}  # synthetic meshes
-    pending = set(keys)
-    result = {}
-    for k, outer, inner, valid in mesh.bake.bare_terrain(map_id, keys):
-        pending.remove(k)
-        result[k] = terrain_bytes(outer, inner, valid)
-    if pending:
-        raise ValueError(f"map {map_id}: missing ADTs {sorted(pending)}")
-    return result
+def details(head, parts):
+    """The map part's directory of the ADTs' detail pieces (the module's docstring), parts {(tx, ty): [each piece's
+    part]}."""
+    out = bytearray()
+    for (tx, ty) in sorted(parts, key=lambda k: k[1] * 64 + k[0]):
+        out += (ty * 64 + tx).to_bytes(2, "little") + bytes([len(parts[tx, ty])]) + bytes(parts[tx, ty])
+    return text(bytes(out))
+
+
+def pieces(blob):
+    """A chunked() blob as its list of pieces."""
+    return [blob] if isinstance(blob, str) else list(blob)
+
+
+def memory_map(tiles, head):
+    """The map as its addons would fill T.Maps[map], every ADT and detail piece already there (in part 1)."""
+    directory = bytearray(4096)
+    rows, detail = {}, {}
+    for (tx, ty), blob in tiles.items():
+        directory[ty * 64 + tx] = 1
+        rows[ty * 64 + tx] = blob
+    for (tx, ty), blob in head["detail"].items():
+        for i, piece in enumerate(pieces(blob), 1):
+            detail[(ty * 64 + tx) * 256 + i] = piece
+    return dict(reach=head["reach"], drops=head["drops"], marks=head["marks"], parts=text(bytes(directory)), tiles=rows,
+                detail=detail, details=details(head, {k: [1] * len(pieces(b)) for k, b in head["detail"].items()}))
 
 
 def fixed_contacts(map_id, tiles, head):
     lua = places.walker()
-    directory = bytearray(4096)
-    rows = {}
-    for (tx, ty), blob in tiles.items():
-        key = ty * 64 + tx
-        directory[key] = 1
-        rows[key] = blob
-    lua.globals().WC.Travel.Maps[map_id] = lua.table_from(
-        dict(head, parts=text(directory), tiles=rows), recursive=True)
+    lua.globals().WC.Travel.Maps[map_id] = lua.table_from(memory_map(tiles, head), recursive=True)
     contacts = places.contacts(lua, map_id)
     seeds = set()
     for pid, (_, _, z, components) in contacts.items():
@@ -469,7 +464,6 @@ def pack(M, K=None, log=None, B=None):
     used[M.comp] = True
     number = np.cumsum(used) - 1
     ordered = {k: order(M.adts[k]) for k in M.keys if M.adts[k].m}
-    terrain = terrain_for(M.map_id, ordered)
     renumber = {}
     for k, (_, _, po, _) in ordered.items():
         renumber[k] = np.empty(len(po), np.int64)
@@ -497,7 +491,7 @@ def pack(M, K=None, log=None, B=None):
     # incoming cross-ADT landings grouped by landing ADT
     co_l = cross[np.argsort(G[cross, 3], kind="stable")]
     iat = np.searchsorted(G[co_l, 3], np.arange(len(M.keys) + 1))
-    out = {}
+    out, detail = {}, {}
     for ki, k in enumerate(M.keys):
         if k not in ordered:
             continue
@@ -558,13 +552,13 @@ def pack(M, K=None, log=None, B=None):
             ipolys = new_q[o]
             ilab = fl_l[lnodes[o]]
         body = tile_bytes(v, P, A.area[po] == mesh.A_WATER, A.base, rows, number[M.comp[M.offset[ki] + po]],
-                          across(A, po, turn), B.reg[ki][po], (srows, slab), (grows, glab), (ipolys, ilab), K,
-                          terrain[k])
+                          across(A, po, turn), B.reg[ki][po], (srows, slab), (grows, glab), (ipolys, ilab), K)
         out[k] = chunked(body)
+        detail[k] = chunked(detail_bytes(A, po))
     keep = M.comp_drops
     head = {"reach": chunked(M.reach[used].astype(np.uint8).tobytes()),
             "drops": chunked(planes(number[keep[:, 0]], 4) + planes(number[keep[:, 1]], 4)),
-            "components": int(used.sum()), "polygons": int(M.offset[-1]), "marks": K}
+            "components": int(used.sum()), "polygons": int(M.offset[-1]), "marks": K, "detail": detail}
     if M.map_id is not None:
         fixed_contacts(M.map_id, out, head)
     return out, head
@@ -607,75 +601,38 @@ def checked_source(source):
     return source
 
 
-def _contiguous_partition(lengths, count):
-    """Exact minimum-max-load contiguous partition of `lengths` into `count` non-empty buckets."""
-    n = len(lengths)
-    if count <= 0 or count > n:
-        raise ValueError(f"cannot partition {n} tiles into {count} parts")
-    lo, hi = max(lengths), sum(lengths)
-    while lo < hi:
-        mid = (lo + hi) // 2
-        used, acc = 1, 0
-        for w in lengths:
-            if acc and acc + w > mid:
-                used += 1
-                acc = w
-            else:
-                acc += w
-        if used <= count:
-            hi = mid
-        else:
-            lo = mid + 1
-    # Reconstruct exactly `count` non-empty buckets keeping max load <= lo.
-    buckets, cur, acc = [], [], 0
-    for idx, w in enumerate(lengths):
-        left_items = n - idx
-        left_buckets = count - len(buckets)
-        if cur and (acc + w > lo or left_items == left_buckets - 1):
-            buckets.append(cur)
-            cur, acc = [idx], w
-        else:
-            cur.append(idx)
-            acc += w
-    if cur:
-        buckets.append(cur)
-    assert len(buckets) == count
-    return buckets
-
-
-def sources(map_id, tiles, head, fixed_parts=None):
-    """Partition complete ADTs in key order. Validate the entire family before replacing any files."""
-    preamble = f"local T=WC.Travel.Maps[{map_id}].tiles\n"
-    ordered = sorted(tiles.items())
-    lines = [(tx, ty, f"T[{ty * 64 + tx}]={_lua_blob(s)}\n") for (tx, ty), s in ordered]
+def sources(map_id, tiles, head):
+    """The map's addons: its part (Map.lua) and the parts holding its ADTs and their detail pieces, in key order, each
+    part at most FILE. Validate the entire family before replacing any files."""
+    preamble = f"local M=WC.Travel.Maps[{map_id}] local T,D=M.tiles,M.detail\n"
+    detail = head.get("detail", {})
+    lines = []
+    for (tx, ty), s in sorted(tiles.items(), key=lambda kv: kv[0][1] * 64 + kv[0][0]):
+        key = ty * 64 + tx
+        lines.append(((tx, ty), 0, f"T[{key}]={_lua_blob(s)}\n"))
+        for i, piece in enumerate(pieces(detail.get((tx, ty), [])), 1):
+            lines.append(((tx, ty), i, f'D[{key * 256 + i}]="{piece}"\n'))
     which = np.zeros(4096, np.uint8)
-    parts = []
-    if fixed_parts is not None:
-        lengths = [len(line.encode("ascii")) for _, _, line in lines]
-        for pi, idxs in enumerate(_contiguous_partition(lengths, fixed_parts), 1):
-            part = []
-            for idx in idxs:
-                tx, ty, line = lines[idx]
-                part.append(line)
-                which[ty * 64 + tx] = pi
+    holds = {}
+    parts, part, size = [], [], len(preamble)
+    for (tx, ty), i, line in lines:
+        length = len(line.encode("ascii"))
+        if len(preamble) + length > FILE:
+            raise ValueError(f"tile {tx},{ty} exceeds 384 KiB")
+        if size + length > FILE:
             parts.append(part)
-    else:
-        part, size = [], len(preamble)
-        for tx, ty, line in lines:
-            length = len(line.encode("ascii"))
-            if len(preamble) + length > FILE:
-                raise ValueError(f"tile {tx},{ty} exceeds 384 KiB")
-            if size + length > FILE:
-                parts.append(part)
-                part, size = [], len(preamble)
-            if len(parts) >= 255:
-                raise ValueError("more than 255 parts")
-            part.append(line)
+            part, size = [], len(preamble)
+        if len(parts) >= 255:
+            raise ValueError("more than 255 parts")
+        part.append(line)
+        if i:
+            holds.setdefault((tx, ty), []).append(len(parts) + 1)
+        else:
             which[ty * 64 + tx] = len(parts) + 1
-            size += length
-        if part:
-            parts.append(part)
-    fingerprint = dataset((key, read_blob(tiles[key])) for key in sorted(tiles))
+        size += length
+    if part:
+        parts.append(part)
+    fingerprint = dataset((key, read_blob(tiles[key]) + (read_blob(detail[key]) if key in detail else b"")) for key in sorted(tiles))
     places_lua = _places_lua(map_id, head.get("places")) if isinstance(head.get("places"), dict) else (head.get("places_raw") or "")
     name = NAMES.get(map_id, "map %d" % map_id)
     main = addon(map_id)
@@ -683,8 +640,9 @@ def sources(map_id, tiles, head, fixed_parts=None):
     out = {main: [(main + ".toc", toc("WoW Companion: walking maps, " + name,
                                       "Where one can walk, from the game client's own terrain, buildings and models (tools/nav), for finding the way and the Compendium. Loaded when this map is first asked about.",
                                       "WowCompanion, WowCompanion_Travel", ["Map.lua"])),
-                  ("Map.lua", '%s=%s or {reach=%s,drops=%s,parts="%s",marks=%d,dataset="%s",tiles={}}\n%s' % (
-                      registry, registry, _lua_blob(head["reach"]), _lua_blob(head["drops"]), text(which.tobytes()), head["marks"], fingerprint, places_lua))]}
+                  ("Map.lua", '%s=%s or {reach=%s,drops=%s,parts="%s",details="%s",marks=%d,dataset="%s",tiles={},detail={}}\n%s' % (
+                      registry, registry, _lua_blob(head["reach"]), _lua_blob(head["drops"]), text(which.tobytes()),
+                      details(head, holds), head["marks"], fingerprint, places_lua))]}
     checked_source(out[main][1][1])
     for i, part in enumerate(parts, 1):
         out[addon(map_id, i)] = [(addon(map_id, i) + ".toc", toc("WoW Companion: walking maps, %s, part %d" % (name, i),
@@ -717,38 +675,8 @@ def write(map_id, root, M=None, B=None):
     return names, total, head, len(tiles)
 
 
-def repack(map_id, root):
-    """Rebuild fixed contacts, reach and the partition from unchanged tile bytes."""
-    import luagame
-    main_path = os.path.join(root, addon(map_id), "Map.lua")
-    with open(main_path, "r", encoding="ascii") as fh:
-        header = fh.readline()
-    lua = luagame.runtime()
-    lua.execute("WC = { Travel = { Maps = {} } }")
-    lua.execute(header)
-    m = lua.globals().WC.Travel.Maps[map_id]
-    for name in sorted(os.listdir(root)):
-        if name.startswith(addon(map_id) + "_"):
-            with open(os.path.join(root, name, "Tiles.lua"), "r", encoding="ascii") as fh:
-                lua.execute(fh.read())
-    def blob(v):
-        return v if isinstance(v, str) else [v[i] for i in range(1, len(v) + 1)]
-
-    head = {"reach": blob(m.reach), "drops": blob(m.drops), "marks": int(m.marks)}
-    tiles = {(key % 64, key // 64): blob(v) for key, v in m.tiles.items()}
-    fixed_contacts(map_id, tiles, head)
-    out = sources(map_id, tiles, head)
-    names, total = _write_addons(map_id, root, out)
-    return names, total, len(tiles)
-
-
 if __name__ == "__main__":
     root = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "addon")
-    if "--repack" in sys.argv:
-        mid = int(sys.argv[1])
-        names, total, n = repack(mid, root)
-        print("%s: %d addons, %d ADTs, %.2f MB" % (names[0], len(names), n, total / 2 ** 20))
-        sys.exit(0)
     if "--measure" in sys.argv:
         tiles, head = pack(mesh.join(int(sys.argv[1])))
         out = sources(int(sys.argv[1]), tiles, head)

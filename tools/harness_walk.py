@@ -109,13 +109,7 @@ T.Game.Inflate = function(s) return C_EncodingUtil.DecompressString(C_EncodingUt
 """)
     g = lua.globals()
     for m, (tiles, head) in maps.items():
-        which = np.zeros(4096, np.uint8)
-        t = lua.table()
-        for (tx, ty), s in tiles.items():
-            which[ty * 64 + tx] = 1
-            t[ty * 64 + tx] = s
-        g.WC.Travel.Maps[m] = lua.table_from({"reach": head["reach"], "drops": head["drops"],
-                                              "parts": pack.text(which.tobytes()), "marks": head["marks"], "tiles": t})
+        g.WC.Travel.Maps[m] = lua.table_from(pack.memory_map(tiles, head), recursive=True)
     S = lua.execute(open(os.path.join(ROOT, "addon", "Harvest_Checklist", "Sources.lua"), encoding="utf-8").read() + "\nreturn HarvestChecklist.Sources")
     return lua, S
 
@@ -131,13 +125,8 @@ def game(M, arrow=True):
     root = os.path.join(os.path.dirname(HERE), "addon")
     for f in ("TravelData", "Travel", "Walk", "Plan"):
         L.execute(open(os.path.join(root, "WowCompanion_Travel", f + ".lua"), "rb").read())
-    which = np.zeros(4096, np.uint8)
-    t = L.table()
-    for (tx, ty), s_ in tiles.items():
-        which[ty * 64 + tx] = 1
-        t[ty * 64 + tx] = s_
     g = L.globals()
-    g.WC.Travel.Maps[1] = L.table_from({"reach": head["reach"], "drops": head["drops"], "parts": pack.text(which.tobytes()), "marks": head["marks"], "tiles": t})
+    g.WC.Travel.Maps[1] = L.table_from(pack.memory_map(tiles, head), recursive=True)
     if arrow:
         L.execute(open(ar.ARROW, "rb").read())
     L.execute("""

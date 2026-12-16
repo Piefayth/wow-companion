@@ -21,12 +21,15 @@ columns on both sides), over the columns where they overlap, when they are one f
 have a vertex (one column, seen from both ADTs) their heights agree within a climb (two floors over a column are
 bake.HEIGHT apart, more than a climb); where they share no column, at both ends.
 
+A polygon's height at a point is its detail mesh's (bake.py's: Recast's rcPolyMeshDetail, Detour's getPolyHeight):
+the detail triangle holding the point, else (a point on its edge, or in the sliver a weld below added) the nearest
+point of its detail triangles' edges. A polygon split by a weld keeps its whole detail mesh in both halves.
+
 Drops (rcbake's links) are one way, off a ground polygon's open edge: the takeoff at the middle of piece `slot` of
-`slots` along the edge; the landing the middle of a heightfield cell, on the polygon holding it whose height there
-(the polygon's own, from its vertices' heights by its fan of triangles from vertex 0) is nearest the cell's within a
-climb; where none holds it, the nearest polygon within bake.MAX_ERR cells (contour simplification moves a polygon's
-edge at most that from the ground's), at its nearest point. A landing must lie under its takeoff and on another
-polygon.
+`slots` along the edge; the landing the middle of a heightfield cell, on the polygon holding it whose height there is
+nearest the cell's within a climb; where none holds it, the nearest polygon within bake.MAX_ERR cells (contour
+simplification moves a polygon's edge at most that from the ground's), at its nearest point. A landing must lie under
+its takeoff and on another polygon.
 
 Components: polygons joined by edges and seams. Reach, per component: WALK (2) a walk from a fixed place
 (places.seeds: shipped flight, dock, lift and passage stops) gets there and back; DROP (1) only through drops; 0 not.
@@ -74,6 +77,13 @@ class Adt:
         self.area = sub["areas"].astype(np.int64)
         self.links = sub["links"]
         self.m = len(self.poly)
+        # each polygon's detail mesh: its own vertices then its detail vertices (vx, vy, vz as verts), its triangles
+        vb = np.r_[0, np.cumsum(sub["dcount"][:, 0])].astype(np.int64)
+        tb = np.r_[0, np.cumsum(sub["dcount"][:, 1])].astype(np.int64)
+        dv = sub["dverts"][:, [0, 2, 1]].astype(np.float64)
+        self.dverts = [np.concatenate([self.verts[self.poly[i, :self.count[i]]].astype(np.float64), dv[vb[i]:vb[i + 1]]])
+                       for i in range(self.m)]
+        self.dtris = [sub["dtris"][tb[i]:tb[i + 1]].astype(np.int64) for i in range(self.m)]
         self._weld()
         self._weld_tjunctions()
         if self.m:
@@ -268,6 +278,8 @@ class Adt:
             nei_list[p] = h1_n + [-1] * (NVP - len(h1_n))
             poly_list.append(h2_v + [-1] * (NVP - len(h2_v)))
             count_list.append(len(h2_v))
+            self.dverts.append(self.dverts[p])
+            self.dtris.append(self.dtris[p])
             nei_list.append(h2_n + [-1] * (NVP - len(h2_n)))
             area_list.append(area_list[p])
             nei_list[q1][r1] = p
@@ -321,6 +333,33 @@ class Adt:
         n = self.count[i]
         return self.verts[self.poly[i, j]], self.verts[self.poly[i, (j + 1) % n]]
 
+    def height(self, i, px, pz):
+        """Polygon i's height (voxels) at each point (cells, arrays): its detail triangle holding the point, else the
+        nearest point of its detail triangles' edges (Detour's getPolyHeight)."""
+        V, T = self.dverts[i], self.dtris[i]
+        px, pz = np.asarray(px, np.float64), np.asarray(pz, np.float64)
+        h = np.full(px.shape, np.nan)
+        for a, b, c in V[T]:
+            den = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2])
+            if den == 0:
+                continue
+            l1 = ((b[2] - c[2]) * (px - c[0]) + (c[0] - b[0]) * (pz - c[2])) / den
+            l2 = ((c[2] - a[2]) * (px - c[0]) + (a[0] - c[0]) * (pz - c[2])) / den
+            l3 = 1 - l1 - l2
+            on = np.isnan(h) & (l1 >= 0) & (l2 >= 0) & (l3 >= 0)
+            h = np.where(on, l1 * a[1] + l2 * b[1] + l3 * c[1], h)
+        for k in np.flatnonzero(np.isnan(h)):
+            best = None
+            for a, b in ((V[t[0]], V[t[1]]) for t in np.concatenate([T, T[:, [1, 2, 0]]])):
+                ex, ez = b[0] - a[0], b[2] - a[2]
+                L = ex * ex + ez * ez
+                t = 0.0 if L == 0 else min(1.0, max(0.0, ((px.flat[k] - a[0]) * ex + (pz.flat[k] - a[2]) * ez) / L))
+                d = (a[0] + t * ex - px.flat[k]) ** 2 + (a[2] + t * ez - pz.flat[k]) ** 2
+                if best is None or d < best[0]:
+                    best = (d, a[1] + t * (b[1] - a[1]))
+            h.flat[k] = best[1]
+        return h
+
     def holding(self, px, pz):
         """Per point (cells, float): [(polygon, its height there in voxels)] of the polygons holding it."""
         out = [[] for _ in range(len(px))]
@@ -341,7 +380,7 @@ class Adt:
 
     def contains(self, cand, px, pz):
         """(points x candidates) whether each candidate polygon holds each point (edges count as inside), and its
-        height there (voxels; by the fan of triangles from vertex 0)."""
+        height there (voxels, height()) where it holds it."""
         P = self.poly[cand]
         n = self.count[cand]
         V = self.verts[np.maximum(P, 0)].astype(np.float64)  # (c, NVP, 3)
@@ -355,18 +394,9 @@ class Adt:
         # Recast winds its polygons so every cross product of an edge and an inner point is <= 0 here
         inside = np.all(np.where(valid, cr <= 0, True), 2)
         h = np.full(inside.shape, np.nan)
-        for t in range(1, NVP - 1):
-            ok = t + 1 < n
-            a, b, c = V[:, 0], V[:, t], V[:, np.minimum(t + 1, NVP - 1)]
-            den = (b[:, 2] - c[:, 2]) * (a[:, 0] - c[:, 0]) + (c[:, 0] - b[:, 0]) * (a[:, 2] - c[:, 2])
-            den = np.where(den == 0, np.nan, den)
-            l1 = ((b[:, 2] - c[:, 2])[None] * (px[:, None] - c[:, 0][None]) + (c[:, 0] - b[:, 0])[None] * (pz[:, None] - c[:, 2][None])) / den[None]
-            l2 = ((c[:, 2] - a[:, 2])[None] * (px[:, None] - c[:, 0][None]) + (a[:, 0] - c[:, 0])[None] * (pz[:, None] - c[:, 2][None])) / den[None]
-            l3 = 1 - l1 - l2
-            inn = ok[None] & (l1 >= 0) & (l2 >= 0) & (l3 >= 0) & np.isnan(h)
-            h = np.where(inn, l1 * a[:, 1][None] + l2 * b[:, 1][None] + l3 * c[:, 1][None], h)
-        mean = np.where(np.arange(NVP)[None, :] < n[:, None], V[:, :, 1], 0).sum(1) / n
-        h = np.where(np.isnan(h), mean[None], h)
+        for col in np.flatnonzero(inside.any(0)):
+            on = inside[:, col]
+            h[on, col] = self.height(int(cand[col]), px[on], pz[on])
         return inside, h
 
     def nearest(self, px, pz, reach):
@@ -388,9 +418,9 @@ class Adt:
                 t = 0.0 if L == 0 else min(1.0, max(0.0, ((px - a[0]) * ex + (pz - a[2]) * ez) / L))
                 d = math.hypot(a[0] + t * ex - px, a[2] + t * ez - pz)
                 if best is None or d < best[0]:
-                    best = (d, a[0] + t * ex, a[2] + t * ez, a[1] + t * (b[1] - a[1]))
+                    best = (d, a[0] + t * ex, a[2] + t * ez)
             if best[0] <= reach:
-                out.append((best[0], i) + best[1:])
+                out.append((best[0], i) + best[1:] + (float(self.height(i, best[1], best[2])),))
         out.sort()
         return [r[1:] for r in out]
 
@@ -588,16 +618,12 @@ FLOOR = 2.0  # yards: a cell's surfaces closer than this are one floor (Walk.lua
 def surfaces(A, polys=None):
     """The Compendium's cells (128 an ADT a side, 8 cells of ours) as Walk.lua's T.GroundRead reads them: a polygon is
     a surface of a cell when it holds one of the cell's 4 x 4 sample points (at the middles of every 2 cells), at its
-    height there (the triangle of its fan holding it), their mean. -> (cell I * 128 + J: I along x, J along y; z
+    height there (the detail triangle holding it), their mean. -> (cell I * 128 + J: I along x, J along y; z
     yards; water), sorted by cell then z; of polys only when given."""
     out = []
     for p in range(A.m) if polys is None else polys:
-        n = A.count[p]
-        V = A.verts[A.poly[p, :n]].astype(np.float64)
         sums = {}
-        a = V[0]
-        for t in range(1, n - 1):
-            b, c = V[t], V[t + 1]
+        for a, b, c in A.dverts[p][A.dtris[p]]:
             den = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2])
             if den == 0:
                 continue

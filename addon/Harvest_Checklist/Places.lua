@@ -391,11 +391,12 @@ local function offers(v,k)
 		or k == "repair" and v.service == "merchant" and v.repair
 end
 -- A claim's reported positions on a map, never a kill, reference or inferred
--- centre: asked only of a service's (BookStore.visits). These are 2D pins;
--- they confer no height or arrival.
+-- centre: its visits when the claim has a recorded window (the thing is one
+-- people open: a vendor, a banker, a mailbox), whatever is asked of it. These
+-- are 2D pins; they confer no height or arrival.
 function T.Visits(claim, map, inst, top, left, m)
 	local points = claim and claim.points[map]
-	if not (points and inst and top and left and m) then return end
+	if not (points and next(claim.windows or {}) and inst and top and left and m) then return end
 	local visits = {}
 	for i,p in ipairs(points) do
 		visits[i] = {c=inst,x=top-p.y*m.h/1000,y=left-p.x*m.w/1000,span=T.WINDOW}
