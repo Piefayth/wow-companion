@@ -376,8 +376,8 @@ if state.live.held() > 0 and not state.pending then clock:SetScript("OnUpdate", 
 local kept = state.kept
 state.resets = state.resets or {}
 local resets = state.resets
-function C.Kept(name, owner, field, reset)
-	kept[name] = {owner=owner,field=field,reset=reset}
+function C.Kept(name, owner, field, reset, migrate)
+	kept[name] = {owner=owner,field=field,reset=reset,migrate=migrate}
 end
 function C.OnReset(name, fn)
 	resets[name] = fn
@@ -460,7 +460,9 @@ function C.Read()
 		local scope = head and head.scope
 		if not base then
 			clearSaved()
-			if type(saved)~="table" or saved.format~=K.FORMAT then HarvestChecklistDB.checkpoint=nil end
+			if not K.HasMissingChunks(chunks, before) and (type(saved)~="table" or saved.format~=K.FORMAT) then
+				HarvestChecklistDB.checkpoint=nil
+			end
 		else
 			log.restored = cut
 			if fromArchive then log.restoredFrom = "archive" end
@@ -475,6 +477,14 @@ function C.Read()
 		state.tx = tx
 		for name,t in pairs(ground) do state[name]=t end
 		for map in pairs(base and base.blocks["ground.clear"] or {}) do stamps[map]=(stamps[map] or 0)+1 end
+		if base and base.format ~= K.FORMAT then
+			mark("migrate")
+			log.migratedFrom = base.format
+			for name, k in pairs(kept) do
+				if k.migrate then k.migrate(roots[name], base.format, tx, cut, pause) end
+				if rejected then return true end
+			end
+		end
 		local write
 		if cut < before then
 			mark(base and "suffix" or "cold fold")
@@ -516,7 +526,7 @@ function C.Read()
 		-- Never let a partial replay outrank a complete archive on the next login.
 		if log.missing then
 			WC.Problem("Some journal history is missing. Rebuild the private Harvest archive for this client.")
-		elseif before>0 and (cut<before or base.generation~=source.generation) and source.roots[before] then
+		elseif before>0 and (cut<before or base.format~=K.FORMAT or base.generation~=source.generation) and source.roots[before] then
 			write = K.Freeze(tx,source,before,install,scope)
 			log.kept = {began=GetTime(),cut=before,blocks=0,done=0,total=tx.changes+1}
 		end

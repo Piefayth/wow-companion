@@ -1406,7 +1406,10 @@ local function resetBook()
 	FX.resetPostings()
 	return B.Facts()
 end
-C.Kept("book", Store, "book",resetBook)
+local function migrateBook(b, from, tx, cut, pause)
+	if from == 19 then B.Migrate19(b, tx, cut, pause) end
+end
+C.Kept("book", Store, "book", resetBook, migrateBook)
 C.OnReset("later", function() HarvestChecklistDB.later = nil end)
 
 -- Only personal geometry belongs in base. Claims and packed stations are

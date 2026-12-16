@@ -140,6 +140,154 @@ def main():
             """
         )
 
+        # Format-19 -> Format-20 migration on pruned saves (both saved checkpoint and Harvest_Archive):
+        # build a genuine format-19 checkpoint at cut (book.made/variants, index.byItem/rewards, no book.items).
+        f19_lua = world(seed, [], start=False)
+        f19_lua.globals().CP20 = f19_lua.table_from(whole_cut := ha.fold_archive(
+            {n: text for n, text in enumerate(chunks, 1)}, INSTALL, build_str, pruned.db["manifest"], cut
+        ), recursive=True)
+        f19_lua.execute(r"""
+            local K = HarvestChecklist.Checkpoint
+            local cp = CP20
+            cp.build = HarvestChecklist.Game.Build()
+            local head = K.Decode("head", cp.cut, cp.head)
+            local items = K.UnpackDir("book.items", cp.blocks["book.items"], cp.cut)
+            local made, variants = {}, {}
+            local madeN, varN = 0, 0
+            for item, f in pairs(items) do
+                if f.made then
+                    made[item] = K.Encode("book.made", item, f.made, cp.cut, 1)
+                    madeN = madeN + 1
+                end
+                if f.variants then
+                    local out = {}
+                    for k, v in pairs(f.variants) do
+                        local from = {}
+                        if v.src and v.id then from[v.src .. ":" .. v.id] = v.n end
+                        out[k] = { suffix = v.suffix, bonus = v.bonus, n = v.n, from = from }
+                    end
+                    variants[item] = K.Encode("book.variants", item, out, cp.cut, 1)
+                    varN = varN + 1
+                end
+            end
+            cp.format = 19
+            cp.blocks["book.items"] = nil
+            cp.blocks["book.made"] = made
+            cp.blocks["book.variants"] = variants
+            cp.blocks["index.byItem"] = {}
+            cp.blocks["index.rewards"] = {}
+            head.fields.book.items = nil
+            head.fields.book.made = madeN
+            head.fields.book.variants = varN
+            head.fields.index.byItem = 0
+            head.fields.index.rewards = 0
+            cp.head = K.Encode("head", cp.cut, head, cp.cut, 0)
+            F19 = cp
+        """)
+        f19_cp = plain(f19_lua.globals().F19)
+
+        # (a) Pruned save + format-19 HarvestChecklistDB.checkpoint migrates in-game with 0 missing chunks.
+        m_lua = world(seed, [], start=False)
+        mg = m_lua.globals()
+        mg.HarvestDB.install = INSTALL
+        mg.HarvestDB.seq = len(all_chunks)
+        mg.HarvestDB.manifest = m_lua.table_from(pruned.db["manifest"], recursive=True)
+        mg.HarvestDB.chunks = m_lua.table_from(harvest.numbered(pruned.db["chunks"]))
+        mg.HarvestChecklistDB.checkpoint = m_lua.table_from(f19_cp, recursive=True)
+        mg.EXPECTED = m_lua.table_from(expected, recursive=True)
+        m_lua.execute(
+            f"""
+            C.journal.before = HarvestDB.seq
+            C.Read()
+            finish()
+            assert(not C.LoadLog.read.missing, "format-19 migration dropped pruned chunks: " .. tostring(C.LoadLog.read.missing))
+            assert(C.LoadLog.read.restored == {cut}, "expected restore at cut: " .. tostring(C.LoadLog.read.restored))
+            assert(C.LoadLog.read.migratedFrom == 19, "expected migratedFrom=19")
+            local cp = assert(HarvestChecklistDB.checkpoint, "migrated checkpoint not written")
+            assert(cp.format == C.Checkpoint.FORMAT and cp.cut == {len(all_chunks)})
+            assert(cp.blocks["book.items"] ~= nil and cp.blocks["book.made"] == nil and cp.blocks["book.variants"] == nil)
+            assert(cp.blocks["index.byItem"] == nil and cp.blocks["index.rewards"] == nil)
+            -- All npcs, objects, quests, made, variants, vendors, trainers, rewards survive migration.
+            local expNpcs = K.UnpackDir("book.npcs", EXPECTED.blocks["book.npcs"], EXPECTED.cut)
+            local gotNpcs = K.UnpackDir("book.npcs", cp.blocks["book.npcs"], cp.cut)
+            for id in pairs(expNpcs) do assert(gotNpcs[id] ~= nil, "lost npc " .. tostring(id)) end
+            local expItems = K.UnpackDir("book.items", EXPECTED.blocks["book.items"], EXPECTED.cut)
+            local gotItems = K.UnpackDir("book.items", cp.blocks["book.items"], cp.cut)
+            for id, ef in pairs(expItems) do
+                if ef.vendors or ef.trainers or ef.rewards or ef.made or ef.variants then
+                    local gf = assert(gotItems[id], "lost migrated item " .. tostring(id))
+                    if ef.vendors then for npc in pairs(ef.vendors) do assert(gf.vendors and gf.vendors[npc], "lost vendor " .. npc .. " for item " .. id) end end
+                    if ef.trainers then for npc in pairs(ef.trainers) do assert(gf.trainers and gf.trainers[npc], "lost trainer " .. npc .. " for item " .. id) end end
+                    if ef.rewards then for q in pairs(ef.rewards) do assert(gf.rewards and gf.rewards[q], "lost reward " .. q .. " for item " .. id) end end
+                    if ef.made then for who in pairs(ef.made) do assert(gf.made and gf.made[who], "lost made for item " .. id) end end
+                    if ef.variants then for k in pairs(ef.variants) do assert(gf.variants and gf.variants[k], "lost variant for item " .. id) end end
+                end
+            end
+            """
+        )
+
+        # (b) Pruned save + format-19 Harvest_Archive (no saved checkpoint) migrates with 0 missing chunks.
+        a_lua = world(seed, [], start=False)
+        ag = a_lua.globals()
+        ag.HarvestDB.install = INSTALL
+        ag.HarvestDB.seq = len(all_chunks)
+        ag.HarvestDB.manifest = a_lua.table_from(pruned.db["manifest"], recursive=True)
+        ag.HarvestDB.chunks = a_lua.table_from(harvest.numbered(pruned.db["chunks"]))
+        ag.HarvestArchiveDB = a_lua.table_from(f19_cp, recursive=True)
+        a_lua.execute(
+            f"""
+            C.journal.before = HarvestDB.seq
+            C.Read()
+            finish()
+            assert(not C.LoadLog.read.missing, "format-19 archive dropped pruned chunks")
+            assert(C.LoadLog.read.restored == {cut} and C.LoadLog.read.restoredFrom == "archive")
+            assert(C.LoadLog.read.migratedFrom == 19)
+            assert(HarvestChecklistDB.checkpoint and HarvestChecklistDB.checkpoint.format == C.Checkpoint.FORMAT)
+            """
+        )
+
+        # (c) Unpruned save + format-19 checkpoint cold-folds directly for 100% exact format-20 state.
+        u_lua = world(seed, all_chunks, start=False)
+        ug = u_lua.globals()
+        ug.HarvestDB.install = INSTALL
+        ug.HarvestDB.manifest = u_lua.table_from(pruned.db["manifest"], recursive=True)
+        ug.HarvestChecklistDB.checkpoint = u_lua.table_from(f19_cp, recursive=True)
+        ug.EXPECTED = u_lua.table_from(expected, recursive=True)
+        u_lua.execute(
+            """
+            C.journal.before = HarvestDB.seq
+            C.Read()
+            finish()
+            assert(not C.LoadLog.read.restored and not C.LoadLog.read.migratedFrom)
+            compare(EXPECTED)
+            """
+        )
+
+        # (d) Unmigratable format-18 checkpoint on a pruned save is NOT wiped when chunks are missing.
+        f18_cp = dict(f19_cp, format=18)
+        k_lua = world(seed, [], start=False)
+        kg = k_lua.globals()
+        kg.HarvestDB.install = INSTALL
+        kg.HarvestDB.seq = len(all_chunks)
+        kg.HarvestDB.manifest = k_lua.table_from(pruned.db["manifest"], recursive=True)
+        kg.HarvestDB.chunks = k_lua.table_from(harvest.numbered(pruned.db["chunks"]))
+        kg.HarvestChecklistDB.checkpoint = k_lua.table_from(f18_cp, recursive=True)
+        k_lua.execute(
+            """
+            local orig = HarvestChecklistDB.checkpoint
+            local problems = {}
+            local origProblem = WC.Problem
+            WC.Problem = function(msg) problems[#problems + 1] = tostring(msg) end
+            C.journal.before = HarvestDB.seq
+            C.Read()
+            finish()
+            WC.Problem = origProblem
+            assert(#problems == 1 and problems[1]:find("missing", 1, true), "expected missing-history problem")
+            assert(C.LoadLog.read.missing and C.LoadLog.read.missing > 0)
+            assert(HarvestChecklistDB.checkpoint == orig, "must not wipe saved checkpoint when chunks are missing")
+            """
+        )
+
     print(f"test_harvest_archive: ok (cut={cut}, pruned={cut}, delta=1, read back as the same journal)")
 
 

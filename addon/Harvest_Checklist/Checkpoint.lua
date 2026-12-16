@@ -35,8 +35,9 @@ function K.UnpackDir(name, rows, cut)
 	return out
 end
 
-local function validCheckpoint(cand, before, install, m, verified, pause)
-	if type(cand)=="table" and cand.format==K.FORMAT and cand.build==R.Build()
+local function validCheckpoint(cand, before, install, m, verified, pause, format)
+	format = format or K.FORMAT
+	if type(cand)=="table" and cand.format==format and cand.build==R.Build()
 		and cand.install==install and (not verified or cand.generation==m.generation)
 		and type(cand.cut)=="number" and cand.cut>0 and cand.cut<=before
 		and cand.root and m.roots[cand.cut]==cand.root and type(cand.blocks)=="table" then
@@ -44,7 +45,7 @@ local function validCheckpoint(cand, before, install, m, verified, pause)
 		if ok and type(head)=="table" and head.root==cand.root and head.install==install and type(head.bytes)=="number"
 			and head.generation==cand.generation and type(head.fields)=="table" and type(head.scalars)=="table"
 			and type(head.fields.book)=="table" and type(head.fields.book.flights)=="number"
-			and type(head.fields.book.items)=="number" then
+			and (format < 20 or type(head.fields.book.items)=="number") then
 			for scope,fields in pairs(head.fields) do
 				for field,count in pairs(fields) do
 					local rows = cand.blocks[scope.."."..field]
@@ -60,6 +61,13 @@ local function validCheckpoint(cand, before, install, m, verified, pause)
 			return cand, head
 		end
 	end
+end
+
+function K.HasMissingChunks(chunks, upto)
+	for n = 1, upto do
+		if not chunks[n] then return true end
+	end
+	return false
 end
 
 -- Legacy journals have no proof of identity. Publish nothing from them
@@ -83,13 +91,22 @@ function K.Source(before, chunks, install, manifest, saved, pause, progress, all
 		end
 		progress.hashing = nil
 	end
-	local base, head = validCheckpoint(saved, before, install, m, verified, pause)
-	local fromArchive = false
-	if allowArchive ~= false and (not base or base.cut < before) and Src.Archive then
-		local arch, archHead = validCheckpoint(Src.Archive(), before, install, m, verified, pause)
-		if arch and (not base or arch.cut > base.cut) then
-			base, head, fromArchive = arch, archHead, true
+	local function pick(format)
+		local base, head = validCheckpoint(saved, before, install, m, verified, pause, format)
+		local fromArchive = false
+		if allowArchive ~= false and (not base or base.cut < before) and Src.Archive then
+			local arch, archHead = validCheckpoint(Src.Archive(), before, install, m, verified, pause, format)
+			if arch and (not base or arch.cut > base.cut) then
+				base, head, fromArchive = arch, archHead, true
+			end
 		end
+		return base, head, fromArchive
+	end
+	local base, head, fromArchive = pick(K.FORMAT)
+	-- When pruned chunks are absent from HarvestDB.chunks, upgrade a verified prior-format
+	-- checkpoint rather than dropping the pruned prefix.
+	if not base and K.HasMissingChunks(chunks, before) then
+		base, head, fromArchive = pick(K.FORMAT - 1)
 	end
 	if base then return m, base, head, fromArchive end
 	return m
@@ -349,6 +366,18 @@ local function directory(tx,name,blocks,count)
 		d.values[key] = v
 	end
 	return setmetatable({},d)
+end
+
+function K.DropDir(tx, scope, field)
+	local name = scope .. "." .. field
+	local d = tx.dirs[name]
+	if d then
+		for _, n in pairs(d.cache) do unlink(tx, n) end
+		for _, n in pairs(d.shardCache) do unlink(tx, n) end
+		tx.dirs[name] = nil
+	end
+	local root = tx.roots[scope]
+	if root then rawset(root, field, nil) end
 end
 
 function K.Open(roots,saved,head,reject)

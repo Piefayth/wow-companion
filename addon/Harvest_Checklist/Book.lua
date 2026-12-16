@@ -204,6 +204,115 @@ function B.Facts()
 	return { npcs = {}, objects = {}, quests = {}, flights = {}, items = {} }
 end
 
+-- Upgrade a verified format-19 book root in place into format 20's book.items directory
+-- without dirtying untouched npc/object/quest blocks, then drop obsolete made/variants dirs.
+function B.Migrate19(b, tx, cut, pause)
+	local K = HarvestChecklist.Checkpoint
+	local items = {}
+	local function bucket(id, field)
+		local f = items[id]
+		if not f then f = {}; items[id] = f end
+		local t = f[field]
+		if not t then t = {}; f[field] = t end
+		return t
+	end
+	if rawget(b, "made") then
+		for id in K.Keys(b.made) do
+			pause()
+			local per = b.made[id]
+			if tx.rejected then return end
+			if per then
+				local out = bucket(id, "made")
+				for who, m in pairs(per) do out[who] = { n = m.n, units = m.units, t = m.t } end
+			end
+		end
+	end
+	if rawget(b, "variants") then
+		for id in K.Keys(b.variants) do
+			pause()
+			local per = b.variants[id]
+			if tx.rejected then return end
+			if per then
+				local out = bucket(id, "variants")
+				for k, v in pairs(per) do
+					local src, sid = v.src, v.id
+					if not src and type(v.from) == "table" then
+						local fk = next(v.from)
+						if type(fk) == "string" then
+							local s, n = fk:match("^(%a+):(%d+)$")
+							if s and n then src, sid = s, tonumber(n) end
+						end
+					end
+					out[k] = { suffix = v.suffix, bonus = v.bonus, n = v.n, t = v.t, src = src, id = sid }
+				end
+			end
+		end
+	end
+	for npc in K.Keys(b.npcs) do
+		pause()
+		local e = b.npcs[npc]
+		if tx.rejected then return end
+		if e then
+			if e.vendor and e.vendor.rows then
+				local v = e.vendor
+				for _, row in ipairs(v.rows) do
+					if row.item then
+						bucket(row.item, "vendors")[npc] = { t = v.time, by = v.by, reaction = v.reaction }
+					end
+				end
+			end
+			if e.trainer and e.trainer.rows then
+				local tr = e.trainer
+				for _, row in ipairs(tr.rows) do
+					if row.item then
+						bucket(row.item, "trainers")[npc] = { t = tr.time, by = tr.by }
+					end
+				end
+			end
+		end
+	end
+	for q in K.Keys(b.quests) do
+		pause()
+		local qf = b.quests[q]
+		if tx.rejected then return end
+		if qf and qf.handin then
+			for who, h in pairs(qf.handin) do
+				for item, n in pairs(h.rewards or {}) do
+					local by = bucket(item, "rewards")
+					by[q] = by[q] or {}
+					by[q][who] = { t = h.t, choice = false, quantity = n }
+				end
+				for item, n in pairs(h.choices or {}) do
+					local by = bucket(item, "rewards")
+					by[q] = by[q] or {}
+					by[q][who] = { t = h.t, choice = true, quantity = n }
+				end
+			end
+		end
+	end
+	for obj in K.Keys(b.objects) do
+		pause()
+		local e = b.objects[obj]
+		if tx.rejected then return end
+		if e and not e.fish and e.gave and next(e.gave) then
+			local way = e.gather == 182 and "herb" or e.gather == 186 and "mine" or "open"
+			local row = { type = way, object = obj, t = e.last }
+			local key = B.LootKey(row)
+			for item in pairs(e.gave) do
+				bucket(item, "loot")[key] = row
+			end
+		end
+	end
+	tx.seq, tx.line = cut, 1
+	for id, facts in pairs(items) do
+		pause()
+		b.items[id] = facts
+	end
+	tx.line = nil
+	K.DropDir(tx, "book", "made")
+	K.DropDir(tx, "book", "variants")
+end
+
 local GATHER = { herb = 182, mine = 186 }
 -- the giver's windows that list all it has for the player: an offer line of one of these with
 -- nothing hidden is whole
