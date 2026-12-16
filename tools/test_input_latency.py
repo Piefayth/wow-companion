@@ -35,7 +35,7 @@ def cache_key(tree):
     symbols = Path(r"C:\Windows\Fonts\seguisym.ttf")
     if symbols.is_file():
         files.append(symbols)
-    key = hashlib.sha256(tree.encode())
+    key = hashlib.sha256(f"{tree}:{il.INSTR_PER_MS}".encode())
     for path in files:
         key.update(path.as_posix().encode() + b"\0")
         key.update(hashlib.sha256(path.read_bytes()).digest())

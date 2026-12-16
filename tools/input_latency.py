@@ -40,6 +40,7 @@ TOOLS = Path(__file__).resolve().parent
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
+from work_budget import INSTR_PER_MS  # noqa: E402
 from wowsim.native import ROOT, Session  # noqa: E402
 
 PROBE = TOOLS / "input_latency.lua"
@@ -212,7 +213,8 @@ class Sim:
 
     def __init__(self, saves=(), counting=True, addons=ROOT / "addon"):
         self.s = Session(addons)
-        self.s.script(PROBE.read_text(encoding="utf-8"), name="@input_latency.lua", args=counting)
+        self.s.script(PROBE.read_text(encoding="utf-8"), name="@input_latency.lua",
+                      args=INSTR_PER_MS if counting else False)
         self.s.call("boot", rich=not saves, saves=[str(p) for p in saves])
         self.s.script(HELPERS, name="@input_latency_helpers")
         self.height = 800

@@ -2,13 +2,11 @@
 local getinfo, gc = debug.getinfo, collectgarbage
 local P = { armed = false, phases = {} }
 _INPUT_LATENCY = P
-local counting = ...
+local per_ms = ...
 local wall = debugprofilestop
-if counting then
+if per_ms then
 	debug.counter()
-	-- The nearest power of two to this PC's measured 127809 instructions/ms.
-	-- Equal spans must subtract exactly, even at different offsets (WC.Perf.Call).
-	function debugprofilestop() return debug.instructions() / 2^17 end
+	function debugprofilestop() return debug.instructions() / per_ms end
 	math.randomseed(1)
 	local calendar = date
 	function date(format, at)
@@ -62,13 +60,13 @@ local function phased(name, fn)
 	return function(...)
 		if not P.armed or phase then return fn(...) end
 		phase, profileKB = true, 0
-		if counting then debug.counter(library, P.sampling and sample) end
-		local before, start = gc("count"), not counting and wall()
+		if per_ms then debug.counter(library, P.sampling and sample) end
+		local before, start = gc("count"), not per_ms and wall()
 		local ok, err = pcall(fn, ...)
 		local bytes = (gc("count") - before - profileKB) * 1024
 		local ms = start and wall() - start or 0
 		local ours, api
-		if counting then ours, api = debug.counter() end
+		if per_ms then ours, api = debug.counter() end
 		P.phases[#P.phases + 1] = {name=name, ours=ours or 0, api=api or 0, bytes=bytes, ms=ms}
 		if name == "frame" then
 			P.frames = P.frames + 1
@@ -105,9 +103,9 @@ function P.Watch(observe, fn)
 	return P.frames
 end
 function P.Quiet(fn)
-	if counting then debug.counter(false) end
+	if per_ms then debug.counter(false) end
 	local state = fn()
-	if counting then debug.counter() end
+	if per_ms then debug.counter() end
 	return state
 end
 function P.Disarm()

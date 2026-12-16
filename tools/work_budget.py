@@ -1,10 +1,4 @@
-"""Deterministic Lua VM instruction clock and cached base-vs-head work gate.
-
-One owner for:
-  - The virtual instruction clock shared with tools/input_latency.lua (2^17 instructions/ms).
-  - Coroutine-safe instruction counting in standard Lua 5.1 (lupa) runtimes.
-  - Base-commit resolution and cached base-vs-head deterministic metric comparisons.
-"""
+"""Deterministic Lua VM instruction clock and cached base-vs-head work gate."""
 from __future__ import annotations
 
 import hashlib
@@ -22,8 +16,13 @@ ROOT = TOOLS.parent
 SHARED = "probe-windows-findings"
 CACHE = ROOT / "target" / "work-budget"
 
-# Same exact power-of-two virtual clock rate as tools/input_latency.lua (2^17 instr/ms).
-INSTR_PER_MS = 1 << 17
+# 6ad33332 recorded P.Rate() in tools/input_latency_baseline.json. The native Lua 5.1
+# benchmark counted instructions with a hook and timed the same work without it.
+# Choose the nearest power of two so WC.Perf.Call subtracts equal spans exactly
+# at every clock offset. Both native WoWSim and Lupa use this frozen calibration.
+_MEASURED = 127_809
+_LOWER = 1 << (_MEASURED.bit_length() - 1)
+INSTR_PER_MS = min(_LOWER, 2 * _LOWER, key=lambda rate: abs(rate - _MEASURED))
 DEFAULT_STEP = 1 << 10
 
 _CLOCK_LUA = r"""
