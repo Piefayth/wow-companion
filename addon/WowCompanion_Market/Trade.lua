@@ -31,12 +31,11 @@
 --             the pending auction confirms it. The 2026-11-29 trial saw a different number
 --             (docs/proposals/ah-trading.md).
 --   expired   auction, id, units
---   unlisted  auction, id, units. A listing vanished between full lists at the same house without
---             a sold row or a recorded cancellation or expiry. WowCompanionMarketDB.listed keeps
+--   unlisted  auction, id, units last active. A listing vanished between full lists at the same
+--             house without a proven sellout, cancellation or expiry. WowCompanionMarketDB.listed keeps
 --             the last active listings per character and house across visits.
---   sold      auction, id, units, total: units of that auction proven sold since its last sold line
---             (WC.Trade.Listings: a commodity's auction sells in parts, a line a part as seen), total
---             their price as the house's sold row gives it, else the listing's
+--   sold      auction, id, units, total: increases in the house's sold rows. Only a sellout
+--             covering the known stack ends the listing.
 --   collected kind (an invoice's: buyer, seller; returned; outbid: a bid's gold back; taken for an errand), id, count, money, name,
 --             written by Mail.lua as each take lands
 --             (a seller's invoice is the sale: money after the cut, with the deposit back; a
@@ -62,7 +61,7 @@
 --   WC.Trade.Cancel(auctionID)     one of the player's listings, inside a press of ours (a cancel errand's,
 --     the Counter's Posts): never a macro. Every listing leaving the house is said on the bus as its record
 --     line is written, AH_GONE(auction, id, how, by): how "cancelled" (our press's, by its presser),
---     "expired" or "unlisted"; WC.Trade.Gone(auction) is how one left, nil while it is up
+--     "sold", "expired" or "unlisted". WC.Trade.Gone(auction) is how one left, nil while it is up
 --   WC.Trade.Bids(house) the player's bids as the house last listed them ({ at, rows }: ReadModel's;
 --     asked as the house opens and after each bid taken, our files' query alone, never agent code's);
 --     WC.Trade.OpenBids(who) -> { rows = { { auction, id, total, at, house, leading, over } }, total } from the record
@@ -590,31 +589,6 @@ function T.Listings()
 	return owned, ownedRead
 end
 
--- Each auction's units sold, as far as the list proves them: its sold rows' units (sales whose money the
--- house still holds), and its post's units less those still listed, or less those a cancel took back
--- (posted = sold + listed + taken back). The record's sold lines rise to the most proven, a line each
--- rise: one line an auction kept a commodity's first part alone (Light Feather 73 of 200, 2026-12-08)
-local function soldSince(seen)
-	local had, gross = {}, {}
-	for _, t in ipairs(trades()) do
-		if t.ev == "sold" and seen[t.auction] then
-			had[t.auction] = (had[t.auction] or 0) + t.units
-			gross[t.auction] = (gross[t.auction] or 0) + t.total
-		end
-	end
-	for auction, s in pairs(seen) do
-		local p, c = find("posted", auction), find("cancelled", auction)
-		local proven = s.sold
-		if p and s.listed then proven = math.max(proven, p.units - s.listed) end
-		if p and c then proven = math.max(proven, p.units - c.units) end
-		local units = proven - (had[auction] or 0)
-		if units > 0 then
-			local total = proven == s.sold and s.soldTotal - (gross[auction] or 0) or units * (s.each or p.each)
-			if total > 0 then note("sold", { auction = auction, id = s.id, units = units, total = total }) end
-		end
-	end
-end
-
 -- how: "cancelled" (the house's answer named it), "failed" (the listing left otherwise: sold, expired) or
 -- "unknown" (nothing says what became of the press: never its failure, for it may have gone through)
 local function finishCancel(how, why)
@@ -652,46 +626,68 @@ function onOwned(h)
 			total = total, each = total % units == 0 and total / units or nil,
 			status = sold and "sold" or "active", left = a.timeLeftSeconds }
 		rows[i] = row
-		local s = seen[a.auctionID] or { id = id, sold = 0, soldTotal = 0 }
+		local s = seen[a.auctionID] or { id = id, sold = 0, soldTotal = 0, recorded = 0, gross = 0 }
 		if s.id ~= id then return end
 		seen[a.auctionID] = s
 		if sold then
 			s.sold, s.soldTotal = s.sold + units, s.soldTotal + total
 		else
-			active[a.auctionID], s.listed, s.each = row, units, row.each
+			active[a.auctionID] = row
 		end
 	end
 	owned, revision = rows, revision + 1
 	ownedRead = { status = n == 0 and "completed-empty" or "ready", complete = true,
 		house = h, character = me(), at = time(), revision = revision }
-	if cancel and not active[cancel.auction] then
-		local s = seen[cancel.auction]
-		if s and s.sold >= cancel.units then finishCancel("failed", "sold")
-		else finishCancel("unknown", "gone; cancellation unconfirmed") end
-	end
-	soldSince(seen)
-	local through = #trades()
 	local db = WowCompanionMarketDB
 	db.listed = db.listed or {}
 	db.listed[me()] = db.listed[me()] or {}
-	local previous, up = db.listed[me()][h] or {}, {}
-	for auction, a in pairs(active) do up[auction] = { id = a.id, units = a.units, through = through } end
+	local previous, up, gone = db.listed[me()][h] or {}, {}, {}
 	for auction, a in pairs(previous) do
-		if not up[auction] and seen[auction] then
-			WC.Send("AH_GONE", auction, a.id, "sold")
-		elseif not up[auction] and not find("cancelled", auction) and not find("expired", auction) then
-			note("unlisted", { auction = auction, id = a.id, units = a.units })
-			WC.Send("AH_GONE", auction, a.id, "unlisted")
+		if not seen[auction] then seen[auction] = { id = a.id, sold = 0, soldTotal = 0, recorded = 0, gross = 0 } end
+	end
+	-- Sold rows can disappear as proceeds are mailed. Only an increase over
+	-- all sales already recorded for this auction proves additional units.
+	for _, t in ipairs(trades()) do
+		local s = seen[t.auction]
+		if s and s.id == t.id and (not t.house or t.house == h) then
+			if t.ev == "sold" then
+				s.recorded, s.gross = s.recorded + t.units, s.gross + t.total
+			elseif t.ev == "posted" then
+				s.size = t.units
+				if active[t.auction] then active[t.auction].deposit = t.deposit end
+			elseif t.ev == "cancelled" or t.ev == "expired" then
+				s.ended = true
+			end
 		end
 	end
+	for auction, s in pairs(seen) do
+		local a, prior = active[auction], previous[auction]
+		local size = math.max(s.size or 0, prior and (prior.size or prior.units) or 0)
+		if a then
+			-- Keep the largest stack actually seen, even when old sold rows fall away.
+			up[auction] = { id = a.id, units = a.units, size = math.max(size, a.units + math.max(s.recorded, s.sold)) }
+		end
+		local units, total = s.sold - s.recorded, s.soldTotal - s.gross
+		if units > 0 and total > 0 then
+			local sellout = not a and not s.ended and size > 0 and s.sold >= size
+			note("sold", { auction = auction, id = s.id, units = units, total = total, sellout = sellout or nil })
+			if sellout then gone[auction] = "sold" end
+		end
+		if prior and not a and not s.ended and not gone[auction] then
+			note("unlisted", { auction = auction, id = prior.id, units = prior.units })
+			gone[auction] = "unlisted"
+		end
+	end
+	local through = #trades()
+	for _, a in pairs(up) do a.through = through end
 	db.listed[me()][h] = up
-	-- The owned list omits deposits. Only a post receipt for this exact auction can supply one.
-	if next(active) then
-		for _, r in ipairs(trades()) do
-			local a = r.auction and active[r.auction]
-			if a and r.ev == "posted" and r.house == h and r.id == a.id then a.deposit = r.deposit end
-		end
+	if cancel then
+		local a = active[cancel.auction]
+		if a then cancel.units, cancel.total = a.units, a.total
+		elseif gone[cancel.auction] == "sold" then finishCancel("failed", "sold")
+		else finishCancel("unknown", "gone; cancellation unconfirmed") end
 	end
+	for auction, how in pairs(gone) do WC.Send("AH_GONE", auction, seen[auction].id, how) end
 end
 
 -- Cancellation eligibility before reserving a turn: true, nil, the listing, its cost | false, why. The
@@ -714,12 +710,12 @@ function T.Cancelling() return cancel end
 -- How a listing left the house, as the record
 -- ended it, nil while it is up. The newest fact wins: a full list read after the record's line that still
 -- holds the listing active says it is up
-local GONE = { sold = true, cancelled = true, expired = true, unlisted = true }
+local GONE = { cancelled = true, expired = true, unlisted = true }
 function T.Gone(auction)
 	local record = trades()
 	for i = #record, 1, -1 do
 		local t = record[i]
-		if t.auction == auction and GONE[t.ev] then
+		if t.auction == auction and (GONE[t.ev] or t.sellout) then
 			local lists = WowCompanionMarketDB.listed
 			for house, up in pairs(lists and lists[me()] or {}) do
 				local a = up[auction]
@@ -753,12 +749,16 @@ function T.Cancel(auctionID, by)
 end
 
 local function onExpired(auctionID)
-	if cancel and cancel.auction == auctionID then finishCancel("failed", "expired") end
 	local p = find("posted", auctionID)
-	if p and not find("expired", auctionID) then
-		note("expired", { auction = auctionID, id = p.id, units = p.units })
-		WC.Send("AH_GONE", auctionID, p.id, "expired")
+	local h = p and p.house
+	for _, a in ipairs(owned) do
+		if a.auction == auctionID and a.status == "active" then p, h = a, ownedRead.house break end
 	end
+	if not p or find("expired", auctionID) then return end
+	note("expired", { auction = auctionID, id = p.id, units = p.units, house = h })
+	if cancel and cancel.auction == auctionID then finishCancel("failed", "expired") end
+	refreshOwned()
+	WC.Send("AH_GONE", auctionID, p.id, "expired")
 end
 
 -- Reading the record -------------------------------------------------------

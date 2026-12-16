@@ -62,7 +62,7 @@ of its time can still run, its outcome not seen, or at a `bought` naming its auc
 them as last read, each the player's or another's high bid, is `WC.Trade.Bids()` (our files ask the
 house for it as it opens and after each bid). At a mailbox, a `{"done":{"collected":{"source":"auction"}}}` errand takes the auction invoices, refunds and returned posts. Modules hear AH_BOUGHT (itemID and quantity for a confirmed purchase through Market) and
 AUCTION_POSTED (the `posted` record with `auction`, `id`, `units`, `each`, `bid`, `length` and `by`), AH_GONE (auctionID, itemID, how: a listing of
-the player's off the house, "cancelled" by our press, "expired" or "unlisted") and AUCTION_POST_ENDED (the post, with `how`
+the player's off the house, "cancelled" by our press, "sold", "expired" or "unlisted") and AUCTION_POST_ENDED (the post, with `how`
 set to `created`, `failed`, `withdrawn` or `unknown`).
 
 **Auctioning the bags: `WCAuctionPost()`** (addon/WowCompanion_Counter/AuctionPost.lua),

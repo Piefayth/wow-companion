@@ -1201,16 +1201,19 @@ end""")
     want("a part sold: its units and its price", lua.eval("SOLD()"), "77:73:47377")
     run("OWNED_READ({ { 77, 17056, 127, 649, 0 }, { 77, 17056, 73, 47377, 1 } })")
     want("the same list again: nothing more", lua.eval("SOLD()"), "77:73:47377")
-    # the first part's money mailed, a second part sold, and a third since that list
+    # The current 40 may overlap the first 73. Neither a smaller listing nor a
+    # later cancellation establishes what happened to the missing units.
     run("OWNED_READ({ { 77, 17056, 60, 649, 0 }, { 77, 17056, 40, 25960, 1 } })")
-    want("a later part: the units the listing lost since", lua.eval("SOLD()"), "77:73:47377 77:67:43483")
+    want("a smaller listing proves no additional sale", lua.eval("SOLD()"), "77:73:47377")
+    assert lua.eval("WC.Trade.Gone(77)") is None
     # an auction the record holds no post of: its sold rows alone prove what sold
     run("OWNED_READ({ { 78, 2589, 5, 500, 1 } }) OWNED_READ({ { 78, 2589, 8, 800, 1 } })")
-    want("no post: the sold rows' units", lua.eval("SOLD()"), "77:73:47377 77:67:43483 78:5:500 78:3:300")
-    # a cancel took back what was listed: the rest sold
+    want("no post: the sold rows' units", lua.eval("SOLD()"), "77:73:47377 78:5:500 78:3:300")
+    assert lua.eval("WC.Trade.Gone(77)") == "unlisted" and lua.eval("WC.Trade.Gone(78)") is None
     run("WC.Trade.Note('cancelled', { auction = 77, id = 17056, units = 50, total = 32450, cost = 0 }) "
         "OWNED_READ({ { 77, 17056, 30, 19470, 1 } })")
-    want("cancelled: the post less what came back", lua.eval("SOLD()"), "77:73:47377 77:67:43483 78:5:500 78:3:300 77:10:6490")
+    want("cancelled: no sale inferred from what came back", lua.eval("SOLD()"), "77:73:47377 78:5:500 78:3:300")
+    assert lua.eval("WC.Trade.Gone(77)") == "cancelled"
 
     run("OWNED_READ({{79,2589,3,101,1}}) OWNED_READ({{79,2589,4,136,1}})")
     assert lua.eval("SOLD()").endswith("79:3:101 79:1:35")

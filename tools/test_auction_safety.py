@@ -48,8 +48,9 @@ def trade_world():
         function CreateFrame()
             return {RegisterEvent=noop,SetScript=function(_,k,fn) if k=="OnEvent" then event=fn end end}
         end
-        local function row(status,n)
-            return {status=status,quantity=n,itemLink="item:1",itemKey={itemID=1},auctionID=20,buyoutAmount=100}
+        function row(status,n)
+            return {status=status,quantity=n,itemLink="item:1",itemKey={itemID=1},auctionID=20,
+                buyoutAmount=status==2 and 100*n or 100}
         end
         rows={row(1,2)}
         function partial() rows={row(1,1), row(2,1)} end
@@ -73,6 +74,42 @@ def trade_world():
 
 
 def trade():
+    for outcome in ("unlisted", "sold", "cancelled", "expired"):
+        lua = trade_world()
+        lua.globals().outcome = outcome
+        lua.execute("""
+            local T=WC.Trade
+            local gone, failed, sales, fees = 0, 0, 0, 0
+            WC.Send=function(msg, a, b, how)
+                if msg=="AH_GONE" then
+                    assert(a==20 and b==1 and how==outcome and T.Gone(20)==how)
+                    gone=gone+1
+                elseif msg=="AH_PRESS_FAILED" then
+                    assert(a==42 and b==outcome)
+                    failed=failed+1
+                end
+            end
+            partial()
+            event(nil,"AUCTION_HOUSE_SHOW")
+            event(nil,"OWNED_AUCTIONS_UPDATED")
+            event(nil,"BIDS_UPDATED")
+            assert(not T.Gone(20))
+            T.Cancel(20,42)
+            assert(T.Cancelling().units==1)
+            if outcome=="cancelled" then event(nil,"AUCTION_CANCELED",20)
+            elseif outcome=="expired" then event(nil,"AUCTION_HOUSE_AUCTIONS_EXPIRED",20) end
+            rows={row(2,1)}
+            if outcome=="sold" then rows[2]=row(2,1) end
+            event(nil,"OWNED_AUCTIONS_UPDATED")
+            event(nil,"OWNED_AUCTIONS_UPDATED")
+            assert(not T.Cancelling() and T.Ready() and T.Gone(20)==outcome)
+            for _,r in ipairs(T.Record()) do
+                if r.ev=="sold" then sales=sales+r.units end
+                if r.cost then fees=fees+r.cost end
+            end
+            assert(gone==1 and failed==((outcome=="sold" or outcome=="expired") and 1 or 0))
+            assert(sales==(outcome=="sold" and 2 or 1) and fees==(outcome=="cancelled" and 5 or 0))
+        """)
     trade_world().execute("""
         local T=WC.Trade
         SECRET=true
@@ -263,14 +300,14 @@ def main():
         assert(#seller.calls == 0)
         BUSY = true
         M.Event("COMMODITY_PRICE_UPDATED", 50, 100)
-        assert(#CALLS == 1 and not M.Pending())
+        assert(#CALLS == 2 and CALLS[1].name=="Start" and CALLS[2].name=="Cancel" and not M.Pending())
         BUSY = false
         seller.set("needs", true)
         seller.press(2672, 2, 50, 1)
         assert(seller.outstanding() == "warned")
         M.Buy(2672, 2, nil, nil, true, 100)
         M.Event("COMMODITY_PRICE_UPDATED", 50, 100)
-        assert(#CALLS == 1)
+        assert(#CALLS == 2)
     """)
     for changed in ("OPEN=false", "GOLD=99", "HELD=0", "M.Pending().n=1", "M.Cancel('withdraw')", "READY=true M.Cancel('withdraw')"):
         order().execute("""
