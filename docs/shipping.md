@@ -581,6 +581,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wowsim-core/build.rs
 - crates/wowsim-core/src/addons.lua
 - crates/wowsim-core/src/api.rs
+- crates/wowsim-core/src/arena.rs
 - crates/wowsim-core/src/art.lua
 - crates/wowsim-core/src/assets.rs
 - crates/wowsim-core/src/bin/wowsim.rs
@@ -592,12 +593,11 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wowsim-core/src/inventory.lua
 - crates/wowsim-core/src/layout.rs
 - crates/wowsim-core/src/lib.rs
+- crates/wowsim-core/src/lua_ffi.rs
 - crates/wowsim-core/src/menu.lua
 - crates/wowsim-core/src/pack.rs
 - crates/wowsim-core/src/render.rs
 - crates/wowsim-core/src/session.lua
-- crates/wowsim-core/src/snap.h
-- crates/wowsim-core/src/snapshot.rs
 - crates/wowsim-core/src/text.rs
 - crates/wowsim-core/src/tree.rs
 - crates/wowsim-core/src/vm.rs
