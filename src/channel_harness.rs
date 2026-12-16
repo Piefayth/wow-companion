@@ -132,16 +132,14 @@ enum Step {
     Ring(u64, u32),
     Clear(u64, u32),
     Checkpoint(&'static str),
-    Slot(u32, u32, Option<u32>, bool),
+    Slot { slot: u32, due: u32, read: Option<u32>, false_ring: bool, admitted: bool, status: Option<u32> },
     Observed(Fact, bool),
     Outcome(u32, Option<u32>),
     /// The game's UI loads anew, after a `/reload` (saved), a crash (nothing
     /// saved) or the game opening; or the game closes (saved).
-    Game(&'static str, Vec<String>),
+    Game(&'static str, Vec<String>, Option<u32>),
     /// Message `id` was sent in UI session `number` of game process `process`.
     Sent { id: u32, kind: &'static str, number: u64, process: Option<u64> },
-    /// Status `id` was held.
-    Held(u32),
 }
 
 /// A history's trace as JSON, for the Lua replay: every Mail.lua published,
@@ -151,14 +149,14 @@ fn trace_json(trace: &[Step]) -> serde_json::Value {
         Step::Mail(bytes) => serde_json::json!({ "mail": String::from_utf8_lossy(bytes) }),
         Step::Clear(set, count) => serde_json::json!({ "clear": set, "after": count }),
         Step::Checkpoint(end) => serde_json::json!({ "end": end }),
-        Step::Slot(slot, due, read, false_ring) => serde_json::json!({ "slot": slot, "due": due, "read": read, "falseRing": false_ring }),
+        Step::Slot { slot, due, read, false_ring, admitted, status } =>
+            serde_json::json!({ "slot": slot, "due": due, "read": read, "falseRing": false_ring, "admitted": admitted, "status": status }),
         Step::Observed(Fact::Read { owner, session, count }, delayed) =>
             serde_json::json!({ "observed": [owner, session, count], "delayed": delayed }),
         Step::Outcome(id, n) => serde_json::json!({ "outcome": id, "write": n }),
         Step::Ring(set, n) => serde_json::json!({ "ring": [set, n] }),
-        Step::Game(what, lines) => serde_json::json!({ "game": what, "startup": lines }),
+        Step::Game(what, lines, status) => serde_json::json!({ "game": what, "startup": lines, "status": status }),
         Step::Sent { id, kind, number, process } => serde_json::json!({ "sent": id, "kind": kind, "session": number, "process": process }),
-        Step::Held(id) => serde_json::json!({ "held": id }),
     }).collect())
 }
 
@@ -244,16 +242,13 @@ impl World {
             Ev::Settle => self.send(vec![Pending::Refresh]),
             Ev::Status(id) => {
                 let rev = self.next_revision();
-                self.trace.push(Step::Held(*id));
                 self.send(vec![Pending::Hold("status".into(), Some(Msg::new("status").text("text", &format!("s{id}"))), rev)]);
             }
             Ev::StatusLate(id) => {
                 let rev = self.next_revision();
-                self.trace.push(Step::Held(*id));
                 self.late = Some((*id, rev));
             }
             Ev::Answer(id) => {
-                self.trace.push(Step::Held(*id));
                 self.admit(*id, "answer");
                 let rev = self.next_revision();
                 self.send(vec![
@@ -279,7 +274,7 @@ impl World {
                 self.needed = if matches!(ev, Ev::Reload) { 0 } else { 2 };
                 self.trace.push(Step::Game(match ev {
                     Ev::Reload => "reload", Ev::Crash => "crash", Ev::Close => "close", _ => "open",
-                }, self.published_lines.iter().map(|(_, text)| text.clone()).collect()));
+                }, self.published_lines.iter().map(|(_, text)| text.clone()).collect(), self.mail_value));
             }
             Ev::Complete => self.send(Vec::new()),
             Ev::FalseRing => self.poll(true),
@@ -337,11 +332,13 @@ impl World {
         if !false_ring && !self.rung.contains(&(self.session_now().set(), n)) { return }
         self.slots += 1;
         let count = self.published();
-        self.trace.push(Step::Slot(self.slots, n, count, false_ring));
         if count > self.read {
             if self.read.is_some() { self.needed = self.needed.saturating_sub(1); }
             self.read = count;
         }
+        self.trace.push(Step::Slot {
+            slot: self.slots, due: n, read: count, false_ring, admitted: self.needed == 0, status: self.mail_value,
+        });
     }
 
     fn checkpoint(&mut self) {
@@ -682,7 +679,7 @@ fn a_fact_can_arrive_before_the_save_but_never_choose_a_destination() {
     assert_eq!(field(&w.mail_text(), "bell"), Some(2));
 }
 
-fn regressions() -> [(u64, Vec<Ev>); 8] {
+fn regressions() -> [(u64, Vec<Ev>); 10] {
     use Ev::*;
     [
         (201, vec![Open, Reload, Crash, Settle, Crash, Settle, SeenStale, Now(42), Seen]),
@@ -692,6 +689,8 @@ fn regressions() -> [(u64, Vec<Ev>); 8] {
         (206, vec![Open, Reload, Fail(Fault::Ring), Now(9), Restart]),
         (207, vec![Open, Reload, Fail(Fault::Keep), Line(10, true), Crash, Complete, Now(11)]),
         (208, vec![Open, Reload, Status(1), Line(2, true), Crash, Seen, Seen, Now(3), Reload, Now(4)]),
+        (209, vec![Open, Reload, Status(1), StatusLate(2), Status(1), Now(3), Restart, Reload, Now(4)]),
+        (210, vec![Open, Reload, Status(1), Fail(Fault::Keep), Status(2), Retire, Restart, Reload, Status(3)]),
         (205, vec![Open, Reload, Crash, Settle, Reload, Settle, SeenStale, Now(42), Seen]),
     ]
 }

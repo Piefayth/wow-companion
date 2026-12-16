@@ -26,7 +26,7 @@ end
 WC.Link.Handle("notice", keep)
 WC.Link.Handle("macro", keep)
 WC.Link.Handle("log", function(m) keep({text="l"..m.text:sub(2)}) end)
-WC.Link.Handle("status", function(inbox) REPLAY_APPLIED[#REPLAY_APPLIED + 1] = inbox.text or false end)
+WC.Link.Handle("status", keep, function() REPLAY_APPLIED[#REPLAY_APPLIED + 1] = false end)
 WC.Link.Handle("answer", function(inbox)
     REPLAY_APPLIED[#REPLAY_APPLIED + 1] = tostring(inbox.text) .. "<" .. tostring(inbox.after)
 end)
@@ -97,60 +97,47 @@ def replay(trace: list, collision=False):
     bridge = ReplayBridge()
     bridge.connected = True
     sim = Client(addons=["WowCompanion", "WowCompanion_Link"], link=bridge)
-    running = False
-    process = loads = status = 0
-    sent, outcomes = {}, {}
-    applied, lines = set(), []
-    live_lines = set()
+    process = loads = through = delivered = highest = 0
+    sent, outcomes, writes = {}, {}, {}
+    status = None
     previous = None
     ended = {}
-    order, last_order = {}, {}
     problems = []
     prefixes = {"notice": "m", "answer": "n", "action": "a", "line": "l"}
 
     def destination():
         return (int(sim.lua.globals().WowCompanionLinkDB.loads), process)
 
-    def drain(startup=False):
-        nonlocal status
-        if not running:
-            return
+    def drain(step, expected):
+        nonlocal status, highest, delivered
         got = sim.lua.globals().REPLAY_APPLIED
         sim.lua.execute("REPLAY_APPLIED = {}")
+        actual = []
         for i in range(1, len(got)+1):
-            if got[i] is False:  # versioned absence
+            if got[i] is False:
+                status = None
                 continue
             text = str(got[i])
-            if text.startswith("l"):
-                if startup:
-                    lines.append("m" + text[1:])
-                else:
-                    live_lines.add((destination(), int(text[1:])))
-                continue
             if text.startswith("s"):
-                held = int(text[1:])
-                if held < status:
-                    problems.append(f"R3: {text} applied after s{status}")
-                status = held
+                status = int(text[1:])
+                if status < highest:
+                    problems.append(f"R3: {text} applied after s{highest}")
+                highest = max(status, highest)
                 continue
             if "<s" in text:
                 text, after = text.split("<s")
-                if int(after) > status:
+                if int(after) > highest:
                     problems.append(f"R4: {text} applied before s{after}")
-            where = sent[text][0]
-            if startup:
-                problems.append(f"R1: {text} ran at startup")
-            if text in applied:
-                problems.append(f"R1: duplicate {text} at {destination()}")
-            if where != destination():
-                problems.append(f"F11: {text} sent at {where} applied at {destination()}")
-            index = order[text]
-            if index <= last_order.get(where, -1):
-                problems.append(f"R1: {text} applied out of order at {where}")
-            last_order[where] = index
-            applied.add(text)
+            actual.append(text)
+            if not text.startswith("l"):
+                delivered += 1
+        if actual != expected:
+            problems.append(f"R1: {destination()} expected {expected}, applied {actual}")
+        if status != step["status"]:
+            problems.append(f"R3: {destination()} expected status {step['status']}, saw {status}")
 
     def poll(step):
+        nonlocal through
         bridge.false_ring = step["falseRing"]
         before = len(bridge.reads)
         # One slow poll period and one sound check, stopping at the first slot.
@@ -161,7 +148,12 @@ def replay(trace: list, collision=False):
         want = (step["slot"], step["due"], step["read"])
         if bridge.reads[before:] != [want]:
             problems.append(f"slot at {destination()}: expected {want}, saw {bridge.reads[before:]}")
-        drain()
+        expected = []
+        if step["admitted"] and step["read"] is not None:
+            while through < step["read"]:
+                through += 1
+                expected.extend(writes.get((destination(), through), ()))
+        drain(step, expected)
 
     for step in trace:
         if "game" in step:
@@ -171,7 +163,6 @@ def replay(trace: list, collision=False):
             if what == "close":
                 sim.fire_event("PLAYER_LOGOUT")
                 sim.save_variables()
-                running = False
                 continue
             loads += 1
             sim.uptime = 2 if collision else loads
@@ -181,12 +172,9 @@ def replay(trace: list, collision=False):
                 process += 1
                 sim.lua = None
                 sim.boot(initial_frames=0)
-            running = True
             bridge.sample()
-            lines.clear()
-            drain(startup=True)
-            if lines != step["startup"]:
-                problems.append(f"R2: startup at {destination()} expected {step['startup']}, saw {lines}")
+            status, through = None, 0
+            drain(step, ["l" + text[1:] for text in step["startup"]])
         elif "mail" in step:
             bridge.mail_text = step["mail"]
         elif "clear" in step:
@@ -202,28 +190,35 @@ def replay(trace: list, collision=False):
         elif "sent" in step:
             key = step["sent"]
             name = prefixes[step["kind"]] + str(key)
-            order[name] = len(order)
-            sent[name] = ((step["session"], step["process"]), key)
+            if key in sent:
+                problems.append(f"R0: duplicate admission {key}")
+            sent[key] = ((step["session"], step["process"]), name)
         elif "outcome" in step:
-            key = step["outcome"]
+            key, n = step["outcome"], step["write"]
             if key in outcomes:
                 problems.append(f"R0: second decision for {key}")
-            outcomes[key] = step["write"]
+            outcomes[key] = n
+            if n is not None:
+                where, name = sent[key]
+                if where != destination():
+                    problems.append(f"F11: {name} admitted at {where} committed at {destination()}")
+                events = writes.setdefault((where, n), [])
+                if name.startswith("a"):
+                    events.append("l" + str(key))
+                events.append(name)
         elif "end" in step:
-            ended[destination()] = step["end"]
-    for text, (where, key) in sent.items():
+            ended[destination()] = step["end"], through
+    for key, (where, name) in sent.items():
         if key not in outcomes:
-            problems.append(f"R0: unaccounted {text} at {where}")
-        elif not outcomes[key]:
-            if text in applied:
-                problems.append(f"R0: refused {text} ran")
-        elif where not in ended:
-            problems.append(f"R0: committed {text} without a destination at {where}")
-        elif ended[where] == "ready" and text.startswith("l") and (where, key) not in live_lines:
-            problems.append(f"R0: live line {text} missing at {where}")
-        elif ended[where] == "ready" and text not in applied and not text.startswith("l"):
-            problems.append(f"R0: {text} missing at {where}, write {outcomes[key]}")
-    return problems, len(applied)
+            problems.append(f"R0: unaccounted {name} at {where}")
+        elif outcomes[key] is not None:
+            if where not in ended:
+                problems.append(f"R0: committed {name} without a destination at {where}")
+            else:
+                reason, taken = ended[where]
+                if reason == "ready" and taken < outcomes[key]:
+                    problems.append(f"R0: {name} missing at {where}, write {outcomes[key]}")
+    return problems, delivered
 
 
 def main() -> int:
