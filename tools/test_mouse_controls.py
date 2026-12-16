@@ -1,12 +1,11 @@
 """The window's controls with the keyboard and mouse, as Blizzard's work (python -I tools/guard.py tools/test_mouse_controls.py;
 needs lupa).
 
-Loads the real Style.lua, ScrollBar.lua and SettingsPage.lua (Core), Status.lua and
-CompanionSettings.lua (Link) on a stand-in of the game's frames (luagame.strict: a method no frame
-has reads nil), and holds:
+Loads the real controls from Core, Settings, Pins and Link on luagame's client frames and checks:
   - the scroll bar: an arrow at its end is greyed; an arrow held repeats, its release adding no step
     of its own; the thumb dragged follows the pointer; a click on the groove moves a view toward it;
   - a settings slider: its track pressed or dragged sets the value under the pointer, at its steps;
+  - a saved pin survives addon load until the player clicks Clear map pins;
   - the minimap button and the addon drawer's entry are the Companion button's tap (WC.Tap.Fire: the
     Companion window, or the settings window with the agents off), and the button takes the left
     button's release alone;
@@ -21,8 +20,6 @@ import luagame  # noqa: E402
 from wowsim.client import STYLE_FILES  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-CORE = os.path.join(ROOT, "addon", "WowCompanion")
-SETTINGS_ADDON = os.path.join(ROOT, "addon", "WowCompanion_Settings")
 LINK = os.path.join(ROOT, "addon", "WowCompanion_Link")
 
 GAME = r"""
@@ -44,7 +41,8 @@ ClearOverrideBindings = function() end
 SetOverrideBindingClick = function() end
 BUS = {}
 TAPS = 0
-WC = { 
+WC = {
+	Saved = function() end,
 	Module = function() return { On = function(_, ev, fn) BUS[ev] = BUS[ev] or {} table.insert(BUS[ev], fn) end } end,
 	Send = function() end, HasAtlas = function() return true end, Mouse = function() return true end,
 	InCombat = function() return InCombatLockdown() end,
@@ -270,6 +268,22 @@ def main():
     for rel in (*STYLE_FILES, "WowCompanion/ScrollBar.lua", "WowCompanion_Settings/Rows.lua", "WowCompanion_Settings/SettingsPage.lua"):
         lua.execute(open(os.path.join(ROOT, "addon", rel), encoding="utf-8").read())
     o = lua.execute(CHECK)
+    rows = lua.eval("WC.SettingsPage.Count()")
+    lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Pins", "Pins.lua"), encoding="utf-8").read())
+    lua.execute("""
+        local pins = { { map = 900, x = 50, y = 50 } }
+        WowCompanionPinsDB = { pins = pins }
+        FIRE("ADDON_LOADED", "WowCompanion_Pins")
+        assert(WCPins.List() == pins and #pins == 1, "addon load lost the saved pin")
+        assert(WC.SettingsPage.Count() == ... + 1, "expected one Pins control")
+        local clear
+        for _, f in ipairs(FRAMES) do
+            if f.text == "Clear" and f.scripts.OnClick then clear = f end
+        end
+        assert(clear and clear.parent.name:GetText() == "Clear map pins", "missing Clear map pins button")
+        TRIGGER(clear, "OnClick", "LeftButton")
+        assert(#WCPins.List() == 0, "Clear map pins left the pin in the save")
+    """, rows)
     # Link's: the settings page's rows recorded, the companion's link and the pad stood in for
     lua.execute("ROWS = {} WC.SettingsPage.Add = function(r) ROWS[#ROWS + 1] = r end "
                 "COMMANDS, DONES = {}, {} WowCompanion_Strip = { Command = function(c, done) COMMANDS[#COMMANDS + 1] = c DONES[#DONES + 1] = done or false end } "
