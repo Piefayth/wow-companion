@@ -35,5 +35,3 @@ account, then exit WoW normally before step 4.
 - A panel you close stays closed while its reply keeps writing that page. The next
   reply's page opens.
 - A reply page the game cannot show leaves the panel as it was. The problem is recorded.
-- Panels saved by an earlier version are not carried over: each conversation starts
-  without one.
