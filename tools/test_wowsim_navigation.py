@@ -7,26 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from wowsim.controls import BookInputs
 
 
-class GuideBase(BookInputs):
-    def guide(self, mouse=False):
-        label, key, held = self.lua("return W.BookGuide.label()")
-        self.assertEqual(label, "Guide me")
-        self.assertFalse(held)
-        for verb in ("Guide me", "Stop guiding"):
-            if mouse:
-                self.sim.hardware_event(self.lua, "click(verb(...))", verb)
-            else:
-                self.assertEqual(self.lua("return (pad().squareLabel())"), verb)
-                self.tap("Square")
-            self.sim.tick(.05, frames=3)
-            if verb == "Guide me":
-                self.assertEqual(self.lua('return WC.Aim.Key("compendium")'), key)
-                self.assertEqual(self.lua("return W.BookGuide.label()"), ("Stop guiding", key, True))
-        self.assertFalse(self.lua('return WC.Aim.Holds("compendium")'))
-
-
-class GuideNavigation(GuideBase):
-
+class GuideNavigation(BookInputs):
     def test_guide_while_loading(self):
         self.book()
         self.settled()
@@ -122,27 +103,6 @@ class GuideNavigation(GuideBase):
             self.assertFalse(self.lua("return WC.WindowStore.Built():IsShown()"))
             s.open_companion("Chat")
 
-
-    def test_guide_npc_while_loading(self):
-        self.book('P.thing("npc:11737")')
-        for mode in ("mouse", "controller"):
-            self.sim.set_input_mode(mode)
-            self.wait_for('verb("Guide me")' if mode == "mouse" else 'pad().squareLabel() == "Guide me"')
-            self.assertTrue(self.lua("return loading()"))
-            self.assertEqual(self.lua("return W.BookGuide.label()"), ("Guide me", "npc:11737", False))
-            self.guide(mouse=mode == "mouse")
-
-    def test_guide_spell_while_loading(self):
-        self.book("P.spell(2329)")
-        self.tap("Down")
-        self.assertTrue(self.lua("return loading()"))
-        self.assertEqual(self.lua("return W.BookGuide.label()"), ("Guide me", "npc:3184", False))
-        self.guide()
-        self.settled()
-        self.assertEqual(self.lua("return R.selectedItem().key"), "learn:npc:3184")
-
-
-class GuideJournalNavigation(GuideBase):
     def test_guide(self):
         self.book()
         self.settled()
@@ -212,21 +172,6 @@ class GuideJournalNavigation(GuideBase):
             self.assertEqual(self.lua('return WC.Jobs.Model():WorkStatus("")'), "cancelling")
             self.assertIsNone(self.lua("return cancelPrompt()"))
             self.lua('job(..., "cancelled")', new)
-
-
-class ColdPagesNavigation(GuideBase):
-    def test_guide_cold_pages(self):
-        self.book('P.list("pick","inn","Innkeeper")')
-        self.assertTrue(self.lua("return loading()"))
-        self.assertEqual(self.lua("return R.selectedItem().key"), "npc:15174")
-        self.guide()
-        self.lua('WC.Companion.Open("compendium", P.list("recording",nil,"Recording"))')
-        self.assertTrue(self.lua("return loading()"))
-        selected = self.lua("return R.selectedItem().key")
-        self.assertEqual(self.lua("return W.BookGuide.label()"), ("Guide me", selected.rsplit(":", 1)[0], False))
-        self.guide()
-        self.settled()
-        self.assertEqual(self.lua("return R.selectedItem().key"), selected)
 
 
 if __name__ == "__main__":

@@ -29,11 +29,11 @@ function SecureActionButton_ShouldUseOnKeyDown(self)
 	return not not u
 end
 local function secureAttr(self, name, suffix)
-	local v = suffix ~= "" and self:GetAttribute(name .. suffix)
+	local v = self:GetAttribute(name .. suffix)
 	if v ~= nil then return v end
 	return self:GetAttribute(name)
 end
-local function runMacroText(text, button, inMacro)
+local function runMacroText(text, button)
 	for line in tostring(text or ""):gmatch("[^\r\n]+") do
 		line = line:match("^%s*(.-)%s*$")
 		if line ~= "" then
@@ -48,7 +48,7 @@ local function runMacroText(text, button, inMacro)
 						local clickBtn = btn ~= "" and btn or "LeftButton"
 						local suffix = SecureButton_GetButtonSuffix(clickBtn)
 						-- A macro's /click of a macro button runs nothing (docs/game-code-rules.md:52-55).
-						if not (inMacro and secureAttr(target, "type", suffix) == "macro") then
+						if secureAttr(target, "type", suffix) ~= "macro" then
 							target:Click(clickBtn, edge == "true" or edge == "1")
 						end
 					end
@@ -58,6 +58,13 @@ local function runMacroText(text, button, inMacro)
 				end
 			end
 		end
+	end
+end
+function RunMacro(macro, button)
+	local info = rawget(_G, "GetMacroInfo")
+	if info then
+		local _, _, body = info(macro)
+		runMacroText(body, button)
 	end
 end
 function SecureActionButton_OnClick(self, inputButton, down, isKeyPress, isSecureAction)
@@ -71,9 +78,11 @@ function SecureActionButton_OnClick(self, inputButton, down, isKeyPress, isSecur
 	local actionType = secureAttr(self, "type", suffix)
 	if not actionType or actionType == "" then return false end
 	if actionType == "macro" then
-		local text = secureAttr(self, "macrotext", suffix)
-		if type(text) == "string" and text ~= "" then
-			runMacroText(text, button, true)
+		local macro = secureAttr(self, "macro", suffix)
+		if macro then
+			RunMacro(macro, button)
+		else
+			runMacroText(secureAttr(self, "macrotext", suffix), button)
 		end
 	elseif actionType == "click" then
 		local target = secureAttr(self, "clickbutton", suffix)
@@ -81,19 +90,26 @@ function SecureActionButton_OnClick(self, inputButton, down, isKeyPress, isSecur
 	end
 	return true
 end
--- Disabled Buttons still receive OnMouseDown, never OnClick (Blizzard_CustomizationTemplates.lua:110-122).
--- Mouse clicks dispatch on LeftButtonUp with down=false, isKeyPress=false, isSecureAction=true
--- (SecureTemplates.lua:808-811; docs/game-code-rules.md:50-55).
-function MOUSE_EVENT(marker, event)
+-- RegisterForClicks filters physical input. A script calling Button:Click chooses its own edge.
+function BUTTON_EVENT(b, button, down, isKeyPress)
+	local edge = down and "Down" or "Up"
+	for _, registered in ipairs(b.clicks or { "LeftButtonUp" }) do
+		if registered == button .. edge or registered == "Any" .. edge then
+			return b:Click(button, down, isKeyPress, true)
+		end
+	end
+end
+function MOUSE_EVENT(marker, event, button)
 	local surface = marker.surface
 	local b = surface and surface:IsVisible() and surface or marker
+	button = button or "LeftButton"
 	if event == "OnClick" then
-		if not b:IsEnabled() then return end
-		b:Click("LeftButton", false, false, true)
+		BUTTON_EVENT(b, button, false, false)
 	elseif event == "OnMouseDown" then
-		TRIGGER(b, "OnMouseDown", "LeftButton")
+		TRIGGER(b, event, button)
+		BUTTON_EVENT(b, button, true, false)
 	elseif event == "OnMouseUp" then
-		TRIGGER(b, "OnMouseUp", "LeftButton", true)
+		TRIGGER(b, event, button, true)
 	else
 		TRIGGER(b, event)
 	end

@@ -72,7 +72,17 @@ def main():
         MOUSE_EVENT(btn, "OnClick")
         assert(clicks == 1 and sawDown == false)
 
-        -- SecureActionButtonTemplate dispatches macros per SecureTemplates.lua:792-826 and checks type/combat.
+        btn:RegisterForClicks("AnyDown", "RightButtonUp")
+        BUTTON_EVENT(btn, "LeftButton", true, true)
+        BUTTON_EVENT(btn, "LeftButton", false, true)
+        assert(clicks == 2 and sawDown)
+        MOUSE_EVENT(btn, "OnClick", "RightButton")
+        assert(clicks == 3 and not sawDown)
+        btn:RegisterForClicks()
+        MOUSE_EVENT(btn, "OnClick", "RightButton")
+        assert(clicks == 3)
+
+        -- SecureTemplates.lua:450-464,792-826 selects a saved macro before inline text.
         local sec, ran = CreateFrame("Button", nil, nil, "SecureActionButtonTemplate"), 0
         _G._luagame_sec = function() ran = ran + 1 end
         sec:SetAttribute("useOnKeyDown", false)
@@ -85,6 +95,15 @@ def main():
         assert(ran == 0, "useOnKeyDown=false ran on down edge")
         sec:Click("LeftButton", false)
         assert(ran == 1)
+        MOUSE_EVENT(sec, "OnClick")
+        assert(ran == 2)
+        GetMacroInfo = function(id)
+            if id == 1 then return "Saved", nil, "/run savedRan = true" end
+        end
+        sec:SetAttribute("macro1", 1)
+        MOUSE_EVENT(sec, "OnClick")
+        assert(savedRan and ran == 2)
+        sec:SetAttribute("macro1", "Missing")
         MOUSE_EVENT(sec, "OnClick")
         assert(ran == 2)
         LOCKDOWN = true

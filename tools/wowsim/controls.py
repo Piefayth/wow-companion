@@ -2,7 +2,6 @@
 import unittest
 
 from wowsim.client import WoWSim
-from wowsim.link import LinkBridge
 from wowsim.world import WorldState
 
 
@@ -35,63 +34,13 @@ _HELPERS_LUA = """
 
 class WindowInputs(unittest.TestCase):
     world_type = WorldState
-    fresh_boot = False
-
-    @classmethod
-    def _boot_sim(cls):
-        s = cls.sim
-        s.mouse_mode = False
-        s.world = cls.world_type()
-        s.link = LinkBridge()
-        s.link.connect(pump=False)
-        report = s.boot()
-        assert report.lua_errors == [], report.lua_errors
-        s.lua.execute(_HELPERS_LUA)
-        cls._fresh = True
-
-    @classmethod
-    def setUpClass(cls):
-        cls.sim = WoWSim()
-        cls._fresh = False
-        if not cls.fresh_boot:
-            cls._boot_sim()
 
     def setUp(self):
-        if self.fresh_boot:
-            self._boot_sim()
-        elif self._fresh:
-            type(self)._fresh = False
-        else:
-            self.reset_session()
+        self.sim = WoWSim(world=self.world_type())
+        self.sim.link.connect(pump=False)
+        self.assertEqual(self.sim.boot().lua_errors, [])
         self.lua = self.sim.lua.execute
-
-    def reset_session(self):
-        s = self.sim
-        if s.world.in_combat:
-            s.leave_combat()
-        if s.world.ah_open:
-            s.close_ah()
-        if s.world.mail_open:
-            s.close_mailbox()
-        s.world.reset()
-        s.lua.execute("""
-            if WC.Drawer and WC.Drawer.Open() then WC.Drawer.Close() end
-            if WC.Aim then
-                WC.Aim.Release("errands")
-                WC.Aim.Release("compendium")
-            end
-            if WC.Errands then
-                for _, e in ipairs(WC.Errands.All()) do WC.Errands.Remove(e.id) end
-            end
-            if WC.AuctionBuying and WC.AuctionBuying.Tool then
-                local t = WC.AuctionBuying.Tool()
-                if t then t:Home(); t.confirming = nil; t:LetGo(nil) end
-            end
-        """)
-        if s.mouse_mode:
-            s.set_input_mode("controller")
-        s.tick(.05, frames=2)
-        s.clear_errors()
+        self.lua(_HELPERS_LUA)
 
     def tearDown(self):
         self.assertEqual(self.sim.lua_errors + self.sim.wc_problems, [])
@@ -99,7 +48,7 @@ class WindowInputs(unittest.TestCase):
     def edge(self, button, down):
         self.sim.hardware_event(self.lua, """
             local name, down = ...
-            _G["WCWin" .. name]:Click("LeftButton", down)
+            BUTTON_EVENT(_G["WCWin" .. name], "LeftButton", down, true)
         """, button, down)
 
     def tap(self, button):
@@ -107,7 +56,35 @@ class WindowInputs(unittest.TestCase):
         self.edge(button, False)
 
 
+class RowPosition:
+    def measure(self, before):
+        after = self.lua("return selection()")
+        self.assertEqual(after[:2], before[:2])
+        self.assertEqual(after[3], before[3])
+        self.before, self.after = before[2], after[2]
+
+    @unittest.expectedFailure
+    def test_selected_row_stays_put(self):
+        self.assertEqual(self.after, self.before)
+
+
 class BookInputs(WindowInputs):
+    def guide(self, mouse=False):
+        label, key, held = self.lua("return W.BookGuide.label()")
+        self.assertEqual(label, "Guide me")
+        self.assertFalse(held)
+        for verb in ("Guide me", "Stop guiding"):
+            if mouse:
+                self.sim.hardware_event(self.lua, "click(verb(...))", verb)
+            else:
+                self.assertEqual(self.lua("return (pad().squareLabel())"), verb)
+                self.tap("Square")
+            self.sim.tick(.05, frames=3)
+            if verb == "Guide me":
+                self.assertEqual(self.lua('return WC.Aim.Key("compendium")'), key)
+                self.assertEqual(self.lua("return W.BookGuide.label()"), ("Stop guiding", key, True))
+        self.assertFalse(self.lua('return WC.Aim.Holds("compendium")'))
+
     def book(self, place="P.home()"):
         s = self.sim
         s.register_item(8170, "Rugged Leather")

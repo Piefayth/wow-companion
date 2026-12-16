@@ -538,9 +538,9 @@ function FIT(tool, pageWidth)
 end
 GetMouseFoci = function() return { HOVER } end
 function MOUSE(b, seconds)
-	for _, c in ipairs(b.clicks or {}) do if c == "LeftButtonDown" then b:Click("LeftButton", true) end end
+	BUTTON_EVENT(b, "LeftButton", true, false)
 	CLOCK = (CLOCK or 0) + (seconds or 0)
-	b:Click("LeftButton", false)
+	BUTTON_EVENT(b, "LeftButton", false, false)
 end
 geterrorhandler = function() return function(e) error(e, 0) end end
 BROWSES, BROWSED = {}, {}

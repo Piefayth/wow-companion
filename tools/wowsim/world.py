@@ -465,50 +465,7 @@ class WorldState:
         self.merchant_can_repair: bool = True
         self.merchant_repair_cost: int = 0
 
-        self._initial_money = money
-        self._initial_pos = (map_id, pos_x, pos_y, facing, zone, subzone)
         self._sim: Any = None
-
-    def reset(self) -> None:
-        """Reset mutable world state between tests sharing a booted WoWSim VM."""
-        self.health = self.health_max
-        self.power = self.power_max
-        self.is_dead = False
-        self.is_ghost = False
-        self.mounted = False
-        self.in_combat = False
-        self.items = {k: ItemDef(**vars(v)) for k, v in DEFAULT_ITEMS.items()}
-        self.pending_item_loads.clear()
-        self.bags = {b: {} for b in self.bag_sizes}
-        self.bags[0][1] = BagSlot(6948, 1)
-        self.equipped.clear()
-        self.quests.clear()
-        self.completed_quests.clear()
-        self.ah_open = False
-        self.ah_listings.clear()
-        self.ah_next_id = 1000
-        self.ah_sell_cursor = None
-        self.ah_sell_slot = None
-        self.ah_search_defer = False
-        self.pending_ah_searches.clear()
-        self._last_browse_query = ""
-        self.mail_open = False
-        self.inbox.clear()
-        self.sent_mail.clear()
-        self.returned_mail.clear()
-        self.mail_next_id = 1
-        self.send_mail_money = 0
-        self.send_mail_cod = 0
-        self.mail_command_pending = False
-        self.has_new_mail = False
-        self.merchant_open = False
-        self.merchant_items.clear()
-        self.merchant_can_repair = True
-        self.merchant_repair_cost = 0
-        self.set_money(self._initial_money)
-        map_id, pos_x, pos_y, facing, zone, subzone = self._initial_pos
-        self.move_to(map_id, pos_x, pos_y, facing=facing, zone=zone, subzone=subzone)
-        self._fire("BAG_UPDATE_DELAYED")
 
     def _parse_item_id(self, item: Any) -> Optional[int]:
         if item is None:

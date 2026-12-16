@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from wowsim.controls import BookInputs
+from wowsim.controls import BookInputs, RowPosition
 
 
 class BrowseBase(BookInputs):
@@ -106,15 +106,6 @@ class Browse(BrowseBase):
                 self.menu_and_tabs()
                 self.visit(destination)
 
-
-class ColdZoneFilter(BrowseBase):
-    @unittest.expectedFailure
-    def test_zone_filter_moves_the_selected_row(self):
-        before = self.filter_round_trip('P.list("zone",1451,"Silithus")', "vendor")
-        self.assertEqual(self.lua("return selection()"), before)
-
-
-class MouseBrowse(BrowseBase):
     def test_mouse_opens_the_selected_record(self):
         s = self.sim
         s.set_input_mode("mouse")
@@ -145,8 +136,8 @@ class MouseBrowse(BrowseBase):
                 s.hardware_event(self.lua, """
                     local b = visibleRow(...)
                     menuOwner = nil
-                    TRIGGER(b, "OnMouseDown", "RightButton")
-                    b:Click("RightButton", false)
+                    MOUSE_EVENT(b, "OnMouseDown", "RightButton")
+                    MOUSE_EVENT(b, "OnClick", "RightButton")
                     assert(menuOwner == b)
                 """, row)
                 self.assertEqual(self.lua("return selection()")[:2], (source, row))
@@ -154,6 +145,12 @@ class MouseBrowse(BrowseBase):
                 s.hardware_event(self.lua, "click(verb('Open'))")
                 self.settled()
                 self.assertEqual(self.lua("return W.BookNav:Top().place.key"), target)
+
+
+class ZoneFilter(BrowseBase, RowPosition):
+    def setUp(self):
+        super().setUp()
+        self.measure(self.filter_round_trip('P.list("zone",1451,"Silithus")', "vendor"))
 
 
 if __name__ == "__main__":
