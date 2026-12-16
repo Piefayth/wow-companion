@@ -681,6 +681,9 @@ Layers.onMapUpdate(function(old, view, changed, nextPass, accepted)
 		return false
 	end
 end)
+function Map.pending()
+	return Map.refresh or Map.fogCtx and Map.fogCtx.left
+end
 function Map.refreshLive()
 	if not Map.refresh then return end
 	Map.refresh = nil

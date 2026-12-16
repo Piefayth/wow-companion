@@ -1044,8 +1044,8 @@ function UI.bindPage(p)
 	if UI.reader then UI.reader.close() end
 	UI.reader = Store.mount(changed,Rows.stage,foreground)
 	p:SetScript("OnUpdate", WC.Perf.Wrap("Compendium tick", function(_, elapsed)
-		-- its work queued in the background while it is shown (a job's error drops it from the queue)
 		Store.wake()
+		if UI.waiting or Map.pending() then Store.viewport() end
 		setCircle()
 		Map.follow()
 		Map.drawArrow()

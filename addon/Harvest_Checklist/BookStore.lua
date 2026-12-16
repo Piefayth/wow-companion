@@ -1978,7 +1978,7 @@ do
 	function Store.search()
 		if FX.eachSearch(function(s) return s.job and (s~=FX or visible(home)) end) then return search() end
 	end
-	local foreground = task("viewport",0,function(n)
+	Store.viewport = task("viewport",0,function()
 		if not visible() then return true end
 		Store.frameNo = WC.WorkStats.frames
 		for reader in pairs(readers) do
@@ -2050,7 +2050,6 @@ do
 	FX.subscribe(Store.search)
 	function Store.wake()
 		if not C.Ready() then C.Read(); claimState() end
-		if visible() then foreground() end
 		Store.search()
 		currentMap()
 		if FX.searching() and not FX.isNamesDone() then index() end

@@ -3500,6 +3500,26 @@ def hidden_loading():
     """)
 
 
+def idle_page():
+    """Once Home has settled, visibility alone must not keep the work runner awake."""
+    lua = startup_page()
+    lua.execute("""
+        BOOKPAGE:Show()
+        local c = HarvestChecklist
+        for i = 1, 6000 do
+            startupFrame(1/60)
+            if c.BookStore.known() and c.BookIndex.isBuilt() and not c.BookStore.finding()
+                and not WC.Kept("Background").runner:IsShown() then
+                local frames = WC.WorkStats.frames
+                startupFrame(1/60)
+                assert(WC.WorkStats.frames == frames and not WC.Kept("Background").runner:IsShown())
+                return
+            end
+        end
+        error("settled Home still schedules background work")
+    """)
+
+
 def cold_search():
     """Typing before the catalog loads is answered as the index grows (a partial answer says so: the
     count's "so far"), and the whole index's answer holds the recorded item without typing again."""
@@ -3601,6 +3621,7 @@ def main():
     problems, kinds, texts = secret_first(), set(), 0
     if not hidden_loading():
         problems.append("hidden tab: membership never published or speculative work ran")
+    idle_page()
     if not cold_search():
         problems.append("cold search: typing before the index loaded did not return the recorded item")
     # the AddOns list shows the .toc's title and notes
