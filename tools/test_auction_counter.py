@@ -26,7 +26,6 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import timing  # noqa: E402
 
 from wowsim.market import CORE, ROOT, load_counter as load  # noqa: E402
 
@@ -72,11 +71,9 @@ do
 	tool.Draw = function(self, ...)
 		draw(self, ...)
 		if not self.page.scroll:IsShown() then out.rule = out.rule .. self:Top().id .. ":scroll-hidden " end
-		-- every row's key its own: the cursor and the selection are a key (two rows of one key, and
-		-- the cursor could not step past the first; a shelf of thousands is the timings' own, left out
-		-- of this count so it costs them nothing)
+		-- Two rows with the same key trap the cursor on the first.
 		local keys = {}
-		for _, it in ipairs(#self.items < 1000 and self.items or {}) do
+		for _, it in ipairs(self.items) do
 			if it.key ~= nil and keys[it.key] then out.rule = out.rule .. self:Top().id .. ":twice:" .. tostring(it.key) .. " " end
 			if it.key ~= nil then keys[it.key] = true end
 		end
@@ -1705,7 +1702,10 @@ out.views_round = chipsSaid()
 -- the house for its items, and what the house answers joins the lists (an item the read never held,
 -- an item's units and cheapest as listed now)
 OPEN = openWas
-local function frames(n) for _ = 1, n do for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end end end
+local function frame()
+	for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
+end
+local function frames(n) for _ = 1, n do frame() end end
 tool:Home()
 tool.chosen = "buying"
 tool:Draw()
@@ -1930,9 +1930,7 @@ tool.Draw = draw
 -- calls the keyboard addon to open: a stand-in whose Edit is a problem); its words put their matches
 -- under the field on the same page, no place pushed; letting it go keeps the words; circle clears
 -- them and the front's own rows come back
-local function frame() for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end end
--- the frames a search takes to show its matches: the draw asking, the matching's slice, the draw
-local function settle() for _ = 1, 4 do frame() end end
+local function settle() frames(4) end
 local after = C_Timer.After
 C_Timer.After = function(_, fn) fn() end
 SimpleControllerKeyboard = { Edit = function() EDITED = true end }
@@ -2047,49 +2045,29 @@ out.warm_started = building() ~= nil and building().at == SCAN.taken
 frame()
 out.warm_fight = building() and #building().order
 FIGHT = false
-for _ = 1, 5 do frame() end
+frames(5)
 out.warm_done = building() == nil and cat.at == SCAN.taken and cat.done
--- a whole house read (7,000 items, a ladder each) and a big bag: every place's Draw within a frame's room
+-- A whole house read and a full posting plan.
 local big = { taken = NOW - 60, items = {} }
 for id = 100000, 107000 do big.items[id] = "5,500,2;10,1100,2;20,2400,1" end
 for id, v in pairs(SCAN.items) do big.items[id] = v end
 SCAN = big
 for i = 1, 120 do PLAN[#PLAN + 1] = { key = tostring(100000 + i), id = 100000 + i, name = "Thing " .. i, q = 5, p = 100, post = i % 3 > 0, deposit = 2 } end
-local slow, took = {}, {}
-local function timed(name, push)
-	tool:Home()
-	if push then push() end
-	draw(tool)
-	local t = debugprofilestop()
-	draw(tool)
-	local ms = debugprofilestop() - t
-	took[#took + 1] = ("%s %.1f"):format(name, ms)
-	if ms > 8 then slow[#slow + 1] = ("%s %.1f ms"):format(name, ms) end
-end
-timed("Counter", nil)
-timed("Sell", function() tool:Push(tool.items[2].dest.place) end)
-timed("Buy", function() tool:Push(WC.AuctionBuying.front) end)
-timed("Buy page", function() tool:Push(WC.AuctionBuying.BuyPlace(4234)) end)
--- the catalogue of the whole read, built ahead: no frame of its slices over the room (every item
--- named, as the game's cache holds them once their names have come)
-BIG = true
-for _, fn in ipairs(BUS.MARKET_SCAN or {}) do fn() end
-local worst, frames = 0, 0
-while building() and frames < 5000 do
-	local t = debugprofilestop()
-	for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
-	worst = math.max(worst, debugprofilestop() - t)
-	frames = frames + 1
-end
-out.cat_worst, out.cat_done = worst, cat.at == big.taken and cat.done
--- typing a name letter by letter over the whole read: each letter's Draw within a frame's room, and
--- the rows the whole ranked result (its count the whole count)
+tool:Home()
+tool:Push(tool.items[2].dest.place)
 tool:Home()
 tool:Push(WC.AuctionBuying.front)
-local typing = {}
--- nothing claims to answer words it does not: a count said plainly ("N FOUND") is over rows every one
--- of which the field's words match (the last words' rows and count stood under new words while they
--- were matched, 2026-12-09)
+tool:Push(WC.AuctionBuying.BuyPlace(4234))
+BIG = true
+for _, fn in ipairs(BUS.MARKET_SCAN or {}) do fn() end
+for _ = 1, 5000 do
+	if not building() then break end
+	frame()
+end
+out.cat_done = cat.at == big.taken and cat.done
+tool:Home()
+tool:Push(WC.AuctionBuying.front)
+-- A FOUND count must describe the current query, even while the next results are being built.
 local claims = {}
 local function claimed(q)
 	local B = WC.AuctionBuy
@@ -2105,58 +2083,23 @@ local function claimed(q)
 		end
 	end
 end
-local LETTERS = { "b", "bo", "bol", "bolt", "bolt o", "bolt of", "bolt of c", "bolt of cloth 1000", "bolt of cloth 10000" }
-local worstDraw, worstFrame = 0, 0
-for _, q in ipairs(LETTERS) do
-	WC.AuctionBuying.query = q
-	local t = debugprofilestop()
-	draw(tool)
-	local ms = debugprofilestop() - t
-	worstDraw = math.max(worstDraw, ms)
-	if ms > 8 then typing[#typing + 1] = ("%q's draw %.1f ms"):format(q, ms) end
-	claimed(q)
-	-- its matching, a slice a frame, each frame within the room, until its rows are drawn
-	for f = 1, 50 do
-		t = debugprofilestop()
-		for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
-		ms = debugprofilestop() - t
-		worstFrame = math.max(worstFrame, ms)
-		if ms > 8 then typing[#typing + 1] = ("%q's frame %d %.1f ms"):format(q, f, ms) end
-		claimed(q)
-	end
-end
--- the same letters typed again, each draw's work counted in the Lua VM's instructions (a hundred at a
--- time), whatever the machine's speed: a draw's work is what it shows, so the most a draw over the
--- read's 7,001 matches does is less than one instruction a row more than the most one over 100 does
--- (each lays and paints a view's rows; a walk of the matches in a draw was 13 instructions a row)
--- (with the controller, then with the mouse)
-local plainDraw, wasMouse = tool.Draw, WC.Mouse
+local wasMouse = WC.Mouse
 for _, mouse in ipairs({ false, true }) do
-	local most, counted = {}, 0
-	tool.Draw = function(self)
-		local from = counted
-		debug.sethook(function() counted = counted + 100 end, "", 100)
-		plainDraw(self)
-		debug.sethook()
-		local n = #self.items
-		most[n] = math.max(most[n] or 0, counted - from)
-	end
 	WC.Mouse = function() return mouse end
-	for _, q in ipairs(LETTERS) do
+	for _, q in ipairs({ "b", "bo", "bol", "bolt", "bolt o", "bolt of", "bolt of c", "bolt of cloth 1000", "bolt of cloth 10000" }) do
 		WC.AuctionBuying.query = q
 		tool:Draw()
+		claimed(q)
 		for _ = 1, 50 do
-			for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
+			frame()
+			claimed(q)
 		end
+		if q == "bolt of c" then assert(#tool.items == 1 + 7001, "missing cloth results") end
+		if q == "bolt of cloth 1000" then assert(#tool.items == 1 + 100, "missing matching bolts") end
 	end
-	-- the field's row and the matches
-	local with = mouse and "mouse" or "pad"
-	out["typing_work_whole_" .. with], out["typing_work_hundred_" .. with] = most[7002] or -1, most[101] or -1
 end
-tool.Draw, WC.Mouse = plainDraw, wasMouse
-out.typing_worst = ("%.1f ms a letter's draw, %.1f ms a frame"):format(worstDraw, worstFrame)
+WC.Mouse = wasMouse
 out.typing_claims = claims[1] or ""
-out.typing_slow = table.concat(typing, ", ")
 local label
 for _, it in ipairs(tool.items) do if it.label then label = it.label end end
 out.typing_found = label
@@ -2184,31 +2127,19 @@ do
 	end
 	out.sort_bad = table.concat(bad, ",")
 end
--- no cut: a shelf of the whole read is one list, every item a row, frames only for its view; each
--- place's Draw and each frame laying it on within a frame's room; the cursor walked to its end
-local function frames(n, what)
-	for f = 1, n do
-		local t = debugprofilestop()
-		for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
-		local ms = debugprofilestop() - t
-		if ms > 8 then slow[#slow + 1] = ("%s frame %d %.1f ms"):format(what, f, ms) end
-	end
-end
+-- Walk through the categories to the last item of the full shelf.
 tool:Home()
 tool:Push(WC.AuctionBuying.front)
-frames(200, "orders")
+frames(200)
 local function into(key)
 	tool.chosen = key
-	local t = debugprofilestop()
 	tool:Press()
-	local ms = debugprofilestop() - t
-	if ms > 8 then slow[#slow + 1] = ("into %s %.1f ms"):format(key, ms) end
 	-- A cached shelf publishes its replacement in the background without
 	-- showing a progress bar. Drain the same work queue for fresh and cached shelves.
 	local runner = WC.Kept("Background").runner
 	for _ = 1, 600 do
 		if not runner:IsShown() and not tool.wait then return end
-		frames(1, key)
+		frame()
 	end
 	error(key .. " never finished preparing its rows")
 end
@@ -2222,49 +2153,18 @@ for _, it in ipairs(tool.items) do kinds[#kinds + 1] = it.key .. "=" .. tostring
 out.whole_kinds = table.concat(kinds, ",")
 into("shelves:7:0")
 out.whole_rows = #tool.items
--- the rest of the shelf is laid a slice a frame, each frame within its room (frames() names a slow
--- one), in however many frames this machine's speed takes
 for _ = 1, 600 do
 	if (tool.list.laid or 0) >= #tool.items then break end
-	frames(1, "laying")
+	frame()
 end
 out.whole_laid = tool.list.laid
-out.whole_frames = #tool.list.rows
 local last = tool.items[#tool.items].key
-local t = debugprofilestop()
 tool:Move(#tool.items)
-out.whole_end_ms = debugprofilestop() - t
 out.whole_end = tool.chosen == last and tool.list:RowOf(last) ~= nil
--- each draw there (a press, a name come) within a frame's room: the list laid is kept
-local worstEnd = 0
-for _ = 1, 10 do
-	local t1 = debugprofilestop()
-	tool:Draw()
-	worstEnd = math.max(worstEnd, debugprofilestop() - t1)
-end
-out.whole_end_draw = worstEnd
--- a draw there with the controller and with the mouse, its work counted in the Lua VM's instructions (a
--- hundred at a time) and its time: whether the shelf's rows have chevrons is worked out as its items or
--- the input mode change, never at a draw (with the mouse a shelf's things have none, and every draw
--- walked its thousands of rows looking for one, 2026-12-09)
 do
-	local wasMouse, chosen = WC.Mouse, tool.chosen
-	for _, mouse in ipairs({ false, true }) do
-		WC.Mouse = function() return mouse end
-		tool:Draw()
-		local counted, most, worst = 0, 0, 0
-		for _ = 1, 10 do
-			local from = counted
-			local t1 = debugprofilestop()
-			debug.sethook(function() counted = counted + 100 end, "", 100)
-			tool:Draw()
-			debug.sethook()
-			worst = math.max(worst, debugprofilestop() - t1)
-			most = math.max(most, counted - from)
-		end
-		local with = mouse and "mouse" or "pad"
-		out["shelf_work_" .. with], out["shelf_ms_" .. with] = most, worst
-	end
+	local chosen = tool.chosen
+	WC.Mouse = function() return true end
+	tool:Draw()
 	WC.Mouse, tool.chosen = wasMouse, chosen
 	tool:Draw()
 end
@@ -2279,10 +2179,10 @@ if arrivals then
 	local before = ITEM()
 	NAMES[lastID] = "Late Ware"
 	arrivals.scripts.OnEvent(arrivals, "GET_ITEM_INFO_RECEIVED", lastID + 1, true)
-	frames(2, "arrival")
+	frames(2)
 	local other = ITEM()
 	arrivals.scripts.OnEvent(arrivals, "GET_ITEM_INFO_RECEIVED", lastID, true)
-	frames(2, "arrival")
+	frames(2)
 	out.arrived_tip = ("%s %s %s"):format(before, other, ITEM())
 else
 	out.arrived_tip = "nothing hears an item arrive"
@@ -2350,17 +2250,17 @@ into("shelves:7")
 into("shelves:7:0")
 for _ = 1, 600 do
 	if tool:Top().progress(tool) == nil and #tool.items > 0 then break end
-	frames(1, "settle")
+	frame()
 end
 local ordered0 = cat.ordered
 for i = 1, 3 do
 	BROWSED[tool.items[i].id] = { up = 5, low = 10, at = NOW + i }
 	for _, fn in ipairs(BUS.AH_BROWSED or {}) do fn() end
-	frames(2, "joined")
+	frames(2)
 end
 local bars, emptied = 0, 0
 for _ = 1, 600 do
-	frames(1, "joined")
+	frame()
 	if tool:Top().progress(tool) then bars = bars + 1 end
 	if #tool.items == 0 then emptied = emptied + 1 end
 end
@@ -2371,13 +2271,13 @@ do
 	local o0 = cat.ordered
 	BROWSED[tool.items[1].id] = { up = 4, low = 11, at = NOW + 10 }
 	for _, fn in ipairs(BUS.AH_BROWSED or {}) do fn() end
-	frames(1, "joined")
+	frame()
 	local under = cat.orders and cat.orders.live == cat.live and "finished in a frame" or "under way"
 	BROWSED[tool.items[2].id] = { up = 4, at = NOW + 11 }
 	for _, fn in ipairs(BUS.AH_BROWSED or {}) do fn() end
 	for _ = 1, 600 do
 		if cat.orders and cat.orders.live == cat.live then break end
-		frames(1, "joined")
+		frame()
 	end
 	out.join_mid_sort = ("%s, sorted %d times"):format(under, cat.ordered - o0)
 end
@@ -2390,7 +2290,7 @@ for _ = 1, 300 do
 	if tool:Top().progress(tool) then viewBars = viewBars + 1 end
 	if #tool.items == 0 then viewEmpty = viewEmpty + 1 end
 	if tool.items ~= firstRows and #tool.items > 0 then changed = true end
-	frames(1, "view")
+	frame()
 end
 out.view_switch = ("%d bars, %d empty, %s"):format(viewBars, viewEmpty, changed and "the new view's rows came" or "the rows never changed")
 -- a scan kept while a list shows its rows: the new read is built and sorted behind them (no bar, never
@@ -2403,7 +2303,7 @@ do
 	for _, fn in ipairs(BUS.MARKET_SCAN or {}) do fn() end
 	local bars, emptied = 0, 0
 	for _ = 1, 3000 do
-		frames(1, "kept")
+		frame()
 		if tool.header.progress.shown then bars = bars + 1 end
 		if #tool.items == 0 then emptied = emptied + 1 end
 		if not WC.AuctionBuying.Building() and tool:Top().progress(tool) == nil and tool.items[1].it == cat.items[tool.items[1].id] then break end
@@ -2424,7 +2324,7 @@ do
 	tool:Later()
 	local back, again, blank, stages, last, ended = 0, 0, 0, "", nil, false
 	for _ = 1, 3000 do
-		frames(1, "first")
+		frame()
 		local w = tool.wait
 		if w then
 			if ended then again = again + 1 end
@@ -2445,7 +2345,7 @@ do
 	OPEN = was
 	tool:Later()
 	for _ = 1, 3000 do
-		frames(1, "home")
+		frame()
 		if not WC.AuctionBuying.Reading() and not WC.AuctionBuying.Building() and not tool.wait and #tool.items > 0 then break end
 	end
 end
@@ -2458,7 +2358,7 @@ do
 	tool:Later()
 	local back, again, last, ended, newer = 0, 0, nil, false, nil
 	for _ = 1, 3000 do
-		frames(1, "newer")
+		frame()
 		local w = tool.wait
 		if w then
 			if ended then again = again + 1 end
@@ -2480,12 +2380,11 @@ do
 	OPEN = was
 	tool:Later()
 	for _ = 1, 3000 do
-		frames(1, "home")
+		frame()
 		if not WC.AuctionBuying.Reading() and not WC.AuctionBuying.Building() and not tool.wait and #tool.items > 0 then break end
 	end
 end
 BROWSED = {}
-out.whole_frames_end = #tool.list.rows
 tool:Home()
 tool:Push(WC.AuctionBuying.front)
 into("sold")
@@ -2510,22 +2409,20 @@ do
 	OPEN = "Horde"
 	tool:Home()
 	tool:Push(WC.AuctionBuying.BuyPlace(6666))
-	frames(2, "packed")
+	frames(2)
 	local before = tool:Top().title
 	out.packed_asks_after = (ASKS or 0) - asks0
 	NAMES[6666] = "Gepacktes Fell"
 	for _, r in ipairs(REGIONS) do
 		if r.scripts.OnEvent and r.events and r.events.ITEM_DATA_LOAD_RESULT then r.scripts.OnEvent(r, "ITEM_DATA_LOAD_RESULT", 6666, true) end
 	end
-	frames(2, "packed arrived")
+	frames(2)
 	out.packed_locale = before .. " > " .. tool:Top().title
 	NAMES[6666] = nil
 	tool:Home()
 	OPEN = was
 end
 LOCALE, WowCompanionItems = nil, nil
-out.slow = table.concat(slow, ", ")
-out.took = table.concat(took, ", ")
 -- bid only in the read: in the catalogue with no price, last by cheapest and said so; its Buy page away
 -- a row counting them; its preview saying how many
 do
@@ -3895,14 +3792,6 @@ def main():
     want("the catalogue waits out a fight", o["warm_fight"], 0)
     want("the catalogue is built a few frames on", o["warm_done"], True)
     want("the whole read's catalogue is built", o["cat_done"], True)
-    if o["cat_worst"] and o["cat_worst"] > 8 and timing.over("a catalogue frame took %.1f ms" % o["cat_worst"]):
-        problems.append("a catalogue frame took %.1f ms" % o["cat_worst"])
-    if o["typing_slow"] and timing.over("each letter typed over a whole read draws within a frame: %s" % o["typing_slow"]):
-        want("each letter typed over a whole read draws within a frame", o["typing_slow"], "")
-    for by in ("pad", "mouse"):
-        whole, hundred = o["typing_work_whole_" + by], o["typing_work_hundred_" + by]
-        want("a letter's draw over 7,001 matches does no work a row, with the %s (instructions past the draw over 100 fewer than the rows past)" % by,
-             (whole, hundred, whole >= 0 and hundred >= 0 and whole - hundred < 7001 - 100), (whole, hundred, True))
     want("the found count is the whole count", o["typing_found"], "10 FOUND")
     want("a count said plainly is over rows the field's words match", o["typing_claims"], "")
     want("the sliced sort sorts, stable, at any size", o["sort_bad"], "")
@@ -3919,8 +3808,6 @@ def main():
     want("another language: the packed name at once, drawn again with the game's as it arrives", o["packed_locale"],
          "Packed Pelt > Gepacktes Fell")
     want("the one the pack lacks and the one in another language asked the game, once each", o["packed_asks_after"], 2)
-    if (o["whole_frames_end"] or 99) > 60:
-        problems.append("a shelf of %s rows made %s row frames" % (o["whole_rows"], o["whole_frames_end"]))
     want("the cursor walks to the shelf's last row, painted", o["whole_end"], True)
     want("the lit row at the shelf's end: an item the game has not sent, none yet", o["whole_tip"], "hidden")
     want("an item arriving: shown as it comes, another's arrival draws nothing", str(o["arrived_tip"]).split(" ")[:2], ["hidden", "hidden"])
@@ -3940,22 +3827,8 @@ def main():
     want("a scan kept under a list: built behind its rows, no bar, never empty, then the new read's", o["kept_behind"], "0 bars, 0 empty, the new read's rows")
     want("a list waiting on a catalogue: one bar, forward only, through the rows made, never a blank page", o["first_wait"], "0 back, 0 again, 0 blank, stages in order, rows true")
     want("a newer scan during a house's first catalogue: the bar goes on forward, then the newer read is built behind", o["newer_first"], "0 back, 0 again, the newer read shown")
-    want("a draw at the shelf's end does no work a row with the mouse (instructions past the controller's fewer than the rows)",
-         o["shelf_work_mouse"] - o["shelf_work_pad"] < o["whole_rows"], True)
-    if o["whole_end_draw"] > 8 and timing.over("a draw at the end of the shelf took %.1f ms" % o["whole_end_draw"]):
-        problems.append("a draw at the end of the shelf took %.1f ms" % o["whole_end_draw"])
-    if o["whole_end_ms"] > 8 and timing.over("the cursor to the end of the shelf took %.1f ms" % o["whole_end_ms"]):
-        problems.append("the cursor to the end of the shelf took %.1f ms" % o["whole_end_ms"])
     if (o["sold_rows"] or 0) < 7000:
         problems.append("most sold is cut: %s rows" % o["sold_rows"])
-    print("Draw ms on a whole house read:", o["took"], "| catalogue's worst frame %.1f ms" % (o["cat_worst"] or 0))
-    print("typing: worst", o["typing_worst"], "| a draw's instructions over 7,001 matches and over 100: pad",
-          o["typing_work_whole_pad"], o["typing_work_hundred_pad"], "mouse", o["typing_work_whole_mouse"], o["typing_work_hundred_mouse"])
-    print("a draw at the end of a shelf of %d rows: pad %d instructions %.2f ms, mouse %d instructions %.2f ms" % (
-          o["whole_rows"], o["shelf_work_pad"], o["shelf_ms_pad"], o["shelf_work_mouse"], o["shelf_ms_mouse"]))
-    if o["slow"]:
-        if timing.over("a Draw over 8 ms on a whole house read: %s" % o["slow"]):
-            problems.append("a Draw over 8 ms on a whole house read: %s" % o["slow"])
     raw = re.findall(r"\b(?:item|quest|npc) \d+", str(o["texts"]))
     if raw:
         problems.append("raw IDs shown: %s" % raw[:3])

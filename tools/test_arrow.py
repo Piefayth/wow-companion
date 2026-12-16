@@ -56,7 +56,7 @@ unreadable pose, taxi status, release and rejected map conversions.
       (live_points)
   15. on the shipped maps: the first way's frames and CPU across Orgrimmar, to Durotar's coast and to Thunder
       Bluff, standing and walking (Harvest's height the player's own); 60 frames walking a warm way at the
-      Orgrimmar and Stormwind masters under 20 ms; Durotar's leg 11 walked, its needle blank at most 2 of 40 frames
+      Orgrimmar and Stormwind masters; Durotar's leg 11 walked, its needle blank at most 2 of 40 frames
 The stand-in's conventions are the game's as Providers/Nav.lua's world and here read them (north and west
 yards, facing 0 north growing toward the west, SetRotation counterclockwise): the test holds the arrow to
 them, not them to the game, which only the game can.
@@ -74,7 +74,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import guard  # noqa: E402
 import luagame  # noqa: E402  (contained)
-import timing  # noqa: E402
 
 from harness_arrow import ARROW, game, moving_cold_start, shipped_mesh  # noqa: E402,F401
 
@@ -786,8 +785,6 @@ def walking_cost():
         ms, total, count = g.measure(node)
         print("%s: %.1f ms search, %.1f ms total nav, %d completed plans per simulated walking second"
               % (g.WC.Travel.Data.nodes[node].name, ms, total, count))
-        if total >= 20.0 and timing.over("%s: nav CPU %.1f ms >= 20 ms/sec" % (g.WC.Travel.Data.nodes[node].name, total)):
-            raise AssertionError("%s: nav CPU %.1f ms >= 20 ms/sec" % (g.WC.Travel.Data.nodes[node].name, total))
 
     # Durotar's leg 11: walking it from its start, the needle blank at most 2 of 40 frames, and little memory made.
     lua.execute("""

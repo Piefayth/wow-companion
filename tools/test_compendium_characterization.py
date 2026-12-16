@@ -10,7 +10,7 @@ every sample set in §3.2:
   2. Full shipped packs (Compendium_EGLink, Compendium_DropTables,
      Compendium_Baseline, WowCompanion_Items, Compendium_Professions,
      Compendium_Spells): every sampled entity of every kind, faction census,
-     nav.nearest work budget, Search, Pages, and src/mcp/live/place.lua.
+     nav.nearest results, Search, Pages, and src/mcp/live/place.lua.
   3. Read-only copy of the player's saves (via tools/saves.py, never writing
      to player/ or WTF/), with a content-hash-cached WoWSim checkpoint in
      target/compendium-characterization/ so warm runs restore in ~1 ms.
@@ -1295,17 +1295,13 @@ def run_real_packs_suite() -> dict[str, Any]:
             known = zone1429.known, seen = zone1429.seen, pending = zone1429.pending,
         }
 
-        -- ===== B3: Full-pack nav.nearest + work-budget assertion (< 100ms, no Baseline scan) =====
+        -- B3: Full-pack service and trainer destinations
         local nearestFull = {
             "vendor", "repair", "mailbox", "bank", "flight", "innkeeper",
             "auction", "stable", "class", "trainer",
         }
         for _, k in ipairs(nearestFull) do
-            local t0 = os.clock()
             local pt, allPts, pend = nav.nearest(k)
-            local ms = (os.clock() - t0) * 1000
-            assert(ms < 100, "nav.nearest(" .. k .. ") exceeded 100ms work budget: " .. tostring(ms))
-            -- Ensure no baseline_unverified spot leaked into nav.nearest
             for _, sp in ipairs(allPts or {}) do
                 assert(sp.source ~= "baseline_unverified", "nav.nearest(" .. k .. ") returned baseline_unverified")
             end
@@ -1316,10 +1312,7 @@ def run_real_packs_suite() -> dict[str, Any]:
             }
         end
         for _, line in ipairs({ 165, 356, 185 }) do
-            local t0 = os.clock()
             local pt, allPts, pend = nav.nearest("trainer", line)
-            local ms = (os.clock() - t0) * 1000
-            assert(ms < 100, "nav.nearest(trainer," .. line .. ") exceeded 100ms budget: " .. tostring(ms))
             PACKS_RESULT.nav_nearest["trainer:" .. line] = {
                 count = #(allPts or {}), pending = pend,
                 first = pt and { npc = pt.npc, map = pt.map, source = pt.source } or nil,

@@ -12,7 +12,7 @@ permissions:
 env:
   LIBCLANG_PATH: C:\Program Files\LLVM\bin
   CARGO_TERM_COLOR: always
-  # time limits are the player's PC's: said here, never failed (tools/timing.py)
+  # Report the verifier's suite CPU budgets on hosted runners.
   WC_TIMING: report
 
 jobs:

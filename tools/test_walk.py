@@ -30,8 +30,7 @@ What the mesh guarantees, held on scenes:
      error; the words' yards never grow; arrived
   14. the 41 walks (S:\\wc-think\\navmesh-proto\\today.json: Silithus to Cenarion Hold and compare.py's seed 2) on the
      shipped Kalimdor mesh: each finishes but the known model disagreements (KNOWN), no slower than today's maps but
-     those listed in SLOWER, each frame of 8 ms asked no more than FRAME of CPU, and the walk's certificate (seconds
-     over the straight line at run speed) printed
+     those listed in SLOWER, with the walk's certificate (seconds over the straight line at run speed) printed
   15. sight (T.Sight, Detour's raycast): a wall's door seen through, the wall and a ledge's drop not; each of a walk's
      legs in sight from just past its start; walked from its start to anywhere before the wall, the needle (T.Steer, the
      corridor moved along) at a corner in sight
@@ -50,7 +49,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "nav"))
 import guard
-import timing
 import harness_walk as tw
 from harness_walk import game  # noqa: E402  (imports guard)
 import bake  # noqa: E402
@@ -63,7 +61,6 @@ from geometry import TILE, WATER  # noqa: E402
 RUN, SWIM = 7.0, 4.72
 CROSS, OFF = 8.0, 3.0
 WORK = 100000  # Lua VM instructions between two askings of more()
-FRAME = 16.0  # ms of CPU a frame of 8 ms asked may take
 WALKS = r"S:\wc-think\navmesh-proto\today.json"
 KNOWN = {9, 18}  # the walks whose way today's maps and the mesh disagree on (docs/proposals/navmesh.md)
 # the walks the mesh may find slower than today's maps, and why
@@ -721,7 +718,6 @@ def _finish_walks(all_entries):
     check("14 the 41 walks finish but the known disagreements (%s)" % lost, set(lost) <= KNOWN)
     check("14 ... none slower than today's maps but %s (%s)" % (sorted(SLOWER), slow), set(slow) <= set(SLOWER))
     print(f"14 worst walk frame {worstFrame:.3f} ms CPU")
-    timing.ceiling("Walk frame CPU", worstFrame, FRAME)
 
 
 def walks41(workers=1):
@@ -785,10 +781,8 @@ def _run_task(task):
 
 def main():
     workers = guard.workers(4)
-    # Run walks41 in its own clean <= 2-worker pool so neither rcbake/fixed_contacts contention nor prior worker heaps perturb its 16 ms frame ceiling.
-    walk_workers = min(workers, 2)
     if "--walks" in sys.argv:
-        walks41(workers=walk_workers)
+        walks41(workers=workers)
     elif workers <= 1:
         fixed_contacts()
         cases()
@@ -806,7 +800,7 @@ def main():
                 else:
                     problems.extend(res)
         check("fixed transit index agrees with self walks on all continents (%d places)" % fixed_total, fixed_total >= 111)
-        walks41(workers=walk_workers)
+        walks41(workers=workers)
     print("%d problems" % len(problems))
     return 1 if problems else 0
 

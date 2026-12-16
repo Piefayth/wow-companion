@@ -24,7 +24,7 @@ env:
   # bindgen (whisper-rs-sys) needs libclang; the Windows runner has LLVM here
   LIBCLANG_PATH: C:\Program Files\LLVM\bin
   CARGO_TERM_COLOR: always
-  # time limits are the player's PC's: said here, never failed (tools/timing.py)
+  # Report the verifier's suite CPU budgets on hosted runners.
   WC_TIMING: report
   # the version the setup window and doctor show: the tag, or for a run by hand
   # the branch and commit (wow_companion_settings::VERSION)

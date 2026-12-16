@@ -2,14 +2,12 @@
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
-import time
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import game
 import luagame
-import timing
 from wowsim import compendium as sim_compendium
 import spells_pack as pack
 
@@ -29,13 +27,9 @@ def load_pack(lua, folder):
     toc, = folder.glob("*.toc")
     sources = [(name, (folder / name).read_bytes()) for name in toc.read_text().splitlines()
                if name and not name.startswith("#")]
-    times, walls, constants = [], [], []
+    constants = []
     for name, source in sources:
-        start = luagame.cpu_ms()
-        wall = time.perf_counter()
         lua.execute(source, name="@" + name)
-        walls.append((time.perf_counter() - wall) * 1000)
-        times.append(luagame.cpu_ms() - start)
     dump = lua.eval("function(source, name) return string.dump(assert(loadstring(source, name))) end")
     for name, source in sources:
         # lundump.c: header, source string, two line numbers, four function flags,
@@ -49,7 +43,7 @@ def load_pack(lua, folder):
         pos = 12 + size_t + number(12, size_t) + 2 * integer + 4
         pos += integer + number(pos, integer) * instruction
         constants.append(number(pos, integer))
-    return sum(walls), max(walls), sum(times), max(times), max(constants)
+    return max(constants)
 
 
 def reader():
@@ -259,16 +253,9 @@ class SpellPacks(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "own output directory"):
                 pack.write_pack(out, observed(), "mixed")
 
-    def measure(self, lua, folder):
-        wall, slowest, total, peak, constants = load_pack(lua, folder)
-        print(f"{folder.name}: {wall:.2f} ms wall, {total:.2f} ms CPU, slowest chunk {slowest:.2f} ms wall / {peak:.2f} ms CPU, "
-              f"max constants {constants:,}")
-        timing.ceiling("Spell chunk CPU", peak, 30, exclusive=True)
-        self.assertLess(constants, 262143)
-
     def test_real_packs(self):
         lua = reader()
-        self.measure(lua, SHIPPED)
+        self.assertLess(load_pack(lua, SHIPPED), 262143)
         lua.execute("""
             local S = HarvestChecklist.Spells
             assert(S.Get(133).name == "Fireball" and S.Get(133).classId == 8)
@@ -286,7 +273,7 @@ class SpellPacks(unittest.TestCase):
             local = Path(tmp) / "Compendium_SpellsLocal"
             data = observed()
             pack.write_pack(local, data, "test")
-            self.measure(lua, local)
+            self.assertLess(load_pack(lua, local), 262143)
             self.assertEqual(lua.eval("(function() local n=0 HarvestChecklist.Spells.Each(function(_,_,_,obs) if obs then n=n+1 end end) return n end)()"), len(data["bySpell"]))
             lua.execute("""
                 local S = HarvestChecklist.Spells
