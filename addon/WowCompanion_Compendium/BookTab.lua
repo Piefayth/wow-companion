@@ -903,13 +903,18 @@ do
 			UI.soon()
 		end
 	end)
-	WC.KeptEvents("WowCompanionCompendium/QuestLog", "QUEST_LOG_UPDATE", function()
+	WC.KeptEvents("WowCompanionCompendium/QuestLog", {
+		"QUEST_LOG_UPDATE", "QUEST_ACCEPTED", "QUEST_REMOVED", "QUEST_TURNED_IN",
+		"UNIT_QUEST_LOG_CHANGED", "QUEST_LOG_CRITERIA_UPDATE",
+	}, function(_, event, unit)
+		if event == "UNIT_QUEST_LOG_CHANGED" and unit and unit ~= "player" then return end
 		if not (UI.page and UI.page:IsVisible()) then return end
-		if nav:Top().place.set == "spells" then return end
+		local place = nav:Top().place
+		if place.set == "spells" then return end
+		if place.kind == "home" or place.kind == "thing" then return UI.soon() end
 		for _, it in ipairs(Rows.items()) do
 			if (it.e and B.QuestsAt(it.e)) or (it.key and it.key:find("^quest:")) then return UI.soon() end
 		end
-		if nav:Top().place.kind == "thing" then UI.soon() end
 	end)
 end
 C.SpellRecent.OnDirty(function(id)

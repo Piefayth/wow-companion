@@ -420,18 +420,20 @@ end
 local function include(s, e)
 	local dep = s.entities[e]
 	if not dep then
-		dep = {rev=entityRev(e), claims=e.claims}
+		dep = {rev=entityRev(e), claims=e.claims, pos=e.positionRev}
 		s.entities[e] = dep
 	end
 	return dep
 end
 local function current(s, map)
+	local mine, shipped = C.Fused.Packs()
 	if not s or s.map ~= map or s.gen ~= B.Gen() or s.pack ~= C.Claims.Generation()
+		or s.mine ~= mine or s.shipped ~= shipped
 		or s.facts ~= C.Facts() or s.names ~= C.NpcChangeRevision() or s.members ~= FX.mapRevision(map)
-		or s.geometry ~= C.Map(map) or s.faction ~= R.PlayerFaction() then return false end
+		or s.geometry ~= C.Map(map) or s.art ~= R.MapArtID(map) or s.faction ~= R.PlayerFaction() then return false end
 	for e, dep in pairs(s.entities) do
-		if dep.rev ~= entityRev(e) or dep.claims ~= e.claims then return false end
-		if dep.evidence and dep.evidence ~= C.Places.EvidenceRev(s.facts, e.npc, map) then return false end
+		if dep.rev ~= entityRev(e) or dep.claims ~= e.claims or dep.pos ~= e.positionRev then return false end
+		if dep.evidence and dep.evidence ~= C.Places.EvidenceRev(s.facts, e.npc or -e.object, map) then return false end
 	end
 	return true
 end
@@ -442,8 +444,10 @@ local function samePicks(a,b)
 end
 local function candidates(map, picks)
 	if services and samePicks(services.picks,picks) and current(services, map) then return services end
-	local s = {map=map, gen=B.Gen(), pack=C.Claims.Generation(), facts=C.Facts(), names=C.NpcChangeRevision(),
-		members=FX.mapRevision(map), faction=R.PlayerFaction(), geometry=C.Map(map), entries=FX.forMap(map) or {},
+	local mine, shipped = C.Fused.Packs()
+	local s = {map=map, gen=B.Gen(), pack=C.Claims.Generation(), mine=mine, shipped=shipped, facts=C.Facts(),
+		names=C.NpcChangeRevision(), members=FX.mapRevision(map), faction=R.PlayerFaction(),
+		geometry=C.Map(map), art=R.MapArtID(map), entries=FX.forMap(map) or {},
 		entities={}, hints={}, picks=picks, givers={}}
 	local ref = s.pack.reference
 	local mask = FX.serviceMask(picks)
@@ -470,7 +474,7 @@ local function answers(s, e)
 	if not dep.answers then
 		if B.QuestsAt(e) and B.Holds(e, "all") then s.givers[#s.givers+1] = e end
 		dep.answers = FX.answersOf(e, s.picks)
-		if e.npc and next(dep.answers) then dep.evidence = C.Places.EvidenceRev(s.facts, e.npc, s.map) end
+		if next(dep.answers) then dep.evidence = C.Places.EvidenceRev(s.facts, e.npc or -e.object, s.map) end
 	end
 	return dep.answers
 end
@@ -735,15 +739,21 @@ local function age(m)
 	if m < 60 then return ("%dm"):format(m) end
 	return ("%dh %02dm"):format(math.floor(m / 60), m % 60)
 end
-local quests = 0
-WC.KeptEvents("HarvestChecklist/Home", "QUEST_LOG_UPDATE", function() quests = quests + 1 end)
+List.questRev = (List.questRev or 0) + 1
+WC.KeptEvents("HarvestChecklist/Home", {
+	"QUEST_LOG_UPDATE", "QUEST_ACCEPTED", "QUEST_REMOVED", "QUEST_TURNED_IN",
+	"UNIT_QUEST_LOG_CHANGED", "QUEST_LOG_CRITERIA_UPDATE", "PLAYER_ENTERING_WORLD",
+}, function(_, event, unit)
+	if event == "UNIT_QUEST_LOG_CHANGED" and unit and unit ~= "player" then return end
+	List.questRev = List.questRev + 1
+end)
 local function homeCurrent(model)
 	local source = model.services
 	if not source then return false end
 	local map, x, y = player()
 	local haul, minutes = session()
 	if model.x ~= x or model.y ~= y or model.haul ~= haul or model.minutes ~= minutes
-		or model.quests ~= quests or not current(source, map) then return false end
+		or model.me ~= Fmt.me() or model.quests ~= List.questRev or not current(source, map) then return false end
 	return samePicks(source.picks, FX.HomePicks())
 end
 function List.homeItems(ent, loading, prevItems)
@@ -756,7 +766,7 @@ function List.homeItems(ent, loading, prevItems)
 	local picks = FX.HomePicks()
 	local by, source = List.nearestAll(not available and {} or nil, picks)
 	local known = available and Store.mapsReady()
-	local todo, log = 0, quests
+	local todo, log, me = 0, List.questRev, Fmt.me()
 	if known then
 		for _, e in ipairs(source.givers) do
 			todo = todo + #todosOf(e)
@@ -791,7 +801,7 @@ function List.homeItems(ent, loading, prevItems)
 	local facts = homeFacts(known, todo)
 	if ent then ent.homeFacts = facts end
 	return { items = out, homeFacts = facts, waiting = (not known or tileFinding) and true or nil,
-		services=source, x=px, y=py, haul=haul, minutes=minutes, quests=log }
+		services=source, x=px, y=py, haul=haul, minutes=minutes, me=me, quests=log }
 end
 
 -- A zone can show quests and landmarks before the journal or other players' records arrive.
@@ -1110,14 +1120,18 @@ end
 local function snapshot(ent,links)
 	local place = {}
 	for k,v in pairs(ent.place) do place[k]=v end
+	local mine, shipped = C.Fused.Packs()
 	return {place=place,address=ent.address,part=ent.part,filter=ent.filter,find=ent.find,source=ent.source,
 		map=R.PlayerMap(),order=ent.order,reorder=ent.reorder,shownRows=ent.shownRows,query=ent.query,after=ent.after,
 		links=links and {quote=links.quote,buy=links.buy,sell=links.sell},
-		tx=C.JournalTx(),root=FX.root(),pack=C.Claims.Generation(),home=place.kind=="home" and (ent.find or FX.want)}
+		tx=C.JournalTx(),root=FX.root(),pack=C.Claims.Generation(),mine=mine,shipped=shipped,
+		home=place.kind=="home" and (ent.find or FX.want)}
 end
 local function matches(q,ent,links)
 	local p,a = ent.place,q.place
+	local mine, shipped = C.Fused.Packs()
 	return q.tx==C.JournalTx() and q.root==FX.root() and q.pack==C.Claims.Generation()
+		and q.mine==mine and q.shipped==shipped
 		and q.address==ent.address and q.filter==ent.filter and q.source==ent.source and q.find==ent.find
 		and q.part==ent.part and q.map==R.PlayerMap() and q.home==(p.kind=="home" and (ent.find or FX.want))
 		and a.id==p.id and a.key==p.key and a.kind==p.kind and a.set==p.set and a.arg==p.arg
