@@ -137,17 +137,19 @@ def scenes():
           A.m > 0 and len(set(M.comp.tolist())) == 1 and (A.area == bake.A_GROUND).all() and
           all(at(M, x, y) for x, y in ((5, 5), (266, 266), (528, 528), (5, 528))))
     check("1 a polygon's height is the ground's", all(abs(h) <= mesh.CH for h in height(M, 100, 100)))
-    # a mound 4 yd high, 12 yd across (34 degrees), its top inside a polygon: none of the polygon's vertices is on it
-    top = (150.0, 150.0, 4.0)
-    corners = [(144.0, 144.0, 0.0), (156.0, 144.0, 0.0), (156.0, 156.0, 0.0), (144.0, 156.0, 0.0)]
+    # a mound 4 yd high, 16 yd across (27 degrees) in place of one of the ground's 16 yd squares, its top inside a
+    # polygon: none of the polygon's vertices is on it
+    top = (148.0, 148.0, 4.0)
+    corners = [(140.0, 140.0, 0.0), (156.0, 140.0, 0.0), (156.0, 156.0, 0.0), (140.0, 156.0, 0.0)]
     mound = [np.array([corners[i], corners[(i + 1) % 4], top], float) for i in range(4)]
-    M = one(ground(0.0) + mound)
-    got = height(M, 150, 150)
+    under = lambda x, y: 140 <= x < 156 and 140 <= y < 156
+    M = one(ground(0.0, skip=under) + mound)
+    got = height(M, 148, 148)
     check("1 a mound inside a polygon is its height there (%s)" % [round(h, 2) for h in got],
           len(got) == 1 and abs(got[0] - 4.0) <= 2 * mesh.CH)
     # under a deck 2.5 yd over its top, a player measured on the mound stands on the mound (by its vertices' heights
     # the mound's polygon is at 0 there, further from the height than the deck)
-    M = one(ground(0.0) + mound + slab(140, 160, 140, 160, 6.5, 6.3))
+    M = one(ground(0.0, skip=under) + mound + slab(140, 156, 140, 156, 6.5, 6.3))
     lua, _ = lua_maps({1: pack.pack(M)})
     where = lua.eval("""function(x, y, z)
         local T, keep = WC.Travel, {}
@@ -155,7 +157,7 @@ def scenes():
         local at = T.Locate(1, x, y, z)
         return at and keep[4096 + at.a].pc[at.p]
     end""")
-    mound_at, ground_at, deck_at = where(150.0, 150.0, 4.05), where(100.0, 100.0, 0.0), where(150.0, 150.0, 6.5)
+    mound_at, ground_at, deck_at = where(148.0, 148.0, 4.05), where(100.0, 100.0, 0.0), where(148.0, 148.0, 6.5)
     check("1 a player on the mound under a deck stands on the mound (%s %s %s)" % (mound_at, ground_at, deck_at),
           mound_at is not None and mound_at == ground_at != deck_at)
 
@@ -176,7 +178,8 @@ def scenes():
         assert(not at and why == "floors")
         local ramp = assert(T.Locate(1,200,200,92))
         local roof = assert(T.Locate(1,200,200,125,ramp))
-        assert(ramp.p ~= roof.p and not T.Locate(1,200,200,40,roof))
+        -- (a height between the floors is on the nearer one)
+        assert(ramp.p ~= roof.p and T.Locate(1,200,200,40,roof).p == ramp.p and T.Locate(1,200,200,115).p == roof.p)
         local w = T.Walk(ramp,{c=1,x=800,y=200},{run=7,swim=4.72})
         while not w.Step() do end
         assert(w.reason == "no destination walking tile", tostring(w.reason))
