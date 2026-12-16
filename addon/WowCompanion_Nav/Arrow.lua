@@ -916,13 +916,13 @@ end
 -- empty. (A replan that answered with the hearth left the way it replaced drawn, 2026-12-10.)
 show = function(a, way)
 	if not (way and way.walks > 0) then clearMap() end
-	a.way, a.paint = way, nil
+	a.way, a.paint, a.pending = way, nil, nil
 end
 
 local function reset(a)
 	a.gapSince = nil
 	show(a, nil)
-	a.search, a.pending, a.continue, a.bearing, a.floorQuery = nil,nil,nil,nil,nil
+	a.search, a.continue, a.bearing, a.floorQuery = nil,nil,nil,nil
 	a.challenge,a.replan,a.retryWait = nil,nil,nil
 end
 
@@ -1079,7 +1079,8 @@ local function plan(a, reason, c, x, y, run, swim, ghost)
 							old.drawn = nil
 						end
 					end
-					a.pending = way
+					-- A passage can hand off during a slice. Only compare the pair we prepared.
+					if a.way == old then a.pending = way end
 				end
 			end
 			if done then
@@ -1244,13 +1245,8 @@ adopt = function(a,candidate,x,y,at,run,swim)
 				way.moved,way.legs.rival,way.legs.seconds = candidate.moved,candidate.legs.rival,candidate.legs.seconds
 				return
 			end
-			if k and j and hx == ox and hy == oy then
-				local function noop() end
-				if not way.later then way.later, way.marks = laterLegs(way, noop) end
-				if not candidate.later then candidate.later, candidate.marks = laterLegs(candidate, noop) end
-				if same(geometry(candidate,k,hx,hy),candidate.marks,
-					geometry(way,j,ox,oy),way.marks) then return end
-			end
+			if k and j and hx == ox and hy == oy and same(geometry(candidate,k,hx,hy),candidate.marks,
+				geometry(way,j,ox,oy),way.marks) then return end
 		end
 	elseif way.left then
 		current = price(way,way.left,way.wet or 0,run,swim,now)

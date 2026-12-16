@@ -1694,7 +1694,7 @@ def challenge_costs():
             Footing = function() return function() return true end end,
             Steer = function(w, at, x)
                 local aim = w.via or goal
-                return aim.x, aim.y, math.abs(w.yards - x), false, # (w.via and { 1, 2, 3 } or { 1, 2 }), 1
+                return aim.x, aim.y, math.abs(w.yards - x), false, w.via and 3 or 2, 1
             end,
             Plan = function()
                 return { legs = nextLeg.kind and { nextLeg } or nextLeg, Step = function() return true end }
@@ -1733,10 +1733,8 @@ def challenge_costs():
         local via = { x = 350, y = 20 }
         local won = challenge(walk(690, via), true)
         assert(won.change and won.change.reason == "compare trips", "missing change record on distinct walk")
-        assert(math.abs(won.change.oldPrice - 700 / 7) < 1e-9, tostring(won.change.oldPrice))
-        assert(math.abs(won.change.newPrice - 690 / 7) < 1e-9, tostring(won.change.newPrice))
-        assert(math.abs(won.change.oldBearing - 0) < 1e-9, tostring(won.change.oldBearing))
-        assert(math.abs(won.change.newBearing - math.atan2(via.y, via.x)) < 1e-9, tostring(won.change.newBearing))
+        assert(won.change.oldPrice == 700 / 7 and won.change.newPrice == 690 / 7)
+        assert(won.change.oldBearing == 0 and won.change.newBearing == math.atan2(via.y, via.x))
         -- Identical multi-leg route must not replace even when Pins is disabled (old.later is nil).
         WC.Travel.Data.nodes[2] = goal
         WC.Travel.Data.flights = {}
