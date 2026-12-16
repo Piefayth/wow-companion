@@ -4,9 +4,8 @@ use std::{fs, path::Path, sync::Mutex, time::UNIX_EPOCH};
 
 use wow_companion_settings::platform::Process;
 
-/// The game, held while it runs: asking the held process costs microseconds,
-/// where finding it walks every process (about 50 ms), so the walk happens only
-/// when no game is held or it has exited.
+/// Polling a live handle costs microseconds. Discovery walks every process
+/// (about 50 ms) and runs outside the lock.
 static GAME: Mutex<Option<Process>> = Mutex::new(None);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,17 +53,16 @@ pub(crate) fn supported(addons: &Path) -> std::io::Result<bool> {
 
 /// When the running game started, or None when it does not run.
 pub(crate) fn started() -> Option<u64> {
-    started_of(&mut GAME.lock().unwrap_or_else(|poisoned| poisoned.into_inner()), "Wow.exe")
+    started_of(&GAME, "Wow.exe")
 }
 
-/// The process held, or the oldest of `image` once it has exited: none only when
-/// no process of `image` runs. Never a window: a game busy loading (a reload, a
-/// loading screen) stops answering its window, which Windows then hides behind a
-/// ghost window of its own, and a window count read the game as closed (2026-12-06).
-fn started_of(held: &mut Option<Process>, image: &str) -> Option<u64> {
-    if !held.as_ref().is_some_and(Process::running) {
-        *held = Process::find(image);
-    }
+/// A loading game can lose its window while its process is still running.
+fn started_of(cache: &Mutex<Option<Process>>, image: &str) -> Option<u64> {
+    let lock = || cache.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(process) = lock().as_ref().filter(|p| p.running()) { return Some(process.started()) }
+    let found = Process::find(image);
+    let mut held = lock();
+    if !held.as_ref().is_some_and(Process::running) { *held = found; }
     held.as_ref().map(Process::started)
 }
 
@@ -128,12 +126,12 @@ mod tests {
             .stdout(std::process::Stdio::null())
             .spawn()
             .unwrap();
-        let mut held = None;
-        assert!(started_of(&mut held, &image).is_some());
+        let held = Mutex::new(None);
+        assert!(started_of(&held, &image).is_some());
         assert_eq!(wow_companion_settings::platform::windowed_count(&image), 0, "no window");
-        assert!(started_of(&mut held, &image).is_some(), "running with no window");
+        assert!(started_of(&held, &image).is_some(), "running with no window");
         child.wait().unwrap();
-        assert!(started_of(&mut held, &image).is_none(), "gone once exited");
+        assert!(started_of(&held, &image).is_none(), "gone once exited");
         drop(held);
         let _ = fs::remove_dir_all(&dir);
     }

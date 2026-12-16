@@ -684,7 +684,7 @@ mod tests {
         for set in 0..bells::SETS {
             for n in 1..=SLOTS { fs::write(signals.join(bells::bell_name(set, n)), []).unwrap(); }
         }
-        let outlet = ledger::Outlet { retire: |_,_,_| {}, changed: || {}, post: |_,_| {}, numbered: |_| unreachable!() };
+        let outlet = ledger::Outlet { retire: |_,_,_| {}, changed: || {}, post: |_,_| {}, numbered: |_, _| unreachable!() };
         let start = || open(&mut Disk { identity: |_| crate::game::Identity::None, ..Disk::new(&addons) }, true, &[], outlet);
         let ledger = local.join("ledger.json");
         let inbox = local.join("inbox.json");

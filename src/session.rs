@@ -2,7 +2,7 @@
 //! game process. The watcher publishes changes to subscribers. Inbox writes
 //! recheck the destination before each replacement.
 
-use std::{io, path::Path, sync::Mutex, thread};
+use std::{io, path::Path, sync::{Arc, Mutex}, thread};
 use crate::{context::{LINK, Account}, game};
 use wow_companion_settings::platform::transient;
 use crate::savedvars::{self, Lua};
@@ -169,7 +169,7 @@ impl Session {
 // takes the same live observation as a Writer check, even before the first tick.
 #[derive(Default)]
 struct Feed {
-    read: Option<Box<dyn Fn() -> Option<Session> + Send>>,
+    read: Option<Arc<dyn Fn() -> Option<Session> + Send + Sync>>,
     last: Option<Session>,
     subscribers: Vec<std::sync::mpsc::Sender<Session>>,
 }
@@ -181,7 +181,8 @@ fn feed() -> std::sync::MutexGuard<'static, Feed> {
 }
 
 pub(crate) fn current() -> Option<Session> {
-    feed().read.as_ref()?()
+    let read = feed().read.clone()?;
+    read()
 }
 
 pub(crate) fn destination() -> Option<Key> {
@@ -189,10 +190,10 @@ pub(crate) fn destination() -> Option<Key> {
 }
 
 #[cfg(test)]
-pub(crate) fn before_watch<T>(last: Option<Session>, live: Session, admit: impl FnOnce() -> T) -> T {
+pub(crate) fn before_watch<T>(last: Option<Session>, read: impl Fn() -> Option<Session> + Send + Sync + 'static, admit: impl FnOnce() -> T) -> T {
     static SERIAL: Mutex<()> = Mutex::new(());
     let _guard = SERIAL.lock().unwrap();
-    *feed() = Feed { last, read: Some(Box::new(move || Some(live.clone()))), ..Feed::default() };
+    *feed() = Feed { last, read: Some(Arc::new(read)), ..Feed::default() };
     let batch = admit();
     *feed() = Feed::default();
     batch
@@ -210,7 +211,7 @@ pub(crate) const RETRY: std::time::Duration = std::time::Duration::from_millis(2
 
 pub(crate) fn watch(addons: &Path, changed: fn()) -> io::Result<()> {
     let live = addons.to_path_buf();
-    feed().read = Some(Box::new(move || Session::now(&live).ok()));
+    feed().read = Some(Arc::new(move || Session::now(&live).ok()));
     let addons = addons.to_path_buf();
     thread::Builder::new().name("session".into()).spawn(move || {
         let mut last: Option<Stamp> = None;
@@ -247,6 +248,14 @@ mod tests {
 
     fn save(link: &Path, loads: u64) {
         fs::write(link, format!("WowCompanionLinkDB = {{ [\"mailOwner\"] = \"Player-test\", [\"loads\"] = {loads}, }}")).unwrap();
+    }
+
+    #[test]
+    fn admission_releases_the_feed_before_reading() {
+        let unlocked = before_watch(None, || FEED.try_lock().ok().map(|_| Session {
+            account: None, loads: 0, began: 0, game: None, actions: Default::default(),
+        }), destination);
+        assert!(unlocked.is_some());
     }
 
     #[test]

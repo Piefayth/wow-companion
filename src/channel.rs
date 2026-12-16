@@ -121,19 +121,22 @@ fn enqueue(item: Pending) {
 /// there is no conversation (the agents are off): the line is a notice, which
 /// the Link addon shows on its own.
 pub(crate) fn post(_: &Path, line: Line) {
-    post_to(session::destination(), line);
+    enqueue(Pending::Event(session::destination(), number(line)));
 }
 
-fn post_to(key: Option<Key>, line: Line) {
-    let msg = match crate::ledger::number(line) {
+fn number(line: Line) -> Msg {
+    match crate::ledger::number(line) {
         Ok(line) => line.msg(true),
         Err(line) => Msg::new("notice").text("text", &line.text),
-    };
-    enqueue(Pending::Event(key, msg));
+    }
 }
 
 pub(crate) fn numbered(line: Line) {
-    enqueue(Pending::Event(session::destination(), line.msg(true)));
+    numbered_to(session::destination(), line);
+}
+
+pub(crate) fn numbered_to(key: Option<Key>, line: Line) {
+    enqueue(Pending::Event(key, line.msg(true)));
 }
 
 pub(crate) fn send(msg: &Msg) {
@@ -189,11 +192,9 @@ pub(crate) fn answer(msg: Msg, state: Vec<(&str, Msg, u64)>) {
     MOVED.notify_all();
 }
 
-/// Messages handed to the courier and not yet sent: an exit waits for none
-/// (run::idle).
+/// Handover waits for the courier to drain.
 static COURIER: AtomicUsize = AtomicUsize::new(0);
-/// The courier's mailbox, published only after all delivery workers start.
-static MAILBOX: Mutex<Option<mpsc::Sender<(Option<Key>, Out)>>> = Mutex::new(None);
+static MAILBOX: Mutex<Option<mpsc::Sender<Out>>> = Mutex::new(None);
 
 /// Seed the revision counter from the recovered journal.
 fn past(held: u64) {
@@ -205,12 +206,13 @@ pub(crate) fn start(addons: &Path, writer: inbox::Writer, allow: fn(&Msg) -> boo
     past(writer.revision());
     let destination = addons.to_path_buf();
     spawn("sender", Box::new(move || sender(&destination, writer, allow)))?;
-    let (out, waiting) = mpsc::channel::<(Option<Key>, Out)>();
+    let (out, waiting) = mpsc::channel();
     spawn("courier", Box::new(move || {
-        for (key, message) in waiting {
-            let send = |msg: Msg| enqueue(Pending::Event(key.clone(), msg));
+        for message in waiting {
+            let key = session::destination();
+            let send = |msg| enqueue(Pending::Event(key, msg));
             match message {
-                Out::Line(line) => post_to(key, line),
+                Out::Line(line) => send(number(line)),
                 Out::Now(msg) => send(msg),
                 Out::Dictation { job, words } => {
                     let slot = voice::Slot::DICTATION.key();
@@ -229,12 +231,12 @@ pub(crate) fn start(addons: &Path, writer: inbox::Writer, allow: fn(&Msg) -> boo
     Ok(())
 }
 
-/// `message` handed to the courier, counted until it is delivered.
+/// The voice loop hands off before any process, save or ledger access.
 pub(crate) fn deliver(message: Out) -> io::Result<()> {
     let mailbox = MAILBOX.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
     let mailbox = mailbox.ok_or_else(|| io::Error::other("the courier has not started"))?;
     COURIER.fetch_add(1, Ordering::SeqCst);
-    mailbox.send((session::destination(), message)).map_err(|_| {
+    mailbox.send(message).map_err(|_| {
         COURIER.fetch_sub(1, Ordering::SeqCst);
         io::Error::other("the courier thread has stopped")
     })
@@ -384,7 +386,7 @@ mod tests {
     }
 
     #[test]
-    fn failed_worker_start_never_opens_delivery() {
+    fn admission_starts_only_on_the_courier_after_both_workers_start() {
         for failed in ["sender", "courier"] {
             let error = start(Path::new("."), inbox::Writer::default(), |_| true, |name, _| {
                 if name == failed { Err(io::Error::other(name.to_owned())) } else { Ok(()) }
@@ -393,6 +395,27 @@ mod tests {
             assert!(deliver(Out::Now(Msg::new("test"))).is_err());
             assert_eq!(queued(), 0);
         }
+        let (tell, reads) = mpsc::channel();
+        let worker = std::cell::OnceCell::new();
+        let id = session::before_watch(None, move || {
+            tell.send(std::thread::current().id()).unwrap();
+            None
+        }, || {
+            start(Path::new("."), inbox::Writer::default(), |_| true, |name, work| {
+                if name == "courier" { assert!(worker.set(work).is_ok()); }
+                Ok(())
+            }).unwrap();
+            deliver(Out::Now(Msg::new("heard"))).unwrap();
+            assert_eq!(queued(), 1);
+            MAILBOX.lock().unwrap().take();
+            let courier = std::thread::spawn(worker.into_inner().unwrap());
+            let id = courier.thread().id();
+            courier.join().unwrap();
+            assert_eq!(queued(), 0);
+            assert!(matches!(queue().waiting.pop(), Some(Pending::Event(_, _))));
+            id
+        });
+        assert_eq!(reads.into_iter().collect::<Vec<_>>(), [id]);
     }
 
     fn progress(job: u64, text: &str) -> Pending {

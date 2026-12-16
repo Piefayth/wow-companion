@@ -834,7 +834,8 @@ fn before_watch(reloaded: bool, admit: impl FnOnce()) -> World {
     for event in [Ev::Open, Ev::Reload, Ev::Settle] { w.apply(&event, &mut 0); }
     let watched = reloaded.then(|| w.session_now());
     if reloaded { w.apply(&Ev::Reload, &mut 0); }
-    let batch = crate::session::before_watch(watched, w.session_now(), || {
+    let live = w.session_now();
+    let batch = crate::session::before_watch(watched, move || Some(live.clone()), || {
         admit();
         std::mem::take(&mut super::queue().waiting)
     });

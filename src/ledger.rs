@@ -12,7 +12,7 @@
 //!   opens.
 
 use std::{fs, io, path::{Path, PathBuf}, sync::Mutex};
-use crate::{context::AGENT, session::Mailbox, jobs};
+use crate::{context::AGENT, session::{self, Key, Mailbox}, jobs};
 use std::collections::{BTreeMap, BTreeSet};
 
 use wow_companion_voice::Slot;
@@ -423,7 +423,7 @@ struct Store {
 pub(crate) struct Outlet {
     pub(crate) changed: fn(),
     pub(crate) post: fn(&Path, Line),
-    pub(crate) numbered: fn(Line),
+    pub(crate) numbered: fn(Option<Key>, Line),
     pub(crate) retire: fn(&str, u64, u32),
 }
 
@@ -843,6 +843,7 @@ pub(crate) fn interrupt(slot: &str, req: u64) -> io::Result<bool> {
 }
 
 pub(crate) fn cancel(slot: &str, req: u64) -> io::Result<Vec<(u64, String, State)>> {
+    let destination = session::destination();
     let mut guard = LEDGER.lock().unwrap_or_else(|p| p.into_inner());
     if let Some(store) = guard.as_mut() {
         if store.book.state(req, slot).is_some() {
@@ -856,7 +857,7 @@ pub(crate) fn cancel(slot: &str, req: u64) -> io::Result<Vec<(u64, String, State
             book.jobs.push(end.clone());
             (!words.is_empty()).then(|| book.number(Line::new(slot, "you", &words).job(req, State::Cancelled)))
         })?;
-        if let Some(line) = line { (store.outlet.numbered)(line); }
+        if let Some(line) = line { (store.outlet.numbered)(destination, line); }
     }
     jobs::release(req, slot);
     Ok(vec![end])
@@ -927,15 +928,16 @@ pub(crate) fn fail(lead: u64, quota: bool) -> io::Result<Option<Line>> {
 }
 
 pub(crate) fn submit(submission: Submission, slot: &str, from: jobs::Sender, words: &str) -> io::Result<u64> {
+    let destination = session::destination();
     with_store(|store| {
-        let request = if store.book.account.is_none() || crate::session::current().is_some_and(|s| s.account != store.book.account) {
+        let request = if store.book.account.is_none() || destination.as_ref().is_some_and(|key| key.account != store.book.account) {
             Err(io::Error::other("save Link with /reload before submitting requests"))
         } else {
             store.request(slot, from, words, submission)
         };
         if let Submission::Voice(id) = submission { jobs::release(id, slot); }
         let (id, line) = request?;
-        if let Some(line) = line { (store.outlet.numbered)(line); }
+        if let Some(line) = line { (store.outlet.numbered)(destination, line); }
         Ok(id)
     })
 }
@@ -945,7 +947,7 @@ pub(crate) fn resume_look(words: &str) -> io::Result<Option<u64>> {
     bind(&session)?;
     with_store(|store| {
         let Some((id, line)) = store.resume_look(session.began, words)? else { return Ok(None) };
-        (store.outlet.numbered)(line);
+        (store.outlet.numbered)(Some(session.key()), line);
         Ok(Some(id))
     })
 }
@@ -982,7 +984,7 @@ pub(crate) fn withheld(slot: &str, n: u64, why: &str) {
     match outcomes(std::iter::once((&id, Some(why)))) {
         Ok(lines) => {
             if let Some(outlet) = outlet() {
-                for line in lines { (outlet.numbered)(line); }
+                for line in lines { (outlet.numbered)(session::destination(), line); }
             }
         }
         Err(err) => eprintln!("reply {n}: could not record the withheld action ({why}): {err}"),
@@ -1087,6 +1089,22 @@ mod tests {
     }
 
     #[test]
+    fn admission_reads_the_session_before_locking_the_ledger() {
+        let (tell, result) = std::sync::mpsc::channel();
+        crate::session::before_watch(None, move || {
+            tell.send(()).unwrap();
+            None
+        }, || {
+            let guard = LEDGER.lock().unwrap();
+            let request = std::thread::spawn(|| submit(Submission::Automatic, "", jobs::Sender::Player, "closed"));
+            let read = result.recv_timeout(std::time::Duration::from_secs(2));
+            drop(guard);
+            assert!(request.join().unwrap().is_err());
+            read
+        }).unwrap();
+    }
+
+    #[test]
     fn the_pad_can_gather_clips_while_a_commit_holds_the_ledger() {
         let guard = LEDGER.lock().unwrap_or_else(|p| p.into_inner());
         let (send, receive) = std::sync::mpsc::channel();
@@ -1106,7 +1124,7 @@ mod tests {
     fn a_failed_transition_exposes_no_state_or_effect_and_a_retry_commits_once() {
         let root = env::temp_dir().join(format!("wc-transition-{}", std::process::id()));
         let mut store = Store { ledger: root.join("ledger.json"), book: bound(),
-            outlet: Outlet { retire: |_,_,_| {}, changed: || {}, post: |_, _| unreachable!(), numbered: |_| unreachable!() } };
+            outlet: Outlet { retire: |_,_,_| {}, changed: || {}, post: |_, _| unreachable!(), numbered: |_, _| unreachable!() } };
         let request = |s: &mut Store| s.request("l2", jobs::Sender::Player, "hello", Submission::Claim("17943"));
         assert!(request(&mut store).is_err());
         assert_eq!(store.book, bound());
@@ -1354,7 +1372,7 @@ mod tests {
         let root = env::temp_dir().join(format!("wc-claim-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
         let mut store = Store { ledger: root.join("ledger.json"), book: bound(),
-            outlet: Outlet { retire: |_,_,_| {}, changed: || {}, post: |_, _| unreachable!(), numbered: |_| unreachable!() } };
+            outlet: Outlet { retire: |_,_,_| {}, changed: || {}, post: |_, _| unreachable!(), numbered: |_, _| unreachable!() } };
         let submit = |store: &mut Store| store.request("l2", jobs::Sender::Dev, "héllo", Submission::Claim("claim")).unwrap();
         let (job, Some(_)) = submit(&mut store) else { panic!() };
         store.book = load(&store.ledger).unwrap().unwrap();
@@ -1369,7 +1387,7 @@ mod tests {
     fn only_a_durably_accepted_answer_owns_module_changes() {
         let root = env::temp_dir().join(format!("wc-accept-{}", std::process::id()));
         let mut store = Store { ledger: root.join("ledger.json"), book: bound(),
-            outlet: Outlet { retire: |_,_,_| {}, changed: || {}, post: |_, _| unreachable!(), numbered: |_| unreachable!() } };
+            outlet: Outlet { retire: |_,_,_| {}, changed: || {}, post: |_, _| unreachable!(), numbered: |_, _| unreachable!() } };
         let answer = || Line::new("l2", "claude", "installed");
         let edit = [("Example".into(), Some("return 1".into()))];
         let state = |s| vec![(42, "l2".into(), s)];
@@ -1395,7 +1413,7 @@ mod tests {
         let root = env::temp_dir().join(format!("wc-look-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
         let mut store = Store { ledger: root.join("ledger.json"), book: bound(),
-            outlet: Outlet { retire: |_,_,_| {}, changed: || {}, post: |_, _| unreachable!(), numbered: |_| unreachable!() } };
+            outlet: Outlet { retire: |_,_,_| {}, changed: || {}, post: |_, _| unreachable!(), numbered: |_, _| unreachable!() } };
         let answer = || Line::new("", "claude", "Reload to see the result").steps(Some(Msg::new("reload")));
         let state = |state| vec![(1, String::new(), state)];
         let wait = Some(Look { since: Some(10), reply: 1 });
