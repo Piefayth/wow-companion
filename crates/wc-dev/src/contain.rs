@@ -128,7 +128,29 @@ pub fn cargo_with_env(args: &[String], env: &BTreeMap<String, String>) -> Result
     Ok(cmd)
 }
 
+fn default_cache_candidates() -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        if let Some(common) = git_common_checkout(&cwd) {
+            candidates.push(common);
+        }
+        candidates.push(cwd);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        candidates.push(exe);
+    }
+    candidates
+}
+
 fn apply_compile_cache(cmd: &mut Command, env: impl Fn(&str) -> Option<OsString>) {
+    apply_compile_cache_with_candidates(cmd, env, &default_cache_candidates());
+}
+
+fn apply_compile_cache_with_candidates(
+    cmd: &mut Command,
+    env: impl Fn(&str) -> Option<OsString>,
+    candidates: &[PathBuf],
+) {
     if env("RUSTC_WRAPPER").is_some() {
         return;
     }
@@ -142,17 +164,7 @@ fn apply_compile_cache(cmd: &mut Command, env: impl Fn(&str) -> Option<OsString>
             let system_drive = env("SYSTEMDRIVE")
                 .and_then(|v| v.into_string().ok())
                 .unwrap_or_else(|| "C:".into());
-            let mut candidates = Vec::new();
-            if let Ok(cwd) = std::env::current_dir() {
-                if let Some(common) = git_common_checkout(&cwd) {
-                    candidates.push(common);
-                }
-                candidates.push(cwd);
-            }
-            if let Ok(exe) = std::env::current_exe() {
-                candidates.push(exe);
-            }
-            let Some(dir) = non_system_cache_dir(&candidates, &system_drive) else {
+            let Some(dir) = non_system_cache_dir(candidates, &system_drive) else {
                 return;
             };
             dir
@@ -420,46 +432,51 @@ mod tests {
         let fake = dir.join("sccache.cmd");
         fs::write(&fake, "@echo off\r\n").unwrap();
 
-        let envs = |map: &[(&str, &str)]| {
+        let envs = |map: &[(&str, &str)], candidates: &[PathBuf]| {
             let map: HashMap<String, OsString> = map
                 .iter()
                 .map(|(k, v)| (k.to_string(), OsString::from(v)))
                 .collect();
             let mut cmd = Command::new("cargo");
-            apply_compile_cache(&mut cmd, |k| map.get(k).cloned());
+            apply_compile_cache_with_candidates(&mut cmd, |k| map.get(k).cloned(), candidates);
             cmd.get_envs()
                 .filter_map(|(k, v)| Some((k.to_string_lossy().into_owned(), v?.to_string_lossy().into_owned())))
                 .collect::<HashMap<_, _>>()
         };
 
-        // Absent from PATH: no wrapper, no env changes.
-        assert!(envs(&[("PATH", "")]).is_empty());
+        let mixed = [PathBuf::from(r"C:\worktree"), PathBuf::from(r"S:\repo")];
+        let all_system = [
+            PathBuf::from(r"C:\worktree"),
+            PathBuf::from(r"C:\repo"),
+            PathBuf::from(r"C:\bin\wc-dev.exe"),
+        ];
 
-        // Present on PATH: enables RUSTC_WRAPPER, puts SCCACHE_DIR on non-system drive, disables incremental.
+        // Absent from PATH: no wrapper, no env changes.
+        assert!(envs(&[("PATH", "")], &mixed).is_empty());
+
+        // Present on PATH: enables RUSTC_WRAPPER, puts SCCACHE_DIR on first non-system drive, disables incremental.
         let path_str = dir.to_str().unwrap();
-        let active = envs(&[("PATH", path_str), ("SYSTEMDRIVE", "Z:")]);
+        let active = envs(&[("PATH", path_str), ("SYSTEMDRIVE", "C:")], &mixed);
         assert!(active["RUSTC_WRAPPER"].to_ascii_lowercase().ends_with("sccache.cmd"));
-        assert!(active["SCCACHE_DIR"].ends_with(r":\wc-sccache"));
-        assert!(!active["SCCACHE_DIR"].to_ascii_uppercase().starts_with("Z:"));
+        assert_eq!(active["SCCACHE_DIR"], r"S:\wc-sccache");
         assert_eq!(active["CARGO_INCREMENTAL"], "0");
 
-        // Skips default cache activation if all candidate drives match SYSTEMDRIVE.
-        if let Ok(cwd) = std::env::current_dir()
-            && let Some(current_drive) = drive_prefix(&cwd)
-        {
-            assert!(envs(&[("PATH", path_str), ("SYSTEMDRIVE", &current_drive)]).is_empty());
-        }
+        // Skips default cache activation when all candidate drives match SYSTEMDRIVE.
+        assert!(envs(&[("PATH", path_str), ("SYSTEMDRIVE", "C:")], &all_system).is_empty());
 
         // Explicit empty RUSTC_WRAPPER opts out.
-        assert!(envs(&[("PATH", path_str), ("RUSTC_WRAPPER", "")]).is_empty());
+        assert!(envs(&[("PATH", path_str), ("RUSTC_WRAPPER", "")], &mixed).is_empty());
 
         // Explicit SCCACHE_DIR (even on SYSTEMDRIVE) and CARGO_INCREMENTAL are preserved verbatim.
-        let custom = envs(&[
-            ("PATH", path_str),
-            ("SYSTEMDRIVE", "C:"),
-            ("SCCACHE_DIR", r"C:\explicit-cache"),
-            ("CARGO_INCREMENTAL", "1"),
-        ]);
+        let custom = envs(
+            &[
+                ("PATH", path_str),
+                ("SYSTEMDRIVE", "C:"),
+                ("SCCACHE_DIR", r"C:\explicit-cache"),
+                ("CARGO_INCREMENTAL", "1"),
+            ],
+            &all_system,
+        );
         assert_eq!(custom["SCCACHE_DIR"], r"C:\explicit-cache");
         assert!(!custom.contains_key("CARGO_INCREMENTAL"));
 
