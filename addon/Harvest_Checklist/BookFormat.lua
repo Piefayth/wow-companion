@@ -88,6 +88,11 @@ function Fmt.setWants(w)
 	Fmt.askedQuests = curWants.quests
 	return curWants
 end
+function Fmt.swapWants(w)
+	local prev = curWants
+	Fmt.setWants(w)
+	return prev
+end
 -- A cost, recipe or chat link can have a name without an icon.
 function Fmt.itemIcon(id)
 	local icon = R.ItemIcon(id)

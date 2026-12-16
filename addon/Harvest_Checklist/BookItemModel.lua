@@ -286,20 +286,20 @@ function Item.itemWays(id)
 		Fmt.include(w.wants)
 		return w.sections
 	end
-	local unchanged, made, wants, since = inputs(id), nil, nil, Fmt.arrivalSeq()
-	local function valid() return (not wants or Fmt.current(wants, since)) and unchanged(made) end
+	local unchanged, made, wants, since = inputs(id), nil, { items = {}, spells = {}, quests = {}, npcs = {} }, Fmt.arrivalSeq()
+	local function valid() return Fmt.current(wants, since) and unchanged(made) end
 	local function publish()
 		w.sections, w.valid, w.wants = made or {}, valid, wants
 		Store.dirty("list")
 	end
 	local job = Store.want(reader or "item", slot, Store.RANK.item, function()
 		since = Fmt.arrivalSeq()
-		wants = Fmt.setWants()
 		local sections = Item.itemWaySections(id, Store.pace)
 		sections.by = Item.waySources(sections)
 		made = sections
 		return publish
 	end, w, nil, valid)
+	job.wants = wants
 	job.onError = job.onError or publish
 	Store.wake()
 end

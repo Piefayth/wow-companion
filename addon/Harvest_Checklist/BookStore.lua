@@ -330,22 +330,25 @@ local function advance(stop,j)
 	Store.sliceEnd = stop
 	local ok,publish = true
 	if not j.valid or j.valid() then
-		local previous, wants = current, Fmt.getWants()
+		local previous, wants = current, nil
 		local reader = j.reader
 		local awaited = reader and reader.awaited
 		current = reader
 		if j.wants then
-			Fmt.setWants(j.wants)
+			wants = Fmt.swapWants(j.wants)
 			if reader then reader.awaited = j.awaited end
+		elseif reader then
+			wants = Fmt.getWants()
 		end
 		ok,publish = coroutine.resume(j.co)
 		current = previous
-		local after = Fmt.getWants()
-		if after ~= wants then
-			j.wants = after
+		if reader then
+			j.wants, j.awaited = Fmt.getWants(), reader.awaited
+			Fmt.setWants(wants)
+			reader.awaited = awaited
+		elseif j.wants then
 			Fmt.setWants(wants)
 		end
-		if reader then j.awaited, reader.awaited = reader.awaited, awaited end
 		if publish == "frame" then j.frame = WC.WorkStats.frames end
 		if ok and coroutine.status(j.co) ~= "dead" then return false end
 	end
