@@ -35,6 +35,7 @@ WC.Saved("WowCompanion_Market", "WowCompanionMarketDB")
 
 -- Core's gate, taken at load (Engine.lua)
 local press, pressing = WC.Press, WC.Pressing
+local _, market = ...
 local KEEP = 2
 local WINDOW = 7 * 86400 -- seconds of history that trust is measured over
 local BUDGET = 3 -- ms a frame of working out the history
@@ -364,7 +365,6 @@ local function finish(scan)
 		if s.house == scan.house and (not prev or s.taken > prev.taken) then prev = s end
 	end
 	record(scan, prev, function()
-		scan.request = nil
 		table.insert(db.scans, scan)
 		local mine = 0
 		for i = #db.scans, 1, -1 do
@@ -534,17 +534,22 @@ WC.KeptEvents("Market/Market", { "PLAYER_LOGIN", "AUCTION_HOUSE_SHOW", "AUCTION_
 		house = nil
 		WC.Style.RedrawHeadIndicators()
 	elseif event == "REPLICATE_ITEM_LIST_UPDATE" and asked and house and not reading then
+		if not market.queue.Done(asked, event) then return end
+		market.queue.Pump()
 		local total = C_AuctionHouse.GetNumReplicateItems()
 		if not total or total < 1 then return endScan("failed", "No confirmed listings") end
-		local request = asked
 		asked = nil
 		local taken = time()
 		local bands = {}
 		for band = 0, 3 do bands[band] = (C_AuctionHouse.GetTimeLeftBandInfo(band)) end
 		reading = { id = house .. "@" .. taken, house = house, taken = taken, n = 0, bands = bands,
 			items = {}, waiting = {}, versions = 1, total = total }
-		reading.request = request
+		-- Local decoding may be waiting on item data when the next scan becomes available.
 		work = { stage = 1, done = 0, of = total }
+		local progress = work
+		C_Timer.After(COOLDOWN, function()
+			if work == progress then endScan("failed", "Incomplete scan") end
+		end)
 		read(reading, 0, total)
 	end
 end)
@@ -662,7 +667,7 @@ local function auctionRule()
 end
 
 -- A seed lives only in its snapshot, bound to the reducer contract digest.
-local CATALOGUE_FORMAT = "54d17cbd60e9371c7b08764ac07b8f9613eb279cef35d68b763c8478e6f5bdbf"
+local CATALOGUE_FORMAT = "4cb9c397493a7362fe37618f5501b84d9e47824312ce00257204dac9d305668d"
 WC.Market = {
 	OnOwnTrades = function(fn) ownTrades = fn end,
 	MIN_DAYS = 1,
@@ -683,24 +688,17 @@ WC.Market = {
 		if wait > 0 then return false, ("Wait %d:%02d"):format(math.floor(wait / 60), wait % 60) end
 		return true
 	end,
-	-- a scan of the house open now, the player's press: true, or nil and why not
+	-- Reserve a scan on the player's press. Its cooldown starts at dispatch.
 	Scan = function()
-		-- the player's press, or nothing (Core's gate)
 		if not pressing() then return nil, "Press" end
 		local ok, why = WC.Market.CanScan()
 		if not ok then return nil, why end
-		local request = {}
-		asked = request
-		C_Timer.After(COOLDOWN, function()
-			if asked == request then endScan("failed", "No replication response")
-			elseif reading and reading.request == request then endScan("failed", "Incomplete scan") end
-		end)
-		WowCompanionMarketDB.scanAsked = time()
-		-- the ask recorded as it is made (HouseLog.lua)
-		if not pcall(WC.HouseLog.Wrap(C_AuctionHouse).ReplicateItems) then
-			endScan("failed", "Replication refused")
-			return nil, outcome.reason
-		end
+		asked = {}
+		market.queue.Add("scan", asked, function(ah)
+			WowCompanionMarketDB.scanAsked = time()
+			ah.ReplicateItems()
+		end, function(err) endScan("failed", err) end)
+		if outcome and outcome.state == "failed" and not (asked or reading) then return nil, outcome.reason end
 		return true
 	end,
 	-- seconds until the server allows the next scan (0: now)
@@ -708,9 +706,9 @@ WC.Market = {
 		local last = WowCompanionMarketDB.scanAsked
 		return last and math.max(0, last + COOLDOWN - time()) or 0
 	end,
-	-- the scan being read: done, of, stage, stages (work's); asked and not answered yet: 0, nil; nil when none
+	-- A queued scan has not yet used the account cooldown.
 	ScanState = function()
-		if asked then return { state = "requested", house = house } end
+		if asked then return { state = market.queue.Out("scan") and "requested" or "queued", house = house } end
 		if work then return { state = ({ "receiving", "resolving", "validating" })[work.stage], house = house } end
 		return outcome
 	end,

@@ -109,10 +109,15 @@ local function macroSurface(tool, marker, viewport)
 			return m:IsVisible() and m.action and m.action.secure and (not m.action.confirm or m.action.confirmed) and not m.action.disabled and m.page == tool:Top()
 				and WC.Mouse() and not WC.InCombat() and not InCombatLockdown()
 		end
-		function b:Disarm() self.down, self.downButton = nil, nil end
+		function b:Disarm()
+			self.down, self.downButton = nil, nil
+			if self.release then self.release() self.release = nil end
+		end
 		b:HookScript("OnMouseDown", function(self, button)
 			self.down = valid() and marker.action
 			self.downButton = button
+			local press = self.down and self.down.press
+			if button == "LeftButton" and press and press.reserve then self.release = press.reserve() end
 		end)
 		b:HookScript("OnLeave", b.Disarm)
 		b:HookScript("OnHide", b.Disarm)
@@ -122,13 +127,15 @@ local function macroSurface(tool, marker, viewport)
 			if WC.Mouse() and not InCombatLockdown() then tool:Draw() end
 			self:Position()
 			local down = self.downButton == button and self.down
-			self:Disarm()
 			if InCombatLockdown() then return end
 			self:SetAttribute("macrotext1", nil)
 			if down and self:IsVisible() and valid() and S.Same(down, marker.action) then
 				if button == "RightButton" and marker.entry then return tool:VerbMenu(marker.entry, marker) end
 				if button ~= "LeftButton" then return end
 				local action = marker.action
+				if action.press and action.press.ready and not action.press.ready() then
+					return WC.Say("Waiting for the auction house. Press again when ready.")
+				end
 				if action.confirmed then tool.confirming = nil end
 				marker.changed = nil
 				if not action.macro then tool.clicked = action end
@@ -136,7 +143,7 @@ local function macroSurface(tool, marker, viewport)
 			end
 		end)
 		b:SetScript("PostClick", function(self)
-			self.down = nil
+			self:Disarm()
 			tool.clicked = nil
 			if not InCombatLockdown() then self:SetAttribute("macrotext1", nil) end
 			tool:Later()
@@ -181,7 +188,7 @@ end
 function WC.RowAction(it, press, of)
 	local a = S.Terms(it, press, of)
 	a.press = press
-	a.disabled = WC.Row.Cant(it) or press.wait and "Waiting" or press.ready and not press.ready() and "Waiting for the auction house"
+	a.disabled = WC.Row.Cant(it) or press.wait and "Waiting" or not press.reserve and press.ready and not press.ready() and "Waiting for the auction house"
 	a.secure = press.secure or press.hold or press.macro
 	a.run = press.fn and function() press.fn(it) end
 	return a

@@ -247,16 +247,18 @@ local function search()
 		say("Open the auction house's Buy tab, then press Search.")
 		return
 	end
-	local order = Enum.AuctionHouseSortOrder
-	C_AuctionHouse.SendBrowseQuery({
-		searchString = text,
-		sorts = {
-			{ sortOrder = order.Price, reverseSort = false },
-			{ sortOrder = order.Name, reverseSort = false },
-		},
-		filters = {},
-		itemClassFilters = {},
-	})
+	if buyer then buyer.search(text)
+	else
+		local order = Enum.AuctionHouseSortOrder
+		C_AuctionHouse.SendBrowseQuery({
+			searchString = text,
+			sorts = {
+				{ sortOrder = order.Price, reverseSort = false },
+				{ sortOrder = order.Name, reverseSort = false },
+			},
+			filters = {}, itemClassFilters = {},
+		})
+	end
 	target:ClearFocus() -- rules: ok the box lets go after a search, as Blizzard's Search does
 	close()
 end

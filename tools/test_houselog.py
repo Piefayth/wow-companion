@@ -1,17 +1,12 @@
 """Market's recorder of the house's messages (addon/WowCompanion_Market/HouseLog.lua; python -I tools/guard.py
 tools/test_houselog.py, needs lupa), on the shared scan stand-in of the game with Market.lua's real
-scan: a scan sent into a throttle that drops it is kept with the throttle's word and no answer; a scan
-and a look sent and answered are kept with their answers (a look's of its own item alone, and of the
-latest send of its kind: one unanswered before it is retired, its answer none); the scan is
-read as before; a visit left open by a logout is kept; only the last visits are kept.
+scan. Raw events are logged as heard. Only the queue settles a send.
 """
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from wowsim.market import ROOT, scan_world
-
-MARKET = os.path.join(ROOT, "addon", "WowCompanion_Market")
+from wowsim.market import load_scan, scan_world
 
 THROTTLE = r"""
 CLOCKT, READY = 100, true
@@ -23,6 +18,7 @@ C_AuctionHouse.SendSearchQuery = function() FIRE("AUCTION_HOUSE_THROTTLED_MESSAG
 """
 
 CHECK = r"""
+local queue = ...
 local M, out = WC.Market, {}
 local function frames() while #TIMERS > 0 do table.remove(TIMERS, 1)() end end
 -- a visit: the scan sent, the throttle drops it, nothing answers before the house closes
@@ -46,27 +42,34 @@ FIRE("AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED")
 FIRE("REPLICATE_ITEM_LIST_UPDATE")
 frames()
 CLOCKT = 210
-local ah = WC.HouseLog.Wrap(C_AuctionHouse)
-READY = false
-ah.SendSearchQuery({ itemID = 2589 }, {}, true)
+local function look(id)
+	queue.Add("look", id, function(ah) ah.SendSearchQuery({ itemID = id }, {}, true) end, function() end)
+end
+local function answer(id)
+	local event = "COMMODITY_SEARCH_RESULTS_UPDATED"
+	FIRE(event, id)
+	queue.Done(id, event, id)
+	queue.Pump()
+end
+look(2589)
 CLOCKT = 210.3
-FIRE("COMMODITY_SEARCH_RESULTS_UPDATED", 2590)
+answer(2590)
 CLOCKT = 210.4
 FIRE("AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED")
-FIRE("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)
-FIRE("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)
-FIRE("COMMODITY_SEARCH_RESULTS_UPDATED", 2589)
--- a look left unanswered, then the same look again, a look of another item between: the answer is the
--- later one's, the first's none (it was credited to the first, and the one answered logged as dropped)
+answer(2589)
+answer(2589)
+answer(2589)
 CLOCKT = 220
-ah.SendSearchQuery({ itemID = 3000 }, {}, true)
+look(3000)
+look(4000)
+look(3000)
 CLOCKT = 221
-ah.SendSearchQuery({ itemID = 4000 }, {}, true)
+FIRE("AUCTION_HOUSE_SHOW_ERROR", 7)
 CLOCKT = 225
-ah.SendSearchQuery({ itemID = 3000 }, {}, true)
+answer(3000)
+answer(4000)
 CLOCKT = 225.5
-FIRE("COMMODITY_SEARCH_RESULTS_UPDATED", 3000)
-FIRE("COMMODITY_SEARCH_RESULTS_UPDATED", 4000)
+answer(3000)
 FIRE("AUCTION_HOUSE_CLOSED")
 out.answered = WowCompanionMarketDB.houseLog[2]
 out.scanRead = M.Latest("Horde") ~= nil
@@ -94,15 +97,14 @@ return out
 def main():
     lua = scan_world(unpack_returned_tuples=False)
     lua.execute(THROTTLE)
-    for name in ("HouseLog.lua", "Market.lua"):
-        lua.execute(open(os.path.join(MARKET, name), encoding="utf-8").read())
-    r = lua.execute(CHECK)
+    queue = load_scan(lua)
+    r = lua.execute(CHECK, queue)
     fails = []
     d, a = r.dropped, r.answered
     if not d:
         fails.append("the dropped scan's visit was not kept")
     else:
-        if d.sends != "#1 1.00 ReplicateItems ready | throttle: THROTTLED_SENT +0.00, THROTTLED_DROPPED +0.50 | answer: none":
+        if d.sends != "#1 1.00 ReplicateItems ready | throttle: THROTTLED_SENT +0.00, THROTTLED_DROPPED +0.50 | answer: AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED +0.50":
             fails.append(f"the dropped scan's send: {d.sends!r}")
         if d.lines != "0.00 SHOW\n1.00 >ReplicateItems ready\n1.00 THROTTLED_SENT\n1.50 THROTTLED_DROPPED\n30.00 CLOSED":
             fails.append(f"the dropped scan's timeline: {d.lines!r}")
@@ -113,10 +115,10 @@ def main():
     else:
         sends = a.sends.split("\n")
         want = ["#1 1.00 ReplicateItems ready | throttle: THROTTLED_SENT +0.00, THROTTLED_RESPONSE +0.20 | answer: REPLICATE_ITEM_LIST_UPDATE +0.20",
-                "#2 10.00 SendSearchQuery 2589 busy | throttle: THROTTLED_SENT +0.00, THROTTLED_RESPONSE +0.40 | answer: COMMODITY_SEARCH_RESULTS_UPDATED 2589 +0.40",
-                "#3 20.00 SendSearchQuery 3000 busy | throttle: THROTTLED_SENT +0.00 | answer: none",
-                "#4 21.00 SendSearchQuery 4000 busy | throttle: THROTTLED_SENT +0.00 | answer: COMMODITY_SEARCH_RESULTS_UPDATED 4000 +4.50",
-                "#5 25.00 SendSearchQuery 3000 busy | throttle: THROTTLED_SENT +0.00 | answer: COMMODITY_SEARCH_RESULTS_UPDATED 3000 +0.50"]
+                "#2 10.00 SendSearchQuery 2589 ready | throttle: THROTTLED_SENT +0.00, THROTTLED_RESPONSE +0.40 | answer: COMMODITY_SEARCH_RESULTS_UPDATED 2589 +0.40",
+                "#3 20.00 SendSearchQuery 3000 ready | throttle: THROTTLED_SENT +0.00 | answer: AUCTION_HOUSE_SHOW_ERROR 7 +1.00",
+                "#4 21.00 SendSearchQuery 4000 ready | throttle: THROTTLED_SENT +0.00 | answer: COMMODITY_SEARCH_RESULTS_UPDATED 4000 +4.00",
+                "#5 25.00 SendSearchQuery 3000 ready | throttle: THROTTLED_SENT +0.00 | answer: COMMODITY_SEARCH_RESULTS_UPDATED 3000 +0.50"]
         if sends != want:
             fails.append(f"the answered sends: {sends!r}")
         if "COMMODITY_SEARCH_RESULTS_UPDATED 2589 x3" not in a.lines:

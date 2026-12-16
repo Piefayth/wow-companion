@@ -22,7 +22,7 @@ import luagame  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MARKET = os.path.join(ROOT, "addon", "WowCompanion_Market")
-FILES = ("HouseLog.lua", "Coins.lua", "PostModel.lua", "PurchaseModel.lua", "ReadModel.lua", "Trade.lua", "Mail.lua")
+FILES = ("HouseLog.lua", "HouseQueue.lua", "Coins.lua", "PostModel.lua", "PurchaseModel.lua", "ReadModel.lua", "Trade.lua", "Mail.lua")
 
 GAME = r"""
 FRAMES = {}
@@ -417,6 +417,55 @@ if WAY == "control" then
 	WowCompanionMarketDB.mailAt = { ["Tester Realm"] = 4 }
 	house("PLAYER_LOGIN")
 	assert(WowCompanionMarketDB.mailAt == nil, "obsolete mailbox timestamp survived login")
+	-- A held cancel jumps the queued search, even when the throttle says
+	-- ready before the outstanding read has answered.
+	do
+		local t = WC.Trade
+		local function sent()
+			return table.concat(ACTED, ","):gsub("C_AuctionHouse%.", "")
+		end
+		ACTED = {}
+		t.AskBids()
+		t.Look(25, function() end)
+		local release = t.Hold()
+		assert(not t.Ready())
+		house("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
+		house("ITEM_SEARCH_RESULTS_UPDATED", { itemID = 25 })
+		assert(sent() == "QueryBids")
+		house("BIDS_UPDATED")
+		assert(t.Ready() and sent() == "QueryBids")
+		local function cancel() WC.Press("cancel", t.Cancel, 1, 44) end
+		cancel()
+		release()
+		assert(sent() == "QueryBids,CancelAuction")
+		house("AUCTION_HOUSE_THROTTLED_SYSTEM_READY")
+		assert(t.Cancelling() and sent() == "QueryBids,CancelAuction")
+		house("AUCTION_HOUSE_SHOW_ERROR", 5)
+		assert(not t.Cancelling() and sent() == "QueryBids,CancelAuction,SendSearchQuery")
+		house("AUCTION_HOUSE_SHOW_ERROR", 7)
+		assert(t.Ready() and t.LookFailed(25).why:find("error 7"))
+		ACTED = {}
+		t.AskBids()
+		t.AskOwned()
+		local function scan() WC.Press("scan", WC.Market.Scan) end
+		scan()
+		assert(WC.Market.ScanState().state == "queued" and not WowCompanionMarketDB.scanAsked)
+		house("BIDS_UPDATED")
+		assert(sent() == "QueryBids,ReplicateItems" and WC.Market.ScanState().state == "requested")
+		house("AUCTION_HOUSE_SHOW_ERROR", 8)
+		assert(WC.Market.ScanState().state == "failed" and sent() == "QueryBids,ReplicateItems,QueryOwnedAuctions")
+		house("OWNED_AUCTIONS_UPDATED")
+		assert(t.Ready())
+		ACTED = {}
+		t.AskBids()
+		release = t.Hold()
+		t.AskOwned()
+		house("BIDS_UPDATED")
+		assert(sent() == "QueryBids")
+		release()
+		assert(sent() == "QueryBids,QueryOwnedAuctions")
+		fresh()
+	end
 	-- A search in this visit fixes the bid's item and price. Only the house's answer records it.
 	do
 		local t, ah = WC.Trade, C_AuctionHouse
@@ -525,9 +574,9 @@ if WAY == "control" then
 	end
 	pressed("C_AuctionHouse.StartCommoditiesPurchase", WC.Trade.Buy, 4234, 1, 100)
 	pressed("C_AuctionHouse.CancelAuction", WC.Trade.Cancel, 1)
-	house("AUCTION_HOUSE_SHOW_ERROR")
+	house("AUCTION_HOUSE_SHOW_ERROR", 5)
 	house("OWNED_AUCTIONS_UPDATED")
-	assert(WC.Trade.Cancelling().auction == 1)
+	assert(not WC.Trade.Cancelling())
 	house("AUCTION_CANCELED", 1)
 	-- Only a matching receipt proves cancellation. Full lists prove absence.
 	do
@@ -551,6 +600,7 @@ if WAY == "control" then
 			return { auctionID = 1, itemKey = { itemID = 4234 }, itemLink = "L4234", quantity = 3, buyoutAmount = 5, status = 0 }
 		end
 		house("OWNED_AUCTIONS_UPDATED")
+		house("BIDS_UPDATED")
 		local valid = ah.GetOwnedAuctionInfo
 		ah.GetOwnedAuctionInfo = function(i) if i ~= 2 then return valid(i) end end
 		house("OWNED_AUCTIONS_UPDATED")
@@ -645,12 +695,12 @@ if WAY == "control" then
 		assert(#heard == notices + 1 and heard[#heard] == "AH_GONE 5 4234 cancelled 46")
 
 		WC.Trade.AskBids()
+		pressCancel(4, 44)
+		assert(not WC.Trade.Cancelling(), "cancel crossed an outstanding bids query")
+		house("BIDS_UPDATED")
 		cancelListing(4, 44)
 		lines, notices = #record, #heard
 		ah.GetNumOwnedAuctions = function() return 1 end
-		house("OWNED_AUCTIONS_UPDATED")
-		assert(WC.Trade.Cancelling().auction == 4 and #record == lines and #heard == notices)
-		house("BIDS_UPDATED")
 		PARTIAL = true
 		house("OWNED_AUCTIONS_UPDATED")
 		assert(WC.Trade.Cancelling().auction == 4 and select(2, WC.Trade.CanCancel(3)) == "Busy")
@@ -676,9 +726,8 @@ if WAY == "control" then
 		ah.GetOwnedAuctionInfo = function() return { auctionID = 9, itemKey = { itemID = 4234 }, quantity = 4, buyoutAmount = 5, status = 0 } end
 		house("OWNED_AUCTIONS_UPDATED")
 		cancelListing(9, 47)
-		house("AUCTION_HOUSE_SHOW_ERROR")
 		house("OWNED_AUCTIONS_UPDATED")
-		assert(WC.Trade.Cancelling().auction == 9, "a list still holding the listing after an error is no proof of a refusal")
+		assert(WC.Trade.Cancelling().auction == 9, "an unchanged listing cannot prove a refusal")
 		lines, notices = #record, #heard
 		house("AUCTION_HOUSE_CLOSED")
 		WC.House.Here = function() return "Neutral" end
@@ -794,11 +843,12 @@ def gate_holds():
         lua.globals().REFUSED = lua.table_from({m: True for m in members})
         lua.globals().WAY = way
         lua.execute(GATE)
+        market = lua.table()
         for name in ("Market.lua",) + FILES:
-            lua.execute(open(os.path.join(MARKET, name), encoding="utf-8").read())
+            lua.execute(open(os.path.join(MARKET, name), encoding="utf-8").read(), "Market", market)
         problems, tried = lua.execute(GATE_WALK)
         if way == "control":
-            lua.execute(open(os.path.join(MARKET, "Trade.lua"), encoding="utf-8").read())
+            lua.execute(open(os.path.join(MARKET, "Trade.lua"), encoding="utf-8").read(), "Market", market)
             assert lua.eval("WC.Trade.Gone(1)") is None, "reload resurrected a disproved listing record"
         out += ["the gate: " + p for p in problems.values()]
         if way != "control" and tried < 80:
@@ -812,8 +862,9 @@ def main():
     lua.execute(GAME)
     luagame.gate(lua)
     lua.execute("WC.Link={Handle=function(kind,fn) WC.Link[kind]=fn end}")
+    market = lua.table()
     for name in FILES:
-        lua.execute(open(os.path.join(MARKET, name), encoding="utf-8").read())
+        lua.execute(open(os.path.join(MARKET, name), encoding="utf-8").read(), "Market", market)
     lua.execute(r"""
     local result, ready
     WC.ItemName=function() return "loading" end

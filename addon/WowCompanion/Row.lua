@@ -190,6 +190,7 @@ function WC.RowCross(on, host)
 		h.upAt = GetTime()
 		local p = it and R.Action(it)
 		h.done = p ~= nil and S.Same(h, S.Terms(it, p)) and S.Held(h, h.upAt)
+		if not h.done and h.release then h.release() end
 		WC.Send("LEGEND_HOLD", nil)
 		c.ShowHold()
 		return h.done
@@ -212,13 +213,14 @@ function WC.RowCross(on, host)
 		end
 	end
 	-- the press run at its release: its macro, its secure act inside the player's press, or its own act
-	local function release(it, press)
+	local function release(it, press, done)
 		if press.macro or press.secure then
 			if WC.InCombat() or InCombatLockdown() then return nil end
 			if press.macro then return { macro = press.macro } end
 			if not press.fn then return nil end
 			return { label = press.words or "a row's press", press = function()
 				press.fn(it)
+				if done then done() end
 				host.later()
 			end }
 		end
@@ -236,9 +238,10 @@ function WC.RowCross(on, host)
 		local press = d.press
 		if press and press.hold then
 			if WC.InCombat() and (press.secure or press.macro or press.noCombat) then return nil end
-			on.armedTap = nil
+			c.Cancel()
 			local h = S.Terms(it, press)
 			h.at, h.need, h.ready = GetTime(), press.hold, press.ready
+			h.release = press.reserve and press.reserve()
 			on.hold = h
 			WC.Send("LEGEND_HOLD", press.hold)
 			c.ShowHold()
@@ -261,8 +264,8 @@ function WC.RowCross(on, host)
 			host.draw()
 			local it = host.row()
 			local press = it and R.Action(it)
-			if not (c.LetGo(it) and press and R.IsStop(it)) then return nil end
-			return release(it, press)
+			if not c.LetGo(press and R.IsStop(it) and it or nil) then return nil end
+			return release(it, press, on.hold.release)
 		end
 		local armed = on.armedTap
 		on.armedTap = nil

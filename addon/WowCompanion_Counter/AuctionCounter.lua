@@ -280,7 +280,7 @@ local function standing(row, chosen)
 		row.action = RETRY_LOOK
 	else
 		cant = cant or (not words and not wait and "Reading")
-		row.action = { words = words or "Post", wait = wait, cant = cant, expect = postTerms(e, asking) .. tostring(row.posting and row.posting.n or ""), secure = true, hold = WC.HOLD, ready = T().Ready, fn = postRow }
+		row.action = { words = words or "Post", wait = wait, cant = cant, expect = postTerms(e, asking) .. tostring(row.posting and row.posting.n or ""), secure = true, hold = WC.HOLD, ready = T().Ready, reserve = T().Hold, fn = postRow }
 	end
 end
 
@@ -500,7 +500,7 @@ function yours.items()
 		local terms = can and cancelToken(live, fee)
 		local cant = not open() and "Away" or not terms and (why or "Fee unavailable") or nil
 		row.action = { cant = cant, words = fee and ("Cancel for " .. money(fee)) or "Cancel", hold = WC.HOLD, secure = true,
-			expect = terms, fn = function()
+			expect = terms, ready = T().Ready, reserve = T().Hold, fn = function()
 				local ready, _, current, cost = T().CanCancel(a.auction)
 				if ready and terms and cancelToken(current, cost) == terms then T().Cancel(a.auction) end
 			end }
@@ -638,7 +638,10 @@ end
 -- asked and not answered yet, said so on an empty bar
 function counter.progress()
 	local done, total, stage, stages = Mk().Reading()
-	if done and not total then return 0, 1, "Scan asked" end
+	if done and not total then
+		local state = Mk().ScanState and Mk().ScanState()
+		return 0, 1, state and state.state == "queued" and "Scan queued" or "Scan asked"
+	end
 	if done then return done, total, nil, stage, stages end
 end
 function counter.items()

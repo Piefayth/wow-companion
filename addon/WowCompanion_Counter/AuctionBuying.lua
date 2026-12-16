@@ -1022,7 +1022,7 @@ function X.ListingOrder(id, auctionID)
 	local function action(bid, r, buyout)
 		local token, why, words = quote(bid, r, buyout)
 		if token and (T().FailedItem(id) or not T().FreshItem(id, WC.ReadModel.FRESH)) then token, why = nil, "Reading" end
-		return { cant = why, words = words or (bid and "Bid" or "Buy"), secure = true, hold = WC.HOLD, expect = token, ready = T().Ready,
+		return { cant = why, words = words or (bid and "Bid" or "Buy"), secure = true, hold = WC.HOLD, expect = token, ready = T().Ready, reserve = T().Hold,
 			fn = function()
 				if T().FailedItem(id) then return end
 				local now, _, _, cost, buys = quote(bid, listing())
@@ -1300,7 +1300,7 @@ local function buyPlace(id)
 		end
 		buy.name = sum and ("Buy %s for %s"):format(WC.Style.Count(units), money(sum)) or "Buy"
 		if not got then
-			buy.action = { cant = why, wait = mine and mine.state == "sent", words = buy.name, secure = true, hold = WC.HOLD, expect = token, ready = T().Ready, fn = commit }
+			buy.action = { cant = why, wait = mine and mine.state == "sent", words = buy.name, secure = true, hold = WC.HOLD, expect = token, ready = T().Ready, reserve = T().Hold, fn = commit }
 		end
 		rows[2] = buy
 		place.rungs, place.reach = rungs, reach

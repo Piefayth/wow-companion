@@ -1,6 +1,5 @@
--- One throttled query at a time. WAIT bounds each queued request and
--- ANSWER each response. Historical and partial observations can inform
--- inspection. Only a complete current view can authorize a listing action.
+-- The request deadlines bound how long a caller waits for a result. They
+-- never release a send. HouseQueue still needs its answer, error or close.
 -- A look is the buy search of an item key (Blizzard's refresh when the client holds results): the item's
 -- bare key (every listing of an item of no versions; of a random-suffix item, its plain one alone), or
 -- the exact key of one version (a bag item's, GetItemKeyFromItem: Sell's) for that version's listings.
@@ -62,10 +61,8 @@ function R.CommodityOrder(rows, wanted, limit)
 	return stock, cost, reach
 end
 
--- a look asks for the rest of its rows batch by batch, each only while the throttle is ready, until
--- the house has sent them all; when another query of ours waits (a look, a browse) it ends at the
--- batch it has read and that one goes out (six batches at most had cut a deep ladder short whatever
--- the throttle allowed). One that stopped short says so (look.full false, look.total every unit)
+-- Seconds allowed for a reply and for dispatch are UI budgets. FRESH is
+-- the maximum age of a book used to review a trade.
 R.ANSWER, R.WAIT, R.FRESH = 5, 10, 60
 local LOOK_ROWS = 15
 
@@ -87,14 +84,9 @@ end
 
 function R.New(g)
 	local m = {}
-	local waiting = {} -- looks (as: R.As) waiting their turn, in the order asked
-	local looking = {} -- as -> { item, key, onDone = { fn ... }, sent, got (batches read) }, from asked to ended
-	local out          -- the query of ours the house is answering: { look = as, item, key }, { browse = query } or { bids = ask };
-	                   -- .more: its next batch is to be asked; .token: the send its answer is awaited for
-	local nextBrowse   -- the newest browse asked while another query was out
-	local nextBids     -- the bids asked while another query was out: { ids, onDone = { fn ... } }
-	local nextOwned
-	local draining = {} -- no request ID on late search replies
+	local queue = g.queue
+	local looking = {} -- version -> subscribers, including those still loading item data
+	local owned
 	local browsed = {} -- itemID -> { up, low, at } this visit
 	local current = {} -- only results received since this visit's latest request for each key
 	local listed = {}  -- auctionID -> listing terms seen in an item search this visit
@@ -112,7 +104,6 @@ function R.New(g)
 			failed[id] = { why = text, at = g.now() }
 			g.send("AH_LOOK", id)
 		end
-		for i = #waiting, 1, -1 do if waiting[i] == id then table.remove(waiting, i) end end
 		for _, fn in ipairs(w.onDone) do
 			local ok, err = pcall(fn, text, l)
 			if not ok then g.fail(err) end
@@ -136,10 +127,6 @@ function R.New(g)
 			#bids > 0 and ("; bid only, least next bid first: " .. table.concat(bids, ", ")) or "")
 	end
 
-	local pump
-	local function superseded(o)
-		return o and o.look and (not looking[o.look] or looking[o.look].sent ~= o)
-	end
 	-- Keep the last observation for history. Only this request's batches can be current.
 	local function publish(h, id, l)
 		current[id], g.looks(h)[id] = l, l
@@ -182,130 +169,68 @@ function R.New(g)
 			if not ok then g.fail(err) end
 		end
 	end
-	local function failedQuery(o, why)
-		if not o or superseded(o) then return end
+	local function fail(o, why)
+		if o.ended then return end
+		o.ended = true
 		if o.look then
+			if looking[o.look] ~= o then return end
 			current[o.look] = nil
 			endLook(o.look, ("LOOK %s: %s"):format(tostring(o.look), why))
-		elseif o.bids then endBids(o.bids, why)
-		elseif o.owned then
+		elseif o.bids then
+			endBids(o.bids, why)
+		elseif o == owned then
+			owned = nil
 			if g.ownedFailed then g.ownedFailed() end
-		else dropBrowse(o.browse, why) end
-	end
-	local function arm()
-		local o, token = out, {}
-		o.token = token
-		g.after(R.ANSWER, function()
-			if out ~= o or o.token ~= token then return end
-			out = nil
-			if o.look and not o.more then
-				draining[o.look] = true
-				-- Without a reply ID, a queued replacement cannot disambiguate a late answer.
-				if superseded(o) then endLook(o.look, "Previous search timed out. Review again.") end
-			end
-			failedQuery(o, ("the house did not answer in %d s."):format(R.ANSWER))
-			pump()
-		end)
-	end
-	local function sent()
-		if not out then return end
-		arm()
-	end
-
-	local function dispatch()
-		if not g.house() or g.agent and g.agent() or g.canRead and not g.canRead()
-			or not g.ah.IsThrottledMessageSystemReady() then return end
-		if out and out.more and superseded(out) then out = nil end
-		-- a browse with a newer one waiting ends at the batch it has read (the place it was asked for
-		-- was left), and the newer goes out
-		if out and out.browse and out.more and nextBrowse then
-			local o = out
-			out = nil
-			endBrowse(o)
-		end
-		if out then
-			if not out.more then return end
-			out.more = nil
-			if out.look and out.commodity then g.ah.RequestMoreCommoditySearchResults(out.item)
-			elseif out.look then g.ah.RequestMoreItemSearchResults(out.key)
-			else g.ah.RequestMoreBrowseResults() end
-			return sent()
-		end
-		if nextOwned then
-			out, nextOwned = { owned = true }, nil
-			g.ah.QueryOwnedAuctions({})
-			return sent()
-		end
-		if nextBids then
-			local q = nextBids
-			out, nextBids = { bids = q }, nil
-			g.ah.QueryBids({}, q.ids)
-			return sent()
-		end
-		local as = table.remove(waiting, 1)
-		if as then
-			local w = looking[as]
-			out = { look = as, item = w.item, key = w.key }
-			w.sent = out
-			-- Blizzard_AuctionHouseFrame:RefreshSearchResults, with our exact key and throttle.
-			local info = g.ah.HasSearchResults(w.key) and g.ah.GetItemKeyInfo(w.key)
-			if not info then
-				g.ah.SendSearchQuery(w.key, { { sortOrder = g.order.Price, reverseSort = false } }, true)
-			elseif info.isCommodity then
-				g.ah.RefreshCommoditySearchResults(w.item)
-			else
-				g.ah.RefreshItemSearchResults(w.key)
-			end
-			return sent()
-		end
-		if nextBrowse then
-			local q = nextBrowse
-			out, nextBrowse = { browse = q }, nil
-			g.ah.SendBrowseQuery({ searchString = q.words or "",
-				sorts = { { sortOrder = g.order.Price, reverseSort = false }, { sortOrder = g.order.Name, reverseSort = false } },
-				filters = {}, itemClassFilters = q.filters or {} })
-			return sent()
+		else
+			dropBrowse(o.browse, why)
 		end
 	end
 
-	function pump()
-		local ok, why = pcall(dispatch)
-		if not ok then
-			local o = out
-			out = nil
-			failedQuery(o, "query failed: " .. tostring(why))
-			if o then pump() else g.fail(why) end
-		end
-	end
-
-	-- one item's listings now: onDone(text, look) when the house has answered, or (text) with why not.
-	-- key (optional): one version's exact item key (a bag item's), its look kept as R.As(key); else the
-	-- item's bare key, kept as its ID
-	local AGENT = "the house is asked by our pages alone: agent code asks with `strip --look`"
-	local function agents() return g.agent ~= nil and g.agent() end
-	-- a look queued: an asker's (m.Look, where agent code is refused), or one already asked, asked again
-	-- for the same askers (m.Stale)
-	local function request(id, key, as, callbacks)
-		local w = { item = id, key = key, onDone = callbacks }
-		for aid, entry in pairs(listed) do if entry.as == as then listed[aid] = nil end end
-		looking[as], current[as], failed[as] = w, nil, nil
-		if draining[as] then return endLook(as, "Waiting for the previous search to finish.") end
-		g.after(R.WAIT, function()
-			if looking[as] == w and not w.sent then
-				endLook(as, ("LOOK %s: not sent within %d s."):format(tostring(as), R.WAIT))
-			end
-		end)
-		if not key then
-			return g.loaded(id, function()
-				if looking[as] ~= w then return end
-				if not g.house() then return endLook(as, ("LOOK %s: the auction house closed first."):format(tostring(as))) end
-				w.key = g.ah.MakeItemKey(id)
-				waiting[#waiting + 1] = as
-				pump()
+	local function ask(kind, o, run)
+		local previous = o.batch
+		if previous then
+			g.after(R.WAIT, function()
+				if o.batch == previous and queue.Remove(o) then fail(o, "Next batch not sent") end
 			end)
 		end
-		waiting[#waiting + 1] = as
-		pump()
+		queue.Add(kind, o, function(ah)
+			local batch = {}
+			o.batch = batch
+			g.after(R.ANSWER, function()
+				if o.batch == batch and queue.Out(kind) == o then
+					fail(o, ("the house did not answer in %d s. Reopen it if still waiting."):format(R.ANSWER))
+				end
+			end)
+			run(ah)
+		end, function(why) fail(o, why) end)
+	end
+
+	local function wait(o, why)
+		g.after(R.WAIT, function()
+			if not o.batch and (queue.Remove(o) or o.look and looking[o.look] == o) then fail(o, why) end
+		end)
+	end
+
+	local AGENT = "the house is asked by our pages alone: agent code asks with `strip --look`"
+	local function agents() return g.agent ~= nil and g.agent() end
+	local function request(id, key, as, callbacks)
+		local w = { look = as, item = id, onDone = callbacks }
+		for aid, entry in pairs(listed) do if entry.as == as then listed[aid] = nil end end
+		looking[as], current[as], failed[as] = w, nil, nil
+		wait(w, ("not sent within %d s."):format(R.WAIT))
+		local function loaded()
+			if looking[as] ~= w then return end
+			local k = key or g.ah.MakeItemKey(id)
+			w.key = k
+			ask("look", w, function(ah)
+				local info = ah.HasSearchResults(k) and ah.GetItemKeyInfo(k)
+				if not info then
+					ah.SendSearchQuery(k, { { sortOrder = g.order.Price, reverseSort = false } }, true)
+				elseif info.isCommodity then ah.RefreshCommoditySearchResults(id)
+				else ah.RefreshItemSearchResults(k) end
+			end)
+		end
+		if key then loaded() else g.loaded(id, loaded) end
 	end
 
 	-- the one way an asker reaches a look, joining one out or queuing its own: agent code's is refused
@@ -334,52 +259,36 @@ function R.New(g)
 		end
 	end
 
-	-- A full list is an observation. It carries no query serial.
 	function m.Owned()
-		if agents() or not g.house() or nextOwned or out and out.owned then return end
-		local q = {}
-		nextOwned = q
-		g.after(R.WAIT, function()
-			if nextOwned ~= q then return end
-			nextOwned = nil
-			failedQuery({owned = true}, "Owned query not sent")
-		end)
-		pump()
+		if agents() or not g.house() or owned then return end
+		owned = {}
+		wait(owned, "Owned query not sent")
+		ask("owned", owned, function(ah) ah.QueryOwnedAuctions({}) end)
 	end
-	-- The player's bids asked of the house: ids, the auction IDs their bids were last on; onDone(why)
-	-- once the list is in (why nil) or with why not. One asked while another waits its turn takes its
-	-- place in the line, both askers told.
+	-- Coalesce unsent bids reads. A request made after dispatch needs a new answer.
 	function m.Bids(ids, onDone)
-		if agents() then
-			if onDone then onDone(AGENT) end
+		if agents() or not g.house() then
+			if onDone then onDone(agents() and AGENT or "the auction house is closed") end
 			return
 		end
-		if not g.house() then
-			if onDone then onDone("the auction house is closed") end
-			return
-		end
+		local nextBids = queue.Waiting("bids")
 		if nextBids then
-			nextBids.ids = ids
-		else
-			nextBids = { ids = ids, onDone = {} }
-			local q = nextBids
-			g.after(R.WAIT, function()
-				if nextBids ~= q then return end
-				nextBids = nil
-				endBids(q, "Bids query not sent")
-			end)
+			nextBids.bids.ids = ids
+			if onDone then table.insert(nextBids.bids.onDone, onDone) end
+			return
 		end
-		if onDone then nextBids.onDone[#nextBids.onDone + 1] = onDone end
-		pump()
+		local b = { ids = ids, onDone = { onDone } }
+		nextBids = { bids = b }
+		wait(nextBids, "Bids query not sent")
+		ask("bids", nextBids, function(ah) ah.QueryBids({}, b.ids) end)
 	end
-	-- a bids query of ours asked and not yet ended (answered, unanswered, not sent, or the house closed)
-	local function bidsAsked() return nextBids ~= nil or out ~= nil and out.bids ~= nil end
 	-- the bids as last read at a house (default the one open, else the player's faction's): { at, rows }, nil
 	-- never read; not full while a query of ours at the house open is still asked
 	function m.BidsRead(house)
 		local h = house or g.house() or g.home()
 		local read = g.bids(h).read
-		if not read or h ~= g.house() or not bidsAsked() then return read end
+		local o = queue.Out("bids")
+		if not read or h ~= g.house() or not (queue.Waiting("bids") or o and not o.ended) then return read end
 		return { at = read.at, rows = read.rows, full = false }
 	end
 	local function readBids()
@@ -392,16 +301,18 @@ function R.New(g)
 					minBid = b.minBid, bid = b.bidAmount, buyout = b.buyoutAmount, mine = b.bidder == me }
 			end
 		end
-		g.bids(g.house()).read = { at = g.now(), rows = rows, full = n == #rows and g.ah.HasFullBidResults() and true or false }
+		local list = { at = g.now(), rows = rows, full = n == #rows and g.ah.HasFullBidResults() and true or false }
+		g.bids(g.house()).read = list
+		if g.bidsUpdate then g.bidsUpdate(list) end
 		g.send("AH_BIDS")
 	end
 
-	-- every item the house lists for query = { words, filters } (filters: Blizzard's itemClassFilters, a
-	-- category's { classID, subClassID, inventoryType } each),
-	-- read into Browsed() once it has ended (every batch read, or the batch it had read when a newer browse
-	-- was asked); the newest waits while another query of ours is out
-	-- onDone (optional): when it has ended, or was never sent
-	function m.Browse(query, onDone)
+	local function pending()
+		return owned or queue.Waiting("bids") or queue.Waiting("browse") or queue.Waiting("search")
+	end
+	-- Each caller keeps its newest query. Blizzard has one browse buffer,
+	-- so a new search must also displace any pending continuation.
+	local function browse(kind, query, onDone)
 		if agents() then
 			if onDone then onDone(AGENT) end
 			return
@@ -410,16 +321,25 @@ function R.New(g)
 			if onDone then onDone() end
 			return
 		end
-		query.onDone = onDone
-		dropBrowse(nextBrowse, "another browse was asked in its place")
-		nextBrowse = query
-		g.after(R.WAIT, function()
-			if nextBrowse ~= query then return end
-			nextBrowse = nil
-			dropBrowse(query, "Browse not sent")
+		local o = { browse = { item = query.item, onDone = onDone } }
+		local previous = queue.Waiting(kind)
+		if previous then queue.Remove(previous) end
+		local more = queue.Waiting("browse")
+		if more and more.read then queue.Remove(more) end
+		wait(o, "Browse not sent")
+		ask(kind, o, function(ah)
+			ah.SendBrowseQuery({ searchString = query.words or "",
+				sorts = { { sortOrder = g.order.Price, reverseSort = false }, { sortOrder = g.order.Name, reverseSort = false } },
+				filters = {}, itemClassFilters = query.filters or {} })
 		end)
-		pump()
+		if more and more.read then endBrowse(more) end
+		if previous then
+			if previous.read then endBrowse(previous)
+			else fail(previous, "another browse was asked in its place") end
+		end
 	end
+	function m.Browse(query, onDone) browse("browse", query, onDone) end
+	function m.Search(words, onDone) browse("search", { words = words }, onDone) end
 	-- the item keys a browse this visit listed the item under (one a version), nil when none has
 	function m.Keys(id)
 		local b = g.house() and browsed[id]
@@ -555,10 +475,8 @@ function R.New(g)
 		listed[auctionID] = nil
 	end
 
-	-- Neither a cached book nor an outstanding read predating a changed order can price its successor.
-	-- Trade's own, at an answer of the house's (never published): no asker, so it passes no gate, and its
-	-- look out is asked again for the same askers (a stack the gate cannot read, in a fight, reads as agent
-	-- code; dispatch sends nothing from such a stack, and the look goes out at a later pump or ends unsent)
+	-- A press can change a book between batches. Discard the old batches
+	-- and restart on the same key for the original subscribers.
 	function m.Stale(id)
 		if not g.house() then return end
 		local looks = g.looks(g.house())
@@ -568,10 +486,11 @@ function R.New(g)
 		for aid, entry in pairs(listed) do
 			if entry.id == id then listed[aid] = nil end
 		end
-		if out and out.item == id and out.look and not superseded(out) then
-			local as, w = out.look, looking[out.look]
-			-- Retain subscribers. Drain the old wire response before sending their new query.
-			request(id, w.key, as, w.onDone)
+		for as, w in pairs(looking) do
+			if w.item == id and w.batch then
+				if queue.Remove(w) then request(id, w.key, as, w.onDone)
+				else w.restart = true end
+			end
 		end
 	end
 	-- the newest look (as: an item ID, or a version's R.As) at the house open within `seconds` (default R.FRESH)
@@ -608,15 +527,13 @@ function R.New(g)
 		local id, l
 		local h = g.house()
 		local key = type(a) == "table" and R.As(a) or a
-		if draining[key] then draining[key] = nil return end
-		if superseded(out) and out.look == key then
-			out = nil
-			return pump()
-		end
+		local out = queue.Out("look") or queue.Out("more")
+		if not out or out.look ~= key then return end
+		queue.Done(out, event, a)
+		if out.ended then return end
+		if out.restart then return request(out.item, out.key, out.look, out.onDone) end
 		if event == "COMMODITY_SEARCH_RESULTS_UPDATED" or event == "COMMODITY_SEARCH_RESULTS_ADDED" then
 			id = a
-			if not (out and out.look and out.item == id) then return end
-			out.commodity = true
 			l = { id = id, house = h, at = g.now(), commodity = true, rows = {},
 				total = g.ah.GetCommoditySearchResultsQuantity(id) }
 			local function add(r, units, mine)
@@ -641,12 +558,10 @@ function R.New(g)
 			id = a and a.itemID
 			if not id then return end
 			local listAs = R.As(a)
-			if not out or out.look ~= listAs then return end
 			for aid, entry in pairs(listed) do
 				if entry.as == listAs then listed[aid] = nil end
 			end
 			local n = g.ah.GetNumItemSearchResults(a)
-			out.key = a
 			l = { id = id, house = h, at = g.now(), commodity = false, rows = {}, bids = {},
 				total = g.ah.GetItemSearchResultsQuantity(a), incomplete = not n or nil }
 			for i = 1, n or 0 do
@@ -681,23 +596,16 @@ function R.New(g)
 		for _, row in ipairs(l.bids or {}) do units = units + row.units end
 		if units ~= l.total or l.incomplete then l.full, l.total = false, l.total or units end
 		local as = out.look
-		local w = looking[as]
-		w.l = l
 		publish(h, as, l)
-		w.got = (w.got or 0) + 1
-		-- read on while nothing else of ours waits (the item's own other versions are its: they wait)
-		local others = nextBrowse ~= nil or nextOwned ~= nil or nextBids ~= nil
-		for _, as2 in ipairs(waiting) do
-			if looking[as2] and looking[as2].item ~= w.item then others = true end
-		end
+		-- Keep reading a version while only its siblings are waiting.
+		local others = pending()
+		for _, w in pairs(looking) do if w.item ~= id then others = true end end
 		if more and not others then
-			out.more = true
-			arm()
-		else
-			out = nil
-			endLook(as, m.LookText(l), l)
-		end
-		pump()
+			ask("more", out, function(ah)
+				if l.commodity then ah.RequestMoreCommoditySearchResults(id)
+				else ah.RequestMoreItemSearchResults(a) end
+			end)
+		else endLook(as, m.LookText(l), l) end
 	end
 
 	-- the browse's batches so far (the game's results hold every batch read), kept with the query
@@ -721,80 +629,53 @@ function R.New(g)
 		o.read = by
 	end
 
-	-- the game's events; true when the event answered a query of ours
 	function m.Event(event, a)
-		if event == "AUCTION_HOUSE_SHOW" then
+		if event == "AUCTION_HOUSE_CLOSED" or event == "AUCTION_HOUSE_SHOW" then
 			wipe(current)
-			wipe(browsed)
-			wipe(listed)
+			local why = "the auction house closed first"
+			for _, kind in ipairs({ "browse", "search", "bids", "owned" }) do
+				local o = queue.Out(kind)
+				if o then fail(o, why) end
+				local queued = queue.Waiting(kind)
+				if queued then fail(queued, why) end
+			end
+			for _, w in pairs(looking) do fail(w, why) end
 			wipe(browsingItem)
-		elseif event == "AUCTION_HOUSE_CLOSED" then
-			wipe(current)
-			local o, q, b, owned = out, nextBrowse, nextBids, nextOwned or out and out.owned
-			wipe(draining)
-			out, nextBrowse, nextBids, nextOwned = nil, nil, nil, nil
-			if owned and g.ownedFailed then g.ownedFailed() end
-			if o and o.browse then dropBrowse(o.browse, "the auction house closed first") end
-			if o and o.bids then endBids(o.bids, "the auction house closed first") end
-			if b then endBids(b, "the auction house closed first") end
-			dropBrowse(q, "the auction house closed first")
-			wipe(browsingItem)
-			for as in pairs(looking) do endLook(as, ("LOOK %s: the auction house closed first."):format(tostring(as))) end
 			wipe(failed)
 			wipe(itemFailed)
-			wipe(waiting)
 			wipe(browsed)
 			wipe(listed)
 		elseif event == "COMMODITY_SEARCH_RESULTS_UPDATED" or event == "COMMODITY_SEARCH_RESULTS_ADDED"
 			or event == "ITEM_SEARCH_RESULTS_UPDATED" or event == "ITEM_SEARCH_RESULTS_ADDED" then
 			readLook(event, a)
-		elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" or event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" then
-			if not (out and out.browse) then return end
-			local o = out
+		elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" or event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED"
+			or event == "AUCTION_HOUSE_BROWSE_FAILURE" then
+			local o = queue.Out("browse") or queue.Out("search")
+			if not o then return end
+			queue.Done(o, event)
+			if o.ended then return end
+			if event == "AUCTION_HOUSE_BROWSE_FAILURE" then return fail(o, "Browse failed") end
 			readBrowse(o)
 			o.full = g.ah.HasFullBrowseResults()
-			if o.full or nextBrowse or nextOwned or nextBids then
-				out = nil
-				endBrowse(o)
+			if o.full or pending() then endBrowse(o)
 			else
-				o.more = true
-				arm()
+				ask("browse", o, function(ah) ah.RequestMoreBrowseResults() end)
 			end
-			pump()
 		elseif event == "OWNED_AUCTIONS_UPDATED" then
-			if not g.house() or nextOwned then return end
-			-- Partial results leave the same query and its original timer in place.
-			local requested = out and out.owned
-			if g.ownedUpdate and not g.ownedUpdate(requested) then return end
-			if requested then
-				out = nil
-				pump()
-			end
-		elseif event == "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED" then
-			local o = out
-			out = nil
-			failedQuery(o, "Query dropped")
-			pump()
-		elseif event == "BIDS_UPDATED" then
+			local o = queue.Out("owned")
 			if not g.house() then return end
-			local q = out and out.bids
-			if q then out = nil end
-			readBids()
-			if q then endBids(q) end
-			pump()
-		elseif event == "AUCTION_HOUSE_BROWSE_FAILURE" then
-			if out and out.browse then
-				local o = out
-				out = nil
-				endBrowse(o)
+			if o and g.ah.HasFullOwnedAuctionResults() then
+				queue.Done(o, event)
+				if o == owned then owned = nil end
 			end
-			pump()
-		elseif event == "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" or event == "PLAYER_REGEN_ENABLED" then
-			pump()
+			if g.ownedUpdate and not (o and o.ended) then g.ownedUpdate(o ~= nil) end
+		elseif event == "BIDS_UPDATED" and g.house() then
+			local o = queue.Out("bids")
+			if o then queue.Done(o, event) end
+			readBids()
+			if o and not o.ended then endBids(o.bids) end
 		end
 	end
 
-	-- The active query and the number of queued looks.
-	function m.Out() return out, #waiting end
 	return m
 end

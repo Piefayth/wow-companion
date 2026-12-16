@@ -9,8 +9,8 @@ import luagame
 
 def order():
     lua = luagame.runtime()
-    lua.execute(sim_market.PURCHASE_GAME + "TRADE = {} G.trade = TRADE")
-    lua.execute(sim_market.PURCHASE_DRIVER)
+    lua.execute(sim_market.PURCHASE_GAME)
+    sim_market.load_purchase(lua)
     _, seller = sim_market.post_world(lua)
     lua.globals().seller = seller
     return lua
@@ -22,7 +22,7 @@ def trade():
         local function noop() end
         local function yes() return true end
         local function no() return false end
-        WC={Trade={Coins=tostring},Market={Open=function() return "Horde" end, OnOwnTrades=noop}, HouseLog={Wrap=function(v) return v end},
+        WC={Trade={Coins=tostring},Market={Open=function() return "Horde" end, OnOwnTrades=noop},
             Pressing=yes, AgentCode=no, Send=noop, Say=noop}
         WowCompanionMarketDB={}
         Enum={AuctionStatus={Active=1,Sold=2}}
@@ -52,8 +52,9 @@ def trade():
             StartCommoditiesPurchase=noop,GetQuoteDurationRemaining=function() return 4 end,
             ConfirmCommoditiesPurchase=function() confirmed=true end,CancelCommoditiesPurchase=noop}
     """)
-    for name in ("ReadModel", "PostModel", "PurchaseModel", "Trade"):
-        lua.execute((Path(__file__).resolve().parents[1] / f"addon/WowCompanion_Market/{name}.lua").read_text())
+    market = lua.table(Wrap=lua.eval("function(api) return api end"))
+    for name in ("HouseQueue", "ReadModel", "PostModel", "PurchaseModel", "Trade"):
+        lua.execute((Path(__file__).resolve().parents[1] / f"addon/WowCompanion_Market/{name}.lua").read_text(), "Market", market)
     lua.execute("""
         local T=WC.Trade
         assert(T.Stale==nil, "a look dropped and asked again is Trade's own, never published")
@@ -90,6 +91,7 @@ def trade():
         event(nil,"COMMODITY_PRICE_UPDATED",50,100)
         assert(not confirmed)
         COMBAT=false
+        event(nil,"PLAYER_REGEN_ENABLED")
         T.Cancel(20)
         assert(cancelled==20)
         T.Buy(2,2,nil,nil,true,100)
@@ -118,7 +120,7 @@ def main():
     trade()
     order().execute("""
         M.Buy(2672, 2, nil, nil, true, 100, 12)
-        assert(M.Sending())
+        assert(G.queue.Out("press") == M.Pending())
         seller.press(2672, 2, 50, 1)
         assert(#seller.calls == 0)
         BUSY = true
@@ -132,7 +134,7 @@ def main():
         M.Event("COMMODITY_PRICE_UPDATED", 50, 100)
         assert(#CALLS == 1)
     """)
-    for changed in ("OPEN=false", "GOLD=99", "HELD=0", "M.Pending().n=1", "M.Cancel('withdraw')"):
+    for changed in ("OPEN=false", "GOLD=99", "HELD=0", "M.Pending().n=1", "M.Cancel('withdraw')", "READY=true M.Cancel('withdraw')"):
         order().execute("""
             M.Buy(2672, 2, 50, nil, true, 100)
             READY=false
@@ -155,11 +157,13 @@ def main():
         M.Event("COMMODITY_PURCHASE_SUCCEEDED")
         local bought = 0
         for _, t in ipairs(RECORD) do if t.ev == "bought" then bought = bought + 1 end end
-        assert(not M.Pending() and not TRADE.owner and bought == 1)
+        assert(not M.Pending() and not G.queue.Busy() and bought == 1)
     """)
     order().execute("""
         M.Buy(2672, 2, nil, nil, true, 100)
         CLOCK=6 M.Tick()
+        assert(M.Pending() and G.queue.Busy())
+        M.Event("AUCTION_HOUSE_SHOW_ERROR", 3)
         assert(not M.Pending())
         M.Buy(2672, 2, nil, nil, true, 100)
         M.Event("COMMODITY_PRICE_UPDATED", 50, 100)
@@ -169,7 +173,7 @@ def main():
         OPEN = true
         assert(select(2, M.Can(2672, 2)) == "Busy")
         M.Event("AUCTION_HOUSE_SHOW")
-        assert(not M.Pending() and not TRADE.owner and M.Can(2672, 2))
+        assert(not M.Pending() and not G.queue.Busy() and M.Can(2672, 2))
         M.Event("COMMODITY_PURCHASE_SUCCEEDED")
         local bought, unknown, n = 0, 0, 0
         for _, t in ipairs(RECORD) do
@@ -183,11 +187,11 @@ def main():
     # after (it names no post) is never recorded as it.
     order().execute("""
         seller.press(2672, 2, 50, 1)
-        assert(seller.outstanding() == "sent" and TRADE.owner)
+        assert(seller.outstanding() == "sent" and G.queue.Busy())
         seller.event("AUCTION_HOUSE_CLOSED")
         assert(seller.outstanding() == "sent")
         seller.event("AUCTION_HOUSE_SHOW")
-        assert(not seller.outstanding() and not TRADE.owner and seller.can(2672, 2, 50, 1))
+        assert(not seller.outstanding() and not G.queue.Busy() and seller.can(2672, 2, 50, 1))
         seller.event("AUCTION_HOUSE_AUCTION_CREATED", 77)
         for _, t in ipairs(seller.record) do assert(t.ev ~= "posted") end
         assert(seller.record[#seller.record].step == "unknown")
@@ -196,7 +200,6 @@ def main():
         BID_SUMS={}
         M.Bid(222, 45, 10)
         M.Event("BID_ADDED")
-        M.Event("AUCTION_HOUSE_SHOW_ERROR", 1)
         M.Event("AUCTION_HOUSE_PURCHASE_COMPLETED", 333)
         assert(M.Pending().auctionID==222)
         M.Event("AUCTION_HOUSE_PURCHASE_COMPLETED", 222)
@@ -223,17 +226,22 @@ def main():
     assert "500" in h.m.LiveText(25)
     h.set("ready", True)
     h.owned()
+    assert h.lastQuery()[0] != "QueryOwnedAuctions"
+    h.answer("COMMODITY_SEARCH_RESULTS_UPDATED", 25)
+    assert h.lastQuery()[0] == "QueryOwnedAuctions" and len(answers) == 1
     h.tick(6)
     h.set("ready", True)
     h.owned()
     h.answer("OWNED_AUCTIONS_UPDATED")
-    assert h.m.Out()[0] is None
+    assert h.out() is not None
+    h.answer("OWNED_AUCTIONS_UPDATED")
+    assert h.out() is None
     h.set("ready", False)
     h.bids(lua.table())
     h.tick(lua.globals().WC.ReadModel.WAIT + 1)
     assert h.bidsEnded[1] == "Bids query not sent"
-    # A bids query that ended unanswered (not sent, timed out, the house closed) leaves no query asked:
-    # the next list in, Blizzard's own tab's too, is read, and the list kept is whole.
+    # A subscriber deadline leaves the last observation intact. The unanswered
+    # send still owns the next reply until close.
     h.bidList(lua.table(lua.table(5, 20, 100, "Player-1")))
     h.answer("BIDS_UPDATED")
     assert h.bidsRead().full is True and h.bidsRead().rows[1].auctionID == 5

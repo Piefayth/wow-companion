@@ -1,11 +1,8 @@
--- A recorder of the house's message traffic, to learn why a query of ours sometimes gets no answer
--- (a scan left on "Scan asked" until the house closed): whether the game says it dropped it. It only
--- records; nothing reads it in the game, and no send waits on it.
---
--- Every query and press of ours goes through WC.HouseLog.Wrap(C_AuctionHouse) (Market.lua's scan,
--- Trade.lua's models and cancel): each send in SENDS is recorded, then made as it was. While a house
--- is open its events are recorded too: the throttle's five, the answers our sends wait on, its errors.
---
+-- The timeline records every event heard, including other senders' traffic.
+-- Only the queue can mark a send answered. Throttle events are grouped by
+-- time between sends and have no request ID.
+local _, market = ...
+
 -- WowCompanionMarketDB.houseLog: the last VISITS visits, oldest first, each
 --   { at (time() as it opened), house, who (the character's first name), ended ("closed", or "logout":
 --     a reload or logout with the house open), cut (lines past LINES, not kept),
@@ -20,22 +17,11 @@
 local VISITS = 20 -- visits kept (each two strings and a few fields: the save's constants stay few)
 local LINES = 400 -- timeline lines a visit
 
--- each send of ours and the events that answer it: the first after it (a search's, of the item it asked)
-local SEARCH = { item = true, "COMMODITY_SEARCH_RESULTS_UPDATED", "COMMODITY_SEARCH_RESULTS_ADDED", "ITEM_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_ADDED" }
-local BROWSE = { "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", "AUCTION_HOUSE_BROWSE_RESULTS_ADDED", "AUCTION_HOUSE_BROWSE_FAILURE" }
-local POST = { "AUCTION_HOUSE_AUCTION_CREATED", "AUCTION_HOUSE_POST_WARNING", "AUCTION_HOUSE_POST_ERROR", "AUCTION_HOUSE_SHOW_ERROR", "AUCTION_MULTISELL_START" }
 local SENDS = {
-	ReplicateItems = { "REPLICATE_ITEM_LIST_UPDATE" },
-	SendSearchQuery = SEARCH, RequestMoreCommoditySearchResults = SEARCH, RequestMoreItemSearchResults = SEARCH,
-	RefreshCommoditySearchResults = SEARCH, RefreshItemSearchResults = SEARCH,
-	SendBrowseQuery = BROWSE, RequestMoreBrowseResults = BROWSE,
-	QueryOwnedAuctions = { "OWNED_AUCTIONS_UPDATED" },
-	QueryBids = { "BIDS_UPDATED" },
-	PostItem = POST, PostCommodity = POST, ConfirmPostItem = POST, ConfirmPostCommodity = POST,
-	StartCommoditiesPurchase = { "COMMODITY_PRICE_UPDATED", "COMMODITY_PRICE_UNAVAILABLE", "AUCTION_HOUSE_SHOW_ERROR" },
-	ConfirmCommoditiesPurchase = { "COMMODITY_PURCHASE_SUCCEEDED", "COMMODITY_PURCHASE_FAILED", "AUCTION_HOUSE_SHOW_ERROR" },
-	PlaceBid = { "AUCTION_HOUSE_PURCHASE_COMPLETED", "BID_ADDED", "AUCTION_HOUSE_SHOW_NOTIFICATION", "AUCTION_HOUSE_SHOW_ERROR" },
-	CancelAuction = { "AUCTION_CANCELED", "AUCTION_HOUSE_SHOW_ERROR" },
+	"ReplicateItems", "SendSearchQuery", "RequestMoreCommoditySearchResults", "RequestMoreItemSearchResults",
+	"RefreshCommoditySearchResults", "RefreshItemSearchResults", "SendBrowseQuery", "RequestMoreBrowseResults",
+	"QueryOwnedAuctions", "QueryBids", "PostItem", "PostCommodity", "ConfirmPostItem", "ConfirmPostCommodity",
+	"StartCommoditiesPurchase", "ConfirmCommoditiesPurchase", "CancelCommoditiesPurchase", "PlaceBid", "CancelAuction",
 }
 local THROTTLE = {
 	AUCTION_HOUSE_THROTTLED_MESSAGE_SENT = "THROTTLED_SENT",
@@ -44,8 +30,15 @@ local THROTTLE = {
 	AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED = "THROTTLED_RESPONSE",
 	AUCTION_HOUSE_THROTTLED_SYSTEM_READY = "THROTTLED_READY",
 }
--- recorded while a house is open, beside the throttle's and every answer above
-local OTHER = { "AUCTION_HOUSE_SHOW_ERROR", "AUCTION_HOUSE_DISABLED", "AUCTION_HOUSE_NEW_RESULTS_RECEIVED", "UI_ERROR_MESSAGE" }
+local OTHER = {
+	"AUCTION_HOUSE_SHOW_ERROR", "AUCTION_HOUSE_DISABLED", "AUCTION_HOUSE_NEW_RESULTS_RECEIVED", "UI_ERROR_MESSAGE",
+	"REPLICATE_ITEM_LIST_UPDATE", "COMMODITY_SEARCH_RESULTS_UPDATED", "COMMODITY_SEARCH_RESULTS_ADDED",
+	"ITEM_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_ADDED", "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED",
+	"AUCTION_HOUSE_BROWSE_RESULTS_ADDED", "AUCTION_HOUSE_BROWSE_FAILURE", "OWNED_AUCTIONS_UPDATED", "BIDS_UPDATED",
+	"AUCTION_HOUSE_AUCTION_CREATED", "AUCTION_HOUSE_POST_WARNING", "AUCTION_HOUSE_POST_ERROR", "AUCTION_MULTISELL_START",
+	"COMMODITY_PRICE_UPDATED", "COMMODITY_PRICE_UNAVAILABLE", "COMMODITY_PURCHASE_SUCCEEDED", "COMMODITY_PURCHASE_FAILED",
+	"AUCTION_HOUSE_PURCHASE_COMPLETED", "BID_ADDED", "AUCTION_HOUSE_SHOW_NOTIFICATION", "AUCTION_CANCELED",
+}
 
 local visit -- the visit open: { at, house, who, opened (GetTime), lines = { { t, text, n } }, cut, sends = { ... } }
 
@@ -68,12 +61,6 @@ local function sent(name, a)
 	local item
 	if name == "SendBrowseQuery" then item = type(a) == "table" and ("%q"):format(a.searchString or "") or nil
 	else item = itemOf(a) end
-	-- a send of the same kind still unanswered is retired, its answer none: what answers now is this
-	-- one's (crediting it to the older one logged this one as dropped)
-	local answers = SENDS[name]
-	for _, o in ipairs(visit.sends) do
-		if not o.answer and SENDS[o.name] == answers and (not answers.item or o.item == item) then o.retired = true end
-	end
 	local ready = C_AuctionHouse.IsThrottledMessageSystemReady() and "ready" or "busy"
 	local s = { n = #visit.sends + 1, t = GetTime() - visit.opened, name = name, item = item, ready = ready, throttle = {} }
 	visit.sends[#visit.sends + 1] = s
@@ -100,19 +87,13 @@ local function heard(event, a, b)
 	else
 		line(event .. (item and (" " .. item) or ""))
 	end
-	-- the send waiting on this event is answered (one of its kind at a time: an older one is retired as
-	-- the next is made, and the house's closing ends the visit)
-	for _, s in ipairs(visit.sends) do
-		local answers = SENDS[s.name]
-		if not (s.answer or s.retired) and (not answers.item or s.item == item) then
-			for _, e in ipairs(answers) do
-				if e == event then
-					s.answer = ("%s%s +%.2f"):format(event, item and (" " .. item) or "", t - s.t)
-					return
-				end
-			end
-		end
-	end
+end
+
+function market.Answer(event, a)
+	local s = visit and visit.latest
+	if not s or s.answer then return end
+	local item = itemOf(a)
+	s.answer = ("%s%s +%.2f"):format(event, item and (" " .. item) or "", GetTime() - visit.opened - s.t)
 end
 
 local function close(ended)
@@ -138,9 +119,6 @@ end
 local events = { AUCTION_HOUSE_SHOW = true, AUCTION_HOUSE_CLOSED = true, PLAYER_LOGOUT = true }
 for e in pairs(THROTTLE) do events[e] = true end
 for _, e in ipairs(OTHER) do events[e] = true end
-for _, answers in pairs(SENDS) do
-	for _, e in ipairs(answers) do events[e] = true end
-end
 WC.KeptEvents("Market/HouseLog", events, function(_, event, a, b)
 	if event == "AUCTION_HOUSE_SHOW" then
 		if visit then close("closed") end
@@ -159,20 +137,17 @@ WC.KeptEvents("Market/HouseLog", events, function(_, event, a, b)
 	end
 end)
 
-WC.HouseLog = {
-	-- api with each send in SENDS recorded as it is made (the recording never stops the send)
-	Wrap = function(api)
-		local out = setmetatable({}, { __index = api })
-		for name in pairs(SENDS) do
-			local real = api[name]
-			if real then
-				out[name] = function(...)
-					local ok, err = pcall(sent, name, ...)
-					if not ok then geterrorhandler()(err) end
-					return real(...)
-				end
+function market.Wrap(api)
+	local out = setmetatable({}, { __index = api })
+	for _, name in ipairs(SENDS) do
+		local real = api[name]
+		if real then
+			out[name] = function(...)
+				local ok, err = pcall(sent, name, ...)
+				if not ok then geterrorhandler()(err) end
+				return real(...)
 			end
 		end
-		return out
-	end,
-}
+	end
+	return out
+end

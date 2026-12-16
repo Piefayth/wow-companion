@@ -14,7 +14,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from wowsim.market import ROOT, scan_world
+from wowsim.market import ROOT, scan_world, load_scan
 
 CHECK = r"""
 local M = WC.Market
@@ -133,7 +133,7 @@ local function failed()
 	assert(not M.Reading() and M.ScanState().state == "failed" and M.Latest("Horde") == prior)
 end
 request({})
-TIMEOUT()
+FIRE("AUCTION_HOUSE_SHOW_ERROR", 3)
 failed()
 FIRE("REPLICATE_ITEM_LIST_UPDATE")
 assert(M.Latest("Horde") == prior)
@@ -157,8 +157,7 @@ return out
 
 def main():
     lua = scan_world(unpack_returned_tuples=False)
-    for name in ("HouseLog.lua", "Market.lua"):
-        lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Market", name), encoding="utf-8").read())
+    load_scan(lua)
     lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Market", "Price.lua"), encoding="utf-8").read())
     r = lua.execute(CHECK)
     if not r.priced:

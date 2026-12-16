@@ -98,7 +98,9 @@ def bid_scenarios():
     S.tick(lua.globals().WC.ReadModel.ANSWER + 0.1)
     S.set("ready", True)
     S.m.Owned()
-    check("owned: a fresh query can go out after a timeout", calls(S) == ["QueryOwnedAuctions"] * 2)
+    check("owned: a timeout cannot release the send", calls(S) == ["QueryOwnedAuctions"])
+    S.event("AUCTION_HOUSE_SHOW_ERROR")
+    assert calls(S) == ["QueryOwnedAuctions"] * 2
     S.bids(lua.table())
     S.set("ready", True)
     S.m.Event("OWNED_AUCTIONS_UPDATED")
@@ -120,7 +122,7 @@ def bid_scenarios():
     check("bids: both askers told once it is in", list(S.bidsEnded.values()) == ["in", "in"])
     check("bids: the list says it is whole", read.full is True)
     check("bids: the bus says so", "AH_BIDS" in list(S.sent.values()))
-    check("bids: nothing left out, nothing sent into a busy throttle", S.out()[0] is None and not violations(S))
+    check("bids: nothing left out, nothing sent into a busy throttle", S.out() is None and not violations(S))
     S.bids(lua.table())
     S.bids(lua.table(501))
     S.bidList(lua.table())
@@ -347,6 +349,17 @@ def scenarios():
     check(f"ladder: ended short for the look waiting ({calls(S)})", S.ended[n].times == 1 and S.ended[n].look.full is False
           and calls(S)[-1] == "SendSearchQuery" and S.lastQuery()[1] == 2318)
 
+    # A page redraw cannot replace the player's waiting keyboard search.
+    lua, S = fresh_world()
+    S.look(2589)
+    S.m.Search("linen")
+    S.m.Browse(lua.table(words="silk"))
+    S.answer("AUCTION_HOUSE_SHOW_ERROR", 7)
+    assert S.browseSent.searchString == "linen"
+    S.browse(lua.table(), True)
+    S.answer("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    assert S.browseSent.searchString == "silk"
+
     # a browse asked while a look is out waits for it; the look's answer lets it go
     lua, S = fresh_world()
     S.look(2672)
@@ -500,7 +513,7 @@ def schedule(rng):
         elif a == "browse":
             S.m.Browse(lua.table(words="x"))
         elif a == "answer":
-            o = S.out()[0]
+            o = S.out()
             kind = rng.choice(["COMMODITY_SEARCH_RESULTS_UPDATED", "COMMODITY_SEARCH_RESULTS_ADDED",
                                "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", "AUCTION_HOUSE_BROWSE_FAILURE"])
             target = o.look if (o is not None and o.look is not None and rng.random() < 0.8) else rng.choice(ids)

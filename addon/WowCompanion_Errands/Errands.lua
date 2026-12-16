@@ -806,7 +806,7 @@ local CANT = { ["Over limit"] = "None under cap" }
 -- A held house action commits only the terms still offered for this errand at release.
 local function housePress(e, words, token, act)
 	local ready = WC.Trade.Ready
-	return { words = words, expect = token, ready = ready, hold = WC.HOLD, secure = true, fn = function()
+	return { words = words, expect = token, ready = ready, reserve = WC.Trade.Hold, hold = WC.HOLD, secure = true, fn = function()
 		local now = E.Get(e.id) == e and E.State(e).press
 		if now and now.expect == token and ready() then
 			E.Pressing(e)
