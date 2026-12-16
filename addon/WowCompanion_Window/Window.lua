@@ -436,7 +436,7 @@ local function buildTabs(frame)
 		end)
 		tab:HookScript("OnClick", function(self)
 			local opts = tabOpts[i]
-			if not WC.InCombat() then frame.SelectTab(i) end
+			if not InCombatLockdown() and available(i, WC.InCombat()) then frame.SelectTab(i) end
 			if opts.onTabClick then opts.onTabClick(self, frame:GetAttribute("tab") ~= i) end
 		end)
 		tab:SetFrameLevel(frame:GetFrameLevel())
@@ -562,13 +562,26 @@ local function buildTabs(frame)
 		pending = nil
 		frame.SelectTab(id)
 	end
+	function frame.StepTab(dir)
+		local n, id, combat = #names, frame:GetAttribute("tab") or 1, WC.InCombat()
+		for _ = 1, n do
+			id = ((id - 1 + dir) % n) + 1
+			if available(id, combat) then return frame.SelectTab(id) end
+		end
+	end
 	function frame.SelectTab(id)
 		id = ((id - 1) % #names) + 1
-		if WC.InCombat() then
+		if InCombatLockdown() then
 			local queued = pending
 			pending = names[id]
-			if not queued then WC.AfterCombat(selectPending, WC.InCombat) end
+			if not queued then WC.AfterCombat(selectPending) end
 			return
+		end
+		if not available(id, WC.InCombat()) then
+			for step = 1, #names do
+				local idx = ((id - 1 + step) % #names) + 1
+				if available(idx, WC.InCombat()) then id = idx break end
+			end
 		end
 		if frame:GetAttribute("tab") == id then return render() end
 		frame:SetAttribute("tab", id)

@@ -1122,6 +1122,28 @@ _G.WCBindCapture:Show()
 assert(PRESS_KEY("PADRSHOULDER", true) and PRESS_KEY("PADRSHOULDER", false))
 assert(win:GetAttribute("tab") == beforeCap, "direct WCBindCapture:Show() must block shoulder switching")
 _G.WCBindCapture:Hide()
+-- Activating (WC.InCombat() true, InCombatLockdown() false): Settings switches off at once,
+-- and both tab clicks and L1/R1 keep working across combat tabs.
+click("Settings")
+expect("Settings", "before Activating")
+FIRE("ADDON_RESTRICTION_STATE_CHANGED", Enum.AddOnRestrictionType.Combat, Enum.AddOnRestrictionState.Activating)
+assert(WC.InCombat() and not InCombatLockdown(), "Activating must set WC.InCombat before lockdown")
+expect("Chat", "Activating switches off Settings")
+click("Errands")
+expect("Errands", "click during Activating")
+click("Settings")
+expect("Errands", "unavailable click during Activating")
+assert(PRESS_KEY("PADRSHOULDER", true) and PRESS_KEY("PADRSHOULDER", false))
+expect("Counter", "R1 during Activating")
+click("Compendium")
+assert(PRESS_KEY("PADRSHOULDER", true) and PRESS_KEY("PADRSHOULDER", false))
+expect("Chat", "R1 skips Settings during Activating")
+assert(PRESS_KEY("PADLSHOULDER", true) and PRESS_KEY("PADLSHOULDER", false))
+expect("Compendium", "L1 skips Settings during Activating")
+ENTER_COMBAT_LATE(true)
+assert(PRESS_KEY("PADRSHOULDER", true) and PRESS_KEY("PADRSHOULDER", false))
+expect("Chat", "R1 continues cleanly into lockdown")
+LEAVE_COMBAT()
 return "ok"
 """
 

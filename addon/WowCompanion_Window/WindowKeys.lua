@@ -208,8 +208,9 @@ local PANEL = [[
 ]]
 
 local RELEASE_SHOULDERS = [[
-	win:GetFrameRef("prev"):SetAttribute("down", false)
-	win:GetFrameRef("next"):SetAttribute("down", false)
+	local p, n = win:GetFrameRef("prev"), win:GetFrameRef("next")
+	if p then p:SetAttribute("down", false) end
+	if n then n:SetAttribute("down", false) end
 ]]
 
 -- Commit the full strip index after the protected panel is ready for layout.
@@ -342,10 +343,10 @@ local voice = WC.Module("WindowVoice")
 voice:On("TALK_DOWN", function() talkHeld, K.spoiled = true, true end)
 voice:On("TALK_UP", function() talkHeld = false end)
 
--- In a fight only the secure handler consumes either edge of the press.
+-- In combat lockdown only the secure handler consumes either edge of the press.
 local function shoulderClick(key, dir)
 	return function(_, _, down)
-		if WC.InCombat() then return end
+		if InCombatLockdown() then return end
 		local w = built()
 		if down then
 			if not focusedRoot(w) then return end
@@ -353,7 +354,7 @@ local function shoulderClick(key, dir)
 		elseif K.held == key then
 			local tap = not K.spoiled and not othersDown(key)
 			K.held = nil
-			if tap and focusedRoot(w) then w.SelectTab(w:GetAttribute("tab") + dir) end
+			if tap and focusedRoot(w) then w.StepTab(dir) end
 		end
 	end
 end
@@ -801,7 +802,11 @@ winKeysMod:On("COMBAT_CHANGED", function(inCombat)
 	local w = built()
 	if not w then return end
 	if not inCombat then validateBindings(focusedRoot(w)) end
-	w.UpdateTabCombat()
+	if inCombat and not InCombatLockdown() and not w:GetAttribute("combat" .. w:GetAttribute("tab")) then
+		w.StepTab(1)
+	else
+		w.UpdateTabCombat()
+	end
 	paintGlyphs()
 	WC.FocusArt.Sync()
 end)
