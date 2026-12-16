@@ -1,14 +1,18 @@
 //! Eager Companion group, transitive requirements and present optional dependencies.
-use crate::vm::Simulator;
-use mlua::{Error, Function, Lua, LuaSerdeExt, Result, Table};
-use std::{collections::BTreeMap, fs, path::Path};
-#[derive(Default)]
-struct Toc {
+use crate::{
+    lua_ffi::{self as ffi, Error, LUA_GLOBALSINDEX, LUA_REGISTRYINDEX, Result, lua_State},
+    vm::{Simulator, host_ptr},
+};
+use std::{collections::BTreeMap, ffi::c_int, fs, path::Path};
+
+#[derive(Default, Clone)]
+pub(crate) struct Toc {
     required: Vec<String>,
     optional: Vec<String>,
     files: Vec<String>,
     metadata: BTreeMap<String, String>,
 }
+
 fn parse(src: &str) -> Toc {
     let mut t = Toc::default();
     for line in src.trim_start_matches('\u{feff}').lines().map(str::trim) {
@@ -33,67 +37,106 @@ fn parse(src: &str) -> Toc {
     t
 }
 
-fn catalog(lua: &Lua, all: &BTreeMap<String, Toc>) -> Result<(Table, Table)> {
-    let specs = lua.create_table()?;
-    let roots = lua.create_table()?;
-    for (name, t) in all {
-        let info = lua.create_table()?;
-        info.set("meta", lua.to_value(&t.metadata)?)?;
-        info.set("requires", lua.to_value(&t.required)?)?;
-        info.set("optional", lua.to_value(&t.optional)?)?;
-        specs.set(name.as_str(), info)?;
-        if t.metadata.get("Group").is_some_and(|g| g == "WowCompanion") {
-            roots.raw_push(name.as_str())?;
-        }
-    }
-    Ok((specs, roots))
-}
+/// Push `(specs, roots)` tables onto the Lua stack.
+unsafe fn push_catalog(l: *mut lua_State, all: &BTreeMap<String, Toc>) {
+    unsafe {
+        ffi::lua_createtable(l, 0, all.len() as c_int);
+        let specs = ffi::lua_gettop(l);
+        ffi::lua_newtable(l);
+        let roots = ffi::lua_gettop(l);
+        let mut root_idx = 0 as c_int;
 
-fn prepare(
-    lua: &Lua,
-    (specs, roots): (Table, Table),
-    files: Function,
-    event: Function,
-) -> Result<Function> {
-    let plan: Function = lua
-        .load(include_str!("addons.lua"))
-        .set_name("@addons.lua")
-        .call((specs, files, event))?;
-    let (next, problem): (Function, Option<String>) = plan.call(roots)?;
-    if let Some(problem) = problem {
-        return Err(Error::runtime(problem));
-    }
-    Ok(next)
-}
+        for (name, t) in all {
+            ffi::lua_createtable(l, 0, 3);
+            let info = ffi::lua_gettop(l);
 
-impl Simulator {
-    pub fn boot(&self, root: &Path) -> Result<Vec<String>> {
-        self.boot_with(root, 3, None)
-    }
-    pub fn boot_with(
-        &self,
-        root: &Path,
-        frames: u32,
-        fixture: Option<&str>,
-    ) -> Result<Vec<String>> {
-        let mut all = BTreeMap::new();
-        for dir in fs::read_dir(root)? {
-            let dir = dir?;
-            let name = dir.file_name().to_string_lossy().into_owned();
-            let path = dir.path().join(format!("{name}.toc"));
-            if path.is_file() {
-                all.insert(name, parse(&fs::read_to_string(path)?));
+            // info.meta
+            ffi::lua_createtable(l, 0, t.metadata.len() as c_int);
+            for (k, v) in &t.metadata {
+                ffi::push_str(l, k);
+                ffi::push_str(l, v);
+                ffi::lua_rawset(l, -3);
+            }
+            ffi::lua_setfield(l, info, c"meta".as_ptr());
+
+            // info.requires
+            ffi::lua_createtable(l, t.required.len() as c_int, 0);
+            for (i, dep) in t.required.iter().enumerate() {
+                ffi::push_str(l, dep);
+                ffi::lua_rawseti(l, -2, (i + 1) as c_int);
+            }
+            ffi::lua_setfield(l, info, c"requires".as_ptr());
+
+            // info.optional
+            ffi::lua_createtable(l, t.optional.len() as c_int, 0);
+            for (i, dep) in t.optional.iter().enumerate() {
+                ffi::push_str(l, dep);
+                ffi::lua_rawseti(l, -2, (i + 1) as c_int);
+            }
+            ffi::lua_setfield(l, info, c"optional".as_ptr());
+
+            ffi::push_str(l, name);
+            ffi::lua_pushvalue(l, info);
+            ffi::lua_rawset(l, specs);
+            ffi::lua_pop(l, 1);
+
+            if t.metadata.get("Group").is_some_and(|g| g == "WowCompanion") {
+                root_idx += 1;
+                ffi::push_str(l, name);
+                ffi::lua_rawseti(l, roots, root_idx);
             }
         }
-        let lua = &self.lua;
-        let addons = catalog(lua, &all)?;
-        let root = root.to_owned();
-        let files = lua.create_function(move |lua, name: String| {
-            let toc = all
-                .get(&name)
-                .ok_or_else(|| Error::runtime("unknown addon"))?;
-            let namespace = lua.create_table()?;
-            for file in &toc.files {
+    }
+}
+
+/// Expects `(specs, roots, files_fn, event_fn)` on top of stack; pops them and pushes `next_fn`.
+unsafe fn prepare(l: *mut lua_State) -> Result<()> {
+    unsafe {
+        let base = ffi::lua_gettop(l) - 4;
+        let specs = base + 1;
+        let roots = base + 2;
+        let files = base + 3;
+        let event = base + 4;
+
+        ffi::load_chunk(l, include_bytes!("addons.lua"), "@addons.lua")?;
+        ffi::lua_pushvalue(l, specs);
+        ffi::lua_pushvalue(l, files);
+        ffi::lua_pushvalue(l, event);
+        ffi::pcall(l, 3, 1)?;
+        // Stack top is `plan` function. Call `plan(roots)` -> `(next, problem)`.
+        ffi::lua_pushvalue(l, roots);
+        ffi::pcall(l, 1, 2)?;
+        if ffi::lua_type(l, -1) != ffi::LUA_TNIL {
+            let problem = ffi::arg_string(l, -1).unwrap_or_else(|_| "addon plan error".into());
+            ffi::lua_settop(l, base);
+            return Err(Error(problem));
+        }
+        ffi::lua_pop(l, 1); // pop nil problem, leaving `next` on top
+        ffi::lua_replace(l, specs);
+        ffi::lua_settop(l, specs);
+        Ok(())
+    }
+}
+
+unsafe extern "C" fn load_addon_files(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let name = ffi::arg_string(l, 1)?;
+            let (root, files) = {
+                let host = &*host_ptr(l);
+                let root = host
+                    .addons_root
+                    .clone()
+                    .ok_or_else(|| "addons root not initialized".to_owned())?;
+                let toc = host
+                    .addons_catalog
+                    .get(&name)
+                    .ok_or_else(|| "unknown addon".to_owned())?;
+                (root, toc.files.clone())
+            };
+            ffi::lua_newtable(l);
+            let ns = ffi::lua_gettop(l);
+            for file in &files {
                 let rel = format!("{name}/{file}");
                 if rel == "WowCompanion_Agent/Modules.lua" {
                     continue;
@@ -110,35 +153,109 @@ impl Simulator {
                     continue;
                 }
                 if !file.ends_with(".lua") {
-                    return Err(Error::runtime(format!("unsupported TOC entry {rel}")));
+                    return Err(format!("unsupported TOC entry {rel}"));
                 }
-                let bytes = fs::read(&path).map_err(|e| Error::runtime(format!("{rel}: {e}")))?;
-                lua.load(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
-                    .set_name(format!("@{rel}"))
-                    .call::<()>((name.as_str(), namespace.clone()))?;
+                let bytes = fs::read(&path).map_err(|e| format!("{rel}: {e}"))?;
+                let src = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+                let chunk_name = format!("@{rel}");
+                ffi::load_chunk(l, src, &chunk_name).map_err(|e| e.0)?;
+                ffi::push_str(l, &name);
+                ffi::lua_pushvalue(l, ns);
+                ffi::pcall(l, 2, 0).map_err(|e| e.0)?;
+            }
+            ffi::lua_pop(l, 1);
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn is_logged_in_true(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::lua_pushboolean(l, 1);
+        1
+    }
+}
+
+impl Simulator {
+    pub fn boot(&mut self, root: &Path) -> Result<Vec<String>> {
+        self.boot_with(root, 3, None)
+    }
+
+    pub fn boot_with(
+        &mut self,
+        root: &Path,
+        frames: u32,
+        fixture: Option<&str>,
+    ) -> Result<Vec<String>> {
+        let mut all = BTreeMap::new();
+        for dir in fs::read_dir(root)? {
+            let dir = dir?;
+            let name = dir.file_name().to_string_lossy().into_owned();
+            let path = dir.path().join(format!("{name}.toc"));
+            if path.is_file() {
+                all.insert(name, parse(&fs::read_to_string(path)?));
+            }
+        }
+        {
+            let host = self.host_mut();
+            host.addons_root = Some(root.to_owned());
+            host.addons_catalog = all.clone();
+        }
+
+        let l = self.raw_state();
+        let mut names = Vec::new();
+        unsafe {
+            let top = ffi::lua_gettop(l);
+            push_catalog(l, &all);
+            ffi::lua_pushcfunction(l, load_addon_files);
+            ffi::lua_getfield(l, LUA_REGISTRYINDEX, c"dispatch".as_ptr());
+            ffi::lua_getfield(l, -1, c"event".as_ptr());
+            ffi::lua_remove(l, -2);
+            prepare(l)?;
+            let next_idx = ffi::lua_gettop(l);
+
+            // dispatch.secure()
+            ffi::lua_getfield(l, LUA_REGISTRYINDEX, c"dispatch".as_ptr());
+            ffi::lua_getfield(l, -1, c"secure".as_ptr());
+            ffi::lua_remove(l, -2);
+            if let Err(e) = ffi::pcall(l, 0, 0) {
+                ffi::lua_settop(l, top);
+                return Err(e);
             }
 
-            Ok(())
-        })?;
-        let dispatch = lua.named_registry_value::<Table>("dispatch")?;
-        let next = prepare(lua, addons, files, dispatch.get("event")?)?;
-        dispatch.get::<Function>("secure")?.call::<()>(())?;
-        let mut names = Vec::new();
-        while let Some(name) = next.call::<Option<String>>(())? {
-            if name == "Harvest"
-                && let Some(script) = fixture
-            {
-                lua.load(script).set_name("@fixtures.lua").exec()?;
+            loop {
+                ffi::lua_pushvalue(l, next_idx);
+                if let Err(e) = ffi::pcall(l, 0, 1) {
+                    ffi::lua_settop(l, top);
+                    return Err(e);
+                }
+                if ffi::lua_type(l, -1) == ffi::LUA_TNIL {
+                    ffi::lua_pop(l, 1);
+                    break;
+                }
+                let name = ffi::arg_string(l, -1).map_err(Error)?;
+                ffi::lua_pop(l, 1);
+                if name == "Harvest"
+                    && let Some(script) = fixture
+                {
+                    ffi::load_chunk(l, script.as_bytes(), "@fixtures.lua")?;
+                    if let Err(e) = ffi::pcall(l, 0, 0) {
+                        ffi::lua_settop(l, top);
+                        return Err(e);
+                    }
+                }
+                names.push(name);
             }
-            names.push(name);
+
+            ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"IsLoggedIn", is_logged_in_true);
+            ffi::lua_settop(l, top);
         }
-        lua.globals()
-            .set("IsLoggedIn", lua.create_function(|_, ()| Ok(true))?)?;
+
         self.event("VARIABLES_LOADED", ())?;
         self.event("PLAYER_LOGIN", ())?;
         self.event("PLAYER_ENTERING_WORLD", (true, false))?;
         for _ in 0..frames {
-            self.tick(1. / 60.)?
+            self.tick(1. / 60.)?;
         }
         Ok(names)
     }
@@ -147,27 +264,51 @@ impl Simulator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{assets::Assets, text::Fonts, tree::Tree};
 
-    fn boot(graph: &BTreeMap<String, Toc>) -> Result<Lua> {
-        let lua = Lua::new();
-        lua.load("C_AddOns, log, events = {}, {}, {}").exec()?;
-        let files = lua
-            .load("return function(n) table.insert(log, n) end")
-            .eval()?;
-        let event = lua
-            .load(
-                r#"return function(e, n)
+    fn boot(graph: &BTreeMap<String, Toc>) -> Result<Simulator> {
+        let bytes = include_bytes!("../../../addon/WowCompanion_Fonts/Fonts/BarlowSemiCondensed.ttf");
+        let font = ab_glyph::FontArc::try_from_slice(bytes).unwrap();
+        let mut sim = Simulator::new(Tree::new(100, 100, Fonts::new(font)), Assets::default(), &[])?;
+        sim.exec("C_AddOns, log, events = {}, {}, {}")?;
+        let l = sim.raw_state();
+        unsafe {
+            let top = ffi::lua_gettop(l);
+            push_catalog(l, graph);
+            ffi::load_chunk(l, b"return function(n) table.insert(log, n) end", "@files")?;
+            ffi::pcall(l, 0, 1)?;
+            ffi::load_chunk(
+                l,
+                br#"return function(e, n)
             assert(e == "ADDON_LOADED" and C_AddOns.IsAddOnLoaded(n))
             assert(log[#events+1] == n)
             table.insert(events, n)
         end"#,
-            )
-            .eval()?;
-        let next = prepare(&lua, catalog(&lua, graph)?, files, event);
-        assert_eq!(lua.globals().get::<Table>("log")?.raw_len(), 0);
-        let next = next?;
-        while next.call::<Option<String>>(())?.is_some() {}
-        Ok(lua)
+                "@event",
+            )?;
+            ffi::pcall(l, 0, 1)?;
+            let res = prepare(l);
+            let log_len = {
+                ffi::lua_getfield(l, LUA_GLOBALSINDEX, c"log".as_ptr());
+                let n = ffi::lua_objlen(l, -1);
+                ffi::lua_pop(l, 1);
+                n
+            };
+            assert_eq!(log_len, 0);
+            res?;
+            let next_idx = ffi::lua_gettop(l);
+            loop {
+                ffi::lua_pushvalue(l, next_idx);
+                ffi::pcall(l, 0, 1)?;
+                let done = ffi::lua_type(l, -1) == ffi::LUA_TNIL;
+                ffi::lua_pop(l, 1);
+                if done {
+                    break;
+                }
+            }
+            ffi::lua_settop(l, top);
+        }
+        Ok(sim)
     }
 
     #[test]
@@ -181,9 +322,8 @@ mod tests {
             ),
             ("Base".into(), parse("## LoadOnDemand: 1")),
         ]);
-        boot(&graph)?
-            .load(
-                r#"
+        boot(&graph)?.exec(
+            r#"
             local A = C_AddOns
             for i = 1, 2 do
                 local ok, why = A.IsAddOnLoadable("Tile", nil, true)
@@ -193,23 +333,20 @@ mod tests {
                 assert(#log == 0 and #events == 0 and not A.IsAddOnLoaded("Base"))
             end
         "#,
-            )
-            .exec()?;
+        )?;
         graph.insert(
             "Header".into(),
             parse("## LoadOnDemand: 1\n## RequiredDeps: Base"),
         );
-        boot(&graph)?
-            .load(
-                r#"
+        boot(&graph)?.exec(
+            r#"
             local A = C_AddOns
             assert(A.IsAddOnLoadable("Tile", nil, true))
             assert(#log == 0 and #events == 0)
             assert(A.LoadAddOn("Tile") and A.LoadAddOn("Tile"))
             assert(table.concat(log, ",") == "Base,Header,Tile" and #events == 3)
         "#,
-            )
-            .exec()
+        )
     }
 
     #[test]
@@ -232,11 +369,11 @@ mod tests {
             ),
         ]);
         assert_eq!(graph["A"].files, ["Path/file.lua"]);
-        let lua = boot(&graph).unwrap();
-        assert_eq!(
-            lua.globals().get::<Vec<String>>("log").unwrap(),
-            ["C", "B", "A"]
-        );
+        let mut sim = boot(&graph).unwrap();
+        let log = sim
+            .eval_json("return log", "@check", &serde_json::Value::Null)
+            .unwrap();
+        assert_eq!(log, serde_json::json!(["C", "B", "A"]));
     }
 
     #[test]
@@ -247,14 +384,16 @@ mod tests {
         )]);
         assert!(
             boot(&graph)
-                .unwrap_err()
+                .err()
+                .unwrap()
                 .to_string()
                 .contains("A requires B (DEP_MISSING)")
         );
         graph.insert("B".into(), parse("## Dependencies: A"));
         assert!(
             boot(&graph)
-                .unwrap_err()
+                .err()
+                .unwrap()
                 .to_string()
                 .contains("DEP_CIRCULAR")
         );

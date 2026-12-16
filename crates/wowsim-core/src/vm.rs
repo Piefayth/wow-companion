@@ -1,178 +1,744 @@
+//! Native Lua 5.1.5 simulator owning a fixed-base virtual-memory arena and Rust host state.
+
 use crate::{
     api,
+    arena::{Arena, ArenaSnapshot},
     assets::Assets,
-    tree::{NodeId, Tree},
+    boot::Toc,
+    lua_ffi::{self as ffi, Error, LUA_GLOBALSINDEX, LUA_REGISTRYINDEX, Result, lua_State},
+    tree::{NodeId, Tree, TreeSnapshot},
 };
-use mlua::{Function, IntoLuaMulti, Lua, LuaOptions, LuaSerdeExt, Result, StdLib, Table};
-use std::time::Instant;
+use serde_json::Value as JsonValue;
+use std::{
+    collections::BTreeMap,
+    ffi::{CStr, CString, c_int, c_void},
+    fs,
+    path::{Path, PathBuf},
+    ptr,
+    rc::Rc,
+    time::Instant,
+};
+
+pub(crate) struct Host {
+    pub arena: Arena,
+    pub tree: Tree,
+    pub assets: Rc<Assets>,
+    pub start: Instant,
+    pub addons_root: Option<PathBuf>,
+    pub addons_catalog: BTreeMap<String, Toc>,
+}
+
+unsafe extern "C" fn arena_alloc(
+    ud: *mut c_void,
+    ptr: *mut c_void,
+    osize: usize,
+    nsize: usize,
+) -> *mut c_void {
+    unsafe { (*ud.cast::<Host>()).arena.realloc(ptr, osize, nsize) }
+}
+
+#[inline]
+pub(crate) unsafe fn host_ptr(l: *mut lua_State) -> *mut Host {
+    let mut ud = ptr::null_mut();
+    unsafe { ffi::lua_getallocf(l, &mut ud) };
+    ud.cast()
+}
+
+/// Complete, exact-by-construction snapshot of the Lua 5.1.5 VM arena and all Rust host state.
+pub struct Snapshot {
+    arena: ArenaSnapshot,
+    tree: TreeSnapshot,
+    addons_root: Option<PathBuf>,
+    addons_catalog: BTreeMap<String, Toc>,
+}
+
+impl Snapshot {
+    pub fn arena_bytes(&self) -> usize {
+        self.arena.byte_len()
+    }
+}
+
+pub trait PushArgs {
+    unsafe fn push(self, l: *mut lua_State) -> c_int;
+}
+
+impl PushArgs for () {
+    unsafe fn push(self, _l: *mut lua_State) -> c_int {
+        0
+    }
+}
+
+impl PushArgs for i32 {
+    unsafe fn push(self, l: *mut lua_State) -> c_int {
+        unsafe { ffi::lua_pushnumber(l, self as f64) };
+        1
+    }
+}
+
+impl PushArgs for f64 {
+    unsafe fn push(self, l: *mut lua_State) -> c_int {
+        unsafe { ffi::lua_pushnumber(l, self) };
+        1
+    }
+}
+
+impl PushArgs for bool {
+    unsafe fn push(self, l: *mut lua_State) -> c_int {
+        unsafe { ffi::lua_pushboolean(l, self as c_int) };
+        1
+    }
+}
+
+impl PushArgs for &str {
+    unsafe fn push(self, l: *mut lua_State) -> c_int {
+        unsafe { ffi::push_str(l, self) };
+        1
+    }
+}
+
+impl PushArgs for (bool, bool) {
+    unsafe fn push(self, l: *mut lua_State) -> c_int {
+        unsafe {
+            ffi::lua_pushboolean(l, self.0 as c_int);
+            ffi::lua_pushboolean(l, self.1 as c_int);
+        }
+        2
+    }
+}
+
+impl PushArgs for (NodeId, &str) {
+    unsafe fn push(self, l: *mut lua_State) -> c_int {
+        unsafe {
+            api::push_node(l, self.0);
+            ffi::push_str(l, self.1);
+        }
+        2
+    }
+}
+
+impl PushArgs for (NodeId, &str, bool) {
+    unsafe fn push(self, l: *mut lua_State) -> c_int {
+        unsafe {
+            api::push_node(l, self.0);
+            ffi::push_str(l, self.1);
+            ffi::lua_pushboolean(l, self.2 as c_int);
+        }
+        3
+    }
+}
+
+impl PushArgs for (Option<NodeId>, &str, &str, i32) {
+    unsafe fn push(self, l: *mut lua_State) -> c_int {
+        unsafe {
+            api::push_opt_node(l, self.0);
+            ffi::push_str(l, self.1);
+            ffi::push_str(l, self.2);
+            ffi::lua_pushnumber(l, self.3 as f64);
+        }
+        4
+    }
+}
+
+impl PushArgs for (String, &str) {
+    unsafe fn push(self, l: *mut lua_State) -> c_int {
+        unsafe {
+            ffi::push_str(l, &self.0);
+            ffi::push_str(l, self.1);
+        }
+        2
+    }
+}
 
 pub struct Simulator {
-    pub lua: Lua,
+    l: *mut lua_State,
+    host: Box<Host>,
 }
-impl Simulator {
-    /// Only run trusted local addon code. The Lua 5.1 debug library exposes VM internals.
-    pub fn new(tree: Tree, assets: Assets, items: &[serde_json::Value]) -> Result<Self> {
-        // SAFETY: this simulator runs trusted scripts and never loads native modules.
-        let lua = unsafe {
-            Lua::unsafe_new_with(
-                StdLib::TABLE | StdLib::MATH | StdLib::STRING | StdLib::DEBUG | StdLib::OS,
-                LuaOptions::default(),
-            )
-        };
-        let g = lua.globals();
-        g.set("date", g.get::<Table>("os")?.get::<Function>("date")?)?;
-        for name in ["os", "dofile", "loadfile", "loadlib"] {
-            g.set(name, mlua::Value::Nil)?
-        }
-        let maps = lua.create_table()?;
-        for (&id, m) in &tree.world.maps {
-            let record = lua.create_table()?;
-            record.set("mapID", id)?;
-            record.set("mapType", m.kind)?;
-            record.set("name", m.name.as_str())?;
-            record.set("parentMapID", m.parent)?;
-            if let Some((instance, bounds)) = m.bounds {
-                record.set("instance", instance)?;
-                for (k, v) in ["left", "right", "bottom", "top"].into_iter().zip(bounds) {
-                    record.set(k, v)?
+
+impl Drop for Simulator {
+    fn drop(&mut self) {
+        // Close the Lua state before dropping `self.host` (which releases the arena).
+        unsafe { ffi::lua_close(self.l) };
+    }
+}
+
+unsafe fn open_lib(l: *mut lua_State, name: &CStr, open: ffi::lua_CFunction) -> Result<()> {
+    unsafe {
+        ffi::lua_pushcfunction(l, open);
+        ffi::lua_pushstring(l, name.as_ptr());
+        ffi::pcall(l, 1, 0)
+    }
+}
+
+unsafe extern "C" fn player_position(l: *mut lua_State) -> c_int {
+    unsafe {
+        let (map, x, y) = (*host_ptr(l)).tree.world.position;
+        ffi::lua_pushnumber(l, map as f64);
+        ffi::lua_pushnumber(l, x);
+        ffi::lua_pushnumber(l, y);
+        3
+    }
+}
+
+unsafe extern "C" fn debug_profile_stop(l: *mut lua_State) -> c_int {
+    unsafe {
+        let ms = (*host_ptr(l)).start.elapsed().as_secs_f64() * 1000.;
+        ffi::lua_pushnumber(l, ms);
+        1
+    }
+}
+
+unsafe extern "C" fn get_time(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::lua_pushnumber(l, (*host_ptr(l)).tree.world.time);
+        1
+    }
+}
+
+unsafe extern "C" fn in_combat_lockdown(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::lua_pushboolean(l, (*host_ptr(l)).tree.world.combat as c_int);
+        1
+    }
+}
+
+unsafe extern "C" fn is_hardware_event(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::lua_pushboolean(l, (*host_ptr(l)).tree.world.hardware as c_int);
+        1
+    }
+}
+
+unsafe extern "C" fn get_cursor_position(l: *mut lua_State) -> c_int {
+    unsafe {
+        let t = &(*host_ptr(l)).tree;
+        ffi::lua_pushnumber(l, (t.world.cursor[0] / t.pixel_ratio) as f64);
+        ffi::lua_pushnumber(l, (t.world.cursor[1] / t.pixel_ratio) as f64);
+        2
+    }
+}
+
+unsafe extern "C" fn get_mouse_focus(l: *mut lua_State) -> c_int {
+    unsafe {
+        let hover = (*host_ptr(l)).tree.world.hover;
+        api::push_opt_node(l, hover);
+        1
+    }
+}
+
+unsafe extern "C" fn get_physical_screen_size(l: *mut lua_State) -> c_int {
+    unsafe {
+        let t = &(*host_ptr(l)).tree;
+        let [w, h] = t[t.root()].spec().size;
+        ffi::lua_pushnumber(l, w as f64);
+        ffi::lua_pushnumber(l, h as f64);
+        2
+    }
+}
+
+unsafe extern "C" fn bit_op(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let op = ffi::lua_tointeger(l, ffi::lua_upvalueindex(1));
+            let top = ffi::lua_gettop(l);
+            let n = ffi::arg_i64(l, 1)? as u32;
+            let shift = if top >= 2 {
+                ffi::arg_i64(l, 2)? as u32
+            } else {
+                0
+            };
+            let res: u32 = match op {
+                0 => {
+                    let mut acc = n;
+                    for i in 2..=top {
+                        acc &= ffi::arg_i64(l, i)? as u32;
+                    }
+                    acc
                 }
+                1 => {
+                    let mut acc = n;
+                    for i in 2..=top {
+                        acc |= ffi::arg_i64(l, i)? as u32;
+                    }
+                    acc
+                }
+                2 => {
+                    let mut acc = n;
+                    for i in 2..=top {
+                        acc ^= ffi::arg_i64(l, i)? as u32;
+                    }
+                    acc
+                }
+                3 => !n,
+                4 => n.wrapping_shl(shift),
+                5 => n.wrapping_shr(shift),
+                _ => (n as i32).wrapping_shr(shift) as u32,
+            };
+            ffi::lua_pushnumber(l, res as f64);
+            Ok(1)
+        })
+    }
+}
+
+unsafe extern "C" fn encode_base64(l: *mut lua_State) -> c_int {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    unsafe {
+        ffi::callback(l, |l| {
+            let bytes = ffi::arg_bytes(l, 1)?;
+            let encoded = STANDARD.encode(&bytes);
+            ffi::push_str(l, &encoded);
+            Ok(1)
+        })
+    }
+}
+
+unsafe extern "C" fn decode_base64(l: *mut lua_State) -> c_int {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    unsafe {
+        ffi::callback(l, |l| {
+            let bytes = ffi::arg_bytes(l, 1)?;
+            let decoded = STANDARD.decode(&bytes).map_err(|e| e.to_string())?;
+            ffi::push_bytes(l, &decoded);
+            Ok(1)
+        })
+    }
+}
+
+unsafe extern "C" fn compress_op(l: *mut lua_State) -> c_int {
+    use flate2::{Compression, read::*};
+    use std::io::Read;
+    unsafe {
+        ffi::callback(l, |l| {
+            let encode = ffi::lua_toboolean(l, ffi::lua_upvalueindex(1)) != 0;
+            let input = ffi::arg_bytes(l, 1)?;
+            let kind = ffi::arg_i32(l, 2)? as u8;
+            let bytes = &input[..];
+            let c = Compression::fast();
+            let mut reader: Box<dyn Read> = match (encode, kind) {
+                (true, 0) => Box::new(DeflateEncoder::new(bytes, c)),
+                (true, 1) => Box::new(ZlibEncoder::new(bytes, c)),
+                (true, 2) => Box::new(GzEncoder::new(bytes, c)),
+                (false, 0) => Box::new(DeflateDecoder::new(bytes)),
+                (false, 1) => Box::new(ZlibDecoder::new(bytes)),
+                (false, 2) => Box::new(GzDecoder::new(bytes)),
+                _ => return Err("unknown compression".into()),
+            };
+            let mut out = Vec::new();
+            reader.read_to_end(&mut out).map_err(|e| e.to_string())?;
+            ffi::push_bytes(l, &out);
+            Ok(1)
+        })
+    }
+}
+
+unsafe extern "C" fn get_atlas_info(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let k = ffi::arg_string(l, 1)?;
+            let dims = (*host_ptr(l))
+                .assets
+                .get(&k)
+                .map(|p| (p.width(), p.height()));
+            let Some((w, h)) = dims else {
+                ffi::lua_pushnil(l);
+                return Ok(1);
+            };
+            ffi::lua_createtable(l, 0, 7);
+            ffi::lua_pushnumber(l, w as f64);
+            ffi::lua_setfield(l, -2, c"width".as_ptr());
+            ffi::lua_pushnumber(l, h as f64);
+            ffi::lua_setfield(l, -2, c"height".as_ptr());
+            ffi::push_str(l, &k);
+            ffi::lua_setfield(l, -2, c"file".as_ptr());
+            for (key, val) in [
+                (c"leftTexCoord", 0.0),
+                (c"rightTexCoord", 1.0),
+                (c"topTexCoord", 0.0),
+                (c"bottomTexCoord", 1.0),
+            ] {
+                ffi::lua_pushnumber(l, val);
+                ffi::lua_setfield(l, -2, key.as_ptr());
             }
-            maps.set(id, record)?;
+            Ok(1)
+        })
+    }
+}
+
+unsafe fn install_encoding(l: *mut lua_State) -> Result<()> {
+    unsafe {
+        let src = concat!(
+            include_str!("cbor.lua"),
+            "\nreturn {SerializeCBOR=serialize,DeserializeCBOR=decode}"
+        );
+        ffi::load_chunk(l, src.as_bytes(), "@cbor.lua")?;
+        ffi::pcall(l, 0, 1)?;
+        ffi::set_field_cfunc(l, -1, c"EncodeBase64", encode_base64);
+        ffi::set_field_cfunc(l, -1, c"DecodeBase64", decode_base64);
+        for (name, encode) in [(c"CompressString", 1), (c"DecompressString", 0)] {
+            ffi::lua_pushboolean(l, encode);
+            ffi::lua_pushcclosure(l, compress_op, 1);
+            ffi::lua_setfield(l, -2, name.as_ptr());
         }
-        g.set(
-            "PlayerPosition",
-            lua.create_function(|l, ()| Ok(l.app_data_ref::<Tree>().unwrap().world.position))?,
-        )?;
-        lua.set_app_data(tree);
-        lua.set_app_data(assets);
-        let start = Instant::now();
-        g.set(
-            "debugprofilestop",
-            lua.create_function(move |_, ()| Ok(start.elapsed().as_secs_f64() * 1000.))?,
-        )?;
-        g.set(
-            "GetTime",
-            lua.create_function(|l, ()| Ok(l.app_data_ref::<Tree>().unwrap().world.time))?,
-        )?;
-        g.set(
-            "InCombatLockdown",
-            lua.create_function(|l, ()| Ok(l.app_data_ref::<Tree>().unwrap().world.combat))?,
-        )?;
-        g.set(
-            "IsHardwareEvent",
-            lua.create_function(|l, ()| Ok(l.app_data_ref::<Tree>().unwrap().world.hardware))?,
-        )?;
-        g.set(
-            "GetCursorPosition",
-            lua.create_function(|l, ()| {
-                let t = l.app_data_ref::<Tree>().unwrap();
-                Ok(t.world
-                    .cursor
-                    .map(|a| a / t.pixel_ratio)
-                    .into_iter()
-                    .collect::<mlua::Variadic<_>>())
-            })?,
-        )?;
-        let bit = lua.create_table()?;
-        for (name, op) in [
-            ("band", 0),
-            ("bor", 1),
-            ("bxor", 2),
-            ("bnot", 3),
-            ("lshift", 4),
-            ("rshift", 5),
-            ("arshift", 6),
-        ] {
-            bit.set(
-                name,
-                lua.create_function(move |_, (n, rest): (i64, mlua::Variadic<i64>)| {
-                    let n = n as u32;
-                    let shift = rest.first().copied().unwrap_or_default() as u32;
-                    Ok(match op {
-                        0 => rest.iter().fold(n, |a, b| a & *b as u32),
-                        1 => rest.iter().fold(n, |a, b| a | *b as u32),
-                        2 => rest.iter().fold(n, |a, b| a ^ *b as u32),
-                        3 => !n,
-                        4 => n.wrapping_shl(shift),
-                        5 => n.wrapping_shr(shift),
-                        _ => (n as i32).wrapping_shr(shift) as u32,
-                    })
-                })?,
-            )?;
-        }
-        g.set("bit", bit)?;
-        install_encoding(&lua)?;
-        let methods = api::install(&lua)?;
-        let dispatch: Table = lua
-            .load(include_str!("widgets.lua"))
-            .set_name("@widgets.lua")
-            .call(methods)?;
-        g.set("FIRE", dispatch.get::<Function>("event")?)?;
-        g.set("TRIGGER", dispatch.get::<Function>("trigger")?)?;
-        g.set(
-            "GetMouseFocus",
-            lua.create_function(|l, ()| Ok(l.app_data_ref::<Tree>().unwrap().world.hover))?,
-        )?;
-        g.set(
-            "GetPhysicalScreenSize",
-            lua.create_function(|l, ()| {
-                let t = l.app_data_ref::<Tree>().unwrap();
-                let [w, h] = t[t.root()].spec().size;
-                Ok((w, h))
-            })?,
-        )?;
-        lua.set_named_registry_value("dispatch", dispatch)?;
-        lua.load(include_str!("world.lua"))
-            .set_name("@world.lua")
-            .call::<()>(maps)?;
-        lua.load(include_str!("inventory.lua"))
-            .set_name("@inventory.lua")
-            .call::<()>(lua.to_value(items)?)?;
-        lua.load(include_str!("menu.lua"))
-            .set_name("@menu.lua")
-            .exec()?;
-        g.get::<Table>("C_Texture")?.set(
-            "GetAtlasInfo",
-            lua.create_function(|l, k: String| {
-                let assets = l.app_data_ref::<Assets>().unwrap();
-                let Some(p) = assets.get(&k) else {
-                    return Ok(None);
-                };
-                let info = l.create_table()?;
-                info.set("width", p.width())?;
-                info.set("height", p.height())?;
-                info.set("file", k)?;
-                for (key, value) in [
-                    ("leftTexCoord", 0),
-                    ("rightTexCoord", 1),
-                    ("topTexCoord", 0),
-                    ("bottomTexCoord", 1),
-                ] {
-                    info.set(key, value)?
-                }
-                Ok(Some(info))
-            })?,
-        )?;
-        Ok(Self { lua })
-    }
-    fn dispatch(&self, name: &str, args: impl IntoLuaMulti) -> Result<()> {
-        self.lua
-            .named_registry_value::<Table>("dispatch")?
-            .get::<Function>(name)?
-            .call(args)
-    }
-    pub fn event(&self, event: &str, args: impl IntoLuaMulti) -> Result<()> {
-        self.dispatch("event", (event, args))
-    }
-    pub fn tick(&self, dt: f64) -> Result<()> {
-        self.lua.app_data_mut::<Tree>().unwrap().world.time += dt;
-        self.dispatch("tick", dt)?;
-        self.lua.app_data_mut::<Tree>().unwrap().solve();
+        ffi::lua_setfield(l, LUA_GLOBALSINDEX, c"C_EncodingUtil".as_ptr());
         Ok(())
     }
-    pub fn combat(&self, active: bool) -> Result<()> {
-        self.lua.app_data_mut::<Tree>().unwrap().world.combat = active;
-        self.dispatch("combat", ())?;
+}
+
+impl Simulator {
+    /// Only run trusted local addon code. The Lua 5.1 debug library exposes VM internals.
+    pub fn new(tree: Tree, assets: Assets, items: &[JsonValue]) -> Result<Self> {
+        let mut host = Box::new(Host {
+            arena: Arena::new(),
+            tree,
+            assets: Rc::new(assets),
+            start: Instant::now(),
+            addons_root: None,
+            addons_catalog: BTreeMap::new(),
+        });
+        let ud = (&raw mut *host).cast::<c_void>();
+        let l = unsafe { ffi::lua_newstate(arena_alloc, ud) };
+        if l.is_null() {
+            return Err(Error("lua_newstate failed".into()));
+        }
+        let sim = Self { l, host };
+        unsafe {
+            open_lib(l, c"", ffi::luaopen_base)?;
+            open_lib(l, c"table", ffi::luaopen_table)?;
+            open_lib(l, c"math", ffi::luaopen_math)?;
+            open_lib(l, c"string", ffi::luaopen_string)?;
+            open_lib(l, c"debug", ffi::luaopen_debug)?;
+            open_lib(l, c"os", ffi::luaopen_os)?;
+            ffi::init_traceback(l);
+
+            // Expose only os.date; remove os, dofile, loadfile, loadlib.
+            ffi::lua_getfield(l, LUA_GLOBALSINDEX, c"os".as_ptr());
+            ffi::lua_getfield(l, -1, c"date".as_ptr());
+            ffi::lua_setfield(l, LUA_GLOBALSINDEX, c"date".as_ptr());
+            ffi::lua_pop(l, 1);
+            for name in [c"os", c"dofile", c"loadfile", c"loadlib"] {
+                ffi::lua_pushnil(l);
+                ffi::lua_setfield(l, LUA_GLOBALSINDEX, name.as_ptr());
+            }
+
+            // Host globals.
+            ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"PlayerPosition", player_position);
+            ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"debugprofilestop", debug_profile_stop);
+            ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"GetTime", get_time);
+            ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"InCombatLockdown", in_combat_lockdown);
+            ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"IsHardwareEvent", is_hardware_event);
+            ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"GetCursorPosition", get_cursor_position);
+            ffi::set_field_cfunc(l, LUA_GLOBALSINDEX, c"GetMouseFocus", get_mouse_focus);
+            ffi::set_field_cfunc(
+                l,
+                LUA_GLOBALSINDEX,
+                c"GetPhysicalScreenSize",
+                get_physical_screen_size,
+            );
+
+            // bit library.
+            ffi::lua_createtable(l, 0, 7);
+            for (name, op) in [
+                (c"band", 0),
+                (c"bor", 1),
+                (c"bxor", 2),
+                (c"bnot", 3),
+                (c"lshift", 4),
+                (c"rshift", 5),
+                (c"arshift", 6),
+            ] {
+                ffi::lua_pushinteger(l, op);
+                ffi::lua_pushcclosure(l, bit_op, 1);
+                ffi::lua_setfield(l, -2, name.as_ptr());
+            }
+            ffi::lua_setfield(l, LUA_GLOBALSINDEX, c"bit".as_ptr());
+
+            install_encoding(l)?;
+
+            // Widgets API + widgets.lua -> dispatch table.
+            ffi::load_chunk(l, include_bytes!("widgets.lua"), "@widgets.lua")?;
+            api::install(l);
+            ffi::pcall(l, 1, 1)?;
+            ffi::lua_getfield(l, -1, c"event".as_ptr());
+            ffi::lua_setfield(l, LUA_GLOBALSINDEX, c"FIRE".as_ptr());
+            ffi::lua_getfield(l, -1, c"trigger".as_ptr());
+            ffi::lua_setfield(l, LUA_GLOBALSINDEX, c"TRIGGER".as_ptr());
+            ffi::lua_setfield(l, LUA_REGISTRYINDEX, c"dispatch".as_ptr());
+
+            // world.lua(maps)
+            ffi::load_chunk(l, include_bytes!("world.lua"), "@world.lua")?;
+            ffi::lua_newtable(l);
+            for (&id, m) in &sim.host.tree.world.maps {
+                ffi::lua_createtable(l, 0, 9);
+                ffi::lua_pushnumber(l, id as f64);
+                ffi::lua_setfield(l, -2, c"mapID".as_ptr());
+                ffi::lua_pushnumber(l, m.kind as f64);
+                ffi::lua_setfield(l, -2, c"mapType".as_ptr());
+                ffi::push_str(l, &m.name);
+                ffi::lua_setfield(l, -2, c"name".as_ptr());
+                ffi::lua_pushnumber(l, m.parent as f64);
+                ffi::lua_setfield(l, -2, c"parentMapID".as_ptr());
+                if let Some((instance, bounds)) = m.bounds {
+                    ffi::lua_pushnumber(l, instance as f64);
+                    ffi::lua_setfield(l, -2, c"instance".as_ptr());
+                    for (k, v) in [c"left", c"right", c"bottom", c"top"]
+                        .into_iter()
+                        .zip(bounds)
+                    {
+                        ffi::lua_pushnumber(l, v);
+                        ffi::lua_setfield(l, -2, k.as_ptr());
+                    }
+                }
+                ffi::lua_pushnumber(l, id as f64);
+                ffi::lua_insert(l, -2);
+                ffi::lua_rawset(l, -3);
+            }
+            ffi::pcall(l, 1, 0)?;
+
+            // inventory.lua(items)
+            ffi::load_chunk(l, include_bytes!("inventory.lua"), "@inventory.lua")?;
+            ffi::lua_createtable(l, items.len() as c_int, 0);
+            for (idx, item) in items.iter().enumerate() {
+                ffi::push_json(l, item);
+                ffi::lua_rawseti(l, -2, (idx + 1) as c_int);
+            }
+            ffi::pcall(l, 1, 0)?;
+
+            // menu.lua
+            ffi::load_chunk(l, include_bytes!("menu.lua"), "@menu.lua")?;
+            ffi::pcall(l, 0, 0)?;
+
+            // C_Texture.GetAtlasInfo
+            ffi::lua_getfield(l, LUA_GLOBALSINDEX, c"C_Texture".as_ptr());
+            ffi::set_field_cfunc(l, -1, c"GetAtlasInfo", get_atlas_info);
+            ffi::lua_pop(l, 1);
+
+            debug_assert_eq!(ffi::lua_gettop(l), 0);
+        }
+        Ok(sim)
+    }
+
+    pub(crate) fn raw_state(&self) -> *mut lua_State {
+        self.l
+    }
+
+    pub(crate) fn host_mut(&mut self) -> &mut Host {
+        &mut self.host
+    }
+
+    pub fn tree(&self) -> &Tree {
+        &self.host.tree
+    }
+
+    pub fn tree_mut(&mut self) -> &mut Tree {
+        &mut self.host.tree
+    }
+
+    pub fn assets(&self) -> &Assets {
+        &self.host.assets
+    }
+
+    pub fn assets_rc(&self) -> Rc<Assets> {
+        self.host.assets.clone()
+    }
+
+    pub fn arena_bytes(&self) -> (usize, usize) {
+        (self.host.arena.active_bytes(), self.host.arena.committed_bytes())
+    }
+
+    /// Capture an exact byte-for-byte snapshot of the Lua arena and all Rust host state.
+    pub fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            arena: self.host.arena.snapshot(),
+            tree: self.host.tree.snapshot(),
+            addons_root: self.host.addons_root.clone(),
+            addons_catalog: self.host.addons_catalog.clone(),
+        }
+    }
+
+    /// Restore the Lua arena and all Rust host state byte-for-byte to `snap`.
+    pub fn restore(&mut self, snap: &Snapshot) {
+        self.host.arena.restore(&snap.arena);
+        self.host.tree.restore(&snap.tree);
+        self.host.addons_root = snap.addons_root.clone();
+        self.host.addons_catalog = snap.addons_catalog.clone();
+    }
+
+    pub fn exec(&mut self, code: &str) -> Result<()> {
+        self.exec_named(code, "@chunk")
+    }
+
+    pub fn exec_named(&mut self, code: &str, name: &str) -> Result<()> {
+        unsafe {
+            let top = ffi::lua_gettop(self.l);
+            ffi::load_chunk(self.l, code.as_bytes(), name)?;
+            let res = ffi::pcall(self.l, 0, 0);
+            ffi::lua_settop(self.l, top);
+            res
+        }
+    }
+
+    pub fn exec_file(&mut self, path: &Path) -> Result<()> {
+        let bytes = fs::read(path)?;
+        let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+        let name = format!("@{}", path.display());
+        unsafe {
+            let top = ffi::lua_gettop(self.l);
+            ffi::load_chunk(self.l, bytes, &name)?;
+            let res = ffi::pcall(self.l, 0, 0);
+            ffi::lua_settop(self.l, top);
+            res
+        }
+    }
+
+    pub fn call_chunk_json(&mut self, code: &str, name: &str, arg: &JsonValue) -> Result<()> {
+        unsafe {
+            let top = ffi::lua_gettop(self.l);
+            ffi::load_chunk(self.l, code.as_bytes(), name)?;
+            ffi::push_json(self.l, arg);
+            let res = ffi::pcall(self.l, 1, 0);
+            ffi::lua_settop(self.l, top);
+            res
+        }
+    }
+
+    pub fn eval_json(
+        &mut self,
+        code: &str,
+        name: &str,
+        args: &JsonValue,
+    ) -> Result<JsonValue> {
+        unsafe {
+            let top = ffi::lua_gettop(self.l);
+            ffi::load_chunk(self.l, code.as_bytes(), name)?;
+            ffi::push_json(self.l, args);
+            let call = ffi::pcall(self.l, 1, 1);
+            if let Err(e) = call {
+                ffi::lua_settop(self.l, top);
+                return Err(e);
+            }
+            let out = ffi::to_json(self.l, -1);
+            ffi::lua_settop(self.l, top);
+            out
+        }
+    }
+
+    pub fn call_global_noargs(&mut self, name: &str) -> Result<()> {
+        let cname = CString::new(name).map_err(|_| Error("invalid global name".into()))?;
+        unsafe {
+            let top = ffi::lua_gettop(self.l);
+            ffi::lua_getfield(self.l, LUA_GLOBALSINDEX, cname.as_ptr());
+            let res = ffi::pcall(self.l, 0, 0);
+            ffi::lua_settop(self.l, top);
+            res
+        }
+    }
+
+    pub fn call_global_str(&mut self, name: &str, arg: &str) -> Result<()> {
+        let cname = CString::new(name).map_err(|_| Error("invalid global name".into()))?;
+        unsafe {
+            let top = ffi::lua_gettop(self.l);
+            ffi::lua_getfield(self.l, LUA_GLOBALSINDEX, cname.as_ptr());
+            ffi::push_str(self.l, arg);
+            let res = ffi::pcall(self.l, 1, 0);
+            ffi::lua_settop(self.l, top);
+            res
+        }
+    }
+
+    pub fn call_global_bool(&mut self, name: &str, arg: bool) -> Result<()> {
+        let cname = CString::new(name).map_err(|_| Error("invalid global name".into()))?;
+        unsafe {
+            let top = ffi::lua_gettop(self.l);
+            ffi::lua_getfield(self.l, LUA_GLOBALSINDEX, cname.as_ptr());
+            ffi::lua_pushboolean(self.l, arg as c_int);
+            let res = ffi::pcall(self.l, 1, 0);
+            ffi::lua_settop(self.l, top);
+            res
+        }
+    }
+
+    pub fn call_global_bool3(&mut self, name: &str, a: bool, b: bool, c: bool) -> Result<()> {
+        let cname = CString::new(name).map_err(|_| Error("invalid global name".into()))?;
+        unsafe {
+            let top = ffi::lua_gettop(self.l);
+            ffi::lua_getfield(self.l, LUA_GLOBALSINDEX, cname.as_ptr());
+            ffi::lua_pushboolean(self.l, a as c_int);
+            ffi::lua_pushboolean(self.l, b as c_int);
+            ffi::lua_pushboolean(self.l, c as c_int);
+            let res = ffi::pcall(self.l, 3, 0);
+            ffi::lua_settop(self.l, top);
+            res
+        }
+    }
+
+    pub fn call_global_str_opt_u64(
+        &mut self,
+        name: &str,
+        s: &str,
+        arg: Option<u64>,
+    ) -> Result<()> {
+        let cname = CString::new(name).map_err(|_| Error("invalid global name".into()))?;
+        unsafe {
+            let top = ffi::lua_gettop(self.l);
+            ffi::lua_getfield(self.l, LUA_GLOBALSINDEX, cname.as_ptr());
+            ffi::push_str(self.l, s);
+            match arg {
+                Some(n) => ffi::lua_pushnumber(self.l, n as f64),
+                None => ffi::lua_pushnil(self.l),
+            }
+            let res = ffi::pcall(self.l, 2, 0);
+            ffi::lua_settop(self.l, top);
+            res
+        }
+    }
+
+    pub fn global_node(&self, name: &str) -> Result<NodeId> {
+        let cname = CString::new(name).map_err(|_| Error("invalid global name".into()))?;
+        unsafe {
+            let top = ffi::lua_gettop(self.l);
+            ffi::lua_getfield(self.l, LUA_GLOBALSINDEX, cname.as_ptr());
+            let res = api::arg_node(self.l, -1).map_err(Error);
+            ffi::lua_settop(self.l, top);
+            res
+        }
+    }
+
+    fn dispatch(&mut self, name: &CStr, args: impl PushArgs) -> Result<()> {
+        unsafe {
+            let top = ffi::lua_gettop(self.l);
+            ffi::lua_getfield(self.l, LUA_REGISTRYINDEX, c"dispatch".as_ptr());
+            ffi::lua_getfield(self.l, -1, name.as_ptr());
+            ffi::lua_remove(self.l, -2);
+            let nargs = args.push(self.l);
+            let res = ffi::pcall(self.l, nargs, 0);
+            ffi::lua_settop(self.l, top);
+            res
+        }
+    }
+
+    pub fn event(&mut self, event: &str, args: impl PushArgs) -> Result<()> {
+        unsafe {
+            let top = ffi::lua_gettop(self.l);
+            ffi::lua_getfield(self.l, LUA_REGISTRYINDEX, c"dispatch".as_ptr());
+            ffi::lua_getfield(self.l, -1, c"event".as_ptr());
+            ffi::lua_remove(self.l, -2);
+            ffi::push_str(self.l, event);
+            let nargs = 1 + args.push(self.l);
+            let res = ffi::pcall(self.l, nargs, 0);
+            ffi::lua_settop(self.l, top);
+            res
+        }
+    }
+
+    pub fn tick(&mut self, dt: f64) -> Result<()> {
+        self.host.tree.world.time += dt;
+        self.dispatch(c"tick", dt)?;
+        self.host.tree.solve();
+        Ok(())
+    }
+
+    pub fn combat(&mut self, active: bool) -> Result<()> {
+        self.host.tree.world.combat = active;
+        self.dispatch(c"combat", ())?;
         self.event(
             if active {
                 "PLAYER_REGEN_DISABLED"
@@ -182,97 +748,48 @@ impl Simulator {
             (),
         )
     }
-    pub fn pointer(&self, x: f32, y: f32) -> Result<Option<NodeId>> {
+
+    pub fn pointer(&mut self, x: f32, y: f32) -> Result<Option<NodeId>> {
         let (old, id) = {
-            let mut t = self.lua.app_data_mut::<Tree>().unwrap();
+            let t = &mut self.host.tree;
             let id = t.hit(x, y);
             t.world.cursor = [x, y];
             (std::mem::replace(&mut t.world.hover, id), id)
         };
         if old != id {
             if let Some(i) = old {
-                self.dispatch("trigger", (i, "OnLeave"))?
+                self.dispatch(c"trigger", (i, "OnLeave"))?;
             }
             if let Some(i) = id {
-                self.dispatch("trigger", (i, "OnEnter"))?
+                self.dispatch(c"trigger", (i, "OnEnter"))?;
             }
         }
         Ok(id)
     }
 
-    fn hardware(&self, name: &str, args: impl IntoLuaMulti) -> Result<()> {
-        self.lua.app_data_mut::<Tree>().unwrap().world.hardware = true;
+    fn hardware(&mut self, name: &CStr, args: impl PushArgs) -> Result<()> {
+        self.host.tree.world.hardware = true;
         let result = self.dispatch(name, args);
-        self.lua.app_data_mut::<Tree>().unwrap().world.hardware = false;
+        self.host.tree.world.hardware = false;
         result
     }
-    pub fn mouse(&self, x: f32, y: f32, button: &str, action: &str, delta: i32) -> Result<()> {
+
+    pub fn mouse(&mut self, x: f32, y: f32, button: &str, action: &str, delta: i32) -> Result<()> {
         let id = self.pointer(x, y)?;
-        self.hardware("mouse", (id, action, button, delta))
+        self.hardware(c"mouse", (id, action, button, delta))
     }
-    pub fn click(&self, x: f32, y: f32, button: &str) -> Result<()> {
+
+    pub fn click(&mut self, x: f32, y: f32, button: &str) -> Result<()> {
         self.mouse(x, y, button, "down", 0)?;
         self.mouse(x, y, button, "up", 0)
     }
-    pub fn key(&self, key: &str, text: &str) -> Result<()> {
-        self.hardware("keyboard", (key.to_uppercase(), text))
-    }
-    pub fn pad(&self, button: &str, down: bool) -> Result<()> {
-        let f = self.lua.globals().get::<NodeId>(button)?;
-        self.hardware("click", (f, "LeftButton", down))
-    }
-}
 
-fn install_encoding(l: &Lua) -> Result<()> {
-    use base64::{Engine, engine::general_purpose::STANDARD};
-    use flate2::{Compression, read::*};
-    use std::io::Read;
-    let api: Table = l
-        .load(concat!(
-            include_str!("cbor.lua"),
-            "\nreturn {SerializeCBOR=serialize,DeserializeCBOR=decode}"
-        ))
-        .set_name("@cbor.lua")
-        .eval()?;
-    api.set(
-        "EncodeBase64",
-        l.create_function(|_, v: mlua::String| Ok(STANDARD.encode(v.as_bytes())))?,
-    )?;
-    api.set(
-        "DecodeBase64",
-        l.create_function(|l, v: mlua::String| {
-            l.create_string(
-                STANDARD
-                    .decode(v.as_bytes())
-                    .map_err(mlua::Error::external)?,
-            )
-        })?,
-    )?;
-    for encode in [true, false] {
-        api.set(
-            if encode {
-                "CompressString"
-            } else {
-                "DecompressString"
-            },
-            l.create_function(move |l, (v, kind): (mlua::String, u8)| {
-                let input = v.as_bytes();
-                let bytes = &*input;
-                let c = Compression::fast();
-                let mut reader: Box<dyn Read> = match (encode, kind) {
-                    (true, 0) => Box::new(DeflateEncoder::new(bytes, c)),
-                    (true, 1) => Box::new(ZlibEncoder::new(bytes, c)),
-                    (true, 2) => Box::new(GzEncoder::new(bytes, c)),
-                    (false, 0) => Box::new(DeflateDecoder::new(bytes)),
-                    (false, 1) => Box::new(ZlibDecoder::new(bytes)),
-                    (false, 2) => Box::new(GzDecoder::new(bytes)),
-                    _ => return Err(mlua::Error::runtime("unknown compression")),
-                };
-                let mut out = vec![];
-                reader.read_to_end(&mut out)?;
-                l.create_string(out)
-            })?,
-        )?;
+    pub fn key(&mut self, key: &str, text: &str) -> Result<()> {
+        self.hardware(c"keyboard", (key.to_uppercase(), text))
     }
-    l.globals().set("C_EncodingUtil", api)
+
+    pub fn pad(&mut self, button: &str, down: bool) -> Result<()> {
+        let f = self.global_node(button)?;
+        self.hardware(c"click", (f, "LeftButton", down))
+    }
 }

@@ -1,435 +1,1463 @@
-use crate::{
-    assets::Assets,
-    tree::{Anchor, Backdrop, Kind, LAYERS, NodeId, Point, STRATA, Tree},
-};
-use mlua::{
-    AnyUserData, Error, FromLua, IntoLua, Lua, MetaMethod, Result, Table, UserData,
-    UserDataMethods, Value, Variadic,
-};
-use slotmap::Key;
+//! Native Lua 5.1 widget bindings backed by 8-byte inline `NodeId` userdata.
+//!
+//! Widget handles store only `NodeId::data().as_ffi()` (`u64`) inside Lua's arena
+//! with zero Rust heap allocations and no `__gc` finalizers.
 
-impl FromLua for NodeId {
-    fn from_lua(v: Value, l: &Lua) -> Result<Self> {
-        Ok(AnyUserData::from_lua(v, l)?.borrow::<Handle>()?.0)
+use crate::{
+    lua_ffi::{
+        self as ffi, LUA_REGISTRYINDEX, LUA_TTABLE, LUA_TUSERDATA, lua_State,
+    },
+    tree::{Anchor, Backdrop, Kind, LAYERS, NodeId, Point, STRATA, Tree},
+    vm::host_ptr,
+};
+use slotmap::{Key, KeyData};
+use std::ffi::{CStr, c_int};
+
+const HANDLE_MT_KEY: &CStr = c"handle_mt";
+const WIDGET_MT_KEY: &CStr = c"widget_mt";
+const HANDLES_KEY: &CStr = c"handles";
+
+#[inline]
+unsafe fn tree_ref<'a>(l: *mut lua_State) -> &'a Tree {
+    unsafe { &(*host_ptr(l)).tree }
+}
+
+#[inline]
+unsafe fn tree_mut<'a>(l: *mut lua_State) -> &'a mut Tree {
+    unsafe { &mut (*host_ptr(l)).tree }
+}
+
+pub(crate) unsafe fn push_node(l: *mut lua_State, id: NodeId) {
+    unsafe {
+        ffi::lua_getfield(l, LUA_REGISTRYINDEX, HANDLES_KEY.as_ptr());
+        ffi::lua_pushnumber(l, id.data().as_ffi() as f64);
+        ffi::lua_rawget(l, -2);
+        ffi::lua_remove(l, -2);
     }
 }
-impl IntoLua for NodeId {
-    fn into_lua(self, l: &Lua) -> Result<Value> {
-        l.named_registry_value::<Table>("handles")?
-            .raw_get(self.data().as_ffi())
+
+pub(crate) unsafe fn push_opt_node(l: *mut lua_State, id: Option<NodeId>) {
+    match id {
+        Some(n) => unsafe { push_node(l, n) },
+        None => unsafe { ffi::lua_pushnil(l) },
     }
 }
-struct Handle(NodeId);
-impl UserData for Handle {
-    fn add_methods<M: UserDataMethods<Self>>(m: &mut M) {
-        m.add_meta_function(MetaMethod::Index, |_, (u, k): (AnyUserData, Value)| {
-            u.user_value::<Table>()?.get::<Value>(k)
-        });
-        m.add_meta_function(
-            MetaMethod::NewIndex,
-            |_, (u, k, v): (AnyUserData, Value, Value)| u.user_value::<Table>()?.raw_set(k, v),
-        );
+
+pub(crate) unsafe fn arg_node(l: *mut lua_State, idx: c_int) -> Result<NodeId, String> {
+    unsafe {
+        if ffi::lua_type(l, idx) != LUA_TUSERDATA {
+            return Err(format!("expected widget handle at arg {idx}"));
+        }
+        if ffi::lua_getmetatable(l, idx) == 0 {
+            return Err(format!("expected widget handle at arg {idx}"));
+        }
+        ffi::lua_getfield(l, LUA_REGISTRYINDEX, HANDLE_MT_KEY.as_ptr());
+        let same = ffi::lua_rawequal(l, -1, -2) != 0;
+        ffi::lua_pop(l, 2);
+        if !same {
+            return Err(format!("expected widget handle at arg {idx}"));
+        }
+        let raw = *(ffi::lua_touserdata(l, idx) as *const u64);
+        Ok(NodeId::from(KeyData::from_ffi(raw)))
     }
 }
-fn handle(l: &Lua, id: NodeId) -> Result<AnyUserData> {
-    let u = l.create_userdata(Handle(id))?;
-    let fields = l.create_table()?;
-    fields.set_metatable(Some(l.named_registry_value("widget_mt")?))?;
-    u.set_user_value(fields)?;
-    l.named_registry_value::<Table>("handles")?
-        .raw_set(id.data().as_ffi(), u.clone())?;
-    Ok(u)
+
+pub(crate) unsafe fn opt_node(l: *mut lua_State, idx: c_int) -> Result<Option<NodeId>, String> {
+    if unsafe { ffi::is_none_or_nil(l, idx) } {
+        Ok(None)
+    } else {
+        unsafe { arg_node(l, idx) }.map(Some)
+    }
 }
-fn rank(names: &[&str], name: &str) -> Result<usize> {
+
+unsafe extern "C" fn handle_index(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::lua_getfenv(l, 1);
+        ffi::lua_pushvalue(l, 2);
+        ffi::lua_gettable(l, -2);
+        1
+    }
+}
+
+unsafe extern "C" fn handle_newindex(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::lua_getfenv(l, 1);
+        ffi::lua_pushvalue(l, 2);
+        ffi::lua_pushvalue(l, 3);
+        ffi::lua_rawset(l, -3);
+        0
+    }
+}
+
+unsafe fn create_handle(l: *mut lua_State, id: NodeId) {
+    unsafe {
+        let ud = ffi::lua_newuserdata(l, std::mem::size_of::<u64>()) as *mut u64;
+        *ud = id.data().as_ffi();
+        ffi::lua_getfield(l, LUA_REGISTRYINDEX, HANDLE_MT_KEY.as_ptr());
+        ffi::lua_setmetatable(l, -2);
+
+        ffi::lua_newtable(l);
+        ffi::lua_getfield(l, LUA_REGISTRYINDEX, WIDGET_MT_KEY.as_ptr());
+        ffi::lua_setmetatable(l, -2);
+        ffi::lua_setfenv(l, -2);
+
+        ffi::lua_getfield(l, LUA_REGISTRYINDEX, HANDLES_KEY.as_ptr());
+        ffi::lua_pushnumber(l, id.data().as_ffi() as f64);
+        ffi::lua_pushvalue(l, -3);
+        ffi::lua_rawset(l, -3);
+        ffi::lua_pop(l, 1);
+    }
+}
+
+fn rank(names: &[&str], name: &str) -> Result<usize, String> {
     names
         .iter()
         .position(|v| v.eq_ignore_ascii_case(name))
-        .ok_or_else(|| Error::runtime(format!("unknown {name}")))
+        .ok_or_else(|| format!("unknown {name}"))
 }
-fn point(s: &str) -> Result<Point> {
+
+fn point(s: &str) -> Result<Point, String> {
     Point::ALL
         .into_iter()
         .find(|p| p.name().eq_ignore_ascii_case(s))
-        .ok_or_else(|| Error::runtime(format!("bad point {s}")))
+        .ok_or_else(|| format!("bad point {s}"))
 }
-pub fn install(lua: &Lua) -> Result<Table> {
-    let m = lua.create_table()?;
-    let mt = lua.create_table()?;
-    mt.set("__index", m.clone())?;
-    lua.set_named_registry_value("widget_mt", mt)?;
-    lua.set_named_registry_value("handles", lua.create_table()?)?;
-    let root = lua.app_data_ref::<Tree>().unwrap().root();
-    lua.globals().set("UIParent", handle(lua, root)?)?;
-    lua.globals().set(
-        "NewWidget",
-        lua.create_function(
-            |l, (kind, name, parent, protected): (String, Option<String>, Option<NodeId>, bool)| {
-                let mut t = l.app_data_mut::<Tree>().unwrap();
-                use Kind::*;
-                let k = [
-                    Frame,
-                    Button,
-                    CheckButton,
-                    EditBox,
-                    ScrollFrame,
-                    Slider,
-                    StatusBar,
-                    GameTooltip,
-                    Texture,
-                    FontString,
-                    Line,
-                ]
-                .into_iter()
-                .find(|k| format!("{k:?}").eq_ignore_ascii_case(&kind))
-                .ok_or_else(|| Error::runtime(format!("unknown widget {kind}")))?;
+
+unsafe extern "C" fn new_widget(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let kind = ffi::arg_string(l, 1)?;
+            let name = ffi::opt_string(l, 2)?;
+            let parent = opt_node(l, 3)?;
+            let protected = ffi::arg_bool(l, 4);
+            use Kind::*;
+            let k = [
+                Frame,
+                Button,
+                CheckButton,
+                EditBox,
+                ScrollFrame,
+                Slider,
+                StatusBar,
+                GameTooltip,
+                Texture,
+                FontString,
+                Line,
+            ]
+            .into_iter()
+            .find(|k| format!("{k:?}").eq_ignore_ascii_case(&kind))
+            .ok_or_else(|| format!("unknown widget {kind}"))?;
+            let id = {
+                let t = &mut (*host_ptr(l)).tree;
                 let id = t.create(k, name, parent);
                 t.nodes[id].protected = protected;
-                drop(t);
-                handle(l, id)
-            },
-        )?,
-    )?;
-    macro_rules! method {
-        ($name:expr, |$t:ident, $i:ident $(, $a:ident: $ty:ty)*| $body:expr) => {
-            m.set($name, lua.create_function(move |l, ($i, $($a,)*): (NodeId, $($ty,)*)| {
-                let $t = &mut *l.app_data_mut::<Tree>().unwrap();
-                Ok($body)
-            })?)?
-        }
+                id
+            };
+            create_handle(l, id);
+            Ok(1)
+        })
     }
-    macro_rules! prop {
-        ($name:literal, $ty:ty, $($field:tt)+) => {
-            method!(concat!("Set", $name), |t, i, v: $ty| {
-                t.set(i, |s| &mut s.$($field)+, v);
+}
+
+unsafe extern "C" fn get_current_keyboard_focus(l: *mut lua_State) -> c_int {
+    unsafe {
+        let focus = (*host_ptr(l)).tree.world.focus;
+        push_opt_node(l, focus);
+        1
+    }
+}
+
+unsafe extern "C" fn set_width_raw(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let v = ffi::arg_f32(l, 2)?;
+            tree_mut(l).set(i, |s| &mut s.size[0], v);
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn set_height_raw(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let v = ffi::arg_f32(l, 2)?;
+            tree_mut(l).set(i, |s| &mut s.size[1], v);
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn set_alpha(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let a = ffi::arg_f32(l, 2)?;
+            tree_mut(l).style(i, |s| s.alpha = a);
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn get_alpha(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            ffi::lua_pushnumber(l, tree_ref(l)[i].style.alpha as f64);
+            Ok(1)
+        })
+    }
+}
+
+unsafe extern "C" fn set_ignore_parent_alpha(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let v = ffi::arg_bool(l, 2);
+            tree_mut(l).style(i, |s| s.ignore_alpha = v);
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn get_ignore_parent_alpha(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            ffi::lua_pushboolean(l, tree_ref(l)[i].style.ignore_alpha as c_int);
+            Ok(1)
+        })
+    }
+}
+
+macro_rules! prop_f32 {
+    ($set:ident, $get:ident, $($field:tt)+) => {
+        unsafe extern "C" fn $set(l: *mut lua_State) -> c_int {
+            unsafe {
+                ffi::callback(l, |l| {
+                    let i = arg_node(l, 1)?;
+                    let v = ffi::arg_f32(l, 2)?;
+                    tree_mut(l).set(i, |s| &mut s.$($field)+, v);
+                    Ok(0)
+                })
+            }
+        }
+        unsafe extern "C" fn $get(l: *mut lua_State) -> c_int {
+            unsafe {
+                ffi::callback(l, |l| {
+                    let i = arg_node(l, 1)?;
+                    ffi::lua_pushnumber(l, tree_ref(l)[i].spec.$($field)+ as f64);
+                    Ok(1)
+                })
+            }
+        }
+    };
+}
+
+macro_rules! prop_bool {
+    ($set:ident, $get:ident, $($field:tt)+) => {
+        unsafe extern "C" fn $set(l: *mut lua_State) -> c_int {
+            unsafe {
+                ffi::callback(l, |l| {
+                    let i = arg_node(l, 1)?;
+                    let v = ffi::arg_bool(l, 2);
+                    tree_mut(l).set(i, |s| &mut s.$($field)+, v);
+                    Ok(0)
+                })
+            }
+        }
+        unsafe extern "C" fn $get(l: *mut lua_State) -> c_int {
+            unsafe {
+                ffi::callback(l, |l| {
+                    let i = arg_node(l, 1)?;
+                    ffi::lua_pushboolean(l, tree_ref(l)[i].spec.$($field)+ as c_int);
+                    Ok(1)
+                })
+            }
+        }
+    };
+}
+
+prop_f32!(set_scale, get_scale, scale);
+prop_bool!(set_clips_children, get_clips_children, clip);
+prop_f32!(set_vertical_scroll, get_vertical_scroll, scroll[1]);
+prop_f32!(set_horizontal_scroll, get_horizontal_scroll, scroll[0]);
+prop_f32!(set_value, get_value, range[2]);
+prop_bool!(set_word_wrap, get_word_wrap, text.wrap);
+prop_bool!(set_non_space_wrap, get_non_space_wrap, text.split);
+prop_f32!(set_spacing, get_spacing, text.spacing);
+prop_f32!(set_text_scale, get_text_scale, text.scale);
+
+unsafe extern "C" fn set_max_lines(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let v = ffi::arg_usize(l, 2)?;
+            tree_mut(l).set(i, |s| &mut s.text.max_lines, v);
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn get_max_lines(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            ffi::lua_pushnumber(l, tree_ref(l)[i].spec.text.max_lines as f64);
+            Ok(1)
+        })
+    }
+}
+
+unsafe extern "C" fn set_text_raw(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let v = ffi::arg_string(l, 2)?;
+            tree_mut(l).set(i, |s| &mut s.text.value, v);
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn get_text_raw(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let s = tree_ref(l)[i].spec.text.value.clone();
+            ffi::push_str(l, &s);
+            Ok(1)
+        })
+    }
+}
+
+unsafe extern "C" fn set_size_raw(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let x = ffi::arg_f32(l, 2)?;
+            let y = ffi::arg_f32(l, 3)?;
+            tree_mut(l).set(i, |s| &mut s.size, [x, y]);
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn get_name(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            match tree_ref(l)[i].name.clone() {
+                Some(n) => ffi::push_str(l, &n),
+                None => ffi::lua_pushnil(l),
+            }
+            Ok(1)
+        })
+    }
+}
+
+unsafe extern "C" fn get_object_type(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let s = format!("{:?}", tree_ref(l)[i].kind);
+            ffi::push_str(l, &s);
+            Ok(1)
+        })
+    }
+}
+
+unsafe extern "C" fn protect(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            tree_mut(l).nodes[i].protected = true;
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn is_protected(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            ffi::lua_pushboolean(l, tree_ref(l)[i].protected as c_int);
+            Ok(1)
+        })
+    }
+}
+
+unsafe extern "C" fn get_parent(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let p = tree_ref(l)[i].parent;
+            push_opt_node(l, p);
+            Ok(1)
+        })
+    }
+}
+
+unsafe extern "C" fn set_parent(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let p = opt_node(l, 2)?;
+            (*host_ptr(l))
+                .tree
+                .reparent(i, p)
+                .map_err(str::to_owned)?;
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn is_shown(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            ffi::lua_pushboolean(l, tree_ref(l)[i].spec.shown as c_int);
+            Ok(1)
+        })
+    }
+}
+
+unsafe extern "C" fn is_visible(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            ffi::lua_pushboolean(l, tree_ref(l).visible(i) as c_int);
+            Ok(1)
+        })
+    }
+}
+
+unsafe extern "C" fn show_raw(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let on = ffi::arg_bool(l, 2);
+            let changed = tree_mut(l).set(i, |s| &mut s.shown, on);
+            ffi::lua_pushboolean(l, changed as c_int);
+            Ok(1)
+        })
+    }
+}
+
+unsafe extern "C" fn children(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let regions = ffi::arg_bool(l, 2);
+            let kids: Vec<NodeId> = {
+                let t = &(*host_ptr(l)).tree;
+                t[i].children
+                    .iter()
+                    .copied()
+                    .filter(|&k| t[k].kind.region() == regions)
+                    .collect()
+            };
+            ffi::lua_checkstack(l, kids.len() as c_int + 4);
+            for k in &kids {
+                push_node(l, *k);
+            }
+            Ok(kids.len() as c_int)
+        })
+    }
+}
+
+unsafe extern "C" fn get_num_points(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            ffi::lua_pushnumber(l, tree_ref(l)[i].spec.anchors.len() as f64);
+            Ok(1)
+        })
+    }
+}
+
+unsafe extern "C" fn get_point(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let n = ffi::opt_usize(l, 2)?;
+            let anchor = tree_ref(l)[i]
+                .spec
+                .anchors
+                .get(n.unwrap_or(1).wrapping_sub(1))
+                .copied();
+            if let Some(a) = anchor {
+                ffi::push_str(l, a.point.name());
+                push_opt_node(l, a.target);
+                ffi::push_str(l, a.relative.name());
+                ffi::lua_pushnumber(l, a.offset[0] as f64);
+                ffi::lua_pushnumber(l, a.offset[1] as f64);
+                Ok(5)
+            } else {
+                ffi::lua_pushnil(l);
+                ffi::lua_pushnil(l);
+                ffi::lua_pushnil(l);
+                ffi::lua_pushnumber(l, 0.0);
+                ffi::lua_pushnumber(l, 0.0);
+                Ok(5)
+            }
+        })
+    }
+}
+
+unsafe extern "C" fn point_raw(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let p = ffi::arg_string(l, 2)?;
+            let target = opt_node(l, 3)?;
+            let r = ffi::arg_string(l, 4)?;
+            let x = ffi::arg_f32(l, 5)?;
+            let y = ffi::arg_f32(l, 6)?;
+            let a = Anchor::new(point(&p)?, target, point(&r)?, x, y);
+            tree_mut(l).edit(i, |s| s.point(a));
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn clear_all_points(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            tree_mut(l).set(i, |s| &mut s.anchors, vec![]);
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn all_raw(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let target = opt_node(l, 2)?;
+            tree_mut(l).edit(i, |s| s.all(target));
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn get_rect(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let s = tree_mut(l).geometry(i);
+            let r = s.rect;
+            ffi::lua_pushnumber(l, (r.l / s.scale) as f64);
+            ffi::lua_pushnumber(l, (r.b / s.scale) as f64);
+            ffi::lua_pushnumber(l, (r.width() / s.scale) as f64);
+            ffi::lua_pushnumber(l, (r.height() / s.scale) as f64);
+            Ok(4)
+        })
+    }
+}
+
+unsafe extern "C" fn get_effective_scale(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let t = &mut (*host_ptr(l)).tree;
+            let v = t.geometry(i).scale / t.pixel_ratio;
+            ffi::lua_pushnumber(l, v as f64);
+            Ok(1)
+        })
+    }
+}
+
+unsafe extern "C" fn get_effective_alpha(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            ffi::lua_pushnumber(l, tree_ref(l)[i].solved.alpha as f64);
+            Ok(1)
+        })
+    }
+}
+
+unsafe extern "C" fn get_frame_strata(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let s = STRATA[tree_ref(l)[i].solved.strata];
+            ffi::push_str(l, s);
+            Ok(1)
+        })
+    }
+}
+
+unsafe extern "C" fn set_frame_strata(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let v = ffi::arg_string(l, 2)?;
+            let r = rank(&STRATA, &v)?;
+            tree_mut(l).style(i, |s| s.strata = Some(r));
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn get_frame_level(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            ffi::lua_pushnumber(l, tree_ref(l)[i].solved.level as f64);
+            Ok(1)
+        })
+    }
+}
+
+unsafe extern "C" fn set_frame_level(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let v = ffi::arg_i32(l, 2)?;
+            let t = &mut (*host_ptr(l)).tree;
+            let parent = t[i].parent.map_or(0, |id| t[id].solved.level);
+            t.style(i, |s| s.level = Some(v.max(0) - parent));
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn set_scroll_child(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let v = opt_node(l, 2)?;
+            let t = &mut (*host_ptr(l)).tree;
+            if let Some(c) = v {
+                t.reparent(c, Some(i)).map_err(str::to_owned)?;
+            }
+            t.set(i, |s| &mut s.scroll_child, v);
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn get_scroll_child(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let c = tree_ref(l)[i].spec.scroll_child;
+            push_opt_node(l, c);
+            Ok(1)
+        })
+    }
+}
+
+unsafe extern "C" fn set_min_max_values(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let a = ffi::arg_f32(l, 2)?;
+            let b = ffi::arg_f32(l, 3)?;
+            tree_mut(l).edit(i, |s| {
+                s.range[0] = a;
+                s.range[1] = b;
             });
-            method!(concat!("Get", $name), |t, i| t[i].spec.$($field)+.clone())
-        }
+            Ok(0)
+        })
     }
-    method!("SetWidthRaw", |t, i, v: f32| {
-        t.set(i, |s| &mut s.size[0], v);
-    });
-    method!("SetHeightRaw", |t, i, v: f32| {
-        t.set(i, |s| &mut s.size[1], v);
-    });
-    method!("SetAlpha", |t, i, a: f32| t.style(i, |s| s.alpha = a));
-    method!("GetAlpha", |t, i| t[i].style.alpha);
-    method!("SetIgnoreParentAlpha", |t, i, v: bool| t
-        .style(i, |s| s.ignore_alpha = v));
-    method!("GetIgnoreParentAlpha", |t, i| t[i].style.ignore_alpha);
-    prop!("Scale", f32, scale);
-    prop!("ClipsChildren", bool, clip);
-    prop!("VerticalScroll", f32, scroll[1]);
-    prop!("HorizontalScroll", f32, scroll[0]);
-    prop!("Value", f32, range[2]);
-    prop!("WordWrap", bool, text.wrap);
-    prop!("NonSpaceWrap", bool, text.split);
-    prop!("MaxLines", usize, text.max_lines);
-    prop!("Spacing", f32, text.spacing);
-    prop!("TextRaw", String, text.value);
-    prop!("TextScale", f32, text.scale);
-    method!("SetSizeRaw", |t, i, x: f32, y: f32| {
-        t.set(i, |s| &mut s.size, [x, y]);
-    });
-    method!("GetName", |t, i| t[i].name.clone());
-    method!("GetObjectType", |t, i| format!("{:?}", t[i].kind));
-    method!("Protect", |t, i| t.nodes[i].protected = true);
-    method!("IsProtected", |t, i| t[i].protected);
-    method!("GetParent", |t, i| t[i].parent);
-    method!("SetParent", |t, i, p: Option<NodeId>| t
-        .reparent(i, p)
-        .map_err(Error::runtime)?);
-    method!("IsShown", |t, i| t[i].spec.shown);
-    method!("IsVisible", |t, i| t.visible(i));
-    method!("ShowRaw", |t, i, on: bool| t.set(i, |s| &mut s.shown, on));
-    method!("Children", |t, i, regions: bool| Variadic::from_iter(
-        t[i].children
-            .iter()
-            .copied()
-            .filter(|&k| t[k].kind.region() == regions)
-    ));
-    method!("GetNumPoints", |t, i| t[i].spec.anchors.len());
-    method!("GetPoint", |t, i, n: Option<usize>| t[i]
-        .spec
-        .anchors
-        .get(n.unwrap_or(1).wrapping_sub(1))
-        .map(|a| (
-            Some(a.point.name()),
-            a.target,
-            Some(a.relative.name()),
-            a.offset[0],
-            a.offset[1]
-        ))
-        .unwrap_or_default());
-    method!("PointRaw", |t,
-                         i,
-                         p: String,
-                         target: Option<NodeId>,
-                         r: String,
-                         x: f32,
-                         y: f32| {
-        let a = Anchor::new(point(&p)?, target, point(&r)?, x, y);
-        t.edit(i, |s| s.point(a))
-    });
-    method!("ClearAllPoints", |t, i| {
-        t.set(i, |s| &mut s.anchors, vec![]);
-    });
-    method!("AllRaw", |t, i, target: Option<NodeId>| t
-        .edit(i, |s| s.all(target)));
-    method!("GetRect", |t, i| {
-        let s = t.geometry(i);
-        let r = s.rect;
-        (
-            r.l / s.scale,
-            r.b / s.scale,
-            r.width() / s.scale,
-            r.height() / s.scale,
-        )
-    });
-    method!("GetEffectiveScale", |t, i| t.geometry(i).scale
-        / t.pixel_ratio);
-    method!("GetEffectiveAlpha", |t, i| t[i].solved.alpha);
-    method!("GetFrameStrata", |t, i| STRATA[t[i].solved.strata]);
-    method!("SetFrameStrata", |t, i, v: String| {
-        let rank = rank(&STRATA, &v)?;
-        t.style(i, |s| s.strata = Some(rank));
-    });
-    method!("GetFrameLevel", |t, i| t[i].solved.level);
-    method!("SetFrameLevel", |t, i, v: i32| {
-        let parent = t[i].parent.map_or(0, |id| t[id].solved.level);
-        t.style(i, |s| s.level = Some(v.max(0) - parent));
-    });
-    method!("SetScrollChild", |t, i, v: Option<NodeId>| {
-        if let Some(c) = v {
-            t.reparent(c, Some(i)).map_err(Error::runtime)?
-        }
-        t.set(i, |s| &mut s.scroll_child, v);
-    });
-    method!("GetScrollChild", |t, i| t[i].spec.scroll_child);
-    method!("SetMinMaxValues", |t, i, a: f32, b: f32| t.edit(i, |s| {
-        s.range[0] = a;
-        s.range[1] = b
-    }));
-    method!("GetMinMaxValues", |t, i| (
-        t[i].spec.range[0],
-        t[i].spec.range[1]
-    ));
-    method!("SetOrientation", |t, i, o: String| {
-        t.set(i, |s| &mut s.vertical, o == "VERTICAL");
-    });
-    method!("FillRaw", |t, i, v: NodeId| {
-        t.reparent(v, Some(i)).map_err(Error::runtime)?;
-        t.set(i, |s| &mut s.fill, Some(v));
-    });
-    method!("GetStatusBarTexture", |t, i| t[i].spec.fill);
-    method!("EnableMouse", |t, i, v: bool| t.nodes[i].mouse = v);
-    method!("IsMouseOver", |t, i| t.world.hover == Some(i));
-    method!(
-        "SetHitRectInsets",
-        |t, i, a: f32, b: f32, c: f32, d: f32| t.nodes[i].hit_insets = [a, b, c, d]
-    );
-    method!("FocusRaw", |t, i, on: bool| {
-        let prev = t.world.focus;
-        t.world.focus = on.then_some(i);
-        prev
-    });
-    method!("HasFocus", |t, i| t.world.focus == Some(i));
-    lua.globals().set(
-        "GetCurrentKeyBoardFocus",
-        lua.create_function(|l, ()| Ok(l.app_data_ref::<Tree>().unwrap().world.focus))?,
-    )?;
-    method!("SetDrawLayer", |t, i, v: String, sub: Option<i32>| {
-        let p = t.paint(i);
-        p.layer = rank(&LAYERS, &v)?;
-        p.sub = sub.unwrap_or(0)
-    });
-    method!("SetFont", |t,
-                        i,
-                        face: String,
-                        size: f32,
-                        flags: Option<String>| {
-        if size <= 0. {
-            return Ok(false);
-        }
-        t.edit(i, |s| {
-            s.text.face = face;
-            s.text.size = size;
-            s.text.flags = flags.unwrap_or_default()
-        });
-        true
-    });
-    method!("GetFont", |t, i| {
-        let f = &t[i].spec.text;
-        (f.face.clone(), f.size, f.flags.clone())
-    });
-    method!("SetJustifyH", |t, i, v: String| t.paint(i).align[0] =
-        rank(&["LEFT", "CENTER", "RIGHT"], &v)? as f32 * 0.5);
-    method!("SetJustifyV", |t, i, v: String| t.paint(i).align[1] =
-        rank(&["TOP", "MIDDLE", "BOTTOM"], &v)? as f32 * 0.5);
-    method!("Measure", |t, i, v: Option<String>| {
-        let scale = t.geometry(i).scale;
-        let lines = if let Some(value) = v {
-            let mut text = t[i].spec.text.clone();
-            text.value = value;
-            std::rc::Rc::new(t.fonts.shape(&text, scale, 0.))
-        } else if let Some(lines) = &t[i].lines {
-            lines.clone()
-        } else {
-            let text = t[i].spec.text.clone();
-            std::rc::Rc::new(t.fonts.shape(&text, scale, 0.))
-        };
-        (
-            lines.width / scale,
-            lines.height / scale,
-            lines.unbounded / scale,
-            lines.rows.len(),
-            lines.truncated,
-        )
-    });
-    method!(
-        "SetVertexColor",
-        |t, i, r: f32, g: f32, b: f32, a: Option<f32>| t.paint(i).tint = [r, g, b, a.unwrap_or(1.)]
-    );
-    method!("GetVertexColor", |t, i| {
-        let [r, g, b, a] = t[i].paint.tint;
-        (r, g, b, a)
-    });
-    for op in ["Set", "Get"] {
-        m.set(
-            format!("{op}TextColor"),
-            m.get::<mlua::Function>(format!("{op}VertexColor"))?,
-        )?;
+}
+
+unsafe extern "C" fn get_min_max_values(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let r = tree_ref(l)[i].spec.range;
+            ffi::lua_pushnumber(l, r[0] as f64);
+            ffi::lua_pushnumber(l, r[1] as f64);
+            Ok(2)
+        })
     }
-    method!(
-        "SetShadowColor",
-        |t, i, r: f32, g: f32, b: f32, a: Option<f32>| t.paint(i).shadow =
-            [r, g, b, a.unwrap_or(1.)]
-    );
-    method!("SetShadowOffset", |t, i, x: f32, y: f32| t
-        .paint(i)
-        .shadow_offset =
-        [x, y]);
-    method!(
-        "SetColorTexture",
-        |t, i, r: f32, g: f32, b: f32, a: Option<f32>| {
+}
+
+unsafe extern "C" fn set_orientation(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let o = ffi::arg_string(l, 2)?;
+            tree_mut(l).set(i, |s| &mut s.vertical, o == "VERTICAL");
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn fill_raw(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let v = arg_node(l, 2)?;
+            let t = &mut (*host_ptr(l)).tree;
+            t.reparent(v, Some(i)).map_err(str::to_owned)?;
+            t.set(i, |s| &mut s.fill, Some(v));
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn get_status_bar_texture(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let f = tree_ref(l)[i].spec.fill;
+            push_opt_node(l, f);
+            Ok(1)
+        })
+    }
+}
+
+unsafe extern "C" fn enable_mouse(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let v = ffi::arg_bool(l, 2);
+            tree_mut(l).nodes[i].mouse = v;
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn is_mouse_over(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            ffi::lua_pushboolean(l, ((*host_ptr(l)).tree.world.hover == Some(i)) as c_int);
+            Ok(1)
+        })
+    }
+}
+
+unsafe extern "C" fn set_hit_rect_insets(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let a = ffi::arg_f32(l, 2)?;
+            let b = ffi::arg_f32(l, 3)?;
+            let c = ffi::arg_f32(l, 4)?;
+            let d = ffi::arg_f32(l, 5)?;
+            tree_mut(l).nodes[i].hit_insets = [a, b, c, d];
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn focus_raw(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let on = ffi::arg_bool(l, 2);
+            let prev = {
+                let t = &mut (*host_ptr(l)).tree;
+                let prev = t.world.focus;
+                t.world.focus = on.then_some(i);
+                prev
+            };
+            push_opt_node(l, prev);
+            Ok(1)
+        })
+    }
+}
+
+unsafe extern "C" fn has_focus(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            ffi::lua_pushboolean(l, ((*host_ptr(l)).tree.world.focus == Some(i)) as c_int);
+            Ok(1)
+        })
+    }
+}
+
+unsafe extern "C" fn set_draw_layer(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let v = ffi::arg_string(l, 2)?;
+            let sub = ffi::opt_i32(l, 3)?;
+            let layer = rank(&LAYERS, &v)?;
+            let p = tree_mut(l).paint(i);
+            p.layer = layer;
+            p.sub = sub.unwrap_or(0);
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn set_font(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let face = ffi::arg_string(l, 2)?;
+            let size = ffi::arg_f32(l, 3)?;
+            let flags = ffi::opt_string(l, 4)?;
+            if size <= 0. {
+                ffi::lua_pushboolean(l, 0);
+                return Ok(1);
+            }
+            tree_mut(l).edit(i, |s| {
+                s.text.face = face;
+                s.text.size = size;
+                s.text.flags = flags.unwrap_or_default();
+            });
+            ffi::lua_pushboolean(l, 1);
+            Ok(1)
+        })
+    }
+}
+
+unsafe extern "C" fn get_font(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let (face, size, flags) = {
+                let f = &tree_ref(l)[i].spec.text;
+                (f.face.clone(), f.size, f.flags.clone())
+            };
+            ffi::push_str(l, &face);
+            ffi::lua_pushnumber(l, size as f64);
+            ffi::push_str(l, &flags);
+            Ok(3)
+        })
+    }
+}
+
+unsafe extern "C" fn set_justify_h(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let v = ffi::arg_string(l, 2)?;
+            let a = rank(&["LEFT", "CENTER", "RIGHT"], &v)? as f32 * 0.5;
+            tree_mut(l).paint(i).align[0] = a;
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn set_justify_v(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let v = ffi::arg_string(l, 2)?;
+            let a = rank(&["TOP", "MIDDLE", "BOTTOM"], &v)? as f32 * 0.5;
+            tree_mut(l).paint(i).align[1] = a;
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn measure(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let v = ffi::opt_string(l, 2)?;
+            let (w, h, u, rows, truncated) = {
+                let t = &mut (*host_ptr(l)).tree;
+                let scale = t.geometry(i).scale;
+                let lines = if let Some(value) = v {
+                    let mut text = t[i].spec.text.clone();
+                    text.value = value;
+                    std::rc::Rc::new(t.fonts.shape(&text, scale, 0.))
+                } else if let Some(lines) = &t[i].lines {
+                    lines.clone()
+                } else {
+                    let text = t[i].spec.text.clone();
+                    std::rc::Rc::new(t.fonts.shape(&text, scale, 0.))
+                };
+                (
+                    lines.width / scale,
+                    lines.height / scale,
+                    lines.unbounded / scale,
+                    lines.rows.len(),
+                    lines.truncated,
+                )
+            };
+            ffi::lua_pushnumber(l, w as f64);
+            ffi::lua_pushnumber(l, h as f64);
+            ffi::lua_pushnumber(l, u as f64);
+            ffi::lua_pushnumber(l, rows as f64);
+            ffi::lua_pushboolean(l, truncated as c_int);
+            Ok(5)
+        })
+    }
+}
+
+unsafe extern "C" fn set_vertex_color(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let r = ffi::arg_f32(l, 2)?;
+            let g = ffi::arg_f32(l, 3)?;
+            let b = ffi::arg_f32(l, 4)?;
+            let a = ffi::opt_f32(l, 5)?;
+            tree_mut(l).paint(i).tint = [r, g, b, a.unwrap_or(1.)];
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn get_vertex_color(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let [r, g, b, a] = tree_ref(l)[i].paint.tint;
+            ffi::lua_pushnumber(l, r as f64);
+            ffi::lua_pushnumber(l, g as f64);
+            ffi::lua_pushnumber(l, b as f64);
+            ffi::lua_pushnumber(l, a as f64);
+            Ok(4)
+        })
+    }
+}
+
+unsafe extern "C" fn set_shadow_color(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let r = ffi::arg_f32(l, 2)?;
+            let g = ffi::arg_f32(l, 3)?;
+            let b = ffi::arg_f32(l, 4)?;
+            let a = ffi::opt_f32(l, 5)?;
+            tree_mut(l).paint(i).shadow = [r, g, b, a.unwrap_or(1.)];
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn set_shadow_offset(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let x = ffi::arg_f32(l, 2)?;
+            let y = ffi::arg_f32(l, 3)?;
+            tree_mut(l).paint(i).shadow_offset = [x, y];
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn set_color_texture(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let r = ffi::arg_f32(l, 2)?;
+            let g = ffi::arg_f32(l, 3)?;
+            let b = ffi::arg_f32(l, 4)?;
+            let a = ffi::opt_f32(l, 5)?;
+            let t = &mut (*host_ptr(l)).tree;
             let p = t.paint(i);
             p.texture = None;
             p.solid = Some([r, g, b, a.unwrap_or(1.)]);
             t.set(i, |s| &mut s.atlas_size, [0.; 2]);
-        }
-    );
-    m.set(
-        "TextureRaw",
-        lua.create_function(
-            |l,
-             (i, v, atlas, x, y): (
-                NodeId,
-                Option<String>,
-                bool,
-                Option<String>,
-                Option<String>,
-            )| {
-                let mut t = l.app_data_mut::<Tree>().unwrap();
-                let assets = l.app_data_ref::<Assets>().unwrap();
-                let size = v
-                    .as_ref()
-                    .filter(|_| atlas)
-                    .and_then(|k| assets.get(k))
-                    .map_or([0.; 2], |p| [p.width() as f32, p.height() as f32]);
-                t.set(i, |s| &mut s.atlas_size, size);
-                let p = t.paint(i);
-                p.texture = v;
-                p.solid = None;
-                p.tile = [x, y].map(|s| s.as_deref() == Some("REPEAT"));
-                Ok(true)
-            },
-        )?,
-    )?;
-    method!("SetRotation", |t, i, v: f32| t.paint(i).rotation = v);
-    method!("GetRotation", |t, i| t[i].paint.rotation);
-    method!("MaskOnly", |t, i| t.paint(i).mask_only = true);
-    method!("AddMaskTexture", |t, i, v: NodeId| {
-        if !t[i].paint.masks.contains(&v) {
-            t.paint(i).masks.push(v)
-        }
-    });
-    method!("RemoveMaskTexture", |t, i, v: NodeId| t
-        .paint(i)
-        .masks
-        .retain(|k| *k != v));
-    method!("SetDesaturation", |t, i, v: f32| t.paint(i).desaturation =
-        v.clamp(0., 1.));
-    method!("GetDesaturation", |t, i| t[i].paint.desaturation);
-    method!("GetTexture", |t, i| t[i].paint.texture.clone());
-    method!("SetHorizTile", |t, i, v: bool| t.paint(i).tile[0] = v);
-    method!("SetVertTile", |t, i, v: bool| t.paint(i).tile[1] = v);
-    method!("SetBlendMode", |t, i, v: String| t.paint(i).add =
-        v == "ADD");
-    method!("HighlightRaw", |t, i, v: bool| t.paint(i).highlight = v);
-    method!("IsHighlightLocked", |t, i| t[i].paint.highlight);
-    method!("SetTexCoord", |t, i, v: Variadic<f32>| t.paint(i).uv =
-        Some(match v[..] {
-            [l, r, a, b] => [[l, a], [l, b], [r, a], [r, b]],
-            [a, b, c, d, e, f, g, h] => [[a, b], [c, d], [e, f], [g, h]],
-            _ => return Err(Error::runtime("expected four or eight texture coordinates")),
-        }));
-    method!("SetVertexOffset", |t, i, k: usize, x: f32, y: f32| *t
-        .paint(i)
-        .offsets
-        .get_mut(k.wrapping_sub(1))
-        .ok_or_else(|| Error::runtime("bad vertex"))? =
-        [x, y]);
-    method!("SetThickness", |t, i, v: f32| t.paint(i).thickness = v);
-    method!("LineRaw", |t,
-                        i,
-                        end: bool,
-                        p: String,
-                        target: Option<NodeId>,
-                        x: f32,
-                        y: f32| t.paint(i).ends
-        [end as usize] =
-        Some(Anchor::new(Point::Center, target, point(&p)?, x, y)));
-    m.set(
-        "SetBackdrop",
-        lua.create_function(|l, (i, v): (NodeId, Option<Table>)| {
-            let backdrop = if let Some(b) = v {
-                let mut insets = [0.; 4];
-                if let Some(a) = b.get::<Option<Table>>("insets")? {
-                    for (slot, k) in insets.iter_mut().zip(["left", "right", "top", "bottom"]) {
-                        *slot = a.get::<Option<f32>>(k)?.unwrap_or_default()
-                    }
-                }
-                Some(Backdrop {
-                    bg: b.get("bgFile")?,
-                    edge: b.get("edgeFile")?,
-                    insets,
-                    thickness: b.get::<Option<f32>>("edgeSize")?.unwrap_or(0.),
-                    color: [1.; 4],
-                    border: [1.; 4],
-                })
-            } else {
-                None
-            };
-            l.app_data_mut::<Tree>().unwrap().paint(i).backdrop = backdrop;
-            Ok(())
-        })?,
-    )?;
-    for (name, border) in [
-        ("SetBackdropColor", false),
-        ("SetBackdropBorderColor", true),
-    ] {
-        method!(
-            name,
-            |t, i, r: f32, g: f32, b: f32, a: Option<f32>| if let Some(bg) =
-                &mut t.paint(i).backdrop
-            {
-                let c = [r, g, b, a.unwrap_or(1.)];
-                if border { bg.border = c } else { bg.color = c }
-            }
-        );
+            Ok(0)
+        })
     }
-    method!("GradientRaw", |t, i, v: bool, a: [f32; 4], b: [f32; 4]| t
-        .paint(i)
-        .gradient =
-        Some((v, a, b)));
-    Ok(m)
+}
+
+unsafe extern "C" fn texture_raw(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let v = ffi::opt_string(l, 2)?;
+            let atlas = ffi::arg_bool(l, 3);
+            let x = ffi::opt_string(l, 4)?;
+            let y = ffi::opt_string(l, 5)?;
+            let host = host_ptr(l);
+            let size = v
+                .as_ref()
+                .filter(|_| atlas)
+                .and_then(|k| (*host).assets.get(k))
+                .map_or([0.; 2], |p| [p.width() as f32, p.height() as f32]);
+            let t = &mut (*host).tree;
+            t.set(i, |s| &mut s.atlas_size, size);
+            let p = t.paint(i);
+            p.texture = v;
+            p.solid = None;
+            p.tile = [x, y].map(|s| s.as_deref() == Some("REPEAT"));
+            ffi::lua_pushboolean(l, 1);
+            Ok(1)
+        })
+    }
+}
+
+unsafe extern "C" fn set_rotation(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let v = ffi::arg_f32(l, 2)?;
+            tree_mut(l).paint(i).rotation = v;
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn get_rotation(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            ffi::lua_pushnumber(l, tree_ref(l)[i].paint.rotation as f64);
+            Ok(1)
+        })
+    }
+}
+
+unsafe extern "C" fn mask_only(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            tree_mut(l).paint(i).mask_only = true;
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn add_mask_texture(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let v = arg_node(l, 2)?;
+            let t = &mut (*host_ptr(l)).tree;
+            if !t[i].paint.masks.contains(&v) {
+                t.paint(i).masks.push(v);
+            }
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn remove_mask_texture(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let v = arg_node(l, 2)?;
+            tree_mut(l).paint(i).masks.retain(|k| *k != v);
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn set_desaturation(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let v = ffi::arg_f32(l, 2)?;
+            tree_mut(l).paint(i).desaturation = v.clamp(0., 1.);
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn get_desaturation(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            ffi::lua_pushnumber(l, tree_ref(l)[i].paint.desaturation as f64);
+            Ok(1)
+        })
+    }
+}
+
+unsafe extern "C" fn get_texture(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            match tree_ref(l)[i].paint.texture.clone() {
+                Some(s) => ffi::push_str(l, &s),
+                None => ffi::lua_pushnil(l),
+            }
+            Ok(1)
+        })
+    }
+}
+
+unsafe extern "C" fn set_horiz_tile(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let v = ffi::arg_bool(l, 2);
+            tree_mut(l).paint(i).tile[0] = v;
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn set_vert_tile(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let v = ffi::arg_bool(l, 2);
+            tree_mut(l).paint(i).tile[1] = v;
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn set_blend_mode(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let v = ffi::arg_string(l, 2)?;
+            tree_mut(l).paint(i).add = v == "ADD";
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn highlight_raw(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let v = ffi::arg_bool(l, 2);
+            tree_mut(l).paint(i).highlight = v;
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn is_highlight_locked(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            ffi::lua_pushboolean(l, tree_ref(l)[i].paint.highlight as c_int);
+            Ok(1)
+        })
+    }
+}
+
+unsafe extern "C" fn set_tex_coord(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let top = ffi::lua_gettop(l);
+            let n = (top - 1).max(0);
+            let mut vals = Vec::with_capacity(n as usize);
+            for k in 2..=top {
+                vals.push(ffi::arg_f32(l, k)?);
+            }
+            let uv = match vals[..] {
+                [left, r, a, b] => [[left, a], [left, b], [r, a], [r, b]],
+                [a, b, c, d, e, f, g, h] => [[a, b], [c, d], [e, f], [g, h]],
+                _ => return Err("expected four or eight texture coordinates".into()),
+            };
+            tree_mut(l).paint(i).uv = Some(uv);
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn set_vertex_offset(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let k = ffi::arg_usize(l, 2)?;
+            let x = ffi::arg_f32(l, 3)?;
+            let y = ffi::arg_f32(l, 4)?;
+            let slot = (*host_ptr(l))
+                .tree
+                .paint(i)
+                .offsets
+                .get_mut(k.wrapping_sub(1))
+                .ok_or_else(|| "bad vertex".to_owned())?;
+            *slot = [x, y];
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn set_thickness(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let v = ffi::arg_f32(l, 2)?;
+            tree_mut(l).paint(i).thickness = v;
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn line_raw(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let end = ffi::arg_bool(l, 2);
+            let p = ffi::arg_string(l, 3)?;
+            let target = opt_node(l, 4)?;
+            let x = ffi::arg_f32(l, 5)?;
+            let y = ffi::arg_f32(l, 6)?;
+            let a = Anchor::new(Point::Center, target, point(&p)?, x, y);
+            tree_mut(l).paint(i).ends[end as usize] = Some(a);
+            Ok(0)
+        })
+    }
+}
+
+/// Read backdrop fields via Lua `__index` without holding `&mut Tree` or any Rust `Drop`
+/// values across metamethod calls (re-entrant `__index` can call widget methods).
+unsafe extern "C" fn set_backdrop(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            if ffi::is_none_or_nil(l, 2) {
+                tree_mut(l).paint(i).backdrop = None;
+                return Ok(0);
+            }
+            if ffi::lua_type(l, 2) != LUA_TTABLE {
+                return Err("expected backdrop table or nil".into());
+            }
+            // Push all Lua fields onto the Lua stack first so no Rust `Drop` value lives
+            // across `lua_getfield` (which may invoke `__index` metamethods and `longjmp`).
+            let mut insets = [0.0f32; 4];
+            ffi::lua_getfield(l, 2, c"insets".as_ptr());
+            if ffi::lua_type(l, -1) == LUA_TTABLE {
+                let inset_idx = ffi::lua_gettop(l);
+                for (slot, k) in insets
+                    .iter_mut()
+                    .zip([c"left", c"right", c"top", c"bottom"])
+                {
+                    ffi::lua_getfield(l, inset_idx, k.as_ptr());
+                    if ffi::lua_isnumber(l, -1) != 0 {
+                        *slot = ffi::lua_tonumber(l, -1) as f32;
+                    }
+                    ffi::lua_pop(l, 1);
+                }
+            }
+            ffi::lua_pop(l, 1);
+
+            ffi::lua_getfield(l, 2, c"bgFile".as_ptr());
+            let bg_idx = ffi::lua_gettop(l);
+            ffi::lua_getfield(l, 2, c"edgeFile".as_ptr());
+            let edge_idx = ffi::lua_gettop(l);
+            ffi::lua_getfield(l, 2, c"edgeSize".as_ptr());
+            let thickness = if ffi::lua_isnumber(l, -1) != 0 {
+                ffi::lua_tonumber(l, -1) as f32
+            } else {
+                0.0
+            };
+            ffi::lua_pop(l, 1);
+
+            // No more Lua calls that can longjmp: safe to allocate Rust Strings now.
+            let bg = ffi::opt_string(l, bg_idx)?;
+            let edge = ffi::opt_string(l, edge_idx)?;
+            ffi::lua_pop(l, 2);
+
+            tree_mut(l).paint(i).backdrop = Some(Backdrop {
+                bg,
+                edge,
+                insets,
+                thickness,
+                color: [1.; 4],
+                border: [1.; 4],
+            });
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn set_backdrop_color(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let r = ffi::arg_f32(l, 2)?;
+            let g = ffi::arg_f32(l, 3)?;
+            let b = ffi::arg_f32(l, 4)?;
+            let a = ffi::opt_f32(l, 5)?;
+            if let Some(bg) = &mut tree_mut(l).paint(i).backdrop {
+                bg.color = [r, g, b, a.unwrap_or(1.)];
+            }
+            Ok(0)
+        })
+    }
+}
+
+unsafe extern "C" fn set_backdrop_border_color(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let r = ffi::arg_f32(l, 2)?;
+            let g = ffi::arg_f32(l, 3)?;
+            let b = ffi::arg_f32(l, 4)?;
+            let a = ffi::opt_f32(l, 5)?;
+            if let Some(bg) = &mut tree_mut(l).paint(i).backdrop {
+                bg.border = [r, g, b, a.unwrap_or(1.)];
+            }
+            Ok(0)
+        })
+    }
+}
+
+unsafe fn read_color_array(l: *mut lua_State, idx: c_int) -> Result<[f32; 4], String> {
+    unsafe {
+        if ffi::lua_type(l, idx) != LUA_TTABLE {
+            return Err(format!("expected color table at arg {idx}"));
+        }
+        let mut out = [0.0f32; 4];
+        for k in 0..4 {
+            ffi::lua_rawgeti(l, idx, (k + 1) as c_int);
+            let v = ffi::arg_f32(l, -1)?;
+            ffi::lua_pop(l, 1);
+            out[k] = v;
+        }
+        Ok(out)
+    }
+}
+
+unsafe extern "C" fn gradient_raw(l: *mut lua_State) -> c_int {
+    unsafe {
+        ffi::callback(l, |l| {
+            let i = arg_node(l, 1)?;
+            let v = ffi::arg_bool(l, 2);
+            let a = read_color_array(l, 3)?;
+            let b = read_color_array(l, 4)?;
+            tree_mut(l).paint(i).gradient = Some((v, a, b));
+            Ok(0)
+        })
+    }
+}
+
+/// Install widget metatables, globals (`UIParent`, `NewWidget`, `GetCurrentKeyBoardFocus`),
+/// and leave the `methods` table on top of the Lua stack.
+pub(crate) unsafe fn install(l: *mut lua_State) {
+    unsafe {
+        // Handle metatable: forwards __index/__newindex to per-handle fenv table.
+        ffi::lua_newtable(l);
+        ffi::set_field_cfunc(l, -1, c"__index", handle_index);
+        ffi::set_field_cfunc(l, -1, c"__newindex", handle_newindex);
+        ffi::lua_setfield(l, LUA_REGISTRYINDEX, HANDLE_MT_KEY.as_ptr());
+
+        // Handles table: NodeId ffi bits -> Handle userdata.
+        ffi::lua_newtable(l);
+        ffi::lua_setfield(l, LUA_REGISTRYINDEX, HANDLES_KEY.as_ptr());
+
+        // Methods table (left on top of stack on return).
+        ffi::lua_newtable(l);
+        let m = ffi::lua_gettop(l);
+
+        // widget_mt = { __index = methods }
+        ffi::lua_newtable(l);
+        ffi::lua_pushvalue(l, m);
+        ffi::lua_setfield(l, -2, c"__index".as_ptr());
+        ffi::lua_setfield(l, LUA_REGISTRYINDEX, WIDGET_MT_KEY.as_ptr());
+
+        let root = (*host_ptr(l)).tree.root();
+        create_handle(l, root);
+        ffi::lua_setfield(l, ffi::LUA_GLOBALSINDEX, c"UIParent".as_ptr());
+        ffi::set_field_cfunc(l, ffi::LUA_GLOBALSINDEX, c"NewWidget", new_widget);
+        ffi::set_field_cfunc(
+            l,
+            ffi::LUA_GLOBALSINDEX,
+            c"GetCurrentKeyBoardFocus",
+            get_current_keyboard_focus,
+        );
+
+        let methods: &[(&CStr, ffi::lua_CFunction)] = &[
+            (c"SetWidthRaw", set_width_raw),
+            (c"SetHeightRaw", set_height_raw),
+            (c"SetAlpha", set_alpha),
+            (c"GetAlpha", get_alpha),
+            (c"SetIgnoreParentAlpha", set_ignore_parent_alpha),
+            (c"GetIgnoreParentAlpha", get_ignore_parent_alpha),
+            (c"SetScale", set_scale),
+            (c"GetScale", get_scale),
+            (c"SetClipsChildren", set_clips_children),
+            (c"GetClipsChildren", get_clips_children),
+            (c"SetVerticalScroll", set_vertical_scroll),
+            (c"GetVerticalScroll", get_vertical_scroll),
+            (c"SetHorizontalScroll", set_horizontal_scroll),
+            (c"GetHorizontalScroll", get_horizontal_scroll),
+            (c"SetValue", set_value),
+            (c"GetValue", get_value),
+            (c"SetWordWrap", set_word_wrap),
+            (c"GetWordWrap", get_word_wrap),
+            (c"SetNonSpaceWrap", set_non_space_wrap),
+            (c"GetNonSpaceWrap", get_non_space_wrap),
+            (c"SetMaxLines", set_max_lines),
+            (c"GetMaxLines", get_max_lines),
+            (c"SetSpacing", set_spacing),
+            (c"GetSpacing", get_spacing),
+            (c"SetTextRaw", set_text_raw),
+            (c"GetTextRaw", get_text_raw),
+            (c"SetTextScale", set_text_scale),
+            (c"GetTextScale", get_text_scale),
+            (c"SetSizeRaw", set_size_raw),
+            (c"GetName", get_name),
+            (c"GetObjectType", get_object_type),
+            (c"Protect", protect),
+            (c"IsProtected", is_protected),
+            (c"GetParent", get_parent),
+            (c"SetParent", set_parent),
+            (c"IsShown", is_shown),
+            (c"IsVisible", is_visible),
+            (c"ShowRaw", show_raw),
+            (c"Children", children),
+            (c"GetNumPoints", get_num_points),
+            (c"GetPoint", get_point),
+            (c"PointRaw", point_raw),
+            (c"ClearAllPoints", clear_all_points),
+            (c"AllRaw", all_raw),
+            (c"GetRect", get_rect),
+            (c"GetEffectiveScale", get_effective_scale),
+            (c"GetEffectiveAlpha", get_effective_alpha),
+            (c"GetFrameStrata", get_frame_strata),
+            (c"SetFrameStrata", set_frame_strata),
+            (c"GetFrameLevel", get_frame_level),
+            (c"SetFrameLevel", set_frame_level),
+            (c"SetScrollChild", set_scroll_child),
+            (c"GetScrollChild", get_scroll_child),
+            (c"SetMinMaxValues", set_min_max_values),
+            (c"GetMinMaxValues", get_min_max_values),
+            (c"SetOrientation", set_orientation),
+            (c"FillRaw", fill_raw),
+            (c"GetStatusBarTexture", get_status_bar_texture),
+            (c"EnableMouse", enable_mouse),
+            (c"IsMouseOver", is_mouse_over),
+            (c"SetHitRectInsets", set_hit_rect_insets),
+            (c"FocusRaw", focus_raw),
+            (c"HasFocus", has_focus),
+            (c"SetDrawLayer", set_draw_layer),
+            (c"SetFont", set_font),
+            (c"GetFont", get_font),
+            (c"SetJustifyH", set_justify_h),
+            (c"SetJustifyV", set_justify_v),
+            (c"Measure", measure),
+            (c"SetVertexColor", set_vertex_color),
+            (c"GetVertexColor", get_vertex_color),
+            (c"SetTextColor", set_vertex_color),
+            (c"GetTextColor", get_vertex_color),
+            (c"SetShadowColor", set_shadow_color),
+            (c"SetShadowOffset", set_shadow_offset),
+            (c"SetColorTexture", set_color_texture),
+            (c"TextureRaw", texture_raw),
+            (c"SetRotation", set_rotation),
+            (c"GetRotation", get_rotation),
+            (c"MaskOnly", mask_only),
+            (c"AddMaskTexture", add_mask_texture),
+            (c"RemoveMaskTexture", remove_mask_texture),
+            (c"SetDesaturation", set_desaturation),
+            (c"GetDesaturation", get_desaturation),
+            (c"GetTexture", get_texture),
+            (c"SetHorizTile", set_horiz_tile),
+            (c"SetVertTile", set_vert_tile),
+            (c"SetBlendMode", set_blend_mode),
+            (c"HighlightRaw", highlight_raw),
+            (c"IsHighlightLocked", is_highlight_locked),
+            (c"SetTexCoord", set_tex_coord),
+            (c"SetVertexOffset", set_vertex_offset),
+            (c"SetThickness", set_thickness),
+            (c"LineRaw", line_raw),
+            (c"SetBackdrop", set_backdrop),
+            (c"SetBackdropColor", set_backdrop_color),
+            (c"SetBackdropBorderColor", set_backdrop_border_color),
+            (c"GradientRaw", gradient_raw),
+        ];
+        for &(name, func) in methods {
+            ffi::set_field_cfunc(l, m, name, func);
+        }
+    }
 }

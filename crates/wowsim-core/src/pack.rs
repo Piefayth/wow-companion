@@ -1,5 +1,4 @@
 use crate::{assets::Assets, text::Fonts, tree::Tree, vm::Simulator};
-use mlua::LuaSerdeExt;
 use serde_json::Value;
 use std::{fs, path::Path};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -78,16 +77,13 @@ pub fn load(root: &Path) -> Result<Simulator> {
             },
         );
     }
-    let sim = Simulator::new(
+    let mut sim = Simulator::new(
         tree,
         art,
         data["items"].as_array().ok_or("missing item data")?,
     )?;
 
-    sim.lua
-        .load(include_str!("art.lua"))
-        .set_name("@art.lua")
-        .call::<()>(sim.lua.to_value(&data["art"])?)?;
-    sim.lua.load("function print(...) end").exec()?;
+    sim.call_chunk_json(include_str!("art.lua"), "@art.lua", &data["art"])?;
+    sim.exec("function print(...) end")?;
     Ok(sim)
 }

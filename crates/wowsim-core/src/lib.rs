@@ -2,6 +2,8 @@
 //! Supply fonts and images as bytes. All positions are bottom-left UI coordinates.
 #[cfg(feature = "lua")]
 mod api;
+#[cfg(feature = "lua")]
+pub mod arena;
 pub mod assets;
 #[cfg(feature = "lua")]
 pub mod boot;
@@ -9,10 +11,10 @@ pub mod boot;
 pub mod inspect;
 mod layout;
 #[cfg(feature = "lua")]
+pub mod lua_ffi;
+#[cfg(feature = "lua")]
 pub mod pack;
 pub mod render;
-#[cfg(feature = "lua")]
-pub mod snapshot;
 pub mod text;
 pub mod tree;
 #[cfg(feature = "lua")]

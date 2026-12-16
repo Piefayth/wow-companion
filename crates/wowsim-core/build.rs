@@ -5,7 +5,6 @@ fn main() {}
 fn main() {
     use std::{env, fs, path::Path, process::Command};
     println!("cargo:rerun-if-changed=src/count.h");
-    println!("cargo:rerun-if-changed=src/snap.h");
     println!("cargo:rerun-if-changed=Cargo.lock");
     // lua-src exposes its compiled library and public headers only. Locate the
     // locked sources through Cargo, including when using a vendored registry.
@@ -65,21 +64,26 @@ fn main() {
         "GCObject *next; unsigned int hash; lu_byte tt;",
     );
     edit(
-        "lobject.h",
-        "  int sizearray;  /* size of `array' array */",
-        "  int sizearray;  /* size of `array' array */\n  unsigned long long mut_seq;",
+        "lstate.h",
+        "stringtable strt;",
+        "stringtable strt; unsigned int serial; struct { lua_Number clock, ours, api; int active, profile; } counts;",
     );
     edit(
         "lstate.h",
-        "stringtable strt;",
-        "stringtable strt; unsigned int serial; unsigned long long mut_seq; struct { lua_Number clock, ours, api; int active, profile; } counts;",
+        "lua_CFunction panic;",
+        "lua_CFunction panic;\n  unsigned int rng_state;",
     );
     edit(
         "lstate.c",
         "L->tt = LUA_TTHREAD;",
-        "L->tt = LUA_TTHREAD; L->hash = g->serial = 0; g->mut_seq = 0;
+        "L->tt = LUA_TTHREAD; L->hash = g->serial = 0;
          g->counts.active = g->counts.profile = 0;
          g->counts.clock = g->counts.ours = g->counts.api = 0;",
+    );
+    edit(
+        "lstate.c",
+        "g->panic = NULL;",
+        "g->panic = NULL;\n  g->rng_state = 1u;",
     );
     edit(
         "lgc.c",
@@ -95,6 +99,33 @@ fn main() {
         "ltable.c",
         "hashpointer(t, gcvalue(key))",
         "hashmod(t, gcvalue(key)->gch.hash)",
+    );
+    // Keep math.random / math.randomseed state inside global_State (in the VM arena)
+    // instead of the process/thread C runtime rand() state so snapshot/restore is exact.
+    edit(
+        "lmathlib.c",
+        "#include \"lualib.h\"",
+        "#include \"lualib.h\"\n#include \"lstate.h\"",
+    );
+    edit(
+        "lmathlib.c",
+        "static int math_random (lua_State *L) {",
+        "static int wowsim_rand (lua_State *L) {\n\
+  global_State *g = G(L);\n\
+  g->rng_state = g->rng_state * 214013u + 2531011u;\n\
+  return (int)((g->rng_state >> 16) & 0x7fff);\n\
+}\n\
+static int math_random (lua_State *L) {",
+    );
+    edit(
+        "lmathlib.c",
+        "rand()%RAND_MAX",
+        "wowsim_rand(L)%RAND_MAX",
+    );
+    edit(
+        "lmathlib.c",
+        "srand(luaL_checkint(L, 1));",
+        "G(L)->rng_state = (unsigned int)luaL_checkint(L, 1);",
     );
     // The addon also builds string keys from widget identities.
     edit(
@@ -112,72 +143,7 @@ fn main() {
     edit(
         "ldblib.c",
         "static const luaL_Reg dblib[] = {",
-        "#include \"count.h\"\n#include \"snap.h\"\nstatic const luaL_Reg dblib[] = {\n{\"counter\", counter}, {\"instructions\", instructions},",
-    );
-    edit(
-        "ltable.c",
-        "  t->sizearray = 0;",
-        "  t->sizearray = 0;\n  t->mut_seq = 0;",
-    );
-    edit(
-        "ltable.c",
-        "  t->flags = 0;",
-        "  t->flags = 0;\n  t->mut_seq = ++G(L)->mut_seq;",
-    );
-    edit(
-        "ltable.c",
-        "  const TValue *p = luaH_getnum(t, key);",
-        "  t->mut_seq = ++G(L)->mut_seq;\n  const TValue *p = luaH_getnum(t, key);",
-    );
-    edit(
-        "ltable.c",
-        "  const TValue *p = luaH_getstr(t, key);",
-        "  t->mut_seq = ++G(L)->mut_seq;\n  const TValue *p = luaH_getstr(t, key);",
-    );
-    edit(
-        "lapi.c",
-        "      hvalue(obj)->metatable = mt;",
-        "      hvalue(obj)->metatable = mt;\n      hvalue(obj)->mut_seq = ++G(L)->mut_seq;",
-    );
-    edit(
-        "lgc.c",
-        "static void cleartable (GCObject *l) {",
-        "static void cleartable (global_State *g, GCObject *l) {",
-    );
-    edit(
-        "lgc.c",
-        "          setnilvalue(o);  /* remove value */",
-        "          { setnilvalue(o); h->mut_seq = ++g->mut_seq; }  /* remove value */",
-    );
-    edit(
-        "lgc.c",
-        "        setnilvalue(gval(n));  /* remove value ... */",
-        "        setnilvalue(gval(n)); h->mut_seq = ++g->mut_seq;  /* remove value ... */",
-    );
-    edit(
-        "lgc.c",
-        "  cleartable(g->weak);  /* remove collected objects from weak tables */",
-        "  cleartable(g, g->weak);  /* remove collected objects from weak tables */",
-    );
-    edit(
-        "ltable.c",
-        "void luaH_resizearray (lua_State *L, Table *t, int nasize) {",
-        "unsigned long long wowsim_table_mut_seq (lua_State *L, int idx) {\n\
-  return hvalue(L->base + (idx - 1))->mut_seq;\n\
-}\n\
-void wowsim_table_set_mut_seq (lua_State *L, int idx, unsigned long long seq) {\n\
-  hvalue(L->base + (idx - 1))->mut_seq = seq;\n\
-}\n\
-void wowsim_table_caps (lua_State *L, int idx, int *nasize, int *nhsize) {\n\
-  Table *t = hvalue(L->base + (idx - 1));\n\
-  *nasize = t->sizearray;\n\
-  *nhsize = (t->node == dummynode) ? 0 : sizenode(t);\n\
-}\n\
-void wowsim_table_resize (lua_State *L, int idx, int nasize, int nhsize) {\n\
-  Table *t = hvalue(L->base + (idx - 1));\n\
-  resize(L, t, nasize, nhsize);\n\
-}\n\
-void luaH_resizearray (lua_State *L, Table *t, int nasize) {",
+        "#include \"count.h\"\nstatic const luaL_Reg dblib[] = {\n{\"counter\", counter}, {\"instructions\", instructions},",
     );
     build
         .include(out)
