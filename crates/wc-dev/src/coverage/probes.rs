@@ -54,6 +54,14 @@ pub(super) fn instrument(file: &str, code: &str) -> Result<String> {
             ),
         ],
         "WowCompanion_Panels/Panel.lua" => &[
+            (
+                "local st = slotState(slot)\n\tlocal saved = copyData(spec)",
+                "local st = slotState(slot) if slot == currentSlot() then __wc.incoming(P) end\n\tlocal saved = copyData(spec)",
+            ),
+            (
+                "return \"panel closed\"\n\tend\n\tlocal saved",
+                "return \"panel closed\"\n\tend\n\tif slot == currentSlot() then __wc.incoming(P) end local saved",
+            ),
             ("return K.panel, pad", "__wc.panel(K.panel, pad, P) return K.panel, pad"),
             (
                 "local keep = keepLive and prior",

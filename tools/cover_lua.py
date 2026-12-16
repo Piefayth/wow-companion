@@ -40,7 +40,7 @@ def start():
     def emit(row):
         cells.write(row if isinstance(row, bytes) else row.encode())
 
-    def chunk(text, name=None):
+    def chunk(text, name):
         if isinstance(text, str):
             text = text.encode("utf-8", "surrogateescape")
         if not text or text.startswith(b"\x1bLua"):
@@ -56,7 +56,11 @@ def start():
             path = next((p for p in paths if label == p or label.endswith("/" + p)), None)
             if not path:
                 raise ValueError(f"ambiguous unnamed Lua chunk: {paths}")
-        return (root / "chunks" / path).read_bytes()
+        # Lua 5.1 dumps store one source string after the 12-byte header.
+        # Children inherit it. Keep the caller's name for debug.getinfo readers.
+        data = (root / "chunks" / path).read_bytes()
+        source = os.fsencode(name if name is not None else text) + b"\0"
+        return data[:12] + len(source).to_bytes(8, "little") + source + data[20 + int.from_bytes(data[12:20], "little"):]
 
     class LuaRuntime(lua51.LuaRuntime):
         def __init__(self, *args, **kwargs):
@@ -66,10 +70,10 @@ def start():
             super().execute(observe, os.fsencode(hook), chunk, emit, name="@cover.lua")
 
         def execute(self, code, *args, **kwargs):
-            return super().execute(chunk(code, kwargs.get("name")) or code, *args, **kwargs)
+            return super().execute(chunk(code, kwargs.get("name", "<python>")) or code, *args, **kwargs)
 
         def compile(self, code, **kwargs):
-            return super().compile(chunk(code, kwargs.get("name")) or code, **kwargs)
+            return super().compile(chunk(code, kwargs.get("name", "<python>")) or code, **kwargs)
 
     lua51.LuaRuntime = LuaRuntime
     inputs.instrument_children(

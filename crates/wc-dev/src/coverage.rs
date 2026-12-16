@@ -1,4 +1,4 @@
-//! On demand only. Neither verify nor the release gate starts a collector.
+//! On demand only. Never run by tests, verify (including changed), CI or release.
 //! One private directory per test file, inherited by all its Python and native children.
 mod bytecode;
 mod probes;
@@ -46,18 +46,24 @@ fn tests(requested: Vec<String>, player: &Path) -> Result<Vec<String>> {
 
 pub fn execute(action: Action) -> Result<bool> {
     let root = std::path::absolute("target/coverage")?;
-    let Action::Run { tests: requested } = action else {
-        return report::write(&root);
-    };
-    let player = source::checkout()?.join("player/addons");
-    let tests = tests(requested, &player)?;
-    let start = Instant::now();
     fs::create_dir_all(&root)?;
     let _lock = fs::File::options()
         .create(true)
         .write(true)
         .share_mode(0)
         .open(root.join("lock"))?;
+    let Action::Run { tests: requested } = action else {
+        return report::write(&root);
+    };
+    let player = source::checkout()?.join("player/addons");
+    let tests = tests(requested, &player)?;
+    let start = Instant::now();
+    for file in ["coverage.txt", "behaviour.tsv", "lines.tsv", "functions.txt"] {
+        let path = root.join(file);
+        if path.exists() {
+            fs::remove_file(path)?;
+        }
+    }
     let traces = root.join("traces");
     if traces.exists() {
         fs::remove_dir_all(&traces)?;

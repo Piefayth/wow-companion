@@ -172,6 +172,6 @@ fn nested_functions_and_same_line_closures_are_distinct() -> Result<()> {
     assert_eq!(funcs.len(), 3);
     assert!(!funcs[0].lines.contains_key(&1));
     assert_ne!(funcs[1].lines[&2], funcs[2].lines[&2]);
-    assert_eq!(lua.load(bytes).eval::<i32>().unwrap(), 2);
+    assert_eq!(lua.load(bytes).call::<i32>(()).unwrap(), 2);
     Ok(())
 }

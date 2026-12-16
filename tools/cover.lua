@@ -30,6 +30,7 @@ end
 -- Snapshot before dispatch. A binding is a possible attempt, including while a
 -- page has to refuse it. Never execute a command or build a menu to find out.
 local C, pages, owners, seen, keys = {}, {}, {}, {}, {}
+local getinfo, addon = debug.getinfo, {}
 __wc = C
 local function record(screen, state, input, hit)
     local row = table.concat({hit and "hit" or "bound", screen, state, input}, "\t") .. "\n"
@@ -54,12 +55,22 @@ local function snapshot(d)
         elseif m and m.items then state = #m.items == 0 and "empty" or "populated" end
     elseif t then
         local place = t:Top()
+        -- A fixture can push an invented page onto a real tab. Only a page
+        -- whose row builder has tagged addon instructions belongs in the map.
+        local build = place.items
+        if not build then return end
+        if addon[build] == nil then
+            addon[build] = (next(getinfo(build, "L").activelines) or 0) < 0
+        end
+        if not addon[build] then return end
         local id = place.id and tostring(place.id):match("^[^:]+") or place.kind
         screen = screen .. "/" .. (id or "front")
         item = t:InputRow()
         local entry = item and item.e
-        if id == "send" and WC.Mail and WC.Mail.Sending and WC.Mail.Sending() then
-            state = "send " .. WC.Mail.Sending().state
+        local sending = id == "send" and WC.Mail and WC.Mail.Sending and WC.Mail.Sending()
+        if sending then
+            state = "send " .. sending.state
+            if not WC.Mail.Open() then state = state .. " / mailbox closed" end
         elseif t.wait then state = "loading"
         elseif entry and entry.checking then state = "price checking"
         elseif entry and entry.failed then state = "price failed"
@@ -71,7 +82,7 @@ local function snapshot(d)
         elseif t.formFocus then state = "form"
         elseif t.items then state = #t.items == 0 and "empty" or "populated" end
     elseif d.panel then
-        state = d.panel.IsLive() and "live" or "saved"
+        state = not d.panel.IsOpen() and "closed" or d.panel.IsLive() and "live" or "saved"
     end
     if t and (t.armedTap or t.hold and not t.hold.upAt) then state = "press pending"
     elseif t and t.confirming then state = "confirming" end
@@ -90,7 +101,7 @@ local function action(screen, press)
     if not press then return end
     if press.words == "Guide me" or press.label == "Guide me" then return "guide" end
     if press.words == "Stop guiding" or press.label == "Stop guiding" then return "stop guiding" end
-    if not (press.secure or press.hold or press.wait) then return end
+    if not (press.secure or press.hold or press.words == "Post") then return end
     return ({["Counter/selling"]="post", ["Counter/yours"]="cancel", ["Counter/buy"]="buy or bid",
         ["Counter/send"]="send", ["Counter/inbox"]="mail", ["Counter/bids"]="bid"})[screen]
 end
@@ -99,9 +110,14 @@ local function observe(d, actual, story)
     if not d or not d.page or not d.page.pad and not d.pad then return end
     local pad = d.pad or d.page.pad
     local screen, state, item = snapshot(d)
+    if not screen then return end
     if story then state = "story " .. story end
     local function bound(input, verb)
         record(screen, state, input .. (verb and " / " .. verb or ""), input == actual)
+    end
+    if d.panel then
+        bound("New panel")
+        if not d.panel.IsOpen() then return end
     end
     if not (WC.Mouse and WC.Mouse()) then
         if pad.crossDown then bound("Cross", action(screen, item and item.action)) end
@@ -112,7 +128,9 @@ local function observe(d, actual, story)
         if pad.move or pad.scroll then bound("Up") bound("Down") end
         if pad.move or pad.step then bound("Left") bound("Right") end
         if pad.square or pad.squarePress then
-            bound("Square", d.guide or action(screen, item and item.secondary))
+            local press = item and item.secondary
+            if d.nav and actual == "Square" then press = {words=pad.squareLabel()} end
+            bound("Square", action(screen, press))
         end
         if pad.openMenu or pad.menu then bound("Triangle") end
         if d.window then
@@ -157,9 +175,10 @@ function C.tab(page, name)
 end
 function C.guide(page, ...)
     local d = pages[page]
-    if d then
-        d.guide = action(d.name, {words=(...)})
-        observe(d)
+    local verb = d and action(d.name, {words=(...)})
+    if verb then
+        local screen, state = snapshot(d)
+        record(screen, state, "Square / " .. verb, false)
     end
     return ...
 end
@@ -219,6 +238,10 @@ function C.panel(page, pad, panel)
     pages[page] = {name="Panel", page=page, pad=pad, panel=panel, window=true}
     observe(pages[page])
 end
+function C.incoming(panel)
+    local screen, state = snapshot({name="Panel", panel=panel})
+    record(screen, state, "New panel", true)
+end
 function C.click(b, button, double)
     while b and not pages[b] do b = b:GetParent() end
     if b then observe(pages[b], double and "Double click" or button == "RightButton" and "Right click" or "Left click") end
@@ -227,13 +250,13 @@ function C.verb(owner, a, hit)
     local d = owners[owner]
     if not d or not a or a.disabled or not WC.Mouse() then return end
     local screen, state = snapshot(d)
+    if not screen then return end
     local verb = action(screen, a.press or a)
     record(screen, state, "Click verb" .. (verb and " / " .. verb or ""), hit)
 end
 function C.story(screen, state)
     local w = WC.WindowStore.Built()
     if not w then return end
-    local p = screen == "agent:panel" and WC.WindowStore.Panel() or w.pages[w.currentTab]
+    local p = screen == "agent:panel" and WC.WindowStore.PanelProvider().page() or w.pages[w.currentTab]
     observe(pages[p], nil, screen .. " " .. state)
 end
-
