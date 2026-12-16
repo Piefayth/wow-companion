@@ -32,38 +32,40 @@ for _, name in ipairs({ "GetTime", "debugprofilestop", "GetCursorPosition", "IsH
 	if _G[name] then library[_G[name]] = nil end
 end
 
-local phase
+local phase, profileKB
 local function sample(value)
+	local before = gc("count")
 	local prof = P.profile
 	if type(value) ~= "number" then
 		local name = value or "?"
 		prof.api[name] = (prof.api[name] or 0) + 1
-		return
-	end
-	local seen, level = {}, 2
-	while true do
-		local info = getinfo(level, "S")
-		if not info then break end
-		if info.what == "Lua" then
-			local key = info.short_src .. ":" .. info.linedefined
-			if not seen[key] then
-				seen[key] = true
-				prof.incl[key] = (prof.incl[key] or 0) + value
+	else
+		local seen, level = {}, 2
+		while true do
+			local info = getinfo(level, "S")
+			if not info then break end
+			if info.what == "Lua" then
+				local key = info.short_src .. ":" .. info.linedefined
+				if not seen[key] then
+					seen[key] = true
+					prof.incl[key] = (prof.incl[key] or 0) + value
+				end
+				if level == 2 then prof.self[key] = (prof.self[key] or 0) + value end
 			end
-			if level == 2 then prof.self[key] = (prof.self[key] or 0) + value end
+			level = level + 1
 		end
-		level = level + 1
 	end
+	profileKB = profileKB + gc("count") - before
 end
 
 local function phased(name, fn)
 	return function(...)
 		if not P.armed or phase then return fn(...) end
-		phase = true
+		phase, profileKB = true, 0
 		if counting then debug.counter(library, P.sampling and sample) end
 		local before, start = gc("count"), not counting and wall()
 		local ok, err = pcall(fn, ...)
-		local bytes = (gc("count") - before) * 1024
+		local bytes = (gc("count") - before - profileKB) * 1024
 		local ms = start and wall() - start or 0
 		local ours, api
 		if counting then ours, api = debug.counter() end

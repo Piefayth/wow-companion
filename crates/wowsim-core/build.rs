@@ -53,8 +53,10 @@ fn main() {
         fs::write(path, code.replace(old, new)).unwrap();
     };
 
-    // Keep the string hash in the common header. On 64-bit Lua this uses
-    // padding in the other objects. Neither equality nor object sizes change.
+    // Lua 5.1 hashes reference keys by address. That changes both iteration
+    // order and whether a deleted slot can be reused without resizing. Use
+    // the creation serial instead. Sharing the string hash field fits the
+    // other objects' padding on 64-bit Lua and leaves equality alone.
     edit("lobject.h", "    unsigned int hash;", "");
     edit(
         "lobject.h",
@@ -69,7 +71,9 @@ fn main() {
     edit(
         "lstate.c",
         "L->tt = LUA_TTHREAD;",
-        "L->tt = LUA_TTHREAD; L->hash = g->serial = 0; g->counts.active = g->counts.profile = 0; g->counts.clock = g->counts.ours = g->counts.api = 0;",
+        "L->tt = LUA_TTHREAD; L->hash = g->serial = 0;
+         g->counts.active = g->counts.profile = 0;
+         g->counts.clock = g->counts.ours = g->counts.api = 0;",
     );
     edit(
         "lgc.c",
@@ -86,6 +90,7 @@ fn main() {
         "hashpointer(t, gcvalue(key))",
         "hashmod(t, gcvalue(key)->gch.hash)",
     );
+    // The addon also builds string keys from widget identities.
     edit(
         "lbaselib.c",
         "#include \"lualib.h\"",
@@ -93,8 +98,10 @@ fn main() {
     );
     edit(
         "lbaselib.c",
-        "lua_pushfstring(L, \"%s: %p\", luaL_typename(L, 1), lua_topointer(L, 1));",
-        "lua_pushfstring(L, \"%s: %d\", luaL_typename(L, 1), iscollectable(L->base) ? gcvalue(L->base)->gch.hash : 0);",
+        "lua_pushfstring(L, \"%s: %p\"",
+        "if (iscollectable(L->base))
+           lua_pushfstring(L, \"%s: %d\", luaL_typename(L, 1), (int)gcvalue(L->base)->gch.hash);
+         else lua_pushfstring(L, \"%s: %p\"",
     );
     edit(
         "ldblib.c",

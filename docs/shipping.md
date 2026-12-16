@@ -47,7 +47,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - `WowCompanion_Link` (12 files): The bridge to the companion on your PC: its messages, dictation into the chat box, the data strip, the minimap status.
 - `WowCompanion_Loot` (4 files): What your kills, skinning, gathering and fishing give, per creature, node and zone, from Harvest's records, for the Compendium, the tooltips and the agents.
 - `WowCompanion_Mailbox` (1 file): Messages from the companion, and conversation lines the game has not saved yet. Read at every load.
-- `WowCompanion_Market` (13 files): Every auction house listing at each full scan, so what sells can be worked out between scans; trading there, with a record of every buy, post and sale. Its prices are read on the Compendium's item pages and Market list.
+- `WowCompanion_Market` (14 files): Every auction house listing at each full scan, so what sells can be worked out between scans; trading there, with a record of every buy, post and sale. Its prices are read on the Compendium's item pages and Market list.
 - `WowCompanion_Nav` (30 files): An arrow pointing the way to where the Compendium, Errands or the agents aim.
 - `WowCompanion_Panels` (3 files): The Agent Chat side panel: rich pages, maps, charts, live values, views and panel history.
 - `WowCompanion_Pins` (6 files): Pins and the arrow's way on the minimap and the world map.
@@ -516,7 +516,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - tools/shot.ps1
 - tools/taint_audit.py
 
-## Source (171)
+## Source (173)
 
 - Cargo.lock
 - Cargo.toml
