@@ -1326,6 +1326,9 @@ def run_real_packs_suite() -> dict[str, Any]:
         end
 
         -- ===== B4: Targeted full-pack nav.find queries (fast because name-filtered or object) =====
+        -- Drop weak-table catalogue entries settled in B1 deterministically rather than
+        -- depending on incremental GC phase between B1 and B4.
+        collectgarbage("collect")
         local function findIds(q)
             local out = {}
             for _, h in ipairs(nav.find(q) or {}) do
