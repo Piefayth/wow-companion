@@ -39,10 +39,11 @@ pub(crate) fn command(
     begin: impl Fn(&str) -> io::Result<()>,
     submit: impl Fn(&str, &str, &str) -> io::Result<u64>,
 ) -> io::Result<Option<u64>> {
-    // the settings page's answer (src/settings_page.rs), if a command has one
-    let page = |key: &str, status: Option<Msg>| {
-        if let Some(status) = status {
-            send(&status.text("submission", key));
+    // the settings page's answer (src/settings_page.rs), if a command has one,
+    // after the status it depends on (a new tab listed before `created` names it)
+    let page = |key: &str, answer: Option<Msg>| {
+        if let Some(answer) = answer {
+            crate::channel::answer(answer.text("submission", key), vec![("status", crate::settings_page::current())]);
         }
     };
     crate::audit::note("cmd", "", line);

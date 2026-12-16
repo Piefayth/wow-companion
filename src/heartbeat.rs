@@ -19,7 +19,7 @@ use std::{
 
 /// Seconds between swaps; Status.lua calls it down after three missed swaps.
 const EVERY: Duration = Duration::from_secs(4);
-/// How soon a changed mic or setting is told (`status`): a quarter second, so
+/// How soon a changed mic or setting is held as `status`: a quarter second, so
 /// the settings page's "applying" ends about as soon as the change is taken.
 const TICK: Duration = Duration::from_millis(250);
 
@@ -34,16 +34,12 @@ pub fn start(addons: &Path, ready: fn() -> bool) {
     thread::spawn(move || {
         let [a, b] = bells(&addons);
         let mut on_a = true;
-        // the UI session, mic state, settings and mics listed the game was last
-        // told (`status`; the settings count up as the voice loop takes a
-        // change). A session is the channel's (session.rs): Link's load count
-        // and when Wow.exe started, so a fresh launch, which saves nothing, is a
-        // new one too; told while the game was closed, it is told again once the
-        // game runs
-        let mut told = None;
-        // the mics are looked up at each beat (listing them is slow); the session
-        // is the watcher's (session.rs)
-        let mut stamp = None;
+        // the mic state, settings and mics last held as `status` (the settings
+        // count up as the voice loop takes a change): channel::hold keeps it, and
+        // the game reads it at every load and slot, so nothing here knows or asks
+        // whether the game has it
+        let mut held = None;
+        // the mics are looked up at each beat (listing them is slow)
         let mut mics = Vec::new();
         let mut settings_mtime = None;
         let mut beat_at = Instant::now();
@@ -56,15 +52,14 @@ pub fn start(addons: &Path, ready: fn() -> bool) {
             }
             let beat = Instant::now() >= beat_at;
             if beat {
-                stamp = crate::session::current().map(|session| session.key());
                 mics = wow_companion_voice::input_names();
                 settings_mtime = wow_companion_settings::Settings::path()
                     .and_then(|path| fs::metadata(path).ok()?.modified().ok());
             }
-            let now = (stamp.clone(), !wow_companion_voice::MIC_GONE.load(Ordering::Relaxed), wow_companion_voice::APPLIED.load(Ordering::SeqCst), mics.clone(), settings_mtime);
-            if told.as_ref() != Some(&now) {
-                crate::channel::send(&crate::settings_page::status(now.1, &now.3));
-                told = Some(now);
+            let now = (!wow_companion_voice::MIC_GONE.load(Ordering::Relaxed), wow_companion_voice::APPLIED.load(Ordering::SeqCst), mics.clone(), settings_mtime);
+            if held.as_ref() != Some(&now) {
+                crate::channel::hold("status", crate::settings_page::status(now.0, &now.2));
+                held = Some(now);
             }
             if !beat {
                 thread::sleep(TICK);

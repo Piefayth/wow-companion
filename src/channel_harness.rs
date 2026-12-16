@@ -280,7 +280,7 @@ impl InboxIo for World {
 impl ChannelIo for World {
     fn game_running(&mut self) -> bool { self.game.is_some() }
     fn sent(&mut self) -> Option<u32> { inbox::sent_with(self) }
-    fn send(&mut self, messages: &[Msg], allow: fn(&Msg) -> bool) -> Result<u32, Refused> { inbox::send_with(self, messages, allow) }
+    fn send(&mut self, batch: &inbox::Batch, allow: fn(&Msg) -> bool) -> Result<Option<u32>, Refused> { inbox::send_with(self, batch, allow) }
     fn rewrite(&mut self) -> io::Result<()> {
         let mail = InboxIo::mail(self);
         inbox::rewrite_with(self, move || mail)

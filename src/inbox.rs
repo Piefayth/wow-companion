@@ -115,6 +115,21 @@ pub(crate) struct Writes {
     /// every later send buzzed it again).
     #[serde(default)]
     alerted: bool,
+    /// State (`hold`): the newest value of each key (the settings page's
+    /// status, the usage footer), numbered by `version`, kept across sessions
+    /// and carried in Mail.lua at every load and every slot until a newer value
+    /// replaces it, so no sender tracks whether the game has it.
+    #[serde(default)]
+    state: std::collections::BTreeMap<String, Held>,
+    #[serde(default)]
+    version: u64,
+}
+
+/// A held value: its number and its Lua message.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Held {
+    v: u64,
+    lua: String,
 }
 
 impl Writes {
@@ -127,11 +142,26 @@ impl Writes {
         let key = session.key();
         match kept {
             Some(writes) if writes.session == key => writes,
-            Some(writes) if (writes.session.account.is_none() || writes.session.account == key.account) && writes.session.number == key.number => {
-                Writes { session: key, writes: vec![Vec::new(); writes.writes.len()], ..Writes::default() }
+            Some(writes) if writes.session.account.is_none() || writes.session.account == key.account => {
+                // the held state outlives the session; its writes do not
+                let count = if writes.session.number == key.number { writes.writes.len() } else { 0 };
+                Writes { session: key, writes: vec![Vec::new(); count], state: writes.state, version: writes.version, ..Writes::default() }
             }
             _ => Writes { session: key, ..Writes::default() },
         }
+    }
+
+    /// Hold `lua` as `key`'s value, at unix millisecond `now`; false when it
+    /// already is. Numbers only grow, past every earlier one and past the
+    /// clock, so a lost inbox.json never numbers a value below one the game
+    /// has already applied.
+    fn hold(&mut self, key: &str, lua: String, now: u64) -> bool {
+        if self.state.get(key).is_some_and(|held| held.lua == lua) {
+            return false;
+        }
+        self.version = (self.version + 1).max(now);
+        self.state.insert(key.to_string(), Held { v: self.version, lua });
+        true
     }
 
     /// Add a batch as the next write, at unix second `now`, and return its
@@ -174,8 +204,9 @@ impl Writes {
     }
 
     /// The whole file: the session, its last write and every write (a write
-    /// left with nothing still says its number), then the ledger's `lines` and
-    /// `jobs`.
+    /// left with nothing still says its number), the held state, then the
+    /// ledger's `lines` and `jobs`.
+    #[cfg(test)]
     fn lua(&self, lines: &[Msg], jobs: &[Msg], stream: Option<&str>) -> String {
         self.lua_at(lines, jobs, stream, SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or_default())
     }
@@ -195,10 +226,11 @@ impl Writes {
             "-- Written by the companion (src/inbox.rs) at every send and every change of\n\
              -- the ledger: this session's writes, every conversation line the game has\n\
              -- not saved yet, and every request's state. Do not edit.\n\
-             WowCompanion_Mail = {{ {stream}written = {written}, owner = {owner}, session = {}, bell = {}, writes = {}, lines = {}, jobs = {} }}\n",
+             WowCompanion_Mail = {{ {stream}written = {written}, owner = {owner}, session = {}, bell = {}, writes = {}, state = {}, lines = {}, jobs = {} }}\n",
             self.session.number,
             self.writes.len(),
             list(writes),
+            list(self.state.iter().map(|(key, held)| format!("{{ key = {}, v = {}, msg = {} }}", message::lua_string(key), held.v, held.lua)).collect()),
             list(lines.iter().map(Msg::lua).collect()),
             list(jobs.iter().map(Msg::lua).collect()),
         )
@@ -398,13 +430,32 @@ impl std::fmt::Display for Refused {
 /// Send `messages` as the session's next write and ring its bell; returns its
 /// number. Every bell up to it is rung after, so one that could not be rung at
 /// its own send rings with the next and the game, asking it, goes on.
-pub(crate) fn send(addons: &Path, messages: &[Msg], allow: fn(&Msg) -> bool) -> Result<u32, Refused> {
+pub(crate) fn send(addons: &Path, batch: &Batch, allow: fn(&Msg) -> bool) -> Result<Option<u32>, Refused> {
     let cursor = WRITING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    send_with(&mut Disk { addons, cursor: cursor.as_ref() }, messages, allow)
+    send_with(&mut Disk { addons, cursor: cursor.as_ref() }, batch, allow)
 }
 
-/// `send`'s decisions, against any `Io`.
-pub(crate) fn send_with(io: &mut impl Io, messages: &[Msg], allow: fn(&Msg) -> bool) -> Result<u32, Refused> {
+/// What one delivery asks of the inbox.
+#[derive(Default)]
+pub(crate) struct Batch {
+    /// Events, in order: each applied once, in this session or never.
+    pub(crate) messages: Vec<Msg>,
+    /// State: the newest value of each key.
+    pub(crate) holds: Vec<(String, Msg)>,
+    /// Open the session with a write of its own when it has none yet: the
+    /// game's first slot, which its stream joins on.
+    pub(crate) open: bool,
+    /// Held keys gone.
+    pub(crate) retire: Vec<String>,
+    /// Keep the held values and write nothing: the game is closed.
+    pub(crate) quiet: bool,
+}
+
+/// `send`'s decisions, against any `Io`: the batch's values held, then a write
+/// for its events (or a changed value, or the opening) when a bell is left and
+/// the game can read it. Ok(None): nothing to write, or values held for the
+/// next slot or load.
+pub(crate) fn send_with(io: &mut impl Io, batch: &Batch, allow: fn(&Msg) -> bool) -> Result<Option<u32>, Refused> {
     let session = io.session().map_err(Refused::Later)?;
     if !io.mailbox() {
         return Err(Refused::Never(io::Error::other(format!("the {MAILBOX} addon is not installed (`wow-companion install`)"))));
@@ -412,13 +463,29 @@ pub(crate) fn send_with(io: &mut impl Io, messages: &[Msg], allow: fn(&Msg) -> b
     let set = session.set();
     let old = io.load().map_err(Refused::Later)?;
     let mut writes = settled(io, &session, old).map_err(Refused::Later)?;
+    let before = writes.clone();
+    let now = io.now();
+    let retired = batch.retire.iter().fold(false, |any, key| writes.state.remove(key).is_some() | any);
+    let held = batch.holds.iter().fold(retired, |any, (key, msg)| writes.hold(key, msg.lua(), now.1 as u64) | any);
+    let events = batch.messages.iter().any(|msg| allow(msg));
+    let open = batch.open && writes.writes.is_empty();
+    let full = writes.writes.len() as u32 >= SLOTS;
+    if session.account.is_none() || full || batch.quiet || !(events || held || open) {
+        if held {
+            // kept for the game's next slot or load
+            let (lines, jobs) = io.mail();
+            io.keep(&writes).map_err(Refused::Later)?;
+            publish(io, &writes, &lines, &jobs).map_err(Refused::Later)?;
+        }
+        if !events { return Ok(None) }
+    }
     // no owner yet: the game reads an empty inbox, so no write is made and no
     // bell rung for it; lines wait in the ledger's mailbox until the first
     // /reload saves the owner
     if session.account.is_none() {
         return Err(Refused::Never(io::Error::other("the game has not saved its owner yet: its first /reload does, and the companion's messages reach it after that")));
     }
-    if writes.writes.len() as u32 >= SLOTS {
+    if full {
         // nothing can reach the game to say so; the pad can, once a session
         if !writes.alerted {
             writes.alerted = true;
@@ -427,8 +494,7 @@ pub(crate) fn send_with(io: &mut impl Io, messages: &[Msg], allow: fn(&Msg) -> b
         }
         return Err(Refused::Never(io::Error::other(format!("all {SLOTS} bells of this UI session are rung: `send reload`, or Reload in game"))));
     }
-    let before = writes.clone();
-    let n = writes.add_with(messages, io.now().0, allow);
+    let n = writes.add_with(&batch.messages, now.0, allow);
     let (lines, jobs) = io.mail();
     io.keep(&writes).map_err(Refused::Later)?;
     // the inbox never got this write: neither has the record of it
@@ -448,7 +514,7 @@ pub(crate) fn send_with(io: &mut impl Io, messages: &[Msg], allow: fn(&Msg) -> b
         }
     }
     io.note("bell", &format!("ring {} (write {n})", bells::bell_name(set, n)));
-    Ok(n)
+    Ok(Some(n))
 }
 
 /// The inbox made `session`'s (`Writes::for_session`), written at once when that
@@ -719,7 +785,7 @@ mod tests {
             "session = 8, bell = 3, writes = { \
              { n = 1, messages = { { kind = \"heard\", job = 2 } } }, \
              { n = 2, messages = { { kind = \"progress\", started = true, job = 1 } } }, \
-             { n = 3, messages = { { kind = \"progress\", text = \"writing\", job = 1 } } } }, lines = { }, jobs = { } }\n"
+             { n = 3, messages = { { kind = \"progress\", text = \"writing\", job = 1 } } } }, state = { }, lines = { }, jobs = { } }\n"
         );
         // a write left with nothing still says its number, so a gap is a loss
         writes.add(&[progress(1, "done")], 0);
@@ -768,7 +834,7 @@ mod tests {
             "session = 8, bell = 6, writes = { { n = 1, messages = { } }, { n = 2, messages = { } }, { n = 3, messages = { } }, \
              { n = 4, messages = { { kind = \"stopped\" } } }, \
              { n = 5, messages = { { kind = \"read\", key = \"17969287765925\" } } }, \
-             { n = 6, messages = { { kind = \"read\", key = \"42\" } } } }, lines = { }, jobs = { } }\n"
+             { n = 6, messages = { { kind = \"read\", key = \"42\" } } } }, state = { }, lines = { }, jobs = { } }\n"
         );
         assert!(writes.lua(&[], &[], None).len() < baseline + 300, "the inbox is back to its size, give or take three numbered writes");
     }
@@ -818,7 +884,7 @@ mod tests {
         let job = crate::message::job_entry(5, "l1", crate::message::State::Running);
         assert_eq!(
             body(&Writes::default(), &[line], &[job]),
-            "session = 0, bell = 0, writes = { }, lines = { { kind = \"log\", slot = \"l1\", n = 0, who = \"you\", text = \"hi\" } }, \
+            "session = 0, bell = 0, writes = { }, state = { }, lines = { { kind = \"log\", slot = \"l1\", n = 0, who = \"you\", text = \"hi\" } }, \
              jobs = { { job = 5, slot = \"l1\", state = \"running\" } } }\n"
         );
         assert!(Writes::default().lua(&[], &[], None).contains("WowCompanion_Mail = { written = "));

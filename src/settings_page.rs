@@ -226,29 +226,25 @@ pub(crate) fn status(mic: bool, mics: &[voice::Input]) -> Msg {
     };
     let roster = Roster::read(&file);
     let settings = conversations(settings, &file, &roster, &running.agent);
-    let mut msg = Msg::new("status").flag("mic", mic).msg("settings", settings);
-    if let Some(binding) = voice::active_capture() {
-        msg = msg.text("binding", &binding);
-    }
-    msg
+    Msg::new("status").flag("mic", mic).msg("settings", settings)
 }
 
-/// `status` as it stands now.
-fn current() -> Msg {
+/// `status` as it stands now: the state an answer holds before it (requests.rs).
+pub(crate) fn current() -> Msg {
     status(!voice::MIC_GONE.load(std::sync::atomic::Ordering::Relaxed), &voice::input_names())
 }
 
-/// `status` with what went wrong in the row of `key`: `bind` or `set`.
+/// The answer saying what went wrong in the row of `key`: `bind` or `set`.
 fn refuse(field: &'static str, key: &str, why: &str) -> Msg {
     println!("  settings page: {field} {key} refused: {why}");
-    current().msg(field, Msg::table().text("key", key).text("error", why))
+    Msg::new("answer").msg(field, Msg::table().text("key", key).text("error", why))
 }
 
 /// `bind <key> <capture> start|cancel|<NAME>+...`: a key set by pressing its buttons (a
 /// pad's, the keyboard's or the mouse's) on the page, every button that went
 /// down named as WoW names it. Returns the `status` to send the page, if any.
 pub(crate) fn bind(key: &str, id: &str, what: &str) -> Option<Msg> {
-    let refused = |why: &str| current().msg("bind", Msg::table().text("key", key).text("capture", id).text("error", why));
+    let refused = |why: &str| Msg::new("answer").msg("bind", Msg::table().text("key", key).text("capture", id).text("error", why));
     let Some(key) = pad::KEYS.iter().find(|each| **each == key).copied() else {
         return Some(refused("The companion has no such button."));
     };
@@ -256,7 +252,7 @@ pub(crate) fn bind(key: &str, id: &str, what: &str) -> Option<Msg> {
         "start" => {
             voice::start_capture(key, id);
             println!("  settings page: waiting for the {key} press");
-            Some(current())
+            Some(Msg::new("answer").text("binding", id))
         }
         "cancel" => {
             voice::finish_capture(key, id);
@@ -274,10 +270,11 @@ pub(crate) fn bind(key: &str, id: &str, what: &str) -> Option<Msg> {
             } else {
                 bound(key, pad::Bound { presses, names })
             };
-            Some(match result {
-                Ok(()) => current(),
-                Err(why) => refused(&why),
-            })
+            // taken: the held status shows the new binding once the voice loop has it
+            match result {
+                Ok(()) => None,
+                Err(why) => Some(refused(&why)),
+            }
         }
     }
 }
@@ -610,7 +607,7 @@ pub(crate) fn set(key: &str, value: &str) -> Option<Msg> {
         return Some(match saved {
             Ok(_) => {
                 println!("  settings page: {key} = {value:?}");
-                let msg = current();
+                let msg = Msg::new("answer");
                 if matches!(key, "tab_new" | "tab_restore") {
                     let field = if key == "tab_new" { "created" } else { "restored" };
                     msg.text(field, value.split_whitespace().next().unwrap())

@@ -31,7 +31,8 @@
 -- talk button's press and release), JOB_MESSAGE(inbox) (a handled message that
 -- names a job or lists jobs: their states for whoever keeps them),
 -- LINK_STEP(step, ok, outcome) (a follow-up step ran), MAILBOX_JOBS(jobs),
--- COMPANION_STATUS(inbox).
+-- COMPANION_STATUS(inbox) (the held status, newest only), COMPANION_ANSWER(inbox)
+-- (the answer to one settings command, after the status it depends on).
 
 local SLOTS_PREFIX = "WowCompanion"
 local SIGNALS = "Interface\\AddOns\\WowCompanion_Link\\Signals\\"
@@ -237,6 +238,14 @@ function handlers.status(inbox)
 	if talk then WC.AfterCombat(function() writeTalkBinding(binding(talk)) end) end
 	WC.Send("COMPANION_STATUS", inbox)
 	return "status: mic " .. tostring(mic)
+end
+
+-- The companion's answer to one settings command (src/settings_page.rs): a
+-- refusal, `binding` (collecting a press), `created` or `restored`. The status
+-- it depends on is held and applied before it.
+function handlers.answer(inbox)
+	WC.Send("COMPANION_ANSWER", inbox)
+	return "answer"
 end
 
 -- A refusal releases its command immediately. The PC supplies the reason.
@@ -681,6 +690,21 @@ local function ourMail(mail)
 	return type(id) == "string" and id:match("^Player%-.+") and type(mail) == "table" and mail.owner == id
 end
 
+-- The inbox's held state (src/inbox.rs `hold`: the settings page's status, the
+-- usage footer): the newest of each key, numbered, read at the load and at every
+-- slot, each number handled once, before the writes so an answer finds the state
+-- it depends on.
+local held = {}
+local function hold(state, label)
+	for _, s in ipairs(type(state) == "table" and state or {}) do
+		if type(s) == "table" and type(s.key) == "string" and type(s.v) == "number"
+			and type(s.msg) == "table" and s.v > (held[s.key] or 0) then
+			held[s.key] = s.v
+			dispatch(s.msg, label)
+		end
+	end
+end
+
 local function receive(bell)
 	local slot = nextSlot
 	nextSlot = nextSlot + 1
@@ -692,6 +716,7 @@ local function receive(bell)
 		report("slot " .. slot, "failed: " .. tostring(reason))
 		return
 	end
+	if ourMail(inbox) then hold(inbox.state, "state") end
 	local last = ourMail(inbox) and inbox.session == WowCompanionLinkDB.loads and tonumber(inbox.bell) or 0
 	if last <= applied then
 		channel.empty = channel.empty + 1
@@ -838,6 +863,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		end
 		WowCompanion_Mail = nil
 		if type(mail) == "table" then
+			hold(mail.state, "state")
 			for _, line in ipairs(type(mail.lines) == "table" and mail.lines or {}) do
 				if type(line) == "table" then dispatch(line, "mailbox") end
 			end
