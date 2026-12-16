@@ -1226,8 +1226,7 @@ WC.PanelShown = function() return true end
 WC.Board = { toastBoard = function() end, SetPoster = function() end }
 WC.Clip = function(s) return s end
 FROZEN = {}
-WC.Panel = { Freeze = function(slot, job) FROZEN[slot] = job end,
-	Frozen = function(slot) return FROZEN[slot] end, Thaw = function(slot) FROZEN[slot] = nil end }
+WC.Panel = { Freeze = function(slot, job) FROZEN[slot] = job end }
 C_Timer.NewTicker = function() return { Cancel = function() end } end
 WC.Saved = function() end
 WC.CursorLocked = function() return false end

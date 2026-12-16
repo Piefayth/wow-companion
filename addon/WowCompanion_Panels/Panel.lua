@@ -2078,12 +2078,7 @@ local function apply(slot, rev, page, spec, job)
 	local st = slotState(slot)
 	if type(rev) ~= "number" or rev <= (st.rev or 0) then return end
 	st.rev = rev
-	if st.frozen then
-		-- a page of a job asked after the cancelled one lifts the freeze, whichever
-		-- reaches the game first, it or the job's own news
-		if not (job and job > st.frozen) then return end
-		st.frozen = nil
-	end
+	if job and job == st.frozen then return end
 	if type(spec) ~= "table" then
 		closePanel(slot)
 		return
@@ -2105,19 +2100,13 @@ local function apply(slot, rev, page, spec, job)
 	present(slot, false)
 end
 
--- A cancel of a conversation's running turn freezes its panel where it was at the
--- press: what arrives for it from either carrier is taken (its revision saved, so a
--- reload never shows it) and not shown, until a turn asked after it (`job`, the
--- cancelled one's id) lifts it (the player's rule, 2026-12-16). Saved with the panel.
+-- A cancel of a conversation's running turn freezes what that turn sends: a revision
+-- whose page is the cancelled job's (`job`, the panel file's owner) is taken (its
+-- revision saved, so a reload never shows it) and not shown; any other revision (an
+-- idle draft, a later job's page) shows as ever (the player's rule, 2026-12-16). Job
+-- ids only grow, so nothing lifts it. Saved with the panel.
 function P.Freeze(slot, job)
 	slotState(slot).frozen = job
-end
-function P.Frozen(slot)
-	local st = dbPanels()[slot or ""]
-	return type(st) == "table" and st.frozen or nil
-end
-function P.Thaw(slot)
-	slotState(slot).frozen = nil
 end
 
 -- The same scroll frame serves every conversation. Keep its reading state

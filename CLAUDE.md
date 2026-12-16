@@ -488,10 +488,10 @@ one screen strip. SavedVariables reach disk on reload and logout. The measured
   (`WowCompanionPanelsDB.panels[slot].rev`), whichever carrier brings it; a panel the player
   closes stays closed while its turn writes that page. The
   answer batch carries no panel, only `panel_issues`. A cancel of the running turn freezes
-  that conversation's panel and chat at the press (`P.Freeze`, saved), until a later turn
-  begins there or a page of a later job arrives, whichever the game sees first; an answer the PC
-  finished after the press (it never took the cancel) commits its chat, and its panel is taken
-  unshown. `chat_draft` stays launch-scoped
+  what that turn sends at the press: its chat, and every panel revision whose page is the
+  cancelled job's (the file's owner; `P.Freeze`, saved), taken unshown; any other revision
+  (an idle draft, a later job's page) shows as ever. An answer the PC finished after the press
+  (it never took the cancel) commits its chat, and its panel is taken unshown. `chat_draft` stays launch-scoped
   (`text`, optional `append:true`, 16 KiB). Both accept `clear:true` alone.
   CLI fallback: `wow-companion panel-draft <slot> --add` or `chat-draft <slot>`. Always
   finish a turn with the full `say`.

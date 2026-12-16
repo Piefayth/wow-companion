@@ -362,29 +362,27 @@ assert(not content.clipping and not inset.clipping and not K.ui.motion:IsActive(
 
 -- the saved revision is reached only through the two carriers, never a public call (review N4)
 assert(P.Apply == nil and P.ApplyStream == nil and P.Open == nil)
--- A cancel freezes the panel where it was: what arrives from either carrier is taken
--- (its revision saved) and not shown, and a reload's replay of it stays unshown
+-- A cancel freezes what the cancelled turn sends (the player's rule, 2026-12-16): its
+-- job's revisions, from either carrier, are taken (their revision saved) and not shown,
+-- and a reload's replay of one stays unshown; any other revision shows, during the
+-- freeze too: an idle draft, a later job's page
 PANEL_NEW("")
 PANEL_STREAM("", {title="Before cancel",sections={counts[1]}})
-P.Freeze("", 70)
-assert(P.Frozen("")==70)
+local cancelled = PANEL_TURN[""]
+P.Freeze("", cancelled)
 PANEL_STREAM("", {title="After cancel",sections={counts[2]}})
 local taken, takenPage = PANEL_REV, PANEL_PAGE[""]
 assert(P.Title()=="Before cancel" and WowCompanionPanelsDB.panels[""].rev==taken)
-P.Thaw("")
-WC.Link.Run({kind="panel",slot="",rev=taken,page=takenPage,title="After cancel",sections={counts[2]}})
+WC.Link.Run({kind="panel",slot="",rev=taken,page=takenPage,job=cancelled,title="After cancel",sections={counts[2]}})
 assert(P.Title()=="Before cancel", "a replay of a revision taken while frozen stays unshown")
-PANEL_NEW("")
-PANEL_STREAM("", {title="Next ask",sections={counts[3]}})
-assert(P.Title()=="Next ask")
--- a page of a job asked after the cancelled one shows even before its job's news
--- lifts the freeze (the review's B1); the cancelled job's own pages stay unshown
-P.Freeze("", PANEL_JOB)
+PANEL_REV = PANEL_REV + 1
+WC.Send("STREAM_VIEW", { kind = 2, slot = "", revision = PANEL_REV, page = PANEL_REV, job = 0, spec = {title="Idle draft",sections={counts[3]}} })
+assert(P.Title()=="Idle draft", "an idle draft made during a freeze shows")
 PANEL_STREAM("", {title="Late from the cancelled turn",sections={counts[1]}})
-assert(P.Title()=="Next ask")
+assert(P.Title()=="Idle draft", "the cancelled turn's late page stays unshown")
 PANEL_NEW("")
-PANEL_STREAM("", {title="Newer job",sections={counts[2]}})
-assert(P.Title()=="Newer job" and not P.Frozen(""))
+PANEL_STREAM("", {title="Next ask",sections={counts[2]}})
+assert(P.Title()=="Next ask", "a later job's page shows")
 -- live follows the job whose page it is (B2): it ends with the job, panel or not
 assert(P.IsLive() and K.drawnLive)
 PANEL_RUNNING[PANEL_TURN[""]] = nil

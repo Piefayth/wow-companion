@@ -30,8 +30,12 @@ account, then exit WoW normally before step 4.
 
 - Each conversation's panel is one value, numbered where it is kept. A reload, a crash
   or a companion restart shows the same panel, and a page already replaced never comes back.
-- Cancelling a reply freezes its chat and panel where they were at the press, until
-  your next request in that conversation.
+- Cancelling a reply freezes what that reply sends: its chat, and its panel where it was
+  at the press. A panel drafted by anything else (a tool, another conversation, your next
+  request) still shows.
+- A reply's panel now replaces a draft it made earlier in the same reply: a page the reply
+  drafted and then restated in its answer shrinks to the answer's first section and grows
+  again as the answer streams.
 - A panel you close stays closed while its reply keeps writing that page. The next
   reply's page opens.
 - A reply page the game cannot show leaves the panel as it was. The problem is recorded.

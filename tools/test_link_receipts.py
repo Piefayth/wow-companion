@@ -142,8 +142,7 @@ retained()
 for i=1,9 do lines("slot"..i,1,299) end
 assert(#db.log==8*299 and db.log[1].slot=="slot2" and not db.log[1].continued)
 assert(#t.rows==0 and #errors==3)
--- A held cancel of the running job freezes its conversation's panel at the press; a
--- message queued after it lifts nothing until its own turn begins
+-- A held cancel of the running job freezes its conversation's panel at the press
 WowCompanion_SetConversation("frz")
 local heard, clock = HEARD, 0
 HEARD, GetTime = true, function() return clock end
@@ -152,10 +151,6 @@ WC.Jobs.CancelPress(true)
 clock = clock + 1
 WC.Jobs.CancelPress(false)
 assert(FROZEN.frz==60, "the cancel froze the panel")
-model:Apply({job=61,state="queued",slot="frz",lead=61,attempt=1})
-assert(FROZEN.frz==60, "a queued message lifts nothing")
-model:Apply({job=61,state="running",slot="frz",lead=61,attempt=1})
-assert(FROZEN.frz==nil, "the next turn lifts it")
 HEARD = heard
 """)
 
