@@ -75,9 +75,8 @@ pub static STOPPED: AtomicBool = AtomicBool::new(false);
 /// Set by the companion when something could not reach the game (every slot
 /// spent): the voice loop answers with three quick pulses, which need no slot.
 pub static ALERT: AtomicBool = AtomicBool::new(false);
-/// True once the loop is reading the keys, its speech engine loaded (or speech
-/// off): the companion is up. The in-game "companion" mark beats only while this
-/// holds.
+/// The companion has taken over and can read keys and serve typed requests.
+/// The configured speech engine may still be loading.
 pub static READY: AtomicBool = AtomicBool::new(false);
 /// Set by a companion handing over to a newer copy once that copy is listening:
 /// this one stops reading the keys, so a press is never handled twice, while its
@@ -231,6 +230,14 @@ pub fn speech_of(options: &[String]) -> &str {
     option(options, "speech").unwrap_or("none")
 }
 
+fn begin_press(chord: Option<&str>, at: Instant, heard: &mut impl FnMut(Event) -> io::Result<()>,
+               record: impl FnOnce()) -> io::Result<Picker> {
+    let picker = Picker::start(chord);
+    heard(Event::Press(Some((picker.slot, at))))?;
+    record();
+    Ok(picker)
+}
+
 fn end_press(heard: &mut impl FnMut(Event) -> io::Result<()>) {
     if HOLDING.swap(false, Ordering::SeqCst) {
         let _ = heard(Event::Press(None));
@@ -310,18 +317,52 @@ fn allow_auto_restart(history: &mut std::collections::VecDeque<Instant>, now: In
     true
 }
 
-// Model checks, process creation, readiness and persistence all happen here.
-// Only a ready, saved selection crosses back to the pad.
-fn load_speech(mut options: Vec<String>, choice: &str, persist: bool) -> io::Result<Option<Engine>> {
+fn startup(options: &[String]) -> Option<(String, bool)> {
+    let choice = speech_of(options);
+    (choice != "none").then(|| (choice.to_owned(), false))
+}
+
+struct Loading {
+    choice: String,
+    ready: std::sync::mpsc::Receiver<io::Result<Option<Engine>>>,
+}
+
+impl Loading {
+    fn start(mut options: Vec<String>, choice: String, persist: bool) -> io::Result<Self> {
+        set_speech(&mut options, &choice);
+        let (send, ready) = std::sync::mpsc::channel();
+        thread::Builder::new().name("load speech".into()).spawn(move || {
+            let _ = send.send(load_speech(&options, persist));
+        })?;
+        Ok(Self { choice, ready })
+    }
+}
+
+fn speech_change(choice: String, loading: Option<&Loading>, active: Option<&str>) -> Option<(String, bool)> {
+    let target = loading.map(|load| load.choice.as_str()).or(active);
+    (target != Some(&choice)).then_some((choice, true))
+}
+
+// Only the loader waits for a worker or writes settings.
+fn load_speech(options: &[String], persist: bool) -> io::Result<Option<Engine>> {
+    let choice = speech_of(options);
     let engine = if choice == "none" { None } else {
-        set_speech(&mut options, choice);
-        Some(Engine::launch(&options)?)
+        Some(Engine::launch(options)?)
     };
     if persist {
         wow_companion_settings::Settings::update(|file| { file.set("speech", choice); Ok(()) })
             .map_err(|e| io::Error::new(e.kind(), format!("Cannot save speech selection: {e}")))?;
     }
     Ok(engine)
+}
+
+// Drain queued HID transitions immediately. Idle polls share one wait, including
+// when a capture is interrupted or no speech worker is available.
+fn poll_inputs(mut sleep: impl FnMut(Duration), mut sample: impl FnMut() -> io::Result<Option<bool>>) -> io::Result<()> {
+    while let Some(changed) = sample()? {
+        if !changed { sleep(POLL); }
+    }
+    Ok(())
 }
 
 /// Hold the talk button, speak, release; `heard` is told each clip's events.
@@ -350,8 +391,7 @@ pub fn listen(
     let mut keys = Keys::read(&options, chosen)?;
     let mut wanted_mic = option(&options, "mic").map(str::to_string);
     let mut engine: Option<Engine> = None;
-    let mut requested = Some((speech_of(&options).to_owned(), false));
-    set_speech(&mut options, "none");
+    let mut requested = startup(&options);
     let mut results = std::collections::VecDeque::<Pending>::new();
     let mut loading = None;
     let mut controller = match chosen.map(|(vid, pid)| Pad::open(vid, pid)) {
@@ -372,10 +412,10 @@ pub fn listen(
         .and_then(|given| given.parse().ok())
         .unwrap_or(CUE_VOLUME);
 
-    // Typed requests own their service before any native speech code runs.
+    // The command service can ask for status as soon as it starts.
+    publish(&options);
     take_over()?;
     if SHUTDOWN.load(Ordering::SeqCst) { return Ok(()) }
-    publish(&options);
     READY.store(true, Ordering::SeqCst);
     let (mut rumbles, mut beeps) = feedback(&options);
     // its own handle and thread, so a pulse keeps time while this loop transcribes
@@ -401,10 +441,7 @@ pub fn listen(
     let mut retry_mic = Instant::now();
     let mut healed_at: Option<Instant> = None;
     let mut worker_restarts = std::collections::VecDeque::<Instant>::new();
-    // Drain queued HID reports immediately. Every other path waits before polling again.
-    let mut changed = true;
-    loop {
-        if !changed { thread::sleep(POLL); }
+    poll_inputs(thread::sleep, || {
         // One admitted generation at a time. A timeout retires every queued
         // clip on that process, so later requests cannot pile up behind it.
         while !failed {
@@ -463,7 +500,7 @@ pub fn listen(
             // close the mic properly: an abandoned stream can wedge the link
             drop(microphone.take());
             STOPPED.store(true, Ordering::SeqCst);
-            return Ok(());
+            return Ok(None);
         }
         // settings changed on the game's page, taken between presses
         if !holding {
@@ -486,11 +523,12 @@ pub fn listen(
                     "mic" => {
                         wanted_mic = Some(value);
                         opening = None;
+                        healed_at = None;
                         drop(microphone.take());
                         retry_mic = Instant::now();
                     }
                     "speech" => {
-                        requested = Some((value, true));
+                        requested = speech_change(value, loading.as_ref(), engine.as_ref().map(|_| speech_of(&options)));
                         continue;
                     }
                     _ => {
@@ -502,48 +540,42 @@ pub fn listen(
                 publish(&options);
             }
             if results.is_empty() {
-                if loading.is_none() && let Some((choice, persist)) = requested.take()
-                    && (persist || choice != speech_of(&options))
-                {
-                    let candidate = options.clone();
-                    let (send, ready) = std::sync::mpsc::channel();
-                    thread::Builder::new().name("load speech".into()).spawn(move || {
-                        let result = load_speech(candidate, &choice, persist);
-                        let _ = send.send((choice, result));
-                    })?;
-                    loading = Some(ready);
+                if loading.is_none() && let Some((choice, persist)) = requested.take() {
+                    loading = Some(Loading::start(options.clone(), choice, persist)?);
                 }
-                if let Some(ready) = loading.take() {
-                    match ready.try_recv() {
-                        Ok((choice, Ok(loaded))) => {
+                if let Some(load) = loading.take() {
+                    match load.ready.try_recv() {
+                        Ok(Ok(loaded)) => {
                             engine = loaded;
                             if engine.is_none() {
                                 microphone = None;
                                 opening = None;
                             }
-                            set_speech(&mut options, &choice);
+                            set_speech(&mut options, &load.choice);
                             publish(&options);
                             retry_mic = Instant::now();
                         }
-                        Err(TryRecvError::Empty) => loading = Some(ready),
-                        Ok((choice, Err(e))) => {
-                            let _ = heard(Event::Notice(format!("Cannot load {choice}: {e}. Typing remains available.")));
-                        }
-                        Err(TryRecvError::Disconnected) => {
-                            let _ = heard(Event::Notice("Speech engine loader stopped. Typing remains available.".into()));
+                        Err(TryRecvError::Empty) => loading = Some(load),
+                        failure => {
+                            if engine.is_none() {
+                                set_speech(&mut options, "none");
+                                publish(&options);
+                            }
+                            let why = match failure {
+                                Ok(Err(e)) => format!("Cannot load {}: {e}", load.choice),
+                                _ => "Speech engine loader stopped".to_owned(),
+                            };
+                            let _ = heard(Event::Notice(format!("{why}. Typing remains available.")));
                         }
                     }
                 }
             }
         }
-        // A broken stream ends its own clip. A stalled (non-broken) stream only
-        // tears down and attempts Bluetooth reconnect between presses on the
-        // HEAL_EVERY cadence, with a settle delay before reopening.
+        // Broken streams end their clip. Only reconnect a stalled device between presses.
         let mut reconnect = None;
         let broken = microphone.as_ref().is_some_and(Microphone::broken);
         let heal_stall = !broken && !holding
-            && microphone.as_ref().is_some_and(|mic| mic.stalled() && mic.listed())
-            && healed_at.is_none_or(|at| at.elapsed() > HEAL_EVERY);
+            && microphone.as_mut().is_some_and(|mic| mic.reconnect_due(&mut healed_at));
         if broken || heal_stall {
             if holding {
                 holding = false;
@@ -554,7 +586,6 @@ pub fn listen(
             }
             let mic = microphone.take().unwrap();
             if heal_stall {
-                healed_at = Some(Instant::now());
                 reconnect = mic.endpoint;
                 let _ = heard(Event::Notice("Microphone stalled; reconnecting Bluetooth audio.".into()));
             }
@@ -595,7 +626,7 @@ pub fn listen(
                 controller = Some(opened);
             }
         }
-        changed = match controller.as_mut().map(Pad::refresh) {
+        let changed = match controller.as_mut().map(Pad::refresh) {
             Some(Err(err)) => {
                 let _ = heard(Event::Log(format!("controller lost ({err})")));
                 controller = None;
@@ -645,7 +676,7 @@ pub fn listen(
             }
             end_press(&mut heard);
             blocked = true;
-            continue;
+            return Ok(Some(false));
         }
         if ALERT.swap(false, Ordering::SeqCst) && rumbles {
             rumble(&[(0, PULSE, PULSE), (60, 0, 0), (120, PULSE, PULSE), (180, 0, 0), (240, PULSE, PULSE), (300, 0, 0)]);
@@ -661,17 +692,17 @@ pub fn listen(
             let _ = heard(Event::Notice("Speech queue full. Wait for a result and press again.".into()));
         }
         let held = talking && !blocked;
-        let (Some(engine), Some(mic)) = (&engine, &microphone) else { continue };
+        let (Some(engine), Some(mic)) = (&engine, &microphone) else { return Ok(Some(changed)) };
 
         match (held, holding) {
             (true, false) => {
                 pressed_at = Instant::now();
                 HOLDING.store(true, Ordering::SeqCst);
-                picker = Picker::start(pick);
-                heard(Event::Press(Some((picker.slot, pressed_at))))?;
+                picker = begin_press(pick, pressed_at, &mut heard, || {
+                    mic.start();
+                    failed = !engine.start(mic.rate);
+                })?;
                 pad_used = keys.talk.as_ref().is_some_and(|t| t.presses.iter().any(|b| matches!(b, pad::Button::Pad(_))));
-                mic.start();
-                failed = !engine.start(mic.rate);
                 if beeps {
                     cue(cue_device.clone(), cue_volume, &CUE_OPEN);
                 }
@@ -689,7 +720,7 @@ pub fn listen(
                     holding = false;
                     end_press(&mut heard);
                     let _ = heard(Event::Unheard(slot, "Recording interrupted. Nothing was sent.".into()));
-                    continue;
+                    return Ok(Some(changed));
                 }
                 let (clip, seconds, level) = if engine.streaming {
                     let (seconds, level) = mic.finish_streaming();
@@ -735,11 +766,9 @@ pub fn listen(
                 }
             }
             (true, true) => {
-                if let Some(key) = pick {
-                    if picker.press(key) {
-                        heard(Event::Press(Some((picker.slot, pressed_at))))?;
-                        if rumbles { rumble(&[(0, PULSE_SOFT, PULSE_SOFT), (32, 0, 0)]); }
-                    }
+                if let Some(key) = pick && picker.press(key) {
+                    heard(Event::Press(Some((picker.slot, pressed_at))))?;
+                    if rumbles { rumble(&[(0, PULSE_SOFT, PULSE_SOFT), (32, 0, 0)]); }
                 }
                 failed = !engine.feed(mic);
                 if rumbles && !pulsed && pressed_at.elapsed() >= TAP {
@@ -754,12 +783,54 @@ pub fn listen(
         if held {
             if pick.is_some() && down.iter().any(|b| matches!(b, pad::Button::Pad(_))) { pad_used = true; }
         } else { end_press(&mut heard); }
-    }
+        Ok(Some(changed))
+    })
 }
 
 #[cfg(test)]
 mod slot_tests {
     use super::{pad, Event, Keys, Slot};
+
+    #[test]
+    fn startup_keeps_the_configured_choice_visible() {
+        let options = vec!["speech=streaming".to_owned()];
+        let (choice, persist) = super::startup(&options).unwrap();
+        assert_eq!(super::speech_of(&options), "streaming");
+        assert_eq!((choice.as_str(), persist), ("streaming", false));
+        assert!(super::startup(&[]).is_none());
+    }
+
+    #[test]
+    fn selecting_the_loading_engine_does_not_launch_it_twice() {
+        let options = vec!["speech=streaming".to_owned()];
+        let (choice, _) = super::startup(&options).unwrap();
+        let (_worker, ready) = std::sync::mpsc::channel();
+        let load = super::Loading { choice, ready };
+        let select = |value: &str| super::speech_change(value.into(), Some(&load), None);
+        assert!(select("streaming").is_none());
+        assert_eq!(select("none"), Some(("none".into(), true)));
+        assert!(super::speech_change("streaming".into(), None, Some("streaming")).is_none());
+        assert!(super::speech_change("streaming".into(), None, None).is_some());
+    }
+
+    #[test]
+    fn a_press_precedes_microphone_start() {
+        let at = super::Instant::now();
+        let (send, events) = std::sync::mpsc::channel();
+        let mut heard = |event| { send.send(event).unwrap(); Ok(()) };
+        super::begin_press(None, at, &mut heard, || {
+            assert_eq!(events.try_recv().unwrap(), Event::Press(Some((Slot::MAIN, at))));
+        }).unwrap();
+        assert!(events.try_recv().is_err());
+    }
+
+    #[test]
+    fn every_input_path_observes_poll() {
+        let mut samples = [true, false, false, true].into_iter();
+        let mut waits = Vec::new();
+        super::poll_inputs(|delay| waits.push(delay), || Ok(samples.next())).unwrap();
+        assert_eq!(waits, [super::POLL, super::POLL]);
+    }
 
     #[test]
     fn transient_worker_failures_auto_restart_up_to_budget() {
