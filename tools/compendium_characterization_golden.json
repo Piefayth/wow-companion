@@ -232,9 +232,11 @@
       },
       "K5_riding_tooltip_stale_posting": {
         "after_answers": "yes",
+        "after_in_forService_riding": false,
         "after_in_personal_services": false,
         "after_title": "Riding Trainer",
         "before_answers": "no",
+        "before_in_forService_riding": false,
         "before_in_personal_services": false,
         "decision": "Design \u00a72.4 & \u00a73.3 K5: FX.syncServicePostings updates services['riding'] immediately on tooltip arrival",
         "finding": "Disagreement 4 (Probe 4A): Store.npcChanged never re-projects FX.personal.services['riding'] after tooltip arrival",
@@ -268,6 +270,7 @@
         "guide_still_active_after_repair_revoked": true,
         "repair_row_key": "npc:228",
         "same_entity_key": true,
+        "subjectRow_chosen_service_input": "repair",
         "target_step": "Step 6",
         "vendor_row_key": "npc:228"
       }

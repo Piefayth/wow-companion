@@ -629,25 +629,49 @@ def run_fixture_suite() -> dict[str, Any]:
         }
 
         -- ===== K5: Riding trainer tooltip arrives after fold (NPC 999901) =====
+        local function inPersonalService(svc, targetKey)
+            local rec = X.personal.search and X.personal.search[targetKey]
+            if rec and rec.services and rec.services[svc] then return true end
+            local pages = X.personal.services
+            if not pages then return false end
+            for k, page in pairs(pages) do
+                if k == svc or (type(k) == "string" and k:sub(1, #svc + 1) == (svc .. ":")) then
+                    for _, v in ipairs(page) do
+                        if v == targetKey then return true end
+                    end
+                end
+            end
+            return false
+        end
+        local function inForService(svc, targetNpc)
+            for _, entry in ipairs(X.forService(svc) or {}) do
+                if entry.npc == targetNpc then return true end
+            end
+            return false
+        end
         local e999901 = S.entry("npc", 999901)
         local k5_before_ans = X.answers(e999901, X.pick("riding"))
-        local k5_before_in = (X.personal.services.riding and X.personal.services.riding[999901]) ~= nil
+        local k5_before_in = inPersonalService("riding", "npc:999901")
+        local k5_before_for_service = inForService("riding", 999901)
         RIDING_TOOLTIP_READY = true
         -- Simulate TOOLTIP_DATA_UPDATE arriving after fold (bumping Creatures.index.revision)
         C.NpcUpdate("TOOLTIP_DATA_UPDATE")
         local k5_after_title = Fmt.titleOf(e999901)
         X.ans[e999901] = nil
         local k5_after_ans = X.answers(e999901, X.pick("riding"))
-        local k5_after_in = (X.personal.services.riding and X.personal.services.riding[999901]) ~= nil
+        local k5_after_in = inPersonalService("riding", "npc:999901")
+        local k5_after_for_service = inForService("riding", 999901)
         RESULT.known_wrong.K5_riding_tooltip_stale_posting = {
             finding = "Disagreement 4 (Probe 4A): Store.npcChanged never re-projects FX.personal.services['riding'] after tooltip arrival",
             decision = "Design §2.4 & §3.3 K5: FX.syncServicePostings updates services['riding'] immediately on tooltip arrival",
             target_step = "Step 2",
             before_answers = k5_before_ans,
             before_in_personal_services = k5_before_in,
+            before_in_forService_riding = k5_before_for_service,
             after_title = k5_after_title,
             after_answers = k5_after_ans,
             after_in_personal_services = k5_after_in,
+            after_in_forService_riding = k5_after_for_service,
         }
 
         -- ===== K6: Ephemeral referenceOnly entity identity (Baseline-only NPC 233) =====
@@ -833,9 +857,17 @@ def run_fixture_suite() -> dict[str, Any]:
         local k8_chosen_service = BMap.mapChosen and BMap.mapChosen.service or nil
 
         -- Test BookTab.subjectRow() via openSubjectMap + GD.intent() (BookTab.lua:644-653)
+        -- Use a stop list containing rStop so Map.chosen() genuinely holds c.service == "repair";
+        -- BookTab.subjectRow() currently drops c.service when calling P.subject.
+        BMap.mapStops = function(ent)
+            if ent.place.testStops then return ent.place.testStops end
+            if ent.place.subject == rStop then return { rStop } end
+            return origStops(ent)
+        end
         BUI.openSubjectMap(1431, rStop)
         TICK(0.05, true)
         local intentKey, _, intentRow = BGuide.intent()
+        local k8_chosen_service_for_subjectRow = BMap.chosen() and BMap.chosen().service or nil
         local k8_subject_service = intentRow and intentRow.service or nil
 
         -- Test Map Back, Away pin (map 77), Ground cell, Moving mob (planted NPC 7 on map 7)
@@ -879,6 +911,7 @@ def run_fixture_suite() -> dict[str, Any]:
             same_entity_key = (vendRow.key == repRow.key),
             drawMapPlace_chosen_key = k8_chosen_key,
             drawMapPlace_chosen_service = k8_chosen_service,
+            subjectRow_chosen_service_input = k8_chosen_service_for_subjectRow,
             subjectRow_service_on_map = k8_subject_service,
             guide_still_active_after_repair_revoked = guideStillActiveAfterRevoke,
         }
@@ -1678,8 +1711,6 @@ def main() -> None:
     t1 = time.perf_counter()
     packs = run_real_packs_suite()
     t2 = time.perf_counter()
-    saves_census = run_player_saves_suite(record=record)
-    t3 = time.perf_counter()
 
     actual = {
         "schema_version": 1,
@@ -1699,6 +1730,9 @@ def main() -> None:
             f"Compendium characterization diverged ({len(diffs)} diffs):\n"
             + "\n".join(diffs[:40])
         )
+
+    saves_census = run_player_saves_suite(record=record)
+    t3 = time.perf_counter()
 
     print(
         f"Compendium characterization passed: roles={actual['role_query_count']}, "
