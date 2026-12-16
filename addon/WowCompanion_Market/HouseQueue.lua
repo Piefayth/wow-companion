@@ -9,9 +9,9 @@ end
 
 local q, waiting = {}, {}
 market.queue = q
-local ah, active
-function q.Connect(api, enabled)
-	ah, active = api, enabled
+local ah, active, deferred
+function q.Connect(api, enabled, defer)
+	ah, active, deferred = api, enabled, defer
 end
 local out, held
 function q.Out(kind)
@@ -49,7 +49,8 @@ local function send(job)
 	end
 end
 function q.Pump()
-	while waiting[1] and (not held or rank[waiting[1].kind] <= rank.confirm) and q.Ready() do
+	while not out and waiting[1] and (not held or rank[waiting[1].kind] <= rank.confirm) do
+		if deferred and deferred(q.Pump) or not q.Ready() then return end
 		send(table.remove(waiting, 1))
 	end
 end

@@ -37,7 +37,6 @@ function P.New(g)
 		step(p, how, { why = why })
 		if said then say(p.quiet and how ~= "unknown" and p.visit == g.open(), said) end
 		if how == "failed" then g.send("AH_PRESS_FAILED", p.by, why) end
-		if how == "created" then g.owned() end
 		g.send("AUCTION_POST_ENDED", p)
 	end
 
@@ -47,6 +46,7 @@ function P.New(g)
 		local receipt = g.note("posted", { house = p.house, post = p.n, auction = auctionID, id = p.id,
 			link = p.link, name = p.link:match("%[(.-)%]"), units = p.units,
 			each = p.each, bid = p.bid, length = p.length, deposit = p.deposit, by = p.by })
+		g.owned()
 		g.send("AUCTION_POSTED", receipt)
 		finish(p, "created", ("Posted %s x%d at %s each for %s (deposit %s)."):format(p.link, p.units,
 			g.coins(p.each), g.lengths()[p.length], g.coins(p.deposit)))
@@ -57,8 +57,8 @@ function P.New(g)
 	end
 
 	local function warned(p)
-		if p.state ~= "sent" then return end
-		if p.visit ~= g.open() then return withdraw(p) end
+		if p.state == "warned" then return end
+		if p.state == "confirmed" or p.visit ~= g.open() then return withdraw(p) end
 		queue.Done(p, "warned")
 		p.state = "warned"
 		g.send("AUCTION_POST")
@@ -237,7 +237,8 @@ function P.New(g)
 			m.Withdraw()
 			if m.post then g.say("Post unresolved. Waiting for its auction ID.") end
 		elseif event == "AUCTION_HOUSE_SHOW" then
-			finish(p, "unknown", ("Post of %s unconfirmed. Check your listings."):format(p.link))
+			if p.state == "warned" then withdraw(p)
+			else finish(p, "unknown", ("Post of %s unconfirmed. Check your listings."):format(p.link)) end
 		else
 			-- anything else the game says meanwhile (the throttle, searches, errors, system
 			-- lines), the first 40 of a post

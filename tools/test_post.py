@@ -144,6 +144,17 @@ def scenarios():
     posted = [S.record[i] for i in range(1, len(S.record) + 1) if S.record[i].ev == "posted"]
     check("warning: one posted record", len(posted) == 1 and posted[0].auction == 555 and posted[0].units == 20)
 
+    lua, S = post_world()
+    S.set("needs", True)
+    S.press(2672, 20, 124, 1)
+    S.press(2672, 20, 124, 1)
+    assert S.outstanding() == "confirmed"
+    S.event("AUCTION_HOUSE_POST_WARNING")
+    S.event("AUCTION_HOUSE_AUCTION_CREATED", 555)
+    assert S.outstanding() is None and not lua.globals().Market.queue.Busy()
+    assert S.m.last.how == "withdrawn" and "owned" not in names(S)
+    assert not any(t.ev == "posted" for t in S.record.values())
+
     # a post is the player's press, or nothing: outside one (Core's gate) nothing is sent, whatever called it
     lua, S = post_world()
     lua.execute("PLAYERS = false")

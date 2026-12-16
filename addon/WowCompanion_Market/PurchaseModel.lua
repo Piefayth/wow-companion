@@ -134,12 +134,19 @@ function P.New(g)
 		if buy ~= b then return end
 		queue.Done(b, how, b.auctionID)
 		queue.Remove(b)
-		authorized = nil
+		local held = b.kind == "commodity" and b.state == "priced" and how ~= "closed"
+		buy, authorized = nil, nil
 		b.state = "ended"
 		fields = fields or {}
 		if ok == false then fields.why = why end
 		step(b, how, fields)
-		buy = nil
+		-- An unused quote belongs to the visit. Its return expects no reply.
+		if held then
+			queue.Add("release", b, function(ah)
+				ah.CancelCommoditiesPurchase()
+				queue.Done(b, "returned")
+			end, g.say)
+		end
 		if said then g.say(said) end
 		if ok == false then
 			g.stale(b.id)
@@ -274,15 +281,7 @@ function P.New(g)
 		return place("bid", auctionID, amount, id, by)
 	end
 
-	-- Returning a quote has no reply. If the price request is still out,
-	-- withdraw the authorization now and return the quote when it arrives.
-	local function release()
-		local key = {}
-		queue.Add("release", key, function(ah)
-			ah.CancelCommoditiesPurchase()
-			queue.Done(key, "returned")
-		end, g.say)
-	end
+	-- A withdrawn price request still owns its answer.
 	function m.Cancel(why)
 		local b = buy
 		if not b or b.state == "sent" or b.state == "withdrawn" then return end
@@ -291,8 +290,6 @@ function P.New(g)
 			b.state = "withdrawn"
 			return
 		end
-		queue.Remove(b)
-		release()
 		finish(b, "cancelled", nil, nil, nil, { why = why })
 	end
 
@@ -301,8 +298,6 @@ function P.New(g)
 		if not b or b.state ~= "priced" then return end
 		if not g.open() or g.open() ~= b.visit then return m.Cancel("visit ended") end
 		if (g.ah.GetQuoteDurationRemaining() or 0) <= 0 then
-			queue.Remove(b)
-			release()
 			finish(b, "expired", false, ("The price of %s was no longer held: press Price again."):format(g.name(b.id)),
 				"its price was no longer held")
 		else
@@ -344,29 +339,25 @@ function P.New(g)
 		if event == "COMMODITY_PRICE_UPDATED" or event == "COMMODITY_PRICE_UNAVAILABLE" then
 			if b.kind ~= "commodity" or b.state == "sent" then return false end
 			local automatic = queue.Done(b, event) or queue.Remove(b)
-			if b.state == "withdrawn" or g.open() ~= b.visit then
-				if event == "COMMODITY_PRICE_UPDATED" then release() end
-				return finish(b, "cancelled", nil)
-			end
+			local withdrawn = b.state == "withdrawn" or g.open() ~= b.visit
+			b.state = event == "COMMODITY_PRICE_UPDATED" and "priced" or "unavailable"
+			if withdrawn then return finish(b, "cancelled", nil) end
 			if event == "COMMODITY_PRICE_UNAVAILABLE" then
 				finish(b, "unavailable", false, ("%s: not %d listed at any price."):format(g.name(b.id), b.n), ("not %d listed"):format(b.n))
 				return true
 			end
 			local total = b_
 			if type(total) ~= "number" or total <= 0 or total % 1 ~= 0 then
-				release()
 				finish(b, "unavailable", false, "Price unavailable.", "Price unavailable")
 				return true
 			end
 			if b.limit and total > b.limit * b.n then
-				release()
 				local why = ("%d for %s total, maximum average %s"):format(b.n, g.coins(total), g.coins(b.limit))
 				finish(b, "failed", false, ("%s: %s; not bought."):format(g.name(b.id), why), why, { total = total })
 				return true
 			end
 			if automatic then authorized.total = total end
 			b.total = total
-			b.state = "priced"
 			step(b, "quoted", { total = total })
 			-- Once a price changes, returning to the original amount cannot revive that press.
 			if automatic and b.expect and total ~= b.expect then

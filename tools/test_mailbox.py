@@ -862,6 +862,7 @@ def main():
     luagame.strict(lua)
     lua.execute(GAME)
     luagame.gate(lua)
+    luagame.engine(lua, "Held")
     lua.execute("WC.Link={Handle=function(kind,fn) WC.Link[kind]=fn end}")
     market = lua.table()
     for name in FILES:

@@ -22,10 +22,17 @@ def trade_world():
         local function noop() end
         local function yes() return true end
         WC={Trade={Coins=tostring},Market={Open=function() return "Horde" end, OnOwnTrades=noop},
-            Pressing=yes, AgentCode=function() return SECRET end, Send=noop, Say=noop}
+            Pressing=yes, AgentCode=function() return SECRET or AGENT end, Send=noop, Say=noop}
+        local waiting={}
         function WC.Held() return COMBAT or SECRET end
         function WC.AfterCombat(fn, held)
-            if held() then resume=fn else fn() end
+            if held() then waiting[#waiting+1]=fn else fn() end
+        end
+        function resume()
+            assert(not WC.Held())
+            local list=waiting
+            waiting={}
+            for _,fn in ipairs(list) do fn() end
         end
         WowCompanionMarketDB={}
         Enum={AuctionStatus={Active=1,Sold=2}}
@@ -47,7 +54,7 @@ def trade_world():
         rows={row(1,2)}
         function partial() rows={row(1,1), row(2,1)} end
         function sold() rows={row(2,2)} end
-        queries, bids = 0, 0
+        queries, bids, returns = 0, 0, 0
         C_AuctionHouse={IsThrottledMessageSystemReady=yes,
             QueryOwnedAuctions=function() queries=queries+1 end, QueryBids=function() bids=bids+1 end,
             HasFullOwnedAuctionResults=function() return not PARTIAL end, GetNumOwnedAuctions=function() return #rows end,
@@ -56,7 +63,8 @@ def trade_world():
             CancelAuction=function(id) cancelled=id end, GetNumBids=function() return 0 end, HasFullBidResults=yes,
             MakeItemKey=function(id) return {itemID=id} end,GetItemKeyInfo=function() return {isCommodity=true} end,
             StartCommoditiesPurchase=noop,GetQuoteDurationRemaining=function() return 4 end,
-            ConfirmCommoditiesPurchase=function() confirmed=true end,CancelCommoditiesPurchase=noop}
+            ConfirmCommoditiesPurchase=function() confirmed=true end,
+            CancelCommoditiesPurchase=function() returns=returns+1 end}
     """)
     market = lua.table(Wrap=lua.eval("function(api) return api end"))
     for name in ("HouseQueue", "ReadModel", "PostModel", "PurchaseModel", "Trade"):
@@ -65,6 +73,62 @@ def trade_world():
 
 
 def trade():
+    trade_world().execute("""
+        local T=WC.Trade
+        SECRET=true
+        event(nil,"AUCTION_HOUSE_SHOW")
+        assert(queries==0 and bids==0 and not select(2,T.Listings()).complete)
+        for _,fn in ipairs(timers) do fn() end
+        SECRET=false
+        resume()
+        assert(queries==1 and bids==0)
+        event(nil,"OWNED_AUCTIONS_UPDATED")
+        assert(bids==1)
+        event(nil,"BIDS_UPDATED")
+        AGENT=true
+        T.AskOwned()
+        T.AskBids()
+        AGENT=false
+        resume()
+        assert(queries==1 and bids==1 and T.CanCancel(20))
+        T.Buy(2,2,nil,nil,true,nil,"keyboard")
+        event(nil,"COMMODITY_PRICE_UPDATED",50,100)
+        assert(T.Quote(2,2,"keyboard")==100)
+        COMBAT, SECRET=true,true
+        event(nil,"PLAYER_REGEN_DISABLED")
+        COMBAT=false
+        event(nil,"PLAYER_REGEN_ENABLED")
+        assert(not T.Pending() and returns==0)
+        SECRET=false
+        resume()
+        for _,fn in ipairs(timers) do fn() end
+        assert(returns==1 and not confirmed and T.CanBuy(2,2))
+        T.Cancel(20)
+        assert(cancelled==20)
+        COMBAT, SECRET=true,true
+        event(nil,"PLAYER_REGEN_DISABLED")
+        event(nil,"AUCTION_CANCELED",20)
+        assert(T.Gone(20)=="cancelled" and not select(2,T.Listings()).complete)
+        COMBAT=false
+        event(nil,"PLAYER_REGEN_ENABLED")
+        SECRET=false
+        resume()
+        assert(queries==2 and returns==1)
+        rows={}
+        event(nil,"OWNED_AUCTIONS_UPDATED")
+        assert(select(2,T.Listings()).complete and #T.Listings()==0 and T.Ready())
+    """)
+    trade_world().execute("""
+        SECRET=true
+        event(nil,"AUCTION_HOUSE_SHOW")
+        event(nil,"AUCTION_HOUSE_CLOSED")
+        SECRET=false
+        event(nil,"AUCTION_HOUSE_SHOW")
+        event(nil,"OWNED_AUCTIONS_UPDATED")
+        event(nil,"BIDS_UPDATED")
+        resume()
+        assert(queries==1 and bids==1 and WC.Trade.Ready())
+    """)
     trade_world().execute("""
         local T=WC.Trade
         event(nil,"AUCTION_HOUSE_SHOW")
