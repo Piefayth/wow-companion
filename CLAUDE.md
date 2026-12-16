@@ -22,11 +22,11 @@ looks odd, its story is there.
   is deleted.
 - **What we do next is `docs/PLAN.md`**, with the player's standing terms. Read it before
   starting anything sizeable. It lives in the source repository only.
-- **What a release ships is one rule, `packaging/shipped.ps1`** (package.ps1 copies by it);
-  its list is `docs/shipping.md`, written by `packaging/index.ps1`, never by hand (a test fails
-  while it is stale). Of `docs/` and `tools/` only what the agents are pointed at or run
-  (`$Docs`, `$Tools` there; a tool the agents' rules name, or one it imports, that is missing
-  fails a test); never this file or the Simple Controller suite.
+- **`packaging/shipped.ps1` defines what ships.** It checks README.md's inline links and
+  reference definitions against release destinations. `packaging/package.ps1` copies the files and
+  `packaging/index.ps1` generates `docs/shipping.md`. A test rejects a stale index.
+  `$Docs` and `$Tools` list the docs and tools the agents and companion need. Tests check
+  for missing tools and imports. This file and the Simple Controller suite stay in the checkout.
 - **This repository is public**: `main` is the latest development, pushed to origin; a release
   is a tag on it (`git tag v<version>`, `git push origin v<version>`;
   `.github/workflows/release.yml` builds it). Every release has notes, `docs/releases/v<version>.md`,

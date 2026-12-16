@@ -45,8 +45,6 @@ Quit the companion (its tray icon, Quit), unzip the new release, run its
   * Whisper: More accurate, uses GPU, slower, doesn't begin until you stop talking
   * Streaming: Less accurate, uses CPU, faster, begins when you start talking
 * **Agent** sets the default Claude model. Off keeps dictation and local Compendium browsing.
-* **Harvest sharing** is off by default. Enabling it sends all pending and future journal
-  chunks for the selected install to the destination shown in Setup.
 * Python: Checks Python for the agents' tools and installs the packages they use
   (lupa, Pillow) into the companion's own folder, with pip
 * Auction data (optional): a free Blizzard API client of your own (create one at
@@ -86,11 +84,21 @@ separate, installed on their own; the companion works with them when they are.
 
 Settings window (wow-companion-setup.exe), Uninstall.
 
-## Note
+## Privacy
 
-Transcription runs locally. Agent requests send your words and context to the provider
-you chose for that conversation. All three agents can run commands and change files on
-your PC without asking first. See [Privacy](docs/features.md#privacy).
+Transcription runs on your PC. By default **Harvest** records your route, loot and
+other gameplay locally, even with agents off. Sharing is off by default. If you enable
+it in Setup with a contributor token, all unsent and future journal entries for the
+selected install go to the destination shown there.
+
+**Agent requests** send your words, player profile, findings and conversation notes to
+the provider for that conversation (Anthropic for Claude, Google for Gemini, OpenAI
+for Codex). Agents can send file contents, including your character details, bags
+and recent chat, to that provider. They can also search the web, run commands and
+change files on your PC without asking first.
+
+The companion downloads models, Python packages and game data. It queries Blizzard's
+API if you enable auction data.
 
 ## Licence
 
