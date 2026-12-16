@@ -157,7 +157,7 @@ pub(crate) const SLOTS: u32 = 512;
 // write n of its session is in the inbox, and is never emptied while that
 // session runs, so nothing has to change while the game holds it; a set per
 // session, so a ring never outlives its session. The game asks the bell after
-// the last write it applied every 0.1 s.
+// the last write it read every 0.1 s.
 pub(crate) const SETS: u64 = 3;
 
 pub(crate) const STREAM_BELLS: u16 = 16;
@@ -187,6 +187,19 @@ pub(crate) fn empty_rung(signals: &Path, names: impl IntoIterator<Item = String>
 #[cfg(test)]
 mod tests {
     use super::{bell, bell_name, SETS, SLOTS};
+
+    #[test]
+    fn only_a_complete_ring_proves_publication() {
+        let path = std::env::temp_dir().join(format!("wc-check-bell-{}.wav", std::process::id()));
+        for bytes in [Vec::new(), bell()[..12].to_vec(), super::quiet()] {
+            std::fs::write(&path, bytes).unwrap();
+            assert!(!super::rung(&path).unwrap());
+        }
+        super::ring(&path).unwrap();
+        assert!(super::rung(&path).unwrap());
+        std::fs::remove_file(&path).unwrap();
+        assert!(super::rung(&path).is_err());
+    }
 
     #[test]
     fn every_write_has_its_own_bell_in_each_set() {

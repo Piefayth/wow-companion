@@ -480,6 +480,10 @@ pub(crate) fn running_mail() -> (Vec<Msg>, Vec<Msg>) {
     LEDGER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref().map(|store| store.book.mail()).unwrap_or_default()
 }
 
+pub(crate) fn cursor_problem(error: Option<String>) {
+    problem("cursor", error);
+}
+
 pub(crate) fn mailbox_problem(error: Option<String>) {
     problem("mailbox", error);
 }

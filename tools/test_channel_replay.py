@@ -100,10 +100,10 @@ def replay(trace: list, collision=False):
     running = False
     process = loads = status = 0
     sent, outcomes = {}, {}
-    applied, lines = set(), set()
+    applied, lines = set(), []
+    live_lines = set()
     previous = None
-    exhausted = set()
-    ready = set()
+    ended = {}
     order, last_order = {}, {}
     problems = []
     prefixes = {"notice": "m", "answer": "n", "action": "a", "line": "l"}
@@ -111,7 +111,7 @@ def replay(trace: list, collision=False):
     def destination():
         return (int(sim.lua.globals().WowCompanionLinkDB.loads), process)
 
-    def drain():
+    def drain(startup=False):
         nonlocal status
         if not running:
             return
@@ -122,7 +122,10 @@ def replay(trace: list, collision=False):
                 continue
             text = str(got[i])
             if text.startswith("l"):
-                lines.add(int(text[1:]))
+                if startup:
+                    lines.append("m" + text[1:])
+                else:
+                    live_lines.add((destination(), int(text[1:])))
                 continue
             if text.startswith("s"):
                 held = int(text[1:])
@@ -135,6 +138,8 @@ def replay(trace: list, collision=False):
                 if int(after) > status:
                     problems.append(f"R4: {text} applied before s{after}")
             where = sent[text][0]
+            if startup:
+                problems.append(f"R1: {text} ran at startup")
             if text in applied:
                 problems.append(f"R1: duplicate {text} at {destination()}")
             if where != destination():
@@ -158,13 +163,6 @@ def replay(trace: list, collision=False):
             problems.append(f"slot at {destination()}: expected {want}, saw {bridge.reads[before:]}")
         drain()
 
-    def checkpoint():
-        if not running:
-            return
-        for text, (where, key) in sent.items():
-            if where == destination() and outcomes.get(key) and text not in applied and not text.startswith("l"):
-                problems.append(f"R0: {text} missing at {where}, write {outcomes[key]}, slots {bridge.reads[-3:]}")
-
     for step in trace:
         if "game" in step:
             what = step["game"]
@@ -185,7 +183,10 @@ def replay(trace: list, collision=False):
                 sim.boot(initial_frames=0)
             running = True
             bridge.sample()
-            drain()
+            lines.clear()
+            drain(startup=True)
+            if lines != step["startup"]:
+                problems.append(f"R2: startup at {destination()} expected {step['startup']}, saw {lines}")
         elif "mail" in step:
             bridge.mail_text = step["mail"]
         elif "clear" in step:
@@ -208,19 +209,20 @@ def replay(trace: list, collision=False):
             if key in outcomes:
                 problems.append(f"R0: second decision for {key}")
             outcomes[key] = step["write"]
-        elif "capacity" in step:
-            exhausted.add(destination())
-        elif "ready" in step:
-            ready.add(destination())
-            checkpoint()
+        elif "end" in step:
+            ended[destination()] = step["end"]
     for text, (where, key) in sent.items():
         if key not in outcomes:
             problems.append(f"R0: unaccounted {text} at {where}")
-        elif text in applied and not outcomes[key]:
-            problems.append(f"R0: refused {text} ran")
-        elif outcomes[key] and text not in applied and where in ready and where not in exhausted:
-            if not text.startswith("l") or key not in lines:
-                problems.append(f"R0: committed {text} lost in {where}")
+        elif not outcomes[key]:
+            if text in applied:
+                problems.append(f"R0: refused {text} ran")
+        elif where not in ended:
+            problems.append(f"R0: committed {text} without a destination at {where}")
+        elif ended[where] == "ready" and text.startswith("l") and (where, key) not in live_lines:
+            problems.append(f"R0: live line {text} missing at {where}")
+        elif ended[where] == "ready" and text not in applied and not text.startswith("l"):
+            problems.append(f"R0: {text} missing at {where}, write {outcomes[key]}")
     return problems, len(applied)
 
 

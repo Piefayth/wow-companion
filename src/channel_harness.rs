@@ -104,16 +104,16 @@ struct World {
     withheld: Vec<u64>,
     /// Every Mail.lua published and every ring, for the Lua replay (stage B).
     trace: Vec<Step>,
-    /// The newest status id the published mail has carried, and the highest
-    /// revision it has carried for it.
+    /// The highest published status id and revision.
     mail_status: u32,
     mail_v: u64,
+    cursor_problem: Option<String>,
     writer: inbox::Writer,
     read: Option<u32>,
     needed: u32,
     slots: u32,
     previous: Option<Fact>,
-    published_lines: u64,
+    published_lines: Vec<(u64, String)>,
     received_lines: u64,
     saved_lines: u64,
     /// A status made but not yet delivered (`StatusLate`).
@@ -131,21 +131,18 @@ enum Step {
     Mail(Vec<u8>),
     Ring(u64, u32),
     Clear(u64, u32),
-    Checkpoint,
-    Expired,
+    Checkpoint(&'static str),
     Slot(u32, u32, Option<u32>, bool),
     Observed(Fact, bool),
     Outcome(u32, Option<u32>),
     /// The game's UI loads anew, after a `/reload` (saved), a crash (nothing
     /// saved) or the game opening; or the game closes (saved).
-    Game(&'static str),
+    Game(&'static str, Vec<String>),
     /// Message `id` was sent in UI session `number` of game process `process`.
     Sent { id: u32, kind: &'static str, number: u64, process: Option<u64> },
     /// Status `id` was held.
     Held(u32),
 }
-
-
 
 /// A history's trace as JSON, for the Lua replay: every Mail.lua published,
 /// every ring, every UI load, in order.
@@ -153,14 +150,13 @@ fn trace_json(trace: &[Step]) -> serde_json::Value {
     serde_json::Value::Array(trace.iter().map(|step| match step {
         Step::Mail(bytes) => serde_json::json!({ "mail": String::from_utf8_lossy(bytes) }),
         Step::Clear(set, count) => serde_json::json!({ "clear": set, "after": count }),
-        Step::Expired => serde_json::json!({ "capacity": false }),
-        Step::Checkpoint => serde_json::json!({ "ready": true }),
+        Step::Checkpoint(end) => serde_json::json!({ "end": end }),
         Step::Slot(slot, due, read, false_ring) => serde_json::json!({ "slot": slot, "due": due, "read": read, "falseRing": false_ring }),
         Step::Observed(Fact::Read { owner, session, count }, delayed) =>
             serde_json::json!({ "observed": [owner, session, count], "delayed": delayed }),
         Step::Outcome(id, n) => serde_json::json!({ "outcome": id, "write": n }),
         Step::Ring(set, n) => serde_json::json!({ "ring": [set, n] }),
-        Step::Game(what) => serde_json::json!({ "game": what }),
+        Step::Game(what, lines) => serde_json::json!({ "game": what, "startup": lines }),
         Step::Sent { id, kind, number, process } => serde_json::json!({ "sent": id, "kind": kind, "session": number, "process": process }),
         Step::Held(id) => serde_json::json!({ "held": id }),
     }).collect())
@@ -278,12 +274,12 @@ impl World {
                 }
                 if matches!(ev, Ev::Close) { self.game = None; }
                 self.slots = 0;
-                self.received_lines = self.saved_lines.max(self.published_lines);
+                self.received_lines = self.published_lines.last().map_or(self.saved_lines, |(n, _)| self.saved_lines.max(*n));
                 self.read = if matches!(ev, Ev::Reload) { Some(0) } else { self.published() };
                 self.needed = if matches!(ev, Ev::Reload) { 0 } else { 2 };
                 self.trace.push(Step::Game(match ev {
                     Ev::Reload => "reload", Ev::Crash => "crash", Ev::Close => "close", _ => "open",
-                }));
+                }, self.published_lines.iter().map(|(_, text)| text.clone()).collect()));
             }
             Ev::Complete => self.send(Vec::new()),
             Ev::FalseRing => self.poll(true),
@@ -301,7 +297,9 @@ impl World {
             Ev::Restart => {
                 self.writer = inbox::Writer::default();
                 self.send(vec![Pending::Refresh]);
-                self.revision = self.revision.max(self.inbox.as_ref().map_or(0, Writes::revision));
+                if self.retry.is_empty() {
+                    self.revision = self.inbox.as_ref().map_or(0, Writes::revision);
+                }
             }
             Ev::Fail(fault) => {
                 self.faults.insert(*fault);
@@ -348,11 +346,12 @@ impl World {
 
     fn checkpoint(&mut self) {
         if self.game.is_none() || self.owner.is_none() { return }
-        if self.slots == SLOTS || (self.needed > 0 && self.cursor().is_none()) {
-            self.trace.push(Step::Expired);
-        } else if self.needed == 0 && self.retry.is_empty() {
-            self.trace.push(Step::Checkpoint);
-        }
+        let end = if self.needed > 0 && self.cursor().is_none() { "capacity" }
+            else if !self.retry.is_empty() { "pending IO" }
+            else if self.needed > 0 { "before proof" }
+            else if self.slots == SLOTS && self.read < self.published() { "capacity" }
+            else { "ready" };
+        self.trace.push(Step::Checkpoint(end));
     }
 
     fn drain(&mut self) {
@@ -393,7 +392,9 @@ impl InboxIo for World {
     fn write_mail(&mut self, bytes: &[u8]) -> io::Result<()> {
         self.fail(Fault::WriteMail)?;
         self.mail = bytes.to_vec();
-        if self.owner.is_some() { self.published_lines = self.next_line; }
+        if self.owner.is_some() {
+            self.published_lines = self.lines.iter().map(|l| (l.n, l.text.clone())).collect();
+        }
         // P4: what the game can read never goes back to an older status, at any write
         const MARK: &str = "kind = \"status\", text = \"s";
         let mail = self.mail_text();
@@ -461,6 +462,7 @@ impl InboxIo for World {
     fn bind(&mut self, _: &Session) -> io::Result<()> { Ok(()) }
     fn settle_ledger(&mut self, _: &Session, _: Vec<(&(String, u64), Option<&'static str>)>) -> io::Result<()> { Ok(()) }
     fn mail(&mut self) -> (Vec<Msg>, Vec<Msg>) { (self.lines.iter().map(|l| l.msg(false)).collect(), Vec::new()) }
+    fn cursor_problem(&mut self, error: Option<String>) { self.cursor_problem = error; }
     fn note(&mut self, _: &str, _: &str) {}
     fn now(&self) -> (u64, u128) { (self.clock, self.clock as u128 * 1000) }
 }
@@ -663,6 +665,23 @@ fn a_closed_game_s_events_are_set_aside_and_its_values_kept() {
     assert!(world.violations.is_empty(), "{:?}", world.violations);
 }
 
+#[test]
+fn a_fact_can_arrive_before_the_save_but_never_choose_a_destination() {
+    let mut w = World::default();
+    w.apply(&Ev::Open, &mut 0);
+    let read = |count| Pending::Observed(Fact::Read { owner: OWNER.into(), session: 2, count: Some(count) });
+    w.send(vec![read(0)]);
+    w.apply(&Ev::Reload, &mut 0);
+    w.apply(&Ev::Settle, &mut 0);
+    assert_eq!(field(&w.mail_text(), "bell"), Some(1));
+    w.send(vec![read(0), read(2)]);
+    assert!(w.cursor_problem.is_some());
+    assert_eq!(field(&w.mail_text(), "bell"), Some(1));
+    w.send(vec![read(1), read(1)]);
+    assert!(w.cursor_problem.is_none());
+    assert_eq!(field(&w.mail_text(), "bell"), Some(2));
+}
+
 fn regressions() -> [(u64, Vec<Ev>); 8] {
     use Ev::*;
     [
@@ -752,23 +771,20 @@ const BURST_EVERY: u64 = 100;
 #[test]
 fn the_channel_holds_its_properties_over_seeded_histories() {
     let mut found: BTreeMap<String, (u64, Vec<Ev>)> = BTreeMap::new();
+    let dir = std::env::var_os("WC_HARNESS_TRACE").map(std::path::PathBuf::from);
+    if let Some(dir) = &dir { std::fs::create_dir_all(dir).unwrap(); }
     for (seed, events) in histories() {
-        for violation in run(&events).0 {
+        let (violations, trace) = run(&events);
+        for violation in violations {
             found.entry(property(&violation).to_string()).or_insert((seed, events.clone()));
+        }
+        if let Some(dir) = &dir {
+            std::fs::write(dir.join(format!("seed-{seed}.json")), trace_json(&trace).to_string()).unwrap();
         }
     }
     if let Some((prop, (seed, events))) = found.first_key_value() {
         let shown = shrink(events.clone(), prop);
         let said = run(&shown).0.into_iter().find(|v| property(v) == prop).unwrap();
         panic!("{prop} (seed {seed}): {said} {shown:?}");
-    }
-    // WC_HARNESS_TRACE=<dir>: each seed's trace for the Lua replay (stage B)
-    if let Some(dir) = std::env::var_os("WC_HARNESS_TRACE") {
-        let dir = std::path::PathBuf::from(dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        for (seed, events) in histories() {
-            let (_, trace) = run(&events);
-            std::fs::write(dir.join(format!("seed-{seed}.json")), trace_json(&trace).to_string()).unwrap();
-        }
     }
 }

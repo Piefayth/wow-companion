@@ -345,6 +345,7 @@ pub(crate) trait Io {
     fn settle_ledger(&mut self, session: &Session, receipts: Vec<(&(String, u64), Option<&'static str>)>) -> io::Result<()>;
     /// The ledger's unsaved lines and its jobs.
     fn mail(&mut self) -> (Vec<Msg>, Vec<Msg>);
+    fn cursor_problem(&mut self, error: Option<String>);
     fn note(&mut self, kind: &str, text: &str);
     /// Unix time: seconds, milliseconds.
     fn now(&self) -> (u64, u128);
@@ -400,6 +401,7 @@ impl Io for Disk<'_> {
         crate::ledger::settle(session, receipts.into_iter())
     }
     fn mail(&mut self) -> (Vec<Msg>, Vec<Msg>) { crate::ledger::running_mail() }
+    fn cursor_problem(&mut self, error: Option<String>) { ledger::cursor_problem(error) }
     fn note(&mut self, kind: &str, text: &str) { crate::audit::note(kind, "", text) }
     fn now(&self) -> (u64, u128) {
         let d = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
@@ -426,6 +428,8 @@ pub(crate) struct Writer {
     // Only this writer changes the active set. Takeover verifies it from disk.
     verified: Option<(Key, u32)>,
     advertised: Option<Key>,
+    // Capture can precede the new save. No second frame is guaranteed.
+    waiting: Option<Fact>,
 }
 
 impl Writer {
@@ -445,22 +449,25 @@ impl Writer {
         }
         io.bind(&session)?;
         let changed = old.as_ref().is_none_or(|w| w.session != key);
-        if changed {
-            if let Some(old) = &old { io.settle_ledger(&session, old.receipts(&session).collect())?; }
+        if changed && let Some(old) = &old {
+            io.settle_ledger(&session, old.receipts(&session).collect())?;
         }
         let mut writes = Writes::for_session(old, &session);
         let visible = writes.reduce(&batch.holds)?;
         let count = writes.writes.len() as u32;
         if changed && session.game.is_some() { io.empty(session.set(), count)?; }
         let mut wake = false;
-        for fact in &batch.observations {
-            if let Some(read) = fact.read_at(&key) {
-                match read.cmp(&count) {
-                    std::cmp::Ordering::Equal => wake = true,
-                    std::cmp::Ordering::Greater => io.note("cursor", "read ahead of journal; verify inbox.json and reload"),
-                    _ => {}
-                }
-            }
+        if changed { io.cursor_problem(None); }
+        let mut waiting = None;
+        for fact in self.waiting.iter().chain(&batch.observations) {
+            let Some(read) = fact.read_at(&key).filter(|_| key.game.is_some()) else {
+                waiting = Some(fact.clone());
+                continue;
+            };
+            waiting = None;
+            io.cursor_problem((read > count).then(|| format!(
+                "Link read {read} in session {}, journal has {count}. Restore the matching inbox.json or reload to start a new session.", key.number)));
+            wake |= read == count;
         }
         let unavailable = if key.game.is_none() { Some("game closed") }
             else if key.account.is_none() { Some("save the owner with /reload") }
@@ -488,6 +495,7 @@ impl Writer {
         if changed || append || alert || !batch.holds.is_empty() {
             io.keep(&writes)?;
         }
+        self.waiting = waiting;
         if opening && append { self.advertised = Some(key); }
         if alert { io.alert(); }
         for ((_, msg), why) in batch.events.iter().zip(results) {
