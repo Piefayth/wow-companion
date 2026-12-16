@@ -137,11 +137,12 @@ fn invalid_selections() {
 #[test]
 fn commands_and_shared_preparation() -> Result<()> {
     let py = Path::new("python");
-    let lint = command(LINT, py, false)?;
+    let empty = Environment::new();
+    let lint = command(LINT, py, false, &empty)?;
     assert_eq!(lint.get_program(), "crates/wc-dev/target/release/wc-dev.exe");
     assert_eq!(lint.get_args().collect::<Vec<_>>(), ["lint"]);
     assert_eq!(
-        command(DEV, py, false)?.get_args().collect::<Vec<_>>(),
+        command(DEV, py, false, &empty)?.get_args().collect::<Vec<_>>(),
         [
             "test",
             "--manifest-path",
@@ -310,14 +311,48 @@ fn no_imports_of_runnable_tests() -> Result<()> {
 
 fn record(script: &Path, env: &Environment) -> Result<Inputs> {
     let folder = Scratch::new(&env::temp_dir())?;
-    let mut cmd = command(script.to_str().unwrap(), &which::which("python")?, true)?;
-    cmd.current_dir(root())
-        .env_clear()
-        .envs(env)
-        .env("WC_INPUTS", &folder.0);
+    let mut cmd = command(script.to_str().unwrap(), &which::which("python")?, true, env)?;
+    cmd.current_dir(root()).env("WC_INPUTS", &folder.0);
     let stats = contain::run(&mut cmd, Some(10))?;
     ensure!(stats.exit_code == Some(0), "fixture failed: {stats:?}");
     inputs::fingerprints(&folder.0, stats.processes)
+}
+
+#[test]
+fn verify_cargo_resolves_compile_cache_once_against_final_env() -> Result<()> {
+    let tmp = Scratch::new(&env::temp_dir())?;
+    fs::write(tmp.0.join("sccache.cmd"), "@echo off\r\n")?;
+    let py = Path::new("python");
+    let envs_of = |env: &Environment| -> Result<std::collections::HashMap<String, String>> {
+        let cmd = command(DEV, py, false, env)?;
+        Ok(cmd
+            .get_envs()
+            .filter_map(|(k, v)| Some((k.to_string_lossy().into_owned(), v?.to_string_lossy().into_owned())))
+            .collect())
+    };
+
+    let mut with_cache = Environment::new();
+    with_cache.insert("PATH".into(), tmp.0.to_string_lossy().into_owned());
+    with_cache.insert("SYSTEMDRIVE".into(), "Z:".into());
+    let active = envs_of(&with_cache)?;
+    assert!(active["RUSTC_WRAPPER"].to_ascii_lowercase().ends_with("sccache.cmd"));
+    assert!(active["SCCACHE_DIR"].ends_with(r":\wc-sccache"));
+    assert_eq!(active["CARGO_INCREMENTAL"], "0");
+
+    let mut without_cache = Environment::new();
+    without_cache.insert("PATH".into(), String::new());
+    let none = envs_of(&without_cache)?;
+    assert!(!none.contains_key("RUSTC_WRAPPER"));
+    assert!(!none.contains_key("SCCACHE_DIR"));
+    assert!(!none.contains_key("CARGO_INCREMENTAL"));
+
+    let mut opted_out = with_cache.clone();
+    opted_out.insert("RUSTC_WRAPPER".into(), String::new());
+    let off = envs_of(&opted_out)?;
+    assert_eq!(off["RUSTC_WRAPPER"], "");
+    assert!(!off.contains_key("SCCACHE_DIR"));
+    assert!(!off.contains_key("CARGO_INCREMENTAL"));
+    Ok(())
 }
 
 #[test]

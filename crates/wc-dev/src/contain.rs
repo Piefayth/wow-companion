@@ -2,6 +2,7 @@
 use crate::job::{self, check};
 use anyhow::{Context, Result, ensure};
 use std::{
+    collections::BTreeMap,
     ffi::{OsString, c_void},
     fs,
     mem::size_of,
@@ -120,7 +121,14 @@ pub fn cargo(args: &[String]) -> Result<Command> {
     Ok(cmd)
 }
 
-pub fn apply_compile_cache(cmd: &mut Command, env: impl Fn(&str) -> Option<OsString>) {
+pub fn cargo_with_env(args: &[String], env: &BTreeMap<String, String>) -> Result<Command> {
+    let mut cmd = cargo_program("cargo", args)?;
+    cmd.env_clear().envs(env);
+    apply_compile_cache(&mut cmd, |k| env.get(k).map(OsString::from));
+    Ok(cmd)
+}
+
+fn apply_compile_cache(cmd: &mut Command, env: impl Fn(&str) -> Option<OsString>) {
     if env("RUSTC_WRAPPER").is_some() {
         return;
     }
@@ -343,7 +351,7 @@ mod tests {
 
     #[test]
     fn compile_cache_opt_in_and_overrides() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/cache-unit-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("wc-dev-cache-unit-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let fake = dir.join("sccache.cmd");
         fs::write(&fake, "@echo off\r\n").unwrap();
@@ -371,21 +379,24 @@ mod tests {
         assert!(!active["SCCACHE_DIR"].to_ascii_uppercase().starts_with("Z:"));
         assert_eq!(active["CARGO_INCREMENTAL"], "0");
 
-        // Never writes a cache onto the system drive when SCCACHE_DIR is unset.
-        if let Some(current_drive) = drive_prefix(&dir) {
+        // Skips default cache activation if all candidate drives match SYSTEMDRIVE.
+        if let Ok(cwd) = std::env::current_dir()
+            && let Some(current_drive) = drive_prefix(&cwd)
+        {
             assert!(envs(&[("PATH", path_str), ("SYSTEMDRIVE", &current_drive)]).is_empty());
         }
 
         // Explicit empty RUSTC_WRAPPER opts out.
         assert!(envs(&[("PATH", path_str), ("RUSTC_WRAPPER", "")]).is_empty());
 
-        // Explicit SCCACHE_DIR and CARGO_INCREMENTAL are preserved.
+        // Explicit SCCACHE_DIR (even on SYSTEMDRIVE) and CARGO_INCREMENTAL are preserved verbatim.
         let custom = envs(&[
             ("PATH", path_str),
-            ("SCCACHE_DIR", r"S:\custom-cache"),
+            ("SYSTEMDRIVE", "C:"),
+            ("SCCACHE_DIR", r"C:\explicit-cache"),
             ("CARGO_INCREMENTAL", "1"),
         ]);
-        assert_eq!(custom["SCCACHE_DIR"], r"S:\custom-cache");
+        assert_eq!(custom["SCCACHE_DIR"], r"C:\explicit-cache");
         assert!(!custom.contains_key("CARGO_INCREMENTAL"));
 
         fs::remove_dir_all(&dir).unwrap();
