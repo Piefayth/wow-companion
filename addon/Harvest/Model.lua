@@ -33,26 +33,27 @@ Harvest.Model = M
 -- exactly in a Lua double. Feed each closed chunk into its predecessor.
 -- string.byte hands over eight bytes a call: a call a byte cost more than the
 -- arithmetic. The steps, and so the sum, are the same byte by byte.
-local PRIME, BASE = 4294967291, 65599
+local byte = string.byte
 function M.Digest(text, sum, pause)
 	sum = sum or 1
-	local byte, size = string.byte, #text
-	for first = 1, size, 4096 do
-		local last = math.min(first + 4095, size)
-		local rest = last - (last - first + 1) % 8
-		for i = first, rest, 8 do
+	local size, i = #text, 1
+	while i <= size do
+		local last = math.min(i + 4095, size)
+		while i + 7 <= last do
 			local a, b, c, d, e, f, g, h = byte(text, i, i + 7)
-			sum = (sum * BASE + a) % PRIME
-			sum = (sum * BASE + b) % PRIME
-			sum = (sum * BASE + c) % PRIME
-			sum = (sum * BASE + d) % PRIME
-			sum = (sum * BASE + e) % PRIME
-			sum = (sum * BASE + f) % PRIME
-			sum = (sum * BASE + g) % PRIME
-			sum = (sum * BASE + h) % PRIME
+			sum = (sum * 65599 + a) % 4294967291
+			sum = (sum * 65599 + b) % 4294967291
+			sum = (sum * 65599 + c) % 4294967291
+			sum = (sum * 65599 + d) % 4294967291
+			sum = (sum * 65599 + e) % 4294967291
+			sum = (sum * 65599 + f) % 4294967291
+			sum = (sum * 65599 + g) % 4294967291
+			sum = (sum * 65599 + h) % 4294967291
+			i = i + 8
 		end
-		for i = rest + 1, last do
-			sum = (sum * BASE + byte(text, i)) % PRIME
+		while i <= last do
+			sum = (sum * 65599 + byte(text, i)) % 4294967291
+			i = i + 1
 		end
 		if pause then pause(last) end
 	end
