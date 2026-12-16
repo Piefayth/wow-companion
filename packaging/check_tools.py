@@ -39,11 +39,12 @@ def farm_modes(root):
 
     assert Path(eglink_pack.__file__).is_relative_to(root)
     with (patch.object(eglink_pack.eglink, "builds", return_value=[]),
-          patch.object(eglink_pack.gamedata, "table", return_value=[])):
+          patch.object(eglink_pack.game, "db2_table", return_value=[])):
         assert isinstance(eglink_pack.combined(), eglink_pack.Pack)
-    Path(farm.gd.HOME, "character.txt").write_text("name: Example\nlevel: 10\nfaction: Horde\n")
+    Path(farm.game.HOME).mkdir(parents=True, exist_ok=True)
+    Path(farm.game.HOME, "character.txt").write_text("name: Example\nlevel: 10\nfaction: Horde\n")
     with (patch.object(farm, "zones", return_value={}), patch.object(farm, "creature_types", return_value={}),
-          patch.object(farm.gd, "spell_names", return_value={}), patch.object(farm.recipes, "crafts", return_value={}),
+          patch.object(farm.game, "spell_names", return_value={}), patch.object(farm.recipes, "crafts", return_value={}),
           patch.object(farm, "loot_record", return_value=({}, 1)), patch.object(farm, "Values") as prices,
           patch.object(farm, "left_house", return_value=([{}], {}))):
         prices.return_value.scan = {"taken": 1}

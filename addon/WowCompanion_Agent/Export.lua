@@ -264,9 +264,19 @@ end
 section("character", function(line, part)
 	line(("name: %s"):format(tostring(UnitName("player"))))
 	line(("level: %s"):format(tostring(UnitLevel("player"))))
-	line(("class: %s"):format(tostring(UnitClass("player"))))
+	local className, _, classID = UnitClass("player")
+	line(("class: %s%s"):format(tostring(className), classID and (" (" .. tostring(classID) .. ")") or ""))
 	line(("race: %s"):format(tostring(UnitRace("player"))))
 	line(("faction: %s"):format(tostring(UnitFactionGroup("player"))))
+	local dwKnown
+	if C_SpellBook and C_SpellBook.IsSpellKnown then
+		dwKnown = C_SpellBook.IsSpellKnown(674)
+	elseif IsSpellKnown then
+		dwKnown = IsSpellKnown(674)
+	end
+	if dwKnown ~= nil then
+		line("dual wield: " .. (dwKnown and "yes" or "no"))
+	end
 	if GetMoney then
 		line(("copper: %s"):format(tostring(GetMoney())))
 	end
@@ -348,21 +358,30 @@ section("bag contents", bagLines)
 section("skills", function(line, part)
 	line("-- professions and secondary skills, rank / max")
 	part(function()
+		local rows, complete = WC.Professions()
 		local any = false
-		for _, p in ipairs(WC.Professions()) do
+		for _, p in ipairs(rows) do
 			any = true
-			line(("%s %s/%s"):format(p.name, tostring(p.rank), tostring(p.max)))
+			line(("%s%s %s/%s"):format(p.name, p.line and (" (" .. tostring(p.line) .. ")") or "",
+				tostring(p.rank), tostring(p.max)))
 		end
 		if not any and C_SkillInfo and C_SkillInfo.GetNumSkillLines and C_SkillInfo.GetSkillLineInfo then
+			complete = true
 			for i = 1, C_SkillInfo.GetNumSkillLines() or 0 do
 				local info = C_SkillInfo.GetSkillLineInfo(i)
 				if info and not info.isHeader and info.name then
 					any = true
-					line(("%s %s/%s"):format(info.name, tostring(info.rank), tostring(info.maxRank)))
+					local lid = info.skillLineID
+					line(("%s%s %s/%s"):format(info.name, lid and (" (" .. tostring(lid) .. ")") or "",
+						tostring(info.rank), tostring(info.maxRank)))
 				end
 			end
 		end
-		if not any then line("-- none read: ask with a lua step before claiming they lack one") end
+		if not complete then
+			line("-- incomplete: some skills were not read")
+		elseif not any then
+			line("-- none read: ask with a lua step before claiming they lack one")
+		end
 	end)
 end)
 

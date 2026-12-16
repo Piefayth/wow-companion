@@ -32,7 +32,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import guard  # noqa: E402
-import gamedata  # noqa: E402
+import game  # noqa: E402
 import numpy as np  # noqa: E402
 
 import casc  # noqa: E402
@@ -138,12 +138,12 @@ def compiler():
 def setup(map_id):
     if "storage" not in _state:
         s = _state["storage"] = casc.Storage()
-        gamedata.BUILD = s.version
-        _state["kinds"] = geometry.Liquids(gamedata.table("LiquidType"), gamedata.table("LiquidMaterial"), gamedata.table("LiquidObject"))
+        game.BUILD = s.version
+        _state["kinds"] = geometry.Liquids(game.db2_table("LiquidType"), game.db2_table("LiquidMaterial"), game.db2_table("LiquidObject"))
         _state["models"] = geometry.Models(s, _state["kinds"])
         _state["wdt"] = {}
     if map_id not in _state["wdt"]:
-        row = next(r for r in gamedata.table("Map") if int(r["ID"]) == map_id)
+        row = next(r for r in game.db2_table("Map") if int(r["ID"]) == map_id)
         _state["wdt"][map_id] = geometry.tiles(_state["storage"], int(row["WdtFileDataID"]))
     return _state["storage"], _state["wdt"][map_id]
 

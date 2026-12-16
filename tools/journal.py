@@ -51,7 +51,6 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import game  # noqa: E402
-import itemdb  # noqa: E402
 import saves  # noqa: E402
 import scan_math  # noqa: E402
 import scans  # noqa: E402
@@ -143,7 +142,7 @@ def item_id(word):
     word = word.strip('"')
     if word.isdigit():
         return int(word)
-    hits = itemdb.named(word)
+    hits = game.items_named(word)
     if not hits:
         sys.exit(f"no item named {word!r}")
     return hits[0]

@@ -26,7 +26,7 @@
 --                    S.TravelWaits() whether it is installed and unloaded, S.LoadTravel() loads it
 --                    (out of a fight: the Compendium's background reader)
 --   S.ItemName(id)   an item's name as WowCompanion_Items packs it (the game's own, in English: the
---                    server's row, else the client's table; tools/items.py); nil for one it does not
+--                    server's row, else the client's table; wow-companion items); nil for one it does not
 --                    hold, or when that addon is not loaded
 local S = {}
 HarvestChecklist = HarvestChecklist or {}

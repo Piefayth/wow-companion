@@ -57,7 +57,7 @@ fn inventory_and_ownership() -> Result<()> {
     let private = set("test_arrow_incidents.py test_fieldlap.py");
     let full = plan(&ids("all"), &files, &Set::new(), &[])?;
     assert_eq!(full.excluded, private);
-    assert_eq!(full.prepare, [DEV, TRAVEL, BINARY]);
+    assert_eq!(full.prepare, [DEV, BINARY, TRAVEL]);
     assert_eq!(full.cargo, [WORKSPACE, TESTS, SHIPPING, CLI, SETUP]);
     let mut expected: Vec<_> = files.iter().filter(|id| !private.contains(*id)).cloned().collect();
     expected.sort();
@@ -81,16 +81,18 @@ fn inventory_and_ownership() -> Result<()> {
         assert_eq!(
             p.prepare,
             match area {
-                "nav" => vec![DEV, TRAVEL],
-                "agent" => vec![DEV, BINARY],
-                _ => vec![DEV],
-            }
+                "nav" => vec![DEV, BINARY, TRAVEL],
+                _ => vec![DEV, BINARY],
+            },
+            "{area}"
         );
         assert_eq!(p.cargo, [WORKSPACE, TESTS, SHIPPING, CLI]);
     }
     let p = plan(&ids("motion"), &files, &private, &ids("test_travel.py"))?;
     assert!(p.checks.contains(&"test_travel.py".into()));
-    assert_eq!(p.prepare, [DEV, TRAVEL]);
+    assert_eq!(p.prepare, [DEV, BINARY, TRAVEL]);
+    assert_eq!(plan(&ids("test_offline_ui.py"), &files, &private, &[])?.prepare, [BINARY]);
+    assert_eq!(plan(&ids("test_travel.py"), &files, &private, &[])?.prepare, [BINARY, TRAVEL]);
     for name in ["bags", "errands"] {
         let p = plan(&ids(name), &files, &private, &[])?;
         assert!(p.checks.contains(&"test_bags_full.py".into()));
@@ -157,7 +159,7 @@ fn commands_and_shared_preparation() -> Result<()> {
     for (prepare, checks, blocked) in [
         (vec![DEV], vec![LINT], vec![LINT, TESTS, SHIPPING, CLI]),
         (
-            vec![TRAVEL, BINARY],
+            vec![BINARY, TRAVEL],
             vec!["test_travel.py", "test_fullstack_sim.py", "independent"],
             vec!["test_travel.py", "test_fullstack_sim.py"],
         ),
@@ -177,7 +179,14 @@ fn commands_and_shared_preparation() -> Result<()> {
                 State::Ok
             }
         })?;
-        let mut expected = p.prepare.clone();
+        let mut expected = Vec::new();
+        for &prep in &p.prepare {
+            if prep == TRAVEL && p.prepare.contains(&BINARY) {
+                assert_eq!(result[TRAVEL], State::Blocked);
+                continue;
+            }
+            expected.push(prep);
+        }
         if p.prepare.contains(&TRAVEL) {
             expected.push("independent")
         }
@@ -206,6 +215,8 @@ fn changed_paths_and_areas() -> Result<()> {
         (r"tools/wowsim/market.py", "market mcp motion"),
         (r"tools/wowsim/compendium.py", "compendium"),
         (r"tools/wowsim/window.py", "agent mcp motion"),
+        (r"src/items.rs", "agent mcp market compendium nav motion"),
+        (r"src/items/cache.rs", "agent mcp market compendium nav motion"),
         (r"tools/naval/x.py", "all"),
     ] {
         assert_eq!(

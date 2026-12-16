@@ -64,7 +64,7 @@ check(p["skin"]["n"] == 10 and p["skin"]["items"][200] == 11, "pooled skins: %r"
 
 
 def item(i, cls, sub, quality):
-    return farm.itemdb.Item(i, "live", None, quality, *(None,) * 9, cls, sub, None, "")
+    return game.Item(i, "live", None, quality, *(None,) * 9, cls, sub, None)
 
 
 class Values:
@@ -96,7 +96,7 @@ least, by_least, _, unpriced = farm.worth(p, Unpriced(), {"skin": 300})
 check(unpriced == {101: 1} and abs(least - (each - 2000 / 18 + 55)) < 1e-9,
       "unpriced units are disclosed separately: %r %r" % (unpriced, by_least))
 # Net of the house cut, compared with the vendor even when no listing remains.
-farm.itemdb.every = lambda: {1: item(1, 7, 5, 1)._replace(sell=5), 2: item(2, 7, 5, 1)._replace(stack=20)}
+game.items_every = lambda: {1: item(1, 7, 5, 1)._replace(sell=5), 2: item(2, 7, 5, 1)._replace(stack=20)}
 asked = []
 farm.house_scans = lambda days, house: asked.append(house) or [{"items": {2: [(1, 713, 2), (111, 111 * 1406, 2), (1, 713, 2), (7, 7 * 1405, 2)]}}]
 farm.market.demand = lambda house: asked.append(house) or ({1: {"clearing_copper": 5}, 3: {"clearing_copper": 40}}, 24)

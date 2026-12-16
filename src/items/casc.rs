@@ -1,0 +1,822 @@
+//! Local client CASC (BLTE, idx, encoding, TSFM root) and WDC5 DB2 reader for
+//! armor, stat budget (`RandPropPoints`), weapon damage (`ItemDamage*`), and item sets
+//! (`ItemSet`, `ItemSetSpell`).
+
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    fs::{self, File},
+    io::{self, Read, Seek, SeekFrom},
+};
+
+use flate2::read::ZlibDecoder;
+use serde::{Deserialize, Serialize};
+
+use super::gamedata;
+
+pub(crate) const ITEMSET_HASH: u32 = 0x8E74_1A98;
+pub(crate) const ITEMSETSPELL_HASH: u32 = 0x8645_BB79;
+
+const CASC_TABLES: &[(&str, u32, u32)] = &[
+    ("ArmorLocation", 1284818, 0xB191_1544),
+    ("ItemArmorQuality", 1283021, 0xB94A_5807),
+    ("ItemArmorTotal", 1283022, 0x029D_50FE),
+    ("ItemArmorShield", 1277741, 0xFFBB_8DC2),
+    ("ItemDamageOneHand", 1277743, 0xE0A6_BB08),
+    ("ItemDamageOneHandCaster", 1277739, 0xF297_2767),
+    ("ItemDamageTwoHand", 1277738, 0xD8C5_FD43),
+    ("ItemDamageTwoHandCaster", 1277742, 0x80A1_A0FA),
+    ("ItemDamageRanged", 6156256, 0x30E3_2F7A),
+    ("ItemDamageWand", 6156258, 0xC2C8_66AF),
+    ("ItemDamageThrown", 6156257, 0x72FD_7ADB),
+    ("RandPropPoints", 1310245, 0x5D8C_EFA6),
+    ("ItemSet", 1343609, ITEMSET_HASH),
+    ("ItemSetSpell", 1314689, ITEMSETSPELL_HASH),
+];
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub(crate) struct ItemSetDef {
+    pub(crate) name: String,
+    pub(crate) members: Vec<u32>,
+    pub(crate) bonuses: Vec<(u32, u32)>, // sorted (threshold, spell_id)
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub(crate) struct CascTables {
+    pub(crate) armor_location: HashMap<i64, [f64; 4]>,
+    pub(crate) armor_quality: HashMap<i64, [f64; 7]>,
+    pub(crate) armor_total: HashMap<i64, [f64; 4]>,
+    pub(crate) armor_shield: HashMap<i64, [f64; 7]>,
+    pub(crate) damage: HashMap<String, HashMap<i64, [f64; 7]>>,
+    pub(crate) rand_prop_points: HashMap<i64, [[f64; 5]; 3]>,
+    pub(crate) item_sets: HashMap<i64, ItemSetDef>,
+}
+
+impl CascTables {
+    /// Count of populated table groups (matches Python's `len(tables)` where keys are
+    /// `armor_location`, `armor_quality`, `armor_total`, `armor_shield`, `damage`, `rand_prop_points`, `item_sets`).
+    pub(crate) fn group_count(&self) -> usize {
+        usize::from(!self.armor_location.is_empty())
+            + usize::from(!self.armor_quality.is_empty())
+            + usize::from(!self.armor_total.is_empty())
+            + usize::from(!self.armor_shield.is_empty())
+            + usize::from(!self.damage.is_empty())
+            + usize::from(!self.rand_prop_points.is_empty())
+            + usize::from(!self.item_sets.is_empty())
+    }
+}
+
+fn decode_hex(s: &str) -> io::Result<Vec<u8>> {
+    if s.len() % 2 != 0 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "odd hex length"));
+    }
+    let mut out = Vec::with_capacity(s.len() / 2);
+    for pair in s.as_bytes().chunks_exact(2) {
+        let hex_val = |b: u8| match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            b'A'..=b'F' => Some(b - b'A' + 10),
+            _ => None,
+        };
+        let hi = hex_val(pair[0]).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "bad hex"))?;
+        let lo = hex_val(pair[1]).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "bad hex"))?;
+        out.push((hi << 4) | lo);
+    }
+    Ok(out)
+}
+
+fn decode_blte_block(chunk: &[u8], decomp_size: Option<usize>) -> io::Result<Vec<u8>> {
+    let Some((&mode, body)) = chunk.split_first() else {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "empty BLTE chunk"));
+    };
+    match mode {
+        b'N' => Ok(body.to_vec()),
+        b'Z' => {
+            let mut dec = ZlibDecoder::new(body);
+            let mut out = Vec::with_capacity(decomp_size.unwrap_or(0));
+            dec.read_to_end(&mut out)?;
+            Ok(out)
+        }
+        b'F' => decode_blte(body),
+        b'E' => Ok(vec![0u8; decomp_size.unwrap_or(0)]),
+        other => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("BLTE mode 0x{other:02x}"),
+        )),
+    }
+}
+
+fn decode_blte(data: &[u8]) -> io::Result<Vec<u8>> {
+    if data.len() < 8 || &data[0..4] != b"BLTE" {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "not BLTE"));
+    }
+    let header = u32::from_be_bytes(data[4..8].try_into().unwrap()) as usize;
+    if header == 0 {
+        return decode_blte_block(&data[8..], None);
+    }
+    if data.len() < 12 || header > data.len() {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "truncated BLTE header"));
+    }
+    let count = u32::from_be_bytes([0, data[9], data[10], data[11]]) as usize;
+    let mut out = Vec::new();
+    let mut at = header;
+    let mut table = 12usize;
+    for _ in 0..count {
+        if table + 8 > data.len() {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "truncated BLTE table"));
+        }
+        let comp = u32::from_be_bytes(data[table..table + 4].try_into().unwrap()) as usize;
+        let size = u32::from_be_bytes(data[table + 4..table + 8].try_into().unwrap()) as usize;
+        table += 24;
+        if at + comp > data.len() {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "truncated BLTE chunk"));
+        }
+        out.extend_from_slice(&decode_blte_block(&data[at..at + comp], Some(size))?);
+        at += comp;
+    }
+    Ok(out)
+}
+
+/// Return the CASC files consumed by `load_casc_tables`: `(build_config, newest_idx_files, data_archives)`.
+pub(crate) fn input_paths() -> (Option<std::path::PathBuf>, Vec<std::path::PathBuf>, Vec<std::path::PathBuf>) {
+    let Ok(Some(row)) = gamedata::installed() else {
+        return (None, Vec::new(), Vec::new());
+    };
+    let Some(build_info) = gamedata::build_info_path() else {
+        return (None, Vec::new(), Vec::new());
+    };
+    let data_dir = build_info.parent().unwrap().join("Data");
+    let dfolder = data_dir.join("data");
+    let cfg_path = if row.build_key.len() >= 4 {
+        Some(data_dir.join("config").join(&row.build_key[0..2]).join(&row.build_key[2..4]).join(&row.build_key))
+    } else {
+        None
+    };
+    let mut newest: HashMap<String, (u32, std::path::PathBuf)> = HashMap::new();
+    let mut data_files: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(entries) = fs::read_dir(&dfolder) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".idx") && name.len() >= 10 {
+                let bkt = name[0..2].to_owned();
+                if let Ok(seq) = u32::from_str_radix(&name[2..10], 16)
+                    && newest.get(&bkt).is_none_or(|(prev, _)| seq >= *prev)
+                {
+                    newest.insert(bkt, (seq, path));
+                }
+            } else if let Some(ext) = name.strip_prefix("data.")
+                && !ext.is_empty()
+                && ext.bytes().all(|b| b.is_ascii_digit())
+            {
+                data_files.push(path);
+            }
+        }
+    }
+    let mut idx_files: Vec<std::path::PathBuf> = newest.into_values().map(|(_, p)| p).collect();
+    idx_files.sort();
+    data_files.sort();
+    (cfg_path, idx_files, data_files)
+}
+
+fn read_casc_blobs(wanted_fdids: &[u32]) -> io::Result<(HashMap<u32, Vec<u8>>, Option<String>, Option<String>)> {
+    let Some(row) = gamedata::installed()? else {
+        return Ok((HashMap::new(), None, Some("no active Forever install".into())));
+    };
+    let Some(build_info) = gamedata::build_info_path() else {
+        return Ok((HashMap::new(), None, Some("no active Forever install".into())));
+    };
+    let data_dir = build_info.parent().unwrap().join("Data");
+    let dfolder = data_dir.join("data");
+    if !dfolder.is_dir() {
+        return Ok((HashMap::new(), None, Some("client Data/data folder missing".into())));
+    }
+    let ver = row.version;
+    let bkey = row.build_key;
+    if bkey.len() < 4 {
+        return Ok((HashMap::new(), Some(ver), Some("build config missing".into())));
+    }
+    let cfg_path = data_dir.join("config").join(&bkey[0..2]).join(&bkey[2..4]).join(&bkey);
+    if !cfg_path.exists() {
+        return Ok((HashMap::new(), Some(ver), Some("build config missing".into())));
+    }
+    let cfg_text = fs::read_to_string(&cfg_path)?;
+    let mut cfg: HashMap<String, Vec<String>> = HashMap::new();
+    for line in cfg_text.lines() {
+        if let Some((k, v)) = line.split_once(" = ") {
+            cfg.insert(k.to_owned(), v.split(' ').map(str::to_owned).collect());
+        }
+    }
+
+    let mut newest: HashMap<String, (u32, String)> = HashMap::new();
+    for entry in fs::read_dir(&dfolder)? {
+        let name = entry?.file_name().to_string_lossy().into_owned();
+        if name.ends_with(".idx") && name.len() >= 10 {
+            let bkt = name[0..2].to_owned();
+            if let Ok(seq) = u32::from_str_radix(&name[2..10], 16)
+                && newest.get(&bkt).is_none_or(|(prev, _)| seq >= *prev)
+            {
+                newest.insert(bkt, (seq, name));
+            }
+        }
+    }
+
+    let mut idx_map: HashMap<[u8; 9], (u32, u64, u32)> = HashMap::new();
+    for (_, name) in newest.values() {
+        let b = fs::read(dfolder.join(name))?;
+        if b.len() < 16 {
+            continue;
+        }
+        let head = u32::from_le_bytes(b[0..4].try_into().unwrap()) as usize;
+        let off_bits = b[15];
+        if off_bits == 0 || off_bits >= 64 {
+            continue;
+        }
+        let mask = (1u64 << off_bits) - 1;
+        let start = (8 + head + 15) / 16 * 16;
+        if start + 8 > b.len() {
+            continue;
+        }
+        let n = u32::from_le_bytes(b[start..start + 4].try_into().unwrap()) as usize / 18;
+        let mut p = start + 8;
+        for _ in 0..n {
+            if p + 18 > b.len() {
+                break;
+            }
+            let key: [u8; 9] = b[p..p + 9].try_into().unwrap();
+            let where_ = ((b[p + 9] as u64) << 32)
+                | u64::from(u32::from_be_bytes(b[p + 10..p + 14].try_into().unwrap()));
+            let sz = u32::from_le_bytes(b[p + 14..p + 18].try_into().unwrap());
+            idx_map.insert(key, ((where_ >> off_bits) as u32, where_ & mask, sz));
+            p += 18;
+        }
+    }
+
+    let mut handles: HashMap<u32, File> = HashMap::new();
+    let mut by_ekey = |ekey: &[u8]| -> io::Result<Option<Vec<u8>>> {
+        if ekey.len() < 9 {
+            return Ok(None);
+        }
+        let key: [u8; 9] = ekey[0..9].try_into().unwrap();
+        let Some(&(arc, off, sz)) = idx_map.get(&key) else {
+            return Ok(None);
+        };
+        if sz < 30 {
+            return Ok(None);
+        }
+        let fh = match handles.entry(arc) {
+            std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+            std::collections::hash_map::Entry::Vacant(e) => {
+                e.insert(File::open(dfolder.join(format!("data.{arc:03}")))?)
+            }
+        };
+        fh.seek(SeekFrom::Start(off + 30))?;
+        let mut buf = vec![0u8; (sz - 30) as usize];
+        fh.read_exact(&mut buf)?;
+        Ok(Some(decode_blte(&buf)?))
+    };
+
+    let enc_key_hex = cfg
+        .get("encoding")
+        .and_then(|v| v.get(1))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "encoding key missing"))?;
+    let Some(enc) = by_ekey(&decode_hex(enc_key_hex)?)? else {
+        return Ok((HashMap::new(), Some(ver), Some("encoding table unreadable".into())));
+    };
+    if enc.len() < 22 || &enc[0..2] != b"EN" {
+        return Ok((HashMap::new(), Some(ver), Some("encoding table unreadable".into())));
+    }
+    let ck = enc[3] as usize;
+    let ek = enc[4] as usize;
+    let cpage = u16::from_be_bytes(enc[5..7].try_into().unwrap()) as usize;
+    let cpages = u32::from_be_bytes(enc[9..13].try_into().unwrap()) as usize;
+    let espec = u32::from_be_bytes(enc[18..22].try_into().unwrap()) as usize;
+    let page_hdr = 22 + espec;
+    let page_base = page_hdr + cpages * 32;
+    let page_sz = cpage * 1024;
+    let first_keys: Vec<&[u8]> = (0..cpages)
+        .map(|p| &enc[page_hdr + p * 32..page_hdr + p * 32 + ck])
+        .collect();
+
+    let mut by_ckey = |ckey: &[u8]| -> io::Result<Option<Vec<u8>>> {
+        let p = first_keys.partition_point(|&k| k <= ckey);
+        if p == 0 {
+            return Ok(None);
+        }
+        let p = p - 1;
+        let page = &enc[page_base + p * page_sz..page_base + (p + 1) * page_sz];
+        let mut i = 0usize;
+        while i + 6 + ck <= page_sz {
+            let cnt = page[i] as usize;
+            if cnt == 0 {
+                break;
+            }
+            if &page[i + 6..i + 6 + ck] == ckey {
+                return by_ekey(&page[i + 6 + ck..i + 6 + ck + ek]);
+            }
+            i += 6 + ck + ek * cnt;
+        }
+        Ok(None)
+    };
+
+    let root_key_hex = cfg
+        .get("root")
+        .and_then(|v| v.first())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "root key missing"))?;
+    let Some(rb) = by_ckey(&decode_hex(root_key_hex)?)? else {
+        return Ok((HashMap::new(), Some(ver), Some("root table unreadable".into())));
+    };
+    if rb.len() < 12 || &rb[0..4] != b"TSFM" {
+        return Ok((HashMap::new(), Some(ver), Some("root table unreadable".into())));
+    }
+    let first = u32::from_le_bytes(rb[4..8].try_into().unwrap());
+    let second = u32::from_le_bytes(rb[8..12].try_into().unwrap());
+    let (mut at, rver) = if first < 100 { (first as usize, second) } else { (12usize, 0u32) };
+
+    let want: HashSet<u32> = wanted_fdids.iter().copied().collect();
+    let mut found: HashMap<u32, [u8; 16]> = HashMap::new();
+    while at < rb.len() && found.len() < want.len() {
+        let (n, content, loc) = if rver >= 2 {
+            if at + 17 > rb.len() {
+                break;
+            }
+            let n = u32::from_le_bytes(rb[at..at + 4].try_into().unwrap()) as usize;
+            let loc = u32::from_le_bytes(rb[at + 4..at + 8].try_into().unwrap());
+            let f1 = u32::from_le_bytes(rb[at + 8..at + 12].try_into().unwrap());
+            let f2 = u32::from_le_bytes(rb[at + 12..at + 16].try_into().unwrap());
+            let f3 = rb[at + 16] as u32;
+            at += 17;
+            (n, f1 | f2 | (f3 << 17), loc)
+        } else {
+            if at + 12 > rb.len() {
+                break;
+            }
+            let n = u32::from_le_bytes(rb[at..at + 4].try_into().unwrap()) as usize;
+            let content = u32::from_le_bytes(rb[at + 4..at + 8].try_into().unwrap());
+            let loc = u32::from_le_bytes(rb[at + 8..at + 12].try_into().unwrap());
+            at += 12;
+            (n, content, loc)
+        };
+        let d_off = at;
+        let k_off = at + 4 * n;
+        at = k_off + 16 * n + if (content & 0x1000_0000) != 0 { 0 } else { 8 * n };
+        if (loc & 0x2) == 0 || k_off + 16 * n > rb.len() {
+            continue;
+        }
+        let mut cur = -1i64;
+        for i in 0..n {
+            let d = i32::from_le_bytes(rb[d_off + i * 4..d_off + i * 4 + 4].try_into().unwrap());
+            cur += i64::from(d) + 1;
+            if let Ok(fdid) = u32::try_from(cur)
+                && want.contains(&fdid)
+                && !found.contains_key(&fdid)
+            {
+                let ckey: [u8; 16] = rb[k_off + i * 16..k_off + i * 16 + 16].try_into().unwrap();
+                found.insert(fdid, ckey);
+            }
+        }
+    }
+
+    let mut out = HashMap::with_capacity(found.len());
+    for (fdid, ckey) in found {
+        if let Some(blob) = by_ckey(&ckey)? {
+            out.insert(fdid, blob);
+        }
+    }
+    Ok((out, Some(ver), None))
+}
+
+#[derive(Clone, Debug)]
+enum WdcVal {
+    Bytes(Vec<u8>),
+    U32(u32),
+    I64(i64),
+    U32Array(Vec<u32>),
+}
+
+impl WdcVal {
+    fn as_u32(&self) -> Option<u32> {
+        match *self {
+            Self::U32(v) => Some(v),
+            Self::I64(v) => Some(v as u32),
+            _ => None,
+        }
+    }
+}
+
+fn f32_from_bits(u: u32) -> f64 {
+    f32::from_bits(u) as f64
+}
+
+fn read_bitpacked(b: &[u8], ro: usize, boff: usize, bsiz: usize) -> Option<u128> {
+    if bsiz > 128 {
+        return None;
+    }
+    let start = ro.checked_add(boff / 8)?;
+    let bits_end = boff.checked_add(bsiz)?.checked_add(7)?;
+    let end = ro.checked_add(bits_end / 8)?;
+    let bytes = b.get(start..end)?;
+    if bytes.len() > 16 {
+        return None;
+    }
+    let mut chunk = 0u128;
+    for (idx, &byte) in bytes.iter().enumerate() {
+        chunk |= u128::from(byte) << (idx * 8);
+    }
+    let mask = if bsiz == 128 { u128::MAX } else { (1u128 << bsiz) - 1 };
+    Some((chunk >> (boff % 8)) & mask)
+}
+
+pub(crate) struct Wdc5 {
+    rows: HashMap<u32, (Vec<WdcVal>, usize)>,
+    parents: HashMap<u32, u32>,
+}
+
+pub(crate) fn read_wdc5(b: &[u8], expected_hash: u32) -> Option<Wdc5> {
+    if b.len() < 204 || &b[0..4] != b"WDC5" {
+        return None;
+    }
+    let slice = |off: usize, len: usize| -> Option<&[u8]> {
+        let end = off.checked_add(len)?;
+        b.get(off..end)
+    };
+    let u16_at = |o: usize| -> Option<u16> {
+        Some(u16::from_le_bytes(slice(o, 2)?.try_into().ok()?))
+    };
+    let u32_at = |o: usize| -> Option<u32> {
+        Some(u32::from_le_bytes(slice(o, 4)?.try_into().ok()?))
+    };
+    let u64_at = |o: usize| -> Option<u64> {
+        Some(u64::from_le_bytes(slice(o, 8)?.try_into().ok()?))
+    };
+
+    let fld_cnt = u32_at(140)? as usize;
+    let rec_sz = u32_at(144)? as usize;
+    let thash = u32_at(152)?;
+    if thash != expected_hash {
+        return None;
+    }
+    let flags = u16_at(172)?;
+    let fsi_sz = u32_at(188)? as usize;
+    let common_sz = u32_at(192)? as usize;
+    let pallet_sz = u32_at(196)? as usize;
+    let sec_cnt = u32_at(200)? as usize;
+
+    let mut off = 204usize;
+    let sec_bytes = sec_cnt.checked_mul(40)?;
+    slice(off, sec_bytes)?;
+    let mut secs = Vec::with_capacity(sec_cnt);
+    for i in 0..sec_cnt {
+        let so = off + i * 40;
+        let tact_key = u64_at(so)?;
+        let file_off = u32_at(so + 8)? as usize;
+        let s_recs = u32_at(so + 12)? as usize;
+        let s_str_sz = u32_at(so + 16)? as usize;
+        let s_id_sz = u32_at(so + 24)? as usize;
+        let s_rel_sz = u32_at(so + 28)? as usize;
+        let s_copy_cnt = u32_at(so + 36)? as usize;
+        secs.push((tact_key, file_off, s_recs, s_str_sz, s_id_sz, s_rel_sz, s_copy_cnt));
+    }
+    let fld_bytes = fld_cnt.checked_mul(4)?;
+    off = off.checked_add(sec_bytes)?.checked_add(fld_bytes)?;
+    slice(off, fsi_sz)?;
+
+    let fsi_cnt = fsi_sz / 24;
+    let mut fsi = Vec::with_capacity(fsi_cnt);
+    for i in 0..fsi_cnt {
+        let fo = off + i * 24;
+        let boff = u16_at(fo)? as usize;
+        let bsiz = u16_at(fo + 2)? as usize;
+        let add_sz = u32_at(fo + 4)? as usize;
+        let stype = u32_at(fo + 8)?;
+        let v1 = u32_at(fo + 12)?;
+        let v3 = u32_at(fo + 20)? as usize;
+        fsi.push((boff, bsiz, add_sz, stype, v1, v3));
+    }
+    off = off.checked_add(fsi_sz)?;
+    let pallet = slice(off, pallet_sz)?;
+    off = off.checked_add(pallet_sz)?;
+    let common = slice(off, common_sz)?;
+
+    let mut poffs = Vec::with_capacity(fsi.len());
+    let mut common_maps: Vec<Option<HashMap<u32, u32>>> = Vec::with_capacity(fsi.len());
+    let mut po = 0usize;
+    let mut co = 0usize;
+    for &(_, _, add_sz, stype, _, _) in &fsi {
+        poffs.push(po);
+        if stype == 3 || stype == 4 {
+            let next_po = po.checked_add(add_sz)?;
+            if next_po > pallet.len() {
+                return None;
+            }
+            po = next_po;
+            common_maps.push(None);
+        } else if stype == 2 {
+            let next_co = co.checked_add(add_sz)?;
+            if next_co > common.len() {
+                return None;
+            }
+            let mut d = HashMap::with_capacity(add_sz / 8);
+            let mut j = 0usize;
+            while j + 8 <= add_sz {
+                let rid = u32::from_le_bytes(common[co + j..co + j + 4].try_into().unwrap());
+                let val = u32::from_le_bytes(common[co + j + 4..co + j + 8].try_into().unwrap());
+                d.insert(rid, val);
+                j += 8;
+            }
+            co = next_co;
+            common_maps.push(Some(d));
+        } else {
+            common_maps.push(None);
+        }
+    }
+
+    let mut rows: HashMap<u32, (Vec<WdcVal>, usize)> = HashMap::new();
+    let mut parents: HashMap<u32, u32> = HashMap::new();
+
+    for (tact_key, file_off, s_recs, s_str_sz, s_id_sz, s_rel_sz, s_copy_cnt) in secs {
+        if tact_key != 0 {
+            continue;
+        }
+        let data_off = file_off;
+        let recs_bytes = s_recs.checked_mul(rec_sz)?;
+        slice(data_off, recs_bytes)?;
+        let id_off = data_off.checked_add(recs_bytes)?.checked_add(s_str_sz)?;
+        slice(id_off, s_id_sz)?;
+        let ids: Vec<u32> = if (flags & 0x4) != 0 {
+            if s_recs.checked_mul(4)? > s_id_sz {
+                return None;
+            }
+            let mut out = Vec::with_capacity(s_recs);
+            for i in 0..s_recs {
+                out.push(u32_at(id_off + i * 4)?);
+            }
+            out
+        } else {
+            (0..u32::try_from(s_recs).ok()?).collect()
+        };
+        let copy_off = id_off.checked_add(s_id_sz)?;
+        let copy_bytes = s_copy_cnt.checked_mul(8)?;
+        slice(copy_off, copy_bytes)?;
+        let rel_off = copy_off.checked_add(copy_bytes)?;
+        if s_rel_sz >= 12 {
+            slice(rel_off, s_rel_sz)?;
+            let r_entries = u32_at(rel_off)? as usize;
+            let rel_needed = 12usize.checked_add(r_entries.checked_mul(8)?)?;
+            if rel_needed > s_rel_sz {
+                return None;
+            }
+            for j in 0..r_entries {
+                let fk = u32_at(rel_off + 12 + j * 8)?;
+                let ridx = u32_at(rel_off + 12 + j * 8 + 4)? as usize;
+                if ridx < s_recs {
+                    parents.insert(ids[ridx], fk);
+                }
+            }
+        }
+        for r in 0..s_recs {
+            let ro = data_off + r * rec_sz;
+            let rid = ids[r];
+            let mut vals = Vec::with_capacity(fsi.len());
+            for (fi, &(boff, bsiz, _, stype, v1, v3)) in fsi.iter().enumerate() {
+                let val = match stype {
+                    0 => {
+                        let byte_off = ro.checked_add(boff / 8)?;
+                        let raw = slice(byte_off, bsiz / 8)?;
+                        WdcVal::Bytes(raw.to_vec())
+                    }
+                    1 | 5 => {
+                        let raw = read_bitpacked(b, ro, boff, bsiz)?;
+                        if stype == 5 && bsiz > 0 && bsiz <= 64 && raw >= (1u128 << (bsiz - 1)) {
+                            let signed = (raw as i128) - (1i128 << bsiz);
+                            WdcVal::I64(signed as i64)
+                        } else {
+                            WdcVal::I64(raw as i64)
+                        }
+                    }
+                    2 => WdcVal::U32(common_maps[fi].as_ref().and_then(|m| m.get(&rid).copied()).unwrap_or(v1)),
+                    3 => {
+                        let idx = usize::try_from(read_bitpacked(b, ro, boff, bsiz)?).ok()?;
+                        let o = poffs[fi].checked_add(idx.checked_mul(4)?)?;
+                        let bytes = pallet.get(o..o.checked_add(4)?)?;
+                        WdcVal::U32(u32::from_le_bytes(bytes.try_into().unwrap()))
+                    }
+                    4 => {
+                        let idx = usize::try_from(read_bitpacked(b, ro, boff, bsiz)?).ok()?;
+                        let span = v3.checked_mul(4)?;
+                        let base = poffs[fi].checked_add(idx.checked_mul(span)?)?;
+                        let bytes = pallet.get(base..base.checked_add(span)?)?;
+                        let mut arr = Vec::with_capacity(v3);
+                        for chunk in bytes.chunks_exact(4) {
+                            arr.push(u32::from_le_bytes(chunk.try_into().unwrap()));
+                        }
+                        WdcVal::U32Array(arr)
+                    }
+                    _ => WdcVal::U32(0),
+                };
+                vals.push(val);
+            }
+            rows.insert(rid, (vals, ro));
+        }
+        for j in 0..s_copy_cnt {
+            let nid = u32_at(copy_off + j * 8)?;
+            let oid = u32_at(copy_off + j * 8 + 4)?;
+            if let Some(orig) = rows.get(&oid).cloned() {
+                rows.insert(nid, orig);
+            }
+        }
+    }
+
+    Some(Wdc5 { rows, parents })
+}
+
+fn array7_from_u32s(v: &[u32]) -> Option<[f64; 7]> {
+    if v.len() < 7 {
+        return None;
+    }
+    Some([
+        f32_from_bits(v[0]),
+        f32_from_bits(v[1]),
+        f32_from_bits(v[2]),
+        f32_from_bits(v[3]),
+        f32_from_bits(v[4]),
+        f32_from_bits(v[5]),
+        f32_from_bits(v[6]),
+    ])
+}
+
+fn array5_from_u32s(v: &[u32]) -> Option<[f64; 5]> {
+    if v.len() < 5 {
+        return None;
+    }
+    Some([
+        f32_from_bits(v[0]),
+        f32_from_bits(v[1]),
+        f32_from_bits(v[2]),
+        f32_from_bits(v[3]),
+        f32_from_bits(v[4]),
+    ])
+}
+
+/// Load and decode all 14 client CASC WDC5 item tables.
+pub(crate) fn load_casc_tables() -> (Option<CascTables>, Option<String>, Option<String>) {
+    let fdids: Vec<u32> = CASC_TABLES.iter().map(|&(_, fdid, _)| fdid).collect();
+    let (blobs, ver, unread) = match read_casc_blobs(&fdids) {
+        Ok(res) => res,
+        Err(exc) => return (None, None, Some(format!("CASC read failed: {exc}"))),
+    };
+    if let Some(reason) = unread {
+        return (None, ver, Some(reason));
+    }
+
+    let parse = |name: &str| -> Option<(Wdc5, &[u8])> {
+        let &(_, fdid, thash) = CASC_TABLES.iter().find(|&&(n, _, _)| n == name)?;
+        let blob = blobs.get(&fdid)?;
+        let w = read_wdc5(blob, thash)?;
+        Some((w, blob.as_slice()))
+    };
+
+    let mut tables = CascTables::default();
+
+    if let Some((aloc, _)) = parse("ArmorLocation") {
+        for (inv, (vals, _)) in aloc.rows {
+            if vals.len() >= 4
+                && let (Some(a), Some(b), Some(c), Some(d)) = (
+                    vals[0].as_u32(),
+                    vals[1].as_u32(),
+                    vals[2].as_u32(),
+                    vals[3].as_u32(),
+                )
+            {
+                tables.armor_location.insert(
+                    i64::from(inv),
+                    [f32_from_bits(a), f32_from_bits(b), f32_from_bits(c), f32_from_bits(d)],
+                );
+            }
+        }
+    }
+
+    if let Some((aq, _)) = parse("ItemArmorQuality") {
+        for (ilvl, (vals, _)) in aq.rows {
+            if let Some(WdcVal::U32Array(arr)) = vals.first()
+                && let Some(a7) = array7_from_u32s(arr)
+            {
+                tables.armor_quality.insert(i64::from(ilvl), a7);
+            }
+        }
+    }
+
+    if let Some((at, _)) = parse("ItemArmorTotal") {
+        for (ilvl, (vals, _)) in at.rows {
+            if vals.len() >= 5
+                && let (Some(a), Some(b), Some(c), Some(d)) = (
+                    vals[1].as_u32(),
+                    vals[2].as_u32(),
+                    vals[3].as_u32(),
+                    vals[4].as_u32(),
+                )
+            {
+                tables.armor_total.insert(
+                    i64::from(ilvl),
+                    [f32_from_bits(a), f32_from_bits(b), f32_from_bits(c), f32_from_bits(d)],
+                );
+            }
+        }
+    }
+
+    if let Some((ash, _)) = parse("ItemArmorShield") {
+        for (ilvl, (vals, _)) in ash.rows {
+            if let Some(WdcVal::Bytes(raw)) = vals.first()
+                && raw.len() >= 28
+            {
+                let mut a7 = [0.0f64; 7];
+                for k in 0..7 {
+                    a7[k] = f32::from_le_bytes(raw[k * 4..k * 4 + 4].try_into().unwrap()) as f64;
+                }
+                tables.armor_shield.insert(i64::from(ilvl), a7);
+            }
+        }
+    }
+
+    for (key, tname) in [
+        ("1h", "ItemDamageOneHand"),
+        ("1hc", "ItemDamageOneHandCaster"),
+        ("2h", "ItemDamageTwoHand"),
+        ("2hc", "ItemDamageTwoHandCaster"),
+        ("ranged", "ItemDamageRanged"),
+        ("wand", "ItemDamageWand"),
+        ("thrown", "ItemDamageThrown"),
+    ] {
+        if let Some((w, _)) = parse(tname) {
+            let mut map = HashMap::with_capacity(w.rows.len());
+            for (ilvl, (vals, _)) in w.rows {
+                if let Some(WdcVal::U32Array(arr)) = vals.get(1)
+                    && let Some(a7) = array7_from_u32s(arr)
+                {
+                    map.insert(i64::from(ilvl), a7);
+                }
+            }
+            if !map.is_empty() {
+                tables.damage.insert(key.to_owned(), map);
+            }
+        }
+    }
+
+    if let Some((rpp, _)) = parse("RandPropPoints") {
+        for (ilvl, (vals, _)) in rpp.rows {
+            if let (Some(WdcVal::U32Array(e)), Some(WdcVal::U32Array(r)), Some(WdcVal::U32Array(u))) =
+                (vals.get(4), vals.get(5), vals.get(6))
+                && let (Some(e5), Some(r5), Some(u5)) = (array5_from_u32s(e), array5_from_u32s(r), array5_from_u32s(u))
+            {
+                tables.rand_prop_points.insert(i64::from(ilvl), [e5, r5, u5]);
+            }
+        }
+    }
+
+    if let Some((iset, iset_b)) = parse("ItemSet") {
+        let mut by_set: BTreeMap<u32, Vec<(u32, u32)>> = BTreeMap::new();
+        if let Some((issp, _)) = parse("ItemSetSpell") {
+            for (rec_id, (vals, _)) in issp.rows {
+                if let Some(&sid) = issp.parents.get(&rec_id)
+                    && let (Some(sp), Some(th)) = (vals.get(1).and_then(WdcVal::as_u32), vals.get(3).and_then(WdcVal::as_u32))
+                {
+                    by_set.entry(sid).or_default().push((th & 0xFF, sp));
+                }
+            }
+        }
+        for (sid, (vals, ro)) in iset.rows {
+            let nm = match vals.first() {
+                Some(WdcVal::Bytes(raw)) if raw.len() >= 4 => {
+                    let nm_off = u32::from_le_bytes(raw[0..4].try_into().unwrap()) as usize;
+                    let start = ro + nm_off;
+                    if start < iset_b.len() {
+                        let end = iset_b[start..].iter().position(|&c| c == 0).map_or(iset_b.len(), |p| start + p);
+                        String::from_utf8_lossy(&iset_b[start..end]).into_owned()
+                    } else {
+                        String::new()
+                    }
+                }
+                _ => String::new(),
+            };
+            let members = match vals.get(4) {
+                Some(WdcVal::U32Array(arr)) => arr.iter().copied().filter(|&x| x != 0).collect(),
+                _ => Vec::new(),
+            };
+            let mut bonuses = by_set.remove(&sid).unwrap_or_default();
+            bonuses.sort_unstable();
+            tables.item_sets.insert(
+                i64::from(sid),
+                ItemSetDef {
+                    name: nm,
+                    members,
+                    bonuses,
+                },
+            );
+        }
+    }
+
+    if tables.group_count() > 0 {
+        (Some(tables), ver, None)
+    } else {
+        (None, ver, Some("no WDC5 item tables matched".into()))
+    }
+}

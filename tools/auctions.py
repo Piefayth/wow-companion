@@ -76,7 +76,6 @@ from collections import Counter, defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import game  # noqa: E402
-import itemdb  # noqa: E402
 import saves  # noqa: E402
 from auction_catalogue import catalogue, pages  # noqa: E402
 from scan_math import MED_H  # noqa: E402
@@ -716,13 +715,13 @@ def gone(wanted, house=None, hours=24):
     print(f"{house} ({hid}): the last {hours} h; a day = over the {covered:.1f} h of snapshot pairs spanning under "
           f"{LEAST['LONG'] // 3600} h (`demand`); the units below are of every pair")
     for w in wanted:
-        item = int(w) if w.isdigit() else (itemdb.named(w) or [None])[0]
+        item = int(w) if w.isdigit() else (game.items_named(w) or [None])[0]
         if item is None:
             print(f"== {w}: no item by that name")
             continue
         mine = [x for x in rows if x[5][1] == item]
         commodity = next((x[7] for x in mine if x[7] is not None), None)
-        print(f"== {itemdb.name(item) or item} ({item})" + {True: ", a commodity", False: ", not a commodity (bought by pick)",
+        print(f"== {game.item_name(item) or item} ({item})" + {True: ", a commodity", False: ", not a commodity (bought by pick)",
                                                        None: ""}[commodity])
         if not mine:
             print("   nothing left")

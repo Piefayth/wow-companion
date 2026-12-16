@@ -687,9 +687,7 @@ impl Contained {
     }
 }
 
-pub use contain::{capture, piped};
-#[cfg(windows)]
-pub use contain::capture_input;
+pub use contain::{capture, capture_input, piped};
 
 impl Drop for Contained {
     fn drop(&mut self) {
@@ -1215,6 +1213,10 @@ mod contain {
     }
 
     pub fn capture(_: &Command, _: std::time::Duration, _: u64, _: u64, _: u64) -> io::Result<(u32, Vec<u8>)> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    pub fn capture_input(_: &Command, _: std::time::Duration, _: u64, _: u64, _: u64, _: Option<Vec<u8>>) -> io::Result<(u32, Vec<u8>)> {
         Err(io::ErrorKind::Unsupported.into())
     }
 

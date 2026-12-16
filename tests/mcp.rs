@@ -59,21 +59,21 @@ fn tools_are_discoverable_and_reject_invalid_arguments_without_a_launch() {
     let (mut child, mut request) = rpc(cmd);
     let list = request("tools/list", json!({}));
     let bytes = serde_json::to_vec(&list).unwrap().len();
-    assert!(bytes <= 39_801, "tools/list bytes: actual {bytes}, limit 39801, delta {:+}", bytes as isize - 39_801);
+    assert!(bytes <= 40_989, "tools/list bytes: actual {bytes}, limit 40989, delta {:+}", bytes as isize - 40_989);
     let tools = list["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 17);
+    assert_eq!(tools.len(), 18);
     let shot = tools.iter().find(|t| t["name"] == "take_screenshot").unwrap();
     assert!(shot["description"].as_str().unwrap().contains("Looking never becomes acting."));
     let props = &shot["inputSchema"]["properties"];
     assert_eq!(props["crop"]["default"], "full");
     assert_eq!(props["crop"]["enum"], json!(["window","full"]));
     assert_eq!(props["name"]["pattern"], "^[A-Za-z0-9_-]{1,48}$");
-    assert_eq!(tools.iter().map(|t| t["name"].as_str().unwrap()).collect::<std::collections::BTreeSet<_>>().len(), 17);
+    assert_eq!(tools.iter().map(|t| t["name"].as_str().unwrap()).collect::<std::collections::BTreeSet<_>>().len(), 18);
     for tool in tools {
         let name = tool["name"].as_str().unwrap();
         let expected = match name {
             "compendium_lookup" | "compendium_search" | "item_info" | "recipe_lookup" |
-            "creature_combat" | "market_query" | "economy_plan" => [true, false, true, false],
+            "creature_combat" | "market_query" | "market_gear" | "economy_plan" => [true, false, true, false],
             "harvest_query" | "game_read" => [true, false, true, true],
             "panel_draft" | "chat_draft" | "journal_query" | "pickup_followups" => [false, true, false, false],
             "nav_tool" | "errand_tool" => [false, true, false, true],
@@ -143,6 +143,14 @@ fn tools_are_discoverable_and_reject_invalid_arguments_without_a_launch() {
         ("market_query",json!({"mode":"gone","item":"--hours"})),
         ("market_query",json!({"mode":"board","house":"../file"})),
         ("market_query",json!({"mode":"board","top":0})),
+        ("market_gear",json!({"house":"bogus"})),
+        ("market_gear",json!({"slots":[]})),
+        ("market_gear",json!({"slots":["bogus"]})),
+        ("market_gear",json!({"armor_type":"mithril"})),
+        ("market_gear",json!({"min_quality":7})),
+        ("market_gear",json!({"limit":0})),
+        ("market_gear",json!({"offset":-1})),
+        ("market_gear",json!({"unknown":1})),
         // Live profession reads invoke the companion from a shell script.
         ("economy_plan",json!({"mode":"leveling_plan","skill":164,"target":200})),
         ("economy_plan",json!({"mode":"crafts","known":true})),
@@ -159,6 +167,7 @@ fn tools_are_discoverable_and_reject_invalid_arguments_without_a_launch() {
         ("nav_tool",json!({"action":"wat"}),"find, aim, pin, clear"),
         ("errand_tool",json!({"action":"add","text":"x","done":{"bought":{"item":1,"count":0}}}),"add.done.bought.count"),
         ("market_query",json!({"mode":"now"}),"board, dips, gaps, history, gone"),
+        ("market_gear",json!({"sort":"score"}),"ilvl or price"),
         ("economy_plan",json!({"mode":"farm","extra":0}),"level, zone, character, band, top, sort"),
     ] {
         let r = request("tools/call",json!({"name":name,"arguments":args}));
@@ -209,14 +218,14 @@ fn game_tools_read_offline_fixtures_and_share_one_stdio_stream() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/mcp-data-{}", std::process::id()));
     let local = root.join("wow-companion");
     let tables = local.join("gamedata/1.2.3.456");
-    let revision = include_str!("../tools/gamedata.py").split("DBD_COMMIT = \"").nth(1).unwrap().split('"').next().unwrap();
+    let revision = include_str!("../src/items/dbd.rs").split("DBD_COMMIT: &str = \"").nth(1).unwrap().split('"').next().unwrap();
     let dbd = local.join("gamedata/dbd").join(revision);
     for folder in [&tables, &dbd, &local.join("combatlog"), &local.join("market")] {
         fs::create_dir_all(folder).unwrap();
     }
     fs::write(local.join("character.txt"), "client 1.2.3 build 456\nfaction: Horde\n").unwrap();
     for name in ["Item", "ItemSparse"] { fs::write(dbd.join(format!("{name}.dbd")), "").unwrap(); }
-    for name in ["Item","ItemXItemEffect","ItemEffect","SpellCategories","SpellCooldowns","SpellReagents"] {
+    for name in ["Item","ItemXItemEffect","ItemEffect","SpellCategories","SpellCategory","SpellCooldowns","SpellReagents"] {
         fs::write(tables.join(format!("{name}.csv")), "ID\n").unwrap();
     }
     fs::write(tables.join("ItemSparse.csv"), "ID,Display_lang\n11815,Hand of Justice\n6948,Hearthstone\n").unwrap();
@@ -276,7 +285,7 @@ fn journal_writes_stay_in_the_test_install_and_show_only_previews_scores() {
         fs::create_dir_all(root.join(dir)).unwrap();
     }
     fs::write(root.join("agent/rules.md"), "").unwrap();
-    for name in ["guard","game","journal","scans","saves","scan_math","auctions","auction_catalogue","itemdb","gamedata"] {
+    for name in ["guard","game","journal","scans","saves","scan_math","auctions","auction_catalogue"] {
         let path = format!("tools/{name}.py");
         fs::copy(&path,root.join(&path)).unwrap();
     }

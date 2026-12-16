@@ -1,0 +1,3439 @@
+//! Single owner of Forever item facts: shipped DB2 tables (ItemSparse, Item, ItemEffect,
+//! ItemXItemEffect), local client CASC WDC5 stat/armor/damage/set tables, DBCache.bin
+//! server hotfixes (decoded by WoWDBDefs layouts), ItemProbe SavedVariables, and
+//! Availability.lua evidence.
+
+mod cache;
+mod casc;
+mod dbd;
+mod gamedata;
+mod probe;
+
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    fs, io,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::UNIX_EPOCH,
+};
+
+use serde::{Deserialize, Serialize};
+use wow_companion_settings as settings;
+
+use casc::{CascTables, ITEMSET_HASH, ITEMSETSPELL_HASH};
+use dbd::{FieldValue, REFUSED, REMOVED, SERVED};
+
+const ITEMSPARSE_HASH: u32 = 0x919B_E54E;
+const ITEM_HASH: u32 = 0x5023_8EC2;
+const SCHEMA: u32 = 6;
+const CASTER_WEAPON_FLAG4: i64 = 0x100;
+
+/// Closed allowlist of non-item client DB2 tables actually consumed by Python tools.
+/// Every Item* table and any unconsumed table is refused case-insensitively.
+const ALLOWED_NON_ITEM_TABLES: &[&str] = &[
+    "AreaPOI",
+    "AreaTable",
+    "ChrClasses",
+    "ChrRaces",
+    "CreatureType",
+    "DungeonEncounter",
+    "LiquidMaterial",
+    "LiquidObject",
+    "LiquidType",
+    "Map",
+    "Profession",
+    "QuestFactionReward",
+    "QuestXP",
+    "SkillLine",
+    "SkillLineAbility",
+    "SkillLineXTraitTree",
+    "SkillRaceClassInfo",
+    "Spell",
+    "SpellAuraOptions",
+    "SpellCategories",
+    "SpellCategory",
+    "SpellCooldowns",
+    "SpellEffect",
+    "SpellMisc",
+    "SpellName",
+    "SpellReagents",
+    "Talent",
+    "TalentTab",
+    "TaxiNodes",
+    "TaxiPath",
+    "TaxiPathNode",
+    "TradeSkillCategory",
+    "TraitDefinition",
+    "TraitNode",
+    "TraitNodeEntry",
+    "TraitNodeXTraitNodeEntry",
+    "TransportAnimation",
+    "UiMap",
+    "UiMapArt",
+    "UiMapArtStyleLayer",
+    "UiMapAssignment",
+    "UiMapXMapArt",
+    "WorldMapOverlay",
+    "WorldMapOverlayTile",
+];
+
+fn canonical_non_item_table(name: &str) -> io::Result<&'static str> {
+    if name.to_ascii_lowercase().starts_with("item") {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("{name} is an item table: ask wow-companion items"),
+        ));
+    }
+    ALLOWED_NON_ITEM_TABLES
+        .iter()
+        .copied()
+        .find(|allowed| allowed.eq_ignore_ascii_case(name))
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("{name} is not an allowed non-item table"),
+            )
+        })
+}
+
+/// Ordered map stored as `Vec<(String, i64)>` preserving insertion order (matches Python `dict`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct OrderedStats(pub(crate) Vec<(String, i64)>);
+
+impl OrderedStats {
+    fn add(&mut self, label: &str, delta: i64) {
+        if let Some((_, val)) = self.0.iter_mut().find(|(k, _)| k == label) {
+            *val += delta;
+        } else {
+            self.0.push((label.to_owned(), delta));
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&str, i64)> {
+        self.0.iter().map(|(k, v)| (k.as_str(), *v))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn to_btree(&self) -> BTreeMap<String, i64> {
+        self.0.iter().map(|(k, v)| (k.clone(), *v)).collect()
+    }
+}
+
+impl Serialize for OrderedStats {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(Some(self.0.len()))?;
+        for (k, v) in &self.0 {
+            map.serialize_entry(k, v)?;
+        }
+        map.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for OrderedStats {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Vis;
+        impl<'de> serde::de::Visitor<'de> for Vis {
+            type Value = OrderedStats;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a map of stat names to integers")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut access: A) -> Result<Self::Value, A::Error> {
+                let mut out = Vec::new();
+                while let Some((k, v)) = access.next_entry::<String, i64>()? {
+                    out.push((k, v));
+                }
+                Ok(OrderedStats(out))
+            }
+        }
+        deserializer.deserialize_map(Vis)
+    }
+}
+
+/// Enum.BonusStatIndex -> readable label.
+fn bonus_stat_label(stat_id: i64) -> String {
+    let known = match stat_id {
+        0 => "Mana",
+        1 => "Health",
+        3 => "Agility",
+        4 => "Strength",
+        5 => "Intellect",
+        6 => "Spirit",
+        7 => "Stamina",
+        12 => "Defense",
+        13 => "Dodge",
+        14 => "Parry",
+        15 => "Block",
+        16 => "Melee Hit",
+        17 => "Ranged Hit",
+        18 => "Spell Hit",
+        19 => "Melee Crit",
+        20 => "Ranged Crit",
+        21 => "Spell Crit",
+        31 => "Hit",
+        32 => "Crit",
+        35 => "Resilience",
+        36 => "Haste",
+        37 => "Expertise",
+        38 => "Attack Power",
+        39 => "Ranged Attack Power",
+        40 => "Versatility",
+        41 => "Healing Power",
+        42 => "Spell Damage",
+        43 => "Mana per 5 sec",
+        44 => "Armor Penetration",
+        45 => "Spell Power",
+        46 => "Health per 5 sec",
+        47 => "Spell Penetration",
+        48 => "Block Value",
+        49 => "Mastery",
+        50 => "Bonus Armor",
+        51 => "Fire Resistance",
+        52 => "Frost Resistance",
+        53 => "Holy Resistance",
+        54 => "Shadow Resistance",
+        55 => "Nature Resistance",
+        56 => "Arcane Resistance",
+        83 => "Physical Damage",
+        84 => "Holy Damage",
+        85 => "Fire Damage",
+        86 => "Nature Damage",
+        87 => "Frost Damage",
+        88 => "Shadow Damage",
+        89 => "Arcane Damage",
+        90 => "Two-Handed Axes Skill",
+        91 => "Two-Handed Maces Skill",
+        92 => "Two-Handed Swords Skill",
+        93 => "Axes Skill",
+        94 => "Bows Skill",
+        95 => "Crossbows Skill",
+        96 => "Daggers Skill",
+        97 => "Dual Wield Skill",
+        98 => "Fist Weapons Skill",
+        99 => "Guns Skill",
+        100 => "Maces Skill",
+        101 => "Polearms Skill",
+        102 => "Staves Skill",
+        103 => "Swords Skill",
+        104 => "Thrown Skill",
+        105 => "Wands Skill",
+        124 => "All Resistances",
+        _ => return format!("Stat {stat_id}"),
+    };
+    known.to_owned()
+}
+
+fn is_resistance_stat(stat_id: i64) -> bool {
+    matches!(stat_id, 51 | 52 | 53 | 54 | 55 | 56 | 124)
+}
+
+fn rpp_slot_index(inv: i64) -> Option<usize> {
+    match inv {
+        1 | 5 | 7 | 17 | 20 => Some(0),
+        3 | 6 | 8 | 10 | 12 => Some(1),
+        2 | 9 | 11 | 14 | 16 | 23 => Some(2),
+        13 | 21 | 22 => Some(3),
+        15 | 25 | 26 | 28 => Some(4),
+        _ => None,
+    }
+}
+
+fn trigger_name(trig: i64) -> String {
+    match trig {
+        0 => "Use".into(),
+        1 => "Equip".into(),
+        2 => "Chance on hit".into(),
+        4 => "Soulstone".into(),
+        5 => "No delay".into(),
+        6 => "Learn".into(),
+        n => format!("Trigger {n}"),
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub(crate) struct Item {
+    pub(crate) id: u32,
+    pub(crate) state: String,
+    pub(crate) name: Option<String>,
+    pub(crate) quality: Option<i64>,
+    pub(crate) level: Option<i64>,
+    pub(crate) required_level: Option<i64>,
+    pub(crate) inventory: Option<i64>,
+    pub(crate) sell: Option<i64>,
+    pub(crate) buy: Option<i64>,
+    pub(crate) stack: Option<i64>,
+    pub(crate) bonding: Option<i64>,
+    pub(crate) skill: Option<i64>,
+    pub(crate) skill_rank: Option<i64>,
+    pub(crate) cls: Option<i64>,
+    pub(crate) sub: Option<i64>,
+    pub(crate) icon: Option<i64>,
+    pub(crate) why: String,
+    pub(crate) name_from: Option<String>,
+    pub(crate) delay: Option<i64>,
+    pub(crate) dmg_variance: Option<f64>,
+    pub(crate) dmg_type: Option<i64>,
+    pub(crate) item_set: Option<i64>,
+    pub(crate) container_slots: Option<i64>,
+    pub(crate) allowable_class: Option<i64>,
+    pub(crate) min_faction: Option<i64>,
+    pub(crate) min_reputation: Option<i64>,
+    pub(crate) start_quest: Option<i64>,
+    pub(crate) lock_id: Option<i64>,
+    pub(crate) max_count: Option<i64>,
+    pub(crate) limit_category: Option<i64>,
+    pub(crate) description: Option<String>,
+    pub(crate) stat_allocs: Option<Vec<(i64, i64, f64)>>,
+    pub(crate) sockets: Option<Vec<i64>>,
+    pub(crate) flags: Option<[i64; 5]>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct SourceInfo {
+    pub(crate) client: String,
+    pub(crate) cache_build: Option<u32>,
+    pub(crate) cache_time: Option<String>,
+    pub(crate) cache_unread: Option<String>,
+    pub(crate) probe_done: Option<String>,
+    pub(crate) casc_version: Option<String>,
+    pub(crate) casc_unread: Option<String>,
+    pub(crate) casc_tables: usize,
+    pub(crate) item_set_hotfixes: usize,
+    pub(crate) item_set_spell_hotfixes: usize,
+}
+
+impl SourceInfo {
+    pub(crate) fn described(&self) -> String {
+        if let Some(unread) = &self.cache_unread {
+            return format!("client {}; {unread}", self.client);
+        }
+        let Some(build) = self.cache_build else {
+            return format!("client {}; no cache of the server's rows", self.client);
+        };
+        format!(
+            "client {}, its cache of the server's rows (build {build}) as of {}",
+            self.client,
+            self.cache_time.as_deref().unwrap_or("")
+        )
+    }
+
+    pub(crate) fn head(&self) -> String {
+        let casc_note = match &self.casc_version {
+            Some(v) if !v.is_empty() => format!("; CASC {v} ({} tables)", self.casc_tables),
+            _ => String::new(),
+        };
+        let probe_note = match &self.probe_done {
+            Some(done) => format!("done {done}"),
+            None => "not finished or not run".into(),
+        };
+        format!("{}{casc_note}; probe {probe_note}", self.described())
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub(crate) struct RawItemEffect {
+    pub(crate) item_id: Option<u32>,
+    pub(crate) row: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub(crate) struct ItemEffectInfo {
+    pub(crate) trigger: i64,
+    pub(crate) trigger_name: String,
+    pub(crate) spell_id: u32,
+    pub(crate) spell_name: String,
+    pub(crate) charges: i64,
+    pub(crate) cooldown_ms: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub(crate) struct SetBonusInfo {
+    pub(crate) threshold: u32,
+    pub(crate) spell_id: u32,
+    pub(crate) spell_name: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub(crate) struct ItemSetInfo {
+    pub(crate) id: u32,
+    pub(crate) name: String,
+    pub(crate) items: Vec<u32>,
+    pub(crate) bonuses: Vec<SetBonusInfo>,
+    pub(crate) source: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub(crate) struct WeaponDamageInfo {
+    pub(crate) min: i64,
+    pub(crate) max: i64,
+    pub(crate) speed: f64,
+    pub(crate) dps: f64,
+    pub(crate) variance: f64,
+    pub(crate) damage_type: i64,
+    pub(crate) caster_flagged: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub(crate) struct ItemStats {
+    pub(crate) item_id: u32,
+    pub(crate) name: Option<String>,
+    pub(crate) source: String,
+    pub(crate) tables_source: Option<String>,
+    pub(crate) armor: Option<i64>,
+    pub(crate) base_armor: Option<i64>,
+    pub(crate) bonus_armor: i64,
+    pub(crate) stats: OrderedStats,
+    pub(crate) resistances: OrderedStats,
+    pub(crate) damage: Option<WeaponDamageInfo>,
+    pub(crate) delay_ms: Option<i64>,
+    pub(crate) set: Option<ItemSetInfo>,
+    pub(crate) effects: Vec<ItemEffectInfo>,
+    pub(crate) sockets: Vec<i64>,
+    pub(crate) description: Option<String>,
+    pub(crate) limits: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct FileStamp {
+    pub(crate) path: String,
+    pub(crate) size: Option<u64>,
+    pub(crate) mtime_ns: Option<i128>,
+    pub(crate) crc32: Option<u32>,
+}
+
+fn file_stamp_meta(path: Option<&Path>) -> FileStamp {
+    let Some(p) = path else {
+        return FileStamp {
+            path: String::new(),
+            size: None,
+            mtime_ns: None,
+            crc32: None,
+        };
+    };
+    let path_str = p.to_string_lossy().into_owned();
+    match fs::metadata(p) {
+        Ok(m) => {
+            let mtime_ns = m.modified().ok().and_then(|t| {
+                t.duration_since(UNIX_EPOCH)
+                    .ok()
+                    .map(|d| d.as_nanos() as i128)
+            });
+            FileStamp {
+                path: path_str,
+                size: Some(m.len()),
+                mtime_ns,
+                crc32: None,
+            }
+        }
+        Err(_) => FileStamp {
+            path: path_str,
+            size: None,
+            mtime_ns: None,
+            crc32: None,
+        },
+    }
+}
+
+fn file_stamp_hashed(path: Option<&Path>) -> FileStamp {
+    let mut st = file_stamp_meta(path);
+    if let Some(p) = path
+        && st.size.is_some()
+        && let Ok(bytes) = fs::read(p)
+    {
+        st.size = Some(bytes.len() as u64);
+        st.crc32 = Some(crc32fast::hash(&bytes));
+    }
+    st
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct CacheKey {
+    pub(crate) schema: u32,
+    pub(crate) build: String,
+    pub(crate) cache: FileStamp,
+    pub(crate) probes: Vec<FileStamp>,
+    pub(crate) dbd_item_sparse: FileStamp,
+    pub(crate) dbd_item: FileStamp,
+    pub(crate) build_info: FileStamp,
+    pub(crate) casc_config: FileStamp,
+    pub(crate) casc_indices: Vec<FileStamp>,
+    pub(crate) casc_data: Vec<FileStamp>,
+    pub(crate) sparse_csv: FileStamp,
+    pub(crate) item_csv: FileStamp,
+    pub(crate) effect_csv: FileStamp,
+    pub(crate) x_effect_csv: FileStamp,
+    pub(crate) spell_name_csv: FileStamp,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct PersistedCensus {
+    pub(crate) key: CacheKey,
+    pub(crate) rows: BTreeMap<u32, Item>,
+    pub(crate) tables: Option<CascTables>,
+    pub(crate) source: SourceInfo,
+    pub(crate) raw_effects: Vec<RawItemEffect>,
+    pub(crate) spell_names: HashMap<u32, String>,
+}
+
+pub(crate) struct Census {
+    key: CacheKey,
+    pub(crate) rows: BTreeMap<u32, Item>,
+    pub(crate) tables: Option<CascTables>,
+    pub(crate) source: SourceInfo,
+    pub(crate) raw_effects: Vec<RawItemEffect>,
+    pub(crate) effects_by_item: HashMap<u32, Vec<ItemEffectInfo>>,
+    pub(crate) spell_names: HashMap<u32, String>,
+    by_name: HashMap<String, Vec<u32>>,
+}
+
+impl Census {
+    fn from_persisted(p: PersistedCensus) -> Self {
+        let mut effects_by_item: HashMap<u32, Vec<ItemEffectInfo>> = HashMap::new();
+        for eff in &p.raw_effects {
+            if let Some(iid) = eff.item_id {
+                let trig = eff
+                    .row
+                    .get("TriggerType")
+                    .and_then(|s| s.parse::<i64>().ok())
+                    .unwrap_or(0);
+                let sid = eff
+                    .row
+                    .get("SpellID")
+                    .and_then(|s| s.parse::<u32>().ok())
+                    .unwrap_or(0);
+                let charges = eff
+                    .row
+                    .get("Charges")
+                    .and_then(|s| s.parse::<i64>().ok())
+                    .unwrap_or(0);
+                let cooldown_ms = eff
+                    .row
+                    .get("CoolDownMSec")
+                    .and_then(|s| s.parse::<i64>().ok())
+                    .unwrap_or(0);
+                let spell_name = p
+                    .spell_names
+                    .get(&sid)
+                    .cloned()
+                    .unwrap_or_else(|| format!("Spell {sid}"));
+                effects_by_item.entry(iid).or_default().push(ItemEffectInfo {
+                    trigger: trig,
+                    trigger_name: trigger_name(trig),
+                    spell_id: sid,
+                    spell_name,
+                    charges,
+                    cooldown_ms,
+                });
+            }
+        }
+        let mut by_name: HashMap<String, Vec<u32>> = HashMap::new();
+        for (&id, it) in &p.rows {
+            if let Some(name) = &it.name {
+                by_name.entry(name.to_lowercase()).or_default().push(id);
+            }
+        }
+        for ids in by_name.values_mut() {
+            ids.sort_by_key(|&id| (p.rows[&id].state != "live", id));
+        }
+        Self {
+            key: p.key,
+            rows: p.rows,
+            tables: p.tables,
+            source: p.source,
+            raw_effects: p.raw_effects,
+            effects_by_item,
+            spell_names: p.spell_names,
+            by_name,
+        }
+    }
+
+    pub(crate) fn get(&self, id: u32) -> Option<&Item> {
+        self.rows.get(&id)
+    }
+
+    pub(crate) fn name(&self, id: u32) -> Option<&str> {
+        self.get(id).and_then(|it| it.name.as_deref())
+    }
+
+    pub(crate) fn named(&self, text: &str) -> Vec<u32> {
+        let key = text.trim().to_lowercase();
+        self.by_name.get(&key).cloned().unwrap_or_default()
+    }
+
+    /// Authoritative item query resolver: numeric ID, else exact case-insensitive name match
+    /// (live items first), else up to 10 ID-sorted substring matches.
+    pub(crate) fn resolve(&self, text: &str) -> Vec<u32> {
+        let trimmed = text.trim();
+        if !trimmed.is_empty() && trimmed.bytes().all(|b| b.is_ascii_digit()) {
+            return trimmed.parse::<u32>().into_iter().collect();
+        }
+        let exact = self.named(trimmed);
+        if !exact.is_empty() {
+            return exact;
+        }
+        let want = trimmed.to_lowercase();
+        if want.is_empty() {
+            return Vec::new();
+        }
+        let mut hits: Vec<u32> = self
+            .rows
+            .iter()
+            .filter_map(|(&id, it)| {
+                it.name
+                    .as_deref()
+                    .filter(|n| n.to_lowercase().contains(&want))
+                    .map(|_| id)
+            })
+            .collect();
+        hits.sort_unstable();
+        hits.truncate(10);
+        hits
+    }
+
+    pub(crate) fn item_effects(&self, id: u32) -> Vec<ItemEffectInfo> {
+        self.effects_by_item.get(&id).cloned().unwrap_or_default()
+    }
+
+    pub(crate) fn item_set(&self, set_id: i64) -> Option<ItemSetInfo> {
+        if set_id == 0 {
+            return None;
+        }
+        let tbls = self.tables.as_ref()?;
+        let entry = tbls.item_sets.get(&set_id)?;
+        let bonuses = entry
+            .bonuses
+            .iter()
+            .map(|&(th, sp)| SetBonusInfo {
+                threshold: th,
+                spell_id: sp,
+                spell_name: self
+                    .spell_names
+                    .get(&sp)
+                    .cloned()
+                    .unwrap_or_else(|| format!("Spell {sp}")),
+            })
+            .collect();
+        Some(ItemSetInfo {
+            id: set_id as u32,
+            name: entry.name.clone(),
+            items: entry.members.clone(),
+            bonuses,
+            source: "client CASC ItemSet/ItemSetSpell".into(),
+        })
+    }
+
+    pub(crate) fn stats(&self, id: u32) -> Option<ItemStats> {
+        let it = self.get(id)?;
+        Some(compute_stats(
+            it,
+            self.tables.as_ref(),
+            &self.source,
+            self.item_effects(id),
+            |sid| self.item_set(sid),
+        ))
+    }
+
+    pub(crate) fn provenance(&self, ids: &[u32]) -> String {
+        let mut server = 0usize;
+        let mut client = 0usize;
+        for &id in ids {
+            if let Some(it) = self.get(id) {
+                match it.name_from.as_deref() {
+                    Some("server") => server += 1,
+                    Some("client") => client += 1,
+                    _ => {}
+                }
+            }
+        }
+        format!(
+            "{}; {server} names from the server's rows, {client} from the client's tables",
+            self.source.described()
+        )
+    }
+}
+
+/// Exact Python `round(x, ndigits)` using decimal half-to-even rounding via formatted decimal digits
+/// (avoids binary scaling discrepancies like `round(41.435, 2)` vs `(41.435 * 100.0).round_ties_even()`).
+fn py_round_f64(x: f64, ndigits: usize) -> f64 {
+    if !x.is_finite() {
+        return x;
+    }
+    let formatted = format!("{x:.ndigits$}");
+    formatted.parse::<f64>().unwrap_or(x)
+}
+
+fn compute_stats(
+    it: &Item,
+    tbls: Option<&CascTables>,
+    src: &SourceInfo,
+    effects: Vec<ItemEffectInfo>,
+    resolve_set: impl FnOnce(i64) -> Option<ItemSetInfo>,
+) -> ItemStats {
+    let mut limits = vec![
+        "base item definition only (no enchants, gems, random suffixes or bonus-list variants)".to_owned(),
+    ];
+    let mut base_armor: Option<i64> = None;
+    let mut bonus_armor: i64 = 0;
+    let mut resolved_stats = OrderedStats::default();
+    let mut resistances = OrderedStats::default();
+    let mut damage: Option<WeaponDamageInfo> = None;
+
+    let ilvl = it.level;
+    let q = it.quality;
+    let inv = it.inventory;
+    let cls = it.cls;
+    let sub = it.sub;
+    let q_idx = q.unwrap_or(0).clamp(0, 6) as usize;
+
+    if let (Some(tbls), Some(ilvl), Some(q)) = (tbls, ilvl, q) {
+        if cls == Some(4) {
+            if sub == Some(6) {
+                if let Some(sh) = tbls.armor_shield.get(&ilvl) {
+                    base_armor = Some(sh[q_idx].round_ties_even() as i64);
+                }
+            } else if let Some(s @ 1..=4) = sub {
+                let s_idx = (s - 1) as usize;
+                if let (Some(inv), Some(tot), Some(qmul)) =
+                    (inv, tbls.armor_total.get(&ilvl), tbls.armor_quality.get(&ilvl))
+                    && let Some(loc) = tbls.armor_location.get(&inv)
+                {
+                    base_armor = Some((tot[s_idx] * qmul[q_idx] * loc[s_idx]).round_ties_even() as i64);
+                }
+            }
+        }
+
+        if let (Some(inv), Some(rpp_row), Some(allocs)) =
+            (inv, tbls.rand_prop_points.get(&ilvl), it.stat_allocs.as_ref())
+            && !allocs.is_empty()
+            && let Some(slot_idx) = rpp_slot_index(inv)
+        {
+            let tier = if q >= 4 {
+                0
+            } else if q == 3 {
+                1
+            } else {
+                2
+            };
+            let budget = rpp_row[tier][slot_idx];
+            for &(bt, pe, _) in allocs {
+                let val = (budget * (pe as f64) / 10000.0).round_ties_even() as i64;
+                if val == 0 {
+                    continue;
+                }
+                if bt == 50 {
+                    bonus_armor += val;
+                } else {
+                    let label = bonus_stat_label(bt);
+                    if is_resistance_stat(bt) {
+                        resistances.add(&label, val);
+                    } else {
+                        resolved_stats.add(&label, val);
+                    }
+                }
+            }
+        }
+
+        if cls == Some(2)
+            && let Some(delay) = it.delay
+            && delay != 0
+        {
+            let caster = it.flags.is_some_and(|f| (f[4] & CASTER_WEAPON_FLAG4) != 0);
+            let dt_key = match (inv, sub) {
+                (Some(17), _) => Some(if caster { "2hc" } else { "2h" }),
+                (Some(13 | 21 | 22), _) => Some(if caster { "1hc" } else { "1h" }),
+                (Some(15), _) => Some("ranged"),
+                (Some(26), Some(2 | 3 | 18)) => Some("ranged"),
+                (Some(26), Some(19)) => Some("wand"),
+                (Some(25), _) => Some("thrown"),
+                _ => None,
+            };
+            if let Some(row) = dt_key
+                .and_then(|k| tbls.damage.get(k))
+                .and_then(|m| m.get(&ilvl))
+            {
+                let speed = (delay as f64) / 1000.0;
+                let var = it.dmg_variance.unwrap_or(0.0);
+                let dps_tbl = row[q_idx];
+                let avg = dps_tbl * speed;
+                let lo = ((avg * (1.0 - var / 2.0) + 0.5).floor() as i64).max(1);
+                let hi = ((avg * (1.0 + var / 2.0) + 0.5).floor() as i64).max(1);
+                damage = Some(WeaponDamageInfo {
+                    min: lo,
+                    max: hi,
+                    speed: py_round_f64(speed, 2),
+                    dps: py_round_f64(((lo + hi) as f64) / 2.0 / speed, 2),
+                    variance: py_round_f64(var, 4),
+                    damage_type: it.dmg_type.unwrap_or(0),
+                    caster_flagged: caster,
+                });
+                if caster {
+                    limits.push("caster-flagged weapon (Flags_4 & 0x100): Forever scales live weapon DPS below the melee table; read live tooltip for exact weapon damage".into());
+                }
+            }
+        }
+    } else if tbls.is_none() {
+        limits.push(format!(
+            "local client CASC tables unavailable ({}): stat allocations remain unscaled",
+            src.casc_unread.as_deref().unwrap_or("absent")
+        ));
+    }
+
+    let total_armor = if base_armor.is_some() || bonus_armor != 0 {
+        Some(base_armor.unwrap_or(0) + bonus_armor)
+    } else {
+        None
+    };
+
+    let iset = it.item_set.filter(|&s| s != 0).and_then(resolve_set);
+    if iset.is_some() && (src.item_set_hotfixes > 0 || src.item_set_spell_hotfixes > 0) {
+        limits.push(format!(
+            "ItemSet/ItemSetSpell come from client CASC ({}/{} server hotfix rows exist in DBCache without pinned layouts; confirm live tooltip)",
+            src.item_set_hotfixes, src.item_set_spell_hotfixes
+        ));
+    }
+
+    let tables_source = match (tbls, src.casc_version.as_deref()) {
+        (Some(_), Some(v)) if !v.is_empty() => Some(format!("client CASC {v}")),
+        _ => None,
+    };
+
+    ItemStats {
+        item_id: it.id,
+        name: it.name.clone(),
+        source: it.name_from.clone().unwrap_or_else(|| "unknown".into()),
+        tables_source,
+        armor: total_armor,
+        base_armor,
+        bonus_armor,
+        stats: resolved_stats,
+        resistances,
+        damage,
+        delay_ms: it.delay.filter(|&d| d != 0),
+        set: iset,
+        effects,
+        sockets: it.sockets.clone().unwrap_or_default(),
+        description: it.description.clone(),
+        limits,
+    }
+}
+
+// --- Census construction (shipped CSV + DBCache.bin hotfixes + ItemProbe) --------------------
+
+fn parse_csv_row_map(
+    headers: &[String],
+    rows: Vec<Vec<String>>,
+    want_cols: &[&str],
+    str_cols: &[&str],
+    float_cols: &[&str],
+) -> HashMap<u32, HashMap<String, FieldValue>> {
+    let Some(i_id) = headers.iter().position(|h| h == "ID") else {
+        return HashMap::new();
+    };
+    let col_specs: Vec<(usize, &str, bool, bool)> = want_cols
+        .iter()
+        .filter_map(|&c| {
+            let idx = headers.iter().position(|h| h == c)?;
+            let is_str = str_cols.contains(&c) || c.ends_with("_lang");
+            let is_float = float_cols.contains(&c);
+            Some((idx, c, is_str, is_float))
+        })
+        .collect();
+    let mut out = HashMap::with_capacity(rows.len());
+    for row in rows {
+        let Some(id_s) = row.get(i_id) else { continue };
+        let Ok(id) = id_s.parse::<u32>() else { continue };
+        let mut map = HashMap::with_capacity(col_specs.len());
+        for &(idx, col, is_str, is_float) in &col_specs {
+            let Some(raw) = row.get(idx) else { continue };
+            if raw.is_empty() {
+                continue;
+            }
+            if is_str {
+                map.insert(col.to_owned(), FieldValue::String(raw.clone()));
+            } else if is_float {
+                if let Ok(f) = raw.parse::<f64>() {
+                    map.insert(col.to_owned(), FieldValue::Float(f));
+                }
+            } else if let Ok(v) = raw.parse::<i64>() {
+                map.insert(col.to_owned(), FieldValue::Int(v));
+            }
+        }
+        out.insert(id, map);
+    }
+    out
+}
+
+fn read_raw_effects(build: &str) -> io::Result<Vec<RawItemEffect>> {
+    let (eh, erows) = gamedata::read_csv_table("ItemEffect", None, build)?;
+    let mut by_id: HashMap<String, BTreeMap<String, String>> = HashMap::with_capacity(erows.len());
+    let mut order: Vec<String> = Vec::with_capacity(erows.len());
+    let i_eid = eh.iter().position(|h| h == "ID");
+    if let Some(i_eid) = i_eid {
+        for r in erows {
+            let Some(id) = r.get(i_eid).cloned() else { continue };
+            let mut m = BTreeMap::new();
+            for (h, v) in eh.iter().zip(r.into_iter()) {
+                m.insert(h.clone(), v);
+            }
+            if !by_id.contains_key(&id) {
+                order.push(id.clone());
+            }
+            by_id.insert(id, m);
+        }
+    }
+    let (xh, xrows) = gamedata::read_csv_table("ItemXItemEffect", None, build)?;
+    let i_item = xh.iter().position(|h| h == "ItemID");
+    let i_eff = xh.iter().position(|h| h == "ItemEffectID");
+    let mut out = Vec::with_capacity(xrows.len());
+    let mut named = BTreeSet::new();
+    if let (Some(i_item), Some(i_eff)) = (i_item, i_eff) {
+        for r in xrows {
+            if let (Some(iid_s), Some(eid)) = (r.get(i_item), r.get(i_eff))
+                && let Some(erow) = by_id.get(eid)
+                && let Ok(iid) = iid_s.parse::<u32>()
+            {
+                out.push(RawItemEffect {
+                    item_id: Some(iid),
+                    row: erow.clone(),
+                });
+                named.insert(eid.clone());
+            }
+        }
+    }
+    for eid in order {
+        if !named.contains(&eid)
+            && let Some(erow) = by_id.get(&eid)
+        {
+            out.push(RawItemEffect {
+                item_id: None,
+                row: erow.clone(),
+            });
+        }
+    }
+    Ok(out)
+}
+
+fn str_col(row: Option<&HashMap<String, FieldValue>>, col: &str) -> Option<String> {
+    row.and_then(|r| r.get(col))
+        .and_then(FieldValue::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+fn int_col(row: Option<&HashMap<String, FieldValue>>, col: &str) -> Option<i64> {
+    row.and_then(|r| r.get(col)).and_then(FieldValue::as_i64)
+}
+
+fn float_col(row: Option<&HashMap<String, FieldValue>>, col: &str) -> Option<f64> {
+    row.and_then(|r| r.get(col)).and_then(FieldValue::as_f64)
+}
+
+fn extract_extras(
+    row: Option<&HashMap<String, FieldValue>>,
+) -> (Option<Vec<(i64, i64, f64)>>, Option<Vec<i64>>, Option<[i64; 5]>) {
+    let Some(r) = row else {
+        return (None, None, None);
+    };
+    let has_alloc = (0..10).any(|k| r.contains_key(&format!("StatModifier_bonusStat_{k}")));
+    let stat_allocs = if has_alloc {
+        let mut allocs = Vec::new();
+        for k in 0..10 {
+            let bt = int_col(Some(r), &format!("StatModifier_bonusStat_{k}"));
+            let pe = int_col(Some(r), &format!("StatPercentEditor_{k}"));
+            let sp = float_col(Some(r), &format!("StatPercentageOfSocket_{k}")).unwrap_or(0.0);
+            if let (Some(bt), Some(pe)) = (bt, pe)
+                && bt >= 0
+                && pe != 0
+            {
+                allocs.push((bt, pe, sp));
+            }
+        }
+        Some(allocs)
+    } else {
+        None
+    };
+
+    let has_sock = (0..3).any(|k| r.contains_key(&format!("SocketType_{k}")));
+    let sockets = if has_sock {
+        let mut socks = Vec::new();
+        for k in 0..3 {
+            if let Some(v) = int_col(Some(r), &format!("SocketType_{k}"))
+                && v != 0
+            {
+                socks.push(v);
+            }
+        }
+        Some(socks)
+    } else {
+        None
+    };
+
+    let has_flags = (0..5).any(|k| r.contains_key(&format!("Flags_{k}")));
+    let flags = if has_flags {
+        let mut fl = [0i64; 5];
+        for (k, slot) in fl.iter_mut().enumerate() {
+            *slot = int_col(Some(r), &format!("Flags_{k}")).unwrap_or(0);
+        }
+        Some(fl)
+    } else {
+        None
+    };
+
+    (stat_allocs, sockets, flags)
+}
+
+pub(crate) fn build_census(
+    sparse: &HashMap<u32, HashMap<String, FieldValue>>,
+    item: &HashMap<u32, HashMap<String, FieldValue>>,
+    cache_sparse: &HashMap<u32, (u8, Option<HashMap<String, FieldValue>>)>,
+    cache_item: &HashMap<u32, (u8, Option<HashMap<String, FieldValue>>)>,
+    probe: &HashMap<u32, i32>,
+) -> BTreeMap<u32, Item> {
+    let mut all_ids = BTreeSet::new();
+    all_ids.extend(sparse.keys().copied());
+    all_ids.extend(item.keys().copied());
+    all_ids.extend(cache_sparse.keys().copied());
+    all_ids.extend(cache_item.keys().copied());
+    all_ids.extend(probe.keys().copied());
+
+    let mut out = BTreeMap::new();
+    for i in all_ids {
+        let mut st = "unknown";
+        let mut why: Vec<String> = Vec::new();
+        let (cs, crow) = match cache_sparse.get(&i) {
+            Some((s, r)) => (Some(*s), r.as_ref()),
+            None => (None, None),
+        };
+        if sparse.contains_key(&i) {
+            st = "shipped-unasked";
+            why.push("shipped".into());
+        } else if item.contains_key(&i) {
+            why.push("Item row only".into());
+        }
+        if let Some(cs) = cs {
+            let label = match cs {
+                SERVED => "served".to_owned(),
+                REMOVED => "removed".to_owned(),
+                REFUSED => "refused".to_owned(),
+                other => format!("status {other}"),
+            };
+            why.push(format!("cache {label}"));
+            st = match cs {
+                SERVED => "live",
+                REMOVED | REFUSED => "refused",
+                _ => st,
+            };
+        } else if !sparse.contains_key(&i) && !item.contains_key(&i) {
+            if let Some((cis, _)) = cache_item.get(&i) {
+                let label = match *cis {
+                    SERVED => "served".to_owned(),
+                    REMOVED => "removed".to_owned(),
+                    REFUSED => "refused".to_owned(),
+                    other => format!("status {other}"),
+                };
+                why.push(format!("cache Item {label}"));
+                st = match *cis {
+                    SERVED => "live",
+                    REMOVED | REFUSED => "refused",
+                    _ => st,
+                };
+            }
+        }
+        if let Some(&v) = probe.get(&i) {
+            let label = if v >= 0 {
+                format!("q{v}")
+            } else if v == -1 {
+                "refused".into()
+            } else if v == -2 {
+                "silent".into()
+            } else {
+                v.to_string()
+            };
+            why.push(format!("probe {label}"));
+            st = if v >= 0 {
+                "live"
+            } else if v == -1 {
+                "refused"
+            } else if st != "live" {
+                "silent"
+            } else {
+                st
+            };
+        }
+
+        let srow = crow.or_else(|| sparse.get(&i));
+        let name = str_col(srow, "Display_lang");
+        let mut quality = int_col(srow, "OverallQualityID");
+        if quality.is_none()
+            && let Some(&pv) = probe.get(&i)
+            && pv >= 0
+        {
+            quality = Some(i64::from(pv));
+        }
+        let ci = cache_item.get(&i).and_then(|(_, r)| r.as_ref());
+        let irow = ci.or_else(|| item.get(&i));
+
+        let name_from = if name.is_none() {
+            None
+        } else if crow.and_then(|r| r.get("Display_lang")).and_then(FieldValue::as_str).is_some_and(|s| !s.is_empty()) {
+            Some("server".to_owned())
+        } else {
+            Some("client".to_owned())
+        };
+
+        let (stat_allocs, sockets, flags) = extract_extras(srow);
+        let why_str = if why.is_empty() {
+            "nowhere".to_owned()
+        } else {
+            why.join(", ")
+        };
+
+        out.insert(
+            i,
+            Item {
+                id: i,
+                state: st.to_owned(),
+                name,
+                quality,
+                level: int_col(srow, "ItemLevel"),
+                required_level: int_col(srow, "RequiredLevel"),
+                inventory: int_col(srow, "InventoryType"),
+                sell: int_col(srow, "SellPrice"),
+                buy: int_col(srow, "BuyPrice"),
+                stack: int_col(srow, "Stackable"),
+                bonding: int_col(srow, "Bonding"),
+                skill: int_col(srow, "RequiredSkill"),
+                skill_rank: int_col(srow, "RequiredSkillRank"),
+                cls: int_col(irow, "ClassID"),
+                sub: int_col(irow, "SubclassID"),
+                icon: int_col(irow, "IconFileDataID"),
+                why: why_str,
+                name_from,
+                delay: int_col(srow, "ItemDelay"),
+                dmg_variance: float_col(srow, "DmgVariance"),
+                dmg_type: int_col(srow, "DamageType"),
+                item_set: int_col(srow, "ItemSet"),
+                container_slots: int_col(srow, "ContainerSlots"),
+                allowable_class: int_col(srow, "AllowableClass"),
+                min_faction: int_col(srow, "MinFactionID"),
+                min_reputation: int_col(srow, "MinReputation"),
+                start_quest: int_col(srow, "StartQuestID"),
+                lock_id: int_col(srow, "LockID"),
+                max_count: int_col(srow, "MaxCount"),
+                limit_category: int_col(srow, "LimitCategory"),
+                description: str_col(srow, "Description_lang"),
+                stat_allocs,
+                sockets,
+                flags,
+            },
+        );
+    }
+    out
+}
+
+#[cfg(windows)]
+fn format_local_minute(secs: i64) -> String {
+    #[repr(C)]
+    struct Tm {
+        tm_sec: i32,
+        tm_min: i32,
+        tm_hour: i32,
+        tm_mday: i32,
+        tm_mon: i32,
+        tm_year: i32,
+        tm_wday: i32,
+        tm_yday: i32,
+        tm_isdst: i32,
+    }
+    unsafe extern "C" {
+        fn _localtime64_s(tm: *mut Tm, time: *const i64) -> i32;
+    }
+    let mut tm = Tm {
+        tm_sec: 0,
+        tm_min: 0,
+        tm_hour: 0,
+        tm_mday: 0,
+        tm_mon: 0,
+        tm_year: 0,
+        tm_wday: 0,
+        tm_yday: 0,
+        tm_isdst: 0,
+    };
+    if unsafe { _localtime64_s(&mut tm, &secs) } == 0 {
+        format!(
+            "{:04}-{:02}-{:02} {:02}:{:02}",
+            tm.tm_year + 1900,
+            tm.tm_mon + 1,
+            tm.tm_mday,
+            tm.tm_hour,
+            tm.tm_min
+        )
+    } else {
+        String::new()
+    }
+}
+
+#[cfg(not(windows))]
+fn format_local_minute(secs: i64) -> String {
+    // Fallback UTC formatting on non-Windows.
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let (h, m) = (rem / 3600, (rem % 3600) / 60);
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let mo = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = y + i64::from(mo <= 2);
+    format!("{y:04}-{mo:02}-{d:02} {h:02}:{m:02}")
+}
+
+/// Materialize downloadable CSV and DBD dependencies before stamping inputs so `compute_cache_key`
+/// always keys on the exact files that exist on disk.
+fn prepare_inputs(build: &str) -> io::Result<()> {
+    for table in ["ItemSparse", "Item", "ItemEffect", "ItemXItemEffect", "SpellName"] {
+        gamedata::table_path(table, None, build)?;
+    }
+    if dbd::cache_path().is_some() {
+        dbd::dbd_text("ItemSparse")?;
+        dbd::dbd_text("Item")?;
+    }
+    Ok(())
+}
+
+fn compute_cache_key(build: &str) -> io::Result<CacheKey> {
+    let home = gamedata::home_dir()?;
+    let dbd_dir = home.join("gamedata").join("dbd").join(dbd::DBD_COMMIT);
+    let gdir = home.join("gamedata").join(build);
+    let cache = dbd::cache_path();
+    let probes = probe::probe_files();
+    let build_info = gamedata::build_info_path();
+    let (casc_cfg, casc_idxs, casc_data) = casc::input_paths();
+    Ok(CacheKey {
+        schema: SCHEMA,
+        build: build.to_owned(),
+        cache: file_stamp_hashed(cache.as_deref()),
+        probes: probes.iter().map(|p| file_stamp_hashed(Some(p.as_path()))).collect(),
+        dbd_item_sparse: file_stamp_hashed(Some(&dbd_dir.join("ItemSparse.dbd"))),
+        dbd_item: file_stamp_hashed(Some(&dbd_dir.join("Item.dbd"))),
+        build_info: file_stamp_hashed(build_info.as_deref()),
+        casc_config: file_stamp_hashed(casc_cfg.as_deref()),
+        casc_indices: casc_idxs.iter().map(|p| file_stamp_hashed(Some(p.as_path()))).collect(),
+        casc_data: casc_data.iter().map(|p| file_stamp_meta(Some(p.as_path()))).collect(),
+        sparse_csv: file_stamp_hashed(Some(&gdir.join("ItemSparse.csv"))),
+        item_csv: file_stamp_hashed(Some(&gdir.join("Item.csv"))),
+        effect_csv: file_stamp_hashed(Some(&gdir.join("ItemEffect.csv"))),
+        x_effect_csv: file_stamp_hashed(Some(&gdir.join("ItemXItemEffect.csv"))),
+        spell_name_csv: file_stamp_hashed(Some(&gdir.join("SpellName.csv"))),
+    })
+}
+
+fn should_persist_census(key_before: &CacheKey, key_after: &CacheKey, source: &SourceInfo) -> bool {
+    key_before == key_after && source.casc_unread.is_none() && source.cache_unread.is_none()
+}
+
+fn make_persisted(key_before: CacheKey) -> io::Result<(PersistedCensus, bool)> {
+    let client = key_before.build.clone();
+    let (probe_map, probe_done) = probe::read_probe(None);
+
+    // Read DBCache.bin ONCE and decode all four hotfix tables from that single generation.
+    let dbcache_bytes = match dbd::cache_path() {
+        Some(p) => Some(fs::read(&p)?),
+        None => None,
+    };
+    let (cache_sparse, cache_build, cache_unread) =
+        dbd::served_from_bytes(dbcache_bytes.as_deref(), ITEMSPARSE_HASH, "ItemSparse", &client)?;
+    let (cache_item, _, _) =
+        dbd::served_from_bytes(dbcache_bytes.as_deref(), ITEM_HASH, "Item", &client)?;
+
+    let mut sparse_cols: Vec<String> = vec![
+        "Display_lang",
+        "OverallQualityID",
+        "ItemLevel",
+        "RequiredLevel",
+        "InventoryType",
+        "SellPrice",
+        "BuyPrice",
+        "Stackable",
+        "Bonding",
+        "RequiredSkill",
+        "RequiredSkillRank",
+        "ItemDelay",
+        "DmgVariance",
+        "DamageType",
+        "ItemSet",
+        "ContainerSlots",
+        "AllowableClass",
+        "MinFactionID",
+        "MinReputation",
+        "StartQuestID",
+        "LockID",
+        "MaxCount",
+        "LimitCategory",
+        "Description_lang",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    for k in 0..10 {
+        sparse_cols.push(format!("StatModifier_bonusStat_{k}"));
+        sparse_cols.push(format!("StatPercentEditor_{k}"));
+        sparse_cols.push(format!("StatPercentageOfSocket_{k}"));
+    }
+    for k in 0..3 {
+        sparse_cols.push(format!("SocketType_{k}"));
+    }
+    for k in 0..5 {
+        sparse_cols.push(format!("Flags_{k}"));
+    }
+    let sparse_refs: Vec<&str> = sparse_cols.iter().map(String::as_str).collect();
+
+    let (sh, srows) = gamedata::read_csv_table("ItemSparse", None, &client)?;
+    let sparse_map = parse_csv_row_map(
+        &sh,
+        srows,
+        &sparse_refs,
+        &["Display_lang", "Description_lang"],
+        &["DmgVariance"],
+    );
+
+    let (ih, irows) = gamedata::read_csv_table("Item", None, &client)?;
+    let item_map = parse_csv_row_map(&ih, irows, &["ClassID", "SubclassID", "IconFileDataID"], &[], &[]);
+
+    let rows = build_census(&sparse_map, &item_map, &cache_sparse, &cache_item, &probe_map);
+    let (tables, casc_version, casc_unread) = casc::load_casc_tables();
+    let (set_hf, _) = dbcache_bytes
+        .as_deref()
+        .map(|b| dbd::parse_hotfixes_bytes(b, ITEMSET_HASH))
+        .unwrap_or_default();
+    let (setsp_hf, _) = dbcache_bytes
+        .as_deref()
+        .map(|b| dbd::parse_hotfixes_bytes(b, ITEMSETSPELL_HASH))
+        .unwrap_or_default();
+    let item_set_hotfixes = set_hf.values().filter(|(s, _)| *s == SERVED).count();
+    let item_set_spell_hotfixes = setsp_hf.values().filter(|(s, _)| *s == SERVED).count();
+
+    let cache_time = key_before
+        .cache
+        .mtime_ns
+        .map(|ns| format_local_minute((ns / 1_000_000_000) as i64));
+
+    let casc_tables = tables.as_ref().map_or(0, CascTables::group_count);
+    let raw_effects = read_raw_effects(&client)?;
+    let spell_names = gamedata::read_spell_names(&client)?;
+
+    let source = SourceInfo {
+        client: client.clone(),
+        cache_build,
+        cache_time,
+        cache_unread,
+        probe_done,
+        casc_version,
+        casc_unread,
+        casc_tables,
+        item_set_hotfixes,
+        item_set_spell_hotfixes,
+    };
+
+    // Re-stamp inputs after reading: decline to persist if any input changed mid-read or was incomplete.
+    let persistable = compute_cache_key(&client)
+        .map(|key_after| should_persist_census(&key_before, &key_after, &source))
+        .unwrap_or(false);
+
+    Ok((
+        PersistedCensus {
+            key: key_before,
+            rows,
+            tables,
+            source,
+            raw_effects,
+            spell_names,
+        },
+        persistable,
+    ))
+}
+
+fn cache_file_path(build: &str) -> io::Result<PathBuf> {
+    Ok(gamedata::home_dir()?.join("items").join(format!("{build}.bin")))
+}
+
+fn key_digest_hex(key: &CacheKey) -> io::Result<String> {
+    let bytes = serde_json::to_vec(key)?;
+    // Deterministic 128-bit FNV-1a over canonical CacheKey JSON for content-addressed immutable paths.
+    let mut h: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
+    for &b in &bytes {
+        h ^= u128::from(b);
+        h = h.wrapping_mul(0x0000_0000_0100_0000_0000_0000_0000_013b);
+    }
+    Ok(format!("{h:032x}"))
+}
+
+fn py_snapshot_path(build: &str, key: &CacheKey) -> io::Result<PathBuf> {
+    let digest = key_digest_hex(key)?;
+    Ok(gamedata::home_dir()?.join("items").join(format!("{build}-{digest}.py.json")))
+}
+
+pub(crate) fn with_deadline<T>(deadline: std::time::Instant, f: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+    gamedata::with_deadline(deadline, f)
+}
+
+pub(crate) fn gamedata_build_dir() -> io::Result<(String, PathBuf)> {
+    let build = gamedata::game_build()?;
+    let dir = gamedata::home_dir()?.join("gamedata").join(&build);
+    Ok((build, dir))
+}
+
+/// Load the item census, reusing the in-process copy or on-disk compact binary cache when inputs match.
+/// Corrupted cache files are treated as misses; incomplete or mid-read changing inputs are never cached.
+pub(crate) fn load() -> io::Result<Arc<Census>> {
+    static CACHED: Mutex<Option<Arc<Census>>> = Mutex::new(None);
+    let build = gamedata::game_build()?;
+    prepare_inputs(&build)?;
+    let key = compute_cache_key(&build)?;
+    {
+        let guard = CACHED.lock().unwrap();
+        if let Some(c) = guard.as_ref()
+            && c.key == key
+        {
+            return Ok(Arc::clone(c));
+        }
+    }
+
+    let path = cache_file_path(&build)?;
+    if let Some(kept) = fs::read(&path)
+        .ok()
+        .and_then(|bytes| cache::decode_if_matching(&bytes, &key).ok())
+        .flatten()
+    {
+        let census = Arc::new(Census::from_persisted(kept));
+        *CACHED.lock().unwrap() = Some(Arc::clone(&census));
+        return Ok(census);
+    }
+
+    let (built, persistable) = make_persisted(key)?;
+    if persistable {
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = settings::replace_file(&path, &cache::encode(&built));
+    }
+    let census = Arc::new(Census::from_persisted(built));
+    if persistable {
+        *CACHED.lock().unwrap() = Some(Arc::clone(&census));
+    }
+    Ok(census)
+}
+
+pub(crate) fn resolve_ids(text: &str) -> io::Result<Vec<u32>> {
+    let census = load()?;
+    Ok(census.resolve(text))
+}
+
+/// Immutable content-addressed JSON projection for Python tools (`WC_ITEMS_SNAPSHOT`), keyed on
+/// the validated `CacheKey` digest so concurrent producers never overwrite an in-flight child's file
+/// and warm calls reuse it in O(1) without re-reading or rewriting.
+pub(crate) fn ensure_snapshot() -> io::Result<PathBuf> {
+    let census = load()?;
+    let path = py_snapshot_path(&census.source.client, &census.key)?;
+    if path.is_file() {
+        return Ok(path);
+    }
+    let mut items = serde_json::Map::new();
+    for (&id, it) in &census.rows {
+        if it.name.is_none()
+            && it.quality.is_none()
+            && it.cls.is_none()
+            && it.sell.is_none()
+            && it.buy.is_none()
+            && it.skill.is_none()
+        {
+            continue;
+        }
+        items.insert(
+            id.to_string(),
+            serde_json::json!([
+                it.state,
+                it.name,
+                it.quality,
+                it.level,
+                it.required_level,
+                it.inventory,
+                it.sell,
+                it.buy,
+                it.stack,
+                it.bonding,
+                it.skill,
+                it.skill_rank,
+                it.cls,
+                it.sub,
+                it.icon
+            ]),
+        );
+    }
+    let effects: Vec<serde_json::Value> = census
+        .raw_effects
+        .iter()
+        .map(|e| serde_json::json!([e.item_id, e.row]))
+        .collect();
+    let payload = serde_json::json!({
+        "key": census.key,
+        "build": census.source.client,
+        "items": items,
+        "by_name": census.by_name,
+        "effects": effects,
+    });
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    settings::replace_file(&path, &serde_json::to_vec(&payload)?)?;
+    Ok(path)
+}
+
+/// Ensure non-item DB2 CSV tables exist for the active build, propagating any fetch failure,
+/// and return `(build, gamedata/<build>)`.
+pub(crate) fn ensure_gamedata_tables(tables: &[(&str, Option<&str>)]) -> io::Result<(String, PathBuf)> {
+    let build = gamedata::game_build()?;
+    let dir = gamedata::home_dir()?.join("gamedata").join(&build);
+    for &(t, locale) in tables {
+        let canonical = canonical_non_item_table(t)?;
+        let filename = match locale {
+            Some(loc) => format!("{canonical}.{loc}.csv"),
+            None => format!("{canonical}.csv"),
+        };
+        if !dir.join(filename).is_file() {
+            gamedata::table_path(canonical, locale, &build)?;
+        }
+    }
+    Ok((build, dir))
+}
+
+// --- Compare & formatting --------------------------------------------------------------------
+
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct ActiveBonus {
+    pub(crate) set_id: u32,
+    pub(crate) set_name: String,
+    pub(crate) threshold: u32,
+    pub(crate) spell_id: u32,
+    pub(crate) spell_name: String,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct CompareSide {
+    pub(crate) items: Vec<Result<ItemStats, u32>>,
+    pub(crate) armor: Option<i64>,
+    pub(crate) stats: BTreeMap<String, i64>,
+    pub(crate) resistances: BTreeMap<String, i64>,
+    pub(crate) active_bonuses: Vec<ActiveBonus>,
+    pub(crate) limits: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct CompareDeltas {
+    pub(crate) armor: Option<i64>,
+    pub(crate) stats: BTreeMap<String, i64>,
+    pub(crate) resistances: BTreeMap<String, i64>,
+    pub(crate) set_bonuses_gained: Vec<ActiveBonus>,
+    pub(crate) set_bonuses_lost: Vec<ActiveBonus>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct CompareResult {
+    pub(crate) current: CompareSide,
+    pub(crate) proposed: CompareSide,
+    pub(crate) deltas: CompareDeltas,
+    pub(crate) limits: Vec<String>,
+}
+
+pub(crate) fn compare_ids(census: &Census, current_ids: &[u32], proposed_ids: &[u32]) -> CompareResult {
+    let eval_side = |ids: &[u32]| -> CompareSide {
+        let mut items_out = Vec::with_capacity(ids.len());
+        let mut armor = 0i64;
+        let mut has_armor = false;
+        let mut totals: BTreeMap<String, i64> = BTreeMap::new();
+        let mut resists: BTreeMap<String, i64> = BTreeMap::new();
+        let mut set_counts: BTreeMap<u32, u32> = BTreeMap::new();
+        let mut sets_seen: HashMap<u32, ItemSetInfo> = HashMap::new();
+        let mut limits: Vec<String> = Vec::new();
+        for &iid in ids {
+            let Some(st) = census.stats(iid) else {
+                items_out.push(Err(iid));
+                limits.push(format!("item {iid} has no local definition"));
+                continue;
+            };
+            if let Some(a) = st.armor {
+                armor += a;
+                has_armor = true;
+            }
+            for (k, v) in st.stats.iter() {
+                *totals.entry(k.to_owned()).or_insert(0) += v;
+            }
+            for (k, v) in st.resistances.iter() {
+                *resists.entry(k.to_owned()).or_insert(0) += v;
+            }
+            if let Some(s) = &st.set {
+                *set_counts.entry(s.id).or_insert(0) += 1;
+                sets_seen.insert(s.id, s.clone());
+            }
+            for lim in &st.limits {
+                if !limits.contains(lim) {
+                    limits.push(lim.clone());
+                }
+            }
+            items_out.push(Ok(st));
+        }
+        let mut active_bonuses = Vec::new();
+        for (sid, cnt) in set_counts {
+            if let Some(sinfo) = sets_seen.get(&sid) {
+                for b in &sinfo.bonuses {
+                    if cnt >= b.threshold {
+                        active_bonuses.push(ActiveBonus {
+                            set_id: sid,
+                            set_name: sinfo.name.clone(),
+                            threshold: b.threshold,
+                            spell_id: b.spell_id,
+                            spell_name: b.spell_name.clone(),
+                        });
+                    }
+                }
+            }
+        }
+        CompareSide {
+            items: items_out,
+            armor: has_armor.then_some(armor),
+            stats: totals,
+            resistances: resists,
+            active_bonuses,
+            limits,
+        }
+    };
+
+    let cur = eval_side(current_ids);
+    let prop = eval_side(proposed_ids);
+
+    let mut stat_deltas = BTreeMap::new();
+    for k in cur.stats.keys().chain(prop.stats.keys()).cloned().collect::<BTreeSet<_>>() {
+        let d = prop.stats.get(&k).copied().unwrap_or(0) - cur.stats.get(&k).copied().unwrap_or(0);
+        stat_deltas.insert(k, d);
+    }
+    let mut resist_deltas = BTreeMap::new();
+    for k in cur.resistances.keys().chain(prop.resistances.keys()).cloned().collect::<BTreeSet<_>>() {
+        let d = prop.resistances.get(&k).copied().unwrap_or(0) - cur.resistances.get(&k).copied().unwrap_or(0);
+        resist_deltas.insert(k, d);
+    }
+    let armor_delta = if cur.armor.is_some() || prop.armor.is_some() {
+        Some(prop.armor.unwrap_or(0) - cur.armor.unwrap_or(0))
+    } else {
+        None
+    };
+
+    let cur_b: BTreeMap<(u32, u32, u32), &ActiveBonus> = cur
+        .active_bonuses
+        .iter()
+        .map(|b| ((b.set_id, b.threshold, b.spell_id), b))
+        .collect();
+    let prop_b: BTreeMap<(u32, u32, u32), &ActiveBonus> = prop
+        .active_bonuses
+        .iter()
+        .map(|b| ((b.set_id, b.threshold, b.spell_id), b))
+        .collect();
+
+    let set_bonuses_gained: Vec<ActiveBonus> = prop_b
+        .iter()
+        .filter(|(k, _)| !cur_b.contains_key(*k))
+        .map(|(_, &b)| b.clone())
+        .collect();
+    let set_bonuses_lost: Vec<ActiveBonus> = cur_b
+        .iter()
+        .filter(|(k, _)| !prop_b.contains_key(*k))
+        .map(|(_, &b)| b.clone())
+        .collect();
+
+    let mut limits = cur.limits.clone();
+    for lim in &prop.limits {
+        if !limits.contains(lim) {
+            limits.push(lim.clone());
+        }
+    }
+
+    CompareResult {
+        current: cur,
+        proposed: prop,
+        deltas: CompareDeltas {
+            armor: armor_delta,
+            stats: stat_deltas,
+            resistances: resist_deltas,
+            set_bonuses_gained,
+            set_bonuses_lost,
+        },
+        limits,
+    }
+}
+
+fn signed(n: i64) -> String {
+    if n > 0 { format!("+{n}") } else { n.to_string() }
+}
+
+/// Format float matching Python's `%g` (6 significant digits, strip trailing zeros).
+fn format_g(v: f64) -> String {
+    if v == 0.0 {
+        return if v.is_sign_negative() { "-0".into() } else { "0".into() };
+    }
+    let abs = v.abs();
+    let exp = abs.log10().floor() as i32;
+    if exp < -4 || exp >= 6 {
+        let s = format!("{v:.5e}");
+        if let Some((mant, ex)) = s.split_once('e') {
+            let mant = mant.trim_end_matches('0').trim_end_matches('.');
+            let ex_num: i32 = ex.parse().unwrap_or(0);
+            return format!("{mant}e{ex_num:+03}");
+        }
+        return s;
+    }
+    let prec = (5 - exp).max(0) as usize;
+    let s = format!("{v:.prec$}");
+    if s.contains('.') {
+        s.trim_end_matches('0').trim_end_matches('.').to_owned()
+    } else {
+        s
+    }
+}
+
+fn format_gear_lines(census: &Census, st: &ItemStats) -> Vec<String> {
+    let mut lines = Vec::new();
+    if let Some(armor) = st.armor {
+        if st.bonus_armor != 0 {
+            lines.push(format!(
+                "    armor: {armor} ({} base + {} bonus)",
+                st.base_armor.unwrap_or(0),
+                st.bonus_armor
+            ));
+        } else {
+            lines.push(format!("    armor: {armor}"));
+        }
+    }
+    if let Some(d) = &st.damage {
+        let tag = if d.caster_flagged {
+            " [caster-flagged: verify live tooltip]"
+        } else {
+            ""
+        };
+        lines.push(format!(
+            "    weapon: {}-{} damage, speed {:.2}s ({:.2} dps){tag}",
+            d.min, d.max, d.speed, d.dps
+        ));
+    } else if let Some(delay) = st.delay_ms {
+        lines.push(format!("    speed: {:.2}s", (delay as f64) / 1000.0));
+    }
+    if !st.stats.is_empty() {
+        let s: Vec<String> = st.stats.iter().map(|(k, v)| format!("{} {k}", signed(v))).collect();
+        lines.push(format!("    stats: {}", s.join(", ")));
+    }
+    if !st.resistances.is_empty() {
+        let r: Vec<String> = st
+            .resistances
+            .iter()
+            .map(|(k, v)| format!("{} {k}", signed(v)))
+            .collect();
+        lines.push(format!("    resistances: {}", r.join(", ")));
+    }
+    if !st.effects.is_empty() {
+        let eff: Vec<String> = st
+            .effects
+            .iter()
+            .map(|e| {
+                let cd = if e.cooldown_ms > 0 {
+                    format!(", {}s cd", format_g((e.cooldown_ms as f64) / 1000.0))
+                } else {
+                    String::new()
+                };
+                format!("{}: {} (spell {}{cd})", e.trigger_name, e.spell_name, e.spell_id)
+            })
+            .collect();
+        lines.push(format!("    effects: {}", eff.join("; ")));
+    }
+    if let Some(s) = &st.set {
+        let members: Vec<String> = s
+            .items
+            .iter()
+            .map(|&m| format!("{} ({m})", census.name(m).unwrap_or("?")))
+            .collect();
+        lines.push(format!("    set: {} (id {}) [{}]", s.name, s.id, members.join(", ")));
+        if !s.bonuses.is_empty() {
+            let bs: Vec<String> = s
+                .bonuses
+                .iter()
+                .map(|b| format!("({}) {} (spell {})", b.threshold, b.spell_name, b.spell_id))
+                .collect();
+            lines.push(format!("    set bonuses: {}", bs.join("; ")));
+        }
+    }
+    if !st.sockets.is_empty() {
+        let socks: Vec<String> = st.sockets.iter().map(ToString::to_string).collect();
+        lines.push(format!("    sockets: {}", socks.join(", ")));
+    }
+    if let Some(desc) = &st.description {
+        lines.push(format!("    description: {desc}"));
+    }
+    lines
+}
+
+fn format_eglink_quests(res: io::Result<(Vec<(u32, String, u32)>, Vec<(u32, String)>)>) -> String {
+    match res {
+        Ok((asking, giving)) => {
+            let ask_str = if asking.is_empty() {
+                "none recorded".into()
+            } else {
+                asking
+                    .iter()
+                    .map(|(q, title, amt)| format!("{q} {title} (x{amt})"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            let give_str = if giving.is_empty() {
+                "none recorded".into()
+            } else {
+                giving
+                    .iter()
+                    .map(|(q, title)| format!("{q} {title}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            format!("quests (EG Link): asked for by {ask_str}; rewarded by {give_str}")
+        }
+        Err(err) => format!("quests (EG Link): unavailable ({err})"),
+    }
+}
+
+fn format_quests_line(item_id: u32) -> String {
+    format_eglink_quests(crate::compendium::eglink_item_quests(item_id))
+}
+
+fn lookup_text_with(
+    census: &Census,
+    queries: &[String],
+    avail_rows: &HashMap<u32, BTreeMap<String, String>>,
+    avail_at: &str,
+) -> String {
+    let mut lines = vec![census.source.head()];
+    for q in queries {
+        let hits: Vec<u32> = if !q.is_empty() && q.bytes().all(|b| b.is_ascii_digit()) {
+            match q.parse::<u32>() {
+                Ok(id) => vec![id],
+                Err(_) => Vec::new(),
+            }
+        } else {
+            census.named(q)
+        };
+        if hits.is_empty() {
+            lines.push(format!("{q}: no item by that name in the client's tables or the cache"));
+            continue;
+        }
+        for i in hits {
+            let it = census.get(i);
+            match it {
+                None => lines.push(format!("{i}: definition unknown")),
+                Some(it) => lines.push(format!(
+                    "{i} {}: {} ({})",
+                    it.name.as_deref().unwrap_or("?"),
+                    it.state,
+                    it.why
+                )),
+            }
+            let ev_str = match avail_rows.get(&i) {
+                Some(ev) if !ev.is_empty() => ev
+                    .iter()
+                    .map(|(k, v)| format!("{k}: {v}"))
+                    .collect::<Vec<_>>()
+                    .join("; "),
+                _ => "unknown: no positive evidence".into(),
+            };
+            lines.push(format!("    availability ({avail_at}): {ev_str}"));
+            lines.push(format!("    {}", format_quests_line(i)));
+            let Some(it) = it else { continue };
+            let mut details: Vec<String> = Vec::new();
+            let push_opt = |d: &mut Vec<String>, label: &str, val: Option<i64>| {
+                if let Some(v) = val {
+                    d.push(format!("{label} {v}"));
+                }
+            };
+            push_opt(&mut details, "quality", it.quality);
+            push_opt(&mut details, "level", it.level);
+            push_opt(&mut details, "required_level", it.required_level);
+            push_opt(&mut details, "inventory", it.inventory);
+            push_opt(&mut details, "sell", it.sell);
+            push_opt(&mut details, "buy", it.buy);
+            push_opt(&mut details, "stack", it.stack);
+            push_opt(&mut details, "bonding", it.bonding);
+            push_opt(&mut details, "skill", it.skill);
+            push_opt(&mut details, "skill_rank", it.skill_rank);
+            push_opt(&mut details, "cls", it.cls);
+            push_opt(&mut details, "sub", it.sub);
+            push_opt(&mut details, "icon", it.icon);
+            details.push(
+                match it.name_from.as_deref() {
+                    Some("server") => "name from the server",
+                    Some("client") => "name from the client table",
+                    _ => "name unknown",
+                }
+                .to_owned(),
+            );
+            lines.push(format!("    {}", details.join("; ")));
+            if let Some(st) = census.stats(i) {
+                let gear_lines = format_gear_lines(census, &st);
+                let has_gear = !gear_lines.is_empty();
+                lines.extend(gear_lines);
+                if has_gear {
+                    for lim in &st.limits {
+                        lines.push(format!("    limit: {lim}"));
+                    }
+                }
+            }
+        }
+    }
+    lines.join("\n")
+}
+
+/// Format item lookup output (for `item_info` MCP tool and `wow-companion items`).
+pub(crate) fn lookup_text(queries: &[String]) -> io::Result<String> {
+    static AVAIL: Mutex<Option<(FileStamp, HashMap<u32, BTreeMap<String, String>>, String)>> = Mutex::new(None);
+    let census = load()?;
+    let path = gamedata::availability_path();
+    let stamp = file_stamp_hashed(Some(&path));
+    let mut guard = AVAIL.lock().unwrap();
+    if guard.as_ref().is_none_or(|(s, _, _)| s != &stamp) {
+        let (rows, at) = gamedata::read_availability_file(&path)?;
+        *guard = Some((stamp, rows, at));
+    }
+    let (_, avail_rows, avail_at) = guard.as_ref().unwrap();
+    Ok(lookup_text_with(&census, queries, avail_rows, avail_at))
+}
+
+fn resolve_one(census: &Census, token: &str) -> io::Result<u32> {
+    if !token.is_empty() && token.bytes().all(|b| b.is_ascii_digit()) {
+        return token
+            .parse::<u32>()
+            .map_err(|_| io::Error::other(format!("invalid item id {token:?}")));
+    }
+    let hits = census.named(token);
+    if hits.len() == 1 {
+        return Ok(hits[0]);
+    }
+    if hits.is_empty() {
+        return Err(io::Error::other(format!(
+            "no item named {token:?} in the client's tables or cache"
+        )));
+    }
+    let sample: Vec<String> = hits
+        .iter()
+        .take(5)
+        .map(|&i| format!("{i} ({})", census.name(i).unwrap_or("?")))
+        .collect();
+    Err(io::Error::other(format!(
+        "ambiguous item {token:?}: {}",
+        sample.join(", ")
+    )))
+}
+
+/// Format item comparison output (for `item_info mode=compare` and `wow-companion items compare`).
+pub(crate) fn compare_text(current_tokens: &[String], proposed_tokens: &[String]) -> io::Result<String> {
+    if proposed_tokens.is_empty() {
+        return Err(io::Error::other("usage: wow-companion items compare <current...> -- <proposed...>"));
+    }
+    let census = load()?;
+    let cur_ids: Vec<u32> = current_tokens
+        .iter()
+        .map(|t| resolve_one(&census, t))
+        .collect::<io::Result<_>>()?;
+    let prop_ids: Vec<u32> = proposed_tokens
+        .iter()
+        .map(|t| resolve_one(&census, t))
+        .collect::<io::Result<_>>()?;
+    let cmp = compare_ids(&census, &cur_ids, &prop_ids);
+
+    let mut lines = vec![census.source.head()];
+    for (title, side) in [("Current", &cmp.current), ("Proposed", &cmp.proposed)] {
+        let names = if side.items.is_empty() {
+            "(empty)".into()
+        } else {
+            side.items
+                .iter()
+                .map(|x| match x {
+                    Ok(st) => format!("{} {}", st.item_id, st.name.as_deref().unwrap_or("?")),
+                    Err(id) => format!("{id} ?"),
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        lines.push(format!("{title}: {names}"));
+        for x in &side.items {
+            match x {
+                Err(id) => lines.push(format!("    {id}: definition unknown")),
+                Ok(st) => {
+                    lines.push(format!(
+                        "  [{} {}] ({})",
+                        st.item_id,
+                        st.name.as_deref().unwrap_or("?"),
+                        st.source
+                    ));
+                    for ln in format_gear_lines(&census, st) {
+                        lines.push(format!("  {ln}"));
+                    }
+                }
+            }
+        }
+    }
+    lines.push("Deltas (Proposed - Current):".into());
+    if let Some(da) = cmp.deltas.armor {
+        lines.push(format!(
+            "    Armor: {} ({} -> {})",
+            signed(da),
+            cmp.current.armor.unwrap_or(0),
+            cmp.proposed.armor.unwrap_or(0)
+        ));
+    }
+    for (k, &v) in &cmp.deltas.stats {
+        lines.push(format!(
+            "    {k}: {} ({} -> {})",
+            signed(v),
+            cmp.current.stats.get(k).copied().unwrap_or(0),
+            cmp.proposed.stats.get(k).copied().unwrap_or(0)
+        ));
+    }
+    for (k, &v) in &cmp.deltas.resistances {
+        lines.push(format!(
+            "    {k}: {} ({} -> {})",
+            signed(v),
+            cmp.current.resistances.get(k).copied().unwrap_or(0),
+            cmp.proposed.resistances.get(k).copied().unwrap_or(0)
+        ));
+    }
+    if !cmp.deltas.set_bonuses_gained.is_empty() {
+        let s: Vec<String> = cmp
+            .deltas
+            .set_bonuses_gained
+            .iter()
+            .map(|b| format!("{} ({}) {} (spell {})", b.set_name, b.threshold, b.spell_name, b.spell_id))
+            .collect();
+        lines.push(format!("    Set bonuses gained: {}", s.join("; ")));
+    }
+    if !cmp.deltas.set_bonuses_lost.is_empty() {
+        let s: Vec<String> = cmp
+            .deltas
+            .set_bonuses_lost
+            .iter()
+            .map(|b| format!("{} ({}) {} (spell {})", b.set_name, b.threshold, b.spell_name, b.spell_id))
+            .collect();
+        lines.push(format!("    Set bonuses lost: {}", s.join("; ")));
+    }
+    for lim in &cmp.limits {
+        lines.push(format!("    limit: {lim}"));
+    }
+    Ok(lines.join("\n"))
+}
+
+// --- Direct facts API for `src/mcp/market_gear.rs` (zero subprocess, zero JSON seam) ---------
+
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct GearFact {
+    pub(crate) id: u32,
+    pub(crate) name: Option<String>,
+    pub(crate) state: String,
+    pub(crate) source: String,
+    pub(crate) quality: Option<u8>,
+    pub(crate) ilvl: Option<u32>,
+    pub(crate) required_level: Option<u32>,
+    pub(crate) inventory: Option<i64>,
+    pub(crate) cls: Option<i64>,
+    pub(crate) sub: Option<i64>,
+    pub(crate) bonding: Option<i64>,
+    pub(crate) skill: Option<u32>,
+    pub(crate) skill_rank: Option<u32>,
+    pub(crate) allowable_class: Option<i64>,
+    pub(crate) min_faction: Option<u32>,
+    pub(crate) min_reputation: Option<u32>,
+    pub(crate) armor: Option<i64>,
+    pub(crate) base_armor: Option<i64>,
+    pub(crate) bonus_armor: i64,
+    pub(crate) stats: OrderedStats,
+    pub(crate) resistances: OrderedStats,
+    pub(crate) damage: Option<WeaponDamageInfo>,
+    pub(crate) set: Option<GearSetFact>,
+    pub(crate) effects: Vec<GearEffectFact>,
+    pub(crate) limits: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct GearSetFact {
+    pub(crate) id: u32,
+    pub(crate) name: String,
+    pub(crate) bonuses: Vec<SetBonusInfo>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct GearEffectFact {
+    pub(crate) trigger: String,
+    pub(crate) spell_id: u32,
+    pub(crate) spell_name: String,
+    pub(crate) cooldown_ms: i64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct GearCatalog {
+    pub(crate) source: String,
+    pub(crate) items: BTreeMap<u32, GearFact>,
+}
+
+pub(crate) fn load_gear_facts(scan_ids: &[u32], equipped_ids: &[u32]) -> io::Result<GearCatalog> {
+    let census = load()?;
+    let equipped: BTreeSet<u32> = equipped_ids.iter().copied().collect();
+    let mut wanted = equipped.clone();
+    wanted.extend(scan_ids.iter().copied());
+
+    let mut items = BTreeMap::new();
+    for id in wanted {
+        let Some(it) = census.get(id) else { continue };
+        if !equipped.contains(&id)
+            && (it.inventory.unwrap_or(0) == 0 || !matches!(it.cls, Some(2 | 4)))
+        {
+            continue;
+        }
+        let st = census.stats(id);
+        let (armor, base_armor, bonus_armor, stats, resistances, damage, set, effects, limits) = match st {
+            Some(st) => (
+                st.armor,
+                st.base_armor,
+                st.bonus_armor,
+                st.stats,
+                st.resistances,
+                st.damage,
+                st.set.map(|s| GearSetFact {
+                    id: s.id,
+                    name: s.name,
+                    bonuses: s.bonuses,
+                }),
+                st.effects
+                    .into_iter()
+                    .map(|e| GearEffectFact {
+                        trigger: e.trigger_name,
+                        spell_id: e.spell_id,
+                        spell_name: e.spell_name,
+                        cooldown_ms: e.cooldown_ms,
+                    })
+                    .collect(),
+                st.limits,
+            ),
+            None => (None, None, 0, OrderedStats::default(), OrderedStats::default(), None, None, Vec::new(), Vec::new()),
+        };
+        items.insert(
+            id,
+            GearFact {
+                id,
+                name: it.name.clone(),
+                state: it.state.clone(),
+                source: it.name_from.clone().unwrap_or_else(|| "unknown".into()),
+                quality: it.quality.and_then(|v| u8::try_from(v).ok()),
+                ilvl: it.level.and_then(|v| u32::try_from(v).ok()),
+                required_level: it.required_level.and_then(|v| u32::try_from(v).ok()),
+                inventory: it.inventory,
+                cls: it.cls,
+                sub: it.sub,
+                bonding: it.bonding,
+                skill: it.skill.and_then(|v| u32::try_from(v).ok()),
+                skill_rank: it.skill_rank.and_then(|v| u32::try_from(v).ok()),
+                allowable_class: it.allowable_class,
+                min_faction: it.min_faction.and_then(|v| u32::try_from(v).ok()),
+                min_reputation: it.min_reputation.and_then(|v| u32::try_from(v).ok()),
+                armor,
+                base_armor,
+                bonus_armor,
+                stats,
+                resistances,
+                damage,
+                set,
+                effects,
+                limits,
+            },
+        );
+    }
+
+    Ok(GearCatalog {
+        source: census.source.head(),
+        items,
+    })
+}
+
+// --- Pack (`addon/WowCompanion_Items/Data.lua`) ----------------------------------------------
+
+fn pack() -> io::Result<()> {
+    let census = load()?;
+    let rows: Vec<(u32, &Item)> = census
+        .rows
+        .iter()
+        .filter(|(_, it)| it.name.is_some())
+        .map(|(&id, it)| (id, it))
+        .collect();
+    let show = |v: Option<i64>| v.map_or_else(String::new, |n| n.to_string());
+    let mut lines = Vec::with_capacity(rows.len());
+    for &(id, it) in &rows {
+        let nm = it.name.as_deref().unwrap_or("");
+        let line = format!("{id}\t{nm}\t{}\t{}\t{}", show(it.quality), show(it.required_level), it.icon.unwrap_or(0));
+        if line.matches('\t').count() != 4 || line.contains("]==]") || line.contains('\n') || line.contains('\r') {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("names the pack's lines cannot hold: {line:?}"),
+            ));
+        }
+        lines.push(line);
+    }
+    let ids: Vec<u32> = rows.iter().map(|&(i, _)| i).collect();
+    let prov = census.provenance(&ids);
+    let pack_dir = settings::home().join("addon").join("WowCompanion_Items");
+    let mut out = format!("-- generated by wow-companion items pack, never by hand: {prov}\n");
+    out.push_str("WowCompanionItems.data = [==[\n\n");
+    out.push_str(&lines.join("\n"));
+    out.push_str("\n]==]\n");
+    settings::replace_file(pack_dir.join("Data.lua"), out.as_bytes())?;
+    println!("{} items named: {prov}\n{}", rows.len(), pack_dir.display());
+    Ok(())
+}
+
+// --- CLI (`wow-companion items ...`) ---------------------------------------------------------
+
+pub(crate) fn command(args: &[String]) -> io::Result<()> {
+    match args.first().map(String::as_str) {
+        None | Some("summary") => {
+            let census = load()?;
+            println!("{}", census.source.head());
+            let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+            for it in census.rows.values() {
+                *counts.entry(it.state.as_str()).or_insert(0) += 1;
+            }
+            let mut sorted: Vec<(&str, usize)> = counts.into_iter().collect();
+            sorted.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+            for (st, n) in sorted {
+                println!("{st:<16} {n}");
+            }
+            Ok(())
+        }
+        Some("list") => {
+            let state = args
+                .get(1)
+                .ok_or_else(|| io::Error::other("usage: wow-companion items list <state>"))?;
+            let census = load()?;
+            for (&id, it) in &census.rows {
+                if &it.state == state {
+                    println!("{id}");
+                }
+            }
+            Ok(())
+        }
+        Some("pack") => pack(),
+        Some("snapshot") => {
+            let path = ensure_snapshot()?;
+            println!("{}", path.display());
+            Ok(())
+        }
+        Some("effects") => {
+            let census = load()?;
+            println!("{}", serde_json::to_string(&census.raw_effects)?);
+            Ok(())
+        }
+        Some("resolve") => {
+            let query = args
+                .get(1)
+                .ok_or_else(|| io::Error::other("usage: wow-companion items resolve <id|name>"))?;
+            let ids = resolve_ids(query)?;
+            println!("{}", serde_json::to_string(&ids)?);
+            Ok(())
+        }
+        Some("availability") => {
+            let path = args
+                .get(1)
+                .map(PathBuf::from)
+                .unwrap_or_else(gamedata::availability_path);
+            let (rows, stamp) = gamedata::read_availability_file(&path)?;
+            let keyed: BTreeMap<String, BTreeMap<String, String>> = rows
+                .into_iter()
+                .map(|(id, ev)| (id.to_string(), ev))
+                .collect();
+            println!(
+                "{}",
+                serde_json::to_string(&serde_json::json!({ "stamp": stamp, "rows": keyed }))?
+            );
+            Ok(())
+        }
+        Some("build") => {
+            let build = gamedata::game_build()?;
+            let dir = gamedata::home_dir()?.join("gamedata");
+            println!("{build} {}", dir.display());
+            Ok(())
+        }
+        Some("bake-build") => {
+            let home = gamedata::home_dir()?;
+            let client = gamedata::client_dir();
+            let build = gamedata::bake_build(&home, client.as_deref())?;
+            println!("{build}");
+            Ok(())
+        }
+        Some("table-path") => {
+            let name = args
+                .get(1)
+                .ok_or_else(|| io::Error::other("usage: wow-companion items table-path <Table> [--locale <loc>] [--build <ver>]"))?;
+            let canonical = canonical_non_item_table(name)?;
+            let mut locale: Option<&str> = None;
+            let mut build: Option<String> = None;
+            let mut i = 2usize;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--locale" => {
+                        locale = args.get(i + 1).map(String::as_str);
+                        i += 2;
+                    }
+                    "--build" => {
+                        build = args.get(i + 1).cloned();
+                        i += 2;
+                    }
+                    other => return Err(io::Error::other(format!("unknown option {other}"))),
+                }
+            }
+            let build = match build {
+                Some(b) if !b.is_empty() => b,
+                _ => gamedata::game_build()?,
+            };
+            let path = gamedata::table_path(canonical, locale, &build)?;
+            println!("{}", path.display());
+            Ok(())
+        }
+        Some("compare") => {
+            let rest = &args[1..];
+            let (cur, prop) = if let Some(cut) = rest.iter().position(|a| a == "--") {
+                (&rest[..cut], &rest[cut + 1..])
+            } else if rest.len() == 2 {
+                (&rest[0..1], &rest[1..2])
+            } else {
+                return Err(io::Error::other(
+                    "usage: wow-companion items compare <current...> -- <proposed...>",
+                ));
+            };
+            println!("{}", compare_text(cur, prop)?);
+            Ok(())
+        }
+        Some("--") => {
+            println!("{}", lookup_text(&args[1..])?);
+            Ok(())
+        }
+        Some(_) => {
+            println!("{}", lookup_text(args)?);
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLE_DBD: &str = "COLUMNS
+int ID
+locstring Description_lang
+locstring Display_lang
+float Weight
+int Price
+int Quality
+int Race
+
+LAYOUT 1
+BUILD 1.0.0.5-1.0.0.9, 1.60.1.71309
+BUILD 12.0.0.71310
+$noninline,id$ID<32>
+Description_lang
+Display_lang
+Weight
+Price<u32>
+Race<16>[2]
+Quality<8>
+
+LAYOUT 2
+BUILD 1.0.0.1
+$id$ID<32>
+Display_lang
+";
+
+    #[test]
+    fn dbd_layout_and_record_decode_exact_bytes() {
+        let fields = dbd::parse_layout(SAMPLE_DBD, "1.60.1.71309").unwrap();
+        let names: Vec<&str> = fields.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["Description_lang", "Display_lang", "Weight", "Price", "Race", "Quality"]);
+        assert_eq!(dbd::parse_layout(SAMPLE_DBD, "1.0.0.7").as_deref(), Some(fields.as_slice()));
+        let inline: Vec<String> = dbd::parse_layout(SAMPLE_DBD, "1.0.0.1")
+            .unwrap()
+            .into_iter()
+            .map(|f| f.name)
+            .collect();
+        assert_eq!(inline, ["ID", "Display_lang"]);
+        assert!(dbd::parse_layout(SAMPLE_DBD, "1.0.0.4").is_none());
+        assert!(dbd::parse_layout(SAMPLE_DBD, "12.0.0.71309").is_none());
+        assert!(dbd::parse_layout(SAMPLE_DBD, "1.60.1.71310").is_none());
+
+        let mut data = Vec::new();
+        data.extend_from_slice(b"Sealed\0Twig of the World Tree\0");
+        data.extend_from_slice(&1.5f32.to_le_bytes());
+        data.extend_from_slice(&56588u32.to_le_bytes());
+        data.extend_from_slice(&(-1i16).to_le_bytes());
+        data.extend_from_slice(&2i16.to_le_bytes());
+        data.push(3u8);
+        let row = dbd::decode_record(&fields, &data).unwrap();
+        assert_eq!(row["Description_lang"], FieldValue::String("Sealed".into()));
+        assert_eq!(row["Display_lang"], FieldValue::String("Twig of the World Tree".into()));
+        assert_eq!(row["Weight"], FieldValue::Float(1.5));
+        assert_eq!(row["Price"], FieldValue::Int(56588));
+        assert_eq!(row["Race_0"], FieldValue::Int(-1));
+        assert_eq!(row["Race_1"], FieldValue::Int(2));
+        assert_eq!(row["Quality"], FieldValue::Int(3));
+
+        let mut extra = data.clone();
+        extra.push(0);
+        assert!(dbd::decode_record(&fields, &extra).is_err());
+        assert!(dbd::decode_record(&fields, &data[..data.len() - 1]).is_err());
+    }
+
+    fn sparse_row(name: &str, quality: i64, sell: i64) -> HashMap<String, FieldValue> {
+        HashMap::from([
+            ("Display_lang".into(), FieldValue::String(name.into())),
+            ("OverallQualityID".into(), FieldValue::Int(quality)),
+            ("ItemLevel".into(), FieldValue::Int(5)),
+            ("RequiredLevel".into(), FieldValue::Int(0)),
+            ("InventoryType".into(), FieldValue::Int(0)),
+            ("SellPrice".into(), FieldValue::Int(sell)),
+            ("BuyPrice".into(), FieldValue::Int(sell * 4)),
+            ("Stackable".into(), FieldValue::Int(1)),
+            ("Bonding".into(), FieldValue::Int(0)),
+            ("RequiredSkill".into(), FieldValue::Int(0)),
+            ("RequiredSkillRank".into(), FieldValue::Int(0)),
+        ])
+    }
+
+    fn item_row(cls: i64, sub: i64, icon: i64) -> HashMap<String, FieldValue> {
+        HashMap::from([
+            ("ClassID".into(), FieldValue::Int(cls)),
+            ("SubclassID".into(), FieldValue::Int(sub)),
+            ("IconFileDataID".into(), FieldValue::Int(icon)),
+        ])
+    }
+
+    #[test]
+    fn census_precedence_matches_server_over_client_and_probe_quality() {
+        let shipped = HashMap::from([
+            (1, sparse_row("Linen Cloth", 1, 10)),
+            (2, sparse_row("Old Name", 1, 10)),
+            (3, sparse_row("Withheld", 4, 10)),
+            (4, sparse_row("Unasked", 1, 10)),
+        ]);
+        let item = HashMap::from([
+            (1, item_row(7, 5, 100)),
+            (5, item_row(2, 5, 200)),
+            (6, item_row(15, 0, 300)),
+        ]);
+        let cache = HashMap::from([
+            (1, (SERVED, Some(sparse_row("Linen Cloth", 1, 10)))),
+            (2, (SERVED, Some(sparse_row("New Name", 1, 99)))),
+            (3, (REFUSED, None)),
+            (5, (SERVED, Some(sparse_row("Twig of the World Tree", 3, 56588)))),
+        ]);
+        let cache_item = HashMap::from([(6, (SERVED, Some(item_row(12, 0, 301))))]);
+        let probe = HashMap::from([(1, 1), (3, -1), (6, 2), (7, -2)]);
+        let rows = build_census(&shipped, &item, &cache, &cache_item, &probe);
+
+        assert_eq!(rows[&1].state, "live");
+        assert_eq!(rows[&1].name.as_deref(), Some("Linen Cloth"));
+        assert_eq!((rows[&1].cls, rows[&1].icon), (Some(7), Some(100)));
+        assert_eq!(rows[&2].name.as_deref(), Some("New Name"));
+        assert_eq!(rows[&2].sell, Some(99));
+        assert_eq!(
+            [2, 3, 5, 6].map(|i| rows[&i].name_from.as_deref()),
+            [Some("server"), Some("client"), Some("server"), None]
+        );
+        assert_eq!(rows[&3].state, "refused");
+        assert_eq!(rows[&3].name.as_deref(), Some("Withheld"));
+        assert_eq!(rows[&4].state, "shipped-unasked");
+        assert_eq!(rows[&5].state, "live");
+        assert_eq!(rows[&5].name.as_deref(), Some("Twig of the World Tree"));
+        assert_eq!(rows[&5].sell, Some(56588));
+        assert_eq!(rows[&5].quality, Some(3));
+        assert_eq!(rows[&5].cls, Some(2));
+        assert_eq!(rows[&6].state, "live");
+        assert_eq!(rows[&6].name, None);
+        assert_eq!(rows[&6].quality, Some(2));
+        assert_eq!(rows[&6].sell, None);
+        assert_eq!(rows[&6].cls, Some(12));
+        assert_eq!(rows[&7].state, "silent");
+        assert_eq!(rows[&7].name, None);
+        assert_eq!(rows[&7].quality, None);
+    }
+
+    #[test]
+    fn gear_stats_and_compare_resolve_armor_weapons_resistances_and_sets() {
+        let mut tbls = CascTables::default();
+        tbls.armor_location.insert(3, [0.12, 0.12, 0.12, 0.12]);
+        tbls.armor_quality.insert(47, [0.9, 0.95, 1.0, 1.1, 1.2, 1.2, 1.2]);
+        tbls.armor_total.insert(47, [384.33, 789.22, 1615.24, 2837.87]);
+        tbls.armor_shield.insert(60, [100.0, 200.0, 300.0, 2000.0, 2500.0, 2500.0, 2500.0]);
+        tbls.damage.insert(
+            "1h".into(),
+            HashMap::from([(63, [22.6, 36.5, 37.7, 41.4963, 45.7761, 45.7761, 45.7761])]),
+        );
+        tbls.damage.insert(
+            "1hc".into(),
+            HashMap::from([(63, [22.6, 36.5, 37.7, 41.4963, 45.7761, 45.7761, 45.7761])]),
+        );
+        tbls.rand_prop_points.insert(
+            47,
+            [
+                [35.0, 26.0, 20.0, 15.0, 11.0],
+                [27.0, 20.0, 15.0, 11.0, 8.0],
+                [20.0, 15.0, 11.0, 8.0, 6.0],
+            ],
+        );
+        tbls.rand_prop_points.insert(
+            63,
+            [
+                [46.0, 34.0, 26.0, 19.0, 14.0],
+                [36.0, 27.0, 20.0, 15.0, 11.0],
+                [28.0, 21.0, 15.0, 12.0, 9.0],
+            ],
+        );
+        tbls.item_sets.insert(
+            41,
+            casc::ItemSetDef {
+                name: "Dal'Rend's Arms".into(),
+                members: vec![101, 102],
+                bonuses: vec![(2, 14056)],
+            },
+        );
+        let src = SourceInfo {
+            client: "1.60.1.71346".into(),
+            cache_build: None,
+            cache_time: None,
+            cache_unread: None,
+            probe_done: None,
+            casc_version: Some("1.60.1.71346".into()),
+            casc_unread: None,
+            casc_tables: 7,
+            item_set_hotfixes: 0,
+            item_set_spell_hotfixes: 0,
+        };
+        let mk = |id, name: &str, lvl, inv, cls, sub, delay, var, iset, allocs: Vec<(i64, i64, f64)>, f4| Item {
+            id,
+            state: "live".into(),
+            name: Some(name.into()),
+            quality: Some(3),
+            level: Some(lvl),
+            required_level: Some(lvl - 5),
+            inventory: Some(inv),
+            sell: Some(0),
+            buy: Some(0),
+            stack: Some(1),
+            bonding: Some(1),
+            skill: Some(0),
+            skill_rank: Some(0),
+            cls: Some(cls),
+            sub: Some(sub),
+            icon: Some(0),
+            why: "shipped".into(),
+            name_from: Some("client".into()),
+            delay: Some(delay),
+            dmg_variance: Some(var),
+            dmg_type: Some(0),
+            item_set: Some(iset),
+            container_slots: Some(0),
+            allowable_class: Some(-1),
+            min_faction: Some(0),
+            min_reputation: Some(0),
+            start_quest: Some(0),
+            lock_id: Some(0),
+            max_count: Some(0),
+            limit_category: Some(0),
+            description: None,
+            stat_allocs: Some(allocs),
+            sockets: Some(Vec::new()),
+            flags: Some([0, 0, 0, 0, f4]),
+        };
+        let rows = BTreeMap::from([
+            (100, mk(100, "Prowler", 47, 3, 4, 2, 0, 0.0, 0, vec![(3, 4291, 0.0), (5, 3236, 0.0), (7, 3622, 0.0), (4, 5435, 0.0)], 0)),
+            (103, mk(103, "Warden", 47, 3, 4, 2, 0, 0.0, 0, vec![(3, 3622, 0.0), (50, 32360, 0.0), (7, 5435, 0.0), (4, 4291, 0.0), (51, 5000, 0.0)], 0)),
+            (101, mk(101, "Sacred Charge", 63, 21, 2, 7, 2800, 0.6, 41, vec![(4, 2667, 0.0), (32, 9333, 0.0)], 0)),
+            (102, mk(102, "Tribal Guardian", 63, 22, 2, 7, 1800, 0.6, 41, vec![(12, 4667, 0.0), (50, 66666, 0.0)], 0x100)),
+        ]);
+        let dummy_key = CacheKey {
+            schema: SCHEMA,
+            build: "1.60.1.71346".into(),
+            cache: file_stamp_meta(None),
+            probes: Vec::new(),
+            dbd_item_sparse: file_stamp_meta(None),
+            dbd_item: file_stamp_meta(None),
+            build_info: file_stamp_meta(None),
+            casc_config: file_stamp_meta(None),
+            casc_indices: Vec::new(),
+            casc_data: Vec::new(),
+            sparse_csv: file_stamp_meta(None),
+            item_csv: file_stamp_meta(None),
+            effect_csv: file_stamp_meta(None),
+            x_effect_csv: file_stamp_meta(None),
+            spell_name_csv: file_stamp_meta(None),
+        };
+        let census = Census::from_persisted(PersistedCensus {
+            key: dummy_key,
+            rows,
+            tables: Some(tbls),
+            source: src,
+            raw_effects: Vec::new(),
+            spell_names: HashMap::from([(14056, "Attack Power 50".into())]),
+        });
+        let s1 = census.stats(100).unwrap();
+        let s2 = census.stats(103).unwrap();
+        assert_eq!(s1.armor, Some(104));
+        assert_eq!((s2.armor, s2.base_armor, s2.bonus_armor), (Some(169), Some(104), 65));
+        assert_eq!(s2.resistances.to_btree().get("Fire Resistance"), Some(&10));
+        let cmp = compare_ids(&census, &[100], &[103]);
+        assert_eq!(cmp.deltas.armor, Some(65));
+        assert_eq!(cmp.deltas.stats.get("Stamina"), Some(&4));
+        assert_eq!(cmp.deltas.stats.get("Agility"), Some(&-2));
+        assert_eq!(cmp.deltas.resistances.get("Fire Resistance"), Some(&10));
+
+        let mhs = census.stats(101).unwrap();
+        let ohs = census.stats(102).unwrap();
+        let mhd = mhs.damage.as_ref().unwrap();
+        assert_eq!((mhd.min, mhd.max, mhd.speed), (81, 151, 2.8));
+        assert!(ohs.damage.as_ref().unwrap().caster_flagged);
+        assert!(ohs.limits.iter().any(|l| l.contains("caster-flagged")));
+        let pair = compare_ids(&census, &[100], &[101, 102]);
+        assert_eq!(pair.deltas.set_bonuses_gained.len(), 1);
+        assert_eq!(pair.deltas.set_bonuses_gained[0].spell_id, 14056);
+    }
+
+    #[test]
+    fn bake_build_and_availability_roundtrip() {
+        let tmp = std::env::temp_dir().join(format!("wc-items-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        fs::write(
+            tmp.join(".build.info"),
+            "Active!DEC:1|Product!STRING:0|Version!STRING:0\n0|wowf|1.60.1.71091\n1|wowf|1.60.1.71309\n1|wowt|1.60.1.99999\n",
+        )
+        .unwrap();
+        let client = tmp.join("_forever_");
+        fs::write(tmp.join("character.txt"), "client 1.60.1 build 71309").unwrap();
+        assert_eq!(gamedata::bake_build(&tmp, Some(&client)).unwrap(), "1.60.1.71309");
+        fs::write(tmp.join("character.txt"), "client 1.60.1 build 99999").unwrap();
+        assert!(gamedata::bake_build(&tmp, Some(&client)).is_err());
+
+        let avail = "WowCompanionItems.baked = \"1.60.1.71309 / 2026-12-07 21:15\"\nWowCompanionItems.evidence = [==[\n\n10\tSeen at auction\tobserved:ah=listing\n]==]\n";
+        let (rows, stamp) = gamedata::decode_availability(avail).unwrap();
+        assert_eq!(stamp, "1.60.1.71309 / 2026-12-07 21:15");
+        assert_eq!(rows[&10]["observed:ah"], "listing");
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn cache_integrity_bounds_eof_and_persist_policy() {
+        let dummy_key = CacheKey {
+            schema: SCHEMA,
+            build: "1.60.1.70000".into(),
+            cache: file_stamp_meta(None),
+            probes: Vec::new(),
+            dbd_item_sparse: file_stamp_meta(None),
+            dbd_item: file_stamp_meta(None),
+            build_info: file_stamp_meta(None),
+            casc_config: file_stamp_meta(None),
+            casc_indices: Vec::new(),
+            casc_data: Vec::new(),
+            sparse_csv: file_stamp_meta(None),
+            item_csv: file_stamp_meta(None),
+            effect_csv: file_stamp_meta(None),
+            x_effect_csv: file_stamp_meta(None),
+            spell_name_csv: file_stamp_meta(None),
+        };
+        let src = SourceInfo {
+            client: "1.60.1.70000".into(),
+            cache_build: None,
+            cache_time: None,
+            cache_unread: None,
+            probe_done: None,
+            casc_version: Some("1.60.1.70000".into()),
+            casc_unread: None,
+            casc_tables: 7,
+            item_set_hotfixes: 0,
+            item_set_spell_hotfixes: 0,
+        };
+        let mut rows = BTreeMap::new();
+        rows.insert(
+            77,
+            Item {
+                id: 77,
+                state: "live".into(),
+                name: Some("Test Ring".into()),
+                quality: Some(3),
+                level: Some(50),
+                required_level: Some(45),
+                inventory: Some(11),
+                sell: Some(12345),
+                buy: Some(50000),
+                stack: Some(1),
+                bonding: Some(2),
+                skill: Some(0),
+                skill_rank: Some(0),
+                cls: Some(4),
+                sub: Some(0),
+                icon: Some(1),
+                why: "shipped".into(),
+                name_from: Some("client".into()),
+                delay: None,
+                dmg_variance: None,
+                dmg_type: None,
+                item_set: None,
+                container_slots: None,
+                allowable_class: None,
+                min_faction: None,
+                min_reputation: None,
+                start_quest: None,
+                lock_id: None,
+                max_count: None,
+                limit_category: None,
+                description: None,
+                stat_allocs: None,
+                sockets: None,
+                flags: None,
+            },
+        );
+        let persisted = PersistedCensus {
+            key: dummy_key.clone(),
+            rows,
+            tables: None,
+            source: src.clone(),
+            raw_effects: Vec::new(),
+            spell_names: HashMap::from([(10, "Test Spell".into())]),
+        };
+
+        let encoded = cache::encode(&persisted);
+        let decoded = cache::decode_if_matching(&encoded, &dummy_key).unwrap().unwrap();
+        assert_eq!(decoded.rows[&77].sell, Some(12345));
+
+        // 1. Single-byte corruption (e.g. same-width price flip) MUST fail CRC32 check.
+        let mut flipped = encoded.clone();
+        let last = flipped.len() - 1;
+        flipped[last] ^= 0x01;
+        assert!(cache::decode_if_matching(&flipped, &dummy_key).is_err());
+
+        // 2. Trailing bytes with recomputed CRC32 MUST fail exact EOF check.
+        let mut trailing = encoded.clone();
+        trailing.push(0xAA);
+        let new_crc = crc32fast::hash(&trailing[12..]);
+        trailing[8..12].copy_from_slice(&new_crc.to_le_bytes());
+        assert!(cache::decode_if_matching(&trailing, &dummy_key).is_err());
+
+        // 3. Oversized count in key (e.g. n_probes = u32::MAX) MUST fail bounds check without OOM.
+        let mut bad_count = Vec::new();
+        bad_count.extend_from_slice(b"WCIC");
+        bad_count.extend_from_slice(&2u32.to_le_bytes());
+        bad_count.extend_from_slice(&0u32.to_le_bytes());
+        bad_count.extend_from_slice(&SCHEMA.to_le_bytes());
+        bad_count.extend_from_slice(&0u32.to_le_bytes()); // build ""
+        bad_count.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0]); // empty FileStamp
+        bad_count.extend_from_slice(&u32::MAX.to_le_bytes()); // giant n_probes
+        let crc = crc32fast::hash(&bad_count[12..]);
+        bad_count[8..12].copy_from_slice(&crc.to_le_bytes());
+        assert!(cache::decode_if_matching(&bad_count, &dummy_key).is_err());
+
+        // 4. Persist policy: decline incomplete CASC, incomplete DBCache, or mid-read key change.
+        assert!(should_persist_census(&dummy_key, &dummy_key, &src));
+        let mut bad_casc = src.clone();
+        bad_casc.casc_unread = Some("archive locked".into());
+        assert!(!should_persist_census(&dummy_key, &dummy_key, &bad_casc));
+        let mut bad_cache = src.clone();
+        bad_cache.cache_unread = Some("build mismatch".into());
+        assert!(!should_persist_census(&dummy_key, &dummy_key, &bad_cache));
+        let mut changed_key = dummy_key.clone();
+        changed_key.cache.crc32 = Some(0xDEAD_BEEF);
+        assert!(!should_persist_census(&dummy_key, &changed_key, &src));
+
+        // 5. Equal-size content replacement detected via FileStamp CRC32.
+        let tmp = std::env::temp_dir().join(format!("wc-stamp-{}", std::process::id()));
+        fs::write(&tmp, b"AAAA").unwrap();
+        let s1 = file_stamp_hashed(Some(&tmp));
+        fs::write(&tmp, b"AAAB").unwrap();
+        let s2 = file_stamp_hashed(Some(&tmp));
+        let _ = fs::remove_file(&tmp);
+        assert_eq!(s1.size, s2.size);
+        assert_ne!(s1.crc32, s2.crc32);
+    }
+
+    #[test]
+    fn wdc5_bounds_checks_truncated_and_oversized_headers() {
+        // Exact reproducer from review finding 8: 204-byte WDC5 header with expected hash and sec_cnt = 1.
+        let mut buf = vec![0u8; 204];
+        buf[0..4].copy_from_slice(b"WDC5");
+        let hash = 0x1234_5678u32;
+        buf[152..156].copy_from_slice(&hash.to_le_bytes());
+        buf[200..204].copy_from_slice(&1u32.to_le_bytes()); // sec_cnt = 1 (needs 40 more bytes)
+        assert!(casc::read_wdc5(&buf, hash).is_none());
+
+        // Giant sec_cnt = u32::MAX must return None without panicking or allocating.
+        buf[200..204].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(casc::read_wdc5(&buf, hash).is_none());
+
+        // Giant fsi_sz / pallet_sz / common_sz with sec_cnt = 0 must return None.
+        buf[200..204].copy_from_slice(&0u32.to_le_bytes());
+        buf[188..192].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(casc::read_wdc5(&buf, hash).is_none());
+    }
+
+    #[test]
+    fn snapshot_path_is_content_addressed_and_fetch_respects_deadline() {
+        let mut k1 = CacheKey {
+            schema: SCHEMA,
+            build: "1.60.1.70000".into(),
+            cache: file_stamp_meta(None),
+            probes: Vec::new(),
+            dbd_item_sparse: file_stamp_meta(None),
+            dbd_item: file_stamp_meta(None),
+            build_info: file_stamp_meta(None),
+            casc_config: file_stamp_meta(None),
+            casc_indices: Vec::new(),
+            casc_data: Vec::new(),
+            sparse_csv: file_stamp_meta(None),
+            item_csv: file_stamp_meta(None),
+            effect_csv: file_stamp_meta(None),
+            x_effect_csv: file_stamp_meta(None),
+            spell_name_csv: file_stamp_meta(None),
+        };
+        let d1 = key_digest_hex(&k1).unwrap();
+        assert_eq!(d1.len(), 32);
+        assert_eq!(d1, key_digest_hex(&k1).unwrap());
+        k1.cache.crc32 = Some(1);
+        let d2 = key_digest_hex(&k1).unwrap();
+        assert_ne!(d1, d2);
+
+        let expired = std::time::Instant::now() - std::time::Duration::from_secs(1);
+        let err = with_deadline(expired, || gamedata::fetch_url("https://example.invalid/test")).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+    }
+
+    #[test]
+    fn ownership_table_allowlist_and_display_nits() {
+        for bad in ["ItemSparse", "itemsparse", "ITEM", "iTeMeFfEcT", "CreatureDisplayInfo"] {
+            assert_eq!(canonical_non_item_table(bad).unwrap_err().kind(), io::ErrorKind::PermissionDenied, "{bad}");
+        }
+        assert_eq!(canonical_non_item_table("skillline").unwrap(), "SkillLine");
+        assert_eq!(canonical_non_item_table("SpellName").unwrap(), "SpellName");
+
+        // EG Link read errors must not render as "none recorded".
+        let err_line = format_eglink_quests(Err(io::Error::other("corrupt index")));
+        assert!(err_line.contains("unavailable (corrupt index)"), "{err_line}");
+        assert!(!err_line.contains("none recorded"), "{err_line}");
+        let empty_line = format_eglink_quests(Ok((vec![], vec![])));
+        assert!(empty_line.contains("none recorded"), "{empty_line}");
+
+        // Negative cooldown sentinel (-1 ms) must not render as "-0.001s cd".
+        let dummy_key = CacheKey {
+            schema: SCHEMA,
+            build: "1.60.1.70000".into(),
+            cache: file_stamp_meta(None),
+            probes: Vec::new(),
+            dbd_item_sparse: file_stamp_meta(None),
+            dbd_item: file_stamp_meta(None),
+            build_info: file_stamp_meta(None),
+            casc_config: file_stamp_meta(None),
+            casc_indices: Vec::new(),
+            casc_data: Vec::new(),
+            sparse_csv: file_stamp_meta(None),
+            item_csv: file_stamp_meta(None),
+            effect_csv: file_stamp_meta(None),
+            x_effect_csv: file_stamp_meta(None),
+            spell_name_csv: file_stamp_meta(None),
+        };
+        let census = Census::from_persisted(PersistedCensus {
+            key: dummy_key,
+            rows: BTreeMap::new(),
+            tables: None,
+            source: SourceInfo {
+                client: "1.60.1.70000".into(),
+                cache_build: None,
+                cache_time: None,
+                cache_unread: None,
+                probe_done: None,
+                casc_version: None,
+                casc_unread: None,
+                casc_tables: 0,
+                item_set_hotfixes: 0,
+                item_set_spell_hotfixes: 0,
+            },
+            raw_effects: Vec::new(),
+            spell_names: HashMap::new(),
+        });
+        let st = ItemStats {
+            item_id: 2243,
+            name: Some("Test Mace".into()),
+            source: "shipped".into(),
+            tables_source: None,
+            armor: None,
+            base_armor: None,
+            bonus_armor: 0,
+            stats: OrderedStats::default(),
+            resistances: OrderedStats::default(),
+            damage: None,
+            delay_ms: None,
+            set: None,
+            effects: vec![
+                ItemEffectInfo {
+                    trigger: 2,
+                    trigger_name: "Chance on hit".into(),
+                    spell_id: 18803,
+                    spell_name: "Focus".into(),
+                    charges: 0,
+                    cooldown_ms: -1,
+                },
+                ItemEffectInfo {
+                    trigger: 0,
+                    trigger_name: "Use".into(),
+                    spell_id: 100,
+                    spell_name: "Burst".into(),
+                    charges: 0,
+                    cooldown_ms: 30_000,
+                },
+            ],
+            sockets: Vec::new(),
+            description: None,
+            limits: Vec::new(),
+        };
+        let lines = format_gear_lines(&census, &st);
+        let eff_line = lines.iter().find(|l| l.contains("effects:")).unwrap();
+        assert!(!eff_line.contains("-0.001s cd"), "{eff_line}");
+        assert!(eff_line.contains("Focus (spell 18803)"), "{eff_line}");
+        assert!(eff_line.contains("Burst (spell 100, 30s cd)"), "{eff_line}");
+    }
+
+    #[test]
+    fn real_dbcache_matches_shipped_names_and_forever_hotfix_items() {
+        if dbd::cache_path().is_none() {
+            return;
+        }
+        let census = load().unwrap();
+        // Forever hotfix items explicitly named in the brief.
+        let collar = census.get(279253).expect("279253 Outlaw's Collar");
+        assert_eq!(collar.name.as_deref(), Some("Outlaw's Collar"));
+        assert_eq!(collar.name_from.as_deref(), Some("server"));
+        let shroud = census.get(287044).expect("287044 Predator's Shroud");
+        assert_eq!(shroud.name.as_deref(), Some("Predator's Shroud"));
+        assert_eq!(shroud.name_from.as_deref(), Some("server"));
+        assert!(census.get(287040).is_some(), "287040 present");
+        assert!(census.get(287043).is_some(), "287043 present");
+
+        // Real Round 18 & Round 2 & Devilsaur regression checks (from test_items.py).
+        if census.tables.is_some() {
+            let c18 = compare_ids(&census, &[252534], &[252536]);
+            assert_eq!(c18.deltas.armor, Some(65));
+            assert_eq!(c18.deltas.stats.get("Stamina"), Some(&4));
+            assert_eq!(c18.deltas.stats.get("Agility"), Some(&-2));
+            assert_eq!(c18.deltas.stats.get("Intellect"), Some(&-6));
+            let c2 = compare_ids(&census, &[2244, 15806], &[12940, 12939]);
+            assert_eq!(c2.deltas.armor, Some(100));
+            assert!(c2.deltas.set_bonuses_gained.iter().any(|b| b.spell_id == 14056));
+            let dev = census.stats(15062).unwrap();
+            let set = dev.set.as_ref().unwrap();
+            assert_eq!(set.id, 143);
+            assert!(set.bonuses.iter().any(|b| b.spell_id == 460230));
+        }
+    }
+
+    #[derive(Deserialize)]
+    struct OraclePyRow {
+        id: u32,
+        item: Item,
+        stats: Option<ItemStats>,
+    }
+
+    struct RawKeys(Vec<String>);
+
+    impl<'de> serde::Deserialize<'de> for RawKeys {
+        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            struct V;
+            impl<'de> serde::de::Visitor<'de> for V {
+                type Value = RawKeys;
+                fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    f.write_str("a JSON object")
+                }
+                fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                    let mut keys = Vec::new();
+                    while let Some(k) = map.next_key::<String>()? {
+                        let _: serde::de::IgnoredAny = map.next_value()?;
+                        keys.push(k);
+                    }
+                    keys.sort();
+                    Ok(RawKeys(keys))
+                }
+            }
+            deserializer.deserialize_map(V)
+        }
+    }
+
+    #[derive(Deserialize)]
+    struct OraclePyKeys {
+        item: RawKeys,
+        stats: Option<RawKeys>,
+    }
+
+    fn struct_keys<T: Serialize>(value: &T) -> Vec<String> {
+        let mut keys: Vec<String> = serde_json::to_value(value)
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
+        keys.sort();
+        keys
+    }
+
+    fn compare_oracle_row(
+        rust_item: &Item,
+        rust_stats: &Option<ItemStats>,
+        py_line: &str,
+        expected_item_keys: &[String],
+        expected_stats_keys: &[String],
+    ) -> Result<(u32, Vec<String>), String> {
+        let py: OraclePyRow = serde_json::from_str(py_line)
+            .map_err(|e| format!("deserialize OraclePyRow: {e}"))?;
+        let keys: OraclePyKeys = serde_json::from_str(py_line)
+            .map_err(|e| format!("deserialize OraclePyKeys: {e}"))?;
+        let id = py.id;
+        let mut diffs = Vec::new();
+
+        // Check raw JSON key sets so extra or missing Python fields can never be silently dropped by serde.
+        if keys.item.0.as_slice() != expected_item_keys {
+            let exp: BTreeSet<&str> = expected_item_keys.iter().map(String::as_str).collect();
+            let got: BTreeSet<&str> = keys.item.0.iter().map(String::as_str).collect();
+            let extra_py: Vec<_> = got.difference(&exp).copied().collect();
+            let extra_rust: Vec<_> = exp.difference(&got).copied().collect();
+            diffs.push(format!("item {id} key set mismatch: extra_py={extra_py:?}, extra_rust={extra_rust:?}"));
+        }
+
+        if rust_item != &py.item {
+            let before = diffs.len();
+            let rust_item_json = serde_json::to_value(rust_item).unwrap();
+            let py_item_json = serde_json::to_value(&py.item).unwrap();
+            let ro = rust_item_json.as_object().unwrap();
+            let po = py_item_json.as_object().unwrap();
+            for (k, pv) in po {
+                let rv = &ro[k];
+                if rv != pv {
+                    diffs.push(format!("item {id}.{k}: rust={rv} != py={pv}"));
+                }
+            }
+            if diffs.len() == before {
+                diffs.push(format!("item {id}: typed inequality (rust={rust_item:?} != py={:?})", py.item));
+            }
+        }
+
+        if let Some(py_stat_keys) = &keys.stats {
+            if py_stat_keys.0.as_slice() != expected_stats_keys {
+                let exp: BTreeSet<&str> = expected_stats_keys.iter().map(String::as_str).collect();
+                let got: BTreeSet<&str> = py_stat_keys.0.iter().map(String::as_str).collect();
+                let extra_py: Vec<_> = got.difference(&exp).copied().collect();
+                let extra_rust: Vec<_> = exp.difference(&got).copied().collect();
+                diffs.push(format!("stats {id} key set mismatch: extra_py={extra_py:?}, extra_rust={extra_rust:?}"));
+            }
+        }
+
+        if rust_stats != &py.stats {
+            let before = diffs.len();
+            if let (Some(rs), Some(ps)) = (rust_stats, &py.stats) {
+                if rs.stats != ps.stats {
+                    diffs.push(format!("stats {id}.stats (ordered): rust={:?} != py={:?}", rs.stats.0, ps.stats.0));
+                }
+                if rs.resistances != ps.resistances {
+                    diffs.push(format!(
+                        "stats {id}.resistances (ordered): rust={:?} != py={:?}",
+                        rs.resistances.0, ps.resistances.0
+                    ));
+                }
+            }
+            let rust_stats_json = serde_json::to_value(rust_stats).unwrap();
+            let py_stats_json = serde_json::to_value(&py.stats).unwrap();
+            if let (Some(ro), Some(po)) = (rust_stats_json.as_object(), py_stats_json.as_object()) {
+                for (k, pv) in po {
+                    let rv = &ro[k];
+                    if rv != pv {
+                        diffs.push(format!("stats {id}.{k}: rust={rv} != py={pv}"));
+                    }
+                }
+            } else if diffs.len() == before {
+                diffs.push(format!("stats {id}: rust={rust_stats_json} != py={py_stats_json}"));
+            }
+            if diffs.len() == before {
+                diffs.push(format!("stats {id}: typed inequality (rust={rust_stats:?} != py={:?})", py.stats));
+            }
+        }
+
+        Ok((id, diffs))
+    }
+
+    fn export_pinned_oracle_python(repo: &Path, commit: &str, dest: &Path) -> Result<(), String> {
+        let local_itemdb = repo.join("tools").join("itemdb.py");
+        if local_itemdb.exists() {
+            return Err(format!(
+                "local {} would shadow pinned oracle baseline {commit}",
+                local_itemdb.display()
+            ));
+        }
+        fs::create_dir_all(dest).map_err(|e| e.to_string())?;
+        for name in ["guard.py", "game.py", "gamedata.py", "itemdb.py", "items.py"] {
+            let spec = format!("{commit}:tools/{name}");
+            let out = std::process::Command::new("git")
+                .args(["-C", &repo.to_string_lossy(), "show", &spec])
+                .output()
+                .map_err(|e| format!("git show {spec} failed to launch: {e}"))?;
+            if !out.status.success() {
+                return Err(format!(
+                    "oracle requires pinned baseline commit {commit} (shallow checkout?): git show {spec} failed: {}",
+                    String::from_utf8_lossy(&out.stderr).trim()
+                ));
+            }
+            fs::write(dest.join(name), &out.stdout).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn build_census_includes_cache_item_only_ids() {
+        let sparse = HashMap::new();
+        let item = HashMap::new();
+        let cache_sparse = HashMap::new();
+        let mut cache_item = HashMap::new();
+        let mut row = HashMap::new();
+        row.insert("ClassID".into(), FieldValue::Int(4));
+        row.insert("SubclassID".into(), FieldValue::Int(2));
+        row.insert("IconFileDataID".into(), FieldValue::Int(132755));
+        cache_item.insert(999_001, (SERVED, Some(row)));
+        cache_item.insert(999_002, (REMOVED, None));
+        let probe = HashMap::new();
+
+        let census = build_census(&sparse, &item, &cache_sparse, &cache_item, &probe);
+        let served = census.get(&999_001).expect("Item-only DBCache SERVED ID must be included");
+        assert_eq!(served.state, "live");
+        assert_eq!(served.why, "cache Item served");
+        assert_eq!(served.cls, Some(4));
+        assert_eq!(served.sub, Some(2));
+        assert_eq!(served.icon, Some(132755));
+
+        let removed = census.get(&999_002).expect("Item-only DBCache REMOVED ID must be included");
+        assert_eq!(removed.state, "refused");
+        assert_eq!(removed.why, "cache Item removed");
+    }
+
+    #[test]
+    fn oracle_comparison_fails_on_reversed_stat_order_and_extra_keys() {
+        let item = Item {
+            id: 42,
+            state: "live".into(),
+            name: Some("Test Blade".into()),
+            quality: Some(3),
+            level: Some(60),
+            required_level: Some(55),
+            inventory: Some(13),
+            sell: Some(100),
+            buy: Some(400),
+            stack: Some(1),
+            bonding: Some(2),
+            skill: Some(0),
+            skill_rank: Some(0),
+            cls: Some(2),
+            sub: Some(7),
+            icon: Some(1),
+            why: "shipped".into(),
+            name_from: Some("client".into()),
+            delay: Some(2000),
+            dmg_variance: Some(0.1),
+            dmg_type: Some(0),
+            item_set: Some(0),
+            container_slots: Some(0),
+            allowable_class: Some(-1),
+            min_faction: Some(0),
+            min_reputation: Some(0),
+            start_quest: Some(0),
+            lock_id: Some(0),
+            max_count: Some(0),
+            limit_category: Some(0),
+            description: None,
+            stat_allocs: None,
+            sockets: None,
+            flags: None,
+        };
+        let rust_stats = Some(ItemStats {
+            item_id: 42,
+            name: Some("Test Blade".into()),
+            source: "shipped".into(),
+            tables_source: None,
+            armor: None,
+            base_armor: None,
+            bonus_armor: 0,
+            stats: OrderedStats(vec![("Stamina".into(), 10), ("Agility".into(), 5)]),
+            resistances: OrderedStats(vec![("Fire".into(), 8), ("Frost".into(), 4)]),
+            damage: None,
+            delay_ms: Some(2000),
+            set: None,
+            effects: vec![],
+            sockets: vec![],
+            description: None,
+            limits: vec![],
+        });
+        let expected_item_keys = struct_keys(&item);
+        let expected_stats_keys = struct_keys(rust_stats.as_ref().unwrap());
+        let py_item_str = serde_json::to_string(&item).unwrap();
+
+        // Reversed stat insertion order (same JSON object keys, different order) MUST fail!
+        let reversed = format!(
+            r#"{{"id":42,"item":{py_item_str},"stats":{{"item_id":42,"name":"Test Blade","source":"shipped","tables_source":null,"armor":null,"base_armor":null,"bonus_armor":0,"stats":{{"Agility":5,"Stamina":10}},"resistances":{{"Frost":4,"Fire":8}},"damage":null,"delay_ms":2000,"set":null,"effects":[],"sockets":[],"description":null,"limits":[]}}}}"#
+        );
+        let (_, diffs) = compare_oracle_row(&item, &rust_stats, &reversed, &expected_item_keys, &expected_stats_keys).unwrap();
+        assert!(diffs.iter().any(|d| d.contains("stats 42.stats (ordered)")), "{diffs:?}");
+        assert!(diffs.iter().any(|d| d.contains("stats 42.resistances (ordered)")), "{diffs:?}");
+
+        // Extra raw JSON key in Python item dict MUST fail even though serde ignores unknown fields!
+        let mut extra_item: serde_json::Value = serde_json::to_value(&item).unwrap();
+        extra_item.as_object_mut().unwrap().insert("probe_name".into(), serde_json::json!("oops"));
+        let extra_line = format!(r#"{{"id":42,"item":{extra_item},"stats":null}}"#);
+        let (_, diffs) = compare_oracle_row(&item, &None, &extra_line, &expected_item_keys, &expected_stats_keys).unwrap();
+        assert!(diffs.iter().any(|d| d.contains("key set mismatch") && d.contains("probe_name")), "{diffs:?}");
+    }
+
+    #[test]
+    fn oracle_prerequisites_fail_when_missing_or_shadowed() {
+        let tmp = std::env::temp_dir().join(format!("wc-oracle-prereq-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join("tools")).unwrap();
+        fs::write(tmp.join("tools/itemdb.py"), "# shadow\n").unwrap();
+        let err = export_pinned_oracle_python(&tmp, "02acd9f3", &tmp.join("out")).unwrap_err();
+        assert!(err.contains("shadow"), "{err}");
+
+        // Missing commit (not even a git repo / shallow checkout) MUST fail, not skip.
+        fs::remove_file(tmp.join("tools/itemdb.py")).unwrap();
+        let err = export_pinned_oracle_python(&tmp, "02acd9f3", &tmp.join("out")).unwrap_err();
+        assert!(err.contains("pinned baseline"), "{err}");
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    #[ignore = "full 300k-item Python oracle; run with -- --ignored"]
+    fn oracle_every_item_matches_python_field_by_field() {
+        let dbcache = dbd::cache_path()
+            .expect("oracle requires DBCache.bin (configure addons/WoW path before running --ignored oracle)");
+        let repo = settings::home();
+        let tmp = std::env::temp_dir().join(format!("wc-item-oracle-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let py_dir = tmp.join("pinned_py");
+        export_pinned_oracle_python(&repo, "02acd9f3", &py_dir)
+            .expect("failed to export pinned Python oracle baseline");
+        let tools_dir = repo.join("tools");
+
+        let py_out = tmp.join("python_oracle.jsonl");
+        let py_text = tmp.join("python_text.json");
+        let script = r#"
+import contextlib, io, json, os, sys
+sys.path.insert(0, sys.argv[1])
+sys.path.append(sys.argv[4])
+import guard
+sys.path.append(guard.packages())
+import itemdb, items
+itemdb.PACK = os.path.join(sys.argv[5], "addon", "WowCompanion_Items")
+itemdb.STATUS_PATH = os.path.join(itemdb.PACK, "Availability.lua")
+rows = itemdb.every()
+src = itemdb.source()
+tbls = itemdb.tables()
+casc_note = "; CASC %s (%d tables)" % (src["casc_version"], src.get("casc_tables", 0)) if src.get("casc_version") else ""
+head = "%s%s; probe %s" % (itemdb.described(src), casc_note, "done " + src["probe_done"] if src["probe_done"] else "not finished or not run")
+with open(sys.argv[2], "w", encoding="utf-8") as f:
+    f.write(json.dumps({"source": src, "head": head, "count": len(rows)}, separators=(",", ":")) + "\n")
+    for i in sorted(rows):
+        it = rows[i]
+        st = itemdb.stats(i, it=it, tbls=tbls, src=src)
+        d = it._asdict()
+        if d["stat_allocs"] is not None:
+            d["stat_allocs"] = [list(x) for x in d["stat_allocs"]]
+        if d["sockets"] is not None:
+            d["sockets"] = list(d["sockets"])
+        if d["flags"] is not None:
+            d["flags"] = list(d["flags"])
+        f.write(json.dumps({"id": i, "item": d, "stats": st}, separators=(",", ":")) + "\n")
+buf1 = io.StringIO()
+with contextlib.redirect_stdout(buf1):
+    items.main(["--", "279253", "287040", "287043", "287044", "15062", "12940", "11815"])
+buf2 = io.StringIO()
+with contextlib.redirect_stdout(buf2):
+    items.main(["compare", "2244", "15806", "--", "12940", "12939"])
+effs = [[iid, r] for iid, r in itemdb.effects()]
+with open(sys.argv[3], "w", encoding="utf-8") as f:
+    json.dump({"lookup": buf1.getvalue().rstrip("\n"), "compare": buf2.getvalue().rstrip("\n"), "effects": effs}, f, separators=(",", ":"))
+"#;
+        let status = std::process::Command::new("python")
+            .args([
+                "-I",
+                "-c",
+                script,
+                &py_dir.to_string_lossy(),
+                &py_out.to_string_lossy(),
+                &py_text.to_string_lossy(),
+                &tools_dir.to_string_lossy(),
+                &repo.to_string_lossy(),
+            ])
+            .status()
+            .expect("run python oracle");
+        assert!(status.success(), "python oracle exporter failed");
+
+        let census = load().unwrap();
+
+        // Independently verify the raw input ID union (including cache_item-only IDs).
+        let build = gamedata::game_build().expect("oracle requires client build");
+        let csv_ids = |name: &str| -> BTreeSet<u32> {
+            let (hdr, rows) = gamedata::read_csv_table(name, None, &build).unwrap();
+            let id_idx = hdr.iter().position(|h| h == "ID").expect("ID column");
+            rows.into_iter()
+                .filter_map(|r| r.get(id_idx).and_then(|s| s.parse::<u32>().ok()))
+                .collect()
+        };
+        let raw_sparse = csv_ids("ItemSparse");
+        let raw_item = csv_ids("Item");
+        let (raw_cache_sparse, _, _) = dbd::served(ITEMSPARSE_HASH, "ItemSparse", &build, Some(&dbcache)).unwrap();
+        let (raw_cache_item, _, _) = dbd::served(ITEM_HASH, "Item", &build, Some(&dbcache)).unwrap();
+        let (raw_probe, _) = probe::read_probe(None);
+        let mut raw_union = BTreeSet::new();
+        raw_union.extend(&raw_sparse);
+        raw_union.extend(&raw_item);
+        raw_union.extend(raw_cache_sparse.keys().copied());
+        raw_union.extend(raw_cache_item.keys().copied());
+        raw_union.extend(raw_probe.keys().copied());
+        let rust_ids: BTreeSet<u32> = census.rows.keys().copied().collect();
+        assert_eq!(rust_ids, raw_union, "Rust census IDs diverged from raw input ID union");
+
+        let expected_item_keys = struct_keys(census.rows.values().next().expect("non-empty census"));
+        let expected_stats_keys = struct_keys(
+            &census
+                .rows
+                .keys()
+                .find_map(|&id| census.stats(id))
+                .expect("at least one item with stats"),
+        );
+
+        use std::io::{BufRead, BufReader};
+        let mut reader = BufReader::new(fs::File::open(&py_out).unwrap()).lines();
+        let meta: serde_json::Value = serde_json::from_str(&reader.next().unwrap().unwrap()).unwrap();
+
+        // 1. Compare source metadata and header string.
+        let rust_src = serde_json::to_value(&census.source).unwrap();
+        assert_eq!(rust_src, meta["source"], "SourceInfo mismatch");
+        assert_eq!(census.source.head(), meta["head"].as_str().unwrap(), "head string mismatch");
+
+        // 2. Stream-compare EVERY item ID, all 34 Item fields (and raw key set), and all 16 stats(i) fields (including OrderedStats order and raw key set).
+        let mut py_ids = BTreeSet::new();
+        let mut total_diffs = 0usize;
+        let mut diffs: Vec<String> = Vec::new();
+        for line in reader {
+            let line = line.unwrap();
+            let id_end = line.find(",\"item\":").expect("oracle jsonl format");
+            let id: u32 = line["{\"id\":".len()..id_end].parse().expect("oracle row id");
+            py_ids.insert(id);
+            let Some(it) = census.get(id) else {
+                total_diffs += 1;
+                if diffs.len() < 40 {
+                    diffs.push(format!("item {id} missing in Rust"));
+                }
+                continue;
+            };
+            let st = census.stats(id);
+            let (_, row_diffs) = compare_oracle_row(it, &st, &line, &expected_item_keys, &expected_stats_keys).unwrap();
+            if !row_diffs.is_empty() {
+                total_diffs += row_diffs.len();
+                for d in row_diffs {
+                    if diffs.len() < 40 {
+                        diffs.push(d);
+                    }
+                }
+            }
+        }
+        assert!(!py_ids.is_empty(), "oracle compared zero rows");
+
+        let only_rust: Vec<u32> = rust_ids.difference(&py_ids).copied().collect();
+        let unexpected_only_rust: Vec<u32> = only_rust
+            .iter()
+            .copied()
+            .filter(|id| {
+                !raw_cache_item.contains_key(id)
+                    || raw_sparse.contains(id)
+                    || raw_item.contains(id)
+                    || raw_cache_sparse.contains_key(id)
+                    || raw_probe.contains_key(id)
+            })
+            .collect();
+        assert!(
+            unexpected_only_rust.is_empty(),
+            "extra IDs in Rust not explained by cache_item-only rows: {unexpected_only_rust:?}"
+        );
+        for hotfix_id in [279253u32, 287040, 287043, 287044] {
+            assert!(rust_ids.contains(&hotfix_id), "missing Forever hotfix item {hotfix_id}");
+        }
+
+        // 3. Compare formatted lookup/compare text & raw effects() list.
+        let extra: serde_json::Value = serde_json::from_slice(&fs::read(&py_text).unwrap()).unwrap();
+        let queries: Vec<String> = ["279253", "287040", "287043", "287044", "15062", "12940", "11815"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        let rust_lookup = lookup_text(&queries).unwrap();
+        // Historical 02acd9f3 Python formatted DB2's `-1` ms no-cooldown sentinel as `, -0.001s cd`
+        // (fixed in Rust to omit non-positive cooldowns). Verify Rust drops it and matches everywhere else.
+        let py_lookup = extra["lookup"].as_str().unwrap();
+        assert!(py_lookup.contains(", -0.001s cd"), "expected historical baseline sentinel bug");
+        assert!(!rust_lookup.contains("-0.001s cd"), "Rust must not display negative cooldown sentinel");
+        assert_eq!(rust_lookup, py_lookup.replace(", -0.001s cd", ""), "lookup_text mismatch");
+        let rust_compare = compare_text(
+            &["2244".into(), "15806".into()],
+            &["12940".into(), "12939".into()],
+        )
+        .unwrap();
+        assert_eq!(rust_compare, extra["compare"].as_str().unwrap(), "compare_text mismatch");
+        let rust_effs: Vec<serde_json::Value> = census
+            .raw_effects
+            .iter()
+            .map(|e| serde_json::json!([e.item_id, e.row]))
+            .collect();
+        assert_eq!(
+            serde_json::Value::Array(rust_effs),
+            extra["effects"],
+            "raw effects() mismatch"
+        );
+
+        let _ = fs::remove_dir_all(&tmp);
+        assert!(
+            total_diffs == 0 && diffs.is_empty(),
+            "Oracle found {total_diffs} differences across {} items (showing first {}):\n{}",
+            rust_ids.len(),
+            diffs.len(),
+            diffs.join("\n")
+        );
+        eprintln!(
+            "oracle: {} items (raw union {}, cache_item-only {}) + lookup/compare text + {} raw effects matched field-by-field (0 differences)",
+            rust_ids.len(),
+            raw_union.len(),
+            only_rust.len(),
+            census.raw_effects.len()
+        );
+    }
+}

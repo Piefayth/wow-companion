@@ -219,7 +219,7 @@ impl Settings {
 }
 
 /// Keep the lock file in place so every process locks the same file object.
-pub(crate) fn lock_file(path: &Path) -> io::Result<fs::File> {
+pub fn lock_file(path: &Path) -> io::Result<fs::File> {
     let file = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path)?;
     file.lock_exclusive()?;
     Ok(file)

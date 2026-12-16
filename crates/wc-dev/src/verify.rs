@@ -66,10 +66,28 @@ const TESTS: &str = dev_test!("--bin wc-dev");
 const SHIPPING: &str = dev_test!("--test shipping");
 const CLI: &str = dev_test!("--test cli");
 const SETUP: &str = "cargo test --manifest-path crates/setup/Cargo.toml -j 2 --locked --quiet";
-const PREPARE: [(&str, &str); 6] = [
+const PREPARE: &[(&str, &str)] = &[
     (LINT, DEV),
+    (TRAVEL, BINARY),
+    ("test_travel.py", BINARY),
     ("test_travel.py", TRAVEL),
+    ("test_guard.py", BINARY),
     ("test_fullstack_sim.py", BINARY),
+    ("test_items.py", BINARY),
+    ("test_presence_batch.py", BINARY),
+    ("test_harvest.py", BINARY),
+    ("test_map_overlays.py", BINARY),
+    ("test_profession_spells.py", BINARY),
+    ("test_offline_ui.py", BINARY),
+    ("test_input_latency.py", BINARY),
+    ("test_ui_design.py", BINARY),
+    ("test_window_standalone.py", BINARY),
+    ("test_wowsim.py", BINARY),
+    ("test_wowsim_e2e.py", BINARY),
+    ("test_wowsim_stability.py", BINARY),
+    ("test_wowsim_storyboard.py", BINARY),
+    ("test_wowsim_fidelity.py", BINARY),
+    ("test_wowsim_thirdparty.py", BINARY),
     (TESTS, DEV),
     (SHIPPING, DEV),
     (CLI, DEV),
@@ -84,7 +102,7 @@ struct Plan {
 
 fn plan(requested: &[String], files: &[String], private: &Set, dependents: &[String]) -> Result<Plan> {
     let registry = suites::registry(files)?;
-    for (name, _) in PREPARE {
+    for &(name, _) in PREPARE {
         ensure!(
             !name.ends_with(".py") || files.iter().any(|s| s == name),
             "missing {name}"
@@ -144,11 +162,33 @@ fn plan(requested: &[String], files: &[String], private: &Set, dependents: &[Str
     if area {
         checks.push(LINT.into());
     }
-    let mut prepare = Vec::new();
-    for (id, prep) in PREPARE {
-        if (checks.iter().any(|s| s == id) || cargo.contains(&id)) && !prepare.contains(&prep) {
-            prepare.push(prep);
+    let mut needed_preps: Vec<&'static str> = Vec::new();
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for &(id, prep) in PREPARE {
+            let wanted = checks.iter().any(|s| s == id)
+                || cargo.contains(&id)
+                || needed_preps.contains(&id);
+            if wanted && !needed_preps.contains(&prep) {
+                needed_preps.push(prep);
+                changed = true;
+            }
         }
+    }
+    let mut prepare: Vec<&'static str> = Vec::new();
+    while prepare.len() < needed_preps.len() {
+        let next = needed_preps.iter().copied().find(|&p| {
+            !prepare.contains(&p)
+                && PREPARE
+                    .iter()
+                    .filter(|&&(consumer, _)| consumer == p)
+                    .all(|&(_, prereq)| !needed_preps.contains(&prereq) || prepare.contains(&prereq))
+        });
+        let Some(p) = next else {
+            anyhow::bail!("cyclic preparation dependencies");
+        };
+        prepare.push(p);
     }
     Ok(Plan {
         prepare,
@@ -170,10 +210,17 @@ impl Plan {
     fn schedule(&self, jobs: usize, one: impl Fn(&str) -> State + Sync) -> Result<BTreeMap<&str, State>> {
         let mut results = BTreeMap::new();
         for &name in &self.prepare {
+            if let Some(&(_, prereq)) = PREPARE.iter().find(|&&(consumer, prereq)| {
+                consumer == name && matches!(results.get(prereq), Some(State::Fail | State::Blocked))
+            }) {
+                println!("blocked {name} by {prereq}");
+                results.insert(name, State::Blocked);
+                continue;
+            }
             results.insert(name, one(name));
         }
-        for (name, prep) in PREPARE {
-            if results.get(prep) == Some(&State::Fail)
+        for &(name, prep) in PREPARE {
+            if matches!(results.get(prep), Some(State::Fail | State::Blocked))
                 && (self.checks.iter().any(|s| s == name) || self.cargo.contains(&name))
             {
                 println!("blocked {name} by {prep}");

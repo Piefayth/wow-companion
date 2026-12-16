@@ -30,12 +30,11 @@ What this time is for: understanding better than you did an hour ago.
   predictions behind it is where evidence is cheapest.
 - What others have written (guides, forums, the player's own research in `player/research/`) is a
   hypothesis about a mechanism; Forever's own tables and houses test it.
-- Start with MCP tools. Use `market_query` for scans and departures, `economy_plan` for
-  crafts and farms, `recipe_lookup`, `item_info` and `compendium_search` / `compendium_lookup`
-  for records, and `harvest_query` for personal observations. Keep to offline modes.
-  For custom analysis beyond these tools, use the relevant Python modules (market, auctions,
-  gamedata, crafts, farm) under `python -I tools/guard.py`. Put scratch scripts in `%LOCALAPPDATA%\wow-companion\think\<your conversation>\`
-  (`WOW_COMPANION_SLOT`), not the repo.
+- Use the companion's MCP tools only: `market_query` for scans and departures, `market_gear`
+  for slot-matched auction gear beside equipped items, `economy_plan` for crafts and farms,
+  `recipe_lookup`, `item_info` and `compendium_search` / `compendium_lookup` for records, and
+  `harvest_query` for personal observations. Keep to offline modes. If no tool answers a
+  question, report the gap in your brief rather than writing a script.
 - Make predictions the next scans will settle, for what you believe and for what you would
   do: they are how a belief earns its probability.
 

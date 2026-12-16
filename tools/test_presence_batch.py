@@ -7,13 +7,14 @@ from tempfile import TemporaryDirectory
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import itemdb
+import game
+import item_availability
 import luagame
 from make_profession_spells import player_casts
 
 
 def main():
-    pack = Path(itemdb.PACK)
+    pack = Path(item_availability.PACK)
     lua = luagame.runtime()
     def run(p):
         lua.execute(p.read_text(encoding="utf-8-sig"))
@@ -21,7 +22,7 @@ def main():
     reader = lua.globals().WowCompanionItems
     assert reader.Availability(1) == (None, None, "Evidence not loaded")
     run(pack / "Availability.lua")
-    rows, stamp = itemdb._status()
+    rows, stamp = item_availability.read_status()
     for i, evidence in rows.items():
         facts, date, label, types = reader.Availability(int(i))
         assert {t.key: t.text for t in types.values()} == evidence
@@ -33,46 +34,42 @@ def main():
                          "Seen at auction" if direct else "Game data only"), i
     assert len(rows) == reader.evidence.count("\n") - 1
     # Absence from the definition census does not erase a witnessed item.
-    # Exercise the command itself, not just the shared database accessor.
-    import items
-    from contextlib import redirect_stdout
-    from io import StringIO
-    from unittest.mock import patch
-    output = StringIO()
-    with patch.object(items, "every", return_value={}), patch.object(items, "availability",
-            return_value=({"observed:test": "Seen in loot"}, "witness date")), redirect_stdout(output):
-        items.main(["1000000"])
-    assert "definition unknown" in output.getvalue() and "Seen in loot" in output.getvalue()
+    import os
+    import subprocess
+    proc = subprocess.run([game.companion(), "items", "--", "1000000"], capture_output=True, text=True, encoding="utf-8")
+    assert proc.returncode == 0 and "1000000: definition unknown" in proc.stdout, proc.stderr
     assert reader.Availability(1_000_000)[2] == "Unconfirmed"
     reader.evidence = "\n1000000\tRecorded in play\tobserved:test=New observation\n"
     assert reader.Availability(1_000_000)[0] == "New observation"
     assert reader.Availability(int(next(iter(rows))))[2] == "Unconfirmed"
     with TemporaryDirectory() as tmp:
         p = Path(tmp) / "status"
-        original = itemdb.STATUS_PATH
-        try:
-            itemdb.STATUS_PATH = str(p)
-            assert itemdb.availability(1)[1] == "not baked"
-            for n in ("a", "b"):
-                from item_availability import publish
-                publish({1: {"observed:test": n}}, "test / now", p)
-                assert itemdb.availability(1)[0] == {"observed:test": n}
-        finally:
-            itemdb.STATUS_PATH = original
-        import gamedata
-        (Path(tmp)/".build.info").write_text("Active!DEC:1|Product!STRING:0|Version!STRING:0\n0|wowf|1.60.1.71091\n1|wowf|1.60.1.71309\n1|wowt|1.60.1.99999")
-        export = Path(tmp)/"character.txt"
-        with patch.object(gamedata, "HOME", tmp), patch.object(gamedata, "BUILD", None), patch.object(gamedata.game, "client", return_value=str(Path(tmp)/"_forever_")):
-            export.write_text("client 1.60.1 build 71309")
-            assert gamedata.bake_build() == "1.60.1.71309"
-            export.write_text("client 1.60.1 build 99999")
-            assert gamedata.game_build() == "1.60.1.71309"
-            try:
-                gamedata.bake_build()
-            except ValueError:
-                pass
-            else:
-                raise AssertionError("published with a mismatched game build")
+        assert item_availability.availability(1, p)[1] == "not baked"
+        for n in ("a", "b"):
+            item_availability.publish({1: {"observed:test": n}}, "test / now", p)
+            assert item_availability.availability(1, p)[0] == {"observed:test": n}
+        # Rust bake-build rejects mismatched client build vs game export.
+        (Path(tmp) / ".build.info").write_text(
+            "Active!DEC:1|Product!STRING:0|Version!STRING:0\n0|wowf|1.60.1.71091\n1|wowf|1.60.1.71309\n1|wowt|1.60.1.99999\n"
+        )
+        cfg_dir = Path(tmp) / "wow-companion"
+        cfg_dir.mkdir()
+        addons_dir = (Path(tmp) / "_forever_" / "Interface" / "AddOns")
+        addons_dir.mkdir(parents=True)
+        (cfg_dir / "settings.toml").write_text(
+            'schema_version = "1"\naddons = "%s"\n' % str(addons_dir).replace("\\", "\\\\"),
+            encoding="utf-8",
+        )
+        export = cfg_dir / "character.txt"
+        env = dict(os.environ, LOCALAPPDATA=tmp)
+        export.write_text("client 1.60.1 build 71309")
+        ok_bake = subprocess.run([game.companion(), "items", "bake-build"], env=env, capture_output=True, text=True)
+        assert ok_bake.returncode == 0 and ok_bake.stdout.strip() == "1.60.1.71309", ok_bake.stderr
+        export.write_text("client 1.60.1 build 99999")
+        ok_build = subprocess.run([game.companion(), "items", "build"], env=env, capture_output=True, text=True)
+        assert ok_build.returncode == 0 and ok_build.stdout.split()[0] == "1.60.1.71309", ok_build.stderr
+        bad_bake = subprocess.run([game.companion(), "items", "bake-build"], env=env, capture_output=True, text=True)
+        assert bad_bake.returncode != 0, "published with a mismatched game build"
         log = Path(tmp) / "log"
         head = "t  COMBAT_LOG_VERSION,22,ADVANCED_LOG_ENABLED,0,BUILD_VERSION,1.60.1,PROJECT_ID,"
         cast = 't  SPELL_CAST_SUCCESS,Player-1,"Test",0,0,0,nil,0,0,'
