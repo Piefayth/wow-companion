@@ -28,13 +28,14 @@ local function hasWork()
 		or ready0.head ~= nil or ready1.head ~= nil or ready2.head ~= nil
 		or ready3.head ~= nil or deferred.head ~= nil
 end
-local function noop() end
-local function markInput() K.input = true end
+local active = hasWork()
 -- Yield the next update only while work is already queued (never wake an idle runner
 -- or delay work newly scheduled by the input itself). Derived from the kept queues at load.
-WC.Input = hasWork() and markInput or noop
+function WC.Input()
+	if active then K.input = true end
+end
 local function wake()
-	WC.Input = markInput
+	active = true
 	K.runner:Show()
 end
 function WC.InputHandler(fn)
@@ -261,7 +262,7 @@ K.runner:SetScript("OnUpdate", function(self, elapsed)
 	end
 	if not hasWork() then
 		K.jobsFirst = nil
-		WC.Input = noop
+		active = false
 		if not K.repeatInput then self:Hide() end
 	end
 end)
