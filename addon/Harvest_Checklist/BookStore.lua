@@ -2068,6 +2068,7 @@ do
 			local root = FX.root()
 			if Store.published ~= root then
 				Store.published = root
+				B.TouchGen()
 				FX.resetPostings()
 				Store.dirty("list")
 			else

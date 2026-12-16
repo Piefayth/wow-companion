@@ -18,11 +18,11 @@ Checkpoint.lua
 Checklist.lua
 Places.lua
 Creatures.lua
+Fused.lua
 Book.lua
 Find.lua
 BookFormat.lua
 BookIndex.lua
-Fused.lua
 BookStore.lua
 BookMarket.lua
 BookPlaces.lua

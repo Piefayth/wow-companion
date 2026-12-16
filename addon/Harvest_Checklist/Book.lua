@@ -178,7 +178,29 @@ function B.OnZone(rec, z)
 	return out
 end
 
+-- Monotonic revision counters for derived caches (zero allocations on cold fold).
+local revGen, npcRev, objRev, itemRev, questRev, recipeRev = 0, {}, {}, {}, {}, 0
+function B.Gen() return revGen end
+function B.TouchGen()
+	revGen = revGen + 1
+	return revGen
+end
+function B.EntityRev(key, id)
+	if id ~= nil then return (key == "npc" and npcRev or objRev)[id] or 0 end
+	if type(key) ~= "string" then return 0 end
+	local side, num = key:match("^(%a+):(%d+)$")
+	num = tonumber(num)
+	return num and (side == "npc" and npcRev or objRev)[num] or 0
+end
+function B.ItemRev(id) return itemRev[id] or 0 end
+function B.QuestRev(id) return questRev[id] or 0 end
+function B.RecipeRev() return recipeRev end
+local function bumpItem(id)
+	if id then itemRev[id] = (itemRev[id] or 0) + 1 end
+end
+
 function B.Facts()
+	revGen = revGen + 1
 	return { npcs = {}, objects = {}, quests = {}, flights = {} }
 end
 
@@ -344,6 +366,7 @@ local function questOf(b, q)
 		qf = { trivial = {}, creatures = {}, handin = {}, turnin = {}, ticks = {}, done = {}, areas = {}, lines = {} }
 		b.quests[q] = qf
 	end
+	questRev[q] = (questRev[q] or 0) + 1
 	return qf
 end
 -- what Harvest's records say of quest q (questOf's shape); nil when none says anything
@@ -485,6 +508,7 @@ byKind.recipes = function(b, rec, time, character, kind)
 	for _, r in ipairs(type(rec.rows) == "table" and rec.rows or {}) do
 		if type(r) == "table" and r.spell then known[r.spell] = true end
 	end
+	recipeRev = recipeRev + 1
 	return nil
 end
 byKind.vendor = function(b, rec, time, character, kind)
@@ -492,7 +516,11 @@ byKind.vendor = function(b, rec, time, character, kind)
 	local e = entry(b, rec.npc)
 	seen(e, rec, time)
 	local whole = rec.hid == nil and (kind == "vendor" or rec.filtered == false)
-	list(e, kind, rec, time, whole, character)
+	local previous = e[kind]
+	for _, row in ipairs(rec.rows or {}) do bumpItem(row.item) end
+	if list(e, kind, rec, time, whole, character) and previous then
+		for _, row in ipairs(previous.rows) do bumpItem(row.item) end
+	end
 	reacted(e, rec, time, character)
 	fact(e, rec, time)
 	return "npc", rec.npc
@@ -500,13 +528,16 @@ end
 byKind.trainer = function(b, rec, time, character, kind)
 	if rec.npc then
 		b.trainerSpells = b.trainerSpells or {}
+		local anySpell
 		for _, row in ipairs(rec.rows or {}) do
 			if row.spell then
 				local tutors = b.trainerSpells[row.spell] or {}
 				b.trainerSpells[row.spell] = tutors
 				tutors[rec.npc] = true
+				anySpell = true
 			end
 		end
+		if anySpell then recipeRev = recipeRev + 1 end
 	end
 	return byKind.vendor(b, rec, time, character, kind)
 end
@@ -560,8 +591,11 @@ byKind.handin = function(b, rec, time, character, kind)
 	if not was or (time and time < was) then by[character] = time or was or 0 end
 	local qf = questOf(b, rec.quest)
 	if newer(qf.handin[character], time) then
-		qf.handin[character] = { took = counts(rec.items), currencies = counts(rec.currencies), rewards = counts(rec.rewards),
-			choices = counts(rec.choices), coin = rec.coin, xp = rec.xp, spells = rec.spells, skill = rec.skill, t = time }
+		local rewards, choices = counts(rec.rewards), counts(rec.choices)
+		for item in pairs(rewards or {}) do bumpItem(item) end
+		for item in pairs(choices or {}) do bumpItem(item) end
+		qf.handin[character] = { took = counts(rec.items), currencies = counts(rec.currencies), rewards = rewards,
+			choices = choices, coin = rec.coin, xp = rec.xp, spells = rec.spells, skill = rec.skill, t = time }
 	end
 	return side, rec.id
 end
@@ -648,6 +682,7 @@ byKind.craft = function(b, rec, time, character)
 	if rec.line then c.line = rec.line end
 	if rec.rank then c.lo, c.hi = math.min(c.lo or rec.rank, rec.rank), math.max(c.hi or rec.rank, rec.rank) end
 	pointInto(c.places, rec.map, rec.x, rec.y)
+	recipeRev = recipeRev + 1
 	return nil
 end
 byKind.made = function(b, rec, time, character)
@@ -658,6 +693,7 @@ byKind.made = function(b, rec, time, character)
 	local m = per[character] or { n = 0, units = 0 }
 	per[character] = m
 	m.n, m.units = m.n + 1, m.units + (rec.quantity or 0)
+	bumpItem(rec.item)
 	return "item", rec.item
 end
 -- A looted item's variant (Harvest's variant line: its suffix and bonus IDs, from a window of a thing):
@@ -677,6 +713,7 @@ byKind.variant = function(b, rec)
 		local from = rec.src .. ":" .. rec.id
 		v.from[from] = (v.from[from] or 0) + 1
 	end
+	bumpItem(rec.item)
 	return "item", rec.item
 end
 -- A boss encounter's end (Harvest's encounter line: its ID, difficulty, group size, won, its bosses'
@@ -855,8 +892,21 @@ function B.RecordKinds() return recordKinds end
 function B.Add(b, rec, time, character)
 	character = character or "?"
 	local add = byKind[rec.kind]
-	if add then return add(b, rec, time, character, rec.kind) end
-	return nil
+	if not add then return nil end
+	local side, id, bosses = add(b, rec, time, character, rec.kind)
+	if side == "npc" and id then
+		npcRev[id] = (npcRev[id] or 0) + 1
+	elseif side == "object" and id then
+		objRev[id] = (objRev[id] or 0) + 1
+	end
+	if bosses then
+		for _, npc in ipairs(bosses) do
+			if npc ~= id then npcRev[npc] = (npcRev[npc] or 0) + 1 end
+		end
+		return side, id, bosses
+	end
+	if side == nil then return nil end
+	return side, id
 end
 
 -- A creature's standing by the reaction last read, the game's own three (UnitReaction: 1 hated,

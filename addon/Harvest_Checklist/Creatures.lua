@@ -17,10 +17,11 @@ end
 
 -- Only a tooltip can supply a game name. Packed labels are display fallbacks
 -- read separately, never a successful tooltip lookup or a target macro's name.
-local index = state.index or { records = {}, instances = {}, waiting = {}, indexed = {},
+local index = state.index or { records = {}, instances = {}, waiting = {}, indexed = {}, versions = {},
 	revision = 0, scheduled = 0, cursor = 1, remaining = 0, limit = 0 }
+index.versions = index.versions or {}
 state.index = index
-local records, instances, waiting, indexed = index.records, index.instances, index.waiting, index.indexed
+local records, instances, waiting, indexed, versions = index.records, index.instances, index.waiting, index.indexed, index.versions
 function C.OnNpcChanged(fn) state.changed = fn end
 local refresh
 -- Without a handle the game cannot identify a late tooltip. Keep only these
@@ -39,6 +40,7 @@ local function read(r)
 	if r.handle then instances[r.handle]=nil end
 	if h then instances[h]=r end
 	r.name,r.title,r.handle,r.revision,r.complete=n,t,h,index.revision,complete
+	if changed then versions[r.id] = (versions[r.id] or 0) + 1 end
 	waiting[r]=nil
 	if r==index.head or r.prev then
 		if r.prev then r.prev.after=r.after else index.head=r.after end
@@ -111,6 +113,8 @@ function C.NpcTitle(id) return record(id).title end
 -- how many times the game has said every tooltip it sent may have changed (a title read before then is
 -- read again when next asked)
 function C.NpcRevision() return index.revision end
+-- Per-NPC monotonic counter, bumped whenever tooltip name or title changes.
+function C.NpcVersion(id) return versions[id] or 0 end
 -- Search subscribes only rows it indexes, not the rest of the packed bestiary.
 function C.NpcFields(id,claim)
 	local r=record(id)
