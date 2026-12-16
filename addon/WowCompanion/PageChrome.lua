@@ -188,7 +188,7 @@ end
 function WC.RowAction(it, press, of)
 	local a = S.Terms(it, press, of)
 	a.press = press
-	a.disabled = WC.Row.Cant(it) or press.wait and "Waiting" or not press.reserve and press.ready and not press.ready() and "Waiting for the auction house"
+	a.disabled = WC.Row.Cant(it) or press.wait and "Waiting"
 	a.secure = press.secure or press.hold or press.macro
 	a.run = press.fn and function() press.fn(it) end
 	return a
