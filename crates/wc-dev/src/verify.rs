@@ -319,6 +319,9 @@ fn check(name: &str, opts: &Options, python: &Path, env: &Environment) -> Result
     }
     let mut cmd = command(name, python, cache)?;
     cmd.env_clear().envs(env);
+    if name.starts_with("cargo ") {
+        contain::apply_compile_cache(&mut cmd, |k| env.get(k).map(std::ffi::OsString::from));
+    }
     if cache {
         cmd.env("WC_INPUTS", std::path::absolute(&records)?);
     }

@@ -2,13 +2,14 @@
 use crate::job::{self, check};
 use anyhow::{Context, Result, ensure};
 use std::{
-    ffi::c_void,
+    ffi::{OsString, c_void},
+    fs,
     mem::size_of,
     os::windows::{
         io::{AsRawHandle, RawHandle},
         process::CommandExt,
     },
-    path::PathBuf,
+    path::{Component, Path, PathBuf, Prefix},
     process::Command,
     ptr::null_mut,
     time::{Duration, Instant},
@@ -114,7 +115,92 @@ impl Run {
 }
 
 pub fn cargo(args: &[String]) -> Result<Command> {
-    cargo_program("cargo", args)
+    let mut cmd = cargo_program("cargo", args)?;
+    apply_compile_cache(&mut cmd, |k| std::env::var_os(k));
+    Ok(cmd)
+}
+
+pub fn apply_compile_cache(cmd: &mut Command, env: impl Fn(&str) -> Option<OsString>) {
+    if env("RUSTC_WRAPPER").is_some() {
+        return;
+    }
+    let Ok(wrapper) = which::which_in("sccache", env("PATH"), ".") else {
+        return;
+    };
+    let explicit_dir = env("SCCACHE_DIR").filter(|v| !v.is_empty()).map(PathBuf::from);
+    let cache_dir = match explicit_dir {
+        Some(dir) => dir,
+        None => {
+            let system_drive = env("SYSTEMDRIVE")
+                .and_then(|v| v.into_string().ok())
+                .unwrap_or_else(|| "C:".into());
+            let mut candidates = Vec::new();
+            if let Ok(cwd) = std::env::current_dir() {
+                if let Some(common) = git_common_checkout(&cwd) {
+                    candidates.push(common);
+                }
+                candidates.push(cwd);
+            }
+            if let Ok(exe) = std::env::current_exe() {
+                candidates.push(exe);
+            }
+            let Some(dir) = non_system_cache_dir(&candidates, &system_drive) else {
+                return;
+            };
+            dir
+        }
+    };
+    cmd.env("RUSTC_WRAPPER", wrapper).env("SCCACHE_DIR", cache_dir);
+    // sccache cannot cache rustc invocations with -C incremental=...; disable unless caller opted in.
+    if env("CARGO_INCREMENTAL").is_none() {
+        cmd.env("CARGO_INCREMENTAL", "0");
+    }
+}
+
+fn drive_prefix(path: &Path) -> Option<String> {
+    let abs = std::path::absolute(path).ok()?;
+    match abs.components().next()? {
+        Component::Prefix(p) => match p.kind() {
+            Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
+                Some(format!("{}:", (letter as char).to_ascii_uppercase()))
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn non_system_cache_dir(candidates: &[PathBuf], system_drive: &str) -> Option<PathBuf> {
+    for path in candidates {
+        if let Some(drive) = drive_prefix(path) {
+            if !drive.eq_ignore_ascii_case(system_drive.trim()) {
+                return Some(PathBuf::from(format!("{drive}\\wc-sccache")));
+            }
+        }
+    }
+    None
+}
+
+fn git_common_checkout(start: &Path) -> Option<PathBuf> {
+    let root = start.ancestors().find(|dir| dir.join(".git").exists())?;
+    let dot_git = root.join(".git");
+    if !dot_git.is_file() {
+        return Some(root.to_path_buf());
+    }
+    let pointer = fs::read_to_string(&dot_git).ok()?;
+    let gitdir = PathBuf::from(pointer.trim().strip_prefix("gitdir:")?.trim());
+    let gitdir = if gitdir.is_absolute() {
+        gitdir
+    } else {
+        root.join(gitdir)
+    };
+    let common = gitdir.join("commondir");
+    let git = if common.is_file() {
+        gitdir.join(fs::read_to_string(common).ok()?.trim())
+    } else {
+        gitdir
+    };
+    Some(std::path::absolute(git).ok()?.parent()?.to_path_buf())
 }
 
 fn cargo_program(program: &str, args: &[String]) -> Result<Command> {
@@ -225,5 +311,83 @@ fn measure(cmd: &mut Command, each: usize, total: Option<usize>, timeout: Option
             peak_mb: limits.peak_process_memory as f64 / 1048576.,
             processes: counts.total,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    #[test]
+    fn cache_dir_prefers_non_system_drive_and_refuses_system_drive() {
+        assert_eq!(
+            non_system_cache_dir(&[PathBuf::from(r"S:\wc-worktrees\infra-queue")], "C:"),
+            Some(PathBuf::from(r"S:\wc-sccache"))
+        );
+        assert_eq!(
+            non_system_cache_dir(
+                &[
+                    PathBuf::from(r"C:\Users\Sean\AppData\Local\worktree"),
+                    PathBuf::from(r"S:\github\wow-companion")
+                ],
+                "C:"
+            ),
+            Some(PathBuf::from(r"S:\wc-sccache"))
+        );
+        assert_eq!(
+            non_system_cache_dir(&[PathBuf::from(r"C:\repo")], "c:"),
+            None
+        );
+    }
+
+    #[test]
+    fn compile_cache_opt_in_and_overrides() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/cache-unit-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let fake = dir.join("sccache.cmd");
+        fs::write(&fake, "@echo off\r\n").unwrap();
+
+        let envs = |map: &[(&str, &str)]| {
+            let map: HashMap<String, OsString> = map
+                .iter()
+                .map(|(k, v)| (k.to_string(), OsString::from(v)))
+                .collect();
+            let mut cmd = Command::new("cargo");
+            apply_compile_cache(&mut cmd, |k| map.get(k).cloned());
+            cmd.get_envs()
+                .filter_map(|(k, v)| Some((k.to_string_lossy().into_owned(), v?.to_string_lossy().into_owned())))
+                .collect::<HashMap<_, _>>()
+        };
+
+        // Absent from PATH: no wrapper, no env changes.
+        assert!(envs(&[("PATH", "")]).is_empty());
+
+        // Present on PATH: enables RUSTC_WRAPPER, puts SCCACHE_DIR on non-system drive, disables incremental.
+        let path_str = dir.to_str().unwrap();
+        let active = envs(&[("PATH", path_str), ("SYSTEMDRIVE", "Z:")]);
+        assert!(active["RUSTC_WRAPPER"].to_ascii_lowercase().ends_with("sccache.cmd"));
+        assert!(active["SCCACHE_DIR"].ends_with(r":\wc-sccache"));
+        assert!(!active["SCCACHE_DIR"].to_ascii_uppercase().starts_with("Z:"));
+        assert_eq!(active["CARGO_INCREMENTAL"], "0");
+
+        // Never writes a cache onto the system drive when SCCACHE_DIR is unset.
+        if let Some(current_drive) = drive_prefix(&dir) {
+            assert!(envs(&[("PATH", path_str), ("SYSTEMDRIVE", &current_drive)]).is_empty());
+        }
+
+        // Explicit empty RUSTC_WRAPPER opts out.
+        assert!(envs(&[("PATH", path_str), ("RUSTC_WRAPPER", "")]).is_empty());
+
+        // Explicit SCCACHE_DIR and CARGO_INCREMENTAL are preserved.
+        let custom = envs(&[
+            ("PATH", path_str),
+            ("SCCACHE_DIR", r"S:\custom-cache"),
+            ("CARGO_INCREMENTAL", "1"),
+        ]);
+        assert_eq!(custom["SCCACHE_DIR"], r"S:\custom-cache");
+        assert!(!custom.contains_key("CARGO_INCREMENTAL"));
+
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
