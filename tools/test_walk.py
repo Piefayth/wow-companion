@@ -638,10 +638,7 @@ def _walk_runner():
     global _WALK_RUN
     if _WALK_RUN is None:
         root = os.path.join(os.path.dirname(HERE), "addon")
-        lua = luagame.runtime()
-        lua.execute(luagame.ENCODING)
-        lua.execute("WC = {} WC.Travel = {} InCombatLockdown = function() return false end")
-        lua.execute(open(os.path.join(os.path.dirname(HERE), "addon", "WowCompanion_Travel", "Walk.lua"), encoding="utf-8").read())
+        lua = tw.walk_reader()
         g = lua.globals()
 
         def load(n):

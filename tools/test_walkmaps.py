@@ -37,7 +37,7 @@ import sys
 import numpy as np
 
 import guard
-from harness_walk import (ROOT, TILE, WATER, bake, check, ground, joined, lua_maps, luagame,
+from harness_walk import (ROOT, TILE, WATER, bake, check, ground, joined, lua_maps, luagame, walk_reader,
                           mesh, one, pack, problems, quad, ramp, slab, wall, wall_x)
 from geometry import MAGMA
 
@@ -253,6 +253,7 @@ def bytes_cases(M_flat2, M_reach):
         return lua.execute("local WC = {Travel={Maps={}}}\n" + source + "return WC.Travel.Maps[1].dataset")
 
     check("9 dataset binds polygon numbers to the same tiles", dataset(tiles) == dataset(tiles.copy()) != dataset({}))
+    lua.globals().WC.Travel.Maps[1].dataset = dataset(tiles)
     key = 31 * 64 + 31
     A = M.adts[31, 31]
     v, P, po, turn = pack.order(A)
@@ -327,6 +328,30 @@ end""")(S)
 
     check("9 changing reach and asking the Compendium for ground never resample a polygon", resume() == npl)
 
+    # Only SavedVariables cross this boundary. The second session can answer
+    # both readers with no polygon data, including a different player's reach.
+    save = lua.eval("SAVE_LITERAL(WowCompanionGroundDB)")
+
+    def reload_tile(digest, corrupt=False):
+        fresh, _ = lua_maps({1: (tiles, head)})
+        fresh.execute("WowCompanionGroundDB=" + save)
+        d = fresh.globals().WC.Travel.Maps[1]
+        d.dataset = digest
+        if corrupt:
+            fresh.globals().WowCompanionGroundDB[1].tiles[key] = "broken"
+        return fresh, d
+
+    fresh, d = reload_tile(dataset(tiles))
+    d.tiles[key] = None
+    same_cells(want, ground_read(fresh, 1, key), "9 saved ground without loading the tile")
+    same_cells((kinds, spread, floors), ground_read(fresh, 1, key, reach=fresh.eval("{got={}}")),
+               "9 saved samples filtered by this session's reach")
+    for digest, corrupt in [(dataset({}), False), (dataset(tiles), True)]:
+        fresh, d = reload_tile(digest, corrupt)
+        rebuilt = ground_read(fresh, 1, key, budget=3)
+        same_cells(want, rebuilt, "9 changed or damaged ground resampled")
+        assert rebuilt[3] == got[3]
+
     # seams: Lua's the same as Python's
     M = M_flat2
     tiles, head = pack.pack(M)
@@ -400,10 +425,7 @@ def shipped(each=4, maps=(0, 1)):
         main = os.path.join(root, "WowCompanion_Walk%d" % m)
         if not os.path.isdir(main):
             continue
-        lua = luagame.runtime()
-        lua.execute(luagame.ENCODING)
-        lua.execute("WC = {} WC.Travel = {} InCombatLockdown = function() return false end")
-        lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Travel", "Walk.lua"), encoding="utf-8").read())
+        lua = walk_reader()
         header = open(os.path.join(main, "Map.lua"), encoding="ascii").read()
         lua.execute(header)
         keys = []

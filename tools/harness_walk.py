@@ -94,15 +94,20 @@ def one(tris, liquids=(), seeds=()):
     return joined({(31, 31): (tris, liquids)}, seeds)
 
 
-def lua_maps(maps, slice_items=None):
-    """A Lua runtime with Travel's Walk.lua and the Compendium's Sources.lua over packed maps ({map id: (tiles,
-    head)}): T.Maps filled as the maps' addons would, each map's part loaded at once."""
+def walk_reader():
     lua = luagame.runtime()
     lua.execute(luagame.ENCODING)
-    lua.execute("WC = {} WC.Travel = {} HarvestChecklist = { Game = { AddOnExists = function() return true end, LoadAddOn = function() end } }")
-    lua.execute("InCombatLockdown = function() return false end local t = 0 debugprofilestop = function() t = t + 0.01 return t end")
+    lua.execute("WC = {Travel={}, Saved=function(_,name) _G[name]={} end} InCombatLockdown = function() return false end")
     lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Travel", "Walk.lua"), encoding="utf-8").read())
+    return lua
+
+
+def lua_maps(maps, slice_items=None):
+    """Load packed maps and the Compendium's Sources.lua into a fresh reader."""
+    lua = walk_reader()
     lua.execute("""
+HarvestChecklist = { Game = { AddOnExists = function() return true end, LoadAddOn = function() end } }
+local t = 0 debugprofilestop = function() t = t + 0.01 return t end
 local T = WC.Travel
 T.Game.AddOnExists = function(n) return MAPS_HAVE[n] == true end
 T.Game.LoadAddOn = function(n) return true end
