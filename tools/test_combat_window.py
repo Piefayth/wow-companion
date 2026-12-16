@@ -906,18 +906,20 @@ local normalRan, combatRan, combatBudget = 0, 0, nil
 WC.Background(function() normalRan = normalRan + 1 return false end)
 WC.Background(function(stop) combatRan = combatRan + 1 combatBudget = stop - CPU_TIME return false end, nil, true, true)
 local bgK = WC.Kept("Background")
-local runs, queue = 0, bgK.deferred
-WC.Schedule({step=function() runs = runs + 1 return true end}, 1)
+local runs = 0
+local nonCombat = {step=function() runs = runs + 1 return true end}
+WC.Schedule(nonCombat, 1)
+WC.Input()
 ENTER_COMBAT()
 bgK.lastStart = nil
 TICK(0.016, true)
-assert(normalRan == 0 and combatRan == 0 and runs == 0 and not queue.head)
+assert(normalRan == 0 and combatRan == 0 and runs == 0 and WC.Scheduled(nonCombat, 1))
 TICK(0.016, true)
 assert(normalRan == 0 and combatRan == 1 and math.abs(combatBudget - WC.SLICE) < 0.001)
-assert(runs == 0 and queue.head and queue == bgK.deferred)
+assert(runs == 0 and WC.Scheduled(nonCombat, 1) and not bgK.deferred.head)
 LEAVE_COMBAT()
 TICK(0.016, true)
-assert(runs == 1 and not queue.head and queue == bgK.deferred)
+assert(runs == 1 and not WC.Scheduled(nonCombat) and not bgK.deferred.head)
 
 -- Capture pre-dev-load hook identities so DEV_LOAD_RERUN_ASSERT proves closures were replaced!
 local preHooks = WC.Kept("Window/Keys").hooks
