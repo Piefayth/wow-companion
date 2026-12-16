@@ -24,7 +24,8 @@ def expand(path):
 def references(text, roots):
     for span in SPAN.finditer(text):
         for token in (span[2] or span[4] or '').split():
-            path = token.strip("'\"").replace("\\", "/").removeprefix("./")
+            value = re.sub(r"^--[\w-]+=", "", token)
+            path = value.strip("'\"").replace("\\", "/").removeprefix("./")
             folder, slash, _ = path.partition("/")
             if slash and folder in roots and "<" not in path:
                 yield from expand(re.sub(r":(?:\d[\d,-]*|:[\w:]+)$", "", path).rstrip("/"))
@@ -59,6 +60,7 @@ def examples(roots):
         "docs/wow-ui-source", "crates/wc-dev/target/release/wc-dev.exe",
         "tools/no_such_tool.py", "src/{main,no_such}.rs", "docs/no_such/",
         "python -I tools/guard.py tools/no_such_test.py",
+        "wc-dev cargo test --manifest-path=crates/wrong/Cargo.toml",
         "worker/no_such.py", "assets/no_such.png", ".github/workflows/no_such.yml",
         "python tools/missing.py\n//! tools/also_missing.py --check",
     ]
@@ -70,7 +72,7 @@ def examples(roots):
     assert gone == {
         "tools/no_such_tool.py", "src/no_such.rs", "docs/no_such", "tools/no_such_test.py",
         "worker/no_such.py", "assets/no_such.png", ".github/workflows/no_such.yml",
-        "tools/missing.py", "tools/also_missing.py", "tools/fenced.py",
+        "tools/missing.py", "tools/also_missing.py", "tools/fenced.py", "crates/wrong/Cargo.toml",
     }, gone
 
 

@@ -81,8 +81,9 @@ paddles, back buttons and touchpads are extras a player may use, never required.
 
 Each addon, crate, `src/*.rs` module and agent CLI has a line here. Its entry file's header holds the rest.
 `python -I tools/guard.py tools/test_repository_paths.py` checks this index and the paths in backticks
-in tracked text, including command arguments. Paths starting with a top-level repository folder must
-exist or be ignored by Git. History, looks, proposals, release notes and reviews keep the paths of their day.
+in tracked text. It checks whitespace-separated words and values in `--option=value` arguments.
+Paths starting with a top-level repository folder must exist or be ignored by Git.
+History, looks, proposals, release notes and reviews keep the paths of their day.
 
 The PC side:
 
