@@ -889,9 +889,19 @@ end
 -- Only riding can be identified from a title alone. All other answers
 -- require a vendor, a trainer, or evidence of an offered window.
 FX.ans = FX.ans or setmetatable({},{__mode="k"})
+FX.ansMeta = FX.ansMeta or setmetatable({},{__mode="k"})
 function FX.answersOf(e, wanted)
 	local a = FX.ans[e]
-	if a then return a end
+	if a then
+		local m = FX.ansMeta[a]
+		if not m then return a end
+		local npcVer = e.npc and C.NpcVersion(e.npc) or 0
+		local rev = B.EntityRev(e.npc and "npc" or "object", e.npc or e.object)
+		if m.npcVer == npcVer and m.rev == rev and m.claims == e.claims and m.pack == C.Claims.Generation() then
+			return a
+		end
+		FX.ans[e] = nil
+	end
 	a = {}
 	local evidence = e.vendor or e.trainer ~= nil or next(e.windows) or e.gossip and next(e.gossip)
 		or e.claims and next(e.claims.windows)
@@ -901,7 +911,15 @@ function FX.answersOf(e, wanted)
 			if answer~="no" then a[p.key]=answer end
 		end
 	end
-	if not wanted then FX.ans[e] = a end
+	if not wanted then
+		FX.ans[e] = a
+		FX.ansMeta[a] = {
+			npcVer = e.npc and C.NpcVersion(e.npc) or 0,
+			rev = B.EntityRev(e.npc and "npc" or "object", e.npc or e.object),
+			claims = e.claims,
+			pack = C.Claims.Generation(),
+		}
+	end
 	return a
 end
 -- What verifies need p on an unverified NPC ("Open its shop", "Talk to it").

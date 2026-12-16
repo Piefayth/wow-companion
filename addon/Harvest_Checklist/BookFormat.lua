@@ -41,8 +41,9 @@ end
 Fmt.PENDING = "…"
 
 -- Pages and cached sections record wanted IDs; per-ID arrival sequence numbers invalidate only awaited caches.
-local arrivedSeq = 0
-local arrivedAt = {}
+Fmt.arrivedSeq = (Fmt.arrivedSeq or 0) + 1
+Fmt.arrivedAt = Fmt.arrivedAt or {}
+local arrivedAt = Fmt.arrivedAt
 Fmt.wants = Fmt.wants or { items = {}, spells = {}, quests = {}, npcs = {} }
 local curWants = Fmt.wants
 Fmt.askedItems = curWants.items
@@ -52,15 +53,15 @@ function Fmt.want(kind, id)
 	local set = curWants[kind]
 	if set then set[id] = true end
 end
-function Fmt.arrivalSeq() return arrivedSeq end
+function Fmt.arrivalSeq() return Fmt.arrivedSeq end
 function Fmt.arrived(kind, id)
-	arrivedSeq = arrivedSeq + 1
+	Fmt.arrivedSeq = Fmt.arrivedSeq + 1
 	local a = arrivedAt[kind]
 	if not a then a = {}; arrivedAt[kind] = a end
-	a[id] = arrivedSeq
+	a[id] = Fmt.arrivedSeq
 end
 function Fmt.current(wants, since)
-	if arrivedSeq == since then return true end
+	if Fmt.arrivedSeq == since then return true end
 	for kind, a in pairs(arrivedAt) do
 		local set = wants[kind]
 		if set then
