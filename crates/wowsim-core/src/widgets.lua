@@ -594,4 +594,26 @@ local function keyboard(key,text)
         end
     end
 end
-return {combat=combat,tick=tick,event=event,trigger=trigger,click=click,mouse=mouse,keyboard=keyboard}
+
+-- Capture the host's tables once its APIs are installed, before the first addon runs.
+local function secure()
+    local roots,snaps={},{}
+    local function snapshot(t)
+       if type(t)~="table" or snaps[t] then return end
+       local s={}
+       snaps[t]=s
+       for k,v in pairs(t) do s[k]=v snapshot(v) end
+    end
+    for name,v in pairs(_G) do
+       if name:match("^C_") or name=="Enum" or name=="UIParent" or name=="GameTooltip" then
+           roots[name]=v snapshot(v)
+       end
+    end
+    function issecurevariable(t,k)
+       if k==nil then k,t=t,_G end
+       local base=t==_G and roots or snaps[t]
+       if not base or base[k]~=nil and base[k]==t[k] then return true end
+       return false,"Addon"
+    end
+end
+return {combat=combat,tick=tick,event=event,trigger=trigger,click=click,mouse=mouse,keyboard=keyboard,secure=secure}

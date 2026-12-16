@@ -1,15 +1,9 @@
 //! Eager Companion group, transitive requirements and present optional dependencies.
 use crate::vm::Simulator;
-use mlua::{Error, Result, Table};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fs,
-    path::Path,
-};
+use mlua::{Error, Function, Lua, LuaSerdeExt, Result, Table};
+use std::{collections::BTreeMap, fs, path::Path};
 #[derive(Default)]
 struct Toc {
-    group: bool,
-    lazy: bool,
     required: Vec<String>,
     optional: Vec<String>,
     files: Vec<String>,
@@ -27,12 +21,10 @@ fn parse(src: &str) -> Toc {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(String::from);
-            match key {
-                "Group" => t.group = val == "WowCompanion",
-                "Dependencies" | "RequiredDeps" | "Deps" | "Dep" => t.required.extend(names),
-                "OptionalDeps" => t.optional.extend(names),
-                "LoadOnDemand" => t.lazy = matches!(val, "1" | "true" | "yes"),
-                _ => {}
+            if key == "RequiredDeps" || key.starts_with("Dep") {
+                t.required.extend(names);
+            } else if key == "OptionalDeps" {
+                t.optional.extend(names);
             }
         } else if !line.starts_with('#') && !line.is_empty() {
             t.files.push(line.replace('\\', "/"))
@@ -40,54 +32,40 @@ fn parse(src: &str) -> Toc {
     }
     t
 }
-fn order(all: &BTreeMap<String, Toc>) -> Result<Vec<String>> {
-    let mut wanted = BTreeSet::new();
-    let mut queue: Vec<_> = all
-        .iter()
-        .filter(|(_, t)| t.group && !t.lazy)
-        .map(|(k, _)| k.clone())
-        .collect();
-    while let Some(name) = queue.pop() {
-        if wanted.insert(name.clone()) {
-            let t = all
-                .get(&name)
-                .ok_or_else(|| Error::runtime(format!("missing dependency {name}")))?;
-            queue.extend(t.required.iter().cloned())
+
+fn catalog(lua: &Lua, all: &BTreeMap<String, Toc>) -> Result<(Table, Table)> {
+    let specs = lua.create_table()?;
+    let roots = lua.create_table()?;
+    for (name, t) in all {
+        let info = lua.create_table()?;
+        info.set("meta", lua.to_value(&t.metadata)?)?;
+        info.set("requires", lua.to_value(&t.required)?)?;
+        info.set("optional", lua.to_value(&t.optional)?)?;
+        specs.set(name.as_str(), info)?;
+        if t.metadata.get("Group").is_some_and(|g| g == "WowCompanion") {
+            roots.raw_push(name.as_str())?;
         }
     }
-    fn visit(
-        name: &str,
-        all: &BTreeMap<String, Toc>,
-        wanted: &BTreeSet<String>,
-        seen: &mut BTreeSet<String>,
-        out: &mut Vec<String>,
-    ) -> Result<()> {
-        if !seen.insert(name.into()) {
-            return if out.iter().any(|n| n == name) {
-                Ok(())
-            } else {
-                Err(Error::runtime(format!("dependency cycle through {name}")))
-            };
-        }
-        let t = &all[name];
-        for dep in t
-            .required
-            .iter()
-            .chain(&t.optional)
-            .filter(|d| wanted.contains(*d))
-        {
-            visit(dep, all, wanted, seen, out)?
-        }
-        out.push(name.into());
-        Ok(())
-    }
-    let mut seen = BTreeSet::new();
-    let mut out = vec![];
-    for name in &wanted {
-        visit(name, all, &wanted, &mut seen, &mut out)?
-    }
-    Ok(out)
+    Ok((specs, roots))
 }
+
+fn prepare(
+    lua: &Lua,
+    (specs, roots): (Table, Table),
+    files: Function,
+    event: Function,
+) -> Result<Function> {
+    let plan: Function = lua
+        .load(include_str!("addons.lua"))
+        .set_name("@addons.lua")
+        .call((specs, files, event))?;
+    let (next, problem): (Function, Option<String>) = plan.call(roots)?;
+    if let Some(problem) = problem {
+        return Err(Error::runtime(problem));
+    }
+    Ok(next)
+}
+
 impl Simulator {
     pub fn boot(&self, root: &Path) -> Result<Vec<String>> {
         self.boot_with(root, 3, None)
@@ -107,20 +85,8 @@ impl Simulator {
                 all.insert(name, parse(&fs::read_to_string(path)?));
             }
         }
-        let names = order(&all)?;
         let lua = &self.lua;
-        let meta = lua.create_table()?;
-        for (name, t) in &all {
-            let info =
-                lua.create_table_from(t.metadata.iter().map(|(k, v)| (k.as_str(), v.as_str())))?;
-            info.set(
-                "requires",
-                lua.create_sequence_from(t.required.iter().map(String::as_str))?,
-            )?;
-            info.set("lazy", t.lazy)?;
-            meta.set(name.as_str(), info)?;
-        }
-        let keys = lua.create_sequence_from(all.keys().map(String::as_str))?;
+        let addons = catalog(lua, &all)?;
         let root = root.to_owned();
         let files = lua.create_function(move |lua, name: String| {
             let toc = all
@@ -154,20 +120,17 @@ impl Simulator {
 
             Ok(())
         })?;
-        let event = lua
-            .named_registry_value::<Table>("dispatch")?
-            .get::<mlua::Function>("event")?;
-        let load: mlua::Function = lua
-            .load(include_str!("addons.lua"))
-            .set_name("@addons.lua")
-            .call((keys, meta, files, event))?;
-        for name in &names {
-            load.call::<()>(name.as_str())?;
+        let dispatch = lua.named_registry_value::<Table>("dispatch")?;
+        let next = prepare(lua, addons, files, dispatch.get("event")?)?;
+        dispatch.get::<Function>("secure")?.call::<()>(())?;
+        let mut names = Vec::new();
+        while let Some(name) = next.call::<Option<String>>(())? {
             if name == "Harvest"
                 && let Some(script) = fixture
             {
                 lua.load(script).set_name("@fixtures.lua").exec()?;
             }
+            names.push(name);
         }
         lua.globals()
             .set("IsLoggedIn", lua.create_function(|_, ()| Ok(true))?)?;
@@ -184,6 +147,70 @@ impl Simulator {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn boot(graph: &BTreeMap<String, Toc>) -> Result<Lua> {
+        let lua = Lua::new();
+        lua.load("C_AddOns, log, events = {}, {}, {}").exec()?;
+        let files = lua
+            .load("return function(n) table.insert(log, n) end")
+            .eval()?;
+        let event = lua
+            .load(
+                r#"return function(e, n)
+            assert(e == "ADDON_LOADED" and C_AddOns.IsAddOnLoaded(n))
+            assert(log[#events+1] == n)
+            table.insert(events, n)
+        end"#,
+            )
+            .eval()?;
+        let next = prepare(&lua, catalog(&lua, graph)?, files, event);
+        assert_eq!(lua.globals().get::<Table>("log")?.raw_len(), 0);
+        let next = next?;
+        while next.call::<Option<String>>(())?.is_some() {}
+        Ok(lua)
+    }
+
+    #[test]
+    fn demand_checks_the_whole_chain_before_files_or_events() -> Result<()> {
+        let mut graph = BTreeMap::from([
+            (
+                "Tile".into(),
+                parse(
+                    "## Group: WowCompanion\n## LoadOnDemand: 1\n## Dependencies: Base, Header\n## OptionalDeps: Absent",
+                ),
+            ),
+            ("Base".into(), parse("## LoadOnDemand: 1")),
+        ]);
+        boot(&graph)?
+            .load(
+                r#"
+            local A = C_AddOns
+            for i = 1, 2 do
+                local ok, why = A.IsAddOnLoadable("Tile", nil, true)
+                assert(not ok and why == "DEP_MISSING")
+                local loaded, reason = A.LoadAddOn("Tile")
+                assert(not loaded and reason == why)
+                assert(#log == 0 and #events == 0 and not A.IsAddOnLoaded("Base"))
+            end
+        "#,
+            )
+            .exec()?;
+        graph.insert(
+            "Header".into(),
+            parse("## LoadOnDemand: 1\n## RequiredDeps: Base"),
+        );
+        boot(&graph)?
+            .load(
+                r#"
+            local A = C_AddOns
+            assert(A.IsAddOnLoadable("Tile", nil, true))
+            assert(#log == 0 and #events == 0)
+            assert(A.LoadAddOn("Tile") and A.LoadAddOn("Tile"))
+            assert(table.concat(log, ",") == "Base,Header,Tile" and #events == 3)
+        "#,
+            )
+            .exec()
+    }
 
     #[test]
     fn eager_closure_orders_optional_members_and_loads_required_lazy_addons() {
@@ -205,7 +232,11 @@ mod tests {
             ),
         ]);
         assert_eq!(graph["A"].files, ["Path/file.lua"]);
-        assert_eq!(order(&graph).unwrap(), ["C", "B", "A"]);
+        let lua = boot(&graph).unwrap();
+        assert_eq!(
+            lua.globals().get::<Vec<String>>("log").unwrap(),
+            ["C", "B", "A"]
+        );
     }
 
     #[test]
@@ -215,12 +246,17 @@ mod tests {
             parse("## Group: WowCompanion\n## Dependencies: B"),
         )]);
         assert!(
-            order(&graph)
+            boot(&graph)
                 .unwrap_err()
                 .to_string()
-                .contains("missing dependency B")
+                .contains("A requires B (DEP_MISSING)")
         );
         graph.insert("B".into(), parse("## Dependencies: A"));
-        assert!(order(&graph).unwrap_err().to_string().contains("cycle"));
+        assert!(
+            boot(&graph)
+                .unwrap_err()
+                .to_string()
+                .contains("DEP_CIRCULAR")
+        );
     }
 }
