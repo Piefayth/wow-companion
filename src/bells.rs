@@ -36,7 +36,7 @@
 use std::{
     fs, io,
     path::Path,
-    thread,
+    sync::LazyLock, thread,
     time::{Duration, Instant},
 };
 
@@ -47,7 +47,7 @@ const MILLIS: u32 = 500;
 const PATIENCE: Duration = Duration::from_secs(3);
 
 /// The bell's bytes: half a second of silence, over the cache threshold.
-pub fn bell() -> Vec<u8> {
+static BELL: LazyLock<Vec<u8>> = LazyLock::new(|| {
     let bits = 16u16;
     let block = u32::from(CHANNELS) * u32::from(bits / 8);
     let data = RATE * block * MILLIS / 1000;
@@ -66,6 +66,10 @@ pub fn bell() -> Vec<u8> {
     wav.extend_from_slice(&data.to_le_bytes());
     wav.resize(44 + data as usize, 0);
     wav
+});
+
+pub fn bell() -> &'static [u8] {
+    &BELL
 }
 
 /// The silent bell: 10 ms of sound, finished long before the addon asks at
@@ -106,7 +110,7 @@ pub fn empty(path: &Path) -> io::Result<()> {
 /// The writer verifies the whole signal on takeover. A partial file, the
 /// quiet WAV (same length), and a read error cannot certify a completed ring.
 pub(crate) fn rung(path: &Path) -> io::Result<bool> {
-    Ok(fs::read(path)? == bell())
+    Ok(fs::metadata(path)?.len() == bell().len() as u64 && fs::read(path)? == bell())
 }
 
 /// Ring: half a second of sound, still playing when the addon checks.
@@ -153,8 +157,7 @@ pub(crate) fn patiently(path: &Path, what: &str, mut attempt: impl FnMut() -> io
 /// full game restart to be seen.
 pub(crate) const SLOTS: u32 = 512;
 
-// A session polls one set. Leave it alone after use until another
-// session takes ownership and clears the unused suffix.
+// A session polls one set. The writer empties the others before reuse.
 pub(crate) const SETS: u64 = 3;
 
 pub(crate) const STREAM_BELLS: u16 = 16;

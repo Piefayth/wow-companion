@@ -687,7 +687,7 @@ fn a_fact_can_arrive_before_the_save_but_never_choose_a_destination() {
     assert_eq!(field(&w.mail_text(), "bell"), Some(2));
 }
 
-fn regressions() -> [(u64, Vec<Ev>); 12] {
+fn regressions() -> [(u64, Vec<Ev>); 13] {
     use Ev::*;
     [
         (201, vec![Open, Reload, Crash, Settle, Crash, Settle, SeenStale, Now(42), Seen]),
@@ -702,6 +702,7 @@ fn regressions() -> [(u64, Vec<Ev>); 12] {
         (205, vec![Open, Reload, Crash, Settle, Reload, Settle, SeenStale, Now(42), Seen]),
         (211, vec![Open, Reload, Now(1), Reload, Settle, Reload, Settle, Reload, Settle]),
         (212, vec![Open, Reload, Now(1), Reload, Settle, Reload, Settle, Close, Open, Settle]),
+        (213, vec![Open, Reload, Now(53), Reload, Reload, Reload]),
     ]
 }
 

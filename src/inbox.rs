@@ -339,7 +339,7 @@ pub(crate) trait Io {
     fn rung(&self, set: u64, n: u32) -> io::Result<bool>;
     fn outcome(&mut self, msg: &Msg, result: Result<u32, &str>);
     fn ring(&mut self, set: u64, n: u32) -> io::Result<()>;
-    /// Clear only the unused suffix when this set changes hands.
+    /// Keep exactly the committed prefix of this set.
     fn empty(&mut self, set: u64, count: u32) -> io::Result<()>;
     /// The pad's alert: nothing can reach the game to say what it must.
     fn alert(&mut self);
@@ -465,7 +465,11 @@ impl Writer {
         let mut writes = Writes::for_session(old, &session);
         let visible = writes.reduce(batch)?;
         let count = writes.writes.len() as u32;
-        if changed && session.game.is_some() { io.empty(session.set(), count)?; }
+        if changed || self.committed.is_none() {
+            for set in 0..bells::SETS {
+                io.empty(set, if set == session.set() { count } else { 0 })?;
+            }
+        }
         let mut wake = false;
         if changed { io.cursor_problem(None); }
         let mut waiting = None;
@@ -600,6 +604,11 @@ mod tests {
         let local = wow_companion_settings::made_dir().unwrap();
         let addons = root.join("Interface/AddOns");
         fs::create_dir_all(addons.join(MAILBOX)).unwrap();
+        let signals = addons.join(LINK).join("Signals");
+        fs::create_dir_all(&signals).unwrap();
+        for set in 0..bells::SETS {
+            for n in 1..=SLOTS { fs::write(signals.join(bells::bell_name(set, n)), []).unwrap(); }
+        }
         let outlet = ledger::Outlet { retire: |_,_,_| {}, changed: || {}, post: |_,_| {}, numbered: |_| unreachable!() };
         let observe = |path: &Path| Session::saved(path, None).ok_or_else(|| io::Error::other("ambiguous save"));
         let start = || open(&mut Disk { addons: &addons, observe, cursor: None }, true, &[], outlet);
