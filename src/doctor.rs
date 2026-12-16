@@ -24,7 +24,7 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
         Identity::Multiple => line(false, "game", "Multiple clients. Run only the selected Forever client."),
         Identity::Unknown => line(false, "game", "Cannot verify the running Wow.exe against the selected folder."),
     }
-    let session = crate::session::Session::read(addons);
+    let session = crate::session::Session::now(addons).ok();
     match &session {
         None => line(false, "account", "Ambiguous or incomplete Link save. Log in and /reload, then restart the companion."),
         Some(s) if s.account.is_none() => line(true, "account", "First login. Use /reload to enable private mail."),

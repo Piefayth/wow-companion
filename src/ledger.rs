@@ -548,7 +548,7 @@ pub(crate) mod disk {
     {
         let bytes = match fs::read(path) {
             Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
-            result => result.map_err(|err| io::Error::new(err.kind(), format!("{}: {err}", path.display())))?,
+            result => result?,
         };
         let invalid = |why: &str| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {why}", path.display()));
         let mut json: Value = serde_json::from_slice(&bytes).map_err(|_| invalid("invalid or incomplete JSON"))?;
@@ -642,7 +642,7 @@ pub(crate) fn open(session: &crate::session::Session, agents: bool, runs: &[(u64
     let saves = local.join("WTF/Account/Test/SavedVariables");
     fs::create_dir_all(&saves)?;
     fs::write(saves.join("WowCompanion_Link.lua"), format!(r#"WowCompanionLinkDB = {{["mailOwner"]="Player-Test",["loads"]={}}}"#, session.loads))?;
-    let verified = crate::session::Session::saved(&addons, None).unwrap();
+    let verified = crate::session::Session::saved(&addons).unwrap();
     prepare(local.join("ledger.json"), &addons, &verified, agents)?.open(agents, runs, issued, outlet)
 }
 

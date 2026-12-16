@@ -284,19 +284,26 @@ fn sender(addons: &Path, mut writer: inbox::Writer, allow: fn(&Msg) -> bool) {
                 Err(err) => eprintln!("cannot reserve progress: {err}"),
             }
         }
-        let (pending, error) = deliver_batch(&mut writer, &mut inbox::Disk::new(addons), batch, allow);
+        let mut disk = inbox::Disk::new(addons);
+        let (pending, error) = deliver_batch(&mut writer, &mut disk, batch, allow);
         crate::ledger::mailbox_problem(error.as_ref().map(ToString::to_string));
         let mut q = queue();
-        q.delivering = false;
-        if !pending.is_empty() {
-            if q.closed {
-                q.failure = error;
-            } else {
-                q.waiting.splice(..0, pending);
-                // Pace only failed I/O at the session watcher's cadence.
-                drop(MOVED.wait_timeout(q, session::RETRY).unwrap_or_else(|p| p.into_inner()));
+        if let Some(error) = error {
+            // A refusal parks the batch. Check only its inputs until one
+            // changes. New traffic cannot override the refused destination.
+            while !q.closed {
+                drop(q);
+                let changed = disk.changed();
+                q = queue();
+                if changed || q.closed { break }
+                q = MOVED.wait_timeout_while(q, session::RETRY, |q| !q.closed)
+                    .unwrap_or_else(|p| p.into_inner()).0;
+                if crate::transient(&error) { break }
             }
+            if q.closed { q.failure = Some(error); }
+            else { q.waiting.splice(..0, pending); }
         }
+        q.delivering = false;
         MOVED.notify_all();
     }
 }
@@ -337,6 +344,19 @@ pub(crate) fn slot_name(slot: u32) -> String {
 mod tests {
     use super::*;
     use crate::message::State;
+
+    #[test]
+    fn a_refusal_cannot_select_a_timed_retry() {
+        use io::ErrorKind::*;
+        for kind in [InvalidData, InvalidInput, PermissionDenied, Other, NotFound] {
+            assert!(!crate::transient(&io::Error::from(kind)));
+        }
+        for kind in [Interrupted, TimedOut, WouldBlock] {
+            assert!(crate::transient(&io::Error::from(kind)));
+        }
+        #[cfg(windows)]
+        for code in [32, 33] { assert!(crate::transient(&io::Error::from_raw_os_error(code))); }
+    }
 
     #[test]
     fn summaries_keep_the_first_deadline_and_latest_order_until_retirement() {

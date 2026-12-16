@@ -3,7 +3,7 @@
 //! recheck the destination before each replacement.
 
 use std::{io, path::Path, sync::Mutex, thread};
-use crate::{context::{LINK, Account}, game};
+use crate::{context::{LINK, Account}, game, transient};
 use crate::savedvars::{self, Lua};
 
 /// The account folder scopes PC state. Link keeps the first character GUID in
@@ -82,31 +82,70 @@ pub(crate) fn link(db: &Lua) -> Option<Link> {
     Some(Link { id, loads: count(db.get("loads")?.number()?)?, actions })
 }
 
-impl Session {
-    pub(crate) fn read(addons: &Path) -> Option<Session> {
-        let game = match game::identity(addons) {
-            game::Identity::None => None,
-            game::Identity::Single { created, .. } => Some(created),
-            _ => return None,
-        };
-        Self::saved(addons, game)
+type Save = Option<(Account, std::time::SystemTime)>;
+
+// Only a held process and file metadata are needed to detect a change.
+// Every admission and replacement still checks for a sole client.
+#[derive(Debug)]
+pub(crate) struct Stamp {
+    game: game::Identity,
+    save: io::Result<Save>,
+}
+
+impl Stamp {
+    pub(crate) fn new(addons: &Path, game: game::Identity) -> Self {
+        Self { game, save: Account::link(addons) }
     }
 
-    pub(crate) fn saved(addons: &Path, game: Option<u64>) -> Option<Session> {
-        let Some((account, at)) = Account::link(addons).ok()? else {
-            return Some(Session { account: None, loads: 0, began: 0, game, actions: Default::default() });
+    pub(crate) fn changed(&self, addons: &Path) -> bool {
+        let same = match self.game {
+            game::Identity::Single { created, .. } => game::started() == Some(created),
+            _ => game::identity(addons) == self.game,
         };
-        let path = account.save(LINK).ok()??;
-        let began = at.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis();
-        let db = savedvars::global(&savedvars::read(&path).ok()?, "WowCompanionLinkDB")?;
-        if std::fs::metadata(path).ok()?.modified().ok()? != at { return None }
-        let Link { id, loads, actions } = link(&db)?;
-        if loads + 1 >= 1 << 53 { return None }
-        Some(Session { account: Some(Mailbox { account, id }), loads, began, game, actions })
+        !same || self.save.as_ref().map_err(io::Error::kind) != Account::link(addons).as_ref().map_err(io::Error::kind)
+    }
+
+    pub(crate) fn session(&mut self, addons: &Path) -> io::Result<Session> {
+        self.read(|| Account::link(addons), savedvars::read)
+    }
+
+    // A changed path or mtime discards even a failed read. A stable invalid
+    // save gives no evidence that retrying would help.
+    fn read(&mut self, mut locate: impl FnMut() -> io::Result<Save>,
+            mut read: impl FnMut(&Path) -> io::Result<String>) -> io::Result<Session> {
+        let game = match self.game {
+            game::Identity::None => None,
+            game::Identity::Single { created, .. } => Some(created),
+            game::Identity::Multiple => return Err(io::Error::other("multiple game processes share the mailbox")),
+            game::Identity::Unknown => return Err(io::Error::other("cannot verify the game process")),
+        };
+        loop {
+            if let Err(e) = &mut self.save {
+                return Err(std::mem::replace(e, io::Error::from(e.kind())));
+            }
+            let Ok(Some((account, at))) = &self.save else {
+                return Ok(Session { account: None, loads: 0, began: 0, game, actions: Default::default() });
+            };
+            let text = account.save(LINK)?.ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
+                .and_then(|path| read(&path));
+            let after = locate();
+            if self.save.as_ref().ok() != after.as_ref().ok() { self.save = after; continue }
+            let began = at.duration_since(std::time::UNIX_EPOCH).map_err(io::Error::other)?.as_millis();
+            let Link { id, loads, actions } = savedvars::global(&text?, "WowCompanionLinkDB")
+                .as_ref().and_then(link).filter(|s| s.loads + 1 < 1 << 53)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid Link save"))?;
+            return Ok(Session { account: Some(Mailbox { account: account.clone(), id }), loads, began, game, actions })
+        }
+    }
+}
+
+impl Session {
+    pub(crate) fn saved(addons: &Path) -> io::Result<Session> {
+        Stamp::new(addons, game::Identity::None).session(addons)
     }
 
     pub(crate) fn now(addons: &Path) -> io::Result<Session> {
-        Self::read(addons).ok_or_else(|| io::Error::other("cannot verify a single game process, account and Link save"))
+        Stamp::new(addons, game::identity(addons)).session(addons)
     }
 
     pub(crate) fn owner(&self, addons: &Path) -> io::Result<(Account, u32, u64)> {
@@ -177,22 +216,31 @@ pub(crate) fn subscribe() -> std::sync::mpsc::Receiver<Session> {
 pub(crate) const RETRY: std::time::Duration = std::time::Duration::from_millis(250);
 
 pub(crate) fn watch(addons: &Path, changed: fn()) -> io::Result<()> {
+    let live = addons.to_path_buf();
+    feed().read = Some(Box::new(move || Session::now(&live).ok()));
     let addons = addons.to_path_buf();
-    feed().read = Some(Box::new(move || Session::read(&addons)));
-    thread::Builder::new().name("session".into()).spawn(move || loop {
-        let observed = current();
-        let mut feed = feed();
-        if feed.last != observed {
-            if let Some(session) = &observed {
-                feed.subscribers.retain(|tell| tell.send(session.clone()).is_ok());
+    thread::Builder::new().name("session".into()).spawn(move || {
+        let mut last: Option<Stamp> = None;
+        loop {
+            if last.as_ref().is_none_or(|s| s.changed(&addons)) {
+                let mut stamp = Stamp::new(&addons, game::identity(&addons));
+                let result = stamp.session(&addons);
+                if !result.as_ref().is_err_and(transient) {
+                    last = Some(stamp);
+                    let mut feed = feed();
+                    let observed = result.ok();
+                    if observed != feed.last {
+                        if let Some(session) = &observed {
+                            feed.subscribers.retain(|tell| tell.send(session.clone()).is_ok());
+                        }
+                        feed.last = observed;
+                    }
+                    drop(feed);
+                    changed();
+                }
             }
-            feed.last = observed;
-            drop(feed);
-            changed();
-        } else {
-            drop(feed);
+            thread::sleep(RETRY);
         }
-        thread::sleep(RETRY);
     })?;
     Ok(())
 }
@@ -209,6 +257,34 @@ mod tests {
     }
 
     #[test]
+    fn only_a_changed_save_restarts_a_read() {
+        let root = env::temp_dir().join(format!("wc-mid-save-{}", std::process::id()));
+        let addons = root.join("Interface/AddOns");
+        let saves = root.join("WTF/Account/Test/SavedVariables");
+        fs::create_dir_all(&saves).unwrap();
+        let path = saves.join(format!("{LINK}.lua"));
+        fs::write(&path, "WowCompanionLinkDB = {").unwrap();
+        let mut stamp = Stamp::new(&addons, game::Identity::None);
+        let mut reads = 0;
+        let result = stamp.read(|| Account::link(&addons), |p| {
+            reads += 1;
+            let partial = savedvars::read(p)?;
+            if reads == 1 {
+                save(p, 7);
+                fs::File::options().write(true).open(p)?.set_modified(SystemTime::UNIX_EPOCH)?;
+            }
+            Ok(partial)
+        });
+        assert_eq!((result.unwrap().number(), reads), (8, 2));
+        let err = stamp.read(|| Account::link(&addons), |_| {
+            reads += 1;
+            Ok("WowCompanionLinkDB = {".into())
+        }).unwrap_err();
+        assert_eq!((err.kind(), reads), (io::ErrorKind::InvalidData, 3));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn a_session_starts_with_a_save_of_link_and_no_other() {
         let root = env::temp_dir().join(format!("wc-session-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
@@ -221,17 +297,17 @@ mod tests {
         let link = saved.join(format!("{LINK}.lua"));
         for invalid in ["WowCompanionLinkDB = {}", r#"WowCompanionLinkDB = {["loads"]=7,["actionReceipts"]=false}"#] {
             fs::write(&link, invalid).unwrap();
-            assert!(Session::saved(&addons, None).is_none());
+            assert!(Session::saved(&addons).is_err());
         }
         save(&link, 7);
-        let first = Session::saved(&addons, None).unwrap();
+        let first = Session::saved(&addons).unwrap();
         assert_eq!(first.number(), 8);
         // another addon's save landing first is no new session (2026-11-12: read
         // from Core's save, sends started over a set early)
         fs::File::options().write(true).open(&core).unwrap().set_modified(SystemTime::now() + Duration::from_secs(5)).unwrap();
-        assert_eq!(Session::saved(&addons, None).unwrap().key(), first.key());
+        assert_eq!(Session::saved(&addons).unwrap().key(), first.key());
         fs::write(&link, r#"WowCompanionLinkDB = {["mailOwner"]="Player-test",["loads"]=8,["actionReceipts"]={["main"]={["1"]=true}}}"#).unwrap();
-        let next = Session::saved(&addons, None).unwrap();
+        let next = Session::saved(&addons).unwrap();
         assert!(next.actions.contains(&("main".into(), 1)));
         assert_ne!(next.key(), first.key());
         assert_eq!(next.number(), 9);
@@ -261,10 +337,10 @@ mod tests {
         let link = b.join(format!("{LINK}.lua"));
         for modified in [2, 3, 5] {
             stamp(&link, modified);
-            assert!(Session::saved(&addons, None).is_none(), "two accounts are ambiguous at any save time");
+            assert!(Session::saved(&addons).is_err(), "two accounts are ambiguous at any save time");
         }
         fs::remove_file(link).unwrap();
-        let first = Session::saved(&addons, None).unwrap();
+        let first = Session::saved(&addons).unwrap();
         let account = &first.account.as_ref().unwrap().account;
         for addon in [crate::context::AGENT, "Harvest", "WowCompanion_Market"] {
             assert_eq!(account.save(addon).unwrap(), Some(a.join(format!("{addon}.lua"))));

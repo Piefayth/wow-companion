@@ -137,16 +137,12 @@ pub(crate) fn patiently(path: &Path, what: &str, mut attempt: impl FnMut() -> io
                 }
                 return Ok(());
             }
-            Err(err) if start.elapsed() < PATIENCE => {
-                let _ = err;
+            Err(err) if crate::transient(&err) && start.elapsed() < PATIENCE => {
                 thread::sleep(Duration::from_millis(25));
             }
             Err(err) => {
-                return Err(io::Error::other(format!(
-                    "could not {what} {} for {:?}: {err} (the game is holding it)",
-                    path.display(),
-                    PATIENCE
-                )));
+                let kind = if crate::transient(&err) { io::ErrorKind::WouldBlock } else { err.kind() };
+                return Err(io::Error::new(kind, format!("could not {what} {}: {err}", path.display())));
             }
         }
     }

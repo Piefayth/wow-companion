@@ -279,9 +279,8 @@ pub(crate) fn preflight(local: &Path, addons: &Path) -> io::Result<()> {
     let agents = wow_companion_settings::Settings::read()
         .ok()
         .is_none_or(|s| s.get("agent") != Some(wow_companion_settings::AGENT_OFF));
-    // Validate the files independently before checking the running destination.
-    let saved = Session::saved(addons, None).ok_or_else(|| io::Error::other("cannot verify the Link save"))?;
-    prepare(local, addons, &saved, agents)?;
+    // Establish journal compatibility independently of the running client.
+    prepare(local, addons, &Session::saved(addons)?, agents)?;
     Session::now(addons).map(drop)
 }
 
@@ -348,20 +347,37 @@ pub(crate) trait Io {
 
 pub(crate) struct Disk<'a> {
     addons: &'a Path,
-    observe: fn(&Path) -> io::Result<Session>,
+    identity: fn(&Path) -> crate::game::Identity,
+    stamp: Option<crate::session::Stamp>,
+    journal: Option<SystemTime>,
     cursor: Option<Join>,
+}
+
+fn modified() -> Option<SystemTime> {
+    fs::metadata(state().ok()?).ok()?.modified().ok()
 }
 
 impl<'a> Disk<'a> {
     pub(crate) fn new(addons: &'a Path) -> Self {
-        Self { addons, observe: Session::now, cursor: STREAM.lock().unwrap_or_else(|p| p.into_inner()).clone() }
+        Self { addons, identity: crate::game::identity, stamp: None, journal: modified(),
+            cursor: STREAM.lock().unwrap_or_else(|p| p.into_inner()).clone() }
+    }
+
+    pub(crate) fn changed(&self) -> bool {
+        self.journal != modified() || self.stamp.as_ref().is_some_and(|s| s.changed(self.addons))
     }
 }
 
 impl Io for Disk<'_> {
-    fn session(&mut self) -> io::Result<Session> { (self.observe)(self.addons) }
+    fn session(&mut self) -> io::Result<Session> {
+        self.stamp.insert(crate::session::Stamp::new(self.addons, (self.identity)(self.addons))).session(self.addons)
+    }
     fn load(&mut self) -> io::Result<Option<Writes>> { kept(&state()?) }
-    fn keep(&mut self, writes: &Writes) -> io::Result<()> { keep(writes) }
+    fn keep(&mut self, writes: &Writes) -> io::Result<()> {
+        keep(writes)?;
+        self.journal = modified();
+        Ok(())
+    }
     fn read_mail(&self) -> io::Result<Vec<u8>> { read_mail(self.addons) }
     fn write_mail(&mut self, bytes: &[u8]) -> io::Result<()> { replace(&path(self.addons), bytes) }
     fn stream(&mut self, key: &crate::session::Key) -> Option<String> {
@@ -578,7 +594,9 @@ impl Writer {
         let mail = key.account.as_ref().map(|_| writes.lua_at(&lines, &jobs, stream, io.now().1, set));
         // Even takeover and repair authorize exactly one whole-file replacement.
         let current = io.session()?;
-        if current.key() != *key { return Err(io::Error::other("destination changed before publication")); }
+        if current.key() != *key {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "destination changed before publication"));
+        }
         io.write_mail(mail.as_ref().map_or(EMPTY, |s| s.as_bytes()))?;
         if key.game.is_none() || key.account.is_none() { return Ok(()) }
         while self.verified < bell {
@@ -655,8 +673,7 @@ mod tests {
             for n in 1..=SLOTS { fs::write(signals.join(bells::bell_name(set, n)), []).unwrap(); }
         }
         let outlet = ledger::Outlet { retire: |_,_,_| {}, changed: || {}, post: |_,_| {}, numbered: |_| unreachable!() };
-        let observe = |path: &Path| Session::saved(path, None).ok_or_else(|| io::Error::other("ambiguous save"));
-        let start = || open(&mut Disk { addons: &addons, observe, cursor: None }, true, &[], outlet);
+        let start = || open(&mut Disk { identity: |_| crate::game::Identity::None, ..Disk::new(&addons) }, true, &[], outlet);
         let ledger = local.join("ledger.json");
         let inbox = local.join("inbox.json");
         let json = |path: &Path| serde_json::from_slice::<serde_json::Value>(&fs::read(path).unwrap()).unwrap();
@@ -675,7 +692,7 @@ mod tests {
         let agent = saves.join("WowCompanion_Agent.lua");
         let save = |loads| fs::write(&link, format!(r#"WowCompanionLinkDB = {{["mailOwner"]="Player-A",["loads"]={loads},["actionReceipts"]={{[""]={{["1"]=true}}}}}}"#)).unwrap();
         save(7);
-        let ui = observe(&addons).unwrap();
+        let ui = Session::saved(&addons).unwrap();
         ledger::bind(&ui).unwrap();
         assert_eq!(json(&ledger)["account"]["id"], "Player-A");
         let path = serde_json::to_string(&account).unwrap();
