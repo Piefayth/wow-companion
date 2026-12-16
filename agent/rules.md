@@ -49,7 +49,7 @@ Use the companion's MCP tools first. Each carries Forever corrections. Check the
 - `recipe_lookup` finds a `recipe`, what `uses` or `makes` an item, or an `item`'s spells, requirements and vendors.
 - `creature_combat` reads observed health, casts and auras by creature ID or name from the combat log.
 - `market_query` reads the house `board`, item `history` (30 scans), faction `gaps`, `dips` or an item's departures (`gone`, by item ID).
-- `economy_plan` prices `crafts`, ranks a `farm`, checks `farm_mob` or `farm_sources`, or builds a live `leveling_plan` from skill, target and goals.
+- `economy_plan` prices `crafts`, ranks `farm`, checks `farm_mob` or `farm_sources`. Run `tools/plan.py` and `tools/crafts.py --known` in the shell.
 - `journal_query` reads (`show`, `evidence`) and updates research. Use `of:"money"` for shared findings or omit `of` for this conversation.
 
 Before naming an item, check its definition and separate availability evidence.

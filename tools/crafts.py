@@ -140,13 +140,8 @@ WowCompanion_Strip.Send(UnitName('player') .. '\\n' .. table.concat(o, '\\n'))
 def known(spells, items):
     """(the character's name and professions as text, {spell known, "i<item>" held}) read live
     through the strip."""
-    base = os.path.join(game.HOME, "bin")
-    exes = sorted(os.path.join(base, d, f) for d in os.listdir(base) if d.startswith("companion-")
-                  for f in os.listdir(os.path.join(base, d)) if f.startswith("companion-") and f.endswith(".exe"))
-    if not exes:
-        sys.exit("--known reads the game through the running companion: none in " + base)
     lua = KNOWN_LUA % (",".join(sorted(spells, key=int)), ",".join(sorted(items, key=int)))
-    out = subprocess.run([exes[-1], "strip", "--send", lua, "30"], capture_output=True, text=True,
+    out = subprocess.run([game.companion(), "strip", "--send", lua, "30"], capture_output=True, text=True,
                          encoding="utf-8", timeout=60).stdout
     lines = out.strip().splitlines()
     got = next((l.split()[1:] for l in lines if l.startswith("known")), None)

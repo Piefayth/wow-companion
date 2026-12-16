@@ -70,20 +70,14 @@ UI_SOURCE_MISSING = ("Blizzard's UI source is not cloned: git clone --depth 1 -b
 
 
 def companion():
-    """The companion's exe for a tool's command (`strip --send` puts its ask through the running
-    companion, whichever exe asks): the checkout's own build, else the main checkout's (a worktree
-    builds none), else the newest running copy's."""
-    for root in (_ROOT, CHECKOUT):
-        for build in ("release", "debug"):
-            exe = os.path.join(root, "target", build, "wow-companion.exe")
-            if os.path.exists(exe):
-                return exe
-    base = os.path.join(HOME, "bin")
-    exes = [os.path.join(base, d, f) for d in (os.listdir(base) if os.path.isdir(base) else []) if d.startswith("companion-")
-            for f in os.listdir(os.path.join(base, d)) if f.startswith("companion-") and f.endswith(".exe")]
-    if not exes:
-        sys.exit("no companion found: build it, or start it once")
-    return max(exes, key=os.path.getmtime)
+    """Use the agent's executable, the checkout's debug build or the packaged executable."""
+    exe = os.environ.get("WOW_COMPANION_EXE")
+    if not exe:
+        folder = os.path.join(_ROOT, "target", "debug") if os.path.exists(os.path.join(_ROOT, ".git")) else _ROOT
+        exe = os.path.join(folder, "wow-companion.exe")
+    if not os.path.isfile(exe):
+        sys.exit(f"Missing companion at {exe}. Set WOW_COMPANION_EXE to the executable to run.")
+    return exe
 
 
 def rel(path, root):

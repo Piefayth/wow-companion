@@ -111,12 +111,8 @@ pub(super) fn mcp(server: &str, tool: &str) -> String {
         return match kind {
             Impact => "Checking change impact",
             Triage => "Running Companion triage",
-            Verify => "Running repository checks",
-            Preview => "Capturing live UI preview",
             DevLoad => "Hot-loading addon edits",
-            TaintAudit => "Running live taint audit",
             HarvestArchive => "Managing Harvest archive",
-            Sim => "Running WoW client simulation",
         }.into();
     }
     other(&format!("{server} / {tool}"))
@@ -369,12 +365,8 @@ mod tests {
         assert_eq!(mcp("wow_companion", "pickup_followups"), "Reading follow-up");
         assert_eq!(mcp("wow_companion_dev", "dev_impact"), "Checking change impact");
         assert_eq!(mcp("wow_companion_dev", "dev_triage"), "Running Companion triage");
-        assert_eq!(mcp("wow_companion_dev", "dev_verify"), "Running repository checks");
-        assert_eq!(mcp("wow_companion_dev", "dev_preview"), "Capturing live UI preview");
         assert_eq!(mcp("wow_companion_dev", "dev_load"), "Hot-loading addon edits");
-        assert_eq!(mcp("wow_companion_dev", "dev_taint_audit"), "Running live taint audit");
         assert_eq!(mcp("wow_companion_dev", "dev_harvest_archive"), "Managing Harvest archive");
-        assert_eq!(mcp("wow_companion_dev", "dev_sim"), "Running WoW client simulation");
         assert_eq!(mcp("wow_companion", "dev_impact"), "Using wow companion / dev impact");
         assert_eq!(mcp("other", "chat_draft"), "Using other / chat draft");
     }

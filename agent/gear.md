@@ -32,7 +32,7 @@ the panel's `compare` section (`items`, with `current` for a swap) are authorita
 worn/variant stats, tooltip effects, resistances, weapon damage/speed and set counts.
 
 **Any gear advice that includes a crafted piece is a profession plan**:
-`agent/profession-plans.md` and `economy_plan` with `leveling_plan` first, and every vendor by its name
+`agent/profession-plans.md` and its `tools/plan.py` first, and every vendor by its name
 (`harvest_query` with `vendors` gives IDs. Resolve NPCs with `compendium_lookup` and
 check `name_tier` before naming them).
 

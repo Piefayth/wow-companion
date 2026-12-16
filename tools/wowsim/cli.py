@@ -1,4 +1,4 @@
-"""Command-line interface for WoWSim (also wrapped by MCP tool `dev_sim`).
+"""Command-line interface for WoWSim.
 
 Supports both legacy top-level flags (`--list`, `--scenario`, `--reload`, `--taint`) and
 visual verification subcommands:
