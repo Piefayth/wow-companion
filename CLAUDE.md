@@ -148,7 +148,7 @@ The PC side:
 - `src/audit.rs`: audit.log, one line per thing that happened to a request
 - `src/crash.rs`: crash.log; a request ended failed (a panic's too); a crash said in game at the next start
 - `src/logfile.rs`: companion.log mirroring the console; failures.log
-- `src/strip.rs` decodes explicit screen reads. The daemon has no background strip reader.
+- `src/strip.rs` samples the live read position in the background and decodes full strips on request.
 - `src/dev_load.rs`: `dev-load`, a worktree's changed addon files run again as the addons' own code, available to developers and conversations enabled in Settings
 - `src/cells.rs`: the data strip's cells: their layout, the corner a read takes, a capture read cell by cell
 - `src/duplication.rs`: the strip's corner read through DXGI Desktop Duplication, SDR or HDR undone
@@ -400,12 +400,16 @@ one screen strip. SavedVariables reach disk on reload and logout. The measured
 `C_AddOns.ResetAddOns()` remains unused.
 
 - **One writer** in `src/channel.rs` and `src/inbox.rs` owns numbered writes,
-  Mail and slot bells. Each live event keeps the destination observed at admission,
-  including the Link account, owner, load count and process start. The writer
-  verifies the sole client and install, refuses unknown, closed or changed destinations,
-  and rechecks before each replacement. A new session number starts at zero writes.
-  A changed process with the same number keeps the count and drops the old live
-  messages. Only a verified destination change can retire the session.
+  Mail and slot bells. Admission reads the sole client, install, Link account,
+  owner, load count and process start directly through `session::Session::now`.
+  Each event keeps that destination. The writer checks it again at commit and
+  before each replacement. A changed process with the same load count keeps
+  the write count and drops the old live messages.
+- **Observation** starts before the first watcher broadcast. The watcher uses
+  process and file changes to decide when to parse the save. A path or mtime
+  change across a read discards that read, even at startup. A stable malformed
+  save fails validation. The sender retries transient I/O, reports a persistent
+  refusal once and waits for the process, save or journal to change.
 - **Persistence** starts with `inbox.json`. Each held key keeps its highest revision
   and either a value or an explicit absence. Equal content can advance the revision
   without a bell. The ledger owns unsaved lines and jobs. The writer projects both
@@ -422,26 +426,36 @@ one screen strip. SavedVariables reach disk on reload and logout. The measured
   replacement can already be in flight when the game crashes. The next advance
   has to pass a fresh destination check after it. An ordinary `/reload` advances
   the saved count in the same process and can take write one without proof traffic.
-  An unsaved owner needs a reload to bind.
+  An unsaved owner needs a reload to bind. Bell polling starts only once bound.
 - **Slots and bells** use 512 load-on-demand addons (`WowCompanion_S001` onward).
   Each Slot.xml reads the same Mail.lua once per UI load. New folders require a
-  full game restart. Bell n in `Signals\g<set>-<n>.wav` announces write n. The
-  session takes one of three sets. The writer clears its unused suffix and verifies
-  committed rings against complete WAV bytes. Link polls the bell after its last
-  read under protected `OnUpdate`. An empty file can briefly play while opening.
-  A false ring spends a slot and proves nothing. Check capacity at discovery and
-  after every take, including failed loads. All signals go through `src/bells.rs`.
+  full game restart. A sound only wakes Link. The whole Mail file names its
+  set and logical position (load count, write count). A later load starts on
+  the next set after a nonempty publication, or the same set after zero writes.
+  Skipped loads and failed renames consume no sets. After takeover the last
+  successful Mail header selects the set even when the journal is further ahead.
+- **Wrap** uses three sets for the preceding wake, current writes and quiet
+  successor. Before publishing, the writer completes the predecessor's first
+  ring if needed, keeps that set intact and clears the current suffix and
+  successor. Only one replacement checked before a new load can finish after
+  it boots. If it first makes an older load nonempty, Link can still be polling
+  its first bell. That wake either reads current Mail or advances to the quiet
+  successor, even after write 512. At most one successful stale wake costs a
+  slot. False sounds from empty files and failed loads independently spend
+  slots. Link checks capacity on discovery and after each take. `src/bells.rs`
+  verifies rings against the complete WAV.
 - **The strip** in Strip.lua and `src/strip.rs` uses the same length and checksums
   for both regions. The daemon samples the first row and captures the full strip
   for queued requests. The first 32 cells carry a current fact even during a command.
-  A matching read can wake the writer. It cannot authorize, acknowledge or discard
+  The reader deduplicates by process and bytes. A matching read can wake the
+  writer. It cannot authorize, acknowledge or discard
   messages. A missing or obscured frame supplies no observation. Command retries
   keep the same receipt key and identify each presentation. Stream recovery requests
   a fresh snapshot without a Mail receipt. The pulse indicator is independent.
 - **Verification** uses `src/channel_harness.rs` and `tools/test_channel_replay.py`
   to replay publications, clears, rings, reads and decisions through Link.
-  Keep the companion and addons on the same protocol. Update the companion first,
-  then the addons and immediately reload.
+  Keep the companion and addons on the same protocol. Takeover rejects nonempty
+  Mail without the publication header or ahead of the journal.
 - **SavedVariables** supply character, bars, chords, macros, spellbook, reach, steps
   run, addon errors and channel counts. A pending `look` resumes after the requested reload.
   For queued follow-ups each engine announces a ticket. Only the parent turn picks it up
