@@ -60,17 +60,17 @@ do
 		return start + cells
 	end
 
-	local function draw(text)
-		if not fact and not text then
+	local function draw(text, value)
+		if not value and not text then
 			if frame then frame:Hide() end
 			return
 		end
 		if not frame then build() end
 		place()
 		local cells = 0
-		if fact then
-			assert(#fact <= (FACT - 5) * 3, "strip fact exceeds reserved cells")
-			cells = encode(0, fact)
+		if value then
+			assert(#value <= (FACT - 5) * 3, "strip fact exceeds reserved cells")
+			cells = encode(0, value)
 		end
 		for i = cells, (pool.used or 0) - 1 do if pool[i] then pool[i]:Hide() end end
 		if text then
@@ -85,8 +85,12 @@ do
 	end
 
 	function WowCompanion_Strip.Fact(value)
+		if value == fact then
+			if frame then place() end
+			return
+		end
+		draw(showing and showing.text, value)
 		fact = value
-		draw(showing and showing.text)
 	end
 
 	-- A receipt can retire only its own key.
@@ -94,7 +98,7 @@ do
 		if hideTimer then hideTimer:Cancel() end
 		showing = table.remove(queue, 1)
 		local shown = showing
-		local ok, err = WC.Perf.Call("Link strip draw", draw, shown and shown.text)
+		local ok, err = WC.Perf.Call("Link strip draw", draw, shown and shown.text, fact)
 		if not ok then
 			if shown and shown.done then shown.done(false) end
 			WC.Problem(tostring(err))

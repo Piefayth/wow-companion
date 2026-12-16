@@ -90,6 +90,9 @@ struct Held {
     lua: Option<String>,
 }
 
+#[derive(Debug, PartialEq)]
+enum Change { None, Revision, Content }
+
 impl Writes {
     pub(crate) fn revision(&self) -> u64 {
         self.held.values().map(|h| h.v).max().unwrap_or(0)
@@ -115,7 +118,7 @@ impl Writes {
 
     /// Reduce once against the durable winner. Only the final change in
     /// visible content needs a slot, even if several versions arrived together.
-    fn reduce(&mut self, batch: &[Pending]) -> io::Result<bool> {
+    fn reduce(&mut self, batch: &[Pending]) -> io::Result<Change> {
         let mut before = std::collections::BTreeMap::new();
         for item in batch {
             let Pending::Hold(key, value, v) = item else { continue };
@@ -132,7 +135,9 @@ impl Writes {
             before.entry(key).or_insert_with(|| was.and_then(|old| old.lua.clone()));
             self.held.insert(key.clone(), Held { v: *v, lua });
         }
-        Ok(before.into_iter().any(|(key, old)| self.held[key].lua != old))
+        Ok(if before.is_empty() { Change::None }
+            else if before.into_iter().any(|(key, old)| self.held[key].lua != old) { Change::Content }
+            else { Change::Revision })
     }
 
     /// Add a batch as the next write, at unix second `now`, and return its
@@ -508,21 +513,24 @@ impl Writer {
             io.settle_ledger(&session, old.receipts(&session).collect())?;
         }
         let mut writes = Writes::for_session(old, &session);
-        let visible = writes.reduce(batch)?;
+        let held = writes.reduce(batch)?;
         let count = writes.writes.len() as u32;
         let mut wake = false;
         if changed { io.cursor_problem(None); }
-        let mut waiting = None;
+        let mut waiting: Option<&Fact> = None;
         let observed = batch.iter().filter_map(|item| match item {
             Pending::Observed(fact) => Some(fact),
             _ => None,
         });
         for fact in self.waiting.iter().chain(observed) {
-            let Some(read) = fact.read_at(&key).filter(|_| key.game.is_some()) else {
-                waiting = Some(fact.clone());
+            if fact.session < key.number || key.account.as_ref().is_some_and(|a| a.id != fact.owner) { continue }
+            if fact.session > key.number || key.game.is_none() || key.account.is_none() {
+                if waiting.is_none_or(|old| (old.session, old.count) < (fact.session, fact.count)) {
+                    waiting = Some(fact);
+                }
                 continue;
-            };
-            waiting = None;
+            }
+            let read = fact.count.unwrap_or(0);
             io.cursor_problem((read > count).then(|| format!(
                 "Link read {read} in session {}, journal has {count}. Restore the matching inbox.json or reload to start a new session.", key.number)));
             wake |= read == count;
@@ -548,15 +556,17 @@ impl Writer {
         }
         let stream = io.stream(&key);
         let opening = stream.is_some() && self.advertised.as_ref() != Some(&key);
-        let append = unavailable.is_none() && (visible || wake || opening || !accepted.is_empty());
+        let append = unavailable.is_none() && (held == Change::Content || wake || opening || !accepted.is_empty());
         if append { writes.append(accepted, io.now().0); }
         writes.alerted |= alert;
-        if changed || append || alert || batch.iter().any(|item| matches!(item, Pending::Hold(..))) {
+        if changed || append || alert || held != Change::None {
             io.keep(&writes)?;
+        } else if self.committed.is_some() && !batch.is_empty() && batch.iter().all(|p| matches!(p, Pending::Hold(..))) {
+            return Ok(Completion::Done);
         }
         self.committed = Some((key.clone(), writes.writes.len(), writes.revision()));
         if changed { self.set = None; }
-        self.waiting = waiting;
+        self.waiting = waiting.cloned();
         if opening && append { self.advertised = Some(key); }
         if alert { io.alert(); }
         for (msg, why) in results {
@@ -1028,9 +1038,9 @@ mod tests {
     #[test]
     fn retired_versions_survive_restart_and_inconsistent_history_is_rejected() {
         let mut w = sent_in(&session(7, Some(1)), 0);
-        assert!(!w.reduce(&[Pending::Hold("k".into(), None, 3)]).unwrap());
+        assert_eq!(w.reduce(&[Pending::Hold("k".into(), None, 3)]).unwrap(), Change::Revision);
         let mut w: Writes = serde_json::from_value(serde_json::to_value(w).unwrap()).unwrap();
-        assert!(!w.reduce(&[Pending::Hold("k".into(), Some(Msg::new("usage")), 2)]).unwrap());
+        assert_eq!(w.reduce(&[Pending::Hold("k".into(), Some(Msg::new("usage")), 2)]).unwrap(), Change::None);
         assert_eq!(w.revision(), 3);
         assert!(w.reduce(&[Pending::Hold("k".into(), Some(Msg::new("usage")), 3)]).is_err());
         let mut bad = serde_json::to_value(&w).unwrap();

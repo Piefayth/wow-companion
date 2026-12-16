@@ -25,18 +25,10 @@ pub(crate) struct Key {
 
 /// Screen observations carry scope and a read position, never execution rights.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Fact {
-    Read { owner: String, session: u64, count: Option<u32> },
-}
-
-impl Fact {
-    pub(crate) fn read_at(&self, key: &Key) -> Option<u32> {
-        match self {
-            Self::Read { owner, session, count } if *session == key.number && key.account.as_ref()?.id == *owner =>
-                Some(count.unwrap_or(0)),
-            _ => None,
-        }
-    }
+pub(crate) struct Fact {
+    pub owner: String,
+    pub session: u64,
+    pub count: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

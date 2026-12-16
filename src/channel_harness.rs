@@ -158,7 +158,7 @@ fn trace_json(trace: &[Step]) -> serde_json::Value {
         Step::Quiet => serde_json::json!({ "quiet": true }),
         Step::Slot { slot, set, due, read, false_ring, admitted, status } =>
             serde_json::json!({ "slot": slot, "set": set, "due": due, "read": read, "falseRing": false_ring, "admitted": admitted, "status": status }),
-        Step::Observed(Fact::Read { owner, session, count }, delayed) =>
+        Step::Observed(Fact { owner, session, count }, delayed) =>
             serde_json::json!({ "observed": [owner, session, count], "delayed": delayed }),
         Step::Outcome(id, n) => serde_json::json!({ "outcome": id, "write": n }),
         Step::Ring(set, n) => serde_json::json!({ "ring": [set, n] }),
@@ -335,7 +335,7 @@ impl World {
         self.game?;
         let remaining = self.needed + u32::from(self.read.is_none());
         if self.needed == 0 || self.slots + remaining > SLOTS || self.read.unwrap_or(0) + remaining > SLOTS { return None }
-        Some(Fact::Read { owner: self.owner.clone()?, session: self.session_now().number(), count: self.read })
+        Some(Fact { owner: self.owner.clone()?, session: self.session_now().number(), count: self.read })
     }
 
     fn poll_set(&self) -> u64 {
@@ -708,7 +708,7 @@ fn a_closed_game_s_events_are_set_aside_and_its_values_kept() {
 fn a_fact_can_arrive_before_the_save_but_never_choose_a_destination() {
     let mut w = World::default();
     w.apply(&Ev::Open, &mut 0);
-    let read = |count| Pending::Observed(Fact::Read { owner: OWNER.into(), session: 2, count: Some(count) });
+    let read = |count| Pending::Observed(Fact { owner: OWNER.into(), session: 2, count: Some(count) });
     w.send(vec![read(0)]);
     w.apply(&Ev::Reload, &mut 0);
     w.apply(&Ev::Settle, &mut 0);
@@ -719,6 +719,18 @@ fn a_fact_can_arrive_before_the_save_but_never_choose_a_destination() {
     w.send(vec![read(1), read(1)]);
     assert!(w.cursor_problem.is_none());
     assert_eq!(field(&w.mail_text(), "bell"), Some(2));
+}
+
+#[test]
+fn a_foreign_or_late_read_cannot_replace_a_future_loads_fact() {
+    let mut w = World::default();
+    for e in [Ev::Open, Ev::Reload, Ev::Settle] { w.apply(&e, &mut 0); }
+    let read = |owner: &str, session| Pending::Observed(Fact { owner: owner.into(), session, count: Some(0) });
+    w.send(vec![read(OWNER, 3), read(OWNER, 1), read("Player-other", 4)]);
+    assert_eq!(w.published(), Some(0));
+    w.apply(&Ev::Reload, &mut 0);
+    w.apply(&Ev::Settle, &mut 0);
+    assert_eq!(w.published(), Some(1));
 }
 
 fn regressions() -> [(u64, Vec<Ev>); 18] {
@@ -911,6 +923,19 @@ fn equal_content_advances_order_without_spending_a_bell() {
     assert!(w.mail_text().contains("\"s1\""), "{}", w.mail_text());
     assert_eq!(field(&w.mail_text(), "bell"), n);
     assert_eq!(w.inbox.unwrap().revision(), 3);
+}
+
+#[test]
+fn a_superseded_hold_writes_neither_file() {
+    let mut w = World::default();
+    for e in [Ev::Open, Ev::Reload, Ev::Status(1), Ev::Status(2), Ev::Fail(Fault::Keep)] {
+        w.apply(&e, &mut 0);
+    }
+    let before = w.trace.len();
+    w.status(1, 1);
+    assert!(w.faults.contains(&Fault::Keep));
+    assert_eq!(before, w.trace.len());
+    assert!(w.retry.is_empty());
 }
 
 #[test]

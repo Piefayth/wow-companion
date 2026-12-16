@@ -722,13 +722,14 @@ end
 
 -- The last nonempty publication owns its set. A later load waits on
 -- the next set, even across any number of skipped or zero-write loads.
-local set = 0
+local set, SETS = 0, 3 -- previous wake, current writes, quiet successor
 local function position(mail)
-	if not ourMail(mail) or type(mail.bell) ~= "number" or mail.bell % 1 ~= 0
+	if not ourMail(mail) or type(mail.set) ~= "number" or mail.set % 1 ~= 0 or mail.set < 0 or mail.set >= SETS
+		or type(mail.bell) ~= "number" or mail.bell % 1 ~= 0
 		or mail.bell < 0 or mail.bell > BELLS then return end
 	set = mail.set
 	if mail.session == WowCompanionLinkDB.loads then return mail.bell end
-	if mail.bell > 0 then set = (set + 1) % 3 end
+	if mail.bell > 0 then set = (set + 1) % SETS end
 end
 
 -- Running low on slots or bells (a reload refills both): a reload asked for once

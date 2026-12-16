@@ -498,7 +498,7 @@ fn fact(bytes: &[u8]) -> Option<Fact> {
     let text = std::str::from_utf8(bytes).ok()?;
     let mut fields = text.split(' ');
     match (fields.next()?, fields.next()?, fields.next()?, fields.next()?, fields.next()) {
-        ("read", owner, session, count, None) => Some(Fact::Read {
+        ("read", owner, session, count, None) => Some(Fact {
             owner: owner.into(), session: session.parse().ok()?,
             count: if count == "?" { None } else { Some(count.parse().ok()?) },
         }),
@@ -513,11 +513,15 @@ pub(crate) fn serve(mut command: impl FnMut(&str, &str) -> io::Result<Option<u64
     let mut current = None;
     loop {
         if let Ok(look) = capture(CELL) {
+            // An unsaved relaunch can display identical proof bytes.
             if look.marked(0) && let Ok(bytes) = frame(&look, 0, FACT_CELLS)
-                && current.as_ref() != Some(&bytes) && let Some(value) = fact(&bytes)
+                && let Some(value) = fact(&bytes)
             {
-                channel::observe(value);
-                current = Some(bytes);
+                let sample = (crate::game::started(), bytes);
+                if current.as_ref() != Some(&sample) {
+                    channel::observe(value);
+                    current = Some(sample);
+                }
             }
             if look.magic_shows() && let Ok(shot) = capture(FULL_HEIGHT)
                 && let Ok(payload) = decode(&shot) && seen.as_ref() != Some(&payload)
@@ -662,7 +666,7 @@ mod tests {
             row[..span].copy_from_slice(&src[span..2*span]);
         }
         let read = |s: &Shot| fact(&frame(s, 0, FACT_CELLS).ok()?);
-        let expected = Some(Fact::Read { owner: "Player-1".into(), session: (1 << 53) - 1, count: Some(510) });
+        let expected = Some(Fact { owner: "Player-1".into(), session: (1 << 53) - 1, count: Some(510) });
         assert_eq!(read(&shot), expected);
         assert_eq!(decode(&shot).unwrap(), command);
         let pixel = ((CELL - 1 - CELL/2) * COLS * CELL + 5 * CELL + CELL/2)*4;
