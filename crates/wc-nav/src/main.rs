@@ -42,8 +42,27 @@ enum Cmd {
         #[arg(long)]
         out_dir: Option<PathBuf>,
     },
+    /// What a map's walking-map addons hold: folders, bytes, ADTs, polygons, packed drops, detail bytes.
+    Held {
+        map_id: u32,
+        /// The addons' folder (defaults to `<checkout>/addon`).
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+    /// The polygons of a map's packed walking maps holding world point x y (x north, y west), each with its height.
+    Floors {
+        map_id: u32,
+        #[arg(allow_negative_numbers = true)]
+        x: f64,
+        #[arg(allow_negative_numbers = true)]
+        y: f64,
+        /// The addons' folder (defaults to `<checkout>/addon`).
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
     /// What walks cost the game on the packed maps: parts loaded, pieces inflated, the longest step, the Lua heap.
-    /// Walks are `ax ay bx by` in fours, run in turn in one runtime (the first cold, the rest on what it read).
+    /// Walks are `ax ay az bx by bz` in sixes (the heights pick the floors), run in turn in one runtime (the first
+    /// cold, the rest on what it read).
     Cost {
         map_id: u32,
         #[arg(allow_negative_numbers = true)]
@@ -170,16 +189,38 @@ fn main() -> Result<()> {
                 );
             }
         }
+        Cmd::Held { map_id, dir } => {
+            let root = env::checkout_root()?;
+            let h = pack::held(map_id, &dir.unwrap_or_else(|| root.join("addon")))?;
+            println!(
+                "map {map_id}: {} addons, {:.1} MB, {} ADTs, {} polygons, {} drops packed ({} in their region, {} into another region, {} into another ADT), detail lines {:.1} MB",
+                h.addons,
+                h.bytes as f64 / (1024.0 * 1024.0),
+                h.adts,
+                h.polygons,
+                h.drops.iter().sum::<usize>(),
+                h.drops[0],
+                h.drops[1],
+                h.drops[2],
+                h.detail_bytes as f64 / (1024.0 * 1024.0)
+            );
+        }
+        Cmd::Floors { map_id, x, y, dir } => {
+            let root = env::checkout_root()?;
+            for (p, h) in pack::floors_at(map_id, &dir.unwrap_or_else(|| root.join("addon")), x, y)? {
+                println!("polygon {p}: {h:.2} yd");
+            }
+        }
         Cmd::Cost { map_id, coords, dir } => {
-            ensure!(!coords.is_empty() && coords.len() % 4 == 0, "expected walks as ax ay bx by");
+            ensure!(!coords.is_empty() && coords.len() % 6 == 0, "expected walks as ax ay az bx by bz");
             let root = env::checkout_root()?;
             let addon = dir.unwrap_or_else(|| root.join("addon"));
             let (lua, ops) = cost::runtime(&addon)?;
-            for w in coords.chunks_exact(4) {
-                let c = cost::walk(&lua, &ops, map_id, (w[0], w[1]), (w[2], w[3], None))?;
+            for w in coords.chunks_exact(6) {
+                let c = cost::walk(&lua, &ops, map_id, (w[0], w[1], w[2]), (w[3], w[4], w[5]))?;
                 println!(
                     "{} {} -> {} {}: {} ({} steps, worst {:.1} ms, all {:.0} ms); {} loads ({:.1} MB, {:.0} ms, worst {:.1} ms), {} inflates ({:.0} ms, worst {:.1} ms); Lua heap {:.1} MB",
-                    w[0], w[1], w[2], w[3],
+                    w[0], w[1], w[3], w[4],
                     c.seconds.map_or_else(|| c.reason.clone().unwrap_or_default(), |s| format!("{s:.1} s")),
                     c.steps, c.worst_step_ms, c.total_ms,
                     c.loads, c.load_bytes as f64 / (1024.0 * 1024.0), c.load_ms, c.worst_load_ms,

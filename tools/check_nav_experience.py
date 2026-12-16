@@ -27,8 +27,8 @@ def check(row):
     if name == "lift":
         assert row["taken"] == ["lift"], row["taken"]
     if name == "gossip-455805":
-        # No measured height or entry into the surveyed strip on these stacked floors.
-        assert all(p["issue"] == "Need your floor" for p in row["observations"][-12:]), name
+        # Over Thunder Bluff's stacked floors the floor walked onto is kept (T.Locate's continuity): steered to the end.
+        assert row["visible"] and "Need your floor" not in row["issues"], row["issues"]
     if name in ("cenarion-mailbox", "orgrimmar-mailbox"):
         assert row["result"] == "near" and not row["gaps"], row["issues"]
     if name in ("mailInfo-493829", "auctioneer-475440", "auctioneer-408801",

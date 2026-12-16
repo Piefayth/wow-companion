@@ -419,18 +419,24 @@ def floors():
             assert(at and at.p == p, (at and at.p or tostring(why)) .. " expected " .. p)
             return at
         end
-        local low = locate(x,y,6,5223)
-        local roof = locate(x,y,46.22,5314,low)
-        locate(x,y,6,5223,roof)
-        local ambiguous,why = T.Locate(1,x,y,6,low,41)
-        assert(not ambiguous and why == "floors")
-        while not T.Load(1,1444.8,-4420,hold) do end
-        -- Replay the saved polygon from the 9-yard observation, before any
-        -- re-location. Its fan height here is 12.980924425137 on this bake.
-        local under = {c=1,x=1444.8,y=-4420,z=9,a=1832,p=5265,dataset=dataset}
-        local deck = locate(1444.8,-4420,25.2,5233,under)
-        local ground = locate(1444.8,-4420,12.980924425137,5265,deck)
-        locate(1444.8,-4420,25.2,5233,ground)
+        -- the floor at a height, located afresh: the shop's (6), its middle deck (16.35), the roof (46.22)
+        local function floorAt(x,y,z)
+            while not T.Load(1,x,y,hold) do end
+            return assert(T.Locate(1,x,y,z)).p
+        end
+        local LOW, MID, ROOF = floorAt(x,y,6), floorAt(x,y,16.35), floorAt(x,y,46.22)
+        assert(LOW ~= MID and MID ~= ROOF and LOW ~= ROOF, LOW .. " " .. MID .. " " .. ROOF)
+        -- a height given wins over the polygon kept
+        local low = locate(x,y,6,LOW)
+        local roof = locate(x,y,46.22,ROOF,low)
+        locate(x,y,6,LOW,roof)
+        -- the gate's deck (25.2) over the ground (measured 12.98 and 9)
+        local DECK, GROUND = floorAt(1444.8,-4420,25.2), floorAt(1444.8,-4420,9)
+        assert(DECK ~= GROUND)
+        local under = {c=1,x=1444.8,y=-4420,z=9,a=1832,p=GROUND,dataset=dataset}
+        local deck = locate(1444.8,-4420,25.2,DECK,under)
+        local ground = locate(1444.8,-4420,12.980924425137,GROUND,deck)
+        locate(1444.8,-4420,25.2,DECK,ground)
         local back = T.Locate(1,1444.8,-4420,9,deck)
         assert(not back or back.p ~= deck.p)
         local speed, kept = {run=7,swim=4.72}, {}
@@ -452,11 +458,12 @@ def floors():
             assert(T.Arrived(legs,walk.endpoint) and not T.Arrived(legs,roof))
             return legs
         end
-        local explicit = {c=1,x=x,y=y,a=1832,p=5223,dataset=dataset}
-        local starts = {{x+30,y,5454},{x,y-30,4964},{x-30,y,3693},{x,y+30,5401},
-                        {1670.7000732422,-4436.8999023438,1891}}
+        local explicit = {c=1,x=x,y=y,a=1832,p=LOW,dataset=dataset}
+        -- starts around the shop, each on a floor there at its height (wc-nav floors, 2026-12-16), and the auction house's
+        local starts = {{x+30,y,-10.82},{x,y-30,-8},{x-30,y,29.14},{x,y+30,7.5},
+                        {1670.7000732422,-4436.8999023438,19.25}}
         for _,s in ipairs(starts) do
-            local start = {c=1,x=s[1],y=s[2],a=1832,p=s[3],dataset=dataset}
+            local start = {c=1,x=s[1],y=s[2],a=1832,p=floorAt(s[1],s[2],s[3]),dataset=dataset}
             -- The XY alone gives no floor: all three decks planned, none chosen.
             -- The way ends where their ways part, or there are only the words.
             local words = T.UNKNOWN_FLOOR..": lowest or middle or highest"
@@ -464,19 +471,17 @@ def floors():
             local split = legs and legs[#legs]
             assert(split and split.kind=="split" and split.name==words and not T.Arrived(legs,split.to)
                 or not legs and reason==words,tostring(reason))
-            local a = check(start,{z=6},5223)
-            local b = check(start,{z=16.35},5350)
-            check(start,{surfaces={explicit}},5223)
+            local a = check(start,{z=6},LOW)
+            local b = check(start,{z=16.35},MID)
+            check(start,{surfaces={explicit}},LOW)
             local missing,why=route(start,{surfaces={{z=17}}})
             assert(not missing and why==T.UNKNOWN_FLOOR)
-            check(start,{surfaces={explicit,{c=1,x=x,y=y,z=16.35}}},a.seconds < b.seconds and 5223 or 5350)
+            check(start,{surfaces={explicit,{c=1,x=x,y=y,z=16.35}}},a.seconds < b.seconds and LOW or MID)
         end
         local other,problem = T.Locate(1,1656.9699707031,-4425.3837890625)
         assert(not other and problem == "floors", tostring(other and other.p or problem))
-        local legs = check(roof,{z=6},5223)
+        local legs = check(roof,{z=6},LOW)
         assert(legs.seconds > 0 and not T.Arrived(legs,roof))
-        local wrong,reason = route(roof,{z=6,ze=41})
-        assert(not wrong and reason == T.UNKNOWN_FLOOR)
         -- The same map pin through Aim, Nav, Plan and Walk. The player's fresh
         -- observation changes only altitude. Neither the pin nor the player moves.
         Player.cont,Player.north,Player.west = 1,x,y
@@ -516,12 +521,12 @@ def floors():
         height=6
         Harvest.HeightSample={c=1,x=x,y=y,z=height,ze=.01}
         frame()
-        assert(aim.at.p==5223 and WC.Aim.Arrived("test",3331))
+        assert(aim.at.p==LOW and WC.Aim.Arrived("test",3331))
         height=46.22
         Harvest.HeightSample={c=1,x=x,y=y,z=height,ze=.01}
         assert(not WC.Aim.Arrived("test",3331))
         frame()
-        assert(aim.at.p==5314 and not WC.Aim.Arrived("test",3331))
+        assert(aim.at.p==ROOF and not WC.Aim.Arrived("test",3331))
         local GD = WowCompanionCompendium.BookGuide
         local function stand(n,w,z)
             Player.north, Player.west, height = n,w,z
@@ -563,9 +568,8 @@ def floors():
         callback(6,.01)
         assert(not WC.Arrow.Display().z and not WC.Aim.Arrived("test",3331))
         WC.Aim.Release()
-        -- An ordinary walk resumes on the other side of the surveyed
-        -- arch. A player on the lower floor never gets that crossing.
-        local a,b=unpack(T.Data.passages[1].stops)
+        -- A player on the floor under the surveyed arch is never in its passage.
+        local a=T.Data.passages[1].stops[1]
         local below=assert(T.Locate(1,a.x,a.y,9))
         assert(not T.InPassage(below,a.x,a.y,T.Data.passages[1]))
         local function cross(src,dst,goal,fresh)
@@ -597,10 +601,9 @@ def floors():
             assert(reached.way and not reached.way.passage and reached.way.legs.surface==goal)
             WC.Aim.Release()
         end
+        -- (the arch of passages[1] is walked on the maps baked 2026-12-16: the trainer past it is reached by a walk,
+        -- crates/wc-nav/tests/service_approach.rs; Thunder Bluff's lift landing still needs its passage)
         for _,fresh in ipairs({true,false}) do
-            cross(a,b,{c=1,x=1998.29317,y=-4666.91676,z=22.9,ze=.535,
-                window={x=2002.20414658,y=-4657.823676,entryX=1997.0528,entryY=-4668.5213,span=23.2}},fresh)
-            cross(b,a,{c=1,x=x,y=y,z=6},fresh)
             local low,high=unpack(T.Data.passages[2].stops)
             cross(low,high,T.Data.nodes[22],fresh)
             cross(high,low,low,fresh)
@@ -611,7 +614,7 @@ def floors():
         T.Maps[1] = replacement
         assert(not T.Arrived(legs,low))
         while not T.Load(1,x,y,hold) do end
-        local stale,issue = route(locate(x,y,46.22,5314),{surfaces={explicit}})
+        local stale,issue = route(locate(x,y,46.22,ROOF),{surfaces={explicit}})
         assert(not stale and issue == "stale surface",tostring(issue))
     """)
     print("ok   Kareth from four directions and the AH, both controls, allowed surfaces, gate, uncertainty and bake replacement")
@@ -812,8 +815,22 @@ def walking_cost():
         end
         assert(a.way and a.way.hx and #a.way.path >= 12, a.way and #a.way.path)
         local leg11 = a.way.path[11]
-        -- (the player on the path, at its height there: put there, its ground read by the arrow's own load)
-        p.north, p.west, p.speed, p.z = leg11.x, leg11.y, 7, leg11.z
+        -- (the player on the path a hundredth of a yard past leg 11 toward leg 12, off the corner's vertex, at its height
+        -- there: the way's corridor's polygon holding the point; put there, its ground read by the arrow's own load)
+        local z, x, y
+        do
+            local CS, CH, hold, nx = 1600 / 3 / 1024, .25, {}, a.way.path[12]
+            local d = math.sqrt((nx.x - leg11.x) ^ 2 + (nx.y - leg11.y) ^ 2)
+            x, y = leg11.x + (nx.x - leg11.x) * .01 / d, leg11.y + (nx.y - leg11.y) * .01 / d
+            while not T.Load(1, x, y, hold) do end
+            for _, cell in ipairs(a.way.walk.corridor.cells) do
+                local A, q = hold[4096 + math.floor(cell[1] / 65536)], cell[1] % 65536
+                local px, pz = A and (y - A.y0) / CS, A and (x - A.x0) / CS
+                if A and T.Mesh.holds(A, q, px, pz) then z = T.Mesh.heightAt(A, q, px, pz) * CH break end
+            end
+        end
+        assert(z, "leg 11 off its own corridor")
+        p.north, p.west, p.speed, p.z = x, y, 7, z
         -- (put there, not walked: no polygon kept from where it stood, whose height a walk would carry)
         a.way.k, a.at = 11, nil
         local function frame()
@@ -2250,10 +2267,10 @@ def stationary():
 
     tal = dict(c=1, x=-1198.700073, y=29.600000, z=176.6, ze=.275)
     hearth = dict(name="Hearthstone", cast=10, c=1, x=1677.59, y=-4315.71, z=61.17)
-    # At the first position the building's middle floor has no polygon.
-    # The mailbox is on 532 (client 1.60.1.71427, ADT 30_44).
-    for x, y, z, ze, poly in ((-6865.800293, 737.600037, 45.695947, .074429, None),
-                              (-6838., 736.200012, 41.986875, .057870, 532)):
+    # At the first position the building's middle floor has no polygon. The mailbox stands on a floor at its
+    # measured height (within a climb, T.Locate's own term).
+    for x, y, z, ze, floor in ((-6865.800293, 737.600037, 45.695947, .074429, False),
+                               (-6838., 736.200012, 41.986875, .057870, True)):
         for jumps in ([], [hearth]):
             for busy in (0, 4):
                 lua = replay.runtime(60)
@@ -2266,10 +2283,18 @@ def stationary():
                     t = g.TRACES[len(g.TRACES)]
                     a = t.starts[1]
                     assert t.attempts == 1 and a.height == "measured" and a.z == z and a.ze == ze, text
-                    assert a.o == poly and a.castOnly == (poly is None), text
+                    assert (a.o is not None) == floor and a.castOnly == (not floor), text
+                    if floor:
+                        h = lua.eval('''function(x, y, a, p)
+                            local T, hold, CS = WC.Travel, {}, 1600 / 3 / 1024
+                            while not T.Load(1, x, y, hold) do end
+                            local A = hold[4096 + a]
+                            return T.Mesh.heightAt(A, p, (y - A.y0) / CS, (x - A.x0) / CS) * .25
+                        end''')(x, y, a.a, a.o)
+                        assert abs(h - z) <= 1.5, "%s: the start's floor at %.2f, measured %.2f" % (text, h, z)
                     if jumps:
                         assert g.LAST.way.legs[1].kind == "jump" and t.result == "first direction", text
-                    elif poly:
+                    elif floor:
                         assert g.LAST.way.legs[1].kind == "walk" and t.result == "first direction", text
                     else:
                         assert t.result == g.WC.Travel.NO_FOOTING and not g.LAST.way, text
@@ -2323,16 +2348,18 @@ def loader():
         local function position() return 1707.59,-4295.71,nil,1 end
         local function more() return true end
         local left,right=T.Footing(hold,nil,position),T.Footing({},nil,position)
-        for i=1,20 do
-            WC.WorkStats.active=i
-            if left(more) then break end
-            right(more)
-        end
+        local frames=0
+        repeat
+            frames=frames+1
+            WC.WorkStats.active=frames
+            local done=left(more)
+            if not done then right(more) end
+        until done
         local at=T.Locate(1,1707.59,-4295.71,30.9)
         assert(at and at.p)
         for _,n in pairs(calls) do assert(n==1, "a package loaded again") end
         local A=hold[4096+at.a]
-        assert(A.surfaced and A.stage=="ready")
+        assert(A.loc and A.stage=="ready")
         A.stage,A.b="fail",nil
         assert(T.Mesh.adt(1,T.Maps[1],at.a,hold,true)=="fail")
         WC.WorkStats.active=nil
@@ -2436,10 +2463,11 @@ def narrow_passage_handoff():
             Player.cont, Player.north, Player.west, Player.speed, Player.run = a.c, a.x, a.y, speed, speed
             Harvest = { Height = function(done) done(a.z, .01) return true end }
             PROVIDED.aim(3000, 0, 0, "p" .. idx)
-            tick() tick()
-            local aim = WC.Arrow.Display()
+            local aim
+            -- (until the plan is drawn, or none can be, or it waits for exact footing: the maps it reads load a part a frame)
+            repeat tick() aim = WC.Arrow.Display() until aim and (aim.way and aim.way.legs or aim.none or aim.gapSince)
             assert(aim and aim.way and aim.way.passage and aim.way.passage.to.passage == idx,
-                "passage " .. idx .. " did not plan through link")
+                "passage " .. idx .. " did not plan through link" .. (aim and aim.gapSince and ": waits for exact footing (at.off)" or ""))
             local origLegs = aim.way.legs
             -- Step along the passage axis at 60 Hz until past b onto the outgoing surface.
             local s = 0

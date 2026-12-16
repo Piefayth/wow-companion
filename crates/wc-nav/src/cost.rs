@@ -126,16 +126,16 @@ pub fn runtime(addon: &Path) -> Result<(Lua, Arc<Mutex<Ops>>)> {
     Ok((lua, ops))
 }
 
-/// One walk on map `c` from (ax, ay) to (bx, by[, bz]) in `lua` (Walk.lua's T.WalkFrom, the level policy), each step
+/// One walk on map `c` from (ax, ay, az) to (bx, by, bz) in `lua` (Walk.lua's T.WalkFrom, the level policy), each step
 /// cut at SLICE_MS of wall clock as the game cuts it.
-pub fn walk(lua: &Lua, ops: &Arc<Mutex<Ops>>, c: u32, from: (f64, f64), to: (f64, f64, Option<f64>)) -> Result<Cost> {
+pub fn walk(lua: &Lua, ops: &Arc<Mutex<Ops>>, c: u32, from: (f64, f64, f64), to: (f64, f64, f64)) -> Result<Cost> {
     *ops.lock().unwrap() = Ops::default();
     let run: Function = lua
         .load(
             r#"
-            return function(c, ax, ay, bx, by, bz, slice)
+            return function(c, ax, ay, az, bx, by, bz, slice)
                 PAST = {}
-                local job = WC.Travel.WalkFrom({c=c,x=ax,y=ay}, {run=7,swim=4.72}).To({c=c,x=bx,y=by,z=bz})
+                local job = WC.Travel.WalkFrom({c=c,x=ax,y=ay,z=az}, {run=7,swim=4.72}).To({c=c,x=bx,y=by,z=bz})
                 local worst, total, steps = 0, 0, 0
                 while true do
                     local t0 = CLOCK_MS()
@@ -154,7 +154,7 @@ pub fn walk(lua: &Lua, ops: &Arc<Mutex<Ops>>, c: u32, from: (f64, f64), to: (f64
         )
         .eval()?;
     let (seconds, reason, steps, worst, total): (Option<f64>, Option<String>, usize, f64, f64) =
-        run.call((c, from.0, from.1, to.0, to.1, to.2, SLICE_MS))?;
+        run.call((c, from.0, from.1, from.2, to.0, to.1, to.2, SLICE_MS))?;
     let mut past: Vec<(String, usize)> = lua.globals().get::<Table>("PAST")?.pairs::<String, usize>().collect::<mlua::Result<_>>()?;
     past.sort_by(|a, b| b.1.cmp(&a.1));
     lua.gc_collect()?;

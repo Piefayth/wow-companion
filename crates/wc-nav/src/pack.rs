@@ -1501,3 +1501,135 @@ pub fn write_addons(
     names.sort();
     Ok((names, total))
 }
+
+/// What a map's walking-map addons in `addon_root` hold, read from their files (the tile header is the same in every
+/// pack this crate or the Python era wrote): addon folders, bytes, ADTs, polygons, packed drops by list (landing in
+/// the takeoff's region, another region of its ADT, another ADT), and the bytes of detail lines.
+#[derive(Debug, Default)]
+pub struct Held {
+    pub addons: usize,
+    pub bytes: usize,
+    pub adts: usize,
+    pub polygons: usize,
+    pub drops: [usize; 3],
+    pub detail_bytes: usize,
+}
+
+pub fn held(map_id: u32, addon_root: &Path) -> Result<Held> {
+    let main = addon_name(map_id, None);
+    let prefix = format!("{main}_");
+    let mut h = Held::default();
+    for entry in std::fs::read_dir(addon_root)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name != main && !name.strip_prefix(&prefix).is_some_and(|p| p.parse::<u32>().is_ok()) {
+            continue;
+        }
+        h.addons += 1;
+        for f in std::fs::read_dir(entry.path())? {
+            let f = f?;
+            let text = std::fs::read_to_string(f.path())?;
+            h.bytes += text.len();
+            for line in text.lines() {
+                if line.starts_with("D[") {
+                    h.detail_bytes += line.len() + 1;
+                    continue;
+                }
+                let Some(rest) = line.strip_prefix("T[") else { continue };
+                let (_, lit) = rest.split_once("]=").context("a tile line without its value")?;
+                let pieces: Vec<String> = lit
+                    .trim_matches(|c| c == '{' || c == '}')
+                    .split(',')
+                    .map(|p| p.trim_matches('"').to_string())
+                    .collect();
+                let blob = if pieces.len() == 1 { Blob::Single(pieces[0].clone()) } else { Blob::Multi(pieces) };
+                let b = blob.decode()?;
+                ensure!(b.len() >= 30, "truncated tile header");
+                h.adts += 1;
+                h.polygons += u16::from_le_bytes([b[2], b[3]]) as usize;
+                for (k, d) in h.drops.iter_mut().enumerate() {
+                    *d += u32::from_le_bytes(b[18 + 4 * k..22 + 4 * k].try_into().unwrap()) as usize;
+                }
+            }
+        }
+    }
+    Ok(h)
+}
+
+/// The polygons of a map's packed walking-map addons in `addon_root` holding world point (x, y) (x north, y west),
+/// each with its height there in yards (its detail mesh's triangle holding the point; NaN where none does), read from
+/// the addons' files as Walk.lua reads them.
+pub fn floors_at(map_id: u32, addon_root: &Path, x: f64, y: f64) -> Result<Vec<(usize, f64)>> {
+    use crate::bake::{CH, CS};
+    use crate::geometry::TILE;
+    let (tx, ty) = (31 - (y / TILE).floor() as i64, 31 - (x / TILE).floor() as i64);
+    ensure!((0..64).contains(&tx) && (0..64).contains(&ty), "off the map");
+    let key = ty * 64 + tx;
+    let main = addon_name(map_id, None);
+    let head = std::fs::read_to_string(addon_root.join(&main).join("Map.lua"))?;
+    let marks: usize = head
+        .split_once("marks=")
+        .and_then(|(_, r)| r.split(|c: char| !c.is_ascii_digit()).next())
+        .and_then(|m| m.parse().ok())
+        .context("Map.lua without marks")?;
+    let unquote = |lit: &str| -> Blob {
+        let pieces: Vec<String> =
+            lit.trim_matches(|c| c == '{' || c == '}').split(',').map(|p| p.trim_matches('"').to_string()).collect();
+        if pieces.len() == 1 { Blob::Single(pieces[0].clone()) } else { Blob::Multi(pieces) }
+    };
+    let mut tile = None;
+    let mut pieces: BTreeMap<i64, Vec<u8>> = BTreeMap::new();
+    let prefix = format!("{main}_");
+    for entry in std::fs::read_dir(addon_root)? {
+        let entry = entry?;
+        if !entry.file_name().to_string_lossy().starts_with(&prefix) {
+            continue;
+        }
+        let text = std::fs::read_to_string(entry.path().join("Tiles.lua"))?;
+        for line in text.lines() {
+            let Some((id, lit)) = line.get(2..).and_then(|r| r.split_once("]=")) else { continue };
+            let Ok(id) = id.parse::<i64>() else { continue };
+            if line.starts_with("T[") && id == key {
+                tile = Some(unquote(lit).decode()?);
+            } else if line.starts_with("D[") && id % 4096 == key {
+                pieces.insert(id / 4096, unquote(lit).decode()?);
+            }
+        }
+    }
+    let Some(tile) = tile else { return Ok(Vec::new()) };
+    let u = unpack_tile(&tile, marks)?;
+    let det = unpack_detail(&pieces.into_values().flatten().collect::<Vec<u8>>(), u.polys.len())?;
+    let (x0, y0) = ((31 - ty) as f64 * TILE, (31 - tx) as f64 * TILE);
+    let (px, pz) = ((y - y0) / CS, (x - x0) / CS);
+    let mut out = Vec::new();
+    for (p, poly) in u.polys.iter().enumerate() {
+        let vs: Vec<[i32; 3]> = poly.iter().filter(|&&v| v >= 0).map(|&v| u.verts[v as usize]).collect();
+        let n = vs.len();
+        let sides: Vec<f64> = (0..n)
+            .map(|j| {
+                let (a, b) = (vs[j], vs[(j + 1) % n]);
+                (b[0] - a[0]) as f64 * (pz - a[2] as f64) - (b[2] - a[2]) as f64 * (px - a[0] as f64)
+            })
+            .collect();
+        if !(sides.iter().all(|&s| s <= 0.0) || sides.iter().all(|&s| s >= 0.0)) {
+            continue;
+        }
+        let (dv, dt) = &det[p];
+        let mut h = f64::NAN;
+        for t in dt {
+            let [a, b, c] = [dv[t[0]], dv[t[1]], dv[t[2]]];
+            let den = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]);
+            if den == 0.0 {
+                continue;
+            }
+            let l1 = ((b[2] - c[2]) * (px - c[0]) + (c[0] - b[0]) * (pz - c[2])) / den;
+            let l2 = ((c[2] - a[2]) * (px - c[0]) + (a[0] - c[0]) * (pz - c[2])) / den;
+            if l1 >= 0.0 && l2 >= 0.0 && 1.0 - l1 - l2 >= 0.0 {
+                h = (u.base as f64 + l1 * a[1] + l2 * b[1] + (1.0 - l1 - l2) * c[1]) * CH;
+                break;
+            }
+        }
+        out.push((p + 1, h));
+    }
+    Ok(out)
+}

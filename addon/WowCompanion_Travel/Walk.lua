@@ -590,7 +590,7 @@ local function detailStep(A)
 		A.dpieces = A.dpieces or {}
 		A.dpieces[i], A.dat = b, i
 		if i < #parts then return true end
-		A.db, A.dpieces, A.dvb, A.dtb, A.dn, A.dt = concat(A.dpieces), nil, { 0 }, { 0 }, 0, 0
+		A.db, A.dpieces, A.dvb, A.dtb, A.dn, A.dt, A.tc = concat(A.dpieces), nil, { 0 }, { 0 }, 0, 0, {}
 		if #A.db < 2 * A.np then return nil end
 		return true
 	end
@@ -764,15 +764,30 @@ local function corner(A, p, t, k)
 	return dvert(A, A.dvb[p] + 1 + byte(A.db, A.dot + k * A.dt + A.dtb[p] + t))
 end
 
--- Polygon p's height (voxels) at (px, pz: cells; Detour's dtNavMeshQuery::getPolyHeight): the triangle of its height
+-- polygon p's detail triangles' corners as numbers, x, z (cells) and height (voxels) a corner, nine a triangle: read
+-- from the bytes at its first height and kept with A (a height read every frame decodes nothing)
+local function cornersOf(A, p)
+	local c = A.tc[p]
+	if c then return c end
+	c = {}
+	for t = 1, trisOf(A, p) do
+		for k = 0, 2 do
+			local i = (t - 1) * 9 + k * 3
+			c[i + 1], c[i + 2], c[i + 3] = corner(A, p, t, k)
+		end
+	end
+	A.tc[p] = c
+	return c
+end
+
+-- Polygon p's height (voxels) at (px, pz: cells; Detour's dtNavMeshQuery::getPolyHeight): the triangle of its detail
 -- mesh holding the point, else the nearest point of its triangles' edges (a point on an edge that rounding put
 -- outside every triangle, or the sliver a weld added); nil when it has no triangle (Recast could not triangulate it)
 local function heightAt(A, p, px, pz)
-	local n = trisOf(A, p)
-	for t = 1, n do
-		local ax, az, ah = corner(A, p, t, 0)
-		local bx, bz, bh = corner(A, p, t, 1)
-		local cx, cz, hc = corner(A, p, t, 2)
+	local c = cornersOf(A, p)
+	local n = #c
+	for i = 1, n, 9 do
+		local ax, az, ah, bx, bz, bh, cx, cz, hc = c[i], c[i + 1], c[i + 2], c[i + 3], c[i + 4], c[i + 5], c[i + 6], c[i + 7], c[i + 8]
 		local den = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
 		if den ~= 0 then
 			local l1 = ((bz - cz) * (px - cx) + (cx - bx) * (pz - cz)) / den
@@ -782,10 +797,10 @@ local function heightAt(A, p, px, pz)
 		end
 	end
 	local best, h
-	for t = 1, n do
+	for i = 1, n, 9 do
 		for k = 0, 2 do
-			local ax, az, ah = corner(A, p, t, k)
-			local bx, bz, bh = corner(A, p, t, (k + 1) % 3)
+			local j, m = i + 3 * k, i + 3 * ((k + 1) % 3)
+			local ax, az, ah, bx, bz, bh = c[j], c[j + 1], c[j + 2], c[m], c[m + 1], c[m + 2]
 			local ex, ez = bx - ax, bz - az
 			local L = ex * ex + ez * ez
 			local f = L > 0 and max(0, min(1, ((px - ax) * ex + (pz - az) * ez) / L)) or 0
