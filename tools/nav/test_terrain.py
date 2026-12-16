@@ -75,6 +75,26 @@ def services():
     """)
 
 
+def layers():
+    """Stormwind's cathedral square, at heights of its polygons' own vertices (round4/search.py found each place)."""
+    lua, _ = harness_arrow.shipped_mesh()
+    lua.execute("""
+        local T,keep=WC.Travel,{}
+        local function at(x,y,z)
+            while not T.Load(0,x,y,keep) do end
+            return T.Locate(0,x,y,z,nil,.1)
+        end
+        -- Terrain is mapped here, so a measured interval inside one polygon's
+        -- vertex range binds nothing: that rule is for where the bake omits ground.
+        local p,why=at(-8786.7621527777792,459.50520833333337,78.75)
+        assert(not p and why=="nowhere",tostring(why or p.p))
+        -- The terrain of 3627's layer is not at this height; its every
+        -- triangulation still holds it.
+        p=at(-8831.3368055555566,486.50173611111109,113)
+        assert(p and not p.off and p.p==3627,tostring(p and p.p))
+    """)
+
+
 def closures():
     lua, _ = harness_arrow.shipped_mesh()
     lua.execute("""
@@ -158,7 +178,8 @@ if __name__ == "__main__":
     variants()
     footing()
     services()
+    layers()
     closures()
     gap(True)
     gap(False)
-    print("variants, input identity, Hold starts, service contacts, wrong heights, closures and gaps: OK")
+    print("variants, input identity, Hold starts, service contacts, wrong heights, measured layers, closures and gaps: OK")
