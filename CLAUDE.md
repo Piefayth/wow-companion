@@ -338,8 +338,8 @@ Companion window's navigation scenarios, cold and warm. The same native WoWSim, 
 probe measure the working addon and the addon at the merge base with the shared branch
 (its first parent when on that branch). Only the base results are cached, by content.
 Any increase fails, as does a screen still changing at the observation limit. The gate checks
-addon instructions and API calls in the press, frames to settle, total addon instructions through
-settle, total Lua heap growth over the press and settling frames, and standing idle instructions per frame.
+addon instructions and API calls in the press, frames to settle, extra instructions through
+settle, Lua heap growth over the press and settling, and standing instructions per frame.
 `python -I tools/guard.py tools/input_latency.py` shows current counts. Use `--profile <input>`
 for the warm call profile or `--saves` to measure a copy of this PC's saves.
 

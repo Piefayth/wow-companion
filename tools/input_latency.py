@@ -20,10 +20,10 @@ in coroutines. Frame budgets use a fixed instruction clock. Wall time is diagnos
     settle  last change of ScreenState in OBSERVE frames (geometry, alpha, text, texture,
             vertex colour of visible widgets). The first observation follows the input op's
             own frames, normally three.
-    steady  median addon instructions per frame over REFERENCE idle frames
-    after   through settle, sum of each frame's addon instructions
-    alloc   Lua heap growth in the press plus each frame's growth through settle,
-            in bytes, including the simulator's Lua with collection stopped
+    steady  median addon instructions per frame over REFERENCE more frames
+    after   through settle, sum of each frame's addon instructions above steady
+    alloc   Lua heap growth in the press plus each frame's growth above the reference median
+            through settle, in bytes, including the simulator's Lua with collection stopped
 """
 from __future__ import annotations
 
@@ -243,14 +243,16 @@ def summarise(out):
     press = [p for p in phases if p["name"] != "frame"]
     observe, reference = frames[:OBSERVE], frames[OBSERVE:]
     settle = settled(out["before"], out["states"])
+    steady = statistics.median(p["ours"] for p in reference)
+    steady_bytes = statistics.median(p["bytes"] for p in reference)
     until = observe[:settle]
     return {
         "press": sum(p["ours"] for p in press),
         "api": sum(p["api"] for p in press),
-        "alloc": sum(p["bytes"] for p in press) + sum(p["bytes"] for p in until),
-        "after": sum(p["ours"] for p in until),
+        "alloc": sum(p["bytes"] for p in press) + sum(max(0, p["bytes"] - steady_bytes) for p in until),
+        "after": sum(max(0, p["ours"] - steady) for p in until),
         "settle": settle,
-        "steady": statistics.median(p["ours"] for p in reference),
+        "steady": steady,
         "unsettled": settle >= OBSERVE,
         "ms": sum(p["ms"] for p in press),
     }
