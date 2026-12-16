@@ -597,6 +597,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wowsim-core/src/text.rs
 - crates/wowsim-core/src/tree.rs
 - crates/wowsim-core/src/vm.rs
+- crates/wowsim-core/src/vm/count.rs
 - crates/wowsim-core/src/widgets.lua
 - crates/wowsim-core/src/world.lua
 - crates/wowsim-core/tests/engine.rs

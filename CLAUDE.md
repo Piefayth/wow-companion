@@ -332,14 +332,15 @@ for isolation and package setup. Verification launches test interpreters directl
 its count and its readers): every field of Harvest's records, every field, part and form of the data
 addons' records and every loot key form is read by some reader of the Compendium or Loot, or listed
 with its reason in `tools/data_coverage_allow.txt` ("gap: Gn" until a page shows it, or "deliberate").
-**No input gets slower unseen** (`python -I tools/guard.py tools/input_latency.py`; `--profile <input>`
-for the functions it runs, `--saves` on a copy of this PC's saves): every navigation input of the
-Companion window (tabs, list moves, going in and back, scrolling, the panel, menus), cold and warm,
-measured offline in WoWSim's native Lua as our instructions, API calls and allocation in the press,
-frames until the window stops changing, the work until then, and the standing screen's work a frame.
-`tools/test_input_latency.py` fails a value beyond `tools/input_latency_baseline.json`'s runs by
-more than the simulator's measured noise, slower or faster: a gain is recorded with `--record`, so
-the baseline only falls.
+**No input gets slower unseen**. `wc-dev verify` runs `tools/test_input_latency.py` on the
+Companion window's navigation scenarios, cold and warm. The same native WoWSim, fixtures and
+probe measure the working addon and the addon at the merge base with the shared branch
+(its first parent when on that branch). Only the base results are cached, by content.
+Any increase fails, as does a screen still changing at the observation limit. The gate checks
+addon instructions and API calls in the press, frames to settle, extra instructions through
+settle, Lua heap growth over the press and settling, and standing instructions per frame.
+`python -I tools/guard.py tools/input_latency.py` shows current counts. Use `--profile <input>`
+for the warm call profile or `--saves` to measure a copy of this PC's saves.
 
 ## Running it
 

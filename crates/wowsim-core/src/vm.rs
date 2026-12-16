@@ -6,6 +6,8 @@ use crate::{
 use mlua::{Function, IntoLuaMulti, Lua, LuaOptions, LuaSerdeExt, Result, StdLib, Table};
 use std::time::Instant;
 
+mod count;
+
 pub struct Simulator {
     pub lua: Lua,
 }
@@ -20,6 +22,7 @@ impl Simulator {
             )
         };
         let g = lua.globals();
+        count::install(&lua)?;
         g.set("date", g.get::<Table>("os")?.get::<Function>("date")?)?;
         for name in ["os", "dofile", "loadfile", "loadlib"] {
             g.set(name, mlua::Value::Nil)?
