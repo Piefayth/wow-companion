@@ -51,6 +51,20 @@ def guard_models(sim):
     """)
 
 
+def forced_source(path, key, sites):
+    """Expire the declared budgets without moving any source lines."""
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    for guard in GUARDS[key]:
+        matches = [i for i, line in enumerate(lines) if guard in line]
+        assert matches, (key, guard)
+        for i in matches:
+            site = f"{key}:{i+1}"
+            sites.add(site)
+            predicate = guard.partition(" then")[0]
+            lines[i] = lines[i].replace(predicate, f'expire("{site}")', 1)
+    return "".join(lines)
+
+
 class YieldSim(WoWSim):
     def _spawn_vm(self):
         plan = super()._spawn_vm()
@@ -80,16 +94,7 @@ class YieldSim(WoWSim):
         key = path.relative_to(self.addon_root).as_posix()
         if key not in GUARDS:
             return super()._execute_lua_file(path, addon_name, addon_ns)
-        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
-        for guard in GUARDS[key]:
-            matches = [i for i, line in enumerate(lines) if guard in line]
-            assert matches, (key, guard)
-            for i in matches:
-                site = f"{key}:{i+1}"
-                self.sites.add(site)
-                predicate = guard.partition(" then")[0]
-                lines[i] = lines[i].replace(predicate, f'expire("{site}")', 1)
-        self.lua.execute("".join(lines), addon_name, addon_ns, name="@" + key)
+        self.lua.execute(forced_source(path, key, self.sites), addon_name, addon_ns, name="@" + key)
 
 
 class ForcedYields(unittest.TestCase):
@@ -244,12 +249,12 @@ class ForcedYields(unittest.TestCase):
             local FX = C.BookIndex
             -- Cold posting lookups inside a paced coroutine must never cross a metamethod boundary.
             FX.resetPostings()
-            assert(not FX.cachedPosting("byMap") and not FX.cachedPosting("byItem")
+            assert(not FX.cachedPosting("byMap")
                 and not FX.cachedPosting("byQuest") and not FX.cachedPosting("services"))
             local coldCo = coroutine.create(function()
                 C.Checkpoint.Slice(S.pace)
                 local m = FX.forMap(1451)
-                local it = FX.forItem(8170)
+                local it = S.observations(8170)
                 local q = FX.forQuest(1)
                 local sv = FX.forService("vendor")
                 C.Checkpoint.Slice(nil)

@@ -234,7 +234,7 @@ local function log(s) calls[#calls+1]=s end
 WC.YardsTo=function() return 17 end
 WC.Has=function(service,method) return service=="nav" and method=="aim" end
 local services={
- compendium={thing=function(k,i)
+ compendium={observations=function(i) assert(i==4) return {{type="inside",container=3,at=42}},true end,thing=function(k,i)
    if i==2 then return {spots={p}} end
    if i==5 then return {locationKind="pending"} end
    return {spots={{map=1,x=3,y=4,name="Other",surfaces=i==6 and {} or nil,
@@ -289,6 +289,7 @@ for code,owned in chunks:
     else:
         assert text and text.startswith("="), (i,text,code)
         results.append(json.loads(text[1:]))
+assert results[2]==dict(item=4,worth=22,basis="sample",missing=0,observations=[dict(type="inside",container=3,at=42)],pending=False)
 assert results[5]==[42,'Name',['accepted','ready',123],{'id':12219}] and results[10]['errand']=='errand:1'
 p=dict(map=1,x=3,y=4,name="Bank",locationKind="spot")
 assert results[6]==[p]

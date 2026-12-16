@@ -9,6 +9,7 @@ macro_rules! re {
 mod addons;
 mod bindings;
 mod contain;
+mod coverage;
 mod globals;
 mod graph;
 mod impact;
@@ -118,6 +119,11 @@ enum Command {
     },
     /// Plan or run verification suites.
     Verify(verify::Options),
+    /// On-demand addon line and behaviour coverage. Never part of verification.
+    Coverage {
+        #[command(subcommand)]
+        action: coverage::Action,
+    },
     /// Compile files under Lua 5.1 without executing them.
     Luacheck { paths: Vec<String> },
     /// Enforce the game-code rules, or run their positive control.
@@ -287,6 +293,7 @@ fn run() -> Result<bool> {
         }
         Command::Cargo { args } => contain::run(&mut contain::cargo(&args)?, None)?,
         Command::Verify(options) => return verify::run(options),
+        Command::Coverage { action } => return coverage::execute(action),
         other => return check(other),
     };
     std::process::exit(stats.exit_code.unwrap_or(124))

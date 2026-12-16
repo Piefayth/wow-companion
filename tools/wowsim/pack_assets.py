@@ -3,7 +3,7 @@
 Extracts and caches WoW TrueType fonts, ManifestInterfaceData path->FDID mappings,
 UiTextureAtlas/UiTextureAtlasMember tables, BLP textures, and Blizzard FontObject XML
 definitions strictly into S:\\wc-think\\offline-ui-goal\\cache (or WC_UI_CACHE).
-Item metadata comes from the shared itemdb census.
+Item metadata comes from the Rust item census (wow-companion items).
 """
 
 from __future__ import annotations
@@ -1067,7 +1067,7 @@ def pack(store: AssetStore) -> None:
     cache = Path(store.cache_dir)
     art = {mid: store.map_art[mid] for mid in (1454, 1451) if mid in store.map_art}
     ids = {fd for data in art.values() for layer in data["tiles"].values() for fd in layer}
-    import itemdb
+    import game
 
     items = []
     classes = {0: "Consumable", 4: "Armor", 7: "Trade Goods"}
@@ -1079,7 +1079,7 @@ def pack(store: AssetStore) -> None:
     # Inventory, mail, auction lots, and the products and reagents in the recipe previews.
     for i in (2318, 4234, 8170, 14047, 13452, 13468, 13444, 13446, 10620, 12363, 12811, 15417, 13510,
               14344, 11815, 8345, 4304, 8368, 8146, 8343, 8172, 13463, 13467, 8925, 13511, 13512):
-        it = itemdb.get(i)
+        it = game.item(i)
         ids.add(it.icon)
         items.append(dict(id=i, name=it.name, quality=it.quality, ilvl=it.level, req=it.required_level,
                           classID=it.cls, subclassID=it.sub, cls=classes[it.cls],

@@ -360,47 +360,73 @@ function L.FishAreas(map)
 	return out
 end
 
--- Read unpriced counts in either direction. Each sample keeps its own conditions and denominator.
-function L.Samples(item, npc)
-	local d, out = WowCompanionLootDB or {}, {}
-	local function found(id, r, kind, side, src, of, denominator, group, map, rank, needed)
-		if r then out[#out + 1] = { item = id, type = kind, [side] = src, of = of, denominator = denominator,
-			group = group, map = map, harvest = rank, needed = needed, drops = r.n, quantity = r.q, source = "Harvest" } end
+-- Stream unpriced counts so a catalogue can read item IDs without building every sample.
+local function emitSample(out, visit, pace, id, r, kind, side, src, of, denominator, group, map, rank, needed)
+	local row = { item = id, type = kind, [side] = src, of = of, denominator = denominator,
+		group = group, map = map, harvest = rank, needed = needed, drops = r.n, quantity = r.q, source = "Harvest" }
+	if out then
+		out[#out + 1] = row
+	else
+		visit(row)
+		if pace then pace() end
 	end
-	local function items(t, ...)
-		if not t then return end
-		if item then found(item, t[item], ...)
-		else for id, r in pairs(t) do found(id, r, ...) end end
-	end
-	local function window(t, kind, side, src, map, group)
-		items(t.i, kind, side, src, t.n, "windows", group, map)
-		for rank, v in pairs(t.r or {}) do items(v.i, kind, side, src, v.n, "windows", group, map, rank) end
-	end
-	local function fromMob(id, m, group)
-		if not m then return end
-		items(m.i, "drop", "npc", id, m.n + m.e, "resolved corpses", group)
-		for name, r in pairs(m.q or {}) do
-			if r.id and (not item or r.id == item) then
-				found(r.id, r, "drop", "npc", id, m.w[name], "eligible corpses", group, nil, nil, name)
-			end
-		end
-		for kind, t in pairs(m.g or {}) do window(t, kind, "npc", id, nil, group) end
-		for map, kinds in pairs(m.z or {}) do
-			for kind, t in pairs(kinds) do window(t, kind == "loot" and "drop" or kind, "npc", id, map, group) end
+end
+local function sampleItems(out, visit, pace, item, t, kind, side, src, of, denominator, group, map, rank, needed)
+	if not t then return end
+	if item then
+		if t[item] then emitSample(out, visit, pace, item, t[item], kind, side, src, of, denominator, group, map, rank, needed) end
+	else
+		for id, r in pairs(t) do
+			emitSample(out, visit, pace, id, r, kind, side, src, of, denominator, group, map, rank, needed)
 		end
 	end
-	for _, bucket in ipairs({ "mobs", "party" }) do
-		local mobs = d[bucket] or {}
-		if npc then fromMob(npc, mobs[npc], bucket == "party")
-		else for id, m in pairs(mobs) do fromMob(id, m, bucket == "party") end end
+end
+local function sampleWindow(out, visit, pace, item, t, kind, side, src, map, group)
+	sampleItems(out, visit, pace, item, t.i, kind, side, src, t.n, "windows", group, map)
+	for rank, v in pairs(t.r or {}) do
+		sampleItems(out, visit, pace, item, v.i, kind, side, src, v.n, "windows", group, map, rank)
+	end
+end
+local function sampleMob(out, visit, pace, item, id, m, group)
+	if not m then return end
+	sampleItems(out, visit, pace, item, m.i, "drop", "npc", id, m.n + m.e, "resolved corpses", group)
+	for name, r in pairs(m.q or {}) do
+		if r.id and (not item or r.id == item) then
+			emitSample(out, visit, pace, r.id, r, "drop", "npc", id, m.w[name], "eligible corpses", group, nil, nil, name)
+		end
+	end
+	for kind, t in pairs(m.g or {}) do sampleWindow(out, visit, pace, item, t, kind, "npc", id, nil, group) end
+	for map, kinds in pairs(m.z or {}) do
+		for kind, t in pairs(kinds) do sampleWindow(out, visit, pace, item, t, kind == "loot" and "drop" or kind, "npc", id, map, group) end
+	end
+end
+local function eachSample(item, npc, visit, pace, out)
+	local d = WowCompanionLootDB or {}
+	local mobs = d.mobs
+	if mobs then
+		if npc then sampleMob(out, visit, pace, item, npc, mobs[npc], false)
+		else for id, m in pairs(mobs) do sampleMob(out, visit, pace, item, id, m, false) end end
+	end
+	local party = d.party
+	if party then
+		if npc then sampleMob(out, visit, pace, item, npc, party[npc], true)
+		else for id, m in pairs(party) do sampleMob(out, visit, pace, item, id, m, true) end end
 	end
 	if npc then return out end
-	for id, t in pairs(d.nodes or {}) do window(t, t.kind == "object" and "open" or t.kind, "object", id) end
-	for id, t in pairs(d.containers or {}) do window(t, "inside", "container", id) end
+	for id, t in pairs(d.nodes or {}) do sampleWindow(out, visit, pace, item, t, t.kind == "object" and "open" or t.kind, "object", id) end
+	for id, t in pairs(d.containers or {}) do sampleWindow(out, visit, pace, item, t, "inside", "container", id) end
 	for map, objects in pairs(d.fish or {}) do
-		for id, t in pairs(objects) do window(t, "fish", "object", id, map) end
+		for id, t in pairs(objects) do sampleWindow(out, visit, pace, item, t, "fish", "object", id, map) end
 	end
 	return out
+end
+
+function L.EachSample(item, npc, visit, pace)
+	eachSample(item, npc, visit, pace)
+end
+
+function L.Samples(item, npc)
+	return eachSample(item, npc, nil, nil, {})
 end
 
 local function merge(into, t)

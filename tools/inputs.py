@@ -411,7 +411,7 @@ def _lua_runtime(module):
     module.LuaRuntime = LuaRuntime
 
 
-def python_child(args):
+def python_child(args, launch=None):
     """A Python's command line (a list) run through LAUNCH, so it records from its first line: the
     interpreter's own flags kept, then LAUNCH, then what it runs (a script, -c code or -m module) and its
     arguments. One that runs nothing (no script) is left as it is."""
@@ -428,7 +428,7 @@ def python_child(args):
             break
     if i >= len(args):
         return args
-    return args[:i] + ["-c", LAUNCH] + args[i:]
+    return args[:i] + ["-c", launch or LAUNCH] + args[i:]
 
 
 def _this_python(program):
@@ -438,26 +438,32 @@ def _this_python(program):
         return False
 
 
-def _subprocess(module):
-    """every Python started through subprocess with a list of arguments started through LAUNCH"""
+def _subprocess(module, launch=None):
     start = module.Popen.__init__
 
     def __init__(self, args, *more, **kw):
         if isinstance(args, (list, tuple)) and args and not more and not kw.get("shell") and kw.get("executable") is None \
                 and _this_python(args[0]):
-            args = python_child([os.fspath(a) for a in args])
+            args = python_child([os.fspath(a) for a in args], launch)
         start(self, args, *more, **kw)
     module.Popen.__init__ = __init__
 
 
-def _spawn(module):
-    """multiprocessing's workers started through LAUNCH"""
+def _spawn(module, launch=None):
     line = module.get_command_line
 
     def get_command_line(**kw):
         cmd = line(**kw)
-        return python_child(list(cmd)) if cmd and _this_python(cmd[0]) else cmd
+        return python_child(list(cmd), launch) if cmd and _this_python(cmd[0]) else cmd
     module.get_command_line = get_command_line
+
+
+def instrument_children(launch):
+    """Apply a Python entry point to subprocess and multiprocessing descendants."""
+    import subprocess
+    import multiprocessing.spawn
+    _subprocess(subprocess, launch)
+    _spawn(multiprocessing.spawn, launch)
 
 
 def _patch(name, module):

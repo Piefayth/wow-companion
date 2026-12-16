@@ -77,6 +77,18 @@ answer(6003, true)
 frame()
 assert(WC.ItemName(6003) == "Recovered")
 notices = {}
+-- A base tooltip and its numeric ID share one validation. A suffix needs its own.
+local info, reads = C_Item.GetItemInfo, {}
+C_Item.GetItemInfo = function(item)
+	reads[item] = (reads[item] or 0) + 1
+	return "Loaded"
+end
+assert(WC.ItemAsk(6004) and WC.ItemAsk("item:6004") and WC.ItemAsk("item:6004::::::2"))
+answer(6004, true)
+assert(reads[6004] == 1 and not reads["item:6004"] and reads["item:6004::::::2"] == 1)
+C_Item.GetItemInfo = info
+frame()
+notices = {}
 -- a row's tooltip shown before the game sent its item: set again as it arrives
 local P = CreateFrame("Frame")
 P.host = { head = CreateFrame("Frame", nil, P) }

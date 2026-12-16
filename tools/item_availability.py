@@ -1,4 +1,4 @@
-"""Publish Availability.lua with items.py bake. Each observation is a witness, never a census probe.
+"""Publish Availability.lua (`python -I tools/guard.py tools/item_availability.py`). Each observation is a witness, never a census probe.
 A client recipe is a definition, not an observed craft. No record is not a negative observation.
 """
 from collections import defaultdict
@@ -13,11 +13,24 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "dat
 import auctions  # noqa: E402
 import compendium
 import eglink  # noqa: E402
+import game  # noqa: E402
 import harvest  # noqa: E402
-import itemdb  # noqa: E402
-import gamedata  # noqa: E402
 import scans  # noqa: E402
 import recipes  # noqa: E402
+
+PACK = Path(__file__).resolve().parent.parent / "addon" / "WowCompanion_Items"
+STATUS_PATH = PACK / "Availability.lua"
+
+
+def read_status(path=None):
+    """Read Availability.lua via the single Rust decoder (`wow-companion items availability`)."""
+    p = Path(path or STATUS_PATH)
+    return game.item_availability_read(p)
+
+
+def availability(i, path=None):
+    rows, at = read_status(path)
+    return dict(rows.get(str(int(i)), {"unknown": "no positive evidence"})), at
 
 def derive(seen, crafts):
     rows = {i: dict(e) for i, e in seen.items()}
@@ -31,7 +44,7 @@ def derive(seen, crafts):
 
 
 def bake():
-    target = gamedata.BUILD = gamedata.bake_build()
+    target = game.db2_bake_build()
     seen = defaultdict(dict)
     latest = {}
     def add(i, source, why, at=0):
@@ -102,7 +115,7 @@ def bake():
         raise ValueError("No AH records")
     rows = derive(seen, recipes.crafts())
     batch = target + " / " + time.strftime("%Y-%m-%d %H:%M")
-    publish(rows, batch, Path(itemdb.STATUS_PATH))
+    publish(rows, batch, Path(STATUS_PATH))
     print(f"{len(rows)} items with evidence; {games} game scans, {count} snapshot histories, {len(chunks)} journal chunks")
 
 
@@ -149,12 +162,16 @@ def publish(rows, batch, path):
         lines.append("\t".join(cells))
     data = ('WowCompanionItems.baked = "' + batch + '"\nWowCompanionItems.evidence = [==[\n\n'
             + "\n".join(lines) + "\n]==]\n")
-    # Refuse a partial/misframed generation before either consumer can see it.
-    if itemdb.decode_status(data) != ({str(i): v for i, v in rows.items()}, batch):
-        raise ValueError("Availability batch failed round trip")
     part = path.with_suffix(f".{os.getpid()}.tmp")
     try:
         part.write_text(data, encoding="utf8", newline="\n")
+        # Refuse a partial/misframed generation before either consumer can see it (via Rust's decoder).
+        if read_status(part) != ({str(i): v for i, v in rows.items()}, batch):
+            raise ValueError("Availability batch failed round trip")
         os.replace(part, path)
     finally:
         part.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    bake()

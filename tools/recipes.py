@@ -1,5 +1,4 @@
-"""Every craft the client knows, from its own tables (tools/gamedata.py) and the items' census
-(tools/items.py):
+"""Every craft the client knows, from its own tables and the items' census (`wow-companion items`):
 
     python -I tools/guard.py tools/recipes.py recipe <spell id | name>   a craft: skill line, colour ranks,
                                                           reagents, what it makes and how many,
@@ -28,9 +27,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import compendium  # noqa: E402
 import game  # noqa: E402
-import gamedata  # noqa: E402
 import harvest  # noqa: E402
-import itemdb  # noqa: E402
 
 SKILLS = {"129": "First Aid", "164": "Blacksmithing", "165": "Leatherworking", "171": "Alchemy",
           "182": "Herbalism", "185": "Cooking", "186": "Mining", "197": "Tailoring", "202": "Engineering",
@@ -60,17 +57,17 @@ def crafts():
     global CRAFTS
     if CRAFTS is not None:
         return CRAFTS
-    spells = gamedata.spell_names()
+    spells = game.spell_names()
     reagents, makes = {}, {}
-    for r in gamedata.table("SpellReagents"):
+    for r in game.db2_table("SpellReagents"):
         reagents[r["SpellID"]] = [(r["Reagent_%d" % i], int(r["ReagentCount_%d" % i])) for i in range(8)
                                   if r.get("Reagent_%d" % i, "0") not in ("0", "")]
-    for r in gamedata.table("SpellEffect"):
+    for r in game.db2_table("SpellEffect"):
         if r["Effect"] == "24" and r["EffectItemType"] not in ("0", "") and r["DifficultyID"] == "0":
             makes.setdefault(r["SpellID"], []).append((r["EffectItemType"], count(r)))
-    cds = gamedata.cooldowns()
+    cds = game.spell_cooldowns()
     taught, used = {}, {}
-    for item, e in itemdb.effects():
+    for item, e in game.item_effects():
         if item is None:
             continue
         if e["TriggerType"] == "6":
@@ -79,7 +76,7 @@ def crafts():
             used.setdefault(e["SpellID"], (str(item), e))
 
     def need(made):
-        ranks = [it.skill_rank for it in map(itemdb.get, made) if it and it.skill]
+        ranks = [it.skill_rank for it in map(game.item, made) if it and it.skill]
         return min(ranks) if ranks else None
 
     def craft(spell, skill, yellow, grey, acquire, item=None):
@@ -90,7 +87,7 @@ def crafts():
                 "cooldown": cd, "shared": shared, "used": item, "taught": taught.get(spell, [])}
 
     CRAFTS = {}
-    for r in gamedata.table("SkillLineAbility"):
+    for r in game.db2_table("SkillLineAbility"):
         spell = r["Spell"]
         if r["SkillLine"] in SKILLS and spell not in CRAFTS and (spell in reagents or spell in makes):
             CRAFTS[spell] = craft(spell, SKILLS[r["SkillLine"]], int(r["TrivialSkillLineRankLow"]),
@@ -98,7 +95,7 @@ def crafts():
     for spell, (item, e) in used.items():
         if spell in CRAFTS:
             continue
-        it = itemdb.get(item)
+        it = game.item(item)
         c = craft(spell, SKILLS.get(str(it.skill)) if it else None, None, None, None, item)
         # negative charges: the item is used up after that many uses (an essence broken up)
         if int(e["Charges"]) < 0:
@@ -107,7 +104,7 @@ def crafts():
         own, shared = int(e["CoolDownMSec"]), int(e["CategoryCoolDownMSec"])
         if max(own, shared) > c["cooldown"]:
             c["cooldown"] = max(own, shared)
-            c["shared"] = gamedata.category(e["SpellCategoryID"]) if shared > own else None
+            c["shared"] = game.spell_category(e["SpellCategoryID"]) if shared > own else None
         CRAFTS[spell] = c
     return CRAFTS
 
@@ -173,18 +170,18 @@ def craft_text(c, trainers):
     if c["reagents"]:
         lines.append("reagents: " + ", ".join("%s x%g" % (item_name(i), n) for i, n in c["reagents"]))
     lines += ["makes: %d x %s" % (n, item_line(i)) for i, n in c["makes"]]
-    lines.append("cooldown: " + ("none" if not c["cooldown"] else gamedata.hours(c["cooldown"]) +
+    lines.append("cooldown: " + ("none" if not c["cooldown"] else game.format_duration(c["cooldown"]) +
                                  (", shared by every spell of %s" % c["shared"] if c["shared"] else "")))
     lines += learned(c, trainers)
     return "\n".join(lines)
 
 
 def item_name(item):
-    return "%s %s" % (item, itemdb.name(item) or "?")
+    return "%s %s" % (item, game.item_name(item) or "?")
 
 
 def item_line(item):
-    it = itemdb.get(item)
+    it = game.item(item)
     if not it:
         return "item %s (no source names it)" % item
     need = ", needs %s %s" % (SKILLS.get(str(it.skill), "skill %s" % it.skill), it.skill_rank) if it.skill else ""
@@ -194,7 +191,7 @@ def item_line(item):
 
 
 def spells(what):
-    names = gamedata.spell_names()
+    names = game.spell_names()
     if what.isdigit():
         return [what]
     want = what.lower()
@@ -208,13 +205,13 @@ def recipe(what):
     for spell in skill or spells(what):
         c = crafts().get(spell)
         print(craft_text(c, trainers) if c else "== %s %s: no recipe line and no item makes anything with it"
-              % (spell, gamedata.spell_names().get(spell, "?")))
+              % (spell, game.spell_names().get(spell, "?")))
 
 
 def related(what, side):
     """Every craft whose reagents (side "reagents": `uses`) or products ("makes") hold the item."""
     trainers = harvest.trainers(harvest.read())
-    for item in map(str, itemdb.resolve(what)):
+    for item in map(str, game.items_resolve(what)):
         found = [c for c in crafts().values() if any(i == item for i, _ in c[side])]
         print("### %s: crafts %s it: %d" % (item_name(item), "using" if side == "reagents" else "making", len(found)))
         for c in sorted(found, key=lambda c: (c["skill"] or "", c["learn"] or c["yellow"] or 0, c["name"])):
@@ -222,13 +219,13 @@ def related(what, side):
 
 
 def item(what):
-    names = gamedata.spell_names()
+    names = game.spell_names()
     vendors = harvest.vendors(harvest.read())
-    for i in map(str, itemdb.resolve(what)):
+    for i in map(str, game.items_resolve(what)):
         print("== " + item_line(i))
         for offer in seller_terms(int(i)):
             print(offer)
-        for item, r in itemdb.effects():
+        for item, r in game.item_effects():
             if str(item) == i:
                 verb = "teaches" if r["TriggerType"] == "6" else "casts (trigger %s)" % r["TriggerType"]
                 print("%s spell %s %s" % (verb, r["SpellID"], names.get(r["SpellID"], "?")))
