@@ -31,6 +31,17 @@ fn files() -> Vec<String> {
 }
 
 #[test]
+fn coverage_is_never_scheduled() -> Result<()> {
+    let all = plan(&ids("all"), &files(), &Set::new(), &[])?;
+    for name in all.prepare.into_iter().chain(all.cargo).chain(all.checks.iter().map(String::as_str)) {
+        assert!(!name.contains("wc-dev coverage") && !name.contains("cover_lua") && !name.contains("line_hook"));
+    }
+    let cmd = command("test_luagame.py", Path::new("python"), true)?;
+    assert!(!format!("{cmd:?}").contains("cover_lua"));
+    Ok(())
+}
+
+#[test]
 fn inventory_and_ownership() -> Result<()> {
     let files = files();
     assert_eq!(files.len(), 154);

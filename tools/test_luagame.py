@@ -1,9 +1,13 @@
-"""The frame contract is scoped to one Lua state."""
+"""Each ordinary UI state and its coroutines start without a debug hook."""
+import os
+
 import luagame
 
 
 def main():
     lua = luagame.ui()
+    if "WC_COVERAGE" not in os.environ:
+        lua.execute("assert(debug.gethook() == nil and debug.gethook(coroutine.create(function() end)) == nil)")
     lua.execute("""
         local a, log = CreateFrame("Frame"), {}
         local b = CreateFrame("EditBox", nil, a)
