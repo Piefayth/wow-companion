@@ -459,6 +459,28 @@ class TestM3SecurityAndTaint(unittest.TestCase):
         self.assertEqual(len(leaks), 1)
         self.assertEqual(leaks[0]["name"], "BadLeak")
 
+    def test_sandbox_module_surfaces(self) -> None:
+        sim = WoWSim(addons=["SimpleController_Wheels", "WowCompanion_Settings", "WowCompanion_Market", "WowCompanion_Agent"])
+        self.assertEqual(sim.boot().lua_errors, [])
+        sim.lua.execute(r"""
+            local code = [[
+                assert(WCWheel and type(WCWheel.Set) == "function", "WCWheel missing")
+                assert(WC.Style and type(WC.Style.Font) == "function", "WC.Style.Font missing")
+                assert(WC.SettingsPage and type(WC.SettingsPage.Add) == "function", "WC.SettingsPage missing")
+                assert(WC.Mail and type(WC.Mail.Taking) == "function", "WC.Mail.Taking missing")
+                assert(type(WC.Market.Search) == "function", "WC.Market.Search missing")
+                WowCompanionAgentDB.probeLog = { "ok" }
+                local ok = pcall(function() C_AuctionHouse.SendSearchQuery({ itemID = 2589 }, {}, true) end)
+                assert(not ok, "direct C_AuctionHouse.SendSearchQuery must stay refused")
+                return "ok"
+            ]]
+            assert(WC.Link.Run({ kind = "lua", code = code }))
+            local runs = WC.Sandbox.Runs()
+            assert(runs[#runs].outcome == "ran, returned ok", runs[#runs].outcome)
+            assert(WowCompanionAgentDB.probeLog and WowCompanionAgentDB.probeLog[1] == "ok")
+        """)
+        self.assertEqual(sim.lua_errors, [])
+
 
 if __name__ == "__main__":
     unittest.main()
