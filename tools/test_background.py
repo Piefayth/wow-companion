@@ -134,6 +134,39 @@ frame(); frame()
 assert(table.concat(order,",")=="urgent,ordinary,urgent",table.concat(order,","))
 stop = true
 frame(); frame()
+-- A burst takes just one update. No queue, including newly scheduled work,
+-- gets a turn or loses its place, even if combat would allow it.
+local steps, frames = {}, WC.WorkStats.frames
+local function log(key) return function() steps[#steps+1] = key; return true end end
+WC.Input()
+WC.Background(log("regular"), nil, false, true)
+WC.Background(log("urgent"), nil, true, true)
+WC.Schedule({key="product",step=log("product"),combat=true}, 0)
+WC.First(log("draw"))
+WC.Input()
+FIGHT=true
+frame()
+assert(#steps == 0 and WC.WorkStats.frames == frames and RUNNER.shown)
+frame()
+assert(#steps == 4 and WC.WorkStats.frames == frames+1)
+FIGHT=false
+-- Repeats dispatch ahead of the slice, including on consecutive frames.
+local repeats = 0
+WC.RepeatInput(function()
+	repeats = repeats+1
+	WC.Input()
+	if repeats == 2 then WC.RepeatInput(nil) end
+end)
+WC.Background(log("resumed"))
+frame(); frame()
+assert(repeats == 2 and #steps == 4)
+frame()
+assert(steps[5] == "resumed" and not RUNNER.shown)
+WC.Input()
+frame()
+WC.Background(log("later"))
+frame()
+assert(steps[6] == "later")
 return out
 """
 

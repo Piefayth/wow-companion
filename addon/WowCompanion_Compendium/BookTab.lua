@@ -680,7 +680,8 @@ function Editor.done(keep)
 	Editor.target.set(keep and text or "")
 	if UI.page and UI.page:IsVisible() then draw() end
 end
-Editor.box:SetScript("OnTextChanged", function(self)
+Editor.box:SetScript("OnTextChanged", function(self, userInput)
+	if userInput then WC.Input() end
 	if not Editor.typing then return end
 	Editor.target.set(self:GetText())
 	draw()

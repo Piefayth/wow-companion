@@ -31,9 +31,8 @@ local DIM = 0.35                         -- shoulder glyph alpha while unfocused
 local FADED = 0.55
 
 local K = WC.Kept("Window/Keys")
-K.keys = K.keys or CreateFrame("Frame")
 K.glyphs = K.glyphs or {}
-local keys, glyphs = K.keys, K.glyphs
+local glyphs = K.glyphs
 local WK = WC.WindowKeys or {}
 WC.WindowKeys = WK
 
@@ -108,9 +107,7 @@ end
 
 local repeatHeld
 local function repeats()
-	local active = K.scrolling or K.moving
-	keys:SetScript("OnUpdate", active and repeatHeld or nil)
-	keys:SetShown(not not active)
+	WC.RepeatInput((K.scrolling or K.moving) and repeatHeld or nil)
 end
 
 local function clearHeld(keepShoulder)
@@ -186,17 +183,6 @@ function WCWinPress()
 	K.pendingPress = nil
 	if not p or WC.InCombat() or InCombatLockdown() then return end
 	WC.Press(p.label, p.fn)
-end
-
-local function plainBtn(name, clicks, fn)
-	local b = _G[name] or CreateFrame("Button", name, UIParent)
-	if clicks == "both" then
-		b:RegisterForClicks("AnyDown", "AnyUp")
-	else
-		b:RegisterForClicks("AnyDown")
-	end
-	b:SetScript("OnClick", fn)
-	return b
 end
 
 local TAB_COMBAT_SNIPPET = [[
@@ -293,6 +279,12 @@ local TRI_COMBAT_SNIPPET = [[
 	end
 ]]
 
+local function input(fn)
+	return function(...)
+		WC.Input()
+		return fn(...)
+	end
+end
 local function secureClickBtn(name, clicks, fn)
 	local b = _G[name]
 	if not b then
@@ -304,7 +296,7 @@ local function secureClickBtn(name, clicks, fn)
 	else
 		b:RegisterForClicks("AnyDown")
 	end
-	WC.KeptHook(K, name .. "Click", b, "OnClick", fn)
+	WC.KeptHook(K, name .. "Click", b, "OnClick", input(fn))
 	return b
 end
 
@@ -376,8 +368,13 @@ local function dirHandler(dx, dy)
 	end
 end
 
-plainBtn("WCWinUp", "both", dirHandler(0, -1))
-plainBtn("WCWinDown", "both", dirHandler(0, 1))
+local function vertical(name, dy)
+	local b = _G[name] or CreateFrame("Button", name, UIParent)
+	b:RegisterForClicks("AnyDown", "AnyUp")
+	b:SetScript("OnClick", input(dirHandler(0, dy)))
+end
+vertical("WCWinUp", -1)
+vertical("WCWinDown", 1)
 
 local function wireCombatButtons(w, p)
 	w = w or built()
@@ -484,6 +481,7 @@ WC.AfterCombat(function()
 	b:SetAttribute("useOnKeyDown", false)
 	b:RegisterForClicks("AnyDown", "AnyUp")
 	b:SetScript("PreClick", function(self, _, down)
+		WC.Input()
 		if not InCombatLockdown() then self:SetAttribute("macrotext", nil) end
 		K.pendingPress = nil
 		local w = built()
@@ -591,6 +589,7 @@ local function syncFocus(w)
 		return
 	end
 	K.focusedRoot = root
+	WC.Input()
 	if prev and not InCombatLockdown() then ClearOverrideBindings(prev) end
 	validateBindings(root)
 	clearHeld(root ~= nil)
@@ -611,9 +610,9 @@ end
 
 -- Secure glow scripts own combat transitions. Outside combat a binding
 -- change can displace an override without a change of focus.
-keys:RegisterEvent("UPDATE_BINDINGS")
-keys:SetScript("OnEvent", function() validateBindings(focusedRoot(built())) end)
-repeatHeld = function(_, elapsed)
+WC.KeptEvents("Window/Keys", "UPDATE_BINDINGS", function() validateBindings(focusedRoot(built())) end)
+WC.KeptEvents("Window/Mouse", {"GLOBAL_MOUSE_DOWN", "GLOBAL_MOUSE_UP"}, WC.Input)
+repeatHeld = function(elapsed)
 	local w = built()
 	if not w then return clearHeld() end
 	local root = focusedRoot(w)
@@ -621,12 +620,14 @@ repeatHeld = function(_, elapsed)
 	if root and not (WC.Drawer and WC.Drawer.Open()) then
 		local _, pad = page(w)
 		if K.scrolling and pad and pad.scroll then
+			WC.Input()
 			pad.scroll(K.scrolling * SCROLL_SPEED * elapsed)
 		end
 		if K.moving and pad and pad.move then
 			K.moveWait = K.moveWait - elapsed
 			if K.moveWait <= 0 then
 				K.moveWait = MOVE_EVERY
+				WC.Input()
 				pad.move(K.moving[1], K.moving[2])
 			end
 		end

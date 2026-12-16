@@ -536,6 +536,7 @@ function IsMouseButtonDown(button) return buttonDown==button end
 local function mouse(f,action,b,delta)
     if action=="down" then
         pressed,buttonDown=f,b
+        event("GLOBAL_MOUSE_DOWN",b)
         if f then
             if f:IsObjectType("EditBox") then f:SetFocus() end
             trigger(f,"OnMouseDown",b)
@@ -547,6 +548,7 @@ local function mouse(f,action,b,delta)
         end
     elseif action=="up" then
         buttonDown=nil
+        event("GLOBAL_MOUSE_UP",b)
         if not pressed then return end
         local p=pressed
         pressed=nil

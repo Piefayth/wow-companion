@@ -126,10 +126,10 @@ win = WC.Companion.window()
 assert(not errandsPage.failed, "Errands tab fill failed: " .. tostring(errandsPage.failed))
 assert(not counterPage.failed, "Counter tab fill failed: " .. tostring(counterPage.failed))
 win:Show()
-local winKeysFrame = WC.Kept("Window/Keys").keys
+local driver = WC.Kept("Background")
 local rowsK = WC.Kept("Rows")
 local function tickWindowKeys(dt)
-	if winKeysFrame:IsVisible() then winKeysFrame.scripts.OnUpdate(winKeysFrame, dt or .05) end
+	if driver.runner:IsVisible() then driver.runner.scripts.OnUpdate(driver.runner, dt or .05) end
 	local n=math.ceil((dt or .05)/.05)
 	for i=1,n do WC.Motion.Step((dt or .05)/n) end
 end
@@ -183,7 +183,7 @@ assert(COMPETING_OWNERS("PAD1") == 1 and COMPETING_OWNERS("PADDLEFT") == 1)
 
 do
 	tickWindowKeys(1)
-	assert(not winKeysFrame:IsShown() and not winKeysFrame.scripts.OnUpdate, "idle input driver still active")
+	assert(not driver.repeatInput, "idle input driver still active")
 	local timer=assert(WC.Kept("Window/Keys").legendTimer)
 	local prompts, reads, calls = WC.WindowKeys.KeyPrompts, BIND_READS, 0
 	WC.WindowKeys.KeyPrompts = function(w) calls = calls + 1 return prompts(w) end
@@ -196,11 +196,11 @@ do
 	ClearOverrideBindings(win)
 	FIRE("UPDATE_BINDINGS")
 	assert(COUNT_BINDINGS(win) == 11 and BIND_READS > reads)
-	assert(PRESS_KEY("PADDDOWN", true) and winKeysFrame:IsShown())
+	assert(PRESS_KEY("PADDDOWN", true) and driver.repeatInput and driver.runner:IsShown())
 	tickWindowKeys(.05)
 	assert(PRESS_KEY("PADDDOWN", false))
 	tickWindowKeys(.05)
-	assert(not winKeysFrame:IsShown())
+	assert(not driver.repeatInput)
 end
 
 -- /wc mousepreview ON -> clears overrides without calling w:EndFocus(); combat entry (Activating -> locked)
@@ -748,7 +748,7 @@ for i=1,12 do
 	local k=5.83/.12*i/120
 	local want=.55+.45*(1+k)*math.exp(-k)
 	assert(math.abs(win:GetAlpha()-want)<1e-6 and win:GetAlpha()==pRoot:GetAlpha())
-	assert(not winKeysFrame.scripts.OnUpdate and not WC.Kept("Window/Keys").legendTimer)
+	assert(not driver.repeatInput and not WC.Kept("Window/Keys").legendTimer)
 end
 tickWindowKeys(1.0)
 assert(math.abs(win:GetAlpha() - 0.55) < 0.02 and math.abs(pRoot:GetAlpha() - 0.55) < 0.02,
@@ -966,7 +966,7 @@ assert(WC.Transcript.CopyText == nil and WC.Transcript.LastMessage == nil and WC
 win:Hide()
 local reads = BIND_READS
 FIRE("UPDATE_BINDINGS")
-assert(not wkK.keys:IsVisible() and not wkK.legendTimer and not wkK.keys.scripts.OnUpdate and BIND_READS == reads)
+assert(not driver.repeatInput and not wkK.legendTimer and BIND_READS == reads)
 return "ok"
 """
 

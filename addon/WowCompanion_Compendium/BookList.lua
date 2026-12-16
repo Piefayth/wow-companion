@@ -1169,6 +1169,7 @@ end
 
 local function bindScroll()
 	st.scroll:SetScript("OnMouseWheel", function(_, delta)
+		WC.Input()
 		Rows.setScroll(st.vscroll - delta * ROW_H)
 	end)
 end

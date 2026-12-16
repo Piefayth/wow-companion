@@ -40,7 +40,8 @@ local function current(t)
 		and (not t.cell or t.cell:IsVisible())
 end
 for i, box in ipairs({ K.line, K.area }) do
-	box:SetScript("OnTextChanged", function(self)
+	box:SetScript("OnTextChanged", function(self, userInput)
+		if userInput then WC.Input() end
 		if not (self:IsShown() and K.typing and K.typing.box == self) then return end
 		if not current(K.typing) then return letGo() end
 		K.typing.change((self:GetText() or ""):match("^%s*(.-)%s*$"))

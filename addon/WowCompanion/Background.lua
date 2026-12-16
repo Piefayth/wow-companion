@@ -1,5 +1,4 @@
--- The shared deadline covers interactive work, paint, lookahead and background
--- work. Ordinary WC callbacks retain their once-per-frame and combat contracts.
+-- Input owns the update that follows it. All queues share the remaining frames.
 WC.SLICE = 3
 local FRAME_MS, MIN_SLICE = 1000 / 60, 0.5 -- 60 Hz target and minimum job turn
 -- The queues and their runner, kept across this file's second run (WC.Kept): a job queued before it
@@ -17,6 +16,20 @@ K.names = K.names or setmetatable({}, { __mode = "k" })
 if not K.runner then
 	K.runner = CreateFrame("Frame")
 	K.runner:Hide()
+	K.asleep = true
+end
+local function wake()
+	if K.asleep then K.asleep = nil; K.runner:Show() end
+end
+-- Consume even a burst of presses once, including when no work was pending.
+function WC.Input()
+	K.input = true
+	wake()
+end
+-- Run repeats before deciding whether this frame can serve the queues.
+function WC.RepeatInput(fn)
+	K.repeatInput = fn
+	if fn then wake() end
 end
 local function problem(fn, err)
 	WC.Problem(("Background work stopped (%s): %s"):format(K.names[fn], tostring(err)))
@@ -46,7 +59,7 @@ function WC.Schedule(n,tier)
 	if tier and not n.running then
 		n.since = K.stats.frames
 		append(n,K.ready[tier])
-		K.runner:Show()
+		wake()
 	end
 end
 local function run(n,stop)
@@ -135,7 +148,7 @@ local function headroom(start)
 	if dt <= 17.5 or dt >= 100 then return cap end
 	return math.max(MIN_SLICE, math.min(cap, cap * (FRAME_MS / dt)))
 end
-local function frame(self)
+local function frame()
 	local start = debugprofilestop()
 	for i = 1, #K.moves do
 		local job = K.moves[i]
@@ -200,10 +213,7 @@ local function frame(self)
 	end
 	local hi,hlast=serve(K.urgent,product and workStop-0.2 or workStop,target,fight)
 	dispatch(workStop,3,fight)
-	if not tally and #K.urgent == 0 and #K.jobs == 0 then
-		if #K.first == 0 and not ready(3) and not K.deferred.head then self:Hide() end
-		return
-	end
+	if not tally and #K.jobs == 0 then return end
 	if fight and not next(K.combat) then
 		if tally then tally.combat = (tally.combat or 0) + 1 end
 		return
@@ -219,17 +229,28 @@ local function frame(self)
 		end
 	end
 end
-K.runner:SetScript("OnUpdate", function(self)
-	K.stats.active = K.stats.frames+1
-	frame(self)
-	K.stats.active = nil
+K.runner:SetScript("OnUpdate", function(self, elapsed)
+	if K.repeatInput then K.repeatInput(elapsed) end
+	if K.input then
+		K.input = nil
+		if K.counts then K.counts.input = (K.counts.input or 0) + 1 end
+	else
+		K.stats.active = K.stats.frames+1
+		frame()
+		K.stats.active = nil
+	end
+	if not K.repeatInput and #K.first == 0 and #K.urgent == 0 and #K.jobs == 0
+		and not ready(3) and not K.deferred.head then
+		K.asleep = true
+		self:Hide()
+	end
 end)
 function WC.First(fn)
 	if K.firstSet[fn] then return end
 	K.names[fn] = K.names[fn] or debugstack(2, 1, 0):match("^[^%c]+") or "unknown draw"
 	K.firstSet[fn] = true
 	K.first[#K.first + 1] = fn
-	K.runner:Show()
+	wake()
 end
 -- this frame's slice: when it began (debugprofilestop), its ms and when the job running now was given its turn,
 -- for a job's own account of what it got
@@ -248,7 +269,7 @@ function WC.Background(job, frameCounts, direction, combat)
 	K.queued[job] = q
 	K.names[job] = K.names[job] or debugstack(2, 1, 0):match("^[^%c]+") or "unknown job"
 	q[#q + 1] = job
-	K.runner:Show()
+	wake()
 end
 
 -- A sort done a slice at a time (the Counter's catalogue's orders, the Compendium's Market lists:

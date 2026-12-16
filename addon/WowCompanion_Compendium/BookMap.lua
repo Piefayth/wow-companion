@@ -1114,6 +1114,7 @@ local function bindScripts()
 	end)
 	mini:SetScript("OnHide", MP.stop)
 	mini:SetScript("OnMouseWheel", function(_, delta)
+		WC.Input()
 		local s = E.cur
 		local x, y = MP.point()
 		local ent = top()
