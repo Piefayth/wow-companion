@@ -231,13 +231,10 @@ pub fn speech_of(options: &[String]) -> &str {
     option(options, "speech").unwrap_or("none")
 }
 
-static PRESS: Mutex<Option<(Slot, Instant)>> = Mutex::new(None);
-
-pub fn press() -> Option<(Slot, Instant)> { *PRESS.lock().unwrap() }
-
-fn end_press() {
-    *PRESS.lock().unwrap() = None;
-    HOLDING.store(false, Ordering::SeqCst);
+fn end_press(heard: &mut impl FnMut(Event) -> io::Result<()>) {
+    if HOLDING.swap(false, Ordering::SeqCst) {
+        let _ = heard(Event::Press(None));
+    }
 }
 
 fn set_speech(options: &mut Vec<String>, speech: &str) {
@@ -249,33 +246,27 @@ mod targets;
 pub use targets::{Roster, Slot};
 use targets::Picker;
 
-pub enum Edge {
-    Release(Slot, Instant),
+/// Releases and results are delivered in the same FIFO order, including
+/// empty results for every outstanding clip when a worker exits.
+#[derive(Debug, PartialEq)]
+pub enum Event {
+    Log(String),
+    Timing(String),
+    Press(Option<(Slot, Instant)>),
+    Release(Slot, Instant, Instant),
+    Words(String),
+    Empty(String),
+    Unheard(Slot, String),
+    Notice(String),
 }
 
-/// What the voice loop tells the companion, in the order it happens to a clip.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Event<'a> {
-    Timing(&'a str),
-    /// What was said in a released clip.
-    Words(u64, Slot, &'a str),
-    /// A released clip came back with no words: why, for the player.
-    Empty(u64, Slot, &'a str),
-    /// A press too short in audio to transcribe, never released: why.
-    Unheard(Slot, &'a str),
-    /// The loop's own news (a reconnected headset).
-    Notice(&'a str),
-}
-
-impl Event<'_> {
-    /// The same event for another conversation (the agents off: every clip is
-    /// dictation's).
+impl Event {
     pub fn for_slot(self, slot: Slot) -> Self {
         match self {
-            Event::Words(job, _, text) => Event::Words(job, slot, text),
-            Event::Empty(job, _, why) => Event::Empty(job, slot, why),
+            Event::Press(Some((_, at))) => Event::Press(Some((slot, at))),
+            Event::Release(_, start, end) => Event::Release(slot, start, end),
             Event::Unheard(_, why) => Event::Unheard(slot, why),
-            Event::Timing(_) | Event::Notice(_) => self,
+            _ => self,
         }
     }
 }
@@ -283,7 +274,6 @@ impl Event<'_> {
 // Each worker owns the sole sender for each of its clips, including queued
 // ones. Worker exit drops them all. A late reply cannot satisfy another job.
 struct Pending {
-    job: u64,
     slot: Slot,
     level: f32,
     seconds: f32,
@@ -351,7 +341,6 @@ fn load_speech(mut options: Vec<String>, choice: &str, persist: bool) -> io::Res
 pub fn listen(
     options: &[String],
     take_over: impl FnOnce() -> io::Result<()>,
-    mut edge: impl FnMut(Edge) -> u64,
     mut heard: impl FnMut(Event) -> io::Result<()>,
 ) -> io::Result<()> {
     let mut options = options.to_vec();
@@ -418,25 +407,25 @@ pub fn listen(
         // clip on that process, so later requests cannot pile up behind it.
         while !failed {
             let Some(result) = results.front().and_then(Pending::poll) else { break };
-            let Pending { job, slot, level, seconds, .. } = results.pop_front().unwrap();
+            let Pending { slot, level, seconds, .. } = results.pop_front().unwrap();
             match result {
                 Ok(text) if text.is_empty() => {
-                    println!("heard nothing (level {level:.4})");
-                    let _ = heard(Event::Empty(job, slot, "I heard nothing in that clip, so nothing was sent."));
+                    let _ = heard(Event::Log(format!("heard nothing (level {level:.4})")));
+                    let _ = heard(Event::Empty("I heard nothing in that clip, so nothing was sent.".into()));
                 }
                 Ok(text) => {
-                    let _ = heard(Event::Timing("transcript reached the voice loop"));
-                    println!("heard ({seconds:.1}s, {slot:?}, level {level:.4})");
+                    let _ = heard(Event::Timing("transcript reached the voice loop".into()));
+                    let _ = heard(Event::Log(format!("heard ({seconds:.1}s, {slot:?}, level {level:.4})")));
                     // a failed delivery must not kill the loop: the game may
                     // be closed, or every slot spent until the next reload
-                    if let Err(err) = heard(Event::Words(job, slot, &text)) {
-                        eprintln!("  not delivered: {err}");
+                    if let Err(err) = heard(Event::Words(text)) {
+                        let _ = heard(Event::Log(format!("  not delivered: {err}")));
                     }
                 }
                 Err(err) => {
                     failed = true;
-                    eprintln!("transcribe failed: {err}");
-                    let _ = heard(Event::Empty(job, slot, &format!("I could not transcribe that clip ({err}), so nothing was sent.")));
+                    let _ = heard(Event::Log(format!("transcribe failed: {err}")));
+                    let _ = heard(Event::Empty(format!("I could not transcribe that clip ({err}), so nothing was sent.")));
                 }
             }
             PENDING.store(results.len(), Ordering::SeqCst);
@@ -448,30 +437,30 @@ pub fn listen(
             set_speech(&mut options, "none");
             publish(&options);
             microphone = None;
-            if holding { holding = false; blocked = true; end_press(); }
+            if holding { holding = false; blocked = true; end_press(&mut heard); }
             let restarting = previous != "none" && allow_auto_restart(&mut worker_restarts, Instant::now());
             let why = if restarting {
                 "Speech engine interrupted; restarting automatically."
             } else {
                 "Speech worker stopped. Re-select the engine to retry."
             };
-            for pending in results.drain(..) {
-                let _ = heard(Event::Empty(pending.job, pending.slot, why));
+            for _ in results.drain(..) {
+                let _ = heard(Event::Empty(why.into()));
             }
             PENDING.store(0, Ordering::SeqCst);
             if restarting {
-                eprintln!("speech worker restarting automatically ({previous})");
+                let _ = heard(Event::Log(format!("speech worker restarting automatically ({previous})")));
                 requested = Some((previous, false));
             } else {
-                let _ = heard(Event::Notice("Speech stopped. Type requests or re-select the engine to restart."));
+                let _ = heard(Event::Notice("Speech stopped. Type requests or re-select the engine to restart.".into()));
             }
         }
         if SHUTDOWN.load(Ordering::SeqCst) {
-            for pending in results.drain(..) {
-                let _ = heard(Event::Empty(pending.job, pending.slot, "Speech stopped before recognition completed."));
+            for _ in results.drain(..) {
+                let _ = heard(Event::Empty("Speech stopped before recognition completed.".into()));
             }
             PENDING.store(0, Ordering::SeqCst);
-            end_press();
+            end_press(&mut heard);
             // close the mic properly: an abandoned stream can wedge the link
             drop(microphone.take());
             STOPPED.store(true, Ordering::SeqCst);
@@ -484,12 +473,12 @@ pub fn listen(
                 let mut next = options.clone();
                 next.retain(|each| each.split_once('=').is_none_or(|(name, _)| name != key));
                 next.push(format!("{key}={value}"));
-                println!("setting {key} = {value}");
+                let _ = heard(Event::Log(format!("setting {key} = {value}")));
                 match key.as_str() {
                     key if pad::KEYS.contains(&key) => match Keys::read(&next, chosen) {
                         Ok(read) => keys = read,
                         Err(err) => {
-                            eprintln!("  not taken: {err}");
+                            let _ = heard(Event::Log(format!("  not taken: {err}")));
                             continue;
                         }
                     },
@@ -506,7 +495,7 @@ pub fn listen(
                         continue;
                     }
                     _ => {
-                        eprintln!("  not a setting the loop takes: {key}");
+                        let _ = heard(Event::Log(format!("  not a setting the loop takes: {key}")));
                         continue;
                     }
                 }
@@ -539,10 +528,10 @@ pub fn listen(
                         }
                         Err(TryRecvError::Empty) => loading = Some(ready),
                         Ok((choice, Err(e))) => {
-                            let _ = heard(Event::Notice(&format!("Cannot load {choice}: {e}. Typing remains available.")));
+                            let _ = heard(Event::Notice(format!("Cannot load {choice}: {e}. Typing remains available.")));
                         }
                         Err(TryRecvError::Disconnected) => {
-                            let _ = heard(Event::Notice("Speech engine loader stopped. Typing remains available."));
+                            let _ = heard(Event::Notice("Speech engine loader stopped. Typing remains available.".into()));
                         }
                     }
                 }
@@ -560,15 +549,15 @@ pub fn listen(
             if holding {
                 holding = false;
                 blocked = true;
-                end_press();
+                end_press(&mut heard);
                 failed = engine.as_ref().is_some_and(|e| !e.cancel());
-                let _ = heard(Event::Unheard(picker.slot, "Microphone interrupted. Release and try again."));
+                let _ = heard(Event::Unheard(picker.slot, "Microphone interrupted. Release and try again.".into()));
             }
             let mic = microphone.take().unwrap();
             if heal_stall {
                 healed_at = Some(Instant::now());
                 reconnect = mic.endpoint;
-                let _ = heard(Event::Notice("Microphone stalled; reconnecting Bluetooth audio."));
+                let _ = heard(Event::Notice("Microphone stalled; reconnecting Bluetooth audio.".into()));
             }
             retry_mic = Instant::now();
         }
@@ -576,7 +565,7 @@ pub fn listen(
             if let Some(rx) = &opening {
                 match rx.try_recv() {
                     Ok(result) => {
-                        microphone = result.map_err(|err| eprintln!("microphone: {err}")).ok();
+                        microphone = result.map_err(|err| heard(Event::Log(format!("microphone: {err}")))).ok();
                         opening = None;
                     }
                     Err(TryRecvError::Disconnected) => opening = None,
@@ -603,22 +592,22 @@ pub fn listen(
         if let Some((vid, pid)) = chosen.filter(|_| controller.is_none() && Instant::now() >= retry_pad) {
             retry_pad = Instant::now() + RETRY;
             if let Ok(opened) = Pad::open(vid, pid) {
-                println!("controller back");
+                let _ = heard(Event::Log(format!("controller back")));
                 controller = Some(opened);
             }
         }
         let changed = match controller.as_mut().map(Pad::refresh) {
             Some(Err(err)) => {
-                eprintln!("controller lost ({err})");
+                let _ = heard(Event::Log(format!("controller lost ({err})")));
                 controller = None;
                 retry_pad = Instant::now() + RETRY;
                 if holding && pad_used {
                     if let Some(mic) = &microphone { mic.end(); }
                     failed = engine.as_ref().is_some_and(|e| !e.cancel());
                     holding = false;
-                    end_press();
+                    end_press(&mut heard);
                     blocked = true;
-                    let _ = heard(Event::Unheard(picker.slot, "Controller disconnected. Release and try again."));
+                    let _ = heard(Event::Unheard(picker.slot, "Controller disconnected. Release and try again.".into()));
                 }
                 false
             }
@@ -655,7 +644,7 @@ pub fn listen(
                     failed = !engine.cancel();
                 }
             }
-            end_press();
+            end_press(&mut heard);
             blocked = true;
             thread::sleep(POLL);
             continue;
@@ -671,7 +660,7 @@ pub fn listen(
         } else { None };
         if !holding && talking && !blocked && results.len() >= MAX_PENDING {
             blocked = true;
-            let _ = heard(Event::Notice("Speech queue full. Wait for a result and press again."));
+            let _ = heard(Event::Notice("Speech queue full. Wait for a result and press again.".into()));
         }
         let held = talking && !blocked;
         let (Some(engine), Some(mic)) = (&engine, &microphone) else {
@@ -682,7 +671,12 @@ pub fn listen(
         match (held, holding) {
             (true, false) => {
                 pressed_at = Instant::now();
-                picker = Picker::start(pick);
+                let Some(selected) = Picker::start(pick) else {
+                    blocked = true;
+                    heard(Event::Notice("Conversations are being saved. Release and try again.".into()))?;
+                    continue;
+                };
+                picker = selected;
                 pad_used = keys.talk.as_ref().is_some_and(|t| t.presses.iter().any(|b| matches!(b, pad::Button::Pad(_))));
                 mic.start();
                 failed = !engine.start(mic.rate);
@@ -690,19 +684,19 @@ pub fn listen(
                     cue(cue_device.clone(), cue_volume, &CUE_OPEN);
                 }
                 pulsed = false;
-                println!("listening");
+                let _ = heard(Event::Log(format!("listening")));
             }
             (false, true) => {
                 let slot = picker.slot;
-                let _ = heard(Event::Timing(&format!("released {slot:?}")));
+                let _ = heard(Event::Timing(format!("released {slot:?}")));
                 // the recording ends first, so the streaming engine's last piece
                 // is the last of the audio
                 mic.end();
                 if !engine.feed(mic) || mic.broken() {
                     failed = !mic.broken() || !engine.cancel();
                     holding = false;
-                    end_press();
-                    let _ = heard(Event::Unheard(slot, "Recording interrupted. Nothing was sent."));
+                    end_press(&mut heard);
+                    let _ = heard(Event::Unheard(slot, "Recording interrupted. Nothing was sent.".into()));
                     continue;
                 }
                 let (clip, seconds, level) = if engine.streaming {
@@ -725,24 +719,24 @@ pub fn listen(
                 }
                 if mic.broken() || blocked {
                     failed = !engine.cancel();
-                    let _ = heard(Event::Unheard(slot, "Recording cancelled. Nothing was sent."));
+                    let _ = heard(Event::Unheard(slot, "Recording cancelled. Nothing was sent.".into()));
                 } else if pressed_at.elapsed() < TAP {
                     failed = !engine.cancel();
-                    println!("tap");
+                    let _ = heard(Event::Log(format!("tap")));
                 } else if Duration::from_secs_f32(seconds) < MINIMUM_CLIP {
                     // held long enough to mean it, yet almost no audio arrived
                     failed = !engine.cancel();
-                    println!("too short, ignored ({seconds:.2}s of audio)");
-                    let _ = heard(Event::Unheard(slot, &format!(
+                    let _ = heard(Event::Log(format!("too short, ignored ({seconds:.2}s of audio)")));
+                    let _ = heard(Event::Unheard(slot, format!(
                         "I got only {seconds:.1}s of audio from that press, so nothing was sent. If you spoke, the mic may not be sending."
                     )));
                 } else {
                     // Every clip goes to the engine; none is judged by volume: a
                     // floor on level would drop a real, quiet sentence without a
                     // word to the player.
-                    let job = edge(Edge::Release(slot, pressed_at));
+                    heard(Event::Release(slot, pressed_at, Instant::now()))?;
                     let (done, reply) = std::sync::mpsc::channel();
-                    results.push_back(Pending { job, slot, level, seconds, reply,
+                    results.push_back(Pending { slot, level, seconds, reply,
                         deadline: Instant::now() + DEADLINE });
                     PENDING.store(results.len(), Ordering::SeqCst);
                     failed = !engine.finish(clip, done);
@@ -763,11 +757,13 @@ pub fn listen(
             }
             _ => {}
         }
+        if held && (!holding || pick.is_some()) {
+            heard(Event::Press(Some((picker.slot, pressed_at))))?;
+        }
         holding = held;
         if held {
             if pick.is_some() && down.iter().any(|b| matches!(b, pad::Button::Pad(_))) { pad_used = true; }
-            *PRESS.lock().unwrap() = Some((picker.slot, pressed_at));
-        } else { end_press(); }
+        } else { end_press(&mut heard); }
         if !changed { thread::sleep(POLL); }
     }
 }
@@ -790,17 +786,17 @@ mod slot_tests {
     #[test]
     fn worker_exit_fails_only_its_outstanding_clips() {
         for replacing in [false, true] {
-            let pending = |job| {
+            let pending = || {
                 let (tx, reply) = std::sync::mpsc::channel();
-                (tx, super::Pending { job, slot: Slot::MAIN, level: 0., seconds: 1., reply,
+                (tx, super::Pending { slot: Slot::MAIN, level: 0., seconds: 1., reply,
                     deadline: super::Instant::now() + super::Duration::from_secs(1) })
             };
-            let (late, mut expired) = pending(0);
+            let (late, mut expired) = pending();
             expired.deadline = super::Instant::now();
             late.send(Ok("too late".into())).unwrap();
             assert_eq!(expired.poll().unwrap().unwrap_err().kind(), std::io::ErrorKind::TimedOut);
-            let (old, clip) = pending(1);
-            let replacement = replacing.then(|| pending(2));
+            let (old, clip) = pending();
+            let replacement = replacing.then(|| pending());
             assert!(clip.poll().is_none());
             drop(old);
             assert!(clip.poll().unwrap().is_err());
@@ -825,8 +821,9 @@ mod slot_tests {
 
     #[test]
     fn an_event_moves_to_another_slot_whole() {
-        assert_eq!(Event::Words(42, Slot::conversation("c9").unwrap(), "hi").for_slot(Slot::DICTATION), Event::Words(42, Slot::DICTATION, "hi"));
-        assert_eq!(Event::Notice("n").for_slot(Slot::DICTATION), Event::Notice("n"));
+        let at = super::Instant::now();
+        assert_eq!(Event::Release(Slot::MAIN, at, at).for_slot(Slot::DICTATION), Event::Release(Slot::DICTATION, at, at));
+        assert_eq!(Event::Notice("n".into()).for_slot(Slot::DICTATION), Event::Notice("n".into()));
     }
 
     #[test]

@@ -66,8 +66,7 @@ impl Roster {
 
     pub fn publish(self) { *CURRENT.lock().unwrap() = self; }
 
-    /// Admission and roster edits serialize on the same lock. A release
-    /// registers its recognition job before clearing the hold.
+    /// Exclude a new selection while an archive checks for speech and commits.
     pub fn update(edit: impl FnOnce(&mut Settings) -> std::io::Result<()>) -> std::io::Result<()> {
         let mut current = CURRENT.lock().unwrap();
         *current = Self::read(&Settings::update(edit)?);
@@ -81,7 +80,7 @@ impl Roster {
     }
 }
 
-static CURRENT: LazyLock<Mutex<Roster>> = LazyLock::new(|| Mutex::new(Roster::read(&Settings::load())));
+static CURRENT: LazyLock<Mutex<Roster>> = LazyLock::new(|| Mutex::new(Roster::read(&Settings::default())));
 
 pub(super) struct Picker {
     roster: Roster,
@@ -90,10 +89,10 @@ pub(super) struct Picker {
 }
 
 impl Picker {
-    pub fn start(chord: Option<&str>) -> Self {
-        let roster = CURRENT.lock().unwrap();
+    pub fn start(chord: Option<&str>) -> Option<Self> {
+        let roster = CURRENT.try_lock().ok()?;
         super::HOLDING.store(true, std::sync::atomic::Ordering::SeqCst);
-        roster.clone().pick(chord)
+        Some(roster.clone().pick(chord))
     }
 
     // First shoulder jumps to its pin. Repeat to browse, then either shoulder
@@ -118,6 +117,12 @@ impl Picker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selecting_during_an_archive_never_waits_or_uses_a_stale_destination() {
+        let _editing = CURRENT.lock().unwrap();
+        assert!(Picker::start(None).is_none());
+    }
 
     #[test]
     fn favorites_then_both_directions_wrap_without_changing_the_released_clip() {

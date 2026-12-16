@@ -101,7 +101,8 @@ fn tab(file: &mut Settings, action: &str, value: &str) -> Result<(), String> {
             let slot = roster.active[i];
             match action {
                 "archive" if slot != Slot::MAIN => {
-                    if voice::HOLDING.load(std::sync::atomic::Ordering::SeqCst) || crate::ledger::busy(slot.key()) {
+                    if voice::HOLDING.load(std::sync::atomic::Ordering::SeqCst)
+                        || crate::lifecycle::gathering() != 0 || crate::ledger::busy(slot.key()) {
                         return Err("Finish talking and wait for the conversation to finish first.".into());
                     }
                     roster.archived.push(roster.active.remove(i));

@@ -67,7 +67,7 @@ fn append(path: &Path, line: &str) {
 #[test]
 fn a_voice_release_never_waits_for_the_audit_writer() {
     use std::{fs, sync::mpsc, thread, time::{Duration, Instant}};
-    use wow_companion_voice::{Edge, Slot};
+    use wow_companion_voice::{Event, Slot};
     let path = std::env::temp_dir().join(format!("wc-audit-{}.log", std::process::id()));
     let file = path.clone();
     let (entered, writing) = mpsc::channel();
@@ -87,21 +87,23 @@ fn a_voice_release_never_waits_for_the_audit_writer() {
     let request = thread::spawn(|| note("job", "c238", "stalled"));
     let writer = writing.recv_timeout(limit).unwrap();
     let (send, received) = mpsc::channel();
+    let companion = crate::companion::Companion::new(Path::new("."), crate::agent::Session::resumed());
+    let publish = crate::voice_events::start(companion, true).unwrap();
     let pad = thread::spawn(move || {
         let slot = Slot::conversation("c238").unwrap();
-        let job = crate::voice_events::edge(Edge::Release(slot, Instant::now()), true);
-        send.send(job).unwrap();
-        crate::jobs::empty(job, slot.key());
+        publish(Event::Release(slot, Instant::now(), Instant::now())).unwrap();
+        publish(Event::Empty("empty".into())).unwrap();
+        send.send(()).unwrap();
     });
     let release = received.recv_timeout(limit);
     resume.send(()).unwrap();
     pad.join().unwrap();
     request.join().unwrap();
-    close();
     let owners = [written.recv_timeout(limit).unwrap(), written.recv_timeout(limit).unwrap()];
+    close();
     let lines = fs::read_to_string(&path).unwrap();
     fs::remove_file(path).unwrap();
-    let job = release.expect("the voice loop waited for the audit writer");
+    release.expect("the voice loop waited for the audit writer");
     assert_eq!(owners, [writer, writer]);
-    assert!(lines.ends_with(&format!(" pc c238 hear {job} clip 1\n")));
+    assert!(lines.contains(" pc c238 hear ") && lines.ends_with(" clip 1\n"));
 }

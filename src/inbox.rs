@@ -687,7 +687,8 @@ mod tests {
         start().unwrap();
         let initial = fs::read(&ledger).unwrap();
         assert!(ledger::dictate(123).unwrap());
-        let (job, _) = crate::jobs::released(voice::Slot::MAIN, std::time::Instant::now());
+        let at = std::time::Instant::now();
+        let (job, _) = crate::jobs::released(voice::Slot::MAIN, at, at);
         crate::jobs::words(job, "", "hello");
         assert_eq!(ledger::cancel("", job).unwrap().len(), 1);
         assert!(crate::jobs::heard(job, "").is_none());
