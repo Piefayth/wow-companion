@@ -415,11 +415,22 @@ end
 """
 
 
+_UI_BC = None
+
+
 def ui(**kw):
     """A fresh client runtime with the pinned widget vocabulary and deterministic frames."""
+    global _UI_BC
     lua = runtime(**kw)
     strict(lua)
-    lua.execute(Path(HERE, "luagame_ui.lua").read_bytes(), name="@luagame_ui.lua")
+    g = lua.globals()
+    if _UI_BC is None:
+        src = Path(HERE, "luagame_ui.lua").read_bytes()
+        fn = lua.eval("function(s) return assert(loadstring(s, '@luagame_ui.lua')) end")(src)
+        _UI_BC = g.string.dump(fn)
+    else:
+        fn = lua.eval("function(b) return assert(loadstring(b, '@luagame_ui.lua')) end")(_UI_BC)
+    fn()
     return lua
 
 
@@ -602,17 +613,24 @@ def known():
 
 # Known(name) in Lua; a stand-in's __index answers an unknown name with an error naming it
 STRICT = """
-local KNOWN, WIDGET = ...
-function Known(name) return KNOWN[name] == true end
-function Widget(name) return WIDGET[name] == true end
+local hasKnown, hasWidget = ...
+function Known(name) return hasKnown(name) end
+function Widget(name) return hasWidget(name) end
 function Unknown(name) error("no frame of the game has a method " .. tostring(name), 3) end
 """
+
+_STRICT_BC = None
 
 
 def strict(lua):
     """Define Known, Widget and Unknown in `lua`: Known, a method some frame of the game has (its
     widgets' and Blizzard's mixins'); Widget, one its bare widgets have (what a stand-in for a
     frame made with no template answers)."""
-    table = lua.table_from({name: True for name in known()})
-    bare = lua.table_from({name: True for name in widget()})
-    lua.execute("return function(...) " + STRICT + " end")(table, bare)
+    global _STRICT_BC
+    g = lua.globals()
+    if _STRICT_BC is None:
+        fn = lua.eval("function(...) " + STRICT + " end")
+        _STRICT_BC = g.string.dump(fn)
+    else:
+        fn = lua.eval("function(b) return assert(loadstring(b, '@strict.lua')) end")(_STRICT_BC)
+    fn(known().__contains__, widget().__contains__)
