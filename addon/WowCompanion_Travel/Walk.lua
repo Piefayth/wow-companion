@@ -8,7 +8,9 @@
 --
 -- The mesh. An ADT (tx, ty; key ty * 64 + tx; its least corner x0 = (31 - ty) * TILE, y0 = (31 - tx) * TILE) is
 -- 1024 cells of CS (0.52 yd) a side: convex polygons, each ground or water swum, over vertices (vx, vz cells
--- along world y and x from the least corner; a height in voxels of CH). Two polygons of an ADT are joined across
+-- along world y and x from the least corner; a height in voxels of CH). A polygon's height at a point is its detail
+-- mesh's (Recast's rcPolyMeshDetail, sampled every cell to within a voxel; Detour's getPolyHeight: heightAt), its own
+-- bytes in pieces of the map's parts, read with the locate grid. Two polygons of an ADT are joined across
 -- an edge they share; across an ADT's border by a seam (mesh.py's rule, packed on both sides); a drop
 -- leads one way from a ground polygon's open edge to the polygon it lands on. Polygons joined by edges and seams
 -- are a component; the map's part says which components a walk from a fixed place (the client's flight and
@@ -28,10 +30,9 @@
 --                          y0 (yards); nil off the maps. For the Compendium an ADT is T.CELLS cells of T.CELL a side:
 --                          cell (I, J) is I cells along x from x0 and J along y from y0, I * T.CELLS + J + 1 in what
 --                          T.GroundRead says of it
---   T.Reach(inst, points)  where walks get to on inst: from the fixed places and from the points ({ x, y, z, ze }:
---                          world points a player walked, z the height where known, ze its error). A point stands
---                          where T.Locate's contact rules put it (below), seeding their components when they are
---                          one. A handle: .got (the components reached that no walk from a fixed place gets to),
+--   T.Reach(inst, points)  where walks get to on inst: from the fixed places and from the points ({ x, y, z }: world
+--                          points a player walked, z the height where known). A point stands on the floor of the
+--                          polygons holding it that T.Locate's rule takes (below), seeding its component. A handle: .got (the components reached that no walk from a fixed place gets to),
 --                          .Step(more): true when done, false to be gone on with, nil when it cannot tell
 --                          (an ADT would not load or is not the shape its counts say). nil where inst has no maps
 --   T.GroundRead(inst, key, reach, more)  ADT key's cells read: false where the map holds nothing there, true while the
@@ -45,7 +46,7 @@
 --                          the one under it). The map keeps one raster per ADT. Each reach filters its
 --                          component-dependent cells from the same samples. A cell holds a polygon where the polygon holds one of the cell's
 --                          4 x 4 sample points (every 2 cells of the mesh, at their middles); the polygon's
---                          surface there is its height at those points, their mean
+--                          surface there is its height (its detail mesh's) at those points, their mean
 --   T.WalkFrom(from, speeds, closures, policy, hold) -> S.To(to) returns a walk job.
 --                          Supply hold to prepare and retain corridors for steering.
 --                          S.To(to, true, price) refines a lower bound up to the quoted price.
@@ -77,12 +78,15 @@
 --     stretch's speed, a drop's leg run: never more than the search's.
 --     Between two askings of more() a walk does one unit of work at most: a load, a piece (up to CHUNK raw bytes) of
 --     an ADT inflated, a slice of its decoding (DECODE items), 64 of the map's component drops, a polygon expansion, a slice of the straightening.
---   T.Locate(c, x, y, z, was, ze)  A new measurement always resolves afresh against local contact heights:
---                          a polygon's height at x, y (its fan; the ADT's terrain triangle where that is its layer; any
---                          triangulation of a warped polygon) within climb and ze of z. Where the bake omits terrain
---                          and none fits, a measured interval inside one polygon's vertex range and no other's binds
---                          that polygon at z (the walking map has no surface height for buildings' polygons).
---                          Without one, continuity follows portals from was until a discontinuity.
+--   T.Locate(c, x, y, z, was)  where the player stands. With a height z (yards, measured), afresh, by one rule, Detour's
+--                          dtNavMeshQuery::findNearestPoly: of the polygons within OFF, the nearest: a polygon the
+--                          point is over at the height between (its detail mesh's there) less a climb, at least 0; any
+--                          other at the distance to its nearest point. Polygons meeting at the point are one floor
+--                          (holdingAt: the one owner of that); two floors as near are "floors". Without z,
+--                          continuity: the polygon kept while it holds the point, else portals followed from was
+--                          (moveAlongSurface), else the rule at was's height where it left (a body changes floors
+--                          only by a portal or a fall); with nothing kept, the floor holding the point when there is
+--                          one, "floors" when there are more.
 --                          -> a place { c, a (ADT key), p (polygon), dataset, x, y } or nil, and why: "floors"
 --                          (more than one, no height to choose by), "nowhere" (none within OFF), "unread" (not read
 --                          yet, or read and let go: T.Load reads it), "unreadable" (its bytes would not read), "no map"
@@ -3074,7 +3078,7 @@ end
 
 -- the reader's own, for tools/test_walkmaps.py: an ADT read (adt(inst, d, key, hold)), a polygon's neighbours and
 -- its drops worked out
-T.Mesh = { adt = adt, neighbours = neighbours, dropsOf = dropsOf }
+T.Mesh = { adt = adt, neighbours = neighbours, dropsOf = dropsOf, heightAt = heightAt, holds = holds }
 
 -- The floors under a destination's point that the start reaches without a drop (a start or a jump can also put the
 -- player on a component outside the fixed travel network): of A's polygons holding the point (holdingAt's floors),

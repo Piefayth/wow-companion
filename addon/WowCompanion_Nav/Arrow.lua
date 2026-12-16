@@ -812,7 +812,7 @@ local function locate(a, c, x, y)
 	local T = WC.Travel
 	if not (T and T.Locate) then a.at, a.why = nil, nil return end
 	local z = c == a.zc and x == a.zx and y == a.zy and a.z or nil
-	a.at, a.why = T.Locate(c, x, y, z, a.at, z and a.ze)
+	a.at, a.why = T.Locate(c, x, y, z, a.at)
 	local w = a.way
 	if w and w.passage then
 		local b = w.passage.to

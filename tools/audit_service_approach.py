@@ -62,7 +62,7 @@ function goal(id,map,x,y,role)
     local confirmed=pick and C.BookIndex.answers(e,pick)=="yes"
     local surfaces=C.Places.Surfaces(F,id,map,c,art,pick and (pick.services or pick.surface) or role,
         top,left,{w=w,h=h},node,claim,confirmed)
-    local visits=role and C.Places.Visits(claim,map,c,top,left,{w=w,h=h})
+    local visits=C.Places.Visits(claim,map,c,top,left,{w=w,h=h})
     return {c=c,x=top-y*h/100,y=left-x*w/100,surfaces=surfaces,visits=visits,radius=C.Places.WINDOW}
 end
 function run(src,pin)

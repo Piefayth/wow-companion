@@ -181,7 +181,8 @@ def _tile_section_sizes(raw, K):
     at += groups_hdr_b + groups_lab_b
     inlands_b = 2 * (1 + K) * ni
     at += inlands_b
-    terrain_b = len(raw) - at
+    if at != len(raw):
+        raise ValueError("an ADT's bytes are not the shape its counts say")
     return {
         "verts": verts_b,
         "polys": polys_b,
@@ -194,7 +195,6 @@ def _tile_section_sizes(raw, K):
         "groups": groups_hdr_b,
         "group_labels": groups_lab_b,
         "inlands": inlands_b,
-        "terrain": terrain_b,
     }
 
 
@@ -390,7 +390,7 @@ def feed_a():
             "examples": unclassified_asymmetric[:6],
         })
 
-    # 3. Walk0 / Walk1 part sizes, terrain suffix coverage, CASC WDT comparison, and byte breakdown
+    # 3. Walk0 / Walk1 part sizes, detail pieces, CASC WDT comparison, and byte breakdown
     walk_audit = {}
     section_totals = collections.Counter()
     total_raw_bytes = 0
@@ -421,8 +421,7 @@ def feed_a():
         n_parts = max(parts_b)
         part_sizes = []
         packed_tiles = {}
-        missing_terrain = []
-        has_terrain = 0
+        detail_bytes = 0
 
         for pn in range(1, n_parts + 1):
             pfile = ADDON / pack.addon(continent, pn) / "Tiles.lua"
@@ -433,6 +432,14 @@ def feed_a():
             if sz > PART_BUDGET:
                 all_parts_over += 1
             for row in raw_lua.splitlines()[1:]:
+                d = re.fullmatch(rb'D\[(\d+)\]="(.+)"', row)
+                if d:
+                    raw = pack.read_blob(d[2].decode("ascii"))
+                    detail_bytes += len(raw)
+                    section_totals["detail"] += len(raw)
+                    total_raw_bytes += len(raw)
+                    total_comp_bytes += len(d[2])
+                    continue
                 m = re.fullmatch(rb'T\[(\d+)\]=(.+)', row)
                 if not m:
                     continue
@@ -446,11 +453,6 @@ def feed_a():
                 packed_tiles[xy] = len(raw)
                 total_raw_bytes += len(raw)
                 total_comp_bytes += len(m[2])
-                hcount = int.from_bytes(raw[-2:], "little")
-                if hcount == 0:
-                    missing_terrain.append(xy)
-                else:
-                    has_terrain += 1
                 sec = _tile_section_sizes(raw, marks)
                 for sk, sv in sec.items():
                     section_totals[sk] += sv
@@ -464,8 +466,7 @@ def feed_a():
             "part_min_bytes": min(part_sizes) if part_sizes else 0,
             "part_max_bytes": max(part_sizes) if part_sizes else 0,
             "total_tiles": len(packed_tiles),
-            "tiles_with_terrain": has_terrain,
-            "tiles_empty_terrain": len(missing_terrain),
+            "detail_bytes": detail_bytes,
             "wdt_tiles": len(wdt_keys),
             "wdt_not_packed": len(wdt_not_packed),
         }
@@ -1644,7 +1645,7 @@ def print_summary(report):
         print(f"  TravelData : {t['nodes_shipped']} nodes ({t['nodes_missing_from_shipped']} unlinked in gamedata), {t['flight_edges']} flights ({t['flight_asymmetric']} one-way), {t['transports_wired']}/{t['transports_total']} transports wired, {t['lifts_wired']}/{t['lifts_total_anim']} lifts wired")
         print(f"  Walk packs : {w['parts_over_384k']}/{w['total_parts']} parts > 384 KiB | max part {w['max_part_bytes']/1024:.0f} KiB | total {w['total_lua_mb']:.2f} MB | max single tile {w['max_tile_lua_bytes']/1024:.0f} KiB")
         for c, info in w["by_continent"].items():
-            print(f"    Map {c}    : {info['total_tiles']} tiles ({info['tiles_empty_terrain']} ocean/model empty-terrain, 0 stale per terrain.py; WDT {info['wdt_tiles']} / {info['wdt_not_packed']} unpacked), {info['parts_over_384k']}/{info['parts_count']} parts > 384 KiB")
+            print(f"    Map {c}    : {info['total_tiles']} tiles ({info['detail_bytes'] / 2**20:.1f} MB of detail meshes; WDT {info['wdt_tiles']} / {info['wdt_not_packed']} unpacked), {info['parts_over_384k']}/{info['parts_count']} parts > 384 KiB")
         print(f"  Raw bytes %: {w['raw_section_share_pct']}")
         print(f"  Parity     : {cp['checked']} fixed places checked, {cp['mismatches']} mismatches, {cp['off_mesh_places']} off-mesh")
 

@@ -142,6 +142,27 @@ assert(PLANS == plans and #Jobs == 0 and ROUTES[#ROUTES].lines[1].kind == "beari
     check("1 the cliff: a directed drop, the mapped edge the nearest reachable point, flights and rides, the arrow at the edge then the bearing", True)
 
 
+def visit_decks():
+    """A place whose own point stands on nothing (the cliff's foot, under its wall) with two visits, one on each side:
+    each settles its own floor, so the decks it may be on are both, whichever visit comes last."""
+    tris = tw.ground(0.0, x1=204) + tw.ground(12.0, x0=204) + tw.wall(204, -20, 556, 0, 12)
+    L = tw.game(tw.one(tris), arrow=False)
+    L.execute("""
+local T = WC.Travel
+local words = T.UNKNOWN_FLOOR .. ": lower or upper"
+local low, high = {c=1,x=198,y=100,span=12}, {c=1,x=210,y=100,span=12}
+for _, visits in ipairs({{low, high}, {high, low}}) do
+    local pin = {c=1,x=204,y=100,key="goal",locationKind="npc",visits=visits}
+    local j = T.Plan({c=1,x=300,y=100,z=12}, pin, nil, {run=7,swim=4.72}, {}, "Horde")
+    while not j.Step(function() return true end) do end
+    local last = j.legs and j.legs[#j.legs]
+    assert(last and last.kind == "split" and last.name == words or not j.legs and j.reason == words,
+        tostring(j.reason or last.kind .. " " .. tostring(last.name)))
+end
+""")
+    check("2 a place's visits on two floors make both its decks, whichever comes last", True)
+
+
 def footing():
     deck = tw.ground(0.0) + tw.slab(100, 140, 100, 140, 20.0, 19.0)
     L = tw.game(tw.one(deck))
@@ -375,6 +396,7 @@ def shipped():
 
 
 def main():
+    visit_decks()
     footing()
     cliff()
     shipped()

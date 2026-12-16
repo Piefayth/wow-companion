@@ -32,66 +32,40 @@ def variants():
     assert bake.settings(SimpleNamespace(input_key=x)) != bake.settings(SimpleNamespace(input_key=y))
 
 
-def footing():
+def measured():
+    """Measured places stand on the floor nearest their height (T.Locate's one rule): the Cenarion Hold and Orgrimmar
+    mailbox plazas, where the old maps had no surface height (Harvest mailInfo interactions 471192, 512228, 427428,
+    the first breadcrumb of auctioneer-408801, and two Hold walk fixes), each on the mesh, on the polygon holding it
+    whose detail height is nearest, and planned to arrives there; with no height the Orgrimmar point is over floors."""
     lua, _ = harness_arrow.shipped_mesh()
     lua.execute("""
         local T,keep=WC.Travel,{}
-        for _,p in ipairs({{-6827.1,758.5,44,46.891}, {-6822.8,742.7,42.54,45.598}}) do
-            local x,y=p[1],p[2]
-            while not T.Load(1,x,y,keep) do end
-            local at=T.Locate(1,x,y,p[3])
-            assert(at and not at.off and at.a==2846 and at.p==532)
-            for _,z in ipairs({32,56,p[4]}) do
-                local other,why=T.Locate(1,x,y,z)
-                assert(not other and why=="nowhere", "a rejected height was projected back onto the mesh")
-            end
-        end
-    """)
-
-
-def services():
-    lua, _ = harness_arrow.shipped_mesh()
-    lua.execute("""
-        local T,keep=WC.Travel,{}
-        -- Harvest mailInfo interactions 471192, 512228, 427428 and the first
-        -- breadcrumb of auctioneer-408801 on the same plaza.
         for _,s in ipairs({
-            {-6840.8002929688,736.20001220703,42.4,.04,517},
-            {-6837.7001953125,735,42,.07,532},
-            {1660.3000488281,-4430.5,17.2,.07,1833},
-            {1660.2710177071694,-4430.810736350582,17.13717343974,.078218619698047,1833},
+            {-6827.1,758.5,44},
+            {-6822.8,742.7,42.54},
+            {-6840.8002929688,736.20001220703,42.4},
+            {-6837.7001953125,735,42},
+            {1660.3000488281,-4430.5,17.2},
+            {1660.2710177071694,-4430.810736350582,17.13717343974},
         }) do
-            local x,y,z,ze,p=unpack(s)
+            local x,y,z=unpack(s)
             while not T.Load(1,x,y,keep) do end
-            local at,why=T.Locate(1,x,y,z,nil,ze)
-            assert(at and not at.off and at.p==p, tostring(why or at and at.p))
-            local fix={c=1,x=x,y=y,z=z,ze=ze}
+            local at,why=T.Locate(1,x,y,z)
+            assert(at and not at.off, tostring(why))
+            local A=keep[4096+at.a]
+            local px,pz=(y-A.y0)*1024*3/1600,(x-A.x0)*1024*3/1600
+            local mine=math.abs(T.Mesh.heightAt(A,at.p,px,pz)*.25-z)
+            for p=1,A.np do
+                local others=T.Mesh.holds(A,p,px,pz) and math.abs(T.Mesh.heightAt(A,p,px,pz)*.25-z)
+                assert(not others or others>=mine, "a floor nearer the height was passed over")
+            end
+            local fix={c=1,x=x,y=y,z=z}
             local j=T.Plan(fix,{c=1,x=x,y=y,surfaces={fix}},nil,{run=7,swim=4.72},{})
             while not j.Step(function() return true end) do end
             assert(j.legs and T.Arrived(j.legs,at),j.reason)
         end
         local at,why=T.Locate(1,1660.3000488281,-4430.5)
         assert(not at and why=="floors")
-    """)
-
-
-def layers():
-    """Stormwind's cathedral square, at heights of its polygons' own vertices (round4/search.py found each place)."""
-    lua, _ = harness_arrow.shipped_mesh()
-    lua.execute("""
-        local T,keep=WC.Travel,{}
-        local function at(x,y,z)
-            while not T.Load(0,x,y,keep) do end
-            return T.Locate(0,x,y,z,nil,.1)
-        end
-        -- Terrain is mapped here, so a measured interval inside one polygon's
-        -- vertex range binds nothing: that rule is for where the bake omits ground.
-        local p,why=at(-8786.7621527777792,459.50520833333337,78.75)
-        assert(not p and why=="nowhere",tostring(why or p.p))
-        -- The terrain of 3627's layer is not at this height; its every
-        -- triangulation still holds it.
-        p=at(-8831.3368055555566,486.50173611111109,113)
-        assert(p and not p.off and p.p==3627,tostring(p and p.p))
     """)
 
 
@@ -139,11 +113,10 @@ def gap(stop):
         local keep,locate,plans={},T.Locate,0
         while not T.Load(1,p.north,p.west,keep) do end
         local exact=assert(locate(1,p.north,p.west,30.9))
-        assert(exact.p==3615)
         T.Locate=function() return nil,"nowhere" end
         T.Plan=function(src)
             plans=plans+1
-            if p.speed>0 then assert(src.p==3615) end
+            if p.speed>0 then assert(src.p==exact.p) end
             return {Step=function() return true end,reason=T.NO_FOOTING}
         end
         local function tick()
@@ -176,10 +149,8 @@ def gap(stop):
 
 if __name__ == "__main__":
     variants()
-    footing()
-    services()
-    layers()
+    measured()
     closures()
     gap(True)
     gap(False)
-    print("variants, input identity, Hold starts, service contacts, wrong heights, measured layers, closures and gaps: OK")
+    print("variants, input identity, measured places on the nearest floor, closures and gaps: OK")

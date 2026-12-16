@@ -5,8 +5,9 @@ Travel's Walk.lua reads them.
 
 Each scene is one ADT's triangles (tx = ty = 31: world x and y from 0 to 533; the ADT beside it where said), baked by
 rcbake as the maps are, joined by mesh.py and packed by pack.py:
-  1. flat ground: one component of ground polygons over the whole ADT; a polygon's height is the ground's (a
-     polygon's height is its vertices', on the contours of its region: what lies inside is not seen)
+  1. flat ground: one component of ground polygons over the whole ADT; a polygon's height is the ground's; a mound
+     inside a polygon, which none of its vertices is on, is its height there (its detail mesh's: Recast's
+     rcPolyMeshDetail)
   2. the slope limit: ground at 45 degrees is walked, at 55 it is not; a 55 degree bank no higher than a fall
      drops one way to its foot, never up
   3. a hole in the ground is no polygon
@@ -23,7 +24,8 @@ rcbake as the maps are, joined by mesh.py and packed by pack.py:
      component, neighbour (mesh.py's: Recast's and the weld's, with the edge it is across) and drop (the takeoff where pack.takeoff
      puts it, the landing's cell and polygon); T.GroundRead's kinds, spread and floors are those worked out here
      from the polygons (a cell holds a polygon where the polygon holds one of its 4 x 4 sample points), whole and
-     in slices. Interleaved creature and terrain reads sample each polygon once, including a new reach
+     in slices; every polygon's detail mesh (unpack_detail), and Walk.lua's height at points of each polygon is
+     mesh.py's. Interleaved creature and terrain reads sample each polygon once, including a new reach
      (3: no walk gets there); the Compendium's Sources.lua reads the cells through it
   10. the shipped maps (addon/WowCompanion_Walk*): ADTs at random read in Lua as unpack_tile reads them, their
      GroundRead in slices, and the map's part (reach, drops, parts) unpacked
@@ -135,6 +137,27 @@ def scenes():
           A.m > 0 and len(set(M.comp.tolist())) == 1 and (A.area == bake.A_GROUND).all() and
           all(at(M, x, y) for x, y in ((5, 5), (266, 266), (528, 528), (5, 528))))
     check("1 a polygon's height is the ground's", all(abs(h) <= mesh.CH for h in height(M, 100, 100)))
+    # a mound 4 yd high, 12 yd across (34 degrees), its top inside a polygon: none of the polygon's vertices is on it
+    top = (150.0, 150.0, 4.0)
+    corners = [(144.0, 144.0, 0.0), (156.0, 144.0, 0.0), (156.0, 156.0, 0.0), (144.0, 156.0, 0.0)]
+    mound = [np.array([corners[i], corners[(i + 1) % 4], top], float) for i in range(4)]
+    M = one(ground(0.0) + mound)
+    got = height(M, 150, 150)
+    check("1 a mound inside a polygon is its height there (%s)" % [round(h, 2) for h in got],
+          len(got) == 1 and abs(got[0] - 4.0) <= 2 * mesh.CH)
+    # under a deck 2.5 yd over its top, a player measured on the mound stands on the mound (by its vertices' heights
+    # the mound's polygon is at 0 there, further from the height than the deck)
+    M = one(ground(0.0) + mound + slab(140, 160, 140, 160, 6.5, 6.3))
+    lua, _ = lua_maps({1: pack.pack(M)})
+    where = lua.eval("""function(x, y, z)
+        local T, keep = WC.Travel, {}
+        while not T.Load(1, x, y, keep) do end
+        local at = T.Locate(1, x, y, z)
+        return at and keep[4096 + at.a].pc[at.p]
+    end""")
+    mound_at, ground_at, deck_at = where(150.0, 150.0, 4.05), where(100.0, 100.0, 0.0), where(150.0, 150.0, 6.5)
+    check("1 a player on the mound under a deck stands on the mound (%s %s %s)" % (mound_at, ground_at, deck_at),
+          mound_at is not None and mound_at == ground_at != deck_at)
 
     # 2 slopes: 45 walked, 55 not, a bank drops one way
     # (the ground's quads are 16 yd from x = -20: 108 and 316 are on their lines)
@@ -201,7 +224,7 @@ def scenes():
     pond = ground(-5.0, skip=lambda x, y: not inside(x, y)) + ground(0.0, skip=inside)
     M = one(pond, [(204, 300, 204, 300, 0.0, WATER)])
     g = at(M, 250, 250)
-    # (a polygon's height is its vertices': a pond's are on its shore)
+    # (a water polygon's height is its swim surface's, SWIM under the water's)
     check("6 water deeper than a swim is a water polygon", len(g) == 1 and M.adts[31, 31].area[g[0]] == bake.A_WATER)
     shallow = ground(-1.0, skip=lambda x, y: not inside(x, y)) + ground(0.0, skip=inside)
     M = one(shallow, [(204, 300, 204, 300, 0.0, WATER)])
@@ -244,6 +267,9 @@ def bytes_cases(M_flat2, M_reach):
                 np.array_equal(u["water"], A.area[po] == bake.A_WATER) and u["base"] == A.base and \
                 np.array_equal(u["nei"], pack.across(A, po, turn))
             check("9 unpack_tile gives back what tile_bytes packed (%d_%d, %d polygons, %d drops)" % (k + (A.m, len(u["drops"]))), ok)
+            det = pack.unpack_detail(pack.read_blob(head["detail"][k]), A.m)
+            same = all(np.array_equal(V, A.dverts[i]) and np.array_equal(Tr, A.dtris[i]) for (V, Tr), i in zip(det, po))
+            check("9 unpack_detail gives back each polygon's detail mesh (%d_%d)" % k, same)
     M = M_reach
     tiles, head = pack.pack(M)
     lua, S = lua_maps({1: (tiles, head)})
@@ -288,6 +314,15 @@ def bytes_cases(M_flat2, M_reach):
                 L.lz[k] != math.floor(tz) + dz + 0.5 or L.lq[k] != land + 1:
             good = False
     check("9 every drop: its takeoff where pack.takeoff puts it, its landing's cell and polygon", good)
+    # heights: Walk.lua's (the detail mesh read in Lua) is mesh.py's at the middle of every polygon and on its edges
+    height_at = lua.eval("""function(A, p, px, pz) return WC.Travel.Mesh.heightAt(A, p, px, pz) end""")
+    worst = 0.0
+    for i in range(npl):
+        q = po[i]
+        V = A.verts[A.poly[q, :A.count[q]]].astype(np.float64)
+        for px, pz in [(V[:, 0].mean(), V[:, 2].mean())] + [((a[0] + b[0]) / 2, (a[2] + b[2]) / 2) for a, b in zip(V, np.roll(V, -1, 0))]:
+            worst = max(worst, abs(height_at(L, i + 1, px, pz) - (A.base + float(A.height(q, px, pz)))))
+    check("9 Walk.lua's height at every polygon's middle and edges is mesh.py's (worst %.2g voxels)" % worst, worst <= 1e-9)
     want = mesh.cells(A)
     # Count visits to the polygons in the sampler. Start the terrain read and suspend it;
     # the creature read must be able to finish the same tile while that caller is paused.
@@ -365,8 +400,12 @@ def repack(lua, m, header):
     def blob(v):
         return v if isinstance(v, str) else [v[i] for i in range(1, len(v)+1)]
     tiles = {(key % 64, key // 64): blob(v) for key, v in original.tiles.items()}
+    details = dict(original.detail.items())
+    pieces = {}
+    for key in sorted(details):
+        pieces.setdefault((key // 256 % 64, key // 256 // 64), []).append(details[key])
     head = dict(reach=blob(original.reach), drops=blob(original.drops), marks=original.marks,
-                places_raw=header.partition("\n")[2])
+                places_raw=header.partition("\n")[2], detail=pieces)
     files = pack.sources(m, tiles, head)
     main = pack.addon(m)
     lua.execute("WC.Travel.Maps={}")
@@ -376,6 +415,10 @@ def repack(lua, m, header):
     new = lua.globals().WC.Travel.Maps[m]
     assert new.dataset == original.dataset
     index = pack.read_blob(new.parts)
+    raw, places, at = pack.read_blob(new.details), {}, 0
+    while at < len(raw):
+        k, n = int.from_bytes(raw[at:at + 2], "little"), raw[at + 2]
+        places[k], at = list(raw[at + 3:at + 3 + n]), at + 3 + n
     sizes = []
     assert len(files) <= 255
     for i in range(1, len(files)+1):
@@ -387,6 +430,9 @@ def repack(lua, m, header):
         lua.execute(text)
         for line in text.splitlines()[1:]:
             key = int(line.split("]")[0][2:])
+            if line.startswith("D["):
+                assert i in places[key // 256] and new.detail[key] == details[key]
+                continue
             assert index[key] == i
             assert blob(new.tiles[key]) == tiles.pop((key % 64, key // 64))
     assert not tiles
@@ -413,7 +459,8 @@ def shipped(each=4, maps=(0, 1)):
             lua.execute(body)
             for line in body.decode().splitlines()[1:]:
                 k = line.split("=", 1)[0]
-                keys.append(int(k[2:-1]))
+                if k.startswith("T["):
+                    keys.append(int(k[2:-1]))
         repack(lua, m, header)
         lua.execute("""
 local T = WC.Travel

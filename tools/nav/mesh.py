@@ -80,7 +80,8 @@ class Adt:
         # each polygon's detail mesh: its own vertices then its detail vertices (vx, vy, vz as verts), its triangles
         vb = np.r_[0, np.cumsum(sub["dcount"][:, 0])].astype(np.int64)
         tb = np.r_[0, np.cumsum(sub["dcount"][:, 1])].astype(np.int64)
-        dv = sub["dverts"][:, [0, 2, 1]].astype(np.float64)
+        # (as packed: across and along in float32, heights whole voxels)
+        dv = sub["dverts"][:, [0, 2, 1]].astype(np.float32).astype(np.float64)
         self.dverts = [np.concatenate([self.verts[self.poly[i, :self.count[i]]].astype(np.float64), dv[vb[i]:vb[i + 1]]])
                        for i in range(self.m)]
         self.dtris = [sub["dtris"][tb[i]:tb[i + 1]].astype(np.int64) for i in range(self.m)]

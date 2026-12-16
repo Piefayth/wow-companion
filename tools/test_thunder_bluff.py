@@ -70,6 +70,11 @@ if __name__ == "__main__":
             assert(l.kind=="walk" and j.legs.drops==0 and not T.Arrived(j.legs,l.walk.endpoint))
             assert(l.to.visit)
         end
+        -- Guided from the banker's own page (no service asked) the banker's reports are still its visits: the
+        -- same way as picking Bank.
+        local own=goal(b[1],1456,b[2],b[3])
+        assert(own.visits and #own.visits==#g.visits)
+        assert(run(s,own)==run(s,g))
         g.visits=nil
         assert(run(s,g)=="walk/split")
     end
