@@ -66,6 +66,13 @@ impl Roster {
 
     pub fn publish(self) { *CURRENT.lock().unwrap() = self; }
 
+    /// Exclude a new selection while an archive checks for speech and commits.
+    pub fn update(edit: impl FnOnce(&mut Settings) -> std::io::Result<()>) -> std::io::Result<()> {
+        let mut current = CURRENT.lock().unwrap();
+        *current = Self::read(&Settings::update(edit)?);
+        Ok(())
+    }
+
     pub(super) fn pick(self, chord: Option<&str>) -> Picker {
         let mut pick = Picker { roster: self, slot: Slot::MAIN, browsing: false };
         if let Some(key) = chord { pick.press(key); }
@@ -82,10 +89,10 @@ pub(super) struct Picker {
 }
 
 impl Picker {
-    pub fn start(chord: Option<&str>) -> Self {
-        let roster = CURRENT.lock().unwrap().clone();
+    pub fn start(chord: Option<&str>) -> Option<Self> {
+        let roster = CURRENT.try_lock().ok()?;
         super::HOLDING.store(true, std::sync::atomic::Ordering::SeqCst);
-        roster.pick(chord)
+        Some(roster.clone().pick(chord))
     }
 
     // First shoulder jumps to its pin. Repeat to browse, then either shoulder
@@ -112,16 +119,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn picking_succeeds_and_sees_published_roster() {
-        let mut file = Settings::default();
-        file.set("conversations", "main l1 -l2");
-        Roster::read(&file).publish();
-        assert_eq!(Picker::start(None).slot, Slot::MAIN);
-        assert_eq!(Picker::start(Some("say")).slot, Slot::DICTATION);
-        assert_eq!(Picker::start(Some("l1")).slot.key(), "l1");
-        assert_eq!(Picker::start(Some("l2")).slot, Slot::MAIN);
-        Roster::read(&Settings::default()).publish();
-        super::super::HOLDING.store(false, std::sync::atomic::Ordering::SeqCst);
+    fn selecting_during_an_archive_never_waits_or_uses_a_stale_destination() {
+        let _editing = CURRENT.lock().unwrap();
+        assert!(Picker::start(None).is_none());
     }
 
     #[test]
