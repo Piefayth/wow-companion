@@ -19,14 +19,11 @@ function WC.ScrollHost(parent, opts)
 	scroll:SetClipsChildren(true)
 	scroll:EnableMouseWheel(true)
 	local host = { scroll = scroll, content = content, barWell = rail }
-	local max, min = math.max, math.min
-	local step = opts and opts.step or 36
 	scroll:SetScript("OnMouseWheel", function(self, delta)
 		WC.Input()
-		local most = max(0, content:GetHeight() - self:GetHeight())
-		local at = min(most, max(0, self:GetVerticalScroll() - delta * step))
-		self:SetVerticalScroll(at)
-		host:Overflow(most, at)
+		local most = math.max(0, content:GetHeight() - self:GetHeight())
+		self:SetVerticalScroll(math.min(most, math.max(0, self:GetVerticalScroll() - delta * (opts and opts.step or 36))))
+		host:Overflow()
 	end)
 	local fade = WC.ChildFrame("Frame", scroll, true)
 	fade:SetPoint("BOTTOMLEFT")
@@ -42,9 +39,9 @@ function WC.ScrollHost(parent, opts)
 		content:SetWidth(w)
 		return w
 	end
-	function host:Overflow(most, at)
-		most = most or max(0, content:GetHeight() - scroll:GetHeight())
-		at = at or scroll:GetVerticalScroll()
+	function host:Overflow()
+		local most = math.max(0, content:GetHeight() - scroll:GetHeight())
+		local at = scroll:GetVerticalScroll()
 		local over = most > 0
 		rail:SetShown(over)
 		fade:SetShown(over and at < most)

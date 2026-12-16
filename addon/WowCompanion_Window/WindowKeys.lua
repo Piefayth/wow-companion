@@ -55,21 +55,15 @@ for _, k in ipairs(KEYS) do
 	BIND_SNIPPET = BIND_SNIPPET .. ("owner:SetBindingClick(true, %q, %q)\n"):format(k[1], k[2])
 end
 
-local function window() return WC.WindowStore.Window() end
-local function built() return WC.WindowStore.Built() end
-local function panelFrame() return WC.WindowStore.Panel() end
-local function captureActive()
-	return K.capturePaused == true or (_G.WCBindCapture ~= nil and _G.WCBindCapture:IsShown())
-end
 local function focusedRoot(w)
-	if WC.Mouse() or captureActive() then return end
-	local p = panelFrame()
+	if WC.Mouse() or K.capturePaused or (_G.WCBindCapture and _G.WCBindCapture:IsShown()) then return end
+	local p = WC.WindowStore.Panel()
 	if p and p:IsShown() and WC.IsFocused(p) then return p end
 	if w and w:IsShown() and WC.IsFocused(w) then return w end
 end
 local function glyphAlpha(root)
 	if WC.Mouse() then return 0 end
-	if root == nil then root = focusedRoot(built()) end
+	if root == nil then root = focusedRoot(WC.WindowStore.Built()) end
 	return root and 1 or DIM
 end
 local function paintGlyphs(root)
@@ -97,16 +91,21 @@ end
 
 local function page(w, root)
 	if root == nil then root = focusedRoot(w) end
-	local pp = WC.WindowStore.PanelProvider()
-	if root and root ~= w and pp and pp.isOpen and pp.isOpen() and pp.page then
-		return pp.page()
+	if root and root ~= w then
+		local pp = WC.WindowStore.PanelProvider()
+		if pp and pp.isOpen and pp.isOpen() and pp.page then
+			return pp.page()
+		end
 	end
 	return tabPage(w)
 end
 
 local repeatHeld
 local function repeats()
-	WC.RepeatInput(repeatHeld, K.scrolling or K.moving)
+	local want = (K.scrolling or K.moving) and true or nil
+	if want == K.repeating then return end
+	K.repeating = want
+	WC.RepeatInput(repeatHeld, want)
 end
 
 local function clearHeld(keepShoulder, w)
@@ -114,7 +113,7 @@ local function clearHeld(keepShoulder, w)
 	K.scrolling, K.moving, K.moveWait = nil, nil, nil
 	repeats()
 	K.armed, K.pendingPress = nil, nil
-	w = w or built()
+	w = w or WC.WindowStore.Built()
 	if w then
 		local _, tpad = tabPage(w)
 		if tpad and tpad.cancelHold then tpad.cancelHold() end
@@ -162,7 +161,7 @@ end
 -- w: the window, given by its own tab switch (asking window() there rebuilt the window while it was
 -- being built, a loop the game ended by stopping the addon at every load, 2026-12-05)
 function WK.AimPage(w)
-	w = w or built()
+	w = w or WC.WindowStore.Built()
 	if not w then return end
 	local root = focusedRoot(w)
 	if root then aim(w, root) end
@@ -348,7 +347,7 @@ end
 local function dirHandler(dx, dy)
 	return function(_, _, down)
 		WC.Input()
-		local w = built()
+		local w = WC.WindowStore.Built()
 		local root = focusedRoot(w)
 		if not root then
 			if not down then clearHeld(false, w) end
@@ -400,7 +399,7 @@ vertical("WCWinUp", -1)
 vertical("WCWinDown", 1)
 
 local function wireCombatButtons(w)
-	w = w or built()
+	w = w or WC.WindowStore.Built()
 	if not w or InCombatLockdown() then return end
 	for _, pair in ipairs({ { tabPrevBtn, tabNextBtn, -1 }, { tabNextBtn, tabPrevBtn, 1 } }) do
 		local b, other, dir = pair[1], pair[2], pair[3]
@@ -450,7 +449,7 @@ WC.AfterCombat(function()
 	backBtn = secureClickBtn("WCWinBack", "down", function(_, _, down)
 		WC.Input()
 		if not down then return end
-		local w = built()
+		local w = WC.WindowStore.Built()
 		local root = focusedRoot(w)
 		if not root then return end
 		if WC.Drawer and WC.Drawer.Open() then return WC.Drawer.Back() end
@@ -461,7 +460,7 @@ WC.AfterCombat(function()
 	end)
 	squareBtn = secureClickBtn("WCWinSquare", "both", function(_, _, down)
 		WC.Input()
-		local w = built()
+		local w = WC.WindowStore.Built()
 		local root = focusedRoot(w)
 		if not root then return clearHeld(false, w) end
 		local menu = WC.Drawer and WC.Drawer.Open()
@@ -479,14 +478,16 @@ WC.AfterCombat(function()
 		WC.Input()
 		if not down then return end
 		local w = WC.WindowStore.Built()
+		local tframe, tpad
 		if w then
-			local _, tpad = tabPage(w)
+			tframe, tpad = tabPage(w)
 			if tpad and tpad.cancelHold then tpad.cancelHold() end
 		end
 		local root = focusedRoot(w)
 		if not root then return end
 		if WC.Drawer and WC.Drawer.Open() then return WC.Drawer.Close() end
-		local anchor, pad = page(w, root)
+		local anchor, pad = tframe, tpad
+		if root ~= w then anchor, pad = page(w, root) end
 		if pad and pad.openMenu then return pad.openMenu() end
 		if pad and type(pad.menu) == "function" then
 			local list = pad.menu()
@@ -510,7 +511,7 @@ WC.AfterCombat(function()
 		WC.Input()
 		if not InCombatLockdown() then self:SetAttribute("macrotext", nil) end
 		K.pendingPress = nil
-		local w = built()
+		local w = WC.WindowStore.Built()
 		local root = focusedRoot(w)
 		if not root then
 			clearHeld(false, w)
@@ -560,7 +561,7 @@ end)
 
 -- The menu of the page in view, as triangle opens it. Used by mouse right-click too.
 function WK.Menu()
-	local w = window()
+	local w = WC.WindowStore.Window()
 	if not w then return end
 	local root = focusedRoot(w) or w
 	local anchor, pad = page(w, root)
@@ -582,7 +583,7 @@ end
 
 -- Only Settings needs Blizzard's pointer. focusedRoot excludes mouse and capture.
 function WK.PointerIdle()
-	local w = built()
+	local w = WC.WindowStore.Built()
 	if not w or focusedRoot(w) ~= w or (WC.Drawer and WC.Drawer.Open()) then return true end
 	local _, pad = tabPage(w)
 	return not (pad and pad.isSettings)
@@ -600,7 +601,7 @@ end
 local function paintFade(group)
 	local alpha = K.opacity:Get()
 	group.owner:SetAlpha(alpha)
-	local panel = panelFrame()
+	local panel = WC.WindowStore.Panel()
 	if panel and panel:IsShown() then panel:SetAlpha(alpha) end
 end
 local function updateFade(w)
@@ -611,7 +612,7 @@ local function updateFade(w)
 		K.opacity = K.fade:Track({curve="spring", duration=.12, value=w:GetAlpha()})
 	end
 	K.fade:OnCommit(paintFade)
-	K.opacity:To(lit(w, panelFrame()) and 1 or FADED)
+	K.opacity:To(lit(w, WC.WindowStore.Panel()) and 1 or FADED)
 	K.fade:Flush()
 end
 
@@ -640,15 +641,14 @@ local function syncFocus(w)
 end
 
 local function focusChanged()
-	syncFocus(built())
+	syncFocus(WC.WindowStore.Built())
 end
 
 -- Secure glow scripts own combat transitions. Outside combat a binding
 -- change can displace an override without a change of focus.
-WC.KeptEvents("Window/Keys", "UPDATE_BINDINGS", function() validateBindings(focusedRoot(built())) end)
-WC.KeptEvents("Window/Mouse", {"GLOBAL_MOUSE_DOWN", "GLOBAL_MOUSE_UP"}, WC.Input)
+WC.KeptEvents("Window/Keys", "UPDATE_BINDINGS", function() validateBindings(focusedRoot(WC.WindowStore.Built())) end)
 repeatHeld = function(elapsed)
-	local w = built()
+	local w = WC.WindowStore.Built()
 	if not w then return clearHeld() end
 	local root = focusedRoot(w)
 	if root ~= K.focusedRoot then syncFocus(w) end
@@ -671,7 +671,7 @@ repeatHeld = function(elapsed)
 		repeats()
 	end
 end
-repeats()
+if K.repeating then WC.RepeatInput(repeatHeld, true) end
 
 local function installGlowState(owner, stateName)
 	local glow = owner.FrameGlow or owner
@@ -683,7 +683,7 @@ local function installGlowState(owner, stateName)
 	if state then
 		SecureHandlerSetFrameRef(state, "owner", owner)
 		state:SetAttribute("mouse", WC.Mouse() and true or nil)
-		state:SetAttribute("paused", captureActive() and true or nil)
+		state:SetAttribute("paused", (K.capturePaused or (_G.WCBindCapture and _G.WCBindCapture:IsShown())) and true or nil)
 		state:SetAttribute("_onshow", [[
 			if self:GetAttribute("mouse") or self:GetAttribute("paused") then return end
 			local owner = self:GetFrameRef("owner")
@@ -728,7 +728,7 @@ function WK.FightReady(w)
 		SecureHandlerSetFrameRef(w, "next", tabNextBtn)
 		w:SetAttribute("_onstate-fight", FIGHT_STATE)
 		RegisterStateDriver(w, "fight", "[combat] combat; free")
-		local p = panelFrame()
+		local p = WC.WindowStore.Panel()
 		if p then pcall(SecureHandlerSetFrameRef, w, "panel", p) end
 		if not w.wcSecureOnHide then
 			w.wcSecureOnHide = true
@@ -762,7 +762,7 @@ function WK.PanelFightReady(p, w)
 			p.wcSecureOnHide = true
 			SecureHandlerWrapScript(p, "OnHide", p, [[ self:ClearBindings() ]])
 		end
-		local win = w or built()
+		local win = w or WC.WindowStore.Built()
 		if win then pcall(SecureHandlerSetFrameRef, win, "panel", p) end
 		if _G.WCTalkKey then SecureHandlerSetFrameRef(_G.WCTalkKey, "panel", p) end
 		wireCombatButtons(win)
@@ -770,8 +770,8 @@ function WK.PanelFightReady(p, w)
 end
 
 local function inputState()
-	local w, p = built(), panelFrame()
-	local mouse, paused = WC.Mouse() or nil, captureActive() or nil
+	local w, p = WC.WindowStore.Built(), WC.WindowStore.Panel()
+	local mouse, paused = WC.Mouse() or nil, (K.capturePaused or (_G.WCBindCapture and _G.WCBindCapture:IsShown())) and true or nil
 	local function set(owner, state)
 		if not state then return end
 		state:SetAttribute("mouse", mouse)
@@ -802,7 +802,7 @@ winKeysMod:On("BIND_CAPTURE", function(active)
 end)
 winKeysMod:On("COMBAT_CHANGED", function(inCombat)
 	clearHeld()
-	local w = built()
+	local w = WC.WindowStore.Built()
 	if not w then return end
 	if not inCombat then validateBindings(focusedRoot(w)) end
 	local cur = w:GetAttribute("tab")
@@ -841,9 +841,9 @@ end
 WC.Module("WindowMenu"):On("PAGE_MENU", function() WK.Menu() end)
 
 -- Re-bind focus-loss hooks, EventRegistry callback, and glow states on live dev-load re-runs.
-local existing = built()
+local existing = WC.WindowStore.Built()
 if existing then WK.FightReady(existing) end
-local existingPanel = panelFrame()
+local existingPanel = WC.WindowStore.Panel()
 if existingPanel then WK.PanelFightReady(existingPanel) end
 syncFocus(existing)
 
@@ -897,7 +897,7 @@ end)
 local function refreshLegend()
 	local w = K.legendWindow
 	local visible = w and w:IsVisible() and WC.PanelShown(w)
-	local p = visible and panelFrame()
+	local p = visible and WC.WindowStore.Panel()
 	local focus = visible and (WC.Mouse() and "mouse" or p and p:IsShown() and WC.IsFocused(p) and "panel" or WC.IsFocused(w) and "log")
 	local menu = visible and WC.Drawer and WC.Drawer.Open()
 	if focus and focus ~= "mouse" and not menu then
@@ -929,7 +929,7 @@ legendMod:On("LEGEND_REFRESH", refreshLegend)
 
 -- The focused page sends its hold duration, then nil on release or interruption.
 WC.Module("LegendHold"):On("LEGEND_HOLD", function(seconds)
-	local frame = built()
+	local frame = WC.WindowStore.Built()
 	local legend = frame and frame.jobsLegend
 	if legend then legend.legend:Hold(seconds) end
 end)

@@ -24,11 +24,13 @@ debug = nil -- the WoW client does not ship the desktop debug library
 CLOCK, FIGHT = 0, false
 debugprofilestop = function() CLOCK = CLOCK + 0.1 return CLOCK end
 InCombatLockdown = function() return FIGHT end
-local frame = { shown = true }
+local frame = { shown = true, events = {} }
 function frame:Hide() self.shown = false end
 function frame:Show() self.shown = true end
 function frame:IsShown() return self.shown end
-function frame:SetScript(_, fn) self.update = fn end
+function frame:RegisterEvent(e) self.events[e] = true end
+function frame:UnregisterEvent(e) self.events[e] = nil end
+function frame:SetScript(k, fn) if k == "OnUpdate" then self.update = fn elseif k == "OnEvent" then self.onEvent = fn end end
 CreateFrame = function() RUNNER = frame return frame end
 PROBLEMS = {}
 WC = { Problem = function(text) PROBLEMS[#PROBLEMS + 1] = text end }
@@ -135,21 +137,35 @@ frame(); frame()
 assert(table.concat(order,",")=="urgent,ordinary,urgent",table.concat(order,","))
 stop = true
 frame(); frame()
--- A burst takes just one update. No queue, including newly scheduled work,
--- gets a turn or loses its place, even if combat would allow it.
+-- A burst yields background tiers (jobs, urgent, ready[1..3]) for one update, even if combat
+-- would allow them, while foreground draws (K.first, ready[0]) still run immediately.
 local steps, frames = {}, WC.WorkStats.frames
 local function log(key) return function() steps[#steps+1] = key; return true end end
 WC.Input()
 WC.Background(log("regular"), nil, false, true)
 WC.Background(log("urgent"), nil, true, true)
-WC.Schedule({key="product",step=log("product"),combat=true}, 0)
+WC.Schedule({key="bg1",step=log("bg1"),combat=true}, 1)
+WC.Schedule({key="bg3",step=log("bg3"),combat=true}, 3)
+WC.Schedule({key="fg0",step=log("fg0"),combat=true}, 0)
 WC.First(log("draw"))
 WC.Input()
 FIGHT=true
 frame()
-assert(#steps == 0 and WC.WorkStats.frames == frames and RUNNER.shown)
+assert(table.concat(steps,",") == "draw,fg0" and WC.WorkStats.frames == frames+1 and RUNNER.shown, table.concat(steps,","))
 frame()
-assert(#steps == 4 and WC.WorkStats.frames == frames+1)
+assert(#steps == 6 and WC.WorkStats.frames == frames+2)
+-- Pure background yield without foreground draws skips frame() completely.
+-- Global mouse events are watched only while background work is queued.
+local bgSteps, bgFrames = {}, WC.WorkStats.frames
+assert(not RUNNER.events.GLOBAL_MOUSE_DOWN and not RUNNER.events.GLOBAL_MOUSE_UP)
+WC.Background(function() bgSteps[#bgSteps+1] = "bg"; return true end, nil, false, true)
+assert(RUNNER.events.GLOBAL_MOUSE_DOWN and RUNNER.events.GLOBAL_MOUSE_UP)
+RUNNER.onEvent(RUNNER, "GLOBAL_MOUSE_DOWN", "LeftButton")
+frame()
+assert(#bgSteps == 0 and WC.WorkStats.frames == bgFrames and RUNNER.shown)
+frame()
+assert(#bgSteps == 1 and WC.WorkStats.frames == bgFrames+1)
+assert(not RUNNER.events.GLOBAL_MOUSE_DOWN and not RUNNER.events.GLOBAL_MOUSE_UP)
 FIGHT=false
 -- Repeats dispatch ahead of the slice, including on consecutive frames.
 local repeats = 0
@@ -164,15 +180,15 @@ WC.RepeatInput(repeatKey, true)
 WC.RepeatInput(previous, false)
 WC.Background(log("resumed"))
 frame(); frame()
-assert(repeats == 2 and #steps == 4)
+assert(repeats == 2 and #steps == 6)
 frame()
-assert(steps[5] == "resumed" and not RUNNER.shown)
+assert(steps[7] == "resumed" and not RUNNER.shown)
 WC.Input()
 assert(not RUNNER.shown)
 frame()
 WC.Background(log("later"))
 frame()
-assert(steps[6] == "later")
+assert(steps[8] == "later")
 return out
 """
 

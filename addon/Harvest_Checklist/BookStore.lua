@@ -1222,7 +1222,12 @@ L.reader("model", { words = "Reading records",
 	forPlace = function(ent)
 		return C.JournalRestored() and ent.place.kind ~= "chart" and ent.place.kind ~= "map"
 	end,
-	pending = function(_, reader) return reader and Store.pending(reader.modelKey) end,
+	pending = function(_, reader)
+		if not reader then return end
+		local key = reader.modelKey
+		if not key then key = "model:" .. tostring(reader); reader.modelKey = key end
+		return Store.pending(key)
+	end,
 	progress = function() return 0, 0 end })
 L.reader("index", { words = "Building the search",
 	forPlace = function(ent, reader) return ent.place.kind == "home" and FX.asked(reader and reader.search) end,
@@ -1258,7 +1263,6 @@ L.reader("places", { words = "Finding where things stand",
 C.LoadLog.waits = C.LoadLog.waits or {}
 function Store.mount(notify,stage,foreground)
 	local W = {stage=stage,foreground=foreground,awaited={},revision=0}
-	W.modelKey = "model:" .. tostring(W)
 	function W.notify(kind,...)
 		if kind=="list" then W.revision = W.revision + 1 end
 		if notify then notify(kind,...) end
@@ -1956,7 +1960,7 @@ do
 				n.frame=WC.WorkStats.frames
 			end
 			WC.Schedule(n,tier)
-		end
+		end, n
 	end
 	local recent
 	recent = task("recent",2,function()
@@ -1996,7 +2000,8 @@ do
 		end
 		return false
 	end
-	Store.viewport = task("viewport",0,function()
+	local viewportNode
+	Store.viewport, viewportNode = task("viewport",0,function()
 		if not visible() then return true end
 		Store.frameNo = WC.WorkStats.frames
 		local work = L.work
@@ -2068,10 +2073,11 @@ do
 		return Store.claimsDone or (Store.claims and Store.claims.failed)
 	end)
 	FX.subscribe(Store.search)
+	function Store.wakeViewport()
+		if not viewportNode.queue and hasViewportWork() then Store.viewport() end
+	end
 	function Store.wake()
 		if not C.Ready() then C.Read(); claimState() end
-		-- Journal publication can make a loader runnable inside the current slice.
-		if hasViewportWork() then Store.viewport() end
 		Store.search()
 		currentMap()
 		if FX.searching() and not FX.isNamesDone() then index() end
@@ -2095,6 +2101,7 @@ do
 				Store.dirty("geometry")
 			end
 			resumeSpot()
+			Store.wakeViewport()
 			Store.wake()
 		end)
 	end

@@ -1045,7 +1045,7 @@ function UI.bindPage(p)
 	UI.reader = Store.mount(changed,Rows.stage,foreground)
 	p:SetScript("OnUpdate", WC.Perf.Wrap("Compendium tick", function(_, elapsed)
 		Store.wake()
-		if UI.waiting or Map.pending() then Store.viewport() end
+		if UI.waiting or Map.pending() then Store.viewport() else Store.wakeViewport() end
 		setCircle()
 		Map.follow()
 		Map.drawArrow()

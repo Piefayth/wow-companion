@@ -58,10 +58,11 @@ function M:UnregisterEvent(k) if events[self] then events[self][k]=nil end end
 function M:UnregisterAllEvents() events[self]=nil end
 function M:IsEventRegistered(k) return not not (events[self] and events[self][k]) end
 local function event(k,...)
-    local list=listeners[k] or {}
+    local list=listeners[k]
+    if not list then return end
     for i=1,#list do
         local f=list[i]
-        if f:IsEventRegistered(k) then trigger(f,"OnEvent",k,...) end
+        if events[f] and events[f][k] then trigger(f,"OnEvent",k,...) end
     end
 end
 local timers={}
