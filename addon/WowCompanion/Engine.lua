@@ -923,9 +923,6 @@ do
 	-- which says what is enabled), shows options and gives agents rules only
 	-- for these. The slots are left out.
 	local loaded = kept("loaded")
-	-- every addon whose ADDON_LOADED has passed: a save named after it (a file run again by
-	-- dev-load naming a new one) is made at once, since its event will not come again
-	local arrived = kept("arrived")
 	loader:RegisterEvent("PLAYER_LOGOUT")
 	loader:SetScript("OnEvent", function(_, event, name)
 		if event == "PLAYER_LOGOUT" then
@@ -935,21 +932,24 @@ do
 			return
 		end
 		if name:find("^WowCompanion") and not name:find("^WowCompanion_S%d+$") then loaded[#loaded + 1] = name end
-		arrived[name] = true
 		local list = saved[name]
 		if not list then return end
 		saved[name] = nil
 		for _, s in ipairs(list) do _G[s] = _G[s] or {} end
 	end)
-	-- (a global named again, its file run again by wow-companion dev-load, is the one it was)
+	-- (a global named again, its file run again by wow-companion dev-load, is the one it was;
+	-- a new global named after its addon finished loading is made at once, since ADDON_LOADED has passed)
 	function WC.Saved(addon, global, shrink)
-		saved[addon] = saved[addon] or {}
 		files[addon] = files[addon] or { globals = {} }
 		files[addon].shrink = shrink or files[addon].shrink
 		for _, g in ipairs(files[addon].globals) do if g == global then return end end
-		table.insert(saved[addon], global)
 		table.insert(files[addon].globals, global)
-		if arrived[addon] then _G[global] = _G[global] or {} end
+		if select(2, C_AddOns.IsAddOnLoaded(addon)) then
+			_G[global] = _G[global] or {}
+		else
+			saved[addon] = saved[addon] or {}
+			table.insert(saved[addon], global)
+		end
 	end
 end
 

@@ -51,7 +51,19 @@ function CreateFrame()
 	FRAMES[#FRAMES + 1] = f
 	return f
 end
+LOADING = {}
+LOADED = {}
+C_AddOns = {
+	IsAddOnLoaded = function(name)
+		return not not (LOADED[name] or LOADING[name]), not not LOADED[name]
+	end,
+}
 function FIRE(event, ...)
+	if event == "ADDON_LOADED" then
+		local name = ...
+		LOADING[name] = nil
+		LOADED[name] = true
+	end
 	local list = LISTENERS[event]
 	if not list then return end
 	local snap = {}
@@ -75,7 +87,7 @@ def save_block():
     start = text.index("\t-- An addon's own saved table")
     end = text.index("\nend\n", start)
     # (the block's kept tables, as the top of Engine.lua's block makes them)
-    return ("do\nlocal E = {}\nlocal function kept(key) E[key] = E[key] or {} return E[key] end\n"
+    return ("do\nlocal E = WC.Kept('Engine')\nlocal function kept(key) E[key] = E[key] or {} return E[key] end\n"
             + text[start:end] + "\nend\n")
 
 
@@ -204,19 +216,39 @@ def main():
         assert(table.concat(PROBLEMS, "\\n"):match("Broken[^\\n]*packer failed"))
     """)
 
-    # 3. a save named after its addon's ADDON_LOADED (a file run again by dev-load) is made at once;
-    # one named before keeps what the game loaded into it; another addon's waits for its own event
+    # 3. a save named while its addon is still loading waits for ADDON_LOADED; one named after
+    # ADDON_LOADED is made at once without queuing in saved[addon]; another addon's waits
     late = fresh().execute("""
+        LOADING["WowCompanion_Travel"] = true
         WC.Saved("WowCompanion_Travel", "EarlyDB")
+        local early_waited = EarlyDB == nil
         EarlyDB = { kept = 1 }
         FIRE("ADDON_LOADED", "WowCompanion_Travel")
         WC.Saved("WowCompanion_Travel", "LateDB")
         WC.Saved("WowCompanion_Travel", "EarlyDB")
         WC.Saved("NotYetLoaded", "WaitingDB")
-        return type(LateDB), EarlyDB.kept, WaitingDB == nil
+        return early_waited, type(LateDB), EarlyDB.kept, WaitingDB == nil, WC.Kept("Engine").saved["WowCompanion_Travel"] == nil
     """)
-    if tuple(late) != ("table", 1, True):
-        print("3: a late save, an early save and another addon's save came out", tuple(late))
+    if tuple(late) != (True, "table", 1, True, True):
+        print("3: loading/late/early/other save came out", tuple(late))
+        problems += 1
+
+    # 4. dev-load into a session booted on an older Engine.lua: ADDON_LOADED already fired before
+    # this save block ran, so C_AddOns.IsAddOnLoaded is the only record; a newly named save is made
+    # at once without queuing and keeps its identity on a second run
+    upgrade = luagame.runtime(unpack_returned_tuples=False)
+    upgrade.execute(GAME)
+    upgrade.execute('FIRE("ADDON_LOADED", "WowCompanion_Travel")')
+    upgrade.execute(save_block())
+    res = upgrade.execute("""
+        WC.Saved("WowCompanion_Travel", "WowCompanionGroundDB")
+        local first = WowCompanionGroundDB
+        if type(first) == "table" then first[0] = "ok" end
+        WC.Saved("WowCompanion_Travel", "WowCompanionGroundDB")
+        return type(first), WowCompanionGroundDB == first, type(first) == "table" and first[0] or nil, WC.Kept("Engine").saved["WowCompanion_Travel"] == nil
+    """)
+    if tuple(res) != ("table", True, "ok", True):
+        print("4: dev-load into pre-patch session came out", tuple(res))
         problems += 1
 
     print("saveguard:", "ok" if not problems else f"{problems} problems")
