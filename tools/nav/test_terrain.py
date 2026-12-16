@@ -4,7 +4,8 @@ from pathlib import Path
 import sys
 from types import SimpleNamespace
 
-sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path("tools").resolve())]
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent)]
 import numpy as np
 import bake
 import casc
@@ -45,6 +46,32 @@ def footing():
                 assert(not other and why=="nowhere", "a rejected height was projected back onto the mesh")
             end
         end
+    """)
+
+
+def services():
+    lua, _ = harness_arrow.shipped_mesh()
+    lua.execute("""
+        local T,keep=WC.Travel,{}
+        -- Harvest mailInfo interactions 471192, 512228, 427428 and the first
+        -- breadcrumb of auctioneer-408801 on the same plaza.
+        for _,s in ipairs({
+            {-6840.8002929688,736.20001220703,42.4,.04,517},
+            {-6837.7001953125,735,42,.07,532},
+            {1660.3000488281,-4430.5,17.2,.07,1833},
+            {1660.2710177071694,-4430.810736350582,17.13717343974,.078218619698047,1833},
+        }) do
+            local x,y,z,ze,p=unpack(s)
+            while not T.Load(1,x,y,keep) do end
+            local at,why=T.Locate(1,x,y,z,nil,ze)
+            assert(at and not at.off and at.p==p, tostring(why or at and at.p))
+            local fix={c=1,x=x,y=y,z=z,ze=ze}
+            local j=T.Plan(fix,{c=1,x=x,y=y,surfaces={fix}},nil,{run=7,swim=4.72},{})
+            while not j.Step(function() return true end) do end
+            assert(j.legs and T.Arrived(j.legs,at),j.reason)
+        end
+        local at,why=T.Locate(1,1660.3000488281,-4430.5)
+        assert(not at and why=="floors")
     """)
 
 
@@ -130,7 +157,8 @@ def gap(stop):
 if __name__ == "__main__":
     variants()
     footing()
+    services()
     closures()
     gap(True)
     gap(False)
-    print("variants, input identity, both Hold starts, wrong heights, closure reuse/invalidation and gap stop/resume: OK")
+    print("variants, input identity, Hold starts, service contacts, wrong heights, closures and gaps: OK")

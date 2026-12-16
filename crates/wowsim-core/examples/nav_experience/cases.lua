@@ -1,6 +1,6 @@
 local D = WC.Travel.Data
 local cases = {}
-local function point(c,x,y,z) return {c=c,x=x,y=y,z=z} end
+local function point(c,x,y,z,ze) return {c=c,x=x,y=y,z=z,ze=ze} end
 local function add(name,from,to,side,run)
     local r = {name=name, from=from, to=to, side=side or "Horde", run=run or 7}
     cases[#cases+1]=r
@@ -32,6 +32,10 @@ for _,pair in ipairs({{23,22},{22,23},{23,25},{25,23},{2,6},{6,2}}) do
     r.direct=WC.Travel.Flight(i,j,function(n) return n==i or n==j end)
 end
 local org,ah=point(1,1707.59,-4295.71,30.9),point(1,1670.70,-4436.90,18.5)
+-- Harvest interactions 512156 -> 512228 (merchant to Cenarion Hold mailbox)
+-- and 427428 (Orgrimmar mailbox). Keep each observation's own coordinates.
+add("cenarion-mailbox",point(1,-6858.2001953125,755.79998779297,42.1,.07),point(1,-6837.7001953125,735,42,.07))
+add("orgrimmar-mailbox",ah,point(1,1660.3000488281,-4430.5,17.2,.07))
 -- Six Harvest jump records for spell 8690 have this same Orgrimmar landing.
 local inn=point(1,1635.2335129411804,-4443.404852621094,15.4)
 inn.name="Hearthstone"

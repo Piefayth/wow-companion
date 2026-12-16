@@ -771,19 +771,22 @@ local function compatible(h, z, ze)
 	return not z or abs(h * CH - z) <= CLIMB * CH + (ze or 0)
 end
 
--- Exact geometric check that surface height g (voxels) belongs to polygon p's layer rather than a deck above/below it.
+local function extent(A, p)
+	local e, pv, vh = (p - 1) * NVP, A.pv, A.vh
+	local lo, hi = math.huge, -math.huge
+	for j = 1, A.pn[p] do
+		local h = vh[pv[e + j]]
+		lo, hi = min(lo, h), max(hi, h)
+	end
+	return lo, hi
+end
+
 local function nearPolyZ(A, p, g, fh)
 	local dz = abs(g - fh) * CH
 	if dz <= 6.5 then return true end
 	if dz > 20.0 then return false end
-	local e, n, pv, vh = (p - 1) * NVP, A.pn[p], A.pv, A.vh
-	local vlo = vh[pv[e + 1]]
-	local vhi = vlo
-	for j = 2, n do
-		local h = vh[pv[e + j]]
-		if h < vlo then vlo = h elseif h > vhi then vhi = h end
-	end
-	return g >= vlo - CLIMB and g <= vhi + CLIMB
+	local lo, hi = extent(A, p)
+	return g >= lo - CLIMB and g <= hi + CLIMB
 end
 
 -- Refine one contact, never collapse stacked polygons onto one level.
@@ -815,33 +818,43 @@ local function contactsAt(A, px, pz, out, z, ze, only, measured, elevation)
 		end
 		if ground then return 0, nil, ground end
 	end
-	-- Fallback for stacked/curved WMO & covered-terrain polygons when fan height misses the true surface:
-	-- (1) exact CASC contactHeight if the polygon belongs to that surface layer (within 6.5 yd of its fan height),
-	-- (2) exact 3D vertex convex-hull Z-band (hullBand) for warped n >= 4 polygons without a surface height.
+	-- A fan diagonal is arbitrary on a warped contour. Check all
+	-- triangulations before concluding that the mesh lacks a local height.
 	if m == 0 and z then
-		local tol = CLIMB * CH + (ze or 0)
-		local surf
+		local layer, ground
 		for _, p in ipairs(list) do
-			if (not only or only == p) and p ~= measured then
-				local inside, fh = holds(A, p, px, pz)
-				if inside then
-					if not A.pw[p] and surf == nil then surf = contactHeight(A, p, px, pz) or false end
-					local g = not A.pw[p] and surf
-					if g and abs(g - fh) * CH <= 6.5 and compatible(g, z, ze) then
-						m = m + 1
-						out[m] = p
-						if level == nil then level = g elseif level ~= g then level = false end
-					elseif A.pn[p] >= 4 then
-						local zlo, zhi = hullBand(A, p, px, pz)
-						if zlo and z >= zlo * CH - tol and z <= zhi * CH + tol then
-							local h = max(zlo, min(zhi, z / CH))
-							m = m + 1
-							out[m] = p
-							if level == nil then level = h elseif level ~= h then level = false end
+			local inside, fan = holds(A, p, px, pz)
+			if inside and p ~= measured then
+				if not A.pw[p] and ground == nil then ground = contactHeight(A, p, px, pz) or false end
+				local h
+				if not A.pw[p] and ground and nearPolyZ(A, p, ground, fan) then
+					h = ground
+				else
+					if A.pn[p] >= 4 then
+						local lo, hi = hullBand(A, p, px, pz)
+						if lo then h = max(lo, min(hi, z / CH)) end
+					end
+					-- Where the bake omits local ground, a measurement
+					-- supplies Z at this XY only. Require its full interval
+					-- inside one layer and disjoint from every other layer.
+					if ze and not A.pw[p] then
+						local low, high = (z - ze) / CH, (z + ze) / CH
+						local lo, hi = extent(A, p)
+						if low <= hi and high >= lo then
+							if layer ~= nil or low < lo or high > hi then layer = false else layer = p end
 						end
 					end
 				end
+				if h and (not only or only == p) and compatible(h,z,ze) then
+					m = m + 1
+					out[m] = p
+					if level == nil then level = h elseif level ~= h then level = false end
+				end
 			end
+		end
+		if m == 0 and layer and (not only or layer == only) then
+			out[1] = layer
+			return 1, z / CH
 		end
 	end
 	return m, level
@@ -859,26 +872,14 @@ for _,survey in ipairs(T.Data and T.Data.surveys or {}) do
 	local list = surveys[key] or {}
 	surveys[key],list[#list+1] = list,survey.stops
 end
-local function surveyed(stops,x,y)
-	local a,b,c = stops[1],stops[2],stops[3]
-	if not c then
-		if x==a.x and y==a.y then return a.z end
-		if x==b.x and y==b.y then return b.z end
-		return
-	end
-	local bx,by,cx,cy = b.x-a.x,b.y-a.y,c.x-a.x,c.y-a.y
-	local det = bx*cy-by*cx
-	local u,v = ((x-a.x)*cy-(y-a.y)*cx)/det, ((y-a.y)*bx-(x-a.x)*by)/det
-	if u>=0 and v>=0 and u+v<=1 then return a.z+u*(b.z-a.z)+v*(c.z-a.z) end
-end
 local function holding(A, x, y, out, z, ze, only)
 	local px,pz = (y-A.y0)/CS, (x-A.x0)/CS
 	local list = z and surveys[A.key]
 	if list then
 		for _,stops in ipairs(list) do
-			local a = stops[1]
-			local h = a.c==A.inst and surveyed(stops,x,y)
-			if h then
+			local a,b = stops[1],stops[2]
+			local h = x==a.x and y==a.y and a.z or x==b.x and y==b.y and b.z
+			if a.c==A.inst and h then
 				local control = {}
 				local u,v = (a.y-A.y0)/CS,(a.x-A.x0)/CS
 				local n = contactsAt(A,u,v,control)

@@ -29,7 +29,10 @@ def check(row):
     if name == "gossip-455805":
         # No measured height or entry into the surveyed strip on these stacked floors.
         assert all(p["issue"] == "Need your floor" for p in row["observations"][-12:]), name
-    if name in ("mailInfo-493829", "auctioneer-475440"):
+    if name in ("cenarion-mailbox", "orgrimmar-mailbox"):
+        assert row["result"] == "near" and not row["gaps"], row["issues"]
+    if name in ("mailInfo-493829", "auctioneer-475440", "auctioneer-408801",
+                "cenarion-mailbox", "orgrimmar-mailbox"):
         assert row["startContact"] == row["goalContact"] == "exact" and row["visible"], row["issues"]
 
 

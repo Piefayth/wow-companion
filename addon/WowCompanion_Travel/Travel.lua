@@ -162,13 +162,8 @@ threshold(43, -747.11479, -2213.62102, 14.95961) -- WMO 109550, portal 3
 threshold(129, -4661.58434, -2530.36567, 81.97356) -- WMO 109496, portal 1
 threshold(349, -1422.71004, 2936.17339, 135.23324) -- WMO 109381, portal 0
 
--- Each survey lies in one convex polygon. Its first contact identifies
--- the layer. Three contacts describe a complete collision face.
+-- Each pair identifies two surveyed contacts on one convex polygon.
 D.surveys = {
-	-- Orgrimmar mailbox, client 1.60.1.71427, ADT 40_28.
-	{stops={dock(1,1648.3951416015625,-4427.4609375,16.73518180847168),
-		dock(1,1661.09423828125,-4430.29345703125,17.155345916748047),
-		dock(1,1657.7620849609375,-4425.353515625,17.19126319885254)}},
 	{stops={dock(0,-5424.91,-2928.01,347.44), D.nodes[8]}},
 	{stops={dock(0,-8363.61,-2738.35,185.36), D.nodes[71]}},
 	{stops={dock(0,-6551.59,-1169.27,309.26), D.nodes[74]}},
