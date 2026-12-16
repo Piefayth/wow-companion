@@ -147,6 +147,41 @@ def bid_scenarios():
     check("bids: asked with the house closed, told so, nothing sent", "closed" in list(S.bidsEnded.values())[-1] and not violations(S))
     check("bids: away, the list as last read at the player's house", S.bidsRead().rows[1].auctionID == 501)
 
+    for end in ("error", "deadline", "unsent"):
+        lua, S = fresh_world()
+        S.bids(lua.table())
+        S.bids(lua.table(501))
+        S.bidList(lua.table())
+        if end == "unsent":
+            S.event("BIDS_UPDATED")  # throttle still closed
+        else:
+            S.answer("BIDS_UPDATED")
+        assert S.publishedFull is False and not S.bidsRead().full
+        if end == "deadline":
+            S.tick(lua.globals().WC.ReadModel.ANSWER)
+            assert S.out() is not None
+        elif end == "unsent":
+            S.tick(lua.globals().WC.ReadModel.WAIT)
+            assert S.out() is None
+        else:
+            S.answer("AUCTION_HOUSE_SHOW_ERROR")
+            assert S.out() is None
+        assert S.publishedFull is True and S.bidsRead().full and len(S.bidsRead().rows) == 0, end
+        assert list(S.sent.values()) == ["AH_BIDS", "AH_BIDS"]
+        assert len(S.bidsEnded) == 2
+        if end == "deadline":
+            S.answer("AUCTION_HOUSE_SHOW_ERROR")
+            assert S.out() is None and len(S.bidsEnded) == 2 and len(S.sent) == 2
+
+    lua, S = fresh_world()
+    S.event("BIDS_UPDATED")
+    S.bids(lua.table())
+    S.bids(lua.table())
+    S.answer("AUCTION_HOUSE_SHOW_ERROR")
+    assert not S.bidsRead().full and len(S.sent) == 1
+    S.answer("AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED")
+    assert S.publishedFull is True and len(S.sent) == 2
+
 
 def scenarios():
     bid_scenarios()

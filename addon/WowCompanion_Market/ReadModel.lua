@@ -162,8 +162,17 @@ function R.New(g)
 			if not ok then g.fail(err) end
 		end
 	end
-	-- a bids query ended: its askers told (why: when it was not answered)
+	-- Only live callers mask completeness. A timed-out send still owns its reply.
+	local function bidsPending()
+		local o = queue.Waiting("bids") or queue.Out("bids")
+		return o and not o.ended
+	end
 	local function endBids(q, why)
+		-- Uncover the saved list without processing its rows as another answer.
+		if why and not bidsPending() then
+			local read = g.bids(q.house).read
+			if read and read.full then g.send("AH_BIDS") end
+		end
 		for _, fn in ipairs(q.onDone) do
 			local ok, err = pcall(fn, why)
 			if not ok then g.fail(err) end
@@ -277,18 +286,15 @@ function R.New(g)
 			if onDone then table.insert(nextBids.bids.onDone, onDone) end
 			return
 		end
-		local b = { ids = ids, onDone = { onDone } }
+		local b = { house = g.house(), ids = ids, onDone = { onDone } }
 		nextBids = { bids = b }
 		wait(nextBids, "Bids query not sent")
 		ask("bids", nextBids, function(ah) ah.QueryBids({}, b.ids) end)
 	end
-	-- the bids as last read at a house (default the one open, else the player's faction's): { at, rows }, nil
-	-- never read; not full while a query of ours at the house open is still asked
 	function m.BidsRead(house)
 		local h = house or g.house() or g.home()
 		local read = g.bids(h).read
-		local o = queue.Out("bids")
-		if not read or h ~= g.house() or not (queue.Waiting("bids") or o and not o.ended) then return read end
+		if not read or h ~= g.house() or not bidsPending() then return read end
 		return { at = read.at, rows = read.rows, full = false }
 	end
 	local function readBids()
