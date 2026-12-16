@@ -20,17 +20,13 @@ function WCPins.OnMinimap(north, west, pn, pw, scale, rotate, facing)
 	return ox, oy
 end
 local secret = issecretvalue or function() return false end
-local function known(...)
-	for i = 1, select("#", ...) do
-		local v = select(i, ...)
-		if secret(v) or v == nil then return false end
-	end
-	return true
+local function known(value)
+	return not secret(value) and value ~= nil
 end
--- A blocked read hides the route. Redacted coordinates still allow independent world map legs.
+-- A blocked read hides the route. Redaction still permits world map legs.
 function WCPins.Position()
 	local ok, n, w, _, c = pcall(UnitPosition, "player")
-	if ok and known(n, w, c) then return true, n, w, c end
+	if ok and known(n) and known(w) and known(c) then return true, n, w, c end
 	return ok
 end
 function WCPins.MinimapView()

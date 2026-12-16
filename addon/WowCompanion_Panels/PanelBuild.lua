@@ -1052,7 +1052,7 @@ local function collectMarketOwned(sections, viewPage)
 	return owned
 end
 
-local function addLive(out, sec, owned)
+local function addLive(out, sec, owned, visible)
 	local mk = cap("market")
 	local said = false
 	local function addRow(text, value, icon, progress, tone)
@@ -1074,14 +1074,18 @@ local function addLive(out, sec, owned)
 			local key
 			key, house = marketKey(v.id, v.house, mk)
 			skip = key and (owned.marketItems[key] or owned.livePrices[key])
-			if key then owned.livePrices[key] = true end
+			if key and not skip then
+				owned.livePrices[key] = true
+				out.livePrices = owned.livePrices
+			end
 		elseif v.kind == "scan_age" then
 			local _, h = marketKey(nil, v.house, mk)
 			skip = owned.marketHouses[h] or owned.liveHouses[h] or owned.seenScanAge[h]
 			owned.seenScanAge[h] = true
 		end
 		if not skip then
-			local r = WC.LiveValue.Read(v)
+			local r = WC.LiveValue.Read(v, visible)
+			if v.kind == "price" and r.pending then out.waiting = true end
 			if r.rows then
 				for _, row in ipairs(r.rows) do
 					if row.kind ~= "scan_age" or not (owned.marketHouses[house] or owned.seenScanAge[house]) then
@@ -1505,7 +1509,7 @@ function PB.Build(spec, viewKey, opts)
 				elseif ty == "list" then addList(out, sec)
 				elseif ty == "compare" then addCompare(out, sec)
 				elseif ty == "inventory" then addInventory(out, sec)
-				elseif ty == "live" then addLive(out, sec, owned)
+				elseif ty == "live" then addLive(out, sec, owned, opts.visible)
 				elseif ty == "actions" then addActions(out, sec, opts.openInTab)
 				elseif ty == "facts" then addFacts(out, sec)
 				elseif ty == "text" then addText(out, sec)

@@ -26,6 +26,8 @@ def main():
     link, client = saves.newest("WowCompanion_Link"), gamedata.installed()
     if not link or not client:
         sys.exit("Need the companion's account and one active Forever client in the configured installation")
+    gamedata.table("UiMap")
+    gamedata.table("UiMapAssignment")
     save = Path(link).with_name("Harvest.lua")
     action = "status" if args.dry_run else "prune" if args.prune else "build"
     subprocess.run([native.executable(), "harvest-archive", action, game.HOME, game.addons(),

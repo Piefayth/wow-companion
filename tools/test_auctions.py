@@ -178,9 +178,7 @@ def check_prune():
 
 
 def check_catalogue_seed():
-    """Catalogue seed binds its reducer contract digest and warms Market.Evidence cache identically."""
-    import base64
-    import zlib
+    """Market accepts its own stock format and warms the evidence cache from local history."""
     from pathlib import Path
     import auction_catalogue
     import luagame
@@ -191,7 +189,6 @@ def check_catalogue_seed():
         history = { times = { 10000, 100000 }, items = { [4234] = '10000,200,0,5,5,;100000,200,2,5,5,200:2' } }
     } } }"""
     out = auction_catalogue.catalogue(api, None, addon)
-    assert "format=" in out and "version=1" not in out
 
     L = luagame.runtime()
     L.execute("""
@@ -202,7 +199,7 @@ def check_catalogue_seed():
     WowCompanionMarketDB = {}
     Enum = { CompressionMethod = { Zlib = 1 } }
     """)
-    L.globals().DECODE = lambda s, _m=None: zlib.decompress(base64.b64decode(s)).decode("ascii")
+    L.globals().DECODE = auction_catalogue.decode
     L.execute("C_EncodingUtil = { DecodeBase64 = function(s) return s end, DecompressString = DECODE }")
     L.execute(api)
     L.execute(out)

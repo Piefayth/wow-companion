@@ -237,7 +237,7 @@ pub fn replace_file(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> io::Resu
         file.write_all(bytes.as_ref())?;
         file.sync_all()?;
         drop(file);
-        fs::rename(&part, path)
+        platform::replace(Path::new(&part), path)
     };
     let result = write();
     if result.is_err() { let _ = fs::remove_file(&part); }

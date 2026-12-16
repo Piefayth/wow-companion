@@ -189,7 +189,10 @@ function M:SetStatusBarTexture(v,layer)
     end
     self:FillRaw(t)
 end
-function M:SetStatusBarColor(...) self:GetStatusBarTexture():SetVertexColor(...) end
+function M:SetStatusBarColor(...)
+    local texture=self:GetStatusBarTexture()
+    if texture then texture:SetVertexColor(...) end
+end
 local setText=take("SetTextRaw")
 M.GetText=take("GetTextRaw")
 function M:SetText(v)

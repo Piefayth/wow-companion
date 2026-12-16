@@ -314,7 +314,7 @@ pub(crate) fn lua_string(text: &str) -> String {
 /// The request a progress line says what is doing now: a newer one for the
 /// same request makes it worthless. A `started` one is not: it ends the queued
 /// mark on its request's line.
-fn progress_job(msg: &Msg) -> Option<i128> {
+pub(crate) fn progress_job(msg: &Msg) -> Option<i128> {
     (msg.kind() == Some("progress") && !msg.has("started")).then(|| msg.int_of("job")).flatten()
 }
 

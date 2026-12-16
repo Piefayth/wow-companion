@@ -294,7 +294,7 @@ mod tests {
     #[ignore]
     fn the_games_own_saves_are_sound() {
         let addons = wow_companion_settings::Settings::load().get("addons").map(PathBuf::from).expect("addons set");
-        let found = saves(&crate::context::Account::latest(&addons).unwrap().unwrap().0);
+        let found = saves(&crate::context::Account::link(&addons).unwrap().unwrap().0);
         assert!(!found.is_empty());
         for save in found {
             let text = crate::savedvars::read(&save).unwrap();
