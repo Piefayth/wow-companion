@@ -557,9 +557,10 @@ end
 local function laterLegs(way, pace)
 	local D = WC.Travel.Data
 	local lines, marks = {}, {}
-	local prev = way.walks > 0 and way.legs[way.walks].to or (way.legs[1] and way.legs[1].to)
+	local first = way.first or 1
+	local prev = way.walks > 0 and way.legs[way.walks].to or (way.legs[first] and way.legs[first].to)
 	if not prev then return lines, marks end
-	for k = (way.walks > 0 and way.walks + 1 or 2), #way.legs do
+	for k = (way.walks > 0 and way.walks + 1 or first + 1), #way.legs do
 		pace()
 		local l = way.legs[k]
 		if l.kind == "walk" then
@@ -729,8 +730,9 @@ local function distance(x, y, p) return math.sqrt((x - p.x) ^ 2 + (y - p.y) ^ 2)
 -- The initial uninterrupted walk and its suffix lengths. Later walks keep their two terrain lengths
 -- too: all can be priced at either speed without a second path search.
 local function wayOf(legs, cont, now, pace, first)
-	local way = { legs = legs, c = cont, planned = now, path = {}, rest = {}, water = {}, k = 1, walks = 0 }
-	for i = first or 1, #legs do
+	local start = first or 1
+	local way = { legs = legs, first = start, c = cont, planned = now, path = {}, rest = {}, water = {}, k = 1, walks = 0 }
+	for i = start, #legs do
 		local l = legs[i]
 		pace()
 		if l.kind == "passage" then
@@ -738,7 +740,8 @@ local function wayOf(legs, cont, now, pace, first)
 			if not way.text then
 				way.passage, way.text = l, DOING[WC.Travel.Data.passages[l.to.passage].motion or "passage"]
 				way.path[#way.path+1] = l.to
-				way.outgoing = wayOf(legs,cont,now,pace,i+1)
+				way.outgoing = i < #legs and wayOf(legs,cont,now,pace,i+1) or nil
+				break
 			end
 		elseif l.kind == "walk" then
 			local yards, swim = 0, 0
@@ -783,7 +786,7 @@ local function wayOf(legs, cont, now, pace, first)
 	-- other leg, the planner's price of it (a ride's T.TransportEstimate)
 	local after = { dry = 0, wet = 0, fixed = 0 }
 	way.after = after
-	for i=way.walks+1,#legs do
+	for i=(way.walks>0 and way.walks+1 or start),#legs do
 		pace()
 		local l = legs[i]
 		if l.kind == "passage" then
@@ -1162,7 +1165,9 @@ end
 
 local function price(way,left,wet,run,swim,now)
 	local after = way.after
-	return (left-wet)/run + wet/swim - math.min(way.legs[1].wait or 0, now - way.planned)
+	local first = way.legs and way.legs[way.first or 1]
+	if not (after and first and way.planned) then return end
+	return (left-wet)/run + wet/swim - math.min(first.wait or 0, now - way.planned)
 		+ after.dry/run + after.wet/swim + after.fixed
 end
 
@@ -1224,7 +1229,7 @@ adopt = function(a,candidate,x,y,at,run,swim)
 				geometry(way,j,ox,oy),way.marks) then return end
 		end
 	elseif way.left then
-		current = price(way,way.left,way.wet,run,swim,now)
+		current = price(way,way.left,way.wet or 0,run,swim,now)
 		oldBearing = way.bearingAtLastStep
 	end
 	candidate.change = {reason=candidate.reason,oldPrice=current,newPrice=fresh,
@@ -1611,7 +1616,7 @@ WC.KeptUpdate("Nav/Arrow", function(_,elapsed)
 	if to then
 		if to.walks == 0 then
 			if falling then return suspend() end
-			if to.legs[1].kind=="jump" and not sameJumps(aim.jumps,WC.Arrow.Jumps()) then
+			if to.legs[to.first or 1].kind=="jump" and not sameJumps(aim.jumps,WC.Arrow.Jumps()) then
 				changed("cast availability")
 				needle.Rest(true)
 				say("Planning route...")
