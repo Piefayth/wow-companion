@@ -7,7 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from wowsim.controls import BookInputs
 
 
-class Navigation(BookInputs):
+class GuideBase(BookInputs):
     def guide(self, mouse=False):
         label, key, held = self.lua("return W.BookGuide.label()")
         self.assertEqual(label, "Guide me")
@@ -24,39 +24,8 @@ class Navigation(BookInputs):
                 self.assertEqual(self.lua("return W.BookGuide.label()"), ("Stop guiding", key, True))
         self.assertFalse(self.lua('return WC.Aim.Holds("compendium")'))
 
-    def test_guide(self):
-        self.book()
-        self.settled()
-        self.lua("""
-            HarvestChecklist.journal.fold({kind="vendor",npc=15174,rows={{item=8170}}},time())
-            HarvestChecklist.journal.fold({kind="offer",src="npc",id=15176,rows={{quest=8318}}},time())
-        """)
-        self.choose("pick:inn")
-        self.guide()
-        self.lua('WC.Companion.Open("compendium", P.list("services",nil,"Services"))')
-        self.choose("pick:vendor")
-        self.guide()
-        pages = (
-            ('P.thing("npc:15174")', None),
-            ('P.list("pick","inn","Innkeeper")', "npc:15174"),
-            ('P.list("recording",nil,"Recording")', "npc:15176:visit"),
-            ('P.list("todo",nil,"To do")', "npc:15176:take"),
-            ('P.thing("recipe:3501")', "learn:npc:2836"),
-            ('P.thing("item:8170")', "get:sell:npc:15174"),
-            ('P.spell(2329)', "learn:npc:1386"),
-            ('P.list("nearby",nil,"Nearby")', "object:180448"),
-            ('P.list("zone",1451,"Silithus")', "npc:15176"),
-        )
-        for mode in ("controller", "mouse"):
-            self.sim.set_input_mode(mode)
-            for place, row in pages:
-                with self.subTest(place=place, mode=mode):
-                    self.lua('WC.Companion.Open("compendium", ' + place + ')')
-                    self.sim.tick(.05, frames=3)
-                    self.settled()
-                    if row:
-                        self.choose(row)
-                    self.guide(mouse=mode == "mouse")
+
+class GuideNavigation(GuideBase):
 
     def test_guide_while_loading(self):
         self.book()
@@ -88,37 +57,6 @@ class Navigation(BookInputs):
         self.guide(mouse=True)
         self.sim.set_input_mode("controller")
         self.guide()
-
-    def test_guide_cold_pages(self):
-        self.book('P.list("pick","inn","Innkeeper")')
-        self.assertTrue(self.lua("return loading()"))
-        self.assertEqual(self.lua("return R.selectedItem().key"), "npc:15174")
-        self.guide()
-        self.lua('WC.Companion.Open("compendium", P.list("recording",nil,"Recording"))')
-        self.assertTrue(self.lua("return loading()"))
-        selected = self.lua("return R.selectedItem().key")
-        self.assertEqual(self.lua("return W.BookGuide.label()"), ("Guide me", selected.rsplit(":", 1)[0], False))
-        self.guide()
-        self.settled()
-        self.assertEqual(self.lua("return R.selectedItem().key"), selected)
-
-    def test_guide_npc_while_loading(self):
-        self.book('P.thing("npc:11737")')
-        for mode in ("mouse", "controller"):
-            self.sim.set_input_mode(mode)
-            self.wait_for('verb("Guide me")' if mode == "mouse" else 'pad().squareLabel() == "Guide me"')
-            self.assertTrue(self.lua("return loading()"))
-            self.assertEqual(self.lua("return W.BookGuide.label()"), ("Guide me", "npc:11737", False))
-            self.guide(mouse=mode == "mouse")
-
-    def test_guide_spell_while_loading(self):
-        self.book("P.spell(2329)")
-        self.tap("Down")
-        self.assertTrue(self.lua("return loading()"))
-        self.assertEqual(self.lua("return W.BookGuide.label()"), ("Guide me", "npc:3184", False))
-        self.guide()
-        self.settled()
-        self.assertEqual(self.lua("return R.selectedItem().key"), "learn:npc:3184")
 
     def test_back_in_combat(self):
         self.book()
@@ -184,6 +122,61 @@ class Navigation(BookInputs):
             self.assertFalse(self.lua("return WC.WindowStore.Built():IsShown()"))
             s.open_companion("Chat")
 
+
+    def test_guide_npc_while_loading(self):
+        self.book('P.thing("npc:11737")')
+        for mode in ("mouse", "controller"):
+            self.sim.set_input_mode(mode)
+            self.wait_for('verb("Guide me")' if mode == "mouse" else 'pad().squareLabel() == "Guide me"')
+            self.assertTrue(self.lua("return loading()"))
+            self.assertEqual(self.lua("return W.BookGuide.label()"), ("Guide me", "npc:11737", False))
+            self.guide(mouse=mode == "mouse")
+
+    def test_guide_spell_while_loading(self):
+        self.book("P.spell(2329)")
+        self.tap("Down")
+        self.assertTrue(self.lua("return loading()"))
+        self.assertEqual(self.lua("return W.BookGuide.label()"), ("Guide me", "npc:3184", False))
+        self.guide()
+        self.settled()
+        self.assertEqual(self.lua("return R.selectedItem().key"), "learn:npc:3184")
+
+
+class GuideJournalNavigation(GuideBase):
+    def test_guide(self):
+        self.book()
+        self.settled()
+        self.lua("""
+            HarvestChecklist.journal.fold({kind="vendor",npc=15174,rows={{item=8170}}},time())
+            HarvestChecklist.journal.fold({kind="offer",src="npc",id=15176,rows={{quest=8318}}},time())
+        """)
+        self.choose("pick:inn")
+        self.guide()
+        self.lua('WC.Companion.Open("compendium", P.list("services",nil,"Services"))')
+        self.choose("pick:vendor")
+        self.guide()
+        pages = (
+            ('P.thing("npc:15174")', None),
+            ('P.list("pick","inn","Innkeeper")', "npc:15174"),
+            ('P.list("recording",nil,"Recording")', "npc:15176:visit"),
+            ('P.list("todo",nil,"To do")', "npc:15176:take"),
+            ('P.thing("recipe:3501")', "learn:npc:2836"),
+            ('P.thing("item:8170")', "get:sell:npc:15174"),
+            ('P.spell(2329)', "learn:npc:1386"),
+            ('P.list("nearby",nil,"Nearby")', "object:180448"),
+            ('P.list("zone",1451,"Silithus")', "npc:15176"),
+        )
+        for mode in ("controller", "mouse"):
+            self.sim.set_input_mode(mode)
+            for place, row in pages:
+                with self.subTest(place=place, mode=mode):
+                    self.lua('WC.Companion.Open("compendium", ' + place + ')')
+                    self.sim.tick(.05, frames=3)
+                    self.settled()
+                    if row:
+                        self.choose(row)
+                    self.guide(mouse=mode == "mouse")
+
     def test_chat_cancel_belongs_to_one_job(self):
         s = self.sim
         s.open_companion("Chat")
@@ -219,6 +212,21 @@ class Navigation(BookInputs):
             self.assertEqual(self.lua('return WC.Jobs.Model():WorkStatus("")'), "cancelling")
             self.assertIsNone(self.lua("return cancelPrompt()"))
             self.lua('job(..., "cancelled")', new)
+
+
+class ColdPagesNavigation(GuideBase):
+    def test_guide_cold_pages(self):
+        self.book('P.list("pick","inn","Innkeeper")')
+        self.assertTrue(self.lua("return loading()"))
+        self.assertEqual(self.lua("return R.selectedItem().key"), "npc:15174")
+        self.guide()
+        self.lua('WC.Companion.Open("compendium", P.list("recording",nil,"Recording"))')
+        self.assertTrue(self.lua("return loading()"))
+        selected = self.lua("return R.selectedItem().key")
+        self.assertEqual(self.lua("return W.BookGuide.label()"), ("Guide me", selected.rsplit(":", 1)[0], False))
+        self.guide()
+        self.settled()
+        self.assertEqual(self.lua("return R.selectedItem().key"), selected)
 
 
 if __name__ == "__main__":

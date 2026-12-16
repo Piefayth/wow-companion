@@ -7,7 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from wowsim.controls import BookInputs
 
 
-class Browse(BookInputs):
+class BrowseBase(BookInputs):
     def setUp(self):
         super().setUp()
         self.book()
@@ -25,16 +25,6 @@ class Browse(BookInputs):
         self.tap("Back")
         self.settled()
         self.assertEqual(self.lua("return selection()"), before)
-
-    def test_home(self):
-        self.step("Down", "home:here")
-        self.step("Up", "home:find")
-        self.step("Down", "home:here")
-        self.visit("list:zone:1451")
-        self.choose("pick:vendor")
-        self.step("Right", "pick:repair")
-        self.step("Left", "pick:vendor")
-        self.menu_and_tabs()
 
     def menu_and_tabs(self):
         before = self.lua("return selection()")
@@ -73,10 +63,17 @@ class Browse(BookInputs):
         self.assertEqual(self.lua("return R.selectedItem().key"), second)
         return before
 
-    @unittest.expectedFailure
-    def test_zone_filter_moves_the_selected_row(self):
-        before = self.filter_round_trip('P.list("zone",1451,"Silithus")', "vendor")
-        self.assertEqual(self.lua("return selection()"), before)
+
+class Browse(BrowseBase):
+    def test_home(self):
+        self.step("Down", "home:here")
+        self.step("Up", "home:find")
+        self.step("Down", "home:here")
+        self.visit("list:zone:1451")
+        self.choose("pick:vendor")
+        self.step("Right", "pick:repair")
+        self.step("Left", "pick:vendor")
+        self.menu_and_tabs()
 
     def test_zone(self):
         before = self.filter_round_trip('P.list("zone",1451,"Silithus")', "vendor")
@@ -109,6 +106,15 @@ class Browse(BookInputs):
                 self.menu_and_tabs()
                 self.visit(destination)
 
+
+class ColdZoneFilter(BrowseBase):
+    @unittest.expectedFailure
+    def test_zone_filter_moves_the_selected_row(self):
+        before = self.filter_round_trip('P.list("zone",1451,"Silithus")', "vendor")
+        self.assertEqual(self.lua("return selection()"), before)
+
+
+class MouseBrowse(BrowseBase):
     def test_mouse_opens_the_selected_record(self):
         s = self.sim
         s.set_input_mode("mouse")

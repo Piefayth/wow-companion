@@ -35,6 +35,7 @@ class Transactions(WindowInputs):
     def setUp(self):
         super().setUp()
         self.lua("""
+            calls, takes = {}, {}
             function prompt(key)
                 for _, q in ipairs(pad().prompts()) do
                     if q[1] == key then return q[2], q.dim or false end
@@ -216,7 +217,7 @@ class Transactions(WindowInputs):
         self.assert_calls("post:8170:1:250000")
         self.disabled_click("Waiting")
         s.remove_bag_item(*slot)
-        s.fire_event("AUCTION_HOUSE_AUCTION_CREATED", 21)
+        s.fire_event("AUCTION_HOUSE_AUCTION_CREATED", 22)
         s.tick(.05, frames=6)
         self.assert_calls("post:8170:1:250000")
         self.assertEqual(self.lua("return t.items[1].key"), "posted:1")
