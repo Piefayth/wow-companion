@@ -205,7 +205,6 @@ end
 SIM_LUA_ERRORS = {}
 SIM_PROBLEMS = {}
 SIM_ADDON_TABLES = {}
-SIM_LOADED = {}
 SIM_DRAW_FRAMES = {}
 SIM_TRACKING_DRAW = false
 SIM_IN_HARDWARE_EVENT = false
@@ -484,31 +483,26 @@ TooltipDataProcessor = {
 	end,
 }
 
--- Addon settings belong to this simulated character.
-local disabled, disableAll = {}, false
-local function addonEnabled(name)
-	if not C_AddOns.DoesAddOnExist(name) then return false, "MISSING" end
-	local off = disabled[name]
-	if off == nil then off = disableAll end
-	if off then return false, "DISABLED" end
-	return true
+local function setEnabled(name, enabled)
+	if SIM_PY.set_enabled then SIM_PY.set_enabled(name, enabled) end
 end
-local function resetAddOns() disabled, disableAll = {}, false end
+local function resetAddOns() setEnabled(nil, true) end
 C_AddOns = {
 	LoadAddOn = function(name)
-		local ok, reason = C_AddOns.IsAddOnLoadable(name, nil, true)
-		if not ok then return false, reason end
-		return SIM_PY.load_addon(tostring(name))
+		if SIM_PY.load_addon then return SIM_PY.load_addon(tostring(name)) end
+		return false, "MISSING"
 	end,
 	IsAddOnLoaded = function(name)
-		local loaded = SIM_LOADED[tostring(name)] == true
+		local loaded = SIM_PY.addon_loaded and SIM_PY.addon_loaded(tostring(name)) or false
 		return loaded, loaded
 	end,
 	DoesAddOnExist = function(name)
 		if SIM_PY and SIM_PY.addon_exists then return SIM_PY.addon_exists(tostring(name)) end
 		return false
 	end,
-	GetAddOnEnableState = function(name) return addonEnabled(name) and 2 or 0 end,
+	GetAddOnEnableState = function(name)
+		return SIM_PY.addon_enabled and SIM_PY.addon_enabled(tostring(name)) and 2 or 0
+	end,
 	GetAddOnMetadata = function(name, field)
 		if SIM_PY and SIM_PY.addon_metadata then return SIM_PY.addon_metadata(tostring(name), tostring(field)) end
 		return nil
@@ -526,15 +520,12 @@ C_AddOns = {
 		return false
 	end,
 	IsAddOnLoadable = function(name, _, demand)
-		if C_AddOns.IsAddOnLoaded(name) then return true end
-		local ok, reason = addonEnabled(name)
-		if not ok then return false, reason end
-		if not demand and C_AddOns.IsAddOnLoadOnDemand(name) then return false, "DEMAND_LOADED" end
-		return true
+		if SIM_PY.addon_loadable then return SIM_PY.addon_loadable(tostring(name), demand) end
+		return false, "MISSING"
 	end,
-	DisableAddOn = function(name) disabled[name] = true end,
-	EnableAddOn = function(name) disabled[name] = false end,
-	DisableAllAddOns = function() disabled, disableAll = {}, true end,
+	DisableAddOn = function(name) setEnabled(tostring(name), false) end,
+	EnableAddOn = function(name) setEnabled(tostring(name), true) end,
+	DisableAllAddOns = function() setEnabled(nil, false) end,
 	EnableAllAddOns = resetAddOns,
 	ResetAddOns = resetAddOns,
 	ResetDisabledAddOns = resetAddOns,
@@ -2697,6 +2688,7 @@ class WoWSim:
         self.lua: Any = None
         self.loaded_addons: List[str] = []
         self._loaded_set: set[str] = set()
+        self._disabled: set[str] = set()
         self._xml_templates: Dict[str, Any] = {}
         self._xml_intrinsics: Dict[str, Any] = {}
         self._defer_xml_onload: bool = False
@@ -2715,10 +2707,16 @@ class WoWSim:
     def _py_api(self) -> Dict[str, Any]:
         all_names = sorted(self.all_specs.keys()) + self.link.slot_names
 
-        def load_addon(name: str) -> Tuple[bool, Optional[str]]:
-            if self.link.is_slot_addon(name):
-                return self.link.load_slot_addon(name)
-            return self.load_addon(name)
+        def set_enabled(name: Optional[str], enabled: bool) -> None:
+            names = all_names if name is None else [name]
+            if enabled:
+                self._disabled.difference_update(names)
+            else:
+                self._disabled.update(names)
+
+        def addon_loadable(name: str, demand: bool) -> Tuple[bool, Optional[str]]:
+            _, reason = self._addon_order(name, demand)
+            return reason is None, reason
 
         def addon_exists(name: str) -> bool:
             return name in self.all_specs or self.link.is_slot_addon(name)
@@ -2750,11 +2748,10 @@ class WoWSim:
                 i = int(idx) - 1
                 name = all_names[i] if 0 <= i < len(all_names) else None
                 spec = self.all_specs.get(name) if name else None
-            if spec is not None:
-                return (spec.name, spec.title or spec.name, "", True, spec.load_on_demand, "INSECURE", False)
-            if name and self.link.is_slot_addon(name):
-                return (name, name, "", True, True, "INSECURE", False)
-            return (None, None, None, False, "MISSING", "INSECURE", False)
+            if not name or not addon_exists(name):
+                return (None, None, None, False, "MISSING", "INSECURE", False)
+            title = spec.title if spec else None
+            return (name, title or name, "", *addon_loadable(name, False), "INSECURE", False)
 
         def addon_is_lod(name: str) -> bool:
             if self.link.is_slot_addon(name):
@@ -2818,7 +2815,11 @@ class WoWSim:
             return self.lua.table_from(names)
 
         api: Dict[str, Any] = {
-            "load_addon": load_addon,
+            "load_addon": self.load_addon,
+            "addon_loaded": self._loaded_set.__contains__,
+            "set_enabled": set_enabled,
+            "addon_enabled": lambda name: addon_exists(name) and name not in self._disabled,
+            "addon_loadable": addon_loadable,
             "addon_exists": addon_exists,
             "addon_metadata": addon_metadata,
             "num_addons": num_addons,
@@ -2912,21 +2913,50 @@ class WoWSim:
             end
         """, name="@sim_problem_hook.lua")
 
-    def load_addon(self, name: str) -> Tuple[bool, Optional[str]]:
-        """Load a single addon (and any unloaded required Dependencies) in exact WoW .toc order."""
-        if name in self._loaded_set:
-            return True, None
-        spec = self.all_specs.get(name)
-        if spec is None:
-            return False, "MISSING"
+    def _addon_order(self, name: str, demand: bool) -> Tuple[List[str], Optional[str]]:
+        """Check the whole required chain before executing any addon files."""
+        order: List[str] = []
+        visiting: set[str] = set()
 
-        # Load required dependencies first
-        for dep in spec.dependencies:
-            if dep not in self._loaded_set:
-                ok, reason = self.load_addon(dep)
+        def visit(key: str) -> Optional[str]:
+            if key in self._loaded_set or key in order:
+                return None
+            if key in visiting:
+                return "DEP_CIRCULAR"
+            spec = self.all_specs.get(key)
+            if spec is None and not self.link.is_slot_addon(key):
+                return "MISSING"
+            if key in self._disabled:
+                return "DISABLED"
+            if not demand and (spec is None or spec.load_on_demand):
+                return "DEMAND_LOADED"
+            visiting.add(key)
+            for dep in spec.dependencies if spec else ():
+                reason = visit(dep)
+                if reason:
+                    return reason
+            visiting.remove(key)
+            order.append(key)
+            return None
+
+        reason = visit(name)
+        return order, reason
+
+    def load_addon(self, name: str) -> Tuple[bool, Optional[str]]:
+        order, reason = self._addon_order(name, True)
+        if reason:
+            return False, reason
+        for key in order:
+            if self.link.is_slot_addon(key):
+                ok, reason = self.link.load_slot_addon(key)
                 if not ok:
                     return False, reason
+            elif key not in self._loaded_set:
+                self._load_files(self.all_specs[key])
+        return True, None
 
+    def _load_files(self, spec: AddonSpec) -> None:
+        name = spec.name
         g = self.lua.globals()
         ns = self.lua.table()
         g.SIM_ADDON_TABLES[name] = ns
@@ -2955,11 +2985,9 @@ class WoWSim:
         self._restore_addon_sv(spec)
         self._loaded_set.add(name)
         self.loaded_addons.append(name)
-        g.SIM_LOADED[name] = True
 
         # Dispatch ADDON_LOADED(addonName) safely (matching WoW's per-handler pcall isolation)
         self.fire_event("ADDON_LOADED", name)
-        return True, None
 
     def fire_event(self, event: str, *args: Any) -> None:
         """Dispatch a WoW event to all registered frames in creation order with per-handler error capture."""
@@ -3017,6 +3045,7 @@ class WoWSim:
         t0 = time.perf_counter()
         self.loaded_addons = []
         self._loaded_set = set()
+        self._disabled.clear()
         if self._renderer is not None:
             self._renderer.close()
             self._renderer = None

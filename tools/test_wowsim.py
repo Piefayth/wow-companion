@@ -50,11 +50,13 @@ class TestM1BootAndReload(unittest.TestCase):
             root = Path(td)
             for name, toc, body in [
                 ("First", "## SavedVariables: FirstDB\nFirst.lua\n",
-                 "local n, ns = ... ns.who = n LOAD_LOG[#LOAD_LOG+1] = n"),
+                 "local n, ns = ... ns.who = n LOAD_LOG = {n}"),
                 ("Second", "## OptionalDeps: First\n## SavedVariables: SecondDB\nSecond.lua\n",
                  "local n, ns = ... ns.who = n LOAD_LOG[#LOAD_LOG+1] = n"),
-                ("LodMod", "## LoadOnDemand: 1\n## Dependencies: Second\nLodMod.lua\n",
-                 "local n, ns = ... LOAD_LOG[#LOAD_LOG+1] = n"),
+                ("Header", "## LoadOnDemand: 1\n## Dependencies: Second\nHeader.lua\n",
+                 "local n = ... LOAD_LOG[#LOAD_LOG+1] = n"),
+                ("Tile", "## LoadOnDemand: 1\n## Dependencies: Header\nTile.lua\n",
+                 "local n = ... LOAD_LOG[#LOAD_LOG+1] = n"),
             ]:
                 d = root / name
                 d.mkdir()
@@ -62,23 +64,28 @@ class TestM1BootAndReload(unittest.TestCase):
                 (d / f"{name}.lua").write_text(body, encoding="utf-8")
 
             sim = WoWSim(addon_root=root, addons=["Second", "First"])
-            sim.boot(initial_frames=0)
-            sim.lua.execute("LOAD_LOG = {}")
-            sim.boot_order = ["First", "Second"]
-            # Re-verify resolve_load_order places First before Second
-            order = resolve_load_order(sim.boot_specs)
-            self.assertEqual(order, ["First", "Second"])
+            self.assertEqual(sim.boot(initial_frames=0).lua_errors, [])
+            self.assertEqual(sim.boot_order, ["First", "Second"])
             sim.lua.execute("""
-                local A, id = C_AddOns, "LodMod"
-                A.DisableAddOn(id)
-                assert(A.DoesAddOnExist(id) and A.GetAddOnEnableState(id) == 0)
-                local ok, why = A.IsAddOnLoadable(id, UnitGUID("player"), true)
-                assert(not ok and why == "DISABLED")
-                ok, why = A.LoadAddOn(id)
-                assert(not ok and why == "DISABLED" and not A.IsAddOnLoaded(id))
-                A.EnableAddOn(id)
-                assert(A.IsAddOnLoadable(id, UnitGUID("player"), true))
-                assert(A.LoadAddOn(id) and A.IsAddOnLoaded(id))
+                local A, player = C_AddOns, UnitGUID("player")
+                assert(table.concat(LOAD_LOG, ",") == "First,Second")
+                A.DisableAddOn("Header")
+                assert(A.DoesAddOnExist("Header") and A.GetAddOnEnableState("Header") == 0)
+                assert(A.GetAddOnEnableState("Tile") == 2)
+                for _, id in ipairs({"Header", "Tile"}) do
+                    local ok, why = A.IsAddOnLoadable(id, player, true)
+                    assert(not ok and why == "DISABLED", id .. " offered with disabled header")
+                    ok, why = A.LoadAddOn(id)
+                    assert(not ok and why == "DISABLED", id .. " loaded with disabled header")
+                end
+                assert(not A.IsAddOnLoaded("Header") and not A.IsAddOnLoaded("Tile"))
+                A.EnableAddOn("Header")
+                assert(A.IsAddOnLoadable("Header", player, true))
+                assert(A.IsAddOnLoadable("Tile", player, true))
+                assert(#LOAD_LOG == 2)
+                assert(A.LoadAddOn("Tile"))
+                assert(A.IsAddOnLoaded("Header") and A.IsAddOnLoaded("Tile"))
+                assert(table.concat(LOAD_LOG, ",") == "First,Second,Header,Tile")
             """)
 
     def test_constant_counter_matches_dedup_pool(self) -> None:
