@@ -259,7 +259,7 @@ fn sender(addons: &Path, allow: fn(&Msg) -> bool) {
             }
         }
         let since = *refused_since.get_or_insert_with(Instant::now);
-        match deliver_batch(addons, batch, since.elapsed() < RETRY_FOR, allow) {
+        match deliver_batch(&mut Live { addons }, batch, since.elapsed() < RETRY_FOR, allow) {
             Some(mut again) => {
                 let mut queue = queue();
                 // A launch can end while the sender is outside the lock.
@@ -304,14 +304,14 @@ fn supersede(batch: Vec<Pending>) -> Vec<Pending> {
 /// What could not go out: a line is in the mailbox already; the changes a
 /// reply carried run only as it arrives live, so an error line says they did
 /// not, and they never run later.
-fn set_aside(addons: &Path, items: Vec<Pending>, why: &str) {
-    if let Err(err) = crate::inbox::rewrite(addons, crate::ledger::running_mail) { eprintln!("mailbox: {err}"); }
+fn set_aside(io: &mut impl Io, items: Vec<Pending>, why: &str) {
+    if let Err(err) = io.rewrite() { eprintln!("mailbox: {err}"); }
     for item in items {
         match item {
             Pending::Line(line) => {
                 println!("  line {} of [{}] waits in the mailbox for the next load ({why})", line.n, wow_companion_voice::Slot::named(&line.slot));
                 if line.steps.is_some() {
-                    crate::ledger::withheld(addons, &line.slot, line.n, &format!("did not run because {why}"));
+                    io.withheld(&line.slot, line.n, &format!("did not run because {why}"));
                 }
             }
             item => println!("  not sent ({why}): {}", item.msg().lua().chars().take(120).collect::<String>()),
@@ -319,19 +319,51 @@ fn set_aside(addons: &Path, items: Vec<Pending>, why: &str) {
     }
 }
 
+/// What delivering a batch touches outside the channel: whether the game runs,
+/// the inbox (src/inbox.rs) and the ledger's note of an action that did not
+/// run. `Live` is the companion's; the channel harness gives its own world, so
+/// `deliver_batch` runs as the same code in both.
+pub(crate) trait Io {
+    fn game_running(&mut self) -> bool;
+    /// The writes of this UI session so far (`inbox::sent`).
+    fn sent(&mut self) -> Option<u32>;
+    fn send(&mut self, messages: &[Msg], allow: fn(&Msg) -> bool) -> Result<u32, crate::inbox::Refused>;
+    /// The inbox rewritten with the ledger's lines and jobs (`inbox::rewrite`).
+    fn rewrite(&mut self) -> io::Result<()>;
+    /// The ledger told that a line's action did not run (`ledger::withheld`).
+    fn withheld(&mut self, slot: &str, n: u64, why: &str);
+    fn note(&mut self, kind: &str, text: &str);
+}
+
+/// The companion's `Io`: this PC's game, inbox and ledger.
+struct Live<'a> {
+    addons: &'a Path,
+}
+
+impl Io for Live<'_> {
+    fn game_running(&mut self) -> bool { game::running() }
+    fn sent(&mut self) -> Option<u32> { crate::inbox::sent(self.addons) }
+    fn send(&mut self, messages: &[Msg], allow: fn(&Msg) -> bool) -> Result<u32, crate::inbox::Refused> {
+        crate::inbox::send(self.addons, messages, allow)
+    }
+    fn rewrite(&mut self) -> io::Result<()> { crate::inbox::rewrite(self.addons, crate::ledger::running_mail) }
+    fn withheld(&mut self, slot: &str, n: u64, why: &str) { crate::ledger::withheld(self.addons, slot, n, why) }
+    fn note(&mut self, kind: &str, text: &str) { crate::audit::note(kind, "", text) }
+}
+
 /// Deliver `batch`, or set it aside; handed back to be tried again when the game
 /// cannot take it now (`inbox::Refused::Later`) and `retry` allows (the code
 /// review 2026-12-04, 1.6: a reply's steps were dropped at the reload its look
 /// asked for).
-fn deliver_batch(addons: &Path, batch: Vec<Pending>, retry: bool, allow: fn(&Msg) -> bool) -> Option<Vec<Pending>> {
+fn deliver_batch(io: &mut impl Io, batch: Vec<Pending>, retry: bool, allow: fn(&Msg) -> bool) -> Option<Vec<Pending>> {
     let mut batch = supersede(batch);
     if batch.is_empty() { return None }
-    if !game::running() {
-        set_aside(addons, batch, "the game is closed");
+    if !io.game_running() {
+        set_aside(io, batch, "the game is closed");
         return None;
     }
     // the last bells are for replies: what a request is doing can go unsaid
-    if crate::inbox::sent(addons).is_some_and(|sent| sent + PROGRESS_STOP >= SLOTS) {
+    if io.sent().is_some_and(|sent| sent + PROGRESS_STOP >= SLOTS) {
         batch.retain(|item| item.progress_of().is_none());
     }
     if batch.is_empty() {
@@ -342,10 +374,10 @@ fn deliver_batch(addons: &Path, batch: Vec<Pending>, retry: bool, allow: fn(&Msg
     // a message as the logs say it: its start (a dev_load's files are megabytes)
     let said: Vec<String> = messages.iter().map(|msg| msg.lua().chars().take(200).collect()).collect();
     for msg in &said {
-        crate::audit::note("send", "", msg);
+        io.note("send", msg);
     }
     voice::mark("send has the channel");
-    match crate::inbox::send(addons, &messages, allow) {
+    match io.send(&messages, allow) {
         Ok(n) => {
             println!("sent as write {n}: {}", said.join(", "));
             voice::mark(&format!("bell rung, write {n}"));
@@ -356,7 +388,7 @@ fn deliver_batch(addons: &Path, batch: Vec<Pending>, retry: bool, allow: fn(&Msg
             Some(batch)
         }
         Err(err) => {
-            set_aside(addons, batch, &err.to_string());
+            set_aside(io, batch, &err.to_string());
             None
         }
     }
