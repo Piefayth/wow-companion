@@ -147,7 +147,7 @@ static LAST: Mutex<u64> = Mutex::new(0);
 
 /// The next revision for a held value, taken by its owner as it makes the value
 /// (never by a carrier): numbers only grow, past every earlier one in this
-/// process and, from `start`, past every one an earlier companion held.
+/// process and, from `Courier::start`, past every one an earlier companion held.
 pub(crate) fn revision() -> u64 {
     let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
     *last += 1;
@@ -198,18 +198,14 @@ static QUEUED: AtomicUsize = AtomicUsize::new(0);
 pub(crate) struct Courier(OnceLock<mpsc::Sender<Out>>);
 pub(crate) static COURIER: Courier = Courier(OnceLock::new());
 
-/// Seed the revision counter from the recovered journal.
-fn past(held: u64) {
-    let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
-    *last = (*last).max(held);
-}
-
 impl Courier {
     pub(crate) fn start(&self, addons: &Path, writer: inbox::Writer, allow: fn(&Msg) -> bool,
                         spawn: impl Fn(&str, Box<dyn FnOnce() + Send>) -> io::Result<()>) -> io::Result<()> {
-        past(writer.revision());
-        let destination = addons.to_path_buf();
-        spawn("sender", Box::new(move || sender(&destination, writer, allow)))?;
+        // Seed revisions and publish as one startup. A failed sender spawn
+        // drops the only input, so the courier exits too.
+        let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
+        if self.0.get().is_some() { return Err(io::Error::other("the courier already started")) }
+        let revision = writer.revision();
         let (out, waiting) = mpsc::channel();
         spawn("courier", Box::new(move || {
             for message in waiting {
@@ -217,7 +213,11 @@ impl Courier {
                 QUEUED.fetch_sub(1, Ordering::SeqCst);
             }
         }))?;
-        self.0.set(out).map_err(|_| io::Error::other("the courier already started"))
+        let destination = addons.to_path_buf();
+        spawn("sender", Box::new(move || sender(&destination, writer, allow)))?;
+        *last = (*last).max(revision);
+        self.0.set(out).unwrap();
+        Ok(())
     }
 
     /// The voice loop hands off before any process, save or ledger access.
@@ -424,6 +424,14 @@ mod tests {
         assert!(!cell.accepts(&retry));
         retry.attempt += 1;
         assert!(cell.accepts(&retry));
+    }
+
+    #[test]
+    fn duplicate_start_cannot_launch_another_sender() {
+        let mailbox = Courier(OnceLock::new());
+        let start = |spawn| mailbox.start(Path::new("."), inbox::Writer::default(), |_| true, spawn);
+        start((|_, _| Ok(())) as fn(&str, Box<dyn FnOnce() + Send>) -> io::Result<()>).unwrap();
+        assert!(start(|_, _| panic!("spawned a duplicate worker")).is_err());
     }
 
     #[test]
