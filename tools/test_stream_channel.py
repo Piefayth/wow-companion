@@ -798,7 +798,7 @@ class Channel(unittest.TestCase):
             WC.Link.Unheard=function() return not heard and "unheard" or nil end
             function UnitGUID() return "Player-1" end
             local said, finish = {}, nil
-            WowCompanion_Strip={Command=function(words, done) said[#said+1]=words finish=done return "k" end}
+            WC.Link.SetStrip({Command=function(words, done) said[#said+1]=words finish=done return "k" end})
             local poll, link=frames[2],frames[3]
             link:OnEvent("ADDON_LOADED","WowCompanion_Link")
             WowCompanionLinkDB.mailOwner="Player-1"

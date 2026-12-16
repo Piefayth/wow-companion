@@ -716,9 +716,9 @@ local token, stamped, greeting, quiet = nil, false, false, 0
 -- command is refused while it is not), no hello on screen. A refused, lost or
 -- timed-out hello is said again; once stamped, never.
 local function greet()
-	if stamped or greeting or not token or not WowCompanion_Strip or WC.Link.Unheard() then return end
+	if stamped or greeting or not token or not strip or WC.Link.Unheard() then return end
 	greeting = true
-	WowCompanion_Strip.Command("hello " .. token, function() greeting = false end)
+	strip.Command("hello " .. token, function() greeting = false end)
 end
 
 local function receive(bell)
