@@ -1,11 +1,12 @@
 //! Everything the companion prints also goes to
 //! `%LOCALAPPDATA%\wow-companion\companion.log`, so a player who started it
 //! hidden (the watcher, `start`) still has a record when something goes wrong.
-//! The console output is unchanged. Every log of ours rotates the same way: past
-//! a few MB `x.log` becomes `x.1.log` and a fresh one starts, so two files at
-//! most. Besides that one: `crash.log` (crashes only, which the next start says
-//! in game) and `failures.log` (what failed without crashing: an agent run, a tool's tick, a
-//! commit, an extension), each a line at a time (`append`).
+//! The console output is unchanged. `companion.log`, `crash.log` and `failures.log`
+//! rotate past 4 MiB (`ROTATE_AT`): `x.log` becomes `x.1.log` and a fresh one starts,
+//! so two files at most (`audit.log` and `timing.log` in `src/audit.rs` rotate past
+//! 8 MiB to `x.old.log`). `crash.log` holds crashes only (which the next start says
+//! in game) and `failures.log` holds what failed without crashing (an agent run, a
+//! tool's tick, a commit, an extension), each a line at a time (`append`).
 //!
 //! How: the process's stdout and stderr handles are swapped for pipes, and a
 //! thread per pipe copies what arrives to the original handle and to the file.
@@ -13,11 +14,14 @@
 //! C code that captured the console at startup (Whisper's own prints) still
 //! reaches the console only. Every exit is `exit`, which lets the copiers finish.
 
-use std::{fs, path::PathBuf, sync::{Arc, Mutex}, thread, time::{SystemTime, UNIX_EPOCH}};
+use std::{fs, path::PathBuf, sync::{Arc, Mutex}, thread, time::{Duration, SystemTime, UNIX_EPOCH}};
 
 use std::io::Write;
 
 const ROTATE_AT: u64 = 4 * 1024 * 1024;
+/// Best-effort exit flush bound shared by the pipe copiers and `audit::close`,
+/// so a stalled console or log file cannot hang shutdown or handover (`COMPANION_LOCK`).
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 
 struct LogFile {
     path: PathBuf,
@@ -102,7 +106,7 @@ pub(crate) fn tee() {
 /// print lost the print's end (a start's error logged as a bare "error: ",
 /// 2026-12-06).
 pub(crate) fn exit(code: i32) -> ! {
-    crate::audit::close();
+    crate::audit::close(DRAIN_TIMEOUT);
     imp::drain();
     std::process::exit(code);
 }
@@ -132,7 +136,7 @@ fn take(held: &mut Vec<u8>, bytes: &[u8]) -> (Vec<u8>, bool) {
 #[cfg(windows)]
 mod imp {
     use super::*;
-    use std::{ffi::c_void, sync::mpsc, time::Duration};
+    use std::{ffi::c_void, sync::mpsc};
 
     const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
     const STD_ERROR_HANDLE: u32 = -12i32 as u32;
@@ -196,7 +200,7 @@ mod imp {
             }
         }
         for pipe in swapped {
-            let _ = pipe.done.recv_timeout(Duration::from_secs(5));
+            let _ = pipe.done.recv_timeout(DRAIN_TIMEOUT);
         }
     }
 
