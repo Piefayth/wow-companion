@@ -372,34 +372,33 @@ mod tests {
         }
     }
 
-    // The order `pairs` visits a table keyed by the objects one function makes,
-    // after `before` tables were made elsewhere.
-    fn order(before: u32) -> String {
+    // `next` visits a table's keys in the order they were placed: a removed key is left out, and growing (a resize)
+    // keeps the order, whatever the keys are and wherever they hash.
+    #[test]
+    fn next_visits_keys_in_the_order_they_were_placed() {
         Lua::new()
             .load(
                 r#"
-                local before = ...
-                for _ = 1, before do local _ = {} end
-                local function make()
-                    local t = {}
-                    for i = 1, 40 do t[{}] = i end
-                    return t
+                local t, want = {}, {}
+                for i = 1, 300 do
+                    local k = i % 3 == 0 and {} or i % 3 == 1 and ("k" .. i) or (i + 0.5)
+                    t[k] = true
+                    want[#want + 1] = k
+                    if i % 7 == 0 then t[want[#want - 3]] = nil table.remove(want, #want - 3) end
                 end
+                -- (clearing a field while traversing, as Lua allows)
                 local seen = {}
-                for _, i in pairs(make()) do seen[#seen + 1] = i end
-                return table.concat(seen, " ")
+                for k in pairs(t) do
+                    seen[#seen + 1] = k
+                    t[k] = nil
+                end
+                assert(#seen == #want, #seen .. " visited, " .. #want .. " held")
+                for i = 1, #want do assert(seen[i] == want[i], "key " .. i .. " out of order") end
+                assert(next(t) == nil)
                 "#,
             )
-            .call(before)
-            .unwrap()
-    }
-
-    #[test]
-    fn where_an_object_hashes_does_not_depend_on_objects_made_elsewhere() {
-        let none = order(0);
-        for before in [1, 2, 7, 900] {
-            assert_eq!(order(before), none, "after {before} tables made elsewhere");
-        }
+            .exec()
+            .unwrap();
     }
 
     // What putting ten keys into a table allocates, after it held 64 keys,

@@ -53,15 +53,12 @@ fn main() {
         fs::write(path, code.replace(old, new)).unwrap();
     };
 
-    // Lua 5.1 hashes reference keys by address. That changes both iteration
-    // order and whether a deleted slot can be reused without resizing. Hash an
-    // object by where it was made instead: the function whose code made it (or
-    // that called the C function that did) and how many that function made
-    // before, so objects made anywhere else, by other code or the host, never
-    // move it (the function's line spread by Knuth's multiplicative constant,
-    // 2^32 over the golden ratio). Objects made with no Lua function running
-    // take one count of their own. Sharing the string hash field fits the other objects' padding
-    // on 64-bit Lua and leaves equality alone.
+    // Lua 5.1 hashes reference keys by address, which differs every run. Hash
+    // them by a creation serial instead (tostring's identity below too). Where
+    // a key hashes then decides only how long its chain is: when a table grows
+    // and the order `next` visits it are the table's own (below). Sharing the
+    // string hash field fits the other objects' padding on 64-bit Lua and
+    // leaves equality alone.
     edit("lobject.h", "    unsigned int hash;", "");
     edit(
         "lobject.h",
@@ -69,25 +66,9 @@ fn main() {
         "GCObject *next; unsigned int hash; lu_byte tt;",
     );
     edit(
-        "lobject.h",
-        "  lu_byte maxstacksize;
-} Proto;",
-        "  lu_byte maxstacksize;
-  unsigned int made;  /* objects its code has made */
-} Proto;",
-    );
-    edit("lfunc.c", "  f->source = NULL;", "  f->source = NULL;
-  f->made = 0;");
-    edit(
         "lstate.h",
         "stringtable strt;",
         "stringtable strt; unsigned int serial; struct { lua_Number clock, ours, api; int active, profile; } counts;",
-    );
-    edit(
-        "lstate.h",
-        "LUAI_FUNC void luaE_freethread (lua_State *L, lua_State *L1);",
-        "LUAI_FUNC void luaE_freethread (lua_State *L, lua_State *L1);
-LUAI_FUNC unsigned int luaC_serial (lua_State *L);",
     );
     edit(
         "lstate.c",
@@ -98,30 +79,13 @@ LUAI_FUNC unsigned int luaC_serial (lua_State *L);",
     );
     edit(
         "lgc.c",
-        "void luaC_link (lua_State *L, GCObject *o, lu_byte tt) {",
-        "unsigned int luaC_serial (lua_State *L) {
-  CallInfo *ci;
-  if (L->ci != NULL)
-    for (ci = L->ci; ci >= L->base_ci; ci--)
-      if (ttisfunction(ci->func) && !clvalue(ci->func)->c.isC) {
-        Proto *p = clvalue(ci->func)->l.p;
-        unsigned int site = (p->source ? p->source->tsv.hash : 0) ^ ((unsigned int)p->linedefined * 2654435761u);
-        return site + ++p->made;
-      }
-  return ++G(L)->serial;
-}
-
-void luaC_link (lua_State *L, GCObject *o, lu_byte tt) {",
-    );
-    edit(
-        "lgc.c",
         "o->gch.tt = tt;",
-        "o->gch.tt = tt; o->gch.hash = luaC_serial(L);",
+        "o->gch.tt = tt; o->gch.hash = ++g->serial;",
     );
     edit(
         "lstring.c",
         "u->uv.tt = LUA_TUSERDATA;",
-        "u->uv.tt = LUA_TUSERDATA; u->uv.hash = luaC_serial(L);",
+        "u->uv.tt = LUA_TUSERDATA; u->uv.hash = ++G(L)->serial;",
     );
     edit(
         "ltable.c",
@@ -176,19 +140,110 @@ void luaC_link (lua_State *L, GCObject *o, lu_byte tt) {",
     // insert happens to come while few keys are alive, so a table's size
     // depended on when its inserts came; it never shrinks here. A table's size
     // is Lua's size for the most keys it has held.
+    //
+    // Lua 5.1's `next` visits the hash part in node order, which is where keys
+    // hash: the order `pairs` gives, and so what an order-dependent loop does,
+    // moved with every object made anywhere before the keys (a shared maker's,
+    // CreateFrame's, the host's). Lua leaves the order unspecified; here `next`
+    // visits the hash part in the order its keys were placed, a list through
+    // the nodes (a node moved to make room keeps its place in it; a resize
+    // places the live keys again in that order), so the order is the table's
+    // own operations' alone.
+    edit(
+        "lobject.h",
+        "  TKey i_key;
+} Node;",
+        "  TKey i_key;
+  int pnext, pprev;  /* the nodes placed after and before it, -1 for none */
+} Node;",
+    );
+    edit(
+        "ltable.c",
+        "  {{{NULL}, LUA_TNIL, NULL}}  /* key */
+};",
+        "  {{{NULL}, LUA_TNIL, NULL}},  /* key */
+  -1, -1
+};",
+    );
     edit(
         "lobject.h",
         "  int sizearray;  /* size of `array' array */
 } Table;",
         "  int sizearray;  /* size of `array' array */
   int placed;  /* keys placed in `node' since it was made */
+  int phead, ptail;  /* the first and last node placed, -1 for none */
 } Table;",
     );
     edit(
         "ltable.c",
         "  t->lastfree = gnode(t, size);  /* all positions are free */",
         "  t->lastfree = gnode(t, size);  /* all positions are free */
-  t->placed = 0;",
+  t->placed = 0;
+  t->phead = t->ptail = -1;",
+    );
+    edit(
+        "ltable.c",
+        "static TValue *newkey (lua_State *L, Table *t, const TValue *key) {",
+        "/* a node with a key is in the placement list, one without is not */
+static void unplace (Table *t, Node *n) {
+  if (n->pprev >= 0) gnode(t, n->pprev)->pnext = n->pnext; else t->phead = n->pnext;
+  if (n->pnext >= 0) gnode(t, n->pnext)->pprev = n->pprev; else t->ptail = n->pprev;
+}
+static void place (Table *t, Node *n) {
+  int i = cast_int(n - t->node);
+  n->pnext = -1;
+  n->pprev = t->ptail;
+  if (t->ptail >= 0) gnode(t, t->ptail)->pnext = i; else t->phead = i;
+  t->ptail = i;
+}
+static TValue *newkey (lua_State *L, Table *t, const TValue *key) {",
+    );
+    edit(
+        "ltable.c",
+        "      *n = *mp;  /* copy colliding node into free pos. (mp->next also goes) */",
+        "      *n = *mp;  /* copy colliding node into free pos. (mp->next also goes) */
+      { int i = cast_int(n - t->node);  /* and its place in the list */
+        if (n->pprev >= 0) gnode(t, n->pprev)->pnext = i; else t->phead = i;
+        if (n->pnext >= 0) gnode(t, n->pnext)->pprev = i; else t->ptail = i; }
+      setnilvalue(gkey(mp));  /* `mp' is no longer in the list */",
+    );
+    edit(
+        "ltable.c",
+        "  gkey(mp)->value = key->value; gkey(mp)->tt = key->tt;",
+        "  if (!ttisnil(gkey(mp))) unplace(t, mp);  /* a removed key's node, taken again */
+  place(t, mp);
+  gkey(mp)->value = key->value; gkey(mp)->tt = key->tt;",
+    );
+    edit(
+        "ltable.c",
+        "  for (i -= t->sizearray; i < sizenode(t); i++) {  /* then hash part */
+    if (!ttisnil(gval(gnode(t, i)))) {  /* a non-nil value? */
+      setobj2s(L, key, key2tval(gnode(t, i)));
+      setobj2s(L, key+1, gval(gnode(t, i)));
+      return 1;
+    }
+  }",
+        "  /* then hash part, in placement order */
+  for (i = i > t->sizearray ? gnode(t, i - 1 - t->sizearray)->pnext : t->phead; i >= 0; i = gnode(t, i)->pnext) {
+    if (!ttisnil(gval(gnode(t, i)))) {  /* a non-nil value? */
+      setobj2s(L, key, key2tval(gnode(t, i)));
+      setobj2s(L, key+1, gval(gnode(t, i)));
+      return 1;
+    }
+  }",
+    );
+    edit(
+        "ltable.c",
+        "  Node *nold = t->node;  /* save old hash ... */",
+        "  Node *nold = t->node;  /* save old hash ... */
+  int ohead = t->phead;",
+    );
+    edit(
+        "ltable.c",
+        "  for (i = twoto(oldhsize) - 1; i >= 0; i--) {
+    Node *old = nold+i;",
+        "  for (i = ohead; i >= 0; i = nold[i].pnext) {  /* in the order placed */
+    Node *old = nold+i;",
     );
     edit(
         "ltable.c",
@@ -223,7 +278,8 @@ void luaC_link (lua_State *L, GCObject *o, lu_byte tt) {",
         "lbaselib.c",
         "lua_pushfstring(L, \"%s: %p\"",
         "if (iscollectable(L->base))
-           lua_pushfstring(L, \"%s: %d\", luaL_typename(L, 1), (int)gcvalue(L->base)->gch.hash);
+           { char id[17]; sprintf(id, \"%016x\", gcvalue(L->base)->gch.hash);
+             lua_pushfstring(L, \"%s: %s\", luaL_typename(L, 1), id); }
          else lua_pushfstring(L, \"%s: %p\"",
     );
     edit(
