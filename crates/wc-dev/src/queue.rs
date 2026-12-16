@@ -21,11 +21,9 @@ const WAIT_ABANDONED_0: u32 = 0x80;
 const INFINITE: u32 = u32::MAX;
 const SDDL_REVISION_1: u32 = 1;
 const SYNCHRONIZE: u32 = 0x0010_0000;
-const MUTEX_MODIFY_STATE: u32 = 0x0000_0001;
-const MUTEX_ACCESS: u32 = SYNCHRONIZE | MUTEX_MODIFY_STATE;
-// Grant wait/release (0x00100001) to Authenticated Users and full access to SYSTEM/Admins,
-// with a Low mandatory label so callers across Windows sessions and integrity levels share the lock.
-const MUTEX_SDDL: &str = "D:(A;;0x00100001;;;AU)(A;;GA;;;SY)(A;;GA;;;BA)S:(ML;;NW;;;LW)";
+// Grant SYNCHRONIZE (0x00100000) to Authenticated Users with a Medium mandatory label
+// (NO_WRITE_UP) so Medium+ callers across sessions share the lock without exposing WRITE_DAC to Low.
+const MUTEX_SDDL: &str = "D:(A;;0x00100000;;;AU)S:(ML;;NW;;;ME)";
 
 #[repr(C)]
 struct SecurityAttributes {
@@ -148,7 +146,7 @@ fn acquire(namespace: &str, lane: &str, slots: usize) -> Result<Slot> {
         let name = mutex_name(namespace, lane, i);
         // SAFETY: sa points to a valid security descriptor and name is NUL-terminated;
         // non-null return is a newly owned kernel handle.
-        let raw = unsafe { CreateMutexExW(&sa, name.as_ptr(), 0, MUTEX_ACCESS) };
+        let raw = unsafe { CreateMutexExW(&sa, name.as_ptr(), 0, SYNCHRONIZE) };
         if raw.is_null() {
             return Err(io::Error::last_os_error()).with_context(|| format!("create queue mutex {lane}-{i}"));
         }
@@ -200,18 +198,66 @@ mod tests {
     use super::*;
     use std::sync::mpsc;
 
-    const READ_CONTROL: u32 = 0x0002_0000;
+    #[path = "../../../tests/common/mod.rs"]
+    mod win;
+
+    const MAXIMUM_ALLOWED: u32 = 0x0200_0000;
     const CREATE_MUTEX_INITIAL_OWNER: u32 = 1;
     const SE_KERNEL_OBJECT: u32 = 6;
-    const DACL_SECURITY_INFORMATION: u32 = 4;
-    const LABEL_SECURITY_INFORMATION: u32 = 16;
-    const WAIT_OBJECT_0: u32 = 0;
-    const WAIT_TIMEOUT: u32 = 258;
+    const OWNER_SECURITY_INFORMATION: u32 = 0x0000_0001;
+    const GROUP_SECURITY_INFORMATION: u32 = 0x0000_0002;
+    const DACL_SECURITY_INFORMATION: u32 = 0x0000_0004;
+    const OBJECT_BASIC_INFORMATION_CLASS: u32 = 0;
+    const SECURITY_AUTHENTICATED_USER_RID: u32 = 11;
+    const SECURITY_LOCAL_SYSTEM_RID: u32 = 18;
+    const SECURITY_BUILTIN_DOMAIN_RID: u32 = 32;
+    const DOMAIN_ALIAS_RID_ADMINS: u32 = 544;
+    const AUTHZ_RM_FLAG_NO_AUDIT: u32 = 0x1;
+    const AUTHZ_SKIP_TOKEN_GROUPS: u32 = 0x2;
 
-    #[link(name = "kernel32")]
+    #[repr(C)]
+    #[derive(Default)]
+    struct PublicObjectBasicInformation {
+        attributes: u32,
+        granted_access: u32,
+        handle_count: u32,
+        pointer_count: u32,
+        reserved: [u32; 10],
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct Luid {
+        low_part: u32,
+        high_part: i32,
+    }
+
+    #[repr(C)]
+    struct AuthzAccessRequest {
+        desired_access: u32,
+        principal_self_sid: *mut c_void,
+        object_type_list: *mut c_void,
+        object_type_list_length: u32,
+        optional_arguments: *mut c_void,
+    }
+
+    #[repr(C)]
+    struct AuthzAccessReply {
+        result_list_length: u32,
+        granted_access_mask: *mut u32,
+        sacl_evaluation_results: *mut u32,
+        error: *mut u32,
+    }
+
+    #[link(name = "ntdll")]
     unsafe extern "system" {
-        fn OpenMutexW(desired_access: u32, inherit: i32, name: *const u16) -> RawHandle;
-        fn WaitForSingleObject(handle: RawHandle, milliseconds: u32) -> u32;
+        fn NtQueryObject(
+            handle: RawHandle,
+            class: u32,
+            info: *mut c_void,
+            length: u32,
+            return_length: *mut u32,
+        ) -> i32;
     }
 
     #[link(name = "advapi32")]
@@ -226,21 +272,59 @@ mod tests {
             sacl: *mut *mut c_void,
             sd: *mut *mut c_void,
         ) -> u32;
-        fn ConvertSecurityDescriptorToStringSecurityDescriptorW(
-            sd: *mut c_void,
-            revision: u32,
-            security_info: u32,
-            string_sd: *mut *mut u16,
-            string_sd_len: *mut u32,
+    }
+
+    #[link(name = "authz")]
+    unsafe extern "system" {
+        fn AuthzInitializeResourceManager(
+            flags: u32,
+            access_check: *const c_void,
+            compute_groups: *const c_void,
+            free_groups: *const c_void,
+            name: *const u16,
+            resource_manager: *mut *mut c_void,
+        ) -> i32;
+        fn AuthzFreeResourceManager(resource_manager: *mut c_void) -> i32;
+        fn AuthzInitializeContextFromSid(
+            flags: u32,
+            user_sid: *mut c_void,
+            resource_manager: *mut c_void,
+            expiration_time: *const i64,
+            identifier: Luid,
+            dynamic_group_args: *mut c_void,
+            client_context: *mut *mut c_void,
+        ) -> i32;
+        fn AuthzFreeContext(client_context: *mut c_void) -> i32;
+        fn AuthzAccessCheck(
+            flags: u32,
+            client_context: *mut c_void,
+            request: *mut AuthzAccessRequest,
+            audit_event: *mut c_void,
+            security_descriptor: *mut c_void,
+            optional_sds: *mut *mut c_void,
+            optional_sd_count: u32,
+            reply: *mut AuthzAccessReply,
+            access_check_results: *mut *mut c_void,
         ) -> i32;
     }
 
-    fn wide(s: &str) -> Vec<u16> {
-        s.encode_utf16().chain([0]).collect()
+    fn granted_access_of(handle: RawHandle) -> u32 {
+        let mut info = PublicObjectBasicInformation::default();
+        let status = unsafe {
+            NtQueryObject(
+                handle,
+                OBJECT_BASIC_INFORMATION_CLASS,
+                (&raw mut info).cast(),
+                size_of::<PublicObjectBasicInformation>() as u32,
+                null_mut(),
+            )
+        };
+        assert!(status >= 0, "NtQueryObject failed: NTSTATUS {status:#x}");
+        info.granted_access
     }
 
-    fn sddl_for(handle: RawHandle) -> String {
-        let info = DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION;
+    fn effective_dacl_rights_for_sid(handle: RawHandle, sid: &win::OwnedSid) -> u32 {
+        let info = OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
         let mut sd = null_mut();
         let rc = unsafe {
             GetSecurityInfo(
@@ -255,44 +339,132 @@ mod tests {
             )
         };
         assert_eq!(rc, 0, "GetSecurityInfo failed: {rc}");
-        let mut out = null_mut();
+        let mut rm = null_mut();
         let ok = unsafe {
-            ConvertSecurityDescriptorToStringSecurityDescriptorW(sd, SDDL_REVISION_1, info, &mut out, null_mut())
+            AuthzInitializeResourceManager(
+                AUTHZ_RM_FLAG_NO_AUDIT,
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+                &mut rm,
+            )
         };
-        assert_ne!(ok, 0, "ConvertSecurityDescriptorToStringSecurityDescriptorW failed");
-        let mut len = 0;
-        while unsafe { *out.add(len) } != 0 {
-            len += 1;
-        }
-        let s = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(out, len) });
+        assert_ne!(ok, 0, "AuthzInitializeResourceManager failed: {}", io::Error::last_os_error());
+        let mut ctx = null_mut();
+        let ok = unsafe {
+            AuthzInitializeContextFromSid(
+                AUTHZ_SKIP_TOKEN_GROUPS,
+                sid.0,
+                rm,
+                std::ptr::null(),
+                Luid::default(),
+                null_mut(),
+                &mut ctx,
+            )
+        };
+        assert_ne!(ok, 0, "AuthzInitializeContextFromSid failed: {}", io::Error::last_os_error());
+        let mut request = AuthzAccessRequest {
+            desired_access: MAXIMUM_ALLOWED,
+            principal_self_sid: null_mut(),
+            object_type_list: null_mut(),
+            object_type_list_length: 0,
+            optional_arguments: null_mut(),
+        };
+        let mut granted = 0u32;
+        let mut error = 0u32;
+        let mut reply = AuthzAccessReply {
+            result_list_length: 1,
+            granted_access_mask: &mut granted,
+            sacl_evaluation_results: null_mut(),
+            error: &mut error,
+        };
+        let ok = unsafe {
+            AuthzAccessCheck(0, ctx, &mut request, null_mut(), sd, null_mut(), 0, &mut reply, null_mut())
+        };
+        let last_err = io::Error::last_os_error();
         unsafe {
-            let _ = LocalFree(out.cast());
+            let _ = AuthzFreeContext(ctx);
+            let _ = AuthzFreeResourceManager(rm);
             let _ = LocalFree(sd);
         }
-        s
+        assert_ne!(ok, 0, "AuthzAccessCheck failed: {last_err}");
+        granted
     }
 
     #[test]
-    fn acquire_uses_global_namespace_with_cross_session_access() {
+    fn acquire_uses_global_namespace_with_medium_synchronize_only_effective_access() {
         let ns = format!("wc-dev-unit-{}-global", std::process::id());
         let slot = acquire(&ns, "heavy", 1).unwrap();
+        assert_eq!(
+            granted_access_of(slot.handle.as_raw_handle()),
+            SYNCHRONIZE,
+            "acquire must request only SYNCHRONIZE"
+        );
 
-        let global_name = wide(&format!("Global\\{ns}-heavy-0"));
-        let raw = unsafe { OpenMutexW(MUTEX_ACCESS | READ_CONTROL, 0, global_name.as_ptr()) };
-        assert!(!raw.is_null(), "Global mutex was not created");
-        let handle = unsafe { OwnedHandle::from_raw_handle(raw) };
+        let global_name = win::wide(&format!("Global\\{ns}-heavy-0"));
+        let local_name = win::wide(&format!("Local\\{ns}-heavy-0"));
+        assert!(win::open_mutex(SYNCHRONIZE, &local_name).is_none(), "Local mutex should not exist");
 
-        let local_name = wide(&format!("Local\\{ns}-heavy-0"));
-        let local = unsafe { OpenMutexW(SYNCHRONIZE, 0, local_name.as_ptr()) };
-        assert!(local.is_null(), "Local mutex should not exist");
+        // Owner at Low integrity must be denied WRITE_DAC by the Medium mandatory label.
+        let low_owner = win::low_owner_token();
+        {
+            let _guard = win::impersonate(&low_owner);
+            win::assert_open_denied(&global_name, win::WRITE_DAC, "Low-integrity owner WRITE_DAC");
+        }
 
-        let sddl = sddl_for(handle.as_raw_handle());
-        assert!(sddl.contains("(A;;0x100001;;;AU)"), "missing AU wait/release ACE: {sddl}");
-        assert!(sddl.contains("(ML;;NW;;;LW)"), "missing Low mandatory label: {sddl}");
+        // Non-owner Medium caller (creator SID disabled) can open with SYNCHRONIZE alone,
+        // wait and release, and is denied every elevated or reserved right.
+        let non_owner = win::non_owner_medium_token();
+        let non_owner_handle = {
+            let _guard = win::impersonate(&non_owner);
+            let handle = win::open_mutex(SYNCHRONIZE, &global_name).unwrap_or_else(|| {
+                panic!(
+                    "non-owner Medium caller could not open Global mutex with SYNCHRONIZE: {}",
+                    io::Error::last_os_error()
+                )
+            });
+            for (access, name) in [
+                (win::MUTEX_MODIFY_STATE, "MUTEX_MODIFY_STATE"),
+                (win::READ_CONTROL, "READ_CONTROL"),
+                (win::WRITE_DAC, "WRITE_DAC"),
+                (win::WRITE_OWNER, "WRITE_OWNER"),
+                (win::DELETE, "DELETE"),
+            ] {
+                win::assert_open_denied(&global_name, access, name);
+            }
+            handle
+        };
 
+        // Effective DACL grants: Authenticated Users gets only SYNCHRONIZE; no explicit BA or SY grants.
+        let owner_read = win::open_mutex(win::READ_CONTROL, &global_name).expect("owner READ_CONTROL failed");
+        let au = win::OwnedSid::new(&win::SECURITY_NT_AUTHORITY, &[SECURITY_AUTHENTICATED_USER_RID]);
+        let ba = win::OwnedSid::new(
+            &win::SECURITY_NT_AUTHORITY,
+            &[SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS],
+        );
+        let sy = win::OwnedSid::new(&win::SECURITY_NT_AUTHORITY, &[SECURITY_LOCAL_SYSTEM_RID]);
+        assert_eq!(
+            effective_dacl_rights_for_sid(owner_read.as_raw_handle(), &au),
+            SYNCHRONIZE,
+            "Authenticated Users must receive only SYNCHRONIZE"
+        );
+        assert_eq!(
+            effective_dacl_rights_for_sid(owner_read.as_raw_handle(), &ba),
+            0,
+            "Administrators must not have an explicit DACL grant"
+        );
+        assert_eq!(
+            effective_dacl_rights_for_sid(owner_read.as_raw_handle(), &sy),
+            SYNCHRONIZE,
+            "SYSTEM inherits only SYNCHRONIZE via Authenticated Users, never an explicit full-control grant"
+        );
+        drop(owner_read);
+
+        // Verify wait and release work using only the SYNCHRONIZE handle from the non-owner caller.
         drop(slot);
-        assert_eq!(unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) }, WAIT_OBJECT_0);
-        assert_ne!(unsafe { ReleaseMutex(handle.as_raw_handle()) }, 0);
+        assert_eq!(win::wait_single(non_owner_handle.as_raw_handle(), 0), win::WAIT_OBJECT_0);
+        assert_ne!(unsafe { ReleaseMutex(non_owner_handle.as_raw_handle()) }, 0);
     }
 
     #[test]
@@ -309,7 +481,7 @@ mod tests {
             let sd = SecurityDescriptor::new(MUTEX_SDDL).unwrap();
             let sa = sd.attributes();
             let name = mutex_name(&ns_clone, "multi", 1);
-            let raw = unsafe { CreateMutexExW(&sa, name.as_ptr(), CREATE_MUTEX_INITIAL_OWNER, MUTEX_ACCESS) };
+            let raw = unsafe { CreateMutexExW(&sa, name.as_ptr(), CREATE_MUTEX_INITIAL_OWNER, SYNCHRONIZE) };
             assert!(!raw.is_null());
             let _owned = unsafe { OwnedHandle::from_raw_handle(raw) };
             tx.send(()).unwrap();
@@ -318,9 +490,7 @@ mod tests {
         });
         rx.recv().unwrap();
         let name1 = mutex_name(&ns, "multi", 1);
-        let kept_raw = unsafe { OpenMutexW(MUTEX_ACCESS, 0, name1.as_ptr()) };
-        assert!(!kept_raw.is_null());
-        let kept = unsafe { OwnedHandle::from_raw_handle(kept_raw) };
+        let kept = win::open_mutex(SYNCHRONIZE, &name1).expect("open slot 1 mutex");
         done_tx.send(()).unwrap();
         abandoner.join().unwrap();
 
@@ -335,10 +505,10 @@ mod tests {
             drop(slot);
         });
         acquired_rx.recv().unwrap();
-        assert_eq!(unsafe { WaitForSingleObject(kept.as_raw_handle(), 0) }, WAIT_TIMEOUT);
+        assert_eq!(win::wait_single(kept.as_raw_handle(), 0), win::WAIT_TIMEOUT);
         release_tx.send(()).unwrap();
         waiter.join().unwrap();
-        assert_eq!(unsafe { WaitForSingleObject(kept.as_raw_handle(), 0) }, WAIT_OBJECT_0);
+        assert_eq!(win::wait_single(kept.as_raw_handle(), 0), win::WAIT_OBJECT_0);
         assert_ne!(unsafe { ReleaseMutex(kept.as_raw_handle()) }, 0);
     }
 }

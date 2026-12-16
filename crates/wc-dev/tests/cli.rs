@@ -1,3 +1,4 @@
+mod common;
 use std::{fs, path::Path, process::Command};
 
 #[test]
@@ -387,38 +388,9 @@ fn queue_cwd_containment_and_timeout() {
 
 #[test]
 fn queue_uses_global_mutex_and_recovers_abandoned_holder() {
-    use std::ffi::c_void;
     use std::io::{BufRead, BufReader};
-    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
+    use std::os::windows::io::AsRawHandle;
     use std::process::Stdio;
-    use std::ptr::null_mut;
-
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn OpenMutexW(desired_access: u32, inherit: i32, name: *const u16) -> RawHandle;
-        fn WaitForSingleObject(handle: RawHandle, milliseconds: u32) -> u32;
-        fn LocalFree(mem: *mut c_void) -> *mut c_void;
-    }
-    #[link(name = "advapi32")]
-    unsafe extern "system" {
-        fn GetSecurityInfo(
-            handle: RawHandle,
-            object_type: u32,
-            security_info: u32,
-            owner: *mut *mut c_void,
-            group: *mut *mut c_void,
-            dacl: *mut *mut c_void,
-            sacl: *mut *mut c_void,
-            sd: *mut *mut c_void,
-        ) -> u32;
-        fn ConvertSecurityDescriptorToStringSecurityDescriptorW(
-            sd: *mut c_void,
-            revision: u32,
-            security_info: u32,
-            string_sd: *mut *mut u16,
-            string_sd_len: *mut u32,
-        ) -> i32;
-    }
 
     let ns = format!("wc-dev-test-{}-recover", std::process::id());
     let hold = "import sys; print('enter', flush=True); sys.stdin.readline()";
@@ -435,35 +407,32 @@ fn queue_uses_global_mutex_and_recovers_abandoned_holder() {
     a_out.read_line(&mut line).unwrap();
     assert_eq!(line.trim(), "enter");
 
-    // Verify the lock lives in the machine-wide Global\ namespace with cross-session access,
-    // and hold an open handle across kill so Windows keeps the kernel object in the abandoned state.
-    let global_name: Vec<u16> = format!("Global\\{ns}-heavy-0").encode_utf16().chain([0]).collect();
-    let raw = unsafe { OpenMutexW(0x0012_0001, 0, global_name.as_ptr()) };
-    assert!(!raw.is_null(), "expected Global\\{ns}-heavy-0 mutex while slot is held");
-    let kept = unsafe { OwnedHandle::from_raw_handle(raw) };
-    assert_eq!(unsafe { WaitForSingleObject(kept.as_raw_handle(), 0) }, 258);
+    let global_name = common::wide(&format!("Global\\{ns}-heavy-0"));
+    let local_name = common::wide(&format!("Local\\{ns}-heavy-0"));
+    assert!(
+        common::open_mutex(common::SYNCHRONIZE, &local_name).is_none(),
+        "Local mutex should not exist"
+    );
 
-    let mut sd = null_mut();
-    assert_eq!(
-        unsafe { GetSecurityInfo(kept.as_raw_handle(), 6, 4 | 16, null_mut(), null_mut(), null_mut(), null_mut(), &mut sd) },
-        0
-    );
-    let mut out = null_mut();
-    assert_ne!(
-        unsafe { ConvertSecurityDescriptorToStringSecurityDescriptorW(sd, 1, 4 | 16, &mut out, null_mut()) },
-        0
-    );
-    let mut len = 0;
-    while unsafe { *out.add(len) } != 0 {
-        len += 1;
+    // Low-integrity owner must be denied WRITE_DAC on the CLI-created Global\ mutex.
+    let low_owner = common::low_owner_token();
+    {
+        let _guard = common::impersonate(&low_owner);
+        common::assert_open_denied(&global_name, common::WRITE_DAC, "Low-integrity owner WRITE_DAC");
     }
-    let sddl = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(out, len) });
-    unsafe {
-        let _ = LocalFree(out.cast());
-        let _ = LocalFree(sd);
-    }
-    assert!(sddl.contains("(A;;0x100001;;;AU)"), "missing AU access: {sddl}");
-    assert!(sddl.contains("(ML;;NW;;;LW)"), "missing Low mandatory label: {sddl}");
+
+    // Non-owner Medium caller can open Global\ with SYNCHRONIZE alone (holding it across kill),
+    // and is denied MUTEX_MODIFY_STATE and WRITE_DAC.
+    let non_owner = common::non_owner_medium_token();
+    let kept = {
+        let _guard = common::impersonate(&non_owner);
+        let handle = common::open_mutex(common::SYNCHRONIZE, &global_name)
+            .unwrap_or_else(|| panic!("expected Global\\{ns}-heavy-0 mutex while slot is held"));
+        common::assert_open_denied(&global_name, common::MUTEX_MODIFY_STATE, "non-owner MUTEX_MODIFY_STATE");
+        common::assert_open_denied(&global_name, common::WRITE_DAC, "non-owner WRITE_DAC");
+        handle
+    };
+    assert_eq!(common::wait_single(kept.as_raw_handle(), 0), common::WAIT_TIMEOUT);
 
     // Terminate the holder abruptly while `kept` holds the kernel object open: b must recover via WAIT_ABANDONED_0.
     a.kill().unwrap();
