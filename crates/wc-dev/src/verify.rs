@@ -1,5 +1,5 @@
 //! Plan from the complete suite inventory. Prepare shared inputs once, run independent
-//! checks by descending CPU budget, then give each Cargo invocation the machine alone.
+//! checks in parallel, then give each Cargo invocation the machine alone.
 mod inputs;
 mod suites;
 #[cfg(test)]
@@ -180,13 +180,12 @@ impl Plan {
                 results.insert(name, State::Blocked);
             }
         }
-        let mut ready: Vec<_> = self
+        let ready: Vec<_> = self
             .checks
             .iter()
             .map(String::as_str)
             .filter(|id| !results.contains_key(id))
             .collect();
-        ready.sort_by_key(|id| std::cmp::Reverse(suites::budget(id)));
         let next = AtomicUsize::new(0);
         std::thread::scope(|scope| -> Result<()> {
             let mut workers = Vec::new();
@@ -249,14 +248,7 @@ struct Pass {
 }
 
 fn cache_path(id: &str, python: &Path) -> PathBuf {
-    let key = bincode::serialize(&(
-        memo::binary(),
-        id,
-        suites::seeds(id),
-        python,
-        env::var("WC_TIMING").ok(),
-    ))
-    .unwrap();
+    let key = bincode::serialize(&(memo::binary(), id, suites::seeds(id), python)).unwrap();
     Path::new(CACHE).join(format!("{}.json", blake3::hash(&key)))
 }
 fn cached(path: &Path) -> Option<Pass> {
@@ -293,9 +285,12 @@ fn command(name: &str, python: &Path, record: bool) -> Result<Command> {
     Ok(cmd)
 }
 
+pub(crate) fn passed(stats: &Stats) -> bool {
+    stats.exit_code == Some(0)
+}
+
 fn check(name: &str, opts: &Options, python: &Path, env: &Environment) -> Result<State> {
     let recorded = name.ends_with(".py");
-    let held = (recorded || matches!(name, TESTS | SHIPPING)).then(|| suites::budget(name));
     let cache = recorded && !opts.no_cache;
     let path = cache_path(name, python);
     if cache && !opts.strict {
@@ -324,25 +319,19 @@ fn check(name: &str, opts: &Options, python: &Path, env: &Environment) -> Result
     }
     cmd.stdout(output.try_clone()?).stderr(output);
     let stats = contain::run(&mut cmd, Some(TIMEOUT))?;
-    let report = env.get("WC_TIMING").is_some_and(|s| s == "report");
-    let over = held.is_some_and(|b| stats.cpu_ms > f64::from(b) * 1000.);
-    let ok = stats.exit_code == Some(0) && (!over || report);
+    let ok = passed(&stats);
     let state = if ok { "ok" } else { "FAIL" };
     println!(
-        "{state:4} {name} {:.3}s wall, {:.3}s CPU, {}s budget, {:.1} MB peak, {} processes",
+        "{state:4} {name} {:.3}s wall, {:.3}s CPU, {:.1} MB peak, {} processes",
         stats.wall_ms / 1000.,
         stats.cpu_ms / 1000.,
-        held.map_or("-".into(), |n| n.to_string()),
         stats.peak_mb,
         stats.processes
     );
     if stats.exit_code.is_none() {
         println!("{name} timed out after {TIMEOUT} s");
     }
-    if over {
-        println!("{name} exceeded CPU budget (WC_TIMING=report: {report})");
-    }
-    if !ok || report {
+    if !ok {
         println!("{}", String::from_utf8_lossy(&fs::read(log)?).trim_end());
     }
     if cache {

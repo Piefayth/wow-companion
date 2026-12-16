@@ -453,11 +453,39 @@ mod tests {
 
     #[test]
     fn a_timeout_closes_the_job_even_when_a_grandchild_holds_the_pipe() {
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+        let ready = Cleanup(std::env::temp_dir().join(format!(
+            "wc_mcp_timeout_ready_{}",
+            std::process::id()
+        )));
+        let _ = std::fs::remove_file(&ready.0);
         let mut command = std::process::Command::new("python");
         // Only closing the job can release the grandchild's end of the output pipe.
-        command.args(["-I","tools/guard.py","-m","timeit","-n","1","import threading; threading.Event().wait()"])
+        // The grandchild writes its PID before blocking so slow startup cannot pass without testing the leak.
+        command
+            .env("WC_TEST_READY", &ready.0)
+            .args([
+                "-I",
+                "tools/guard.py",
+                "-m",
+                "timeit",
+                "-n",
+                "1",
+                "import os, pathlib, threading; pathlib.Path(os.environ['WC_TEST_READY']).write_text(str(os.getpid())); threading.Event().wait()",
+            ])
             .current_dir(wow_companion_settings::home());
-        let err = run_tool(&command, Duration::from_secs(1)).unwrap_err();
-        assert_eq!(err.kind(),io::ErrorKind::TimedOut);
+        let err = run_tool(&command, Duration::from_secs(2)).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        let pid: u32 = std::fs::read_to_string(&ready.0)
+            .expect("grandchild was not ready before timeout")
+            .trim()
+            .parse()
+            .expect("grandchild ready marker must contain a PID");
+        assert!(pid > 0 && pid != std::process::id());
     }
 }
