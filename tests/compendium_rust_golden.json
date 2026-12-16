@@ -1,0 +1,3131 @@
+{
+  "known_wrong": {
+    "K9a_qualified_loot_folded": {
+      "decision": "Design §2.7.1 & §3.3 K9: parse |quest and |group into distinct structured fields (questDrops, groupDrops)",
+      "finding": "Disagreement 8A (src/compendium.rs:222-240): discards |quest and |group qualifiers and folds them into plain drops / npcDrops",
+      "item4870_plain_npcDrops_has_3128": true,
+      "npc3128_has_questDrops_field": false,
+      "npc3128_plain_drops_has_item_118": true,
+      "npc3128_plain_drops_truncated": 38,
+      "npc9033_has_groupDrops_field": false,
+      "npc9033_plain_drops_has_group_item_11816": true,
+      "target_step": "Step 7"
+    },
+    "K9b_quest109_baseline_givers_dropped": {
+      "decision": "Design §2.7.3 & §3.3 K9: per-entity quest giver/ender Baseline gap-fill matching Lua BookZoneModel.reference",
+      "finding": "Disagreement 8B (src/compendium.rs:401-406): suppresses ALL Baseline givers whenever EG Link has any giver (drops npc:233, npc:237 on Quest 109)",
+      "quest109_baseline_givers": [],
+      "quest109_crowd_givers": [
+        240,
+        261,
+        294,
+        963
+      ],
+      "target_step": "Step 7"
+    },
+    "K9c_npc7156_baseline_spawns_not_suppressed_by_died_or_kill_cells": {
+      "decision": "Design §2.7.2 & §3.3 K9: include eg.deaths, eg.near, and DropTables kill_cells in map suppression set",
+      "finding": "Disagreement 8C (src/compendium.rs:542): suppresses Baseline spawns using eg.points only, ignoring eg.deaths and DropTables kill_cells (12 Baseline spawns leaked on map 1448)",
+      "npc7156_baseline_spawns_on_1448": 12,
+      "npc7156_crowd_has_1448_deaths": true,
+      "npc7156_crowd_has_1448_kill_cells": true,
+      "target_step": "Step 7"
+    },
+    "K9e_search_name_only_no_title_or_services": {
+      "decision": "Decision 5.5: add title and services tokens to Rust compendium_search",
+      "finding": "Design §5.5 (src/compendium.rs:634-660): compendium_search indexes entity names only, missing titles ('Bowyer') and services ('Guild bank')",
+      "search_bowyer_includes_228": false,
+      "search_guild_bank_includes_656399": false,
+      "target_step": "Step 7"
+    }
+  },
+  "lookups": {
+    "item": {
+      "11816": {
+        "coverage": "Bundled records only. No personal journal, local Places, live motion or contact floors.",
+        "forever_client": {
+          "icon": 135576,
+          "quality": 3,
+          "requiredLevel": 51
+        },
+        "forever_crowd": {
+          "npcDrops": [
+            {
+              "id": 9033,
+              "kind": "npc",
+              "name": "General Angerforge",
+              "name_tier": "forever_crowd"
+            }
+          ],
+          "source": "EG Link / Forever Drop Tables"
+        },
+        "id": 11816,
+        "kind": "item",
+        "name": "Angerforge's Battle Axe",
+        "name_tier": "forever_client"
+      },
+      "18675": {
+        "baseline_unverified": {
+          "source": "QuestieDB-Forever v1.1.14",
+          "status": "Fills gaps only. Unverified on Forever.",
+          "vendors": [
+            {
+              "id": 12799,
+              "kind": "npc",
+              "name": "Sergeant Ba'sha",
+              "name_tier": "forever_crowd"
+            }
+          ]
+        },
+        "coverage": "Bundled records only. No personal journal, local Places, live motion or contact floors.",
+        "forever_client": {
+          "icon": 133742,
+          "quality": 1,
+          "requiredLevel": 0
+        },
+        "id": 18675,
+        "kind": "item",
+        "name": "Military Ranks of the Horde & Alliance",
+        "name_tier": "forever_client"
+      },
+      "252850": {
+        "coverage": "Bundled records only. No personal journal, local Places, live motion or contact floors.",
+        "forever_client": {
+          "icon": 134942,
+          "quality": 3,
+          "requiredLevel": 0
+        },
+        "forever_crowd": {
+          "source": "EG Link / Forever Drop Tables",
+          "vendors": [
+            {
+              "id": 248201,
+              "kind": "npc",
+              "name": "Pawani",
+              "name_tier": "forever_crowd"
+            },
+            {
+              "id": 256734,
+              "kind": "npc",
+              "name": "Daniel Stitchsong",
+              "name_tier": "forever_crowd"
+            }
+          ]
+        },
+        "id": 252850,
+        "kind": "item",
+        "name": "Pattern: Warden's Leather Shoulders",
+        "name_tier": "forever_client"
+      },
+      "271994": {
+        "coverage": "Bundled records only. No personal journal, local Places, live motion or contact floors.",
+        "forever_client": {
+          "icon": 348521,
+          "quality": 1,
+          "requiredLevel": 0
+        },
+        "forever_crowd": {
+          "questRewards": [
+            {
+              "id": 96075,
+              "kind": "quest",
+              "name": "In Demand - Blackrock Legal Records",
+              "name_tier": "forever_crowd"
+            },
+            {
+              "id": 96076,
+              "kind": "quest",
+              "name": "In Demand - Ancient Elven Curiosities",
+              "name_tier": "forever_crowd"
+            },
+            {
+              "id": 96087,
+              "kind": "quest",
+              "name": "In Demand - Plague Records",
+              "name_tier": "forever_crowd"
+            },
+            {
+              "id": 96088,
+              "kind": "quest",
+              "name": "In Demand - Titan Relics",
+              "name_tier": "forever_crowd"
+            }
+          ],
+          "source": "EG Link / Forever Drop Tables"
+        },
+        "id": 271994,
+        "kind": "item",
+        "name": "Undermine Satchel",
+        "name_tier": "forever_client"
+      },
+      "4870": {
+        "coverage": "Bundled records only. No personal journal, local Places, live motion or contact floors.",
+        "forever_client": {
+          "icon": 132905,
+          "quality": 1,
+          "requiredLevel": 0
+        },
+        "forever_crowd": {
+          "npcDrops": [
+            {
+              "id": 3119,
+              "kind": "npc",
+              "name": "Kolkar Drudge",
+              "name_tier": "forever_crowd"
+            },
+            {
+              "id": 3120,
+              "kind": "npc",
+              "name": "Kolkar Outrunner",
+              "name_tier": "forever_crowd"
+            },
+            {
+              "id": 3128,
+              "kind": "npc",
+              "name": "Kul Tiras Sailor",
+              "name_tier": "forever_crowd"
+            },
+            {
+              "id": 3129,
+              "kind": "npc",
+              "name": "Kul Tiras Marine",
+              "name_tier": "forever_crowd"
+            }
+          ],
+          "source": "EG Link / Forever Drop Tables"
+        },
+        "id": 4870,
+        "kind": "item",
+        "name": "Canvas Scraps",
+        "name_tier": "forever_client"
+      },
+      "5966": {
+        "coverage": "Bundled records only. No personal journal, local Places, live motion or contact floors.",
+        "forever_client": {
+          "icon": 132939,
+          "quality": 2,
+          "requiredLevel": 33
+        },
+        "id": 5966,
+        "kind": "item",
+        "name": "Guardian Gloves",
+        "name_tier": "forever_client"
+      }
+    },
+    "npc": {
+      "1": {
+        "baseline_unverified": {
+          "hi": 1,
+          "lo": 1,
+          "source": "QuestieDB-Forever v1.1.14",
+          "status": "Fills gaps only. Unverified on Forever."
+        },
+        "coverage": "Bundled records only. No personal journal, local Places, live motion or contact floors.",
+        "id": 1,
+        "kind": "npc",
+        "location_kinds": {
+          "baseline_unverified": {
+            "instances": "instance",
+            "spawns": "reference"
+          },
+          "forever_crowd": {
+            "deaths": "area",
+            "kill_cells": "area",
+            "near": "area",
+            "spawns": "spot"
+          }
+        },
+        "name": "Waypoint (Only GM can see it)",
+        "name_tier": "baseline_unverified"
+      },
+      "11098": {
+        "coordinates": "UiMap,x,y in thousandths. Kill cells give top left and kills (20x20). Ticks start with objective index.",
+        "coverage": "Bundled records only. No personal journal, local Places, live motion or contact floors.",
+        "forever_crowd": {
+          "hi": 55,
+          "lo": 55,
+          "rank": "0",
+          "source": "EG Link / Forever Drop Tables",
+          "spawns": [
+            [
+              1444,
+              744,
+              431
+            ]
+          ],
+          "title": "Master Leatherworker",
+          "type": "Humanoid"
+        },
+        "id": 11098,
+        "kind": "npc",
+        "location_kinds": {
+          "baseline_unverified": {
+            "instances": "instance",
+            "spawns": "reference"
+          },
+          "forever_crowd": {
+            "deaths": "area",
+            "kill_cells": "area",
+            "near": "area",
+            "spawns": "spot"
+          }
+        },
+        "name": "Hahrana Ironhide",
+        "name_tier": "forever_crowd"
+      },
+      "1776": {
+        "coordinates": "UiMap,x,y in thousandths. Kill cells give top left and kills (20x20). Ticks start with objective index.",
+        "coverage": "Bundled records only. No personal journal, local Places, live motion or contact floors.",
+        "forever_crowd": {
+          "ends": [
+            {
+              "id": 1389,
+              "kind": "quest",
+              "name": "Draenethyst Crystals",
+              "name_tier": "forever_crowd"
+            },
+            {
+              "id": 1392,
+              "kind": "quest",
+              "name": "Noboru the Cudgel",
+              "name_tier": "forever_crowd"
+            }
+          ],
+          "hi": 42,
+          "lo": 42,
+          "rank": "0",
+          "source": "EG Link / Forever Drop Tables",
+          "spawns": [
+            [
+              1435,
+              259,
+              316
+            ],
+            [
+              1435,
+              261,
+              313
+            ]
+          ],
+          "starts": [
+            {
+              "id": 1389,
+              "kind": "quest",
+              "name": "Draenethyst Crystals",
+              "name_tier": "forever_crowd"
+            },
+            {
+              "id": 93464,
+              "kind": "quest",
+              "name": "The Visiting Mage",
+              "name_tier": "forever_crowd"
+            }
+          ],
+          "type": "Humanoid"
+        },
+        "id": 1776,
+        "kind": "npc",
+        "location_kinds": {
+          "baseline_unverified": {
+            "instances": "instance",
+            "spawns": "reference"
+          },
+          "forever_crowd": {
+            "deaths": "area",
+            "kill_cells": "area",
+            "near": "area",
+            "spawns": "spot"
+          }
+        },
+        "name": "Magtoor",
+        "name_tier": "forever_crowd"
+      },
+      "227853": {
+        "coordinates": "UiMap,x,y in thousandths. Kill cells give top left and kills (20x20). Ticks start with objective index.",
+        "coverage": "Bundled records only. No personal journal, local Places, live motion or contact floors.",
+        "forever_crowd": {
+          "ends": [
+            {
+              "id": 83934,
+              "kind": "quest",
+              "name": "Show Me the Money!",
+              "name_tier": "forever_crowd"
+            },
+            {
+              "id": 96075,
+              "kind": "quest",
+              "name": "In Demand - Blackrock Legal Records",
+              "name_tier": "forever_crowd"
+            },
+            {
+              "id": 96088,
+              "kind": "quest",
+              "name": "In Demand - Titan Relics",
+              "name_tier": "forever_crowd"
+            }
+          ],
+          "hi": 60,
+          "lo": 60,
+          "rank": "0",
+          "source": "EG Link / Forever Drop Tables",
+          "spawns": [
+            [
+              1434,
+              285,
+              758
+            ],
+            [
+              1434,
+              285,
+              759
+            ]
+          ],
+          "starts": [
+            {
+              "id": 83934,
+              "kind": "quest",
+              "name": "Show Me the Money!",
+              "name_tier": "forever_crowd"
+            },
+            {
+              "id": 96088,
+              "kind": "quest",
+              "name": "In Demand - Titan Relics",
+              "name_tier": "forever_crowd"
+            }
+          ],
+          "title": "Undermine Trader",
+          "type": "Humanoid"
+        },
+        "id": 227853,
+        "kind": "npc",
+        "location_kinds": {
+          "baseline_unverified": {
+            "instances": "instance",
+            "spawns": "reference"
+          },
+          "forever_crowd": {
+            "deaths": "area",
+            "kill_cells": "area",
+            "near": "area",
+            "spawns": "spot"
+          }
+        },
+        "name": "Pix Xizzix",
+        "name_tier": "forever_crowd"
+      },
+      "228": {
+        "baseline_unverified": {
+          "ends": [
+            {
+              "id": 95161,
+              "kind": "quest",
+              "name": "Remember That I Love You",
+              "name_tier": "forever_crowd"
+            }
+          ],
+          "hi": 24,
+          "lo": 24,
+          "source": "QuestieDB-Forever v1.1.14",
+          "spawns": [
+            [
+              1431,
+              730,
+              444
+            ]
+          ],
+          "status": "Fills gaps only. Unverified on Forever."
+        },
+        "coordinates": "UiMap,x,y in thousandths. Kill cells give top left and kills (20x20). Ticks start with objective index.",
+        "coverage": "Bundled records only. No personal journal, local Places, live motion or contact floors.",
+        "id": 228,
+        "kind": "npc",
+        "location_kinds": {
+          "baseline_unverified": {
+            "instances": "instance",
+            "spawns": "reference"
+          },
+          "forever_crowd": {
+            "deaths": "area",
+            "kill_cells": "area",
+            "near": "area",
+            "spawns": "spot"
+          }
+        },
+        "name": "Avette Fellwood",
+        "name_tier": "baseline_unverified"
+      },
+      "3128": {
+        "baseline_unverified": {
+          "source": "QuestieDB-Forever v1.1.14",
+          "spawns": [
+            [
+              1411,
+              557,
+              575
+            ],
+            [
+              1411,
+              559,
+              518
+            ],
+            [
+              1411,
+              559,
+              590
+            ],
+            [
+              1411,
+              560,
+              538
+            ],
+            [
+              1411,
+              564,
+              565
+            ],
+            [
+              1411,
+              564,
+              585
+            ],
+            [
+              1411,
+              566,
+              530
+            ],
+            [
+              1411,
+              567,
+              528
+            ],
+            [
+              1411,
+              567,
+              531
+            ],
+            [
+              1411,
+              567,
+              549
+            ],
+            [
+              1411,
+              571,
+              515
+            ],
+            [
+              1411,
+              571,
+              531
+            ],
+            [
+              1411,
+              571,
+              572
+            ],
+            [
+              1411,
+              572,
+              547
+            ],
+            [
+              1411,
+              574,
+              568
+            ],
+            [
+              1411,
+              574,
+              582
+            ],
+            [
+              1411,
+              576,
+              585
+            ],
+            [
+              1411,
+              578,
+              526
+            ],
+            [
+              1411,
+              578,
+              587
+            ],
+            [
+              1411,
+              579,
+              572
+            ]
+          ],
+          "status": "Fills gaps only. Unverified on Forever.",
+          "truncated": {
+            "spawns": 30
+          }
+        },
+        "coordinates": "UiMap,x,y in thousandths. Kill cells give top left and kills (20x20). Ticks start with objective index.",
+        "coverage": "Bundled records only. No personal journal, local Places, live motion or contact floors.",
+        "forever_crowd": {
+          "deaths": [
+            [
+              1411,
+              553,
+              584
+            ],
+            [
+              1411,
+              554,
+              572
+            ],
+            [
+              1411,
+              555,
+              582
+            ],
+            [
+              1411,
+              557,
+              516
+            ],
+            [
+              1411,
+              559,
+              530
+            ],
+            [
+              1411,
+              559,
+              571
+            ],
+            [
+              1411,
+              559,
+              573
+            ],
+            [
+              1411,
+              559,
+              582
+            ],
+            [
+              1411,
+              560,
+              515
+            ],
+            [
+              1411,
+              561,
+              539
+            ],
+            [
+              1411,
+              561,
+              552
+            ],
+            [
+              1411,
+              562,
+              583
+            ],
+            [
+              1411,
+              563,
+              577
+            ],
+            [
+              1411,
+              566,
+              581
+            ],
+            [
+              1411,
+              567,
+              530
+            ],
+            [
+              1411,
+              567,
+              531
+            ],
+            [
+              1411,
+              568,
+              515
+            ],
+            [
+              1411,
+              568,
+              546
+            ],
+            [
+              1411,
+              568,
+              579
+            ],
+            [
+              1411,
+              568,
+              581
+            ]
+          ],
+          "drops": [
+            {
+              "id": 118,
+              "kind": "item",
+              "name": "Minor Healing Potion",
+              "name_tier": "forever_client"
+            },
+            {
+              "id": 159,
+              "kind": "item",
+              "name": "Refreshing Spring Water",
+              "name_tier": "forever_client"
+            },
+            {
+              "id": 774,
+              "kind": "item",
+              "name": "Malachite",
+              "name_tier": "forever_client"
+            },
+            {
+              "id": 1181,
+              "kind": "item",
+              "name": "Scroll of Spirit",
+              "name_tier": "forever_client"
+            },
+            {
+              "id": 1366,
+              "kind": "item",
+              "name": "Ragged Leather Pants",
+              "name_tier": "forever_client"
+            },
+            {
+              "id": 1367,
+              "kind": "item",
+              "name": "Ragged Leather Boots",
+              "name_tier": "forever_client"
+            },
+            {
+              "id": 1370,
+              "kind": "item",
+              "name": "Ragged Leather Bracers",
+              "name_tier": "forever_client"
+            },
+            {
+              "id": 1372,
+              "kind": "item",
+              "name": "Ragged Cloak",
+              "name_tier": "forever_client"
+            },
+            {
+              "id": 1374,
+              "kind": "item",
+              "name": "Frayed Shoes",
+              "name_tier": "forever_client"
+            },
+            {
+              "id": 1377,
+              "kind": "item",
+              "name": "Frayed Gloves",
+              "name_tier": "forever_client"
+            },
+            {
+              "id": 1378,
+              "kind": "item",
+              "name": "Frayed Pants",
+              "name_tier": "forever_client"
+            },
+            {
+              "id": 1380,
+              "kind": "item",
+              "name": "Frayed Robe",
+              "name_tier": "forever_client"
+            },
+            {
+              "id": 1412,
+              "kind": "item",
+              "name": "Crude Bastard Sword",
+              "name_tier": "forever_client"
+            },
+            {
+              "id": 1413,
+              "kind": "item",
+              "name": "Feeble Sword",
+              "name_tier": "forever_client"
+            },
+            {
+              "id": 1414,
+              "kind": "item",
+              "name": "Cracked Sledge",
+              "name_tier": "forever_client"
+            },
+            {
+              "id": 1416,
+              "kind": "item",
+              "name": "Rusty Hatchet",
+              "name_tier": "forever_client"
+            },
+            {
+              "id": 1418,
+              "kind": "item",
+              "name": "Worn Leather Belt",
+              "name_tier": "forever_client"
+            },
+            {
+              "id": 1419,
+              "kind": "item",
+              "name": "Worn Leather Boots",
+              "name_tier": "forever_client"
+            },
+            {
+              "id": 1420,
+              "kind": "item",
+              "name": "Worn Leather Bracers",
+              "name_tier": "forever_client"
+            },
+            {
+              "id": 1423,
+              "kind": "item",
+              "name": "Worn Leather Pants",
+              "name_tier": "forever_client"
+            }
+          ],
+          "hi": 6,
+          "kill_cells": [
+            [
+              1411,
+              540,
+              500,
+              5
+            ],
+            [
+              1411,
+              540,
+              520,
+              1
+            ],
+            [
+              1411,
+              540,
+              560,
+              4
+            ],
+            [
+              1411,
+              540,
+              580,
+              4
+            ],
+            [
+              1411,
+              560,
+              500,
+              4
+            ],
+            [
+              1411,
+              560,
+              520,
+              22
+            ],
+            [
+              1411,
+              560,
+              540,
+              15
+            ],
+            [
+              1411,
+              560,
+              560,
+              39
+            ],
+            [
+              1411,
+              560,
+              580,
+              13
+            ],
+            [
+              1411,
+              580,
+              500,
+              1
+            ],
+            [
+              1411,
+              580,
+              520,
+              3
+            ],
+            [
+              1411,
+              580,
+              540,
+              4
+            ],
+            [
+              1411,
+              580,
+              560,
+              17
+            ],
+            [
+              1411,
+              580,
+              580,
+              29
+            ],
+            [
+              1411,
+              580,
+              600,
+              2
+            ],
+            [
+              1411,
+              600,
+              520,
+              2
+            ],
+            [
+              1411,
+              600,
+              540,
+              1
+            ],
+            [
+              1411,
+              600,
+              560,
+              1
+            ],
+            [
+              1411,
+              600,
+              580,
+              9
+            ]
+          ],
+          "kills": 211,
+          "lo": 5,
+          "rank": "0",
+          "source": "EG Link / Forever Drop Tables",
+          "truncated": {
+            "deaths": 86,
+            "drops": 38
+          },
+          "type": "Humanoid"
+        },
+        "id": 3128,
+        "kind": "npc",
+        "location_kinds": {
+          "baseline_unverified": {
+            "instances": "instance",
+            "spawns": "reference"
+          },
+          "forever_crowd": {
+            "deaths": "area",
+            "kill_cells": "area",
+            "near": "area",
+            "spawns": "spot"
+          }
+        },
+        "name": "Kul Tiras Sailor",
+        "name_tier": "forever_crowd"
+      },
+      "467": {
+        "baseline_unverified": {
+          "drops": [
+            {
+              "id": 2452,
+              "kind": "item",
+              "name": "Swiftthistle",
+              "name_tier": "forever_client"
+            }
+          ],
+          "source": "QuestieDB-Forever v1.1.14",
+          "status": "Fills gaps only. Unverified on Forever."
+        },
+        "coordinates": "UiMap,x,y in thousandths. Kill cells give top left and kills (20x20). Ticks start with objective index.",
+        "coverage": "Bundled records only. No personal journal, local Places, live motion or contact floors.",
+        "forever_crowd": {
+          "hi": 15,
+          "lo": 15,
+          "rank": "0",
+          "source": "EG Link / Forever Drop Tables",
+          "spawns": [
+            [
+              1436,
+              556,
+              474
+            ],
+            [
+              1436,
+              556,
+              476
+            ],
+            [
+              1436,
+              557,
+              475
+            ]
+          ],
+          "starts": [
+            {
+              "id": 155,
+              "kind": "quest",
+              "name": "The Defias Brotherhood",
+              "name_tier": "forever_crowd"
+            }
+          ],
+          "type": "Humanoid"
+        },
+        "id": 467,
+        "kind": "npc",
+        "location_kinds": {
+          "baseline_unverified": {
+            "instances": "instance",
+            "spawns": "reference"
+          },
+          "forever_crowd": {
+            "deaths": "area",
+            "kill_cells": "area",
+            "near": "area",
+            "spawns": "spot"
+          }
+        },
+        "name": "The Defias Traitor",
+        "name_tier": "forever_crowd"
+      },
+      "54": {
+        "coordinates": "UiMap,x,y in thousandths. Kill cells give top left and kills (20x20). Ticks start with objective index.",
+        "coverage": "Bundled records only. No personal journal, local Places, live motion or contact floors.",
+        "forever_crowd": {
+          "hi": 10,
+          "lo": 10,
+          "rank": "0",
+          "source": "EG Link / Forever Drop Tables",
+          "spawns": [
+            [
+              1429,
+              414,
+              659
+            ]
+          ],
+          "title": "Weaponsmith",
+          "type": "Humanoid"
+        },
+        "id": 54,
+        "kind": "npc",
+        "location_kinds": {
+          "baseline_unverified": {
+            "instances": "instance",
+            "spawns": "reference"
+          },
+          "forever_crowd": {
+            "deaths": "area",
+            "kill_cells": "area",
+            "near": "area",
+            "spawns": "spot"
+          }
+        },
+        "name": "Corina Steele",
+        "name_tier": "forever_crowd"
+      },
+      "7156": {
+        "baseline_unverified": {
+          "source": "QuestieDB-Forever v1.1.14",
+          "spawns": [
+            [
+              1448,
+              601,
+              58
+            ],
+            [
+              1448,
+              601,
+              82
+            ],
+            [
+              1448,
+              611,
+              58
+            ],
+            [
+              1448,
+              613,
+              74
+            ],
+            [
+              1448,
+              614,
+              100
+            ],
+            [
+              1448,
+              617,
+              63
+            ],
+            [
+              1448,
+              621,
+              71
+            ],
+            [
+              1448,
+              625,
+              132
+            ],
+            [
+              1448,
+              626,
+              103
+            ],
+            [
+              1448,
+              627,
+              99
+            ],
+            [
+              1448,
+              628,
+              80
+            ],
+            [
+              1448,
+              637,
+              60
+            ]
+          ],
+          "status": "Fills gaps only. Unverified on Forever."
+        },
+        "coordinates": "UiMap,x,y in thousandths. Kill cells give top left and kills (20x20). Ticks start with objective index.",
+        "coverage": "Bundled records only. No personal journal, local Places, live motion or contact floors.",
+        "forever_crowd": {
+          "deaths": [
+            [
+              1448,
+              618,
+              63
+            ],
+            [
+              1448,
+              618,
+              68
+            ],
+            [
+              1448,
+              618,
+              71
+            ],
+            [
+              1448,
+              618,
+              73
+            ],
+            [
+              1448,
+              622,
+              73
+            ],
+            [
+              1448,
+              623,
+              74
+            ],
+            [
+              1448,
+              624,
+              70
+            ],
+            [
+              1448,
+              624,
+              104
+            ],
+            [
+              1448,
+              625,
+              73
+            ],
+            [
+              1448,
+              626,
+              74
+            ],
+            [
+              1448,
+              626,
+              87
+            ],
+            [
+              1448,
+              628,
+              73
+            ],
+            [
+              1448,
+              628,
+              77
+            ],
+            [
+              1448,
+              631,
+              102
+            ],
+            [
+              1448,
+              632,
+              98
+            ],
+            [
+              1448,
+              632,
+              101
+            ],
+            [
+              1448,
+              637,
+              88
+            ],
+            [
+              1448,
+              640,
+              89
+            ]
+          ],
+          "drops": [
+            {
+              "id": 3972,
+              "kind": "item",
+              "name": "Smooth Cloak",
+              "name_tier": "forever_client"
+            },
+            {
+              "id": 8766,
+              "kind": "item",
+              "name": "Morning Glory Dew",
+              "name_tier": "forever_client"
+            },
+            {
+              "id": 8953,
+              "kind": "item",
+              "name": "Deep Fried Plantains",
+              "name_tier": "forever_client"
+            },
+            {
+              "id": 13443,
+              "kind": "item",
+              "name": "Superior Mana Potion",
+              "name_tier": "forever_client"
+            },
+            {
+              "id": 14047,
+              "kind": "item",
+              "name": "Runecloth",
+              "name_tier": "forever_client"
+            },
+            {
+              "id": 15228,
+              "kind": "item",
+              "name": "Smashing Star",
+              "name_tier": "forever_client"
+            },
+            {
+              "id": 20741,
+              "kind": "item",
+              "name": "Deadwood Ritual Totem",
+              "name_tier": "forever_client"
+            },
+            {
+              "id": 21377,
+              "kind": "item",
+              "name": "Deadwood Headdress Feather",
+              "name_tier": "forever_client"
+            }
+          ],
+          "hi": 54,
+          "kill_cells": [
+            [
+              1448,
+              600,
+              40,
+              1
+            ],
+            [
+              1448,
+              600,
+              60,
+              6
+            ],
+            [
+              1448,
+              620,
+              60,
+              8
+            ],
+            [
+              1448,
+              620,
+              80,
+              4
+            ],
+            [
+              1448,
+              620,
+              100,
+              8
+            ],
+            [
+              1448,
+              640,
+              80,
+              1
+            ]
+          ],
+          "kills": 16,
+          "lo": 53,
+          "rank": "0",
+          "source": "EG Link / Forever Drop Tables",
+          "type": "Humanoid"
+        },
+        "id": 7156,
+        "kind": "npc",
+        "location_kinds": {
+          "baseline_unverified": {
+            "instances": "instance",
+            "spawns": "reference"
+          },
+          "forever_crowd": {
+            "deaths": "area",
+            "kill_cells": "area",
+            "near": "area",
+            "spawns": "spot"
+          }
+        },
+        "name": "Deadwood Den Watcher",
+        "name_tier": "forever_crowd"
+      },
+      "9033": {
+        "baseline_unverified": {
+          "hi": 57,
+          "instances": [
+            {
+              "area": 1585,
+              "name": "Blackrock Depths Shadowforge City"
+            }
+          ],
+          "lo": 57,
+          "source": "QuestieDB-Forever v1.1.14",
+          "status": "Fills gaps only. Unverified on Forever."
+        },
+        "coverage": "Bundled records only. No personal journal, local Places, live motion or contact floors.",
+        "forever_crowd": {
+          "drops": [
+            {
+              "id": 10381,
+              "kind": "item",
+              "name": "Commander's Girdle",
+              "name_tier": "forever_client"
+            },
+            {
+              "id": 11464,
+              "kind": "item",
+              "name": "Marshal Windsor's Lost Information",
+              "name_tier": "forever_client"
+            },
+            {
+              "id": 11816,
+              "kind": "item",
+              "name": "Angerforge's Battle Axe",
+              "name_tier": "forever_client"
+            },
+            {
+              "id": 11817,
+              "kind": "item",
+              "name": "Lord General's Sword",
+              "name_tier": "forever_client"
+            },
+            {
+              "id": 11820,
+              "kind": "item",
+              "name": "Royal Decorated Armor",
+              "name_tier": "forever_client"
+            },
+            {
+              "id": 11821,
+              "kind": "item",
+              "name": "Warstrife Leggings",
+              "name_tier": "forever_client"
+            }
+          ],
+          "kills": 4,
+          "rank": "1",
+          "source": "EG Link / Forever Drop Tables",
+          "type": "Humanoid"
+        },
+        "id": 9033,
+        "kind": "npc",
+        "location_kinds": {
+          "baseline_unverified": {
+            "instances": "instance",
+            "spawns": "reference"
+          },
+          "forever_crowd": {
+            "deaths": "area",
+            "kill_cells": "area",
+            "near": "area",
+            "spawns": "spot"
+          }
+        },
+        "name": "General Angerforge",
+        "name_tier": "forever_crowd"
+      }
+    },
+    "object": {
+      "1731": {
+        "baseline_unverified": {
+          "instances": [
+            {
+              "area": 718,
+              "name": "Wailing Caverns"
+            },
+            {
+              "area": 1581,
+              "name": "The Deadmines"
+            }
+          ],
+          "source": "QuestieDB-Forever v1.1.14",
+          "spawns": [
+            [
+              1411,
+              356,
+              355
+            ],
+            [
+              1411,
+              360,
+              263
+            ],
+            [
+              1411,
+              360,
+              454
+            ],
+            [
+              1411,
+              361,
+              289
+            ],
+            [
+              1411,
+              361,
+              442
+            ],
+            [
+              1411,
+              364,
+              337
+            ],
+            [
+              1411,
+              371,
+              370
+            ],
+            [
+              1411,
+              373,
+              516
+            ],
+            [
+              1411,
+              376,
+              209
+            ],
+            [
+              1411,
+              381,
+              251
+            ],
+            [
+              1411,
+              383,
+              506
+            ],
+            [
+              1411,
+              385,
+              296
+            ],
+            [
+              1411,
+              387,
+              311
+            ],
+            [
+              1411,
+              389,
+              545
+            ],
+            [
+              1411,
+              391,
+              252
+            ],
+            [
+              1411,
+              392,
+              257
+            ],
+            [
+              1411,
+              392,
+              288
+            ],
+            [
+              1411,
+              394,
+              242
+            ],
+            [
+              1411,
+              394,
+              287
+            ],
+            [
+              1411,
+              395,
+              402
+            ]
+          ],
+          "status": "Fills gaps only. Unverified on Forever.",
+          "truncated": {
+            "spawns": 1567
+          }
+        },
+        "coordinates": "UiMap,x,y in thousandths. Kill cells give top left and kills (20x20). Ticks start with objective index.",
+        "coverage": "Bundled records only. No personal journal, local Places, live motion or contact floors.",
+        "forever_crowd": {
+          "drops": [
+            {
+              "id": 774,
+              "kind": "item",
+              "name": "Malachite",
+              "name_tier": "forever_client"
+            },
+            {
+              "id": 818,
+              "kind": "item",
+              "name": "Tigerseye",
+              "name_tier": "forever_client"
+            },
+            {
+              "id": 1210,
+              "kind": "item",
+              "name": "Shadowgem",
+              "name_tier": "forever_client"
+            },
+            {
+              "id": 2770,
+              "kind": "item",
+              "name": "Copper Ore",
+              "name_tier": "forever_client"
+            },
+            {
+              "id": 2835,
+              "kind": "item",
+              "name": "Rough Stone",
+              "name_tier": "forever_client"
+            },
+            {
+              "id": 249391,
+              "kind": "item",
+              "name": "Pyrite",
+              "name_tier": "forever_client"
+            }
+          ],
+          "near": [
+            [
+              1411,
+              358,
+              264
+            ],
+            [
+              1411,
+              359,
+              264
+            ],
+            [
+              1411,
+              393,
+              256
+            ],
+            [
+              1411,
+              394,
+              254
+            ],
+            [
+              1411,
+              401,
+              261
+            ],
+            [
+              1411,
+              401,
+              262
+            ],
+            [
+              1411,
+              425,
+              244
+            ],
+            [
+              1411,
+              426,
+              244
+            ],
+            [
+              1411,
+              428,
+              240
+            ],
+            [
+              1411,
+              428,
+              257
+            ],
+            [
+              1411,
+              428,
+              258
+            ],
+            [
+              1411,
+              430,
+              242
+            ],
+            [
+              1411,
+              435,
+              398
+            ],
+            [
+              1411,
+              457,
+              497
+            ],
+            [
+              1411,
+              457,
+              498
+            ],
+            [
+              1411,
+              465,
+              791
+            ],
+            [
+              1411,
+              466,
+              789
+            ],
+            [
+              1411,
+              466,
+              790
+            ],
+            [
+              1411,
+              466,
+              791
+            ],
+            [
+              1411,
+              466,
+              795
+            ]
+          ],
+          "source": "EG Link / Forever Drop Tables",
+          "truncated": {
+            "near": 534
+          }
+        },
+        "id": 1731,
+        "kind": "object",
+        "location_kinds": {
+          "baseline_unverified": {
+            "instances": "instance",
+            "spawns": "reference"
+          },
+          "forever_crowd": {
+            "deaths": "area",
+            "kill_cells": "area",
+            "near": "area",
+            "spawns": "spot"
+          }
+        },
+        "name": "Copper Vein",
+        "name_tier": "forever_crowd"
+      },
+      "33": {
+        "baseline_unverified": {
+          "ends": [
+            {
+              "id": 140,
+              "kind": "quest",
+              "name": "Captain Sander's Hidden Treasure",
+              "name_tier": "forever_crowd"
+            }
+          ],
+          "source": "QuestieDB-Forever v1.1.14",
+          "spawns": [
+            [
+              1436,
+              260,
+              169
+            ]
+          ],
+          "status": "Fills gaps only. Unverified on Forever."
+        },
+        "coordinates": "UiMap,x,y in thousandths. Kill cells give top left and kills (20x20). Ticks start with objective index.",
+        "coverage": "Bundled records only. No personal journal, local Places, live motion or contact floors.",
+        "id": 33,
+        "kind": "object",
+        "location_kinds": {
+          "baseline_unverified": {
+            "instances": "instance",
+            "spawns": "reference"
+          },
+          "forever_crowd": {
+            "deaths": "area",
+            "kill_cells": "area",
+            "near": "area",
+            "spawns": "spot"
+          }
+        },
+        "name": "Locked Chest",
+        "name_tier": "baseline_unverified"
+      },
+      "644437": {
+        "coordinates": "UiMap,x,y in thousandths. Kill cells give top left and kills (20x20). Ticks start with objective index.",
+        "coverage": "Bundled records only. No personal journal, local Places, live motion or contact floors.",
+        "forever_crowd": {
+          "near": [
+            [
+              1458,
+              682,
+              519
+            ],
+            [
+              1458,
+              682,
+              520
+            ],
+            [
+              1458,
+              683,
+              520
+            ],
+            [
+              1458,
+              684,
+              523
+            ],
+            [
+              1458,
+              688,
+              516
+            ],
+            [
+              1458,
+              688,
+              517
+            ],
+            [
+              1458,
+              690,
+              517
+            ],
+            [
+              1458,
+              690,
+              518
+            ],
+            [
+              1458,
+              691,
+              540
+            ],
+            [
+              1458,
+              692,
+              494
+            ],
+            [
+              1458,
+              692,
+              540
+            ],
+            [
+              1458,
+              693,
+              494
+            ],
+            [
+              1458,
+              693,
+              515
+            ],
+            [
+              1458,
+              693,
+              520
+            ],
+            [
+              1458,
+              694,
+              494
+            ],
+            [
+              1458,
+              694,
+              495
+            ],
+            [
+              1458,
+              695,
+              493
+            ],
+            [
+              1458,
+              695,
+              495
+            ],
+            [
+              1458,
+              695,
+              513
+            ],
+            [
+              1458,
+              696,
+              503
+            ]
+          ],
+          "source": "EG Link / Forever Drop Tables",
+          "spawns": [
+            [
+              1458,
+              691,
+              517
+            ],
+            [
+              1458,
+              692,
+              516
+            ],
+            [
+              1458,
+              694,
+              512
+            ],
+            [
+              1458,
+              695,
+              512
+            ],
+            [
+              1458,
+              697,
+              512
+            ],
+            [
+              1458,
+              697,
+              513
+            ],
+            [
+              1458,
+              697,
+              524
+            ],
+            [
+              1458,
+              697,
+              525
+            ],
+            [
+              1458,
+              698,
+              514
+            ],
+            [
+              1458,
+              698,
+              520
+            ],
+            [
+              1458,
+              699,
+              519
+            ],
+            [
+              1458,
+              701,
+              517
+            ],
+            [
+              1458,
+              701,
+              518
+            ],
+            [
+              1458,
+              702,
+              513
+            ],
+            [
+              1458,
+              703,
+              518
+            ]
+          ],
+          "truncated": {
+            "near": 64
+          }
+        },
+        "id": 644437,
+        "kind": "object",
+        "location_kinds": {
+          "baseline_unverified": {
+            "instances": "instance",
+            "spawns": "reference"
+          },
+          "forever_crowd": {
+            "deaths": "area",
+            "kill_cells": "area",
+            "near": "area",
+            "spawns": "spot"
+          }
+        },
+        "name": "Mailbox",
+        "name_tier": "forever_crowd"
+      },
+      "656399": {
+        "coordinates": "UiMap,x,y in thousandths. Kill cells give top left and kills (20x20). Ticks start with objective index.",
+        "coverage": "Bundled records only. No personal journal, local Places, live motion or contact floors.",
+        "forever_crowd": {
+          "near": [
+            [
+              1414,
+              462,
+              573
+            ],
+            [
+              1456,
+              419,
+              586
+            ],
+            [
+              1456,
+              419,
+              590
+            ],
+            [
+              1456,
+              420,
+              583
+            ],
+            [
+              1456,
+              420,
+              597
+            ],
+            [
+              1456,
+              421,
+              575
+            ],
+            [
+              1456,
+              421,
+              594
+            ],
+            [
+              1456,
+              422,
+              586
+            ],
+            [
+              1456,
+              422,
+              597
+            ],
+            [
+              1456,
+              423,
+              571
+            ],
+            [
+              1456,
+              423,
+              572
+            ],
+            [
+              1456,
+              423,
+              574
+            ],
+            [
+              1456,
+              423,
+              578
+            ],
+            [
+              1456,
+              423,
+              590
+            ],
+            [
+              1456,
+              424,
+              603
+            ],
+            [
+              1456,
+              425,
+              570
+            ],
+            [
+              1456,
+              425,
+              575
+            ],
+            [
+              1456,
+              426,
+              569
+            ],
+            [
+              1456,
+              426,
+              598
+            ],
+            [
+              1456,
+              427,
+              567
+            ]
+          ],
+          "source": "EG Link / Forever Drop Tables",
+          "spawns": [
+            [
+              1456,
+              430,
+              589
+            ]
+          ],
+          "truncated": {
+            "near": 97
+          }
+        },
+        "id": 656399,
+        "kind": "object",
+        "location_kinds": {
+          "baseline_unverified": {
+            "instances": "instance",
+            "spawns": "reference"
+          },
+          "forever_crowd": {
+            "deaths": "area",
+            "kill_cells": "area",
+            "near": "area",
+            "spawns": "spot"
+          }
+        },
+        "name": "Guild Vault",
+        "name_tier": "forever_crowd"
+      }
+    },
+    "quest": {
+      "109": {
+        "coverage": "Bundled records only. No personal journal, local Places, live motion or contact floors.",
+        "forever_crowd": {
+          "area": 12,
+          "description": "Looks to me you've seen quite a bit of combat in your time, [class].  If you haven't already, you should report to Gryan Stoutmantle.  He heads up the People's Militia, aimed at protecting the farmlands of Westfall.  I bet he could use your help.  You can usually find him in the stone tower on Sentinel Hill, just off the road in the middle of Westfall.",
+          "enders": [
+            {
+              "id": 234,
+              "kind": "npc",
+              "name": "Gryan Stoutmantle",
+              "name_tier": "forever_crowd"
+            }
+          ],
+          "givers": [
+            {
+              "id": 240,
+              "kind": "npc",
+              "name": "Marshal Dughan",
+              "name_tier": "forever_crowd"
+            },
+            {
+              "id": 261,
+              "kind": "npc",
+              "name": "Guard Thomas",
+              "name_tier": "forever_crowd"
+            },
+            {
+              "id": 294,
+              "kind": "npc",
+              "name": "Marshal Haggard",
+              "name_tier": "forever_crowd"
+            },
+            {
+              "id": 963,
+              "kind": "npc",
+              "name": "Deputy Rainer",
+              "name_tier": "forever_crowd"
+            }
+          ],
+          "instructions": "Talk to Gryan Stoutmantle.  He usually can be found in the stone tower on Sentinel Hill, just off the road, in the middle of Westfall.",
+          "level": 10,
+          "minLevel": 9,
+          "source": "EG Link / Forever Drop Tables"
+        },
+        "id": 109,
+        "kind": "quest",
+        "name": "Report to Gryan Stoutmantle",
+        "name_tier": "forever_crowd"
+      },
+      "376": {
+        "coordinates": "UiMap,x,y in thousandths. Kill cells give top left and kills (20x20). Ticks start with objective index.",
+        "coverage": "Bundled records only. No personal journal, local Places, live motion or contact floors.",
+        "forever_crowd": {
+          "area": 154,
+          "choices": [
+            {
+              "id": 6060,
+              "kind": "item",
+              "name": "Flax Bracers",
+              "name_tier": "forever_client"
+            },
+            {
+              "id": 2173,
+              "kind": "item",
+              "name": "Old Leather Belt",
+              "name_tier": "forever_client"
+            }
+          ],
+          "description": "My duties include tending to our wounded warriors, tailoring armor and clothes, and assisting Shadow Priest Sarvis with whatever else he might need.\n\nFrom the look of it, you'll be enlisted in his service also... hunting the Mindless Ones, if I know his mind. Well, if you'd like to stay in one piece--and I've no doubt you do--perhaps I can help. I'm running out of paws and wings, and if you bring me some, I'll find some armor for you. You'll find a good number of wolves and bats to the south.",
+          "enders": [
+            {
+              "id": 1661,
+              "kind": "npc",
+              "name": "Novice Elreth",
+              "name_tier": "forever_crowd"
+            }
+          ],
+          "givers": [
+            {
+              "id": 1661,
+              "kind": "npc",
+              "name": "Novice Elreth",
+              "name_tier": "forever_crowd"
+            }
+          ],
+          "instructions": "Novice Elreth requires 6 Scavenger Paws and 6 Duskbat Wings.",
+          "level": 2,
+          "minLevel": 2,
+          "objectives": [
+            {
+              "action": "item",
+              "amount": 6,
+              "id": 3265,
+              "kind": "item",
+              "name": "Scavenger Paw",
+              "name_tier": "forever_client"
+            },
+            {
+              "action": "item",
+              "amount": 6,
+              "id": 3264,
+              "kind": "item",
+              "name": "Duskbat Wing",
+              "name_tier": "forever_client"
+            }
+          ],
+          "source": "EG Link / Forever Drop Tables",
+          "ticks": [
+            [
+              1,
+              1420,
+              290,
+              643
+            ],
+            [
+              1,
+              1420,
+              291,
+              644
+            ],
+            [
+              1,
+              1420,
+              291,
+              646
+            ],
+            [
+              1,
+              1420,
+              291,
+              677
+            ],
+            [
+              1,
+              1420,
+              292,
+              642
+            ],
+            [
+              1,
+              1420,
+              292,
+              644
+            ],
+            [
+              1,
+              1420,
+              292,
+              677
+            ],
+            [
+              1,
+              1420,
+              292,
+              681
+            ],
+            [
+              1,
+              1420,
+              293,
+              643
+            ],
+            [
+              1,
+              1420,
+              294,
+              653
+            ],
+            [
+              1,
+              1420,
+              294,
+              656
+            ],
+            [
+              1,
+              1420,
+              294,
+              675
+            ],
+            [
+              1,
+              1420,
+              295,
+              670
+            ],
+            [
+              1,
+              1420,
+              295,
+              671
+            ],
+            [
+              1,
+              1420,
+              296,
+              635
+            ],
+            [
+              1,
+              1420,
+              297,
+              655
+            ],
+            [
+              1,
+              1420,
+              297,
+              670
+            ],
+            [
+              1,
+              1420,
+              299,
+              632
+            ],
+            [
+              1,
+              1420,
+              300,
+              649
+            ],
+            [
+              1,
+              1420,
+              302,
+              624
+            ]
+          ],
+          "truncated": {
+            "ticks": 104
+          }
+        },
+        "id": 376,
+        "kind": "quest",
+        "name": "The Damned",
+        "name_tier": "forever_crowd"
+      },
+      "4941": {
+        "coordinates": "UiMap,x,y in thousandths. Kill cells give top left and kills (20x20). Ticks start with objective index.",
+        "coverage": "Bundled records only. No personal journal, local Places, live motion or contact floors.",
+        "forever_crowd": {
+          "area": 1637,
+          "completed": [
+            [
+              1454,
+              341,
+              392
+            ],
+            [
+              1454,
+              344,
+              391
+            ]
+          ],
+          "description": "Rend lives?\n\nImpossible!\n\nIt had been thought that Rend was slain decades ago.\n\nSeek out the wisdom of Eitrigg, [name]. None know the workings of the Blackrock better than he and if what is written here bares truth, Eitrigg should be informed. No person should be denied the right of vengeance.\n\nYou will find him in Orgrimmar.\n\nOnce you have spoken with Eitrigg, confer with the Warchief to find out what he wishes to do about this problem.",
+          "enders": [
+            {
+              "id": 4949,
+              "kind": "npc",
+              "name": "Thrall",
+              "name_tier": "forever_crowd"
+            }
+          ],
+          "givers": [
+            {
+              "id": 9077,
+              "kind": "npc",
+              "name": "Warlord Goretooth",
+              "name_tier": "forever_crowd"
+            }
+          ],
+          "instructions": "Speak with Eitrigg in Orgrimmar. When you have discussed matters with Eitrigg, seek council from Thrall.\n\nYou recall having seen Eitrigg in Thrall's chamber.",
+          "level": 60,
+          "minLevel": 55,
+          "next": {
+            "id": 4974,
+            "kind": "quest",
+            "name": "For The Horde!",
+            "name_tier": "forever_crowd"
+          },
+          "pre": [
+            {
+              "id": 4903,
+              "kind": "quest",
+              "name": "Warlord's Command",
+              "name_tier": "forever_crowd"
+            }
+          ],
+          "source": "EG Link / Forever Drop Tables"
+        },
+        "id": 4941,
+        "kind": "quest",
+        "name": "Eitrigg's Wisdom",
+        "name_tier": "forever_crowd"
+      }
+    }
+  },
+  "schema_version": 1,
+  "searches": {
+    "all:10:Guild bank": [],
+    "all:5:justice HAND": [
+      {
+        "id": 273917,
+        "kind": "item",
+        "name": "Justice Handguards",
+        "name_tier": "forever_client",
+        "summary": "Forever client definition only",
+        "tier": "forever_client"
+      },
+      {
+        "id": 280938,
+        "kind": "item",
+        "name": "Justice Handguards",
+        "name_tier": "forever_client",
+        "summary": "Forever client definition only",
+        "tier": "forever_client"
+      },
+      {
+        "id": 11815,
+        "kind": "item",
+        "name": "Hand of Justice",
+        "name_tier": "forever_client",
+        "summary": "Reference baseline (unverified)",
+        "tier": "baseline_unverified"
+      },
+      {
+        "id": 273985,
+        "kind": "item",
+        "name": "Plans: Justice Handguards",
+        "name_tier": "forever_client",
+        "summary": "Reference baseline (unverified)",
+        "tier": "baseline_unverified"
+      }
+    ],
+    "item:10:Guardian Gloves": [
+      {
+        "id": 5966,
+        "kind": "item",
+        "name": "Guardian Gloves",
+        "name_tier": "forever_client",
+        "summary": "Forever client definition only",
+        "tier": "forever_client"
+      },
+      {
+        "id": 227339,
+        "kind": "item",
+        "name": "Guardian's Gloves and Belt Set",
+        "name_tier": "forever_client",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 215408,
+        "kind": "item",
+        "name": "Waylaid Supplies: Guardian Gloves",
+        "name_tier": "forever_client",
+        "summary": "Reference baseline (unverified)",
+        "tier": "baseline_unverified"
+      }
+    ],
+    "item:10:Hand of Justice": [
+      {
+        "id": 11815,
+        "kind": "item",
+        "name": "Hand of Justice",
+        "name_tier": "forever_client",
+        "summary": "Reference baseline (unverified)",
+        "tier": "baseline_unverified"
+      }
+    ],
+    "npc:10:Auctioneer": [
+      {
+        "id": 8661,
+        "kind": "npc",
+        "name": "Auctioneer Beardo",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 8671,
+        "kind": "npc",
+        "name": "Auctioneer Buckler",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 15682,
+        "kind": "npc",
+        "name": "Auctioneer Cain",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 8670,
+        "kind": "npc",
+        "name": "Auctioneer Chilton",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 8721,
+        "kind": "npc",
+        "name": "Auctioneer Epitwee",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 8719,
+        "kind": "npc",
+        "name": "Auctioneer Fitch",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 8723,
+        "kind": "npc",
+        "name": "Auctioneer Golothas",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 15677,
+        "kind": "npc",
+        "name": "Auctioneer Graves",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 9856,
+        "kind": "npc",
+        "name": "Auctioneer Grimful",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 9857,
+        "kind": "npc",
+        "name": "Auctioneer Grizzlin",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      }
+    ],
+    "npc:10:Avette": [
+      {
+        "id": 228,
+        "kind": "npc",
+        "name": "Avette Fellwood",
+        "name_tier": "baseline_unverified",
+        "summary": "Reference baseline (unverified)",
+        "tier": "baseline_unverified"
+      }
+    ],
+    "npc:10:Avette Fellwood": [
+      {
+        "id": 228,
+        "kind": "npc",
+        "name": "Avette Fellwood",
+        "name_tier": "baseline_unverified",
+        "summary": "Reference baseline (unverified)",
+        "tier": "baseline_unverified"
+      }
+    ],
+    "npc:10:Blacksmith": [
+      {
+        "id": 2116,
+        "kind": "npc",
+        "name": "Blacksmith Rand",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 2404,
+        "kind": "npc",
+        "name": "Blacksmith Verringtan",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 262720,
+        "kind": "npc",
+        "name": "Blacksmithing",
+        "name_tier": "baseline_unverified",
+        "summary": "Reference baseline (unverified)",
+        "tier": "baseline_unverified"
+      },
+      {
+        "id": 262729,
+        "kind": "npc",
+        "name": "Blacksmithing",
+        "name_tier": "baseline_unverified",
+        "summary": "Reference baseline (unverified)",
+        "tier": "baseline_unverified"
+      },
+      {
+        "id": 256571,
+        "kind": "npc",
+        "name": "Crate of Blacksmithing Goods",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 256739,
+        "kind": "npc",
+        "name": "Crate of Blacksmithing Goods",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 2265,
+        "kind": "npc",
+        "name": "Hillsbrad Apprentice Blacksmith",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 15063,
+        "kind": "npc",
+        "name": "Arathi Blacksmith",
+        "name_tier": "baseline_unverified",
+        "summary": "Reference baseline (unverified)",
+        "tier": "baseline_unverified"
+      },
+      {
+        "id": 15064,
+        "kind": "npc",
+        "name": "Forsaken Blacksmith",
+        "name_tier": "baseline_unverified",
+        "summary": "Reference baseline (unverified)",
+        "tier": "baseline_unverified"
+      },
+      {
+        "id": 55,
+        "kind": "npc",
+        "name": "Mean Ed the Blacksmith",
+        "name_tier": "baseline_unverified",
+        "summary": "Reference baseline (unverified)",
+        "tier": "baseline_unverified"
+      }
+    ],
+    "npc:10:Bowyer": [],
+    "npc:10:Corina Steele": [
+      {
+        "id": 54,
+        "kind": "npc",
+        "name": "Corina Steele",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      }
+    ],
+    "npc:10:Deadwood Den Watcher": [
+      {
+        "id": 7156,
+        "kind": "npc",
+        "name": "Deadwood Den Watcher",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      }
+    ],
+    "npc:10:Fellwood": [
+      {
+        "id": 228,
+        "kind": "npc",
+        "name": "Avette Fellwood",
+        "name_tier": "baseline_unverified",
+        "summary": "Reference baseline (unverified)",
+        "tier": "baseline_unverified"
+      },
+      {
+        "id": 230,
+        "kind": "npc",
+        "name": "Thornton Fellwood",
+        "name_tier": "baseline_unverified",
+        "summary": "Reference baseline (unverified)",
+        "tier": "baseline_unverified"
+      }
+    ],
+    "npc:10:Flight Master": [],
+    "npc:10:General Angerforge": [
+      {
+        "id": 9033,
+        "kind": "npc",
+        "name": "General Angerforge",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      }
+    ],
+    "npc:10:Innkeeper": [
+      {
+        "id": 11116,
+        "kind": "npc",
+        "name": "Innkeeper Abeqwa",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 9501,
+        "kind": "npc",
+        "name": "Innkeeper Adegwa",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 6740,
+        "kind": "npc",
+        "name": "Innkeeper Allison",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 2352,
+        "kind": "npc",
+        "name": "Innkeeper Anderson",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 6739,
+        "kind": "npc",
+        "name": "Innkeeper Bates",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 1247,
+        "kind": "npc",
+        "name": "Innkeeper Belm",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 3934,
+        "kind": "npc",
+        "name": "Innkeeper Boorand Plainswind",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 6727,
+        "kind": "npc",
+        "name": "Innkeeper Brianna",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 7714,
+        "kind": "npc",
+        "name": "Innkeeper Byula",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 295,
+        "kind": "npc",
+        "name": "Innkeeper Farley",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      }
+    ],
+    "npc:10:Kul Tiras Sailor": [
+      {
+        "id": 3128,
+        "kind": "npc",
+        "name": "Kul Tiras Sailor",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      }
+    ],
+    "npc:10:Leatherworking Trainer": [
+      {
+        "id": 7525,
+        "kind": "npc",
+        "name": "World Leatherworking Dragonscale Trainer",
+        "name_tier": "baseline_unverified",
+        "summary": "Reference baseline (unverified)",
+        "tier": "baseline_unverified"
+      },
+      {
+        "id": 7526,
+        "kind": "npc",
+        "name": "World Leatherworking Elemental Trainer",
+        "name_tier": "baseline_unverified",
+        "summary": "Reference baseline (unverified)",
+        "tier": "baseline_unverified"
+      },
+      {
+        "id": 5040,
+        "kind": "npc",
+        "name": "World Leatherworking Trainer",
+        "name_tier": "baseline_unverified",
+        "summary": "Reference baseline (unverified)",
+        "tier": "baseline_unverified"
+      },
+      {
+        "id": 7528,
+        "kind": "npc",
+        "name": "World Leatherworking Tribal Trainer",
+        "name_tier": "baseline_unverified",
+        "summary": "Reference baseline (unverified)",
+        "tier": "baseline_unverified"
+      }
+    ],
+    "npc:10:Repair": [
+      {
+        "id": 254695,
+        "kind": "npc",
+        "name": "Repair Bot",
+        "name_tier": "baseline_unverified",
+        "summary": "Reference baseline (unverified)",
+        "tier": "baseline_unverified"
+      },
+      {
+        "id": 263436,
+        "kind": "npc",
+        "name": "[DNT] Kill Credit: Eastern pylon repaired",
+        "name_tier": "baseline_unverified",
+        "summary": "Reference baseline (unverified)",
+        "tier": "baseline_unverified"
+      },
+      {
+        "id": 263435,
+        "kind": "npc",
+        "name": "[DNT] Kill Credit: Western pylon repaired",
+        "name_tier": "baseline_unverified",
+        "summary": "Reference baseline (unverified)",
+        "tier": "baseline_unverified"
+      },
+      {
+        "id": 14337,
+        "kind": "npc",
+        "name": "Field Repair Bot 74A",
+        "name_tier": "baseline_unverified",
+        "summary": "Reference baseline (unverified)",
+        "tier": "baseline_unverified"
+      },
+      {
+        "id": 277849,
+        "kind": "npc",
+        "name": "Portable Repair Bot",
+        "name_tier": "baseline_unverified",
+        "summary": "Reference baseline (unverified)",
+        "tier": "baseline_unverified"
+      }
+    ],
+    "npc:10:Riding Trainer": [
+      {
+        "id": 5026,
+        "kind": "npc",
+        "name": "World Horse Riding Trainer",
+        "name_tier": "baseline_unverified",
+        "summary": "Reference baseline (unverified)",
+        "tier": "baseline_unverified"
+      },
+      {
+        "id": 7746,
+        "kind": "npc",
+        "name": "World Mechastrider Riding Trainer",
+        "name_tier": "baseline_unverified",
+        "summary": "Reference baseline (unverified)",
+        "tier": "baseline_unverified"
+      },
+      {
+        "id": 5028,
+        "kind": "npc",
+        "name": "World Ram Riding Trainer",
+        "name_tier": "baseline_unverified",
+        "summary": "Reference baseline (unverified)",
+        "tier": "baseline_unverified"
+      },
+      {
+        "id": 7745,
+        "kind": "npc",
+        "name": "World Raptor Riding Trainer",
+        "name_tier": "baseline_unverified",
+        "summary": "Reference baseline (unverified)",
+        "tier": "baseline_unverified"
+      },
+      {
+        "id": 5030,
+        "kind": "npc",
+        "name": "World Tiger Riding Trainer",
+        "name_tier": "baseline_unverified",
+        "summary": "Reference baseline (unverified)",
+        "tier": "baseline_unverified"
+      },
+      {
+        "id": 7743,
+        "kind": "npc",
+        "name": "World Undead Horse Riding Trainer",
+        "name_tier": "baseline_unverified",
+        "summary": "Reference baseline (unverified)",
+        "tier": "baseline_unverified"
+      },
+      {
+        "id": 5031,
+        "kind": "npc",
+        "name": "World Wolf Riding Trainer",
+        "name_tier": "baseline_unverified",
+        "summary": "Reference baseline (unverified)",
+        "tier": "baseline_unverified"
+      }
+    ],
+    "npc:10:Weaponsmith": [
+      {
+        "id": 7173,
+        "kind": "npc",
+        "name": "World Weaponsmithing Trainer",
+        "name_tier": "baseline_unverified",
+        "summary": "Reference baseline (unverified)",
+        "tier": "baseline_unverified"
+      }
+    ],
+    "object:10:Copper Vein": [
+      {
+        "id": 1731,
+        "kind": "object",
+        "name": "Copper Vein",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 3763,
+        "kind": "object",
+        "name": "Copper Vein",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 2055,
+        "kind": "object",
+        "name": "Copper Vein",
+        "name_tier": "baseline_unverified",
+        "summary": "Reference baseline (unverified)",
+        "tier": "baseline_unverified"
+      },
+      {
+        "id": 103713,
+        "kind": "object",
+        "name": "Copper Vein",
+        "name_tier": "baseline_unverified",
+        "summary": "Reference baseline (unverified)",
+        "tier": "baseline_unverified"
+      },
+      {
+        "id": 181248,
+        "kind": "object",
+        "name": "Copper Vein",
+        "name_tier": "baseline_unverified",
+        "summary": "Reference baseline (unverified)",
+        "tier": "baseline_unverified"
+      },
+      {
+        "id": 562111,
+        "kind": "object",
+        "name": "Poor Copper Vein",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      }
+    ],
+    "object:10:Guild Vault": [
+      {
+        "id": 630860,
+        "kind": "object",
+        "name": "Guild Vault",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 630861,
+        "kind": "object",
+        "name": "Guild Vault",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 630863,
+        "kind": "object",
+        "name": "Guild Vault",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 630865,
+        "kind": "object",
+        "name": "Guild Vault",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 630866,
+        "kind": "object",
+        "name": "Guild Vault",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 630867,
+        "kind": "object",
+        "name": "Guild Vault",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 630868,
+        "kind": "object",
+        "name": "Guild Vault",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 656399,
+        "kind": "object",
+        "name": "Guild Vault",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 672525,
+        "kind": "object",
+        "name": "Guild Vault",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      }
+    ],
+    "object:10:Locked Chest": [
+      {
+        "id": 33,
+        "kind": "object",
+        "name": "Locked Chest",
+        "name_tier": "baseline_unverified",
+        "summary": "Reference baseline (unverified)",
+        "tier": "baseline_unverified"
+      },
+      {
+        "id": 184304,
+        "kind": "object",
+        "name": "Locked Chest",
+        "name_tier": "baseline_unverified",
+        "summary": "Reference baseline (unverified)",
+        "tier": "baseline_unverified"
+      }
+    ],
+    "object:10:Mailbox": [
+      {
+        "id": 142075,
+        "kind": "object",
+        "name": "Mailbox",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 142089,
+        "kind": "object",
+        "name": "Mailbox",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 142093,
+        "kind": "object",
+        "name": "Mailbox",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 142094,
+        "kind": "object",
+        "name": "Mailbox",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 142095,
+        "kind": "object",
+        "name": "Mailbox",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 142102,
+        "kind": "object",
+        "name": "Mailbox",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 142103,
+        "kind": "object",
+        "name": "Mailbox",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 142109,
+        "kind": "object",
+        "name": "Mailbox",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 142110,
+        "kind": "object",
+        "name": "Mailbox",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      },
+      {
+        "id": 142111,
+        "kind": "object",
+        "name": "Mailbox",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      }
+    ],
+    "quest:10:Report to Gryan Stoutmantle": [
+      {
+        "id": 109,
+        "kind": "quest",
+        "name": "Report to Gryan Stoutmantle",
+        "name_tier": "forever_crowd",
+        "summary": "Forever player records",
+        "tier": "forever_crowd"
+      }
+    ]
+  }
+}
