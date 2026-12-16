@@ -1,0 +1,410 @@
+//! The channel harness: the real channel and inbox code (`deliver_batch`,
+//! `inbox::send_with`, `settle_with`, `rewrite_with`, `sent_with`) driven over
+//! seeded random histories of game events in an in-memory world that
+//! implements both `Io` traits, with the properties checked after every step
+//! and a failing history shrunk to its shortest (S:\wc-think\channel-design\
+//! requirements.md, P; interface.md, step 2). The world models the PC's files,
+//! the game's save and process, and the bells; it decides nothing the channel
+//! decides. What the game then applies is checked by replaying the trace
+//! through the real Link.lua (stage B).
+
+use super::{deliver_batch, Io as ChannelIo, Pending};
+use crate::inbox::{self, Io as InboxIo, Refused, Writes};
+use crate::message::{Line, Msg};
+use crate::session::{Key, Mailbox, Session};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
+
+/// A deterministic stream of numbers from a seed (SplitMix64).
+struct Seeded(u64);
+
+impl Seeded {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+}
+
+/// One thing that happens. Messages carry a unique `id` so the world can tell
+/// which process's message a file holds.
+#[derive(Clone, Debug, PartialEq)]
+enum Ev {
+    /// An event about now.
+    Now(u32),
+    /// A conversation line, with an action or not.
+    Line(u32, bool),
+    /// The session watcher settles the session the save now shows.
+    Settle,
+    /// `/reload`: the save written (the load count up; the first one also
+    /// records the owner), the UI loads again in the same process.
+    Reload,
+    /// The game process dies and is relaunched: nothing saved.
+    Crash,
+    /// Logout: the save written, the game closed.
+    Close,
+    /// The game started.
+    Open,
+    /// The next operation of this kind fails.
+    Fail(Fault),
+    /// So many events about now, one after another.
+    Burst(u32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Fault {
+    WriteMail,
+    Keep,
+    Load,
+    Ring,
+}
+
+const ACCOUNT: &str = "Account";
+/// WoWSim's player (tools/wowsim/world.py), so the Lua replay's Link is this owner.
+const OWNER: &str = "Player-5827-00000001";
+
+/// The PC's files, the game's save and process, the bells; and what happened.
+#[derive(Default)]
+struct World {
+    owner: Option<String>,
+    loads: u64,
+    game: Option<u64>,
+    next_process: u64,
+    receipts: BTreeSet<(String, u64)>,
+    inbox: Option<Writes>,
+    mail: Vec<u8>,
+    rung: BTreeSet<(u64, u32)>,
+    faults: BTreeSet<Fault>,
+    clock: u64,
+    /// The ledger's unsaved lines.
+    lines: Vec<Line>,
+    /// Alerts, by the UI session they fell in.
+    alerts: BTreeMap<(u64, Option<u64>), u32>,
+    violations: Vec<String>,
+    /// Every Mail.lua published and every ring, for the Lua replay (stage B).
+    trace: Vec<Step>,
+}
+
+#[derive(Clone, Debug)]
+enum Step {
+    Mail(Vec<u8>),
+    Ring(u64, u32),
+    /// The game's UI loads anew, after a `/reload` (saved), a crash (nothing
+    /// saved) or the game opening; or the game closes (saved).
+    Game(&'static str),
+    /// Message `id` was sent in UI session `number` of game process `process`.
+    Sent { id: u32, number: u64, process: Option<u64> },
+}
+
+/// A history's trace as JSON, for the Lua replay: every Mail.lua published,
+/// every ring, every UI load, in order.
+fn trace_json(trace: &[Step]) -> serde_json::Value {
+    serde_json::Value::Array(trace.iter().map(|step| match step {
+        Step::Mail(bytes) => serde_json::json!({ "mail": String::from_utf8_lossy(bytes) }),
+        Step::Ring(set, n) => serde_json::json!({ "ring": [set, n] }),
+        Step::Game(what) => serde_json::json!({ "game": what }),
+        Step::Sent { id, number, process } => serde_json::json!({ "sent": id, "session": number, "process": process }),
+    }).collect())
+}
+
+fn field(mail: &str, name: &str) -> Option<u64> {
+    let at = mail.find(&format!(" {name} = "))? + name.len() + 4;
+    mail[at..].split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+}
+
+impl World {
+    fn session_now(&self) -> Session {
+        Session {
+            account: self.owner.as_ref().map(|id| Mailbox { account: crate::context::Account(ACCOUNT.into()), id: id.clone() }),
+            loads: self.loads,
+            began: self.loads as u128,
+            game: self.game,
+            actions: self.receipts.clone(),
+        }
+    }
+
+    fn fail(&mut self, fault: Fault) -> io::Result<()> {
+        if self.faults.remove(&fault) { Err(io::Error::other(format!("{fault:?} failed"))) } else { Ok(()) }
+    }
+
+    fn mail_text(&self) -> String {
+        String::from_utf8_lossy(&self.mail).into_owned()
+    }
+
+    /// The properties that hold after every step, PC side.
+    fn check(&mut self, step: usize) {
+        let now = self.session_now();
+        let mail = self.mail_text();
+        // rule 12: what the game reads and what the PC keeps agree on the count
+        if let Some(kept) = self.inbox.as_ref()
+            && let Ok(v) = serde_json::to_value(kept)
+            && serde_json::from_value::<Key>(v["session"].clone()).ok().as_ref() == Some(&now.key())
+            && mail.contains("owner = \"")
+            && field(&mail, "session") == Some(now.number())
+        {
+            let count = v["writes"].as_array().map_or(0, Vec::len) as u64;
+            if field(&mail, "bell") != Some(count) {
+                self.violations.push(format!("K1 step {step}: Mail.lua's bell {:?} differs from inbox.json's {count} writes", field(&mail, "bell")));
+            }
+        }
+    }
+
+    fn send(&mut self, items: Vec<Pending>) {
+        // the sender's retry is a later step: one try each here
+        let _ = deliver_batch(self, items, false, |_| true);
+    }
+
+    fn apply(&mut self, ev: &Ev, ids: &mut u32) {
+        match ev {
+            Ev::Now(id) => {
+                self.trace.push(Step::Sent { id: *id, number: self.session_now().number(), process: self.game });
+                self.send(vec![Pending::Now(Msg::new("notice").text("text", &format!("m{id}")))]);
+            }
+            Ev::Line(id, action) => {
+                self.trace.push(Step::Sent { id: *id, number: self.session_now().number(), process: self.game });
+                let n = self.lines.iter().map(|l| l.n).max().unwrap_or(0) + 1;
+                let mut line = Line::new("", "claude", &format!("m{id}")).steps(action.then(|| Msg::new("macro").text("text", &format!("a{id}"))));
+                line.n = n;
+                self.lines.push(line.clone());
+                self.send(vec![Pending::Line(line)]);
+            }
+            Ev::Settle => {
+                let session = self.session_now();
+                let _ = inbox::settle_with(self, &session);
+            }
+            Ev::Reload => {
+                if self.game.is_none() { return }
+                self.save();
+                self.trace.push(Step::Game("reload"));
+            }
+            Ev::Crash => {
+                if self.game.is_none() { return }
+                self.next_process += 1;
+                self.game = Some(self.next_process);
+                self.trace.push(Step::Game("crash"));
+            }
+            Ev::Close => {
+                if self.game.is_none() { return }
+                self.save();
+                self.game = None;
+                self.trace.push(Step::Game("close"));
+            }
+            Ev::Open => {
+                if self.game.is_some() { return }
+                self.next_process += 1;
+                self.game = Some(self.next_process);
+                self.trace.push(Step::Game("open"));
+            }
+            Ev::Fail(fault) => {
+                self.faults.insert(*fault);
+            }
+            Ev::Burst(count) => {
+                for _ in 0..*count {
+                    *ids += 1;
+                    self.apply(&Ev::Now(1_000_000 + *ids), ids);
+                }
+            }
+        }
+        self.clock += 1;
+    }
+
+    /// The game's save: the load count up, the owner recorded at the first,
+    /// the lines the mail carried held.
+    fn save(&mut self) {
+        self.loads += 1;
+        self.owner.get_or_insert_with(|| OWNER.into());
+        let mail = self.mail_text();
+        self.lines.retain(|line| !mail.contains(&format!("\"{}\"", line.text)));
+    }
+}
+
+impl InboxIo for World {
+    fn session(&mut self) -> io::Result<Session> { Ok(self.session_now()) }
+    fn mailbox(&self) -> bool { true }
+    fn load(&mut self) -> io::Result<Option<Writes>> {
+        self.fail(Fault::Load)?;
+        Ok(self.inbox.clone())
+    }
+    fn keep(&mut self, writes: &Writes) -> io::Result<()> {
+        self.fail(Fault::Keep)?;
+        self.inbox = Some(writes.clone());
+        Ok(())
+    }
+    fn write_mail(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.fail(Fault::WriteMail)?;
+        self.mail = bytes.to_vec();
+        self.trace.push(Step::Mail(self.mail.clone()));
+        Ok(())
+    }
+    fn stream(&mut self, _: &Key) -> Option<String> { None }
+    fn joined(&mut self, _: u64) {}
+    fn rung(&self, set: u64, n: u32) -> bool { self.rung.contains(&(set, n)) }
+    fn ring(&mut self, set: u64, n: u32) -> io::Result<()> {
+        self.fail(Fault::Ring)?;
+        // P7, C7: a ring loads a slot that reads the mail as it stands; it
+        // must find this session's write n there for an owner
+        let mail = self.mail_text();
+        if !mail.contains("owner = \"") || field(&mail, "bell").is_none_or(|bell| bell < n as u64) {
+            self.violations.push(format!("K2 ring {set}-{n}: the mail it loads has no owner or no write {n}"));
+        }
+        self.rung.insert((set, n));
+        self.trace.push(Step::Ring(set, n));
+        Ok(())
+    }
+    fn empty(&mut self, set: u64) -> io::Result<()> {
+        self.rung.retain(|(s, _)| *s != set);
+        Ok(())
+    }
+    fn alert(&mut self) {
+        let s = self.session_now();
+        let count = self.alerts.entry((s.number(), s.game)).or_default();
+        *count += 1;
+        // P6: a refusal is final for its session; the pad hears it once
+        if *count == 2 {
+            self.violations.push("K3 alert: the pad's alert fired again in the same UI session".into());
+        }
+    }
+    fn bind(&mut self, _: &Session) -> io::Result<()> { Ok(()) }
+    fn settle_ledger(&mut self, _: &Session, _: Vec<(&(String, u64), Option<&'static str>)>) -> io::Result<()> { Ok(()) }
+    fn mail(&mut self) -> (Vec<Msg>, Vec<Msg>) { (self.lines.iter().map(|l| l.msg(false)).collect(), Vec::new()) }
+    fn note(&mut self, _: &str, _: &str) {}
+    fn now(&self) -> (u64, u128) { (self.clock, self.clock as u128 * 1000) }
+}
+
+impl ChannelIo for World {
+    fn game_running(&mut self) -> bool { self.game.is_some() }
+    fn sent(&mut self) -> Option<u32> { inbox::sent_with(self) }
+    fn send(&mut self, messages: &[Msg], allow: fn(&Msg) -> bool) -> Result<u32, Refused> { inbox::send_with(self, messages, allow) }
+    fn rewrite(&mut self) -> io::Result<()> {
+        let mail = InboxIo::mail(self);
+        inbox::rewrite_with(self, move || mail)
+    }
+    fn withheld(&mut self, _: &str, _: u64, _: &str) {}
+    fn note(&mut self, _: &str, _: &str) {}
+}
+
+/// A history from `seed`, `len` events long. Spending every bell (a burst of
+/// 520 sends) costs a whole session's renders, so the gate's histories take
+/// one at a seeded place only every `BURST_EVERY`th seed; a long run
+/// (`WC_HARNESS_SEEDS`) draws them as often as any other event.
+fn history(seed: u64, len: usize, bursts: bool) -> Vec<Ev> {
+    let mut r = Seeded(seed);
+    let mut id = 0;
+    let mut out = vec![Ev::Open];
+    for _ in 0..len {
+        id += 1;
+        out.push(match r.below(if bursts { 100 } else { 97 }) {
+            0..=39 => Ev::Now(id),
+            40..=59 => Ev::Line(id, r.below(2) == 0),
+            60..=69 => Ev::Settle,
+            70..=77 => Ev::Reload,
+            78..=81 => Ev::Crash,
+            82..=84 => Ev::Close,
+            85..=88 => Ev::Open,
+            89..=96 => Ev::Fail([Fault::WriteMail, Fault::Keep, Fault::Load, Fault::Ring][r.below(4) as usize]),
+            _ => Ev::Burst(520),
+        });
+    }
+    if !bursts && seed % BURST_EVERY == 0 {
+        let at = 1 + r.below(len as u64) as usize;
+        out.insert(at, Ev::Burst(520));
+    }
+    out
+}
+
+/// The histories a run checks: the gate's fixed ones, or a long run's.
+fn histories() -> impl Iterator<Item = (u64, Vec<Ev>)> {
+    let long: Option<u64> = std::env::var("WC_HARNESS_SEEDS").ok().and_then(|n| n.parse().ok());
+    (0..long.unwrap_or(SEEDS)).map(move |seed| (seed, history(seed, EVENTS, long.is_some())))
+}
+
+/// Run a history; the violations it produced, each named by its property.
+fn run(events: &[Ev]) -> (Vec<String>, Vec<Step>) {
+    let mut world = World::default();
+    let mut ids = 0;
+    for (at, ev) in events.iter().enumerate() {
+        world.apply(ev, &mut ids);
+        world.check(at);
+    }
+    (world.violations, world.trace)
+}
+
+fn property(violation: &str) -> &str {
+    violation.split_whitespace().next().unwrap_or_default()
+}
+
+/// The shortest history found that still violates `prop`: events removed one
+/// at a time, and bursts halved, while it keeps failing.
+fn shrink(mut events: Vec<Ev>, prop: &str) -> Vec<Ev> {
+    let fails = |h: &[Ev]| run(h).0.iter().any(|v| property(v) == prop);
+    loop {
+        let mut smaller = false;
+        let mut at = 0;
+        while at < events.len() {
+            let mut fewer = events.clone();
+            fewer.remove(at);
+            if fails(&fewer) { events = fewer; smaller = true; } else { at += 1; }
+        }
+        for at in 0..events.len() {
+            if let Ev::Burst(n) = events[at] && n > 1 {
+                let mut halved = events.clone();
+                halved[at] = Ev::Burst(n / 2 + 1);
+                if fails(&halved) { events = halved; smaller = true; }
+            }
+        }
+        if !smaller { return events }
+    }
+}
+
+/// The properties today's channel is known to break, with the failure each
+/// stands for (requirements.md, F). The harness must find each by itself; the
+/// interface's steps turn them green, one by one, and remove them from here.
+const KNOWN: &[(&str, &str)] = &[
+    ("K2", "F4: an unbound session rings bells for a mail with no owner"),
+    ("K3", "F2: every refused send after the bells are spent alerts the pad again"),
+];
+
+/// The gate's fixed histories.
+const SEEDS: u64 = 200;
+const EVENTS: usize = 60;
+const BURST_EVERY: u64 = 100;
+
+#[test]
+fn the_channel_holds_its_properties_over_seeded_histories() {
+    let mut found: BTreeMap<String, (u64, Vec<Ev>)> = BTreeMap::new();
+    for (seed, events) in histories() {
+        for violation in run(&events).0 {
+            found.entry(property(&violation).to_string()).or_insert((seed, events.clone()));
+        }
+    }
+    // WC_HARNESS_SHRINK=1 shrinks every finding; otherwise only the unexpected
+    let shrink_all = std::env::var_os("WC_HARNESS_SHRINK").is_some();
+    let mut report = Vec::new();
+    for (prop, (seed, events)) in &found {
+        let known = KNOWN.iter().any(|(k, _)| k == prop);
+        let shown = if known && !shrink_all { events.clone() } else { shrink(events.clone(), prop) };
+        let said = run(&shown).0.into_iter().find(|v| property(v) == prop).unwrap_or_default();
+        report.push(format!("{prop} (seed {seed}, {} events): {said}", shown.len()));
+        if !known || shrink_all { report.push(format!("    {shown:?}")); }
+    }
+    println!("{}", report.join("\n"));
+    // WC_HARNESS_TRACE=<dir>: each seed's trace for the Lua replay (stage B)
+    if let Some(dir) = std::env::var_os("WC_HARNESS_TRACE") {
+        let dir = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (seed, events) in histories() {
+            let (_, trace) = run(&events);
+            std::fs::write(dir.join(format!("seed-{seed}.json")), trace_json(&trace).to_string()).unwrap();
+        }
+    }
+    let unknown: Vec<_> = found.keys().filter(|p| !KNOWN.iter().any(|(k, _)| k == p)).collect();
+    assert!(unknown.is_empty(), "properties broken that no known failure accounts for:\n{}", report.join("\n"));
+    let missed: Vec<_> = KNOWN.iter().filter(|(k, _)| !found.contains_key(*k)).collect();
+    assert!(missed.is_empty(), "known failures the harness did not find: {missed:?}");
+}

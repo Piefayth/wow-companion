@@ -521,3 +521,7 @@ mod tests {
         assert!(!kept.iter().any(|lua| lua.contains("reading a") || lua.contains("\"thinking\", job = 2")));
     }
 }
+
+#[cfg(test)]
+#[path = "channel_harness.rs"]
+mod harness;
