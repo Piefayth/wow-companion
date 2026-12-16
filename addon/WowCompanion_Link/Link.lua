@@ -806,9 +806,7 @@ local function bellPath(n)
 	return SIGNALS .. ("g%d-%03d.wav"):format(set, n)
 end
 local function check(elapsed)
-	clock = clock + elapsed
 	if handle then
-		if clock < ASK then return end
 		local playing = C_Sound.IsPlaying(handle)
 		StopSound(handle)
 		local bell = ("will=%s handle=%s asked=%.3f frame=%.3f up=%.1f"):format(tostring(willPlay), tostring(handle),
@@ -897,7 +895,10 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		enteredAt = GetTime()
 		pollFrame:SetScript("OnUpdate", function(_, elapsed)
 			local slot = nextSlot
-			WC.Perf.Call("Link bells", safely, "slot bells", check, elapsed)
+			clock = clock + elapsed
+			if clock >= (handle and ASK or every) then
+				WC.Perf.Call("Link bells", safely, "slot bells", check, elapsed)
+			end
 			if streaming then
 				local used, streamUsed = WC.Perf.Used("Link stream")
 				streaming.Tick(elapsed, nextSlot ~= slot, debugprofilestop() + math.min(5-streamUsed, 8-used))
