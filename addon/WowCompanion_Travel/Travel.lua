@@ -173,42 +173,29 @@ D.surveys = {
 }
 
 -- Surveyed ground missing a mesh connection. `wc-nav check-passages` checks the
--- swept body against client collision throughout each crossing.
+-- swept body against client collision throughout each crossing. A crossing the walking maps
+-- walk themselves is no passage (a second owner of the link): on the maps baked 2026-12-16 the
+-- Orgrimmar arch, the Feathermoon pier ramp, the Valley of Honor bridge, both Darkwhisper Gorge
+-- mouths, Maraudon's, the Ironforge bank's and the Darnassus auction house's and tailoring
+-- shop's doors are walked straight, in both directions.
 D.passages = {
-	{ halfWidth=1.5, stops={dock(1,1898.86960733,-4601.02941492,33.894),
-		dock(1,1897.72278654,-4610.96827035,33.894)} },
 	-- Thunder Bluff: level doorway to the inner spiral, then the incline.
 	{ halfWidth=.5, riseFrom=4.25, stops={dock(1,-1196.25,21.5,164.852),
 		dock(1,-1191.25,29.75,168.319)} },
 	-- Menethil Harbor south pier seam (Theramore boat dock).
 	{ halfWidth=.5, stops={dock(0,-3884.5,-659.5,8.163),
 		dock(0,-3884.5,-660.0,8.154)} },
-	-- Feathermoon Stronghold pier ramp seam (t303 ferry dock).
-	{ halfWidth=.25, stops={dock(1,-4365.1,3292.5,16.500),
-		dock(1,-4366.5,3292.5,15.828)} },
 	-- Thunder Bluff Skycutter landing deck seam (t11457 Zephras Isle airship).
 	{ halfWidth=.5, stops={dock(1,-754.60,388.14,190.016),
 		dock(1,-753.55,388.62,190.016)} },
-	-- Orgrimmar Valley of Honor bridge seam (reconnects 1,493-polygon Valley of Honor district c202421 to c141).
-	{ halfWidth=.5, stops={dock(1,1896.0,-4607.0,33.89),
-		dock(1,1896.0,-4612.0,33.89)} },
 	-- Timbermaw Hold, between Felwood, Moonglade and Winterspring.
 	{ halfWidth=.05, stops={dock(1,7030,-2114,608.0959), dock(1,7030,-2115,608.362)} },
 	{ halfWidth=.25, stops={dock(1,6918.25,-2280.5,590.0753), dock(1,6917,-2280.5,590.1477)} },
-	-- Both mouths of the Darkwhisper Gorge tunnel into Hyjal.
-	{ halfWidth=.1, stops={dock(1,4734.75,-4659.75,877.4836), dock(1,4734.25,-4659.75,877.5074)} },
-	{ halfWidth=.25, stops={dock(1,4662,-4663,881.3362), dock(1,4661.75,-4663,881.3958)} },
 	-- Blackrock Spire.
 	{ halfWidth=.25, stops={dock(0,-7547.75,-1229.75,285.5094), dock(0,-7548.25,-1229.75,285.5002)} },
-	-- Maraudon.
-	{ halfWidth=.5, stops={dock(1,-1422.7,2929.75,136.0412), dock(1,-1422.7,2929.5,136.0773)} },
 	-- Razorfen Downs.
 	{ halfWidth=.25, stops={dock(1,-4703.25,-2360.25,88.7719), dock(1,-4703.75,-2360.25,88.7749)} },
 	{ halfWidth=.1, stops={dock(1,-4639.75,-2378.5,86.7323), dock(1,-4641.75,-2378.5,86.6751)} },
-	-- Ironforge bank and Darnassus auction house and tailoring shop.
-	{ halfWidth=.05, stops={dock(0,-4908.25,-977.5,501.44031), dock(0,-4908,-977.5,501.44031)} },
-	{ halfWidth=.05, stops={dock(1,9862.75,2319.25,1321.5875), dock(1,9862.75,2319,1321.5875)} },
-	{ halfWidth=.05, stops={dock(1,10077.5,2290.75,1331.80135), dock(1,10077.5,2291,1331.69916)} },
 	-- Bloodvenom bridge. The broken deck spans harmful liquid.
 	{ motion="leap", halfWidth=.1, stops={
 		dock(1,5252.75,-326,318.64177), dock(1,5250,-323.625,317.86058)} },

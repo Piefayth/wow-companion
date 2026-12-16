@@ -187,6 +187,7 @@ local function search(from, to, knows, speeds, kept, side, jumps, trace, clock, 
 	local function prepare(more)
 		while flightAt <= N and more() do
 			flightsOf(flightAt)
+			T.Worked()
 			flightAt = flightAt + 1
 		end
 		if flightAt <= N then return false end
@@ -197,6 +198,7 @@ local function search(from, to, knows, speeds, kept, side, jumps, trace, clock, 
 			end
 			if not j then return true end
 			used[j] = true
+			T.Worked()
 			local b = places[j]
 			for i, a in ipairs(places) do
 				if not used[i] then
@@ -435,6 +437,7 @@ local function search(from, to, knows, speeds, kept, side, jumps, trace, clock, 
 				end
 				if not s then closeSources() settled() return true end
 				done[s] = true
+				T.Worked()
 				local i = placeOf(s)
 				if i == GOAL then
 					-- Check the prefix for impossible connections before pricing the suffix.
@@ -622,12 +625,18 @@ end
 
 -- Each surface is an independent observation in world yards. Never mix a
 -- height from one observation with the coordinates of another.
+-- a job its caller steps: each Step one turn of Travel's (T.Turn)
+local function turned(job)
+	local step = job.Step
+	function job.Step(more) return T.Turn(step, more) end
+	return job
+end
 function T.Plan(from,to,knows,speeds,kept,side,jumps,trace,clock)
 	local surfaces = to.surfaces
 	local function plan(p)
 		return decked(from,p,knows,speeds,kept,side,jumps,trace,clock)
 	end
-	if not surfaces then return plan(to) end
+	if not surfaces then return turned(plan(to)) end
 	kept = kept or {}
 	local job, i, current, best = {}, 1
 	function job.Step(more)
@@ -663,5 +672,5 @@ function T.Plan(from,to,knows,speeds,kept,side,jumps,trace,clock)
 		else job.reason = job.reason or T.UNKNOWN_FLOOR end
 		return true
 	end
-	return job
+	return turned(job)
 end

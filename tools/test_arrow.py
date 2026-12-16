@@ -568,10 +568,6 @@ def floors():
         callback(6,.01)
         assert(not WC.Arrow.Display().z and not WC.Aim.Arrived("test",3331))
         WC.Aim.Release()
-        -- A player on the floor under the surveyed arch is never in its passage.
-        local a=T.Data.passages[1].stops[1]
-        local below=assert(T.Locate(1,a.x,a.y,9))
-        assert(not T.InPassage(below,a.x,a.y,T.Data.passages[1]))
         local function cross(src,dst,goal,fresh)
             Player.speed=7
             local z=src.z
@@ -601,10 +597,12 @@ def floors():
             assert(reached.way and not reached.way.passage and reached.way.legs.surface==goal)
             WC.Aim.Release()
         end
-        -- (the arch of passages[1] is walked on the maps baked 2026-12-16: the trainer past it is reached by a walk,
-        -- crates/wc-nav/tests/service_approach.rs; Thunder Bluff's lift landing still needs its passage)
+        -- (Orgrimmar's arch is walked on the maps baked 2026-12-16: the trainer past it is reached by a walk,
+        -- crates/wc-nav/tests/service_approach.rs; Thunder Bluff's doorway to the inner spiral still needs its passage)
+        local spiral
+        for _,link in ipairs(T.Data.passages) do if link.stops[1].x==-1196.25 then spiral=link end end
         for _,fresh in ipairs({true,false}) do
-            local low,high=unpack(T.Data.passages[2].stops)
+            local low,high=unpack(spiral.stops)
             cross(low,high,T.Data.nodes[22],fresh)
             cross(high,low,low,fresh)
         end

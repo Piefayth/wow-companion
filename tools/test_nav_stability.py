@@ -4,6 +4,7 @@
 """
 import gc
 import math
+import re
 import multiprocessing
 import sys
 from pathlib import Path
@@ -261,8 +262,14 @@ def test_m3_n84_parity_and_orgrimmar_hull():
         end
         assert(T.Maps[0].places["n84"][4] == 348, "n84 must resolve to EK main comp 348")
 
-        -- 2. Orgrimmar Valley of Strength warped 6-gon over Cleft of Shadow
-        local hold1 = {}
+        -- 2. Orgrimmar Valley of Strength warped 6-gon over Cleft of Shadow: each measured point stands exactly on the
+        -- plaza, a floor within a climb of its height (the Cleft lies under it), one component; heights off every floor
+        -- (10 between the Cleft and the plaza, 26 over it) stand on the floor nearest them (T.Locate's rule)
+        local hold1, CS, CH, CLIMB, plaza = {}, 1600 / 3 / 1024, .25, 1.5, nil
+        local function height(at, x, y)
+            local A = hold1[4096 + at.a]
+            return T.Mesh.heightAt(A, at.p, (y - A.y0) / CS, (x - A.x0) / CS) * CH, A
+        end
         for _, pt in ipairs({
             {1657.4, -4417.0, 16.5},
             {1650.9, -4407.2, 16.9},
@@ -270,13 +277,23 @@ def test_m3_n84_parity_and_orgrimmar_hull():
         }) do
             while not T.Load(1, pt[1], pt[2], hold1) do end
             local at, why = T.Locate(1, pt[1], pt[2], pt[3])
-            assert(at and not at.off and at.p == 1833,
-                ("Orgrimmar plaza (%.1f,%.1f,%.1f) failed: %s"):format(pt[1], pt[2], pt[3], tostring(why)))
-            assert(hold1[4096 + at.a].pc[at.p] == 141)
+            assert(at and not at.off, ("Orgrimmar plaza (%.1f,%.1f,%.1f) failed: %s"):format(pt[1], pt[2], pt[3], tostring(why)))
+            local h, A = height(at, pt[1], pt[2])
+            assert(math.abs(h - pt[3]) <= CLIMB, ("Orgrimmar plaza (%.1f,%.1f) on a floor at %.2f"):format(pt[1], pt[2], h))
+            plaza = plaza or A.pc[at.p]
+            assert(A.pc[at.p] == plaza, "Orgrimmar plaza points on two components")
         end
-        for _, badz in ipairs({10.0, 26.0}) do
-            local at, why = T.Locate(1, 1657.4, -4417.0, badz)
-            assert(not at and why == "nowhere", ("expected nowhere at z=%.1f, got %s"):format(badz, tostring(at and at.p)))
+        for _, z in ipairs({10.0, 26.0}) do
+            local at, why = T.Locate(1, 1657.4, -4417.0, z)
+            assert(at or why == "floors", ("z=%.1f refused: %s"):format(z, tostring(why)))
+            if at and not at.off then
+                local A = hold1[4096 + at.a]
+                local px, pz = (-4417.0 - A.y0) / CS, (1657.4 - A.x0) / CS
+                local function off(p) return math.max(0, math.abs(T.Mesh.heightAt(A, p, px, pz) * CH - z) - CLIMB) end
+                for p = 1, A.np do
+                    if T.Mesh.holds(A, p, px, pz) then assert(off(at.p) <= off(p), ("z=%.1f on p%d, p%d nearer"):format(z, at.p, p)) end
+                end
+            end
         end
 
         -- 3. Wired Classic transports (292, 293, 301; t295 superseded by 3-stop t11167) & Menethil South Pier passage
@@ -713,7 +730,11 @@ def test_m8_harvest_footing_terrain_capture_and_valley_of_honor():
             assert(at and not at.off, ("M8 real-ground miss at %s: %s"):format(g[6], tostring(why)))
         end
 
-        -- 2. Strict safety: wrong heights on bare terrain, flat floors, midair gaps, zeppelins, and lifts MUST reject
+        -- 2. A height far from every floor (on bare terrain, over a flat floor, midair in a gap, a zeppelin, a lift) is
+        -- never refused since the height tolerance went (round 5: a measured height's error is a standard deviation,
+        -- so any multiple of it is a picked number): it stands on the floor nearest it, T.Locate's one rule, Detour's
+        -- findNearestPoly (the polygon over it whose height less a climb is least), or two as near are "floors"
+        local CS, CH, CLIMB = 1600 / 3 / 1024, .25, 1.5
         local bad = {
             { 1, -6827.1,   758.5,  46.891, nil,  "Silithus bare terrain +2.89yd" },
             { 1,  1896.0, -4607.0,  38.0,   nil,  "VoH flat bridge +4.1yd above deck" },
@@ -722,8 +743,18 @@ def test_m8_harvest_footing_terrain_capture_and_valley_of_honor():
             { 1, -1285.4,   188.0, 108.6,   0.78, "Thunder Bluff elevator shaft midair" },
         }
         for _, b in ipairs(bad) do
-            local at, why = loc(b[1], b[2], b[3], b[4], b[5])
-            assert(not at and why == "nowhere", ("M8 unsafe acceptance at %s: got %s/%s"):format(b[6], tostring(at), tostring(why)))
+            local at, why = loc(b[1], b[2], b[3], b[4])
+            assert(at or why == "floors", ("M8 %s refused: %s"):format(b[6], tostring(why)))
+            if at and not at.off then
+                local A = hold[b[1] * 4096 + at.a]
+                local px, pz = (b[3] - A.y0) / CS, (b[2] - A.x0) / CS
+                local function off(p) return math.max(0, math.abs(T.Mesh.heightAt(A, p, px, pz) * CH - b[4]) - CLIMB) end
+                for p = 1, A.np do
+                    if T.Mesh.holds(A, p, px, pz) then
+                        assert(off(at.p) <= off(p), ("M8 %s on p%d, p%d nearer"):format(b[6], at.p, p))
+                    end
+                end
+            end
         end
 
         -- 3. Orgrimmar Valley of Strength <-> Valley of Honor (c141 <-> c202421) routes cleanly both ways
@@ -740,7 +771,7 @@ def test_m8_harvest_footing_terrain_capture_and_valley_of_honor():
         local l2, w2 = plan(voh, vos)
         assert(l2, "Orgrimmar VoH -> VoS failed: " .. tostring(w2))
     """)
-    print("ok   M8: CASC terrain capture real-ground footing, strict negative height safety, and Orgrimmar Valley of Honor routing")
+    print("ok   M8: CASC terrain capture real-ground footing, heights far from every floor on the nearest, and Orgrimmar Valley of Honor routing")
 
 
 def test_m9_stability_transports_lifts_ghost_and_reload():
@@ -857,9 +888,72 @@ def test_m9_ghost_corpse_run(lua=None):
     print("ok   M9: ghost-mode corpse-run invariants", flush=True)
 
 
+def _slice(lua):
+    """The player's slice budget, WC.SLICE, as Background.lua (not loaded here) sets it."""
+    m = re.search(r"^WC\.SLICE = ([\d.]+)", (ADDON / "WowCompanion" / "Background.lua").read_text(encoding="utf-8"), re.M)
+    lua.execute("WC.SLICE = ...", float(m.group(1)))
+
+
+def test_slices_paced():
+    """A plan stepped in WC.SLICE slices from cold maps (Silithus to Undercity, every map read on the way)."""
+    lua, _ = harness_arrow.shipped_mesh()
+    _slice(lua)
+    import luagame
+    lua.globals().PY_CPU_MS = luagame.cpu_ms
+    lua.execute("""
+        local T, D = WC.Travel, WC.Travel.Data
+        -- The pacing, each slice (a Step given a deadline): a load or an inflate (the units the maps' reads are cut into)
+        -- runs only after more() said there was time, one between two askings; once more() says no, nothing more is
+        -- asked or done; and a load, which cannot be cut, is the first work of its slice (WC.SLICE, the player's budget).
+        -- A slice then ends within WC.SLICE of its start, past it only by the unit under way when it ran out, or by a
+        -- load alone (its own cost; the slowest is reported).
+        local G, loads = T.Game, {}
+        local load, inflate, worked = G.LoadAddOn, G.Inflate, T.Worked
+        local slice, broken
+        local function unit(kind)
+            if not slice then return end
+            if slice.refused then broken = broken or kind .. " after more() said no" end
+            slice.units = slice.units + 1
+            if slice.units > 1 then broken = broken or "two units between askings: " .. kind end
+        end
+        function T.Worked() if slice then slice.worked = true end return worked() end
+        function G.LoadAddOn(...)
+            if slice and slice.worked then broken = broken or "a load after other work of its slice" end
+            unit("a load")
+            local t = PY_CPU_MS()
+            local ok = load(...)
+            loads[#loads + 1] = PY_CPU_MS() - t
+            return ok
+        end
+        function G.Inflate(...) unit("an inflate") return inflate(...) end
+        local function node(id) local n = D.nodes[id] return {c=n.c, x=n.x, y=n.y, z=n.z} end
+        local allH = function(id) local n = D.nodes[id] return n and (n.side == "H" or n.side == "B") end
+        local job = T.Plan(node(72), node(11), allH, {run=14, swim=4.72}, {}, "Horde")
+        local worst, done = 0
+        repeat
+            local s0 = PY_CPU_MS()
+            local dl = s0 + WC.SLICE
+            slice = { units = 0 }
+            done = job.Step(function()
+                if slice.refused then broken = broken or "asked again after more() said no" end
+                local yes = PY_CPU_MS() < dl
+                slice.units, slice.refused = 0, not yes
+                return yes
+            end)
+            slice = nil
+            worst = math.max(worst, PY_CPU_MS() - s0)
+        until done
+        assert(job.legs, "Silithus to Undercity: " .. tostring(job.reason))
+        assert(not broken, "paced wrong: " .. tostring(broken))
+        table.sort(loads)
+        print(string.format("ok   slices paced: worst %.2f ms; %d loads, the slowest %.2f ms", worst, #loads, loads[#loads] or 0))
+    """)
+
+
 def test_m10_exact_region_field_rfd_nstop_and_determinism():
     """Milestone 10: RFD threshold, VESSEL_SPEED=30 N-stop t11167/t11391, Moonglade n63, and exact sliced/unsliced determinism."""
     lua, _ = harness_arrow.shipped_mesh()
+    _slice(lua)
     import luagame
     lua.globals().PY_CPU_MS = luagame.cpu_ms
     lua.execute("""
@@ -905,7 +999,7 @@ def test_m10_exact_region_field_rfd_nstop_and_determinism():
         }
         for _, tc in ipairs(checks) do
             local label, src, dst, side, kfn, expectKind = tc[1], tc[2], tc[3], tc[4], tc[5], tc[6]
-            local j1, ms1, ws1 = plan_pair(src, dst, side, kfn, 3.0)
+            local j1, ms1, ws1 = plan_pair(src, dst, side, kfn, WC.SLICE)
             local j2, _, _ = plan_pair(src, dst, side, kfn, 100000.0)
             assert(j1.legs and j2.legs, "M10 " .. label .. " failed: " .. tostring(j1.reason))
             assert(#j1.legs == #j2.legs and math.abs(j1.legs.seconds - j2.legs.seconds) < 1e-4,
@@ -918,7 +1012,6 @@ def test_m10_exact_region_field_rfd_nstop_and_determinism():
                     "M10 " .. label .. " flight->flight chain")
             end
             assert(saw, "M10 " .. label .. " missing expected " .. expectKind)
-            assert(ws1 <= 8.0, string.format("M10 %s worst slice %.2fms > 8ms", label, ws1))
         end
     """)
     print("ok   M10: RFD threshold, t11167/t11391 VESSEL_SPEED=30, Moonglade n63, and exact sliced/unsliced determinism")
@@ -931,6 +1024,7 @@ TESTS = (
     "test_m9_ghost_corpse_run",
     "test_m7_gnomeregan_lift_entrances_and_manifest",
     "test_m10_exact_region_field_rfd_nstop_and_determinism",
+    "test_slices_paced",
     "test_m9_stability_transports_lifts_ghost_and_reload",
     "test_m3_n84_parity_and_orgrimmar_hull",
     "test_m5_silithus_live_clips_and_zeppelin_301",

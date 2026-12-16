@@ -56,6 +56,10 @@
 --   T.Split(from, tos, speeds, drops, hold) -> a walk job like T.Walk's along the stretch every way from to each of
 --                          tos shares, ending where they part (one search's labels are a tree); reason "parted" when
 --                          they part at the start
+--   T.Turn(step, ...)      step(...) as one turn: a caller's call into Travel's jobs, the work one deadline (more) is
+--                          given; a load or an unchunked inflate begins only on a turn nothing has worked on yet. A
+--                          job's resume with none running is a turn of its own; T.Plan's Step is one (Plan.lua)
+--   T.Worked()             a unit of work done on this turn: a job's (its pace, a load, an inflate) or a plan's own
 --   T.Walk(from, to, speeds) -> a job: job.Step(more) works while more() and is true when done; then job.seconds
 --                          (nil: no way) and job.path ({ { x, y, z, swim, drop }, ... }: from, each corner, to; z
 --                          only where from or to gave one (a height on the mesh is heightAt's, read where a place is
@@ -131,33 +135,34 @@ local function partAt(d, key)
 	return lo and lo + hi * 256
 end
 
--- The job running (job() below), and whether work has already been done in this Background frame: a load (or an
--- unchunked inflate) cannot be cut, so in a job it begins a frame of its own (fresh()), never on top of a slice.
-local running, workedFrame
-local function sliceStart()
-	return WC.WorkStats and WC.WorkStats.active
-end
-local function markWorked()
-	if running then running.worked = true end
-	workedFrame = sliceStart()
-end
+-- The job running (job() below). A turn is one call into Travel's jobs from outside them (T.Turn, or a job's resume
+-- with none running): the work a caller gives one deadline. A load (or an unchunked inflate) cannot be cut, so in a
+-- job it begins only on a turn nothing has worked on yet (fresh()), never on top of other work under that deadline.
+local running, depth, turn, workedTurn = nil, 0, 0, nil
 local function fresh()
 	if not running then return end
-	local s = sliceStart()
-	while running.worked or (s and workedFrame == s) or not running.more() do
-		coroutine.yield()
-		s = sliceStart()
-	end
+	while workedTurn == turn or not running.more() do coroutine.yield() end
 end
+-- step(...) as one turn, or as part of the turn it is called within; what step returns
+function T.Turn(step, ...)
+	if depth == 0 and not running then turn = turn + 1 end
+	depth = depth + 1
+	local ok, a, b, c = pcall(step, ...)
+	depth = depth - 1
+	if not ok then error(a, 0) end
+	return a, b, c
+end
+-- a unit of work done on this turn: a job's (its pace, a load, an inflate) or a plan's own
+function T.Worked() workedTurn = turn end
 
 -- A load or an inflate, counted into the running job's trace (when passed to Step): n and ms of each kind ("load",
 -- "inflate")
 local function counted(kind, fn, arg)
-	markWorked()
 	local tr = running and running.tracing
-	if not tr then return fn(arg) end
-	local t0 = tr.clock()
+	local t0 = tr and tr.clock()
 	local got = fn(arg)
+	T.Worked()
+	if not tr then return got end
 	local ms = tr.clock() - t0
 	tr = tr.trace
 	tr[kind .. "s"], tr[kind .. "Ms"] = (tr[kind .. "s"] or 0) + 1, (tr[kind .. "Ms"] or 0) + ms
@@ -193,8 +198,8 @@ function T.Dataset(c)
 end
 
 -- Check each package once per session. A load replaces that answer with "ready" (registered),
--- "corrupt" (loaded without registering) or "none" (refused). Readers share one load per Background frame.
-local packages, loadedFrame = {}
+-- "corrupt" (loaded without registering) or "none" (refused). Jobs share one load a turn.
+local packages, loadedTurn = {}
 local function answer(id)
 	if not packages[id] then packages[id] = T.Game.CanLoad(id) and "available" or "none" end
 	return packages[id]
@@ -207,13 +212,13 @@ local function load(inst, part, has)
 	end
 	fresh()
 	if registered() then return true end
-	local state, frame = answer(id), sliceStart()
-	if state == "loading" or state == "available" and frame and frame == loadedFrame then
+	local state = answer(id)
+	if state == "loading" or state == "available" and running and loadedTurn == turn then
 		if running then coroutine.yield() end
 		return true
 	end
 	if state ~= "available" then return nil end
-	loadedFrame, packages[id] = frame, "loading"
+	loadedTurn, packages[id] = turn, "loading"
 	local ok = counted("load", T.Game.LoadAddOn, id)
 	packages[id] = registered() and "ready" or ok and "corrupt" or "none"
 	if running then coroutine.yield() end
@@ -1133,30 +1138,28 @@ function T.Locate(c, x, y, z, was)
 	if d and d.corrupt or state == "corrupt" then return nil, "unreadable" end
 	if not d or not d.partOf then return nil, "unread" end
 	local dataset = T.Dataset(c)
-	if not z and was and not was.off and was.c == c and was.dataset == dataset then
+	if not z and was and was.c == c and was.dataset == dataset then
 		local A = adt(c, d, was.a, nil, true)
 		if A and A ~= "fail" then
 			local px, pz = (y - A.y0) / CS, (x - A.x0) / CS
 			-- (kept, its point the one last located on it: the next move begins there)
-			if holds(A, was.p, px, pz) then
+			if not was.off and holds(A, was.p, px, pz) then
 				if was.x~=x or was.y~=y then was.contacts=nil end
 				was.x, was.y = x, y
 				return was
 			end
+			-- (moved along the surface from was's point on its polygon, off the mesh its nearest point)
 			local nextAt = T.Advance(was,x,y)
 			if nextAt then return nextAt end
-			-- left by an edge no portal crosses, with no height given: at was's height where it left it (taken as the only
-			-- polygon holding the point, the ground under the Orgrimmar gate's deck stood the player there whenever they
-			-- brushed its parapet, and the arrow sent them along the ground, 2026-12-10)
+			-- left by an edge no portal crosses, with no height given: kept on was's polygon at its point nearest, off the
+			-- mesh (Detour's moveAlongSurface keeps a move on the surface it is on; a body changes floors only by a portal
+			-- or a fall, and a fall is told by the next height). Taken as the polygon nearest at was's height, the ground
+			-- under the Orgrimmar gate's deck stood the player there whenever they brushed its parapet (2026-12-10), and
+			-- a player beside Ironforge's Great Forge went onto a component they never stood on (M9)
 			local bx, bz = nearestOn(A, was.p, px, pz)
-			local h = heightAt(A, was.p, bx, bz)
-			z = h and h * CH
-		end
-	elseif not z and was and was.off and was.c == c and was.dataset == dataset then
-		local A = adt(c,d,was.a,nil,true)
-		if A and A~="fail" then
-			local h = heightAt(A, was.p, (was.y - A.y0) / CS, (was.x - A.x0) / CS)
-			z = h and h * CH
+			local ax, ay = A.x0 + bz * CS, A.y0 + bx * CS
+			if was.off and was.x == ax and was.y == ay then return was end
+			return {c=c,dataset=dataset,a=was.a,p=was.p,x=ax,y=ay,off=ax ~= x or ay ~= y}
 		end
 	end
 	locC, locD = c, d
@@ -1266,13 +1269,13 @@ end
 local function job(body)
 	local task = { more = always }
 	function task.pace()
-		markWorked()
+		T.Worked()
 		if not task.more() then coroutine.yield() end
 	end
 	local co = coroutine.create(function() return body(task) end)
 	function task.resume(more, tracing)
 		task.more, task.tracing = more or always, tracing
-		task.worked = false
+		if depth == 0 and not running then turn = turn + 1 end
 		local was = running
 		running = task
 		local ok, a, b, c = coroutine.resume(co)
@@ -2867,7 +2870,7 @@ end
 -- sparse observations, follow connected portals around any intervening bend.
 function T.Advance(start,x,y)
 	local c = start.c
-	if start.off or start.dataset ~= T.Dataset(c) then return end
+	if start.dataset ~= T.Dataset(c) then return end
 	local open,_,a,p = T.Sight(c,start,start.x,start.y,x,y)
 	if not open then
 		local from = start.a*65536+start.p

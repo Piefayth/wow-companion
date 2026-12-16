@@ -78,7 +78,8 @@ if __name__ == "__main__":
         g.visits=nil
         assert(run(s,g)=="walk/split")
     end
-    local link=T.Data.passages[2]
+    local link
+    for _,l in ipairs(T.Data.passages) do if l.stops[1].x==-1196.25 then link=l end end
     local a,b=unpack(link.stops)
     assert(not T.InPassage(nil,a.x,a.y,link,130,.1,true))
     assert(not T.InPassage(nil,b.x+2,b.y,link,b.z,.1,true))
