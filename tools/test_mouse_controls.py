@@ -6,9 +6,8 @@ Loads the real controls from Core, Settings, Pins and Link on luagame's client f
     of its own; the thumb dragged follows the pointer; a click on the groove moves a view toward it;
   - a settings slider: its track pressed or dragged sets the value under the pointer, at its steps;
   - a saved pin survives addon load until the player clicks Clear map pins;
-  - the minimap button and the addon drawer's entry are the Companion button's tap (WC.Tap.Fire: the
-    Companion window, or the settings window with the agents off), and the button takes the left
-    button's release alone;
+  - the minimap button and the addon drawer entry call WC.Tap.Fire. The minimap button
+    registers only for left-button release.
   - a mouse button set as the talk button is named as Key Bindings names it (BUTTON6, never Button6);
   - Talk feedback offers rumble only with a controller to rumble.
 """

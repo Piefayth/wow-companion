@@ -1,13 +1,8 @@
 -- dev-load: never (the heartbeat, the channel's bells, never changed in the live game: CLAUDE.md, The channel)
--- Is the companion on the PC up? Shown the way addons show themselves: a button
--- on the minimap's rim, and an entry in the minimap's addon drawer (the one a
--- controller can reach). Either is the Companion button's tap (Core's Tap.lua): the
--- Companion window, whose Settings tab has the settings (with the agents off, the
--- settings window). The button is in
--- full colour while the companion is up, yellow while it runs
--- without a microphone (gone: unplugged, or the headset taken by a phone), and
--- greyed with a red edge when it is not running, so nobody talks into a
--- companion that cannot hear them.
+-- The minimap button and the controller-accessible addon drawer entry both
+-- dispatch the Companion button's tap through WC.Tap.Fire. The minimap button
+-- is in full colour while the companion is up, yellow without a microphone
+-- and grey with a red edge when the heartbeat is missing.
 --
 -- How it knows: the companion keeps one of two silent bells present while it can
 -- hear the player and swaps which one every 4 seconds (src/heartbeat.rs). A swap
@@ -58,9 +53,6 @@ local function describe(tooltip)
 	if WowCompanion_Build then tooltip:AddLine("Build " .. WowCompanion_Build, 0.5, 0.5, 0.5) end
 end
 
--- the addon drawer (## AddonCompartmentFunc in the .toc): reachable by controller
--- the Companion button's tap; in a fight the window is the talk button's alone (secure code), so a
--- click then opens it as the fight ends
 local function tap() WC.AfterCombat(WC.Tap.Fire) end
 function WowCompanion_OnCompartmentClick() tap() end
 
