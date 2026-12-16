@@ -44,7 +44,7 @@ fn coverage_is_never_scheduled() -> Result<()> {
 #[test]
 fn inventory_and_ownership() -> Result<()> {
     let files = files();
-    assert_eq!(files.len(), 154);
+    assert_eq!(files.len(), 158);
     let registry = suites::registry(&files)?;
     assert_eq!(
         registry["common"],
@@ -78,7 +78,7 @@ fn inventory_and_ownership() -> Result<()> {
     for (area, count) in [
         ("common", 0),
         ("compendium", 58),
-        ("agent", 34),
+        ("agent", 38),
         ("nav", 27),
         ("market", 43),
         ("motion", 27),
