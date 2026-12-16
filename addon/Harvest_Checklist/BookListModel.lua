@@ -681,15 +681,12 @@ local function homeFacts(state, todo)
 		{ "To do", value, role = "secondary", dim = not ready or nil },
 	}
 end
-local function claimsFailed()
-	return Store.claims and Store.claims.failed and true or false
-end
 local function nearestState(loading, pmap, px)
 	if loading or not C.Ready() then return "loading", false, false end
 	if not pmap then return "nomap", true, false end
 	if not px then return "nopos", true, false end
 	if Store.mapsReady() then return "ready", true, false end
-	if claimsFailed() then return "failed", true, "failed" end
+	if Store.claimsFailed() then return "failed", true, "failed" end
 	return "partial", false, true
 end
 local function nearestHeading(key, state, anyFinding, here)
@@ -776,7 +773,7 @@ local function homeCurrent(model)
 	local haul, minutes = session()
 	if model.map ~= map or model.x ~= x or model.y ~= y or model.haul ~= haul or model.minutes ~= minutes
 		or model.me ~= Fmt.me() or model.quests ~= List.questRev
-		or model.mapsReady ~= Store.mapsReady() or model.claimsFailed ~= claimsFailed()
+		or model.mapsReady ~= Store.mapsReady() or model.claimsFailed ~= Store.claimsFailed()
 		or model.ready ~= C.Ready() then return false end
 	local picks = FX.HomePicks()
 	if not map then return samePicks(model.picks, picks) end
@@ -827,7 +824,7 @@ function List.homeItems(ent, loading, prevItems)
 		out[#out + 1] = tile
 	end
 	out[headIndex] = nearestHeading("head:nearest", state, tileFinding, here)
-	local failed = claimsFailed()
+	local failed = Store.claimsFailed()
 	local facts = homeFacts(known and "ready" or state == "nomap" and "nomap" or failed and "failed" or "loading", todo)
 	if ent then ent.homeFacts = facts end
 	local waiting = (state == "loading" or state == "partial" or (state == "nopos" and not known and not failed) or tileFinding) and true or nil

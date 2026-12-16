@@ -1713,6 +1713,7 @@ end
 -- a count or a section of the book's says nothing it would take back before then)
 function Store.known() return C.Ready() and Store.claimsDone and currentPacks(Store.claims) end
 function Store.mapsReady() return Store.known() and Store.claimsPlaced() end
+function Store.claimsFailed() return Store.claims and Store.claims.failed and true or false end
 function Store.standingWith(npc)
 	local e = npc and Store.entry("npc",npc)
 	return e and B.ReactionOf(e, me()) or nil
