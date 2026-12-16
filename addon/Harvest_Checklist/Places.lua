@@ -396,7 +396,7 @@ function T.Visits(claim, map, inst, top, left, m)
 	local points = claim and claim.points[map]
 	if not (points and inst and top and left and m) then return end
 	local v = claim.windows
-	if not (v.banker or v.characterBanker or v.accountBanker or v.auctioneer or v.binder
+	if not (v.mailInfo or v.banker or v.characterBanker or v.accountBanker or v.auctioneer or v.binder
 		or v.stableMaster or v.trainer or v.merchant or v.taxiNode) then return end
 	local visits = {}
 	for i,p in ipairs(points) do

@@ -69,6 +69,15 @@ assert(not raw and why==T.UNKNOWN_FLOOR)
 local wide={x=s.x,y=s.y,z=s.z,ze=42,window=s.window}
 assert(not route(start,{wide}))
 local P=HarvestChecklist.Places
+-- EG Link object 180451 reports a mailbox visit, with no floor or confirmed arrival.
+local mailbox={windows={mailInfo=true},points={[1451]={{x=517,y=379}}}}
+local c,_,top,left,width,height=unpack(maps[1451])
+local visits=assert(P.Visits(mailbox,1451,c,top,left,{w=width,h=height}))
+local v=visits[1]
+assert(#visits==1 and v.c==c and not v.z)
+local mail=T.Plan({c=c,x=v.x,y=v.y},{c=c,x=v.x,y=v.y,visits=visits},nil,{run=7,swim=4.72},{})
+while not mail.Step(function() return true end) do end
+assert(mail.legs and not T.Arrived(mail.legs,mail.legs[#mail.legs].walk.endpoint))
 P.Add(f,{kind="interaction",src="npc",id=3331,map=1454,inst=1,art=2176,what="merchant",
          north=s.window.x,west=s.window.y,z=6,ze=.1},500,100,45)
 local exact=get(f)
