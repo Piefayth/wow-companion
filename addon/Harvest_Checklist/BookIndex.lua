@@ -457,6 +457,7 @@ function FX.indexItems(items)
 		elseif FX.namesJob then
 			FX.pendingItems = FX.pendingItems or {}
 			FX.pendingItems[id] = true
+			FX.syncPending = true
 		end
 	end
 end
@@ -467,15 +468,22 @@ function FX.indexItemArrived(id)
 	else
 		FX.pendingItems = FX.pendingItems or {}
 		FX.pendingItems[id] = true
+		FX.syncPending = true
 	end
 	return false
 end
 function FX.syncSpells()
 	FX.spellRevision = (FX.spellRevision or 0)+1
-	if FX.namesJob or FX.namesDone then FX.pendingSpells = true end
+	if FX.namesJob or FX.namesDone then
+		FX.pendingSpells = true
+		FX.syncPending = true
+	end
 end
 function FX.syncMarket()
-	if FX.namesJob or FX.namesDone then FX.pendingMarket = true end
+	if FX.namesJob or FX.namesDone then
+		FX.pendingMarket = true
+		if FX.namesDone then FX.syncPending = true end
+	end
 end
 -- A scan may retire a listing. Only remove names supplied exclusively by the market.
 local function marketItems(ix, pace, ids)
@@ -587,19 +595,22 @@ function FX.work(spent, pace, claimsDone)
 		end
 		if not ix then return end
 		FX.namesDone, FX.namesJob = true, nil
+		if FX.pendingMarket then FX.syncPending = true end
 		if WC.StartupMark then WC.StartupMark("Item and recipe index ready") end
 		-- Publish the complete index and repaint in a fresh frame.
 		return "frame"
 	end
-	if not spent() and (FX.syncJob or hasPendingSync()) then
+	if not spent() and (FX.syncJob or FX.syncPending) then
 		FX.syncJob = FX.syncJob or coroutine.create(function() return runPendingSync(pace) end)
 		local ok, done = coroutine.resume(FX.syncJob)
 		if not ok then
 			FX.syncJob = nil
+			FX.syncPending = hasPendingSync() and true or nil
 			C.NoteJobError("sync: " .. tostring(done))
 			WC.Problem("Compendium calculation failed (sync): " .. tostring(done))
 		elseif done then
 			FX.syncJob = nil
+			FX.syncPending = hasPendingSync() and true or nil
 		end
 	end
 	local start = not FX.built and debugprofilestop()
@@ -641,12 +652,12 @@ function FX.indexIdle()
 		and not (FX.syncJob or hasPendingSync())
 end
 function FX.needsWork()
-	return not FX.built or FX.qh <= FX.qt or FX.syncJob or hasPendingSync()
+	return not FX.built or FX.qh <= FX.qt or FX.syncPending
 end
 function FX.resetForClaims(rebuild, schedule)
 	if rebuild then
 		FX.ix = C.Find.New()
-		FX.waitIndexItems, FX.marketOnly, FX.pendingMarket, FX.syncJob = {}, {}, nil, nil
+		FX.waitIndexItems, FX.marketOnly, FX.pendingMarket, FX.syncJob, FX.syncPending = {}, {}, nil, nil, nil
 		FX.subscribe(schedule)
 		for s in pairs(FX.searches) do
 			local text = s.want

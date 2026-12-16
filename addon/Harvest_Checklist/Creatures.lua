@@ -17,11 +17,10 @@ end
 
 -- Only a tooltip can supply a game name. Packed labels are display fallbacks
 -- read separately, never a successful tooltip lookup or a target macro's name.
-local index = state.index or { records = {}, instances = {}, waiting = {}, indexed = {}, versions = {},
+local index = state.index or { records = {}, instances = {}, waiting = {}, indexed = {},
 	revision = 0, scheduled = 0, cursor = 1, remaining = 0, limit = 0 }
-index.versions = index.versions or {}
 state.index = index
-local records, instances, waiting, indexed, versions = index.records, index.instances, index.waiting, index.indexed, index.versions
+local records, instances, waiting, indexed = index.records, index.instances, index.waiting, index.indexed
 function C.OnNpcChanged(fn) state.changed = fn end
 local refresh
 -- Without a handle the game cannot identify a late tooltip. Keep only these
@@ -40,7 +39,6 @@ local function read(r)
 	if r.handle then instances[r.handle]=nil end
 	if h then instances[h]=r end
 	r.name,r.title,r.handle,r.revision,r.complete=n,t,h,index.revision,complete
-	if changed then versions[r.id] = (versions[r.id] or 0) + 1 end
 	waiting[r]=nil
 	if r==index.head or r.prev then
 		if r.prev then r.prev.after=r.after else index.head=r.after end
@@ -52,7 +50,10 @@ local function read(r)
 		r.prev,index.tail=index.tail,r
 	end
 	if index.head and not index.due then index.due=GetTime()+5; C_Timer.After(5,retry) end
-	if seen and changed and state.changed then state.changed(r.id) end
+	if seen and changed then
+		r.version = (r.version or 0) + 1
+		if state.changed then state.changed(r.id) end
+	end
 end
 local function record(id)
 	local r=records[id]
@@ -114,7 +115,10 @@ function C.NpcTitle(id) return record(id).title end
 -- read again when next asked)
 function C.NpcRevision() return index.revision end
 -- Per-NPC monotonic counter, bumped whenever tooltip name or title changes.
-function C.NpcVersion(id) return versions[id] or 0 end
+function C.NpcVersion(id)
+	local r = records[id]
+	return r and r.version or 0
+end
 -- Search subscribes only rows it indexes, not the rest of the packed bestiary.
 function C.NpcFields(id,claim)
 	local r=record(id)

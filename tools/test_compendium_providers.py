@@ -377,12 +377,11 @@ def fishing_evidence_and_version_tokens():
             return origId(id)
         end
         assert(C.NpcName(999123) == "First Name")
-        local v1 = C.NpcVersion(999123)
-        assert(v1 > v0)
+        assert(C.NpcVersion(999123) == v0)
         curTitle = "Riding Trainer"
         C.NpcUpdate("TOOLTIP_DATA_UPDATE", nil, false)
         assert(C.NpcTitle(999123) == "Riding Trainer")
-        assert(C.NpcVersion(999123) > v1)
+        assert(C.NpcVersion(999123) > v0)
         C.Game.CreatureIdentity = origId
     """)
 

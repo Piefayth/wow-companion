@@ -694,7 +694,7 @@ local function auctionRule()
 end
 
 -- A seed lives only in its snapshot, bound to the reducer contract digest.
-local CATALOGUE_FORMAT = "aa883ff52a9ad198fd8c82d6c2acf57f71bf61cd9d567e0c218c068b9b34a756"
+local CATALOGUE_FORMAT = "79268800a3e33addb1325ab5341f30b3fdec156d67937da72ee516b7a34a89a4"
 WC.Market = {
 	OnOwnTrades = function(fn) session.ownTrades = fn end,
 	MIN_DAYS = 1,
@@ -863,11 +863,16 @@ WC.Market = {
 		return hist and (hist.mine[id] or hist.extra and hist.extra[id]) ~= nil
 	end,
 	Items = function(h, pace)
-		local hist, out, seen = historyOf(h), {}, {}
+		local hist, out = historyOf(h), {}
 		if not hist then return out end
-		for _, source in ipairs({ hist.mine, hist.extra }) do
-			for _, id in ipairs(itemIDs(source)) do
-				if not seen[id] then seen[id], out[#out + 1] = true, id end
+		local mine, extra = hist.mine, hist.extra
+		for _, id in ipairs(itemIDs(mine)) do
+			out[#out + 1] = id
+			if pace then pace() end
+		end
+		if extra then
+			for _, id in ipairs(itemIDs(extra)) do
+				if not mine[id] then out[#out + 1] = id end
 				if pace then pace() end
 			end
 		end
