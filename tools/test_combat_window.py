@@ -4,7 +4,7 @@ Loads the real Engine.lua, Link.lua, Background.lua, Pages.lua, Rows.lua, Settin
 ToolMouse.lua, ToolPage.lua, FocusArt.lua, Window.lua, WindowKeys.lua, ConvMenu.lua,
 JobsModel.lua, Jobs.lua, PanelBuild.lua, Panel.lua, ItemView.lua, Transcript.lua,
 Agent.lua, and Checklist.lua, simulating Blizzard's secure FocusEffects (FrameGlow show/hide),
-SecureStateDriver ("visibility" only, evaluated on update after regen),
+SecureStateDriver (fight and visibility),
 SecureHandlerShowHideTemplate / SecureHandlerStateTemplate / SecureHandlerClickTemplate /
 SecureHandlerWrapScript, EventRegistry, ordered override-binding precedence, and strict
 enforcement on protected calls and parented CreateFrame after build.
@@ -46,17 +46,9 @@ from wowsim.compendium import world
 
 CHECKLIST = os.path.join(ROOT, "addon", "Harvest_Checklist")
 
-TEST_SUITE = r"""
+WINDOW_SETUP = r"""
 LOGIN()
 local win
-WC.Companion = WC.Companion or {}
-WC.Companion.AddTab = WC.Window.AddTab
-WC.Companion.Opens = WC.Pages.Opens
-WC.Companion.CanOpen = WC.Pages.CanOpen
-WC.Companion.Open = WC.Pages.Open
-WC.Companion.ShowTab = WC.Pages.ShowTab
-WC.Companion.built = WC.Window.Built
-WC.Companion.window = WC.Window.Get
 WC.AgentStore.SetConversationHandler(function(slot)
 	local prev = WC.AgentStore.ViewSlot()
 	WC.AgentStore.SetViewSlot(slot)
@@ -66,7 +58,7 @@ end)
 -- Two real ToolPage tabs (Errands + Counter) with a door->row-1-macro subplace, plus Compendium
 local errandsTool, errandsPage, counterTool, counterPage
 SECURE_ACT_COUNT = 0
-WC.Companion.AddTab("Errands", function(p)
+WC.Window.AddTab("Errands", function(p)
 	errandsPage = p
 	local macroSub = {
 		id = "macro_sub", title = "Target Place",
@@ -96,7 +88,7 @@ WC.Companion.AddTab("Errands", function(p)
 	errandsTool = WC.ToolPage(p, place, "Errands", { "INPUT_MODE" }, {})
 end, { combat = true })
 
-WC.Companion.AddTab("Counter", function(p)
+WC.Window.AddTab("Counter", function(p)
 	counterPage = p
 	local place = {
 		id = "counter", title = "Counter",
@@ -110,7 +102,7 @@ WC.Companion.AddTab("Counter", function(p)
 end, { combat = true })
 
 local compMoves = 0
-WC.Companion.AddTab("Compendium", function(p)
+WC.Window.AddTab("Compendium", function(p)
 	p.pad = {
 		first = function() return p.host.stop end,
 		move = function(_, dy) compMoves = compMoves + dy end,
@@ -122,7 +114,7 @@ end, { combat = true })
 WC.SettingsPage.Add({ kind = "fact", section = "Status", order = 1, key = "test_fact", label = "State",
 	value = function() return "connected" end, text = "Current companion status." })
 
-win = WC.Companion.window()
+win = WC.Window.Get()
 assert(not errandsPage.failed, "Errands tab fill failed: " .. tostring(errandsPage.failed))
 assert(not counterPage.failed, "Counter tab fill failed: " .. tostring(counterPage.failed))
 win:Show()
@@ -143,7 +135,9 @@ local chatIdx = tabByName("Chat")
 local errIdx = tabByName("Errands")
 local cntIdx = tabByName("Counter")
 local setIdx = tabByName("Settings")
+"""
 
+TEST_SUITE = WINDOW_SETUP + r"""
 -- ============================================================================
 -- 1. REMOVED LEGACY SURFACE + CONTAINER-LEVEL MarkIgnored INVARIANT (F5, F6)
 -- ============================================================================
@@ -364,7 +358,7 @@ ENTER_COMBAT()
 assert(not _G.WCBindCapture:IsShown(), "COMBAT_CHANGED(true) at Activating must cancel WCBindCapture")
 assert(win.windowState:GetAttribute("paused") == nil, "WCWindowState paused attr must clear when capture ends")
 assert(COUNT_BINDINGS(win) == 11, "cancelling WCBindCapture at Activating must restore all 11 bindings in combat!")
-assert(win.currentTab == chatIdx, "combat entry must switch off Settings to Chat")
+assert(win:GetAttribute("tab") == chatIdx, "combat entry must switch off Settings to Chat")
 assert(win.cursorAnchor.points[#win.cursorAnchor.points][2] == win,
 	"combat entry off Settings must clear w.cursorAnchor back to win!")
 LEAVE_COMBAT()
@@ -395,7 +389,7 @@ WC.SettingsPage.Toggle(false)
 win.SelectTab(setIdx)
 tickWindowKeys(0.05)
 ENTER_COMBAT_LATE(true)
-assert(win.currentTab == chatIdx, "late combat entry must switch off Settings to Chat")
+assert(win:GetAttribute("tab") == chatIdx, "late combat entry must switch off Settings to Chat")
 assert(SmartNavigation.currentButton == win.windowStop and win.windowStop:IsVisible(),
 	"SmartNavigation.currentButton stays on visible WCWindowStop across late combat entry!")
 assert(win.Tabs[setIdx]:GetAlpha() == WC.Style.DIM_ALPHA, "disabled Settings tab reuses WC.Style.DIM_ALPHA")
@@ -409,7 +403,7 @@ do
 end
 -- R1 from Chat in combat -> Errands, still on WCWindowStop
 assert(PRESS_KEY("PADRSHOULDER", true) and PRESS_KEY("PADRSHOULDER", false))
-assert(win.currentTab == errIdx and SmartNavigation.currentButton == win.windowStop)
+assert(win:GetAttribute("tab") == errIdx and SmartNavigation.currentButton == win.windowStop)
 
 -- ============================================================================
 -- 5. ALT-Z IN COMBAT: BOTH UIPanel (ShowUIPanel -> CloseAllWindows) & WCTalkKey PATHS
@@ -436,7 +430,7 @@ do
 end
 assert(not win:IsShown() and UI_PANEL_LEFT == nil and COUNT_BINDINGS(win) == 0,
 	"Alt-Z #2 on ShowUIPanel-opened window closes cleanly via Blizzard CloseAllWindows with 0 bindings!")
-assert(win.currentTab == errIdx and win.cursorAnchor.points[#win.cursorAnchor.points][2] == errSpotBefore,
+assert(win:GetAttribute("tab") == errIdx and win.cursorAnchor.points[#win.cursorAnchor.points][2] == errSpotBefore,
 	"CloseAllWindows on Alt-Z #2 must preserve active tab and cursorAnchor for reopen!")
 -- Reopen in combat via WCTalkKey (Minus tap: ticks < 2 -> window:Show(), bypassing ShowUIPanel)
 do
@@ -448,7 +442,7 @@ do
 end
 assert(win:IsShown() and UI_PANEL_LEFT == nil, "WCTalkKey Minus tap must reopen win in combat")
 START_FOCUS(win) -- Blizzard GamepadBaseDialog_OnShow -> FrameShown -> StartFocus
-assert(COUNT_BINDINGS(win) == 11 and win.currentTab == errIdx,
+assert(COUNT_BINDINGS(win) == 11 and win:GetAttribute("tab") == errIdx,
 	"reopened win must restore all 11 bindings on the same Errands tab!")
 assert(win.cursorAnchor.points[#win.cursorAnchor.points][2] == errSpotBefore,
 	"reopened win must keep cursorAnchor on Errands spot!")
@@ -466,7 +460,7 @@ do
 	SECURE_EXEC = prev
 end
 assert(win:IsShown() and COUNT_BINDINGS(win) == 11, "Alt-Z flicker recovery must restore all 11 bindings")
-assert(win.currentTab == errIdx, "Alt-Z flicker must preserve active tab")
+assert(win:GetAttribute("tab") == errIdx, "Alt-Z flicker must preserve active tab")
 assert(win.cursorAnchor.points[#win.cursorAnchor.points][2] == errSpotBefore,
 	"Alt-Z flicker must not clobber win.cursorAnchor!")
 
@@ -516,17 +510,19 @@ assert(REMOVED_ERRAND == 1 and not WC.ConvMenu.Open(), "uninterrupted Remove-err
 -- 7. ANCHOR OWNERSHIP, LATE DRAG/RESIZE, LATE AddTab, ItemView, Panel, Copy, Mouse
 -- ============================================================================
 ANCHOR_CALLS = {}
-win.SelectTab(cntIdx)
+win.Tabs[cntIdx]:Click("LeftButton", false)
+assert(win:GetAttribute("tab") == cntIdx)
 assert(#ANCHOR_CALLS == 0, "combat tab switch must not call wrapped SmartNavigation SetCursorAnchor")
 local cntSpot = win.cursorAnchor.points[#win.cursorAnchor.points][2]
 assert(cntSpot and cntSpot ~= errSpotBefore and cntSpot ~= win, "Errands -> Counter must move win.cursorAnchor to Counter")
-win.SelectTab(chatIdx)
+win.Tabs[chatIdx]:Click("LeftButton", false)
+assert(win:GetAttribute("tab") == chatIdx)
 assert(win.cursorAnchor.points[#win.cursorAnchor.points][2] == win, "Counter -> Chat resets win.cursorAnchor to win")
 
 -- Late AddTab under lockdown defers and materializes parentless after regen
 PARENTED_IN_COMBAT = 0
 local lateRan = false
-WC.Companion.AddTab("LateTab", function() lateRan = true end, { combat = true })
+WC.Window.AddTab("LateTab", function() lateRan = true end, { combat = true })
 assert(PARENTED_IN_COMBAT == 0 and not lateRan)
 CHECK_LATE_TAB_PARENTED = true
 LEAVE_COMBAT()
@@ -594,6 +590,15 @@ assert(win.LeftJumpHint.points[1][5] == WC.Window.FOOT_MID and WC.Window.FOOT_MI
 assert(GamepadMode.FrameControlsManager.focusedFrame == win, "New panel must keep focus on Chat (passive arrival)")
 assert(win.FrameGlow:IsShown() and not pRoot.FrameGlow:IsShown(), "Chat glows, Panel does not on passive arrival")
 assert(not WC.Panel.Focused() and not WC.Panel.Chosen(), "No row lit in Panel while Chat holds focus")
+assert(WC.Pages.ShowTab("Settings"))
+assert(not pRoot:IsShown() and win:GetAttribute("panelWant"))
+ENTER_COMBAT_LATE(true)
+assert(win:GetAttribute("tab") == chatIdx and pRoot:IsShown() and WC.Kept("Panels/Panel").ui.panel:IsVisible())
+assert(GamepadMode.FrameControlsManager.focusedFrame == win and win.FrameGlow:IsShown())
+win.Tabs[chatIdx]:Click("LeftButton", false)
+assert(pRoot:IsShown() and GamepadMode.FrameControlsManager.focusedFrame == win and win.FrameGlow:IsShown(),
+	"late entry from Settings must restore the requested panel beside focused Chat")
+LEAVE_COMBAT()
 -- Chat Cross is freed (does NOT enter panel!)
 assert(PRESS_KEY("PAD1", true) and GamepadMode.FrameControlsManager.focusedFrame == win and not WC.Panel.Focused())
 assert(PRESS_KEY("PAD1", false))
@@ -616,13 +621,17 @@ assert(PRESS_KEY("PADDDOWN", false))
 -- R2 back to Panel: Circle at Panel root in combat must NOT close Panel or Companion!
 assert(GamepadMode.FrameControlsManager:FocusNextFrame() and WC.Panel.Focused())
 assert(PRESS_KEY("PAD2", true) and pRoot:IsShown() and win:IsShown(), "Circle at Panel root in combat must be a no-op")
--- L1/R1 Chat -> Compendium -> Chat in combat hides and restores Panel cleanly!
+-- Both shoulders and tab clicks hide and restore the same protected panel.
 assert(PRESS_KEY("PADRSHOULDER", true) and PRESS_KEY("PADRSHOULDER", false))
-assert(win.currentTab ~= chatIdx and not pRoot:IsShown(), "Switching to Compendium in combat must hide Panel cleanly")
+assert(win:GetAttribute("tab") ~= chatIdx and not pRoot:IsShown(), "Leaving Chat in combat must hide Panel cleanly")
 assert(GamepadMode.FrameControlsManager.focusedFrame == win and #GamepadMode.FrameControlsManager.shownFrames == 1)
 assert(PRESS_KEY("PADLSHOULDER", true) and PRESS_KEY("PADLSHOULDER", false))
-assert(win.currentTab == chatIdx and pRoot:IsShown() and GamepadMode.FrameControlsManager.focusedFrame == win and win.FrameGlow:IsShown(),
+assert(win:GetAttribute("tab") == chatIdx and pRoot:IsShown() and GamepadMode.FrameControlsManager.focusedFrame == win and win.FrameGlow:IsShown(),
 	"Returning to Chat in combat must restore Panel passively while Chat keeps focus")
+win.Tabs[errIdx]:Click("LeftButton", false)
+assert(win:GetAttribute("tab") == errIdx and not pRoot:IsShown())
+win.Tabs[chatIdx]:Click("LeftButton", false)
+assert(win:GetAttribute("tab") == chatIdx and pRoot:IsShown() and GamepadMode.FrameControlsManager.focusedFrame == win)
 -- D-pad Left/Right conversation switch in combat hides Panel on a slot without one and re-shows passively on a slot with one!
 local panelUI = WC.Kept("Panels/Panel").ui
 assert(WowCompanion_ViewSlot() == "" and pRoot:IsShown() and panelUI.spineHost:IsShown())
@@ -827,7 +836,8 @@ assert(not pRoot:IsShown())
 
 -- ToolPage non-secure hold row AND door navigation both work in combat (ToolPage:PadActive allows combat)!
 ENTER_COMBAT()
-win.SelectTab(errIdx)
+win.Tabs[errIdx]:Click("LeftButton", false)
+assert(win:GetAttribute("tab") == errIdx)
 errandsTool.chosen = "door_to_macro"
 errandsTool:Draw()
 LAST_MACRO_RAN = nil
@@ -848,7 +858,8 @@ LEAVE_COMBAT()
 -- clears all 11 bindings when closing w via secure X while still in combat (Option A contract).
 ENTER_COMBAT()
 SWITCH_TO_MOUSE_REAL()
-win.SelectTab(errIdx)
+win.Tabs[errIdx]:Click("LeftButton", false)
+assert(win:GetAttribute("tab") == errIdx)
 errandsTool:Draw()
 MENU_UTIL_CALLS = 0
 local readRow = errandsTool.list:RowOf(errandsTool.items[1].ident)
@@ -924,10 +935,194 @@ assert(PRE_DEVLOAD_GLOW_FN and PRE_DEVLOAD_WIN_FN and PRE_DEVLOAD_REFRESH_FN)
 return "ok"
 """
 
+# Mouse and shoulders share the secure tab in combat. Links wait for combat to end.
+COMBAT_TAB_OWNER = WINDOW_SETUP + r"""
+local legend = false
+for owner in pairs(WC.Kept("Engine").listeners.COMBAT_CHANGED) do
+	legend = legend or owner.name == "WindowLegend"
+end
+assert(legend, "WindowLegend must hear COMBAT_CHANGED")
+local function agree(tag)
+	assert(win.currentTab == nil and win.selectedTab == nil and win.activePage == nil, tag .. ": cached tab")
+	assert(win:GetAttribute("combatIdx") == nil and win:GetAttribute("onChat") == nil, tag .. ": second secure index")
+	local id = win:GetAttribute("tab")
+	assert(win:GetAttribute("panelTab") == chatIdx, tag .. ": Chat target")
+	for i, page in ipairs(win.pages) do
+		assert(page:IsShown() == (i == id), tag .. ": page " .. i)
+		assert(page.host.head:IsShown() == (i == id), tag .. ": header " .. i)
+		assert(win.Tabs[i].plaque:IsShown() == (i ~= id), tag .. ": tab " .. i)
+	end
+end
+START_FOCUS(win)
+win.SelectTab(chatIdx)
+ENTER_COMBAT()
+for _, menu in ipairs({ true, false }) do
+	win.Tabs[errIdx]:Click("LeftButton", false)
+	assert(win:GetAttribute("tab") == errIdx)
+	agree("clicked Errands")
+	if menu then assert(PRESS_KEY("PAD4", true)) end
+	assert(WC.Drawer.Open() == menu)
+	assert(PRESS_KEY("PADRSHOULDER", true) and PRESS_KEY("PADRSHOULDER", false))
+	assert(win:GetAttribute("tab") == cntIdx and not WC.Drawer.Open() and not win:GetAttribute("menuOpen"))
+	agree("R1 after click")
+	win.Tabs[chatIdx]:Click("LeftButton", false)
+	assert(win:GetAttribute("tab") == chatIdx)
+	agree("clicked Chat")
+end
+assert(PRESS_KEY("PAD4", true) and WC.Drawer.Open() and win:GetAttribute("menuOpen"))
+win.Tabs[chatIdx]:Click("LeftButton", false)
+assert(win:GetAttribute("tab") == chatIdx and WC.Drawer.Open() and win:GetAttribute("menuOpen"))
+win.Tabs[setIdx]:Click("LeftButton", false)
+assert(win:GetAttribute("tab") == chatIdx and WC.Drawer.Open() and win:GetAttribute("menuOpen"))
+win.Tabs[cntIdx]:Click("LeftButton", false)
+assert(win:GetAttribute("tab") == cntIdx and not WC.Drawer.Open() and not win:GetAttribute("menuOpen"))
+agree("clicked out of Chat's drawer")
+assert(WC.Pages.ShowTab("Chat"))
+assert(WC.Pages.ShowTab("Errands"))
+assert(win:GetAttribute("tab") == cntIdx, "the link must wait for combat to end")
+agree("link in combat")
+LEAVE_COMBAT()
+assert(win:GetAttribute("tab") == errIdx)
+agree("deferred link")
+win.SelectTab(errIdx)
+agree("out of a fight")
+ENTER_COMBAT()
+agree("a fight entered on Errands")
+assert(PRESS_KEY("PAD4", true) and WC.Drawer.Open(), "triangle opens Errands' menu in a fight")
+assert(PRESS_KEY("PADRSHOULDER", true) and PRESS_KEY("PADRSHOULDER", false))
+assert(win:GetAttribute("tab") == cntIdx and not WC.Drawer.Open(), "R1 must close the Errands menu and select Counter")
+agree("R1 with a menu open")
+LEAVE_COMBAT()
+assert(win:GetAttribute("tab") == cntIdx)
+agree("Counter after combat")
+ENTER_COMBAT()
+for _, key in ipairs({ "PADRSHOULDER", "PADRSHOULDER", "PADLSHOULDER" }) do
+	assert(PRESS_KEY(key, true) and PRESS_KEY(key, false))
+	agree(key)
+end
+local before = win:GetAttribute("tab")
+win.SelectTab(cntIdx)
+assert(before ~= cntIdx and win:GetAttribute("tab") == before)
+agree("code in combat")
+LEAVE_COMBAT()
+assert(win:GetAttribute("tab") == cntIdx)
+agree("the fight's end")
+-- the combat driver moves off Settings even after lockdown
+win.SelectTab(setIdx)
+ENTER_COMBAT_LATE(true)
+assert(win:GetAttribute("tab") == chatIdx)
+agree("a late fight from Settings")
+assert(PRESS_KEY("PADRSHOULDER", true))
+LEAVE_COMBAT()
+assert(WC.Pages.ShowTab("Settings"))
+assert(PRESS_KEY("PADRSHOULDER", false))
+assert(win:GetAttribute("tab") == setIdx, "a combat release must not undo a later Settings selection")
+-- Walk each input from every available page, including while a link is queued.
+-- The expected strip comes from the fixture, independently of the secure attributes.
+local free = { "Chat", "Errands", "Counter", "Compendium", "Settings" }
+local fight = { "Chat", "Errands", "Counter", "Compendium" }
+local function errandsLink()
+	for _, entry in ipairs(WC.Panel.RowMenu({ dest = WC.Row.To("errands") })) do
+		if entry[1] == "Open in Errands" then
+			assert(not entry.off())
+			return entry[2]()
+		end
+	end
+	error("missing panel link to Errands")
+end
+win.SelectTab(chatIdx)
+WC.Panel.Open({ title = "Tab test", sections = { { kind = "list", entries = { { label = "Open" } } } } })
+local panel = assert(WowCompanionPanel)
+local function expect(name, input)
+	local i = tabByName(name)
+	assert(win:GetAttribute("tab") == i, input .. " expected " .. name .. ", got " .. win:GetAttribute("tab"))
+	agree(input)
+	assert(win:GetAttribute("panelWant") and panel:IsShown() == (name == "Chat"), input .. ": panel on " .. name)
+	assert(GamepadMode.FrameControlsManager.focusedFrame == win and win.FrameGlow:IsShown(), input .. ": focus")
+end
+local function click(name)
+	local i = tabByName(name)
+	win.Tabs[i]:Click("LeftButton", false)
+end
+for _, strip in ipairs({ free, fight }) do
+	local locked = strip == fight
+	for i, from in ipairs(strip) do
+		assert(WC.Pages.ShowTab(from))
+		if locked then ENTER_COMBAT() end
+		expect(from, "entry")
+		for _, to in ipairs(free) do
+			local allowed = not locked or to ~= "Settings"
+			assert(WC.Pages.ShowTab(to) == allowed)
+			expect(locked and from or to, "ShowTab")
+			assert(WC.Pages.ShowTab(from))
+			expect(from, "ShowTab")
+			click(to)
+			expect(allowed and to or from, "click")
+			click(from)
+			expect(from, "return")
+		end
+		for _,dir in ipairs({-1,1}) do
+			local key = dir == 1 and "PADRSHOULDER" or "PADLSHOULDER"
+			assert(PRESS_KEY(key,true))
+			expect(from, "press")
+			assert(PRESS_KEY(key,false))
+			expect(strip[(i-1+dir)%#strip+1], "release")
+			click(from)
+			expect(from, "click after shoulder")
+			assert(PRESS_KEY(key,true))
+			local nextName = strip[i%#strip+1]
+			click(nextName)
+			assert(PRESS_KEY(key,false))
+			expect(nextName,"click during shoulder")
+			click(from)
+		end
+		click("Chat")
+		errandsLink()
+		expect(locked and "Chat" or "Errands", "panel link")
+		if locked then
+			click("Counter")
+			expect("Counter","click before regen")
+			LEAVE_COMBAT()
+			expect("Errands","deferred link")
+		end
+	end
+end
+for _,key in ipairs({"PADLSHOULDER","PADRSHOULDER"}) do
+	assert(PRESS_KEY(key,true))
+	ENTER_COMBAT_LATE(true)
+	click("Chat")
+	assert(PRESS_KEY(key,false))
+	expect("Chat","free press released in combat")
+	assert(PRESS_KEY(key,true))
+	assert(WC.Pages.ShowTab("Counter"))
+	LEAVE_COMBAT()
+	expect("Counter","queued during press")
+	click("Settings")
+	assert(PRESS_KEY(key,false))
+	expect("Settings","combat press released after click")
+end
+-- Registration may shift the index of both the current and requested tabs.
+ENTER_COMBAT()
+WC.Window.AddTab("Before Chat", function() end, { first = true })
+assert(WC.Pages.ShowTab("Counter"))
+LEAVE_COMBAT()
+chatIdx = tabByName("Chat")
+expect("Counter","insertion before deferred ShowTab")
+ENTER_COMBAT()
+click("Chat")
+expect("Chat","reindexed panel")
+assert(PRESS_KEY("PADLSHOULDER",true) and PRESS_KEY("PADLSHOULDER",false))
+expect("Compendium","skip unavailable tabs on wrap")
+LEAVE_COMBAT()
+assert(win:GetAttribute("frameref-talk") == _G.WCTalkKey and _G.WCTalkKey:GetAttribute("frameref-fightTap") == win,
+	"Core's Tap hands the talk key and the window to each other")
+return "ok"
+"""
+
 DEV_LOAD_RERUN_ASSERT = r"""
 -- Finding 7 + audit5 Finding 4: After re-running WindowKeys.lua, SettingsPage.lua, Rows.lua, and Transcript.lua,
 -- singletons are reused, KeptHooks route to the NEW run's closures without stacking, and Settings p.pad still works!
-local win = WC.Companion.built()
+local win = WC.Window.Built()
 START_FOCUS(win)
 local setIdx
 for i, tab in ipairs(win.Tabs) do
@@ -972,7 +1167,7 @@ return "ok"
 
 
 MODEL_PICKER = r"""
-local win = WC.Companion.window()
+local win = WC.Window.Get()
 local badge, meters = win.modelBadge, win.usageMeters
 local settings = {
 	catalog = {
@@ -1281,6 +1476,14 @@ def main():
         lua.execute(open(path, encoding="utf-8").read())
     assert lua.execute(DEV_LOAD_RERUN_ASSERT) == "ok"
     check_replays(lua)
+
+    lua = combat_window(False)
+    for path in CORE_AND_AGENT_FILES:
+        lua.execute(open(path, encoding="utf-8").read())
+    lua.execute("WC.Errands = {}")
+    with open(os.path.join(ROOT, "addon", "WowCompanion_Errands", "ErrandsPages.lua"), encoding="utf-8") as f:
+        lua.execute(f.read())
+    assert lua.execute(COMBAT_TAB_OWNER) == "ok"
 
     # Part 2: Cold startup directly under LOCKDOWN = true + Combat restriction outlasting regen
     lua_cold = combat_window(True)

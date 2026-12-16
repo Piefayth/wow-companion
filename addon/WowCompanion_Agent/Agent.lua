@@ -95,13 +95,7 @@ renderPending = function()
 		if line then lines[#lines + 1] = line end
 	end
 	if paintHook then paintHook() end
-	-- the board stands in for the chat while the chat is out of sight: the
-	-- window closed, or another tab up (a tab switch redraws it)
-	if frame and not frame.boardFollowsTabs and frame.SelectTab then
-		frame.boardFollowsTabs = true
-		hooksecurefunc(frame, "SelectTab", function() K.renderPending() end)
-	end
-	local chatInView = frame ~= nil and WC.PanelShown(frame) and (frame.currentTab or 1) == 1
+	local chatInView = frame ~= nil and WC.PanelShown(frame) and frame:GetAttribute("tab") == frame:GetAttribute("panelTab")
 	if #lines > 0 then
 		if talking.on or not chatInView then
 			-- During Talk the board stays visible even over the Chat page.
@@ -118,8 +112,6 @@ renderPending = function()
 		toastBoard(nil)
 	end
 end
-
-K.renderPending = renderPending
 
 local unreadSet = store.UnreadSet
 -- news seen or arrived: the minimap button (Link's Status.lua) hears it
@@ -435,6 +427,9 @@ end)
 local bus = WC.Module("Agent")
 local function watchWindow(win)
 	if not win then return end
+	WC.KeptHook(K, "winTab", win, "OnAttributeChanged", function(_, key)
+		if key == "tab" then renderPending() end
+	end)
 	WC.KeptHook(K, "winShowSeen", win, "OnShow", function()
 		WC.Companion.seen(WowCompanion_ViewSlot())
 	end)

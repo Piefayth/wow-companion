@@ -57,15 +57,22 @@ Whenever the window holds controller focus, `w` binds the exact same 11 fixed ke
 |---|---|---|
 | `PADDUP` | `WCWinUp` | Plain `Button`, `AnyDown`, `AnyUp` |
 | `PADDDOWN` | `WCWinDown` | Plain `Button`, `AnyDown`, `AnyUp` |
-| `PADDLEFT` | `WCWinLeft` | Plain `Button`, `AnyDown`, `AnyUp` |
-| `PADDRIGHT` | `WCWinRight` | Plain `Button`, `AnyDown`, `AnyUp` |
-| `PADLSHOULDER` | `WCWinTabPrev` | Plain `Button`, `AnyDown`, `AnyUp` |
-| `CTRL-PADLSHOULDER` | `WCWinTabPrev` | Plain `Button`, `AnyDown`, `AnyUp` |
-| `PADRSHOULDER` | `WCWinTabNext` | Plain `Button`, `AnyDown`, `AnyUp` |
+| `PADDLEFT` | `WCWinLeft` | `SecureHandlerClickTemplate`, `AnyDown`, `AnyUp` |
+| `PADDRIGHT` | `WCWinRight` | `SecureHandlerClickTemplate`, `AnyDown`, `AnyUp` |
+| `PADLSHOULDER` | `WCWinTabPrev` | `SecureHandlerClickTemplate`, `AnyDown`, `AnyUp` |
+| `CTRL-PADLSHOULDER` | `WCWinTabPrev` | `SecureHandlerClickTemplate`, `AnyDown`, `AnyUp` |
+| `PADRSHOULDER` | `WCWinTabNext` | `SecureHandlerClickTemplate`, `AnyDown`, `AnyUp` |
 | `PAD1` | `WCWinCross` | `SecureActionButtonTemplate`, `type="macro"`, `useOnKeyDown=false`, `AnyDown`, `AnyUp` (no `[combat]` state driver) |
-| `PAD2` | `WCWinBack` | Plain `Button`, `AnyDown` |
-| `PAD3` | `WCWinSquare` | Plain `Button`, `AnyDown` |
-| `PAD4` | `WCWinTriangle` | Plain `Button`, `AnyDown` |
+| `PAD2` | `WCWinBack` | `SecureHandlerClickTemplate`, `AnyDown` |
+| `PAD3` | `WCWinSquare` | `SecureHandlerClickTemplate`, `AnyDown`, `AnyUp` |
+| `PAD4` | `WCWinTriangle` | `SecureHandlerClickTemplate`, `AnyDown` |
+
+The window's protected `tab` attribute holds the full strip index at all times.
+The page, header, input and Chat panel read that index. In combat the secure
+state driver moves off an unavailable page. The driver, mouse and shoulders
+share the same panel and tab change. Only a move dismisses the menu.
+Code-driven switches wait until combat ends, when the last requested name
+opens. Unavailable tabs remain dim and inert.
 
 **Why this collapses the problem:**
 - **Zero binding transitions at combat boundaries.** Entering combat (early `Activating` or late locked `PLAYER_REGEN_DISABLED`) requires **zero** binding changes on `w`. Leaving combat (`PLAYER_REGEN_ENABLED` before or after `SecureStateDriver`'s update) requires **zero** binding changes on `w`.
@@ -129,7 +136,7 @@ There is **one focusable frame** inside `WowCompanionLog` for its entire lifetim
     - `crossDown()` returns `"plain"` and opens dropdown options via `WC.ShowMenu` (`ConvMenu` drawer — never Blizzard's `Metal2Dropdown` `MenuProxy`, which would anchor to 1x1 `WCWindowStop`), clicks button/key rows, and no-ops on `fact` rows. Mouse clicks on dropdowns continue using native `Metal2Dropdown` out of combat.
     - `prompts()` supplies `{ "DIRPADHORIZONTAL", row.rowPrompt or "Change" }` on steppable rows (preserving `game-code-rules.md:39` after `WC.RowPrompt` is removed from Companion), `{ "PAD1", "Open" | "Select" }` on actionable rows, and `{ "PAD2", "Close" }`.
   - **`fact`-row cursor visibility:** `WC.Window.PointerIdle()` returns `false` when the active tab is Settings (when `not WC.Mouse()` and no `ConvMenu` is open), so `FocusArt.lua:127` keeps the custom bronze pointer at alpha `1` on every Settings row including `fact` rows in Status.
-  - **`WCBindCapture` key capture (out of combat):** `CompanionSettings.lua` fires `WC.Send("BIND_CAPTURE", true/false)` on capture start/stop/cancel. While `WCBindCapture:IsShown()` (out of combat), `WindowKeys` calls `ClearOverrideBindings(w)`, pauses out-of-combat binding re-assertion, and gates all `WCWin*` handlers so `L1`, `R1`, `PAD1`, `PAD2`, and D-pad capture cleanly; on capture end, if `w:IsShown() and WC.IsFocused(w) and not WC.Mouse()`, `WindowKeys` re-applies `w`'s 11 bindings.
+  - **`WCBindCapture` key capture (out of combat):** `CompanionSettings.lua` fires `WC.Send("BIND_CAPTURE", true/false)` on capture start/stop/cancel. While the last message said `true` (out of combat; WindowKeys hears only the message, never Link's frame), `WindowKeys` calls `ClearOverrideBindings(w)`, pauses out-of-combat binding re-assertion, and gates all `WCWin*` handlers so `L1`, `R1`, `PAD1`, `PAD2`, and D-pad capture cleanly; on capture end, if `w:IsShown() and WC.IsFocused(w) and not WC.Mouse()`, `WindowKeys` re-applies `w`'s 11 bindings.
   - **Standalone `WowCompanionSettings` (dictation-only `agent = "off"` via `Tap.lua:16` and Options > AddOns at `SettingsPage.lua:931`):** `SettingsPage` rows keep `WC.RowStop` ONLY for standalone `WowCompanionSettings` — container-level `WC.MarkIgnored(room)` automatically hides them from SmartNavigation inside `WowCompanionLog`, while keeping them focusable inside `WowCompanionSettings`. `Rows.lua` ignores rows inside `WowCompanionLog` and owns its own tiny protected binding owner `WCRowKeyOwner` (`SecureHandlerStateTemplate`, created via `WC.AfterCombat`, `_onstate-fight = [[ if newstate == "combat" then self:ClearBindings() end ]]`, `RegisterStateDriver(..., "fight", "[combat] combat; free")`), eliminating the standalone R2 #1 / R3 #1 late-lockdown leak after `WCOverrideKeys` is deleted.
 
 ### 3.4 First-class combat availability, mouse transitions, construction & `dev-load` rules (Findings 5 & 7)
@@ -150,7 +157,7 @@ There is **one focusable frame** inside `WowCompanionLog` for its entire lifetim
 4. **`dev-load` re-run safety (Finding 7):**
    - Keep all mutable `WindowKeys` state (`held`, `spoiled`, `scrolling`, `moving`, `moveWait`, `armed`, `pendingPress`, `capturePaused`) in `WC.Kept("Agent/WindowKeys")`.
    - Reuse all 11 `_G.WCWin*` frames, `WCWindowStop`, `WCWindowMouseClose`, and (if Option A) `WCWindowState` by name / `K` cache; guard `SecureHandlerWrapScript` with a one-time flag (`w.secureWrapped`, `stop.secureWrapped`) so `load_all.py --again` never stacks duplicate secure wraps.
-   - Install `w`, `w.FrameGlow`, `WCWindowStop`, and `WCBindCapture` script hooks via `WC.KeptHook`, and register `Gamepad.RefreshFrameFocus` via a stable `K` callback owner (unregistering/delegating cleanly on re-run) so stale file-local closures never linger after `dev-load`.
+   - Install `w`, `w.FrameGlow` and `WCWindowStop` script hooks via `WC.KeptHook`, and register `Gamepad.RefreshFrameFocus` via a stable `K` callback owner (unregistering/delegating cleanly on re-run) so stale file-local closures never linger after `dev-load`.
    - Companion's Settings `p.pad` dispatches through `WC.SettingsPage` methods so a `SettingsPage.lua` re-run (`SettingsPage.lua:939`) seamlessly rebinds to the newly built `page`.
 5. **Visible cold Compendium work:**
    - `Checklist.C.Read()` keeps its `readJob` handle and opts into `WC.Background(..., combat = watched())` under the existing `WC.SLICE` headroom budget; hidden warmup and speculative prefetch remain paused in combat.

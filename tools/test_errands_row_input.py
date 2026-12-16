@@ -32,7 +32,7 @@ local window = CreateFrame("Frame", nil, UIParent)
 window.pages = { [1] = { pad = { scroll = function() end, menu = true } }, [3] = PAGE }
 WC.IsFocused = function(f) return f == window end
 local function prompts(i)
-    window.currentTab = i
+    window:SetAttribute("tab", i)
     return WC.WindowKeys.KeyPrompts(window)
 end
 local mouse = true

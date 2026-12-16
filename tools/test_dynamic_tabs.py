@@ -216,7 +216,7 @@ assert(WCTalkingWatch.slot=="")
 tap(2)
 assert(board.title:GetText()=="Speaking to Tab c9" and board.rows[1].detail:GetText():find("15/15"))
 pad("PADRSHOULDER")
-assert(win.currentTab==1)
+assert(win:GetAttribute("tab")==1)
 for _,slot in ipairs(WC.Conversations.list) do
     tap(2)
     assert(WCTalkingWatch.slot==slot)

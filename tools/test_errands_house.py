@@ -366,13 +366,14 @@ def main():
                 "GetBindingAction = GetBindingAction or function() return '' end "
                 "SecureHandlerSetFrameRef = SecureHandlerSetFrameRef or function() end "
                 "SecureHandlerWrapScript = SecureHandlerWrapScript or function() end "
-                "WINDOW.currentTab, WINDOW.pages = 2, { [2] = PAGE } "
+                "WINDOW:SetAttribute('tab', 2) WINDOW.pages = { [2] = PAGE } "
                 "WC.WindowStore = { Window = function() return WINDOW end, Built = function() return WINDOW end, Panel = function() return nil end, PanelProvider = function() return nil end } "
                 "WC.Drawer = { Open = function() return false end, Close = function() end, CancelHold = function() end } "
                 "WC.Companion.window = function() return WINDOW end "
                 "WC.Companion.built = function() return WINDOW end "
                 "WC.Perf = { Wrap = function(_, fn) return fn end }")
-    lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Window", "WindowKeys.lua"), encoding="utf-8").read())
+    for rel in ("WowCompanion/Tap.lua", "WowCompanion_Window/WindowKeys.lua"):
+        lua.execute(open(os.path.join(ROOT, "addon", rel), encoding="utf-8").read())
     mo = lua.execute(MOUSE)
     problems = []
 

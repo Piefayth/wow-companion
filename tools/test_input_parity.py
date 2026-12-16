@@ -186,7 +186,7 @@ assert(count == before + 2, "named command must consume exactly one release")
 
     lua.execute(r"""
 CHAT = CreateFrame("Frame", nil, UIParent)
-CHAT.currentTab = 1
+CHAT:SetAttribute("tab", 1)
 SLOT, FOCUS, MOUSE, FIGHT = "one", true, false, false
 local noop = function() end
 BOUND = {}
@@ -240,8 +240,9 @@ CHAT.pad = {
     prompts = function() return { WC.Jobs.CancelPrompt() } end,
 }
 """)
-    with open(os.path.join(win_addon, "WindowKeys.lua"), encoding="utf-8") as source:
-        lua.execute(source.read())
+    for path in (os.path.join(win_addon, "..", "WowCompanion", "Tap.lua"), os.path.join(win_addon, "WindowKeys.lua")):
+        with open(path, encoding="utf-8") as source:
+            lua.execute(source.read())
     lua.execute(r"""
 WC.WindowKeys.MountLegend(CHAT)
 local wk = WC.Kept("Window/Keys").keys

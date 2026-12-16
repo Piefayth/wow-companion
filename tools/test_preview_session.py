@@ -26,6 +26,8 @@ from wowsim.link import (
 WIDGETS = """
 function issecretvalue() return false end
 local methods = {}
+function methods:GetAttribute(key) return self.attrs[key] end
+function methods:SetAttribute(key, value) self.attrs[key] = value end
 function methods:GetLeft() return nil end
 function methods:GetName() return self.name end
 function methods:SetFrameStrata(strata) self.strata = strata end
@@ -44,7 +46,7 @@ function methods:IsShown() return self.shown end
 function methods:IsVisible() return self.shown and (not self.parent or self.parent:IsVisible()) end
 local widgets = {}
 local function widget(kind, parent)
-    local w = setmetatable({kind=kind, parent=parent, shown=true}, {__index=methods})
+    local w = setmetatable({kind=kind, parent=parent, shown=true, attrs={}}, {__index=methods})
     widgets[#widgets+1] = w
     return w
 end
@@ -96,7 +98,8 @@ class Game:
             end
             WC.AfterCombat = function(fn) deferred = fn end
             win = CreateFrame("Frame", nil, UIParent)
-            win.shown, win.opening, win.currentTab = false, 0, 2
+            win.shown, win.opening = false, 0
+            win:SetAttribute("tab", 2)
             win.pages = {CreateFrame("Frame", nil, win), CreateFrame("Frame", nil, win)}
             win.Tabs = {{Text={GetText=function() return "Chat" end}}, {Text={GetText=function() return "Settings" end}}}
             function win:GetLeft() return 1 end
@@ -108,7 +111,7 @@ class Game:
             function logFrame() return win end
             WC.Companion = { built=logFrame,
                 ShowTab=function(tab)
-                    win.currentTab=tab=="Chat" and 1 or 2
+                    win:SetAttribute("tab", tab=="Chat" and 1 or 2)
                     if tab=="Chat" and drawPage then drawPage() end
                 end }
             WC.Tap = { Fire=function() win.shown=not win.shown if win.shown then win.opening=win.opening+1 end end }
@@ -155,7 +158,7 @@ class Game:
         assert self.lua.eval('WC.Style.Name()') == "old 1"
         assert self.lua.eval("WC.Style.NEW") is None
         assert self.g.branchOnly is None and self.g.WC.Companion.extra is None
-        assert not self.g.win.shown and self.g.win.currentTab == 2
+        assert not self.g.win.shown and self.lua.eval('win:GetAttribute("tab")') == 2
 
 
 def lifecycle():
@@ -189,7 +192,7 @@ def lifecycle():
     g.WC.Tap.Fire()
     g.WC.Tap.Fire()
     assert "player has the Companion window open" in game.load("third", "second")
-    assert g.win.shown and g.win.currentTab == 1 and g.undos == 2
+    assert g.win.shown and game.lua.eval('win:GetAttribute("tab")') == 1 and g.undos == 2
     assert game.lua.eval("WC.Style.Name()") == "old 1"
     g.WC.Tap.Fire()
     assert game.load("third", "second").startswith("PREVIEW")

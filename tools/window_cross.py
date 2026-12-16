@@ -19,6 +19,7 @@ import luagame
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 KEYS = os.path.join(ROOT, "addon", "WowCompanion_Window", "WindowKeys.lua")
+TAP = os.path.join(ROOT, "addon", "WowCompanion", "Tap.lua")
 
 # the window's keys (WindowKeys.lua) on the stand-in: its bindings a table, its page the one given
 STANDIN = r"""
@@ -210,6 +211,7 @@ end
 def load(lua):
     """WindowKeys and the walk into a tool page's test (the window, WINDOW, showing PAGE)."""
     lua.execute(STANDIN)
+    lua.execute(open(TAP, encoding="utf-8").read())
     luagame.rows(lua)
     lua.execute(open(KEYS, encoding="utf-8").read())
     lua.execute(WALK)

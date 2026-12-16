@@ -366,7 +366,8 @@ WC.AuctionPlan = function() return { { key = "8170", id = 8170, name = "Rugged L
 
 WINDOW = CreateFrame("Frame", "WowCompanionLog", UIParent)
 WINDOW:SetSize(820, 560)
-WINDOW.currentTab = 1
+WINDOW:SetAttribute("tab", 1)
+WINDOW:SetAttribute("panelTab", 1)
 WINDOW.headerBand = CreateFrame("Frame", nil, WINDOW)
 WINDOW.headerBand:SetSize(800, 32)
 WINDOW.convWell = CreateFrame("Frame", nil, WINDOW.headerBand)
@@ -570,7 +571,7 @@ def panel_runtime() -> Any:
         "WowCompanion_Errands/ErrandsPages.lua", "WowCompanion_Counter/AuctionBuy.lua",
         "WowCompanion_Counter/AuctionCounter.lua", "WowCompanion_Counter/MailPlaces.lua",
         "WowCompanion_Counter/CounterPages.lua", "WowCompanion/Motion.lua",
-        "WowCompanion_Window/WindowStore.lua", "WowCompanion_Window/WindowKeys.lua",
+        "WowCompanion/Tap.lua", "WowCompanion_Window/WindowStore.lua", "WowCompanion_Window/WindowKeys.lua",
         "WowCompanion_Panels/PanelBuild.lua", "WowCompanion_Panels/Panel.lua",
     ))
     lua.execute("WC.WindowStore.SetBuilt(WINDOW); WC.WindowStore.SetWindowBuilder(function() return WINDOW end); WowCompanion_ViewSlot = function() return VIEW_SLOT end")
@@ -724,7 +725,13 @@ local function makeHandle(frame)
 		GetParent = function() return frame.parent and makeHandle(frame.parent) or nil end,
 		Hide = function() local prev = SECURE_EXEC SECURE_EXEC = true frame:Hide() SECURE_EXEC = prev end,
 		Show = function() local prev = SECURE_EXEC SECURE_EXEC = true frame:Show() SECURE_EXEC = prev end,
-		SetAttribute = function(_, k, v) frame.attrs[k] = v end,
+		SetAttribute = function(_, k, v)
+			frame.attrs[k] = v
+			local prev = SECURE_EXEC
+			SECURE_EXEC = false
+			TRIGGER(frame, "OnAttributeChanged", k, v)
+			SECURE_EXEC = prev
+		end,
 	}
 end
 local function runSnippet(frame, code, extra)
@@ -1035,7 +1042,6 @@ WC.Problem = function(msg) error("WC.Problem: " .. tostring(msg), 2) end
 WC.Problems = function() return {} end
 WC.ProviderProblems = function() return {} end
 WC.Chat = { Line = function() end }
-WC.Tap = { Fire = function() end }
 WC.Pad = { State = function() return nil, {} end, Chord = function() return {} end }
 WC.Companion = {
 	LOG_KEEP = 300, modules = function() return {} end, clear = function() end,
@@ -1112,6 +1118,9 @@ def combat_engine(locked: bool) -> Any:
     lua.execute(REAL_WINDOW_HARNESS)
     luagame.engine(lua)
     lua.execute(POST_ENGINE_STUBS)
+    # Core's Tap.lua hands the talk key and the window to each other; a tap's own toggle stays off
+    load_addon_files(lua, ("WowCompanion/Tap.lua",))
+    lua.execute("WC.Tap.Fire = function() end")
     return lua
 
 

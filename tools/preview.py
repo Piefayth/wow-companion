@@ -57,7 +57,7 @@ OWNER = '''WowCompanion_Strip.Send(WC.Link.PreviewOwner and ("OWNER " .. WC.Link
 OPEN = r"""
 local win, why = P.available()
 if not win then return WowCompanion_Strip.Send("BUSY " .. (why or "window unavailable")) end
-local tab = win.currentTab
+local tab = win:GetAttribute("tab")
 local opening
 function P.owns() return win and opening == win.opening and win:IsShown() end
 P.Undo(function() if P.owns() then WC.HidePanel(win) end end)
@@ -79,11 +79,11 @@ P.window = win
 C_Timer.After(%(open_s)s, function()
 	if not P.active() or not P.owns() then return WowCompanion_Strip.Send("BUSY preview window closed") end
 	WC.Companion.ShowTab(%(tab)s)
-	local selected = win.Tabs and win.Tabs[win.currentTab]
+	local selected = win.Tabs and win.Tabs[win:GetAttribute("tab")]
 	if not selected or selected.Text:GetText() ~= %(tab)s then
 		return WowCompanion_Strip.Send("window did not open on " .. %(tab)s)
 	end
-	P.page = win.pages and win.pages[win.currentTab]
+	P.page = win.pages and win.pages[win:GetAttribute("tab")]
 	local ok, err = pcall(function()
 %(setup)s
 	end)

@@ -115,7 +115,7 @@ local function talkEdge(keystate)
 	if held and held < TAP_MAX and not fightTap() then WC.Tap.Fire() end
 end
 -- In a fight a tap shows or hides the window given as the button's frame ref
--- "fightTap" (the Companion window, WindowKeys.lua), from secure code: our
+-- "fightTap" (the Companion window, handed over by Core's Tap.lua), from secure code: our
 -- code may not show a protected window then. Secure code has no clock, but the
 -- state driver is one: every 0.2 s it sets "state-tick" back to its value when
 -- anything changed it (SecureStateDriver.lua's resolveDriver), and each set-back
@@ -159,7 +159,7 @@ WC.AfterCombat(function()
 			end
 			window:Hide()
 		else
-			if panel and window:GetAttribute("onChat") ~= false and window:GetAttribute("panelWant") then
+			if panel and window:GetAttribute("tab") == window:GetAttribute("panelTab") and window:GetAttribute("panelWant") then
 				panel:Show()
 			end
 			window:Show()
@@ -167,6 +167,7 @@ WC.AfterCombat(function()
 	]])
 	RegisterStateDriver(clock, "tick", "0")
 	talkButton:HookScript("OnClick", function(_, _, down) talkEdge(down and "down" or "up") end)
+	WC.Tap.SetKey(talkButton)
 end)
 local TALK_ACTION = "CLICK WCTalkKey:LeftButton"
 
