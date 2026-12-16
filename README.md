@@ -19,8 +19,11 @@ and streaming dictation.
 
 ## Install
 
-Download the [latest release](https://github.com/Piefayth/wow-companion/releases/latest), unzip, run `wow-companion-setup.exe`,
-and press "Install the addons into the game" on its Game card. Then fully restart the game.
+Already using WoW Companion? Follow **Update** below before installing this release.
+
+For a first install, unzip the [latest release](https://github.com/Piefayth/wow-companion/releases/latest),
+run `wow-companion-setup.exe` and choose **Save and install**. When it finishes, choose
+**Start now**, fully restart WoW and use `/reload` when prompted to save your account.
 
 Install the addons only that way (or `wow-companion install <the game's Interface\AddOns folder>`):
 copying the release's `addon` folders into the game by hand cannot work, since the companion
@@ -29,8 +32,25 @@ install writes.
 
 ## Update
 
-Quit the companion (its tray icon, Quit), unzip the new release, run its
-`wow-companion-setup.exe`, install the addons again from there, then Start. In the game, `/reload` (or fully restart the game if the install output says new addon folders were added).
+**One-time mailbox update.** The new companion refuses the previous format of
+`Mail.lua`. Install preserves an existing copy, so a restart or `/reload` alone
+will leave messages stuck.
+
+1. Let all requests finish and check that the replies are in chat. Exit WoW normally
+   so it saves them. Quit the old companion from its tray icon or run `wow-companion stop`.
+2. Once stopped, remove `%LOCALAPPDATA%\wow-companion\restart.request` if present.
+   In the Forever game folder delete `Interface\AddOns\WowCompanion_Mailbox\Mail.lua`.
+   Keep your SavedVariables and the companion's `inbox.json` and `ledger.json`.
+3. Unzip the new release. In its `wow-companion-setup.exe`, choose **Save and install**
+   and wait for success. This creates an empty mailbox for the companion to rebuild.
+4. Choose **Start now** (or run `wow-companion start`) to start the watcher, then
+   launch WoW. The watcher starts the companion as the game opens.
+
+**Coming directly from v0.6.4?** That release also predates account-bound mail.
+After step 2, once all replies are saved in game, move the old `inbox.json` and
+`ledger.json` from `%LOCALAPPDATA%\wow-companion` to a backup folder. After step 3,
+keep the companion stopped, log in once, use `/reload` to save the account and
+exit WoW normally. Then do step 4.
 
 ## Settings
 

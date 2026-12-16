@@ -366,9 +366,10 @@ for the warm call profile or `--saves` to measure a copy of this PC's saves.
   in 10 minutes. `stop` ends companion and watcher cleanly. A second `run` refuses. Logs:
   `%LOCALAPPDATA%\wow-companion\companion.log`, `crash.log` (crashes), `failures.log` (what
   fails without crashing; an agent run that failed, why, its files kept in `runs\failed\<job>\`, the newest 20).
-- **Never kill it.** `wow-companion restart` asks it to move onto the newest build: it waits
-  for no button held and nothing said still unfinished, starts the new copy, and the old one
-  leaves its agents running and exits. **A request outlives the copy that started it**
+- **Never kill it.** For compatible builds, `wow-companion restart` waits for speech
+  to finish and buttons to be released. Each request starts one handover attempt.
+  A refusal leaves the incumbent running. Resolve the logged error before asking again.
+  On success the old copy leaves its agents running and exits. **A request outlives the copy that started it**
   (`src/runs.rs`). Killing it has wedged a Bluetooth headset's voice link.
 - `wow-companion doctor` checks the whole chain in seconds. Run it first when something seems
   broken. `loaded` says whether the running game has loaded the last install.
@@ -402,13 +403,15 @@ one screen strip. SavedVariables reach disk on reload and logout. The measured
 - **One writer** in `src/channel.rs` and `src/inbox.rs` owns numbered writes,
   Mail and slot bells. Admission reads the sole client, install, Link account,
   owner, load count and process start directly through `session::Session::now`.
-  Each event keeps that destination. The writer checks it again at commit and
+  The courier admits voice events off the pad thread. The ledger binds submissions
+  before taking its lock. Each event keeps that destination. The writer checks it again at commit and
   before each replacement. A changed process with the same load count keeps
   the write count and drops the old live messages.
 - **Observation** starts before the first watcher broadcast. The watcher uses
   process and file changes to decide when to parse the save. A path or mtime
-  change across a read discards that read, even at startup. A stable malformed
-  save fails validation. The sender retries transient I/O, reports a persistent
+  change across a read discards that read, even at startup. A sharing conflict
+  retries with a fresh process check. A stable malformed save fails validation.
+  The sender retries transient I/O, reports a persistent
   refusal once and waits for the process, save or journal to change.
 - **Persistence** starts with `inbox.json`. Each held key keeps its highest revision
   and either a value or an explicit absence. Equal content can advance the revision
@@ -455,7 +458,9 @@ one screen strip. SavedVariables reach disk on reload and logout. The measured
 - **Verification** uses `src/channel_harness.rs` and `tools/test_channel_replay.py`
   to replay publications, clears, rings, reads and decisions through Link.
   Keep the companion and addons on the same protocol. Takeover rejects nonempty
-  Mail without the publication header or ahead of the journal.
+  Mail without the publication header or ahead of the journal. For the first
+  upgrade follow **Update** in README.md. Stop after a clean game exit, remove
+  the old Mail.lua, install, start the watcher and then launch WoW.
 - **SavedVariables** supply character, bars, chords, macros, spellbook, reach, steps
   run, addon errors and channel counts. A pending `look` resumes after the requested reload.
   For queued follow-ups each engine announces a ticket. Only the parent turn picks it up

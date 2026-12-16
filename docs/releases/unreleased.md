@@ -1,0 +1,22 @@
+# WoW Companion
+
+## Before updating
+
+The mailbox format changed. Update the companion and addons together. A running
+companion cannot switch to this version with `restart`.
+
+1. Wait for all requests to finish and check that every reply appears in chat.
+   Exit WoW normally to save your conversations, then choose **Quit** in the
+   companion tray menu or run `wow-companion stop`.
+2. Remove `%LOCALAPPDATA%\wow-companion\restart.request` if present. Delete
+   `Interface\AddOns\WowCompanion_Mailbox\Mail.lua` in the Forever game folder.
+   Keep your game saves. Keep `inbox.json` and `ledger.json` for account-bound mail.
+3. Unzip this release, run its `wow-companion-setup.exe` and choose **Save and install**.
+   Wait for installation to finish. It creates a fresh `Mail.lua` only when the file is missing.
+4. Choose **Start now** or run `wow-companion start`, then launch WoW.
+
+If you are upgrading directly from v0.6.4, the older journals and Link save also
+need attention. After step 2, with all replies saved in game, move `inbox.json`
+and `ledger.json` from `%LOCALAPPDATA%\wow-companion` to a backup folder. After
+step 3, log in with the companion stopped, use `/reload` once to save your
+account, then exit WoW normally before step 4.
