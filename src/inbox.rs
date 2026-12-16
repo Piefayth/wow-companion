@@ -767,6 +767,9 @@ mod tests {
         let after = json(&ledger);
         start().unwrap();
         assert_eq!(json(&ledger), after);
+        crate::session::before_watch(None, || panic!("queued cancellation read the session"), || {
+            assert!(!ledger::cancel("", 42).unwrap().is_empty());
+        });
         println!("recovered twice");
     }
 

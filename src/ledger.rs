@@ -843,24 +843,31 @@ pub(crate) fn interrupt(slot: &str, req: u64) -> io::Result<bool> {
 }
 
 pub(crate) fn cancel(slot: &str, req: u64) -> io::Result<Vec<(u64, String, State)>> {
-    let destination = session::destination();
-    let mut guard = LEDGER.lock().unwrap_or_else(|p| p.into_inner());
-    if let Some(store) = guard.as_mut() {
-        if store.book.state(req, slot).is_some() {
+    let mut destination = None;
+    loop {
+        let mut guard = LEDGER.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(store) = guard.as_mut().filter(|s| s.book.state(req, slot).is_some()) {
             return store.change(|book| book.cancel(slot, req));
         }
+        let Some(words) = jobs::heard(req, slot) else { return Ok(Vec::new()) };
+        let end = (req, slot.to_owned(), State::Cancelled);
+        if let Some(store) = guard.as_mut().filter(|s| s.book.account.is_some()) {
+            // Only spoken words need a new line. Recheck ownership in case
+            // submission finished while we were reading its destination.
+            if !words.is_empty() && destination.is_none() {
+                drop(guard);
+                destination = Some(session::destination());
+                continue;
+            }
+            let line = store.change(|book| {
+                book.jobs.push(end.clone());
+                (!words.is_empty()).then(|| book.number(Line::new(slot, "you", &words).job(req, State::Cancelled)))
+            })?;
+            if let Some(line) = line { (store.outlet.numbered)(destination.flatten(), line); }
+        }
+        jobs::release(req, slot);
+        return Ok(vec![end])
     }
-    let Some(words) = jobs::heard(req, slot) else { return Ok(Vec::new()) };
-    let end = (req, slot.to_owned(), State::Cancelled);
-    if let Some(store) = guard.as_mut().filter(|s| s.book.account.is_some()) {
-        let line = store.change(|book| {
-            book.jobs.push(end.clone());
-            (!words.is_empty()).then(|| book.number(Line::new(slot, "you", &words).job(req, State::Cancelled)))
-        })?;
-        if let Some(line) = line { (store.outlet.numbered)(destination, line); }
-    }
-    jobs::release(req, slot);
-    Ok(vec![end])
 }
 
 pub(crate) fn dictate(job: u64) -> io::Result<bool> {
