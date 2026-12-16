@@ -31,21 +31,28 @@ pub fn wait_for_file(error: &io::Error, start: std::time::Instant) -> bool {
     true
 }
 
-/// Windows can report ERROR_ACCESS_DENIED for both a protected destination
-/// and an open reader. Ask for exclusive DELETE access without modifying it.
 pub(crate) fn replace(part: &Path, path: &Path) -> io::Result<()> {
     let result = std::fs::rename(part, path);
     #[cfg(windows)]
-    if let Err(err) = &result && err.raw_os_error() == Some(5) {
-        use std::os::windows::fs::OpenOptionsExt;
-        const DELETE: u32 = 0x0001_0000;
-        if let Err(conflict) = std::fs::File::options().access_mode(DELETE).share_mode(0).open(path)
-            && transient(&conflict)
-        {
-            return Err(conflict);
-        }
-    }
+    let result = result.map_err(|err| replacement_error(path, err));
     result
+}
+
+#[cfg(windows)]
+fn replacement_error(path: &Path, err: io::Error) -> io::Error {
+    use std::os::windows::fs::OpenOptionsExt;
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    const DELETE: u32 = 0x0001_0000;
+    const FILE_WRITE_DATA: u32 = 2;
+    if err.raw_os_error() != Some(ERROR_ACCESS_DENIED) { return err }
+
+    // DELETE alone opens read-only files. If the destination is writable
+    // or gone, let the caller revalidate before trying to publish again.
+    match std::fs::File::options().access_mode(FILE_WRITE_DATA | DELETE).share_mode(0).open(path) {
+        Ok(_) => io::Error::new(io::ErrorKind::WouldBlock, err),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => io::Error::new(io::ErrorKind::WouldBlock, err),
+        Err(e) => e,
+    }
 }
 
 /// A named mutex belongs to the thread that acquired it.
@@ -594,6 +601,58 @@ pub fn watcher_status() -> Option<String> {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replacement_after_a_reader_closes_or_unlinks_the_target_is_retryable() {
+        use std::{fs, os::windows::fs::OpenOptionsExt};
+        let root = std::env::temp_dir().join(format!("wc-reader-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let path = root.join("Mail.lua");
+        let part = root.join("stage");
+        fs::write(&part, "new").unwrap();
+        fs::write(&path, "old").unwrap();
+        let held = fs::File::options().read(true).share_mode(1).open(&path).unwrap(); // FILE_SHARE_READ
+        let denied = || {
+            let err = fs::rename(&part, &path).unwrap_err();
+            assert_eq!(err.raw_os_error(), Some(5));
+            err
+        };
+        let conflict = replacement_error(&path, denied());
+        let (closed, gone) = (denied(), denied());
+        drop(held);
+        let closed = replacement_error(&path, closed);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "old");
+        fs::remove_file(&path).unwrap();
+        let gone = replacement_error(&path, gone);
+        fs::remove_dir_all(root).unwrap();
+        assert_eq!(conflict.raw_os_error(), Some(32));
+        assert!(transient(&closed) && transient(&gone), "closed {closed}, deleted {gone}");
+    }
+
+    #[test]
+    fn replacement_of_read_only_files_and_directories_stays_denied() {
+        use std::fs;
+        let root = std::env::temp_dir().join(format!("wc-denied-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let path = root.join("Mail.lua");
+        let part = root.join("stage");
+        fs::write(&part, "new").unwrap();
+        fs::write(&path, "old").unwrap();
+        let original = path.metadata().unwrap().permissions();
+        let mut protected = original.clone();
+        protected.set_readonly(true);
+        fs::set_permissions(&path, protected).unwrap();
+        let file = replace(&part, &path).unwrap_err();
+        fs::set_permissions(&path, original).unwrap();
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        let directory = replace(&part, &path).unwrap_err();
+        fs::remove_dir_all(root).unwrap();
+        for err in [file, directory] {
+            assert_eq!(err.raw_os_error(), Some(5));
+            assert!(!transient(&err));
+        }
+    }
 
     #[test]
     fn a_lock_is_seen_by_everyone_and_taken_once() {
