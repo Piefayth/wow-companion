@@ -6,8 +6,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import crafts  # noqa: E402
-import gamedata as gd  # noqa: E402
-import itemdb  # noqa: E402
+import game  # noqa: E402
 import recipes  # noqa: E402
 
 
@@ -29,7 +28,7 @@ def sla(spell, line, yellow, grey, acquire="0"):
 
 
 def item(i, name, skill=0, rank=0):
-    return itemdb.Item(int(i), "live", name, *(None,) * 8, int(skill), int(rank), None, None, None, "")
+    return game.Item(int(i), "live", name, *(None,) * 8, int(skill), int(rank), None, None, None)
 
 
 TABLES = {
@@ -65,8 +64,10 @@ TABLES = {
 
 
 def check_gamedata():
-    gd.table = TABLES.__getitem__
-    itemdb.every = lambda: {it.id: it for it in TABLES["items"]}
+    game.db2_table = TABLES.__getitem__
+    game.items_every = lambda: {it.id: it for it in TABLES["items"]}
+    eff_by_id = {r["ID"]: r for r in TABLES["ItemEffect"]}
+    game.item_effects = lambda: [(int(r["ItemID"]), eff_by_id[r["ItemEffectID"]]) for r in TABLES["ItemXItemEffect"]]
     recipes.CRAFTS = None
     c = recipes.crafts()
     assert c["19047"]["makes"] == [("15407", 2)], c["19047"]
@@ -82,7 +83,7 @@ def check_gamedata():
     assert (c["17187"]["cooldown"], c["17187"]["shared"]) == (169200000, "Transmute - Alchemy")
     # an item used up by its use is a reagent
     assert c["20040"]["reagents"] == [("16203", 1.0)] and c["20040"]["makes"] == [("16202", 3)], c["20040"]
-    assert gd.hours(255600000) == "71 h" and gd.hours(500) == "0.5 s" and gd.hours(600000) == "10 min"
+    assert game.format_duration(255600000) == "71 h" and game.format_duration(500) == "0.5 s" and game.format_duration(600000) == "10 min"
 
 
 def check_margin():

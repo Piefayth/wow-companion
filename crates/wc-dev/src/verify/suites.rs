@@ -201,7 +201,7 @@ pub fn changed(paths: &Set, areas: &Graph) -> Set {
                     | "plan_replay.py"
                     | "audit_npc_guides.py"
                     | "audit_service_approach.py" => "nav",
-                    "items.py" | "itemdb.py" | "item_availability.py" => "market mcp compendium",
+                    "item_availability.py" => "market mcp compendium",
                     "market.py"
                     | "auctions.py"
                     | "auction_catalogue.py"
@@ -263,6 +263,7 @@ pub fn changed(paths: &Set, areas: &Graph) -> Set {
                 _ if tail.starts_with("mcp/live/") => "agent mcp nav market",
                 "mcp/python.rs" => "agent mcp market compendium",
                 "compendium.rs" => "agent mcp compendium",
+                _ if tail == "items.rs" || tail.starts_with("items/") => "agent mcp market compendium nav motion",
                 _ if matches!(dir, "mcp" | "agent" | "stream" | "agent.rs" | "context.rs" | "mcp.rs") => "agent mcp",
                 _ => "all",
             },

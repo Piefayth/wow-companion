@@ -51,7 +51,6 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import game  # noqa: E402
-import itemdb  # noqa: E402
 import saves  # noqa: E402
 import scan_math  # noqa: E402
 import market  # noqa: E402
@@ -144,7 +143,7 @@ def item_id(word):
     word = word.strip('"')
     if word.isdigit():
         return int(word)
-    hits = itemdb.named(word)
+    hits = game.items_named(word)
     if not hits:
         sys.exit(f"no item named {word!r}")
     return hits[0]
@@ -160,10 +159,10 @@ def home_scans():
     return sorted((s for s in market.scans().values() if s["house"] == game.house()), key=lambda s: s["taken"])
 
 
-def settle(claim, made, by, scan_list, record):
+def settle(claim, made, by, scan_list, record, item=None):
     """(value, whether a scan or the record can settle it yet)."""
-    kind, item, op, number = claim_of(claim)
-    item = item_id(item)
+    kind, item_word, op, number = claim_of(claim)
+    item = item if item is not None else item_id(item_word)
     after = [s for s in scan_list if s["taken"] >= by]
     if not after:
         return None, False
@@ -204,7 +203,7 @@ def score(j, record=None):
         if record is None and claim_of(p["claim"])[0] == "sold":
             print(f"{key}: no trade record of this moment to settle it by")
             continue
-        value, ready = settle(p["claim"], p["made"], p["by"], scan_list, record)
+        value, ready = settle(p["claim"], p["made"], p["by"], scan_list, record, item=p.get("item"))
         if not ready:
             print(f"{key}: waiting for a scan after {time.strftime('%m-%d %H:%M', time.localtime(p['by']))}")
             continue
@@ -403,9 +402,9 @@ def update(a):
             sys.exit("the claim is one line the scans settle: see the docstring (floor 13760 <= 2s50c, listed 13760 >= 400)")
         if a.p is None or not 0 <= a.p <= 1 or a.hours is None:
             sys.exit("--p (0 to 1) and --hours are needed")
-        item_id(claim_of(a.claim)[1])
+        resolved_item = item_id(claim_of(a.claim)[1])
         key = new_id(j, "P")
-        j["predictions"][key] = {"belief": a.subject, "claim": a.claim.strip(), "p": a.p, "made": now,
+        j["predictions"][key] = {"belief": a.subject, "claim": a.claim.strip(), "item": resolved_item, "p": a.p, "made": now,
                                  "by": hours_or_time(a.hours), "why": a.why,
                                  # the request's round and model that made it (src/agent.rs ROUND_ENV)
                                  **({"author": os.environ["WOW_COMPANION_ROUND"]} if os.environ.get("WOW_COMPANION_ROUND") else {})}

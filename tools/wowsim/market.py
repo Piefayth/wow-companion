@@ -406,17 +406,6 @@ C_AuctionHouse = setmetatable({
 
 COUNTER_GAME = r"""
 REGIONS = FRAMES
-function MOUSE_EVENT(marker, event)
-	local surface = marker.surface
-	local b = surface and surface:IsVisible() and surface or marker
-	local function fire(name) TRIGGER(b, name, "LeftButton") end
-	if b == surface and event == "OnClick" then
-		fire("PreClick")
-		local text = b:GetAttribute("macrotext1")
-		if text and text ~= "" then assert(loadstring(assert(text:match("^/run (.+)$"))))() end
-		fire("PostClick")
-	else fire(event) end
-end
 function CHECK_ROW_INPUT(tool, pad)
 	local it = tool:Chosen()
 	if not it or tool.formFocus or InCombatLockdown() then return end
@@ -466,23 +455,6 @@ function HOVER_ROW(tool, row, on)
 	local event = on and "OnEnter" or "OnLeave"
 	TRIGGER(b, event)
 	tool:Draw()
-end
-function FrameCreated(f, template)
-	if not template or not template:find("SecureActionButtonTemplate", 1, true) then return end
-	function f:Click(button, down)
-		down = not not down
-		TRIGGER(self, "PreClick", button, down)
-		if down == SecureActionButton_ShouldUseOnKeyDown(self) then
-			for line in tostring(self.attrs.macrotext1 or self.attrs.macrotext or ""):gmatch("[^\n]+") do
-				local run = line:match("^/run (.*)$")
-				local name, edge = line:match("^/click (%S+) LeftButton ?(%S*)$")
-				if run then assert(loadstring(run))()
-				elseif name then _G[name]:Click("LeftButton", edge == "true")
-				else error("a macro line the stand-in cannot run: " .. line) end
-			end
-		end
-		TRIGGER(self, "PostClick", button, down)
-	end
 end
 function TIP(row)
 	if not GameTooltip.shown then return "hidden" end
@@ -565,16 +537,10 @@ function FIT(tool, pageWidth)
 	return bad
 end
 GetMouseFoci = function() return { HOVER } end
-KEYDOWN = true
-function SecureActionButton_ShouldUseOnKeyDown(s)
-	local u = s.attrs and s.attrs.useOnKeyDown
-	if u == nil then return KEYDOWN end
-	return u
-end
 function MOUSE(b, seconds)
-	for _, c in ipairs(b.clicks or {}) do if c == "LeftButtonDown" then b:Click("LeftButton", true) end end
+	BUTTON_EVENT(b, "LeftButton", true, false)
 	CLOCK = (CLOCK or 0) + (seconds or 0)
-	b:Click("LeftButton", false)
+	BUTTON_EVENT(b, "LeftButton", false, false)
 end
 geterrorhandler = function() return function(e) error(e, 0) end end
 BROWSES, BROWSED = {}, {}
