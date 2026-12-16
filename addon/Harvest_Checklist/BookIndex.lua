@@ -10,14 +10,8 @@ C.BookIndex = FX
 FX.SHOWN = 100 -- a search's rows made, in its order (findRows)
 
 local function newPersonal() return {byMap={},byQuest={},services={},search={}} end
-local function migratePersonal(_, from, tx)
-	if from == 19 then
-		C.Checkpoint.DropDir(tx, "index", "byItem")
-		C.Checkpoint.DropDir(tx, "index", "rewards")
-	end
-end
 FX.personal = FX.personal or newPersonal()
-if C.Kept then C.Kept("index", FX, "personal", newPersonal, migratePersonal) end
+if C.Kept then C.Kept("index", FX, "personal", newPersonal) end
 function FX.root() return FX.personal end
 function FX.hasPersonalItem(id) return C.Checkpoint.Has(C.Journal("book").items, id) end
 function FX.pinItem(id, delta) C.Checkpoint.Pin(C.Journal("book").items, id, delta) end
