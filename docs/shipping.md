@@ -578,6 +578,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wc-dev/tests/shipping.rs
 - crates/wowsim-core/Cargo.lock
 - crates/wowsim-core/Cargo.toml
+- crates/wowsim-core/build.rs
 - crates/wowsim-core/src/addons.lua
 - crates/wowsim-core/src/api.rs
 - crates/wowsim-core/src/art.lua
@@ -585,6 +586,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wowsim-core/src/bin/wowsim.rs
 - crates/wowsim-core/src/boot.rs
 - crates/wowsim-core/src/cbor.lua
+- crates/wowsim-core/src/count.h
 - crates/wowsim-core/src/fixtures.lua
 - crates/wowsim-core/src/inspect.rs
 - crates/wowsim-core/src/inventory.lua
@@ -597,7 +599,6 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - crates/wowsim-core/src/text.rs
 - crates/wowsim-core/src/tree.rs
 - crates/wowsim-core/src/vm.rs
-- crates/wowsim-core/src/vm/count.rs
 - crates/wowsim-core/src/widgets.lua
 - crates/wowsim-core/src/world.lua
 - crates/wowsim-core/tests/engine.rs

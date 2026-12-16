@@ -3,13 +3,18 @@ local getinfo, gc = debug.getinfo, collectgarbage
 local P = { armed = false, phases = {} }
 _INPUT_LATENCY = P
 local counting = ...
-local counts = {0, 0, 0, nil, nil}
 local wall = debugprofilestop
 if counting then
-    debug.counter(counts)
-    -- Instructions per millisecond measured on the player's PC with the Lua 5.1
-    -- table, string and arithmetic benchmark. A fixed clock for frame budgets.
-    function debugprofilestop() return counts[1] / 127809 end
+	debug.counter()
+	-- The nearest power of two to this PC's measured 127809 instructions/ms.
+	-- Equal spans must subtract exactly, even at different offsets (WC.Perf.Call).
+	function debugprofilestop() return debug.instructions() / 2^17 end
+	math.randomseed(1)
+	local calendar = date
+	function date(format, at)
+		format = format or "%c"
+		return calendar(format:sub(1, 1) == "!" and format or "!" .. format, at or time())
+	end
 end
 
 local library = setmetatable({}, { __mode = "k" })
@@ -29,42 +34,43 @@ end
 
 local phase
 local function sample(value)
-    local prof = P.profile
-    if type(value) ~= "number" then
-        local name = value or "?"
-        prof.api[name] = (prof.api[name] or 0) + 1
-        return
-    end
-    local seen, level = {}, 2
-    while true do
-        local info = getinfo(level, "S")
-        if not info then break end
-        if info.what == "Lua" then
-            local key = info.short_src .. ":" .. info.linedefined
-            if not seen[key] then
-                seen[key] = true
-                prof.incl[key] = (prof.incl[key] or 0) + value
-            end
-            if level == 2 then prof.self[key] = (prof.self[key] or 0) + value end
-        end
-        level = level + 1
-    end
+	local prof = P.profile
+	if type(value) ~= "number" then
+		local name = value or "?"
+		prof.api[name] = (prof.api[name] or 0) + 1
+		return
+	end
+	local seen, level = {}, 2
+	while true do
+		local info = getinfo(level, "S")
+		if not info then break end
+		if info.what == "Lua" then
+			local key = info.short_src .. ":" .. info.linedefined
+			if not seen[key] then
+				seen[key] = true
+				prof.incl[key] = (prof.incl[key] or 0) + value
+			end
+			if level == 2 then prof.self[key] = (prof.self[key] or 0) + value end
+		end
+		level = level + 1
+	end
 end
 
 local function phased(name, fn)
-    return function(...)
-        if not P.armed or phase then return fn(...) end
-        phase = true
-        counts[4], counts[5] = library, P.sampling and sample or nil
-        local before, start = gc("count"), not counting and wall()
-        local ok, err = pcall(fn, ...)
-        local bytes = (gc("count") - before) * 1024
-        local ms = start and wall() - start or 0
-        P.phases[#P.phases + 1] = {name=name, ours=counts[2], api=counts[3], bytes=bytes, ms=ms}
-        counts[2], counts[3], counts[4], counts[5] = 0, 0, nil, nil
-        phase = false
-        if not ok then error(err, 0) end
-    end
+	return function(...)
+		if not P.armed or phase then return fn(...) end
+		phase = true
+		if counting then debug.counter(library, P.sampling and sample) end
+		local before, start = gc("count"), not counting and wall()
+		local ok, err = pcall(fn, ...)
+		local bytes = (gc("count") - before) * 1024
+		local ms = start and wall() - start or 0
+		local ours, api
+		if counting then ours, api = debug.counter() end
+		P.phases[#P.phases + 1] = {name=name, ours=ours or 0, api=api or 0, bytes=bytes, ms=ms}
+		phase = false
+		if not ok then error(err, 0) end
+	end
 end
 -- every entry point the simulator's host calls by name, so each dispatch is one phase
 local dispatch = debug.getregistry().dispatch
@@ -81,13 +87,13 @@ function P.Arm(profile)
 	P.sampling = not not profile
 	gc("collect")
 	gc("stop")
-    P.armed = true
+	P.armed = true
 end
 function P.Quiet(fn)
-    debug.sethook()
-    local state = fn()
-    if counting then debug.counter(counts) end
-    return state
+	debug.sethook()
+	local state = fn()
+	if counting then debug.counter() end
+	return state
 end
 function P.Disarm()
 	P.armed = false
