@@ -81,9 +81,39 @@ def test_every_input():
     assert not failed, "\n".join(failed)
 
 
+def test_setup_only_settles_at_boundaries():
+    """Sim.open() settles after navigation, explicit WAITs and once after setup, not per step."""
+    ticks = []
+
+    class FakeSession:
+        def call(self, *_, **__):
+            pass
+
+        def script(self, *_, **__):
+            pass
+
+        def tick(self, frames=1):
+            ticks.append(frames)
+
+    sim = il.Sim.__new__(il.Sim)
+    sim.s = FakeSession()
+    sim.run = lambda op: None
+    sim.open("controller", "counter:front", [il.pad("DOWN")] * 4)
+    assert ticks == [il.SETTLE, il.SETTLE], f"expected 2 settles for 4 cursor steps, got {ticks}"
+    ticks.clear()
+    sim.open("controller", "counter:buy", il.TRADE_GOODS)
+    assert ticks == [il.SETTLE, il.SETTLE, il.SETTLE], f"expected 3 settles for TRADE_GOODS, got {ticks}"
+
+
+def test_full_bag_sell_and_broad_home_search():
+    """Coverage guards: house.sell opens Sell on FULL_BAG and home.search measures broad 'f'."""
+    assert il.FULL_BAG in il.SCENARIOS["house.sell"], "house.sell must exercise FULL_BAG"
+    assert il.SCENARIOS["home.search"][3] == [il.key("f")], "home.search must measure broad 'f'"
+
+
 def test_a_planted_slowdown_fails_the_gate():
     sid = "tab.r1.compendium-counter"
-    mode, screen, setup, ops = il.SCENARIOS[sid]
+    mode, screen, setup, ops, *_ = il.SCENARIOS[sid]
     sim = il.Sim()
     try:
         sim.s.script("""
@@ -99,5 +129,7 @@ def test_a_planted_slowdown_fails_the_gate():
 
 
 if __name__ == "__main__":
+    test_setup_only_settles_at_boundaries()
+    test_full_bag_sell_and_broad_home_search()
     test_every_input()
     test_a_planted_slowdown_fails_the_gate()

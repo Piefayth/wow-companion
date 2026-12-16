@@ -66,14 +66,20 @@ fn main() {
     edit(
         "lstate.h",
         "stringtable strt;",
-        "stringtable strt; unsigned int serial; struct { lua_Number clock, ours, api; int active, profile; } counts;",
+        "stringtable strt; unsigned int serial; struct { lua_Number clock, ours, api; int active, profile, clock_on, last_addon; const void *last_proto; } counts;",
     );
     edit(
         "lstate.c",
         "L->tt = LUA_TTHREAD;",
         "L->tt = LUA_TTHREAD; L->hash = g->serial = 0;
-         g->counts.active = g->counts.profile = 0;
+         g->counts.active = g->counts.profile = g->counts.clock_on = g->counts.last_addon = 0;
+         g->counts.last_proto = NULL;
          g->counts.clock = g->counts.ours = g->counts.api = 0;",
+    );
+    edit(
+        "lvm.c",
+        "const Instruction i = *pc++;",
+        "const Instruction i = *pc++;\n    if (G(L)->counts.clock_on) G(L)->counts.clock++;",
     );
     edit(
         "lgc.c",

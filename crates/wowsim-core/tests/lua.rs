@@ -404,3 +404,33 @@ fn setting_controls_step_and_report_changes() -> mlua::Result<()> {
         )
         .exec()
 }
+
+#[test]
+fn screen_fingerprint_tracks_visible_changes_only() -> mlua::Result<()> {
+    simulator()
+        .lua
+        .load(
+            r#"
+        local f = CreateFrame("Frame", nil, UIParent)
+        f:SetSize(80, 40)
+        f:SetPoint("TOPLEFT", 10, -10)
+        local label = f:CreateFontString()
+        label:SetPoint("CENTER")
+        label:SetText("alpha")
+        local h0 = ScreenFingerprint(f)
+        assert(h0 == ScreenFingerprint(f, nil))
+        label:SetText("beta")
+        local h1 = ScreenFingerprint(f)
+        assert(h1 ~= h0)
+        f:SetAlpha(0.5)
+        local h2 = ScreenFingerprint(f)
+        assert(h2 ~= h1)
+        label:Hide()
+        local h3 = ScreenFingerprint(f)
+        assert(h3 ~= h2)
+        label:SetText("hidden change")
+        assert(ScreenFingerprint(f) == h3)
+    "#,
+        )
+        .exec()
+}

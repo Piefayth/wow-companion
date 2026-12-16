@@ -70,6 +70,13 @@ local function phased(name, fn)
 		local ours, api
 		if counting then ours, api = debug.counter() end
 		P.phases[#P.phases + 1] = {name=name, ours=ours or 0, api=api or 0, bytes=bytes, ms=ms}
+		if name == "frame" then
+			P.frames = P.frames + 1
+			if P.watch and P.frames <= P.observe then
+				P.states[#P.states + 1] = { P.frames, P.Quiet(P.watch) }
+				if P.frames == P.observe then P.sampling = false end
+			end
+		end
 		phase = false
 		if not ok then error(err, 0) end
 	end
@@ -83,13 +90,19 @@ end
 PanelFocus = phased("focus", PanelFocus)
 
 function P.Arm(profile)
-	P.phases = {}
+	P.phases, P.states, P.frames, P.observe, P.watch = {}, {}, 0, 0, nil
 	P.profile = profile and { incl = {}, self = {}, api = {} } or nil
 	-- sampling: the profile collects while true; the caller turns it off before the standing frames
 	P.sampling = not not profile
 	gc("collect")
 	gc("stop")
 	P.armed = true
+end
+function P.Watch(observe, fn)
+	P.observe, P.watch = observe, fn
+	P.states[#P.states + 1] = { P.frames, P.Quiet(fn) }
+	if P.frames >= observe then P.sampling = false end
+	return P.frames
 end
 function P.Quiet(fn)
 	debug.sethook()
@@ -98,12 +111,12 @@ function P.Quiet(fn)
 	return state
 end
 function P.Disarm()
-	P.armed = false
+	P.armed, P.watch = false, nil
 	gc("restart")
-	local out = { phases = P.phases }
+	local out = { phases = P.phases, states = P.states }
 	if P.profile then
 		out.incl, out.self, out.api = P.profile.incl, P.profile.self, P.profile.api
 	end
-	P.phases, P.profile, P.sampling = {}, nil, false
+	P.phases, P.states, P.profile, P.sampling = {}, {}, nil, false
 	return out
 end

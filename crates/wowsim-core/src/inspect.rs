@@ -125,3 +125,62 @@ pub fn audit(t: &Tree) -> Value {
     }
     json!({"frame_count":t.widgets().count(),"visible_fontstrings":labels.len(),"overlap_count":overlaps.len(),"overlaps":overlaps,"overflow_count":overflows.len(),"overflows":overflows})
 }
+
+/// Hash the solved geometry, alpha, text, texture and tint of every visible node under `roots`.
+pub fn fingerprint(t: &mut Tree, roots: &[NodeId]) -> u64 {
+    fn mix_u64(h: &mut u64, v: u64) {
+        *h ^= v;
+        *h = h.wrapping_mul(0x100000001b3);
+    }
+    fn mix_f32(h: &mut u64, v: f32) {
+        let bits = if v == 0.0 { 0 } else { v.to_bits() };
+        mix_u64(h, bits as u64);
+    }
+    fn mix_str(h: &mut u64, s: &str) {
+        mix_u64(h, s.len() as u64);
+        for &b in s.as_bytes() {
+            mix_u64(h, b as u64);
+        }
+    }
+    t.solve();
+    let mut h: u64 = 0xcbf29ce484222325;
+    let mut stack: Vec<NodeId> = Vec::with_capacity(64);
+    for &root in roots.iter().rev() {
+        stack.push(root);
+    }
+    while let Some(id) = stack.pop() {
+        let w = &t[id];
+        let s = w.solved();
+        if !s.visible {
+            continue;
+        }
+        let r = s.rect;
+        let inv = if s.scale != 0.0 { 1.0 / s.scale } else { 1.0 };
+        mix_f32(&mut h, r.l * inv);
+        mix_f32(&mut h, r.b * inv);
+        mix_f32(&mut h, r.width() * inv);
+        mix_f32(&mut h, r.height() * inv);
+        mix_f32(&mut h, w.style.alpha);
+        if !w.spec().text.value.is_empty() {
+            mix_u64(&mut h, 1);
+            mix_str(&mut h, &w.spec().text.value);
+        }
+        if let Some(tex) = &w.paint.texture {
+            mix_u64(&mut h, 2);
+            mix_str(&mut h, tex);
+        }
+        if let Some(solid) = w.paint.solid {
+            mix_u64(&mut h, 3);
+            for c in solid {
+                mix_f32(&mut h, c);
+            }
+        }
+        for c in w.paint.tint {
+            mix_f32(&mut h, c);
+        }
+        for &child in w.children.iter().rev() {
+            stack.push(child);
+        }
+    }
+    h & ((1u64 << 52) - 1)
+}

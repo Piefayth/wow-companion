@@ -237,6 +237,21 @@ pub fn install(lua: &Lua) -> Result<Table> {
         "GetCurrentKeyBoardFocus",
         lua.create_function(|l, ()| Ok(l.app_data_ref::<Tree>().unwrap().world.focus))?,
     )?;
+    lua.globals().set(
+        "ScreenFingerprint",
+        lua.create_function(|l, args: Variadic<Value>| {
+            let mut roots = Vec::with_capacity(args.len());
+            for v in args {
+                if let Value::UserData(u) = v {
+                    if let Ok(h) = u.borrow::<Handle>() {
+                        roots.push(h.0);
+                    }
+                }
+            }
+            let mut t = l.app_data_mut::<Tree>().unwrap();
+            Ok(crate::inspect::fingerprint(&mut t, &roots) as f64)
+        })?,
+    )?;
     method!("SetDrawLayer", |t, i, v: String, sub: Option<i32>| {
         let p = t.paint(i);
         p.layer = rank(&LAYERS, &v)?;
