@@ -211,6 +211,23 @@ fn git_common_checkout(start: &Path) -> Option<PathBuf> {
     Some(std::path::absolute(git).ok()?.parent()?.to_path_buf())
 }
 
+fn cargo_subcommand(options: &[String]) -> Option<&str> {
+    let mut iter = options.iter().peekable();
+    if iter.peek().is_some_and(|a| a.starts_with('+')) {
+        iter.next();
+    }
+    while let Some(arg) = iter.next() {
+        if !arg.starts_with('-') {
+            return Some(arg.as_str());
+        }
+        // Cargo top-level options that consume the next argument as their value (`cargo --help`).
+        if matches!(arg.as_str(), "-C" | "-Z" | "--config" | "--color" | "--explain") {
+            iter.next();
+        }
+    }
+    None
+}
+
 fn cargo_program(program: &str, args: &[String]) -> Result<Command> {
     let mut command = Command::new(program);
     let split = args.iter().position(|a| a == "--").unwrap_or(args.len());
@@ -229,9 +246,9 @@ fn cargo_program(program: &str, args: &[String]) -> Result<Command> {
         }
     }
     if !jobs
-        && options.iter().find(|a| !a.starts_with(['-', '+'])).is_some_and(|a| {
+        && cargo_subcommand(options).is_some_and(|sub| {
             matches!(
-                a.as_str(),
+                sub,
                 "build"
                     | "b"
                     | "test"
@@ -326,6 +343,53 @@ fn measure(cmd: &mut Command, each: usize, total: Option<usize>, timeout: Option
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    #[test]
+    fn cargo_program_enforces_two_jobs_across_argument_orders() {
+        let argv = |input: &[&str]| -> Vec<String> {
+            let args: Vec<String> = input.iter().map(|s| (*s).into()).collect();
+            let cmd = cargo_program("cargo", &args).unwrap();
+            cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect()
+        };
+
+        assert_eq!(
+            argv(&["check", "--config", "build.jobs=1"]),
+            vec!["check", "--config", "build.jobs=1", "-j", "2"]
+        );
+        assert_eq!(
+            argv(&["--config", "build.jobs=1", "check"]),
+            vec!["--config", "build.jobs=1", "check", "-j", "2"]
+        );
+        assert_eq!(
+            argv(&[
+                "+nightly",
+                "-C",
+                "crates/wc-dev",
+                "--color",
+                "never",
+                "-Z",
+                "unstable-options",
+                "test",
+                "--",
+                "--nocapture",
+            ]),
+            vec![
+                "+nightly",
+                "-C",
+                "crates/wc-dev",
+                "--color",
+                "never",
+                "-Z",
+                "unstable-options",
+                "test",
+                "-j",
+                "2",
+                "--",
+                "--nocapture",
+            ]
+        );
+        assert_eq!(argv(&["--explain", "build"]), vec!["--explain", "build"]);
+    }
 
     #[test]
     fn cache_dir_prefers_non_system_drive_and_refuses_system_drive() {

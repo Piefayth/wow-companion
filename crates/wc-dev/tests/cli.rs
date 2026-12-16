@@ -557,6 +557,23 @@ fn queue_cargo_vs_wc_dev_cargo_compile_cache() {
     )
     .unwrap();
     fs::write(dir.join("src/lib.rs"), "").unwrap();
+    let jobs_log = dir.join("jobs.log");
+    fs::write(
+        dir.join("build.rs"),
+        format!(
+            "use std::{{env, fs::OpenOptions, io::Write}};\n\
+             fn main() {{\n\
+                 println!(\"cargo:rerun-if-env-changed=PROBE_RUN\");\n\
+                 let run = env::var(\"PROBE_RUN\").unwrap();\n\
+                 let jobs = env::var(\"NUM_JOBS\").unwrap();\n\
+                 let mut f = OpenOptions::new().create(true).append(true).open(r#\"{}\"#).unwrap();\n\
+                 writeln!(f, \"{{run}}:{{jobs}}\").unwrap();\n\
+                 assert_eq!(jobs, \"2\", \"expected NUM_JOBS=2 for {{run}}\");\n\
+             }}\n",
+            jobs_log.display()
+        ),
+    )
+    .unwrap();
     let log = dir.join("wrapper.log");
     fs::write(
         dir.join("sccache.cmd"),
@@ -569,32 +586,33 @@ fn queue_cargo_vs_wc_dev_cargo_compile_cache() {
     new_path.push(old_path);
     let exe = env!("CARGO_BIN_EXE_wc-dev");
 
-    // Plain `wc-dev queue -- cargo` enforces -j 2 alone and does not enable sccache.
-    let plain = queue_cmd(&ns)
-        .env("PATH", &new_path)
-        .env("SYSTEMDRIVE", "Z:")
-        .env_remove("RUSTC_WRAPPER")
-        .env_remove("SCCACHE_DIR")
-        .env_remove("CARGO_TARGET_DIR")
-        .args([
-            "queue",
-            "--light",
-            "--cwd",
-            dir.to_str().unwrap(),
-            "--",
-            "cargo",
-            "check",
-            "--offline",
-        ])
-        .output()
-        .unwrap();
-    assert!(plain.status.success(), "{plain:?}");
-    assert!(!log.exists(), "plain `queue -- cargo` must not enable sccache");
+    // Plain `wc-dev queue -- cargo` enforces -j 2 in both option orders (overriding --config build.jobs=1)
+    // and does not enable sccache.
+    for (run_id, cargo_args) in [
+        ("post", &["cargo", "check", "--offline", "--config", "build.jobs=1"][..]),
+        ("pre", &["cargo", "--config", "build.jobs=1", "check", "--offline"][..]),
+    ] {
+        let plain = queue_cmd(&ns)
+            .env("PATH", &new_path)
+            .env("SYSTEMDRIVE", "Z:")
+            .env("PROBE_RUN", run_id)
+            .env_remove("RUSTC_WRAPPER")
+            .env_remove("SCCACHE_DIR")
+            .env_remove("CARGO_TARGET_DIR")
+            .args(["queue", "--light", "--cwd", dir.to_str().unwrap(), "--"])
+            .args(cargo_args)
+            .output()
+            .unwrap();
+        assert!(plain.status.success(), "{run_id}: {plain:?}");
+        assert!(!log.exists(), "plain `queue -- cargo` ({run_id}) must not enable sccache");
+    }
 
-    // `wc-dev queue -- wc-dev cargo` enables sccache as RUSTC_WRAPPER with SCCACHE_DIR on a non-system drive.
+    // `wc-dev queue -- wc-dev cargo` enables sccache as RUSTC_WRAPPER with SCCACHE_DIR on a non-system drive
+    // and enforces -j 2 even when --config precedes the subcommand.
     let wrapped = queue_cmd(&ns)
         .env("PATH", &new_path)
         .env("SYSTEMDRIVE", "Z:")
+        .env("PROBE_RUN", "wrapped")
         .env_remove("RUSTC_WRAPPER")
         .env_remove("SCCACHE_DIR")
         .env_remove("CARGO_TARGET_DIR")
@@ -606,6 +624,8 @@ fn queue_cargo_vs_wc_dev_cargo_compile_cache() {
             "--",
             exe,
             "cargo",
+            "--config",
+            "build.jobs=1",
             "check",
             "--offline",
         ])
@@ -617,6 +637,12 @@ fn queue_cargo_vs_wc_dev_cargo_compile_cache() {
         logged.lines().any(|l| l.ends_with(r":\wc-sccache")),
         "unexpected SCCACHE_DIR log: {logged:?}"
     );
+    let recorded_jobs: Vec<String> = fs::read_to_string(&jobs_log)
+        .unwrap()
+        .lines()
+        .map(String::from)
+        .collect();
+    assert_eq!(recorded_jobs, vec!["post:2", "pre:2", "wrapped:2"]);
 
     fs::remove_dir_all(&dir).unwrap();
 }
