@@ -56,8 +56,9 @@
 --                          tos shares, ending where they part (one search's labels are a tree); reason "parted" when
 --                          they part at the start
 --   T.Walk(from, to, speeds) -> a job: job.Step(more) works while more() and is true when done; then job.seconds
---                          (nil: no way) and job.path ({ { x, y, z, swim, drop }, ... }: from, each corner, to; swim
---                          the yards swum from the point before, omitted on dry stretches; drop: reached by a drop
+--                          (nil: no way) and job.path ({ { x, y, z, swim, drop }, ... }: from, each corner, to; z
+--                          only where from or to gave one (a height on the mesh is heightAt's, read where a place is
+--                          located); swim the yards swum from the point before, omitted on dry stretches; drop: reached by a drop
 --                          from the point before), job.corridor (what the arrow follows: T.Steer) and job.reason
 --                          when there is no way. from and to are places ({ c, x, y, z }: c the instance map, x north
 --                          and y west, z the height when known); speeds { run, swim }, yards a second.
@@ -312,10 +313,6 @@ local function seamSpan(A, dir, lo, hi)
 	return x, A.y0 + lo * CS, x, A.y0 + hi * CS
 end
 
-local function seamEnds(A, s)
-	local ax,ay,bx,by = seamSpan(A,s.dir,s.lo,s.hi)
-	return ax,ay,s.za0*CH,bx,by,s.za1*CH
-end
 
 -- ADTs ----------------------------------------------------------------------------------------------------------
 -- Decode geometry once. Only contact queries need the locate grid. Only directed
@@ -485,7 +482,7 @@ local function decode(A)
 	end
 	if A.stage == "drops" and not A.r0 then
 		A.r0, A.r1, A.poly = { {}, {}, {} }, { {}, {}, {} }, 0
-		A.tx, A.tz, A.lx, A.lz, A.lk, A.lq, A.dj = {}, {}, {}, {}, {}, {}, {}
+		A.tx, A.tz, A.lx, A.lz, A.lk, A.lq = {}, {}, {}, {}, {}, {}
 		return true
 	end
 	if A.stage == "drops" then
@@ -518,17 +515,10 @@ local function decode(A)
 			local q = plane2(b, o + 7 * ns, ns, i) + 1
 			if p > A.np or j > A.pn[p] or dir < 1 or dir > 4 then return nil end
 			local e = (p - 1) * NVP
-			local a, c = A.pv[e + j], A.pv[e + j % A.pn[p] + 1]
-			local along = dir <= 2 and A.vz or A.vx
-			local ca, cc, ha, hc = along[a], along[c], A.vh[a], A.vh[c]
-			if ca > cc then ca, cc, ha, hc = cc, ca, hc, ha end
-			local span = cc - ca
-			local slope = (hc - ha) / span
 			local ok = beyondKey(A, dir)
 			if not ok then return nil end
 			local m = seamPoints(hi - lo)
-			local s = { lo = lo, hi = hi, za0 = ha + slope * (lo - ca), za1 = ha + slope * (hi - ca), dir = dir,
-				a = A.key, oa = ok, op = q, m = m }
+			local s = { lo = lo, hi = hi, dir = dir, a = A.key, oa = ok, op = q, m = m }
 			local list = A.seam[e + j]
 			if not list then list = {} A.seam[e + j] = list end
 			list[#list + 1] = s
@@ -636,7 +626,7 @@ local function neighbours(A, p)
 end
 
 -- polygon p of A's drops worked out (by drop k: tx, tz the takeoff, lx, lz the landing's cell middle in A's frame,
--- lk its ADT, lq its polygon, dj the edge): true, nil when the bytes are not what they say
+-- lk its ADT, lq its polygon): true, nil when the bytes are not what they say
 local function dropsOf(A, p)
 	local b = A.b
 	local base = 0
@@ -663,7 +653,7 @@ local function dropsOf(A, p)
 				local lx, lz = floor(tx) + dx + 0.5, floor(tz) + dz + 0.5
 				local lk = keyAt(A.txi - floor(lx / CELLS), A.ty - floor(lz / CELLS))
 				if not lk then return nil end
-				A.tx[k], A.tz[k], A.lx[k], A.lz[k], A.lk[k], A.dj[k] = tx, tz, lx, lz, lk, j
+				A.tx[k], A.tz[k], A.lx[k], A.lz[k], A.lk[k] = tx, tz, lx, lz, lk
 				A.lq[k] = lq + 1
 			end
 		end
@@ -1858,7 +1848,7 @@ local function pulled(items, run, pace)
 			if #fixed % 8 == 0 then pace() end
 		elseif it[1] == "S" then
 			local l, r, t = it[2], it[3], it[6]
-			fixed[#fixed + 1] = { i, l[1] + (r[1] - l[1]) * t, l[2] + (r[2] - l[2]) * t, l[3] + (r[3] - l[3]) * t, false, it[4] }
+			fixed[#fixed + 1] = { i, l[1] + (r[1] - l[1]) * t, l[2] + (r[2] - l[2]) * t, nil, false, it[4] }
 			if #fixed % 8 == 0 then pace() end
 		elseif i % 64 == 0 then
 			pace()
@@ -1875,7 +1865,7 @@ local function pulled(items, run, pace)
 		local last, lastPos = a, a[1]
 		for ci, c in ipairs(corners) do
 			if not ((c[1] == a[2] and c[2] == a[3]) or (c[1] == b[2] and c[2] == b[3])) then
-				pts[#pts + 1] = { x = c[1], y = c[2], z = c[3], speed = sp, item = a[1] + 0.5 }
+				pts[#pts + 1] = { x = c[1], y = c[2], speed = sp, item = a[1] + 0.5 }
 				last, lastPos = { 0, c[1], c[2] }, marks[ci]
 			end
 			if ci % 8 == 0 then pace() end
@@ -1890,7 +1880,7 @@ local function pulled(items, run, pace)
 				local vx, vy = b[2] - last[2], b[3] - last[3]
 				local den = vx * uy - vy * ux
 				local f = den ~= 0 and max(0, min(1, ((l[1] - last[2]) * vy - (l[2] - last[3]) * vx) / den)) or 0.5
-				pts[#pts + 1] = { x = l[1] + ux * f, y = l[2] + uy * f, z = l[3] + (r[3] - l[3]) * f, speed = sp, item = a[1] + 0.5 }
+				pts[#pts + 1] = { x = l[1] + ux * f, y = l[2] + uy * f, speed = sp, item = a[1] + 0.5 }
 			end
 			pts[#pts + 1] = { x = b[2], y = b[3], z = b[4], speed = run, drop = true, item = b[1] }
 		else
@@ -1914,13 +1904,13 @@ local function straighten(W, chain, vias, pace)
 		local via = vias[idx]
 		local sp = W.speed(via)
 		if n[4] then
-			local aux, ax, ay, az, bx, by, bz = n[5]
+			local aux, ax, ay, bx, by = n[5]
 			if type(aux) == "table" then
-				ax, ay, az, bx, by, bz = seamEnds(W.adtOf(aux.a), aux)
+				ax, ay, bx, by = seamSpan(W.adtOf(aux.a), aux.dir, aux.lo, aux.hi)
 			else
 				local A = W.adtOf(floor(n[3]/65536))
 				local a, c = A.pv[aux], A.pv[aux%NVP==0 and aux-NVP+1 or aux+1]
-				ax, ay, az, bx, by, bz = wx(A, a), wy(A, a), A.vh[a] * CH, wx(A, c), wy(A, c), A.vh[c] * CH
+				ax, ay, bx, by = wx(A, a), wy(A, a), wx(A, c), wy(A, c)
 			end
 			local fr, to = via, vias[idx+1]
 			if fr ~= to then
@@ -1929,7 +1919,7 @@ local function straighten(W, chain, vias, pace)
 				local cfx, cfy = centroid(fa, fp)
 				local ctx, cty = centroid(ta, tp)
 				local dx, dy = ctx - cfx, cty - cfy
-				local pa, pb = { ax, ay, az }, { bx, by, bz }
+				local pa, pb = { ax, ay }, { bx, by }
 				local mx, my = (pa[1] + pb[1]) / 2, (pa[2] + pb[2]) / 2
 				local left, right = pa, pb
 				if dx * (pa[2] - my) - dy * (pa[1] - mx) <= 0 then left, right = pb, pa end
@@ -1943,15 +1933,9 @@ local function straighten(W, chain, vias, pace)
 			end
 		elseif idx < #chain then
 			-- Only the sampled midpoint has a verified landing.
-			local A, p, k = W.adtOf(floor(via / 65536)), via % 65536, n[5]
-			local e = (p - 1) * NVP
-			local a, c = A.pv[e + A.dj[k]], A.pv[e + A.dj[k] % A.pn[p] + 1]
-			local ex, ez, eh = A.vx[c] - A.vx[a], A.vz[c] - A.vz[a], A.vh[c] - A.vh[a]
-			local L2 = ex * ex + ez * ez
-			local t = ((A.tx[k] - A.vx[a]) * ex + (A.tz[k] - A.vz[a]) * ez) / L2
-			local takeoff = { A.x0 + A.tz[k]*CS, A.y0 + A.tx[k]*CS, (A.vh[a]+t*eh)*CH }
+			local A, k = W.adtOf(floor(via / 65536)), n[5]
+			local takeoff = { A.x0 + A.tz[k]*CS, A.y0 + A.tx[k]*CS }
 			local nx, ny = n[1], n[2]
-			-- (a landing's height is its polygon's detail mesh's, read only where a place is located: not carried)
 			items[#items + 1] = { "P", takeoff, takeoff, sp, via, false, drop = true }
 			items[#items + 1] = { "F", nx, ny, nil, true, run, node = idx }
 		else
