@@ -241,7 +241,7 @@ K.runner:SetScript("OnUpdate", function(self, elapsed)
 	end
 	if not K.repeatInput and #K.first == 0 and #K.urgent == 0 and #K.jobs == 0
 		and not ready(3) and not K.deferred.head then
-		K.asleep = true
+		K.asleep, K.jobsFirst = true, nil
 		self:Hide()
 	end
 end)

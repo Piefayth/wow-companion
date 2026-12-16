@@ -888,7 +888,7 @@ do
 	assert(WC.MousePreview(false))
 end
 
--- Background normal headroom slice (WC.SLICE)
+-- The last input still owns this frame, even when combat starts before the update.
 LOCKDOWN = true
 function InCombatLockdown() return LOCKDOWN end
 local normalRan, combatRan, combatBudget = 0, 0, nil
@@ -899,6 +899,8 @@ local runs, queue = 0, bgK.deferred
 WC.Schedule({step=function() runs = runs + 1 return true end}, 1)
 ENTER_COMBAT()
 bgK.lastStart = nil
+TICK(0.016, true)
+assert(normalRan == 0 and combatRan == 0 and runs == 0 and not queue.head)
 TICK(0.016, true)
 assert(normalRan == 0 and combatRan == 1 and math.abs(combatBudget - WC.SLICE) < 0.001)
 assert(runs == 0 and queue.head and queue == bgK.deferred)
