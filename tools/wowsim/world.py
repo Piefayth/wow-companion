@@ -1,7 +1,6 @@
 """Authoritative Python-backed WoW game-world state exposed to Lua via real Blizzard APIs."""
 from __future__ import annotations
 
-import copy
 import math
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
@@ -455,22 +454,6 @@ class WorldState:
         self.merchant_repair_cost: int = 0
 
         self._sim: Any = None
-
-    def snapshot(self) -> Dict[str, Any]:
-        """Deep-copy all mutable world state, excluding VM binding references."""
-        return {
-            k: copy.deepcopy(v)
-            for k, v in self.__dict__.items()
-            if k not in ("_sim", "_cb_ref")
-        }
-
-    def restore(self, snap: Dict[str, Any]) -> None:
-        """Restore world state in-place so existing Lua callbacks remain bound."""
-        for k in list(self.__dict__.keys()):
-            if k not in ("_sim", "_cb_ref") and k not in snap:
-                del self.__dict__[k]
-        for k, v in snap.items():
-            self.__dict__[k] = copy.deepcopy(v)
 
     def _parse_item_id(self, item: Any) -> Optional[int]:
         if item is None:

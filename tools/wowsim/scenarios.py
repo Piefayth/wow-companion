@@ -69,18 +69,11 @@ def _finalize_scenario(
     }
 
 
-def scenario_cold_warm_reload(
-    screenshot: Optional[Path] = None,
-    sim: Optional[WoWSim] = None,
-) -> Dict[str, Any]:
+def scenario_cold_warm_reload(screenshot: Optional[Path] = None) -> Dict[str, Any]:
     """Scenario 1: Cold boot -> populate Harvest + Errands + Panel -> sim.reload() -> warm verify."""
     t0 = time.perf_counter()
-    if sim is None:
-        sim = WoWSim(enable_ui=screenshot is not None)
-        cold = sim.boot()
-    else:
-        assert sim.last_boot is not None
-        cold = sim.last_boot
+    sim = WoWSim(enable_ui=screenshot is not None)
+    cold = sim.boot()
 
     # Populate Harvest movement, Errands entry, Panel record, and a Companion setting
     sim.move_to(1454, 0.50, 0.55, facing=1.2, zone="Orgrimmar", subzone="Valley of Strength")
@@ -159,15 +152,11 @@ def scenario_cold_warm_reload(
     return _finalize_scenario("cold_warm_reload", sim, t0, details, draw_frames=draw_frames, screenshot_path=screenshot)
 
 
-def scenario_compendium_interactive(
-    screenshot: Optional[Path] = None,
-    sim: Optional[WoWSim] = None,
-) -> Dict[str, Any]:
+def scenario_compendium_interactive(screenshot: Optional[Path] = None) -> Dict[str, Any]:
     """Scenario 2: Compendium Search -> Item/NPC/Quest/Zone/Map -> Mouse <-> Controller + layout audit."""
     t0 = time.perf_counter()
-    if sim is None:
-        sim = WoWSim(enable_ui=True, mouse_mode=False)
-        sim.boot()
+    sim = WoWSim(enable_ui=True, mouse_mode=False)
+    sim.boot()
 
     # Seed realistic items & zone context so Compendium places have rich live data
     sim.register_item(8170, "Rugged Leather", quality=1, ilvl=50, vendor_price=500, icon=134256)
@@ -294,15 +283,11 @@ def scenario_compendium_interactive(
     return _finalize_scenario("compendium_interactive", sim, t0, details, draw_frames=draw_frames, screenshot_path=screenshot)
 
 
-def scenario_counter_async_ah_mail(
-    screenshot: Optional[Path] = None,
-    sim: Optional[WoWSim] = None,
-) -> Dict[str, Any]:
+def scenario_counter_async_ah_mail(screenshot: Optional[Path] = None) -> Dict[str, Any]:
     """Scenario 3: Uncached AH items -> loading state -> GET_ITEM_INFO_RECEIVED -> HW Post/Buy -> reload."""
     t0 = time.perf_counter()
-    if sim is None:
-        sim = WoWSim(enable_ui=screenshot is not None)
-        sim.boot()
+    sim = WoWSim(enable_ui=screenshot is not None)
+    sim.boot()
 
     # Register an uncached item (GetItemInfo returns nil until GET_ITEM_INFO_RECEIVED arrives)
     sim.register_item(13468, "Black Lotus", quality=2, ilvl=60, vendor_price=2500, icon=134207, cached=False)
@@ -384,15 +369,11 @@ def scenario_counter_async_ah_mail(
     return _finalize_scenario("counter_async_ah_mail", sim, t0, details, draw_frames=draw_frames, screenshot_path=screenshot)
 
 
-def scenario_errands_nav_combat(
-    screenshot: Optional[Path] = None,
-    sim: Optional[WoWSim] = None,
-) -> Dict[str, Any]:
+def scenario_errands_nav_combat(screenshot: Optional[Path] = None) -> Dict[str, Any]:
     """Guide an errand through combat movement and release the arrow on removal."""
     t0 = time.perf_counter()
-    if sim is None:
-        sim = WoWSim(enable_ui=screenshot is not None)
-        sim.boot()
+    sim = WoWSim(enable_ui=screenshot is not None)
+    sim.boot()
 
     # Reuse stability.py's Orgrimmar plaza footing and speeds. In WoWSim, (1663, -4400.1)
     # is at x=0.545 and 0.1 yard short of y=0.65 on the 935-yard map.
@@ -476,17 +457,13 @@ def scenario_errands_nav_combat(
     return _finalize_scenario("errands_nav_combat", sim, t0, details, draw_frames=draw_frames, screenshot_path=screenshot)
 
 
-def scenario_agent_chat_live_panels(
-    screenshot: Optional[Path] = None,
-    sim: Optional[WoWSim] = None,
-) -> Dict[str, Any]:
+def scenario_agent_chat_live_panels(screenshot: Optional[Path] = None) -> Dict[str, Any]:
     """Scenario 5: FSB2 kind=2 live panel on idle slot -> combat -> leave combat resync -> reload persist."""
     t0 = time.perf_counter()
-    if sim is None:
-        sim = WoWSim(enable_ui=screenshot is not None)
-        sim.link.connect(pump=False)  # Pre-seed Mail.lua & mailOwner before boot (like an active session)
-        sim.boot()
-        sim.link.connect(pump=True)   # Establish real pulse-a/b heartbeat -> COMPANION_HEARD(true)
+    sim = WoWSim(enable_ui=screenshot is not None)
+    sim.link.connect(pump=False)  # Pre-seed Mail.lua & mailOwner before boot (like an active session)
+    sim.boot()
+    sim.link.connect(pump=True)   # Establish real pulse-a/b heartbeat -> COMPANION_HEARD(true)
 
     sim.open_companion("Chat")
     sim.tick(0.05, frames=3)
@@ -671,17 +648,13 @@ def _verify_compendium_mid_read_dev_load() -> bool:
     return True
 
 
-def scenario_dev_load_hot_reload(
-    screenshot: Optional[Path] = None,
-    sim: Optional[WoWSim] = None,
-) -> Dict[str, Any]:
+def scenario_dev_load_hot_reload(screenshot: Optional[Path] = None) -> Dict[str, Any]:
     """Scenario 6: Deliver edited Lua file through real Link.lua dev_load + Strip decode + clean restore."""
     t0 = time.perf_counter()
-    if sim is None:
-        sim = WoWSim(enable_ui=screenshot is not None)
-        sim.link.connect(pump=False)
-        sim.boot()
-        sim.link.connect(pump=True)
+    sim = WoWSim(enable_ui=screenshot is not None)
+    sim.link.connect(pump=False)
+    sim.boot()
+    sim.link.connect(pump=True)
 
     target_rel = "WowCompanion_Market/Coins.lua"
     target_path = REPO_ROOT / "addon" / target_rel
@@ -743,7 +716,7 @@ def scenario_dev_load_hot_reload(
     return _finalize_scenario("dev_load_hot_reload", sim, t0, details, draw_frames=draw_frames, screenshot_path=screenshot)
 
 
-SCENARIOS: Dict[str, Callable[..., Dict[str, Any]]] = {
+SCENARIOS: Dict[str, Callable[[Optional[Path]], Dict[str, Any]]] = {
     "cold_warm_reload": scenario_cold_warm_reload,
     "compendium_interactive": scenario_compendium_interactive,
     "counter_async_ah_mail": scenario_counter_async_ah_mail,
@@ -753,14 +726,10 @@ SCENARIOS: Dict[str, Callable[..., Dict[str, Any]]] = {
 }
 
 
-def run_scenario(
-    name: str,
-    screenshot: Optional[Path] = None,
-    sim: Optional[WoWSim] = None,
-) -> Dict[str, Any]:
+def run_scenario(name: str, screenshot: Optional[Path] = None) -> Dict[str, Any]:
     if name not in SCENARIOS:
         raise KeyError(f"Unknown WoWSim scenario {name!r}; available: {', '.join(SCENARIOS)}")
-    return SCENARIOS[name](screenshot, sim=sim)
+    return SCENARIOS[name](screenshot)
 
 
 def run_all_scenarios(save_proof_shots: bool = False) -> Dict[str, Any]:

@@ -45,21 +45,6 @@ class ReplayBridge(LinkBridge):
         self.false_ring = False
         self.due = None
 
-    def reset(self) -> None:
-        self.connected = True
-        self.heartbeat_bell = None
-        self.bell = 0
-        self.writes = []
-        self._next_sound_handle = 100
-        self._active_sounds.clear()
-        self.strip_payloads.clear()
-        self.fact = None
-        self.mail_text = ""
-        self.rung = set()
-        self.reads = []
-        self.false_ring = False
-        self.due = None
-
     def observe(self, text):
         kind, owner, session, count = text.split(" ")
         assert kind == "read"
@@ -108,18 +93,10 @@ class Client(WoWSim):
         super().fire_event(event, *args)
 
 
-def replay(trace: list, collision=False, sim: Client | None = None):
-    if sim is None:
-        bridge = ReplayBridge()
-        bridge.connected = True
-        sim = Client(addons=["WowCompanion", "WowCompanion_Link"], link=bridge, reuse_base_vm=True)
-    else:
-        bridge = sim.link
-        bridge.reset()
-        sim.sv_account.clear()
-        sim.sv_char.clear()
-        sim.sv_const_counts.clear()
-        sim.reload_count = 0
+def replay(trace: list, collision=False):
+    bridge = ReplayBridge()
+    bridge.connected = True
+    sim = Client(addons=["WowCompanion", "WowCompanion_Link"], link=bridge)
     process = loads = through = delivered = highest = 0
     sent, outcomes, writes = {}, {}, {}
     status = None
@@ -204,6 +181,7 @@ def replay(trace: list, collision=False, sim: Client | None = None):
                 sim.reload(initial_frames=0)
             else:
                 process += 1
+                sim.lua = None
                 sim.boot(initial_frames=0)
             bridge.sample()
             status, through, stale = None, 0, None
@@ -261,14 +239,11 @@ def main() -> int:
         return 1
     count = int(os.environ.get("WC_REPLAY_SEEDS", str(len(files))))
     failed, delivered = 0, 0
-    bridge = ReplayBridge()
-    bridge.connected = True
-    shared = Client(addons=["WowCompanion", "WowCompanion_Link"], link=bridge, reuse_base_vm=True)
     for path in files[:count]:
         trace = json.loads(path.read_text(encoding="utf-8"))
-        problems, count_applied = replay(trace, sim=shared)
+        problems, count_applied = replay(trace)
         if path.stem == "seed-204":
-            problems.extend(replay(trace, collision=True, sim=shared)[0])
+            problems.extend(replay(trace, collision=True)[0])
         delivered += count_applied
         if problems:
             failed += 1

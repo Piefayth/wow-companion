@@ -6,31 +6,21 @@ from wowsim.forced_yields import guard_models
 
 
 class Stability(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        sim = cls._sim = WoWSim(enable_ui=True)
+    def setUp(self):
+        sim = self.sim = WoWSim(enable_ui=True)
         sim.boot()
         sim.register_item(8170, "Rugged Leather", quality=1, ilvl=50, vendor_price=500, icon=134256)
         sim.add_bag_item(8170, count=20)
         sim.move_to(1451, .518, .391, zone="Silithus", subzone="Cenarion Hold")
         sim.open_companion("Compendium")
-        sim.lua.execute("""
+        self.run_lua = sim.lua.execute
+        self.run_lua("""
             assert(_VERSION == "Lua 5.1")
             C, W = HarvestChecklist, WowCompanionCompendium
             P, U, S, X, R = C.BookPlaces, W.BookUI, C.BookStore, C.BookIndex, W.BookList
             WC.Companion.Open("compendium", P.home())
         """)
-        sim.settle()
-        sim.snapshot("ready")
-
-    @classmethod
-    def tearDownClass(cls):
-        cls._sim.close()
-
-    def setUp(self):
-        sim = self.sim = self._sim
-        sim.restore("ready")
-        self.run_lua = sim.lua.execute
+        sim.tick(frames=12)
         sim.security.start_draw_tracking()
 
     def tearDown(self):

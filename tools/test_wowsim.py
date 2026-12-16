@@ -124,47 +124,10 @@ class TestM1BootAndReload(unittest.TestCase):
         self.assertEqual(sim.lua.eval("WowCompanionNavBind.zone"), "Orgrimmar")
 
 
-_SHARED_CORE: WoWSim | None = None
-_SHARED_FULL: WoWSim | None = None
-
-
-def _get_core_sim() -> WoWSim:
-    global _SHARED_CORE
-    if _SHARED_CORE is None:
-        _SHARED_CORE = WoWSim(addons=["WowCompanion"], enable_security=True, enforce_hardware_events=True)
-        _SHARED_CORE.boot(initial_frames=1)
-        _SHARED_CORE.snapshot("core")
-    else:
-        _SHARED_CORE.restore("core")
-    return _SHARED_CORE
-
-
-def _get_full_sim() -> WoWSim:
-    global _SHARED_FULL
-    if _SHARED_FULL is None:
-        _SHARED_FULL = WoWSim(screen_w=1280, screen_h=800, ui_scale=1.0, enable_ui=True)
-        rep = _SHARED_FULL.boot()
-        assert rep.lua_errors == [], f"UI boot errors: {rep.lua_errors}"
-        _SHARED_FULL.settle()
-        _SHARED_FULL.snapshot("full")
-    else:
-        _SHARED_FULL.restore("full")
-    return _SHARED_FULL
-
-
-def tearDownModule() -> None:
-    global _SHARED_CORE, _SHARED_FULL
-    if _SHARED_CORE is not None:
-        _SHARED_CORE.close()
-        _SHARED_CORE = None
-    if _SHARED_FULL is not None:
-        _SHARED_FULL.close()
-        _SHARED_FULL = None
-
-
 class TestM2WorldEventsAndUI(unittest.TestCase):
     def test_state_mutators_fire_real_wow_events_and_async_item_cache(self) -> None:
-        sim = _get_core_sim()
+        sim = WoWSim(addons=["WowCompanion"])
+        sim.boot(initial_frames=1)
         sim.lua.execute(r"""
             EVLOG = {}
             local watcher = CreateFrame("Frame")
@@ -271,7 +234,9 @@ class TestM2WorldEventsAndUI(unittest.TestCase):
     def test_native_integration_produces_crisp_screenshot(self) -> None:
         import numpy as np
 
-        sim = _get_full_sim()
+        sim = WoWSim(screen_w=1280, screen_h=800, ui_scale=1.0, enable_ui=True)
+        rep = sim.boot()
+        self.assertEqual(rep.lua_errors, [], f"UI boot errors: {rep.lua_errors}")
         sim.open_companion(tab="Compendium")
         sim.tick(1.0 / 60.0, frames=5)
 
@@ -291,10 +256,9 @@ class TestM2WorldEventsAndUI(unittest.TestCase):
 
 
 class TestMarketSearch(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls._sim = sim = WoWSim(addons=["WowCompanion_Market", "WowCompanion_Agent"])
-        assert sim.boot().lua_errors == []
+    def setUp(self) -> None:
+        self.sim = sim = WoWSim(addons=["WowCompanion_Market", "WowCompanion_Agent"])
+        self.assertEqual(sim.boot().lua_errors, [])
         sim.open_companion("Chat")
         sim.register_item(2589, "Linen Cloth")
         sim.register_item(2318, "Light Leather")
@@ -312,15 +276,6 @@ class TestMarketSearch(unittest.TestCase):
             SAID = {}
             WC.Say = function(text) table.insert(SAID,text) end
         """)
-        sim.snapshot("ready")
-
-    @classmethod
-    def tearDownClass(cls) -> None:
-        cls._sim.close()
-
-    def setUp(self) -> None:
-        self.sim = self._sim
-        self.sim.restore("ready")
 
     def tearDown(self):
         self.assertEqual(self.sim.lua_errors, [])
@@ -411,7 +366,8 @@ class TestMarketSearch(unittest.TestCase):
 
 class TestM3SecurityAndTaint(unittest.TestCase):
     def test_combat_lockdown_traps_and_state_driver(self) -> None:
-        sim = _get_core_sim()
+        sim = WoWSim(addons=["WowCompanion"], enable_security=True)
+        sim.boot(initial_frames=1)
         sim.lua.execute(r"""
             secBtn = CreateFrame("Button", "M3SecBtn", UIParent, "SecureActionButtonTemplate")
             secBtn:SetSize(40, 20)
@@ -448,7 +404,8 @@ class TestM3SecurityAndTaint(unittest.TestCase):
         self.assertEqual(sim.lua.eval("secBtn:GetWidth()"), 60)
 
     def test_hardware_event_traps_positive_and_negative(self) -> None:
-        sim = _get_core_sim()
+        sim = WoWSim(addons=["WowCompanion"], enable_security=True, enforce_hardware_events=True)
+        sim.boot(initial_frames=1)
         sim.add_bag_item(8170, count=5)
         sim.open_ah()
         sim.seed_ah_listings([AuctionListing(1, 8170, 5, 100, 200)])
@@ -484,7 +441,7 @@ class TestM3SecurityAndTaint(unittest.TestCase):
     def test_taint_audit_and_draw_loop_frame_leak_sentinel(self) -> None:
         from wowsim.security import run_security_audit
 
-        res = run_security_audit(_get_full_sim())
+        res = run_security_audit(WoWSim())
         self.assertTrue(res["combat_trap_enforced"])
         self.assertEqual(res["combat_violations"], 0)
         self.assertTrue(res["hw_event_trap_enforced"])
@@ -494,66 +451,13 @@ class TestM3SecurityAndTaint(unittest.TestCase):
         self.assertEqual(res["draw_loop_parented_frames"], 0, f"Parented frames in draw loop: {res['draw_loop_frames_sample']}")
 
         # Positive control for draw-loop frame-leak sentinel
-        sim = _get_core_sim()
+        sim = WoWSim(addons=["WowCompanion"], enable_security=True)
+        sim.boot(initial_frames=1)
         sim.security.start_draw_tracking()
         sim.lua.execute('CreateFrame("Frame", "BadLeak", UIParent)')
         leaks = sim.security.stop_draw_tracking()
         self.assertEqual(len(leaks), 1)
         self.assertEqual(leaks[0]["name"], "BadLeak")
-
-    def test_snapshot_restore_catches_and_wipes_planted_cross_test_leaks(self) -> None:
-        sim = _get_core_sim()
-        sim.lua.execute(r"""
-            local hidden = { count = 0 }
-            function SNAP_INC() hidden.count = hidden.count + 1 return hidden.count end
-            function SNAP_READ() return hidden.count end
-        """)
-        sim.snapshot("probe")
-
-        # Plant cross-test leaks across Lua globals, closure upvalues, Blizzard roots, WorldState, and combat.
-        sim.lua.execute("LEAKED_GLOBAL = 'poison' C_Sound.probe = 1 assert(SNAP_INC() == 1)")
-        sim.set_money(777777)
-        sim.enter_combat()
-        self.assertEqual(sim.lua.eval("LEAKED_GLOBAL"), "poison")
-        self.assertEqual(sim.lua.eval("SNAP_READ()"), 1)
-        self.assertTrue(sim.lua.eval("InCombatLockdown()"))
-
-        sim.restore("probe")
-        self.assertIsNone(sim.lua.eval("LEAKED_GLOBAL"))
-        self.assertIsNone(sim.lua.eval("C_Sound.probe"))
-        self.assertEqual(sim.lua.eval("SNAP_READ()"), 0)
-        self.assertFalse(sim.lua.eval("InCombatLockdown()"))
-        self.assertNotEqual(sim.world.money, 777777)
-
-        # Live suspended coroutine must be rejected loudly rather than silently leaking.
-        sim.lua.execute("LIVE_CO = coroutine.create(function() coroutine.yield(1) end) coroutine.resume(LIVE_CO)")
-        with self.assertRaisesRegex(Exception, "live coroutine"):
-            sim.snapshot("should_fail")
-        sim.restore("probe")
-        self.assertIsNone(sim.lua.eval("LIVE_CO"))
-
-        # LuaPool must boot its factory once and wipe globals, upvalues, and metatables on every checkout.
-        from wowsim.client import LuaPool
-        import luagame
-
-        boots = 0
-
-        def make_vm():
-            nonlocal boots
-            boots += 1
-            lua = luagame.runtime()
-            lua.execute("local n = 0; function BUMP() n = n + 1 return n end; BOX = setmetatable({a=1}, {__index={b=2}})")
-            return lua
-
-        pool = LuaPool(make_vm)
-        vm1 = pool.checkout()
-        vm1.execute("POISON = 99; BOX.a = 42; setmetatable(BOX, nil); assert(BUMP() == 1)")
-        vm2 = pool.checkout()
-        self.assertEqual(boots, 1)
-        self.assertIsNone(vm2.eval("POISON"))
-        self.assertEqual(vm2.eval("BOX.a"), 1)
-        self.assertEqual(vm2.eval("BOX.b"), 2)
-        self.assertEqual(vm2.eval("BUMP()"), 1)
 
     def test_sandbox_module_surfaces(self) -> None:
         sim = WoWSim(addons=["SimpleController_Wheels", "WowCompanion_Settings", "WowCompanion_Market", "WowCompanion_Agent"])

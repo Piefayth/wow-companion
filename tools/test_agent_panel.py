@@ -12,7 +12,6 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from wowsim import compendium as sim_compendium  # noqa: E402
-from wowsim.client import LuaPool  # noqa: E402
 import luagame  # noqa: E402
 from wowsim import window as sim_window
 
@@ -21,11 +20,9 @@ CORE = os.path.join(ROOT, "addon", "WowCompanion")
 AGENT = os.path.join(ROOT, "addon", "WowCompanion_Agent")
 ERRANDS = os.path.join(ROOT, "addon", "WowCompanion_Errands")
 
-_PANEL_POOL = LuaPool(sim_window.panel_runtime)
-
 
 def panel_runtime():
-    return _PANEL_POOL.checkout()
+    return sim_window.panel_runtime()
 
 
 DRAFTS = r"""
@@ -3464,7 +3461,7 @@ def main():
         with open(os.path.join(AGENT, "JobsModel.lua"), encoding="utf-8") as model:
             drafts.execute(model.read())
         drafts.execute("MOUSE="+mouse+"\n"+DRAFTS)
-    out = panel_runtime().execute(TESTS)
+    out = lua.execute(TESTS)
     assert out == "ok", f"unexpected result: {out}"
     test_errands_in_panel()
     test_zone_page_without_claims()

@@ -12,38 +12,24 @@ from wowsim.world import AuctionListing, BagSlot, ItemDef
 
 
 class StandaloneWindowTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls._sim = WoWSim(addons=[], enable_ui=True, reuse_base_vm=True)
-        cls._sim.boot(initial_frames=0)
-
-    @classmethod
-    def tearDownClass(cls) -> None:
-        cls._sim.close()
-
-    def _boot_subset(self, addons: list[str]) -> WoWSim:
-        sim = self._sim
-        sim.reset_for_boot(addons=addons)
-        sim.boot()
-        return sim
-
     def _assert_clean(self, sim: WoWSim) -> None:
         self.assertEqual(sim.lua_errors, [], f"Lua errors: {sim.lua_errors}")
         self.assertEqual(sim.wc_problems, [], f"WC problems: {sim.wc_problems}")
 
     def test_compendium_without_agent_or_link(self) -> None:
-        sim = self._boot_subset([
-            "WowCompanion",
-            "WowCompanion_Settings",
-            "WowCompanion_Window",
-            "Harvest",
-            "Compendium_Professions",
-            "Harvest_Checklist",
-            "WowCompanion_Compendium",
-        ])
-        self._run_compendium_without_agent_or_link(sim)
-
-    def _run_compendium_without_agent_or_link(self, sim: WoWSim) -> None:
+        sim = WoWSim(
+            addons=[
+                "WowCompanion",
+                "WowCompanion_Settings",
+                "WowCompanion_Window",
+                "Harvest",
+                "Compendium_Professions",
+                "Harvest_Checklist",
+                "WowCompanion_Compendium",
+            ],
+            enable_ui=True,
+        )
+        sim.boot()
         self.assertNotIn("WowCompanion_Agent", sim.loaded_addons)
         self.assertNotIn("WowCompanion_Link", sim.loaded_addons)
         self.assertIn("WowCompanion_Window", sim.loaded_addons)
@@ -148,23 +134,24 @@ class StandaloneWindowTests(unittest.TestCase):
         self._assert_clean(sim)
 
     def test_compendium_counter_errands_without_agent_or_link(self) -> None:
-        sim = self._boot_subset([
-            "WowCompanion",
-            "WowCompanion_Settings",
-            "WowCompanion_ToolPage",
-            "WowCompanion_Window",
-            "WowCompanion_Market",
-            "WowCompanion_Bags",
-            "WowCompanion_Counter",
-            "WowCompanion_Errands",
-            "Harvest",
-            "Compendium_Professions",
-            "Harvest_Checklist",
-            "WowCompanion_Compendium",
-        ])
-        self._run_compendium_counter_errands(sim)
-
-    def _run_compendium_counter_errands(self, sim: WoWSim) -> None:
+        sim = WoWSim(
+            addons=[
+                "WowCompanion",
+                "WowCompanion_Settings",
+                "WowCompanion_ToolPage",
+                "WowCompanion_Window",
+                "WowCompanion_Market",
+                "WowCompanion_Bags",
+                "WowCompanion_Counter",
+                "WowCompanion_Errands",
+                "Harvest",
+                "Compendium_Professions",
+                "Harvest_Checklist",
+                "WowCompanion_Compendium",
+            ],
+            enable_ui=True,
+        )
+        sim.boot()
         self.assertNotIn("WowCompanion_Agent", sim.loaded_addons)
         self.assertNotIn("WowCompanion_Link", sim.loaded_addons)
         sim.tick(frames=6)
@@ -198,17 +185,18 @@ class StandaloneWindowTests(unittest.TestCase):
         self._assert_clean(sim)
 
     def test_counter_standalone_without_agent_link_or_bags(self) -> None:
-        sim = self._boot_subset([
-            "WowCompanion",
-            "WowCompanion_Settings",
-            "WowCompanion_ToolPage",
-            "WowCompanion_Window",
-            "WowCompanion_Market",
-            "WowCompanion_Counter",
-        ])
-        self._run_counter_standalone(sim)
-
-    def _run_counter_standalone(self, sim: WoWSim) -> None:
+        sim = WoWSim(
+            addons=[
+                "WowCompanion",
+                "WowCompanion_Settings",
+                "WowCompanion_ToolPage",
+                "WowCompanion_Window",
+                "WowCompanion_Market",
+                "WowCompanion_Counter",
+            ],
+            enable_ui=True,
+        )
+        sim.boot()
         self.assertNotIn("WowCompanion_Agent", sim.loaded_addons)
         self.assertNotIn("WowCompanion_Link", sim.loaded_addons)
         self.assertNotIn("WowCompanion_Bags", sim.loaded_addons)
@@ -325,16 +313,17 @@ class StandaloneWindowTests(unittest.TestCase):
         self._assert_clean(sim)
 
     def test_panels_standalone_without_agent(self) -> None:
-        sim = self._boot_subset([
-            "WowCompanion",
-            "WowCompanion_Settings",
-            "WowCompanion_Window",
-            "WowCompanion_Link",
-            "WowCompanion_Panels",
-        ])
-        self._run_panels_standalone(sim)
-
-    def _run_panels_standalone(self, sim: WoWSim) -> None:
+        sim = WoWSim(
+            addons=[
+                "WowCompanion",
+                "WowCompanion_Settings",
+                "WowCompanion_Window",
+                "WowCompanion_Link",
+                "WowCompanion_Panels",
+            ],
+            enable_ui=True,
+        )
+        sim.boot()
         self.assertNotIn("WowCompanion_Agent", sim.loaded_addons)
         self.assertIn("WowCompanion_Panels", sim.loaded_addons)
         self.assertIn("WowCompanion_Window", sim.loaded_addons)
@@ -402,10 +391,11 @@ class StandaloneWindowTests(unittest.TestCase):
         self._assert_clean(sim)
 
     def test_harvest_checklist_headless_without_window_or_compendium_ui(self) -> None:
-        sim = self._boot_subset(["WowCompanion", "Harvest", "Harvest_Checklist"])
-        self._run_harvest_checklist_headless(sim)
-
-    def _run_harvest_checklist_headless(self, sim: WoWSim) -> None:
+        sim = WoWSim(
+            addons=["WowCompanion", "Harvest", "Harvest_Checklist"],
+            enable_ui=True,
+        )
+        sim.boot()
         self.assertIn("Harvest_Checklist", sim.loaded_addons)
         self.assertNotIn("WowCompanion_Window", sim.loaded_addons)
         self.assertNotIn("WowCompanion_Compendium", sim.loaded_addons)

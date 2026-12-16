@@ -10,7 +10,6 @@ Drives real production `WowCompanion_Link` Lua code (`Link.lua`, `Status.lua`, `
 """
 from __future__ import annotations
 
-import copy
 import re
 import struct
 import zlib
@@ -387,24 +386,6 @@ class LinkBridge:
         # Uplink Strip captures (decoded directly from WowCompanionStrip RGB cells)
         self.strip_payloads: List[str] = []
         self.fact = None
-
-    _SNAPSHOT_EXCLUDE = ("sim", "_cb_ref", "_cb_lua_tbl")
-
-    def snapshot(self) -> Dict[str, Any]:
-        """Deep-copy all mutable LinkBridge state, excluding VM binding references."""
-        return {
-            k: copy.deepcopy(v)
-            for k, v in self.__dict__.items()
-            if k not in self._SNAPSHOT_EXCLUDE
-        }
-
-    def restore(self, snap: Dict[str, Any]) -> None:
-        """Restore LinkBridge state in-place so existing Lua callbacks remain bound."""
-        for k in list(self.__dict__.keys()):
-            if k not in self._SNAPSHOT_EXCLUDE and k not in snap:
-                del self.__dict__[k]
-        for k, v in snap.items():
-            self.__dict__[k] = copy.deepcopy(v)
 
     def bind(self, sim: Any) -> None:
         """Bind onto a freshly spawned Lua VM before addons load (and before TaintAudit snapshot)."""

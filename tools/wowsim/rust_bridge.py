@@ -49,8 +49,6 @@ def find_companion_exe(explicit: Optional[Path] = None) -> Path:
 class RustLinkBridge(LinkBridge):
     """LinkBridge backed by REAL Rust-emitted FSB2 `.ttf` files measured via FreeType."""
 
-    _SNAPSHOT_EXCLUDE = (*LinkBridge._SNAPSHOT_EXCLUDE, "_font_cache")
-
     def __init__(self, ttf_dir: Path, build: str = "fullstack-sim") -> None:
         super().__init__(build=build)
         self.ttf_dir = Path(ttf_dir)
@@ -142,13 +140,7 @@ class RustFullStackSim:
         self._pump: Optional[subprocess.Popen[str]] = None
 
         self.bridge = RustLinkBridge(self.stream_dir)
-        self.sim = WoWSim(
-            link=self.bridge,
-            enable_ui=enable_ui,
-            screen_w=screen_w,
-            screen_h=screen_h,
-            reuse_base_vm=True,
-        )
+        self.sim = WoWSim(link=self.bridge, enable_ui=enable_ui, screen_w=screen_w, screen_h=screen_h)
 
     def start(self) -> Dict[str, Any]:
         """Spawn real Rust MCP + sim-stream processes, boot WoWSim, and establish Link + Stream."""
@@ -191,24 +183,9 @@ class RustFullStackSim:
         report = self.sim.boot()
         if report.lua_errors:
             raise RuntimeError(f"WoWSim boot errors: {report.lua_errors}")
-        self.sim.settle()
-        self.sim.snapshot("boot")
         self.bridge.connect(pump=True)
         self.bridge.ensure_stream_armed()
         return init_resp
-
-    def reset_sim(self) -> None:
-        """Restore WoWSim to its clean boot snapshot while keeping Rust stream cursors aligned."""
-        slot = self.bridge.stream_next_slot
-        seq = self.bridge.stream_next_seq
-        gen = self.bridge.stream_generation
-        self.sim.restore("boot")
-        self.bridge.stream_generation = gen
-        self.bridge.stream_next_slot = slot
-        self.bridge.stream_next_seq = seq
-        self.bridge._font_cache.clear()
-        self.bridge.connect(pump=True)
-        self.bridge.ensure_stream_armed()
 
     def mcp_request(self, method: str, params: Dict[str, Any]) -> Dict[str, Any]:
         assert self._mcp is not None and self._mcp.stdin is not None and self._mcp.stdout is not None
@@ -301,7 +278,6 @@ class RustFullStackSim:
                     if pipe:
                         pipe.close()
             self._mcp = None
-        self.sim.close()
         self.bridge._font_cache.clear()
         self._tmp.cleanup()
 

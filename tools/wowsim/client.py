@@ -7,8 +7,6 @@ PC <-> Game Link/FSB2 wire bridge (M4), and native screenshot capture.
 """
 from __future__ import annotations
 
-import atexit
-import copy
 import os
 import sys
 import time
@@ -77,80 +75,6 @@ def _compile_cached(lua: Any, path: Path, rel: str) -> Any:
 
 
 _SIM_BASE_BC: Optional[str] = None
-_LUA_SNAPSHOT_SRC: Optional[str] = None
-_RENDERER_POOL: Dict[Path, List[Any]] = {}
-
-
-def _close_renderer_pool() -> None:
-    for sessions in _RENDERER_POOL.values():
-        for s in sessions:
-            s.close()
-    _RENDERER_POOL.clear()
-
-
-atexit.register(_close_renderer_pool)
-
-
-def _acquire_renderer(addon_root: Path) -> Any:
-    from wowsim.native import Session
-
-    pool = _RENDERER_POOL.get(addon_root)
-    if pool:
-        s = pool.pop()
-        s.restore("_clean")
-        return s
-    s = Session(addon_root)
-    s.snapshot("_clean")
-    return s
-
-
-def _release_renderer(addon_root: Path, renderer: Any) -> None:
-    if renderer is None:
-        return
-    if renderer.process.poll() is not None:
-        renderer.close()
-        return
-    _RENDERER_POOL.setdefault(addon_root, []).append(renderer)
-
-
-def _snapshot_fns(lua: Any) -> Tuple[Any, Any, Any]:
-    global _LUA_SNAPSHOT_SRC
-    if _LUA_SNAPSHOT_SRC is None:
-        _LUA_SNAPSHOT_SRC = Path(__file__).with_name("lua_snapshot.lua").read_text(encoding="utf-8")
-    mod = lua.eval("debug.getregistry()._WOWSIM_SNAPSHOT")
-    if mod is None:
-        mod = lua.execute(_LUA_SNAPSHOT_SRC, name="@lua_snapshot.lua")
-        lua.eval("function(m) debug.getregistry()._WOWSIM_SNAPSHOT = m end")(mod)
-    return mod.take, mod.restore, mod.settle
-
-
-def snapshot_lua(lua: Any) -> Any:
-    """Capture the full mutable Lua 5.1 state of a lupa runtime without adding globals to _G."""
-    take, _, _ = _snapshot_fns(lua)
-    return take()
-
-
-def restore_lua(lua: Any, snap: Any) -> None:
-    """Restore a lupa runtime to an exact prior snapshot_lua() state."""
-    _, restore, _ = _snapshot_fns(lua)
-    restore(snap)
-
-
-class LuaPool:
-    """Boot a lupa Lua VM factory once, snapshot it, and restore on every checkout()."""
-
-    def __init__(self, factory: Any) -> None:
-        self._factory = factory
-        self._lua: Any = None
-        self._snap: Any = None
-
-    def checkout(self) -> Any:
-        if self._lua is None:
-            self._lua = self._factory()
-            self._snap = snapshot_lua(self._lua)
-        else:
-            restore_lua(self._lua, self._snap)
-        return self._lua
 
 
 def _run_sim_base_lua(lua, py_api_table, specs, files, event):
@@ -2692,7 +2616,6 @@ class WoWSim:
         enforce_hardware_events: bool = True,
         world: Optional[WorldState] = None,
         link: Optional[LinkBridge] = None,
-        reuse_base_vm: bool = False,
     ) -> None:
         self.addon_root = Path(addon_root)
         self.character = character
@@ -2734,15 +2657,6 @@ class WoWSim:
             SecurityEnforcer(enforce_hardware_events=enforce_hardware_events) if enable_security else None
         )
         self._renderer = None
-        self._snapshots: Dict[str, Dict[str, Any]] = {}
-        self._reuse_base_vm: bool = bool(reuse_base_vm)
-        self._base_vm_snap: Any = None
-        self._base_vm_plan: Any = None
-        self._base_xml_templates: Dict[str, Any] = {}
-        self._base_xml_intrinsics: Dict[str, Any] = {}
-        self._base_world_snap: Any = None
-        self._base_link_snap: Any = None
-        self._base_security_snap: Any = None
 
     # ---- Python callbacks exposed to Lua as SIM_PY ----
     def _py_api(self) -> Dict[str, Any]:
@@ -2818,7 +2732,6 @@ class WoWSim:
         return api
 
     def _spawn_vm(self):
-        self._snapshots.clear()
         self.lua = luagame.ui()
         self.lua.execute(luagame.ENCODING, name="@luagame_encoding.lua")
         self.lua.execute(luagame.DEBUGSTACK, name="@luagame_debugstack.lua")
@@ -2857,59 +2770,7 @@ class WoWSim:
             self.link.bind(self)
         if self.security is not None:
             self.security.bind(self)
-        if self._reuse_base_vm:
-            self._base_vm_plan = plan
-            self._base_vm_snap = snapshot_lua(self.lua)
-            self._base_xml_templates = copy.deepcopy(self._xml_templates)
-            self._base_xml_intrinsics = copy.deepcopy(self._xml_intrinsics)
-            self._base_world_snap = self.world.snapshot() if self.world is not None else None
-            self._base_link_snap = self.link.snapshot() if self.link is not None else None
-            self._base_security_snap = self.security.snapshot() if self.security is not None else None
         return plan
-
-    def reset_for_boot(self, addons: Optional[Sequence[str]] = None) -> None:
-        """Reset Python-side world/link/SV state before calling boot() on a reuse_base_vm simulator."""
-        if not self._reuse_base_vm:
-            raise RuntimeError("reset_for_boot() requires WoWSim(..., reuse_base_vm=True)")
-        if self.world is not None and self._base_world_snap is not None:
-            self.world.restore(self._base_world_snap)
-        if self.link is not None and self._base_link_snap is not None:
-            self.link.restore(self._base_link_snap)
-        if self.security is not None and self._base_security_snap is not None:
-            self.security.restore(self._base_security_snap)
-        self.sv_account.clear()
-        self.sv_char.clear()
-        self.sv_const_counts.clear()
-        self.reload_count = 0
-        self.in_hardware_event = False
-        if addons is not None:
-            self._roots = list(addons)
-            self._demand = True
-
-    def _restore_base_vm(self):
-        restore_lua(self.lua, self._base_vm_snap)
-        self._xml_templates = copy.deepcopy(self._base_xml_templates)
-        self._xml_intrinsics = copy.deepcopy(self._base_xml_intrinsics)
-        self._defer_xml_onload = False
-        g = self.lua.globals()
-        g.SIM_MOUSE_MODE = bool(self.mouse_mode)
-        g.SIM_LOGGED_IN = False
-        if self._renderer is not None:
-            self._renderer.restore("_clean")
-            self._renderer.call("display", width=self.screen_w, height=self.screen_h,
-                                scale=self.ui_scale, hidpi=self.hidpi)
-        if self.link is not None:
-            g.WowCompanion_Build = self.link.build
-            self.link._active_sounds.clear()
-            self.link.bell = 0
-            self.link.writes = []
-            if self.link.connected:
-                self.link._seed_startup_mail()
-            else:
-                g.WowCompanion_Mail = None
-        if self.security is not None:
-            self.security.hw_violations = []
-        return self._base_vm_plan
 
     def _compile_lua(self, src_bytes: bytes, chunk_name: str) -> Any:
         g = self.lua.globals()
@@ -3030,23 +2891,15 @@ class WoWSim:
         for _ in range(n):
             g._SIM_TICK(dt, shown_only)
 
-    def settle(self, dt: float = 1.0 / 60.0) -> int:
-        """Advance frames until no live coroutines remain reachable from _G."""
-        _, _, settle = _snapshot_fns(self.lua)
-        return int(settle(lambda: self.tick(dt, frames=1)))
-
     def boot(self, is_reload: bool = False, initial_frames: int = 3) -> BootReport:
         """Boot all configured addons in exact .toc order and pump initial frames."""
         t0 = time.perf_counter()
         self.loaded_addons = []
+        if self._renderer is not None:
+            self._renderer.close()
+            self._renderer = None
 
-        if self._reuse_base_vm and self._base_vm_snap is not None and self.lua is not None:
-            plan = self._restore_base_vm()
-        else:
-            if self._renderer is not None:
-                _release_renderer(self.addon_root, self._renderer)
-                self._renderer = None
-            plan = self._spawn_vm()
+        plan = self._spawn_vm()
         step, problem = plan(self.lua.table_from(self._roots), self._demand)
         if problem:
             raise ValueError(problem)
@@ -3111,12 +2964,12 @@ class WoWSim:
         return counts
 
     def reload(self, initial_frames: int = 3) -> BootReport:
-        """Real WoW /reload: fire PLAYER_LOGOUT, serialize SVs, reset VM, boot fresh."""
+        """Real WoW /reload: fire PLAYER_LOGOUT, serialize SVs, tear down VM, boot fresh VM."""
         t0 = time.perf_counter()
         self.fire_event("PLAYER_LOGOUT")
         sv_counts = self.save_variables()
-        if not self._reuse_base_vm:
-            self.lua = None
+        # Complete VM teardown
+        self.lua = None
         self.reload_count += 1
         report = self.boot(is_reload=True, initial_frames=initial_frames)
         report.wall_ms = (time.perf_counter() - t0) * 1000.0
@@ -3381,81 +3234,10 @@ class WoWSim:
         self.tick(1.0 / 60.0, frames=4)
         return self.window_frame()
 
-    def snapshot(self, name: str = "default") -> None:
-        """Snapshot the complete simulator state (Lua VM, WorldState, LinkBridge, Security, renderer)."""
-        if self.lua is None:
-            raise RuntimeError("Cannot snapshot WoWSim before boot()")
-        if self._renderer is not None:
-            self._renderer.snapshot(name)
-        self._snapshots[name] = {
-            "lua": snapshot_lua(self.lua),
-            "world": self.world.snapshot() if self.world is not None else None,
-            "link": self.link.snapshot() if self.link is not None else None,
-            "security": self.security.snapshot() if self.security is not None else None,
-            "sv_account": dict(self.sv_account),
-            "sv_char": dict(self.sv_char),
-            "sv_const_counts": dict(self.sv_const_counts),
-            "loaded_addons": list(self.loaded_addons),
-            "boot_order": list(getattr(self, "boot_order", [])),
-            "last_boot": self.last_boot,
-            "reload_count": self.reload_count,
-            "in_hardware_event": self.in_hardware_event,
-            "mouse_mode": self.mouse_mode,
-            "screen_w": self.screen_w,
-            "screen_h": self.screen_h,
-            "ui_scale": self.ui_scale,
-            "hidpi": self.hidpi,
-            "_defer_xml_onload": self._defer_xml_onload,
-            "_xml_templates": copy.deepcopy(self._xml_templates),
-            "_xml_intrinsics": copy.deepcopy(self._xml_intrinsics),
-        }
-
-    def restore(self, name: str = "default") -> None:
-        """Restore the complete simulator state to a named snapshot with zero leftovers."""
-        snap = self._snapshots.get(name)
-        if snap is None:
-            raise KeyError(f"Unknown WoWSim snapshot: {name!r}")
-        if self._renderer is not None:
-            self._renderer.restore(name)
-        restore_lua(self.lua, snap["lua"])
-        if self.world is not None and snap["world"] is not None:
-            self.world.restore(snap["world"])
-        if self.link is not None and snap["link"] is not None:
-            self.link.restore(snap["link"])
-        if self.security is not None and snap["security"] is not None:
-            self.security.restore(snap["security"])
-        self.sv_account = dict(snap["sv_account"])
-        self.sv_char = dict(snap["sv_char"])
-        self.sv_const_counts = dict(snap["sv_const_counts"])
-        self.loaded_addons = list(snap["loaded_addons"])
-        self.boot_order = list(snap["boot_order"])
-        self.last_boot = snap["last_boot"]
-        self.reload_count = snap["reload_count"]
-        self.in_hardware_event = snap["in_hardware_event"]
-        self.mouse_mode = snap["mouse_mode"]
-        self.screen_w = snap["screen_w"]
-        self.screen_h = snap["screen_h"]
-        self.ui_scale = snap["ui_scale"]
-        self.hidpi = snap["hidpi"]
-        self._defer_xml_onload = snap["_defer_xml_onload"]
-        self._xml_templates = copy.deepcopy(snap["_xml_templates"])
-        self._xml_intrinsics = copy.deepcopy(snap["_xml_intrinsics"])
-
-    def close(self) -> None:
-        if self._renderer is not None:
-            _release_renderer(self.addon_root, self._renderer)
-            self._renderer = None
-
-    def __enter__(self) -> "WoWSim":
-        return self
-
-    def __exit__(self, *_exc: Any) -> None:
-        self.close()
-
     def _start_renderer(self):
-        from wowsim.native import CRATE
+        from wowsim.native import CRATE, Session
 
-        renderer = self._renderer = _acquire_renderer(self.addon_root)
+        renderer = self._renderer = Session(self.addon_root)
         renderer.call("display", width=self.screen_w, height=self.screen_h,
                       scale=self.ui_scale, hidpi=self.hidpi)
 
