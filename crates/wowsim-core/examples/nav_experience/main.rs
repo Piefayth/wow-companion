@@ -64,7 +64,7 @@ fn game(input: &Value) -> Result<Lua> {
     }
     l.load(Path::new("addon/WowCompanion/Background.lua"))
         .exec()?;
-    l.load(include_str!("hud.lua")).set_name("hud.lua").exec()?;
+    l.load(Path::new("crates/wowsim-core/examples/nav_experience/hud.lua")).exec()?;
     Ok(l)
 }
 

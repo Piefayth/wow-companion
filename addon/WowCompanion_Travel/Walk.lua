@@ -2833,18 +2833,27 @@ function T.InPassage(at, x, y, link, z, ze, crossing)
 	local a,b = link.stops[1],link.stops[2]
 	local d,t = segDist2(x,y,a.x,a.y,b.x,b.y)
 	if d > link.halfWidth^2 then return false end
-	local function floorAt(t)
-		if not link.riseFrom then return a.z + (b.z-a.z)*t end
+	local rise = t
+	if link.riseFrom then
 		local length = sqrt((b.x-a.x)^2+(b.y-a.y)^2)
-		return a.z+(b.z-a.z)*max(0,t*length-link.riseFrom)/(length-link.riseFrom)
+		rise = max(0,t*length-link.riseFrom)/(length-link.riseFrom)
 	end
-	if z then return compatible(floorAt(t)/CH,z,ze) end
-	if crossing then return true end
+	local floorZ = a.z+(b.z-a.z)*rise
+	if z then return compatible(floorZ/CH,z,ze),floorZ,t end
+	if crossing then return true,floorZ,t end
 	if not at or not at.a or not at.p or at.c ~= a.c or at.dataset ~= T.Dataset(a.c) then return false end
 	local A, p = polyAt(at.c, at.a*65536+at.p)
 	if not A then return false end
 	local inside,h = holds(A,p,(at.y-A.y0)/CS,(at.x-A.x0)/CS)
-	return inside and compatible(h,floorAt(t))
+	return inside and compatible(h,floorZ),floorZ,t
+end
+
+-- A cached walk can serve several plans. Each follower owns its moving front.
+function T.Follow(walk)
+	local C = walk.corridor
+	return {path=walk.path,endpoint=walk.endpoint,startpoint=walk.startpoint,drops=walk.drops,
+		corridor={cells=C.cells,items=C.items,at=C.at,cum=C.cum,corner=C.corner,inst=C.inst,
+			run=C.run,swim=C.swim,adts=C.adts}}
 end
 
 function T.Steer(walk, at, x, y)

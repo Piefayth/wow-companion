@@ -338,9 +338,9 @@ local function search(from, to, knows, speeds, kept, side, jumps, trace, clock, 
 				if not w.walk then
 					local a, b = places[w.from], places[w.dest]
 					local was
-					-- The level graph is symmetric. All arrivals at the goal
-					-- after a transfer can share one source.
-					local useGoal = T.WalkFrom and policy == "level" and w.dest == GOAL and w.from ~= 1 and not b.boundary
+					-- Carried transfers replan on landing. Passage exits need a forward corridor.
+					local useGoal = T.WalkFrom and policy == "level" and w.dest == GOAL and w.from ~= 1
+						and not a.passage and not b.boundary
 					local function walkOf(boundOnly)
 						if not T.WalkFrom then return T.Walk(a, b, speeds) end
 						if useGoal then

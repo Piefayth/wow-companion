@@ -728,15 +728,17 @@ local function distance(x, y, p) return math.sqrt((x - p.x) ^ 2 + (y - p.y) ^ 2)
 
 -- The initial uninterrupted walk and its suffix lengths. Later walks keep their two terrain lengths
 -- too: all can be priced at either speed without a second path search.
-local function wayOf(legs, cont, now, pace)
+local function wayOf(legs, cont, now, pace, first)
 	local way = { legs = legs, c = cont, planned = now, path = {}, rest = {}, water = {}, k = 1, walks = 0 }
-	for i, l in ipairs(legs) do
+	for i = first or 1, #legs do
+		local l = legs[i]
 		pace()
 		if l.kind == "passage" then
 			l.yards = distance(l.to.x,l.to.y,legs[i-1].to)
 			if not way.text then
 				way.passage, way.text = l, DOING[WC.Travel.Data.passages[l.to.passage].motion or "passage"]
 				way.path[#way.path+1] = l.to
+				way.outgoing = wayOf(legs,cont,now,pace,i+1)
 			end
 		elseif l.kind == "walk" then
 			local yards, swim = 0, 0
@@ -748,7 +750,10 @@ local function wayOf(legs, cont, now, pace)
 				end
 				if not way.text and (m > 1 or #way.path == 0) then way.path[#way.path + 1] = p end
 			end
-			if not way.text then way.walks, way.walk = i, way.walk or l.walk end
+			if not way.text then
+				way.walks = i
+				way.walk = way.walk or (first and WC.Travel.Follow(l.walk) or l.walk)
+			end
 			l.yards, l.swim = yards, swim
 		elseif not way.text then
 			way.text = DOING[l.kind]:format(l.name or "")
@@ -799,8 +804,7 @@ local function wayOf(legs, cont, now, pace)
 	return way
 end
 
--- A fix describes its original observation, never wherever the callback happens
--- to run. A new fix supersedes horizontal continuity, even at identical x,y.
+local target, show
 local function locate(a, c, x, y)
 	local T = WC.Travel
 	if not (T and T.Locate) then a.at, a.why = nil, nil return end
@@ -809,7 +813,16 @@ local function locate(a, c, x, y)
 	local w = a.way
 	if w and w.passage then
 		local b = w.passage.to
-		w.crossing = c == b.c and T.InPassage(a.at,x,y,T.Data.passages[b.passage],z,a.ze,w.crossing)
+		local link = T.Data.passages[b.passage]
+		local inside,_,t = T.InPassage(a.at,x,y,link,z,a.ze,w.inside)
+		w.inside = c == b.c and inside
+		if w.inside and t == b.stop-1 then
+			local nextWay = w.outgoing
+			if a.at and not a.at.off and target(nextWay,x,y,a.at) then
+				nextWay.moved = w.moved
+				show(a,nextWay)
+			end
+		end
 	end
 	return a.at
 end
@@ -883,7 +896,7 @@ end
 -- The way shown, and so what the map draws: a way with a walk replaces the last way's line with its own in the first
 -- frame its needle steers (paint: no frame without a line between them), any other (a hearth, none) leaves the map
 -- empty. (A replan that answered with the hearth left the way it replaced drawn, 2026-12-10.)
-local function show(a, way)
+show = function(a, way)
 	if not (way and way.walks > 0) then clearMap() end
 	a.way, a.paint = way, nil
 end
@@ -977,7 +990,6 @@ local function services(ghost)
 	return nodes,not ghost and knows or nil,not ghost and WC.Arrow.Jumps() or nil
 end
 
-local target
 local function plan(a, reason, c, x, y, run, swim, ghost)
 	phase(a, "setup")
 	if a.trace then
@@ -1032,8 +1044,7 @@ local function plan(a, reason, c, x, y, run, swim, ghost)
 				-- A first way or a replacement for a lost corridor must be followable here.
 				-- A challenge to a usable itinerary is prepared for the next steering frame.
 				if not old or old == a.replan and not (here and target(old,n,w,here)) then
-					if pos and way.walks == 0 or pos and exact and n == x and w == y and here and not here.off and here.p == o and here.a == start.a
-						or here and not here.off and target(way,n,w,here) then
+					if pos and (way.walks == 0 or here and not here.off and target(way,n,w,here)) then
 						a.replan, stale = nil, nil
 						show(a, way)
 						a.none, a.retryWait = nil, nil
@@ -1076,10 +1087,8 @@ target = function(w, x, y, at)
 	if w.passage then
 		local b = w.passage.to
 		local link = WC.Travel.Data.passages[b.passage]
-		if w.crossing or w.crossing == nil and WC.Travel.InPassage(at,x,y,link) then
-			-- Once across, retire the entrance corridor. The normal replan
-			-- starts from this side, never turning the player back to the arch.
-			if (x-b.x)^2+(y-b.y)^2 <= link.halfWidth^2 then return end
+		if w.inside == nil then w.inside = WC.Travel.InPassage(at,x,y,link) end
+		if w.inside then
 			w.corners = nil
 			return b.x,b.y,distance(x,y,b),0,#w.path
 		end

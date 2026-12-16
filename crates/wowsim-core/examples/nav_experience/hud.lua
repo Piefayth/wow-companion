@@ -82,11 +82,12 @@ local function water(surface)
     return tile.pw[surface.p]
 end
 local function itinerary(way)
-    seq=(seq or 0)+1
+    if not last or last.legs~=way.legs then seq=(seq or 0)+1 end
     last=way
     local steps={}
     action=nil
-    for _,leg in ipairs(way.legs) do
+    for i=way.walks+1,#way.legs do
+        local leg=way.legs[i]
         if leg.kind~="walk" then
             action=action or leg
             steps[#steps+1]=leg.kind..(leg.transport or leg.transfer or leg.to.node or "")
@@ -112,7 +113,9 @@ function tick(time,dt,facing,speed)
     local before=clock()
     if runner:IsShown() then runner:OnUpdate(dt) end
     local jobs=clock()-before
-    if not at and o[3] and not replaying then at=T.Locate(p.cont,p.north,p.west,p.z,nil,p.ze) end
+    if not at and o[3] and not replaying then
+        at=T.Locate(p.cont,p.north,p.west,p.z,nil,p.ze)
+    end
     return {angle=o[3],x=o[23],y=o[24],mode=o[2],issue=issue or text or o[10] or nil,reason=o[12],
             seq=way and seq,route=way and summary,quote=way and way.legs.seconds,left=way and way.left,
             action=way and action and action.kind,lx=head and head.x,ly=head and head.y,
@@ -135,11 +138,13 @@ function move(x,y,run)
     p.run=run
     -- A surveyed passage is traversable between its lips even where the baked mesh is split.
     local link=action and action.kind=="passage" and T.Data.passages[action.to.passage]
-    if link and T.InPassage(at,p.north,p.west,link,p.z,p.ze,crossing==link)
-        and T.InPassage(nil,x,y,link,nil,nil,true) then
-        p.north,p.west,p.z,p.ze=x,y,nil,nil
-        at,crossing=nil,link
-        return x,y
+    if link and T.InPassage(at,p.north,p.west,link,p.z,p.ze,crossing==link) then
+        local inside,z=T.InPassage(nil,x,y,link,nil,nil,true)
+        if inside then
+            p.north,p.west,p.z,p.ze=x,y,nil,nil
+            at,crossing=T.Locate(p.cont,x,y,z),link
+            return x,y
+        end
     end
     crossing=nil
     if not at or at.off then return nil,nil,"no contact" end
