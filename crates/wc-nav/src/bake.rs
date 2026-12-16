@@ -98,6 +98,10 @@ pub struct BakeContext {
     target_dir: PathBuf,
 }
 
+pub fn settings_hash(input_key: &[u8; 32]) -> String {
+    compute_settings_hash(input_key)
+}
+
 impl BakeContext {
     pub fn open(checkout: &Path) -> Result<Self> {
         let storage = Arc::new(Storage::open(None)?);
@@ -171,7 +175,7 @@ impl BakeContext {
             None => None,
         };
         let mut cache = self.tile_cache.write().unwrap();
-        if cache.len() > 400 {
+        if cache.len() > 256 {
             cache.clear();
         }
         cache.insert((map_id, tx, ty), loaded.clone());

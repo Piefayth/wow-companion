@@ -254,7 +254,7 @@ pub struct WmoLiquid {
 }
 
 struct WmoBase {
-    groups: Vec<Tri32>,
+    groups: Arc<Vec<Tri32>>,
     sets: Vec<(usize, usize)>,
     defs: Vec<DoodadDef>,
     ids: Vec<u32>,
@@ -267,7 +267,7 @@ pub struct Models {
     kinds: Arc<Liquids>,
     m2s: RwLock<HashMap<u32, Arc<Vec<Tri32>>>>,
     wmo_bases: RwLock<HashMap<u32, Arc<WmoBase>>>,
-    wmo_sets: RwLock<HashMap<(u32, u16), Arc<Vec<Tri32>>>>,
+    wmo_doodads: RwLock<HashMap<(u32, u16), Arc<Vec<Tri32>>>>,
 }
 
 impl Models {
@@ -277,7 +277,7 @@ impl Models {
             kinds,
             m2s: RwLock::new(HashMap::new()),
             wmo_bases: RwLock::new(HashMap::new()),
-            wmo_sets: RwLock::new(HashMap::new()),
+            wmo_doodads: RwLock::new(HashMap::new()),
         }
     }
 
@@ -300,12 +300,12 @@ impl Models {
         Ok(Arc::clone(map.entry(fdid).or_insert(w)))
     }
 
-    pub fn wmo(&self, fdid: u32, doodad_set: u16) -> Result<Arc<Vec<Tri32>>> {
-        if let Some(t) = self.wmo_sets.read().unwrap().get(&(fdid, doodad_set)) {
-            return Ok(Arc::clone(t));
-        }
+    pub fn wmo_parts(&self, fdid: u32, doodad_set: u16) -> Result<(Arc<Vec<Tri32>>, Arc<Vec<Tri32>>)> {
         let base = self.wmo_base(fdid)?;
-        let mut out = base.groups.clone();
+        if let Some(d) = self.wmo_doodads.read().unwrap().get(&(fdid, doodad_set)) {
+            return Ok((Arc::clone(&base.groups), Arc::clone(d)));
+        }
+        let mut out = Vec::new();
         let wanted: &[usize] = if doodad_set == 0 {
             &[0]
         } else {
@@ -348,8 +348,9 @@ impl Models {
             }
         }
         let arc = Arc::new(out);
-        let mut map = self.wmo_sets.write().unwrap();
-        Ok(Arc::clone(map.entry((fdid, doodad_set)).or_insert(arc)))
+        let mut map = self.wmo_doodads.write().unwrap();
+        let d = Arc::clone(map.entry((fdid, doodad_set)).or_insert(arc));
+        Ok((Arc::clone(&base.groups), d))
     }
 
     pub fn liquid(&self, fdid: u32) -> Result<Arc<WmoLiquid>> {
@@ -432,7 +433,7 @@ impl Models {
         }
 
         Ok(WmoBase {
-            groups,
+            groups: Arc::new(groups),
             sets,
             defs,
             ids,
@@ -846,34 +847,40 @@ pub fn triangles(
 ) -> Result<Vec<Tri32>> {
     let mut out = Vec::new();
     for (&(kind, _), p) in placements.iter() {
-        let tris = match kind {
-            PlacementKind::M2 => models.m2(p.fdid)?,
-            PlacementKind::Wmo => models.wmo(p.fdid, p.doodads)?,
-        };
-        if tris.is_empty() {
-            continue;
-        }
         let (m, o) = placement_xform(p.pos, p.rot, p.scale);
-        for tri in tris.iter() {
-            let mut w = [[0.0f64; 3]; 3];
-            for k in 0..3 {
-                let x = tri[k][0] as f64;
-                let y = tri[k][1] as f64;
-                let z = tri[k][2] as f64;
-                w[k][0] = m[0][0] * x + m[0][1] * y + m[0][2] * z + o[0];
-                w[k][1] = m[1][0] * x + m[1][1] * y + m[1][2] * z + o[1];
-                w[k][2] = m[2][0] * x + m[2][1] * y + m[2][2] * z + o[2];
+        let mut push_tris = |tris: &[Tri32]| {
+            for tri in tris {
+                let mut w = [[0.0f64; 3]; 3];
+                for k in 0..3 {
+                    let x = tri[k][0] as f64;
+                    let y = tri[k][1] as f64;
+                    let z = tri[k][2] as f64;
+                    w[k][0] = m[0][0] * x + m[0][1] * y + m[0][2] * z + o[0];
+                    w[k][1] = m[1][0] * x + m[1][1] * y + m[1][2] * z + o[1];
+                    w[k][2] = m[2][0] * x + m[2][1] * y + m[2][2] * z + o[2];
+                }
+                let min_x = w[0][0].min(w[1][0]).min(w[2][0]);
+                let max_x = w[0][0].max(w[1][0]).max(w[2][0]);
+                let min_y = w[0][1].min(w[1][1]).min(w[2][1]);
+                let max_y = w[0][1].max(w[1][1]).max(w[2][1]);
+                if max_x >= lo[0] && max_y >= lo[1] && min_x <= hi[0] && min_y <= hi[1] {
+                    out.push([
+                        [w[0][0] as f32, w[0][1] as f32, w[0][2] as f32],
+                        [w[1][0] as f32, w[1][1] as f32, w[1][2] as f32],
+                        [w[2][0] as f32, w[2][1] as f32, w[2][2] as f32],
+                    ]);
+                }
             }
-            let min_x = w[0][0].min(w[1][0]).min(w[2][0]);
-            let max_x = w[0][0].max(w[1][0]).max(w[2][0]);
-            let min_y = w[0][1].min(w[1][1]).min(w[2][1]);
-            let max_y = w[0][1].max(w[1][1]).max(w[2][1]);
-            if max_x >= lo[0] && max_y >= lo[1] && min_x <= hi[0] && min_y <= hi[1] {
-                out.push([
-                    [w[0][0] as f32, w[0][1] as f32, w[0][2] as f32],
-                    [w[1][0] as f32, w[1][1] as f32, w[1][2] as f32],
-                    [w[2][0] as f32, w[2][1] as f32, w[2][2] as f32],
-                ]);
+        };
+        match kind {
+            PlacementKind::M2 => {
+                let tris = models.m2(p.fdid)?;
+                push_tris(&tris);
+            }
+            PlacementKind::Wmo => {
+                let (groups, doodads) = models.wmo_parts(p.fdid, p.doodads)?;
+                push_tris(&groups);
+                push_tris(&doodads);
             }
         }
     }

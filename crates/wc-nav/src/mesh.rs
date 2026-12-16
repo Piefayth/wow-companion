@@ -608,9 +608,13 @@ impl Adt {
         )
     }
 
-    /// Polygon `i`'s height (voxels) at `(px, pz)` in cells (Detour's `getPolyHeight`), matching `mesh.py`.
+    /// Polygon `i`'s height (voxels) at `(px, pz)` in cells (Detour's `getPolyHeight`), matching `mesh.py`;
+    /// returns `NaN` when Recast could not triangulate the polygon (`t.is_empty()`).
     pub fn height(&self, i: usize, px: f64, pz: f64) -> f64 {
         let (v, t) = self.detail_slice(i);
+        if t.is_empty() {
+            return f64::NAN;
+        }
         for tri in t {
             let a = [
                 v[tri[0] as usize][0] as f64,

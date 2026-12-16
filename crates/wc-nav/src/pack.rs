@@ -1346,28 +1346,45 @@ pub fn sources(
     let mut parts: Vec<Vec<String>> = Vec::new();
     let mut part: Vec<String> = Vec::new();
     let mut size = preamble.len();
+    let mut tile_bytes_total = 0usize;
+    let mut detail_bytes_total = 0usize;
 
     for ((tx, ty), idx, line) in lines {
         let len = line.len();
+        if idx > 0 {
+            detail_bytes_total += len;
+        } else {
+            tile_bytes_total += len;
+        }
         ensure!(preamble.len() + len <= FILE, "tile {tx},{ty} exceeds 384 KiB");
         if size + len > FILE {
             parts.push(part);
             part = Vec::new();
             size = preamble.len();
         }
-        ensure!(parts.len() < 255, "more than 255 parts");
-        let part_num = (parts.len() + 1) as u8;
+        let part_idx = parts.len() + 1;
         part.push(line);
-        if idx > 0 {
-            holds.entry((tx, ty)).or_default().push(part_num);
-        } else {
-            which[(ty * 64 + tx) as usize] = part_num;
+        if part_idx <= 255 {
+            let part_num = part_idx as u8;
+            if idx > 0 {
+                holds.entry((tx, ty)).or_default().push(part_num);
+            } else {
+                which[(ty * 64 + tx) as usize] = part_num;
+            }
         }
         size += len;
     }
     if !part.is_empty() {
         parts.push(part);
     }
+    ensure!(
+        parts.len() <= 255,
+        "more than 255 parts ({} parts, {:.1} MB: tiles {:.1} MB + detail {:.1} MB)",
+        parts.len(),
+        (tile_bytes_total + detail_bytes_total) as f64 / (1024.0 * 1024.0),
+        tile_bytes_total as f64 / (1024.0 * 1024.0),
+        detail_bytes_total as f64 / (1024.0 * 1024.0),
+    );
 
     let fingerprint = dataset_fingerprint(tiles, &head.detail)?;
     let places_str = if head.places.is_some() {

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use wc_nav::{bake, env, mesh, pack, places};
+use wc_nav::{bake, env, fieldlap, mesh, pack, passages, places, travel, walkedpath};
 
 #[derive(Parser)]
 #[command(name = "wc-nav", about = "WoW Companion walking-map pipeline (CASC, Recast bake, join, pack)")]
@@ -58,6 +58,11 @@ enum Cmd {
         #[arg(long)]
         compare_in: Option<PathBuf>,
     },
+    /// Compare already-baked Rust .adt cache files bit-for-bit against Python .npz files.
+    VerifyCache {
+        map_id: u32,
+        python_dir: PathBuf,
+    },
     /// Compare packed Walk<map>* Lua output against a reference directory of Walk<map>* addons.
     OraclePack {
         map_id: u32,
@@ -65,6 +70,35 @@ enum Cmd {
         /// Optional directory holding Python .npz files instead of Rust .adt cache.
         #[arg(long)]
         npz_dir: Option<PathBuf>,
+    },
+    /// Build `addon/WowCompanion_Travel/TravelData.lua` (and `LICENSE-DATA.txt`) from DB2 tables + EG Link.
+    Travel {
+        /// Write `TravelData.lua` and `LICENSE-DATA.txt` (omit to dry-run and verify against disk).
+        #[arg(long)]
+        write: bool,
+        /// Override client build version (defaults to installed CASC build).
+        #[arg(long)]
+        build: Option<String>,
+    },
+    /// Check shipped passages and surveys with swept-body geometry tests.
+    CheckPassages {
+        /// Also certify every crossing against installed client CASC collision triangles.
+        #[arg(long)]
+        local_geometry: bool,
+    },
+    /// Print UiMapAssignment whole-map regions JSON (for Harvest walked-path conversion).
+    WalkedpathRegions {
+        /// Override client build version (defaults to installed CASC build).
+        #[arg(long)]
+        build: Option<String>,
+    },
+    /// Archive and summarize a saved field-lap or slope trace from `WowCompanion_Preferences.lua`.
+    Fieldlap {
+        save: Option<PathBuf>,
+        #[arg(long)]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        slope: bool,
     },
 }
 
@@ -279,6 +313,51 @@ fn main() -> Result<()> {
             );
             ensure!(failed == 0, "{failed} tile(s) differed from Python oracle");
         }
+        Cmd::VerifyCache { map_id, python_dir } => {
+            let root = env::checkout_root()?;
+            let ctx = bake::BakeContext::open(&root)?;
+            let rs_dir = ctx.folder(map_id);
+            let mut coords = Vec::new();
+            for entry in std::fs::read_dir(&python_dir)? {
+                let p = entry?.path();
+                if p.extension().is_some_and(|e| e == "npz") {
+                    let stem = p.file_stem().unwrap().to_string_lossy();
+                    if let Some((a, b)) = stem.split_once('_') {
+                        coords.push((a.parse::<i32>()?, b.parse::<i32>()?));
+                    }
+                }
+            }
+            coords.sort();
+            let t0 = Instant::now();
+            use rayon::prelude::*;
+            let errs: Vec<String> = coords
+                .par_iter()
+                .filter_map(|&(tx, ty)| {
+                    let py = match bake::load_npz(&python_dir.join(format!("{tx}_{ty}.npz"))) {
+                        Ok(v) => v,
+                        Err(e) => return Some(format!("{tx}_{ty} load npz: {e:#}")),
+                    };
+                    let rs = match bake::load_adt(&rs_dir.join(format!("{tx}_{ty}.adt"))) {
+                        Ok(v) => v,
+                        Err(e) => return Some(format!("{tx}_{ty} load adt: {e:#}")),
+                    };
+                    match bake::compare_baked(&rs, &py) {
+                        Ok(()) => None,
+                        Err(e) => Some(format!("{tx}_{ty}: {e:#}")),
+                    }
+                })
+                .collect();
+            for e in errs.iter().take(10) {
+                eprintln!("FAIL: {e}");
+            }
+            println!(
+                "verify-cache map {map_id}: {}/{} bit-identical in {:.2}s",
+                coords.len() - errs.len(),
+                coords.len(),
+                t0.elapsed().as_secs_f64()
+            );
+            ensure!(errs.is_empty(), "{} tile(s) differed", errs.len());
+        }
         Cmd::OraclePack {
             map_id,
             reference_addon_dir,
@@ -437,6 +516,79 @@ fn main() -> Result<()> {
                 t0.elapsed().as_secs_f64()
             );
             ensure!(diff_lua == 0, "{diff_lua} .lua files differed from Python reference");
+        }
+        Cmd::Travel { write, build } => {
+            let root = env::checkout_root()?;
+            let build_str = match build {
+                Some(b) => b,
+                None => wc_nav::casc::Storage::open(None)?.version,
+            };
+            if write {
+                let (d, nbytes) = travel::write(&root, &build_str)?;
+                let nf: usize = d.flights.values().map(|v| v.len()).sum();
+                let timed: usize = d
+                    .flights
+                    .values()
+                    .flat_map(|v| v.values())
+                    .filter(|f| f.seconds.is_some())
+                    .count();
+                println!(
+                    "TravelData.lua ({nbytes} B): {} nodes, {nf} flights ({timed} with players' seconds), speed {:.2} yd/s, {} transports, {} lifts, {} entrances, {} POIs",
+                    d.nodes.len(),
+                    d.speed,
+                    d.transports.len(),
+                    d.lifts.len(),
+                    d.entrances.len(),
+                    d.pois.len()
+                );
+            } else {
+                let d = travel::build(&build_str)?;
+                let made = travel::render_lua(&d);
+                let disk = std::fs::read_to_string(
+                    root.join("addon")
+                        .join("WowCompanion_Travel")
+                        .join("TravelData.lua"),
+                )?
+                .replace("\r\n", "\n");
+                if disk == made {
+                    println!("TravelData.lua is byte-identical ({} bytes)", made.len());
+                } else {
+                    let a: Vec<&str> = disk.lines().collect();
+                    let b: Vec<&str> = made.lines().collect();
+                    let k = a
+                        .iter()
+                        .zip(b.iter())
+                        .position(|(x, y)| x != y)
+                        .unwrap_or(a.len().min(b.len()));
+                    println!(
+                        "TravelData line {}: disk={:?} made={:?} ({} vs {} lines)",
+                        k + 1,
+                        a.get(k),
+                        b.get(k),
+                        a.len(),
+                        b.len()
+                    );
+                    bail!("TravelData.lua differs from generated output");
+                }
+            }
+        }
+        Cmd::CheckPassages { local_geometry } => {
+            let root = env::checkout_root()?;
+            let n = passages::check_all(&root, local_geometry)?;
+            println!("Synthetic sweep and shipped positions passed for {n} links");
+        }
+        Cmd::WalkedpathRegions { build } => {
+            let build_str = match build {
+                Some(b) => b,
+                None => wc_nav::casc::Storage::open(None)?.version,
+            };
+            let regs = walkedpath::regions(&build_str)?;
+            let ordered: BTreeMap<i32, (i32, [f64; 6])> = regs.into_iter().collect();
+            println!("{}", serde_json::to_string(&ordered)?);
+        }
+        Cmd::Fieldlap { save, out, slope } => {
+            let root = env::checkout_root()?;
+            fieldlap::archive(&root, save, out, slope)?;
         }
     }
     Ok(())

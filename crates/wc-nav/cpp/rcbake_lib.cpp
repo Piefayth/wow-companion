@@ -24,10 +24,23 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <unordered_set>
 #include <vector>
 
 namespace {
+
+// Upstream Recast's mergeRegionHoles (RecastContour.cpp:771) indexes diags[i].vert
+// with the hole index `i`, which can read past `ndiags` into uninitialized rcAlloc memory.
+// Zero-initializing via rcAllocSetCustom makes in-process calls deterministic and matches
+// a fresh OS process heap without modifying vendored Recast sources.
+static void* rc_zero_alloc(size_t size, rcAllocHint) {
+    return calloc(1, size > 0 ? size : 1);
+}
+static void rc_zero_free(void* ptr) {
+    free(ptr);
+}
+static std::once_flag g_alloc_once;
 
 enum { A_NONE = 0, A_WATER = 1, A_GROUND = 2 };
 enum { K_WATER = 1, K_DEEP = 2, K_MAGMA = 3, K_SLIME = 4 };
@@ -142,6 +155,7 @@ int rcbake_run(
     *out_data = nullptr;
     *out_len = 0;
     if (err_buf && err_cap > 0) err_buf[0] = '\0';
+    std::call_once(g_alloc_once, []() { rcAllocSetCustom(rc_zero_alloc, rc_zero_free); });
 
     Reader f{in_data, in_len, 0};
     char magic[4];
