@@ -272,6 +272,7 @@ function UnitIsAFK() return false end
 function UnitIsDND() return false end
 function UnitPowerType() return 0, "MANA" end
 function GetCursorInfo() return end
+function CursorHasItem() return GetCursorInfo() == "item" end
 function UnitThreatSituation() return nil end
 function GetThreatStatusColor(status)
 	if status == 3 then return 1.0, 0.0, 0.0
@@ -1149,6 +1150,8 @@ function HasSendMailItem() return false end
 function GetSendMailItem() return nil end
 function GetSendMailItemLink() return nil end
 function GetSendMailMoney() return 0 end
+function SetSendMailShowing(on) SIM_SEND_MAIL_SHOWING = on end
+function SetSendMailCOD(copper) SIM_SEND_MAIL_COD = copper end
 do
 	local _mailOpening = false
 	C_Mail = {
