@@ -578,7 +578,7 @@ mod tests {
         use serde_json::{Value, json};
         static HELD: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
         let dir = crate::stream::fixtures();
-        draft::carrier(dir.0.clone(), |_, _, rev, _| HELD.lock().unwrap().push(rev), |_, _| {}).unwrap();
+        draft::carrier(dir.0.clone(), |_, _, rev, _| HELD.lock().unwrap().push(rev)).unwrap();
         let answer: Value = serde_json::from_str(&format!("{PANEL_FIRST}{PANEL_REST}")).unwrap();
         let source = draft::Source::Turn { job: 7, attempt: 1, at: Some((0, u32::MAX)) };
         read_stream(super::DEFAULT.reader(Some("t")), Some((draft::PanelStore::in_dir(&dir.0, "l1"), source)), |emit| {

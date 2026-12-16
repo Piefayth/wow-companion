@@ -92,6 +92,8 @@ pub(crate) fn retire(slot: &str, lead: u64, attempt: u32) {
 struct Queue {
     progress: [Cell; voice::Slot::COUNT],
     waiting: Vec<Pending>,
+    /// What waits on the holds in `waiting` (`hold_then`), taken with them.
+    kept: Vec<Then>,
     /// The sender owns a batch outside the queue lock.
     delivering: bool,
     /// Drain admissions before releasing ownership.
@@ -99,7 +101,7 @@ struct Queue {
     failure: Option<io::Error>,
 }
 
-static QUEUE: Mutex<Queue> = Mutex::new(Queue { progress: [const { Cell { latest: None, retired: None } }; voice::Slot::COUNT], waiting: Vec::new(), delivering: false, closed: false, failure: None });
+static QUEUE: Mutex<Queue> = Mutex::new(Queue { progress: [const { Cell { latest: None, retired: None } }; voice::Slot::COUNT], waiting: Vec::new(), kept: Vec::new(), delivering: false, closed: false, failure: None });
 static MOVED: std::sync::Condvar = std::sync::Condvar::new();
 
 fn queue() -> std::sync::MutexGuard<'static, Queue> {
@@ -165,6 +167,20 @@ pub(crate) fn revision() -> u64 {
 /// caller's thread, drained at a handover, kept while the game is closed.
 pub(crate) fn hold(key: &str, msg: Msg, rev: u64, delivery: Delivery) {
     enqueue(Pending::Hold(key.to_string(), Some(msg), rev, delivery));
+}
+
+/// What runs once the holds queued before it are kept in inbox.json.
+type Then = Box<dyn FnOnce() + Send>;
+
+/// `hold`, then `kept` on the sender once inbox.json keeps the hold: what
+/// reaches the game another way (the panels' stream) after it, never before,
+/// so a restarted owner numbering past what inbox.json holds numbers past it.
+pub(crate) fn hold_then(key: &str, msg: Msg, rev: u64, delivery: Delivery, kept: impl FnOnce() + Send + 'static) {
+    let mut queue = queue();
+    if queue.closed { return }
+    queue.waiting.push(Pending::Hold(key.to_string(), Some(msg), rev, delivery));
+    queue.kept.push(Box::new(kept));
+    MOVED.notify_all();
 }
 
 /// `key` is no longer held: the game's next load has no value for it.
@@ -270,7 +286,7 @@ pub(crate) fn close() -> io::Result<()> {
 fn sender(addons: &Path, mut writer: inbox::Writer, allow: fn(&Msg) -> bool) {
     changed();
     loop {
-        let (mut batch, due) = {
+        let (mut batch, kept, due) = {
             let mut q = queue();
             loop {
                 let now = Instant::now();
@@ -279,7 +295,7 @@ fn sender(addons: &Path, mut writer: inbox::Writer, allow: fn(&Msg) -> bool) {
                     q.delivering = true;
                     let due = q.progress.iter_mut().filter_map(|cell|
                         cell.latest.take_if(|s| s.due.is_none_or(|d| d <= now))).collect::<Vec<_>>();
-                    break (std::mem::take(&mut q.waiting), due);
+                    break (std::mem::take(&mut q.waiting), std::mem::take(&mut q.kept), due);
                 }
                 if q.closed { return }
                 q = match deadline {
@@ -297,13 +313,13 @@ fn sender(addons: &Path, mut writer: inbox::Writer, allow: fn(&Msg) -> bool) {
             }
         }
         let mut disk = inbox::Disk::new(addons);
-        let (pending, error) = deliver_batch(&mut writer, &mut disk, batch, allow);
+        let (pending, kept, error) = deliver_batch(&mut writer, &mut disk, batch, kept, allow);
         crate::ledger::mailbox_problem(error.as_ref().map(ToString::to_string));
-        finish(pending, error, || disk.changed());
+        finish(pending, kept, error, || disk.changed());
     }
 }
 
-fn finish(mut pending: Vec<Pending>, error: Option<io::Error>, mut changed: impl FnMut() -> bool) {
+fn finish(mut pending: Vec<Pending>, kept: Vec<Then>, error: Option<io::Error>, mut changed: impl FnMut() -> bool) {
     let mut q = queue();
     if let Some(error) = error {
         let retry = transient(&error).then(|| Instant::now() + session::RETRY);
@@ -327,7 +343,10 @@ fn finish(mut pending: Vec<Pending>, error: Option<io::Error>, mut changed: impl
             if timeout.timed_out() && retry.is_some() { break }
         }
         if q.closed { q.failure = Some(error); }
-        else { q.waiting.splice(..0, pending); }
+        else {
+            q.waiting.splice(..0, pending);
+            q.kept.splice(..0, kept);
+        }
     }
     q.delivering = false;
     MOVED.notify_all();
@@ -350,14 +369,20 @@ fn supersede(batch: Vec<Pending>) -> Vec<Pending> {
         .collect()
 }
 
-fn deliver_batch(writer: &mut inbox::Writer, io: &mut impl inbox::Io, items: Vec<Pending>, allow: fn(&Msg) -> bool)
-    -> (Vec<Pending>, Option<io::Error>)
+/// The batch delivered: once its commit has kept its holds, what waits on them
+/// (`kept`) runs; before, both stay pending.
+fn deliver_batch(writer: &mut inbox::Writer, io: &mut impl inbox::Io, items: Vec<Pending>, kept: Vec<Then>, allow: fn(&Msg) -> bool)
+    -> (Vec<Pending>, Vec<Then>, Option<io::Error>)
 {
     let items = supersede(items);
-    match writer.step(io, &items, allow) {
-        Ok(Completion::Done) => (Vec::new(), None),
-        Ok(Completion::Repair(err)) => (vec![Pending::Refresh], Some(err)),
-        Err(err) => (items, Some(err)),
+    let completion = match writer.step(io, &items, allow) {
+        Ok(completion) => completion,
+        Err(err) => return (items, kept, Some(err)),
+    };
+    kept.into_iter().for_each(|then| then());
+    match completion {
+        Completion::Done => (Vec::new(), Vec::new(), None),
+        Completion::Repair(err) => (vec![Pending::Refresh], Vec::new(), Some(err)),
     }
 }
 
@@ -376,7 +401,7 @@ mod tests {
             let (checks, waiting) = session::before_watch(None, || None, || {
                 let mut checks = 0;
                 queue().delivering = true;
-                finish(vec![progress(1, "pending")], Some(kind.into()), || {
+                finish(vec![progress(1, "pending")], Vec::new(), Some(kind.into()), || {
                     checks += 1;
                     if checks == 1 { changed(); }
                     checks == 2

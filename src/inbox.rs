@@ -333,9 +333,8 @@ fn keep(writes: &Writes) -> io::Result<()> {
 }
 
 /// The revision the inbox.json in `local` (the companion's folder) holds for
-/// `key` (0 for none) and its value as the game reads it (`Msg::lua`): an
-/// owner that lost its own record numbers past it, and a carrier carries only
-/// what is newer (src/turn/draft.rs).
+/// `key` (0 for none) and its value as the game reads it (`Msg::lua`): where
+/// the panels carrier starts a slot (src/turn/draft.rs `start`).
 pub(crate) fn held_of(local: &Path, key: &str) -> io::Result<(u64, Option<String>)> {
     Ok(kept(&local.join("inbox.json"))?.and_then(|mut writes| writes.held.remove(key).map(|held| (held.v, held.lua))).unwrap_or((0, None)))
 }

@@ -474,8 +474,8 @@ one screen strip. SavedVariables reach disk on reload and logout. The measured
   **A conversation's panel is one value** with one owner, its file `panels/<slot>.json`
   (`src/turn/draft.rs`). Every write goes through it, under its lock: `panel_draft` (any
   slot, even idle), the answer's panel as it streams by section or view, its final `panel`
-  and panel steps. Each write gets the file's revision, one past the last (a lost file starts
-  past the newest one the inbox holds or the game saved, never from the clock); a turn's write names its place
+  and panel steps. Each write gets the file's revision, one past the last; a new or lost file is
+  unnumbered until the carrier numbers it (never from the clock); a turn's write names its place
   `(job, attempt, round, n)`, so a round replayed after a restart writes nothing twice. A turn's
   writes are one page, owned by its job; each revision also names its writer (the turn's job, or
   none for an idle write, which leaves the page its owner's); an idle replace starts a page, and a close ends one
@@ -485,8 +485,10 @@ one screen strip. SavedVariables reach disk on reload and logout. The measured
   last panel) carries each revision to both carriers unchanged, with its page, its page's job and its writer: held in the inbox under `panel.<slot>` at the file's revision (like every held value,
   read at every slot and load, riding the next write or load with no bell of its own, so a
   revision costs no slot and a reload restores the newest) and streamed (FSB2 `kind = 2`,
-  the one live carrier); a starting carrier carries only what the inbox does not hold, and a file
-  numbered at a revision already carried with another value is renumbered past it.
+  the one live carrier) once inbox.json keeps the hold, so the game never holds a revision
+  inbox.json lacks. A starting carrier begins past what the inbox holds or the game saved,
+  waiting while either cannot be read, and numbers a file that is unnumbered, below that, or at
+  it with another value past it.
   A page is live while its job runs (the game asks its own jobs, `P.SetRunning`, and redraws
   as they change). The game shows a revision only when it is newer than the one it saved
   (`WowCompanionPanelsDB.panels[slot].rev`), whichever carrier brings it; a panel the player

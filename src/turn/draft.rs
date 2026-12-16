@@ -575,30 +575,36 @@ fn changed() {
     WAKE.1.notify_one();
 }
 
+/// One revision carried: the key it is held under, its value, its revision, and
+/// its stream (none when its bytes cannot be made). The stream goes only after
+/// the hold is kept (`channel::hold_then`).
+pub(crate) type Carry<'a> = &'a mut dyn FnMut(String, crate::message::Msg, u64, Option<(u8, crate::stream::Panel)>);
+
 /// The daemon's one carrier: where the panel files are, what it carried behind
-/// one lock, and where it carries to (the sender's `hold`, the stream's
-/// `panel`). Set once (`carrier`); a process without it (MCP, the CLI) carries
-/// nothing.
+/// one lock, and where it carries to. Set once (`carrier`); a process without
+/// it (MCP, the CLI) carries nothing.
 struct Carrier {
     local: PathBuf,
     seen: std::sync::Mutex<Seen>,
-    hold: fn(String, crate::message::Msg, u64, crate::channel::Delivery),
-    stream: fn(u8, crate::stream::Panel),
+    carry: fn(String, crate::message::Msg, u64, Option<(u8, crate::stream::Panel)>),
 }
 
 static CARRIER: std::sync::OnceLock<Carrier> = std::sync::OnceLock::new();
 
 /// This process's carrier, over the panel files in `local`.
-pub(crate) fn carrier(local: PathBuf, hold: fn(String, crate::message::Msg, u64, crate::channel::Delivery),
-                      stream: fn(u8, crate::stream::Panel)) -> io::Result<()> {
-    CARRIER.set(Carrier { local, seen: Default::default(), hold, stream })
+pub(crate) fn carrier(local: PathBuf, carry: fn(String, crate::message::Msg, u64, Option<(u8, crate::stream::Panel)>)) -> io::Result<()> {
+    CARRIER.set(Carrier { local, seen: Default::default(), carry })
         .map_err(|_| io::Error::other("the panels carrier is already running"))
 }
 
 /// The daemon's carrier: `carry` from a thread, woken by this process's writes
-/// and polled for other processes'.
+/// and polled for other processes'. A revision is streamed only once the
+/// sender has kept its hold in inbox.json, so every revision the game can hold
+/// is one a restarted carrier finds there and numbers past, even with the
+/// panel file lost.
 pub(crate) fn watch() -> io::Result<()> {
-    carrier(wow_companion_settings::made_dir()?, |key, msg, rev, delivery| crate::channel::hold(&key, msg, rev, delivery), crate::stream::panel)?;
+    carrier(wow_companion_settings::made_dir()?, |key, msg, rev, streamed| crate::channel::hold_then(&key, msg, rev, DELIVERY,
+        move || if let Some((conv, panel)) = streamed { crate::stream::panel(conv, panel) }))?;
     std::thread::Builder::new().name("panels".into()).spawn(|| loop {
         carry();
         let woken = WAKE.0.lock().unwrap_or_else(|p| p.into_inner());
@@ -608,15 +614,15 @@ pub(crate) fn watch() -> io::Result<()> {
     Ok(())
 }
 
-/// The carrier's pass (`carry_new`) into the one sender queue and the stream.
-/// The watcher runs it, and a turn's end on its request thread, after the
-/// answer's panel is written and before its reply is queued: the queue then
-/// holds the turn's last panel (the answer's, or the last draft any process
-/// made) ahead of the reply, so the reply's write carries it.
+/// The carrier's pass (`carry_new`) into the one sender queue. The watcher
+/// runs it, and a turn's end on its request thread, after the answer's panel
+/// is written and before its reply is queued: the queue then holds the turn's
+/// last panel (the answer's, or the last draft any process made) ahead of the
+/// reply, so the reply's write carries it.
 pub(crate) fn carry() {
-    let Some(Carrier { local, seen, hold, stream }) = CARRIER.get() else { return };
+    let Some(Carrier { local, seen, carry }) = CARRIER.get() else { return };
     let mut seen = seen.lock().unwrap_or_else(|p| p.into_inner());
-    carry_new(local, &mut seen, &mut { *hold }, &mut { *stream });
+    carry_new(local, &mut seen, &mut { *carry });
 }
 
 /// The panels' word on their delivery (src/inbox.rs `Delivery`): a revision
@@ -624,28 +630,52 @@ pub(crate) fn carry() {
 /// stream of drafts costs the mailbox nothing (the player's terms).
 pub(crate) const DELIVERY: crate::channel::Delivery = crate::channel::Delivery::Ride;
 
-/// The revision carried last for each conversation and its value as the game
-/// reads it (`Msg::lua`); at first the inbox's or the game's saved revision,
-/// so a starting companion carries again only what is newer (a value held once is never held again at its
-/// revision: src/inbox.rs `reduce`).
-pub(crate) struct Seen([Option<(u64, Option<String>)>; crate::stream::CONVERSATIONS]);
+/// What the carrier knows of each conversation's slot.
+struct Slot {
+    /// The revision carried last and its value as the game reads it
+    /// (`Msg::lua`); at first `start`'s, so a starting companion carries again
+    /// only what is newer (a value held once is never held again at its
+    /// revision: src/inbox.rs `reduce`).
+    carried: Option<(u64, Option<String>)>,
+    /// What keeps the slot from being carried, as last said: a refusal that
+    /// persists is said once, not at every pass.
+    refused: Option<String>,
+}
+
+pub(crate) struct Seen([Slot; crate::stream::CONVERSATIONS]);
 
 impl Default for Seen {
-    fn default() -> Self { Self([const { None }; crate::stream::CONVERSATIONS]) }
+    fn default() -> Self { Self([const { Slot { carried: None, refused: None } }; crate::stream::CONVERSATIONS]) }
+}
+
+fn report(refused: &mut Option<String>, slot: &str, now: Option<String>) {
+    if *refused != now && let Some(why) = &now { eprintln!("panel {slot} {why}") }
+    *refused = now;
+}
+
+/// Where a starting carrier begins a slot, from the inbox's held revision and
+/// value and the revision the game saved: the newer, the game's with no value
+/// (a file standing at it is the one the game saved).
+pub(crate) fn start(held: (u64, Option<String>), shown: u64) -> (u64, Option<String>) {
+    if shown > held.0 { (shown, None) } else { held }
+}
+
+/// Whether a file at `rev` holding `lua` is numbered past `carried`:
+/// unnumbered, below it, or at it with another value, so the game never
+/// refuses a new value as old and one revision never has two values.
+pub(crate) fn stands_below(rev: u64, lua: &str, carried: &(u64, Option<String>)) -> bool {
+    rev == 0 || rev < carried.0 || rev == carried.0 && carried.1.as_deref().is_some_and(|was| was != lua)
 }
 
 /// Each slot's revision on disk newer than the last carried, from any process
-/// (the companion, MCP, the CLI, subagents), to both carriers unchanged:
-/// streamed, the live carrier, and held in the inbox as `held_key(slot)` at the
-/// panels' `DELIVERY`, so a reload restores it. A slot's first pass starts from
-/// the newest revision the inbox holds or the game saved; until both read
-/// (the game may be writing its save), the slot waits for a later pass, its
-/// file as written. An unnumbered file, or one standing at or below a revision
-/// carried with another value, is numbered past it, so the game never refuses a
-/// new value as old and one revision never has two values. The simulator's
-/// stream takes the same pass (`sim_carry`).
-pub(crate) fn carry_new(local: &Path, seen: &mut Seen, hold: &mut dyn FnMut(String, crate::message::Msg, u64, crate::channel::Delivery),
-                        stream: &mut dyn FnMut(u8, crate::stream::Panel)) {
+/// (the companion, MCP, the CLI, subagents), to `carry` unchanged: held in the
+/// inbox as `held_key(slot)` at the panels' `DELIVERY`, so a reload restores
+/// it, and streamed, the live carrier. A slot's first pass `start`s from the
+/// inbox and the game's save; until both read (the game may be writing its
+/// save), the slot waits for a later pass, its file as written. A file that
+/// `stands_below` what was carried is numbered past it. The simulator's stream
+/// takes the same pass (`sim_carry`).
+pub(crate) fn carry_new(local: &Path, seen: &mut Seen, carry: Carry<'_>) {
     let Ok(entries) = fs::read_dir(local.join("panels")) else { return };
     for entry in entries.flatten() {
         let path = entry.path();
@@ -654,30 +684,30 @@ pub(crate) fn carry_new(local: &Path, seen: &mut Seen, hold: &mut dyn FnMut(Stri
         let Some(slot) = crate::typed::conversation(stem) else { continue };
         let Some(conv) = crate::stream::conversation(slot) else { continue };
         let Ok(mut snapshot) = PanelStore::read_snapshot(&path) else { continue };
-        let carried = match &mut seen.0[conv as usize] {
+        let Slot { carried, refused } = &mut seen.0[conv as usize];
+        let carried = match carried {
             Some(carried) => carried,
-            last @ None => match crate::inbox::held_of(local, &held_key(slot)).and_then(|held| Ok((held, shown(local, slot)?))) {
-                // the game's saved revision has no value here: a file standing at it is the one it saved
-                Ok((held, shown)) => last.insert(if shown > held.0 { (shown, None) } else { held }),
-                Err(err) => { eprintln!("panel {slot} waits for the inbox and the game's save: {err}"); continue }
+            last @ None => match crate::inbox::held_of(local, &held_key(slot)).and_then(|held| Ok(start(held, shown(local, slot)?))) {
+                Ok(start) => last.insert(start),
+                Err(err) => { report(refused, slot, Some(format!("waits for the inbox and the game's save: {err}"))); continue }
             },
         };
         let mut msg = held(slot, &snapshot);
-        if snapshot.rev == 0 || snapshot.rev < carried.0
-            || snapshot.rev == carried.0 && carried.1.as_ref().is_some_and(|lua| *lua != msg.lua()) {
+        if stands_below(snapshot.rev, &msg.lua(), carried) {
             snapshot = match PanelStore::in_dir(local, slot).renumber(carried.0) {
                 Ok(snapshot) => snapshot,
-                Err(err) => { eprintln!("panel {slot} not renumbered past {}: {err}", carried.0); continue }
+                Err(err) => { report(refused, slot, Some(format!("not renumbered past {}: {err}", carried.0))); continue }
             };
             msg = held(slot, &snapshot);
         }
+        report(refused, slot, None);
         if snapshot.rev <= carried.0 { continue }
         *carried = (snapshot.rev, Some(msg.lua()));
-        hold(held_key(slot), msg, snapshot.rev, DELIVERY);
-        match panel_bytes(&snapshot) {
-            Ok(bytes) => stream(conv, crate::stream::Panel { rev: snapshot.rev, page: snapshot.page, job: snapshot.job(), writer: snapshot.writer(), bytes }),
-            Err(err) => eprintln!("panel {slot} not streamed: {err}"),
-        }
+        let streamed = match panel_bytes(&snapshot) {
+            Ok(bytes) => Some((conv, crate::stream::Panel { rev: snapshot.rev, page: snapshot.page, job: snapshot.job(), writer: snapshot.writer(), bytes })),
+            Err(err) => { eprintln!("panel {slot} not streamed: {err}"); None }
+        };
+        carry(held_key(slot), msg, snapshot.rev, streamed);
     }
 }
 
@@ -685,7 +715,7 @@ pub(crate) fn carry_new(local: &Path, seen: &mut Seen, hold: &mut dyn FnMut(Stri
 /// has no inbox, so only the stream carries.
 pub(crate) fn sim_carry(seen: &mut Seen, stream: &mut dyn FnMut(u8, crate::stream::Panel)) {
     if let Ok(local) = wow_companion_settings::made_dir() {
-        carry_new(&local, seen, &mut |_, _, _, _| {}, stream);
+        carry_new(&local, seen, &mut |_, _, _, streamed| if let Some((conv, panel)) = streamed { stream(conv, panel) });
     }
 }
 
@@ -783,7 +813,7 @@ fn panel_store_edits_are_atomic_slot_owned_and_polled() {
     let mut seen = Seen::default();
     let poll = |seen: &mut Seen| {
         let (mut holds, mut streamed) = (Vec::new(), Vec::new());
-        carry_new(dir, seen, &mut |key, msg, rev, _| holds.push((key, msg, rev)), &mut |conv, panel| streamed.push((conv, panel)));
+        carry_new(dir, seen, &mut |key, msg, rev, stream| { holds.push((key, msg, rev)); streamed.extend(stream) });
         (holds, streamed)
     };
     let check = |value: &Value, seen: &mut Seen| {
@@ -846,7 +876,7 @@ fn a_starting_reader_carries_only_what_the_inbox_does_not_hold() {
     crate::inbox::hold_in(dir, &held_key("l1"), held("l1", &first), rev);
     let pass = || {
         let mut holds = Vec::new();
-        carry_new(dir, &mut Seen::default(), &mut |_, _, rev, _| holds.push(rev), &mut |_, _| {});
+        carry_new(dir, &mut Seen::default(), &mut |_, _, rev, _| holds.push(rev));
         holds
     };
     assert_eq!(pass(), Vec::<u64>::new(), "the inbox holds that revision: a second hold of it would be a second value at one revision");
@@ -880,7 +910,7 @@ fn a_lost_file_and_inbox_number_past_what_the_game_saved() {
     let mut seen = Seen::default();
     let mut pass = || {
         let mut holds = Vec::new();
-        carry_new(dir, &mut seen, &mut |key, _, rev, _| holds.push((key, rev)), &mut |_, _| {});
+        carry_new(dir, &mut seen, &mut |key, _, rev, _| holds.push((key, rev)));
         holds
     };
     assert_eq!(pass(), [], "the carrier waits for the save");
@@ -902,40 +932,40 @@ fn a_lost_file_and_inbox_number_past_what_the_game_saved() {
 }
 ").unwrap();
     let mut holds = Vec::new();
-    carry_new(dir, &mut Seen::default(), &mut |_, _, rev, _| holds.push(rev), &mut |_, _| {});
+    carry_new(dir, &mut Seen::default(), &mut |_, _, rev, _| holds.push(rev));
     assert_eq!(holds, Vec::<u64>::new(), "a revision the game saved is carried again");
 }
 
 /// A carrier's pass with nowhere to carry: numbers the new files in `dir`.
 #[cfg(test)]
 fn number(dir: &Path) {
-    carry_new(dir, &mut Seen::default(), &mut |_, _, _, _| {}, &mut |_, _| {});
+    carry_new(dir, &mut Seen::default(), &mut |_, _, _, _| {});
 }
 
 #[test]
 fn a_revision_carried_with_another_value_is_renumbered_past_it() {
-    // review F6's race: the file lost after the carrier took revision r, before the
-    // sender wrote r into inbox.json; the next write numbers r again with another value
+    // the file standing again at a revision the carrier took, with another value
+    // (a copy of it put back, then written): carried as it stands, the game would
+    // hold two values at one revision
     let dir = &crate::stream::fixtures().0;
     let store = PanelStore::in_dir(dir, "l1");
     let mut seen = Seen::default();
     let mut pass = || {
         let mut holds = Vec::new();
-        carry_new(dir, &mut seen, &mut |_, msg, rev, _| holds.push((rev, msg)), &mut |_, _| {});
+        carry_new(dir, &mut seen, &mut |_, msg, rev, _| holds.push((rev, msg)));
         holds
     };
-    assert_eq!(store.replace(Source::Idle, Some(json!({"to":"item:1"}))).unwrap(), Some(0), "a new file unnumbered");
+    store.replace(Source::Idle, Some(json!({"to":"item:1"}))).unwrap();
     assert_eq!(pass().len(), 1);
-    let rev = store.latest().unwrap().rev;
-    assert_eq!(rev, 1, "numbered by the carrier");
+    let carried = store.latest().unwrap();
     assert_eq!(pass(), [], "an unchanged file is carried once");
-    fs::remove_file(&store.file).unwrap();
-    assert_eq!(store.replace(Source::Idle, Some(json!({"to":"item:2"}))).unwrap(), Some(0), "unnumbered");
+    store.write(&Snapshot { body: json!({"to":"item:2"}), ..carried.clone() }).unwrap();
     let holds = pass();
     let now = store.latest().unwrap();
-    assert_eq!((now.rev, now.page, &now.body), (rev + 1, rev + 1, &json!({"to":"item:2"})), "renumbered past the carried revision, a page of its own");
-    assert_eq!(holds, [(rev + 1, held("l1", &now))]);
-    assert_eq!(pass(), []);
+    assert_eq!((now.rev, now.page, &now.body), (carried.rev + 1, carried.rev + 1, &json!({"to":"item:2"})), "renumbered past the carried revision, a page of its own");
+    assert_eq!(holds, [(carried.rev + 1, held("l1", &now))]);
+    store.write(&now).unwrap();
+    assert_eq!(pass(), [], "the same value at the carried revision is the one carried");
 }
 
 #[test]

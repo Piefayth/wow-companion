@@ -70,7 +70,8 @@ enum Ev {
     /// The panel file written (src/turn/draft.rs) and read by the panels
     /// reader: a page `id`, the page before it grown, or (`Closed`) closed.
     Panel(u32, Write),
-    /// The panel file lost: its next write numbers past the inbox's value.
+    /// The panel file lost: its next write is unnumbered until the carrier
+    /// numbers it past what the inbox holds or the game saved.
     PanelLost,
     /// The companion restarts while the game runs: its owners number past what
     /// inbox.json has held (`Courier::start`).
@@ -89,6 +90,9 @@ enum Fault {
     Keep,
     Load,
     Ring,
+    /// The game writing its save as a starting panels carrier reads it: the
+    /// slot waits for a later pass (`draft::carry_new`).
+    Save,
 }
 
 const ACCOUNT: &str = "Account";
@@ -146,8 +150,14 @@ struct World {
     panel_file: u64,
     panel_page: u64,
     panel_closed: bool,
-    /// The panels carrier's last carried revision (`draft::Seen`).
-    panel_seen: Option<u64>,
+    /// The page's id the file holds.
+    panel_id: u32,
+    /// The panels carrier's last carried revision and value (`draft::Seen`).
+    panel_seen: Option<(u64, Option<String>)>,
+    /// The panel revision the running game applied (from any slot or load)
+    /// and the one its save keeps (`WowCompanionPanelsDB.panels[slot].rev`).
+    panel_applied: u64,
+    panel_saved: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -253,7 +263,7 @@ impl World {
         batch.extend(items);
         if batch.is_empty() { return }
         let mut writer = std::mem::take(&mut self.writer);
-        self.retry = deliver_batch(&mut writer, self, batch, |_| true).0;
+        self.retry = deliver_batch(&mut writer, self, batch, Vec::new(), |_| true).0;
         self.writer = writer;
     }
 
@@ -267,33 +277,54 @@ impl World {
         self.revision
     }
 
-    /// The panel file written, then the panels carrier's pass
-    /// (`draft::carry_new`): the file numbers past its last, a lost file
-    /// unnumbered (0); the carrier numbers the file past what it carried,
-    /// starting from the inbox's value, when it stands at or below it, and
-    /// holds it at the panels' word (`draft::DELIVERY`).
-    fn carried(&mut self, id: u32, write: Write) -> Pending {
-        let key = crate::turn::draft::held_key(PANEL_SLOT);
-        let inbox = self.inbox.as_ref().and_then(|w| serde_json::to_value(w).ok())
-            .and_then(|w| w["held"][&key]["v"].as_u64()).unwrap_or(0);
-        let mut rev = if self.panel_file == 0 { 0 } else { self.panel_file + 1 };
+    /// The panel file written: one past its last revision, a lost file
+    /// unnumbered (0); then the panels carrier's pass over it.
+    fn carried(&mut self, id: u32, write: Write) -> Option<Pending> {
+        let rev = if self.panel_file == 0 { 0 } else { self.panel_file + 1 };
         if write == Write::Page || self.panel_closed || self.panel_file == 0 { self.panel_page = rev; }
-        let seen = *self.panel_seen.get_or_insert(inbox);
-        if rev <= seen { rev = seen + 1; self.panel_page = rev; }
-        self.panel_file = rev;
-        self.panel_closed = write == Write::Closed;
-        self.panel_seen = Some(rev);
+        (self.panel_file, self.panel_closed, self.panel_id) = (rev, write == Write::Closed, id);
+        self.carry()
+    }
+
+    /// The panels carrier's pass (`draft::carry_new`) through its own rule: a
+    /// starting carrier `start`s from the inbox and the game's save, or waits
+    /// while the save is refused; a file that `stands_below` what was carried
+    /// is numbered past it; what is newer is held at the panels' word
+    /// (`draft::DELIVERY`).
+    fn carry(&mut self) -> Option<Pending> {
+        use crate::turn::draft;
+        let key = draft::held_key(PANEL_SLOT);
+        let carried = match self.panel_seen.clone() {
+            Some(carried) => carried,
+            None => {
+                self.fail(Fault::Save).ok()?;
+                let inbox = self.inbox.as_ref().and_then(|w| serde_json::to_value(w).ok()).map(|w| w["held"][&key].clone())
+                    .map_or((0, None), |held| (held["v"].as_u64().unwrap_or(0), held["lua"].as_str().map(str::to_string)));
+                draft::start(inbox, self.panel_saved)
+            }
+        };
+        self.panel_seen = Some(carried.clone());
         let body = if self.panel_closed { serde_json::Value::Null }
-            else { serde_json::json!({ "title": format!("p{id}"), "to": format!("item:{id}") }) };
-        let mut snapshot = crate::turn::draft::Snapshot::default();
-        (snapshot.rev, snapshot.page, snapshot.body) = (rev, self.panel_page, body);
-        let msg = crate::turn::draft::held(PANEL_SLOT, &snapshot);
-        Pending::Hold(key, Some(msg), rev, crate::turn::draft::DELIVERY)
+            else { serde_json::json!({ "title": format!("p{}", self.panel_id), "to": format!("item:{}", self.panel_id) }) };
+        let mut snapshot = draft::Snapshot::default();
+        (snapshot.rev, snapshot.page, snapshot.body) = (self.panel_file, self.panel_page, body);
+        if draft::stands_below(snapshot.rev, &draft::held(PANEL_SLOT, &snapshot).lua(), &carried) {
+            (snapshot.rev, snapshot.page) = (carried.0 + 1, carried.0 + 1);
+            (self.panel_file, self.panel_page) = (snapshot.rev, snapshot.page);
+        }
+        if snapshot.rev <= carried.0 { return None }
+        // K14: the game never refuses a new value as old
+        if snapshot.rev <= self.panel_applied {
+            self.violations.push(format!("K14 panel v{} carried with the game at v{}", snapshot.rev, self.panel_applied));
+        }
+        let msg = draft::held(PANEL_SLOT, &snapshot);
+        self.panel_seen = Some((snapshot.rev, Some(msg.lua())));
+        Some(Pending::Hold(key, Some(msg), snapshot.rev, draft::DELIVERY))
     }
 
     /// The carrier's pass sent on its own (the watcher's).
     fn panel(&mut self, id: u32, write: Write) {
-        let hold = self.carried(id, write);
+        let Some(hold) = self.carried(id, write) else { return };
         let Pending::Hold(_, _, rev, _) = &hold else { unreachable!() };
         let rev = *rev;
         // K13: a panel revision rides: alone in its batch, it appends no write
@@ -369,6 +400,8 @@ impl World {
                 self.received_lines = self.published_lines.last().map_or(self.saved_lines, |(n, _)| self.saved_lines.max(*n));
                 self.read = if matches!(ev, Ev::Reload) { Some(0) } else { self.published() };
                 self.needed = if matches!(ev, Ev::Reload) { 0 } else { 2 };
+                // the load restores the saved panel and applies the mail's if newer
+                self.panel_applied = self.panel_saved.max(self.mail_panel.map_or(0, |(v, _)| v));
                 self.trace.push(Step::Game(match ev {
                     Ev::Reload => "reload", Ev::Crash => "crash", Ev::Close => "close", _ => "open",
                 }, self.published_lines.iter().map(|(_, text)| text.clone()).collect(), self.mail_value, self.mail_panel));
@@ -453,6 +486,7 @@ impl World {
             if self.read.is_some() { self.needed = self.needed.saturating_sub(1); }
             self.read = count;
         }
+        self.panel_applied = self.panel_applied.max(self.mail_panel.map_or(0, |(v, _)| v));
         self.trace.push(Step::Slot {
             slot: self.slots, set, due: n, read: count, false_ring, admitted: self.needed == 0, status: self.mail_value, panel: self.mail_panel,
         });
@@ -483,11 +517,12 @@ impl World {
     }
 
     /// The game's save: the load count up, the owner recorded at the first,
-    /// the lines the mail carried held.
+    /// the lines the mail carried held, the panel revision it applied.
     fn save(&mut self) {
         self.loads += 1;
         self.owner.get_or_insert_with(|| OWNER.into());
         self.saved_lines = self.received_lines;
+        self.panel_saved = self.panel_applied;
         self.lines.retain(|line| line.n > self.saved_lines);
     }
 }
@@ -632,7 +667,7 @@ fn history(seed: u64, len: usize, bursts: bool) -> Vec<Ev> {
             0 => Some(Ev::Panel(id + at as u32, Write::Page)),
             1 => Some(Ev::Panel(id + at as u32, Write::Grow)),
             2 => Some(Ev::Panel(id + at as u32, Write::Closed)),
-            3 if p.below(4) == 0 => Some(Ev::PanelLost),
+            3 => match p.below(4) { 0 => Some(Ev::PanelLost), 1 => Some(Ev::Fail(Fault::Save)), _ => None },
             _ => None,
         };
         if let Some(write) = write { out.insert(at, write); at += 1; }
@@ -876,6 +911,43 @@ fn a_lost_panel_file_numbers_past_what_the_mail_carried() {
 }
 
 #[test]
+fn a_starting_panels_carrier_waits_for_the_game_s_save_and_numbers_past_it() {
+    // the inbox and the panel file both lost: the game's saved revision is the
+    // only record of what it holds; while its save cannot be read, the slot waits
+    use Ev::*;
+    let mut w = World::default();
+    for e in [Open, Reload, Seen, Panel(1, Write::Page), Panel(2, Write::Grow), Reload, Reload, Seen] { w.apply(&e, &mut 0); }
+    let saved = w.panel_saved;
+    assert!(saved > 0, "the second reload saved the panel the first applied");
+    w.inbox = None;
+    for e in [Restart, PanelLost, Fail(Fault::Save), Panel(3, Write::Page)] { w.apply(&e, &mut 0); }
+    assert_eq!((w.panel_seen.clone(), w.panel_file), (None, 0), "the slot waits, its file unnumbered");
+    w.apply(&Panel(4, Write::Grow), &mut 0);
+    assert_eq!(w.panel_file, saved + 1);
+    assert!(w.mail_text().contains("title = \"p4\""), "{}", w.mail_text());
+    w.drain();
+    assert!(w.violations.is_empty(), "{:?}", w.violations);
+}
+
+#[test]
+fn a_hold_s_kept_work_runs_only_once_the_hold_is_kept() {
+    // the panels' stream follows its hold into inbox.json (`channel::hold_then`): a
+    // revision the game took from the stream is one a restarted carrier finds there
+    use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+    let mut w = World::default();
+    for e in [Ev::Open, Ev::Reload, Ev::Seen] { w.apply(&e, &mut 0); }
+    let ran = Arc::new(AtomicBool::new(false));
+    let then = { let ran = ran.clone(); move || ran.store(true, Ordering::SeqCst) };
+    let hold = w.carried(1, Write::Page).unwrap();
+    w.faults.insert(Fault::Keep);
+    let mut writer = std::mem::take(&mut w.writer);
+    let (pending, kept, error) = deliver_batch(&mut writer, &mut w, vec![hold], vec![Box::new(then)], |_| true);
+    assert!(error.is_some() && !ran.load(Ordering::SeqCst), "nothing runs before the hold is kept");
+    let (_, kept, error) = deliver_batch(&mut writer, &mut w, pending, kept, |_| true);
+    assert!(error.is_none() && kept.is_empty() && ran.load(Ordering::SeqCst));
+}
+
+#[test]
 fn panel_revisions_ride_the_reply_write_and_a_reload_while_status_wakes_at_once() {
     use Ev::*;
     let mut w = World::default();
@@ -921,7 +993,7 @@ fn a_turn_s_last_panel_reaches_its_reply_s_write_only_when_queued_ahead_of_it() 
         for e in [Open, Reload, Seen, Settle] { w.apply(&e, &mut 0); }
         let mut id = 0;
         w.apply(&Panel(1, Write::Page), &mut id);
-        let mut last = Some(w.carried(2, Write::Grow));
+        let mut last = w.carried(2, Write::Grow);
         let at = field(&w.mail_text(), "bell").unwrap();
         if ahead { w.send(last.take().into_iter().collect()); }
         w.apply(&Line(100, false), &mut id);
