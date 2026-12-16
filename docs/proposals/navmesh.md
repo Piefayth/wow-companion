@@ -18,7 +18,8 @@ replaced the sampled cell maps (`surfaces.py`, `reach.py`, the grid search, its 
     two under maxEdgeLen), so both sides of a border cut it at the same columns, with their own heights;
   - **bands**: a heightfield per band of walkable heights more than a fall and a body apart (a span holds 2,048 yd;
     Teldrassil's ADT reaches from the sea floor to the tree's top);
-  - **drops**: one-way links off ground polygons' open edges (below).
+  - **drops**: one-way links off ground polygons' open edges (below);
+  - **detail**: each polygon's detail mesh (`rcBuildPolyMeshDetail`), its height at every point (below, Settings).
 - `bake.py <map>`: feeds each ADT (its terrain's triangles, 4 a quad to its middle height, holes out; its models'
   collision; liquids; water the game does not tire you in also as a walkable surface SWIM under its top) and caches
   the result in `target/nav/<build>/<map>-<settings>/` (a settings change never mixes bakes). About 20 minutes a
@@ -46,6 +47,8 @@ replaced the sampled cell maps (`surfaces.py`, `reach.py`, the grid search, its 
 | maxEdgeLen | 28 yd | approved |
 | maxVertsPerPoly | 6 | approved |
 | regions | watershed, minRegionArea 0, mergeRegionArea 400 | approved |
+| detail sample distance | 1 cell (0.52 yd) | the heightfield's own spacing: every column is sampled (RecastDemo's default is 6 cells; on Orgrimmar's ADT its height was a median 0.54 yd from the measured heights against 0.16 at one cell) |
+| detail sample error | 1 voxel (0.25 yd) | the heightfield's own quantum, and RecastDemo's default |
 | ledge and low-hanging filters | off | approved |
 | body | SLOPE 50, HEIGHT 1.9, STEP 1.6, SWIM 1.3, DROP 14.57 | the old maps' starting values, to be measured in play (DROP kept by the player as an unmeasured baseline until play measures it) |
 | radius | 0.3056 yd (CreatureModelData CollisionWidth / 2); erosion 0 cells (radius less the rasterizer's half cell) | approved |
@@ -188,11 +191,13 @@ slice, measured 2026-12-10); the number of part folders is what `pack.py` prints
   surface from where it last located them (Detour's `moveAlongSurface`: across the portals within the circle on the move
   to the first polygon holding the point; the corridor moves the same way, so the two never disagree: taking any
   neighbour holding the point, polygons over each other at a vertex three share put the player on one the move never
-  crossed into, and the corridor planned again, Silithus, 2026-12-10); else the polygons holding the point, chosen by height range (its vertices', widened by a climb) when there
-  is a height (the nearest height there among those whose range holds it; none holding it, the nearest polygon within
-  OFF whose range does), "floors" when more than one and none. Left by an edge no portal crosses, with no height
-  given, the height is the kept polygon's where the player left it: a body changes floors only by a portal or a fall,
-  and a fall finds nothing at that height ("nowhere"), so the next locate, with nothing kept, takes the floor under it.
+  crossed into, and the corridor planned again, Silithus, 2026-12-10). With a height, one rule, Detour's
+  `dtNavMeshQuery::findNearestPoly`: of the polygons within OFF, the nearest; one the point is over at the height
+  between (its detail mesh's height there) less a climb, at least 0, any other at the distance to its nearest point.
+  Polygons meeting at the point (joined across an edge it lies on) are one floor; two floors as near are "floors".
+  With no height and nothing kept, the floor holding the point, "floors" when there are more. Left by an edge no
+  portal crosses, with no height given, the height is the kept polygon's where the player left it (a body changes
+  floors only by a portal or a fall), and the rule takes the floor nearest it: past a deck's edge, the ground under it.
   (Taking the only polygon holding the point put the player on the ground under Orgrimmar's gate deck whenever they
   brushed its parapet, kept them there, as it holds the whole courtyard, and the arrow led them along the ground into the
   parapet, 2026-12-10.)
@@ -216,8 +221,14 @@ slice, measured 2026-12-10); the number of part folders is what `pack.py` prints
 - The bound sees only what crosses an ADT's border or falls between its regions: a detour inside one region (round a
   hill, a lake) is invisible to it, so walks like 3, 8 and 23 expand about as many points as the straight line did.
 
-- Polygon heights are their vertices' only (the detail mesh was not worth its bytes): water polygons take their shore's
-  heights, and floors closer than about 2 yd may be told apart only by the polygon the player was on.
+- A polygon's height is its detail mesh's: Recast's voxel model of the surface (each column's top, rounded up to a
+  voxel), not the collision surface itself. Against 449 measured heights on Orgrimmar, Cenarion Hold and Thunder Bluff
+  it was a median 0.16 yd off (the vertices' fan: 0.74), at most about 2.4 yd where a voxel column takes a counter's
+  or step's top. The collision surface was tried and is not used: which surface belongs to which polygon is not
+  defined beyond the voxels (polygons too thin to hold a cell's middle, and polygon points over two of a region's
+  surfaces 2 yd apart, 2026-12-16). A water polygon's height is its swim surface's (SWIM under the water's).
+- A floor the bake never voxelised (Cenarion Hold's middle deck) is not on the maps.
+- The detail mesh takes 30 to 50 s an ADT to bake (about 40 minutes a continent at 4 jobs, then pack).
 - Walks 15 and 18 of the 41: a surface crossing the body's band within a sample's width, which the old maps stepped
   past and Recast's columns block; walk 9 is slower for the same reason. Only play says which is right: try
   (-5032.6, -2596.2) and (-7477, 1778).
