@@ -1286,11 +1286,11 @@ local function ofBook(ent)
 end
 L.reader("identity", { words = "Checking your journal",
 	forPlace = ofBook,
-	pending = function(ent) return ofBook(ent) and C.JournalHashing() end,
+	pending = function(ent) return C.JournalHashing() and ofBook(ent) end,
 	progress = function() return C.ReadProgress() end })
 L.reader("journal", { words = "Reading your journal",
 	forPlace = ofBook,
-	pending = function(ent) return ofBook(ent) and not C.Ready() end,
+	pending = function(ent) return not C.Ready() and ofBook(ent) end,
 	progress = function() return C.ReadProgress() end })
 local function needsClaims(ent)
 	local p = ent and ent.place
@@ -1304,7 +1304,7 @@ local function needsClaims(ent)
 end
 L.reader("claims", { words = "Checking map coverage",
 	forPlace = needsClaims,
-	pending = function(ent) return needsClaims(ent) and C.Ready() and not Store.mapsReady() and not Store.claimsFailed() end,
+	pending = function(ent) return C.Ready() and needsClaims(ent) and not Store.mapsReady() and not Store.claimsFailed() end,
 	progress = function()
 		local c = Store.claims
 		if not c then return 0, 1 end
@@ -1396,10 +1396,19 @@ function Store.mount(notify,stage,foreground)
 	function W.state()
 		local ent = W.place
 		if not ent then W.wait = nil; return nil end
+		local firstIdx
+		for i = 1, #L.R do
+			if L.R[i].pending(ent, W) then firstIdx = i; break end
+		end
+		if not firstIdx then
+			W.wait = nil
+			return nil
+		end
 		local w = W.wait
 		if w and w.place ~= ent then w, W.wait = nil, nil end
 		local pending, pendingByKey = {}, {}
-		for _, r in ipairs(L.R) do
+		for i = firstIdx, #L.R do
+			local r = L.R[i]
 			if (not r.forPlace or r.forPlace(ent, W)) and r.pending(ent, W) then
 				pending[#pending + 1] = r
 				pendingByKey[r.key or r] = r
@@ -2176,9 +2185,14 @@ do
 		end
 		Store.zoneWarmers[#Store.zoneWarmers + 1] = { name = name, fn = fn }
 	end
-	local function cacheRow(d, e, map, p)
+	local function cacheRow(d, e, map, p, x, y)
+		if not x then
+			local here, px, py = player()
+			if here == map then x, y = px, py end
+		end
 		local key = keyOf(e)
-		local row = { key = key, e = e, map = map, claim = e.claims, rev = e.positionRev, name = nameOf(e), placed = p }
+		local row = { key = key, e = e, map = map, claim = e.claims, rev = e.positionRev, name = nameOf(e), placed = p,
+			x = x, y = y, dist = B.Distance(p, x, y) }
 		d.rows[key] = row
 		if e.object then
 			d.objects = d.objects or {}
@@ -2194,12 +2208,12 @@ do
 			local p,pending = resolvePlace(e,map,current or "provider")
 			if pending and d then resolvePlace(e,map,"zone") end
 			if d and not pending then
-				row = cacheRow(d, e, map, p)
+				row = cacheRow(d, e, map, p, x, y)
 			else
-				row = {key=key,e=e,map=map,claim=e.claims,rev=e.positionRev,name=nameOf(e),placed=p,pending=pending}
+				row = {key=key,e=e,map=map,claim=e.claims,rev=e.positionRev,name=nameOf(e),placed=p,pending=pending,
+					x=x,y=y,dist=B.Distance(p,x,y)}
 			end
-		end
-		if row.x~=x or row.y~=y then
+		elseif row.x~=x or row.y~=y then
 			row.x,row.y,row.dist = x,y,B.Distance(row.placed,x,y)
 		end
 		return row
@@ -2305,10 +2319,12 @@ do
 		currentMap()
 		if FX.searching() and not FX.isNamesDone() then index() end
 		if C.Ready() then
-			if not Store.known() and not (Store.claims and Store.claims.failed) then claims() end
-			if Store.mapsReady() then prewarmZone() end
+			local known = Store.known()
+			if not known and not (Store.claims and Store.claims.failed) then claims() end
+			local ready = known and Store.claimsPlaced()
+			if ready and Store.during and not Store.during.warmed then prewarmZone() end
 			if FX.needsWork() then index() end
-			if visible(needsCounts) and Store.mapsReady() and (not FX.isZonesCaught() or not FX.counted()) then counts() end
+			if visible(needsCounts) and ready and (not FX.isZonesCaught() or not FX.counted()) then counts() end
 		end
 	end
 	Store.recent = recent

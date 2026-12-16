@@ -221,20 +221,37 @@ placeMarks = function()
 			end
 			if fresh or t.pinAtlas ~= k.atlas or t.pinFile ~= k.file or t.lit ~= k.lit
 				or t.other ~= k.other or t.locationKind ~= k.locationKind then
+				local wasLit, wasDesat, wasTint, wasOther = t.lit, t.pinDesat, t.pinTint, t.other
 				t.pinAtlas, t.pinFile, t.lit, t.other, t.locationKind = k.atlas, k.file, k.lit, k.other, k.locationKind
-				t:SetDrawLayer(k.lit and "OVERLAY" or "ARTWORK", 2)
+				if (k.lit and true or false) ~= (wasLit and true or false) then
+					t:SetDrawLayer(k.lit and "OVERLAY" or "ARTWORK", 2)
+				end
 				-- a mark of ours drawn as the game atlas it names, with its tint (Style.Mark)
 				local atlas, tint = S.Mark(k.atlas)
-				for _, tex in ipairs({ sh, t }) do
-					if k.locationKind == "reference" then tex:SetTexture([[Interface\Minimap\MiniMap-TrackingBorder]])
-					elseif atlas and WC.HasAtlas(atlas) then tex:SetAtlas(atlas)
-					elseif k.file then tex:SetTexture(k.file)
-					else tex:SetColorTexture(S.BRONZE_LIT[1], S.BRONZE_LIT[2], S.BRONZE_LIT[3], 0.95) end
-					tex:SetSize(size, size)
+				if k.locationKind == "reference" then
+					sh:SetTexture([[Interface\Minimap\MiniMap-TrackingBorder]])
+					t:SetTexture([[Interface\Minimap\MiniMap-TrackingBorder]])
+				elseif atlas and WC.HasAtlas(atlas) then
+					sh:SetAtlas(atlas); t:SetAtlas(atlas)
+				elseif k.file then
+					sh:SetTexture(k.file); t:SetTexture(k.file)
+				else
+					sh:SetColorTexture(S.BRONZE_LIT[1], S.BRONZE_LIT[2], S.BRONZE_LIT[3], 0.95)
+					t:SetColorTexture(S.BRONZE_LIT[1], S.BRONZE_LIT[2], S.BRONZE_LIT[3], 0.95)
 				end
-				t:SetDesaturated(tint ~= nil or k.locationKind == "reference")
-				t:SetVertexColor(tint and tint[1] or 1, tint and tint[2] or 1, tint and tint[3] or 1)
-				t:SetAlpha(k.other and 0.5 or 1)
+				sh:SetSize(size, size); t:SetSize(size, size)
+				local desat = tint ~= nil or k.locationKind == "reference"
+				if desat ~= (wasDesat or false) then
+					t.pinDesat = desat
+					t:SetDesaturated(desat)
+				end
+				if tint ~= wasTint then
+					t.pinTint = tint
+					t:SetVertexColor(tint and tint[1] or 1, tint and tint[2] or 1, tint and tint[3] or 1)
+				end
+				if (k.other and true or false) ~= (wasOther and true or false) then
+					t:SetAlpha(k.other and 0.5 or 1)
+				end
 			end
 		end
 		trimPins(#marks)
