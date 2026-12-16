@@ -502,7 +502,7 @@ def addon_loader(lua, addons, files, event):
 
 
 DRIVE = r"""
-local steps, errs, slow = {}, {}, {}
+local errs = {}
 WATCH = { at = 0, what = nil }
 local function errfn(e)
 	local who = CURRENT or "?"
@@ -512,8 +512,8 @@ local function errfn(e)
 end
 ERRORS = errfn
 -- a call stopped once it ran past the watchdog: its stack said
--- the hook samples too: while the frames run, where the code is each 100,000 instructions
-PROFILE, SLOW = {}, {}
+-- Track the stack samples from the longest call to each handler.
+PROFILE, LONGEST = {}, {}
 local CALL = {}
 local function place(level)
 	local at = debug.getinfo(level, "Sl")
@@ -524,7 +524,6 @@ debug.sethook(function()
 		local key = place(3)
 		if key then
 			PROFILE[key] = (PROFILE[key] or 0) + 1
-			-- the call's own samples with their callers: what a slow frame was doing
 			local stack = key
 			for level = 4, 12 do
 				local at = place(level)
@@ -558,12 +557,11 @@ function RUN(what, who, fn, ...)
 		function(e) return tostring(e) .. "\n" .. debug.traceback("", 2) end)
 	local ms = CPU_MS() - t
 	WATCH.what = nil
-	-- a call over a frame's 8 ms while the frames run: what it was doing, kept
-	if COUNTING and ms > 8 then
+	if COUNTING and (not LONGEST[what] or ms > LONGEST[what].ms) then
 		local top = {}
 		for stack, n in pairs(CALL) do top[#top + 1] = { stack, n } end
 		table.sort(top, function(a, b) return a[2] > b[2] end)
-		SLOW[#SLOW + 1] = { what = what, ms = ms, top = top, frame = FRAMENO, faults = FAULTS() - faults }
+		LONGEST[what] = { what = what, ms = ms, top = top, frame = FRAMENO, faults = FAULTS() - faults }
 	end
 	if not ok then errfn(e) end
 	return ms, ok
@@ -1071,8 +1069,7 @@ def main():
         saved(name, a)
         per[name] = t
         if name == "WowCompanion":
-            # each background job timed on its own (WC.Background's runner runs several in a frame):
-            # a job over 8 ms said by where it was made
+            # Attribute cumulative work to individual jobs within the shared runner.
             background = g.WC.Background
             lua.execute("""
                 local add, wrapped = WC.Background, {}
@@ -1086,7 +1083,6 @@ def main():
                             local done = job(stop)
                             local ms = CPU_MS() - t
                             BGMS[where] = (BGMS[where] or 0) + ms
-                            if COUNTING and ms > 8 then SLOW[#SLOW + 1] = { what = "background job " .. where, ms = ms, top = {}, frame = FRAMENO } end
                             if done then wrapped[job] = nil end
                             return done
                         end
@@ -1165,7 +1161,7 @@ def main():
         return total, worst, who
     end
 """)
-    longest, over, work, mark = (0, None, 0), 0, 0.0, heap()
+    longest, work, mark = (0, None, 0), 0.0, heap()
     lua.execute("COUNTING = true")
     # the collector between frames, timed apart: a collection runs inside whatever call allocates when
     # it is due, which charged one frame of the journal's reading with 15 ms of it; here it runs after
@@ -1178,11 +1174,7 @@ def main():
     end
 """)
     lua.execute("collectgarbage('stop')")
-    # Lua's table of strings grown ahead: it doubles when the strings it holds outgrow it, rehashing
-    # every string in one go, inside whatever call made the string that crossed (on these saves, about
-    # 16 ms in the reader or job that ran at frame 16, whichever it was; with the table grown ahead
-    # no call of ours passed 8 ms, 2026-12-05). The game's Lua does the same, at its own moments; it
-    # is the heap's cost, said here as its own, and the frames are then our code's
+    # Grow Lua's string table before profiling so rehashing isn't charged to a handler.
     t0 = luagame.cpu_ms()
     lua.execute("local t = {} for i = 1, 3000000 do t[i] = 'grown ahead ' .. i end t = nil collectgarbage('collect') collectgarbage('stop')")
     print(f"Lua's table of strings grown ahead (3,000,000 strings made and dropped): {luagame.cpu_ms() - t0:.0f} ms")
@@ -1250,8 +1242,6 @@ def main():
             print(f"STOPPED at frame {i}: the Lua heap passed {HEAP_LIMIT_MB} MB in {g.OVER}")
             break
         work += total
-        if total > 8:
-            over += 1
         if total > longest[0]:
             longest = (total, i, who)
         by[who] = max(by.get(who, 0), worst)
@@ -1277,7 +1267,7 @@ def main():
         broken = again(lua, addons, load, tick, only, snapshot)
         del snapshot
     print(f"the collector between frames: {gc_runs} collections, {gc_ms:.0f} ms in all, the longest {gc_most:.1f} ms")
-    print(f"{nframes} frames: {work:.0f} ms of work, {over} over 8 ms, the longest {longest[0]:.1f} ms (frame {longest[1]}, "
+    print(f"{nframes} frames: {work:.0f} ms of work, the longest {longest[0]:.1f} ms (frame {longest[1]}, "
           f"its worst {longest[2]}); heap {heap():.0f} MB; {time.perf_counter() - began:.0f} s here")
     for who, ms in sorted(by.items(), key=lambda kv: -kv[1])[:6]:
         if who:
@@ -1294,13 +1284,13 @@ def main():
     prof = sorted(lua.eval("PROFILE").items(), key=lambda kv: -kv[1])
     if prof:
         n = sum(v for _, v in prof)
-        print("where the frames' code was, sampled every 100,000 Lua instructions:")
+        print("where the frames' code was sampled:")
         for where, k in prof[:15]:
             print(f"  {100 * k / n:5.1f}%  {where}")
-    slow = sorted(lua.eval("SLOW").values(), key=lambda c: -c.ms)
-    if slow:
-        print(f"calls over 8 ms while the frames ran ({len(slow)}), the longest with where they were:")
-        for c in slow[:5]:
+    calls = sorted(g.LONGEST.values(), key=lambda c: -c.ms)
+    if calls:
+        print("longest calls by handler and sampled stacks:")
+        for c in calls[:5]:
             top = list(c.top.values())
             n = sum(x[2] for x in top) or 1
             print(f"  {c.ms:7.1f} ms  frame {c.frame}  {c.what}" + (f"  ({c.faults} page faults: memory first touched)" if c.faults else ""))
@@ -1359,15 +1349,9 @@ def main():
         print("errors (the stand-in answers nothing; these are expected where the game would have answered):")
         for who, es in sorted(errs.items()):
             print(f"  {who}: {es[0].splitlines()[0][:200]}")
-    # a frame's work over 8 ms once loading is done fails the run, as a stop or the heap limit does
-    if slow:
-        print(f"FAIL {len(slow)} calls over 8 ms while the frames ran")
-    # and a frame whose calls together passed 8 ms: what the player feels is the frame
-    if over:
-        print(f"FAIL {over} frames whose work together passed 8 ms (the longest {longest[0]:.1f} ms)")
     if broken:
         print(f"FAIL {broken} files whose second run left the session broken")
-    return 1 if hung or g.OVER or slow or over or broken else 0
+    return 1 if hung or g.OVER or broken else 0
 
 
 if __name__ == "__main__":

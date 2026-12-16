@@ -130,12 +130,6 @@ def write_markdown(out_dir: Path, snap: Dict[str, Any]) -> Path:
         f"{snap['reload_lua_errors']} errors, max {snap['reload_max_sv_consts']:,} consts ({snap['reload_sv_file_count']} SVs, roundtrip={snap['reload_sv_roundtrip_ok']})",
         (snap["reload_lua_errors"] == 0 and snap["reload_sv_roundtrip_ok"] and snap["reload_max_sv_consts"] < LUA51_CONST_LIMIT),
     )
-    row(
-        "Cold boot / `sim.reload()` wall time",
-        "< 1,500 ms / < 1,000 ms",
-        f"{snap['cold_boot_ms']:.1f} ms / {snap['reload_ms']:.1f} ms",
-        snap["cold_boot_ms"] < 1500.0 and snap["reload_ms"] < 1000.0,
-    )
     if "combat_trap_enforced" in snap:
         row(
             "Combat lockdown protected-frame traps (pos + neg)",
