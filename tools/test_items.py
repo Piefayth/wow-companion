@@ -58,8 +58,16 @@ def pack_reads():
 
 
 def item_tables():
-    """Item* tables (any case) and unconsumed non-item tables are refused by both game.db2_table
-    and `wow-companion items table-path`."""
+    """Item* tables (any case), unconsumed non-item tables, and path-traversal locales/builds are
+    refused by both game.db2_table and `wow-companion items table-path`. Rust is the sole allowlist owner."""
+    import json
+    import tempfile
+    game_src = open(os.path.join(HERE, "game.py"), encoding="utf-8").read()
+    check('"SpellReagents"' not in game_src and '"WorldMapOverlayTile"' not in game_src,
+          "tools/game.py must not maintain a duplicate allowlist (ask Rust)")
+    allowed_out = subprocess.run([game.companion(), "items", "allowed-tables"], capture_output=True, text=True)
+    check(allowed_out.returncode == 0 and "SpellName" in json.loads(allowed_out.stdout),
+          "wow-companion items allowed-tables must return the Rust allowlist")
     for name in ("ItemSparse", "itemsparse", "ITEMSPARSE", "Item", "item", "ItemSearchName", "ItemEffect", "itemeffect", "CreatureDisplayInfo"):
         try:
             game.db2_table(name)
@@ -68,6 +76,29 @@ def item_tables():
             pass
         p = subprocess.run([game.companion(), "items", "table-path", name], capture_output=True, text=True)
         check(p.returncode != 0, "wow-companion items table-path %r must be refused" % name)
+    # Locale/build path traversal MUST NOT bypass table restriction even when synthetic ItemSparse.csv exists.
+    with tempfile.TemporaryDirectory() as tmp:
+        bdir = os.path.join(tmp, "wow-companion", "gamedata", "1.2.3.456")
+        os.makedirs(bdir, exist_ok=True)
+        open(os.path.join(bdir, "ItemSparse.csv"), "w", encoding="utf-8").write("ID,Display_lang\n1,Secret\n")
+        for bad_loc in ("../1.2.3.456/ItemSparse", "..\\1.2.3.456\\ItemSparse", "", "en", "enUS/.."):
+            try:
+                game.db2_table("SpellName", locale=bad_loc)
+                problems.append("game.db2_table('SpellName', locale=%r) must be refused" % bad_loc)
+            except PermissionError:
+                pass
+            env = {**os.environ, "LOCALAPPDATA": tmp}
+            p = subprocess.run(
+                [game.companion(), "items", "table-path", "SpellName", "--locale", bad_loc, "--build", "1.2.3.456"],
+                capture_output=True, text=True, env=env,
+            )
+            check(p.returncode != 0, "table-path with locale %r must be refused (got %r)" % (bad_loc, p.stdout))
+        for bad_build in ("../1.2.3.456", "1.2.3", ""):
+            p = subprocess.run(
+                [game.companion(), "items", "table-path", "SpellName", "--build", bad_build],
+                capture_output=True, text=True,
+            )
+            check(p.returncode != 0, "table-path with build %r must be refused" % bad_build)
 
 
 # Item raw sources (DBCache, ItemProbe, hotfixes, Item*.csv): owned by src/items alone.

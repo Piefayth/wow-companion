@@ -248,21 +248,23 @@ Item = collections.namedtuple(
 BUILD = None
 _ITEMS_SNAP = None
 _ITEMS_EVERY = None
+_ALLOWED_NON_ITEM_TABLES = None
+_LOCALE_RE = re.compile(r"^[a-z]{2}[A-Z]{2}$")
+_BUILD_RE = re.compile(r"^\d+\.\d+\.\d+\.\d+$")
 
-_ALLOWED_NON_ITEM_TABLES = {
-    name.lower(): name for name in (
-        "AreaPOI", "AreaTable", "ChrClasses", "ChrRaces", "CreatureType", "DungeonEncounter",
-        "LiquidMaterial", "LiquidObject", "LiquidType", "Map", "Profession",
-        "QuestFactionReward", "QuestXP", "SkillLine", "SkillLineAbility",
-        "SkillLineXTraitTree", "SkillRaceClassInfo", "Spell", "SpellAuraOptions",
-        "SpellCategories", "SpellCategory", "SpellCooldowns", "SpellEffect",
-        "SpellMisc", "SpellName", "SpellReagents", "Talent", "TalentTab",
-        "TaxiNodes", "TaxiPath", "TaxiPathNode", "TradeSkillCategory",
-        "TraitDefinition", "TraitNode", "TraitNodeEntry", "TraitNodeXTraitNodeEntry",
-        "TransportAnimation", "UiMap", "UiMapArt", "UiMapArtStyleLayer",
-        "UiMapAssignment", "UiMapXMapArt", "WorldMapOverlay", "WorldMapOverlayTile",
-    )
-}
+
+def _allowed_non_item_tables():
+    """Single allowlist owner is Rust (`src/items.rs`); Python reads it from `WC_GAMEDATA_ALLOWED`
+    (when launched by Rust) or asks `wow-companion items allowed-tables` once."""
+    global _ALLOWED_NON_ITEM_TABLES
+    if _ALLOWED_NON_ITEM_TABLES is None:
+        env_allowed = os.environ.get("WC_GAMEDATA_ALLOWED")
+        if env_allowed:
+            names = json.loads(env_allowed)
+        else:
+            names = json.loads(_run_items("allowed-tables"))
+        _ALLOWED_NON_ITEM_TABLES = {n.lower(): n for n in names}
+    return _ALLOWED_NON_ITEM_TABLES
 
 
 def _run_items(*args):
@@ -357,18 +359,17 @@ def db2_bake_build():
 
 def db2_table(name, locale=None):
     """Non-item client DB2 CSV rows via Rust (`wow-companion items table-path`).
-    Case-insensitively refuses Item* tables and any unconsumed table."""
-    low = name.lower()
-    if low.startswith("item"):
-        raise PermissionError(f"{name} is an item table: ask wow-companion items")
-    canonical = _ALLOWED_NON_ITEM_TABLES.get(low)
+    Rust owns the closed allowlist; invalid locales/builds and disallowed tables are refused."""
+    if locale is not None and not _LOCALE_RE.fullmatch(locale):
+        raise PermissionError(f"invalid locale identifier: {locale!r}")
+    canonical = _allowed_non_item_tables().get(name.lower())
     if canonical is None:
         raise PermissionError(f"{name} is not an allowed non-item table")
     global BUILD
     env_dir = os.environ.get("WC_GAMEDATA_DIR")
     env_build = os.environ.get("WC_GAMEDATA_BUILD")
     filename = canonical + ("." + locale if locale else "") + ".csv"
-    if env_dir and (not BUILD or BUILD == env_build):
+    if env_dir and env_build and _BUILD_RE.fullmatch(env_build) and (not BUILD or BUILD == env_build):
         path = os.path.join(env_dir, filename)
         if os.path.isfile(path):
             BUILD = BUILD or env_build
@@ -378,6 +379,8 @@ def db2_table(name, locale=None):
     if locale:
         args += ["--locale", locale]
     if BUILD:
+        if not _BUILD_RE.fullmatch(BUILD):
+            raise PermissionError(f"invalid build identifier: {BUILD!r}")
         args += ["--build", BUILD]
     path = _run_items(*args)
     if not BUILD:

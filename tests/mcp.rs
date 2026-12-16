@@ -344,6 +344,119 @@ fn journal_writes_stay_in_the_test_install_and_show_only_previews_scores() {
 }
 
 #[test]
+fn named_journal_predictions_item_only_recipes_snapshot_refusal_and_locale_guard() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/mcp-fix2-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let local = root.join("wow-companion");
+    let tables = local.join("gamedata/1.2.3.456");
+    let revision = include_str!("../src/items/dbd.rs").split("DBD_COMMIT: &str = \"").nth(1).unwrap().split('"').next().unwrap();
+    let dbd = local.join("gamedata/dbd").join(revision);
+    for folder in [&tables, &dbd, &local.join("market"), &root.join("agent"), &root.join("addon/WowCompanion"), &root.join("tools"), &root.join("player")] {
+        fs::create_dir_all(folder).unwrap();
+    }
+    fs::write(root.join("agent/rules.md"), "").unwrap();
+    for name in ["guard","game","journal","scans","saves","scan_math","auctions","auction_catalogue"] {
+        let path = format!("tools/{name}.py");
+        fs::copy(&path, root.join(&path)).unwrap();
+    }
+    fs::write(local.join("character.txt"), "client 1.2.3 build 456\nfaction: Horde\n").unwrap();
+    for name in ["Item", "ItemSparse"] { fs::write(dbd.join(format!("{name}.dbd")), "").unwrap(); }
+    // Deliberately OMIT SpellReagents.csv, SpellEffect.csv, SkillLineAbility.csv to prove
+    // `recipe_lookup` mode="item" does not depend on craft-only CSVs!
+    for name in ["Item", "ItemXItemEffect", "ItemEffect"] {
+        fs::write(tables.join(format!("{name}.csv")), "ID\n").unwrap();
+    }
+    fs::write(tables.join("ItemSparse.csv"), "ID,Display_lang\n11815,Hand of Justice\n6948,Hearthstone\n").unwrap();
+    fs::write(tables.join("SpellName.csv"), "ID,Name_lang\n123,Test Craft\n").unwrap();
+    fs::write(
+        local.join("market/5000.lua"),
+        r#"WowCompanionMarketDB = { ["scans"] = { { ["id"] = "Horde@5000", ["taken"] = 5000, ["bands"] = {}, ["items"] = { [11815] = "2,500,1" } } } }"#,
+    ).unwrap();
+
+    // 1. Real `wow-companion items snapshot` (ensure_snapshot) MUST refuse to publish an unvalidated
+    // generation (no local CASC install in isolated LOCALAPPDATA) and leave no `.py.json`.
+    let snap_out = Command::new(env!("CARGO_BIN_EXE_wow-companion"))
+        .args(["items", "snapshot"])
+        .env("LOCALAPPDATA", &root)
+        .output()
+        .unwrap();
+    assert!(!snap_out.status.success(), "unvalidated ensure_snapshot must fail: {snap_out:?}");
+    let items_dir = local.join("items");
+    assert!(
+        !items_dir.exists() || fs::read_dir(&items_dir).unwrap().flatten().count() == 0,
+        "unvalidated ensure_snapshot must not publish any snapshot file"
+    );
+
+    // 2. Real `wow-companion items table-path` MUST reject locale traversal even with synthetic ItemSparse.csv.
+    let loc_out = Command::new(env!("CARGO_BIN_EXE_wow-companion"))
+        .args(["items", "table-path", "SpellName", "--locale", "../1.2.3.456/ItemSparse", "--build", "1.2.3.456"])
+        .env("LOCALAPPDATA", &root)
+        .output()
+        .unwrap();
+    assert!(!loc_out.status.success(), "locale traversal must be rejected: {loc_out:?}");
+
+    // 3. `recipe_lookup` mode="item" succeeds without SpellReagents.csv.
+    let mut main_cmd = Command::new(env!("CARGO_BIN_EXE_wow-companion"));
+    main_cmd
+        .env("LOCALAPPDATA", &root)
+        .env_remove("WC_MARKET_AS_OF")
+        .env_remove("WOW_COMPANION_LAUNCH")
+        .env_remove("WOW_COMPANION_SLOT")
+        .env_remove("WOW_COMPANION_SOURCE_EXE")
+        .env_remove("WOW_COMPANION_WATCH_SOURCE");
+    let (mut child, mut call) = start(main_cmd);
+    let rec = call("recipe_lookup", json!({"mode":"item","query":6948}));
+    assert_eq!(rec["isError"], false, "recipe item lookup failed without SpellReagents.csv: {rec}");
+    assert!(rec["content"][0]["text"].as_str().unwrap().contains("6948 Hearthstone"), "{rec}");
+    drop(call);
+    assert!(child.wait().unwrap().success());
+
+    // 4. Named journal predictions:
+    // (a) `predict` resolves the item ID once and stores `"item": 11815` alongside `"claim"`.
+    // (b) Pre-existing persisted named prediction (dict keyed by "P99", no `"item"` field) scores on `resolve`.
+    let jcmd = |time: &str| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_wow-companion"));
+        cmd.env("WOW_COMPANION_SOURCE_EXE", root.join("wow-companion.exe"))
+            .env("WOW_COMPANION_SLOT", "")
+            .env("LOCALAPPDATA", &root)
+            .env("WC_MARKET_AS_OF", time)
+            .env_remove("WOW_COMPANION_LAUNCH");
+        cmd
+    };
+    let (mut child, mut call) = start(jcmd("1000"));
+    assert_eq!(call("journal_query", json!({"action":"belief","subject":"HOJ","alt":["yes=0.5","no=0.5"]}))["isError"], false);
+    let pred = call("journal_query", json!({"action":"predict","subject":"B1","claim":"listed \"Hand of Justice\" >= 1","hours":1,"p":0.8}));
+    assert_eq!(pred["isError"], false, "{pred}");
+    drop(call);
+    assert!(child.wait().unwrap().success());
+
+    let jpath = root.join("player/journal-main.json");
+    let mut doc: Value = serde_json::from_slice(&fs::read(&jpath).unwrap()).unwrap();
+    assert_eq!(doc["predictions"]["P1"]["item"], 11815, "predict must store resolved item ID: {doc}");
+    // Inject a legacy persisted named prediction WITHOUT `"item"` to verify `resolve` attaches the snapshot!
+    doc["predictions"]["P99"] = json!({
+        "belief": "B1",
+        "claim": "listed \"Hand of Justice\" >= 1",
+        "p": 0.7,
+        "made": 1000,
+        "by": 4600,
+        "why": "legacy named prediction"
+    });
+    fs::write(&jpath, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+
+    let (mut child, mut call) = start(jcmd("5000"));
+    let resolved = call("journal_query", json!({"action":"resolve"}));
+    assert_eq!(resolved["isError"], false, "named prediction resolve failed: {resolved}");
+    drop(call);
+    assert!(child.wait().unwrap().success());
+
+    let final_doc: Value = serde_json::from_slice(&fs::read(&jpath).unwrap()).unwrap();
+    assert_eq!(final_doc["predictions"]["P1"]["outcome"], true);
+    assert_eq!(final_doc["predictions"]["P99"]["outcome"], true);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn bundled_records_need_no_launch() {
     let mut command = Command::new(env!("CARGO_BIN_EXE_wow-companion"));
     for key in ["WOW_COMPANION_SLOT", "WOW_COMPANION_LAUNCH", "WOW_COMPANION_SOURCE_EXE", "WOW_COMPANION_WATCH_SOURCE"] {
