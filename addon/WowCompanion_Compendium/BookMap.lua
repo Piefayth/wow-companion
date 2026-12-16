@@ -28,15 +28,6 @@ local G = C.Grid
 
 local E = Map.E or { marks = {} }
 local pins, shadows = Map.pins or {}, Map.shadows or {}
-local function texture(pool, i, layer, sub)
-	local t = pool[i]
-	if not t then
-		t = Map.marks:CreateTexture(nil, layer or "ARTWORK", nil, sub)
-		pool[i] = t
-	end
-	t:Show()
-	return t
-end
 local function trimPins(n)
 	for i = #Map.pinShown, n + 1, -1 do
 		if Map.pinShown[i] then pins[i]:Hide(); shadows[i]:Hide() end
@@ -48,7 +39,6 @@ local function drawArrow()
 	local on = Map.shownOn
 	local pmap, ppx, ppy = player()
 	if not (on and pmap == on.map and ppx) then return Map.arrow:Hide() end
-	Map.arrow:ClearAllPoints()
 	Map.arrow:SetPoint("CENTER", Map.canvas, "TOPLEFT", ppx / on.m.w * on.CW, -ppy / on.m.h * on.CH)
 	Map.arrow:SetRotation(R.Facing() or 0)
 	Map.arrow:Show()
@@ -219,14 +209,18 @@ placeMarks = function()
 		for i, k in ipairs(marks) do
 			local size = k.lit and PIN * 1.3 or DIM_PIN
 			k.size = size
-			local look = ("%s|%s|%s|%s"):format(tostring(k.atlas), tostring(k.file), tostring(k.lit), tostring(k.other))
-			local sh = texture(shadows, i, "ARTWORK", 1)
-			local t = texture(pins, i, "ARTWORK", 2)
-			Map.pinShown[i] = true
-			sh:ClearAllPoints()
-			sh:SetPoint("CENTER", t, "CENTER", 1, -1)
-			if t.look ~= look then
-				t.look = look
+			local sh, t = shadows[i], pins[i]
+			if not t then
+				sh = Map.marks:CreateTexture(nil, "ARTWORK", nil, 1)
+				t = Map.marks:CreateTexture(nil, "ARTWORK", nil, 2)
+				shadows[i], pins[i] = sh, t
+				sh:SetPoint("CENTER", t, "CENTER", 1, -1)
+				sh:SetVertexColor(0, 0, 0)
+				sh:SetAlpha(0.6)
+			end
+			if t.pinAtlas ~= k.atlas or t.pinFile ~= k.file or t.lit ~= k.lit
+				or t.other ~= k.other or t.locationKind ~= k.locationKind then
+				t.pinAtlas, t.pinFile, t.lit, t.other, t.locationKind = k.atlas, k.file, k.lit, k.other, k.locationKind
 				t:SetDrawLayer(k.lit and "OVERLAY" or "ARTWORK", 2)
 				-- a mark of ours drawn as the game atlas it names, with its tint (Style.Mark)
 				local atlas, tint = S.Mark(k.atlas)
@@ -240,16 +234,14 @@ placeMarks = function()
 				t:SetDesaturated(tint ~= nil or k.locationKind == "reference")
 				t:SetVertexColor(tint and tint[1] or 1, tint and tint[2] or 1, tint and tint[3] or 1)
 				t:SetAlpha(k.other and 0.5 or 1)
-				sh:SetVertexColor(0, 0, 0)
-				sh:SetAlpha(0.6)
 			end
 		end
 		trimPins(#marks)
 	end
-	local ringed
+	local ringX, ringY, ringSize
 	-- only what lies in view (a pin's width round it) is shown: the Map holds every thing of its set
 	local x0, y0 = -(Map.ox or 0) - PIN, -(Map.oy or 0) - PIN
-	local x1, y1 = x0 + Map.mini:GetWidth() + 2 * PIN, y0 + Map.mini:GetHeight() + 2 * PIN
+	local x1, y1 = x0 + E.cur.VW + 2 * PIN, y0 + E.cur.VH + 2 * PIN
 	local shown = Map.pinShown
 	for i, k in ipairs(marks) do
 		local x, y = k.x / m.w * f.CW, k.y / m.h * f.CH
@@ -257,7 +249,7 @@ placeMarks = function()
 		if inView then
 			-- a pin holds its CENTER point alone: set again, it moves (no ClearAllPoints)
 			pins[i]:SetPoint("CENTER", Map.canvas, "TOPLEFT", x, -y)
-			if k.lit and not ringed then ringed = { x = x, y = y, size = k.size } end
+			if k.lit and not ringX then ringX, ringY, ringSize = x, y, k.size end
 		end
 		if shown[i] ~= inView then
 			shown[i] = inView
@@ -265,13 +257,12 @@ placeMarks = function()
 			shadows[i]:SetShown(inView)
 		end
 	end
-	if ringed then
+	if ringX then
 		-- Blizzard's gold ring (MiniMap-TrackingBorder: its circle sits off its file's centre, as
 		-- Blizzard's HelpPlate places it)
-		local s = ringed.size * 2.1
+		local s = ringSize * 2.1
 		Map.ring:SetSize(s, s)
-		Map.ring:ClearAllPoints()
-		Map.ring:SetPoint("CENTER", Map.canvas, "TOPLEFT", ringed.x + s * 12 / 64, -ringed.y - s * 13 / 64)
+		Map.ring:SetPoint("CENTER", Map.canvas, "TOPLEFT", ringX + s * 12 / 64, -ringY - s * 13 / 64)
 		Map.ring:Show()
 	else
 		Map.ring:Hide()
@@ -688,9 +679,8 @@ function Map.refreshLive()
 	if Layers.usesFused(sub) then Layers.resolveFused(sub.e, sub.map, "map") end
 end
 
-local function boxOf(sub)
+local function boxOf(sub, pmap, px, py)
 	local map, placed = sub.map, sub.placed
-	local pmap, px, py = player()
 	local x0, y0, x1, y1
 	local function take(x, y, r)
 		x0, y0 = math.min(x0 or x - r, x - r), math.min(y0 or y - r, y - r)
@@ -721,7 +711,7 @@ function E.follow()
 	local pmap, px, py = player()
 	if pmap ~= sub.map or not px or (px == E.atX and py == E.atY) then return end
 	E.atX, E.atY = px, py
-	if frame(sub.map, boxOf(sub)) and E.zoom:Settled() and E.x:Settled() and E.y:Settled() then
+	if frame(sub.map, boxOf(sub, pmap, px, py)) and E.zoom:Settled() and E.x:Settled() and E.y:Settled() then
 		E.motion:Flush()
 	end
 end
@@ -733,10 +723,11 @@ local function drawMap(sub)
 	end
 	E.page = ent
 	Map.mini:Show()
-	local box = not sub.whole and boxOf(sub) or nil
+	local pmap, x, y = player()
+	local box = not sub.whole and boxOf(sub, pmap, x, y) or nil
 	if not frame(sub.map, box) then return noMap() end
 	E.sub = sub
-	E.atX, E.atY = select(2, player())
+	E.atX, E.atY = x, y
 	local selectedKey = sub.e and keyOf(sub.e)
 	E.pinCount = 0
 	E.reference = nil

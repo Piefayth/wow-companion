@@ -674,7 +674,7 @@ local function paintItem(it, s, nh, nr)
 		b.form, b.lead, b.at = form, lead, nil
 		local tile, box = it.tile and true or false, it.kind == "field" and true or false
 		local art = tile and tileArt(b) or b.art
-		for _, t in ipairs(art and art.all or {}) do t:SetShown(tile) end
+		if art then for _, t in ipairs(art.all) do t:SetShown(tile) end end
 		if box and not b.field then b.field = S.Field(b) end
 		if b.field then b.field:SetShown(box) end
 		b.icon:ClearAllPoints()
@@ -764,7 +764,7 @@ local function paintItem(it, s, nh, nr)
 		b.right:SetPoint("TOPRIGHT", -(lay.numsBelow and TAIL or (W - LEAD - lay.nameRoom)), underY)
 		b.under = lay.under
 	else
-		setCols(b, {}, nil, "TOPRIGHT", 0)
+		if b.colFs then S.HideUnused(b.colFs, 0) end
 		b.under = nil
 	end
 	if not it.tile then
@@ -795,7 +795,7 @@ end
 local function destination(it)
 	if not it then return end
 	local p = it.dest and it.dest.place
-	if p and (p.kind=="thing" or p.kind=="list") then return p end
+	if p then return p.kind=="thing" and p or nil end
 	if it.spell then return C.BookPlaces.spell(it.spell) end
 	if it.result then return C.BookPlaces.thing(it.key) end
 	if it.e then return C.BookPlaces.thing(C.BookFormat.keyOf(it.e)) end
@@ -822,19 +822,17 @@ function Rows.paint()
 	Rows.layTo(hi + 1, hi + h)
 	local slots, items = st.slots, st.items
 	wipe(st.painted)
-	st.fade:SetShown(st.vscroll < Rows.most() - 1)
-	-- the runs' containers in and near the view (the run still being laid as far as it is laid: past
-	-- the view's height below it)
+	st.fade:SetShown(hi < st.total - 1)
+	-- The open run follows the completed ones.
 	local boxes = 0
 	local open = st.rowsLaid and st.rowsLaid.run
-	for _, run in ipairs(open and { open } or {}) do run.h = st.rowsLaid.y - run.top end
-	for _, list in ipairs({ st.runs or {}, open and { open } or {} }) do
-		for _, run in ipairs(list) do
-			if run.top <= hi and run.top + run.h >= lo then
-				boxes = boxes + 1
-				st.boxes[boxes] = st.boxes[boxes] or S.Container(st.content)
-				st.boxes[boxes]:Set(0, -(run.top - st.vscroll), st.content:GetWidth(), run.h)
-			end
+	if open then open.h = st.rowsLaid.y - open.top end
+	for i = 1, #st.runs + (open and 1 or 0) do
+		local run = st.runs[i] or open
+		if run.top <= hi and run.top + run.h >= lo then
+			boxes = boxes + 1
+			st.boxes[boxes] = st.boxes[boxes] or S.Container(st.content)
+			st.boxes[boxes]:Set(0, lo - run.top, st.rowsLaid.W, run.h)
 		end
 	end
 	S.HideUnused(st.boxes, boxes)
