@@ -213,14 +213,13 @@ function WC.RowCross(on, host)
 		end
 	end
 	-- the press run at its release: its macro, its secure act inside the player's press, or its own act
-	local function release(it, press, done)
+	local function release(it, press)
 		if press.macro or press.secure then
 			if WC.InCombat() or InCombatLockdown() then return nil end
 			if press.macro then return { macro = press.macro } end
 			if not press.fn then return nil end
 			return { label = press.words or "a row's press", press = function()
 				press.fn(it)
-				if done then done() end
 				host.later()
 			end }
 		end
@@ -265,7 +264,10 @@ function WC.RowCross(on, host)
 			local it = host.row()
 			local press = it and R.Action(it)
 			if not c.LetGo(press and R.IsStop(it) and it or nil) then return nil end
-			return release(it, press, on.hold.release)
+			local done = on.hold.release
+			local action = release(it, press)
+			if action then action.after = done elseif done then done() end
+			return action
 		end
 		local armed = on.armedTap
 		on.armedTap = nil

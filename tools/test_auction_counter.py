@@ -38,6 +38,7 @@ end
 local function CROSS_UP()
 	local res = PAGE.pad.crossUp()
 	if res and res.press then WC.Press(res.label, res.press) end
+	if res and res.after then res.after() end
 	return res
 end
 local function PRESS_KIND()

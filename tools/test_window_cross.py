@@ -20,6 +20,12 @@ import window_cross  # noqa: E402
 # the Counter at the house with something to post, bids, posts, an item's Buy page, and a mailbox
 COUNTER = r"""
 OPEN, MAILOPEN = "Horde", true
+local holds, released = 0, 0
+WC.Trade.Hold = function()
+	assert(holds == released)
+	holds = holds + 1
+	return function() released = released + 1 end
+end
 PLAN = {
 	{ key = "4234", id = 4234, link = "L4234", name = "Heavy Leather", q = 20, p = 185, post = true, deposit = 12 },
 	{ key = "9", id = 9, name = "Old Boots", q = 1, p = 50, post = false, why = "keep: worn" },
@@ -41,6 +47,7 @@ CROSS_WALK(WC.AuctionBuying.Tool(), PAGE, "Counter", MISSES, function() if LOOK_
 WC.AuctionBuying.Tool():Push(WC.AuctionBuying.BuyPlace(4234))
 ANSWER_ITEM(4234) -- the held Buy action is enabled only after the item read settles
 CROSS_WALK(WC.AuctionBuying.Tool(), PAGE, "Counter", MISSES, function() if LOOK_ANSWER then LOOK_ANSWER() end end)
+assert(holds > 0 and holds == released, "a protected click left a house hold behind")
 WC.AuctionBuying.Tool():Home()
 do
 	local back = 0

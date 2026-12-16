@@ -50,6 +50,7 @@ local function crossDown() return PAGE.pad.crossDown() end
 local function crossUp()
 	local res = PAGE.pad.crossUp()
 	if res and res.press then WC.Press(res.label, res.press) end
+	if res and res.after then res.after() end
 	return res
 end
 local function hold(seconds)
