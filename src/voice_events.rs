@@ -14,7 +14,9 @@ use crate::{
 
 pub(crate) fn start(companion: Companion, agents: bool) -> io::Result<impl Fn(Event) -> io::Result<()>> {
     let (send, events) = mpsc::channel();
-    thread::Builder::new().name("clips".into()).spawn(move || consume(events, companion))?;
+    thread::Builder::new().name("clips".into()).spawn(move || {
+        consume(events, |job, slot, text| submit(companion.clone(), job, slot, text));
+    })?;
     Ok(move |event| {
         if let Event::Timing(what) = event {
             crate::audit::mark(&what);
@@ -25,7 +27,7 @@ pub(crate) fn start(companion: Companion, agents: bool) -> io::Result<impl Fn(Ev
     })
 }
 
-fn consume(events: mpsc::Receiver<(Event, Gathering)>, companion: Companion) {
+fn consume(events: mpsc::Receiver<(Event, Gathering)>, mut ready: impl FnMut(u64, &'static str, String)) {
     let mut pending = VecDeque::new();
     let mut gathering = BTreeMap::<u64, (Slot, Gathering)>::new();
     let mut press: Option<(Slot, Instant)> = None;
@@ -43,7 +45,7 @@ fn consume(events: mpsc::Receiver<(Event, Gathering)>, companion: Companion) {
                         deadline = Some(deadline.map_or(at, |d: Instant| d.min(at)));
                         true
                     }
-                    Gather::Ready(text) => { submit(companion.clone(), job, slot.key(), text); false }
+                    Gather::Ready(text) => { ready(job, slot.key(), text); false }
                     Gather::Cancelled => false,
                 }
             });
@@ -109,4 +111,60 @@ fn submit(companion: Companion, job: u64, slot: &'static str, text: String) {
             let _ = COURIER.deliver(Out::Line(Line::new(slot, "error", &format!("Request not accepted: {err}")).job(job, State::Failed)));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn release(key: &str) {
+        let companion = Companion::new(std::path::Path::new("."), crate::agent::Session::resumed());
+        let publish = start(companion, true).unwrap();
+        let at = Instant::now();
+        publish(Event::Release(Slot::conversation(key).unwrap(), at, at)).unwrap();
+        publish(Event::Empty("empty".into())).unwrap();
+    }
+
+    #[test]
+    fn a_voice_release_never_waits_for_the_audit_writer() {
+        crate::audit::check_writer(|| release("c238"));
+    }
+
+    #[test]
+    fn pad_events_return_while_request_owns_the_clip_map() {
+        let (sent, done) = mpsc::channel();
+        let result = jobs::with_clip_lock(|| {
+            thread::spawn(move || {
+                release("c239");
+                sent.send(()).unwrap();
+            });
+            done.recv_timeout(std::time::Duration::from_secs(2))
+        });
+        result.unwrap();
+    }
+
+    #[test]
+    fn queued_results_follow_their_releases_and_join_by_pad_time() {
+        let (send, events) = mpsc::channel();
+        let slot = Slot::conversation("c240").unwrap();
+        let last = Instant::now() - jobs::JOIN;
+        let first = last - jobs::JOIN;
+        for event in [
+            Event::Release(slot, first, first),
+            Event::Release(Slot::DICTATION, first, first),
+            Event::Words("first".into()),
+            Event::Release(slot, last, last),
+            Event::Empty("no dictation".into()),
+            Event::Words("second".into()),
+        ] {
+            send.send((event, Gathering::start())).unwrap();
+        }
+        drop(send);
+        let mut requests = Vec::new();
+        consume(events, |id, slot, words| {
+            assert_eq!(jobs::release(id, slot), Some(words.clone()));
+            requests.push((slot, words));
+        });
+        assert_eq!(requests, [("c240", "first second".into())]);
+    }
 }

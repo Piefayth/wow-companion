@@ -64,10 +64,9 @@ fn append(path: &Path, line: &str) {
     }
 }
 
-#[test]
-fn a_voice_release_never_waits_for_the_audit_writer() {
-    use std::{fs, sync::mpsc, thread, time::{Duration, Instant}};
-    use wow_companion_voice::{Event, Slot};
+#[cfg(test)]
+pub(crate) fn check_writer(release: impl FnOnce() + Send + 'static) {
+    use std::{fs, sync::mpsc, thread, time::Duration};
     let path = std::env::temp_dir().join(format!("wc-audit-{}.log", std::process::id()));
     let file = path.clone();
     let (entered, writing) = mpsc::channel();
@@ -87,12 +86,8 @@ fn a_voice_release_never_waits_for_the_audit_writer() {
     let request = thread::spawn(|| note("job", "c238", "stalled"));
     let writer = writing.recv_timeout(limit).unwrap();
     let (send, received) = mpsc::channel();
-    let companion = crate::companion::Companion::new(Path::new("."), crate::agent::Session::resumed());
-    let publish = crate::voice_events::start(companion, true).unwrap();
     let pad = thread::spawn(move || {
-        let slot = Slot::conversation("c238").unwrap();
-        publish(Event::Release(slot, Instant::now(), Instant::now())).unwrap();
-        publish(Event::Empty("empty".into())).unwrap();
+        release();
         send.send(()).unwrap();
     });
     let release = received.recv_timeout(limit);

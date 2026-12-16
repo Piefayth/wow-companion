@@ -416,11 +416,7 @@ pub fn listen(
                 Ok(text) => {
                     let _ = heard(Event::Timing("transcript reached the voice loop".into()));
                     let _ = heard(Event::Log(format!("heard ({seconds:.1}s, {slot:?}, level {level:.4})")));
-                    // a failed delivery must not kill the loop: the game may
-                    // be closed, or every slot spent until the next reload
-                    if let Err(err) = heard(Event::Words(text)) {
-                        let _ = heard(Event::Log(format!("  not delivered: {err}")));
-                    }
+                    heard(Event::Words(text))?;
                 }
                 Err(err) => {
                     failed = true;
@@ -438,7 +434,8 @@ pub fn listen(
             publish(&options);
             microphone = None;
             if holding { holding = false; blocked = true; end_press(&mut heard); }
-            let restarting = previous != "none" && allow_auto_restart(&mut worker_restarts, Instant::now());
+            let restarting = previous != "none" && requested.is_none() && loading.is_none()
+                && allow_auto_restart(&mut worker_restarts, Instant::now());
             let why = if restarting {
                 "Speech engine interrupted; restarting automatically."
             } else {
@@ -504,7 +501,7 @@ pub fn listen(
             }
             if results.is_empty() {
                 if loading.is_none() && let Some((choice, persist)) = requested.take()
-                    && choice != speech_of(&options)
+                    && (persist || choice != speech_of(&options))
                 {
                     let candidate = options.clone();
                     let (send, ready) = std::sync::mpsc::channel();
@@ -592,7 +589,7 @@ pub fn listen(
         if let Some((vid, pid)) = chosen.filter(|_| controller.is_none() && Instant::now() >= retry_pad) {
             retry_pad = Instant::now() + RETRY;
             if let Ok(opened) = Pad::open(vid, pid) {
-                let _ = heard(Event::Log(format!("controller back")));
+                let _ = heard(Event::Log("controller back".into()));
                 controller = Some(opened);
             }
         }
@@ -684,7 +681,7 @@ pub fn listen(
                     cue(cue_device.clone(), cue_volume, &CUE_OPEN);
                 }
                 pulsed = false;
-                let _ = heard(Event::Log(format!("listening")));
+                let _ = heard(Event::Log("listening".into()));
             }
             (false, true) => {
                 let slot = picker.slot;
@@ -722,7 +719,7 @@ pub fn listen(
                     let _ = heard(Event::Unheard(slot, "Recording cancelled. Nothing was sent.".into()));
                 } else if pressed_at.elapsed() < TAP {
                     failed = !engine.cancel();
-                    let _ = heard(Event::Log(format!("tap")));
+                    let _ = heard(Event::Log("tap".into()));
                 } else if Duration::from_secs_f32(seconds) < MINIMUM_CLIP {
                     // held long enough to mean it, yet almost no audio arrived
                     failed = !engine.cancel();

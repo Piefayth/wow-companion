@@ -210,27 +210,13 @@ pub const COMPACT: &str = "/compact";
 
 
 #[cfg(test)]
+pub(crate) fn with_clip_lock<R>(work: impl FnOnce() -> R) -> R {
+    clips(|_| work())
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn pad_events_return_while_request_owns_the_clip_map() {
-        use wow_companion_voice::{Event, Slot};
-        let companion = crate::companion::Companion::new(std::path::Path::new("."), crate::agent::Session::resumed());
-        let publish = crate::voice_events::start(companion, true).unwrap();
-        let (sent, done) = std::sync::mpsc::channel();
-        let result = clips(|_| {
-            std::thread::spawn(move || {
-                let slot = Slot::conversation("c239").unwrap();
-                let at = Instant::now();
-                publish(Event::Release(slot, at, at)).unwrap();
-                publish(Event::Empty("empty".into())).unwrap();
-                sent.send(()).unwrap();
-            });
-            done.recv_timeout(Duration::from_secs(2))
-        });
-        result.unwrap();
-    }
 
     #[test]
     fn voice_release_gathers_without_waiting_on_lua() {
