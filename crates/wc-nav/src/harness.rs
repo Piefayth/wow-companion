@@ -1,5 +1,4 @@
-//! Synthetic Recast scene builders and embedded Lua 5.1 test harnesses,
-//! ported from `tools/harness_walk.py` and the Arrow stand-in of `tools/harness_arrow.py`.
+//! Synthetic Recast scene builders and embedded Lua 5.1 test harnesses for walking maps and Arrow.
 use anyhow::{Context, Result};
 use mlua::{Lua, Table};
 use sha2::{Digest, Sha256};
@@ -428,7 +427,7 @@ pub fn cpu_ms() -> f64 {
     places::thread_cpu_ms()
 }
 
-/// Runtime matching `tools/plan_replay.py::runtime(fps)` with real `Background.lua`, `Arrow.lua`, `Travel`, `Walk`, `Plan`.
+/// Runtime with real `Background.lua`, `Arrow.lua`, `Travel.lua`, `Walk.lua`, and `Plan.lua`.
 pub fn plan_replay_runtime(checkout: &Path, fps: f64) -> Result<Lua> {
     let lua = places::lua_runtime()?;
     install_kept(&lua, checkout)?;

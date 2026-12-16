@@ -5,12 +5,12 @@ client's own terrain, buildings and models, searched and followed in game by Tra
 2026-12-10 from the prototype the player approved (its measurements: the prototype's `RESULT.md`, 2026-12-09); it
 replaced the sampled cell maps (`surfaces.py`, `reach.py`, the grid search, its straightening and sight lines).
 
-## The bake (`tools/nav/`)
+## The bake (`crates/wc-nav`)
 
-- `recast/`: upstream recastnavigation's Recast library at commit 9f4ce644 (2026-02-27), unmodified, under its zlib
-  licence (`recast/License.txt`). Vendored, not fetched: the bake needs no network and the exact source is in our
+- `crates/wc-nav/recast/`: upstream recastnavigation's Recast library at commit 9f4ce644 (2026-02-27), unmodified, under its zlib
+  licence (`crates/wc-nav/recast/License.txt`). Vendored, not fetched: the bake needs no network and the exact source is in our
   history; only `Recast/` is kept (Detour's search and corridor are ours in Lua, `Walk.lua`).
-- `rcbake.cpp`, built by `bake.py` with MSVC into `<checkout>/target/nav/rcbake.exe`: one ADT a Recast tile (1024 cells
+- `crates/wc-nav/cpp/rcbake_lib.cpp`, compiled into `wc-nav` in-process via `build.rs` (`cc` crate): one ADT a Recast tile (1024 cells
   of 0.52 yd), with a border holding the longest fall one of its edges starts. Around Recast's calls, ours:
   - **sunk**: a span deeper in the lowest liquid over it than SWIM (water), or under magma or slime at all, is no ground;
   - **step-over**: a steep strip between walkable spans within a climb of each other is walkable (below);
@@ -20,20 +20,20 @@ replaced the sampled cell maps (`surfaces.py`, `reach.py`, the grid search, its 
     Teldrassil's ADT reaches from the sea floor to the tree's top);
   - **drops**: one-way links off ground polygons' open edges (below);
   - **detail**: each polygon's detail mesh (`rcBuildPolyMeshDetail`), its height at every point (below, Settings).
-- `bake.py <map>`: feeds each ADT (its terrain's triangles, 4 a quad to its middle height, holes out; its models'
+- `wc-nav bake <map>` (`crates/wc-nav/src/bake.rs`): feeds each ADT (its terrain's triangles, 4 a quad to its middle height, holes out; its models'
   collision; liquids; water the game does not tire you in also as a walkable surface SWIM under its top) and caches
-  the result in `target/nav/<build>/<map>-<settings>/` (a settings change never mixes bakes). About 20 minutes a
-  continent at below-normal priority.
-- `mesh.py`: joins the ADTs: within an ADT, open edges running the same two columns whose heights agree within a
+  the result in `target/nav/<build>/<map>-<settings>/` (a settings change never mixes bakes), using all cores allowed
+  by the Job Object at below-normal priority.
+- `wc-nav join <map>` (`crates/wc-nav/src/mesh.rs`): joins the ADTs: within an ADT, open edges running the same two columns whose heights agree within a
   climb at both ends, each the other's only such (Recast welds two regions' corner only within 2 voxels, and on steep ground their contours give it
   heights further apart: Thousand Needles' ramps were cut, walks 35 and 38); seams between ADTs (the edges of both on the border line, over their overlap, where their
   heights agree within a climb at both ends of the overlap, the weld's rule), drops resolved to
   the polygon they land on, walk components (polygons joined by edges and seams), drops between components, and reach
-  from the fixed places (the client's flight and transport nodes). `mesh.surfaces` is the Compendium's cells of it.
-- `bound.py`: the walk's lower bound (below, "The bound"): an ADT's regions, the relaxed graph and its landmarks' labels.
-- `pack.py <map>`: the data addons, one string an ADT (its header says the bytes): the edges whose neighbour (mesh.py's
-  nei) is not the shared-vertex rule's (the weld's joins, and Recast's few others: `Walk.lua` applies the rule and then
-  those rows, so its adjacency is mesh.py's by construction), each polygon's region, the seams from that side with
+  from the fixed places (the client's flight and transport nodes). `mesh::surfaces` is the Compendium's cells of it.
+- `crates/wc-nav/src/bound.rs`: the walk's lower bound (below, "The bound"): an ADT's regions, the relaxed graph and its landmarks' labels.
+- `wc-nav pack <map>` (`crates/wc-nav/src/pack.rs`): the data addons, one string an ADT (its header says the bytes): the edges whose neighbour (`mesh.rs`'s
+  `nei`) is not the shared-vertex rule's (the weld's joins, and Recast's few others: `Walk.lua` applies the rule and then
+  those rows, so its adjacency is `mesh.rs`'s by construction), each polygon's region, the seams from that side with
   their crossing points' backward and forward labels, the drops into other ADTs grouped with their landing polygons'
   backward and forward labels, and each ADT's incoming cross-ADT landing polygons with their forward labels.
 
@@ -59,9 +59,9 @@ replaced the sampled cell maps (`surfaces.py`, `reach.py`, the grid search, its 
 
 | constant | value | where | why |
 |---|---|---|---|
-| STEP_OVER | 2 cells | rcbake.cpp | steep strips stepped over: the old maps' 1.04 yd sample a step was checked across |
-| drop takeoffs | an open edge cut into pieces of at most SPACING / 2 = 2.5 yd, each tried at the normal and ANGLES = 2 steps of ANGLE = 30 degrees either side | rcbake.cpp, bake.py SPACING 5 | a fall slides down steep ground, seldom along the normal (Thousand Needles' detours). Every direction, swept exactly, was measured (2026-12-10): Kalimdor 56.4 MB against 45.0, walks 35 and 38 about 1 s faster; the weld below was what they lacked |
-| WALK_OUT | 8 cells | rcbake.cpp | a takeoff walks out over walkable spans first: an open edge can lie inside the ledge |
+| STEP_OVER | 2 cells | `rcbake_lib.cpp` | steep strips stepped over: the old maps' 1.04 yd sample a step was checked across |
+| drop takeoffs | an open edge cut into pieces of at most SPACING / 2 = 2.5 yd, each tried at the normal and ANGLES = 2 steps of ANGLE = 30 degrees either side | `rcbake_lib.cpp`, `bake.rs` SPACING 5 | a fall slides down steep ground, seldom along the normal (Thousand Needles' detours). Every direction, swept exactly, was measured (2026-12-10): Kalimdor 56.4 MB against 45.0, walks 35 and 38 about 1 s faster; the weld below was what they lacked |
+| WALK_OUT | 8 cells | `rcbake_lib.cpp` | a takeoff walks out over walkable spans first: an open edge can lie inside the ledge |
 | CROSS | 8 yd | Walk.lua | crossing points on a portal (the prototype's STEP8: midpoints alone went round the wrong side) |
 | OFF | 3 yd | Walk.lua | a place off the mesh joins its nearest polygon within this |
 | MOVED, ROUNDS | 1e-4 yd, 4 | Walk.lua | the shore slide stops when nothing moves, or after 4 rounds |
@@ -147,9 +147,9 @@ slice, measured 2026-12-10); the number of part folders is what `pack.py` prints
     attain the minimum for any $x \in B$ and is omitted from $B$'s cached exit list without changing `hBox(x)`.
   - **Paced in-place heapsort** in `valued()` over dense `vals[1..ne]`: avoids Lua 5.1 `table.sort` C-boundary GC
     bursts and guarantees worst-case $O(n \log n)$ paced sorting with zero allocations.
-  A goal no walk and drop from the start's components reaches has no way, before any search. `tools/test_walk.py` holds
+  A goal no walk and drop from the start's components reaches has no way, before any search. `crates/wc-nav/tests/walk.rs` holds
   the search's seconds to Dijkstra's over the same graph.
-- **The bound** (`tools/nav/bound.py`, consistent: the first pop of the goal is the fastest way): an ADT's polygons fall
+- **The bound** (`crates/wc-nav/src/bound.rs`, consistent: the first pop of the goal is the fastest way): an ADT's polygons fall
   into regions, the strongly connected parts of its own edges and drops; inside one every way is at least its straight
   line. The relaxed graph $G'$'s nodes are the seam crossing points, the landing polygons (their box widened by
   `LAND_REACH`, where every landing on them lies) and the drop groups (one edge's drops to one landing polygon of

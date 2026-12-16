@@ -1,5 +1,5 @@
--- Our walking mesh's reader and the walk on it (WowCompanion_Walk<instance map>, load on demand, baked by tools/nav/
--- with Recast from the game client's own terrain, buildings and models and written by tools/nav/pack.py, which
+-- Our walking mesh's reader and the walk on it (WowCompanion_Walk<instance map>, load on demand, baked by crates/wc-nav
+-- with Recast from the game client's own terrain, buildings and models and written by `wc-nav pack`, which
 -- says the bytes; docs/proposals/navmesh.md is the design). Each map is one addon, WowCompanion_Walk<inst> (its
 -- components' reach, the drops between them, which part holds each ADT), and its ADTs a few more,
 -- WowCompanion_Walk<inst>_<part>. The first read loads the map and each ADT's first read loads its part,
@@ -20,7 +20,7 @@
 --                          what the maps' addons fill
 --   T.Game                 the game as the reader asks it: CanLoad(name), LoadAddOn(name), Inflate(s)
 --                          (the bytes a string of zlib in base64 holds, nil when it does not);
---                          tools/test_walkmaps.py stands in for it
+--                          crates/wc-nav/tests/walkmaps.rs stands in for it
 --   T.HasWalkMaps(inst)    whether the map is loaded or loadable on demand for this character, even if corrupt
 --   T.WalkMaps(inst)       the map's table, its map-wide part unpacked (fixed: a byte a component, 2 walked to
 --                          from a fixed place, 1 by a drop only, 0 not; dropBytes, dropCount; partOf: a byte an
@@ -101,7 +101,7 @@
 --                          corridor followed as Detour's dtPathCorridor is: its header, at the function
 --   T.Sight(c, at, x, y, tx, ty, res)  whether the straight line from x, y on place at to tx, ty lies on the mesh at one
 --                          speed (Detour's raycast): its header, at the function
---   T.Mesh                 the reader's own (an ADT read, a polygon's neighbours and drops), for tools/test_walkmaps.py and test_arrow.py
+--   T.Mesh                 the reader's own (an ADT read, a polygon's neighbours and drops), for crates/wc-nav/tests/walkmaps.rs and test_arrow.py
 --   T.CELL, T.CELLS        the Compendium's cell (4.17 yd) and an ADT's cells a side (128)
 local T = WC.Travel
 local byte, char, concat = string.byte, string.char, table.concat
@@ -275,7 +275,7 @@ end
 local function plane2(s, o, count, k) return byte(s, o + k) + byte(s, o + count + k) * 256 end
 local function unzigzag(u) return u % 2 == 0 and u * 0.5 or -(u + 1) * 0.5 end
 
--- The mesh's constants: tools/nav/bake.py's
+-- The mesh's constants: crates/wc-nav/src/bake.rs's
 local TILE = 1600 / 3
 local CELLS = 1024
 local CS = TILE / CELLS -- yards a cell
@@ -2639,7 +2639,7 @@ end
 --     corners found again (Detour's crowd steers by the corners found before; the needle shows the corridor as it is).
 -- A stretch that ends at a drop's landing crosses the takeoff's piece of edge as a portal, so the needle aims over the
 -- edge at the landing wherever the line crosses the piece.
-local RADIUS = 0.3056 -- yards: the body's (tools/nav/bake.py's RADIUS, CreatureModelData's CollisionWidth / 2)
+local RADIUS = 0.3056 -- yards: the body's (crates/wc-nav/src/bake.rs's RADIUS, CreatureModelData's CollisionWidth / 2)
 local RANGE = 30 * RADIUS -- yards: pathOptimizationRange as Detour sets it (RecastDemo's Tool_Crowd.cpp: radius * 30)
 local ITER = 32 -- optimizePathTopology's MAX_ITER
 local H_SCALE = 0.999 -- dtNavMeshQuery's: the search's estimate scaled under the true distance
@@ -3081,7 +3081,7 @@ function T.Steer(walk, at, x, y)
 	return c and c[1] or fx, c and c[2] or fy, yards, swum, k, pk or (c and k - 1 or k), CORNERS
 end
 
--- the reader's own, for tools/test_walkmaps.py: an ADT read (adt(inst, d, key, hold)), a polygon's neighbours and
+-- the reader's own, for crates/wc-nav/tests/walkmaps.rs: an ADT read (adt(inst, d, key, hold)), a polygon's neighbours and
 -- its drops worked out
 T.Mesh = { adt = adt, neighbours = neighbours, dropsOf = dropsOf, heightAt = heightAt, holds = holds }
 

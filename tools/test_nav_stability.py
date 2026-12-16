@@ -9,17 +9,69 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path[:0] = [str(HERE), str(HERE / "nav")]
+ROOT = HERE.parent
+ADDON = ROOT / "addon"
+sys.path[:0] = [str(HERE)]
 
 import guard  # noqa: E402
 import harness_arrow  # noqa: E402
 import luagame  # noqa: E402
-import scoreboard  # noqa: E402
+
+
+def _load_walk_runtime():
+    """Create a fresh Lua 5.1 runtime with Travel/Walk, Arrow, and Route."""
+    lua, _ = harness_arrow.shipped_mesh()
+    lua.execute("""
+        function WC.ChildFrame(kind, parent)
+            local f = CreateFrame(kind)
+            f.parent = parent
+            f.lines, f.texs = {}, {}
+            f.CreateLine = function(self)
+                local l = { shown = false }
+                local mt = {
+                    SetTexture = function() end, SetSnapToPixelGrid = function() end,
+                    SetTexelSnappingBias = function() end, SetVertexColor = function() end,
+                    SetAlpha = function() end, SetStartPoint = function() end,
+                    SetEndPoint = function() end, SetThickness = function() end,
+                    Show = function(s) s.shown = true end, Hide = function(s) s.shown = false end,
+                }
+                setmetatable(l, { __index = mt })
+                self.lines[#self.lines + 1] = l
+                return l
+            end
+            f.GetFrameLevel = function() return 10 end
+            f.SetFrameLevel = function() end
+            return f
+        end
+        Minimap = CreateFrame("Frame")
+        Minimap.GetWidth = function() return 140 end
+        Minimap.GetFrameLevel = function() return 5 end
+        Minimap.IsVisible = function() return true end
+        C_Minimap = { GetViewRadius = function() return 100 end }
+        function GetCVar() return "0" end
+        WC.SettingsPage = WC.SettingsPage or { Add = function() end, Remove = function() end }
+    """)
+    for name in ("Pins.lua", "Route.lua"):
+        lua.execute((ADDON / "WowCompanion_Pins" / name).read_bytes())
+    lua.execute("""
+        local k = WC.Kept("Route")
+        local me = k and rawget(k, "miniEvents")
+        if me and rawget(me, "OnEvent") then rawget(me, "OnEvent")(me, "PLAYER_LOGIN") end
+        function WC.Use(cap)
+            if cap == "pins" then
+                return { route = function(lines, marks)
+                    ROUTES[#ROUTES + 1] = { lines = lines or false, marks = marks }
+                    return WCPins.Route(lines, marks)
+                end }
+            end
+        end
+    """)
+    return lua, None
 
 
 def test_jump_landing_and_parapet_floor_lock():
     """Jumping on multi-level city ramps/bridges and brushing parapets keep floor lock and arrow uptime."""
-    lua, _ = scoreboard._load_walk_runtime(with_arrow=True, with_route=True)
+    lua, _ = _load_walk_runtime()
     lua.execute("""
         local T, p = WC.Travel, Player
         local hold = {}
@@ -69,7 +121,7 @@ def test_jump_landing_and_parapet_floor_lock():
 
 def test_silithus_corridor_continuity_and_zero_snap():
     """Corridor tracking survives Silithus polygon transitions, and point-blank corners never snap >35 deg."""
-    lua, _ = scoreboard._load_walk_runtime(with_arrow=True, with_route=True)
+    lua, _ = _load_walk_runtime()
     lua.execute("""
         local T = WC.Travel
         local hold = {}
@@ -614,8 +666,8 @@ def test_m7_gnomeregan_lift_entrances_and_manifest():
         end
     """)
 
-    # 3. Verify 100% classification in tools/nav/audit_manifest.json
-    manifest = json.loads((Path(__file__).resolve().parent / "nav" / "audit_manifest.json").read_text(encoding="utf-8"))
+    # 3. Verify 100% classification in crates/wc-nav/audit_manifest.json
+    manifest = json.loads((ROOT / "crates" / "wc-nav" / "audit_manifest.json").read_text(encoding="utf-8"))
     D = lua.globals().WC.Travel.Data
     for tid in sorted(int(k) for k in D.transports.keys()):
         assert str(tid) in manifest["transports"] and manifest["transports"][str(tid)].get("evidence"), f"unclassified transport {tid}"

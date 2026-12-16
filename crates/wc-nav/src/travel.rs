@@ -1,6 +1,5 @@
 //! Travel facts from the game client's DB2 tables and EG Link's timed flights,
-//! writing `addon/WowCompanion_Travel/TravelData.lua` and `LICENSE-DATA.txt`.
-//! Ported from `tools/nav/travel.py`.
+//! Writing `addon/WowCompanion_Travel/TravelData.lua` and `LICENSE-DATA.txt`.
 use anyhow::{Context, Result, ensure};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;

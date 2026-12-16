@@ -1,5 +1,5 @@
 //! Walking mesh rules on synthetic scenes, byte round-trips, `Walk.lua` reader, `GroundRead`,
-//! shard limits, and shipped maps, ported from `tools/test_walkmaps.py`.
+//! Shard limits and shipped maps.
 use mlua::{Function, Lua, Table, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;

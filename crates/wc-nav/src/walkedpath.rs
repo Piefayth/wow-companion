@@ -1,4 +1,4 @@
-//! Whole-map UI assignment conversions for Harvest walked paths, ported from `tools/nav/walkedpath.py`.
+//! Whole-map UI assignment conversions for Harvest walked paths.
 use anyhow::Result;
 use std::collections::HashMap;
 

@@ -1,4 +1,4 @@
-//! Walking-map addon serializer & unpacker (`addon/WowCompanion_Walk<map>*`), ported from `tools/nav/pack.py`.
+//! Walking-map addon serializer & unpacker (`addon/WowCompanion_Walk<map>*`).
 use anyhow::{Context, Result, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};

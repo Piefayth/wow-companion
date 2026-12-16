@@ -1,4 +1,4 @@
-//! Saved joint field lap & slope trace reader and archiver, ported from `tools/nav/fieldlap.py`.
+//! Saved joint field lap & slope trace reader and archiver.
 use anyhow::{Context, Result, bail, ensure};
 use mlua::Table;
 use sha2::{Digest, Sha256};

@@ -1,4 +1,4 @@
-//! Exercise installed `FieldLap.lua` against two HUDs in Lua 5.1, ported from `tools/test_fieldlap.py`.
+//! Exercise installed `FieldLap.lua` against two HUDs in Lua 5.1.
 use mlua::Table;
 use std::path::PathBuf;
 

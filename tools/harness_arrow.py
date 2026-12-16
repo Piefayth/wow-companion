@@ -127,7 +127,7 @@ C_Map = {
 
 
 def game(lua):
-    """The game as the arrow asks it, stood in for in lua (tools/test_walk.py runs the arrow on it too)."""
+    """The game as the arrow asks it, stood in for in lua (crates/wc-nav/tests/walk.rs runs the arrow on it too)."""
     luagame.strict(lua)
     lua.execute(STAND_IN)
 

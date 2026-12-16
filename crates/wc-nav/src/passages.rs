@@ -1,4 +1,4 @@
-//! Swept-body verification for shipped passages and surveys, ported from `tools/test_passages.py`.
+//! Swept-body verification for shipped passages and surveys.
 use anyhow::{Result, bail, ensure};
 use mlua::Table;
 use sha2::{Digest, Sha256};

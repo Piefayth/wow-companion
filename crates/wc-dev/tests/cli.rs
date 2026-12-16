@@ -199,7 +199,7 @@ fn repository_impact() {
     assert!(has(&arrow["addon_dependents"], "WowCompanion_Errands"));
     assert!(arrow["capability_consumers"].get("WowCompanion_Nav:nav").is_some());
     assert!(has(&arrow["tests_direct"], "tools/test_arrow.py"));
-    assert!(has(&arrow["tests"], "tools/test_approach.py"));
+    assert!(has(&arrow["tests"], "tools/test_arrow_display.py"));
     assert_eq!(
         arrow["linters"],
         json!(["wc-dev luarules", "wc-dev luaglobals", "wc-dev check-deps"])

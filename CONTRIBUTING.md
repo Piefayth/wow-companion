@@ -59,7 +59,7 @@ from `player/profile.template.md` (`packaging/profile.template.md` in the reposi
      workspace tests and setup. Use `wc-dev verify --changed --plan`
      to inspect the checks for local changes. Remove `--plan` to run them.
    - Before publishing walking maps, certify every crossing with
-     `python -I tools/guard.py tools/test_passages.py --local-geometry`.
+     `crates/wc-nav/target/release/wc-nav.exe check-passages --local-geometry`.
    - Every rule in `docs/game-code-rules.md` holds for game code; a change that breaks
      one is not taken, however well it works.
    - Remove what the change replaces, in the same change: the old path, its settings,

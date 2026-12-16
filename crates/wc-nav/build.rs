@@ -30,7 +30,7 @@ fn main() {
         .files(&cpp_files);
 
     if cfg!(target_env = "msvc") {
-        // Match tools/nav/bake.py CL_FLAGS = "/nologo /O2 /EHsc /MD /std:c++17"
+        // MSVC flags matching the standalone Recast bake: "/nologo /O2 /EHsc /MD /std:c++17"
         build
             .flag("/O2")
             .flag("/EHsc")

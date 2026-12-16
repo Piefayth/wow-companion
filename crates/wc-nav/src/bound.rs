@@ -1,5 +1,5 @@
 //! Walk lower bound: per-ADT SCC regions, relaxed portal/drop graph, and Goldberg & Harrelson ALT `avoid` landmarks.
-//! Ported from `tools/nav/bound.py` with exact SciPy Tarjan SCC numbering and NumPy PCG64 RNG for byte-identical output.
+//! Deterministic Tarjan SCC numbering and PCG64 landmark selection (Goldberg & Harrelson avoid).
 use anyhow::{Result, ensure};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};

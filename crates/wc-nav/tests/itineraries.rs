@@ -1,5 +1,4 @@
-//! Compare sliced and unsliced `Plan.lua` itineraries against independent Dijkstra,
-//! ported from `tools/nav/test_itineraries.py`.
+//! Compare sliced and unsliced `Plan.lua` itineraries against independent Dijkstra.
 use mlua::Function;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};

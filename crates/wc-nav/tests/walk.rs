@@ -1,5 +1,5 @@
 //! Walk correctness, Dijkstra search equivalence, slicing, work units, Arrow follow,
-//! Detour raycast sight, fixed contacts, and the 41 Kalimdor walks, ported from `tools/test_walk.py`.
+//! Detour raycast sight, fixed contacts, and the 41 Kalimdor walks.
 use mlua::{Function, Lua, Table, Value};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet};

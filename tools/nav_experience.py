@@ -9,14 +9,31 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import plan_replay
-from nav import walkedpath
+
+
+def _walkedpath_regions():
+    exe = ROOT / "crates" / "wc-nav" / "target" / "release" / "wc-nav.exe"
+    if not exe.is_file():
+        subprocess.run(["cargo", "build", "--release", "--locked", "--offline", "--quiet",
+                        "--manifest-path", str(ROOT / "crates" / "wc-nav" / "Cargo.toml")], check=True)
+    raw = subprocess.check_output([str(exe), "walkedpath-regions"])
+    return {int(k): tuple(v) for k, v in json.loads(raw).items()}
+
+
+def _walkedpath_ground(maps, r):
+    reg = maps.get(r.get("map"))
+    if not reg or r.get("x") is None or r.get("y") is None:
+        return None
+    c, box = reg
+    wide, tall = box[4] - box[1], box[3] - box[0]
+    return c, box[3] - r["y"] / 1000.0 * tall, box[4] - r["x"] / 1000.0 * wide, r.get("z"), max(wide, tall) / 2000.0 * 1.5
 
 
 def walks():
     """One uninterrupted breadcrumb sequence ending at a recorded service window."""
     import harvest
 
-    maps = walkedpath.regions()
+    maps = _walkedpath_regions()
     path = []
     speed = {}
     side = None
@@ -50,7 +67,7 @@ def walks():
         if kind == "interaction":
             pos = r.get("inst"), r.get("north"), r.get("west")
         else:
-            pos = walkedpath.ground(maps, r)
+            pos = _walkedpath_ground(maps, r)
         if not pos or pos[0] not in (0, 1, 2991) or None in pos[:3] or not r.get("ms"):
             path.clear()
             continue

@@ -1,4 +1,4 @@
-//! Replay real shop visits and adversarial wall/deck scenes, ported from `tools/test_service_approach.py`.
+//! Replay real shop visits and adversarial wall/deck scenes.
 use std::path::PathBuf;
 
 use wc_nav::geometry::TILE;

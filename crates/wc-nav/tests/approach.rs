@@ -1,5 +1,4 @@
-//! Closest reachable approach (`T.Approach`, `Plan.lua`, `T.Locate`, `Arrow.lua`),
-//! ported from `tools/test_approach.py`.
+//! Closest reachable approach (`T.Approach`, `Plan.lua`, `T.Locate`, `Arrow.lua`).
 use std::collections::HashSet;
 use std::path::PathBuf;
 

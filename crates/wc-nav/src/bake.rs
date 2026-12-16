@@ -1,4 +1,4 @@
-//! Walking mesh baker over vendored Recast (`rcbake_lib.cpp` linked in-process), ported from `tools/nav/bake.py`.
+//! Walking mesh baker over vendored Recast (`rcbake_lib.cpp` linked in-process).
 use anyhow::{Context, Result, bail, ensure};
 use rayon::prelude::*;
 use sha2::{Digest, Sha256};

@@ -1,4 +1,4 @@
-//! Map tile collision geometry from client CASC files (WDT, ADT, WMO, M2), ported from `tools/nav/geometry.py`.
+//! Map tile collision geometry from client CASC files (WDT, ADT, WMO, M2).
 //! World frame throughout: UnitPosition's `(x north, y west, z up)`, yards.
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::HashMap;

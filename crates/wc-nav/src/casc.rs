@@ -1,4 +1,4 @@
-//! Local WoW CASC storage reader (read-only), ported from `tools/nav/casc.py`.
+//! Local WoW CASC storage reader (read-only).
 //!
 //! Reads `.build.info` beside the game's folders (product `wowf`, Forever), the build config,
 //! the sixteen local index files (`Data/data/*.idx`), the encoding file, and the root file.

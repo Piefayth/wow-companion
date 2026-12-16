@@ -1,4 +1,4 @@
-//! Port of `tools/nav/test_terrain.py`: variants, input identity, measured places, closures, and gaps.
+//! Input identity, measured places, closures, and gaps.
 use md5::{Digest, Md5};
 use std::path::PathBuf;
 

@@ -1,5 +1,5 @@
 //! Joined walking mesh across ADTs: welds, T-junctions, seams, drop landings, components, reach, and cell surfaces.
-//! Ported from `tools/nav/mesh.py`.
+//! ADT welding, cross-border seams, drop landing resolution, components, and reach.
 use anyhow::{Context, Result, ensure};
 use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};

@@ -1,4 +1,4 @@
-//! Travel facts and flight rules against what players recorded, ported from `tools/test_travel.py`.
+//! Travel facts and flight rules against what players recorded.
 use mlua::{Function, Table};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;

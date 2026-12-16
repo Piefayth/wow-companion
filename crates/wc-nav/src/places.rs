@@ -1,5 +1,5 @@
 //! Shipped travel stops and their contacts on final walk tiles via embedded Lua 5.1 (`mlua`).
-//! Ported from `tools/nav/places.py` and the Lua 5.1 client globals from `tools/luagame.py`.
+//! Embedded Lua 5.1 client runtime and fixed travel contact resolution.
 use anyhow::{Context, Result, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use flate2::read::ZlibDecoder;

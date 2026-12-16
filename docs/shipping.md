@@ -54,7 +54,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - `WowCompanion_Settings` (3 files): Settings page and row key-binding host for WoW Companion.
 - `WowCompanion_ToolPage` (4 files): Shared list/input/money tool-page toolkit for Counter and Errands.
 - `WowCompanion_Travel` (6 files): Travel facts from the game client's own tables (flight paths and their times, boats' and zeppelins' courses, lifts, dungeon entrances) and the walking maps' reader, for finding the way.
-- `WowCompanion_Walk0` (2 files): Where one can walk, from the game client's own terrain, buildings and models (tools/nav), for finding the way and the Compendium. Loaded when this map is first asked about.
+- `WowCompanion_Walk0` (2 files): Where one can walk, from the game client's own terrain, buildings and models (crates/wc-nav), for finding the way and the Compendium. Loaded when this map is first asked about.
 - `WowCompanion_Walk0_1` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
 - `WowCompanion_Walk0_10` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
 - `WowCompanion_Walk0_100` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
@@ -225,7 +225,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - `WowCompanion_Walk0_97` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
 - `WowCompanion_Walk0_98` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
 - `WowCompanion_Walk0_99` (2 files): A stretch of the walking maps of the Eastern Kingdoms, loaded when a tile in it is first asked about.
-- `WowCompanion_Walk1` (2 files): Where one can walk, from the game client's own terrain, buildings and models (tools/nav), for finding the way and the Compendium. Loaded when this map is first asked about.
+- `WowCompanion_Walk1` (2 files): Where one can walk, from the game client's own terrain, buildings and models (crates/wc-nav), for finding the way and the Compendium. Loaded when this map is first asked about.
 - `WowCompanion_Walk1_1` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
 - `WowCompanion_Walk1_10` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
 - `WowCompanion_Walk1_100` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
@@ -433,7 +433,7 @@ Talk binding until paused or quit. Setup only records during a focused test.
 - `WowCompanion_Walk1_97` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
 - `WowCompanion_Walk1_98` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
 - `WowCompanion_Walk1_99` (2 files): A stretch of the walking maps of Kalimdor, loaded when a tile in it is first asked about.
-- `WowCompanion_Walk2991` (2 files): Where one can walk, from the game client's own terrain, buildings and models (tools/nav), for finding the way and the Compendium. Loaded when this map is first asked about.
+- `WowCompanion_Walk2991` (2 files): Where one can walk, from the game client's own terrain, buildings and models (crates/wc-nav), for finding the way and the Compendium. Loaded when this map is first asked about.
 - `WowCompanion_Walk2991_1` (2 files): A stretch of the walking maps of Zephras Isle, loaded when a tile in it is first asked about.
 - `WowCompanion_Walk2991_2` (2 files): A stretch of the walking maps of Zephras Isle, loaded when a tile in it is first asked about.
 - `WowCompanion_Walk2991_3` (2 files): A stretch of the walking maps of Zephras Isle, loaded when a tile in it is first asked about.
