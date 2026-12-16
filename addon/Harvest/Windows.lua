@@ -19,7 +19,7 @@
 -- that cast opens: then the window is told by its sources, and counted (cast.other). A creature's
 -- window whose creature the game says is alive (UnitIsDead false while a token holds it) is
 -- no corpse: "living" (a pickpocket whose cast was missed), never kill loot. A window with no
--- slots is an "empty" line (the cast's kind or fishing, and the place): a gather or catch that
+-- slots is an "empty" line (the cast's kind or fishing, the place and the group, as a loot line's): a gather or catch that
 -- gave nothing is a trial too. Empty windows without a source stay unnamed.
 -- A change in another corpse's loot state cannot identify an empty window.
 -- Variants belong to accepted sources only.
@@ -181,7 +181,7 @@ local function read(final, closing)
 		window.read = true
 		local src, id = aimed(spell, window.aim)
 		H.Write({ kind = "empty", window = fishing and "fish" or spell, map = map, x = x, y = y,
-			rank = HARVESTED[spell] and H.HarvestRank() or nil, src = src, id = id })
+			rank = HARVESTED[spell] and H.HarvestRank() or nil, src = src, id = id, group = window.group })
 		return
 	end
 	local by, recs, hid, odd, taken = {}, {}, 0, 0, 0

@@ -366,14 +366,14 @@ end
 -- text, "id,id", is "-" when it holds none). A list (`rows`) is one row after another
 -- joined by ",", each its ROWS values joined by "/", a table among them as "id*n" pairs
 -- joined by "+". The writer, the Compendium and the PC reader share this schema.
-local journalSchema = { version = 31 }
+local journalSchema = { version = 32 }
 M.Schema = journalSchema
 journalSchema.FIELDS = {
 	kill = { "k", "npc", "group", "map", "x", "y", "late", "ms" },
 	corpse = { "k", "npc", "result", "by", "tap" },
 	loot = { "window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid", "facing", "odd", "currencies", "taken",
 		"area", "age" },
-	empty = { "window", "map", "x", "y", "rank", "source" },
+	empty = { "window", "map", "x", "y", "rank", "source", "group" },
 	variant = { "window", "source", "item", "suffix", "bonus" },
 	container = { "id", "copper", "items", "mixed", "busy" },
 	at = { "map", "x", "y", "as", "z", "ze", "area", "art", "ms", "sample", "mounted", "eligible", "loading",
@@ -566,6 +566,12 @@ local BALK30 = { "source", "error", "need", "map", "x", "y" }
 for schema = 11, 30 do
 	journalSchema.BEFORE[schema] = journalSchema.BEFORE[schema] or {}
 	journalSchema.BEFORE[schema].balk = BALK30
+end
+-- schema 32 gave empty its group (the company's size as the window opened, as loot's: Windows.lua):
+-- every older schema with no entry of its own had schema 31's
+for schema = 1, 31 do
+	journalSchema.BEFORE[schema] = journalSchema.BEFORE[schema] or {}
+	journalSchema.BEFORE[schema].empty = journalSchema.BEFORE[schema].empty or { "window", "map", "x", "y", "rank", "source" }
 end
 -- The fields (and rows' values) that are booleans, written "1" and "0": a reader turns them back
 -- into true and false by this set (Records.lua and tools/harvest.py), never by

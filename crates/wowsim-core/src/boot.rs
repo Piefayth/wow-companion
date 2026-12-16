@@ -88,6 +88,32 @@ fn order(all: &BTreeMap<String, Toc>) -> Result<Vec<String>> {
     }
     Ok(out)
 }
+// Only wc-dev coverage supplies a collector. The workbench can load alternate
+// trees, so only substitute bytecode for identical files in this checkout.
+fn coverage(lua: &mlua::Lua) -> Result<Option<std::path::PathBuf>> {
+    use std::{env, io::Write};
+    let Some(dir) = env::var_os("WC_COVERAGE") else {
+        return Ok(None);
+    };
+    let trace = Path::new(&dir).join(format!("{}.cells", std::process::id()));
+    let out = fs::File::options().create(true).append(true).open(trace)?;
+    let emit = lua.create_function(move |_, row: mlua::String| {
+        (&out).write_all(&row.as_bytes()).map_err(Error::external)
+    })?;
+    let hook = env::var("WC_COVERAGE_HOOK").map_err(Error::external)?;
+    let base = Path::new(
+        &env::var_os("WC_COVERAGE_ROOT").ok_or_else(|| Error::runtime("missing coverage root"))?,
+    )
+    .join("chunks");
+    lua.load_std_libs(mlua::StdLib::PACKAGE)?;
+    lua.load(fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/cover.lua"),
+    )?)
+    .set_name("@cover.lua")
+    .call::<()>((hook, mlua::Value::Nil, emit))?;
+    Ok(Some(base))
+}
+
 impl Simulator {
     pub fn boot(&self, root: &Path) -> Result<Vec<String>> {
         self.boot_with(root, 3, None)
@@ -98,6 +124,7 @@ impl Simulator {
         frames: u32,
         fixture: Option<&str>,
     ) -> Result<Vec<String>> {
+        let coverage = coverage(&self.lua)?;
         let mut all = BTreeMap::new();
         for dir in fs::read_dir(root)? {
             let dir = dir?;
@@ -146,7 +173,14 @@ impl Simulator {
                 if !file.ends_with(".lua") {
                     return Err(Error::runtime(format!("unsupported TOC entry {rel}")));
                 }
-                let bytes = fs::read(&path).map_err(|e| Error::runtime(format!("{rel}: {e}")))?;
+                let mut bytes =
+                    fs::read(&path).map_err(|e| Error::runtime(format!("{rel}: {e}")))?;
+                if let Some(chunks) = &coverage {
+                    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addon");
+                    if fs::read(source.join(&rel)).is_ok_and(|original| original == bytes) {
+                        bytes = fs::read(chunks.join(&rel))?;
+                    }
+                }
                 lua.load(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
                     .set_name(format!("@{rel}"))
                     .call::<()>((name.as_str(), namespace.clone()))?;

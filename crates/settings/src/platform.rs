@@ -626,6 +626,18 @@ mod tests {
 /// fails in the process that asked; the tree's port counts each such refusal.
 /// The port is lent into the tree's first process, so a later companion copy can
 /// take it back (`reclaim`) and go on counting while that process lives.
+/// How a contained tree shares the CPU with the game. Background tools yield to it; the
+/// speech worker is the player's own voice, waited on press by press, so it does not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Priority {
+    /// Below normal: the watcher's tools, agent runs, the MCP's Python, data commits.
+    Background,
+    /// Normal, as the companion itself: the speech worker (it ran inside the companion at
+    /// normal priority until it moved into its own job on 2026-12-13, and streaming then lagged
+    /// whenever the game or a build wanted the CPU).
+    Interactive,
+}
+
 pub struct Contained {
     job: isize,
     port: isize,
@@ -650,7 +662,7 @@ impl Contained {
         total: u64,
         publish: impl FnOnce(&Process, &Contained) -> io::Result<()>,
     ) -> io::Result<(Process, Contained)> {
-        contain::spawn_hidden(command, stdin, stdout, stderr, flags, each, total, Some(publish))
+        contain::spawn_hidden(command, stdin, stdout, stderr, flags, each, total, Priority::Background, Some(publish))
     }
 
     /// Reopen the named job only for its verified member. The port is borrowed
@@ -811,6 +823,7 @@ mod contain {
     const JOB_MEMORY: u32 = 0x200;
     const PRIORITY_CLASS: u32 = 0x20;
     const BELOW_NORMAL: u32 = 0x4000;
+    const NORMAL: u32 = 0x20; // NORMAL_PRIORITY_CLASS (equal to the PRIORITY_CLASS limit flag by coincidence)
     const EXTENDED_LIMITS: i32 = 9;
     const COMPLETION_PORT: i32 = 7;
     const MSG_PROCESS_MEMORY_LIMIT: u32 = 9;
@@ -960,12 +973,12 @@ mod contain {
     }
 
     /// A hidden request/reply process. Dropping the job closes the whole tree.
-    pub fn piped(command: &Command, each: u64, total: u64) -> io::Result<(Contained, io::PipeWriter, io::PipeReader)> {
+    pub fn piped(command: &Command, priority: super::Priority, each: u64, total: u64) -> io::Result<(Contained, io::PipeWriter, io::PipeReader)> {
         let (input, send) = io::pipe()?;
         let (receive, output) = io::pipe()?;
         let input = std::fs::File::from(OwnedHandle::from(input));
         let output = std::fs::File::from(OwnedHandle::from(output));
-        let (_, job) = spawn_hidden(command, &input, &output, &output, 0x0800_0000, each, total,
+        let (_, job) = spawn_hidden(command, &input, &output, &output, 0x0800_0000, each, total, priority,
             None::<fn(&super::Process, &Contained) -> io::Result<()>>)?;
         Ok((job, send, receive))
     }
@@ -983,7 +996,7 @@ mod contain {
         } else { File::open("NUL")? };
         let (mut read, write) = io::pipe()?;
         let write = File::from(OwnedHandle::from(write));
-        let (child, job) = spawn_hidden(command, &input, &write, &write, 0x0800_0000, each, total,
+        let (child, job) = spawn_hidden(command, &input, &write, &write, 0x0800_0000, each, total, super::Priority::Background,
             None::<fn(&super::Process, &Contained) -> io::Result<()>>)?;
         drop(input);
         drop(write);
@@ -1012,6 +1025,7 @@ mod contain {
         flags: u32,
         each: u64,
         total: u64,
+        priority: super::Priority,
         publish: Option<impl FnOnce(&super::Process, &Contained) -> io::Result<()>>,
     ) -> io::Result<(super::Process, Contained)> {
         use std::os::windows::ffi::OsStrExt;
@@ -1040,7 +1054,7 @@ mod contain {
             // a suspended one. Only a published, running tree may outlive us.
             const KILL_ON_CLOSE: u32 = 0x2000;
             limits.basic.flags = PROCESS_MEMORY | JOB_MEMORY | PRIORITY_CLASS | KILL_ON_CLOSE;
-            limits.basic.priority_class = BELOW_NORMAL;
+            limits.basic.priority_class = match priority { super::Priority::Background => BELOW_NORMAL, super::Priority::Interactive => NORMAL };
             limits.process_memory = each as usize;
             limits.job_memory = total as usize;
             if SetInformationJobObject(job, EXTENDED_LIMITS, (&limits as *const Extended).cast(), size_of::<Extended>() as u32) == 0 {
@@ -1196,7 +1210,7 @@ mod contain {
     use super::Contained;
     use std::{io, process::Command};
 
-    pub fn piped(_: &Command, _: u64, _: u64) -> io::Result<(Contained, io::PipeWriter, io::PipeReader)> {
+    pub fn piped(_: &Command, _: super::Priority, _: u64, _: u64) -> io::Result<(Contained, io::PipeWriter, io::PipeReader)> {
         Err(io::ErrorKind::Unsupported.into())
     }
 
@@ -1212,6 +1226,7 @@ mod contain {
         _flags: u32,
         _each: u64,
         _total: u64,
+        _priority: super::Priority,
         _publish: Option<impl FnOnce(&super::Process, &Contained) -> io::Result<()>>,
     ) -> io::Result<(super::Process, Contained)> {
         Err(io::Error::new(io::ErrorKind::Unsupported, "not supported on this platform yet (Windows only for now)"))
@@ -1271,6 +1286,27 @@ mod live {
 
     /// A contained tree's process asking past its limit is refused alone, and
     /// the refusal is counted, by the tree and by a copy that took its port back.
+    #[test]
+    fn a_piped_tree_runs_at_the_priority_asked() {
+        use std::io::Read;
+        // the child reports its own priority class: 0x20 normal, 0x4000 below normal
+        let own = "import ctypes; k = ctypes.windll.kernel32; k.GetCurrentProcess.restype = ctypes.c_void_p; k.GetPriorityClass.argtypes = [ctypes.c_void_p]; print(k.GetPriorityClass(k.GetCurrentProcess()))";
+        // Interactive runs as an uncontained child of this process would (normal for the companion;
+        // a test runner's own job may cap it lower), Background always below normal
+        let plain = std::process::Command::new("python").args(["-I", "-c", own]).output().expect("python");
+        let inherited: u32 = String::from_utf8_lossy(&plain.stdout).trim().parse().expect("own class");
+        for (priority, class) in [(crate::platform::Priority::Interactive, inherited), (crate::platform::Priority::Background, 0x4000)] {
+            let mut command = std::process::Command::new("python");
+            command.args(["-I", "-c", own]);
+            let (tree, send, mut receive) = crate::platform::piped(&command, priority, 1 << 30, 1 << 30).expect("piped");
+            drop(send);
+            let mut said = String::new();
+            receive.read_to_string(&mut said).unwrap();
+            drop(tree);
+            assert_eq!(said.trim().parse::<u32>().ok(), Some(class), "{priority:?} ran as {said:?}");
+        }
+    }
+
     #[test]
     fn a_contained_tree_refuses_past_its_limit_and_counts_it() {
         const MB: u64 = 1 << 20;

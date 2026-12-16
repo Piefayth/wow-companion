@@ -33,18 +33,24 @@ looks odd, its story is there.
   committed before the tag: they are its GitHub release's text, and a tag without them builds nothing. Nothing private is ever tracked: the player's data
   is `player/` (`data::tests::the_source_holds_none_of_the_players_data` fails on a tracked
   path under it or a tracked file naming one of this PC's game accounts or characters).
-- **No private-server code or data, ever** (the player's rule): nothing from a server emulator
-  or a private server's project (TrinityCore, CMaNGOS and MaNGOS with their classic-db,
-  VMaNGOS, AnoCore, AzerothCore, and anything built from them) is fetched, imported, packed,
-  ported, cited as a source or used to derive a figure, whatever its licence. Our code reads
-  none of Polestar's databases, which carry them (`integrations/Polestar.md` says what of
-  Polestar is still called). Facts come from what play shows (Harvest), other players' records
-  on the real servers (EG Link, Drop Tables), the game client's own tables and Blizzard's own
-  UI and API. The separate GPL-3.0 `Compendium_Baseline` pack may supply missing facts
-  from QuestieDB-Forever as unverified Tier 3 references. Only structured facts are packed.
-  Upstream notes incomplete licence consent for historical contributions.
+- **No private-server code or data, with one exception** (the player's rule): nothing from a
+  server emulator or a private server's project (TrinityCore, CMaNGOS and MaNGOS with their
+  classic-db, VMaNGOS, AnoCore, AzerothCore, and anything built from them) is fetched,
+  imported, packed, ported, cited as a source or used to derive a figure, whatever its licence.
+  Our code reads none of Polestar's databases, which carry them (`integrations/Polestar.md`
+  says what of Polestar is still called). Facts come from what play shows (Harvest), other
+  players' records on the real servers (EG Link, Drop Tables), the game client's own tables
+  and Blizzard's own UI and API.
+  **The exception** (the player, 2026-12-15: without it the Compendium is not usable yet): the
+  GPL-3.0 `Compendium_Baseline` pack, structured facts from QuestieDB-Forever's own tables.
+  QuestieDB built those tables partly from CMaNGOS, so this pack *is* emulator-derived data,
+  accepted knowingly as a stopgap: shown only as unverified Tier 3 where play and Forever
+  players' records lack a fact, never mixed into seen data, and pared out as Harvest gathers
+  more. It is the only one: no other emulator-derived source is added, and QuestieDB's tables
+  credited to others (its `cmangosData`, `wowheadData`) are not packed. Upstream notes
+  incomplete licence consent for historical contributions.
   `data::tests::the_source_holds_no_private_server_code_or_data` fails on a tracked
-  file naming one of those projects.
+  file naming one of those projects (it sees names, not derived data).
 
 ## Architecture and performance
 
@@ -311,6 +317,27 @@ Add `--plan` to inspect coverage. Every area includes the Lua and dependency che
 tests, plus the wc-dev tests for the runner, impact and shipping. Full verification adds setup. Without `--strict`, successful checks with complete,
 unchanged recorded inputs can be reused from `target/verify/`. `--no-cache` disables reuse and publication.
 Use `--jobs N` to schedule checks or pass a suite ID such as `nav/test_terrain.py` for one test.
+
+**Addon coverage is on demand only.** Ordinary tests run without a coverage hook.
+Neither `wc-dev verify` (including `--changed`), CI, the release gate nor any test runs either report.
+Use `wc-dev coverage run` for the Python suites importing Lua or native WoWSim, including
+transitive imports, and the offline `load_all.py --repo --open` reload. Build the companion
+first for the full-stack tests with `wc-dev cargo build --locked --bin wow-companion --no-default-features`.
+For a focused recording use e.g. `wc-dev coverage run tools/test_window_cross.py tools/test_mail_places.py`.
+Each run replaces the recording. Then use `wc-dev coverage report` to merge workers and write
+both views in the checkout's ignored `target/coverage/`. Failed tests contribute partial evidence
+and give a nonzero exit. Logs and compiled chunks can contain private data. Keep them local.
+
+- `coverage.txt` summarizes addons and files. `functions.txt` lists each Lua 5.1 prototype by
+  source range and its missed lines. `lines.tsv` lists the tests reaching each executable line.
+  The compiler supplies the denominator for `addon/` and player addons. The hook follows
+  coroutines and counts complete matching chunks, including the forced-yield variants.
+  Debug line numbers in a recording are negative IDs. Measure performance without coverage.
+- `behaviour.tsv` shows inputs driven and bindings observed on registered pages, including
+  storyboard snapshots. Misses sort by player consequence, with transactions before guiding
+  and navigation. A hit means a dispatch attempt, even if refused. Unobserved states and
+  direct calls bypassing dispatch give no evidence about the corresponding inputs.
+
 **A reload of every addon of ours, off the game** (`python -I tools/guard.py tools/load_all.py [--open]`): the
 installed addons in the game's order on this PC's real saves, then a minute of frames, each file,
 save, handler and frame timed, a call past 3 s stopped with its stack, the run stopped at 2.5 GB

@@ -53,7 +53,7 @@ impl Engine {
         }
         let mut command = std::process::Command::new(std::env::current_exe()?);
         command.args(["run", "speech-worker", speech, path]);
-        let (process, input, output) = platform::piped(&command, 8 << 30, 8 << 30)?;
+        let (process, input, output) = platform::piped(&command, platform::Priority::Interactive, 8 << 30, 8 << 30)?;
         let (feed, queue) = mpsc::sync_channel(FEED_QUEUE);
         let (loaded, ready) = mpsc::channel();
         // Drain merged stdout/stderr continuously on its own thread so native C++/GPU

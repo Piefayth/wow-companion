@@ -113,12 +113,9 @@ fn definition(&(name, tool): &(&str, DevTool)) -> Value {
             true, false, true, true,
         ),
         DevTool::HarvestArchive => (
-            "Inspect (status), build (build), or compile-and-prune (prune) the offline Harvest_Archive LoD pack. prune refuses while WoW is running and verifies every archived chunk on disk first.",
+            "Inspect (status: the journal and how far the companion's copies of its chunks reach), build (build), or compile-and-prune (prune) the offline Harvest_Archive LoD pack, through the last chunk with a copy of every chunk up to it. prune refuses while WoW is running, and unless the pruned save reads back as the save less those chunks and, with the companion's copies, as the same journal.",
             json!({"type":"object","additionalProperties":false,"properties":{
-                "mode":{"type":"string","enum":["status","build","prune"],"default":"status"},
-                "sv_dir":text(),
-                "addons_dir":text(),
-                "archive_dir":text()
+                "mode":{"type":"string","enum":["status","build","prune"],"default":"status"}
             }}),
             "Manage Harvest archive",
             false, true, false, true,
@@ -398,27 +395,12 @@ fn argv(tool: DevTool, mut args: Map<String, Value>) -> io::Result<Invocation> {
                 Some(Value::String(m)) if matches!(m.as_str(), "status" | "build" | "prune") => m,
                 _ => return Err(io::Error::other("mode: expected status, build or prune")),
             };
-            let sv_dir = non_empty_string(&mut args, "sv_dir")?;
-            let addons_dir = non_empty_string(&mut args, "addons_dir")?;
-            let archive_dir = non_empty_string(&mut args, "archive_dir")?;
             reject_unknown(&args)?;
             let mut out = Vec::new();
             match mode.as_str() {
                 "status" => out.push("--dry-run".into()),
                 "prune" => out.push("--prune".into()),
                 _ => {}
-            }
-            if let Some(dir) = sv_dir {
-                out.push("--sv-dir".into());
-                out.push(dir);
-            }
-            if let Some(dir) = addons_dir {
-                out.push("--addons-dir".into());
-                out.push(dir);
-            }
-            if let Some(dir) = archive_dir {
-                out.push("--archive-dir".into());
-                out.push(dir);
             }
             let timeout_s = if mode == "status" { 30 } else { 180 };
             Ok(Invocation {
